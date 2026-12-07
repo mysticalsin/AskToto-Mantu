@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest'
 
 const dir = __dirname
 
-type Row = { file: string; line: number; label: string; key: string | null; tag: string }
+type Row = { file: string; line: number; label: string; key: string | null; readOnly: boolean; tag: string }
 
 /** The opening `<ToggleRow ...>` tag of every row in a source file, found by brace depth (arrows hold a `>`). */
 function toggleRows(file: string): Row[] {
@@ -28,13 +28,14 @@ function toggleRows(file: string): Row[] {
       else if (c === '>' && depth === 0 && source[end - 1] !== '=') break
     }
     const tag = source.slice(start, end + 1)
-    const key =
-      /\b(?:reportedP|p)atch\(\{\s*(\w+)\s*:/.exec(tag)?.[1] ?? (/\bpatchTap\(/.test(tag) ? 'tapControl' : null)
+    const key = /\b(?:reportedP|p)atch\(\{\s*(\w+)\s*:/.exec(tag)?.[1] ?? null
+    const readOnly = /\bdisabled=\{true\}/.test(tag) && /\bonChange=\{\(\)\s*=>\s*\{\s*\}\}/.test(tag)
     rows.push({
       file,
       line: source.slice(0, start).split('\n').length,
       label: /label=(?:"([^"]*)"|\{([^}]*)\})/.exec(tag)?.slice(1).find(Boolean) ?? '?',
       key,
+      readOnly,
       tag
     })
   }
@@ -49,8 +50,8 @@ describe('every ToggleRow that patches a settings key honours its managed lock',
     expect(rows.length).toBeGreaterThan(30)
   })
 
-  it('every row names the top-level settings key it writes', () => {
-    const unknown = rows.filter((r) => r.key === null).map((r) => `${r.file}:${r.line} ${r.label}`)
+  it('every mutable row names the top-level settings key it writes', () => {
+    const unknown = rows.filter((r) => r.key === null && !r.readOnly).map((r) => `${r.file}:${r.line} ${r.label}`)
     expect(unknown).toEqual([])
   })
 
@@ -58,9 +59,7 @@ describe('every ToggleRow that patches a settings key honours its managed lock',
     const unlocked = rows
       .filter((r) => r.key !== null)
       .filter((r) => {
-        // The tap-control card computes one `locked` flag from managedKeys.includes('tapControl').
-        const lock =
-          r.key === 'tapControl' ? /disabled=\{locked\}/ : new RegExp(`managedKeys\\.includes\\('${r.key}'\\)`)
+        const lock = new RegExp(`managedKeys\\.includes\\('${r.key}'\\)`)
         return !/disabled=\{/.test(r.tag) || !lock.test(r.tag)
       })
       .map((r) => `${r.file}:${r.line} ${r.label} (${r.key})`)

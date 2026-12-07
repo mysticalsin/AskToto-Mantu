@@ -20,6 +20,24 @@ import {
   circleRestSpringClassName
 } from './overlay-motion'
 
+function motionCss(): string {
+  return readFileSync(join(__dirname, '../styles/overlay-motion.css'), 'utf8').replace(/\r\n/g, '\n')
+}
+
+function keyframes(css: string, name: string): string {
+  const start = css.indexOf(`@keyframes ${name} {`)
+  if (start < 0) return ''
+  const body = css.slice(start)
+  const end = body.indexOf('\n}')
+  return end < 0 ? '' : body.slice(0, end)
+}
+
+function ruleBlock(css: string, selector: string): string {
+  const start = css.indexOf(selector)
+  if (start < 0) return ''
+  return css.slice(start, css.indexOf('}', start) + 1)
+}
+
 describe('overlay hide/reveal spring timings', () => {
   it('reveal is 320–380ms and hide is 280–340ms; park fallback is 400ms', () => {
     expect(OVERLAY_REVEAL_MS).toBeGreaterThanOrEqual(320)
@@ -90,7 +108,7 @@ describe('overlay hide/reveal spring timings', () => {
   })
 
   it('M2-0431: the Hide/Island spring fades opacity (no hard cuts); reduced motion zeroes its duration', () => {
-    const css = readFileSync(join(__dirname, '../styles/overlay-motion.css'), 'utf8').replace(/\r\n/g, '\n')
+    const css = motionCss()
     const frame = (name: string, stop: 'from' | 'to'): string => {
       const body = css.slice(css.indexOf(`@keyframes ${name} {`))
       const at = body.indexOf(`${stop} {`)
@@ -110,7 +128,7 @@ describe('overlay hide/reveal spring timings', () => {
 
   it('Circle/Jarvis expand is a spring, not a hard cut; reduced-motion skips it', () => {
     expect(CIRCLE_REST_EXPAND_MS).toBeGreaterThanOrEqual(380)
-    expect(CIRCLE_REST_EXPAND_MS).toBeLessThanOrEqual(480)
+    expect(CIRCLE_REST_EXPAND_MS).toBeLessThanOrEqual(380)
     expect(CIRCLE_REST_COLLAPSE_MS).toBeGreaterThanOrEqual(280)
     expect(CIRCLE_REST_COLLAPSE_MS).toBeLessThanOrEqual(380)
     expect(circleRestSpringAfterExpand(false)).toBe('expand')
@@ -121,5 +139,86 @@ describe('overlay hide/reveal spring timings', () => {
     expect(circleRestSpringClassName('collapse')).toMatch(/circle-rest-spring--collapse/)
     expect(circleRestSpringClassName('expand')).not.toMatch(/overlay-spring/)
     expect(circleRestSpringClassName('idle')).not.toMatch(/overlay-spring/)
+  })
+
+  it('UX-11: the bar spring is scale 0.92 with an 8px rise, and the preview is not', () => {
+    const css = motionCss()
+    const reveal = keyframes(css, 'overlay-spring-in')
+    const hide = keyframes(css, 'overlay-spring-out')
+    expect(reveal).toMatch(/opacity: 0;/)
+    expect(reveal).toMatch(/transform: scale\(0\.92\) translateY\(-8px\);/)
+    expect(reveal).toMatch(/opacity: 1;/)
+    expect(reveal).toMatch(/transform: scale\(1\) translateY\(0\);/)
+    expect(hide).toMatch(/transform: scale\(1\) translateY\(0\);/)
+    expect(hide).toMatch(/opacity: 0;/)
+    expect(hide).toMatch(/transform: scale\(0\.92\) translateY\(-8px\);/)
+    expect(reveal).not.toMatch(/translateY\(-5px\)/)
+    expect(hide).not.toMatch(/translateY\(-5px\)/)
+    expect(css).toMatch(/\.overlay-spring--in \{\s*animation: overlay-spring-in 360ms var\(--ease-spring\) both;/)
+    expect(css).toMatch(/\.overlay-spring--out \{\s*animation: overlay-spring-out 280ms var\(--ease-spring\) both;/)
+    expect(keyframes(css, 'overlay-spring-in-right')).not.toMatch(/scale\(/)
+    expect(keyframes(css, 'overlay-spring-out-right')).not.toMatch(/scale\(/)
+    expect(keyframes(css, 'overlay-spring-in-right')).toMatch(/translateX\(10px\)/)
+    const previewIn = keyframes(css, 'overlay-placement-preview-in')
+    const previewOut = keyframes(css, 'overlay-placement-preview-out')
+    expect(previewIn).toMatch(/opacity: 0;/)
+    expect(previewIn).toMatch(/transform: translateY\(-5px\);/)
+    expect(previewIn).not.toMatch(/scale\(/)
+    expect(previewIn).not.toMatch(/translateY\(-8px\)/)
+    expect(previewOut).toMatch(/opacity: 0;/)
+    expect(previewOut).toMatch(/transform: translateY\(-5px\);/)
+    expect(previewOut).not.toMatch(/scale\(/)
+    const previewRule = ruleBlock(css, '.onboard-appearance-preview__bar.overlay-spring--in')
+    expect(previewRule).toMatch(/animation-name: overlay-placement-preview-in;/)
+    expect(previewRule).not.toMatch(/backdrop-filter/)
+    expect(previewRule).not.toMatch(/scale\(/)
+    const previewOutRule = ruleBlock(css, '.onboard-appearance-preview__bar.overlay-spring--out')
+    expect(previewOutRule).toMatch(/animation-name: overlay-placement-preview-out;/)
+    expect(previewOutRule).not.toMatch(/backdrop-filter/)
+    expect(css.indexOf('animation: overlay-spring-in 360ms')).toBeLessThan(
+      css.indexOf('animation-name: overlay-placement-preview-in')
+    )
+    const beforeSpring = css.slice(0, css.indexOf('.overlay-spring {'))
+    expect(beforeSpring).not.toMatch(/scale\(/)
+  })
+
+  it('UX-11: circle expand is at most 380ms and the stylesheet matches the constant', () => {
+    const css = motionCss()
+    expect(CIRCLE_REST_EXPAND_MS).toBe(380)
+    expect(CIRCLE_REST_EXPAND_MS).toBeLessThanOrEqual(380)
+    expect(CIRCLE_REST_EXPAND_MS).toBeGreaterThanOrEqual(320)
+    const expand = ruleBlock(css, '.circle-rest-spring--expand {')
+    expect(expand).toContain(`circle-rest-expand ${CIRCLE_REST_EXPAND_MS}ms`)
+    expect(expand).not.toMatch(/420ms/)
+    const frames = keyframes(css, 'circle-rest-expand')
+    expect(frames).toMatch(/scale\(0\.22\) translateY\(-6px\)/)
+    expect(frames).toMatch(/scale\(1\.02\) translateY\(0\)/)
+    expect(frames).toMatch(/scale\(1\) translateY\(0\)/)
+    const collapse = ruleBlock(css, '.circle-rest-spring--collapse {')
+    expect(collapse).toContain(`circle-rest-collapse ${CIRCLE_REST_COLLAPSE_MS}ms`)
+    expect(css.slice(0, css.indexOf('@media (prefers-reduced-motion: reduce)'))).not.toMatch(/win32|darwin/)
+  })
+
+  it('UX-11: the spring clears backdrop-filter on the ask widget until it settles', () => {
+    const css = motionCss()
+    const block = ruleBlock(css, '.overlay-spring--in .aw-widget')
+    expect(block).toMatch(/\.overlay-spring--out \.aw-widget/)
+    expect(block).toMatch(/\.circle-rest-spring--expand \.aw-widget/)
+    expect(block).toMatch(/\.circle-rest-spring--collapse \.aw-widget/)
+    expect(block).toMatch(/-webkit-backdrop-filter: none;/)
+    expect(block).toMatch(/\n {2}backdrop-filter: none;/)
+    expect(block).not.toMatch(/settled/)
+    expect(block).not.toMatch(/blur\(/)
+    expect(css).not.toMatch(/\.overlay-spring--settled \.aw-widget/)
+    expect(css).not.toMatch(/\.circle-rest-spring[^-][^{]*\.aw-widget/)
+    const reducedAt = css.indexOf('@media (prefers-reduced-motion: reduce)')
+    expect(css.indexOf('.overlay-spring--in .aw-widget')).toBeGreaterThan(-1)
+    expect(css.indexOf('.overlay-spring--in .aw-widget')).toBeLessThan(reducedAt)
+    const ask = readFileSync(join(__dirname, '../styles/ask-widget.css'), 'utf8').replace(/\r\n/g, '\n')
+    const widget = ruleBlock(ask, '.aw-widget {')
+    expect(widget).toMatch(/-webkit-backdrop-filter: blur\(var\(--blur-panel\)\) saturate\(var\(--blur-saturate\)\);/)
+    expect(widget).toMatch(/\n {2}backdrop-filter: blur\(var\(--blur-panel\)\) saturate\(var\(--blur-saturate\)\);/)
+    const order = readFileSync(join(__dirname, '../styles.css'), 'utf8')
+    expect(order.indexOf("styles/ask-widget.css")).toBeLessThan(order.indexOf("styles/overlay-motion.css"))
   })
 })

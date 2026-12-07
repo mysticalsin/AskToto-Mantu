@@ -235,7 +235,7 @@ function requireAppGateBeforeCapture(appPath: string, appText: string): void {
 
 describe('MQA-294 licence readiness and credential boundaries', () => {
   it('publishes only credential-presence flags and gates Listen with that flag', () => {
-    const main = source('main/index.ts') + readModuleSource(__dirname, './public-settings').text
+    const main = source('main/index.ts')
     // O08: the flag means a MANAGED seat. An auto-enrolled reporting seat must read as unconfigured.
     expect(main).toContain('operatorConfigured: operatorManaged(s)')
     expect(main).toContain("operatorLicenseToken: ''")

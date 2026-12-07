@@ -134,9 +134,8 @@ describe('HK-M RAM-floor override', () => {
   })
 
   it('starts the bundled model through ensureLocalRuntimeStarted with a minted override, text-only and ungated', async () => {
-    const [modelId, vision, canStartSpeculatively, override] = await modelStartArgs()
-    expect(modelId).toBe('qwen3.5-0.8b')
-    expect(vision).toBe(false)
+    const [modelId, canStartSpeculatively, override] = await modelStartArgs()
+    expect(modelId).toBe('superwhisper-s1-mini')
     expect(canStartSpeculatively).toBeUndefined()
     // The token counts only through the one gate: never before it is armed, and once it holds for an HK-M row.
     expect(hkMRamFloorOverrideActive(override, HK_M_ENV, true)).toBe(false)
@@ -146,7 +145,7 @@ describe('HK-M RAM-floor override', () => {
   })
 
   it('is inert unless packaged, on an isolated profile, and naming a known row', async () => {
-    const [, , , override] = await modelStartArgs()
+    const [, , override] = await modelStartArgs()
     const cases: Array<[NodeJS.ProcessEnv, boolean]> = [
       [HK_M_ENV, false],
       [{ METIS_HK_M_SCENARIO: 'model-starting' }, true],
@@ -161,14 +160,14 @@ describe('HK-M RAM-floor override', () => {
   })
 
   it('counts no token outside an HK-M row, even with the gate armed by the explicit override env', async () => {
-    const [, , , override] = await modelStartArgs()
+    const [, , override] = await modelStartArgs()
     const env = { ASKTOTO_USERDATA: '/qa-profile', METIS_QA_HOST_FLOOR_OVERRIDE: '1' }
     expect(armQaHostFloorOverride(env, true, DEFAULT_USER_DATA)).toBe(true)
     expect(hkMRamFloorOverrideActive(override, env, true)).toBe(false)
   })
 
   it('cannot be passed by any other caller: a look-alike or missing token is ignored even inside the HK-M gate', async () => {
-    const [, , , minted] = await modelStartArgs()
+    const [, , minted] = await modelStartArgs()
     armQaHostFloorOverride(HK_M_ENV, true, DEFAULT_USER_DATA)
     expect(hkMRamFloorOverrideActive({ ...(minted as object) }, HK_M_ENV, true)).toBe(false)
     expect(hkMRamFloorOverrideActive({ kind: 'hk-m-ram-floor' }, HK_M_ENV, true)).toBe(false)
@@ -177,7 +176,7 @@ describe('HK-M RAM-floor override', () => {
   })
 
   it('cannot be passed by any other caller: without the armed gate no floor is lifted, whatever the env says', async () => {
-    const [, , , minted] = await modelStartArgs()
+    const [, , minted] = await modelStartArgs()
     const audit = vi.fn()
     armQaHostFloorOverride({ ...HK_M_ENV, METIS_QA_HOST_FLOOR_OVERRIDE: '1' }, false, DEFAULT_USER_DATA)
     expect(hostFloorOverridden('advertised-ram', audit, HOST)).toBe(false)

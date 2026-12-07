@@ -34,9 +34,7 @@ const EXCLUDE_PATHS = [
   ':!docs/qa/audit-2026-08-10.md',
   ':!docs/security/AUDIT-10.md',
   ':!docs/security/AUDIT-20.md',
-  ':!scripts/cahe-removal.contract.test.ts',
-  // The timing baseline names every measured file, including this contract test.
-  ':!scripts/ci/test-timings-baseline.json'
+  ':!scripts/cahe-removal.contract.test.ts'
 ]
 
 describe('M2-0214 — the Cahê edition is removed entirely', () => {

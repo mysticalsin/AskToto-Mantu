@@ -14,12 +14,17 @@ import type {
 } from '@shared/ipc'
 import type { ProviderId } from '@shared/providers'
 import { composerAttachments } from './lib/composer-attachments'
+import { runPermissionRefresh, type PermissionRefreshEnv } from './lib/permission-refresh'
+import { signInUntilSessionVisible } from './lib/post-auth-load'
+import { applyPermissionPoll } from './lib/same-platform-permissions'
 import { reportCardOutcomeAfterReceipt, reportDisplayReceiptWhenPainted } from './lib/display-receipt'
 import { lexicalDuplicateScore, SuggestionCardController } from './lib/duplicate-review'
 import { buildAskStart } from './lib/ask-start'
 import { getActiveMode } from './lib/active-mode'
-import type { AnswerState, AskRequest } from './lib/ask-types'
+import { screenFlagsFromMeta, type AnswerState, type AskRequest } from './lib/ask-types'
+import { notifyCoachPartition, subscribeCoachPartition } from './lib/coach-partition'
 export { useQuietRelease } from './lib/quiet-release'
+export { applyCoachSignOut } from './coach/apply-sign-out'
 
 export function uid(): string {
   return Math.random().toString(36).slice(2) + Date.now().toString(36)
@@ -89,6 +94,9 @@ export function useAutoResize(): (el: HTMLElement | null) => void {
     // held back by the 140ms settle debounce meant only for a streaming answer settling in place.
     lastSentRef.current = 0
     lastSentWidthRef.current = 0
+    const readSurfaceView = (): string =>
+      typeof el.getAttribute === 'function' ? (el.getAttribute('data-surface-view') ?? '') : ''
+    let lastSurfaceView = readSurfaceView()
     const push = (h: number, w?: number): void => {
       // Idempotent on height alone unless a width report is present AND changed — a view with no
       // [data-hug-width] element (the common case) never has anything new to say about width.
@@ -145,6 +153,11 @@ export function useAutoResize(): (el: HTMLElement | null) => void {
       cancelAnimationFrame(rafRef.current)
       rafRef.current = 0
       microRef.current = false
+      const surfaceView = readSurfaceView()
+      if (surfaceView !== lastSurfaceView) {
+        lastSurfaceView = surfaceView
+        lastSentRef.current = 0
+      }
       const m = measure()
       // Quantize the GROW path to a 24px step so a streaming answer's per-frame growth coalesces into
       // far fewer resize IPCs instead of one per tiny reflow. The shrink branch below stages onto the
@@ -199,16 +212,46 @@ export function useAutoResize(): (el: HTMLElement | null) => void {
     const ro = new ResizeObserver(send)
     ro.observe(el)
     roRef.current = ro
-    // A data-overlay element mounting/unmounting (e.g. opening the mode picker) doesn't change el's own
-    // box size, so ResizeObserver alone never fires for it — watch DOM insert/remove too.
-    const mo = new MutationObserver(send)
-    mo.observe(el, { childList: true, subtree: true })
+    // A data-overlay or data-hug-width element mounting/unmounting (e.g. opening the mode picker) doesn't
+    // change el's own box size, so ResizeObserver alone never fires for it. Filter mutations so ordinary
+    // streaming markdown text/element insertions (already covered by ResizeObserver when height changes)
+    // do not force synchronous getBoundingClientRect() + querySelector() scans on every token frame.
+    const isOverlayOrHugNode = (node: Node): boolean => {
+      if (node.nodeType !== 1) return false
+      const element = node as Element
+      return (
+        element.hasAttribute('data-overlay') ||
+        element.hasAttribute('data-hug-width') ||
+        (typeof element.querySelector === 'function' && Boolean(element.querySelector('[data-overlay], [data-hug-width]')))
+      )
+    }
+    const mo = new MutationObserver((records) => {
+      for (const rec of records) {
+        if (rec.type === 'attributes') {
+          send()
+          return
+        }
+        for (let i = 0; i < rec.addedNodes.length; i += 1) {
+          if (isOverlayOrHugNode(rec.addedNodes[i])) {
+            send()
+            return
+          }
+        }
+        for (let i = 0; i < rec.removedNodes.length; i += 1) {
+          if (isOverlayOrHugNode(rec.removedNodes[i])) {
+            send()
+            return
+          }
+        }
+      }
+    })
+    mo.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-surface-view'] })
     moRef.current = mo
     send()
   }, [])
 }
 
-export type { AnswerState, AskRequest } from './lib/ask-types'
+export { answerEnding, type AnswerState, type AskRequest } from './lib/ask-types'
 
 /** Owns the streaming answer lifecycle over IPC. */
 export function useAsk(): {
@@ -218,7 +261,7 @@ export function useAsk(): {
   fail: (error: string, label?: string) => string
   retry: () => string
   deeper: () => string
-  cancel: () => AnswerState | null
+  cancel: (by?: 'user') => AnswerState | null
   clear: () => void
 } {
   const [answer, setAnswer] = useState<AnswerState | null>(null)
@@ -227,6 +270,7 @@ export function useAsk(): {
   const answerRef = useRef<AnswerState | null>(null)
   const idRef = useRef<string>('')
   const lastReqRef = useRef<AskRequest | null>(null) // last request, so Retry can replay vision verbatim
+  const lastFilesRef = useRef<ReturnType<typeof composerAttachments.takeForSend>>({}) // what that send carried
   // True once an Answer/Copilot state has been painted at least once this session — follow-up asks can
   // setAnswer synchronously (faster TTFT) because the lazy chunk is already mounted; the FIRST mount
   // still needs startTransition to avoid React #426 (see run() below).
@@ -237,12 +281,7 @@ export function useAsk(): {
   const pendingRef = useRef('')
   const rafRef = useRef(0)
   const firstTokenSentRef = useRef(false) // first delta flushes synchronously (min TTFT); rest batch per RAF
-  // True from run() until the NEW request's first chunk of real output lands. While true, the previous
-  // answer's text is still on screen (run() deliberately does not blank it — Tony: answers must stay
-  // visible until the NEXT action actually has something to show, not vanish/flash "Thinking…" on click)
-  // and the first flush REPLACES rather than appends to it, so stale text never gets old content prefixed
-  // onto it. If the request ends with no real output at all (onDone/onError with zero deltas), the stale
-  // text is cleared then instead — so a copy/feedback action can never act on the wrong answer.
+  // True from run() until the NEW request's first chunk of real output lands. The previous text is kept in state (the card shows Thinking meanwhile, awaitingFirst) and the first flush REPLACES rather than appends to it, so stale text never gets old content prefixed onto it. If the request ends with no real output at all (onDone/onError with zero deltas), the stale text is cleared then instead, so a copy/feedback action can never act on the wrong answer.
   const pendingReplaceRef = useRef(false)
   const updateAnswer = useCallback(
     (update: (current: AnswerState | null) => AnswerState | null): AnswerState | null => {
@@ -292,11 +331,11 @@ export function useAsk(): {
     const replace = pendingReplaceRef.current
     pendingRef.current = ''
     pendingReplaceRef.current = false
-    updateAnswer((a) => (a && a.id === id ? { ...a, text: replace ? chunk : a.text + chunk } : a))
+    updateAnswer((a) => (a && a.id === id ? { ...a, text: replace ? chunk : a.text + chunk, awaitingFirst: false } : a))
   }, [updateAnswer])
 
   const finishCurrent = useCallback(
-    (completion: 'complete' | 'incomplete', error: string | null, retainPrevious = false): AnswerState | null => {
+    (completion: 'complete' | 'incomplete', error: string | null, stoppedByUser = false): AnswerState | null => {
       const id = idRef.current
       if (!id) return answerRef.current
       flush() // includes current tokens that have not reached their animation frame or first paint
@@ -311,8 +350,9 @@ export function useAsk(): {
               streaming: false,
               completion,
               error,
-              text: noOutput && !retainPrevious ? '' : a.text,
-              usedScreen: noOutput && !retainPrevious ? false : a.usedScreen
+              ...(stoppedByUser ? { stoppedByUser } : {}),
+              text: noOutput ? '' : a.text,
+              usedScreen: noOutput ? false : a.usedScreen
             }
           : a
       )
@@ -354,11 +394,12 @@ export function useAsk(): {
               ...a,
               provider: m.provider,
               tier: m.tier,
+              instant: m.instant,
+              cached: m.cached,
+              savedTokens: m.savedTokens,
               // Screen grounding is MAIN's verdict, not ours: run() below can only set usedScreen from
-              // the INTENT flag it sent, and on the fast path main decides at send time whether its
-              // on-device description still existed (MQA-180). Absent = no verdict (plain/vision asks),
-              // so the optimistic value stands.
-              ...(m.usedScreen === undefined ? {} : { usedScreen: m.usedScreen, screenMissed: !m.usedScreen })
+              // the INTENT flag it sent, and on the fast path main decides at send time whether its on-device description still existed (MQA-180). Absent = no verdict (plain/vision asks), so the optimistic value stands.
+              ...(screenFlagsFromMeta(m.usedScreen, lastReqRef.current) ?? {})
             }
           : a
       )
@@ -366,7 +407,7 @@ export function useAsk(): {
     const offErr = window.toto.onError((e: StreamError) => {
       if (!idRef.current || e.id !== idRef.current) return
       // Cancellation detaches before IPC. A still-owned error is real even if it says "abort" or "cancel"; keep partial text, never swallow it.
-      finishCurrent('incomplete', e.message)
+      finishCurrent('incomplete', e.message || 'The request failed. Try again.')
     })
     return () => {
       offDelta()
@@ -388,7 +429,7 @@ export function useAsk(): {
   }, [])
 
   const run = useCallback(
-    (req: AskRequest): string => {
+    (req: AskRequest, replay: false | 'retry' | 'deeper' = false): string => {
       lastReqRef.current = req // remember the full request (mode + image) so Retry replays it exactly
       const previousId = idRef.current
       idRef.current = '' // reject the old request even if cancel IPC synchronously emits callbacks
@@ -426,6 +467,7 @@ export function useAsk(): {
         revision: ++revisionRef.current,
         text: prev?.text ?? '',
         streaming: true,
+        awaitingFirst: true,
         completion: 'pending',
         error: null,
         prompt: req.prompt ?? '',
@@ -436,7 +478,12 @@ export function useAsk(): {
         ephemeral: req.mode === 'suggest',
         modeId: getActiveMode()
       }))
-      void window.toto.ask({ ...buildAskStart(id, req), ...composerAttachments.takeForSend() }).catch(() => {
+      // The composer's files ride only the owner's own typed send (inputOrigin 'user-typed'); an automatic ask
+      // never takes them. Retry resends what that send carried: main refuses with its own copy once it has consumed
+      // the file, instead of answering ungrounded. Go deeper builds from the conversation as it is now, file-free.
+      if (!replay) lastFilesRef.current = req.inputOrigin === 'user-typed' ? composerAttachments.takeForSend() : {}
+      else if (replay === 'deeper') lastFilesRef.current = {}
+      void window.toto.ask({ ...buildAskStart(id, req), ...lastFilesRef.current }).catch(() => {
         // A rejected IPC start may have no stream event. Settle only its still-owned run, using local
         // copy rather than exposing arbitrary transport details. Late rejections cannot undo success.
         if (idRef.current === id) finishCurrent('incomplete', 'Could not start the response. Please try again.')
@@ -473,15 +520,15 @@ export function useAsk(): {
     [resetBuffer, updateAnswer]
   )
 
-  const cancel = useCallback((): AnswerState | null => {
-    const id = idRef.current
-    if (!id) return answerRef.current
-    const mode = lastReqRef.current?.mode
-    const snapshot = finishCurrent('incomplete', null, mode !== 'recap' && mode !== 'summary')
-    // finishCurrent drains and detaches BEFORE IPC; there is no cancelled-ID set/timer to retain.
-    void window.toto.cancel(id)
-    return snapshot
-  }, [finishCurrent])
+  const cancel = useCallback(
+    (by?: 'user') => {
+      const id = idRef.current
+      const snapshot = finishCurrent('incomplete', null, by === 'user') // drains and detaches BEFORE IPC; nothing to retain
+      if (id) void window.toto.cancel(id)
+      return snapshot
+    },
+    [finishCurrent]
+  )
 
   const clear = useCallback((): void => {
     // Abort any in-flight stream first — clearing UI without cancel left main producing tokens for an
@@ -495,12 +542,17 @@ export function useAsk(): {
     if (id) void window.toto.cancel(id)
   }, [resetBuffer, updateAnswer])
 
+  useEffect(() => subscribeCoachPartition(() => { clear(); notifyCoachPartition() }), [clear])
+
   // Replay the last request EXACTLY (same mode + screenshot + prompt) so retrying a vision answer re-sends
   // the image instead of silently re-asking text-only and getting a blind "I can't see your screen" answer.
   // One deliberate exception to "exactly": main's fresh-question boundary (IPC.askStart) re-evaluates at
   // replay time, so a replay outside a meeting with follow-up memory off (the default) — or past the idle
   // window — answers fresh, same as any other plain ask. Contamination-free beats replay-continuity.
-  const retry = useCallback((): string => (lastReqRef.current ? run(lastReqRef.current) : ''), [run])
+  const retry = useCallback(
+    (): string => (lastReqRef.current ? run({ ...lastReqRef.current, bypassCache: true }, 'retry') : ''),
+    [run]
+  )
 
   // "Go deeper": replay the last request (mode + image + history — subject to the same fresh-question boundary
   // as retry above) with the depth flag set, so the model expands its answer. It is a follow-up output: main
@@ -508,11 +560,14 @@ export function useAsk(): {
   const deeper = useCallback((): string => {
     const last = lastReqRef.current
     if (!last) return ''
-    return run({
-      ...last,
-      depth: 'deeper',
-      ...(last.context ? { context: { ...last.context, kind: 'followup' } } : {})
-    })
+    return run(
+      {
+        ...last,
+        depth: 'deeper',
+        ...(last.context ? { context: { ...last.context, kind: 'followup' } } : {})
+      },
+      'deeper'
+    )
   }, [run])
 
   const currentId = useCallback((): string | null => idRef.current || null, [])
@@ -645,7 +700,10 @@ export function useSettings(): {
   const testKey = useCallback(async (provider: ProviderId, k: string) => {
     return window.toto.testApiKey(provider, k)
   }, [])
-  return { settings, bootError, refresh, patch, saveKey, recoverEncryptedProfile, clearKey, testKey }
+  return useMemo(
+    () => ({ settings, bootError, refresh, patch, saveKey, recoverEncryptedProfile, clearKey, testKey }),
+    [settings, bootError, refresh, patch, saveKey, recoverEncryptedProfile, clearKey, testKey]
+  )
 }
 
 /** How often the renderer re-polls auth status while the app is open.
@@ -730,7 +788,12 @@ export function useAuth(): {
     }
   }, [refresh])
   const signIn = useCallback(async () => {
-    const r = await window.toto.signIn()
+    const r = await signInUntilSessionVisible({
+      signIn: () => window.toto.signIn(),
+      status: () => window.toto.authStatus(),
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      now: () => Date.now()
+    })
     await refresh()
     return r
   }, [refresh])
@@ -738,41 +801,17 @@ export function useAuth(): {
     await window.toto.signOut()
     await refresh()
   }, [refresh])
-  return { status, bootError, signIn, signOut, refresh }
+  return useMemo(() => ({ status, bootError, signIn, signOut, refresh }), [status, bootError, signIn, signOut, refresh])
 }
 
 export const PERMISSIONS_POLL_MS = 1000
 
-type PermissionRefreshEnv = {
-  window: Pick<Window, 'addEventListener' | 'removeEventListener'>
-  document: Pick<Document, 'addEventListener' | 'removeEventListener' | 'visibilityState'>
-}
-
-/** Keep permission UI live while it is mounted.
- *
- * macOS users often grant Screen Recording / Mic in System Settings while Métis's Settings panel or the
- * onboarding setup scene stays open in the split-view alongside it. Focus/visibility refreshes catch the
- * common return-to-app path, but they miss that split-view case entirely (Métis never loses focus).
- * Polling at ~1s keeps the status dots honest and flips them the instant the user toggles the switch,
- * without adding meaningful work.
- */
+/** Settings permission dots. One second while shown, paused while the document is hidden. */
 export function startPermissionRefreshLoop(
   refresh: () => void,
   env: PermissionRefreshEnv = { window, document }
 ): () => void {
-  refresh()
-  const onFocus = (): void => refresh()
-  const onVisibilityChange = (): void => {
-    if (env.document.visibilityState === 'visible') refresh()
-  }
-  const interval = setInterval(refresh, PERMISSIONS_POLL_MS)
-  env.window.addEventListener('focus', onFocus)
-  env.document.addEventListener('visibilitychange', onVisibilityChange)
-  return () => {
-    clearInterval(interval)
-    env.window.removeEventListener('focus', onFocus)
-    env.document.removeEventListener('visibilitychange', onVisibilityChange)
-  }
+  return runPermissionRefresh(refresh, env, PERMISSIONS_POLL_MS)
 }
 
 export function usePermissions(): {
@@ -780,11 +819,14 @@ export function usePermissions(): {
   refresh: () => Promise<void>
 } {
   const [permissions, setPermissions] = useState<PlatformPermissions | null>(null)
+  const generation = useRef(0)
   const refresh = useCallback(async () => {
-    setPermissions(await window.toto.getPermissions())
+    const ticket = ++generation.current
+    const next = await window.toto.getPermissions()
+    setPermissions((prev) => applyPermissionPoll(prev, next, ticket, generation.current))
   }, [])
   useEffect(() => {
     return startPermissionRefreshLoop(() => void refresh())
   }, [refresh])
-  return { permissions, refresh }
+  return useMemo(() => ({ permissions, refresh }), [permissions, refresh])
 }

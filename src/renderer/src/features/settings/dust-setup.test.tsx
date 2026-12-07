@@ -129,7 +129,8 @@ beforeEach(() => {
       verificationUri: 'https://example.invalid/verify',
       intervalSec: 5,
       expiresInSec: 300
-    }))
+    })),
+    dustLoginCancel: vi.fn(async () => {})
   }
   vi.stubGlobal('window', { toto, navigator: { platform: 'MacIntel' } })
   hooks.confirm = async () => true
@@ -389,13 +390,13 @@ describe('DustSetup', () => {
     expect(card.view().text).toContain("Métis couldn't disconnect Dust")
   })
 
-  it('reports a failed CLI install without starting the sign-in', async () => {
-    toto.dustInstallCli.mockResolvedValue({ ok: false, error: 'Install blocked by policy' })
+  it('sign-in does not install a CLI and still shows the code', async () => {
     const { card } = setup()
     card.button(/Set up Dust automatically/).props.onClick()
     await flush()
-    expect(toto.dustLoginBegin).not.toHaveBeenCalled()
-    expect(card.view().text).toContain('Install blocked by policy')
+    expect(toto.dustInstallCli).not.toHaveBeenCalled()
+    expect(toto.dustLoginBegin).toHaveBeenCalledTimes(1)
+    expect(card.view().text).toContain('ABCD-1234')
   })
 
   it('shows the device code while waiting and Cancel returns to the start', async () => {

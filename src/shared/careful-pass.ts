@@ -60,13 +60,13 @@ export function mergeCarefulWindows(
   windows: readonly CarefulWindow[],
   options: { speaker: TranscriptLine['speaker'] }
 ): CarefulMerge {
-  const usable = dedupeCarefulWindowTexts(
-    windows
-      .map((w) => ({ ...w, text: w.text.trim() }))
-      .filter((w) => w.text !== '' && w.endMs > w.startMs)
-      .sort((a, b) => a.startMs - b.startMs)
-      .filter((w) => !repeatsOtherChannel(lines, w, options.speaker))
-  )
+  const sorted = windows
+    .map((w) => ({ ...w, text: w.text.trim() }))
+    .filter((w) => w.text !== '' && w.endMs > w.startMs)
+    .sort((a, b) => a.startMs - b.startMs)
+    .filter((w) => !repeatsOtherChannel(lines, w, options.speaker))
+  // Stitch after the raw check. A previous-window tail can hide an echo the raw text did not match.
+  const usable = dedupeCarefulWindowTexts(sorted).filter((w) => !repeatsOtherChannel(lines, w, options.speaker))
 
   const groups = new Map<number, number[]>()
   lines.forEach((line, index) => {

@@ -97,14 +97,14 @@ test('frozen production-chain local recap diagnostic', async () => {
   }
   if (options.mode !== 'run') throw new Error('Explicit --run required')
   const verifiedBinary = verifyBinary(options.binary!, options.binarySha256!)
-  const modelId = 'qwen3.5-0.8b'
+  const modelId = 'superwhisper-s1-mini'
   // Real production integrity checks, no download function or mutable pin substitution.
   await verifyIntegrity(modelId)
   const settings = structuredClone(DEFAULT_SETTINGS)
   settings.routingMode = 'local'
   settings.localLlm.enabled = true
   settings.localLlm.modelId = modelId
-  settings.localLlm.useFor = { suggest: false, summary: true, vision: false }
+  settings.localLlm.useFor = { suggest: false, summary: true }
   settings.meetingsFolder = join(options.profile, 'meetings')
   if (options.temperature !== undefined) settings.temperature = options.temperature
   const expectedIds = Array.from({ length: options.trials }, (_, trial) => suite.cases.map((fixture) => `${fixture.id}#${trial + 1}`)).flat()

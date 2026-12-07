@@ -268,6 +268,7 @@ describe('rebuild preserves unreadable indexes', () => {
     ;(app as typeof app & { isPackaged?: boolean }).isPackaged = true
     await writeSaved(primary, indexJson(), true)
     const expected = sha256(readFileSync(primary))
+    ;(app as typeof app & { isPackaged?: boolean }).isPackaged = false
     process.env.ASKTOTO_LOCAL_KEYSTORE = '1'
 
     const error = (() => {
@@ -380,6 +381,20 @@ describe('rebuild preserves unreadable indexes', () => {
     expect(purgeBrain(settings, { mode: 'rebuild', preserveCorrections: true }).ok).toBe(true)
 
     expectBytesUnchanged(corrections, expected)
+  })
+
+  it('rebuild keeps the erasure suppression list; delete-all removes it', () => {
+    writeFileSync(primary, foreignFileEnvelope())
+    const forgotten = join(brainDir(settings), 'forgotten.json')
+    writeFileSync(forgotten, JSON.stringify({ v: 1, salt: 'ab', hashes: ['x'] }), 'utf8')
+    const expected = sha256(readFileSync(forgotten))
+
+    expect(purgeBrain(settings, { mode: 'rebuild', preserveCorrections: true }).ok).toBe(true)
+
+    expect(existsSync(forgotten)).toBe(true)
+    expectBytesUnchanged(forgotten, expected)
+    expect(purgeBrain(settings, { mode: 'erase' }).ok).toBe(true)
+    expect(existsSync(forgotten)).toBe(false)
   })
 
   it('rebuild moves quarantined corrections.corrupt-* into the preserved dir', async () => {

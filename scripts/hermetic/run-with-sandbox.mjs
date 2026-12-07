@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // W0-HERMETIC (M2-0190) — CLI front end for scripts/hermetic/sandbox-env.mjs. Wraps a test command
-// that has no config-level env hook of its own (license-server's `node --test`) so it starts under the
+// that has no config-level env hook of its own (plain `node --test`) so it starts under the
 // same fresh per-run HOME/TMPDIR sandbox vitest.config.ts already gives every vitest worker.
 //
 // Usage: node scripts/hermetic/run-with-sandbox.mjs -- <command> [args...]

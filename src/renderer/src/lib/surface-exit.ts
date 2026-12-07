@@ -11,7 +11,7 @@
  *   - While exiting, the surface keeps showing what it showed when the close began (LazyPanel freezes its
  *     children) and takes no pointer input. The flag clears when the surface unmounts, or after a backstop.
  */
-import { useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
+import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
 import type { RendererView } from '@shared/renderer-view'
 import { prefersOverlayReducedMotion } from './overlay-motion'
@@ -121,23 +121,46 @@ const browserDeps: SurfaceExitDeps = {
 export function useSurfaceExitView(
   view: RendererView,
   setView: Dispatch<SetStateAction<RendererView>>,
-  deps: SurfaceExitDeps = browserDeps
+  deps: SurfaceExitDeps = browserDeps,
+  onRequest?: ViewRequestListener
 ): [Dispatch<SetStateAction<RendererView>>, (commit: () => void) => void] {
   const viewRef = useRef(view)
   viewRef.current = view
+  const requestRef = useRef(onRequest)
+  requestRef.current = onRequest
   const exit = useMemo(() => createSurfaceExit(deps), [deps])
-  const setViewAfterExit = useCallback(
-    (v: SetStateAction<RendererView>): void => {
-      const current = viewRef.current
-      const next = typeof v === 'function' ? v(current) : v
-      if (PANEL_FREE_VIEWS.has(current) || !PANEL_FREE_VIEWS.has(next)) {
-        exit.cancel()
-        setView(v)
-        return
-      }
-      exit.run(() => setView(next))
-    },
+  const setViewAfterExit = useMemo(
+    () =>
+      createViewSetter(
+        () => viewRef.current,
+        setView,
+        exit,
+        (from, to) => requestRef.current?.(from, to)
+      ),
     [exit, setView]
   )
   return [setViewAfterExit, exit.run]
+}
+
+/** Told the moment a view change is REQUESTED, before any exit animation or transition delays its commit. */
+export type ViewRequestListener = (from: RendererView, to: RendererView) => void
+
+/** The setter behind `useSurfaceExitView`, free of React so the delayed commit can be driven step by step. */
+export function createViewSetter(
+  getView: () => RendererView,
+  setView: Dispatch<SetStateAction<RendererView>>,
+  exit: SurfaceExit,
+  onRequest?: ViewRequestListener
+): Dispatch<SetStateAction<RendererView>> {
+  return (v) => {
+    const current = getView()
+    const next = typeof v === 'function' ? v(current) : v
+    if (current !== next) onRequest?.(current, next)
+    if (PANEL_FREE_VIEWS.has(current) || !PANEL_FREE_VIEWS.has(next)) {
+      exit.cancel()
+      setView(v)
+      return
+    }
+    exit.run(() => setView(next))
+  }
 }

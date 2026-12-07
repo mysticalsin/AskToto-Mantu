@@ -41,6 +41,8 @@ export interface OverlayLive {
   parked: boolean
   contentProtection: boolean
   clickThrough: boolean
+  /** With clickThrough, forward moves while the window ignores the mouse (Windows air). */
+  clickThroughForward?: boolean
   /** Exclusive onboarding owns the display and its own bounds guard. */
   exclusive: boolean
   /** The app owns the bounds (parked Hide/Island rest, right-edge sidecar). */
@@ -56,7 +58,7 @@ export interface OverlayWindowPort {
   isAlwaysOnTop(): boolean
   showInactive(): void
   setContentProtection(on: boolean): void
-  setIgnoreMouseEvents(on: boolean): void
+  setIgnoreMouseEvents(on: boolean, options?: { forward?: boolean }): void
   on(event: string, listener: () => void): unknown
   removeListener(event: string, listener: () => void): unknown
 }
@@ -77,6 +79,9 @@ export interface OverlayReconcilerPorts<D extends DisplayInfo> {
   /** DESIGN.md top-edge placement of a window of this size on `display`. */
   topEdgePosition(width: number, height: number, display: D): { x: number; y: number }
   barMinHeight: number
+  /** The "Show Métis on" choice: `pinned()` is the display every window is held to (null keeps windows where they are);
+   *  `onChange` re-runs the passes when the choice or its display changes. */
+  target?: { pinned(): D | null; onChange(listener: () => void): unknown }
   powerMonitor: EventSourcePort
   screen: EventSourcePort
   timers?: PassTimers
@@ -99,6 +104,7 @@ const POWER_EVENTS: ReadonlyArray<readonly [string, OverlayReconcileReason]> = [
   ['resume', 'resume'],
   ['unlock-screen', 'unlock']
 ]
+const sameSize = (a: Rect, b: Rect): boolean => a.width === b.width && a.height === b.height
 const SCREEN_EVENTS = ['display-added', 'display-removed', 'display-metrics-changed'] as const
 const LAST_PASS = OVERLAY_RECOVERY_PASS_MS.length - 1
 
@@ -126,6 +132,7 @@ export function createOverlayReconciler<D extends DisplayInfo>(ports: OverlayRec
       alwaysOnTop: true,
       contentProtection: live.contentProtection,
       clickThrough: live.clickThrough,
+      clickThroughForward: live.clickThroughForward === true,
       layout: live.layout,
       parked: live.parked
     }
@@ -150,6 +157,8 @@ export function createOverlayReconciler<D extends DisplayInfo>(ports: OverlayRec
     switch (action.kind) {
       case 'setBounds':
         win.setBounds(action.bounds, false)
+        // Across displays of different scale the OS can rescale the size by the display the window left (Windows).
+        if (!sameSize(win.getBounds(), action.bounds)) win.setBounds(action.bounds, false)
         anchor = action.bounds
         anchorDisplayId = nearestDisplay(action.bounds, ports.displays())?.id ?? null
         return
@@ -168,8 +177,10 @@ export function createOverlayReconciler<D extends DisplayInfo>(ports: OverlayRec
         applied.contentProtection = action.on
         return
       case 'clickThrough':
-        win.setIgnoreMouseEvents(action.on)
+        win.setIgnoreMouseEvents(action.on, action.forward ? { forward: true } : undefined)
         applied.clickThrough = action.on
+        if (action.forward) applied.clickThroughForward = true
+        else delete applied.clickThroughForward
         return
     }
   }
@@ -193,6 +204,7 @@ export function createOverlayReconciler<D extends DisplayInfo>(ports: OverlayRec
       forceReanchor: firstDisplayPass,
       reassert: episode,
       barMinHeight: ports.barMinHeight,
+      target: ports.target?.pinned() ?? null,
       topEdgePosition: ports.topEdgePosition
     })
     applying = true
@@ -278,6 +290,7 @@ export function createOverlayReconciler<D extends DisplayInfo>(ports: OverlayRec
       ports.powerMonitor.on(event, listener)
       unsubscribers.push(() => ports.powerMonitor.removeListener(event, listener))
     }
+    ports.target?.onChange(() => trigger('display'))
     for (const event of SCREEN_EVENTS) {
       const listener = (): void => trigger('display')
       ports.screen.on(event, listener)

@@ -1,15 +1,42 @@
 import type { CalendarEvent, CalendarTodayResult } from '@shared/ipc'
+import { classifyExternalMeeting, type ExternalMeetingInfo } from '@shared/mantu-domains'
 import { BoundedSet } from '../bounded-set'
+import { AUTOSTART_EARLY_MS, AUTOSTART_GRACE_MS } from './meeting-autostart'
+
+export { bindMeetingAutoStartHost } from './meeting-autostart-host'
 
 const CACHE_TTL_MS = 30_000
 const NEGATIVE_TTL_MS = 5 * 60_000
-const WINDOW_MS = 60_000
+/** Fires when the meeting actually starts (T = 0, with a 10 s lead for poll alignment). */
+export const START_ALERT_WINDOW_MS = 10_000
 const TOO_LATE_MS = -30_000
-const NOW_MS = 5_000
+// A landing past the 30 s grace still reminds until this far past the start, matching late-join recovery.
+const LATE_JOIN_MS = 60_000
+/** 5-minute external pre-meeting recap lead window (T - 5 min down to T - 1 min). */
+export const EXTERNAL_PREBRIEF_LEAD_MS = 5 * 60_000
+export const EXTERNAL_PREBRIEF_FLOOR_MS = 60_000
 
-/** The notification body from the real time left (D2-9, D9-5): never a fixed "1 minute". */
+const START_ALERT_TITLE = 'Meeting starting now'
+
+/** The notification body from the real time left (D2-9, D9-5): says starting now at T = 0. */
 export function meetingAlertBody(subject: string, msUntil: number): string {
-  return msUntil <= NOW_MS ? `${subject} is starting now` : `${subject} starts in less than a minute`
+  return msUntil <= START_ALERT_WINDOW_MS ? `${subject} is starting now` : `${subject} starts in less than a minute`
+}
+
+function isPrivateOrConfidential(ev: CalendarEvent): boolean {
+  if (ev.isPrivate === true) return true
+  const sensitivity = (ev as { sensitivity?: unknown }).sensitivity
+  if (typeof sensitivity === 'string') {
+    const normalized = sensitivity.trim().toLowerCase()
+    if (normalized === 'private' || normalized === 'confidential') return true
+  }
+  return false
+}
+
+function attendeesForClassification(ev: CalendarEvent): readonly { name?: string; email?: string }[] | undefined {
+  if (Array.isArray(ev.attendeeList)) return ev.attendeeList
+  if (Array.isArray(ev.attendees)) return ev.attendees as unknown as readonly { name?: string; email?: string }[]
+  return undefined
 }
 
 export interface MeetingAlertDeps {
@@ -17,63 +44,228 @@ export interface MeetingAlertDeps {
   /** The meetingNotifications setting and OS support for notifications. */
   enabled: () => boolean
   requireAuth: () => boolean
+  /** Main's auth identity generation (auth.ts authSessionGeneration): it moves on every sign-out and sign-in. */
+  authGeneration: () => number
   /** The same Graph rate gate the IPC path uses. */
   denyIfLimited: () => boolean
   timeZone: () => string
   fetchToday: (tz: string) => Promise<CalendarTodayResult>
   /** Shows the OS notification; clicking it reveals the overlay and starts nothing. */
   notify: (title: string, body: string) => void
+  /** Signed-in user's own domain(s) considered internal alongside Mantu Group and all its brands. */
+  ownDomains?: () => readonly string[]
+  /** Fired once at T - 5 min for non-private meetings with external attendees. */
+  onExternalPreBrief?: (ev: CalendarEvent, info: ExternalMeetingInfo) => void | Promise<void>
+  /** The meetingAutoRecord setting. The tick also runs for it when meeting alerts are off. */
+  autoStartEnabled?: () => boolean
+  /** Called once per event, on the first poll where its start (within the late-join grace) has been reached. */
+  onEventStart?: (ev: CalendarEvent) => void
   warn: (message: string, error?: unknown) => void
+}
+
+function remindLateJoin(
+  events: CalendarEvent[],
+  flightStart: number,
+  landed: number,
+  notifiedKeys: BoundedSet<string>,
+  notify: MeetingAlertDeps['notify']
+): void {
+  if (!Number.isFinite(flightStart) || !Number.isFinite(landed) || landed <= flightStart) return
+  for (const ev of events) {
+    if (!ev.start) continue
+    const startMs = Date.parse(ev.start)
+    if (!Number.isFinite(startMs)) continue
+    const lateBy = landed - startMs
+    const pastGrace = -TOO_LATE_MS
+    if (lateBy <= pastGrace || lateBy > LATE_JOIN_MS) continue
+    // Landing is already past the grace, so this only keeps a fetch that started before the grace closed.
+    if (flightStart >= startMs + pastGrace) continue
+    const key = `${ev.subject}@${ev.start}`
+    if (notifiedKeys.has(key)) continue
+    notifiedKeys.add(key)
+    notify(START_ALERT_TITLE, meetingAlertBody(ev.subject, startMs - landed))
+  }
 }
 
 /**
  * One tick of the meeting notifier, run on main's 30 s interval (the timer stays in index.ts). Owns the
- * agenda cache, the previous-poll edge trigger and the dedupe set. A consent failure, an error or a thrown
- * fetch is remembered for five minutes, so an unavailable calendar is not re-requested every tick (D9-6).
+ * agenda cache, the previous-poll edge trigger and the dedupe sets, all bound to the auth generation.
+ * Dual-stage schedule:
+ *  - T - 5 min (300 s down to 60 s): external-only pre-meeting recap via `onExternalPreBrief`.
+ *  - T = 0 (10 s lead down to 30 s grace + 60 s in-flight late-join): "Meeting starting now" alert for all meetings.
  */
 export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> {
   let cache: { events: CalendarEvent[]; ts: number } | null = null
   let backoffUntil = 0
   let prevPollMs = 0
+  let ownerGen: number | null = null
   // Bounded: the notifier polls for the life of the process.
   const notifiedKeys = new BoundedSet<string>(1_000)
+  const startedKeys = new BoundedSet<string>(1_000)
+  const preBriefKeys = new BoundedSet<string>(1_000)
+  // One fetch at a time per owner. 0 means idle. A newer owner may run beside an older fetch.
+  let activeFlight = 0
+  let nextFlight = 0
+  let queuedFlight = 0
+  let queuedNows: number[] = []
 
-  async function todaysEvents(now: number): Promise<CalendarEvent[]> {
+  /** Everything remembered here belongs to one owner: a new generation (sign-out, sign-in) starts over. */
+  function bindOwner(gen: number): void {
+    if (gen === ownerGen) return
+    ownerGen = gen
+    cache = null
+    backoffUntil = 0
+    prevPollMs = 0
+    notifiedKeys.clear()
+    startedKeys.clear()
+    preBriefKeys.clear()
+  }
+
+  async function todaysEvents(now: number, gen: number): Promise<CalendarEvent[]> {
+    if (!deps.requireAuth()) return []
     if (cache && now - cache.ts <= CACHE_TTL_MS) return cache.events
-    if (now < backoffUntil || !deps.requireAuth() || deps.denyIfLimited()) return []
+    if (now < backoffUntil || deps.denyIfLimited()) return []
+    // The owner may change while the fetch is out; a result from the previous owner is neither kept nor announced.
     try {
       const res = await deps.fetchToday(deps.timeZone())
+      if (deps.authGeneration() !== gen) return []
       if (res.ok && res.events) {
         cache = { events: res.events, ts: now }
         return res.events
       }
       backoffUntil = now + NEGATIVE_TTL_MS
     } catch (e) {
+      if (deps.authGeneration() !== gen) return []
       backoffUntil = now + NEGATIVE_TTL_MS
       deps.warn('[meeting-notifier] tick failed:', e instanceof Error ? e.message : String(e))
     }
     return []
   }
 
-  return async () => {
-    if (!deps.enabled()) return
-    const now = deps.now()
-    const events = await todaysEvents(now)
-    const prev = prevPollMs
-    prevPollMs = now
+  function rememberPoll(flight: number, at: number): void {
+    if (queuedFlight !== flight) {
+      queuedFlight = flight
+      queuedNows = []
+    }
+    queuedNows.push(at)
+  }
+
+  function takeQueued(flight: number): number[] {
+    if (queuedFlight !== flight || queuedNows.length === 0) return []
+    const taken = queuedNows
+    queuedNows = []
+    return taken
+  }
+
+  function announce(events: CalendarEvent[], now: number, prev: number): void {
+    if (!Number.isFinite(now)) return
+    const alertOn = deps.enabled()
+    const autoStartOn = deps.autoStartEnabled?.() === true
     for (const ev of events) {
       if (!ev.start) continue
       const startMs = Date.parse(ev.start)
-      if (Number.isNaN(startMs)) continue
-      // Edge trigger: fire on the first poll where the 60 s mark has been crossed, whatever the poll jitter.
+      if (!Number.isFinite(startMs)) continue
       const msUntil = startMs - now
-      if (msUntil < TOO_LATE_MS || msUntil > WINDOW_MS) continue
       const prevMsUntil = prev > 0 ? startMs - prev : Number.POSITIVE_INFINITY
-      if (prevMsUntil <= WINDOW_MS) continue
       const key = `${ev.subject}@${ev.start}`
+
+      // Stage 1: T - 5 min external-only pre-meeting recap (skips internal and private/confidential events).
+      if (
+        alertOn &&
+        deps.onExternalPreBrief &&
+        msUntil <= EXTERNAL_PREBRIEF_LEAD_MS &&
+        msUntil > EXTERNAL_PREBRIEF_FLOOR_MS &&
+        !ev.allDay &&
+        !isPrivateOrConfidential(ev) &&
+        !preBriefKeys.has(key)
+      ) {
+        const info = classifyExternalMeeting(attendeesForClassification(ev), deps.ownDomains?.())
+        if (info.isExternal) {
+          preBriefKeys.add(key)
+          try {
+            const pending = deps.onExternalPreBrief(ev, info)
+            if (pending && typeof (pending as Promise<void>).catch === 'function') {
+              void (pending as Promise<void>).catch((e) =>
+                deps.warn('[meeting-notifier] external pre-brief failed:', e instanceof Error ? e.message : String(e))
+              )
+            }
+          } catch (e) {
+            deps.warn('[meeting-notifier] external pre-brief failed:', e instanceof Error ? e.message : String(e))
+          }
+        }
+      }
+
+      // Auto-record edge at meeting start.
+      const inStartWindow = msUntil <= AUTOSTART_EARLY_MS && msUntil >= -AUTOSTART_GRACE_MS
+      if (autoStartOn && inStartWindow && prevMsUntil > AUTOSTART_EARLY_MS) {
+        if (!startedKeys.has(key)) {
+          startedKeys.add(key)
+          try {
+            deps.onEventStart?.(ev)
+          } catch (e) {
+            deps.warn('[meeting-notifier] auto start failed:', e instanceof Error ? e.message : String(e))
+          }
+        }
+      }
+
+      // Stage 2: T = 0 start alert (edge trigger on first poll crossing START_ALERT_WINDOW_MS).
+      if (!alertOn || msUntil < TOO_LATE_MS || msUntil > START_ALERT_WINDOW_MS) continue
+      if (prevMsUntil <= START_ALERT_WINDOW_MS) continue
       if (notifiedKeys.has(key)) continue
       notifiedKeys.add(key)
-      deps.notify('Meeting starting soon', meetingAlertBody(ev.subject, msUntil))
+      deps.notify(START_ALERT_TITLE, meetingAlertBody(ev.subject, msUntil))
+    }
+  }
+
+  return async () => {
+    const alertOn = deps.enabled()
+    const autoStartOn = deps.autoStartEnabled?.() === true
+    if (!alertOn && !autoStartOn) return
+    const now = deps.now()
+    const gen = deps.authGeneration()
+    // Same owner, fetch already out: keep this poll time and do not hit Graph again.
+    if (activeFlight !== 0 && ownerGen !== null && gen === ownerGen) {
+      rememberPoll(activeFlight, now)
+      return
+    }
+
+    const flight = ++nextFlight
+    try {
+      bindOwner(gen)
+      // Captured before the await so a later poll cannot classify this crossing as already seen.
+      const prevAtStart = prevPollMs
+      activeFlight = flight
+      queuedFlight = flight
+      queuedNows = []
+      const events = await todaysEvents(now, gen)
+      const sameOwner = (): boolean => activeFlight === flight && deps.authGeneration() === gen
+      if (!sameOwner()) return
+      const landed = deps.now()
+      const times = [now, ...takeQueued(flight)]
+      if (Number.isFinite(landed) && !times.includes(landed)) times.push(landed)
+      times.sort((a, b) => a - b)
+      const seen = new Set<number>()
+      let prev = prevAtStart
+      for (const pollNow of times) {
+        if (!Number.isFinite(pollNow) || seen.has(pollNow)) continue
+        seen.add(pollNow)
+        if (!sameOwner()) return
+        const edgePrev = prev
+        prev = Math.max(prev, pollNow)
+        prevPollMs = Math.max(prevPollMs, pollNow)
+        announce(events, pollNow, edgePrev)
+        if (!sameOwner()) return
+      }
+      if (!sameOwner()) return
+      if (deps.enabled()) remindLateJoin(events, now, landed, notifiedKeys, deps.notify)
+    } finally {
+      if (activeFlight === flight) {
+        activeFlight = 0
+        if (queuedFlight === flight) {
+          queuedFlight = 0
+          queuedNows = []
+        }
+      }
     }
   }
 }

@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { ENTITLEMENT_IPC } from '@shared/entitlement-ipc'
+import { IPC } from '@shared/ipc'
 import { registerOperatorReportingIpc, SIGNED_OUT_PLAN } from './operator-reporting-ipc'
 
 type Handler = (event: unknown) => unknown
@@ -19,6 +20,29 @@ function register(over: { requireAuth?: () => boolean; assertMainWindow?: () => 
   })
   return { handlers, assertMainWindow, livePlan }
 }
+
+describe('operator reporting status IPC', () => {
+  it('returns status, origin and state, and drops the explicit-clear flag', () => {
+    const handlers = new Map<string, Handler>()
+    registerOperatorReportingIpc({
+      ipcMain: { handle: (channel: string, fn: Handler) => void handlers.set(channel, fn) } as never,
+      assertMainWindow: () => undefined,
+      snapshot: () => ({
+        status: 'not-configured',
+        origin: null,
+        state: 'unenrolled',
+        operatorAddressCleared: true
+      }),
+      requireAuth: () => true,
+      planSnapshot: () => SIGNED_OUT_PLAN
+    })
+    expect(handlers.get(IPC.operatorReportingStatus)?.({})).toEqual({
+      status: 'not-configured',
+      origin: null,
+      state: 'unenrolled'
+    })
+  })
+})
 
 describe('operator plan IPC (G79)', () => {
   it('plan channel asserts the main window', () => {

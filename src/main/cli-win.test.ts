@@ -316,24 +316,6 @@ describe('isCmdShim / cmdShimSpawn / resolveSpawnTarget — Windows shim launch 
     else process.env.SystemRoot = savedSystemRoot
   })
 
-  it('ignores a planted SystemRoot and still pins cmd.exe under \\Windows\\System32', () => {
-    const savedComSpec = process.env.ComSpec
-    const savedSystemRoot = process.env.SystemRoot
-    const savedWindir = process.env.windir
-    delete process.env.ComSpec
-    process.env.SystemRoot = 'C:\\Users\\Public\\evil'
-    process.env.windir = 'C:\\Users\\Public\\evil'
-    const command = cmdShimSpawn('C:\\npm\\claude.cmd', []).command
-    expect(command).toMatch(/^[A-Za-z]:\\Windows\\System32\\cmd\.exe$/i)
-    expect(command.toLowerCase()).not.toContain('evil')
-    if (savedComSpec !== undefined) process.env.ComSpec = savedComSpec
-    else delete process.env.ComSpec
-    if (savedSystemRoot === undefined) delete process.env.SystemRoot
-    else process.env.SystemRoot = savedSystemRoot
-    if (savedWindir === undefined) delete process.env.windir
-    else process.env.windir = savedWindir
-  })
-
   it('falls back to the System32 path when ComSpec is set but not absolute (untrustworthy relative name)', () => {
     const savedComSpec = process.env.ComSpec
     const savedSystemRoot = process.env.SystemRoot
@@ -344,6 +326,56 @@ describe('isCmdShim / cmdShimSpawn / resolveSpawnTarget — Windows shim launch 
     else process.env.ComSpec = savedComSpec
     if (savedSystemRoot === undefined) delete process.env.SystemRoot
     else process.env.SystemRoot = savedSystemRoot
+  })
+
+  it.each([
+    ['a planted SystemRoot', { SystemRoot: 'C:\\Users\\Public\\evil', windir: 'C:\\Users\\Public\\evil' }],
+    ['a UNC SystemRoot', { SystemRoot: '\\\\attacker\\share\\Windows', windir: '\\\\attacker\\share\\Windows' }],
+    ['a SystemRoot and windir disagreement', { SystemRoot: 'D:\\Windows', windir: 'C:\\Windows' }]
+  ])('cmd.exe ignores %s and uses C:\\Windows\\System32\\cmd.exe', (_name, env) => {
+    const saved = {
+      ComSpec: process.env.ComSpec,
+      SystemRoot: process.env.SystemRoot,
+      windir: process.env.windir,
+      SystemDrive: process.env.SystemDrive
+    }
+    delete process.env.ComSpec
+    Object.assign(process.env, env)
+    try {
+      expect(cmdShimSpawn('C:\\npm\\claude.cmd', []).command).toBe('C:\\Windows\\System32\\cmd.exe')
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    }
+  })
+
+  it('keeps ComSpec only when it is the validated System32 cmd.exe', () => {
+    const saved = {
+      ComSpec: process.env.ComSpec,
+      SystemRoot: process.env.SystemRoot,
+      windir: process.env.windir,
+      SystemDrive: process.env.SystemDrive
+    }
+    process.env.SystemRoot = 'C:\\Windows'
+    process.env.windir = 'C:\\Windows'
+    process.env.SystemDrive = 'C:'
+    try {
+      process.env.ComSpec = 'C:\\Temp\\cmd.exe'
+      expect(cmdShimSpawn('C:\\npm\\claude.cmd', []).command).toBe('C:\\Windows\\System32\\cmd.exe')
+      // On macOS path.isAbsolute treats only a leading slash as absolute, so a Windows path would
+      // already fall back. A POSIX-absolute ComSpec is the case this host still accepts today.
+      process.env.ComSpec = '/tmp/cmd.exe'
+      expect(cmdShimSpawn('C:\\npm\\claude.cmd', []).command).toBe('C:\\Windows\\System32\\cmd.exe')
+      process.env.ComSpec = 'C:\\Windows\\System32\\cmd.exe'
+      expect(cmdShimSpawn('C:\\npm\\claude.cmd', []).command).toBe('C:\\Windows\\System32\\cmd.exe')
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    }
   })
 
   it('rejects an arg containing a double-quote (cmd.exe argv-injection guard)', () => {

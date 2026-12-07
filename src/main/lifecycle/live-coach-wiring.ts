@@ -1,0 +1,305 @@
+import type { App, IpcMain } from 'electron'
+import type { BriefService } from '../features/live-coach/brief-service'
+import { readSavedBrainConnection } from '../features/brain-connections/read-live'
+import { createCoachSources } from '../features/live-coach/coach-sources'
+import type { CustomMcpService } from '../features/custom-mcp/custom-mcp-service'
+import type { CustomMcpRegistry } from '../features/custom-mcp/registry'
+import { buildBrainContextWithSources } from '../brain/context'
+import { syncAgendaMemoryIfDue } from '../brain/agenda-memory'
+import { calendarPastHistoryForBrain } from '../calendar'
+import { brainLookupFrom, gatherCoachGrounding } from '../features/live-coach/coach-brain-context'
+import { coachScreenTerms, withScreenTerms } from '../features/live-coach/coach-screen-terms'
+import { activeScreenRing } from '../features/screen-ocr/screen-ring'
+import { coachModelReady, createCoachAnalyzeFn, type CoachCallDeps } from '../features/live-coach/coach-call'
+import { registerCoachEdgeIpc, revokeCoachSurface } from '../ipc/coach-edge-ipc'
+import { displayTarget } from '../display-target-runtime'
+import { createCoachConsent, type CoachConsent } from '../features/live-coach/consent-store'
+import type { QaHarness } from '../features/live-coach/qa-harness'
+import { loadQaHarness } from '../features/live-coach/qa-harness-loader'
+import { createProductionBrief, seedBrainIntoProfile } from './live-coach-brief-wiring'
+import {
+  consentForRecording,
+  isRecordingMeetingKey,
+  onRecordingEnded,
+  recordingStartedAt
+} from '../features/live-coach/recording-session'
+import { registerCompanyIntelIpc } from '../ipc/company-intel-ipc'
+import { registerLiveCoachIpc } from '../ipc/live-coach-ipc'
+import { createProductionCoachContext } from '../features/live-coach/meeting-context-wiring'
+import { createIntelPipeline } from '../features/company-intel/pipeline'
+import { adminIntelContact } from '../features/company-intel/contact'
+import { createCompanyIntel, type CompanyIntel } from '../features/company-intel/service'
+import { adminManagedContent } from '../store'
+import { createIntelSummarise } from '../features/company-intel/summarise'
+import { authSessionGeneration, authStatus } from '../auth'
+import type { AuthorizeSender } from '../ipc/sender-auth'
+import { decryptSecret, encryptSecret } from '../secrets'
+import type { OwnerSessionAuthority } from './owner-session-authority'
+
+export interface LiveCoachWiringDeps {
+  ipcMain: Pick<IpcMain, 'handle'>
+  authorizeSender: AuthorizeSender
+  requireAuth(): boolean
+  /** Resolved on every check: the provider seam reads live settings and keys. */
+  providerDeps(): CoachCallDeps
+  /** The organisation's coaching switch (the same source as `coaching` in the governance status). */
+  coachingAllowed(): boolean
+  /** Org-level coaching allowance (without requiring the per-user liveCoach toggle), used for Settings intel preview. */
+  orgCoachingAllowed?(): boolean
+  /** True only when the policy is readable and turns coaching off; the renderer hides the coach then. */
+  coachingOff(): boolean
+  /** What the consent store and the QA harness decision are built from, so the caller passes one dependency. */
+  host: {
+    app: Pick<App, 'getPath' | 'isPackaged'>
+    ownerSession: Pick<OwnerSessionAuthority, 'currentOwnerKey' | 'currentTenantKey'> &
+      Partial<Pick<OwnerSessionAuthority, 'onRevoked'>>
+  }
+  /** Test seams: a stand-in consent store, and the environment the harness flag and the QA profile folder are read from. */
+  consent?: CoachConsent
+  env?: { METIS_COACH_HARNESS?: string; ASKTOTO_USERDATA?: string }
+  /**
+   * The custom connections the coach may read from, once the person switches one on for it. Without it the coach has
+   * no connections and the sources channels are not registered.
+   */
+  customMcp?: { registry: Pick<CustomMcpRegistry, 'list'>; service: Pick<CustomMcpService, 'callTool'> }
+  /** Test seam: a stand-in company intel. Without it the production one is built (every source off until switched on). */
+  intel?: CompanyIntel
+  /** Test seam: a stand-in brief. Without it the production brief and its T-10 timer are built on first need. */
+  brief?: BriefService
+  /** Test seam: monotonic clock for the on-device screen-term budget (defaults to performance.now). */
+  screenClock?: () => number
+}
+
+/**
+ * Registers the live coach model check and its consent behind the shared sender authorizer. Hangs off
+ * `createOwnerSessionWiring`, so index.ts gains no lines. The provider seam is the one live translation uses. Nothing
+ * live runs without a recorded yes, and the QA harness exists only in an unpackaged build started with its flag.
+ */
+export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
+  const { ipcMain, authorizeSender, requireAuth, host } = deps
+  // The page names the meeting key, so a decision counts only inside the recording main owns. The QA harness has no
+  // recording of its own: once it is loaded its meeting may be asked, and only then.
+  let harnessLoaded = false
+  const consent = consentForRecording(
+    deps.consent ??
+      createCoachConsent(host.app.getPath('userData'), host.ownerSession, { seal: encryptSecret, open: decryptSecret }),
+    () => (harnessLoaded ? 0 : recordingStartedAt()),
+    (meetingKey) => harnessLoaded || isRecordingMeetingKey(meetingKey)
+  )
+  let harness: QaHarness | null = null
+  // Company intel: nothing is read or fetched unless the coach and a source are on. The global fetch is the one the
+  // egress guard wraps, so the managed allowlist applies to it.
+  const intel =
+    deps.intel ??
+    createCompanyIntel({
+      pipeline: createIntelPipeline({
+        settings: () => {
+          const s = deps.providerDeps().getSettings()
+          return {
+            liveCoach: s.liveCoach,
+            companyIntelSources: s.companyIntelSources,
+            companyIntelFeeds: s.companyIntelFeeds
+          }
+        },
+        // The SEC's contact address comes from the admin policy only, never from a setting a person can change.
+        contact: () => adminIntelContact(adminManagedContent),
+        fetchFn: (url, init) => fetch(url, init),
+        now: Date.now,
+        summarise: (items) => createIntelSummarise(deps.providerDeps())(items)
+      }),
+      ownDomains: () => {
+        const domain = authStatus().email?.split('@')[1]?.toLowerCase()
+        return domain ? [domain] : []
+      }
+    })
+  const coachContext = createProductionCoachContext({
+    harnessCalendar: () => harness?.calendar() ?? null,
+    heldNews: () => {
+      const held = intel.held()
+      if (!held) return null
+      return {
+        company: held.company,
+        items: held.bullets.map((bullet) => ({
+          text: bullet.text,
+          source: bullet.sourceName,
+          sourceId: bullet.sourceId,
+          date: bullet.date
+        }))
+      }
+    }
+  })
+  let lastContextWarmKey: string | null = null
+  // What was fetched for a meeting does not outlive it: the owner signing out or changing, or that call ending.
+  host.ownerSession.onRevoked?.((_ref, reason) => {
+    if (reason === 'sign-out' || reason === 'auth-changed') {
+      lastContextWarmKey = null
+      intel.reset()
+      revokeCoachSurface()
+      coachContext.reset()
+    }
+  })
+  onRecordingEnded((meeting) => {
+    lastContextWarmKey = null
+    intel.end(meeting)
+  })
+  // Pre-warm both company intel (news, investments, filings, job boards) and coach context (previous meetings,
+  // people we met from their company, open deals) before the call so nothing needs to search during the call.
+  const prewarmForMeeting = async (meeting: {
+    startMs: number
+    endMs?: number
+    title: string
+    domains?: string[]
+  }): Promise<void> => {
+    await intel
+      .prefetch({
+        startMs: meeting.startMs,
+        endMs: meeting.endMs,
+        title: meeting.title,
+        attendeeDomains: meeting.domains ?? []
+      })
+      .catch(() => undefined)
+    // Refresh coachContext after intel finishes so the cached snapshot already includes held news & job openings,
+    // without disturbing an already-live recording's pinned context or repeating identical T-30 -> T-10 disk reloads.
+    const warmKey = `${Math.trunc(meeting.startMs)}:${intel.held()?.generatedAtMs ?? 0}`
+    if (recordingStartedAt() === null && !harness?.callLive() && lastContextWarmKey !== warmKey) {
+      lastContextWarmKey = warmKey
+      coachContext.reset()
+      await coachContext.get().catch(() => undefined)
+    }
+  }
+  // The production brief is built once; its timer then runs until the app quits.
+  let production: BriefService | null = null
+  const productionBrief = (): BriefService =>
+    (production ??= createProductionBrief({
+      app: host.app,
+      ownerSession: host.ownerSession,
+      requireAuth,
+      coachingAllowed: deps.coachingAllowed,
+      harnessCalendar: () => harness?.calendar() ?? null,
+      harnessCallLive: () => harness?.callLive() ?? false,
+      onMeetingPrewarm: prewarmForMeeting,
+      onMeetingDue: prewarmForMeeting
+    }).service)
+  const brief: BriefService = deps.brief ?? {
+    get: async (k) => productionBrief().get(k),
+    refresh: async (k) => productionBrief().refresh(k),
+    inProgress: async (k) => productionBrief().inProgress(k),
+    inProgressInfo: (k) =>
+      productionBrief().inProgressInfo?.(k) ?? Promise.resolve({ inProgress: false, plannedEndMs: null })
+  }
+  registerLiveCoachIpc({
+    ipcMain,
+    authorizeSender,
+    requireAuth,
+    analyze: (request, signal) => {
+      const callDeps = deps.providerDeps()
+      return createCoachAnalyzeFn(callDeps, {
+        gather: (input) =>
+          gatherCoachGrounding(input, {
+            now: () => Date.now(),
+            redact: (text) => callDeps.redactSecrets(text),
+            intelHeld: () => {
+              const held = intel.held()
+              if (!held) return null
+              return {
+                company: held.company,
+                bullets: held.bullets.map((b) => ({ text: b.text, sourceName: b.sourceName, date: b.date }))
+              }
+            },
+            expandQuery: (query) => {
+              try {
+                const settings = callDeps.getSettings()
+                // Fresh screen words steer this on-device lookup only; they never reach the prompt or a log.
+                const terms = coachScreenTerms({
+                  settings: () => settings,
+                  coachingAllowed: deps.coachingAllowed,
+                  recent: () => activeScreenRing()?.recent() ?? null,
+                  now: Date.now,
+                  clock: deps.screenClock
+                })
+                return withScreenTerms(query, terms)
+              } catch {
+                return query
+              }
+            },
+            brainSearch: async (query) => {
+              try {
+                const s = callDeps.getSettings()
+                try {
+                  void syncAgendaMemoryIfDue(s, () => calendarPastHistoryForBrain(Date.now())).catch(() => undefined)
+                } catch {
+                  /* non-fatal background agenda sync */
+                }
+                return brainLookupFrom(await buildBrainContextWithSources(s, query))
+              } catch {
+                return { ok: false, reason: 'failed' }
+              }
+            }
+          })
+      })(request, signal)
+    },
+    modelReady: () => coachModelReady(deps.providerDeps()),
+    coachingAllowed: deps.coachingAllowed,
+    coachingOff: deps.coachingOff,
+    consent,
+    brief,
+    context: coachContext,
+    ...(deps.customMcp
+      ? {
+          sources: createCoachSources({
+            registry: deps.customMcp.registry,
+            service: deps.customMcp.service,
+            settings: () => {
+              const s = deps.providerDeps().getSettings()
+              return {
+                liveCoach: s.liveCoach,
+                liveCoachSources: s.liveCoachSources,
+                redactSensitive: s.redactSensitive,
+                mcpConnections: s.mcpConnections
+              }
+            },
+            redact: (text) => deps.providerDeps().redactSecrets(text),
+            readBrain: readSavedBrainConnection
+          })
+        }
+      : {})
+  })
+  registerCompanyIntelIpc({
+    ipcMain,
+    authorizeSender,
+    requireAuth,
+    coachingAllowed: deps.coachingAllowed,
+    testAllowed: deps.orgCoachingAllowed ?? deps.coachingAllowed,
+    consent,
+    intel
+  })
+  // The right-edge coach window: it exists only while the coach is switched on, and is fed by the overlay.
+  registerCoachEdgeIpc({
+    ipcMain,
+    authorizeSender,
+    display: displayTarget,
+    sessionGeneration: authSessionGeneration,
+    signedIn: () => authStatus().signedIn
+  })
+  // The timer has to run before anyone asks, so the production brief is built now.
+  if (!deps.brief) {
+    try {
+      productionBrief()
+    } catch {
+      // The brief then answers unavailable on every ask; the coach itself is unaffected.
+    }
+  }
+  // The harness and its seed are part of every build. They are unreachable unless the build is unpackaged and started
+  // with the flag, and the seed also needs a profile folder: all checked before any channel is registered or written.
+  const env = deps.env ?? process.env
+  const qa = loadQaHarness({ isPackaged: host.app.isPackaged, flag: env.METIS_COACH_HARNESS })
+  if (!qa) return
+  harnessLoaded = true
+  harness = qa
+  qa.register({
+    ipcMain,
+    authorizeSender,
+    requireAuth,
+    ...(env.ASKTOTO_USERDATA?.trim() ? { seedBrain: (fixture) => seedBrainIntoProfile(fixture, env) } : {})
+  })
+}

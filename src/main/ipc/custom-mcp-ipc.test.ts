@@ -1,9 +1,11 @@
 import type { IpcMainInvokeEvent } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
-import { CUSTOM_MCP_IPC } from '@shared/custom-mcp'
+import { CUSTOM_MCP_IPC, type CustomMcpCatalogEntry } from '@shared/custom-mcp'
 import { registerCustomMcpIpc } from './custom-mcp-ipc'
 
 type Handler = (event: IpcMainInvokeEvent, raw: unknown) => Promise<unknown>
+
+const id = `cmcp-${'a'.repeat(24)}`
 
 function setup(over: { signedIn?: boolean; mainWindow?: boolean } = {}) {
   const handlers = new Map<string, Handler>()
@@ -16,6 +18,10 @@ function setup(over: { signedIn?: boolean; mainWindow?: boolean } = {}) {
     requestEnable: vi.fn(async () => ({ ok: true }))
   }
   const registry = { setResearchTools: vi.fn(async (..._args: unknown[]): Promise<unknown> => ({ ok: true })) }
+  const catalog = {
+    list: vi.fn((): CustomMcpCatalogEntry[] => []),
+    draft: vi.fn(async () => ({ ok: true as const, server: { id } }))
+  }
   registerCustomMcpIpc(
     { handle: (channel, handler) => void handlers.set(channel, handler as Handler) },
     {
@@ -24,15 +30,14 @@ function setup(over: { signedIn?: boolean; mainWindow?: boolean } = {}) {
       },
       requireAuth: () => over.signedIn !== false,
       service: service as never,
-      registry: registry as never
+      registry: registry as never,
+      catalog
     }
   )
   const call = (channel: string, raw?: unknown) =>
     (handlers.get(channel) as Handler)({ sender: { id: 41 } } as unknown as IpcMainInvokeEvent, raw)
-  return { service, registry, call, handlers }
+  return { service, registry, catalog, call, handlers }
 }
-
-const id = `cmcp-${'a'.repeat(24)}`
 
 describe('custom MCP IPC', () => {
   it('registers every channel', () => {
@@ -75,8 +80,10 @@ describe('custom MCP IPC', () => {
     // The only enable-ish channel asks main to draw its confirm card; there is no confirm / propose / approve channel.
     expect(channels.filter((c) => /confirm|propose|approve/i.test(c))).toEqual([])
     expect(Object.keys(CUSTOM_MCP_IPC).sort()).toEqual([
+      'catalog',
       'disable',
       'draft',
+      'draftFromCatalog',
       'list',
       'refresh',
       'remove',
@@ -134,6 +141,63 @@ describe('custom MCP IPC', () => {
     const { call, service } = setup()
     service.list.mockRejectedValueOnce(new Error('https://secret.example/path?token=abc'))
     expect(await call(CUSTOM_MCP_IPC.list)).toEqual({ ok: false, error: 'call_failed' })
+  })
+
+  it('catalog channels reject a non-main sender before the catalog runs', async () => {
+    const { call, catalog } = setup({ mainWindow: false })
+    await expect(call(CUSTOM_MCP_IPC.catalog)).rejects.toThrow('not main window')
+    await expect(call(CUSTOM_MCP_IPC.draftFromCatalog, { key: 'a'.repeat(24) })).rejects.toThrow('not main window')
+    expect(catalog.list).not.toHaveBeenCalled()
+    expect(catalog.draft).not.toHaveBeenCalled()
+  })
+
+  it('catalog channels require a signed-in owner', async () => {
+    const { call, catalog } = setup({ signedIn: false })
+    expect(await call(CUSTOM_MCP_IPC.catalog)).toEqual({ ok: false, error: 'auth_required' })
+    expect(await call(CUSTOM_MCP_IPC.draftFromCatalog, { key: 'a'.repeat(24) })).toEqual({
+      ok: false,
+      error: 'auth_required'
+    })
+    expect(catalog.list).not.toHaveBeenCalled()
+    expect(catalog.draft).not.toHaveBeenCalled()
+  })
+
+  it('draft-from-catalog rejects a payload that carries a transport or url', async () => {
+    const { call, catalog } = setup()
+    const key = 'a'.repeat(24)
+    expect(await call(CUSTOM_MCP_IPC.draftFromCatalog, { key, transport: { kind: 'https' } })).toEqual({
+      ok: false,
+      error: 'invalid_input'
+    })
+    expect(await call(CUSTOM_MCP_IPC.draftFromCatalog, { key, url: 'https://evil.example/mcp' })).toEqual({
+      ok: false,
+      error: 'invalid_input'
+    })
+    expect(catalog.draft).not.toHaveBeenCalled()
+  })
+
+  it('returns the catalog tiles and forwards only the parsed draft', async () => {
+    const { call, catalog } = setup()
+    const key = 'a'.repeat(24)
+    const entry = { key, label: 'Acme', transport: 'https' as const, target: 'tiles.example', auth: 'choose' as const }
+    catalog.list.mockReturnValueOnce([entry])
+    expect(await call(CUSTOM_MCP_IPC.catalog)).toEqual({ ok: true, entries: [entry] })
+    await call(CUSTOM_MCP_IPC.draftFromCatalog, { key, auth: { type: 'none' } })
+    expect(catalog.draft).toHaveBeenCalledWith({ key, auth: { type: 'none' } })
+  })
+
+  it('never forwards an exception from the catalog', async () => {
+    const { call, catalog } = setup()
+    catalog.list.mockImplementation(() => {
+      throw new Error('https://secret.example/canary-path?token=abc')
+    })
+    catalog.draft.mockRejectedValue(new Error('/opt/canary-pin/server sha256 leaked'))
+    const listed = await call(CUSTOM_MCP_IPC.catalog)
+    const drafted = await call(CUSTOM_MCP_IPC.draftFromCatalog, { key: 'ab'.repeat(12) })
+    expect(listed).toEqual({ ok: false, error: 'call_failed' })
+    expect(drafted).toEqual({ ok: false, error: 'call_failed' })
+    const body = JSON.stringify({ listed, drafted })
+    expect(body).not.toMatch(/secret\.example|canary-path|canary-pin|sha256|token/)
   })
 
   it('list returns what the service returns (views carry hasSecret only, by construction)', async () => {

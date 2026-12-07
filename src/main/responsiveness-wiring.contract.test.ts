@@ -30,7 +30,11 @@ describe('ask seams in index.ts', () => {
     expect(body).toMatch(
       /if \(!gotToken\) \{\r?\n\s*ttftMs = Date\.now\(\) - startedAt\r?\n(?:.*\r?\n)*?\s*askTiming\.firstVisible\(req\.id\)/
     )
-    expect(indexSrc.match(/askTiming\.firstVisible\(/g)).toHaveLength(1)
+    expect(body.match(/askTiming\.firstVisible\(/g)).toHaveLength(1)
+    // Beyond paint(), only the two non-streaming fast paths (general answer cache hit + OCR screen fallback) emit visible answers.
+    expect(indexSrc.match(/askTiming\.firstVisible\(/g)).toHaveLength(3)
+    expect(indexSrc).toMatch(/tryAnswerFromGeneralCache\([\s\S]{0,400}firstVisible: \(askId\) => askTiming\.firstVisible\(askId\)/)
+    expect(indexSrc).toMatch(/const tryOcrScreenFallback = \(\): boolean => \{[\s\S]{0,300}askTiming\.firstVisible\(req\.id\)/)
   })
 
   it('cancels through the timed helper instead of calling abort by hand', () => {
@@ -52,11 +56,8 @@ describe('first partial seam in the live session', () => {
     const sendAt = liveSessionSrc.indexOf('track.ws.send(pcm)')
     expect(sendAt).toBeGreaterThan(-1)
     expect(liveSessionSrc.indexOf('this.firstPartial.audioSent()', sendAt)).toBeGreaterThan(sendAt)
-    // One stop per provider message normaliser. Pinned to the normaliser count rather than a literal: N1 retired
-    // the direct Nova-3 branch, so Soniox is the only live-session provider left (was 2 = Nova-3 + Soniox).
-    const normalisers = liveSessionSrc.match(/=\s*normalize\w+Message\(/g) ?? []
-    expect(normalisers.length).toBeGreaterThan(0)
-    expect(liveSessionSrc.match(/this\.firstPartial\.textSeen\(\)/g)).toHaveLength(normalisers.length)
+    expect(liveSessionSrc.match(/this\.firstPartial\.textSeen\(\)/g)).toHaveLength(1)
+    expect(liveSessionSrc).toMatch(/normalizeNova3ResultsMessage[\s\S]*this\.firstPartial\.textSeen\(\)/)
   })
 })
 

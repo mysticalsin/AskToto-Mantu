@@ -1,10 +1,14 @@
 import { isErasureFenced } from '../memory-partition/erasure-fence'
 import { currentPartitionId, runInPartition } from '../memory-partition/memory-access'
 
+export { currentPartitionId }
+
 /** Callbacks a queued job carries (live-save admission fences and receipt joins). Shared shape of `Job` in ingest.ts. */
 export interface JobHooks {
   admissionChecks?: Array<() => void>
   settledCallbacks?: Array<() => void>
+  /** A later edit asked for one more ingest of this key once the job settles (ingest.ts pump). */
+  reingestAgain?: boolean
 }
 
 /** The memory partition each queued job was queued under (G19); null when none was open. Absent = not partition-bound. */
@@ -47,6 +51,14 @@ export function isJobAdmissionOpen(job: JobHooks): boolean {
     }
   }
   return true
+}
+
+/** Closes a job whose meeting was deleted: every later admission check refuses, and no re-ingest of its key follows. */
+export function closeJob(job: JobHooks): void {
+  ;(job.admissionChecks ??= []).push(() => {
+    throw new Error('Meeting deleted.')
+  })
+  job.reingestAgain = false
 }
 
 export function settleJobCallbacks(job: JobHooks): void {

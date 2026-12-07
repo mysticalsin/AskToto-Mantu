@@ -15,6 +15,7 @@ import { getSettings } from '../store'
 import { loadJson, readJson, writeJson } from './store'
 import { startBackfill, type BackfillStartResult } from './ingest'
 import { auditLog, mainLog } from '../logger'
+import { currentPartitionId } from '../memory-partition/memory-access'
 
 const STATE_FILE = 'consolidate-state.json'
 
@@ -85,8 +86,8 @@ export async function recordConsolidationPass(s: Settings, now = Date.now()): Pr
 export interface ConsolidationRunResult {
   ran: boolean
   queued: number
-  /** Present when brainConsolidation.enabled is false or today's pass budget is already spent. */
-  reason?: 'disabled' | 'budget-spent' | 'in-flight'
+  /** Present when brainConsolidation.enabled is false, memory is closed (signed-out), or today's pass budget is spent. */
+  reason?: 'disabled' | 'budget-spent' | 'in-flight' | 'memory-closed'
 }
 
 /** Process-wide single-flight — overlapping hourly ticks (or a manual trigger racing the timer) must
@@ -102,6 +103,7 @@ let consolidating = false
  * (infra/scheduler/policy.ts).
  */
 export async function runConsolidationIfDue(s: Settings = getSettings()): Promise<ConsolidationRunResult> {
+  if (!currentPartitionId()) return { ran: false, queued: 0, reason: 'memory-closed' }
   if (!s.brainConsolidation.enabled) return { ran: false, queued: 0, reason: 'disabled' }
   if (!(await canConsolidateTodayAsync(s))) return { ran: false, queued: 0, reason: 'budget-spent' }
   if (consolidating) return { ran: false, queued: 0, reason: 'in-flight' }

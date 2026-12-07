@@ -1,4 +1,4 @@
-import { verifySpeechInternal } from './internal-auth'
+import { hmacHex, timingSafeEqualHex } from '../hmac'
 import { sha256Hex } from '../crypto'
 import type { D1DatabaseLike } from '../d1'
 import type { Env } from '../routes/admin-ctx'
@@ -28,6 +28,8 @@ import { parseSpeechTrackDescriptor, type SpeechTrackDescriptor } from './contra
 interface DOStorage {
   get<T>(key: string): Promise<T | undefined>
   put(key: string, value: unknown): Promise<void>
+  delete?(key: string): Promise<boolean>
+  list?<T>(options: { prefix: string }): Promise<Map<string, T>>
   setAlarm?(time: number): Promise<void>
   getAlarm?(): Promise<number | null>
 }
@@ -108,11 +110,26 @@ interface GrantRow {
   stream_epoch: number
 }
 type RelayEnv = Env & { SPEECH_UPSTREAM_FETCH?: typeof fetch }
+type CloseCounters = Parameters<typeof confirmSpeechStreamClosed>[4]
+/** A close confirmation D1 refused, kept in Durable Object storage until the alarm lands it. */
+interface PendingClose {
+  closedAt: number
+  reason: SpeechTerminalReason
+  counters: CloseCounters
+  attempts: number
+  nextAttemptAt: number
+}
 
 const INTERNAL_TS = 'x-metis-speech-internal-ts'
 const INTERNAL_SIG = 'x-metis-speech-internal-sig'
 const INTERNAL_PAYLOAD = 'x-metis-speech-internal-payload'
 const INTERNAL_MAX_AGE_MS = 10_000
+// One key per stream: a retry pass never rewrites entries queued while it awaited D1.
+const PENDING_CLOSE_PREFIX = 'speech-pending-close:'
+const PENDING_CLOSE_RETRY_MS = 30_000
+// An hour of retries outlasts a D1 outage; past it the refusal is not transient (the row is gone or never dialled).
+const PENDING_CLOSE_MAX_ATTEMPTS = 120
+const NO_TRAFFIC: CloseCounters = { inputBytes: 0, inputMessages: 0, outputBytes: 0, outputMessages: 0 }
 
 function safeJson(value: unknown): string {
   return JSON.stringify(value)
@@ -140,6 +157,34 @@ function closeSocket(socket: WebSocket | undefined, code = 1000): void {
     socket.close(code, 'speech session ended')
   } catch {
     /* close is only a request; the close event is authoritative */
+  }
+}
+
+export type HeldSocketEvent =
+  | { type: 'message'; data: unknown }
+  | { type: 'close'; code: number; reason: string; wasClean: boolean }
+  | { type: 'error' }
+
+/**
+ * Records a socket's events until `release()`, which stops recording and returns them in arrival order. An
+ * accepted WebSocket drops events that fire with no listener, so this bridges an await before the real bind.
+ */
+export function holdSocketEvents(socket: WebSocket): { release(): HeldSocketEvent[] } {
+  const held: HeldSocketEvent[] = []
+  const onMessage = (event: MessageEvent) => held.push({ type: 'message', data: event.data })
+  const onClose = (event: CloseEvent) =>
+    held.push({ type: 'close', code: event.code, reason: event.reason, wasClean: event.wasClean })
+  const onError = () => held.push({ type: 'error' })
+  socket.addEventListener('message', onMessage)
+  socket.addEventListener('close', onClose)
+  socket.addEventListener('error', onError)
+  return {
+    release() {
+      socket.removeEventListener('message', onMessage)
+      socket.removeEventListener('close', onClose)
+      socket.removeEventListener('error', onError)
+      return held
+    }
   }
 }
 
@@ -343,7 +388,7 @@ export class SpeechSessionDurableObject {
 
   async alarm(): Promise<void> {
     const sockets = Array.from(this.runtimeSockets.values()).flatMap((items) => Array.from(items))
-    let nextAlarmAt = Number.POSITIVE_INFINITY
+    let nextAlarmAt = await this.retryPendingCloses()
     const seen = new Set<string>()
     for (const socket of sockets) {
       const attachment = this.attachment(socket)
@@ -378,18 +423,20 @@ export class SpeechSessionDurableObject {
   }
 
   private async verifyInternal(request: Request, body: string): Promise<boolean> {
+    const secret = this.env.OPERATOR_INGEST_SECRET?.trim() ?? ''
     const tsText = request.headers.get(INTERNAL_TS) ?? ''
     const signature = request.headers.get(INTERNAL_SIG) ?? ''
     const ts = Number(tsText)
     if (
+      !secret ||
       !/^\d{10,16}$/.test(tsText) ||
       !Number.isSafeInteger(ts) ||
       Math.abs(Date.now() - ts) > INTERNAL_MAX_AGE_MS ||
       !/^[a-f0-9]{64}$/.test(signature)
     )
       return false
-    // NEW-8: verified under the purpose-derived `speech-internal` key (fail closed with no root bound).
-    return verifySpeechInternal(this.env, tsText, body, signature)
+    const expected = await hmacHex(secret, `${tsText}\n${body}`)
+    return timingSafeEqualHex(expected, signature)
   }
 
   private async open(bodyText: string): Promise<Response> {
@@ -543,33 +590,24 @@ export class SpeechSessionDurableObject {
       await releaseSpeechStreamBeforeDial(db, consumed.streamId, Date.now())
       return safeFailure(403)
     }
-    if (Date.now() >= provisionalDeadline) return safeFailure(403)
+    // From here the pre-dial release no longer applies: every refusal where no provider connection can still be
+    // live must confirm the close, or the stream holds a tenant concurrency slot forever.
+    if (Date.now() >= provisionalDeadline) {
+      await this.persistClose(consumed.streamId, Date.now(), 'lease-expired', NO_TRAFFIC)
+      return safeFailure(403)
+    }
     const opened = await openSpeechUpstream(
       config,
       this.env.SPEECH_UPSTREAM_FETCH ?? fetch,
       Math.max(100, Math.min(5_000, provisionalDeadline - Date.now()))
     )
     if (!opened.ok) {
-      if (opened.definitelyClosed) {
-        await confirmSpeechStreamClosed(db, consumed.streamId, Date.now(), 'upstream-error', {
-          inputBytes: 0,
-          inputMessages: 0,
-          outputBytes: 0,
-          outputMessages: 0
-        })
-      }
+      if (opened.definitelyClosed) await this.persistClose(consumed.streamId, Date.now(), 'upstream-error', NO_TRAFFIC)
       // Failed/ambiguous fetches remain charged and hold concurrency until reviewed reconciliation.
       return safeFailure(502)
     }
     const { client, server } = pair()
-    if (
-      Date.now() >= provisionalDeadline ||
-      !(await this.currentAuthority(provisional)) ||
-      Date.now() >= provisionalDeadline
-    ) {
-      closeSocket(opened.socket, 1000)
-      return safeFailure(403)
-    }
+    // Accept before the last authority check so a refusal can actually close the provider socket it holds.
     try {
       const accept = (opened.socket as SocketPairEndpoint).accept
       if (typeof accept !== 'function') throw new Error('ordinary WebSocket accept unavailable')
@@ -589,7 +627,23 @@ export class SpeechSessionDurableObject {
         .bind(now, row.session_id)
         .run()
         .catch(() => undefined)
+      // An unaccepted socket may not honour close(): the provider connection can still be live, so this stream
+      // stays charged and holds concurrency until reviewed reconciliation, like an ambiguous dial.
       return safeFailure(502)
+    }
+    // An accepted socket dispatches at once and drops events nobody listens to. Hold them across the awaited
+    // authority check, or a provider close in that window never confirms the close and the slot leaks.
+    opened.socket.binaryType = 'arraybuffer'
+    const heldUpstream = holdSocketEvents(opened.socket)
+    if (
+      Date.now() >= provisionalDeadline ||
+      !(await this.currentAuthority(provisional)) ||
+      Date.now() >= provisionalDeadline
+    ) {
+      heldUpstream.release()
+      closeSocket(opened.socket, 1000)
+      await this.persistClose(consumed.streamId, Date.now(), 'revoked', NO_TRAFFIC)
+      return safeFailure(403)
     }
     const deadlineAt = provisionalDeadline
     const budget = provisional.budget
@@ -622,10 +676,9 @@ export class SpeechSessionDurableObject {
       segmentStates: new Map<number, { index: number; revision: number; final: boolean }>()
     }
     this.liveStreams.set(consumed.streamId, common)
-    opened.socket.binaryType = 'arraybuffer'
     server.binaryType = 'arraybuffer'
     this.bindSocket(server, consumed.streamId, 'client')
-    this.bindSocket(opened.socket, consumed.streamId, 'upstream')
+    this.bindSocket(opened.socket, consumed.streamId, 'upstream', heldUpstream.release())
     const liveAttachment = this.attachment(server)
     if (!liveAttachment) {
       closeSocket(client, 1011)
@@ -722,7 +775,13 @@ export class SpeechSessionDurableObject {
     if (shared && shared !== source) Object.assign(shared, source)
   }
 
-  private bindSocket(socket: WebSocket, streamId: string, role: Attachment['role']): void {
+  /** Binds a socket to its stream; `held` replays, in order, events received before the listeners existed. */
+  private bindSocket(
+    socket: WebSocket,
+    streamId: string,
+    role: Attachment['role'],
+    held: HeldSocketEvent[] = []
+  ): void {
     this.socketBindings.set(socket, { streamId, role })
     let sockets = this.runtimeSockets.get(streamId)
     if (!sockets) {
@@ -730,20 +789,36 @@ export class SpeechSessionDurableObject {
       this.runtimeSockets.set(streamId, sockets)
     }
     sockets.add(socket)
-    socket.addEventListener('message', (event) => {
+    socket.addEventListener('message', (event) =>
+      this.dispatchSocketEvent(socket, { type: 'message', data: event.data })
+    )
+    socket.addEventListener('close', (event) =>
+      this.dispatchSocketEvent(socket, {
+        type: 'close',
+        code: event.code,
+        reason: event.reason,
+        wasClean: event.wasClean
+      })
+    )
+    socket.addEventListener('error', () => this.dispatchSocketEvent(socket, { type: 'error' }))
+    for (const event of held) this.dispatchSocketEvent(socket, event)
+  }
+
+  private dispatchSocketEvent(socket: WebSocket, event: HeldSocketEvent): void {
+    if (event.type === 'message') {
       const data = event.data
       if (typeof data === 'string' || data instanceof ArrayBuffer) {
         void this.webSocketMessage(socket, data).catch(() => this.webSocketError(socket))
       } else {
         void this.webSocketError(socket)
       }
-    })
-    socket.addEventListener('close', (event) => {
+    } else if (event.type === 'close') {
       void this.webSocketClose(socket, event.code, event.reason, event.wasClean).catch(() =>
         this.webSocketError(socket)
       )
-    })
-    socket.addEventListener('error', () => void this.webSocketError(socket))
+    } else {
+      void this.webSocketError(socket)
+    }
   }
 
   private removeSocket(socket: WebSocket, streamId: string): void {
@@ -1000,7 +1075,7 @@ export class SpeechSessionDurableObject {
     })
     const terminalBytes = new TextEncoder().encode(terminal).byteLength
     if (terminalBytes > 1_024) return
-    const persisted = await confirmSpeechStreamClosed(this.env.DB, attachment.streamId, now, effectiveReason, {
+    const persisted = await this.persistClose(attachment.streamId, now, effectiveReason, {
       inputBytes: attachment.budget.inputBytes,
       inputMessages: attachment.budget.clientMessages,
       outputBytes: attachment.budget.outputBytes + terminalBytes,
@@ -1010,13 +1085,97 @@ export class SpeechSessionDurableObject {
       finishRequestedAt: attachment.finishRequestedAt,
       providerCompleteAt: attachment.providerCompleteAt
     })
-    if (!persisted) return
+    if (!persisted) {
+      // The alarm retries the confirmation; release the client so it reads closure status instead of waiting here.
+      const client = this.sockets(attachment.streamId).find((socket) => this.attachment(socket)?.role === 'client')
+      closeSocket(client, 1011)
+      return
+    }
     attachment.budget.outputBytes += terminalBytes
     attachment.closeConfirmed = true
     this.updateAttachments(attachment)
     const client = this.sockets(attachment.streamId).find((socket) => this.attachment(socket)?.role === 'client')
     if (client) socketSend(client, terminal)
     for (const socket of this.sockets(attachment.streamId)) closeSocket(socket)
+  }
+
+  /** Confirms a stream closed. A confirmation D1 refuses is queued in storage and retried by the alarm: no other path ever sets close_confirmed_at, and an unconfirmed attempted stream holds a tenant concurrency slot. */
+  private async persistClose(
+    streamId: string,
+    closedAt: number,
+    reason: SpeechTerminalReason,
+    counters: CloseCounters
+  ): Promise<boolean> {
+    if (await confirmSpeechStreamClosed(this.env.DB, streamId, closedAt, reason, counters)) return true
+    try {
+      const key = PENDING_CLOSE_PREFIX + streamId
+      const previous = await this.state.storage.get<PendingClose>(key)
+      const nextAttemptAt = Date.now() + PENDING_CLOSE_RETRY_MS
+      // A repeat refusal for the same stream keeps its attempt count, so the retry budget is never reset.
+      const attempts = (previous?.attempts ?? 0) + 1
+      await this.state.storage.put(key, { closedAt, reason, counters, attempts, nextAttemptAt })
+      await this.alarmBy(nextAttemptAt)
+    } catch {
+      /* Storage is unavailable too; nothing more can be recorded from here. */
+    }
+    return false
+  }
+
+  /** Retries due pending closes and returns the next due time (Infinity when none remain), including a close queued while this pass awaited D1. alarmBy will not schedule that close later. */
+  private async retryPendingCloses(): Promise<number> {
+    let pending: Map<string, PendingClose> | undefined
+    try {
+      pending = await this.state.storage.list?.<PendingClose>({ prefix: PENDING_CLOSE_PREFIX })
+    } catch {
+      return Date.now() + PENDING_CLOSE_RETRY_MS
+    }
+    if (!pending || pending.size === 0) return Number.POSITIVE_INFINITY
+    const now = Date.now()
+    let nextAt = Number.POSITIVE_INFINITY
+    for (const [key, entry] of pending) {
+      const streamId = key.slice(PENDING_CLOSE_PREFIX.length)
+      if (entry.nextAttemptAt > now) {
+        nextAt = Math.min(nextAt, entry.nextAttemptAt)
+        continue
+      }
+      const confirmed = await confirmSpeechStreamClosed(
+        this.env.DB,
+        streamId,
+        entry.closedAt,
+        entry.reason,
+        entry.counters
+      )
+      try {
+        // D1 was awaited: re-read so an entry persistClose replaced meanwhile is never dropped or overwritten.
+        const current = await this.state.storage.get<PendingClose>(key)
+        if (!current) continue
+        if (JSON.stringify(current) !== JSON.stringify(entry)) {
+          nextAt = Math.min(nextAt, current.nextAttemptAt)
+        } else if (confirmed) {
+          await this.state.storage.delete?.(key)
+        } else if (entry.attempts + 1 >= PENDING_CLOSE_MAX_ATTEMPTS) {
+          await this.state.storage.delete?.(key)
+          const attempts = entry.attempts + 1
+          console.warn(JSON.stringify({ t: 'speech-close-confirm', ok: false, streamId, attempts, gaveUp: true }))
+        } else {
+          const retry = { ...entry, attempts: entry.attempts + 1, nextAttemptAt: now + PENDING_CLOSE_RETRY_MS }
+          await this.state.storage.put(key, retry)
+          nextAt = Math.min(nextAt, retry.nextAttemptAt)
+        }
+      } catch {
+        nextAt = Math.min(nextAt, Date.now() + PENDING_CLOSE_RETRY_MS)
+      }
+    }
+    const latest = await this.state.storage.list?.<PendingClose>({ prefix: PENDING_CLOSE_PREFIX })?.catch(() => null)
+    if (latest) for (const item of latest.values()) nextAt = Math.min(nextAt, item.nextAttemptAt)
+    else nextAt = Math.min(nextAt, Date.now() + PENDING_CLOSE_RETRY_MS)
+    return nextAt
+  }
+
+  /** Moves the alarm earlier when needed, never later: one alarm serves drains and close retries alike. */
+  private async alarmBy(time: number): Promise<void> {
+    const current = await this.state.storage.getAlarm?.()
+    if (current === null || current === undefined || current > time) await this.state.storage.setAlarm?.(time)
   }
 }
 

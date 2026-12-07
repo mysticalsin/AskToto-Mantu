@@ -63,12 +63,30 @@ function decodeScalar(raw: string): string {
   return quoted ? quoted[1].replace(/\\(["\\])/g, '$1') : raw.replace(/^["[]|["\]]$/g, '').trim()
 }
 
-/** The frontmatter's `key: value` pairs, decoded; empty when the file has no complete block. */
+/** `duration_min` / `duration_ms`. A carriage return, line or paragraph separator, vertical tab or
+ *  form feed inside either scalar is a line break, not part of the number. `\s` would swallow it. */
+const YAML_DURATION_KEY = /^duration_(?:min|ms)$/i
+const YAML_DURATION_BREAK = /[\r\u2028\u2029\v\f]/
+
+/** True when `line` is a duration whose raw text after the colon contains CR or U+2028.
+ *  `\s` and trim would swallow a leading or trailing break and still accept the digits. A dotall
+ *  capture cannot see that break: `.` stops at it, so the check uses the raw slice. The CR in a
+ *  CRLF line ending is already gone: `parse` splits on it before this runs. */
+function yamlDurationRejected(line: string, key: string): boolean {
+  if (!YAML_DURATION_KEY.test(key)) return false
+  const colon = line.indexOf(':')
+  return colon >= 0 && YAML_DURATION_BREAK.test(line.slice(colon + 1))
+}
+
+/** The frontmatter's `key: value` pairs, decoded; empty when the file has no complete block.
+ *  A duration that contains a carriage return or U+2028 is omitted, and it does not replace a
+ *  clean duration already read. */
 export function readMeetingFields(text: string): Record<string, string> {
   const out: Record<string, string> = {}
   for (const line of parse(text)?.lines ?? []) {
     const kv = line.match(/^([a-z_]+):\s*(.*)$/i)
-    if (kv) out[kv[1]] = decodeScalar(kv[2])
+    if (!kv || yamlDurationRejected(line, kv[1])) continue
+    out[kv[1]] = decodeScalar(kv[2])
   }
   return out
 }

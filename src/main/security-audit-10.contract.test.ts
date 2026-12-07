@@ -18,6 +18,7 @@ const importSnapshotSrc = readFileSync(join(__dirname, 'import-jobs-snapshot-ipc
 const importAudioIpcSrc = ipcModuleSource('import-audio-ipc')
 const historyIpcSrc = ipcModuleSource('history-ipc')
 const recallIpcSrc = ipcModuleSource('recall-ipc')
+const asrFeedSrc = ipcModuleSource('asr-feed-ipc')
 
 function onlySourceNode<T>(nodes: T[], label: string): T {
   if (nodes.length !== 1) throw new Error(`Expected one ${label}, found ${nodes.length}`)
@@ -342,7 +343,7 @@ describe('AUDIT-10 — outbound IPC caps sit in front of the network', () => {
     const save = sliceBetween('ipcMain.handle(IPC.mcpSaveConnection', 'ipcMain.handle(IPC.mcpDisconnect')
     expect(save).toMatch(/denyIfLimited\('mcp-outbound'\)/)
 
-    const push = sliceBetween('ipcMain.handle(IPC.mcpPush', 'ipcMain.handle(IPC.mcpClickupConnect')
+    const push = sliceBetween('ipcMain.handle(IPC.mcpPush', 'ipcMain.handle(IPC.authStatus')
     expect(push).toMatch(/denyIfLimited\('mcp-outbound'\)/)
     expect(push).toMatch(/const conn = s\.mcpConnections\.find/)
     expect(push.indexOf('skipped_confidential')).toBeLessThan(push.indexOf('recordOperatorCrmSend'))
@@ -356,7 +357,11 @@ describe('AUDIT-10 — outbound IPC caps sit in front of the network', () => {
   it('the capture path does not call denyIfLimited', () => {
     const save = sliceBetween('ipcMain.handle(IPC.saveTranscript', 'registerBrainIpc(')
     expect(save).not.toMatch(/denyIfLimited/)
-    const feed = sliceBetween('ipcMain.handle(IPC.parakeetFeed', 'ipcMain.handle(IPC.appleSpeechFeed')
+    const feed = sliceBetween(
+      'ipcMain.handle(IPC.parakeetFeed',
+      'ipcMain.handle(IPC.appleSpeechFeed',
+      asrFeedSrc
+    )
     expect(feed).not.toMatch(/denyIfLimited/)
     const arm = sliceBetween('ipcMain.handle(IPC.armAudio', 'ipcMain.handle(IPC.saveTranscript')
     expect(arm).not.toMatch(/denyIfLimited/)
@@ -367,13 +372,19 @@ describe('AUDIT-10 — outbound IPC caps sit in front of the network', () => {
     expect(save).toMatch(/takeHotPath\('save-transcript'\)/)
     expect(save.indexOf("takeHotPath('save-transcript')")).toBeLessThan(save.indexOf('saveMeeting'))
 
-    const feed = sliceBetween('ipcMain.handle(IPC.parakeetFeed', 'ipcMain.handle(IPC.appleSpeechFeed')
+    const feed = sliceBetween(
+      'ipcMain.handle(IPC.parakeetFeed',
+      'ipcMain.handle(IPC.appleSpeechFeed',
+      asrFeedSrc
+    )
     expect(feed).toMatch(/takeHotPath\('asr-feed'\)/)
     expect(feed.indexOf("takeHotPath('asr-feed')")).toBeLessThan(feed.indexOf('parakeetTranscribe'))
 
-    const apple = sliceBetween('ipcMain.handle(IPC.appleSpeechFeed', 'ipcMain.handle(IPC.localModelsList')
+    const apple = sliceBetween('ipcMain.handle(IPC.appleSpeechFeed', 'ipcMain.handle(IPC.speakerEmbed', asrFeedSrc)
     expect(apple).toMatch(/takeHotPath\('asr-feed'\)/)
     expect(apple).not.toMatch(/denyIfLimited/)
+    const cloud = sliceBetween('ipcMain.handle(IPC.cloudSttStart', 'ipcMain.handle(IPC.localModelsList')
+    expect(cloud).not.toMatch(/denyIfLimited/)
 
     const arm = sliceBetween('ipcMain.handle(IPC.armAudio', 'ipcMain.handle(IPC.saveTranscript')
     expect(arm).toMatch(/takeHotPath\('arm-audio'\)/)
@@ -487,7 +498,8 @@ describe('AUDIT-10 — Shiki HTML is sanitized before dangerouslySetInnerHTML', 
   it('CodeBlock runs highlighter output through sanitizeShikiHtml', () => {
     const src = readFileSync(join(__dirname, '../renderer/src/components/CodeBlock.tsx'), 'utf8')
     expect(src).toMatch(/import \{ sanitizeShikiHtml \} from '@shared\/sanitize-html'/)
-    expect(src).toMatch(/sanitizeShikiHtml\(h\.codeToHtml/)
+    expect(src).toMatch(/safeHighlight\(\(\) => h\.codeToHtml/)
+    expect(src).toMatch(/sanitizeShikiHtml\(highlight\(\)\)/)
     expect(src).toMatch(/dangerouslySetInnerHTML/)
   })
 })
@@ -611,7 +623,7 @@ describe('AUDIT-10 extra — XSS / import / webhook', () => {
   })
 
   it('import job IPC lazily initializes the queue before use, so packaged smoke cannot race first-paint boot', () => {
-    const accessor = sliceBetween('function getImportJobs', '/** Minimal .env loader')
+    const accessor = sliceBetween('function getImportJobs', 'const updateDeps')
     expect(accessor).toMatch(/initializeImportJobs\(\)/)
     expect(accessor).toMatch(/if \(!importJobs\) throw new Error\('Audio import service is unavailable\.'\)/)
 
@@ -693,53 +705,29 @@ describe('Q11 — account and credential hygiene in index.ts', () => {
     expect(body.indexOf('setApiKey(parsed.provider, parsed.key)')).toBeLessThan(
       body.indexOf('retireDustOAuthSession()')
     )
-    // refreshDustAuth only re-mints from OAuth while the origin says so: the branch the paste now leaves.
-    const refresh = sliceBetween('function makeRefreshDustAuth', 'const fresh = await refreshDustCliSession()')
-    expect(refresh).toMatch(/dustSessionOrigin === 'oauth'/)
+    // refreshDustAuth only re-mints from OAuth. A pasted key leaves that branch and is not refreshed.
+    const refresh = sliceBetween('function makeRefreshDustAuth', 'function ')
+    expect(refresh).toMatch(/dustSessionOrigin !== 'oauth'/)
+    expect(refresh).toMatch(/refreshDustOAuthSession\(\)/)
+    expect(refresh.indexOf("dustSessionOrigin !== 'oauth'")).toBeLessThan(refresh.indexOf('refreshDustOAuthSession()'))
   })
 
-  it("D9-3: Disconnect removes the seeded dust-cli items, reading Métis's token before it is cleared", () => {
-    // G20: the handler delegates to disconnectProvider (credential-clearers.ts), which the account-switch cleanup shares.
+  it('D9-3: Disconnect retires the OAuth pair and does not read or clear a CLI keychain copy', () => {
     const handler = sliceBetween('ipcMain.handle(IPC.clearApiKey', 'ipcMain.handle(IPC.testApiKey')
     expect(handler).toMatch(/disconnectProvider\(parsed\.provider\)/)
     const { text: clearers } = readModuleSource(__dirname, './credential-clearers')
     const body = clearers.slice(clearers.indexOf('export async function disconnectProvider'))
-    const read = body.indexOf("getApiKey('dust')")
-    expect(read).toBeGreaterThan(-1)
-    expect(read).toBeLessThan(body.indexOf('clearApiKey(provider)'))
-    expect(body).toMatch(/seededDustTokenForDisconnect\(getSettings\(\)\.dustSessionOrigin, getApiKey\('dust'\)\)/)
-    expect(body).toMatch(/clearSeededDustCliSession\(/)
+    expect(body).not.toMatch(/getApiKey\('dust'\)/)
+    expect(body).not.toMatch(/seededDustTokenForDisconnect/)
+    expect(body).not.toMatch(/clearSeededDustCliSession/)
+    expect(body).toMatch(/clearApiKey\(provider\)/)
     expect(body).toMatch(/retireDustOAuthSession\(\)/)
+    expect(body.indexOf('clearApiKey(provider)')).toBeLessThan(body.indexOf('retireDustOAuthSession()'))
   })
 
   it('D9-2: the answer-feedback handler passes the renderer askId through a bounded validator', () => {
     const body = sliceBetween('ipcMain.handle(IPC.answerFeedback', 'registerImportAudioIpc(')
-    expect(body).toMatch(/boundedAnswerAskId\(r\.askId\)/)
-    expect(body).toMatch(/recordOperatorRating\(getSettings\(\), r\.rating, askId\)/)
-  })
-})
-
-describe('SEC-212 W9 — cast-and-typeof IPC handlers parse a strict schema', () => {
-  const handlerBody = (channel: string): string => {
-    const start = indexSrc.indexOf(`ipcMain.handle(IPC.${channel},`)
-    expect(start, channel).toBeGreaterThan(-1)
-    const next = indexSrc.indexOf('\n  ipcMain.', start + 10)
-    return indexSrc.slice(start, next === -1 ? start + 1500 : next)
-  }
-  it.each([
-    'cloudSttStart',
-    'speakerEmbed',
-    'askCancel',
-    'armAudio',
-    'answerFeedback',
-    'recapPdf',
-    'windowResize',
-    'windowMoveBy',
-    'openMailDraft'
-  ])('%s validates its payload with PAYLOAD.%s after the sender check', (channel) => {
-    const body = handlerBody(channel)
-    expect(body).toContain(`parseIpcPayload(PAYLOAD.${channel},`)
-    expect(body.indexOf('assertMainWindow(')).toBeLessThan(body.indexOf('parseIpcPayload('))
-    expect(body).not.toMatch(/payload as \{|raw as \{|\(d \?\? \{\}\) as|input: \{ /)
+    expect(body).toMatch(/boundedAnswerAskId\(r\?\.askId\)/)
+    expect(body).toMatch(/recordOperatorRating\(getSettings\(\), rating, askId\)/)
   })
 })

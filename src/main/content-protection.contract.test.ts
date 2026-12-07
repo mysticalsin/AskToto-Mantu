@@ -113,18 +113,18 @@ describe('MQA-176 — every window Métis puts on screen is covered by the Priva
     const audit = auditWindows(mainSources())
     // The five that exist today: the overlay and the Intelligence dashboard are visible and protected;
     // the import decoder and the recap-PDF printer are `show: false` and never composited. The guided
-    // permission helper is built hidden but shown inactive once ready, so it sets protection itself.
+    // permission helper is built hidden but shown inactive once ready, so it sets protection itself. The dictation HUD
+    // is the same: built hidden, shown inactive while a dictation is live, protected unconditionally.
     expect(audit.windows.sort()).toEqual([
       'index.ts: decoderWin',
       'index.ts: pdfWin',
       'index.ts: win',
       'intelligence.ts: intelWin',
-      'windows/annotation-window.ts: win',
       'windows/artifact-preview-window.ts: win',
+      'windows/coach-window.ts: coachWin',
       'windows/connector-confirm-window.ts: win',
-      'windows/home-window.ts: win',
-      'windows/permission-helper-window.ts: win',
-      'windows/task-browser-window.ts: win'
+      'windows/dictation-hud-window.ts: created',
+      'windows/permission-helper-window.ts: win'
     ])
     expect(audit.violations).toEqual([])
   })
@@ -279,6 +279,17 @@ describe('MQA-176 — contentProtectionOn() is the single decision, and it is ho
     const settingsGet = sliceBetween(indexSrc, 'ipcMain.handle(IPC.settingsGet', 'ipcMain.handle(IPC.permissionsGet')
     expect(settingsGet).toContain('win?.setContentProtection(contentProtectionOn())')
     expect(settingsGet).toContain('syncIntelContentProtection()')
+  })
+
+  it('BUG-H-T1131-002 — saving settings and a managed drift re-apply capture protection on the coach window', () => {
+    const settingsSet = sliceBetween(
+      indexSrc,
+      'ipcMain.handle(IPC.settingsSet',
+      'ipcMain.handle(IPC.settingsRecoverProfile'
+    )
+    const settingsGet = sliceBetween(indexSrc, 'ipcMain.handle(IPC.settingsGet', 'ipcMain.handle(IPC.permissionsGet')
+    expect(settingsSet).toContain('syncCoachContentProtection()')
+    expect(settingsGet).toContain('syncCoachContentProtection()')
   })
 })
 

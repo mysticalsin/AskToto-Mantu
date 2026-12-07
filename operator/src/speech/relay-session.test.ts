@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { hmacHex } from '../hmac'
 import { createSpeechStreamBudget } from './limits'
-import { TEST_INGEST_SECRET, TEST_ROOT_SECRET, testPurposeKey } from '../test-fixtures'
-import { SpeechSessionDurableObject } from './relay-session'
+import { holdSocketEvents, SpeechSessionDurableObject } from './relay-session'
 
 function state() {
   return {
@@ -48,6 +47,88 @@ function fakeSocket() {
   } as unknown as WebSocket & { send: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> }
 }
 
+const CLOSE_BATCH_OK = [
+  { success: true, meta: { changes: 1 } },
+  { success: true, meta: { changes: 1 } },
+  { success: true, meta: { changes: 1 } }
+]
+
+function closeRetryStream(streamId: string, now: number): Record<string, unknown> {
+  return {
+    streamId,
+    sessionId: `session-${streamId}`,
+    routeEvidenceId: 'evidence-1',
+    captureGeneration: 1,
+    streamEpoch: 1,
+    track: 'microphone' as const,
+    deadlineAt: now + 30_000,
+    authorizedUntil: now + 10_000,
+    budget: createSpeechStreamBudget(now, now + 30_000),
+    finishQueued: false,
+    finishRequested: false,
+    finishRequestedAt: null,
+    audioDrained: false,
+    providerCompleteAt: null,
+    upstreamErrorObserved: false,
+    stopRequested: false,
+    stopReason: null,
+    stopDeadlineAt: null,
+    closeControlSent: false,
+    upstreamCloseRequested: false,
+    closeConfirmed: false,
+    lastSequence: 0,
+    segmentStartMs: -1,
+    segmentIndex: 0,
+    segmentRevision: 0,
+    segmentStates: new Map()
+  }
+}
+
+function closeRetryDb(batch: ReturnType<typeof vi.fn>) {
+  return {
+    prepare: () => ({
+      bind() {
+        return this
+      },
+      async run() {
+        return { success: true, meta: { changes: 1 } }
+      }
+    }),
+    batch
+  }
+}
+
+/** Durable Object storage with alarms and prefix listing, as the close-retry queue uses it. */
+function fakeAlarmStorage() {
+  const stored = new Map<string, unknown>()
+  const storage = {
+    alarmAt: null as number | null,
+    async get<T>(key: string) {
+      return structuredClone(stored.get(key)) as T | undefined
+    },
+    async put(key: string, value: unknown) {
+      stored.set(key, structuredClone(value))
+    },
+    async delete(key: string) {
+      return stored.delete(key)
+    },
+    async list<T>({ prefix }: { prefix: string }) {
+      return new Map(
+        Array.from(stored.entries())
+          .filter(([key]) => key.startsWith(prefix))
+          .map(([key, value]) => [key, structuredClone(value) as T])
+      )
+    },
+    async setAlarm(time: number) {
+      storage.alarmAt = time
+    },
+    async getAlarm() {
+      return storage.alarmAt
+    }
+  }
+  return { storage, stored }
+}
+
 function eventSocket() {
   const listeners = new Map<string, Set<(event: Record<string, unknown>) => void>>()
   const socket = {
@@ -58,7 +139,9 @@ function eventSocket() {
       registered.add(listener)
       listeners.set(type, registered)
     }),
-    removeEventListener: vi.fn()
+    removeEventListener: vi.fn((type: string, listener: (event: Record<string, unknown>) => void) => {
+      listeners.get(type)?.delete(listener)
+    })
   }
   return {
     socket: socket as unknown as WebSocket & { send: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> },
@@ -79,10 +162,9 @@ function deferred<T>() {
 describe('speech session Durable Object internal boundary', () => {
   it('rejects unsigned and stale internal commands before any upstream call', async () => {
     const upstream = vi.fn(async () => new Response(null, { status: 101 }))
-    const secret = await testPurposeKey('speech-internal')
+    const secret = 'synthetic-internal-secret'
     const object = new SpeechSessionDurableObject(state(), {
-      OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET,
-      OPERATOR_ROOT_SECRET: TEST_ROOT_SECRET,
+      OPERATOR_INGEST_SECRET: secret,
       SPEECH_UPSTREAM_FETCH: upstream as typeof fetch
     } as never)
     const unsigned = await object.fetch(
@@ -110,10 +192,9 @@ describe('speech session Durable Object internal boundary', () => {
 
   it('rejects a correctly signed command with an unknown operation before using D1 or transport', async () => {
     const upstream = vi.fn(async () => new Response(null, { status: 101 }))
-    const secret = await testPurposeKey('speech-internal')
+    const secret = 'synthetic-internal-secret'
     const object = new SpeechSessionDurableObject(state(), {
-      OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET,
-      OPERATOR_ROOT_SECRET: TEST_ROOT_SECRET,
+      OPERATOR_INGEST_SECRET: secret,
       SPEECH_UPSTREAM_FETCH: upstream as typeof fetch
     } as never)
     const body = JSON.stringify({ operation: 'unknown' })
@@ -129,30 +210,6 @@ describe('speech session Durable Object internal boundary', () => {
       })
     )
     expect(response.status).toBe(404)
-    expect(upstream).not.toHaveBeenCalled()
-  })
-
-  it('NEW-8: refuses a command signed with the fleet secret (or with no root bound)', async () => {
-    const upstream = vi.fn(async () => new Response(null, { status: 101 }))
-    const body = JSON.stringify({ operation: 'unknown' })
-    const ts = String(Date.now())
-    const headers = {
-      'x-metis-speech-internal-ts': ts,
-      'x-metis-speech-internal-sig': await hmacHex(TEST_INGEST_SECRET, `${ts}\n${body}`)
-    }
-    for (const bound of [
-      { OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET, OPERATOR_ROOT_SECRET: TEST_ROOT_SECRET },
-      { OPERATOR_INGEST_SECRET: TEST_INGEST_SECRET }
-    ]) {
-      const object = new SpeechSessionDurableObject(state(), {
-        ...bound,
-        SPEECH_UPSTREAM_FETCH: upstream as typeof fetch
-      } as never)
-      const response = await object.fetch(
-        new Request('https://speech-session.internal/other', { method: 'POST', body, headers })
-      )
-      expect(response.status).toBe(401)
-    }
     expect(upstream).not.toHaveBeenCalled()
   })
 
@@ -721,5 +778,156 @@ describe('speech session Durable Object internal boundary', () => {
       encode.mockRestore()
       parse.mockRestore()
     }
+  })
+
+  it('queues a close confirmation D1 refused and lands it from the alarm instead of leaking the stream', async () => {
+    const now = Date.now()
+    const client = fakeSocket()
+    const upstream = fakeSocket()
+    const batch = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('D1 unavailable'))
+      .mockRejectedValueOnce(new Error('D1 still unavailable'))
+      .mockResolvedValue(CLOSE_BATCH_OK)
+    const { storage, stored } = fakeAlarmStorage()
+    const object = new SpeechSessionDurableObject({ storage } as never, { DB: closeRetryDb(batch) } as never)
+    bindTestStream(object, closeRetryStream('stream-close-retry', now), client, upstream)
+
+    await object.webSocketClose(upstream, 1000, '', true)
+    expect(batch).toHaveBeenCalledTimes(1)
+    const key = 'speech-pending-close:stream-close-retry'
+    const pending = stored.get(key) as { attempts: number; nextAttemptAt: number }
+    expect(Array.from(stored.keys())).toEqual([key])
+    expect(storage.alarmAt).toBe(pending.nextAttemptAt)
+    expect(client.close).toHaveBeenCalledWith(1011, 'speech session ended')
+    expect(client.send).not.toHaveBeenCalled()
+
+    const clock = vi.spyOn(Date, 'now')
+    try {
+      // Not due yet: the alarm keeps the entry and re-arms for its due time without calling D1.
+      clock.mockReturnValue(pending.nextAttemptAt - 1)
+      await object.alarm()
+      expect(batch).toHaveBeenCalledTimes(1)
+      expect(storage.alarmAt).toBe(pending.nextAttemptAt)
+
+      // Due, D1 still refuses: the entry stays with a later retry.
+      clock.mockReturnValue(pending.nextAttemptAt)
+      await object.alarm()
+      expect(batch).toHaveBeenCalledTimes(2)
+      const retried = stored.get(key) as { attempts: number; nextAttemptAt: number }
+      expect(retried.attempts).toBe(2)
+      expect(storage.alarmAt).toBe(retried.nextAttemptAt)
+
+      // Due again, D1 accepts: the queue empties and no further alarm is needed for it.
+      clock.mockReturnValue(retried.nextAttemptAt)
+      const armedBefore = storage.alarmAt
+      await object.alarm()
+      expect(batch).toHaveBeenCalledTimes(3)
+      expect(stored.size).toBe(0)
+      expect(storage.alarmAt).toBe(armedBefore)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('keeps a close queued by another stream while a retry pass awaits D1', async () => {
+    const now = Date.now()
+    const firstUpstream = fakeSocket()
+    const secondUpstream = fakeSocket()
+    const { storage, stored } = fakeAlarmStorage()
+    let object: SpeechSessionDurableObject
+    const batch = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('D1 unavailable'))
+      // The first stream's retry: while it awaits D1, the second stream's close is refused and queued.
+      .mockImplementationOnce(async () => {
+        await object.webSocketClose(secondUpstream, 1000, '', true)
+        return CLOSE_BATCH_OK
+      })
+      .mockRejectedValueOnce(new Error('D1 unavailable'))
+      .mockResolvedValue(CLOSE_BATCH_OK)
+    object = new SpeechSessionDurableObject({ storage } as never, { DB: closeRetryDb(batch) } as never)
+    bindTestStream(object, closeRetryStream('stream-first', now), fakeSocket(), firstUpstream)
+    bindTestStream(object, closeRetryStream('stream-second', now), fakeSocket(), secondUpstream)
+
+    await object.webSocketClose(firstUpstream, 1000, '', true)
+    const first = stored.get('speech-pending-close:stream-first') as { nextAttemptAt: number }
+    const clock = vi.spyOn(Date, 'now')
+    try {
+      clock.mockReturnValue(first.nextAttemptAt)
+      await object.alarm()
+      expect(batch).toHaveBeenCalledTimes(3)
+      expect(Array.from(stored.keys())).toEqual(['speech-pending-close:stream-second'])
+      const second = stored.get('speech-pending-close:stream-second') as { attempts: number; nextAttemptAt: number }
+      expect(second.attempts).toBe(1)
+      expect(storage.alarmAt).toBe(second.nextAttemptAt)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('stops retrying a close after the attempt budget and says so', async () => {
+    const now = Date.now()
+    const upstream = fakeSocket()
+    const batch = vi.fn().mockRejectedValue(new Error('D1 unavailable'))
+    const { storage, stored } = fakeAlarmStorage()
+    const object = new SpeechSessionDurableObject({ storage } as never, { DB: closeRetryDb(batch) } as never)
+    bindTestStream(object, closeRetryStream('stream-give-up', now), fakeSocket(), upstream)
+    await object.webSocketClose(upstream, 1000, '', true)
+    const key = 'speech-pending-close:stream-give-up'
+    stored.set(key, { ...(stored.get(key) as object), attempts: 119 })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const clock = vi.spyOn(Date, 'now')
+    try {
+      clock.mockReturnValue((stored.get(key) as { nextAttemptAt: number }).nextAttemptAt)
+      await object.alarm()
+      expect(stored.size).toBe(0)
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('"gaveUp":true'))
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('stream-give-up'))
+    } finally {
+      clock.mockRestore()
+      warn.mockRestore()
+    }
+  })
+
+  it('holds socket events in arrival order until released, then stops recording', () => {
+    const upstream = eventSocket()
+    const held = holdSocketEvents(upstream.socket)
+    upstream.dispatch('message', { data: 'first' })
+    upstream.dispatch('error', {})
+    upstream.dispatch('close', { code: 1006, reason: 'gone', wasClean: false })
+    const events = held.release()
+    upstream.dispatch('message', { data: 'after release' })
+    expect(events).toEqual([
+      { type: 'message', data: 'first' },
+      { type: 'error' },
+      { type: 'close', code: 1006, reason: 'gone', wasClean: false }
+    ])
+  })
+
+  it('confirms the close when the provider closes between accept and bind', async () => {
+    const now = Date.now()
+    const client = eventSocket()
+    const upstream = eventSocket()
+    const batch = vi.fn().mockResolvedValue(CLOSE_BATCH_OK)
+    const { storage, stored } = fakeAlarmStorage()
+    const object = new SpeechSessionDurableObject({ storage } as never, { DB: closeRetryDb(batch) } as never)
+    const internals = object as unknown as {
+      liveStreams: Map<string, Record<string, unknown>>
+      bindSocket(socket: WebSocket, streamId: string, role: 'client' | 'upstream', held?: unknown[]): void
+    }
+
+    // open() accepts the provider socket, then awaits the final authority check before binding it.
+    const held = holdSocketEvents(upstream.socket)
+    upstream.dispatch('close', { code: 1006, reason: '', wasClean: false })
+
+    const stream = closeRetryStream('stream-early-close', now)
+    internals.liveStreams.set('stream-early-close', stream)
+    internals.bindSocket(client.socket, 'stream-early-close', 'client')
+    internals.bindSocket(upstream.socket, 'stream-early-close', 'upstream', held.release())
+
+    await vi.waitFor(() => expect(batch).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(stream.closeConfirmed).toBe(true))
+    expect(stored.size).toBe(0)
   })
 })

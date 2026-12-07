@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { MEETING_START_GRANT_TTL_MS } from '@shared/meeting-start-grant'
 import {
   MEETING_START_ACTION,
   MeetingStartActivationAuthority,
@@ -72,6 +73,30 @@ describe('MeetingStartActivationAuthority', () => {
     expect(authority.mint(frame, MEETING_START_ACTION)).toBe(true)
     setNow(601)
     expect(authority.consume(frame, MEETING_START_ACTION)).toBe(false)
+  })
+
+  it('keeps a grant that was minted on Start listening until the consent banner auto-acks', () => {
+    let now = 0
+    const state: MeetingStartActivationState = {
+      mainWebContentsId: 7,
+      mainFrameId: '1:2',
+      isWindowVisible: true,
+      isAuthenticated: true,
+      isStartAllowed: true,
+      currentUrl: 'app://metis/index.html',
+      context: { authSessionGeneration: 3, contextRevision: 4 }
+    }
+    const authority = new MeetingStartActivationAuthority({ state: () => state, now: () => now })
+    const frame: MeetingStartActivationFrame = {
+      webContentsId: 7,
+      frameId: '1:2',
+      isTopFrame: true,
+      url: 'app://metis/index.html'
+    }
+    expect(authority.mint(frame, MEETING_START_ACTION)).toBe(true)
+    now = 6_000
+    expect(authority.consume(frame, MEETING_START_ACTION)).toBe(true)
+    expect(MEETING_START_GRANT_TTL_MS).toBeGreaterThan(now)
   })
 
   it('reuses one pending grant for rapid duplicate mint events and clears it on revocation', () => {

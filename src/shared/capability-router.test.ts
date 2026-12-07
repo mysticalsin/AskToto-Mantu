@@ -240,6 +240,7 @@ describe('local-only', () => {
     if (plan.kind === 'unavailable') {
       expect(plan.reason).toBe('local_only_unfit')
       expect(plan.message).toMatch(/on-device/i)
+      expect(plan.message).not.toMatch(/Métis Local/)
       expect(plan.message).toMatch(/nothing was sent/i)
     }
   })

@@ -147,7 +147,7 @@ function setup(
   return { runtime, deps, state, authority, activation, sent, emit, wiring, chord: chordFake }
 }
 
-describe('effective enabled: ON in QA builds, OFF in release builds until the flag flips', () => {
+describe('effective enabled: ON in QA and release builds, an explicit choice wins', () => {
   it('a QA build with a fresh profile is enabled and the watcher is told to reconcile', () => {
     const h = setup({ qaIdentity: true })
     h.runtime.start()
@@ -156,11 +156,12 @@ describe('effective enabled: ON in QA builds, OFF in release builds until the fl
     expect(h.runtime.snapshot()).toMatchObject({ enabled: true, shortcut: 'running', state: 'idle' })
   })
 
-  it('a release build with a fresh profile stays off: the watcher is told it is disabled', () => {
-    const h = setup({ qaIdentity: false })
-    h.runtime.start()
-    expect(h.wiring().enabled()).toBe(false)
-    expect(h.runtime.snapshot()).toMatchObject({ state: 'off', enabled: false, shortcut: 'stopped' })
+  it('a release build with a fresh profile is on, and an explicit off in a release build disables the watcher', () => {
+    expect(setup({ qaIdentity: false }).wiring().enabled()).toBe(true)
+    const off = setup({ qaIdentity: false, stored: { enabled: false } })
+    off.runtime.start()
+    expect(off.wiring().enabled()).toBe(false)
+    expect(off.runtime.snapshot()).toMatchObject({ state: 'off', enabled: false, shortcut: 'stopped' })
   })
 
   it('an explicit ON in a release build (the Preview toggle) enables it, and an explicit OFF in QA disables it', () => {
@@ -643,15 +644,13 @@ describe('dictation inside the voice actions runtime (G22)', () => {
   })
 
   it('a dictation hold mints a dictation-kind activation and asks the renderer for a dictation capture', async () => {
-    const spokenReplies = { bargeIn: vi.fn(), refresh: vi.fn(), dispose: vi.fn() }
-    const h = setup({ dictation: { ports: synthetic() }, spokenReplies } as never)
+    const h = setup({ dictation: { ports: synthetic() } } as never)
     h.runtime.start()
     dictationWiring().onChordEvent?.({ type: 'armed' })
     await flush()
     expect(h.activation.mintFromHardware).toHaveBeenCalledWith(frame, 'hardware-dictation')
     const begin = h.sent.find((m) => m.channel === VOICE_ACTIONS_IPC.begin)
     expect(begin?.payload).toMatchObject({ purpose: 'dictation', maxMs: 15_000 })
-    expect(spokenReplies.bargeIn).toHaveBeenCalledExactlyOnceWith('voice-hold')
   })
 
   it('text from a dictation lease is owned by dictation: never the voice pipeline, never the command panel', async () => {
@@ -711,6 +710,42 @@ describe('dictation inside the voice actions runtime (G22)', () => {
   })
 })
 
+describe('a refusal with no visible window is never silent', () => {
+  const flush = async (): Promise<void> => {
+    for (let i = 0; i < 12; i++) await Promise.resolve()
+  }
+
+  it('a voice hold with Metis hidden shows its fixed sentence as a notification, once for a repeated press', () => {
+    const notify = vi.fn()
+    const h = setup({ notify })
+    h.state.visible = false
+    h.runtime.start()
+    h.emit('armed')
+    h.emit('released')
+    h.emit('armed')
+    expect(notify).toHaveBeenCalledTimes(1)
+    expect(notify).toHaveBeenCalledWith('Show Métis to use voice actions.')
+  })
+  it('with the window visible the in-app pill says it and no notification is raised', () => {
+    const notify = vi.fn()
+    const h = setup({ notify })
+    h.state.auth = false
+    h.runtime.start()
+    h.emit('armed')
+    expect(h.runtime.snapshot()).toMatchObject({ state: 'failed', reason: 'signed_out' })
+    expect(notify).not.toHaveBeenCalled()
+  })
+  it('a dictation hold with Metis hidden says why, in the dictation sentence', async () => {
+    const notify = vi.fn()
+    const h = setup({ notify })
+    h.state.visible = false
+    h.runtime.start()
+    ;(wiringCalls[1] as VoiceChordWiringDeps).onChordEvent?.({ type: 'armed' })
+    await flush()
+    expect(notify).toHaveBeenCalledWith('Métis is hidden, so dictation did not start.')
+  })
+})
+
 describe('clarification lifetime (G35)', () => {
   it.each([
     ['sign-out', 'sign_out'],
@@ -734,30 +769,5 @@ describe('clarification lifetime (G35)', () => {
     expect(dropClarification).toHaveBeenCalledWith('meeting')
     h.runtime.onRendererReset()
     expect(dropClarification).toHaveBeenCalledWith('revoked')
-  })
-})
-
-describe('spoken-replies playback boundaries (G27)', () => {
-  it('a main-owned hard stop invalidates playback even when there is no microphone lease', () => {
-    const spokenReplies = { bargeIn: vi.fn(), refresh: vi.fn(), dispose: vi.fn() }
-    const h = setup({ spokenReplies })
-
-    expect(h.state.lease).toBeNull()
-    h.runtime.onHardStop('user-stop')
-
-    expect(spokenReplies.bargeIn).toHaveBeenCalledExactlyOnceWith('hard-stop')
-  })
-
-  it('a meeting reservation interrupts playback and settings refresh/disposal reach the playback owner', () => {
-    const spokenReplies = { bargeIn: vi.fn(), refresh: vi.fn(), dispose: vi.fn() }
-    const h = setup({ spokenReplies })
-
-    h.runtime.onMeetingReserved()
-    h.runtime.refresh()
-    h.runtime.dispose()
-
-    expect(spokenReplies.bargeIn).toHaveBeenCalledExactlyOnceWith('meeting')
-    expect(spokenReplies.refresh).toHaveBeenCalledOnce()
-    expect(spokenReplies.dispose).toHaveBeenCalledOnce()
   })
 })

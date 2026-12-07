@@ -6,20 +6,18 @@ import { join } from 'node:path'
 const roots = ['src/main', 'src/preload', 'src/renderer/src', 'src/shared']
 const sourceExt = /\.(?:ts|tsx|js|mjs)$/
 const testFile = /\.(?:test|spec)\.(?:ts|tsx|js|mjs)$/
-// Compact Qwen ships in the installer. The optional larger selection and development/unbundled path
-// still use the reviewed manifest/downloader, with immutable size + SHA-256 checks. A Qwen URL anywhere
-// else is an unreviewed fetch path. Packaged inventory and fresh-profile offline inference have their
-// own gates; this source scan must not claim that the application contains no download code.
-const QWEN_DOWNLOAD_ALLOWED = ['src/main/llm/local-models.ts', 'src/main/llm/local-model-download.ts']
+// Compact open local model ships in the installer. The optional larger selection and development/unbundled path
+// still use the reviewed manifest/downloader, with immutable size + SHA-256 checks.
+const LOCAL_DOWNLOAD_ALLOWED = ['src/main/llm/local-models.ts', 'src/main/llm/local-model-download.ts']
 // Import ASR: bundled resources first; userData fetch is the reviewed fallback when the installer
 // or a dev checkout is missing weights. Only this file may hold the sherpa-onnx archive URL.
 const PARAKEET_DOWNLOAD_ALLOWED = ['src/main/asr-bundled-ensure.ts']
 
 const forbidden = [
   {
-    pattern: /huggingface\.co\/unsloth\/Qwen/i,
-    reason: 'runtime Qwen download URL outside the reviewed downloader',
-    allow: QWEN_DOWNLOAD_ALLOWED
+    pattern: /huggingface\.co\/unsloth\//i,
+    reason: 'unreviewed runtime model download URL outside the reviewed downloader',
+    allow: LOCAL_DOWNLOAD_ALLOWED
   },
   {
     pattern: /sherpa-onnx\/releases\/download\/asr-models/i,

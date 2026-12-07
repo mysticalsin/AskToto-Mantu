@@ -13,11 +13,31 @@ class FakeChild extends EventEmitter {
 }
 
 // These utility-host tests exercise the unconfigured development runtime boundary.
-const electron = vi.hoisted(() => ({ app: { isPackaged: false }, utilityProcess: { fork: vi.fn() } }))
+const electron = vi.hoisted(() => ({
+  app: { isPackaged: false, getLocale: vi.fn(() => 'en-US') },
+  utilityProcess: { fork: vi.fn() }
+}))
 const paths = vi.hoisted(() => ({ model: '' }))
 
 vi.mock('electron', () => electron)
 vi.mock('./logger', () => ({ mainLog: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }))
+const onDevice = vi.hoisted(() => ({
+  requireAuth: vi.fn(() => false),
+  getSettings: vi.fn(
+    (): { asrEntityBias: boolean; asrCorrections: { to?: string }[]; asrLanguage?: string } => ({
+      asrEntityBias: false,
+      asrCorrections: []
+    })
+  ),
+  loadEntityDisplayNames: vi.fn(async () => ({ names: [] as string[] }))
+}))
+
+vi.mock('./auth', () => ({ requireAuth: () => onDevice.requireAuth() }))
+vi.mock('./store', () => ({ getSettings: () => onDevice.getSettings() }))
+vi.mock('./brain/store', () => ({
+  loadEntityDisplayNames: () => onDevice.loadEntityDisplayNames(),
+  brainWriteGeneration: () => 0
+}))
 vi.mock('./asr-bundled-ensure', () => ({
   ASR_ASSETS_MISSING: 'assets missing',
   PARAKEET_MODEL_NAME: 'parakeet-test',
@@ -41,6 +61,15 @@ const invalidRuntime: PackageRuntimeContract = {
   reason: 'inventory-invalid',
   profile: null,
   inventory: null
+}
+
+/** A chunk with speech-level energy: an all-zero one is skipped before it reaches the host. */
+function speechChunk(length: number): Float32Array<ArrayBuffer> {
+  return new Float32Array(length).fill(0.1)
+}
+
+function speechView(buffer: ArrayBuffer): Float32Array {
+  return new Float32Array(buffer).fill(0.1)
 }
 
 async function heldRuntimeAuthority() {
@@ -82,7 +111,11 @@ async function waitForRequest(target: FakeChild, type: string, occurrence = 1): 
 }
 
 beforeEach(async () => {
+  onDevice.requireAuth.mockReset().mockReturnValue(false)
+  onDevice.getSettings.mockReset().mockReturnValue({ asrEntityBias: false, asrCorrections: [] })
+  onDevice.loadEntityDisplayNames.mockReset().mockResolvedValue({ names: [] })
   electron.app.isPackaged = false
+  electron.app.getLocale.mockReset().mockReturnValue('en-US')
   paths.model = mkdtempSync(join(tmpdir(), 'metis-parakeet-client-'))
   mkdirSync(paths.model, { recursive: true })
   for (const name of ['encoder.int8.onnx', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt']) {
@@ -100,6 +133,13 @@ afterEach(() => {
 })
 
 describe('Parakeet utilityProcess client', () => {
+  it('an idle host-fault peek does not fork the sherpa helper', () => {
+    const peek = (api as { peekParakeetHostFault?: () => string | null }).peekParakeetHostFault
+    expect(typeof peek).toBe('function')
+    expect(peek!()).toBeNull()
+    expect(electron.utilityProcess.fork).not.toHaveBeenCalled()
+  })
+
   it.each([
     'mutate',
     'detach',
@@ -134,7 +174,7 @@ describe('Parakeet utilityProcess client', () => {
     const authority = await heldRuntimeAuthority()
     const pending =
       kind === 'transcribe'
-        ? api.parakeetTranscribe(new Float32Array(1))
+        ? api.parakeetTranscribe(speechChunk(1))
         : kind === 'warmup'
           ? api.ensureParakeetModel()
           : api.parakeetAddonError()
@@ -184,20 +224,20 @@ describe('Parakeet utilityProcess client', () => {
 
   it('holds immutable byte reservations through authority denial and restores them exactly once', async () => {
     const authority = await heldRuntimeAuthority()
-    const windows = [new Float32Array(16_000 * 30), new Float32Array(16_000 * 30)]
+    const windows = [speechChunk(16_000 * 30), speechChunk(16_000 * 30)]
     const pending = windows.map((samples) => api.parakeetTranscribe(samples))
     for (const samples of windows) structuredClone(samples.buffer, { transfer: [samples.buffer] })
     try {
-      await expect(api.parakeetTranscribe(new Float32Array(1))).rejects.toMatchObject({ code: 'PARAKEET_BUSY' })
+      await expect(api.parakeetTranscribe(speechChunk(1))).rejects.toMatchObject({ code: 'PARAKEET_BUSY' })
       expect(authority.provider).toHaveBeenCalledTimes(2)
       expect(electron.utilityProcess.fork).not.toHaveBeenCalled()
       const refused = Promise.allSettled(pending)
       authority.settle(invalidRuntime)
       expect((await refused).every((result) => result.status === 'rejected')).toBe(true)
       authority.settle(fullRuntime)
-      pending.push(api.parakeetTranscribe(new Float32Array(16_000 * 30)))
-      pending.push(api.parakeetTranscribe(new Float32Array(16_000 * 30)))
-      await expect(api.parakeetTranscribe(new Float32Array(1))).rejects.toMatchObject({ code: 'PARAKEET_BUSY' })
+      pending.push(api.parakeetTranscribe(speechChunk(16_000 * 30)))
+      pending.push(api.parakeetTranscribe(speechChunk(16_000 * 30)))
+      await expect(api.parakeetTranscribe(speechChunk(1))).rejects.toMatchObject({ code: 'PARAKEET_BUSY' })
       await waitForRequest(child, 'transcribe', 2)
       for (const [sent] of child.postMessage.mock.calls) {
         child.emit('message', { type: 'result', id: sent.id, text: 'capacity restored' })
@@ -213,7 +253,7 @@ describe('Parakeet utilityProcess client', () => {
     await expect(api.parakeetTranscribe(Float32Array.from([NaN]))).rejects.toThrow(/finite/i)
     await expect(api.parakeetTranscribe(new Float32Array(16_000 * 30 + 1))).rejects.toThrow(/large/i)
     expect(authority.provider).not.toHaveBeenCalled()
-    const pending = api.parakeetTranscribe(new Float32Array(1))
+    const pending = api.parakeetTranscribe(speechChunk(1))
     try {
       const refused = expect(pending).rejects.toThrow(/optional asr runtime is not configured/i)
       authority.settle(invalidRuntime)
@@ -230,9 +270,7 @@ describe('Parakeet utilityProcess client', () => {
 
     await expect(api.parakeetAddonError()).resolves.toMatch(/optional asr runtime is not configured/i)
     await expect(api.ensureParakeetModel()).rejects.toThrow(/optional asr runtime is not configured/i)
-    await expect(api.parakeetTranscribe(new Float32Array(16))).rejects.toThrow(
-      /optional asr runtime is not configured/i
-    )
+    await expect(api.parakeetTranscribe(speechChunk(16))).rejects.toThrow(/optional asr runtime is not configured/i)
 
     expect(child.postMessage).not.toHaveBeenCalled()
     expect(child.kill).not.toHaveBeenCalled()
@@ -280,12 +318,12 @@ describe('Parakeet utilityProcess client', () => {
   })
 
   it('bounds aggregate queued PCM and restores admission when one decode finishes', async () => {
-    const maxWindow = new Float32Array(16_000 * 30)
+    const maxWindow = speechChunk(16_000 * 30)
     const first = api.parakeetTranscribe(maxWindow)
     const second = api.parakeetTranscribe(maxWindow)
     await waitForRequest(child, 'transcribe', 2)
 
-    await expect(api.parakeetTranscribe(new Float32Array(1))).rejects.toMatchObject({
+    await expect(api.parakeetTranscribe(speechChunk(1))).rejects.toMatchObject({
       name: 'ParakeetBusyError',
       code: 'PARAKEET_BUSY',
       message: expect.stringMatching(/busy.*retry/i)
@@ -297,7 +335,7 @@ describe('Parakeet utilityProcess client', () => {
 
     child.emit('message', { type: 'result', id: requests[0].id, text: 'first' })
     await expect(first).resolves.toBe('first')
-    const third = api.parakeetTranscribe(new Float32Array(1))
+    const third = api.parakeetTranscribe(speechChunk(1))
     await waitForRequest(child, 'transcribe', 3)
     const allRequests = child.postMessage.mock.calls
       .map(([message]) => message as { type: string; id: string })
@@ -311,7 +349,7 @@ describe('Parakeet utilityProcess client', () => {
   })
 
   it('releases the immutable admission amount after callers detach their original buffers', async () => {
-    const windows = [new Float32Array(16_000 * 30), new Float32Array(16_000 * 30)]
+    const windows = [speechChunk(16_000 * 30), speechChunk(16_000 * 30)]
     const pending = windows.map((window) => api.parakeetTranscribe(window))
     for (const window of windows) structuredClone(window.buffer, { transfer: [window.buffer] })
     expect(windows.map((window) => window.byteLength)).toEqual([0, 0])
@@ -322,7 +360,7 @@ describe('Parakeet utilityProcess client', () => {
     child.emit('message', { type: 'result', id: requests[1].id, text: 'second' })
     await Promise.all(pending)
 
-    const later = api.parakeetTranscribe(new Float32Array(1))
+    const later = api.parakeetTranscribe(speechChunk(1))
     await waitForRequest(child, 'transcribe', 3)
     const laterRequest = child.postMessage.mock.calls[2][0] as { id: string }
     child.emit('message', { type: 'result', id: laterRequest.id, text: 'capacity restored' })
@@ -337,7 +375,7 @@ describe('Parakeet utilityProcess client', () => {
         new ResizableBuffer(byteLength, { maxByteLength: byteLength }),
         new ResizableBuffer(byteLength, { maxByteLength: byteLength })
       ]
-      const pending = buffers.map((buffer) => api.parakeetTranscribe(new Float32Array(buffer)))
+      const pending = buffers.map((buffer) => api.parakeetTranscribe(speechView(buffer)))
       for (const buffer of buffers) buffer.resize(0)
 
       await waitForRequest(child, 'transcribe', 2)
@@ -346,7 +384,7 @@ describe('Parakeet utilityProcess client', () => {
       child.emit('message', { type: 'result', id: requests[1].id, text: 'second' })
       await Promise.all(pending)
 
-      const later = api.parakeetTranscribe(new Float32Array(1))
+      const later = api.parakeetTranscribe(speechChunk(1))
       await waitForRequest(child, 'transcribe', 3)
       const laterRequest = child.postMessage.mock.calls[2][0] as { id: string }
       child.emit('message', { type: 'result', id: laterRequest.id, text: 'capacity restored' })
@@ -370,7 +408,7 @@ describe('Parakeet utilityProcess client', () => {
   })
 
   it('surfaces a native request failure and ignores a late duplicate result', async () => {
-    const pending = api.parakeetTranscribe(new Float32Array(16))
+    const pending = api.parakeetTranscribe(speechChunk(16))
     const request = await waitForRequest(child, 'transcribe')
     child.emit('message', { type: 'error', id: request.id, message: 'native decode failed' })
     await expect(pending).rejects.toThrow('native decode failed')
@@ -388,14 +426,14 @@ describe('Parakeet utilityProcess client', () => {
   })
 
   it('rejects all generation work on crash and old-child events cannot poison the restarted generation', async () => {
-    const first = api.parakeetTranscribe(new Float32Array(16))
+    const first = api.parakeetTranscribe(speechChunk(16))
     await waitForRequest(child, 'transcribe')
     child.emit('exit', 137)
     await expect(first).rejects.toThrow(/exited unexpectedly.*137/i)
 
     const secondChild = new FakeChild()
     electron.utilityProcess.fork.mockReturnValue(secondChild)
-    const second = api.parakeetTranscribe(new Float32Array(16))
+    const second = api.parakeetTranscribe(speechChunk(16))
     const secondRequest = await waitForRequest(secondChild, 'transcribe')
     child.emit('exit', 0)
     child.emit('message', { type: 'result', id: secondRequest.id, text: 'stale' })
@@ -409,13 +447,13 @@ describe('Parakeet utilityProcess client', () => {
     child.postMessage.mockImplementationOnce(() => {
       throw new Error('channel closed')
     })
-    const failed = api.parakeetTranscribe(new Float32Array(16))
+    const failed = api.parakeetTranscribe(speechChunk(16))
     await expect(failed).rejects.toThrow('channel closed')
     expect(child.kill).toHaveBeenCalledTimes(1)
 
     const secondChild = new FakeChild()
     electron.utilityProcess.fork.mockReturnValue(secondChild)
-    const waiting = api.parakeetTranscribe(new Float32Array(16))
+    const waiting = api.parakeetTranscribe(speechChunk(16))
     await Promise.resolve()
     expect(electron.utilityProcess.fork).toHaveBeenCalledTimes(1)
 
@@ -427,7 +465,7 @@ describe('Parakeet utilityProcess client', () => {
 
   it('timeout rejects pending work, kills the hung helper, and delays restart until exit', async () => {
     vi.useFakeTimers()
-    const timedOut = api.parakeetTranscribe(new Float32Array(16))
+    const timedOut = api.parakeetTranscribe(speechChunk(16))
     const timeoutAssertion = expect(timedOut).rejects.toThrow(/timed out/i)
     await waitForRequest(child, 'transcribe')
     expect(child.postMessage).toHaveBeenCalled()
@@ -437,7 +475,7 @@ describe('Parakeet utilityProcess client', () => {
 
     const secondChild = new FakeChild()
     electron.utilityProcess.fork.mockReturnValue(secondChild)
-    const waiting = api.parakeetTranscribe(new Float32Array(16))
+    const waiting = api.parakeetTranscribe(speechChunk(16))
     expect(electron.utilityProcess.fork).toHaveBeenCalledTimes(1)
     child.emit('exit', 0)
     const request = await waitForRequest(secondChild, 'transcribe')
@@ -462,7 +500,7 @@ describe('Parakeet utilityProcess client', () => {
 
     const secondChild = new FakeChild()
     electron.utilityProcess.fork.mockReturnValue(secondChild)
-    const waiting = api.parakeetTranscribe(new Float32Array(16))
+    const waiting = api.parakeetTranscribe(speechChunk(16))
     await Promise.resolve()
     expect(electron.utilityProcess.fork).toHaveBeenCalledTimes(1)
 
@@ -474,7 +512,7 @@ describe('Parakeet utilityProcess client', () => {
   })
 
   it('does not fork when release wins during async model-path resolution', async () => {
-    const racing = api.parakeetTranscribe(new Float32Array(16))
+    const racing = api.parakeetTranscribe(speechChunk(16))
     const releasing = api.parakeetRelease()
     await expect(racing).rejects.toThrow(/cancelled/i)
     await releasing
@@ -496,7 +534,7 @@ describe('Parakeet utilityProcess client', () => {
     await vi.advanceTimersByTimeAsync(5_001)
     await releaseAssertion
 
-    await expect(api.parakeetTranscribe(new Float32Array(16))).rejects.toThrow(/could not confirm/i)
+    await expect(api.parakeetTranscribe(speechChunk(16))).rejects.toThrow(/could not confirm/i)
     expect(electron.utilityProcess.fork).toHaveBeenCalledTimes(1)
   })
 
@@ -524,7 +562,213 @@ describe('Parakeet utilityProcess client', () => {
     await releaseAssertion
     child.emit('exit', 0)
 
-    await expect(api.parakeetTranscribe(new Float32Array(16))).rejects.toThrow(/could not confirm/i)
+    await expect(api.parakeetTranscribe(speechChunk(16))).rejects.toThrow(/could not confirm/i)
     expect(electron.utilityProcess.fork).toHaveBeenCalledTimes(2)
+  })
+
+  it('forwards terms from registered read-only vocabulary providers and explicit options to the host', async () => {
+    const { clearAsrVocabularyProviders, registerAsrVocabularyProvider } = await import('./asr-vocabulary')
+    registerAsrVocabularyProvider('test-dict', { getTerms: async () => ['Métis', 'Contoso'] })
+    try {
+      const pending = api.parakeetTranscribe(speechChunk(16), { vocabulary: ['Northwind Cloud'] })
+      const sent = await waitForRequest(child, 'transcribe')
+      expect(sent.vocabulary).toEqual(['Métis', 'Contoso', 'Northwind Cloud'])
+      child.emit('message', { type: 'result', id: sent.id, text: 'Contoso' })
+      await expect(pending).resolves.toBe('Contoso')
+    } finally {
+      clearAsrVocabularyProviders()
+    }
+  })
+
+  it('warms the helper with the same on-device terms the next window will decode', async () => {
+    const { clearAsrVocabularyProviders, registerAsrVocabularyProvider } = await import('./asr-vocabulary')
+    registerAsrVocabularyProvider('warm-dict', { getTerms: async () => ['Contoso'] })
+    try {
+      const warming = api.ensureParakeetModel()
+      const sent = await waitForRequest(child, 'warmup')
+      expect(sent.vocabulary).toEqual(['Contoso'])
+      child.emit('message', { type: 'result', id: sent.id })
+      await expect(warming).resolves.toBeUndefined()
+    } finally {
+      clearAsrVocabularyProviders()
+    }
+  })
+
+  it('sends a closed French tag and omits an English or junk pin', async () => {
+    const french = api.parakeetTranscribe(speechChunk(16), { language: 'fr-CA' })
+    const sent = await waitForRequest(child, 'transcribe')
+    expect(sent.language).toBe('fr')
+    child.emit('message', { type: 'result', id: sent.id, text: 'bonjour' })
+    await expect(french).resolves.toBe('bonjour')
+
+    const english = api.parakeetTranscribe(speechChunk(16), { language: 'English' })
+    const unmarked = await waitForRequest(child, 'transcribe', 2)
+    expect(unmarked.language).toBeUndefined()
+    child.emit('message', { type: 'result', id: unmarked.id, text: 'hello' })
+    await expect(english).resolves.toBe('hello')
+
+    const junk = api.parakeetTranscribe(speechChunk(16), { language: 'fr\nfr' })
+    const dropped = await waitForRequest(child, 'transcribe', 3)
+    expect(dropped.language).toBeUndefined()
+    child.emit('message', { type: 'result', id: dropped.id, text: 'hello' })
+    await expect(junk).resolves.toBe('hello')
+  })
+
+  it('falls back to the session pin and the OS locale, and an English pin blocks the OS', async () => {
+    onDevice.getSettings.mockReturnValue({ asrEntityBias: false, asrCorrections: [], asrLanguage: 'fr' })
+    const pinned = api.parakeetTranscribe(speechChunk(16))
+    const pinnedSent = await waitForRequest(child, 'transcribe')
+    expect(pinnedSent.language).toBe('fr')
+    child.emit('message', { type: 'result', id: pinnedSent.id, text: 'bonjour' })
+    await expect(pinned).resolves.toBe('bonjour')
+
+    onDevice.getSettings.mockReturnValue({ asrEntityBias: false, asrCorrections: [], asrLanguage: 'en' })
+    electron.app.getLocale.mockReturnValue('fr-FR')
+    const blocked = api.parakeetTranscribe(speechChunk(16))
+    const blockedSent = await waitForRequest(child, 'transcribe', 2)
+    expect(blockedSent.language).toBeUndefined()
+    child.emit('message', { type: 'result', id: blockedSent.id, text: 'hello' })
+    await expect(blocked).resolves.toBe('hello')
+
+    onDevice.getSettings.mockReturnValue({ asrEntityBias: false, asrCorrections: [], asrLanguage: 'auto' })
+    const fromOs = api.parakeetTranscribe(speechChunk(16))
+    const osSent = await waitForRequest(child, 'transcribe', 3)
+    expect(osSent.language).toBe('fr')
+    child.emit('message', { type: 'result', id: osSent.id, text: 'bonjour' })
+    await expect(fromOs).resolves.toBe('bonjour')
+  })
+
+  it('marks dictation on the helper message and does not leak that mark onto the next live window', async () => {
+    const dictation = api.parakeetTranscribe(speechChunk(16), { priority: 'dictation' })
+    const marked = await waitForRequest(child, 'transcribe')
+    const live = api.parakeetTranscribe(speechChunk(16))
+    const unmarked = await waitForRequest(child, 'transcribe', 2)
+    expect(marked.priority).toBe('dictation')
+    expect(unmarked.priority).toBeUndefined()
+    child.emit('message', { type: 'result', id: marked.id, text: 'said' })
+    child.emit('message', { type: 'result', id: unmarked.id, text: 'live' })
+    await expect(dictation).resolves.toBe('said')
+    await expect(live).resolves.toBe('live')
+  })
+
+  it('admits a dictation when live windows already fill the queued PCM budget', async () => {
+    const maxWindow = speechChunk(16_000 * 30)
+    const first = api.parakeetTranscribe(maxWindow)
+    const second = api.parakeetTranscribe(maxWindow)
+    void first.catch(() => undefined)
+    void second.catch(() => undefined)
+    await waitForRequest(child, 'transcribe', 2)
+    const dictation = api.parakeetTranscribe(maxWindow, { priority: 'dictation' })
+    void dictation.catch(() => undefined)
+    const sent = await waitForRequest(child, 'transcribe', 3)
+    expect(sent.priority).toBe('dictation')
+    await expect(api.parakeetTranscribe(speechChunk(1))).rejects.toMatchObject({ code: 'PARAKEET_BUSY' })
+    await expect(api.parakeetTranscribe(maxWindow, { priority: 'dictation' })).rejects.toMatchObject({
+      code: 'PARAKEET_BUSY'
+    })
+    child.emit('message', { type: 'result', id: sent.id, text: 'kept' })
+    await expect(dictation).resolves.toBe('kept')
+    const again = api.parakeetTranscribe(speechChunk(8), { priority: 'dictation' })
+    const againSent = await waitForRequest(child, 'transcribe', 4)
+    expect(againSent.priority).toBe('dictation')
+    child.emit('message', { type: 'result', id: againSent.id, text: 'again' })
+    await expect(again).resolves.toBe('again')
+    const liveIds = child.postMessage.mock.calls
+      .map(([message]) => message as { id?: string; priority?: string })
+      .filter((message) => message.priority !== 'dictation')
+      .map((message) => message.id)
+    for (const id of liveIds) child.emit('message', { type: 'result', id, text: 'live' })
+    await expect(first).resolves.toBe('live')
+    await expect(second).resolves.toBe('live')
+  })
+
+  it('spends the shared byte budget before the dictation reserve', async () => {
+    const maxWindow = speechChunk(16_000 * 30)
+    const first = api.parakeetTranscribe(maxWindow, { priority: 'dictation' })
+    void first.catch(() => undefined)
+    await waitForRequest(child, 'transcribe')
+    const live = api.parakeetTranscribe(maxWindow)
+    void live.catch(() => undefined)
+    await waitForRequest(child, 'transcribe', 2)
+    const reserved = api.parakeetTranscribe(maxWindow, { priority: 'dictation' })
+    void reserved.catch(() => undefined)
+    const sent = await waitForRequest(child, 'transcribe', 3)
+    expect(sent.priority).toBe('dictation')
+    await expect(api.parakeetTranscribe(maxWindow)).rejects.toMatchObject({ code: 'PARAKEET_BUSY' })
+    await expect(api.parakeetTranscribe(maxWindow, { priority: 'dictation' })).rejects.toMatchObject({
+      code: 'PARAKEET_BUSY'
+    })
+    for (const [message] of child.postMessage.mock.calls) {
+      const id = (message as { id?: string }).id
+      child.emit('message', { type: 'result', id, text: 'ok' })
+    }
+    await expect(first).resolves.toBe('ok')
+    await expect(live).resolves.toBe('ok')
+    await expect(reserved).resolves.toBe('ok')
+  })
+
+  it('gives the dictation reservation back when the runtime refuses the held request', async () => {
+    const authority = await heldRuntimeAuthority()
+    const maxWindow = speechChunk(16_000 * 30)
+    const pending = [
+      api.parakeetTranscribe(maxWindow),
+      api.parakeetTranscribe(maxWindow),
+      api.parakeetTranscribe(maxWindow, { priority: 'dictation' })
+    ]
+    const refused = Promise.allSettled(pending)
+    authority.settle(invalidRuntime)
+    const settled = await refused
+    expect(settled[2]?.status).toBe('rejected')
+    if (settled[2]?.status === 'rejected') {
+      expect(String(settled[2].reason)).not.toMatch(/busy/i)
+    }
+    authority.settle(fullRuntime)
+    const again = api.parakeetTranscribe(speechChunk(16), { priority: 'dictation' })
+    const sent = await waitForRequest(child, 'transcribe')
+    expect(sent.priority).toBe('dictation')
+    child.emit('message', { type: 'result', id: sent.id, text: 'back' })
+    await expect(again).resolves.toBe('back')
+  })
+
+  it('sends on-device vocabulary with no injected provider', async () => {
+    onDevice.requireAuth.mockReturnValue(true)
+    onDevice.getSettings.mockReturnValue({
+      asrEntityBias: true,
+      asrCorrections: [{ to: 'Contoso' }]
+    })
+    onDevice.loadEntityDisplayNames.mockResolvedValue({ names: ['Fabrikam'] })
+    const { clearAsrVocabularyProviders } = await import('./asr-vocabulary')
+    clearAsrVocabularyProviders()
+    try {
+      const pending = api.parakeetTranscribe(speechChunk(16))
+      const sent = await waitForRequest(child, 'transcribe')
+      expect(sent.vocabulary).toEqual(['Contoso', 'Fabrikam'])
+      child.emit('message', { type: 'result', id: sent.id, text: 'Contoso' })
+      await expect(pending).resolves.toBe('Contoso')
+    } finally {
+      clearAsrVocabularyProviders()
+    }
+  })
+
+  it('unloads the idle helper after 90s and cancels unload when another request arrives', async () => {
+    vi.useFakeTimers()
+    const first = api.parakeetTranscribe(speechChunk(16))
+    const req1 = await waitForRequest(child, 'transcribe')
+    child.emit('message', { type: 'result', id: req1.id, text: 'one' })
+    await expect(first).resolves.toBe('one')
+
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(child.kill).not.toHaveBeenCalled()
+
+    const second = api.parakeetTranscribe(speechChunk(16))
+    const req2 = await waitForRequest(child, 'transcribe', 2)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(child.kill).not.toHaveBeenCalled()
+    child.emit('message', { type: 'result', id: req2.id, text: 'two' })
+    await expect(second).resolves.toBe('two')
+
+    await vi.advanceTimersByTimeAsync(90_001)
+    expect(child.kill).toHaveBeenCalledTimes(1)
+    child.emit('exit', 0)
   })
 })

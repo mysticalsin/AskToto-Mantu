@@ -1,7 +1,26 @@
+// Ledger refs: MQA-212, MQA-227, MQA-259
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { isDustReady, isSpotlightRefReady, dustStoredAgentMissing, applyInteractiveGuardrail, parseDustUrl, detectProvider, filterAllowedProviders, migrateRetiredModelId, migrateRetiredModelMap, providerBaseUrl, reasoningEffortFor, requiresUserBaseUrl, resolveModelTier, PROVIDERS, PROVIDER_IDS, dustAgentVision } from './providers'
+import {
+  isDustReady,
+  isSpotlightRefReady,
+  dustStoredAgentMissing,
+  applyInteractiveGuardrail,
+  holdTierClass,
+  pinsDustBaseAgent,
+  parseDustUrl,
+  detectProvider,
+  filterAllowedProviders,
+  migrateRetiredModelId,
+  migrateRetiredModelMap,
+  providerBaseUrl,
+  reasoningEffortFor,
+  requiresUserBaseUrl,
+  resolveModelTier,
+  PROVIDERS,
+  PROVIDER_IDS
+} from './providers'
 
 // MQA-001 (docs/qa/BUG-LEDGER.md): the registry shipped DeepSeek's retired 'deepseek-chat' /
 // 'deepseek-reasoner' ids as its defaults after their 2026-07-24 discontinuation date. If these tests
@@ -48,7 +67,7 @@ describe('migrateRetiredModelId — provider-retired ids heal on read (MQA-001)'
 
 describe('reasoningEffortFor', () => {
   it('keeps DeepSeek V4 off its default thinking mode at the base tier (live suggest has a 15s budget)', () => {
-    expect(reasoningEffortFor('deepseek', 'base', false)).toBe('low')
+    expect(reasoningEffortFor('deepseek', 'base', false)).toBe('none')
     expect(reasoningEffortFor('deepseek', 'think', false)).toBe('high')
     expect(reasoningEffortFor('deepseek', 'deep', false)).toBe('high')
     expect(reasoningEffortFor('deepseek', 'base', true)).toBe('high') // user turned Métis thinking on
@@ -65,33 +84,6 @@ describe('reasoningEffortFor', () => {
       expect(reasoningEffortFor(id, 'base', false)).toBeUndefined()
       expect(reasoningEffortFor(id, 'deep', true)).toBeUndefined()
     }
-  })
-})
-
-describe('dustAgentVision', () => {
-  it('treats every Claude (anthropic) agent as vision-capable', () => {
-    expect(dustAgentVision({ modelProviderId: 'anthropic', modelId: 'claude-3-5-sonnet-20241022' })).toBe(true)
-    expect(dustAgentVision({ modelProviderId: 'anthropic', modelId: 'claude-sonnet-4-20250514' })).toBe(true)
-  })
-
-  it('treats modern multimodal OpenAI models as vision, legacy text ones as not', () => {
-    expect(dustAgentVision({ modelProviderId: 'openai', modelId: 'gpt-4o' })).toBe(true)
-    expect(dustAgentVision({ modelProviderId: 'openai', modelId: 'gpt-4.1' })).toBe(true)
-    expect(dustAgentVision({ modelProviderId: 'openai', modelId: 'o3' })).toBe(true)
-    expect(dustAgentVision({ modelProviderId: 'openai', modelId: 'gpt-3.5-turbo' })).toBe(false)
-  })
-
-  it('treats Gemini as vision and honors explicit vl/vision/pixtral hints', () => {
-    expect(dustAgentVision({ modelProviderId: 'google_ai_studio', modelId: 'gemini-1.5-pro' })).toBe(true)
-    expect(dustAgentVision({ modelProviderId: 'mistral', modelId: 'pixtral-large' })).toBe(true)
-    expect(dustAgentVision({ modelProviderId: 'fireworks', modelId: 'qwen-vl-max' })).toBe(true)
-  })
-
-  it('is false for text-only providers/models and missing input', () => {
-    expect(dustAgentVision({ modelProviderId: 'mistral', modelId: 'mistral-large' })).toBe(false)
-    expect(dustAgentVision({ modelProviderId: 'deepseek', modelId: 'deepseek-chat' })).toBe(false)
-    expect(dustAgentVision(null)).toBe(false)
-    expect(dustAgentVision({})).toBe(false)
   })
 })
 
@@ -145,9 +137,7 @@ describe('dustStoredAgentMissing', () => {
   })
 
   it('does not false-negative a managed Spotlight Ref agent present on an all/workspace/published list', () => {
-    expect(
-      dustStoredAgentMissing('GOr913Zr5V', [{ sId: 'personal-list-only' }, { sId: 'GOr913Zr5V' }])
-    ).toBe(false)
+    expect(dustStoredAgentMissing('GOr913Zr5V', [{ sId: 'personal-list-only' }, { sId: 'GOr913Zr5V' }])).toBe(false)
   })
 })
 
@@ -174,33 +164,103 @@ describe('isSpotlightRefReady', () => {
   })
 })
 
+describe('pinsDustBaseAgent', () => {
+  it('lets a normal question at think/deep use the thinking agent, and pins it at base', () => {
+    expect(pinsDustBaseAgent({ mode: 'answer', tier: 'base' })).toBe(true)
+    expect(pinsDustBaseAgent({ mode: 'answer', tier: 'think' })).toBe(false)
+    expect(pinsDustBaseAgent({ mode: 'answer', tier: 'deep' })).toBe(false)
+  })
+
+  it('keeps suggestions and vision reads on the base agent at every tier', () => {
+    for (const mode of ['suggest', 'vision']) {
+      for (const tier of ['base', 'think', 'deep'] as const) {
+        expect(pinsDustBaseAgent({ mode, tier })).toBe(true)
+      }
+    }
+  })
+
+  it('never pins an explicit agent override or a background mode', () => {
+    expect(pinsDustBaseAgent({ mode: 'answer', tier: 'base', agentOverride: 'agent-x' })).toBe(false)
+    expect(pinsDustBaseAgent({ mode: 'recap', tier: 'base' })).toBe(false)
+  })
+})
+
 describe('applyInteractiveGuardrail', () => {
-  it('locks claude-cli to Sonnet for every tier, ignoring the resolved model', () => {
-    expect(applyInteractiveGuardrail('claude-cli', 'base', 'haiku')).toBe('sonnet')
-    expect(applyInteractiveGuardrail('claude-cli', 'think', 'sonnet')).toBe('sonnet')
+  it('pins claude-cli to Haiku for a normal question and Sonnet for think/deep, ignoring the resolved model', () => {
+    expect(applyInteractiveGuardrail('claude-cli', 'base', 'sonnet')).toBe('haiku')
+    expect(applyInteractiveGuardrail('claude-cli', 'base', 'opus')).toBe('haiku')
+    expect(applyInteractiveGuardrail('claude-cli', 'think', 'haiku')).toBe('sonnet')
     expect(applyInteractiveGuardrail('claude-cli', 'deep', 'opus')).toBe('sonnet')
   })
 
+  it('pins codex-cli to the fast model for base and the next tier up for think/deep', () => {
+    expect(applyInteractiveGuardrail('codex-cli', 'base', '')).toBe('gpt-6-luna')
+    expect(applyInteractiveGuardrail('codex-cli', 'think', '')).toBe('gpt-5.6-terra')
+    expect(applyInteractiveGuardrail('codex-cli', 'deep', '')).toBe('gpt-5.6-terra')
+  })
+
   it('pins anthropic base tier to the Haiku id regardless of the resolved model', () => {
-    expect(applyInteractiveGuardrail('anthropic', 'base', 'claude-opus-4-8')).toBe(
-      PROVIDERS.anthropic.fastModel
-    )
+    expect(applyInteractiveGuardrail('anthropic', 'base', 'claude-opus-4-8')).toBe(PROVIDERS.anthropic.fastModel)
   })
 
   it('pins anthropic think tier to the Sonnet id regardless of the resolved model', () => {
-    expect(applyInteractiveGuardrail('anthropic', 'think', 'claude-opus-4-8')).toBe(
-      PROVIDERS.anthropic.thinkModel
-    )
+    expect(applyInteractiveGuardrail('anthropic', 'think', 'claude-opus-4-8')).toBe(PROVIDERS.anthropic.thinkModel)
   })
 
-  it('does NOT lock anthropic deep tier — Opus stays reachable for hard questions', () => {
-    expect(applyInteractiveGuardrail('anthropic', 'deep', 'claude-opus-4-8')).toBe('claude-opus-4-8')
+  it('pins anthropic deep tier to the Sonnet id: no Opus on a path the user waits on', () => {
+    expect(applyInteractiveGuardrail('anthropic', 'deep', 'claude-opus-4-8')).toBe(PROVIDERS.anthropic.thinkModel)
+  })
+
+  it('leaves the graph extraction path on Opus: resolveModelTier deep is not guarded', () => {
+    expect(resolveModelTier('anthropic', {}, {}, 'deep')).toBe('claude-opus-4-8')
   })
 
   it('passes every other provider/tier combination through unchanged', () => {
     expect(applyInteractiveGuardrail('openai', 'base', 'gpt-4o-mini')).toBe('gpt-4o-mini')
     expect(applyInteractiveGuardrail('dust', 'think', 'agent_abc')).toBe('agent_abc')
-    expect(applyInteractiveGuardrail('codex-cli', 'base', '')).toBe('')
+  })
+})
+
+describe('holdTierClass: a fleet policy picks the model, the tier class holds', () => {
+  const fast = PROVIDERS.anthropic.fastModel
+  const sonnet = PROVIDERS.anthropic.thinkModel as string
+
+  it('base tier gets the fast model, whatever the policy named', () => {
+    expect(holdTierClass('anthropic', 'base', fast, 'claude-opus-4-8')).toBe(fast)
+    expect(holdTierClass('openai', 'base', 'gpt-4o-mini', 'gpt-5')).toBe('gpt-4o-mini')
+  })
+
+  it("base keeps the guardrailed pick, such as the user's own base override, over the registry fast model", () => {
+    expect(holdTierClass('openai', 'base', 'gpt-4.1-mini', 'gpt-5')).toBe('gpt-4.1-mini')
+  })
+
+  it('base falls back to the registry fast model when the guarded pick is Opus-class', () => {
+    expect(holdTierClass('openai', 'base', 'claude-opus-4-8', 'gpt-5')).toBe('gpt-4o-mini')
+  })
+
+  it('think and deep never reach an Opus-class policy model', () => {
+    expect(holdTierClass('anthropic', 'think', sonnet, 'claude-opus-4-8')).toBe(sonnet)
+    expect(holdTierClass('anthropic', 'deep', sonnet, 'claude-opus-4-8')).toBe(sonnet)
+  })
+
+  it('think keeps a policy model that is not Opus-class', () => {
+    expect(holdTierClass('anthropic', 'think', sonnet, 'claude-sonnet-4-5')).toBe('claude-sonnet-4-5')
+  })
+
+  it('a provider with no fast model registered keeps the policy model at base (Dust agents)', () => {
+    expect(holdTierClass('dust', 'base', 'agent_a', 'agent_b')).toBe('agent_b')
+  })
+
+  it('an ask the Worker enforces keeps a policy model that is not Opus-class at every tier', () => {
+    expect(holdTierClass('anthropic', 'base', fast, 'claude-sonnet-4-5', true)).toBe('claude-sonnet-4-5')
+    expect(holdTierClass('anthropic', 'think', sonnet, 'claude-sonnet-4-5', true)).toBe('claude-sonnet-4-5')
+    expect(holdTierClass('openai', 'base', 'gpt-4o-mini', 'gpt-5', true)).toBe('gpt-5')
+  })
+
+  it('an Operator-funded interactive ask still refuses an Opus-class model: fast at base, think at think and deep', () => {
+    expect(holdTierClass('anthropic', 'base', fast, 'claude-opus-4-8', true)).toBe(fast)
+    expect(holdTierClass('anthropic', 'think', sonnet, 'claude-opus-4-8', true)).toBe(sonnet)
+    expect(holdTierClass('anthropic', 'deep', sonnet, 'claude-opus-4-8', true)).toBe(sonnet)
   })
 })
 
@@ -258,7 +318,6 @@ describe('filterAllowedProviders — org data-residency allowlist', () => {
     expect(filterAllowedProviders(['anthropic', 'openai'], [])).toEqual([])
   })
 })
-
 
 /**
  * Cloudflare — an OPERATOR-hosted provider.
@@ -339,30 +398,17 @@ describe('Cloudflare provider registry', () => {
     expect(PROVIDERS.cloudflare.models).toContain(base)
   })
 
-  it('MQA-259 (supersedes MQA-227, which superseded MQA-212): claims vision, because the endpoint now carries an image', () => {
-    // The history matters, because this flag has moved twice and each move was evidence-led:
-    //   MQA-212 set it TRUE against the MOCK — Scout is multimodal, and false was sending screen-asks to
-    //           the on-device floor. Sound reasoning, wrong evidence.
-    //   MQA-227 set it FALSE against the LIVE endpoint — every image_url shape returned code 6004,
-    //           "Property image_url only supports base64 encoded image data". A transport limit, and it
-    //           left instructions: revisit only against a live endpoint, never the mock.
-    //   MQA-259 set it TRUE against the LIVE endpoint, following those instructions exactly. Re-probed
-    //           2026-08-25 with the shipped embedded key: the nested data-URI shape answers 200 and the
-    //           model genuinely reads the image. Two rendered images returned "INVOICE 84213" and
-    //           "RECEIPT 90577" verbatim — content it could not guess — and a 2560x1440 screenshot
-    //           (0.75 MB base64) returned its banner text in 1.86s, against 12s+ on-device.
-    expect(PROVIDERS.cloudflare.vision).toBe(true)
+  it('no provider is vision-capable; screen text is read on device', () => {
+    for (const def of Object.values(PROVIDERS)) expect(def.vision, def.id).toBe(false)
+    const listed = Object.values(PROVIDERS).flatMap((def) => def.models)
+    expect(listed.join('\n')).not.toMatch(/qwen-vl|pixtral/)
   })
 
-  it('MQA-259: the app builds the ONE image shape the endpoint accepts', () => {
-    // Only the nested data-URI form works. Re-probed live on 2026-08-25:
-    //   {image_url: {url: 'data:image/jpeg;base64,…'}}  -> 200
-    //   {image_url: {url: '<bare base64>'}}             -> 400
-    //   {image_url: 'data:image/jpeg;base64,…'}         -> 400
-    // So vision:true is only safe while llm/openai.ts keeps building the first form. A refactor to bare
-    // base64 would 400 every screen-ask on the default provider, and the flag above would then be a lie.
+  it('never builds legacy req.image payloads and keeps Cloudflare models off visual image escalation', () => {
     const openai = readFileSync(join(__dirname, '..', 'main', 'llm', 'openai.ts'), 'utf8')
-    expect(openai).toMatch(/type: 'image_url', image_url: \{ url: `data:\$\{imageMime\(req\.image\)\};base64,\$\{req\.image\}` \}/)
+    expect(openai).not.toContain('req.image')
+    expect(openai).toContain('if (includeVisionImage && req.visionImage)')
+    expect(openai).toContain('modelSupportsVision(opts.providerId, opts.model)')
   })
 
   it('claims no free tier, because requests bill to the operator', () => {

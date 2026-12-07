@@ -20,6 +20,10 @@ import {
   type MeetingExtraction,
   type ProvenantField
 } from '@shared/brain'
+import { EMPTY_VELOCITY, isDismissedSuggestion, mirrorProvenant } from '@shared/provenance-dismiss'
+import { applyFieldDismiss } from './field-dismiss-apply'
+import { foldProvenant } from './corrections-fold'
+import { dismissFingerprinter } from './field-dismiss-fp'
 import { readSavedFile, decodeSaved, resolveMeetingsFolder } from '../transcripts'
 import { classifyAll, storageAt } from '../infra/storage/meetings-storage'
 import { mainLog } from '../logger'
@@ -30,7 +34,6 @@ import {
   commitmentKey,
   pushUnique,
   pushSuperseded,
-  outranks,
   eqStrict,
   eqVelocity,
   eqAmount,
@@ -469,7 +472,7 @@ export async function readCorrectionsJournalSafe(
  *  runs inside withEntityLock, so nothing else can have appended between that read and this write. It is
  *  passed whole rather than as bare entries so this rewrite always carries the unrecognized entries back
  *  to disk with it (MQA-016). */
-async function appendCorrectionEntry(
+export async function appendCorrectionEntry(
   s: Settings,
   entry: CorrectionEntry,
   gate: CorrectionsJournalGate
@@ -980,45 +983,6 @@ export async function renameEntity(
 
 // ── entity_merge / entity_unmerge ────────────────────────────────────────────
 
-/**
- * Fold one provenant field at merge time — the deterministic winner between the two sides' candidates
- * (reviewer IMPORTANT 2: without this, a source-only field like from.role='CFO' silently vanished into
- * the snapshot). Precedence, in order:
- *   1. A side with no candidate loses to a side with one (source-only fields survive the merge).
- *   2. pinned/edited beats extracted/verified — a human's judgement beats the machine's.
- *   3. BOTH pinned/edited → `into` wins: the human chose the merge direction, so the surviving
- *      entity's own pin is the one they kept.
- *   4. Otherwise (both machine): the existing `outranks` total order (confidence tier, date,
- *      source_file) — the same winner a rebuild's per-meeting mergeProvenant would elect, which is
- *      what keeps rebuild + replay convergent with a live merge.
- * The loser's value (when different) and both sides' superseded histories fold into the winner's
- * `superseded` via pushSuperseded — the existing dedupe/cap/sort semantics, unchanged.
- */
-function foldProvenant<T>(
-  fromField: ProvenantField<T> | undefined,
-  intoField: ProvenantField<T> | undefined,
-  valuesEqual: (a: T, b: T) => boolean
-): ProvenantField<T> | undefined {
-  if (!fromField) return intoField
-  if (!intoField) return fromField
-  const humanFrom = fromField.state === 'pinned' || fromField.state === 'edited'
-  const humanInto = intoField.state === 'pinned' || intoField.state === 'edited'
-  const intoWins = humanFrom === humanInto ? (humanInto ? true : !outranks(fromField, intoField)) : humanInto
-  const winner = intoWins ? intoField : fromField
-  const loser = intoWins ? fromField : intoField
-  let superseded = winner.superseded
-  for (const e of loser.superseded) superseded = pushSuperseded(superseded, e, winner.value, valuesEqual)
-  if (!valuesEqual(loser.value, winner.value)) {
-    superseded = pushSuperseded(
-      superseded,
-      { value: loser.value, date: loser.date, source_file: loser.source_file, confidence: loser.confidence },
-      winner.value,
-      valuesEqual
-    )
-  }
-  return { ...winner, superseded }
-}
-
 async function applyMerge(
   s: Settings,
   payload: { kind: EntityKind; fromId: string; intoId: string },
@@ -1049,6 +1013,7 @@ async function applyMerge(
   // Mutate a clone, never `into` itself — see cloneEntity's doc comment (readTypedEntity can return the
   // SAME cached reference as an earlier, unrelated read of this same file).
   const target = cloneEntity(into)
+  const fp = await dismissFingerprinter(s)
 
   target.aliases = unionAliases(target.aliases, [...from.aliases, from.name, from.id])
 
@@ -1060,10 +1025,10 @@ async function applyMerge(
     for (const q of f.quotes) pushUnique(t.quotes, q, (x) => `${x.quote}|${x.meeting}`)
     for (const st of f.stance_trail) pushUnique(t.stance_trail, st, (x) => x.meeting + x.statement)
     // Provenance fold + plain-field mirror (the sidecar sync invariant holds through a merge too).
-    t.role_provenance = foldProvenant(f.role_provenance, t.role_provenance, eqStrict)
-    if (t.role_provenance) t.role = t.role_provenance.value
-    t.org_provenance = foldProvenant(f.org_provenance, t.org_provenance, eqStrict)
-    if (t.org_provenance) t.account = t.org_provenance.value
+    t.role_provenance = foldProvenant(f.role_provenance, t.role_provenance, eqStrict, fp)
+    if (t.role_provenance) t.role = mirrorProvenant<string | null>(t.role_provenance, null)
+    t.org_provenance = foldProvenant(f.org_provenance, t.org_provenance, eqStrict, fp)
+    if (t.org_provenance) t.account = mirrorProvenant<string | null>(t.org_provenance, null)
   } else if (payload.kind === 'account') {
     const f = from as AccountEntity
     const t = target as AccountEntity
@@ -1072,9 +1037,9 @@ async function applyMerge(
     for (const d of f.deals) pushUnique(t.deals, d, (x) => x)
     for (const w of f.win_reasons) pushUnique(t.win_reasons, w, (x) => x.statement + x.meeting)
     for (const l of f.loss_reasons) pushUnique(t.loss_reasons, l, (x) => x.statement + x.meeting)
-    t.sector_provenance = foldProvenant(f.sector_provenance, t.sector_provenance, eqStrict)
+    t.sector_provenance = foldProvenant(f.sector_provenance, t.sector_provenance, eqStrict, fp)
     if (t.sector_provenance) {
-      t.sector = t.sector_provenance.value
+      t.sector = mirrorProvenant(t.sector_provenance, 'other')
       t.sector_confidence = t.sector_provenance.confidence
     }
   } else {
@@ -1085,21 +1050,23 @@ async function applyMerge(
     for (const sig of f.signals) pushUnique(t.signals, sig, (x) => x.meeting + x.statement)
     for (const ms of f.missed_signals) pushUnique(t.missed_signals, ms, (x) => x.meeting + x.statement)
     for (const fb of f.feedback) pushUnique(t.feedback, fb, (x) => x.meeting + x.note)
-    t.stage_provenance = foldProvenant(f.stage_provenance, t.stage_provenance, eqStrict)
-    if (t.stage_provenance) t.stage = t.stage_provenance.value
+    t.stage_provenance = foldProvenant(f.stage_provenance, t.stage_provenance, eqStrict, fp)
+    if (t.stage_provenance) t.stage = mirrorProvenant(t.stage_provenance, '')
     t.win_likelihood_band_provenance = foldProvenant(
       f.win_likelihood_band_provenance,
       t.win_likelihood_band_provenance,
-      eqStrict
+      eqStrict,
+      fp
     )
     if (t.win_likelihood_band_provenance) {
-      t.win_likelihood_band = t.win_likelihood_band_provenance.value
-      t.band_evidence = t.win_likelihood_band_provenance.quote ?? ''
+      const bandDismissed = isDismissedSuggestion(t.win_likelihood_band_provenance)
+      t.win_likelihood_band = bandDismissed ? null : t.win_likelihood_band_provenance.value
+      t.band_evidence = bandDismissed ? '' : (t.win_likelihood_band_provenance.quote ?? '')
     }
-    t.velocity_provenance = foldProvenant(f.velocity_provenance, t.velocity_provenance, eqVelocity)
-    if (t.velocity_provenance) t.velocity = t.velocity_provenance.value
-    t.amount = foldProvenant(f.amount, t.amount, eqAmount)
-    t.close_date = foldProvenant(f.close_date, t.close_date, eqStrict)
+    t.velocity_provenance = foldProvenant(f.velocity_provenance, t.velocity_provenance, eqVelocity, fp)
+    if (t.velocity_provenance) t.velocity = mirrorProvenant(t.velocity_provenance, { ...EMPTY_VELOCITY })
+    t.amount = foldProvenant(f.amount, t.amount, eqAmount, fp)
+    t.close_date = foldProvenant(f.close_date, t.close_date, eqStrict, fp)
   }
 
   await writeTypedEntity(s, payload.kind, payload.intoId, target)
@@ -1597,6 +1564,14 @@ export async function replayCorrections(s: Settings): Promise<{ applied: number;
             r = await applyFieldUpdate(s, { ...entry.payload, id: resolvedId }, entry.at, {
               foldOntoSurvivor: mergedAway
             })
+            break
+          }
+          case 'field_dismiss': {
+            // Same merge-survivor redirect as field_update: the dismissal lands on whichever entity now
+            // holds the field, so a rebuild keeps the value dismissed there too.
+            const hit = journalAliases.get(slugify(entry.payload.id))
+            const resolvedId = hit && hit.kind === entry.payload.kind ? hit.id : entry.payload.id
+            r = await applyFieldDismiss(s, { ...entry.payload, id: resolvedId })
             break
           }
           case 'commitment_reject': {

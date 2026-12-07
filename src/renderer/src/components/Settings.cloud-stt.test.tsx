@@ -47,7 +47,7 @@ describe('enterprise-live Speech: cloud transcript source', () => {
     })
     expect(html.includes('aria-label="Transcript source"')).toBe(true)
     expect(html.includes('Cloudflare Nova-3')).toBe(true)
-    expect(html.includes('Soniox')).toBe(true)
+    expect(html.includes('Soniox')).toBe(false)
     expect(html.includes('aria-label="Transcription engine"')).toBe(false)
     expect(html.includes('Parakeet · European languages')).toBe(false)
     expect(html.includes('—')).toBe(false)
@@ -62,35 +62,38 @@ describe('enterprise-live Speech: cloud transcript source', () => {
     expect(html.includes('aria-label="Transcript source"')).toBe(false)
   })
 
-  it('CLOUD_ONLY with Soniox selection stays cloud-labelled', () => {
+  it('a stored retired choice on CLOUD_ONLY shows Nova-3', () => {
     const html = renderSpeech({
       enterpriseLive: { managed: true, inferenceMode: 'cloud-only', summaryOnly: false },
       cloudSttProvider: 'soniox'
     })
     expect(html.includes('aria-label="Transcript source"')).toBe(true)
-    expect(html.includes('value="soniox"')).toBe(true)
+    expect(html.includes('value="soniox"')).toBe(false)
+    expect(html.includes('Cloudflare Nova-3')).toBe(true)
   })
 
-  it('CLOUD_ONLY Nova no longer renders account id or gateway fields (N1: direct path retired)', () => {
+  it('CLOUD_ONLY Nova shows account id and gateway seat fields', () => {
     const html = renderSpeech({
       enterpriseLive: { managed: true, inferenceMode: 'cloud-only', summaryOnly: true },
-      cloudSttProvider: 'cloudflare-nova3'
+      cloudSttProvider: 'cloudflare-nova3',
+      cloudflareAccountId: '',
+      cfAiGatewayId: ''
     })
-    expect(html.includes('aria-label="Cloudflare account id for Nova"')).toBe(false)
-    expect(html.includes('aria-label="CF AI Gateway id for Nova"')).toBe(false)
-    expect(/account id|AI Gateway id|account token/i.test(html)).toBe(false)
-    expect(html.includes('licensed Métis route')).toBe(true)
+    expect(html.includes('aria-label="Cloudflare account id for Nova"')).toBe(true)
+    expect(html.includes('aria-label="CF AI Gateway id for Nova"')).toBe(true)
     expect(html.includes('—')).toBe(false)
   })
 
-  it('CLOUD_ONLY Soniox shows Soniox key seat', () => {
+  it('a stored retired choice shows the Nova seat and no retired key field', () => {
     const html = renderSpeech({
       enterpriseLive: { managed: true, inferenceMode: 'cloud-only', summaryOnly: false },
       cloudSttProvider: 'soniox',
       hasKeys: { soniox: false }
     })
-    expect(html.includes('aria-label="Soniox API key"')).toBe(true)
-    expect(html.includes('Save Soniox key')).toBe(true)
+    expect(html.includes('aria-label="Soniox API key"')).toBe(false)
+    expect(html.includes('Save Soniox key')).toBe(false)
+    expect(html.includes('aria-label="Cloudflare account id for Nova"')).toBe(true)
     expect(html.includes('—')).toBe(false)
   })
+
 })

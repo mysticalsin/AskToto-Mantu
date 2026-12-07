@@ -87,7 +87,11 @@ describe('optional component descriptors (G11)', () => {
   it('pins the local LLM to the reviewed compact model and projector sizes', () => {
     const entry = LOCAL_MODELS.find((model) => model.id === descriptorFor('local-llm').localModelId)
     expect(entry).toBeDefined()
-    expect(descriptorFor('local-llm').downloadBytes).toBe((entry?.gguf.bytes ?? 0) + (entry?.mmproj.bytes ?? 0))
+    const expectedBytes =
+      entry && entry.mmproj.url !== entry.gguf.url
+        ? entry.gguf.bytes + entry.mmproj.bytes
+        : (entry?.gguf.bytes ?? 0)
+    expect(descriptorFor('local-llm').downloadBytes).toBe(expectedBytes)
   })
 
   it('is the single source for which runtimes an engine or the local LLM needs', () => {
@@ -116,7 +120,7 @@ describe('optional component presence (G11)', () => {
       expect(row.installable).toBe(false)
     }
     expect(rows.whisper.blockedBy).toBe('runtime-not-published')
-    expect(rows['local-llm'].blockedBy).toBe('runtime-not-published')
+    expect(rows['local-llm']).toBeUndefined()
     expect(rows.parakeet.blockedBy).toBeNull()
   })
 
@@ -184,37 +188,19 @@ describe('optional component failures and removal (G87)', () => {
     const repair = resolved(development, { speechRows: [{ componentId: WHISPER_BASE_Q8.id, state: 'repair-needed' }] })
     const failed = resolved(development, { speechRows: [{ componentId: WHISPER_BASE_Q8.id, state: 'error' }] })
     const incompatible = resolved(verifiedFull({ arch: 'x64' }))
-    const startup = resolved(development, { localModel: localModel({ runtimeState: 'unavailable' }) })
     expect(disk.whisper.failure).toBe('insufficient-disk')
     expect(repair.whisper.failure).toBe('repair-needed')
     expect(failed.whisper.failure).toBe('download-failed')
     expect(incompatible.whisper.failure).toBe('incompatible-target')
-    expect(startup['local-llm'].failure).toBe('startup-failed')
     expect(resolved(invalid).whisper.failure).toBe('package-invalid')
     expect(resolved(lean()).whisper.failure).toBe('runtime-not-published')
     expect(resolved(development).whisper.failure).toBeNull()
   })
 
-  it('maps local model unavailable reasons to their own failure modes', () => {
-    const modeFor = (reason: NonNullable<Facts['localModel']>['reason']) =>
-      resolved(development, { localModel: localModel({ downloaded: false, reason }) })['local-llm'].failure
-    expect(modeFor('insufficient-ram')).toBe('insufficient-ram')
-    expect(modeFor('insufficient-disk')).toBe('insufficient-disk')
-    expect(modeFor('download-failed')).toBe('download-failed')
-    expect(modeFor('invalid-bundle')).toBe('repair-needed')
-    expect(modeFor('downloading')).toBeNull()
-    expect(modeFor('not-downloaded')).toBeNull()
-  })
-
-  it('a downloaded local model reports installed and removable', () => {
-    const row = resolved(development, { localModel: localModel() })['local-llm']
-    expect(row.presence).toBe('installed')
-    expect(row.removable).toBe(true)
-    expect(row.removableBytes).toBe(descriptorFor('local-llm').installedBytes)
-    expect(OptionalComponentStatusSchema.safeParse(row).success).toBe(true)
-    const modelOnly = resolved(lean(), { localModel: localModel() })['local-llm']
-    expect(modelOnly.presence).toBe('model-only')
-    expect(modelOnly.removable).toBe(true)
+  it('a downloaded local model is never listed, so it can never be offered for removal', () => {
+    for (const contract of [development, lean()]) {
+      expect(resolved(contract, { localModel: localModel() })['local-llm']).toBeUndefined()
+    }
   })
 
   it('a bundled component is never removable', () => {
@@ -223,8 +209,6 @@ describe('optional component failures and removal (G87)', () => {
         expect(row.removable).toBe(false)
       }
     }
-    const packaged = resolved(development, { localModel: localModel({ source: 'bundled' }) })['local-llm']
-    expect(packaged.removable).toBe(false)
     expect(resolved(development).whisper.removable).toBe(false)
   })
 

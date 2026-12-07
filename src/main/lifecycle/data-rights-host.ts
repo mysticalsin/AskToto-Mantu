@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog } from 'electron'
+import { app } from 'electron'
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DATA_STORES } from '@shared/data-store-inventory'
@@ -23,32 +23,27 @@ import { clearMainLogFile, mainLogRotatedPresent } from '../logger'
 import { isOwnedMeetingFile } from '../meeting-privacy'
 import { memoryAccess } from '../memory-partition/memory-access'
 import { purgeOperatorQueue } from '../operator-queue'
-import { getMeetingParticipantService } from '../features/meeting-participant/runtime'
 import { deleteAllMeetings } from '../recall'
 import { getSettings } from '../store'
-import { taskBrowserRuntime } from '../task-browser/task-browser-runtime'
 import { resolveMeetingsFolder } from '../transcripts'
-import { collectExtraRecords, operatorMeetingExport, type ExportedEntity } from './data-rights-export-records'
+import { collectExtraRecords, type ExportedEntity } from './data-rights-export-records'
+import { showOverlayMessageBox, showOverlaySaveDialog } from './overlay-native-dialog'
 
 export interface ProductionDataRightsParts {
   artifacts: Pick<ArtifactRegistry, 'clear'>
   assistants: Pick<AssistantService, 'list'>
   userMemory: Pick<UserMemory, 'list'>
-  dictionary: Pick<DictationMemory, 'dictionaryList'>
+  dictionary: Pick<DictationMemory, 'dictionaryList' | 'historyList'>
+  answerCache?: { dropMemory(): void }
 }
 
 /** The G58 export receipt log shares its file with every other export: the path comes from the inventory row. */
 const EXPORT_RECEIPTS = DATA_STORES.find((entry) => entry.id === 'export-receipts')?.paths?.[0] ?? ''
 
 const exportService: ExportService = createExportService({
-  showSaveDialog: (options) => {
-    const window = BrowserWindow.getFocusedWindow()
-    return window ? dialog.showSaveDialog(window, options) : dialog.showSaveDialog(options)
-  },
-  showMessageBox: (options) => {
-    const window = BrowserWindow.getFocusedWindow()
-    return window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options)
-  },
+  // Unparented on a Mac. A sheet on the overlay never appears and leaves Export on "Exporting…".
+  showSaveDialog: (options) => showOverlaySaveDialog(options),
+  showMessageBox: (options) => showOverlayMessageBox(options),
   receiptLogPath: () => join(app.getPath('userData'), EXPORT_RECEIPTS)
 })
 
@@ -110,11 +105,12 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
     },
     meetingsFolder: () => resolveMeetingsFolder(getSettings()),
     brainRoot: () => brainDir(getSettings()),
-    async deleteMeetings() {
-      const result = await deleteAllMeetings()
+    async deleteMeetings(ownerCurrent) {
+      const result = await deleteAllMeetings(ownerCurrent)
       const legacy = await eraseLegacyOwnedMeetings({
         folder: legacyMeetingsFolderOf(resolveMeetingsFolder(getSettings())),
-        isOwned: isOwnedMeetingFile
+        isOwned: isOwnedMeetingFile,
+        ownerCurrent
       })
       return {
         ok: result.ok && legacy.failed === 0,
@@ -128,9 +124,8 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
     purgeGraph: () => void purgeGraphArtifacts(),
     clearArtifacts: () => parts.artifacts.clear(),
     clearHistoryCache: () => clearHistoryReadCache(),
-    clearTaskBrowserProfile: () => taskBrowserRuntime().clearProfile(),
+    clearAnswerCache: () => parts.answerCache?.dropMemory(),
     purgeOperatorQueue: () => purgeOperatorQueue(app.getPath('userData')),
-    eraseOperatorMeetingData: () => getMeetingParticipantService().eraseServerData(),
     clearMainLog: () => clearMainLogFile(),
     rotatedMainLogPresent: () => mainLogRotatedPresent(),
     async runCredentialCleanup() {
@@ -151,25 +146,18 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
         return { status: error instanceof MeetingNotDownloadedError ? 'not-downloaded' : 'unreadable' }
       }
     },
-    // Each export keeps its own Operator outcome (PR633 review): an unreachable Operator is named in THIS export's
-    // manifest rather than silently left out, and an overlapping export can never overwrite it.
-    extraRecords: async () => {
-      const operator = await operatorMeetingExport(getMeetingParticipantService(), Date.now)
-      const records = [
-        ...(await collectExtraRecords({
-          async assistants() {
-            const listed = await parts.assistants.list()
-            return listed.ok ? listed.assistants.filter((assistant) => !assistant.system) : []
-          },
-          userMemory: () => parts.userMemory.list(),
-          dictionary: () => parts.dictionary.dictionaryList(),
-          brainEntities: exportedEntities
-        })),
-        ...operator.records
-      ]
-      const skipped = operator.omitted ? [{ store: 'participant-notes' as const, reason: 'unreachable' as const }] : []
-      return { records, skipped }
-    },
+    extraRecords: async () => [
+      ...(await collectExtraRecords({
+        async assistants() {
+          const listed = await parts.assistants.list()
+          return listed.ok ? listed.assistants.filter((assistant) => !assistant.system) : []
+        },
+        userMemory: () => parts.userMemory.list(),
+        dictionary: () => parts.dictionary.dictionaryList(),
+        dictationHistory: () => parts.dictionary.historyList(),
+        brainEntities: exportedEntities
+      }))
+    ],
     exportDirectory: (request) => exportService.exportDirectory(request),
     appVersion: () => app.getVersion()
   }

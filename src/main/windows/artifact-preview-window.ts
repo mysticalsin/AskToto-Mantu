@@ -1,4 +1,5 @@
 import { BrowserWindow } from 'electron'
+import { scheduleFirstShow } from '../lifecycle/first-show'
 
 let current: BrowserWindow | null = null
 
@@ -13,7 +14,7 @@ export function openArtifactPreviewWindow(doc: { title: string; html: string }):
     width: 720,
     height: 600,
     title: 'Métis preview',
-    show: true,
+    show: false, // shown on ready-to-show (or its fallback), so no unpainted frame is ever on screen
     webPreferences: {
       sandbox: true,
       contextIsolation: true,
@@ -27,6 +28,7 @@ export function openArtifactPreviewWindow(doc: { title: string; html: string }):
   })
   current = win
   win.setContentProtection(true)
+  scheduleFirstShow(win, () => win.show())
   win.setTitle(doc.title)
   win.on('page-title-updated', (event) => event.preventDefault())
   win.on('closed', () => {
@@ -37,4 +39,10 @@ export function openArtifactPreviewWindow(doc: { title: string; html: string }):
   contents.on('will-navigate', (event) => event.preventDefault())
   contents.on('will-redirect', (event) => event.preventDefault())
   void contents.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(doc.html)}`)
+}
+
+/** Ends the preview with the owner it was shown for: the window has no bridge and cannot react to a sign-out itself. */
+export function closeArtifactPreviewWindow(): void {
+  if (current && !current.isDestroyed()) current.destroy()
+  current = null
 }

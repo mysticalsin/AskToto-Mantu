@@ -157,9 +157,14 @@ export function createDatalessDetector(probe: PresenceProbe = presenceProbeFor(p
 
   function cachedPresence(file: FileVersion): ContentPresence | undefined {
     const hit = cache.get(file.path)
-    if (!hit || hit.mtimeMs !== file.mtimeMs || hit.ctimeMs !== file.ctimeMs || hit.size !== file.size) {
-      return undefined
+    if (!hit) return undefined
+    // Eviction to cloud-only changes attributes and ctime, never mtime: a file already known local whose content was
+    // just rewritten (mtime moved forward) is still local. Spares a PowerShell spawn after every write on Windows.
+    if (hit.presence === 'local' && file.mtimeMs > hit.mtimeMs) {
+      remember(file, 'local')
+      return 'local'
     }
+    if (hit.mtimeMs !== file.mtimeMs || hit.ctimeMs !== file.ctimeMs || hit.size !== file.size) return undefined
     return hit.presence
   }
 

@@ -1,4 +1,5 @@
 import type { SaveMeeting, TranscriptLine } from '@shared/ipc'
+import type { DiarizationSegment } from './speaker-diarization-offline'
 
 export interface ImportHoldInventory {
   jobIds: string[]
@@ -117,6 +118,9 @@ export interface ImportJobManagerDeps {
   /** MQA-238: whole-recording speaker-cluster merge, called once after the window loop. Returns the
    *  old->final label mapping applied to every line's `name`; null/absent = no relabel. */
   finalizeSpeakers?: (attempt: ImportSpeakerAttempt) => Map<string, string> | null
+  /** Phase 1+2 PyAnnote 3.0 + overlap-masked CAM++ + SpeakerKit VBx HMM full-audio diarization.
+   *  Optional; falls back cleanly to `finalizeSpeakers` when absent or unavailable. */
+  diarizeFullAudio?: (pcm: Float32Array, attempt: ImportSpeakerAttempt) => Promise<DiarizationSegment[] | null>
   /** Release the exact transient session. Must be synchronous; native/model release is owned elsewhere. */
   disposeSpeakers?: (attempt: ImportSpeakerAttempt) => void
   /** Plaud-style cleanup pass over the finished lines (stutters/punctuation, never a paraphrase).
@@ -136,9 +140,6 @@ export interface ImportJobManagerDeps {
   ) => void | Promise<void>
   /** Returns a persisted-meeting recap or undefined when no provider is configured. */
   generateRecap: (job: ImportJob) => Promise<string | undefined>
-  /** When set, brain ingest of this import waits for Agree. Absent in unit tests, which still enqueue. */
-  meetingSendAgreed?: (id: string) => boolean
-  onMeetingSendNeeded?: (id: string) => void
   updateRecap: (file: string, recap: string, recapStatus: 'complete', beforeReplace?: () => void) => Promise<void>
   /** Credit the durable time-saved counters for one summarized meeting (main/store.ts). Optional so the
    *  import-jobs unit tests need not wire it; the live app always provides it. */

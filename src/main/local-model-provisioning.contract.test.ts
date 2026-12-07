@@ -28,7 +28,9 @@ function sliceBetween(text: string, start: string, end: string): string {
 
 describe('MQA-186 — optional weights require an explicit request', () => {
   it('boot never provisions weights or upgrades the selected model', () => {
-    const boot = sliceBetween(src, 'app.whenReady().then(async () => {', 'app.setAppUserModelId')
+    // The toast id is set on the first lines of whenReady. End at the cwd move that still
+    // follows this local-model boot block, so the assertions below keep the same region.
+    const boot = sliceBetween(src, 'app.whenReady().then(async () => {', "process.chdir(app.getPath('userData'))")
     expect(boot).not.toMatch(/provisionLocalModel|ensureLocalModel\(/)
     expect(boot).not.toMatch(/bestModelForMachine|setSettings\(\{ localLlm/)
     expect(boot).toContain('localModelDownloaded(cur.localLlm.modelId)')
@@ -50,7 +52,6 @@ describe('MQA-186 — optional weights require an explicit request', () => {
     registerExplicitLocalModelEnsure({
       ipcMain,
       assertMainWindow,
-      requireAuth: () => true,
       runtimeAvailable: async () => false,
       captureActive: () => false,
       captureIdentity: () => 'capture:0',
@@ -86,23 +87,11 @@ describe('MQA-186 — optional weights require an explicit request', () => {
   })
 })
 
-describe('SEC-212 W10 — the Dust CLI keychain probe needs sign-in', () => {
-  it('dustProbeSession checks requireAuth() before it reads the keychain session', () => {
-    const start = sourceIndexOf(src, 'ipcMain.handle(IPC.dustProbeSession')
-    expect(start).toBeGreaterThan(-1)
-    const body = src.slice(start, sourceIndexOf(src, 'ipcMain.handle(IPC.dustLoginBegin', start))
-    expect(body.indexOf('requireAuth()')).toBeGreaterThan(-1)
-    expect(body.indexOf('requireAuth()')).toBeLessThan(body.indexOf('importDustCliSession()'))
-  })
-})
-
 describe('MQA-191 — main never offers reinstall as the remedy for weights the installer does not carry', () => {
-  it('the screenshot failure message points at a place that can actually answer', () => {
-    // scripts/check-packaged-runtime.mjs FAILS THE BUILD if a .gguf reappears under resources/local-llm,
-    // so "reinstall Métis" was guaranteed by CI to change nothing.
-    const vision = sliceBetween(src, 'Métis Local could not process this screenshot', "'")
-    expect(vision).not.toMatch(/reinstall/i)
-    expect(vision).toMatch(/Local AI/)
+  it('a screen the on-device reader cannot parse is not handed to the local model', () => {
+    expect(src).not.toContain('could not process this screenshot')
+    expect(src).toMatch(/settleScreenAsk\(req\) === 'empty'/)
+    expect(src).not.toMatch(/reinstall/i)
   })
 
   it('no user-facing string in main blames a missing bundled model', () => {

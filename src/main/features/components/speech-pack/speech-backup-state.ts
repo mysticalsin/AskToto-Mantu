@@ -61,20 +61,6 @@ export interface SpeechBackupStateStore {
   save(state: SpeechBackupState): Promise<void>
 }
 
-/** Windows refuses a replace while a reader still has the destination open (EPERM/EBUSY). */
-async function renameReplacing(from: string, to: string): Promise<void> {
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      await rename(from, to)
-      return
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code
-      if ((code !== 'EPERM' && code !== 'EBUSY') || attempt >= 4) throw error
-      await new Promise((resolve) => setTimeout(resolve, 40 * 2 ** attempt))
-    }
-  }
-}
-
 export function createSpeechBackupStateStore(
   filePath: string,
   deps: { newScope?: () => string } = {}
@@ -111,7 +97,7 @@ export function createSpeechBackupStateStore(
         const tmp = `${filePath}.tmp`
         try {
           await writeFile(tmp, JSON.stringify(safe), { encoding: 'utf8', mode: 0o600 })
-          await renameReplacing(tmp, filePath)
+          await rename(tmp, filePath)
         } catch (error) {
           await rm(tmp, { force: true }).catch(() => undefined)
           throw error

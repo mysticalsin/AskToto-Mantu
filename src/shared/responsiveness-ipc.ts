@@ -3,7 +3,5 @@
 export const RESPONSIVENESS_IPC = {
   report: 'metrics:responsiveness',
   displayReceipt: 'metrics:display-receipt',
-  cardOutcome: 'metrics:card-outcome',
-  // G70: one content-free record per intervention decision (enums and integers only).
-  interventionShadow: 'metrics:intervention-shadow'
+  cardOutcome: 'metrics:card-outcome'
 } as const

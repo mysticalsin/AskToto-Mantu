@@ -1,24 +1,9 @@
 import { WORLD_PATHS } from './world-paths'
 import { stripMapBands } from './map-bands'
 import { projectPoint, renderCornerMapSvg, renderRealtimeMapSvg, type RealtimeMapPoint } from './world/map'
-import type { MapCountry, MapDot, MixBar, SeriesPoint, TokenPoint } from './dashboard'
+import type { MapCountry, MapDot, MixBar } from './dashboard'
 
 const MONO = ['#2a2a2e', '#3f3f46', '#71717a', '#a1a1aa', '#e4e4e7']
-
-export function sparklineArea(values: number[], w = 220, h = 56): string {
-  if (!values.length || values.every((v) => v === 0)) {
-    return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><line x1="0" y1="${h - 2}" x2="${w}" y2="${h - 2}" stroke="var(--hair)" /></svg>`
-  }
-  const max = Math.max(...values, 1)
-  const step = values.length > 1 ? w / (values.length - 1) : w
-  const pts = values.map((v, i) => `${(i * step).toFixed(1)},${(h - (v / max) * (h - 4) - 2).toFixed(1)}`)
-  const d = `M0,${h} L${pts.join(' L')} L${w},${h} Z`
-  const line = `M${pts.join(' L')}`
-  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
-    <path d="${d}" fill="url(#spark-fill)" />
-    <path d="${line}" fill="none" stroke="var(--chart-4)" stroke-width="1.5" />
-  </svg>`
-}
 
 export function sparklineLine(values: number[], w = 220, h = 56): string {
   if (!values.length || values.every((v) => v === 0)) {
@@ -29,43 +14,6 @@ export function sparklineLine(values: number[], w = 220, h = 56): string {
   const pts = values.map((v, i) => `${(i * step).toFixed(1)},${(h - (v / max) * (h - 6) - 3).toFixed(1)}`)
   return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
     <path d="M${pts.join(' L')}" fill="none" stroke="var(--chart-4)" stroke-width="1.6" />
-  </svg>`
-}
-
-export function dualLine(series: SeriesPoint[], w = 520, h = 140): string {
-  const hb = series.map((s) => s.heartbeats)
-  const asks = series.map((s) => s.asks)
-  if (!series.length || (hb.every((v) => v === 0) && asks.every((v) => v === 0))) {
-    return `<div class="empty">No heartbeats or Asks in this window.</div>`
-  }
-  const max = Math.max(...hb, ...asks, 1)
-  const step = series.length > 1 ? w / (series.length - 1) : w
-  const path = (vals: number[]): string =>
-    vals.map((v, i) => `${(i * step).toFixed(1)},${(h - 18 - (v / max) * (h - 28)).toFixed(1)}`).join(' L')
-  return `<svg class="chart" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
-    <path d="M${path(hb)}" fill="none" stroke="var(--chart-5)" stroke-width="1.6" />
-    <path d="M${path(asks)}" fill="none" stroke="var(--accent)" stroke-width="1.4" />
-  </svg>`
-}
-
-function layerPath(vals: number[], w: number, h: number, max: number): string {
-  const step = vals.length > 1 ? w / (vals.length - 1) : w
-  const top = vals.map((v, i) => `${(i * step).toFixed(1)},${(h - 8 - (v / max) * (h - 16)).toFixed(1)}`)
-  return `M0,${h} L${top.join(' L')} L${w},${h} Z`
-}
-
-export function stackedTokens(tokens: TokenPoint[], w = 520, h = 140): string {
-  if (!tokens.length || tokens.every((t) => t.read + t.write + t.uncached === 0)) {
-    return `<div class="empty">No cache token fields reported in this window.</div>`
-  }
-  const max = Math.max(...tokens.map((t) => t.read + t.write + t.uncached), 1)
-  const read = tokens.map((t) => t.read)
-  const write = tokens.map((t) => t.read + t.write)
-  const all = tokens.map((t) => t.read + t.write + t.uncached)
-  return `<svg class="chart" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
-    <path d="${layerPath(all, w, h, max)}" fill="var(--chart-2)" />
-    <path d="${layerPath(write, w, h, max)}" fill="var(--chart-3)" />
-    <path d="${layerPath(read, w, h, max)}" fill="var(--chart-5)" />
   </svg>`
 }
 
@@ -85,28 +33,6 @@ export function bars(items: MixBar[], w = 520, h = 140): string {
     })
     .join('')
   return `<svg class="chart" viewBox="0 0 ${w} ${h}">${rects}</svg>`
-}
-
-export function heatmapGrid(values: number[]): string {
-  const cells = values.length ? values : Array.from({ length: 17 * 7 }, () => 0)
-  const max = Math.max(...cells, 0)
-  const cols = 17
-  const rows = 7
-  const size = 11
-  const gap = 3
-  const w = cols * (size + gap)
-  const h = rows * (size + gap)
-  let out = `<svg class="heat" viewBox="0 0 ${w} ${h}">`
-  for (let c = 0; c < cols; c++) {
-    for (let r = 0; r < rows; r++) {
-      const v = cells[c * rows + r] ?? 0
-      const step = max === 0 ? 0 : Math.min(4, Math.ceil((v / max) * 4))
-      const fill = max === 0 ? 'var(--chart-1)' : MONO[step]
-      out += `<rect x="${c * (size + gap)}" y="${r * (size + gap)}" width="${size}" height="${size}" rx="2" fill="${fill}" />`
-    }
-  }
-  out += '</svg>'
-  return out
 }
 
 /** Same Mercator math as the realtime map (1152x576 viewport), so the legacy 4-variant
@@ -199,41 +125,18 @@ export function blueBars(values: number[], w = 220, h = 36): string {
   return `<svg class="spark bars" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">${rects}</svg>`
 }
 
-export function blueArea(
-  values: number[],
-  labels: string[] = [],
-  w = 860,
-  h = 220
-): string {
-  if (!values.length || values.every((v) => v === 0)) {
-    return `<div class="empty">No seats in this window.</div>`
-  }
-  const max = Math.max(...values, 1)
-  const step = values.length > 1 ? w / (values.length - 1) : w
-  const pts = values.map((v, i) => `${(i * step).toFixed(1)},${(h - 28 - (v / max) * (h - 40)).toFixed(1)}`)
-  const fill = `M0,${h - 24} L${pts.join(' L')} L${w},${h - 24} Z`
-  const ticks = labels
-    .map((lab, i) => {
-      if (!lab) return ''
-      const x = i * step
-      return `<text x="${x.toFixed(1)}" y="${h - 8}" class="tick" text-anchor="${i === 0 ? 'start' : i === labels.length - 1 ? 'end' : 'middle'}">${escapeXml(lab)}</text>`
-    })
-    .join('')
-  const yMax = max >= 1000 ? `${Math.round(max / 1000)}k` : String(Math.round(max))
-  return `<svg class="chart area" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
-    <text x="8" y="14" class="tick">${escapeXml(yMax)}</text>
-    <text x="8" y="${h - 30}" class="tick">0</text>
-    <path d="${fill}" fill="url(#shoey-fill)" />
-    <path d="M${pts.join(' L')}" fill="none" stroke="${SHOEY_BLUE}" stroke-width="1.6" />
-    ${ticks}
-  </svg>`
-}
-
 /** Overview corner map. Real choropleth, ported faithfully from CountryMap.tsx via
  * ./world/map.ts (renderCornerMapSvg): oklch fill by seat count, white 0.5 strokes,
- * invisible hit pins at real country centroids. No sample dots. */
-export function choroplethMini(countries: MapCountry[], cls = 'stat-choro'): string {
-  const svg = renderCornerMapSvg({ countries: countries.map((c) => ({ iso: c.iso, count: c.devices })) })
+ * hit pins at centroids, and visible user city dots when supplied. No sample dots. */
+export function choroplethMini(
+  countries: MapCountry[],
+  cls = 'stat-choro',
+  dots?: Array<MapDot & { count?: number }>
+): string {
+  const svg = renderCornerMapSvg({
+    countries: countries.map((c) => ({ iso: c.iso, count: c.devices })),
+    dots: dots?.map((d) => ({ lat: d.lat, lon: d.lon, city: d.city, country: d.country, count: d.count }))
+  })
   return svg.replace('class="corner-map-svg"', `class="corner-map-svg ${cls}"`)
 }
 

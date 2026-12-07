@@ -29,14 +29,11 @@ describe('G29: the capability router is the ask seam', () => {
     expect(body.match(/const tier = route\.tier/g)?.length).toBe(2)
   })
 
-  it('keeps the hedged race gated as before: base tier, an interactive mode, a fresh first attempt, failover allowed', () => {
+  it('dispatches one attempt and does not start a second provider', () => {
     const body = askHandler()
-    const gate = body.slice(body.indexOf('const hedgeEligible ='))
-    expect(gate).toMatch(/s\.resilience\.hedge &&/)
-    expect(gate).toMatch(/primary !== 'local' &&/)
-    expect(gate).toMatch(/route\.tier === 'base' &&/)
-    expect(gate).toMatch(/\(req\.mode === 'answer' \|\| req\.mode === 'vision' \|\| req\.mode === 'suggest'\) &&/)
-    expect(gate).toMatch(/allowCrossProviderFailover\(req\)/)
+    expect(body).not.toContain('hedgeEligible')
+    expect(body).not.toContain('new HedgeRace')
+    expect(body).toMatch(/attempt\(skipDeadPrimary \?\? primary, skipDeadPrimary \? \[primary\] : \[\]\)/)
   })
 
   it('Private View still blocks a frame before the router is consulted', () => {

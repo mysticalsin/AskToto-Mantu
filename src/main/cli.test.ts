@@ -52,8 +52,18 @@ vi.mock('node:child_process', async () => {
   return { execFile, spawn: h.spawnImpl }
 })
 
-import { CLI_CONFIGS, checkCliSession, classifyCliStatusOutput, connectCliSession, cliEnv, resolveBin, idleWatchdog, runCliStream, testCli,
-  clearBinCache, posixUserBinCandidates
+import {
+  CLI_CONFIGS,
+  checkCliSession,
+  classifyCliStatusOutput,
+  connectCliSession,
+  cliEnv,
+  resolveBin,
+  idleWatchdog,
+  runCliStream,
+  testCli,
+  clearBinCache,
+  posixUserBinCandidates
 } from './cli'
 
 /**
@@ -85,10 +95,22 @@ async function tick(turns = 3): Promise<void> {
   for (let i = 0; i < turns; i++) await new Promise((resolve) => setImmediate(resolve))
 }
 
+async function waitForSpawn(maxTurns = 300): Promise<void> {
+  for (let i = 0; i < maxTurns && h.spawnImpl.mock.calls.length === 0; i++) {
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+}
+
 /** A fake ChildProcess: real Readable streams (so readline's createInterface behaves exactly as it
  *  does against a real spawn) wrapped in a real EventEmitter. Mirrors cli-win.test.ts's fakeChild. */
 function fakeChild(): {
-  child: EventEmitter & { stdin: { on: ReturnType<typeof vi.fn>; write: ReturnType<typeof vi.fn>; end: ReturnType<typeof vi.fn> }; stdout: PassThrough; stderr: PassThrough; pid: number; kill: ReturnType<typeof vi.fn> }
+  child: EventEmitter & {
+    stdin: { on: ReturnType<typeof vi.fn>; write: ReturnType<typeof vi.fn>; end: ReturnType<typeof vi.fn> }
+    stdout: PassThrough
+    stderr: PassThrough
+    pid: number
+    kill: ReturnType<typeof vi.fn>
+  }
   stdout: PassThrough
   stderr: PassThrough
 } {
@@ -141,9 +163,9 @@ describe('CLI_CONFIGS — security-critical arg arrays (must never relax)', () =
     expect(args[args.indexOf('-m') + 1]).toBe('gpt')
   })
 
-  it('codex-cli marks useTmpCwd so it never runs in the user project; claude-cli does not', () => {
+  it('both CLIs mark useTmpCwd so neither runs in the user project (claude-cli: no project CLAUDE.md or hooks)', () => {
     expect(CLI_CONFIGS['codex-cli']!.useTmpCwd).toBe(true)
-    expect(CLI_CONFIGS['claude-cli']!.useTmpCwd).toBe(false)
+    expect(CLI_CONFIGS['claude-cli']!.useTmpCwd).toBe(true)
   })
 })
 
@@ -152,7 +174,9 @@ describe('parseLine — only emits real answer tokens', () => {
     const cfg = CLI_CONFIGS['claude-cli']!
     const ev = { type: 'stream_event', event: { delta: { type: 'text_delta', text: 'hi' } } }
     expect(cfg.parseLine(JSON.stringify(ev))).toBe('hi')
-    expect(cfg.parseLine(JSON.stringify({ type: 'stream_event', event: { delta: { type: 'input_json_delta' } } }))).toBeNull()
+    expect(
+      cfg.parseLine(JSON.stringify({ type: 'stream_event', event: { delta: { type: 'input_json_delta' } } }))
+    ).toBeNull()
     expect(cfg.parseLine('not json at all')).toBeNull()
   })
 
@@ -170,8 +194,7 @@ describe('cliEnv — strips session/proxy vars so the spawned CLI runs clean', (
   afterEach(() => {
     process.env = { ...saved }
   })
-
-  it('claude-cli removes CLAUDE_CODE*/CLAUDECODE/agent-sdk + ANTHROPIC_BASE_URL but keeps unrelated vars', () => {
+  it('claude-cli removes CLAUDE_CODE*/CLAUDECODE/agent-sdk + ANTHROPIC_BASE_URL and unrelated vars', () => {
     process.env.CLAUDE_CODE_SESSION = 'x'
     process.env.CLAUDECODE = '1'
     process.env.CLAUDE_AGENT_SDK_VERSION = '1.2'
@@ -182,15 +205,16 @@ describe('cliEnv — strips session/proxy vars so the spawned CLI runs clean', (
     expect(env.CLAUDECODE).toBeUndefined()
     expect(env.CLAUDE_AGENT_SDK_VERSION).toBeUndefined()
     expect(env.ANTHROPIC_BASE_URL).toBeUndefined()
-    expect(env.ASKTOTO_KEEP_ME).toBe('keep')
+    expect(env.ASKTOTO_KEEP_ME).toBeUndefined()
+    expect(env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBe('1')
   })
 
-  it('codex-cli removes OPENAI_BASE_URL only (keeps the API key var)', () => {
+  it('codex-cli removes OPENAI_BASE_URL and the API key', () => {
     process.env.OPENAI_BASE_URL = 'http://proxy'
     process.env.OPENAI_API_KEY = 'sk-keepme'
     const env = cliEnv('codex-cli')
     expect(env.OPENAI_BASE_URL).toBeUndefined()
-    expect(env.OPENAI_API_KEY).toBe('sk-keepme')
+    expect(env.OPENAI_API_KEY).toBeUndefined()
   })
 })
 
@@ -277,7 +301,9 @@ describe('isResultLine — claude-cli terminal marker (kill-on-result)', () => {
     const cfg = CLI_CONFIGS['claude-cli']!
     expect(cfg.isResultLine?.(JSON.stringify({ type: 'result', subtype: 'success' }))).toBe(true)
     expect(cfg.isResultLine?.(JSON.stringify({ type: 'stream_event', event: {} }))).toBe(false)
-    expect(cfg.isResultLine?.(JSON.stringify({ type: 'stream_event', event: { type: 'text_delta', text: 'hi' } }))).toBe(false)
+    expect(
+      cfg.isResultLine?.(JSON.stringify({ type: 'stream_event', event: { type: 'text_delta', text: 'hi' } }))
+    ).toBe(false)
     expect(cfg.isResultLine?.('not json at all')).toBe(false)
   })
 
@@ -292,8 +318,12 @@ describe('isResultLine — claude-cli terminal marker (kill-on-result)', () => {
     ).toBe(true)
   })
 
-  it('codex-cli has no isResultLine matcher — its terminal marker is unverified, left byte-identical', () => {
-    expect(CLI_CONFIGS['codex-cli']!.isResultLine).toBeUndefined()
+  it('codex-cli ends the stream on turn.completed only, so a hung child cannot hold a finished answer', () => {
+    const cfg = CLI_CONFIGS['codex-cli']!
+    const answer = JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'x' } })
+    expect(cfg.isResultLine?.(JSON.stringify({ type: 'turn.completed', usage: {} }))).toBe(true)
+    expect(cfg.isResultLine?.(answer)).toBe(false)
+    expect(cfg.isResultLine?.('not json at all')).toBe(false)
   })
 
   // MQA-020: is_error terminal lines were matched as success markers, so a CLI that died on a reached
@@ -310,7 +340,9 @@ describe('isResultLine — claude-cli terminal marker (kill-on-result)', () => {
     expect(cfg.errorResultLine?.(limitReached)).toBe('Claude AI usage limit reached|1754000000')
     // error_* subtype without the is_error flag is the same failed run
     expect(cfg.isResultLine?.(JSON.stringify({ type: 'result', subtype: 'error_max_turns' }))).toBe(false)
-    expect(cfg.errorResultLine?.(JSON.stringify({ type: 'result', subtype: 'error_max_turns' }))).toBe('error_max_turns')
+    expect(cfg.errorResultLine?.(JSON.stringify({ type: 'result', subtype: 'error_max_turns' }))).toBe(
+      'error_max_turns'
+    )
   })
 
   it('MQA-020: successful terminal markers are untouched — errorResultLine only fires on failures', () => {
@@ -432,6 +464,91 @@ describe('runCliStream — kill-on-result settles without waiting for child exit
     expect(onError).toHaveBeenCalledTimes(1)
     expect(onDone).not.toHaveBeenCalled()
   })
+
+  // One emit gate: lines already buffered in readline when the result line settles the stream must
+  // not reach onDelta after onDone.
+  it('a delta line buffered behind the result line never reaches onDelta after onDone', async () => {
+    h.execFileImpl.mockResolvedValue({ stdout: '/usr/local/bin/claude\n', stderr: '' })
+    const { child, stdout } = fakeChild()
+    h.spawnImpl.mockReturnValue(child)
+    const onDelta = vi.fn()
+    const onDone = vi.fn()
+    liveStream = runCliStream({
+      providerId: 'claude-cli',
+      model: 'opus',
+      system: '',
+      prompt: 'hi',
+      handlers: { onDelta, onDone, onError: vi.fn() }
+    })
+    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalled())
+
+    const delta = JSON.stringify({ type: 'stream_event', event: { delta: { type: 'text_delta', text: 'late' } } })
+    // Single chunk: readline splits it and delivers both lines in the same turn.
+    stdout.write(`${JSON.stringify({ type: 'result' })}\n${delta}\n`)
+    await vi.waitFor(() => expect(onDone).toHaveBeenCalledTimes(1))
+    await tick()
+    expect(onDelta).not.toHaveBeenCalled()
+  })
+
+  it('a delta line arriving after an idle-timeout failure never reaches onDelta', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      h.execFileImpl.mockResolvedValue({ stdout: '/usr/local/bin/claude\n', stderr: '' })
+      const { child, stdout } = fakeChild()
+      h.spawnImpl.mockReturnValue(child)
+      const onDelta = vi.fn()
+      const onError = vi.fn()
+      liveStream = runCliStream({
+        providerId: 'claude-cli',
+        model: 'opus',
+        system: '',
+        prompt: 'hi',
+        idleMs: 1000,
+        handlers: { onDelta, onDone: vi.fn(), onError }
+      })
+      await waitForSpawn()
+      expect(h.spawnImpl).toHaveBeenCalled()
+      vi.advanceTimersByTime(1000)
+      expect(onError).toHaveBeenCalledTimes(1)
+
+      const delta = JSON.stringify({ type: 'stream_event', event: { delta: { type: 'text_delta', text: 'late' } } })
+      stdout.write(`${delta}\n`)
+      await tick()
+      expect(onDelta).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  // A caller abort is a terminal too: nothing the child prints or does after it reaches a handler.
+  it('after the caller aborts, a late delta, a result line and a close reach no handler', async () => {
+    h.execFileImpl.mockResolvedValue({ stdout: '/usr/local/bin/claude\n', stderr: '' })
+    const { child, stdout } = fakeChild()
+    h.spawnImpl.mockReturnValue(child)
+    const onDelta = vi.fn()
+    const onDone = vi.fn()
+    const onError = vi.fn()
+    const stream = runCliStream({
+      providerId: 'claude-cli',
+      model: 'opus',
+      system: '',
+      prompt: 'hi',
+      handlers: { onDelta, onDone, onError }
+    })
+    liveStream = stream
+    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalled())
+
+    stream.abort()
+    const delta = JSON.stringify({ type: 'stream_event', event: { delta: { type: 'text_delta', text: 'late' } } })
+    stdout.write(`${delta}\n${JSON.stringify({ type: 'result' })}\n`)
+    await tick()
+    child.emit('close', 1)
+    await tick()
+
+    expect(onDelta).not.toHaveBeenCalled()
+    expect(onDone).not.toHaveBeenCalled()
+    expect(onError).not.toHaveBeenCalled()
+  })
 })
 
 describe('runCliStream — Windows .cmd-shim teardown ordering', () => {
@@ -519,6 +636,7 @@ describe('runCliStream — the idle watchdog measures idle time, not total runti
     // Fake ONLY the watchdog's own timer family — readline/PassThrough delivery keeps running on real
     // nextTick/setImmediate, so lines can be fed in between clock advances.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    binProbe.hit = false
     clearBinCache()
     h.execFileImpl.mockReset()
     h.spawnImpl.mockReset()
@@ -529,6 +647,7 @@ describe('runCliStream — the idle watchdog measures idle time, not total runti
     fsp.rm.mockResolvedValue(undefined)
   })
   afterEach(() => {
+    binProbe.hit = null
     vi.useRealTimers()
     Object.defineProperty(process, 'platform', { value: REAL_PLATFORM, configurable: true })
   })
@@ -550,7 +669,7 @@ describe('runCliStream — the idle watchdog measures idle time, not total runti
       idleMs: 45_000,
       handlers: { onDelta, onDone, onError }
     })
-    await tick(6)
+    await waitForSpawn()
     expect(h.spawnImpl).toHaveBeenCalled()
 
     // 132s of a 45s budget, with the CLI reporting progress the whole way — the shape of a real
@@ -582,7 +701,7 @@ describe('runCliStream — the idle watchdog measures idle time, not total runti
       idleMs: 45_000,
       handlers: { onDelta: vi.fn(), onDone: vi.fn(), onError }
     })
-    await tick(6)
+    await waitForSpawn()
     expect(h.spawnImpl).toHaveBeenCalled()
 
     stdout.write('still working on it\n')
@@ -647,7 +766,6 @@ describe('testCli — the connection probe spawns under the same lockdown as a r
     expect(res.error).toContain('sandbox working directory')
   })
 })
-
 
 // MQA-062 — `cliConnected` was write-once, so a `claude logout` in a terminal left the app asserting a
 // provider it could no longer use. The ask path retires the flag on a credential rejection, but only
@@ -791,20 +909,16 @@ describe('classifyCliStatusOutput — weekly-limit vs signed-out vs live', () =>
     expect(classifyCliStatusOutput('claude-cli', JSON.stringify({ loggedIn: true }), '')).toBe('live')
     expect(classifyCliStatusOutput('claude-cli', JSON.stringify({ loggedIn: false }), '')).toBe('signed-out')
     expect(
-      classifyCliStatusOutput(
-        'claude-cli',
-        JSON.stringify({ loggedIn: true }),
-        'weekly limit reached, resets Sep 4'
-      )
+      classifyCliStatusOutput('claude-cli', JSON.stringify({ loggedIn: true }), 'weekly limit reached, resets Sep 4')
     ).toBe('weekly-limit')
   })
 
   it('codex: Logged in is live; Not logged in is signed-out; weekly + logged in is weekly-limit', () => {
     expect(classifyCliStatusOutput('codex-cli', 'Logged in using ChatGPT\n', '')).toBe('live')
     expect(classifyCliStatusOutput('codex-cli', 'Not logged in\n', '')).toBe('signed-out')
-    expect(
-      classifyCliStatusOutput('codex-cli', 'Logged in using ChatGPT\nweekly usage limit reached\n', '')
-    ).toBe('weekly-limit')
+    expect(classifyCliStatusOutput('codex-cli', 'Logged in using ChatGPT\nweekly usage limit reached\n', '')).toBe(
+      'weekly-limit'
+    )
   })
 })
 
@@ -859,13 +973,17 @@ describe('connectCliSession — Settings Connect never auto-sends a billed turn'
 describe('posixUserBinCandidates', () => {
   it('points at ~/.local/bin, ~/.hermes/node/bin, and Homebrew for GUI PATH gaps', () => {
     const prev = process.env.HOME
-    process.env.HOME = '/Users/example-owner'
-    expect(posixUserBinCandidates('claude')).toEqual([
-      '/Users/example-owner/.local/bin/claude',
-      '/Users/example-owner/.hermes/node/bin/claude',
-      '/opt/homebrew/bin/claude',
-      '/usr/local/bin/claude'
-    ])
-    process.env.HOME = prev
+    try {
+      process.env.HOME = '/Users/example-owner'
+      expect(posixUserBinCandidates('claude')).toEqual([
+        '/Users/example-owner/.local/bin/claude',
+        '/Users/example-owner/.hermes/node/bin/claude',
+        '/opt/homebrew/bin/claude',
+        '/usr/local/bin/claude'
+      ])
+    } finally {
+      if (prev === undefined) delete process.env.HOME
+      else process.env.HOME = prev
+    }
   })
 })

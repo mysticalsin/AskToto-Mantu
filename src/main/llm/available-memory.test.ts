@@ -74,19 +74,19 @@ describe('available memory on macOS counts reclaimable pages, not just free ones
 })
 
 describe('profile pin: 32 GB M-series with 0.45 GB "free" gets the Metal profile (M2-0430)', () => {
-  const FOUR_B = getModel('qwen3.5-4b')
+  const FOUR_B = getModel('mistral-voxtral-4b')
   const available = readAvailableMemoryBytes(darwin(M_SERIES_32GB)) / GB
 
-  it('the old freemem() reading forced the CPU profile with 4,096-token slots', () => {
+  it('the old freemem() reading forced the CPU profile with halved slots', () => {
     const cpu = spawnProfileFor(FOUR_B, 32, FREEMEM_0_45GB / GB)
     expect(cpu.gpuLayers).toBe(0)
-    expect(cpu.ctxSize / cpu.parallel).toBe(4096)
+    expect(cpu.ctxSize / cpu.parallel).toBe(Math.min(FOUR_B.ctxSize, 8192) / cpu.parallel)
   })
 
   it('the available-memory reading offloads every layer to the GPU (-ngl 99) on the llama-server argv', () => {
     const metal = spawnProfileFor(FOUR_B, 32, available)
     expect(metal.gpuLayers).toBe(99)
-    const args = buildSpawnArgs({ gguf: 'g', mmproj: 'm', vision: false, ...metal })
+    const args = buildSpawnArgs({ gguf: 'g', mmproj: 'm', ...metal })
     expect(Number(args[args.indexOf('-ngl') + 1])).toBeGreaterThan(0)
     expect(args[args.indexOf('-c') + 1]).toBe(String(metal.ctxSize))
   })

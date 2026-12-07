@@ -115,6 +115,50 @@ describe('afterPack Windows runtime verification', () => {
     expect(childProcess.execFileSync).toHaveBeenCalledTimes(1)
   })
 
+  it('passes --post-sign on signed Windows lean builds so signtool-rewritten extraResources .exe files verify', async () => {
+    const appOutDir = mkdtempSync(join(realTmpdir(), 'metis-after-pack-lean-signed-'))
+    temporaryDirectories.push(appOutDir)
+    const resources = join(appOutDir, 'resources')
+    mkdirSync(join(resources, 'ffmpeg', 'win32-x64'), { recursive: true })
+    writeFileSync(join(resources, 'ffmpeg', 'win32-x64', 'ffmpeg.exe'), 'test')
+    vi.stubEnv('METIS_PACKAGE_PROFILE', 'lean')
+    vi.stubEnv('WIN_CSC_LINK', 'fixture-cert.pfx')
+    const archive = Buffer.from(
+      'UEsDBBQAAAAIAAAAIVD0kwwKIQAAAB8AAAAaAAAAcmVzb3VyY2VzL2RlZmF1bHRfYXBwLmFzYXLLL89LTVFwzUlNLinKz1NIS0wuyS+qVChJzS3ISSxJBQBQSwECFAMUAAAACAAAACFQ9JMMCiEAAAAfAAAAGgAAAAAAAAAAAAAAgAEAAAAAcmVzb3VyY2VzL2RlZmF1bHRfYXBwLmFzYXJQSwUGAAAAAAEAAQBIAAAAWQAAAAAA',
+      'base64'
+    )
+    const archivePath = join(appOutDir, 'verified-electron.zip')
+    writeFileSync(archivePath, archive)
+    writeFileSync(join(resources, 'default_app.asar'), 'owned Electron factory template')
+    vi.spyOn(electronArchiveTools, 'downloadElectronArtifactZip').mockResolvedValue(realpathSync(archivePath))
+    childProcess.execFileSync.mockImplementation((executable, args) => {
+      expect(executable).toBe(process.execPath)
+      expect(args).toEqual([
+        expect.stringMatching(/check-lean-package\.mjs$/),
+        'win',
+        resources,
+        '--executable=Metis.exe',
+        '--post-sign',
+        '--arch=x64'
+      ])
+    })
+    await afterPack({
+      arch: 1,
+      electronPlatformName: 'win32',
+      appOutDir,
+      packager: {
+        appInfo: { productFilename: 'Metis' },
+        config: {
+          electronVersion: '43.8.3',
+          electronDownload: {
+            checksums: { 'electron-v43.8.3-win32-x64.zip': createHash('sha256').update(archive).digest('hex') }
+          }
+        }
+      }
+    })
+    expect(childProcess.execFileSync).toHaveBeenCalledTimes(1)
+  })
+
   it('removes a staged app directory when runtime verification fails', async () => {
     const appOutDir = mkdtempSync(join(realTmpdir(), 'metis-after-pack-failure-'))
     temporaryDirectories.push(appOutDir)
@@ -261,40 +305,59 @@ describe('afterPack macOS signature', () => {
     expect(signCall![1][signIndex + 1]).toBe(identity)
   })
 
-  // integrate-212 F-3 follow-up: electron-builder flips electronFuses AFTER afterPack, and with
-  // `-c.mac.identity=null` it never re-signs, so the fuse write broke the ad-hoc/QA seal on Electron Framework
-  // ("invalid signature (code or signature have been modified)" in check-packaged-runtime --post-sign). The hook
-  // must flip the configured fuses itself before it signs; electron-builder's later flip then writes identical bytes.
-  it('flips the configured Electron fuses before it signs, so the seal covers the final fuse wire', async () => {
+  // Regression (hosted macOS package job, run 40537536154): electron-builder flips electronFuses after
+  // afterPack, so a signature applied before that flip is invalidated. The hook must flip first, then sign.
+  it('flips the configured fuses before it signs, never after', async () => {
     const appOutDir = macFixture()
     vi.stubEnv('ASKTOTO_ADHOC_SIGN', '1')
     vi.stubEnv('ASKTOTO_MAC_ARCHES', '')
-    const electronFuses = { runAsNode: false, onlyLoadAppFromAsar: true }
-    const fuseConfig = { version: '1', marker: 'policy' }
-    const generateFuseConfig = vi.fn(async () => fuseConfig)
-    const addElectronFuses = vi.fn(async () => undefined)
-    const context = {
-      arch: 3,
-      electronPlatformName: 'darwin',
-      appOutDir,
-      packager: {
-        appInfo: { productFilename: 'Metis' },
-        config: { electronFuses },
-        generateFuseConfig,
-        addElectronFuses
-      }
+    const order: string[] = []
+    childProcess.execFileSync.mockImplementation((file: string, args: string[]) => {
+      if (file === 'codesign') order.push(`codesign ${args[0]}`)
+    })
+    const fuses = { runAsNode: false, onlyLoadAppFromAsar: true }
+    const packager = {
+      appInfo: { productFilename: 'Metis' },
+      config: { electronFuses: fuses },
+      generateFuseConfig: vi.fn(async (input: unknown) => {
+        order.push('generateFuseConfig')
+        return { generated: input }
+      }),
+      addElectronFuses: vi.fn(async () => {
+        order.push('addElectronFuses')
+      })
     }
+    const context = { arch: 3, electronPlatformName: 'darwin', appOutDir, packager }
 
     await afterPack(context)
 
-    expect(generateFuseConfig).toHaveBeenCalledWith(electronFuses)
-    expect(addElectronFuses).toHaveBeenCalledWith(context, fuseConfig)
-    const signOrder = childProcess.execFileSync.mock.calls.findIndex(
-      (call: unknown[]) => call[0] === 'codesign' && (call[1] as string[]).includes('--sign')
-    )
-    expect(signOrder).toBeGreaterThan(-1)
-    expect(addElectronFuses.mock.invocationCallOrder[0]).toBeLessThan(
-      childProcess.execFileSync.mock.invocationCallOrder[signOrder]
-    )
+    expect(packager.generateFuseConfig).toHaveBeenCalledWith(fuses)
+    expect(packager.addElectronFuses).toHaveBeenCalledWith(context, { generated: fuses })
+    expect(order).toEqual(['generateFuseConfig', 'addElectronFuses', 'codesign --force', 'codesign --verify'])
+  })
+
+  it('does not flip fuses on a universal sub-build, where signing is deferred to the merged bundle', async () => {
+    const appOutDir = macFixture()
+    vi.stubEnv('ASKTOTO_ADHOC_SIGN', '1')
+    vi.stubEnv('ASKTOTO_MAC_ARCHES', 'arm64,x64')
+    mkdirSync(join(appOutDir, 'Metis.app', 'Contents', 'Resources', 'ffmpeg', 'darwin-x64'), { recursive: true })
+    writeFileSync(join(appOutDir, 'Metis.app', 'Contents', 'Resources', 'ffmpeg', 'darwin-x64', 'ffmpeg'), 'test')
+    const packager = {
+      appInfo: { productFilename: 'Metis' },
+      config: { electronFuses: { runAsNode: false } },
+      generateFuseConfig: vi.fn(),
+      addElectronFuses: vi.fn()
+    }
+    await afterPack({ arch: 3, electronPlatformName: 'darwin', appOutDir, packager })
+    expect(packager.addElectronFuses).not.toHaveBeenCalled()
+  })
+})
+
+describe('afterPack restores the sherpa package electron-builder 26 omits', () => {
+  it('copies that native package into the unpacked runtime before signing, and only when it is missing', () => {
+    const source = readFileSync(join(__dirname, 'after-pack.mjs'), 'utf8')
+    expect(source).toContain("const nativePkg = `sherpa-onnx-${isMac ? 'darwin' : 'win'}-${arch}`")
+    expect(source).toContain('if (!existsSync(nativeDest) && existsSync(nativeSrc))')
+    expect(source).toContain('cpSync(nativeSrc, nativeDest, { recursive: true, dereference: true })')
   })
 })

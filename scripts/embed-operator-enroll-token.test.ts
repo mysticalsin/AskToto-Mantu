@@ -25,6 +25,17 @@ describe('embed-operator-enroll-token', () => {
     expect(defaultOperatorUrl()).toBe(DEFAULT_OPERATOR_URL)
   })
 
+  it('refuses to embed a token when the compiled Operator URL is empty and none is configured', () => {
+    expect(DEFAULT_OPERATOR_URL).toBe('')
+    expect(() =>
+      embedOperatorEnrollToken({
+        env: { METIS_OPERATOR_ENROLL_TOKEN: TOKEN },
+        outDir: tempDir(),
+        log: () => undefined
+      })
+    ).toThrow(/https:\/\//)
+  })
+
   it('is a no-op with a message when no token env is set, and writes nothing', () => {
     const outDir = join(tempDir(), 'operator-embed')
     const logs: string[] = []
@@ -45,7 +56,10 @@ describe('embed-operator-enroll-token', () => {
   it('writes an AES-GCM blob of {token, operatorUrl} that decrypts with the shared material', () => {
     const outDir = join(tempDir(), 'operator-embed')
     const result = embedOperatorEnrollToken({
-      env: { METIS_OPERATOR_ENROLL_TOKEN: ` ${TOKEN} ` },
+      env: {
+        METIS_OPERATOR_ENROLL_TOKEN: ` ${TOKEN} `,
+        METIS_OPERATOR_ENROLL_URL: 'https://operator.example.test'
+      },
       outDir,
       log: () => undefined
     })
@@ -55,7 +69,10 @@ describe('embed-operator-enroll-token', () => {
     expect(raw).not.toContain('testsecret')
     const blob = JSON.parse(raw)
     expect(blob.alg).toBe('aes-256-gcm')
-    expect(JSON.parse(decryptProxyKey(blob))).toEqual({ token: TOKEN, operatorUrl: DEFAULT_OPERATOR_URL })
+    expect(JSON.parse(decryptProxyKey(blob))).toEqual({
+      token: TOKEN,
+      operatorUrl: 'https://operator.example.test'
+    })
   })
 
   it('honours METIS_OPERATOR_ENROLL_URL and strips trailing slashes', () => {

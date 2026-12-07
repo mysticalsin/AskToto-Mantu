@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import type { RecallStatus } from '@shared/contracts/memory-partition'
 import { brainRecallStatus } from './recall-status'
+import { foundationAskLines } from './foundation/reader'
 import type {
   MeetingRef,
   PersonEntity,
@@ -20,23 +21,21 @@ import {
   readBrainEntityFingerprint,
   slugify,
   brainDir,
+  brainWriteGeneration,
   readIndex,
   type BrainEntityByKind,
   type BrainEntityKind
 } from './store'
 import { excludeConfidentialFromEntity } from './context-retention'
-import { readConfidentialMeetings } from './publish'
+import { readConfidentialMeetingsMemo } from './confidential-memo'
 import { areBrainContextSourcesCurrent as validateBrainContextSourcesCurrent } from './inputs'
-import {
-  getMatchKeyCache,
-  entityDirMtime,
-  entityDirStamp,
-  stampsEqual,
-  invalidateMatchKeyDir,
-  resetMatchKeyCacheForTests
-} from './match-key-cache'
+import { invalidateMatchKeyDir, resetMatchKeyCacheForTests } from './match-key-cache'
+import { matchEntries, prewarmBrainMatchKeys } from './match-key-build'
+import type { MatchKeyEntry } from './match-key-cache'
+import { queryAgendaMemory } from './agenda-memory'
+import { queryBrainOntology, recallBrainHindsight } from './ontology-engine'
 
-export { resetMatchKeyCacheForTests }
+export { resetMatchKeyCacheForTests, prewarmBrainMatchKeys }
 
 /**
  * Receipt Mode (innovation #3) — assemble the slice of the meeting brain that is RELEVANT to the
@@ -81,14 +80,6 @@ function slugInText(slug: string, haystack: string): boolean {
   return haystack.includes(` ${spaced} `)
 }
 
-/** Task MI-5 — an entity matches when its OWN id appears in the question, OR any of its `aliases[]`
- *  does (a corrected-away surface form — "Acme Corp" after a rename to "Acme" — still hits the
- *  canonical record, instead of Receipt Mode going silent on a question phrased the old way). Aliases
- *  are slugified so every key shares slugInText's hyphen-joined shape with the id. */
-function matchKeys(id: string, aliases: string[]): string[] {
-  return [id, ...aliases.filter((a) => a.trim()).map((a) => slugify(a))].filter(Boolean)
-}
-
 type EntityKind = 'person' | 'account' | 'deal'
 
 /** Invalidate Receipt Mode's match-key cache for one entity kind after a writer lands. */
@@ -96,47 +87,14 @@ export function invalidateEntityMatchKeys(s: Settings, kind: EntityKind): void {
   invalidateMatchKeyDir(join(brainDir(s), 'entities', kind))
 }
 
-/** Deciding whether a file is worth opening only needs `id`/`aliases` — the narrow shape all three
- *  entity kinds share. */
-const ENTITY_READERS: Record<EntityKind, (s: Settings, slug: string) => { id: string; aliases: string[] } | null> = {
-  person: readPerson,
-  account: readAccount,
-  deal: readDeal
-}
-
 /**
- * Match keys per entity kind, keyed by the entity directory.
- *
- * Caching keeps the matchable set identical to a full corpus read while an unchanged brain costs ONE
- * directory `statSync` on the answer ask critical path. Writers call `invalidateEntityMatchKeys` so an
- * alias edit never waits on filesystem mtime; external/OneDrive mutations still invalidate via dir
- * mtime. Full stamp (mtime+count+sizeSum) is taken only on a miss/rebuild.
+ * Match keys per entity kind are cached per entity directory (match-key-build.ts): an unchanged brain costs ONE
+ * directory `statSync` on the answer ask critical path. Writers call `invalidateEntityMatchKeys` so an alias edit
+ * never waits on filesystem mtime; external/OneDrive mutations still invalidate via dir mtime.
  */
 /** Slugs whose id or one of its aliases appears as a whole-token run in the question, in listEntities'
  *  stable sorted order so the MAX_* caps keep selecting the same entities they always did. */
-function matchedSlugs(s: Settings, kind: EntityKind, hay: string): string[] {
-  const dir = join(brainDir(s), 'entities', kind)
-  const matchKeyCache = getMatchKeyCache()
-  const cached = matchKeyCache.get(dir)
-  // Hot path (every answer ask on an unchanged brain): one dir stat. Writers invalidate explicitly, so
-  // a matching mtime is sufficient to reuse — no per-file readdir/stat tax on the ask critical path.
-  if (cached && cached.stamp.mtimeMs === entityDirMtime(dir)) {
-    return cached.entries.filter((e) => e.keys.some((k) => slugInText(k, hay))).map((e) => e.slug)
-  }
-  const stamp = entityDirStamp(dir)
-  // Rare: cache present but mtime drifted without our writer (external sync) — still compare full stamp
-  // so a same-ms size-only change rebuilds rather than serving a stale key list.
-  if (cached && stampsEqual(cached.stamp, stamp)) {
-    matchKeyCache.set(dir, { stamp, entries: cached.entries }) // refresh stamp bookkeeping
-    return cached.entries.filter((e) => e.keys.some((k) => slugInText(k, hay))).map((e) => e.slug)
-  }
-  const read = ENTITY_READERS[kind]
-  const entries: { slug: string; keys: string[] }[] = []
-  for (const slug of listEntities(s, kind)) {
-    const e = read(s, slug)
-    if (e) entries.push({ slug, keys: matchKeys(e.id, e.aliases) })
-  }
-  matchKeyCache.set(dir, { stamp: entityDirStamp(dir), entries })
+function matchedSlugs(entries: readonly MatchKeyEntry[], hay: string): string[] {
   return entries.filter((e) => e.keys.some((k) => slugInText(k, hay))).map((e) => e.slug)
 }
 
@@ -209,7 +167,7 @@ function renderableField<T>(field: ProvenantField<T> | undefined): ProvenantFiel
 }
 
 /** Task MI-4 render gate: an amount/close_date is emitted ONLY once a human has verified/pinned/edited
- *  it — the same invariant BrainRecordPage's moneyFieldMode and Mars's pipeline-value line enforce. An
+ *  it — the same invariant BrainRecordPage's moneyFieldMode enforces. An
  *  'extracted' (LLM-only) figure must never reach the live-answer context, no matter how confident the
  *  extraction — this is the one CRM record surface where a fabricated number would leak straight into a
  *  user-facing reply. */
@@ -323,7 +281,6 @@ export async function areBrainContextRecordsCurrent(
   fingerprints: readonly BrainContextRecordFingerprint[] | undefined
 ): Promise<boolean> {
   if (!Array.isArray(fingerprints) || fingerprints.length < 1 || fingerprints.length > MAX_CONTEXT_RECORDS) return false
-  let totalBytes = 0
   const seen = new Set<string>()
   for (const expected of fingerprints) {
     if (
@@ -338,8 +295,15 @@ export async function areBrainContextRecordsCurrent(
     const key = `${expected.kind}/${expected.slug}`
     if (seen.has(key)) return false
     seen.add(key)
-    const actual = await fingerprintEntityRecord(s, expected.kind, expected.slug)
-    if (!actual || actual.fingerprint.digest !== expected.digest) return false
+  }
+  // Every shape is valid; the files are independent, so they are read together.
+  const actuals = await Promise.all(
+    fingerprints.map((expected) => fingerprintEntityRecord(s, expected.kind, expected.slug))
+  )
+  let totalBytes = 0
+  for (let i = 0; i < fingerprints.length; i++) {
+    const actual = actuals[i]
+    if (!actual || actual.fingerprint.digest !== fingerprints[i]!.digest) return false
     totalBytes += actual.size
     if (totalBytes > MAX_CONTEXT_RECORD_TOTAL_BYTES) return false
   }
@@ -378,6 +342,8 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
   let recordFingerprintsComplete = true
   let totalRecordBytes = 0
   let sourceReferencesComplete = true
+  // Set when an entity's sources do not fit under the cap: that entity is left out whole (see undoIfOverflow).
+  let sourceOverflow = false
   const ingestionReceipts = readIndex(s).ingested
   const sourceOwners = new Map<string, MeetingRef[]>()
   let confidentialSet: Set<string> | undefined
@@ -397,7 +363,7 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
     recordFingerprints.push({ kind, slug, digest: snapshot.digest })
     totalRecordBytes += snapshot.size
     // D3: derived data from confidential meetings never reaches ask context (read once, only when an entity matched).
-    confidentialSet ??= await readConfidentialMeetings(s)
+    confidentialSet ??= await readConfidentialMeetingsMemo(s)
     return excludeConfidentialFromEntity(snapshot.value, confidentialSet)
   }
   const addSource = (kind: BrainContextSourceReference['kind'], source: string, date?: string): void => {
@@ -445,7 +411,7 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
         continue
       }
       if (sourceReferences.length >= MAX_BRAIN_CONTEXT_SOURCE_REFERENCES) {
-        sourceReferencesComplete = false
+        sourceOverflow = true
         continue
       }
       sourceReferences.push(item)
@@ -473,7 +439,7 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
         continue
       }
       if (!sourceReferences.some((item) => item.source === bounded && item.sourceRootId === receipt.sourceRootId)) {
-        if (sourceReferences.length >= MAX_BRAIN_CONTEXT_SOURCE_REFERENCES) sourceReferencesComplete = false
+        if (sourceReferences.length >= MAX_BRAIN_CONTEXT_SOURCE_REFERENCES) sourceOverflow = true
         else
           sourceReferences.push({
             kind: 'meeting',
@@ -491,7 +457,40 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
     }
   }
 
-  for (const slug of matchedSlugs(s, 'person', hay).slice(0, MAX_PEOPLE)) {
+  /** Where the block stood before one entity was added. */
+  const markEntity = (): { lines: number; refs: number; records: number; bytes: number } => ({
+    lines: lines.length,
+    refs: sourceReferences.length,
+    records: recordFingerprints.length,
+    bytes: totalRecordBytes
+  })
+  /**
+   * An entity whose sources pass the cap, after another entity already fit, is dropped whole: its line, its record
+   * proof and its sources. Before, that made the whole block incomplete and every entity lost its grounding, the
+   * people met most often included. What stays still carries its full proof, and nothing is ever half-proved.
+   */
+  const undoIfOverflow = (mark: ReturnType<typeof markEntity>): void => {
+    if (!sourceOverflow) return
+    sourceOverflow = false
+    // Nothing fit before it: keep the long-standing rule that a truncated contributor list is an incomplete block.
+    if (mark.lines === 0) {
+      sourceReferencesComplete = false
+      return
+    }
+    lines.length = mark.lines
+    sourceReferences.length = mark.refs
+    recordFingerprints.length = mark.records
+    totalRecordBytes = mark.bytes
+  }
+
+  // The three kinds' match keys together: a cold or changed brain builds them side by side, off the main thread.
+  const [personKeys, accountKeys, dealKeys] = await Promise.all([
+    matchEntries(s, 'person'),
+    matchEntries(s, 'account'),
+    matchEntries(s, 'deal')
+  ])
+  for (const slug of matchedSlugs(personKeys, hay).slice(0, MAX_PEOPLE)) {
+    const mark = markEntity()
     const p = await readStableRecord('person', slug)
     if (p) {
       lines.push(formatPersonWithCommitments(p))
@@ -504,9 +503,11 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
         addSource('meeting', commitment.meeting, commitment.date)
       }
     }
+    undoIfOverflow(mark)
   }
 
-  for (const slug of matchedSlugs(s, 'account', hay).slice(0, MAX_ACCOUNTS)) {
+  for (const slug of matchedSlugs(accountKeys, hay).slice(0, MAX_ACCOUNTS)) {
+    const mark = markEntity()
     const a = await readStableRecord('account', slug)
     if (a) {
       lines.push(formatAccount(a))
@@ -519,9 +520,11 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
       if (loss) addSource('meeting', loss.meeting)
       if (win) addSource('meeting', win.meeting)
     }
+    undoIfOverflow(mark)
   }
 
-  for (const slug of matchedSlugs(s, 'deal', hay).slice(0, MAX_DEALS)) {
+  for (const slug of matchedSlugs(dealKeys, hay).slice(0, MAX_DEALS)) {
+    const mark = markEntity()
     const d = await readStableRecord('deal', slug)
     if (d) {
       lines.push(formatDeal(d))
@@ -556,18 +559,105 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
       )
         addRenderedFieldSource(velocity)
     }
+    undoIfOverflow(mark)
   }
 
-  if (lines.length === 0)
-    return {
-      block: '',
-      matched: false,
-      sourceReferences: [],
-      sourceReferencesComplete,
-      recordFingerprints,
-      recordFingerprintsComplete,
-      recallStatus
+  // Fast O(1) lookup over encrypted past agenda memory (attendee names, emails, dates/times,
+  // cross-linked covered topics). Runs for both Ask/Receipt Mode and Live Coach grounding.
+  try {
+    confidentialSet ??= await readConfidentialMeetingsMemo(s)
+    const agendaHits = queryAgendaMemory(s, text, { confidential: confidentialSet, maxResults: 4 })
+    for (const hit of agendaHits) lines.push(hit.line)
+  } catch {
+    // Agenda memory is strictly additive; never degrade core brain recall if unreadable.
+  }
+
+  // Sub-millisecond Rust Hindsight 4-way RRF Recall + Auto-Ontology semantic enrichment:
+  // When the verified owner partition's memory bank is compiled at the current write generation
+  // and confidential fingerprint, recall via BM25 + Semantic Trigrams/Concepts + 2-Hop Typed Graph
+  // (Entity/Temporal/Causal) + Temporal Window RRF — even when exact slug matching missed!
+  if (recallStatus === 'ok') {
+    try {
+      confidentialSet ??= await readConfidentialMeetingsMemo(s)
+      const writeGenNow = brainWriteGeneration()
+      const partition = brainDir(s)
+      const [hindsight, ont] = await Promise.all([
+        recallBrainHindsight(partition, text, {
+          maxResults: 8,
+          expectedWriteGen: writeGenNow,
+          confidential: confidentialSet
+        }),
+        lines.length > 0
+          ? queryBrainOntology(partition, text, {
+              maxPaths: 6,
+              expectedWriteGen: writeGenNow,
+              confidential: confidentialSet
+            })
+          : Promise.resolve(null)
+      ])
+
+      if (hindsight && hindsight.ok && hindsight.contextBlock) {
+        const mark = markEntity()
+        const trimmed =
+          hindsight.contextBlock.length > 2200
+            ? `${hindsight.contextBlock.slice(0, 2200)}\n(...more in Hindsight memory)`
+            : hindsight.contextBlock
+        lines.push(trimmed)
+        const seenFiles = new Set<string>()
+        for (const item of [...hindsight.observations, ...hindsight.items].slice(0, 8)) {
+          for (const f of item.sourceFiles) {
+            if (!f || confidentialSet.has(f) || seenFiles.has(f)) continue
+            seenFiles.add(f)
+            addSource('meeting', f, item.date || undefined)
+          }
+        }
+        undoIfOverflow(mark)
+      }
+
+      if (ont && ont.ok && ont.noteBlock) {
+        const extraLines: string[] = []
+        if (ont.revisions.length > 0) {
+          extraLines.push(
+            'Revised values (current first, earlier superseded):\n' +
+              ont.revisions.slice(0, 3).map((r) => `- ${r}`).join('\n')
+          )
+        }
+        if (ont.contradictions.length > 0) {
+          extraLines.push(
+            'Unresolved contradictions (report both, do not silently pick one):\n' +
+              ont.contradictions.slice(0, 3).map((c) => `- ${c}`).join('\n')
+          )
+        }
+        if (ont.joinPaths.length > 0 && (!hindsight || hindsight.joinPaths.length === 0)) {
+          extraLines.push(
+            'Connected ontology paths:\n' +
+              ont.joinPaths.slice(0, 3).map((p) => `- ${p}`).join('\n')
+          )
+        }
+        if (extraLines.length > 0) {
+          lines.push(extraLines.join('\n'))
+        }
+      }
+    } catch {
+      // Strictly additive: never degrade core brain recall if Hindsight or ontology query is unavailable.
     }
+  }
+
+  if (lines.length === 0) {
+    const extra = await foundationAskLines(brainDir(s), text).catch(() => [] as string[])
+    if (extra.length === 0) {
+      return {
+        block: '',
+        matched: false,
+        sourceReferences: [],
+        sourceReferencesComplete,
+        recordFingerprints,
+        recordFingerprintsComplete,
+        recallStatus
+      }
+    }
+    lines.push(...extra)
+  }
 
   let body = lines.join('\n')
   if (body.length > MAX_BLOCK_CHARS) body = body.slice(0, MAX_BLOCK_CHARS) + '\n(…more in the meeting brain)'

@@ -5,14 +5,17 @@
  *  - a sherpa-onnx SpeakerEmbeddingExtractor (same N-API addon Parakeet already ships — no new native
  *    dependency, identical on macOS and Windows) turning each ≤6s VAD turn into a voice embedding;
  *  - the persistent voiceprint store (userData/voiceprints.bin, sealed at rest; an old clear voiceprints.json is
- *    migrated and removed at start): named profiles from explicit enrollment and
- *    the Teams-VTT auto-enrollment flywheel, written only under the user's opt-in (SpeakerIdDeps.canSaveVoiceprints);
+ *    migrated and removed at start). The only profile this file adds is the operator's own, and only while
+ *    the user has opted in (SpeakerIdDeps.canSaveVoiceprints). Other people are never written. Profiles already
+ *    on disk from an earlier version stay there until deleteProfile removes one of them. They stay listed
+ *    for that per-person ask and are never matched;
  *  - the pure session clusterer (speaker-cluster.ts) labelling un-enrolled voices "Speaker N".
  *
  * Resolution order per THEM window: echo-bleed check against the operator's own voiceprint (see
- * isEchoBleed below) → enrolled profile match (cosine ≥ ID_THRESHOLD) → session cluster label. Everything
- * degrades to null (no label) when the model is missing, sherpa fails to load, or the embedding is
- * degenerate — a missing label must never break transcription, exactly like the OCR helper.
+ * isEchoBleed below), then a session cluster label. A saved print is not a THEM label. Legacy
+ * non-operator prints stay on disk and are never matched. Everything degrades to null (no label) when
+ * the model is missing, sherpa fails to load, or the embedding is degenerate. A missing label must
+ * never break transcription, exactly like the OCR helper.
  *
  * P2 additions (SPEAKER-INTELLIGENCE-PLAN §3.3/§3.4):
  *  - Echo defense: the loopback ('them') channel plays back whatever the mic just captured, so a THEM
@@ -22,29 +25,60 @@
  *    anything else runs.
  *  - Auto-enrollment flywheel: labelWindow buffers the last few embeddings behind each live SESSION
  *    cluster label ("Speaker N"). When the Teams-VTT backfill (main/index.ts's backfillSpeakerNames)
- *    later resolves one of those cluster labels to a real name, autoEnrollFromLabeledWindows folds that
- *    buffer into a permanent voiceprint under the real name — zero user effort, the "push further" loop
- *    from the plan's §1. The buffer lives only in memory for the ONE session that produced it (cleared by
- *    resetSession at the next meeting's start boundary — see MQA-043's wiring), so the backfill must run
- *    before the next meeting starts to catch it; a missed window just means no auto-enrollment that time,
- *    never a wrong one.
+ *    later resolves one of those cluster labels to a real name, autoEnrollFromLabeledWindows still receives
+ *    that buffer, but it does not keep a voiceprint for that person. Other people start fresh each meeting.
+ *    The buffer lives only in memory for the ONE session that produced it (cleared by
+ *    resetSession at the next meeting's start boundary, see MQA-043's wiring), so a missed window just
+ *    means that meeting had no name, never a stored voiceprint for someone else.
  *
- * Privacy: embeddings and profiles never leave the machine. Nothing is added to the store unless
- * canSaveVoiceprints() is true at the moment of the write, so without the opt-in every label is session-local.
- * Profiles already on disk are never removed by that gate and are still matched; deleteProfile removes one
- * regardless of it. PLAN §3.6. The operator's own voiceprint is stored under a reserved name (see
- * OPERATOR_PROFILE_NAME) that listProfiles() never surfaces — it exists purely for echo defense, never as a
- * "person" a user could see or delete from a future enrollment UI by mistake.
+ * Privacy: embeddings and profiles never leave the machine. The only write is the operator's own voiceprint,
+ * and only when canSaveVoiceprints() is true at that moment, so without the opt-in every label is session-local.
+ * Profiles already on disk are never removed by that gate. Legacy prints from earlier versions stay listed
+ * for a per-person ask and are never matched. The operator print used for echo defense stays dormant while
+ * the opt-in is off. deleteProfile removes one person regardless of the opt-in. PLAN §3.6. The operator
+ * voiceprint is stored under a reserved name (see OPERATOR_PROFILE_NAME). isReservedSpeakerName() is the
+ * one guard: auto-enroll, enroll, snapshot enroll, a rename onto that name, and a transcript suggestion
+ * all refuse it. Only the local-mic flush may write that print. listProfiles() never surfaces it.
  */
 import { existsSync, readFileSync, writeFileSync, renameSync, unlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { app } from 'electron'
 import { mainLog } from './logger'
 import { decryptSecret, encryptSecret } from './secrets'
-import { computeSpeakerEmbedding, speakerEmbeddingAvailable } from './speaker-embedding-client'
+import {
+  computeSpeakerEmbedding,
+  diarizeSpeakerAudio,
+  speakerEmbeddingAvailable,
+  type DiarizedSpeakerSegment
+} from './speaker-embedding-client'
+import { resolveSpeakerModelPath } from './speaker-model-ensure'
+import {
+  SEGMENTATION_MODEL_SHA256,
+  ensureSegmentationModel,
+  resolveSegmentationModelPath
+} from './speaker-segmentation-ensure'
 import { registerVoiceprintCache } from './speaker-id-cache'
-import type { SpeakerEmbeddingOwner } from './speaker-embedding-protocol'
+import { SPEAKER_SAMPLE_RATE, type SpeakerEmbeddingOwner } from './speaker-embedding-protocol'
+import {
+  alignTranscriptWithDiarization,
+  refineDiarizationWithVBx,
+  type VBxClusteringOptions,
+  type VBxRefinedResult
+} from './speaker-vbx'
+import { isReservedSpeakerName } from '@shared/speaker-names'
+import { isAnonymousSpeakerName } from '@shared/speaker-screen-names'
 import { createSpeakerClusterer, cosineSimilarity, meanEmbedding, type SpeakerClusterer } from './speaker-cluster'
+import {
+  clearTeamsRosterBindings,
+  isLiveRosterSessionId,
+  keyedRosterSession,
+  labelVoiceCluster,
+  LIVE_ROSTER_SESSION,
+  remapRosterBindings,
+  teamsRosterCandidates
+} from './features/speaker-attribution/roster-session'
+import { noteLiveCluster, resetScreenSpeakers, screenSpeakerName } from './features/speaker-from-screen'
+import { resolveSingleAttendeeForLiveCluster } from './features/speaker-attribution/active-meeting-state'
 
 /** Minimum cosine similarity for an enrolled-profile match. Deliberately above the session-cluster
  *  threshold (0.5): claiming "this is Jane" needs more evidence than "same unnamed voice as before". */
@@ -58,9 +92,12 @@ const SESSION_GAP_MS = 30 * 60_000
  *  evidence. ~0.7 per SPEAKER-INTELLIGENCE-PLAN §3.3. */
 const ECHO_THRESHOLD = 0.7
 /** Reserved voiceprint name for the operator's own echo-defense profile (see observeOperatorWindow).
- *  Double-underscore so it can never collide with a real enrolled person's name (enroll() trims/validates
- *  user-typed names, none of which would ever produce this), and listProfiles() filters it out on sight. */
+ *  isReservedSpeakerName() folds case, whitespace, zero-width characters, and confusables onto this key.
+ *  Named enrollment cannot write it. listProfiles() filters it out. */
 const OPERATOR_PROFILE_NAME = '__operator__'
+if (!isReservedSpeakerName(OPERATOR_PROFILE_NAME)) {
+  throw new Error('operator voiceprint name is not covered by isReservedSpeakerName')
+}
 /** Rolling per-cluster / per-operator embedding buffer size (auto-enrollment + echo defense both use
  *  this). Small on purpose: these buffers exist only to seed/reinforce a voiceprint once a real name is
  *  known (or, for the operator, continuously) — more than a handful of same-voice embeddings adds no
@@ -80,6 +117,8 @@ const ENROLLMENT_SNAPSHOT_TTL_MS = SESSION_GAP_MS
 
 export interface SpeakerLabel {
   name: string
+  /** Roster or corrected display label. `name` stays the stable cluster key. */
+  displayName?: string
   source: 'profile' | 'cluster'
   similarity: number
   /** True when this window was the operator's OWN voice bleeding through the loopback (see
@@ -115,14 +154,19 @@ interface EmbeddingExtractor {
 export interface SpeakerIdDeps {
   /** Injected extractor factory (tests). Default builds a lazy facade over the isolated native child. */
   createExtractor?: () => EmbeddingExtractor | null
+  /** Injected offline PyAnnote diarizer (tests). Default runs inside the isolated native utility process. */
+  diarizeSegments?: (
+    samples: Float32Array,
+    owner: SpeakerEmbeddingOwner
+  ) => Promise<DiarizedSpeakerSegment[] | null>
   /** Injected path of the LEGACY clear-JSON store (tests). The sealed store sits beside it as voiceprints.bin. */
   storePath?: () => string
   /** At-rest cipher for the voiceprint store (tests). Default: the app's file-key AES-GCM (secrets.ts), the same
    *  mechanism as the encrypted desktop-task store. */
   seal?: { encrypt: (text: string) => Buffer; decrypt: (buf: Buffer) => string }
-  /** True only while the user has opted in to saving voiceprints (Settings → Save voiceprints). Asked at every
-   *  write, so turning it off stops the next one. Absent means never, so a caller cannot persist a voiceprint by
-   *  omission. Matching against profiles already on disk does not depend on it. */
+  /** True only while the user has opted in to voice memory (Settings → Save voiceprints). Asked at every
+   *  write and every match. Turning it off stops the next write and leaves kept voiceprints dormant.
+   *  Absent means never, so a caller cannot persist or match a voiceprint by omission. */
   canSaveVoiceprints?: () => boolean
   now?: () => number
   clusterer?: SpeakerClusterer
@@ -136,6 +180,7 @@ export interface SpeakerEnrollmentSnapshot {
 }
 
 interface SpeakerSessionState {
+  id: string
   clusterer: SpeakerClusterer
   clusterEmbeddings: Map<string, Float32Array[]>
   operatorBuffer: Float32Array[]
@@ -150,21 +195,7 @@ interface EnrollmentSnapshotState {
 }
 
 export function speakerModelPath(): string {
-  const base = app.isPackaged
-    ? join(process.resourcesPath, 'models')
-    : join(findRepoRoot(__dirname), 'resources', 'models')
-  return join(base, 'speaker', 'embedding.onnx')
-}
-
-function findRepoRoot(startDir: string): string {
-  let dir = startDir
-  for (let i = 0; i < 6; i++) {
-    if (existsSync(join(dir, 'package.json'))) return dir
-    const parent = dirname(dir)
-    if (parent === dir) break
-    dir = parent
-  }
-  return startDir
+  return resolveSpeakerModelPath()
 }
 
 /** Build a lightweight facade over the child-owned native extractor. The parent checks only whether the
@@ -179,22 +210,26 @@ function buildSherpaExtractor(): EmbeddingExtractor | null {
 }
 
 export interface SpeakerId {
+  /** Neural PyAnnote 3.0 segmentation + overlap-masked CAM++ embeddings + SpeakerKit VBx clustering. */
+  diarizeAudio: (
+    samples: Float32Array,
+    opts?: { owner?: SpeakerEmbeddingOwner; sessionKey?: string; vbx?: VBxClusteringOptions }
+  ) => Promise<VBxRefinedResult | null>
   /** Label one THEM window. Returns null when unavailable/degenerate (caller attaches no name); returns
    *  a label with `echo: true` (see isEchoBleed) when this is the operator's own voice leaking through
    *  the loopback rather than a real THEM utterance — `name`/`source` carry no information in that case. */
   labelWindow: (samples: Float32Array, owner?: SpeakerEmbeddingOwner) => Promise<SpeakerLabel | null>
-  /** Enroll (or reinforce) a named voice profile from one or more turn embeddings' raw audio. False without the save opt-in. */
+  /** Enroll (or reinforce) a voice profile from raw audio. Always false: named enrollment does not write. */
   enroll: (name: string, sampleWindows: readonly Float32Array[]) => Promise<boolean>
   /** Echo defense + operator profile upkeep (SPEAKER-INTELLIGENCE-PLAN §3.3): feed a 'you' (mic) window's
    *  raw audio so the operator's own voiceprint keeps improving across the session. Same degrade-to-noop
    *  contract as everything else here — never throws, never blocks the ASR path that calls it. */
   observeOperatorWindow: (samples: Float32Array, owner?: SpeakerEmbeddingOwner) => Promise<void>
-  /** Auto-enrollment flywheel (SPEAKER-INTELLIGENCE-PLAN §3.4): fold each `clusterLabel`'s buffered
-   *  session embeddings into a permanent voiceprint under `name`, once that cluster has accumulated at
-   *  least AUTO_ENROLL_MIN_WINDOWS windows (quality gate — see its own comment). Called by
-   *  main/index.ts's backfillSpeakerNames right after the Teams-VTT alignment resolves a live session
-   *  cluster label to a real name. Returns the number of names actually enrolled (0 is a normal outcome,
-   *  not a failure — e.g. every candidate cluster was below the quality gate, or saving voiceprints is off).*/
+  /** Auto-enrollment flywheel (SPEAKER-INTELLIGENCE-PLAN §3.4). A cluster is eligible once it has
+   *  accumulated at least AUTO_ENROLL_MIN_WINDOWS windows (quality gate, see its own comment). Called by
+   *  main/index.ts's backfillSpeakerNames after the Teams-VTT alignment resolves a live session cluster
+   *  label to a real name. Only the operator profile is kept, so a resolved name for anyone else returns
+   *  0. A reserved operator display name is refused. 0 is a normal outcome, not a failure. */
   autoEnrollFromLabeledWindows: (pairs: readonly { clusterLabel: string; name: string }[]) => number
   listProfiles: () => Array<{ name: string; samples: number }>
   deleteProfile: (name: string) => boolean
@@ -231,6 +266,8 @@ export interface SpeakerId {
     snapshot: SpeakerEnrollmentSnapshot,
     pairs: readonly { clusterLabel: string; name: string }[]
   ) => number
+  /** One-shot enrollment tokens still held. Reading this drops tokens past their lifetime. */
+  pendingEnrollmentSnapshots: () => number
 }
 
 export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
@@ -253,14 +290,16 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
   }
 
   const newSessionState = (
+    id: string,
     clusterer: SpeakerClusterer = createSpeakerClusterer({ stickMargin: 0.08 })
   ): SpeakerSessionState => ({
+    id,
     clusterer,
     clusterEmbeddings: new Map(),
     operatorBuffer: [],
     lastWindowAt: 0
   })
-  let legacySession = newSessionState(legacyClusterer)
+  let legacySession = newSessionState(LIVE_ROSTER_SESSION, legacyClusterer)
   const sessions = new Map<string, SpeakerSessionState>()
   const snapshots = new Map<SpeakerEnrollmentSnapshot, EnrollmentSnapshotState>()
   let policyEpoch = 0
@@ -362,10 +401,20 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     }
   }
 
+  /**
+   * Tony keeps only his own voice. A print from an earlier version stays listed for a per-person ask
+   * and is never matched, whether or not voice memory is on.
+   */
+  const legacyVoiceprintMayMatch = (_name: string): boolean => false
+
   const matchProfile = (embedding: Float32Array): SpeakerLabel | null => {
+    // Kept voiceprints stay dormant until voice memory is on. They are not deleted here.
+    // Legacy non-operator prints stay dormant even then. The operator print is echo-only.
+    if (!canSaveVoiceprints()) return null
     let best: SpeakerLabel | null = null
     for (const profile of loadProfiles()) {
-      if (profile.name === OPERATOR_PROFILE_NAME) continue // never a candidate for a THEM label
+      if (profile.name === OPERATOR_PROFILE_NAME || isReservedSpeakerName(profile.name)) continue
+      if (!legacyVoiceprintMayMatch(profile.name)) continue
       const sim = cosineSimilarity(embedding, Float32Array.from(profile.centroid))
       if (sim >= ID_THRESHOLD && (!best || sim > best.similarity)) {
         best = { name: profile.name, source: 'profile', similarity: sim }
@@ -374,17 +423,14 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     return best
   }
 
-  // Shared centroid-merge logic behind enroll() (raw audio, the public/manual-enrollment API) and
-  // autoEnrollFromLabeledWindows() (already-computed embeddings, the flywheel's internal API) — both
-  // ultimately do the same "average this batch into the stored profile, weighted by sample counts" work.
-  // Every write that adds a voiceprint (enroll, the flywheel, both operator flushes, enrollFromSnapshot) passes
-  // through here, so this is the one place the save opt-in is enforced.
-  const enrollEmbeddings = (name: string, embeddings: readonly Float32Array[]): boolean => {
-    if (!canSaveVoiceprints() || !name.trim() || embeddings.length === 0) return false
+  // The only writer of the operator voiceprint. Callers are the local-mic flushes (resetSession and
+  // snapshotSession). A display name never reaches this function.
+  const writeOperatorFromMic = (embeddings: readonly Float32Array[]): boolean => {
+    if (!canSaveVoiceprints() || embeddings.length === 0) return false
     const centroid = meanEmbedding(embeddings)
     if (!centroid) return false
     const list = loadProfiles()
-    const existing = list.find((p) => p.name === name)
+    const existing = list.find((p) => p.name === OPERATOR_PROFILE_NAME)
     if (existing) {
       // Reinforce: average the stored centroid with the new one, weighted by sample counts.
       const prior = Float32Array.from(existing.centroid)
@@ -396,10 +442,19 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
       existing.centroid = Array.from(merged)
       existing.samples = total
     } else {
-      list.push({ name, centroid: Array.from(centroid), samples: embeddings.length })
+      list.push({ name: OPERATOR_PROFILE_NAME, centroid: Array.from(centroid), samples: embeddings.length })
     }
     saveProfiles()
     return true
+  }
+
+  // Named enrollment (enroll, the flywheel, enrollFromSnapshot) never writes a voiceprint. The reserved
+  // check is repeated here so a future caller cannot merge a display name into the operator print.
+  // Refusing a name leaves every profile already on disk untouched.
+  const enrollEmbeddings = (name: string, embeddings: readonly Float32Array[]): boolean => {
+    if (!canSaveVoiceprints() || embeddings.length === 0) return false
+    if (!name.trim() || isReservedSpeakerName(name)) return false
+    return false
   }
 
   // Rolling per-session buffers, capped at EMBED_BUFFER_K each (FIFO — oldest embedding drops first).
@@ -410,16 +465,31 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     if (buf.length > EMBED_BUFFER_K) buf.shift()
   }
   const operatorCentroid = (session: SpeakerSessionState): Float32Array | null => {
-    // Prefer this SESSION's own operator samples (freshest — codec/mic conditions can drift) blended
+    // Prefer this SESSION's own operator samples (freshest, codec/mic conditions can drift) blended
     // with the persisted long-term profile when both exist; fall back to whichever one is available.
-    const persisted = loadProfiles().find((p) => p.name === OPERATOR_PROFILE_NAME)
+    // The persisted print is dormant while voice memory is off. The live buffer is not a kept print.
+    const persisted = canSaveVoiceprints() ? loadProfiles().find((p) => p.name === OPERATOR_PROFILE_NAME) : undefined
     const live = session.operatorBuffer.length ? meanEmbedding(session.operatorBuffer) : null
     if (persisted && live) return meanEmbedding([Float32Array.from(persisted.centroid), live])
     if (live) return live
     return persisted ? Float32Array.from(persisted.centroid) : null
   }
 
+  const hasOtherLiveSession = (exceptId: string): boolean => {
+    for (const active of sessions.values()) {
+      if (active.id !== exceptId && isLiveRosterSessionId(active.id)) return true
+    }
+    return false
+  }
+
   const clearSessionState = (session: SpeakerSessionState): void => {
+    clearTeamsRosterBindings(session.id)
+    if (
+      isLiveRosterSessionId(session.id) &&
+      (session.id === LIVE_ROSTER_SESSION || !hasOtherLiveSession(session.id))
+    ) {
+      resetScreenSpeakers()
+    }
     session.operatorBuffer = []
     session.clusterEmbeddings.clear()
     session.clusterer.reset()
@@ -428,8 +498,15 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
 
   const flushOperatorProfile = (session: SpeakerSessionState): void => {
     if (session.operatorBuffer.length >= AUTO_ENROLL_MIN_WINDOWS) {
-      enrollEmbeddings(OPERATOR_PROFILE_NAME, session.operatorBuffer)
+      writeOperatorFromMic(session.operatorBuffer)
     }
+  }
+
+  const fallbackOneOnOneLabel = (session: SpeakerSessionState, samples: Float32Array): SpeakerLabel | null => {
+    if (samples.length === 0 || !isLiveRosterSessionId(session.id)) return null
+    const attendee = resolveSingleAttendeeForLiveCluster('Speaker 1', session.clusterer.size())
+    if (!attendee) return null
+    return { name: 'Speaker 1', displayName: attendee, source: 'cluster', similarity: 1 }
   }
 
   const labelInSession = async (
@@ -440,13 +517,16 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     resetAfterGap: boolean
   ): Promise<SpeakerLabel | null> => {
     const ex = getExtractor()
-    if (!ex) return null
+    if (!ex) return fallbackOneOnOneLabel(session, samples)
     const epoch = policyEpoch
     const t = now()
     const embedding = await compute(ex, samples, owner)
-    if (!embedding || epoch !== policyEpoch || !isCurrent()) return null
+    if (epoch !== policyEpoch || !isCurrent()) return null
+    if (!embedding) return fallbackOneOnOneLabel(session, samples)
     if (resetAfterGap && session.lastWindowAt && t - session.lastWindowAt > SESSION_GAP_MS) {
       session.clusterer.reset()
+      clearTeamsRosterBindings(session.id)
+      if (isLiveRosterSessionId(session.id)) resetScreenSpeakers()
     }
     session.lastWindowAt = t
     if (isEchoBleed(embedding, operatorCentroid(session))) {
@@ -454,14 +534,41 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     }
     const enrolled = matchProfile(embedding)
     if (enrolled) return enrolled
-    const assigned = session.clusterer.assign(embedding)
+    // Scale centroid mutation weight for realistic audio turns (short < 1s interjections dampen EMA drift;
+    // tiny synthetic test buffers < 0.25s keep full weight for unit-test parity).
+    const durSec = samples.length / SPEAKER_SAMPLE_RATE
+    const qualityWeight =
+      samples.length >= SPEAKER_SAMPLE_RATE * 0.25
+        ? Math.max(0.25, Math.min(1, durSec / 2.0))
+        : 1
+    const assigned = session.clusterer.assign(embedding, { weight: qualityWeight })
+    if (assigned.uncertain) {
+      return { name: assigned.label, source: 'cluster', similarity: assigned.similarity }
+    }
     let buf = session.clusterEmbeddings.get(assigned.label)
     if (!buf) {
       buf = []
       session.clusterEmbeddings.set(assigned.label, buf)
     }
     pushCapped(buf, embedding)
-    return { name: assigned.label, source: 'cluster', similarity: assigned.similarity }
+    const stable = assigned.label
+    const live = isLiveRosterSessionId(session.id)
+    if (live) noteLiveCluster(stable, t, teamsRosterCandidates())
+    const screen = live ? screenSpeakerName(stable) : null
+    const rosterDisplay = labelVoiceCluster(session.id, stable)
+    const realScreen = screen && !isAnonymousSpeakerName(screen) ? screen : null
+    const realRoster = rosterDisplay !== stable && !isAnonymousSpeakerName(rosterDisplay) ? rosterDisplay : null
+    const oneOnOne =
+      live && !realScreen && !realRoster
+        ? resolveSingleAttendeeForLiveCluster(stable, session.clusterer.size())
+        : null
+    const display = realScreen ?? realRoster ?? oneOnOne ?? screen ?? rosterDisplay
+    return {
+      name: stable,
+      ...(display !== stable ? { displayName: display } : {}),
+      source: 'cluster',
+      similarity: assigned.similarity
+    }
   }
 
   const observeInSession = async (
@@ -484,7 +591,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
   ): number => {
     let count = 0
     for (const { clusterLabel, name } of pairs) {
-      if (!name.trim()) continue
+      if (!name.trim() || isReservedSpeakerName(name)) continue
       const embeddings = clusterEmbeddings.get(clusterLabel)
       if (!embeddings || embeddings.length < AUTO_ENROLL_MIN_WINDOWS) continue
       if (enrollEmbeddings(name, embeddings)) count++
@@ -512,7 +619,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
 
   const resetLegacyState = (): void => {
     clearSessionState(legacySession)
-    legacySession = newSessionState(legacyClusterer)
+    legacySession = newSessionState(LIVE_ROSTER_SESSION, legacyClusterer)
   }
 
   const discardSession = (): void => {
@@ -525,12 +632,75 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     snapshots.clear()
   }
 
+  const defaultDiarizeSegments = async (
+    samples: Float32Array,
+    owner: SpeakerEmbeddingOwner
+  ): Promise<DiarizedSpeakerSegment[] | null> => {
+    const embPath = speakerModelPath()
+    if (!existsSync(embPath)) return null
+    let segPath = resolveSegmentationModelPath()
+    if (!existsSync(segPath)) {
+      const ensured = await ensureSegmentationModel()
+      if (!ensured.ok) return null
+      segPath = ensured.path
+    }
+    return diarizeSpeakerAudio({
+      segmentationModel: segPath,
+      embeddingModel: embPath,
+      segmentationSha256: SEGMENTATION_MODEL_SHA256,
+      samples,
+      owner
+    })
+  }
+
   return {
+    /**
+     * Neural PyAnnote 3.0 segmentation + overlap-masked CAM++ embeddings + SpeakerKit VBx clustering.
+     * Runs inside the isolated native utility process on both macOS and Windows; fails closed (null)
+     * when speaker ID is disabled or models are unavailable.
+     */
+    diarizeAudio: async (
+      samples: Float32Array,
+      opts?: { owner?: SpeakerEmbeddingOwner; sessionKey?: string; vbx?: VBxClusteringOptions }
+    ): Promise<VBxRefinedResult | null> => {
+      if (!(samples instanceof Float32Array) || samples.length === 0) return null
+      const epoch = policyEpoch
+      const owner = opts?.owner ?? 'import'
+      const runDiarize = deps.diarizeSegments ?? defaultDiarizeSegments
+      try {
+        const raw = await runDiarize(samples, owner)
+        if (!raw || epoch !== policyEpoch) return null
+        const refined = refineDiarizationWithVBx(raw, opts?.vbx)
+        // Filter any speaker cluster whose centroid matches the operator's own voiceprint (echo bleed).
+        const session = opts?.sessionKey ? sessions.get(opts.sessionKey) ?? legacySession : legacySession
+        const opCentroid = operatorCentroid(session)
+        if (!opCentroid) return refined
+        const echoLabels = new Set<string>()
+        for (const [label, centroid] of refined.centroids) {
+          if (isEchoBleed(centroid, opCentroid)) echoLabels.add(label)
+        }
+        if (echoLabels.size === 0) return refined
+        const filteredSegments = refined.segments.filter((s) => !echoLabels.has(s.speaker))
+        const filteredCentroids = new Map<string, Float32Array>()
+        for (const [label, centroid] of refined.centroids) {
+          if (!echoLabels.has(label)) filteredCentroids.set(label, centroid)
+        }
+        return {
+          segments: filteredSegments,
+          centroids: filteredCentroids,
+          speakerCount: filteredCentroids.size
+        }
+      } catch (e) {
+        mainLog.warn('[speaker-id] offline diarization failed', e instanceof Error ? e.message : String(e))
+        return null
+      }
+    },
     labelWindow: (samples, owner = 'live') => {
       const session = legacySession
       return labelInSession(session, () => legacySession === session, samples, owner, true)
     },
     enroll: async (name, sampleWindows) => {
+      if (isReservedSpeakerName(name)) return false
       const ex = getExtractor()
       if (!ex) return false
       const epoch = policyEpoch
@@ -548,7 +718,11 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
       return observeInSession(session, () => legacySession === session, samples, owner)
     },
     autoEnrollFromLabeledWindows: (pairs) => enrollBuffered(legacySession.clusterEmbeddings, pairs),
-    finalizeSession: () => legacySession.clusterer.mergePass(),
+    finalizeSession: () => {
+      const mapping = legacySession.clusterer.mergePass()
+      remapRosterBindings(legacySession.id, mapping)
+      return mapping
+    },
     listProfiles: () =>
       loadProfiles()
         .filter((p) => p.name !== OPERATOR_PROFILE_NAME)
@@ -587,7 +761,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
       if (!existing && sessions.size >= MAX_TRANSIENT_SESSIONS) return false
       if (existing) clearSessionState(existing)
       revokeSnapshotsForKey(sessionKey)
-      sessions.set(sessionKey, newSessionState())
+      sessions.set(sessionKey, newSessionState(keyedRosterSession(sessionKey)))
       return true
     },
     labelSessionWindow: (sessionKey, samples, owner) => {
@@ -606,7 +780,11 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     },
     finalizeSessionByKey: (sessionKey) => {
       if (!validSessionKey(sessionKey)) return new Map()
-      return sessions.get(sessionKey)?.clusterer.mergePass() ?? new Map()
+      const session = sessions.get(sessionKey)
+      if (!session) return new Map()
+      const mapping = session.clusterer.mergePass()
+      remapRosterBindings(session.id, mapping)
+      return mapping
     },
     disposeSession: (sessionKey) => {
       if (!validSessionKey(sessionKey)) return false
@@ -650,8 +828,14 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
       // One attempt only: consume before any profile mutation so duplicate callbacks cannot replay it.
       snapshots.delete(snapshot)
       return enrollBuffered(state.clusterEmbeddings, pairs)
+    },
+    pendingEnrollmentSnapshots: () => {
+      cleanupExpiredSnapshots(now())
+      return snapshots.size
     }
   }
 }
 
 export { resetVoiceprintCaches } from './speaker-id-cache'
+export { alignTranscriptWithDiarization, refineDiarizationWithVBx } from './speaker-vbx'
+export { ensureSegmentationModel, resolveSegmentationModelPath } from './speaker-segmentation-ensure'

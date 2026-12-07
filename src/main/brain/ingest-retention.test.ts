@@ -93,6 +93,15 @@ describe('retention routing through the real ingest path', () => {
     })
   })
 
+  it('personal (explicit label) stores nothing and does not ask for a call type', async () => {
+    await ingest('lunch.md', fm('mode: "meeting"\ncall_type: "personal"'))
+    expect(readMeetingExtraction(getSettings(), extractionSlug('lunch.md'))).toBeNull()
+    expect(listEntities(getSettings(), 'account')).toEqual([])
+    const row = readIndex(getSettings()).ingested['lunch.md']
+    expect(row).toMatchObject({ ok: true, skipped: 'personal', callType: { category: 'personal', source: 'user' } })
+    expect(row?.needsClassification).toBeUndefined()
+  })
+
   it('recruiting is stored in its own context and never touches the sales entities', async () => {
     await ingest('interview.md', fm('mode: "interview"'))
     const stored = readMeetingExtraction(getSettings(), extractionSlug('interview.md'))

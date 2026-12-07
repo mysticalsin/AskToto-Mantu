@@ -32,8 +32,9 @@ import { customToolEffectClass, raiseWithHints } from './effect-class'
 import { checkHttpsEndpoint, customAddressGuard } from './endpoint-guard'
 import { entraScopeRule } from './entra-auth'
 import { listedHttpsServer, policyDigest, toolListed, urlShapeRefusal, type CustomMcpPolicy } from './policy'
-import { REFUSAL_FOR, toolLine, toolViews, type EntraFailure, type FailResponse } from './service-helpers'
+import { REFUSAL_FOR, toolLine, type EntraFailure, type FailResponse } from './service-helpers'
 import type { CustomMcpRegistry, Registration } from './registry'
+import { toView as registrationView } from './view'
 import {
   createSessionGate,
   isTlsInspectionError,
@@ -181,19 +182,7 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     })
 
   function toView(reg: Registration): CustomMcpView {
-    return {
-      id: reg.id,
-      label: reg.label,
-      transport: reg.transport.kind,
-      target: targetLabel(reg.transport),
-      authType: reg.auth.type,
-      hasSecret: reg.auth.type === 'none' || reg.auth.type === 'entra' ? false : deps.secrets.has(reg.id),
-      state: reg.state,
-      health: reg.health,
-      tools: toolViews(reg),
-      ...(reg.lastError ? { lastError: reg.lastError } : {}),
-      ...(reg.rule ? { rule: reg.rule } : {})
-    }
+    return registrationView(reg, (id) => deps.secrets.has(id))
   }
 
   /** Move registrations the current policy no longer admits to `policy_blocked`; stale grants need a re-review. */
@@ -213,16 +202,16 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
       let next = reg
       if (rule) {
         next =
-          (await deps.registry.update(reg.id, (r) => ({
-            ...r,
-            state: 'policy_blocked',
-            rule,
-            lastError: 'policy_blocked',
-            reviewToken: undefined
-          }))) ?? reg
+          (await deps.registry.update(reg.id, (r) =>
+            r.state === 'disabled' || r.state === 'policy_blocked'
+              ? r
+              : { ...r, state: 'policy_blocked', rule, lastError: 'policy_blocked', reviewToken: undefined }
+          )) ?? reg
       } else if (reg.state === 'enabled' && reg.policyDigest !== digest) {
         next =
-          (await deps.registry.update(reg.id, (r) => ({ ...r, state: 'stale_catalog', reviewToken: undefined }))) ?? reg
+          (await deps.registry.update(reg.id, (r) =>
+            r.state === 'enabled' ? { ...r, state: 'stale_catalog', reviewToken: undefined } : r
+          )) ?? reg
       }
       remember(next)
       out.push(next)
@@ -267,39 +256,36 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
     expiresAt: now() + reviewTtl
   })
 
+  // The probe takes seconds: a Disable or policy block that lands meanwhile stands. Decide on the current record `r`,
+  // never on the snapshot from before the await, and let a probe write only if the state is still the one it started in.
+  const probeApplies = (r: Registration, startedAs: Registration['state']) => r.state === startedAs
+
   async function probeAndReview(id: string): Promise<CustomMcpResponse<{ server: CustomMcpView }>> {
     await deps.refreshPolicy?.()
     const reg = await deps.registry.get(id)
     if (!reg) return fail('not_found')
+    const startedAs = reg.state
     const result = await probe(reg)
     if (!result.ok) {
-      const wasLive = reg.state === 'enabled' || reg.state === 'degraded'
-      await deps.registry.update(id, (r) => ({
-        ...r,
-        state: result.error === 'policy_blocked' ? 'policy_blocked' : wasLive ? 'degraded' : 'draft',
-        health: wasLive ? 'failing' : r.health,
-        lastError: result.error,
-        rule: result.rule,
-        reviewToken: undefined
-      }))
+      await deps.registry.update(id, (r) => {
+        if (!probeApplies(r, startedAs)) return r
+        const wasLive = r.state === 'enabled' || r.state === 'degraded'
+        const state = result.error === 'policy_blocked' ? 'policy_blocked' : wasLive ? 'degraded' : 'draft'
+        const health = wasLive ? 'failing' : r.health
+        return { ...r, state, health, lastError: result.error, rule: result.rule, reviewToken: undefined }
+      })
       return fail(result.error, result.rule)
     }
     const policy = deps.policy()
-    const unchanged =
-      (reg.state === 'enabled' || reg.state === 'degraded') && reg.toolsFingerprint === result.fingerprint
-    if (unchanged && reg.policyDigest === policyDigest(policy)) {
-      failures.delete(id)
-      const updated = await deps.registry.update(id, (r) => ({
-        ...r,
-        state: 'enabled',
-        health: 'healthy',
-        lastError: undefined,
-        rule: undefined
-      }))
-      return { ok: true, server: toView(updated ?? reg) }
-    }
-    const changedWhileLive = reg.state === 'enabled' || reg.state === 'degraded' || reg.state === 'stale_catalog'
+    let outcome = null as 'unchanged' | 'changed' | null
     const updated = await deps.registry.update(id, (r) => {
+      if (!probeApplies(r, startedAs)) return r
+      const live = r.state === 'enabled' || r.state === 'degraded'
+      if (live && r.toolsFingerprint === result.fingerprint && r.policyDigest === policyDigest(policy)) {
+        outcome = 'unchanged'
+        return { ...r, state: 'enabled', health: 'healthy', lastError: undefined, rule: undefined }
+      }
+      outcome = 'changed'
       const next: Registration = {
         ...r,
         tools: result.tools,
@@ -309,14 +295,15 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
         allowedTools: [],
         researchTools: [],
         catalogRevision: r.catalogRevision + 1,
-        state: changedWhileLive ? 'stale_catalog' : 'review',
+        state: live || r.state === 'stale_catalog' ? 'stale_catalog' : 'review',
         health: 'unknown',
         lastError: undefined,
         rule: undefined
       }
       return { ...next, reviewToken: mintToken(next, policy) }
     })
-    if (updated) remember(updated)
+    if (outcome === 'unchanged') failures.delete(id)
+    if (outcome === 'changed' && updated) remember(updated)
     return updated ? { ok: true, server: toView(updated) } : fail('not_found')
   }
 
@@ -456,17 +443,23 @@ export function createCustomMcpService(deps: CustomMcpServiceDeps) {
       return fail('tool_not_allowed', 'customMcp.toolNotListed')
     }
     if (enableDigest(again.reg, requested) !== argsHash) return fail('review_required')
-    const updated = await deps.registry.update(reg.id, (r) => ({
-      ...r,
-      state: 'enabled',
-      health: 'unknown',
-      allowedTools: requested,
-      catalogRevision: r.catalogRevision + 1,
-      policyDigest: policyDigest(policyNow),
-      reviewToken: undefined,
-      lastError: undefined,
-      rule: undefined
-    }))
+    const updated = await deps.registry.update(reg.id, (r) =>
+      // A Disable, policy block or new catalog landed since the re-read stands: enable only exactly what the owner saw.
+      (r.state !== 'review' && r.state !== 'stale_catalog') || enableDigest(r, requested) !== argsHash
+        ? r
+        : {
+            ...r,
+            state: 'enabled',
+            health: 'unknown',
+            allowedTools: requested,
+            catalogRevision: r.catalogRevision + 1,
+            policyDigest: policyDigest(policyNow),
+            reviewToken: undefined,
+            lastError: undefined,
+            rule: undefined
+          }
+    )
+    if (updated && updated.state !== 'enabled') return fail('review_required')
     if (updated) {
       remember(updated)
       audit('custom_mcp.registry', { serverId: updated.id, outcome: 'enabled', transport: updated.transport.kind })

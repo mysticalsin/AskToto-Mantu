@@ -17,7 +17,7 @@ describe('Settings Bar rest orb cards', () => {
   it('renders Circle (default thinking-orb) and Jarvis (particles), never a Full Bar card', () => {
     expect(OVERLAY_ORB_STYLES).toEqual(['bar', 'jakub', 'obsidian'])
     expect(OVERLAY_ORB_PICKER_CARDS).toEqual(['jakub', 'obsidian'])
-    expect(picker).toMatch(/aria-label="Bar rest"/)
+    expect(picker).toMatch(/aria-label="Minimized bar look"/)
     expect(picker).toMatch(/data-orb-diagram=\{id\}/)
     expect(picker).toMatch(/overlay-chrome-grid--two/)
     expect(picker).toMatch(/<JarvisOrbButton/)
@@ -40,10 +40,13 @@ describe('Settings Bar rest orb cards', () => {
     expect(orb).toMatch(/if \(preview\)/)
     expect(orb).toMatch(/data-orb-engine="jarvis-particles"/)
     expect(orb).toMatch(/createJarvisOrb/)
-    expect(settings).not.toMatch(/<OverlayOrbPicker/)
-    expect(settings).toMatch(/<OverlayChromePicker/)
-    expect(settings).toMatch(/captions=\{false\}/)
-    expect(settings).toMatch(/Overlay shape/)
+    expect(settings).toMatch(/<OverlayOrbPicker/)
+    expect(settings).toMatch(/overlayOrbStyle: id/)
+    // The Bar rest picker is gated by overlayShowsBarRestPicker below; it carries no explanatory line.
+    expect(settings).not.toMatch(/Applies when Overlay chrome is Bar/)
+    expect(settings).toMatch(
+      /overlayShowsBarRestPicker\(\s*resolveOverlayPresentation\(\{\s*layout: settings\.overlayLayout,\s*placement: settings\.overlayPlacement\s*\}\)\.layout\s*\)/
+    )
     expect(css).toMatch(/\.overlay-chrome-grid--two/)
     expect(css).toMatch(/\.overlay-orb-diagram--jakub/)
     expect(css).toMatch(/\.overlay-orb-diagram,\r?\n\.overlay-orb-diagram--jakub,[\s\S]*?height:\s*72px/)
@@ -71,8 +74,8 @@ describe('Settings Bar rest orb cards', () => {
     expect(pill).toMatch(/JarvisOrbButton/)
     expect(pill).toMatch(/<ObsidianOrb/)
     expect(OVERLAY_ORB_COPY.jakub.title).toBe('Circle')
-    expect(OVERLAY_ORB_COPY.obsidian.title).toBe('Jarvis')
-    expect(OVERLAY_ORB_COPY.obsidian.desc).toMatch(/Particle sphere/)
+    expect(OVERLAY_ORB_COPY.obsidian.title).toBe('Sparkle')
+    expect(OVERLAY_ORB_COPY.obsidian.desc).toMatch(/moving dots/)
     expect(picker).toMatch(/id === 'jakub' \? <span className="overlay-chrome-card__default">Default<\/span>/)
     expect(design).toMatch(/DESIGN before UI/)
     expect(design).toMatch(/0x4ca8e8/)

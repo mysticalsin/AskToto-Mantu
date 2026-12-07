@@ -21,7 +21,6 @@ import { ipcModuleSource } from '../../scripts/lib/ipc-module-source'
 // `providerReady`: the verifier flagged that as the riskier change, because ~10 renderer gates currently
 // succeed via failover and would start failing closed.
 const indexSrc = readFileSync(join(__dirname, 'index.ts'), 'utf8')
-const publicSettingsSrc = readModuleSource(__dirname, './public-settings').text
 const recallIpcSrc = ipcModuleSource('recall-ipc')
 
 /** Slice the source from `from` up to (excluding) the next occurrence of `to`. Sliced inside each test so
@@ -105,7 +104,7 @@ describe('MQA-038 — a renderer crash re-syncs the renderer-owned meeting state
   it('keeps that state at module scope so the crash handler can actually reach it', () => {
     // Recovery reloads the SAME window (pinned by c-main-fixes.contract.test.ts), so createWindow() never
     // re-runs — the state has to outlive the IPC-registration closure it used to be declared in.
-    expect(indexSrc).toMatch(/^let listeningActive = false$/m)
+    expect(indexSrc).toMatch(/^function isMeetingListening\(\): boolean \{$/m)
     expect(indexSrc).toMatch(/^let lastPlainAskAt = 0/m)
   })
 })
@@ -241,14 +240,9 @@ describe('MQA-062 — a dead CLI session stops reporting itself as connected', (
 
 describe('M2-0533 — login item status is cached and refreshed off the boot path', () => {
   it('publicSettings reads the cache/persisted setting, never the OS login-item API', () => {
-    const body = sliceBetween(
-      'export function buildPublicSettings',
-      '  // Active provider is usable:',
-      publicSettingsSrc
-    )
-    expect(body).toMatch(/const loginItemOpenAtLogin = deps\.loginItemOpenAtLogin\(s\)/)
+    const body = sliceBetween('function publicSettings(): PublicSettings {', '  // Active provider is usable:')
+    expect(body).toMatch(/const loginItemOpenAtLogin = publicLoginItemOpenAtLogin\(s\)/)
     expect(body).not.toMatch(/getLoginItemSettings/)
-    expect(indexSrc).toMatch(/loginItemOpenAtLogin: publicLoginItemOpenAtLogin/)
   })
 
   it('boot reconciles launch-at-login through bootWork after first show', () => {
@@ -314,7 +308,9 @@ describe('MQA-064 — a failed MCP key write reaches the user instead of wedging
   it('routes the thrown, user-authored diagnostic through the {ok,error} channel the card renders', () => {
     const handler = sliceBetween('ipcMain.handle(IPC.mcpSaveConnection', 'ipcMain.handle(IPC.mcpDisconnect')
     expect(handler).toMatch(/try \{\s*setMcpApiKey\(connectionId, apiKey\)/)
-    expect(handler).toMatch(/return \{\s*ok: false as const,\s*error: error instanceof Error \? error\.message :/)
+    expect(handler).toMatch(
+      /return \{\s*ok: false as const,\s*error: redactConnectorToken\(\s*error instanceof Error \? error\.message :/
+    )
   })
 })
 
@@ -369,7 +365,7 @@ describe('MQA-081 — a wrong-monitor capture is flagged and keyed to the displa
     disp: { id: number }
   ) => { displayMismatch: boolean; dispId: number }
   const resolveCapture = (): ResolveCapture => {
-    const block = sliceBetween("const capturedId = String(src.display_id ?? '')", 'return { image: jpeg.toString')
+    const block = sliceBetween("const capturedId = String(src.display_id ?? '')", 'return {')
     return new Function('src', 'matched', 'disp', `${block}\nreturn { displayMismatch, dispId }`) as ResolveCapture
   }
 

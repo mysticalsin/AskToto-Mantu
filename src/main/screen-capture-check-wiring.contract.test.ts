@@ -35,16 +35,15 @@ describe('screen-capture self-check wiring', () => {
     expect(handler).not.toMatch(/if \(parsed\.pass === 'vision'\)[\s\S]{0,200}probeScreenCapture\(\)/)
   })
 
-  it('the vision ask goes through createStream (local or API), never askStart', () => {
+  it('the vision ask is on-device OCR, never createStream or askStart', () => {
     expect(indexSrc).toMatch(/function askVisionForScreenCheck/)
-    const start = indexSrc.indexOf('Isolated vision ask for the Settings self-check')
+    const start = indexSrc.indexOf('function askVisionForScreenCheck')
     const end = indexSrc.indexOf('// --- Background screen preprocessing', start)
     expect(start).toBeGreaterThan(-1)
     expect(end).toBeGreaterThan(start)
     const ask = indexSrc.slice(start, end)
-    expect(ask).toMatch(/createStream\(/)
-    expect(ask).toMatch(/providerId: 'local'/)
-    expect(ask).toMatch(/freshConversation:\s*true/)
+    expect(ask).toContain('screenCheckFromOcr')
+    expect(ask).not.toMatch(/createStream\(/)
     expect(ask).not.toMatch(/IPC\.askStart/)
     expect(ask).not.toMatch(/mcp\.push|outlookCreate|timeSavedRecord/)
     expect(handler).not.toMatch(/IPC\.askStart|mcp\.push|outlookCreate/)

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { createConversationService } from './conversation-service'
 import {
   CONVERSATION_LIMIT_PER_OWNER,
   CONVERSATION_TURN_LIMIT,
@@ -17,6 +18,36 @@ const ok = <T extends { ok: boolean }>(r: T): Extract<T, { ok: true }> => {
   if (!r.ok) throw new Error(`refused: ${JSON.stringify(r)}`)
   return r as Extract<T, { ok: true }>
 }
+
+describe('conversation service with the save setting off (the default)', () => {
+  it('creates no thread, stores no turn and no draft, and writes nothing', async () => {
+    const h = harness()
+    h.settings.saveConversations = false
+    const service = h.newService()
+    const refused = { ok: false, reason: 'unavailable' }
+    expect(await service.open({ assistantId: 'sys-general' })).toEqual(refused)
+    expect(await service.open({ assistantId: 'sys-general', fresh: true })).toEqual(refused)
+    const id = `c_${'a'.repeat(32)}`
+    const turns = [turn('user', 'private')]
+    expect(await service.append({ conversationId: id, assistantId: 'sys-general', runId: 'r1', turns })).toEqual(refused)
+    expect(await service.draftSet({ conversationId: id, text: 'private draft' })).toEqual(refused)
+    expect(ok(await service.list()).conversations).toEqual([])
+    expect(h.indexIo.writes).toBe(0)
+    expect(h.turnIo.writes).toBe(0)
+  })
+
+  it('still returns a thread that already exists, and refuses to write to it', async () => {
+    const { h, id } = await started()
+    h.settings.saveConversations = false
+    const service = h.newService()
+    expect(ok(await service.open({ assistantId: 'sys-general' })).created).toBe(false)
+    const turns = [turn('user', 'x')]
+    expect(await service.append({ conversationId: id, assistantId: 'sys-general', runId: 'r2', turns })).toEqual({
+      ok: false,
+      reason: 'unavailable'
+    })
+  })
+})
 
 describe('conversation service (G49)', () => {
   it('opens one live thread per assistant and meeting, and returns it again', async () => {
@@ -271,6 +302,32 @@ describe('conversation service (G49)', () => {
     })
     expect(ok(await t.service.history({ conversationId: t.id, limit: 1 })).latestSeq).toBe(CONVERSATION_TURN_LIMIT)
   }, 60_000)
+
+  it('a signed-out open does not wait on a chat load that is still reading assistants', async () => {
+    const h = harness()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const service = createConversationService({
+      store: h.store(),
+      scope: () => h.current.scope,
+      now: () => h.clock.now,
+      saveEnabled: () => true,
+      assistants: () => gate.then(() => h.assistants),
+      meetings: async () => h.meetings,
+      remote: () => h.remote
+    })
+    const hung = service.open({ assistantId: 'sys-general' })
+    h.current.scope = null
+    const raced = await Promise.race([
+      service.open({ assistantId: 'sys-general' }),
+      new Promise<string>((resolve) => setTimeout(() => resolve('blocked'), 50))
+    ])
+    expect(raced).toEqual({ ok: false, reason: 'signed-out' })
+    release()
+    await hung
+  })
 
   it('is not-found for an unknown id and signed-out without a scope', async () => {
     const { h, service } = await started()

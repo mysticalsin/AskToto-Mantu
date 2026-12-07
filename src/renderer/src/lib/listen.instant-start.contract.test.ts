@@ -14,8 +14,14 @@ import { CLOUD_ONLY_LOCAL_FALLBACK_BLOCKED, resolveEnterpriseLiveProfile } from 
 import { cloudSttLanguageForListen } from './listen-cloud-language'
 import { resolveStartEngine, whisperFallbackGate } from './listen-engine-fallback'
 import { sourceIndexOf } from '../../../../scripts/lib/source-layout'
+import { readModuleSource } from '../../../test-helpers/module-source'
 
-const SRC = readFileSync(join(__dirname, 'listen.ts'), 'utf8').replace(/\r\n/g, '\n')
+const listenText = readFileSync(join(__dirname, 'listen.ts'), 'utf8').replace(/\r\n/g, '\n')
+const brokerText = readModuleSource(__dirname, './listen-broker-transport').text.replace(/\r\n/g, '\n')
+const workerText = readModuleSource(__dirname, './listen-worker-host').text.replace(/\r\n/g, '\n')
+const decodeText = readModuleSource(__dirname, './listen-decode-pump').text.replace(/\r\n/g, '\n')
+const stopText = readModuleSource(__dirname, './listen-stop-controller').text.replace(/\r\n/g, '\n')
+const SRC = [listenText, brokerText, workerText, decodeText, stopText].join('\n')
 const APP = readFileSync(join(__dirname, '..', 'App.tsx'), 'utf8').replace(/\r\n/g, '\n')
 
 function blockBetween(src: string, from: string, to: string): string {
@@ -34,12 +40,18 @@ function codeOnly(s: string): string {
     .join('\n')
 }
 
-const startBody = codeOnly(blockBetween(SRC, 'const start = useCallback(', 'const closeChannel = useCallback'))
+const startBody = codeOnly(
+  [
+    blockBetween(brokerText, 'const runListenStart = async (', 'const onDevice = createOnDeviceSwitch'),
+    blockBetween(workerText, 'const bootSessionEngines = async (', 'const installPrewarm ='),
+    blockBetween(decodeText, 'const openAdmittedCapture = async (', 'return {')
+  ].join('\n')
+)
 const prewarm = codeOnly(
-  blockBetween(SRC, '// MQA-285: once Settings has resolved', '// Mid-session spoken-language change')
+  blockBetween(workerText, '// MQA-285: once Settings has resolved', '// Mid-session spoken-language change')
 )
 const finishTeardown = codeOnly(
-  blockBetween(SRC, 'const finishTeardown = (): void => {', 'const waitForDrain = (): void => {')
+  blockBetween(stopText, 'const finishTeardown = (): void => {', 'const waitForDrain = (): void => {')
 )
 const endReview = codeOnly(blockBetween(APP, 'const endReview = useCallback(', 'const toggleListen = useCallback('))
 
@@ -66,15 +78,15 @@ describe('MQA-285 — admitted capture proceeds without waiting for ASR readines
 
   it('keeps pumping queued windows once ASR reports ready so the first second is not dropped', () => {
     expect(SRC).toMatch(/pump\(\) \/\/ drain windows captured while the model loaded/)
-    expect(startBody).toMatch(/if \(readyRef\.current\) pump\(\)/)
+    expect(startBody).toMatch(/if \(readyNow\(\)\) pump\(\)/)
   })
 })
 
 describe('MQA-285 — prewarm concrete Whisper at app ready, keep that engine hot', () => {
-  it('prewarms immediately, not after a 4s delay or requestIdleCallback', () => {
+  it('prewarms after first paint, not after a 4s delay or requestIdleCallback', () => {
+    expect(prewarm).toMatch(/afterFirstPaint\(\(\) => \{\s*void warm\(\)/)
     expect(prewarm).not.toMatch(/setTimeout\([^,]+,\s*4000\)/)
     expect(prewarm).not.toMatch(/requestIdleCallback/)
-    expect(prewarm).toMatch(/void warm\(\)/)
   })
 
   it('does not idle-unload the prewarmed worker', () => {
@@ -107,9 +119,9 @@ describe('MQA-285 — recap/write after stop does not block the click', () => {
 
 describe('enterprise-live CLOUD_ONLY — local ASR start gate', () => {
   it('asserts cloud-only before local whisper/parakeet/apple start and surfaces CLOUD_ONLY_LOCAL_FALLBACK_BLOCKED', () => {
-    expect(startBody).toMatch(/resolveStartEngine/)
+    expect(startBody).toMatch(/gateStartEngine/)
     expect(startBody).toMatch(/startGate\.error/)
-    const assertAt = startBody.search(/resolveStartEngine/)
+    const assertAt = startBody.search(/gateStartEngine/)
     const parakeetAt = startBody.search(/engine === 'parakeet'/)
     const whisperAt = startBody.search(/engineRef\.current === 'whisper'/)
     expect(assertAt).toBeGreaterThan(-1)
@@ -119,7 +131,7 @@ describe('enterprise-live CLOUD_ONLY — local ASR start gate', () => {
   })
 
   it('blocks silent Parakeet→Whisper fallback under CLOUD_ONLY', () => {
-    const fb = codeOnly(blockBetween(SRC, 'const fallBackToWhisper = useCallback', 'const networkRetryCleanupRef'))
+    const fb = codeOnly(blockBetween(decodeText, 'const fallBackToWhisper =', 'const parakeetStalled ='))
     expect(fb).toMatch(/whisperFallbackGate/)
     expect(whisperFallbackGate({ managed: true, inferenceMode: 'cloud-only' })).toEqual({
       ok: false,
@@ -129,12 +141,12 @@ describe('enterprise-live CLOUD_ONLY — local ASR start gate', () => {
 })
 
 describe('enterprise-live cloud STT language (FR Listen)', () => {
-  it('wires Settings asrLanguage into Nova/Soniox resolvers at start and setLanguage', () => {
+  it('wires Settings asrLanguage into the Nova resolver at start and setLanguage', () => {
     expect(SRC).toMatch(/resolveNova3LanguageQuery/)
-    expect(SRC).toMatch(/resolveSonioxLanguageConfig/)
+    expect(SRC).not.toMatch(/resolveSonioxLanguageConfig/)
     expect(SRC).toMatch(/cloudSttLanguageForListen/)
     expect(startBody).toMatch(/resolveNova3LanguageQuery\(language\)/)
-    expect(startBody).toMatch(/resolveSonioxLanguageConfig\(language\)/)
+    expect(startBody).not.toMatch(/resolveSonioxLanguageConfig/)
   })
 
   it('does not hardcode English-only for cloud STT language', () => {
@@ -148,7 +160,7 @@ describe('enterprise-live cloud engine path', () => {
   it('starts a cloud engine branch without booting Whisper/Parakeet', () => {
     expect(startBody).toMatch(/if \(engine === 'cloud'\)/)
     expect(startBody).toMatch(/cloud STT session planned/)
-    expect(startBody).toMatch(/resolveStartEngine/)
+    expect(startBody).toMatch(/gateStartEngine/)
     expect(
       resolveStartEngine(
         'whisper',

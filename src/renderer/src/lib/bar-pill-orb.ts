@@ -116,25 +116,17 @@ export function shouldShowOrbRecDot(_listening = false): boolean {
   return false
 }
 
-/** Click expands. A real drag must not. */
-export function pillClickShouldExpand(didDrag: boolean): boolean {
-  return !didDrag
-}
-
-/** Expand Métis on Circle/Jarvis. Fires onActivate when this press was not a drag. */
-export function runOrbPillActivate(input: {
-  enableDrag?: boolean
-  dragMoved: boolean
-  onActivate: () => void
-}): boolean {
-  if (input.enableDrag && !pillClickShouldExpand(input.dragMoved)) return false
-  input.onActivate()
-  return true
+/**
+ * Reduced motion holds the package static frame. The orb clock runs only when this is true.
+ * macOS and Windows both stop the clock when the OS asks for reduced motion.
+ */
+export function shouldAnimateOrb(reducedMotion: boolean): boolean {
+  return !reducedMotion
 }
 
 /**
  * Orb clock is allowed only on a mounted Bar circle (docked idle or minimized rest).
- * Hide, Island, reduced-motion, and a hidden document must not run a frame loop we own.
+ * Hide, Island, reduced motion, and a hidden document must not run a frame loop we own.
  */
 export function shouldRunOrbRaf(input: {
   minimized: boolean
@@ -142,14 +134,7 @@ export function shouldRunOrbRaf(input: {
   reducedMotion: boolean
   documentHidden: boolean
 }): boolean {
+  // Minimized rest is still a mounted Bar circle. Hide and Island pass barLayout false.
   void input.minimized
-  // reducedMotion ignored: Bar Circle/Jarvis are brand chrome and must keep moving
-  // even when Windows reports prefers-reduced-motion (animations off).
-  void input.reducedMotion
-  return input.barLayout && !input.documentHidden
-}
-
-/** Brand Bar orbs always animate; OS reduce must not freeze the product identity. */
-export function shouldAnimateOrb(_reducedMotion: boolean): boolean {
-  return true
+  return shouldAnimateOrb(input.reducedMotion) && input.barLayout && !input.documentHidden
 }

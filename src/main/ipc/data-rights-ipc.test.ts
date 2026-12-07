@@ -4,7 +4,7 @@ import type { DataRightsService } from '../features/data-rights'
 import { SenderRefusal, type AuthorizeSender } from './sender-auth'
 import { registerDataRightsIpc } from './data-rights-ipc'
 
-function setup(options: { signedIn?: boolean; allowSender?: boolean } = {}) {
+function setup(options: { signedIn?: boolean; allowSender?: boolean; senderRefusal?: 'signed-out' } = {}) {
   const handlers = new Map<string, (event: unknown, raw?: unknown) => Promise<unknown>>()
   const calls: string[] = []
   const service: DataRightsService = {
@@ -19,6 +19,7 @@ function setup(options: { signedIn?: boolean; allowSender?: boolean } = {}) {
     ipcMain: { handle: (channel: string, fn: never) => void handlers.set(channel, fn) },
     authorizeSender: ((_event: unknown, opts: unknown) => {
       gates.push(opts)
+      if (options.senderRefusal) throw new SenderRefusal(options.senderRefusal, 'dataRights')
       if (options.allowSender === false) throw new SenderRefusal('wrong-window', 'dataRights')
       return null
     }) as unknown as AuthorizeSender,
@@ -60,6 +61,30 @@ describe('data rights IPC (G82)', () => {
       expect(await t.call(channel, undefined)).toEqual({ ok: false, reason: 'signed-out' })
     }
     expect(t.calls).toEqual([])
+  })
+
+  it('a signed-out erase answers signed-out instead of failing closed as an error', async () => {
+    const t = setup({ senderRefusal: 'signed-out' })
+    for (const channel of Object.values(DATA_RIGHTS_IPC)) {
+      await expect(t.call(channel, undefined), channel).resolves.toEqual({ ok: false, reason: 'signed-out' })
+    }
+    expect(t.calls).toEqual([])
+    const wrongWindow = setup({ allowSender: false })
+    await expect(wrongWindow.call(DATA_RIGHTS_IPC.preview, undefined)).rejects.toThrow()
+  })
+
+  it('a signed-out confirm body is refused on every dataRights channel and the service is not called', async () => {
+    const body = { proposalId: 'a'.repeat(32), previewHash: 'b'.repeat(64) }
+    for (const mode of ['signed-in flag', 'sender refusal'] as const) {
+      const t = mode === 'signed-in flag' ? setup({ signedIn: false }) : setup({ senderRefusal: 'signed-out' })
+      for (const channel of Object.values(DATA_RIGHTS_IPC)) {
+        await expect(t.call(channel, body), `${mode} ${channel}`).resolves.toEqual({
+          ok: false,
+          reason: 'signed-out'
+        })
+      }
+      expect(t.calls, mode).toEqual([])
+    }
   })
 
   it('a valid confirm reaches the service', async () => {

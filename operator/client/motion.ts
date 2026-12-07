@@ -1,22 +1,12 @@
 /**
- * Motion vocabulary (plan 3.5, 3.5b -- MOTION_INTENSITY 7, a hard per-section gate). Vanilla
- * `motion/mini` (WAAPI-backed, no JS animation engine), so the client bundle only pays for
- * `animate()` itself, not the full framer-motion runtime. Every export here is a helper only:
- * nothing in this file is wired into a page yet (P0.1 scope ends at exporting these functions).
- * A later task calls them from render/client page code.
- *
- * Full vocabulary: `countUp`, `flash`, `staggerIn`, `press`, `slideIn`, `shimmer`, `beacon`
- * (plan 3.5) plus `drawPath`, `flip`, `growBar`, `pop`, `follow`, `sequence` (plan 3.5b). No
- * page should write its own keyframes outside this file or the shared CSS classes in
- * operator/src/spa/css.ts.
- *
- * Gate (plan 3.5): `prefers-reduced-motion: reduce` collapses every animation below to an
- * instant state set, opacity only where a change must still be visible. `reduceMotion()` is
- * checked once at module load and re-checked on change, matching the spec's "checked once,
- * re-checked on change" -- callers do not need to re-query matchMedia themselves.
+ * Motion helpers operator/client/motion-bind.ts calls. Vanilla `motion/mini` (WAAPI-backed,
+ * no JS animation engine), so the bundle only pays for `animate()` itself.
+ * `prefers-reduced-motion: reduce` collapses every animation below to an instant state set.
+ * `reduceMotion()` follows the OS preference, read at load and again on change, so callers
+ * do not re-query matchMedia themselves.
  *
  * Easing values mirror operator/src/spa/css.ts's `--ease-spring` and `--ease-color` tokens
- * (plan 3.5) as cubic-bezier point arrays, the shape motion/mini's `easing` option accepts.
+ * as cubic-bezier point arrays, the shape motion/mini's `easing` option accepts.
  */
 import { animate } from 'motion/mini'
 
@@ -46,21 +36,9 @@ try {
   /* no matchMedia (non-browser test context): stay with the default, motion enabled */
 }
 
-let override: boolean | null = null
-
-/** Current reduced-motion preference: an explicit override (Settings > Appearance > "Reduced
- *  motion", plan 6.11) wins when set, otherwise the OS/browser preference, re-evaluated on
- *  every change, not just once. */
+/** OS/browser reduced-motion preference, re-read on change. */
 export function reduceMotion(): boolean {
-  return override ?? reduced
-}
-
-/** Sets an explicit override ahead of the OS/browser preference (`true` forces reduced motion,
- *  `false` forces motion on, `null` goes back to following the OS/browser). Backs the plan
- *  6.11 Settings > Appearance "Follow system / Reduce" control; also what
- *  operator/scripts/preview-motion.mjs's "Reduce motion" checkbox flips live. */
-export function setReducedMotionOverride(value: boolean | null): void {
-  override = value
+  return reduced
 }
 
 function easeOutCubic(t: number): number {
@@ -132,74 +110,6 @@ export function staggerIn(els: ArrayLike<HTMLElement>, ms = 40): void {
   })
 }
 
-/**
- * Spring press: scale(.97) feedback on a button or row tap (plan 3.5). Binds pointerdown /
- * pointerup / pointercancel / pointerleave once; returns an unbind function. Reduced motion:
- * does not bind at all -- click feedback stays whatever the browser/CSS `:active` state gives.
- */
-export function press(el: HTMLElement): () => void {
-  if (reduceMotion()) return () => {}
-  const down = (): void => {
-    animate(el, { transform: ['scale(1)', 'scale(0.97)'] }, { duration: 0.12, ease: EASE_SPRING })
-  }
-  const up = (): void => {
-    animate(el, { transform: ['scale(0.97)', 'scale(1)'] }, { duration: 0.18, ease: EASE_SPRING })
-  }
-  el.addEventListener('pointerdown', down)
-  el.addEventListener('pointerup', up)
-  el.addEventListener('pointercancel', up)
-  el.addEventListener('pointerleave', up)
-  return () => {
-    el.removeEventListener('pointerdown', down)
-    el.removeEventListener('pointerup', up)
-    el.removeEventListener('pointercancel', up)
-    el.removeEventListener('pointerleave', up)
-  }
-}
-
-export type SlideInFrom = 'right' | 'left' | 'top' | 'bottom'
-
-const SLIDE_OFFSET: Record<SlideInFrom, string> = {
-  right: 'translateX(24px)',
-  left: 'translateX(-24px)',
-  top: 'translateY(-24px)',
-  bottom: 'translateY(24px)'
-}
-
-/**
- * Drawer slide-in from an edge with spring easing plus a fade (plan 3.5: state change). Reduced
- * motion: the drawer is shown at its resting position and full opacity instantly.
- */
-export function slideIn(el: HTMLElement, from: SlideInFrom = 'right'): void {
-  if (reduceMotion()) {
-    el.style.opacity = '1'
-    el.style.transform = 'none'
-    return
-  }
-  animate(
-    el,
-    { opacity: [0, 1], transform: [SLIDE_OFFSET[from], 'translate(0, 0)'] },
-    { duration: 0.28, ease: EASE_SPRING }
-  )
-}
-
-const SHIMMER_CLASS = 'is-shimmering'
-
-/**
- * Skeleton shimmer while a JSON fetch is in flight (plan 3.5: loading). Toggles a class; the
- * actual `@keyframes` lives in operator/src/spa/css.ts's `.skeleton-row` rule, which already
- * sits under the stylesheet's global `prefers-reduced-motion: reduce` override, so this helper
- * only needs to stop *adding* the class under reduced motion, never fight the CSS.
- */
-export function shimmer(el: HTMLElement, on: boolean): void {
-  if (!on) {
-    el.classList.remove(SHIMMER_CLASS)
-    return
-  }
-  if (reduceMotion()) return
-  el.classList.add(SHIMMER_CLASS)
-}
-
 let beaconKeyframesInstalled = false
 
 /** One `<style>` tag, installed once, for the infinite beacon halo (plan 3.5: "the only
@@ -223,59 +133,6 @@ export function beacon(el: HTMLElement): void {
   if (reduceMotion()) return
   ensureBeaconKeyframes()
   el.style.animation = 'metis-beacon-halo 2.4s cubic-bezier(0.32, 0.72, 0, 1) infinite'
-}
-
-/**
- * Path draw-in: stroke-dashoffset from full length to 0 (plan 3.5b: map land, area charts,
- * session timeline lines). `ms` defaults to 800 (the plan's first-paint draw duration). Reduced
- * motion: the dash properties are cleared so the path renders fully drawn immediately.
- */
-export function drawPath(svgPath: SVGPathElement, ms = 800): void {
-  const length = svgPath.getTotalLength()
-  if (reduceMotion()) {
-    svgPath.style.strokeDasharray = ''
-    svgPath.style.strokeDashoffset = ''
-    return
-  }
-  svgPath.style.strokeDasharray = String(length)
-  svgPath.style.strokeDashoffset = String(length)
-  animate(svgPath, { strokeDashoffset: [length, 0] }, { duration: ms / 1000, ease: EASE_SPRING })
-}
-
-/**
- * FLIP reorder/insert (plan 3.5b: live event feeds, "load older", table row inserts). Measures
- * every child of `container` (First), runs `mutate` (which adds/removes/reorders children,
- * Last), then plays each surviving child from its old position to its new one (Invert + Play,
- * spring easing) and fades+rises newly inserted children in, staggered `ms` apart (default
- * 40ms) when more than one is new in the same call (plan 3.5b: "table rows stagger in ... on
- * 'Load older'"; plan 6.10b names 30ms for the connector list's "Show N more"). Reduced motion:
- * `mutate` still runs (the DOM must update either way) but nothing animates -- children land at
- * rest instantly.
- */
-export function flip(container: HTMLElement, mutate: () => void, ms = 40): void {
-  const before = new Map<Element, DOMRect>()
-  for (const el of Array.from(container.children)) before.set(el, el.getBoundingClientRect())
-  mutate()
-  if (reduceMotion()) return
-  let newIndex = 0
-  for (const el of Array.from(container.children)) {
-    if (!(el instanceof HTMLElement)) continue
-    const prev = before.get(el)
-    if (!prev) {
-      animate(
-        el,
-        { opacity: [0, 1], transform: ['translateY(4px)', 'translateY(0)'] },
-        { duration: 0.3, delay: (newIndex * ms) / 1000, ease: EASE_SPRING }
-      )
-      newIndex++
-      continue
-    }
-    const last = el.getBoundingClientRect()
-    const dx = prev.left - last.left
-    const dy = prev.top - last.top
-    if (dx === 0 && dy === 0) continue
-    animate(el, { transform: [`translate(${dx}px, ${dy}px)`, 'translate(0, 0)'] }, { duration: 0.32, ease: EASE_SPRING })
-  }
 }
 
 /**
@@ -311,49 +168,4 @@ export function pop(el: HTMLElement): void {
     return
   }
   animate(el, { transform: ['scale(0.8)', 'scale(1)'], opacity: [0, 1] }, { duration: 0.28, ease: EASE_SPRING })
-}
-
-/**
- * Follow: moves `el` to the pointer with a short spring lag (plan 3.5b: map country tooltip).
- * Call this from a `pointermove` handler on every event; each call animates from wherever `el`
- * currently is toward the new pointer position over `lagMs`, so a fast-moving pointer leaves the
- * element trailing slightly instead of teleporting -- that trail is the "lag". `el` is expected
- * to be positioned (`position: fixed` or `absolute`, `left: 0; top: 0`) so the translate lands
- * at the viewport coordinate directly. Reduced motion: `el` jumps straight to the pointer, no
- * trailing.
- */
-export function follow(el: HTMLElement, pointerEvent: { clientX: number; clientY: number }, lagMs = 60): void {
-  const target = `translate(${pointerEvent.clientX}px, ${pointerEvent.clientY}px)`
-  if (reduceMotion()) {
-    el.style.transform = target
-    return
-  }
-  animate(el, { transform: [target] }, { duration: lagMs / 1000, ease: EASE_SPRING })
-}
-
-export interface SequenceStep {
-  /** Runs the step (typically calling one of the helpers above on one element). */
-  run: () => void
-  /** Delay before this step, in ms, added to every prior step's delay (plan 3.5b: "stagger
-   *  30ms", "stagger 40ms" reveals that are not a flat list of same-shaped rows, so `staggerIn`
-   *  does not fit -- an ask trace revealing field by field, a timeline popping in one event at a
-   *  time). */
-  delayMs?: number
-}
-
-/**
- * Runs a list of steps with cumulative delays (plan 3.5b: "a tiny sequence([...]) helper for
- * staggered reveals"). Reduced motion: every step runs immediately, in order, no delay --
- * each step's own reduce-motion handling (if it calls another helper here) still applies.
- */
-export function sequence(steps: SequenceStep[]): void {
-  let elapsed = 0
-  for (const step of steps) {
-    elapsed += step.delayMs ?? 0
-    if (reduceMotion() || elapsed <= 0) {
-      step.run()
-    } else {
-      setTimeout(step.run, elapsed)
-    }
-  }
 }

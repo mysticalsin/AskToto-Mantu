@@ -1,6 +1,5 @@
 /**
- * ScreenPermissionRow.tsx — Settings' permission status dot and its macOS "Meeting audio & screen" row, and
- * the Bar chip's Repair button (M2-0429).
+ * ScreenPermissionRow.tsx — Settings' permission status dot and its macOS "Meeting audio & screen" row.
  *
  * On macOS the raw status cannot tell "never asked" from "on in System Settings but held by another build or
  * copy"; the diagnosis can, so it owns this row's label, copy and actions. The not-effective state offers
@@ -22,25 +21,6 @@ export function PermissionDot({ status }: { status: string }): JSX.Element {
   const color =
     status === 'granted' ? 'bg-[var(--cl-success)]' : status === 'denied' ? 'bg-[var(--cl-destructive)]' : 'bg-white/30'
   return <span className={`inline-block h-2 w-2 rounded-full ${color}`} aria-hidden="true" />
-}
-
-/** The Bar's "Mic only" chip, when the grant belongs to another build or copy (the tooltip names it): the
- *  switch in System Settings already shows on, so the one useful action is Repair. */
-export function ScreenRepairButton(): JSX.Element {
-  // Repair resets a system permission and relaunches Métis: uncommon and not undoable, so it asks (HIG A2).
-  const askToConfirm = useConfirm()
-  return (
-    <button
-      type="button"
-      onClick={(e) => {
-        e.stopPropagation()
-        void askToConfirm(SCREEN_REPAIR_CONFIRMATION).then((go) => (go ? runScreenRepair() : undefined))
-      }}
-      className="no-drag focus-ring ml-1 rounded-full bg-white/10 px-1.5 text-[10px] font-semibold hover:bg-white/20"
-    >
-      Repair
-    </button>
-  )
 }
 
 /** Short status for the Settings row, from the diagnosis rather than the raw status. */

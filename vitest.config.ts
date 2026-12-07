@@ -1,9 +1,8 @@
-import { configDefaults, defineConfig, mergeConfig } from 'vitest/config'
+import { defineConfig, mergeConfig } from 'vitest/config'
 import { homedir } from 'node:os'
 import { join, resolve } from 'path'
 import electronViteConfig from './electron.vite.config'
 import { createHermeticSandbox, hermeticEnv } from './scripts/hermetic/sandbox-env.mjs'
-import { timingReporters } from './scripts/ci/timing-reporters.mjs'
 
 // W0-HERMETIC / MQA-348 — every test worker gets a fresh, empty home directory. Production code derives
 // real user locations from the home directory (detectOneDrive → ~/Library/CloudStorage/OneDrive-*, then
@@ -29,7 +28,7 @@ function playwrightBrowsersPath(realHome: string): string {
   return join(process.env.XDG_CACHE_HOME || join(realHome, '.cache'), 'ms-playwright')
 }
 // scripts/hermetic/sandbox-env.mjs is the single implementation every non-vitest runner that shares this
-// mechanism (license-server, operator's wrangler test — scripts/qa and swift test build their sandboxes a
+// mechanism (operator's wrangler test — scripts/qa and swift test build their sandboxes a
 // different way, see that file's own header) builds its own sandbox from (M2-0190); building this vitest
 // worker's own env from the same two functions, rather than an independent literal copy, makes that
 // true rather than merely documented.
@@ -42,20 +41,14 @@ const hermeticHomeEnv = hermeticEnv(sandbox, {
 // reporters replaces Vitest's defaults, so retain readable output and GitHub annotations alongside JSON.
 // With no destination this object is empty, leaving local reporter behavior exactly as Vitest configures it.
 const ciRootReportPath = process.env.METIS_CI_ROOT_REPORT?.trim()
-const ciTimingReporters = timingReporters('root')
 const ciRootReporterOptions = ciRootReportPath
   ? {
-      reporters: [
-        ...(process.env.GITHUB_ACTIONS
-          ? ['default', 'json', 'github-actions']
-          : ['default', 'json']),
-        ...ciTimingReporters
-      ],
+      reporters: process.env.GITHUB_ACTIONS
+        ? ['default', 'json', 'github-actions']
+        : ['default', 'json'],
       outputFile: { json: ciRootReportPath }
     }
-  : ciTimingReporters.length > 0
-    ? { reporters: ['default', ...ciTimingReporters] }
-    : {}
+  : {}
 
 // A `#!/usr/bin/env node` shebang is valid in a file Node's own loader reads directly, but esbuild's
 // transform (which Vitest runs on served modules) PRESERVES it, and Vitest then evaluates the
@@ -94,10 +87,6 @@ const vitestConfig = defineConfig({
       'scripts/**/*.{test,spec}.{ts,tsx}',
       'eval/**/*.{test,spec}.{ts,tsx}'
     ],
-    // configDefaults.exclude is Vitest's own list (node_modules, .git). Setting `exclude` replaces
-    // it, so the spread stays. The freeze-repro matrix is about 90s of sleeps; freeze-repro.yml runs
-    // it on Ubuntu when that directory changes. An explicit CLI path still runs it there.
-    exclude: [...configDefaults.exclude, 'scripts/qa/freeze-repro/run-matrix.contract.test.ts'],
     // MQA-007 — a run's verdict must not depend on what else the machine is doing.
     //
     // Vitest's 5s default is sized for pure in-memory unit tests. A large part of this suite is not

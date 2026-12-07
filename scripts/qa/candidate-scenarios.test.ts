@@ -76,10 +76,10 @@ const freshReport = () => ({
     'pre-setup-boundary',
     'opaque-full-display',
     'native-display-bounds',
-    'right-edge-visible',
-    'right-edge-persisted',
-    'bar-absent',
-    'placement-to-appearance',
+    'chrome-options-visible',
+    'top-placement-fixed',
+    'bar-present',
+    'chrome-screen-settled',
     'teardown-acknowledged'
   ].map((id) => ({ id, status: 'PASS' })),
   failure: 'none',
@@ -253,7 +253,7 @@ describe('fresh onboarding fixed-schema support evidence', () => {
       teardown: outcome === 'FAIL' ? 'ACKNOWLEDGED' : 'NOT_ATTEMPTED',
       assertions: freshReport().assertions.map((row) => ({
         ...row,
-        status: outcome === 'PRECONDITION' ? 'NOT_RUN' : row.id === 'right-edge-persisted' ? 'FAIL' : 'PASS'
+        status: outcome === 'PRECONDITION' ? 'NOT_RUN' : row.id === 'top-placement-fixed' ? 'FAIL' : 'PASS'
       }))
     }
     const input = { ...laneInput(report), exitCode: outcome === 'FAIL' ? 1 : 2 }
@@ -464,7 +464,7 @@ describe('the scenario registry', () => {
     expect(existsSync(join(root, mac.script))).toBe(true)
     expect(mac.report).toBe('fault-fatal-relaunch.json')
     expect(mac.settings).toEqual(LOCAL_LLM_SETTINGS)
-    expect(LOCAL_LLM_SETTINGS.localLlm).toMatchObject({ enabled: true, modelId: 'qwen3.5-0.8b' })
+    expect(LOCAL_LLM_SETTINGS.localLlm).toMatchObject({ enabled: true, modelId: 'superwhisper-s1-mini' })
   })
 
   it('declares ex-suite on macOS, installing the promotable Metis DMG and seeding no lane settings', () => {
@@ -1180,7 +1180,7 @@ describe('the fresh profile', () => {
       expect(parsed).toMatchObject({
         profileKind: 'representative-synthetic',
         layout: 'hide',
-        localLlm: { enabled: true, modelId: 'qwen3.5-0.8b' }
+        localLlm: { enabled: true, modelId: 'superwhisper-s1-mini' }
       })
       expect(() => prepareProfile({ scenario: 'idle-soak', platform: 'win', appDataDir: appData })).toThrow(
         /idle-soak profile directory already exists/

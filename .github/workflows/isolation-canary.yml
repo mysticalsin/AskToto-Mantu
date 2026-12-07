@@ -1,18 +1,16 @@
 name: isolation-canary
 
 # M2-0190 — hermetic-test canaries for the runners build.yml's `quality`/`operator` jobs never exercise:
-# swift test (native-app/MetisKit has no vitest equivalent), license-server's `node --test` (a separate
-# npm project, its own package-lock), the deny-non-loopback.cjs network preload, and the owner-account.sb
-# OS sandbox profile. Kept in a separate workflow file rather than a new job in build.yml.
+# the deny-non-loopback.cjs network preload, the owner-account.sb OS sandbox profile, and the swift
+# test wrapper (a PATH-shimmed swift, not a product package). Kept in a separate workflow file.
 #
 # operator/scripts/wrangler-local-sandbox.contract.test.ts, scripts/qa/lib/sandbox-guard.test.ts and
 # scripts/hermetic/sandbox-env.test.ts need no job here: they are plain `*.test.ts` files already run by
 # build.yml's `quality` job (root `npm test`) and `operator` job.
 on:
-  # main and master only. pull_request covers feature branches. A push block with only tags-ignore
-  # would disable branch runs; branches: ['**'] ran this workflow twice per pull-request head.
   push:
-    branches: [main, master]
+    branches:
+      - '**'
     tags-ignore:
       - 'v*'
       - 'ffmpeg-sidecar-*'
@@ -29,10 +27,6 @@ permissions:
 concurrency:
   group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number)) || (github.event_name == 'push' && !contains(fromJSON('["refs/heads/main","refs/heads/master","refs/heads/m2/integration"]'), github.ref) && startsWith(github.ref, 'refs/heads/') && github.ref) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/') && !contains(fromJSON('["refs/heads/main","refs/heads/master","refs/heads/m2/integration"]'), github.ref)) }}
-
-env:
-  # Runners have no CUDA toolkit. onnxruntime-node otherwise downloads the GPU package, which 404s.
-  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
 jobs:
   # M2-0525 — decides whether the native-only macOS jobs below run (scripts/ci/native-changes.sh: always on
@@ -51,51 +45,14 @@ jobs:
       - id: native
         run: bash scripts/ci/native-changes.sh
 
-  license-server:
-    name: license-server node --test (hermetic)
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: 22.22.3
-          cache: npm
-          cache-dependency-path: license-server/package-lock.json
-      # M2-0190 acceptance #4 — proves the isolation against the runner's REAL home, not a fresh
-      # (and therefore trivially empty) sandbox dir. Two honeypots: detectOneDrive()'s macOS-shaped check
-      # (~/Library/CloudStorage/OneDrive-*) runs on every platform, not only darwin, so it's a real hazard
-      # here too; ~/OneDrive is the separate bare fallback path that check falls through to on this
-      # (ubuntu) runner specifically.
-      - name: Seed real-home honeypots the suite must never touch
-        run: |
-          bash scripts/hermetic/honeypot.sh seed "$HOME/Library/CloudStorage/OneDrive-Honeypot"
-          bash scripts/hermetic/honeypot.sh seed "$HOME/OneDrive"
-      - run: npm ci
-        working-directory: license-server
-      - run: npm test
-        working-directory: license-server
-      - name: Fail if the suite touched either real-home honeypot
-        run: |
-          bash scripts/hermetic/honeypot.sh check "$HOME/Library/CloudStorage/OneDrive-Honeypot"
-          bash scripts/hermetic/honeypot.sh check "$HOME/OneDrive"
-
   metiskit-swift-test:
     needs: changes
     if: needs.changes.outputs.native == 'true'
-    name: MetisKit swift test (hermetic)
+    name: Swift test wrapper (hermetic)
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: Seed a real-home honeypot the suite must never touch
-        run: bash scripts/hermetic/honeypot.sh seed "$HOME/Library/CloudStorage/OneDrive-Honeypot"
-      # Never bare `swift test` (M2-0190) — this wrapper is what provides HermeticHomeTests' sandbox
-      # (HOME, CFFIXED_USER_HOME); running `swift test` directly here would leave both unset and the
-      # canary would fail loudly.
-      - run: bash scripts/hermetic/run-swift-tests.sh native-app/MetisKit
-      - name: Fail if the suite touched the real-home honeypot
-        run: bash scripts/hermetic/honeypot.sh check "$HOME/Library/CloudStorage/OneDrive-Honeypot"
       # Reproduces Xcode auto-mounting its Metal toolchain disk image under the sandboxed $HOME while
       # `swift test` runs (a read-only volume `rm -rf` cannot remove) with a PATH-shimmed `swift`, so this
       # is exercised on every push instead of only on whichever run happens to trigger a real toolchain

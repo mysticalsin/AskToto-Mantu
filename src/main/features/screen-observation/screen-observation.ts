@@ -18,7 +18,8 @@ import { createKeyedSingleFlight } from '../../screen-capture'
  *  - Identity. Every frame carries a source id, a scope, a monotonic sequence and the generation it was taken in.
  *  - Revocation. `revoke()` moves the generation, forgets the reusable frame and un-shares in-flight captures.
  *    A capture that finishes under an older generation is dropped with a typed refusal and never cached.
- *  - Send. `checkSend()` refuses a frame this module issued whose generation is no longer current.
+ *  - Send. `checkSend()` allows only a fingerprint still in the current generation's map. A missing
+ *    fingerprint, or one issued under an older generation, is refused as stale.
  *
  * Electron-free and dependency-injected, so every rule is tested without a display.
  */
@@ -72,6 +73,8 @@ export interface CapturedFrame {
   /** The display the frame is really of. */
   dispId: number
   displayMismatch: boolean
+  /** A sharper copy for on-device OCR only (features/screen-ocr/host.ts). Main-only: IPC strips it. */
+  ocrImage?: string
 }
 
 export interface ScreenShot extends CapturedFrame {
@@ -96,14 +99,14 @@ export interface ScreenObservationDeps {
    * listens (G14) so an answer built from the previous screen stops. A prewarm is opportunistic and never reports.
    */
   onSourceChange?: (sourceId: string | null, at: number) => void
-  /** A new frame was issued (G43 marks bind to it). Never called for a reused frame; failures are swallowed. */
+  /** A new frame was issued. Never called for a reused frame; failures are swallowed. */
   onIssued?: (shot: ScreenShot, request: { reason: ScreenCaptureReason; region?: ScreenRegion }) => void
-  /** Access to the screen was withdrawn (G43 clears marks). Failures are swallowed. */
+  /** Access to the screen was withdrawn. Failures are swallowed. */
   onRevoked?: (reason: ScreenRevocationReason, generation: number) => void
   now?: () => number
   /** How long a whole-display frame is reused for the next ask. */
   reuseMs?: number
-  /** How many issued frames are remembered for the send check. */
+  /** How many issued frames stay sendable. A fingerprint that leaves the map is refused as stale. */
   issuedLimit?: number
   audit?: (
     event: 'capture.screen' | 'capture.blocked' | 'capture.failed' | 'capture.revoked' | 'capture.dropped',
@@ -112,7 +115,7 @@ export interface ScreenObservationDeps {
 }
 
 export type SendVerdict =
-  | { ok: true; known: boolean; identity?: ScreenObservationIdentity }
+  | { ok: true; known: true; identity: ScreenObservationIdentity }
   | { ok: false; reason: 'stale'; message: string }
 
 export interface ScreenObservation {
@@ -146,7 +149,7 @@ export function createScreenObservation(deps: ScreenObservationDeps): ScreenObse
   let suspended = false
   let lastGranted: boolean | null = null
   let lastPrivateView: boolean | null = null
-  let reusable: { shot: ScreenShot; at: number } | null = null
+  let reusable: { shot: ScreenShot; at: number; reason: ScreenCaptureReason } | null = null
   const issued = new Map<string, ScreenObservationIdentity>()
 
   // Coalesce identical requests only. The key carries the generation, so a request made after a revocation
@@ -220,11 +223,15 @@ export function createScreenObservation(deps: ScreenObservationDeps): ScreenObse
     const startedIn = generation
     const displayId = deps.cursorDisplayId()
     const wholeDisplay = scope.kind === 'display'
+    // Ask and screen-check must not reuse a background frame. Those captures skip multi-display
+    // fallback, so a wallpaper monitor would be handed to the next click for the whole reuse window.
+    const interactive = reason === 'ask' || reason === 'check'
     if (
       wholeDisplay &&
       reusable &&
       now() - reusable.at < reuseMs &&
-      reusable.shot.observation.sourceId === screenSourceId(scope, displayId)
+      reusable.shot.observation.sourceId === screenSourceId(scope, displayId) &&
+      !(interactive && reusable.reason === 'background')
     ) {
       if (!quiet) notifySource(reusable.shot.observation.sourceId)
       return reusable.shot
@@ -234,6 +241,7 @@ export function createScreenObservation(deps: ScreenObservationDeps): ScreenObse
       const key = JSON.stringify({
         generation: startedIn,
         displayId,
+        lane: reason === 'background' ? 'background' : 'foreground',
         ...(scope.kind === 'region' ? { region: scope.region } : {})
       })
       frame = await sharedCapture(key)
@@ -269,7 +277,7 @@ export function createScreenObservation(deps: ScreenObservationDeps): ScreenObse
     }
     const shot: ScreenShot = { ...frame, capturedAt, observation }
     remember(observation, frame.image)
-    if (wholeDisplay) reusable = { shot, at: capturedAt }
+    if (wholeDisplay) reusable = { shot, at: capturedAt, reason: reason as ScreenCaptureReason }
     try {
       deps.onIssued?.(shot, {
         reason: reason as ScreenCaptureReason,
@@ -303,8 +311,9 @@ export function createScreenObservation(deps: ScreenObservationDeps): ScreenObse
     checkSend: (image) => {
       reconcile() // a Screen Recording grant withdrawn without an event is still withdrawn at the moment of sending
       const identity = issued.get(fingerprint(image))
-      if (!identity) return { ok: true, known: false }
-      if (identity.generation !== generation) return { ok: false, reason: 'stale', message: STALE_SEND_MESSAGE }
+      if (!identity || identity.generation !== generation) {
+        return { ok: false, reason: 'stale', message: STALE_SEND_MESSAGE }
+      }
       return { ok: true, known: true, identity }
     }
   }

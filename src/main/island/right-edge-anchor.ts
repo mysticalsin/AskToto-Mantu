@@ -14,7 +14,6 @@ import {
   anchorFraction,
   anchorY,
   holdRegion,
-  legacyDrawerRect,
   legacyTabRect,
   readerRect,
   resolveRightEdgeAnchor,
@@ -23,6 +22,7 @@ import {
   rightEdgeAnchorLocked,
   type Rect
 } from '@shared/right-edge-geometry'
+import { exclusiveRightEdgeRect } from '@shared/right-edge-ownership'
 import { CURSOR_LEAVE_GRACE_PX, pointInRect } from './cursor-watch'
 
 export interface RightEdgeDisplay {
@@ -88,7 +88,7 @@ export function createRightEdgeAnchors(deps: RightEdgeAnchorDeps) {
 
   function rect(kind: RightEdgeWindowKind, display: RightEdgeDisplay): Rect {
     const a = y(display)
-    if (kind === 'open') return legacyDrawerRect(display.workArea, a)
+    if (kind === 'open') return exclusiveRightEdgeRect(display.workArea, true, fraction(display))
     if (kind === 'reader') return readerRect(display.workArea)
     return kind === 'band' ? restRect('none', display.workArea, a) : legacyTabRect(display.workArea, a)
   }

@@ -31,6 +31,7 @@
 import { b64urlToBytes, bytesToB64url } from '../crypto'
 import { redactUpstreamSnippet } from '../redact'
 import { boundedFetch, isUnsafeProbeHost, PROBE_TIMEOUT_MS, readCapped, type ProbeDeps } from './probe'
+import { catalogAllows, dynamicsScopeAllowed } from './host-pin'
 import { isOAuthConfigured, oauthEnvValue, type ConnectorCatalogEntry, type OAuthConfig } from './catalog'
 
 const enc = new TextEncoder()
@@ -290,25 +291,36 @@ export interface OAuthError {
 
 export type OAuthTokenResult = { ok: true; payload: OAuthTokenPayload } | { ok: false; error: OAuthError }
 
-/** Truncates and strips the literal client secret from an upstream error body before it is ever returned
- *  - the caller stores `error.message` in `last_test_json` (item 4), same "never in a JSON response
- *  beyond last4" rule the rest of the connectors module follows. Pattern-based redaction is not enough
- *  on its own (a vendor-issued secret rarely matches a generic "looks like a token" shape), so the known
- *  secret value is stripped by exact substring first - the same belt-and-suspenders `probe.ts`'s
- *  `scrubCredential` uses. */
+/** Truncates and strips known secrets from an upstream error body before it is stored. Callers persist
+ *  `error.message` in `last_test_json`. Pattern matching misses vendor-shaped secrets, so each trimmed
+ *  known value of at least 4 characters is removed by exact substring, longest first. */
 function sanitizeTokenErrorText(raw: string, secrets: readonly string[]): string {
-  const known = secrets.map((secret) => secret.trim()).filter((secret) => secret.length >= 4)
+  const known = secrets
+    .map((secret) => secret.trim())
+    .filter((secret) => secret.length >= 4)
+    .sort((a, b) => b.length - a.length)
   return redactUpstreamSnippet(raw, known)
 }
 
 interface TokenRequestParams {
+  kind: string
   url: string
+  scopes: string[]
+  config: Record<string, string>
   body: URLSearchParams
   secrets: readonly string[]
   deps: ProbeDeps
 }
 
-async function postTokenRequest({ url, body, secrets, deps }: TokenRequestParams): Promise<OAuthTokenResult> {
+async function postTokenRequest({
+  kind,
+  url,
+  scopes,
+  config,
+  body,
+  secrets,
+  deps
+}: TokenRequestParams): Promise<OAuthTokenResult> {
   let parsed: URL
   try {
     parsed = new URL(url)
@@ -318,8 +330,17 @@ async function postTokenRequest({ url, body, secrets, deps }: TokenRequestParams
   if (parsed.protocol !== 'https:') {
     return { ok: false, error: { code: 'insecure-scheme', message: 'Only https token endpoints are allowed.' } }
   }
-  if (isUnsafeProbeHost(parsed.hostname)) {
+  if (isUnsafeProbeHost(parsed.hostname) || !catalogAllows(kind, url)) {
     return { ok: false, error: { code: 'host-blocked', message: 'This token endpoint is not reachable.' } }
+  }
+  if (kind === 'dynamics365') {
+    const instanceUrl = config.instanceUrl ?? ''
+    for (const scope of scopes) {
+      if (!scope.startsWith('https://') && !scope.startsWith('http://')) continue
+      if (!dynamicsScopeAllowed(instanceUrl, scope)) {
+        return { ok: false, error: { code: 'host-blocked', message: 'This token endpoint is not reachable.' } }
+      }
+    }
   }
   const deadlineAt = Date.now() + PROBE_TIMEOUT_MS
   const fetched = await boundedFetch(
@@ -412,7 +433,10 @@ export async function exchangeAuthorizationCode(
   })
   if (oauth.pkce && input.codeVerifier) body.set('code_verifier', input.codeVerifier)
   return postTokenRequest({
+    kind: entry.kind,
     url,
+    scopes: oauth.scopes.map((scope) => renderOAuthTemplate(scope, config)),
+    config,
     body,
     secrets: [credentials.clientSecret, input.code, input.codeVerifier ?? ''],
     deps
@@ -484,7 +508,10 @@ export async function refreshOAuthToken(
     client_secret: credentials.clientSecret
   })
   const result = await postTokenRequest({
+    kind: entry.kind,
     url,
+    scopes: entry.oauth.scopes.map((scope) => renderOAuthTemplate(scope, config)),
+    config,
     body,
     secrets: [credentials.clientSecret, currentPayload.refreshToken],
     deps

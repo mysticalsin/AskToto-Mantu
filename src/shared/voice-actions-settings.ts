@@ -16,16 +16,10 @@ import { DEFAULT_DICTATION_SETTINGS, DictationSettingsSchema } from './dictation
 import { VOICE_CHORD_TOKENS, type VoiceChordToken } from './voice/chord-tokens'
 
 /**
- * THE release flag. Flip this to `true` (one line) once the owner's physical checklist passes (the chord in
- * another app, VoiceOver, AltGr, focus restore, microphone prompt). QA-identity builds are ON regardless.
+ * THE release flag. ON (owner decision 2026-11-24): hold-to-talk ships working. It still needs the OS microphone
+ * permission, which Settings explains when it is missing. QA-identity builds are ON regardless.
  */
-export const VOICE_ACTIONS_RELEASE_DEFAULT_ON = false
-
-/**
- * The "Hey Métis" gate (design section 4). The sub-toggle in Settings stays off, and says why, until V07's
- * measurement (false accepts, true accepts, CPU, latency, memory on reference hardware) passes and this flips.
- */
-export const VOICE_WAKE_WORD_GATE_PASSED = false
+export const VOICE_ACTIONS_RELEASE_DEFAULT_ON = true
 
 export { VOICE_CHORD_TOKENS, voiceChordMask, type VoiceChordToken } from './voice/chord-tokens'
 
@@ -43,8 +37,6 @@ export const VoiceActionsSettingsSchema = z.object({
    * the macOS Dictation shortcut for many people. The option stays for those who can't hold a key.
    */
   doublePressLatch: z.boolean().default(false),
-  /** Optional "Hey Métis" listening. Off by default; gated by the wake measurement in V07. */
-  wakeWord: z.boolean().default(false),
   /** How many times the first-use hint has been shown (V05). */
   firstUseHintsShown: z.number().int().min(0).max(1000).default(0),
   /** Dictation (G22): its own switch and chord, a Preview feature like the hold itself. */
@@ -58,7 +50,6 @@ export const DEFAULT_VOICE_ACTIONS_SETTINGS: VoiceActionsSettings = {
   enabled: null,
   holdChord: { mac: ['rightCommand'], win: ['rightControl'] },
   doublePressLatch: false,
-  wakeWord: false,
   firstUseHintsShown: 0,
   dictation: DEFAULT_DICTATION_SETTINGS,
   conversation: DEFAULT_CONVERSATION_SETTINGS

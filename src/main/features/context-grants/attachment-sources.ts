@@ -1,8 +1,8 @@
 import { dialog, clipboard, BrowserWindow } from 'electron'
 import { ATTACHMENT_IMAGE_EXTENSIONS, ATTACHMENT_TEXT_EXTENSIONS } from '@shared/attachments'
-import { createProtectedRootCheck, pathsFromClipboardFormats } from '../attachments'
-import type { AttachmentServiceDeps, ClipboardPayload } from '../attachments'
+import { pathsFromClipboardFormats } from '../attachments'
 import { isUnderProtectedRoot } from './protected-roots'
+import type { AttachmentServiceDeps, ClipboardPayload } from '../attachments'
 
 /** The one place composer attachments touch Electron: main's own open dialog and its own clipboard read. */
 export function createAttachmentSources(
@@ -27,14 +27,6 @@ export function createAttachmentSources(
       if (image.isEmpty()) return null
       return { image: { name: 'pasted-image.png', data: image.toPNG() } }
     },
-    // S-20: the platform-aware NFC check, plus the always-case-folding separator-agnostic check as defence in
-    // depth. Either one refusing refuses; the union can only refuse more paths, never fewer.
-    isProtectedPath: (path) => {
-      const roots = protectedRoots()
-      return (
-        isUnderProtectedRoot(path, roots) ||
-        roots.some((root) => createProtectedRootCheck(root, process.platform)(path))
-      )
-    }
+    isProtectedPath: (path) => isUnderProtectedRoot(path, protectedRoots())
   }
 }

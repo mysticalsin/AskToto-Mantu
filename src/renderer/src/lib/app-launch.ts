@@ -7,8 +7,19 @@ export function initialViewFromLaunch(): RendererView {
   return onboardingLaunchFromSearch(location.search).view
 }
 
-/** The Settings tabs the overlay can open on directly. */
-export type OpenTab = 'personalize' | 'calendar' | 'ai' | 'profile'
+/** The Settings tabs the overlay can open on directly. Speech keeps the id `audio`. */
+export type OpenTab =
+  | 'personalize'
+  | 'profile'
+  | 'modes'
+  | 'ai'
+  | 'connections'
+  | 'intelligence'
+  | 'audio'
+  | 'meetings'
+  | 'shortcuts'
+  | 'privacy'
+  | 'about'
 
 export function initialSettingsTabFromLaunch(): 'ai' | undefined {
   if (typeof location === 'undefined') return undefined

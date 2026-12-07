@@ -64,6 +64,35 @@ function git(args) {
   return execFileSync('git', args, { cwd: repoRoot, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
 }
 
+function readBlobsAtRevisions(base, head, entries) {
+  const requests = []
+  for (const entry of entries) {
+    if (entry.code === 'A') requests.push({ key: `head:${entry.path}`, spec: `${head}:${entry.path}` })
+    else if (entry.code === 'D') requests.push({ key: `base:${entry.path}`, spec: `${base}:${entry.path}` })
+    else if (entry.code === 'R') {
+      requests.push({ key: `base:${entry.oldPath}`, spec: `${base}:${entry.oldPath}` })
+      requests.push({ key: `head:${entry.newPath}`, spec: `${head}:${entry.newPath}` })
+    }
+  }
+  const cache = new Map()
+  if (requests.length === 0) return cache
+  const input = `${requests.map((req) => req.spec).join('\n')}\n`
+  const out = execFileSync('git', ['cat-file', '--batch'], { cwd: repoRoot, input, maxBuffer: 512 * 1024 * 1024 })
+  let offset = 0
+  for (const req of requests) {
+    const headerEnd = out.indexOf(0x0a, offset)
+    if (headerEnd < 0) throw new Error(`Unexpected end of git cat-file output for ${req.spec}`)
+    const header = out.subarray(offset, headerEnd).toString('utf8')
+    const size = Number(header.split(' ')[2])
+    if (!Number.isFinite(size)) throw new Error(`Unable to read ${req.spec}: ${header}`)
+    const bodyStart = headerEnd + 1
+    const bodyEnd = bodyStart + size
+    cache.set(req.key, out.subarray(bodyStart, bodyEnd).toString('utf8'))
+    offset = bodyEnd + 1
+  }
+  return cache
+}
+
 function runCli() {
   const args = parseArgs(process.argv.slice(2))
   const event = JSON.parse(readFileSync(args.prEvent, 'utf8'))
@@ -71,12 +100,14 @@ function runCli() {
   if (typeof body !== 'string') usageError('event is missing pull_request.body')
 
   const entries = parseNameStatus(git(['diff', '--name-status', '--find-renames=50%', '-z', args.base, args.head]))
+  const blobs = readBlobsAtRevisions(args.base, args.head, entries)
   const result = checkPrKind({
     body,
     entries,
     threshold: args.threshold,
     sourceMap: args.sourceMap,
-    readAtRevision: (side, path) => git(['show', `${side === 'base' ? args.base : args.head}:${path}`])
+    readAtRevision: (side, path) =>
+      blobs.get(`${side}:${path}`) ?? git(['show', `${side === 'base' ? args.base : args.head}:${path}`])
   })
 
   const outputDir = resolve(repoRoot, args.outputDir)

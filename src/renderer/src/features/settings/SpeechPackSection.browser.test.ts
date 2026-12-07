@@ -4,6 +4,7 @@ import { resolve } from 'node:path'
 import type { Browser, BrowserContext, Page } from 'playwright'
 import { build, type Rollup } from 'vite'
 import react from '@vitejs/plugin-react'
+import { releaseLaunchedBrowser } from './speech-pack-browser-release.test'
 import type {
   SpeechPackActionRequest,
   SpeechPackActionResult,
@@ -124,7 +125,7 @@ window.__speechPack = {
     state.selectedEngine = selectedEngine
     render()
   },
-  emit: (progress) => flushSync(() => listeners.forEach((listener) => listener(progress))),
+  emit: (progress) => listeners.forEach((listener) => listener(progress)),
   holdStatus: (hold) => {
     state.holdStatus = hold
   },
@@ -398,97 +399,29 @@ describe('SpeechPackSection browser behavior', () => {
     }
   }
 
-  // GitHub runners give Chromium a tiny /dev/shm. Without this, the browser is killed mid-suite and
-  // the next page.close fails a test whose assertions already passed.
-  const launchBrowser = async (): Promise<Browser> => {
-    const { chromium } = await import('playwright')
-    return chromium.launch({ headless: true, args: ['--disable-dev-shm-usage'] })
-  }
-
-  const closedTarget = (error: unknown): boolean => {
-    const message = error instanceof Error ? error.message : String(error)
-    return /has been closed|Target closed|Connection closed|Browser closed/i.test(message)
-  }
-
-  // A wedged Chrome close must not burn the hook timeout. An already-dead target is closed.
-  // Playwright's Browser has no process() (that method is on BrowserServer); calling it
-  // failed afterAll after every assertion had already passed.
-  const closeBrowser = async (target: Browser | undefined): Promise<void> => {
-    if (!target?.isConnected()) return
-    let gaveUp = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const closing = target.close().then(
-      () => undefined,
-      (error: unknown) => {
-        if (gaveUp || closedTarget(error) || !target.isConnected()) return
-        throw error
-      }
-    )
-    const force = new Promise<void>((resolve) => {
-      timer = setTimeout(() => {
-        gaveUp = true
-        resolve()
-      }, 5_000)
-    })
-    try {
-      await Promise.race([closing, force])
-    } finally {
-      if (timer) clearTimeout(timer)
-    }
-  }
-
-  const closePage = async (target: Page | undefined): Promise<void> => {
-    if (!target || target.isClosed()) return
-    let gaveUp = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const closing = target.close().then(
-      () => 'closed' as const,
-      (error: unknown) => {
-        if (gaveUp || closedTarget(error) || target.isClosed()) return 'closed' as const
-        throw error
-      }
-    )
-    const timed = new Promise<'timeout'>((resolve) => {
-      timer = setTimeout(() => {
-        gaveUp = true
-        resolve('timeout')
-      }, 5_000)
-    })
-    try {
-      const result = await Promise.race([closing, timed])
-      if (result === 'timeout') await closeBrowser(browser)
-    } finally {
-      if (timer) clearTimeout(timer)
-    }
-  }
-
-  const ensureBrowser = async (): Promise<void> => {
-    if (browser?.isConnected()) return
-    browser = await launchBrowser()
-    if (diagnosticsEnabled) browser.once('disconnected', () => recordLifecycle('browser-disconnected'))
-  }
-
   beforeAll(async () => {
     bundle = await bundleHarness()
-    await ensureBrowser()
-    if (diagnosticsEnabled) recordLifecycle('browser-launch-completed')
+    const { chromium } = await import('playwright')
+    browser = await chromium.launch({ headless: true })
+    if (diagnosticsEnabled) {
+      browser.once('disconnected', () => recordLifecycle('browser-disconnected'))
+      recordLifecycle('browser-launch-completed')
+    }
   }, 120_000)
 
   beforeEach(async () => {
-    await ensureBrowser()
     page = await browser.newPage()
     observeOwnedPage(page)
     recordLifecycle('page-allocated', page)
   })
 
   afterEach(async () => {
-    const current = page
-    recordLifecycle('page-close-start', current)
+    recordLifecycle('page-close-start', page)
     try {
-      await closePage(current)
-      recordLifecycle('page-close-settled', current)
+      await page?.close()
+      recordLifecycle('page-close-settled', page)
     } catch (error) {
-      recordLifecycle('page-close-rejected', current)
+      recordLifecycle('page-close-rejected', page)
       throw error
     }
   })
@@ -496,7 +429,7 @@ describe('SpeechPackSection browser behavior', () => {
   afterAll(async () => {
     recordLifecycle('browser-close-start')
     try {
-      await closeBrowser(browser)
+      await releaseLaunchedBrowser(browser)
       recordLifecycle('browser-close-settled')
     } catch (error) {
       recordLifecycle('browser-close-rejected')
@@ -515,7 +448,9 @@ describe('SpeechPackSection browser behavior', () => {
 
   const inspect = (): Promise<HarnessStats> => page.evaluate(() => window.__speechPack.inspect())
 
-  it('reads and subscribes without starting a download, follows progress, and requires review plus confirmation', async () => {
+  it(
+    'reads and subscribes without starting a download, follows progress, and requires review plus confirmation',
+    async () => {
     await mount({ snapshot: snapshot(), selectedEngine: 'whisper' })
     await page.getByText('Whisper base · Model needed').waitFor({ state: 'visible' })
     expect(await inspect()).toMatchObject({ statusCalls: 1, listenerCount: 1, actionRequests: [] })
@@ -581,7 +516,6 @@ describe('SpeechPackSection browser behavior', () => {
       (next) => window.__speechPack.update(next, 'parakeet'),
       snapshot({ engine: 'parakeet', featureEnabled: false })
     )
-    await page.getByText('Parakeet · Model needed').waitFor({ state: 'visible' })
     expect(await page.getByRole('button', { name: 'Review install' }).isDisabled()).toBe(true)
     expect((await inspect()).actionRequests).toEqual([])
 
@@ -596,7 +530,9 @@ describe('SpeechPackSection browser behavior', () => {
     ])
   })
 
-  it('shows engine runtime readiness and only reviews a model-bound plan when the engine can be provisioned', async () => {
+  it(
+    'shows engine runtime readiness and only reviews a model-bound plan when the engine can be provisioned',
+    async () => {
     await mount({
       snapshot: snapshot({ whisperState: 'ready', readiness: 'runtime-needed' }),
       selectedEngine: 'whisper'

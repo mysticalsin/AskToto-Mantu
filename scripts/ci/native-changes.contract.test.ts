@@ -68,11 +68,8 @@ describe('M2-0525 native surface gate', () => {
 
   it.each([
     'native/mac-helper/main.swift',
-    'native-app/MetisKit/Package.swift',
     'scripts/hermetic/owner-account.sb',
     'scripts/hermetic/run-swift-tests.sh',
-    'scripts/build-native-mac.mjs',
-    'scripts/verify-native-mac-package.mjs',
     'package.json',
     'AGENTS.md',
     '.github/workflows/isolation-canary.yml',
@@ -147,8 +144,8 @@ describe('M2-0525 native surface gate', () => {
     expect(decide(dir, 'pull_request', 'refs/pull/7/merge')).toBe('native=true')
     // Every other job in both workflows keeps no dependency on the gate.
     for (const [workflow, names] of [
-      [canary, ['license-server', 'deny-non-loopback', 'honeypot-check-fails-closed']],
-      [build, ['quality', 'lint', 'license-server', 'operator', 'security']]
+      [canary, ['deny-non-loopback', 'honeypot-check-fails-closed']],
+      [build, ['quality', 'lint', 'operator', 'security']]
     ] as const) {
       for (const name of names) expect(job(workflow, name)).not.toContain('needs.changes')
     }

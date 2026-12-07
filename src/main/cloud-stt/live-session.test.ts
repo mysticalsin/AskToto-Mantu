@@ -104,16 +104,19 @@ class OneOpenOneHangingWs extends EventEmitter {
 
 /** A provider is allowed to synchronously signal its terminal message from send(). This guards the
  * close path against installing a stale timeout after that terminal signal has completed shutdown. */
-class SynchronouslyFinishingSonioxWs extends MockWs {
+class SynchronouslyFinishingNovaWs extends MockWs {
   send(data: unknown): void {
     super.send(data)
-    if (data === '') this.emit('message', Buffer.from(JSON.stringify({ tokens: [], finished: true })))
+    if (typeof data === 'string' && data.includes('CloseStream')) {
+      this.emit('message', Buffer.from(JSON.stringify({ type: 'Metadata' })))
+      this.close()
+    }
   }
 }
 
 class FailingCloseFrameWs extends MockWs {
   send(data: unknown): void {
-    if (data === '') throw new Error('synthetic close-frame failure')
+    if (typeof data === 'string') throw new Error('synthetic close-frame failure')
     super.send(data)
   }
 }
@@ -128,8 +131,8 @@ class ErrorOnTerminateWs extends MockWs {
 
 describe('CloudSttLiveSession', () => {
   it.each([
-    { provider: 'soniox' as const, failedChannel: 'you' as const },
-    { provider: 'soniox' as const, failedChannel: 'them' as const }
+    { provider: 'cloudflare-nova3' as const, failedChannel: 'you' as const },
+    { provider: 'cloudflare-nova3' as const, failedChannel: 'them' as const },
   ])('surfaces a synchronous $provider PCM send failure on $failedChannel once and keeps the other track usable', async ({
     provider,
     failedChannel
@@ -142,7 +145,9 @@ describe('CloudSttLiveSession', () => {
     session = new CloudSttLiveSession(
       {
         provider,
-        sonioxApiKey: 'test-key',
+        cloudflareToken: 'test-token',
+        cloudflareAccountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        gatewayId: 'default',
         WebSocketImpl: TrackingMockWs as unknown as typeof WebSocket
       },
       {
@@ -160,7 +165,11 @@ describe('CloudSttLiveSession', () => {
       const failed = tracks.get(failedChannel)!.ws
       const survivingChannel = failedChannel === 'you' ? 'them' : 'you'
       const surviving = tracks.get(survivingChannel)!.ws
-      const finalMessage = { tokens: [{ text: 'Preserved', is_final: true, start_ms: 0, end_ms: 200 }] }
+      const finalMessage = {
+        type: 'Results',
+        is_final: true,
+        channel: { alternatives: [{ words: [{ word: 'Preserved', start: 0, end: 0.2 }] }] }
+      }
       failed.emit('message', Buffer.from(JSON.stringify(finalMessage)))
       expect(finals).toEqual([expect.objectContaining({ text: 'Preserved', speaker: failedChannel })])
       const originalSend = failed.send.bind(failed)
@@ -198,9 +207,11 @@ describe('CloudSttLiveSession', () => {
     const errors: string[] = []
     const session = new CloudSttLiveSession(
       {
-        provider: 'soniox',
-        sonioxApiKey: 'test-key',
-        WebSocketImpl: SynchronouslyFinishingSonioxWs as unknown as typeof WebSocket
+        provider: 'cloudflare-nova3',
+        cloudflareToken: 'test-token',
+        cloudflareAccountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        gatewayId: 'default',
+        WebSocketImpl: SynchronouslyFinishingNovaWs as unknown as typeof WebSocket
       },
       { onFinal: () => {}, onError: (message) => errors.push(message) }
     )
@@ -231,9 +242,11 @@ describe('CloudSttLiveSession', () => {
     const errors: string[] = []
     const session = new CloudSttLiveSession(
       {
-        provider: 'soniox',
-        sonioxApiKey: 'test-key',
-        WebSocketImpl: SynchronouslyFinishingSonioxWs as unknown as typeof WebSocket
+        provider: 'cloudflare-nova3',
+        cloudflareToken: 'test-token',
+        cloudflareAccountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        gatewayId: 'default',
+        WebSocketImpl: SynchronouslyFinishingNovaWs as unknown as typeof WebSocket
       },
       { onFinal: () => {}, onError: (message) => errors.push(message) }
     )
@@ -261,8 +274,10 @@ describe('CloudSttLiveSession', () => {
     const finals: unknown[] = []
     const session = new CloudSttLiveSession(
       {
-        provider: 'soniox',
-        sonioxApiKey: 'test-key',
+        provider: 'cloudflare-nova3',
+        cloudflareToken: 'test-token',
+        cloudflareAccountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        gatewayId: 'default',
         WebSocketImpl: TrackingMockWs as unknown as typeof WebSocket
       },
       { onFinal: (line) => finals.push(line), onError: (message) => errors.push(message) }
@@ -271,7 +286,13 @@ describe('CloudSttLiveSession', () => {
     const [you, them] = TrackingMockWs.instances
     you.emit(
       'message',
-      Buffer.from(JSON.stringify({ tokens: [{ text: 'Preserved', is_final: true, start_ms: 0, end_ms: 200 }] }))
+      Buffer.from(
+        JSON.stringify({
+          type: 'Results',
+          is_final: true,
+          channel: { alternatives: [{ words: [{ word: 'Preserved', start: 0, end: 0.2 }] }] }
+        })
+      )
     )
     you.readyState = MockWs.CLOSED
     you.emit('close', code, Buffer.alloc(0))
@@ -290,7 +311,13 @@ describe('CloudSttLiveSession', () => {
     TrackingMockWs.reset()
     const errors: string[] = []
     const session = new CloudSttLiveSession(
-      { provider: 'soniox', sonioxApiKey: 'test-key', WebSocketImpl: TrackingMockWs as unknown as typeof WebSocket },
+      {
+        provider: 'cloudflare-nova3',
+        cloudflareToken: 'test-token',
+        cloudflareAccountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        gatewayId: 'default',
+        WebSocketImpl: TrackingMockWs as unknown as typeof WebSocket
+      },
       { onFinal: () => {}, onError: (message) => errors.push(message) }
     )
     await expect(session.start()).resolves.toEqual({ ok: true })
@@ -300,7 +327,7 @@ describe('CloudSttLiveSession', () => {
     you.close()
     them.close()
     expect(errors).toEqual([
-      'Cloud STT soniox WebSocket error (you)',
+      'Cloud STT nova WebSocket error (you)',
       'Cloud STT provider connection closed unexpectedly (them).'
     ])
     expect(you.sent.filter(Buffer.isBuffer)).toHaveLength(0)
@@ -309,9 +336,11 @@ describe('CloudSttLiveSession', () => {
 
   describe('Q03 per-track reconnect (D2-4)', () => {
     const novaOpts = (WebSocketImpl: unknown) => ({
-      provider: 'soniox' as const,
+      provider: 'cloudflare-nova3' as const,
       asrLanguage: 'English',
-      sonioxApiKey: 'tok',
+      cloudflareToken: 'tok',
+      cloudflareBaseUrl: 'https://api.cloudflare.com/client/v4/accounts/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/ai/v1',
+      gatewayId: 'gw1',
       WebSocketImpl: WebSocketImpl as typeof WebSocket
     })
 
@@ -330,41 +359,215 @@ describe('CloudSttLiveSession', () => {
           onTrackRecovered: (channel) => events.push(`recovered:${channel}`)
         })
         await expect(session.start()).resolves.toEqual({ ok: true })
+        const [you, them] = TrackingMockWs.instances
         expect(TrackingMockWs.instances).toHaveLength(2)
 
         session.updateLanguage('Spanish', null)
-        for (let i = 0; i < 20; i++) await Promise.resolve()
-        const open = TrackingMockWs.instances.filter((ws) => ws.readyState === MockWs.OPEN)
-        expect(open).toHaveLength(2)
-        const you = open.find((ws) => {
-          const start = JSON.parse(String(ws.sent[0])) as { enable_speaker_diarization?: boolean }
-          return start.enable_speaker_diarization === false
-        })
-        const them = open.find((ws) => {
-          const start = JSON.parse(String(ws.sent[0])) as { enable_speaker_diarization?: boolean }
-          return start.enable_speaker_diarization === true
-        })
-        if (!you || !them) throw new Error('language retarget did not reopen both tracks')
-        expect(JSON.parse(String(them.sent[0])).language_hints).toContain('es')
-
         them.close()
         expect(infos).toEqual([{ channel: 'them', recovering: true }])
+        expect(TrackingMockWs.instances).toHaveLength(2)
 
         await vi.advanceTimersByTimeAsync(1_000)
 
-        const reopened = TrackingMockWs.instances.at(-1)
-        if (!reopened) throw new Error('reconnect did not open a socket')
-        const reopenedStart = JSON.parse(String(reopened.sent[0])) as {
-          language_hints: string[]
-          enable_speaker_diarization: boolean
-        }
-        expect(reopenedStart.language_hints).toContain('es')
-        expect(reopenedStart.enable_speaker_diarization).toBe(true)
+        expect(TrackingMockWs.instances).toHaveLength(3)
+        const reopened = TrackingMockWs.instances[2]
+        expect(new URL(reopened.url).searchParams.get('language')).toBe('es')
+        expect(new URL(reopened.url).searchParams.get('diarize')).toBe('true')
         expect(events).toEqual([expect.stringContaining('error:'), 'recovered:them'])
         expect(you.readyState).toBe(MockWs.OPEN)
 
         session.pushFloat32('them', new Float32Array([0.1]))
         expect(reopened.sent.filter(Buffer.isBuffer)).toHaveLength(1)
+        session.close()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('replays audio that arrived while a track was reconnecting, capped at the newest 2s', async () => {
+      vi.useFakeTimers()
+      try {
+        TrackingMockWs.reset()
+        const session = new CloudSttLiveSession(novaOpts(TrackingMockWs), { onFinal: () => {}, onError: () => {} })
+        await expect(session.start()).resolves.toEqual({ ok: true })
+        const them = TrackingMockWs.instances[1]
+        them.close()
+        const oldest = new Float32Array(16_000).fill(0.2)
+        const middle = new Float32Array(16_000).fill(0.4)
+        const newest = new Float32Array(16_000).fill(0.6)
+        session.pushFloat32('them', oldest)
+        session.pushFloat32('them', middle)
+        session.pushFloat32('them', newest)
+        await vi.advanceTimersByTimeAsync(1_000)
+        const reopened = TrackingMockWs.instances[2]
+        const pcm = reopened.sent.filter((chunk): chunk is Buffer => Buffer.isBuffer(chunk))
+        const bytes = pcm.reduce((sum, chunk) => sum + chunk.length, 0)
+        expect(bytes).toBe(16_000 * 2 * 2)
+        expect(pcm[0]?.readInt16LE(0)).toBe(Math.round(0.4 * 0x7fff))
+        session.close()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('keeps the tail of an older chunk so the replay is the newest 2s, not the newest whole chunks', async () => {
+      vi.useFakeTimers()
+      try {
+        TrackingMockWs.reset()
+        const session = new CloudSttLiveSession(novaOpts(TrackingMockWs), { onFinal: () => {}, onError: () => {} })
+        await expect(session.start()).resolves.toEqual({ ok: true })
+        const [you, them] = TrackingMockWs.instances
+        them.close()
+        const older = new Float32Array(24_000).fill(0.2)
+        session.pushFloat32('them', older)
+        older.fill(0.9)
+        session.pushFloat32('you', new Float32Array([0.3]))
+        session.pushFloat32('them', new Float32Array(16_000).fill(0.8))
+        await vi.advanceTimersByTimeAsync(1_000)
+        const reopened = TrackingMockWs.instances[2]
+        const pcm = reopened.sent.filter((chunk): chunk is Buffer => Buffer.isBuffer(chunk))
+        const bytes = pcm.reduce((sum, chunk) => sum + chunk.length, 0)
+        expect(bytes).toBe(16_000 * 2 * 2)
+        expect(pcm[0]?.readInt16LE(0)).toBe(Math.round(0.2 * 0x7fff))
+        expect(you.sent.filter(Buffer.isBuffer)).toHaveLength(1)
+        expect(you.sent.filter(Buffer.isBuffer)[0]?.readInt16LE(0)).toBe(Math.round(0.3 * 0x7fff))
+        session.close()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('replays the chunk a dead socket refused once that track reconnects', async () => {
+      vi.useFakeTimers()
+      try {
+        TrackingMockWs.reset()
+        const session = new CloudSttLiveSession(novaOpts(TrackingMockWs), { onFinal: () => {}, onError: () => {} })
+        await expect(session.start()).resolves.toEqual({ ok: true })
+        const them = TrackingMockWs.instances[1]
+        const refused = new Float32Array(8_000).fill(0.25)
+        const originalSend = them.send.bind(them)
+        them.send = (data: unknown): void => {
+          if (Buffer.isBuffer(data)) throw new Error('synthetic-dead-socket')
+          originalSend(data)
+        }
+        session.pushFloat32('them', refused)
+        refused.fill(0)
+        them.send = originalSend
+        them.close()
+        await vi.advanceTimersByTimeAsync(1_000)
+        const reopened = TrackingMockWs.instances[2]
+        const pcm = reopened.sent.filter((chunk): chunk is Buffer => Buffer.isBuffer(chunk))
+        const bytes = pcm.reduce((sum, chunk) => sum + chunk.length, 0)
+        expect(bytes).toBe(8_000 * 2)
+        expect(pcm[0]?.readInt16LE(0)).toBe(Math.round(0.25 * 0x7fff))
+        session.close()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('sends each side held audio on stop, before the end frame, without mixing the sides', async () => {
+      vi.useFakeTimers()
+      try {
+        TrackingMockWs.reset()
+        const session = new CloudSttLiveSession(novaOpts(TrackingMockWs), { onFinal: () => {}, onError: () => {} })
+        await expect(session.start()).resolves.toEqual({ ok: true })
+        const [you, them] = TrackingMockWs.instances
+        const tracks = (session as unknown as { tracks: Map<string, { open: boolean }> }).tracks
+        tracks.get('you')!.open = false
+        tracks.get('them')!.open = false
+        const youPcm = new Float32Array([0.5])
+        const themPcm = new Float32Array([0.25])
+        session.pushFloat32('you', youPcm)
+        session.pushFloat32('them', themPcm)
+        youPcm.fill(0)
+        themPcm.fill(0)
+        const stopping = session.closeGracefully(1_000)
+        const youAudio = you.sent.filter((chunk): chunk is Buffer => Buffer.isBuffer(chunk))
+        const themAudio = them.sent.filter((chunk): chunk is Buffer => Buffer.isBuffer(chunk))
+        expect(youAudio).toHaveLength(1)
+        expect(themAudio).toHaveLength(1)
+        expect(youAudio[0]?.readInt16LE(0)).toBe(Math.round(0.5 * 0x7fff))
+        expect(themAudio[0]?.readInt16LE(0)).toBe(Math.round(0.25 * 0x7fff))
+        expect(you.sent.findIndex((chunk) => Buffer.isBuffer(chunk))).toBeLessThan(
+          you.sent.indexOf(JSON.stringify({ type: 'CloseStream' }))
+        )
+        expect(them.sent.findIndex((chunk) => Buffer.isBuffer(chunk))).toBeLessThan(
+          them.sent.indexOf(JSON.stringify({ type: 'CloseStream' }))
+        )
+        you.emit('message', Buffer.from(JSON.stringify({ type: 'Metadata' })))
+        them.emit('message', Buffer.from(JSON.stringify({ type: 'Metadata' })))
+        you.close()
+        them.close()
+        await expect(stopping).resolves.toEqual({ timedOut: false })
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('keeps a newer chunk behind audio the socket has not accepted yet', async () => {
+      vi.useFakeTimers()
+      try {
+        TrackingMockWs.reset()
+        const session = new CloudSttLiveSession(novaOpts(TrackingMockWs), { onFinal: () => {}, onError: () => {} })
+        await expect(session.start()).resolves.toEqual({ ok: true })
+        const them = TrackingMockWs.instances[1]
+        const track = (session as unknown as { tracks: Map<string, { open: boolean }> }).tracks.get('them')!
+        track.open = false
+        session.pushFloat32('them', new Float32Array([0.25]))
+        track.open = true
+        const original = them.send.bind(them)
+        let pcmSends = 0
+        them.send = (data: unknown): void => {
+          if (Buffer.isBuffer(data) && pcmSends++ === 0) throw new Error('synthetic-once')
+          original(data)
+        }
+        session.pushFloat32('them', new Float32Array([0.5]))
+        expect(them.sent.filter((chunk) => Buffer.isBuffer(chunk))).toHaveLength(0)
+        them.send = original
+        const stopping = session.closeGracefully(1_000)
+        const pcm = them.sent.filter((chunk): chunk is Buffer => Buffer.isBuffer(chunk))
+        expect(pcm).toHaveLength(1)
+        expect(pcm[0]?.readInt16LE(0)).toBe(Math.round(0.25 * 0x7fff))
+        expect(pcm[0]?.readInt16LE(2)).toBe(Math.round(0.5 * 0x7fff))
+        expect(TrackingMockWs.instances).toHaveLength(2)
+        them.emit('message', Buffer.from(JSON.stringify({ type: 'Metadata' })))
+        TrackingMockWs.instances[0].emit('message', Buffer.from(JSON.stringify({ type: 'Metadata' })))
+        them.close()
+        TrackingMockWs.instances[0].close()
+        await expect(stopping).resolves.toEqual({ timedOut: false })
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('keeps a rejected chunk ahead of audio pushed from the send-error callback', async () => {
+      vi.useFakeTimers()
+      try {
+        TrackingMockWs.reset()
+        let session!: CloudSttLiveSession
+        session = new CloudSttLiveSession(novaOpts(TrackingMockWs), {
+          onFinal: () => {},
+          onError: () => {
+            session.pushFloat32('them', new Float32Array([0.5]))
+          }
+        })
+        await expect(session.start()).resolves.toEqual({ ok: true })
+        const them = TrackingMockWs.instances[1]
+        const original = them.send.bind(them)
+        them.send = (data: unknown): void => {
+          if (Buffer.isBuffer(data)) throw new Error('synthetic-dead-socket')
+          original(data)
+        }
+        session.pushFloat32('them', new Float32Array([0.25]))
+        them.send = original
+        them.close()
+        await vi.advanceTimersByTimeAsync(1_000)
+        const reopened = TrackingMockWs.instances[2]
+        const pcm = reopened.sent.filter((chunk): chunk is Buffer => Buffer.isBuffer(chunk))
+        expect(pcm).toHaveLength(1)
+        expect(pcm[0]?.readInt16LE(0)).toBe(Math.round(0.25 * 0x7fff))
+        expect(pcm[0]?.readInt16LE(2)).toBe(Math.round(0.5 * 0x7fff))
         session.close()
       } finally {
         vi.useRealTimers()
@@ -435,8 +638,10 @@ describe('CloudSttLiveSession', () => {
     const errors: string[] = []
     const session = new CloudSttLiveSession(
       {
-        provider: 'soniox',
-        sonioxApiKey: 'test-key',
+        provider: 'cloudflare-nova3',
+        cloudflareToken: 'test-token',
+        cloudflareAccountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        gatewayId: 'default',
         WebSocketImpl: ErrorOnTerminateWs as unknown as typeof WebSocket
       },
       { onFinal: () => {}, onError: (message) => errors.push(message) }
@@ -450,9 +655,11 @@ describe('CloudSttLiveSession', () => {
     const errors: string[] = []
     const session = new CloudSttLiveSession(
       {
-        provider: 'soniox',
-        sonioxApiKey: 'test-key',
-        WebSocketImpl: SynchronouslyFinishingSonioxWs as unknown as typeof WebSocket
+        provider: 'cloudflare-nova3',
+        cloudflareToken: 'test-token',
+        cloudflareAccountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        gatewayId: 'default',
+        WebSocketImpl: SynchronouslyFinishingNovaWs as unknown as typeof WebSocket
       },
       { onFinal: () => {}, onError: (message) => errors.push(message) }
     )
@@ -461,10 +668,16 @@ describe('CloudSttLiveSession', () => {
     expect(errors).toEqual([])
   })
 
-  it('returns an honest CREDENTIALS error without opening sockets when the Soniox key is missing', async () => {
+  it('returns honest CREDENTIALS error without opening sockets when Nova creds missing', async () => {
     const onFinal = vi.fn()
     const session = new CloudSttLiveSession(
-      { provider: 'soniox', sonioxApiKey: '', WebSocketImpl: MockWs as unknown as typeof WebSocket },
+      {
+        provider: 'cloudflare-nova3',
+        cloudflareToken: '',
+        cloudflareBaseUrl: 'https://metis-ai.example.workers.dev/v1',
+        gatewayId: null,
+        WebSocketImpl: MockWs as unknown as typeof WebSocket
+      },
       { onFinal }
     )
     const r = await session.start()
@@ -476,29 +689,16 @@ describe('CloudSttLiveSession', () => {
     expect(onFinal).not.toHaveBeenCalled()
   })
 
-  it('refuses Nova-3 (direct Cloudflare path retired) with DIRECT_RETIRED and opens no socket', async () => {
-    TrackingMockWs.reset()
-    const session = new CloudSttLiveSession(
-      {
-        provider: 'cloudflare-nova3',
-        WebSocketImpl: TrackingMockWs as unknown as typeof WebSocket
-      },
-      { onFinal: () => {} }
-    )
-    const r = await session.start()
-    expect(r).toMatchObject({ ok: false, code: 'DIRECT_RETIRED' })
-    expect(TrackingMockWs.instances).toHaveLength(0)
-    expect(session.resolvedIdentity).toBeNull()
-  })
-
-  it('opens the Soniox WS without any Cloudflare header and streams PCM; maps finals to lines', async () => {
+  it('opens Nova WS with the AI Gateway authorization header and streams PCM; maps finals to lines', async () => {
     const finals: unknown[] = []
     const session = new CloudSttLiveSession(
       {
-        provider: 'soniox',
+        provider: 'cloudflare-nova3',
         asrLanguage: 'French',
         profile: { name: 'Tony' },
-        sonioxApiKey: 'tok',
+        cloudflareToken: 'tok',
+        cloudflareBaseUrl: 'https://api.cloudflare.com/client/v4/accounts/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/ai/v1',
+        gatewayId: 'gw1',
         WebSocketImpl: MockWs as unknown as typeof WebSocket
       },
       { onFinal: (l) => finals.push(l) }
@@ -506,14 +706,23 @@ describe('CloudSttLiveSession', () => {
     const r = await session.start()
     expect(r).toEqual({ ok: true })
 
+    // Simulate Nova Results on them track
     const tracks = (session as unknown as { tracks: Map<string, { ws: MockWs }> }).tracks
     const them = tracks.get('them')!
-    expect(them.ws.opts).toBeUndefined()
-    expect(them.ws.url).toBe('wss://stt-rt.soniox.com/transcribe-websocket')
-    const sonioxMsg = {
-      tokens: [{ text: 'Bonjour', is_final: true, start_ms: 0, end_ms: 400, speaker: '0', language: 'fr' }]
+    expect(them.ws.opts).toEqual({ headers: { 'cf-aig-authorization': 'Bearer tok' } })
+    const novaMsg = {
+      type: 'Results',
+      is_final: true,
+      channel: {
+        alternatives: [
+          {
+            transcript: 'bonjour',
+            words: [{ punctuated_word: 'Bonjour', start: 0.0, end: 0.4, speaker: 0, language: 'fr' }]
+          }
+        ]
+      }
     }
-    them.ws.emit('message', Buffer.from(JSON.stringify(sonioxMsg)))
+    them.ws.emit('message', Buffer.from(JSON.stringify(novaMsg)))
     expect(finals).toEqual([
       expect.objectContaining({
         speaker: 'them',
@@ -537,8 +746,10 @@ describe('CloudSttLiveSession', () => {
     const errors: string[] = []
     const session = new CloudSttLiveSession(
       {
-        provider: 'soniox',
-        sonioxApiKey: 'test-key',
+        provider: 'cloudflare-nova3',
+        cloudflareToken: 'test-token',
+        cloudflareAccountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        gatewayId: 'default',
         WebSocketImpl: ErrorOnTerminateWs as unknown as typeof WebSocket
       },
       { onFinal: () => {}, onError: (message) => errors.push(message) }
@@ -574,8 +785,10 @@ describe('CloudSttLiveSession', () => {
     const errors: string[] = []
     const session = new CloudSttLiveSession(
       {
-        provider: 'soniox',
-        sonioxApiKey: 'test-key',
+        provider: 'cloudflare-nova3',
+        cloudflareToken: 'test-token',
+        cloudflareAccountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        gatewayId: 'default',
         WebSocketImpl: MockWs as unknown as typeof WebSocket
       },
       { onFinal: () => {}, onError: (message) => errors.push(message) }
@@ -601,8 +814,10 @@ describe('CloudSttLiveSession', () => {
     let session!: CloudSttLiveSession
     session = new CloudSttLiveSession(
       {
-        provider: 'soniox',
-        sonioxApiKey: 'test-key',
+        provider: 'cloudflare-nova3',
+        cloudflareToken: 'test-token',
+        cloudflareAccountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        gatewayId: 'default',
         WebSocketImpl: ErrorOnTerminateWs as unknown as typeof WebSocket
       },
       {
@@ -626,7 +841,13 @@ describe('CloudSttLiveSession', () => {
       'message',
       Buffer.from(
         JSON.stringify({
-          tokens: [{ text: 'Already final.', is_final: true, start_ms: 0, end_ms: 200, speaker: '0', language: 'en' }]
+          type: 'Results',
+          is_final: true,
+          channel: {
+            alternatives: [
+              { words: [{ punctuated_word: 'Already final.', start: 0, end: 0.2, speaker: 0, language: 'en' }] }
+            ]
+          }
         })
       )
     )
@@ -655,7 +876,13 @@ describe('CloudSttLiveSession', () => {
       'message',
       Buffer.from(
         JSON.stringify({
-          tokens: [{ text: 'Late final.', is_final: true, start_ms: 1000, end_ms: 1200, speaker: '0', language: 'en' }]
+          type: 'Results',
+          is_final: true,
+          channel: {
+            alternatives: [
+              { words: [{ punctuated_word: 'Late final.', start: 1, end: 1.2, speaker: 0, language: 'en' }] }
+            ]
+          }
         })
       )
     )
@@ -688,15 +915,45 @@ describe('CloudSttLiveSession', () => {
     expect(you[0]).toMatchObject({ speaker: 'you', name: 'Ada', text: 'Salut' })
   })
 
-  it('refuses Soniox WebSocket egress outside an explicit managed allowlist', async () => {
+  it('opens Nova WS using seated accountId when base URL is Worker proxy; gateway defaults', async () => {
+    const session = new CloudSttLiveSession(
+      {
+        provider: 'cloudflare-nova3',
+        cloudflareToken: 'tok',
+        cloudflareBaseUrl: 'https://metis-ai.example.workers.dev/v1',
+        cloudflareAccountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        gatewayId: null,
+        WebSocketImpl: MockWs as unknown as typeof WebSocket
+      },
+      { onFinal: () => {} }
+    )
+    const r = await session.start()
+    expect(r).toEqual({ ok: true })
+    const tracks = (session as unknown as { tracks: Map<string, { ws: MockWs }> }).tracks
+    const you = tracks.get('you')!
+    expect(you.ws.url).toContain('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')
+    expect(you.ws.url).toContain('/default/')
+    session.close()
+  })
+
+  it.each([
+    {
+      label: 'Cloudflare Nova-3',
+      opts: {
+        provider: 'cloudflare-nova3' as const,
+        cloudflareToken: 'test-token',
+        cloudflareAccountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        gatewayId: 'default'
+      }
+    },
+  ])('refuses $label WebSocket egress outside an explicit managed allowlist', async ({ opts }) => {
     TrackingMockWs.reset()
     const session = new CloudSttLiveSession(
       {
-        provider: 'soniox',
-        sonioxApiKey: 'test-key',
+        ...opts,
         egressAllowlist: [],
         WebSocketImpl: TrackingMockWs as unknown as typeof WebSocket
-      },
+      } as ConstructorParameters<typeof CloudSttLiveSession>[0],
       { onFinal: () => {} }
     )
 
@@ -704,15 +961,17 @@ describe('CloudSttLiveSession', () => {
     expect(TrackingMockWs.instances).toHaveLength(0)
   })
 
-  it('opens only a Soniox host explicitly allowed by managed egress policy', async () => {
+  it('opens only a Cloudflare Nova-3 host explicitly allowed by managed egress policy', async () => {
     TrackingMockWs.reset()
     const session = new CloudSttLiveSession(
       {
-        provider: 'soniox',
-        sonioxApiKey: 'test-key',
-        egressAllowlist: ['stt-rt.soniox.com'],
+        provider: 'cloudflare-nova3',
+        cloudflareToken: 'test-token',
+        cloudflareAccountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        gatewayId: 'default',
+        egressAllowlist: ['gateway.ai.cloudflare.com'],
         WebSocketImpl: TrackingMockWs as unknown as typeof WebSocket
-      },
+      } as ConstructorParameters<typeof CloudSttLiveSession>[0],
       { onFinal: () => {} }
     )
 
@@ -721,60 +980,14 @@ describe('CloudSttLiveSession', () => {
     session.close()
   })
 
-  it('waits for Soniox final messages after the empty end frame before closing both tracks', async () => {
-    const finals: unknown[] = []
+  it('clears the graceful-close timer when both Nova terminal messages arrive synchronously', async () => {
     const session = new CloudSttLiveSession(
       {
-        provider: 'soniox',
-        sonioxApiKey: 'test-key',
-        WebSocketImpl: MockWs as unknown as typeof WebSocket
-      },
-      { onFinal: (line) => finals.push(line) }
-    )
-
-    await expect(session.start()).resolves.toEqual({ ok: true })
-    const tracks = (session as unknown as { tracks: Map<string, { ws: MockWs }> }).tracks
-    const you = tracks.get('you')!.ws
-    const them = tracks.get('them')!.ws
-    const stopping = session.closeGracefully(1_000)
-
-    expect(you.sent).toContain('')
-    expect(them.sent).toContain('')
-    expect(you.readyState).toBe(MockWs.OPEN)
-    expect(them.readyState).toBe(MockWs.OPEN)
-
-    them.emit(
-      'message',
-      Buffer.from(
-        JSON.stringify({
-          tokens: [
-            {
-              text: 'Goodbye',
-              is_final: true,
-              start_ms: 0,
-              end_ms: 400,
-              speaker: '1',
-              language: 'en'
-            }
-          ],
-          finished: true
-        })
-      )
-    )
-    you.emit('message', Buffer.from(JSON.stringify({ tokens: [], finished: true })))
-
-    await expect(stopping).resolves.toEqual({ timedOut: false })
-    expect(finals).toEqual([expect.objectContaining({ speaker: 'them', name: 'Speaker 2', text: 'Goodbye' })])
-    expect(you.readyState).toBe(MockWs.CLOSED)
-    expect(them.readyState).toBe(MockWs.CLOSED)
-  })
-
-  it('does not leave a stale graceful-close timeout when both Soniox terminal messages arrive synchronously', async () => {
-    const session = new CloudSttLiveSession(
-      {
-        provider: 'soniox',
-        sonioxApiKey: 'test-key',
-        WebSocketImpl: SynchronouslyFinishingSonioxWs as unknown as typeof WebSocket
+        provider: 'cloudflare-nova3',
+        cloudflareToken: 'test-token',
+        cloudflareAccountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        gatewayId: 'default',
+        WebSocketImpl: SynchronouslyFinishingNovaWs as unknown as typeof WebSocket
       },
       { onFinal: () => {} }
     )
@@ -787,8 +1000,10 @@ describe('CloudSttLiveSession', () => {
   it('reports incomplete when the provider end frame cannot be sent', async () => {
     const session = new CloudSttLiveSession(
       {
-        provider: 'soniox',
-        sonioxApiKey: 'test-key',
+        provider: 'cloudflare-nova3',
+        cloudflareToken: 'test-token',
+        cloudflareAccountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        gatewayId: 'default',
         WebSocketImpl: FailingCloseFrameWs as unknown as typeof WebSocket
       },
       { onFinal: () => {} }
@@ -798,21 +1013,48 @@ describe('CloudSttLiveSession', () => {
     await expect(session.closeGracefully(1_000)).resolves.toEqual({ timedOut: true })
   })
 
-  it('records the resolved identity of a Soniox start and returns it from the module start', async () => {
+  it('refuses a managed profile before any direct-token socket is opened', async () => {
+    TrackingMockWs.reset()
+    const session = new CloudSttLiveSession(
+      {
+        provider: 'cloudflare-nova3',
+        managedProfile: true,
+        cloudflareToken: 'synthetic-cf-token',
+        cloudflareAccountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        gatewayId: 'default',
+        WebSocketImpl: TrackingMockWs as unknown as typeof WebSocket
+      },
+      { onFinal: () => {} }
+    )
+    const result = await session.start()
+    expect(result).toMatchObject({ ok: false, code: 'MANAGED_DIRECT_TOKEN' })
+    expect(TrackingMockWs.instances).toHaveLength(0)
+    expect(session.resolvedIdentity).toBeNull()
+  })
+
+  it('records the resolved identity of a direct-token start and returns it from the module start', async () => {
     TrackingMockWs.reset()
     const result = await startCloudSttLive(
       {
-        provider: 'soniox',
-        sonioxApiKey: 'synthetic-soniox-key',
+        provider: 'cloudflare-nova3',
+        managedProfile: false,
+        cloudflareToken: 'synthetic-cf-token',
+        cloudflareAccountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        gatewayId: 'default',
         WebSocketImpl: TrackingMockWs as unknown as typeof WebSocket
       },
       { onFinal: () => {} }
     )
     expect(result).toEqual({
       ok: true,
-      identity: { provider: 'soniox', transport: 'direct-token', account: 'soniox-key', model: null }
+      identity: {
+        provider: 'cloudflare-nova3',
+        transport: 'direct-token',
+        account: 'cloudflare:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        model: '@cf/deepgram/nova-3'
+      }
     })
-    expect(JSON.stringify(result)).not.toContain('synthetic-soniox-key')
+    expect(JSON.stringify(result)).not.toContain('synthetic-cf-token')
     await stopCloudSttLive()
   })
 
@@ -820,8 +1062,10 @@ describe('CloudSttLiveSession', () => {
     OneOpenOneHangingWs.reset()
     const starting = startCloudSttLive(
       {
-        provider: 'soniox',
-        sonioxApiKey: 'test-key',
+        provider: 'cloudflare-nova3',
+        cloudflareToken: 'test-token',
+        cloudflareAccountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        gatewayId: 'default',
         WebSocketImpl: OneOpenOneHangingWs as unknown as typeof WebSocket
       },
       { onFinal: () => {} }
@@ -845,8 +1089,10 @@ describe('CloudSttLiveSession', () => {
     TrackingMockWs.reset()
     const first = startCloudSttLive(
       {
-        provider: 'soniox',
-        sonioxApiKey: 'test-key',
+        provider: 'cloudflare-nova3',
+        cloudflareToken: 'test-token',
+        cloudflareAccountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        gatewayId: 'default',
         WebSocketImpl: OneOpenOneHangingWs as unknown as typeof WebSocket
       },
       { onFinal: () => {} }
@@ -857,8 +1103,10 @@ describe('CloudSttLiveSession', () => {
     const finals: unknown[] = []
     const second = startCloudSttLive(
       {
-        provider: 'soniox',
-        sonioxApiKey: 'test-key',
+        provider: 'cloudflare-nova3',
+        cloudflareToken: 'test-token',
+        cloudflareAccountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        gatewayId: 'default',
         WebSocketImpl: TrackingMockWs as unknown as typeof WebSocket
       },
       { onFinal: (line) => finals.push(line) }
@@ -878,7 +1126,16 @@ describe('CloudSttLiveSession', () => {
       'message',
       Buffer.from(
         JSON.stringify({
-          tokens: [{ text: 'New session', is_final: true, start_ms: 0, end_ms: 400, speaker: '0', language: 'en' }]
+          type: 'Results',
+          is_final: true,
+          channel: {
+            alternatives: [
+              {
+                transcript: 'new session',
+                words: [{ punctuated_word: 'New session', start: 0, end: 0.4, speaker: 0, language: 'en' }]
+              }
+            ]
+          }
         })
       )
     )
@@ -887,11 +1144,62 @@ describe('CloudSttLiveSession', () => {
     await expect(stopCloudSttLive()).resolves.toEqual({ timedOut: false })
   })
 
-  it('reports incomplete when Soniox closes without terminal provider evidence', async () => {
+  it('waits for Nova final delivery and socket close after CloseStream', async () => {
+    const finals: unknown[] = []
     const session = new CloudSttLiveSession(
       {
-        provider: 'soniox',
-        sonioxApiKey: 'test-key',
+        provider: 'cloudflare-nova3',
+        cloudflareToken: 'test-token',
+        cloudflareAccountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        gatewayId: 'default',
+        WebSocketImpl: MockWs as unknown as typeof WebSocket
+      },
+      { onFinal: (line) => finals.push(line) }
+    )
+
+    await expect(session.start()).resolves.toEqual({ ok: true })
+    const tracks = (session as unknown as { tracks: Map<string, { ws: MockWs }> }).tracks
+    const you = tracks.get('you')!.ws
+    const them = tracks.get('them')!.ws
+    const stopping = session.closeGracefully(1_000)
+
+    expect(you.sent).toContain(JSON.stringify({ type: 'CloseStream' }))
+    expect(them.sent).toContain(JSON.stringify({ type: 'CloseStream' }))
+    expect(you.readyState).toBe(MockWs.OPEN)
+    expect(them.readyState).toBe(MockWs.OPEN)
+
+    them.emit(
+      'message',
+      Buffer.from(
+        JSON.stringify({
+          type: 'Results',
+          is_final: true,
+          channel: {
+            alternatives: [
+              {
+                words: [{ punctuated_word: 'Done', start: 0, end: 0.4, speaker: 0, language: 'en' }]
+              }
+            ]
+          }
+        })
+      )
+    )
+    you.emit('message', Buffer.from(JSON.stringify({ type: 'Metadata' })))
+    them.emit('message', Buffer.from(JSON.stringify({ type: 'Metadata' })))
+    you.close()
+    them.close()
+
+    await expect(stopping).resolves.toEqual({ timedOut: false })
+    expect(finals).toEqual([expect.objectContaining({ speaker: 'them', name: 'Speaker 1', text: 'Done' })])
+  })
+
+  it('reports incomplete when Nova closes without terminal provider evidence', async () => {
+    const session = new CloudSttLiveSession(
+      {
+        provider: 'cloudflare-nova3',
+        cloudflareToken: 'test-token',
+        cloudflareAccountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        gatewayId: 'default',
         WebSocketImpl: MockWs as unknown as typeof WebSocket
       },
       { onFinal: () => {} }
@@ -900,13 +1208,17 @@ describe('CloudSttLiveSession', () => {
     await expect(session.start()).resolves.toEqual({ ok: true })
     const tracks = (session as unknown as { tracks: Map<string, { ws: MockWs }> }).tracks
     const stopping = session.closeGracefully(1_000)
-    // A finalized utterance may have been queued before the end frame. It is not completion evidence for
-    // the full stream (no `finished`), so a later bare close must still surface as incomplete.
+    // A finalized utterance may have been queued before CloseStream. It is not completion evidence for
+    // the full stream, so a later bare close must still surface as incomplete.
     tracks.get('them')!.ws.emit(
       'message',
       Buffer.from(
         JSON.stringify({
-          tokens: [{ text: 'Earlier.', is_final: true, start_ms: 0, end_ms: 200, speaker: '0', language: 'en' }]
+          type: 'Results',
+          is_final: true,
+          channel: {
+            alternatives: [{ words: [{ punctuated_word: 'Earlier.', start: 0, end: 0.2, speaker: 0, language: 'en' }] }]
+          }
         })
       )
     )
@@ -914,23 +1226,27 @@ describe('CloudSttLiveSession', () => {
     tracks.get('them')!.ws.close()
     await expect(stopping).resolves.toEqual({ timedOut: true })
   })
+
 })
 
 describe('first partial transcript latency (G12)', () => {
   afterEach(() => setResponsivenessRecorderForTest(null))
 
-  function nova(text: string, isFinal: boolean): Buffer {
-    // A Soniox token frame: non-final tokens are the running interim text.
-    return Buffer.from(
-      JSON.stringify({ tokens: [{ text, is_final: isFinal, start_ms: 0, end_ms: 400, speaker: '0', language: 'fr' }] })
-    )
+  function nova(transcript: string, isFinal: boolean): Buffer {
+    // A final needs word timings, like the provider sends them; an interim is just the running text.
+    const alternative = isFinal
+      ? { transcript, words: [{ punctuated_word: transcript, start: 0, end: 0.4, speaker: 0, language: 'fr' }] }
+      : { transcript }
+    return Buffer.from(JSON.stringify({ type: 'Results', is_final: isFinal, channel: { alternatives: [alternative] } }))
   }
 
   async function startSession(onFinal: () => void = () => {}) {
     const session = new CloudSttLiveSession(
       {
-        provider: 'soniox',
-        sonioxApiKey: 'test-key',
+        provider: 'cloudflare-nova3',
+        cloudflareToken: 'test-token',
+        cloudflareAccountId: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        gatewayId: 'default',
         WebSocketImpl: MockWs as unknown as typeof WebSocket
       },
       { onFinal }

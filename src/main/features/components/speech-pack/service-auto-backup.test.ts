@@ -117,6 +117,15 @@ describe('admitAutoBackup', () => {
     expect((await service.snapshot()).progress).toMatchObject({ componentId: PARAKEET.id, state: 'queued' })
   })
 
+  it('releases the lease and answers busy when the engine declines the enqueue, so the next attempt is admitted', async () => {
+    const { service, engine } = setup()
+    vi.mocked(engine.enqueue).mockImplementationOnce(() => undefined)
+    await expect(service.admitAutoBackup(request())).resolves.toEqual({ ok: false, reason: 'busy' })
+    expect((await service.snapshot()).progress?.state).not.toBe('queued')
+    await expect(service.admitAutoBackup(request())).resolves.toEqual({ ok: true })
+    expect(engine.enqueue).toHaveBeenCalledTimes(2)
+  })
+
   it('refuses every other component, a wrong manifest identity and a malformed request', async () => {
     const { service, engine } = setup()
     await expect(service.admitAutoBackup(request({ componentId: WHISPER_BASE_Q8.id }))).resolves.toEqual({
@@ -267,6 +276,18 @@ describe('the auto-backup authority', () => {
     service.selectionChanged()
     expect(engine.cancel).not.toHaveBeenCalled()
     expect(engine.pause).not.toHaveBeenCalled()
+  })
+
+  // The 1 s authority poll calls policyChanged() on every tick. The lean install never turns the install flag on, so a
+  // flag-off tick must not read as a policy change: it paused the transfer after one second, every 15 s, for hours.
+  it('keeps downloading across authority polls while the install flag is off and nothing changed', async () => {
+    const { service, engine, controls } = await authorize()
+    expect(controls.featureOn).toBe(false)
+    service.policyChanged()
+    service.policyChanged()
+    service.policyChanged()
+    expect(engine.pause).not.toHaveBeenCalled()
+    expect(engine.cancel).not.toHaveBeenCalled()
   })
 
   it('stops on a policy change by pausing, so the partial survives', async () => {

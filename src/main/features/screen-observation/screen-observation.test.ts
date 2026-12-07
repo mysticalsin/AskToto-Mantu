@@ -17,7 +17,9 @@ class PrivateViewError extends Error {
 
 type CaptureRequest = { displayId: number; region?: { x: number; y: number; width: number; height: number } }
 
-function makeHarness(init: { background?: boolean; access?: string; prewarm?: boolean } = {}) {
+function makeHarness(
+  init: { background?: boolean; access?: string; prewarm?: boolean; issuedLimit?: number } = {}
+) {
   let clock = 1_000_000
   const state = {
     privateView: false,
@@ -57,7 +59,9 @@ function makeHarness(init: { background?: boolean; access?: string; prewarm?: bo
       audits.push({ event, data })
     }
   }
-  const observation = createScreenObservation(deps)
+  const observation = createScreenObservation(
+    init.issuedLimit === undefined ? deps : { ...deps, issuedLimit: init.issuedLimit }
+  )
   return {
     observation,
     state,
@@ -74,6 +78,12 @@ function makeHarness(init: { background?: boolean; access?: string; prewarm?: bo
 }
 
 const tick = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
+
+const STALE_SEND = {
+  ok: false,
+  reason: 'stale',
+  message: 'That screenshot is no longer current. Capture the screen again.'
+}
 
 describe('screen observation identity (G16)', () => {
   it('stamps every capture with a source id, a scope, a generation and a monotonic sequence', async () => {
@@ -155,6 +165,49 @@ describe('screen observation identity (G16)', () => {
     const c = await h.observation.capture({ reason: 'ask' })
     expect(h.captureOnce).toHaveBeenCalledTimes(2)
     expect(c.observation.sequence).toBe(2)
+  })
+
+  it('does not reuse a background frame for an interactive ask or screen check', async () => {
+    const h = makeHarness()
+    const bg = await h.observation.capture({ reason: 'background' })
+    h.advance(1_000)
+    const ask = await h.observation.capture({ reason: 'ask' })
+    expect(ask.image).not.toBe(bg.image)
+    expect(h.captureOnce).toHaveBeenCalledTimes(2)
+    h.advance(1_000)
+    const check = await h.observation.capture({ reason: 'check' })
+    expect(check.image).toBe(ask.image)
+    expect(check.image).not.toBe(bg.image)
+    expect(h.captureOnce).toHaveBeenCalledTimes(2)
+    h.advance(10_000)
+    const again = await h.observation.capture({ reason: 'background' })
+    h.advance(500)
+    const reused = await h.observation.capture({ reason: 'background' })
+    expect(reused.image).toBe(again.image)
+    expect(h.captureOnce).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not let a prewarm reuse turn a background frame into the next ask', async () => {
+    const h = makeHarness()
+    const bg = await h.observation.capture({ reason: 'background' })
+    h.advance(100)
+    const warm = await h.observation.capture({ reason: 'prewarm' })
+    expect(warm.image).toBe(bg.image)
+    const ask = await h.observation.capture({ reason: 'ask' })
+    expect(ask.image).not.toBe(bg.image)
+    expect(h.captureOnce).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not share an in-flight background capture with an interactive ask', async () => {
+    const h = makeHarness()
+    h.state.defer = true
+    const bg = h.observation.capture({ reason: 'background' })
+    const ask = h.observation.capture({ reason: 'ask' })
+    await tick()
+    expect(h.captureOnce).toHaveBeenCalledTimes(2)
+    h.release()
+    const [bgShot, askShot] = await Promise.all([bg, ask])
+    expect(bgShot.image).not.toBe(askShot.image)
   })
 
   it('does not reuse a frame of one display for a cursor on another', async () => {
@@ -247,8 +300,8 @@ describe('a capture that was pending when access was revoked is dropped, never r
       expect(error).toBeInstanceOf(ScreenObservationRefusedError)
       expect(error.code).toBe('stale')
       expect(h.audits.some((a) => a.event === 'capture.dropped' && a.data?.reason === 'stale_generation')).toBe(true)
-      // The dropped frame is not remembered: it cannot be sent later either.
-      expect(h.observation.checkSend('synthetic-frame-1')).toEqual({ ok: true, known: false })
+      // The dropped frame is not remembered, so sending it is refused as stale.
+      expect(h.observation.checkSend('synthetic-frame-1')).toEqual(STALE_SEND)
     })
   }
 
@@ -494,19 +547,174 @@ describe('a captured frame cannot be sent after access was revoked (G16)', () =>
     expect(h.observation.generation()).toBe(1)
   })
 
-  it('says nothing about an image it never issued, so it cannot block a frame it does not own', () => {
+  it('refuses an image this module never issued', () => {
     const h = makeHarness()
-    expect(h.observation.checkSend('synthetic-not-ours')).toEqual({ ok: true, known: false })
+    for (const image of ['synthetic-not-ours', '', ' ', '\n', 'a\u0000b', 'a'.repeat(4096)]) {
+      expect(h.observation.checkSend(image)).toEqual(STALE_SEND)
+    }
+    expect(h.observation.generation()).toBe(0)
+    expect(JSON.stringify(h.audits)).not.toContain('synthetic-not-ours')
   })
 
-  it('remembers a bounded number of frames', async () => {
+  it('refuses a never-issued image when a grant withdrawal revokes during the same check', () => {
+    const h = makeHarness()
+    h.observation.reconcile()
+    h.state.access = 'denied'
+    expect(h.observation.checkSend('synthetic-not-ours')).toEqual(STALE_SEND)
+    expect(h.observation.generation()).toBe(1)
+  })
+
+  it('refuses a never-issued image while Private View is on before any reconcile', () => {
+    const h = makeHarness()
+    h.state.privateView = true
+    expect(h.observation.checkSend('synthetic-not-ours')).toEqual(STALE_SEND)
+    expect(h.observation.generation()).toBe(0)
+  })
+
+  it('refuses a frame captured before Private View turned on, and a later one can send', async () => {
+    const h = makeHarness()
+    h.observation.reconcile()
+    const before = await h.observation.capture({ reason: 'ask' })
+    h.state.privateView = true
+    expect(h.observation.checkSend(before.image)).toEqual(STALE_SEND)
+    expect(h.observation.generation()).toBe(1)
+    h.state.privateView = false
+    h.observation.reconcile()
+    expect(h.observation.generation()).toBe(1)
+    expect(h.observation.checkSend(before.image)).toEqual(STALE_SEND)
+    h.advance(10_000)
+    const after = await h.observation.capture({ reason: 'ask' })
+    expect(after.observation.generation).toBe(1)
+    expect(h.observation.checkSend(after.image)).toEqual({ ok: true, known: true, identity: after.observation })
+    expect(h.observation.checkSend(before.image)).toEqual(STALE_SEND)
+  })
+
+  it('refuses a revoked frame after sixteen later captures evict it, and still sends a current one', async () => {
+    const h = makeHarness()
+    const revoked = await h.observation.capture({ reason: 'ask' })
+    h.observation.revoke('signed-out')
+    expect(h.observation.checkSend(revoked.image)).toEqual(STALE_SEND)
+    let current = revoked
+    for (let i = 0; i < 16; i++) {
+      h.advance(10_000)
+      current = await h.observation.capture({ reason: 'ask' })
+    }
+    expect(current.observation.generation).toBe(1)
+    expect(h.observation.checkSend(revoked.image)).toEqual(STALE_SEND)
+    expect(h.observation.checkSend(current.image)).toEqual({ ok: true, known: true, identity: current.observation })
+  })
+
+  it('keeps a current frame sendable through fifteen later captures and refuses it on the sixteenth', async () => {
     const h = makeHarness()
     const first = await h.observation.capture({ reason: 'ask' })
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 15; i++) {
       h.advance(10_000)
       await h.observation.capture({ reason: 'ask' })
     }
-    expect(h.observation.checkSend(first.image)).toEqual({ ok: true, known: false })
+    expect(h.observation.checkSend(first.image)).toEqual({ ok: true, known: true, identity: first.observation })
+    h.advance(10_000)
+    const newest = await h.observation.capture({ reason: 'ask' })
+    expect(h.observation.checkSend(first.image)).toEqual(STALE_SEND)
+    expect(h.observation.checkSend(newest.image)).toEqual({ ok: true, known: true, identity: newest.observation })
+  })
+
+  it('refuses the frame a smaller issued limit evicts, including a limit of zero', async () => {
+    const bounded = makeHarness({ issuedLimit: 1 })
+    const first = await bounded.observation.capture({ reason: 'ask' })
+    expect(bounded.observation.checkSend(first.image)).toEqual({
+      ok: true,
+      known: true,
+      identity: first.observation
+    })
+    bounded.advance(10_000)
+    const second = await bounded.observation.capture({ reason: 'ask' })
+    expect(bounded.observation.checkSend(first.image)).toEqual(STALE_SEND)
+    expect(bounded.observation.checkSend(second.image)).toEqual({
+      ok: true,
+      known: true,
+      identity: second.observation
+    })
+    const none = makeHarness({ issuedLimit: 0 })
+    const shot = await none.observation.capture({ reason: 'ask' })
+    expect(none.observation.checkSend(shot.image)).toEqual(STALE_SEND)
+  })
+
+  it('counts region captures in the issued map, so sixteen of them evict an earlier frame', async () => {
+    const h = makeHarness()
+    const first = await h.observation.capture({ reason: 'ask' })
+    const region = { x: 0, y: 0, width: 0.5, height: 0.5 }
+    for (let i = 0; i < 16; i++) {
+      h.advance(10_000)
+      await h.observation.capture({ reason: 'ask', scope: { kind: 'region', region } })
+    }
+    expect(h.observation.checkSend(first.image)).toEqual(STALE_SEND)
+  })
+
+  it('refuses a frame until the capture that produces it has been issued', async () => {
+    const h = makeHarness()
+    h.state.defer = true
+    const pending = h.observation.capture({ reason: 'ask' })
+    await tick()
+    expect(h.observation.checkSend('synthetic-frame-1')).toEqual(STALE_SEND)
+    h.release()
+    const shot = await pending
+    expect(h.observation.checkSend(shot.image)).toEqual({ ok: true, known: true, identity: shot.observation })
+  })
+
+  it('a recapture of the same pixels after revocation sends as the new generation', async () => {
+    const h = makeHarness()
+    h.captureOnce.mockImplementation(async (request: CaptureRequest) => ({
+      image: 'synthetic-same-pixels',
+      width: 1280,
+      height: 800,
+      dispId: request.displayId,
+      displayMismatch: false
+    }))
+    const before = await h.observation.capture({ reason: 'ask' })
+    h.observation.revoke('session-ended')
+    expect(h.observation.checkSend('synthetic-same-pixels')).toEqual(STALE_SEND)
+    h.advance(10_000)
+    const after = await h.observation.capture({ reason: 'ask' })
+    expect(after.image).toBe(before.image)
+    expect(after.observation.generation).toBe(1)
+    expect(h.observation.checkSend(after.image)).toEqual({ ok: true, known: true, identity: after.observation })
+  })
+
+  it('still sends pixels issued again, and refuses the older frame that eviction dropped', async () => {
+    const h = makeHarness()
+    const images = ['frame-kept', ...Array.from({ length: 15 }, (_, i) => `frame-old-${i}`), 'frame-kept', 'frame-new']
+    let n = 0
+    h.captureOnce.mockImplementation(async (request: CaptureRequest) => ({
+      image: images[n++] ?? 'frame-extra',
+      width: 8,
+      height: 8,
+      dispId: request.displayId,
+      displayMismatch: false
+    }))
+    const kept = await h.observation.capture({ reason: 'ask' })
+    for (let i = 0; i < 15; i++) {
+      h.advance(10_000)
+      await h.observation.capture({ reason: 'ask' })
+    }
+    h.advance(10_000)
+    const keptAgain = await h.observation.capture({ reason: 'ask' })
+    expect(keptAgain.image).toBe(kept.image)
+    h.advance(10_000)
+    await h.observation.capture({ reason: 'ask' })
+    expect(h.observation.checkSend('frame-old-0')).toEqual(STALE_SEND)
+    expect(h.observation.checkSend(kept.image)).toEqual({ ok: true, known: true, identity: keptAgain.observation })
+  })
+
+  it('remembers a bounded number of frames and refuses one that has been forgotten', async () => {
+    const h = makeHarness()
+    const first = await h.observation.capture({ reason: 'ask' })
+    let latest = first
+    for (let i = 0; i < 20; i++) {
+      h.advance(10_000)
+      latest = await h.observation.capture({ reason: 'ask' })
+    }
+    expect(h.observation.checkSend(first.image)).toEqual(STALE_SEND)
+    expect(h.observation.checkSend(latest.image)).toEqual({ ok: true, known: true, identity: latest.observation })
   })
 
   it('never writes pixels, transcript text or provider content into an audit record', async () => {

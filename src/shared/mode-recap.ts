@@ -1,9 +1,10 @@
 /**
  * Per-mode recap section layouts. Single source for recapPromptFor (prompts.ts) and the
- * summary UI (Review + Act 2 demo). Sales / recruiting / meeting (and the other six
- * built-ins) are different section lists, not one skeleton plus a footnote.
+ * summary UI (Review + Act 2 demo). Each kept mode has its own section list.
+ * A retired id uses the layout of the mode it folded into.
  */
 import { BUILTIN_MODE_LABELS, CONVERSATION_MODES, type BuiltinMode } from './ipc'
+import { foldedModeId } from './meeting-mode'
 
 export interface RecapSectionDef {
   /** Stable id (lowercase heading). */
@@ -40,40 +41,11 @@ export const MODE_RECAP_LAYOUTS: Record<BuiltinMode, readonly RecapSectionDef[]>
     { id: 'next-steps', heading: 'Next steps', instruction: 'the moves that advance the deal, with owner and date when stated.' },
     { id: 'stakeholders', heading: 'Stakeholders', instruction: 'named people and their roles when given.' }
   ],
-  recruiting: [
-    { id: 'candidate', heading: 'Candidate', instruction: 'name if said, current role, and the one-line read of this interview.' },
-    { id: 'background', heading: 'Background', instruction: 'education, current role, and reasons to leave. Write "not covered" where silent.' },
-    { id: 'motivations', heading: 'Motivations', instruction: 'wishes, drivers, target sector. "not covered" if silent.' },
-    { id: 'projects', heading: 'Projects', instruction: 'per engagement: client, duration, context, their personal responsibilities, technical environment.' },
-    { id: 'compensation', heading: 'Compensation and contract', instruction: 'current and expected, contract type. Exact numbers only as said.' },
-    { id: 'availability', heading: 'Availability', instruction: 'notice, theoretical versus real, mobility, languages.' },
-    { id: 'ratings', heading: 'Ratings', instruction: 'Technical, Functional, Personality, Dynamism and Motivation, each A to D with the evidence. "not covered" if silent.' },
-    { id: 'strengths-concerns', heading: 'Strengths and concerns', instruction: 'strengths, concerns, red flags, management potential. Never invent a rating.' }
-  ],
   interview: [
     { id: 'role', heading: 'Role', instruction: 'the role being discussed, in their words.' },
     { id: 'qa', heading: 'Questions and answers', instruction: 'each question and the substance of the answer, including examples they offered.' },
     { id: 'examples', heading: 'Examples given', instruction: 'concrete stories or metrics the candidate used.' },
     { id: 'next-rounds', heading: 'Next rounds', instruction: 'commitments about next steps, timelines, or follow-ups, only if said.' }
-  ],
-  negotiation: [
-    { id: 'positions', heading: 'Positions', instruction: 'each side\'s stated position.' },
-    { id: 'interests', heading: 'Interests', instruction: 'the interests they revealed behind those positions.' },
-    { id: 'concessions', heading: 'Concessions', instruction: 'every concession made or extracted, with what triggered it when shown.' },
-    { id: 'agreed', heading: 'Agreed terms', instruction: 'terms actually agreed.' },
-    { id: 'still-open', heading: 'Still open', instruction: 'terms still open, plus any deadline or walk-away signal that was voiced.' }
-  ],
-  presentation: [
-    { id: 'landed', heading: 'What landed', instruction: 'sections that drew a clear positive reaction in the transcript.' },
-    { id: 'audience-questions', heading: 'Audience questions', instruction: 'each question, who asked it when named, and the reply.' },
-    { id: 'pushback', heading: 'Confusion or pushback', instruction: 'what caused confusion or pushback. Silence is not approval.' },
-    { id: 'follow-ups', heading: 'Follow-ups promised', instruction: 'material, data, or introductions promised, with the recipient when stated.' }
-  ],
-  support: [
-    { id: 'problem', heading: 'Reported problem', instruction: 'the problem in the customer\'s own words.' },
-    { id: 'steps-tried', heading: 'Steps tried', instruction: 'troubleshooting in order and what each showed.' },
-    { id: 'resolution', heading: 'Resolution', instruction: 'resolved, workaround, or escalation, only as confirmed.' },
-    { id: 'follow-ups', heading: 'Follow-ups', instruction: 'every follow-up promised, with timing and any ticket reference mentioned.' }
   ],
   'cold-call': [
     { id: 'how-it-went', heading: 'How the call went', instruction: 'whether it reached the target, how the opener landed, interest versus polite brush-off.' },
@@ -84,7 +56,8 @@ export const MODE_RECAP_LAYOUTS: Record<BuiltinMode, readonly RecapSectionDef[]>
 }
 
 export function recapLayoutFor(mode: string): readonly RecapSectionDef[] {
-  if (Object.prototype.hasOwnProperty.call(MODE_RECAP_LAYOUTS, mode)) return MODE_RECAP_LAYOUTS[mode as BuiltinMode]
+  const id = foldedModeId(typeof mode === 'string' ? mode.trim() : '')
+  if (Object.prototype.hasOwnProperty.call(MODE_RECAP_LAYOUTS, id)) return MODE_RECAP_LAYOUTS[id as BuiltinMode]
   return MODE_RECAP_LAYOUTS.general
 }
 

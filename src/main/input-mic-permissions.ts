@@ -9,6 +9,8 @@ interface InputMicPermissionDependencies {
   getWindow: () => Electron.BrowserWindow | null
   isAuthenticated: () => boolean
   isCaptureLifecycleReady: () => boolean
+  /** True only while Listen has armed system-audio capture. Electron 43 sends that as empty mediaTypes. */
+  isDisplayCaptureArmed: () => boolean
   currentContext: () => Pick<TrustedInputOwner, 'authSessionGeneration' | 'contextRevision'>
   authority: InputSessionAuthority
   hasMeetingCaptureRequestOwner: (
@@ -92,6 +94,7 @@ export function installInputMicPermissionHandlers(deps: InputMicPermissionDepend
     const mediaTypes = mediaDetails?.mediaTypes
     const audioRequested = Array.isArray(mediaTypes) && mediaTypes.includes('audio')
     const knownMediaTypes = Array.isArray(mediaTypes) && mediaTypes.length > 0
+    const emptyMediaTypes = Array.isArray(mediaTypes) && mediaTypes.length === 0
     let originMatches = false
     try {
       const currentUrl = webContents?.getURL()
@@ -109,16 +112,33 @@ export function installInputMicPermissionHandlers(deps: InputMicPermissionDepend
       audioRequested && mediaDetails
         ? microphoneAccess(webContents, mediaDetails.requestingUrl, mediaDetails.isMainFrame, true)
         : { allowed: true, interactive: false }
-    const permissionAllowed =
-      knownMediaTypes &&
-      (!audioRequested ||
-        (mediaDetails !== null &&
-          mediaDetails.isMainFrame === true &&
-          mediaDetails.requestingUrl === currentUrl &&
-          originMatches &&
-          currentTopFrame &&
-          access.allowed)) &&
+    // Empty mediaTypes is Electron 43's getDisplayMedia shape. It must not take the microphone claim path.
+    const displayWin =
+      emptyMediaTypes && !audioRequested && deps.isDisplayCaptureArmed() ? deps.getWindow() : null
+    const displayCaptureAllowed =
+      displayWin !== null &&
+      !displayWin.isDestroyed() &&
+      deps.isCaptureLifecycleReady() &&
+      deps.isAuthenticated() &&
+      !!webContents &&
+      webContents === displayWin.webContents &&
+      mediaDetails !== null &&
+      mediaDetails.isMainFrame === true &&
+      mediaDetails.requestingUrl === currentUrl &&
+      originMatches &&
+      currentTopFrame &&
       deps.allowExistingPermission(webContents, permission)
+    const permissionAllowed =
+      displayCaptureAllowed ||
+      (knownMediaTypes &&
+        (!audioRequested ||
+          (mediaDetails !== null &&
+            mediaDetails.isMainFrame === true &&
+            mediaDetails.requestingUrl === currentUrl &&
+            originMatches &&
+            currentTopFrame &&
+            access.allowed)) &&
+        deps.allowExistingPermission(webContents, permission))
     const captureClaimed =
       !audioRequested ||
       !permissionAllowed ||

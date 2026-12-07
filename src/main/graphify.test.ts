@@ -1,12 +1,22 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
-import { readModuleSource } from '../test-helpers/module-source'
 import { app } from 'electron'
+import { recordExhausted, resetAllProviderHealth } from './llm/provider-health'
 
 vi.mock('electron')
+
+// graphify.ts runs its interpreter probes and the runner through promisify(execFile). Wiring the custom
+// promisify symbol lets a test resolve each call deterministically and hold the runner mid-build.
+const h = vi.hoisted(() => ({ execFileImpl: vi.fn() }))
+vi.mock('node:child_process', async () => {
+  const { promisify } = await import('node:util')
+  const execFile: unknown = vi.fn()
+  ;(execFile as Record<symbol, unknown>)[promisify.custom] = h.execFileImpl
+  return { execFile, spawn: vi.fn() }
+})
 
 // pickBackend reads the store directly (the engine pin, the stored keys, the org allowlist). Stub the
 // whole module — the real one opens the keychain and the userData dir, neither of which the test sandbox
@@ -29,7 +39,12 @@ import {
   graphifyRefusalReason,
   graphifySourceDir,
   pickBackend,
-  purgeGraphArtifacts
+  purgeGraphArtifacts,
+  pruneGraphData,
+  pruneDeletedMeetingFromGraph,
+  renderNativeGraphHtml,
+  buildGraph,
+  graphifyStatus
 } from './graphify'
 
 // Graph shaped like real graphify output: each concept node is owned by ONE note (its source_file),
@@ -189,6 +204,24 @@ describe('pickBackend — an explicit engine pick never falls through to another
   })
 })
 
+/** One successful build's worth of artifacts: the two files the app names plus the runner's manifest,
+ *  seeded with a real meeting filename so a leak is unmistakable. */
+function seedBuiltGraph(userData: string): { json: string; html: string; manifest: string } {
+  const dir = join(userData, 'graph')
+  mkdirSync(join(dir, 'graphify-out'), { recursive: true })
+  const json = join(dir, 'graph.json')
+  const html = join(dir, 'graph.html')
+  const manifest = join(dir, 'graphify-out', 'manifest.json')
+  writeFileSync(json, '{"nodes":[],"links":[]}', 'utf8')
+  writeFileSync(html, '<html></html>', 'utf8')
+  writeFileSync(
+    manifest,
+    JSON.stringify({ '/meetings/2026-08-19_143000-acme-q3-renewal-pushback.md': { mtime: 1, hash: 'abc' } }),
+    'utf8'
+  )
+  return { json, html, manifest }
+}
+
 // MQA-170 — "purge the CLEARTEXT graph" has to clear everything Metis's runner wrote under
 // userData/graph, not just the two filenames the app itself names. resources/graphify_runner.py chdirs
 // INTO that directory so graphify's own graphify-out/manifest.json lands there, and that manifest keys
@@ -213,26 +246,8 @@ describe('purgeGraphArtifacts — the whole graph directory Metis owns (MQA-170)
     rmSync(userData, { recursive: true, force: true })
   })
 
-  /** One successful build's worth of artifacts: the two files the app names plus the runner's manifest,
-   *  seeded with a real meeting filename so a leak is unmistakable. */
-  function seedBuiltGraph(): { json: string; html: string; manifest: string } {
-    const dir = join(userData, 'graph')
-    mkdirSync(join(dir, 'graphify-out'), { recursive: true })
-    const json = join(dir, 'graph.json')
-    const html = join(dir, 'graph.html')
-    const manifest = join(dir, 'graphify-out', 'manifest.json')
-    writeFileSync(json, '{"nodes":[],"links":[]}', 'utf8')
-    writeFileSync(html, '<html></html>', 'utf8')
-    writeFileSync(
-      manifest,
-      JSON.stringify({ '/meetings/2026-08-19_143000-acme-q3-renewal-pushback.md': { mtime: 1, hash: 'abc' } }),
-      'utf8'
-    )
-    return { json, html, manifest }
-  }
-
   it('MQA-170 — removes the runner manifest that lists every meeting by its plaintext title, not just graph.json/graph.html', () => {
-    const { json, html, manifest } = seedBuiltGraph()
+    const { json, html, manifest } = seedBuiltGraph(userData)
 
     const purged = purgeGraphArtifacts()
 
@@ -245,16 +260,179 @@ describe('purgeGraphArtifacts — the whole graph directory Metis owns (MQA-170)
 
   it('MQA-170 — reports whether anything was actually purged, so a caller cannot audit-log a purge that never happened', () => {
     expect(purgeGraphArtifacts()).toBe(false)
-    seedBuiltGraph()
+    seedBuiltGraph(userData)
     expect(purgeGraphArtifacts()).toBe(true)
     expect(purgeGraphArtifacts()).toBe(false)
   })
 })
 
-describe('where.exe pin', () => {
-  it('builds the Windows locator from the validated Windows directory, not a raw SystemRoot', () => {
-    const src = readModuleSource(__dirname, './graphify').text
-    expect(src).toContain("windowsUnderRoot(['System32', 'where.exe'])")
-    expect(src).not.toContain("process.env.SystemRoot || 'C:\\\\Windows'")
+function deferred(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void
+  const promise = new Promise<void>((r) => {
+    resolve = r
+  })
+  return { promise, resolve }
+}
+
+// T34 — the runner publishes graph.json, graph.html and its manifest only at the end, from the notes it
+// read at the start. A purge (meeting delete, retention sweep, Delete everything, erasure) that lands while
+// it works must win: the build may not republish what the purge just removed.
+describe('a graph build that outlives a purge (T34)', () => {
+  let userData: string
+  let runnerStarted: ReturnType<typeof deferred>
+  let runnerRelease: ReturnType<typeof deferred>
+  beforeEach(() => {
+    userData = mkdtempSync(join(tmpdir(), 'asktoto-graphbuild-'))
+    ;(app.getPath as ReturnType<typeof vi.fn>).mockImplementation((name: string) =>
+      name === 'userData' ? userData : `/tmp/asktoto-${name}`
+    )
+    ;(app as unknown as { getAppPath: () => string }).getAppPath = vi.fn(() => join(userData, 'app'))
+    store.settings = {
+      graphifyEnabled: true,
+      publishBrainPages: true,
+      meetingsFolder: join(userData, 'meetings'),
+      graphifyBackend: 'openai'
+    } as Settings
+    store.keys = { anthropic: 'sk-ant', openai: 'sk-openai' }
+    store.allowed = ['anthropic', 'openai']
+    runnerStarted = deferred()
+    runnerRelease = deferred()
+    h.execFileImpl.mockReset()
+    h.execFileImpl.mockImplementation(async (_file: string, args?: string[]) => {
+      if (String(args?.[0]).endsWith('graphify_runner.py')) {
+        runnerStarted.resolve()
+        await runnerRelease.promise
+        seedBuiltGraph(userData)
+        return { stdout: '{"ok":true}\n', stderr: '' }
+      }
+      return { stdout: '', stderr: '' }
+    })
+  })
+  afterEach(() => {
+    const sandbox = process.env.ASKTOTO_TEST_SANDBOX_ROOT ?? '/tmp/asktoto-test-fallback'
+    ;(app.getPath as ReturnType<typeof vi.fn>).mockImplementation((name: string) =>
+      join(sandbox, name === 'userData' ? 'userdata' : name)
+    )
+    rmSync(userData, { recursive: true, force: true })
+  })
+
+  it('a meeting deleted while the build runs is not republished by that build', async () => {
+    const build = buildGraph(false)
+    await runnerStarted.promise
+    seedBuiltGraph(userData)
+    expect(purgeGraphArtifacts()).toBe(true)
+    expect(existsSync(join(userData, 'graph', 'graph.json'))).toBe(false)
+    runnerRelease.resolve()
+    const status = await build
+    expect(existsSync(join(userData, 'graph', 'graph.json'))).toBe(false)
+    expect(existsSync(join(userData, 'graph', 'graph.html'))).toBe(false)
+    expect(existsSync(join(userData, 'graph', 'graphify-out'))).toBe(false)
+    expect(status.hasGraph).toBe(false)
+    expect(status.error).toBeNull()
+    expect(status.building).toBe(false)
+  })
+
+  it('a build with no purge during it keeps what the runner wrote', async () => {
+    const build = buildGraph(false)
+    await runnerStarted.promise
+    runnerRelease.resolve()
+    const status = await build
+    expect(existsSync(join(userData, 'graph', 'graph.json'))).toBe(true)
+    expect(status.hasGraph).toBe(true)
+    expect(status.error).toBeNull()
+    expect((await graphifyStatus()).hasGraph).toBe(true)
+  })
+
+  it('the first build is discarded too when the purge found nothing to remove', async () => {
+    const build = buildGraph(false)
+    await runnerStarted.promise
+    expect(purgeGraphArtifacts()).toBe(false)
+    runnerRelease.resolve()
+    const status = await build
+    expect(existsSync(join(userData, 'graph', 'graph.json'))).toBe(false)
+    expect(status.hasGraph).toBe(false)
+  })
+})
+
+describe('pickBackend skips usage-capped CLI providers', () => {
+  beforeEach(() => {
+    resetAllProviderHealth()
+    store.settings = { graphifyBackend: 'auto' } as Settings
+    store.keys = { anthropic: 'sk-ant-live' }
+    store.allowed = null
+  })
+  afterEach(() => {
+    resetAllProviderHealth()
+  })
+
+  it('skips claude-cli when usage-capped and falls through to stored Anthropic key', async () => {
+    recordExhausted('claude-cli', 'usage-cap', { resetAt: Date.now() + 3600_000, message: 'Usage limit reached' })
+    expect(await pickBackend()).toEqual({ backend: 'claude', apiKey: 'sk-ant-live' })
+  })
+})
+
+describe('pruneGraphData and pruneDeletedMeetingFromGraph', () => {
+  let userData: string
+
+  beforeEach(() => {
+    userData = mkdtempSync(join(tmpdir(), 'asktoto-graphprune-'))
+    ;(app.getPath as ReturnType<typeof vi.fn>).mockImplementation((name: string) =>
+      name === 'userData' ? userData : `/tmp/asktoto-${name}`
+    )
+  })
+  afterEach(() => {
+    const sandbox = process.env.ASKTOTO_TEST_SANDBOX_ROOT ?? '/tmp/asktoto-test-fallback'
+    ;(app.getPath as ReturnType<typeof vi.fn>).mockImplementation((name: string) =>
+      join(sandbox, name === 'userData' ? 'userdata' : name)
+    )
+    rmSync(userData, { recursive: true, force: true })
+  })
+
+  it('strips the deleted meeting, matching source_file nodes, and newly isolated multi-hop concepts while keeping surviving meetings', () => {
+    const multiHop = {
+      nodes: [
+        { id: 'meeting:a-md', label: 'Alpha', file_type: 'document', source_file: '/notes/a.md' },
+        { id: 'meeting:b-md', label: 'Bravo', file_type: 'document', source_file: '/notes/b.md' },
+        { id: 'account:zeta', label: 'Zeta', file_type: 'concept' },
+        { id: 'sector:retail', label: 'retail', file_type: 'concept' },
+        { id: 'account:acme', label: 'Acme', file_type: 'concept' },
+        { id: 'sector:banking', label: 'banking', file_type: 'concept' }
+      ],
+      links: [
+        { source: 'account:zeta', target: 'meeting:a-md', relation: 'discussed-in' },
+        { source: 'account:zeta', target: 'sector:retail', relation: 'in-sector' },
+        { source: 'account:acme', target: 'meeting:a-md', relation: 'discussed-in' },
+        { source: 'account:acme', target: 'meeting:b-md', relation: 'discussed-in' },
+        { source: 'account:acme', target: 'sector:banking', relation: 'in-sector' }
+      ]
+    }
+    const { graph: pruned } = pruneGraphData(multiHop, 'a.md')
+    expect(pruned.nodes.map((n) => n.id)).toEqual(['meeting:b-md', 'account:acme', 'sector:banking'])
+    expect(pruned.links).toEqual([
+      { source: 'account:acme', target: 'meeting:b-md', relation: 'discussed-in' },
+      { source: 'account:acme', target: 'sector:banking', relation: 'in-sector' }
+    ])
+  })
+
+  it('updates graph.json and graph.html on disk, deletes runner manifest, and purges when empty', async () => {
+    const dir = join(userData, 'graph')
+    mkdirSync(join(dir, 'graphify-out'), { recursive: true })
+    const jsonPath = join(dir, 'graph.json')
+    const htmlPath = join(dir, 'graph.html')
+    writeFileSync(jsonPath, JSON.stringify(graph), 'utf8')
+    writeFileSync(htmlPath, renderNativeGraphHtml(graph), 'utf8')
+    writeFileSync(join(dir, 'graphify-out', 'manifest.json'), '{"2026-06-01_bnp.md":{}}', 'utf8')
+
+    await pruneDeletedMeetingFromGraph('2026-06-01_bnp.md')
+    expect(existsSync(join(dir, 'graphify-out'))).toBe(false)
+    expect(existsSync(jsonPath)).toBe(true)
+    const afterFirst = JSON.parse(readFileSync(jsonPath, 'utf8'))
+    expect(afterFirst.nodes.map((n: { id: string }) => n.id)).toEqual(['owens_note', 'cyber'])
+    expect(readFileSync(htmlPath, 'utf8')).toContain('Owens-Corning extension')
+    expect(readFileSync(htmlPath, 'utf8')).not.toContain('2026-06-01_bnp.md')
+
+    await pruneDeletedMeetingFromGraph('2026-06-02_owens.md')
+    expect(existsSync(jsonPath)).toBe(false)
+    expect(existsSync(htmlPath)).toBe(false)
   })
 })

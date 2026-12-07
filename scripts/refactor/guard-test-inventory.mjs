@@ -12,7 +12,7 @@ const GUARD_NAMES = ['assertMainWindow', 'denyIfLimited', 'assertBrainReader', '
 const GUARD_CALL = new RegExp(`(?<![\\w$.])(?<!function\\s+)(?:${GUARD_NAMES.join('|')})\\s*\\(`, 'g')
 const TEST_CASE = /(?<![\w$.])(?:it|test)(?:\.(?:only|skip|concurrent|each))?\s*\(/g
 const TEST_FILE = /\.test\.[cm]?[jt]sx?$/
-const GUARD_FILE = /^(?:src|operator|license-server)\/.*\.[cm]?[jt]sx?$/
+const GUARD_FILE = /^(?:src|operator)\/.*\.[cm]?[jt]sx?$/
 
 export function countTestCases(source) {
   return source.match(TEST_CASE)?.length ?? 0
@@ -58,12 +58,28 @@ function git(args, cwd = repoRoot) {
 
 function inventoryAt(rev, cwd = repoRoot) {
   const files = git(['ls-tree', '-r', '--name-only', rev], cwd).split('\n').filter(Boolean)
-  const inventory = { tests: 0, guards: 0 }
+  const targets = []
   for (const path of files) {
     const isTest = TEST_FILE.test(path)
     if (!isTest && !GUARD_FILE.test(path)) continue
-    const source = git(['show', `${rev}:${path}`], cwd)
-    if (isTest) inventory.tests += countTestCases(source)
+    targets.push({ path, isTest })
+  }
+  const inventory = { tests: 0, guards: 0 }
+  if (targets.length === 0) return inventory
+  const input = `${targets.map((target) => `${rev}:${target.path}`).join('\n')}\n`
+  const out = execFileSync('git', ['cat-file', '--batch'], { cwd, input, maxBuffer: 512 * 1024 * 1024 })
+  let offset = 0
+  for (const target of targets) {
+    const headerEnd = out.indexOf(0x0a, offset)
+    if (headerEnd < 0) throw new Error(`Unexpected end of git cat-file output for ${rev}:${target.path}`)
+    const header = out.subarray(offset, headerEnd).toString('utf8')
+    const size = Number(header.split(' ')[2])
+    if (!Number.isFinite(size)) throw new Error(`Unable to read ${rev}:${target.path}: ${header}`)
+    const bodyStart = headerEnd + 1
+    const bodyEnd = bodyStart + size
+    const source = out.subarray(bodyStart, bodyEnd).toString('utf8')
+    offset = bodyEnd + 1
+    if (target.isTest) inventory.tests += countTestCases(source)
     else inventory.guards += countGuardCalls(source)
   }
   return inventory

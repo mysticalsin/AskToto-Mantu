@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Mock OpenAI-compatible endpoint for the e2e cloudflare group.
+ * Mock OpenAI-compatible endpoint for the physical exhaustion simulation (scripts/qa/exhaustion-sim.mjs).
  * It returns, on demand, the exact failure shapes real providers emit when you run out — a 429 rate-limit,
  * a spent credit balance, a subscription usage-cap — plus a healthy SSE completion carrying low/high
  * rate-limit headers so budget pre-emption can be exercised end to end.

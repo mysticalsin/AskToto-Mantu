@@ -81,7 +81,9 @@ CLI install, CLI session). R17 (vault last4) is Operator. Do not implement `#key
    Scrollable. Two modes: ANSWER (streamed markdown via streamdown) · LISTEN
    (live transcript left/right speaker + AI Suggestions cards).
 3. **Settings** — a real surface, never a leftover bar. Minimum **880×800** at `islandSafeTop`,
-   background `#120022`. Tray, dock, hotkey, and IPC all call `applySettingsSurface` first. Never
+   sheet surface `#120022`. The window stays transparent (`#00000000`) while Settings is open: the
+   rounded sheet frame paints `#120022` itself (`.settings-sheet`) with a shadow that fits the 6px
+   gutter, so no opaque rectangle shows behind it. Tray, dock, hotkey, and IPC all call `applySettingsSurface` first. Never
    Hide 8×2. Never Island peek. Never the live 880×325 Cmd+, crush. Closing Settings
    `leaveSettingsSurface` then parks. Identity pass lives here ([`IDENTITY-CARD.md`](IDENTITY-CARD.md)).
 4. **Review / recap** — drops below the bar in the same Panel shell as History / Agenda / Brain.
@@ -145,7 +147,10 @@ local-first agent pass (API once if Local is missing, refused, or errors) and re
 dashboard. The button is the trigger. Never auto-send. Not leftover PR 61.
 
 ## Operator
-See [OPERATOR.md](./OPERATOR.md). Cloudflare Access packed ops console (`operator/`, Worker `metis-operator`). Client keeps prompt cache on. Map geo comes from `request.cf`, never from the app. Not overlay chrome. Not the Fly license-server. Not `cloudflare-proxy`.
+See [OPERATOR.md](./OPERATOR.md). Cloudflare Access packed ops console
+(`operator/`, Worker `metis-operator`). Client keeps prompt cache on. Map geo
+comes from `request.cf`, never from the app. Not overlay chrome. Not a separate
+license host. Not `cloudflare-proxy`.
 
 **2.0 reconciliation.** The kit specifies 11 named portal surfaces (MASTER §12.2) against this
 file's 8-tab rail below. Whether and how those additional surfaces join this console is an open
@@ -344,23 +349,19 @@ stays false.
 Outlook drafts and CRM notes are user-confirmed. Never auto-send. A disconnected connector shows
 Connect, it does not pretend a send happened.
 
-## ClickUp post-meeting push
-See [CLICKUP-PUSH.md](./CLICKUP-PUSH.md). Confirm creates a task in the last/connected list. Never
-attach a file. Destination is named on screen. Fail loud with ClickUp's error. OAuth redirect is PR 73.
-
-## Connector marks (Settings → Brain)
-ClickUp and Plane use official simple-icons SVG paths (CC0; trademarks remain with the brands). Do not invent marks or scrape PNGs.
-
-- ClickUp: simple-icons `clickup`, official hex `#7B68EE`, source https://clickup.com/brand — `ClickUpMark`.
-- Plane: simple-icons `plane` (commit `978656df6ce854ac04e45351059f8e3db7e34ef4`), official hex `#121212`, source https://plane.so/brand-logos/logo-with-wordmark.svg — `PlaneMark`. Near-black hex is painted as `currentColor` on dark glass so the official path still reads.
-
-See `docs/design/BRAIN-CONNECTORS.md`.
+## Brain connections
+Settings → Brain is the only Connections place. Polo, Odoo, HubSpot, Spotlight Ref and a manual
+custom MCP live there. Read-only sources are not Review push targets. See `docs/design/BRAIN-CONNECTORS.md`.
 
 ## Onboarding flow
 See [ONBOARDING-FLOW.md](./ONBOARDING-FLOW.md). Order: hero → problem → reveal → appearance → setup → personalize → [license] → ready. Loading orb on Your setup. Act 4 heading contrast on KineticGrid.
 
 ## Onboarding appearance
 See [ONBOARDING-APPEARANCE.md](./ONBOARDING-APPEARANCE.md). the owner ask: Hidden (default, mouse to top, click to trigger) vs Island vs Bar. Sits after the demo, before Your setup. Live preview. Persist existing overlay. Hide 8×2 and Island hover stay out.
+
+## Onboarding coach
+See [ONBOARDING-COACH-SHOWCASE.md](./ONBOARDING-COACH-SHOWCASE.md). The coach step slides in from the right.
+It is not an overlay-position choice. The coach stays off unless Turn on now is chosen.
 
 ## Starfield Close (onboarding bed)
 See [ONBOARDING-STARFIELD.md](./ONBOARDING-STARFIELD.md). **Superseded after the lady beat** by [ONBOARDING-KINETIC-GRID.md](./ONBOARDING-KINETIC-GRID.md). Starfield / space-with-moving-lights does not mount after Next. Overlay hide/island stay out.
@@ -377,7 +378,7 @@ See [THINKING-ORB.md](./THINKING-ORB.md). Caption then sphere. Word first.
 ## Bar sphere
 See [BAR-PILL.md](./BAR-PILL.md). The Bar control is a Jakub thinking-orb (`thinking-orbs`, theme `dark`): canvas 64, 2x backing, visible 41×41. Idle `solving` with no caption, listen `listening`, think `working`, fact-check `searching`, connecting `connecting`. Same circle when minimized. Left Settings M stays a circle (no-squash M). Not stuffed into overlay Hide/Island. Not a Fit Studio magenta core.
 
-Bar rest look (power choice): [ORB-SELECTION.md](./ORB-SELECTION.md). Full bar (default, Jarvis circle docked) or Circle (Jarvis particle rest). Hide/Island ignore it. Never Obsidian.
+Bar rest look (power choice): [ORB-SELECTION.md](./ORB-SELECTION.md). Circle (`jakub`, thinking-orb, default) or Jarvis (`obsidian`, particle orb). No Full bar card. Hide/Island ignore it. Never Obsidian.
 
 **2.0 reconciliation.** This file's Bar/orb pixel contract (together with [BAR-PILL.md](BAR-PILL.md) and [ORB-SELECTION.md](ORB-SELECTION.md)), [METIS-2.0-JARVIS-COMMAND.md](METIS-2.0-JARVIS-COMMAND.md)'s pill/sidecar placement, and [METIS-2.0-CAP2-WAKE-ADAPTERS.md](METIS-2.0-CAP2-WAKE-ADAPTERS.md)'s shipped wake path are three overlapping designs that do not fully agree. M2-0093 (TASK-030) owns reconciling all three into one committed design; until it lands, this file remains the operative shipped visual contract for Bar/orb pixels.
 
@@ -389,16 +390,11 @@ Settings → CLI Integration Connect is a zero-token session probe (`missing` / 
 
 Connect / Install must install in-flow (managed tarball, no system Node) when the CLI is missing, then prove that session. Windows must reuse a licensed Claude Code / Codex native install (`%USERPROFILE%\.local\bin`, `%LOCALAPPDATA%\Programs\...`) and must never treat Claude Desktop's `WindowsApps` alias as the CLI. Login scripts invoke that resolved binary (or the managed entry), not a PATH-only `call claude`. No fake Connected.
 
-### Managed Dust CLI (not web-only)
+### Dust (two paths)
 
-Spotlight Ref is a CLI call. The web REST picker (`listDustAgents` / view merge) must not be the only path and must not dead-end on reconnect copy.
+Dust has two paths. Set up Dust does not install a CLI.
 
-- **Install.** `MANAGED_CLIS.dust` is `@dust-tt/dust-cli` (verified 0.4.5: `bin.dust` = `dist/index.js`). Same `installManagedCli` pattern as claude/codex: fetch the npm tarball, sha512 integrity, zip-slip-safe unpack into `userData/managed-cli/dust`. No system `npm i -g`. The published tarball is not a single-file bundle: after unpack, install production deps with the **managed Node** binary plus `npm-cli.js` (never the `bin/npm` shebang: Electron PATH has no `node`, and that was exit 127). Fail loud if Node is missing. Never leave a half tmp package as Connected.
-- **Runtime.** `@dust-tt/dust-cli` statically imports `keytar` (native). `ELECTRON_RUN_AS_NODE` does not load a Node-ABI addon. Spawn the managed `dust` entry with a **vendored portable Node** (`userData/managed-node` or `resources/managed-node`), never a user-installed Node/Git/VC++ homework step. If the pack omitted the binary (dev checkout), Set up Dust fetches official Node 22.22.3 into userData after a sha256 check.
-- **Windows.** Ship portable Node (pinned `22.22.3` win-x64) under `resources/managed-node/win-x64` so the next pack includes it. If keytar cannot load without the VC++ runtime, ship `vc_redist.x64.exe` under `resources/vcredist` and run it from the Set up Dust / installer path (`/quiet /norestart`). One-click Set up Dust. No browser-only Windows path.
-- **Set up Dust.** Settings → AI → Set up Dust installs this CLI, then signs in (native OAuth or an existing CLI session). Copy must not say "No CLI".
-- **Invoke.** `dust chat --sId GOr913Zr5V -m <prompt>`. Also `-a "Spotlight Ref"`: 0.4.5 non-interactive chat (`-m`) selects by agent **name**, not `--sId` (confirmed in the published `dist/index.js`). Headless auth from the saved Métis Dust session: `--key` + `--workspaceId` (help also says `--wId` / `--api-key`) or `DUST_API_KEY` + `DUST_WORKSPACE_ID`. Seed keytar with that session before chat so 0.4.5 `getDustClient()` (keytar-only) works. Never `--with-tools` / `-t` (auto-approves every tool). Never auto-send.
-- **`--projectName`.** The CLI supports it (exact space name). Pass it only when `fetchDustProjects` / `matchDataAndAiProjects` returns a real name. Do not invent project names.
-- **Fail loud, correctly.** Missing CLI → install (or one-click Install), not "reconnect Dust to the workspace that has it". Agent truly absent from the CLI session → "The Spotlight Ref agent is not in this workspace." A `view:list` omission is not proof the agent is gone.
-
-Spotlight Ref is locked to Dust agent `GOr913Zr5V`. READY TO MERGE stays no until Devon Mac-shows Spotlight Ref returning Data and AI projects through the installed Dust CLI (not the REST-only picker).
+- **API sign-in.** Settings → AI → Set up Dust opens the browser (native OAuth) and the user picks a workspace. A pasted API key is the same client. Both go through `createDustApi` (`src/main/llm/dust-client.ts`). Only an OAuth session is re-minted. A pasted key is left as typed. Copy must not say "No CLI" or "Installing Dust CLI".
+- **Connect CLI.** Settings → CLI Integration → Connect CLI checks whether a `dust` binary is already on the machine and signed in. The check returns a boolean. It does not copy a token into the app and it does not run `dust status`.
+- **Spotlight Ref.** The locked agent `GOr913Zr5V` is asked on the same signed-in API client. If that agent is absent, say "The past deals agent is not in this workspace." Do not ask the user to reconnect because a list omitted the agent.
+- **Managed installs.** `MANAGED_CLIS` is Claude and Codex only. Dust is not fetched, unpacked, or seeded into a keychain.

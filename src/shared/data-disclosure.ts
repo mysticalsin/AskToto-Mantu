@@ -9,6 +9,7 @@ import { z } from 'zod'
 import { ROUTER_CAPABILITIES } from './capability-router'
 import { SpeechEngineIdSchema } from './contracts/capability'
 import { PrivacyClassSchema } from './contracts/privacy-class'
+import { COACH_CONSENT_RETENTION_DAYS } from './live-coach/consent'
 import { OPERATOR_REPORTING_DETAIL, OPERATOR_REPORTING_DISCLOSURE } from './operator'
 
 export const LEAVES_DEVICE = ['never', 'on-your-action', 'when-you-turn-it-on', 'synced-by-your-cloud-folder'] as const
@@ -96,37 +97,28 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     ]
   },
   {
-    id: 'participant-notes',
-    kind: 'personal',
-    title: 'Meeting participant notes',
-    reads:
-      'Notes another Métis took in a meeting you joined and enrolled in: summary, your action items, transcript, metrics.',
-    storedAt: 'The Inbox folder inside your Métis Meetings folder, one note per meeting.',
-    privacyClass: 'P2',
-    leavesDevice: 'synced-by-your-cloud-folder',
-    leavesDeviceDetail:
-      'Only when you turn on the meeting participant. Notes arrive from your organisation Operator, where the delivery waits sealed until your Métis files it and confirms. If your meetings folder is in OneDrive, your OneDrive app syncs it.',
-    retention:
-      'Kept until you delete them. The Operator copy is removed when your Métis confirms the note is filed, or at its retention limit.',
-    howToDelete: 'Delete the files in the Inbox folder, or erase your data in Settings › Privacy.',
-    evidence: ['src/main/features/meeting-participant/inbox', 'src/main/features/data-rights/erasers']
-  },
-  {
     id: 'speech-audio',
     kind: 'personal',
     title: 'Meeting audio',
     reads: 'Your microphone and system audio while you record, turned into text.',
-    storedAt: 'The text is saved with the meeting. Raw audio storage: not yet stated.',
+    storedAt: 'Text: saved with the meeting. Audio: a short-lived encrypted copy on this device (Settings › Privacy › Meeting audio).',
     privacyClass: 'P2',
     leavesDevice: 'on-your-action',
     leavesDeviceDetail:
-      "Parakeet and Whisper run on this Mac. A cloud engine (Deepgram, Cloudflare, Soniox, or the Operator speech relay to a nova-3 engine) gets audio only after you accept its prompt. Apple speech uses macOS speech. When cloud speech isn't available and the on-device backup is ready, the meeting continues on this computer.",
+      [
+        'The speech model runs on this device. A cloud engine (Deepgram, Cloudflare, or the Operator',
+        'speech relay to a nova-3 engine) gets audio only after you accept its prompt. Apple speech uses',
+        'the OS. When cloud speech isn\'t available and the on-device backup is ready, the meeting',
+        'continues on this computer.'
+      ].join(' '),
     retention:
-      'Operator relay: the Operator stores session metadata, not audio or text. Any cloud engine: kept by that provider under its own terms.',
+      'Temporary copy: deleted once the transcript is improved, within 24 hours or at the next launch after a crash. A cloud engine keeps audio under its own terms.',
     howToDelete:
-      'Choose an on-device engine in Settings › Audio to stop sending audio out. Delete the meeting to remove its text.',
+      'Choose on-device speech in Settings › Audio to keep audio here. Turn off Privacy › Meeting audio, or Erase in Settings › Meetings › Your data.',
+    userDataEntries: ['meeting-audio'],
     speechEngines: [...SpeechEngineIdSchema.options],
     evidence: [
+      'src/main/features/meetings/meeting-audio-spool',
       'src/renderer/src/lib/cloud-speech-consent',
       'src/shared/contracts/stt-provider',
       'src/shared/contracts/capability/index',
@@ -224,6 +216,48 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     evidence: ['src/main/lifecycle/assistants-wiring']
   },
   {
+    id: 'live-coach-consent',
+    kind: 'personal',
+    title: 'Live coach consent',
+    reads: 'Whether you accepted or refused the live coach for each meeting.',
+    storedAt: 'Métis app data on this Mac, sealed, one file for each signed-in owner.',
+    privacyClass: 'P2',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: `Each answer is kept for ${COACH_CONSENT_RETENTION_DAYS} days, then removed.`,
+    howToDelete: 'Erase in Settings › Meetings › Your data removes it together with the rest of your data.',
+    userDataEntries: ['live-coach'],
+    evidence: ['src/main/features/live-coach/consent-store']
+  },
+  {
+    id: 'live-coach-brief',
+    kind: 'personal',
+    title: 'Live coach pre-call brief',
+    reads: 'The last brief built for your next meetings: facts from your own meeting notes, each with its source.',
+    storedAt: 'Métis app data on this Mac, sealed, one file for each signed-in owner.',
+    privacyClass: 'P2',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'A brief is shown again for one minute at most; older ones are rebuilt. Removal: not yet stated.',
+    howToDelete: 'Erase in Settings › Meetings › Your data removes it together with the rest of your data.',
+    userDataEntries: ['live-coach-brief'],
+    evidence: ['src/main/features/live-coach/brief-cache-store']
+  },
+  {
+    id: 'general-answer-cache',
+    kind: 'personal',
+    title: 'Cached general answers',
+    reads: 'General questions you ask and their answers, reused locally without calling the AI model again.',
+    storedAt: 'Métis app data on this Mac, sealed, one file for each signed-in owner.',
+    privacyClass: 'P2',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Expired entries are pruned automatically; kept up to the cache cap until cleared.',
+    howToDelete: 'Clear the answer cache in Settings, or Erase in Settings › Meetings › Your data.',
+    userDataEntries: ['general-answer-cache'],
+    evidence: ['src/main/features/answer-cache/general-answer-cache-store']
+  },
+  {
     id: 'onboarding-interview',
     kind: 'personal',
     title: 'Onboarding interview',
@@ -236,21 +270,6 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     howToDelete: 'Erase in Settings › Meetings › Your data removes it together with the rest of your data.',
     userDataEntries: ['onboarding'],
     evidence: ['src/main/lifecycle/onboarding-interview-wiring']
-  },
-  {
-    id: 'routines',
-    kind: 'personal',
-    title: 'Routines',
-    reads: 'Routines you create, their schedules and what happened when they ran.',
-    storedAt: 'Métis app data on this Mac, sealed, one file for each signed-in owner.',
-    privacyClass: 'P2',
-    leavesDevice: 'never',
-    leavesDeviceDetail: '',
-    retention: 'Routines stay until you remove them. Run history: not yet stated.',
-    howToDelete:
-      'Remove a routine in its controls. Erase in Settings › Meetings › Your data removes all routines with the rest of your data.',
-    userDataEntries: ['routines'],
-    evidence: ['src/main/lifecycle/routines-wiring']
   },
   {
     id: 'conversations',
@@ -296,35 +315,6 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     evidence: ['src/main/features/data-rights/receipt-log']
   },
   {
-    id: 'computer-control-receipts',
-    kind: 'app-component',
-    title: 'Computer control step record',
-    reads:
-      'Nothing from other apps: only the kind of step Métis took there (press, focus, type, select), whether it worked, and when.',
-    storedAt: 'Métis app data on this Mac, one small file for each signed-in owner.',
-    privacyClass: 'P1',
-    leavesDevice: 'never',
-    leavesDeviceDetail: '',
-    retention: 'The latest 200 steps are kept.',
-    howToDelete: 'Erase in Settings › Meetings › Your data removes it together with the rest of your data.',
-    userDataEntries: ['computer-control-receipts'],
-    evidence: ['src/main/computer-control/receipt-log']
-  },
-  {
-    id: 'suggestions',
-    kind: 'personal',
-    title: 'Suggestions',
-    reads: 'Suggestions Métis prepares from sources you already allowed, and which ones you acted on.',
-    storedAt: 'Métis app data on this Mac, sealed, one file for each signed-in owner.',
-    privacyClass: 'P2',
-    leavesDevice: 'never',
-    leavesDeviceDetail: '',
-    retention: NOT_YET_STATED,
-    howToDelete: 'Erase in Settings › Meetings › Your data removes it together with the rest of your data.',
-    userDataEntries: ['suggestions'],
-    evidence: ['src/main/lifecycle/suggestions-wiring']
-  },
-  {
     id: 'connected-tools',
     kind: 'personal',
     title: 'Connected tools',
@@ -338,20 +328,6 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     howToDelete: 'Erase in Settings › Meetings › Your data removes connected accounts and queued actions.',
     userDataEntries: ['connector-accounts', 'mcp-push-queue.json'],
     evidence: ['src/main/features/connectors/account-store', 'src/main/mcp/pushQueue']
-  },
-  {
-    id: 'meeting-send-consent',
-    kind: 'personal',
-    title: 'Send choices',
-    reads: 'Whether you agreed to send each meeting to a model or a tool. The choice stays on this Mac.',
-    storedAt: ON_THIS_MAC,
-    privacyClass: 'P2',
-    leavesDevice: 'never',
-    leavesDeviceDetail: '',
-    retention: 'Kept until you erase your data.',
-    howToDelete: 'Erase in Settings › Meetings › Your data removes these choices.',
-    userDataEntries: ['meeting-send-consent.json'],
-    evidence: ['src/main/meeting-send-consent']
   },
   {
     id: 'custom-mcp',
@@ -370,22 +346,6 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     evidence: ['src/main/features/custom-mcp/registry']
   },
   {
-    id: 'm365-research',
-    kind: 'personal',
-    title: 'Microsoft 365 research source',
-    reads: 'Whether Microsoft 365 is connected and which read permissions were granted. No messages, files or tokens.',
-    storedAt: ON_THIS_MAC,
-    privacyClass: 'P2',
-    leavesDevice: 'on-your-action',
-    leavesDeviceDetail:
-      'Ask does not use Microsoft 365 in this version, so your questions and Microsoft 365 content are not sent to graph.microsoft.com. Connecting signs you in with Microsoft and saves which read permissions (Mail.Read, Calendars.Read, Files.Read) were granted. Nothing is written.',
-    retention: 'Kept until you disconnect, sign out or erase your data.',
-    howToDelete:
-      'Choose Disconnect for Microsoft 365 in Settings, sign out, or Erase in Settings › Meetings › Your data.',
-    userDataEntries: ['m365-research.json'],
-    evidence: ['src/main/features/m365/m365-state-store']
-  },
-  {
     id: 'desktop-tasks',
     kind: 'personal',
     title: 'Desktop tasks',
@@ -396,8 +356,8 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     leavesDeviceDetail: '',
     retention: NOT_YET_STATED,
     howToDelete: 'Erase in Settings › Meetings › Your data deletes task history and acknowledgements.',
-    userDataEntries: ['desktop-action-tasks.bin', 'desktop-action-acks.json', 'task-browser-disclosure.txt'],
-    evidence: ['src/main/tasks/desktop-action-task-runtime', 'src/main/task-browser/task-browser-runtime']
+    userDataEntries: ['desktop-action-tasks.bin', 'desktop-action-acks.json'],
+    evidence: ['src/main/tasks/desktop-action-task-runtime']
   },
   {
     id: 'usage-and-logs',
@@ -471,7 +431,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
   {
     id: 'sign-in-and-keys',
     kind: 'secret',
-    title: 'Sign-in and keys',
+    title: 'Your sign-in, license and service keys',
     reads: 'Your sign-in session, license and the keys Métis uses to reach services.',
     storedAt: 'Métis app data on this Mac; the sign-in session is encrypted.',
     privacyClass: 'P4',
@@ -499,20 +459,6 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     ]
   },
   {
-    id: 'handoff-replay-guard',
-    kind: 'app-component',
-    title: 'Link handoff replay guard',
-    reads: 'Nothing personal: the one-time codes of metis:// links Métis already accepted, and when each expires.',
-    storedAt: ON_THIS_MAC,
-    privacyClass: 'P0',
-    leavesDevice: 'never',
-    leavesDeviceDetail: '',
-    retention: 'Each code is kept until it expires.',
-    howToDelete: NOT_YET_STATED,
-    userDataEntries: ['handoff-nonces.json'],
-    evidence: ['src/main/features/handoff/handoff-wiring']
-  },
-  {
     id: 'startup-probe',
     kind: 'app-component',
     title: 'Startup write check',
@@ -526,6 +472,69 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     howToDelete: 'Nothing to delete: Métis removes it itself.',
     userDataEntries: ['.startup-probe'],
     evidence: ['src/main/lifecycle/startup-reason']
+  },
+  {
+    id: 'teams-notice-told',
+    kind: 'app-component',
+    title: 'Teams notice memory',
+    reads:
+      'A one-way hash of a Teams chat already given the notes notice, and the time, so that chat is not told again.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P1',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: '7 days, then the hash is removed.',
+    howToDelete: 'Erase in Settings › Meetings › Your data.',
+    userDataEntries: ['teams-notice-told.json'],
+    evidence: ['src/main/teams-meeting-notice']
+  },
+  {
+    id: 'teams-presence-active',
+    kind: 'app-component',
+    title: 'Teams presence active session',
+    reads:
+      'The thread id and request id of an active Teams presence join so Métis can leave cleanly after a stop or crash.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P1',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Removed as soon as the leave request is confirmed.',
+    howToDelete: 'Erase in Settings › Meetings › Your data.',
+    userDataEntries: ['teams-presence-active.json'],
+    evidence: ['src/main/teams-meeting-presence']
+  },
+  {
+    id: 'teams-transcripts-synced',
+    kind: 'app-component',
+    title: 'Teams transcript sync memory',
+    reads:
+      'One-way hashes of Teams meeting transcripts already imported, with sync timestamps, so they are not imported twice.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P1',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Up to 1,000 recent sync hashes kept until overwritten or erased.',
+    howToDelete: 'Erase in Settings › Meetings › Your data.',
+    userDataEntries: ['teams-transcripts-synced.json'],
+    evidence: ['src/main/teams-transcript-sync']
+  },
+  {
+    id: 'cli-login-memory',
+    kind: 'app-component',
+    title: 'CLI login memory',
+    reads:
+      'Which command-line sign-ins were already offered (provider ids only), plus a usage-limit ' +
+      'reset time and the provider plain limit text.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P1',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention:
+      'Kept while that CLI stays signed in, including after Disconnect. ' +
+      'Removed when that CLI is signed out or missing. A usage limit drops after its reset time.',
+    howToDelete: 'Sign out or remove that CLI to drop its offer. Delete Métis app data to remove both files.',
+    userDataEntries: ['cli-autoselect.json', 'cli-limits.json'],
+    evidence: ['src/main/cli-autoselect-wiring', 'src/main/llm/cli-limit-store']
   },
   {
     id: 'app-components',
@@ -542,11 +551,13 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     userDataEntries: [
       'asr-models',
       'local-llm',
+      'models',
       'speech-packs',
+      'voxtral-audio',
+      'whisper-sherpa',
       'managed-node',
       'managed-cli',
-      // No 'vcredist': since the vc_redist fix the installer is run from the app bundle only and nothing is written
-      // under userData for it (src/main/managed-node.ts vcredistExePath).
+      'vcredist',
       'skills-overrides',
       'run',
       'component-offload-receipts.json',
@@ -557,11 +568,41 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
       'src/main/features/components/speech-pack/auto-backup',
       'src/main/features/components/speech-pack/speech-backup-state',
       'src/main/asr-model-download',
+      'src/main/voxtral-provisioner',
+      'src/main/whisper-device-provisioner',
       'src/main/llm/local-models',
       'src/main/managed-node',
       'src/main/cli-installer',
       'src/main/infra/process/registry'
     ]
+  },
+  {
+    id: 'feedback-reports',
+    kind: 'personal',
+    title: 'Feedback reports',
+    reads: 'The note, screenshot and diagnostics you choose to send.',
+    storedAt: 'Encrypted in Métis app data on this Mac until you send or erase it.',
+    privacyClass: 'P2',
+    leavesDevice: 'on-your-action',
+    leavesDeviceDetail: 'A report leaves this Mac only when you choose Send.',
+    retention: 'Queued reports: up to 14 days, at most 5.',
+    howToDelete: 'Erase in Settings › Meetings › Your data removes queued reports from this Mac.',
+    userDataEntries: ['feedback-outbox'],
+    evidence: ['src/main/features/feedback/outbox']
+  },
+  {
+    id: 'feedback-tickets',
+    kind: 'personal',
+    title: 'Feedback tickets',
+    reads: 'Redacted feedback ticket records and approved task manifests created when you send a report.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P2',
+    leavesDevice: 'on-your-action',
+    leavesDeviceDetail: 'A ticket summary and redacted bundle are shared only when you send the drafted email.',
+    retention: NOT_YET_STATED,
+    howToDelete: 'Erase in Settings › Meetings › Your data removes local feedback tickets from this Mac.',
+    userDataEntries: ['feedback-tickets'],
+    evidence: ['src/main/features/feedback/ticket-email-dispatch', 'src/main/features/feedback/approve-ticket']
   }
 ]
 

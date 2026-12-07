@@ -26,19 +26,21 @@ describe('importedTranscriptText preserves diarization names for the recap promp
 })
 
 describe('ASR echo defense returns echo:true so the renderer can act (Parakeet / Apple / Whisper)', () => {
+  const feedSrc = ipcModuleSource('asr-feed-ipc')
+
   it('parakeetFeed and appleSpeechFeed return { text: "", echo: true } on operator bleed', () => {
-    expect(indexSrc).toMatch(/if \(label\?\.echo\) return \{ text: '', echo: true \}/)
+    expect(feedSrc).toMatch(/if \(label\?\.echo\) return \{ text: '', echo: true \}/)
   })
 
   it('speakerEmbed returns { echo: true } so Whisper can drop the already-committed THEM line', () => {
-    const start = indexSrc.indexOf('ipcMain.handle(IPC.speakerEmbed')
-    const body = indexSrc.slice(start, start + 1200)
+    const start = feedSrc.indexOf('ipcMain.handle(IPC.speakerEmbed')
+    const body = feedSrc.slice(start, start + 1200)
     expect(body).toMatch(/if \(label\?\.echo\) return \{ echo: true/)
   })
 })
 
 // Live partial-output preservation and non-success outcomes are executed in live-completion.test.ts
-// (including >200 characters, Dust EOF, network failure, CLI timeout and real hedge ownership), with
+// (including >200 characters, Dust EOF, network failure and CLI timeout), with
 // renderer composition in components/live-completion.test.tsx and state.useAsk.test.ts. The old source
 // assertion requiring a >=200-character error to emit streamDone encoded the false-success defect.
 

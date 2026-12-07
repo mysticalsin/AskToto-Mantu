@@ -18,7 +18,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 
 describe('one STT provider enum', () => {
   it('derives every provider list from the single canonical list', () => {
-    expect([...STT_CLOUD_PROVIDER_IDS]).toEqual(['deepgram-nova3', 'cloudflare-nova3', 'soniox'])
+    expect([...STT_CLOUD_PROVIDER_IDS]).toEqual(['deepgram-nova3', 'cloudflare-nova3'])
     for (const id of BROKERED_STT_PROVIDER_IDS) expect(STT_CLOUD_PROVIDER_IDS).toContain(id)
     for (const id of DIRECT_STT_PROVIDER_IDS) expect(STT_CLOUD_PROVIDER_IDS).toContain(id)
     expect([...CloudSpeechEngineSchema.options]).toEqual([...BROKERED_STT_PROVIDER_IDS])
@@ -29,11 +29,10 @@ describe('one STT provider enum', () => {
 
   it('keeps the persisted and wire values unchanged', () => {
     expect([...CloudSpeechEngineSchema.options]).toEqual(['deepgram-nova3', 'cloudflare-nova3'])
-    expect([...CLOUD_STT_PROVIDERS]).toEqual(['cloudflare-nova3', 'soniox', 'unconfigured'])
+    expect([...CLOUD_STT_PROVIDERS]).toEqual(['cloudflare-nova3', 'unconfigured'])
     expect([...SpeechEngineIdSchema.options]).toEqual([
       'deepgram-nova3',
       'cloudflare-nova3',
-      'soniox',
       'parakeet',
       'whisper',
       'apple'
@@ -68,11 +67,24 @@ describe('resolvedIdentity', () => {
     expect(SttResolvedIdentitySchema.safeParse(identity).success).toBe(true)
   })
 
-  it('keeps the two Nova-3 routes distinct and names no guessed Soniox model', () => {
+  it('keeps the two Nova-3 routes distinct', () => {
     expect(sttResolvedIdentity({ provider: 'deepgram-nova3', transport: 'broker-v1', account: null }).model).toBe(
       'nova-3'
     )
-    expect(sttResolvedIdentity({ provider: 'soniox', transport: 'direct-token', account: null }).model).toBeNull()
+    expect(
+      sttResolvedIdentity({ provider: 'cloudflare-nova3', transport: 'direct-token', account: null }).model
+    ).toBe('@cf/deepgram/nova-3')
+  })
+
+  it('rejects a retired provider id', () => {
+    expect(
+      SttResolvedIdentitySchema.safeParse({
+        provider: 'soniox',
+        transport: 'direct-token',
+        account: null,
+        model: null
+      }).success
+    ).toBe(false)
   })
 
   it('rejects unknown keys and an unknown transport', () => {
@@ -115,7 +127,7 @@ describe('legacy direct-token gate', () => {
     expect(directTokenBlockedForManagedProfile('cloudflare-nova3', false)).toBe(false)
   })
 
-  it('does not gate the provider key seat or an unconfigured provider (ASSUMED: Soniox has no brokered route)', () => {
+  it('does not treat a retired id or an unconfigured provider as the direct Cloudflare token', () => {
     expect(directTokenBlockedForManagedProfile('soniox', true)).toBe(false)
     expect(directTokenBlockedForManagedProfile('unconfigured', true)).toBe(false)
   })

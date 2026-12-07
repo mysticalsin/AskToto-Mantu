@@ -48,7 +48,7 @@ export function RowStatusChip({
     <span
       title={status.title}
       role={status.live ? 'status' : undefined}
-      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] ${TONE_CLASS[status.tone]}`}
+      className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] ${TONE_CLASS[status.tone]}`}
     >
       {status.label}
     </span>

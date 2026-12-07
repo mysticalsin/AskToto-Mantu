@@ -10,7 +10,7 @@ export type BackupControl = Extract<
 >
 
 export const BACKUP_CONTROL_LABEL: Record<BackupControl, string> = {
-  'backup-retry': 'Retry now',
+  'backup-retry': 'Try again',
   'backup-enable': 'Turn on',
   'backup-disable': 'Turn off'
 }
@@ -20,23 +20,34 @@ const clock = (ms: number): string => new Date(ms).toLocaleTimeString([], { hour
 export function backupMessage(backup: SpeechBackupSnapshot, formatTime: (ms: number) => string = clock): string | null {
   const at = backup.nextAttemptAt === null ? 'soon' : `at ${formatTime(backup.nextAttemptAt)}`
   switch (backup.state) {
-    case 'waiting':
+    case 'waiting': {
+      if (backup.bytesTotal > 0 && backup.bytesDone > 0) {
+        const percent = Math.floor((100 * backup.bytesDone) / backup.bytesTotal)
+        return `On-device speech: waiting to download (${percent}%).`
+      }
+      return 'On-device speech: waiting to download.'
+    }
     case 'downloading': {
       const percent = backup.bytesTotal > 0 ? Math.floor((100 * backup.bytesDone) / backup.bytesTotal) : 0
-      return `On-device backup: downloading (${percent}%). Cloud speech is used for meetings. If cloud speech isn't available, Métis switches to on-device speech once this finishes.`
+      return (
+        `On-device speech: downloading (${percent}%). Listen starts on this computer once it finishes, ` +
+        'and it also covers meetings if cloud speech is ever unavailable.'
+      )
     }
     case 'verifying':
       return 'On-device backup: checking the downloaded files.'
     case 'ready':
-      return "On-device backup: ready. If cloud speech isn't available, meetings continue on this computer."
+      return "On-device speech: ready. Meetings are transcribed on this computer, offline too."
     case 'retrying':
       return `On-device backup: download paused, retrying ${at}.`
     case 'failed':
       return `On-device backup: couldn't finish. Retrying ${at}.`
-    case 'needs-space':
-      return backup.requiredBytes === undefined
-        ? 'On-device backup: needs more free space.'
-        : `On-device backup: needs ${(backup.requiredBytes / 1024 ** 3).toFixed(1)} GB of free space.`
+    case 'needs-space': {
+      if (backup.requiredBytes === undefined) return 'On-device backup: needs more free space.'
+      const need = `On-device backup: needs ${(backup.requiredBytes / 1024 ** 3).toFixed(1)} GB of free space.`
+      if (backup.freeBytes === undefined) return need
+      return `${need} ${(backup.freeBytes / 1024 ** 3).toFixed(1)} GB is free.`
+    }
     case 'blocked-by-policy':
       return 'On-device backup is turned off by your organization.'
     case 'off':
@@ -50,14 +61,14 @@ export function backupControls(backup: SpeechBackupSnapshot): BackupControl[] {
   switch (backup.state) {
     case 'retrying':
     case 'failed':
+    case 'waiting':
+    case 'needs-space':
       return ['backup-retry', 'backup-disable']
     case 'off':
       return ['backup-enable']
-    case 'waiting':
     case 'downloading':
     case 'verifying':
     case 'ready':
-    case 'needs-space':
       return ['backup-disable']
     default:
       return []
@@ -69,6 +80,13 @@ export function parakeetOptionLabel(lean: boolean, backup: SpeechBackupSnapshot 
   return lean && backup?.state !== 'ready'
     ? 'Parakeet · on-device backup (not ready yet)'
     : 'Parakeet · European languages'
+}
+
+/** The engine selector's Apple Speech entry: the macOS recognizer exists only on a Mac, so Windows cannot pick it. */
+export function appleSpeechOption(windows: boolean): { label: string; disabled: boolean } {
+  return windows
+    ? { label: 'Apple Speech · only on a Mac', disabled: true }
+    : { label: 'Apple Speech · on-device', disabled: false }
 }
 
 export async function runBackupControl(

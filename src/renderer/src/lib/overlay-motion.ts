@@ -75,7 +75,8 @@ export function overlayHideParkedClassName(spring: OverlaySpring, revealed: bool
 
 /** Circle/Jarvis expand to the Ask bar. Bar-circle ease-spring only. Not Hide/Island overlay-spring. */
 export type CircleRestSpring = 'idle' | 'expand' | 'collapse'
-export const CIRCLE_REST_EXPAND_MS = 420
+/** Top of the 320-380ms band. overlay-motion.css must use this same duration. */
+export const CIRCLE_REST_EXPAND_MS = 380
 export const CIRCLE_REST_COLLAPSE_MS = 340
 
 export function circleRestSpringAfterExpand(reducedMotion: boolean): CircleRestSpring {

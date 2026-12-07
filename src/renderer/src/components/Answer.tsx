@@ -1,4 +1,4 @@
-import { memo, useState } from 'react'
+import { memo, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import {
   Copy,
   Check,
@@ -10,16 +10,19 @@ import {
   ThumbsDown,
   Eye,
   EyeOff,
+  MoreHorizontal,
   X
 } from 'lucide-react'
 import { PROVIDERS, type ProviderId } from '@shared/providers'
 import { isScreenCapturePermissionError, needsAppRelaunchForScreenCapture } from '@shared/screen-capture'
+import { isSetupPrompt } from '@shared/quick-actions'
 import { Markdown } from './Markdown'
 import { TextButton } from './ui'
 import { AgentStatus } from './AgentStatus'
 import { ArtifactChips, saveNoteForTurn } from './ArtifactChips'
 import { LinkFailureNotice } from './LinkFailureNotice'
-import { copyText } from '../lib/copy-text'
+import { KeepOpenButton } from './KeepOpenButton'
+import { copyText, markdownToPlainText } from '../lib/copy-text'
 import { useFlash } from '../lib/useFlash'
 import { OtherModeNote } from './OtherModeNote'
 import { accelLabel } from '../lib/keys'
@@ -50,28 +53,199 @@ function parseVerdict(text: string): { key: string; rest: string } | null {
   return { key: m[1].toUpperCase(), rest: text.slice((m.index ?? 0) + m[0].length).replace(/^[\s:.-]*/, '') }
 }
 
-/** Turn a raw provider error into one actionable line of recovery coaching (section B failure states). */
-function errorHint(error: string): string | null {
+/** What fixes an error: a visit to Settings, or simply trying again. */
+type ErrorFix = 'settings' | 'retry'
+
+/** Turn a raw provider error into one plain sentence and the one thing that fixes it (section B failure
+ *  states). The raw message is kept so it can sit behind a Details disclosure. */
+function errorHint(error: string): { sentence: string; fix: ErrorFix } | null {
   const e = error.toLowerCase()
   // No hint for main's Dust reconnect message (index.ts: "Open Settings and reconnect Dust once"): the
   // remedy is already complete, and the key hint below would send the user to re-enter an OAuth token the
-  // Dust CLI minted — one they never typed and cannot re-paste.
+  // Dust CLI minted, one they never typed and cannot re-paste.
   if (/dust session expired/.test(e)) return null
   if (/rate.?limit|\b429\b|too many request/.test(e))
-    return 'The provider is rate-limiting you. Wait a moment, or switch providers in Settings.'
+    return { sentence: 'The provider is rate-limiting requests. Wait a moment, then retry.', fix: 'retry' }
   // `expired` must carry key/api/token context: on its own it also matches a session/OAuth expiry, whose
   // fix is a reconnect, not a key edit.
   if (/invalid.*(key|api)|incorrect api key|unauthor|\b401\b|(api|key|token).*expired|expired.*(api|key|token)/.test(e))
-    return 'Your API key may be invalid or expired. Update it in Settings → AI.'
+    return { sentence: 'Your API key may be invalid or expired.', fix: 'settings' }
   if (/timed out|timeout|no response/.test(e))
-    return 'The model took too long. Retry, or pick a faster tier in Settings → Thinking mode.'
+    return { sentence: 'The model took too long to answer. Try again.', fix: 'retry' }
   if (/network|fetch failed|enotfound|econnrefused|getaddrinfo|offline|dns/.test(e))
-    return 'Looks like a network problem. Check your connection, then retry.'
+    return { sentence: 'Looks like a network problem. Check your connection, then retry.', fix: 'retry' }
   if (/quota|insufficient|billing|credit|payment/.test(e))
-    return 'The provider reports a quota or billing issue. Check your account, or switch providers in Settings.'
-  // No hint for the vision/screenshot case: the raw error ("… can't read screenshots. Switch to Claude
-  // or GPT in Settings, or ask without a screen capture.") is already complete — a hint duplicates it.
+    return { sentence: 'The provider reports a quota or billing issue.', fix: 'settings' }
+  // An unrecognized error keeps the raw message. There is no screenshot-model hint to add.
   return null
+}
+
+/** The error card's content: one sentence, at most one fix, and the raw message when a plainer sentence
+ *  replaced it. A setup prompt is not a failure, so it is flagged to render without the red treatment. */
+function describeError(error: string): { sentence: string; detail: string | null; fix: ErrorFix; setup: boolean } {
+  // A provider limit is a status the person waits out or routes around, not a failure of this answer: quiet status line.
+  if (/ is at its cap \(| is out of credit:| hit its usage limit| is rate-limited right now/.test(error))
+    return { sentence: error, detail: null, fix: 'settings', setup: true }
+  if (isSetupPrompt(error)) return { sentence: error, detail: null, fix: 'settings', setup: true }
+  const hint = errorHint(error)
+  if (hint) return { sentence: hint.sentence, detail: error, fix: hint.fix, setup: false }
+  return {
+    sentence: error,
+    detail: null,
+    fix: /settings|api key|sign in|set up|connect/i.test(error) ? 'settings' : 'retry',
+    setup: false
+  }
+}
+
+const MENU_ITEM = [
+  'no-drag focus-ring flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-[11px]',
+  'text-[color:var(--color-ink-2)] hover:bg-white/10 hover:text-[color:var(--color-ink)]'
+].join(' ')
+
+/** One secondary menu for the actions that are not Copy. Stays in the tree while closed so the items
+ *  remain one menu, and `hidden` keeps them out of the tab and pointer order until it is opened. */
+function AnswerActionsMenu({ children }: { children: ReactNode }): JSX.Element {
+  const [open, setOpen] = useState(false)
+  const menuId = useId()
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const close = (): void => {
+    setOpen(false)
+    triggerRef.current?.focus()
+  }
+  useEffect(() => {
+    if (!open) return
+    const first = menuRef.current?.querySelector('button') as HTMLButtonElement | null
+    first?.focus()
+    const onPointer = (event: Event): void => {
+      const target = event.target
+      if (!(target instanceof Node)) return
+      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return
+      setOpen(false)
+    }
+    document.addEventListener('mousedown', onPointer)
+    return () => document.removeEventListener('mousedown', onPointer)
+  }, [open])
+  return (
+    <div className="relative">
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={menuId}
+        aria-label="More actions"
+        onClick={() => setOpen((value) => !value)}
+        className={[
+          'no-drag focus-ring flex items-center rounded-md p-1 text-[11px]',
+          'text-[color:var(--color-ink-3)] hover:bg-white/10 hover:text-[color:var(--color-ink)]'
+        ].join(' ')}
+      >
+        <MoreHorizontal size={13} />
+      </button>
+      <div
+        ref={menuRef}
+        id={menuId}
+        role="menu"
+        aria-label="More actions"
+        hidden={!open}
+        onClick={close}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') {
+            event.stopPropagation()
+            close()
+            return
+          }
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+          const items = [...event.currentTarget.querySelectorAll('button')] as HTMLButtonElement[]
+          if (items.length === 0) return
+          event.preventDefault()
+          const at = items.indexOf(document.activeElement as HTMLButtonElement)
+          const step = event.key === 'ArrowDown' ? 1 : -1
+          const next = at < 0 ? (step > 0 ? 0 : items.length - 1) : (at + step + items.length) % items.length
+          items[next]?.focus()
+        }}
+        className={[
+          'absolute bottom-full left-0 z-20 mb-1 flex min-w-[9.5rem] flex-col gap-0.5 rounded-lg border p-1 shadow-lg',
+          'border-[var(--color-hair-soft)] bg-[var(--glass-fill-strong)]'
+        ].join(' ')}
+      >
+        {children}
+      </div>
+    </div>
+  )
+}
+
+function AnswerMenuItem({
+  icon: Icon,
+  title,
+  onClick,
+  iconClass,
+  children
+}: {
+  icon: typeof Copy
+  title?: string
+  onClick: () => void
+  iconClass?: string
+  children: ReactNode
+}): JSX.Element {
+  return (
+    <button type="button" role="menuitem" title={title} onClick={onClick} className={MENU_ITEM}>
+      <Icon size={11} className={iconClass} />
+      {children}
+    </button>
+  )
+}
+
+/** The reply is the panel body: 13px, larger than every other text class in the card. */
+function AnswerBody({
+  text,
+  streaming,
+  kind,
+  appear
+}: {
+  text: string
+  streaming: boolean
+  kind?: 'answer' | 'factcheck'
+  appear?: boolean
+}): JSX.Element {
+  const verdict = kind === 'factcheck' ? parseVerdict(text) : null
+  return (
+    <div
+      className={['text-[13px]', appear ? 'develop-in' : ''].filter(Boolean).join(' ')}
+      data-answer-reply=""
+      aria-live="polite"
+      aria-atomic="false"
+      aria-busy={streaming}
+    >
+      {verdict ? (
+        <div className="flex flex-col gap-2">
+          <span
+            className={[
+              'inline-flex w-fit items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] font-semibold',
+              VERDICTS[verdict.key].chip
+            ].join(' ')}
+          >
+            {VERDICTS[verdict.key].label}
+          </span>
+          <Markdown>{verdict.rest}</Markdown>
+        </div>
+      ) : kind === 'factcheck' && streaming ? (
+        // Hide the raw "VERDICT:" scaffold until the verdict word streams in and parses.
+        <AgentStatus kind="working" size="inline" caption />
+      ) : (
+        <Markdown>{text}</Markdown>
+      )}
+      {streaming && (
+        <span
+          className={[
+            'ml-0.5 inline-block h-[14px] w-[6px] translate-y-[2px] animate-pulse rounded-[1px]',
+            'bg-[var(--color-accent)] align-middle'
+          ].join(' ')}
+        />
+      )}
+    </div>
+  )
 }
 
 export const Answer = memo(function Answer({
@@ -86,11 +260,17 @@ export const Answer = memo(function Answer({
   usedScreen,
   modeId,
   provider,
+  instant,
+  cached,
+  savedTokens,
+  awaitingFirst,
   onRetry,
+  onOpenSettings,
   onGoDeeper,
   captureAccel,
   askId,
-  variant = 'default'
+  variant = 'default',
+  completion
 }: {
   text: string
   streaming: boolean
@@ -112,7 +292,17 @@ export const Answer = memo(function Answer({
   /** Who is answering (from streamMeta) — names the brain in the waiting state instead of an anonymous
    *  spinner ("Asking your Dust agent…"). */
   provider?: ProviderId
+  /** Computed on this device. No byline: an instant answer is never credited to a provider. */
+  instant?: boolean
+  /** Served from the local general-question cache at 0 LLM tokens. */
+  cached?: boolean
+  /** Estimated LLM tokens saved on this cache hit. */
+  savedTokens?: number
+  /** First output of this ask not in yet: show Thinking, never the previous answer's text. */
+  awaitingFirst?: boolean
   onRetry?: () => void
+  /** Opens Settings where an error or setup prompt can be fixed. The card shows its action only when given. */
+  onOpenSettings?: () => void
   onGoDeeper?: () => void
   /** The LIVE, resolved screen-capture accelerator (settings.shortcuts.capture, or the shipped default),
    *  passed down from App so this empty-state hint never shows a stale/hardcoded binding once the user
@@ -124,6 +314,8 @@ export const Answer = memo(function Answer({
   askId?: string
   /** The right-edge dock has a fixed narrow reading surface; its footer must wrap inside that surface. */
   variant?: 'default' | 'sidecar'
+  /** How the run ended (answerEnding): 'stopped' is a stop the person asked for; 'incomplete' without an error is a cancel the app made. */
+  completion?: 'pending' | 'complete' | 'incomplete' | 'stopped'
 }): JSX.Element {
   const [copied, flashCopied] = useFlash(1500)
   const [copyError, setCopyError] = useState<string | null>(null)
@@ -133,7 +325,7 @@ export const Answer = memo(function Answer({
   const [artifactRefresh, setArtifactRefresh] = useState(0)
 
   // First-token wait. The orb is the liveness signal — no elapsed-time coaching.
-  const thinking = !text && streaming
+  const thinking = streaming && (!text || !!awaitingFirst)
   const containerClass = [
     'answer flex flex-col gap-2',
     variant === 'sidecar' ? 'answer--sidecar' : 'fade-up mx-auto max-w-[620px]'
@@ -175,21 +367,26 @@ export const Answer = memo(function Answer({
       <Eye size={12} /> Viewed screen
     </div>
   ) : display ? (
-    <div className="rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.03] px-3 py-2 text-[13px] font-medium text-[color:var(--color-ink)] break-words">
+    <div
+      className={[
+        'rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.03] px-3 py-2',
+        'text-[12px] font-medium text-[color:var(--color-ink)] break-words'
+      ].join(' ')}
+    >
       {kind === 'factcheck' && (
         <>
-          <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
+          <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
             <ShieldCheck size={11} /> Fact-check
           </div>
           {/* Persistent caveat: the app has no web search, so a verdict is the model's parametric
               knowledge, not a verified lookup — this must not read as "checked against the web". */}
-          <div className="mb-1 text-[10px] font-normal normal-case tracking-normal text-[color:var(--color-ink-3)]">
+          <div className="mb-1 text-[11px] font-normal normal-case tracking-normal text-[color:var(--color-ink-3)]">
             AI-inferred from the model&apos;s knowledge, not a web lookup. Verify anything important.
           </div>
         </>
       )}
       {usedScreen && (
-        <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
+        <div className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
           <Eye size={11} /> Viewed screen
         </div>
       )}
@@ -251,26 +448,68 @@ export const Answer = memo(function Answer({
   // previous answer on screen until the new request's first chunk lands, so from the second ask of a session
   // onward `thinking` is false and an attribution rendered only there is never seen again — precisely when a
   // silent failover has re-routed the ask to a provider other than the one Settings still shows as active.
-  const who = provider === 'dust' ? 'your Dust agent' : provider ? PROVIDERS[provider]?.label : undefined
+  const who =
+    instant || cached
+      ? undefined
+      : provider === 'dust'
+        ? 'your Dust agent'
+        : provider
+          ? PROVIDERS[provider]?.label
+          : undefined
   // Byline on the answer itself: names the brain that actually produced this text, so a failover away from
   // the configured provider is visible instead of silent, and a request streaming under a stale previous
-  // answer still says who is working on it.
-  const attribution = who ? (
-    <div className="flex items-center gap-1.5 text-[11px] text-[color:var(--color-ink-3)]">
-      {streaming ? (
-        <AgentStatus kind="working" size="inline" caption />
-      ) : (
-        <>
-          <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent)]" />
-          Answered by {who}
-        </>
-      )}
-    </div>
-  ) : null
+  // answer still says who is working on it. An instant answer has no byline and never names a provider.
+  // A run the person stopped is never credited as an answer: only a finished one reads "Answered by".
+  const stopped = completion === 'stopped' && !streaming && !error
+  const partial = completion === 'incomplete' && !streaming && !error
+  const attribution =
+    who || cached || stopped || partial || (streaming && instant) ? (
+      <div
+        role={stopped ? 'status' : undefined}
+        className="flex items-center gap-1.5 text-[11px] text-[color:var(--color-ink-3)]"
+      >
+        {streaming ? (
+          <AgentStatus kind="working" size="inline" caption />
+        ) : stopped || partial ? (
+          stopped ? (
+            'Stopped. Partial answer.'
+          ) : (
+            'Partial answer.'
+          )
+        ) : cached ? (
+          <>
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-success)]" />
+            <span
+              title={
+                savedTokens && savedTokens > 0
+                  ? `Reused local general answer (~${savedTokens.toLocaleString()} LLM tokens saved)`
+                  : 'Reused local general answer (0 LLM tokens)'
+              }
+            >
+              Cached · 0 LLM tokens
+            </span>
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="no-drag focus-ring ml-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[color:var(--color-ink-2)] hover:bg-white/10 hover:text-[color:var(--color-ink)]"
+              >
+                Ask fresh
+              </button>
+            )}
+          </>
+        ) : (
+          <>
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent)]" />
+            Answered by {who}
+          </>
+        )}
+      </div>
+    ) : null
 
   const copy = (): void => {
     if (!text) return
-    void copyText(text, navigator.clipboard).then((failure) => {
+    void copyText(markdownToPlainText(text), navigator.clipboard).then((failure) => {
       if (failure) {
         setCopyError(failure)
         return
@@ -280,7 +519,8 @@ export const Answer = memo(function Answer({
     })
   }
 
-  const footer =
+  // `showRetry` is false on an error card: its own single action is the retry, so the footer never repeats it.
+  const buildFooter = (showRetry: boolean): JSX.Element | null =>
     !streaming && (text || error) ? (
       <div className="answer__footer mt-1 flex flex-col gap-1.5">
         <div className="answer__footer-row flex items-center gap-1.5">
@@ -288,27 +528,35 @@ export const Answer = memo(function Answer({
             {copied ? <Check size={11} className="text-[var(--color-success)]" /> : <Copy size={11} />}
             {copied ? 'Copied' : 'Copy'}
           </TextButton>
-          {text && (
-            <TextButton onClick={saveNote} title="Save this answer as a markdown note">
-              {saved ? <Check size={11} className="text-[var(--color-success)]" /> : <FileDown size={11} />}
-              {saved ? 'Saved' : 'Save note'}
-            </TextButton>
-          )}
-          {onRetry && (
-            <TextButton icon={RefreshCw} onClick={onRetry}>
-              Retry
-            </TextButton>
-          )}
-          {text && onGoDeeper && kind !== 'factcheck' && (
-            <TextButton icon={ChevronsDown} onClick={onGoDeeper} title="Re-answer with more depth and detail">
-              Go deeper
-            </TextButton>
-          )}
+          <AnswerActionsMenu>
+            {text && (
+              <AnswerMenuItem
+                icon={saved ? Check : FileDown}
+                title="Save this answer as a markdown note"
+                onClick={saveNote}
+                iconClass={saved ? 'text-[var(--color-success)]' : undefined}
+              >
+                {saved ? 'Saved' : 'Save note'}
+              </AnswerMenuItem>
+            )}
+            {showRetry && onRetry && (
+              <AnswerMenuItem icon={RefreshCw} onClick={onRetry}>
+                Retry
+              </AnswerMenuItem>
+            )}
+            {text && onGoDeeper && kind !== 'factcheck' && (
+              <AnswerMenuItem icon={ChevronsDown} title="Re-answer with more depth and detail" onClick={onGoDeeper}>
+                Go deeper
+              </AnswerMenuItem>
+            )}
+            <KeepOpenButton />
+          </AnswerActionsMenu>
           {text && (
             <div className="ml-auto flex items-center gap-0.5" title="Was this useful?">
               <button
                 type="button"
                 aria-label="Good answer"
+                aria-pressed={rated === 'up'}
                 onClick={() => rate('up')}
                 className={[
                   'no-drag focus-ring flex items-center rounded-md p-1 transition-colors',
@@ -322,6 +570,7 @@ export const Answer = memo(function Answer({
               <button
                 type="button"
                 aria-label="Bad answer"
+                aria-pressed={rated === 'down'}
                 onClick={() => rate('down')}
                 className={[
                   'no-drag focus-ring flex items-center rounded-md p-1 transition-colors',
@@ -355,33 +604,59 @@ export const Answer = memo(function Answer({
         )}
       </div>
     ) : null
+  const footer = buildFooter(true)
 
   if (error) {
-    const hint = errorHint(error)
+    const { sentence, detail, fix, setup } = describeError(error)
+    const run = fix === 'settings' ? onOpenSettings : onRetry
+    const actionLabel = fix === 'settings' ? 'Open Settings' : 'Retry'
     return (
       <div className={containerClass}>
         {header}
         {notice}
-        {/* state.ts preserves any partial answer captured before the error — show it (same markdown
-            rendering as the normal path) so the user isn't left staring at a red box that hides real,
-            already-streamed content the footer's Copy button can still copy. */}
+        {/* state.ts preserves any partial answer captured before the error. Show it (same markdown
+            rendering as the normal path) with its own footer, above the card, so the user isn't left
+            staring at a red box that hides real, already-streamed content they can still copy. */}
         {text && (
-          <div aria-live="polite" aria-atomic="false">
-            <Markdown>{text}</Markdown>
-          </div>
-        )}
-        <div
-          role="alert"
-          className="rounded-lg border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-2.5 text-[13px] text-[var(--color-danger)] break-words [overflow-wrap:anywhere]"
-        >
-          {error}
-          {hint && (
-            <div className="mt-1.5 text-[12px] leading-snug text-[color:var(--color-ink-2)] break-words [overflow-wrap:anywhere]">
-              {hint}
+          <>
+            <div className="text-[13px]" data-answer-reply="" aria-live="polite" aria-atomic="false">
+              <Markdown>{text}</Markdown>
             </div>
+            {buildFooter(false)}
+          </>
+        )}
+        {/* One plain sentence and at most one action; never a Copy. Red only for a real error: a setup
+            prompt reads as a quiet status. */}
+        <div
+          role={setup ? 'status' : 'alert'}
+          data-answer-error
+          {...(setup ? { 'data-answer-status': '' } : {})}
+          className={[
+            'flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border px-3 py-2.5',
+            'break-words [overflow-wrap:anywhere]',
+            text ? 'text-[12px]' : 'text-[13px]',
+            setup
+              ? 'border-[var(--color-hair-soft)] bg-white/[0.03] text-[color:var(--color-ink-2)]'
+              : 'border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 text-[var(--color-danger)]'
+          ].join(' ')}
+        >
+          <span>{sentence}</span>
+          {run && (
+            <button
+              type="button"
+              onClick={run}
+              className="no-drag focus-ring rounded-md px-1.5 py-0.5 text-[12px] font-semibold text-[color:var(--color-ink)] underline-offset-2 hover:underline"
+            >
+              {actionLabel}
+            </button>
           )}
         </div>
-        {footer}
+        {detail && (
+          <details className="text-[11px] text-[color:var(--color-ink-3)]">
+            <summary className="no-drag focus-ring w-fit cursor-pointer rounded-md">Details</summary>
+            <div className="mt-1 break-words [overflow-wrap:anywhere]">{detail}</div>
+          </details>
+        )}
       </div>
     )
   }
@@ -405,39 +680,21 @@ export const Answer = memo(function Answer({
           {/* Capture can be UNBOUND ('' is the unbind sentinel — see the shortcuts schema in shared/ipc.ts),
               so never print a key hint with an empty key in it. Point at the bar's camera button instead,
               which is always there. Same truthfulness rule Bar.tsx:555 already applies to its tooltip. */}
-          {captureAccel
-            ? `Ask a question or press ${accelLabel(captureAccel)} to capture your screen.`
-            : 'Ask a question, or use the camera button in the bar to capture your screen.'}
+          {stopped
+            ? 'Stopped before an answer.'
+            : captureAccel
+              ? `Ask a question or press ${accelLabel(captureAccel)} to capture your screen.`
+              : 'Ask a question, or use the camera button in the bar to capture your screen.'}
         </div>
       </div>
     )
   }
-  const verdict = kind === 'factcheck' ? parseVerdict(text) : null
   return (
     <div className={containerClass}>
       {header}
       {notice}
       {attribution}
-      <div className="develop-in" aria-live="polite" aria-atomic="false" aria-busy={streaming}>
-        {verdict ? (
-          <div className="flex flex-col gap-2">
-            <span
-              className={`inline-flex w-fit items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] font-semibold ${VERDICTS[verdict.key].chip}`}
-            >
-              {VERDICTS[verdict.key].label}
-            </span>
-            <Markdown>{verdict.rest}</Markdown>
-          </div>
-        ) : kind === 'factcheck' && streaming ? (
-          // Hide the raw "VERDICT:" scaffold from view until the verdict word streams in and parses.
-          <AgentStatus kind="working" size="inline" caption />
-        ) : (
-          <Markdown>{text}</Markdown>
-        )}
-        {streaming && (
-          <span className="ml-0.5 inline-block h-[14px] w-[6px] translate-y-[2px] animate-pulse rounded-[1px] bg-[var(--color-accent)] align-middle" />
-        )}
-      </div>
+      <AnswerBody text={text} streaming={streaming} kind={kind} appear />
       {footer}
     </div>
   )

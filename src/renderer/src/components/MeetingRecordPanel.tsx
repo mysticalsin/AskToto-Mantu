@@ -186,9 +186,6 @@ export function MeetingRecordList({
                 Add
               </button>
             </div>
-            {items.length === 0 && adding?.kind !== kind ? (
-              <div className="text-[12px] text-[color:var(--color-ink-3)]">None recorded.</div>
-            ) : null}
             <ul aria-labelledby={headingId} className="flex flex-col gap-1.5">
               {items.map((item) => (
                 <li key={item.id} className="text-[13px] leading-snug text-[color:var(--color-ink)]">
@@ -212,7 +209,7 @@ export function MeetingRecordList({
                         </span>
                       ) : null}
                       {item.source === 'user' ? (
-                        <span className="ml-1 text-[10px] text-[color:var(--color-ink-3)]">edited</span>
+                        <span className="ml-1 text-[11px] text-[color:var(--color-ink-3)]">edited</span>
                       ) : null}
                       <div className="mt-0.5 flex items-center gap-2 text-[11px] text-[color:var(--color-ink-3)]">
                         {item.citation ? (

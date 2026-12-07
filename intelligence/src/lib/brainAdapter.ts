@@ -14,13 +14,17 @@ import type {
   Account,
   Person,
   FieldState,
+  FieldValue,
   MeetingFeedRow,
   IngestError,
-  StatusCounts
+  StatusCounts,
+  DealDecisionView,
+  DecisionResult
 } from '../types/data'
 import { buildGoingCold } from './goingCold.ts'
 import { slug } from './slug.ts'
 import { adaptCalls } from './opportunity/adapt.ts'
+import { evidenceForMeetings, meetingSignal } from './meetingContent.ts'
 import type { BrainCallMetrics, BrainOpportunity } from './opportunity/types.ts'
 
 /**
@@ -44,16 +48,39 @@ import type { BrainCallMetrics, BrainOpportunity } from './opportunity/types.ts'
 type Conf = 'EXTRACTED' | 'INFERRED' | 'AMBIGUOUS'
 interface BrainSignal { kind: 'positive' | 'objection' | 'neutral'; statement: string; quote: string; confidence: Conf; meeting: string }
 interface BrainCommitment { text: string; by: string; status: string; due_hint?: string; quote?: string; confidence?: Conf; meeting?: string; date?: string }
-// MI-2.5 Fix C: only the `.state` of a ProvenantField sidecar is needed client-side (to decide whether
-// the dashboard's Accept affordance shows) — the value/quote/source_file/superseded history stay
-// server-side, read fresh by the brain:field-decision handler itself when a decision comes in.
-interface BrainProvenance { state?: string }
+// MI-2.5 Fix C: the dashboard needs a ProvenantField sidecar's `.state` (does the Accept affordance show), and for a
+// pending one its raw `.value` (the value under review, sent back with a dismissal so the host can refuse a stale one)
+// and the host's derived `.suppressed` marker (a dismissed suggestion is neither pending nor shown). The quote,
+// source_file, superseded history and the dismissed fingerprints stay server-side.
+interface BrainProvenance { state?: string; value?: unknown; suppressed?: boolean }
 // MI-4: amount/close_date have NO plain sibling field the way stage/velocity do — the provenant
 // sidecar IS the only place the value lives (DealEntitySchema — brain.ts:436-437), so these mirrors
 // need the full { value, quote, state } shape, not just BrainProvenance's bare .state.
-interface BrainAmountField { value: { value: number; currency: string }; quote?: string; state?: string }
-interface BrainCloseDateField { value: string; quote?: string; state?: string }
+interface BrainAmountField {
+  value: { value: number; currency: string }
+  quote?: string
+  state?: string
+  suppressed?: boolean
+}
+interface BrainCloseDateField { value: string; quote?: string; state?: string; suppressed?: boolean }
+
+/** Mirrors isDismissedSuggestion (src/shared/provenance-dismiss.ts): this bundle does not import @shared. An
+ *  `extracted` value the host marked suppressed is neither a pending suggestion nor shown. */
+export function isDismissedSuggestion(f: { state?: string; suppressed?: boolean } | undefined): boolean {
+  return !!f && (f.state ?? 'extracted') === 'extracted' && f.suppressed === true
+}
+/** Mirrors DealDecision (src/shared/brain-decision.ts), the `.brain/deal-decisions.json` record. */
+interface BrainDecision {
+  result: DecisionResult
+  decided_on: string
+  opened_on?: string
+  reason_category: string
+  reason: string
+  evidence?: string[]
+}
 interface BrainDeal {
+  /** The entity's stable id (the file slug, and the key of BrainRead.decisions). Absent on older reads. */
+  id?: string
   name: string
   account: string
   stage: string
@@ -79,6 +106,11 @@ interface BrainMeeting {
   sentiment: WinLikelihoodBand
   topics: string[]
   account: { name: string } | null
+  people?: Array<{ name: string }>
+  deal?: { name: string } | null
+  signals?: Array<{ statement?: string; quote?: string }>
+  commitments?: Array<{ text?: string; quote?: string }>
+  feedback?: Array<{ note?: string }>
   // S3b: sales/delivery calls carry the focused-pass block and the deterministic metrics (absent on older meetings).
   call_type?: { category?: string; subtype?: string }
   opportunity?: BrainOpportunity
@@ -118,8 +150,12 @@ const RENDERABLE_STATES = new Set(['verified', 'pinned', 'edited'])
 /** Split one amount provenance sidecar into the (confirmed, pending) pair Deal.amount/amount_pending
  *  carry — at most one is ever non-null. Absent sidecar (no amount ever extracted) → both null. */
 function amountFrom(f: BrainAmountField | undefined): { amount: DealAmount | null; pending: DealAmount | null } {
-  if (!f) return { amount: null, pending: null }
-  const value: DealAmount = { value: f.value.value, currency: f.value.currency, quote: f.quote ?? '' }
+  if (!f || isDismissedSuggestion(f)) return { amount: null, pending: null }
+  const raw = f.value as { value?: unknown; currency?: unknown } | null | undefined
+  if (!raw || typeof raw.value !== 'number' || !Number.isFinite(raw.value) || typeof raw.currency !== 'string' || !raw.currency.trim()) {
+    return { amount: null, pending: null }
+  }
+  const value: DealAmount = { value: raw.value, currency: raw.currency, quote: f.quote ?? '' }
   return RENDERABLE_STATES.has(f.state ?? '') ? { amount: value, pending: null } : { amount: null, pending: value }
 }
 
@@ -127,19 +163,40 @@ function amountFrom(f: BrainAmountField | undefined): { amount: DealAmount | nul
 function closeDateFrom(
   f: BrainCloseDateField | undefined
 ): { close_date: string | null; pending: { value: string; quote: string } | null } {
-  if (!f) return { close_date: null, pending: null }
+  if (!f || isDismissedSuggestion(f)) return { close_date: null, pending: null }
+  if (typeof f.value !== 'string' || !f.value.trim()) return { close_date: null, pending: null }
   const value = { value: f.value, quote: f.quote ?? '' }
   return RENDERABLE_STATES.has(f.state ?? '') ? { close_date: f.value, pending: null } : { close_date: null, pending: value }
 }
+
+type FieldEntry = [string, BrainProvenance | undefined]
+const dealFields = (d: BrainDeal): FieldEntry[] => [
+  ['stage', d.stage_provenance],
+  ['win_likelihood_band', d.win_likelihood_band_provenance],
+  ['velocity', d.velocity_provenance],
+  ['amount', d.amount],
+  ['close_date', d.close_date]
+]
+const personFields = (p: BrainPerson): FieldEntry[] => [
+  ['role', p.role_provenance],
+  ['org', p.org_provenance]
+]
 
 function fieldState(entries: Array<[string, BrainProvenance | undefined]>): FieldState | undefined {
   type State = 'extracted' | 'verified' | 'edited' | 'pinned'
   const known: readonly State[] = ['extracted', 'verified', 'edited', 'pinned']
   const out: FieldState = {}
   for (const [field, p] of entries) {
+    if (isDismissedSuggestion(p)) continue
     const match = known.find((k) => k === p?.state)
     if (match) out[field] = match
   }
+  return Object.keys(out).length ? out : undefined
+}
+/** The raw value of each field that is a pending suggestion, keyed like field_state (sent back with a dismissal). */
+function fieldValue(entries: Array<[string, BrainProvenance | undefined]>): FieldValue | undefined {
+  const out: FieldValue = {}
+  for (const [field, p] of entries) if (p?.state === 'extracted' && !isDismissedSuggestion(p)) out[field] = p.value
   return Object.keys(out).length ? out : undefined
 }
 export interface BrainRead {
@@ -153,6 +210,10 @@ export interface BrainRead {
   accounts: BrainAccount[]
   deals: BrainDeal[]
   meetings?: BrainMeeting[]
+  /** Deal decisions keyed by deal slug. Absent on an older host. */
+  decisions?: Record<string, BrainDecision>
+  /** The decisions sidecar could not be read on this device (decisions is then empty). */
+  decisionsUnavailable?: boolean
 }
 
 declare global {
@@ -162,6 +223,42 @@ declare global {
       getStatus: () => Promise<unknown>
       backfill: () => Promise<{ queued: number; deferred?: string; preparing?: boolean; error?: string }>
       runPass?: () => Promise<{ queued: number; error?: string; upToDate?: boolean }>
+      forceOrganize?: () => Promise<{
+        ok: boolean
+        ran: boolean
+        skipped?: string
+        receipt: {
+          ok: boolean
+          engine: 'rust-okf-organizer' | 'js-fallback'
+          date: string
+          forced: boolean
+          filesWritten: number
+          filesPruned: number
+          people: number
+          organizations: number
+          projects: number
+          decisions: number
+          meetings: number
+          topics: number
+          connections: number
+          durationMs: number
+          error?: string
+        } | null
+        error?: string
+      }>
+      getOkfStatus?: () => Promise<{
+        lastRunDate: string | null
+        lastRunAt: number | null
+        lastSummary: {
+          engine: 'rust-okf-organizer' | 'js-fallback'
+          date: string
+          filesWritten: number
+          filesPruned: number
+          meetings: number
+          connections: number
+          durationMs: number
+        } | null
+      } | null>
       // Dashboard suggestion accept/dismiss (deferred CRM pattern 3) — see src/preload/intelligence.ts
       // in the host app for the real signature this mirrors.
       fieldDecision: (payload: {
@@ -169,6 +266,7 @@ declare global {
         entityId: string
         field: string
         decision: 'accept' | 'dismiss'
+        expectedValue?: unknown
       }) => Promise<{ ok: boolean; error?: string }>
     }
   }
@@ -178,7 +276,7 @@ const groundingOf = (c: Conf): Grounding => (c === 'EXTRACTED' ? 'verified' : c 
 const confidenceOf = (c: Conf): number => (c === 'EXTRACTED' ? 0.9 : c === 'INFERRED' ? 0.6 : 0.3)
 
 /** Display-taxonomy bucketing only (keyword heuristic) — a UI grouping aid, not an extracted fact. */
-export function categorize(text: string): Category {
+function categorize(text: string): Category {
   const t = text.toLowerCase()
   if (/(price|pricing|cost|budget|expensive|rate|discount)/.test(t)) return 'pricing'
   if (/(competitor|competing|rival|other (bid|offer|vendor))/.test(t)) return 'competitor'
@@ -214,11 +312,39 @@ function toCommitment(c: BrainCommitment): Commitment {
   }
 }
 
-function toDeal(d: BrainDeal, accountBySlug: Map<string, BrainAccount>, meetingsByFile: Map<string, BrainMeeting>): Deal {
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/
+const DAY_MS = 86_400_000
+
+/** Whole days from one YYYY-MM-DD to another (UTC arithmetic, so DST never shifts it). */
+const daysBetween = (from: string, to: string): number => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS)
+
+/** Resolve one sidecar record against its deal: opened date (override, else earliest meeting, else unknown) and
+ *  whole days to decision. An inverted pair gives null days: bad data is reported as unknown, never clamped. */
+function toDecision(r: BrainDecision, meetingDays: string[]): DealDecisionView {
+  const openedOn = r.opened_on ?? meetingDays[0] ?? null
+  const days = openedOn ? daysBetween(openedOn, r.decided_on) : null
+  return {
+    result: r.result,
+    decidedOn: r.decided_on,
+    openedOn,
+    openedFrom: r.opened_on ? 'override' : openedOn ? 'first-meeting' : 'unknown',
+    daysToDecision: days !== null && days >= 0 ? days : null,
+    reasonCategory: r.reason_category,
+    reason: r.reason,
+    evidence: r.evidence ?? []
+  }
+}
+
+function toDeal(
+  d: BrainDeal,
+  accountBySlug: Map<string, BrainAccount>,
+  meetingsByFile: Map<string, BrainMeeting>,
+  decisions: Record<string, BrainDecision>
+): Deal {
   // raised_by and was_deciding_factor are deliberately absent: the signal extraction schema has no
   // "who raised this" or "was this the deciding factor" field to ground either in, and the previous
   // code faked them ('meeting participant', false) — an honest adapter omits what it doesn't know.
-  const claims: Claim[] = d.signals.map((sig, i) => ({
+  const claims: Claim[] = (d.signals ?? []).map((sig, i) => ({
     claim_id: `${slug(d.name)}-${i}`,
     statement: sig.statement,
     category: categorize(sig.statement + ' ' + sig.quote),
@@ -229,7 +355,8 @@ function toDeal(d: BrainDeal, accountBySlug: Map<string, BrainAccount>, meetings
   // Per-call quality timeline: join the deal's meeting refs to their extractions' sentiment. The
   // sentiment IS the qualitative grade (same good/mixed/concerning vocabulary); meetings whose
   // extraction hasn't landed yet (backfill still running) simply don't appear rather than guessing.
-  const call_grades = d.meetings
+  const dealMeetings = d.meetings ?? []
+  const call_grades = dealMeetings
     .map((ref) => {
       const m = meetingsByFile.get(ref.file)
       if (!m) return null
@@ -237,12 +364,24 @@ function toDeal(d: BrainDeal, accountBySlug: Map<string, BrainAccount>, meetings
         date: (m.date || ref.date || '').slice(0, 10),
         label: m.title24 || ref.title,
         grade: m.sentiment,
-        note: m.topics.slice(0, 3).join(' · '),
+        note: (m.topics ?? []).slice(0, 3).join(' · '),
         is_client_facing: m.account ? true : undefined
       }
     })
     .filter((g): g is NonNullable<typeof g> => g !== null)
     .sort((a, b) => a.date.localeCompare(b.date))
+
+  const meetingDays = dealMeetings
+    .map((ref) => (ref.date || '').slice(0, 10))
+    .filter((day) => ISO_DAY.test(day))
+    .sort()
+  // The sidecar is keyed by the entity's stable id (the file slug); an older read without ids falls back to
+  // the slug of the display name, the same key brain:setDealDecision resolves a name to.
+  // A decision only counts while it agrees with the deal's outcome: the plain open/won/lost control can still
+  // reopen or flip a deal without touching the sidecar, and the outcome is the newer human word then.
+  const candidate = (d.id ? decisions[d.id] : undefined) ?? decisions[slug(d.name)]
+  const record =
+    candidate && (candidate.result === 'won' ? 'won' : 'lost') === d.outcome ? candidate : undefined
 
   const { amount, pending: amountPending } = amountFrom(d.amount)
   const { close_date, pending: closeDatePending } = closeDateFrom(d.close_date)
@@ -258,20 +397,17 @@ function toDeal(d: BrainDeal, accountBySlug: Map<string, BrainAccount>, meetings
     amount_pending: amountPending,
     close_date,
     close_date_pending: closeDatePending,
-    stage: d.stage || (d.velocity.signal === 'hard-calendar-gate' ? 'moving (hard date)' : 'open'),
+    stage: d.stage || (d.velocity?.signal === 'hard-calendar-gate' ? 'moving (hard date)' : 'open'),
     band_evidence: d.band_evidence ?? '',
     velocity: d.velocity,
     claims,
     call_grades,
     commitments: (d.commitments ?? []).filter((c) => c.status !== 'rejected').map(toCommitment),
-    meetings: d.meetings,
-    field_state: fieldState([
-      ['stage', d.stage_provenance],
-      ['win_likelihood_band', d.win_likelihood_band_provenance],
-      ['velocity', d.velocity_provenance],
-      ['amount', d.amount],
-      ['close_date', d.close_date]
-    ])
+    meetings: dealMeetings,
+    meetingDays,
+    ...(record ? { decision: toDecision(record, meetingDays) } : {}),
+    field_state: fieldState(dealFields(d)),
+    field_value: fieldValue(dealFields(d))
   }
 }
 
@@ -320,10 +456,10 @@ interface RawObservation {
 function toInsights(deals: BrainDeal[]): CoachingInsight[] {
   const observations: RawObservation[] = []
   for (const d of deals) {
-    for (const f of d.feedback) {
+    for (const f of d.feedback ?? []) {
       observations.push({ kind: 'feedback', text: f.note, why: '', quote: f.quote ?? '', confidence: f.confidence ?? 'INFERRED', meeting: f.meeting, dealSlug: slug(d.name) })
     }
-    for (const ms of d.missed_signals) {
+    for (const ms of d.missed_signals ?? []) {
       observations.push({ kind: 'missed', text: ms.statement, why: ms.why_it_matters, quote: ms.quote ?? '', confidence: ms.confidence ?? 'INFERRED', meeting: ms.meeting, dealSlug: slug(d.name) })
     }
   }
@@ -470,20 +606,28 @@ function latestMeetingRef(
 }
 
 export function brainToDashboard(b: BrainRead): DashboardData {
-  const sectorByAccount = new Map(b.accounts.map((a) => [a.name, a.sector]))
-  const bandByDeal = new Map(b.deals.map((d) => [slug(d.name), d.win_likelihood_band ?? null]))
-  const accountByPerson = new Map(b.people.map((p) => [slug(p.name), p.account ?? undefined]))
-  const accountBySlug = new Map(b.accounts.map((a) => [slug(a.name), a]))
-  const personBySlug = new Map(b.people.map((p) => [slug(p.name), p]))
-  const dealBySlug = new Map(b.deals.map((d) => [slug(d.name), d]))
+  const rawAccounts = b.accounts ?? []
+  const rawDeals = b.deals ?? []
+  const rawPeople = b.people ?? []
+  const rawNodes = b.graph?.nodes ?? []
+  const rawEdges = b.graph?.edges ?? []
+  const rawIngested = b.index?.ingested ?? {}
+  const rawWarnings = b.index?.warnings ?? []
+
+  const sectorByAccount = new Map(rawAccounts.map((a) => [a.name, a.sector]))
+  const bandByDeal = new Map(rawDeals.map((d) => [slug(d.name), d.win_likelihood_band ?? null]))
+  const accountByPerson = new Map(rawPeople.map((p) => [slug(p.name), p.account ?? undefined]))
+  const accountBySlug = new Map(rawAccounts.map((a) => [slug(a.name), a]))
+  const personBySlug = new Map(rawPeople.map((p) => [slug(p.name), p]))
+  const dealBySlug = new Map(rawDeals.map((d) => [slug(d.name), d]))
 
   // Raw extraction files can survive a crash before their entity merge/index success. They are a local
   // checkpoint, not visible Intelligence until index.json says the source completed successfully.
-  const indexedMeetings = (b.meetings ?? []).filter((m) => b.index.ingested[m.source_file]?.ok)
+  const indexedMeetings = (b.meetings ?? []).filter((m) => rawIngested[m.source_file]?.ok)
   const meetingsByFile = new Map(indexedMeetings.map((m) => [m.source_file, m]))
-  const deals = b.deals.map((d) => toDeal(d, accountBySlug, meetingsByFile))
-  const insights = toInsights(b.deals)
-  const dealByFile = new Map(b.deals.flatMap((d) => d.meetings.map((m) => [m.file, slug(d.name)] as const)))
+  const deals = rawDeals.map((d) => toDeal(d, accountBySlug, meetingsByFile, b.decisions ?? {}))
+  const insights = toInsights(rawDeals)
+  const dealByFile = new Map(rawDeals.flatMap((d) => (d.meetings ?? []).map((m) => [m.file, slug(d.name)] as const)))
 
   // Going-Cold layer: freshness per entity from its own dated meeting refs + structural risk
   // (single-threaded deals, unmapped accounts). Stamped once at adapt time.
@@ -501,8 +645,8 @@ export function brainToDashboard(b: BrainRead): DashboardData {
   // name-equality/slug guess against the meeting's own (independently extracted, possibly drifted)
   // account field.
   const meetingBySlug = new Map(indexedMeetings.map((m) => [slug(m.source_file), m]))
-  const accountByMeetingFile = new Map(b.accounts.flatMap((a) => a.meetings.map((m) => [m.file, a] as const)))
-  const nodes: GraphNode[] = b.graph.nodes
+  const accountByMeetingFile = new Map(rawAccounts.flatMap((a) => (a.meetings ?? []).map((m) => [m.file, a] as const)))
+  const nodes: GraphNode[] = rawNodes
     .map((n) => {
       const bare = n.id.replace(/^[a-z_]+:/, '')
       const t = cold.touch.get(n.id)
@@ -548,7 +692,7 @@ export function brainToDashboard(b: BrainRead): DashboardData {
   // Map lookup, not nodes.find() per edge — this reruns on every 10s poll tick during an active
   // backfill, and a linear find() per endpoint made it O(edges × nodes) on what should be O(edges).
   const nodeById = new Map(nodes.map((n) => [n.id, n]))
-  const edges: GraphEdge[] = b.graph.edges
+  const edges: GraphEdge[] = rawEdges
     .filter((e) => nodeById.has(e.from) && nodeById.has(e.to))
     .map((e) => ({ from: e.from, to: e.to, relation: e.rel, confidence: e.confidence }))
   for (const e of edges) {
@@ -569,7 +713,7 @@ export function brainToDashboard(b: BrainRead): DashboardData {
     }
     return [...byCurrency.entries()].map(([currency, value]) => ({ currency, value }))
   }
-  const accountSummaries: ScopeSummary[] = b.accounts.map((a) => {
+  const accountSummaries: ScopeSummary[] = rawAccounts.map((a) => {
     // Joined by slug, not raw name equality — `d.account` and `a.name` are independently frozen at two
     // different first-creation timestamps in ingest.ts, so casing/punctuation drift between two LLM
     // extractions of the same account name (e.g. "Acme Corp" vs "ACME Corp.") must still resolve to the
@@ -588,7 +732,7 @@ export function brainToDashboard(b: BrainRead): DashboardData {
       insight_ids: insights.filter((i) => i.deals.some((bd) => slug(deals.find((d) => d.bid_id === bd)?.account ?? '') === accSlug)).map((i) => i.insight_id)
     }
   })
-  const sectors = [...new Set(b.accounts.map((a) => a.sector))]
+  const sectors = [...new Set(rawAccounts.map((a) => a.sector))]
   const sectorSummaries: ScopeSummary[] = sectors.map((sec) => {
     const inSector = deals.filter((d) => d.sector === sec)
     const counts = band0()
@@ -605,7 +749,7 @@ export function brainToDashboard(b: BrainRead): DashboardData {
     }
   })
 
-  const accountsOut: Account[] = b.accounts.map((a) => ({
+  const accountsOut: Account[] = rawAccounts.map((a) => ({
     slug: slug(a.name),
     name: a.name,
     sector: a.sector,
@@ -613,10 +757,11 @@ export function brainToDashboard(b: BrainRead): DashboardData {
     win_reasons: a.win_reasons ?? [],
     loss_reasons: a.loss_reasons ?? [],
     meetings: a.meetings ?? [],
-    field_state: fieldState([['sector', a.sector_provenance]])
+    field_state: fieldState([['sector', a.sector_provenance]]),
+    field_value: fieldValue([['sector', a.sector_provenance]])
   }))
 
-  const peopleOut: Person[] = b.people.map((p) => ({
+  const peopleOut: Person[] = rawPeople.map((p) => ({
     slug: slug(p.name),
     name: p.name,
     role: p.role,
@@ -624,37 +769,43 @@ export function brainToDashboard(b: BrainRead): DashboardData {
     stance_trail: p.stance_trail ?? [],
     commitments: (p.commitments ?? []).filter((c) => c.status !== 'rejected').map(toCommitment),
     meetings: p.meetings ?? [],
-    field_state: fieldState([
-      ['role', p.role_provenance],
-      ['org', p.org_provenance]
-    ])
+    field_state: fieldState(personFields(p)),
+    field_value: fieldValue(personFields(p))
   }))
 
   // Newest first — a feed reads top-down by recency, same convention as an inbox.
+  // wordCount / note / hasTranscript are copied from fields the brain already stored. No estimate is invented here.
+  const meetingEvidence = evidenceForMeetings({ deals: rawDeals, people: rawPeople, accounts: rawAccounts })
   const meetingsFeed: MeetingFeedRow[] = [...indexedMeetings]
     .sort((a, b2) => (b2.date || '').localeCompare(a.date || ''))
-    .map((m) => ({
-      slug: slug(m.source_file),
-      file: m.source_file,
-      title24: m.title24,
-      date: (m.date || '').slice(0, 10),
-      account: m.account?.name ?? null,
-      sentiment: m.sentiment,
-      topics: m.topics
-    }))
+    .map((m) => {
+      const row: MeetingFeedRow = {
+        slug: slug(m.source_file),
+        file: m.source_file,
+        title24: m.title24,
+        date: (m.date || '').slice(0, 10),
+        account: m.account?.name ?? null,
+        sentiment: m.sentiment,
+        topics: m.topics ?? []
+      }
+      return Object.assign(
+        row,
+        meetingSignal(m, meetingEvidence.notesFor(m.source_file), meetingEvidence.hasQuote(m.source_file))
+      )
+    })
 
-  const ingestErrors: IngestError[] = Object.entries(b.index.ingested ?? {})
+  const ingestErrors: IngestError[] = Object.entries(rawIngested)
     // Pending deferred ingest (ok:false, no error, attempts:0) is waiting for consolidation — not a failure.
     .filter(([, v]) => !v.ok && !!(v.error || v.exhausted || (v.attempts ?? 0) > 0))
     .map(([file, v]) => ({ file, error: v.error ?? '' }))
 
   const status: StatusCounts = {
     meetings: indexedMeetings.length,
-    people: b.people.length,
-    accounts: b.accounts.length,
-    deals: b.deals.length,
-    nodes: b.graph.nodes.length,
-    edges: b.graph.edges.length
+    people: rawPeople.length,
+    accounts: rawAccounts.length,
+    deals: rawDeals.length,
+    nodes: rawNodes.length,
+    edges: rawEdges.length
   }
 
   return {
@@ -674,8 +825,9 @@ export function brainToDashboard(b: BrainRead): DashboardData {
     accounts: accountsOut,
     people: peopleOut,
     meetings_feed: meetingsFeed,
-    warnings: b.index.warnings,
+    warnings: rawWarnings,
     ingest_errors: ingestErrors,
-    status
+    status,
+    decisionsUnavailable: b.decisionsUnavailable === true
   }
 }

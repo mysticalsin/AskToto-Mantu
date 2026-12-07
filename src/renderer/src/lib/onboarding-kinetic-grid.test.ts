@@ -80,14 +80,15 @@ describe('KineticGrid file + Mantu colors + pointer-events none + no stage slide
 describe('starfield is not mounted after the lady beat', () => {
   it('April 29 lady+universe keep-alive through problem/reveal; KineticGrid owns post-lady acts', () => {
     // Runtime bed is the packaged local lady+planet asset; CloudFront id stays on the remote mirror.
-    // FITO-185-P: video stays mounted on hero|problem|reveal (not hero-only).
+    // Lady video is hero-only. After Next, KineticGrid is the only bed.
     expect(ONBOARDING_HERO_VIDEO_SRC).toMatch(/onboarding-hero-lady-planet/)
     expect(ONBOARDING_HERO_VIDEO_SRC).not.toMatch(/hf_20260319_055001/)
     expect(ONBOARDING_HERO_VIDEO_REMOTE_SRC).toMatch(/hf_20260429_115139_0fc6bd3d/)
-    expect(experience).toMatch(
-      /\(scene === 'hero' \|\| scene === 'problem' \|\| scene === 'reveal'\) && \(\s*<OnboardingHeroVideo/
-    )
-    expect(KINETIC_GRID_SCENES).toEqual(['problem', 'reveal', 'appearance', 'setup', 'personalize', 'license', 'ready'])
+    expect(experience).toMatch(/scene === 'hero' && <OnboardingHeroVideo/)
+    expect(experience).not.toMatch(/scene === 'hero' \|\| scene === 'problem' \|\| scene === 'reveal'/)
+    expect(KINETIC_GRID_SCENES).toEqual([
+      'problem', 'reveal', 'coach', 'appearance', 'setup', 'personalize', 'interview', 'license', 'ready'
+    ])
     expect(shouldMountKineticGrid('hero')).toBe(false)
     expect(shouldMountStarfield('hero')).toBe(false)
     for (const scene of KINETIC_GRID_SCENES) {
@@ -119,16 +120,15 @@ describe('Skip exists only after the permissions step (D-27, G56)', () => {
     expect(demo).not.toMatch(/Skip/)
   })
 
-  it('mounts the skip control only through OnboardingSkip, gated by canSkipOnboarding', () => {
-    expect(experience.match(/<OnboardingSkip\b/g)).toHaveLength(1)
-    expect(experience).toMatch(/canSkipOnboarding\(\{ scene, consent \}\) && \(?\s*<OnboardingSkip/)
+  it('never mounts a skip control', () => {
+    expect(experience).not.toMatch(/<OnboardingSkip\b/)
     expect(experience).not.toMatch(/Skip setup/)
   })
 })
 
 describe('onboardingDone cannot become true without completing Ready', () => {
   it('canMarkOnboardingDone is Ready + consent; ASR recovery remains available in Settings', () => {
-    expect(canMarkOnboardingDone({ scene: 'ready', asrReady: true, consent: true })).toBe(true)
+    expect(canMarkOnboardingDone({ scene: 'ready', asrReady: true, consent: true, operatorName: 'Ada' })).toBe(true)
     expect(canMarkOnboardingDone({ scene: 'hero', asrReady: true, consent: true })).toBe(false)
     expect(canMarkOnboardingDone({ scene: 'problem', asrReady: true, consent: true })).toBe(false)
     expect(canMarkOnboardingDone({ scene: 'reveal', asrReady: true, consent: true })).toBe(false)
@@ -137,9 +137,9 @@ describe('onboardingDone cannot become true without completing Ready', () => {
     expect(canMarkOnboardingDone({ scene: 'license', asrReady: true, consent: true })).toBe(false)
     expect(canMarkOnboardingDone({ scene: 'appearance', asrReady: true, consent: true })).toBe(false)
     expect(canMarkOnboardingDone({ scene: 'skip', asrReady: true, consent: true })).toBe(false)
-    expect(canMarkOnboardingDone({ scene: 'ready', asrReady: false, consent: true })).toBe(true)
+    expect(canMarkOnboardingDone({ scene: 'ready', asrReady: false, consent: true, operatorName: 'Ada' })).toBe(true)
     expect(canMarkOnboardingDone({ scene: 'ready', asrReady: true, consent: false })).toBe(false)
-    expect(experience).toMatch(/canMarkOnboardingDone\(\{ scene, asrReady, consent \}\)/)
+    expect(experience).toMatch(/canMarkOnboardingDone\(\{ scene, asrReady, consent, operatorName \}\)/)
     const finish = experience.slice(experience.indexOf('const finish = async'))
     expect(finish.indexOf('canMarkOnboardingDone')).toBeGreaterThan(-1)
     expect(finish.indexOf('canMarkOnboardingDone')).toBeLessThan(

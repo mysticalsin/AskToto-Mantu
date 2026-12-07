@@ -1,10 +1,9 @@
 name: Program Velocity
 
 on:
-  # main and master only. pull_request covers feature branches. A push block with only tags-ignore
-  # would disable branch runs; branches: ['**'] ran this workflow twice per pull-request head.
   push:
-    branches: [main, master]
+    branches:
+      - '**'
     tags-ignore:
       - 'v*'
       - 'ffmpeg-sidecar-*'

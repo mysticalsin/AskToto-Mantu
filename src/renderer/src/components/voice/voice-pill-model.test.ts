@@ -68,6 +68,28 @@ describe('voice pill view (V05, design §1.4)', () => {
   })
 })
 
+describe('voice pill readiness', () => {
+  it('says it is getting ready until the microphone is live, then listening', () => {
+    const starting = voicePillView(snap({ state: 'listening', capturing: false }), 0)
+    expect(starting).toMatchObject({ state: 'listening', ready: false, title: 'Getting ready…', detail: null })
+    const live = voicePillView(snap({ state: 'listening', capturing: true }), 0)
+    expect(live).toMatchObject({ ready: true, title: 'Listening…' })
+  })
+
+  it('an older snapshot without the field counts as ready', () => {
+    expect(voicePillView(snap({ state: 'listening' }), 0)).toMatchObject({ ready: true, title: 'Listening…' })
+  })
+
+  it('the listen sound waits for the microphone: not at the hold, at the moment capture goes live', () => {
+    expect(voiceCueFor(null, 'starting')).toBeNull()
+    expect(voiceCueFor('starting', 'listening')).toBe('listen')
+    expect(voiceCueFor(null, 'listening')).toBe('listen')
+    expect(voiceCueFor('starting', 'thinking')).toBeNull()
+    expect(voiceCueFor('listening', 'thinking')).toBe('send')
+    expect(voiceCueFor('starting', 'failed')).toBe('error')
+  })
+})
+
 describe('voice cues (design §1.7)', () => {
   it('listen at the hold, send on release, ready on done, error on failure, nothing else', () => {
     expect(voiceCueFor(null, 'listening')).toBe('listen')

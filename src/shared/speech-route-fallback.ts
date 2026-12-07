@@ -1,6 +1,6 @@
 /**
  * Whether a failed cloud speech route may continue on the on-device Parakeet backup (LS-2, S8). Pure and content-free:
- * it sees a refusal code, the phase, and two facts the caller read (the backup is verified `ready`, local speech is
+ * it sees a refusal code, the phase, and the facts the caller read (a verified backup, a bundled model, local speech
  * permitted). The caller decides what to do with a yes; this module never reads state.
  *
  * Eligible codes are conditions where the cloud cannot serve the meeting right now and nothing about the user's
@@ -10,7 +10,7 @@
 
 export type SpeechRouteFallbackPhase = 'start' | 'mid'
 
-/** TRANSPORT also stands for "offline" and NOT_READY for "route not ready" at start; NOT_CONFIGURED for "not enrolled". */
+/** TRANSPORT, TIMEOUT, and NOT_READY mean the route cannot serve this meeting right now. */
 export const FALLBACK_ELIGIBLE_CODES = [
   'TRANSPORT',
   'TIMEOUT',
@@ -22,7 +22,7 @@ export const FALLBACK_ELIGIBLE_CODES = [
   'CLOSED'
 ] as const
 
-/** Never eligible, whatever the backup state: the person decides (CONSENT, POLICY) or an internal fault must surface. */
+/** Never eligible: the person decides (CONSENT, POLICY) or an internal fault must surface. */
 export const FALLBACK_NEVER_CODES = [
   'CONSENT',
   'POLICY',
@@ -44,10 +44,13 @@ export function fallbackEligible(input: {
   phase: SpeechRouteFallbackPhase
   /** The renderer snapshot `backup.state === 'ready'` (verified pack, runtime ready, not blocked). */
   backupReady: boolean
+  /** Bundled Parakeet is already on the machine, so there is no download to wait for. */
+  residentModel?: boolean
   /** `assertCloudOnlyAllowsEngine(profile, 'parakeet').ok && localSpeechPack !== 'blocked'`. */
   localAllowed: boolean
 }): boolean {
   if (input.phase !== 'start' && input.phase !== 'mid') return false
-  if (input.backupReady !== true || input.localAllowed !== true) return false
+  const localReady = input.backupReady === true || input.residentModel === true
+  if (!localReady || input.localAllowed !== true) return false
   return isFallbackEligibleCode(input.code)
 }

@@ -12,8 +12,9 @@
  *  3. Main mints its own hardware activation and tells the renderer to capture with the `dictation` purpose. The
  *     renderer goes through the ordinary lease path; the meeting pipeline is never touched.
  *  4. On release the capture is sealed. The recognized text becomes the guard's draft, the target is observed again
- *     twice (prepare, then dispatch) and, only if it is the same field, handed to the insertion port. The port is
- *     unsupported in production until G23, so today the draft is kept and the person is told.
+ *     twice (prepare, then dispatch) and, only if it is the same field, handed to the insertion port. macOS inserts
+ *     through Accessibility and Windows through UI Automation. On any other platform, or when that port returns
+ *     unsupported, the draft is kept and the person is told.
  *
  * Invariants:
  * - Stop is idempotent: a double stop, a stop during start (nothing opened, nothing bound) and a stop after a
@@ -27,6 +28,7 @@
  */
 import type { CommandSpeechResult } from '@shared/command-speech'
 import type { InputSessionStopReason } from '@shared/input-session'
+import type { DictationShortcut } from '@shared/dictation-status'
 import type { VoiceBegin, VoiceReport } from '@shared/voice/voice-turn'
 import { VOICE_TURN_MAX_MS } from '@shared/voice/voice-turn'
 import type { ChordWatcherEvent } from '../../voice/chord-watcher'
@@ -39,10 +41,12 @@ import {
   type PriorDraft
 } from '../desktop-contract'
 import { DICTATION_ACTOR, DictationSessionContext } from './dictation-context'
+import { stripRecognizerMarkers } from './dictation-gate'
 import type { DictationMemorySink } from './dictation-memory'
 import { runDictationPipeline, type DictationRevisions } from './dictation-pipeline'
 import type { DictationHostPorts, DictationInsertionResult, DictationTargetObservation } from './dictation-ports'
 import {
+  isRescuable,
   reasonForGuardError,
   reasonForHardStop,
   reasonForRevoke,
@@ -61,6 +65,8 @@ export interface DictationSnapshot {
   readonly turnId: string | null
   readonly reason: DictationReason | null
   readonly enabled: boolean
+  /** Whether the dictation key can do anything right now (see DICTATION_SHORTCUT_STATES). */
+  readonly shortcut: DictationShortcut
 }
 
 export type DictationAuditPhase = 'started' | 'refused' | 'cancelled' | 'finished'
@@ -71,6 +77,10 @@ export interface DictationSessionDeps {
    * `language` is `auto` (or absent) or a language tag; a tag wins over detection (G25).
    */
   settings(): { enabled: boolean; language?: string }
+  /** The wording-preserving repair run on recognized text before cleanup (vocabulary). Optional. May be async. */
+  refine?(text: string): string | Promise<string>
+  /** The key watcher's state as the person needs it. Absent (a test), the key counts as running when enabled. */
+  shortcut?(): DictationShortcut
   gate: {
     signedIn(): boolean
     meetingReserved(): boolean
@@ -111,12 +121,21 @@ export interface DictationSessionDeps {
    * journal never changes a dictation. Absent, the session behaves as before.
    */
   memory?: DictationMemorySink
+  /**
+   * Where recognized words go when they cannot be typed into the field (the field refuses, or it changed while the person
+   * spoke) and nothing was written: `copy` hands them over for the person to paste and says whether it did. Never called
+   * for a secure field or an uncertain write, and never with anything but the cleaned text. A throw is contained.
+   * Absent, the words stay in the guard's kept draft as before.
+   */
+  rescue?: { copy(text: string): boolean }
 }
 
 type Phase = 'starting' | 'listening' | 'thinking' | 'inserting'
 interface Turn {
   readonly id: string
   readonly mode: DictationMode
+  /** The language setting when the key went down. A change while the turn is open does not retarget it. */
+  readonly language: string | undefined
   phase: Phase
   capturing: boolean
   /** The recognized text of this turn was taken once. A second delivery is dropped. */
@@ -183,6 +202,11 @@ export class DictationSession {
   /** The raw and corrected texts of a recent turn (this launch only, in memory), or null for a dropped or unknown turn. */
   revisionsOf(turnId: string): DictationRevisions | null {
     return this.#revisions.get(turnId) ?? null
+  }
+
+  /** The key watcher changed state (started, held back, lost, gave up): push a fresh status. */
+  onShortcutChange(): void {
+    if (!this.#disposed) this.#set(this.#state, this.#reason)
   }
 
   /** Apply the current effective setting. Idempotent and synchronous. */
@@ -268,6 +292,24 @@ export class DictationSession {
     this.#cancelTurn('renderer_reset', 'renderer-reset', 'renderer-reset')
   }
 
+  /**
+   * The person pressed Escape (`user`) or the focused app changed under a dictation that was still listening or
+   * being recognized (`focus`). Nothing is typed. Escape is silent; a focus change says why. Once the words are on
+   * their way into the field (inserting) it does nothing: a write in flight cannot be recalled.
+   */
+  cancel(why: 'user' | 'focus'): void {
+    const turn = this.#turn
+    if (!turn || turn.phase === 'inserting') return
+    this.#cancelTurn(why === 'focus' ? 'target_changed' : null, why === 'focus' ? 'focus-lost' : 'user-cancel')
+  }
+
+  /** A standalone capture could not open or broke (microphone permission, device). A stale turn id is ignored. */
+  captureFailed(turnId: string, reason: DictationReason): void {
+    const turn = this.#turn
+    if (!turn || turn.id !== turnId || turn.phase === 'inserting') return
+    this.#cancelTurn(reason, 'capture-failed')
+  }
+
   /** The renderer's report. It can only move the current turn toward failure; a stale turn id is ignored. */
   report(report: VoiceReport): void {
     const turn = this.#turn
@@ -332,10 +374,44 @@ export class DictationSession {
     const turn = this.#turn
     if (this.#disposed || !this.#enabled || !turn || turn.phase !== 'thinking' || turn.claimed || !turn.lease) return
     turn.claimed = true
+    const refine = this.deps.refine
+    if (!refine) {
+      this.#commit(turn, text)
+      return
+    }
+    let pending: string | Promise<string>
+    try {
+      pending = refine(stripRecognizerMarkers(text))
+    } catch {
+      this.#commit(turn, text)
+      return
+    }
+    if (typeof pending === 'string') {
+      this.#commit(turn, text, pending)
+      return
+    }
+    // Stay in `thinking` until the dictionary answers, so Escape during the read inserts nothing.
+    void pending.then(
+      (refined) => this.#commitIfWaiting(turn, text, refined),
+      () => this.#commitIfWaiting(turn, text)
+    )
+  }
+
+  #commitIfWaiting(turn: Turn, text: string, refined?: string): void {
+    if (this.#disposed || this.#turn !== turn || turn.phase !== 'thinking') return
+    this.#commit(turn, text, typeof refined === 'string' ? refined : undefined)
+  }
+
+  /** G25: silence and wrappers are dropped. Raw (revision 1) and corrected (revision 2) stay side by side. */
+  #commit(turn: Turn, text: string, refined?: string): void {
+    const lease = turn.lease
+    if (!lease) return
     turn.phase = 'inserting'
     this.#set('inserting', null)
-    // G25: silence and wrappers are dropped; the rest is cleaned. Raw (revision 1) and corrected (revision 2) stay side by side.
-    const piped = runDictationPipeline(text, { language: this.deps.settings().language })
+    const piped = runDictationPipeline(text, {
+      language: turn.language,
+      refine: refined === undefined ? undefined : () => refined
+    })
     if (piped.kind === 'text') {
       this.#revisions.set(turn.id, piped.revisions)
       if (this.#revisions.size > OPERATION_MEMORY) this.#revisions.delete(this.#revisions.keys().next().value as string)
@@ -346,7 +422,7 @@ export class DictationSession {
     this.#journal((sink) =>
       piped.kind === 'text' ? sink.segmentRecognized(turn.id, piped.text, text) : sink.segmentRecognized(turn.id, text)
     )
-    void this.#deliver(turn, turn.lease, text, piped)
+    void this.#deliver(turn, lease, text, piped)
   }
 
   #refusal(): DictationReason | null {
@@ -384,6 +460,7 @@ export class DictationSession {
     const turn: Turn = {
       id: this.deps.newTurnId(),
       mode,
+      language: this.deps.settings().language,
       phase: 'starting',
       capturing: false,
       claimed: false,
@@ -476,11 +553,12 @@ export class DictationSession {
     piped: ReturnType<typeof runDictationPipeline>
   ): Promise<void> {
     const actor = DICTATION_ACTOR
-    const settleFailure = (reason: DictationReason): void => {
+    const settleFailure = (reason: DictationReason, nothingWritten = true): void => {
       if (this.#turn !== turn) return
-      this.#audit('finished', { reason })
+      const final = nothingWritten && piped.kind === 'text' && isRescuable(reason) && this.#rescue(piped.text) ? 'copied_instead' : reason
+      this.#audit('finished', { reason: final })
       this.#endTurn()
-      this.#flash(reason)
+      this.#flash(final)
     }
     try {
       this.#guard.revise(lease, { actor, revision: 1, text: raw })
@@ -576,7 +654,20 @@ export class DictationSession {
       this.#flash(null, 'done')
       return
     }
-    settleFailure(result.outcome === 'unsupported' ? 'insertion_unsupported' : 'insertion_failed')
+    // A refusal that wrote nothing can hand the words over; a refused password field never does.
+    const nothingWritten =
+      (result.outcome === 'unsupported' || result.outcome === 'no_effect') &&
+      !('evidenceId' in result && /secure_field/.test(result.evidenceId))
+    settleFailure(result.outcome === 'unsupported' ? 'insertion_unsupported' : 'insertion_failed', nothingWritten)
+  }
+
+  /** Hand the cleaned words to the rescue port. True only when it took them; a throw is a refusal. */
+  #rescue(text: string): boolean {
+    try {
+      return this.deps.rescue?.copy(text) === true
+    } catch {
+      return false
+    }
   }
 
   /** The observation cannot be used for an insertion: unavailable, secure or not editable. */
@@ -699,7 +790,8 @@ export class DictationSession {
       state: this.#state,
       turnId: this.#turnIdShown,
       reason: this.#reason,
-      enabled: this.#enabled
+      enabled: this.#enabled,
+      shortcut: this.#enabled ? (this.deps.shortcut?.() ?? 'running') : 'off'
     }
   }
 }

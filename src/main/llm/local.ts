@@ -107,7 +107,6 @@ function boundedLocalSystem(system: string): string {
  */
 export async function ensureLocalRuntimeStarted(
   modelId: string,
-  vision = false,
   canStartSpeculatively?: () => boolean,
   // M2-0460: only the HK-M hook's model start holds this token; it marks that start and lifts nothing (qa-hk-m.ts).
   ramFloorOverride?: HkMRamFloorOverride
@@ -122,34 +121,26 @@ export async function ensureLocalRuntimeStarted(
     await (ramFloorOverride ? verifyIntegrity(modelId, ramFloorOverride) : verifyIntegrity(modelId))
   }
   if (canStartSpeculatively?.() === false) return
-  // MQA-270 (B1): the multimodal projector loads at server START, never lazily, and costs 1.03 GB
-  // whether or not vision is ever used — so text-only starts spawn with --no-mmproj. A vision request
-  // against a text-only runtime fails samePaths (vision is one-way sticky there) and takes start()'s
-  // existing switch path, which drains in-flight streams before the restart. Callers pass true only
-  // when the request actually carries an image.
+  // The multimodal projector is never loaded. Screen asks are on-device OCR text.
   await localRuntime.start({
-      gguf: paths.gguf,
-      mmproj: paths.mmproj,
-      vision,
-      ctxSize: paths.ctxSize,
-      parallel: paths.parallel,
-      gpuLayers: paths.gpuLayers
-    })
+    gguf: paths.gguf,
+    mmproj: paths.mmproj,
+    ctxSize: paths.ctxSize,
+    parallel: paths.parallel,
+    gpuLayers: paths.gpuLayers
+  })
 }
 
 export type LocalEngine = 'llama' | 'apple'
 
 /**
  * Which engine serves THIS local request. The Apple Foundation Models engine (fm-runtime.ts, macOS 27+)
- * takes text modes (suggest/summary) whenever Apple Intelligence is live on the machine — better model
- * than the bundled Qwen, zero extra RAM, no weights to load. Vision stays on llama-server's mmproj until
- * `fm serve` image input is verified end-to-end (fm respond documents --image; the serve surface is
- * unproven — flip vision over only behind that proof). Every "no" answer — wrong platform, no binary,
- * Apple Intelligence off, crash budget exhausted, METIS_DISABLE_APPLE_FM=1 — lands on 'llama', so
- * Windows and macOS 26 behavior is byte-identical to before this engine existed.
+ * takes text whenever Apple Intelligence is live on the machine — faster on-device model,
+ * zero extra RAM, no weights to load. There is no local vision model. Every "no" answer — wrong
+ * platform, no binary, Apple Intelligence off, crash budget exhausted, METIS_DISABLE_APPLE_FM=1 — lands
+ * on 'llama', so Windows and macOS 26 behavior is byte-identical to before this engine existed.
  */
-export async function pickLocalEngine(mode: AskMode, promptChars = 0, outputTokens = 0): Promise<LocalEngine> {
-  if (mode === 'vision') return 'llama'
+export async function pickLocalEngine(_mode: AskMode, promptChars = 0, outputTokens = 0): Promise<LocalEngine> {
   // Qualification: a request Apple's window cannot hold goes to llama-server rather than failing there.
   if (Math.ceil(promptChars / LOCAL_CHARS_PER_TOKEN) + outputTokens > FM_CONTEXT_TOKENS) return 'llama'
   if (fmRuntime.disabledByEnv() || !fmRuntime.supported()) return 'llama'
@@ -196,7 +187,7 @@ export async function prewarmLocal(
   }
   if (canStartSpeculatively?.() === false) return
   localRuntime.markActivity()
-  await ensureLocalRuntimeStarted(modelId, false, canStartSpeculatively)
+  await ensureLocalRuntimeStarted(modelId, canStartSpeculatively)
   if (canStartSpeculatively?.() === false) return
   if (purpose === 'summary') localRuntime.prewarm(messages, 1)
   else localRuntime.prewarm(messages)
@@ -290,20 +281,20 @@ export function streamLocal(opts: StreamOptions): StreamHandle {
   })
 
   const runLlama = async (): Promise<void> => {
-    await ensureLocalRuntimeStarted(opts.model, opts.req.mode === 'vision')
+    await ensureLocalRuntimeStarted(opts.model)
     if (aborted) return // caller aborted while the sidecar was still starting — never start a stream
     localRuntime.markActivity()
     // Suggest and summary pin the SAME slots the pre-warm path (Rock 5) targets, so cache_prompt
-    // actually hits on the real request. Vision (and any other in-scope mode) still asks for
-    // cache_prompt without pinning a slot — a screenshot turn has no reusable transcript prefix.
+    // actually hits on the real request. Mid-meeting answer/vision requests (carrying a live transcript)
+    // pin slot 1 so they never evict slot 0's live copilot KV cache.
     const llamaSlotOptions =
       opts.req.mode === 'suggest'
         ? { id_slot: 0, cache_prompt: true }
-        : opts.req.mode === 'summary'
+        : opts.req.mode === 'summary' || Boolean(opts.req.transcript)
           ? { id_slot: 1, cache_prompt: true }
           : { cache_prompt: true }
-    localRuntime.beginStream()
-    release = () => localRuntime.endStream()
+    const streamGeneration = localRuntime.beginStream()
+    release = () => localRuntime.endStream(streamGeneration)
     inner = streamOpenAI({
       ...opts,
       baseURL: localRuntime.baseURL(),

@@ -1,4 +1,4 @@
-import { CUSTOM_MCP_MAX_TOOLS, entraScopeBoundToServer } from '@shared/custom-mcp'
+import { CUSTOM_MCP_CATALOG_ID, CUSTOM_MCP_MAX_TOOLS, entraScopeBoundToServer } from '@shared/custom-mcp'
 import { assertAllowedM365Scope } from '@shared/m365-scopes'
 import { actionDigest } from '../../action-guard'
 import { canonicalCommand, canonicalUrl } from './canonical'
@@ -23,9 +23,11 @@ export interface CustomMcpPolicy {
 }
 
 /** One allowlisted server. `tools` / `scopes` null = no restriction beyond the other checks. Lists are sorted. */
+type PolicyDisplay = { label?: string; catalog?: string }
+
 export type PolicyServer =
-  | { kind: 'url'; url: string; tools: string[] | null; scopes: string[] | null }
-  | {
+  | ({ kind: 'url'; url: string; tools: string[] | null; scopes: string[] | null } & PolicyDisplay)
+  | ({
       kind: 'command'
       path: string
       sha256: string
@@ -39,7 +41,7 @@ export type PolicyServer =
       args?: string[]
       /** Exact environment variable names the admin allows this server to be given (never a loader/interpreter hook). */
       envKeys?: string[]
-    }
+    } & PolicyDisplay)
 
 const DEFAULT_M365: { enabled: boolean } = Object.freeze({ enabled: false })
 
@@ -141,11 +143,46 @@ function commandEnvKeys(value: unknown): string[] | null | 'bad' {
   return optList(value, (k) => ENV_NAME.test(k))
 }
 
+/** Control, bidi and other characters that can hide or reorder a tile label. */
+function unsafeLabelChar(text: string): boolean {
+  for (const char of text) {
+    const cp = char.codePointAt(0) ?? 0
+    if (cp <= 0x1f || (cp >= 0x7f && cp <= 0x9f)) return true
+    if (cp >= 0x200b && cp <= 0x200f) return true
+    if (cp >= 0x2028 && cp <= 0x202e) return true
+    if (cp >= 0x2060 && cp <= 0x206f) return true
+    if (cp === 0x061c || cp === 0xfeff) return true
+  }
+  return false
+}
+
+/** Absent is fine. A present label must be a trimmed 1-60 character string with nothing hidden in it. */
+function parseServerLabel(value: unknown): string | undefined | null {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string') return null
+  const label = value.trim()
+  if (label.length < 1 || label.length > 60 || unsafeLabelChar(label)) return null
+  return label
+}
+
+function parseCatalogId(value: unknown): string | undefined | null {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string' || !CUSTOM_MCP_CATALOG_ID.test(value)) return null
+  return value
+}
+
 function parseServers(value: unknown, platform: NodeJS.Platform): PolicyServer[] | null {
   if (!Array.isArray(value)) return null
   const out: PolicyServer[] = []
   for (const item of value) {
     if (!isRecord(item)) return null
+    const label = parseServerLabel(item.label)
+    const catalog = parseCatalogId(item.catalog)
+    if (label === null || catalog === null) return null
+    const display = {
+      ...(label ? { label } : {}),
+      ...(catalog ? { catalog } : {})
+    }
     const tools = optList(item.tools)
     const scopeUrl = typeof item.url === 'string' ? canonicalUrl(item.url) : null
     const scopes = optList(item.scopes, narrowScope(scopeUrl?.startsWith('https://') ? scopeUrl : null))
@@ -157,7 +194,7 @@ function parseServers(value: unknown, platform: NodeJS.Platform): PolicyServer[]
       if (typeof item.url !== 'string' || hasQueryOrFragment(item.url)) return null
       const url = canonicalUrl(item.url)
       if (!url?.startsWith('https://')) return null
-      out.push({ kind: 'url', url, tools, scopes })
+      out.push({ kind: 'url', url, tools, scopes, ...display })
     } else {
       const c = item.command
       if (!isRecord(c) || typeof c.path !== 'string' || !c.path.trim() || typeof c.sha256 !== 'string') return null
@@ -172,7 +209,8 @@ function parseServers(value: unknown, platform: NodeJS.Platform): PolicyServer[]
         tools,
         scopes,
         ...(args ? { args } : {}),
-        ...(envKeys ? { envKeys } : {})
+        ...(envKeys ? { envKeys } : {}),
+        ...display
       })
     }
   }
@@ -193,7 +231,10 @@ export const serverKey = (s: PolicyServer): string =>
 const narrowList = (a: readonly string[] | null, b: readonly string[] | null): string[] | null =>
   a === null ? (b === null ? null : [...b]) : b === null ? [...a] : a.filter((x) => b.includes(x))
 
-/** The user's list can only keep admin entries (and shrink their tools and scopes); it never adds or widens. */
+/**
+ * The user's list can only keep admin entries (and shrink their tools and scopes).
+ * Label and catalog stay the admin's; a user file cannot add or replace them.
+ */
 function narrowServers(admin: readonly PolicyServer[] | null, user: readonly PolicyServer[]): PolicyServer[] {
   if (admin === null) return [...user]
   const out: PolicyServer[] = []
@@ -279,13 +320,6 @@ export const scopeListed = (entry: PolicyServer | null, scope: string): boolean 
 export const toolListed = (entry: PolicyServer | null, tool: string): boolean =>
   entry === null || entry.tools === null || entry.tools.includes(tool)
 
-/**
- * Ask research (CAP-30 F6): the admin's entry must NAME the tool. No entry or no tools list = no research use, unlike
- * `toolListed` (which lets a list-less entry allow every tool for the per-call confirm card).
- */
-export const researchToolNamed = (entry: PolicyServer | null, tool: string): boolean =>
-  entry !== null && entry.tools !== null && entry.tools.includes(tool)
-
 /** Why the built-in Microsoft 365 read source may not run, or null. The kill switch applies to it as well. */
 export function m365Refusal(policy: CustomMcpPolicy): string | null {
   if (policy.killSwitch) return 'customMcp.killSwitch'
@@ -368,7 +402,12 @@ export function policyDigest(policy: CustomMcpPolicy): string {
     allowedHosts: policy.allowedHosts ? [...policy.allowedHosts].sort() : null,
     maxTools: policy.maxTools,
     servers: policy.servers
-      ? policy.servers.map((s) => ({ ...s, key: serverKey(s) })).sort((a, b) => a.key.localeCompare(b.key))
+      ? policy.servers
+          .map((server) => {
+            const { label: _label, catalog: _catalog, ...rest } = server
+            return { ...rest, key: serverKey(server) }
+          })
+          .sort((a, b) => a.key.localeCompare(b.key))
       : null,
     killSwitch: policy.killSwitch,
     m365: policy.m365

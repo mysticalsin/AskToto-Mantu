@@ -613,3 +613,177 @@ describe('MQA-224 — a call with no extracted account is unattributed, not "int
     expect(attributed.some((g) => g.is_client_facing === true)).toBe(true)
   })
 })
+
+describe('brainToDashboard: deal decisions', () => {
+  const decision = {
+    result: 'killed' as const,
+    decided_on: '2026-03-01',
+    reason_category: 'timing',
+    reason: 'Client froze the budget',
+    evidence: ['m3.md'],
+    at: '2026-03-01T10:00:00.000Z'
+  }
+  // brain:setDealDecision always moves deal.outcome with the decision (killed reads as lost), so the
+  // fixture's Acme deal carries the outcome a recorded decision leaves behind.
+  const decidedFixture = {
+    ...FIXTURE,
+    deals: FIXTURE.deals.map((d) => (d.name === 'Acme Expansion' ? { ...d, outcome: 'lost' as const } : d))
+  }
+  const withDecisions = (decisions: NonNullable<BrainRead['decisions']>, extra: Partial<BrainRead> = {}) =>
+    brainToDashboard({ ...decidedFixture, decisions, ...extra })
+  const byName = (d: ReturnType<typeof brainToDashboard>, name: string) => d.deals.find((x) => x.display_name === name)!
+
+  it('ignores a decision the deal outcome no longer agrees with (reopened through the plain outcome control)', () => {
+    const d = brainToDashboard({ ...FIXTURE, decisions: { 'acme-expansion': decision } })
+    expect(byName(d, 'Acme Expansion').outcome).toBe('open')
+    expect(byName(d, 'Acme Expansion').decision).toBeUndefined()
+  })
+
+  it('has no decision and an available flag when the brain sends none', () => {
+    expect(dashboard.decisionsUnavailable).toBe(false)
+    for (const d of dashboard.deals) expect(d.decision).toBeUndefined()
+  })
+
+  it('exposes meeting days sorted ascending', () => {
+    expect(byName(dashboard, 'Acme Platform Deal').meetingDays).toEqual(['2026-01-10', '2026-02-01'])
+  })
+
+  it('maps a decision by the deal entity id, using the first meeting as opened when no override is set', () => {
+    const d = withDecisions(
+      { 'acme-expansion-id': decision },
+      { deals: decidedFixture.deals.map((x) => (x.name === 'Acme Expansion' ? { ...x, id: 'acme-expansion-id' } : x)) }
+    )
+    expect(byName(d, 'Acme Expansion').decision).toEqual({
+      result: 'killed',
+      decidedOn: '2026-03-01',
+      openedOn: '2026-01-20',
+      openedFrom: 'first-meeting',
+      daysToDecision: 40,
+      reasonCategory: 'timing',
+      reason: 'Client froze the budget',
+      evidence: ['m3.md']
+    })
+    expect(byName(d, 'Globex Renewal').decision).toBeUndefined()
+  })
+
+  it('falls back to the slug of the deal name when the entity carries no id', () => {
+    const d = withDecisions({ 'acme-expansion': decision })
+    expect(byName(d, 'Acme Expansion').decision?.result).toBe('killed')
+  })
+
+  it('prefers the opened_on override', () => {
+    const d = withDecisions({ 'acme-expansion': { ...decision, opened_on: '2026-02-15' } })
+    expect(byName(d, 'Acme Expansion').decision).toMatchObject({
+      openedOn: '2026-02-15',
+      openedFrom: 'override',
+      daysToDecision: 14
+    })
+  })
+
+  it('is unknown with null days when there is no override and no meeting', () => {
+    const d = withDecisions(
+      { 'acme-expansion': decision },
+      { deals: decidedFixture.deals.map((x) => (x.name === 'Acme Expansion' ? { ...x, meetings: [] } : x)) }
+    )
+    expect(byName(d, 'Acme Expansion')).toMatchObject({
+      meetingDays: [],
+      decision: { openedOn: null, openedFrom: 'unknown', daysToDecision: null }
+    })
+  })
+
+  it('gives null days, never a clamped zero, when the decision is dated before it opened', () => {
+    const d = withDecisions({ 'acme-expansion': { ...decision, decided_on: '2026-01-10' } })
+    expect(byName(d, 'Acme Expansion').decision).toMatchObject({ openedOn: '2026-01-20', daysToDecision: null })
+  })
+
+  it('passes the unavailable flag through', () => {
+    expect(withDecisions({}, { decisionsUnavailable: true }).decisionsUnavailable).toBe(true)
+  })
+})
+
+describe('dismissed suggestions never reach the dashboard (FRI-02)', () => {
+  const suppressed = <T>(value: T) => ({ state: 'extracted', value, suppressed: true })
+  const dismissedFixture = (): BrainRead => {
+    const base = structuredClone(FIXTURE)
+    const deal = base.deals.find((d) => d.name === 'Acme Platform Deal')!
+    deal.win_likelihood_band_provenance = suppressed('good')
+    deal.amount = suppressed({ value: 5, currency: 'EUR' })
+    deal.close_date = suppressed('2026-12-31')
+    return base
+  }
+
+  it('leaves a suppressed value out of field_state, the pending amount and the pending date', () => {
+    const d = brainToDashboard(dismissedFixture()).deals.find((x) => x.display_name === 'Acme Platform Deal')!
+    expect(d.field_state).toEqual({ stage: 'pinned' })
+    expect(d.amount).toBeNull()
+    expect(d.amount_pending).toBeNull()
+    expect(d.close_date).toBeNull()
+    expect(d.close_date_pending).toBeNull()
+  })
+
+  it('without the suppressed marker, an extracted band still reaches the dashboard', () => {
+    const base = dismissedFixture()
+    const deal = base.deals.find((x) => x.name === 'Acme Platform Deal')!
+    deal.win_likelihood_band_provenance = { state: 'extracted', value: 'good' }
+    const d = brainToDashboard(base).deals.find((x) => x.display_name === 'Acme Platform Deal')!
+    expect(d.field_state).toMatchObject({ win_likelihood_band: 'extracted' })
+  })
+})
+
+describe('brainToDashboard — per-meeting transcript and note signal', () => {
+  type Signal = { wordCount?: number; note?: string; hasTranscript?: boolean }
+
+  it('copies a feedback note onto that meeting and does not invent a word count', () => {
+    const m2 = dashboard.meetings_feed.find((m) => m.file === 'm2.md') as Signal
+    expect(m2.note).toContain('multi-year')
+    expect(m2.wordCount).toBeUndefined()
+  })
+
+  it('marks a quoted meeting as a transcript without guessing its length', () => {
+    const m1 = dashboard.meetings_feed.find((m) => m.file === 'm1.md') as Signal
+    expect(m1.hasTranscript).toBe(true)
+    expect(m1.wordCount).toBeUndefined()
+    expect(m1.note ?? '').toBe('')
+  })
+
+  it('copies an existing call-metric word count and ignores a content-free meeting', () => {
+    const [first] = FIXTURE.meetings ?? []
+    const data = brainToDashboard({
+      ...FIXTURE,
+      accounts: [],
+      people: [],
+      deals: [],
+      graph: {
+        nodes: [
+          { id: 'meeting:m1-md', type: 'meeting', label: 'Acme Kickoff Call' },
+          { id: 'meeting:empty-md', type: 'meeting', label: 'Empty transcript' }
+        ],
+        edges: []
+      },
+      index: {
+        warnings: [],
+        ingested: {
+          'm1.md': { at: 1, ok: true },
+          'empty.md': { at: 2, ok: true }
+        }
+      },
+      meetings: [
+        { ...first, call_metrics: { words_you: 200, words_others: 160 } },
+        {
+          source_file: 'empty.md',
+          date: '2026-01-02',
+          title24: 'Empty transcript',
+          sentiment: 'mixed',
+          topics: [],
+          account: null
+        }
+      ]
+    } as BrainRead)
+    const counted = data.meetings_feed.find((m) => m.file === 'm1.md') as Signal
+    const empty = data.meetings_feed.find((m) => m.file === 'empty.md') as Signal
+    expect(counted.wordCount).toBe(360)
+    expect(empty.wordCount).toBeUndefined()
+    expect(empty.note).toBeUndefined()
+    expect(empty.hasTranscript).toBeUndefined()
+  })
+})

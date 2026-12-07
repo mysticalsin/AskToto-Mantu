@@ -1,5 +1,5 @@
 /**
- * Cloud STT language mapping (Nova-3 / Soniox) from Settings.asrLanguage.
+ * Cloud STT language mapping (Nova-3) from Settings.asrLanguage.
  * Shared so main adapter + renderer Listen can pin multilingual auto without importing node:crypto.
  *
  * Product bar (Métis ~60 countries): Auto/multi must cover at least French, English, Spanish,
@@ -23,12 +23,6 @@ export type Nova3LanguageQuery = {
   language: string
   detect_language: boolean
 }
-
-/**
- * Core language hints for Soniox auto/multi — company languages that must never be FR-only.
- * Explicit Settings still send a single ISO code.
- */
-export const CORE_SONIOX_AUTO_HINTS: readonly string[] = ['fr', 'en', 'es', 'pt', 'it'] as const
 
 /** Settings display name → Deepgram/Nova language tag. French prefers fr-CA (Québec). */
 const NOVA3_LANGUAGE_BY_NAME: Record<string, string> = {
@@ -150,37 +144,4 @@ export function resolveNova3LanguageQueryPinned(
     return resolveNova3LanguageQuery(pin)
   }
   return resolveNova3LanguageQuery(asrLanguage)
-}
-
-/**
- * Soniox websocket start config language_hints from Settings.asrLanguage.
- * Auto → core multilingual hints (fr/en/es/pt/it); explicit → single ISO code.
- */
-export type SonioxLanguageConfig = {
-  language_hints: string[]
-  /** True when Settings left language on auto/detect. */
-  autoDetect: boolean
-}
-
-export function resolveSonioxLanguageConfig(asrLanguage?: string | null): SonioxLanguageConfig {
-  const nova = resolveNova3LanguageQuery(asrLanguage)
-  if (nova.detect_language || nova.language === 'multi') {
-    // Cost-first multilingual bias across company languages — never English-only, never FR-only.
-    return { language_hints: [...CORE_SONIOX_AUTO_HINTS], autoDetect: true }
-  }
-  const primary = nova.language.split('-')[0]!.toLowerCase()
-  return { language_hints: [primary], autoDetect: false }
-}
-
-/** Sticky pin for Soniox: same rules as Nova pin helper. */
-export function resolveSonioxLanguageConfigPinned(
-  asrLanguage?: string | null,
-  pinnedLang?: string | null
-): SonioxLanguageConfig {
-  const settings = (asrLanguage ?? 'auto').trim() || 'auto'
-  const pin = (pinnedLang ?? '').trim()
-  if (pin && (!settings || settings.toLowerCase() === 'auto' || settings.toLowerCase() === 'same')) {
-    return resolveSonioxLanguageConfig(pin)
-  }
-  return resolveSonioxLanguageConfig(asrLanguage)
 }

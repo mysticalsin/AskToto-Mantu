@@ -43,6 +43,12 @@ describe('dictation cleanup (G25): no invention', () => {
     },
     { name: 'french keeps its spacing before a question mark', language: 'fr', raw: 'tu viens ?', clean: 'Tu viens ?' },
     {
+      name: 'french gains a space before a missing question mark',
+      language: 'fr',
+      raw: 'tu viens?',
+      clean: 'Tu viens ?'
+    },
+    {
       name: 'ja joins word spaces',
       language: 'ja',
       raw: '私は 田中 さん に 会いました',
@@ -62,7 +68,55 @@ describe('dictation cleanup (G25): no invention', () => {
     { name: 'zh no trailing space', language: 'zh', raw: '我 不 知道 ', clean: '我不知道' },
     { name: 'th filler and spaces', language: 'th', raw: 'เอ่อ ฉัน ไม่ รู้ ว่า เขา มา', clean: 'ฉันไม่รู้ว่าเขามา' },
     { name: 'th latin word set off', language: 'th', raw: 'ฉันใช้iPhoneทุกวัน', clean: 'ฉันใช้ iPhone ทุกวัน' },
-    { name: 'th no trailing space', language: 'th', raw: 'ขอบคุณ ครับ  ', clean: 'ขอบคุณครับ' }
+    { name: 'th no trailing space', language: 'th', raw: 'ขอบคุณ ครับ  ', clean: 'ขอบคุณครับ' },
+    {
+      name: 'french spacing skips a url, an email, a time and a path',
+      language: 'fr',
+      raw: 'voir https://x et mailto:ada@example.com a 10h:30 dans C:\\dossier\\bilan.txt',
+      clean: 'Voir https://x et mailto:ada@example.com a 10h:30 dans C:\\dossier\\bilan.txt'
+    },
+    {
+      name: 'french question mark stays outside a url',
+      language: 'fr',
+      raw: 'tu as vu https://x?',
+      clean: 'Tu as vu https://x ?'
+    },
+    {
+      name: 'french question mark stays outside an email',
+      language: 'fr',
+      raw: "c'est ada@example.com?",
+      clean: "C'est ada@example.com ?"
+    },
+    {
+      name: 'french spacing skips a forward-slash path',
+      language: 'fr',
+      raw: 'ouvre C:/dossier/bilan.txt',
+      clean: 'Ouvre C:/dossier/bilan.txt'
+    },
+    {
+      name: 'french spacing skips a UNC path',
+      language: 'fr',
+      raw: 'voir \\\\files\\share:note',
+      clean: 'Voir \\\\files\\share:note'
+    },
+    {
+      name: 'french spacing skips a url userinfo colon and a query',
+      language: 'fr',
+      raw: 'voir https://user:pass@example.com/a?b=1 et file:///tmp/note.txt',
+      clean: 'Voir https://user:pass@example.com/a?b=1 et file:///tmp/note.txt'
+    },
+    {
+      name: 'french spacing skips a host and port with no scheme',
+      language: 'fr',
+      raw: 'ouvre example.com:8080/notes et localhost:3000 puis note: suite',
+      clean: 'Ouvre example.com:8080/notes et localhost:3000 puis note : suite'
+    },
+    {
+      name: 'french spacing skips an uppercase host and a one-digit port',
+      language: 'fr',
+      raw: 'voir Example.COM:443 et example.com:1',
+      clean: 'Voir Example.COM:443 et example.com:1'
+    }
   ]
   it.each(FIXTURES)('$name', ({ raw, language, clean: expected }) => {
     const out = clean(raw, language)
@@ -185,6 +239,16 @@ describe('dictation pipeline (G25)', () => {
     }
   })
 
+  it('writes a spoken time in the pinned language and does not rewrite a language it cannot', () => {
+    const french = runDictationPipeline('rendez-vous à dix heures', { language: 'fr' })
+    expect(french.kind === 'text' && french.text).toBe('Rendez-vous à 10h')
+    const english = runDictationPipeline('meet at ten thirty', { language: 'en' })
+    expect(english.kind === 'text' && english.text).toBe('Meet at 10:30')
+    const german = runDictationPipeline('meet at ten thirty', { language: 'de' })
+    expect(german.kind === 'text' && german.text).toBe('Meet at ten thirty')
+    expect(cleanupDictationText('rendez-vous à 10:30', 'fr')).toBe('Rendez-vous à 10:30')
+  })
+
   it('a pinned language wins over detection', () => {
     const french = 'je ne suis pas sûr que ce soit une bonne idée pour nous'
     expect(detectLanguage(french)).toBe('fr')
@@ -199,6 +263,52 @@ describe('dictation pipeline (G25)', () => {
     expect(pinned.kind === 'text' && pinned.text).toBe('We said i am here')
     const english = runDictationPipeline(said, { language: 'en' })
     expect(english.kind === 'text' && english.text).toBe('We said I am here')
+  })
+
+  it('a pinned language does not rewrite a spoken number that is in another language', () => {
+    const frenchTime = runDictationPipeline('on se voit à dix heures trente', { language: 'en' })
+    expect(frenchTime.kind === 'text' && frenchTime.language).toEqual({ code: 'en', source: 'override' })
+    expect(frenchTime.kind === 'text' && frenchTime.text).toBe('On se voit à 10h30')
+    const frenchDigits = runDictationPipeline('la réunion est à 10h30', { language: 'en' })
+    expect(frenchDigits.kind === 'text' && frenchDigits.text).toBe('La réunion est à 10h30')
+    const englishWords = runDictationPipeline('the meeting is at ten thirty', { language: 'fr' })
+    expect(englishWords.kind === 'text' && englishWords.language.code).toBe('fr')
+    expect(englishWords.kind === 'text' && englishWords.text).toBe('The meeting is at 10:30')
+    const englishDigits = runDictationPipeline('the meeting is at 10:30', { language: 'fr' })
+    expect(englishDigits.kind === 'text' && englishDigits.text).toBe('The meeting is at 10:30')
+    const portuguese = runDictationPipeline('a reunião é às dez e meia', { language: 'en' })
+    expect(portuguese.kind === 'text' && portuguese.text).toBe('A reunião é às 10h30')
+    const url = runDictationPipeline('voir https://x maintenant?', { language: 'fr' })
+    expect(url.kind === 'text' && url.text).toBe('Voir https://x maintenant ?')
+    const spanish = runDictationPipeline('nos vemos a las diez y media', { language: 'en' })
+    expect(spanish.kind === 'text' && spanish.text).toBe('Nos vemos a las 10:30')
+    const percent = runDictationPipeline("c'est 50 pour cent", { language: 'en' })
+    expect(percent.kind === 'text' && percent.text).toBe("C'est 50 %")
+    // No stopwords and no number words: the digit form itself is the other language.
+    const bareFrench = runDictationPipeline('ok 10h30', { language: 'en' })
+    expect(bareFrench.kind === 'text' && bareFrench.text).toBe('Ok 10h30')
+    const spacedFrench = runDictationPipeline('ok 10 h 30', { language: 'en' })
+    expect(spacedFrench.kind === 'text' && spacedFrench.text).toBe('Ok 10 h 30')
+    const bareEnglish = runDictationPipeline('ok 10:30', { language: 'fr' })
+    expect(bareEnglish.kind === 'text' && bareEnglish.text).toBe('Ok 10:30')
+    const bareSpanish = runDictationPipeline('ok 10h30', { language: 'es' })
+    expect(bareSpanish.kind === 'text' && bareSpanish.text).toBe('Ok 10h30')
+    const barePortuguese = runDictationPipeline('ok 10:30', { language: 'pt' })
+    expect(barePortuguese.kind === 'text' && barePortuguese.text).toBe('Ok 10:30')
+    // Enough evidence still rewrites, including the pin's own digit form.
+    const englishHeard = runDictationPipeline('the window is 10h30 to noon', { language: 'en' })
+    expect(englishHeard.kind === 'text' && englishHeard.text).toBe('The window is 10:30 to noon')
+    const frenchHeard = runDictationPipeline('la réunion est à 10:30', { language: 'fr' })
+    expect(frenchHeard.kind === 'text' && frenchHeard.text).toBe('La réunion est à 10h30')
+  })
+
+  it('cleans four hundred short lines inside one second', () => {
+    const line = 'meet at ten thirty tomorrow and send the note'
+    const start = performance.now()
+    for (let i = 0; i < 400; i++) runDictationPipeline(line, { language: 'en' })
+    const ms = performance.now() - start
+    console.log(`dictation pipeline 400x ${ms.toFixed(1)} ms`)
+    expect(ms).toBeLessThan(1_000)
   })
 
   it('detects the scripts', () => {

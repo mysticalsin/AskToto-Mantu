@@ -82,9 +82,7 @@ function backoffFor(attempts: number): number {
 /** Deterministic id from the action's own content — same kind+toolName+meetingFile+payload enqueued
  *  twice (e.g. mcp:push's own failure-path enqueue running again after a renderer retry) collapses to
  *  the SAME queue entry instead of sending the same CRM write twice. */
-export function outboundActionId(
-  input: Pick<EnqueueInput, 'kind' | 'toolName' | 'meetingFile' | 'payload'>
-): string {
+export function outboundActionId(input: Pick<EnqueueInput, 'kind' | 'toolName' | 'meetingFile' | 'payload'>): string {
   const basis = JSON.stringify([input.kind, input.toolName, input.meetingFile ?? '', input.payload])
   return createHash('sha256').update(basis).digest('hex').slice(0, 24)
 }
@@ -115,8 +113,7 @@ function sanitizeAction(raw: unknown): OutboundAction | null {
   if (!a.payload || typeof a.payload !== 'object' || Array.isArray(a.payload)) return null
   const attemptsRaw = typeof a.attempts === 'number' && Number.isFinite(a.attempts) ? a.attempts : 0
   const attempts = Math.max(0, Math.floor(attemptsRaw))
-  const nextAt =
-    typeof a.nextAt === 'number' && Number.isFinite(a.nextAt) ? a.nextAt : 0
+  const nextAt = typeof a.nextAt === 'number' && Number.isFinite(a.nextAt) ? a.nextAt : 0
   const out: OutboundAction = {
     id: a.id,
     kind: a.kind,
@@ -156,13 +153,24 @@ export interface PushQueue {
    *  `pushFn` rejection is treated the same as `{ ok: false, error }`. Single-flight: a second call
    *  while one is in progress returns zeros immediately (never double-sends the same action). */
   processDue: (pushFn: (action: OutboundAction) => Promise<PushResult>) => Promise<ProcessDueResult>
-  /** Tony Operator Retry: process these ids now (still confidential-blocked, still bounded). */
+  /** Tony Operator Retry: process these ids now (still confidential-blocked, still bounded). `busy` is set
+   *  when a requested row is still queued but could not be attempted (a batch is running or that row is
+   *  mid-send): the caller must treat that as "not done", never as an empty success. A row that already left
+   *  the queue is neither busy nor in `results`. */
   processIds: (
     ids: string[],
     pushFn: (action: OutboundAction) => Promise<PushResult>
-  ) => Promise<ProcessDueResult & { results: ProcessIdResult[] }>
+  ) => Promise<ProcessDueResult & { results: ProcessIdResult[]; busy?: boolean }>
+  /** Takes the per-action `sending` mark for a send made outside the queue (mcp:push's live attempt). Returns
+   *  the release to call when that send settles, or null when the action is already being sent: the caller must
+   *  not send. While held, the background batch skips the row. */
+  beginSend: (id: string) => (() => void) | null
+  /** Runs `send` under that mark and releases it however `send` ends; an `ok` send also drops any queued row
+   *  for the same action. Null (and `send` not called) when the action is already being sent. */
+  withSend: <T extends { ok: boolean }>(id: string, send: () => Promise<T>) => Promise<T | null>
   get: (id: string) => OutboundAction | undefined
-  /** Clear dead-letter and make due. Confidential rows stay unsent. */
+  /** Clear dead-letter and make due. Confidential rows stay unsent. On a row that is mid-send the reset is
+   *  deferred until that send settles, so the attempt in flight cannot overwrite it. */
   requeue: (id: string) => OutboundAction | null
   pending: () => OutboundAction[]
 }
@@ -177,6 +185,10 @@ export function createPushQueue(deps: PushQueueDeps = {}): PushQueue {
   let actions: OutboundAction[] | null = null
   /** Single-flight lock — overlapping timer ticks must not process the same row twice in parallel. */
   let processing = false
+  /** Per-row `sending` mark: held by the background batch and by the live mcp:push attempt for the length of a send. */
+  const sending = new Set<string>()
+  /** Operator requeues that arrived mid-send; applied when that send settles. */
+  const requeueAtSettle = new Set<string>()
 
   const load = (): OutboundAction[] => {
     if (actions) return actions
@@ -223,12 +235,40 @@ export function createPushQueue(deps: PushQueueDeps = {}): PushQueue {
     return action
   }
 
+  function resetForRetry(action: OutboundAction): void {
+    delete action.deadLetter
+    action.attempts = 0
+    action.nextAt = now()
+  }
+
+  /** Drops the `sending` mark and applies a requeue that was deferred while the send was in flight. */
+  function endSend(id: string): void {
+    if (!sending.delete(id)) return
+    if (!requeueAtSettle.delete(id)) return
+    const row = load().find((a) => a.id === id)
+    if (!row || isConfidential(row)) return
+    resetForRetry(row)
+    save()
+    auditLog('mcp.push.operator_requeue', { kind: row.kind, action: row.action })
+  }
+
+  function beginSend(id: string): (() => void) | null {
+    if (sending.has(id)) return null
+    sending.add(id)
+    return () => endSend(id)
+  }
+
   async function runBatch(
     pushFn: (action: OutboundAction) => Promise<PushResult>,
     onlyIds: Set<string> | null
-  ): Promise<ProcessDueResult & { results: ProcessIdResult[] }> {
-    if (processing) return { ...EMPTY_RESULT, results: [] }
+  ): Promise<ProcessDueResult & { results: ProcessIdResult[]; busy?: boolean }> {
+    if (processing) {
+      // Busy is about a row that is still queued. One a live send already delivered has nothing left to retry.
+      const queued = onlyIds ? [...onlyIds].some((id) => get(id) !== undefined) : false
+      return { ...EMPTY_RESULT, results: [], ...(queued ? { busy: true } : {}) }
+    }
     processing = true
+    let busy = false
     try {
       const list = load()
       const t = now()
@@ -238,6 +278,9 @@ export function createPushQueue(deps: PushQueueDeps = {}): PushQueue {
       let skippedConfidential = 0
       const results: ProcessIdResult[] = []
       for (const action of [...list]) {
+        // The copy is taken once. A live send can deliver and remove a row while this batch waits on an earlier
+        // one: that row is no longer the batch's to skip, report or send.
+        if (!list.includes(action)) continue
         if (onlyIds) {
           if (!onlyIds.has(action.id)) continue
         } else if (action.deadLetter || action.nextAt > t) {
@@ -256,57 +299,66 @@ export function createPushQueue(deps: PushQueueDeps = {}): PushQueue {
           })
           continue
         }
-        processed++
-        let result: PushResult
-        try {
-          result = await pushFn(action)
-        } catch (e) {
-          result = { ok: false, error: e instanceof Error ? e.message : String(e) }
-        }
-        if (result.ok) {
-          succeeded++
-          const idx = list.indexOf(action)
-          if (idx !== -1) list.splice(idx, 1)
-          results.push({
-            id: action.id,
-            ok: true,
-            deadLetter: false,
-            attempts: action.attempts,
-            skippedConfidential: false,
-            result: result.result
-          })
+        if (sending.has(action.id)) {
+          busy = true // a live attempt holds this row; it settles the row itself
           continue
         }
-        const prev = Number.isFinite(action.attempts) ? action.attempts : 0
-        action.attempts = prev + 1
-        action.lastError = result.error
-        if (action.attempts >= maxAttempts) {
-          action.deadLetter = true
-          deadLettered++
-          auditLog('mcp.push.dead_letter', { kind: action.kind, action: action.action, attempts: action.attempts })
-        } else {
-          action.nextAt = now() + backoffFor(action.attempts)
-          auditLog('mcp.push.retried', { kind: action.kind, action: action.action, attempts: action.attempts })
+        processed++
+        sending.add(action.id)
+        try {
+          let result: PushResult
+          try {
+            result = await pushFn(action)
+          } catch (e) {
+            result = { ok: false, error: e instanceof Error ? e.message : String(e) }
+          }
+          if (result.ok) {
+            succeeded++
+            const idx = list.indexOf(action)
+            if (idx !== -1) list.splice(idx, 1)
+            results.push({
+              id: action.id,
+              ok: true,
+              deadLetter: false,
+              attempts: action.attempts,
+              skippedConfidential: false,
+              result: result.result
+            })
+            continue
+          }
+          const prev = Number.isFinite(action.attempts) ? action.attempts : 0
+          action.attempts = prev + 1
+          action.lastError = result.error
+          if (action.attempts >= maxAttempts) {
+            action.deadLetter = true
+            deadLettered++
+            auditLog('mcp.push.dead_letter', { kind: action.kind, action: action.action, attempts: action.attempts })
+          } else {
+            action.nextAt = now() + backoffFor(action.attempts)
+            auditLog('mcp.push.retried', { kind: action.kind, action: action.action, attempts: action.attempts })
+          }
+          results.push({
+            id: action.id,
+            ok: false,
+            error: result.error,
+            deadLetter: !!action.deadLetter,
+            attempts: action.attempts,
+            skippedConfidential: false
+          })
+        } finally {
+          // However accounting ended, the row leaves `sending`; a requeue deferred during the send replaces
+          // the failure accounting above.
+          endSend(action.id)
         }
-        results.push({
-          id: action.id,
-          ok: false,
-          error: result.error,
-          deadLetter: !!action.deadLetter,
-          attempts: action.attempts,
-          skippedConfidential: false
-        })
       }
       save()
-      return { processed, succeeded, deadLettered, skippedConfidential, results }
+      return { processed, succeeded, deadLettered, skippedConfidential, results, ...(onlyIds && busy ? { busy } : {}) }
     } finally {
       processing = false
     }
   }
 
-  async function processDue(
-    pushFn: (action: OutboundAction) => Promise<PushResult>
-  ): Promise<ProcessDueResult> {
+  async function processDue(pushFn: (action: OutboundAction) => Promise<PushResult>): Promise<ProcessDueResult> {
     const r = await runBatch(pushFn, null)
     return {
       processed: r.processed,
@@ -319,7 +371,7 @@ export function createPushQueue(deps: PushQueueDeps = {}): PushQueue {
   async function processIds(
     ids: string[],
     pushFn: (action: OutboundAction) => Promise<PushResult>
-  ): Promise<ProcessDueResult & { results: ProcessIdResult[] }> {
+  ): Promise<ProcessDueResult & { results: ProcessIdResult[]; busy?: boolean }> {
     return runBatch(pushFn, new Set(ids.filter(Boolean)))
   }
 
@@ -332,9 +384,11 @@ export function createPushQueue(deps: PushQueueDeps = {}): PushQueue {
     const action = list.find((a) => a.id === id)
     if (!action) return null
     if (isConfidential(action)) return null
-    delete action.deadLetter
-    action.attempts = 0
-    action.nextAt = now()
+    if (sending.has(id)) {
+      requeueAtSettle.add(id)
+      return action
+    }
+    resetForRetry(action)
     save()
     auditLog('mcp.push.operator_requeue', { kind: action.kind, action: action.action })
     return action
@@ -344,7 +398,28 @@ export function createPushQueue(deps: PushQueueDeps = {}): PushQueue {
     return [...load()]
   }
 
-  return { enqueue, processDue, processIds, get, requeue, pending }
+  async function withSend<T extends { ok: boolean }>(id: string, send: () => Promise<T>): Promise<T | null> {
+    const release = beginSend(id)
+    if (!release) return null
+    try {
+      const out = await send()
+      // The action went out live: a row queued by an earlier failure would only send it a second time.
+      if (out.ok) {
+        const list = load()
+        const idx = list.findIndex((a) => a.id === id)
+        if (idx !== -1) {
+          list.splice(idx, 1)
+          requeueAtSettle.delete(id)
+          save()
+        }
+      }
+      return out
+    } finally {
+      release()
+    }
+  }
+
+  return { enqueue, processDue, processIds, beginSend, withSend, get, requeue, pending }
 }
 
 /** Process-wide singleton — the queue main/index.ts's mcp:push handler and the retry timer both use. */

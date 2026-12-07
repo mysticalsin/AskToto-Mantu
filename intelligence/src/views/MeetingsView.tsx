@@ -1,12 +1,15 @@
-import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import type { DashboardData, MeetingFeedRow } from '../types/data'
 import { bandColor, bandLabel } from '../lib/format'
 import { meetingsPerWeek } from '../lib/momentum'
 import { slug } from '../lib/slug'
 import { CallTypeMenu } from '../components/CallTypeMenu'
+import { EmptyState } from '../components/EmptyState'
 import { NeedsCallType } from '../components/NeedsCallType'
 import { useCallTypes } from '../lib/callTypes'
+import { needingRows } from '../lib/needsCallType'
+import { meetingHasContent } from '../lib/meetingContent'
 import type { CallTypeListResult } from '../../../src/shared/call-type-catalog'
 
 interface Props {
@@ -28,7 +31,20 @@ function humanizeDate(dateStr: string): string {
 export function MeetingsView({ data }: Props) {
   const { map: callTypes, refresh } = useCallTypes()
   const [onlyNeeding, setOnlyNeeding] = useState(false)
-  const meetings = onlyNeeding ? data.meetings_feed.filter((m) => m.file && callTypes[m.file]?.needsClassification) : data.meetings_feed
+  const location = useLocation()
+  const [searchParams] = useSearchParams()
+  const stateHighlight =
+    location.state && typeof location.state === 'object' && 'highlight' in location.state
+      ? String((location.state as { highlight?: unknown }).highlight ?? '')
+      : ''
+  const highlightSlug = searchParams.get('highlight') || stateHighlight || null
+  const withContent = useMemo(
+    () => data.meetings_feed.filter((m) => meetingHasContent(m)),
+    [data.meetings_feed]
+  )
+  const meetings = onlyNeeding
+    ? withContent.filter((m) => m.file && callTypes[m.file]?.needsClassification)
+    : withContent
 
   // meetingsPerWeek only reads `.date` — pass the minimal shape rather than the full feed row so this
   // stays structurally valid regardless of how MeetingFeedRow's other fields evolve.
@@ -44,13 +60,26 @@ export function MeetingsView({ data }: Props) {
     () => new Set(data.account_graph.nodes.filter((n) => n.type === 'account').map((n) => n.id)),
     [data.account_graph.nodes],
   )
+  const needing = useMemo(() => needingRows(callTypes), [callTypes])
+
+  if (withContent.length === 0 && needing.length === 0) {
+    return (
+      <EmptyState
+        title="Meetings"
+        standfirst=""
+        headline="No meeting with a transcript or a note yet."
+        body=""
+      />
+    )
+  }
 
   return (
     <div className="mx-auto max-w-7xl px-6 py-8">
       <h1 className="text-2xl font-semibold text-white/95">Meetings</h1>
       <p className="mt-1 text-xs text-white/40">
-        Every ingested meeting, newest first: {meetings.length} total
-        {density.undated > 0 ? `, ${density.undated} undated (excluded from the cadence strip below)` : ''}.
+        {withContent.length > 0
+          ? `Newest first: ${meetings.length} total${density.undated > 0 ? `, ${density.undated} undated (excluded from the cadence strip below)` : ''}.`
+          : `${needing.length} meeting${needing.length === 1 ? '' : 's'} waiting for a call type before entering Mantu Intelligence.`}
       </p>
 
       <NeedsCallType
@@ -60,6 +89,7 @@ export function MeetingsView({ data }: Props) {
         onChanged={() => void refresh()}
       />
 
+      {withContent.length > 0 && (
       <div className="mt-6 rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-4">
         <div className="mb-2 flex items-center justify-between text-[11px] uppercase tracking-wide text-white/40">
           <span>Meeting cadence: last 12 weeks</span>
@@ -95,7 +125,9 @@ export function MeetingsView({ data }: Props) {
           </div>
         )}
       </div>
+      )}
 
+      {withContent.length > 0 && (
       <div className="mt-6 space-y-2">
         {meetings.length === 0 ? (
           <p className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-6 text-center text-sm text-white/30">
@@ -103,10 +135,18 @@ export function MeetingsView({ data }: Props) {
           </p>
         ) : (
           meetings.map((m) => (
-            <MeetingRow key={m.slug} meeting={m} accountNodeIds={accountNodeIds} callTypes={callTypes} onChanged={() => void refresh()} />
+            <MeetingRow
+              key={m.slug}
+              meeting={m}
+              accountNodeIds={accountNodeIds}
+              callTypes={callTypes}
+              highlighted={highlightSlug === m.slug}
+              onChanged={() => void refresh()}
+            />
           ))
         )}
       </div>
+      )}
     </div>
   )
 }
@@ -115,13 +155,24 @@ function MeetingRow({
   meeting,
   accountNodeIds,
   callTypes,
+  highlighted,
   onChanged
 }: {
   meeting: MeetingFeedRow
   accountNodeIds: Set<string>
   callTypes: CallTypeListResult
+  highlighted?: boolean
   onChanged: () => void
 }) {
+  const rowRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!highlighted || !rowRef.current) return
+    const reduced =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    rowRef.current.scrollIntoView?.({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
+  }, [highlighted])
   const callType = meeting.file ? callTypes[meeting.file] : undefined
   const topics = meeting.topics ?? []
   const shownTopics = topics.slice(0, 4)
@@ -136,7 +187,15 @@ function MeetingRow({
   const accountBadgeClass =
     'max-w-[140px] flex-shrink-0 truncate rounded-full bg-white/5 px-2 py-0.5 text-[10px] font-medium text-white/60'
   return (
-    <div className="meeting-row flex items-center gap-3 rounded-lg border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] px-4 py-3">
+    <div
+      ref={rowRef}
+      data-highlighted={highlighted ? 'true' : undefined}
+      className={`meeting-row flex items-center gap-3 rounded-lg border px-4 py-3 ${
+        highlighted
+          ? 'border-mantu bg-mantu/10 ring-1 ring-mantu/40'
+          : 'border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)]'
+      }`}
+    >
       <span
         className="h-2.5 w-2.5 flex-shrink-0 rounded-full"
         style={{ background: hasSentiment ? bandColor[meeting.sentiment] : 'rgba(255,255,255,0.28)' }}

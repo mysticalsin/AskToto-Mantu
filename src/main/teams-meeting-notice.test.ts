@@ -1,0 +1,758 @@
+import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+const graphToken = vi.hoisted(() => ({
+  impl: async (_scopes: string[]): Promise<string | null> => null
+}))
+
+vi.mock('electron')
+vi.mock('./auth', () => ({
+  getGraphToken: (scopes: string[]) => graphToken.impl(scopes)
+}))
+vi.mock('./logger', () => ({
+  auditLog: vi.fn(),
+  mainLog: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() }
+}))
+
+import { DATA_DISCLOSURES } from '@shared/data-disclosure'
+import { COMMAND_CONFIRM_IPC } from '@shared/metis-command-contract'
+import { TEAMS_NOTICE_LINES } from '@shared/teams-chat-notice'
+import { readModuleSource } from '../test-helpers/module-source'
+import { auditLog } from './logger'
+import {
+  TEAMS_NOTICE_TEXT,
+  type TeamsNoticeDeps,
+  currentTeamsJoinUrl,
+  resetTeamsNoticeMemory,
+  tellTeamsMeetingChat,
+  threadIdFromJoinUrl
+} from './teams-meeting-notice'
+
+const NOW = Date.parse('2026-11-24T10:05:00Z')
+const DAY_MS = 24 * 60 * 60 * 1000
+const TOLD_TTL_MS = 7 * DAY_MS
+const TOLD_FILE = 'teams-notice-told.json'
+const THREAD = '19:meeting_abc123@thread.v2'
+const NOTICE = 'Métis is recording this call.'
+const NOTICE_HTML =
+  '<img src="../hostedContents/1/$value" width="60" height="32" alt="Mantu"> ' + NOTICE
+const LOGO = fileURLToPath(new URL('../../build/teams-notice-logo.png', import.meta.url))
+const threadHash = (id: string): string => createHash('sha256').update(id).digest('hex')
+const temps: string[] = []
+const tempToldDir = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), 'teams-notice-'))
+  temps.push(dir)
+  return dir
+}
+const CLASSIC_JOIN = `https://teams.microsoft.com/l/meetup-join/${encodeURIComponent(THREAD)}/0?context=%7b%7d`
+const SHORT_JOIN = 'https://teams.microsoft.com/meet/123456789?p=abc'
+
+const naive = (iso: string): string => iso.replace(/Z$/, '').replace(/\.000$/, '')
+const event = (start: string, end: string, joinUrl?: string, extra: Record<string, unknown> = {}) => ({
+  start: { dateTime: naive(start) },
+  end: { dateTime: naive(end) },
+  onlineMeeting: joinUrl ? { joinUrl } : null,
+  ...extra
+})
+// The notice only posts for a meeting that is happening at `now`. A TTL check that moves the clock
+// must bring a meeting with it, or the outcome is no-teams-meeting before the told store is read.
+const meetingCovering = (at: number) =>
+  event(new Date(at - 5 * 60_000).toISOString(), new Date(at + 25 * 60_000).toISOString(), CLASSIC_JOIN)
+
+const ok = (value: unknown) => ({ ok: true, status: 200, json: async () => value }) as unknown as Response
+const fail = () => ({ ok: false, status: 403, json: async () => ({}) }) as unknown as Response
+
+interface NoticeBody {
+  body: { contentType: string; content: string }
+  hostedContents?: Array<{
+    '@microsoft.graph.temporaryId': string
+    contentBytes: string
+    contentType: string
+  }>
+}
+
+function messageCalls(
+  calls: Array<{ url: string; init?: RequestInit }>
+): Array<{ url: string; init?: RequestInit }> {
+  return calls.filter((call) => call.url.includes('/messages'))
+}
+
+function bodyOf(call: { init?: RequestInit } | undefined): NoticeBody {
+  return JSON.parse(String(call?.init?.body)) as NoticeBody
+}
+
+function deps(
+  events: unknown[],
+  opts: {
+    token?: string | null
+    /** Post scopes only. Detection still uses `token` (default `tok`). */
+    postToken?: string | null
+    meeting?: unknown
+    post?: Response
+    now?: () => number
+    toldDir?: string
+  } = {}
+) {
+  const calls: Array<{ url: string; init?: RequestInit }> = []
+  const toldDir = opts.toldDir ?? tempToldDir()
+  const d = {
+    now: opts.now ?? (() => NOW),
+    toldDir,
+    getToken: vi.fn(async (scopes: string[]) => {
+      if (opts.postToken !== undefined && scopes.includes('ChatMessage.Send')) return opts.postToken
+      return opts.token === undefined ? 'tok' : opts.token
+    }),
+    fetch: vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input)
+      calls.push({ url, init })
+      if (url.includes('/calendarView')) return ok({ value: events })
+      if (url.includes('/onlineMeetings')) return opts.meeting ? ok(opts.meeting) : fail()
+      if (url.includes('/messages')) return opts.post ?? ok({ id: 'm1' })
+      return fail()
+    }) as unknown as typeof fetch,
+    log: vi.fn()
+  } as TeamsNoticeDeps
+  return { d, calls, toldDir }
+}
+
+type NoticeWindow = {
+  isDestroyed: () => boolean
+  webContents: { send: (channel: string, payload: unknown) => void }
+}
+
+const getAllWindows = vi.fn(() => [] as NoticeWindow[])
+
+afterEach(() => {
+  resetTeamsNoticeMemory()
+  vi.mocked(auditLog).mockClear()
+  vi.unstubAllGlobals()
+  graphToken.impl = async () => null
+  getAllWindows.mockReset()
+  getAllWindows.mockImplementation(() => [])
+  for (const dir of temps) rmSync(dir, { recursive: true, force: true })
+  temps.length = 0
+})
+
+describe('Teams chat notice', () => {
+  it('posts the notice once in the chat of the Teams meeting happening now', async () => {
+    const { d, calls } = deps([event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', CLASSIC_JOIN)])
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    expect(TEAMS_NOTICE_TEXT).toBe(NOTICE)
+    expect(d.getToken).toHaveBeenCalledWith(['ChatMessage.Send'])
+    expect(vi.mocked(d.getToken).mock.calls.map((call) => call[0])).toEqual([
+      ['Calendars.Read'],
+      ['ChatMessage.Send']
+    ])
+    expect(vi.mocked(auditLog)).toHaveBeenCalledWith('teams.notice.posted', { variant: 'card' })
+    const post = calls.find((c) => c.url.includes('/messages'))
+    expect(post?.url).toBe(`https://graph.microsoft.com/v1.0/chats/${encodeURIComponent(THREAD)}/messages`)
+    expect(post?.init?.method).toBe('POST')
+    expect(post?.init?.headers).toMatchObject({ Authorization: 'Bearer tok', 'Content-Type': 'application/json' })
+    const card = bodyOf(post)
+    expect(card.body).toEqual({ contentType: 'html', content: NOTICE_HTML })
+    expect(Object.keys(card)).toEqual(['body', 'hostedContents'])
+    expect(card.hostedContents).toEqual([
+      {
+        '@microsoft.graph.temporaryId': '1',
+        contentBytes: readFileSync(LOGO).toString('base64'),
+        contentType: 'image/png'
+      }
+    ])
+    const png = Buffer.from(card.hostedContents?.[0].contentBytes ?? '', 'base64')
+    expect(png.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
+    expect(card.hostedContents?.[0].contentBytes).not.toContain(THREAD)
+    // A second Listen in the same meeting tells nobody again.
+    expect(await tellTeamsMeetingChat(true, d)).toBe('already-told')
+    expect(calls.filter((c) => c.url.includes('/messages'))).toHaveLength(1)
+  })
+
+  it('does nothing at all while the setting is off', async () => {
+    const { d, calls } = deps([event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', CLASSIC_JOIN)])
+    expect(await tellTeamsMeetingChat(false, d)).toBe('off')
+    expect(d.getToken).not.toHaveBeenCalled()
+    expect(calls).toEqual([])
+  })
+
+  it('stays quiet without a Graph token (permission not granted yet, or signed out)', async () => {
+    const { d, calls } = deps([], { token: null })
+    expect(await tellTeamsMeetingChat(true, d)).toBe('no-teams-meeting')
+    expect(calls).toEqual([])
+  })
+
+  it('posts nothing when no Teams meeting is on the calendar right now', async () => {
+    const { d, calls } = deps([
+      event('2026-11-24T09:00:00Z', '2026-11-24T10:00:00Z', CLASSIC_JOIN), // just ended
+      event('2026-11-24T10:00:00Z', '2026-11-24T11:00:00Z'), // no Teams link
+      event('2026-11-24T10:00:00Z', '2026-11-24T11:00:00Z', SHORT_JOIN, { isCancelled: true })
+    ])
+    expect(await tellTeamsMeetingChat(true, d)).toBe('no-teams-meeting')
+    expect(calls.some((c) => c.url.includes('/messages'))).toBe(false)
+  })
+
+  it('resolves a short join link to its chat through Graph', async () => {
+    const { d, calls } = deps([event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', SHORT_JOIN)], {
+      meeting: { value: [{ chatInfo: { threadId: THREAD } }] }
+    })
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    expect(calls.some((c) => c.url.includes(`/chats/${encodeURIComponent(THREAD)}/messages`))).toBe(true)
+  })
+
+  it('reports no-chat when Graph cannot resolve a short link', async () => {
+    const { d } = deps([event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', SHORT_JOIN)])
+    expect(await tellTeamsMeetingChat(true, d)).toBe('no-chat')
+  })
+
+  it('a refused post is reported and can be tried again on the next Listen', async () => {
+    const { d, calls } = deps([event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', CLASSIC_JOIN)], { post: fail() })
+    expect(await tellTeamsMeetingChat(true, d)).toBe('failed')
+    expect(messageCalls(calls)).toHaveLength(1)
+    expect(bodyOf(messageCalls(calls)[0]).body.contentType).toBe('html')
+    expect(vi.mocked(auditLog)).not.toHaveBeenCalled()
+    const again = deps([event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', CLASSIC_JOIN)])
+    expect(await tellTeamsMeetingChat(true, again.d)).toBe('posted')
+  })
+
+  it('a thrown fetch never escapes', async () => {
+    const live = event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', CLASSIC_JOIN)
+    const { d } = deps([live])
+    d.fetch = vi.fn(async (input: string | URL | Request) => {
+      if (String(input).includes('/calendarView')) return ok({ value: [live] })
+      throw new Error('offline')
+    }) as unknown as typeof fetch
+    expect(await tellTeamsMeetingChat(true, d)).toBe('failed')
+  })
+})
+
+describe('the person is told what happened, in one line', () => {
+  const NOW_EVENT = event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', CLASSIC_JOIN)
+
+  async function lineFor(events: unknown[], opts: Parameters<typeof deps>[1] = {}, enabled = true): Promise<string[]> {
+    const { d } = deps(events, opts)
+    const lines: string[] = []
+    d.notify = (line) => lines.push(line)
+    await tellTeamsMeetingChat(enabled, d)
+    return lines
+  }
+
+  it('says posted, then already told, then each way it could not post', async () => {
+    const { d } = deps([NOW_EVENT])
+    const lines: string[] = []
+    d.notify = (line) => lines.push(line)
+    await tellTeamsMeetingChat(true, d)
+    await tellTeamsMeetingChat(true, d)
+    expect(lines).toEqual([TEAMS_NOTICE_LINES.posted, TEAMS_NOTICE_LINES['already-told']])
+    resetTeamsNoticeMemory()
+    expect(await lineFor([NOW_EVENT], { postToken: null })).toEqual([TEAMS_NOTICE_LINES['no-token']])
+    expect(await lineFor([])).toEqual([])
+    expect(await lineFor([event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', SHORT_JOIN)])).toEqual([
+      TEAMS_NOTICE_LINES['no-chat']
+    ])
+    expect(await lineFor([NOW_EVENT], { post: fail() })).toEqual([TEAMS_NOTICE_LINES.failed])
+  })
+
+  it('a successful post tells the person the same recording sentence the chat received', async () => {
+    const { d, calls } = deps([NOW_EVENT])
+    const lines: string[] = []
+    d.notify = (line) => lines.push(line)
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    expect(bodyOf(messageCalls(calls)[0]).body.content).toContain(TEAMS_NOTICE_TEXT)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain(TEAMS_NOTICE_TEXT)
+    expect(lines[0]).not.toContain('taking notes')
+    const logged = JSON.stringify((d.log as ReturnType<typeof vi.fn>).mock.calls)
+    expect(logged).not.toContain(TEAMS_NOTICE_TEXT)
+  })
+
+  it('says nothing while the setting is off, and a failing display never changes the outcome', async () => {
+    expect(await lineFor([NOW_EVENT], {}, false)).toEqual([])
+    const { d } = deps([NOW_EVENT])
+    d.notify = () => {
+      throw new Error('window gone')
+    }
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+  })
+
+  it('every line is one plain sentence with no meeting content', () => {
+    for (const line of Object.values(TEAMS_NOTICE_LINES)) {
+      expect(line.length).toBeLessThan(140)
+      expect(line).not.toMatch(/[\n]/)
+    }
+  })
+})
+
+describe('current Teams meeting selection', () => {
+  it('counts a Listen up to 10 minutes before the start, and will not guess overlapping meetings', () => {
+    const early = currentTeamsJoinUrl([event('2026-11-24T10:14:00Z', '2026-11-24T11:00:00Z', 'a')], NOW)
+    expect(early).toBe('a')
+    const tooEarly = currentTeamsJoinUrl([event('2026-11-24T10:16:00Z', '2026-11-24T11:00:00Z', 'a')], NOW)
+    expect(tooEarly).toBeNull()
+    const overlap = currentTeamsJoinUrl(
+      [
+        event('2026-11-24T09:00:00Z', '2026-11-24T11:00:00Z', 'long'),
+        event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', 'now')
+      ],
+      NOW
+    )
+    expect(overlap).toBeNull()
+    const sameLinkTwice = currentTeamsJoinUrl(
+      [
+        event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', 'a'),
+        event('2026-11-24T10:01:00Z', '2026-11-24T10:30:00Z', 'a')
+      ],
+      NOW
+    )
+    expect(sameLinkTwice).toBe('a')
+  })
+
+  it('reads the thread id out of a classic join link only', () => {
+    expect(threadIdFromJoinUrl(CLASSIC_JOIN)).toBe(THREAD)
+    expect(threadIdFromJoinUrl(SHORT_JOIN)).toBeNull()
+    expect(threadIdFromJoinUrl('https://teams.microsoft.com/l/meetup-join/not-a-thread/0')).toBeNull()
+  })
+})
+
+describe('Teams notice audit, overlap and failure lines [SEC-05]', () => {
+  const NOW_EVENT = event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', CLASSIC_JOIN)
+
+  it('audits teams.notice.posted once per post, and not for a repeat, a refusal or an off setting', async () => {
+    const { d } = deps([NOW_EVENT])
+    await tellTeamsMeetingChat(true, d)
+    await tellTeamsMeetingChat(true, d) // already-told
+    expect(vi.mocked(auditLog).mock.calls.filter((c) => c[0] === 'teams.notice.posted')).toEqual([
+      ['teams.notice.posted', { variant: 'card' }]
+    ])
+    resetTeamsNoticeMemory()
+    vi.mocked(auditLog).mockClear()
+    await tellTeamsMeetingChat(true, deps([NOW_EVENT], { post: fail() }).d)
+    await tellTeamsMeetingChat(false, deps([NOW_EVENT]).d)
+    expect(vi.mocked(auditLog)).not.toHaveBeenCalled()
+  })
+
+  it('refuses to post or banner when two different Teams meetings overlap', async () => {
+    const { d, calls } = deps([
+      event('2026-11-24T09:00:00Z', '2026-11-24T11:00:00Z', CLASSIC_JOIN),
+      event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', `${CLASSIC_JOIN}&second`)
+    ])
+    const lines: string[] = []
+    d.notify = (line) => lines.push(line)
+    expect(await tellTeamsMeetingChat(true, d)).toBe('no-teams-meeting')
+    expect(calls.some((c) => c.url.includes('/messages'))).toBe(false)
+    expect(vi.mocked(auditLog)).not.toHaveBeenCalled()
+    expect(lines).toEqual([])
+    expect(vi.mocked(d.getToken).mock.calls.some((call) => call[0].includes('ChatMessage.Send'))).toBe(false)
+  })
+
+  it('a thrown fetch gives the failed outcome line', async () => {
+    const { d } = deps([NOW_EVENT])
+    d.fetch = vi.fn(async (input: string | URL | Request) => {
+      if (String(input).includes('/calendarView')) return ok({ value: [NOW_EVENT] })
+      throw new Error('offline')
+    }) as unknown as typeof fetch
+    const lines: string[] = []
+    d.notify = (line) => lines.push(line)
+    expect(await tellTeamsMeetingChat(true, d)).toBe('failed')
+    expect(lines).toEqual([TEAMS_NOTICE_LINES.failed])
+  })
+})
+
+describe('told chats survive a restart for 7 days [MF-42]', () => {
+  const NOW_EVENT = event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', CLASSIC_JOIN)
+  const posts = (calls: Array<{ url: string }>): number => calls.filter((c) => c.url.includes('/messages')).length
+  const toldText = (dir: string): string => readFileSync(join(dir, TOLD_FILE), 'utf8')
+
+  async function freshModule(): Promise<typeof import('./teams-meeting-notice')> {
+    vi.resetModules()
+    const next = await import('./teams-meeting-notice')
+    expect(next.resetTeamsNoticeMemory).not.toBe(resetTeamsNoticeMemory)
+    return next
+  }
+
+  it('does not post again after a restart while the same chat is inside the 7-day window', async () => {
+    const first = deps([NOW_EVENT])
+    expect(await tellTeamsMeetingChat(true, first.d)).toBe('posted')
+    expect(posts(first.calls)).toBe(1)
+    const next = await freshModule()
+    const later = NOW + 6 * DAY_MS
+    const second = deps([meetingCovering(later)], { toldDir: first.toldDir, now: () => later })
+    expect(await next.tellTeamsMeetingChat(true, second.d)).toBe('already-told')
+    expect(posts(second.calls)).toBe(0)
+  })
+
+  it('still counts the chat as told at exactly 7 days, including after a restart', async () => {
+    const first = deps([NOW_EVENT])
+    expect(await tellTeamsMeetingChat(true, first.d)).toBe('posted')
+    const later = NOW + TOLD_TTL_MS
+    const same = deps([meetingCovering(later)], { toldDir: first.toldDir, now: () => later })
+    expect(await tellTeamsMeetingChat(true, same.d)).toBe('already-told')
+    const next = await freshModule()
+    const second = deps([meetingCovering(later)], { toldDir: first.toldDir, now: () => later })
+    expect(await next.tellTeamsMeetingChat(true, second.d)).toBe('already-told')
+    expect(posts(second.calls)).toBe(0)
+  })
+
+  it('posts once more in this process after the 7-day window', async () => {
+    let now = NOW
+    const later = NOW + TOLD_TTL_MS + 1
+    const { d, calls } = deps([NOW_EVENT, meetingCovering(later)], { now: () => now })
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    now = later
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    expect(posts(calls)).toBe(2)
+  })
+
+  it('posts once after a restart once the 7-day window has passed', async () => {
+    const first = deps([NOW_EVENT])
+    expect(await tellTeamsMeetingChat(true, first.d)).toBe('posted')
+    const next = await freshModule()
+    const later = NOW + TOLD_TTL_MS + 1
+    const second = deps([meetingCovering(later)], { toldDir: first.toldDir, now: () => later })
+    expect(await next.tellTeamsMeetingChat(true, second.d)).toBe('posted')
+    expect(posts(second.calls)).toBe(1)
+    expect(JSON.parse(toldText(first.toldDir))).toEqual([{ id: threadHash(THREAD), at: later }])
+  })
+
+  it('writes only the sha256 of the thread id and the time, mode 0600', async () => {
+    const { d, toldDir } = deps([NOW_EVENT])
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    const text = toldText(toldDir)
+    expect(text).not.toContain(THREAD)
+    expect(text).not.toContain('meeting_abc123')
+    expect(JSON.parse(text)).toEqual([{ id: threadHash(THREAD), at: NOW }])
+    if (process.platform !== 'win32') expect(statSync(join(toldDir, TOLD_FILE)).mode & 0o777).toBe(0o600)
+  })
+
+  it('remembers a cleared in-memory set from the file', async () => {
+    const { d, calls } = deps([NOW_EVENT])
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    resetTeamsNoticeMemory()
+    expect(await tellTeamsMeetingChat(true, d)).toBe('already-told')
+    expect(posts(calls)).toBe(1)
+  })
+
+  it('a huge told file is ignored and replaced with the new hash', async () => {
+    const { d, toldDir } = deps([NOW_EVENT])
+    writeFileSync(join(toldDir, TOLD_FILE), 'x'.repeat(70_000))
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    const text = toldText(toldDir)
+    expect(text.length).toBeLessThan(200)
+    expect(text).not.toContain(THREAD)
+    expect(JSON.parse(text)).toEqual([{ id: threadHash(THREAD), at: NOW }])
+  })
+
+  it('a corrupt file posts once and is rewritten without the raw thread id', async () => {
+    const { d, toldDir } = deps([NOW_EVENT])
+    writeFileSync(join(toldDir, TOLD_FILE), '{not json')
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    const text = toldText(toldDir)
+    expect(text).not.toContain(THREAD)
+    expect(JSON.parse(text)).toEqual([{ id: threadHash(THREAD), at: NOW }])
+  })
+
+  it('drops a raw thread id stored beside a valid hash and does not post', async () => {
+    const { d, calls, toldDir } = deps([NOW_EVENT])
+    const id = threadHash(THREAD)
+    writeFileSync(join(toldDir, TOLD_FILE), JSON.stringify([{ id, at: NOW, thread: THREAD }]))
+    expect(await tellTeamsMeetingChat(true, d)).toBe('already-told')
+    expect(posts(calls)).toBe(0)
+    const text = toldText(toldDir)
+    expect(text).not.toContain(THREAD)
+    expect(JSON.parse(text)).toEqual([{ id, at: NOW }])
+  })
+
+  it('a raw thread id left in the file does not count as already told', async () => {
+    const { d, toldDir } = deps([NOW_EVENT])
+    writeFileSync(join(toldDir, TOLD_FILE), JSON.stringify([{ id: THREAD, at: NOW }, { nope: true }]))
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    const text = toldText(toldDir)
+    expect(text).not.toContain(THREAD)
+    expect(JSON.parse(text)).toEqual([{ id: threadHash(THREAD), at: NOW }])
+  })
+
+  it('keeps at most 500 hashes and drops the oldest', async () => {
+    const { d, toldDir } = deps([NOW_EVENT])
+    const rows = Array.from({ length: 500 }, (_, i) => ({
+      id: threadHash(`seed-${i}`),
+      at: NOW - 500 + i
+    }))
+    writeFileSync(join(toldDir, TOLD_FILE), JSON.stringify(rows))
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    const text = toldText(toldDir)
+    const parsed = JSON.parse(text) as Array<{ id: string; at: number }>
+    expect(parsed).toHaveLength(500)
+    expect(parsed.some((row) => row.id === threadHash(THREAD))).toBe(true)
+    expect(parsed.some((row) => row.id === threadHash('seed-0'))).toBe(false)
+    expect(text).not.toContain(THREAD)
+  })
+
+  it('a refused post records nothing, so the next Listen can post', async () => {
+    const first = deps([NOW_EVENT], { post: fail() })
+    expect(await tellTeamsMeetingChat(true, first.d)).toBe('failed')
+    expect(() => toldText(first.toldDir)).toThrow()
+    const again = deps([NOW_EVENT], { toldDir: first.toldDir })
+    expect(await tellTeamsMeetingChat(true, again.d)).toBe('posted')
+    expect(JSON.parse(toldText(first.toldDir))).toEqual([{ id: threadHash(THREAD), at: NOW }])
+  })
+
+  it('does nothing and writes nothing while the setting is off', async () => {
+    const { d, calls, toldDir } = deps([NOW_EVENT])
+    expect(await tellTeamsMeetingChat(false, d)).toBe('off')
+    expect(d.getToken).not.toHaveBeenCalled()
+    expect(calls).toEqual([])
+    expect(() => toldText(toldDir)).toThrow()
+  })
+
+  it('a disk write failure after a successful post still returns posted and does not post twice', async () => {
+    const { d, calls, toldDir } = deps([NOW_EVENT])
+    // Replace the directory with a regular file after the post succeeds so persisting the told store fails
+    // on every OS (including Windows, where chmodSync cannot revoke a directory write bit).
+    const baseFetch = d.fetch
+    d.fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const response = await baseFetch(input, init)
+      if (String(input).includes('/messages')) {
+        rmSync(toldDir, { recursive: true, force: true })
+        writeFileSync(toldDir, 'blocked')
+      }
+      return response
+    }) as unknown as typeof fetch
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    expect(d.log).toHaveBeenCalledWith('[teams-notice] told-store-write-failed')
+    expect(posts(calls)).toBe(1)
+    expect(() => toldText(toldDir)).toThrow()
+    expect(await tellTeamsMeetingChat(true, d)).toBe('already-told')
+    expect(posts(calls)).toBe(1)
+  })
+
+  it('drops expired hashes, ignores a future time, and still honours a live one', async () => {
+    const { d, calls, toldDir } = deps([NOW_EVENT])
+    const id = threadHash(THREAD)
+    writeFileSync(
+      join(toldDir, TOLD_FILE),
+      JSON.stringify([
+        { id: threadHash('old-chat'), at: NOW - TOLD_TTL_MS - 1 },
+        { id, at: NOW + DAY_MS },
+        { id, at: NOW - DAY_MS }
+      ])
+    )
+    expect(await tellTeamsMeetingChat(true, d)).toBe('already-told')
+    expect(posts(calls)).toBe(0)
+    expect(JSON.parse(toldText(toldDir))).toEqual([{ id, at: NOW - DAY_MS }])
+    expect(toldText(toldDir)).not.toContain(THREAD)
+  })
+
+  it('a file of future-dated hashes cannot crowd out the chat just told', async () => {
+    const { d, toldDir } = deps([NOW_EVENT])
+    const future = Array.from({ length: 500 }, (_, i) => ({
+      id: threadHash(`future-${i}`),
+      at: NOW + DAY_MS + i
+    }))
+    writeFileSync(join(toldDir, TOLD_FILE), JSON.stringify(future))
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    expect(JSON.parse(toldText(toldDir))).toEqual([{ id: threadHash(THREAD), at: NOW }])
+    expect(toldText(toldDir)).not.toContain(THREAD)
+  })
+
+  it('a hash stored with a non-numeric time does not count as already told', async () => {
+    const { d, toldDir } = deps([NOW_EVENT])
+    writeFileSync(join(toldDir, TOLD_FILE), JSON.stringify([{ id: threadHash(THREAD), at: '2026-11-24' }]))
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    expect(JSON.parse(toldText(toldDir))).toEqual([{ id: threadHash(THREAD), at: NOW }])
+    expect(toldText(toldDir)).not.toContain(THREAD)
+  })
+
+  it('an empty file posts once and is rewritten without the raw thread id', async () => {
+    const { d, toldDir } = deps([NOW_EVENT])
+    writeFileSync(join(toldDir, TOLD_FILE), '')
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    expect(JSON.parse(toldText(toldDir))).toEqual([{ id: threadHash(THREAD), at: NOW }])
+    expect(toldText(toldDir)).not.toContain(THREAD)
+  })
+
+  it('a directory where the told file should be is left in place and does not post', async () => {
+    const { d, calls, toldDir } = deps([NOW_EVENT])
+    const path = join(toldDir, TOLD_FILE)
+    mkdirSync(path)
+    writeFileSync(join(path, 'keep'), 'stay')
+    expect(await tellTeamsMeetingChat(true, d)).toBe('failed')
+    expect(posts(calls)).toBe(0)
+    expect(readFileSync(join(path, 'keep'), 'utf8')).toBe('stay')
+    expect(vi.mocked(auditLog)).not.toHaveBeenCalled()
+  })
+
+  it('two Listens at once post once', async () => {
+    let release: (value: Response) => void = () => undefined
+    const pending = new Promise<Response>((resolve) => {
+      release = resolve
+    })
+    const { d, calls } = deps([NOW_EVENT])
+    d.fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input)
+      calls.push({ url, init })
+      if (url.includes('/calendarView')) return ok({ value: [NOW_EVENT] })
+      if (url.includes('/messages')) return pending
+      return fail()
+    }) as unknown as typeof fetch
+    const first = tellTeamsMeetingChat(true, d)
+    await vi.waitFor(() => expect(posts(calls)).toBe(1))
+    const second = tellTeamsMeetingChat(true, d)
+    expect(await second).toBe('already-told')
+    release(ok({ id: 'm1' }))
+    expect(await first).toBe('posted')
+    expect(posts(calls)).toBe(1)
+  })
+
+  it('two Listens that start together still post once', async () => {
+    let releaseCalendar: (value: Response) => void = () => undefined
+    const calendar = new Promise<Response>((resolve) => {
+      releaseCalendar = resolve
+    })
+    const { d, calls, toldDir } = deps([NOW_EVENT])
+    d.fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input)
+      calls.push({ url, init })
+      if (url.includes('/calendarView')) return calendar
+      if (url.includes('/messages')) return ok({ id: 'm1' })
+      return fail()
+    }) as unknown as typeof fetch
+    const first = tellTeamsMeetingChat(true, d)
+    const second = tellTeamsMeetingChat(true, d)
+    await vi.waitFor(() => expect(calls.filter((c) => c.url.includes('/calendarView'))).toHaveLength(2))
+    releaseCalendar(ok({ value: [NOW_EVENT] }))
+    expect((await Promise.all([first, second])).sort()).toEqual(['already-told', 'posted'])
+    expect(posts(calls)).toBe(1)
+    expect(JSON.parse(toldText(toldDir))).toEqual([{ id: threadHash(THREAD), at: NOW }])
+  })
+
+  it('names the store in the disclosure with a 7-day retention and the erase route', () => {
+    const row = DATA_DISCLOSURES.find((item) => item.userDataEntries.includes(TOLD_FILE))
+    expect(row?.retention).toMatch(/7 days/)
+    expect(row?.howToDelete).toContain('Erase in Settings › Meetings › Your data')
+    const { text } = readModuleSource(__dirname, './teams-meeting-notice')
+    expect(text).toContain(TOLD_FILE)
+    expect(text).toContain("getPath('userData')")
+    expect(text).toContain("createHash('sha256')")
+    expect(text).toContain('7 * 24 * 60 * 60 * 1000')
+  })
+})
+
+function noticeWindow(send: ReturnType<typeof vi.fn>, destroyed: boolean): NoticeWindow {
+  return {
+    isDestroyed: () => destroyed,
+    webContents: { send: send as NoticeWindow['webContents']['send'] }
+  }
+}
+
+async function loadNotice(windows: NoticeWindow[]) {
+  vi.resetModules()
+  getAllWindows.mockReset()
+  getAllWindows.mockImplementation(() => windows)
+  const electron = await import('electron')
+  Object.assign(electron.BrowserWindow, { getAllWindows })
+  return import('./teams-meeting-notice')
+}
+
+function armLiveMeetingWithoutPostToken(): void {
+  graphToken.impl = async (scopes) => (scopes.includes('ChatMessage.Send') ? null : 'tok')
+  const at = Date.now()
+  const row = {
+    start: { dateTime: new Date(at - 60_000).toISOString() },
+    end: { dateTime: new Date(at + 30 * 60_000).toISOString() },
+    onlineMeeting: {
+      joinUrl: 'https://teams.microsoft.com/l/meetup-join/19%3Ameeting_abc123%40thread.v2/0'
+    }
+  }
+  vi.stubGlobal('fetch', async (input: string | URL | Request) => {
+    if (String(input).includes('calendarView')) return ok({ value: [row] })
+    return { ok: false, status: 404, json: async () => ({}) }
+  })
+}
+
+describe('the notice line reaches open windows synchronously', () => {
+  const payload = {
+    code: 'teams_notice',
+    copy: TEAMS_NOTICE_LINES['no-token']
+  }
+  const live = (send: ReturnType<typeof vi.fn>): NoticeWindow => noticeWindow(send, false)
+  const dead = (send: ReturnType<typeof vi.fn>): NoticeWindow => noticeWindow(send, true)
+
+  it('looks up windows before the call resolves and skips destroyed ones', async () => {
+    const send = vi.fn()
+    const deadSend = vi.fn()
+    const notice = await loadNotice([dead(deadSend), live(send)])
+    const lines: string[] = []
+    const { d } = deps([], { token: null })
+    d.notify = (line) => lines.push(line)
+    expect(await notice.tellTeamsMeetingChat(true, d)).toBe('no-teams-meeting')
+    expect(lines).toEqual([])
+    expect(getAllWindows).not.toHaveBeenCalled()
+    expect(await notice.tellTeamsMeetingChat(false)).toBe('off')
+    expect(getAllWindows).not.toHaveBeenCalled()
+    armLiveMeetingWithoutPostToken()
+    let looked = false
+    getAllWindows.mockImplementation(() => {
+      looked = true
+      return [dead(deadSend), live(send)]
+    })
+    const pending = notice.tellTeamsMeetingChat(true)
+    expect(looked).toBe(false)
+    expect(await pending).toBe('no-token')
+    expect(looked).toBe(true)
+    expect(getAllWindows).toHaveBeenCalledTimes(1)
+    expect(deadSend).not.toHaveBeenCalled()
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(send).toHaveBeenCalledWith(COMMAND_CONFIRM_IPC.notice, payload)
+    expect(JSON.stringify(send.mock.calls)).not.toMatch(/meetup-join|thread\.v2/)
+  })
+
+  it('keeps the outcome when the window list is empty, null, or a send throws', async () => {
+    armLiveMeetingWithoutPostToken()
+    const empty = await loadNotice([])
+    expect(await empty.tellTeamsMeetingChat(true)).toBe('no-token')
+    expect(getAllWindows).toHaveBeenCalledTimes(1)
+    const send = vi.fn(() => {
+      throw new Error('gone')
+    })
+    const second = vi.fn()
+    const throwing = await loadNotice([live(send), live(second)])
+    expect(await throwing.tellTeamsMeetingChat(true)).toBe('no-token')
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(second).not.toHaveBeenCalled()
+    const boom = await loadNotice([
+      {
+        isDestroyed: () => {
+          throw new Error('destroyed-check')
+        },
+        webContents: { send: vi.fn() }
+      }
+    ])
+    expect(await boom.tellTeamsMeetingChat(true)).toBe('no-token')
+    expect(getAllWindows).toHaveBeenCalled()
+    const missing = await loadNotice([])
+    getAllWindows.mockImplementation(() => null as unknown as NoticeWindow[])
+    expect(await missing.tellTeamsMeetingChat(true)).toBe('no-token')
+    expect(getAllWindows).toHaveBeenCalled()
+  })
+
+  it('two notices at once each reach the window before they resolve', async () => {
+    armLiveMeetingWithoutPostToken()
+    const send = vi.fn()
+    const notice = await loadNotice([live(send)])
+    const both = await Promise.all([notice.tellTeamsMeetingChat(true), notice.tellTeamsMeetingChat(true)])
+    expect(both).toEqual(['no-token', 'no-token'])
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(send).toHaveBeenNthCalledWith(1, COMMAND_CONFIRM_IPC.notice, payload)
+    expect(send).toHaveBeenNthCalledWith(2, COMMAND_CONFIRM_IPC.notice, payload)
+  })
+
+  it('imports BrowserWindow statically and does not dynamically import electron', () => {
+    const { text } = readModuleSource(__dirname, './teams-meeting-notice')
+    expect(text).toContain("import { BrowserWindow } from 'electron'")
+    expect(text).toContain('BrowserWindow.getAllWindows()')
+    expect(text).toContain('isDestroyed()')
+    expect(text).not.toContain("import('electron').then")
+    expect(text).not.toContain('void import(')
+  })
+})

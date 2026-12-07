@@ -605,6 +605,160 @@ describe('cloud speech main IPC authority boundary', () => {
     expect(h.client.capability).toHaveBeenCalledTimes(1)
   })
 
+  const throughProxy = (session: ReturnType<typeof readyRelay>) =>
+    relayHarness.create.mockImplementation(
+      async (options: { client: SpeechBrokerClient; createRequest: unknown; onAllocated?: (id: string) => void }) => {
+        const created = await options.client.createSession(options.createRequest)
+        if (!created.ok) return created
+        options.onAllocated?.(created.value.sessionId)
+        return { ok: true, value: session }
+      }
+    )
+
+  it('releases a start whose create the broker refused, so the next Start is admitted', async () => {
+    const h = makeHarness()
+    h.client.createSession = vi.fn(async () => ({
+      ok: false as const,
+      code: 'REFUSED' as const
+    })) as FakeClient['createSession']
+    const admitted = readyRelay()
+    admitted.identity.captureGeneration = 8
+    throughProxy(admitted)
+    await expect(h.invoke(CLOUD_SPEECH_IPC.start, [request])).resolves.toMatchObject({
+      ok: false,
+      code: 'NOT_READY',
+      captureId,
+      captureGeneration: 7
+    })
+    h.client.createSession = vi.fn(async () => createdSession()) as FakeClient['createSession']
+    const successor: CloudSpeechStartRequest = {
+      ...request,
+      captureId: otherCaptureId,
+      capture: { ...request.capture, generation: 8 }
+    }
+    await expect(h.invoke(CLOUD_SPEECH_IPC.start, [successor])).resolves.toMatchObject({
+      ok: true,
+      captureId: otherCaptureId,
+      captureGeneration: 8
+    })
+    expect(h.client.status).not.toHaveBeenCalled()
+    expect(h.registered.ownerCount()).toBe(1)
+  })
+
+  it('confirms an unknown allocation closed once nothing can be alive under its consent', async () => {
+    const clock = captureClock()
+    const releaseCaptureOwner = vi.fn()
+    const h = makeHarness(clock.wallNow, undefined, clock.schedule, releaseCaptureOwner, clock.monotonicNow)
+    h.client.capability = vi.fn(async () => readyCapability(clock.wallNow()))
+    h.client.createSession = vi.fn(async () => ({
+      ok: false as const,
+      code: 'UNKNOWN_ALLOCATION' as const
+    })) as FakeClient['createSession']
+    const admitted = readyRelay(undefined, undefined, 0, clock.wallNow())
+    admitted.identity.captureGeneration = 9
+    throughProxy(admitted)
+    await expect(h.invoke(CLOUD_SPEECH_IPC.start, [request])).resolves.toMatchObject({ ok: false, code: 'TRANSPORT' })
+    h.client.createSession = vi.fn(async () =>
+      createdSession(undefined, undefined, clock.wallNow())
+    ) as FakeClient['createSession']
+    clock.advanceTo(100_000)
+    const successor: CloudSpeechStartRequest = {
+      ...request,
+      captureId: otherCaptureId,
+      capture: { ...request.capture, generation: 8 }
+    }
+    await expect(h.invoke(CLOUD_SPEECH_IPC.start, [successor])).resolves.toMatchObject({
+      ok: false,
+      code: 'CLOSURE_UNCONFIRMED',
+      captureId: otherCaptureId
+    })
+    expect(h.client.status).not.toHaveBeenCalled()
+    clock.advanceTo(130_000)
+    const third: CloudSpeechStartRequest = {
+      ...request,
+      captureId: 'e152bda5-dd86-48cc-8f60-0dcb28529e61',
+      capture: { ...request.capture, generation: 9 }
+    }
+    await expect(h.invoke(CLOUD_SPEECH_IPC.start, [third])).resolves.toMatchObject({ ok: true, captureGeneration: 9 })
+    expect(h.client.status).not.toHaveBeenCalled()
+    expect(releaseCaptureOwner).toHaveBeenCalledWith(expect.objectContaining({ captureId }))
+  })
+
+  it('releases an owner whose renewal the broker refused once the old allocation is confirmed closed', async () => {
+    const clock = captureClock()
+    const releaseCaptureOwner = vi.fn()
+    const h = makeHarness(clock.wallNow, undefined, clock.schedule, releaseCaptureOwner, clock.monotonicNow)
+    h.client.capability = vi.fn(async () => readyCapability(clock.wallNow()))
+    const oldSession = readyRelay(undefined, undefined, 0, clock.wallNow())
+    let relayOptions: { client: SpeechBrokerClient } | null = null
+    relayHarness.create.mockImplementation(
+      async (options: { client: SpeechBrokerClient; onAllocated?: (id: string) => void }) => {
+        relayOptions = options
+        options.onAllocated?.(oldSession.identity.sessionId)
+        return { ok: true, value: oldSession }
+      }
+    )
+    h.client.createSession = vi.fn(async () => ({
+      ok: false as const,
+      code: 'REFUSED' as const
+    })) as FakeClient['createSession']
+    h.client.status = vi.fn(async (sessionId: string) => ({
+      ok: true as const,
+      value: {
+        ok: true as const,
+        protocolVersion: 1 as const,
+        sessionId,
+        cancellationRequested: true,
+        captureGeneration: 7,
+        status: 'cancelled' as const,
+        tracks: [
+          {
+            track: 'microphone' as const,
+            streamEpoch: 3,
+            phase: 'closed' as const,
+            closeConfirmed: true,
+            tail: 'complete' as const,
+            lastSequence: 0
+          }
+        ]
+      }
+    })) as FakeClient['status']
+    ;(oldSession as unknown as { renew: () => Promise<unknown> }).renew = vi.fn(async () =>
+      relayOptions!.client.createSession({ operation: 'create-session' })
+    )
+    await expect(h.invoke(CLOUD_SPEECH_IPC.start, [request])).resolves.toMatchObject({ ok: true })
+    clock.runAt(53_000) // lease preflight, two seconds before the 55s cutoff
+    await vi.waitFor(() => expect(clock.pendingAt(55_000)).toHaveLength(1))
+    expect(h.client.capability).toHaveBeenCalledTimes(2)
+    clock.runAt(55_000)
+    const closed = await rotationReceipt(h, 'closed', 3)
+    await expect(
+      h.invoke(CLOUD_SPEECH_IPC.transitionAck, [{ ...closed, type: 'epoch-transition-ack' }])
+    ).resolves.toMatchObject({ ok: true })
+    await vi.waitFor(() => expect(h.client.createSession).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(releaseCaptureOwner).toHaveBeenCalledWith(expect.objectContaining({ captureId })))
+    expect(oldSession.cancel).toHaveBeenCalled()
+
+    h.client.createSession = vi.fn(async () =>
+      createdSession(undefined, undefined, clock.wallNow())
+    ) as FakeClient['createSession']
+    const admitted = readyRelay(undefined, undefined, 0, clock.wallNow())
+    admitted.identity.captureGeneration = 8
+    relayHarness.create.mockImplementation(async (options: { onAllocated?: (id: string) => void }) => {
+      options.onAllocated?.(oldSession.identity.sessionId)
+      return { ok: true, value: admitted }
+    })
+    const successor: CloudSpeechStartRequest = {
+      ...request,
+      captureId: otherCaptureId,
+      capture: { ...request.capture, generation: 8 }
+    }
+    await expect(h.invoke(CLOUD_SPEECH_IPC.start, [successor])).resolves.toMatchObject({
+      ok: true,
+      captureGeneration: 8
+    })
+  })
+
   it('keeps a candidate allocation owned when the old allocation is closed but the candidate is still open', async () => {
     const clock = captureClock()
     const releaseCaptureOwner = vi.fn()

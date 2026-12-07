@@ -2,8 +2,8 @@
  * Execute the real attempt-local handler region, not a copy of its branching logic. Importing
  * index.ts boots Electron, discovers profiles and registers devices, so AST extraction isolates the
  * contiguous region from its per-attempt state through createStream/handle registration. Transport,
- * persistence and IPC are replaced at their boundaries; ThinkStripper, retry classification and the
- * hedge state machine stay real. No application profile, native runtime or network is loaded.
+ * persistence and IPC are replaced at their boundaries; ThinkStripper and retry classification stay
+ * real. No application profile, native runtime or network is loaded.
  * The attempt's brain-context refresh and cancel hold run before this region; they are covered by
  * brain/context-dispatch.test.ts.
  */
@@ -11,7 +11,6 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import ts from 'typescript'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { HedgeRace, type HedgeLeg } from './llm/hedge'
 import { ThinkStripper } from './llm/think-strip'
 import { classifyExhaustion } from './llm/exhaustion'
 import { isProxyOperatorFault, isTransient, nextBackoff, stripProxyFaultMarker } from './llm/retry'
@@ -60,7 +59,6 @@ function setup(
   options: {
     mode?: string
     provider?: string
-    race?: { gate: HedgeRace; leg: HedgeLeg }
     streams?: Map<string, StreamHandle>
     failoverAvailable?: boolean
     retryCount?: number
@@ -86,7 +84,6 @@ function setup(
     provider,
     model: 'synthetic-model',
     tier: 'base',
-    race: options.race,
     attempted: [],
     retryCount: options.retryCount ?? 0,
     streams,
@@ -147,7 +144,12 @@ function setup(
     reasoningEffortFor: () => undefined,
     loadVerifiedSkill: () => ({ id: 'synthetic', version: '1' }),
     isBuiltinConversationMode: () => true,
-    classifyQuestionType: () => 'other'
+    classifyQuestionType: () => 'other',
+    cacheWriteKey: null,
+    GENERAL_CACHE_MAX_ANSWER_CHARS: 4000,
+    recordGeneralAnswerToCache: vi.fn(),
+    generalAnswerCache: undefined,
+    tryOcrScreenFallback: () => false
   }
   new Function(...Object.keys(scope), js)(...Object.values(scope))
   if (!handlers) throw new Error('Actual attempt did not register stream handlers')
@@ -302,10 +304,10 @@ describe('actual live completion outcomes', () => {
     const f = setup({ failoverAvailable: true })
     f.handlers.onDone({}, { status: 'incomplete', reason: 'length' })
     expect(f.failover).toHaveBeenCalledTimes(1)
-    const [tried, preferFree, race] = f.failover.mock.calls[0] as unknown as [string[], boolean | undefined, unknown]
+    const [tried, preferFree] = f.failover.mock.calls[0] as unknown as [string[], boolean | undefined]
+    expect(f.failover.mock.calls[0]).toHaveLength(2)
     expect(tried).toEqual(['openai'])
     expect(!!preferFree).toBe(false)
-    expect(race).toBeUndefined()
     expect(f.events('done')).toHaveLength(0)
     expect(f.events('error')).toHaveLength(0)
     expect(f.qualifying).not.toHaveBeenCalled()
@@ -334,56 +336,8 @@ describe('actual live completion outcomes', () => {
     const f = setup({ failoverAvailable: true })
     f.handlers.onError('Connection error.')
     vi.runAllTimers()
-    expect(f.retry).toHaveBeenCalledWith('openai', [], 1, undefined)
+    expect(f.retry).toHaveBeenCalledWith('openai', [], 1)
     expect(f.failover).not.toHaveBeenCalled()
     expect(f.events('done')).toHaveLength(0)
-  })
-})
-
-describe('actual live completion with real hedge ownership', () => {
-  it('ignores an incomplete losing leg without surrendering the combined abort handle', () => {
-    const gate = new HedgeRace()
-    const combined = { abort: vi.fn() }
-    const streams = new Map([[id, combined]])
-    gate.declareWinner('primary')
-    const f = setup({ race: { gate, leg: 'hedge' }, streams })
-    f.handlers.onDelta('must not appear')
-    f.handlers.onDone({}, { status: 'incomplete', reason: 'length' })
-    expect(f.handle.abort).toHaveBeenCalledTimes(1)
-    expect(f.send).not.toHaveBeenCalled()
-    expect(f.qualifying).not.toHaveBeenCalled()
-    expect(streams.get(id)).toBe(combined)
-  })
-  it('waits for a viable backup after an empty incomplete primary and then accepts its success', () => {
-    const gate = new HedgeRace()
-    const streams = new Map([[id, { abort: vi.fn() }]])
-    const primary = setup({ race: { gate, leg: 'primary' }, streams })
-    let backup: Fixture | undefined
-    gate.setHedgeStarter(() => {
-      backup = setup({ race: { gate, leg: 'hedge' }, streams })
-    })
-    primary.handlers.onDone({}, { status: 'incomplete', reason: 'length' })
-    expect(primary.events('done')).toHaveLength(0)
-    expect(primary.events('error')).toHaveLength(0)
-    expect(streams.has(id)).toBe(true)
-    expect(backup).toBeDefined()
-    backup!.handlers.onDelta('backup answer')
-    backup!.handlers.onDone({}, { status: 'complete', reason: 'stop' })
-    expect(backup!.events('done')).toHaveLength(1)
-    expect(streams.has(id)).toBe(false)
-  })
-  it('terminates an incomplete winner after 250 characters without reviving the loser', () => {
-    const gate = new HedgeRace()
-    const streams = new Map([[id, { abort: vi.fn() }]])
-    const primary = setup({ race: { gate, leg: 'primary' }, streams })
-    const backup = setup({ race: { gate, leg: 'hedge' }, streams })
-    primary.handlers.onDelta('w'.repeat(250))
-    expect(backup.handle.abort).toHaveBeenCalledTimes(1)
-    primary.handlers.onDone({}, { status: 'incomplete', reason: 'length' })
-    expectFailed(primary, 'w'.repeat(250))
-    backup.handlers.onDelta('late loser')
-    backup.handlers.onDone({}, { status: 'complete', reason: 'stop' })
-    expect(backup.send).not.toHaveBeenCalled()
-    expect(backup.qualifying).not.toHaveBeenCalled()
   })
 })

@@ -10,7 +10,7 @@ import {
   reviewOf,
   scanPersistedNames
 } from '../../../test-helpers/persisted-store-names'
-import { createProductionErasers, type ErasureHost } from './erasers'
+import { createProductionErasers, pathsOf, type ErasureHost } from './erasers'
 
 const MAIN = join(__dirname, '..', '..')
 /** Repository-relative path with forward slashes, so the reviewed lists match on Windows too. */
@@ -21,6 +21,9 @@ const NOT_OWNER_DATA: ReadonlyMap<string, string> = new Map([
   ['local-llm', 'model packs and the local model runtime'],
   ['asr-models', 'speech model packs'],
   ['speech-packs', 'speech model packs'],
+  ['models', 'downloaded VAD model packs (Silero VAD ONNX), no owner content'],
+  ['voxtral-audio', 'downloaded Voxtral speech model packs, no owner content'],
+  ['whisper-sherpa', 'downloaded Whisper speech model packs, no owner content'],
   ['managed-node', 'managed Node install'],
   ['managed-cli', 'managed CLI installs'],
   ['skills-overrides', 'mode skill overlay shipped with the app'],
@@ -35,23 +38,20 @@ const NOT_OWNER_DATA: ReadonlyMap<string, string> = new Map([
   ['managed-config.json', 'organisation configuration, not owner content'],
   ['auth-configured.flag', 'sign-in configuration flag'],
   ['auth-lkg-config.json', 'sign-in configuration'],
-  ['task-browser-disclosure.txt', 'a one-line acknowledgement flag, no content'],
   ['smoke-park-state.json', 'smoke test state'],
   ['boot-incomplete.json', 'boot sentinel, no content'],
   ['.cloudflare-key-seeded', 'install marker'],
   ['component-offload-receipts.json', 'component install receipts, no owner content'],
   ['speech-backup-state.json', 'on-device speech backup schedule (identity, resume nonce, counters), no owner content'],
-  [
-    'handoff-nonces.json',
-    'single-use metis:// handoff nonces and their expiry (G37): replay protection, no owner content'
-  ],
   ['model-policy-cache.json', 'cached organisation model policy, not owner content'],
   ['brain-policy-cache.json', 'cached organisation brain policy, not owner content'],
   [
     '.startup-probe',
     'empty throwaway file created and deleted at once by the startup probe (WIN-LONGPATH), no content'
   ],
-  ['update-receipt.json', 'versions and a timestamp of a staged update, content-free']
+  ['update-receipt.json', 'versions and a timestamp of a staged update, content-free'],
+  ['cli-autoselect.json', 'which CLI logins were already offered at start (provider ids only), no owner content'],
+  ['cli-limits.json', "a CLI login's usage-cap reset time and plain limit text, no owner content"]
 ])
 
 const topSegment = (path: string): string => path.split('/')[0] ?? path
@@ -156,14 +156,12 @@ describe('data store inventory completeness (G82)', () => {
   it('every delete row names where it is erased from: a path, a partition path, or its own module hook', () => {
     const hooked = new Set([
       'meetings',
-      'participant-notes',
       'meeting-drafts',
       'brain',
       'brain-backup',
       'brain-preserved',
       'wiki',
       'artifacts-registry',
-      'task-browser-profile',
       'operator-outbox',
       'history-cache',
       'crash-logs',
@@ -175,5 +173,14 @@ describe('data store inventory completeness (G82)', () => {
       const paths = (entry.paths?.length ?? 0) + (entry.partitionPaths?.length ?? 0)
       expect(paths > 0 || hooked.has(entry.id), entry.id).toBe(true)
     }
+  })
+  // SEC-03 item 4: deleting one meeting removes its temporary audio, and the inventory says so.
+  it('the temporary meeting audio row names its meeting-delete policy and is erased from both roots', () => {
+    const row = DATA_STORES.find((e) => e.id === 'meeting-audio')
+    expect(row?.onMeetingDelete).toBe('scrub-or-delete')
+    const host = { userData: () => '/u/Metis', partitionId: () => 'legacy' } as unknown as ErasureHost
+    expect(pathsOf(row as NonNullable<typeof row>, host)).toContain(join('/u/Metis', 'meeting-audio'))
+    const source = readFileSync(join(MAIN, 'lifecycle', 'meeting-audio-wiring.ts'), 'utf8')
+    expect(source).toMatch(/deleted:[\s\S]*purgeForFile\(file, 'meeting-deleted'\)/)
   })
 })

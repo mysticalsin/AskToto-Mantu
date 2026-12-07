@@ -108,7 +108,7 @@ describe('MQA-256 — the on-device guard must run before the assert it exists t
       if (/^\s*assert\(!r\.error,/.test(l)) asserts.push(i)
     })
     expect(asserts.length).toBeGreaterThan(0)
-    const guardRe = /if \(!localModelReady\) return \{ __info|if \(!floor\.ready\) return \{ __info/
+    const guardRe = /if \(!localModelReady\)\s+return \{\s*__info|if \(!floor\.ready\)\s+return \{\s*__info/
     for (const a of asserts) {
       let blockStart = 0
       for (let i = a - 1; i >= 0; i--) {

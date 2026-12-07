@@ -11,7 +11,15 @@ describe('MQA-295 Operator credentials stay with their verified endpoint', () =>
     expect(resolveOperatorCredential({ operatorUrl: 'https://different-service.test' }, { ...env, METIS_OPERATOR_URL: DEFAULT_OPERATOR_URL })).toBe('')
   })
   it('preserves environment-managed deployments at their configured endpoint', () => {
-    expect(resolveOperatorCredential({}, env)).toBe(env.METIS_OPERATOR_INGEST_SECRET)
-    expect(resolveOperatorCredential({ operatorUrl: 'https://managed.test' }, { ...env, METIS_OPERATOR_URL: 'https://managed.test' })).toBe(env.METIS_OPERATOR_INGEST_SECRET)
+    expect(resolveOperatorCredential({}, env)).toBe('')
+    expect(resolveOperatorCredential({}, { ...env, METIS_OPERATOR_URL: 'https://operator.example.test' })).toBe(
+      env.METIS_OPERATOR_INGEST_SECRET
+    )
+    expect(
+      resolveOperatorCredential(
+        { operatorUrl: 'https://managed.test' },
+        { ...env, METIS_OPERATOR_URL: 'https://managed.test' }
+      )
+    ).toBe(env.METIS_OPERATOR_INGEST_SECRET)
   })
 })

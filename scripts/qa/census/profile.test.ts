@@ -64,8 +64,8 @@ describe('resource census representative profile generator', () => {
       speakerId: { enabled: true },
       localLlm: {
         enabled: true,
-        modelId: 'qwen3.5-0.8b',
-        useFor: { suggest: true, summary: true, vision: true },
+        modelId: 'superwhisper-s1-mini',
+        useFor: { suggest: true, summary: true },
         fallback: true
       },
       brainConsolidation: { enabled: true },
@@ -150,7 +150,7 @@ describe('resource census representative profile generator', () => {
         profileKind: 'representative-synthetic',
         meetingCount: 59,
         layout: 'bar',
-        localLlm: { enabled: true, modelId: 'qwen3.5-0.8b' },
+        localLlm: { enabled: true, modelId: 'superwhisper-s1-mini' },
         brain: { enabled: true },
         speakerId: { enabled: true },
         asrEngine: 'whisper',

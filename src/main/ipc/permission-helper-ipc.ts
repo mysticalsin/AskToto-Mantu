@@ -16,7 +16,6 @@ import {
   type NativeImage,
   type WebContents
 } from 'electron'
-import { settleFireAndForget } from './settle-promise'
 import { join } from 'node:path'
 import {
   HELPER_SIZE,
@@ -87,7 +86,7 @@ export function registerPermissionHelperIpc(deps: {
   const helper = createPermissionHelper({
     platform,
     paneUrl: deps.paneUrl,
-    openPane: (url) => settleFireAndForget(shell.openExternal(url)),
+    openPane: (url) => void shell.openExternal(url).catch(() => undefined),
     readStatus: (kind) => readHelperStatus(kind, platform),
     poll: startPermissionHelperPoll,
     delay: afterPermissionHelperDelay,

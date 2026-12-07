@@ -57,14 +57,14 @@ Display: built-in Retina, notch. `workArea.y` ≈ 39. Start from Overlay chrome 
 
 Hard repro on 1.8.3: Cmd+, or Bar Settings while Hide/Island left `x=460 y=39 width=880 height=325`.
 
-On this tip the same path must open **880×800** at `islandSafeTop` (~39), background `#120022`. Tray, dock, hotkey, and IPC all use `applySettingsSurface`.
+On this tip the same path must open **880×800** at `islandSafeTop` (~39), sheet surface `#120022` on a transparent window. Tray, dock, hotkey, and IPC all use `applySettingsSurface`.
 
 **FAIL if** height is 325, 8, or 15. **FAIL if** the panel is a leftover bar sliver.
 
 ### Settings from M (Tony live 2026-09-05)
 
 1. Overlay chrome **Hide**. Click the menu-bar **M** (tray logo) or Cmd+,.
-2. Window is **880×800** at `islandSafeTop` (~39). Background `#120022`. No white or `#000` flash. No spring / scale glitch.
+2. Window is **880×800** at `islandSafeTop` (~39). Sheet surface `#120022` on a transparent window (no black rectangle in the gutter or corners). No white or `#000` flash. No spring / scale glitch.
 3. Personalize: scroll to **Custom instructions**. The full textarea and the last row are reachable. `main.cl-content` is `flex-1 min-h-0 overflow-y-auto` (no `max-h-[480px]` clip).
 4. Bounds stay at least 880×800. No crush to 325 or 560.
 
@@ -87,7 +87,7 @@ Close Settings. Hide/Island must park again at `bounds.y`.
 
 Open and close Settings from Hide. Launch from dock after onboarding.
 
-**FAIL if** the window paints `#fff`, `#ffffff`, `#000`, or `#000000`. Settings glass is `#120022`. Rest is `#00000000`.
+**FAIL if** the window paints `#fff`, `#ffffff`, `#000`, or `#000000`. The Settings sheet paints `#120022`; the window fill is `#00000000` always.
 
 ### Intelligence dashboard (Tony live + Totos-Mac show tree 2026-09-06)
 

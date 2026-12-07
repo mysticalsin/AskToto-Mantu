@@ -8,7 +8,8 @@ export const SETTINGS_WINDOW_MIN = { width: 880, height: 800 } as const
 /** Totos-Mac live 1.8.3 Cmd+, / Bar Settings while Hide/Island (x=460 y=39 w=880 h=325). */
 export const TONY_LIVE_SETTINGS_CRUSH = { x: 460, y: 39, width: 880, height: 325 } as const
 
-/** Dark glass, not white and not solid black. Used while the Settings surface is up. */
+/** Dark glass, not white and not solid black. Painted by the Settings sheet itself (`--settings-sheet-bg`); the
+ *  frameless overlay window stays transparent while Settings is up, or the gutter and corners go black. */
 export const SETTINGS_SURFACE_BACKGROUND = '#120022'
 
 /** Transparent overlay rest. Hide park and Island peek stay see-through. */
@@ -24,9 +25,9 @@ export function isCrushedSettingsBounds(win: { width: number; height: number }):
   return win.width < SETTINGS_WINDOW_MIN.width || win.height < SETTINGS_WINDOW_MIN.height
 }
 
-/** Hide 8×2 or Island ~142×19. Settings must never keep these. */
+/** Hide 8×2 or Liquid-Morph Island ~226×38 (legacy 142×19). Settings must never keep these. */
 export function isHideOrIslandParkSize(win: { width: number; height: number }): boolean {
-  return (win.width <= 8 && win.height <= 8) || (win.width <= 150 && win.height <= 24)
+  return (win.width <= 8 && win.height <= 8) || (win.width <= 240 && win.height <= 42)
 }
 
 export function settingsOpenRejectsPark(win: { width: number; height: number }): boolean {
@@ -60,6 +61,31 @@ export function isForbiddenFlashBackground(color: string): boolean {
   return n === '#ffffff' || n === '#fff' || n === '#000000' || n === '#000'
 }
 
-export function settingsSurfaceMinSize(): { width: number; height: number } {
-  return { width: SETTINGS_WINDOW_MIN.width, height: SETTINGS_WINDOW_MIN.height }
+function positiveLength(value: number | undefined, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback
+}
+
+/**
+ * Floor Electron will allow for Settings. 880×800 when that fits in the work area.
+ * A shorter fitted height is the floor on a short display, and it is never taller than
+ * the work area, so setBounds can shrink. Missing or non-finite input keeps the 800
+ * floor, then caps it to a real work-area height when one was supplied.
+ */
+export function settingsSurfaceMinSize(
+  fittedHeight?: number,
+  workAreaHeight?: number
+): { width: number; height: number } {
+  const width = SETTINGS_WINDOW_MIN.width
+  const preferred = SETTINGS_WINDOW_MIN.height
+  if (fittedHeight == null && workAreaHeight == null) return { width, height: preferred }
+  const fitted = positiveLength(fittedHeight, preferred)
+  const area = positiveLength(workAreaHeight, fitted)
+  return { width, height: Math.min(fitted, area, preferred) }
+}
+
+/** Visible Settings height. Taller than the floor when content exceeds 800 and the work area can hold it. */
+export function settingsOpenedHeight(requested: number, minimum: number, workAreaHeight: number): number {
+  const ask = positiveLength(requested, minimum)
+  const area = positiveLength(workAreaHeight, ask)
+  return Math.min(Math.max(ask, minimum), area)
 }

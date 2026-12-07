@@ -14,9 +14,19 @@ import {
   ORB_STATE,
   orbBoxForMood
 } from './lib/bar-pill-orb'
+import { readModuleSource } from '../../test-helpers/module-source'
+
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `./features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, './App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
 
 const root = join(__dirname)
-const app = readFileSync(join(root, 'App.tsx'), 'utf8').replace(/\r\n/g, '\n')
+const app = readAppSurface()
 const pill = readFileSync(join(root, 'components', 'ControlPill.tsx'), 'utf8').replace(/\r\n/g, '\n')
 const orbBtn = readFileSync(join(root, 'components', 'JarvisOrbButton.tsx'), 'utf8').replace(/\r\n/g, '\n')
 const brandOrb = readFileSync(join(root, 'components', 'BrandThinkingOrb.tsx'), 'utf8').replace(/\r\n/g, '\n')
@@ -80,7 +90,7 @@ describe('BAR-PILL contract', () => {
     expect(pill).toMatch(/orbStyle = 'jakub'/)
     expect(jarvisCircle).toMatch(/data-bar-pill-orb/)
     expect(jarvisCircle).toMatch(/jarvis-particles/)
-    expect(jarvisCircle).toMatch(/runOrbPillActivate/)
+    expect(jarvisCircle).toMatch(/onClick=\{onActivate\}/)
     expect(pill).toMatch(/orbMood/)
     expect(css).toMatch(/\.aw-orb/)
     expect(css).not.toMatch(/bar-pill-spring-in/)
@@ -123,10 +133,12 @@ describe('BAR-PILL contract', () => {
   })
 
   it('click expands and drag does not', () => {
-    expect(orbBtn).toMatch(/onClick=\{\(\) => \{/)
-    expect(orbBtn).toMatch(/runOrbPillActivate\(\{ enableDrag, dragMoved: dragMovedRef\.current, onActivate \}\)/)
+    // One decision: useWindowDrag swallows the click that ends a drag; a click that reaches onClick expands.
+    expect(orbBtn).toMatch(/onClick=\{onActivate\}/)
     expect(orbBtn).toMatch(/useWindowDrag/)
-    expect(jarvisCircle).toMatch(/runOrbPillActivate\(\{ enableDrag, dragMoved: dragMovedRef\.current, onActivate \}\)/)
+    expect(orbBtn).not.toMatch(/dragMovedRef/)
+    expect(jarvisCircle).toMatch(/onClick=\{onActivate\}/)
+    expect(jarvisCircle).not.toMatch(/dragMovedRef/)
     expect(pill).toMatch(/onActivate=\{onExpand\}/)
     expect(app).toMatch(/onExpand=\{unminimize\}/)
     expect(app).toMatch(/decideCircleRestMinimize/)
@@ -135,11 +147,11 @@ describe('BAR-PILL contract', () => {
 
   it('hide and island rest sizes and hover math stay put', () => {
     expect(geometry).toMatch(/export const OVERLAY_HIDE_PARK = \{ width: 8, height: 2 \}/)
-    expect(geometry).toMatch(/export const OVERLAY_ISLAND_PEEK = \{ width: 132, height: 15 \}/)
+    expect(geometry).toMatch(/export const OVERLAY_ISLAND_PEEK = \{ width: 216, height: 34 \}/)
     expect(css).toMatch(/\.overlay-hide-target \{[\s\S]*?width:\s*8px/)
     expect(css).toMatch(/\.overlay-hide-target \{[\s\S]*?height:\s*2px/)
-    expect(css).toMatch(/\.overlay-peek \{[\s\S]*?width:\s*132px/)
-    expect(css).toMatch(/\.overlay-peek \{[\s\S]*?height:\s*15px/)
+    expect(css).toMatch(/\.overlay-peek \{[\s\S]*?width:\s*216px/)
+    expect(css).toMatch(/\.overlay-peek \{[\s\S]*?height:\s*34px/)
     expect(peek).toMatch(/overlay-hide-target/)
     expect(watch).toMatch(/decideCursorWatch/)
     expect(watch).toMatch(/overlayUsesHover/)
@@ -166,7 +178,7 @@ describe('BAR-PILL contract', () => {
     expect(brandOrb).toMatch(/resolvePreset/)
     expect(orbBtn).toMatch(/theme=\{BAR_ORB_THEME\}/)
     expect(orbBtn).toMatch(/size=\{BAR_PILL_SIZE_PX\}/)
-    expect(orbBtn).toMatch(/paintOrbFirstFrame\(canvas, orbState, BAR_PILL_SIZE_PX, true, BAR_PILL_BACKING_DPR\)/)
+    expect(orbBtn).toMatch(/paintOrbFirstFrame\(canvas, orbState, BAR_PILL_SIZE_PX, true, BAR_PILL_BACKING_DPR, 'brand'\)/)
     expect(orbBtn).toMatch(/data-orb-backing=\{BAR_PILL_BACKING_PX\}/)
     expect(BAR_PILL_BACKING_PX).toBe(128)
     expect(orbBtn).not.toMatch(/size=\{BAR_PILL_VISIBLE_PX\}/)

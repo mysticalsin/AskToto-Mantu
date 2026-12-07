@@ -6,9 +6,18 @@ This file is the gate. Do not add or restyle overlay / onboarding UI unless it m
 
 Three modes in Settings (persist, no reinstall). Default on a fresh install is **hide**.
 
-1. **hide** (default). Fully hidden until the pointer approaches the **top edge** of the display (left, camera, or right), then reveal down. Leave that strip hides. Do not hunt tray Show/Hide. Windows: top edge of the display, **no fake notch**.
-2. **island**. The always-visible peek capsule (may sit in the island / notch). Hover the same top edge expands down. Leave that strip returns to the peek. Island must never minimize to a second disk.
-3. **bar**. Classic bar. Always visible. Idle rest is the **full bar plus a clickable Jarvis circle** (visible 41×41, tonys-jarvis particle orb, never a gray box, never CSS rings). The only layout that can collapse to that same circle. Hide and Island must never grow a minimize-to-circle control, and any minimize call while those layouts are active is a no-op (do not jump Hide → Bar). The circle is invisible whenever the bar is invisible. Contract: `docs/design/BAR-PILL.md`. Settings Appearance Bar rest: Full bar (default) or Circle (Jarvis particle). Persist may still say `obsidian`. Never label it Obsidian. That key never changes Hide or Island.
+1. **hide** (default). Fully hidden until the pointer approaches the **top-center zone** (±150 px around the bar's
+centre, `TOP_CENTER_HOVER_HALF_WIDTH_PX`), not the full top edge, then reveal down. Leave that zone hides. Do not hunt
+tray Show/Hide. Windows: top edge of the display, **no fake notch**.
+2. **island**. The always-visible peek capsule (may sit in the island / notch). Hover the same top-center zone expands
+down. Leave that zone returns to the peek. Island must never minimize to a second disk.
+3. **bar**. Classic bar. Always visible. Idle rest is the **full bar plus a clickable circle** (visible 41×41,
+thinking-orb by default, never a gray box, never CSS rings). The only layout that can collapse to that same circle.
+Hide and Island must never grow a minimize-to-circle control, and any minimize call while those layouts are active is a
+no-op (do not jump Hide → Bar). The circle is invisible whenever the bar is invisible. Contract:
+`docs/design/BAR-PILL.md`. Settings Appearance, Minimized bar look: Circle (`jakub`, thinking-orb, default) or
+Sparkle (`obsidian`, moving dots). No Full bar card. A leftover `bar` selects Circle. Persist may still say `obsidian`.
+Never label it Obsidian. That key never changes Hide or Island.
 
 ### Bar sphere (thinking-orb, Bar only)
 
@@ -23,7 +32,8 @@ The Bar control is Jakub Antalik's thinking-orb on Métis dark glass, not a WebG
 - **Materials.** Real `thinking-orbs` 2D canvas. Monochrome. No WebGL glitter. No Fit Studio glow core / bloom / specular kiss on this control. No invented particle constellation. No filled disc behind the ring.
 - **Moods.** Idle `solving`. Listen `listening` (waveform; no second red disc on this circle). Think `working`. Fact-check `searching`. Connecting `connecting`. Priority: connecting > listening > fact-check > think > idle. No painted "Solving" word.
 - **Same circle.** Minimize (Bar only) is this circle, not a second disc. Windows: same circle, top-center, no Mac-only look.
-- **Out of scope.** Island/Hide park sizes stay frozen (Hide 8×2, Island peek 132×15). Hide/Island wake on the top-edge watch strip.
+- **Out of scope.** Hide park size stays frozen (Hide 8×2). Island / Pill rest uses the liquid-morph Dynamic Island (`OVERLAY_ISLAND_PEEK` 216×34, see `docs/design/LIQUID-ISLAND-PILL.md`). Hide/Island wake on the
+top-center zone.
 
 Do/don'ts and tests: `docs/design/BAR-PILL.md`. Quality hats: `docs/design/QUALITY.md`.
 
@@ -33,41 +43,88 @@ Spotlight Ref / Dust CLI: `docs/design/DESIGN.md` § CLI session and Spotlight R
 
 Ambient copilot / auto-answer (suggest + speculative showSpec) stays on the overlay until Tony clicks the answer (dismiss/read, never send) or a new question is asked (typed ask, or a new ambient suggestion replacing it). No 4s TTL. No 7s ceiling. Never auto-send.
 
-Settings shows these as **cards with a tiny desktop diagram**, not three text radios. Hide: empty top-middle, faint hover hint, caption "Hidden until you move to the top." Island: small capsule at the top-middle, caption "A small island stays visible. Hover opens it." Bar: full bar at the top **plus a circle**, caption "The bar stays on screen." Selected card is obvious. Changes apply immediately. Closing Settings after picking Island or Hide must park the live overlay (`shouldForceParkOnBecameIdle` + `collapse-now` + `parkAfterHide`) so the user sees the notch rest, not a leftover full bar. No reinstall. Original Métis copy. No em dash. No Vibe Island trademark strings. Onboarding asks the same three before Ready (see **Onboarding appearance** below and `docs/design/ONBOARDING-APPEARANCE.md`).
+Settings shows these as **cards with a tiny desktop diagram**, not three text radios. Hide: empty top-middle, faint hover hint, caption "Hidden until you move to the top." Island: small capsule at the top-middle, caption "A small island stays visible. Hover opens it." Bar: full bar at the top **plus a circle**, caption "The bar stays on screen." Selected card is obvious. Changes apply immediately. Closing Settings after picking Island or Hide must park the live overlay (`shouldForceParkOnBecameIdle` + `collapse-now` + `parkAfterHide`) so the user sees the notch rest, not a leftover full bar. No reinstall. Original Métis copy. No em dash. No Vibe Island trademark strings. Onboarding asks those three resting shapes before Ready, named Hidden, Pill, and Bar, always at the top (see **Onboarding appearance** below and `docs/design/ONBOARDING-APPEARANCE.md`).
+
+**Settings copy.** A label or a value, not a sentence about the control. No tab subtitle under the tab bar, no section line that restates its title; status is a chip beside the title, a schedule is a value row, a keybind carries a pencil. Safety, consent, privacy, data-loss and error statements stay, in one short sentence. Modes show one Active pill (no list check, no sentence), one icon badge per mode (never a shared letter), and a Reset to default control only when the prompt differs from the default. No skill, version or CLI-switch wording appears in Settings. Log out and Quit use a log-out and a power icon; the close X is only for closing. Done is the one primary action. Pinned by `components/Settings.polish.test.tsx`.
+
+**Internal wording.** No build or gate codes, ticket ids, tracker status labels, platform triplets, function or environment-variable names, or developer phrasing reach the screen. Technical detail the user opens on purpose (the About diagnostics) sits behind a Details disclosure and is written in plain words: a platform reads "macOS (ARM)", a target status reads "draft". Pinned by `internal-wording.contract.test.ts`.
+
+**Errors and setup states.** An error is one plain sentence and at most one action (Retry, or Open Settings when the fix lives there), never a Copy button; the raw provider message sits behind a Details disclosure. Red is for real errors only: a setup prompt (Spotlight Ref not set up, no provider yet) reads as a quiet status. A missing API key is an inline action under the bar (key icon, no fill, not full width), never a saturated strip; it still opens the AI place in Settings. Pinned by `components/Answer.test.tsx` and `components/ApiKeyPrompt.test.tsx`.
 
 ## Island Y
 
-Hide and island **rest at** `display.bounds.y` so the top-edge watch rect can hit. The watch rect is the full top-edge approach strip.
+Hide and island **rest at** `display.bounds.y` so the watch rect can hit. The watch rect is the
+top-center zone, not the full top edge.
 
-- **Hide/island watch rect.** `y = display.bounds.y` (0 on the built-in Retina). Width is the display `workArea.width` (full top edge, **not** a leftover 560 slab). Height is the reserved menu-bar / notch inset plus the first work-area row (`workArea.y`, typically 39) so approach from below hits. Cap is `HOVER_ISLAND_HEIGHT_MAX_PX` === `TEAMS_UNDER_ISLAND_Y` (40), exclusive of Teams mute — not a 44px leftover slab, not `HOVER_HIT_BAND_MAX_PX` 44, not an 80–120px pad. Left, camera, and right at Y≈0–12 **and** Y≈39 reveal. Teams mute / camera / share sit **under** the island (Y≈40 and `TEAMS_MEETING_CHROME_Y` 48) and must not hit. Cursor watch (`hoverWatchRestRect`) hit-tests this always-on strip. The parked **hide window** is not this strip. The idle Island peek stays the small top-center rest (`OVERLAY_ISLAND_PEEK` 132×15). Hide rest paint stays 8×2. A hidden LSUIElement window uses `showInactive` on reveal.
+- **Hide/island watch rect.** `y = display.bounds.y` (0 on the built-in Retina). Width is ±150 px around the bar's
+centre (`TOP_CENTER_HOVER_HALF_WIDTH_PX`), never narrower than the physical notch and never wider than
+`workArea.width`, and **not** a leftover 560 slab. Height is
+the reserved menu-bar / notch inset plus the first work-area row (`workArea.y`, typically 39) so approach from below
+hits. Cap is `HOVER_ISLAND_HEIGHT_MAX_PX` === `TEAMS_UNDER_ISLAND_Y` (40), exclusive of Teams mute — not a 44px leftover
+slab, not `HOVER_HIT_BAND_MAX_PX` 44, not an 80–120px pad. Only that top-center zone reveals at Y≈0–12 **and** Y≈39.
+Teams mute / camera / share sit **under** the island (Y≈40 and `TEAMS_MEETING_CHROME_Y` 48) and must not hit. Cursor
+watch (`hoverWatchRestRect`) hit-tests this always-on strip. The parked **hide window** is not this strip. The idle
+Island peek stays the compact top-center liquid-morph island (`OVERLAY_ISLAND_PEEK` 216×34, strictly under Y=40). Hide rest paint stays 8×2. A hidden
+LSUIElement window uses `showInactive` on reveal.
 - **Hide park (invisible).** 1–8px fully transparent hairline (or click-through). Not a 44px tint, not a 103px stub, not a 560-wide glass chip. Apple Hide is gone until the pointer enters the island. `clampHeight` / `BAR_MIN_HEIGHT` 44 must not grow this rest after a display move — stay 8×2 on every display. Ultron CGWindowList **8×2 at y=39** with opaque Mantu purple `#3A0B6B` is FAIL. Hide rest is transparent at `bounds.y`, or window opacity 0 / off-screen rest, so no purple hairline under the menu bar. Hover watch still uses `hoverWatchRestRect`.
 - **Display move (required).** `registerScreenListeners` must re-park hide/island with `parkOverlayAfterHideSpring` / `parkedHoverReanchor`. Do not treat a hide rest at `bounds.y` as off-screen against `workArea.y` (~39) and slide it. Do not `clampHeight` a parked hide. Window `minWidth`/`minHeight` is 1 so darwin does not report 8×44.
 - **Path A.** Electron `display.workArea.y` is the first unobstructed row under the notch / menu bar — used by **bar** chrome (`workArea.y + margin`) and as `islandSafeTop` for revealed hide/island chrome. It is **not** the hover hit height (that was the 37–44 slab). Do not park hide/island *below* the island at `workArea.y` (Tony live: Y=39 pad never intersects the island).
 - **Path C.** When `workArea.y` is 0 on a notched display, hide/island still rest at `bounds.y`. Revealed chrome uses a strut (`menuBarHeight`, or 37px) so content clears the notch. The hover hit stays peek-tall (no inset), not a strut-tall strip. Bar still floats; never a fake notch on Windows.
 
-Hide/island **rest** stays at `bounds.y` (the top edge). Revealed chrome sits at `islandSafeTop` / `workArea.y` (~39) so content is fully below the notch — macOS clamps there anyway. Cursor watch **stays** open if the pointer is on the top-edge strip **or** the already-revealed Métis bar. Do not fight the OS with `setBounds(y=0)` on the full bar (that hide/reveal loop is the live stutter). Windows: top edge of the display, **no fake notch**.
+Hide/island **rest** stays at `bounds.y` (the top edge). Revealed chrome sits at `islandSafeTop` / `workArea.y` (~39) so
+content is fully below the notch — macOS clamps there anyway. Cursor watch **stays** open if the pointer is in the
+top-center zone **or** on the already-revealed Métis bar. Do not fight the OS with `setBounds(y=0)` on the full bar
+(that hide/reveal loop is the live stutter). Windows: top edge of the display, **no fake notch**.
 
 ## Hover / leave
 
-Hide and island: hover or click expands **down** from the top edge to the full bar at `islandSafeTop` (below the notch). Reveal when the cursor is on the top-edge strip (left, camera, or right, Y≈0–12 or the first work-area row ≈39). Center X at Y=40 (under the island, typical Teams) misses. Center X at `TEAMS_MEETING_CHROME_Y` 48 misses. Leaving the strip hides again. No sticky reveal from a mid-window hover — a leftover Settings-tall, 560-wide, or 44-tall window must not keep or trigger Métis. Teams meeting chrome must never reveal Métis. Leave collapses (`pointer-leave` → grace → hide or peek). Bar does not auto-collapse. Pushing the pointer **up** into the top edge must keep the bar open (smooth, no flicker).
+Hide and island: hover or click expands **down** from the top edge to the full bar at `islandSafeTop` (below the notch).
+Reveal when the cursor is in the top-center zone (Y≈0–12 or the first work-area row ≈39). Center X at Y=40 (under the
+island, typical Teams) misses. Center X at `TEAMS_MEETING_CHROME_Y` 48 misses. Leaving the strip hides again. No sticky
+reveal from a mid-window hover — a leftover Settings-tall, 560-wide, or 44-tall window must not keep or trigger Métis.
+Teams meeting chrome must never reveal Métis. Leave collapses (`pointer-leave` → grace → hide or peek). Bar does not
+auto-collapse. Pushing the pointer **up** into the top edge must keep the bar open (smooth, no flicker).
 
-**Hide (default).** Fully gone until the pointer enters the top-edge strip. The parked window is a **1–8px fully transparent** rest (`ignoreMouseEvents` click-through). `.overlay-hide-target` must not paint a visible rectangle (`background: transparent`). Cursor watch (`getCursorScreenPoint` vs `hoverWatchRestRect`) is the sensor — the window is not a 560×44 hittable slab. Do not park a 44px/103px card. Do not hug hide to 120px. Do not require tray Show/Hide. Top-edge hover must open the **full Ask bar** (880 × at least 120, Ask + Settings, `hasAsk=true`). Ultron `f12003d`: 120×44 Show Métis is FAIL. Ultron `a40a22f`: 880×44 buttons=[Show Métis] `hasAsk=false` is the same FAIL (`isShowMetisOnlyStub`). Hide keeps Bar mounted while parked (8×2 clips it). Do not unmount Ask for OverlayPeek.
+**Hide (default).** Fully gone until the pointer enters the top-center zone. The parked window is a **1–8px fully
+transparent** rest (`ignoreMouseEvents` click-through). `.overlay-hide-target` must not paint a visible rectangle
+(`background: transparent`). Cursor watch (`getCursorScreenPoint` vs `hoverWatchRestRect`) is the sensor — the window is
+not a 560×44 hittable slab. Do not park a 44px/103px card. Do not hug hide to 120px. Do not require tray Show/Hide.
+Top-edge hover must open the **full Ask bar** (880 × at least 120, Ask + Settings, `hasAsk=true`). Ultron `f12003d`:
+120×44 Show Métis is FAIL. Ultron `a40a22f`: 880×44 buttons=[Show Métis] `hasAsk=false` is the same FAIL
+(`isShowMetisOnlyStub`). Hide keeps Bar mounted while parked (8×2 clips it). Do not unmount Ask for OverlayPeek.
 
 **Hide mid-session Ask (Tony 2026-09-06).** Bake this into the tip:
 
 1. Ask a question. The answer shows on the overlay.
 2. Overlay chrome is Hide. Mouse leaves the overlay. Auto-hide (park). Escape is not required.
-3. Mouse back to the top-edge strip. The full Ask bar reveals. The same answer is still there.
+3. Mouse back to the top-center zone. The full Ask bar reveals. The same answer is still there.
 4. Ask another question. That answer replaces the previous one (one live answer surface).
 5. The same leave / re-hover pattern applies when a meeting starts and listening chrome is up.
 
 `overlayHoverIdle` stays true with a standing answer and while listening. Do not force-open on `listen.listening`. Hug-width must not shrink a revealed Hide/Island bar to 120×44. `ask.clear` is not called on park.
 
-**Hide leave → park (Ultron `c74e389`).** Mouse away from the overlay (for example ~(900, 600)) must park Hide to 8×2 within **1–2s**, no Escape. Main cursor-watch `hide` arms `scheduleOverlayLeavePark` (`OVERLAY_LEAVE_PARK_MS` 800). Do not rely only on the renderer spring. `restoreBarWidth` must not send hover-true (that re-opened Ask after leave). `parkOverlayAfterHideSpring` must not refuse park because the hover latch is stuck. Re-hover top-edge: 880×120+ `hasAsk=true`, same answer still there. The tick is one pure step (`overlayWatchStep`): main parks on leave only after it has SEEN the OS cursor in the strip or on the bar (`osHoverSeen` latch). A reveal the renderer opened on its own (forced toast, typed input, Island peek mouseenter, a CDP-synthetic hover) is parked by the renderer's own leave / force-end path, never by main 800ms later. A refused ghost heal (pointer already in the strip) falls through to reveal. Main logs `[overlay-watch] reveal / leave / park` transitions to main.log for Ultron.
+**Hide leave → park (Ultron `c74e389`).** Mouse away from the overlay (for example ~(900, 600)) must park Hide to 8×2
+within **1–2s**, no Escape. Main cursor-watch `hide` arms `scheduleOverlayLeavePark` (`OVERLAY_LEAVE_PARK_MS` 800). Do
+not rely only on the renderer spring. `restoreBarWidth` must not send hover-true (that re-opened Ask after leave).
+`parkOverlayAfterHideSpring` must not refuse park because the hover latch is stuck. Re-hover the top-center zone:
+880×120+ `hasAsk=true`, same answer still there. The tick is one pure step (`overlayWatchStep`): main parks on leave
+only after it has SEEN the OS cursor in the strip or on the bar (`osHoverSeen` latch). A reveal the renderer opened on
+its own (forced toast, typed input, Island peek mouseenter, a CDP-synthetic hover) is parked by the renderer's own leave
+/ force-end path, never by main 800ms later. A refused ghost heal (pointer already in the strip) falls through to
+reveal. Main logs `[overlay-watch] reveal / leave / park` transitions to main.log for Ultron.
 
-**Relaunch.** Start from Hide park 8×2. No Settings window. Kill the previous Ultron pid first. Top-edge left/camera/right must stay PASS (Ask+Settings, not Show Métis). Then dwell away ~1–2s and confirm 8×2.
+**Relaunch.** Start from Hide park 8×2. No Settings window. Kill the previous Ultron pid first. The top-center zone must
+stay PASS (Ask+Settings, not Show Métis). Points outside that zone must not reveal. Then dwell away ~1–2s and confirm
+8×2.
 
-**Cursor watch (required).** macOS menu bar / Dynamic Island often does **not** deliver `mouseenter` to an Electron window, even at Y=0. Renderer `onMouseEnter` is not enough. Main polls `screen.getCursorScreenPoint()` every ~16-32ms on darwin and Windows top-edge while hide/island is resting and `onboardingDone`: cursor inside the hide/island rest rect (the always-on top-edge strip, menu-bar inset plus first work-area row, never a leftover 560×44 slab or 80–120 hit pad) → reveal via `restoreBarWidth` + `showInactive` if the LSUIElement window was hidden; a tray `hide()` is not revealed (`overlayWatchTreatAsRevealed`); cursor in that strip **or** the already-revealed Métis bar (+ small grace) → stay (never `setBounds` on a stay tick); cursor in neither → hide. A mid-window hover is not a stay. No Accessibility / CGEvent tap required. Do not animate window y every frame.
+**Cursor watch (required).** macOS menu bar / Dynamic Island often does **not** deliver `mouseenter` to an Electron
+window, even at Y=0. Renderer `onMouseEnter` is not enough. Main polls `screen.getCursorScreenPoint()` every ~16-32ms on
+darwin and Windows top-edge while hide/island is resting and `onboardingDone`: cursor inside the hide/island rest rect
+(the top-center zone, menu-bar inset plus first work-area row, never a leftover 560×44 slab or 80–120 hit pad) → reveal
+via `restoreBarWidth` + `showInactive` if the LSUIElement window was hidden; a tray `hide()` is not revealed
+(`overlayWatchTreatAsRevealed`); cursor in that strip **or** the already-revealed Métis bar (+ small grace) → stay
+(never `setBounds` on a stay tick); cursor in neither → hide. A mid-window hover is not a stay. No Accessibility /
+CGEvent tap required. Do not animate window y every frame.
 
 **Motion (Apple-grade).** Live Dynamic Island feel. Transform and opacity only. `--ease-spring: cubic-bezier(0.22, 1, 0.36, 1)`. The bar is **one surface** (no peek/bar React unmount pop).
 - **Reveal:** 320–380ms, `transform-origin: top center`, from `scale(0.92) translateY(-8px)` opacity 0.85 → full. One `setBounds` to the below-notch full bar (`islandSafeTop`) **before** the spring plays.
@@ -86,7 +143,13 @@ Hide and island: hover or click expands **down** from the top edge to the full b
 
 ## After exclusive exit
 
-When `onboardingDone` flips true, `exitExclusiveOnboardingStage` leaves exclusive fullscreen and parks the default **hide** rest (or island / bar if Settings already chose one). Never an **880×816** mid-flow card. Never a 120×50 pill for hide. Re-apply `setAlwaysOnTop(true, 'screen-saver')` (the level exclusive used). Hide parks a 1–8px transparent rest; `hoverWatchRestRect` still covers the top-edge strip (`y = display.bounds.y`, width = `workArea.width`, height = menu-bar inset plus first work-area row). Island is the peek capsule at the same Y. Bar keeps `workArea.y + margin`. Auto-resize must not grow hide into a 44px/103px slab or 880×816. Then destroy the exclusive stage. Do not leave layer 0. Start the cursor watch when layout is hide/island.
+When `onboardingDone` flips true, `exitExclusiveOnboardingStage` leaves exclusive fullscreen and parks the default
+**hide** rest (or island / bar if Settings already chose one). Never an **880×816** mid-flow card. Never a 120×50 pill
+for hide. Re-apply `setAlwaysOnTop(true, 'screen-saver')` (the level exclusive used). Hide parks a 1–8px transparent
+rest; `hoverWatchRestRect` still covers the top-center zone (`y = display.bounds.y`, ±150 px,
+`TOP_CENTER_HOVER_HALF_WIDTH_PX`, height = menu-bar inset plus first work-area row). Island is the peek capsule at the
+same Y. Bar keeps `workArea.y + margin`. Auto-resize must not grow hide into a 44px/103px slab or 880×816. Then destroy
+the exclusive stage. Do not leave layer 0. Start the cursor watch when layout is hide/island.
 
 Exclusive onboarding is an **opaque** hero/universe hold (`transparent: false`, `#05010A`). Mac `setSimpleFullScreen` on a transparent `BrowserWindow` composites as a dead black void (Totos-Mac 044c0f1, 3600×2338 RGBA(0,0,0,0)). First visible frame is the lady+universe hero or this hold — never `#3A0B6B` stripe wash, even for one second. After `onboardingDone` the overlay is transparent again. Replay re-enters opaque exclusive and halts Goldberg first.
 
@@ -101,7 +164,11 @@ Stage API: `exclusiveOnboardingBounds(display.bounds, display.workArea)`; exit o
 
 **Portal close.** When `onboardingDone` is about to flip (Ready Get started only): reverse the same soft pill into the top-center island (1.1–1.4s), play the CLOSE tone with the collapse, then exit exclusive fullscreen and park path A (`Y >= 25`). Do not snap to a 120×50 hole while the stage is still full-bleed. Do not call `setSimpleFullScreen(false)` before the close has been seen (or reduced-motion skip). Renderer plays close, then persists `onboardingDone` so main can `exitExclusiveOnboardingStage`. Do not leave a 1800×1169 hole or a `y=0` peek.
 
-**Skip only after the permissions step (D-27, G56).** There is no Skip the tour chip, no skip scene and no Skip to the end. Before and during Your setup there is no skip at all. From personalize, the role interview and license, a quiet "Skip setup" text button (top right, beside mute) appears once recording consent is ticked (`canSkipOnboarding`). It opens an in-stage sheet ("Keep going" is the default and Escape); Skip runs one ordered cleanup (`lib/onboarding-skip.ts`: abort the mic request, discard an unfinished interview, the same audio teardown as Ready, the durable save, then exit) and persists `onboardingDone` with consent. Downloads are not cancelled and the appearance choice stays. Replay after a completed tour (Settings) still works and still calls `haltAllOnboardingAudio()` first; it never recreates assistants the interview already made.
+**A way out on every step (owner, 2026-11-19).** Top right: Minimize and Quit Métis (`OnboardingWindowControls`), then mute. Quit leaves setup unfinished; it starts again next launch.
+
+**No Skip.** There is no Skip control, no skip scene, and no Skip to the end. Ready is the only finish.
+Replay after a completed tour (Settings) still works and still calls `haltAllOnboardingAudio()` first; it never
+recreates assistants the interview already made.
 
 **Onboarding flow (Tony 11:52–11:53pm).** Full contract: `docs/design/ONBOARDING-FLOW.md`.
 
@@ -109,27 +176,34 @@ Stage API: `exclusiveOnboardingBounds(display.bounds, display.workArea)`; exit o
 hero → problem → reveal → appearance → setup → personalize → [license if enabled] → ready
 ```
 
-GUIDED_SCENES is problem / reveal / appearance / setup / personalize / interview. Reveal Continue uses `sceneAfterReveal()` → appearance. Appearance Continue → setup. Personalize Continue → the role interview when signed in, else license or Ready (never appearance). Interview → license or Ready. License → Ready. Skip setup only from personalize, interview and license.
+GUIDED_SCENES is problem / reveal / appearance / setup / personalize / interview. Reveal Continue uses
+`sceneAfterReveal()` → appearance. Appearance Continue → setup. Personalize Continue → the role interview when signed
+in, else license or Ready (never appearance). Interview → license or Ready. License → Ready.
 
 **Your setup loading orb.** Downloading / idle transcription and downloading / starting on-device model are `SetupRowState 'loading'`, not `'action'`. They show the Jakub thinking-orb (`InlineOrb` / `AgentStatus` kind=loading). Real progress in (0, 1) becomes a determinate % next to the orb. Empty progress: orb only, no fake 0%. `'action'` / **needed** is user work only (Allow Microphone, disk full, Retry). Continue stays blocked only while ASR is genuinely not ready and the list does not already claim complete. A complete-looking setup with a dead muted Continue is FAIL.
 
 **Act 4 heading on KineticGrid.** Kicker "Last one" and title "How should Métis show up?" must read on `#05010a`: near-white, stronger weight. A soft local light sits behind the heading cluster only. Tell the room stays the bright spotlight (`rgba(255,255,255,0.22)`). No full-stage white wash.
 
-**Onboarding appearance (Tony ask).** Right after the demo (reveal), ask Hidden vs Island vs Bar. Heading stays **Where should Métis live?** (`ONBOARDING_APPEARANCE_HEADING`). Ready stays the terminal act.
+**Onboarding appearance (Tony ask).** Right after the demo (reveal), Métis always sits at the top. There is no "where should it sit" choice. The next screen asks only Hidden vs Pill vs Bar. Heading stays **How should Métis look?** (`ONBOARDING_APPEARANCE_HEADING`). Ready stays the terminal act.
 
 - **Hidden** (default, selected on a fresh install). Card title **Hidden**. Caption: "Move to the top, then click to open." Mouse to the top, click to trigger. Not a hover-only demo.
-- **Island.** Card title **Island**. Caption stays "A small island stays visible. Hover opens it."
+- **Pill.** Card title **Pill** (the saved layout id stays `island`). Caption: "A small pill stays at the top. Hover opens it."
 - **Bar.** Card title **Bar**. Caption stays "The bar stays on screen."
+
+The three cards are a full-width centered row. Card titles and captions are centered.
 
 Live preview sits at the **top** of the exclusive stage (where the real chrome will live). Picking a card switches the preview on the same tick. No lag: compositor-only (`transform` + `opacity`), same spring as overlay (`--ease-spring`, 320–380ms in / 280–340ms out). No `setBounds`. No real `Bar`. No Listen. No Jarvis orb. No WebGL. No rAF. Reduced-motion: instant swap, still no layout animation.
 
-Hidden preview starts empty (faint top-center hint only). Click the top strip to spring the mock bar. Island preview is the camera / notch **square capsule** at top-center (not a wide bar); hover expands, leave returns to the square. Bar preview is the full mock bar, always on.
+Hidden preview starts empty (faint top-center hint only). Click the top strip to spring the mock bar. Pill preview is the camera / notch **square capsule** at top-center (not a wide bar); hover expands, leave returns to the square. Bar preview is the full mock bar, always on. The screen enters with the existing `scene-enter` opacity and translate. Card hover uses the same short transform the rest of onboarding already uses. Reduced motion keeps both instant.
 
 Persist the existing overlay setting. Seed from `settings.overlayLayout` (replay / already-chosen island or bar stays selected). Patch `overlayLayout` + `autoHideOverlay` on the click, immediately. `finish()` / `onDone` must not write `overlayLayout`. Replay onboarding must not reset it. Managed `overlayLayout` locks the cards and still previews the locked value.
 
 Do **not** change Hide park **8×2**, Island hover (camera / notch square, `hoverWatchRestRect` at `bounds.y`), cursor-watch, or overlay park leftover (PR 94). After exclusive exit, park the layout they picked using the existing rest surfaces. Windows: no fake notch in the preview either.
 
-Original Métis copy. No em dash. No Vibe Island trademark strings. Continue is `onboard-cta`, always visible, full opacity. Appearance scene mounts the KineticGrid bed (not hero, not the lady+universe video). See `docs/design/ONBOARDING-KINETIC-GRID.md`. No Skip before the permissions step. Starfield / space-with-moving-lights does not mount after the first beat.
+Original Métis copy. No em dash. No Vibe Island trademark strings. Continue is `onboard-cta`, always visible, full
+opacity. Appearance scene mounts the KineticGrid bed (not hero, not the lady+universe video). See
+`docs/design/ONBOARDING-KINETIC-GRID.md`. No Skip. Starfield / space-with-moving-lights does not mount after the first
+beat.
 
 Out of scope: Operator, Listen, ClickUp, overlay park PR 94, pack, Goldberg Aria, merge. READY TO MERGE stays no until Tony Mac-shows.
 
@@ -163,36 +237,150 @@ User-facing onboarding copy never uses an em dash (U+2014). Use a comma, period,
 - Why: Saying it out loud is how we stay transparent and aligned with GDPR.
 - Checkbox: I'll tell everyone on the call before I record.
 
-Ready is the only finish of the tour; Skip setup (after the permissions step, with consent) runs the same teardown and save. Role interview (G56): four one-line questions with chip answers and static "2 of 4" dots, then "Here's your team" with three editable cards created only through the G48 confirm path; every step is saved so a quit resumes at the same question. Setup work goes to the setup meter bucket, never a usage meter, and Ready says so. Motion is the existing `.scene-enter` plus a 180 ms sheet fade and 6 px rise, transform and opacity only, off under reduced motion. Incomplete ASR is Retry, not a dead screen.
+Ready is the only finish of the tour. Role interview (G56): four one-line questions with chip answers. The label
+and the dots advance with the question, from "1 of 4" through "4 of 4". There is no team slide and no editable
+team cards. Answering the last question creates the three default assistants, all included, through the G48
+propose and confirm path, while the scene says "Setting up your assistants." Every step is saved so a quit
+resumes at the same question. A completed interview shows those assistants and does not create them again.
+This is the current onboarding flow, not a frozen do-not-touch snapshot. Setup work goes to the setup meter
+bucket, never a usage meter, and Ready says so. Motion is the existing `.scene-enter` plus a 180 ms sheet fade
+and 6 px rise, transform and opacity only, off under reduced motion. Incomplete ASR is Retry, not a dead screen.
 
 Act 3 shows on-device model **download/install progress** (weights already fetch via `ensureLocalModel` on app open). Never copy "not installed" as a dead state. If RAM-gated, say so honestly.
 
 ## Summaries
 
-Each built-in mode (`BUILTIN_MODE_LABELS`: general, meeting, sales, interview, recruiting, negotiation, presentation, support, cold-call) has its **own** recap section layout via `recapPromptFor` / `MODE_RECAP_LAYOUTS`. Not one generic skeleton plus a footnote. Sales focuses on next steps and what a seller must know. Recruiting is an interview sheet. Meeting is decisions and owners. Ship layouts for all nine.
+Each built-in mode (`BUILTIN_MODE_LABELS`: general, meeting, sales, cold-call, interview) has its **own**
+recap section layout via `recapPromptFor` / `MODE_RECAP_LAYOUTS`. Not one generic skeleton plus a footnote.
+Sales focuses on next steps and what a seller must know. Interview is the candidate's answers, and the
+interviewer sheet lives in that same mode. Meeting is decisions and owners. Ship layouts for these five.
+Custom modes stay.
 
 The Summary / recap body Tony reads after a session (Review inside `Panel`, plus History / Agenda / Brain in that same shell) must **fit or scroll**. Never clip under the overlay Bar, a fixed footer, window chrome, or a parent `overflow: hidden` with no scroller. `Panel` is the one overflow-y surface; its cap leaves room for Bar chrome (including the 64 thinking-orb), root padding, gap, resize quantization, and main's `workArea - 48` ceiling. Last paragraph, actions, and footer chips stay reachable. No "scroll here" hint.
 
 ## Transient pointers (D-04)
 
-Persistent UI stays at the **top edge** (bar, island, pill, confirm card, Home, peek). Only a **transient pointer** may sit away from it, and only where it must point at a target: a screen mark (point, box, arrow, numbered step anchor), a walkthrough coach mark, or a dictation caret hint. Never a panel, an answer, a menu or a button beside the cursor.
+Persistent UI stays at the **top edge** (bar, island, pill, confirm card, peek). A panel, an answer, a menu or a
+button never sits beside the cursor. Screen marks, the annotation window and the walkthrough coach are not in the app.
+The right-edge coach dock is an empty shell the onboarding layout contract still mounts. It draws nothing and starts
+nothing.
 
-- **Where.** Marks are drawn by the per-display annotation window (G43): click-through, never focusable, `showInactive` only, content-protected always, so Métis never captures or records its own marks. A mark sits exactly on its target in display points; it is never offset to follow the cursor.
-- **What a mark says.** Nothing but a step number (1–15). Instructions and status live in the **coach card** in the sidecar, never on the screen next to the target. A mark never carries text read from the screen.
-- **Contrast.** Every mark has a dark halo outside its accent stroke so it reads on white documents and dark apps alike. Fill is at most `--color-accent-soft`; the target under a box stays legible.
-- **Motion.** Enter 180 ms (fade + scale 0.94 → 1, `--ease-spring`). One focus pulse on the current step's mark (a single 600 ms ring), then still — no looping animation, no idle CPU. Exit 140 ms fade. A stale mark disappears at once (it never animates onto a different screenshot). `prefers-reduced-motion`: no scale, no pulse, opacity only.
-- **Coach card.** In the sidecar with the task cards: "Step 2 of 6", the instruction Métis wrote, one status sentence, and only the controls that work now (I did it / Pause or Resume / Stop). Paused and stopped states say why in one sentence. The 15-step budget is visible only when it matters ("Step 15 of 15 — the last one Métis can guide").
+- **Coach showcase.** While the right-edge dock is open and Listen is off, one example clip sits under the header.
+  Heading "Clip 2 of 5", the line to say, and the chip. Previous and Next move one clip and stop at the ends.
+  The line says "Example clip. Not from a live call." Listen hides it. Not a placement, layout, mode, or a
+  Settings option, and it does not add a Coaching section. Onboarding keeps its own coach scene.
 
-## Home (G51)
+## History
 
-Home is the one window that composes the person's assistants, conversations and their main-owned state (selection, read and unread, pins, archive, search). It is an ordinary titled macOS window at the normal level (never always-on-top), so switching to another app puts it behind that app. It follows Hide from screen capture like every visible Métis window.
+Asks and meetings share one History list inside the overlay. Attachments on an ask are names in that row.
+Artifacts and remembered preferences are brain notes. There is no separate Home window.
 
-- **Entry points.** The Island peek click (hover and focus still only reveal the bar), the global shortcut (Control+Command+A on macOS, Alt+Shift+H on Windows, rebindable in Settings, Shortcuts, with the usual conflict and failure handling), the tray item Open Home, and the Dock while Home is open (an activation brings Home forward and leaves the overlay parked). A launch activation never opens Home. Every entry point opens or focuses the same single window, so all of them show the same selection and unread state.
-- **Place.** Top edge (D-04): centred, below the bar's idle band so the always-on-top bar never covers Home's title bar. The person's move or resize is remembered per display as fractions of that display's work area. Home always lies wholly inside one work area: on open, after a resolution change, and after a display is unplugged (it returns to that display's remembered place or the default).
-- **Look.** The window theme (`--cl-*`, as Settings) with the shared focus, radius and spacing tokens. Header: title, the unread count main derived, and three role state cues as pills, each with its own glyph shape and words (role name or "No role" / "Role unknown"; "Recording" / "No meeting"; "Quiet now" / "Quiet in calls" / "Quiet always" / "Quiet off"). Never colour alone. Sidebar: search, assistant filter chips with unread badges, Show archived, then Pinned and Recent. Detail: the open conversation, newest reply in view, with Mark as Read or Mark as Unread, Pin or Unpin, Archive or Restore.
-- **Keyboard and VoiceOver.** The conversation list is one listbox with roving focus (arrow keys, Home, End, Return); every row's name is a full sentence (name, unread replies, pinned, archived, ended, updated time). Command-F finds, Escape clears the search, Command-W closes. A failed action is one sentence in a polite live region.
-- **Motion.** One 180 ms settle when a conversation opens (opacity and a 4 px rise, `--ease-spring`). Off under Reduce Motion.
-- **Honesty.** Opening a conversation in Home marks it read through its newest reply; following a selection made elsewhere does not. A source Home cannot read is said plainly (sign in, try again), never shown as empty.
+- **Entry points.** The History shortcut keeps its existing accelerator (Control+Command+A on macOS,
+  Alt+Shift+H on Windows, rebindable in Settings). The tray item is History. The Island peek click
+  reveals the overlay; hover and focus do the same. Onboarding not done does not open History.
+- **Place.** History is a view in the overlay, so it follows the overlay's top edge and Hide from screen capture.
+- **Honesty.** A saved conversation is copied into History and the sealed copy is kept. A file that cannot
+  be read is left in place. Empty asks are still listed.
+
+## Live coach
+
+Short private cues while the user records a call. The engine is pure and reads the transcript lines the overlay already holds; `src/shared/live-coach/copy.ts` is the single source of every string below.
+
+- **Placement.** The coach has its own transparent window on the display's right edge, never part of the chat overlay (the chat stays top center). Shut it is a 24 by 72 handle flush with the edge; hovering opens the panel (cue card, next question, follow-ups line) and it stays open a moment after the pointer leaves. A pending consent question opens it by itself. The window exists only while the coach is on: with the switch off there is no window, no model check and no listening. The engine runs in the overlay, where the transcript is, and publishes plain data to the edge window; the edge window sends back only a fixed set of taps. It follows Hide from screen capture like every other window. The panel is never blank: a calm line shows while it waits.
+- **Consent.** Once per meeting, before anything else, the panel asks one question with two buttons, Accept and Refuse. They are the same element with the same classes and size, and neither is primary. While the question shows, nothing else renders and the coach does nothing: no tick, no cue, no model check. Refuse keeps the coach silent for that meeting; the next meeting asks again. Main enforces it, so a model check without a recorded Accept answers unavailable. The wording is a placeholder until the owner approves the legal text.
+- **Simplicity.** The checklist, the stage, the talk ratio and the captured items are never shown during a call. They pick the next line and feed the scorecard.
+- **One cue.** At most one cue card is visible: a chip, the line to say in quotes, and a short why. It lives 20 s, or until Used it or Skip. Each level has a fastest and a slowest: Strict 5 s and 10 s, Standard 10 s and 30 s, Gentle 15 s and 60 s. Fastest is the least time between two cues; slowest is the longest the coach stays silent, after which the next open item is offered as the next line to say (a Next line cue, shown at every level). No gap goes under 5 s or over 60 s, and a visible cue gives way when the next one is due. The model check runs every 5 s (Strict), 10 s (Standard) or 15 s (Gentle), never while the previous check is still running. Two Skips on one cue type mute that type for the meeting.
+- **Grounded insights (D-COACH-01).** A check may return up to two insights:
+  objection, answer, risk, next move, or recap. Main attaches on-device notes
+  and cached company facts as quoted data, inside a 150 ms local budget, and
+  never as instructions. The overlay keeps an insight only when its quote is in
+  the transcript, its confidence clears the level (Gentle 0.85, Standard 0.75,
+  Strict 0.65), and every number is already in that line or the cited fact.
+  Say and why are one line of at most 90 characters. The app stamps
+  `[source, date]`. The model does not write the citation. An answer needs a
+  real source. An objection must quote the other person. The same kind waits
+  before it can repeat, and a recap shows once per meeting. Gentle shows
+  answers, objections and the recap, and holds risk and next-move cues. While
+  AI checks are on, company facts are used when the live check finds them
+  relevant, plus at most one warm line after 90 seconds of silence. While AI
+  checks are off, the cited two-minute fallback stays. A closing window with
+  undated promises adds one local recap.
+- **Next question.** One fixed question for the first item the coach has checked and found still open, never an item it could not check and never the one the visible cue already asks. It shows under Then ask, or under Next question when no cue is visible.
+- **Follow-ups.** When a commitment was captured, a quiet line says how many are saved for after the call.
+- **States.** On, paused (transcript unavailable), paused (quiet), paused (user), off (setting or organisation). Each state has words and an icon, never colour alone. Pausing keeps what the coach has noted.
+- **Quiet.** Cues are allowed during a call. They are held when Quiet mode is Always, when a readable screen share is active, or when text Focus is on.
+- **Keyboard.** Card buttons are real buttons. Enter on the focused card means Used it, Escape means Skip. Nothing in the coach is modal and nothing takes focus on its own.
+- **Motion.** Reduced motion: no slide, fade only, and the 20 s progress hairline is static.
+- **Privacy line.** The panel says it is private while content protection is on, and warns (with a Hide it button) while it is off.
+- **Pre-call brief.** Before a call (never during one, never while stopping), in the same right-edge slot: a small Pre-call brief button that opens on a click, or by itself ten minutes before the next meeting. It lists the last meeting, what you promised, what they promised, the people and their roles, the concerns they raised, and up to five questions. Every line ends with `[meeting, date]`, and the card says when it was last refreshed (Refresh rebuilds it). It is built from the owner's own meeting notes with no model. Confidential meetings never appear, and a meeting the calendar marks private or confidential gets no brief. Nothing from document grants or the screen is used. Recent company news is a later round.
+- **Sources the coach can show.** Earlier meetings, the company name, and people come from the owner's notes.
+  The notes brief leaves news and CRM empty. Company headlines appear only after company-intel sources are switched on.
+  A connected reference appears only after that connection is switched on. Success stories are not a live-coach source.
+
+Copy, English in this release:
+
+| Key | Text |
+|---|---|
+| Chips | Hand over (pace) / Keep it short (clarity) / Pin a date (commitment) / Go deeper (discovery) / Wrap up (close) / Next line (silence) |
+| Insight chips | Handle objection / From memory / Spot risk / Next move / Wrap up (recap) |
+| Cue, pace, monologue | Say: What does that look like on your side? Why: You have talked for {n} min. |
+| Cue, pace, share | Say: What is your take on this? Why: You are doing most of the talking. |
+| Cue, clarity, long | Say: Let me put that more simply. Why: That question ran long. |
+| Cue, clarity, check | Say: What is your first reaction? Why: A short question lands better than asking if it was clear. |
+| Cue, commitment, you | Say: When do you need that from me? Why: You promised: {text} |
+| Cue, commitment, them | Say: When could you get that to me? Why: They promised: {text} |
+| Cue, close, timed | Say: Before we wrap up, who does what, and by when? Why: Five minutes left, no next step yet. |
+| Cue, close, untimed | Say: Before we wrap up, who does what, and by when? Why: The call is wrapping up, no next step yet. |
+| Cue, objection | Say: What would need to be true for this to work? Why: They raised a concern worth answering. |
+| Cue, answer | Say: Here is what we already have on that. Why: It is in your notes from an earlier meeting. |
+| Cue, risk | Say: Let us name the risk before we move on. Why: Something just said can change the deal. |
+| Cue, next move | Say: The next useful step is a dated owner. Why: The call needs one concrete move. |
+| Cue, recap | Say: Let me recap the open promises and owners. Why: A short recap keeps the close honest. |
+| Question, context | Tell me about your team and what you do day to day. (Why: Their context has not come up yet.) |
+| Question, pain | What is the hardest part of this today? (Why: No pain point yet.) |
+| Question, impact | How many hours a week does this take? (Why: No number yet.) |
+| Question, tools | Which tools do you use for this today? (Why: Their current tools have not come up yet.) |
+| Question, stakeholders | Who else is involved in this decision? (Why: Nobody else has been named yet.) |
+| Question, timeline | When do you need this in place? (Why: No date yet.) |
+| Question, next step | What should we each do next, and by when? (Why: No next step yet.) |
+| Card buttons | Used it / Skip |
+| Question labels | Then ask (a cue is visible) / Next question (no cue) |
+| Follow-ups | {n} follow-ups saved for after the call / 1 follow-up saved for after the call |
+| Idle | Listening. Context shows here when there is something worth knowing. |
+| Waiting (paused, nothing to show) | Nothing to add right now. |
+| Paused, transcript | Coach paused: transcript unavailable. Cues come back when the transcript does. |
+| Paused, quiet | Cues are held while Quiet mode is on. |
+| Paused, user | Cues paused. (button: Resume) |
+| Consent (placeholder) | Use the live coach for this meeting? (buttons: Accept / Refuse) |
+| Pause control | Pause cues |
+| Model off | AI checks are off right now. Pace and clarity cues still work. |
+| Lock | Only you can see this. |
+| Unprotected | Others can see this if you share your screen. (button: Hide it) |
+| Organisation off | Your organisation has turned coaching off. |
+| Strip | The chip and the line to say, or the idle line (button: Open coach / Close coach) |
+| Settings title | Live coach |
+| Settings description | Off until you turn it on, and every call still asks first. Short private cues while you record a call, one at a time. Short parts of the transcript go to your company AI to check things off. Nothing is shown to other people on the call. |
+| Settings toggle | Live coach |
+| Settings intensity label | How often |
+| Gentle | Gentle: a tip every 15 to 60 seconds |
+| Standard | Standard: a tip every 10 to 30 seconds |
+| Strict | Strict: a tip every 5 to 10 seconds |
+| Brief | Before the call / Pre-call brief / Close brief / Refresh / Reading your notes. / Last refreshed {time} |
+| Brief sections | Last meeting / You promised / They promised / People / Concerns they raised / Questions to ask |
+| Brief empty | Nothing on file for this meeting yet. |
+| Brief unavailable | The brief is not available right now. |
+| Scorecard title | Call scorecard |
+| Scorecard dimensions | Framing / Discovery depth / Impact quantified / Listening / Stakeholder map / Next steps |
+| Scorecard levels | Strong / OK / Work on this / Not enough evidence |
+| Tip heading | One thing to try next time |
+| Actions heading | Commitments |
+| Action buttons | Draft email / Copy Teams message / Save as action / Copy for agenda (Copy email when Outlook cannot draft) |
+| Actions note | Nothing is sent until you click. |
+| Action done | Draft created in Outlook. / Copied. / Saved to actions. |
+| Action failed | That did not work. Try again. |
+| Scorecard row | Label, level as text and icon, the quote, and a time button (mm:ss) that jumps to the line. A row with no evidence says Not enough evidence and shows no quote. |
+
+The say line is set in the serif face, italic, 16 px, between typographic quotes. The chip is a small pill, and the why is 12 px in the secondary ink.
 
 ## Copy
 
@@ -200,4 +388,17 @@ Métis voice. Do not clone Vibe Island strings.
 
 ## Operator
 
-Cloudflare Access packed ops console plus client prompt cache: `docs/design/OPERATOR.md`. Map geo is `request.cf` only. Not overlay chrome. Not the Fly license-server.
+Cloudflare Access packed ops console plus client prompt cache: `docs/design/OPERATOR.md`.
+Map geo is `request.cf` only. Not overlay chrome. Not a separate license host.
+
+## Auto record (MAS)
+
+Métis starts recording by itself when a timed calendar meeting begins. It is off by default, for new and existing installs, and the owner turns it on in Settings > Calendar > Notifications.
+
+- **Setting row.** Label "Auto record meetings". Description "Start recording when a calendar meeting begins. Needs Microsoft sign-in."
+- **Trigger.** A calendar event with attendees or a join link, from 5 seconds before its start to 5 minutes after. All-day events never start it. It never starts while a recording or a dictation is running, and a meeting the owner stopped is not restarted.
+- **Never silent.** The same start path as the record shortcut runs, so the consent reminder, the recording dot and the tray show it. One notification follows: title "Métis started recording", body "<meeting subject>. Click to open Métis.", with a Stop button on macOS.
+- **No permission.** If microphone access (or screen access when system audio is on) is missing, nothing starts. One notification per app run: title "Métis could not auto record", body "Allow microphone access in System Settings to record meetings automatically."
+- **Confirmed, not assumed.** The notification appears only once the recording is active. Until then a start is pending: no second auto start runs and a record shortcut toggle is dropped. A start from the record button or a manual shortcut is also latched, from the click or the shortcut until the recording is active, so the auto path never stops a session the owner is starting. A start that is not active after 15 seconds is dropped with a warning and no notification, and retried once while the meeting is still inside its 5 minute window, unless the shortcut already reached the window or the renderer's own start is under way (it may only be slow). The Stop button ends only the recording that meeting started; after the owner stops it, or starts another one, it does nothing.
+- **Trusted grant.** The start mints the meeting start activation grant without a user gesture. That is deliberate: the grant proves the request came from a trusted source, and the main process is one (the same call the tray and the shortcut make), and the start only runs while the owner has Auto record on.
+- **No auto stop.** The owner stops the recording.

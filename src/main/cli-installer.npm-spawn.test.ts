@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve as resolvePath } from 'node:path'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron')
@@ -57,7 +57,7 @@ describe('MQA-287 — managed Dust npm spawn never uses PATH npm or the shebang 
     const spec = npmInstallProductionSpawn()
     expect(spec.command).toBe(join(bin, 'node'))
     expect(spec.args[0]).toBe(join(cli, 'npm-cli.js'))
-    expect(spec.args.slice(1)).toEqual(['install', '--omit=dev', '--no-fund', '--no-audit'])
+    expect(spec.args.slice(1)).toEqual(['ci', '--omit=dev', '--ignore-scripts', '--no-fund', '--no-audit'])
     expect(spec.command).not.toMatch(/npm$/)
   })
 
@@ -76,15 +76,11 @@ describe('MQA-287 — managed Dust npm spawn never uses PATH npm or the shebang 
   })
 
   it('the managed npm plan runs the managed node with no ELECTRON_RUN_AS_NODE', () => {
-    // Platform-native fixtures: the resolver builds candidates with path.join, so a POSIX literal never
-    // matches on Windows (PR #630 triage item C).
-    const managedNode = resolvePath('/managed', 'bin', 'node')
-    const managedCli = join(resolvePath('/managed'), 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')
-    const plan = planNpmInstallSpawn({
-      portableNode: managedNode,
-      exists: (p) => p === managedNode || p === managedCli
-    })
-    expect(plan.command).toBe(managedNode)
+    // join() so the fixture holds on a win32 host too, where the resolver joins with backslashes.
+    const node = join('/managed', 'bin', 'node')
+    const npmCli = join('/managed', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')
+    const plan = planNpmInstallSpawn({ portableNode: node, exists: (p) => p === node || p === npmCli })
+    expect(plan.command).toBe(node)
     expect(plan.command).not.toBe(process.execPath)
     expect(plan.env).not.toHaveProperty('ELECTRON_RUN_AS_NODE')
   })

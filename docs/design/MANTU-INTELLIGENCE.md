@@ -24,7 +24,7 @@ Mantu Intelligence into an evidence-first workspace") owns the fuller workspace 
 ## What already exists (reuse, do not rewrite)
 
 - `BrainView.tsx` already brands **Mantu Intelligence** and hosts Update Intelligence.
-- Index cadence + click contract: `docs/design/INTELLIGENCE-UPDATE.md` (06:00 / 12:00 / 18:00 America/Toronto, catch-up, fail-loud).
+- Index cadence + click contract: `docs/design/INTELLIGENCE-UPDATE.md` (06:00 / 12:00 / 18:00 local time, catch-up, fail-loud).
 - Wiki / graphify routing already prefers the plaintext `wiki/` mirror when `publishBrainPages` is on (`graphifySourceDir`).
 - Onboarding demo already titles recap **Mantu Intelligence**.
 - Intelligence Vite app under `intelligence/` is the full dashboard shell — must be filled with live data from the connected brain, never demo fixtures in production.
@@ -70,6 +70,25 @@ Mantu Intelligence into an evidence-first workspace") owns the fuller workspace 
 2. OneDrive scan + connect (main + setup/Settings) with tests.
 3. Connections surface + wiki edge extraction; dashboard empty-shell purge.
 4. Mac show packet + Ultron walk. READY TO MERGE no. No pack.
+
+## Dismissed field suggestions (FRI-02)
+
+A reviewer can dismiss a suggested field value on the dashboard. The decision is kept; the meeting content is not.
+
+- A field stores `dismissed`, a list of salted fingerprints (`fp1:` plus 24 hex characters of an HMAC of the value key),
+  never the values. The salt is the erasure suppression list's salt (`.brain/forgotten.json`). The journal entry carries
+  the fingerprint too. The host derives `suppressed` (the current value is dismissed) and a `dismissed` flag on history
+  entries, so readers that cannot fingerprint stay correct.
+- State is derived from the set of sightings and the set of dismissals, never from arrival order: a rebuild plus replay
+  equals the live state.
+- A suppression list that exists but cannot be read is never replaced. A dismissal is then refused, replay warns, and
+  stored state is not re-derived, so nothing is written back as pending.
+- A field dropped by a retraction (its only sighting's meeting is removed) loses its dismissed list. If the same value
+  comes back from a new meeting it is pending in the live state but dismissed again after a rebuild, because the journal
+  entry survives. The difference is content free and the reviewer can dismiss it again.
+- Accepted risk: a fingerprint of a low-entropy value (a stage, a sector, a band, a round amount) can be checked against
+  a dictionary by anyone who holds the store and so also holds the salt. This is the same exposure the suppression
+  hashes already carry.
 
 ## Related
 

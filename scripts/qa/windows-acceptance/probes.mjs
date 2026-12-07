@@ -523,6 +523,29 @@ export function longPathPart({ mode, readback, pathLength, launch }) {
   }
 }
 
+/** Graded part for one production launch: no ASKTOTO_USERDATA, profile longer than MAX_PATH. */
+export function productionProfilePart(launch) {
+  const id = 'long-paths-production-profile'
+  if (launch.askTotoUserData !== false) {
+    return { id, status: STATUS.FAIL, summary: 'production launch set ASKTOTO_USERDATA' }
+  }
+  if (!(launch.pathLength > 260)) {
+    return { id, status: STATUS.FAIL, summary: 'production profile was not longer than 260 characters' }
+  }
+  if (launch.result === 'pass') {
+    return {
+      id,
+      status: STATUS.PASS,
+      summary: `launch, quit and census passed on a ${launch.pathLength}-character default profile`
+    }
+  }
+  if (launch.result === 'blocked') {
+    return { id, status: STATUS.BLOCKED, summary: 'the runner could not perform the launch' }
+  }
+  const failures = Array.isArray(launch.failures) ? launch.failures.join(',') : ''
+  return { id, status: STATUS.FAIL, summary: `production profile launch failed: ${failures}` }
+}
+
 /** File the app leaves under os.tmpdir() when it quits during startup (src/main/lifecycle/startup-reason.ts). */
 export const STARTUP_REASON_FILE = 'metis-startup-reason.json'
 

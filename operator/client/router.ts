@@ -20,6 +20,7 @@ function railActionFor(page: string): 'generate' | 'connector' | 'search' {
 
 export const titles: Record<string, string> = {
   overview: 'Overview',
+  impact: 'Impact & ExCom',
   realtime: 'Realtime',
   events: 'Events',
   sessions: 'Sessions',
@@ -32,6 +33,7 @@ export const titles: Record<string, string> = {
   brain: 'Brain privacy',
   audit: 'Audit',
   settings: 'Settings',
+  feedback: 'Feedback',
   map: 'Realtime'
 }
 
@@ -49,6 +51,16 @@ export function route(to?: string): void {
   var raw = (location.hash || '#overview').replace('#', '')
   var requested = titles[raw] ? raw : 'overview'
   var id = requested === 'map' ? 'realtime' : requested
+  if (id === 'feedback') {
+    var feedbackPresent = false
+    document.querySelectorAll<HTMLElement>('[data-page]').forEach(function (p) {
+      if (p.getAttribute('data-page') === 'feedback') feedbackPresent = true
+    })
+    if (!feedbackPresent) {
+      id = 'overview'
+      requested = 'overview'
+    }
+  }
   document.querySelectorAll<HTMLElement>('[data-page]').forEach(function (p) {
     p.hidden = p.getAttribute('data-page') !== id
   })
@@ -71,6 +83,9 @@ export function route(to?: string): void {
     paintShoeyMap()
   }
   if (id === 'events') applyEventsFilter()
+  if (id !== 'impact' && document.body && document.body.classList) {
+    document.body.classList.remove('excom-present')
+  }
 }
 
 /** Wires the hash router: initial pathname-to-hash redirect, hashchange listener, first route. */

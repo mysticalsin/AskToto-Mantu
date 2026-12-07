@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, ExternalLink, RefreshCw, RotateCcw } from 'lucide-react'
 import type { AsrAssetsStatus } from '@shared/ipc'
+import type { SpeechBackupSnapshot } from '@shared/speech-pack'
 import {
   bundleFailureUserMessage,
   isRepairRequiredBundleMessage,
@@ -25,12 +26,27 @@ export type CoreAsrAssetsView = {
 /** Settings must never remain on “Checking” when an IPC renderer round-trip is lost. */
 export const CORE_ASR_STATUS_TIMEOUT_MS = 5_000
 
+/** Re-read status only after this much silence. Each progress event starts the wait over. */
+export const CORE_ASR_PROGRESS_FALLBACK_MS = 5_000
+
 /**
  * Core Parakeet + Whisper-floor assets are distinct from the optional import-only Whisper model.
  * This derives the only honest recovery action for the immutable packaged payload versus a retryable
  * development/download failure.
  */
-export function coreAsrAssetsView(status: AsrAssetsStatus | null | undefined): CoreAsrAssetsView {
+export function coreAsrAssetsView(
+  status: AsrAssetsStatus | null | undefined,
+  backup?: SpeechBackupSnapshot
+): CoreAsrAssetsView {
+  // One source of truth: on a lean package the on-device backup decides, so this row never says the backup is missing
+  // while the backup row below says it is ready or still downloading.
+  if (status?.reason === 'lean-pack-not-installed' && backup) {
+    if (backup.state === 'ready') return { state: 'ready', detail: 'Transcription files ready.' }
+    if (backup.state === 'waiting' || backup.state === 'downloading' || backup.state === 'verifying') {
+      const progress = backup.bytesTotal > 0 ? backup.bytesDone / backup.bytesTotal : 0
+      return { state: 'downloading', detail: 'Getting transcription files…', progress }
+    }
+  }
   if (!status) return { state: 'checking', detail: 'Checking transcription files…' }
   if (status.ready || status.status === 'ready') return { state: 'ready', detail: 'Transcription files ready.' }
 
@@ -90,10 +106,14 @@ export async function retryCoreAsrAssets(ensure: () => Promise<AsrAssetsStatus>)
  * Settings-side recovery route for the required transcription assets. The onboarding view can safely
  * finish while these are deferred only because this route remains available afterwards.
  */
-export function CoreAsrAssetsRow({ initialStatus }: { initialStatus?: AsrAssetsStatus | null } = {}): JSX.Element {
+export function CoreAsrAssetsRow({
+  initialStatus,
+  backup
+}: { initialStatus?: AsrAssetsStatus | null; backup?: SpeechBackupSnapshot } = {}): JSX.Element {
   const [status, setStatus] = useState<AsrAssetsStatus | null>(initialStatus ?? null)
   const [retrying, setRetrying] = useState(false)
   const live = useRef(true)
+  const progressEpoch = useRef(0)
 
   useEffect(() => {
     live.current = true
@@ -102,26 +122,52 @@ export function CoreAsrAssetsRow({ initialStatus }: { initialStatus?: AsrAssetsS
     }
   }, [])
 
-  const refresh = useCallback(async (): Promise<void> => {
+  /** Applies a status read only when no progress event arrived while it was in flight. */
+  const refresh = useCallback(async (): Promise<boolean> => {
+    const epoch = progressEpoch.current
     const next = await readCoreAsrAssetsStatus(() => window.toto.asrAssetsStatus())
-    if (live.current) setStatus(next)
+    if (!live.current || epoch !== progressEpoch.current) return false
+    setStatus(next)
+    return next.status === 'downloading'
   }, [])
 
   useEffect(() => {
     void refresh()
   }, [refresh])
 
-  // A transfer may have begun during onboarding before Settings opened. Observe its progress here as
-  // well, and poll only while active so a dropped event cannot leave a static percentage behind.
+  // A transfer may have begun during onboarding before Settings opened. Follow its progress events.
+  // Re-read only after 5s of silence, and only once that read settles, so a slow call cannot stack polls.
   useEffect(() => {
     if (status?.status !== 'downloading') return
+    let stopped = false
+    let timer: number | undefined
+    const clearTimer = (): void => {
+      if (timer !== undefined) window.clearTimeout(timer)
+      timer = undefined
+    }
+    const arm = (): void => {
+      if (stopped) return
+      clearTimer()
+      timer = window.setTimeout(() => {
+        timer = undefined
+        if (stopped) return
+        void refresh().then((stillDownloading) => {
+          if (stillDownloading && !stopped) arm()
+        })
+      }, CORE_ASR_PROGRESS_FALLBACK_MS)
+    }
     const unsubscribe = window.toto.onImportAssetsProgress?.((progress) => {
-      if (live.current) setStatus({ ...progress, ready: progress.status === 'ready' })
+      progressEpoch.current += 1
+      if (!live.current) return
+      setStatus({ ...progress, ready: progress.status === 'ready' })
+      if (progress.status === 'downloading') arm()
+      else clearTimer()
     })
-    const timer = window.setInterval(() => void refresh(), 1_000)
+    arm()
     return () => {
+      stopped = true
       unsubscribe?.()
-      window.clearInterval(timer)
+      clearTimer()
     }
   }, [refresh, status?.status])
 
@@ -137,7 +183,7 @@ export function CoreAsrAssetsRow({ initialStatus }: { initialStatus?: AsrAssetsS
       })
   }
 
-  const view = coreAsrAssetsView(status)
+  const view = coreAsrAssetsView(status, backup)
   const percent = Math.round(Math.max(0, Math.min(1, view.progress ?? 0)) * 100)
 
   return (
@@ -178,7 +224,10 @@ export function CoreAsrAssetsRow({ initialStatus }: { initialStatus?: AsrAssetsS
           href={OFFICIAL_METIS_INSTALLER_URL}
           target="_blank"
           rel="noopener noreferrer"
-          className="no-drag focus-ring inline-flex w-fit items-center gap-1 rounded-md px-2 py-1 text-[11px] text-[color:var(--color-ink-2)] hover:bg-white/10 hover:text-[color:var(--color-ink)]"
+          className={
+            'no-drag focus-ring inline-flex w-fit items-center gap-1 rounded-md px-2 py-1 text-[11px] ' +
+            'text-[color:var(--color-ink-2)] hover:bg-white/10 hover:text-[color:var(--color-ink)]'
+          }
         >
           <ExternalLink size={11} />
           Open official installer

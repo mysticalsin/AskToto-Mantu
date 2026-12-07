@@ -18,6 +18,16 @@ import {
   requestOnboardingPortalOpen,
   requestOnboardingPortalClose
 } from './onboarding-portal'
+import { readModuleSource } from '../../../test-helpers/module-source'
+
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `../features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
 
 const experience = readFileSync(join(__dirname, '../components/OnboardingExperience.tsx'), 'utf8')
 const css = readAppCss()
@@ -82,7 +92,7 @@ describe('onboarding portal pill + Ready-only finish', () => {
   })
 
   it('Ready is the only finish; does not mount Onboarding.tsx; recordingConsent still required', () => {
-    const app = readFileSync(join(__dirname, '../App.tsx'), 'utf8')
+    const app = readAppSurface()
     expect(experience).not.toMatch(/from '\.\/Onboarding'/)
     expect(experience).not.toMatch(/<Onboarding[\s>]/)
     expect(experience).not.toMatch(/legacy-full/)
@@ -90,7 +100,7 @@ describe('onboarding portal pill + Ready-only finish', () => {
     expect(experience).not.toMatch(/setScene\('skip'\)/)
     expect(experience).not.toMatch(/scene === 'skip'/)
     expect(experience).not.toMatch(/onboard-skip-chip/)
-    expect(experience).toMatch(/canMarkOnboardingDone\(\{ scene, asrReady, consent \}\)/)
+    expect(experience).toMatch(/canMarkOnboardingDone\(\{ scene, asrReady, consent, operatorName \}\)/)
     expect(experience).toMatch(/recordingConsent: true/)
     expect(experience).toMatch(/onboardingDone: true/)
     const v2 = experience.slice(experience.indexOf('export function OnboardingV2'))
@@ -148,7 +158,7 @@ describe('closeOnboardingPortal call order', () => {
 
 describe('FITO-185-L portal-open on Act 1 first paint', () => {
   it('App exclusive stage ships an opaque portal-open bed from its first paint', () => {
-    const app = readFileSync(join(__dirname, '../App.tsx'), 'utf8')
+    const app = readAppSurface()
     expect(app).toMatch(/onboard-stage onboard-stage--portal-open onboard-exclusive-lock/)
     const openBlock = css.slice(
       css.indexOf('.onboard-stage.onboard-stage--portal-open {'),

@@ -1,4 +1,5 @@
 import { CaptureSchema, type Capture, type Track } from '@shared/contracts/speech'
+import { THEM_LOST_MSG } from './listen-notes'
 
 export type ListenCaptureSource = 'mic' | 'system' | 'both'
 export type ListenCaptureEngine = 'whisper' | 'parakeet' | 'apple' | 'cloud'
@@ -121,9 +122,7 @@ export function shouldShowNoSpeechWarning(
 export function listenSpeechEngine(engine: unknown, cloudProvider?: unknown): Capture['engine'] | null {
   if (engine === 'whisper' || engine === 'parakeet' || engine === 'apple') return engine
   if (engine !== 'cloud') return null
-  return cloudProvider === 'cloudflare-nova3' || cloudProvider === 'deepgram-nova3' || cloudProvider === 'soniox'
-    ? cloudProvider
-    : null
+  return cloudProvider === 'cloudflare-nova3' || cloudProvider === 'deepgram-nova3' ? cloudProvider : null
 }
 
 function requestedTracksFor(source: unknown): Track[] {
@@ -224,7 +223,19 @@ export function degradedAfterMicRecovery(
   hasThemChannel: boolean
 ): CaptureDegraded | null {
   if (current?.side !== 'you') return current
-  return wantsSystem && !hasThemChannel ? themDegraded : null
+  if (!wantsSystem || hasThemChannel) return null
+  // System audio is wanted and not captured. A failed retry made while the mic note held the slot left no cause, so
+  // the far side's loss is recorded here rather than dropped.
+  return themDegraded ?? { side: 'them', note: THEM_LOST_MSG, permission: false }
+}
+
+/**
+ * Whether the system-audio side is worth reconnecting. A far side that never opened this session (Screen Recording
+ * missing, loopback refused) is mic-only: its one note, with the fix button, is the whole story, and no reconnect is
+ * tried or announced. Only a far side that was captured and then lost (its note is THEM_LOST_MSG) is recovered.
+ */
+export function systemAudioWanted(wantsSystem: boolean, themDegraded: CaptureDegraded | null): boolean {
+  return wantsSystem && !(themDegraded?.side === 'them' && themDegraded.note !== THEM_LOST_MSG)
 }
 
 export function themRecoveryFailureIsNoop(error: string | null, captureDegraded: CaptureDegraded | null): boolean {

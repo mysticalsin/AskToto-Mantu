@@ -13,7 +13,8 @@ Métis has three desktop distribution lanes:
 - Store distribution: Mac App Store and Microsoft Store packages, with updates handled by the store.
 - Owner-channel QA prereleases: the exact tested bytes of one build-once candidate, published as a prerelease that no installed app updates to (see Owner-Channel QA Prereleases below).
 
-The repo can enforce build gates and package shapes. It cannot create Tony's certificates, App Store Connect account access, Microsoft Partner Center access, or the hosted license-server URL.
+The repo can enforce build gates and package shapes. It cannot create Tony's
+certificates, App Store Connect account access, or Microsoft Partner Center access.
 
 ## Current Release Gates
 
@@ -173,6 +174,17 @@ Deploy the filled file as `managed-config.json` to:
 - Windows: `%ProgramData%\Métis\managed-config.json` (the only Windows path the app reads, `adminManagedConfigPath`)
 
 Machine-wide policy wins over per-user config.
+
+A packaged build with no SSO configuration at all (no Azure IDs from env, managed-config, or Settings) keeps the
+sign-in wall up and blocks privileged features. Existing installs that ran without SSO are walled after upgrade
+until one of these is deployed machine-wide:
+
+- the Azure IDs above, or
+- `"allowNoSso": true`, for a deliberate single-user install with no Microsoft sign-in.
+
+`allowNoSso` is read only from the machine-wide file above; the per-user `managed-config.json` is ignored for this
+key because the walled user can write it. `requireAuth: true` still wins over `allowNoSso`. `ASKTOTO_ALLOW_NO_SSO=1`
+does the same for scripted launches, but an app opened from Finder or the Start menu does not see shell variables.
 
 ## What Remains Owner-Side
 

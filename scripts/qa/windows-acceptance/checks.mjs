@@ -34,7 +34,14 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { sleep } from '../lib/app-driver.mjs'
 import { summarizeHkW } from '../hk-w-report.mjs'
-import { evaluateInMain, evaluateInOverlay, deepPath, runLifecycle } from './lifecycle.mjs'
+import {
+  evaluateInMain,
+  evaluateInOverlay,
+  deepPath,
+  longPathOutcome,
+  productionUserDataDir,
+  runLifecycle
+} from './lifecycle.mjs'
 import {
   CHECK_IDS,
   STATUS,
@@ -55,6 +62,7 @@ import {
   STARTUP_REASON_FILE,
   longPathAwareInManifest,
   longPathPart,
+  productionProfilePart,
   parseDefenderStatus,
   parseStartupReason,
   parseLongPathsValue,
@@ -83,7 +91,6 @@ import {
   removeUser,
   runAsUserAndWait
 } from './users.mjs'
-
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const REPORT_DIR = path.resolve(process.env.ACC_REPORT_DIR ?? 'acceptance-report')
 const TEMP = process.env.RUNNER_TEMP ?? os.tmpdir()
@@ -92,7 +99,6 @@ const STATE_FILE = path.join(WORK, 'state.json')
 const DUMMY_CREDENTIAL = 'acc-qa-dummy-credential'
 const MITM_PORT = 18080
 const TLS_HOST = 'example.com'
-
 const readState = () => {
   try {
     return JSON.parse(readFileSync(STATE_FILE, 'utf8'))
@@ -104,17 +110,14 @@ const writeState = (patch) => {
   mkdirSync(WORK, { recursive: true })
   writeFileSync(STATE_FILE, JSON.stringify({ ...readState(), ...patch }))
 }
-
 function requireEnv(name) {
   const value = process.env[name]
   if (!value) throw new Error(`missing ${name}`)
   return value
 }
-
 function installRootOf(app) {
   return path.win32.dirname(app)
 }
-
 /** Silent NSIS install as the runner user. The /D= argument must be last and unquoted, hence verbatim arguments. */
 function installAsRunner(setup, dir) {
   const result = spawnSync(setup, ['/S', `/D=${dir}`], {
@@ -132,7 +135,6 @@ function ensureUserDirs(profile) {
     recursive: true
   })
 }
-
 const lifecycleToPart = (id, run, passText) => {
   const { verdict } = run
   if (verdict.result === 'pass') return { id, status: STATUS.PASS, summary: passText }
@@ -499,18 +501,14 @@ function takeStartupReason() {
   return reason
 }
 
-async function experiment(app, userData) {
+async function experiment(app, userData, mode = 'isolated') {
   takeStartupReason()
+  const profile = mode === 'production' ? productionUserDataDir(userData) : userData
   try {
-    const run = await runLifecycle({ executable: app, installRoot: installRootOf(app), userData })
-    return {
-      pathLength: userData.length,
-      result: run.verdict.result,
-      startupReason: takeStartupReason(),
-      lifecycle: run.evidence
-    }
+    const run = await runLifecycle({ executable: app, installRoot: installRootOf(app), userData, mode })
+    return longPathOutcome(profile, mode, run.verdict, run.evidence, takeStartupReason())
   } catch {
-    return { pathLength: userData.length, result: 'error', startupReason: takeStartupReason(), lifecycle: null }
+    return longPathOutcome(profile, mode, { result: 'error', failures: [] }, null, takeStartupReason())
   } finally {
     rmSync(userData.startsWith('\\\\?\\') ? userData : `\\\\?\\${userData}`, { recursive: true, force: true })
   }
@@ -561,6 +559,8 @@ async function longPaths() {
         evidence.modes[mode].under260 = await experiment(app, deepPath(`C:\\acc-lp\\u${mode}`, 225))
       }
     }
+    evidence.production = await experiment(app, deepPath('C:\\acc-lp\\prod', 280), 'production')
+    parts.push(productionProfilePart(evidence.production))
   } finally {
     if (original !== null) setLongPaths(original)
   }

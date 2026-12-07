@@ -49,9 +49,6 @@ regexes = [
   '''^(ghp_0123456789abcdefghijABCDEFG|AKIAIOSFODNN7EXAMPLE|sk-proj-AbCdEf0123456789xyzQWERTY|sk-0123456789abcdefghijklmno)$''',
   '''^(sk-ant-api03-abcdefghijklmnop|sk-ant-api03-verylongsecretkeyvalue|sk-ant-api03-SUPERSECRETTOKEN1234|sk-ant-abc123DEF456ghi789|sk-abc123DEF456ghi789)$''',
   '''^(sk-proj-abcdefghijklmnopqrstuvwxyz123456|sk-dead0000000000000000000000000000000000|sk-cf-OPERATOR-VAULT-TEST-only-xx99|sk-OPENAI-OPERATOR-VAULT-TEST-only-xx99)$''',
-  # The GitLab token shape the redaction tests feed to redactSecrets()/looksLikeSecret() (src/shared/redact.test.ts,
-  # operator/src/redact.test.ts). Any glpat- value trips the gitlab-pat rule, so the one fake is listed whole.
-  '''^glpat-AbCdEf0123456789abcd$''',
   '''^eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\.eyJzdWIiOiIxMjM0In0(\.signaturexx)?$''',
   '''^(ingest-secret|shared-secret|old-shared-secret|secret-token|fresh-token|test-token|tok-rotated|plane-tok-1|tok_(eu|us)_123|clickup-(at|rt)-1|plane-(at|rt)-(1|A|B|B2)|plane-secret-(1|xyz)|fresh-ported-secret)$''',
   # Source identifiers (SCREAMING_SNAKE constant names, e.g. `promptKey: PROMPT_KEY_B64`) captured as the value

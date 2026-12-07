@@ -42,10 +42,6 @@ describe('right-edge dismissal lock', () => {
       { state: 'closing', event: { type: 'explicit-reveal' }, expected: 'open' },
       { state: 'awaiting-leave', event: { type: 'explicit-reveal' }, expected: 'open' },
       { state: 'armed', event: { type: 'explicit-reveal' }, expected: 'open' },
-      { state: 'open', event: { type: 'metis-command' }, expected: 'open' },
-      { state: 'closing', event: { type: 'metis-command' }, expected: 'open' },
-      { state: 'awaiting-leave', event: { type: 'metis-command' }, expected: 'open' },
-      { state: 'armed', event: { type: 'metis-command' }, expected: 'open' },
       { state: 'open', event: { type: 'native-hover-restored' }, expected: 'open' },
       { state: 'closing', event: { type: 'native-hover-restored' }, expected: 'open' },
       { state: 'awaiting-leave', event: { type: 'native-hover-restored' }, expected: 'open' },
@@ -64,7 +60,7 @@ describe('right-edge dismissal lock', () => {
       { state: 'armed', event: { type: 'renderer-pointer-leave' }, expected: 'armed' }
     ]
 
-    expect(cases).toHaveLength(28)
+    expect(cases).toHaveLength(24)
     for (const entry of cases) {
       expect(reduceRightEdgeDismissalLock(entry.state, entry.event)).toBe(entry.expected)
     }
@@ -114,10 +110,10 @@ describe('right-edge dismissal lock', () => {
     expect(result).toEqual({ state: 'open', reopened: true })
   })
 
-  it('lets the metis-command hotkey reopen while awaiting a leave', () => {
+  it('lets an explicit reveal reopen while awaiting a leave', () => {
     const state = reduceRightEdgeDismissalLock('closing', { type: 'park-settled', railHovering: true })
 
-    const result = reduceDockEvent(state, { type: 'metis-command' })
+    const result = reduceDockEvent(state, { type: 'explicit-reveal' })
 
     expect(result).toEqual({ state: 'open', reopened: true })
   })

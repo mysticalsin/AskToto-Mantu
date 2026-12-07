@@ -2,34 +2,27 @@ import { EventEmitter } from 'node:events'
 import { describe, expect, it, vi } from 'vitest'
 import { CloudSpeechSegmentEventSchema } from '@shared/cloud-speech'
 import { OWNER_SESSION_IPC } from '@shared/contracts/owner-session'
+import { AUTH_SIGN_IN_CANCEL_IPC } from '@shared/contracts/auth-sign-in-cancel'
 import { ACCOUNT_CHOICE_IPC } from '@shared/connector-account-choice'
 import { CONNECTOR_CONFIRM_IPC } from '@shared/connector-confirm'
 import { CONNECTOR_ACCOUNTS_IPC } from '@shared/connector-accounts'
 import { APPLE_CALENDAR_IPC } from '@shared/apple-calendar'
 import { ASSISTANT_IPC } from '@shared/assistants'
 import { ONBOARDING_INTERVIEW_IPC } from '@shared/onboarding-interview'
-import { ROUTINE_IPC } from '@shared/routines'
-
-/** The routine request channels, in registration order (the two pushes are main to renderer, not handlers). */
-const ROUTINE_REQUEST_CHANNELS = [
-  ROUTINE_IPC.list,
-  ROUTINE_IPC.compile,
-  ROUTINE_IPC.consent,
-  ROUTINE_IPC.pause,
-  ROUTINE_IPC.resume,
-  ROUTINE_IPC.runNow,
-  ROUTINE_IPC.remove
-]
 import { WORKSPACE_IPC } from '@shared/conversation-workspace'
-import { HOME_IPC, HOME_WINDOW_CHANNELS } from '@shared/home'
+import { DISPLAY_TARGET_IPC } from '@shared/display-target'
 import { CONVERSATION_IPC } from '@shared/conversations'
 import { DATA_RIGHTS_IPC } from '@shared/data-rights'
 import { CUSTOM_MCP_IPC } from '@shared/custom-mcp'
-import { M365_IPC } from '@shared/m365'
+import { DICTATION_LIBRARY_IPC } from '@shared/dictation-library'
 import { DICTATION_MEMORY_IPC } from '@shared/dictation-memory'
 import { USER_MEMORY_IPC } from '@shared/user-memory'
 import { MEETING_RECORD_IPC } from '@shared/meeting-record'
-import { SUGGESTION_IPC } from '@shared/suggestions'
+import { MEETING_AUDIO_IPC } from '@shared/meeting-audio'
+import { COACH_EDGE_IPC } from '@shared/coach-edge'
+import { LIVE_COACH_IPC } from '@shared/live-coach/analysis'
+import { COACH_SOURCES_IPC } from '@shared/live-coach/sources'
+import { COMPANY_INTEL_IPC } from '@shared/live-coach/company-intel'
 import { IPC } from '@shared/ipc'
 import { SESSION_CONTEXT_IPC } from '@shared/session-context-request'
 import { ARTIFACT_IPC } from '@shared/artifact'
@@ -53,18 +46,6 @@ vi.mock('../infra/storage/draft-transcript-write-state', async (importOriginal) 
   onDraftMeetingFinalizing: vi.fn(() => () => undefined)
 }))
 
-// Pass-through spies: the real bootstraps still run; the tests below read what production handed them.
-vi.mock('../features/custom-mcp', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../features/custom-mcp')>()
-  return { ...real, bootstrapCustomMcp: vi.fn(real.bootstrapCustomMcp) }
-})
-vi.mock('../features/m365', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../features/m365')>()
-  return { ...real, bootstrapM365: vi.fn(real.bootstrapM365) }
-})
-
-import { bootstrapCustomMcp } from '../features/custom-mcp'
-import { bootstrapM365 } from '../features/m365'
 import { checkpointAfterDraftSave } from '../features/meetings/transcript-checkpoint-binding'
 import { onDraftMeetingFinalizing } from '../infra/storage/draft-transcript-write-state'
 import { createRelayRevisionTap, segmentEventToRevisionEvent } from '../features/meetings/relay-revision-adapter'
@@ -102,42 +83,17 @@ function wire() {
     assertMainWindow: vi.fn(),
     currentInputSessionContext: () => ({ authSessionGeneration: 1, contextRevision: 3 }),
     privateView: () => false,
-    translationProviderDeps: () => ({}) as never,
-    listening: () => false
-  })
+      translationProviderDeps: () => ({}) as never
+    })
   return { ipcMain, wiring }
 }
-
-describe('Microsoft 365 / Entra production wiring (FEATURE-MATRIX F/G)', () => {
-  it('custom MCP gets the session-account Entra token source, and a refused or unsigned request mints nothing', async () => {
-    vi.mocked(bootstrapCustomMcp).mockClear()
-    wire()
-    const deps = vi.mocked(bootstrapCustomMcp).mock.calls[0][0]
-    expect(deps.entraTokens).toBeDefined()
-    // No signed-in session in this test: a valid scope and every refused scope are all closed, never a token.
-    for (const scope of [
-      'api://00000000-0000-4000-8000-000000000001/Mcp.Read',
-      'https://graph.microsoft.com/Mail.Read',
-      'https://contoso.sharepoint.com/Sites.Read',
-      'api://00000000-0000-4000-8000-000000000001/.default'
-    ]) {
-      expect(await deps.entraTokens!.token(scope)).toEqual({ ok: false, kind: 'interaction_required' })
-    }
-  })
-
-  it('the Microsoft 365 policy gate is the real admin policy and is off by default (no admin policy present)', () => {
-    vi.mocked(bootstrapM365).mockClear()
-    wire()
-    const deps = vi.mocked(bootstrapM365).mock.calls[0][0]
-    expect(deps.policyAllows()).toBe(false)
-  })
-})
 
 describe('owner session wiring', () => {
   it('registers the owner session, connector accounts, ledger, journal, artifact, assistant and user memory seams', () => {
     const { ipcMain } = wire()
     expect(ipcMain.handle.mock.calls.map((call) => call[0])).toEqual([
       OWNER_SESSION_IPC.status,
+      AUTH_SIGN_IN_CANCEL_IPC.cancel,
       ...Object.values(CONNECTOR_ACCOUNTS_IPC),
       ACCOUNT_CHOICE_IPC.current,
       ACCOUNT_CHOICE_IPC.decide,
@@ -147,10 +103,10 @@ describe('owner session wiring', () => {
       CONNECTOR_CONFIRM_IPC.cancel,
       ...Object.values(APPLE_CALENDAR_IPC),
       ...Object.values(CUSTOM_MCP_IPC),
-      ...Object.values(M365_IPC),
       SESSION_CONTEXT_IPC.appendLine,
       IPC.appendMeetingJournal,
-      ...Object.values(DICTATION_MEMORY_IPC),
+      ...Object.values(MEETING_AUDIO_IPC),
+      ...Object.values({ ...DICTATION_MEMORY_IPC, ...DICTATION_LIBRARY_IPC }),
       ARTIFACT_IPC.forTurn,
       ARTIFACT_IPC.open,
       ARTIFACT_IPC.reveal,
@@ -160,14 +116,21 @@ describe('owner session wiring', () => {
       ARTIFACT_IPC.saveAnswerNote,
       ...Object.values(ASSISTANT_IPC),
       ...Object.values(ONBOARDING_INTERVIEW_IPC),
-      ...ROUTINE_REQUEST_CHANNELS,
       ...Object.values(WORKSPACE_IPC),
       ...Object.values(CONVERSATION_IPC),
-      HOME_IPC.open,
-      ...HOME_WINDOW_CHANNELS,
+      DISPLAY_TARGET_IPC.list,
       ...Object.values(USER_MEMORY_IPC),
       ...Object.values(MEETING_RECORD_IPC),
-      ...Object.values(SUGGESTION_IPC),
+      // The coach registers its checks and consent reads first, then the pre-call brief, then the consent write and
+      // the model-ready read.
+      LIVE_COACH_IPC.analyze,
+      ...[LIVE_COACH_IPC.orgStatus, LIVE_COACH_IPC.consentGet, LIVE_COACH_IPC.briefGet, LIVE_COACH_IPC.briefRefresh],
+      ...[LIVE_COACH_IPC.briefInProgress, LIVE_COACH_IPC.consentSet, 'live-coach:model-ready'],
+      LIVE_COACH_IPC.contextGet,
+      LIVE_COACH_IPC.contextLink,
+      LIVE_COACH_IPC.contextPin,
+      ...Object.values(COACH_SOURCES_IPC), ...Object.values(COMPANY_INTEL_IPC),
+      COACH_EDGE_IPC,
       ...Object.values(DATA_RIGHTS_IPC)
     ])
     expect(ipcMain.on.mock.calls.map((call) => call[0])).toEqual([ARTIFACT_IPC.dragStart])
@@ -185,8 +148,7 @@ describe('owner session wiring', () => {
       assertMainWindow: vi.fn(),
       currentInputSessionContext: () => ({ authSessionGeneration: 1, contextRevision: 3 }),
       privateView: () => false,
-      translationProviderDeps: () => ({}) as never,
-      listening: () => false
+      translationProviderDeps: () => ({}) as never
     })
     expect(bootedWith).toEqual([wiring.ownerSession])
     expect(ipcMain.handle).toHaveBeenCalled()
@@ -206,8 +168,7 @@ describe('owner session wiring', () => {
       assertMainWindow: vi.fn(),
       currentInputSessionContext: () => ({ authSessionGeneration: 1, contextRevision: 3 }),
       privateView: () => false,
-      translationProviderDeps: () => ({}) as never,
-      listening: () => false
+      translationProviderDeps: () => ({}) as never
     })
     // Every handler (including owner session, connector accounts, ledger, journal and feature seams) follows policy setup.
     expect(installedAtFirstHandler).toEqual(
@@ -215,24 +176,25 @@ describe('owner session wiring', () => {
         {
           length:
             3 +
+            Object.values(AUTH_SIGN_IN_CANCEL_IPC).length +
             Object.values(CONNECTOR_ACCOUNTS_IPC).length +
             3 +
             3 +
             Object.values(APPLE_CALENDAR_IPC).length +
             Object.values(CUSTOM_MCP_IPC).length +
-            Object.values(M365_IPC).length +
-            Object.values(DICTATION_MEMORY_IPC).length +
+            Object.values(MEETING_AUDIO_IPC).length +
+            Object.values({ ...DICTATION_MEMORY_IPC, ...DICTATION_LIBRARY_IPC }).length +
             7 +
             Object.values(ASSISTANT_IPC).length +
             Object.values(ONBOARDING_INTERVIEW_IPC).length +
-            ROUTINE_REQUEST_CHANNELS.length +
             Object.values(CONVERSATION_IPC).length +
             Object.values(WORKSPACE_IPC).length +
             1 +
-            HOME_WINDOW_CHANNELS.length +
             Object.values(USER_MEMORY_IPC).length +
             Object.values(MEETING_RECORD_IPC).length +
-            Object.values(SUGGESTION_IPC).length +
+            Object.values(LIVE_COACH_IPC).length +
+            Object.values(COACH_SOURCES_IPC).length + Object.values(COMPANY_INTEL_IPC).length +
+            1 +
             Object.values(DATA_RIGHTS_IPC).length
         },
         () => true

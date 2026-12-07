@@ -441,33 +441,76 @@ export interface CornerCountry {
   count: number
 }
 
+export interface CornerMapDot {
+  lat: number
+  lon: number
+  city?: string | null
+  country: string
+  count?: number
+}
+
 export interface CornerMapOptions {
   countries: CornerCountry[]
+  dots?: CornerMapDot[]
+}
+
+function groupCornerDots(dots: CornerMapDot[]): { lat: number; lon: number; city: string; country: string; count: number }[] {
+  const groups = new Map<string, { lat: number; lon: number; city: string; country: string; count: number }>()
+  for (const d of dots) {
+    if (!Number.isFinite(d.lat) || !Number.isFinite(d.lon)) continue
+    const iso = (d.country || '').trim().toUpperCase()
+    if (!iso) continue
+    const city = (d.city || '').trim()
+    const key = `${iso}:${city}:${d.lat.toFixed(2)}:${d.lon.toFixed(2)}`
+    const add = typeof d.count === 'number' && Number.isFinite(d.count) && d.count > 0 ? d.count : 1
+    const prev = groups.get(key)
+    if (prev) prev.count += add
+    else groups.set(key, { lat: d.lat, lon: d.lon, city, country: iso, count: add })
+  }
+  return [...groups.values()].sort((a, b) => b.count - a.count)
 }
 
 /** 520x300 corner choropleth: `oklch(54.6% 0.22 263 / alpha)` fill with
- * alpha = 0.12 + 0.88 * sqrt(count / max), theme-aware land/strokes, and invisible hit pins at
- * centroids for tooltips. Countries with no data use the current theme's neutral land color. */
+ * alpha = 0.12 + 0.88 * sqrt(count / max), theme-aware land/strokes, invisible hit pins at
+ * centroids, and visible user location pins when real seat coordinates are provided. */
 export function renderCornerMapSvg(options: CornerMapOptions): string {
   const variant: MapVariant = '520'
   const { width, height } = MAP_DIMENSIONS[variant]
-  const byIso = new Map(options.countries.map((c) => [c.iso, c.count]))
+  const byIso = new Map(options.countries.map((c) => [c.iso.toUpperCase(), c.count]))
   const max = Math.max(1, ...options.countries.map((c) => c.count))
   const land = WORLD_520.map((c) => {
-    const count = byIso.get(c.alpha2)
+    const iso = (c.alpha2 || '').toUpperCase()
+    const count = byIso.get(iso)
     const fill =
       count === undefined ? 'var(--map-land)' : `oklch(54.6% 0.22 263 / ${(0.12 + 0.88 * Math.sqrt(count / max)).toFixed(3)})`
-    return `<path class="world-land" data-iso="${escapeXml(c.alpha2 || c.id)}" d="${c.d}" fill="${fill}" stroke="var(--map-stroke)" stroke-width="0.5" />`
+    const cls = count === undefined ? 'world-land' : 'world-land is-active'
+    const meta =
+      count === undefined
+        ? ''
+        : ` data-country="${escapeXml(countryName(iso))}" data-count="${count}"`
+    return `<path class="${cls}" data-iso="${escapeXml(c.alpha2 || c.id)}"${meta} d="${c.d}" fill="${fill}" stroke="var(--map-stroke)" stroke-width="0.5" />`
   }).join('')
   const pins = options.countries
-    .filter((c) => byIso.has(c.iso) && CENTROIDS_520[c.iso])
+    .filter((c) => byIso.has(c.iso.toUpperCase()) && CENTROIDS_520[c.iso.toUpperCase()])
     .map((c) => {
-      const [x, y] = CENTROIDS_520[c.iso]
-      const count = byIso.get(c.iso) ?? 0
-      return `<g class="corner-pin" data-pin tabindex="0" data-country="${escapeXml(countryName(c.iso))}" data-count="${count}" transform="translate(${x} ${y})"><circle r="6" fill="transparent" /></g>`
+      const iso = c.iso.toUpperCase()
+      const [x, y] = CENTROIDS_520[iso]
+      const count = byIso.get(iso) ?? 0
+      return `<g class="corner-pin" data-pin tabindex="0" data-iso="${escapeXml(iso)}" data-country="${escapeXml(countryName(iso))}" data-count="${count}" transform="translate(${x} ${y})"><circle r="6" fill="transparent" /></g>`
     })
     .join('')
-  return `<svg class="corner-map-svg" data-map-svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Countries by activity">${land}${pins}</svg>`
+  const userDots = options.dots?.length
+    ? groupCornerDots(options.dots)
+        .map((pt) => {
+          const [x, y] = projectPoint(pt.lat, pt.lon, variant)
+          const r = pt.count > 1 ? 4.4 : 3.4
+          const haloR = pt.count > 1 ? 8.5 : 6.8
+          const label = pt.city || countryName(pt.country)
+          return `<g class="corner-user-pin" data-user-pin tabindex="0" data-iso="${escapeXml(pt.country)}" data-country="${escapeXml(countryName(pt.country))}" data-city="${escapeXml(label)}" data-count="${pt.count}" transform="translate(${x.toFixed(1)} ${y.toFixed(1)})"><circle class="corner-user-halo" r="${haloR}" /><circle class="corner-user-dot" r="${r}" /><title>${escapeXml(label)}, ${escapeXml(countryName(pt.country))}: ${pt.count}</title></g>`
+        })
+        .join('')
+    : ''
+  return `<svg class="corner-map-svg" data-map-svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Countries by activity">${land}${pins}${userDots}</svg>`
 }
 
 export { CENTROIDS_1152, CENTROIDS_520, WORLD_1152, WORLD_520 }

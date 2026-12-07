@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest'
 
 const source = readFileSync(join(__dirname, 'prove-local-ttft.mjs'), 'utf8')
 const assetSource = readFileSync(join(__dirname, 'local-model-assets.mjs'), 'utf8')
-const MODEL_REVISION = '6ab461498e2023f6e3c1baea90a8f0fe38ab64d0'
+const MODEL_REVISION = '34add00a48a2e5d24e5a4ee5405a99620a3a240c'
+const MODEL_SHA256 = '3b41ebe2502cbd03e811d5d16b022f5ab551eda58d62597d152f89535003c634'
 
 describe('local TTFT proof matches the production sidecar secret boundary', () => {
   it('passes the ephemeral llama-server key through the environment, never argv', () => {
@@ -14,13 +15,20 @@ describe('local TTFT proof matches the production sidecar secret boundary', () =
 })
 
 describe('local model supply-chain and runtime proof contract', () => {
-  it('pins every Qwen build-time URL and TTFT fallback URL to the reviewed immutable revision', () => {
+  it('pins every build-time URL and TTFT fallback URL to the reviewed immutable revision', () => {
     for (const script of [assetSource, source]) {
       expect(script).not.toContain('/resolve/main/')
-      const qwenUrls = script.match(/https:\/\/huggingface\.co\/unsloth\/Qwen3\.5-0\.8B-GGUF\/resolve\/[^'\s]+/g) ?? []
-      expect(qwenUrls).toHaveLength(2)
-      expect(qwenUrls.every((url) => url.includes(`/resolve/${MODEL_REVISION}/`))).toBe(true)
     }
+    const assetUrls =
+      assetSource.match(/https:\/\/huggingface\.co\/superwhisper\/s1-mini-GGUF\/resolve\/[^'\s]+/g) ?? []
+    expect(assetUrls).toHaveLength(1)
+    expect(assetUrls.every((url) => url.includes(`/resolve/${MODEL_REVISION}/`))).toBe(true)
+    const proofUrls =
+      source.match(/https:\/\/huggingface\.co\/superwhisper\/s1-mini-GGUF\/resolve\/[^'\s]+/g) ?? []
+    expect(proofUrls).toHaveLength(1)
+    expect(proofUrls[0]).toContain(`/resolve/${MODEL_REVISION}/`)
+    expect(source).toContain("'--no-mmproj'")
+    expect(source).not.toContain("'--mmproj'")
   })
 
   it('keeps the production proof on 32768 tokens per slot with the 128 MiB cache ceiling', () => {
@@ -30,9 +38,7 @@ describe('local model supply-chain and runtime proof contract', () => {
   })
 
   it('preserves the reviewed model hashes while changing only URL mutability', () => {
-    for (const script of [assetSource, source]) {
-      expect(script).toContain('3177ebd67afe4438374da19e690bc1b98756f7e0fea9240e1be404336156a7b5')
-      expect(script).toContain('56e4c6cfe73b0c82e3e82bc518d7591997e61d81f723fc41a586f4fa69ea2453')
-    }
+    expect(assetSource).toContain(MODEL_SHA256)
+    expect(source).toContain(MODEL_SHA256)
   })
 })

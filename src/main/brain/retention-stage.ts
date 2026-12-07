@@ -193,8 +193,9 @@ export function retainExtraction(
     pii_pre_extraction: stripContactPii(md).counts
   })
   emitBrainFilterEvent(filterEventFromReport(report))
-  // A person erased by a data-subject request stays erased when their meetings are extracted again (forget-suppress.ts).
-  return suppressForgotten(s, out).extraction
+  // A person erased by a data-subject request stays erased when their meetings are extracted again (forget-suppress.ts);
+  // the transcript tells the gate who the counterparts were.
+  return suppressForgotten(s, out, md).extraction
 }
 
 /** Ingest-log entry for a meeting that was deliberately not stored, plus the content-free audit event. */
@@ -215,7 +216,8 @@ export async function recordRetentionSkip(
       ok: true,
       skipped: reason,
       ...(callType ? { callType } : {}),
-      ...(reason === 'personal' || reason === 'unclassified' ? { needsClassification: true } : {}),
+      // A Personal call is a choice already made (nothing is stored by design); only an unclassified one asks.
+      ...(reason === 'unclassified' ? { needsClassification: true } : {}),
       ...(version ? { sourceVersion: version } : {}),
       ...(sourceDigest && sourceRootId ? { sourceDigest, sourceRootId } : {}),
       attempts: 0

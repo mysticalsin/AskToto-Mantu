@@ -111,22 +111,27 @@ describe('Windows packaging does not require a preinstalled Node', () => {
     expect(managedNodeInnerFolderName('node-v22.22.3-win-x64.zip')).toBe('node-v22.22.3-win-x64')
   })
 
-  it('windows zip extract ignores a planted SystemRoot', () => {
-    const savedRoot = process.env.SystemRoot
-    const savedWindir = process.env.windir
-    process.env.SystemRoot = 'C:\\Users\\Public\\evil'
-    process.env.windir = 'C:\\Users\\Public\\evil'
-    Object.defineProperty(process, 'platform', { configurable: true, value: 'win32' })
+  it.each([
+    ['a planted SystemRoot', { SystemRoot: 'C:\\Users\\Public\\evil', windir: 'C:\\Users\\Public\\evil' }],
+    ['a UNC SystemRoot', { SystemRoot: '\\\\attacker\\share\\Windows' }],
+    ['a SystemRoot and windir disagreement', { SystemRoot: 'D:\\Windows', windir: 'C:\\Windows' }]
+  ])('windows tar.exe ignores %s', (_name, env) => {
+    const saved = {
+      SystemRoot: process.env.SystemRoot,
+      windir: process.env.windir,
+      SystemDrive: process.env.SystemDrive
+    }
+    const platform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    Object.assign(process.env, env)
     try {
-      const zip = extractManagedNodeArchiveArgs('C:\\tmp\\node.zip', 'C:\\tmp\\out')
-      expect(zip.command).toMatch(/^[A-Za-z]:\\Windows\\System32\\tar\.exe$/i)
-      expect(zip.command.toLowerCase()).not.toContain('evil')
-      expect(zip.args).toEqual(['-xf', 'C:\\tmp\\node.zip', '-C', 'C:\\tmp\\out'])
+      expect(extractManagedNodeArchiveArgs('/tmp/node.zip', '/tmp/out').command).toBe('C:\\Windows\\System32\\tar.exe')
     } finally {
-      if (savedRoot === undefined) delete process.env.SystemRoot
-      else process.env.SystemRoot = savedRoot
-      if (savedWindir === undefined) delete process.env.windir
-      else process.env.windir = savedWindir
+      Object.defineProperty(process, 'platform', { value: platform, configurable: true })
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
     }
   })
 

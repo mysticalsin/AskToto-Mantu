@@ -7,6 +7,7 @@ import { MeetingExtractionSchema, type MeetingExtraction, type MeetingRef } from
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { exciseDeletedMeeting } from './ingest'
 import { mergeExtraction } from './merge-extraction'
+import { deadFp, scrubDealDecisions, type JournalScope } from './retract-journal'
 import {
   mergeEntities,
   readCorrectionsJournal,
@@ -15,6 +16,8 @@ import {
   updateEntityField
 } from './corrections'
 import { recordCommitmentMark, readHumanMarks } from './human-marks'
+import { readDealDecisions, recordDealDecision } from './deal-decisions'
+import type { DealDecision } from '@shared/brain-decision'
 import { publishAll, wikiDir } from './publish'
 import { pendingRetractions, resumePendingRetractions, retractMeeting } from './retract-meeting'
 import {
@@ -319,6 +322,66 @@ describe('deleting meeting A (BRAIN-S1)', () => {
     const marks = await readHumanMarks(s)
     expect(Object.keys(marks.commitmentStatus)).toEqual([`acme-core::${commitmentKey('BRAVO schedule the review')}`])
     expect(marks.dealOutcomes['acme-core']?.outcome).toBe('won')
+  })
+
+  const decisionOf = (evidence: string[]): DealDecision => ({
+    result: 'won',
+    decided_on: '2026-06-10',
+    reason_category: 'price',
+    reason: 'Signed after the second call.',
+    evidence,
+    at: '2026-06-10T10:00:00.000Z'
+  })
+
+  it('removes the meeting from decision evidence and drops decisions of deleted deals, live file and copies', async () => {
+    await recordDealDecision(s, 'acme-core', decisionOf([A, B]))
+    await recordDealDecision(s, 'zeta-pilot', decisionOf([A]))
+    const copy = JSON.stringify({ v: 1, decisions: { 'acme-core': decisionOf([A, B]), 'zeta-pilot': decisionOf([A]) } })
+    const root = brainDir(s)
+    writeFileSync(join(root, 'deal-decisions.corrupt-9.json'), copy)
+    writeFileSync(`${root}.deal-decisions-preserve.json`, copy)
+    rmSync(join(folder, A))
+    await exciseDeletedMeeting(s, A)
+    const live = (await readDealDecisions(s)).decisions
+    expect(Object.keys(live)).toEqual(['acme-core'])
+    expect(live['acme-core']?.evidence).toEqual([B])
+    for (const path of [join(root, 'deal-decisions.corrupt-9.json'), `${root}.deal-decisions-preserve.json`]) {
+      const stored = JSON.parse(readFileSync(path, 'utf8')) as { decisions: Record<string, DealDecision> }
+      expect(Object.keys(stored.decisions)).toEqual(['acme-core'])
+      expect(stored.decisions['acme-core']?.evidence).toEqual([B])
+    }
+  })
+
+  it('drops a decision stored under a merged-away deal key when the surviving deal is deleted', async () => {
+    const xl = MeetingExtractionSchema.parse({
+      title24: `${MARK} legacy`,
+      account: { name: 'Zeta', sector: 'retail', confidence: 'EXTRACTED' },
+      people: [{ name: 'Zed', role: null, org: 'Zeta' }],
+      deal: { name: 'Zeta Legacy', stage: `${MARK}-pilot` }
+    })
+    xl.source_file = A
+    xl.date = '2026-06-01'
+    await mergeExtraction(s, xl, ref(A, '2026-06-01'))
+    expect((await mergeEntities(s, { kind: 'deal', fromId: 'zeta-legacy', intoId: 'zeta-pilot' })).ok).toBe(true)
+    await recordDealDecision(s, 'zeta-legacy', decisionOf([B]))
+    await recordDealDecision(s, 'acme-core', decisionOf([A, B]))
+    rmSync(join(folder, A))
+    await exciseDeletedMeeting(s, A)
+    expect(Object.keys((await readDealDecisions(s)).decisions)).toEqual(['acme-core'])
+  })
+
+  it('scrubDealDecisions resolves each key through the alias resolver before the dead-deal check', () => {
+    const scope: JournalScope = {
+      file: A,
+      dead: new Set([deadFp('deal', 'survivor')]),
+      removedKeys: new Set(),
+      survivingKeys: new Set(),
+      resolveDeal: (key) => (key === 'merged-away' ? 'survivor' : key)
+    }
+    const file = { v: 1 as const, decisions: { 'merged-away': decisionOf([B]), kept: decisionOf([B]) } }
+    const r = scrubDealDecisions(file, scope)
+    expect(Object.keys(r.decisions.decisions)).toEqual(['kept'])
+    expect(r.removed).toBe(1)
   })
 
   it('prunes the brain graph and republishes the wiki', async () => {

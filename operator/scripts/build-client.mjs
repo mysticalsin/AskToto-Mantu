@@ -18,11 +18,16 @@ import { build } from 'esbuild'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const OPERATOR_ROOT = join(__dirname, '..')
+// esbuild labels every module with a path relative to absWorkingDir, and that option
+// defaults to process.cwd(). The committed bundle was produced by `npm run build:operator-client`
+// from this package root, so a rebuild started in operator/ or the git root used to differ
+// only in those labels (the source hash stayed the same). Pin the directory here.
+const PACKAGE_ROOT = resolve(OPERATOR_ROOT, '..')
 const CLIENT_DIR = join(OPERATOR_ROOT, 'client')
 const CLIENT_ENTRY = join(CLIENT_DIR, 'main.ts')
 const CHARTS_ENTRY = join(OPERATOR_ROOT, 'src', 'charts.ts')
@@ -41,6 +46,7 @@ const BANNER = `/* Métis Operator SPA: Shoey Overview / Realtime / Events
 /** Evaluate operator/src/charts.ts in Node to get the precomputed Shoey world SVG string. */
 async function loadShoeyLandSvg() {
   const result = await build({
+    absWorkingDir: PACKAGE_ROOT,
     entryPoints: [CHARTS_ENTRY],
     bundle: true,
     format: 'esm',
@@ -91,6 +97,7 @@ function sourceFingerprint(extraFiles) {
 export async function buildClientBundle() {
   const shoeyLandSvg = await loadShoeyLandSvg()
   const result = await build({
+    absWorkingDir: PACKAGE_ROOT,
     entryPoints: [CLIENT_ENTRY],
     bundle: true,
     format: 'iife',
@@ -147,7 +154,9 @@ export const CONSOLE_JS_BUILT_FROM = ${JSON.stringify(hash)}
 async function main() {
   const { code, hash } = await buildClientBundle()
   writeFileSync(OUT_FILE, renderGeneratedFile(code, hash))
-  console.log(`Métis Operator: wrote ${relative(OPERATOR_ROOT, OUT_FILE)} (${code.length} bytes, sha256 ${hash.slice(0, 12)})`)
+  console.log(
+    `Métis Operator: wrote ${relative(OPERATOR_ROOT, OUT_FILE)} (${code.length} bytes, sha256 ${hash.slice(0, 12)})`
+  )
 }
 
 const isMain = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]

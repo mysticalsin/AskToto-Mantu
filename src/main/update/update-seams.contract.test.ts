@@ -23,6 +23,7 @@ describe('G86 update seams', () => {
     const keys = ipc.match(/'update:[a-z:]+'/g) ?? []
     expect(keys.sort()).toEqual(
       [
+        "'update:available'",
         "'update:check'",
         "'update:download'",
         "'update:downloaded'",

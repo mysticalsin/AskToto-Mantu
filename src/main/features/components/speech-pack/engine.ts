@@ -649,11 +649,11 @@ export function createSpeechPackEngine(options: SpeechPackEngineOptions): Speech
       }
     }
     await activationStep('staged-verified')
-
     // Cancel wins at every step: it is checked again before the self-test and before the activation rename.
     assertAuthorized(c, signal)
     set(c.id, { status: 'self-testing' })
     let decoded = ''
+    let failure = 'self-test decoded no text'
     try {
       decoded = (
         await runPinnedSpeechPackSelfTest({
@@ -665,12 +665,12 @@ export function createSpeechPackEngine(options: SpeechPackEngineOptions): Speech
           selfTest: options.selfTest
         })
       ).trim()
-    } catch {
-      decoded = ''
+    } catch (error) {
+      failure = `self-test failed: ${error instanceof Error ? error.message : 'unknown'}`.slice(0, 160)
     }
     assertAuthorized(c, signal)
-    // A verified set that cannot decode the fixture is not a usable pack.
-    if (decoded.trim() === '') throw new SpeechPackError('tamper', 'self-test decoded no text')
+    // A verified set that cannot decode the fixture is not usable; the reason is content-free and audited.
+    if (decoded === '') throw new SpeechPackError('tamper', failure)
     await activationStep('self-tested')
 
     await assertActivationAuthorized(c, signal)
@@ -731,7 +731,7 @@ export function createSpeechPackEngine(options: SpeechPackEngineOptions): Speech
           set(id, { status: 'paused' })
         }
       } else if (err instanceof SpeechPackError) {
-        set(id, { status: 'error', kind: err.kind, requiredBytes: err.requiredBytes, freeBytes: err.freeBytes })
+        set(id, { status: 'error', kind: err.kind, detail: err.detail ?? err.message, requiredBytes: err.requiredBytes, freeBytes: err.freeBytes })
       } else {
         set(id, { status: 'error', kind: 'http' })
       }

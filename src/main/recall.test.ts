@@ -12,6 +12,7 @@ import {
 } from 'node:fs'
 import { join, basename } from 'node:path'
 import { tmpdir } from 'node:os'
+import { writeFile } from 'node:fs/promises'
 import { safeStorage } from 'electron'
 import { saveMeeting, isEncryptedFile } from './transcripts'
 import {
@@ -23,6 +24,7 @@ import {
   deleteAllMeetings,
   sweepExpiredMeetings,
   updateMeetingRecap,
+  updateMeetingTranscript,
   renameMeeting,
   setMeetingCrmPushed,
   setMeetingPushMarker,
@@ -34,12 +36,15 @@ import {
   HYDRATION_FAILED_MSG
 } from './recall'
 import { meetingOpenTarget } from './history-actions'
+import { readLegacyTranscript } from './features/meetings/legacy-transcript'
 import { publishMeetingCard, wikiDir } from './brain/publish'
 import type { Settings, SaveMeeting } from '@shared/ipc'
 import type { RecallHydration } from '@shared/recall-hydration'
 import { useStorageForTests } from './infra/storage/meetings-storage'
+import { withMeetingMutation } from './infra/storage/meeting-mutation-lane'
 import type { ContentPresence } from './infra/storage/dataless'
 import { HYDRATE_DEADLINE_MS } from './infra/storage/gateway'
+import { propagateMeetingMemoryDeletion } from './memory-server/delete-propagation'
 
 /**
  * The lines a successful read must have.
@@ -64,6 +69,12 @@ vi.mock('electron')
 // for them regardless of source order.
 let testSettings: Settings
 vi.mock('./store', () => ({ getSettings: () => testSettings }))
+
+// The memory tombstone is observed, not sent: no memory server is configured in tests and only the call matters here.
+vi.mock('./memory-server/delete-propagation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./memory-server/delete-propagation')>()),
+  propagateMeetingMemoryDeletion: vi.fn(async () => undefined)
+}))
 
 // MQA-033: the field trigger is an unhydrated OneDrive Files-On-Demand placeholder (or an AV/EDR
 // share-lock) where stat() still succeeds and readFile() throws — not something Node can be made to
@@ -372,6 +383,7 @@ describe('recall — deleteAllMeetings', () => {
     expect(r.deleted).toBe(2)
     expect(existsSync(f1)).toBe(false)
     expect(existsSync(f2)).toBe(false)
+    expect(existsSync(join(folder, 'index.md'))).toBe(false)
     expect((await listMeetings()).length).toBe(0)
   })
 
@@ -379,6 +391,133 @@ describe('recall — deleteAllMeetings', () => {
     const r = await deleteAllMeetings()
     expect(r.ok).toBe(true)
     expect(r.deleted).toBe(0)
+  })
+
+  it('stops once the owner it was confirmed for is gone and reports the rest as not deleted', async () => {
+    const base: SaveMeeting = {
+      title: 'M',
+      mode: 'meeting',
+      startedAt: 1_700_000_000_000,
+      lines: [],
+      recap: 'r'
+    }
+    const f1 = await saveMeeting(testSettings, { ...base, title: 'One', startedAt: 1_700_000_000_000 })
+    const f2 = await saveMeeting(testSettings, { ...base, title: 'Two', startedAt: 1_700_000_100_000 })
+
+    let checks = 0
+    // True for the first file's two reads (before it is touched and before its tombstone), false from the second file on.
+    const r = await deleteAllMeetings(() => checks++ < 2)
+    expect(r.deleted).toBe(1)
+    expect(r.failed).toHaveLength(1)
+    expect(r.ok).toBe(false)
+    expect([f1, f2].filter((f) => existsSync(f))).toHaveLength(1)
+  })
+
+  it("withholds a meeting's memory tombstone when the owner leaves between the file's removal and the tombstone", async () => {
+    vi.mocked(propagateMeetingMemoryDeletion).mockClear()
+    const base: SaveMeeting = {
+      title: 'M',
+      mode: 'meeting',
+      startedAt: 1_700_000_000_000,
+      lines: [],
+      recap: 'r'
+    }
+    const f1 = await saveMeeting(testSettings, { ...base, title: 'One', startedAt: 1_700_000_000_000 })
+    const f2 = await saveMeeting(testSettings, { ...base, title: 'Two', startedAt: 1_700_000_100_000 })
+
+    let checks = 0
+    const r = await deleteAllMeetings(() => checks++ === 0)
+    expect(propagateMeetingMemoryDeletion).not.toHaveBeenCalled()
+    expect(r.deleted).toBe(0)
+    expect(r.failed).toHaveLength(2)
+    expect(r.ok).toBe(false)
+    expect([f1, f2].filter((f) => existsSync(f))).toHaveLength(1)
+  })
+
+  it('sends one memory tombstone per removed meeting while the owner stays', async () => {
+    vi.mocked(propagateMeetingMemoryDeletion).mockClear()
+    const base: SaveMeeting = {
+      title: 'M',
+      mode: 'meeting',
+      startedAt: 1_700_000_000_000,
+      lines: [],
+      recap: 'r'
+    }
+    const f1 = await saveMeeting(testSettings, { ...base, title: 'One', startedAt: 1_700_000_000_000 })
+    const f2 = await saveMeeting(testSettings, { ...base, title: 'Two', startedAt: 1_700_000_100_000 })
+
+    const r = await deleteAllMeetings(() => true)
+    expect(r.deleted).toBe(2)
+    expect(propagateMeetingMemoryDeletion).toHaveBeenCalledTimes(2)
+    expect(
+      vi
+        .mocked(propagateMeetingMemoryDeletion)
+        .mock.calls.map(([file]) => basename(file))
+        .sort()
+    ).toEqual([basename(f1), basename(f2)].sort())
+  })
+
+  it('keeps the index for the next run of the owner who left during the sweep', async () => {
+    const base: SaveMeeting = {
+      title: 'M',
+      mode: 'meeting',
+      startedAt: 1_700_000_000_000,
+      lines: [],
+      recap: 'r'
+    }
+    await saveMeeting(testSettings, { ...base, title: 'One', startedAt: 1_700_000_000_000 })
+    await saveMeeting(testSettings, { ...base, title: 'Two', startedAt: 1_700_000_100_000 })
+    expect(existsSync(join(folder, 'index.md'))).toBe(true)
+
+    let checks = 0
+    const r = await deleteAllMeetings(() => checks++ === 0)
+    expect(r.ok).toBe(false)
+    expect(existsSync(join(folder, 'index.md'))).toBe(true)
+  })
+
+  const settle = () => new Promise<void>((r) => setTimeout(r, 100))
+  const oneMeeting = () =>
+    saveMeeting(testSettings, { title: 'One', mode: 'meeting', startedAt: 1_700_000_000_000, lines: [], recap: 'r' })
+
+  it('waits for a write that holds the meeting lane before removing that meeting', async () => {
+    const f1 = await oneMeeting()
+    let open!: () => void
+    const gate = new Promise<void>((r) => {
+      open = r
+    })
+    const held = withMeetingMutation(f1, async () => {
+      await gate
+    })
+    const wipe = deleteAllMeetings()
+    await settle()
+    expect(existsSync(f1)).toBe(true)
+
+    open()
+    await held
+    const r = await wipe
+    expect(r).toMatchObject({ ok: true, deleted: 1 })
+    expect(existsSync(f1)).toBe(false)
+  })
+
+  it('a write in flight when the wipe starts cannot bring the meeting back', async () => {
+    const f1 = await oneMeeting()
+    const original = readFileSync(f1)
+    let open!: () => void
+    const gate = new Promise<void>((r) => {
+      open = r
+    })
+    const held = withMeetingMutation(f1, async () => {
+      await gate
+      await writeFile(f1, original)
+    })
+    const wipe = deleteAllMeetings()
+    await settle()
+    open()
+    await held
+    const r = await wipe
+    expect(existsSync(f1)).toBe(false)
+    expect(r).toMatchObject({ ok: true, deleted: 1 })
+    expect((await listMeetings()).length).toBe(0)
   })
 })
 
@@ -1097,6 +1236,53 @@ describe('recall — quote/backslash titles round-trip through the reader (MQA-0
   })
 })
 
+// 514c24b9 updateMeetingTranscript rewrites the transcript clocks and leaves frontmatter alone.
+// On 20c2cca0 a leftover offset_ms of [0, 500] was added to the moved 10:00:05 line.
+describe('an old transcript edit keeps offset_ms but not its milliseconds', () => {
+  let folder: string
+
+  beforeEach(() => {
+    useStorageForTests()
+    folder = mkdtempSync(join(tmpdir(), 'asktoto-recall-offset-'))
+    testSettings = { meetingsFolder: folder, encryptTranscripts: false } as Settings
+  })
+
+  afterEach(() => {
+    rmSync(folder, { recursive: true, force: true })
+    vi.restoreAllMocks()
+  })
+
+  it('a line moved to 10:00:05 falls back to that whole second', async () => {
+    const started = new Date(2026, 1, 2, 10, 0, 0, 0).getTime()
+    const moved = new Date(2026, 1, 2, 10, 0, 5, 0).getTime()
+    const file = await saveMeeting(testSettings, {
+      title: 'Synthetic',
+      mode: 'meeting',
+      startedAt: started,
+      lines: [
+        { speaker: 'you', text: 'Start.', t: started },
+        { speaker: 'them', text: 'Half.', t: started }
+      ],
+      recap: ''
+    })
+    const seeded = readFileSync(file, 'utf8').replace('---\n', '---\noffset_ms: [0, 500]\n')
+    writeFileSync(file, seeded)
+
+    const edited = await updateMeetingTranscript(testSettings, basename(file), [
+      { speaker: 'you', text: 'Start.', t: started },
+      { speaker: 'them', text: 'Moved.', t: moved }
+    ])
+    expect(edited.ok).toBe(true)
+    const after = readFileSync(file, 'utf8')
+    expect(after).toContain('offset_ms: [0, 500]')
+    expect(after).toContain('**[10:00:05] Them:** Moved.')
+    const read = readLegacyTranscript(after, started)
+    const line = read.find((entry) => entry.text === 'Moved.')
+    expect(line).toBeDefined()
+    expect(line?.t).toBe(moved)
+  })
+})
+
 // MQA-097 — the midnight-crossing guard seeded prevT with the millisecond-precision frontmatter start
 // while every reconstructed line time is floored to the whole second, so a first line inside the start's
 // own second looked like a crossing and pushed the whole transcript a day forward. Imported recordings
@@ -1135,9 +1321,8 @@ describe('recall — sub-second start times do not shift the transcript a day (M
     expect(read.ok).toBe(true)
     if (!read.ok) return
     expect(read.lines).toHaveLength(3)
-    // The lines are rendered as HH:MM:SS, so the reconstruction is the start floored to the second —
-    // not that second plus 24 hours.
-    expect(linesOf(read)[0].t).toBe(Math.floor(started / 1000) * 1000)
+    // The full offset keeps this 12:34:56.437 start, on that calendar day.
+    expect(linesOf(read)[0].t).toBe(started)
     expect(new Date(linesOf(read)[0].t).toDateString()).toBe(new Date(started).toDateString())
     // Backfill derives endedAt from the last line (index.ts) — a day-shifted span widens the calendar
     // lookup to ~24.5h and guarantees named: 0.

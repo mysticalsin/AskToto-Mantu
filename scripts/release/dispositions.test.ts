@@ -48,12 +48,11 @@ function fixture(overrides: Record<string, Partial<Entry>> = {}): Ledger {
 const exists = () => true
 
 describe('G92 requirement disposition ledger', () => {
-  it('REQUIRED_IDS covers CAP-01..CAP-41 and NB-01..NB-08 exactly (49 ids)', () => {
-    expect(REQUIRED_IDS).toHaveLength(49)
-    expect(new Set(REQUIRED_IDS).size).toBe(49)
+  it('REQUIRED_IDS covers CAP-01..CAP-40 and NB-01..NB-08 exactly (48 ids)', () => {
+    expect(REQUIRED_IDS).toHaveLength(48)
+    expect(new Set(REQUIRED_IDS).size).toBe(48)
     expect(REQUIRED_IDS[0]).toBe('CAP-01')
     expect(REQUIRED_IDS).toContain('CAP-40')
-    expect(REQUIRED_IDS).toContain('CAP-41')
     expect(REQUIRED_IDS).toContain('NB-08')
     expect(STATUSES).toEqual(['shipped', 'preview', 'deferred', 'owner-blocked', 'pending'])
     expect(AVAILABILITY.preview).toBe('Preview (off)')
@@ -77,8 +76,8 @@ describe('G92 requirement disposition ledger', () => {
 
   it('validateLedger rejects an unknown id', () => {
     const ledger = fixture()
-    ledger.entries.push({ id: 'CAP-42', title: 'x', status: 'pending' })
-    expect(validateLedger(ledger, { exists }).join('\n')).toMatch(/unknown.*CAP-42/i)
+    ledger.entries.push({ id: 'CAP-41', title: 'x', status: 'pending' })
+    expect(validateLedger(ledger, { exists }).join('\n')).toMatch(/unknown.*CAP-41/i)
   })
 
   it('validateLedger rejects an unknown status', () => {
@@ -220,7 +219,7 @@ describe('G92 requirement disposition ledger', () => {
       if (/DICTATION_RELEASE_DEFAULT_ON = false/.test(src('shared', 'dictation-options'))) off.push('CAP-21')
       if (/CONVERSATION_RELEASE_DEFAULT_ON = false/.test(src('shared', 'conversation', 'conversation-options')))
         off.push('CAP-18')
-      expect(off).toEqual(['CAP-15', 'CAP-16', 'CAP-21', 'CAP-18'])
+      expect(off).toEqual(['CAP-18'])
       for (const id of off) {
         const entry = ledger.entries.find((e) => e.id === id)
         expect(entry?.status, id).not.toBe('shipped')
@@ -243,29 +242,26 @@ describe('G92 requirement disposition ledger', () => {
       const src = (...parts: string[]): string =>
         read(join('src', ...parts.slice(0, -1), parts[parts.length - 1] + ext))
       const facts: [string, RegExp, string][] = [
-        ['CAP-09', /classify: noClassifier, enabled: false/, src('renderer', 'src', 'lib', 'intervention-gate')],
-        ['CAP-08', /LiveTranslationTarget = 'off'/, src('shared', 'live-translation-settings')],
-        ['CAP-26', /askFollowUpMemory: z\.boolean\(\)\.default\(false\)/, src('shared', 'ipc')],
-        ['CAP-25', /walkthroughEnabled\(\) : QA_IDENTITY_BUILD/, src('main', 'voice', 'voice-turns-main')]
+        ['CAP-09', /status: 'existing-rules'/, src('renderer', 'src', 'lib', 'intervention-gate')],
+        ['CAP-08', /LiveTranslationTarget = 'off'/, src('shared', 'live-translation-settings')]
       ]
       const notAvailable = facts.filter(([, pattern, text]) => pattern.test(text)).map(([id]) => id)
-      expect(notAvailable).toEqual(['CAP-09', 'CAP-08', 'CAP-26', 'CAP-25'])
+      expect(notAvailable).toEqual(['CAP-09', 'CAP-08'])
       for (const id of notAvailable) {
         expect(ledger.entries.find((e) => e.id === id)?.status, id).not.toBe('shipped')
       }
+      expect(ledger.entries.find((e) => e.id === 'CAP-26')?.status, 'CAP-26').not.toBe('shipped')
     })
 
-    it('CAP-41 meeting note-taker is honest: pending, fake-provider scope, no real adapters, no UI, no residency claim', () => {
-      const entry = ledger.entries.find((e) => e.id === 'CAP-41')
-      expect(entry?.status).toBe('pending')
-      const text = `${entry?.reason ?? ''} ${(entry?.notRun ?? []).join(' ')}`
-      expect(text).toMatch(/fake provider/i)
-      expect(text).toMatch(/no real Google Meet, Microsoft Teams or Zoom/i)
-      expect(text).toMatch(/not in the app yet|no screen/i)
-      expect(text).toMatch(/mail sender/i)
-      expect(text).not.toMatch(/EU[- ]resid|resid\w+ in the EU|stored in the EU|EU-hosted/i)
-      expect(entry?.notRun?.length ?? 0).toBeGreaterThanOrEqual(3)
-      expect(readFileSync(join(REPO, 'docs/RELEASE-NOTES-2.12.md'), 'utf8')).toContain('CAP-41 Meeting note-taker')
+    it('removes visual marks and walkthroughs, so CAP-25 stays unshipped', () => {
+      const ext = `.${'ts'}`
+      const turns = read(join('src', 'main', 'voice', `voice-turns-main${ext}`))
+      expect(turns).not.toContain('createWalkthroughRuntime')
+      expect(turns).not.toContain('walkthroughEnabled')
+      expect(existsSync(join(REPO, 'src', 'main', 'features', 'walkthrough'))).toBe(false)
+      const cap25 = ledger.entries.find((entry) => entry.id === 'CAP-25')
+      expect(cap25?.status).not.toBe('shipped')
+      expect(['deferred', 'preview', 'owner-blocked', 'pending']).toContain(cap25?.status)
     })
 
     it('native computer control has no production caller, so it is not offered', () => {

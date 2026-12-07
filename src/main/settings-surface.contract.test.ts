@@ -13,8 +13,17 @@ import {
   settingsOpenRejectsPark
 } from '@shared/settings-bounds'
 
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `../renderer/src/features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../renderer/src/App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
+
 const index = readFileSync(join(__dirname, 'index.ts'), 'utf8')
-const app = readFileSync(join(__dirname, '../renderer/src/App.tsx'), 'utf8')
+const app = readAppSurface()
 // The Settings window-mode effect moved out of App.tsx into lib/overlay-window-effects.ts (c07eb166).
 const windowEffects = readModuleSource(join(__dirname, '../renderer/src'), './lib/overlay-window-effects').text
 
@@ -42,8 +51,14 @@ describe('MQA-286 — Settings open path sets min bounds', () => {
       index.indexOf('function applySettingsSurface(): void'),
       index.indexOf('function leaveSettingsSurface')
     )
-    expect(settings).toMatch(/openOverlaySettingsSurface\(win, rect, applyOverlaySurfaceChrome\)/)
+    expect(settings).toMatch(/openOverlaySettingsSurface\(win, rect, applyOverlaySurfaceChrome/)
     expect(settings).not.toMatch(/applyOverlaySurfaceChrome\(\)/)
+    const fitAt = settings.indexOf('fitSettingsSurface(')
+    const minAt = settings.indexOf('setMinimumSize(')
+    expect(fitAt).toBeGreaterThan(-1)
+    expect(minAt).toBeGreaterThan(fitAt)
+    expect(settings).toMatch(/setMinimumSize\(rect\.width, rect\.height\)/)
+    expect(settings).not.toMatch(/setMinimumSize\(SETTINGS_WINDOW_MIN\.width, SETTINGS_WINDOW_MIN\.height\)/)
     const restore = index.slice(
       index.indexOf('function restoreBarWidth(): void'),
       index.indexOf('function repairOverlayBoundsForReveal')
@@ -64,9 +79,9 @@ describe('MQA-286 — Settings open path sets min bounds', () => {
     expect(index).toMatch(/if \(action === 'settings'\) applySettingsSurface\(\)/)
     expect(index).toMatch(/tray\.on\('click', \(\) => sendHotkey\('settings'\)\)/)
     expect(index).toMatch(/if \(mode === 'settings'\) applySettingsSurface\(\)/)
-    expect(index).toMatch(/win\.setMinimumSize\(SETTINGS_WINDOW_MIN\.width, SETTINGS_WINDOW_MIN\.height\)/)
+    expect(index).toMatch(/win\.setMinimumSize\(rect\.width, rect\.height\)/)
     expect(index).toMatch(/settingsOpenRect/)
-    expect(index).toMatch(/if \(settingsSurfaceOpen\)/)
+    expect(index).toMatch(/if \(settingsSurfaceOpen\(\)/)
     expect(index).toMatch(/settingsContentHeight/)
     expect(index).toMatch(/sendHotkey\('settings'\)/)
     expect(windowEffects).toMatch(/windowMode\('settings'\)/)
@@ -170,7 +185,9 @@ describe('DESIGN.md Settings surface matches the north star', () => {
 
 describe('MQA-288 — no-flash contract on Settings open/close and overlay rest', () => {
   it('Settings uses dark glass; rest and Hide park stay transparent; never white or #000', () => {
-    expect(index).toMatch(/setBackgroundColor\(SETTINGS_SURFACE_BACKGROUND\)/)
+    // Settings keeps the window transparent; the sheet paints #120022 (no black box behind the rounded sheet).
+    expect(index).not.toMatch(/setBackgroundColor\(SETTINGS_SURFACE_BACKGROUND\)/)
+    expect(index).toMatch(/applySettingsSurfaceChrome\(chrome\)/)
     expect(index).toMatch(/setBackgroundColor\(OVERLAY_REST_BACKGROUND\)/)
     expect(index).toMatch(/rememberBarContentHeight/)
     // Exclusive first paint uses overlayWindowChrome, not an inline onboarding ternary.

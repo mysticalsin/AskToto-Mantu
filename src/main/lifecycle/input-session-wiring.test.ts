@@ -28,7 +28,6 @@ function setup(windowId = owner.webContentsId) {
   }
   const wiring = createMainInputSessionWiring({
     voiceActions: () => voiceActions,
-    revokeSpokenReplies: () => events.push('revoke'),
     commandMicActivationLeaseId: () => trackedLeaseId,
     clearCommandMicActivationLeaseId: () => {
       events.push(`lease-cleared-with-${vi.getTimerCount()}-timers`)
@@ -61,7 +60,7 @@ beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
 
 describe('main input-session lifecycle wiring', () => {
-  it('revokes playback, clears a matching lease timer, cancels capture, then notifies only its owner', () => {
+  it('clears a matching lease timer, cancels capture, then notifies only its owner', () => {
     const context = setup()
     const started = context.inputSessionAuthority.start(owner, request)
     expect(started.ok).toBe(true)
@@ -72,7 +71,7 @@ describe('main input-session lifecycle wiring', () => {
 
     context.inputSessionAuthority.hardStop('auth-revoked')
 
-    expect(context.events).toEqual(['revoke', 'lease-cleared-with-0-timers', 'capture', 'notify'])
+    expect(context.events).toEqual(['lease-cleared-with-0-timers', 'capture', 'notify'])
     expect(context.getTrackedLeaseId()).toBeNull()
     expect(vi.getTimerCount()).toBe(0)
     expect(context.commandSpeechCapture.cancelForLease).toHaveBeenCalledExactlyOnceWith(started.lease.sessionId)
@@ -107,7 +106,7 @@ describe('main input-session lifecycle wiring', () => {
 
     context.inputSessionAuthority.hardStop('owner-replaced')
 
-    expect(context.events).toEqual(['revoke', 'lease-cleared-with-0-timers', 'capture'])
+    expect(context.events).toEqual(['lease-cleared-with-0-timers', 'capture'])
     expect(context.window.webContents.send).not.toHaveBeenCalled()
     expect(vi.getTimerCount()).toBe(0)
   })

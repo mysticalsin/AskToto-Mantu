@@ -236,6 +236,34 @@ export function previousDemoBeat(state: DemoOrchestratorState): DemoOrchestrator
   return { ...state, beat: state.beat - 1, paused: false }
 }
 
+/** What Previous does for the current demo part. */
+export type DemoPreviousAction = 'previous-beat' | 'leave' | 'none'
+
+/**
+ * A later part steps back one part. The first part has no earlier part; it leaves the demo
+ * only when the tour has a scene behind it. Otherwise Previous does nothing and stays disabled.
+ */
+export function demoPreviousAction(beat: number, canLeaveShowcase: boolean): DemoPreviousAction {
+  if (Number.isFinite(beat) && beat > 0) return 'previous-beat'
+  if (canLeaveShowcase) return 'leave'
+  return 'none'
+}
+
+/** Previous is clickable only when it is the correct back action for this part. */
+export function demoPreviousEnabled(beat: number, canLeaveShowcase: boolean): boolean {
+  return demoPreviousAction(beat, canLeaveShowcase) !== 'none'
+}
+
+export function runDemoPrevious(
+  beat: number,
+  canLeaveShowcase: boolean,
+  effects: { leaveShowcase(): void; previousBeat(): void }
+): void {
+  const action = demoPreviousAction(beat, canLeaveShowcase)
+  if (action === 'leave') effects.leaveShowcase()
+  else if (action === 'previous-beat') effects.previousBeat()
+}
+
 /** The caller renders this localMs until the new beat's own clock reports its first frame —
  * the demo's own model always returns 0 here, since every beat starts at rest. */
 export function advanceDemoBeat(

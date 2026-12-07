@@ -104,6 +104,14 @@ describe('traceability builder M2-0016 coverage rows', () => {
     expect(m2_0016Artifacts.coverageMap).not.toContain('COV-44')
   })
 
+  it('keeps the workflow on the same traceability builder command', () => {
+    const workflow = readFileSync('.github/workflows/m2-0016-prd-lock.yml', 'utf8')
+    const report = buildTraceabilityReport({ generatedAt: '2026-09-28T00:00:00Z' })
+
+    expect(workflow).toContain('node scripts/trace/build-traceability.mjs --check --out out/m2-0016-prd-lock')
+    expect(report.rows.some((row) => row.family === 'COV' && row.section === 25)).toBe(true)
+  })
+
   it('rejects a same-line source edit against the fixed content reference', () => {
     const { sourceRoot, actual, references } = copyScopedSourceTree()
     for (const rel of references) {

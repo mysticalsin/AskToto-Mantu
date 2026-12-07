@@ -1,6 +1,5 @@
 export type FreshAsrEngine = 'parakeet' | 'whisper'
 
-const EIGHT_GIB_BYTES = 8 * 1024 ** 3
 const GIB_BYTES = 1024 ** 3
 
 /**
@@ -42,10 +41,11 @@ export function hasHighMemoryWhisperImportHeadroom(totalMemoryBytes: unknown, fr
   )
 }
 
-/** Fresh-setup preference only. Availability/language fallback is owned by a later runtime task. */
-export function preferredFreshAsrEngine(totalMemoryBytes: unknown): FreshAsrEngine {
-  if (typeof totalMemoryBytes !== 'number' || !Number.isFinite(totalMemoryBytes) || totalMemoryBytes <= 0) {
-    return 'parakeet'
-  }
-  return totalMemoryBytes <= EIGHT_GIB_BYTES ? 'parakeet' : 'whisper'
+/**
+ * Fresh-setup default. Parakeet is the live default at every RAM size: it is faster, more accurate and follows
+ * language switches that Whisper cannot. Whisper is chosen only by the user, or by language coverage at start.
+ * The memory argument is kept so callers and tests keep one signature.
+ */
+export function preferredFreshAsrEngine(_totalMemoryBytes: unknown): FreshAsrEngine {
+  return 'parakeet'
 }

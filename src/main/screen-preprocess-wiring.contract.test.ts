@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { sourceIndexOf } from '../../scripts/lib/source-layout'
-import { readModuleSource } from '../test-helpers/module-source'
 
 /**
  * Source-contract tests for how the background screen pre-analysis engine is WIRED (MQA-178, MQA-179).
@@ -83,10 +82,7 @@ describe('MQA-209 — arming at boot must not raise the macOS Screen Recording p
 
 describe('MQA-179 — Settings reads the engine’s own gate, not a second expression', () => {
   it('MQA-179 — backgroundScreenReady is derived from screenPreprocess.canRun()', () => {
-    expect(indexSrc).toContain('screenCanRun: () => screenPreprocess.canRun()')
-    expect(readModuleSource(__dirname, './public-settings').text).toContain(
-      'backgroundScreenReady: deps.screenCanRun()'
-    )
+    expect(indexSrc).toContain('backgroundScreenReady: screenPreprocess.canRun()')
   })
 
   it('MQA-179 — the old settings-only expression is gone (it ignored the macOS OCR engine)', () => {
@@ -102,10 +98,10 @@ describe('MQA-179 — Settings reads the engine’s own gate, not a second expre
     expect(toggle).not.toContain('on-device model')
   })
 
-  it('MQA-179 — the "not running" copy distinguishes no-local-AI from a dead window signal', () => {
-    // backgroundScreenReady is now false for two different reasons; telling a user with Local AI already
-    // on to "Enable Local AI" would just be the opposite lie.
+  it('MQA-179 — the "not running" copy never tells anyone to enable Local AI (removed from the product)', () => {
+    // The no-local-AI branch is gone with Local AI itself; the only remaining reason is the window signal.
     const toggle = sliceBetween(settingsSrc, 'label="Preload screen context (on-device)"', '</Section>')
-    expect(toggle).toContain('settings.localReady')
+    expect(toggle).not.toContain('settings.localReady')
+    expect(toggle).not.toContain('Enable Local AI')
   })
 })

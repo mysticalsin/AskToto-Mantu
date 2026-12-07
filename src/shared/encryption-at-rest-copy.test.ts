@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { apiKeyStorageCopy, encryptionAtRestCopy, profileCredentialStoreName } from './encryption-at-rest-copy'
+import { apiKeyStorageCopy, encryptionAtRestCopy } from './encryption-at-rest-copy'
 
 describe('encryption at rest copy', () => {
   it('macOS copy never claims Keychain or OS protection the local keystore does not give', () => {
@@ -16,6 +16,16 @@ describe('encryption at rest copy', () => {
     expect(mac).toMatch(/any (app|process|software)[^.]*running as you/i)
     expect(mac).toMatch(/copies of your meeting files/i)
     expect(mac).toMatch(/not against (other )?software on this Mac/i)
+  })
+
+  it('every variant stays under 50 words', () => {
+    for (const copy of [
+      encryptionAtRestCopy('mac'),
+      encryptionAtRestCopy('mac', true),
+      encryptionAtRestCopy('windows')
+    ]) {
+      expect(copy.split(/\s+/).length).toBeLessThan(50)
+    }
   })
 
   it('Windows copy stays accurate for its own keystore', () => {
@@ -41,13 +51,5 @@ describe('encryption at rest copy', () => {
     expect(note).toMatch(/login Keychain/)
     expect(note).toMatch(/could still request it/)
     expect(encryptionAtRestCopy('windows', true)).toBe(encryptionAtRestCopy('windows'))
-  })
-
-  it('N-4: the profile-recovery store name only says Keychain when the key really is in the Keychain', () => {
-    expect(profileCredentialStoreName('mac', false)).not.toMatch(/keychain/i)
-    expect(profileCredentialStoreName('mac', false)).toMatch(/key file/i)
-    expect(profileCredentialStoreName('mac', true)).toBe('Keychain')
-    expect(profileCredentialStoreName('windows', false)).toBe('Windows credential store')
-    expect(profileCredentialStoreName('windows', true)).toBe('Windows credential store')
   })
 })

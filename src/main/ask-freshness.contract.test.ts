@@ -15,7 +15,9 @@ import { readModuleSource } from '../test-helpers/module-source'
 // the per-request IPC handler and are never unit-tested directly (no index.test.ts exists — same rationale
 // as pinned-agent-boundary.contract.test.ts), so the invariant is pinned here against the actual source.
 const indexSrc = readFileSync(join(__dirname, 'index.ts'), 'utf8')
-const appSrc = readFileSync(join(__dirname, '..', 'renderer', 'src', 'App.tsx'), 'utf8')
+const rendererDir = join(__dirname, '..', 'renderer', 'src')
+const appSrc = readModuleSource(rendererDir, './App').text
+const askSrc = readModuleSource(rendererDir, './features/answer/useAskController').text
 // The follow-up-memory effects moved out of App.tsx into lib/conversation-memory.ts (c07eb166); App still
 // owns the refs and passes them in.
 const conversationMemorySrc = readModuleSource(
@@ -28,9 +30,9 @@ const onboardingSrc = readFileSync(
 )
 
 describe('fresh-question boundary at the askStart choke point', () => {
-  it('askFollowUpMemory defaults to OFF — every plain question starts clean unless the user opts in', () => {
-    expect(BaseSettingsSchema.shape.askFollowUpMemory.parse(undefined)).toBe(false)
-    expect(DEFAULT_SETTINGS.askFollowUpMemory).toBe(false)
+  it('askFollowUpMemory defaults to ON — a follow-up ("make it shorter") carries the turn it refers to', () => {
+    expect(BaseSettingsSchema.shape.askFollowUpMemory.parse(undefined)).toBe(true)
+    expect(DEFAULT_SETTINGS.askFollowUpMemory).toBe(true)
   })
 
   it('the gate targets exactly the plain interactive surface: answer/vision, no overrides, not listening', () => {
@@ -61,9 +63,10 @@ describe('fresh-question boundary at the askStart choke point', () => {
   })
 
   it('listeningState keeps the boundary suspended during a live meeting', async () => {
-    const start = sourceIndexOf(indexSrc, 'ipcMain.handle(IPC.listeningState')
+    const meetingPhaseIpc = readModuleSource(join(__dirname, 'ipc'), './meeting-phase-ipc').text
+    const start = sourceIndexOf(meetingPhaseIpc, 'IPC.listeningState')
     expect(start).toBeGreaterThan(-1)
-    expect(indexSrc.slice(start, start + 500)).toMatch(/setListeningActive,/)
+    expect(meetingPhaseIpc.slice(start, start + 500)).toMatch(/setListeningActive,/)
 
     let listeningActive = false
     const handler = createListeningStateHandler({
@@ -117,23 +120,23 @@ describe('review fixes (2026-08-04) stay wired', () => {
     expect(body).toMatch(/copilotHistory\.current = \[\]/)
     expect(body).toMatch(/\}, \[askFollowUpMemory, assistantId\]\)/)
     // ...and App feeds it the renderer's own refs and the live setting.
-    const wiring = appSrc.slice(appSrc.indexOf('useConversationMemory(ask.answer'))
+    const wiring = askSrc.slice(askSrc.indexOf('useConversationMemory(ask.answer'))
     expect(wiring.slice(0, 400)).toMatch(/settings\?\.askFollowUpMemory/)
     expect(wiring.slice(0, 400)).toMatch(/history: historyRef/)
     expect(wiring.slice(0, 400)).toMatch(/copilotHistory: copilotHistoryRef/)
   })
 
   it("screen-ask's stay-fast branch re-captures when history would be wiped (memory off or idle-expired)", () => {
-    const start = sourceIndexOf(appSrc, 'const memoryLive =')
+    const start = sourceIndexOf(askSrc, 'const memoryLive =')
     expect(start).toBeGreaterThan(-1)
-    const body = appSrc.slice(start, start + 400)
+    const body = askSrc.slice(start, start + 400)
     expect(body).toMatch(/settings\?\.askFollowUpMemory \?\? false/)
     expect(body).toMatch(/ASK_MEMORY_IDLE_MS/)
-    expect(appSrc).toMatch(/priorAnswerOk = !!ask\.answer\?\.text && !ask\.answer\.error && memoryLive/)
+    expect(askSrc).toMatch(/priorAnswerOk = !!ask\.answer\?\.text && !ask\.answer\.error && memoryLive/)
   })
 
   it('renderer and main share ONE idle-window constant', () => {
-    expect(appSrc).toMatch(/import \{ DEFAULT_SHORTCUTS, ASK_MEMORY_IDLE_MS \} from '@shared\/ipc'/)
+    expect(askSrc).toMatch(/ASK_MEMORY_IDLE_MS[\s\S]*?from '@shared\/ipc'/)
     expect(indexSrc).toMatch(/ASK_MEMORY_IDLE_MS,/)
   })
 })
@@ -174,9 +177,8 @@ describe('key-exhaustion failover classification (the "Kimi maxed out → next k
   })
 
   it('the pre-token failover seam hands ANY exhausted-retry error to the next provider', () => {
-    // F3 hedge: this call now also forwards the optional race context (undefined outside a hedged ask).
     expect(indexSrc).toMatch(
-      /if \(!gotToken && provider !== 'local' && failover\(attempted\.concat\(provider\), undefined, race\)\) return/
+      /if \(!gotToken && provider !== 'local' && failover\(attempted\.concat\(provider\), undefined\)\) return/
     )
   })
 
@@ -191,7 +193,7 @@ describe('key-exhaustion failover classification (the "Kimi maxed out → next k
     // onDelta — a STRONGER version of the same rule, since paint() early-returns on empty text and the
     // think-stripper (llm/think-strip.ts) yields empty while a model is mid-<think>. Matched structurally
     // so the first-token block can keep carrying its other bookkeeping (the provider-health clear for
-    // MQA-003/MQA-004, the hedge's declareWinner + winner streamMeta re-assert for MQA-143) without this
+    // MQA-003/MQA-004) without this
     // contract going stale. What must not change — and what the length assertion below locks — is that
     // nothing ELSE anywhere in index.ts assigns gotToken = true.
     expect(indexSrc).toMatch(

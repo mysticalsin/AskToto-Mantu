@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createHermeticSandbox, hermeticEnv, hermeticWranglerEnv, mergedEnv } from './sandbox-env.mjs'
 
 // W0-HERMETIC (M2-0190) — this module is what every non-vitest runner that builds its sandbox here
-// (license-server's `node --test`, operator's wrangler-local-sandbox test) builds it FROM, since neither
+// (plain `node --test`, operator's wrangler-local-sandbox test) builds it FROM, since neither
 // has a config-level env hook the way vitest.config.ts's `test.env` gives every vitest worker. (scripts/qa
 // checks whether the ATTACHED app is sandboxed instead — scripts/qa/lib/sandbox-guard.mjs — and swift
 // test builds its own sandbox directly in run-swift-tests.sh; neither imports this file.) These

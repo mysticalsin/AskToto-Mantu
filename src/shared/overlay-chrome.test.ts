@@ -11,6 +11,7 @@ import {
   overlayShowsBarOrb,
   overlayDocksBarCircle,
   shouldForceParkOnBecameIdle,
+  shouldRevealParkedOnLeftIdle,
   overlayRestsHidden,
   overlayUsesHover,
   overlayUsesSafeTop,
@@ -38,7 +39,17 @@ import {
   isFullAskReveal,
   parseOverlayLayout
 } from './overlay-chrome'
-import { SETTINGS_SURFACE_BACKGROUND } from './settings-bounds'
+import { OVERLAY_REST_BACKGROUND, SETTINGS_SURFACE_BACKGROUND } from './settings-bounds'
+import { readModuleSource } from '../test-helpers/module-source'
+
+function readAppSurface(): string {
+  const parts = ['AppGates', 'useOverlayChrome', 'useGlobalHotkeys', 'BarContainer']
+  return parts
+    .map((name) => readModuleSource(__dirname, `../renderer/src/features/bar/${name}`).text)
+    .concat(readModuleSource(__dirname, '../renderer/src/App').text)
+    .join('\n')
+    .replace(/\r\n/g, '\n')
+}
 
 describe('overlay chrome modes', () => {
   it('keeps the persisted layout vocabulary placement-independent', () => {
@@ -74,6 +85,15 @@ describe('overlay chrome modes', () => {
     expect(shouldForceParkOnBecameIdle({ becameIdle: true, usesHover: true })).toBe(true)
     expect(shouldForceParkOnBecameIdle({ becameIdle: true, usesHover: false })).toBe(false)
     expect(shouldForceParkOnBecameIdle({ becameIdle: false, usesHover: true })).toBe(false)
+  })
+
+  it('a full surface opened while Hide/Island sat parked reveals the window (History must not stay 8x2)', () => {
+    expect(shouldRevealParkedOnLeftIdle({ wasIdle: true, usesHover: true, surfaceRevealed: false })).toBe(true)
+    // Already revealed by the pointer: nothing to reveal, no bounds churn under the user's click.
+    expect(shouldRevealParkedOnLeftIdle({ wasIdle: true, usesHover: true, surfaceRevealed: true })).toBe(false)
+    // Bar never parks; a surface that was never idle did not come from a parked rest.
+    expect(shouldRevealParkedOnLeftIdle({ wasIdle: true, usesHover: false, surfaceRevealed: false })).toBe(false)
+    expect(shouldRevealParkedOnLeftIdle({ wasIdle: false, usesHover: true, surfaceRevealed: false })).toBe(false)
   })
 
   it('Settings can switch to island and bar without a reinstall (migrate keeps a saved layout)', () => {
@@ -260,7 +280,7 @@ describe('overlay chrome modes', () => {
         buttons: ['Ask', 'Settings']
       })
     ).toBe(false)
-    const app = readFileSync(join(__dirname, '../renderer/src/App.tsx'), 'utf8')
+    const app = readAppSurface()
     const bar = readFileSync(join(__dirname, '../renderer/src/components/Bar.tsx'), 'utf8')
     expect(app).toMatch(/reveal-now/)
     expect(app).toMatch(/overlayRestsHidden\(overlayLayout\)/)
@@ -268,7 +288,7 @@ describe('overlay chrome modes', () => {
   })
 
   it('mouse-away parks Hide without clearing the live Ask answer', () => {
-    const app = readFileSync(join(__dirname, '../renderer/src/App.tsx'), 'utf8')
+    const app = readAppSurface()
     const index = readFileSync(join(__dirname, '../main/index.ts'), 'utf8')
     expect(app).toMatch(/overlayHoverIdle/)
     expect(app).toMatch(/parkAfterHide/)
@@ -330,5 +350,20 @@ describe('overlay chrome modes', () => {
     expect(overlaySurfaceSettingsChanged(topHide, { ...topHide, overlayPlacement: 'right-edge' })).toBe(true)
     expect(overlaySurfaceSettingsChanged(topHide, { ...topHide, overlayLayout: 'island' })).toBe(true)
     expect(overlaySurfaceSettingsChanged(topHide, { ...topHide })).toBe(false)
+  })
+})
+
+/** Tony live FAIL: Settings open with a near-black rectangle behind the rounded sheet. The overlay window must
+ *  stay transparent (alpha 00); the sheet frame paints SETTINGS_SURFACE_BACKGROUND. */
+function isSettingsBlackBox(input: { settingsSurfaceOpen: boolean; background: string }): boolean {
+  return input.settingsSurfaceOpen && !/^#[0-9a-f]{6}00$/i.test(input.background.trim())
+}
+
+describe('Settings black box (opaque window fill behind the rounded sheet)', () => {
+  it('Settings open needs a transparent window fill; the sheet paints the surface', () => {
+    expect(isSettingsBlackBox({ settingsSurfaceOpen: true, background: SETTINGS_SURFACE_BACKGROUND })).toBe(true)
+    expect(isSettingsBlackBox({ settingsSurfaceOpen: true, background: '#000000' })).toBe(true)
+    expect(isSettingsBlackBox({ settingsSurfaceOpen: true, background: OVERLAY_REST_BACKGROUND })).toBe(false)
+    expect(isSettingsBlackBox({ settingsSurfaceOpen: false, background: SETTINGS_SURFACE_BACKGROUND })).toBe(false)
   })
 })

@@ -2,7 +2,7 @@
  * time-saved.ts — the honest "time saved with Métis" estimate.
  *
  * This is an ESTIMATE, not a measured fact, and the rest of the app is strict about never presenting a
- * prediction as a fact (see shared/mars.ts's "counted or quoted, never predicted" law). So the model here
+ * prediction as a fact (counted or quoted, never predicted). So the model here
  * is deliberately ONE defensible axis, fully transparent, and driven by numbers the user can see and
  * adjust: the meeting write-up you did NOT do because Métis summarized the conversation for you.
  *

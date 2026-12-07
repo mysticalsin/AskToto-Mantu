@@ -23,21 +23,19 @@ export function OverlayChromePicker({
   placement,
   locked,
   onChange,
-  copy = OVERLAY_LAYOUT_COPY,
-  captions = true
+  copy = OVERLAY_LAYOUT_COPY
 }: {
   value: unknown
   placement: OverlayPlacement
   locked: boolean
   onChange: (id: OverlayLayout) => void
   copy?: Record<OverlayLayout, { title: string; desc: string }>
-  /** Onboarding keeps the card captions. Settings passes false. */
-  captions?: boolean
 }): JSX.Element {
   const layouts = allowedOverlayLayouts(placement)
   const parsedLayout = parseOverlayLayout(value)
   const selected = resolveOverlayPresentation({ layout: parsedLayout, placement }).layout
   const radioRefs = useRef<Array<HTMLButtonElement | null>>([])
+  const edgeNote = placement === 'right-edge' ? 'Bar is available only at Top center.' : null
 
   const moveSelection = (event: KeyboardEvent<HTMLButtonElement>, currentIndex: number): void => {
     let nextIndex: number | null = null
@@ -56,7 +54,7 @@ export function OverlayChromePicker({
     <div>
       <div
         role="radiogroup"
-        aria-label="Overlay chrome"
+        aria-label="How Métis rests"
         className={'overlay-chrome-grid' + (layouts.length === 2 ? ' overlay-chrome-grid--two' : '')}
       >
         {layouts.map((id, index) => {
@@ -85,18 +83,18 @@ export function OverlayChromePicker({
                 {copy[id].title}
                 {id === 'hide' ? <span className="overlay-chrome-card__default">Default</span> : null}
               </span>
-              {captions ? <span className="overlay-chrome-card__desc">{copy[id].desc}</span> : null}
+              <span className="overlay-chrome-card__desc">{copy[id].desc}</span>
             </button>
           )
         })}
       </div>
-      {captions ? (
-        <p aria-live="polite" className="mt-2 mb-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-          {placement === 'right-edge'
-            ? 'Bar is available only at Top center.'
-            : 'Choose how Métis rests at the top center.'}
-        </p>
-      ) : null}
+      <p
+        aria-live="polite"
+        hidden={edgeNote === null}
+        className="mb-0 mt-2 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]"
+      >
+        {edgeNote}
+      </p>
     </div>
   )
 }

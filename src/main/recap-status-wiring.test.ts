@@ -179,6 +179,8 @@ describe('recap status IPC propagation', () => {
       auditLog: vi.fn(),
       auditMeetingRef: (file: string) => file,
       enqueueIngest: vi.fn(async () => undefined),
+      scheduleRebuild: vi.fn(async () => undefined),
+      mainLog: { warn: vi.fn() },
       basename: (file: string) => file,
       join: (...parts: string[]) => parts.join('/'),
       resolveMeetingsFolder: () => '/synthetic-only'
@@ -190,7 +192,8 @@ describe('recap status IPC propagation', () => {
   it('main rejects invalid status before storage, audit or background work', async () => {
     const updateMeetingRecap = vi.fn(),
       auditLog = vi.fn(),
-      enqueueIngest = vi.fn()
+      enqueueIngest = vi.fn(),
+      scheduleRebuild = vi.fn(async () => undefined)
     const update = boundary('main', {
       assertMainWindow: vi.fn(),
       requireAuth: () => true,
@@ -198,12 +201,15 @@ describe('recap status IPC propagation', () => {
       updateMeetingRecap,
       auditLog,
       auditMeetingRef: (file: string) => file,
-      enqueueIngest
+      enqueueIngest,
+      scheduleRebuild,
+      mainLog: { warn: vi.fn() }
     })
     expect((await update({}, { file: 'synthetic.md', recap: 'Notes', recapStatus: 'invented' })).ok).toBe(false)
     expect(updateMeetingRecap).not.toHaveBeenCalled()
     expect(auditLog).not.toHaveBeenCalled()
     expect(enqueueIngest).not.toHaveBeenCalled()
+    expect(scheduleRebuild).not.toHaveBeenCalled()
   })
 
   it.each(['import', 'index'] as const)('%s forwards successful generation status to storage', async (kind) => {

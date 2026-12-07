@@ -1,5 +1,5 @@
 import fc from 'fast-check'
-import { describe, expect, it } from 'vitest'
+import { describe, it } from 'vitest'
 import { sanitizeToolOutput, TOOL_OUTPUT_PART_MAX, TOOL_OUTPUT_TOTAL_MAX } from './untrusted-output'
 
 /** Fixed so a CI failure reprints the same counterexample. Logged once per property. */
@@ -39,6 +39,22 @@ const input = fc
   )
   .map((parts) => parts.join(''))
 
+const astral = fc.constantFrom(0x1f600, 0x1f680, 0x1d11e, 0x20000, 0x1f4a1).map((cp) => String.fromCodePoint(cp))
+
+function hasUnpairedSurrogate(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = text.charCodeAt(i + 1)
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true
+      i++
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true
+    }
+  }
+  return false
+}
+
 describe('sanitizeToolOutput properties (P2)', () => {
   it('drops hostile characters, stays capped, and is idempotent', () => {
     console.log(`fast-check sanitizeToolOutput seed=${SEED} numRuns=1000`)
@@ -54,35 +70,23 @@ describe('sanitizeToolOutput properties (P2)', () => {
     )
   })
 
-  it('never splits a valid surrogate pair across parts or at the prefix boundary (P2, I8)', () => {
-    console.log(`fast-check sanitizeToolOutput-surrogates seed=${SEED} numRuns=500`)
-    const hasLoneSurrogate = (text: string): boolean => {
-      for (let i = 0; i < text.length; i++) {
-        const code = text.charCodeAt(i)
-        if (code >= 0xd800 && code <= 0xdbff) {
-          const next = text.charCodeAt(i + 1)
-          if (!(next >= 0xdc00 && next <= 0xdfff)) return true
-          i++
-        } else if (code >= 0xdc00 && code <= 0xdfff) {
-          return true
-        }
-      }
-      return false
-    }
-    const astral = fc.integer({ min: 0x1f300, max: 0x1f64f }).map((cp) => String.fromCodePoint(cp))
+  it('never splits a surrogate pair across the prefix scan bound (I8)', () => {
+    console.log(`fast-check sanitizeToolOutput-prefix-surrogate seed=${SEED} numRuns=1000`)
+    const prefixLimit = TOOL_OUTPUT_PART_MAX * 4
     fc.assert(
-      fc.property(fc.array(fc.fullUnicodeString({ maxLength: 32 }), { maxLength: 6 }), astral, (rawParts, emoji) => {
-        const out = sanitizeToolOutput(rawParts)
-        const totalChars = out.parts.reduce((sum, part) => sum + part.length, 0)
-        if (totalChars > TOOL_OUTPUT_TOTAL_MAX) return false
-        if (LEFT.test(out.text)) return false
-        if (rawParts.every((p) => !hasLoneSurrogate(p)) && hasLoneSurrogate(out.text)) return false
-        const straddling = '\u200b'.repeat(TOOL_OUTPUT_PART_MAX * 4 - 1) + emoji
-        return !hasLoneSurrogate(sanitizeToolOutput([straddling]).text)
-      }),
-      { numRuns: 500, seed: SEED }
+      fc.property(
+        fc.integer({ min: 0, max: 32 }),
+        fc.constantFrom('\u200b', '\u200d', '\u2060', '\ufeff'),
+        astral,
+        (lead, invisible, pair) => {
+          const pad = invisible.repeat(prefixLimit - 1 - lead)
+          const raw = `${'a'.repeat(lead)}${pad}${pair}tail`
+          const out = sanitizeToolOutput([raw]).text
+          if (hasUnpairedSurrogate(out)) return false
+          return !LEFT.test(out)
+        }
+      ),
+      { numRuns: 1000, seed: SEED }
     )
-    const boundary = '\u200b'.repeat(TOOL_OUTPUT_PART_MAX * 4 - 1) + '\u{1F600}'
-    expect(hasLoneSurrogate(sanitizeToolOutput([boundary]).text)).toBe(false)
   })
 })

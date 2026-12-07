@@ -19,7 +19,6 @@ import { freshBackupState, type SpeechBackupErrorKind, type SpeechBackupState } 
  * a timer itself. The service admits the transfer (`admitAutoBackup`), the engine moves and verifies the bytes, and
  * `infra/scheduler/speech-backup-schedule.ts` owns the single outer timer. Every event it audits is content-free.
  */
-export const AUTO_BACKUP_MAX_BYTES_PER_SECOND = 2 * 1024 * 1024
 const RECHECK_MS = 15_000
 const SOON_MS = 5_000
 const DISK_RECHECK_MS = 60 * 60_000
@@ -153,12 +152,13 @@ export function createAutoBackup(ports: AutoBackupPorts) {
       }
       return
     }
-    if (reason !== 'closing') await fail('http')
+    if (reason !== 'closing') await fail('http', undefined, `refused: ${reason}`)
   }
 
   async function fail(
     kind: SpeechBackupErrorKind,
-    bytes?: { requiredBytes?: number; freeBytes?: number }
+    bytes?: { requiredBytes?: number; freeBytes?: number },
+    cause?: string
   ): Promise<void> {
     if (!state) return
     inFlight = false
@@ -172,27 +172,39 @@ export function createAutoBackup(ports: AutoBackupPorts) {
       nextAttemptAt,
       ...(kind === 'disk' ? { requiredBytes: bytes?.requiredBytes, freeBytes: bytes?.freeBytes } : {})
     })
-    ports.audit('speech.backup.failed', { componentId: ports.componentId, kind, attempt: attempts })
+    ports.audit('speech.backup.failed', { componentId: ports.componentId, kind, attempt: attempts, cause })
     if (plan.delayMs !== null) schedule(plan.delayMs)
     await persist({ attempts, consecutiveTamper, lastErrorKind: kind, nextAttemptAt })
+  }
+
+  /** Content-free record of why a transfer stopped without failing, so a restart is never unexplained. */
+  const interrupted = (what: string): void => {
+    const cause = ports.captureActive() ? 'capture-active' : (ports.blockReason() ?? what)
+    ports.audit('speech.backup.interrupted', { componentId: ports.componentId, cause, bytesDone: status.bytesDone })
   }
 
   async function onError(): Promise<void> {
     if (stopped || !inFlight) return
     const engineState = ports.engineState()
     const kind = engineState.status === 'error' ? engineState.kind : 'http'
+    const cause = engineState.status === 'error' ? engineState.detail : undefined
     if (kind === 'cancelled' || kind === 'policy') {
       inFlight = false
+      interrupted(kind === 'policy' ? 'authority-changed' : 'cancelled')
       if (state?.userDisabled || blocked !== null) return
       if (kind === 'policy' && applyBlock()) return
       setStatus({ state: 'waiting' })
       return schedule(RECHECK_MS)
     }
-    await fail(kind, engineState.status === 'error' ? engineState : undefined)
+    await fail(kind, engineState.status === 'error' ? engineState : undefined, cause)
   }
 
   const onProgress = (progress: SpeechPackProgress): void => {
     if (stopped || progress.componentId !== ports.componentId || !inFlight) return
+    // Turned off while the transfer still runs: progress that lands before the cancel must not overwrite 'off'.
+    // The terminal events below still clear inFlight, and a ready after a turn-off already maps to 'off'.
+    if (state?.userDisabled && progress.state !== 'ready' && progress.state !== 'paused' && progress.state !== 'error')
+      return
     if (progress.state === 'downloading') {
       // The engine's first event is its own zero; the second reports the bytes already on disk, so it is the resume point.
       downloadEvents += 1
@@ -212,6 +224,7 @@ export function createAutoBackup(ports: AutoBackupPorts) {
     } else if (progress.state === 'paused') {
       // Paused by a meeting (the capture fence), the user or a policy block: not a failure. Range resumes it later.
       inFlight = false
+      interrupted('paused')
       if (state?.userDisabled || blocked !== null) return
       setStatus({ state: 'waiting', bytesDone: status.bytesDone })
       schedule(RECHECK_MS)

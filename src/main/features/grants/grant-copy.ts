@@ -27,7 +27,7 @@ export const GRANT_REFUSAL_COPY: Readonly<Record<GrantRefusalReason, string>> = 
   no_grant: 'Métis asks before it does this. Approve the card to continue.',
   not_grantable: 'This kind of action always asks first, even after you approve similar ones.',
   grant_expired: 'Your earlier approval has ended. Approve the card to continue.',
-  source_not_trusted: 'A wake word never starts an action by itself. Approve the card to continue.',
+  source_not_trusted: 'An untrusted source never starts an action by itself. Approve the card to continue.',
   quota_exhausted: 'Your plan has no room left for this action, so nothing was run.',
   quota_unavailable: 'Métis could not check your plan just now, so nothing was run.',
   permission_denied:

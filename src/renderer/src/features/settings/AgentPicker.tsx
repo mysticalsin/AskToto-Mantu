@@ -159,7 +159,7 @@ export function AgentPicker({
         />
       </button>
       {open && (
-        <div className="absolute left-0 right-0 top-full z-30 mt-1 flex flex-col overflow-hidden rounded-[10px] border border-[var(--cl-border)] bg-[var(--cl-bg,#1a1a2e)] shadow-lg">
+        <div className="absolute left-0 right-0 top-full z-30 mt-1 flex flex-col overflow-hidden rounded-[10px] border border-[var(--cl-border)] bg-[var(--settings-sheet-bg)] shadow-lg">
           <div className="relative border-b border-[var(--cl-border)] p-1.5">
             <Search
               size={12}

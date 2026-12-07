@@ -44,6 +44,7 @@ import { acknowledgeCaptureCeiling } from './cloud-speech-ceiling-ack'
 import { waitForAppliedFrontiers as waitForAppliedResultFrontiers } from './cloud-speech-applied'
 import { createCloudSpeechEventQueue } from './cloud-speech-event-queue'
 import { parseClosedSpeechRecovery } from './cloud-speech-recovery'
+import { noteBrokerFinal, noteBrokerFrame, releaseBrokerPcm } from './broker-uncovered-audio'
 
 export interface CloudSpeechControllerBridge {
   cloudSpeechCapability(): Promise<unknown>
@@ -312,6 +313,7 @@ export function createCloudSpeechController(options: CloudSpeechControllerOption
       pcm16le
     }
     input.queue.push({ wire, enqueuedAt: now(), audioMs })
+    noteBrokerFrame(request.captureId, input.track, wire.sampleOffset, view.view, view.length)
     if (view.length !== 1_600) input.sealedFinalAdmitted = true
     input.nextSequence += 1
     input.sampleOffset += view.length
@@ -419,7 +421,10 @@ export function createCloudSpeechController(options: CloudSpeechControllerOption
       if (sealedFinishRequest) void ensureCeilingAcknowledged(sealedFinishRequest)
       else void stop()
     },
-    apply: options.applyEvent,
+    apply: (event) => {
+      noteBrokerFinal(request.captureId, event)
+      return options.applyEvent(event)
+    },
     markApplied: (event) => {
       if (event.type === 'segment') resultTracker.markApplied(event.segment.stream, event.sequence)
       else resultTracker.markTerminalApplied(event.stream)
@@ -606,16 +611,16 @@ export function createCloudSpeechController(options: CloudSpeechControllerOption
         }
       }
 
-      const abortNull = aborted.promise.then(() => null)
       if (failureCode || disposed) return failure(failureCode ?? 'CLOSED', request)
-      const flushResult = await activeDeadline.bounded(Promise.race([Promise.all(flushes), abortNull]), deadline, null)
+      const onAbort = aborted.promise.then(() => null)
+      const flushResult = await activeDeadline.bounded(Promise.race([Promise.all(flushes), onAbort]), deadline, null)
       if (failureCode || disposed) return failure(failureCode ?? 'CLOSED', request)
       if (flushResult === null) {
         invalidate('TIMEOUT')
         return failure('TIMEOUT', request)
       }
       const pumps = [...inputs.values()].map((input) => input.pumping ?? Promise.resolve())
-      const drained = await activeDeadline.bounded(Promise.race([Promise.all(pumps), abortNull]), deadline, null)
+      const drained = await activeDeadline.bounded(Promise.race([Promise.all(pumps), onAbort]), deadline, null)
       if (failureCode || disposed) return failure(failureCode ?? 'CLOSED', request)
       if (drained === null) {
         invalidate('TIMEOUT')
@@ -760,6 +765,7 @@ export function createCloudSpeechController(options: CloudSpeechControllerOption
   }
 
   const cancel = (): Promise<CloudSpeechCancelResult> => {
+    releaseBrokerPcm(request.captureId)
     if (cancellation.hasPending()) return cancellation.cancel(now() + deadlineMs)
     if (stopped && stopPromise && !failureCode) return Promise.resolve(failure('CLOSED', request))
     const deadline = now() + deadlineMs
@@ -780,6 +786,7 @@ export function createCloudSpeechController(options: CloudSpeechControllerOption
     disposed = true
     stopped = true
     discardStartupSubscription()
+    releaseBrokerPcm(request.captureId)
     clearUnsent()
     aborted.resolve(undefined)
     notifyApplied()

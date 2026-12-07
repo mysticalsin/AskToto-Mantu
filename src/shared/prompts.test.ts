@@ -10,33 +10,35 @@ import {
   ASSIST_PROMPT,
   buildNoDecisionPrompt,
   COLD_CALL_COACHING_PROMPT,
-  BOOK_MEETING_PROMPT
+  BOOK_MEETING_PROMPT,
+  GROUNDING_RAIL
 } from './prompts'
 import { MODE_RECAP_LAYOUTS, recapLayoutHeadings } from './mode-recap'
 import { CONVERSATION_MODES } from './ipc'
 
 describe('recapPromptFor', () => {
-  it('sales vs recruiting vs meeting are different section layouts, not one skeleton plus a footnote', () => {
+  it('sales vs interview vs meeting are different section layouts, not one skeleton plus a footnote', () => {
     const sales = recapPromptFor('sales')
-    const recruiting = recapPromptFor('recruiting')
+    const interview = recapPromptFor('interview')
     const meeting = recapPromptFor('meeting')
     expect(sales).not.toContain('MODE FOCUS')
-    expect(recruiting).not.toContain('MODE FOCUS')
+    expect(interview).not.toContain('MODE FOCUS')
     expect(meeting).not.toContain('MODE FOCUS')
     expect(sales).toContain('## What the seller must know:')
     expect(sales).toContain('## Next steps:')
     expect(sales).not.toContain('## Ratings:')
-    expect(recruiting).toContain('## Ratings:')
-    expect(recruiting).toContain('## Strengths and concerns:')
-    expect(recruiting).not.toContain('## What the seller must know:')
+    expect(interview).toContain('## Questions and answers:')
+    expect(interview).not.toContain('## Ratings:')
+    expect(interview).not.toContain('## What the seller must know:')
     expect(meeting).toContain('## Decisions:')
     expect(meeting).toContain('## Action items:')
     expect(meeting).toContain('## Key numbers:')
     expect(meeting).not.toContain('## What the seller must know:')
     expect(meeting).not.toContain('## Ratings:')
-    expect(sales).not.toBe(recruiting)
+    expect(recapPromptFor('recruiting')).toBe(interview)
+    expect(sales).not.toBe(interview)
     expect(sales).not.toBe(meeting)
-    expect(recruiting).not.toBe(meeting)
+    expect(interview).not.toBe(meeting)
   })
 
   it('an unknown custom mode id falls back to the plain recap base', () => {
@@ -53,12 +55,15 @@ describe('recapPromptFor', () => {
     }
   })
 
-  it('interview, negotiation, presentation, support, cold-call each have distinct headings', () => {
+  it('each kept mode has its own headings, and a retired id uses that mode', () => {
     expect(recapPromptFor('interview')).toContain('## Questions and answers:')
-    expect(recapPromptFor('negotiation')).toContain('## Positions:')
-    expect(recapPromptFor('presentation')).toContain('## Audience questions:')
-    expect(recapPromptFor('support')).toContain('## Reported problem:')
     expect(recapPromptFor('cold-call')).toContain('## How the call went:')
+    expect(recapPromptFor('general')).toContain('## Overview:')
+    expect(recapPromptFor('negotiation')).toBe(recapPromptFor('sales'))
+    expect(recapPromptFor('presentation')).toBe(recapPromptFor('meeting'))
+    expect(recapPromptFor('support')).toBe(recapPromptFor('general'))
+    expect(recapPromptFor('sales')).not.toBe(recapPromptFor('interview'))
+    expect(recapPromptFor('meeting')).not.toBe(recapPromptFor('general'))
   })
 
   it('layout instructions never use banned AI-tell words or em-dashes', () => {
@@ -119,10 +124,8 @@ describe('Cold Calling Mode — coaching + booking prompts', () => {
 describe('DEFAULT_MODE_PROMPTS', () => {
   const modes = Object.keys(DEFAULT_MODE_PROMPTS)
 
-  it('covers all nine built-in modes', () => {
-    expect(modes.sort()).toEqual(
-      ['general', 'interview', 'meeting', 'negotiation', 'presentation', 'recruiting', 'sales', 'support', 'cold-call'].sort()
-    )
+  it('covers the five built-in modes', () => {
+    expect(modes.sort()).toEqual([...CONVERSATION_MODES].sort())
   })
 
   it('every mode leads with the Métis identity and pins the live-card output format', () => {
@@ -151,9 +154,18 @@ describe('DEFAULT_MODE_PROMPTS', () => {
     expect(buildNoDecisionPrompt('sample transcript')).not.toMatch(banned)
   })
 
-  it('recruiting keeps its interview-sheet backbone, STAR drilling, CHALLENGE, and A-D scoring', () => {
-    const p = DEFAULT_MODE_PROMPTS.recruiting
-    for (const anchor of ['INTERVIEW SHEET', 'STAR', 'CHALLENGE', 'A to D', 'notice period', 'work permit']) {
+  it('interview keeps the candidate voice and the interviewer sheet', () => {
+    const p = DEFAULT_MODE_PROMPTS.interview
+    expect(p.toLowerCase()).toContain('first person')
+    for (const anchor of [
+      'INTERVIEW SHEET',
+      'STAR',
+      'CHALLENGE',
+      'A to D',
+      'notice period',
+      'work permit',
+      'Cooptation'
+    ]) {
       expect(p).toContain(anchor)
     }
   })
@@ -165,6 +177,13 @@ describe('DEFAULT_MODE_PROMPTS', () => {
     expect(honk).toContain('SAY THIS:')
     expect(honk).toContain('x'.repeat(4000))
     expect(honk).not.toContain('x'.repeat(4001))
+  })
+})
+
+describe('GROUNDING_RAIL', () => {
+  it('grounding rail never asks the model to narrate missing context', () => {
+    expect(GROUNDING_RAIL).not.toMatch(/say so in one short line/)
+    expect(GROUNDING_RAIL).toContain('(on screen)')
   })
 })
 
@@ -193,8 +212,8 @@ describe('typed asks get a written output format, not the spoken one', () => {
     }
   })
 
-  it("general — the default mode — carries no spoken framing at all once retargeted", () => {
-    // Other modes (interview/sales/negotiation) legitimately keep a spoken intro: even a typed ask
+  it('general — the default mode — carries no spoken framing at all once retargeted', () => {
+    // Other modes (interview/sales) legitimately keep a spoken intro: even a typed ask
     // there means "give me the line to say". `general` is the one that must read as a written answer.
     const typed = retargetForTypedAsk(DEFAULT_MODE_PROMPTS.general)
     expect(typed).not.toMatch(/say out loud/i)
@@ -202,7 +221,7 @@ describe('typed asks get a written output format, not the spoken one', () => {
   })
 
   it('keeps the rest of the persona intact — only the format section changes', () => {
-    const typed = retargetForTypedAsk(DEFAULT_MODE_PROMPTS.recruiting)
+    const typed = retargetForTypedAsk(DEFAULT_MODE_PROMPTS.interview)
     for (const anchor of ['INTERVIEW SHEET', 'STAR', 'CHALLENGE', 'A to D', 'notice period']) {
       expect(typed).toContain(anchor)
     }

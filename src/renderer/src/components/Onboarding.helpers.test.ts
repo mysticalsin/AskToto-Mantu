@@ -8,17 +8,17 @@ import {
   providerTileDisabledReason
 } from '../lib/onboarding-readiness-copy'
 import { Sparkles } from 'lucide-react'
-import { asrStatusWhileStillDownloading } from '../lib/onboarding-setup-rows'
+import { asrStatusWhileStillDownloading, settleAiRowStatus } from '../lib/onboarding-setup-rows'
 import {
   aiRowStatus,
   asrAssetsRowStatus,
   asrEnsureFailureStatus,
   asrRowNeedsRepair,
   asrRowNeedsRetry,
-  localModelRowStatus,
   micRowStatus,
   ASR_SETUP_FAIL_OPEN_MS,
   setupContinueLabel,
+  setupNotReadyNote,
   setupAsrBlocksContinue,
   setupRowLoadingPercent,
   firstRunCanFinish,
@@ -229,97 +229,28 @@ describe('MQA-279 — Act 3 (Config) AI-readiness row must never claim ready bef
   })
 })
 
-describe('Act 3 on-device model row', () => {
-  it('does not show loading or block setup when optional local AI is off', () => {
-    const row = localModelRowStatus(
-      { ready: false, unavailableReason: 'not-downloaded', minTotalRamGB: 8, downloadProgress: 0 },
-      false
-    )
-    expect(row.state).toBe('skipped')
-    expect(row.detail).toMatch(/optional.*off/i)
-    expect(row.progress).toBeUndefined()
+describe('Act 3 setup rows have no Local AI row', () => {
+  it.each(['offered', 'required', 'blocked'] as const)('lists no local row for the %s speech policy', (policy) => {
+    const rows = setupRowsForSpeechPackPolicy(policy)
+    expect(rows.map((row) => row.key)).not.toContain('local')
+    expect(rows.map((row) => row.label)).not.toContain('On-device model')
   })
 
-  it('does not claim an organization-restricted model is downloading', () => {
-    const row = localModelRowStatus(
-      { ready: false, unavailableReason: 'not-downloaded', minTotalRamGB: 8, downloadProgress: 0 },
-      true,
-      false
-    )
-    expect(row.state).toBe('skipped')
-    expect(row.detail).toMatch(/organization/i)
+  it('keeps the AI row and the other setup rows', () => {
+    expect(setupRowsForSpeechPackPolicy('offered').map((row) => row.key)).toEqual([
+      'asr',
+      'brain',
+      'mic',
+      'access',
+      'screen',
+      'ai'
+    ])
   })
 
-  it('uses device-neutral low-memory wording', () => {
-    const row = localModelRowStatus({
-      ready: false,
-      unavailableReason: 'insufficient-ram',
-      minTotalRamGB: 16,
-      downloadProgress: 0
-    })
-    expect(row.detail).not.toMatch(/Mac/)
-  })
-
-  it('shows downloading progress, never "not installed"', () => {
-    const row = localModelRowStatus({
-      ready: false,
-      unavailableReason: 'downloading',
-      downloadProgress: 0.42,
-      minTotalRamGB: 16
-    })
-    expect(row.state).toBe('loading')
-    expect(row.state).not.toBe('action')
-    expect(row.detail).toMatch(/Downloading 42%/)
-    expect(row.detail.toLowerCase()).not.toMatch(/not installed/)
-    expect(row.progress).toBe(0.42)
-  })
-
-  it('says so honestly when RAM-gated', () => {
-    const row = localModelRowStatus({
-      ready: false,
-      unavailableReason: 'insufficient-ram',
-      downloadProgress: 0,
-      minTotalRamGB: 16
-    })
-    expect(row.state).toBe('blocked')
-    expect(row.detail).toMatch(/16 GB/)
-    expect(row.detail.toLowerCase()).not.toMatch(/not installed/)
-  })
-
-  it('says so honestly when disk-gated, not "starting"', () => {
-    const row = localModelRowStatus({
-      ready: false,
-      unavailableReason: 'insufficient-disk',
-      downloadProgress: 0,
-      minTotalRamGB: 8
-    })
-    expect(row.state).toBe('action')
-    expect(row.detail).toMatch(/disk/i)
-    expect(row.detail.toLowerCase()).not.toMatch(/starting/)
-  })
-
-  it('offers Retry for an enabled model that is not downloaded instead of claiming work has started', () => {
-    const row = localModelRowStatus({
-      ready: false,
-      unavailableReason: 'not-downloaded',
-      downloadProgress: 0,
-      minTotalRamGB: 8
-    })
-    expect(row.state).toBe('action')
-    expect(row.progress).toBeUndefined()
-    expect(row.detail).toMatch(/Retry/)
-    expect(row.detail).not.toMatch(/starting|downloading/i)
+  it('keeps the transcription progress bar and loading states', () => {
     const src = readFileSync(join(__dirname, 'OnboardingExperience.tsx'), 'utf8')
-    expect(src).toMatch(/r\.key === 'local' && r\.state === 'action' && r\.progress == null/)
-  })
-
-  it('never starts an optional download from setup mount or polling; only the explicit retry does', () => {
-    const src = readFileSync(join(__dirname, 'OnboardingExperience.tsx'), 'utf8')
-    expect(src.match(/window\.toto\.localModelsEnsure\(\)/g)).toHaveLength(1)
-    expect(src).toMatch(/onClick=\{\(\) => void window\.toto\.localModelsEnsure\(\)/)
-    expect(src).toMatch(/unavailableReason === 'not-downloaded'/)
     // Progress bar is visible at 0% (waiting on the first chunk), not only after bytes land.
-    expect(src).toMatch(/\(r\.key === 'local' \|\| r\.key === 'asr'\) && r\.progress != null/)
+    expect(src).toMatch(/\{r\.key === 'asr' && r\.progress != null/)
     expect(src).not.toMatch(/r\.progress > 0 && r\.progress < 1/)
     expect(src).toMatch(/state === 'checking' \|\| r\.state === 'loading'/)
     expect(src).toMatch(/InlineOrb kind="loading"/)
@@ -382,13 +313,14 @@ describe('Act 3 — transcription files never skip', () => {
     state
   })
 
-  it('marks Parakeet + Whisper base files ready when assets are present', () => {
+  it('marks speech model files ready without naming the model', () => {
     expect(
       asrAssetsRowStatus({ ready: true, status: 'ready', progress: 1, label: 'Transcription files ready' })
     ).toEqual({
       state: 'ready',
-      detail: 'Parakeet + Whisper base files ready.'
+      detail: 'Speech model files are ready on this device.'
     })
+    expect('Speech model files are ready on this device.').not.toMatch(/parakeet|whisper|asr\./i)
   })
 
   it('shows download progress instead of skipping a missing bundle', () => {
@@ -446,7 +378,8 @@ describe('Act 3 — transcription files never skip', () => {
     expect(asrRowNeedsRepair(row)).toBe(true)
     expect(asrRowNeedsRetry(row)).toBe(false)
 
-    const src = readFileSync(join(__dirname, 'OnboardingExperience.tsx'), 'utf8')
+    // The transcription row's actions moved, unchanged, into OnboardingAccessSetup.tsx (OnboardingExperience may not grow).
+    const src = readFileSync(join(__dirname, 'OnboardingAccessSetup.tsx'), 'utf8')
     expect(src).toMatch(/Reinstall Métis with the official installer, then reopen it\./)
     expect(src).toMatch(/window\.toto\.quit\(\)/)
     expect(src).not.toMatch(/Repair Métis with the official installer, then check again\./)
@@ -498,13 +431,26 @@ describe('Act 3 — transcription files never skip', () => {
   })
 
   it('labels an enabled setup CTA honestly when permissions still need attention', () => {
-    expect(setupContinueLabel(false)).toBe('Continue')
-    expect(setupContinueLabel(true)).toBe('Continue anyway')
+    expect(setupContinueLabel()).toBe('Continue')
+    expect(setupContinueLabel()).not.toMatch(/anyway|skip/i)
 
     const src = readFileSync(join(__dirname, 'OnboardingExperience.tsx'), 'utf8')
     const setupScene = src.slice(src.indexOf("{scene === 'setup'"), src.indexOf("{scene === 'personalize'"))
-    expect(setupScene).toMatch(/setupContinueLabel\(needsPerms\)/)
+    expect(setupScene).toMatch(/setupContinueLabel\(\)/)
+    // The not-ready state is an inline status on its own row, never a paragraph under the rows.
+    expect(setupScene).not.toMatch(/setupNotReadyNote\(rows\)/)
+    expect(setupScene).toMatch(/<SetupFooter>/)
     expect(setupScene).not.toMatch(/needsPerms\s*\?\s*'onboard-cta--muted'/)
+  })
+
+  it('says in one short note what is not ready, and nothing when all is well', () => {
+    const row = (key: string, state: string, label: string) => ({ key, label, state }) as never
+    expect(setupNotReadyNote([row('mic', 'ready', 'Microphone'), row('screen', 'ready', 'Screen')])).toBeNull()
+    const note = setupNotReadyNote([row('mic', 'action', 'Microphone'), row('screen', 'blocked', 'Screen')]) ?? ''
+    expect(note).toContain('Microphone')
+    expect(note).toContain('Screen')
+    expect(note).toMatch(/Settings/)
+    expect(note).not.toMatch(/skip|anyway|[—–]/i)
   })
 
   it('never leaves Continue stuck when the setup list already looks complete', () => {
@@ -587,8 +533,6 @@ describe('MQA-201 — scene 4 never fakes a check', () => {
     expect(src).toMatch(/window\.toto\.asrAssetsEnsure\(\)/)
     expect(src).toMatch(/window\.toto\.getPermissions\(\)/)
     expect(src).toMatch(/micRowStatus\(perms\?\.microphone\)/)
-    expect(src).toMatch(/window\.toto\.localModelsList\(\)/)
-    expect(src).toMatch(/localModelRowStatus/)
     expect(src).toMatch(/asrAssetsRowStatus/)
     expect(src).not.toMatch(/not installed/)
     expect(src).not.toMatch(/models missing in this build/)
@@ -599,12 +543,12 @@ describe('MQA-201 — scene 4 never fakes a check', () => {
     expect(src).toMatch(/scene === 'problem'/)
     expect(src).toMatch(/You're in the meeting\./)
     expect(src).toMatch(
-      /GUIDED_SCENES: Scene\[\] = \['problem', 'reveal', 'appearance', 'setup', 'personalize', 'interview'\]/
+      /GUIDED_SCENES: Scene\[\] = \['problem', 'reveal', 'coach', 'appearance', 'setup', 'personalize', 'interview'\]/
     )
   })
 
   it('MQA-279 — the new AI row is derived from providerReady, never asserted for being cloudflare alone', () => {
-    expect(src).toMatch(/aiRowStatus\(settings\)/)
+    expect(src).toMatch(/settleAiRowStatus\(\(\) => fresh \?\? settingsRef\.current, aiRowStatus\)/)
     expect(src).toMatch(/settings\.providerReady/)
     // Guards against a future edit collapsing the two-part check back into "provider === 'cloudflare'".
     expect(src).not.toMatch(/state: 'ready'.*provider === 'cloudflare'/)
@@ -617,6 +561,7 @@ describe('MQA-201 — scene 4 never fakes a check', () => {
 
   it('MQA-279 — the Listen-only caveat is placed in Act 3 (setup), ahead of the Act 6 Ready reinforcement', () => {
     expect(src).toMatch(/Métis only starts listening when you press Listen and tell the room/)
+    expect(src).toMatch(/Nothing is captured before that/)
   })
 })
 
@@ -673,5 +618,23 @@ describe('Q09 D1-11: a slow download is not an error', () => {
     expect(slow.progress).toBe(0)
     expect(slow.label).toMatch(/still downloading/i)
     expect(asrAssetsRowStatus(slow).state).toBe('loading')
+  })
+})
+
+describe('the Métis AI row always resolves', () => {
+  const nowait = (): Promise<void> => Promise.resolve()
+  it('settles on what settings say once they are there', async () => {
+    const out = await settleAiRowStatus(() => ({ providerReady: true, provider: 'cloudflare' as const }), aiRowStatus, nowait)
+    expect(out.state).toBe('ready')
+  })
+  it('waits for settings that arrive late', async () => {
+    let calls = 0
+    const read = () => (++calls > 3 ? { providerReady: false, provider: 'cloudflare' as const } : null)
+    expect((await settleAiRowStatus(read, aiRowStatus, nowait)).state).toBe('action')
+  })
+  it('never stays on checking: settings that never load read as not available, with a short reason', async () => {
+    const out = await settleAiRowStatus(() => null, aiRowStatus, nowait)
+    expect(out.state).toBe('action')
+    expect(out.detail).toMatch(/not available/i)
   })
 })

@@ -9,10 +9,6 @@ on:
 permissions:
   contents: read
 
-env:
-  # Runners have no CUDA toolkit. onnxruntime-node otherwise downloads the GPU package, which 404s.
-  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
-
 jobs:
   root-diagnostic:
     name: Diagnostic root suite (ubuntu-latest)

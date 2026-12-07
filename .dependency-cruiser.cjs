@@ -12,12 +12,14 @@
 const TEST_FILE = '\\.(test|spec)\\.tsx?$'
 
 // Modules the app loads by file path rather than by import: the electron-vite inputs in
-// electron.vite.config.ts (including the meeting speech worker), the scripts of src/renderer/{index,decoder,permission-helper,annotation,home,confirm-window}.html,
+// electron.vite.config.ts (including the meeting speech worker), the scripts of src/renderer/{index,decoder,permission-helper,annotation,home,confirm-window,coach,dictation-hud}.html,
 // and the `new Worker(new URL(...))` target in listen.ts.
 const ENTRY_POINTS = [
-  '^src/main/(index|meeting-speech-worker|parakeet-asr-host|parakeet-extract-host|speaker-embedding-host|whisper-asr-host)\\.ts$',
-  '^src/preload/(index|intelligence|import-decoder|permission-helper|annotation|home|confirm-window)\\.ts$',
-  '^src/renderer/src/(main\\.tsx|import-decoder\\.ts|design-capture/main\\.tsx|permission-helper/main\\.tsx|annotation/main\\.tsx|home/main\\.tsx|confirm-window/main\\.tsx)$',
+  '^src/main/(index|meeting-speech-worker|parakeet-asr-host|parakeet-extract-host)\\.ts$',
+  '^src/main/(speaker-embedding-host|whisper-asr-host|ocr-frame-host)\\.ts$',
+  '^src/preload/(index|intelligence|import-decoder|permission-helper|annotation|home|confirm-window|dictation-hud)\\.ts$',
+  '^src/preload/coach\\.ts$',
+  '^src/renderer/src/(main\\.tsx|import-decoder\\.ts|design-capture/main\\.tsx|permission-helper/main\\.tsx|annotation/main\\.tsx|home/main\\.tsx|confirm-window/main\\.tsx|coach/main\\.tsx|dictation-hud/main\\.ts)$',
   '^src/renderer/src/lib/whisper\\.worker\\.ts$',
 ]
 
@@ -54,21 +56,30 @@ module.exports = {
       '^src/main/features/([^/]+)/',
       { path: '^src/main/features/[^/]+/', pathNot: ['^src/main/features/$1/', '^src/main/features/[^/]+/index\\.ts$'] }),
     {
-      name: 'ff01-m365-graph-read-only-via-bootstrap',
-      comment:
-        'The Graph reader is built only by features/m365/index.ts (bootstrapM365), so nothing else can mint a reader ' +
-        'with its own token source. Type-only imports are fine.',
-      severity: 'error',
-      from: { path: '^src/', pathNot: [TEST_FILE, '^src/main/features/m365/index\\.ts$', '^src/main/features/m365/graph-read\\.ts$'] },
-      to: { path: '^src/main/features/m365/graph-read\\.ts$', dependencyTypesNot: ['type-only'] },
-    },
-    {
       name: 'ff01-contracts-import-beyond-zod',
       comment: 'Contracts are plain zod schemas: they import zod and each other, nothing else.',
       severity: 'error',
       from: { path: '^src/shared/contracts/', pathNot: TEST_FILE },
       // (^|/) because a symlinked node_modules resolves to its real path.
       to: { pathNot: ['^src/shared/contracts/', '(^|/)node_modules/zod/'] },
+    },
+    {
+      name: 'ff01-decision-labels-import-nothing',
+      comment:
+        'The Intelligence bundle imports the decision labels and localDay, so the module that holds them imports ' +
+        'nothing: it must add no dependency (brain-decision.ts re-exports it and pulls zod).',
+      severity: 'error',
+      from: { path: '^src/shared/brain-decision-labels\\.ts$' },
+      to: { pathNot: '^$' },
+    },
+    {
+      name: 'ff01-intelligence-imports-zod-decision-module',
+      comment:
+        'intelligence/package.json lists no zod, and src/shared/brain-decision.ts pulls it. Take the decision labels ' +
+        'and localDay from brain-decision-labels.ts instead.',
+      severity: 'error',
+      from: { path: '^intelligence/src/' },
+      to: { path: '^src/shared/brain-decision\\.ts$' },
     },
     {
       name: 'ff02-import-cycle',
@@ -86,7 +97,15 @@ module.exports = {
       from: { path: ENTRY_POINTS },
       to: {
         path: '^src/.+\\.tsx?$',
-        pathNot: [TEST_FILE, '\\.d\\.ts$', '/__fixtures__/', '/test-helpers/', ...ENTRY_POINTS],
+        pathNot: [
+          TEST_FILE,
+          '\\.d\\.ts$',
+          '/__fixtures__/',
+          '/test-helpers/',
+          // Protected speech-text suite. Spoken replies were removed, so nothing in the app imports it.
+          'src/main/features/spoken-replies/speech-text\\.ts$',
+          ...ENTRY_POINTS,
+        ],
         reachable: false,
       },
     },

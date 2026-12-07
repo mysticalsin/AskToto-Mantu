@@ -159,4 +159,17 @@ describe('MQA-192 — wiring', () => {
     // The bug verbatim: an unconditional present-tense "Retrying…" gated only on saveAttempts > 0.
     expect(code(banner)).not.toMatch(/Retrying…/)
   })
+
+  it('the manual retry sleeps through retrySave and still humanizes a give-up', () => {
+    const body = code(
+      blockBetween(appSource, 'const saveMeetingNow = useCallback(', '// Same durable save, but for a meeting')
+    )
+    expect(body).toMatch(/retrySave\(/)
+    expect(body).toMatch(/SAVE_RETRY_MAX_DELAY_MS/)
+    expect(body).not.toMatch(/setTimeout\(r, Math\.min\(1000 \* 2 \*\* attempt, 8000\)\)/)
+    expect(body).toMatch(/if \(attempt >= maxAttempts/)
+    expect(body).toMatch(/claimedSavesRef\.current\.delete\(id\)/)
+    expect(body).toMatch(/setSaveError\(saveFailureReason\(e\)\)/)
+    expect(body).toMatch(/const r = await window\.toto\.saveTranscript\(payload\)\s+return r\.path/)
+  })
 })

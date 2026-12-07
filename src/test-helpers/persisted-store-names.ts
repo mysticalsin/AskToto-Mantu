@@ -22,7 +22,7 @@ export interface PersistedHit {
 
 export type NameReview = { store: string } | { skip: string }
 
-const FILE_LITERAL = /['"`]([A-Za-z0-9_.${}-]+\.(?:bin|jsonl?|um1|dd1|dj1|log|flag|txt|sealed))['"`]/g
+const FILE_LITERAL = /['"`]([A-Za-z0-9_.${}-]+\.(?:bin|jsonl?|um1|dd1|dh1|dj1|log|flag|txt|sealed))['"`]/g
 const USER_DATA_CONST = /(?:[\w.]*[uU]serData\w*(?:\(\s*\))?|getPath\(\s*'userData'\s*\))\s*,\s*([A-Z][A-Z0-9_]+)\b/g
 const CONST_DECL = /\bconst\s+([A-Z][A-Z0-9_]+)\s*=\s*'([^'\\]+)'/g
 
@@ -93,6 +93,7 @@ const RESOURCE = 'a public key or resource shipped with the app, read only'
 
 /** `<module>::<name>` → what it is. A new persisted name in any module fails the tests until it is added here. */
 export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<string, NameReview>([
+  ['auth-enforcement.ts::managed-config.json', store('managed-config.json')],
   ['auth-speech-boundary.ts::auth-configured.flag', store('auth-configured.flag')],
   ['auth-speech-boundary.ts::auth-lkg-config.json', store('auth-lkg-config.json')],
   ['auth-speech-boundary.ts::managed-config.json', store('managed-config.json')],
@@ -106,9 +107,14 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['boot-sentinel.ts::run-state.json', skip('run state, no content')],
   ['mac-helper.ts::run-alive.json', skip('run liveness state, no content')],
   ['mac-helper.ts::package.json', skip(MANIFEST)],
+  ['cli-autoselect-wiring.ts::cli-autoselect.json', store('cli-autoselect.json')],
+  ['cli-connect.ts::auth.json', skip('a home login file; existence only, never opened')],
+  ['cli-connect.ts::oauth_creds.json', skip('a home login file; existence only, never opened')],
+  ['cli-extra-adapters.ts::oauth_creds.json', skip('a home login file; existence only, never opened')],
   ['cli-installer.ts::current.json', skip(MANIFEST)],
   ['cli-installer.ts::package.json', skip(MANIFEST)],
-  ['computer-control/receipt-file-io.ts::${partitionId}.json', store('computer-control-receipts')],
+  ['cli-installer-pinned-deps.ts::npm-shrinkwrap.json', skip(MANIFEST)],
+  ['cli-installer-pinned-deps.ts::package.json', skip(MANIFEST)],
   ['credential-clearers.ts::key-bidstack.bin', skip(CREDENTIAL)],
   ['credential-clearers.ts::key-mcp-plane-refresh.bin', skip(CREDENTIAL)],
   ['mcp/mcpSecrets.ts::key-bidstack.bin', skip(CREDENTIAL)],
@@ -116,6 +122,7 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['mcp/mcpSecrets.ts::key-mcp-${connectionId}-refresh.bin', skip(CREDENTIAL)],
   ['mcp/mcpSecrets.ts::key-mcp-${connectionId}.bin', skip(CREDENTIAL)],
   ['secrets.ts::secret-key.bin', skip(CREDENTIAL)],
+  ['secrets.ts::auth-session.bin', store('auth-session.bin')],
   ['store.ts::dust-refresh.bin', skip(CREDENTIAL)],
   ['store.ts::key-soniox.bin', skip(CREDENTIAL)],
   ['store.ts::key-${provider}.bin', skip(CREDENTIAL)],
@@ -128,8 +135,23 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['features/connectors/account-store.ts::${scopeKey}.json', store('connector-accounts')],
   ['features/custom-mcp/custom-mcp-bootstrap.ts::managed-config.json', store('managed-config.json')],
   ['features/custom-mcp/registry.ts::${scopeKey}.json', store('custom-mcp')],
-  ['features/m365/index.ts::m365-research.json', store('m365-research.json')],
-  ['features/m365/m365-state-store.ts::m365-research.json', store('m365-research.json')],
+  ['features/live-coach/consent-store.ts::${partitionId}.bin', store('live-coach')],
+  ['features/live-coach/brief-cache-store.ts::${partitionId}.bin', store('live-coach-brief')],
+  ['features/answer-cache/general-answer-cache-store.ts::${partitionId}.bin', store('general-answer-cache')],
+  [
+    'lifecycle/removed-store-drop.ts::m365-research.json',
+    skip('removed Microsoft 365 research state, deleted on load')
+  ],
+  [
+    'lifecycle/removed-store-drop.ts::handoff-nonces.json',
+    skip('removed link-handoff nonce file, deleted on load')
+  ],
+  ['lifecycle/removed-store-drop.ts::key-mcp-clickup.bin', skip(CREDENTIAL)],
+  ['lifecycle/removed-store-drop.ts::key-mcp-clickup-refresh.bin', skip(CREDENTIAL)],
+  ['lifecycle/removed-store-drop.ts::key-mcp-clickup-client.bin', skip(CREDENTIAL)],
+  ['lifecycle/removed-store-drop.ts::key-mcp-plane.bin', skip(CREDENTIAL)],
+  ['lifecycle/removed-store-drop.ts::key-mcp-plane-refresh.bin', skip(CREDENTIAL)],
+  ['lifecycle/removed-store-drop.ts::key-mcp-plane-client.bin', skip(CREDENTIAL)],
   [
     'features/data-rights/data-export.ts::manifest.json',
     skip('the manifest of an export written to the folder the owner picks')
@@ -137,6 +159,7 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['features/data-rights/receipt-log.ts::erasure-receipts.jsonl', store('data-rights')],
   ['features/data-rights/person-erasure.ts::person-erasure-receipts.jsonl', store('data-rights')],
   ['features/dictation/dictation-dictionary.ts::${partition}.dd1', store('dictation-memory')],
+  ['features/dictation/dictation-history.ts::${partition}.dh1', store('dictation-memory')],
   ['features/dictation/dictation-journal.ts::${id}.dj1', store('dictation-memory')],
   ['features/user-memory/user-memory-store.ts::${partition}.um1', store('user-memory')],
   ['features/export/diagnostics-bundle.ts::boot-incomplete.json', store('boot-incomplete.json')],
@@ -145,16 +168,17 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
     skip('a file inside the support bundle the owner previews and exports')
   ],
   ['features/export/diagnostics-bundle.ts::upgrade-receipts.jsonl', store('upgrade-receipts.jsonl')],
-  ['features/handoff/handoff-wiring.ts::handoff-nonces.json', store('handoff-nonces.json')],
+  ['features/history-merge/ask-attachments.ts::ask-attachment-names.json', store('conversations')],
   ['features/meetings/main-save-receipts.ts::receipts.v1.json', store('transcript-receipts')],
   ['features/context-grants/snapshot-io.ts::${id}.sealed', store('context-snapshots')],
   ['features/meetings/live-meeting-journal.ts::meeting-journal', store('meeting-journal')],
   ['infra/storage/meeting-journal-purge.ts::meeting-journal', store('meeting-journal')],
+  ['features/meetings/meeting-audio-spool.ts::meeting-audio', store('meeting-audio')],
+  ['features/meetings/meeting-audio-spool.ts::manifest.json', store('meeting-audio')],
   [
     'infra/storage/paths.ts::.copied-legacy-asktoto-meetings',
     skip('a content-free marker that the legacy meetings copy-forward ran')
   ],
-  ['fresh-lean-speech-defaults.ts::settings.json', store('settings.json')],
   ['profile-recovery-files.ts::auth-configured.flag', store('auth-configured.flag')],
   ['profile-recovery-files.ts::auth-session.bin', store('auth-session.bin')],
   ['profile-recovery-files.ts::settings.json', store('settings.json')],
@@ -165,7 +189,7 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['import-job-store.ts::job-${jobId}.hold.json', store('import-jobs')],
   ['import-job-store.ts::job-${jobId}.json', store('import-jobs')],
   ['index.ts::act1-dom.json', store('logs')],
-  ['index.ts::meeting-send-consent.json', store('meeting-send-consent.json')],
+  ['index.ts::cli-limits.json', store('cli-limits.json')],
   ['index.ts::export-receipts.jsonl', store('export-receipts.jsonl')],
   ['index.ts::settings.json', store('settings.json')],
   ['index.ts::smoke-park-state.json', store('smoke-park-state.json')],
@@ -185,12 +209,6 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['lifecycle/conversations-wiring.ts::${name}.bin', store('conversations')],
   ['lifecycle/conversations-wiring.ts::${partition}.bin', store('conversations')],
   ['lifecycle/onboarding-interview-wiring.ts::${partitionId}.bin', store('onboarding')],
-  ['lifecycle/routines-wiring.ts::${partitionId}.bin', store('routines')],
-  ['lifecycle/suggestions-wiring.ts::${partitionId}.bin', store('suggestions')],
-  [
-    'lifecycle/startup-reason.ts::metis-startup-reason.json',
-    skip('written under the OS temp folder, not userData: closed-vocabulary codes and a path length, no content')
-  ],
   ['llm/local-runtime.ts::package.json', skip(MANIFEST)],
   ['logger.ts::audit.log', store('logs')],
   ['logger.ts::main.log', store('logs')],
@@ -204,14 +222,17 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['brain-policy-client.ts::brain-policy-cache.json', store('brain-policy-cache.json')],
   ['operator-enrollment-runtime.ts::managed-config.json', store('managed-config.json')],
   ['operator-queue.ts::operator-queue.json', store('operator-queue.json')],
-  ['speaker-id.ts::package.json', skip(MANIFEST)],
   ['speaker-id.ts::voiceprints.bin', store('voiceprints.bin')],
   ['speaker-id.ts::voiceprints.json', store('voiceprints.json')],
+  ['speaker-model-ensure.ts::package.json', skip(MANIFEST)],
+  ['speaker-segmentation-ensure.ts::package.json', skip(MANIFEST)],
   ['speech-desktop-boundary.ts::managed-config.json', store('managed-config.json')],
   ['speech-pack-bootstrap.ts::component-offload-receipts.json', store('component-offload-receipts.json')],
   ['tasks/desktop-action-task-runtime.ts::desktop-action-acks.json', store('desktop-action-acks.json')],
   ['tasks/desktop-action-task-runtime.ts::desktop-action-tasks.bin', store('desktop-action-tasks.bin')],
-  ['task-browser/task-browser-runtime.ts::task-browser-disclosure.txt', store('task-browser-disclosure.txt')],
+  ['teams-meeting-notice.ts::teams-notice-told.json', store('teams-notice-told.json')],
+  ['teams-meeting-presence.ts::teams-presence-active.json', store('teams-presence-active.json')],
+  ['teams-transcript-sync.ts::teams-transcripts-synced.json', store('teams-transcripts-synced.json')],
   ['time-saved-log.ts::time-saved.jsonl', store('time-saved.jsonl')],
   [
     'lifecycle/startup-reason.ts::metis-startup-reason.json',
@@ -222,7 +243,39 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['update/update-receipt.ts::update-receipt.json', store('update-receipt.json')],
   ['voice/safe-targets.ts::con.txt', skip('a reserved device name tested against, not a file written')],
   ['voice/safe-targets.ts::${stem}.txt', skip('a note the owner asked for, written to their Documents folder')],
-  ['win-security.ts::managed-config.json', store('managed-config.json')]
+  ['win-security.ts::managed-config.json', store('managed-config.json')],
+  [
+    'features/feedback/crash-offer.ts::feedback-crash-ack.json',
+    skip('content-free timestamp of a dismissed crash offer, no report text')
+  ],
+  ['features/feedback/outbox.ts::${id}.bin', store('feedback-outbox')],
+  ['features/feedback/outbox.ts::${item.payload.reportId}.bin', store('feedback-outbox')],
+  ['features/feedback/outbox.ts::feedback-outbox', store('feedback-outbox')],
+  ['features/feedback/approve-ticket.ts::${ticketId}.json', store('feedback-tickets')],
+  ['features/feedback/approve-ticket.ts::${ticketId}.task.json', store('feedback-tickets')],
+  ['features/feedback/approve-ticket.ts::feedback-tickets', store('feedback-tickets')],
+  ['features/feedback/ticket-email-dispatch.ts::${ticketId}.json', store('feedback-tickets')],
+  ['features/feedback/ticket-email-dispatch.ts::feedback-tickets', store('feedback-tickets')],
+  [
+    'features/feedback/ticket-email-dispatch.ts::ticket.json',
+    skip('an exported ticket file written to the user Downloads bundle and email draft')
+  ],
+  [
+    'features/feedback/ticket-email-dispatch.ts::report.json',
+    skip('an exported redacted report written to the user Downloads bundle')
+  ],
+  [
+    'features/feedback/ticket-email-dispatch.ts::diagnostics.log',
+    skip('an exported redacted diagnostics log written to the user Downloads bundle')
+  ],
+  [
+    'features/feedback/ticket-email-dispatch.ts::Metis-Diagnostics-${ticketId}.log',
+    skip('an exported redacted diagnostics log attached to the email draft in Downloads')
+  ],
+  [
+    'ipc/feedback-ipc.ts::report.json',
+    skip('a member name inside the in-memory feedback archive, not a file on disk')
+  ]
 ])
 
 /** The review of one hit, or undefined when none exists (the tests then fail with the hit's key). */
