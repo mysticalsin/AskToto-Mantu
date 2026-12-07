@@ -34,7 +34,7 @@ Live meetings failed to resolve remote speakers to the names of the people on th
 
 ### 4. Model Auto-Provisioning & Lean Support
 
-- `src/main/speaker-model-ensure.ts` pins the CAM++ ONNX model (`29,596,978` bytes, SHA-256 `357a834f702b80161e5b981182c038e18553c1f2ca752ed6cec2052365d4129b`), resolves bundled `resources/models/speaker/embedding.onnx` first and `<userData>/models/speaker/embedding.onnx` second, checks `29.6 MB + 128 MB` disk headroom, downloads via `Electron net.fetch` to `.partial`, verifies byte length + SHA-256, and renames atomically.
+- `src/main/speaker-model-ensure.ts` pins the CAM++ ONNX model (`29,596,979` bytes, SHA-256 `98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5`), resolves bundled `resources/models/speaker/embedding.onnx` first and `<userData>/models/speaker/embedding.onnx` second, checks `29.6 MB + 128 MB` disk headroom, downloads via `Electron net.fetch` to `.partial`, verifies byte length + SHA-256, and renames atomically.
 - `src/main/speaker-embed-sherpa.ts` exports `computeSherpaEmbeddingInProcess` (using `enableExternalBuffer = false` per MQA-237) and `src/main/speaker-embedding-client.ts` exposes `setLeanSpeakerEmbeddingDelegate` for lean packages with a verified `runtime.asr-sherpa-onnx` inventory.
 
 ## Privacy & Security Invariants

@@ -11,6 +11,7 @@ import { EMPTY_TOKEN_CACHE, tokenCacheHasEntries } from './auth-token-cache'
 import { adminManagedConfigPath, readTrustedAdminManaged } from './win-security'
 import { authEnforced, noSsoAccessAllowed } from './auth-enforcement'
 import {
+  embeddedAzure,
   leaseEnforced,
   lkgWriteAllowed,
   managedRankFields,
@@ -80,13 +81,14 @@ function readUserManagedRaw(): string | null {
   }
 }
 
-/** Env, then a usable admin triple, then Keychain, then Settings, then sticky LKG. */
+/** Env, then a usable admin triple, then the build-time default, then Keychain, then Settings, then sticky LKG. */
 function rankCurrentAzure(): RankedAzure | null {
   const sticky = isStickyConfigured()
   return rankAzureConfig({
     env: { clientId: process.env.AZURE_CLIENT_ID, tenantId: process.env.AZURE_TENANT_ID,
       allowedDomain: process.env.ASKTOTO_ALLOWED_DOMAIN },
     ...managedRankFields(readTrustedAdminManaged(), readUserManagedRaw()),
+    embedded: embeddedAzure(),
     keychain: readKeychainAzure,
     settings: readSettingsAzure(),
     sticky,
