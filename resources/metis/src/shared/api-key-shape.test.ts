@@ -26,7 +26,7 @@ describe('classifyApiKey', () => {
     const verdict = classifyApiKey(fake('sk-'), null)
     expect(verdict.kind).toBe('choice')
     if (verdict.kind !== 'choice') return
-    expect(verdict.providers).toEqual(['openai', 'deepseek', 'qwen', 'mistral', 'dust', 'cloudflare', 'custom'])
+    expect(verdict.providers).toEqual(['openai', 'deepseek', 'mistral', 'dust', 'cloudflare', 'custom'])
     expect(verdict.providers).not.toContain('anthropic')
     expect(verdict.providers).not.toContain('claude-cli')
   })

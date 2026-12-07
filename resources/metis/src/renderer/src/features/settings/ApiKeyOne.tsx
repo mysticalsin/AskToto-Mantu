@@ -259,6 +259,17 @@ function savedKeyRow(args: {
   )
 }
 
+function cleanKeyInput(raw: string): string {
+  let text = raw.replace(/[\r\n\u200B-\u200D\uFEFF]/g, '').trim()
+  if ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'"))) {
+    text = text.slice(1, -1).trim()
+  }
+  if (/^bearer\s+/i.test(text)) {
+    text = text.replace(/^bearer\s+/i, '').trim()
+  }
+  return text
+}
+
 export function ApiKeyOne({
   settings,
   saveKey,
@@ -415,12 +426,13 @@ export function ApiKeyOne({
   }
 
   const onKeyChange = (value: string): void => {
+    const cleaned = cleanKeyInput(value)
     const ticket = nextTicket()
     const allowed = settings.allowedProviders
-    const verdict: KeyVerdict = classifyApiKey(value, allowed)
+    const verdict: KeyVerdict = classifyApiKey(cleaned, allowed)
     const id = verdict.kind === 'one' ? verdict.provider : null
-    setDraft(value)
-    if (!value.trim()) {
+    setDraft(cleaned)
+    if (!cleaned) {
       setPhase({ kind: 'idle' })
       return
     }
@@ -429,7 +441,7 @@ export function ApiKeyOne({
         setPhase({ kind: 'error', provider: id, message: ENV_KEY })
         return
       }
-      void verifyAndSave(id, value.trim(), ticket)
+      void verifyAndSave(id, cleaned, ticket)
       return
     }
     if (verdict.kind === 'choice') {
@@ -439,7 +451,7 @@ export function ApiKeyOne({
           ? window.toto.detectApiKey
           : undefined)
       if (resolver) {
-        void detectAndSave(value.trim(), verdict.providers, ticket, resolver)
+        void detectAndSave(cleaned, verdict.providers, ticket, resolver)
         return
       }
       setPhase({ kind: 'choice', providers: verdict.providers })
@@ -453,7 +465,7 @@ export function ApiKeyOne({
   }
 
   const onSave = async (): Promise<void> => {
-    const secret = draft.trim()
+    const secret = cleanKeyInput(draft)
     if (!secret) {
       nextTicket()
       setPhase({ kind: 'error', message: 'Paste a key above to save it.' })
@@ -558,15 +570,17 @@ export function ApiKeyOne({
         value={draft}
         onChange={(event) => {
           const value = event.target.value
-          if (pasted.current !== null && value.trim() === pasted.current.trim()) return
+          if (pasted.current !== null && cleanKeyInput(value) === pasted.current) return
           pasted.current = null
           setDraft(value)
           nextTicket()
           setPhase({ kind: 'idle' })
         }}
         onPaste={(event) => {
-          const text = event.clipboardData?.getData('text') ?? ''
-          if (!text.trim()) return
+          const raw = event.clipboardData?.getData('text') ?? ''
+          const text = cleanKeyInput(raw)
+          if (!text) return
+          event.preventDefault?.()
           pasted.current = text
           onKeyChange(text)
         }}
@@ -625,7 +639,7 @@ export function ApiKeyOne({
                   'border-[var(--cl-border)] bg-white/[0.03] px-2.5 py-1 text-[11px] ' +
                   'text-[color:var(--cl-foreground)] hover:border-[var(--cl-primary)] hover:bg-white/[0.06]'
                 }
-                onClick={() => void verifyAndSave(id, draft.trim(), nextTicket())}
+                onClick={() => void verifyAndSave(id, cleanKeyInput(draft), nextTicket())}
               >
                 <ProviderMark id={id} />
                 {PROVIDERS[id].label}

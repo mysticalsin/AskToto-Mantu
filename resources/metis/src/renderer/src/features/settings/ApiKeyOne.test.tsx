@@ -672,4 +672,26 @@ describe('ApiKeyOne', () => {
       expect.objectContaining({ providerModels: expect.objectContaining({ openai: 'gpt-4o-mini' }) })
     )
   })
+
+  it('calls preventDefault on paste and strips quotes/Bearer prefix so the key is never doubled', async () => {
+    const ui = mount({
+      detectKey: async (key) => ({
+        ok: true,
+        provider: 'deepseek',
+        models: ['deepseek-v4-flash', 'deepseek-v4-pro'],
+        defaultModel: 'deepseek-v4-flash'
+      })
+    })
+    const preventDefault = vi.fn()
+    await ui.input().props.onPaste({
+      preventDefault,
+      clipboardData: { getData: () => `"Bearer ${shared}\n"` }
+    })
+    await flush()
+    expect(preventDefault).toHaveBeenCalledTimes(1)
+    expect(ui.detectKey).toHaveBeenCalledWith(shared)
+    expect(ui.saveKey).toHaveBeenCalledWith('deepseek', shared)
+    expect(ui.patch).toHaveBeenCalledWith({ provider: 'deepseek' })
+    expect(ui.view().text).toContain('Works ✓')
+  })
 })

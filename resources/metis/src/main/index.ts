@@ -9072,14 +9072,20 @@ function registerIpc(): void {
     const height = typeof payload?.height === 'number' && Number.isFinite(payload.height) ? payload.height : BAR_HEIGHT
     resizeTo(height)
   })
+  const openSurfaceFromSettings = (): void => {
+    cancelOverlayLeavePark()
+    overlayCursorWatchHovering = false
+    overlayCursorWatchHeldCursor = null
+    lastBarHeight = Math.max(lastBarHeight, 560)
+  }
   ipcMain.handle(IPC.windowMode, (e, mode: unknown) => {
     assertMainWindow(e)
     if (mode === 'settings') applySettingsSurface()
     else {
       if (settingsSurfaceOpen()) leaveSettingsSurface()
-      // History or another surface took over from Settings: stay open.
+      // History or Mantu Intelligence took over from Settings: stay open.
       if (mode === 'surface') applyOverlayChrome({ type: 'surface-open' })
-      if (mode === 'surface') lastBarHeight = Math.max(lastBarHeight, 288)
+      if (mode === 'surface') openSurfaceFromSettings()
       setWindowMode()
     }
     noteOverlay('settings')

@@ -1918,9 +1918,15 @@ export function App(): JSX.Element {
         navigationGuard={navigationGuard}
         onOpenIntelligence={() => {
           brainReturnViewRef.current = 'settings'
+          setMinimized(false)
+          setCollapsed(false)
           setView('brain')
         }}
-        onOpenHistory={() => setView('history')}
+        onOpenHistory={() => {
+          setMinimized(false)
+          setCollapsed(false)
+          setView('history')
+        }}
         onOpenMeeting={(file) => void openPastMeeting(file)}
       />
     )
