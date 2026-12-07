@@ -147,6 +147,10 @@ const env = {
   ...process.env,
   ASKTOTO_USERDATA: userData,
   ASKTOTO_LOCAL_KEYSTORE: '1',
+  // A packaged build with no Entra config fails closed (auth-enforcement.ts, F-01): settings:set returns the
+  // settings unchanged, so asrEngine would never stick. This scripted launch on a throwaway profile is the
+  // documented opt-out; the shipped package itself is untouched.
+  ASKTOTO_ALLOW_NO_SSO: '1',
   ELECTRON_DISABLE_SECURITY_WARNINGS: 'true'
 }
 for (const key of Object.keys(env)) if (/_API_KEY$/i.test(key)) delete env[key]
