@@ -259,13 +259,34 @@ function savedKeyRow(args: {
   )
 }
 
+const OUTER_QUOTE_PAIRS: readonly [string, string][] = [
+  ['"', '"'],
+  ["'", "'"],
+  ['`', '`'],
+  ['\u201C', '\u201D'],
+  ['\u2018', '\u2019'],
+  ['\u00AB', '\u00BB']
+]
+
+function stripOuterQuotes(value: string): string {
+  for (const [open, close] of OUTER_QUOTE_PAIRS) {
+    if (value.length >= 2 && value.startsWith(open) && value.endsWith(close)) {
+      return value.slice(open.length, -close.length).trim()
+    }
+  }
+  return value
+}
+
 function cleanKeyInput(raw: string): string {
   let text = raw.replace(/[\r\n\u200B-\u200D\uFEFF]/g, '').trim()
-  if ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'"))) {
-    text = text.slice(1, -1).trim()
-  }
-  if (/^bearer\s+/i.test(text)) {
-    text = text.replace(/^bearer\s+/i, '').trim()
+  for (let i = 0; i < 3; i++) {
+    const before = text
+    text = stripOuterQuotes(text)
+    if (/^bearer\s+/i.test(text)) {
+      text = text.replace(/^bearer\s+/i, '').trim()
+    }
+    text = stripOuterQuotes(text)
+    if (text === before) break
   }
   return text
 }
