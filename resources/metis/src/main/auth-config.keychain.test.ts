@@ -39,12 +39,14 @@ const SECRET = '00000000-0000-4000-8000-00000000000b'
 const AZURE_ENV = ['AZURE_CLIENT_ID', 'AZURE_TENANT_ID', 'ASKTOTO_ALLOWED_DOMAIN', 'ASKTOTO_REQUIRE_AUTH']
 
 describe('Keychain Entra config (FR-1)', () => {
+  const REAL_PLATFORM = process.platform
   let ud: string
   let savedEnv: Record<string, string | undefined>
   let savedKeystore: string | undefined
   let calls: string[]
 
   beforeEach(async () => {
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
     ud = mkdtempSync(join(tmpdir(), 'asktoto-keychain-'))
     ;(app.getPath as ReturnType<typeof vi.fn>).mockImplementation((name: string) =>
       name === 'userData' ? ud : join(ud, name)
@@ -81,6 +83,7 @@ describe('Keychain Entra config (FR-1)', () => {
     else process.env.ASKTOTO_LOCAL_KEYSTORE = savedKeystore
     const keychain = await import('./auth-keychain')
     keychain.setKeychainReaderForTests(() => null)
+    Object.defineProperty(process, 'platform', { value: REAL_PLATFORM, configurable: true })
     vi.restoreAllMocks()
   })
 
@@ -517,6 +520,7 @@ describe('execFileSyncNoShellOutput', () => {
 })
 
 describe('FR-2 — env and Keychain sign-in do not write auth-lkg-config.json', () => {
+  const REAL_PLATFORM = process.platform
   const CLIENT = '00000000-0000-4000-8000-000000000001'
   const TENANT = '00000000-0000-4000-8000-000000000002'
   const MANAGED_CLIENT = '00000000-0000-4000-8000-000000000003'
@@ -527,6 +531,7 @@ describe('FR-2 — env and Keychain sign-in do not write auth-lkg-config.json', 
   let savedKeystore: string | undefined
 
   beforeEach(async () => {
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
     vi.resetModules()
     ud = mkdtempSync(join(tmpdir(), 'asktoto-auth-lkg-source-'))
     const readProfilePath = (name: string): string => (name === 'userData' ? ud : join(ud, name))
@@ -553,6 +558,7 @@ describe('FR-2 — env and Keychain sign-in do not write auth-lkg-config.json', 
     else process.env.ASKTOTO_LOCAL_KEYSTORE = savedKeystore
     const keychain = await import('./auth-keychain')
     keychain.setKeychainReaderForTests(() => null)
+    Object.defineProperty(process, 'platform', { value: REAL_PLATFORM, configurable: true })
     vi.restoreAllMocks()
   })
 

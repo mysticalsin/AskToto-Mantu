@@ -105,7 +105,7 @@ function productHits(): string[] {
   }
   const hits: string[] = []
   for (const file of files) {
-    const rel = relative(root, file)
+    const rel = relative(root, file).replace(/\\/g, '/')
     if (rel === source('scripts/meeting-bot-mars-recruiting-removal.contract.test', 'ts')) continue
     if (rel === 'docs/qa/BUG-LEDGER.md') continue
     const migration = rel === source('src/shared/settings-migrations', 'ts')

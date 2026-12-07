@@ -23,7 +23,7 @@ const OLD_RUNTIME_FILE_CAP = 4096
 const roots: string[] = []
 
 afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })))
 })
 
 function profileBytes(): Buffer {
@@ -78,6 +78,8 @@ async function writeInventory(inventory: PackageInventoryV1, profile: Buffer): P
   roots.push(root)
   await writeFile(join(root, 'speech-pack-profile.json'), profile)
   await writeFile(join(root, 'package-inventory.json'), JSON.stringify(inventory))
+  const targets: Array<{ full: string; seed: number }> = []
+  const dirs = new Set<string>()
   for (const file of inventory.coreFiles) {
     if (file.path === 'speech-pack-profile.json') continue
     if (file.path.split('/').some((part) => !part || part === '.' || part === '..')) continue
@@ -85,8 +87,12 @@ async function writeInventory(inventory: PackageInventoryV1, profile: Buffer): P
     const rel = relative(root, full)
     if (!rel || rel.startsWith('..') || isAbsolute(rel)) continue
     const seed = Number(file.path.match(/-(\d+)\.(?:js|md)$/)?.[1])
-    await mkdir(dirname(full), { recursive: true })
-    await writeFile(full, coreBody(seed))
+    dirs.add(dirname(full))
+    targets.push({ full, seed })
+  }
+  await Promise.all([...dirs].map((dir) => mkdir(dir, { recursive: true })))
+  for (let start = 0; start < targets.length; start += 64) {
+    await Promise.all(targets.slice(start, start + 64).map(({ full, seed }) => writeFile(full, coreBody(seed))))
   }
   return root
 }
@@ -150,7 +156,7 @@ describe('packaged lean inventory verifier', () => {
       status: 'invalid',
       reason: 'inventory-invalid'
     })
-  })
+  }, 90_000)
 
   it('property: every in-ceiling inventory the packager accepts verifies, and a drifted identity does not', async () => {
     const profile = profileBytes()

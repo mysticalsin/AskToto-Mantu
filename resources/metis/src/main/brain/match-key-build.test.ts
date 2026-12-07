@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -58,7 +58,7 @@ describe('match-key build and prewarm', () => {
 
   beforeEach(() => {
     resetMatchKeyCacheForTests()
-    folder = mkdtempSync(join(tmpdir(), 'asktoto-match-keys-'))
+    folder = realpathSync.native(mkdtempSync(join(tmpdir(), 'asktoto-match-keys-')))
     s = settingsFor(folder)
     calls.person = 0
     calls.slugs = 0
@@ -170,7 +170,7 @@ describe('match-key build and prewarm', () => {
     expect(live[0].ms).toBe(PREWARM_QUIET_MS)
     const before = calls.person
     live[0].run()
-    await vi.waitFor(() => expect(getMatchKeyCache().has(personDir(s))).toBe(true))
+    await vi.waitFor(() => expect(getMatchKeyCache().has(personDir(s))).toBe(true), { timeout: 10_000 })
     expect(calls.person - before).toBe(4)
     const afterRebuild = calls.person
     const { matched } = await buildBrainContext(s, 'what did Chen Wei say?')
