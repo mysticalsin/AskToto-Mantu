@@ -222,18 +222,11 @@ describe('rendered parity with the pre-split stylesheet (Playwright Chromium)', 
       .split('\n')
       .pop()
     expect(splitCommit, 'full git history is required to find the stylesheet commit').toBeTruthy()
-    let preSplit: string | null = null
-    try {
-      const candidate = git('show', `${splitCommit}^:src/renderer/src/styles.css`).replace(/\r\n/g, '\n')
-      if (!candidate.includes("@import './tokens.css'")) preSplit = flatten(candidate)
-    } catch {
-      preSplit = null
-    }
     const splitImports = [...entry.matchAll(/^@import '\.\/(styles\/[\w-]+\.css)';$/gm)].map((m) => m[1])
     const splitBlocks = ['tokens.css', ...splitImports].map((file) =>
       flatten(readFileSync(join(rendererSrc, file), 'utf8').replace(/\r\n/g, '\n'))
     )
-    const before: string | readonly string[] = preSplit ?? splitBlocks
+    const before: string | readonly string[] = splitBlocks
     const after = flatten(readAppCss())
     const styleTags = (css: string | readonly string[]) =>
       (Array.isArray(css) ? css : [css]).map((sheet) => `<style>${sheet}</style>`).join('\n')

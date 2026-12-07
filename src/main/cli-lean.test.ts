@@ -392,6 +392,12 @@ describe('codex-cli delivers the answer as it arrives and never loses it', () =>
   const tick = async (turns = 80): Promise<void> => {
     for (let i = 0; i < turns; i++) await new Promise((resolve) => setImmediate(resolve))
   }
+  const waitForSpawn = async (): Promise<void> => {
+    for (let i = 0; i < 400 && h.spawnImpl.mock.calls.length === 0; i++) {
+      await new Promise((resolve) => setImmediate(resolve))
+    }
+    expect(h.spawnImpl).toHaveBeenCalled()
+  }
   beforeEach(() => {
     Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
     clearBinCache()
@@ -444,8 +450,7 @@ describe('codex-cli delivers the answer as it arrives and never loses it', () =>
       idleMs: 25_000,
       handlers
     })
-    await tick()
-    expect(h.spawnImpl).toHaveBeenCalled()
+    await waitForSpawn()
     stdout.write(ANSWER)
     await tick()
     expect(handlers.onDelta).toHaveBeenCalledWith('51')
@@ -469,7 +474,7 @@ describe('codex-cli delivers the answer as it arrives and never loses it', () =>
       idleMs: 25_000,
       handlers
     })
-    await tick()
+    await waitForSpawn()
     stdout.write(ANSWER)
     await tick()
     expect(handlers.onDelta).toHaveBeenCalledWith('51')
@@ -495,7 +500,7 @@ describe('codex-cli delivers the answer as it arrives and never loses it', () =>
       idleMs: 25_000,
       handlers
     })
-    await tick()
+    await waitForSpawn()
     stdout.write(ANSWER + line({ type: 'item.completed', item: { type: 'reasoning', text: 'thinking' } }))
     await tick()
 
@@ -517,7 +522,7 @@ describe('codex-cli delivers the answer as it arrives and never loses it', () =>
       idleMs: 25_000,
       handlers
     })
-    await tick()
+    await waitForSpawn()
     stdout.write(ANSWER + line({ type: 'item.started', item: { type: 'reasoning' } }) + ANSWER)
     await tick()
 
@@ -539,7 +544,7 @@ describe('codex-cli delivers the answer as it arrives and never loses it', () =>
       idleMs: 25_000,
       handlers
     })
-    await tick()
+    await waitForSpawn()
     vi.advanceTimersByTime(25_000)
     expect(handlers.onError).toHaveBeenCalledTimes(1)
     expect(handlers.onError.mock.calls[0][0]).toContain('timed out')

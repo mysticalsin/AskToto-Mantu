@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-const read = (name: string): string => readFileSync(join(__dirname, name), 'utf8')
+const read = (name: string): string => readFileSync(join(__dirname, name), 'utf8').replace(/\r\n/g, '\n')
 
 describe('sandbox acceptance stop label', () => {
   it('looks for the End meeting & get summary control and keeps Bar stop labels consistent', () => {
