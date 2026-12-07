@@ -1,3 +1,5 @@
+Licensed model: superwhisper/s1-mini-GGUF (revision 34add00a48a2e5d24e5a4ee5405a99620a3a240c)
+Source: https://huggingface.co/superwhisper/s1-mini-GGUF
 
                                  Apache License
                            Version 2.0, January 2004

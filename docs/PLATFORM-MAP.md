@@ -119,4 +119,9 @@ flowchart LR
 
 - Settings panel bug → section code in `src/renderer/src/features/settings/**`, shared primitives in
   `src/renderer/src/ui/**`, and the compatibility export at `src/renderer/src/components/Settings.tsx`.
+- Teams meeting consent notice and transcript sync → `src/main/teams-chat-notice.ts` (bilingual EN-first
+  Graph chat notice and logo attachment), `src/main/teams-transcript-sync.ts` (one-click Graph transcript
+  import into Meetings), and `src/main/ipc/teams-ipc.ts` (IPC handlers).
+- Lean per-architecture DMG packaging → `scripts/lean-release.mjs`, `electron-builder.yml` (plain white
+  `dmg.backgroundColor`), and `scripts/check-lean-package.mjs`.
 - "How does it ship" → Windows: the Intune package (feature 002); a self-updating channel needs a Mantu-hosted feed first.
