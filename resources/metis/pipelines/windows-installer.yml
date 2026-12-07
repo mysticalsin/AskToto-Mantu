@@ -20,7 +20,26 @@
 # and let this pipeline use it (the first run asks: Permit). It is checked against the manifest's sha256
 # before anything else runs.
 #
+# SSO (PLATFORM-FR-12): a packaged build with no Entra config is walled, so the run needs the build-time triple
+# METIS_SSO_CLIENT_ID / METIS_SSO_TENANT_ID / METIS_SSO_ALLOWED_DOMAIN (electron.vite.config.ts embeds it).
+# A manual run takes it from the three run parameters; a run left blank (the main trigger included) falls back to
+# pipeline variables of the same names (Edit → Variables). No ID is stored in the repo. Missing → fail at step one.
+#
 # Version: package.json's version, unchanged (the release process bumps it).
+
+parameters:
+  - name: ssoClientId
+    displayName: Entra app (client) ID (blank = pipeline variable METIS_SSO_CLIENT_ID)
+    type: string
+    default: ' '
+  - name: ssoTenantId
+    displayName: Entra tenant ID (blank = pipeline variable METIS_SSO_TENANT_ID)
+    type: string
+    default: ' '
+  - name: ssoAllowedDomain
+    displayName: Allowed sign-in domain (blank = pipeline variable METIS_SSO_ALLOWED_DOMAIN, else mantu.com)
+    type: string
+    default: ' '
 
 trigger:
   branches:
@@ -56,6 +75,28 @@ jobs:
       - checkout: self
         fetchDepth: 1
         lfs: false
+
+      # Run parameter first, then the pipeline variable of the same name. The result is set as a job variable,
+      # which every later step (npm run dist:win above all) sees as an environment variable.
+      - pwsh: |
+          $ErrorActionPreference = 'Stop'
+          function Pick($param, $fallback) { if ($param.Trim()) { $param.Trim() } elseif ($fallback) { $fallback.Trim() } else { '' } }
+          $client = Pick $env:P_CLIENT $env:METIS_SSO_CLIENT_ID
+          $tenant = Pick $env:P_TENANT $env:METIS_SSO_TENANT_ID
+          $domain = (Pick $env:P_DOMAIN $env:METIS_SSO_ALLOWED_DOMAIN) -replace '^@', ''
+          if (-not $domain) { $domain = 'mantu.com' }
+          $guid = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+          if ($client -notmatch $guid) { Write-Host '##vso[task.logissue type=error]Entra client ID missing or not a GUID: fill the run parameter or the METIS_SSO_CLIENT_ID pipeline variable.'; exit 1 }
+          if ($tenant -notmatch $guid) { Write-Host '##vso[task.logissue type=error]Entra tenant ID missing or not a single-tenant GUID: fill the run parameter or the METIS_SSO_TENANT_ID pipeline variable.'; exit 1 }
+          Write-Host "##vso[task.setvariable variable=METIS_SSO_CLIENT_ID]$client"
+          Write-Host "##vso[task.setvariable variable=METIS_SSO_TENANT_ID]$tenant"
+          Write-Host "##vso[task.setvariable variable=METIS_SSO_ALLOWED_DOMAIN]$domain"
+          Write-Host "SSO triple set (allowed domain: $domain)."
+        displayName: SSO build-time config
+        env:
+          P_CLIENT: ${{ parameters.ssoClientId }}
+          P_TENANT: ${{ parameters.ssoTenantId }}
+          P_DOMAIN: ${{ parameters.ssoAllowedDomain }}
 
       - task: NodeTool@0
         displayName: Node 22.22.3 (package.json engines)
