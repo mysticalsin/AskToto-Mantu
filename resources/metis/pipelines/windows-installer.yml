@@ -14,7 +14,7 @@
 #     (Win32 app), which SmartScreen does not check, or sign it once Mantu has a certificate.
 #
 # ONE-TIME SETUP: the reviewed Windows FFmpeg binary is not in git (only resources/ffmpeg/manifest.json is),
-# and the FFmpeg-Builds autobuild archive the manifest names has been deleted upstream (404). Upload the
+# and FFmpeg-Builds deletes dated builds and replaces `latest`, so no URL keeps serving it. Upload the
 # reviewed ffmpeg.exe once as a secure file (Pipelines → Library → Secure files) named exactly:
 #   ffmpeg-win32-x64.exe
 # and let this pipeline use it (the first run asks: Permit). It is checked against the manifest's sha256

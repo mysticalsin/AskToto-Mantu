@@ -37,10 +37,10 @@ and their licenses.
 - **Publisher**: FFmpeg project
 - **macOS (7.1.1)**: GNU Lesser General Public License v2.1 or later (LGPL-2.1-or-later), self-built with
   `--disable-gpl --disable-nonfree`; licence text `resources/ffmpeg/LICENSE.LGPL-2.1.txt`.
-- **Windows (n8.1.3-36-ge22a4510c9)**: GNU Lesser General Public License v3 or later (LGPL-3.0-or-later),
+- **Windows (n8.1.4-4-g49be4137df)**: GNU Lesser General Public License v3 or later (LGPL-3.0-or-later),
   the FFmpeg-Builds win64 LGPL static build (`--enable-version3`, no `--enable-gpl`, no `--enable-nonfree`);
   licence texts `resources/ffmpeg/LICENSE.LGPL-3.0.txt` and the GPL-3.0 it supplements,
-  `resources/ffmpeg/LICENSE.GPL-3.0.txt`. Source: the FFmpeg repository at commit `e22a4510c9`; the exact
+  `resources/ffmpeg/LICENSE.GPL-3.0.txt`. Source: the FFmpeg repository at commit `49be4137df`; the exact
   archive and its SHA-256 are recorded in `resources/ffmpeg/manifest.json`.
 - **Both**: `ffmpeg -L` output confirms LGPL terms (checked by `scripts/check-ffmpeg-sidecar.mjs`).
 - **Used for**: streaming, bounded-memory decode/resample of imported recordings to 16 kHz mono PCM.
