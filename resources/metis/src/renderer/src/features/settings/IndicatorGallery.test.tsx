@@ -26,9 +26,10 @@ function renderGallery(
 }
 
 describe('IndicatorGallery (V7)', () => {
-  it('renders all 9 presence cards in a 3x3 grid with Test pulse, new toggles, and zero em dashes or codenames', () => {
+  it('renders all 10 presence cards with Top Notch, Test pulse, new toggles, and zero em dashes or codenames', () => {
     const html = renderGallery()
-    expect(INDICATOR_STYLE_CARDS).toHaveLength(9)
+    expect(INDICATOR_STYLE_CARDS).toHaveLength(10)
+    expect(INDICATOR_STYLE_CARDS.some((c) => c.id === 'notch' && c.title === 'Top Notch')).toBe(true)
     for (const card of INDICATOR_STYLE_CARDS) {
       expect(html).toContain(`data-indicator-card="${card.id}"`)
       expect(html).toContain(`data-indicator-preview="${card.id}"`)
@@ -81,7 +82,8 @@ describe('IndicatorGallery (V7)', () => {
         dictation: {
           ...DEFAULT_DICTATION_SETTINGS,
           smartLinks: [{ trigger: 'my calendar', label: 'Calendar', url: 'https://cal.example.com' }],
-          voiceSnippets: [{ trigger: 'intro', expansion: 'Thanks for reaching out.' }]
+          voiceSnippets: [{ trigger: 'intro', expansion: 'Thanks for reaching out.' }],
+          customSpokenRules: [{ id: 'r1', spoken: 'q four', written: 'Q4', enabled: true }]
         },
         disabled: false,
         managed: false,
@@ -93,6 +95,11 @@ describe('IndicatorGallery (V7)', () => {
     expect(html).toContain('Audio quality alerts')
     expect(html).toContain('Smart spacing and casing')
     expect(html).toContain('Smart auto-lists')
+    expect(html).toContain('Fast streaming pre-decode')
+    expect(html).toContain('Continuous hands-free (HotMic)')
+    expect(html).toContain('Fact-guarded AI polish')
+    expect(html).toContain('Custom spoken rules')
+    expect(html).toContain('q four -&gt; Q4')
     expect(html).toContain('Formatting style')
     expect(html).toContain('Email sign-off')
     expect(html).toContain('Transform highlighted text')

@@ -12,8 +12,8 @@ export const START_ALERT_WINDOW_MS = 10_000
 const TOO_LATE_MS = -30_000
 // A landing past the 30 s grace still reminds until this far past the start, matching late-join recovery.
 const LATE_JOIN_MS = 60_000
-/** 5-minute external pre-meeting recap lead window (T - 5 min down to T - 1 min). */
-export const EXTERNAL_PREBRIEF_LEAD_MS = 5 * 60_000
+/** 10-minute external pre-meeting recap lead window (T - 10 min down to T - 1 min), aligned with Coach T-10 brief. */
+export const EXTERNAL_PREBRIEF_LEAD_MS = 10 * 60_000
 export const EXTERNAL_PREBRIEF_FLOOR_MS = 60_000
 
 const START_ALERT_TITLE = 'Meeting starting now'

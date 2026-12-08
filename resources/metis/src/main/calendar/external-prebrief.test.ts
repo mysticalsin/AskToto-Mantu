@@ -94,7 +94,10 @@ describe('buildExternalPreBrief', () => {
         followUps: ['Send updated SOW', 'Share SOC2 report']
       },
       win: 'Delivered 40% faster deployment for a similar bank.',
-      fallbackLine: null
+      fallbackLine: null,
+      suggestedTemplate: { id: 'topics', name: 'Topics' },
+      filingTarget: null,
+      recentMemos: []
     })
   })
 

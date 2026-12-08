@@ -2325,7 +2325,7 @@ export function App(): JSX.Element {
         <ExternalPreBriefPopup
           payload={externalPreBrief}
           onDismiss={dismissExternalPreBrief}
-          onOpenCoach={openExternalPreBriefCoach}
+          onOpenCoach={openExternalPreBriefCoach} onStartListen={() => { dismissExternalPreBrief(); toggleListen() }}
           stealth={hiddenFromScreenShare(settings?.contentProtection)}
           overlayHidden={isExternalPreBriefOverlayHidden({
             overlayPeeked: Boolean(overlayPeeked),

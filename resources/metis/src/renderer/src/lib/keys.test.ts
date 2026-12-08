@@ -49,6 +49,18 @@ describe('keys — Windows', () => {
   })
 })
 
+describe('keys — Linux', () => {
+  it('renders Ctrl/Alt/Super/Enter word tokens instead of macOS glyphs', async () => {
+    const { displayAccelerator, accelLabel, isMac, isLinux, deviceOsLabel } = await loadKeys('Linux x86_64')
+    expect(isMac).toBe(false)
+    expect(isLinux).toBe(true)
+    expect(deviceOsLabel).toBe('Linux')
+    expect(displayAccelerator('CommandOrControl+Shift+S')).toBe('Ctrl+Shift+S')
+    expect(displayAccelerator('Super+Option+Return')).toBe('Super+Alt+Enter')
+    expect(accelLabel('CommandOrControl+Shift+S')).toBe('Ctrl+Shift+S')
+  })
+})
+
 describe('keys — edge cases', () => {
   it('empty accelerator returns empty string on both helpers', async () => {
     const { displayAccelerator, accelLabel } = await loadKeys('Win32')

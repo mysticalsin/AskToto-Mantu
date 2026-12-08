@@ -25,6 +25,24 @@ describe('isAudioOrVideoMagic', () => {
     expect(isAudioOrVideoMagic(Buffer.from('#!AMR\n'))).toBe(true)
     expect(isAudioOrVideoMagic(bytes(0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0))).toBe(true)
     expect(isAudioOrVideoMagic(bytes(0xff, 0xfb, 0x90, 0x00))).toBe(true)
+    // Additional audio/video containers (Apple CAF, AVI, WavPack, APE, AU, AC-3, MPEG-TS, QuickTime moov, DSS)
+    expect(isAudioOrVideoMagic(Buffer.from('caff\x00\x01\x00\x00'))).toBe(true)
+    const avi = Buffer.alloc(12)
+    avi.write('RIFF', 0)
+    avi.write('AVI ', 8)
+    expect(isAudioOrVideoMagic(avi)).toBe(true)
+    expect(isAudioOrVideoMagic(Buffer.from('wvpk\x00\x00'))).toBe(true)
+    expect(isAudioOrVideoMagic(Buffer.from('MAC \x00\x00'))).toBe(true)
+    expect(isAudioOrVideoMagic(Buffer.from('.snd\x00\x00'))).toBe(true)
+    expect(isAudioOrVideoMagic(bytes(0x0b, 0x77, 0x00, 0x00))).toBe(true)
+    const ts = Buffer.alloc(192)
+    ts[0] = 0x47
+    ts[188] = 0x47
+    expect(isAudioOrVideoMagic(ts)).toBe(true)
+    const moov = Buffer.alloc(8)
+    moov.write('moov', 4)
+    expect(isAudioOrVideoMagic(moov)).toBe(true)
+    expect(isAudioOrVideoMagic(Buffer.from('\x02ds2\x00\x00'))).toBe(true)
   })
 
   it('refuses executables, HTML, PDF, and empty blobs', () => {

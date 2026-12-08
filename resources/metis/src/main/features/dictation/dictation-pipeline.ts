@@ -11,7 +11,12 @@
  */
 import { formatSpokenNumbers } from '@shared/inverse-text-normalisation'
 import { detectLanguage as detectUtterance } from '@shared/lang-id'
-import type { DictationPolishLevels, SmartLinkRule, VoiceSnippetRule } from '@shared/dictation-options'
+import type {
+  CustomSpokenRule,
+  DictationPolishLevels,
+  SmartLinkRule,
+  VoiceSnippetRule
+} from '@shared/dictation-options'
 import { repairCollapsedRuns, repairFragmentedWords, repairSeamCasing } from './asr-seam-repair'
 import { cleanupDictationText, collapseWhitespace, verifyNoInvention } from './dictation-cleanup'
 import { isEmptyOrRecognizerSentinel, stripRecognizerMarkers } from './dictation-gate'
@@ -34,6 +39,7 @@ import { applySmartAutoLists } from './smart-lists'
 import { applySmartInsertionSpacing, type SurroundingContext } from './smart-spacing'
 import { applySpokenCommands } from './spoken-commands'
 import { applySurfacePolish, resolvePolishLevel, type AppSurface } from './surface-polish'
+import { boostDomainVocabulary } from './vocab-boost'
 
 export { FINISHING_BUDGET_MS, raceFinishingBudget, type FinishingBudgetMode }
 
@@ -93,6 +99,12 @@ export interface DictationPipelineOptions {
   seamRepair?: boolean
   /** C6: Format spoken ordinal and numbered lists into numbered lines. Opt-in (default: false). */
   autoLists?: boolean
+  /** User-defined spoken-to-written rules applied safely on word boundaries. */
+  customSpokenRules?: readonly CustomSpokenRule[]
+  /** Domain dictionary terms for split-token and near-homophone ASR repair. */
+  vocabularyTerms?: readonly string[]
+  /** Brain entity names for domain vocabulary boosting. */
+  brainEntities?: readonly string[]
 }
 
 /** Names `formatSpokenNumbers` understands. Any other pinned code is passed through so it is left unwritten. */
@@ -160,13 +172,36 @@ function spokenNumberLanguage(code: string, text: string): string | undefined {
   return pinned
 }
 
+let pendingRuntimeKnownTerms: readonly string[] = []
+
+/** Registers canonical domain terms applied during runtime refine so boundary guards permit them. */
+export function registerPendingKnownTerms(terms: readonly string[]): void {
+  pendingRuntimeKnownTerms = terms
+}
+
 export function runDictationPipeline(raw: string, options: DictationPipelineOptions = {}): DictationPipelineResult {
+  const runtimeTerms = pendingRuntimeKnownTerms
+  pendingRuntimeKnownTerms = []
   if (isEmptyOrRecognizerSentinel(raw)) return { kind: 'dropped', reason: raw.trim() ? 'wrapper' : 'empty' }
-  const knownTerms = collectKnownTerms(options)
+  const knownTerms = collectKnownTerms(options, runtimeTerms)
   const stripped = stripRecognizerMarkers(raw)
   const repaired = refineSpoken(stripped, options.refine, knownTerms)
-  const language = resolveLanguage(repaired, options.language)
-  const spoken = formatSpokenNumbers(repaired, spokenNumberLanguage(language.code, repaired))
+  const boosted =
+    (options.vocabularyTerms && options.vocabularyTerms.length > 0) ||
+    (options.brainEntities && options.brainEntities.length > 0)
+      ? boostDomainVocabulary(repaired, {
+          dictionary: options.vocabularyTerms,
+          brainEntities: options.brainEntities
+        })
+      : repaired
+  const language = resolveLanguage(boosted, options.language)
+  const spoken = formatSpokenNumbers(
+    boosted,
+    spokenNumberLanguage(language.code, boosted),
+    options.customSpokenRules && options.customSpokenRules.length > 0
+      ? { customSpokenRules: options.customSpokenRules }
+      : undefined
+  )
   const cleaned = cleanupDictationText(spoken, language.code)
   const baseCorrected = verifyNoInvention(spoken, cleaned) ? cleaned : collapseWhitespace(spoken)
   // Nothing left but punctuation or fillers: a silent or near-empty capture inserts nothing.
@@ -260,11 +295,26 @@ export function runDictationPipeline(raw: string, options: DictationPipelineOpti
   return { kind: 'text', text: corrected, revisions: { raw, corrected }, language }
 }
 
-function collectKnownTerms(options: DictationPipelineOptions): readonly string[] | undefined {
+function collectKnownTerms(
+  options: DictationPipelineOptions,
+  extra: readonly string[] = []
+): readonly string[] | undefined {
   const learned = options.learnedCasing ?? []
   const visible = options.visibleNames ?? []
-  if (learned.length === 0 && visible.length === 0) return undefined
-  return [...learned, ...visible]
+  const vocab = options.vocabularyTerms ?? []
+  const brain = options.brainEntities ?? []
+  const ruleWritten = (options.customSpokenRules ?? []).filter((r) => r.enabled !== false).map((r) => r.written)
+  if (
+    learned.length === 0 &&
+    visible.length === 0 &&
+    vocab.length === 0 &&
+    brain.length === 0 &&
+    ruleWritten.length === 0 &&
+    extra.length === 0
+  ) {
+    return undefined
+  }
+  return [...learned, ...visible, ...vocab, ...brain, ...ruleWritten, ...extra]
 }
 
 function refineSpoken(

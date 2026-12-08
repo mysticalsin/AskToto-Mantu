@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { isSafeAccelerator } from './accelerator'
+import { adaptAcceleratorForPlatform, isSafeAccelerator } from './accelerator'
 import { DEFAULT_SHORTCUTS } from './ipc'
 
 /**
@@ -62,5 +62,20 @@ describe('registerShortcuts refuses an unsafe stored accelerator (MQA-184)', () 
   it('surfaces the rejection in the Settings failures banner instead of failing silently (MQA-184)', () => {
     const guardIdx = registerShortcuts.indexOf('isSafeAccelerator(accel)')
     expect(registerShortcuts.slice(guardIdx, guardIdx + 300)).toContain('shortcutFailures.push({ action, accel })')
+  })
+})
+
+describe('adaptAcceleratorForPlatform', () => {
+  it('adapts Windows Super bindings to CommandOrControl on macOS', () => {
+    expect(adaptAcceleratorForPlatform('Super+Shift+S', 'darwin')).toBe('CommandOrControl+Shift+S')
+    expect(adaptAcceleratorForPlatform('Option+Left', 'darwin')).toBe('Alt+Left')
+    expect(adaptAcceleratorForPlatform('Control+Command+A', 'darwin')).toBe('Control+Command+A')
+  })
+
+  it('adapts macOS Command and Control+Command bindings safely on Windows and Linux', () => {
+    expect(adaptAcceleratorForPlatform('Command+Shift+S', 'win32')).toBe('CommandOrControl+Shift+S')
+    expect(adaptAcceleratorForPlatform('Control+Command+A', 'win32')).toBe('Control+Alt+A')
+    expect(adaptAcceleratorForPlatform('Control+Command+A', 'linux')).toBe('Control+Alt+A')
+    expect(adaptAcceleratorForPlatform('Option+Shift+H', 'win32')).toBe('Alt+Shift+H')
   })
 })

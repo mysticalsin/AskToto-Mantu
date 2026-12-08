@@ -25,6 +25,7 @@
 .hud-sliver,
 .hud-chamfer,
 .hud-pip,
+.hud-notch-drop,
 .hud-notch-ears,
 .hud-poof {
   display: none;
@@ -153,11 +154,12 @@
   color: var(--color-hud-warn);
 }
 
-/* Shared chromeless reset for V3/V4 minimalist shapes */
+/* Shared chromeless reset for V3/V4/Top Notch minimalist shapes */
 .hud[data-style='circle'] .hud-core,
 .hud[data-style='sliver'] .hud-core,
 .hud[data-style='chamfer'] .hud-core,
-.hud[data-style='pip'] .hud-core {
+.hud[data-style='pip'] .hud-core,
+.hud[data-style='notch'] .hud-core {
   padding: 0;
   min-height: 0;
   background: transparent;
@@ -188,7 +190,13 @@
 .hud[data-style='pip'] .hud-wave,
 .hud[data-style='pip'] .hud-copy,
 .hud[data-style='pip'] .hud-meta,
-.hud[data-style='pip'] .hud-drop-wrap {
+.hud[data-style='pip'] .hud-drop-wrap,
+.hud[data-style='notch'] .hud-mark,
+.hud[data-style='notch'] .hud-bars,
+.hud[data-style='notch'] .hud-wave,
+.hud[data-style='notch'] .hud-copy,
+.hud[data-style='notch'] .hud-meta,
+.hud[data-style='notch'] .hud-drop-wrap {
   display: none;
 }
 
@@ -430,6 +438,108 @@
   background: var(--color-hud-danger);
 }
 
+/* 10th indicator: Top Notch drop-down (`hudStyle: 'notch'`) - continuous top-attached squircle */
+.hud[data-style='notch'] {
+  align-items: flex-start;
+  justify-content: center;
+  padding: 0;
+  transform: translateY(-6px);
+}
+.hud[data-style='notch'][data-state='starting'],
+.hud[data-style='notch'][data-state='listening'],
+.hud[data-style='notch'][data-state='thinking'],
+.hud[data-style='notch'][data-state='inserting'],
+.hud[data-style='notch'][data-state='done'],
+.hud[data-style='notch'][data-state='failed'] {
+  transform: translateY(0);
+}
+.hud[data-style='notch'] .hud-notch-drop {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 148px;
+  max-width: 244px;
+  height: 36px;
+  padding: 2px 14px 4px;
+  border-radius: 0 0 18px 18px;
+  background: var(--color-hud-surface-strong);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  box-shadow:
+    0 8px 22px var(--color-hud-shadow),
+    inset 1px 0 0 var(--color-hud-border-active),
+    inset -1px 0 0 var(--color-hud-border-active),
+    inset 0 -1px 0 var(--color-hud-border-active);
+  transform-origin: 50% 0%;
+  transition: transform 180ms var(--ease-spring), opacity 150ms ease-out;
+}
+.hud[data-style='notch'][data-state='listening'] .hud-notch-drop {
+  box-shadow:
+    0 8px 24px var(--color-hud-shadow),
+    0 0 14px var(--color-hud-accent-soft),
+    inset 1px 0 0 var(--color-hud-border-active),
+    inset -1px 0 0 var(--color-hud-border-active),
+    inset 0 -1px 0 var(--color-hud-border-active);
+}
+.hud[data-style='notch'][data-dismiss='poof'] .hud-notch-drop {
+  opacity: 0;
+  transform: translateY(-8px) scale(0.88);
+}
+.hud-notch-dot {
+  width: 6.5px;
+  height: 6.5px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--color-hud-accent);
+  box-shadow: 0 0 8px var(--color-hud-accent-glow);
+}
+.hud[data-hands-free='true'] .hud-notch-dot {
+  box-shadow:
+    0 0 0 2px var(--color-hud-surface-strong),
+    0 0 0 3.2px var(--color-hud-accent);
+}
+.hud[data-state='done'] .hud-notch-dot {
+  background: var(--color-hud-success);
+}
+.hud[data-state='failed'] .hud-notch-dot {
+  background: var(--color-hud-danger);
+}
+.hud-notch-wave {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 16px;
+  flex: none;
+}
+.hud-notch-wave i {
+  --h: 0.16;
+  display: block;
+  width: 2px;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(180deg, var(--color-hud-ink) 0%, var(--color-hud-accent) 100%);
+  transform: scaleY(var(--h));
+  will-change: transform;
+}
+.hud[data-state='failed'] .hud-notch-wave i {
+  background: var(--color-hud-warn);
+}
+.hud-notch-preview {
+  min-width: 0;
+  max-width: 152px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--color-hud-ink);
+}
+.hud-notch-preview:empty {
+  display: none;
+}
+
 /* V5: Top Notch Meeting Ears (`meetingNotchEars`) - 420x36 menu-bar strip */
 .hud[data-notch-ears='true'] .hud-notch-ears {
   display: grid;
@@ -551,6 +661,8 @@
   .hud-sliver-actions,
   .hud-chamfer-arc i,
   .hud-pip-core,
+  .hud-notch-drop,
+  .hud-notch-wave i,
   .hud[data-dismiss='poof'] .hud-core,
   .hud[data-dismiss='fade'] {
     transition: none;

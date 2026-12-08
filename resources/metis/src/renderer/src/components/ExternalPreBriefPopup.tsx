@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { Briefcase, CalendarClock, Eye, EyeOff, Sparkles, Users, X } from 'lucide-react'
+import { Briefcase, CalendarClock, Eye, EyeOff, FileText, FolderOpen, Mic, Sparkles, Users, X } from 'lucide-react'
 import type { ExternalPreBriefPayload } from '@shared/external-prebrief'
 import { overlayRestsHidden, type OverlayLayout } from '@shared/overlay-chrome'
 
@@ -7,14 +7,16 @@ export interface ExternalPreBriefPopupProps {
   payload: ExternalPreBriefPayload | null
   onDismiss: () => void
   onOpenCoach: () => void
+  /** Optional 1-click Start Listen directly from the 10-minute pre-call insight card. */
+  onStartListen?: () => void
   /** True when Hide from screen capture (Private view) is enabled. */
   stealth?: boolean
   /** True when the overlay is hidden or parked so the recap hides in sync. */
   overlayHidden?: boolean
 }
 
-const FALLBACK_TTL_MS = 5 * 60_000
-const MAX_TTL_MS = 6 * 60_000
+const FALLBACK_TTL_MS = 10 * 60_000
+const MAX_TTL_MS = 11 * 60_000
 
 
 /** True when the overlay is peeked or parked at rest in Hide layout so the pre-brief hides in sync. */
@@ -43,6 +45,7 @@ export function ExternalPreBriefPopup({
   payload,
   onDismiss,
   onOpenCoach,
+  onStartListen,
   stealth = false,
   overlayHidden = false
 }: ExternalPreBriefPopupProps): JSX.Element | null {
@@ -69,7 +72,9 @@ export function ExternalPreBriefPopup({
 
   if (!payload || overlayHidden) return null
 
-  const hasContext = payload.deals.length > 0 || payload.lastMeeting !== null || payload.win !== null
+  const recentMemos = payload.recentMemos ?? []
+  const hasContext =
+    payload.deals.length > 0 || payload.lastMeeting !== null || payload.win !== null || recentMemos.length > 0
 
   return (
     <section
@@ -209,6 +214,43 @@ export function ExternalPreBriefPopup({
           </div>
         )}
 
+        {recentMemos.length > 0 && (
+          <div className="flex flex-col gap-1.5">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-ink-3)]">
+              <Mic size={11} aria-hidden="true" />
+              Related voice notes
+            </span>
+            <ul className="flex flex-col gap-1">
+              {recentMemos.map((memo) => (
+                <li
+                  key={memo.id}
+                  className="rounded-[var(--radius-sm)] border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash-quiet)] px-2.5 py-1.5 text-[11px] text-[var(--color-ink-2)]"
+                >
+                  <span className="font-semibold text-[var(--color-ink)]">{memo.title}: </span>
+                  <span>{memo.snippet}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {(payload.suggestedTemplate || payload.filingTarget) && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px] text-[var(--color-ink-3)]">
+            {payload.suggestedTemplate && (
+              <span className="inline-flex items-center gap-1 rounded-[var(--radius-pill)] border border-[var(--color-hair)] bg-[var(--color-chip-wash)] px-2 py-0.5">
+                <FileText size={11} aria-hidden="true" />
+                <span>Template: {payload.suggestedTemplate.name}</span>
+              </span>
+            )}
+            {payload.filingTarget && (
+              <span className="inline-flex items-center gap-1 rounded-[var(--radius-pill)] border border-[var(--color-hair)] bg-[var(--color-chip-wash)] px-2 py-0.5">
+                <FolderOpen size={11} aria-hidden="true" />
+                <span>Files to: {payload.filingTarget}</span>
+              </span>
+            )}
+          </div>
+        )}
+
         {!hasContext && payload.fallbackLine && (
           <p className="rounded-[var(--radius-md)] border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash-quiet)] px-3 py-2 text-[12px] text-[var(--color-ink-3)]">
             {payload.fallbackLine}
@@ -225,6 +267,15 @@ export function ExternalPreBriefPopup({
         >
           Dismiss
         </button>
+        {onStartListen && (
+          <button
+            type="button"
+            onClick={onStartListen}
+            className="focus-ring rounded-[var(--radius-control)] border border-[var(--color-re-chip-border)] bg-[var(--color-accent-soft)] px-3 py-1.5 text-[12px] font-semibold text-[var(--color-accent-text)] transition-opacity hover:opacity-90"
+          >
+            Start Listen
+          </button>
+        )}
         <button
           type="button"
           onClick={onOpenCoach}

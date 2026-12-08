@@ -21,7 +21,8 @@
     "src/preload/brain-structure.ts",
     "src/preload/feedback.ts",
     "src/preload/meeting-attendees.ts",
-    "src/preload/dictation-assist.ts"
+    "src/preload/dictation-assist.ts",
+    "src/preload/next-wave.ts"
   ],
   "exclude": ["**/*.test.ts", "**/*.spec.ts", "**/*.test.tsx", "**/*.spec.tsx"]
 }

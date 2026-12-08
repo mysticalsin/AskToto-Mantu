@@ -8,6 +8,7 @@
  * preposition such as "at", "à", "às" or "a las" before it, or the phrase standing alone as a segment), and a
  * bare count ("ten thirty people", "dix heures dans le froid") is never touched.
  */
+import type { CustomSpokenRule } from './dictation-options'
 import { detectLanguage } from './lang-id'
 
 type Lang = 'English' | 'French' | 'Portuguese' | 'Spanish'
@@ -219,24 +220,371 @@ function rewriteDigitTimes(text: string, loc: Locale): string {
   )
 }
 
+const ENGLISH_FRACTIONS: Readonly<Record<string, string>> = {
+  'one half': '1/2',
+  'one third': '1/3',
+  'two thirds': '2/3',
+  'one quarter': '1/4',
+  'one fourth': '1/4',
+  'three quarters': '3/4',
+  'three fourths': '3/4',
+  'one fifth': '1/5',
+  'two fifths': '2/5',
+  'three fifths': '3/5',
+  'four fifths': '4/5',
+  'one sixth': '1/6',
+  'five sixths': '5/6',
+  'one eighth': '1/8',
+  'three eighths': '3/8',
+  'five eighths': '5/8',
+  'seven eighths': '7/8',
+  'one tenth': '1/10',
+  'three tenths': '3/10',
+  'seven tenths': '7/10',
+  'nine tenths': '9/10'
+}
+
+const FRACTION_RE = new RegExp(
+  `${BEFORE}(?<frac>${Object.keys(ENGLISH_FRACTIONS)
+    .sort((a, b) => b.length - a.length)
+    .map((k) => escape(k).replace(/ /g, '(?:\\s+|-)'))
+    .join('|')})${AFTER}`,
+  'giu'
+)
+
+function rewriteEnglishFractions(text: string): string {
+  return text.replace(FRACTION_RE, (...args: unknown[]) => {
+    const g = args[args.length - 1] as { frac: string }
+    const key = g.frac.toLowerCase().replace(/[\s-]+/g, ' ')
+    return ENGLISH_FRACTIONS[key] ?? String(args[0])
+  })
+}
+
+const ORDINAL_TENS: Readonly<Record<string, number>> = {
+  twenty: 20,
+  thirty: 30,
+  forty: 40,
+  fifty: 50,
+  sixty: 60,
+  seventy: 70,
+  eighty: 80,
+  ninety: 90
+}
+
+const ORDINAL_ONES: Readonly<Record<string, number>> = {
+  first: 1,
+  second: 2,
+  third: 3,
+  fourth: 4,
+  fifth: 5,
+  sixth: 6,
+  seventh: 7,
+  eighth: 8,
+  ninth: 9
+}
+
+const STANDALONE_ORDINALS: Readonly<Record<string, string>> = {
+  eleventh: '11th',
+  twelfth: '12th',
+  thirteenth: '13th',
+  fourteenth: '14th',
+  fifteenth: '15th',
+  sixteenth: '16th',
+  seventeenth: '17th',
+  eighteenth: '18th',
+  nineteenth: '19th',
+  twentieth: '20th',
+  thirtieth: '30th',
+  fortieth: '40th',
+  fiftieth: '50th',
+  sixtieth: '60th',
+  seventieth: '70th',
+  eightieth: '80th',
+  ninetieth: '90th',
+  'one hundredth': '100th'
+}
+
+const SMALL_DATE_ORDINALS: Readonly<Record<string, string>> = {
+  first: '1st',
+  second: '2nd',
+  third: '3rd',
+  fourth: '4th',
+  fifth: '5th',
+  sixth: '6th',
+  seventh: '7th',
+  eighth: '8th',
+  ninth: '9th',
+  tenth: '10th'
+}
+
+const ENGLISH_MONTHS =
+  'January|February|March|April|May|June|July|August|September|October|November|December'
+
+function ordinalSuffix(n: number): string {
+  const mod100 = n % 100
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th`
+  const mod10 = n % 10
+  if (mod10 === 1) return `${n}st`
+  if (mod10 === 2) return `${n}nd`
+  if (mod10 === 3) return `${n}rd`
+  return `${n}th`
+}
+
+const COMPOUND_ORDINAL_RE = new RegExp(
+  `${BEFORE}(?<ten>${Object.keys(ORDINAL_TENS).join('|')})(?:\\s+|-)(?<one>${Object.keys(ORDINAL_ONES).join('|')})${AFTER}`,
+  'giu'
+)
+
+const STANDALONE_ORDINAL_RE = new RegExp(
+  `${BEFORE}(?<ord>${Object.keys(STANDALONE_ORDINALS)
+    .sort((a, b) => b.length - a.length)
+    .map((k) => escape(k).replace(/ /g, '\\s+'))
+    .join('|')})${AFTER}`,
+  'giu'
+)
+
+const DATE_ORDINAL_RE = new RegExp(
+  `${BEFORE}(?<month>${ENGLISH_MONTHS})(?<gap>\\s+)(?<ord>${Object.keys(SMALL_DATE_ORDINALS).join('|')})${AFTER}`,
+  'giu'
+)
+
+function rewriteEnglishOrdinals(text: string): string {
+  let out = text.replace(COMPOUND_ORDINAL_RE, (...args: unknown[]) => {
+    const g = args[args.length - 1] as { ten: string; one: string }
+    const t = ORDINAL_TENS[g.ten.toLowerCase()]
+    const o = ORDINAL_ONES[g.one.toLowerCase()]
+    return t !== undefined && o !== undefined ? ordinalSuffix(t + o) : String(args[0])
+  })
+  out = out.replace(STANDALONE_ORDINAL_RE, (...args: unknown[]) => {
+    const g = args[args.length - 1] as { ord: string }
+    const key = g.ord.toLowerCase().replace(/\s+/g, ' ')
+    return STANDALONE_ORDINALS[key] ?? String(args[0])
+  })
+  out = out.replace(DATE_ORDINAL_RE, (...args: unknown[]) => {
+    const g = args[args.length - 1] as { month: string; gap: string; ord: string }
+    const mapped = SMALL_DATE_ORDINALS[g.ord.toLowerCase()]
+    return mapped ? `${g.month}${g.gap}${mapped}` : String(args[0])
+  })
+  return out
+}
+
+const CARDINAL_UNITS: Readonly<Record<string, number>> = {
+  zero: 0,
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  eleven: 11,
+  twelve: 12,
+  thirteen: 13,
+  fourteen: 14,
+  fifteen: 15,
+  sixteen: 16,
+  seventeen: 17,
+  eighteen: 18,
+  nineteen: 19
+}
+
+const CARDINAL_TENS: Readonly<Record<string, number>> = {
+  twenty: 20,
+  thirty: 30,
+  forty: 40,
+  fifty: 50,
+  sixty: 60,
+  seventy: 70,
+  eighty: 80,
+  ninety: 90
+}
+
+const MEASUREMENT_UNITS: Readonly<Record<string, string>> = {
+  'kilometers per hour': 'km/h',
+  'kilometres per hour': 'km/h',
+  'miles per hour': 'mph',
+  kilometers: 'km',
+  kilometer: 'km',
+  kilometres: 'km',
+  kilometre: 'km',
+  centimeters: 'cm',
+  centimeter: 'cm',
+  centimetres: 'cm',
+  centimetre: 'cm',
+  millimeters: 'mm',
+  millimeter: 'mm',
+  millimetres: 'mm',
+  millimetre: 'mm',
+  meters: 'm',
+  meter: 'm',
+  metres: 'm',
+  metre: 'm',
+  kilograms: 'kg',
+  kilogram: 'kg',
+  milligrams: 'mg',
+  milligram: 'mg',
+  grams: 'g',
+  gram: 'g',
+  milliliters: 'mL',
+  milliliter: 'mL',
+  millilitres: 'mL',
+  millilitre: 'mL',
+  liters: 'L',
+  liter: 'L',
+  litres: 'L',
+  litre: 'L',
+  kilobytes: 'KB',
+  kilobyte: 'KB',
+  megabytes: 'MB',
+  megabyte: 'MB',
+  gigabytes: 'GB',
+  gigabyte: 'GB',
+  terabytes: 'TB',
+  terabyte: 'TB',
+  milliseconds: 'ms',
+  millisecond: 'ms',
+  kilohertz: 'kHz',
+  megahertz: 'MHz',
+  gigahertz: 'GHz'
+}
+
+const SINGLE_UNIT_WORDS = Object.keys(CARDINAL_UNITS).join('|')
+const TENS_WORDS = Object.keys(CARDINAL_TENS).join('|')
+const SMALL_ONES = 'one|two|three|four|five|six|seven|eight|nine'
+const MEASURE_QTY =
+  `(?:\\d+(?:[.,]\\d+)?|` +
+  `(?:${SMALL_ONES})\\s+thousand|` +
+  `(?:${SMALL_ONES})\\s+hundred(?:\\s+(?:and\\s+)?(?:(?:${TENS_WORDS})(?:(?:\\s+|-)(?:${SMALL_ONES}))?|${SINGLE_UNIT_WORDS}))?|` +
+  `(?:${TENS_WORDS})(?:(?:\\s+|-)(?:${SMALL_ONES}))?|` +
+  `${SINGLE_UNIT_WORDS})`
+
+const MEASURE_UNIT_ALT = Object.keys(MEASUREMENT_UNITS)
+  .sort((a, b) => b.length - a.length)
+  .map((u) => escape(u).replace(/ /g, '\\s+'))
+  .join('|')
+
+const MEASUREMENT_RE = new RegExp(
+  `${BEFORE}(?<qty>${MEASURE_QTY})\\s+(?<unit>${MEASURE_UNIT_ALT})${AFTER}`,
+  'giu'
+)
+
+function parseEnglishCardinal(raw: string): string | null {
+  const clean = raw.trim().toLowerCase()
+  if (/^\d+(?:[.,]\d+)?$/.test(clean)) return clean
+  const tokens = clean.replace(/-/g, ' ').split(/\s+/).filter((t) => t !== 'and')
+  let total = 0
+  let current = 0
+  for (const tok of tokens) {
+    if (tok === 'hundred') {
+      current = (current === 0 ? 1 : current) * 100
+    } else if (tok === 'thousand') {
+      total += (current === 0 ? 1 : current) * 1000
+      current = 0
+    } else if (tok in CARDINAL_TENS) {
+      current += CARDINAL_TENS[tok] as number
+    } else if (tok in CARDINAL_UNITS) {
+      current += CARDINAL_UNITS[tok] as number
+    } else {
+      return null
+    }
+  }
+  return String(total + current)
+}
+
+function rewriteEnglishMeasurements(text: string): string {
+  return text.replace(MEASUREMENT_RE, (...args: unknown[]) => {
+    const g = args[args.length - 1] as { qty: string; unit: string }
+    const num = parseEnglishCardinal(g.qty)
+    const sym = MEASUREMENT_UNITS[g.unit.toLowerCase().replace(/\s+/g, ' ')]
+    if (!num || !sym) return String(args[0])
+    return `${num} ${sym}`
+  })
+}
+
+const PROTECTED_RULE_SPAN_RE =
+  /https?:\/\/[^\s<>)"']+|mailto:[^\s<>)"']+|[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,}/giu
+
+function findProtectedSpans(text: string): Array<{ start: number; end: number }> {
+  const spans: Array<{ start: number; end: number }> = []
+  for (const match of text.matchAll(PROTECTED_RULE_SPAN_RE)) {
+    const start = match.index ?? 0
+    spans.push({ start, end: start + match[0].length })
+  }
+  return spans
+}
+
+function overlapsProtected(start: number, end: number, spans: ReadonlyArray<{ start: number; end: number }>): boolean {
+  for (const span of spans) {
+    if (start < span.end && end > span.start) return true
+  }
+  return false
+}
+
+/**
+ * Applies user-defined spoken-to-written rules deterministically on Unicode word boundaries,
+ * longest spoken phrase first, skipping disabled rules and protected URL/email spans.
+ */
+export function applyCustomSpokenRules(text: string, rules: readonly CustomSpokenRule[] | undefined): string {
+  if (!text || !rules || rules.length === 0) return text
+  const active = rules
+    .filter((r) => r.enabled !== false && r.spoken.trim().length > 0 && r.written.trim().length > 0)
+    .map((r) => ({ spoken: r.spoken.trim().replace(/\s+/g, ' '), written: r.written.trim() }))
+    .sort((a, b) => b.spoken.length - a.spoken.length)
+  if (active.length === 0) return text
+
+  let out = text
+  for (const rule of active) {
+    const body = escape(rule.spoken).replace(/ /g, '\\s+')
+    const re = new RegExp(`(?<![\\p{L}\\p{N}_])${body}(?![\\p{L}\\p{N}_])`, 'giu')
+    const protectedSpans = findProtectedSpans(out)
+    out = out.replace(re, (match: string, offset: number) => {
+      if (overlapsProtected(offset, offset + match.length, protectedSpans)) return match
+      return rule.written
+    })
+  }
+  return out
+}
+
+export interface FormatSpokenNumbersOptions {
+  readonly customSpokenRules?: readonly CustomSpokenRule[]
+}
+
 function languageOf(text: string, language?: string | null): Lang | null {
   const name = language ?? detectLanguage(text).lang
   return name === 'English' || name === 'French' || name === 'Portuguese' || name === 'Spanish' ? name : null
 }
 
 /** Display form of a transcript segment. `language` is the tagged language name; untagged text is detected. */
-export function formatSpokenNumbers(text: string, language?: string | null): string {
+export function formatSpokenNumbers(
+  text: string,
+  language?: string | null,
+  options?: FormatSpokenNumbersOptions
+): string {
   if (!text) return text
   const lang = languageOf(text, language)
-  if (!lang) return text
-  const loc = LOCALES[lang]
-  let out = rewriteDigitTimes(text, loc)
-  if (lang === 'English') {
-    out = rewriteEnglishCompactDigits(out)
-    out = rewriteEnglishRelative(out)
+  let out = text
+  if (lang) {
+    const loc = LOCALES[lang]
+    out = rewriteDigitTimes(out, loc)
+    if (lang === 'English') {
+      out = rewriteEnglishCompactDigits(out)
+      out = rewriteEnglishRelative(out)
+    }
+    out = rewriteClock(out, lang)
+    if (lang === 'English') {
+      out = rewriteEnglishFractions(out)
+      out = rewriteEnglishOrdinals(out)
+      out = rewriteEnglishMeasurements(out)
+    }
+    out = out.replace(loc.percent, (_whole, n: string) => loc.percentOut(n))
   }
-  out = rewriteClock(out, lang)
-  return out.replace(loc.percent, (_whole, n: string) => loc.percentOut(n))
+  if (options?.customSpokenRules && options.customSpokenRules.length > 0) {
+    out = applyCustomSpokenRules(out, options.customSpokenRules)
+  }
+  return out
 }
 
 export function transcriptDisplayText(line: { text: string; lang?: string | null }): string {

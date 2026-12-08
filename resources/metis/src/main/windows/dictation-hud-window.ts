@@ -96,6 +96,22 @@ export function commandsWaitingForHud(
 
 const PARTITION = 'dictation-hud'
 
+/** Top-center camera notch drop-down HUD dimensions (10th dictation indicator). */
+export const NOTCH_HUD_WINDOW_SIZE = { width: 248, height: 52 } as const
+
+/** Pure top-center flush geometry for the Top Notch drop-down dictation indicator. */
+export function notchHudPlacement(
+  area: { readonly x: number; readonly y: number; readonly width: number; readonly height: number },
+  displayBounds?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number } | null
+): { x: number; y: number; width: number; height: number } {
+  const host = displayBounds ?? area
+  const width = Math.min(NOTCH_HUD_WINDOW_SIZE.width, host.width)
+  const height = Math.min(NOTCH_HUD_WINDOW_SIZE.height, host.height)
+  const x = Math.round(host.x + (host.width - width) / 2)
+  const y = host.y
+  return { x, y, width, height }
+}
+
 export function createDictationHudWindow(opts: DictationHudWindowOptions): DictationHudWindow {
   const platform = opts.platform ?? process.platform
   let win: BrowserWindow | null = null
@@ -182,27 +198,30 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
     const extra = { ...opts.placementOptions?.(), ...livePlacementOptions }
     const style = extra?.style ?? lastPresentation?.style
     const earsOn = notchEarsActive || Boolean(extra?.meetingNotchEarsActive)
+    const notchDropActive = !earsOn && !dockActive && style === 'notch'
     const useExtended = Boolean(
       earsOn || dockActive || (style && style !== 'pill') || extra?.caretRect || lastCaretRect || extra?.magneticOffset
     )
-    const rect = useExtended
-      ? hudPlacementForStyle([area], { x: area.x, y: area.y }, {
-          style,
-          pillLayout: extra?.pillLayout ?? lastPresentation?.pillLayout,
-          glassSize: extra?.glassSize ?? lastPresentation?.glassSize,
-          edgeSide: extra?.edgeSide ?? lastPresentation?.edgeSide,
-          caretRect: extra?.caretRect ?? lastCaretRect,
-          fieldRect: extra?.fieldRect ?? lastFieldRect,
-          scaleFactor,
-          platform,
-          magneticOffset: extra?.magneticOffset,
-          meetingDockActive: dockActive || extra?.meetingDockActive,
-          meetingNotchEarsActive: earsOn,
-          displayBounds
-        })
-      : hudPlacement([area], { x: area.x, y: area.y })
+    const rect = notchDropActive
+      ? notchHudPlacement(area, displayBounds)
+      : useExtended
+        ? hudPlacementForStyle([area], { x: area.x, y: area.y }, {
+            style,
+            pillLayout: extra?.pillLayout ?? lastPresentation?.pillLayout,
+            glassSize: extra?.glassSize ?? lastPresentation?.glassSize,
+            edgeSide: extra?.edgeSide ?? lastPresentation?.edgeSide,
+            caretRect: extra?.caretRect ?? lastCaretRect,
+            fieldRect: extra?.fieldRect ?? lastFieldRect,
+            scaleFactor,
+            platform,
+            magneticOffset: extra?.magneticOffset,
+            meetingDockActive: dockActive || extra?.meetingDockActive,
+            meetingNotchEarsActive: earsOn,
+            displayBounds
+          })
+        : hudPlacement([area], { x: area.x, y: area.y })
     const home = screen.getDisplayMatching(rect)
-    return clampToDisplays(rect, displays, home, earsOn ? 'bounds' : 'workArea')
+    return clampToDisplays(rect, displays, home, earsOn || notchDropActive ? 'bounds' : 'workArea')
   }
 
   const place = (current: BrowserWindow): void => {

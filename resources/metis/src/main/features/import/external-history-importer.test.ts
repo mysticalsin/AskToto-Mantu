@@ -1,0 +1,168 @@
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import {
+  importDictationArchive,
+  importTranscriptFolder,
+  parseDictationSqliteArchive,
+  scanZoomRecordings
+} from './external-history-importer'
+
+const tempDirs: string[] = []
+
+async function makeTempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'metis-import-test-'))
+  tempDirs.push(dir)
+  return dir
+}
+
+afterEach(async () => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+describe('scanZoomRecordings', () => {
+  it('discovers Zoom local recording folders, parses VTT/chat, and deduplicates on re-import', async () => {
+    const root = await makeTempDir()
+    const meetingDir = join(root, '2026-04-12 14.30.00 Weekly Architecture Review')
+    await mkdir(meetingDir, { recursive: true })
+    await writeFile(join(meetingDir, 'audio_only.m4a'), Buffer.from('fake-m4a-bytes'))
+    await writeFile(join(meetingDir, 'meeting_saved_chat.txt'), '14:31:02 From Alice : Let us ship Track D.\n')
+    await writeFile(
+      join(meetingDir, 'audio_transcript.vtt'),
+      'WEBVTT\n\n1\n00:00:01.000 --> 00:00:04.000\n<v Alice Martin>Welcome everyone.</v>\n\n2\n00:00:04.500 --> 00:00:07.000\n<v Bob Leroy>Thanks Alice.</v>\n'
+    )
+
+    const first = await scanZoomRecordings(root)
+    expect(first.errors).toEqual([])
+    expect(first.scanned).toBe(1)
+    expect(first.skipped).toBe(0)
+    expect(first.items).toHaveLength(1)
+    expect(first.items[0]).toMatchObject({
+      title: 'Weekly Architecture Review',
+      recordedAt: '2026-04-12T14:30:00Z',
+      source: 'zoom-local',
+      transcriptText: 'Alice Martin: Welcome everyone.\nBob Leroy: Thanks Alice.',
+      chatText: '14:31:02 From Alice : Let us ship Track D.'
+    })
+
+    // Re-importing with existing hashes skips the duplicate cleanly.
+    const existing = new Set(first.items.map((item) => item.contentHash))
+    const second = await scanZoomRecordings(root, { existingHashes: existing })
+    expect(second.scanned).toBe(1)
+    expect(second.skipped).toBe(1)
+    expect(second.items).toEqual([])
+  })
+})
+
+describe('importTranscriptFolder', () => {
+  it('imports .md, .txt, .vtt, and .srt files cleanly and skips duplicates', async () => {
+    const dir = await makeTempDir()
+    await writeFile(join(dir, 'kickoff.md'), '---\ntitle: Ignored FM\n---\n# Q3 Kickoff\nAction item: finalize scope.\n')
+    await writeFile(join(dir, 'standup.txt'), 'Daily standup notes from Tuesday.\n')
+    await writeFile(
+      join(dir, 'call.vtt'),
+      'WEBVTT\n\n00:00:00.000 --> 00:00:03.000\n<v Claire>Status is green.</v>\n'
+    )
+    await writeFile(
+      join(dir, 'clip.srt'),
+      '1\n00:00:00,000 --> 00:00:02,500\nFirst subtitle line.\n\n2\n00:00:03,000 --> 00:00:05,000\nSecond subtitle line.\n'
+    )
+    await writeFile(join(dir, 'ignored.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+
+    const res = await importTranscriptFolder(dir)
+    expect(res.errors).toEqual([])
+    expect(res.scanned).toBe(4)
+    expect(res.skipped).toBe(0)
+    expect(res.items).toHaveLength(4)
+
+    const byFormat = Object.fromEntries(res.items.map((item) => [item.format, item]))
+    expect(byFormat.md.title).toBe('Q3 Kickoff')
+    expect(byFormat.md.text).toContain('Action item: finalize scope.')
+    expect(byFormat.md.text).not.toContain('Ignored FM')
+    expect(byFormat.txt.title).toBe('standup')
+    expect(byFormat.vtt.text).toBe('Claire: Status is green.')
+    expect(byFormat.srt.text).toBe('First subtitle line.\nSecond subtitle line.')
+
+    const rerun = await importTranscriptFolder(dir, {
+      existingHashes: new Set(res.items.map((item) => item.contentHash))
+    })
+    expect(rerun.items).toEqual([])
+    expect(rerun.skipped).toBe(4)
+  })
+})
+
+describe('parseDictationSqliteArchive & importDictationArchive', () => {
+  it('normalizes external dictation database (flow.sqlite) rows and deduplicates existing entries', async () => {
+    const dir = await makeTempDir()
+    const dbPath = join(dir, 'flow.sqlite')
+    await writeFile(dbPath, 'placeholder-sqlite')
+
+    const rows = [
+      {
+        formattedText: 'Send the Q4 forecast before 5 PM.',
+        asrText: 'send the q four forecast before five pm',
+        timestamp: 1712932200,
+        app: 'Slack',
+        language: 'en',
+        durationMs: 2450
+      },
+      // Duplicate row inside same archive
+      {
+        formattedText: 'Send the Q4 forecast before 5 PM.',
+        timestamp: 1712932200
+      },
+      // Empty row should be skipped
+      { formattedText: '   ', timestamp: 1712932210 }
+    ]
+
+    const first = await importDictationArchive(dbPath, async () => rows)
+    expect(first.errors).toEqual([])
+    expect(first.scanned).toBe(3)
+    expect(first.items).toHaveLength(1)
+    expect(first.skipped).toBe(2)
+    expect(first.items[0]).toMatchObject({
+      text: 'Send the Q4 forecast before 5 PM.',
+      rawText: 'send the q four forecast before five pm',
+      appName: 'Slack',
+      language: 'en',
+      durationMs: 2450,
+      source: 'external-dictation-archive'
+    })
+
+    const existingHashes = new Set(first.items.map((item) => item.contentHash))
+    const directRepeat = parseDictationSqliteArchive(rows, { existingHashes })
+    expect(directRepeat.items).toEqual([])
+    expect(directRepeat.skipped).toBe(3)
+  })
+
+  it('imports JSON and CSV external dictation archives cleanly', async () => {
+    const dir = await makeTempDir()
+    const jsonPath = join(dir, 'dictations.json')
+    await writeFile(
+      jsonPath,
+      JSON.stringify({
+        entries: [{ text: 'Follow up with Marc on Monday.', created_at: '2026-04-10T09:00:00Z', app_name: 'Mail' }]
+      })
+    )
+    const csvPath = join(dir, 'dictations.csv')
+    await writeFile(
+      csvPath,
+      'created_at,text,app_name\n2026-04-11T10:00:00Z,"Reviewed budget, approved phase 2.",Notes\n'
+    )
+
+    const jsonRes = await importDictationArchive(jsonPath)
+    expect(jsonRes.errors).toEqual([])
+    expect(jsonRes.items).toHaveLength(1)
+    expect(jsonRes.items[0].text).toBe('Follow up with Marc on Monday.')
+
+    const csvRes = await importDictationArchive(csvPath)
+    expect(csvRes.errors).toEqual([])
+    expect(csvRes.items).toHaveLength(1)
+    expect(csvRes.items[0].text).toBe('Reviewed budget, approved phase 2.')
+    expect(csvRes.items[0].appName).toBe('Notes')
+  })
+})

@@ -68,6 +68,12 @@ describe('AUDIO_EXTENSIONS picker filter', () => {
       expect(AUDIO_EXTENSIONS).toContain(ext)
     }
   })
+
+  it('accepts broad audio and video-with-audio formats (Voice Memos caf, oga, alac, ac3, avi, ts, wv, dss)', () => {
+    for (const ext of ['caf', 'oga', 'm4b', 'alac', 'aifc', 'spx', 'ac3', 'eac3', 'dts', 'mka', 'avi', 'ts', 'wv', 'ape', 'au', 'dss', 'mxf']) {
+      expect(AUDIO_EXTENSIONS).toContain(ext)
+    }
+  })
 })
 
 describe('humanizeFilename', () => {

@@ -560,4 +560,48 @@ describe('createBarSpeakToWriteController engine routing (Grok W5 review)', () =
     expect(env.ctx.close).toHaveBeenCalledTimes(1)
     leakController.dispose()
   })
+
+  it('streams recognized words live while speaking and commits instantly on stop without a loading stall', async () => {
+    const env = createFakeAudioEnv(16_000)
+    const states: BarSpeakToWriteState[] = []
+    const partials: string[] = []
+    const finals: string[] = []
+    const scheduled: Array<() => void> = []
+    const parakeetFeed = vi.fn(async (_samples, _speaker, _startedAt, partial) => ({
+      text: partial ? 'Draft the Q4 update' : 'Draft the Q4 update.'
+    }))
+
+    const controller = createBarSpeakToWriteController({
+      getUserMedia: vi.fn(async () => env.stream),
+      createAudioContext: () => env.ctx,
+      parakeetFeed,
+      onStateChange: (s) => states.push(s),
+      onPartialTranscript: (t) => partials.push(t),
+      onTranscript: (t) => finals.push(t),
+      partialIntervalMs: 300,
+      setTimer: (fn) => {
+        scheduled.push(fn)
+        return scheduled.length as unknown as ReturnType<typeof setTimeout>
+      },
+      clearTimer: vi.fn()
+    })
+
+    await controller.start()
+    env.pushChunk(new Float32Array(8000).fill(0.15))
+    // Fire the first scheduled partial timer (index 0) while still listening.
+    scheduled[0]?.()
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(partials).toEqual(['Draft the Q4 update'])
+    expect(parakeetFeed).toHaveBeenCalledWith(expect.any(Float32Array), 'you', expect.any(Number), true, undefined)
+
+    // Stop immediately with no extra tail audio: should commit live text straight to idle with zero transcribing wait.
+    const result = await controller.stop()
+    expect(result).toBe('Draft the Q4 update')
+    expect(finals).toEqual(['Draft the Q4 update'])
+    expect(states).toEqual(['listening', 'idle'])
+    expect(states).not.toContain('transcribing')
+    controller.dispose()
+  })
 })

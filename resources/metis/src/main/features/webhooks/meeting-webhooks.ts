@@ -1,0 +1,310 @@
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
+import type {
+  MeetingWebhookConfig,
+  MeetingWebhookEvent,
+  WebhookDeliveryRecord,
+  WebhookTestResult
+} from '@shared/local-tools'
+
+export const WEBHOOK_MAX_ATTEMPTS = 6
+export const WEBHOOK_BACKOFF_MS: readonly number[] = [
+  2_000,
+  15_000,
+  120_000,
+  600_000,
+  3_600_000
+]
+
+const MAX_RETAINED_RECORDS = 200
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
+
+export type WebhookFetch = (
+  url: string,
+  init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal }
+) => Promise<{ ok: boolean; status: number; text?: () => Promise<string> }>
+
+export interface OutboxEntry extends WebhookDeliveryRecord {
+  secretRef: string
+  payloadJson: string
+}
+
+export interface UrlValidationResult {
+  ok: boolean
+  reason?: string
+}
+
+export function validateWebhookUrl(rawUrl: string): UrlValidationResult {
+  const trimmed = rawUrl.trim()
+  if (!trimmed) return { ok: false, reason: 'URL is required' }
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return { ok: false, reason: 'Invalid URL' }
+  }
+  if (parsed.username || parsed.password) {
+    return { ok: false, reason: 'Embedded URL credentials are not allowed' }
+  }
+  if (parsed.protocol === 'https:') {
+    return { ok: true }
+  }
+  if (parsed.protocol === 'http:' && LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())) {
+    return { ok: true }
+  }
+  return { ok: false, reason: 'Only https:// or localhost http:// URLs are allowed' }
+}
+
+export function signWebhookPayload(secret: string, timestampSec: number, body: string): string {
+  const digest = createHmac('sha256', secret).update(`${timestampSec}.${body}`, 'utf8').digest('hex')
+  return `sha256=${digest}`
+}
+
+export function verifyWebhookSignature(
+  secret: string,
+  timestampSec: number,
+  body: string,
+  signatureHeader: string
+): boolean {
+  if (!signatureHeader.startsWith('sha256=')) return false
+  const expected = signWebhookPayload(secret, timestampSec, body)
+  const a = Buffer.from(signatureHeader, 'utf8')
+  const b = Buffer.from(expected, 'utf8')
+  if (a.length !== b.length) return false
+  return timingSafeEqual(a, b)
+}
+
+export function computeBackoffMs(failedAttempts: number): number {
+  const idx = Math.max(0, Math.min(failedAttempts - 1, WEBHOOK_BACKOFF_MS.length - 1))
+  return WEBHOOK_BACKOFF_MS[idx]
+}
+
+function buildSignedHeaders(params: {
+  event: string
+  deliveryId: string
+  body: string
+  secret: string
+  nowMs: number
+}): Record<string, string> {
+  const timestampSec = Math.floor(params.nowMs / 1000)
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-Metis-Event': params.event,
+    'X-Metis-Timestamp': String(timestampSec),
+    'X-Metis-Delivery': params.deliveryId
+  }
+  if (params.secret) {
+    headers['X-Metis-Signature'] = signWebhookPayload(params.secret, timestampSec, params.body)
+  }
+  return headers
+}
+
+function toPublicRecord(entry: OutboxEntry): WebhookDeliveryRecord {
+  return {
+    id: entry.id,
+    webhookId: entry.webhookId,
+    event: entry.event,
+    url: entry.url,
+    status: entry.status,
+    attempts: entry.attempts,
+    ...(entry.httpStatus !== undefined ? { httpStatus: entry.httpStatus } : {}),
+    ...(entry.lastError ? { lastError: entry.lastError } : {}),
+    nextAttemptAt: entry.nextAttemptAt,
+    createdAt: entry.createdAt,
+    updatedAt: entry.updatedAt
+  }
+}
+
+export interface FlushOptions {
+  fetchImpl: WebhookFetch
+  resolveSecret: (secretRef: string, webhookId: string) => Promise<string> | string
+  now?: () => number
+  timeoutMs?: number
+}
+
+export class MeetingWebhookOutbox {
+  private readonly filePath: string
+  private readonly nowFn: () => number
+
+  constructor(options: { filePath: string; now?: () => number }) {
+    this.filePath = options.filePath
+    this.nowFn = options.now ?? Date.now
+  }
+
+  private async loadEntries(): Promise<OutboxEntry[]> {
+    try {
+      const raw = await readFile(this.filePath, 'utf8')
+      const parsed: unknown = JSON.parse(raw)
+      return Array.isArray(parsed) ? (parsed as OutboxEntry[]) : []
+    } catch {
+      return []
+    }
+  }
+
+  private async saveEntries(entries: OutboxEntry[]): Promise<void> {
+    const trimmed = entries.length > MAX_RETAINED_RECORDS ? entries.slice(-MAX_RETAINED_RECORDS) : entries
+    await mkdir(dirname(this.filePath), { recursive: true })
+    const tmp = `${this.filePath}.tmp-${process.pid}-${Date.now()}`
+    await writeFile(tmp, `${JSON.stringify(trimmed, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
+    await rename(tmp, this.filePath)
+  }
+
+  async enqueue(
+    event: MeetingWebhookEvent,
+    payload: Record<string, unknown>,
+    webhooks: readonly MeetingWebhookConfig[]
+  ): Promise<WebhookDeliveryRecord[]> {
+    const now = this.nowFn()
+    const matching = webhooks.filter((w) => w.enabled && w.events.includes(event) && validateWebhookUrl(w.url).ok)
+    if (matching.length === 0) return []
+
+    const entries = await this.loadEntries()
+    const created: OutboxEntry[] = []
+    const body = JSON.stringify({ event, timestamp: new Date(now).toISOString(), data: payload })
+
+    for (const hook of matching) {
+      const entry: OutboxEntry = {
+        id: `whd_${randomUUID().replace(/-/g, '').slice(0, 16)}`,
+        webhookId: hook.id,
+        event,
+        url: hook.url,
+        secretRef: hook.secretRef,
+        payloadJson: body,
+        status: 'pending',
+        attempts: 0,
+        nextAttemptAt: now,
+        createdAt: now,
+        updatedAt: now
+      }
+      entries.push(entry)
+      created.push(entry)
+    }
+
+    await this.saveEntries(entries)
+    return created.map(toPublicRecord)
+  }
+
+  async flushOnce(options: FlushOptions): Promise<{
+    attempted: number
+    delivered: number
+    requeued: number
+    failed: number
+  }> {
+    const now = options.now ?? this.nowFn
+    const entries = await this.loadEntries()
+    let attempted = 0
+    let delivered = 0
+    let requeued = 0
+    let failed = 0
+    let dirty = false
+
+    for (const entry of entries) {
+      const ts = now()
+      if (entry.status !== 'pending' || entry.nextAttemptAt > ts) continue
+      dirty = true
+      attempted += 1
+      entry.attempts += 1
+      entry.updatedAt = ts
+
+      const validation = validateWebhookUrl(entry.url)
+      if (!validation.ok) {
+        entry.status = 'failed'
+        entry.lastError = validation.reason ?? 'Invalid URL'
+        failed += 1
+        continue
+      }
+
+      const secret = await options.resolveSecret(entry.secretRef, entry.webhookId)
+      const headers = buildSignedHeaders({
+        event: entry.event,
+        deliveryId: entry.id,
+        body: entry.payloadJson,
+        secret,
+        nowMs: ts
+      })
+
+      try {
+        const signal = options.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined
+        const res = await options.fetchImpl(entry.url, {
+          method: 'POST',
+          headers,
+          body: entry.payloadJson,
+          ...(signal ? { signal } : {})
+        })
+        entry.httpStatus = res.status
+        if (res.ok) {
+          entry.status = 'delivered'
+          entry.lastError = undefined
+          delivered += 1
+          continue
+        }
+        entry.lastError = `HTTP ${res.status}`
+      } catch (err) {
+        entry.lastError = err instanceof Error ? err.message.slice(0, 200) : 'Network error'
+      }
+
+      if (entry.attempts >= WEBHOOK_MAX_ATTEMPTS) {
+        entry.status = 'failed'
+        failed += 1
+      } else {
+        entry.nextAttemptAt = ts + computeBackoffMs(entry.attempts)
+        requeued += 1
+      }
+    }
+
+    if (dirty) await this.saveEntries(entries)
+    return { attempted, delivered, requeued, failed }
+  }
+
+  async listDeliveries(limit = 50): Promise<WebhookDeliveryRecord[]> {
+    const entries = await this.loadEntries()
+    return entries.slice(-limit).reverse().map(toPublicRecord)
+  }
+
+  async sendTest(
+    webhook: MeetingWebhookConfig,
+    options: { fetchImpl: WebhookFetch; secret: string; now?: () => number; timeoutMs?: number }
+  ): Promise<WebhookTestResult> {
+    const validation = validateWebhookUrl(webhook.url)
+    if (!validation.ok) {
+      return { ok: false, latencyMs: 0, error: validation.reason }
+    }
+    const now = options.now ?? this.nowFn
+    const start = now()
+    const event: MeetingWebhookEvent = webhook.events[0] ?? 'meeting.recap_ready'
+    const body = JSON.stringify({
+      event,
+      test: true,
+      timestamp: new Date(start).toISOString(),
+      data: { webhookId: webhook.id, name: webhook.name, message: 'Metis webhook test delivery' }
+    })
+    const headers = buildSignedHeaders({
+      event,
+      deliveryId: `wht_${randomUUID().replace(/-/g, '').slice(0, 12)}`,
+      body,
+      secret: options.secret,
+      nowMs: start
+    })
+
+    try {
+      const signal = options.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined
+      const res = await options.fetchImpl(webhook.url, {
+        method: 'POST',
+        headers,
+        body,
+        ...(signal ? { signal } : {})
+      })
+      const latencyMs = Math.max(0, now() - start)
+      return res.ok
+        ? { ok: true, httpStatus: res.status, latencyMs }
+        : { ok: false, httpStatus: res.status, latencyMs, error: `HTTP ${res.status}` }
+    } catch (err) {
+      return {
+        ok: false,
+        latencyMs: Math.max(0, now() - start),
+        error: err instanceof Error ? err.message.slice(0, 200) : 'Network error'
+      }
+    }
+  }
+}

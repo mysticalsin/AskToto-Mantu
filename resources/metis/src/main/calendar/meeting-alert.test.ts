@@ -191,17 +191,17 @@ describe('createMeetingAlert 5-minute external pre-brief', () => {
     { name: 'Alice', email: 'alice@acme.com' }
   ]
 
-  it('fires onExternalPreBrief once at T - 5 min for external meetings, then fires start alert at T = 0', async () => {
-    expect(EXTERNAL_PREBRIEF_LEAD_MS).toBe(300_000)
+  it('fires onExternalPreBrief once at T - 10 min for external meetings, then fires start alert at T = 0', async () => {
+    expect(EXTERNAL_PREBRIEF_LEAD_MS).toBe(600_000)
     expect(EXTERNAL_PREBRIEF_FLOOR_MS).toBe(60_000)
     const h = harness({ ownDomains: () => ['amaris.com'] })
-    const start = h.at(5 * 60_000)
+    const start = h.at(10 * 60_000)
     h.fetchToday.mockResolvedValue({
       ok: true,
       events: [event('Acme Discovery', start, { attendeeList: externalAttendees })]
     })
 
-    // T - 5 min: external pre-brief fires, T=0 start alert does NOT.
+    // T - 10 min: external pre-brief fires, T=0 start alert does NOT.
     await h.tick()
     expect(h.onExternalPreBrief).toHaveBeenCalledTimes(1)
     expect(h.onExternalPreBrief.mock.calls[0]?.[1]).toMatchObject({
@@ -210,14 +210,14 @@ describe('createMeetingAlert 5-minute external pre-brief', () => {
     })
     expect(h.notify).not.toHaveBeenCalled()
 
-    // T - 4 min: deduped, does not fire pre-brief again.
+    // T - 9 min: deduped, does not fire pre-brief again.
     h.advance(60_000)
     await h.tick()
     expect(h.onExternalPreBrief).toHaveBeenCalledTimes(1)
     expect(h.notify).not.toHaveBeenCalled()
 
     // T = 0: start alert fires cleanly.
-    h.advance(4 * 60_000)
+    h.advance(9 * 60_000)
     await h.tick()
     expect(h.notify).toHaveBeenCalledTimes(1)
     expect(h.notify).toHaveBeenCalledWith('Meeting starting now', 'Acme Discovery is starting now')
@@ -267,9 +267,9 @@ describe('createMeetingAlert 5-minute external pre-brief', () => {
     expect(h.onExternalPreBrief).not.toHaveBeenCalled()
   })
 
-  it('does not fire pre-brief inside the final 60 s floor or before T - 5 min', async () => {
+  it('does not fire pre-brief inside the final 60 s floor or before T - 10 min', async () => {
     const h = harness()
-    const tooEarly = h.at(5 * 60_000 + 1_000)
+    const tooEarly = h.at(10 * 60_000 + 1_000)
     const tooLate = h.at(60_000)
     h.fetchToday.mockResolvedValue({
       ok: true,

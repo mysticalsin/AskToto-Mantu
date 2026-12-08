@@ -23,6 +23,7 @@ import {
 } from '@shared/coach-edge-machine'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import type { CoachMeetingContext } from '@shared/live-coach/meeting-context'
+import { FloatingScratchpad } from '../components/FloatingScratchpad'
 import { LiveCoachMount } from '../components/live-coach/LiveCoachMount'
 import type { CoachBriefApi } from '../lib/live-coach/use-coach-brief'
 import type { LiveCoachApi } from '../lib/live-coach/use-live-coach'
@@ -490,6 +491,11 @@ export function CoachEdgeSurface({
               minimized={false}
               context={context}
             />
+            {view.listening && (
+              <div className="px-2 pb-2">
+                <FloatingScratchpad />
+              </div>
+            )}
           </div>
         </div>
       ) : (

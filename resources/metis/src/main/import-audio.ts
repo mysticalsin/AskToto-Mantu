@@ -8,7 +8,7 @@
  * offer, and the single-use capability tokens that bridge those → import-jobs, plus the pure filename
  * humanizer import-jobs' own title derivation is based on.
  */
-import { app, dialog, type BrowserWindow } from 'electron'
+import { app, BrowserWindow, dialog } from 'electron'
 import { statSync } from 'node:fs'
 import { basename } from 'node:path'
 import { randomBytes } from 'node:crypto'
@@ -16,12 +16,65 @@ import type { ImportAudioPickResult, ImportAudioPickedFile, ImportAudioSkippedFi
 import type { ImportJobSource } from './import-jobs'
 import { IMPORT_NOT_MEDIA, sniffMediaFile } from './import-magic'
 
-// Chromium's AudioContext does the actual capability check. Keep the picker broad enough for common
-// interview exports (including AIFF, WebM/Opus, WMA, MP4, and 3GP) instead of silently excluding them.
-// mov/m4v/mkv: QuickTime is macOS's built-in recorder and OBS defaults to mkv — both were invisible in
-// the picker (ffmpeg decodes all three fine; the "All files" escape hatch proved it, but nobody finds
-// that). Reported while importing real Downloads recordings, 2026-08-04.
-export const AUDIO_EXTENSIONS = ['wav', 'mp3', 'm4a', 'aac', 'ogg', 'flac', 'aiff', 'aif', 'webm', 'opus', 'wma', 'amr', '3gp', 'mp4', 'mov', 'm4v', 'mkv']
+// Chromium's AudioContext + bundled ffmpeg handle decoding. Keep the picker broad enough for every
+// common and niche audio or video-with-audio recording format (Voice Memos, QuickTime, OBS, Zoom,
+// Teams, dictation recorders, lossless archives) instead of silently greying them out on macOS.
+export const AUDIO_EXTENSIONS = [
+  'wav',
+  'mp3',
+  'm4a',
+  'm4b',
+  'm4p',
+  'aac',
+  'ogg',
+  'oga',
+  'flac',
+  'aiff',
+  'aif',
+  'aifc',
+  'caf',
+  'alac',
+  'webm',
+  'opus',
+  'wma',
+  'amr',
+  '3gp',
+  '3ga',
+  '3gpp',
+  '3g2',
+  'spx',
+  'ac3',
+  'eac3',
+  'dts',
+  'mka',
+  'mp2',
+  'mpga',
+  'mpa',
+  'wv',
+  'ape',
+  'mpc',
+  'au',
+  'snd',
+  'gsm',
+  'dss',
+  'ds2',
+  'qcp',
+  'mp4',
+  'mov',
+  'm4v',
+  'mkv',
+  'avi',
+  'wmv',
+  'mpeg',
+  'mpg',
+  'ts',
+  'mts',
+  'm2ts',
+  'flv',
+  'f4v',
+  'asf',
+  'mxf'
+]
 export const MAX_SOURCE_BYTES = 500 * 1024 * 1024 // spec: cap source files at 500 MB, with a clear error
 export const MAX_IMPORT_SELECTION = 50
 
@@ -40,7 +93,7 @@ export function audioPickerDialogOptions(): Electron.OpenDialogOptions {
   return {
     properties: ['openFile', 'multiSelections'],
     filters: [
-      { name: 'Common audio recordings', extensions: AUDIO_EXTENSIONS },
+      { name: 'All audio and video recordings', extensions: AUDIO_EXTENSIONS },
       // FFmpeg performs the authoritative format check. Keep an all-files path for recorder exports
       // with uncommon extensions rather than forcing the user to rename a valid interview recording.
       { name: 'All files', extensions: ['*'] }
@@ -114,43 +167,93 @@ export function audioPickerParent(win: BrowserWindow | null): BrowserWindow | nu
   return width >= 400 && height >= 300 ? win : null
 }
 
-/** Open a native multi-file picker filtered to audio extensions. Stats each result so the 500 MB source
- *  cap and the mtime the saved meeting will use as startedAt are both known before any bytes are read.
- *  The app is brought forward first (an accessory app has no key window), so the dialog always shows.
- *  The overlay is a click-through, content-protected, always-on-top window, so on a Mac the dialog is a plain
- *  window (never a sheet on it) and the overlay steps below it while it is open. Windows keeps the owner window. */
-export async function pickAudioFile(
+/**
+ * Present a native open dialog strictly OVER Metis on macOS and Windows.
+ * On macOS the overlay (and companion HUD/coach windows) sit at screen-saver level, so we step down
+ * every always-on-top window, blur the overlay, let WindowServer commit the lowered level, and focus
+ * the app so the modal NSOpenPanel renders cleanly in front of Metis. Everything restores in finally.
+ */
+export async function presentOpenDialogOverOverlay(
   win: BrowserWindow | null,
+  opts: Electron.OpenDialogOptions,
   platform: NodeJS.Platform = process.platform
-): Promise<ImportAudioPickResult> {
-  const opts = audioPickerDialogOptions()
+): Promise<Electron.OpenDialogReturnValue> {
   const parent = platform === 'darwin' ? null : audioPickerParent(win)
-  let steppedDown: BrowserWindow | null = null
+  const steppedDown: BrowserWindow[] = []
+  const seen = new Set<BrowserWindow>()
+  const candidates: BrowserWindow[] = []
+  if (win) candidates.push(win)
   try {
-    if (win && !win.isDestroyed() && win.isAlwaysOnTop()) {
-      win.setAlwaysOnTop(false)
-      steppedDown = win
+    if (BrowserWindow && typeof BrowserWindow.getAllWindows === 'function') {
+      for (const w of BrowserWindow.getAllWindows()) candidates.push(w)
     }
   } catch {
-    /* the dialog still opens */
+    /* test environments may omit BrowserWindow.getAllWindows */
+  }
+  for (const candidate of candidates) {
+    if (!candidate || seen.has(candidate)) continue
+    seen.add(candidate)
+    try {
+      if (!candidate.isDestroyed() && candidate.isAlwaysOnTop()) {
+        candidate.setAlwaysOnTop(false)
+        steppedDown.push(candidate)
+      }
+    } catch {
+      /* the dialog still opens */
+    }
+  }
+  if (platform === 'darwin' && win) {
+    try {
+      if (!win.isDestroyed() && typeof win.blur === 'function') win.blur()
+    } catch {
+      /* optional in tests */
+    }
+    if (steppedDown.length > 0) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 40))
+    }
   }
   try {
     app.focus({ steal: true })
   } catch {
     /* focusing is a nicety; the dialog still opens */
   }
+  let refocusTimer: ReturnType<typeof setTimeout> | null = null
+  if (platform === 'darwin') {
+    refocusTimer = setTimeout(() => {
+      try {
+        app.focus({ steal: true })
+      } catch {
+        /* best effort */
+      }
+    }, 100)
+  }
   try {
-    const r = parent ? await dialog.showOpenDialog(parent, opts) : await dialog.showOpenDialog(opts)
+    return parent ? await dialog.showOpenDialog(parent, opts) : await dialog.showOpenDialog(opts)
+  } finally {
+    if (refocusTimer) clearTimeout(refocusTimer)
+    for (const w of steppedDown) {
+      try {
+        if (!w.isDestroyed()) w.setAlwaysOnTop(true, 'screen-saver')
+      } catch {
+        /* the overlay re-asserts its own level on the next move */
+      }
+    }
+  }
+}
+
+/** Open a native multi-file picker filtered to audio and video extensions. Stats each result so the 500 MB source
+ *  cap and the mtime the saved meeting will use as startedAt are both known before any bytes are read. */
+export async function pickAudioFile(
+  win: BrowserWindow | null,
+  platform: NodeJS.Platform = process.platform
+): Promise<ImportAudioPickResult> {
+  const opts = audioPickerDialogOptions()
+  try {
+    const r = await presentOpenDialogOverOverlay(win, opts, platform)
     if (r.canceled || !r.filePaths.length) return { cancelled: true }
     return offerAudioPaths(r.filePaths)
   } catch {
     return { error: 'Could not open the file window. Try again.' }
-  } finally {
-    try {
-      if (steppedDown && !steppedDown.isDestroyed()) steppedDown.setAlwaysOnTop(true, 'screen-saver')
-    } catch {
-      /* the overlay re-asserts its own level on the next move */
-    }
   }
 }
 

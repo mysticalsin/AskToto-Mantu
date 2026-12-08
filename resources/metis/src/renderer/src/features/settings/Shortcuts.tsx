@@ -22,9 +22,10 @@ import {
 } from 'lucide-react'
 import type { HotkeyAction, PublicSettings, ShortcutFailure } from '@shared/ipc'
 import { DEFAULT_SHORTCUTS, HOTKEY_ACTIONS } from '@shared/ipc'
+import { adaptAcceleratorForPlatform } from '@shared/accelerator'
 import { DEFAULT_DICTATION_SETTINGS } from '@shared/dictation-options'
 import { DEFAULT_VOICE_ACTIONS_SETTINGS } from '@shared/voice-actions-settings'
-import { displayAccelerator, isWindows } from '../../lib/keys'
+import { deviceOsLabel, displayAccelerator, isMac, isWindows } from '../../lib/keys'
 import { SHORTCUT_LABELS } from '../../lib/shortcut-labels'
 import { ChordChips } from './HoldChordRecorder'
 
@@ -80,7 +81,7 @@ const LONE_MODIFIERS = new Set(['Control', 'Shift', 'Alt', 'Meta', 'OS', 'AltGra
  */
 export function keyEventToAccelerator(
   e: React.KeyboardEvent<HTMLInputElement>,
-  windows: boolean = isWindows
+  windows: boolean = !isMac
 ): string | null {
   const key = e.key
   if (LONE_MODIFIERS.has(key)) return null // lone modifier — not a complete combo
@@ -287,8 +288,19 @@ export function Shortcuts({
       cancelled = true
     }
   }, [settings.shortcuts])
-  // An action's currently-resolved binding — its own override, or the shipped default.
-  const resolvedShortcut = (a: HotkeyAction): string => user[a] ?? DEFAULT_SHORTCUTS[a] ?? ''
+  const hostPlatform: NodeJS.Platform = isWindows ? 'win32' : isMac ? 'darwin' : 'linux'
+  // An action's currently-resolved binding, adapted to the current device OS (Mac vs Windows/Linux).
+  const resolvedShortcut = (a: HotkeyAction): string =>
+    adaptAcceleratorForPlatform(user[a] ?? DEFAULT_SHORTCUTS[a] ?? '', hostPlatform)
+  const hasCustomShortcuts = HOTKEY_ACTIONS.some((a) => {
+    const current = resolvedShortcut(a)
+    const def = adaptAcceleratorForPlatform(DEFAULT_SHORTCUTS[a] ?? '', hostPlatform)
+    return current !== def
+  })
+  const resetAll = (): void => {
+    setResetConflict(null)
+    patch({ shortcuts: {} })
+  }
   // Rebinding one action must never silently steal another's hotkey (Electron's registerShortcuts()
   // just rebinds duplicates to whichever registers last, with no error), so validate against every
   // other action's resolved binding before committing. Returns a conflict message to surface inline
@@ -311,12 +323,26 @@ export function Shortcuts({
 
   const groups: ShortcutGroup[] = ['General', 'Window']
   const voice = settings.voiceActions ?? DEFAULT_VOICE_ACTIONS_SETTINGS
-  const chordKey = isWindows ? 'win' : 'mac'
+  const chordKey = isMac ? 'mac' : 'win'
   const dictationChord = (voice.dictation ?? DEFAULT_DICTATION_SETTINGS).chord[chordKey]
   const voiceChord = voice.holdChord[chordKey]
 
   return (
     <div className="flex flex-col gap-4">
+      <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--cl-border)] bg-[var(--cl-card)]/60 px-3 py-2 text-[11px] text-[color:var(--cl-muted-foreground)]">
+        <span>
+          Keybinds adapted for <strong className="font-medium text-[color:var(--cl-foreground)]">{deviceOsLabel}</strong>
+        </span>
+        {hasCustomShortcuts && (
+          <button
+            type="button"
+            onClick={resetAll}
+            className="no-drag cl-focus rounded-md px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)] hover:bg-white/[0.06]"
+          >
+            Reset all to {deviceOsLabel} defaults
+          </button>
+        )}
+      </div>
       {failures.length > 0 && (
         <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--cl-destructive)]/30 bg-[var(--cl-destructive)]/5 px-3 py-2.5">
           <div className="flex items-start gap-1.5 text-[11px] leading-snug text-[color:var(--cl-destructive)]">
@@ -347,8 +373,9 @@ export function Shortcuts({
               {group}
             </div>
             {actions.map((action) => {
-              const current = user[action] ?? DEFAULT_SHORTCUTS[action] ?? ''
-              const isDefault = current === (DEFAULT_SHORTCUTS[action] ?? '')
+              const current = resolvedShortcut(action)
+              const defaultForOs = adaptAcceleratorForPlatform(DEFAULT_SHORTCUTS[action] ?? '', hostPlatform)
+              const isDefault = current === defaultForOs
               const Icon = SHORTCUT_ICONS[action]
               return (
                 <div key={action}>
@@ -405,7 +432,7 @@ export function Shortcuts({
             Speak to Text (Dictation)
           </span>
           <div className="flex flex-1 items-center gap-2">
-            <ChordChips tokens={dictationChord} platform={isWindows ? 'win32' : 'darwin'} />
+            <ChordChips tokens={dictationChord} platform={isMac ? 'darwin' : 'win32'} />
             <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">Change it in Settings › Speech.</span>
           </div>
         </div>
@@ -416,7 +443,7 @@ export function Shortcuts({
               Voice actions
             </span>
             <div className="flex flex-1 items-center gap-2">
-              <ChordChips tokens={voiceChord} platform={isWindows ? 'win32' : 'darwin'} />
+              <ChordChips tokens={voiceChord} platform={isMac ? 'darwin' : 'win32'} />
               <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">Change it in Settings › Speech.</span>
             </div>
           </div>

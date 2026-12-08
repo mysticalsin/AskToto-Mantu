@@ -85,6 +85,11 @@ function buildHudMarkup(): string {
     `<div class="hud-sliver" aria-hidden="true"><span class="hud-sliver-dots">${indexedDots(SLIVER_DOTS)}</span><span class="hud-sliver-actions"><button type="button" class="hud-sliver-btn" data-hud-action="sliver-lock" aria-label="Lock">L</button><button type="button" class="hud-sliver-btn hud-sliver-btn--stop" data-hud-action="sliver-stop" aria-label="Stop">S</button></span></div>` +
     `<div class="hud-chamfer" aria-hidden="true"><span class="hud-chamfer-lock"></span><span class="hud-chamfer-arc hud-chamfer-arc--inner">${indexedDots(CHAMFER_INNER_DOTS)}</span><span class="hud-chamfer-arc hud-chamfer-arc--outer">${indexedDots(CHAMFER_OUTER_DOTS)}</span></div>` +
     '<div class="hud-pip" aria-hidden="true"><span class="hud-pip-ring"></span><span class="hud-pip-core"></span></div>' +
+    '<div class="hud-notch-drop" aria-hidden="true">' +
+    '<span class="hud-notch-dot"></span>' +
+    `<span class="hud-notch-wave">${'<i></i>'.repeat(METER_BARS)}</span>` +
+    '<span class="hud-notch-preview"></span>' +
+    '</div>' +
     '<div class="hud-edge-strip" aria-hidden="true"><span class="hud-edge-glow"></span></div>' +
     `<div class="hud-slit" aria-hidden="true">${'<i></i>'.repeat(SLIT_SEGMENTS)}</div>` +
     `<div class="hud-bars" aria-hidden="true">${'<i></i>'.repeat(METER_BARS)}</div>` +
@@ -133,6 +138,7 @@ if (bridge && host) {
   host.innerHTML = buildHudMarkup()
   const bars = Array.from(host.querySelectorAll<HTMLElement>('.hud-bars i'))
   const waveBars = Array.from(host.querySelectorAll<HTMLElement>('.hud-wave i'))
+  const notchWaveBars = Array.from(host.querySelectorAll<HTMLElement>('.hud-notch-wave i'))
   const dockWaveBars = Array.from(host.querySelectorAll<HTMLElement>('.hud-dock-wave i'))
   const caretDots = Array.from(host.querySelectorAll<HTMLElement>('.hud-caret-dots i'))
   const slitBars = Array.from(host.querySelectorAll<HTMLElement>('.hud-slit i'))
@@ -145,6 +151,7 @@ if (bridge && host) {
   const circleMarkEl = host.querySelector<HTMLElement>('.hud-circle-mark')
   const label = host.querySelector<HTMLElement>('.hud-label')
   const preview = host.querySelector<HTMLElement>('.hud-preview')
+  const notchPreview = host.querySelector<HTMLElement>('.hud-notch-preview')
   const dropPreview = host.querySelector<HTMLElement>('.hud-drop-preview')
   const dropMic = host.querySelector<HTMLElement>('.hud-drop-mic')
   const dropStatus = host.querySelector<HTMLElement>('.hud-drop-status')
@@ -282,6 +289,7 @@ if (bridge && host) {
     const clean = raw.trim()
     host.dataset.hasPreview = clean.length > 0 ? 'true' : 'false'
     if (preview && preview.textContent !== raw) preview.textContent = raw
+    if (notchPreview && notchPreview.textContent !== clean) notchPreview.textContent = clean
     if (dropPreview && dropPreview.textContent !== clean) dropPreview.textContent = clean
   }
 
@@ -407,6 +415,7 @@ if (bridge && host) {
     host.style?.setProperty('--lvl', String(Math.round(latest * 100) / 100))
     meterBars(history).forEach((h, i) => bars[i]?.style.setProperty('--h', String(h)))
     gaussianWaveformBars(history, GLASS_PILL_BARS).forEach((h, i) => waveBars[i]?.style.setProperty('--h', String(h)))
+    gaussianWaveformBars(history, METER_BARS).forEach((h, i) => notchWaveBars[i]?.style.setProperty('--h', String(h)))
     caretMicroDots(latest, phase, CARET_DOTS).forEach((s, i) => caretDots[i]?.style.setProperty('--s', String(s)))
     slitSegments(history, SLIT_SEGMENTS).forEach((v, i) => slitBars[i]?.style.setProperty('--h', String(v)))
     circleRadialTicks(latest, phase, CIRCLE_TICKS).forEach((v, i) => circleTicks[i]?.style.setProperty('--h', String(v)))

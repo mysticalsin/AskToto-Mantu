@@ -88,6 +88,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
   const [speakFocusBump, setSpeakFocusBump] = useState(0)
   const latestInputRef = useRef(typeof input === 'string' ? input : '')
   latestInputRef.current = typeof input === 'string' ? input : ''
+  const speakBaseInputRef = useRef<string | null>(null)
   const latestSetInputRef = useRef(setInput)
   latestSetInputRef.current = setInput
   const latestSettingsRef = useRef(settings)
@@ -106,11 +107,26 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
       whisperSherpaFeed: (samples, speaker, startedAt, partial, language) =>
         window.toto.whisperSherpaFeed(samples, speaker, startedAt, partial, language),
       onStateChange: (nextState, message) => {
+        if (nextState === 'listening') {
+          speakBaseInputRef.current = latestInputRef.current
+        } else if (nextState === 'idle' || nextState === 'error') {
+          speakBaseInputRef.current = null
+        }
         setSpeakingToWrite(nextState)
         setSpeakToWriteMessage(message ?? null)
       },
+      onPartialTranscript: (liveText) => {
+        const base = speakBaseInputRef.current ?? latestInputRef.current
+        const next = appendSpokenText(base, liveText)
+        latestInputRef.current = next
+        if (typeof latestSetInputRef.current === 'function') {
+          latestSetInputRef.current(next)
+        }
+      },
       onTranscript: (text) => {
-        const next = appendSpokenText(latestInputRef.current, text)
+        const base = speakBaseInputRef.current ?? latestInputRef.current
+        const next = appendSpokenText(base, text)
+        speakBaseInputRef.current = null
         latestInputRef.current = next
         if (typeof latestSetInputRef.current === 'function') {
           latestSetInputRef.current(next)

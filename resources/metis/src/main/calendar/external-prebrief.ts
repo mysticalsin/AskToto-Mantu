@@ -3,6 +3,7 @@ import { ExternalPreBriefPayloadSchema, type ExternalPreBriefPayload } from '@sh
 import type { CalendarEvent, Settings } from '@shared/ipc'
 import type { CoachMeetingContext } from '@shared/live-coach/meeting-context'
 import type { ExternalMeetingInfo } from '@shared/mantu-domains'
+import type { AutoFilingRule, RecapTemplate, VoiceMemoRecord } from '@shared/meeting-workflows'
 import { readAliasMap } from '../brain/corrections'
 import { readConfidentialMeetings } from '../brain/publish'
 import { loadAccount, loadDeal, loadEntitySlugs, loadPerson } from '../brain/store'
@@ -13,6 +14,8 @@ import {
   type CoachContextLibrary,
   type CoachContextQuery
 } from '../features/live-coach/meeting-context'
+import { resolveAutoFiling } from '../features/meetings/meeting-auto-filer'
+import { BUILT_IN_RECAP_TEMPLATES, matchRecapTemplate } from '../features/meetings/recap-templates'
 import { getPublishedSettingsObservation } from '../settings-observation'
 
 export const EXTERNAL_PREBRIEF_TIMEOUT_MS = 1_500
@@ -190,20 +193,54 @@ function normalizedName(name: string): string {
   return name.trim().replace(/\s+/g, ' ').toLowerCase()
 }
 
+export interface ExternalPreBriefEnrichment {
+  templates?: readonly RecapTemplate[]
+  filingRules?: readonly AutoFilingRule[]
+  memos?: readonly VoiceMemoRecord[]
+}
+
+function matchRelevantMemos(
+  memos: readonly VoiceMemoRecord[] | undefined,
+  company: string,
+  attendeeNames: readonly string[],
+  subject: string
+): Array<{ id: string; title: string; snippet: string }> {
+  if (!memos || memos.length === 0) return []
+  const needles = [company, ...attendeeNames, subject]
+    .map((s) => s.trim().toLowerCase())
+    .filter((s) => s.length >= 3)
+  if (needles.length === 0) return []
+  const hits: Array<{ id: string; title: string; snippet: string }> = []
+  for (const memo of memos) {
+    const hay = `${memo.title} ${memo.transcript} ${memo.tags.join(' ')}`.toLowerCase()
+    if (needles.some((needle) => hay.includes(needle))) {
+      hits.push({
+        id: clip(memo.id, 120),
+        title: clip(memo.title || 'Voice note', 120),
+        snippet: clip(memo.transcript, 160)
+      })
+      if (hits.length >= 2) break
+    }
+  }
+  return hits
+}
+
 /**
- * Builds the 5-minute external pre-meeting recap payload from calendar attendees and on-device Brain context.
+ * Builds the 10-minute external pre-meeting recap payload from calendar attendees, on-device Brain context,
+ * matched recap template, auto-filing target, and relevant voice memos.
  * Never throws and never blocks past `EXTERNAL_PREBRIEF_TIMEOUT_MS`.
  */
 export async function buildExternalPreBrief(
   ev: CalendarEvent,
   externalInfo: ExternalMeetingInfo,
   loadContext: ExternalPreBriefContextLoader,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  enrichment?: ExternalPreBriefEnrichment
 ): Promise<ExternalPreBriefPayload> {
   const ctx = await runWithTimeout(loadContext, ev, externalInfo, EXTERNAL_PREBRIEF_TIMEOUT_MS)
 
   const startMs = Date.parse(ev.start)
-  const minutesUntil = Number.isFinite(startMs) ? Math.max(0, Math.min(60, Math.round((startMs - nowMs) / 60_000))) : 5
+  const minutesUntil = Number.isFinite(startMs) ? Math.max(0, Math.min(60, Math.round((startMs - nowMs) / 60_000))) : 10
 
   const roleByName = new Map<string, string>()
   if (ctx.kind === 'ready') {
@@ -241,13 +278,36 @@ export async function buildExternalPreBrief(
     : null
 
   const win = ctx.kind === 'ready' && ctx.wins[0]?.text ? clip(ctx.wins[0].text, 240) : null
-  const hasHistory = deals.length > 0 || lastMeeting !== null || win !== null || ctx.kind === 'ready'
+  const matchedTemplate = matchRecapTemplate(ev.subject || '', enrichment?.templates ?? BUILT_IN_RECAP_TEMPLATES)
+  const suggestedTemplate = matchedTemplate
+    ? { id: clip(matchedTemplate.id, 80), name: clip(matchedTemplate.name, 80) }
+    : null
+  const filed =
+    enrichment?.filingRules && enrichment.filingRules.length > 0
+      ? resolveAutoFiling(
+          {
+            title: ev.subject || '',
+            attendees: attendees.map((a) => a.name),
+            companies: [company]
+          },
+          enrichment.filingRules
+        )
+      : null
+  const filingTarget = filed?.targetFolder ? clip(filed.targetFolder, 120) : null
+  const recentMemos = matchRelevantMemos(
+    enrichment?.memos,
+    company,
+    attendees.map((a) => a.name),
+    ev.subject || ''
+  )
+  const hasHistory =
+    deals.length > 0 || lastMeeting !== null || win !== null || recentMemos.length > 0 || ctx.kind === 'ready'
   const fallbackLine = hasHistory ? null : clip(`First tracked meeting with ${company}`, 180)
 
   return ExternalPreBriefPayloadSchema.parse({
     meetingKey: clip(`${ev.subject}@${ev.start}`, 300),
     subject: clip(ev.subject || 'Upcoming meeting', 240),
-    startIso: clip(ev.start || new Date(nowMs + 5 * 60_000).toISOString(), 64),
+    startIso: clip(ev.start || new Date(nowMs + 10 * 60_000).toISOString(), 64),
     minutesUntil,
     company,
     externalDomains: externalInfo.externalDomains.slice(0, 20).map((d) => clip(d, 120)),
@@ -255,7 +315,10 @@ export async function buildExternalPreBrief(
     deals,
     lastMeeting,
     win,
-    fallbackLine
+    fallbackLine,
+    suggestedTemplate,
+    filingTarget,
+    recentMemos
   })
 }
 

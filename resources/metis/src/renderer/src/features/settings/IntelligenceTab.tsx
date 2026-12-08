@@ -27,6 +27,7 @@ import {
 import { timeSavedFromTotals } from '@shared/time-saved'
 import { wikiPublishDisclosure } from '@shared/wiki-publish-disclosure'
 import { MantuMark } from '../../components/MantuMark'
+import { LocalToolsSection } from './LocalToolsSection'
 import { openGraphMessage } from '../../lib/open-outcome-copy'
 import { TimeSavedView } from '../../components/TimeSavedView'
 import { AgentStatus, InlineOrb } from '../../components/AgentStatus'
@@ -521,8 +522,8 @@ export function IntelligenceTab({
       {showConnections ? (
         <>
           <BrainConnectionsSection settings={settings} patch={patch} />
-
           <OperatorMcpServersSection />
+          <LocalToolsSection />
         </>
       ) : null}
     </div>

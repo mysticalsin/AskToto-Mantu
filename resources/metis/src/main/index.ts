@@ -828,6 +828,8 @@ import { registerRecallIpc } from './ipc/recall-ipc'
 import { registerTeamsIpc } from './ipc/teams-ipc'
 import { createExportService } from './features/export/export-service'
 import { drainFeedbackOnHeartbeat, noteBootEarlyDeath, registerSupportIpc } from './lifecycle/support-wiring'
+import { createProductionNextWaveWiring, type NextWaveRuntime } from './lifecycle/next-wave-wiring'
+let nextWaveRuntime: NextWaveRuntime | null = null
 import { registerHistoryIpc } from './ipc/history-ipc'
 import { registerSignedOutProfileIpc } from './ipc/signed-out-profile-ipc'
 import { revokeCoachSurface, setCoachOverlayVisible } from './windows/coach-visibility'
@@ -1113,7 +1115,7 @@ import {
 import { askMetrics, planAsk } from './ask-route'
 import { ThinkStripper } from './llm/think-strip'
 import { redactSecrets } from '@shared/redact'
-import { isSafeAccelerator } from '@shared/accelerator'
+import { adaptAcceleratorForPlatform, isSafeAccelerator } from '@shared/accelerator'
 import { formatResetPhrase } from '@shared/reset-time'
 import { applySpeakerNames, clusterNamePairsFromAlignment } from '@shared/transcript-align'
 import { freezeAsciiUserAgent } from './app-user-agent'
@@ -5317,7 +5319,7 @@ const { forceQuit: forceQuitMétis, exitAndRelaunch } = installExitPaths(app, {
   },
   cleanupQuitResources: () =>
     runQuitCleanups(
-      [cleanupDecryptedTemps, updater.stopUpdaterForQuit, stopAuthRevalidationForQuit],
+      [cleanupDecryptedTemps, updater.stopUpdaterForQuit, stopAuthRevalidationForQuit, () => void nextWaveRuntime?.dispose()],
       (message, error) => mainLog.warn(message, error)
     ),
   warn: (...args) => mainLog.warn(...args)
@@ -5348,7 +5350,7 @@ function registerEmergencyForceQuitShortcut(): boolean {
 }
 
 function resolveShortcut(action: HotkeyAction, user: Record<string, string>): string {
-  return user[action] ?? DEFAULT_SHORTCUTS[action] ?? ''
+  return adaptAcceleratorForPlatform(user[action] ?? DEFAULT_SHORTCUTS[action] ?? '')
 }
 
 // Populated by registerShortcuts() and read by IPC.shortcutFailures — a register() failure (another
@@ -5438,8 +5440,9 @@ function startMeetingNotifier(): void {
     fetchToday: calendarTodayForAlert,
     ownDomains,
     onExternalPreBrief: async (ev, info) => {
-      const payload = await buildExternalPreBrief(ev, info, (meeting, ext) =>
-        loadExternalPreBriefContext(meeting, ext, ownDomains())
+      const enrichment = await nextWaveRuntime?.getPreBriefEnrichment().catch(() => undefined)
+      const payload = await buildExternalPreBrief(
+        ev, info, (meeting, ext) => loadExternalPreBriefContext(meeting, ext, ownDomains()), Date.now(), enrichment
       )
       const targetWin = win && !win.isDestroyed() && getSettings().onboardingDone === true ? win : null
       if (targetWin) {
@@ -7114,13 +7117,8 @@ function registerIpc(): void {
     receiptLogPath: exportReceiptLogPath
   })
   registerRecallIpc({
-    ipcMain,
-    assertMainWindow,
-    requireAuth,
-    showMessageBox: showMessageBoxOnOverlay,
-    exporter,
-    downloadsPath: () => app.getPath('downloads'),
-    backfillSpeakerNames
+    ipcMain, assertMainWindow, requireAuth, showMessageBox: showMessageBoxOnOverlay,
+    exporter, downloadsPath: () => app.getPath('downloads'), backfillSpeakerNames
   })
 
   registerTeamsIpc({
@@ -7135,16 +7133,16 @@ function registerIpc(): void {
     postTeamsRecordingStoppedNotice
   })
   openFeedbackReporter = registerSupportIpc({
-    ipcMain,
-    assertMainWindow,
-    requireAuth,
-    exporter,
-    receiptLogPath: exportReceiptLogPath,
-    audit: (event, data) => auditLog(event, data),
-    overlay: () => win,
+    ipcMain, assertMainWindow, requireAuth, exporter, receiptLogPath: exportReceiptLogPath,
+    audit: (event, data) => auditLog(event, data), overlay: () => win,
     priorShutdown: () => observability?.priorShutdown ?? 'unknown',
     captureActive: () => captureActiveForWindowRestart() || voiceActions?.dictationActive() === true
   }).openReporter
+  nextWaveRuntime = createProductionNextWaveWiring({
+    ipcMain, assertMainWindow, requireAuth, userDataDir: app.getPath('userData'), getMainWindow: () => win,
+    isListening: () => captureActiveForWindowRestart(), getSettings,
+    logWarn: (m, d) => mainLog.warn(m, d), logError: (m, d) => mainLog.error(m, d)
+  })
 
   registerDiscardSavedTranscriptIpc({
     ipcMain,

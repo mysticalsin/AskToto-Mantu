@@ -17,6 +17,17 @@ export const ExternalPreBriefLastMeetingSchema = z.object({
   followUps: z.array(z.string().min(1).max(200)).max(4)
 })
 
+export const ExternalPreBriefMemoSchema = z.object({
+  id: z.string().min(1).max(120),
+  title: z.string().min(1).max(120),
+  snippet: z.string().min(1).max(180)
+})
+
+export const ExternalPreBriefTemplateSchema = z.object({
+  id: z.string().min(1).max(80),
+  name: z.string().min(1).max(80)
+})
+
 export const ExternalPreBriefPayloadSchema = z.object({
   meetingKey: z.string().min(1).max(300),
   subject: z.string().min(1).max(240),
@@ -28,7 +39,10 @@ export const ExternalPreBriefPayloadSchema = z.object({
   deals: z.array(ExternalPreBriefDealSchema).max(4),
   lastMeeting: ExternalPreBriefLastMeetingSchema.nullable(),
   win: z.string().min(1).max(240).nullable(),
-  fallbackLine: z.string().min(1).max(180).nullable()
+  fallbackLine: z.string().min(1).max(180).nullable(),
+  suggestedTemplate: ExternalPreBriefTemplateSchema.nullable().optional(),
+  filingTarget: z.string().max(120).nullable().optional(),
+  recentMemos: z.array(ExternalPreBriefMemoSchema).max(2).optional()
 })
 
 export type ExternalPreBriefPayload = z.infer<typeof ExternalPreBriefPayloadSchema>

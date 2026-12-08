@@ -1,0 +1,577 @@
+/**
+ * Main-process wiring for Metis Next-Wave capabilities (Tracks B, C, D):
+ * - Opt-in loopback Local MCP Server + 1-click AI client installer
+ * - HMAC-signed Meeting Lifecycle Webhooks + Voice-to-CLI/Webhook command router
+ * - Opt-in Phone Wi-Fi QR Companion feeding captures directly into Voice Memos
+ * - Opt-in OS-level Call Detection & 5-state Smart Auto-Stop (consent-first)
+ * - Custom Recap Templates, Smart Auto-Filing Rules, Meeting Continuation, Voice Memos & Daily Digest
+ * - Read-only external history importers (Zoom, transcript/audio folders, dictation archives)
+ * - GDPR-safe AX Active-Speaker + Hungarian speaker attribution helper
+ * - 500ms Main-Thread Stall Monitor, generation-fenced Power Transition Coordinator & Time Machine cache exclusion
+ */
+import { randomUUID } from 'node:crypto'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { powerMonitor, type BrowserWindow, type IpcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import type { Settings } from '@shared/ipc'
+import type {
+  LocalMcpStatus,
+  MeetingWebhookConfig,
+  MeetingWebhookEvent,
+  VoiceCommandRoute
+} from '@shared/local-tools'
+import {
+  DEFAULT_MEETING_DETECTION_CONFIG,
+  type MeetingDetectionConfig
+} from '@shared/meeting-workflows'
+import { loadDeal, loadEntitySlugs, loadPerson } from '../brain/store'
+import type { ExternalPreBriefEnrichment } from '../calendar/external-prebrief'
+import { listMeetings } from '../history-read'
+import { presentOpenDialogOverOverlay } from '../import-audio'
+import {
+  detectMcpClients,
+  installMcpClient,
+  uninstallMcpClient
+} from '../features/local-mcp/mcp-client-installer'
+import { LocalMcpServer } from '../features/local-mcp/mcp-server'
+import { createAutoFilingRuleStore } from '../features/meetings/meeting-auto-filer'
+import { createMeetingAutoStopEvaluator } from '../features/meetings/meeting-auto-stop'
+import {
+  continueMeetingFile,
+  saveScratchpadToMeetingFile
+} from '../features/meetings/meeting-continuation'
+import { createMeetingDetector } from '../features/meetings/meeting-detector'
+import { createRecapTemplateStore } from '../features/meetings/recap-templates'
+import { buildDailyDigest, type DigestDictationItem, type DigestMeetingItem } from '../features/memos/daily-digest'
+import { createVoiceMemoStore } from '../features/memos/voice-memo-store'
+import { PhoneCompanionLanServer } from '../features/phone-companion/lan-server'
+import {
+  extractActiveSpeakersFromAxTree,
+  fuseSpeakerIdentity,
+  type FuseSpeakerIdentityInput,
+  type FuseSpeakerIdentityResult
+} from '../features/speaker-attribution/ax-active-speaker'
+import { MeetingWebhookOutbox } from '../features/webhooks/meeting-webhooks'
+import {
+  dispatchVoiceCommand,
+  matchVoiceCommandRoute
+} from '../features/webhooks/voice-command-router'
+import { createMainStallMonitor } from '../infra/scheduler/main-stall-monitor'
+import { startMeetingDetectPoll } from '../infra/scheduler/meeting-detect-poll'
+import { registerExternalImportIpc } from '../ipc/external-import-ipc'
+import { registerLocalToolsIpc } from '../ipc/local-tools-ipc'
+import { registerMeetingWorkflowsIpc } from '../ipc/meeting-workflows-ipc'
+import { gateOverlaySender, type AuthorizeSender, type SenderEventLike } from '../ipc/sender-auth'
+import { excludeSpeechCachesFromBackup } from '../speech-cache-exclusion'
+import { createPowerTransitionCoordinator } from './power-transition'
+
+export interface NextWaveWiringDeps {
+  ipcMain: Pick<IpcMain, 'handle'>
+  authorizeSender: AuthorizeSender
+  requireAuth: () => boolean
+  userDataDir: string
+  getMainWindow: () => BrowserWindow | null
+  isListening: () => boolean
+  listSavedMeetings: () => Promise<DigestMeetingItem[]>
+  searchMeetings: (query: string, limit?: number) => Promise<unknown>
+  getMeeting: (id: string) => Promise<unknown>
+  searchBrain: (query: string, limit?: number) => Promise<unknown>
+  getPersonBrief: (name: string) => Promise<unknown>
+  listCommitments: (status?: string, limit?: number) => Promise<unknown>
+  listDictations: (limit?: number) => Promise<DigestDictationItem[]>
+  onResumeRecovery?: () => Promise<void> | void
+  logWarn?: (msg: string, detail?: unknown) => void
+  logError?: (msg: string, detail?: unknown) => void
+}
+
+export interface NextWaveRuntime {
+  getPreBriefEnrichment: () => Promise<ExternalPreBriefEnrichment>
+  emitWebhookEvent: (event: MeetingWebhookEvent, payload: Record<string, unknown>) => Promise<void>
+  tryDispatchVoiceCommand: (utterance: string) => Promise<{ matched: boolean; text?: string; error?: string }>
+  fuseMeetingSpeakers: (input: FuseSpeakerIdentityInput) => FuseSpeakerIdentityResult
+  extractAxSpeakers: typeof extractActiveSpeakersFromAxTree
+  getStallDiagnostics: () => ReturnType<ReturnType<typeof createMainStallMonitor>['getDiagnostics']>
+  dispose: () => Promise<void>
+}
+
+interface PersistedJsonStore<T> {
+  read: () => Promise<T>
+  write: (value: T) => Promise<void>
+}
+
+function createJsonStore<T>(filePath: string, fallback: () => T): PersistedJsonStore<T> {
+  return {
+    async read(): Promise<T> {
+      try {
+        const raw = await readFile(filePath, 'utf8')
+        return JSON.parse(raw) as T
+      } catch {
+        return fallback()
+      }
+    },
+    async write(value: T): Promise<void> {
+      await mkdir(dirname(filePath), { recursive: true })
+      await writeFile(filePath, JSON.stringify(value, null, 2), 'utf8')
+    }
+  }
+}
+
+export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
+  const dataRoot = join(deps.userDataDir, 'metis-workflows')
+  const webhookStore = createJsonStore<MeetingWebhookConfig[]>(join(dataRoot, 'webhooks.json'), () => [])
+  const webhookSecrets = createJsonStore<Record<string, string>>(join(dataRoot, 'webhook-secrets.json'), () => ({}))
+  const voiceRouteStore = createJsonStore<VoiceCommandRoute[]>(join(dataRoot, 'voice-routes.json'), () => [])
+  const detectConfigStore = createJsonStore<MeetingDetectionConfig>(
+    join(dataRoot, 'meeting-detection.json'),
+    () => ({ ...DEFAULT_MEETING_DETECTION_CONFIG })
+  )
+  const importedHashesStore = createJsonStore<string[]>(join(dataRoot, 'imported-hashes.json'), () => [])
+
+  const outbox = new MeetingWebhookOutbox({ filePath: join(dataRoot, 'webhook-outbox.json') })
+  const templates = createRecapTemplateStore(join(dataRoot, 'recap-templates.json'))
+  const autoFiler = createAutoFilingRuleStore(join(dataRoot, 'auto-filing-rules.json'))
+  const voiceMemos = createVoiceMemoStore(join(dataRoot, 'voice-memos.json'))
+  const detector = createMeetingDetector()
+  const autoStop = createMeetingAutoStopEvaluator()
+
+  let detectConfigCache: MeetingDetectionConfig = { ...DEFAULT_MEETING_DETECTION_CONFIG }
+  void detectConfigStore.read().then((cfg) => {
+    detectConfigCache = { ...DEFAULT_MEETING_DETECTION_CONFIG, ...cfg }
+  })
+
+  const buildDigestForDate = async (date?: string) => {
+    const iso = date || new Date().toISOString().slice(0, 10)
+    const [meetings, memos, dictations] = await Promise.all([
+      deps.listSavedMeetings().catch(() => []),
+      voiceMemos.list().catch(() => []),
+      deps.listDictations(100).catch(() => [])
+    ])
+    return buildDailyDigest({ date: iso, meetings, memos, dictations })
+  }
+
+  const mcpServer = new LocalMcpServer({
+    providers: {
+      search_meetings: ({ query, limit }) => deps.searchMeetings(query, limit),
+      get_meeting: ({ id }) => deps.getMeeting(id),
+      list_dictations: ({ limit }) => deps.listDictations(limit),
+      list_memos: ({ limit }) => voiceMemos.list(limit),
+      get_daily_digest: ({ date }) => buildDigestForDate(date),
+      search_brain: ({ query, limit }) => deps.searchBrain(query, limit),
+      get_person_brief: ({ name }) => deps.getPersonBrief(name),
+      list_commitments: ({ status, limit }) => deps.listCommitments(status, limit)
+    }
+  })
+
+  const phoneServer = new PhoneCompanionLanServer({
+    onCapture: async (capture) => {
+      const text = capture.text.trim()
+      if (!text) return
+      await voiceMemos.create({
+        title: capture.kind === 'memo' ? 'Phone voice memo' : 'Phone dictation',
+        transcript: text,
+        durationSec: Math.round((capture.durationMs ?? 0) / 1000),
+        source: 'phone',
+        tags: ['phone', capture.kind]
+      })
+    }
+  })
+
+  const resolveMcpStatus = async (): Promise<LocalMcpStatus> => ({
+    enabled: mcpServer.isRunning(),
+    port: mcpServer.getPort(),
+    url: mcpServer.getUrl(),
+    tokenPreview: mcpServer.isRunning() ? mcpServer.getTokenPreview() : '',
+    clients: await detectMcpClients()
+  })
+
+  registerLocalToolsIpc({
+    ipcMain: deps.ipcMain,
+    authorizeSender: deps.authorizeSender,
+    requireAuth: deps.requireAuth,
+    localMcp: {
+      getStatus: resolveMcpStatus,
+      async setEnabled(enabled, port) {
+        if (enabled) {
+          if (!mcpServer.isRunning()) await mcpServer.start(port)
+        } else if (mcpServer.isRunning()) {
+          await mcpServer.stop()
+        }
+        return resolveMcpStatus()
+      },
+      async installClient(clientId) {
+        if (!mcpServer.isRunning()) await mcpServer.start()
+        const res = await installMcpClient(clientId, {
+          url: mcpServer.getUrl(),
+          bearerToken: mcpServer.getToken()
+        })
+        return { status: await resolveMcpStatus(), backupPath: res.backupPath }
+      },
+      async uninstallClient(clientId) {
+        const res = await uninstallMcpClient(clientId)
+        return { status: await resolveMcpStatus(), backupPath: res.backupPath }
+      }
+    },
+    webhooks: {
+      list: () => webhookStore.read(),
+      async save(input) {
+        const list = await webhookStore.read()
+        const id = input.id ?? randomUUID()
+        const secretRef = input.secretRef || `whsec_${id.slice(0, 8)}`
+        if (input.secret) {
+          const secrets = await webhookSecrets.read()
+          secrets[secretRef] = input.secret
+          await webhookSecrets.write(secrets)
+        }
+        const record: MeetingWebhookConfig = {
+          id,
+          name: input.name,
+          url: input.url,
+          secretRef,
+          events: input.events,
+          enabled: input.enabled
+        }
+        const next = list.filter((w) => w.id !== id).concat(record)
+        await webhookStore.write(next)
+        return record
+      },
+      async remove(id) {
+        const list = await webhookStore.read()
+        const next = list.filter((w) => w.id !== id)
+        if (next.length === list.length) return false
+        await webhookStore.write(next)
+        return true
+      },
+      async test(id) {
+        const list = await webhookStore.read()
+        const hook = list.find((w) => w.id === id)
+        if (!hook) return null
+        const secrets = await webhookSecrets.read()
+        const secret = secrets[hook.secretRef] || ''
+        return outbox.sendTest(hook, {
+          secret,
+          fetchImpl: (u, init) => fetch(u, init)
+        })
+      },
+      listDeliveries: () => outbox.listDeliveries()
+    },
+    voiceRoutes: {
+      list: () => voiceRouteStore.read(),
+      async save(input) {
+        const list = await voiceRouteStore.read()
+        const id = input.id ?? randomUUID()
+        const record: VoiceCommandRoute = {
+          id,
+          triggerPhrase: input.triggerPhrase,
+          targetKind: input.targetKind,
+          target: input.target,
+          enabled: input.enabled
+        }
+        const next = list.filter((r) => r.id !== id).concat(record)
+        await voiceRouteStore.write(next)
+        return record
+      },
+      async remove(id) {
+        const list = await voiceRouteStore.read()
+        const next = list.filter((r) => r.id !== id)
+        if (next.length === list.length) return false
+        await voiceRouteStore.write(next)
+        return true
+      }
+    },
+    phoneCompanion: {
+      getStatus: () => phoneServer.getStatus(),
+      setEnabled: (enabled, port) => (enabled ? phoneServer.start(port) : phoneServer.stop()),
+      rotatePin: () => phoneServer.rotatePin()
+    }
+  })
+
+  registerMeetingWorkflowsIpc({
+    ipcMain: deps.ipcMain,
+    authorizeSender: deps.authorizeSender,
+    requireAuth: deps.requireAuth,
+    getDetectionConfig: async () => {
+      detectConfigCache = { ...DEFAULT_MEETING_DETECTION_CONFIG, ...(await detectConfigStore.read()) }
+      return detectConfigCache
+    },
+    updateDetectionConfig: async (patch) => {
+      detectConfigCache = { ...detectConfigCache, ...patch }
+      await detectConfigStore.write(detectConfigCache)
+      return detectConfigCache
+    },
+    detector,
+    templates,
+    autoFiler,
+    continueMeeting: (input) =>
+      continueMeetingFile(input.filePath, {
+        transcript: input.transcript,
+        scratchpadNotes: input.scratchpadNotes,
+        durationMin: input.durationMin,
+        continuedAt: input.continuedAt
+      }),
+    saveScratchpadNotes: (input) => saveScratchpadToMeetingFile(input.filePath, input.notes, input.timestamp),
+    voiceMemos,
+    getDigestSources: async () => {
+      const [meetings, dictations] = await Promise.all([
+        deps.listSavedMeetings().catch(() => []),
+        deps.listDictations(100).catch(() => [])
+      ])
+      return { meetings, dictations }
+    }
+  })
+
+  const rememberHashes = async (hashes: string[]): Promise<void> => {
+    if (hashes.length === 0) return
+    const existing = new Set(await importedHashesStore.read())
+    for (const h of hashes) existing.add(h)
+    await importedHashesStore.write([...existing])
+  }
+
+  registerExternalImportIpc({
+    ipcMain: deps.ipcMain,
+    authorizeSender: deps.authorizeSender,
+    requireAuth: deps.requireAuth,
+    pickDirectory: async (title) => {
+      const win = deps.getMainWindow()
+      const res = await presentOpenDialogOverOverlay(win, {
+        title,
+        properties: ['openDirectory']
+      })
+      return res.canceled ? null : (res.filePaths[0] ?? null)
+    },
+    pickArchiveFile: async (title) => {
+      const win = deps.getMainWindow()
+      const res = await presentOpenDialogOverOverlay(win, {
+        title,
+        properties: ['openFile'],
+        filters: [{ name: 'Dictation Archive', extensions: ['sqlite', 'db', 'json', 'csv'] }]
+      })
+      return res.canceled ? null : (res.filePaths[0] ?? null)
+    },
+    getExistingHashes: async () => new Set(await importedHashesStore.read()),
+    persistZoomMeetings: async (items) => {
+      for (const item of items) {
+        const transcript = item.transcriptText || item.chatText || `Imported Zoom recording: ${item.title}`
+        await voiceMemos.create({
+          title: item.title,
+          transcript,
+          durationSec: 0,
+          source: 'desktop',
+          tags: ['imported', 'zoom']
+        })
+      }
+      await rememberHashes(items.map((i) => i.contentHash))
+    },
+    persistTranscripts: async (items) => {
+      for (const item of items) {
+        await voiceMemos.create({
+          title: item.title,
+          transcript: item.text,
+          durationSec: 0,
+          source: 'desktop',
+          tags: ['imported', item.format]
+        })
+      }
+      await rememberHashes(items.map((i) => i.contentHash))
+    },
+    persistDictations: async (items) => {
+      for (const item of items) {
+        await voiceMemos.create({
+          title: item.appName ? `Imported dictation (${item.appName})` : 'Imported dictation',
+          transcript: item.text,
+          durationSec: 0,
+          source: 'desktop',
+          tags: ['imported', 'dictation']
+        })
+      }
+      await rememberHashes(items.map((i) => i.contentHash))
+    }
+  })
+
+  const detectPoll = startMeetingDetectPoll({
+    isEnabled: () => detectConfigCache.autoDetectCalls,
+    isListening: () => deps.isListening(),
+    poll: async () => {
+      if (deps.isListening() && detectConfigCache.smartAutoStop) {
+        const now = Date.now()
+        autoStop.step(
+          {
+            now,
+            hadCallWindow: true,
+            callWindowOpen: true,
+            hadTrackedAudio: true,
+            trackedAudioActive: true,
+            lastSpeechAt: now
+          },
+          detectConfigCache
+        )
+      }
+    }
+  })
+
+  const stallMonitor = createMainStallMonitor({
+    onStall: (ev) => {
+      if (ev.severity === 'error') deps.logError?.(`[stall-monitor] main thread stall ${ev.lagMs}ms`)
+      else deps.logWarn?.(`[stall-monitor] main thread lag ${ev.lagMs}ms`)
+    }
+  })
+  stallMonitor.start()
+
+  const powerCoordinator = createPowerTransitionCoordinator({
+    onSuspend: () => stallMonitor.pause(),
+    onResume: async (ctx) => {
+      stallMonitor.resume()
+      if (!ctx.isStale()) await deps.onResumeRecovery?.()
+    },
+    onLockScreen: () => stallMonitor.pause(),
+    onUnlockScreen: () => stallMonitor.resume()
+  })
+  const detachPower = powerCoordinator.attach(powerMonitor)
+
+  void excludeSpeechCachesFromBackup({ userDataDir: deps.userDataDir }).catch(() => undefined)
+
+  return {
+    async getPreBriefEnrichment(): Promise<ExternalPreBriefEnrichment> {
+      const [tpls, rules, memos] = await Promise.all([
+        templates.list().catch(() => []),
+        autoFiler.list().catch(() => []),
+        voiceMemos.list(25).catch(() => [])
+      ])
+      return { templates: tpls, filingRules: rules, memos }
+    },
+    async emitWebhookEvent(event, payload): Promise<void> {
+      const [hooks, secrets] = await Promise.all([webhookStore.read(), webhookSecrets.read()])
+      const created = await outbox.enqueue(event, payload, hooks)
+      if (created.length === 0) return
+      await outbox.flushOnce({
+        fetchImpl: (u, init) => fetch(u, init),
+        resolveSecret: (ref) => secrets[ref] ?? ''
+      })
+    },
+    async tryDispatchVoiceCommand(utterance): Promise<{ matched: boolean; text?: string; error?: string }> {
+      const routes = await voiceRouteStore.read()
+      const matched = matchVoiceCommandRoute(utterance, routes)
+      if (!matched) return { matched: false }
+      const secrets = await webhookSecrets.read()
+      const res = await dispatchVoiceCommand({
+        match: matched,
+        fetchImpl: (u, init) => fetch(u, init),
+        secret: secrets[matched.route.id] ?? ''
+      })
+      if (!res.ok) return { matched: true, error: res.error }
+      return { matched: true, text: res.kind === 'webhook' ? res.responseText : res.argvPreview }
+    },
+    fuseMeetingSpeakers: (input) => fuseSpeakerIdentity(input),
+    extractAxSpeakers: extractActiveSpeakersFromAxTree,
+    getStallDiagnostics: () => stallMonitor.getDiagnostics(),
+    async dispose(): Promise<void> {
+      detectPoll.stop()
+      stallMonitor.stop()
+      detachPower()
+      await Promise.all([
+        mcpServer.isRunning() ? mcpServer.stop() : Promise.resolve(),
+        phoneServer.getStatus().enabled ? phoneServer.stop() : Promise.resolve()
+      ])
+    }
+  }
+}
+
+export function createProductionNextWaveWiring(host: {
+  ipcMain: Pick<IpcMain, 'handle'>
+  assertMainWindow: (event: IpcMainInvokeEvent | IpcMainEvent) => void
+  requireAuth: () => boolean
+  userDataDir: string
+  getMainWindow: () => BrowserWindow | null
+  isListening: () => boolean
+  getSettings: () => Settings
+  logWarn?: (msg: string, detail?: unknown) => void
+  logError?: (msg: string, detail?: unknown) => void
+}): NextWaveRuntime {
+  const authorizeSender = ((event: SenderEventLike, opts: { surface: string }) => {
+    gateOverlaySender(event, {
+      assertMainWindow: (ev) => host.assertMainWindow(ev as unknown as IpcMainInvokeEvent),
+      surface: opts.surface
+    })
+    return { ownerKey: 'local', generation: 0 }
+  }) as unknown as AuthorizeSender
+  return bootNextWaveRuntime({
+    ipcMain: host.ipcMain,
+    authorizeSender,
+    requireAuth: host.requireAuth,
+    userDataDir: host.userDataDir,
+    getMainWindow: host.getMainWindow,
+    isListening: host.isListening,
+    listSavedMeetings: async () => {
+      const rows = await listMeetings().catch(() => [])
+      return rows.slice(0, 60).map((row) => ({
+        id: row.file,
+        title: row.title || 'Meeting',
+        timestamp: row.date || new Date().toISOString(),
+        durationSec: typeof row.durationMin === 'number' ? row.durationMin * 60 : undefined,
+        preview: row.topics?.join(', ') || ''
+      }))
+    },
+    searchMeetings: async (query, limit = 10) => {
+      const q = query.trim().toLowerCase()
+      const rows = await listMeetings().catch(() => [])
+      return rows
+        .filter((r) => `${r.title} ${(r.topics ?? []).join(' ')} ${(r.participants ?? []).join(' ')}`.toLowerCase().includes(q))
+        .slice(0, limit)
+    },
+    getMeeting: async (id) => {
+      const rows = await listMeetings().catch(() => [])
+      return rows.find((r) => r.file === id) ?? null
+    },
+    searchBrain: async (query, limit = 10) => {
+      const s = host.getSettings()
+      const q = query.trim().toLowerCase()
+      const [accounts, people, deals] = await Promise.all([
+        loadEntitySlugs(s, 'account').catch(() => []),
+        loadEntitySlugs(s, 'person').catch(() => []),
+        loadEntitySlugs(s, 'deal').catch(() => [])
+      ])
+      return [
+        ...accounts.map((slug) => ({ kind: 'account', slug })),
+        ...people.map((slug) => ({ kind: 'person', slug })),
+        ...deals.map((slug) => ({ kind: 'deal', slug }))
+      ]
+        .filter((item) => item.slug.toLowerCase().includes(q))
+        .slice(0, limit)
+    },
+    getPersonBrief: async (name) => {
+      const s = host.getSettings()
+      const q = name.trim().toLowerCase()
+      const slugs = await loadEntitySlugs(s, 'person').catch(() => [])
+      for (const slug of slugs.slice(0, 80)) {
+        const p = await loadPerson(s, slug).catch(() => null)
+        if (p && p.name.toLowerCase().includes(q)) return p
+      }
+      return null
+    },
+    listCommitments: async (status = 'open', limit = 20) => {
+      const s = host.getSettings()
+      const [peopleSlugs, dealSlugs] = await Promise.all([
+        loadEntitySlugs(s, 'person').catch(() => []),
+        loadEntitySlugs(s, 'deal').catch(() => [])
+      ])
+      const out: Array<{ owner: string; text: string; status: string; meeting: string }> = []
+      for (const slug of peopleSlugs.slice(0, 30)) {
+        const p = await loadPerson(s, slug).catch(() => null)
+        if (!p) continue
+        for (const c of p.commitments) {
+          if (!status || c.status === status) out.push({ owner: p.name, text: c.text, status: c.status, meeting: c.meeting })
+        }
+      }
+      for (const slug of dealSlugs.slice(0, 20)) {
+        const d = await loadDeal(s, slug).catch(() => null)
+        if (!d) continue
+        for (const c of d.commitments) {
+          if (!status || c.status === status) out.push({ owner: d.name, text: c.text, status: c.status, meeting: c.meeting })
+        }
+      }
+      return out.slice(0, limit)
+    },
+    listDictations: async () => [],
+    logWarn: host.logWarn,
+    logError: host.logError
+  })
+}

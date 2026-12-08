@@ -36,7 +36,8 @@ export const INDICATOR_STYLE_CARDS: ReadonlyArray<{
   { id: 'slit', title: 'Bezel Slit', caption: 'Thin bottom-edge hairline.' },
   { id: 'sliver', title: 'Left Sliver', caption: 'Slim tab on the left edge.' },
   { id: 'chamfer', title: 'Corner Chamfer', caption: 'Arc tucked in the bottom-left.' },
-  { id: 'pip', title: 'Window Pip', caption: 'Aperture dot in window corner.' }
+  { id: 'pip', title: 'Window Pip', caption: 'Aperture dot in window corner.' },
+  { id: 'notch', title: 'Top Notch', caption: 'Drop-down bar from the top notch.' }
 ]
 
 const PILL_LABELS: Record<DictationPillLayout, string> = { glass: 'Glass', compact: 'Compact', minimal: 'Minimal' }
@@ -195,12 +196,28 @@ function MiniPreview({
           />
         </span>
       )}
+      {style === 'notch' && (
+        <span
+          className={`absolute top-0 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-b-xl border-x border-b border-[var(--color-hud-border-active)] bg-[var(--color-hud-surface-strong)] px-2.5 py-1 ${pulse}`}
+        >
+          <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-hud-accent)]" />
+          <span className="flex h-2.5 items-center gap-0.5">
+            {[45, 75, 100, 75, 45].map((pct, i) => (
+              <span
+                key={i}
+                className="block w-0.5 rounded-full bg-[var(--color-hud-ink)]"
+                style={{ height: `${Math.min(100, Math.round(pct * (0.65 + 0.55 * (boost || 0.6))))}%` }}
+              />
+            ))}
+          </span>
+        </span>
+      )}
     </div>
   )
 }
 
 /**
- * Interactive 9-Card Live-Animated Indicator Gallery and Multi-Display Pinning (V7)
+ * Interactive 10-Card Live-Animated Indicator Gallery and Multi-Display Pinning (V7)
  * inside Settings > Speech > Dictation. Static crisp poses under prefers-reduced-motion.
  */
 export function IndicatorGallery({

@@ -35,3 +35,50 @@ export function isSafeAccelerator(accel: string): boolean {
   if (parts.length === 0) return false
   return parts.every((p) => MODIFIERS.has(p.trim().toLowerCase()))
 }
+
+/**
+ * Adapt an Electron accelerator to the device OS so shortcuts synced or copied across Mac, Windows,
+ * and Linux never bind nonexistent keys (like macOS Command/Option on Windows/Linux or Windows Super on Mac).
+ */
+export function adaptAcceleratorForPlatform(
+  accel: string,
+  platform: NodeJS.Platform = typeof process !== 'undefined' && process.platform ? process.platform : 'darwin'
+): string {
+  const trimmed = accel.trim()
+  if (!trimmed) return ''
+  const tokens = trimmed.split('+').map((t) => t.trim()).filter(Boolean)
+  if (tokens.length < 2) return trimmed
+  const main = tokens[tokens.length - 1]
+  const rawMods = tokens.slice(0, -1)
+  const isMac = platform === 'darwin'
+  const out: string[] = []
+  const seen = new Set<string>()
+  const add = (tok: string): void => {
+    const key = tok.toLowerCase()
+    if (!seen.has(key)) {
+      seen.add(key)
+      out.push(tok)
+    }
+  }
+  const hasControl = rawMods.some((m) => /^(?:control|ctrl)$/i.test(m))
+  const hasCommand = rawMods.some((m) => /^(?:command|cmd)$/i.test(m))
+  for (const mod of rawMods) {
+    const lower = mod.toLowerCase()
+    if (isMac) {
+      if (lower === 'super') add('CommandOrControl')
+      else if (lower === 'option') add('Alt')
+      else add(mod)
+    } else {
+      if (lower === 'command' || lower === 'cmd') {
+        // macOS Control+Command+<key> would collapse to Control+Control; promote the second modifier to Alt.
+        add(hasControl && hasCommand ? 'Alt' : 'CommandOrControl')
+      } else if (lower === 'option') {
+        add('Alt')
+      } else {
+        add(mod)
+      }
+    }
+  }
+  out.push(main)
+  return out.join('+')
+}

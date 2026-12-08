@@ -17,6 +17,7 @@ import { beginHistoryRequest, type HistoryRequest } from '../lib/history-trace'
 import { accelLabel } from '../lib/keys'
 import { ImportQueueSection } from './ImportQueueSection'
 import { UpcomingSection } from './UpcomingSection'
+import { DailyDigestToggle } from './history/DailyDigestToggle'
 import { useImportQueue } from './useImportQueue'
 import { RowIcon, RowStatusChip, useRecallHydration } from './history/RowStatusChip'
 import { RowTrailing } from './history/RowTrailing'
@@ -808,9 +809,8 @@ export function RecallView({
         onOpenMeeting={openMeeting}
       />
 
-      {/* ── UPCOMING CALENDAR SECTION ───────────────────────────────────── */}
+      <DailyDigestToggle />
       <UpcomingSection onConnectCalendar={onConnectCalendar} />
-
       {/* The status strip waits until there is a meeting, or the list is not the empty answer. */}
       {(items.length > 0 || body !== 'empty') && (
         <div className="mb-2">

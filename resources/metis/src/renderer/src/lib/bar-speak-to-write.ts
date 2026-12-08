@@ -96,6 +96,10 @@ export interface BarSpeakToWriteDeps {
   ) => Promise<SpeakFeedReply>
   onStateChange: (state: BarSpeakToWriteState, message?: string | null) => void
   onTranscript: (text: string) => void
+  /** Optional live partial callback: streams recognized words into the Bar input while the user speaks. */
+  onPartialTranscript?: (text: string) => void
+  /** Interval between non-overlapping live streaming decode passes (default 450 ms). */
+  partialIntervalMs?: number
   maxDurationMs?: number
   errorResetMs?: number
   setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>
@@ -223,6 +227,7 @@ function defaultCreateAudioContext(): BarSpeakAudioContext {
 export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarSpeakToWriteController {
   const maxDurationMs = deps.maxDurationMs ?? BAR_SPEAK_MAX_DURATION_MS
   const errorResetMs = deps.errorResetMs ?? DEFAULT_ERROR_RESET_MS
+  const partialIntervalMs = deps.partialIntervalMs ?? 450
   const setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms))
   const clearTimer = deps.clearTimer ?? ((id) => clearTimeout(id))
   const now = deps.now ?? (() => Date.now())
@@ -244,12 +249,20 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
   let startedAt = 0
   let autoStopTimer: ReturnType<typeof setTimeout> | null = null
   let errorTimer: ReturnType<typeof setTimeout> | null = null
+  let partialTimer: ReturnType<typeof setTimeout> | null = null
+  let partialInFlight = false
+  let lastPartialDecodedSamples = 0
+  let lastPartialText = ''
   let starting = false
 
   const clearTimers = (): void => {
     if (autoStopTimer !== null) {
       clearTimer(autoStopTimer)
       autoStopTimer = null
+    }
+    if (partialTimer !== null) {
+      clearTimer(partialTimer)
+      partialTimer = null
     }
     if (errorTimer !== null) {
       clearTimer(errorTimer)
@@ -281,6 +294,11 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
       clearTimer(autoStopTimer)
       autoStopTimer = null
     }
+    if (partialTimer !== null) {
+      clearTimer(partialTimer)
+      partialTimer = null
+    }
+    partialInFlight = false
     if (processorNode) {
       processorNode.onaudioprocess = null
       try {
@@ -353,6 +371,9 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
     starting = true
     chunks = []
     capturedRawSamples = 0
+    lastPartialDecodedSamples = 0
+    lastPartialText = ''
+    partialInFlight = false
 
     const micDeviceId = deps.getMicDeviceId?.()
     const audioConstraint: MediaTrackConstraints | boolean = micDeviceId
@@ -511,6 +532,7 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
       }
       starting = false
       emit('listening', null)
+      schedulePartialPass(currentRun)
 
       autoStopTimer = setTimer(() => {
         autoStopTimer = null
@@ -539,26 +561,11 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
     }
   }
 
-  const stop = async (): Promise<string> => {
-    if (disposed || state !== 'listening') return ''
-    const currentRun = runId
-    const capturedRate = sampleRate
-    const maxRawSamples = Math.max(1, Math.ceil((capturedRate * maxDurationMs) / 1000))
-    const raw = mergeChunks(chunks, maxRawSamples)
-    chunks = []
-    capturedRawSamples = 0
-
-    // Release microphone and AudioContext immediately so the OS mic indicator never stays on.
-    releaseCaptureResources()
-
-    const samples = downsampleTo16kMono(raw, capturedRate)
-    if (samples.length === 0) {
-      emitTemporaryError('No speech captured. Try again.')
-      return ''
-    }
-
-    emit('transcribing', null)
-
+  const decodeSamples = async (
+    samples: Float32Array,
+    partial: boolean,
+    currentRun: number
+  ): Promise<{ text: string; hadError: boolean; unavailable: boolean }> => {
     const backend = deps.getAsrBackend?.()
     const useApple = backend === 'apple' || backend === 'apple-speech'
     const useWhisper = backend === 'whisper'
@@ -570,27 +577,15 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
       run: () => Promise<SpeakFeedReply>
     }
     const whisperAttempt: EngineAttempt | null = deps.whisperSherpaFeed
-      ? {
-          id: 'whisper',
-          run: () => deps.whisperSherpaFeed!(samples, 'you', startedAt, false, normalizedLang)
-        }
+      ? { id: 'whisper', run: () => deps.whisperSherpaFeed!(samples, 'you', startedAt, partial, normalizedLang) }
       : null
     const appleAttempt: EngineAttempt | null = deps.appleSpeechFeed
-      ? {
-          id: 'apple',
-          run: () => deps.appleSpeechFeed!(samples, 'you', startedAt, false)
-        }
+      ? { id: 'apple', run: () => deps.appleSpeechFeed!(samples, 'you', startedAt, partial) }
       : null
     const parakeetAttempt: EngineAttempt | null = deps.parakeetFeed
-      ? {
-          id: 'parakeet',
-          run: () => deps.parakeetFeed!(samples, 'you', startedAt, false, normalizedLang)
-        }
+      ? { id: 'parakeet', run: () => deps.parakeetFeed!(samples, 'you', startedAt, partial, normalizedLang) }
       : null
 
-    // Ordered failover ladder: try preferred engine first, then automatically fall back to any other
-    // available on-device engine (crucial on lean macOS builds where Parakeet isn't bundled so
-    // Apple Speech / Whisper still transcribe immediately instead of returning empty).
     const ordered: EngineAttempt[] = (
       useWhisper
         ? [whisperAttempt, appleAttempt, parakeetAttempt]
@@ -599,45 +594,121 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
           : [parakeetAttempt, whisperAttempt, appleAttempt]
     ).filter((a): a is EngineAttempt => a !== null)
 
-    if (ordered.length === 0) {
-      if (!disposed && currentRun === runId) {
-        emitTemporaryError('Speech engine is unavailable.')
-      }
-      return ''
-    }
+    if (ordered.length === 0) return { text: '', hadError: false, unavailable: true }
 
     let text = ''
     let hadError = false
     for (const engine of ordered) {
       try {
         const reply = await engine.run()
-        if (disposed || currentRun !== runId) return ''
+        if (disposed || currentRun !== runId) return { text: '', hadError: false, unavailable: false }
         const candidate = extractSpeakFeedText(reply)
         if (candidate) {
           text = candidate
           break
         }
-        // If an installed engine explicitly decoded silence ({ text: '' }), stop here instead
-        // of warming a second ONNX engine on silence — unless it returned '' or null (uninstalled/disabled).
-        if (reply !== null && typeof reply === 'object') {
-          break
-        }
+        if (reply !== null && typeof reply === 'object') break
       } catch {
         hadError = true
       }
     }
+    return { text, hadError, unavailable: false }
+  }
 
+  const schedulePartialPass = (currentRun: number): void => {
+    if (!deps.onPartialTranscript || disposed || currentRun !== runId || state !== 'listening') return
+    if (partialTimer !== null) {
+      clearTimer(partialTimer)
+      partialTimer = null
+    }
+    partialTimer = setTimer(() => {
+      partialTimer = null
+      if (disposed || currentRun !== runId || state !== 'listening') return
+      const minNewSamples = Math.max(1, Math.floor(sampleRate * 0.25))
+      if (partialInFlight || capturedRawSamples - lastPartialDecodedSamples < minNewSamples) {
+        schedulePartialPass(currentRun)
+        return
+      }
+      const snapshotCount = capturedRawSamples
+      const maxRawSamples = Math.max(1, Math.ceil((sampleRate * maxDurationMs) / 1000))
+      const raw = mergeChunks(chunks, maxRawSamples)
+      const samples = downsampleTo16kMono(raw, sampleRate)
+      if (samples.length < BAR_SPEAK_TARGET_SAMPLE_RATE * 0.25) {
+        schedulePartialPass(currentRun)
+        return
+      }
+      partialInFlight = true
+      void decodeSamples(samples, true, currentRun)
+        .then(({ text }) => {
+          partialInFlight = false
+          if (disposed || currentRun !== runId || state !== 'listening') return
+          lastPartialDecodedSamples = snapshotCount
+          if (text && text !== lastPartialText) {
+            lastPartialText = text
+            deps.onPartialTranscript?.(text)
+          }
+          schedulePartialPass(currentRun)
+        })
+        .catch(() => {
+          partialInFlight = false
+          schedulePartialPass(currentRun)
+        })
+    }, partialIntervalMs)
+  }
+
+  const stop = async (): Promise<string> => {
+    if (disposed || state !== 'listening') return ''
+    const currentRun = runId
+    const capturedRate = sampleRate
+    const maxRawSamples = Math.max(1, Math.ceil((capturedRate * maxDurationMs) / 1000))
+    const raw = mergeChunks(chunks, maxRawSamples)
+    const liveText = lastPartialText
+    const liveDecodedSamples = lastPartialDecodedSamples
+    chunks = []
+    capturedRawSamples = 0
+    lastPartialDecodedSamples = 0
+    lastPartialText = ''
+
+    // Release microphone and AudioContext immediately so the OS mic indicator never stays on.
+    releaseCaptureResources()
+
+    const samples = downsampleTo16kMono(raw, capturedRate)
+    if (samples.length === 0) {
+      if (liveText) {
+        deps.onTranscript(liveText)
+        emit('idle', null)
+        return liveText
+      }
+      emitTemporaryError('No speech captured. Try again.')
+      return ''
+    }
+
+    // If live streaming already decoded up to the end of the utterance, commit immediately with zero loading lag.
+    if (deps.onPartialTranscript && liveText && raw.length - liveDecodedSamples < capturedRate * 0.2) {
+      deps.onTranscript(liveText)
+      emit('idle', null)
+      return liveText
+    }
+
+    emit('transcribing', null)
+
+    const { text: decoded, hadError, unavailable } = await decodeSamples(samples, false, currentRun)
     if (disposed || currentRun !== runId) return ''
+    if (unavailable) {
+      emitTemporaryError('Speech engine is unavailable.')
+      return ''
+    }
 
-    if (!text) {
+    const finalText = decoded || liveText
+    if (!finalText) {
       emitTemporaryError(
         hadError ? 'Could not transcribe speech. Try again.' : 'No speech detected. Try again.'
       )
       return ''
     }
-    deps.onTranscript(text)
+    deps.onTranscript(finalText)
     emit('idle', null)
-    return text
+    return finalText
   }
 
   const toggle = async (): Promise<void> => {

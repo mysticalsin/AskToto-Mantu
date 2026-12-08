@@ -37,6 +37,14 @@ interface AudioModelCardDef {
 
 const GIB = 1024 ** 3
 
+/** Optional multilingual Apache-2.0 GGUF catalog entry alongside Parakeet, Whisper, and Voxtral. */
+export const COHERE_TRANSCRIBE_NANO_SPEC = {
+  id: 'cohere-transcribe-2-nano-450m',
+  title: 'Cohere Transcribe 2 Nano (450M)',
+  meta: '14 languages · Apache-2.0 GGUF · ~450 MB',
+  desc: 'Optional multilingual 450M GGUF speech model covering 14 languages (Apache-2.0, optional download).'
+} as const
+
 /**
  * Pure helper that maps hardware specs + platform to the default engine and audio model
  * recommended for this machine, plus clear user-facing copy.
@@ -306,6 +314,25 @@ export function SpeechModelCatalog({
               </button>
             )
           })}
+          <div
+            data-optional-speech-model={COHERE_TRANSCRIBE_NANO_SPEC.id}
+            className="flex w-full flex-col gap-0.5 rounded-[10px] border border-[var(--cl-border)] bg-white/[0.02] px-3 py-2 text-left"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="flex flex-wrap items-center gap-1.5 text-[12px] font-medium text-[color:var(--cl-foreground)]">
+                {COHERE_TRANSCRIBE_NANO_SPEC.title}
+                <span className="text-[11px] font-normal text-[color:var(--cl-muted-foreground)]">
+                  {COHERE_TRANSCRIBE_NANO_SPEC.meta}
+                </span>
+              </span>
+              <span className="rounded-full bg-[var(--cl-muted-30)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
+                Optional download
+              </span>
+            </div>
+            <span className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+              {COHERE_TRANSCRIBE_NANO_SPEC.desc}
+            </span>
+          </div>
         </div>
       </div>
 

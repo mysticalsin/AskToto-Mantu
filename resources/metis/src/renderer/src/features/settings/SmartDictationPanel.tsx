@@ -3,6 +3,7 @@ import { Plus, Trash2 } from 'lucide-react'
 import {
   DEFAULT_POLISH_LEVELS,
   DICTATION_POLISH_LEVELS,
+  type CustomSpokenRule,
   type DictationPolishLevel,
   type DictationPolishLevels,
   type DictationSettings,
@@ -48,6 +49,7 @@ export function SmartDictationPanel({
   const polish: DictationPolishLevels = { ...DEFAULT_POLISH_LEVELS, ...(dictation.polishLevels ?? {}) }
   const smartLinks: readonly SmartLinkRule[] = dictation.smartLinks ?? []
   const voiceSnippets: readonly VoiceSnippetRule[] = dictation.voiceSnippets ?? []
+  const customSpokenRules: readonly CustomSpokenRule[] = dictation.customSpokenRules ?? []
 
   const [linkTrigger, setLinkTrigger] = useState('')
   const [linkLabel, setLinkLabel] = useState('')
@@ -55,6 +57,33 @@ export function SmartDictationPanel({
 
   const [snippetTrigger, setSnippetTrigger] = useState('')
   const [snippetExpansion, setSnippetExpansion] = useState('')
+
+  const [spokenPhrase, setSpokenPhrase] = useState('')
+  const [writtenForm, setWrittenForm] = useState('')
+
+  const addSpokenRule = (): void => {
+    const spoken = spokenPhrase.trim()
+    const written = writtenForm.trim()
+    if (!spoken || !written) return
+    const id = `rule-${spoken.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 32)}-${Date.now().toString(36)}`
+    const next = [
+      ...customSpokenRules.filter((r) => r.spoken.toLowerCase() !== spoken.toLowerCase()),
+      { id, spoken, written, enabled: true }
+    ].slice(0, 100)
+    onChange({ customSpokenRules: next })
+    setSpokenPhrase('')
+    setWrittenForm('')
+  }
+
+  const toggleSpokenRule = (id: string): void => {
+    onChange({
+      customSpokenRules: customSpokenRules.map((r) => (r.id === id ? { ...r, enabled: !r.enabled } : r))
+    })
+  }
+
+  const removeSpokenRule = (id: string): void => {
+    onChange({ customSpokenRules: customSpokenRules.filter((r) => r.id !== id) })
+  }
 
   const addSmartLink = (): void => {
     const trigger = linkTrigger.trim()
@@ -118,6 +147,30 @@ export function SmartDictationPanel({
         label="Smart auto-lists"
         on={dictation.autoLists !== false}
         onChange={(v) => patch({ voiceActions: { autoLists: v } })}
+        disabled={managedKeys.includes('voiceActions') || disabled}
+        describedBy={describedBy}
+        managedChip={managed}
+      />
+      <ToggleRow
+        label="Fast streaming pre-decode"
+        on={dictation.fastStreamingPreDecode !== false}
+        onChange={(v) => patch({ voiceActions: { fastStreamingPreDecode: v } })}
+        disabled={managedKeys.includes('voiceActions') || disabled}
+        describedBy={describedBy}
+        managedChip={managed}
+      />
+      <ToggleRow
+        label="Continuous hands-free (HotMic)"
+        on={dictation.continuousHotMic === true}
+        onChange={(v) => patch({ voiceActions: { continuousHotMic: v } })}
+        disabled={managedKeys.includes('voiceActions') || disabled}
+        describedBy={describedBy}
+        managedChip={managed}
+      />
+      <ToggleRow
+        label="Fact-guarded AI polish"
+        on={dictation.factGuardedPolish === true}
+        onChange={(v) => patch({ voiceActions: { factGuardedPolish: v } })}
         disabled={managedKeys.includes('voiceActions') || disabled}
         describedBy={describedBy}
         managedChip={managed}
@@ -197,6 +250,68 @@ export function SmartDictationPanel({
         describedBy={describedBy}
         managedChip={managed}
       />
+
+      <div className="flex flex-col gap-1.5 pt-1" data-custom-spoken-rules-editor>
+        <span className="text-[12px] text-[color:var(--cl-foreground)]">Custom spoken rules</span>
+        {customSpokenRules.map((rule) => (
+          <div
+            key={rule.id}
+            className="flex items-center justify-between gap-2 rounded-md border border-[var(--cl-border)] px-2 py-1 text-[11px]"
+          >
+            <label className="flex min-w-0 flex-1 items-center gap-1.5 text-[color:var(--cl-foreground)]">
+              <input
+                type="checkbox"
+                checked={rule.enabled !== false}
+                disabled={disabled}
+                aria-label={`Toggle spoken rule ${rule.spoken}`}
+                onChange={() => toggleSpokenRule(rule.id)}
+                className="no-drag accent-[var(--cl-primary)]"
+              />
+              <span className={rule.enabled === false ? 'truncate opacity-55' : 'truncate'}>
+                {rule.spoken} -&gt; {rule.written}
+              </span>
+            </label>
+            <button
+              type="button"
+              disabled={disabled}
+              aria-label={`Remove spoken rule ${rule.spoken}`}
+              onClick={() => removeSpokenRule(rule.id)}
+              className="no-drag cl-focus text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)] disabled:opacity-50"
+            >
+              <Trash2 size={12} aria-hidden />
+            </button>
+          </div>
+        ))}
+        <div className="grid grid-cols-[1fr_1fr_auto] gap-1">
+          <input
+            type="text"
+            value={spokenPhrase}
+            disabled={disabled}
+            placeholder="Spoken (e.g. q four)"
+            aria-label="Custom rule spoken phrase"
+            onChange={(e) => setSpokenPhrase(e.target.value)}
+            className={ctl}
+          />
+          <input
+            type="text"
+            value={writtenForm}
+            disabled={disabled}
+            placeholder="Written (e.g. Q4)"
+            aria-label="Custom rule written form"
+            onChange={(e) => setWrittenForm(e.target.value)}
+            className={ctl}
+          />
+          <button
+            type="button"
+            disabled={disabled || !spokenPhrase.trim() || !writtenForm.trim()}
+            onClick={addSpokenRule}
+            className={BTN_CLS}
+          >
+            <Plus size={12} aria-hidden />
+            Add
+          </button>
+        </div>
+      </div>
 
       <div className="flex flex-col gap-1.5 pt-1" data-smart-links-editor>
         <span className="text-[12px] text-[color:var(--cl-foreground)]">Smart links</span>

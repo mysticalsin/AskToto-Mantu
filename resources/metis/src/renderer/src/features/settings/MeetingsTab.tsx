@@ -9,8 +9,10 @@ import { ManagedChip } from '../../ui/ManagedChip'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 import { CalendarTab } from './CalendarTab'
+import { ConnectedMeetingsSmartSection } from './ConnectedMeetingsSmartSection'
 import { DangerZoneSection } from './DangerZoneSection'
 import { DataRightsSection } from './DataRightsSection'
+import { ImportHistoryCard } from './ImportHistoryCard'
 import { meetingsFolderOutcome } from './meetings-folder'
 import { loginItemView, useSettingsOsState } from './os-state'
 import { OsSettingsHint } from './OsSettingsHint'
@@ -382,6 +384,8 @@ export function MeetingsTab({
           {loginItem.hint && <OsSettingsHint id={loginHintId} text={loginItem.hint} pane="loginItems" />}
         </div>
       </Section>
+      <ConnectedMeetingsSmartSection />
+      <ImportHistoryCard />
       <DangerZoneSection settings={settings} patch={patch} />
       <DataRightsSection />
     </>

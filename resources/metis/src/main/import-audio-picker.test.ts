@@ -88,6 +88,15 @@ describe('pickAudioFile always shows the native dialog', () => {
     expect(w.setAlwaysOnTop).not.toHaveBeenCalled()
   })
 
+  it('blurs the overlay on macOS before presenting the dialog so NSOpenPanel appears above Metis', async () => {
+    electron.showOpenDialog.mockResolvedValue({ canceled: true, filePaths: [] })
+    const blur = vi.fn()
+    const w = Object.assign(fakeWin({ top: true }), { blur }) as unknown as BrowserWindow
+    await pickAudioFile(w, 'darwin')
+    expect(blur).toHaveBeenCalledTimes(1)
+    expect(electron.focus).toHaveBeenCalledWith({ steal: true })
+  })
+
   it('a dialog that cannot open reports an error, never a silent hang', async () => {
     electron.showOpenDialog.mockRejectedValue(new Error('no window'))
     const r = await pickAudioFile(fakeWin())

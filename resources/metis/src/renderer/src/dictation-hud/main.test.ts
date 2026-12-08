@@ -341,6 +341,21 @@ describe('dictation HUD status', () => {
     hud.send({ type: 'preview', text: 'Send the summary to legal' })
     expect(hud.host.dataset.hasPreview).toBe('true')
     expect(hud.host.querySelector('.hud-drop-preview')?.textContent).toBe('Send the summary to legal')
+    expect(hud.host.querySelector('.hud-notch-preview')?.textContent).toBe('Send the summary to legal')
+    expect(hud.host.querySelectorAll('.hud-notch-wave i')).toHaveLength(METER_BARS)
+
+    hud.send({
+      type: 'presentation',
+      presentation: {
+        style: 'notch',
+        pillLayout: 'glass',
+        glassTint: 'violet',
+        glassSize: 'medium',
+        glassIdleOpacity: 0.85,
+        edgeSide: 'bottom'
+      }
+    })
+    expect(hud.host.dataset.style).toBe('notch')
 
     hud.send({
       type: 'notchEars',

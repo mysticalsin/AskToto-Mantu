@@ -96,11 +96,11 @@ describe('ExternalPreBriefPopup', () => {
     expect(html).not.toContain('Last meeting')
   })
 
-  it('computes auto-dismiss delay until startIso with 0 floor and 5-minute invalid fallback', () => {
+  it('computes auto-dismiss delay until startIso with 0 floor and 10-minute invalid fallback', () => {
     const now = Date.parse('2026-11-30T14:55:00.000Z')
     expect(remainingPreBriefMs('2026-11-30T15:00:00.000Z', now)).toBe(5 * 60_000)
     expect(remainingPreBriefMs('2026-11-30T14:50:00.000Z', now)).toBe(0)
-    expect(remainingPreBriefMs('not-a-date', now)).toBe(5 * 60_000)
+    expect(remainingPreBriefMs('not-a-date', now)).toBe(10 * 60_000)
   })
 
   it('uses CSS tokens only (zero hex literals) and binds Escape key dismissal', () => {

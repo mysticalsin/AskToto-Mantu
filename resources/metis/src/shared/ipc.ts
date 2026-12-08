@@ -1697,10 +1697,10 @@ export type HotkeyAction =
 // (no Node globals — falls back to the `navigator.platform` check already used elsewhere for
 // renderer-side platform branching). `typeof` guards are required: referencing a bare undeclared
 // global throws in the renderer, but `typeof x !== 'undefined'` never does.
-function isWindowsPlatform(): boolean {
-  if (typeof process !== 'undefined' && process.platform) return process.platform === 'win32'
-  if (typeof navigator !== 'undefined' && navigator.platform) return navigator.platform.toLowerCase().includes('win')
-  return false
+function isPlatform(os: 'win' | 'mac'): boolean {
+  if (typeof process !== 'undefined' && process.platform) return process.platform === (os === 'win' ? 'win32' : 'darwin')
+  const p = typeof navigator !== 'undefined' && navigator.platform ? navigator.platform.toLowerCase() : ''
+  return os === 'win' ? p.includes('win') : !p.includes('win') && !p.includes('linux')
 }
 
 export const DEFAULT_SHORTCUTS: Record<HotkeyAction, string> = {
@@ -1719,12 +1719,12 @@ export const DEFAULT_SHORTCUTS: Record<HotkeyAction, string> = {
   // Ctrl+Alt+Arrow is the long-standing Intel iGPU control-panel hotkey for rotating the display on
   // Windows — Windows gets a different modifier set to avoid that collision; mac/Linux are unaffected
   // and keep Cmd/Ctrl+Alt+Arrow.
-  'scroll-up': isWindowsPlatform() ? 'Alt+Shift+Up' : 'CommandOrControl+Alt+Up',
-  'scroll-down': isWindowsPlatform() ? 'Alt+Shift+Down' : 'CommandOrControl+Alt+Down',
-  'scroll-left': isWindowsPlatform() ? 'Alt+Shift+Left' : 'CommandOrControl+Alt+Left',
-  'scroll-right': isWindowsPlatform() ? 'Alt+Shift+Right' : 'CommandOrControl+Alt+Right',
+  'scroll-up': isPlatform('win') ? 'Alt+Shift+Up' : 'CommandOrControl+Alt+Up',
+  'scroll-down': isPlatform('win') ? 'Alt+Shift+Down' : 'CommandOrControl+Alt+Down',
+  'scroll-left': isPlatform('win') ? 'Alt+Shift+Left' : 'CommandOrControl+Alt+Left',
+  'scroll-right': isPlatform('win') ? 'Alt+Shift+Right' : 'CommandOrControl+Alt+Right',
   settings: '', // no global shortcut by default; opened from bar or tray
-  home: isWindowsPlatform() ? 'Alt+Shift+H' : 'Control+Command+A', // G51 Home (Clicky's Control+Command+A on macOS)
+  home: isPlatform('mac') ? 'Control+Command+A' : 'Alt+Shift+H', // G51 Home (Control+Command+A on macOS, Alt+Shift+H on Win/Linux)
   // Agenda is reached from the tray only (the Cluely bar redesign dropped its toolbar button). Kept out
   // of HOTKEY_ACTIONS so it gets no global key / no Settings row, but typed so the tray can trigger it.
   agenda: ''

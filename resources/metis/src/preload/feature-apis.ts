@@ -49,6 +49,7 @@ import { createSignInCancelPreloadApi } from './sign-in-cancel'
 import { createCoachEdgePreloadApi } from './coach-edge'
 import { createDisplayTargetPreloadApi } from './display-target'
 import { createOverlayVisibilityPreloadApi } from './overlay-visibility'
+import { createNextWavePreloadApi } from './next-wave'
 
 declare const __METIS_QA_IDENTITY__: boolean
 
@@ -116,6 +117,7 @@ export function createFeaturePreloadApis(ipc: IpcRenderer) {
     ...createOverlayVisibilityPreloadApi(ipc),
     ...createSignInCancelPreloadApi(ipc),
     ...createCaptureRightsPreloadApi(ipc),
-    ...createAiClisPreloadApi(ipc)
+    ...createAiClisPreloadApi(ipc),
+    ...createNextWavePreloadApi(ipc)
   }
 }

@@ -56,8 +56,10 @@ export const DICTATION_HUD_STYLES = [
   'circle',
   'sliver',
   'chamfer',
-  'pip'
+  'pip',
+  'notch'
 ] as const
+export const DictationHudStyleSchema = z.enum(DICTATION_HUD_STYLES)
 export type DictationHudStyle = (typeof DICTATION_HUD_STYLES)[number]
 
 export const DICTATION_PILL_LAYOUTS = ['glass', 'compact', 'minimal'] as const
@@ -88,6 +90,14 @@ export const VoiceSnippetSchema = z.object({
   expansion: z.string().trim().min(1).max(1000)
 })
 export type VoiceSnippetRule = z.infer<typeof VoiceSnippetSchema>
+
+export const CustomSpokenRuleSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  spoken: z.string().trim().min(1).max(120),
+  written: z.string().trim().min(1).max(200),
+  enabled: z.boolean().default(true)
+})
+export type CustomSpokenRule = z.infer<typeof CustomSpokenRuleSchema>
 
 export const PolishLevelsSchema = z.object({
   chat: z.enum(DICTATION_POLISH_LEVELS).default('clean'),
@@ -145,8 +155,8 @@ export const DictationSettingsSchema = z.object({
    * dictation-app-rules.ts for what an entry is. The insert mode "never paste" overrides it.
    */
   pasteInApps: z.preprocess(normalizePasteApps, z.array(z.string())).default([]),
-  /** Active dictation presence style: Bottom Pill, Caret Dot, Screen Edge, Glass Orb, or Bezel Slit. */
-  hudStyle: z.enum(DICTATION_HUD_STYLES).default('pill'),
+  /** Active dictation presence style: Bottom Pill, Caret Dot, Screen Edge, Glass Orb, Bezel Slit, or Top Notch. */
+  hudStyle: DictationHudStyleSchema.default('pill'),
   /** Layout variant when `hudStyle` is `pill`. */
   hudPillLayout: z.enum(DICTATION_PILL_LAYOUTS).default('glass'),
   /** Optical tint for Glass Orb presence (Bar orb or Dictation HUD). */
@@ -192,7 +202,15 @@ export const DictationSettingsSchema = z.object({
   /** Crash recovery for interrupted dictation clips + 1-click re-transcribe with another model/language. */
   clipRecovery: z.boolean().default(true),
   /** Personal WPM and time-saved insights strip feeding into adoption ROI. */
-  voiceInsights: z.boolean().default(true)
+  voiceInsights: z.boolean().default(true),
+  /** Decode live audio prefixes speculatively while holding the key for lower end-to-end latency. */
+  fastStreamingPreDecode: z.boolean().default(true),
+  /** Automatically seal and transcribe utterances on natural silence pauses without holding a key. */
+  continuousHotMic: z.boolean().default(false),
+  /** Run an optional fast LLM cleanup pass on polished surfaces, guarded against factual drift. */
+  factGuardedPolish: z.boolean().default(false),
+  /** User-defined spoken-to-written replacement rules applied safely on word boundaries. */
+  customSpokenRules: z.array(CustomSpokenRuleSchema).max(100).default([])
 })
 export type DictationSettings = z.infer<typeof DictationSettingsSchema>
 
@@ -230,7 +248,11 @@ export const DEFAULT_DICTATION_SETTINGS: DictationSettings = {
   smartLinks: [],
   voiceSnippets: [],
   clipRecovery: true,
-  voiceInsights: true
+  voiceInsights: true,
+  fastStreamingPreDecode: true,
+  continuousHotMic: false,
+  factGuardedPolish: false,
+  customSpokenRules: []
 }
 
 /** Whether dictation is on for this build and profile. Pure: the caller names the build. */
