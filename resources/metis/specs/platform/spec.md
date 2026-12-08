@@ -57,7 +57,8 @@ live and how they are protected, what IT can enforce, and which network hosts th
   configuration MUST wall the app unless the machine-wide policy sets `allowNoSso` (the per-user file cannot).
   The tenant id MUST be a single-tenant GUID. SSO config ranks: environment, machine-wide managed-config, build-time
   default (`METIS_SSO_CLIENT_ID`, `METIS_SSO_TENANT_ID`, `METIS_SSO_ALLOWED_DOMAIN` at build; never committed),
-  Keychain, Settings, sticky last-known-good.
+  Keychain, Settings, sticky last-known-good. A scripted launch with `ASKTOTO_ALLOW_NO_SSO=1` MAY ignore the build-time
+  default only while the Node inspector is live, which the shipped fuses never allow (release-harness copies only).
 - **PLATFORM-FR-13**: Device licensing MUST stay compiled off: no license gate, no activation form and no heartbeat,
   whatever `licenseGateEnabled` a setting or managed-config holds.
 - **PLATFORM-FR-14**: The installed app (Windows NSIS, macOS dmg/zip) MUST check for updates at
@@ -113,6 +114,7 @@ live and how they are protected, what IT can enforce, and which network hosts th
 | PLATFORM-AC-19 | An `egressAllowlist` is set | A request goes to an unlisted host, directly or via redirect | It fails like a dead network before that host is contacted | test `src/main/net/egress-guard.test.ts` |
 | PLATFORM-AC-20 | Dictation is running | Focus moves to another app before insertion | Insertion is refused and the draft is kept | test `src/main/features/desktop-contract/dictation-target-guard.test.ts` |
 | PLATFORM-AC-21 | A build set the `METIS_SSO_*` triple, no runtime SSO source | SSO config is resolved | The build-time triple is used; env or machine policy override it; Keychain and Settings do not | test `src/main/auth-config.embedded.test.ts` |
+| PLATFORM-AC-22 | A build set the `METIS_SSO_*` triple and the process has `ASKTOTO_ALLOW_NO_SSO=1` | SSO config is resolved | The triple is ignored only while the Node inspector is live (the release-harness copy); a shipped seat, inspector off, keeps it | test `src/main/auth-config.embedded.test.ts` |
 
 ## Out of scope
 

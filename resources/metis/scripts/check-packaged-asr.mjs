@@ -149,7 +149,9 @@ const env = {
   ASKTOTO_LOCAL_KEYSTORE: '1',
   // A packaged build with no Entra config fails closed (auth-enforcement.ts, F-01): settings:set returns the
   // settings unchanged, so asrEngine would never stick. This scripted launch on a throwaway profile is the
-  // documented opt-out; the shipped package itself is untouched.
+  // documented opt-out; the shipped package itself is untouched. A build that embeds the METIS_SSO_* triple
+  // drops it here too, because this copy runs with the inspector live (auth-config.ts harnessIgnoresEmbeddedSso,
+  // PLATFORM-AC-22); the shipped binary, inspector fused off, keeps its wall.
   ASKTOTO_ALLOW_NO_SSO: '1',
   ELECTRON_DISABLE_SECURITY_WARNINGS: 'true'
 }
