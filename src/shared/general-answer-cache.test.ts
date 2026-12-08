@@ -99,7 +99,11 @@ describe('general-answer-cache eligibility and safety guards', () => {
       'Email john.doe@mantu.com about the proposal',
       'Check key sk-ant-api03-1234567890abcdef',
       'Account 123456789 details',
-      'Line one\nLine two pasted code'
+      'Line one\nLine two pasted code',
+      `Authorization ${['Bearer', 'abcdefghijkl'].join(' ')} for the docs`,
+      `Decode ${['eyJ', 'aaaaaaaaaa', '.', 'bbbbbbbbbb'].join('')} please`,
+      'Is 10.0.0.1 a private address in IPv4?',
+      'What does https://example.test/doc?token=abc mean?'
     ]
     for (const prompt of blocked) {
       expect(evaluateGeneralCacheEligibility(baseInput({ prompt })).eligible, prompt).toBe(false)

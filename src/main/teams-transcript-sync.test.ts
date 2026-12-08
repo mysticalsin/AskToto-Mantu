@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -206,5 +206,209 @@ describe('pullTeamsTranscripts', () => {
     expect(res.ok).toBe(false)
     expect(res.needsConsent).toBe(true)
     expect(res.checked).toBe(1)
+  })
+
+  it('escapes apostrophes in JoinWebUrl so the OData filter cannot break out', async () => {
+    const joinUrl = "https://teams.microsoft.com/l/meetup-join/19:meeting_O'Brien@thread.v2/0"
+    const { deps } = makeDeps({
+      fetch: vi.fn(async (input) => {
+        const url = String(input)
+        if (url.includes('/me/calendarView')) {
+          return jsonResponse({
+            value: [
+              {
+                subject: "O'Brien sync",
+                isCancelled: false,
+                start: { dateTime: '2026-12-07T10:00:00' },
+                end: { dateTime: '2026-12-07T10:30:00' },
+                onlineMeeting: { joinUrl }
+              }
+            ]
+          })
+        }
+        if (url.includes('/me/onlineMeetings?$filter=')) {
+          const decoded = decodeURIComponent(url)
+          expect(decoded).toContain("JoinWebUrl eq 'https://teams.microsoft.com/l/meetup-join/19:meeting_O''Brien@thread.v2/0'")
+          expect(decoded).not.toContain("O'Brien@thread")
+          return jsonResponse({ value: [{ id: 'meeting-obrien' }] })
+        }
+        if (url.includes('/transcripts/tr-2/content')) {
+          return new Response(SAMPLE_VTT, { status: 200, headers: { 'Content-Type': 'text/vtt' } })
+        }
+        if (url.includes('/transcripts')) {
+          return jsonResponse({ value: [{ id: 'tr-2', createdDateTime: '2026-12-07T10:32:00Z' }] })
+        }
+        return new Response('not found', { status: 404 })
+      }) as unknown as typeof fetch
+    })
+
+    const res = await pullTeamsTranscripts({ days: 7 }, deps)
+    expect(res.ok).toBe(true)
+    expect(res.imported).toBe(1)
+  })
+
+  it('clamps the lookback window to 1..90 days in the calendar query', async () => {
+    const starts: number[] = []
+    const now = Date.parse('2026-12-07T15:00:00Z')
+    const fetchCalendarOnly = vi.fn(async (input) => {
+      const url = String(input)
+      if (url.includes('/me/calendarView')) {
+        const parsed = new URL(url)
+        starts.push(Date.parse(parsed.searchParams.get('startDateTime') ?? ''))
+        return jsonResponse({ value: [] })
+      }
+      throw new Error(`unexpected ${url}`)
+    }) as unknown as typeof fetch
+
+    await pullTeamsTranscripts({ days: 0 }, makeDeps({ fetch: fetchCalendarOnly }).deps)
+    await pullTeamsTranscripts({ days: 999 }, makeDeps({ fetch: fetchCalendarOnly }).deps)
+
+    expect(starts).toHaveLength(2)
+    expect(starts[0]).toBe(now - 1 * 24 * 60 * 60_000)
+    expect(starts[1]).toBe(now - 90 * 24 * 60 * 60_000)
+  })
+
+  it('maps the signed-in email local-part and accented display names onto speaker you/them', async () => {
+    const { deps, saved } = makeDeps({
+      getUserIdentity: () => ({ name: 'Tóný K', email: 'alice.martin@mantu.com' })
+    })
+    const res = await pullTeamsTranscripts({ days: 30 }, deps)
+    expect(res.ok).toBe(true)
+    expect(saved[0].lines[0]).toMatchObject({ speaker: 'you', name: 'Tony K' })
+    expect(saved[0].lines[1]).toMatchObject({ speaker: 'you', name: 'Alice Martin' })
+  })
+
+  it('ignores a corrupt or oversized sync store and still imports', async () => {
+    const { deps, saved, storeDir } = makeDeps()
+    writeFileSync(join(storeDir, 'teams-transcripts-synced.json'), '{not-json')
+    const first = await pullTeamsTranscripts({ days: 30 }, deps)
+    expect(first.ok).toBe(true)
+    expect(first.imported).toBe(1)
+    expect(saved).toHaveLength(1)
+
+    writeFileSync(join(storeDir, 'teams-transcripts-synced.json'), `${'a'.repeat(129 * 1024)}`)
+    const second = await pullTeamsTranscripts({ days: 30 }, deps)
+    expect(second.ok).toBe(true)
+    expect(second.imported).toBe(1)
+    expect(saved).toHaveLength(2)
+  })
+
+  it('returns a generic timeout error and does not leak the thrown message', async () => {
+    const { deps } = makeDeps({
+      fetch: vi.fn(async () => {
+        throw new Error('socket hang up token=tok-graph')
+      }) as unknown as typeof fetch
+    })
+    const res = await pullTeamsTranscripts({ days: 30 }, deps)
+    expect(res.ok).toBe(false)
+    expect(res.error).toBe('Pulling Teams transcripts timed out or failed. Check your connection and try again.')
+    expect(JSON.stringify(res)).not.toContain('tok-graph')
+    expect(JSON.stringify(res)).not.toContain('socket hang up')
+  })
+
+  it('titles a meeting without a subject as Teams meeting and skips duplicate join URLs', async () => {
+    const joinUrl = 'https://teams.microsoft.com/l/meetup-join/19%3Ameeting_1%40thread.v2/0'
+    const { deps, saved } = makeDeps({
+      fetch: vi.fn(async (input) => {
+        const url = String(input)
+        if (url.includes('/me/calendarView')) {
+          return jsonResponse({
+            value: [
+              {
+                subject: '  ',
+                isCancelled: false,
+                start: { dateTime: '2026-12-07T10:00:00' },
+                end: { dateTime: '2026-12-07T10:30:00' },
+                onlineMeeting: { joinUrl }
+              },
+              {
+                subject: 'Duplicate row',
+                isCancelled: false,
+                start: { dateTime: '2026-12-07T10:00:00' },
+                end: { dateTime: '2026-12-07T10:30:00' },
+                onlineMeeting: { joinUrl }
+              }
+            ]
+          })
+        }
+        if (url.includes('/me/onlineMeetings?$filter=')) {
+          return jsonResponse({ value: [{ id: 'meeting-graph-id-1' }] })
+        }
+        if (url.includes('/transcripts/tr-2/content')) {
+          return new Response(SAMPLE_VTT, { status: 200, headers: { 'Content-Type': 'text/vtt' } })
+        }
+        if (url.includes('/transcripts')) {
+          return jsonResponse({ value: [{ id: 'tr-2', createdDateTime: '2026-12-07T10:32:00Z' }] })
+        }
+        return new Response('not found', { status: 404 })
+      }) as unknown as typeof fetch
+    })
+
+    const res = await pullTeamsTranscripts({ days: 30 }, deps)
+    expect(res.ok).toBe(true)
+    expect(res.checked).toBe(1)
+    expect(res.imported).toBe(1)
+    expect(saved[0].title).toBe('Teams meeting')
+  })
+
+  it('treats calendar HTTP 500 as a hard failure, not a consent prompt', async () => {
+    const { deps } = makeDeps({
+      fetch: vi.fn(async (input) => {
+        const url = String(input)
+        if (url.includes('/me/calendarView')) return new Response('boom', { status: 500 })
+        throw new Error(`unexpected ${url}`)
+      }) as unknown as typeof fetch
+    })
+    const res = await pullTeamsTranscripts({ days: 30 }, deps)
+    expect(res.ok).toBe(false)
+    expect(res.needsConsent).toBeUndefined()
+    expect(res.error).toContain('HTTP 500')
+  })
+
+  it('skips meetings with no transcript or an empty VTT instead of saving a blank file', async () => {
+    let meeting = 0
+    const { deps, saved } = makeDeps({
+      fetch: vi.fn(async (input) => {
+        const url = String(input)
+        if (url.includes('/me/calendarView')) {
+          return jsonResponse({
+            value: [
+              {
+                subject: 'No transcript yet',
+                isCancelled: false,
+                start: { dateTime: '2026-12-07T10:00:00' },
+                end: { dateTime: '2026-12-07T10:30:00' },
+                onlineMeeting: { joinUrl: 'https://teams.microsoft.com/l/meetup-join/19%3Ameeting_a%40thread.v2/0' }
+              },
+              {
+                subject: 'Empty VTT',
+                isCancelled: false,
+                start: { dateTime: '2026-12-07T11:00:00' },
+                end: { dateTime: '2026-12-07T11:30:00' },
+                onlineMeeting: { joinUrl: 'https://teams.microsoft.com/l/meetup-join/19%3Ameeting_b%40thread.v2/0' }
+              }
+            ]
+          })
+        }
+        if (url.includes('/me/onlineMeetings?$filter=')) {
+          meeting += 1
+          return jsonResponse({ value: [{ id: `meeting-${meeting}` }] })
+        }
+        if (url.includes('/transcripts/') && url.includes('/content')) {
+          return new Response('WEBVTT\n\nNOTE empty\n', { status: 200, headers: { 'Content-Type': 'text/vtt' } })
+        }
+        if (url.includes('/transcripts')) {
+          if (url.includes('meeting-1')) return jsonResponse({ value: [] })
+          return jsonResponse({ value: [{ id: 'tr-empty', createdDateTime: '2026-12-07T11:32:00Z' }] })
+        }
+        return new Response('not found', { status: 404 })
+      }) as unknown as typeof fetch
+    })
+
+    const res = await pullTeamsTranscripts({ days: 30 }, deps)
+    expect(res.ok).toBe(true)
+    expect(res.checked).toBe(2)
+    expect(res.imported).toBe(0)
+    expect(saved).toHaveLength(0)
   })
 })
