@@ -1,31 +1,31 @@
 /**
- * Frame budget for the orbs (60 fps smooth visible cadence, 0 fps when hidden).
+ * Frame budget for the orbs (120 fps native ProMotion visible cadence, 0 fps when hidden).
  *
- * Visible orbs (Bar Circle, Sparkle/Jarvis, and the selected Settings preview) paint at a locked 60 fps cap
+ * Visible orbs (Bar Circle, Sparkle/Jarvis, Glass, and the selected Settings preview) paint up to 120 fps
  * on both macOS and Windows, whether the floating overlay has focus or the user is working in another app.
- * On 60 Hz displays this paints on every vsync with zero timers; on 120 Hz ProMotion panels it paints on
- * every second vsync with zero `setTimeout` jitter.
+ * On 120 Hz ProMotion panels this paints on every vsync (8.33 ms) with zero timers; on 60 Hz displays
+ * requestAnimationFrame fires at 60 Hz and every vsync paints cleanly with zero timers.
  *
  * Hidden, parked, off-screen, reduced-motion, and unselected picker orbs are already stopped at 0 fps
  * (0 rAF, 0 timers) by `createOrbLoopController` in `orb-motion.ts`.
  *
- * For lower custom budgets (e.g. caller-supplied rates below 60 fps), the loop sleeps on a timer between
- * budgeted frames instead of waking for skipped vsyncs, then hands back to requestAnimationFrame so painting
- * stays vsync-aligned.
+ * For lower custom budgets (e.g. caller-supplied rates below 60 fps or ultra-low-spec hardware), the loop
+ * sleeps on a timer between budgeted frames instead of waking for skipped vsyncs, then hands back to
+ * requestAnimationFrame so painting stays vsync-aligned.
  */
 
 import { IDLE_ORB_OFF_ENV, idleOrbCadenceOff, type IdleOrbSources } from '@shared/perf-idle-orb'
 
-/** Resting orb cadence while the overlay has the user's focus or pointer. */
-export const REST_ORB_FPS_ENGAGED = 60
-/** Resting orb cadence while the user works in another app (always-on-top overlay stays smooth). */
-export const REST_ORB_FPS_AMBIENT = 60
-/** Visible resting orb cadence (Bar Circle, Sparkle/Jarvis, selected Settings preview). */
-export const REST_ORB_FPS_IDLE = 60
-/** Resting orb cadence on 2-core / <= 4 GB laptops: 4x fewer GPU/CPU wakeups while keeping time-based motion smooth. */
+/** Resting orb cadence while the overlay has the user's focus or pointer (native 120 Hz ProMotion). */
+export const REST_ORB_FPS_ENGAGED = 120
+/** Resting orb cadence while the user works in another app (always-on-top overlay stays silky at 120 Hz). */
+export const REST_ORB_FPS_AMBIENT = 120
+/** Visible resting orb cadence (Bar Circle, Sparkle/Jarvis, Glass, selected Settings preview). */
+export const REST_ORB_FPS_IDLE = 120
+/** Resting orb cadence on 2-core / <= 4 GB laptops: keeps integrated-GPU wakeups low while time-based motion stays smooth. */
 export const REST_ORB_FPS_ULTRA_LOW = 15
-/** Ceiling for every orb state. A 120 Hz panel paints every other vsync. */
-export const ORB_FPS_MAX = 60
+/** Ceiling for every orb state (native 120 Hz ProMotion vsync). */
+export const ORB_FPS_MAX = 120
 
 let cachedLowSpecOrb: boolean | null = null
 /** True only in a browser/renderer reporting <= 2 logical cores or <= 4 GB deviceMemory. */
@@ -46,8 +46,8 @@ export function isUltraLowSpecOrbHardware(nav?: { hardwareConcurrency?: number; 
   cachedLowSpecOrb = hostNav ? isUltraLowSpecOrbHardware(hostNav) : false
   return cachedLowSpecOrb
 }
-/** A frame that arrives up to this early still counts as on time (half a 120 Hz vsync). */
-export const FRAME_SLACK_MS = 4
+/** A frame that arrives up to this early still counts as on time (quarter of a 120 Hz vsync). */
+export const FRAME_SLACK_MS = 2
 /** The timer wakes just before the frame is due, so the rAF it hands to lands on the first due vsync. */
 export const TIMER_LEAD_MS = 1
 /** Sleeps shorter than one 60 Hz vsync go straight to requestAnimationFrame: a timer would not save a wakeup. */

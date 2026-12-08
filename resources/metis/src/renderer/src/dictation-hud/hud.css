@@ -211,7 +211,7 @@ body {
   border-radius: 2px;
   background: var(--color-hud-ink);
   transform: scaleY(var(--h));
-  transition: transform 60ms linear;
+  will-change: transform;
 }
 .hud-wave {
   display: flex;
@@ -232,7 +232,7 @@ body {
   border-radius: 999px;
   background: linear-gradient(180deg, var(--color-hud-ink) 0%, var(--color-hud-accent) 100%);
   transform: scaleY(var(--h));
-  transition: transform 55ms linear;
+  will-change: transform;
 }
 .hud[data-state='starting'] .hud-bars i,
 .hud[data-state='thinking'] .hud-bars i,
@@ -364,7 +364,7 @@ body {
   border-radius: 50%;
   background: var(--color-hud-ink);
   transform: translate(-50%, -50%) rotate(calc(var(--i) * 45deg)) translateY(-4.5px) scale(var(--s));
-  transition: transform 60ms linear;
+  will-change: transform;
 }
 .hud[data-state='done'] .hud-caret-dots i,
 .hud[data-state='failed'] .hud-caret-dots i {
@@ -418,7 +418,7 @@ body {
     inset 0 0 0 1.25px var(--hud-orb-rim),
     0 6px 18px var(--color-hud-shadow);
   transform: scale(calc(1 + var(--lvl) * 0.18));
-  transition: transform 70ms linear;
+  will-change: transform;
 }
 .hud-glass-ring {
   position: absolute;
@@ -483,7 +483,7 @@ body {
   border-radius: 999px;
   background: linear-gradient(90deg, var(--color-hud-accent-soft), var(--color-hud-accent), var(--color-hud-accent-soft));
   transform: scaleX(calc(0.35 + var(--lvl) * 0.65));
-  transition: transform 65ms linear;
+  will-change: transform;
 }
 .hud[data-style='edge'][data-edge-side='left'] .hud-edge-glow {
   background: linear-gradient(180deg, var(--color-hud-accent-soft), var(--color-hud-accent), var(--color-hud-accent-soft));
@@ -526,7 +526,7 @@ body {
   border-radius: 999px;
   background: var(--color-hud-accent);
   opacity: var(--h);
-  transition: opacity 60ms linear;
+  will-change: opacity;
 }
 .hud[data-state='done'] .hud-slit i {
   background: var(--color-hud-success);
@@ -576,7 +576,7 @@ body {
   border-radius: 999px;
   background: var(--color-hud-bar-dim);
   transform: scaleY(var(--h));
-  transition: transform 60ms linear;
+  will-change: transform;
 }
 .hud[data-speaker='me'] .hud-dock-wave i {
   background: var(--color-hud-me);

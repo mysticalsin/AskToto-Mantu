@@ -172,7 +172,13 @@ if (bridge && host) {
   let lastView: HudViewState | null = null
   let phase = 0
   let activeWhisperUndoId: string | null = null
-  let animTimer: ReturnType<typeof setInterval> | null = null
+  let rafId = 0
+  let lastRafMs = 0
+  let lastHistoryPushMs = 0
+  let targetLevel = 0
+  let displayLevel = 0
+  let dockActive = false
+  let dockPaused = false
   let lastMicAt = 0
   let previewUntil = 0
   let previewStart = 0
@@ -188,47 +194,80 @@ if (bridge && host) {
   }
 
   const pushLevel = (level: number): void => {
-    history.push(Math.min(1, Math.max(0, level)))
+    const clamped = Math.min(1, Math.max(0, level))
+    history.push(clamped)
     if (history.length > GLASS_PILL_BARS * 2) history.splice(0, history.length - GLASS_PILL_BARS * 2)
   }
 
   const stopAnimLoop = (): void => {
     previewUntil = 0
-    if (animTimer !== null) {
-      clearInterval(animTimer)
-      animTimer = null
+    if (rafId !== 0 && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(rafId)
+    }
+    rafId = 0
+    lastRafMs = 0
+  }
+
+  const shouldRunAnimLoop = (): boolean => {
+    if (previewUntil > 0) return true
+    if (dockActive && !dockPaused) return true
+    const st = host.dataset.state
+    return st === 'listening' || st === 'starting'
+  }
+
+  const paintDockWave = (): void => {
+    if (!dockActive) return
+    gaussianWaveformBars(history, GLASS_PILL_BARS).forEach((h, i) =>
+      dockWaveBars[i]?.style.setProperty('--h', String(h))
+    )
+  }
+
+  const tickAnim = (nowMs: number): void => {
+    rafId = 0
+    if (reducedMotionOn() || !shouldRunAnimLoop()) {
+      stopAnimLoop()
+      return
+    }
+    const dt = lastRafMs > 0 ? Math.min(0.05, Math.max(0.001, (nowMs - lastRafMs) * 0.001)) : 1 / 120
+    lastRafMs = nowMs
+    const wallNow = Date.now()
+
+    if (previewUntil > 0) {
+      if (wallNow >= previewUntil) {
+        stopAnimLoop()
+        return
+      }
+      const total = Math.max(1, previewUntil - previewStart)
+      const progress = (wallNow - previewStart) / total
+      const env = Math.sin(progress * Math.PI)
+      const wave = 0.52 + 0.48 * Math.sin(progress * Math.PI * 6.5) * Math.cos(progress * Math.PI * 2.5)
+      targetLevel = Math.max(0.16, env * wave)
+    } else if (!dockActive && wallNow - lastMicAt > 140) {
+      // Subtle living pulse between syllables so the indicator glides smoothly at 120 Hz instead of freezing.
+      targetLevel = 0.14 + 0.14 * (0.5 + 0.5 * Math.sin(phase * 1.4))
+    }
+
+    const alpha = 1 - Math.exp(-22 * dt)
+    displayLevel += (targetLevel - displayLevel) * alpha
+    if (nowMs - lastHistoryPushMs >= 28 || history.length === 0) {
+      lastHistoryPushMs = nowMs
+      pushLevel(displayLevel)
+    } else {
+      history[history.length - 1] = displayLevel
+    }
+
+    draw(dt)
+    paintDockWave()
+    if (shouldRunAnimLoop() && typeof requestAnimationFrame === 'function') {
+      rafId = requestAnimationFrame(tickAnim)
     }
   }
 
   const ensureAnimLoop = (): void => {
-    if (animTimer !== null || reducedMotionOn()) return
-    animTimer = setInterval(() => {
-      const now = Date.now()
-      if (previewUntil > 0) {
-        if (now >= previewUntil) {
-          stopAnimLoop()
-          return
-        }
-        const total = Math.max(1, previewUntil - previewStart)
-        const progress = (now - previewStart) / total
-        const env = Math.sin(progress * Math.PI)
-        const wave = 0.52 + 0.48 * Math.sin(progress * Math.PI * 6.5) * Math.cos(progress * Math.PI * 2.5)
-        pushLevel(Math.max(0.16, env * wave))
-        draw()
-        return
-      }
-      const st = host.dataset.state
-      if (st !== 'listening' && st !== 'starting') {
-        stopAnimLoop()
-        return
-      }
-      // When waiting for the microphone or between syllables, keep a subtle living pulse so the indicator never looks frozen.
-      if (now - lastMicAt > 140) {
-        const breath = 0.14 + 0.14 * (0.5 + 0.5 * Math.sin(phase * 1.4))
-        pushLevel(breath)
-        draw()
-      }
-    }, 65)
+    if (rafId !== 0 || reducedMotionOn() || typeof requestAnimationFrame !== 'function') return
+    if (!shouldRunAnimLoop()) return
+    lastRafMs = typeof performance !== 'undefined' ? performance.now() : 0
+    rafId = requestAnimationFrame(tickAnim)
   }
 
   const setActiveLanguage = (langRaw: string | null | undefined): void => {
@@ -323,10 +362,15 @@ if (bridge && host) {
 
   const applyMeetingDock = (dock: MeetingEdgeDockState | null): void => {
     if (!dock || !dock.active) {
+      dockActive = false
+      dockPaused = false
       host.dataset.meetingDock = 'false'
       host.dataset.speaker = 'idle'
+      if (!shouldRunAnimLoop()) stopAnimLoop()
       return
     }
+    dockActive = true
+    dockPaused = dock.paused
     host.dataset.meetingDock = 'true'
     host.dataset.dockPaused = dock.paused ? 'true' : 'false'
     host.dataset.speaker = dock.speaker
@@ -334,11 +378,11 @@ if (bridge && host) {
       const clock = formatElapsedClock(dock.elapsedSec)
       if (dockClock.textContent !== clock) dockClock.textContent = clock
     }
-    history.push(dock.level)
-    if (history.length > GLASS_PILL_BARS * 2) history.splice(0, history.length - GLASS_PILL_BARS * 2)
-    gaussianWaveformBars(history, GLASS_PILL_BARS).forEach((h, i) =>
-      dockWaveBars[i]?.style.setProperty('--h', String(h))
-    )
+    targetLevel = Math.min(1, Math.max(0, dock.level))
+    displayLevel = targetLevel
+    pushLevel(targetLevel)
+    paintDockWave()
+    if (!dock.paused) ensureAnimLoop()
   }
 
   const playSynthesized = (cue: HudCueKind): void => {
@@ -357,9 +401,9 @@ if (bridge && host) {
     if (cue !== null) playSynthesized(cue)
   }
 
-  const draw = (): void => {
+  const draw = (dt = 1 / 60): void => {
     const latest = history[history.length - 1] ?? 0
-    phase = (phase + 0.35) % (Math.PI * 2)
+    phase = (phase + dt * 4.8) % (Math.PI * 2)
     host.style?.setProperty('--lvl', String(Math.round(latest * 100) / 100))
     meterBars(history).forEach((h, i) => bars[i]?.style.setProperty('--h', String(h)))
     gaussianWaveformBars(history, GLASS_PILL_BARS).forEach((h, i) => waveBars[i]?.style.setProperty('--h', String(h)))
@@ -398,8 +442,13 @@ if (bridge && host) {
       previewUntil = 0
       // Perceptual voice curve: normal speech (-42 to -22 dBFS) drives vivid, responsive movement across all 9 shapes.
       const boosted = raw > 0.005 ? Math.min(1, Math.pow(raw, 0.56) * 1.25) : 0.08 + 0.06 * (0.5 + 0.5 * Math.sin(phase))
-      pushLevel(boosted)
-      draw()
+      targetLevel = boosted
+      if (rafId === 0) {
+        displayLevel = boosted
+        pushLevel(boosted)
+        draw()
+      }
+      ensureAnimLoop()
     }
   })
 
@@ -441,6 +490,8 @@ if (bridge && host) {
         if (label && label.textContent !== 'Listening') label.textContent = 'Listening'
         previewStart = Date.now()
         previewUntil = previewStart + dur
+        targetLevel = 0.62
+        displayLevel = 0.62
         pushLevel(0.62)
         draw()
         ensureAnimLoop()

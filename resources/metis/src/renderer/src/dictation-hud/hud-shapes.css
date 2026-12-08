@@ -216,7 +216,7 @@
   transform-origin: 50% 100%;
   transform: translate(-50%, -100%) rotate(calc(var(--i) * 20deg)) translateY(-21px) scaleY(var(--h));
   opacity: calc(0.35 + var(--h) * 0.65);
-  transition: transform 60ms linear, opacity 60ms linear;
+  will-change: transform, opacity;
 }
 .hud-circle-lock {
   position: absolute;
@@ -303,7 +303,7 @@
   background: var(--color-hud-accent);
   opacity: var(--h);
   transform: scale(calc(0.7 + var(--h) * 0.5));
-  transition: transform 60ms linear, opacity 60ms linear;
+  will-change: transform, opacity;
 }
 .hud-sliver-actions {
   display: flex;
@@ -382,7 +382,7 @@
   border-radius: 50%;
   background: var(--color-hud-ink);
   opacity: var(--h);
-  transition: opacity 60ms linear;
+  will-change: opacity;
 }
 .hud-chamfer-arc--inner i {
   transform: rotate(calc(-12deg - var(--i) * 22deg)) translateX(13px);
@@ -421,7 +421,7 @@
   border-radius: 50%;
   background: var(--color-hud-ink);
   transform: scale(calc(0.7 + var(--lvl) * 0.5));
-  transition: transform 60ms linear;
+  will-change: transform;
 }
 .hud[data-state='done'] .hud-pip-core {
   background: var(--color-hud-success);
