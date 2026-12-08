@@ -240,6 +240,8 @@ async function main() {
   console.log('[check:packaged-asr] attached to the main window.')
   const resourcesPath = await app.evaluate(() => process.resourcesPath)
   const mainLogPath = join(await app.evaluate(({ app: electronApp }) => electronApp.getPath('logs')), 'main.log')
+  // Where the app provisions and digest-verifies its sherpa-onnx Whisper tiers (whisper-device-provisioner.ts).
+  const whisperSherpaRoot = join(await app.evaluate(({ app: electronApp }) => electronApp.getPath('userData')), 'whisper-sherpa')
 
   // ── 3. Substitute only the native picker's RETURN VALUE inside the real main process. ───────────────
   // Runs in Electron's main process (not a Chromium page — this is Playwright's Electron bridge), so this
@@ -323,6 +325,7 @@ async function main() {
       verified = assertPackagedAsrEvidence(engine, {
         ...observed,
         resourcesPath,
+        whisperSherpaRoot,
         afterSequence,
         transcript,
         mainLog: readFileSync(mainLogPath, 'utf8').slice(logOffset)
