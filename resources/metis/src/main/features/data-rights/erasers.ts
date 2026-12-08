@@ -270,6 +270,7 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
     'save-receipts': pathEraser(entry('save-receipts'), host),
     'import-jobs': pathEraser(entry('import-jobs'), host),
     'dictation-memory': pathEraser(entry('dictation-memory'), host),
+    'dictation-assist': pathEraser(entry('dictation-assist'), host),
     brain,
     'brain-backup': brain,
     'brain-preserved': brain,

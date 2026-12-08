@@ -14,6 +14,7 @@ import { DISPLAY_TARGET_IPC } from '@shared/display-target'
 import { CONVERSATION_IPC } from '@shared/conversations'
 import { DATA_RIGHTS_IPC } from '@shared/data-rights'
 import { CUSTOM_MCP_IPC } from '@shared/custom-mcp'
+import { DICTATION_ASSIST_IPC } from '@shared/dictation-assist'
 import { DICTATION_LIBRARY_IPC } from '@shared/dictation-library'
 import { DICTATION_MEMORY_IPC } from '@shared/dictation-memory'
 import { USER_MEMORY_IPC } from '@shared/user-memory'
@@ -107,6 +108,10 @@ describe('owner session wiring', () => {
       IPC.appendMeetingJournal,
       ...Object.values(MEETING_AUDIO_IPC),
       ...Object.values({ ...DICTATION_MEMORY_IPC, ...DICTATION_LIBRARY_IPC }),
+      DICTATION_ASSIST_IPC.listRecoverableClips,
+      DICTATION_ASSIST_IPC.retranscribeLastClip,
+      DICTATION_ASSIST_IPC.getVoiceInsights,
+      DICTATION_ASSIST_IPC.transformSelection,
       ARTIFACT_IPC.forTurn,
       ARTIFACT_IPC.open,
       ARTIFACT_IPC.reveal,
@@ -183,7 +188,7 @@ describe('owner session wiring', () => {
             Object.values(APPLE_CALENDAR_IPC).length +
             Object.values(CUSTOM_MCP_IPC).length +
             Object.values(MEETING_AUDIO_IPC).length +
-            Object.values({ ...DICTATION_MEMORY_IPC, ...DICTATION_LIBRARY_IPC }).length +
+            Object.values({ ...DICTATION_MEMORY_IPC, ...DICTATION_LIBRARY_IPC, ...DICTATION_ASSIST_IPC }).length +
             7 +
             Object.values(ASSISTANT_IPC).length +
             Object.values(ONBOARDING_INTERVIEW_IPC).length +

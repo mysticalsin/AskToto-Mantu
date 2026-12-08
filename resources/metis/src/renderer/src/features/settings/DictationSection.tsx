@@ -239,6 +239,7 @@ export function DictationSection({
           dictation={dictation}
           disabled={subDisabled}
           managed={managed}
+          managedKeys={settings.managedKeys}
           windows={windows}
           displays={displays}
           describedBy={dictationOffReasonId}
@@ -249,6 +250,7 @@ export function DictationSection({
           dictation={dictation}
           disabled={subDisabled}
           managed={managed}
+          managedKeys={settings.managedKeys}
           describedBy={dictationOffReasonId}
           onChange={change}
         />

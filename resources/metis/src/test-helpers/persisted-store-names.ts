@@ -161,6 +161,9 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['features/dictation/dictation-dictionary.ts::${partition}.dd1', store('dictation-memory')],
   ['features/dictation/dictation-history.ts::${partition}.dh1', store('dictation-memory')],
   ['features/dictation/dictation-journal.ts::${id}.dj1', store('dictation-memory')],
+  ['features/dictation/clip-recovery.ts::.active.json', store('dictation-recovery')],
+  ['features/dictation/clip-recovery.ts::.clip.json', store('dictation-recovery')],
+  ['features/dictation/voice-insights.ts::voice-insights.json', store('dictation-insights')],
   ['features/user-memory/user-memory-store.ts::${partition}.um1', store('user-memory')],
   ['features/export/diagnostics-bundle.ts::boot-incomplete.json', store('boot-incomplete.json')],
   [

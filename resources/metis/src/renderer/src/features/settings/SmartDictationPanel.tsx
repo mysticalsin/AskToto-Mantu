@@ -32,15 +32,19 @@ export function SmartDictationPanel({
   dictation,
   disabled,
   managed,
+  managedKeys: managedKeysProp,
   describedBy,
   onChange
 }: {
   dictation: DictationSettings
   disabled: boolean
   managed: boolean
+  managedKeys?: readonly string[]
   describedBy?: string
   onChange: (next: Partial<DictationSettings>) => void
 }): JSX.Element {
+  const managedKeys = managedKeysProp ?? (managed ? ['voiceActions'] : [])
+  const patch = (next: { voiceActions: Partial<DictationSettings> }): void => onChange(next.voiceActions)
   const polish: DictationPolishLevels = { ...DEFAULT_POLISH_LEVELS, ...(dictation.polishLevels ?? {}) }
   const smartLinks: readonly SmartLinkRule[] = dictation.smartLinks ?? []
   const voiceSnippets: readonly VoiceSnippetRule[] = dictation.voiceSnippets ?? []
@@ -89,32 +93,32 @@ export function SmartDictationPanel({
       <ToggleRow
         label="Pause media while dictating"
         on={dictation.mediaAutoPause === true}
-        onChange={(v) => onChange({ mediaAutoPause: v })}
-        disabled={disabled}
+        onChange={(v) => patch({ voiceActions: { mediaAutoPause: v } })}
+        disabled={managedKeys.includes('voiceActions') || disabled}
         describedBy={describedBy}
         managedChip={managed}
       />
       <ToggleRow
         label="Audio quality alerts"
         on={dictation.audioHealthAlerts !== false}
-        onChange={(v) => onChange({ audioHealthAlerts: v })}
-        disabled={disabled}
+        onChange={(v) => patch({ voiceActions: { audioHealthAlerts: v } })}
+        disabled={managedKeys.includes('voiceActions') || disabled}
         describedBy={describedBy}
         managedChip={managed}
       />
       <ToggleRow
         label="Smart spacing and casing"
         on={dictation.smartSpacing !== false}
-        onChange={(v) => onChange({ smartSpacing: v })}
-        disabled={disabled}
+        onChange={(v) => patch({ voiceActions: { smartSpacing: v } })}
+        disabled={managedKeys.includes('voiceActions') || disabled}
         describedBy={describedBy}
         managedChip={managed}
       />
       <ToggleRow
         label="Smart auto-lists"
         on={dictation.autoLists !== false}
-        onChange={(v) => onChange({ autoLists: v })}
-        disabled={disabled}
+        onChange={(v) => patch({ voiceActions: { autoLists: v } })}
+        disabled={managedKeys.includes('voiceActions') || disabled}
         describedBy={describedBy}
         managedChip={managed}
       />
@@ -172,24 +176,24 @@ export function SmartDictationPanel({
       <ToggleRow
         label="Transform highlighted text"
         on={dictation.selectionTransform !== false}
-        onChange={(v) => onChange({ selectionTransform: v })}
-        disabled={disabled}
+        onChange={(v) => patch({ voiceActions: { selectionTransform: v } })}
+        disabled={managedKeys.includes('voiceActions') || disabled}
         describedBy={describedBy}
         managedChip={managed}
       />
       <ToggleRow
         label="Recover interrupted clips"
         on={dictation.clipRecovery !== false}
-        onChange={(v) => onChange({ clipRecovery: v })}
-        disabled={disabled}
+        onChange={(v) => patch({ voiceActions: { clipRecovery: v } })}
+        disabled={managedKeys.includes('voiceActions') || disabled}
         describedBy={describedBy}
         managedChip={managed}
       />
       <ToggleRow
         label="Voice insights"
         on={dictation.voiceInsights !== false}
-        onChange={(v) => onChange({ voiceInsights: v })}
-        disabled={disabled}
+        onChange={(v) => patch({ voiceActions: { voiceInsights: v } })}
+        disabled={managedKeys.includes('voiceActions') || disabled}
         describedBy={describedBy}
         managedChip={managed}
       />

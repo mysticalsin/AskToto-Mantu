@@ -207,6 +207,7 @@ export function IndicatorGallery({
   dictation,
   disabled,
   managed,
+  managedKeys: managedKeysProp,
   windows,
   displays = [],
   describedBy,
@@ -215,11 +216,14 @@ export function IndicatorGallery({
   dictation: DictationSettings
   disabled: boolean
   managed: boolean
+  managedKeys?: readonly string[]
   windows: boolean
   displays?: readonly IndicatorDisplayOption[]
   describedBy?: string
   onChange: (next: Partial<DictationSettings>) => void
 }): JSX.Element {
+  const managedKeys = managedKeysProp ?? (managed ? ['voiceActions'] : [])
+  const patch = (next: { voiceActions: Partial<DictationSettings> }): void => onChange(next.voiceActions)
   const [reducedMotion, setReducedMotion] = useState<boolean>(() => prefersReducedMotion())
   const [pulseEnergy, setPulseEnergy] = useState(0)
   const [pulsing, setPulsing] = useState(false)
@@ -332,8 +336,8 @@ export function IndicatorGallery({
                 tint={glassTint}
                 edgeSide={edgeSide}
               />
-              <span className="text-[11.5px] font-medium leading-tight text-[color:var(--cl-foreground)]">{card.title}</span>
-              <span className="text-[10px] leading-snug text-[color:var(--cl-muted-foreground)]">{card.caption}</span>
+              <span className="text-[12px] font-medium leading-tight text-[color:var(--cl-foreground)]">{card.title}</span>
+              <span className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">{card.caption}</span>
             </button>
           )
         })}
@@ -467,14 +471,14 @@ export function IndicatorGallery({
         </select>
       </div>
 
-      <ToggleRow label="Live preview in pill" on={dictation.livePillPreview !== false} onChange={(v) => onChange({ livePillPreview: v })} disabled={disabled} describedBy={describedBy} managedChip={managed} />
-      <ToggleRow label="Meeting edge dock" on={dictation.meetingEdgeDock === true} onChange={(v) => onChange({ meetingEdgeDock: v })} disabled={disabled} describedBy={describedBy} managedChip={managed} />
-      <ToggleRow label="Meeting notch ears" on={dictation.meetingNotchEars === true} onChange={(v) => onChange({ meetingNotchEars: v })} disabled={disabled} describedBy={describedBy} managedChip={managed} />
+      <ToggleRow label="Live preview in pill" on={dictation.livePillPreview !== false} onChange={(v) => patch({ voiceActions: { livePillPreview: v } })} disabled={managedKeys.includes('voiceActions') || disabled} describedBy={describedBy} managedChip={managed} />
+      <ToggleRow label="Meeting edge dock" on={dictation.meetingEdgeDock === true} onChange={(v) => patch({ voiceActions: { meetingEdgeDock: v } })} disabled={managedKeys.includes('voiceActions') || disabled} describedBy={describedBy} managedChip={managed} />
+      <ToggleRow label="Meeting notch ears" on={dictation.meetingNotchEars === true} onChange={(v) => patch({ voiceActions: { meetingNotchEars: v } })} disabled={managedKeys.includes('voiceActions') || disabled} describedBy={describedBy} managedChip={managed} />
       {!windows && (
-        <ToggleRow label="Menu bar activity icon" on={dictation.menuBarActivityGlyph !== false} onChange={(v) => onChange({ menuBarActivityGlyph: v })} disabled={disabled} describedBy={describedBy} managedChip={managed} />
+        <ToggleRow label="Menu bar activity icon" on={dictation.menuBarActivityGlyph !== false} onChange={(v) => patch({ voiceActions: { menuBarActivityGlyph: v } })} disabled={managedKeys.includes('voiceActions') || disabled} describedBy={describedBy} managedChip={managed} />
       )}
-      <ToggleRow label="Correction whisper" on={dictation.memoryWhisper !== false} onChange={(v) => onChange({ memoryWhisper: v })} disabled={disabled} describedBy={describedBy} managedChip={managed} />
-      <ToggleRow label="Paste recovery hint" on={dictation.pasteRecoveryHint !== false} onChange={(v) => onChange({ pasteRecoveryHint: v })} disabled={disabled} describedBy={describedBy} managedChip={managed} />
+      <ToggleRow label="Correction whisper" on={dictation.memoryWhisper !== false} onChange={(v) => patch({ voiceActions: { memoryWhisper: v } })} disabled={managedKeys.includes('voiceActions') || disabled} describedBy={describedBy} managedChip={managed} />
+      <ToggleRow label="Paste recovery hint" on={dictation.pasteRecoveryHint !== false} onChange={(v) => patch({ voiceActions: { pasteRecoveryHint: v } })} disabled={managedKeys.includes('voiceActions') || disabled} describedBy={describedBy} managedChip={managed} />
     </div>
   )
 }

@@ -152,8 +152,8 @@ html.metis-bar-land .aw-widget {
   border-radius: 50%;
 }
 .aw-orb--glass {
-  width: 41px;
-  height: 41px;
+  inline-size: 41px;
+  block-size: 41px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -161,8 +161,8 @@ html.metis-bar-land .aw-widget {
 .glass-orb {
   position: relative;
   display: block;
-  width: 41px;
-  height: 41px;
+  inline-size: 41px;
+  block-size: 41px;
   overflow: visible;
   border-radius: 50%;
   background: transparent;

@@ -26,6 +26,7 @@ export type DataStoreId =
   | 'save-receipts'
   | 'import-jobs'
   | 'dictation-memory'
+  | 'dictation-assist'
   | 'brain'
   | 'brain-backup'
   | 'brain-preserved'
@@ -219,6 +220,20 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     owner: 'lifecycle/dictation-memory-wiring.ts',
     paths: ['dictation-memory/journal'],
     partitionPaths: ['dictation-memory/dictionary/{pid}.dd1', 'dictation-memory/history/{pid}.dh1']
+  }),
+  row({
+    id: 'dictation-assist',
+    label: 'Interrupted dictation clip recovery and local voice insights',
+    dataClass: 'dictation',
+    location: 'user-data',
+    encryptedAtRest: 'never',
+    scope: 'device',
+    exportable: false,
+    phase: 2,
+    recreatedBy: ['dictation recovery', 'voice insights'],
+    names: ['dictation-recovery', 'dictation-insights'],
+    owner: 'lifecycle/dictation-assist-wiring.ts',
+    paths: ['dictation-recovery', 'dictation-insights']
   }),
   row({
     id: 'brain',

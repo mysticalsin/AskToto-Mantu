@@ -79,7 +79,7 @@ export function VoiceInsightsStrip({ settings, initialSummary }: VoiceInsightsSt
           <Sparkles size={13} aria-hidden className="text-[color:var(--color-accent-text)]" />
           <span>Voice insights</span>
           {summary.activeStreakDays > 0 && (
-            <span className="inline-flex items-center gap-1 rounded-[var(--radius-pill)] bg-[var(--color-accent-soft)] px-2 py-0.5 text-[10px] font-medium text-[color:var(--color-accent-text)]">
+            <span className="inline-flex items-center gap-1 rounded-[var(--radius-pill)] bg-[var(--color-accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-accent-text)]">
               <Flame size={10} aria-hidden />
               {summary.activeStreakDays}d streak
             </span>
@@ -111,7 +111,7 @@ export function VoiceInsightsStrip({ settings, initialSummary }: VoiceInsightsSt
 
       <div className="grid grid-cols-3 gap-2">
         <div className="flex min-w-0 flex-col gap-0.5 rounded-[var(--radius-sm)] border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash)] px-2.5 py-2">
-          <span className="flex items-center gap-1 text-[10px] text-[color:var(--cl-muted-foreground)]">
+          <span className="flex items-center gap-1 text-[11px] text-[color:var(--cl-muted-foreground)]">
             <Gauge size={11} aria-hidden />
             Pace
           </span>
@@ -121,7 +121,7 @@ export function VoiceInsightsStrip({ settings, initialSummary }: VoiceInsightsSt
         </div>
 
         <div className="flex min-w-0 flex-col gap-0.5 rounded-[var(--radius-sm)] border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash)] px-2.5 py-2">
-          <span className="flex items-center gap-1 text-[10px] text-[color:var(--cl-muted-foreground)]">
+          <span className="flex items-center gap-1 text-[11px] text-[color:var(--cl-muted-foreground)]">
             <Clock size={11} aria-hidden />
             Time saved
           </span>
@@ -131,10 +131,10 @@ export function VoiceInsightsStrip({ settings, initialSummary }: VoiceInsightsSt
         </div>
 
         <div className="flex min-w-0 flex-col gap-0.5 rounded-[var(--radius-sm)] border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash)] px-2.5 py-2">
-          <span className="text-[10px] text-[color:var(--cl-muted-foreground)]">Sessions</span>
+          <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">Sessions</span>
           <span className="text-[15px] font-semibold tabular-nums text-[color:var(--cl-foreground)]">
             {bucket.sessions}
-            <span className="ml-1 text-[10px] font-normal text-[color:var(--cl-muted-foreground)]">
+            <span className="ml-1 text-[11px] font-normal text-[color:var(--cl-muted-foreground)]">
               ({bucket.words}w)
             </span>
           </span>
