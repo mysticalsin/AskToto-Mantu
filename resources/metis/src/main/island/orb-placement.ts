@@ -11,13 +11,12 @@ import {
   overlayOrbRestIsCircle,
   parseOverlayOrbStyle
 } from '@shared/overlay-orb'
-import { clampAxisMargin, hoverRestTop, slideWithinMargin, topClamp, type DisplayMetrics, type Rect } from './geometry'
+import { clampAxisMargin, hoverRestTop, islandSafeTop, slideWithinMargin, topClamp, type DisplayMetrics, type Rect } from './geometry'
 
 /**
- * The y `resizeTo` writes. Resting Hide/Island sit at the physical top (the hover hit). A Bar the user dragged
- * keeps its own anchor (slid inside the work area by the edge margin, so a growing bar returns when it
- * shrinks): every collapse, expand and content resize used to teleport it back to the top clamp. Hide/Island
- * cannot be dragged, so they never use the anchor; revealed chrome sits at the top clamp (islandSafeTop).
+ * The y `resizeTo` writes. Resting Hide sits at the physical top (the hover hit); resting Island sits cleanly
+ * just below the notch / menu bar (`islandSafeTop + 4`) so the visible liquid pill is never hidden behind a
+ * MacBook hardware notch or menu bar. A Bar the user dragged keeps its own anchor.
  */
 export function resizeTopY(input: {
   layout: OverlayLayout
@@ -28,7 +27,9 @@ export function resizeTopY(input: {
   topMargin: number
   edgeMargin: number
 }): number {
-  if (input.islandResting) return hoverRestTop(input.metrics)
+  if (input.islandResting) {
+    return input.layout === 'island' ? islandSafeTop(input.metrics) + 4 : hoverRestTop(input.metrics)
+  }
   if (input.anchorY !== null && !overlayUsesHover(input.layout)) {
     return slideWithinMargin(input.anchorY, input.height, input.metrics.workArea, input.edgeMargin)
   }

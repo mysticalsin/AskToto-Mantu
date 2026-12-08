@@ -48,11 +48,11 @@ describe('resizeTo keeps the user anchor (orb/bar teleported to the top after a 
     expect(resizeTopY(input({ anchorY: -50, height: 120 }))).toBe(DISPLAY.workArea.y + EDGE)
   })
 
-  it('Hide and Island ignore the anchor: rest at hoverRestTop, revealed at islandSafeTop', () => {
-    for (const layout of ['hide', 'island'] as const) {
-      expect(resizeTopY(input({ layout, islandResting: true, anchorY: 600 }))).toBe(DISPLAY.bounds.y)
-      expect(resizeTopY(input({ layout, anchorY: 600 }))).toBe(topClamp(layout, DISPLAY, TOP))
-    }
+  it('Hide and Island ignore the anchor: Hide rests at hoverRestTop, Island rests visibly at islandSafeTop + 4', () => {
+    expect(resizeTopY(input({ layout: 'hide', islandResting: true, anchorY: 600 }))).toBe(DISPLAY.bounds.y)
+    expect(resizeTopY(input({ layout: 'hide', anchorY: 600 }))).toBe(topClamp('hide', DISPLAY, TOP))
+    expect(resizeTopY(input({ layout: 'island', islandResting: true, anchorY: 600 }))).toBe(topClamp('island', DISPLAY, TOP) + 4)
+    expect(resizeTopY(input({ layout: 'island', anchorY: 600 }))).toBe(topClamp('island', DISPLAY, TOP))
   })
 
   it('a resting Bar park (islandResting) still rests at the physical top', () => {

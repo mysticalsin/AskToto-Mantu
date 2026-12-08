@@ -245,4 +245,44 @@ describe('shared capture host: one window, two sessions', () => {
     dictation.keepArm?.()
     expect(host.keeps).toBe(1)
   })
+
+  it('preserves and forwards dictation HUD presentation, displayId, and extended host signals across voice refreshes', () => {
+    const host = fakeHost()
+    const previews: string[] = []
+    const anchors: Array<unknown> = []
+    host.sendPreview = (t) => void previews.push(t)
+    host.setCaretAnchor = (r) => void anchors.push(r)
+    const { dictation, voice } = shareCaptureHost(host)
+    const presentation = {
+      style: 'circle' as const,
+      pillLayout: 'glass' as const,
+      glassTint: 'violet' as const,
+      glassSize: 'medium' as const,
+      glassIdleOpacity: 0.72,
+      edgeSide: 'bottom' as const,
+      handsFree: false,
+      livePillPreview: true
+    }
+    dictation.configure({
+      enabled: true,
+      warmMs: 120_000,
+      cues: true,
+      presentation,
+      displayId: '2',
+      menuBarActivityGlyph: true,
+      meetingEdgeDock: true
+    })
+    // A subsequent voice refresh without presentation must never wipe dictation's chosen HUD style.
+    voice.configure({ enabled: true, warmMs: 0, cues: false })
+    const latest = host.configured.at(-1) as Record<string, unknown>
+    expect(latest.presentation).toEqual(presentation)
+    expect(latest.displayId).toBe('2')
+    expect(latest.menuBarActivityGlyph).toBe(true)
+    expect(latest.meetingEdgeDock).toBe(true)
+
+    dictation.sendPreview?.('hello world')
+    dictation.setCaretAnchor?.({ x: 100, y: 200, width: 2, height: 18 })
+    expect(previews).toEqual(['hello world'])
+    expect(anchors).toEqual([{ x: 100, y: 200, width: 2, height: 18 }])
+  })
 })

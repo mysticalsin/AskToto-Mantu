@@ -729,13 +729,8 @@ export function parkAfterExclusiveOnboarding(
     return rightEdgeSidecarBounds(m, { open: false, anchor })
   }
   if (layout === 'island') {
-    const x = clampAxis(
-      Math.round(m.workArea.x + (m.workArea.width - size.width) / 2),
-      size.width,
-      m.workArea.x,
-      m.workArea.width
-    )
-    return { x, y: hoverRestTop(m), width: size.width, height: size.height }
+    const x = clampAxis(Math.round(m.workArea.x + (m.workArea.width - size.width) / 2), size.width, m.workArea.x, m.workArea.width)
+    return { x, y: islandSafeTop(m) + 4, width: size.width, height: size.height }
   }
   const { x, y } = topCenterPosition(size.width, layout, m, topMargin)
   return { x, y, width: size.width, height: size.height }

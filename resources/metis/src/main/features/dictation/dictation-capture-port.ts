@@ -14,6 +14,7 @@ import type {
   DictationHudPresentation,
   HudActionKind,
   MeetingEdgeDockState,
+  MeetingNotchEarsState,
   MemoryWhisperPayload,
   PasteHintPayload
 } from '@shared/dictation-hud'
@@ -99,5 +100,11 @@ export interface DictationCaptureHost {
   sendWhisper?(whisper: MemoryWhisperPayload | null): void
   /** Show or hide the optional Meeting Screen Edge Dock strip. */
   sendMeetingDock?(dock: MeetingEdgeDockState | null): void
+  /** Show or hide the optional Top Notch Meeting Ears strip. */
+  sendNotchEars?(notchEars: MeetingNotchEarsState | null): void
+  /** Stream live partial words into the Bottom Pill / hover drop menu. */
+  sendPreview?(text: string): void
+  /** Dismiss the active HUD presence with a particle poof or fade animation. */
+  sendDismiss?(style?: 'poof' | 'fade'): void
   dispose(): void
 }

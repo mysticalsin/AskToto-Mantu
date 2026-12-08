@@ -42,6 +42,19 @@ describe('activityPillView (G30)', () => {
     expect(view).toMatchObject({ source: 'dictation', glyph: 'listening', title: 'Dictating…', action: null })
   })
 
+  it('suppresses the overlay dictation pill when the dedicated standalone HUD owns the visual indicator', () => {
+    expect(activityPillView({ dictation: dict('listening', { standaloneHud: true }), now: NOW })).toBeNull()
+    expect(activityPillView({ dictation: dict('thinking', { standaloneHud: true }), now: NOW })).toBeNull()
+    expect(activityPillView({ dictation: dict('done', { standaloneHud: true }), now: NOW })).toBeNull()
+    // Active conversation still shows even when dictation uses the standalone HUD
+    const convView = activityPillView({
+      dictation: dict('listening', { standaloneHud: true }),
+      conversation: conv(),
+      now: NOW
+    })
+    expect(convView).toMatchObject({ source: 'conversation', glyph: 'listening' })
+  })
+
   it('a dictation failure keeps the draft promise and holds long enough to read', () => {
     const view = activityPillView({ dictation: dict('failed'), now: NOW })
     expect(view).toMatchObject({

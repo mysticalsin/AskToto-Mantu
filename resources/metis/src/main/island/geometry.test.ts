@@ -315,7 +315,7 @@ describe('MQA-275 — the notch clamp (topClamp)', () => {
     expect(parkAfterExclusiveOnboarding('hide', m, 8).y).toBe(hoverRestTop(m))
   })
 
-  it('hide/island park at bounds.y even when the heuristic notch guess is wrong', () => {
+  it('hide parks at bounds.y and island parks visibly at islandSafeTop + 4 even when heuristic notch guess is wrong', () => {
     const m = metrics({
       workArea: LAPTOP_WORK_AREA,
       bounds: { x: 0, y: -4, width: 1512, height: 982 },
@@ -325,7 +325,8 @@ describe('MQA-275 — the notch clamp (topClamp)', () => {
     expect(hoverRestTop(m)).toBe(m.bounds.y)
     expect(topClamp('island', m, 8)).toBe(islandSafeTop(m))
     expect(topClamp('bar', m, 8)).toBe(m.workArea.y + 8)
-    expect(parkAfterExclusiveOnboarding('island', m, 8).y).toBe(m.bounds.y)
+    expect(parkAfterExclusiveOnboarding('hide', m, 8).y).toBe(m.bounds.y)
+    expect(parkAfterExclusiveOnboarding('island', m, 8).y).toBe(islandSafeTop(m) + 4)
   })
 
   it('windows hide/island rest at the display top; bar keeps workArea + margin; no fake notch', () => {
@@ -459,7 +460,7 @@ describe('MQA-275 — clamp primitives (moved verbatim from index.ts)', () => {
     const island = parkedHoverReanchor('island', true, second, 8)
     expect(island).not.toBeNull()
     expect(island!.height).toBeLessThan(44)
-    expect(island!.y).toBe(second.bounds.y)
+    expect(island!.y).toBe(islandSafeTop(second) + 4)
     const watch = hoverWatchRestRect('island', second)
     expect(watch.y).toBe(second.bounds.y)
     // Owner decision OD-23 (M2-0431): the notch area of the NEW display, centred on its bar.
@@ -567,9 +568,9 @@ describe('after exclusive exit — park peek/hide, never 880×816', () => {
     expect(islandX >= watch.x && 12 >= watch.y && 12 < watch.y + watch.height).toBe(true)
   })
 
-  it('island parks the peek capsule at the same Y; bar keeps the classic rest below the notch', () => {
+  it('island parks the peek capsule visibly below the notch; bar keeps the classic rest below the notch', () => {
     const island = parkAfterExclusiveOnboarding('island', tonyMac, 8)
-    expect(island.y).toBe(0)
+    expect(island.y).toBe(islandSafeTop(tonyMac) + 4)
     expect(island.width).toBe(OVERLAY_ISLAND_PEEK.width + 10)
     expect(island.height).toBe(OVERLAY_ISLAND_PEEK.height + 4)
     expect(isForbiddenMidFlowCard(island)).toBe(false)
@@ -1051,13 +1052,14 @@ describe('M2-0202 park invariant', () => {
     }),
     metrics({ workArea: LAPTOP_RIGHT_WORK_AREA })
   ]
-  it('top-center Hide and Island parks land at the display top', () => {
+  it('top-center Hide parks at display top and Island parks visibly at islandSafeTop + 4', () => {
     for (const m of displays) {
-      for (const layout of ['hide', 'island'] as const) {
-        const park = parkAfterExclusiveOnboarding(layout, m, 8, 'top-center')
-        expect(park.y).toBe(m.bounds.y)
-        expect(parkedHoverReanchor(layout, true, m, 8, 'top-center')).toEqual(park)
-      }
+      const hidePark = parkAfterExclusiveOnboarding('hide', m, 8, 'top-center')
+      expect(hidePark.y).toBe(m.bounds.y)
+      expect(parkedHoverReanchor('hide', true, m, 8, 'top-center')).toEqual(hidePark)
+      const islandPark = parkAfterExclusiveOnboarding('island', m, 8, 'top-center')
+      expect(islandPark.y).toBe(islandSafeTop(m) + 4)
+      expect(parkedHoverReanchor('island', true, m, 8, 'top-center')).toEqual(islandPark)
     }
   })
   it('right-edge parks land inside the work area at the stored anchor, on every path', () => {

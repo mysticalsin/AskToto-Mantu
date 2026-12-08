@@ -68,35 +68,45 @@ describe('Mac-test Hide 8×2 after a display move', () => {
 })
 
 describe('Mac-test Island hover', () => {
-  it('pointer in the hardware island (Y=12) reveals hide and island on Totos-Mac metrics', () => {
-    for (const layout of ['hide', 'island'] as const) {
-      const rest = hoverWatchRestRect(layout, TOTOS_MAC)
-      expect(rest.y).toBe(0)
-      expect(pointInRect({ x: 900, y: 12 }, rest)).toBe(true)
-      expect(
-        decideCursorWatch({
-          cursor: { x: 900, y: 12 },
-          restRect: rest,
-          revealedRect: { x: 460, y: 39, width: 880, height: 84 },
-          revealed: false
-        })
-      ).toBe('reveal')
-      expect(pointInRect({ x: 900, y: TEAMS_MEETING_CHROME_Y }, rest)).toBe(false)
-      expect(
-        decideCursorWatch({
-          cursor: { x: 900, y: TEAMS_MEETING_CHROME_Y },
-          restRect: rest,
-          revealedRect: { x: 460, y: 39, width: 880, height: 84 },
-          revealed: false
-        })
-      ).toBe('stay')
-    }
+  it('pointer in the hardware island (Y=12) reveals hide, and pointer on the visible island pill reveals island', () => {
+    const hideRest = hoverWatchRestRect('hide', TOTOS_MAC)
+    expect(hideRest.y).toBe(0)
+    expect(pointInRect({ x: 900, y: 12 }, hideRest)).toBe(true)
+    expect(
+      decideCursorWatch({
+        cursor: { x: 900, y: 12 },
+        restRect: hideRest,
+        revealedRect: { x: 460, y: 39, width: 880, height: 84 },
+        revealed: false
+      })
+    ).toBe('reveal')
+    expect(pointInRect({ x: 900, y: TEAMS_MEETING_CHROME_Y }, hideRest)).toBe(false)
+    expect(
+      decideCursorWatch({
+        cursor: { x: 900, y: TEAMS_MEETING_CHROME_Y },
+        restRect: hideRest,
+        revealedRect: { x: 460, y: 39, width: 880, height: 84 },
+        revealed: false
+      })
+    ).toBe('stay')
+
+    const islandRest = hoverWatchRestRect('island', TOTOS_MAC)
+    expect(islandRest.y).toBe(0)
+    expect(pointInRect({ x: 900, y: 12 }, islandRest)).toBe(true)
+    expect(
+      decideCursorWatch({
+        cursor: { x: 900, y: 12 },
+        restRect: islandRest,
+        revealedRect: { x: 460, y: 39, width: 880, height: 84 },
+        revealed: false
+      })
+    ).toBe('reveal')
   })
 
-  it('after a display move, island hover at Y=12 still reveals and does not flatten to workArea.y', () => {
+  it('after a display move, island stays visibly below the notch/menu bar and notch hover reveals it', () => {
     const island = parkedHoverReanchor('island', true, SECOND, 8)
     expect(island).not.toBeNull()
-    expect(island!.y).toBe(SECOND.bounds.y)
+    expect(island!.y).toBe(SECOND.workArea.y + 4)
     expect(island!.height).toBeLessThan(44)
     const rest = hoverWatchRestRect('island', SECOND)
     expect(rest.y).toBe(SECOND.bounds.y)
@@ -224,7 +234,7 @@ describe('MQA-289 — leftover 880×133 at Y=39 is a fat trigger; park stays Y=0
     expect(hide.height).toBe(2)
     expect(isFatHoverTrigger(hide, TOTOS_MAC.workArea.y)).toBe(false)
     const island = parkAfterExclusiveOnboarding('island', TOTOS_MAC, 8)
-    expect(island.y).toBe(0)
+    expect(island.y).toBe(TOTOS_MAC.workArea.y + 4)
     expect(island.width).toBe(OVERLAY_ISLAND_PEEK.width + OVERLAY_PEEK_WIDTH_PAD)
     expect(island.width).toBeLessThanOrEqual(HOVER_ISLAND_WIDTH_MAX_PX)
     const rest = hoverWatchRestRect('hide', TOTOS_MAC)

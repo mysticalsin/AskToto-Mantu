@@ -189,7 +189,7 @@ export function hostCssSize(canvas: HTMLCanvasElement): number {
   return JARVIS_HOST_PX
 }
 
-/** Soft disc so Points are not square pixels. DataTexture, not a canvas-backed three texture. */
+/** Soft jewel starlight sprite (hot pearl core + silky volumetric halo + delicate 4-ray diamond glint). */
 export function createJarvisPointSprite(): DataTexture {
   const s = 64
   const data = new Uint8Array(s * s * 4)
@@ -197,14 +197,27 @@ export function createJarvisPointSprite(): DataTexture {
   const r = s / 2
   for (let y = 0; y < s; y++) {
     for (let x = 0; x < s; x++) {
-      const d = Math.hypot(x - cx, y - cx) / r
-      const t = Math.max(0, 1 - d)
+      const dx = (x - cx) / r
+      const dy = (y - cx) / r
+      const d = Math.hypot(dx, dy)
       const i = (y * s + x) * 4
-      const a = Math.round(t * t * 255)
+      if (d >= 1) {
+        data[i] = 255
+        data[i + 1] = 255
+        data[i + 2] = 255
+        data[i + 3] = 0
+        continue
+      }
+      const edge = 1 - d
+      const core = Math.exp(-d * d * 18.0)
+      const halo = Math.exp(-d * 3.1) * edge * edge
+      const rayH = Math.exp(-Math.abs(dy) * 14.0) * Math.exp(-Math.abs(dx) * 3.4) * edge
+      const rayV = Math.exp(-Math.abs(dx) * 14.0) * Math.exp(-Math.abs(dy) * 3.4) * edge
+      const intensity = Math.min(1, core * 0.95 + halo * 0.62 + (rayH + rayV) * 0.28)
       data[i] = 255
       data[i + 1] = 255
       data[i + 2] = 255
-      data[i + 3] = a
+      data[i + 3] = Math.round(intensity * 255)
     }
   }
   const tex = new DataTexture(data, s, s, RGBAFormat)
@@ -281,17 +294,38 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
   const N = jarvisParticleCountForHost(hostPx)
   const { pos, phase } = seedJarvisCloud(N, JARVIS_CLOUD_SEED_RADIUS)
   const vel = new Float32Array(N * 3)
+  const colors = new Float32Array(N * 3)
+  const baseHue = new Float32Array(N)
+  const sparklePhase = new Float32Array(N)
+  const paletteRgb: ReadonlyArray<readonly [number, number, number]> = [
+    [0.36, 0.72, 1.0],   // electric sapphire
+    [0.64, 0.42, 1.0],   // Mantu royal violet
+    [0.92, 0.48, 0.98],  // orchid magenta
+    [0.45, 0.92, 0.98],  // aurora cyan-ice
+    [0.97, 0.95, 1.0]    // pearl starlight core
+  ]
+  for (let i = 0; i < N; i++) {
+    const pick = i % 11 === 0 ? 4 : i % 4
+    baseHue[i] = pick
+    sparklePhase[i] = (phase[i] * 1.37) % (Math.PI * 2)
+    const rgb = paletteRgb[pick]
+    colors[i * 3] = rgb[0]
+    colors[i * 3 + 1] = rgb[1]
+    colors[i * 3 + 2] = rgb[2]
+  }
   const attenuate = jarvisSizeAttenuationForHost(hostPx)
   const pointSprite = createJarvisPointSprite()
 
   const geo = new BufferGeometry()
   geo.setAttribute('position', new BufferAttribute(pos, 3))
+  geo.setAttribute('color', new BufferAttribute(colors, 3))
   const mat = new PointsMaterial({
-    color: JARVIS_ORB_COLOR,
+    color: 0xffffff,
+    vertexColors: true,
     size: jarvisPointSizeForHost(0.4, hostPx),
     map: pointSprite,
     transparent: true,
-    opacity: hostPx <= JARVIS_PILL_HOST_PX ? 0.82 : 0.6,
+    opacity: hostPx <= JARVIS_PILL_HOST_PX ? 0.9 : 0.7,
     sizeAttenuation: attenuate,
     blending: AdditiveBlending,
     depthWrite: false
@@ -406,6 +440,11 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
       lastState = state
     }
     transitionEnergy *= jarvisDampFactor(0.985, step)
+    // Continuous graceful orbital rotation + state-reactive burst
+    const idleSpin = (state === 'thinking' ? 0.0085 : state === 'listening' ? 0.0055 : 0.0032) * step
+    spinY += idleSpin
+    spinX += Math.sin(t * 0.45) * 0.0012 * step
+    spinZ += Math.cos(t * 0.32) * 0.0008 * step
     if (transitionEnergy > 0.05) {
       spinX += transitionEnergy * 0.012 * Math.sin(t * 1.7) * step
       spinY += transitionEnergy * 0.015 * step
@@ -443,8 +482,11 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
 
     const p = geo.getAttribute('position')
     const a = p.array
-    const velDamp = jarvisDampFactor(0.992, step)
+    const cAttr = geo.getAttribute('color')
+    const ca = cAttr.array
+    const velDamp = jarvisDampFactor(0.99, step)
     const speedStep = currentSpeed * step
+    const swirlGain = (state === 'thinking' ? 0.0024 : state === 'listening' ? 0.0018 : 0.0012) * step
 
     for (let i = 0; i < N; i++) {
       const i3 = i * 3
@@ -453,27 +495,29 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
       const z = a[i3 + 2]
       const px = phase[i]
 
-      vel[i3] += Math.sin(t * 0.05 + px) * 0.001 * speedStep
-      vel[i3 + 1] += Math.cos(t * 0.06 + px * 1.3) * 0.001 * speedStep
-      vel[i3 + 2] += Math.sin(t * 0.055 + px * 0.7) * 0.001 * speedStep
-      vel[i3] += Math.sin(t * 0.02 + px * 2.1 + y * 0.1) * 0.0008 * speedStep
-      vel[i3 + 1] += Math.cos(t * 0.025 + px * 1.7 + z * 0.1) * 0.0008 * speedStep
-      vel[i3 + 2] += Math.sin(t * 0.022 + px * 0.9 + x * 0.1) * 0.0008 * speedStep
+      // Silky 3D harmonic currents + gentle equatorial swirl
+      vel[i3] += Math.sin(t * 0.08 + px) * 0.0011 * speedStep - z * swirlGain * 0.018
+      vel[i3 + 1] += Math.cos(t * 0.09 + px * 1.3) * 0.0011 * speedStep + Math.sin(t * 0.6 + px) * 0.0006 * step
+      vel[i3 + 2] += Math.sin(t * 0.085 + px * 0.7) * 0.0011 * speedStep + x * swirlGain * 0.018
+      vel[i3] += Math.sin(t * 0.03 + px * 2.1 + y * 0.1) * 0.0008 * speedStep
+      vel[i3 + 1] += Math.cos(t * 0.035 + px * 1.7 + z * 0.1) * 0.0008 * speedStep
+      vel[i3 + 2] += Math.sin(t * 0.032 + px * 0.9 + x * 0.1) * 0.0008 * speedStep
 
       const dist = Math.sqrt(x * x + y * y + z * z) || 0.01
-      const pull = (Math.max(0, dist - currentRadius) * 0.002 + 0.0003) * step
+      const breathRadius = currentRadius * (1 + 0.045 * Math.sin(t * 1.35 + px * 0.02))
+      const pull = (Math.max(0, dist - breathRadius) * 0.0024 + 0.00035) * step
       vel[i3] -= (x / dist) * pull
       vel[i3 + 1] -= (y / dist) * pull
       vel[i3 + 2] -= (z / dist) * pull
 
       if (bass > 0.05) {
-        const bassPush = bass * 0.02 * step
+        const bassPush = bass * 0.022 * step
         vel[i3] += (x / dist) * bassPush
         vel[i3 + 1] += (y / dist) * bassPush
         vel[i3 + 2] += (z / dist) * bassPush
       }
       if (state === 'speaking' && mid > 0.1) {
-        const pulse = Math.sin(t * 8 + px) * mid * 0.012 * step
+        const pulse = Math.sin(t * 8 + px) * mid * 0.014 * step
         vel[i3] += (x / dist) * pulse
         vel[i3 + 1] += (y / dist) * pulse
       }
@@ -484,8 +528,19 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
       a[i3] += vel[i3] * step
       a[i3 + 1] += vel[i3 + 1] * step
       a[i3 + 2] += vel[i3 + 2] * step
+
+      // Prismatic twinkling starlight + spherical Fresnel rim brilliance
+      const rim = Math.min(1, dist / Math.max(1, breathRadius))
+      const twinkleWave = 0.5 + 0.5 * Math.sin(t * (2.4 + (i % 5) * 0.55) + sparklePhase[i])
+      const glint = twinkleWave > 0.84 ? (twinkleWave - 0.84) * 3.4 : 0
+      const rgb = paletteRgb[baseHue[i]]
+      const depthLift = 0.58 + 0.42 * rim + glint * 0.55
+      ca[i3] = Math.min(1, rgb[0] * depthLift + glint * 0.35)
+      ca[i3 + 1] = Math.min(1, rgb[1] * depthLift + glint * 0.32)
+      ca[i3 + 2] = Math.min(1, rgb[2] * depthLift + glint * 0.42)
     }
     p.needsUpdate = true
+    cAttr.needsUpdate = true
 
     const lp = lineGeo.getAttribute('position')
     const la = lp.array
@@ -526,8 +581,9 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
       lineGeo.setDrawRange(0, 0)
     }
 
-    if (connectionCount > 0 && electronSpawnRate > 0.005) {
-      if (activeElectrons.length < JARVIS_ELECTRON_COUNT && t - lastElectronSpawn > 1) {
+    if (connectionCount > 0 && (electronSpawnRate > 0.005 || state === 'idle' || state === 'listening')) {
+      const cooldown = state === 'thinking' ? 0.55 : 1.15
+      if (activeElectrons.length < JARVIS_ELECTRON_COUNT && t - lastElectronSpawn > cooldown) {
         const ci = Math.floor(Math.random() * connectionCount) * 6
         activeElectrons.push({
           sx: la[ci],
@@ -537,7 +593,7 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
           ey: la[ci + 4],
           ez: la[ci + 5],
           t: 0,
-          speed: 0.003 + Math.random() * 0.003
+          speed: 0.006 + Math.random() * 0.005
         })
         lastElectronSpawn = t
       }
@@ -566,14 +622,15 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
     electrons.rotation.z = spinZ
     electrons.position.z = cloudZ
 
-    mat.opacity = currentBright + bass * 0.08
-    mat.size = jarvisPointSizeForHost(currentSize + bass * 0.05, hostPx)
-    electronMat.size = jarvisPointSizeForHost(0.8, hostPx)
+    mat.opacity = Math.min(1, currentBright + 0.24 + bass * 0.1)
+    mat.size = jarvisPointSizeForHost(currentSize + 0.05 + bass * 0.05, hostPx)
+    electronMat.size = jarvisPointSizeForHost(0.95, hostPx)
 
-    const colorAlpha = jarvisLerpAlpha(0.015, step)
+    const colorAlpha = jarvisLerpAlpha(0.02, step)
     const targetColor = state === 'thinking' ? COLOR_THINKING : state === 'speaking' ? COLOR_SPEAKING : COLOR_IDLE
-    mat.color.lerp(targetColor, colorAlpha)
-    lineMat.color.lerp(targetColor, colorAlpha)
+    // Keep mat.color luminous white-tinted so per-vertex cosmic violet/cyan/magenta sparkles shine vividly
+    mat.color.lerp(new Color(0xffffff).lerp(targetColor, 0.22), colorAlpha)
+    lineMat.color.lerp(new Color(0x9b6bff).lerp(targetColor, 0.45), colorAlpha)
 
     const drift = hostPx <= JARVIS_PILL_HOST_PX ? 0.35 : 1
     camera.position.x = Math.sin(t * 0.02) * 5 * drift

@@ -537,7 +537,8 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
       const keyDownIdle = snapshot.state === 'idle' && !holdEngaged
       const keepArm = snapshot.state === 'starting' || snapshot.state === 'listening' || keyDownIdle
       if (dictationArmed && !keepArm) releaseArm()
-      const status = toDictationStatus(snapshot)
+      const baseStatus = toDictationStatus(snapshot)
+      const status = capture ? { ...baseStatus, standaloneHud: true } : baseStatus
       send(DICTATION_STATUS_IPC.state, status)
       capture?.show(status)
       // With a standalone indicator the failure is shown there. A notification stands in only when it cannot be.
@@ -634,7 +635,8 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
       glassSize: d?.hudGlassSize ?? DEFAULT_DICTATION_SETTINGS.hudGlassSize,
       glassIdleOpacity: d?.hudGlassIdleOpacity ?? DEFAULT_DICTATION_SETTINGS.hudGlassIdleOpacity,
       edgeSide: d?.hudEdgeSide ?? DEFAULT_DICTATION_SETTINGS.hudEdgeSide,
-      handsFree: resolveDictationLatch(d)
+      handsFree: resolveDictationLatch(d),
+      livePillPreview: d?.livePillPreview !== false
     }
   }
   const configureCapture = (): void => {
@@ -703,7 +705,10 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     },
     active: () => session.active(),
     snapshot: () => session.snapshot(),
-    status: () => toDictationStatus(session.snapshot()),
+    status: () => {
+      const base = toDictationStatus(session.snapshot())
+      return capture ? { ...base, standaloneHud: true } : base
+    },
     dispose() {
       stopCorrectionWhisper()
       clearWhisperTimer()

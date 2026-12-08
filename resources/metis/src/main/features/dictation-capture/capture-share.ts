@@ -69,15 +69,39 @@ export function shareCaptureHost(host: DictationCaptureHost): SharedCapture {
     abandon: (why) => {
       const owner = live()
       if (owner) sinks[owner.client]?.abandon(why)
+    },
+    onAudioFrame: (samples) => {
+      const owner = live()
+      if (owner) sinks[owner.client]?.onAudioFrame?.(samples)
+    },
+    onHudAction: (action, id) => {
+      const owner = live()
+      if (owner) sinks[owner.client]?.onHudAction?.(action, id)
+      else sinks.dictation?.onHudAction?.(action, id)
     }
   })
 
   const mergeOptions = (): Options => {
     const on = [configured.dictation, configured.voice].filter((o) => o.enabled)
+    const presentation = configured.dictation.presentation ?? configured.voice.presentation
+    const displayId =
+      configured.dictation.displayId !== undefined ? configured.dictation.displayId : configured.voice.displayId
+    const menuBarActivityGlyph =
+      configured.dictation.menuBarActivityGlyph !== undefined
+        ? configured.dictation.menuBarActivityGlyph
+        : configured.voice.menuBarActivityGlyph
+    const meetingEdgeDock =
+      configured.dictation.meetingEdgeDock !== undefined
+        ? configured.dictation.meetingEdgeDock
+        : configured.voice.meetingEdgeDock
     return {
       enabled: on.length > 0,
       warmMs: on.reduce((max, o) => Math.max(max, o.warmMs), 0),
-      cues: on.some((o) => o.cues === true)
+      cues: on.some((o) => o.cues === true),
+      ...(presentation !== undefined ? { presentation } : {}),
+      ...(displayId !== undefined ? { displayId } : {}),
+      ...(menuBarActivityGlyph !== undefined ? { menuBarActivityGlyph } : {}),
+      ...(meetingEdgeDock !== undefined ? { meetingEdgeDock } : {})
     }
   }
 
@@ -126,8 +150,36 @@ export function shareCaptureHost(host: DictationCaptureHost): SharedCapture {
       host.show(status)
     },
     configure(options) {
-      configured[client] = { enabled: options.enabled, warmMs: options.warmMs, cues: options.cues === true }
+      configured[client] = {
+        ...configured[client],
+        ...options,
+        cues: options.cues === true
+      }
       host.configure(mergeOptions())
+    },
+    setCaretAnchor(caretRect) {
+      host.setCaretAnchor?.(caretRect)
+    },
+    sendAudioWarning(warning) {
+      host.sendAudioWarning?.(warning)
+    },
+    sendPasteHint(hint) {
+      host.sendPasteHint?.(hint)
+    },
+    sendWhisper(whisper) {
+      host.sendWhisper?.(whisper)
+    },
+    sendMeetingDock(dock) {
+      host.sendMeetingDock?.(dock)
+    },
+    sendNotchEars(notchEars) {
+      host.sendNotchEars?.(notchEars)
+    },
+    sendPreview(text) {
+      host.sendPreview?.(text)
+    },
+    sendDismiss(style) {
+      host.sendDismiss?.(style)
     },
     dispose() {
       if (client === 'dictation') host.dispose()
