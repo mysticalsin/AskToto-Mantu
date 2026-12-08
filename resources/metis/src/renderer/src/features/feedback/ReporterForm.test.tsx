@@ -298,7 +298,7 @@ describe('ReporterForm', () => {
     view.unmount()
   })
 
-  it('returns to About when a crash report is requested again with the same initial tab', async () => {
+  it('opens the report modal over the current tab when a crash report is requested again', async () => {
     const settings = provisionalOnboardingSettings()
     const view = mountComponent(Settings, {
       settings,
@@ -318,13 +318,14 @@ describe('ReporterForm', () => {
     await view.settle()
     expect(view.all().some((el) => el.type === AboutTab)).toBe(false)
     requestReporter('crash')
-    view.update({ initialTab: 'about' })
     await view.settle()
-    expect(view.all().some((el) => el.type === AboutTab)).toBe(true)
+    const modals = view.all().filter((el) => el.type === SettingsReportModal)
+    expect(modals).toHaveLength(1)
+    expect(modals[0]?.props.kind).toBe('crash')
     view.unmount()
   })
 
-  it('opens an inline report modal from the prominent header and sidebar buttons without duplicating ReporterForm on About', async () => {
+  it('opens an inline report modal from header, sidebar, and About button without duplicating ReporterForm on About', async () => {
     const headerView = mountComponent(SettingsReportHeaderButton, { onClick: () => undefined })
     expect(headerView.one((el) => el.type === 'button', 'header btn').props['data-settings-report-issue']).toBe('header')
     expect(headerView.one((el) => el.type === 'button', 'header btn').props['aria-label']).toBe(
@@ -359,6 +360,7 @@ describe('ReporterForm', () => {
     await view.settle()
     const headerBtn = view.one((el) => el.type === SettingsReportHeaderButton, 'header report button')
     const sidebarBtn = view.one((el) => el.type === SettingsReportSidebarFooter, 'sidebar report button')
+    expect(sidebarBtn).toBeDefined()
 
     headerBtn.props.onClick?.()
     await view.settle()
@@ -366,21 +368,20 @@ describe('ReporterForm', () => {
     expect(modals).toHaveLength(1)
     expect(modals[0]?.props.kind).toBe('bug')
 
+    modals[0]?.props.onClose?.()
+    await view.settle()
+    expect(view.all().filter((el) => el.type === SettingsReportModal)).toHaveLength(0)
+
     const aboutTabBtn = view.one((el) => el.props.id === 'settings-tab-about', 'about tab')
     aboutTabBtn.props.onClick?.({})
     await view.settle()
-    expect(view.all().filter((el) => el.type === SettingsReportModal)).toHaveLength(0)
 
     const freshSidebarBtn = view.one((el) => el.type === SettingsReportSidebarFooter, 'sidebar report button on about')
     freshSidebarBtn.props.onClick?.()
     await view.settle()
-    expect(view.all().filter((el) => el.type === SettingsReportModal)).toHaveLength(0)
+    expect(view.all().filter((el) => el.type === SettingsReportModal)).toHaveLength(1)
+    expect(view.all().filter((el) => el.type === ReporterForm)).toHaveLength(0)
     view.unmount()
-
-    const about = mountComponent(AboutTab, {})
-    await about.settle()
-    expect(about.all().filter((el) => el.type === ReporterForm)).toHaveLength(1)
-    about.unmount()
   })
 
   it('keeps a crash request for About when another subscriber is listening', async () => {

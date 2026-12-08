@@ -72,7 +72,7 @@ export interface DictationHudWindow extends HudPort {
   setCaretAnchor?(caretRect: CaretRect | null, fieldRect?: CaretRect | null): void
 }
 
-const LIVE_HUD_COMMANDS = new Set(['arm', 'open', 'seal', 'cancel', 'view', 'whisper', 'pasteHint', 'meetingDock'])
+const LIVE_HUD_COMMANDS = new Set(['arm', 'open', 'seal', 'cancel', 'view', 'whisper', 'pasteHint', 'meetingDock', 'previewPulse'])
 const CACHED_IDLE_COMMANDS = new Set(['cues', 'presentation'])
 
 /**
@@ -164,10 +164,21 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
     const displays = screen.getAllDisplays()
     const pinnedId = liveDisplayId !== undefined ? liveDisplayId : (opts.displayId?.() ?? null)
     const pinnedDisplay = pinnedId ? displays.find((d) => String(d.id) === pinnedId) : undefined
+    const anchor = lastCaretRect ?? lastFieldRect
+    const anchorDisplay =
+      !pinnedDisplay && anchor && Number.isFinite(anchor.x) && Number.isFinite(anchor.y) && anchor.height > 0
+        ? screen.getDisplayMatching({
+            x: Math.round(anchor.x),
+            y: Math.round(anchor.y),
+            width: Math.max(1, Math.round(anchor.width)),
+            height: Math.max(1, Math.round(anchor.height))
+          })
+        : undefined
     const cursorDisplay = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
-    const area = pinnedDisplay?.workArea ?? opts.workArea?.() ?? cursorDisplay.workArea
-    const displayBounds = pinnedDisplay?.bounds ?? (opts.workArea ? null : cursorDisplay.bounds)
-    const scaleFactor = pinnedDisplay?.scaleFactor ?? cursorDisplay.scaleFactor ?? 1
+    const activeDisplay = pinnedDisplay ?? (opts.workArea ? undefined : anchorDisplay) ?? cursorDisplay
+    const area = pinnedDisplay?.workArea ?? opts.workArea?.() ?? activeDisplay.workArea
+    const displayBounds = pinnedDisplay?.bounds ?? (opts.workArea ? null : activeDisplay.bounds)
+    const scaleFactor = pinnedDisplay?.scaleFactor ?? activeDisplay.scaleFactor ?? 1
     const extra = { ...opts.placementOptions?.(), ...livePlacementOptions }
     const style = extra?.style ?? lastPresentation?.style
     const earsOn = notchEarsActive || Boolean(extra?.meetingNotchEarsActive)

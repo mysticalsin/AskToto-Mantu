@@ -84,7 +84,7 @@
     "src/renderer/src/components/Review.tsx": 1756,
     "src/renderer/src/features/settings/ApiKeyOne.tsx": 846,
     "src/renderer/src/features/settings/DustSetup.tsx": 865,
-    "src/renderer/src/features/settings/SettingsRoot.tsx": 818,
+    "src/renderer/src/features/settings/SettingsRoot.tsx": 814,
     "src/renderer/src/state.ts": 832,
     "src/shared/brain.ts": 809,
     "src/shared/ipc.ts": 2126

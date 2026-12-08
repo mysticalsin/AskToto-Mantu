@@ -27,7 +27,8 @@ const COMMANDS = new Set([
   'notchEars',
   'preview',
   'dismiss',
-  'audioWarning'
+  'audioWarning',
+  'previewPulse'
 ])
 const VIEW_STATES = new Set(['starting', 'listening', 'thinking', 'inserting', 'done', 'failed'])
 const CUES = new Set(['start', 'stop', 'lock', 'done', 'warning', 'command', 'error'])
@@ -148,6 +149,8 @@ function wellFormedCommand(payload: unknown): boolean {
       return c.style === undefined || c.style === 'poof' || c.style === 'fade'
     case 'audioWarning':
       return wellFormedWarning(c.warning)
+    case 'previewPulse':
+      return c.durationMs === undefined || count(c.durationMs, 10_000)
     case 'view': {
       const v = c.view as Record<string, unknown> | null
       return (

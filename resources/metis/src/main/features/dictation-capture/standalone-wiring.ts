@@ -14,7 +14,6 @@ import { devEnv } from '../../dev-env'
 import { mainLog } from '../../logger'
 import { ensureParakeetModel, parakeetModelReady, parakeetTranscribe } from '../../parakeet'
 import { getSettings } from '../../store'
-import { displayTarget } from '../../display-target-runtime'
 import { createMenuBarActivityController } from '../../tray/menu-bar-activity'
 import { createElectronTrayActivityTarget } from '../../tray/tray-registry'
 import { createDictationHudWindow } from '../../windows/dictation-hud-window'
@@ -100,7 +99,6 @@ export function createStandaloneDictationCapture(
     devUrl: devServer ? new URL('/dictation-hud.html', devServer).toString() : null,
     file: join(__dirname, '../renderer/dictation-hud.html'),
     micWanted: () => host?.busy() === true || host?.armed?.() === true,
-    workArea: () => displayTarget.current().workArea,
     displayId: () => getSettings().voiceActions?.dictation?.hudDisplayId ?? null,
     menuBarActivity,
     warn: (message) => mainLog.warn(message)

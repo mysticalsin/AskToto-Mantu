@@ -181,6 +181,9 @@ export function shareCaptureHost(host: DictationCaptureHost): SharedCapture {
     sendDismiss(style) {
       host.sendDismiss?.(style)
     },
+    previewIndicator(durationMs) {
+      host.previewIndicator?.(durationMs)
+    },
     dispose() {
       if (client === 'dictation') host.dispose()
     }

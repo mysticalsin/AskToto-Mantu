@@ -101,9 +101,9 @@ function buildHudMarkup(): string {
     `<div class="hud-dock-wave">${'<i></i>'.repeat(GLASS_PILL_BARS)}</div>` +
     '<span class="hud-dock-clock">00:00</span>' +
     '<div class="hud-dock-actions">' +
-    '<button type="button" class="hud-dock-btn" data-hud-action="dock-pause" aria-label="Pause">||</button>' +
-    '<button type="button" class="hud-dock-btn" data-hud-action="dock-bookmark" aria-label="Bookmark">*</button>' +
-    '<button type="button" class="hud-dock-btn hud-dock-btn--stop" data-hud-action="dock-stop" aria-label="Stop">[]</button>' +
+    '<button type="button" class="hud-dock-btn" data-hud-action="dock-pause" aria-label="Pause"><svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true"><rect x="2" y="1.5" width="2.2" height="7" rx="0.8"/><rect x="5.8" y="1.5" width="2.2" height="7" rx="0.8"/></svg></button>' +
+    '<button type="button" class="hud-dock-btn" data-hud-action="dock-bookmark" aria-label="Bookmark"><svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true"><path d="M2.5 1.5h5a.8.8 0 0 1 .8.8v6.4l-3.3-2-3.3 2V2.3a.8.8 0 0 1 .8-.8z"/></svg></button>' +
+    '<button type="button" class="hud-dock-btn hud-dock-btn--stop" data-hud-action="dock-stop" aria-label="Stop"><svg width="9" height="9" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true"><rect x="1.8" y="1.8" width="6.4" height="6.4" rx="1.4"/></svg></button>' +
     '</div></div>' +
     '<div class="hud-notch-ears" aria-hidden="true">' +
     '<div class="hud-notch-ear hud-notch-ear--left"><span class="hud-notch-rec"></span><span class="hud-notch-clock">00:00</span></div>' +
@@ -172,6 +172,64 @@ if (bridge && host) {
   let lastView: HudViewState | null = null
   let phase = 0
   let activeWhisperUndoId: string | null = null
+  let animTimer: ReturnType<typeof setInterval> | null = null
+  let lastMicAt = 0
+  let previewUntil = 0
+  let previewStart = 0
+
+  const reducedMotionOn = (): boolean => {
+    try {
+      return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        : false
+    } catch {
+      return false
+    }
+  }
+
+  const pushLevel = (level: number): void => {
+    history.push(Math.min(1, Math.max(0, level)))
+    if (history.length > GLASS_PILL_BARS * 2) history.splice(0, history.length - GLASS_PILL_BARS * 2)
+  }
+
+  const stopAnimLoop = (): void => {
+    previewUntil = 0
+    if (animTimer !== null) {
+      clearInterval(animTimer)
+      animTimer = null
+    }
+  }
+
+  const ensureAnimLoop = (): void => {
+    if (animTimer !== null || reducedMotionOn()) return
+    animTimer = setInterval(() => {
+      const now = Date.now()
+      if (previewUntil > 0) {
+        if (now >= previewUntil) {
+          stopAnimLoop()
+          return
+        }
+        const total = Math.max(1, previewUntil - previewStart)
+        const progress = (now - previewStart) / total
+        const env = Math.sin(progress * Math.PI)
+        const wave = 0.52 + 0.48 * Math.sin(progress * Math.PI * 6.5) * Math.cos(progress * Math.PI * 2.5)
+        pushLevel(Math.max(0.16, env * wave))
+        draw()
+        return
+      }
+      const st = host.dataset.state
+      if (st !== 'listening' && st !== 'starting') {
+        stopAnimLoop()
+        return
+      }
+      // When waiting for the microphone or between syllables, keep a subtle living pulse so the indicator never looks frozen.
+      if (now - lastMicAt > 140) {
+        const breath = 0.14 + 0.14 * (0.5 + 0.5 * Math.sin(phase * 1.4))
+        pushLevel(breath)
+        draw()
+      }
+    }, 65)
+  }
 
   const setActiveLanguage = (langRaw: string | null | undefined): void => {
     const normalized = (langRaw ?? 'auto').trim().toLowerCase() || 'auto'
@@ -335,9 +393,12 @@ if (bridge && host) {
 
   const capture = new HudCapture({
     send: (event) => bridge.send(event),
-    onLevel: (level) => {
-      history.push(level)
-      if (history.length > GLASS_PILL_BARS * 2) history.splice(0, history.length - GLASS_PILL_BARS * 2)
+    onLevel: (raw) => {
+      lastMicAt = Date.now()
+      previewUntil = 0
+      // Perceptual voice curve: normal speech (-42 to -22 dBFS) drives vivid, responsive movement across all 9 shapes.
+      const boosted = raw > 0.005 ? Math.min(1, Math.pow(raw, 0.56) * 1.25) : 0.08 + 0.06 * (0.5 + 0.5 * Math.sin(phase))
+      pushLevel(boosted)
       draw()
     }
   })
@@ -353,25 +414,43 @@ if (bridge && host) {
         capture.disarm()
         return
       case 'open':
+        previewUntil = 0
+        lastMicAt = 0
         host.dataset.dismiss = ''
         history.length = 0
         draw()
         void capture.open(command.turnId, command.maxMs, command.warmMs)
         return
       case 'seal':
+        stopAnimLoop()
         void capture.seal(command.turnId)
         return
       case 'cancel':
+        stopAnimLoop()
         host.dataset.dismiss = 'poof'
         capture.cancel(command.turnId)
         return
       case 'dismiss':
+        stopAnimLoop()
         host.dataset.dismiss = command.style ?? 'poof'
         return
+      case 'previewPulse': {
+        const dur = Math.min(4000, Math.max(400, command.durationMs ?? 2200))
+        host.dataset.dismiss = ''
+        host.dataset.state = 'listening'
+        if (label && label.textContent !== 'Listening') label.textContent = 'Listening'
+        previewStart = Date.now()
+        previewUntil = previewStart + dur
+        pushLevel(0.62)
+        draw()
+        ensureAnimLoop()
+        return
+      }
       case 'preview':
         applyPreviewText(command.text)
         return
       case 'release':
+        stopAnimLoop()
         capture.release()
         return
       case 'cues':
@@ -407,8 +486,14 @@ if (bridge && host) {
         return
       case 'view': {
         sound(command.view.state)
+        previewUntil = 0
         host.dataset.dismiss = ''
         host.dataset.state = command.view.state
+        if (command.view.state === 'starting' || command.view.state === 'listening') {
+          ensureAnimLoop()
+        } else {
+          stopAnimLoop()
+        }
         if (command.view.handsFree !== undefined) host.dataset.handsFree = command.view.handsFree ? 'true' : 'false'
         if (command.view.audioWarning !== undefined) applyAudioWarning(command.view.audioWarning)
         const text = viewLabel(command.view)

@@ -209,11 +209,11 @@ export function createJarvisPointSprite(): DataTexture {
         continue
       }
       const edge = 1 - d
-      const core = Math.exp(-d * d * 12.0)
-      const halo = Math.exp(-d * 2.55) * edge * edge
-      const rayH = Math.exp(-Math.abs(dy) * 12.5) * Math.exp(-Math.abs(dx) * 3.2) * edge
-      const rayV = Math.exp(-Math.abs(dx) * 12.5) * Math.exp(-Math.abs(dy) * 3.2) * edge
-      const intensity = Math.min(1, core * 0.82 + halo * 0.54 + (rayH + rayV) * 0.28)
+      const core = Math.exp(-d * d * 15.0)
+      const halo = Math.exp(-d * 3.1) * edge * edge
+      const rayH = Math.exp(-Math.abs(dy) * 14.0) * Math.exp(-Math.abs(dx) * 3.4) * edge
+      const rayV = Math.exp(-Math.abs(dx) * 14.0) * Math.exp(-Math.abs(dy) * 3.4) * edge
+      const intensity = Math.min(1, core * 0.78 + halo * 0.36 + (rayH + rayV) * 0.24)
       data[i] = 255
       data[i + 1] = 255
       data[i + 2] = 255
@@ -325,9 +325,8 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
     size: jarvisPointSizeForHost(0.4, hostPx),
     map: pointSprite,
     transparent: true,
-    opacity: hostPx <= JARVIS_PILL_HOST_PX ? 0.68 : 0.62,
+    opacity: hostPx <= JARVIS_PILL_HOST_PX ? 0.88 : 0.78,
     sizeAttenuation: attenuate,
-    blending: AdditiveBlending,
     depthWrite: false
   })
   const points = new Points(geo, mat)
@@ -529,15 +528,15 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
       a[i3 + 1] += vel[i3 + 1] * step
       a[i3 + 2] += vel[i3 + 2] * step
 
-      // Prismatic twinkling starlight + spherical Fresnel rim brilliance
+      // Prismatic twinkling starlight + spherical Fresnel rim brilliance without center blowout
       const rim = Math.min(1, dist / Math.max(1, breathRadius))
       const twinkleWave = 0.5 + 0.5 * Math.sin(t * (2.4 + (i % 5) * 0.55) + sparklePhase[i])
-      const glint = twinkleWave > 0.84 ? (twinkleWave - 0.84) * 3.4 : 0
+      const glint = twinkleWave > 0.86 ? (twinkleWave - 0.86) * 2.8 : 0
       const rgb = paletteRgb[baseHue[i]]
-      const depthLift = 0.58 + 0.42 * rim + glint * 0.55
-      ca[i3] = Math.min(1, rgb[0] * depthLift + glint * 0.35)
-      ca[i3 + 1] = Math.min(1, rgb[1] * depthLift + glint * 0.32)
-      ca[i3 + 2] = Math.min(1, rgb[2] * depthLift + glint * 0.42)
+      const depthLift = 0.62 + 0.36 * rim + glint * 0.38
+      ca[i3] = Math.min(1, rgb[0] * depthLift + glint * 0.28)
+      ca[i3 + 1] = Math.min(1, rgb[1] * depthLift + glint * 0.26)
+      ca[i3 + 2] = Math.min(1, rgb[2] * depthLift + glint * 0.34)
     }
     p.needsUpdate = true
     cAttr.needsUpdate = true
@@ -622,7 +621,7 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
     electrons.rotation.z = spinZ
     electrons.position.z = cloudZ
 
-    mat.opacity = Math.min(1, currentBright + 0.24 + bass * 0.1)
+    mat.opacity = Math.min(0.92, currentBright * 0.78 + 0.2 + bass * 0.08)
     mat.size = jarvisPointSizeForHost(currentSize + 0.05 + bass * 0.05, hostPx)
     electronMat.size = jarvisPointSizeForHost(0.95, hostPx)
 

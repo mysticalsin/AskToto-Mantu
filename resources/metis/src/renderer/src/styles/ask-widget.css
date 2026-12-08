@@ -15,14 +15,12 @@
   -webkit-backdrop-filter: blur(var(--blur-panel)) saturate(var(--blur-saturate));
   backdrop-filter: blur(var(--blur-panel)) saturate(var(--blur-saturate));
   border: 1px solid var(--color-hair);
-  /* No outer black drop-shadow (was 0 30px 70px -20px rgba(0,0,0,0.74)) — it bled well past the
-     widget's edges into the empty space around it, reading as a grey halo over a light desktop. The
-     thin purple ring + ambient glow + inset specular rim-light still give it a "lifted" feel without
-     smudging the background. */
+  /* Keep every outer shadow strictly inside the 6px (p-1.5) overlay window gutter so the frameless
+     transparent window never clips a purple or light halo into a visible rectangle around Metis. */
   box-shadow:
-    0 0 0 1px rgba(127, 0, 218, 0.09),
-    0 0 50px -14px var(--color-accent-glow),
-    inset 0 1px 0 rgba(255, 255, 255, 0.045);
+    0 0 0 1px rgba(127, 0, 218, 0.12),
+    0 1px 3px rgba(0, 0, 0, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 .aw-toolbar {
   background: var(--aw-glass-bot);
@@ -113,8 +111,8 @@
   backdrop-filter: blur(20px) saturate(150%);
   border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow:
-    0 6px 16px -8px rgba(0, 0, 0, 0.55),
-    0 0 16px -8px var(--color-accent-glow);
+    0 0 0 1px rgba(127, 0, 218, 0.14),
+    0 1px 3px rgba(0, 0, 0, 0.36);
 }
 
 /* ── Auto-hide peek strip (MQA-274) ─────────────────────────────────────────────────────────

@@ -171,6 +171,12 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Exte
   let escapeHeld = false
   let disposed = false
   let armTimer: ReturnType<typeof setTimeout> | null = null
+  let previewTimer: ReturnType<typeof setTimeout> | null = null
+  const clearPreview = (): void => {
+    if (previewTimer === null) return
+    clearTimeout(previewTimer)
+    previewTimer = null
+  }
   const dropArm = (): boolean => {
     if (armTimer === null) return false
     clearTimeout(armTimer)
@@ -356,6 +362,7 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Exte
       // The page may still be loading. The arm command creates the hidden HUD and waits there,
       // so the first key is not dropped and the microphone can open as soon as the page is ready.
       if (disposed || turn || armTimer !== null || deps.micGranted?.() !== true) return
+      clearPreview()
       armTimer = setTimeout(() => {
         armTimer = null
         endIdleArm()
@@ -383,6 +390,7 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Exte
 
     begin({ turnId, maxMs, warm }) {
       if (disposed || turn) return
+      clearPreview()
       // The turn's own `open` takes the early arm over. If one was running, keep telling the HUD until `open`.
       const renewArm = dropArm()
       warmRecognizer()
@@ -486,15 +494,17 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Exte
       else releaseEscape()
       switch (status.state) {
         case 'off':
+          clearPreview()
           deps.hud.hide()
           return
         case 'idle':
-          // The key-down idle must not destroy the HUD this arm just created.
+          // The key-down idle must not destroy the HUD this arm (or live indicator preview) just created.
           // disarm() hides that window. Once the timer is gone, idle hides too.
-          if (armTimer !== null) return
+          if (armTimer !== null || previewTimer !== null) return
           deps.hud.hide()
           return
         default:
+          clearPreview()
           deps.hud.show()
           deps.hud.send({ type: 'view', view: { state: status.state, message: status.message } })
       }
@@ -584,9 +594,23 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Exte
       deps.hud.send({ type: 'dismiss', style })
     },
 
+    previewIndicator(durationMs = 2_200) {
+      if (disposed || turn || armTimer !== null) return
+      clearPreview()
+      const ms = Math.min(4_000, Math.max(400, Math.floor(durationMs)))
+      deps.hud.show()
+      deps.hud.send({ type: 'previewPulse', durationMs: ms })
+      previewTimer = setTimeout(() => {
+        previewTimer = null
+        if (!disposed && !turn && armTimer === null) deps.hud.hide()
+      }, ms + 160)
+      previewTimer.unref?.()
+    },
+
     dispose() {
       if (disposed) return
       disposed = true
+      clearPreview()
       dropArm()
       if (turn) finish(turn)
       releaseEscape()

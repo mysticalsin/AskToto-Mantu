@@ -84,14 +84,13 @@
   /* Focus ring — single shared hue (lighter purple → clears 3:1 contrast floor on dark surfaces) */
   --color-focus: #b388f0;
 
-  /* Elevation — depth + a faint Mantu-purple ambient glow for a premium, on-brand feel. */
-  --shadow-bar: 0 8px 28px rgba(0, 0, 0, 0.42), 0 2px 18px rgba(127, 0, 218, 0.12),
-    inset 0 0.5px 0 var(--color-rim-light);
-  --shadow-panel: 0 16px 48px rgba(0, 0, 0, 0.5), 0 4px 28px rgba(127, 0, 218, 0.12),
-    inset 0 1px 0 var(--color-rim-light);
+  /* Elevation: kept strictly inside the 6px (p-1.5) overlay window gutter (offset + blur <= 4px)
+     so the frameless Electron window never clips a shadow into a visible rectangle around Metis. */
+  --shadow-bar: 0 1px 3px rgba(0, 0, 0, 0.34), inset 0 0.5px 0 var(--color-rim-light);
+  --shadow-panel: 0 1px 3px rgba(0, 0, 0, 0.4), inset 0 1px 0 var(--color-rim-light);
   /* Settings sheet: the overlay window gutter is 6px (p-1.5), so the sheet shadow stays
-     inside it (offset + blur <= 6). */
-  --shadow-sheet: 0 1px 4px rgba(0, 0, 0, 0.45), inset 0 1px 0 var(--color-rim-light);
+     strictly inside it (offset + blur <= 4px, zero edge alpha). */
+  --shadow-sheet: 0 1px 3px rgba(0, 0, 0, 0.42), inset 0 1px 0 var(--color-rim-light);
   --shadow-float: 0 4px 16px rgba(0, 0, 0, 0.35);
 
   /* Screen marks (G45, DESIGN.md "Transient pointers"): an accent stroke inside a dark halo reads on any app. */

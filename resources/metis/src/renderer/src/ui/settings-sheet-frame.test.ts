@@ -88,4 +88,26 @@ describe('Settings sheet frame paints #120022 (the window does not)', () => {
       expect(extent).toBeLessThanOrEqual(6)
     }
   })
+
+  it('the ask widget and collapsed pill shadows fit the 6px (p-1.5) overlay gutter with no rectangular edge clip', () => {
+    const askWidgetCss = read('styles/ask-widget.css')
+    for (const selector of ['.aw-widget', '.aw-pill']) {
+      const start = askWidgetCss.indexOf(`${selector} {`)
+      expect(start, selector).toBeGreaterThan(-1)
+      const block = askWidgetCss.slice(start, askWidgetCss.indexOf('}', start))
+      const m = block.match(/box-shadow:\s*([^;]*);/)
+      expect(m, selector).not.toBeNull()
+      const outer = (m?.[1] ?? '').split(/,(?![^(]*\))/).filter((layer) => !/inset/.test(layer))
+      expect(outer.length, selector).toBeGreaterThan(0)
+      for (const layer of outer) {
+        const lengths = layer
+          .replace(/rgba?\([^)]*\)|var\([^)]*\)/g, '')
+          .trim()
+          .split(/\s+/)
+        const [x, y, blur, spread = 0] = lengths.map((v) => Number.parseFloat(v))
+        const extent = Math.max(Math.abs(x), Math.abs(y)) + blur + spread
+        expect(extent, `${selector}: ${layer.trim()}`).toBeLessThanOrEqual(5)
+      }
+    }
+  })
 })

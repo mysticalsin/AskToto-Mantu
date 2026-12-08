@@ -165,6 +165,8 @@ export type DictationHudCommand =
   | { readonly type: 'dismiss'; readonly style?: 'poof' | 'fade' }
   /** Show or clear an audio-health warning badge (clipping, low-SNR, clamshell mic fallback). */
   | { readonly type: 'audioWarning'; readonly warning: AudioHealthWarning | null }
+  /** Play a brief visual-only voice wave preview on the desktop HUD (never touches the microphone). */
+  | { readonly type: 'previewPulse'; readonly durationMs?: number }
 
 /** Why the HUD could not capture. `denied` is the microphone permission; the others are devices. */
 export const HUD_FAILURE_REASONS = ['denied', 'missing', 'busy', 'lost', 'unavailable'] as const

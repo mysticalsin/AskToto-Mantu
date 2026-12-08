@@ -106,5 +106,7 @@ export interface DictationCaptureHost {
   sendPreview?(text: string): void
   /** Dismiss the active HUD presence with a particle poof or fade animation. */
   sendDismiss?(style?: 'poof' | 'fade'): void
+  /** Show a brief visual-only preview of the configured desktop indicator (never touches the microphone). */
+  previewIndicator?(durationMs?: number): void
   dispose(): void
 }

@@ -59,7 +59,7 @@ import {
   SettingsReportModal,
   SettingsReportSidebarFooter
 } from './SettingsReportModal'
-import { requestReporter, subscribeReporterRequest, type ReporterOpenKind } from '../feedback/ReporterForm'
+import { subscribeReporterRequest, type ReporterOpenKind } from '../feedback/ReporterForm'
 import { MeetingsTab } from './MeetingsTab'
 import { LOG_OUT_CONFIRMATION, REPLAY_ONBOARDING_CONFIRMATION } from './settings-confirmations'
 import { PermissionsSection, screenRecordingJustGranted } from './PermissionsSection'
@@ -168,16 +168,12 @@ export function Settings({
   const [quickReportKind, setQuickReportKind] = useState<ReporterOpenKind | null>(null)
   const searchMatches = useMemo(() => searchSettingsTabs(query), [query])
   const jumpTo = (id: TabId): void => {
-    if (id === 'about') setQuickReportKind(null)
     setTab(id)
     setQuery('')
   }
   const openQuickReporter = (): void => {
-    if (tab === 'about') {
-      setQuickReportKind(null)
-      requestReporter('bug')
-      return
-    }
+    // Always open the inline SettingsReportModal overlay from every tab (including About) so the
+    // user stays in place instead of jumping/scrolling to an embedded form in the main About flow.
     setQuickReportKind('bug')
   }
   const replayOnboarding = async (): Promise<void> => {
@@ -211,8 +207,8 @@ export function Settings({
   useEffect(() => {
     if (initialTarget) setTab(initialTarget)
   }, [initialTarget])
-  // A report request must land on About even when this sheet is already mounted on that tab.
-  useEffect(() => subscribeReporterRequest(() => { setQuickReportKind(null); setTab('about') }), [])
+  // A report request opens the popup modal directly over the active Settings tab instead of forcing a tab switch.
+  useEffect(() => subscribeReporterRequest((kind) => { setQuickReportKind(kind) }), [])
   const managed = settings.managedKeys.length > 0
   // Switching tabs must land at the top of the new tab's content — the scroll container otherwise
   // keeps whatever scroll position the previous tab was left at. useLayoutEffect (not useEffect) so this
@@ -768,12 +764,12 @@ export function Settings({
                 )}
 
                 {tab === 'about' && (
-                  <AboutTab />
+                  <AboutTab onOpenReport={openQuickReporter} />
                 )}
               </div>
             </TabIconContext.Provider>
           </main>
-          {quickReportKind && tab !== 'about' ? (
+          {quickReportKind ? (
             <SettingsReportModal kind={quickReportKind} onClose={() => setQuickReportKind(null)} />
           ) : null}
         </div>
