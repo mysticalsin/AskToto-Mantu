@@ -126,6 +126,17 @@ jobs:
       - bash: df -h "$(Build.SourcesDirectory)"
         displayName: Free disk space
 
+      # npm ci installs only the host's os/cpu-gated native packages, so the Intel agent has no sherpa-onnx-darwin-arm64
+      # (and no arm64 sharp pair): the arm64 lean package then fails its sherpa runtime gate. Install both Mac arches'
+      # natives, pinned to the locked versions, the same way the full predist does. --no-save leaves the lockfile alone.
+      - bash: |
+          set -euo pipefail
+          node scripts/provision-mac-natives.mjs
+          node scripts/check-sherpa-platform.mjs mac arm64
+          node scripts/check-sherpa-platform.mjs mac x64
+        workingDirectory: $(APP)
+        displayName: Native packages for both Mac architectures
+
       # The lean stage (scripts/prepare-lean-package-stage.mjs) refuses a dirty checkout, so its inventory's sourceCommit
       # names the built source. The OCR addons built above are build outputs of this commit: the x64 one is untracked
       # (git is told to ignore it here) and the tracked arm64 one is rebuilt in place (git is told to keep its index
