@@ -23,17 +23,18 @@ describe('multi-platform Demodesk meeting bot & consent', () => {
     expect(detectMeetingPlatform('https://evil.example/zoom.us/j/123')).toBeNull()
   })
 
-  it('builds localized Demodesk spoken + chat consent with Métis NoteTaker display name and sanitized host', () => {
+  it('builds localized Demodesk spoken + chat consent with Métis NoteTaker display name and English-first bilingual copy', () => {
     const en = buildDemodeskConsentPackage('Tony @everyone https://evil.test', 'en-US')
     expect(en.botName).toBe('Métis NoteTaker')
     expect(en.spokenPrompt).toBe('This call is being recorded by Métis. Do you consent?')
-    expect(en.chatMessage).toContain('This call is being recorded by Métis (for Tony everyone). Do you consent?')
-    expect(en.chatMessage).toContain("Type 'stop recording'")
+    expect(en.chatMessage).toContain("Métis is Mantu's AI Notetaker.")
+    expect(en.chatMessage).toContain('"I do not consent"')
 
     const fr = buildDemodeskConsentPackage('Claire Dupont', 'fr-FR')
     expect(fr.botName).toBe('Métis NoteTaker')
     expect(fr.spokenPrompt).toContain('Consentez-vous')
-    expect(fr.chatMessage).toContain("arrête l'enregistrement")
+    expect(fr.chatMessage).toContain("Métis is Mantu's AI Notetaker.")
+    expect(fr.chatMessage).toContain('« Je ne consens pas »')
   })
 
   it('joins Zoom via Recall.ai with both spoken consent and chat consent message, then leaves cleanly', async () => {
@@ -64,7 +65,7 @@ describe('multi-platform Demodesk meeting bot & consent', () => {
     expect(url).toBe('https://us-west-2.recall.ai/api/v1/bot/')
     const payload = JSON.parse(String(init?.body))
     expect(payload.bot_name).toBe('Métis NoteTaker')
-    expect(payload.chat.on_bot_join.message).toContain('Do you consent?')
+    expect(payload.chat.on_bot_join.message).toContain('"I do not consent"')
     expect(payload.automatic_audio_output.in_call_recording.data.text).toBe(
       'This call is being recorded by Métis. Do you consent?'
     )
@@ -111,7 +112,7 @@ describe('multi-platform Demodesk meeting bot & consent', () => {
     if (!res.ok || res.mode !== 'local-consent') throw new Error('expected local-consent')
     expect(res.platform).toBe('zoom')
     expect(res.spokenPrompt).toBe('This call is being recorded by Métis. Do you consent?')
-    expect(res.chatMessage).toContain('Do you consent?')
+    expect(res.chatMessage).toContain('"I do not consent"')
   })
 
   it('enforces call join + spoken consent as always-on legal minimum even when chat text notice is turned off', async () => {

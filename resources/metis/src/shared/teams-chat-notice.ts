@@ -1,23 +1,14 @@
+import {
+  formatRecordingConsentNotice,
+  formatRecordingStoppedNotice
+} from './recording-consent-notice'
+
 /**
  * The sentence Métis posts in a Teams meeting chat, as the signed-in user, when Settings > Calendar >
  * "Tell the Teams meeting chat" is on. Shared so Settings shows exactly the words that will be posted.
- * The chat message shows the Métis logo and this sentence as its title.
+ * The chat message places the Métis logo before this sentence.
  */
 export const TEAMS_NOTICE_TEXT = 'Métis is recording this call.'
-
-/**
- * Asked right after the sentence. A refusal typed in the chat stops the recording (main/teams-chat-consent.ts).
- * English then French, one line each: most Mantu rooms are French-speaking.
- */
-export const TEAMS_CONSENT_QUESTION_EN = 'Reply "no" here if you object, and recording stops.'
-export const TEAMS_CONSENT_QUESTION_FR =
-  "Métis enregistre cet appel. Répondez « non » ici si vous vous y opposez : l'enregistrement s'arrêtera."
-
-/** The message lines, in order: the sentence (shown as the title), then the consent question in each language. */
-export const TEAMS_NOTICE_LINES_POSTED = [TEAMS_NOTICE_TEXT, TEAMS_CONSENT_QUESTION_EN, TEAMS_CONSENT_QUESTION_FR] as const
-
-/** The whole chat message as plain text, one line each. */
-export const TEAMS_NOTICE_MESSAGE = TEAMS_NOTICE_LINES_POSTED.join('\n')
 
 const HTML_ESCAPE: Record<string, string> = {
   '&': '&amp;',
@@ -27,25 +18,17 @@ const HTML_ESCAPE: Record<string, string> = {
   "'": '&#39;'
 }
 
-/** Escapes text placed in the HTML chat body. */
+/** Escapes text placed after the logo in the HTML chat body. */
 export function escapeTeamsNoticeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (ch) => HTML_ESCAPE[ch] ?? ch)
 }
 
-// Teams ignores width/height attributes on hosted images and frames them at full size; the inline style keeps the
-// logo icon-sized, on the title's line.
-const TEAMS_NOTICE_IMG =
-  '<img src="../hostedContents/1/$value" alt="Métis" width="28" height="28" ' +
-  'style="width:28px; height:28px; vertical-align:middle">'
+const TEAMS_NOTICE_IMG = '<img src="../hostedContents/1/$value" width="60" height="32" alt="Mantu">'
 
-/** Logo and bold title on the first line, then one paragraph per further line, all escaped. Image id: temporaryId "1". */
-export function teamsNoticeHtml(title: string, ...lines: string[]): string {
-  const head = `<p>${TEAMS_NOTICE_IMG}&nbsp;<strong>${escapeTeamsNoticeHtml(title)}</strong></p>`
-  return head + lines.map((line) => `<p>${escapeTeamsNoticeHtml(line)}</p>`).join('')
+/** The logo tag, a space, then the escaped sentence. The image id is hostedContents temporaryId "1". */
+export function teamsNoticeHtml(text: string): string {
+  return `${TEAMS_NOTICE_IMG} ${escapeTeamsNoticeHtml(text)}`
 }
-
-/** The HTML chat body Métis posts. */
-export const TEAMS_NOTICE_HTML = teamsNoticeHtml(...TEAMS_NOTICE_LINES_POSTED)
 
 export interface TeamsNoticeCardMessage {
   body: { contentType: 'html'; content: string }
@@ -61,7 +44,7 @@ export interface TeamsNoticeCardMessage {
 /** HTML chat message with one inline PNG. Graph matches temporaryId "1" to the img src. */
 export function teamsNoticeCardMessage(contentBytes: string): TeamsNoticeCardMessage {
   return {
-    body: { contentType: 'html', content: TEAMS_NOTICE_HTML },
+    body: { contentType: 'html', content: teamsNoticeHtml(TEAMS_NOTICE_TEXT) },
     hostedContents: [
       {
         '@microsoft.graph.temporaryId': '1',
@@ -73,7 +56,67 @@ export function teamsNoticeCardMessage(contentBytes: string): TeamsNoticeCardMes
 }
 
 export function teamsNoticeTextMessage(): { body: { contentType: 'text'; content: string } } {
-  return { body: { contentType: 'text', content: TEAMS_NOTICE_MESSAGE } }
+  return { body: { contentType: 'text', content: TEAMS_NOTICE_TEXT } }
+}
+
+/** Bilingual (English first + user's selected local language) recording consent card for Teams meeting chat. */
+export function teamsConsentCardMessage(
+  contentBytes: string,
+  userLanguage?: string | null,
+  systemLocale?: string | null
+): TeamsNoticeCardMessage {
+  const formatted = formatRecordingConsentNotice(userLanguage, systemLocale)
+  return {
+    body: {
+      contentType: 'html',
+      content: `<p>${TEAMS_NOTICE_IMG} <strong>MÉTIS BY MANTU</strong></p>${formatted.html}`
+    },
+    hostedContents: [
+      {
+        '@microsoft.graph.temporaryId': '1',
+        contentBytes,
+        contentType: 'image/png'
+      }
+    ]
+  }
+}
+
+export function teamsConsentTextMessage(
+  userLanguage?: string | null,
+  systemLocale?: string | null
+): { body: { contentType: 'text'; content: string } } {
+  const formatted = formatRecordingConsentNotice(userLanguage, systemLocale)
+  return { body: { contentType: 'text', content: formatted.text } }
+}
+
+/** Bilingual recording-stopped notification posted ONLY after recording has successfully stopped. */
+export function teamsStoppedCardMessage(
+  contentBytes: string,
+  userLanguage?: string | null,
+  systemLocale?: string | null
+): TeamsNoticeCardMessage {
+  const formatted = formatRecordingStoppedNotice(userLanguage, systemLocale)
+  return {
+    body: {
+      contentType: 'html',
+      content: `<p>${TEAMS_NOTICE_IMG} <strong>MÉTIS BY MANTU</strong></p>${formatted.html}`
+    },
+    hostedContents: [
+      {
+        '@microsoft.graph.temporaryId': '1',
+        contentBytes,
+        contentType: 'image/png'
+      }
+    ]
+  }
+}
+
+export function teamsStoppedTextMessage(
+  userLanguage?: string | null,
+  systemLocale?: string | null
+): { body: { contentType: 'text'; content: string } } {
+  const formatted = formatRecordingStoppedNotice(userLanguage, systemLocale)
+  return { body: { contentType: 'text', content: formatted.text } }
 }
 
 /** What the person is told about the attempt, one sentence per outcome (the `off` outcome posts and says nothing). */

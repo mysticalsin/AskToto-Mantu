@@ -692,8 +692,11 @@ import { registerVoiceActionsIpc } from './ipc/voice-actions-ipc'
 import { createMainInputSessionWiring } from './lifecycle/input-session-wiring'
 import { installQaCaptureSource } from './qa-capture-source'
 import { resetDustConversation, prewarmDustConversation, isDustAuthError } from './llm/dust'
-import { setTeamsNoticeToldListener, showTeamsNoticeLine, tellTeamsMeetingChat } from './teams-meeting-notice'
-import { configureConsentWatch, startConsentWatch, stopConsentWatch } from './teams-chat-consent'
+import {
+  postTeamsRecordingStoppedNotice,
+  stopTeamsObjectionWatch,
+  tellTeamsMeetingChat
+} from './teams-meeting-notice'
 import { teamsMeetingPresence } from './teams-meeting-presence'
 import { getScreenSourcesWithRetry, isUsableScreenSource, screenCaptureUnavailableMessage } from './screen-capture'
 import { cropNormalizedRegion } from './features/screen-observation/crop'
@@ -887,6 +890,7 @@ import { bindMeetingAutoStartHost, createMeetingAlert } from './calendar/meeting
 import { createRendererCrashThrottle, pruneCrashLogs } from './crash-log-prune'
 import * as importJobsSnapshotIpc from './import-jobs-snapshot-ipc'
 import { fetchTeamsTranscriptForMeeting } from './graph-transcript'
+import { pullTeamsTranscripts } from './teams-transcript-sync'
 import { retryWhileTranscriptPending } from './infra/scheduler/teams-transcript-retry'
 import {
   parakeetModelReady,
@@ -7117,6 +7121,27 @@ function registerIpc(): void {
     downloadsPath: () => app.getPath('downloads'),
     backfillSpeakerNames
   })
+
+  ipcMain.handle(IPC.teamsPullTranscripts, async (e, days: unknown) => {
+    assertMainWindow(e)
+    if (getSettings().microsoftAuth === 'skipped') {
+      return { ok: false, imported: 0, skipped: 0, checked: 0, needsSignIn: true, error: SIGN_IN_TO_ENABLE }
+    }
+    if (!requireAuth()) {
+      return {
+        ok: false,
+        imported: 0,
+        skipped: 0,
+        checked: 0,
+        needsSignIn: true,
+        error: 'Sign in with your Mantu account first.'
+      }
+    }
+    if (denyIfLimited('graph-calendar')) {
+      return { ok: false, imported: 0, skipped: 0, checked: 0, error: RATE_LIMIT_USER_MESSAGE }
+    }
+    return pullTeamsTranscripts({ days: typeof days === 'number' && Number.isFinite(days) ? days : 30 })
+  })
   openFeedbackReporter = registerSupportIpc({
     ipcMain,
     assertMainWindow,
@@ -8978,17 +9003,6 @@ function registerIpc(): void {
     onStartRequested: meetingAutoStart.noteStartRequested
   })
   registerMeetingAttendeesIpc({ ipcMain, assertMainWindow, requireAuth })
-  // A refusal typed in the Teams chat after the consent question stops Listen (MEETINGS-FR-25).
-  configureConsentWatch({
-    isRecording: isMeetingListening,
-    stopRecording: () => {
-      if (isMeetingListening()) sendHotkey('toggle-listen')
-    },
-    notify: showTeamsNoticeLine
-  })
-  setTeamsNoticeToldListener((told) => {
-    if (isMeetingListening()) startConsentWatch(told.threadId, told.at)
-  })
   registerMeetingPhaseIpc({
     ipcMain,
     assertMainWindow,
@@ -9020,7 +9034,7 @@ function registerIpc(): void {
     },
     noteListeningStopped: () => {
       noteMeetingListening(false)
-      stopConsentWatch()
+      stopTeamsObjectionWatch()
       void teamsMeetingPresence.onStop()
     },
     onMeetingStart: () => {
@@ -9037,6 +9051,14 @@ function registerIpc(): void {
         )
       }
     }
+  })
+  ipcMain.handle(IPC.consentNotifyStopped, async (e) => {
+    assertMainWindow(e)
+    if (!requireAuth()) return { ok: false }
+    const s = getSettings()
+    const lang = (s.outputLanguage && s.outputLanguage !== 'auto' ? s.outputLanguage : s.asrLanguage) || null
+    const outcome = await postTeamsRecordingStoppedNotice(lang)
+    return { ok: outcome === 'posted' || outcome === 'no-session' }
   })
   // --- Window management ---
   registerOverlayAirIpc({ ipcMain, assertMainWindow,
@@ -9085,14 +9107,20 @@ function registerIpc(): void {
     const height = typeof payload?.height === 'number' && Number.isFinite(payload.height) ? payload.height : BAR_HEIGHT
     resizeTo(height)
   })
+  const openSurfaceFromSettings = (): void => {
+    cancelOverlayLeavePark()
+    overlayCursorWatchHovering = false
+    overlayCursorWatchHeldCursor = null
+    lastBarHeight = Math.max(lastBarHeight, 560)
+  }
   ipcMain.handle(IPC.windowMode, (e, mode: unknown) => {
     assertMainWindow(e)
     if (mode === 'settings') applySettingsSurface()
     else {
       if (settingsSurfaceOpen()) leaveSettingsSurface()
-      // History or another surface took over from Settings: stay open.
+      // History or Mantu Intelligence took over from Settings: stay open.
       if (mode === 'surface') applyOverlayChrome({ type: 'surface-open' })
-      if (mode === 'surface') lastBarHeight = Math.max(lastBarHeight, 288)
+      if (mode === 'surface') openSurfaceFromSettings()
       setWindowMode()
     }
     noteOverlay('settings')

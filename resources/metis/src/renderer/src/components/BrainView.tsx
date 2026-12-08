@@ -628,6 +628,21 @@ export function BrainView({
               {onOpenSettings && <TextButton onClick={onOpenSettings}>Open Settings</TextButton>}
             </div>
           )}
+          <button
+            type="button"
+            onClick={() => {
+              void window.toto
+                .brainOpenDashboard()
+                .catch((e) => ({ ok: false, error: isSignInError(e) ? SIGN_IN_INDEX_COPY : String(e) }))
+                .then((r) => {
+                  if (!r.ok) setError(r.error || 'Could not open Mantu Intelligence.')
+                  else onDashboardOpen?.()
+                })
+            }}
+            className="no-drag focus-ring mt-1 flex items-center justify-center gap-1.5 rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] px-3 py-2 text-[11px] font-semibold text-[color:var(--color-ink-3)] hover:text-[color:var(--color-ink)]"
+          >
+            <ExternalLink size={12} /> Open the full Mantu Intelligence dashboard
+          </button>
         </div>
       ) : (
         <>

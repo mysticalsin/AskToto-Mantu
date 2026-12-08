@@ -89,9 +89,31 @@ export function registerPipedreamConnectIpc(deps: PipedreamConnectIpcDeps): void
         pipedreamApps: result.apps,
         lastSyncAt: now()
       }
-      deps.setSettings({
-        mcpConnections: [...currentRows.filter((row) => row.id !== 'pipedream'), entry]
-      })
+      const nextConnections: McpConnection[] = [...currentRows.filter((row) => row.id !== 'pipedream'), entry]
+      if (result.appSlug === 'odoo') {
+        const odooTools = result.tools.filter((name) => name.toLowerCase().includes('odoo'))
+        const odooEntry: McpConnection = {
+          id: 'odoo',
+          kind: 'odoo',
+          label: 'Odoo',
+          endpointUrl: result.endpointUrl,
+          connected: true,
+          tools: odooTools.length > 0 ? odooTools : result.tools,
+          extraHeaders: buildPipedreamExtraHeaders({
+            projectId: previous?.extraHeaders?.['x-pd-project-id'],
+            environment: previous?.extraHeaders?.['x-pd-environment'],
+            externalUserId: previous?.extraHeaders?.['x-pd-external-user-id'],
+            apps: ['odoo']
+          }),
+          pipedreamApps: ['odoo'],
+          lastSyncAt: entry.lastSyncAt
+        }
+        const withoutOdoo = nextConnections.filter((row) => row.id !== 'odoo')
+        withoutOdoo.push(odooEntry)
+        deps.setSettings({ mcpConnections: withoutOdoo })
+      } else {
+        deps.setSettings({ mcpConnections: nextConnections })
+      }
       deps.auditLog('mcp.pipedream.app_connected', {
         appSlug: result.appSlug,
         appsCount: result.apps.length,
@@ -156,9 +178,10 @@ export function registerPipedreamConnectIpc(deps: PipedreamConnectIpcDeps): void
         ...(nextApps.length > 0 ? { pipedreamApps: nextApps } : { pipedreamApps: [] }),
         lastSyncAt: now()
       }
-      deps.setSettings({
-        mcpConnections: [...currentRows.filter((row) => row.id !== 'pipedream'), entry]
-      })
+      const nextConnections: McpConnection[] = [...currentRows.filter((row) => row.id !== 'pipedream'), entry].map(
+        (row) => (slug === 'odoo' && row.id === 'odoo' ? { ...row, connected: false, tools: [] } : row)
+      )
+      deps.setSettings({ mcpConnections: nextConnections })
       deps.auditLog('mcp.pipedream.app_disconnected', {
         appSlug: slug,
         appsCount: nextApps.length

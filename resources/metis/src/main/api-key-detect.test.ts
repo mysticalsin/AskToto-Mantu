@@ -223,7 +223,28 @@ describe('detectAndFetchModels', () => {
     expect(res.ok).toBe(false)
     expect(res.error).toBe('Could not verify this key automatically. Pick a provider below.')
     expect(res.error).not.toContain(bareSk)
-    expect(res.candidates).toEqual(['openai', 'deepseek', 'qwen', 'mistral', 'dust', 'cloudflare', 'custom'])
+    expect(res.candidates).toEqual(['openai', 'deepseek', 'mistral', 'dust', 'cloudflare', 'custom'])
+  })
+
+  it('normalizes quoted, Bearer-prefixed, and newline-padded DeepSeek keys during auto-detection', async () => {
+    const seenAuth: string[] = []
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input)
+      seenAuth.push(new Headers(init?.headers).get('authorization') ?? '')
+      if (url.includes('api.deepseek.com')) {
+        return new Response(JSON.stringify({ data: [{ id: 'deepseek-v4-flash' }] }), { status: 200 })
+      }
+      return new Response('unauthorized', { status: 401 })
+    }
+
+    const res = await detectAndFetchModels(`"Bearer ${bareSk}\n"`, {
+      allowedProviders: ['openai', 'deepseek', 'mistral'],
+      fetchImpl
+    })
+
+    expect(res.ok).toBe(true)
+    expect(res.provider).toBe('deepseek')
+    expect(seenAuth.every((header) => header === `Bearer ${bareSk}`)).toBe(true)
   })
 
   it('never leaks the secret in error messages or logs', async () => {

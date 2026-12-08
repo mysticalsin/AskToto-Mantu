@@ -1,19 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import {
-  TEAMS_CONSENT_QUESTION_EN,
-  TEAMS_CONSENT_QUESTION_FR,
-  TEAMS_NOTICE_HTML,
   TEAMS_NOTICE_LINES,
-  TEAMS_NOTICE_MESSAGE,
   TEAMS_NOTICE_TEXT,
+  teamsConsentCardMessage,
+  teamsConsentTextMessage,
   teamsNoticeCardMessage,
   teamsNoticeHtml,
-  teamsNoticeTextMessage
+  teamsStoppedCardMessage,
+  teamsStoppedTextMessage
 } from './teams-chat-notice'
 
-const IMG =
-  '<img src="../hostedContents/1/$value" alt="Métis" width="28" height="28" ' +
-  'style="width:28px; height:28px; vertical-align:middle">'
+const IMG = '<img src="../hostedContents/1/$value" width="60" height="32" alt="Mantu">'
 
 describe('Teams notice sentence', () => {
   it('is the recording line', () => {
@@ -34,26 +31,47 @@ describe('Teams notice sentence', () => {
     }
   })
 
-  it('puts the logo and bold sentence on the first line, then the question in English and French', () => {
-    expect(TEAMS_NOTICE_HTML).toBe(
-      `<p>${IMG}&nbsp;<strong>Métis is recording this call.</strong></p>` +
-        '<p>Reply &quot;no&quot; here if you object, and recording stops.</p>' +
-        '<p>Métis enregistre cet appel. Répondez « non » ici si vous vous y opposez : l&#39;enregistrement s&#39;arrêtera.</p>'
-    )
-    expect(teamsNoticeHtml('a&b<c>', 'd"e\'f')).toBe(`<p>${IMG}&nbsp;<strong>a&amp;b&lt;c&gt;</strong></p><p>d&quot;e&#39;f</p>`)
-    expect(teamsNoticeTextMessage().body.content).toBe(
-      `${TEAMS_NOTICE_TEXT}\n${TEAMS_CONSENT_QUESTION_EN}\n${TEAMS_CONSENT_QUESTION_FR}`
-    )
-    expect(TEAMS_NOTICE_MESSAGE).toBe(teamsNoticeTextMessage().body.content)
+  it('escapes text that follows the logo in the HTML body', () => {
+    expect(teamsNoticeHtml('a&b<c>d"e\'f')).toBe(`${IMG} a&amp;b&lt;c&gt;d&quot;e&#39;f`)
+    expect(teamsNoticeHtml(TEAMS_NOTICE_TEXT)).toBe(`${IMG} ${TEAMS_NOTICE_TEXT}`)
   })
 
   it('builds one hosted PNG and puts the escaped sentence after the logo', () => {
     const message = teamsNoticeCardMessage('abc+/==')
-    expect(message.body).toEqual({ contentType: 'html', content: TEAMS_NOTICE_HTML })
+    expect(message.body).toEqual({ contentType: 'html', content: `${IMG} ${TEAMS_NOTICE_TEXT}` })
     expect(message.hostedContents).toEqual([
       { '@microsoft.graph.temporaryId': '1', contentBytes: 'abc+/==', contentType: 'image/png' }
     ])
     expect(message.hostedContents).toHaveLength(1)
     expect(Object.keys(message)).toEqual(['body', 'hostedContents'])
+  })
+
+  it('builds the bilingual English-first consent and stopped cards with the Mantu logo hostedContent', () => {
+    const consent = teamsConsentCardMessage('bWFudHU=', 'French', 'en-US')
+    expect(consent.body.contentType).toBe('html')
+    expect(consent.body.content).toContain(IMG)
+    expect(consent.body.content).toContain('MÉTIS BY MANTU')
+    expect(consent.body.content).toContain('ENGLISH')
+    expect(consent.body.content).toContain('FRANÇAIS')
+    expect(consent.body.content.indexOf('ENGLISH')).toBeLessThan(consent.body.content.indexOf('FRANÇAIS'))
+    expect(consent.body.content).toContain('I do not consent')
+    expect(consent.body.content).toContain('Je ne consens pas')
+    expect(consent.hostedContents).toEqual([
+      { '@microsoft.graph.temporaryId': '1', contentBytes: 'bWFudHU=', contentType: 'image/png' }
+    ])
+
+    const consentText = teamsConsentTextMessage('Spanish', 'en-US')
+    expect(consentText.body.contentType).toBe('text')
+    expect(consentText.body.content).toContain('No doy mi consentimiento')
+
+    const stopped = teamsStoppedCardMessage('bWFudHU=', 'Portuguese', 'en-US')
+    expect(stopped.body.contentType).toBe('html')
+    expect(stopped.body.content).toContain(IMG)
+    expect(stopped.body.content).toContain('Métis has stopped recording because a participant did not consent.')
+    expect(stopped.body.content).toContain('O Métis interrompeu a gravação porque um participante não consentiu.')
+
+    const stoppedText = teamsStoppedTextMessage('French', 'en-US')
+    expect(stoppedText.body.contentType).toBe('text')
+    expect(stoppedText.body.content).toContain("Métis a arrêté l'enregistrement")
   })
 })

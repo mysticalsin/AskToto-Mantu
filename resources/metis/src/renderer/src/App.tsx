@@ -36,6 +36,7 @@ import type { VisibilityToastState } from './components/VisibilityToast'
 import { ExternalPreBriefPopup, isExternalPreBriefOverlayHidden } from './components/ExternalPreBriefPopup'
 import type { ExternalPreBriefPayload } from '@shared/external-prebrief'
 import { hiddenFromScreenShare } from '@shared/screen-share-visibility'
+import { detectConsentObjection } from '@shared/recording-consent-notice'
 import { useAppCoach } from './lib/live-coach/use-app-coach'
 import {
   useAsk,
@@ -325,6 +326,8 @@ export function App(): JSX.Element {
   // own open state via onOpenChange, not by the raw `listening` flag — otherwise the pill stayed 500px wide
   // for the entire meeting.
   const [consentReminderOpen, setConsentReminderOpen] = useState(false)
+  const [consentObjectionStopped, setConsentObjectionStopped] = useState(false)
+  const objectionStopFiredRef = useRef(false)
   const [capturing, setCapturing] = useState(false)
   // Synchronous in-flight guard for askScreen(): capturing (state) only flips true via startTransition, so
   // two fast triggers (double-click / hotkey-plus-click) both read the OLD `capturing` and both start a
@@ -969,6 +972,8 @@ export function App(): JSX.Element {
         return
       }
       advanceMeetingSession(meetingSessionRef, 'start')
+      objectionStopFiredRef.current = false
+      setConsentObjectionStopped(false)
       writeupSpansRef.current.reset() // spans belong to the Stop of the session being left, never the next one
       setRecapSkipped(false)
       if (typeof meetingSaveRetry !== 'undefined') meetingSaveRetry?.leaveMeeting()
@@ -1178,6 +1183,45 @@ export function App(): JSX.Element {
     setCollapsed(false)
     maybeFireRecap() // covers the rare case where listen.listening is already false (no drain pending)
   }, [listen.stop, listen.text, maybeFireRecap])
+
+  const handleConsentObjection = useCallback(() => {
+    if (!listen.listening || objectionStopFiredRef.current) return
+    objectionStopFiredRef.current = true
+    ask.cancel()
+    suggest.clear()
+    advanceMeetingSession(meetingSessionRef, 'hand-off')
+    // Require a fresh consent process before any future recording session may start.
+    const managedConsent = latestSettingsRef.current?.managedKeys?.includes('recordingConsent')
+    void patch({
+      lastConsentReminderAt: 0,
+      ...(managedConsent ? {} : { recordingConsent: false })
+    })
+    const finalizeStopped = (): void => {
+      advanceMeetingSession(meetingSessionRef, 'drained')
+      setView('answer')
+      setCollapsed(false)
+      setConsentObjectionStopped(true)
+      void window.toto.notifyConsentRecordingStopped?.()
+    }
+    listen.stop(finalizeStopped)
+  }, [listen.listening, listen.stop, ask.cancel, suggest.clear, patch, setView])
+
+  useEffect(() => {
+    return window.toto.onConsentObjection?.(() => {
+      handleConsentObjection()
+    })
+  }, [handleConsentObjection])
+
+  useEffect(() => {
+    if (!listen.listening || objectionStopFiredRef.current || listen.lines.length === 0) return
+    const tail = listen.lines.slice(-4)
+    for (const line of tail) {
+      if (detectConsentObjection(line.text).objected) {
+        handleConsentObjection()
+        return
+      }
+    }
+  }, [listen.listening, listen.lines, handleConsentObjection])
   const startWatchdog = useStartWatchdog(
     listen.listening,
     !!(operatorGateNotice || listen.error || cloudConsentFlow.request || navigationGuardRequest),
@@ -1918,9 +1962,15 @@ export function App(): JSX.Element {
         navigationGuard={navigationGuard}
         onOpenIntelligence={() => {
           brainReturnViewRef.current = 'settings'
+          setMinimized(false)
+          setCollapsed(false)
           setView('brain')
         }}
-        onOpenHistory={() => setView('history')}
+        onOpenHistory={() => {
+          setMinimized(false)
+          setCollapsed(false)
+          setView('history')
+        }}
         onOpenMeeting={(file) => void openPastMeeting(file)}
       />
     )
@@ -2320,6 +2370,9 @@ export function App(): JSX.Element {
       listen={listen}
       consentReminderOpen={consentReminderOpen}
       setConsentReminderOpen={setConsentReminderOpen}
+      consentObjectionStopped={consentObjectionStopped}
+      onDismissConsentObjectionStopped={() => setConsentObjectionStopped(false)}
+      onConsentObjectionStop={handleConsentObjection}
       patch={patch}
       openSettings={openSettings}
       coach={coach}

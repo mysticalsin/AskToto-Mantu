@@ -6,8 +6,8 @@ import { probeApiKey, scrubKey } from './api-key-probe'
 /** Bare `sk-` keys can belong to any of these standard OpenAI-compatible labs. Never auto-probe `custom` or `cloudflare`. */
 export const AUTO_PROBE_PROVIDERS: readonly ProviderId[] = ['openai', 'deepseek', 'mistral']
 
-export const DETECT_TIMEOUT_MS = 4_000
-export const MODEL_FETCH_TIMEOUT_MS = 4_000
+export const DETECT_TIMEOUT_MS = 8_000
+export const MODEL_FETCH_TIMEOUT_MS = 8_000
 const MAX_DISCOVERED_MODELS = 60
 const MODEL_ID_MAX = 200
 const ANTHROPIC_MODELS_LIST_URL = 'https://api.anthropic.com/v1/models'
@@ -135,6 +135,17 @@ async function discardBody(response: Response): Promise<void> {
   }
 }
 
+function normalizeKeySecret(raw: string): string {
+  let key = raw.replace(/[\r\n\u200B-\u200D\uFEFF]/g, '').trim()
+  if ((key.startsWith('"') && key.endsWith('"')) || (key.startsWith("'") && key.endsWith("'"))) {
+    key = key.slice(1, -1).trim()
+  }
+  if (/^bearer\s+/i.test(key)) {
+    key = key.replace(/^bearer\s+/i, '').trim()
+  }
+  return key
+}
+
 /**
  * Best-effort live model discovery. Returns curated recommended models first, followed by
  * deduplicated chat-capable live models. Never throws and never fails key verification.
@@ -146,7 +157,7 @@ export async function fetchProviderModels(
   deps: FetchModelsDeps = {}
 ): Promise<string[]> {
   const curated = [...(PROVIDERS[provider]?.models ?? [])]
-  const key = secret.trim()
+  const key = normalizeKeySecret(secret)
   const def = PROVIDERS[provider]
   if (!key || !def || def.kind === 'cli' || def.kind === 'local' || def.kind === 'dust' || provider === 'cloudflare') {
     return curated
@@ -205,7 +216,7 @@ async function probeOpenAiModelsCandidate(
  * candidates in parallel, aborting losers on first 200 match), and return live chat-capable models.
  */
 export async function detectAndFetchModels(secret: string, deps: DetectApiKeyDeps = {}): Promise<DetectApiKeyResponse> {
-  const key = secret.trim()
+  const key = normalizeKeySecret(secret)
   const allowed = deps.allowedProviders ?? null
   const verdict = classifyApiKey(key, allowed)
 
