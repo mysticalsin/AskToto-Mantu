@@ -1,6 +1,6 @@
 import { Notification } from 'electron'
 import { darwinNoticeActions } from './quiet-notice-actions'
-import { startQuietMonitor } from './infra/scheduler/quiet-monitor'
+import { startInterval } from './infra/scheduler/timers'
 import {
   clearDeferredQuietCard,
   noteQuietSignals,
@@ -219,7 +219,7 @@ export function configureQuietOutput(deps: QuietOutputDependencies): void {
     } catch {
       lastKey = null
     }
-    stopMonitor = startQuietMonitor(() => {
+    stopMonitor = startInterval(() => {
       let input: QuietPolicyInput
       try {
         input = currentQuietInput()

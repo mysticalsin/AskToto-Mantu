@@ -133,6 +133,14 @@ describe('verifyInsight', () => {
     expect(two?.say).toBe('The gap is 2 days.')
     const twenty = run({ say: 'The gap is 20 days.', sourceRef: undefined, kind: 'risk' }, { sent: [withTwo] })
     expect(twenty).toBeNull()
+    // Numbers mentioned in an adjacent line of the same live window stay grounded while fabricated numbers are rejected.
+    const priorNum: CoachSentLine = { speaker: 'them', text: 'Our annual budget is 150k for this team.', t: NOW - 8_000 }
+    const followUp: CoachSentLine = { speaker: 'them', text: `We said ${QUOTE} on the call.`, t: NOW - 2_000 }
+    const multiTurn = run(
+      { say: 'Within your 150k budget we can start a pilot.', sourceRef: undefined, kind: 'next-move' },
+      { sent: [priorNum, followUp] }
+    )
+    expect(multiTurn?.say).toBe('Within your 150k budget we can start a pilot.')
   })
 
   it('rejects injection, links, emails, newlines, dashes and quotes older than 35 seconds', () => {

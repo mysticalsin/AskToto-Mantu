@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { InfrastructureError, withInfraRetry } from './features/components/speech-pack/packaged-verifier-harness'
-import { speechPackRegistersBeforeFirstWindow } from './speech-pack-boot-order'
+import { InfrastructureError, withInfraRetry } from '../test-helpers/packaged-verifier-harness'
+import { speechPackRegistersBeforeFirstWindow } from '../test-helpers/speech-pack-boot-order'
 
 const CALL = '\n      startSpeechPackForBoot()\n'
 const FIRST_WINDOW = 'withBootFirstShowDeferred(createWindow)'

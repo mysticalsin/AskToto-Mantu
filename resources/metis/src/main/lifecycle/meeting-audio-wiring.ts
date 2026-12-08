@@ -31,7 +31,7 @@ import {
   wrapContentKey,
   writeWrappedKeyFile
 } from '../infra/security/content-key-wrap'
-import { startMeetingAudioSweep } from '../infra/scheduler/meeting-audio-sweep'
+import { startInterval } from '../infra/scheduler/timers'
 import { registerMeetingAudioIpc } from '../ipc/meeting-audio-ipc'
 import type { AuthorizeSender } from '../ipc/sender-auth'
 import { carefulFrenchRequest, majorityTranscriptLanguage } from '../french-decode-hint'
@@ -182,6 +182,6 @@ export function bootstrapMeetingAudio(
       })
   }))
   // Idle sessions after 10 minutes, spools after 24 hours.
-  startMeetingAudioSweep(() => void spool.sweep().catch(() => undefined), 10 * 60 * 1000)
+  startInterval(() => void spool.sweep().catch(() => undefined), 10 * 60 * 1000)
   return { spool, service }
 }

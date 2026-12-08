@@ -7,7 +7,7 @@ import {
   DISCLOSURE_KIND_LABEL,
   DataDisclosureSchema,
   LIVE_MEETING_JOURNAL_RETENTION_COPY
-} from './data-disclosure'
+} from '../test-helpers/data-disclosure'
 
 const repoRoot = join(__dirname, '..', '..')
 

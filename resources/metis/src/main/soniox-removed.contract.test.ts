@@ -60,7 +60,7 @@ describe('Soniox cloud speech is removed', () => {
     const egress = doc()
     expect(egress).not.toContain('stt-rt.soniox.com')
     expect(egress).not.toContain('Soniox')
-    expect(source('../shared/data-disclosure')).not.toContain('Soniox')
+    expect(source('../test-helpers/data-disclosure')).not.toContain('Soniox')
   })
 
   it('is not a speech provider, and a stored soniox choice cannot start a session', () => {

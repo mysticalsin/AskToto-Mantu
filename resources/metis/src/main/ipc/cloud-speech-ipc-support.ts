@@ -13,7 +13,7 @@ import {
 import { SpeechBrokerClient, type SpeechBrokerClientOptions, type SpeechTrack } from '../cloud-stt/broker-client'
 import type { RelaySpeechSession } from '../cloud-stt/relay-session'
 import type { MainSpeechCaptureSession } from '../cloud-stt/capture-session'
-import type { CaptureDeadlineScheduler } from '../infra/scheduler/capture-deadline'
+import type { DelayScheduler } from '../infra/scheduler/timers'
 import { hostAllowed } from '../net/egress-policy'
 
 export const TRACKS: readonly SpeechTrack[] = ['microphone', 'system']
@@ -165,7 +165,7 @@ export type CloudSpeechIpcOptions = {
   /** Refresh cached async speech metadata only at explicit capability/start boundaries. */
   prepareAuthority?: (event: SpeechIpcEvent, request?: CloudSpeechStartRequest) => Promise<void>
   monotonicNow?: () => number
-  scheduleCaptureDeadline?: CaptureDeadlineScheduler
+  scheduleCaptureDeadline?: DelayScheduler
   clientFactory?: (credentials: SpeechBrokerClientOptions) => SpeechBrokerClient
   now?: () => number
   /** Observes each event after it was delivered to the owning renderer. Must not throw. */

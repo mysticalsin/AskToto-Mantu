@@ -18,7 +18,7 @@ vi.mock('./logger', () => ({
   mainLog: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() }
 }))
 
-import { DATA_DISCLOSURES } from '@shared/data-disclosure'
+import { DATA_DISCLOSURES } from '../test-helpers/data-disclosure'
 import { COMMAND_CONFIRM_IPC } from '@shared/metis-command-contract'
 import { TEAMS_NOTICE_LINES } from '@shared/teams-chat-notice'
 import { readModuleSource } from '../test-helpers/module-source'

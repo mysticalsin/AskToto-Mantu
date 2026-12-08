@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { readModuleSource } from '../../../test-helpers/module-source'
-import { contrastRatio, textContrast, type Rgb, type Rgba } from './right-edge/contrast'
+import { contrastRatio, textContrast, type Rgb, type Rgba } from '../../../test-helpers/right-edge-contrast'
 
 const STYLE_FILES = [
   'onboarding-scenes.css',

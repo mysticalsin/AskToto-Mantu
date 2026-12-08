@@ -22,7 +22,7 @@ import {
 import type { SpeechIpcEvent, SpeechIpcMain } from './ipc/cloud-speech-ipc-support'
 import type { SpeechBrokerClient, SpeechBrokerClientOptions } from './cloud-stt/broker-client'
 import type { CloudSpeechStartRequest } from '@shared/cloud-speech'
-import type { CaptureDeadlineScheduler } from './infra/scheduler/capture-deadline'
+import type { DelayScheduler } from './infra/scheduler/timers'
 
 export const SPEECH_DESKTOP_LANGUAGES = ['multi', 'en', 'fr', 'fr-CA', 'pt-BR', 'es'] as const
 
@@ -51,7 +51,7 @@ export type SpeechDesktopRuntimeOptions = {
   readVerifiedPolicy?: () => VerifiedSpeechPolicy | null
   prepareAuthority?: (event: SpeechIpcEvent, request?: CloudSpeechStartRequest) => Promise<void>
   monotonicNow?: () => number
-  scheduleCaptureDeadline?: CaptureDeadlineScheduler
+  scheduleCaptureDeadline?: DelayScheduler
   clientFactory?: (credentials: SpeechBrokerClientOptions) => SpeechBrokerClient
   now?: () => number
   onSegmentDelivered?: CloudSpeechIpcOptions['onSegmentDelivered']

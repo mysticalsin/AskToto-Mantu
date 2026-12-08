@@ -28,7 +28,7 @@ import {
 import { isProtocolLine } from './cli-lean'
 import { classifyExhaustion } from './llm/exhaustion'
 import { killWarmProcessTree, WarmSession, type WarmLease, type WarmTarget } from './infra/process/warm-claude'
-import { scheduleWarmTimer, type WarmTimer } from './infra/scheduler/warm-cli-timer'
+import { scheduleTimeout, type DelayScheduler } from './infra/scheduler/timers'
 
 /** An idle child is ended after this long without an ask. */
 export const WARM_IDLE_MS = 10 * 60_000
@@ -51,7 +51,7 @@ export interface WarmCliDeps {
   launch?: (model: string) => Promise<WarmTarget | null>
   createSession?: (o: { model: string; target: WarmTarget }) => WarmSession
   oneShot?: (opts: RunCliStreamOpts) => { abort: () => void }
-  timer?: WarmTimer
+  timer?: DelayScheduler
   now?: () => number
   /** Test seam. Eligibility ignores it; Windows warms under the same rules as every other host. */
   platform?: NodeJS.Platform
@@ -89,11 +89,11 @@ export class WarmCli {
   private crashes = 0
   private pausedUntil = 0
   private cancelIdle: (() => void) | null = null
-  private readonly timer: WarmTimer
+  private readonly timer: DelayScheduler
   private readonly now: () => number
 
   constructor(private readonly deps: WarmCliDeps) {
-    this.timer = deps.timer ?? scheduleWarmTimer
+    this.timer = deps.timer ?? scheduleTimeout
     this.now = deps.now ?? Date.now
   }
 

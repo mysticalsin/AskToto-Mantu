@@ -2,6 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { initialCoachState, type CoachState } from '@shared/live-coach/engine'
+import { intelCue } from '@shared/live-coach/company-intel'
 import type { CaptureItem, CoachCue } from '@shared/live-coach/types'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import { LiveCoachPanel } from './LiveCoachPanel'
@@ -190,5 +191,26 @@ describe('LiveCoachPanel', () => {
     for (const status of ['paused-user', 'paused-quiet', 'paused-transcript', 'off'] as const) {
       expect(html(stateOf({ status }), true, null, nudge), status).not.toContain('data-coach-nudge-now')
     }
+  })
+
+  it('shows a crisp outlet badge for company intel context cues without cluttering non-intel cues', () => {
+    const intel = intelCue(
+      {
+        text: 'Airbus opens new European AI hub',
+        tip: 'Tie to digital roadmap',
+        sourceId: 'gdelt-news',
+        sourceName: 'BBC',
+        date: '2026-12-08',
+        url: 'https://www.bbc.com/news/airbus'
+      },
+      1000
+    )
+    const out = html(stateOf({}, intel))
+    expect(count(out, 'data-cue-card')).toBe(1)
+    expect(out).toContain('data-coach-intel-cue')
+    expect(out).toContain('data-coach-intel-outlet')
+    expect(out).toContain('BBC, 8 Dec')
+    expect(out).toContain('Airbus opens new European AI hub')
+    expect(html(stateOf({}, cue))).not.toContain('data-coach-intel-cue')
   })
 })

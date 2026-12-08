@@ -2,9 +2,7 @@
   "FF-01": {
     "src/main/features/meetings/session-closure.test.ts": 1,
     "src/main/wave5-m4-fixes.bugprop.test.ts": 1,
-    "src/renderer/src/components/CloudSpeechConsentDialog.forge.test.ts": 1,
     "src/renderer/src/lib/consent-grant-steps.test.ts": 1,
-    "src/renderer/src/lib/consent-session.test.ts": 1,
     "src/renderer/src/lib/liquid-island-morph.test.ts": 1,
     "src/renderer/src/lib/onboarding-coach-advance.browser.test.ts": 1,
     "src/renderer/src/lib/onboarding-kinetic-grid.test.ts": 1,
@@ -27,30 +25,15 @@
     "src/main/application-catalog.ts": 1,
     "src/main/application-discovery.ts": 1,
     "src/main/application-intents.ts": 1,
-    "src/main/features/brain-connections/local-program.fixtures.ts": 1,
-    "src/main/features/components/speech-pack/packaged-verifier-harness.ts": 1,
     "src/main/features/feedback/approve-ticket.ts": 1,
-    "src/main/features/meeting-presence/multi-platform-bot.ts": 1,
-    "src/main/features/meetings/meeting-public-projection.ts": 1,
-    "src/main/operator-test-keypair.ts": 1,
-    "src/main/speech-pack-boot-order.ts": 1,
     "src/renderer/src/components/OnboardingStarfield.tsx": 1,
-    "src/renderer/src/components/OverlayPlacementPicker.tsx": 1,
     "src/renderer/src/features/settings/VoiceActionsSection.tsx": 1,
     "src/renderer/src/lib/onboarding-starfield-engine.ts": 1,
     "src/renderer/src/lib/onboarding-starfield-spec.ts": 1,
-    "src/renderer/src/lib/right-edge/contrast.ts": 1,
     "src/renderer/src/lib/tap/fft.ts": 1,
     "src/renderer/src/lib/tap/gates.ts": 1,
     "src/renderer/src/lib/tap/onset.ts": 1,
-    "src/renderer/src/lib/tap/tap-worklet-src.ts": 1,
-    "src/shared/contracts/knowledge/identity.ts": 1,
-    "src/shared/contracts/knowledge/index.ts": 1,
-    "src/shared/contracts/knowledge/issue.ts": 1,
-    "src/shared/contracts/knowledge/mutation.ts": 1,
-    "src/shared/contracts/knowledge/provenance.ts": 1,
-    "src/shared/contracts/knowledge/record.ts": 1,
-    "src/shared/data-disclosure.ts": 1
+    "src/renderer/src/lib/tap/tap-worklet-src.ts": 1
   },
   "FF-04": {
     "src/main/auth.ts": 914,
@@ -63,7 +46,7 @@
     "src/main/cli.ts": 1649,
     "src/main/graphify.ts": 1203,
     "src/main/import-jobs.ts": 993,
-    "src/main/index.ts": 9886,
+    "src/main/index.ts": 8878,
     "src/main/recall.ts": 887,
     "src/main/screen-preprocess.ts": 916,
     "src/main/speaker-id.ts": 841,
@@ -114,7 +97,7 @@
     "src/main/import-audio.ts": 2,
     "src/main/import-job-store.ts": 1,
     "src/main/import-magic.ts": 3,
-    "src/main/index.ts": 9,
+    "src/main/index.ts": 7,
     "src/main/infra/observability/stall-sampler.ts": 1,
     "src/main/infra/process/reaper.ts": 3,
     "src/main/infra/process/registry.ts": 3,
@@ -319,7 +302,6 @@
     "src/renderer/src/components/OverlayChromePicker.test.ts": 2,
     "src/renderer/src/components/OverlayOrbPicker.test.ts": 6,
     "src/renderer/src/components/OverlayPeek.test.ts": 1,
-    "src/renderer/src/components/OverlayPlacementPicker.test.ts": 4,
     "src/renderer/src/components/Panel.scroll-cap.test.tsx": 2,
     "src/renderer/src/components/Review.audit.test.ts": 2,
     "src/renderer/src/components/RightEdgeSidecar.command-mic-guard.test.tsx": 1,
@@ -394,7 +376,7 @@
     "src/shared/sso-onboarding.profile-name.test.ts": 2
   },
   "FF-09": {
-    "src/main/index.ts": 92
+    "src/main/index.ts": 64
   },
   "FF-10": {
     "src/main/apple-speech.ts": 1,

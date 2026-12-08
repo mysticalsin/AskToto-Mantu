@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { readModuleSource } from '../../../test-helpers/module-source'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { InfrastructureError, withInfraRetry } from '../../../main/features/components/speech-pack/packaged-verifier-harness'
+import { InfrastructureError, withInfraRetry } from '../../../test-helpers/packaged-verifier-harness'
 import {
   REMINDER_TTL_MS,
   consentEnterAction,

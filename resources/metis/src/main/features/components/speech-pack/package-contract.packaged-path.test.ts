@@ -11,7 +11,7 @@ import {
   readPackageRuntimeContract,
   type PackageInventoryV1
 } from './package-contract'
-import { InfrastructureError, withInfraRetry } from './packaged-verifier-harness'
+import { InfrastructureError, withInfraRetry } from '../../../../test-helpers/packaged-verifier-harness'
 
 /**
  * Measured on Tony's lean mac arm64 package at 60f67d0b (prepare-lean-package-stage log).

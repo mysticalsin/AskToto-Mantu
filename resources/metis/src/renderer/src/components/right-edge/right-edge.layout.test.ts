@@ -12,7 +12,7 @@ import type { MetisCommandState, TranscriptLine } from '@shared/ipc'
 import { readerRect, type Rect } from '@shared/right-edge-geometry'
 import { ConfirmSheet } from '../../ui/ConfirmSheet'
 import { RIGHT_EDGE_STRINGS, rightEdgeStrings, type RightEdgeStrings } from '../../lib/right-edge/strings'
-import { contrastRatio, parseCssColor, requiredContrast, textContrast, type Rgba } from '../../lib/right-edge/contrast'
+import { contrastRatio, parseCssColor, requiredContrast, textContrast, type Rgba } from '../../../../test-helpers/right-edge-contrast'
 import {
   RIGHT_EDGE_READER_KINDS,
   RightEdgeReader,

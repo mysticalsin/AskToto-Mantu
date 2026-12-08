@@ -16,7 +16,7 @@ import {
   generateOperatorTestKeypair,
   sha256HexUtf8Body,
   signOperatorSkillPackForTests
-} from './operator-test-keypair'
+} from '../test-helpers/operator-test-keypair'
 
 vi.mock('electron', () => ({
   app: { getPath: () => tmpdir(), getVersion: () => '1.8.0-test' }

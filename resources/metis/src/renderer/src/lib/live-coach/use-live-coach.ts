@@ -50,7 +50,7 @@ const BRIEF_MAX_AGE_MS = 60 * 60_000
 const URGENT_QUESTION_START =
   /^(?:how|what|why|when|can you|do you|could you|would you|is there|what about|combien|comment|pourquoi|quand|est-ce)\b/i
 const URGENT_SIGNAL_TERMS =
-  /\b(?:price|pricing|budget|costs?|expensive|competitors?|contracts?|timelines?|deadlines?|legal|security|concerns?|worried|risks?|block(?:ed|ing|er|s)?|delay(?:ed|s)?|tarifs?|concurrents?|délais?|risques?)\b/i
+  /\b(?:price|pricing|budget|costs?|expensive|discount|renewal|roi|sla|gdpr|soc2|compliance|security|competitors?|alternatives?|contracts?|timelines?|deadlines?|implementation|integration|migration|pilot|poc|legal|concerns?|worried|risks?|stakeholders?|decision|block(?:ed|ing|er|s)?|delay(?:ed|s)?|tarifs?|concurrents?|délais?|risques?|conformité)\b/i
 
 /** True when any newly arrived final `them` line contains a direct question or high-signal commercial/risk trigger. */
 export function hasUrgentSignal(lines: readonly TranscriptLine[], sinceIndex: number): boolean {

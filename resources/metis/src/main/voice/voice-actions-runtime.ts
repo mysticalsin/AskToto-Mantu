@@ -42,7 +42,7 @@ import {
 } from '../features/dictation'
 import type { InputSessionAuthority } from '../input-session-authority'
 import { auditLog } from '../logger'
-import { startRepeatingTimer } from '../infra/scheduler/repeating-timer'
+import { startReferencedInterval } from '../infra/scheduler/timers'
 import type { ChordWatcherEvent } from './chord-watcher'
 import { createVoiceChordWiring, type VoiceChordWiring } from './chord-wiring'
 import { METIS_PACKAGE_PROFILE } from '@shared/package-profile'
@@ -284,7 +284,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
           voiceArmed = true
           stopKeepAlive()
           let renewals = 0
-          stopKeepAliveTimer = startRepeatingTimer(() => {
+          stopKeepAliveTimer = startReferencedInterval(() => {
             if (renewals >= KEEP_ARM_MAX) {
               stopKeepAlive()
               capture.disarm?.()

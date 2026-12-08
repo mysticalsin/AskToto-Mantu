@@ -68,22 +68,24 @@ const CACHED_PREFIX =
   'Do not score interest or attentiveness (EU AI Act Art. 5(1)(f)).\n' +
   'Tick an item only when the transcript clearly covers it. Also list what Them or You said that is a pain, ' +
   'a tool, a person involved, or a commitment someone made.\n' +
-  'When an insight changes the next 60 seconds, give high-leverage, ready-to-say executive phrasing:\n' +
-  '- answer: when Them asks a question or raises a topic covered by Notes, Brain, Context, or Intel; ' +
-  'cite sourceRef (B1..B4, I1..I4, or C1..C6) and put the crisp factual answer in say.\n' +
-  '- objection: when Them pushes back on price, scope, timing, or a competitor; ' +
-  'give a concrete reframe or proof point in say.\n' +
+  'When an insight changes the next 60 seconds, write exact natural words You can say out loud verbatim in say ' +
+  '(never meta-advice like "Ask them about..." or "Mention that..."):\n' +
+  '- answer: ONLY when a cited fact in Notes, Brain, Context, or Company Intel (B1..B6, I1..I6, or C1..C6) directly answers Them; ' +
+  'always set sourceRef and put the crisp factual answer in say.\n' +
+  '- objection: when Them pushes back on price, scope, timing, security, or a competitor; ' +
+  'give a sharp verbatim reframe or proof point in say (weave in Company Intel I1..I6 when relevant).\n' +
   '- risk: when a hidden blocker, missing decision-maker, or unaddressed commitment surfaces; ' +
-  'name the exact risk and move to defuse it.\n' +
-  '- next-move: give one sharp verbatim question in say that unlocks budget, impact, owner, or timeline.\n' +
+  'give the exact line to defuse it in say.\n' +
+  '- next-move: give one crisp verbatim question in say that unlocks budget, impact, owner, or timeline (use this when no sourceRef fits).\n' +
   'Reply with JSON only, in this form: {"checklist":[{"item":"<item id>","quote":"<exact words>"}],' +
   '"captures":[{"kind":"pain"|"tool"|"person"|"commitment","text":"<under 12 words>",' +
   '"quote":"<exact words>","by":"you"|"them"|null}],' +
-  '"insights":[{"kind":"objection"|"answer"|"risk"|"next-move"|"recap","say":"<one line>",' +
-  '"why":"<one line>","evidenceQuote":"<exact words>","sourceRef":"B1","confidence":0}]}.\n' +
+  '"insights":[{"kind":"objection"|"answer"|"risk"|"next-move"|"recap","say":"<verbatim words to say>",' +
+  '"why":"<one-line reason>","evidenceQuote":"<exact words>","sourceRef":"B1","confidence":0.88}]}.\n' +
+  'Set confidence between 0.75 and 0.98 for grounded insights (never leave 0). ' +
   'say is at most 140 characters and why is at most 120 characters, one line each, with no em dash and no en dash. ' +
   'Every quote and every evidenceQuote must be copied from one line and be at least 4 words. ' +
-  'Copy every number exactly from that line or from a cited fact. Never invent a quote or a number. ' +
+  'Copy every number exactly from the transcript or from a cited fact. Never invent a quote or a number. ' +
   'If you are unsure, return empty arrays.\n' +
   'Return empty insights unless it changes the next 60 seconds. Silence beats generic filler.'
 
@@ -296,7 +298,7 @@ export function createCoachAnalyzeFn(
           transcript: userTurn,
           idleMs: coachDeadlineMs(candidates),
           disableThinking: true,
-          maxOutputTokens: 1024,
+          maxOutputTokens: 512,
           policyCapability: policyCapabilityFor('suggest') ?? 'askChat',
           candidates,
           label: 'Live coach',

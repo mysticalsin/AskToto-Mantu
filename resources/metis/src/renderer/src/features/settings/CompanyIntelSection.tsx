@@ -1,11 +1,28 @@
 import { useEffect, useRef, useState } from 'react'
 import { useSourceToggles } from './useSourceToggles'
-import { Newspaper } from 'lucide-react'
+import { ExternalLink, Newspaper } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
 import { INTEL_SOURCES, citationOf, type IntelSourceStatus, type IntelTestReply } from '@shared/live-coach/company-intel'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
+import { safeHref } from '@shared/safe-url'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
+
+const MAJOR_MEDIA_OUTLETS = [
+  'BBC',
+  'Forbes',
+  'Reuters',
+  'Bloomberg',
+  'FT',
+  'WSJ',
+  'CNBC',
+  'TechCrunch',
+  'AP',
+  'Economist',
+  'Guardian',
+  'Les Echos'
+] as const
+const NEWS_SOURCE_IDS = new Set(['gdelt-news', 'publisher-feeds'])
 
 /** Every source as the catalogue lists it, off, until main answers. A slow or unreadable answer never hides a switch. */
 export function withCatalogue(sources: readonly IntelSourceStatus[] | null): IntelSourceStatus[] {
@@ -112,13 +129,33 @@ export function CompanyIntelTest(): JSX.Element {
       )}
       {reply?.needsContact && <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">{copy.testNeedsContact}</p>}
       {reply?.kind === 'ready' && reply.brief && (
-        <ul className="m-0 flex list-none flex-col gap-1 p-0" aria-label={reply.brief.company}>
-          {reply.brief.bullets.map((b, i) => (
-            <li key={i} className="text-[13px] text-[color:var(--cl-foreground)]" title={b.url}>
-              {b.text} <span className="text-[color:var(--cl-muted-foreground)]">{citationOf(b)}</span>
-              {b.tip ? <span className="text-[color:var(--cl-muted-foreground)]">{` · ${b.tip}`}</span> : null}
-            </li>
-          ))}
+        <ul className="m-0 flex list-none flex-col gap-1.5 p-0" aria-label={reply.brief.company}>
+          {reply.brief.bullets.map((b, i) => {
+            const href = safeHref(b.url)
+            const label = citationOf(b)
+            return (
+              <li key={i} className="text-[13px] leading-relaxed text-[color:var(--cl-foreground)]" title={b.url}>
+                {b.text}{' '}
+                {href ? (
+                  <a
+                    href={href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-intel-citation-link
+                    aria-label={`Open ${label}`}
+                    onClick={(e) => e.stopPropagation()}
+                    className="no-drag cl-focus inline-flex items-center gap-0.5 rounded-full border border-[color:var(--cl-border)] px-1.5 py-px text-[11px] text-[color:var(--cl-muted-foreground)] transition-colors hover:text-[color:var(--cl-foreground)]"
+                  >
+                    <span>{label}</span>
+                    <ExternalLink size={10} aria-hidden="true" />
+                  </a>
+                ) : (
+                  <span className="text-[color:var(--cl-muted-foreground)]">{label}</span>
+                )}
+                {b.tip ? <span className="text-[color:var(--cl-muted-foreground)]">{` · ${b.tip}`}</span> : null}
+              </li>
+            )
+          })}
         </ul>
       )}
     </div>
@@ -154,6 +191,14 @@ export function CompanyIntelSection({
             </span>
           </span>
           <p className="px-1 text-[12px] text-[color:var(--cl-muted-foreground)]">{s.blurb}</p>
+          {NEWS_SOURCE_IDS.has(s.id) && (
+            <p
+              data-intel-outlets={s.id}
+              className="px-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]"
+            >
+              {MAJOR_MEDIA_OUTLETS.join(' · ')}
+            </p>
+          )}
           <ToggleRow
             label={copy.switchLabel}
             ariaLabel={`${s.label}: ${copy.switchLabel}`}

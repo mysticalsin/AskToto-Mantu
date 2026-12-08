@@ -1,6 +1,6 @@
 import type { Settings } from '@shared/ipc'
 import { runAsMaintenance } from '../infra/scheduler/maintenance'
-import { pace } from '../infra/scheduler/pace'
+import { pace } from '../infra/scheduler/timers'
 import { extractionWindowSize, prepareMeetingWindows } from './extraction-normalization'
 import { pickProviderCandidates, runCompletion, updateIndex } from './ingest'
 import type { SecondPassDeps } from './second-pass-backfill'

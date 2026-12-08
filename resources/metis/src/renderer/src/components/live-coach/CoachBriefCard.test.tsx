@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { composeBrief, type BriefResult } from '@shared/live-coach/brief'
 import { deferred, mountComponent, textOf, type Mounted } from '../../test-helpers/hook-runtime'
-import { CoachBriefCard } from './CoachBriefCard'
+import { CoachBriefCard, CoachBriefView } from './CoachBriefCard'
 
 vi.mock('react', async (original) =>
   (await import('../../test-helpers/hook-runtime')).installHookRuntime(await original<typeof import('react')>())
@@ -173,5 +173,59 @@ describe('CoachBriefCard', () => {
     late.resolve(READY)
     await Promise.resolve()
     expect(m.text()).not.toContain('Acme Corp')
+  })
+
+  it('renders Company Intel citations as clickable verified external links with a source count badge', () => {
+    const view = mountComponent(CoachBriefView as never, {
+      brief: {
+        shown: true,
+        loading: false,
+        result: READY,
+        intel: {
+          company: 'Acme Corp',
+          generatedAtMs: REFRESHED,
+          bullets: [
+            {
+              text: 'Acme expands European AI hub',
+              tip: 'Ask about Paris hiring',
+              sourceId: 'gdelt-news',
+              sourceName: 'BBC',
+              date: '2026-12-08',
+              url: 'https://www.bbc.com/news/acme-ai'
+            },
+            {
+              text: 'Acme raises $150M Series D',
+              tip: '',
+              sourceId: 'publisher-feeds',
+              sourceName: 'Forbes',
+              date: '2026-12-05',
+              url: 'https://www.forbes.com/sites/acme-series-d'
+            },
+            {
+              text: 'Unsafe link degrades to plain text',
+              tip: '',
+              sourceId: 'gdelt-news',
+              sourceName: 'Reuters',
+              date: '2026-12-04',
+              url: 'javascript:alert(1)'
+            }
+          ]
+        },
+        open: vi.fn(),
+        close: vi.fn(),
+        refresh: vi.fn()
+      }
+    } as never)
+    expect(view.text()).toContain('3 sources')
+    const links = view.all().filter((e) => e.type === 'a' && e.props['data-intel-citation-link'])
+    expect(links).toHaveLength(2)
+    expect(links[0]?.props.href).toBe('https://www.bbc.com/news/acme-ai')
+    expect(links[0]?.props.target).toBe('_blank')
+    expect(links[0]?.props.rel).toBe('noopener noreferrer')
+    expect(textOf(links[0]!)).toContain('BBC, 8 Dec')
+    expect(links[1]?.props.href).toBe('https://www.forbes.com/sites/acme-series-d')
+    expect(textOf(links[1]!)).toContain('Forbes, 5 Dec')
+    expect(view.text()).toContain('Reuters, 4 Dec')
+    view.unmount()
   })
 })

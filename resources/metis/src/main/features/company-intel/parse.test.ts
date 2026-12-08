@@ -29,6 +29,23 @@ describe('parsers', () => {
   it('reads Atom', () => {
     expect(parseRss(ATOM)[0]).toMatchObject({ title: 'Atom item', link: 'https://acme.com/a', date: '2026-11-10' })
   })
+  it('reads RSS 2.0 <source url="..."> metadata and drops non-http(s) source URLs', () => {
+    const gnews = `<rss version="2.0"><channel>
+      <item><title>Airbus wins 50-jet order - Forbes</title><link>https://news.google.com/rss/articles/abc</link><pubDate>Tue, 08 Dec 2026 10:00:00 GMT</pubDate><source url="https://www.forbes.com">Forbes</source></item>
+      <item><title>Spoofed item</title><link>https://news.google.com/rss/articles/def</link><pubDate>Tue, 08 Dec 2026 10:00:00 GMT</pubDate><source url="javascript:alert(1)">Evil</source></item>
+    </channel></rss>`
+    const items = parseRss(gnews)
+    expect(items[0]).toEqual({
+      title: 'Airbus wins 50-jet order - Forbes',
+      link: 'https://news.google.com/rss/articles/abc',
+      date: '2026-12-08',
+      summary: '',
+      sourceUrl: 'https://www.forbes.com',
+      sourceLabel: 'Forbes'
+    })
+    expect(items[1]?.sourceUrl).toBeUndefined()
+    expect(items[1]?.sourceLabel).toBe('Evil')
+  })
   it('garbage and a huge item count give a bounded list', () => {
     expect(parseRss('not xml')).toEqual([])
     expect(

@@ -5,6 +5,7 @@
  */
 import {
   DEFAULT_PUBLISHERS,
+  INTEL_NEWS_WINDOW_DAYS,
   INTEL_SOURCES,
   type CompanyRef,
   type IntelItem,
@@ -106,29 +107,108 @@ const item = (
 
 /** GDELT asks for one request every 5 seconds: a call that comes sooner is skipped, and the cache carries on. */
 const GDELT_GAP_MS = 5_000
+/** Fast per-request ceiling for GDELT so slow/rate-limited GDELT responses fall back to trusted media search in time. */
+const GDELT_PROBE_MS = 1_500
+const DAY_MS = 24 * 60 * 60_000
+const WIRE_PUBLISHERS = new Set(['Business Wire', 'PR Newswire'])
+
+const TRUSTED_MEDIA_SEARCH_DOMAINS = [
+  'bbc.com',
+  'forbes.com',
+  'reuters.com',
+  'bloomberg.com',
+  'ft.com',
+  'wsj.com',
+  'cnbc.com',
+  'apnews.com',
+  'economist.com',
+  'techcrunch.com',
+  'theguardian.com',
+  'lesechos.fr',
+  'fortune.com'
+] as const
+
+function isFreshNewsDate(iso: string, nowMs: number): boolean {
+  const at = Date.parse(`${iso}T00:00:00Z`)
+  return Number.isFinite(at) && at <= nowMs + DAY_MS && nowMs - at <= INTEL_NEWS_WINDOW_DAYS * DAY_MS
+}
+
+function matchTrustedPublisher(
+  entry: { sourceUrl?: string; sourceLabel?: string; link: string },
+  publishers: readonly Publisher[]
+): Publisher | null {
+  // When <source url="..."> is present it is authoritative: an untrusted domain is never rescued by a spoofed label.
+  if (entry.sourceUrl) return publishers.find((p) => hostIn(entry.sourceUrl as string, p.domains)) ?? null
+  const byLink = publishers.find((p) => hostIn(entry.link, p.domains))
+  if (byLink) return byLink
+  const label = entry.sourceLabel?.trim().toLowerCase()
+  return label ? (publishers.find((p) => p.name.toLowerCase() === label) ?? null) : null
+}
+
+function stripPublisherSuffix(title: string, labels: readonly (string | undefined)[]): string {
+  const unique = [...new Set(labels.map((l) => l?.trim()).filter((l): l is string => Boolean(l)))].sort(
+    (a, b) => b.length - a.length
+  )
+  for (const label of unique) {
+    const stripped = title.replace(new RegExp(`\\s+[-|]\\s+${escapeRe(label)}$`, 'i'), '').trim()
+    if (stripped.length >= 8 && stripped.length < title.length) return stripped
+  }
+  return title.trim()
+}
+
+async function searchTrustedMediaNews(
+  company: CompanyRef,
+  ctx: AdapterContext,
+  def: IntelSourceDef
+): Promise<IntelItem[]> {
+  const stem = stemOf(company.name)
+  if (stem.length < 2) return []
+  const query = `"${stem}" (${TRUSTED_MEDIA_SEARCH_DOMAINS.map((d) => `site:${d}`).join(' OR ')})`
+  const url = `https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-US&gl=US&ceid=US:en`
+  const res = await probe(ctx, url, REQUEST_MS)
+  if (!res || res.status !== 200) return []
+  const out: IntelItem[] = []
+  for (const e of parseRss(res.text)) {
+    if (!e.date || !/^https:\/\//i.test(e.link)) continue
+    const pub = matchTrustedPublisher(e, ctx.publishers)
+    if (!pub) continue
+    if (!hostIn(e.link, ['news.google.com']) && !hostIn(e.link, pub.domains)) continue
+    const title = stripPublisherSuffix(e.title, [e.sourceLabel, pub.name])
+    if (!title || !mentions(title, company)) continue
+    out.push(item(def, 'news', pub.name, { title, snippet: '', url: e.link, date: e.date }))
+  }
+  return out
+}
 
 function gdeltAdapter(): IntelAdapter {
   let last = Number.NEGATIVE_INFINITY
   return {
     def: SOURCE('gdelt-news'),
-    hosts: () => ['api.gdeltproject.org'],
+    hosts: () => ['api.gdeltproject.org', 'news.google.com'],
     async run(company, ctx) {
       if (ctx.nowMs - last < GDELT_GAP_MS) return []
       last = ctx.nowMs
+      const def = SOURCE('gdelt-news')
       const domains = ctx.publishers.flatMap((p) => p.domains)
       const query = `"${stemOf(company.name)}" (${domains.map((d) => `domainis:${d}`).join(' OR ')})`
       const url = `https://api.gdeltproject.org/api/v2/doc/doc?query=${encodeURIComponent(query)}&mode=artlist&maxrecords=25&format=json&timespan=3months&sort=datedesc`
-      const res = await ctx.http(url, { signal: ctx.signal })
-      if (!res || res.status !== 200) return []
-      const out: IntelItem[] = []
-      for (const e of parseGdelt(parseJson(res.text))) {
-        const pub = ctx.publishers.find((p) => p.domains.some((d) => e.domain === d || e.domain.endsWith(`.${d}`)))
-        if (!pub || !e.date || !hostIn(e.link, pub.domains)) continue
-        out.push(
-          item(SOURCE('gdelt-news'), 'news', pub.name, { title: e.title, snippet: '', url: e.link, date: e.date })
-        )
+      const res = await probe(ctx, url, GDELT_PROBE_MS)
+      const gdeltOut: IntelItem[] = []
+      if (res && res.status === 200) {
+        for (const e of parseGdelt(parseJson(res.text))) {
+          const pub = ctx.publishers.find((p) => p.domains.some((d) => e.domain === d || e.domain.endsWith(`.${d}`)))
+          if (!pub || !e.date || !hostIn(e.link, pub.domains)) continue
+          gdeltOut.push(item(def, 'news', pub.name, { title: e.title, snippet: '', url: e.link, date: e.date }))
+        }
       }
-      return out
+      const hasFreshMajorMedia = gdeltOut.some(
+        (it) => !WIRE_PUBLISHERS.has(it.sourceName) && isFreshNewsDate(it.date, ctx.nowMs)
+      )
+      if (!hasFreshMajorMedia && !ctx.signal.aborted) {
+        const mediaOut = await searchTrustedMediaNews(company, ctx, def)
+        return [...gdeltOut, ...mediaOut]
+      }
+      return gdeltOut
     }
   }
 }
@@ -140,7 +220,7 @@ const publisherFeeds: IntelAdapter = {
     const feeds = ctx.publishers.filter((p): p is Publisher & { feed: string } => p.feed !== null)
     const lists = await Promise.all(
       feeds.map(async (pub) => {
-        const res = await ctx.http(pub.feed, { signal: ctx.signal })
+        const res = await probe(ctx, pub.feed, REQUEST_MS)
         if (!res || res.status !== 200) return []
         return parseRss(res.text)
           .filter((e) => e.date && hostIn(e.link, pub.domains) && mentions(`${e.title} ${e.summary}`, company))

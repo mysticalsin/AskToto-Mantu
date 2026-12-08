@@ -13,7 +13,7 @@
 import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import { mapWithConcurrency } from '../infra/concurrency'
-import { scheduleBrainPrewarm, type BrainPrewarmTimer } from '../infra/scheduler/brain-prewarm-timer'
+import { scheduleTimeout, type DelayScheduler } from '../infra/scheduler/timers'
 import { onMemoryPartitionChange } from '../memory-partition/memory-access'
 import {
   entityDirMtime,
@@ -100,7 +100,7 @@ export async function matchEntries(s: Settings, kind: EntityKind): Promise<Match
 /** Directories an ask or a prewarm has used: only these are rebuilt in the background after a change. */
 const remembered = new Map<string, EntityKind>()
 const pending = new Map<string, () => void>()
-let timer: BrainPrewarmTimer = scheduleBrainPrewarm
+let timer: DelayScheduler = scheduleTimeout
 let currentSettings: () => Settings | null = () => getSettings()
 let wired = false
 
@@ -133,7 +133,7 @@ function wire(): void {
 }
 
 /** Where the background rebuild reads the settings from when it runs (the app's settings; tests pass their own). */
-export function configureMatchKeyPrewarm(opts: { settings: () => Settings | null; timer?: BrainPrewarmTimer }): void {
+export function configureMatchKeyPrewarm(opts: { settings: () => Settings | null; timer?: DelayScheduler }): void {
   currentSettings = opts.settings
   if (opts.timer) timer = opts.timer
   wire()

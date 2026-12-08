@@ -9,7 +9,7 @@
  * stays "Speaker n". `labelVoiceCluster` returns the display label.
  */
 import { audit as reportRoster } from './roster-audit'
-import { startTeamsRosterPoll } from '../../infra/scheduler/teams-roster-poll'
+import { startInterval } from '../../infra/scheduler/timers'
 import { cleanRosterDisplayName } from '@shared/speaker-attribution/roster-names'
 import {
   clearTeamsRosterBindings,
@@ -148,7 +148,7 @@ export function createTeamsRosterFeed(deps: TeamsRosterFeedDeps): TeamsRosterFee
           if (flight === ticket) flight = 0
         })
       }
-      stopPoll = schedule ? schedule(tick, POLL_MS) : startTeamsRosterPoll(tick, POLL_MS)
+      stopPoll = schedule ? schedule(tick, POLL_MS) : startInterval(tick, POLL_MS)
     },
     stop() {
       generation += 1

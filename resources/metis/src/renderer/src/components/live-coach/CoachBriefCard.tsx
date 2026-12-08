@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
+import { ExternalLink } from 'lucide-react'
 import { citation, type BriefFact, type CoachBrief } from '@shared/live-coach/brief'
 import { citationOf, type IntelBrief } from '@shared/live-coach/company-intel'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
+import { safeHref } from '@shared/safe-url'
 import { useCoachBrief, type CoachBriefApi } from '../../lib/live-coach/use-coach-brief'
 
 const BUTTON =
@@ -13,6 +15,8 @@ const SECTION_CARD =
 const SECTION_HEADING = 'text-[11px] font-semibold uppercase tracking-wider text-[color:var(--color-ink-3)]'
 const CITATION_PILL =
   'inline-block rounded-full border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash)] px-1.5 py-px text-[11px] text-[color:var(--color-ink-3)]'
+const CITATION_LINK =
+  'no-drag cl-focus inline-flex items-center gap-0.5 rounded-full border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash)] px-1.5 py-px text-[11px] text-[color:var(--color-ink-2)] transition-colors hover:border-[var(--color-hair-strong)] hover:text-[color:var(--color-ink)]'
 
 const copy = LIVE_COACH_COPY.brief
 
@@ -50,14 +54,48 @@ function section(title: string, rows: JSX.Element[], listClass = 'flex flex-col 
 /** The company intel: each line is a fact with the source and date it came from. Nothing without one is listed. */
 function intelSection(intel: IntelBrief | null | undefined): JSX.Element | null {
   if (!intel || intel.bullets.length === 0) return null
-  return section(
-    `${copy.companyIntel}: ${intel.company}`,
-    intel.bullets.map((b, i) => (
-      <li key={`i${i}`} className={LINE} title={b.url}>
-        {b.text} <span className={CITATION_PILL}>{citationOf(b)}</span>
-        {b.tip ? <span className={QUIET}>{` · ${b.tip}`}</span> : null}
-      </li>
-    ))
+  const sourceCount = new Set(intel.bullets.map((b) => b.sourceName)).size
+  const countLabel = sourceCount === 1 ? '1 source' : `${sourceCount} sources`
+  return (
+    <div key={`intel:${intel.company}`} className={SECTION_CARD} data-coach-brief-intel>
+      <div className="flex items-center justify-between gap-2">
+        <h3 className={SECTION_HEADING}>{`${copy.companyIntel}: ${intel.company}`}</h3>
+        <span
+          data-intel-source-count
+          className="rounded-full border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash)] px-1.5 py-px text-[10px] font-medium tabular-nums text-[color:var(--color-ink-3)]"
+        >
+          {countLabel}
+        </span>
+      </div>
+      <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+        {intel.bullets.map((b, i) => {
+          const href = safeHref(b.url)
+          const label = citationOf(b)
+          return (
+            <li key={`i${i}`} className={LINE} title={b.url}>
+              {b.text}{' '}
+              {href ? (
+                <a
+                  href={href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-intel-citation-link
+                  aria-label={`Open ${label}`}
+                  onClick={(e) => e.stopPropagation()}
+                  className={CITATION_LINK}
+                >
+                  <span>{label}</span>
+                  <ExternalLink size={10} aria-hidden="true" />
+                </a>
+              ) : (
+                <span className={CITATION_PILL}>{label}</span>
+              )}
+              {b.tip ? <span className={QUIET}>{` · ${b.tip}`}</span> : null}
+            </li>
+          )
+        })}
+      </ul>
+    </div>
   )
 }
 

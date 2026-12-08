@@ -115,7 +115,7 @@ describe('rm-screen-control nothing in the removed set starts', () => {
     expect(layering).not.toContain('annotation-window')
     expect(layering).not.toContain('task-browser-window')
     expect(layering).not.toContain("'screen-marks'")
-    const disclosure = text(join('src', 'shared', file('data-disclosure')))
+    const disclosure = text(join('src', 'test-helpers', file('data-disclosure')))
     expect(disclosure).not.toContain('computer-control-receipts')
     expect(disclosure).not.toContain('task-browser-profile')
   })

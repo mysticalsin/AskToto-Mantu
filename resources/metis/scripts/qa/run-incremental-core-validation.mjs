@@ -18,7 +18,6 @@ const sharedTestFiles = [
   'src/main/features/meetings/incremental-meeting-journal-format.test.ts',
   'src/main/features/meetings/incremental-meeting-journal.test.ts',
   'src/main/features/meetings/incremental-meeting-journal-files.test.ts',
-  'src/main/features/meetings/meeting-public-projection.test.ts',
   'src/main/infra/storage/gateway.test.ts',
   'src/main/infra/storage/gateway-stream.test.ts',
   'src/main/infra/storage/atomic-saved-write-stream.test.ts'

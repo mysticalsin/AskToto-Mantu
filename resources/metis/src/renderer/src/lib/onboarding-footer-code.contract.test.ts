@@ -10,7 +10,6 @@ const read = (rel: string, kind = 'tsx'): string => readFileSync(join(root, `${r
 const demo = read('components/OnboardingDemoScene')
 const footerLib = read('lib/onboarding-demo-footer', 'ts')
 const experience = read('components/OnboardingExperience')
-const picker = read('components/OverlayPlacementPicker')
 const settings = read('features/settings/SettingsRoot')
 const dock = read('components/WalkthroughCoachDock')
 const sidecar = read('components/RightEdgeSidecar')
@@ -69,12 +68,9 @@ describe('HAM-MET-003 OB-CODE one Connect CLI row', () => {
 })
 
 describe('chat overlay, Coaching, and the post-sign-in kinetic bed', () => {
-  it('keeps right-edge for the coach and removes it from the chat position picker', () => {
+  it('keeps right-edge for the coach and limits chat overlay placement to top-center', () => {
     expect(OVERLAY_PLACEMENTS).toEqual(['top-center', 'right-edge'])
     expect(CHAT_OVERLAY_PLACEMENTS).toEqual(['top-center'])
-    expect(picker).toContain('CHAT_OVERLAY_PLACEMENTS.map')
-    expect(picker).not.toContain('Right edge')
-    expect(picker).not.toContain('Drag it up or down')
   })
 
   it('keeps the coach as a right-edge showcase, not a settings option', () => {

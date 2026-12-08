@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DATA_DISCLOSURES } from './data-disclosure'
+import { DATA_DISCLOSURES } from '../test-helpers/data-disclosure'
 import { DATA_STORES, type DataStoreEntry } from './data-store-inventory'
 
 const ERASE_ROUTE = 'Erase in Settings › Meetings › Your data'

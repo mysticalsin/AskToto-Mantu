@@ -356,7 +356,6 @@ describe('onboarding appearance — live preview, no lag', () => {
     expect(e2eSmoke).toMatch(/OnboardingAppearance\.tsx/)
     expect(e2eSmoke).toMatch(/onboarding-appearance\.ts/)
     expect(e2eSmoke).toMatch(/OverlayChromePicker\.tsx/)
-    expect(e2eSmoke).toMatch(/OverlayPlacementPicker\.tsx/)
     expect(e2eSmoke).toMatch(/shared', 'overlay-presentation\.ts/)
     expect(e2eSmoke).toMatch(/shared', 'overlay-chrome\.ts/)
     expect(e2eSmoke).toMatch(/shared', 'overlay-placement\.ts/)

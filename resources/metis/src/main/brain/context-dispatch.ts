@@ -16,7 +16,7 @@ import { brainContextForProvider, isBrainContextEnvelopeCurrent, staleBrainConte
 import type { BrainContextEnvelope, BrainContextOwner } from './context-envelope'
 import { MemoryServerRecordSchema, type MemoryServerRecord, type MemoryServerResult } from '../memory-server/contract'
 import { memoryServerClientEnabled, recallMemoryForCurrentOwner } from '../memory-server/client'
-import { scheduleContextWait, type ContextWaitScheduler } from '../infra/scheduler/context-wait'
+import { scheduleTimeout, type DelayScheduler } from '../infra/scheduler/timers'
 
 /** Fresh proof that every entity record and meeting source behind a `ready` envelope still matches disk. */
 export async function brainContextFilesCurrent(
@@ -83,7 +83,7 @@ export function contextWaitCapMs(providerKind: string, mode: string): number | u
 export function raceContextWait<T>(
   work: Promise<T>,
   capMs: number | undefined,
-  schedule: ContextWaitScheduler = scheduleContextWait
+  schedule: DelayScheduler = scheduleTimeout
 ): Promise<T | undefined> {
   if (capMs === undefined) return work
   return new Promise<T | undefined>((resolve, reject) => {
@@ -469,7 +469,7 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
       const stopWaiting =
         maxWaitMs === undefined
           ? (): void => {}
-          : scheduleContextWait(
+          : scheduleTimeout(
               () => {
                 abandon(lookup)
                 try {

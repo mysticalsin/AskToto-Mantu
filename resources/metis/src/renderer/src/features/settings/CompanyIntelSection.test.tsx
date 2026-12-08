@@ -170,6 +170,49 @@ describe('Coach tab, Company intel', () => {
     expect(LIVE_COACH_COPY.intel.testTimeout).toBe('Took too long. Try again.')
     expect(intelTest).toHaveBeenCalledWith('Microsoft')
   })
+  it('shows the major media outlet strip under news sources only', () => {
+    const patch = vi.fn()
+    const settings = { liveCoach: true, companyIntelSources: {}, managedKeys: [] } as unknown as PublicSettings
+    const m = mountComponent(CompanyIntelSection as never, { sources: null, settings, patch } as never)
+    const strips = m.all().filter((e) => typeof e.props['data-intel-outlets'] === 'string')
+    expect(strips.map((e) => e.props['data-intel-outlets'])).toEqual(['gdelt-news', 'publisher-feeds'])
+    for (const s of strips) {
+      expect(textOf(s)).toContain('BBC · Forbes · Reuters · Bloomberg')
+      expect(textOf(s)).toContain('CNBC · TechCrunch')
+    }
+    m.unmount()
+  })
+  it('renders verified clickable citation links in CompanyIntelTest results', async () => {
+    const intelTest = vi.fn(async () => ({
+      kind: 'ready' as const,
+      brief: {
+        company: 'Airbus',
+        generatedAtMs: 1,
+        bullets: [
+          {
+            text: 'Airbus wins 50-jet order',
+            tip: 'Reference fleet growth',
+            sourceId: 'gdelt-news',
+            sourceName: 'BBC',
+            date: '2026-12-08',
+            url: 'https://www.bbc.com/news/airbus'
+          }
+        ]
+      }
+    }))
+    vi.stubGlobal('window', { toto: { liveCoach: { intelTest } } })
+    const m = mountComponent(CompanyIntelTest as never, {} as never)
+    m.one((e) => e.type === 'input', 'company').props.onChange({ target: { value: 'Airbus' } })
+    await m.settle()
+    m.one((e) => e.type === 'button', 'show the brief').props.onClick()
+    await m.settle()
+    const links = m.all().filter((e) => e.type === 'a' && e.props['data-intel-citation-link'])
+    expect(links).toHaveLength(1)
+    expect(links[0]?.props.href).toBe('https://www.bbc.com/news/airbus')
+    expect(links[0]?.props.target).toBe('_blank')
+    expect(textOf(links[0]!)).toContain('BBC, 8 Dec')
+    m.unmount()
+  })
 })
 
 const LATE_BULLET = 'Late bullet'

@@ -685,4 +685,87 @@ describe('source specifics', () => {
     expect(brief?.bullets[0]?.text).toContain('raises $120M Series C investment')
     expect(brief?.bullets[0]?.sourceName).toBe('TechCrunch')
   })
+
+  it('falls back to targeted trusted-media Google News RSS when GDELT fails or returns empty, verifying every publisher and stripping suffixes', async () => {
+    const GNEWS = `<rss version="2.0"><channel>
+      <item>
+        <title>Acme expands European AI hub with 200 new engineers - BBC News</title>
+        <link>https://news.google.com/rss/articles/bbc1</link>
+        <pubDate>Tue, 24 Nov 2026 09:00:00 GMT</pubDate>
+        <source url="https://www.bbc.com">BBC News</source>
+      </item>
+      <item>
+        <title>Acme raises $150M Series D funding round - Forbes</title>
+        <link>https://news.google.com/rss/articles/forbes1</link>
+        <pubDate>Mon, 23 Nov 2026 12:00:00 GMT</pubDate>
+        <source url="https://www.forbes.com">Forbes</source>
+      </item>
+      <item>
+        <title>Acme rumor from untrusted blog - Reuters</title>
+        <link>https://news.google.com/rss/articles/spoof1</link>
+        <pubDate>Tue, 24 Nov 2026 10:00:00 GMT</pubDate>
+        <source url="https://randomblog.example">Reuters</source>
+      </item>
+      <item>
+        <title>Acme hijacked link - BBC</title>
+        <link>https://evil.example/phish</link>
+        <pubDate>Tue, 24 Nov 2026 10:00:00 GMT</pubDate>
+        <source url="https://www.bbc.com">BBC</source>
+      </item>
+      <item>
+        <title>Unrelated tech story - CNBC</title>
+        <link>https://news.google.com/rss/articles/other1</link>
+        <pubDate>Tue, 24 Nov 2026 10:00:00 GMT</pubDate>
+        <source url="https://www.cnbc.com">CNBC</source>
+      </item>
+    </channel></rss>`
+    const t = make({
+      on: ['gdelt-news'],
+      routes: [
+        { match: 'api.gdeltproject.org', status: 429, body: 'rate limited' },
+        { match: 'news.google.com/rss/search', body: GNEWS }
+      ]
+    })
+    const brief = await t.pipeline.lookup(ACME)
+    expect(brief?.bullets.map((b) => [b.sourceName, b.text, b.date])).toEqual([
+      ['Forbes', 'Acme raises $150M Series D funding round', '2026-11-23'],
+      ['BBC', 'Acme expands European AI hub with 200 new engineers', '2026-11-24']
+    ])
+    const gnewsCall = t.calls.find((c) => c.url.includes('news.google.com/rss/search'))
+    expect(gnewsCall?.url).toContain(encodeURIComponent('site:bbc.com'))
+    expect(gnewsCall?.url).toContain(encodeURIComponent('site:forbes.com'))
+  })
+
+  it('deduplicates the same story across Google News RSS and direct publisher feeds, preferring the direct canonical URL', async () => {
+    const GNEWS = `<rss version="2.0"><channel>
+      <item>
+        <title>Acme launches new European cloud region - BBC</title>
+        <link>https://news.google.com/rss/articles/bbc-dup</link>
+        <pubDate>Tue, 24 Nov 2026 09:00:00 GMT</pubDate>
+        <source url="https://www.bbc.com">BBC</source>
+      </item>
+    </channel></rss>`
+    const BBC_FEED = `<rss version="2.0"><channel>
+      <item>
+        <title>Acme launches new European cloud region</title>
+        <link>https://www.bbc.com/news/articles/acme-cloud</link>
+        <pubDate>Tue, 24 Nov 2026 09:00:00 GMT</pubDate>
+      </item>
+    </channel></rss>`
+    const t = make({
+      on: ['gdelt-news', 'publisher-feeds'],
+      routes: [
+        { match: 'api.gdeltproject.org', body: GDELT([]) },
+        { match: 'news.google.com/rss/search', body: GNEWS },
+        { match: 'feeds.bbci.co.uk', body: BBC_FEED }
+      ]
+    })
+    const brief = await t.pipeline.lookup(ACME)
+    expect(brief?.bullets).toHaveLength(1)
+    expect(brief?.bullets[0]).toMatchObject({
+      sourceName: 'BBC',
+      text: 'Acme launches new European cloud region',
+      url: 'https://www.bbc.com/news/articles/acme-cloud'
+    })
+  })
 })

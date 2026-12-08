@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { readBootSpy, speechPackRegistersBeforeFirstWindow } from './speech-pack-boot-order'
+import { readBootSpy, speechPackRegistersBeforeFirstWindow } from '../test-helpers/speech-pack-boot-order'
 
 describe('speech-pack boot order boundaries', () => {
   it('has no skip or xfail in this file', () => {

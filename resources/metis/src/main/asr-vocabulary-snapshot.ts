@@ -13,7 +13,7 @@ import {
   subscribeDictationDictionaryWrites,
   subscribeDictationKeyDown
 } from './features/dictation/dictation-dictionary'
-import { scheduleStdioDescendantTick } from './infra/scheduler/stdio-descendant-poll'
+import { scheduleTimeout } from './infra/scheduler/timers'
 import { getSettings } from './store'
 
 const REFRESH_MS = 60_000
@@ -58,7 +58,7 @@ function defaultDeps(): AsrVocabularySnapshotDeps {
   return {
     resolve: () => resolveAsrVocabulary(),
     now: () => Date.now(),
-    schedule: (run) => scheduleStdioDescendantTick(run, REFRESH_MS),
+    schedule: (run) => scheduleTimeout(run, REFRESH_MS),
     brainGeneration: safeBrainGeneration,
     dictionaryGeneration: () => dictationDictionaryWriteGeneration(),
     signedIn: () => {

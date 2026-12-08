@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { ROUTER_CAPABILITIES } from './capability-router'
 import { SpeechEngineIdSchema } from './contracts/capability'
-import { DATA_DISCLOSURES } from './data-disclosure'
+import { DATA_DISCLOSURES } from '../test-helpers/data-disclosure'
 import { hitKey, reviewOf, scanPersistedNames } from '../test-helpers/persisted-store-names'
 
 const mainRoot = join(__dirname, '..', 'main')

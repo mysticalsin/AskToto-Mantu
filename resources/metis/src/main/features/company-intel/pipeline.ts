@@ -95,6 +95,14 @@ export function screenItems(items: readonly IntelItem[]): IntelItem[] {
 const HIGH_SIGNAL_NEWS =
   /\b(fund(?:ed|ing)|raise[sd]?|series\s+[a-f]|invest(?:ment|ed|ing|or)|acquir(?:e[sd]?|ing)|acquisition|merger|ipo|earnings|revenue|layoff|hiring|expansion|partnership|launch(?:es|ed)?|contract)\b/i
 
+const isAggregatorUrl = (url: string): number => {
+  try {
+    return new URL(url).hostname.toLowerCase() === 'news.google.com' ? 1 : 0
+  } catch {
+    return 0
+  }
+}
+
 /** Inside its window, deduplicated (the more credible source wins), most credible first, high-signal investments/hiring/news boosted, newest first within a tier. */
 export function rankAndDedupe(items: readonly IntelItem[], nowMs: number): IntelItem[] {
   const fresh = items.filter((i) => {
@@ -107,7 +115,10 @@ export function rankAndDedupe(items: readonly IntelItem[], nowMs: number): Intel
   const signalScore = (i: IntelItem): number =>
     i.kind === 'hiring' || i.kind === 'filing' || HIGH_SIGNAL_NEWS.test(`${i.title} ${i.snippet}`) ? 1 : 0
   const order = (a: IntelItem, b: IntelItem): number =>
-    TIER_RANK[b.tier] - TIER_RANK[a.tier] || signalScore(b) - signalScore(a) || b.date.localeCompare(a.date)
+    TIER_RANK[b.tier] - TIER_RANK[a.tier] ||
+    signalScore(b) - signalScore(a) ||
+    b.date.localeCompare(a.date) ||
+    isAggregatorUrl(a.url) - isAggregatorUrl(b.url)
   const kept: IntelItem[] = []
   const links = new Set<string>()
   const titles = new Set<string>()
@@ -226,14 +237,15 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
   ): Promise<{ brief: IntelBrief | null; failed: string[]; timedOut: boolean }> {
     // Soft-settle optimization: when timeoutMs is at production scale (>= 3s), Tier-A adapters
     // (job boards, newsroom, SEC) NEVER abort each other. Once all Tier-A adapters finish with at least
-    // one real item, abort only slow Tier-B stragglers (e.g. GDELT) after the 2,200 ms soft window.
+    // one real item, abort only slow Tier-B stragglers after the 2,800 ms soft window (leaving room for
+    // the trusted-media RSS fallback when GDELT is slow or rate-limited).
     const forgetAc = new AbortController()
     const tierBAc = new AbortController()
     activeBatchControllers.add(forgetAc)
     activeBatchControllers.add(tierBAc)
     const onForget = (): void => tierBAc.abort()
     forgetAc.signal.addEventListener('abort', onForget, { once: true })
-    const softBudgetMs = timeoutMs >= 3_000 ? 2_200 : null
+    const softBudgetMs = timeoutMs >= 3_000 ? 2_800 : null
     const tierACount = active.filter((a) => a.def.tier === 'A').length
     let tierADone = 0
     let tierAReady = false
