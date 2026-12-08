@@ -376,3 +376,78 @@ describe('M2-0445 packaged-ASR failure report as a JSON record', () => {
     expect(source).toMatch(/const fixture = fixtureFacts\(readFileSync\(wavPath\)\)/)
   })
 })
+
+describe('MQA-306 Whisper decoded as sherpa-onnx inside the Parakeet utility process', () => {
+  const userData = 'C:/Users/runner/AppData/Local/Temp/metis-asr-userdata-x'
+  const whisperSherpaRoot = `${userData}/whisper-sherpa`
+  const parakeetFiles = Object.fromEntries(
+    Object.entries({ encoder: 'encoder.int8.onnx', decoder: 'decoder.int8.onnx', joiner: 'joiner.int8.onnx', tokens: 'tokens.txt' })
+      .map(([key, name]) => [key, `${resourcesPath}/asr/${model}/${name}`])
+  )
+  const tierFiles = (dir = `${whisperSherpaRoot}/whisper-base`) => ({
+    kind: 'whisper',
+    encoder: `${dir}/base-encoder.int8.onnx`,
+    decoder: `${dir}/base-decoder.int8.onnx`,
+    tokens: `${dir}/base-tokens.txt`
+  })
+
+  function parakeetHost() {
+    const child = new FakeChild()
+    const utilityProcess = { fork: vi.fn(() => child) }
+    installAsrObserver({ utilityProcess })
+    utilityProcess.fork(`${resourcesPath}/app.asar/out/main/parakeet-asr-host.js`, [], { serviceName: 'metis-parakeet-asr-2' })
+    child.emit('spawn')
+    const decode = (id: number, files: Record<string, string>) => {
+      child.postMessage({ type: 'transcribe', id, pcm: new Float32Array(16_000).buffer, files })
+      child.emit('message', { type: 'result', id, text })
+    }
+    const evidence = () => ({
+      ...gateGlobal.__metisPackagedAsrGate, resourcesPath, whisperSherpaRoot, afterSequence: 0, transcript: text, mainLog: ''
+    })
+    return { child, decode, evidence }
+  }
+
+  it('accepts the Whisper decode and leaves the Parakeet language probe out', () => {
+    const h = parakeetHost()
+    h.decode(1, parakeetFiles)
+    h.decode(2, tierFiles())
+    expect(assertPackagedAsrEvidence('whisper', h.evidence())).toMatchObject({
+      engine: 'whisper', model: 'sherpa-onnx whisper-base', processIds: [1729], resultCount: 1
+    })
+  })
+
+  it('rejects Whisper files that are not one provisioned tier under the profile', () => {
+    const h = parakeetHost()
+    h.decode(1, tierFiles(`${resourcesPath}/whisper-base`))
+    expect(() => assertPackagedAsrEvidence('whisper', h.evidence())).toThrow(/provisioned sherpa-onnx Whisper tier/)
+    const mixed = parakeetHost()
+    mixed.decode(1, { ...tierFiles(), tokens: `${whisperSherpaRoot}/whisper-small/small-tokens.txt` })
+    expect(() => assertPackagedAsrEvidence('whisper', mixed.evidence())).toThrow(/provisioned sherpa-onnx Whisper tier/)
+  })
+
+  it('still rejects a Whisper import that only ever reached Parakeet', () => {
+    const h = parakeetHost()
+    h.decode(1, parakeetFiles)
+    expect(() => assertPackagedAsrEvidence('whisper', h.evidence())).toThrow(/successful.*Whisper/i)
+  })
+
+  it('does not count a Whisper decode as the Parakeet import', () => {
+    const h = parakeetHost()
+    h.decode(1, tierFiles())
+    expect(() => assertPackagedAsrEvidence('parakeet', h.evidence())).toThrow(/successful.*Parakeet/i)
+  })
+
+  it('names the model each request used in the report, never its paths', () => {
+    const h = parakeetHost()
+    h.decode(1, parakeetFiles)
+    h.decode(2, tierFiles())
+    const seen = {
+      engine: 'whisper', job: { state: 'done' }, fixture: fixtureFacts(Buffer.from('not a wave file')),
+      observed: gateGlobal.__metisPackagedAsrGate, afterSequence: 0, mainLog: ''
+    }
+    const report = importReport(seen)
+    expect(report.asrRequests.map((r: { model?: string }) => r.model)).toEqual(['parakeet', 'whisper-sherpa'])
+    expect(JSON.stringify(report)).not.toContain(whisperSherpaRoot)
+    expect(importDiagnostics(seen).join('\n')).toMatch(/model=whisper-sherpa result chars=/)
+  })
+})

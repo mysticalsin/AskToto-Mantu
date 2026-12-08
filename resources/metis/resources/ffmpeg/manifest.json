@@ -6,24 +6,26 @@
   "configuration": "--disable-gpl --disable-nonfree --disable-autodetect --disable-debug --disable-doc --disable-ffplay --disable-ffprobe --enable-small --enable-static --disable-shared",
   "binaries": {
     "darwin-arm64/ffmpeg": {
-      "sha256": "3200c1601aedd9b66ddc245673e7d70423208d7b389679f2ef79c50064b42e68"
+      "sha256": "3200c1601aedd9b66ddc245673e7d70423208d7b389679f2ef79c50064b42e68",
+      "source": "https://github.com/mysticalsin/AskToto-Mantu/releases/download/ffmpeg-sidecar-v1/ffmpeg-darwin-arm64"
     },
     "darwin-x64/ffmpeg": {
       "sha256": "51a5d611d0071fe81dbde8f58618f53e42de4ef7aa0ff87cb1105d18aea61a14",
+      "source": "https://github.com/mysticalsin/AskToto-Mantu/releases/download/ffmpeg-sidecar-v1/ffmpeg-darwin-x64",
       "note": "Cross-compiled on Apple Silicon by scripts/build-ffmpeg-sidecar-mac.sh x64, which adds --enable-cross-compile --target-os=darwin --cc='clang -arch x86_64' to the shared configuration above. Requires nasm on the build host (x86 SIMD) and Rosetta 2 to run the licence-banner check; neither is linked into the result, which depends only on /usr/lib and /System/Library."
     },
     "win32-x64/ffmpeg.exe": {
-      "sha256": "382e4a3aec6792acba5d428e39969768829a0ff8abeddc27bdb66926caf85bf0",
-      "version": "n8.1.3-36-ge22a4510c9",
+      "sha256": "ebf0d4d3555464eb96a9f1bd9bb0800d09834c517b51c433494ebca2cbc2e568",
+      "version": "n8.1.4-4-g49be4137df",
       "license": "LGPL-3.0-or-later",
       "licenseFiles": [
         "LICENSE.LGPL-3.0.txt",
         "LICENSE.GPL-3.0.txt"
       ],
-      "source": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-19-12-39/ffmpeg-n8.1.3-36-ge22a4510c9-win64-lgpl-8.1.zip",
-      "sourceSha256": "7de8169d58f330c39fa1a6ab96bfd1a2918ad5d851360fd7d5f99f8b97e2c5aa",
-      "sourcePath": "ffmpeg-n8.1.3-36-ge22a4510c9-win64-lgpl-8.1/bin/ffmpeg.exe",
-      "note": "Owner-approved 2026-11-20: the original reviewed 7.1.1 Windows binary exists only in the original developer's private release. This is the FFmpeg-Builds win64 LGPL static build (--enable-version3, no --enable-gpl, no --enable-nonfree); the top-level version/configuration describe the macOS binaries. Upstream source: https://github.com/FFmpeg/FFmpeg/commit/e22a4510c9"
+      "source": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-12-06-12-40/ffmpeg-n8.1.4-4-g49be4137df-win64-lgpl-8.1.zip",
+      "sourceSha256": "8d8012d85e54646f165500f2dd3553e916a9200fa37bdbdce6cf6f35ea1f4dc1",
+      "sourcePath": "ffmpeg-n8.1.4-4-g49be4137df-win64-lgpl-8.1/bin/ffmpeg.exe",
+      "note": "Replaced 2026-12-07 (pending owner approval): the 2026-11-20 build (n8.1.3-36-ge22a4510c9, autobuild-2026-11-19-12-39) was deleted upstream (404). This is the FFmpeg-Builds win64 LGPL static build n8.1.4-4-g49be4137df-20261206 (--enable-version3, no --enable-gpl, no --enable-nonfree; read from the binary). source is the dated autobuild-2026-12-06-12-40 release of that build (sourceSha256 is the digest GitHub publishes for it); 'latest' is replaced every day. FFmpeg-Builds deletes dated builds after about two weeks, so the Windows pipeline caches the checked binary and the pin must move when the download 404s. The top-level version/configuration describe the macOS binaries. Upstream source: https://github.com/FFmpeg/FFmpeg/commit/49be4137df"
     }
   }
 }

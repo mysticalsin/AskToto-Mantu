@@ -1,0 +1,196 @@
+# Métis for Windows: the x64 setup .exe (NSIS), built on a Microsoft-hosted Windows agent and published as
+# the pipeline's artifact `windows`. Azure DevOps translation of .github/workflows/build.yml → build-windows,
+# with the lessons from Novance Desktop's pipelines. macOS: pipelines/mac-installer.yml.
+#
+# Runs on every merge into main that touches the app (not docs or specs alone), and on any branch by hand
+# (Pipelines → Run pipeline). No tests here: the build itself is the check. `npm run dist:win` (and its
+# predist:win) fetches the models, builds, packages, then starts the packaged Metis.exe on a clean profile and
+# runs a real speech decode through it (check-packaged-launch, check-packaged-asr). An installer that does not
+# start never becomes an artifact.
+#
+# Keyless and unsigned, like the GitHub build job:
+#   - no Cloudflare key or Operator enrolment token is embedded (embed-* steps say so and skip);
+#   - no code-signing certificate yet, so SmartScreen warns on a downloaded copy. Roll it out through Intune
+#     (Win32 app), which SmartScreen does not check, or sign it once Mantu has a certificate.
+#
+# FFmpeg: the reviewed Windows binary is not in git (only resources/ffmpeg/manifest.json is). Each run downloads
+# the FFmpeg-Builds archive the manifest names (a dated autobuild, not `latest`, which is replaced every day),
+# checks the archive and then ffmpeg.exe against the manifest's sha256, and caches the result. FFmpeg-Builds
+# deletes dated builds after about two weeks: once the cache has also expired, this step fails with a 404 and
+# the manifest needs a new pin (new source, sourceSha256, sourcePath and sha256, reviewed by the owner).
+#
+# SSO (PLATFORM-FR-12): a packaged build with no Entra config is walled, so the run needs the build-time triple
+# METIS_SSO_CLIENT_ID / METIS_SSO_TENANT_ID / METIS_SSO_ALLOWED_DOMAIN (electron.vite.config.ts embeds it).
+# A manual run takes it from the three run parameters; a run left blank (the main trigger included) falls back to
+# pipeline variables of the same names (Edit → Variables). No ID is stored in the repo. Missing → fail at step one.
+#
+# Version: package.json's version, unchanged (the release process bumps it).
+
+parameters:
+  - name: ssoClientId
+    displayName: Entra app (client) ID (blank = pipeline variable METIS_SSO_CLIENT_ID)
+    type: string
+    default: ' '
+  - name: ssoTenantId
+    displayName: Entra tenant ID (blank = pipeline variable METIS_SSO_TENANT_ID)
+    type: string
+    default: ' '
+  - name: ssoAllowedDomain
+    displayName: Allowed sign-in domain (blank = pipeline variable METIS_SSO_ALLOWED_DOMAIN, else mantu.com)
+    type: string
+    default: ' '
+
+trigger:
+  branches:
+    include: [main]
+  paths:
+    include:
+      - resources/metis
+    exclude:
+      - resources/metis/docs
+      - resources/metis/specs
+      - resources/metis/**/*.md
+      - resources/metis/pipelines/mac-installer.yml
+pr: none
+
+variables:
+  APP: $(Build.SourcesDirectory)/resources/metis
+  # Azure Pipelines sets TF_BUILD, not CI. The repository's CI scripts (build-ocr-core-target.sh above all)
+  # install their toolchain only when CI=true, as on GitHub.
+  CI: 'true'
+
+jobs:
+  - job: Windows
+    displayName: Windows installer
+    pool:
+      vmImage: windows-latest
+    # The GitHub job allows 90 minutes; the first run has no caches.
+    timeoutInMinutes: 150
+    steps:
+      # Before checkout: node_modules paths under D:\a\1\s\resources\metis can pass 260 characters.
+      - script: git config --global core.longpaths true
+        displayName: Allow long paths
+
+      - checkout: self
+        fetchDepth: 1
+        lfs: false
+
+      # Run parameter first, then the pipeline variable of the same name. The result is set as a job variable,
+      # which every later step (npm run dist:win above all) sees as an environment variable.
+      - pwsh: |
+          $ErrorActionPreference = 'Stop'
+          function Pick($param, $fallback) { if ($param.Trim()) { $param.Trim() } elseif ($fallback) { $fallback.Trim() } else { '' } }
+          $client = Pick $env:P_CLIENT $env:METIS_SSO_CLIENT_ID
+          $tenant = Pick $env:P_TENANT $env:METIS_SSO_TENANT_ID
+          $domain = (Pick $env:P_DOMAIN $env:METIS_SSO_ALLOWED_DOMAIN) -replace '^@', ''
+          if (-not $domain) { $domain = 'mantu.com' }
+          $guid = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+          if ($client -notmatch $guid) { Write-Host '##vso[task.logissue type=error]Entra client ID missing or not a GUID: fill the run parameter or the METIS_SSO_CLIENT_ID pipeline variable.'; exit 1 }
+          if ($tenant -notmatch $guid) { Write-Host '##vso[task.logissue type=error]Entra tenant ID missing or not a single-tenant GUID: fill the run parameter or the METIS_SSO_TENANT_ID pipeline variable.'; exit 1 }
+          Write-Host "##vso[task.setvariable variable=METIS_SSO_CLIENT_ID]$client"
+          Write-Host "##vso[task.setvariable variable=METIS_SSO_TENANT_ID]$tenant"
+          Write-Host "##vso[task.setvariable variable=METIS_SSO_ALLOWED_DOMAIN]$domain"
+          Write-Host "SSO triple set (allowed domain: $domain)."
+        displayName: SSO build-time config
+        env:
+          P_CLIENT: ${{ parameters.ssoClientId }}
+          P_TENANT: ${{ parameters.ssoTenantId }}
+          P_DOMAIN: ${{ parameters.ssoAllowedDomain }}
+
+      - task: NodeTool@0
+        displayName: Node 22.22.3 (package.json engines)
+        inputs:
+          versionSpec: '22.22.3'
+
+      # Keyed on the manifest, so a cached copy outlives the upstream download and a new pin refetches.
+      - task: Cache@2
+        displayName: Cache the FFmpeg sidecar
+        inputs:
+          key: 'ffmpeg | win32-x64 | resources/metis/resources/ffmpeg/manifest.json'
+          path: $(APP)/resources/ffmpeg/win32-x64
+          cacheHitVar: FFMPEG_CACHED
+
+      - pwsh: |
+          $ErrorActionPreference = 'Stop'
+          $bin = (Get-Content resources/ffmpeg/manifest.json -Raw | ConvertFrom-Json).binaries.'win32-x64/ffmpeg.exe'
+          $zip = Join-Path $env:AGENT_TEMPDIRECTORY 'ffmpeg-win64.zip'
+          try { Invoke-WebRequest -Uri $bin.source -OutFile $zip -UseBasicParsing }
+          catch { throw "FFmpeg download failed ($($_.Exception.Message)). FFmpeg-Builds has probably deleted this dated build: re-pin win32-x64/ffmpeg.exe in resources/ffmpeg/manifest.json." }
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne $bin.sourceSha256) { throw "FFmpeg archive sha256 $hash is not the pinned $($bin.sourceSha256)." }
+          $unpacked = Join-Path $env:AGENT_TEMPDIRECTORY 'ffmpeg-win64'
+          Expand-Archive $zip -DestinationPath $unpacked -Force
+          New-Item -ItemType Directory -Force resources/ffmpeg/win32-x64 | Out-Null
+          Copy-Item (Join-Path $unpacked $bin.sourcePath) resources/ffmpeg/win32-x64/ffmpeg.exe -Force
+        workingDirectory: $(APP)
+        displayName: FFmpeg sidecar (download the pinned archive)
+        condition: and(succeeded(), ne(variables.FFMPEG_CACHED, 'true'))
+
+      # Fail here, in seconds, if ffmpeg.exe (downloaded or cached) is not the reviewed binary.
+      - script: node scripts/check-ffmpeg-sidecar.mjs win x64
+        workingDirectory: $(APP)
+        displayName: FFmpeg sidecar (reviewed, sha256-checked)
+
+      - script: npm ci --no-audit --no-fund
+        workingDirectory: $(APP)
+        displayName: Install
+
+      # Runtime assets, cached per invalidation boundary as in the GitHub job (the ASR models alone are ~1.3 GB).
+      - task: Cache@2
+        displayName: Cache ASR models
+        inputs:
+          key: 'models | "$(Agent.OS)" | resources/metis/scripts/fetch-models.mjs | resources/metis/resources/runtime-assets-manifest.json'
+          path: $(APP)/resources/models
+      - task: Cache@2
+        displayName: Cache ASR runtime
+        inputs:
+          key: 'asr | "$(Agent.OS)" | resources/metis/scripts/fetch-models.mjs | resources/metis/resources/runtime-assets-manifest.json'
+          path: $(APP)/resources/asr
+      - task: Cache@2
+        displayName: Cache ONNX runtime files
+        inputs:
+          key: 'ort | "$(Agent.OS)" | resources/metis/scripts/fetch-models.mjs | resources/metis/resources/runtime-assets-manifest.json'
+          path: $(APP)/resources/ort
+      - task: Cache@2
+        displayName: Cache llama-server
+        inputs:
+          key: 'llama | "$(Agent.OS)" | resources/metis/scripts/fetch-llama-server.mjs'
+          path: $(APP)/resources/llama
+      - task: Cache@2
+        displayName: Cache the local model
+        inputs:
+          key: 'local-llm | "$(Agent.OS)" | resources/metis/scripts/fetch-local-model.mjs | resources/metis/scripts/local-model-assets.mjs'
+          path: $(APP)/resources/local-llm
+      - task: Cache@2
+        displayName: Cache the OCR addon
+        inputs:
+          key: 'ocr-core | win32-x64 | resources/metis/native/ocr-core/Cargo.toml | resources/metis/native/ocr-core/Cargo.lock | resources/metis/native/ocr-core/src/** | resources/metis/scripts/build-ocr-core.mjs'
+          path: $(APP)/native/ocr-core/prebuilt
+          cacheHitVar: OCR_CORE_CACHED
+
+      - bash: bash scripts/ci/build-ocr-core-target.sh win32-x64
+        workingDirectory: $(APP)
+        displayName: On-device OCR addon (win32-x64)
+        condition: and(succeeded(), ne(variables.OCR_CORE_CACHED, 'true'))
+
+      - pwsh: Get-PSDrive -PSProvider FileSystem | Format-Table Name, @{n='FreeGB';e={[math]::Round($_.Free/1GB,1)}}
+        displayName: Free disk space
+
+      # predist:win (asset gates and downloads), then dist:win: build, electron-builder, and the packaged checks.
+      - script: npm run dist:win
+        workingDirectory: $(APP)
+        displayName: Build the installer
+
+      - pwsh: |
+          $out = "$(Build.ArtifactStagingDirectory)/windows"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          # Installers and update metadata only: release/win-unpacked is ~7.5 GB.
+          if (-not (Test-Path release/*.exe)) { throw 'No installer in release/.' }
+          Copy-Item release/*.exe, release/*.blockmap, release/latest*.yml $out
+          Get-ChildItem $out | Format-Table Name, Length
+        workingDirectory: $(APP)
+        displayName: Collect the installer
+
+      - publish: $(Build.ArtifactStagingDirectory)/windows
+        artifact: windows
+        displayName: Publish the installer
