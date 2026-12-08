@@ -1,13 +1,15 @@
-# Métis for macOS: one universal .dmg (Apple silicon and Intel in one app) and its .zip, built on a
+# Métis for macOS: the lean .dmg and .zip per architecture (Apple silicon and Intel, ~200 MB each), built on a
 # Microsoft-hosted Mac and published as the pipeline's artifact `macos`. Azure DevOps translation of
 # .github/workflows/build.yml → build-macos, with the lessons from Novance Desktop's Mac pipeline.
 # Windows: pipelines/windows-installer.yml.
 #
 # Runs on every merge into main that touches the app (not docs or specs alone), and on any branch by hand
-# (Pipelines → Run pipeline). `npm run dist` (and its predist) fetches and builds everything, packages the
-# universal app, checks both architectures inside it, then starts it on a clean profile
-# (check-packaged-launch). The hosted Mac is Intel, so that launch runs the Intel half; the Apple-silicon half
-# is checked file by file, never executed (Novance's arm64 build broke exactly by executing it there).
+# (Pipelines → Run pipeline). `scripts/lean-release.mjs mac <arch>` builds the lean release profile
+# (scripts/lib/lean-release-plan.mjs) once per architecture: no local model, speech model or inference runtime in
+# the package; the local LLM, Whisper and Parakeet are optional components the app offers with consent. The legacy
+# full universal profile (`npm run dist`, ~2 GB with every model bundled) is for 1.9.x hotfixes only.
+# The app for the agent's own architecture is then started on a clean profile (check-packaged-launch); the other
+# one is checked by the lean package gates, never executed (Novance's arm64 build broke exactly by executing it).
 #
 # Signed ad hoc, not with a Developer ID, and not notarized (like the GitHub build job): it is for internal
 # testing. On first open: right-click → Open. Customer releases need Mantu's Apple Developer ID and the
@@ -99,32 +101,7 @@ jobs:
         workingDirectory: $(APP)
         displayName: Install
 
-      # Runtime assets, cached per invalidation boundary as in the GitHub job (the ASR models alone are ~1.3 GB).
-      - task: Cache@2
-        displayName: Cache ASR models
-        inputs:
-          key: 'models | "$(Agent.OS)" | resources/metis/scripts/fetch-models.mjs | resources/metis/resources/runtime-assets-manifest.json'
-          path: $(APP)/resources/models
-      - task: Cache@2
-        displayName: Cache ASR runtime
-        inputs:
-          key: 'asr | "$(Agent.OS)" | resources/metis/scripts/fetch-models.mjs | resources/metis/resources/runtime-assets-manifest.json'
-          path: $(APP)/resources/asr
-      - task: Cache@2
-        displayName: Cache ONNX runtime files
-        inputs:
-          key: 'ort | "$(Agent.OS)" | resources/metis/scripts/fetch-models.mjs | resources/metis/resources/runtime-assets-manifest.json'
-          path: $(APP)/resources/ort
-      - task: Cache@2
-        displayName: Cache llama-server
-        inputs:
-          key: 'llama | "$(Agent.OS)" | resources/metis/scripts/fetch-llama-server.mjs'
-          path: $(APP)/resources/llama
-      - task: Cache@2
-        displayName: Cache the local model
-        inputs:
-          key: 'local-llm | "$(Agent.OS)" | resources/metis/scripts/fetch-local-model.mjs | resources/metis/scripts/local-model-assets.mjs'
-          path: $(APP)/resources/local-llm
+      # The lean package carries no model or inference runtime: only the Mac helper and the OCR addons are cached.
       - task: Cache@2
         displayName: Cache the Mac helper
         inputs:
@@ -149,21 +126,52 @@ jobs:
       - bash: df -h "$(Build.SourcesDirectory)"
         displayName: Free disk space
 
-      # predist (asset gates, downloads, Swift helper), then dist: universal build, electron-builder with an
-      # ad-hoc signature, and the packaged checks. ASKTOTO_DISABLE_CP as in the GitHub build job.
-      - bash: npm run dist
+      # The lean stage (scripts/prepare-lean-package-stage.mjs) refuses a dirty checkout, so its inventory's sourceCommit
+      # names the built source. The OCR addons built above are build outputs of this commit: the x64 one is untracked
+      # (git is told to ignore it here) and the tracked arm64 one is rebuilt in place (git is told to keep its index
+      # entry). Anything else that dirties the tree fails this step and is listed.
+      - bash: |
+          set -euo pipefail
+          echo 'resources/metis/native/ocr-core/prebuilt/ocr-core.darwin-x64.node' >> "$(git rev-parse --git-path info/exclude)"
+          git update-index --assume-unchanged native/ocr-core/prebuilt/ocr-core.darwin-arm64.node
+          dirty=$(git status --porcelain --untracked-files=normal)
+          if [ -n "$dirty" ]; then
+            while IFS= read -r line; do echo "##[error]$line"; done <<<"$dirty"
+            echo '##[error]The checkout is dirty before the lean build.'; exit 1
+          fi
+          echo 'Checkout clean.'
         workingDirectory: $(APP)
-        displayName: Build the .dmg (universal)
+        displayName: Clean checkout for the lean stage
+
+      # Lean plan per architecture: embed (skipped, keyless), Electron distribution, Swift helper, managed Node, build,
+      # electron-builder with an ad-hoc signature into release/lean-mac-<arch>, fuse and embed checks, size
+      # measurement, then the installers move to release/. ASKTOTO_DISABLE_CP as in the GitHub build job.
+      - bash: |
+          set -euo pipefail
+          for arch in arm64 x64; do node scripts/lean-release.mjs mac "$arch"; done
+        workingDirectory: $(APP)
+        displayName: Build the lean .dmg (arm64 and x64)
         env:
           ASKTOTO_DISABLE_CP: '1'
 
       - bash: |
           set -euo pipefail
+          case "$(uname -m)" in
+            arm64) app=release/lean-mac-arm64/mac-arm64/Metis.app ;;
+            x86_64) app=release/lean-mac-x64/mac/Metis.app ;;
+            *) echo "##[error]Unknown agent architecture $(uname -m)"; exit 1 ;;
+          esac
+          ASKTOTO_MAC_LAUNCH_GATE=1 node scripts/check-packaged-launch.mjs "$app"
+        workingDirectory: $(APP)
+        displayName: Launch the packaged app on a clean profile
+
+      - bash: |
+          set -euo pipefail
           out="$(Build.ArtifactStagingDirectory)/macos"
           mkdir -p "$out"
-          # Installers and update metadata only: the unpacked .app trees are several GB.
+          # Installers and their blockmaps only: no unpacked .app tree.
           shopt -s nullglob
-          files=(release/*.dmg release/*.zip release/*.blockmap release/latest*.yml)
+          files=(release/*.dmg release/*.zip release/lean-mac-*/*.blockmap)
           [ "${#files[@]}" -gt 0 ] || { echo "##[error]No installer in release/"; exit 1; }
           cp "${files[@]}" "$out/"
           ls -l "$out"
