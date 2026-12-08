@@ -14,7 +14,22 @@ export type LiveConnState = 'live' | 'reconnecting' | 'paused'
 export interface LiveSnapshotLike {
   generation: number
   liveSeats: number
+  seats30m?: number
   notices: number
+  serverNow?: number
+  kpis?: {
+    live?: number
+    dau?: number
+    asksToday?: number
+    costToday?: string | null
+    cacheHit?: string | null
+  }
+  badges?: {
+    licenses?: number
+    notifications?: number
+    connectors?: number
+  }
+  events?: unknown[]
 }
 
 export interface PollState {
@@ -89,13 +104,25 @@ export function liveStatusText(
   return age === 'now' ? 'Live, updated just now' : `Live, updated ${age} ago`
 }
 
-/** Rail badge ids the live payload can drive today (plan 6.1: Licenses = pending approvals,
- * Notifications = unseen, Connectors = failing tests). Only `notices` exists on LiveSnapshot as
- * of this task (B7, plan section 7, has not landed) — licenses and connectors are intentionally
- * left out of the returned record (never zeroed) so the caller never overwrites a real
- * server-rendered count with a fabricated one. */
+/** Formats a local clock stamp (`Updated HH:MM`) for live page indicators (E11). */
+export function formatUpdatedClock(ts: number): string {
+  const d = new Date(ts)
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mm = String(d.getMinutes()).padStart(2, '0')
+  return `Updated ${hh}:${mm}`
+}
+
+/** Rail badge ids driven by live.json (`snap.badges` covers licenses, notifications, connectors; E11).
+ *  Falls back cleanly to `{ notifications: snapshot.notices }` when talking to an older payload. */
 export function badgeCountsFromSnapshot(
   snapshot: LiveSnapshotLike
 ): Partial<Record<'licenses' | 'notifications' | 'connectors', number>> {
+  if (snapshot.badges) {
+    const out: Partial<Record<'licenses' | 'notifications' | 'connectors', number>> = {}
+    if (typeof snapshot.badges.licenses === 'number') out.licenses = snapshot.badges.licenses
+    if (typeof snapshot.badges.notifications === 'number') out.notifications = snapshot.badges.notifications
+    if (typeof snapshot.badges.connectors === 'number') out.connectors = snapshot.badges.connectors
+    return out
+  }
   return { notifications: snapshot.notices }
 }

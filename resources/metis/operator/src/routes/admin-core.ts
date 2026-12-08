@@ -7,7 +7,7 @@
 import { accessTeamDomain, CONSOLE_PATHS, isOwnerEmail } from '../access'
 import { handleCloudflareCallback, redirectToCloudflareLogin } from '../cloudflare-connect'
 import { sha256Hex, signSkillPack } from '../crypto'
-import { buildDashboard } from '../dashboard'
+import { buildDashboard, sanitizeDashboardForViewer, type DashboardValueSettings } from '../dashboard'
 import { readModelPolicy } from '../model-policy'
 import { normalizeCrmRow } from '../crm'
 import { html, json, newCspNonce } from '../http'
@@ -32,20 +32,42 @@ import { readOperatorSettings } from './settings-store'
 import { enrollPanelPayload } from './enroll-admin'
 import { projectAskTelemetry } from '../privacy'
 
-/** The stored hourly rate, currency, and optional license-displacement benchmark feed Value and Impact. */
-async function valueSettings(ctx: AdminCtx): Promise<{
-  hourlyRate: number | null
-  currency: string
-  replacedToolName: string | null
-  replacedToolMonthlyPerSeat: number | null
-}> {
+/** The stored hourly rate, currency, FX rate, rollout targets, and license-displacement benchmark feed Value and Impact. */
+async function valueSettings(ctx: AdminCtx): Promise<DashboardValueSettings> {
   const { values } = await readOperatorSettings(ctx.env.DB)
   return {
     hourlyRate: values.hourlyRate,
     currency: values.currency,
+    usdToCurrencyRate: values.usdToCurrencyRate,
     replacedToolName: values.replacedToolName,
-    replacedToolMonthlyPerSeat: values.replacedToolMonthlyPerSeat
+    replacedToolMonthlyPerSeat: values.replacedToolMonthlyPerSeat,
+    targetAdoptionPct: values.targetAdoptionPct,
+    targetHabitualPct: values.targetHabitualPct,
+    dormantThresholdDays: values.dormantThresholdDays
   }
+}
+
+/** Lightweight local speech readiness check (no network calls) for Dashboard anomalies (E10). */
+function speechReadinessWarningForDashboard(env: AdminCtx['env']): string | null {
+  const speechAttempted = Boolean(
+    env.SPEECH_TENANT_ID?.trim() ||
+      env.SPEECH_ROUTE_ID?.trim() ||
+      env.SPEECH_GATEWAY_ID?.trim() ||
+      env.SPEECH_DEPLOYMENT_ID?.trim()
+  )
+  if (!speechAttempted) return null
+  if (!env.SPEECH_SESSION_DO) {
+    return 'Speech policy is configured, but the SPEECH_SESSION_DO relay binding is unavailable.'
+  }
+  const mgmt = env.SPEECH_GATEWAY_MANAGEMENT_TOKEN?.trim()
+  const run = env.SPEECH_GATEWAY_RUN_TOKEN?.trim()
+  if (!mgmt || !run) {
+    return 'Speech relay gateway tokens are missing; live transcription sessions will fail closed.'
+  }
+  if (env.SPEECH_ROUTE_ID === 'deepgram-via-gateway' && !env.SPEECH_DEEPGRAM_API_KEY?.trim()) {
+    return 'Deepgram speech route is selected, but SPEECH_DEEPGRAM_API_KEY is unset.'
+  }
+  return null
 }
 
 /** M2-0412: the fleet model policy slice for the Models page, same "route computes it, buildDashboard
@@ -350,9 +372,14 @@ export function registerAdminCoreRoutes(): void {
     method: 'GET',
     pattern: consoleShellPattern(),
     auth: 'admin',
+    viewerAllowed: true,
     handler: async (request, ctx) => {
+      // E7: viewers may only open the read-only ExCom shell at `/` or `/impact` with zero PII.
+      if (ctx.role === 'viewer' && ctx.url.pathname !== '/' && ctx.url.pathname !== '/impact') {
+        return json({ ok: false, error: 'ADMIN_REQUIRED', code: 'VIEWER_FORBIDDEN' }, 403)
+      }
       const nonce = newCspNonce()
-      const dash = await buildDashboard(
+      const rawDash = await buildDashboard(
         ctx.store,
         ctx.email,
         ctx.now,
@@ -360,8 +387,10 @@ export function registerAdminCoreRoutes(): void {
         await cloudflareForDashboard(ctx.store, ctx.env, ctx.opts, ctx.now),
         await valueSettings(ctx),
         await modelPolicyForDashboard(ctx),
-        await enrollPanelPayload(ctx)
+        await enrollPanelPayload(ctx),
+        { role: ctx.role, speechReadinessWarning: speechReadinessWarningForDashboard(ctx.env) }
       )
+      const dash = ctx.role === 'viewer' ? sanitizeDashboardForViewer(rawDash) : rawDash
       return html(renderConsole(dash, { theme: readThemeCookie(request), nonce }), { nonce })
     }
   })
@@ -380,7 +409,8 @@ export function registerAdminCoreRoutes(): void {
             await cloudflareForDashboard(ctx.store, ctx.env, ctx.opts, ctx.now),
             await valueSettings(ctx),
             await modelPolicyForDashboard(ctx),
-            await enrollPanelPayload(ctx)
+            await enrollPanelPayload(ctx),
+            { role: ctx.role, speechReadinessWarning: speechReadinessWarningForDashboard(ctx.env) }
           )
         )
       )
@@ -447,7 +477,17 @@ export function registerAdminCoreRoutes(): void {
     pattern: '/v1/admin/summary',
     auth: 'admin',
     handler: async (_request, ctx) => {
-      const dash = await buildDashboard(ctx.store, ctx.email, ctx.now)
+      const dash = await buildDashboard(
+        ctx.store,
+        ctx.email,
+        ctx.now,
+        undefined,
+        undefined,
+        await valueSettings(ctx),
+        undefined,
+        undefined,
+        { role: ctx.role, includeImpact: false }
+      )
       return json({
         ok: true,
         live: dash.kpis.live,
@@ -576,7 +616,17 @@ export function registerAdminCoreRoutes(): void {
     pattern: '/v1/admin/licenses',
     auth: 'admin',
     handler: async (_request, ctx) => {
-      const dash = await buildDashboard(ctx.store, ctx.email, ctx.now)
+      const dash = await buildDashboard(
+        ctx.store,
+        ctx.email,
+        ctx.now,
+        undefined,
+        undefined,
+        await valueSettings(ctx),
+        undefined,
+        undefined,
+        { role: ctx.role, includeImpact: false }
+      )
       if (dash.licenses.empty) return json({ ok: false, error: LICENSES_EMPTY, empty: true }, 404)
       return json(stripSecrets({ ok: true, licenses: dash.licenses.rows }))
     }

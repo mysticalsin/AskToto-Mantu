@@ -14,13 +14,14 @@
  * operator/src/render/pages/<page>.ts instead, so no two page owners ever need to edit this
  * file in the same wave.
  */
+import type { DashboardAnomaly } from '../../dashboard'
 import { esc } from '../index'
 import { looksLikeSecret } from '../../redact'
 
-export const MISSING: string = '—'
+export const MISSING: string = '-'
 
 export function when(ts: number): string {
-  return new Date(ts).toISOString().replace('T', ' ').slice(0, 16)
+  return `${new Date(ts).toISOString().replace('T', ' ').slice(0, 16)} UTC`
 }
 
 export function field(value: string | null | undefined): string {
@@ -33,17 +34,64 @@ export function approvalPill(approval: string): string {
   return `<span class="approval ${esc(v)}">${esc(v)}</span>`
 }
 
+/** Accessible inline `(?)` plain-English definition popover (hover, focus, and click/tap). */
+export function infoTip(term: string, explanation: string): string {
+  return `<span class="info-pop-wrap" data-info-wrap>
+    <button type="button" class="info-pop-btn" data-info-pop aria-label="Explain ${esc(term)}" aria-expanded="false">?</button>
+    <span class="info-pop-card" role="tooltip">${esc(explanation)}</span>
+  </span>`
+}
+
+/** Proactive "Needs Attention" anomaly banner shared by Overview and Notifications (E10). */
+export function renderAnomaliesStrip(anomalies: DashboardAnomaly[] | undefined): string {
+  if (!anomalies || !anomalies.length) return ''
+  const items = anomalies
+    .map((a) => {
+      const sevLabel = a.severity === 'critical' ? 'Critical' : a.severity === 'warning' ? 'Warning' : 'Info'
+      const pageLabel =
+        a.page === 'licenses'
+          ? 'Open Licenses'
+          : a.page === 'impact'
+            ? 'Open Impact'
+            : a.page === 'connectors'
+              ? 'Open Connectors'
+              : 'Open Notifications'
+      return `<div class="anom-row sev-${esc(a.severity)}" data-anomaly-id="${esc(a.id)}">
+        <span class="anom-sev sev-${esc(a.severity)}">${sevLabel}</span>
+        <div class="anom-copy">
+          <strong>${esc(a.title)}</strong>
+          <span>${esc(a.detail)}</span>
+        </div>
+        <a class="tool anom-jump" href="#${esc(a.page)}">${pageLabel}</a>
+      </div>`
+    })
+    .join('')
+  return `<article class="card anom-strip" data-anomalies-strip>
+    <div class="anom-head">
+      <p class="eyebrow mg-0">Needs Attention</p>
+      <span class="anom-count">${anomalies.length} active alert${anomalies.length === 1 ? '' : 's'}</span>
+    </div>
+    <div class="anom-list">${items}</div>
+  </article>`
+}
+
 export function kpiCard(opts: {
   title: string
   value: string
   sub: string
+  subHtml?: string
   spark: string
   pill?: string
+  info?: string
+  liveKey?: string
 }): string {
+  const tip = opts.info ? infoTip(opts.title, opts.info) : ''
+  const liveAttr = opts.liveKey ? ` data-live-kpi="${esc(opts.liveKey)}"` : ''
+  const subBody = opts.subHtml ?? esc(opts.sub)
   return `<article class="card kpi">
-    <div class="kpi-top"><h3>${esc(opts.title)}</h3>${opts.pill ?? ''}</div>
-    <div class="n">${esc(opts.value)}</div>
-    <div class="sub">${esc(opts.sub)}</div>
+    <div class="kpi-top"><h3>${esc(opts.title)}${tip}</h3>${opts.pill ?? ''}</div>
+    <div class="n"${liveAttr}>${esc(opts.value)}</div>
+    <div class="sub">${subBody}</div>
     ${opts.spark}
   </article>`
 }

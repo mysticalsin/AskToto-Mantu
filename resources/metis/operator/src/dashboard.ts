@@ -22,7 +22,9 @@ import {
 } from './fleet'
 import { looksLikeSecret, safeChips, type SafeChip } from './redact'
 import { projectAskTelemetry, projectEventTelemetry } from './privacy'
-import { buildImpactReport, type ImpactReport } from './impact'
+import { buildImpactReport, formatCurrencyAmount, loadImpactData, stripImpactForExcom, type ImpactReport } from './impact'
+import type { Role } from './access'
+import { defaultFxRate } from './routes/settings-store'
 import { GOVERNANCE_GROUPS, governanceSortIndex, matchGovernanceGroup } from './governance-groups'
 import { resolveSeatGroup } from './groups-resolve'
 import { geoRegionRows, realtimeGeoRows, type GeoRegionRow, type RealtimeGeoRow } from './realtime-geo'
@@ -118,8 +120,17 @@ export interface DashboardOps {
   asksMissingTokens: number
 }
 
+export interface DashboardAnomaly {
+  id: string
+  severity: 'critical' | 'warning' | 'info'
+  title: string
+  detail: string
+  page: string
+}
+
 export interface DashboardPayload {
   email: string
+  role: Role
   now: number
   kpis: {
     live: number
@@ -244,7 +255,12 @@ export interface DashboardPayload {
      *  minor units (cents). Null whenever no rate is stored - never a default rate. */
     valueMinor: number | null
     currency: string
+    fxRateUsed: number
     hourlyRate: number | null
+    aiSpendUsd: number | null
+    aiSpendInCurrency: number | null
+    aiSpend: string
+    aiSpendSub: string
     source: 'd1.asks+d1.seats'
     portalCf: string
     portalDirect: string
@@ -272,6 +288,8 @@ export interface DashboardPayload {
   groups: DashboardGroups
   /** ExCom Value, Cost & Change Management snapshot (30d default; zero message content). */
   impact: ImpactReport
+  /** Proactive "Needs Attention" anomalies computed from fleet, license, connector, BU, LLM, and speech health (E10). */
+  anomalies: DashboardAnomaly[]
 }
 
 export interface DashboardGroupRow {
@@ -464,6 +482,44 @@ function askLine(a: {
     outputTokens: a.output_tokens ?? undefined,
     ttftMs: a.ttft_ms ?? undefined
   }
+}
+
+function costUsdForAsks(
+  asks: {
+    input_tokens?: number | null
+    cache_read: number | null
+    cache_write: number | null
+    cache_uncached: number | null
+    cache_status: string | null
+    cache_ttl: string | null
+    output_tokens: number | null
+    model: string | null
+    provider: string | null
+  }[]
+): number | null {
+  let usd = 0
+  let any = false
+  for (const a of asks) {
+    const est = estimateCacheCost(
+      {
+        cacheRead: a.cache_read ?? undefined,
+        cacheWrite: a.cache_write ?? undefined,
+        cacheUncached: a.cache_uncached ?? undefined,
+        cacheStatus: (a.cache_status as AskLogLine['cacheStatus']) ?? undefined,
+        cacheTtl: (a.cache_ttl as AskLogLine['cacheTtl']) ?? undefined,
+        outputTokens: a.output_tokens ?? undefined
+      },
+      a.model || '',
+      a.provider || undefined
+    )
+    const list = est ? null : estimateListPrice(a.model || '', a.input_tokens, a.output_tokens, a.cache_read)
+    const hit = est ?? list
+    if (hit) {
+      any = true
+      usd += hit.usd
+    }
+  }
+  return any ? Math.round(usd * 100) / 100 : null
 }
 
 function costForAsks(
@@ -833,15 +889,31 @@ function sanitizeVaultMeta(v: VaultKeyMeta): VaultKeyMeta {
 export interface DashboardValueSettings {
   hourlyRate: number | null
   currency: string
+  usdToCurrencyRate?: number | null
   replacedToolName?: string | null
   replacedToolMonthlyPerSeat?: number | null
+  targetAdoptionPct?: number | null
+  targetHabitualPct?: number | null
+  dormantThresholdDays?: number | null
 }
 
 const NO_VALUE_SETTINGS: DashboardValueSettings = {
   hourlyRate: null,
-  currency: 'USD',
+  currency: 'EUR',
+  usdToCurrencyRate: 0.92,
   replacedToolName: null,
-  replacedToolMonthlyPerSeat: null
+  replacedToolMonthlyPerSeat: null,
+  targetAdoptionPct: 60,
+  targetHabitualPct: 30,
+  dormantThresholdDays: 14
+}
+
+export interface BuildDashboardExtraOpts {
+  role?: Role
+  speechReadinessWarning?: string | null
+  /** Default `true` for `/` and `/v1/admin/dashboard`. Set `false` on lightweight routes (`/v1/admin/summary`,
+   *  `/v1/admin/licenses`, `/v1/admin/realtime.geo.json`) to skip the 50k-row full Impact analytics scan. */
+  includeImpact?: boolean
 }
 
 export async function buildDashboard(
@@ -858,33 +930,68 @@ export async function buildDashboard(
   cloudflare: CloudflareOverview = missingCloudflareOverview(),
   valueSettings: DashboardValueSettings = NO_VALUE_SETTINGS,
   modelPolicy: DashboardModelPolicyInput = NO_MODEL_POLICY,
-  enrollment: DashboardEnrollment = NO_ENROLLMENT
+  enrollment: DashboardEnrollment = NO_ENROLLMENT,
+  extraOpts: BuildDashboardExtraOpts = {}
 ): Promise<DashboardPayload> {
-  const [seatsRaw, asksRaw, pulses, proposals, audit, crmRaw, packs, storedEventsRaw, vault, issued, sessionsPage, groups, allMembers, storedTiers] =
-    await Promise.all([
-      store.listSeats(),
-      store.listAsks(2000),
-      store.listPulses(now - 7 * DAY),
-      store.listProposals(100),
-      store.listAudit(80),
-      store.listCrm(200),
-      store.listPacks(),
-      store.listEvents(80),
-      store.listVaultMeta(),
-      store.listIssuedLicenses(200),
-      store.listSessions({ since: now - 60 * DAY, limit: 2000 }),
-      store.listGroups(),
-      store.listAllGroupMembers ? store.listAllGroupMembers() : Promise.resolve(null),
-      store.listTiers()
-    ])
+  const includeImpact = extraOpts.includeImpact !== false
+  const loadSlice = includeImpact
+    ? loadImpactData(store, now, 30)
+    : (async () => {
+        const [seats, asks, pulses, sessionsPage, crm, issued, groups, allMembers, vault] = await Promise.all([
+          store.listSeats(),
+          store.listAsks(500, now - 7 * DAY),
+          store.listPulses(now - 7 * DAY),
+          store.listSessions({ since: now - 7 * DAY, limit: 500 }),
+          store.listCrm(80),
+          store.listIssuedLicenses(500),
+          store.listGroups(),
+          store.listAllGroupMembers ? store.listAllGroupMembers() : Promise.resolve(null),
+          store.listVaultMeta()
+        ])
+        const groupMembers =
+          allMembers ?? (await Promise.all(groups.map((g) => store.listGroupMembers(g.id)))).flat()
+        return {
+          seats,
+          asks,
+          pulses,
+          sessions: sessionsPage.rows,
+          events: [] as EventRow[],
+          crm,
+          issued,
+          groups,
+          groupMembers,
+          vault,
+          coverageMeta: { truncatedSources: [] as string[], totalAsksInStore: asks.length }
+        }
+      })()
+
+  const [impactData, proposals, audit, packs, storedEventsRaw, storedTiers, integrations] = await Promise.all([
+    loadSlice,
+    store.listProposals(100),
+    store.listAudit(80),
+    store.listPacks(),
+    store.listEvents(80),
+    store.listTiers(),
+    store.listIntegrationRows()
+  ])
+  const {
+    seats: seatsRaw,
+    asks: asksRaw,
+    pulses,
+    sessions: impactSessions,
+    crm: crmRaw,
+    issued,
+    groups,
+    groupMembers,
+    vault
+  } = impactData
   const tiers = storedTiers.length ? storedTiers : defaultTiers(now)
-  const groupMembers =
-    allMembers ?? (await Promise.all(groups.map((g) => store.listGroupMembers(g.id)))).flat()
   const asks = asksRaw.map(projectAskTelemetry)
   const crm = crmRaw.map(normalizeCrmRow)
   const storedEvents = storedEventsRaw.map(projectEventTelemetry)
   const seats = seatsRaw.filter(isRealSeat)
-  const sessions = sessionsPage.rows.filter((s) => s.started_at >= now - 7 * DAY)
+  const sessions = impactSessions.filter((s) => s.started_at >= now - 7 * DAY)
+  const sessionsPage = { rows: impactSessions }
   const activeJti = new Set(issued.filter((l) => issuedLicenseActive(l, now)).map((l) => l.jti))
   const licenseLabel = (s: SeatRow): string | null => {
     const label = seatLicenseLabel(s, issued, now)
@@ -1029,8 +1136,93 @@ export async function buildDashboard(
   for (const row of crm) counts[row.status]++
   const crmLanding = crmLandingKpis(crm, now)
 
+  const currency = valueSettings.currency || 'EUR'
+  const fxRateUsed =
+    valueSettings.usdToCurrencyRate != null &&
+    Number.isFinite(valueSettings.usdToCurrencyRate) &&
+    valueSettings.usdToCurrencyRate > 0
+      ? valueSettings.usdToCurrencyRate
+      : defaultFxRate(currency)
+
+  const impactValueSettings = {
+    hourlyRate: valueSettings.hourlyRate,
+    currency,
+    usdToCurrencyRate: fxRateUsed,
+    replacedToolName: valueSettings.replacedToolName ?? null,
+    replacedToolMonthlyPerSeat: valueSettings.replacedToolMonthlyPerSeat ?? null,
+    targetAdoptionPct: valueSettings.targetAdoptionPct ?? null,
+    targetHabitualPct: valueSettings.targetHabitualPct ?? null,
+    dormantThresholdDays: valueSettings.dormantThresholdDays ?? null
+  }
+  const impact = includeImpact
+    ? buildImpactReport({
+        now,
+        windowDays: 30,
+        mode: 'change',
+        seats: seatsRaw,
+        asks: impactData.asks,
+        pulses,
+        sessions: impactData.sessions,
+        events: impactData.events,
+        crm: impactData.crm,
+        issued,
+        groups,
+        groupMembers,
+        vault,
+        valueSettings: impactValueSettings,
+        coverageMeta: impactData.coverageMeta
+      })
+    : buildImpactReport({
+        now,
+        windowDays: 30,
+        mode: 'excom',
+        seats: [],
+        asks: [],
+        pulses: [],
+        sessions: [],
+        events: [],
+        crm: [],
+        issued: [],
+        groups: [],
+        groupMembers: [],
+        vault: [],
+        valueSettings: impactValueSettings
+      })
+
+  const aiSpendUsd = costUsdForAsks(roiAsks)
+  const aiSpendInCurrency = aiSpendUsd != null ? Math.round(aiSpendUsd * fxRateUsed * 100) / 100 : null
+  const aiSpend =
+    aiSpendInCurrency != null ? formatCurrencyAmount(aiSpendInCurrency, currency, 2) : (costToday ?? cost7d ?? costAllTime ?? 'not reported')
+  const aiSpendSub =
+    aiSpendInCurrency != null
+      ? `${weekAsks.length ? 'asks 7d' : 'asks all-time'} · FX ${fxRateUsed.toFixed(2)} USD/${currency}`
+      : 'AI requests · not reported'
+
+  const allRecapMeetings = recapMeetings(impactData.events.length >= storedEvents.length ? impactData.events : storedEvents)
+  const storedRecapMeetings = recapMeetings(storedEvents)
+  const effectiveRecapMeetings = allRecapMeetings.length >= storedRecapMeetings.length ? allRecapMeetings : storedRecapMeetings
+  const savedMinutes = timeSavedFromMeetings(effectiveRecapMeetings).savedMinutes
+  const valueMinor =
+    valueSettings.hourlyRate == null ? null : Math.round((savedMinutes / 60) * valueSettings.hourlyRate * 100)
+  const monetizedValueLabel =
+    valueMinor != null ? formatCurrencyAmount(valueMinor / 100, currency, 0) : null
+  const monetizedValueSub =
+    valueMinor != null && valueSettings.hourlyRate != null
+      ? `${Math.round((savedMinutes / 60) * 10) / 10}h saved at ${formatCurrencyAmount(valueSettings.hourlyRate, currency, 0)}/h`
+      : null
+
+  const anomalies = buildDashboardAnomalies({
+    now,
+    issued,
+    integrations,
+    impact,
+    weekAsks,
+    speechReadinessWarning: extraOpts.speechReadinessWarning ?? null
+  })
+
   return {
     email,
+    role: extraOpts.role ?? 'admin',
     now,
     kpis: {
       live,
@@ -1218,30 +1410,28 @@ export async function buildDashboard(
         return lic.includes('licensed') || lic === 'approved' || lic === 'trial' || lic === 'grace'
       }).length,
       approved: seats.filter((s) => isApprovedSeat(s)).length,
-      timeSaved: (() => {
-        const meetings = recapMeetings(storedEvents)
-        return meetings.length ? formatSavedTime(timeSavedFromMeetings(meetings).savedMinutes) : 'not reported'
-      })(),
-      timeSavedSub: (() => {
-        const n = recapMeetings(storedEvents).length
-        return n ? `${n} recaps · estimate` : 'no recaps ingested'
-      })(),
-      value: costToday ?? cost7d ?? costAllTime ?? 'not reported',
-      valueSub: costToday
-        ? 'asks today · list price'
-        : cost7d
-          ? 'asks 7d · list price'
-          : costAllTime
-            ? 'asks all-time · list price'
-            : 'D1 asks · not reported',
-      valueMinor:
-        valueSettings.hourlyRate == null
-          ? null
-          : Math.round(
-              (timeSavedFromMeetings(recapMeetings(storedEvents)).savedMinutes / 60) * valueSettings.hourlyRate * 100
-            ),
-      currency: valueSettings.currency,
+      timeSaved: effectiveRecapMeetings.length ? formatSavedTime(savedMinutes) : 'not reported',
+      timeSavedSub: effectiveRecapMeetings.length
+        ? `${effectiveRecapMeetings.length} recaps · estimate`
+        : 'no recaps ingested',
+      value: monetizedValueLabel ?? costToday ?? cost7d ?? costAllTime ?? 'not reported',
+      valueSub:
+        monetizedValueSub ??
+        (costToday
+          ? 'asks today · list price'
+          : cost7d
+            ? 'asks 7d · list price'
+            : costAllTime
+              ? 'asks all-time · list price'
+              : 'AI requests · not reported'),
+      valueMinor,
+      currency,
+      fxRateUsed,
       hourlyRate: valueSettings.hourlyRate,
+      aiSpendUsd,
+      aiSpendInCurrency,
+      aiSpend,
+      aiSpendSub,
       source: 'd1.asks+d1.seats',
       portalCf: portalPathSpend(roiAsks, 'portal-cf'),
       portalDirect: portalPathSpend(roiAsks, 'portal-direct')
@@ -1320,27 +1510,160 @@ export async function buildDashboard(
         .map((a) => ({ ts: a.ts, actor: a.actor, action: a.action, detail: a.detail }))
     },
     groups: buildGroupsPayload({ groups, groupMembers, seats, issued, tiers, now }),
-    impact: buildImpactReport({
-      now,
-      windowDays: 30,
-      mode: 'change',
-      seats: seatsRaw,
-      asks,
-      pulses,
-      sessions: sessionsPage.rows,
-      events: storedEvents,
-      crm,
-      issued,
-      groups,
-      groupMembers,
-      vault,
-      valueSettings: {
-        hourlyRate: valueSettings.hourlyRate,
-        currency: valueSettings.currency,
-        replacedToolName: valueSettings.replacedToolName ?? null,
-        replacedToolMonthlyPerSeat: valueSettings.replacedToolMonthlyPerSeat ?? null
-      }
+    impact,
+    anomalies
+  }
+}
+
+function buildDashboardAnomalies(input: {
+  now: number
+  issued: IssuedLicenseRow[]
+  integrations: IntegrationRow[]
+  impact: ImpactReport
+  weekAsks: AskRow[]
+  speechReadinessWarning: string | null
+}): DashboardAnomaly[] {
+  const { now, issued, integrations, impact, weekAsks, speechReadinessWarning } = input
+  const anomalies: DashboardAnomaly[] = []
+
+  // 1. Expiring licenses within 7 days
+  const expiring7d = issued.filter((l) => isExpiringSoon(l, now)).length
+  if (expiring7d > 0) {
+    anomalies.push({
+      id: 'expiring-licenses-7d',
+      severity: 'warning',
+      title: `${expiring7d} license${expiring7d === 1 ? '' : 's'} expiring within 7 days`,
+      detail: `Renew or reissue expiring licenses before seats lose access.`,
+      page: 'licenses'
     })
+  }
+
+  // 2. Outdated fleet > 20%
+  if (impact.fleet.totalInstalledSeats >= 2) {
+    const outdatedRatio = impact.fleet.outdatedSeats / impact.fleet.totalInstalledSeats
+    if (outdatedRatio > 0.2) {
+      const outdatedPct = Math.round(outdatedRatio * 100)
+      anomalies.push({
+        id: 'outdated-fleet',
+        severity: 'warning',
+        title: `${outdatedPct}% of fleet on older app versions`,
+        detail: `${impact.fleet.outdatedSeats} of ${impact.fleet.totalInstalledSeats} seats are below ${impact.fleet.latestVersion ?? 'latest'}.`,
+        page: 'impact'
+      })
+    }
+  }
+
+  // 3. Failing connectors
+  const failing = integrations.filter(isFailingConnector)
+  if (failing.length > 0) {
+    anomalies.push({
+      id: 'failing-connectors',
+      severity: 'critical',
+      title: `${failing.length} failing connector${failing.length === 1 ? '' : 's'}`,
+      detail: `Last health probe failed for ${failing.map((c) => c.label || c.kind).slice(0, 3).join(', ')}.`,
+      page: 'connectors'
+    })
+  }
+
+  // 4. BU adoption drops > 15 percentage points
+  for (const g of impact.groups) {
+    if (g.provisioned >= 2 && g.deltaAdoptionPts != null && g.deltaAdoptionPts < -15) {
+      anomalies.push({
+        id: `bu-drop-${g.groupId}`,
+        severity: 'warning',
+        title: `Adoption drop in ${g.groupName} (${g.deltaAdoptionPts} pts)`,
+        detail: `Active adoption in ${g.groupName} fell by ${Math.abs(g.deltaAdoptionPts)} percentage points vs prior period.`,
+        page: 'impact'
+      })
+    }
+  }
+
+  // 5. High LLM error rate > 5% (minimum 5 asks with outcomes in last 7d)
+  const withOutcome = weekAsks.filter((a) => a.outcome != null && a.outcome !== '')
+  if (withOutcome.length >= 5) {
+    const errorCount = withOutcome.filter((a) => a.outcome === 'error').length
+    const errRatio = errorCount / withOutcome.length
+    if (errRatio > 0.05) {
+      const errPct = Math.round(errRatio * 1000) / 10
+      anomalies.push({
+        id: 'high-llm-error-rate',
+        severity: 'critical',
+        title: `Elevated LLM error rate (${errPct}%)`,
+        detail: `${errorCount} of ${withOutcome.length} recent asks returned an error in the last 7 days.`,
+        page: 'events'
+      })
+    }
+  }
+
+  // 6. Speech readiness warning
+  if (speechReadinessWarning) {
+    anomalies.push({
+      id: 'speech-readiness',
+      severity: 'warning',
+      title: 'Speech relay readiness warning',
+      detail: speechReadinessWarning,
+      page: 'settings'
+    })
+  }
+
+  const order: Record<DashboardAnomaly['severity'], number> = { critical: 0, warning: 1, info: 2 }
+  return anomalies.sort((a, b) => order[a.severity] - order[b.severity])
+}
+
+/** Strips every individual PII, city-level geo pin, and secret-adjacent surface from a DashboardPayload so read-only ExCom
+ *  viewers (`VIEWER_EMAILS`) receive strictly aggregated executive views with zero PII (E7). */
+export function sanitizeDashboardForViewer(dash: DashboardPayload): DashboardPayload {
+  return {
+    ...dash,
+    role: 'viewer',
+    profiles: [],
+    events: [],
+    asks: [],
+    notices: [],
+    proposals: [],
+    map: {
+      countries: dash.map.countries,
+      dots: [],
+      empty: dash.map.countries.length === 0
+    },
+    geo: [],
+    geoRegions: [],
+    change: {
+      timeline: [],
+      heatmap: [],
+      adoption: dash.change.adoption
+    },
+    crm: {
+      counts: dash.crm.counts,
+      landing: dash.crm.landing,
+      funnel: dash.crm.funnel,
+      rows: []
+    },
+    keys: {
+      ingestBound: dash.keys.ingestBound,
+      promptBound: dash.keys.promptBound,
+      skillBound: dash.keys.skillBound,
+      vaultBound: dash.keys.vaultBound,
+      oauthBound: dash.keys.oauthBound,
+      vault: []
+    },
+    licenses: {
+      empty: true,
+      error: null,
+      rows: [],
+      issued: []
+    },
+    groups: {
+      rows: [],
+      missingGovernance: [],
+      tiers: [],
+      unassignedSeats: [],
+      totals: dash.groups.totals
+    },
+    enrollment: NO_ENROLLMENT,
+    modelPolicy: { policy: null, isOwner: false, history: [] },
+    impact: stripImpactForExcom(dash.impact),
+    anomalies: dash.anomalies.filter((a) => a.page === 'impact')
   }
 }
 
@@ -1592,6 +1915,12 @@ export interface LiveSnapshot {
    *  setting changed without polling `settings.json` separately. 0 when nothing has ever been set
    *  or when the caller has no D1 to read (tests, `memoryStore()`). */
   settingsVersion: number
+  /** Grouped rail badge counters for live polling (E11). */
+  badges: {
+    licenses: number
+    notifications: number
+    connectors: number
+  }
 }
 
 /** FNV-1a over a compact JSON summary. Not cryptographic: only used so the poller can skip a re-render
@@ -1710,6 +2039,11 @@ export async function buildLiveSnapshot(
   const failingConnectors = integrations.filter(isFailingConnector).length
   const expiringLicenses7d = issuedLicenses.filter((l) => isExpiringSoon(l, now)).length
   const settingsVersion = opts.settingsVersion ?? 0
+  const badges = {
+    licenses: pendingApprovals + expiringLicenses7d,
+    notifications: unseenNotices,
+    connectors: failingConnectors
+  }
 
   const snapshot = {
     now,
@@ -1730,7 +2064,26 @@ export async function buildLiveSnapshot(
     unseenNotices,
     failingConnectors,
     expiringLicenses7d,
-    settingsVersion
+    settingsVersion,
+    badges
   }
   return { ...snapshot, generation: hashSnapshot(snapshot) }
+}
+
+/** Strips individual seat/event PII and city-level geo pins from LiveSnapshot for read-only ExCom viewers (`VIEWER_EMAILS`, E7). */
+export function sanitizeLiveSnapshotForViewer(snap: LiveSnapshot): LiveSnapshot {
+  const sanitized = {
+    ...snap,
+    events: [],
+    geo: [],
+    liveSeatsTable: [],
+    notices: 0,
+    pendingApprovals: 0,
+    unseenNotices: 0,
+    failingConnectors: 0,
+    expiringLicenses7d: 0,
+    badges: { licenses: 0, notifications: 0, connectors: 0 }
+  }
+  const { generation: _old, ...forHash } = sanitized
+  return { ...sanitized, generation: hashSnapshot(forHash) }
 }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { HUD_CUE_KINDS } from '@shared/dictation-hud'
 import { CUE_PEAK, CUE_TOTAL_MAX_S, cueForView, cueNotes, playCue, type CueContext } from './hud-cues'
 
 describe('which cue a view change makes', () => {
@@ -20,20 +21,28 @@ describe('which cue a view change makes', () => {
   })
 })
 
-describe('the cue notes', () => {
-  it('start rises, stop falls, error is low and double', () => {
+describe('the cue notes (R10 procedural earcons)', () => {
+  it('start rises, stop falls, error is low double starting at 180 Hz', () => {
     const start = cueNotes('start')
     const stop = cueNotes('stop')
     expect(start[1]!.hz).toBeGreaterThan(start[0]!.hz)
     expect(stop[1]!.hz).toBeLessThan(stop[0]!.hz)
+    expect(cueNotes('error')[0]!.hz).toBe(180)
     expect(cueNotes('error').every((n) => n.hz < 300)).toBe(true)
   })
 
+  it('lock plays ascending C-major triad, done plays A-major chord, warning plays 440/523 Hz, command uses FM shimmer', () => {
+    expect(cueNotes('lock').map((n) => n.hz)).toEqual([523, 659, 784])
+    expect(cueNotes('done').map((n) => Math.round(n.hz))).toEqual([440, 554, 659])
+    expect(cueNotes('warning').map((n) => n.hz)).toEqual([440, 523])
+    expect(cueNotes('command')[0]!.fmHz).toBeGreaterThan(0)
+  })
+
   it('every cue is short and quiet: it must never be mistaken for speech by the recognizer', () => {
-    for (const cue of ['start', 'stop', 'error'] as const) {
+    for (const cue of HUD_CUE_KINDS) {
       const notes = cueNotes(cue)
       const end = Math.max(...notes.map((n) => n.at + n.dur))
-      expect(end).toBeLessThanOrEqual(CUE_TOTAL_MAX_S)
+      expect(end, cue).toBeLessThanOrEqual(CUE_TOTAL_MAX_S)
       expect(CUE_PEAK).toBeLessThanOrEqual(0.06)
     }
   })
@@ -78,6 +87,15 @@ describe('playing a cue', () => {
     playCue(t.ctx, 'start')
     expect(t.log).toHaveLength(cueNotes('start').length)
     expect(t.log.every((o) => o.start >= 10 && o.stop > o.start)).toBe(true)
+  })
+
+  it('synthesizes lock, done, warning, and command cues cleanly', () => {
+    for (const cue of ['lock', 'done', 'warning', 'command'] as const) {
+      const t = fakeContext()
+      playCue(t.ctx, cue)
+      expect(t.log.length, cue).toBeGreaterThanOrEqual(cueNotes(cue).length)
+      expect(t.log.every((o) => o.start >= 10 && o.stop > o.start), cue).toBe(true)
+    }
   })
 
   it('wakes a suspended context and never throws when audio is unavailable', () => {

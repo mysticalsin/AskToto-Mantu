@@ -1,10 +1,13 @@
 /**
- * Interactive hover, crosshair scrubbing, spotlight dimming, ring readout swap,
- * heatmap legend filtering, and glassmorphic tooltips for all 7 Bklit components.
- * Idempotent per container (guarded with a WeakSet/data flag so rerenders bind cleanly).
+ * Interactive hover, iPad touch (`pointerdown`), crosshair scrubbing, spotlight dimming,
+ * ring readout swap, heatmap legend filtering, glassmorphic tooltips for all 7 Bklit components,
+ * plus click/tap toggling for plain-English `(?)` definition popovers.
+ * Idempotent per container (guarded with a data flag so rerenders bind cleanly).
  */
 
 let bkTipEl: HTMLDivElement | null = null
+let pinnedTouchTarget: Element | null = null
+let globalDismissBound = false
 
 function ensureTip(): HTMLDivElement {
   if (bkTipEl && document.body.contains(bkTipEl)) return bkTipEl
@@ -32,7 +35,36 @@ function showTipNearEl(text: string, el: Element): void {
 }
 
 function hideTip(): void {
+  pinnedTouchTarget = null
   if (bkTipEl) bkTipEl.hidden = true
+}
+
+function bindGlobalDismiss(): void {
+  if (globalDismissBound || typeof document === 'undefined') return
+  globalDismissBound = true
+  document.addEventListener('pointerdown', function (ev) {
+    var target = ev.target as Element | null
+    if (pinnedTouchTarget && (!target || !target.closest('[data-bk-tip]'))) {
+      hideTip()
+    }
+    if (!target || !target.closest('[data-info-wrap]')) {
+      document.querySelectorAll<HTMLElement>('[data-info-wrap].is-open').forEach(function (w) {
+        w.classList.remove('is-open')
+        var b = w.querySelector<HTMLElement>('[data-info-pop]')
+        if (b) b.setAttribute('aria-expanded', 'false')
+      })
+    }
+  })
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape') {
+      hideTip()
+      document.querySelectorAll<HTMLElement>('[data-info-wrap].is-open').forEach(function (w) {
+        w.classList.remove('is-open')
+        var b = w.querySelector<HTMLElement>('[data-info-pop]')
+        if (b) b.setAttribute('aria-expanded', 'false')
+      })
+    }
+  })
 }
 
 function bindScrubChart(wrap: Element): void {
@@ -60,7 +92,7 @@ function bindScrubChart(wrap: Element): void {
     var y = col.getAttribute('data-y') || '0'
     var tip = col.getAttribute('data-bk-tip') || ''
 
-    col.addEventListener('mousemove', function (ev) {
+    var activate = function (clientX: number, clientY: number): void {
       wrap.classList.add('is-scrubbing')
       if (crosshair) {
         crosshair.setAttribute('x1', x)
@@ -80,7 +112,21 @@ function bindScrubChart(wrap: Element): void {
       bars.forEach(function (b) {
         b.classList.toggle('is-active', b.getAttribute('data-bk-bar-idx') === idx)
       })
-      if (tip) showTip(tip, (ev as MouseEvent).clientX, (ev as MouseEvent).clientY)
+      if (tip) showTip(tip, clientX, clientY)
+    }
+
+    col.addEventListener('mousemove', function (ev) {
+      activate((ev as MouseEvent).clientX, (ev as MouseEvent).clientY)
+    })
+    col.addEventListener('pointerdown', function (ev) {
+      var pe = ev as PointerEvent
+      if (pe.pointerType === 'mouse') return
+      if (pinnedTouchTarget === col) {
+        clear()
+      } else {
+        pinnedTouchTarget = col
+        activate(pe.clientX, pe.clientY)
+      }
     })
   })
 
@@ -89,6 +135,26 @@ function bindScrubChart(wrap: Element): void {
 
 export function bindBklitCharts(root: ParentNode): void {
   if (typeof document === 'undefined') return
+  bindGlobalDismiss()
+
+  // 0. Plain-English (?) info popovers (click/tap toggle in addition to CSS hover/focus)
+  root.querySelectorAll<HTMLElement>('[data-info-pop]').forEach(function (btn) {
+    if ((btn as any).__infoBound) return
+    ;(btn as any).__infoBound = true
+    btn.addEventListener('click', function (ev) {
+      ev.stopPropagation()
+      var wrap = btn.closest<HTMLElement>('[data-info-wrap]')
+      if (!wrap) return
+      var willOpen = !wrap.classList.contains('is-open')
+      document.querySelectorAll<HTMLElement>('[data-info-wrap].is-open').forEach(function (other) {
+        other.classList.remove('is-open')
+        var b = other.querySelector<HTMLElement>('[data-info-pop]')
+        if (b) b.setAttribute('aria-expanded', 'false')
+      })
+      wrap.classList.toggle('is-open', willOpen)
+      btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false')
+    })
+  })
 
   // 1. Funnel spotlight
   root.querySelectorAll<HTMLElement>('[data-bk-funnel]').forEach(function (wrap) {
@@ -104,18 +170,25 @@ export function bindBklitCharts(root: ParentNode): void {
     }
     stages.forEach(function (stage) {
       var tip = stage.getAttribute('data-bk-tip') || ''
-      var activate = function (ev?: MouseEvent): void {
+      var activate = function (clientX?: number, clientY?: number): void {
         wrap.classList.add('is-hovering')
         stages.forEach(function (s) {
           s.classList.toggle('is-active', s === stage)
         })
         if (tip) {
-          if (ev) showTip(tip, ev.clientX, ev.clientY)
+          if (clientX != null && clientY != null) showTip(tip, clientX, clientY)
           else showTipNearEl(tip, stage)
         }
       }
       stage.addEventListener('mousemove', function (ev) {
-        activate(ev as MouseEvent)
+        activate((ev as MouseEvent).clientX, (ev as MouseEvent).clientY)
+      })
+      stage.addEventListener('pointerdown', function (ev) {
+        var pe = ev as PointerEvent
+        if (pe.pointerType !== 'mouse') {
+          pinnedTouchTarget = stage
+          activate(pe.clientX, pe.clientY)
+        }
       })
       stage.addEventListener('focus', function () {
         activate()
@@ -173,6 +246,17 @@ export function bindBklitCharts(root: ParentNode): void {
         activate(idx, val, lbl)
         if (tip) showTip(tip, (ev as MouseEvent).clientX, (ev as MouseEvent).clientY)
       })
+      g.addEventListener('pointerdown', function (ev) {
+        var pe = ev as PointerEvent
+        if (pe.pointerType === 'mouse') return
+        if (pinnedTouchTarget === g) {
+          reset()
+        } else {
+          pinnedTouchTarget = g
+          activate(idx, val, lbl)
+          if (tip) showTip(tip, pe.clientX, pe.clientY)
+        }
+      })
       g.addEventListener('focus', function () {
         activate(idx, val, lbl)
       })
@@ -185,6 +269,9 @@ export function bindBklitCharts(root: ParentNode): void {
       var val = r.getAttribute('data-bk-ring-val') || defVal
       var lbl = r.getAttribute('data-bk-ring-lbl') || defLbl
       r.addEventListener('mouseenter', function () {
+        activate(idx, val, lbl)
+      })
+      r.addEventListener('click', function () {
         activate(idx, val, lbl)
       })
       r.addEventListener('focus', function () {
@@ -228,7 +315,7 @@ export function bindBklitCharts(root: ParentNode): void {
     })
   })
 
-  // 5. Generic glassmorphic tooltips for Waterfall, Gauge, Heatmap cells
+  // 5. Generic glassmorphic tooltips for Waterfall, Gauge, Heatmap cells (hover + iPad touch tap)
   root.querySelectorAll<Element>('[data-bk-tip]').forEach(function (el) {
     if (el.hasAttribute('data-bk-col') || el.hasAttribute('data-bk-funnel-stage') || el.hasAttribute('data-bk-ring-idx')) {
       return
@@ -239,6 +326,16 @@ export function bindBklitCharts(root: ParentNode): void {
     if (!tip) return
     el.addEventListener('mousemove', function (ev) {
       showTip(tip, (ev as MouseEvent).clientX, (ev as MouseEvent).clientY)
+    })
+    el.addEventListener('pointerdown', function (ev) {
+      var pe = ev as PointerEvent
+      if (pe.pointerType === 'mouse') return
+      if (pinnedTouchTarget === el) {
+        hideTip()
+      } else {
+        pinnedTouchTarget = el
+        showTip(tip, pe.clientX, pe.clientY)
+      }
     })
     el.addEventListener('focus', function () {
       showTipNearEl(tip, el)

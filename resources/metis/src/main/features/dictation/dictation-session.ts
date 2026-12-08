@@ -1,30 +1,9 @@
 /**
- * DictationSession (G22): main's owner of one dictation turn, from the held dictation chord to a typed insertion
- * request. It is a sibling of the voice turn (V02), not a variant of it: a dictation produces text for the field
- * that had focus when it began, so its own purpose (`dictation`), its own lease and activation kind, and a target
- * bound at the start through the G07 target guard.
- *
- * What it does, in order:
- *  1. A chord verdict (`armed` for a hold, `latched` for a double tap) is gated: signed in, no meeting recording,
- *     onboarding done, speech available, no other capture, window visible. A refusal opens nothing.
- *  2. The focused field is observed through the target port and bound by the guard (editable, not secure, fresh). If
- *     no target can be bound the microphone is never opened: Métis does not record what it cannot place.
- *  3. Main mints its own hardware activation and tells the renderer to capture with the `dictation` purpose. The
- *     renderer goes through the ordinary lease path; the meeting pipeline is never touched.
- *  4. On release the capture is sealed. The recognized text becomes the guard's draft, the target is observed again
- *     twice (prepare, then dispatch) and, only if it is the same field, handed to the insertion port. macOS inserts
- *     through Accessibility and Windows through UI Automation. On any other platform, or when that port returns
- *     unsupported, the draft is kept and the person is told.
- *
- * Invariants:
- * - Stop is idempotent: a double stop, a stop during start (nothing opened, nothing bound) and a stop after a
- *   revocation are all no-ops. One turn, one capture, one insertion attempt, never a retry.
- * - Every revocation ends the turn synchronously and revokes the guard's context, so nothing recognized earlier
- *   inserts later. A draft is never dropped: the guard keeps it for the person (`priorDrafts`).
- * - Nothing here logs, audits or snapshots text. State carries ids, machine reasons and fixed enums only. The one
- *   place the text goes is the encrypted segment journal (G26), through the typed `memory` sink, and only so an
- *   interruption does not lose it.
- * - No arrow functions in class property initializers (bytecode build); timers are plain fields.
+ * DictationSession (G22): main's owner of one dictation turn, from held chord to typed insertion.
+ * Gates activation, binds the focused field through DictationTargetGuard before opening the mic,
+ * runs the pure text pipeline on release, re-verifies the target twice before dispatching, and keeps
+ * undelivered drafts (`priorDrafts` + encrypted segment journal). Stop is idempotent; no text is logged.
+ * No arrow functions in class property initializers (bytecode build); timers are plain fields.
  */
 import type { CommandSpeechResult } from '@shared/command-speech'
 import type { InputSessionStopReason } from '@shared/input-session'
@@ -44,7 +23,13 @@ import { DICTATION_ACTOR, DictationSessionContext } from './dictation-context'
 import { stripRecognizerMarkers } from './dictation-gate'
 import type { DictationMemorySink } from './dictation-memory'
 import { runDictationPipeline, type DictationRevisions } from './dictation-pipeline'
-import type { DictationHostPorts, DictationInsertionResult, DictationTargetObservation } from './dictation-ports'
+import type { BoundTarget, DictationHostPorts, DictationInsertionResult, DictationTargetObservation } from './dictation-ports'
+import {
+  createResonantTurnContext, resonantOnAudioFrame, resonantOnDelivered,
+  resonantOnListening, resonantOnTurnEnded, resonantPipelineOptions,
+  type DictationResonantPorts, type ResonantTurnContext
+} from './dictation-resonant-hooks'
+import type { AudioHealthMetrics } from './audio-health'
 import {
   isRescuable,
   reasonForGuardError,
@@ -115,19 +100,16 @@ export interface DictationSessionDeps {
   onDraftPreserved?(draft: PriorDraft): void
   /** The snapshot changed (G30): main pushes the renderer-facing status from it. Must not throw into the session. */
   onSnapshot?(snapshot: DictationSnapshot): void
-  /**
-   * The encrypted segment journal (G26). Told of each recognized segment before any insertion is attempted, of every
-   * draft the guard keeps, of a verified insertion and of the end of each turn. Every call is contained: a failing
-   * journal never changes a dictation. Absent, the session behaves as before.
-   */
+  /** Encrypted segment journal (G26). Every call is contained; absent behaves as before. */
   memory?: DictationMemorySink
-  /**
-   * Where recognized words go when they cannot be typed into the field (the field refuses, or it changed while the person
-   * spoke) and nothing was written: `copy` hands them over for the person to paste and says whether it did. Never called
-   * for a secure field or an uncertain write, and never with anything but the cleaned text. A throw is contained.
-   * Absent, the words stay in the guard's kept draft as before.
-   */
+  /** Rescue port when recognized words cannot be typed; never called for secure/uncertain writes. */
   rescue?: { copy(text: string): boolean }
+  /** Optional Resonant ports (media auto-pause, audio health, smart spacing, surface polish, clip recovery, insights). */
+  resonant?: DictationResonantPorts
+  /** Called once a target is bound for a turn (carries optional caretRect for Caret Dot placement). */
+  onTargetBound?(bound: BoundTarget): void
+  /** Called when direct insertion fell back to rescue copy (`copied_instead`). */
+  onCopiedInstead?(): void
 }
 
 type Phase = 'starting' | 'listening' | 'thinking' | 'inserting'
@@ -143,6 +125,7 @@ interface Turn {
   /** A stop arrived while the target was still being bound: nothing was opened, so nothing is sealed. */
   stopRequested: boolean
   lease: DictationLease | null
+  resonantCtx: ResonantTurnContext | null
 }
 
 /** Guard operation ids (`dictation:N`, reset each launch) remembered for the drafts it keeps after their turn ended. */
@@ -202,6 +185,12 @@ export class DictationSession {
   /** The raw and corrected texts of a recent turn (this launch only, in memory), or null for a dropped or unknown turn. */
   revisionsOf(turnId: string): DictationRevisions | null {
     return this.#revisions.get(turnId) ?? null
+  }
+
+  /** Feed a 16kHz PCM frame into the optional AudioHealthMonitor while a turn is listening. */
+  onAudioFrame(samples: Float32Array): AudioHealthMetrics | null {
+    if (this.#disposed || this.#turn?.phase !== 'listening') return null
+    return resonantOnAudioFrame(this.deps.resonant, samples)
   }
 
   /** The key watcher changed state (started, held back, lost, gave up): push a fresh status. */
@@ -410,7 +399,8 @@ export class DictationSession {
     this.#set('inserting', null)
     const piped = runDictationPipeline(text, {
       language: turn.language,
-      refine: refined === undefined ? undefined : () => refined
+      refine: refined === undefined ? undefined : () => refined,
+      ...resonantPipelineOptions(this.deps.resonant, turn.resonantCtx)
     })
     if (piped.kind === 'text') {
       this.#revisions.set(turn.id, piped.revisions)
@@ -465,7 +455,8 @@ export class DictationSession {
       capturing: false,
       claimed: false,
       stopRequested: false,
-      lease: null
+      lease: null,
+      resonantCtx: null
     }
     this.#turn = turn
     this.#set('starting', null)
@@ -519,6 +510,9 @@ export class DictationSession {
       return
     }
     turn.phase = 'listening'
+    turn.resonantCtx = createResonantTurnContext(turn.id, this.deps.now(), observation.target, turn.language)
+    this.deps.onTargetBound?.(observation)
+    resonantOnListening(this.deps.resonant, turn.resonantCtx)
     this.#audit('started')
     this.#set('listening', null)
     this.deps.push.begin({ turnId: turn.id, maxMs: VOICE_TURN_MAX_MS, purpose: 'dictation' })
@@ -556,6 +550,7 @@ export class DictationSession {
     const settleFailure = (reason: DictationReason, nothingWritten = true): void => {
       if (this.#turn !== turn) return
       const final = nothingWritten && piped.kind === 'text' && isRescuable(reason) && this.#rescue(piped.text) ? 'copied_instead' : reason
+      if (final === 'copied_instead') this.deps.onCopiedInstead?.()
       this.#audit('finished', { reason: final })
       this.#endTurn()
       this.#flash(final)
@@ -649,6 +644,7 @@ export class DictationSession {
     }
     if (verified) {
       this.#journal((sink) => sink.inserted(turn.id, piped.text))
+      resonantOnDelivered(this.deps.resonant, turn.resonantCtx, piped.text, this.deps.now())
       this.#audit('finished')
       this.#endTurn()
       this.#flash(null, 'done')
@@ -724,7 +720,10 @@ export class DictationSession {
   #endTurn(): void {
     const ended = this.#turn
     this.#turn = null
-    if (ended) this.#journal((sink) => sink.turnEnded(ended.id))
+    if (ended) {
+      this.#journal((sink) => sink.turnEnded(ended.id))
+      resonantOnTurnEnded(this.deps.resonant)
+    }
     this.#clearCap()
     this.#clearWatchdog()
     this.deps.activation.revoke()

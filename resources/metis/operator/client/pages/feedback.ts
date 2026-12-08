@@ -106,6 +106,7 @@ export async function mountFeedbackInbox(doc: FeedbackHost, fetchImpl: FeedbackF
 
 export function initFeedback(): void {
   if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return
+  if (document.body?.dataset?.role === 'viewer') return
   const load = (input: string, init?: RequestInit) => fetch(input, init)
   void mountFeedbackInbox(document as unknown as FeedbackHost, load).catch(() => undefined)
 }

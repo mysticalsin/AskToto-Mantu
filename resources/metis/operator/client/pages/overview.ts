@@ -6,8 +6,11 @@
  *   plus click-to-filter Places by country or city.
  */
 import type { DashboardPayload } from '../../src/dashboard'
+import type { LiveSnapshotLike } from '../../src/spa/live-client'
 
+const CHECKLIST_DISMISS_KEY = 'metis-operator-setup-checklist-dismissed'
 let ovTip: HTMLDivElement | null = null
+let ovLiveBound = false
 
 function ensureOverviewTooltip(): HTMLDivElement {
   if (ovTip && document.body.contains(ovTip)) return ovTip
@@ -72,6 +75,41 @@ function wireGeoTabsAndSearch(container: ParentNode, getSelectedIso: () => strin
 
 export function initOverview(section: HTMLElement, data: DashboardPayload | null): void {
   void data
+
+  // 0. Live polling subscription (E11): smoothly updates Live Seats KPI without page reload
+  if (!ovLiveBound) {
+    ovLiveBound = true
+    window.addEventListener('metis:live', function (ev) {
+      var snap = (ev as CustomEvent<LiveSnapshotLike>).detail
+      if (!snap || typeof snap.liveSeats !== 'number') return
+      var ovSec = document.querySelector<HTMLElement>('[data-page="overview"]')
+      if (!ovSec) return
+      var liveEl = ovSec.querySelector<HTMLElement>('[data-live-kpi="liveSeats"]')
+      if (liveEl) liveEl.textContent = String(snap.liveSeats)
+    })
+  }
+
+  // 0b. First-Run Admin Setup Checklist dismiss state (E12)
+  var checklist = section.querySelector<HTMLElement>('[data-setup-checklist]')
+  if (checklist) {
+    try {
+      if (localStorage.getItem(CHECKLIST_DISMISS_KEY) === '1') checklist.hidden = true
+    } catch {
+      /* ignore storage errors */
+    }
+    var dismissBtn = checklist.querySelector<HTMLElement>('[data-checklist-dismiss]')
+    if (dismissBtn && !dismissBtn.dataset.bound) {
+      dismissBtn.dataset.bound = '1'
+      dismissBtn.addEventListener('click', function () {
+        checklist!.hidden = true
+        try {
+          localStorage.setItem(CHECKLIST_DISMISS_KEY, '1')
+        } catch {
+          /* ignore */
+        }
+      })
+    }
+  }
 
   // 1. Devices / OS tabs
   var devTabs = section.querySelectorAll<HTMLElement>('[data-device-tab]')
@@ -143,6 +181,9 @@ export function initOverview(section: HTMLElement, data: DashboardPayload | null
     pin.addEventListener('mousemove', function (ev) {
       showOverviewTooltip(tipText, ev as MouseEvent)
     })
+    pin.addEventListener('pointerdown', function (ev) {
+      if ((ev as PointerEvent).pointerType !== 'mouse') showOverviewTooltip(tipText, ev as MouseEvent)
+    })
     pin.addEventListener('mouseleave', hideOverviewTooltip)
     pin.addEventListener('blur', hideOverviewTooltip)
     pin.addEventListener('click', function () {
@@ -159,6 +200,9 @@ export function initOverview(section: HTMLElement, data: DashboardPayload | null
     var tipText = country + ' · ' + count + ' ' + noun
     el.addEventListener('mousemove', function (ev) {
       showOverviewTooltip(tipText, ev as MouseEvent)
+    })
+    el.addEventListener('pointerdown', function (ev) {
+      if ((ev as PointerEvent).pointerType !== 'mouse') showOverviewTooltip(tipText, ev as MouseEvent)
     })
     el.addEventListener('mouseleave', hideOverviewTooltip)
     el.addEventListener('blur', hideOverviewTooltip)

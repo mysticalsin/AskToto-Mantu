@@ -5,25 +5,29 @@ import { renderOverview } from './overview'
 const CTX = { now: 1_725_000_000_000, theme: 'light' as const }
 
 describe('renderOverview (QA fixture)', () => {
-  it('renders the KPI tiles, the toplists and geo blocks, and no inline style=', async () => {
+  it('renders plain-English KPI tiles (including AI Spend, Cloudflare AI, Direct API), setup checklist, anomalies, toplists, and zero inline style=', async () => {
     const data = await fixtureDashboard()
     const html = renderOverview(data, CTX)
-    expect(html).toContain('Portal CF')
-    expect(html).toContain('Portal direct')
+    expect(html).toContain('Cloudflare AI')
+    expect(html).toContain('Direct API')
+    expect(html).toContain('AI Spend')
     expect(html).toContain('Live seats')
     expect(html).toContain('heartbeat &lt; 2 min · real devices')
     expect(html).not.toContain('heartbeat &amp;lt; 2 min')
     expect(html).toContain('Time saved')
     expect(html).toContain('Value')
-    expect(html).toContain('Portal CF')
-    expect(html).toContain('Portal direct')
+    expect(html).toContain('Set hourly rate in')
     expect(html).toContain('data-overview-kpis')
     expect(html).toContain('data-overview-toplists')
     expect(html).toContain('data-overview-activity')
     expect(html).toContain('data-overview-people')
     expect(html).toContain('data-geo-corner')
     expect(html).toContain('data-install-works')
+    expect(html).toContain('data-setup-checklist')
+    expect(html).toContain('data-info-pop')
     expect(html).toContain('>Overview<')
+    expect(html).not.toContain('Portal CF')
+    expect(html).not.toContain('Portal direct')
     expect(html).not.toContain('style="')
   })
 

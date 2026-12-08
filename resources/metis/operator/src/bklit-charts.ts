@@ -51,6 +51,7 @@ export interface BklitFunnelStage {
   label: string
   description: string
   count: number
+  pctOfProvisioned?: number | null
   stepConversionPct: number | null
 }
 
@@ -107,7 +108,8 @@ export function bklitFunnelChart(stages: BklitFunnelStage[], bottleneck: string 
             ? `${s.stepConversionPct}% from ${stages[i - 1].label}`
             : 'no prior stage'
       const tip = `${s.label}: ${s.count.toLocaleString('en-US')} (${conv}) · ${s.description}`
-      return `<g class="bk-funnel-stage stage-${i}${s.count === 0 ? ' is-zero' : ''}" data-bk-funnel-stage="${esc(s.id)}" data-bk-tip="${esc(tip)}" tabindex="0">
+      const provPct = s.pctOfProvisioned != null ? String(s.pctOfProvisioned) : i === 0 ? '100' : ''
+      return `<g class="bk-funnel-stage stage-${i}${s.count === 0 ? ' is-zero' : ''}" data-bk-funnel-stage="${esc(s.id)}" data-stage-label="${esc(s.label)}" data-stage-count="${s.count}" data-stage-pct="${esc(provPct)}" data-stage-desc="${esc(s.description)}" data-bk-tip="${esc(tip)}" tabindex="0">
         <rect class="bk-funnel-halo" x="${haloX.toFixed(1)}" y="${y - 3}" width="${haloW.toFixed(1)}" height="${stageH + 6}" rx="12" />
         <rect class="bk-funnel-bar" x="${x.toFixed(1)}" y="${y}" width="${bw.toFixed(1)}" height="${stageH}" rx="9" />
         <text class="bk-funnel-lbl" x="10" y="${y + stageH / 2 + 4}">${esc(s.label)}</text>
@@ -150,8 +152,8 @@ export function bklitComposedChart(
   }
   const w = 580
   const h = 196
-  const padL = 34
-  const padR = 14
+  const padL = 36
+  const padR = 36
   const padT = 16
   const padB = 26
   const plotW = w - padL - padR
@@ -169,9 +171,12 @@ export function bklitComposedChart(
   const gridLines = [0, 0.25, 0.5, 0.75, 1]
     .map((ratio) => {
       const y = padT + plotH * (1 - ratio)
-      const val = Math.round(maxBars * ratio)
+      const valLeft = Math.round(maxBars * ratio)
+      const valRight = Math.round(maxLine * ratio)
+      const showTick = ratio === 0 || ratio === 0.5 || ratio === 1
       return `<line class="bk-grid-line" x1="${padL}" y1="${y.toFixed(1)}" x2="${w - padR}" y2="${y.toFixed(1)}" />
-        ${ratio === 0 || ratio === 0.5 || ratio === 1 ? `<text class="bk-axis-tick" x="${padL - 6}" y="${(y + 3).toFixed(1)}" text-anchor="end">${val}</text>` : ''}`
+        ${showTick ? `<text class="bk-axis-tick" x="${padL - 6}" y="${(y + 3).toFixed(1)}" text-anchor="end">${valLeft}</text>` : ''}
+        ${showTick ? `<text class="bk-axis-tick bk-axis-tick-right" data-bk-right-tick x="${w - padR + 6}" y="${(y + 3).toFixed(1)}" text-anchor="start">${valRight}</text>` : ''}`
     })
     .join('')
 
@@ -396,7 +401,10 @@ function heatLevel(pct: number | null): number {
   return 4
 }
 
-export function bklitHeatmapChart(rows: BklitHeatmapRow[], colLabels = ['W0', 'W1', 'W2', 'W3', 'W4', 'W5']): string {
+export function bklitHeatmapChart(
+  rows: BklitHeatmapRow[],
+  colLabels = ['Week 0', 'Week +1', 'Week +2', 'Week +3', 'Week +4', 'Week +5']
+): string {
   if (!rows.length) return '<div class="empty">Not enough cohort history yet.</div>'
   const headerCols = colLabels.map((c) => `<th class="num">${esc(c)}</th>`).join('')
   const bodyRows = rows

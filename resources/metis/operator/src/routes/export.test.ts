@@ -131,6 +131,49 @@ describe('GET /v1/admin/export.xlsx', () => {
     )
     expect(res.status).toBe(400)
   })
+
+  it('E9: streams 6-sheet excom_pack Board Pack XLSX with EUR FX and zero PII', async () => {
+    const store = memoryStore()
+    await store.upsertSeat({
+      device_id: 'dev-pack-1',
+      seat_hash: 'h',
+      os: 'darwin',
+      app_version: '2.2.0',
+      first_seen: NOW - 5 * 86_400_000,
+      last_seen: NOW,
+      country: 'FR',
+      city: 'Paris',
+      region: 'IDF',
+      lat: 48.85,
+      lon: 2.35,
+      last_index_at: null,
+      hostname: 'Board-Private-Laptop',
+      sso_email: 'secret.exec@amaris.test',
+      license: 'licensed',
+      approval: 'approved',
+      license_jti: null
+    })
+    const res = await handleRequest(
+      new Request('https://operator.test/v1/admin/export.xlsx?table=excom_pack&days=30'),
+      env(),
+      { access: ownerAccess },
+      { store, now: NOW }
+    )
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    expect(res.headers.get('content-disposition')).toContain('metis-operator-excom_pack-')
+    const bytes = await readAll(res)
+    const text = new TextDecoder().decode(bytes)
+    expect(text).toContain('Executive Summary')
+    expect(text).toContain('BU Scorecard')
+    expect(text).toContain('Countries')
+    expect(text).toContain('AI Unit Economics')
+    expect(text).toContain('Retention Cohorts')
+    expect(text).toContain('Fleet Versions')
+    expect(text).toContain('EUR')
+    expect(text).not.toContain('secret.exec@amaris.test')
+    expect(text).not.toContain('Board-Private-Laptop')
+  })
 })
 
 describe('export read-cost rate limit (security review, medium)', () => {

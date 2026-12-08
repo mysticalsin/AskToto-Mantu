@@ -20,7 +20,7 @@ export function MantuLogo({
 }): JSX.Element {
   const markHeight = size * (105 / 330)
   return (
-    <div className="flex select-none flex-col items-center" style={{ width: size }}>
+    <div className="flex select-none flex-col items-center">
       <div style={{ width: size, height: markHeight, overflow: 'hidden' }}>
         <img
           src={logoUrl}
@@ -35,7 +35,7 @@ export function MantuLogo({
       </div>
       {tagline && (
         <p
-          className="m-0 mt-1 select-none text-center font-ui text-[color:var(--color-ink-3)]"
+          className="m-0 mt-1 select-none whitespace-nowrap text-center font-ui text-[color:var(--color-ink-3)]"
           style={{ fontSize: Math.max(10, size * 0.06) }}
         >
           Audacious ideas, Delivered beyond

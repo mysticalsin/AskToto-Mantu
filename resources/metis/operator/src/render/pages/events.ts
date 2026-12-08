@@ -26,7 +26,11 @@ export function renderEvents(data: DashboardPayload, _ctx: RenderCtx): string {
       </tr>`
     })
     .join('')
-  return `${pageHeader({ title: 'Events', subtitle: 'Everything the fleet reported, newest first.' })}
+  return `${pageHeader({
+    title: 'Events',
+    subtitle: 'Everything the fleet reported, newest first.',
+    action: `<div class="export-actions"><a class="tool" href="/v1/admin/export.csv?table=events" download>Export CSV</a><a class="tool" href="/v1/admin/export.xlsx?table=events" download>Export XLSX</a></div>`
+  })}
     <article class="card pad-b10">
       <p class="eyebrow">Events</p>
       <input class="search-bar" id="events-search" type="search" placeholder="Search events, computers, SSO, country…" autocomplete="off">

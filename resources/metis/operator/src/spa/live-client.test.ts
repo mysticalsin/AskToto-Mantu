@@ -109,10 +109,20 @@ describe('liveStatusText', () => {
 })
 
 describe('badgeCountsFromSnapshot', () => {
-  it('maps notices to the notifications badge and leaves licenses/connectors out entirely', () => {
+  it('maps notices to the notifications badge when badges object is absent', () => {
     const counts = badgeCountsFromSnapshot({ generation: 1, liveSeats: 4, notices: 3 })
     expect(counts).toEqual({ notifications: 3 })
     expect('licenses' in counts).toBe(false)
     expect('connectors' in counts).toBe(false)
+  })
+
+  it('returns live licenses, notifications, and connectors counts from snap.badges (E11)', () => {
+    const counts = badgeCountsFromSnapshot({
+      generation: 2,
+      liveSeats: 8,
+      notices: 5,
+      badges: { licenses: 2, notifications: 4, connectors: 1 }
+    })
+    expect(counts).toEqual({ licenses: 2, notifications: 4, connectors: 1 })
   })
 })

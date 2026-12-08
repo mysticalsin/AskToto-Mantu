@@ -72,6 +72,19 @@ describe('validateSettingValue', () => {
     for (const c of ['CAD', 'EUR', 'USD', 'GBP', 'CHF']) expect(validateSettingValue('currency', c)).toBe(c)
     expect(validateSettingValue('currency', 'JPY')).not.toBe('JPY')
   })
+  it('usdToCurrencyRate, targetAdoptionPct, targetHabitualPct, dormantThresholdDays validate ranges', () => {
+    expect(validateSettingValue('usdToCurrencyRate', 0.92)).toBe(0.92)
+    expect(validateSettingValue('usdToCurrencyRate', 0)).not.toBe(0)
+    expect(validateSettingValue('usdToCurrencyRate', -1)).not.toBe(-1)
+    expect(validateSettingValue('targetAdoptionPct', 60)).toBe(60)
+    expect(validateSettingValue('targetAdoptionPct', 0)).not.toBe(0)
+    expect(validateSettingValue('targetAdoptionPct', 101)).not.toBe(101)
+    expect(validateSettingValue('targetHabitualPct', 30)).toBe(30)
+    expect(validateSettingValue('targetHabitualPct', 1.5)).not.toBe(1.5)
+    expect(validateSettingValue('dormantThresholdDays', 14)).toBe(14)
+    expect(validateSettingValue('dormantThresholdDays', 6)).not.toBe(6)
+    expect(validateSettingValue('dormantThresholdDays', 91)).not.toBe(91)
+  })
   it('dailyTokenBudgetPerSeat: integer 0 to 50000000 or null', () => {
     expect(validateSettingValue('dailyTokenBudgetPerSeat', null)).toBeNull()
     expect(validateSettingValue('dailyTokenBudgetPerSeat', 50_000_000)).toBe(50_000_000)
@@ -104,12 +117,26 @@ describe('readOperatorSettings / writeOperatorSettingsPatch (node:sqlite D1 shim
     const result = await writeOperatorSettingsPatch(db, { hourlyRate: 65, currency: 'CAD' }, 'owner@example.test', NOW)
     expect(result.ok).toBe(true)
     if (!result.ok) throw new Error('unreachable')
-    expect(result.values).toEqual({ ...DEFAULT_OPERATOR_SETTINGS, hourlyRate: 65, currency: 'CAD' })
+    expect(result.values).toEqual({
+      ...DEFAULT_OPERATOR_SETTINGS,
+      hourlyRate: 65,
+      currency: 'CAD',
+      usdToCurrencyRate: 1.38
+    })
     expect(result.settingsVersion).toBe(NOW)
 
-    const later = await writeOperatorSettingsPatch(db, { density: 'compact' }, 'owner@example.test', NOW + 1000)
+    const later = await writeOperatorSettingsPatch(
+      db,
+      { density: 'compact', usdToCurrencyRate: 1.4, targetAdoptionPct: 75, targetHabitualPct: 40, dormantThresholdDays: 21 },
+      'owner@example.test',
+      NOW + 1000
+    )
     if (!later.ok) throw new Error('unreachable')
     expect(later.values.hourlyRate).toBe(65) // untouched key survives a later partial patch
+    expect(later.values.usdToCurrencyRate).toBe(1.4)
+    expect(later.values.targetAdoptionPct).toBe(75)
+    expect(later.values.targetHabitualPct).toBe(40)
+    expect(later.values.dormantThresholdDays).toBe(21)
     expect(later.settingsVersion).toBe(NOW + 1000)
   })
 
@@ -126,6 +153,53 @@ describe('readOperatorSettings / writeOperatorSettingsPatch (node:sqlite D1 shim
     await writeOperatorSettingsPatch(db, { currency: 'EUR' }, 'owner@example.test', NOW)
     const result = await readOperatorSettings(db)
     expect(result.values.hourlyRate).toBeNull()
+  })
+
+  it('resets stale usdToCurrencyRate to the new currency default when switching currency without an explicit rate', async () => {
+    const db = sqliteD1(freshSettingsDb())
+    // Store EUR with explicit 0.92 FX rate
+    const first = await writeOperatorSettingsPatch(
+      db,
+      { currency: 'EUR', usdToCurrencyRate: 0.92 },
+      'owner@example.test',
+      NOW
+    )
+    expect(first.ok).toBe(true)
+    if (!first.ok) throw new Error('unreachable')
+    expect(first.values.currency).toBe('EUR')
+    expect(first.values.usdToCurrencyRate).toBe(0.92)
+
+    // Switch to USD without specifying usdToCurrencyRate -> must reset from stale 0.92 to 1.00
+    const switchedUsd = await writeOperatorSettingsPatch(db, { currency: 'USD' }, 'owner@example.test', NOW + 1000)
+    expect(switchedUsd.ok).toBe(true)
+    if (!switchedUsd.ok) throw new Error('unreachable')
+    expect(switchedUsd.values.currency).toBe('USD')
+    expect(switchedUsd.values.usdToCurrencyRate).toBe(1.0)
+
+    // Switch to GBP without specifying usdToCurrencyRate -> must reset to 0.79
+    const switchedGbp = await writeOperatorSettingsPatch(db, { currency: 'GBP' }, 'owner@example.test', NOW + 2000)
+    expect(switchedGbp.ok).toBe(true)
+    if (!switchedGbp.ok) throw new Error('unreachable')
+    expect(switchedGbp.values.currency).toBe('GBP')
+    expect(switchedGbp.values.usdToCurrencyRate).toBe(0.79)
+
+    // Explicit usdToCurrencyRate alongside currency change is respected
+    const customCad = await writeOperatorSettingsPatch(
+      db,
+      { currency: 'CAD', usdToCurrencyRate: 1.42 },
+      'owner@example.test',
+      NOW + 3000
+    )
+    expect(customCad.ok).toBe(true)
+    if (!customCad.ok) throw new Error('unreachable')
+    expect(customCad.values.currency).toBe('CAD')
+    expect(customCad.values.usdToCurrencyRate).toBe(1.42)
+
+    // Re-patching the same currency without usdToCurrencyRate preserves the custom rate
+    const sameCur = await writeOperatorSettingsPatch(db, { currency: 'CAD' }, 'owner@example.test', NOW + 4000)
+    expect(sameCur.ok).toBe(true)
+    if (!sameCur.ok) throw new Error('unreachable')
+    expect(sameCur.values.usdToCurrencyRate).toBe(1.42)
   })
 })
 
@@ -242,11 +316,11 @@ describe('GET/PATCH /v1/admin/settings.json', () => {
 
     it('a mixed PATCH containing the budget key writes nothing for a non-owner', async () => {
       const { res, db } = await patchBudget(adminAccess, 'owner@example.test', {
-        currency: 'EUR',
+        currency: 'USD',
         dailyTokenBudgetPerSeat: 500
       })
       expect(res.status).toBe(403)
-      expect((await readOperatorSettings(db)).values.currency).toBe('USD')
+      expect((await readOperatorSettings(db)).values.currency).toBe('EUR')
     })
 
     it('owner may change it', async () => {

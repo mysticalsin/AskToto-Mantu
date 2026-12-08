@@ -22,6 +22,7 @@ import {
 } from 'electron'
 import { join, dirname, resolve } from 'node:path'
 import { applyLowSpecChromiumSwitches } from './low-spec-switches'
+import { registerAppTray } from './tray/tray-registry'
 import {
   applyLocalSpeakerNameResolution as applyLocalSpeakerNameResolutionWithDeps,
   refineLiveSavedSpeakersWithPyAnnote as refineLiveSavedSpeakersWithPyAnnoteWithDeps
@@ -5539,8 +5540,7 @@ function createTray(): void {
     buildTrayInStages<Electron.NativeImage, Menu>({
       loadIcon: (time) => loadPresizedTrayIcon(nativeImage, iconPaths, process.platform, time),
       create: (img) => {
-        tray = new Tray(img)
-      },
+        tray = new Tray(img); registerAppTray(tray, img) },
       decorate(img) {
         if (!tray) return
         const emptyIcon = img.isEmpty()

@@ -32,7 +32,7 @@ function Emit-Snapshot($status, $s) {
   $o = [ordered]@{
     status = $status; pid = $null; bundleId = $null; processStartMs = $null; windowId = $null; role = $null
     subrole = $null; token = $null; secure = $false; editable = $false; terminal = $false; valueHash = $null
-    valueLength = $null; valueTooLarge = $false; selection = $null
+    valueLength = $null; valueTooLarge = $false; selection = $null; caretRect = $null
   }
   if ($null -ne $s) { foreach ($k in @($o.Keys)) { if ($s.ContainsKey($k)) { $o[$k] = $s[$k] } } }
   Emit $o
@@ -262,6 +262,24 @@ public static class MetisWin {
       } finally { CloseHandle(token); }
     } finally { CloseHandle(h); }
   }
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
+  [StructLayout(LayoutKind.Sequential)] public struct GUITHREADINFO { public int cbSize; public int flags; public IntPtr hwndActive; public IntPtr hwndFocus; public IntPtr hwndCapture; public IntPtr hwndMenuOwner; public IntPtr hwndMoveSize; public IntPtr hwndCaret; public RECT rcCaret; }
+  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint idThread, ref GUITHREADINFO lpgui);
+  [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hWnd, ref POINT lpPoint);
+  public static int[] CaretRect(uint threadId) {
+    if (threadId == 0) return null;
+    GUITHREADINFO info = new GUITHREADINFO();
+    info.cbSize = Marshal.SizeOf(typeof(GUITHREADINFO));
+    if (!GetGUIThreadInfo(threadId, ref info)) return null;
+    if (info.hwndCaret == IntPtr.Zero) return null;
+    int w = info.rcCaret.Right - info.rcCaret.Left;
+    int h = info.rcCaret.Bottom - info.rcCaret.Top;
+    if (h <= 0 || w < 0) return null;
+    POINT pt = new POINT { X = info.rcCaret.Left, Y = info.rcCaret.Top };
+    if (!ClientToScreen(info.hwndCaret, ref pt)) return null;
+    return new int[] { pt.X, pt.Y, w, h };
+  }
   public static uint SendUnits(string units) {
     INPUT[] inputs = new INPUT[units.Length * 2];
     for (int i = 0; i < units.Length; i++) {
@@ -357,9 +375,9 @@ function Get-Pattern($element, $pattern) {
 }
 
 # The field's text and selection through TextPattern (preferred: offsets are coherent) or ValuePattern. Never output.
-function Read-Field($element) {
+function Read-Field($element, [uint32]$fgThreadId = 0) {
   $r = @{
-    text = $null; selection = $null; tooLarge = $false; readOnly = $false; hasValue = $false; hasText = $false
+    text = $null; selection = $null; caretRect = $null; tooLarge = $false; readOnly = $false; hasValue = $false; hasText = $false
     textOnly = $false; rangeReadOnly = $false
   }
   $tp = Get-Pattern $element ([System.Windows.Automation.TextPattern]::Pattern)
@@ -383,6 +401,15 @@ function Read-Field($element) {
         $loc = $pre.GetText($MaxValueChars + 1).Length
         $len = $sels[0].GetText($MaxValueChars + 1).Length
         if ($loc + $len -le $text.Length) { $r.selection = @{ location = [int]$loc; length = [int]$len } }
+        try {
+          $rects = $sels[0].GetBoundingRectangles()
+          if ($null -ne $rects -and $rects.Length -ge 4) {
+            $rx = [double]$rects[0]; $ry = [double]$rects[1]; $rw = [double]$rects[2]; $rh = [double]$rects[3]
+            if (-not [double]::IsNaN($rx) -and -not [double]::IsNaN($ry) -and $rw -ge 0 -and $rh -gt 0) {
+              $r.caretRect = @{ x = $rx; y = $ry; width = $rw; height = $rh; unit = 'px' }
+            }
+          }
+        } catch { }
       }
     } elseif ($null -ne $vp) {
       $text = [string]$vp.Current.Value
@@ -390,6 +417,22 @@ function Read-Field($element) {
       $r.text = $text
     }
   } catch { $r.text = $null; $r.selection = $null }
+  if ($null -eq $r.caretRect -and $fgThreadId -gt 0) {
+    try {
+      $guiCaret = [MetisWin]::CaretRect($fgThreadId)
+      if ($null -ne $guiCaret -and $guiCaret.Length -eq 4) {
+        $r.caretRect = @{ x = [double]$guiCaret[0]; y = [double]$guiCaret[1]; width = [double]$guiCaret[2]; height = [double]$guiCaret[3]; unit = 'px' }
+      }
+    } catch { }
+  }
+  if ($null -eq $r.caretRect) {
+    try {
+      $br = $element.Current.BoundingRectangle
+      if (-not $br.IsEmpty -and $br.Width -gt 0 -and $br.Height -gt 0 -and -not [double]::IsInfinity($br.X) -and -not [double]::IsInfinity($br.Y)) {
+        $r.caretRect = @{ x = [double]$br.X; y = [double]$br.Y; width = [double]$br.Width; height = [double]$br.Height; unit = 'px' }
+      }
+    } catch { }
+  }
   return $r
 }
 
@@ -413,7 +456,7 @@ function Resolve-Focus() {
   $fg = [MetisWin]::GetForegroundWindow()
   if ($fg -eq [IntPtr]::Zero) { return @{ kind = 'no_focus' } }
   [uint32]$fgPid = 0
-  [void][MetisWin]::GetWindowThreadProcessId($fg, [ref]$fgPid)
+  $fgThreadId = [MetisWin]::GetWindowThreadProcessId($fg, [ref]$fgPid)
   $own = [MetisWin]::IntegrityRid([uint32][System.Diagnostics.Process]::GetCurrentProcess().Id)
   $target = [MetisWin]::IntegrityRid($fgPid)
   if ($target -lt 0 -or ($own -ge 0 -and $target -gt $own)) { return @{ kind = 'permission'; pid = [int]$fgPid } }
@@ -454,7 +497,7 @@ function Resolve-Focus() {
     role = $role; subrole = $null; token = $token
     secure = [bool]$info.IsPassword
     editable = $false; terminal = [bool]$terminal
-    valueHash = $null; valueLength = $null; valueTooLarge = $false; selection = $null; text = $null; opaque = $false
+    valueHash = $null; valueLength = $null; valueTooLarge = $false; selection = $null; caretRect = $null; text = $null; opaque = $false
     rangeReadOnly = $false
   }
   # A field that names itself a password is secure even when the app does not set IsPassword.
@@ -463,9 +506,10 @@ function Resolve-Focus() {
     if ($label.Length -le 160 -and $label -match '(?i)pass(word|code|phrase)|\bpin\b|secret|\bcvv\b|security code|card number') { $s.secure = $true }
   }
   if ($s.secure) { return $s }   # a password field is never read
-  $f = Read-Field $element
+  $f = Read-Field $element $fgThreadId
   $s.valueTooLarge = $f.tooLarge
   $s.selection = $f.selection
+  $s.caretRect = $f.caretRect
   if ($null -ne $f.text) {
     $s.text = $f.text
     $s.valueHash = Sha256Hex $f.text

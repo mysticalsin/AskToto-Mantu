@@ -13,6 +13,7 @@ import {
   isCircleRestWrongSlab,
   minimizedCircleRestBounds,
   overlayOrbRestIsCircle,
+  overlayUsesGlassOrb,
   overlayUsesObsidianOrb,
   overlayUsesJarvisOrb,
   overlayUsesThinkingOrb,
@@ -43,10 +44,11 @@ function readAppSurface(): string {
 describe('orb selection persist + Bar-only law', () => {
   it('default Circle rest is jakub thinking-orb; garbage parses to jakub', () => {
     expect(DEFAULT_OVERLAY_ORB_STYLE).toBe('jakub')
-    expect(OVERLAY_ORB_STYLES).toEqual(['bar', 'jakub', 'obsidian'])
+    expect(OVERLAY_ORB_STYLES).toEqual(['bar', 'jakub', 'obsidian', 'glass'])
     expect(parseOverlayOrbStyle(undefined)).toBe('jakub')
     expect(parseOverlayOrbStyle('nope')).toBe('jakub')
     expect(parseOverlayOrbStyle('obsidian')).toBe('obsidian')
+    expect(parseOverlayOrbStyle('glass')).toBe('glass')
     expect(parseOverlayOrbStyle('jakub')).toBe('jakub')
     expect(parseOverlayOrbStyle('bar')).toBe('bar')
   })
@@ -54,22 +56,31 @@ describe('orb selection persist + Bar-only law', () => {
   it('Hide and Island never show a circle even if the orb style is set', () => {
     expect(overlayOrbRestIsCircle('hide', 'jakub')).toBe(false)
     expect(overlayOrbRestIsCircle('island', 'obsidian')).toBe(false)
+    expect(overlayOrbRestIsCircle('hide', 'glass')).toBe(false)
+    expect(overlayOrbRestIsCircle('island', 'glass')).toBe(false)
     expect(overlayOrbRestIsCircle('bar', 'jakub')).toBe(true)
     expect(overlayOrbRestIsCircle('bar', 'obsidian')).toBe(true)
+    expect(overlayOrbRestIsCircle('bar', 'glass')).toBe(true)
     expect(overlayOrbRestIsCircle('bar', 'bar')).toBe(false)
     expect(overlayUsesJarvisOrb('bar', 'obsidian')).toBe(true)
     expect(overlayUsesJarvisOrb('bar', 'jakub')).toBe(false)
+    expect(overlayUsesJarvisOrb('bar', 'glass')).toBe(false)
     expect(overlayUsesJarvisOrb('bar', 'bar')).toBe(false)
     expect(overlayUsesJarvisOrb('hide', 'obsidian')).toBe(false)
+    expect(overlayUsesGlassOrb('bar', 'glass')).toBe(true)
+    expect(overlayUsesGlassOrb('bar', 'jakub')).toBe(false)
+    expect(overlayUsesGlassOrb('hide', 'glass')).toBe(false)
     expect(overlayUsesThinkingOrb('bar', 'jakub')).toBe(true)
     expect(overlayUsesThinkingOrb('bar', 'bar')).toBe(true)
     expect(overlayUsesThinkingOrb('bar', 'obsidian')).toBe(false)
+    expect(overlayUsesThinkingOrb('bar', 'glass')).toBe(false)
     expect(overlayUsesObsidianOrb('bar', 'obsidian')).toBe(true)
     expect(overlayUsesObsidianOrb('bar', 'jakub')).toBe(false)
     expect(overlayUsesObsidianOrb('hide', 'obsidian')).toBe(false)
-    expect(OVERLAY_ORB_PICKER_CARDS).toEqual(['jakub', 'obsidian'])
+    expect(OVERLAY_ORB_PICKER_CARDS).toEqual(['jakub', 'obsidian', 'glass'])
     expect(overlayOrbPickerSelected('jakub')).toBe('jakub')
     expect(overlayOrbPickerSelected('obsidian')).toBe('obsidian')
+    expect(overlayOrbPickerSelected('glass')).toBe('glass')
     expect(overlayOrbPickerSelected('bar')).toBe('jakub')
     expect(overlayShowsBarRestPicker('bar')).toBe(true)
     expect(overlayShowsBarRestPicker('hide')).toBe(false)

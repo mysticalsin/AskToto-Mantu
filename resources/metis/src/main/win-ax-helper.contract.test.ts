@@ -110,7 +110,8 @@ describe('the script speaks the macOS helper JSON (G24 parity)', () => {
     valueHash: HASH,
     valueLength: 3,
     valueTooLarge: false,
-    selection: { location: 3, length: 0 }
+    selection: { location: 3, length: 0 },
+    caretRect: null
   }
 
   it('accepts a Windows snapshot and a permission/no_focus answer with null fields', () => {

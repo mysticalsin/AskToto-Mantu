@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { guardFormulaInjection, type ExportColumn, type ExportRow } from './tables'
-import { buildXlsxStream, colLetter, crc32, excelSerialDate } from './xlsx'
+import { buildMultiSheetXlsx, buildXlsxStream, colLetter, crc32, excelSerialDate } from './xlsx'
 
 /** Tiny STORED-only ZIP reader, authoritative via the central directory (real crc/size even for the
  *  streaming worksheet entry, whose local header intentionally carries zeros - see xlsx.ts's doc
@@ -184,5 +184,37 @@ describe('buildXlsxStream', () => {
     expect(rowMatches).toHaveLength(20_001) // header + 20000 data rows
     expect(sheet).toContain('<autoFilter ref="A1:D20001"/>')
     expect(elapsedMs).toBeLessThan(10_000)
+  })
+})
+
+describe('buildMultiSheetXlsx (E9 Board Pack)', () => {
+  it('builds a valid 6-sheet OOXML workbook with matching CRC-32, distinct sheet refs, and formula guards', () => {
+    const sheets = [
+      { name: 'Executive Summary', headers: ['Metric', 'Value'], rows: [['Currency', 'EUR'], ['FX Rate', 0.92]] },
+      { name: 'BU Scorecard', headers: ['BU', 'Adoption %'], rows: [['Pre-Sales', 72.5], ['=EVIL()', 0]] },
+      { name: 'Countries', headers: ['Country', 'Active'], rows: [['FR', 40]] },
+      { name: 'AI Unit Economics', headers: ['Provider', 'Spend'], rows: [['anthropic', 12.45]] },
+      { name: 'Retention Cohorts', headers: ['Week', 'W0 %'], rows: [['Wk 09-01', 100]] },
+      { name: 'Fleet Versions', headers: ['Version', 'Seats'], rows: [['2.2.0', 50]] }
+    ]
+    const buf = buildMultiSheetXlsx(sheets, { now: new Date('2026-09-06T14:00:00Z') })
+    const files = readStoredZip(buf)
+    const names = [...files.keys()]
+    for (let i = 1; i <= 6; i++) {
+      expect(names).toContain(`xl/worksheets/sheet${i}.xml`)
+    }
+    const workbook = new TextDecoder().decode(files.get('xl/workbook.xml'))
+    expect(workbook).toContain('name="Executive Summary" sheetId="1" r:id="rId1"')
+    expect(workbook).toContain('name="Fleet Versions" sheetId="6" r:id="rId6"')
+    const rels = new TextDecoder().decode(files.get('xl/_rels/workbook.xml.rels'))
+    expect(rels).toContain('Id="rId6" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet6.xml"')
+    expect(rels).toContain('Id="rId7" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"')
+    const contentTypes = new TextDecoder().decode(files.get('[Content_Types].xml'))
+    expect(contentTypes).toContain('/xl/worksheets/sheet6.xml')
+    const sheet1 = new TextDecoder().decode(files.get('xl/worksheets/sheet1.xml'))
+    expect(sheet1).toContain('tabSelected="1"')
+    const sheet2 = new TextDecoder().decode(files.get('xl/worksheets/sheet2.xml'))
+    expect(sheet2).not.toContain('tabSelected="1"')
+    expect(sheet2).toContain("'=EVIL()")
   })
 })

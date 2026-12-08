@@ -24,7 +24,11 @@ export function renderAudit(data: DashboardPayload, _ctx: RenderCtx): string {
         title: 'No audit rows yet.',
         description: 'Every action you take here will appear in this list.'
       })
-  return `${pageHeader({ title: 'Audit', subtitle: 'Every admin action, in order.' })}
+  return `${pageHeader({
+    title: 'Audit',
+    subtitle: 'Every admin action, in order.',
+    action: `<div class="export-actions"><a class="tool" href="/v1/admin/export.csv?table=audit" download>Export CSV</a><a class="tool" href="/v1/admin/export.xlsx?table=audit" download>Export XLSX</a></div>`
+  })}
     <article class="card pad-b10">
       <p class="eyebrow">Audit</p>
       ${body}

@@ -47,6 +47,53 @@ export const DICTATION_CHORD_DEFAULTS: { mac: VoiceChordToken[]; win: VoiceChord
 export const DICTATION_INSERT_MODES = ['auto', 'type'] as const
 export type DictationInsertMode = (typeof DICTATION_INSERT_MODES)[number]
 
+export const DICTATION_HUD_STYLES = ['pill', 'caret', 'edge', 'glass', 'slit'] as const
+export type DictationHudStyle = (typeof DICTATION_HUD_STYLES)[number]
+
+export const DICTATION_PILL_LAYOUTS = ['glass', 'compact', 'minimal'] as const
+export type DictationPillLayout = (typeof DICTATION_PILL_LAYOUTS)[number]
+
+export const GLASS_ORB_TINTS = ['clear', 'violet', 'blue', 'mint', 'amber', 'pink', 'graphite'] as const
+export type GlassOrbTint = (typeof GLASS_ORB_TINTS)[number]
+
+export const GLASS_ORB_SIZES = ['small', 'medium', 'large'] as const
+export type GlassOrbSize = (typeof GLASS_ORB_SIZES)[number]
+
+/** Edge placement for the Screen Edge dictation strip (right edge stays reserved for Live Coach). */
+export const DICTATION_EDGE_SIDES = ['bottom', 'left'] as const
+export type DictationEdgeSide = (typeof DICTATION_EDGE_SIDES)[number]
+
+export const DICTATION_POLISH_LEVELS = ['verbatim', 'clean', 'polished'] as const
+export type DictationPolishLevel = (typeof DICTATION_POLISH_LEVELS)[number]
+
+export const SmartLinkSchema = z.object({
+  trigger: z.string().trim().min(1).max(60),
+  label: z.string().trim().min(1).max(80),
+  url: z.string().trim().min(1).max(500)
+})
+export type SmartLinkRule = z.infer<typeof SmartLinkSchema>
+
+export const VoiceSnippetSchema = z.object({
+  trigger: z.string().trim().min(1).max(60),
+  expansion: z.string().trim().min(1).max(1000)
+})
+export type VoiceSnippetRule = z.infer<typeof VoiceSnippetSchema>
+
+export const PolishLevelsSchema = z.object({
+  chat: z.enum(DICTATION_POLISH_LEVELS).default('clean'),
+  email: z.enum(DICTATION_POLISH_LEVELS).default('polished'),
+  code: z.enum(DICTATION_POLISH_LEVELS).default('verbatim'),
+  default: z.enum(DICTATION_POLISH_LEVELS).default('clean')
+})
+export type DictationPolishLevels = z.infer<typeof PolishLevelsSchema>
+
+export const DEFAULT_POLISH_LEVELS: DictationPolishLevels = {
+  chat: 'clean',
+  email: 'polished',
+  code: 'verbatim',
+  default: 'clean'
+}
+
 export const DictationSettingsSchema = z.object({
   /** `null` follows the build default (QA on, release per DICTATION_RELEASE_DEFAULT_ON). */
   enabled: z.boolean().nullable().default(null),
@@ -87,7 +134,49 @@ export const DictationSettingsSchema = z.object({
    * Apps where the words are pasted instead of typed (slow typing: Office on Windows, terminals). Empty by default; see
    * dictation-app-rules.ts for what an entry is. The insert mode "never paste" overrides it.
    */
-  pasteInApps: z.preprocess(normalizePasteApps, z.array(z.string())).default([])
+  pasteInApps: z.preprocess(normalizePasteApps, z.array(z.string())).default([]),
+  /** Active dictation presence style: Bottom Pill, Caret Dot, Screen Edge, Glass Orb, or Bezel Slit. */
+  hudStyle: z.enum(DICTATION_HUD_STYLES).default('pill'),
+  /** Layout variant when `hudStyle` is `pill`. */
+  hudPillLayout: z.enum(DICTATION_PILL_LAYOUTS).default('glass'),
+  /** Optical tint for Glass Orb presence (Bar orb or Dictation HUD). */
+  hudGlassTint: z.enum(GLASS_ORB_TINTS).default('violet'),
+  /** Diameter preset for Glass Orb dictation HUD. */
+  hudGlassSize: z.enum(GLASS_ORB_SIZES).default('medium'),
+  /** Resting opacity (0.35-1.0) for Glass Orb presence. */
+  hudGlassIdleOpacity: z.number().min(0.35).max(1).default(0.85),
+  /** Screen edge side when `hudStyle` is `edge`. */
+  hudEdgeSide: z.enum(DICTATION_EDGE_SIDES).default('bottom'),
+  /** Optional display id pinning the indicator to a specific monitor (`null` follows active window). */
+  hudDisplayId: z.string().nullable().default(null),
+  /** Optional compact Screen Edge Dock pill while a meeting is being recorded. */
+  meetingEdgeDock: z.boolean().default(false),
+  /** Live micro-activity glyph in the macOS menu bar while listening or recording. */
+  menuBarActivityGlyph: z.boolean().default(true),
+  /** Subtle caret-side confirmation toast when a manual correction is auto-learned. */
+  memoryWhisper: z.boolean().default(true),
+  /** Non-activating paste recovery hint when direct insertion is blocked by an app or Secure Input. */
+  pasteRecoveryHint: z.boolean().default(true),
+  /** Automatically pause active media playback on dictation start and resume on stop. */
+  mediaAutoPause: z.boolean().default(false),
+  /** Surface audio clipping, noisy-room SNR, and clamshell mic fallback warnings in the HUD. */
+  audioHealthAlerts: z.boolean().default(true),
+  /** Context-aware spacing, mid-sentence lowercase continuation, and terminal period repair. */
+  smartSpacing: z.boolean().default(true),
+  /** Per-app-category polish level (`verbatim`, `clean`, `polished`). */
+  polishLevels: PolishLevelsSchema.default(DEFAULT_POLISH_LEVELS),
+  /** Optional sign-off appended for polished email dictations when requested. */
+  emailSignOff: z.string().max(120).default(''),
+  /** Highlight text in any app and speak a transform command to replace it in place. */
+  selectionTransform: z.boolean().default(true),
+  /** Spoken trigger phrases that expand into Markdown links. */
+  smartLinks: z.array(SmartLinkSchema).max(50).default([]),
+  /** Spoken trigger phrases that expand into reusable text snippets. */
+  voiceSnippets: z.array(VoiceSnippetSchema).max(50).default([]),
+  /** Crash recovery for interrupted dictation clips + 1-click re-transcribe with another model/language. */
+  clipRecovery: z.boolean().default(true),
+  /** Personal WPM and time-saved insights strip feeding into adoption ROI. */
+  voiceInsights: z.boolean().default(true)
 })
 export type DictationSettings = z.infer<typeof DictationSettingsSchema>
 
@@ -101,7 +190,28 @@ export const DEFAULT_DICTATION_SETTINGS: DictationSettings = {
   rememberText: false,
   language: DICTATION_LANGUAGE_AUTO,
   insertMode: 'auto',
-  pasteInApps: []
+  pasteInApps: [],
+  hudStyle: 'pill',
+  hudPillLayout: 'glass',
+  hudGlassTint: 'violet',
+  hudGlassSize: 'medium',
+  hudGlassIdleOpacity: 0.85,
+  hudEdgeSide: 'bottom',
+  hudDisplayId: null,
+  meetingEdgeDock: false,
+  menuBarActivityGlyph: true,
+  memoryWhisper: true,
+  pasteRecoveryHint: true,
+  mediaAutoPause: false,
+  audioHealthAlerts: true,
+  smartSpacing: true,
+  polishLevels: { ...DEFAULT_POLISH_LEVELS },
+  emailSignOff: '',
+  selectionTransform: true,
+  smartLinks: [],
+  voiceSnippets: [],
+  clipRecovery: true,
+  voiceInsights: true
 }
 
 /** Whether dictation is on for this build and profile. Pure: the caller names the build. */

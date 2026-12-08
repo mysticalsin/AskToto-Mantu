@@ -14,7 +14,7 @@ import { field, geoBar, kpiCard, MISSING } from './_shared'
 
 function renderPeopleStrip(rows: ProfileRow[], liveCount: number): string {
   if (!rows.length) {
-    return '<div class="empty">No seats yet. A heartbeat writes city from request.cf and lands here.</div>'
+    return '<div class="empty">No seats yet. A heartbeat records region from sign-in and lands here.</div>'
   }
   const body = rows
     .map((r) => {
@@ -115,7 +115,7 @@ function renderRealtimeGeo(data: DashboardPayload): string {
         ${
           regionRows
             ? `<table data-geo-table="regions"><thead><tr><th>Region</th><th>Country</th><th>Count</th><th>Sessions</th><th>Avg</th></tr></thead><tbody>${regionRows}</tbody></table>`
-            : '<div class="empty">No region yet. Next heartbeat writes request.cf.region.</div>'
+            : '<div class="empty">No region yet. Next heartbeat records region from sign-in.</div>'
         }
       </div>
       <div data-geo-pane="countries" hidden>
@@ -136,13 +136,17 @@ export function renderRealtime(data: DashboardPayload, ctx: RenderCtx): string {
   const liveEventsBody = freshEvents.length
     ? `<div id="rt-stream">${renderEvents(freshEvents, data.now)}</div>`
     : '<div class="empty">No live events in the last 30 min. A fresh heartbeat lands here.</div>'
-  return `${pageHeader({ title: 'Realtime', subtitle: 'Live seats, the world map and events, refreshed every 5 seconds.' })}
+  return `${pageHeader({
+    title: 'Realtime',
+    subtitle: 'Live seats, the world map and events, refreshed every 5 seconds.',
+    action: `<span class="ov-updated-pill" data-live-updated>Live</span>`
+  })}
     ${renderWorldMap(data, ctx.theme)}
     <div class="rt-live" data-rt-live-strip>
-      ${kpiCard({ title: 'Seats 30m', value: String(data.roi.seats30m), sub: 'unique seats last 30 min', spark: bklitLiveLineChart(k.liveSeries, { id: 'rt-live', unitLabel: 'heartbeats', ariaLabel: 'Live seat telemetry stream' }) })}
-      ${kpiCard({ title: 'Live', value: String(data.roi.liveSeats), sub: 'seats online now · heartbeat < 2 min', pill: '<span class="live">live</span>', spark: '' })}
+      ${kpiCard({ title: 'Seats 30m', value: String(data.roi.seats30m), sub: 'unique seats last 30 min', spark: bklitLiveLineChart(k.liveSeries, { id: 'rt-live', unitLabel: 'heartbeats', ariaLabel: 'Live seat telemetry stream' }), liveKey: 'seats30m' })}
+      ${kpiCard({ title: 'Live', value: String(data.roi.liveSeats), sub: 'seats online now · heartbeat < 2 min', pill: '<span class="live">live</span>', spark: '', liveKey: 'liveSeats' })}
       <article class="card activity-feed pad-b10" data-live-feed>
-        <p class="eyebrow">Live events · ${freshEvents.length}</p>
+        <p class="eyebrow" data-live-events-heading>Live events · ${freshEvents.length}</p>
         ${liveEventsBody}
       </article>
     </div>
@@ -152,7 +156,7 @@ export function renderRealtime(data: DashboardPayload, ctx: RenderCtx): string {
       ${
         data.profiles.length
           ? renderPeopleStrip(data.profiles, liveSeats.length)
-          : '<div class="empty">No seats yet. Heartbeat writes city from request.cf.</div>'
+          : '<div class="empty">No seats yet. Heartbeat records region from sign-in.</div>'
       }
     </article>`
 }

@@ -197,4 +197,46 @@ describe('dictation HUD stays unloaded while idle', () => {
     expect(() => hud.send({ type: 'cues', enabled: false })).not.toThrow()
     expect(made).toHaveLength(1)
   })
+
+  it('toggles click-through off ONLY while meetingDock or whisper is active and restores click-through on dismiss', () => {
+    const hud = make()
+    hud.show()
+    const win = made[0]!
+    expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
+
+    hud.send({
+      type: 'whisper',
+      whisper: { heard: 'metis', written: 'Métis', undoId: 'u1' }
+    })
+    expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
+
+    hud.send({ type: 'whisper', whisper: null })
+    expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
+
+    hud.send({
+      type: 'meetingDock',
+      dock: { active: true, paused: false, elapsedSec: 12, speaker: 'me', level: 0.4 }
+    })
+    expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
+
+    hud.send({ type: 'meetingDock', dock: null })
+    expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
+  })
+
+  it('configurePresentation stores live style without spawning an idle window', () => {
+    const hud = make()
+    hud.configurePresentation({
+      presentation: {
+        style: 'glass',
+        pillLayout: 'glass',
+        glassTint: 'mint',
+        glassSize: 'large',
+        glassIdleOpacity: 0.75,
+        edgeSide: 'bottom'
+      },
+      displayId: '2',
+      menuBarActivityGlyph: true
+    })
+    expect(made).toHaveLength(0)
+  })
 })

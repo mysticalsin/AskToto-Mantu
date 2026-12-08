@@ -22,6 +22,16 @@ const HEX_HASH = /^[0-9a-f]{64}$/
 /** Swift's JSONEncoder omits a nil optional instead of writing null, so an absent key is null here. */
 const nul = <T extends z.ZodType>(type: T) => type.nullish().transform((value) => value ?? null)
 
+export const CaretRectSchema = z.object({
+  x: z.number().finite(),
+  y: z.number().finite(),
+  width: z.number().finite().nonnegative(),
+  height: z.number().finite().positive(),
+  unit: z.enum(['dip', 'px']).default('dip')
+})
+
+export type AxCaretRect = z.infer<typeof CaretRectSchema>
+
 const SnapshotSchema = z.object({
   status: z.enum(['ok', 'permission', 'no_focus']),
   pid: nul(z.number().int().positive()),
@@ -37,10 +47,13 @@ const SnapshotSchema = z.object({
   valueHash: nul(z.string().regex(HEX_HASH)),
   valueLength: nul(z.number().int().nonnegative()),
   valueTooLarge: z.boolean(),
-  selection: nul(z.object({ location: z.number().int().nonnegative(), length: z.number().int().nonnegative() }))
+  selection: nul(z.object({ location: z.number().int().nonnegative(), length: z.number().int().nonnegative() })),
+  caretRect: nul(CaretRectSchema)
 })
 
-export type AxFocusSnapshot = z.infer<typeof SnapshotSchema>
+export type AxFocusSnapshot = Omit<z.infer<typeof SnapshotSchema>, 'caretRect'> & {
+  caretRect?: z.infer<typeof CaretRectSchema> | null
+}
 
 export const AX_REFUSAL_REASONS = [
   'secure_field',

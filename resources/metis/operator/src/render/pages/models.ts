@@ -1,7 +1,7 @@
 /**
  * Models page (M2-0412): the owner picks a provider + model per capability, every Métis app fetches
  * and enforces this document. Every admin sees the current policy and its audit history read-only;
- * only the configured owner (`OWNER_EMAILS`) sees the edit form — `PUT /v1/admin/model-policy.json`
+ * only the configured owner (`OWNER_EMAILS`) sees the edit form: `PUT /v1/admin/model-policy.json`
  * itself is the enforcement boundary (a non-owner PUT is refused with 403), this just hides a form
  * the request would be rejected anyway.
  *
@@ -29,7 +29,7 @@ function fallbacksText(fallbacks: { provider: string; model: string }[]): string
 
 function capabilityReadRow(cap: ModelPolicyCapability, policy: ModelPolicyDocument | null): string {
   const entry = policy?.capabilities[cap]
-  const value = entry ? `${esc(entry.provider)} / ${esc(entry.model)}` : '<span class="muted">Not managed — this app\'s local defaults apply</span>'
+  const value = entry ? `${esc(entry.provider)} / ${esc(entry.model)}` : '<span class="muted">Not managed: this app\'s local defaults apply</span>'
   const fallbacks = entry && entry.fallbacks.length ? `<div class="muted">Fallbacks: ${esc(fallbacksText(entry.fallbacks))}</div>` : ''
   return `<div class="rule"><h3>${esc(MODEL_POLICY_CAPABILITY_LABELS[cap])}</h3><p>${value}</p>${fallbacks}</div>`
 }
@@ -45,9 +45,9 @@ function capabilityEditRow(cap: ModelPolicyCapability, policy: ModelPolicyDocume
 }
 
 function localSpeechPackLabel(value: LocalSpeechPackPolicy): string {
-  if (value === 'required') return 'Required — managed download starts automatically'
-  if (value === 'blocked') return 'Blocked — no onboarding card or download'
-  return 'Offered — automatic onboarding download'
+  if (value === 'required') return 'Required: managed download starts automatically'
+  if (value === 'blocked') return 'Blocked: no onboarding card or download'
+  return 'Offered: automatic onboarding download'
 }
 
 function localSpeechPackReadRow(policy: ModelPolicyDocument | null): string {
@@ -83,7 +83,7 @@ function historyTable(history: { ts: number; actor: string; action: string; deta
 
 /** Vanilla, no build step: this string is emitted as-is inside the page's own `<script nonce>`, never
  *  passed through esbuild/tsc, so it stays deliberately plain (var/function, no arrow chains) and
- *  self-contained — see this module's doc comment for why it does not go through operator/client/. */
+ *  self-contained (see this module's doc comment for why it does not go through operator/client/). */
 function editFormScript(nonce: string): string {
   return `<script nonce="${esc(nonce)}">(function () {
   var form = document.getElementById('model-policy-form');

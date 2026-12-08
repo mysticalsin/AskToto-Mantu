@@ -26,7 +26,7 @@ function renderSourceFilter(): string {
 
 function renderLicenseGenerateForm(): string {
   return `<form class="key-form license-gen" data-license-generate method="post" action="/v1/admin/licenses/generate" autocomplete="off">
-      <p class="sub muted">Pick how long it stays active. Paste the once-string into Métis → Settings → Operator → Operator license. Shown once. last4 after that.</p>
+      <p class="sub muted">Pick how long it stays active. Paste the one-time code into Métis → Settings → Operator → Operator license. Shown once; key ending only after that.</p>
       <div class="row">
         <label>Active for
           <select name="days" required>
@@ -41,7 +41,7 @@ function renderLicenseGenerateForm(): string {
       </div>
     </form>
     <div class="license-once" hidden data-license-once>
-      <p class="sub">Copy this once. It will not be shown again.</p>
+      <p class="sub">Copy this one-time code now. It will not be shown again.</p>
       <input data-license-once-value readonly spellcheck="false" />
       <button type="button" class="primary" data-license-once-copy>Copy</button>
     </div>`
@@ -69,7 +69,7 @@ function renderLicenseGenerate(data: DashboardPayload): string {
   return `${renderLicenseGenerateForm()}
     ${
       issued
-        ? `<table data-issued-licenses><thead><tr><th>Last4</th><th>Duration</th><th>Expires</th><th>Source</th><th>Status</th><th></th></tr></thead><tbody>${issued}</tbody></table>`
+        ? `<table data-issued-licenses><thead><tr><th>Key ending</th><th>Duration</th><th>Expires</th><th>Source</th><th>Status</th><th></th></tr></thead><tbody>${issued}</tbody></table>`
         : '<div class="empty">No Operator licenses generated yet.</div>'
     }`
 }
@@ -105,14 +105,14 @@ function renderLicensesTable(data: DashboardPayload): string {
     .join('')
   return `${renderSourceFilter()}
     <table><thead><tr><th>Computer</th><th>SSO email</th><th>License</th><th>Source</th><th>Approval</th><th>OS</th><th>Version</th><th></th></tr></thead><tbody>${body}</tbody></table>
-    <div class="sub muted pad-b8">The owner approves a seat or the seat activates an Operator license. Revoke still stops platform keys. last4 only. Never a raw key.</div>`
+    <div class="sub muted pad-b8">The owner approves a seat or the seat activates an Operator license. Revoke still stops platform keys. Key ending only, never a raw key.</div>`
 }
 
 export function renderLicenses(data: DashboardPayload, _ctx: RenderCtx): string {
   return `${pageHeader({
     title: 'Licenses',
     subtitle: 'A seat may use vault keys and connectors when it is approved or holds an active license. Revoke always wins.',
-    action: `<div class="row"><button class="tool" type="button" data-seats-rescan>Rescan valid seats</button><button class="danger" type="button" data-seats-reset>Reset seats</button></div>`
+    action: `<div class="export-actions"><a class="tool" href="/v1/admin/export.csv?table=licenses" download>Export CSV</a><a class="tool" href="/v1/admin/export.xlsx?table=licenses" download>Export XLSX</a><button class="tool" type="button" data-seats-rescan>Rescan valid seats</button><button class="danger" type="button" data-seats-reset>Reset seats</button></div>`
   })}
     <article class="card pad-b10">
       <p class="eyebrow">Generate license</p>

@@ -12,20 +12,30 @@
  * holds the capture host; every other permission is refused. Main accepts events only from this window's top frame.
  */
 import { BrowserWindow, screen, session, type IpcMainEvent } from 'electron'
-import { DICTATION_HUD_IPC, type DictationHudCommand, type DictationHudEvent } from '@shared/dictation-hud'
+import {
+  DICTATION_HUD_IPC,
+  hudLevel,
+  type DictationHudCommand,
+  type DictationHudEvent,
+  type DictationHudPresentation
+} from '@shared/dictation-hud'
 import { registerDictationHudIpc } from '../ipc/dictation-hud-ipc'
 import { devToolsEnabled } from '../dev-env'
 import {
   HUD_ALWAYS_ON_TOP_LEVEL,
   HUD_WINDOW_SIZE,
   hudPlacement,
-  hudWindowSpec
+  hudPlacementForStyle,
+  hudWindowSpec,
+  type CaretRect,
+  type HudPlacementOptions
 } from '../features/dictation-capture/hud-geometry'
 import { clampToDisplays } from '@shared/display-target'
 import { windowPolicy } from '@shared/window-layering'
 import { placeWindowOn } from '../display-target'
 import type { HudPort } from '../features/dictation-capture/capture-host'
 import { hudBackgroundThrottleAllowed, hudKeepsWarmRenderer } from '../lifecycle/idle-chromium'
+import { createMenuBarActivityController, type MenuBarActivityController } from '../tray/menu-bar-activity'
 
 export interface DictationHudWindowOptions {
   platform?: NodeJS.Platform
@@ -37,15 +47,33 @@ export interface DictationHudWindowOptions {
   micWanted(): boolean
   /** Work area of the display Métis is set to show on (bottom centre of it). Default: the display under the pointer. */
   workArea?(): { x: number; y: number; width: number; height: number }
+  /** Optional display ID pin (from `voiceActions.dictation.hudDisplayId`). */
+  displayId?(): string | null
+  /** Optional placement context (style, glassSize, edgeSide, caretRect, fieldRect). */
+  placementOptions?(): Partial<HudPlacementOptions>
+  /** Optional live menu bar activity glyph controller (macOS). */
+  menuBarActivity?: MenuBarActivityController
   warn?(message: string): void
+}
+
+export interface HudPresentationConfig {
+  readonly presentation?: DictationHudPresentation
+  readonly displayId?: string | null
+  readonly placementOptions?: Partial<HudPlacementOptions>
+  readonly menuBarActivityGlyph?: boolean
 }
 
 export interface DictationHudWindow extends HudPort {
   /** Warm the hidden window only when METIS_PERF_IDLE_HUD_OFF is exactly `1`. Otherwise the first show creates it. */
   prepare(): void
+  /** Update presentation, display pin, placement options, and menu bar glyph live without spawning an idle window. */
+  configurePresentation(config: HudPresentationConfig): void
+  /** Update the latest caret/field rect hint for Caret Dot placement. */
+  setCaretAnchor?(caretRect: CaretRect | null, fieldRect?: CaretRect | null): void
 }
 
-const LIVE_HUD_COMMANDS = new Set(['arm', 'open', 'seal', 'cancel', 'view'])
+const LIVE_HUD_COMMANDS = new Set(['arm', 'open', 'seal', 'cancel', 'view', 'whisper', 'pasteHint', 'meetingDock'])
+const CACHED_IDLE_COMMANDS = new Set(['cues', 'presentation'])
 
 /**
  * Commands waiting for a page that has not loaded. A disarm before load drops an arm that never
@@ -76,6 +104,20 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
   let stopWatchingScreen: (() => void) | null = null
   const pending: DictationHudCommand[] = []
   const listeners = new Set<(event: DictationHudEvent) => void>()
+  let lastPresentation: DictationHudPresentation | null = null
+  let liveDisplayId: string | null | undefined = undefined
+  let livePlacementOptions: Partial<HudPlacementOptions> = {}
+  let lastCaretRect: CaretRect | null = null
+  let lastFieldRect: CaretRect | null = null
+  let dockActive = false
+  let whisperActive = false
+  const activity = opts.menuBarActivity ?? createMenuBarActivityController({ platform, enabled: false })
+
+  const syncMouseEvents = (current: BrowserWindow | null): void => {
+    if (!current || current.isDestroyed()) return
+    const interactive = dockActive || whisperActive
+    current.setIgnoreMouseEvents(!interactive)
+  }
 
   const trusted = (event: IpcMainEvent): boolean => {
     const current = win
@@ -91,6 +133,7 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
 
   const onEvent = (event: DictationHudEvent): void => {
     if (event.type === 'ready') loaded = true
+    if (event.type === 'frame') activity.pushLevel(hudLevel(event.samples))
     for (const listener of [...listeners]) {
       try {
         listener(event)
@@ -98,24 +141,52 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
         /* a listener's failure must not reach the page */
       }
     }
-    if (event.type === 'ready') flush()
+    if (event.type === 'ready') flush(true)
   }
   const unregister = registerDictationHudIpc({ trusted, onEvent })
 
-  const flush = (): void => {
+  const flush = (replayPresentation = false): void => {
     const current = win
     if (!current || current.isDestroyed() || !loaded) return
-    for (const command of pending.splice(0)) current.webContents.send(DICTATION_HUD_IPC.command, command)
+    const queued = pending.splice(0)
+    if (replayPresentation && lastPresentation && !queued.some((c) => c.type === 'presentation')) {
+      current.webContents.send(DICTATION_HUD_IPC.command, {
+        type: 'presentation',
+        presentation: lastPresentation
+      })
+    }
+    for (const command of queued) current.webContents.send(DICTATION_HUD_IPC.command, command)
   }
 
-  /** Bottom centre of the target display's work area, then held wholly inside one display (F11). */
+  /** Target display's work area (pinned display ID > opts.workArea > cursor display), clamped inside one display (F11). */
   const placedRect = (): ReturnType<typeof clampToDisplays> => {
-    // The display's work area, not a hit test of the pointer against work areas: a pointer in the menu bar or
-    // over the taskbar is outside every work area and used to fall back to the first (primary) display.
-    const area = opts.workArea?.() ?? screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
-    const rect = hudPlacement([area], { x: area.x, y: area.y })
+    const displays = screen.getAllDisplays()
+    const pinnedId = liveDisplayId !== undefined ? liveDisplayId : (opts.displayId?.() ?? null)
+    const pinnedDisplay = pinnedId ? displays.find((d) => String(d.id) === pinnedId) : undefined
+    const cursorDisplay = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+    const area = pinnedDisplay?.workArea ?? opts.workArea?.() ?? cursorDisplay.workArea
+    const scaleFactor = pinnedDisplay?.scaleFactor ?? cursorDisplay.scaleFactor ?? 1
+    const extra = { ...opts.placementOptions?.(), ...livePlacementOptions }
+    const style = extra?.style ?? lastPresentation?.style
+    const useExtended = Boolean(
+      dockActive || (style && style !== 'pill') || extra?.caretRect || lastCaretRect || extra?.magneticOffset
+    )
+    const rect = useExtended
+      ? hudPlacementForStyle([area], { x: area.x, y: area.y }, {
+          style,
+          pillLayout: extra?.pillLayout ?? lastPresentation?.pillLayout,
+          glassSize: extra?.glassSize ?? lastPresentation?.glassSize,
+          edgeSide: extra?.edgeSide ?? lastPresentation?.edgeSide,
+          caretRect: extra?.caretRect ?? lastCaretRect,
+          fieldRect: extra?.fieldRect ?? lastFieldRect,
+          scaleFactor,
+          platform,
+          magneticOffset: extra?.magneticOffset,
+          meetingDockActive: dockActive || extra?.meetingDockActive
+        })
+      : hudPlacement([area], { x: area.x, y: area.y })
     const home = screen.getDisplayMatching(rect)
-    return clampToDisplays(rect, screen.getAllDisplays(), home)
+    return clampToDisplays(rect, displays, home)
   }
 
   const place = (current: BrowserWindow): void => {
@@ -218,18 +289,63 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
     prepare() {
       if (hudKeepsWarmRenderer()) create(false)
     },
+    configurePresentation(config) {
+      if ('displayId' in config) liveDisplayId = config.displayId ?? null
+      if (config.placementOptions) livePlacementOptions = { ...livePlacementOptions, ...config.placementOptions }
+      if (typeof config.menuBarActivityGlyph === 'boolean') activity.setEnabled(config.menuBarActivityGlyph)
+      if (config.presentation) {
+        lastPresentation = config.presentation
+        if (win && !win.isDestroyed()) {
+          if (loaded) {
+            win.webContents.send(DICTATION_HUD_IPC.command, {
+              type: 'presentation',
+              presentation: config.presentation
+            })
+          }
+          if (win.isVisible()) place(win)
+        }
+      } else if (win && !win.isDestroyed() && win.isVisible()) {
+        place(win)
+      }
+    },
+    setCaretAnchor(caretRect, fieldRect = null) {
+      lastCaretRect = caretRect
+      lastFieldRect = fieldRect
+      if (win && !win.isDestroyed() && win.isVisible() && lastPresentation?.style === 'caret') {
+        place(win)
+      }
+    },
     ready: () => Boolean(win && !win.isDestroyed() && loaded),
     send(command) {
+      if (command.type === 'presentation') {
+        lastPresentation = command.presentation
+        if (win && !win.isDestroyed() && win.isVisible()) place(win)
+      } else if (command.type === 'meetingDock') {
+        dockActive = Boolean(command.dock?.active)
+        if (dockActive) activity.setState('meeting')
+        else activity.reset()
+        syncMouseEvents(win)
+        if (win && !win.isDestroyed() && win.isVisible()) place(win)
+      } else if (command.type === 'whisper') {
+        whisperActive = command.whisper !== null
+        syncMouseEvents(win)
+      } else if (command.type === 'view') {
+        if (command.view.state === 'listening' || command.view.state === 'starting') activity.setState('listening')
+        else if (command.view.state === 'thinking' || command.view.state === 'inserting') activity.setState('processing')
+        else if (command.view.state === 'failed') activity.setState('error')
+        else activity.reset()
+      }
       const alive = Boolean(win && !win.isDestroyed())
       const live = LIVE_HUD_COMMANDS.has(command.type)
       if (!alive && !live && !hudKeepsWarmRenderer()) {
-        if (command.type === 'cues') {
+        if (CACHED_IDLE_COMMANDS.has(command.type)) {
           pending.push(command)
           if (pending.length > 16) pending.splice(0, pending.length - 16)
         }
         return
       }
       create(live)
+      syncMouseEvents(win)
       if (win && !win.isDestroyed()) setThrottle(win, live || win.isVisible())
       if (!loaded) {
         const next = commandsWaitingForHud(pending, command)
@@ -254,8 +370,12 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
       if (platform === 'win32' && !current.isDestroyed()) place(current)
     },
     hide() {
+      activity.reset()
+      dockActive = false
+      whisperActive = false
       if (!win || win.isDestroyed()) return
       if (hudKeepsWarmRenderer()) {
+        win.setIgnoreMouseEvents(true)
         setThrottle(win, false)
         if (win.isVisible()) win.hide()
         return
@@ -274,6 +394,7 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
     dispose() {
       if (disposed) return
       disposed = true
+      activity.reset()
       unregister()
       stopWatchingScreen?.()
       listeners.clear()

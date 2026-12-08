@@ -20,6 +20,7 @@ import { CloudSpeechSection } from './CloudSpeechSection'
 import { SpeechSlotControl } from './SpeechSlotControl'
 import { MicLevelMeter } from './MicLevelMeter'
 import { DictationSection } from './DictationSection'
+import { VoiceInsightsStrip } from './VoiceInsightsStrip'
 import { LiveTranslationRow } from './LiveTranslationRow'
 import { VocabCorrectionsTextarea, VocabSuggestions } from './AudioVocab'
 import { ProactiveControlsSection } from './ProactiveControlsSection'
@@ -480,6 +481,7 @@ export function AudioTab({
         )}
       </Section>
       <DictationSection settings={settings} patch={patch} />
+      <VoiceInsightsStrip settings={settings} />
       <ProactiveControlsSection settings={settings} patch={patch} />
       <Section title="Listen to" desc="Whose audio Métis transcribes during a meeting." notice="privacy" icon={Mic}>
         <div className="mb-2">

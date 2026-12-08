@@ -23,14 +23,21 @@ import {
   HUD_MAX_TURN_MS,
   HUD_OPEN_DEADLINE_MS,
   HUD_SAMPLE_RATE,
+  type AudioHealthWarning,
   type DictationHudCommand,
   type DictationHudEvent,
-  type HudFailureReason
+  type DictationHudPresentation,
+  type HudActionKind,
+  type HudFailureReason,
+  type MeetingEdgeDockState,
+  type MemoryWhisperPayload,
+  type PasteHintPayload
 } from '@shared/dictation-hud'
 import type {
   DictationCaptureFailure,
   DictationCaptureHost,
-  DictationCaptureSink
+  DictationCaptureSink,
+  DictationCaretRect
 } from '../dictation'
 import { PcmTurnBuffer } from './pcm-turn'
 import {
@@ -45,6 +52,14 @@ export interface HudPort {
   prepare?(): void
   /** Dictation went off: whatever was kept ready for it can go. */
   idle?(): void
+  /** Update live presentation, display pin, and menu bar glyph settings without waking an idle window. */
+  configurePresentation?(config: {
+    readonly presentation?: DictationHudPresentation
+    readonly displayId?: string | null
+    readonly menuBarActivityGlyph?: boolean
+  }): void
+  /** Update the caret anchor rect for Caret Dot placement. */
+  setCaretAnchor?(caretRect: DictationCaretRect | null): void
   /** The page has loaded and can take commands. */
   ready(): boolean
   send(command: DictationHudCommand): void
@@ -92,6 +107,8 @@ export interface DictationCaptureHostDeps {
    * off until fixture text matches a whole-utterance decode.
    */
   preDecode?: boolean
+  /** Optional handler for interactive HUD clicks (dock-pause, dock-bookmark, dock-stop, undo-whisper). */
+  onHudAction?(action: HudActionKind, id?: string): void
 }
 
 type Phase = 'opening' | 'recording' | 'sealing' | 'recognizing'
@@ -263,6 +280,12 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
       if (cues !== null) deps.hud.send({ type: 'cues', enabled: cues })
       return
     }
+    if (event.type === 'action') {
+      if (event.action === 'undo-whisper') deps.hud.send({ type: 'whisper', whisper: null })
+      deps.onHudAction?.(event.action, event.id)
+      sink?.onHudAction?.(event.action, event.id)
+      return
+    }
     if (!t) return
     if (event.turnId !== t.id) return
     switch (event.type) {
@@ -279,6 +302,9 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
         const before = t.buffer.samples
         if (t.buffer.push(event.sequence, event.samples) === 'invalid') return
         t.frames = event.sequence + 1
+        if (t.phase === 'opening' || t.phase === 'recording') {
+          sink?.onAudioFrame?.(event.samples)
+        }
         if (!t.cursor || (t.phase !== 'opening' && t.phase !== 'recording')) return
         const stored = t.buffer.samples - before
         if (stored <= 0) return
@@ -467,6 +493,19 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
     configure(options) {
       if (options.enabled) deps.hud.prepare?.()
       else deps.hud.idle?.()
+      if (
+        options.presentation !== undefined ||
+        options.displayId !== undefined ||
+        options.menuBarActivityGlyph !== undefined
+      ) {
+        deps.hud.configurePresentation?.({
+          ...(options.presentation ? { presentation: options.presentation } : {}),
+          ...(options.displayId !== undefined ? { displayId: options.displayId } : {}),
+          ...(options.menuBarActivityGlyph !== undefined
+            ? { menuBarActivityGlyph: options.menuBarActivityGlyph }
+            : {})
+        })
+      }
       const wantCues = options.cues === true
       if (options.enabled && wantCues !== (cues ?? false)) deps.hud.send({ type: 'cues', enabled: wantCues })
       if (options.enabled) cues = wantCues
@@ -476,6 +515,42 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
       // Turning the warm hold (or dictation itself) off closes a microphone that is open only for it. A window that was
       // never created has nothing to close, and asking it would create one.
       if (!turn && deps.hud.ready() && ((wasWarm && next === 0) || !options.enabled)) deps.hud.send({ type: 'release' })
+    },
+
+    setCaretAnchor(caretRect) {
+      if (disposed) return
+      deps.hud.setCaretAnchor?.(caretRect)
+    },
+
+    sendAudioWarning(warning: AudioHealthWarning | null) {
+      if (disposed) return
+      if (warning === null && !deps.hud.ready()) return
+      deps.hud.send({ type: 'audioWarning', warning })
+    },
+
+    sendPasteHint(hint: PasteHintPayload | null) {
+      if (disposed) return
+      if (hint === null && !deps.hud.ready()) return
+      if (hint !== null) deps.hud.show()
+      deps.hud.send({ type: 'pasteHint', hint })
+    },
+
+    sendWhisper(whisper: MemoryWhisperPayload | null) {
+      if (disposed) return
+      if (whisper === null && !deps.hud.ready()) return
+      if (whisper !== null) deps.hud.show()
+      deps.hud.send({ type: 'whisper', whisper })
+    },
+
+    sendMeetingDock(dock: MeetingEdgeDockState | null) {
+      if (disposed) return
+      if (dock?.active) {
+        deps.hud.show()
+        deps.hud.send({ type: 'meetingDock', dock })
+        return
+      }
+      if (deps.hud.ready()) deps.hud.send({ type: 'meetingDock', dock: null })
+      if (!turn && armTimer === null) deps.hud.hide()
     },
 
     dispose() {

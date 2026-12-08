@@ -9,7 +9,16 @@
  * This file is types only. The host is built outside this feature (src/main/features/dictation-capture), so no module
  * of the dictation feature opens a microphone itself.
  */
+import type {
+  AudioHealthWarning,
+  DictationHudPresentation,
+  HudActionKind,
+  MeetingEdgeDockState,
+  MemoryWhisperPayload,
+  PasteHintPayload
+} from '@shared/dictation-hud'
 import type { DictationStatus } from '@shared/dictation-status'
+import type { DictationCaretRect } from './dictation-ports'
 
 /** Why a capture could not start or broke. Machine reasons only. */
 export type DictationCaptureFailure =
@@ -33,6 +42,10 @@ export interface DictationCaptureSink {
   nothing(turnId: string, reason: DictationCaptureEmpty): void
   /** The person (Escape) or the system (the focused app changed) asked to abandon the turn. */
   abandon(why: 'escape' | 'focus'): void
+  /** Live 16 kHz mono PCM frame for audio health monitoring and crash-recovery clip buffering. */
+  onAudioFrame?(samples: Float32Array): void
+  /** Interactive HUD button click (whisper undo or meeting edge dock controls). */
+  onHudAction?(action: HudActionKind, id?: string): void
 }
 
 export interface DictationCaptureHost {
@@ -63,10 +76,28 @@ export interface DictationCaptureHost {
   /** The session's status changed: draw it (or hide the indicator on idle). Fixed copy only. */
   show(status: DictationStatus): void
   /**
-   * Dictation is on (`enabled`, so the host can get its window ready ahead of the first press) and how long to keep the
-   * microphone warm between dictations (`warmMs`; 0 keeps it closed whenever the key is up) and whether the indicator
-   * plays its short start, stop and error sounds (`cues`; absent means no sounds).
+   * Dictation is on (`enabled`, so the host can get its window ready ahead of the first press), how long to keep the
+   * microphone warm between dictations (`warmMs`; 0 keeps it closed whenever the key is up), cue sounds (`cues`),
+   * and live HUD presentation / multi-display / menu bar activity configuration.
    */
-  configure(options: { readonly enabled: boolean; readonly warmMs: number; readonly cues?: boolean }): void
+  configure(options: {
+    readonly enabled: boolean
+    readonly warmMs: number
+    readonly cues?: boolean
+    readonly presentation?: DictationHudPresentation
+    readonly displayId?: string | null
+    readonly menuBarActivityGlyph?: boolean
+    readonly meetingEdgeDock?: boolean
+  }): void
+  /** Update the caret anchor rect for Caret Dot placement. */
+  setCaretAnchor?(caretRect: DictationCaretRect | null): void
+  /** Show or clear a live audio-health warning badge in the HUD. */
+  sendAudioWarning?(warning: AudioHealthWarning | null): void
+  /** Show or clear a non-activating paste recovery hint in the HUD. */
+  sendPasteHint?(hint: PasteHintPayload | null): void
+  /** Show or clear a caret-side correction whisper toast in the HUD. */
+  sendWhisper?(whisper: MemoryWhisperPayload | null): void
+  /** Show or hide the optional Meeting Screen Edge Dock strip. */
+  sendMeetingDock?(dock: MeetingEdgeDockState | null): void
   dispose(): void
 }

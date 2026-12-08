@@ -33,11 +33,15 @@ function renderProfiles(rows: ProfileRow[], osFilter?: string): string {
 }
 
 export function renderSessions(data: DashboardPayload, _ctx: RenderCtx): string {
-  return `${pageHeader({ title: 'Sessions', subtitle: 'Seat sessions built from heartbeats, asks and recaps.' })}
+  return `${pageHeader({
+    title: 'Sessions',
+    subtitle: 'Seat sessions built from heartbeats, asks and recaps.',
+    action: `<div class="export-actions"><a class="tool" href="/v1/admin/export.csv?table=sessions" download>Export CSV</a><a class="tool" href="/v1/admin/export.xlsx?table=sessions" download>Export XLSX</a></div>`
+  })}
     <article class="card pad-b10" data-sessions>
       <p class="eyebrow">Sessions</p>
       <input class="search-bar" id="sessions-search" type="search" placeholder="Search city, device, computer…" autocomplete="off">
-      <div class="sub muted pad-b8">Real seats. City from request.cf. usage-import filtered. Idle is last seen, not missing.</div>
+      <div class="sub muted pad-b8">Real seats. Region from sign-in. usage-import filtered. Idle is last seen, not missing.</div>
       ${renderProfiles(data.profiles)}
       <div id="sessions-empty" class="empty" hidden>No matching sessions.</div>
     </article>

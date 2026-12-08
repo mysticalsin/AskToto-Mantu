@@ -1,6 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import { DICTATION_HUD_WORKLET_NAME, DICTATION_HUD_WORKLET_SRC } from './worklet-src'
-import { METER_BARS, PreRollRing, failureForError, meterBars, viewLabel } from './hud-model'
+import {
+  CARET_DOTS,
+  GLASS_PILL_BARS,
+  METER_BARS,
+  PreRollRing,
+  SLIT_SEGMENTS,
+  caretMicroDots,
+  failureForError,
+  formatElapsedClock,
+  formatMemoryWhisper,
+  formatPasteHint,
+  gaussianWaveformBars,
+  meterBars,
+  slitSegments,
+  viewLabel
+} from './hud-model'
 
 const frame = (v: number): Float32Array => new Float32Array(1024).fill(v)
 
@@ -44,13 +59,41 @@ describe('PreRollRing', () => {
   })
 })
 
-describe('meterBars', () => {
+describe('meterBars and resonant presence visual models', () => {
   it('maps the newest levels to bar heights, silent bars staying visible', () => {
     expect(meterBars([])).toEqual(new Array(METER_BARS).fill(0.15))
     const bars = meterBars([0, 0, 0, 0, 0, 0.5, 1])
     expect(bars).toHaveLength(METER_BARS)
     expect(bars.at(-1)).toBe(1)
     expect(bars.at(-2)).toBeCloseTo(0.58, 1)
+  })
+
+  it('computes 15-bar Gaussian bell waveform peaking in the middle for uniform input', () => {
+    const wave = gaussianWaveformBars(new Array(GLASS_PILL_BARS).fill(0.9))
+    expect(wave).toHaveLength(GLASS_PILL_BARS)
+    expect(wave[7]!).toBeGreaterThan(wave[0]!)
+    expect(wave[7]!).toBeGreaterThan(wave[14]!)
+  })
+
+  it('computes 8 audio-reactive caret micro-dots and 17 bezel slit segments', () => {
+    const quiet = caretMicroDots(0, 0)
+    const loud = caretMicroDots(0.95, 0.4)
+    expect(quiet).toHaveLength(CARET_DOTS)
+    expect(loud).toHaveLength(CARET_DOTS)
+    expect(Math.max(...loud)).toBeGreaterThan(Math.max(...quiet))
+
+    const slit = slitSegments([0.2, 0.6, 0.8])
+    expect(slit).toHaveLength(SLIT_SEGMENTS)
+    expect(slit.every((v) => v >= 0.18 && v <= 1)).toBe(true)
+  })
+
+  it('formats tabular elapsed clock, memory whisper, and paste recovery hint without em dashes', () => {
+    expect(formatElapsedClock(0)).toBe('00:00')
+    expect(formatElapsedClock(75)).toBe('01:15')
+    expect(formatElapsedClock(3665)).toBe('1:01:05')
+    expect(formatMemoryWhisper({ heard: 'amarys', written: 'Amaris' })).toBe('amarys -> Amaris')
+    expect(formatPasteHint({ shortcut: 'Cmd+V' })).toBe('Copied. Press Cmd+V')
+    expect(formatPasteHint({ shortcut: 'Ctrl+V' })).toBe('Copied. Press Ctrl+V')
   })
 })
 

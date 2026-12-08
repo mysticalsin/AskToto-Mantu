@@ -488,7 +488,7 @@ describe('profiles hostname and SSO email', () => {
     expect(seats[0]?.sso_email).toBe('admin@example.test')
   })
 
-  it('uses an em dash when hostname or email is missing, never invented people', async () => {
+  it('uses a plain dash (no em dash) when hostname or email is missing, never invented people', async () => {
     const store = memoryStore()
     const req = await signedRequest('/v1/heartbeat', JSON.stringify({ os: 'win', appVersion: '1.8.2' }))
     expect((await handleRequest(req, env(), {}, { store, now: NOW })).status).toBe(200)
@@ -498,7 +498,8 @@ describe('profiles hostname and SSO email', () => {
       { access: ownerAccess },
       { store, now: NOW }
     ).then((r) => r.text())
-    expect(html).toContain('—')
+    expect(html).toContain('>-<')
+    expect(html).not.toContain('—')
     expect(html).not.toContain('Jane Doe')
     expect(html).not.toContain('visitor@')
     const seats = await store.listSeats()

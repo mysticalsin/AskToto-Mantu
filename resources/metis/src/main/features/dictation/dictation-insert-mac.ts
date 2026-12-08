@@ -145,7 +145,7 @@ export function targetFromSnapshot(snapshot: AxFocusSnapshot | null, observedAtM
     secure: false,
     observedAtMs
   }
-  return { kind: 'target', target }
+  return { kind: 'target', target, ...(snapshot.caretRect ? { caretRect: snapshot.caretRect } : {}) }
 }
 
 type HelperRequest = Parameters<AxHelperClient['insert']>[0]

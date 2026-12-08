@@ -1,6 +1,8 @@
 /**
  * The dictation HUD's pure logic: the short pre-roll the page keeps while the microphone is warm, the level meter's
- * bars, the words for each state and what a failed getUserMedia means. No DOM, so it is unit-tested.
+ * bars (classic 7-bar, 15-bar Gaussian bell waveform, 8 caret aperture micro-dots, 17 bezel-slit segments),
+ * formatting helpers for memory whispers, paste recovery hints, and meeting dock clocks, and error mapping.
+ * No DOM, so every function is directly unit-tested.
  */
 import {
   HUD_ARM_AUDIO_MS,
@@ -8,7 +10,9 @@ import {
   HUD_SAMPLE_RATE,
   type DictationHudView,
   type HudFailureReason,
-  type HudViewState
+  type HudViewState,
+  type MemoryWhisperPayload,
+  type PasteHintPayload
 } from '@shared/dictation-hud'
 
 /**
@@ -77,6 +81,10 @@ export class PreRollRing {
 }
 
 export const METER_BARS = 7
+export const GLASS_PILL_BARS = 15
+export const CARET_DOTS = 8
+export const SLIT_SEGMENTS = 17
+export const SPINNER_DOTS = 7
 
 /** Bar heights (0.15..1) from a rolling level history, newest on the right, so the meter reads as a waveform. */
 export function meterBars(history: readonly number[], bars = METER_BARS): number[] {
@@ -86,6 +94,69 @@ export function meterBars(history: readonly number[], bars = METER_BARS): number
     out.push(Math.round((0.15 + 0.85 * Math.min(1, Math.max(0, level))) * 100) / 100)
   }
   return out
+}
+
+/**
+ * 15-bar Gaussian bell waveform driven by the 64 ms RMS `hudLevel` stream (R3 & R4 Meeting Edge Dock).
+ * Peaks gently toward the center so quiet speech reads smoothly without harsh flat edges.
+ */
+export function gaussianWaveformBars(history: readonly number[], bars = GLASS_PILL_BARS): number[] {
+  const out: number[] = []
+  const center = (bars - 1) / 2
+  const sigma = bars / 3.4
+  for (let i = 0; i < bars; i++) {
+    const raw = history[history.length - bars + i] ?? 0
+    const clamped = Math.min(1, Math.max(0, raw))
+    const dist = (i - center) / sigma
+    const envelope = Math.exp(-0.5 * dist * dist)
+    const weighted = clamped * (0.45 + 0.55 * envelope)
+    out.push(Math.round((0.14 + 0.86 * weighted) * 100) / 100)
+  }
+  return out
+}
+
+/** 8 audio-reactive micro-dot scales (0.45..1.45) arranged around the 16x16 Caret Dot aperture (R2). */
+export function caretMicroDots(level: number, phase = 0, count = CARET_DOTS): number[] {
+  const energy = Math.min(1, Math.max(0, Number.isFinite(level) ? level : 0))
+  const out: number[] = []
+  for (let i = 0; i < count; i++) {
+    const angle = (i / count) * Math.PI * 2 + phase
+    const wave = 0.5 + 0.5 * Math.sin(angle * 2)
+    const scale = 0.55 + energy * (0.45 + 0.45 * wave)
+    out.push(Math.round(scale * 100) / 100)
+  }
+  return out
+}
+
+/** 17 micro-segment intensities (0.18..1) for the 68x3 bottom-bezel hairline slit (R4). */
+export function slitSegments(history: readonly number[], count = SLIT_SEGMENTS): number[] {
+  return gaussianWaveformBars(history, count).map((v) => Math.round(Math.min(1, Math.max(0.18, v)) * 100) / 100)
+}
+
+/** Tabular clock string (`00:00` or `1:02:05`) for the Meeting Screen Edge Dock (R4). */
+export function formatElapsedClock(seconds: number): string {
+  const safe = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0
+  const hrs = Math.floor(safe / 3600)
+  const mins = Math.floor((safe % 3600) / 60)
+  const secs = safe % 60
+  const mm = String(mins).padStart(2, '0')
+  const ss = String(secs).padStart(2, '0')
+  return hrs > 0 ? `${hrs}:${mm}:${ss}` : `${mm}:${ss}`
+}
+
+function trimShort(value: string, max: number): string {
+  const clean = value.trim().replace(/\s+/g, ' ')
+  return clean.length <= max ? clean : `${clean.slice(0, max - 1)}...`
+}
+
+/** Compact caret-side memory whisper label (`"heard -> written"`, R7). */
+export function formatMemoryWhisper(whisper: MemoryWhisperPayload): string {
+  return `${trimShort(whisper.heard, 22)} -> ${trimShort(whisper.written, 22)}`
+}
+
+/** Non-activating paste recovery hint label (`"Copied. Press Cmd+V"` / `"Copied. Press Ctrl+V"`, R7). */
+export function formatPasteHint(hint: PasteHintPayload): string {
+  return `Copied. Press ${hint.shortcut}`
 }
 
 const LABELS: Readonly<Record<HudViewState, string>> = {

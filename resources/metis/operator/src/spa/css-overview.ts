@@ -3,9 +3,43 @@ export const OVERVIEW_CSS = `
 [data-overview-kpis] {
   grid-template-columns: repeat(6, minmax(0, 1fr));
 }
-[data-overview-kpis] > .kpi:nth-child(-n+3) { grid-column: span 2; }
-[data-overview-kpis] > .kpi:nth-child(n+4) { grid-column: span 3; }
+[data-overview-kpis] > .kpi { grid-column: span 2; }
 [data-overview-kpis] .n { overflow-wrap: anywhere; font-size: clamp(22px, 2.4vw, 32px); }
+.ov-updated-pill {
+  display: inline-flex; align-items: center; padding: 4px 10px;
+  border-radius: var(--radius-pill); background: var(--surface-2);
+  border: 1px solid var(--border); color: var(--ink-2);
+  font: 600 11px var(--font-mono);
+}
+.ov-inline-link { color: var(--accent-text); font-weight: 600; text-decoration: underline; }
+.ov-checklist { padding: 13px 16px; }
+.ov-checklist[hidden] { display: none !important; }
+.ov-checklist-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; margin-bottom: 10px;
+}
+.ov-checklist-dismiss { padding: 4px 10px; font-size: 11px; }
+.ov-checklist-steps {
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px; margin: 0; padding: 0; list-style: none;
+}
+.ov-check-item {
+  display: flex; align-items: center; gap: 7px; padding: 8px 10px;
+  border-radius: var(--radius-control); background: var(--surface-2);
+  border: 1px solid var(--border); font-size: 11.5px;
+}
+.ov-check-item a { color: var(--ink); font-weight: 600; text-decoration: none; }
+.ov-check-item a:hover { color: var(--accent-text); text-decoration: underline; }
+.ov-check-item.is-done { opacity: 0.72; border-color: color-mix(in srgb, var(--ok) 40%, var(--border)); }
+.ov-check-item.is-done a { text-decoration: line-through; color: var(--ink-2); }
+.ov-check-dot {
+  width: 16px; height: 16px; border-radius: 999px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--border-2); font: 700 10px var(--font-mono); color: var(--ok);
+}
+.ov-check-item.is-done .ov-check-dot {
+  background: color-mix(in srgb, var(--ok) 18%, transparent); border-color: var(--ok);
+}
 .ov-pair {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px; align-items: start;
@@ -110,6 +144,7 @@ export const OVERVIEW_CSS = `
 @media (max-width: 760px) {
   [data-overview-kpis] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   [data-overview-kpis] > .kpi:nth-child(n) { grid-column: auto; }
+  .ov-checklist-steps { grid-template-columns: 1fr; }
   .ov-pair { grid-template-columns: 1fr; }
   .works-path { grid-template-columns: 1fr; }
 }

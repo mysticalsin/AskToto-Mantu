@@ -11,10 +11,14 @@
  */
 import { formatSpokenNumbers } from '@shared/inverse-text-normalisation'
 import { detectLanguage as detectUtterance } from '@shared/lang-id'
+import type { DictationPolishLevels, SmartLinkRule, VoiceSnippetRule } from '@shared/dictation-options'
 import { cleanupDictationText, collapseWhitespace, verifyNoInvention } from './dictation-cleanup'
 import { isEmptyOrRecognizerSentinel, stripRecognizerMarkers } from './dictation-gate'
 import { resolveLanguage, type ResolvedLanguage } from './dictation-language'
 import { contentUnits, stripFillerUnits } from './dictation-script'
+import { expandSmartLinksAndSnippets } from './smart-links'
+import { applySmartInsertionSpacing, type SurroundingContext } from './smart-spacing'
+import { applySurfacePolish, resolvePolishLevel, type AppSurface } from './surface-polish'
 
 export interface DictationRevisions {
   /** The recognizer's text exactly as received. Never altered, never lost. */
@@ -40,6 +44,20 @@ export interface DictationPipelineOptions {
    * is ignored.
    */
   refine?: (text: string) => string
+  /** R12: Active application writing surface (`code`, `terminal`, `chat`, `email`, `docs`, `default`). */
+  surface?: AppSurface
+  /** R12: Per-surface polish level overrides (`verbatim`, `clean`, `polished`). */
+  polishLevels?: Partial<DictationPolishLevels>
+  /** R12: Optional email sign-off appended on `email` surface when polish level is `polished`. */
+  emailSignOff?: string
+  /** R14: Spoken trigger phrases that expand into Markdown links. */
+  smartLinks?: readonly SmartLinkRule[]
+  /** R14: Spoken trigger phrases that expand into reusable text snippets. */
+  voiceSnippets?: readonly VoiceSnippetRule[]
+  /** R11: Surrounding caret characters (`before`, `after`) for smart insertion spacing & case repair. */
+  surrounding?: SurroundingContext
+  /** R11: Toggle smart insertion spacing when `surrounding` is provided (defaults to true). */
+  smartSpacing?: boolean
 }
 
 /** Names `formatSpokenNumbers` understands. Any other pinned code is passed through so it is left unwritten. */
@@ -114,9 +132,32 @@ export function runDictationPipeline(raw: string, options: DictationPipelineOpti
   const language = resolveLanguage(repaired, options.language)
   const spoken = formatSpokenNumbers(repaired, spokenNumberLanguage(language.code, repaired))
   const cleaned = cleanupDictationText(spoken, language.code)
-  const corrected = verifyNoInvention(spoken, cleaned) ? cleaned : collapseWhitespace(spoken)
+  const baseCorrected = verifyNoInvention(spoken, cleaned) ? cleaned : collapseWhitespace(spoken)
   // Nothing left but punctuation or fillers: a silent or near-empty capture inserts nothing.
-  if (stripFillerUnits(contentUnits(corrected)).length === 0) return { kind: 'dropped', reason: 'silence' }
+  if (stripFillerUnits(contentUnits(baseCorrected)).length === 0) return { kind: 'dropped', reason: 'silence' }
+
+  let corrected = baseCorrected
+  if (options.surface !== undefined || options.polishLevels !== undefined) {
+    const surface: AppSurface = options.surface ?? 'default'
+    const level = resolvePolishLevel(surface, options.polishLevels)
+    const sourceForPolish = level === 'verbatim' ? spoken : corrected
+    corrected = applySurfacePolish(sourceForPolish, {
+      surface,
+      level,
+      emailSignOff: options.emailSignOff,
+      language: language.code
+    })
+  }
+  if ((options.smartLinks && options.smartLinks.length > 0) || (options.voiceSnippets && options.voiceSnippets.length > 0)) {
+    corrected = expandSmartLinksAndSnippets(corrected, {
+      smartLinks: options.smartLinks,
+      voiceSnippets: options.voiceSnippets
+    })
+  }
+  if (options.surrounding && options.smartSpacing !== false) {
+    corrected = applySmartInsertionSpacing(corrected, options.surrounding)
+  }
+
   return { kind: 'text', text: corrected, revisions: { raw, corrected }, language }
 }
 

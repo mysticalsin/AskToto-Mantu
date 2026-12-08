@@ -34,25 +34,33 @@ describe('shell', () => {
     }
   })
 
-  it('renders all three primary-action variants always (operator/client/router.ts toggles which is hidden on every route change), the right one visible for opts.page', () => {
+  it('renders primary action buttons per page while keeping rail Search always visible (E13), and hides admin chrome for viewer role (E7)', () => {
     const overview = shell(ctx, { page: 'overview', title: 'Overview', live: 0, email: 'e', bodyHtml: '' })
     expect(overview).toContain('Generate license')
     expect(overview).toContain('Add connector')
     expect(overview).toContain('Search seats, licenses, groups')
     expect(overview).toContain('data-rail-action="generate" data-rail-generate>')
     expect(overview).toContain('data-rail-action="connector" data-rail-add-connector hidden>')
-    expect(overview).toContain('data-rail-action="search" data-rail-search hidden>')
+    expect(overview).toContain('data-rail-search>')
+    expect(overview).not.toContain('data-rail-search hidden>')
 
     const connectors = shell(ctx, { page: 'connectors', title: 'Connectors', live: 0, email: 'e', bodyHtml: '' })
     expect(connectors).toContain('data-rail-action="connector" data-rail-add-connector>')
     expect(connectors).toContain('data-rail-action="generate" data-rail-generate hidden>')
-    expect(connectors).toContain('data-rail-action="search" data-rail-search hidden>')
+    expect(connectors).toContain('data-rail-search>')
 
     const events = shell(ctx, { page: 'events', title: 'Events', live: 0, email: 'e', bodyHtml: '' })
     expect(events).toContain('id="nav-search"')
-    expect(events).toContain('data-rail-action="search" data-rail-search>')
+    expect(events).toContain('data-rail-search>')
     expect(events).toContain('data-rail-action="generate" data-rail-generate hidden>')
     expect(events).toContain('data-rail-action="connector" data-rail-add-connector hidden>')
+
+    const viewer = shell(ctx, { page: 'impact', title: 'Impact & ExCom', live: 0, email: 'exec@mantu.com', role: 'viewer', bodyHtml: '' })
+    expect(viewer).toContain('ExCom Read-Only View')
+    expect(viewer).toContain('data-nav="impact"')
+    expect(viewer).not.toContain('data-nav="settings"')
+    expect(viewer).not.toContain('data-rail-generate')
+    expect(viewer).not.toContain('id="nav-search"')
   })
 
   it('ships an empty search results dropdown next to the search field, no command palette', () => {

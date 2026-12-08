@@ -6,7 +6,7 @@
  * `import { type Env } from './index'` (every test file).
  */
 import type { CfGeo } from '../geo'
-import type { AccessCtx } from '../access'
+import type { AccessCtx, Role } from '../access'
 import type { D1DatabaseLike } from '../d1'
 import type { OperatorStore } from '../store'
 import type { JwksCache, JwksFetch } from '../jwt-rs256'
@@ -22,6 +22,7 @@ export interface Env extends SpeechReadinessEnv {
   ASSETS?: { fetch(request: Request): Promise<Response> }
   ADMIN_EMAILS?: string
   OWNER_EMAILS?: string
+  VIEWER_EMAILS?: string
   OPERATOR_INGEST_SECRET: string
   /** Worker-only root for purpose-derived signing keys (purpose-keys.ts). Never given to devices. Unset = fail closed. */
   OPERATOR_ROOT_SECRET?: string
@@ -115,6 +116,7 @@ export type AdminCtx = {
   env: Env
   store: OperatorStore
   email: string
+  role: Role
   now: number
   opts: HandleOpts
 }

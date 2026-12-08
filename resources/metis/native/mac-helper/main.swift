@@ -1097,6 +1097,14 @@ func sha256Hex(_ text: String) -> String {
     sha256Hex(Data(text.utf8))
 }
 
+struct AxRectOut: Encodable {
+    let x: Double
+    let y: Double
+    let width: Double
+    let height: Double
+    let unit: String
+}
+
 struct AxSnapshot {
     let element: AXUIElement
     let pid: pid_t
@@ -1113,6 +1121,7 @@ struct AxSnapshot {
     let value: String?
     let valueTooLarge: Bool
     let selection: CFRange?
+    let caretRect: AxRectOut?
 }
 
 enum AxResolution {
@@ -1121,6 +1130,8 @@ enum AxResolution {
     case secure(AxSnapshot)
     case found(AxSnapshot)
 }
+
+private var axManualUnlockedPids = Set<pid_t>()
 
 func axCopy(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
     var value: CFTypeRef?
@@ -1139,6 +1150,54 @@ func axRange(_ element: AXUIElement) -> CFRange? {
     return range
 }
 
+func axCaretRect(_ element: AXUIElement, selection: CFRange?) -> AxRectOut? {
+    if var sel = selection {
+        if let rangeValue = AXValueCreate(.cfRange, &sel) {
+            var raw: CFTypeRef?
+            if AXUIElementCopyParameterizedAttributeValue(
+                element,
+                kAXBoundsForRangeParameterizedAttribute as CFString,
+                rangeValue,
+                &raw
+            ) == .success, let value = raw, CFGetTypeID(value) == AXValueGetTypeID() {
+                var rect = CGRect.zero
+                if AXValueGetValue(value as! AXValue, .cgRect, &rect),
+                   rect.origin.x.isFinite, rect.origin.y.isFinite,
+                   rect.size.width.isFinite, rect.size.height.isFinite,
+                   rect.size.width >= 0, rect.size.height > 0 {
+                    return AxRectOut(
+                        x: Double(rect.origin.x),
+                        y: Double(rect.origin.y),
+                        width: Double(rect.size.width),
+                        height: Double(rect.size.height),
+                        unit: "dip"
+                    )
+                }
+            }
+        }
+    }
+    if let posRaw = axCopy(element, kAXPositionAttribute as String),
+       let sizeRaw = axCopy(element, kAXSizeAttribute as String),
+       CFGetTypeID(posRaw) == AXValueGetTypeID(),
+       CFGetTypeID(sizeRaw) == AXValueGetTypeID() {
+        var pos = CGPoint.zero
+        var size = CGSize.zero
+        if AXValueGetValue(posRaw as! AXValue, .cgPoint, &pos),
+           AXValueGetValue(sizeRaw as! AXValue, .cgSize, &size),
+           pos.x.isFinite, pos.y.isFinite, size.width.isFinite, size.height.isFinite,
+           size.width > 0, size.height > 0 {
+            return AxRectOut(
+                x: Double(pos.x),
+                y: Double(pos.y),
+                width: Double(size.width),
+                height: Double(size.height),
+                unit: "dip"
+            )
+        }
+    }
+    return nil
+}
+
 func axSettable(_ element: AXUIElement, _ attribute: String) -> Bool {
     var settable: DarwinBoolean = false
     return AXUIElementIsAttributeSettable(element, attribute as CFString, &settable) == .success && settable.boolValue
@@ -1150,8 +1209,13 @@ func resolveFocusedElement() -> AxResolution {
     guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier > 0 else { return .noFocus }
     let appElement = AXUIElementCreateApplication(app.processIdentifier)
     _ = AXUIElementSetMessagingTimeout(appElement, axMessagingTimeout)
-    guard let raw = axCopy(appElement, kAXFocusedUIElementAttribute as String),
-          CFGetTypeID(raw) == AXUIElementGetTypeID() else { return .noFocus }
+    var focusedRaw = axCopy(appElement, kAXFocusedUIElementAttribute as String)
+    if focusedRaw == nil, !axManualUnlockedPids.contains(app.processIdentifier) {
+        axManualUnlockedPids.insert(app.processIdentifier)
+        _ = AXUIElementSetAttributeValue(appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        focusedRaw = axCopy(appElement, kAXFocusedUIElementAttribute as String)
+    }
+    guard let raw = focusedRaw, CFGetTypeID(raw) == AXUIElementGetTypeID() else { return .noFocus }
     let element = raw as! AXUIElement
     _ = AXUIElementSetMessagingTimeout(element, axMessagingTimeout)
     var owner: pid_t = 0
@@ -1198,11 +1262,13 @@ func resolveFocusedElement() -> AxResolution {
     var value: String?
     var tooLarge = false
     var selection: CFRange?
+    var caretRect: AxRectOut?
     if !secure {
         if let text = axCopy(element, kAXValueAttribute as String) as? String {
             if text.utf16.count > axMaxValueUnits { tooLarge = true } else { value = text }
         }
         selection = axRange(element)
+        caretRect = axCaretRect(element, selection: selection)
     }
     // A missing launch date is no process identity: never 0, which would let two unknown processes match.
     guard let launchDate = app.launchDate else { return .noFocus }
@@ -1211,7 +1277,7 @@ func resolveFocusedElement() -> AxResolution {
     let snapshot = AxSnapshot(
         element: element, pid: owner, bundleId: bundleId, processStartMs: launch, windowId: windowId,
         role: role, subrole: subrole, token: token, secure: secure, editable: editable, terminal: terminal,
-        value: value, valueTooLarge: tooLarge, selection: selection
+        value: value, valueTooLarge: tooLarge, selection: selection, caretRect: caretRect
     )
     return secure ? .secure(snapshot) : .found(snapshot)
 }
@@ -1238,13 +1304,14 @@ struct AxSnapshotResult: Encodable {
     let valueLength: Int?
     let valueTooLarge: Bool
     let selection: AxSelectionOut?
+    let caretRect: AxRectOut?
 }
 
 func axSnapshotResult(_ resolution: AxResolution) -> AxSnapshotResult {
     func empty(_ status: String) -> AxSnapshotResult {
         AxSnapshotResult(status: status, pid: nil, bundleId: nil, processStartMs: nil, windowId: nil, role: nil,
                          subrole: nil, token: nil, secure: false, editable: false, terminal: false, valueHash: nil,
-                         valueLength: nil, valueTooLarge: false, selection: nil)
+                         valueLength: nil, valueTooLarge: false, selection: nil, caretRect: nil)
     }
     switch resolution {
     case .permission: return empty("permission")
@@ -1255,7 +1322,8 @@ func axSnapshotResult(_ resolution: AxResolution) -> AxSnapshotResult {
             role: s.role, subrole: s.subrole, token: s.token, secure: s.secure, editable: s.editable,
             terminal: s.terminal, valueHash: s.value.map { sha256Hex($0) }, valueLength: s.value?.utf16.count,
             valueTooLarge: s.valueTooLarge,
-            selection: s.selection.map { AxSelectionOut(location: $0.location, length: $0.length) }
+            selection: s.selection.map { AxSelectionOut(location: $0.location, length: $0.length) },
+            caretRect: s.caretRect
         )
     }
 }

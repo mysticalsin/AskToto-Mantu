@@ -4,7 +4,7 @@
  * and `GET /v1/admin/realtime/geo.json` back the Realtime page's people table and geo table; the old
  * `GET /v1/admin/realtime.geo.json` keeps working as an alias of its original shape.
  */
-import { buildDashboard, buildLiveSnapshot, ONLINE_MS } from '../dashboard'
+import { buildDashboard, buildLiveSnapshot, ONLINE_MS, sanitizeLiveSnapshotForViewer } from '../dashboard'
 import { isRealSeat } from '../fleet'
 import { json, noStoreHeaders } from '../http'
 import { sessionDurationMs } from '../sessions'
@@ -12,7 +12,7 @@ import type { GroupRow, IntegrationRow, IssuedLicenseRow, OperatorStore, SeatRow
 import { resolveTierAndEntitlements } from '../tiers'
 import { readOperatorSettings } from './settings-store'
 import { defineRoute } from './registry'
-import { cloudflareForDashboard, keyFlags, type AdminCtx } from './admin-ctx'
+import { keyFlags, type AdminCtx } from './admin-ctx'
 import { profileOf, safeCity } from './seat-view'
 
 const THIRTY_MIN_MS = 30 * 60 * 1000
@@ -280,15 +280,17 @@ export function registerLiveRoutes(): void {
     method: 'GET',
     pattern: '/v1/admin/live.json',
     auth: 'admin',
+    viewerAllowed: true,
     handler: async (request, ctx) => {
       const sinceParam = new URL(request.url).searchParams.get('since')
       const since = sinceParam != null && sinceParam !== '' && Number.isFinite(Number(sinceParam)) ? Number(sinceParam) : undefined
       const { settingsVersion } = await readOperatorSettings(ctx.env.DB)
-      const snapshot = await buildLiveSnapshot(ctx.store, ctx.now, { since, settingsVersion })
+      const rawSnapshot = await buildLiveSnapshot(ctx.store, ctx.now, { since, settingsVersion })
+      const snapshot = ctx.role === 'viewer' ? sanitizeLiveSnapshotForViewer(rawSnapshot) : rawSnapshot
       const etag = `W/"${snapshot.generation}"`
       const ifNoneMatch = request.headers.get('if-none-match')
       if (ifNoneMatch && etagMatches(ifNoneMatch, etag)) return liveJsonResponse(null, etag, 304)
-      return liveJsonResponse({ ok: true, ...snapshot, serverNow: ctx.now }, etag)
+      return liveJsonResponse({ ok: true, role: ctx.role, ...snapshot, serverNow: ctx.now }, etag)
     }
   })
   defineRoute<AdminCtx>({
@@ -296,7 +298,27 @@ export function registerLiveRoutes(): void {
     pattern: '/v1/admin/realtime.geo.json',
     auth: 'admin',
     handler: async (_request, ctx) => {
-      const dash = await buildDashboard(ctx.store, ctx.email, ctx.now, keyFlags(ctx.env), await cloudflareForDashboard(ctx.store, ctx.env, ctx.opts, ctx.now))
+      const { values } = await readOperatorSettings(ctx.env.DB)
+      const dash = await buildDashboard(
+        ctx.store,
+        ctx.email,
+        ctx.now,
+        keyFlags(ctx.env),
+        undefined,
+        {
+          hourlyRate: values.hourlyRate,
+          currency: values.currency,
+          usdToCurrencyRate: values.usdToCurrencyRate,
+          replacedToolName: values.replacedToolName,
+          replacedToolMonthlyPerSeat: values.replacedToolMonthlyPerSeat,
+          targetAdoptionPct: values.targetAdoptionPct,
+          targetHabitualPct: values.targetHabitualPct,
+          dormantThresholdDays: values.dormantThresholdDays
+        },
+        undefined,
+        undefined,
+        { role: ctx.role, includeImpact: false }
+      )
       return json({ ok: true, geo: dash.geo, regions: dash.geoRegions })
     }
   })

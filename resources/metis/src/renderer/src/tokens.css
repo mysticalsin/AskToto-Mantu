@@ -186,9 +186,56 @@
   --aw-btnfill: rgba(127, 0, 218, 0.45);
   --aw-btnfill-hover: rgba(127, 0, 218, 0.62);
 
-  /* Dictation HUD pill (dictation-hud/hud.css) */
+  /* Dictation HUD pill, caret dot, screen edge, glass orb, and meeting dock (dictation-hud/hud.css) */
   --color-hud-ink: #f5f5f7;
+  --color-hud-ink-muted: rgba(245, 245, 247, 0.72);
   --color-hud-warn: #ff9f0a;
+  --color-hud-surface: rgba(18, 12, 28, 0.84);
+  --color-hud-surface-strong: rgba(14, 10, 22, 0.94);
+  --color-hud-border: rgba(255, 255, 255, 0.14);
+  --color-hud-border-active: rgba(179, 136, 240, 0.48);
+  --color-hud-accent: #a64dff;
+  --color-hud-accent-soft: rgba(166, 77, 255, 0.24);
+  --color-hud-accent-glow: rgba(166, 77, 255, 0.52);
+  --color-hud-success: #34d399;
+  --color-hud-success-soft: rgba(52, 211, 153, 0.22);
+  --color-hud-danger: #f87171;
+  --color-hud-danger-soft: rgba(248, 113, 113, 0.22);
+  --color-hud-me: #a64dff;
+  --color-hud-them: #38bdf8;
+  --color-hud-rec: #f43f5e;
+  --color-hud-caret-ring: rgba(255, 255, 255, 0.28);
+  --color-hud-bar-dim: rgba(245, 245, 247, 0.36);
+  --color-hud-shadow: rgba(0, 0, 0, 0.48);
+  --color-hud-whisper-bg: rgba(20, 14, 34, 0.94);
+  --color-hud-hint-bg: rgba(24, 18, 38, 0.94);
+
+  /* Refractive Glass Orb optical tints (GlassOrb.tsx, IndicatorGallery.tsx, dictation-hud/hud.css) */
+  --color-glass-orb-shell: #0c0816;
+  --color-glass-orb-specular: rgba(255, 255, 255, 0.88);
+  --color-glass-orb-ring: rgba(255, 255, 255, 0.54);
+  --color-glass-orb-lock-ring: #b388f0;
+  --color-glass-orb-clear-core: #e2e8f0;
+  --color-glass-orb-clear-rim: #cbd5e1;
+  --color-glass-orb-clear-caustic: #ffffff;
+  --color-glass-orb-violet-core: #9333ea;
+  --color-glass-orb-violet-rim: #c084fc;
+  --color-glass-orb-violet-caustic: #e9d5ff;
+  --color-glass-orb-blue-core: #2563eb;
+  --color-glass-orb-blue-rim: #60a5fa;
+  --color-glass-orb-blue-caustic: #bfdbfe;
+  --color-glass-orb-mint-core: #10b981;
+  --color-glass-orb-mint-rim: #34d399;
+  --color-glass-orb-mint-caustic: #a7f3d0;
+  --color-glass-orb-amber-core: #d97706;
+  --color-glass-orb-amber-rim: #fbbf24;
+  --color-glass-orb-amber-caustic: #fef08a;
+  --color-glass-orb-pink-core: #db2777;
+  --color-glass-orb-pink-rim: #f472b6;
+  --color-glass-orb-pink-caustic: #fbcfe8;
+  --color-glass-orb-graphite-core: #475569;
+  --color-glass-orb-graphite-rim: #94a3b8;
+  --color-glass-orb-graphite-caustic: #e2e8f0;
 
   /* API key provider marks (Settings -> AI -> ApiKeyOne) */
   --color-provider-anthropic: #c96442;

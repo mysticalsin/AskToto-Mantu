@@ -28,10 +28,11 @@ import type { CaptureDegraded, CaptureHealth, RecognizerStatus } from '../lib/li
 import { heardLiveChipTitle } from '../lib/heard-live-chip-title'
 import { CaptureRightFix } from './CaptureRightRow'
 import { ObsidianOrb } from './ObsidianOrb'
+import { GlassOrb } from './GlassOrb'
 import { JarvisOrbButton } from './JarvisOrbButton'
 import { MarkMomentButton } from './MarkMomentButton'
 import { BAR_MARK_SIZE_PX, type OrbMood } from '../lib/bar-pill-orb'
-import { overlayUsesJarvisOrb, type OverlayOrbStyle } from '@shared/overlay-orb'
+import { overlayUsesGlassOrb, overlayUsesJarvisOrb, type OverlayOrbStyle } from '@shared/overlay-orb'
 import { HISTORY_LABEL, PAUSE_MEETING_LABEL, RESUME_MEETING_LABEL } from '@shared/meeting-labels'
 
 /** Single source of truth for toolbar icon stroke — prevents per-icon drift. */
@@ -779,21 +780,20 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
             </button>
           )}
           {props.canMinimize !== false ? (
-            overlayUsesJarvisOrb('bar', props.orbStyle) ? (
+            overlayUsesGlassOrb('bar', props.orbStyle) ? (
+              <GlassOrb
+                orbMood={props.orbMood ?? 'idle'} listening={props.listening}
+                title="Minimize to the orb" ariaLabel="Minimize to the orb" onActivate={props.onMinimize}
+              />
+            ) : overlayUsesJarvisOrb('bar', props.orbStyle) ? (
               <ObsidianOrb
-                orbMood={props.orbMood ?? 'idle'}
-                listening={props.listening}
-                title="Minimize to the orb"
-                ariaLabel="Minimize to the orb"
-                onActivate={props.onMinimize}
+                orbMood={props.orbMood ?? 'idle'} listening={props.listening}
+                title="Minimize to the orb" ariaLabel="Minimize to the orb" onActivate={props.onMinimize}
               />
             ) : (
               <JarvisOrbButton
-                orbMood={props.orbMood ?? 'idle'}
-                listening={props.listening}
-                title="Minimize to the orb"
-                ariaLabel="Minimize to the orb"
-                onActivate={props.onMinimize}
+                orbMood={props.orbMood ?? 'idle'} listening={props.listening}
+                title="Minimize to the orb" ariaLabel="Minimize to the orb" onActivate={props.onMinimize}
               />
             )
           ) : null}

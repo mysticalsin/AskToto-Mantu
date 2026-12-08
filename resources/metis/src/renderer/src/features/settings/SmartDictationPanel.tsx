@@ -1,0 +1,297 @@
+import { useState } from 'react'
+import { Plus, Trash2 } from 'lucide-react'
+import {
+  DEFAULT_POLISH_LEVELS,
+  DICTATION_POLISH_LEVELS,
+  type DictationPolishLevel,
+  type DictationPolishLevels,
+  type DictationSettings,
+  type SmartLinkRule,
+  type VoiceSnippetRule
+} from '@shared/dictation-options'
+import { ctl } from '../../ui/ctl'
+import { ToggleRow } from '../../ui/Toggle'
+
+const POLISH_LABELS: Record<DictationPolishLevel, string> = {
+  verbatim: 'Verbatim',
+  clean: 'Clean',
+  polished: 'Polished'
+}
+
+const SURFACE_FIELDS: ReadonlyArray<{ readonly key: keyof Pick<DictationPolishLevels, 'chat' | 'email' | 'code'>; readonly label: string }> = [
+  { key: 'chat', label: 'Chat' },
+  { key: 'email', label: 'Email' },
+  { key: 'code', label: 'Code' }
+]
+
+const SUB_LABEL = 'text-[11px] font-medium text-[color:var(--cl-muted-foreground)]'
+const BTN_CLS =
+  'no-drag cl-focus inline-flex items-center justify-center gap-1 rounded-md border border-[var(--cl-border)] px-2 py-1 text-[11px] font-medium text-[color:var(--cl-foreground)] disabled:cursor-not-allowed disabled:opacity-50'
+
+export function SmartDictationPanel({
+  dictation,
+  disabled,
+  managed,
+  describedBy,
+  onChange
+}: {
+  dictation: DictationSettings
+  disabled: boolean
+  managed: boolean
+  describedBy?: string
+  onChange: (next: Partial<DictationSettings>) => void
+}): JSX.Element {
+  const polish: DictationPolishLevels = { ...DEFAULT_POLISH_LEVELS, ...(dictation.polishLevels ?? {}) }
+  const smartLinks: readonly SmartLinkRule[] = dictation.smartLinks ?? []
+  const voiceSnippets: readonly VoiceSnippetRule[] = dictation.voiceSnippets ?? []
+
+  const [linkTrigger, setLinkTrigger] = useState('')
+  const [linkLabel, setLinkLabel] = useState('')
+  const [linkUrl, setLinkUrl] = useState('')
+
+  const [snippetTrigger, setSnippetTrigger] = useState('')
+  const [snippetExpansion, setSnippetExpansion] = useState('')
+
+  const addSmartLink = (): void => {
+    const trigger = linkTrigger.trim()
+    const label = linkLabel.trim()
+    const url = linkUrl.trim()
+    if (!trigger || !label || !url) return
+    const next = [...smartLinks.filter((r) => r.trigger.toLowerCase() !== trigger.toLowerCase()), { trigger, label, url }].slice(0, 50)
+    onChange({ smartLinks: next })
+    setLinkTrigger('')
+    setLinkLabel('')
+    setLinkUrl('')
+  }
+
+  const removeSmartLink = (index: number): void => {
+    onChange({ smartLinks: smartLinks.filter((_, i) => i !== index) })
+  }
+
+  const addVoiceSnippet = (): void => {
+    const trigger = snippetTrigger.trim()
+    const expansion = snippetExpansion.trim()
+    if (!trigger || !expansion) return
+    const next = [...voiceSnippets.filter((r) => r.trigger.toLowerCase() !== trigger.toLowerCase()), { trigger, expansion }].slice(0, 50)
+    onChange({ voiceSnippets: next })
+    setSnippetTrigger('')
+    setSnippetExpansion('')
+  }
+
+  const removeVoiceSnippet = (index: number): void => {
+    onChange({ voiceSnippets: voiceSnippets.filter((_, i) => i !== index) })
+  }
+
+  return (
+    <div className="mt-1 flex flex-col gap-1.5 border-t border-[var(--cl-border)] px-1 pt-2 pb-1" data-smart-dictation-panel>
+      <div className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Smart dictation</div>
+
+      <ToggleRow
+        label="Pause media while dictating"
+        on={dictation.mediaAutoPause === true}
+        onChange={(v) => onChange({ mediaAutoPause: v })}
+        disabled={disabled}
+        describedBy={describedBy}
+        managedChip={managed}
+      />
+      <ToggleRow
+        label="Audio quality alerts"
+        on={dictation.audioHealthAlerts !== false}
+        onChange={(v) => onChange({ audioHealthAlerts: v })}
+        disabled={disabled}
+        describedBy={describedBy}
+        managedChip={managed}
+      />
+      <ToggleRow
+        label="Smart spacing and casing"
+        on={dictation.smartSpacing !== false}
+        onChange={(v) => onChange({ smartSpacing: v })}
+        disabled={disabled}
+        describedBy={describedBy}
+        managedChip={managed}
+      />
+
+      <div className="flex flex-col gap-1.5 py-1">
+        <span className="text-[12px] text-[color:var(--cl-foreground)]">Formatting style</span>
+        <div className="grid grid-cols-3 gap-1.5">
+          {SURFACE_FIELDS.map(({ key, label }) => (
+            <div key={key} className="flex flex-col gap-1">
+              <label htmlFor={`dictation-polish-${key}`} className={SUB_LABEL}>
+                {label}
+              </label>
+              <select
+                id={`dictation-polish-${key}`}
+                value={polish[key]}
+                disabled={disabled}
+                aria-describedby={describedBy}
+                onChange={(e) =>
+                  onChange({
+                    polishLevels: {
+                      ...polish,
+                      [key]: e.target.value as DictationPolishLevel
+                    }
+                  })
+                }
+                className={'w-full ' + ctl}
+              >
+                {DICTATION_POLISH_LEVELS.map((lvl) => (
+                  <option key={lvl} value={lvl}>
+                    {POLISH_LABELS[lvl]}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ))}
+        </div>
+        <div className="flex items-center justify-between gap-2 pt-0.5">
+          <label htmlFor="dictation-email-signoff" className="text-[12px] text-[color:var(--cl-foreground)]">
+            Email sign-off
+          </label>
+          <input
+            id="dictation-email-signoff"
+            type="text"
+            maxLength={120}
+            value={dictation.emailSignOff ?? ''}
+            disabled={disabled}
+            placeholder="Optional"
+            aria-describedby={describedBy}
+            onChange={(e) => onChange({ emailSignOff: e.target.value })}
+            className={'w-48 ' + ctl}
+          />
+        </div>
+      </div>
+
+      <ToggleRow
+        label="Transform highlighted text"
+        on={dictation.selectionTransform !== false}
+        onChange={(v) => onChange({ selectionTransform: v })}
+        disabled={disabled}
+        describedBy={describedBy}
+        managedChip={managed}
+      />
+      <ToggleRow
+        label="Recover interrupted clips"
+        on={dictation.clipRecovery !== false}
+        onChange={(v) => onChange({ clipRecovery: v })}
+        disabled={disabled}
+        describedBy={describedBy}
+        managedChip={managed}
+      />
+      <ToggleRow
+        label="Voice insights"
+        on={dictation.voiceInsights !== false}
+        onChange={(v) => onChange({ voiceInsights: v })}
+        disabled={disabled}
+        describedBy={describedBy}
+        managedChip={managed}
+      />
+
+      <div className="flex flex-col gap-1.5 pt-1" data-smart-links-editor>
+        <span className="text-[12px] text-[color:var(--cl-foreground)]">Smart links</span>
+        {smartLinks.map((rule, index) => (
+          <div key={`${rule.trigger}-${index}`} className="flex items-center justify-between gap-2 rounded-md border border-[var(--cl-border)] px-2 py-1 text-[11px]">
+            <span className="min-w-0 flex-1 truncate text-[color:var(--cl-foreground)]">
+              {rule.trigger} ({rule.label})
+            </span>
+            <button
+              type="button"
+              disabled={disabled}
+              aria-label={`Remove smart link ${rule.trigger}`}
+              onClick={() => removeSmartLink(index)}
+              className="no-drag cl-focus text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)] disabled:opacity-50"
+            >
+              <Trash2 size={12} aria-hidden />
+            </button>
+          </div>
+        ))}
+        <div className="grid grid-cols-[1fr_1fr_1.4fr_auto] gap-1">
+          <input
+            type="text"
+            value={linkTrigger}
+            disabled={disabled}
+            placeholder="Trigger phrase"
+            aria-label="Smart link trigger"
+            onChange={(e) => setLinkTrigger(e.target.value)}
+            className={ctl}
+          />
+          <input
+            type="text"
+            value={linkLabel}
+            disabled={disabled}
+            placeholder="Label"
+            aria-label="Smart link label"
+            onChange={(e) => setLinkLabel(e.target.value)}
+            className={ctl}
+          />
+          <input
+            type="url"
+            value={linkUrl}
+            disabled={disabled}
+            placeholder="https://..."
+            aria-label="Smart link URL"
+            onChange={(e) => setLinkUrl(e.target.value)}
+            className={ctl}
+          />
+          <button
+            type="button"
+            disabled={disabled || !linkTrigger.trim() || !linkLabel.trim() || !linkUrl.trim()}
+            onClick={addSmartLink}
+            className={BTN_CLS}
+          >
+            <Plus size={12} aria-hidden />
+            Add
+          </button>
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-1.5 pt-1" data-voice-snippets-editor>
+        <span className="text-[12px] text-[color:var(--cl-foreground)]">Voice snippets</span>
+        {voiceSnippets.map((rule, index) => (
+          <div key={`${rule.trigger}-${index}`} className="flex items-center justify-between gap-2 rounded-md border border-[var(--cl-border)] px-2 py-1 text-[11px]">
+            <span className="min-w-0 flex-1 truncate text-[color:var(--cl-foreground)]">
+              {rule.trigger}: {rule.expansion}
+            </span>
+            <button
+              type="button"
+              disabled={disabled}
+              aria-label={`Remove voice snippet ${rule.trigger}`}
+              onClick={() => removeVoiceSnippet(index)}
+              className="no-drag cl-focus text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)] disabled:opacity-50"
+            >
+              <Trash2 size={12} aria-hidden />
+            </button>
+          </div>
+        ))}
+        <div className="grid grid-cols-[1fr_2fr_auto] gap-1">
+          <input
+            type="text"
+            value={snippetTrigger}
+            disabled={disabled}
+            placeholder="Trigger phrase"
+            aria-label="Voice snippet trigger"
+            onChange={(e) => setSnippetTrigger(e.target.value)}
+            className={ctl}
+          />
+          <input
+            type="text"
+            value={snippetExpansion}
+            disabled={disabled}
+            placeholder="Expanded text"
+            aria-label="Voice snippet expansion"
+            onChange={(e) => setSnippetExpansion(e.target.value)}
+            className={ctl}
+          />
+          <button
+            type="button"
+            disabled={disabled || !snippetTrigger.trim() || !snippetExpansion.trim()}
+            onClick={addVoiceSnippet}
+            className={BTN_CLS}
+          >
+            <Plus size={12} aria-hidden />
+            Add
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}

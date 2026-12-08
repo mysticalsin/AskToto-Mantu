@@ -88,6 +88,80 @@ describe('buildLiveSnapshot', () => {
     await store.insertAsk(ask({ id: 'old', ts: NOW - 30 * 24 * 60 * 60 * 1000 }))
     const snap = await buildLiveSnapshot(store, NOW)
     expect(snap.kpis.asksToday).toBe(0)
+    expect(snap.badges).toEqual({ licenses: 0, notifications: 0, connectors: 0 })
+  })
+
+  it('E10/E11: computes live badges and proactive dashboard anomalies (expiring licenses, outdated fleet, failing connectors, LLM error rate, speech warning)', async () => {
+    const store = memoryStore()
+    const DAY = 24 * 60 * 60 * 1000
+    // 3 seats, 2 on older version (67% outdated > 20%)
+    await store.upsertSeat(seat({ device_id: 'dev-1', app_version: '2.2.0', approval: 'pending' }))
+    await store.upsertSeat(seat({ device_id: 'dev-2', app_version: '2.0.0', approval: 'approved' }))
+    await store.upsertSeat(seat({ device_id: 'dev-3', app_version: '2.0.0', approval: 'approved' }))
+    // 1 expiring license within 7d
+    await store.putIssuedLicense({
+      jti: 'lic-exp-1',
+      last4: 'ab12',
+      key_hash: 'h',
+      days: 30,
+      iat: Math.floor((NOW - 25 * DAY) / 1000),
+      exp: Math.floor((NOW + 3 * DAY) / 1000),
+      revoked: 0,
+      created_at: NOW - 25 * DAY,
+      created_by: 'owner@example.test'
+    })
+    // 1 failing connector
+    await store.putIntegration({
+      id: 'int-1',
+      kind: 'hubspot',
+      label: 'HubSpot CRM',
+      base_url: null,
+      cipher: null,
+      iv: null,
+      last4: 'zz99',
+      scope_json: '{}',
+      status: 'active',
+      created_at: NOW - DAY,
+      created_by: 'owner@example.test',
+      rotated_at: null,
+      revoked_at: null,
+      last_used_at: null,
+      uses: 1,
+      last_test_at: NOW - 1000,
+      last_test_json: JSON.stringify({ ok: false })
+    } as unknown as import('./store').IntegrationRow)
+    // 6 asks with 2 errors (33.3% > 5%)
+    for (let i = 0; i < 4; i++) await store.insertAsk(ask({ id: `ok-${i}`, outcome: 'answered' }))
+    for (let i = 0; i < 2; i++) await store.insertAsk(ask({ id: `err-${i}`, outcome: 'error' }))
+
+    const snap = await buildLiveSnapshot(store, NOW)
+    expect(snap.badges).toEqual({
+      licenses: 2, // 1 pending approval + 1 expiring 7d
+      notifications: 1, // 1 pending seat notice
+      connectors: 1 // 1 failing connector
+    })
+
+    const dash = await buildDashboard(
+      store,
+      'owner@example.test',
+      NOW,
+      undefined,
+      undefined,
+      { hourlyRate: 90, currency: 'EUR', usdToCurrencyRate: 0.92 },
+      undefined,
+      undefined,
+      { role: 'owner', speechReadinessWarning: 'Speech relay binding missing' }
+    )
+    const ids = dash.anomalies.map((a) => a.id)
+    expect(ids).toContain('expiring-licenses-7d')
+    expect(ids).toContain('outdated-fleet')
+    expect(ids).toContain('failing-connectors')
+    expect(ids).toContain('high-llm-error-rate')
+    expect(ids).toContain('speech-readiness')
+    expect(dash.role).toBe('owner')
+    expect(dash.roi.currency).toBe('EUR')
+    expect(dash.roi.fxRateUsed).toBe(0.92)
+    expect(JSON.stringify(dash.anomalies)).not.toContain('\u2014')
   })
 })
 
@@ -116,5 +190,37 @@ describe('DashboardPayload.questions', () => {
     expect(dash.questions.mix.total).toBe(0)
     expect(dash.questions.mix.coverage).toBeNull()
     expect(dash.questions.byMode).toEqual([])
+    expect(dash.roi.aiSpendSub).toBe('AI requests · not reported')
+    expect(dash.roi.valueSub).toBe('AI requests · not reported')
+  })
+
+  it('includeImpact: false skips listAsksUncapped 50k scan while preserving KPIs, licenses, and geo', async () => {
+    const base = memoryStore()
+    await base.upsertSeat(seat({ device_id: 'dev-fast-1' }))
+    let uncappedCalled = 0
+    const spyStore = {
+      ...base,
+      async listAsksUncapped(since?: number, maxRows?: number) {
+        uncappedCalled++
+        return base.listAsksUncapped!(since, maxRows)
+      }
+    }
+    const dash = await buildDashboard(
+      spyStore,
+      'owner@example.test',
+      NOW,
+      undefined,
+      undefined,
+      { hourlyRate: 95, currency: 'USD', usdToCurrencyRate: 1.0 },
+      undefined,
+      undefined,
+      { includeImpact: false }
+    )
+    expect(uncappedCalled).toBe(0)
+    expect(dash.kpis.live).toBe(1)
+    expect(dash.licenses.rows).toHaveLength(1)
+    expect(dash.geo).toHaveLength(1)
+    expect(dash.roi.currency).toBe('USD')
+    expect(dash.roi.fxRateUsed).toBe(1.0)
   })
 })

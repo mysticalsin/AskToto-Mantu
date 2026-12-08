@@ -50,10 +50,12 @@ class El {
 
   matches(selector: string): boolean {
     const classes = this.className.split(/\s+/).filter(Boolean)
-    if (selector === '.hud-bars') return classes.includes('hud-bars')
-    if (selector === '.hud-label') return classes.includes('hud-label')
-    if (selector === '.hud-bars i') {
-      return this.tag === 'i' && (this.parent?.className.split(/\s+/).includes('hud-bars') ?? false)
+    if (selector.startsWith('.') && !selector.includes(' ')) {
+      return classes.includes(selector.slice(1))
+    }
+    if (selector.endsWith(' i') && selector.startsWith('.')) {
+      const parentClass = selector.slice(1, -2)
+      return this.tag === 'i' && (this.parent?.className.split(/\s+/).includes(parentClass) ?? false)
     }
     return false
   }
@@ -270,5 +272,51 @@ describe('dictation HUD status', () => {
     hud.send(view('failed', ''))
     expect(hud.label.textContent).toBe('Not typed')
     expect(hud.label.textWrites).toBe(2)
+  })
+
+  it('applies presentation, memory whisper, paste hint, meeting dock, audio warning, and explicit cues', async () => {
+    const hud = await boot()
+    hud.send({ type: 'cues', enabled: true })
+    hud.send({
+      type: 'presentation',
+      presentation: {
+        style: 'caret',
+        pillLayout: 'glass',
+        glassTint: 'mint',
+        glassSize: 'large',
+        glassIdleOpacity: 0.7,
+        edgeSide: 'left',
+        handsFree: true,
+        engineLabel: 'Local',
+        languageLabel: 'FR'
+      }
+    })
+    expect(hud.host.dataset.style).toBe('caret')
+    expect(hud.host.dataset.glassTint).toBe('mint')
+    expect(hud.host.dataset.handsFree).toBe('true')
+    expect(hud.host.querySelector('.hud-meta')?.textContent).toBe('Local · FR')
+
+    hud.send({ type: 'cue', cue: 'lock' })
+    expect(cueOscillators).toBe(3)
+
+    hud.send({ type: 'whisper', whisper: { heard: 'metiss', written: 'Métis', undoId: 'u1' } })
+    expect(hud.host.dataset.whisper).toBe('true')
+    expect(hud.host.querySelector('.hud-whisper-text')?.textContent).toBe('metiss -> Métis')
+
+    hud.send({ type: 'pasteHint', hint: { shortcut: 'Cmd+V' } })
+    expect(hud.host.dataset.pasteHint).toBe('true')
+    expect(hud.host.querySelector('.hud-paste-hint')?.textContent).toBe('Copied. Press Cmd+V')
+
+    hud.send({
+      type: 'meetingDock',
+      dock: { active: true, paused: false, elapsedSec: 125, speaker: 'them', level: 0.65 }
+    })
+    expect(hud.host.dataset.meetingDock).toBe('true')
+    expect(hud.host.dataset.speaker).toBe('them')
+    expect(hud.host.querySelector('.hud-dock-clock')?.textContent).toBe('02:05')
+
+    hud.send({ type: 'audioWarning', warning: { kind: 'clipping', message: 'Mic input too loud' } })
+    expect(hud.host.dataset.warning).toBe('clipping')
+    expect(hud.host.querySelector('.hud-warn')?.textContent).toBe('Mic input too loud')
   })
 })

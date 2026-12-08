@@ -6,11 +6,13 @@
 import type { DashboardPayload } from '../src/dashboard'
 import { esc } from '../src/render'
 import { renderAudit } from '../src/render/pages/audit'
+import { renderBrain } from '../src/render/pages/brain'
 import { renderConnectors } from '../src/render/pages/connectors'
 import { renderEvents } from '../src/render/pages/events'
 import { renderGroups } from '../src/render/pages/groups'
 import { renderKeys } from '../src/render/pages/keys'
 import { renderLicenses } from '../src/render/pages/licenses'
+import { renderModels } from '../src/render/pages/models'
 import { renderNotifications } from '../src/render/pages/notifications'
 import { renderOverview } from '../src/render/pages/overview'
 import { renderImpact } from '../src/render/pages/impact'
@@ -55,6 +57,8 @@ var PAGES = [
   'notifications',
   'keys',
   'connectors',
+  'models',
+  'brain',
   'audit',
   'settings'
 ]
@@ -70,6 +74,8 @@ var PAGE_RENDERERS: Record<string, (data: DashboardPayload, ctx: { now: number; 
   notifications: renderNotifications,
   keys: renderKeys,
   connectors: renderConnectors,
+  models: renderModels,
+  brain: renderBrain,
   audit: renderAudit,
   settings: renderSettings
 }
@@ -145,7 +151,7 @@ export async function rerender(page: string): Promise<void> {
 /** The page id the mutation just acted on, so its handler can call `rerender(currentPage())`
  * without hardcoding which page it lives on. */
 export function currentPage(): string {
-  var raw = (location.hash || '#overview').replace('#', '')
+  var raw = (location.hash || '#overview').replace('#', '').split('?')[0]
   return PAGES.indexOf(raw) >= 0 ? raw : 'overview'
 }
 
@@ -163,8 +169,16 @@ export function currentPage(): string {
   // paint (operator/src/render). Fail loud if the two builds ever disagree on it.
   if (esc('&') !== '&amp;') throw new Error('Métis Operator SPA: shared render path esc() mismatch')
 
+  var role =
+    (document.body && document.body.dataset && document.body.dataset.role) ||
+    document.querySelector<HTMLElement>('.shell')?.dataset?.role ||
+    (window as unknown as { __METIS_ROLE__?: string }).__METIS_ROLE__ ||
+    'admin'
+
   initRouter()
-  initFeedback()
+  if (role !== 'viewer') {
+    initFeedback()
+  }
   initVolumeTabs()
   initVolumeSearch()
   initEventsFilters()

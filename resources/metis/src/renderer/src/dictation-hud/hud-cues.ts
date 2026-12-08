@@ -1,57 +1,22 @@
 /**
- * The dictation HUD's sounds: a short rising pair when listening begins, a falling pair when it ends and a low double
- * tone when a dictation could not finish. Synthesized (no asset files), very quiet and under a fifth of a second, so a
- * cue that reaches the microphone is far below speech and too brief for the recognizer to read as a word.
+ * The dictation HUD's procedural WebAudio earcons (R10): zero external audio files.
  *
- * The page asks `cueForView` what a view change should sound like and `playCue` to make it. Nothing here touches the
- * microphone or the audio graph of the capture.
+ * Every cue is synthesized cleanly with soft attack/decay envelopes, quiet (`<= CUE_PEAK`) and brief
+ * (`<= CUE_TOTAL_MAX_S`), so a cue that reaches the microphone stays far below speech and cannot be mistaken
+ * for a spoken word.
+ *
+ * Cues:
+ * - `start`: rising fifth pair
+ * - `stop`: falling pair
+ * - `lock`: ascending C-major triad (523 / 659 / 784 Hz) for hands-free lock
+ * - `done`: soft A-major chord (440 / 554 / 659 Hz)
+ * - `warning`: subtle alert pair (440 / 523 Hz)
+ * - `command`: crisp FM shimmer
+ * - `error`: low double tone (180 / 150 Hz)
  */
-import type { HudViewState } from '@shared/dictation-hud'
-import voiceToTextAssetUrl from '../assets/voice-to-text.mp3?inline'
+import type { HudCueKind, HudViewState } from '@shared/dictation-hud'
 
-export type HudCue = 'start' | 'stop' | 'error'
-
-const VOICE_HUD_GAIN = 0.55
-const decodedByCtx = new WeakMap<object, Promise<AudioBuffer | null>>()
-
-function decodeInlineAudio(url: string): ArrayBuffer | null {
-  const m = /^data:[^;,]+;base64,([A-Za-z0-9+/=]+)$/.exec(url)
-  if (!m || typeof atob !== 'function') return null
-  const bin = atob(m[1])
-  const bytes = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
-  return bytes.buffer
-}
-
-function playVoiceAsset(ctx: CueContext, cue: 'start' | 'stop'): boolean {
-  const full = ctx as Partial<AudioContext>
-  if (!voiceToTextAssetUrl || typeof full.decodeAudioData !== 'function' || typeof full.createBufferSource !== 'function') {
-    return false
-  }
-  let pending = decodedByCtx.get(ctx)
-  if (!pending) {
-    const bytes = decodeInlineAudio(voiceToTextAssetUrl)
-    if (!bytes) return false
-    pending = full.decodeAudioData(bytes.slice(0)).catch(() => null)
-    decodedByCtx.set(ctx, pending)
-  }
-  void pending.then((buffer) => {
-    if (!buffer) return
-    try {
-      const src = full.createBufferSource!()
-      src.buffer = buffer
-      // Slightly gentler pitch on stop so start vs stop remains easy to tell apart while keeping the murmur sound.
-      if (cue === 'stop') src.playbackRate.value = 0.92
-      const gain = ctx.createGain()
-      gain.gain.value = VOICE_HUD_GAIN
-      src.connect(gain).connect(ctx.destination)
-      src.start(ctx.currentTime)
-    } catch {
-      /* audio unavailable: stay silent */
-    }
-  })
-  return true
-}
+export type HudCue = HudCueKind
 
 /** Gain of the loudest moment of any cue. */
 export const CUE_PEAK = 0.05
@@ -63,20 +28,42 @@ export interface CueNote {
   /** Seconds after the cue starts. */
   readonly at: number
   readonly dur: number
+  readonly wave?: OscillatorType
+  /** Optional FM shimmer modulator frequency (Hz) and modulation depth (Hz). */
+  readonly fmHz?: number
+  readonly fmDepth?: number
 }
 
 const NOTES: Readonly<Record<HudCue, readonly CueNote[]>> = {
   start: [
-    { hz: 660, at: 0, dur: 0.06 },
-    { hz: 880, at: 0.06, dur: 0.07 }
+    { hz: 523.25, at: 0, dur: 0.06, wave: 'sine' },
+    { hz: 783.99, at: 0.055, dur: 0.08, wave: 'sine' }
   ],
   stop: [
-    { hz: 880, at: 0, dur: 0.06 },
-    { hz: 587, at: 0.06, dur: 0.08 }
+    { hz: 659.25, at: 0, dur: 0.06, wave: 'sine' },
+    { hz: 440, at: 0.055, dur: 0.08, wave: 'sine' }
+  ],
+  lock: [
+    { hz: 523, at: 0, dur: 0.06, wave: 'sine' },
+    { hz: 659, at: 0.045, dur: 0.065, wave: 'sine' },
+    { hz: 784, at: 0.09, dur: 0.09, wave: 'sine' }
+  ],
+  done: [
+    { hz: 440, at: 0, dur: 0.14, wave: 'sine' },
+    { hz: 554.37, at: 0.01, dur: 0.14, wave: 'sine' },
+    { hz: 659.25, at: 0.02, dur: 0.15, wave: 'sine' }
+  ],
+  warning: [
+    { hz: 440, at: 0, dur: 0.07, wave: 'triangle' },
+    { hz: 523, at: 0.075, dur: 0.08, wave: 'triangle' }
+  ],
+  command: [
+    { hz: 880, at: 0, dur: 0.09, wave: 'sine', fmHz: 1760, fmDepth: 95 },
+    { hz: 1318.5, at: 0.055, dur: 0.095, wave: 'sine' }
   ],
   error: [
-    { hz: 220, at: 0, dur: 0.07 },
-    { hz: 196, at: 0.09, dur: 0.08 }
+    { hz: 180, at: 0, dur: 0.075, wave: 'triangle' },
+    { hz: 150, at: 0.085, dur: 0.085, wave: 'triangle' }
   ]
 }
 
@@ -94,26 +81,49 @@ export function cueForView(previous: HudViewState | null, next: HudViewState): H
 }
 
 /** The part of an AudioContext a cue needs, so a test can stand in for it. */
-export type CueContext = Pick<AudioContext, 'currentTime' | 'state' | 'resume' | 'destination' | 'createOscillator' | 'createGain'>
+export type CueContext = Pick<
+  AudioContext,
+  'currentTime' | 'state' | 'resume' | 'destination' | 'createOscillator' | 'createGain'
+>
 
-/** Play one cue. Never throws: a page with no audio output simply stays silent. */
+/** Play one synthesized cue. Never throws: a page with no audio output simply stays silent. */
 export function playCue(ctx: CueContext, cue: HudCue): void {
   try {
     if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined)
-    if ((cue === 'start' || cue === 'stop') && playVoiceAsset(ctx, cue)) return
     const t0 = ctx.currentTime
-    for (const note of NOTES[cue]) {
+    const notes = NOTES[cue]
+    const scale = notes.length >= 3 ? CUE_PEAK * 0.72 : CUE_PEAK
+    for (const note of notes) {
       const osc = ctx.createOscillator()
-      osc.type = 'sine'
+      osc.type = note.wave ?? 'sine'
       osc.frequency.value = note.hz
       const gain = ctx.createGain()
       const begin = t0 + note.at
+      const stopAt = begin + note.dur + 0.01
       gain.gain.setValueAtTime(0.0001, begin)
-      gain.gain.linearRampToValueAtTime(CUE_PEAK, begin + 0.008)
+      gain.gain.linearRampToValueAtTime(scale, begin + 0.008)
       gain.gain.exponentialRampToValueAtTime(0.0001, begin + note.dur)
       osc.connect(gain).connect(ctx.destination)
+
+      // Optional FM shimmer modulator (used by `command`) when the AudioParam supports modulation.
+      if (note.fmHz && note.fmDepth && typeof osc.frequency === 'object' && osc.frequency !== null) {
+        try {
+          const mod = ctx.createOscillator()
+          const modGain = ctx.createGain()
+          mod.type = 'sine'
+          mod.frequency.value = note.fmHz
+          modGain.gain.setValueAtTime(note.fmDepth, begin)
+          modGain.gain.exponentialRampToValueAtTime(1, begin + note.dur)
+          mod.connect(modGain).connect(osc.frequency as unknown as AudioNode)
+          mod.start(begin)
+          mod.stop(stopAt)
+        } catch {
+          /* minimal AudioContext test double: skip FM sideband cleanly */
+        }
+      }
+
       osc.start(begin)
-      osc.stop(begin + note.dur + 0.01)
+      osc.stop(stopAt)
     }
   } catch {
     /* audio unavailable: stay silent */

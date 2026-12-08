@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { HUD_BOTTOM_MARGIN, HUD_WINDOW_SIZE, hudPlacement, hudWindowSpec } from './hud-geometry'
+import {
+  HUD_BOTTOM_MARGIN,
+  HUD_EDGE_INSET,
+  HUD_WINDOW_SIZE,
+  hudPlacement,
+  hudPlacementForStyle,
+  hudSizeForStyle,
+  hudWindowSpec,
+  isPlausibleCaretRect,
+  normalizeCaretRectToDip,
+  resolveCaretAnchor,
+  snapPillToMagneticAnchor
+} from './hud-geometry'
 
 describe('hudPlacement', () => {
   const primary = { x: 0, y: 25, width: 1440, height: 875 }
@@ -29,6 +41,102 @@ describe('hudPlacement', () => {
     expect(rect.y).toBeGreaterThanOrEqual(10)
     expect(rect.x + rect.width).toBeLessThanOrEqual(110)
     expect(rect.y + rect.height).toBeLessThanOrEqual(50)
+  })
+})
+
+describe('caret rect validation, Windows DPI conversion, and 3-tier anchor fallback', () => {
+  const workArea = { x: 0, y: 25, width: 1440, height: 875 }
+
+  it('converts Windows physical px caret rects into logical DIP coordinates', () => {
+    const dip = normalizeCaretRectToDip({ x: 800, y: 400, width: 4, height: 32, unit: 'px' }, 2, 'win32')
+    expect(dip).toEqual({ x: 400, y: 200, width: 2, height: 16 })
+    // macOS DIP coordinates stay 1:1
+    const mac = normalizeCaretRectToDip({ x: 400, y: 200, width: 2, height: 16, unit: 'dip' }, 2, 'darwin')
+    expect(mac).toEqual({ x: 400, y: 200, width: 2, height: 16 })
+  })
+
+  it('rejects null, non-finite, zero-height, degenerate (0,0), oversized, and far off-screen caret rects', () => {
+    expect(isPlausibleCaretRect(null, workArea)).toBe(false)
+    expect(isPlausibleCaretRect({ x: Number.NaN, y: 100, width: 2, height: 18 }, workArea)).toBe(false)
+    expect(isPlausibleCaretRect({ x: 100, y: 100, width: 2, height: 0 }, workArea)).toBe(false)
+    expect(isPlausibleCaretRect({ x: 0, y: 0, width: 0, height: 1 }, workArea)).toBe(false)
+    expect(isPlausibleCaretRect({ x: 100, y: 100, width: 2, height: 600 }, workArea)).toBe(false)
+    expect(isPlausibleCaretRect({ x: 5000, y: 100, width: 2, height: 18 }, workArea)).toBe(false)
+    expect(isPlausibleCaretRect({ x: 320, y: 240, width: 2, height: 18, unit: 'dip' }, workArea)).toBe(true)
+  })
+
+  it('uses 3-tier fallback: caret -> focused field -> bottom-center fallback', () => {
+    const size = hudSizeForStyle(workArea, { style: 'caret' })
+    const tier1 = resolveCaretAnchor({
+      workArea,
+      size,
+      caretRect: { x: 420, y: 300, width: 2, height: 18, unit: 'dip' },
+      fieldRect: { x: 200, y: 260, width: 500, height: 120, unit: 'dip' },
+      platform: 'darwin'
+    })
+    expect(tier1.tier).toBe('caret')
+    expect(tier1.rect.x).toBeGreaterThanOrEqual(420)
+    expect(tier1.rect.x + tier1.rect.width).toBeLessThanOrEqual(workArea.x + workArea.width)
+
+    const tier2 = resolveCaretAnchor({
+      workArea,
+      size,
+      caretRect: null,
+      fieldRect: { x: 200, y: 260, width: 500, height: 120, unit: 'dip' },
+      platform: 'darwin'
+    })
+    expect(tier2.tier).toBe('field')
+    expect(tier2.rect.x).toBeGreaterThan(200)
+
+    const tier3 = resolveCaretAnchor({
+      workArea,
+      size,
+      caretRect: null,
+      fieldRect: null,
+      platform: 'darwin'
+    })
+    expect(tier3.tier).toBe('fallback')
+    expect(tier3.rect.x).toBe(Math.round((workArea.width - size.width) / 2))
+  })
+})
+
+describe('multi-style placement and magnetic pill snapping', () => {
+  const workArea = { x: 0, y: 25, width: 1440, height: 875 }
+
+  it('places Screen Edge on bottom bezel or left edge only, never right edge', () => {
+    const bottom = hudPlacementForStyle([workArea], { x: 300, y: 300 }, { style: 'edge', edgeSide: 'bottom' })
+    expect(bottom.height).toBe(14)
+    expect(bottom.y + bottom.height).toBe(workArea.y + workArea.height - 2)
+
+    const left = hudPlacementForStyle([workArea], { x: 300, y: 300 }, { style: 'edge', edgeSide: 'left' })
+    expect(left.width).toBe(14)
+    expect(left.x).toBe(workArea.x + 2)
+  })
+
+  it('sizes Glass Orb presets and Bezel Slit compactly inside the work area', () => {
+    expect(hudSizeForStyle(workArea, { style: 'glass', glassSize: 'small' })).toEqual({ width: 56, height: 56 })
+    expect(hudSizeForStyle(workArea, { style: 'glass', glassSize: 'medium' })).toEqual({ width: 72, height: 72 })
+    expect(hudSizeForStyle(workArea, { style: 'glass', glassSize: 'large' })).toEqual({ width: 92, height: 92 })
+    const slit = hudPlacementForStyle([workArea], { x: 300, y: 300 }, { style: 'slit' })
+    expect(slit.width).toBe(84)
+    expect(slit.height).toBe(14)
+  })
+
+  it('magnetically snaps dragged pills to center, edges, and bottom margin', () => {
+    const centerX = Math.round((workArea.width - HUD_WINDOW_SIZE.width) / 2)
+    const bottomY = workArea.y + workArea.height - HUD_WINDOW_SIZE.height - HUD_BOTTOM_MARGIN
+    const snappedCenter = snapPillToMagneticAnchor(
+      { x: centerX + 12, y: bottomY - 10, width: HUD_WINDOW_SIZE.width, height: HUD_WINDOW_SIZE.height },
+      workArea
+    )
+    expect(snappedCenter.x).toBe(centerX)
+    expect(snappedCenter.y).toBe(bottomY)
+
+    const snappedLeft = snapPillToMagneticAnchor(
+      { x: HUD_EDGE_INSET + 8, y: 200, width: HUD_WINDOW_SIZE.width, height: HUD_WINDOW_SIZE.height },
+      workArea
+    )
+    expect(snappedLeft.x).toBe(HUD_EDGE_INSET)
   })
 })
 

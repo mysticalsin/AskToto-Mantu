@@ -246,20 +246,29 @@ describe('Impact & ExCom E2E (real SQLite D1 + HMAC ingest + Admin HTTP)', () =>
       ok: boolean
       impact: {
         privacyMode: string
-        adoption: { provisionedUsers: number; installedUsers: number; invitedNotInstalled: number; activeInWindow: number }
+        adoption: {
+          provisionedUsers: number
+          installedUsers: number
+          invitedNotInstalled: number
+          seenInWindow: number
+          activeInWindow: number
+        }
         usage: { messagesWindow: number; recapsWindow: number }
-        cost: { totalSpendUsd: number | null; cacheHitPct: number | null }
+        cost: { totalSpendUsd: number | null; spendInCurrency: number | null; fxRateUsed: number; cacheHitPct: number | null }
         value: {
           currency: string
+          fxRateUsed: number
+          spendInCurrency: number | null
           hourlyRate: number | null
           replacedToolName: string | null
           replacedToolMonthlyPerSeat: number | null
           hoursSavedWindow: number
           licenseDisplacementWindow: number | null
           totalValueWindow: number | null
+          netValueWindow: number | null
           roiMultiple: number | null
         }
-        groups: { groupName: string }[]
+        groups: { groupName: string; rag: string }[]
         users: { email: string | null; stage: string }[]
       }
     }
@@ -268,14 +277,20 @@ describe('Impact & ExCom E2E (real SQLite D1 + HMAC ingest + Admin HTTP)', () =>
     expect(changeJson.impact.adoption.provisionedUsers).toBe(3)
     expect(changeJson.impact.adoption.installedUsers).toBe(2)
     expect(changeJson.impact.adoption.invitedNotInstalled).toBe(1)
-    expect(changeJson.impact.adoption.activeInWindow).toBe(2)
+    // E2: Bob only sent a passive heartbeat, so activeInWindow counts Alice (1) while seenInWindow counts both (2)
+    expect(changeJson.impact.adoption.seenInWindow).toBe(2)
+    expect(changeJson.impact.adoption.activeInWindow).toBe(1)
     expect(changeJson.impact.usage.messagesWindow).toBe(1)
     expect(changeJson.impact.usage.recapsWindow).toBe(1)
     expect(changeJson.impact.cost.totalSpendUsd).not.toBeNull()
+    expect(changeJson.impact.cost.fxRateUsed).toBe(0.92)
+    expect(changeJson.impact.cost.spendInCurrency).not.toBeNull()
     expect(changeJson.impact.value.currency).toBe('EUR')
+    expect(changeJson.impact.value.fxRateUsed).toBe(0.92)
     expect(changeJson.impact.value.replacedToolName).toBe('Demodesk')
     expect(changeJson.impact.value.licenseDisplacementWindow).toBe(39)
     expect(changeJson.impact.value.totalValueWindow).toBeGreaterThan(39)
+    expect(changeJson.impact.value.netValueWindow).not.toBeNull()
     expect(changeJson.impact.value.roiMultiple).toBeGreaterThan(1)
     expect(changeJson.impact.groups.some((g) => g.groupName === 'Pre-Sales North America')).toBe(true)
     expect(changeJson.impact.users).toHaveLength(3)

@@ -121,7 +121,7 @@ describe('Settings > Enrolment panel', () => {
 
   it('is part of the Settings page, which keeps its existing cards', async () => {
     const html = renderSettings(await withEnrollment({ isOwner: true }), CTX)
-    expect(html).toContain('Access keep')
+    expect(html).toContain('Access control')
     expect(html).toContain('data-enroll-panel')
     expect(html).not.toContain('style="')
   })

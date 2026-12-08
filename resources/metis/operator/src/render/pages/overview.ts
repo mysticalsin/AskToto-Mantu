@@ -11,11 +11,11 @@ import type { ConsoleEvent, DashboardPayload, ProfileRow } from '../../dashboard
 import { looksLikeSecret } from '../../redact'
 import { formatAvgDuration, geoCountryRollup } from '../../realtime-geo'
 import { esc, mantuMarkSvg, pageHeader, relativeTime as ago, type RenderCtx } from '../index'
-import { approvalPill, field, geoBar, kpiCard, MISSING, percentBar } from './_shared'
+import { approvalPill, field, geoBar, kpiCard, MISSING, percentBar, renderAnomaliesStrip } from './_shared'
 
 function renderLicenseGenerateForm(): string {
   return `<form class="key-form license-gen" data-license-generate method="post" action="/v1/admin/licenses/generate" autocomplete="off">
-      <p class="sub muted">Pick how long it stays active. Paste the once-string into Métis → Settings → Operator → Operator license. Shown once. last4 after that.</p>
+      <p class="sub muted">Pick how long it stays active. Paste the one-time code into Métis → Settings → Operator → Operator license. Shown once; key ending only after that.</p>
       <div class="row">
         <label>Active for
           <select name="days" required>
@@ -30,7 +30,7 @@ function renderLicenseGenerateForm(): string {
       </div>
     </form>
     <div class="license-once" hidden data-license-once>
-      <p class="sub">Copy this once. It will not be shown again.</p>
+      <p class="sub">Copy this one-time code now. It will not be shown again.</p>
       <input data-license-once-value readonly spellcheck="false" />
       <button type="button" class="primary" data-license-once-copy>Copy</button>
     </div>`
@@ -78,7 +78,7 @@ function renderInstallWorks(data: DashboardPayload): string {
 
 function renderPeopleStrip(rows: ProfileRow[], liveCount: number): string {
   if (!rows.length) {
-    return '<div class="empty">No seats yet. A heartbeat writes city from request.cf and lands here.</div>'
+    return '<div class="empty">No seats yet. A heartbeat records region from sign-in and lands here.</div>'
   }
   const body = rows
     .slice(0, 12)
@@ -148,14 +148,14 @@ function renderGeoCorner(data: DashboardPayload): string {
         ${
           regionRows
             ? `<table data-geo-table="regions"><thead><tr><th>Region</th><th>Country</th><th>Seats</th><th>Sess.</th><th>Avg</th></tr></thead><tbody>${regionRows}</tbody></table>`
-            : '<div class="empty">No region yet. Next heartbeat writes request.cf.region.</div>'
+            : '<div class="empty">No region yet. Next heartbeat records region from sign-in.</div>'
         }
       </div>
       <div data-geo-pane="cities" hidden>
         ${
           cityRows
             ? `<table data-geo-table="cities"><thead><tr><th>City</th><th>Country</th><th>Seats</th><th>Sess.</th><th>Avg</th></tr></thead><tbody>${cityRows}</tbody></table>`
-            : '<div class="empty">No city geo yet. Heartbeats write request.cf city.</div>'
+            : '<div class="empty">No city location yet. Heartbeats record region from sign-in.</div>'
         }
       </div>
     </article>
@@ -289,20 +289,75 @@ function renderTopLists(data: DashboardPayload): string {
   </div>`
 }
 
+function renderSetupChecklist(data: DashboardPayload): string {
+  const steps = [
+    {
+      id: 'groups',
+      label: 'Seed Governance Groups',
+      done: data.groups.rows.length > 0 && data.groups.missingGovernance.length === 0,
+      href: '#groups'
+    },
+    {
+      id: 'enrolment',
+      label: 'Configure Enrolment / SSO',
+      done: data.enrollment.sso.configured || data.enrollment.tokens.length > 0,
+      href: '#settings'
+    },
+    {
+      id: 'vault',
+      label: 'Add Vault Key',
+      done: data.keys.vault.some((v) => v.status === 'active'),
+      href: '#keys'
+    },
+    {
+      id: 'value',
+      label: 'Set EUR Value Assumptions',
+      done: data.roi.hourlyRate != null,
+      href: '#settings'
+    },
+    {
+      id: 'seats',
+      label: 'Approve First Seats',
+      done: data.roi.approved > 0 || data.roi.licensed > 0,
+      href: '#licenses'
+    }
+  ]
+  const doneCount = steps.filter((s) => s.done).length
+  if (doneCount === steps.length) return ''
+  const items = steps
+    .map(
+      (s) => `<li class="ov-check-item${s.done ? ' is-done' : ''}" data-setup-step="${s.id}">
+        <span class="ov-check-dot" aria-hidden="true">${s.done ? '✓' : ''}</span>
+        <a href="${s.href}">${esc(s.label)}</a>
+      </li>`
+    )
+    .join('')
+  return `<article class="card ov-checklist" data-setup-checklist>
+    <div class="ov-checklist-head">
+      <div>
+        <p class="eyebrow mg-0">First-Run Admin Setup Checklist</p>
+        <span class="sub muted">${doneCount} of ${steps.length} completed</span>
+      </div>
+      <button type="button" class="tool ov-checklist-dismiss" data-checklist-dismiss>Dismiss</button>
+    </div>
+    <ol class="ov-checklist-steps">${items}</ol>
+  </article>`
+}
+
 function renderImpactBanner(data: DashboardPayload): string {
   const imp = data.impact
   if (!imp) return ''
   const osSplit = imp.fleet.osMix.map((o) => `${o.os}: ${o.seats}`).join(' · ')
-  const summary = `${imp.adoption.provisionedUsers} installed · ${imp.adoption.licensedUsers} licensed · ${imp.usage.messagesWindow} msgs (30d)${osSplit ? ` · ${osSplit}` : ''}`
+  const summary = `${imp.adoption.installedUsers} installed · ${imp.adoption.licensedUsers} licensed · ${imp.usage.messagesWindow} msgs (30d)${osSplit ? ` · ${osSplit}` : ''}`
   return `<article class="card ov-impact-strip" data-overview-impact-link>
     <div class="ov-impact-lead">
       <span class="ov-impact-brand" data-mantu-logo>${mantuMarkSvg({ className: 'mantu-mark-svg', label: 'Mantu Group' })}</span>
       <div>
-        <p class="eyebrow">Mantu ExCom Impact & Change Management</p>
+        <p class="eyebrow">Mantu ExCom Impact &amp; Change Management</p>
         <div class="sub">${esc(summary)}</div>
       </div>
     </div>
-    <a class="ov-impact-cta" href="#impact">Open Impact & ExCom</a>
+    <a class="ov-impact-cta" href="#impact">Open Impact &amp; ExCom</a>
   </article>`
 }
 
@@ -311,13 +366,26 @@ export function renderOverview(data: DashboardPayload, _ctx: RenderCtx): string 
   const liveSeats = data.profiles.filter((p) => p.live)
   const portalCf = portalSpendCard(data.roi.portalCf, 'Workers AI DeepSeek')
   const portalDirect = portalSpendCard(data.roi.portalDirect, 'DeepSeek platform')
-  return `${pageHeader({ title: 'Overview', subtitle: "What's happening across the fleet right now." })}
+  const valueHasRate = data.roi.valueMinor != null
+  const valueDisplay = valueHasRate ? data.roi.value : 'Not set'
+  const valueSubHtml = valueHasRate
+    ? esc(data.roi.valueSub)
+    : `Set hourly rate in <a href="#settings" class="ov-inline-link">Settings</a>`
+
+  return `${pageHeader({
+    title: 'Overview',
+    subtitle: "What's happening across the fleet right now.",
+    action: `<span class="ov-updated-pill" data-live-updated>Live</span>`
+  })}
+    ${renderAnomaliesStrip(data.anomalies)}
+    ${renderSetupChecklist(data)}
     <div class="kpis glance" data-overview-kpis>
-      ${kpiCard({ title: 'Live seats', value: String(data.roi.liveSeats), sub: 'heartbeat < 2 min · real devices', spark: bklitLiveLineChart(k.liveSeries, { id: 'ov-live', unitLabel: 'heartbeats', ariaLabel: 'Live heartbeats over last 24 hours' }) })}
-      ${kpiCard({ title: 'Time saved', value: data.roi.timeSaved, sub: data.roi.timeSavedSub, spark: '' })}
-      ${kpiCard({ title: 'Value', value: data.roi.value, sub: data.roi.valueSub, spark: '' })}
-      ${kpiCard({ title: 'Portal CF', value: portalCf.value, sub: portalCf.sub, spark: '' })}
-      ${kpiCard({ title: 'Portal direct', value: portalDirect.value, sub: portalDirect.sub, spark: '' })}
+      ${kpiCard({ title: 'Live seats', value: String(data.roi.liveSeats), sub: 'heartbeat < 2 min · real devices', spark: bklitLiveLineChart(k.liveSeries, { id: 'ov-live', unitLabel: 'heartbeats', ariaLabel: 'Live heartbeats over last 24 hours' }), liveKey: 'liveSeats', info: 'Real desktop installations that checked in within the last 2 minutes.' })}
+      ${kpiCard({ title: 'Time saved', value: data.roi.timeSaved, sub: data.roi.timeSavedSub, spark: '', info: 'Conservative meeting write-up time saved from captured recaps.' })}
+      ${kpiCard({ title: 'Value', value: valueDisplay, sub: data.roi.valueSub, subHtml: valueSubHtml, spark: '', info: `Monetized productivity value in ${data.roi.currency} based on your configured hourly rate.` })}
+      ${kpiCard({ title: 'AI Spend', value: data.roi.aiSpend, sub: data.roi.aiSpendSub, spark: '', info: `Estimated 7-day AI provider spend converted to ${data.roi.currency} (1 USD = ${data.roi.fxRateUsed} ${data.roi.currency}).` })}
+      ${kpiCard({ title: 'Cloudflare AI', value: portalCf.value, sub: portalCf.sub, spark: '', info: 'Tokens and estimated list cost routed through Cloudflare Workers AI.' })}
+      ${kpiCard({ title: 'Direct API', value: portalDirect.value, sub: portalDirect.sub, spark: '', info: 'Tokens and estimated list cost routed directly to external model APIs.' })}
     </div>
     ${renderImpactBanner(data)}
     ${renderTopLists(data)}
@@ -326,10 +394,10 @@ export function renderOverview(data: DashboardPayload, _ctx: RenderCtx): string 
       <p class="eyebrow">Activity</p>
       ${
         data.events.length
-          ? `<div class="sub muted pad-b6">Seats, heartbeats, asks, recaps. City from request.cf. Not pageviews.</div>
+          ? `<div class="sub muted pad-b6">Seats, heartbeats, asks, recaps. Region from sign-in. Not pageviews.</div>
              <div data-activity-stream>${renderEvents(data.events.slice(0, 10), data.now)}</div>
              <a class="tool overview-events-link" href="#events">Open Events</a>`
-          : '<div class="empty">No activity yet. A heartbeat writes city and lands here.</div>'
+          : '<div class="empty">No activity yet. A heartbeat records region from sign-in and lands here.</div>'
       }
     </article>
     <article class="card pad-b10" data-overview-people>

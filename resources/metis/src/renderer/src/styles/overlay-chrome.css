@@ -1,6 +1,9 @@
 .overlay-chrome-grid--two {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
+.overlay-chrome-grid--three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
 /* The Appearance controls wrapper is a flex item, so the first label's mt-3
    does not collapse into the wrapper's own mt-3. That stacked margin is the
    blank band under the preview. Later labels keep their mt-3. */
@@ -156,7 +159,8 @@
 }
 .overlay-orb-diagram,
 .overlay-orb-diagram--jakub,
-.overlay-orb-diagram--obsidian {
+.overlay-orb-diagram--obsidian,
+.overlay-orb-diagram--glass {
   position: relative;
   display: flex;
   align-items: center;

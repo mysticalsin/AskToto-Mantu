@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AlertCircle, Info, Keyboard, Lock } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
+import type { DisplayChoices } from '@shared/display-target'
 import type { DictationStatus } from '@shared/dictation-status'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { DEFAULT_DICTATION_SETTINGS, DICTATION_LANGUAGE_AUTO, type DictationSettings } from '@shared/dictation-options'
@@ -15,7 +16,9 @@ import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 import { DictationHistory, MyWords, PasteInApps } from './DictationLibrary'
 import { HoldChordRecorder } from './HoldChordRecorder'
+import { IndicatorGallery, type IndicatorDisplayOption } from './IndicatorGallery'
 import { PermissionRow } from './PermissionsSection'
+import { SmartDictationPanel } from './SmartDictationPanel'
 import {
   DICTATION_COPY,
   DICTATION_LANGUAGE_CHOICES,
@@ -66,6 +69,27 @@ export function DictationSection({
   const managed = settings.managedKeys?.includes('voiceActions') === true
   const testRef = useRef<HTMLTextAreaElement>(null)
   const [testing, setTesting] = useState(false)
+  const [displays, setDisplays] = useState<IndicatorDisplayOption[]>([])
+
+  useEffect(() => {
+    let active = true
+    const load = (): void => {
+      const list = totoMembers().listDisplays as (() => Promise<DisplayChoices | null>) | undefined
+      if (typeof list !== 'function') return
+      void Promise.resolve(list())
+        .then((choices) => {
+          if (!active || !choices?.options) return
+          setDisplays(choices.options.map((o) => ({ id: String(o.id), label: `${o.name} (${o.detail})` })))
+        })
+        .catch(() => undefined)
+    }
+    load()
+    window.addEventListener('focus', load)
+    return () => {
+      active = false
+      window.removeEventListener('focus', load)
+    }
+  }, [])
 
   // `null` follows the build default (on in QA builds, off as a Preview in release builds); a boolean is a choice.
   const chosen = typeof dictation.enabled === 'boolean'
@@ -209,6 +233,24 @@ export function DictationSection({
           disabled={settings.managedKeys.includes('voiceActions') || !on}
           describedBy={dictationOffReasonId}
           managedChip={managed}
+        />
+
+        <IndicatorGallery
+          dictation={dictation}
+          disabled={subDisabled}
+          managed={managed}
+          windows={windows}
+          displays={displays}
+          describedBy={dictationOffReasonId}
+          onChange={change}
+        />
+
+        <SmartDictationPanel
+          dictation={dictation}
+          disabled={subDisabled}
+          managed={managed}
+          describedBy={dictationOffReasonId}
+          onChange={change}
         />
 
         <MyWords disabled={false} />

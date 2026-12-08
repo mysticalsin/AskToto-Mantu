@@ -170,4 +170,67 @@ describe('GET /v1/admin/impact.json and impact exports', () => {
     expect(usersText).toContain('rep@example.com')
     expect(usersText).not.toContain('PLAINTEXT_PREVIEW')
   })
+
+  it('E8: POST /v1/admin/impact/reclaim-dormant supports dryRun preview and actual revocation with audit', async () => {
+    const store = await seedStore()
+    // Add a dormant licensed seat (installed 30d ago, no asks ever, approved)
+    await store.upsertSeat({
+      device_id: 'dev-dormant-1',
+      seat_hash: 'h-dorm',
+      os: 'win32',
+      app_version: '2.1.0',
+      first_seen: NOW - 30 * DAY,
+      last_seen: NOW - 20 * DAY,
+      country: 'FR',
+      city: 'Lyon',
+      region: 'ARA',
+      lat: 45.76,
+      lon: 4.83,
+      last_index_at: null,
+      hostname: 'Dormant-PC',
+      sso_email: 'dormant@example.com',
+      license: 'licensed',
+      approval: 'approved',
+      license_jti: null
+    })
+
+    // 1. Dry-run lists exact dormant seat without mutating
+    const dryRes = await handleRequest(
+      new Request('https://operator.test/v1/admin/impact/reclaim-dormant', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ dryRun: true, thresholdDays: 14 })
+      }),
+      env(),
+      { access: adminAccess },
+      { store, now: NOW }
+    )
+    expect(dryRes.status).toBe(200)
+    const dryBody = (await dryRes.json()) as { ok: boolean; dryRun: boolean; count: number; seats: { deviceId: string }[] }
+    expect(dryBody.ok).toBe(true)
+    expect(dryBody.dryRun).toBe(true)
+    expect(dryBody.count).toBe(1)
+    expect(dryBody.seats[0].deviceId).toBe('dev-dormant-1')
+    expect((await store.getSeat('dev-dormant-1'))?.approval).toBe('approved')
+
+    // 2. Actual reclaim revokes seat and writes audit row
+    const realRes = await handleRequest(
+      new Request('https://operator.test/v1/admin/impact/reclaim-dormant', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ dryRun: false, thresholdDays: 14 })
+      }),
+      env(),
+      { access: adminAccess },
+      { store, now: NOW }
+    )
+    expect(realRes.status).toBe(200)
+    const realBody = (await realRes.json()) as { ok: boolean; dryRun: boolean; reclaimedCount: number }
+    expect(realBody.ok).toBe(true)
+    expect(realBody.dryRun).toBe(false)
+    expect(realBody.reclaimedCount).toBe(1)
+    expect((await store.getSeat('dev-dormant-1'))?.approval).toBe('revoked')
+    const audits = await store.listAudit(10, { action: 'impact-reclaim-dormant' })
+    expect(audits).toHaveLength(1)
+  })
 })

@@ -52,7 +52,8 @@ const snapshotJson = {
   valueHash: HASH,
   valueLength: 3,
   valueTooLarge: false,
-  selection: { location: 3, length: 0 }
+  selection: { location: 3, length: 0 },
+  caretRect: null
 }
 const insertJson = {
   outcome: 'verified',
@@ -138,7 +139,15 @@ describe('ax helper gateway (G23)', () => {
       parseAxFocusSnapshot(
         JSON.stringify({ status: 'permission', secure: false, editable: false, terminal: false, valueTooLarge: false })
       )
-    ).toMatchObject({ status: 'permission', pid: null, token: null, selection: null })
+    ).toMatchObject({ status: 'permission', pid: null, token: null, selection: null, caretRect: null })
+    expect(
+      parseAxFocusSnapshot(
+        JSON.stringify({
+          ...snapshotJson,
+          caretRect: { x: 420, y: 310, width: 2, height: 18, unit: 'dip' }
+        })
+      )
+    ).toMatchObject({ caretRect: { x: 420, y: 310, width: 2, height: 18, unit: 'dip' } })
     expect(
       parseAxInsert(
         JSON.stringify({

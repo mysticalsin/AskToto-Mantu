@@ -38,9 +38,10 @@ const GROUP_ORDER: SearchKind[] = ['seat', 'license', 'group', 'connector']
 const MAX_PER_GROUP = 8
 const DEBOUNCE_MS = 80
 
-/** `g <letter>` chords (plan 6.1). No visible UI; kept in NAV_IDS order. */
+/** `g <letter>` chords (plan 6.1, E13). No visible UI; kept in NAV_IDS order. */
 const GO_CHORDS: Record<string, string> = {
   o: 'overview',
+  i: 'impact',
   r: 'realtime',
   e: 'events',
   s: 'sessions',
@@ -49,6 +50,8 @@ const GO_CHORDS: Record<string, string> = {
   n: 'notifications',
   k: 'keys',
   c: 'connectors',
+  m: 'models',
+  b: 'brain',
   a: 'audit',
   ',': 'settings'
 }
@@ -126,8 +129,8 @@ function licenseItems(): SearchItem[] {
  * result. */
 function groupItems(): SearchItem[] {
   var out: SearchItem[] = []
-  document.querySelectorAll<HTMLElement>('[data-group-row]').forEach(function (row) {
-    var name = row.getAttribute('data-group-name') || ''
+  document.querySelectorAll<HTMLElement>('[data-group-row], [data-group-card]').forEach(function (row) {
+    var name = row.getAttribute('data-group-name') || row.querySelector('.gov-title')?.textContent?.trim() || ''
     var tier = row.getAttribute('data-group-tier') || ''
     if (!name) return
     out.push({

@@ -15,6 +15,8 @@ import { mainLog } from '../../logger'
 import { ensureParakeetModel, parakeetModelReady, parakeetTranscribe } from '../../parakeet'
 import { getSettings } from '../../store'
 import { displayTarget } from '../../display-target-runtime'
+import { createMenuBarActivityController } from '../../tray/menu-bar-activity'
+import { createElectronTrayActivityTarget } from '../../tray/tray-registry'
 import { createDictationHudWindow } from '../../windows/dictation-hud-window'
 import type { DictationCaptureHost } from '../dictation'
 import { createDictationCaptureHost, type EscapeKeyPort, type FocusPort } from './capture-host'
@@ -87,6 +89,11 @@ export function createStandaloneDictationCapture(
   // The permission handler asks the host, which exists only after the window; bind it late.
   let host: DictationCaptureHost | null = null
   const devServer = devEnv('ELECTRON_RENDERER_URL')
+  const menuBarActivity = createMenuBarActivityController({
+    platform,
+    enabled: getSettings().voiceActions?.dictation?.menuBarActivityGlyph !== false,
+    target: createElectronTrayActivityTarget()
+  })
   const hudWindow = createDictationHudWindow({
     platform,
     preload: join(__dirname, '../preload/dictation-hud.js'),
@@ -94,6 +101,8 @@ export function createStandaloneDictationCapture(
     file: join(__dirname, '../renderer/dictation-hud.html'),
     micWanted: () => host?.busy() === true || host?.armed?.() === true,
     workArea: () => displayTarget.current().workArea,
+    displayId: () => getSettings().voiceActions?.dictation?.hudDisplayId ?? null,
+    menuBarActivity,
     warn: (message) => mainLog.warn(message)
   })
   host = createDictationCaptureHost({

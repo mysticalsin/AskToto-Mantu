@@ -26,7 +26,7 @@ import { atomicSavedWrite } from '../../infra/storage/atomic-saved-write'
 import type { MemoryKeyring } from './dictation-memory-crypto'
 import { DICTATION_DICTIONARY_LIMITS, type DictationDictionaryLimits } from './dictation-memory-policy'
 import { isOwnedSpan, type OwnedSpan } from './dictation-owned-span'
-import { emitDictionaryChanged } from './dictation-dictionary-changed'
+import { emitCorrectionLearned, emitDictionaryChanged, type LearnedCorrection } from './dictation-dictionary-changed'
 import { extractTermCorrections } from './dictation-term-diff'
 
 let dictionaryWriteGeneration = 0
@@ -252,12 +252,13 @@ export function createDictationDictionary(deps: DictationDictionaryDeps): Dictat
         (pair) => pair.heard.length <= limits.maxTermChars && pair.preferred.length <= limits.maxTermChars
       )
       if (pairs.length === 0) return { learned: 0 }
-      const learned = await serial(async () => {
+      const learned = await serial(async (): Promise<{ learned: number; first?: LearnedCorrection }> => {
         if (!ownerIsCurrent(partition, epoch)) return { learned: 0 }
         const loaded = await load(partition, epoch)
         if (loaded.status !== 'ok' || !ownerIsCurrent(partition, epoch)) return { learned: 0 }
         const now = deps.now()
         let entries = [...loaded.stored.entries]
+        let first: LearnedCorrection | undefined
         for (const pair of pairs) {
           const at = entries.findIndex((entry) => entry.heard === pair.heard)
           if (at >= 0) {
@@ -266,27 +267,33 @@ export function createDictationDictionary(deps: DictationDictionaryDeps): Dictat
               entry.preferred === pair.preferred
                 ? { ...entry, count: entry.count + 1, updatedAtMs: now }
                 : { ...entry, preferred: pair.preferred, count: 1, updatedAtMs: now }
+            first ??= { heard: pair.heard, written: pair.preferred, undoId: entry.id }
           } else {
+            const id = newId()
             entries.push({
-              id: newId(),
+              id,
               heard: pair.heard,
               preferred: pair.preferred,
               count: 1,
               createdAtMs: now,
               updatedAtMs: now
             })
+            first ??= { heard: pair.heard, written: pair.preferred, undoId: id }
           }
         }
         if (entries.length > limits.maxEntries) {
           entries = [...entries].sort((a, b) => b.updatedAtMs - a.updatedAtMs).slice(0, limits.maxEntries)
         }
-        const learned = (await save(partition, epoch, { v: 1, partition, entries })) && ownerIsCurrent(partition, epoch)
-        if (!learned) return { learned: 0 }
+        const saved = (await save(partition, epoch, { v: 1, partition, entries })) && ownerIsCurrent(partition, epoch)
+        if (!saved) return { learned: 0 }
         bumpDictionaryWrites()
-        return { learned: pairs.length }
+        return { learned: pairs.length, first }
       })
-      if (learned.learned > 0) emitDictionaryChanged()
-      return learned
+      if (learned.learned > 0) {
+        emitDictionaryChanged()
+        if (learned.first) emitCorrectionLearned(learned.first)
+      }
+      return { learned: learned.learned }
     },
 
     async addTerm(input) {

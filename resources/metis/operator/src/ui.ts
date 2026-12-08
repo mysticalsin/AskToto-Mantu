@@ -39,9 +39,13 @@ export function renderConsole(
   const ctx: RenderCtx = { now: data.now, theme, nonce: opts.nonce }
   const nonceAttr = opts.nonce ? ` nonce="${esc(opts.nonce)}"` : ''
   const htmlThemeAttr = theme === 'system' ? '' : ` data-theme="${theme}"`
+  const role = data.role ?? 'admin'
+  const isViewer = role === 'viewer'
   const pendingApprovals = data.licenses.rows.filter((r) => r.approval !== 'approved').length
 
-  const bodyHtml = `
+  const bodyHtml = isViewer
+    ? `<section class="page wrap" data-page="impact">${renderImpact(data, ctx)}</section>`
+    : `
     <section class="page wrap" data-page="overview">${renderOverview(data, ctx)}</section>
     <section class="page wrap" data-page="realtime" hidden>${renderRealtime(data, ctx)}</section>
     <section class="page wrap" data-page="map" hidden aria-hidden="true"></section>
@@ -60,11 +64,12 @@ export function renderConsole(
   `
 
   const shellHtml = shell(ctx, {
-    page: 'overview',
-    title: 'Overview',
+    page: isViewer ? 'impact' : 'overview',
+    title: isViewer ? 'Impact & ExCom' : 'Overview',
     live: data.kpis.live,
     email: data.email,
-    navCounts: { licenses: pendingApprovals, notifications: data.notices.length },
+    role,
+    navCounts: isViewer ? {} : { licenses: pendingApprovals, notifications: data.notices.length },
     bodyHtml
   })
 
@@ -75,7 +80,7 @@ export function renderConsole(
 <link rel="icon" type="image/svg+xml" href="/assets/mantu-mark.svg">
 <link rel="stylesheet" href="${SPA_CSS_PATH}"${nonceAttr}>
 </head>
-<body>
+<body data-role="${esc(role)}">
 <svg id="spark-defs"><defs>
   <linearGradient id="spark-fill" x1="0" x2="0" y1="0" y2="1">
     <stop offset="0" stop-color="#e4e4e7" stop-opacity="0.28"/>

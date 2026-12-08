@@ -17,7 +17,8 @@ import {
   mintSessionToken,
   sessionCookieHeader,
   unauthorized,
-  type AccessCtx
+  type AccessCtx,
+  type Role
 } from './access'
 import { asCrmStatus, CRM_CANONICAL_TITLE, normalizeCrmRow } from './crm'
 import { sha256Hex } from './crypto'
@@ -30,7 +31,7 @@ import { emailNotifier } from './feedback/notifier'
 import { d1Store, type D1DatabaseLike } from './d1'
 import { fundedProviders } from './keys'
 import { issuedLicenseActive, licenseFromIngest, parseLicenseId, seatAuthorizedForKeys } from './fleet'
-import { matchRoute } from './routes/registry'
+import { dispatchAdminRoute } from './routes/registry'
 import './routes'
 import { computeIntegrationsVersion, handleIntegrationsSeat } from './routes/integrations-seat'
 import { handleModelPolicyFetch } from './routes/model-policy'
@@ -331,7 +332,7 @@ async function routeRequest(request: Request, env: Env, ctx: AccessCtx, opts: Ha
       ) {
         return json({ ok: false, error: 'rate limited', code: 'rate', retryAfterMs: RATE_WINDOW_MS }, 429)
       }
-      const res = await adminRoute(request, url, env, store, ident.email, now, opts)
+      const res = await adminRoute(request, url, env, store, ident.email, ident.role, now, opts)
       return withSession(res, env, ident, now, url.pathname)
     }
     if (ident.status === 'denied' || isAdminApiPath(url.pathname) || request.method !== 'GET') {
@@ -548,7 +549,7 @@ async function withSession(
   const headers = new Headers(res.headers)
   if (shouldMint) headers.append('Set-Cookie', sessionCookieHeader(token, now))
   headers.set('X-Metis-Session', token)
-  if (pathname === '/session') {
+  if (pathname === '/session' && res.status === 200) {
     headers.set('content-type', 'application/json; charset=utf-8')
     return new Response(JSON.stringify({ ok: true, session: token }), { status: 200, headers })
   }
@@ -561,13 +562,11 @@ async function adminRoute(
   env: Env,
   store: OperatorStore,
   email: string,
+  role: Role,
   now: number,
   opts: HandleOpts = {}
 ): Promise<Response> {
-  const ctx: AdminCtx = { request, url, env, store, email, now, opts }
-  const matched = await matchRoute<AdminCtx>(request, ctx)
-  if (matched) return matched
-  return json({ ok: false, error: 'not found' }, 404)
+  return dispatchAdminRoute(request, { request, url, env, store, email, role, now, opts }, json)
 }
 
 /** Legacy-HMAC heartbeats carry no verified licence, so a body-supplied licence id is only a claim: keep it

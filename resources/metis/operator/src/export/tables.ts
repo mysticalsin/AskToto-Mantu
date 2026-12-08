@@ -16,7 +16,15 @@
 import { approvalOf, isRealSeat } from '../fleet'
 import { looksLikeSecret } from '../redact'
 import { issuedLicenseActive } from '../fleet'
-import { loadImpactReport, normalizeWindowDays, type ImpactGroupRow, type ImpactUserRow } from '../impact'
+import {
+  loadImpactReport,
+  normalizeWindowDays,
+  type ImpactGroupRow,
+  type ImpactReport,
+  type ImpactUserRow,
+  type ImpactValueSettings
+} from '../impact'
+import type { MultiSheetXlsxSheet } from './xlsx'
 import { projectAskTelemetry, projectEventTelemetry } from '../privacy'
 import type { AskRow, AuditRow, EventRow, IssuedLicenseRow, OperatorStore, SeatRow, SessionRow } from '../store'
 
@@ -37,7 +45,8 @@ export const EXPORT_TABLES = [
   'integrations',
   'seats',
   'impact_groups',
-  'impact_users'
+  'impact_users',
+  'excom_pack'
 ] as const
 export type ExportTable = (typeof EXPORT_TABLES)[number]
 
@@ -55,8 +64,10 @@ export interface ExportFilters {
   country?: string
   os?: string
   status?: string
-  /** Window length (7 | 30 | 90 | 'all') for impact_* tables. */
+  /** Window length (7 | 30 | 90 | 'all') for impact_* and excom_pack tables. */
   days?: number | 'all'
+  /** Live operator_settings passed by routes/export.ts so impact exports use EUR/FX and ROI settings. */
+  valueSettings?: ImpactValueSettings
   /** "Now" for a table whose derived column needs it (`licenses`' active/expired status). The route
    *  handler passes `ctx.now`; omitting it falls back to the wall clock, which is fine outside tests. */
   now?: number
@@ -437,22 +448,47 @@ async function* seatsRows(store: OperatorStore, filters: ExportFilters): AsyncGe
 // impact_groups (ExCom-safe aggregated BU/group scorecard: zero PII, zero content)
 // ---------------------------------------------------------------------------
 
-function projectImpactGroup(row: ImpactGroupRow): ExportRow {
+const DEFAULT_IMPACT_EXPORT_SETTINGS: ImpactValueSettings = {
+  hourlyRate: null,
+  currency: 'EUR',
+  usdToCurrencyRate: 0.92,
+  replacedToolName: null,
+  replacedToolMonthlyPerSeat: null,
+  targetAdoptionPct: 60,
+  targetHabitualPct: 30,
+  dormantThresholdDays: 14
+}
+
+function projectImpactGroup(row: ImpactGroupRow, currency: string, fxRateUsed: number): ExportRow {
+  const roiMultiple =
+    row.monetizedValue > 0 && row.spendInCurrency != null && row.spendInCurrency > 0
+      ? Math.round((row.monetizedValue / row.spendInCurrency) * 10) / 10
+      : null
   return {
     group_name: row.groupName,
     tier: row.tier,
+    rag: row.rag,
     provisioned: row.provisioned,
     installed: row.installed,
+    seen_users: row.seenUsers,
     active_users: row.activeUsers,
     adoption_pct: row.adoptionPct,
+    delta_adoption_pts: row.deltaAdoptionPts,
     habitual_users: row.habitualUsers,
     habitual_pct: row.habitualPct,
     champions: row.champions,
+    dormant_licensed_seats: row.dormantLicensedSeats,
     messages: row.messages,
     messages_per_active_user: row.messagesPerActiveUser,
     recaps: row.recaps,
     crm_landed: row.crmLanded,
     hours_saved: row.hoursSaved,
+    currency,
+    fx_rate_used: fxRateUsed,
+    monetized_value: row.monetizedValue,
+    spend_in_currency: row.spendInCurrency,
+    cost_per_active_user: row.costPerActiveUserInCurrency,
+    roi_multiple: roiMultiple,
     spend_usd: row.spendUsd,
     cost_per_active_user_usd: row.costPerActiveUserUsd
   }
@@ -461,18 +497,28 @@ function projectImpactGroup(row: ImpactGroupRow): ExportRow {
 const IMPACT_GROUPS_COLUMNS: ExportColumn[] = [
   { key: 'group_name', header: 'Group', type: 'string' },
   { key: 'tier', header: 'Tier', type: 'string' },
+  { key: 'rag', header: 'Status (RAG)', type: 'string' },
   { key: 'provisioned', header: 'Provisioned', type: 'number' },
   { key: 'installed', header: 'Installed', type: 'number' },
+  { key: 'seen_users', header: 'Seen users', type: 'number' },
   { key: 'active_users', header: 'Active users', type: 'number' },
   { key: 'adoption_pct', header: 'Adoption (%)', type: 'number' },
+  { key: 'delta_adoption_pts', header: 'Delta (pts)', type: 'number' },
   { key: 'habitual_users', header: 'Habitual users', type: 'number' },
   { key: 'habitual_pct', header: 'Habitual (%)', type: 'number' },
   { key: 'champions', header: 'Champions', type: 'number' },
+  { key: 'dormant_licensed_seats', header: 'Dormant licensed seats', type: 'number' },
   { key: 'messages', header: 'Messages (no content)', type: 'number' },
   { key: 'messages_per_active_user', header: 'Msgs / active user', type: 'number' },
   { key: 'recaps', header: 'Recaps', type: 'number' },
   { key: 'crm_landed', header: 'CRM landed', type: 'number' },
   { key: 'hours_saved', header: 'Hours saved', type: 'number' },
+  { key: 'currency', header: 'Currency', type: 'string' },
+  { key: 'fx_rate_used', header: 'FX rate (USD to currency)', type: 'number' },
+  { key: 'monetized_value', header: 'Monetized value', type: 'number' },
+  { key: 'spend_in_currency', header: 'Est. AI spend (reporting currency)', type: 'number' },
+  { key: 'cost_per_active_user', header: 'Cost / active user (reporting currency)', type: 'number' },
+  { key: 'roi_multiple', header: 'ROI multiple (x)', type: 'number' },
   { key: 'spend_usd', header: 'Est. spend (USD)', type: 'number' },
   { key: 'cost_per_active_user_usd', header: 'Cost / active user (USD)', type: 'number' }
 ]
@@ -481,17 +527,19 @@ async function* impactGroupsRows(store: OperatorStore, filters: ExportFilters): 
   const report = await loadImpactReport(store, filters.now ?? Date.now(), {
     windowDays: normalizeWindowDays(filters.days),
     mode: 'excom',
-    valueSettings: { hourlyRate: null, currency: 'USD', replacedToolName: null, replacedToolMonthlyPerSeat: null }
+    valueSettings: filters.valueSettings ?? DEFAULT_IMPACT_EXPORT_SETTINGS
   })
   const rows = report.groups.filter((g) => matchesQuery(filters.q, [g.groupName, g.tier]))
-  yield* fromBoundedArray(rows.slice(0, MAX_ROWS), projectImpactGroup)
+  yield* fromBoundedArray(rows.slice(0, MAX_ROWS), (g) =>
+    projectImpactGroup(g, report.value.currency, report.value.fxRateUsed)
+  )
 }
 
 // ---------------------------------------------------------------------------
 // impact_users (Change-Management adoption roster: zero message content)
 // ---------------------------------------------------------------------------
 
-function projectImpactUser(row: ImpactUserRow): ExportRow {
+function projectImpactUser(row: ImpactUserRow, currency: string): ExportRow {
   return {
     user: safe(row.displayName),
     email: safe(row.email),
@@ -505,6 +553,8 @@ function projectImpactUser(row: ImpactUserRow): ExportRow {
     active_days_window: row.activeDaysWindow,
     recaps: row.recapsWindow,
     crm_landed: row.crmSuccessWindow,
+    currency,
+    spend_in_currency: row.spendInCurrency,
     spend_usd: row.spendUsd,
     last_active: row.lastActiveTs,
     next_action: row.nextAction
@@ -524,6 +574,8 @@ const IMPACT_USERS_COLUMNS: ExportColumn[] = [
   { key: 'active_days_window', header: 'Active days', type: 'number' },
   { key: 'recaps', header: 'Recaps', type: 'number' },
   { key: 'crm_landed', header: 'CRM landed', type: 'number' },
+  { key: 'currency', header: 'Currency', type: 'string' },
+  { key: 'spend_in_currency', header: 'Est. spend (reporting currency)', type: 'number' },
   { key: 'spend_usd', header: 'Est. spend (USD)', type: 'number' },
   { key: 'last_active', header: 'Last active', type: 'date' },
   { key: 'next_action', header: 'Enablement action', type: 'string' }
@@ -533,13 +585,231 @@ async function* impactUsersRows(store: OperatorStore, filters: ExportFilters): A
   const report = await loadImpactReport(store, filters.now ?? Date.now(), {
     windowDays: normalizeWindowDays(filters.days),
     mode: 'change',
-    valueSettings: { hourlyRate: null, currency: 'USD', replacedToolName: null, replacedToolMonthlyPerSeat: null }
+    valueSettings: filters.valueSettings ?? DEFAULT_IMPACT_EXPORT_SETTINGS
   })
   let rows = report.users
   if (filters.country) rows = rows.filter((r) => (r.country || '').toUpperCase() === filters.country!.toUpperCase())
   if (filters.status) rows = rows.filter((r) => r.stage === filters.status)
   rows = rows.filter((r) => matchesQuery(filters.q, [r.displayName, r.email, r.groupName, r.country, r.stage]))
-  yield* fromBoundedArray(rows.slice(0, MAX_ROWS), projectImpactUser)
+  yield* fromBoundedArray(rows.slice(0, MAX_ROWS), (u) => projectImpactUser(u, report.value.currency))
+}
+
+// ---------------------------------------------------------------------------
+// excom_pack (6-sheet zero-PII Board Pack XLSX + CSV executive summary fallback)
+// ---------------------------------------------------------------------------
+
+const EXCOM_PACK_CSV_COLUMNS: ExportColumn[] = [
+  { key: 'section', header: 'Section', type: 'string' },
+  { key: 'metric', header: 'Metric', type: 'string' },
+  { key: 'value', header: 'Value', type: 'string' },
+  { key: 'notes', header: 'Notes', type: 'string' }
+]
+
+export function excomPackSheetsFromReport(report: ImpactReport): { sheets: MultiSheetXlsxSheet[]; totalRows: number } {
+  const cur = report.value.currency
+  const fx = report.value.fxRateUsed
+  const winLabel = report.windowDays === 'all' ? 'All time' : `Last ${report.windowDays} days`
+
+  const summaryRows: unknown[][] = [
+    ['Overview', 'Generated at (UTC)', new Date(report.generatedAt).toISOString(), 'Zero PII, zero message content'],
+    ['Overview', 'Reporting window', winLabel, `Events ${report.dataCoverage.eventsRetentionDays}d, Asks ${report.dataCoverage.asksRetentionDays}d, Pulses ${report.dataCoverage.pulsesRetentionDays}d`],
+    ['Overview', 'Reporting currency', cur, `FX rate: 1 USD = ${fx} ${cur}`],
+    ['Overview', 'Executive verdict', report.narrative.verdict, 'Auto-generated from live fleet telemetry'],
+    ['Adoption', 'Provisioned users', report.adoption.provisionedUsers, 'Invited, licensed, or enrolled'],
+    ['Adoption', 'Installed users', report.adoption.installedUsers, 'Desktop app installed'],
+    ['Adoption', 'Seen in window (heartbeat)', report.adoption.seenInWindow, 'Includes passive installs'],
+    ['Adoption', 'Active users (product usage)', report.adoption.activeInWindow, `Prior period: ${report.adoption.priorWindowActive}`],
+    ['Adoption', 'Active adoption (%)', report.adoption.adoptionRatePct, `Target: ${report.targets.adoptionPct}% (${report.targets.adoptionProgressPct}% of target)`],
+    ['Adoption', 'Habitual users', report.adoption.habitualUsers, `Target: ${report.targets.habitualPct}% (${report.targets.habitualProgressPct}% of target)`],
+    ['Adoption', 'Champions', report.adoption.champions, 'High-frequency power users'],
+    ['Adoption', 'DAU / WAU / MAU', `${report.adoption.dau} / ${report.adoption.wau} / ${report.adoption.mau}`, 'Real product usage only'],
+    ['Usage', 'Messages sent', report.usage.messagesWindow, `Prior period: ${report.usage.messagesPriorWindow}`],
+    ['Usage', 'Meeting recaps', report.usage.recapsWindow, `Estimated time saved: ${report.value.hoursSavedWindow} hours`],
+    ['Usage', 'CRM pushes landed', report.usage.crmSuccessWindow, `Attempted: ${report.usage.crmAttemptedWindow}`],
+    ['Economics', `Estimated AI spend (${cur})`, report.cost.spendInCurrency, `USD spend: ${report.cost.totalSpendUsd ?? 'not reported'} at FX ${fx}`],
+    ['Economics', `Cost per active user (${cur})`, report.cost.costPerActiveUserInCurrency, `Cache hit rate: ${report.cost.cacheHitPct ?? 'not reported'}%`],
+    ['Value & ROI', `Hourly rate (${cur})`, report.value.hourlyRate, 'Configured in Settings (null if unset)'],
+    ['Value & ROI', `Productivity value (${cur})`, report.value.productivityValueWindow, `${report.value.hoursSavedWindow}h saved in window`],
+    ['Value & ROI', `License displacement (${cur})`, report.value.licenseDisplacementWindow, report.value.licenseDisplacementFormula ?? 'No replaced tool configured'],
+    ['Value & ROI', `Total value (${cur})`, report.value.totalValueWindow, `Annualized: ${report.value.annualizedTotalValue ?? 'not configured'}`],
+    ['Value & ROI', `Net value (${cur})`, report.value.netValueWindow, `Total value minus AI spend in ${cur}`],
+    ['Value & ROI', 'ROI multiple (x)', report.value.roiMultiple, `Computed in ${cur} (zero currency mixing)`],
+    ['License Waste', 'Dormant licensed seats', report.licenseWaste.dormantLicensedSeats, `Threshold: ${report.licenseWaste.dormantThresholdDays} days inactive`],
+    ['License Waste', `Estimated monthly waste (${cur})`, report.licenseWaste.estimatedMonthlyWaste, 'Based on replaced tool monthly cost'],
+    ['Data Coverage', 'Asks counted', report.dataCoverage.totalAsksCounted, report.dataCoverage.truncated ? `Truncated sources: ${report.dataCoverage.truncatedSources.join(', ')}` : 'Complete within retention window']
+  ]
+  report.narrative.whatChanged.forEach((line, idx) => {
+    summaryRows.push(['What Changed', `Highlight ${idx + 1}`, line, ''])
+  })
+  report.narrative.actionsNeeded.forEach((act, idx) => {
+    summaryRows.push(['Actions Needed', `Action ${idx + 1} (${act.severity})`, act.title, act.detail])
+  })
+
+  const buSheet: MultiSheetXlsxSheet = {
+    name: 'BU Scorecard',
+    headers: [
+      'Business Unit',
+      'Tier',
+      'RAG',
+      'Provisioned',
+      'Installed',
+      'Seen',
+      'Active Users',
+      'Adoption (%)',
+      'Delta (pts)',
+      'Habitual Users',
+      'Habitual (%)',
+      'Champions',
+      'Dormant Licensed',
+      'Messages',
+      'Recaps',
+      'CRM Landed',
+      'Hours Saved',
+      `Monetized Value (${cur})`,
+      `AI Spend (${cur})`,
+      `Cost / Active User (${cur})`
+    ],
+    rows: report.groups.map((g) => [
+      g.groupName,
+      g.tier,
+      g.rag,
+      g.provisioned,
+      g.installed,
+      g.seenUsers,
+      g.activeUsers,
+      g.adoptionPct,
+      g.deltaAdoptionPts,
+      g.habitualUsers,
+      g.habitualPct,
+      g.champions,
+      g.dormantLicensedSeats,
+      g.messages,
+      g.recaps,
+      g.crmLanded,
+      g.hoursSaved,
+      g.monetizedValue,
+      g.spendInCurrency,
+      g.costPerActiveUserInCurrency
+    ])
+  }
+
+  const countriesSheet: MultiSheetXlsxSheet = {
+    name: 'Countries',
+    headers: [
+      'Country',
+      'Installed',
+      'Active Users',
+      'Adoption (%)',
+      'Messages',
+      'Recaps',
+      'Hours Saved',
+      `AI Spend (${cur})`,
+      `Cost / Active User (${cur})`
+    ],
+    rows: report.countries.map((c) => [
+      c.country,
+      c.installed,
+      c.activeUsers,
+      c.adoptionPct,
+      c.messages,
+      c.recaps,
+      c.hoursSaved,
+      c.spendInCurrency,
+      c.costPerActiveUserInCurrency
+    ])
+  }
+
+  const economicsSheet: MultiSheetXlsxSheet = {
+    name: 'AI Unit Economics',
+    headers: [
+      'Provider',
+      'Model',
+      'Funded Cloud',
+      'Messages',
+      'Reported Tokens',
+      'Cache Hit (%)',
+      `Spend (${cur})`,
+      'Spend (USD)',
+      `FX Rate (USD/${cur})`,
+      `Cost / Msg (${cur})`,
+      `Cache Saved (${cur})`
+    ],
+    rows: report.cost.byProvider.map((p) => [
+      p.provider,
+      p.model,
+      p.funded ? 'yes' : 'no',
+      p.messages,
+      p.reportedTokens,
+      p.cacheHitPct,
+      p.spendInCurrency,
+      p.spendUsd,
+      fx,
+      p.costPerMessageInCurrency,
+      p.cacheSavedInCurrency
+    ])
+  }
+
+  const cohortsSheet: MultiSheetXlsxSheet = {
+    name: 'Retention Cohorts',
+    headers: ['Cohort Week', 'Cohort Size', 'Week 0 (%)', 'Week +1 (%)', 'Week +2 (%)', 'Week +3 (%)', 'Week +4 (%)'],
+    rows: report.adoption.cohorts.map((c) => [
+      c.weekLabel,
+      c.size,
+      c.retentionPct[0] ?? null,
+      c.retentionPct[1] ?? null,
+      c.retentionPct[2] ?? null,
+      c.retentionPct[3] ?? null,
+      c.retentionPct[4] ?? null
+    ])
+  }
+
+  const fleetSheet: MultiSheetXlsxSheet = {
+    name: 'Fleet Versions',
+    headers: ['Version', 'Is Latest', 'Installed Seats', 'Active Users', 'Messages', 'OS Platforms'],
+    rows: report.fleet.versions.map((v) => [
+      v.version,
+      v.isLatest ? 'yes' : 'no',
+      v.seats,
+      v.activeUsers,
+      v.messages,
+      v.osList.join(', ')
+    ])
+  }
+
+  const sheets: MultiSheetXlsxSheet[] = [
+    { name: 'Executive Summary', headers: ['Section', 'Metric', 'Value', 'Notes'], rows: summaryRows },
+    buSheet,
+    countriesSheet,
+    economicsSheet,
+    cohortsSheet,
+    fleetSheet
+  ]
+  const totalRows = sheets.reduce((sum, s) => sum + s.rows.length, 0)
+  return { sheets, totalRows }
+}
+
+export async function buildExcomPackSheets(
+  store: OperatorStore,
+  filters: ExportFilters
+): Promise<{ sheets: MultiSheetXlsxSheet[]; totalRows: number }> {
+  const report = await loadImpactReport(store, filters.now ?? Date.now(), {
+    windowDays: normalizeWindowDays(filters.days),
+    mode: 'excom',
+    valueSettings: filters.valueSettings ?? DEFAULT_IMPACT_EXPORT_SETTINGS
+  })
+  return excomPackSheetsFromReport(report)
+}
+
+async function* excomPackCsvRows(store: OperatorStore, filters: ExportFilters): AsyncGenerator<ExportRow[]> {
+  const { sheets } = await buildExcomPackSheets(store, filters)
+  const summary = sheets[0]
+  const rows: ExportRow[] = summary.rows.map((r) => ({
+    section: r[0] == null ? null : String(r[0]),
+    metric: r[1] == null ? null : String(r[1]),
+    value: r[2] == null ? null : String(r[2]),
+    notes: r[3] == null ? null : String(r[3])
+  }))
+  yield* fromBoundedArray(rows, (r) => r)
 }
 
 // ---------------------------------------------------------------------------
@@ -553,7 +823,8 @@ const TABLE_DEFS: Record<ExportTable, ExportTableDef> = {
   integrations: { table: 'integrations', columns: INTEGRATIONS_COLUMNS, rows: integrationsRows },
   seats: { table: 'seats', columns: SEATS_COLUMNS, rows: seatsRows },
   impact_groups: { table: 'impact_groups', columns: IMPACT_GROUPS_COLUMNS, rows: impactGroupsRows },
-  impact_users: { table: 'impact_users', columns: IMPACT_USERS_COLUMNS, rows: impactUsersRows }
+  impact_users: { table: 'impact_users', columns: IMPACT_USERS_COLUMNS, rows: impactUsersRows },
+  excom_pack: { table: 'excom_pack', columns: EXCOM_PACK_CSV_COLUMNS, rows: excomPackCsvRows }
 }
 
 export function exportTableDef(table: ExportTable): ExportTableDef {
