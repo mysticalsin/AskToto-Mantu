@@ -1,3 +1,4 @@
+import { url as inspectorUrl } from 'node:inspector'
 import type { Settings } from '@shared/ipc'
 import { readKeychainAzure } from './auth-keychain'
 import { mainLog } from './logger'
@@ -69,8 +70,23 @@ export function readSettingsAzure(settings?: Settings): Partial<AzureConfig> {
 
 declare const __METIS_EMBEDDED_AZURE__: Partial<AzureConfig> | undefined
 
+/**
+ * PLATFORM-AC-22: a scripted release-harness launch (ASKTOTO_ALLOW_NO_SSO=1) ignores the build-time triple, and only
+ * while the Node inspector is live. The shipped binary keeps EnableNodeCliInspectArguments off
+ * (scripts/lib/electron-fuses.mjs), so --inspect and SIGUSR1 never start it there and this stays false on every
+ * installed seat. Only the gate's throwaway copy (check-packaged-asr, one fuse byte flipped) runs with it, and an
+ * attached inspector already controls the main process, so the wall protects nothing in that case.
+ */
+export function harnessIgnoresEmbeddedSso(
+  env: NodeJS.ProcessEnv = process.env,
+  liveInspector: string | undefined = inspectorUrl()
+): boolean {
+  return /^(1|true|yes)$/i.test(env.ASKTOTO_ALLOW_NO_SSO || '') && !!liveInspector
+}
+
 /** Build-time default triple (electron.vite.config.ts, METIS_SSO_* env). Empty outside such a build. */
-export function embeddedAzure(): Partial<AzureConfig> {
+export function embeddedAzure(ignore: boolean = harnessIgnoresEmbeddedSso()): Partial<AzureConfig> {
+  if (ignore) return {}
   return typeof __METIS_EMBEDDED_AZURE__ === 'object' && __METIS_EMBEDDED_AZURE__ ? __METIS_EMBEDDED_AZURE__ : {}
 }
 
