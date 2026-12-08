@@ -329,11 +329,11 @@ export function Shortcuts({
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--cl-border)] bg-[var(--cl-card)]/60 px-3 py-2 text-[11px] text-[color:var(--cl-muted-foreground)]">
-        <span>
-          Keybinds adapted for <strong className="font-medium text-[color:var(--cl-foreground)]">{deviceOsLabel}</strong>
-        </span>
-        {hasCustomShortcuts && (
+      {hasCustomShortcuts && (
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--cl-border)] bg-[var(--cl-card)]/60 px-3 py-2 text-[11px] text-[color:var(--cl-muted-foreground)]">
+          <span>
+            Keybinds adapted for <strong className="font-medium text-[color:var(--cl-foreground)]">{deviceOsLabel}</strong>
+          </span>
           <button
             type="button"
             onClick={resetAll}
@@ -341,8 +341,8 @@ export function Shortcuts({
           >
             Reset all to {deviceOsLabel} defaults
           </button>
-        )}
-      </div>
+        </div>
+      )}
       {failures.length > 0 && (
         <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--cl-destructive)]/30 bg-[var(--cl-destructive)]/5 px-3 py-2.5">
           <div className="flex items-start gap-1.5 text-[11px] leading-snug text-[color:var(--cl-destructive)]">

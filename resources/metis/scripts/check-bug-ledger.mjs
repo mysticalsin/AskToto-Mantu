@@ -47,7 +47,7 @@ if (!rows.length) {
   process.exit(1)
 }
 
-const COL = { id: 0, title: 1, workflow: 2, severity: 3, status: 4, test: 5 }
+const COL = { id: 0, title: 1, workflow: 2, severity: 3, status: 4, test: 5, repro: 6 }
 const seenIds = new Map()
 const seenTitles = new Map()
 const numbers = []

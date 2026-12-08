@@ -25,10 +25,20 @@ export type WebhookFetch = (
   init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal }
 ) => Promise<{ ok: boolean; status: number; text?: () => Promise<string> }>
 
-export interface OutboxEntry extends WebhookDeliveryRecord {
+export type OutboxDeliveryStatus = WebhookDeliveryRecord['status'] | 'in_flight'
+
+export interface OutboxEntry extends Omit<WebhookDeliveryRecord, 'status'> {
+  status: OutboxDeliveryStatus
   secretRef: string
   payloadJson: string
 }
+
+export interface VerifyWebhookSignatureOptions {
+  nowSec?: number
+  maxSkewSec?: number
+}
+
+const DEFAULT_MAX_SKEW_SEC = 300
 
 export interface UrlValidationResult {
   ok: boolean
@@ -65,8 +75,15 @@ export function verifyWebhookSignature(
   secret: string,
   timestampSec: number,
   body: string,
-  signatureHeader: string
+  signatureHeader: string,
+  options?: VerifyWebhookSignatureOptions
 ): boolean {
+  if (!secret || !Number.isFinite(timestampSec) || timestampSec < 0) return false
+  if (options?.nowSec !== undefined) {
+    const maxSkew = options.maxSkewSec ?? DEFAULT_MAX_SKEW_SEC
+    if (!Number.isFinite(options.nowSec) || !Number.isFinite(maxSkew) || maxSkew < 0) return false
+    if (Math.abs(options.nowSec - timestampSec) > maxSkew) return false
+  }
   if (!signatureHeader.startsWith('sha256=')) return false
   const expected = signWebhookPayload(secret, timestampSec, body)
   const a = Buffer.from(signatureHeader, 'utf8')
@@ -106,7 +123,7 @@ function toPublicRecord(entry: OutboxEntry): WebhookDeliveryRecord {
     webhookId: entry.webhookId,
     event: entry.event,
     url: entry.url,
-    status: entry.status,
+    status: entry.status === 'in_flight' ? 'pending' : entry.status,
     attempts: entry.attempts,
     ...(entry.httpStatus !== undefined ? { httpStatus: entry.httpStatus } : {}),
     ...(entry.lastError ? { lastError: entry.lastError } : {}),
@@ -114,6 +131,22 @@ function toPublicRecord(entry: OutboxEntry): WebhookDeliveryRecord {
     createdAt: entry.createdAt,
     updatedAt: entry.updatedAt
   }
+}
+
+function pruneRetainedEntries(entries: OutboxEntry[]): OutboxEntry[] {
+  if (entries.length <= MAX_RETAINED_RECORDS) return entries
+  let excess = entries.length - MAX_RETAINED_RECORDS
+  // First pass: drop oldest terminal entries (delivered/failed) so active pending/in_flight deliveries survive.
+  const kept: OutboxEntry[] = []
+  for (const entry of entries) {
+    if (excess > 0 && (entry.status === 'delivered' || entry.status === 'failed')) {
+      excess -= 1
+      continue
+    }
+    kept.push(entry)
+  }
+  // If active entries alone exceed MAX_RETAINED_RECORDS, retain the newest MAX_RETAINED_RECORDS.
+  return kept.length > MAX_RETAINED_RECORDS ? kept.slice(-MAX_RETAINED_RECORDS) : kept
 }
 
 export interface FlushOptions {
@@ -126,26 +159,50 @@ export interface FlushOptions {
 export class MeetingWebhookOutbox {
   private readonly filePath: string
   private readonly nowFn: () => number
+  private queue: Promise<void> = Promise.resolve()
 
   constructor(options: { filePath: string; now?: () => number }) {
     this.filePath = options.filePath
     this.nowFn = options.now ?? Date.now
   }
 
-  private async loadEntries(): Promise<OutboxEntry[]> {
+  private runExclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const prev = this.queue
+    let release!: () => void
+    this.queue = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    return prev.then(fn).finally(() => release())
+  }
+
+  private async loadEntries(): Promise<{ entries: OutboxEntry[]; recovered: boolean }> {
     try {
       const raw = await readFile(this.filePath, 'utf8')
       const parsed: unknown = JSON.parse(raw)
-      return Array.isArray(parsed) ? (parsed as OutboxEntry[]) : []
+      if (!Array.isArray(parsed)) return { entries: [], recovered: false }
+      const entries = parsed as OutboxEntry[]
+      let recovered = false
+      for (const entry of entries) {
+        if (entry.status === 'in_flight') {
+          recovered = true
+          if (entry.attempts >= WEBHOOK_MAX_ATTEMPTS) {
+            entry.status = 'failed'
+            entry.lastError = entry.lastError ?? 'Interrupted in flight'
+          } else {
+            entry.status = 'pending'
+          }
+        }
+      }
+      return { entries, recovered }
     } catch {
-      return []
+      return { entries: [], recovered: false }
     }
   }
 
   private async saveEntries(entries: OutboxEntry[]): Promise<void> {
-    const trimmed = entries.length > MAX_RETAINED_RECORDS ? entries.slice(-MAX_RETAINED_RECORDS) : entries
+    const trimmed = pruneRetainedEntries(entries)
     await mkdir(dirname(this.filePath), { recursive: true })
-    const tmp = `${this.filePath}.tmp-${process.pid}-${Date.now()}`
+    const tmp = `${this.filePath}.tmp-${process.pid}-${randomUUID()}`
     await writeFile(tmp, `${JSON.stringify(trimmed, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
     await rename(tmp, this.filePath)
   }
@@ -155,34 +212,36 @@ export class MeetingWebhookOutbox {
     payload: Record<string, unknown>,
     webhooks: readonly MeetingWebhookConfig[]
   ): Promise<WebhookDeliveryRecord[]> {
-    const now = this.nowFn()
-    const matching = webhooks.filter((w) => w.enabled && w.events.includes(event) && validateWebhookUrl(w.url).ok)
-    if (matching.length === 0) return []
+    return this.runExclusive(async () => {
+      const now = this.nowFn()
+      const matching = webhooks.filter((w) => w.enabled && w.events.includes(event) && validateWebhookUrl(w.url).ok)
+      if (matching.length === 0) return []
 
-    const entries = await this.loadEntries()
-    const created: OutboxEntry[] = []
-    const body = JSON.stringify({ event, timestamp: new Date(now).toISOString(), data: payload })
+      const { entries } = await this.loadEntries()
+      const created: OutboxEntry[] = []
+      const body = JSON.stringify({ event, timestamp: new Date(now).toISOString(), data: payload })
 
-    for (const hook of matching) {
-      const entry: OutboxEntry = {
-        id: `whd_${randomUUID().replace(/-/g, '').slice(0, 16)}`,
-        webhookId: hook.id,
-        event,
-        url: hook.url,
-        secretRef: hook.secretRef,
-        payloadJson: body,
-        status: 'pending',
-        attempts: 0,
-        nextAttemptAt: now,
-        createdAt: now,
-        updatedAt: now
+      for (const hook of matching) {
+        const entry: OutboxEntry = {
+          id: `whd_${randomUUID().replace(/-/g, '').slice(0, 16)}`,
+          webhookId: hook.id,
+          event,
+          url: hook.url,
+          secretRef: hook.secretRef,
+          payloadJson: body,
+          status: 'pending',
+          attempts: 0,
+          nextAttemptAt: now,
+          createdAt: now,
+          updatedAt: now
+        }
+        entries.push(entry)
+        created.push(entry)
       }
-      entries.push(entry)
-      created.push(entry)
-    }
 
-    await this.saveEntries(entries)
-    return created.map(toPublicRecord)
+      await this.saveEntries(entries)
+      return created.map(toPublicRecord)
+    })
   }
 
   async flushOnce(options: FlushOptions): Promise<{
@@ -191,75 +250,84 @@ export class MeetingWebhookOutbox {
     requeued: number
     failed: number
   }> {
-    const now = options.now ?? this.nowFn
-    const entries = await this.loadEntries()
-    let attempted = 0
-    let delivered = 0
-    let requeued = 0
-    let failed = 0
-    let dirty = false
+    return this.runExclusive(async () => {
+      const now = options.now ?? this.nowFn
+      const { entries, recovered } = await this.loadEntries()
+      let attempted = 0
+      let delivered = 0
+      let requeued = 0
+      let failed = 0
+      let dirty = recovered
 
-    for (const entry of entries) {
-      const ts = now()
-      if (entry.status !== 'pending' || entry.nextAttemptAt > ts) continue
-      dirty = true
-      attempted += 1
-      entry.attempts += 1
-      entry.updatedAt = ts
+      for (const entry of entries) {
+        const ts = now()
+        if (entry.status !== 'pending' || entry.nextAttemptAt > ts) continue
+        dirty = true
+        attempted += 1
+        entry.attempts += 1
+        entry.updatedAt = ts
 
-      const validation = validateWebhookUrl(entry.url)
-      if (!validation.ok) {
-        entry.status = 'failed'
-        entry.lastError = validation.reason ?? 'Invalid URL'
-        failed += 1
-        continue
-      }
-
-      const secret = await options.resolveSecret(entry.secretRef, entry.webhookId)
-      const headers = buildSignedHeaders({
-        event: entry.event,
-        deliveryId: entry.id,
-        body: entry.payloadJson,
-        secret,
-        nowMs: ts
-      })
-
-      try {
-        const signal = options.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined
-        const res = await options.fetchImpl(entry.url, {
-          method: 'POST',
-          headers,
-          body: entry.payloadJson,
-          ...(signal ? { signal } : {})
-        })
-        entry.httpStatus = res.status
-        if (res.ok) {
-          entry.status = 'delivered'
-          entry.lastError = undefined
-          delivered += 1
+        const validation = validateWebhookUrl(entry.url)
+        if (!validation.ok) {
+          entry.status = 'failed'
+          entry.lastError = validation.reason ?? 'Invalid URL'
+          failed += 1
           continue
         }
-        entry.lastError = `HTTP ${res.status}`
-      } catch (err) {
-        entry.lastError = err instanceof Error ? err.message.slice(0, 200) : 'Network error'
+
+        // Persist in_flight transition before network dispatch so crash recovery sees the attempt.
+        entry.status = 'in_flight'
+        await this.saveEntries(entries)
+
+        const secret = await options.resolveSecret(entry.secretRef, entry.webhookId)
+        const headers = buildSignedHeaders({
+          event: entry.event,
+          deliveryId: entry.id,
+          body: entry.payloadJson,
+          secret,
+          nowMs: ts
+        })
+
+        try {
+          const signal = options.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined
+          const res = await options.fetchImpl(entry.url, {
+            method: 'POST',
+            headers,
+            body: entry.payloadJson,
+            ...(signal ? { signal } : {})
+          })
+          entry.httpStatus = res.status
+          if (res.ok) {
+            entry.status = 'delivered'
+            entry.lastError = undefined
+            delivered += 1
+            continue
+          }
+          entry.lastError = `HTTP ${res.status}`
+        } catch (err) {
+          entry.lastError = err instanceof Error ? err.message.slice(0, 200) : 'Network error'
+        }
+
+        if (entry.attempts >= WEBHOOK_MAX_ATTEMPTS) {
+          entry.status = 'failed'
+          failed += 1
+        } else {
+          entry.status = 'pending'
+          entry.nextAttemptAt = ts + computeBackoffMs(entry.attempts)
+          requeued += 1
+        }
       }
 
-      if (entry.attempts >= WEBHOOK_MAX_ATTEMPTS) {
-        entry.status = 'failed'
-        failed += 1
-      } else {
-        entry.nextAttemptAt = ts + computeBackoffMs(entry.attempts)
-        requeued += 1
-      }
-    }
-
-    if (dirty) await this.saveEntries(entries)
-    return { attempted, delivered, requeued, failed }
+      if (dirty) await this.saveEntries(entries)
+      return { attempted, delivered, requeued, failed }
+    })
   }
 
   async listDeliveries(limit = 50): Promise<WebhookDeliveryRecord[]> {
-    const entries = await this.loadEntries()
-    return entries.slice(-limit).reverse().map(toPublicRecord)
+    return this.runExclusive(async () => {
+      const { entries } = await this.loadEntries()
+      return entries.slice(-limit).reverse().map(toPublicRecord)
+    })
   }
 
   async sendTest(

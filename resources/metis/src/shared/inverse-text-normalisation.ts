@@ -147,7 +147,7 @@ function rewriteClock(text: string, lang: Lang): string {
   const loc = LOCALES[lang]
   const { withPrep, standalone } = clockRegexes(lang)
   const rewrite = (re: RegExp, prefixed: boolean): void => {
-    text = text.replace(re, (...args: unknown[]) => {
+    text = replaceUnprotected(text, re, (...args: unknown[]) => {
       const whole = String(args[0])
       const g = args[args.length - 1] as Record<string, string | undefined>
       const hour = lookup(loc.hours, g.h)
@@ -168,7 +168,7 @@ function rewriteEnglishRelative(text: string): string {
   const hours = LOCALES.English.hours
   const kind = 'half past|quarter past|quarter to'
   const re = new RegExp(`${BEFORE}(?<kind>${kind})\\s+(?<h>${alternation(hours)})${AFTER}`, 'giu')
-  return text.replace(re, (...args: unknown[]) => {
+  return replaceUnprotected(text, re, (...args: unknown[]) => {
     const g = args[args.length - 1] as { kind: string; h: string }
     const h = lookup(hours, g.h)
     if (h === undefined) return String(args[0])
@@ -181,8 +181,8 @@ function rewriteEnglishRelative(text: string): string {
 
 /**
  * Compact clock digits after at/before/after/until/till only.
- * 3–4 digits convert only with an explicit am/pm/o'clock.
- * Bare 10xx–12xx (minutes 15/30/45) converts only at a clause end, so a following word stays a quantity.
+ * 3-4 digits convert only with an explicit am/pm/o'clock.
+ * Bare 10xx-12xx (minutes 15/30/45) converts only at a clause end, so a following word stays a quantity.
  * "at 1030." still becomes "at 10:30." A decimal or percent does not.
  */
 function rewriteEnglishCompactDigits(text: string): string {
@@ -197,7 +197,7 @@ function rewriteEnglishCompactDigits(text: string): string {
     'giu'
   )
   const apply = (re: RegExp): void => {
-    text = text.replace(re, (...args: unknown[]) => {
+    text = replaceUnprotected(text, re, (...args: unknown[]) => {
       const g = args[args.length - 1] as {
         p: string
         gap: string
@@ -215,9 +215,12 @@ function rewriteEnglishCompactDigits(text: string): string {
 }
 
 function rewriteDigitTimes(text: string, loc: Locale): string {
-  return text.replace(loc.digitTime, (whole, h: string, m: string) =>
-    Number(h) > 23 ? whole : loc.digitOut(String(Number(h)), m)
-  )
+  return replaceUnprotected(text, loc.digitTime, (whole: unknown, h: unknown, m: unknown) => {
+    const wholeStr = String(whole)
+    const hourStr = String(h)
+    const minStr = String(m)
+    return Number(hourStr) > 23 ? wholeStr : loc.digitOut(String(Number(hourStr)), minStr)
+  })
 }
 
 const ENGLISH_FRACTIONS: Readonly<Record<string, string>> = {
@@ -253,7 +256,7 @@ const FRACTION_RE = new RegExp(
 )
 
 function rewriteEnglishFractions(text: string): string {
-  return text.replace(FRACTION_RE, (...args: unknown[]) => {
+  return replaceUnprotected(text, FRACTION_RE, (...args: unknown[]) => {
     const g = args[args.length - 1] as { frac: string }
     const key = g.frac.toLowerCase().replace(/[\s-]+/g, ' ')
     return ENGLISH_FRACTIONS[key] ?? String(args[0])
@@ -349,18 +352,18 @@ const DATE_ORDINAL_RE = new RegExp(
 )
 
 function rewriteEnglishOrdinals(text: string): string {
-  let out = text.replace(COMPOUND_ORDINAL_RE, (...args: unknown[]) => {
+  let out = replaceUnprotected(text, COMPOUND_ORDINAL_RE, (...args: unknown[]) => {
     const g = args[args.length - 1] as { ten: string; one: string }
     const t = ORDINAL_TENS[g.ten.toLowerCase()]
     const o = ORDINAL_ONES[g.one.toLowerCase()]
     return t !== undefined && o !== undefined ? ordinalSuffix(t + o) : String(args[0])
   })
-  out = out.replace(STANDALONE_ORDINAL_RE, (...args: unknown[]) => {
+  out = replaceUnprotected(out, STANDALONE_ORDINAL_RE, (...args: unknown[]) => {
     const g = args[args.length - 1] as { ord: string }
     const key = g.ord.toLowerCase().replace(/\s+/g, ' ')
     return STANDALONE_ORDINALS[key] ?? String(args[0])
   })
-  out = out.replace(DATE_ORDINAL_RE, (...args: unknown[]) => {
+  out = replaceUnprotected(out, DATE_ORDINAL_RE, (...args: unknown[]) => {
     const g = args[args.length - 1] as { month: string; gap: string; ord: string }
     const mapped = SMALL_DATE_ORDINALS[g.ord.toLowerCase()]
     return mapped ? `${g.month}${g.gap}${mapped}` : String(args[0])
@@ -495,7 +498,7 @@ function parseEnglishCardinal(raw: string): string | null {
 }
 
 function rewriteEnglishMeasurements(text: string): string {
-  return text.replace(MEASUREMENT_RE, (...args: unknown[]) => {
+  return replaceUnprotected(text, MEASUREMENT_RE, (...args: unknown[]) => {
     const g = args[args.length - 1] as { qty: string; unit: string }
     const num = parseEnglishCardinal(g.qty)
     const sym = MEASUREMENT_UNITS[g.unit.toLowerCase().replace(/\s+/g, ' ')]
@@ -505,7 +508,7 @@ function rewriteEnglishMeasurements(text: string): string {
 }
 
 const PROTECTED_RULE_SPAN_RE =
-  /https?:\/\/[^\s<>)"']+|mailto:[^\s<>)"']+|[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,}/giu
+  /https?:\/\/[^\s<>)"']+|mailto:[^\s<>)"']+|[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,}|(?:^|(?<=[\s("']))(?:~\/[\p{L}\p{N}._~/-]+|\/[\p{L}\p{N}._~-]+(?:\/[\p{L}\p{N}._~-]+)+|[A-Za-z]:\\[^\s<>)"']+)/giu
 
 function findProtectedSpans(text: string): Array<{ start: number; end: number }> {
   const spans: Array<{ start: number; end: number }> = []
@@ -523,9 +526,28 @@ function overlapsProtected(start: number, end: number, spans: ReadonlyArray<{ st
   return false
 }
 
+function replaceUnprotected(
+  text: string,
+  re: RegExp,
+  replacer: (...args: unknown[]) => string
+): string {
+  const protectedSpans = findProtectedSpans(text)
+  if (protectedSpans.length === 0) return text.replace(re, replacer)
+  return text.replace(re, (...args: unknown[]) => {
+    const whole = String(args[0])
+    const last = args[args.length - 1]
+    const offset = (
+      typeof last === 'object' && last !== null ? args[args.length - 3] : args[args.length - 2]
+    ) as number
+    if (overlapsProtected(offset, offset + whole.length, protectedSpans)) return whole
+    return replacer(...args)
+  })
+}
+
 /**
- * Applies user-defined spoken-to-written rules deterministically on Unicode word boundaries,
- * longest spoken phrase first, skipping disabled rules and protected URL/email spans.
+ * Applies user-defined spoken-to-written rules deterministically in a single pass
+ * on Unicode word boundaries, longest spoken phrase first, skipping disabled rules
+ * and protected URL/email/path spans without re-scanning already-replaced spans.
  */
 export function applyCustomSpokenRules(text: string, rules: readonly CustomSpokenRule[] | undefined): string {
   if (!text || !rules || rules.length === 0) return text
@@ -535,17 +557,22 @@ export function applyCustomSpokenRules(text: string, rules: readonly CustomSpoke
     .sort((a, b) => b.spoken.length - a.spoken.length)
   if (active.length === 0) return text
 
-  let out = text
+  const lookupMap = new Map<string, string>()
+  const patterns: string[] = []
   for (const rule of active) {
-    const body = escape(rule.spoken).replace(/ /g, '\\s+')
-    const re = new RegExp(`(?<![\\p{L}\\p{N}_])${body}(?![\\p{L}\\p{N}_])`, 'giu')
-    const protectedSpans = findProtectedSpans(out)
-    out = out.replace(re, (match: string, offset: number) => {
-      if (overlapsProtected(offset, offset + match.length, protectedSpans)) return match
-      return rule.written
-    })
+    const key = rule.spoken.toLowerCase()
+    if (lookupMap.has(key)) continue
+    lookupMap.set(key, rule.written)
+    patterns.push(escape(rule.spoken).replace(/ /g, '\\s+'))
   }
-  return out
+  if (patterns.length === 0) return text
+
+  const re = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${patterns.join('|')})(?![\\p{L}\\p{N}_])`, 'giu')
+  return replaceUnprotected(text, re, (match: unknown) => {
+    const raw = String(match)
+    const key = raw.toLowerCase().replace(/\s+/g, ' ')
+    return lookupMap.get(key) ?? raw
+  })
 }
 
 export interface FormatSpokenNumbersOptions {
@@ -579,7 +606,7 @@ export function formatSpokenNumbers(
       out = rewriteEnglishOrdinals(out)
       out = rewriteEnglishMeasurements(out)
     }
-    out = out.replace(loc.percent, (_whole, n: string) => loc.percentOut(n))
+    out = replaceUnprotected(out, loc.percent, (_whole: unknown, n: unknown) => loc.percentOut(String(n)))
   }
   if (options?.customSpokenRules && options.customSpokenRules.length > 0) {
     out = applyCustomSpokenRules(out, options.customSpokenRules)

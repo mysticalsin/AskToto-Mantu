@@ -134,8 +134,9 @@ export const MeetingRow = memo(function MeetingRow({
           `Intelligence extraction failed${indexError ? `: ${indexError}` : ''}. Retry from Mantu Intelligence.`
         : 'Queued for Mantu Intelligence indexing'
 
+  const actionVis = isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
   return (
-    <div className={`rounded-lg transition-colors${isSelected ? ' bg-white/[0.08]' : ''}`}>
+    <div className={`group rounded-lg transition-colors${isSelected ? ' bg-white/[0.08]' : ''}`}>
       {/* Row */}
       <div className="flex items-center gap-1">
         {isEditing ? (
@@ -252,7 +253,7 @@ export const MeetingRow = memo(function MeetingRow({
               title="Rename"
               disabled={isRenaming}
               onClick={() => onStartEdit(m.file, m.title)}
-              className="no-drag focus-ring grid h-7 w-7 shrink-0 place-items-center rounded-full text-[color:var(--color-ink-3)] transition-colors hover:bg-white/[0.06] hover:text-[color:var(--color-ink)] disabled:opacity-40"
+              className={`no-drag focus-ring grid h-7 w-7 shrink-0 place-items-center rounded-full text-[color:var(--color-ink-3)] transition-[opacity,colors] hover:bg-white/[0.06] hover:text-[color:var(--color-ink)] disabled:opacity-40 ${actionVis}`}
             >
               <Pencil size={12} />
             </button>
@@ -265,20 +266,19 @@ export const MeetingRow = memo(function MeetingRow({
               aria-expanded={isOpen}
               title="Connections"
               onClick={() => onToggleConnections(m.file)}
-              className="no-drag focus-ring grid h-7 w-7 shrink-0 place-items-center rounded-full text-[color:var(--color-ink-3)] transition-colors hover:bg-white/[0.06] hover:text-[color:var(--color-ink)]"
+              className={`no-drag focus-ring grid h-7 w-7 shrink-0 place-items-center rounded-full text-[color:var(--color-ink-3)] transition-[opacity,colors] hover:bg-white/[0.06] hover:text-[color:var(--color-ink)] ${actionVis}`}
             >
               <Network size={12} />
             </button>
 
-            {/* Export a decrypted markdown copy (native save dialog) — the hand-off for external tools
-                like Claude local ingesting this meeting into the second brain. */}
+            {/* Export a decrypted markdown copy (native save dialog) */}
             <button
               type="button"
               aria-label="Export meeting copy"
               tabIndex={tab}
               title="Export copy (.md)"
               onClick={() => onExport(m.file)}
-              className="no-drag focus-ring grid h-7 w-7 shrink-0 place-items-center rounded-full text-[color:var(--color-ink-3)] transition-colors hover:bg-white/[0.06] hover:text-[color:var(--color-ink)]"
+              className={`no-drag focus-ring grid h-7 w-7 shrink-0 place-items-center rounded-full text-[color:var(--color-ink-3)] transition-[opacity,colors] hover:bg-white/[0.06] hover:text-[color:var(--color-ink)] ${actionVis}`}
             >
               <FileDown size={12} />
             </button>
@@ -291,7 +291,7 @@ export const MeetingRow = memo(function MeetingRow({
               title="Delete"
               disabled={isDeleting}
               onClick={() => onTrash(m.file, m.title)}
-              className="no-drag focus-ring grid h-7 w-7 shrink-0 place-items-center rounded-full text-[color:var(--color-ink-3)] transition-colors hover:bg-[var(--color-danger)]/10 hover:text-[var(--color-danger)] disabled:opacity-40"
+              className={`no-drag focus-ring grid h-7 w-7 shrink-0 place-items-center rounded-full text-[color:var(--color-ink-3)] transition-[opacity,colors] hover:bg-[var(--color-danger)]/10 hover:text-[var(--color-danger)] disabled:opacity-40 ${actionVis}`}
             >
               <Trash2 size={12} />
             </button>
@@ -787,7 +787,7 @@ export function RecallView({
           title={
             importPolicyBlocked
               ? 'Your organization’s summary-only policy prevents recording import.'
-              : 'Import one or more recordings. They keep processing in the background while you navigate.'
+              : 'Import recordings'
           }
         >
           Import meetings

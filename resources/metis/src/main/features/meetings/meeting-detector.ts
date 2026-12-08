@@ -184,6 +184,13 @@ export interface MeetingDetectorOptions {
   globalCooldownMs?: number
 }
 
+export type CallDetectionEntry =
+  | { kind: 'prompted'; promptedAt: number; expiresAt: number }
+  | { kind: 'dismissed'; dismissedAt: number; expiresAt: number }
+  | { kind: 'accepted'; acceptedAt: number }
+
+const MAX_TRACKED_CALLS = 500
+
 export interface MeetingDetector {
   evaluate(snapshot: MeetingSignalSnapshot, config: MeetingDetectionConfig): DetectedMeetingPrompt | null
   dismiss(callKey: string, now?: number): void
@@ -193,20 +200,41 @@ export interface MeetingDetector {
 }
 
 /**
- * Stateful detector wrapper that tracks per-call dismissals and cooldowns
- * so a single call never triggers repeated prompts.
+ * Stateful detector wrapper that tracks per-call prompt/dismissal/acceptance states
+ * and cooldowns so a single call never triggers repeated prompts.
  */
 export function createMeetingDetector(options: MeetingDetectorOptions = {}): MeetingDetector {
   const promptCooldownMs = options.promptCooldownMs ?? DEFAULT_PROMPT_COOLDOWN_MS
   const globalCooldownMs = options.globalCooldownMs ?? DEFAULT_GLOBAL_COOLDOWN_MS
-  const suppressedUntil = new Map<string, number>()
+  const entries = new Map<string, CallDetectionEntry>()
   let lastPromptAt = 0
 
+  const pruneEntries = (now: number): void => {
+    for (const [key, entry] of entries) {
+      if (entry.kind !== 'accepted' && now >= entry.expiresAt) {
+        entries.delete(key)
+      }
+    }
+    while (entries.size > MAX_TRACKED_CALLS) {
+      const oldest = entries.keys().next().value
+      if (oldest === undefined) break
+      entries.delete(oldest)
+    }
+  }
+
+  const setEntry = (callKey: string, entry: CallDetectionEntry, now: number): void => {
+    // Refresh insertion order so active keys are retained on LRU eviction
+    entries.delete(callKey)
+    entries.set(callKey, entry)
+    if (entries.size > MAX_TRACKED_CALLS) pruneEntries(now)
+  }
+
   const isSuppressed = (callKey: string, now: number): boolean => {
-    const until = suppressedUntil.get(callKey)
-    if (until === undefined) return false
-    if (now >= until) {
-      suppressedUntil.delete(callKey)
+    const entry = entries.get(callKey)
+    if (!entry) return false
+    if (entry.kind === 'accepted') return true
+    if (now >= entry.expiresAt) {
+      entries.delete(callKey)
       return false
     }
     return true
@@ -217,6 +245,11 @@ export function createMeetingDetector(options: MeetingDetectorOptions = {}): Mee
       if (!config.autoDetectCalls || snapshot.alreadyListening) return null
 
       const now = snapshot.now ?? Date.now()
+      if (lastPromptAt > 0 && now < lastPromptAt) {
+        lastPromptAt = 0
+      }
+      pruneEntries(now)
+
       const match = evaluateMeetingSignals(snapshot)
       if (!match) return null
 
@@ -229,8 +262,8 @@ export function createMeetingDetector(options: MeetingDetectorOptions = {}): Mee
           ? 'high'
           : 'medium'
 
-      // Immediately suppress this callKey for the cooldown window so polling cannot nag
-      suppressedUntil.set(match.callKey, now + promptCooldownMs)
+      // Immediately track this callKey as prompted for the cooldown window so polling cannot nag
+      setEntry(match.callKey, { kind: 'prompted', promptedAt: now, expiresAt: now + promptCooldownMs }, now)
       lastPromptAt = now
 
       return {
@@ -246,19 +279,25 @@ export function createMeetingDetector(options: MeetingDetectorOptions = {}): Mee
     },
 
     dismiss(callKey, now = Date.now()): void {
-      suppressedUntil.set(callKey, now + promptCooldownMs)
+      setEntry(callKey, { kind: 'dismissed', dismissedAt: now, expiresAt: now + promptCooldownMs }, now)
     },
 
     markAccepted(callKey, now = Date.now()): void {
-      suppressedUntil.set(callKey, now + promptCooldownMs)
+      setEntry(callKey, { kind: 'accepted', acceptedAt: now }, now)
     },
 
     clearCall(callKey): void {
-      suppressedUntil.delete(callKey)
+      entries.delete(callKey)
     },
 
     isDismissed(callKey, now = Date.now()): boolean {
-      return isSuppressed(callKey, now)
+      const entry = entries.get(callKey)
+      if (!entry || entry.kind !== 'dismissed') return false
+      if (now >= entry.expiresAt) {
+        entries.delete(callKey)
+        return false
+      }
+      return true
     }
   }
 }

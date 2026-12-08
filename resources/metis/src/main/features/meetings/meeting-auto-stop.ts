@@ -47,20 +47,36 @@ export interface AutoStopThresholds {
 const DEFAULT_WEAK_INACTIVITY_SEC = 300
 const DEFAULT_CALENDAR_QUIET_SEC = 120
 
-export interface AutoStopState {
+export interface AutoStopTimers {
   windowClosedSince: number | null
   trackedAudioEndedSince: number | null
   weakInactivitySince: number | null
   calendarQuietSince: number | null
 }
 
-export function createInitialAutoStopState(): AutoStopState {
+export type AutoStopState =
+  | { kind: 'disabled'; lastNow: number | null }
+  | { kind: 'monitoring'; lastNow: number | null }
+  | {
+      kind: 'grace'
+      lastNow: number
+      timers: AutoStopTimers
+      pendingReason: AutoStopReason
+      graceRemainingSec: number
+    }
+  | { kind: 'stopped'; lastNow: number; reason: AutoStopReason }
+
+function emptyTimers(): AutoStopTimers {
   return {
     windowClosedSince: null,
     trackedAudioEndedSince: null,
     weakInactivitySince: null,
     calendarQuietSince: null
   }
+}
+
+export function createInitialAutoStopState(): AutoStopState {
+  return { kind: 'monitoring', lastNow: null }
 }
 
 export interface AutoStopStepResult {
@@ -77,7 +93,7 @@ const NO_STOP: AutoStopEvaluation = {
 
 /**
  * Pure state-transition step for Smart Auto-Stop.
- * Returns the updated timer state and whether the meeting should stop now,
+ * Returns the updated FSM state and whether the meeting should stop now,
  * or if a rejoin grace countdown is currently active.
  */
 export function evaluateMeetingAutoStopStep(
@@ -86,159 +102,169 @@ export function evaluateMeetingAutoStopStep(
   config: MeetingDetectionConfig,
   thresholds: AutoStopThresholds = {}
 ): AutoStopStepResult {
-  if (!config.smartAutoStop) {
-    return { state: createInitialAutoStopState(), evaluation: NO_STOP }
+  const rawNow = Number.isFinite(snapshot.now) ? snapshot.now : (prevState.lastNow ?? 0)
+  const effNow = prevState.lastNow !== null ? Math.max(prevState.lastNow, rawNow) : rawNow
+
+  // Once stopped, stay latched on the original stop reason until explicit reset().
+  if (prevState.kind === 'stopped') {
+    const latched: AutoStopState = { kind: 'stopped', lastNow: effNow, reason: prevState.reason }
+    return {
+      state: latched,
+      evaluation: {
+        shouldStop: true,
+        reason: prevState.reason,
+        pendingReason: null,
+        graceRemainingSec: 0
+      }
+    }
   }
 
-  const now = snapshot.now
-  const rejoinGraceMs = Math.max(10, config.rejoinGraceSeconds) * 1000
-  const failsafeMs = Math.max(1, config.silenceStopMinutes) * 60_000
-  const weakInactivityMs = Math.max(30, thresholds.weakInactivitySeconds ?? DEFAULT_WEAK_INACTIVITY_SEC) * 1000
-  const calendarQuietMs = Math.max(15, thresholds.calendarQuietSeconds ?? DEFAULT_CALENDAR_QUIET_SEC) * 1000
+  if (!config.smartAutoStop) {
+    return { state: { kind: 'disabled', lastNow: effNow }, evaluation: NO_STOP }
+  }
 
-  const next: AutoStopState = { ...prevState }
+  const rejoinGraceSec = Number.isFinite(config.rejoinGraceSeconds) ? config.rejoinGraceSeconds : 60
+  const silenceStopMin = Number.isFinite(config.silenceStopMinutes) ? config.silenceStopMinutes : 15
+  const weakSec = Number.isFinite(thresholds.weakInactivitySeconds)
+    ? (thresholds.weakInactivitySeconds as number)
+    : DEFAULT_WEAK_INACTIVITY_SEC
+  const calSec = Number.isFinite(thresholds.calendarQuietSeconds)
+    ? (thresholds.calendarQuietSeconds as number)
+    : DEFAULT_CALENDAR_QUIET_SEC
+  const rejoinGraceMs = Math.max(10, rejoinGraceSec) * 1000
+  const failsafeMs = Math.max(1, silenceStopMin) * 60_000
+  const weakInactivityMs = Math.max(30, weakSec) * 1000
+  const calendarQuietMs = Math.max(15, calSec) * 1000
+
+  const prevTimers: AutoStopTimers = prevState.kind === 'grace' ? prevState.timers : emptyTimers()
+  const timers: AutoStopTimers = { ...prevTimers }
 
   // 1. Track call window closed (cancels cleanly if user rejoins within grace window)
   if (snapshot.hadCallWindow && !snapshot.callWindowOpen) {
-    next.windowClosedSince = next.windowClosedSince ?? now
+    timers.windowClosedSince = timers.windowClosedSince ?? effNow
   } else {
-    next.windowClosedSince = null
+    timers.windowClosedSince = null
   }
 
   // 2. Track remote/system audio ended (cancels cleanly if audio resumes within grace window)
   if (snapshot.hadTrackedAudio && !snapshot.trackedAudioActive) {
-    next.trackedAudioEndedSince = next.trackedAudioEndedSince ?? now
+    timers.trackedAudioEndedSince = timers.trackedAudioEndedSince ?? effNow
   } else {
-    next.trackedAudioEndedSince = null
+    timers.trackedAudioEndedSince = null
   }
 
   // 3. Track weak audio + inactive window
-  const silenceElapsedMs = Math.max(0, now - snapshot.lastSpeechAt)
+  const lastSpeechAt = Number.isFinite(snapshot.lastSpeechAt) ? snapshot.lastSpeechAt : effNow
+  const silenceElapsedMs = Math.max(0, effNow - lastSpeechAt)
   const isWeakInactive = Boolean(snapshot.weakAudio) && Boolean(snapshot.callWindowInactive) && silenceElapsedMs > 0
   if (isWeakInactive) {
-    next.weakInactivitySince = next.weakInactivitySince ?? now
+    timers.weakInactivitySince = timers.weakInactivitySince ?? effNow
   } else {
-    next.weakInactivitySince = null
+    timers.weakInactivitySince = null
   }
 
   // 4. Track calendar ended + quiet
-  const calendarEnded = typeof snapshot.calendarEndsAt === 'number' && now >= snapshot.calendarEndsAt
+  const calendarEnded = typeof snapshot.calendarEndsAt === 'number' && Number.isFinite(snapshot.calendarEndsAt) && effNow >= snapshot.calendarEndsAt
   const isQuietAfterCalendar = calendarEnded && silenceElapsedMs >= 10_000
   if (isQuietAfterCalendar) {
-    next.calendarQuietSince = next.calendarQuietSince ?? now
+    timers.calendarQuietSince = timers.calendarQuietSince ?? effNow
   } else {
-    next.calendarQuietSince = null
+    timers.calendarQuietSince = null
   }
+
+  const stopWith = (reason: AutoStopReason): AutoStopStepResult => ({
+    state: { kind: 'stopped', lastNow: effNow, reason },
+    evaluation: {
+      shouldStop: true,
+      reason,
+      pendingReason: null,
+      graceRemainingSec: 0
+    }
+  })
 
   // Evaluate hard stops in priority order
-  if (silenceElapsedMs >= failsafeMs) {
-    return {
-      state: next,
-      evaluation: {
-        shouldStop: true,
-        reason: 'continuous_silence_failsafe',
-        pendingReason: null,
-        graceRemainingSec: 0
-      }
-    }
+  if (silenceElapsedMs >= failsafeMs) return stopWith('continuous_silence_failsafe')
+  if (timers.windowClosedSince !== null && effNow - timers.windowClosedSince >= rejoinGraceMs) {
+    return stopWith('call_window_closed')
+  }
+  if (timers.trackedAudioEndedSince !== null && effNow - timers.trackedAudioEndedSince >= rejoinGraceMs) {
+    return stopWith('tracked_audio_ended')
+  }
+  if (timers.calendarQuietSince !== null && effNow - timers.calendarQuietSince >= calendarQuietMs) {
+    return stopWith('calendar_ended_quiet')
+  }
+  if (timers.weakInactivitySince !== null && effNow - timers.weakInactivitySince >= weakInactivityMs) {
+    return stopWith('weak_inactivity')
   }
 
-  if (next.windowClosedSince !== null && now - next.windowClosedSince >= rejoinGraceMs) {
-    return {
-      state: next,
-      evaluation: {
-        shouldStop: true,
-        reason: 'call_window_closed',
-        pendingReason: null,
-        graceRemainingSec: 0
-      }
-    }
-  }
-
-  if (next.trackedAudioEndedSince !== null && now - next.trackedAudioEndedSince >= rejoinGraceMs) {
-    return {
-      state: next,
-      evaluation: {
-        shouldStop: true,
-        reason: 'tracked_audio_ended',
-        pendingReason: null,
-        graceRemainingSec: 0
-      }
-    }
-  }
-
-  if (next.calendarQuietSince !== null && now - next.calendarQuietSince >= calendarQuietMs) {
-    return {
-      state: next,
-      evaluation: {
-        shouldStop: true,
-        reason: 'calendar_ended_quiet',
-        pendingReason: null,
-        graceRemainingSec: 0
-      }
-    }
-  }
-
-  if (next.weakInactivitySince !== null && now - next.weakInactivitySince >= weakInactivityMs) {
-    return {
-      state: next,
-      evaluation: {
-        shouldStop: true,
-        reason: 'weak_inactivity',
-        pendingReason: null,
-        graceRemainingSec: 0
-      }
-    }
-  }
-
-  // Surface the closest pending grace countdown so UI/diagnostics can show rejoin grace state
+  // Surface the closest pending grace countdown (including continuous_silence_failsafe)
   const pendingCandidates: Array<{ reason: AutoStopReason; remainingMs: number }> = []
-  if (next.windowClosedSince !== null) {
+  if (timers.windowClosedSince !== null) {
     pendingCandidates.push({
       reason: 'call_window_closed',
-      remainingMs: Math.max(0, rejoinGraceMs - (now - next.windowClosedSince))
+      remainingMs: Math.max(0, rejoinGraceMs - (effNow - timers.windowClosedSince))
     })
   }
-  if (next.trackedAudioEndedSince !== null) {
+  if (timers.trackedAudioEndedSince !== null) {
     pendingCandidates.push({
       reason: 'tracked_audio_ended',
-      remainingMs: Math.max(0, rejoinGraceMs - (now - next.trackedAudioEndedSince))
+      remainingMs: Math.max(0, rejoinGraceMs - (effNow - timers.trackedAudioEndedSince))
     })
   }
-  if (next.calendarQuietSince !== null) {
+  if (timers.calendarQuietSince !== null) {
     pendingCandidates.push({
       reason: 'calendar_ended_quiet',
-      remainingMs: Math.max(0, calendarQuietMs - (now - next.calendarQuietSince))
+      remainingMs: Math.max(0, calendarQuietMs - (effNow - timers.calendarQuietSince))
     })
   }
-  if (next.weakInactivitySince !== null) {
+  if (timers.weakInactivitySince !== null) {
     pendingCandidates.push({
       reason: 'weak_inactivity',
-      remainingMs: Math.max(0, weakInactivityMs - (now - next.weakInactivitySince))
+      remainingMs: Math.max(0, weakInactivityMs - (effNow - timers.weakInactivitySince))
+    })
+  }
+  if (silenceElapsedMs > 0) {
+    pendingCandidates.push({
+      reason: 'continuous_silence_failsafe',
+      remainingMs: Math.max(0, failsafeMs - silenceElapsedMs)
     })
   }
 
   if (pendingCandidates.length > 0) {
     pendingCandidates.sort((a, b) => a.remainingMs - b.remainingMs)
     const soonest = pendingCandidates[0]
+    const graceRemainingSec = Math.ceil(soonest.remainingMs / 1000)
     return {
-      state: next,
+      state: {
+        kind: 'grace',
+        lastNow: effNow,
+        timers,
+        pendingReason: soonest.reason,
+        graceRemainingSec
+      },
       evaluation: {
         shouldStop: false,
         reason: null,
         pendingReason: soonest.reason,
-        graceRemainingSec: Math.ceil(soonest.remainingMs / 1000)
+        graceRemainingSec
       }
     }
   }
 
-  return { state: next, evaluation: NO_STOP }
+  return { state: { kind: 'monitoring', lastNow: effNow }, evaluation: NO_STOP }
 }
 
 export interface MeetingAutoStopEvaluator {
   step(snapshot: AutoStopSnapshot, config: MeetingDetectionConfig): AutoStopEvaluation
   reset(): void
   getState(): AutoStopState
+}
+
+function cloneState(state: AutoStopState): AutoStopState {
+  if (state.kind === 'grace') {
+    return { ...state, timers: { ...state.timers } }
+  }
+  return { ...state }
 }
 
 export function createMeetingAutoStopEvaluator(
@@ -255,7 +281,7 @@ export function createMeetingAutoStopEvaluator(
       state = createInitialAutoStopState()
     },
     getState(): AutoStopState {
-      return { ...state }
+      return cloneState(state)
     }
   }
 }

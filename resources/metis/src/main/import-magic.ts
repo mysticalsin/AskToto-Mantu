@@ -3,6 +3,19 @@ import { closeSync, openSync, readSync } from 'node:fs'
 const HEADER = 192
 
 const QT_ATOMS = new Set(['ftyp', 'moov', 'mdat', 'wide', 'free', 'skip', 'pnot'])
+const STILL_IMAGE_BRANDS = new Set([
+  'heic',
+  'heix',
+  'hevc',
+  'hevx',
+  'mif1',
+  'msf1',
+  'avif',
+  'avis',
+  'jp2 ',
+  'jpx ',
+  'jxl '
+])
 
 /** True when the first bytes look like an audio or video container ffmpeg is allowed to decode. */
 export function isAudioOrVideoMagic(buf: Uint8Array): boolean {
@@ -48,9 +61,23 @@ export function isAudioOrVideoMagic(buf: Uint8Array): boolean {
   if (buf.length >= 4 && buf[0] === 0x7f && buf[1] === 0xfe && buf[2] === 0x80 && buf[3] === 0x01) {
     return true // DTS
   }
-  if (buf.length >= 8 && QT_ATOMS.has(ascii(4, 4))) return true // mp4/m4a/m4b/mov/3gp/alac
-  // MPEG ADTS / MP3 / MP2 frame sync
-  if (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0) return true
+  if (buf.length >= 8) {
+    const atom = ascii(4, 4)
+    if (QT_ATOMS.has(atom)) {
+      const size = ((buf[0] << 24) | (buf[1] << 16) | (buf[2] << 8) | buf[3]) >>> 0
+      const validBoxSize = size === 0 || size === 1 || (size >= 8 && size < 0x40000000)
+      if (validBoxSize) {
+        if (atom === 'ftyp' && buf.length >= 12 && STILL_IMAGE_BRANDS.has(ascii(8, 4))) {
+          return false
+        }
+        return true // mp4/m4a/m4b/mov/3gp/alac
+      }
+    }
+  }
+  // MPEG ADTS / MP3 / MP2 frame sync (exclude UTF-16LE BOM 0xFF 0xFE and reserved layer 00)
+  if (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0 && (buf[1] & 0x06) !== 0x00 && buf[1] !== 0xfe) {
+    return true
+  }
   return false
 }
 

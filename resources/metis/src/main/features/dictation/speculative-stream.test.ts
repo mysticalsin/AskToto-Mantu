@@ -151,4 +151,58 @@ describe('SpeculativeStreamCoordinator (C1)', () => {
       expect(next.text).toBe('recovered turn')
     }
   })
+
+  it('fences stale in-flight drains across reset() and clamps undersized maxQueueSamples', async () => {
+    let releaseFirst!: () => void
+    const firstDrainStarted = new Promise<void>((r) => {
+      releaseFirst = r
+    })
+    let finishFirst!: () => void
+    const firstGate = new Promise<void>((r) => {
+      finishFirst = r
+    })
+    let calls = 0
+    const coord = new SpeculativeStreamCoordinator({
+      maxQueueSamples: 100, // deliberately smaller than chunkSamples + tailReserveSamples
+      chunkSamples: 4_000,
+      tailReserveSamples: 2_000,
+      decoder: {
+        decodePrefixChunk: async () => {
+          calls += 1
+          if (calls === 1) {
+            releaseFirst()
+            await firstGate
+            throw new Error('stale turn failed after reset')
+          }
+        },
+        decodeTailAndFinalize: () => 'new turn ok'
+      }
+    })
+
+    // maxQueueSamples is clamped to chunkSamples + tailReserveSamples = 6_000, so a 6_000-sample push succeeds and drains
+    expect(coord.push(makeWave(6_000))).toBe(true)
+    await firstDrainStarted
+
+    // Reset increments epoch; new turn pushes clean audio in chunks that fit the clamped queue
+    coord.reset()
+    const newPcm = makeWave(20_000)
+    expect(coord.push(newPcm.subarray(0, 6_000))).toBe(true)
+
+    // Let the stale drain throw now: it must NOT mark the new turn as failed or wipe its ring
+    finishFirst()
+    await Promise.resolve()
+    await Promise.resolve()
+
+    await coord.pump()
+    for (let offset = 6_000; offset < newPcm.length; offset += 4_000) {
+      expect(coord.push(newPcm.subarray(offset, Math.min(newPcm.length, offset + 4_000)))).toBe(true)
+      await coord.pump()
+    }
+    const res = await coord.finish(newPcm)
+    expect(res.mode).toBe('speculative')
+    if (res.mode === 'speculative') {
+      expect(res.text).toBe('new turn ok')
+    }
+    coord.dispose()
+  })
 })

@@ -1,7 +1,6 @@
-import { defineConfig, mergeConfig } from 'vitest/config'
+import { defineConfig } from 'vitest/config'
 import { homedir } from 'node:os'
 import { join, resolve } from 'path'
-import electronViteConfig from './electron.vite.config'
 import { createHermeticSandbox, hermeticEnv } from './scripts/hermetic/sandbox-env.mjs'
 
 // W0-HERMETIC / MQA-348 — every test worker gets a fresh, empty home directory. Production code derives
@@ -72,9 +71,6 @@ const vitestConfig = defineConfig({
   // tsconfig.web.json, so Vite's standalone test transform does not inherit that JSX option.
   esbuild: { jsx: 'automatic' },
   // Tests see the shipping value; the QA branch is exercised directly (scripts/lib/qa-fault-hook.test.ts).
-  // electron.vite.config.ts's own `main.define` does not reach here: mergeConfig below merges the
-  // electron-vite config's top-level main/preload/renderer keys verbatim, it does not hoist their nested
-  // Vite sub-config into this flat one.
   define: { __METIS_QA_IDENTITY__: 'false' },
   test: {
     globals: true,
@@ -123,4 +119,4 @@ const vitestConfig = defineConfig({
   }
 })
 
-export default mergeConfig(electronViteConfig, vitestConfig)
+export default vitestConfig

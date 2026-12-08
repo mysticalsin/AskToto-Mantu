@@ -29,10 +29,10 @@ describe('build-layer-cached per-layer invalidation isolation', () => {
     ]) {
       mkdirSync(join(root, d), { recursive: true })
     }
-    writeFileSync(join(root, 'src/main/index.ts'), 'export const main = 1\n')
-    writeFileSync(join(root, 'src/preload/index.ts'), 'export const preload = 1\n')
+    writeFileSync(join(root, 'src/main/index.ts'), "import { IPC } from '../shared/ipc'\nexport const main = IPC\n")
+    writeFileSync(join(root, 'src/preload/index.ts'), "import { IPC } from '@shared/ipc'\nexport const preload = IPC\n")
     writeFileSync(join(root, 'src/preload/index.d.ts'), 'export interface Api {}\n')
-    writeFileSync(join(root, 'src/renderer/App.tsx'), 'export const App = () => null\n')
+    writeFileSync(join(root, 'src/renderer/App.tsx'), "import { IPC } from '@shared/ipc'\nexport const App = () => IPC\n")
     writeFileSync(join(root, 'src/shared/ipc.ts'), 'export const IPC = {}\n')
     for (const out of [
       'out/main/index.js',
@@ -77,14 +77,14 @@ describe('build-layer-cached per-layer invalidation isolation', () => {
     expect(planCachedBuildLayers({ rootDir: root, stampDir, env: {} }).dirty).toEqual([])
 
     // Editing src/main/** invalidates ONLY main (preload and renderer stay cached!)
-    writeFileSync(join(root, 'src/main/index.ts'), 'export const main = 2\n')
+    writeFileSync(join(root, 'src/main/index.ts'), "import { IPC } from '../shared/ipc'\nexport const main = [IPC, 2]\n")
     const mainOnly = planCachedBuildLayers({ rootDir: root, stampDir, env: {} })
     expect(mainOnly.dirty).toEqual(['main'])
     expect(mainOnly.cached).toEqual(['preload', 'renderer'])
     writeLayerStamps(mainOnly.dirty, mainOnly.hashes, stampDir)
 
     // Editing src/renderer/** invalidates ONLY renderer (main and preload stay cached!)
-    writeFileSync(join(root, 'src/renderer/App.tsx'), 'export const App = () => "v2"\n')
+    writeFileSync(join(root, 'src/renderer/App.tsx'), "import { IPC } from '@shared/ipc'\nexport const App = () => [IPC, 'v2']\n")
     const rendererOnly = planCachedBuildLayers({ rootDir: root, stampDir, env: {} })
     expect(rendererOnly.dirty).toEqual(['renderer'])
     expect(rendererOnly.cached).toEqual(['main', 'preload'])
@@ -171,5 +171,138 @@ describe('build-layer-cached per-layer invalidation isolation', () => {
     expect(cfg).toContain("return 'vendor-three'")
     expect(cfg).toContain("return 'vendor-orbs'")
     expect(cfg).not.toContain('(three|thinking-orbs)')
+  })
+
+  it('invalidates ONLY main when METIS_SSO_* build env vars change', () => {
+    const initial = planCachedBuildLayers({ rootDir: root, stampDir, env: {} })
+    writeLayerStamps(initial.dirty, initial.hashes, stampDir)
+
+    for (const key of ['METIS_SSO_CLIENT_ID', 'METIS_SSO_TENANT_ID', 'METIS_SSO_ALLOWED_DOMAIN']) {
+      const next = planCachedBuildLayers({
+        rootDir: root,
+        stampDir,
+        env: { [key]: 'entra-value-1' }
+      })
+      expect(next.dirty, `${key} should invalidate main only`).toEqual(['main'])
+      expect(next.cached, `${key} should keep preload and renderer cached`).toEqual(['preload', 'renderer'])
+    }
+  })
+
+  it('invalidates zero layers when editing a dev-only dependency like vitest in package.json and package-lock.json', () => {
+    writeFileSync(
+      join(root, 'package.json'),
+      JSON.stringify({
+        version: '2.21.0',
+        dependencies: { zod: '4.6.6', openai: '6.45.0' },
+        devDependencies: {
+          vitest: '4.1.11',
+          '@vitest/coverage-v8': '4.1.11',
+          playwright: '1.61.1',
+          react: '18.3.1',
+          vite: '7.3.7'
+        }
+      })
+    )
+    writeFileSync(
+      join(root, 'package-lock.json'),
+      JSON.stringify({
+        lockfileVersion: 3,
+        packages: {
+          '': { name: 'fixture', version: '2.21.0' },
+          'node_modules/vitest': { version: '4.1.11', integrity: 'sha512-v1' },
+          'node_modules/zod': { version: '4.6.6', integrity: 'sha512-z1' },
+          'node_modules/openai': { version: '6.45.0', integrity: 'sha512-o1' },
+          'node_modules/react': { version: '18.3.1', integrity: 'sha512-r1' },
+          'node_modules/vite': { version: '7.3.7', integrity: 'sha512-vi1' }
+        }
+      })
+    )
+    const initial = planCachedBuildLayers({ rootDir: root, stampDir, env: {} })
+    writeLayerStamps(initial.dirty, initial.hashes, stampDir)
+
+    // Bumping vitest / @vitest/* / playwright in both package.json and package-lock.json invalidates 0 layers.
+    writeFileSync(
+      join(root, 'package.json'),
+      JSON.stringify({
+        version: '2.21.0',
+        dependencies: { zod: '4.6.6', openai: '6.45.0' },
+        devDependencies: {
+          vitest: '4.2.0',
+          '@vitest/coverage-v8': '4.2.0',
+          playwright: '1.62.0',
+          react: '18.3.1',
+          vite: '7.3.7'
+        }
+      })
+    )
+    writeFileSync(
+      join(root, 'package-lock.json'),
+      JSON.stringify({
+        lockfileVersion: 3,
+        packages: {
+          '': { name: 'fixture', version: '2.21.0' },
+          'node_modules/vitest': { version: '4.2.0', integrity: 'sha512-v2' },
+          'node_modules/zod': { version: '4.6.6', integrity: 'sha512-z1' },
+          'node_modules/openai': { version: '6.45.0', integrity: 'sha512-o1' },
+          'node_modules/react': { version: '18.3.1', integrity: 'sha512-r1' },
+          'node_modules/vite': { version: '7.3.7', integrity: 'sha512-vi1' }
+        }
+      })
+    )
+    const afterDevBump = planCachedBuildLayers({ rootDir: root, stampDir, env: {} })
+    expect(afterDevBump.dirty).toEqual([])
+    expect(afterDevBump.cached).toEqual(['main', 'preload', 'renderer'])
+
+    // Bumping a main-only dependency (openai) invalidates ONLY main.
+    writeFileSync(
+      join(root, 'package.json'),
+      JSON.stringify({
+        version: '2.21.0',
+        dependencies: { zod: '4.6.6', openai: '6.46.0' },
+        devDependencies: {
+          vitest: '4.2.0',
+          '@vitest/coverage-v8': '4.2.0',
+          playwright: '1.62.0',
+          react: '18.3.1',
+          vite: '7.3.7'
+        }
+      })
+    )
+    const afterMainDepBump = planCachedBuildLayers({ rootDir: root, stampDir, env: {} })
+    expect(afterMainDepBump.dirty).toEqual(['main'])
+    expect(afterMainDepBump.cached).toEqual(['preload', 'renderer'])
+  })
+
+  it('invalidates ONLY main when editing a main-only src/shared file (including transitive imports)', () => {
+    writeFileSync(join(root, 'src/shared/main-only-leaf.ts'), 'export const leaf = 1\n')
+    writeFileSync(
+      join(root, 'src/shared/main-only.ts'),
+      "import { leaf } from './main-only-leaf'\nexport const mainShared = leaf\n"
+    )
+    writeFileSync(join(root, 'src/shared/renderer-only.ts'), 'export const rendererShared = 1\n')
+    writeFileSync(
+      join(root, 'src/main/index.ts'),
+      "import { IPC } from '../shared/ipc'\nimport { mainShared } from '@shared/main-only'\nexport const main = [IPC, mainShared]\n"
+    )
+    writeFileSync(
+      join(root, 'src/renderer/App.tsx'),
+      "import { IPC } from '@shared/ipc'\nimport { rendererShared } from '../shared/renderer-only'\nexport const App = () => [IPC, rendererShared]\n"
+    )
+
+    const initial = planCachedBuildLayers({ rootDir: root, stampDir, env: {} })
+    writeLayerStamps(initial.dirty, initial.hashes, stampDir)
+
+    // Editing a main-only shared file invalidates ONLY main.
+    writeFileSync(join(root, 'src/shared/main-only-leaf.ts'), 'export const leaf = 2\n')
+    const afterMainShared = planCachedBuildLayers({ rootDir: root, stampDir, env: {} })
+    expect(afterMainShared.dirty).toEqual(['main'])
+    expect(afterMainShared.cached).toEqual(['preload', 'renderer'])
+    writeLayerStamps(afterMainShared.dirty, afterMainShared.hashes, stampDir)
+
+    // Editing a renderer-only shared file invalidates ONLY renderer.
+    writeFileSync(join(root, 'src/shared/renderer-only.ts'), 'export const rendererShared = 2\n')
+    const afterRendererShared = planCachedBuildLayers({ rootDir: root, stampDir, env: {} })
+    expect(afterRendererShared.dirty).toEqual(['renderer'])
+    expect(afterRendererShared.cached).toEqual(['main', 'preload'])
   })
 })

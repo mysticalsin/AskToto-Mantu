@@ -489,12 +489,13 @@ export class DictationSession {
       return
     }
     try {
-      turn.lease = this.#guard.begin({
-        actor: DICTATION_ACTOR,
-        target: observation.target,
-        activation: 'dictation-shortcut',
-        mode: turn.mode
-      })
+      const prior = this.#guard.inspect()
+      if (prior?.state === 'dispatched') this.#guard.cancel()
+      const current = this.#guard.inspect()
+      if (current?.state === 'uncertain') {
+        this.#guard.reconcile({ actor: DICTATION_ACTOR, operationId: current.operationId, outcome: 'no_effect', evidenceId: 'session:rearmed' })
+      }
+      turn.lease = this.#guard.begin({ actor: DICTATION_ACTOR, target: observation.target, activation: 'dictation-shortcut', mode: turn.mode })
     } catch (error) {
       this.#refuse(reasonForGuardError(error))
       return

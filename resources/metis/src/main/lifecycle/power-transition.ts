@@ -9,6 +9,11 @@ export type PowerTransitionEvent = 'suspend' | 'resume' | 'lock-screen' | 'unloc
 
 export type PowerLifecycleState = 'awake' | 'suspended' | 'locked'
 
+export type PowerState =
+  | { kind: 'awake' }
+  | { kind: 'locked' }
+  | { kind: 'suspended'; lockedBeforeSuspend: boolean }
+
 export interface PowerTransitionContext {
   readonly event: PowerTransitionEvent
   readonly generation: number
@@ -23,6 +28,9 @@ export type PowerTransitionHandler = (ctx: PowerTransitionContext) => void | Pro
 export interface PowerMonitorLike {
   on(event: PowerTransitionEvent, listener: () => void): unknown
   removeListener(event: PowerTransitionEvent, listener: () => void): unknown
+  getMaxListeners?(): number
+  setMaxListeners?(n: number): unknown
+  listenerCount?(event: PowerTransitionEvent): number
 }
 
 export interface PowerTransitionCoordinatorOptions {
@@ -61,8 +69,7 @@ export function createPowerTransitionCoordinator(
 ): PowerTransitionCoordinator {
   const now = options.now ?? Date.now
   let generation = 0
-  let isSuspended = false
-  let isLocked = false
+  let powerState: PowerState = { kind: 'awake' }
   let lastEvent: PowerTransitionEvent | null = null
   let lastTransitionAt: number | null = null
   let inFlightCount = 0
@@ -81,15 +88,29 @@ export function createPowerTransitionCoordinator(
     }
   }
 
-  const updateState = (event: PowerTransitionEvent): void => {
-    if (event === 'suspend') isSuspended = true
-    else if (event === 'resume') isSuspended = false
-    else if (event === 'lock-screen') isLocked = true
-    else if (event === 'unlock-screen') {
-      isLocked = false
-      // On macOS, unlock-screen can arrive without a preceding resume; treat device as awake.
-      isSuspended = false
+  const transitionState = (current: PowerState, event: PowerTransitionEvent): PowerState => {
+    switch (event) {
+      case 'suspend':
+        if (current.kind === 'suspended') return current
+        return { kind: 'suspended', lockedBeforeSuspend: current.kind === 'locked' }
+      case 'resume':
+        if (current.kind === 'suspended') {
+          return current.lockedBeforeSuspend ? { kind: 'locked' } : { kind: 'awake' }
+        }
+        return current
+      case 'lock-screen':
+        if (current.kind === 'suspended') {
+          return { kind: 'suspended', lockedBeforeSuspend: true }
+        }
+        return { kind: 'locked' }
+      case 'unlock-screen':
+        // On macOS, unlock-screen can arrive without a preceding resume; treat device as awake.
+        return { kind: 'awake' }
     }
+  }
+
+  const updateState = (event: PowerTransitionEvent): void => {
+    powerState = transitionState(powerState, event)
     lastEvent = event
     lastTransitionAt = now()
   }
@@ -128,20 +149,29 @@ export function createPowerTransitionCoordinator(
       }
     }
 
-    const resultPromise = wasIdle ? run() : tail.then(run)
-    tail = resultPromise.then(
-      () => {
-        inFlightCount = Math.max(0, inFlightCount - 1)
-      },
-      () => {
-        inFlightCount = Math.max(0, inFlightCount - 1)
-      }
-    )
+    // Reserve the next tail slot synchronously BEFORE running handler so re-entrant handle() calls serialize.
+    const prevTail = tail
+    let releaseTail!: () => void
+    tail = new Promise<void>((resolve) => {
+      releaseTail = resolve
+    })
+    const finish = (): void => {
+      inFlightCount = Math.max(0, inFlightCount - 1)
+      releaseTail()
+    }
+    const resultPromise = wasIdle ? run() : prevTail.then(run)
+    void resultPromise.then(finish, finish)
     return resultPromise
   }
 
   const attach = (powerMonitor: PowerMonitorLike): (() => void) => {
     const events: PowerTransitionEvent[] = ['suspend', 'resume', 'lock-screen', 'unlock-screen']
+    if (typeof powerMonitor.getMaxListeners === 'function' && typeof powerMonitor.setMaxListeners === 'function') {
+      const currentMax = powerMonitor.getMaxListeners()
+      if (currentMax > 0 && currentMax < 24) {
+        powerMonitor.setMaxListeners(24)
+      }
+    }
     const listeners = new Map<PowerTransitionEvent, () => void>()
     for (const event of events) {
       const listener = (): void => {
@@ -163,9 +193,9 @@ export function createPowerTransitionCoordinator(
 
   const getSnapshot = (): PowerTransitionSnapshot => ({
     generation,
-    state: isSuspended ? 'suspended' : isLocked ? 'locked' : 'awake',
-    isSuspended,
-    isLocked,
+    state: powerState.kind,
+    isSuspended: powerState.kind === 'suspended',
+    isLocked: powerState.kind === 'locked' || (powerState.kind === 'suspended' && powerState.lockedBeforeSuspend),
     lastEvent,
     lastTransitionAt,
     inFlight: inFlightCount > 0

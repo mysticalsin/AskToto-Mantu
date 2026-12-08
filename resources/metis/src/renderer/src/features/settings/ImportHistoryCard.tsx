@@ -123,8 +123,7 @@ export function ImportHistoryCard({
         </span>
       </div>
       <p className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-        Bring your existing recordings, transcripts, or external dictation database (flow.sqlite, JSON, or CSV) into
-        Métis read-only. Already imported items are skipped automatically.
+        Read-only import (flow.sqlite, JSON, CSV). Duplicates are skipped.
       </p>
 
       <div className="mt-2 flex flex-wrap gap-2">

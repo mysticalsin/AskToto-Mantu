@@ -120,4 +120,36 @@ describe('createPowerTransitionCoordinator', () => {
     dispose()
     expect(powerMonitor.removeListener).toHaveBeenCalledTimes(4)
   })
+
+  it('returns to locked after lock-screen -> suspend -> resume and serializes synchronous re-entrant handle()', async () => {
+    const order: string[] = []
+    const lockGate = deferred()
+    let coordinator!: ReturnType<typeof createPowerTransitionCoordinator>
+    coordinator = createPowerTransitionCoordinator({
+      onLockScreen: async () => {
+        order.push('lock:start')
+        // Synchronous re-entrant call while lock-screen is still running
+        void coordinator.handle('suspend')
+        await lockGate.promise
+        order.push('lock:end')
+      },
+      onSuspend: async () => {
+        order.push('suspend')
+      },
+      onResume: async () => {
+        order.push('resume')
+      }
+    })
+
+    const pLock = coordinator.handle('lock-screen')
+    expect(order).toEqual(['lock:start'])
+    lockGate.resolve()
+    await pLock
+    await coordinator.whenIdle()
+    expect(order).toEqual(['lock:start', 'lock:end', 'suspend'])
+    expect(coordinator.getSnapshot()).toMatchObject({ state: 'suspended', isSuspended: true, isLocked: true })
+
+    await coordinator.handle('resume')
+    expect(coordinator.getSnapshot()).toMatchObject({ state: 'locked', isSuspended: false, isLocked: true })
+  })
 })

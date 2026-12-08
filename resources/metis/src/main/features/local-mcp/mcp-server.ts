@@ -110,16 +110,33 @@ function readJsonBody(req: IncomingMessage): Promise<unknown> {
   })
 }
 
-function parseLimit(raw: string | null): number | undefined {
-  if (!raw) return undefined
-  const n = Number(raw)
+export type McpServerState =
+  | { kind: 'stopped' }
+  | { kind: 'starting'; promise: Promise<{ url: string; port: number; tokenPreview: string }>; generation: number }
+  | { kind: 'running'; server: Server; boundPort: number; token: string; generation: number }
+  | { kind: 'stopping'; promise: Promise<void>; generation: number }
+
+function parseLimit(raw: unknown): number | undefined {
+  if (raw === null || raw === undefined || raw === '') return undefined
+  const n = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : Number.NaN
   return Number.isInteger(n) && n > 0 && n <= 200 ? n : undefined
 }
 
+function closeServer(srv: Server): Promise<void> {
+  return new Promise<void>((resolve) => srv.close(() => resolve()))
+}
+
+function decodeSegment(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return null
+  }
+}
+
 export class LocalMcpServer {
-  private server: Server | null = null
-  private token = ''
-  private boundPort = 0
+  private state: McpServerState = { kind: 'stopped' }
+  private generation = 0
   private readonly requestedPort: number
   private readonly providers: LocalMcpProviders
   private readonly tokenGenerator: () => string
@@ -130,47 +147,86 @@ export class LocalMcpServer {
     this.tokenGenerator = options.tokenGenerator ?? (() => randomBytes(32).toString('hex'))
   }
 
-  isRunning(): boolean { return this.server !== null }
-  getPort(): number { return this.boundPort }
-  getUrl(): string { return this.boundPort > 0 ? `http://${LOOPBACK_HOST}:${this.boundPort}/mcp` : '' }
-  getToken(): string { return this.token }
-  getTokenPreview(): string { return formatTokenPreview(this.token) }
+  isRunning(): boolean { return this.state.kind === 'running' }
+  getPort(): number { return this.state.kind === 'running' ? this.state.boundPort : 0 }
+  getUrl(): string { return this.state.kind === 'running' && this.state.boundPort > 0 ? `http://${LOOPBACK_HOST}:${this.state.boundPort}/mcp` : '' }
+  getToken(): string { return this.state.kind === 'running' ? this.state.token : '' }
+  getTokenPreview(): string { return formatTokenPreview(this.getToken()) }
 
   async start(portOverride?: number): Promise<{ url: string; port: number; tokenPreview: string }> {
-    if (this.server) {
-      return { url: this.getUrl(), port: this.boundPort, tokenPreview: this.getTokenPreview() }
+    if (this.state.kind === 'running') {
+      return { url: this.getUrl(), port: this.state.boundPort, tokenPreview: this.getTokenPreview() }
     }
-    this.token = this.tokenGenerator()
+    if (this.state.kind === 'starting') return this.state.promise
+    if (this.state.kind === 'stopping') {
+      await this.state.promise
+      return this.start(portOverride)
+    }
+
+    const myGen = ++this.generation
     const targetPort = portOverride ?? this.requestedPort
-    const srv = createServer((req, res) => {
-      void this.handleRequest(req, res)
-    })
-    await new Promise<void>((resolve, reject) => {
-      const onError = (err: Error) => {
-        srv.off('listening', onListening)
-        reject(err)
+
+    const startPromise = (async (): Promise<{ url: string; port: number; tokenPreview: string }> => {
+      const srv = createServer((req, res) => {
+        void this.handleRequest(req, res)
+      })
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const onError = (err: Error) => {
+            srv.off('listening', onListening)
+            reject(err)
+          }
+          const onListening = () => {
+            srv.off('error', onError)
+            resolve()
+          }
+          srv.once('error', onError)
+          srv.once('listening', onListening)
+          srv.listen(targetPort, LOOPBACK_HOST)
+        })
+      } catch (err) {
+        if (this.state.kind === 'starting' && this.state.generation === myGen) {
+          this.state = { kind: 'stopped' }
+        }
+        throw err
       }
-      const onListening = () => {
-        srv.off('error', onError)
-        resolve()
+
+      if (this.state.kind !== 'starting' || this.state.generation !== myGen) {
+        await closeServer(srv)
+        return { url: this.getUrl(), port: this.getPort(), tokenPreview: this.getTokenPreview() }
       }
-      srv.once('error', onError)
-      srv.once('listening', onListening)
-      srv.listen(targetPort, LOOPBACK_HOST)
-    })
-    const addr = srv.address() as AddressInfo | null
-    this.server = srv
-    this.boundPort = addr?.port ?? targetPort
-    return { url: this.getUrl(), port: this.boundPort, tokenPreview: this.getTokenPreview() }
+
+      const addr = srv.address() as AddressInfo | null
+      const boundPort = addr?.port ?? targetPort
+      // Commit token only upon entering running state so a failed start never exposes an active token.
+      const token = this.tokenGenerator()
+      this.state = { kind: 'running', server: srv, boundPort, token, generation: myGen }
+      return { url: this.getUrl(), port: boundPort, tokenPreview: formatTokenPreview(token) }
+    })()
+
+    this.state = { kind: 'starting', promise: startPromise, generation: myGen }
+    return startPromise
   }
 
   async stop(): Promise<void> {
-    const srv = this.server
-    this.server = null
-    this.boundPort = 0
-    this.token = ''
-    if (!srv) return
-    await new Promise<void>((resolve) => srv.close(() => resolve()))
+    if (this.state.kind === 'stopped') return
+    if (this.state.kind === 'stopping') return this.state.promise
+
+    const prev = this.state
+    const myGen = ++this.generation
+    const stopPromise = (async (): Promise<void> => {
+      if (prev.kind === 'starting') {
+        await prev.promise.catch(() => undefined)
+      } else if (prev.kind === 'running') {
+        await closeServer(prev.server)
+      }
+      if (this.state.kind === 'stopping' && this.state.generation === myGen) {
+        this.state = { kind: 'stopped' }
+      }
+    })()
+
+    this.state = { kind: 'stopping', promise: stopPromise, generation: myGen }
+    return stopPromise
   }
 
   /** In-process request dispatch for hermetic testing without opening a client socket. */
@@ -220,34 +276,45 @@ export class LocalMcpServer {
   private async invokeTool(name: LocalMcpToolName, args: Record<string, unknown>): Promise<unknown> {
     const str = (k: string) => (typeof args[k] === 'string' ? (args[k] as string) : '')
     const optStr = (k: string) => (typeof args[k] === 'string' ? (args[k] as string) : undefined)
-    const num = (k: string) => (typeof args[k] === 'number' ? (args[k] as number) : undefined)
+    const limit = parseLimit(args['limit'])
     switch (name) {
-      case 'search_meetings': return this.providers.search_meetings({ query: str('query'), limit: num('limit') })
+      case 'search_meetings': return this.providers.search_meetings({ query: str('query'), limit })
       case 'get_meeting': return this.providers.get_meeting({ id: str('id') })
-      case 'list_dictations': return this.providers.list_dictations({ limit: num('limit') })
-      case 'list_memos': return this.providers.list_memos({ limit: num('limit') })
+      case 'list_dictations': return this.providers.list_dictations({ limit })
+      case 'list_memos': return this.providers.list_memos({ limit })
       case 'get_daily_digest': return this.providers.get_daily_digest({ date: optStr('date') })
-      case 'search_brain': return this.providers.search_brain({ query: str('query'), limit: num('limit') })
+      case 'search_brain': return this.providers.search_brain({ query: str('query'), limit })
       case 'get_person_brief': return this.providers.get_person_brief({ name: str('name') })
-      case 'list_commitments': return this.providers.list_commitments({ status: optStr('status'), limit: num('limit') })
+      case 'list_commitments': return this.providers.list_commitments({ status: optStr('status'), limit })
     }
   }
 
   private async handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    if (!verifyBearerToken(req.headers.authorization, this.token)) {
-      sendJson(res, 401, { error: 'unauthorized' })
-      return
+    try {
+      const token = this.getToken()
+      if (!verifyBearerToken(req.headers.authorization, token)) {
+        sendJson(res, 401, { error: 'unauthorized' })
+        return
+      }
+      let url: URL
+      try {
+        url = new URL(req.url ?? '/', `http://${LOOPBACK_HOST}`)
+      } catch {
+        sendJson(res, 400, { error: 'bad_request' })
+        return
+      }
+      if (req.method === 'POST' && url.pathname === '/mcp') {
+        await this.handleJsonRpc(req, res)
+        return
+      }
+      if (req.method === 'GET' && url.pathname.startsWith('/api/')) {
+        await this.handleRestRead(url, res)
+        return
+      }
+      sendJson(res, 404, { error: 'not_found' })
+    } catch {
+      sendJson(res, 400, { error: 'bad_request' })
     }
-    const url = new URL(req.url ?? '/', `http://${LOOPBACK_HOST}`)
-    if (req.method === 'POST' && url.pathname === '/mcp') {
-      await this.handleJsonRpc(req, res)
-      return
-    }
-    if (req.method === 'GET' && url.pathname.startsWith('/api/')) {
-      await this.handleRestRead(url, res)
-      return
-    }
-    sendJson(res, 404, { error: 'not_found' })
   }
 
   private async handleJsonRpc(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -329,12 +396,20 @@ export class LocalMcpServer {
       if (p === '/api/health') return sendJson(res, 200, { ok: true, server: 'metis-local-mcp' })
       if (p === '/api/tools') return sendJson(res, 200, { tools: LOCAL_MCP_TOOLS })
       if (p === '/api/meetings') return sendJson(res, 200, { data: await this.providers.search_meetings({ query: q.get('q') ?? '', limit }) })
-      if (p.startsWith('/api/meetings/')) return sendJson(res, 200, { data: await this.providers.get_meeting({ id: decodeURIComponent(p.slice(14)) }) })
+      if (p.startsWith('/api/meetings/')) {
+        const id = decodeSegment(p.slice(14))
+        if (id === null) return sendJson(res, 400, { error: 'bad_request' })
+        return sendJson(res, 200, { data: await this.providers.get_meeting({ id }) })
+      }
       if (p === '/api/dictations') return sendJson(res, 200, { data: await this.providers.list_dictations({ limit }) })
       if (p === '/api/memos') return sendJson(res, 200, { data: await this.providers.list_memos({ limit }) })
       if (p === '/api/daily-digest') return sendJson(res, 200, { data: await this.providers.get_daily_digest({ date: q.get('date') ?? undefined }) })
       if (p === '/api/brain') return sendJson(res, 200, { data: await this.providers.search_brain({ query: q.get('q') ?? '', limit }) })
-      if (p.startsWith('/api/people/')) return sendJson(res, 200, { data: await this.providers.get_person_brief({ name: decodeURIComponent(p.slice(12)) }) })
+      if (p.startsWith('/api/people/')) {
+        const name = decodeSegment(p.slice(12))
+        if (name === null) return sendJson(res, 400, { error: 'bad_request' })
+        return sendJson(res, 200, { data: await this.providers.get_person_brief({ name }) })
+      }
       if (p === '/api/commitments') return sendJson(res, 200, { data: await this.providers.list_commitments({ status: q.get('status') ?? undefined, limit }) })
       sendJson(res, 404, { error: 'not_found' })
     } catch {

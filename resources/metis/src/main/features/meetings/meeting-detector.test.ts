@@ -119,12 +119,18 @@ describe('meeting-detector', () => {
     expect(first?.title).toBe('Client Discovery Call')
     expect(first?.calendarEventId).toBe('evt-42')
 
-    // Same call does not nag on subsequent polls
+    // Same call does not nag on subsequent polls, and is not falsely marked dismissed
     expect(detector.evaluate({ ...snap, now: 1_030_000 }, ENABLED_CONFIG)).toBeNull()
-    expect(detector.isDismissed(first!.callKey, 1_030_000)).toBe(true)
+    expect(detector.isDismissed(first!.callKey, 1_030_000)).toBe(false)
 
-    // Explicit dismiss extends suppression
+    // Accepted calls stay suppressed past promptCooldownMs and are not reported as dismissed
+    detector.markAccepted(first!.callKey, 1_030_000)
+    expect(detector.isDismissed(first!.callKey, 1_030_000)).toBe(false)
+    expect(detector.evaluate({ ...snap, now: 3_000_000 }, ENABLED_CONFIG)).toBeNull()
+
+    // Explicit dismiss extends suppression and marks the call dismissed
     detector.dismiss('zoom:meeting-2', 1_030_000)
+    expect(detector.isDismissed('zoom:meeting-2', 1_200_000)).toBe(true)
     expect(
       detector.evaluate(
         {

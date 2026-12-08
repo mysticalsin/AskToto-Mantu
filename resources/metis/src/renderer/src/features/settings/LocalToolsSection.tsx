@@ -183,7 +183,7 @@ export function LocalToolsSection({ api: injectedApi }: { api?: LocalToolsApi } 
     <div className="flex flex-col gap-4">
       <Section
         title="Local AI Tools (MCP Server)"
-        desc="Opt-in loopback-only context server on 127.0.0.1 protected by a per-session bearer token."
+        desc="Loopback-only context server on 127.0.0.1 with a per-session bearer token."
         notice="privacy"
         chip={mcpEnabled && mcp?.port ? `127.0.0.1:${mcp.port}` : 'Off'}
         icon={Cpu}
@@ -194,11 +194,11 @@ export function LocalToolsSection({ api: injectedApi }: { api?: LocalToolsApi } 
               <div className="text-[12px] font-medium text-[color:var(--cl-foreground)]">
                 Expose read-only Metis context to local AI tools
               </div>
-              <div className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-                {mcpEnabled && mcp?.url
-                  ? `${mcp.url} · Token ${mcp.tokenPreview || 'active'}`
-                  : 'Off by default. Turn on to connect Claude Code, Codex, Cursor, and more.'}
-              </div>
+              {mcpEnabled && mcp?.url && (
+                <div className="text-[11px] text-[color:var(--cl-muted-foreground)]">
+                  {mcp.url} · Token {mcp.tokenPreview || 'active'}
+                </div>
+              )}
             </div>
             <Toggle on={mcpEnabled} onChange={toggleMcp} label="Enable Local MCP Server" disabled={busy || !api} />
           </div>
@@ -243,20 +243,15 @@ export function LocalToolsSection({ api: injectedApi }: { api?: LocalToolsApi } 
 
       <Section
         title="Phone Companion (Wi-Fi QR)"
-        desc="Local Wi-Fi capture page paired by a rotating 6-digit PIN. Audio and text stay on your local network."
+        desc="Local Wi-Fi capture paired by a rotating 6-digit PIN. Stays on your local network."
         notice="privacy"
         chip={phoneEnabled ? `${phone?.connectedClients ?? 0} paired` : 'Off'}
         icon={Smartphone}
       >
         <div className="flex flex-col gap-3">
           <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="text-[12px] font-medium text-[color:var(--cl-foreground)]">
-                Allow local phone capture over Wi-Fi
-              </div>
-              <div className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-                Scan the QR code from your phone to send voice memos or quick dictations straight into Metis.
-              </div>
+            <div className="min-w-0 text-[12px] font-medium text-[color:var(--cl-foreground)]">
+              Allow local phone capture over Wi-Fi
             </div>
             <Toggle on={phoneEnabled} onChange={togglePhone} label="Enable Phone Companion" disabled={busy || !api} />
           </div>

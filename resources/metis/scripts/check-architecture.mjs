@@ -13,8 +13,8 @@
  * failure. When counts rise, edit the baseline only after review, such as for a pure move that relocates
  * existing violations. With no baseline yet, CI prints the seed JSON to commit.
  */
-import { execFileSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript'
@@ -74,6 +74,42 @@ const RULE_TITLES = new Map(RULES)
  */
 export function countSourceFile(file, text) {
   const normalized = text.replace(/\r\n/g, '\n')
+  const counts = {}
+  const add = (rule, count = 1) => {
+    if (count > 0) counts[rule] = (counts[rule] ?? 0) + count
+  }
+
+  // Trojan Source guard: applies to every scanned file, tests included, with no allowlist.
+  add('FF-16', countInvisibleChars(normalized))
+
+  const isProd = isProductionFile(file)
+  if (!isProd) {
+    const isTrackedTest =
+      TEST_FILE.test(file) &&
+      (file.startsWith('src/') || file.startsWith('scripts/') || file.startsWith('intelligence/src/'))
+    if (!isTrackedTest) return counts
+    // Fast-path: FF-07 requires an fs module binding, so skip AST parsing when no fs/readFile/readdir appears.
+    if (!/\b(?:fs|readFile|readdir)\b/.test(normalized)) {
+      return counts
+    }
+    const sourceFile = ts.createSourceFile(
+      file,
+      normalized,
+      ts.ScriptTarget.Latest,
+      true,
+      file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
+    )
+    const fsBindings = collectFsBindings(sourceFile)
+    if (hasQualifyingFsReadBinding(fsBindings)) {
+      add('FF-07', countSourcePathLiterals(sourceFile))
+    }
+    return counts
+  }
+
+  if (!file.startsWith('src/') && !file.startsWith('intelligence/src/')) {
+    return counts
+  }
+
   const sourceFile = ts.createSourceFile(
     file,
     normalized,
@@ -81,51 +117,37 @@ export function countSourceFile(file, text) {
     true,
     file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
   )
-  const counts = {}
-  const add = (rule, count = 1) => {
-    if (count > 0) counts[rule] = (counts[rule] ?? 0) + count
-  }
 
-  if (isProductionFile(file) && file.startsWith('src/')) {
+  if (file.startsWith('src/')) {
     const lines = countLines(normalized)
     if (lines > 800) add('FF-04', lines)
   }
 
-  const fsBindings = collectFsBindings(sourceFile)
-  if (isProductionFile(file) && file.startsWith('src/main/')) {
+  if (file.startsWith('src/main/')) {
+    const fsBindings = collectFsBindings(sourceFile)
     add('FF-05a', countFsCalls(sourceFile, fsBindings, true))
+    if (MEETINGS_ROOT_READERS.has(file)) {
+      add('FF-05b', countFsCalls(sourceFile, fsBindings, false))
+    }
   }
-  if (isProductionFile(file) && MEETINGS_ROOT_READERS.has(file)) {
-    add('FF-05b', countFsCalls(sourceFile, fsBindings, false))
-  }
-  if (isProductionFile(file) && (file.startsWith('src/renderer/') || file.startsWith('intelligence/src/'))) {
+  if (file.startsWith('src/renderer/') || file.startsWith('intelligence/src/')) {
     add('FF-06', countNativeDialogs(sourceFile))
   }
-  if (
-    TEST_FILE.test(file) &&
-    (file.startsWith('src/') || file.startsWith('scripts/') || file.startsWith('intelligence/src/')) &&
-    hasQualifyingFsReadBinding(fsBindings)
-  ) {
-    add('FF-07', countSourcePathLiterals(sourceFile))
-  }
-  if (isProductionFile(file) && file.startsWith('src/') && !file.startsWith('src/main/ipc/')) {
+  if (file.startsWith('src/') && !file.startsWith('src/main/ipc/')) {
     add('FF-09', countIpcMainRegistrations(sourceFile))
   }
-  if (isProductionFile(file) && file.startsWith('src/') && !file.startsWith('src/main/infra/process/')) {
+  if (file.startsWith('src/') && !file.startsWith('src/main/infra/process/')) {
     add('FF-10', countProcessSpawning(sourceFile))
   }
-  if (isProductionFile(file) && file.startsWith('src/') && !file.startsWith('src/main/windows/')) {
+  if (file.startsWith('src/') && !file.startsWith('src/main/windows/')) {
     add('FF-11', countBrowserWindowConstruction(sourceFile))
   }
-  if (isProductionFile(file) && file.startsWith('src/main/') && !file.startsWith('src/main/infra/scheduler/')) {
+  if (file.startsWith('src/main/') && !file.startsWith('src/main/infra/scheduler/')) {
     add('FF-14', countBackgroundTimers(sourceFile))
   }
-  if (isProductionFile(file) && file.startsWith('src/main/') && file !== MEETING_DOCUMENT_CODEC) {
+  if (file.startsWith('src/main/') && file !== MEETING_DOCUMENT_CODEC) {
     add('FF-15', countFrontmatterDelimiterRegexes(sourceFile))
   }
-
-  // Trojan Source guard: applies to every scanned file, tests included, with no allowlist.
-  add('FF-16', countInvisibleChars(normalized))
 
   return counts
 }
@@ -759,9 +781,11 @@ function mergeCounts(target, addition) {
 }
 
 /**
- * @returns {Counts} Current architecture counts.
+ * @returns {Promise<Counts>} Current architecture counts.
  */
-function collectCurrentCounts() {
+async function collectCurrentCounts() {
+  // Spawn dependency-cruiser before the synchronous AST walk so both execute concurrently.
+  const dependencyCountsPromise = runDependencyCruiserAsync()
   /** @type {Counts} */
   const current = {}
   for (const file of walkSourceFiles()) {
@@ -772,29 +796,62 @@ function collectCurrentCounts() {
       current[rule][file] = count
     }
   }
-  mergeCounts(current, runDependencyCruiser())
+  mergeCounts(current, await dependencyCountsPromise)
   return canonicalCounts(current)
 }
 
 /**
- * @returns {Counts} dependency-cruiser violation counts.
+ * @returns {Promise<Counts>} dependency-cruiser violation counts.
  */
-function runDependencyCruiser() {
-  const stdout = execFileSync(
-    process.execPath,
-    [
-      join(repoRoot, 'node_modules', 'dependency-cruiser', 'bin', 'dependency-cruiser.mjs'),
-      'src',
-      '--config',
-      '.dependency-cruiser.cjs',
-      '--output-type',
-      'json',
-      '--no-progress'
-    ],
-    { cwd: repoRoot, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }
-  )
-  const report = JSON.parse(stdout)
-  return countDependencyViolations(report.summary.violations)
+function runDependencyCruiserAsync() {
+  const nodeModulesPath = join(repoRoot, 'node_modules')
+  /** @type {string[]} */
+  let cacheArgs = []
+  try {
+    // Only write into node_modules/.cache when node_modules is local to this root, not a test fixture symlink.
+    if (!lstatSync(nodeModulesPath).isSymbolicLink()) {
+      cacheArgs = [
+        '--cache',
+        join(nodeModulesPath, '.cache', 'dependency-cruiser'),
+        '--cache-strategy',
+        'content'
+      ]
+    }
+  } catch {
+    // Ignore stat failures; dependency-cruiser handles missing node_modules below.
+  }
+
+  const args = [
+    join(nodeModulesPath, 'dependency-cruiser', 'bin', 'dependency-cruiser.mjs'),
+    'src',
+    '--config',
+    '.dependency-cruiser.cjs',
+    '--output-type',
+    'json',
+    '--no-progress',
+    ...cacheArgs
+  ]
+
+  return new Promise((resolvePromise, rejectPromise) => {
+    execFile(
+      process.execPath,
+      args,
+      { cwd: repoRoot, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 },
+      (error, stdout, stderr) => {
+        if (error) {
+          if (stderr) error.stderr = stderr
+          rejectPromise(error)
+          return
+        }
+        try {
+          const report = JSON.parse(stdout)
+          resolvePromise(countDependencyViolations(report.summary.violations))
+        } catch (parseError) {
+          rejectPromise(parseError)
+        }
+      }
+    )
+  })
 }
 
 /**
@@ -838,13 +895,13 @@ function readBaseline() {
 
 /**
  * Runs the architecture ratchet CLI.
- * @returns {void}
+ * @returns {Promise<void>}
  */
-function main() {
+async function main() {
   /** @type {Counts} */
   let current
   try {
-    current = collectCurrentCounts()
+    current = await collectCurrentCounts()
   } catch (error) {
     if (error?.stderr) process.stderr.write(error.stderr)
     throw error
@@ -896,10 +953,8 @@ function main() {
 
 const invokedPath = process.argv[1] ? pathToFileURL(resolve(process.argv[1])).href : ''
 if (import.meta.url === invokedPath) {
-  try {
-    main()
-  } catch (error) {
+  main().catch((error) => {
     console.error(`[check:architecture] FAIL: ${error.message}`)
     process.exitCode = 1
-  }
+  })
 }

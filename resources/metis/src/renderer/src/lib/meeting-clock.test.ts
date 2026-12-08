@@ -18,4 +18,17 @@ describe('meeting pause clock', () => {
     clock = freshMeetingPauseClock()
     expect(clock).toEqual({ pausedMs: 0, pausedAt: null })
   })
+
+  it('ignores non-finite timestamps so NaN can never poison pausedMs', () => {
+    let clock = freshMeetingPauseClock()
+    clock = setMeetingPaused(clock, true, Number.NaN)
+    expect(clock).toEqual({ pausedMs: 0, pausedAt: null })
+    clock = setMeetingPaused(clock, true, 10_000)
+    clock = setMeetingPaused(clock, false, Number.NaN)
+    expect(clock).toEqual({ pausedMs: 0, pausedAt: 10_000 })
+    clock = setMeetingPaused(clock, false, Number.POSITIVE_INFINITY)
+    expect(clock).toEqual({ pausedMs: 0, pausedAt: 10_000 })
+    clock = setMeetingPaused(clock, false, 25_000)
+    expect(clock).toEqual({ pausedMs: 15_000, pausedAt: null })
+  })
 })

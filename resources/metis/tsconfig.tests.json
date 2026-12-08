@@ -2,6 +2,7 @@
   "extends": "./tsconfig.node.json",
   "compilerOptions": {
     "composite": false,
+    "tsBuildInfoFile": "./node_modules/.cache/tsc/tests.tsbuildinfo",
     "noEmit": true,
     "allowJs": true,
     "checkJs": false

@@ -604,4 +604,50 @@ describe('createBarSpeakToWriteController engine routing (Grok W5 review)', () =
     expect(states).not.toContain('transcribing')
     controller.dispose()
   })
+
+  it('emits idle before onTranscript so re-entrant stop() never triggers a bogus error', async () => {
+    const env = createFakeAudioEnv(16_000)
+    const states: Array<{ s: BarSpeakToWriteState; msg?: string | null }> = []
+    let ctrl!: ReturnType<typeof createBarSpeakToWriteController>
+    ctrl = createBarSpeakToWriteController({
+      getUserMedia: vi.fn(async () => env.stream),
+      createAudioContext: () => env.ctx,
+      parakeetFeed: vi.fn(async () => ({ text: 'Hello world' })),
+      onStateChange: (s, msg) => states.push({ s, msg }),
+      onTranscript: () => {
+        expect(ctrl.getState()).toBe('idle')
+        void ctrl.stop()
+      }
+    })
+    await ctrl.start()
+    env.pushChunk(new Float32Array(1600).fill(0.2))
+    await ctrl.stop()
+    expect(states.some((e) => e.s === 'error')).toBe(false)
+    expect(ctrl.getState()).toBe('idle')
+    ctrl.dispose()
+  })
+
+  it('cancels injected retry timers cleanly on dispose during transient acquisition failure', async () => {
+    const clearTimer = vi.fn()
+    let scheduledRetry: (() => void) | null = null
+    const ctrl = createBarSpeakToWriteController({
+      acquireMic: vi.fn(async () => {
+        throw new Error('Microphone admission ended during capture startup.')
+      }),
+      onStateChange: () => undefined,
+      onTranscript: vi.fn(),
+      setTimer: (fn) => {
+        scheduledRetry = fn
+        return 42 as unknown as ReturnType<typeof setTimeout>
+      },
+      clearTimer
+    })
+    const pending = ctrl.start()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(scheduledRetry).not.toBeNull()
+    ctrl.dispose()
+    await pending
+    expect(clearTimer).toHaveBeenCalledWith(42)
+  })
 })

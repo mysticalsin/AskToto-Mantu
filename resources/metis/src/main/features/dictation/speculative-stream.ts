@@ -99,11 +99,13 @@ export class SpeculativeStreamCoordinator {
   #streamedSampleCount = 0
   #prefixHash: Hash = createHash('sha256')
   #drainPromise: Promise<void> | null = null
+  #epoch = 0
 
   constructor(options: SpeculativeStreamOptions = {}) {
-    this.#maxQueueSamples = Math.max(1, options.maxQueueSamples ?? MAX_QUEUE_SAMPLES)
     this.#chunkSamples = Math.max(1, options.chunkSamples ?? CHUNK_SAMPLES)
     this.#tailReserveSamples = Math.max(0, options.tailReserveSamples ?? TAIL_RESERVE_SAMPLES)
+    const minValidQueue = this.#chunkSamples + this.#tailReserveSamples
+    this.#maxQueueSamples = Math.max(minValidQueue, options.maxQueueSamples ?? MAX_QUEUE_SAMPLES)
     this.#minSpeculativeSamples = Math.max(1, options.minSpeculativeSamples ?? MIN_SPECULATIVE_SAMPLES)
     this.#maxFinitePeak = options.maxFinitePeak ?? DEFAULT_MAX_FINITE_PEAK
     this.#autoPump = options.autoPump ?? true
@@ -128,6 +130,7 @@ export class SpeculativeStreamCoordinator {
   }
 
   reset(): void {
+    this.#epoch += 1
     this.#ring.fill(0)
     this.#head = 0
     this.#tail = 0
@@ -143,6 +146,19 @@ export class SpeculativeStreamCoordinator {
     } catch {
       /* fail-open on reset */
     }
+  }
+
+  dispose(): void {
+    this.#epoch += 1
+    this.#finished = true
+    this.#drainPromise = null
+    this.#clearRing()
+    try {
+      void this.#decoder?.reset?.()
+    } catch {
+      /* fail-open on dispose */
+    }
+    this.#decoder = null
   }
 
   /**
@@ -204,11 +220,12 @@ export class SpeculativeStreamCoordinator {
   /** Drains all currently ready chunks through the attached decoder in order. */
   async pump(): Promise<void> {
     if (!this.#decoder || this.#overflowed || this.#decoderFailed || this.#finished) return
-    while (true) {
+    const callEpoch = this.#epoch
+    while (this.#epoch === callEpoch) {
       if (this.#drainPromise) {
         await this.#drainPromise
       }
-      if (!this.#hasReadyChunk()) break
+      if (this.#epoch !== callEpoch || !this.#hasReadyChunk()) break
       this.#scheduleDrain()
       if (!this.#drainPromise) break
     }
@@ -219,9 +236,13 @@ export class SpeculativeStreamCoordinator {
    * Only decodes the tail suffix when verification succeeds; otherwise fails closed to batch decode.
    */
   async finish(finalizedPcm: Float32Array): Promise<SpeculativeFinishResult> {
+    const callEpoch = this.#epoch
     this.#finished = true
     if (this.#drainPromise) {
       await this.#drainPromise
+    }
+    if (this.#epoch !== callEpoch) {
+      return { mode: 'batch-fallback', reason: 'no-streamed-prefix' }
     }
     try {
       if (this.#overflowed) return { mode: 'batch-fallback', reason: 'queue-overflow' }
@@ -249,6 +270,9 @@ export class SpeculativeStreamCoordinator {
 
       const tail = finalizedPcm.subarray(this.#streamedSampleCount)
       const text = await this.#decoder.decodeTailAndFinalize(tail)
+      if (this.#epoch !== callEpoch) {
+        return { mode: 'batch-fallback', reason: 'no-streamed-prefix' }
+      }
       return {
         mode: 'speculative',
         text,
@@ -259,31 +283,40 @@ export class SpeculativeStreamCoordinator {
     } catch {
       return { mode: 'batch-fallback', reason: 'decoder-error' }
     } finally {
-      this.#clearRing()
+      if (this.#epoch === callEpoch) {
+        this.#clearRing()
+      }
     }
   }
 
   #scheduleDrain(): void {
     if (this.#drainPromise || !this.#decoder || this.#overflowed || this.#decoderFailed || this.#finished) return
+    const runEpoch = this.#epoch
     const run = async (): Promise<void> => {
-      while (!this.#overflowed && !this.#decoderFailed && !this.#finished && this.#decoder) {
+      while (this.#epoch === runEpoch && !this.#overflowed && !this.#decoderFailed && !this.#finished && this.#decoder) {
         const chunk = this.drainNextChunk()
         if (!chunk) break
         try {
           await this.#decoder.decodePrefixChunk(chunk)
         } catch {
+          if (this.#epoch !== runEpoch) return
           this.#decoderFailed = true
           this.#clearRing()
           break
         }
+        if (this.#epoch !== runEpoch) return
       }
     }
-    this.#drainPromise = run().finally(() => {
-      this.#drainPromise = null
+    const promise = run().finally(() => {
+      if (this.#epoch !== runEpoch) return
+      if (this.#drainPromise === promise) {
+        this.#drainPromise = null
+      }
       if (this.#autoPump && this.#decoder && this.#hasReadyChunk()) {
         this.#scheduleDrain()
       }
     })
+    this.#drainPromise = promise
   }
 
   #clearRing(): void {

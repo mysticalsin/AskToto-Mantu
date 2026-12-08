@@ -60,6 +60,7 @@ export function MeetingsSmartSection({
   const [tplSections, setTplSections] = useState('')
   const [tplKeywords, setTplKeywords] = useState('')
 
+  const [showRuleForm, setShowRuleForm] = useState(false)
   const [ruleType, setRuleType] = useState<AutoFilingMatchType>('person')
   const [rulePattern, setRulePattern] = useState('')
   const [ruleFolder, setRuleFolder] = useState('')
@@ -86,6 +87,7 @@ export function MeetingsSmartSection({
     setRulePattern('')
     setRuleFolder('')
     setRuleTags('')
+    setShowRuleForm(false)
   }
 
   return (
@@ -235,12 +237,10 @@ export function MeetingsSmartSection({
         )}
       </Section>
 
-      <Section title="Smart auto-filing" chip="Person > Company > Series > Title" icon={FolderTree}>
+      <Section title="Smart auto-filing" icon={FolderTree}>
         <div className="flex flex-col gap-2">
           {rules.length === 0 ? (
-            <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">
-              No auto-filing rules yet. Route meetings into folders and tags automatically by attendee, company, series, or title.
-            </p>
+            <p className="text-[12px] text-[color:var(--cl-muted-foreground)]">No rules yet.</p>
           ) : (
             <div className="flex flex-col gap-1.5">
               {rules.map((rule) => (
@@ -278,53 +278,65 @@ export function MeetingsSmartSection({
             </div>
           )}
 
-          <div className="mt-1 grid grid-cols-2 gap-1.5 rounded-lg border border-[var(--cl-border)] bg-white/[0.03] p-2.5">
-            <select
-              aria-label="Rule match type"
-              value={ruleType}
-              onChange={(e) => setRuleType(e.target.value as AutoFilingMatchType)}
-              className={FIELD_CLS}
+          <div>
+            <button
+              type="button"
+              onClick={() => setShowRuleForm((open) => !open)}
+              className="no-drag cl-focus inline-flex items-center gap-1 rounded-lg border border-dashed border-[var(--cl-border)] px-2.5 py-1.5 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.06]"
             >
-              {(['person', 'company', 'series', 'title'] as const).map((t) => (
-                <option key={t} value={t}>
-                  {MATCH_LABELS[t]}
-                </option>
-              ))}
-            </select>
-            <input
-              type="text"
-              value={rulePattern}
-              onChange={(e) => setRulePattern(e.target.value)}
-              placeholder="Match pattern (e.g. acme.com)"
-              aria-label="Rule pattern"
-              className={FIELD_CLS}
-            />
-            <input
-              type="text"
-              value={ruleFolder}
-              onChange={(e) => setRuleFolder(e.target.value)}
-              placeholder="Target folder (e.g. Clients/Acme)"
-              aria-label="Rule target folder"
-              className={FIELD_CLS}
-            />
-            <div className="flex gap-1.5">
+              <Plus size={12} aria-hidden="true" /> {showRuleForm ? 'Cancel' : 'New rule'}
+            </button>
+          </div>
+
+          {showRuleForm && (
+            <div className="mt-1 grid grid-cols-2 gap-1.5 rounded-lg border border-[var(--cl-border)] bg-white/[0.03] p-2.5">
+              <select
+                aria-label="Rule match type"
+                value={ruleType}
+                onChange={(e) => setRuleType(e.target.value as AutoFilingMatchType)}
+                className={FIELD_CLS}
+              >
+                {(['person', 'company', 'series', 'title'] as const).map((t) => (
+                  <option key={t} value={t}>
+                    {MATCH_LABELS[t]}
+                  </option>
+                ))}
+              </select>
               <input
                 type="text"
-                value={ruleTags}
-                onChange={(e) => setRuleTags(e.target.value)}
-                placeholder="Tags (comma list)"
-                aria-label="Rule tags"
-                className={`min-w-0 flex-1 ${FIELD_CLS}`}
+                value={rulePattern}
+                onChange={(e) => setRulePattern(e.target.value)}
+                placeholder="Match pattern (e.g. acme.com)"
+                aria-label="Rule pattern"
+                className={FIELD_CLS}
               />
-              <button
-                type="button"
-                onClick={() => void handleAddRule()}
-                className="no-drag cl-focus inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--cl-primary)] px-2.5 py-1 text-[11px] font-medium text-[color:var(--cl-primary-foreground)] hover:opacity-90"
-              >
-                <Plus size={11} aria-hidden="true" /> Add
-              </button>
+              <input
+                type="text"
+                value={ruleFolder}
+                onChange={(e) => setRuleFolder(e.target.value)}
+                placeholder="Target folder (e.g. Clients/Acme)"
+                aria-label="Rule target folder"
+                className={FIELD_CLS}
+              />
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={ruleTags}
+                  onChange={(e) => setRuleTags(e.target.value)}
+                  placeholder="Tags (comma list)"
+                  aria-label="Rule tags"
+                  className={`min-w-0 flex-1 ${FIELD_CLS}`}
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleAddRule()}
+                  className="no-drag cl-focus inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--cl-primary)] px-2.5 py-1 text-[11px] font-medium text-[color:var(--cl-primary-foreground)] hover:opacity-90"
+                >
+                  <Plus size={11} aria-hidden="true" /> Add
+                </button>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </Section>
     </div>

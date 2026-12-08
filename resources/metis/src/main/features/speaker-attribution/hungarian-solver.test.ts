@@ -95,18 +95,27 @@ describe('solveMaxWeightAssignment', () => {
     expect(first.unassignedCols).toEqual([2])
   })
 
-  it('supports explicit negative minScore thresholds', () => {
-    const result = solveMaxWeightAssignment(
+  it('maximizes raw weight without cardinality bias when minScore <= 0', () => {
+    const mixed = solveMaxWeightAssignment(
+      [
+        [-1, 3],
+        [-10, -1]
+      ],
+      { minScore: -5 }
+    )
+    expect(mixed.pairs).toEqual([{ row: 0, col: 1, score: 3 }])
+    expect(mixed.totalScore).toBe(3)
+    expect(mixed.unassignedRows).toEqual([1])
+    expect(mixed.unassignedCols).toEqual([0])
+
+    const allNegative = solveMaxWeightAssignment(
       [
         [-1, -5],
         [-2, -3]
       ],
       { minScore: -10 }
     )
-    expect(result.pairs).toEqual([
-      { row: 0, col: 0, score: -1 },
-      { row: 1, col: 1, score: -3 }
-    ])
-    expect(result.totalScore).toBe(-4)
+    expect(allNegative.pairs).toEqual([])
+    expect(allNegative.totalScore).toBe(0)
   })
 })

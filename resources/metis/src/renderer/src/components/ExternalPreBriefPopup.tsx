@@ -137,7 +137,7 @@ export function ExternalPreBriefPopup({
         <div className="mt-3">
           <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-ink-3)]">
             <Users size={11} aria-hidden="true" />
-            <span>Who&apos;s in the meeting</span>
+            <span>Attendees</span>
           </div>
           <ul className="mt-1.5 flex flex-wrap gap-1.5">
             {payload.attendees.map((person) => (
@@ -235,15 +235,15 @@ export function ExternalPreBriefPopup({
         )}
 
         {(payload.suggestedTemplate || payload.filingTarget) && (
-          <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px] text-[var(--color-ink-3)]">
+          <div className="flex flex-wrap items-center gap-3 pt-0.5 text-[11px] text-[var(--color-ink-3)]">
             {payload.suggestedTemplate && (
-              <span className="inline-flex items-center gap-1 rounded-[var(--radius-pill)] border border-[var(--color-hair)] bg-[var(--color-chip-wash)] px-2 py-0.5">
+              <span className="inline-flex items-center gap-1">
                 <FileText size={11} aria-hidden="true" />
                 <span>Template: {payload.suggestedTemplate.name}</span>
               </span>
             )}
             {payload.filingTarget && (
-              <span className="inline-flex items-center gap-1 rounded-[var(--radius-pill)] border border-[var(--color-hair)] bg-[var(--color-chip-wash)] px-2 py-0.5">
+              <span className="inline-flex items-center gap-1">
                 <FolderOpen size={11} aria-hidden="true" />
                 <span>Files to: {payload.filingTarget}</span>
               </span>

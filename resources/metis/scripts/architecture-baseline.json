@@ -40,20 +40,17 @@
     "src/renderer/src/lib/onboarding-starfield-engine.ts": 1,
     "src/renderer/src/lib/onboarding-starfield-spec.ts": 1,
     "src/renderer/src/lib/right-edge/contrast.ts": 1,
-    "src/renderer/src/lib/scramble.ts": 1,
     "src/renderer/src/lib/tap/fft.ts": 1,
     "src/renderer/src/lib/tap/gates.ts": 1,
     "src/renderer/src/lib/tap/onset.ts": 1,
     "src/renderer/src/lib/tap/tap-worklet-src.ts": 1,
-    "src/shared/brain-analyze.ts": 1,
     "src/shared/contracts/knowledge/identity.ts": 1,
     "src/shared/contracts/knowledge/index.ts": 1,
     "src/shared/contracts/knowledge/issue.ts": 1,
     "src/shared/contracts/knowledge/mutation.ts": 1,
     "src/shared/contracts/knowledge/provenance.ts": 1,
     "src/shared/contracts/knowledge/record.ts": 1,
-    "src/shared/data-disclosure.ts": 1,
-    "src/shared/perception.ts": 1
+    "src/shared/data-disclosure.ts": 1
   },
   "FF-04": {
     "src/main/auth.ts": 914,

@@ -48,30 +48,28 @@ export function solveMaxWeightAssignment(
 
   const hasExplicitMin = options.minScore !== undefined && Number.isFinite(options.minScore)
   const minScore = hasExplicitMin ? (options.minScore as number) : 0
+  // Leaving a row or column unmatched has weight 0, so only strictly positive eligible edges
+  // can improve the raw total weight of a maximum-weight matching.
   const isEligible = (value: number): boolean =>
-    Number.isFinite(value) && (hasExplicitMin ? value >= minScore : value > 0)
-
-  // Shift eligible scores into strictly positive territory if minScore <= 0 was requested.
-  const shift = hasExplicitMin && minScore <= 0 ? 1 - minScore : 0
+    Number.isFinite(value) && value > 0 && (hasExplicitMin ? value >= minScore : true)
 
   let hasAnyEligible = false
   let maxWeight = 0
   const dim = Math.max(rowCount, colCount)
-  const weights: number[][] = Array.from({ length: dim }, () => new Array<number>(dim).fill(0))
+  const rawWeights: number[][] = Array.from({ length: dim }, () => new Array<number>(dim).fill(0))
 
   for (let r = 0; r < rowCount; r += 1) {
     const row = scoreMatrix[r]
     for (let c = 0; c < row.length; c += 1) {
       const raw = row[c]
       if (!isEligible(raw)) continue
-      const w = raw + shift
-      weights[r][c] = w
+      rawWeights[r][c] = raw
       hasAnyEligible = true
-      if (w > maxWeight) maxWeight = w
+      if (raw > maxWeight) maxWeight = raw
     }
   }
 
-  if (!hasAnyEligible) {
+  if (!hasAnyEligible || !Number.isFinite(maxWeight) || maxWeight <= 0) {
     return {
       pairs: [],
       totalScore: 0,
@@ -80,7 +78,17 @@ export function solveMaxWeightAssignment(
     }
   }
 
-  // Convert max-weight to non-negative min-cost matrix for 1-indexed Kuhn-Munkres potentials.
+  // Normalize positive weights into [0, 1] so dual potentials stay bounded and never overflow to Infinity/NaN.
+  const weights: number[][] = Array.from({ length: dim }, (_, r) => {
+    const scaledRow = new Array<number>(dim).fill(0)
+    for (let c = 0; c < dim; c += 1) {
+      const w = rawWeights[r][c]
+      scaledRow[c] = w > 0 ? w / maxWeight : 0
+    }
+    return scaledRow
+  })
+
+  // Convert normalized max-weight [0, 1] to non-negative min-cost [0, 1] for 1-indexed Kuhn-Munkres potentials.
   const u = new Float64Array(dim + 1)
   const v = new Float64Array(dim + 1)
   const p = new Int32Array(dim + 1)
@@ -101,7 +109,7 @@ export function solveMaxWeightAssignment(
 
       for (let j = 1; j <= dim; j += 1) {
         if (used[j]) continue
-        const cost = maxWeight - weights[i0 - 1][j - 1]
+        const cost = 1 - weights[i0 - 1][j - 1]
         const cur = cost - u[i0] - v[j]
         if (cur < minv[j]) {
           minv[j] = cur
@@ -112,6 +120,8 @@ export function solveMaxWeightAssignment(
           j1 = j
         }
       }
+
+      if (j1 === 0 || !Number.isFinite(delta)) break
 
       for (let j = 0; j <= dim; j += 1) {
         if (used[j]) {
@@ -124,6 +134,8 @@ export function solveMaxWeightAssignment(
 
       j0 = j1
     } while (p[j0] !== 0)
+
+    if (p[j0] !== 0) continue
 
     do {
       const j1 = way[j0]

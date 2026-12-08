@@ -9,6 +9,8 @@
   // Object class written against the storage methods the tests stub. Root `npm run typecheck` includes
   // this project. Test files and the vitest harness stay out: they run under Node.
   "compilerOptions": {
+    "incremental": true,
+    "tsBuildInfoFile": "../node_modules/.cache/tsc/teams-presence.tsbuildinfo",
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "Bundler",

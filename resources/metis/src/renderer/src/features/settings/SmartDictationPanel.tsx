@@ -51,6 +51,10 @@ export function SmartDictationPanel({
   const voiceSnippets: readonly VoiceSnippetRule[] = dictation.voiceSnippets ?? []
   const customSpokenRules: readonly CustomSpokenRule[] = dictation.customSpokenRules ?? []
 
+  const [addingSpokenRule, setAddingSpokenRule] = useState(false)
+  const [addingSmartLink, setAddingSmartLink] = useState(false)
+  const [addingVoiceSnippet, setAddingVoiceSnippet] = useState(false)
+
   const [linkTrigger, setLinkTrigger] = useState('')
   const [linkLabel, setLinkLabel] = useState('')
   const [linkUrl, setLinkUrl] = useState('')
@@ -73,6 +77,7 @@ export function SmartDictationPanel({
     onChange({ customSpokenRules: next })
     setSpokenPhrase('')
     setWrittenForm('')
+    setAddingSpokenRule(false)
   }
 
   const toggleSpokenRule = (id: string): void => {
@@ -95,6 +100,7 @@ export function SmartDictationPanel({
     setLinkTrigger('')
     setLinkLabel('')
     setLinkUrl('')
+    setAddingSmartLink(false)
   }
 
   const removeSmartLink = (index: number): void => {
@@ -109,6 +115,7 @@ export function SmartDictationPanel({
     onChange({ voiceSnippets: next })
     setSnippetTrigger('')
     setSnippetExpansion('')
+    setAddingVoiceSnippet(false)
   }
 
   const removeVoiceSnippet = (index: number): void => {
@@ -252,7 +259,22 @@ export function SmartDictationPanel({
       />
 
       <div className="flex flex-col gap-1.5 pt-1" data-custom-spoken-rules-editor>
-        <span className="text-[12px] text-[color:var(--cl-foreground)]">Custom spoken rules</span>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[12px] text-[color:var(--cl-foreground)]">Custom spoken rules</span>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => setAddingSpokenRule((v) => !v)}
+            className={BTN_CLS}
+          >
+            {addingSpokenRule ? 'Cancel' : (
+              <>
+                <Plus size={12} aria-hidden />
+                Add
+              </>
+            )}
+          </button>
+        </div>
         {customSpokenRules.map((rule) => (
           <div
             key={rule.id}
@@ -282,39 +304,56 @@ export function SmartDictationPanel({
             </button>
           </div>
         ))}
-        <div className="grid grid-cols-[1fr_1fr_auto] gap-1">
-          <input
-            type="text"
-            value={spokenPhrase}
-            disabled={disabled}
-            placeholder="Spoken (e.g. q four)"
-            aria-label="Custom rule spoken phrase"
-            onChange={(e) => setSpokenPhrase(e.target.value)}
-            className={ctl}
-          />
-          <input
-            type="text"
-            value={writtenForm}
-            disabled={disabled}
-            placeholder="Written (e.g. Q4)"
-            aria-label="Custom rule written form"
-            onChange={(e) => setWrittenForm(e.target.value)}
-            className={ctl}
-          />
-          <button
-            type="button"
-            disabled={disabled || !spokenPhrase.trim() || !writtenForm.trim()}
-            onClick={addSpokenRule}
-            className={BTN_CLS}
-          >
-            <Plus size={12} aria-hidden />
-            Add
-          </button>
-        </div>
+        {addingSpokenRule && (
+          <div className="grid grid-cols-[1fr_1fr_auto] gap-1">
+            <input
+              type="text"
+              value={spokenPhrase}
+              disabled={disabled}
+              placeholder="Spoken (e.g. q four)"
+              aria-label="Custom rule spoken phrase"
+              onChange={(e) => setSpokenPhrase(e.target.value)}
+              className={ctl}
+            />
+            <input
+              type="text"
+              value={writtenForm}
+              disabled={disabled}
+              placeholder="Written (e.g. Q4)"
+              aria-label="Custom rule written form"
+              onChange={(e) => setWrittenForm(e.target.value)}
+              className={ctl}
+            />
+            <button
+              type="button"
+              disabled={disabled || !spokenPhrase.trim() || !writtenForm.trim()}
+              onClick={addSpokenRule}
+              className={BTN_CLS}
+            >
+              <Plus size={12} aria-hidden />
+              Add
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="flex flex-col gap-1.5 pt-1" data-smart-links-editor>
-        <span className="text-[12px] text-[color:var(--cl-foreground)]">Smart links</span>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[12px] text-[color:var(--cl-foreground)]">Smart links</span>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => setAddingSmartLink((v) => !v)}
+            className={BTN_CLS}
+          >
+            {addingSmartLink ? 'Cancel' : (
+              <>
+                <Plus size={12} aria-hidden />
+                Add
+              </>
+            )}
+          </button>
+        </div>
         {smartLinks.map((rule, index) => (
           <div key={`${rule.trigger}-${index}`} className="flex items-center justify-between gap-2 rounded-md border border-[var(--cl-border)] px-2 py-1 text-[11px]">
             <span className="min-w-0 flex-1 truncate text-[color:var(--cl-foreground)]">
@@ -331,48 +370,65 @@ export function SmartDictationPanel({
             </button>
           </div>
         ))}
-        <div className="grid grid-cols-[1fr_1fr_1.4fr_auto] gap-1">
-          <input
-            type="text"
-            value={linkTrigger}
-            disabled={disabled}
-            placeholder="Trigger phrase"
-            aria-label="Smart link trigger"
-            onChange={(e) => setLinkTrigger(e.target.value)}
-            className={ctl}
-          />
-          <input
-            type="text"
-            value={linkLabel}
-            disabled={disabled}
-            placeholder="Label"
-            aria-label="Smart link label"
-            onChange={(e) => setLinkLabel(e.target.value)}
-            className={ctl}
-          />
-          <input
-            type="url"
-            value={linkUrl}
-            disabled={disabled}
-            placeholder="https://..."
-            aria-label="Smart link URL"
-            onChange={(e) => setLinkUrl(e.target.value)}
-            className={ctl}
-          />
-          <button
-            type="button"
-            disabled={disabled || !linkTrigger.trim() || !linkLabel.trim() || !linkUrl.trim()}
-            onClick={addSmartLink}
-            className={BTN_CLS}
-          >
-            <Plus size={12} aria-hidden />
-            Add
-          </button>
-        </div>
+        {addingSmartLink && (
+          <div className="grid grid-cols-[1fr_1fr_1.4fr_auto] gap-1">
+            <input
+              type="text"
+              value={linkTrigger}
+              disabled={disabled}
+              placeholder="Trigger phrase"
+              aria-label="Smart link trigger"
+              onChange={(e) => setLinkTrigger(e.target.value)}
+              className={ctl}
+            />
+            <input
+              type="text"
+              value={linkLabel}
+              disabled={disabled}
+              placeholder="Label"
+              aria-label="Smart link label"
+              onChange={(e) => setLinkLabel(e.target.value)}
+              className={ctl}
+            />
+            <input
+              type="url"
+              value={linkUrl}
+              disabled={disabled}
+              placeholder="https://..."
+              aria-label="Smart link URL"
+              onChange={(e) => setLinkUrl(e.target.value)}
+              className={ctl}
+            />
+            <button
+              type="button"
+              disabled={disabled || !linkTrigger.trim() || !linkLabel.trim() || !linkUrl.trim()}
+              onClick={addSmartLink}
+              className={BTN_CLS}
+            >
+              <Plus size={12} aria-hidden />
+              Add
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="flex flex-col gap-1.5 pt-1" data-voice-snippets-editor>
-        <span className="text-[12px] text-[color:var(--cl-foreground)]">Voice snippets</span>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[12px] text-[color:var(--cl-foreground)]">Voice snippets</span>
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => setAddingVoiceSnippet((v) => !v)}
+            className={BTN_CLS}
+          >
+            {addingVoiceSnippet ? 'Cancel' : (
+              <>
+                <Plus size={12} aria-hidden />
+                Add
+              </>
+            )}
+          </button>
+        </div>
         {voiceSnippets.map((rule, index) => (
           <div key={`${rule.trigger}-${index}`} className="flex items-center justify-between gap-2 rounded-md border border-[var(--cl-border)] px-2 py-1 text-[11px]">
             <span className="min-w-0 flex-1 truncate text-[color:var(--cl-foreground)]">
@@ -389,35 +445,37 @@ export function SmartDictationPanel({
             </button>
           </div>
         ))}
-        <div className="grid grid-cols-[1fr_2fr_auto] gap-1">
-          <input
-            type="text"
-            value={snippetTrigger}
-            disabled={disabled}
-            placeholder="Trigger phrase"
-            aria-label="Voice snippet trigger"
-            onChange={(e) => setSnippetTrigger(e.target.value)}
-            className={ctl}
-          />
-          <input
-            type="text"
-            value={snippetExpansion}
-            disabled={disabled}
-            placeholder="Expanded text"
-            aria-label="Voice snippet expansion"
-            onChange={(e) => setSnippetExpansion(e.target.value)}
-            className={ctl}
-          />
-          <button
-            type="button"
-            disabled={disabled || !snippetTrigger.trim() || !snippetExpansion.trim()}
-            onClick={addVoiceSnippet}
-            className={BTN_CLS}
-          >
-            <Plus size={12} aria-hidden />
-            Add
-          </button>
-        </div>
+        {addingVoiceSnippet && (
+          <div className="grid grid-cols-[1fr_2fr_auto] gap-1">
+            <input
+              type="text"
+              value={snippetTrigger}
+              disabled={disabled}
+              placeholder="Trigger phrase"
+              aria-label="Voice snippet trigger"
+              onChange={(e) => setSnippetTrigger(e.target.value)}
+              className={ctl}
+            />
+            <input
+              type="text"
+              value={snippetExpansion}
+              disabled={disabled}
+              placeholder="Expanded text"
+              aria-label="Voice snippet expansion"
+              onChange={(e) => setSnippetExpansion(e.target.value)}
+              className={ctl}
+            />
+            <button
+              type="button"
+              disabled={disabled || !snippetTrigger.trim() || !snippetExpansion.trim()}
+              onClick={addVoiceSnippet}
+              className={BTN_CLS}
+            >
+              <Plus size={12} aria-hidden />
+              Add
+            </button>
+          </div>
+        )}
       </div>
     </div>
   )

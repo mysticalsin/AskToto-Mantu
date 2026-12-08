@@ -150,4 +150,31 @@ describe('LocalMcpServer', () => {
     expect(srv.getToken()).toBe('')
     expect(srv.getPort()).toBe(0)
   })
+
+  it('clamps JSON-RPC tools/call limit through parseLimit and returns 400 on malformed percent-encoding', async () => {
+    const providers = createProviders()
+    const srv = new LocalMcpServer({ port: 0, providers })
+    servers.push(srv)
+    await srv.start()
+    const headers = {
+      Authorization: `Bearer ${srv.getToken()}`,
+      'Content-Type': 'application/json'
+    }
+
+    await srv.inject({
+      method: 'POST',
+      path: '/mcp',
+      headers,
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 50,
+        method: 'tools/call',
+        params: { name: 'list_dictations', arguments: { limit: 999999 } }
+      })
+    })
+    expect(providers.list_dictations).toHaveBeenCalledWith({ limit: undefined })
+
+    const badPath = await srv.inject({ method: 'GET', path: '/api/people/%E0%A4%A', headers })
+    expect(badPath.status).toBe(400)
+  })
 })

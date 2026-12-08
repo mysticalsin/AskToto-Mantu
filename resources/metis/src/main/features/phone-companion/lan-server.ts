@@ -11,6 +11,25 @@ const BIND_HOST = '0.0.0.0'
 const COOKIE_NAME = 'metis_phone_session'
 const MAX_BODY_BYTES = 12 * 1024 * 1024
 const MAX_RECENT_CAPTURES = 20
+const MAX_SESSIONS = 32
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000
+const PIN_RATE_LIMIT_MAX_FAILURES = 5
+const PIN_RATE_LIMIT_WINDOW_MS = 60_000
+const MAX_RATE_LIMIT_IPS = 256
+
+export type LanServerState =
+  | { kind: 'stopped' }
+  | { kind: 'starting'; promise: Promise<PhoneCompanionStatus>; generation: number }
+  | {
+      kind: 'running'
+      server: Server
+      boundPort: number
+      lanHost: string
+      pairingPin: string
+      qrSvg: string
+      generation: number
+    }
+  | { kind: 'stopping'; promise: Promise<PhoneCompanionStatus>; generation: number }
 
 export interface PhoneCapturePayload {
   id: string
@@ -41,6 +60,11 @@ interface SessionRecord {
   token: string
   clientLabel: string
   pairedAt: number
+  lastSeenAt: number
+}
+
+function closeServer(srv: Server): Promise<void> {
+  return new Promise<void>((resolve) => srv.close(() => resolve()))
 }
 
 function detectLanIp(): string {
@@ -67,7 +91,14 @@ function parseCookies(header: string | undefined): Record<string, string> {
   for (const part of header.split(';')) {
     const eq = part.indexOf('=')
     if (eq <= 0) continue
-    out[part.slice(0, eq).trim()] = decodeURIComponent(part.slice(eq + 1).trim())
+    const key = part.slice(0, eq).trim()
+    const rawVal = part.slice(eq + 1).trim()
+    if (!key) continue
+    try {
+      out[key] = decodeURIComponent(rawVal)
+    } catch {
+      out[key] = rawVal
+    }
   }
   return out
 }
@@ -109,16 +140,14 @@ function readJsonBody(req: IncomingMessage): Promise<unknown> {
 }
 
 export class PhoneCompanionLanServer {
-  private server: Server | null = null
-  private boundPort = 0
-  private lanHost = ''
-  private pairingPin = ''
-  private qrSvg = ''
+  private state: LanServerState = { kind: 'stopped' }
+  private generation = 0
   private readonly requestedPort: number
   private readonly hostOverride?: string
   private readonly onCapture: (capture: PhoneCapturePayload) => Promise<void> | void
   private readonly nowFn: () => number
   private readonly sessions = new Map<string, SessionRecord>()
+  private readonly pinFailures = new Map<string, number[]>()
   private readonly recentCaptures: PhoneCaptureItem[] = []
   private readonly mobileHtml = buildMobileHtml()
 
@@ -131,62 +160,123 @@ export class PhoneCompanionLanServer {
 
   private generatePin(): string { return String(randomInt(100000, 1000000)) }
 
-  private refreshQr(): void {
-    const url = this.getUrl()
-    this.qrSvg = url ? generateQrSvg(`${url}?pin=${this.pairingPin}`) : ''
+  private buildUrl(lanHost: string, boundPort: number): string {
+    return boundPort > 0 && lanHost ? `http://${lanHost}:${boundPort}/` : ''
   }
 
-  getUrl(): string { return this.boundPort > 0 && this.lanHost ? `http://${this.lanHost}:${this.boundPort}/` : '' }
+  getUrl(): string {
+    return this.state.kind === 'running' ? this.buildUrl(this.state.lanHost, this.state.boundPort) : ''
+  }
 
   getStatus(): PhoneCompanionStatus {
+    if (this.state.kind !== 'running') {
+      return {
+        enabled: false,
+        url: '',
+        pairingPin: '',
+        qrSvg: '',
+        connectedClients: 0,
+        recentCaptures: [...this.recentCaptures]
+      }
+    }
     return {
-      enabled: this.server !== null,
+      enabled: true,
       url: this.getUrl(),
-      pairingPin: this.pairingPin,
-      qrSvg: this.qrSvg,
+      pairingPin: this.state.pairingPin,
+      qrSvg: this.state.qrSvg,
       connectedClients: this.sessions.size,
       recentCaptures: [...this.recentCaptures]
     }
   }
 
   async start(portOverride?: number): Promise<PhoneCompanionStatus> {
-    if (this.server) return this.getStatus()
-    this.lanHost = this.hostOverride ?? detectLanIp()
-    this.pairingPin = this.generatePin()
+    if (this.state.kind === 'running') return this.getStatus()
+    if (this.state.kind === 'starting') return this.state.promise
+    if (this.state.kind === 'stopping') {
+      await this.state.promise
+      return this.start(portOverride)
+    }
+
+    const myGen = ++this.generation
+    const lanHost = this.hostOverride ?? detectLanIp()
+    const pairingPin = this.generatePin()
     const targetPort = portOverride ?? this.requestedPort
 
-    const srv = createServer((req, res) => { void this.handleRequest(req, res) })
-    await new Promise<void>((resolve, reject) => {
-      const onError = (err: Error) => { srv.off('listening', onListening); reject(err) }
-      const onListening = () => { srv.off('error', onError); resolve() }
-      srv.once('error', onError)
-      srv.once('listening', onListening)
-      srv.listen(targetPort, BIND_HOST)
-    })
+    const startPromise = (async (): Promise<PhoneCompanionStatus> => {
+      const srv = createServer((req, res) => { void this.handleRequest(req, res) })
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const onError = (err: Error) => { srv.off('listening', onListening); reject(err) }
+          const onListening = () => { srv.off('error', onError); resolve() }
+          srv.once('error', onError)
+          srv.once('listening', onListening)
+          srv.listen(targetPort, BIND_HOST)
+        })
+      } catch (err) {
+        if (this.state.kind === 'starting' && this.state.generation === myGen) {
+          this.state = { kind: 'stopped' }
+        }
+        throw err
+      }
 
-    const addr = srv.address() as AddressInfo | null
-    this.server = srv
-    this.boundPort = addr?.port ?? targetPort
-    this.refreshQr()
-    return this.getStatus()
+      if (this.state.kind !== 'starting' || this.state.generation !== myGen) {
+        await closeServer(srv)
+        return this.getStatus()
+      }
+
+      const addr = srv.address() as AddressInfo | null
+      const boundPort = addr?.port ?? targetPort
+      const url = this.buildUrl(lanHost, boundPort)
+      const qrSvg = url ? generateQrSvg(`${url}?pin=${pairingPin}`) : ''
+      this.state = {
+        kind: 'running',
+        server: srv,
+        boundPort,
+        lanHost,
+        pairingPin,
+        qrSvg,
+        generation: myGen
+      }
+      return this.getStatus()
+    })()
+
+    this.state = { kind: 'starting', promise: startPromise, generation: myGen }
+    return startPromise
   }
 
   async stop(): Promise<PhoneCompanionStatus> {
-    const srv = this.server
-    this.server = null
-    this.boundPort = 0
-    this.pairingPin = ''
-    this.qrSvg = ''
+    if (this.state.kind === 'stopped') return this.getStatus()
+    if (this.state.kind === 'stopping') return this.state.promise
+
+    const prev = this.state
+    const myGen = ++this.generation
     this.sessions.clear()
-    if (srv) await new Promise<void>((resolve) => srv.close(() => resolve()))
-    return this.getStatus()
+    this.pinFailures.clear()
+
+    const stopPromise = (async (): Promise<PhoneCompanionStatus> => {
+      if (prev.kind === 'starting') {
+        await prev.promise.catch(() => undefined)
+      } else if (prev.kind === 'running') {
+        await closeServer(prev.server)
+      }
+      if (this.state.kind === 'stopping' && this.state.generation === myGen) {
+        this.state = { kind: 'stopped' }
+      }
+      return this.getStatus()
+    })()
+
+    this.state = { kind: 'stopping', promise: stopPromise, generation: myGen }
+    return stopPromise
   }
 
   rotatePin(): PhoneCompanionStatus {
-    if (!this.server) return this.getStatus()
+    if (this.state.kind !== 'running') return this.getStatus()
     this.sessions.clear()
-    this.pairingPin = this.generatePin()
-    this.refreshQr()
+    this.pinFailures.clear()
+    const pairingPin = this.generatePin()
+    const url = this.buildUrl(this.state.lanHost, this.state.boundPort)
+    const qrSvg = url ? generateQrSvg(`${url}?pin=${pairingPin}`) : ''
+    this.state = { ...this.state, pairingPin, qrSvg }
     return this.getStatus()
   }
 
@@ -196,6 +286,7 @@ export class PhoneCompanionLanServer {
     path: string
     headers?: Record<string, string>
     body?: string
+    remoteAddress?: string
   }): Promise<LanInjectedResponse> {
     const lowerHeaders: Record<string, string> = {}
     for (const [k, v] of Object.entries(reqInit.headers ?? {})) lowerHeaders[k.toLowerCase()] = v
@@ -203,7 +294,8 @@ export class PhoneCompanionLanServer {
     const fakeReq = Object.assign(stream, {
       method: reqInit.method,
       url: reqInit.path,
-      headers: lowerHeaders
+      headers: lowerHeaders,
+      socket: { remoteAddress: reqInit.remoteAddress ?? '127.0.0.1' }
     }) as unknown as IncomingMessage
 
     let status = 200
@@ -229,47 +321,115 @@ export class PhoneCompanionLanServer {
     return { status, headers: resHeaders, body: responseBody, json: <T = unknown>() => JSON.parse(responseBody) as T }
   }
 
+  private evictStaleSessions(now: number): void {
+    for (const [token, session] of this.sessions) {
+      if (now - session.lastSeenAt > SESSION_TTL_MS) {
+        this.sessions.delete(token)
+      }
+    }
+    while (this.sessions.size > MAX_SESSIONS) {
+      const oldest = this.sessions.keys().next().value
+      if (oldest === undefined) break
+      this.sessions.delete(oldest)
+    }
+  }
+
+  private isPinRateLimited(ip: string, now: number): boolean {
+    const recent = (this.pinFailures.get(ip) ?? []).filter((ts) => now - ts < PIN_RATE_LIMIT_WINDOW_MS)
+    if (recent.length === 0) {
+      this.pinFailures.delete(ip)
+      return false
+    }
+    this.pinFailures.set(ip, recent)
+    return recent.length >= PIN_RATE_LIMIT_MAX_FAILURES
+  }
+
+  private recordPinFailure(ip: string, now: number): void {
+    const recent = (this.pinFailures.get(ip) ?? []).filter((ts) => now - ts < PIN_RATE_LIMIT_WINDOW_MS)
+    recent.push(now)
+    this.pinFailures.delete(ip)
+    this.pinFailures.set(ip, recent)
+    while (this.pinFailures.size > MAX_RATE_LIMIT_IPS) {
+      const oldest = this.pinFailures.keys().next().value
+      if (oldest === undefined) break
+      this.pinFailures.delete(oldest)
+    }
+  }
+
   private authenticate(req: IncomingMessage): SessionRecord | null {
+    const now = this.nowFn()
+    this.evictStaleSessions(now)
     const cookies = parseCookies(req.headers.cookie)
     const authHeader = req.headers.authorization
     const bearer = authHeader && /^Bearer\s+(\S+)$/i.exec(authHeader.trim())?.[1]
     const presented = bearer || cookies[COOKIE_NAME]
     if (!presented) return null
     for (const [token, session] of this.sessions.entries()) {
-      if (safeEqual(presented, token)) return session
+      if (safeEqual(presented, token)) {
+        session.lastSeenAt = now
+        this.sessions.delete(token)
+        this.sessions.set(token, session)
+        return session
+      }
     }
     return null
   }
 
-  private async handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const url = new URL(req.url ?? '/', `http://${this.lanHost || '127.0.0.1'}`)
-
-    if (req.method === 'GET' && url.pathname === '/') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
-      res.end(this.mobileHtml)
-      return
-    }
-    if (req.method === 'POST' && url.pathname === '/api/pair') {
-      await this.handlePair(req, res)
-      return
-    }
-    const session = this.authenticate(req)
-    if (!session) {
-      sendJson(res, 401, { ok: false, error: 'pairing_required' })
-      return
-    }
-    if (req.method === 'GET' && url.pathname === '/api/status') {
-      sendJson(res, 200, { ok: true, connectedClients: this.sessions.size, recentCaptures: this.recentCaptures })
-      return
-    }
-    if (req.method === 'POST' && url.pathname === '/api/capture') {
-      await this.handleCapture(req, res, session)
-      return
-    }
-    sendJson(res, 404, { ok: false, error: 'not_found' })
+  private isActiveGeneration(reqGen: number): boolean {
+    return this.state.kind === 'running' && this.state.generation === reqGen
   }
 
-  private async handlePair(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  private async handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    try {
+      if (this.state.kind !== 'running') {
+        sendJson(res, 503, { ok: false, error: 'server_stopped' })
+        return
+      }
+      const reqGen = this.state.generation
+      const lanHost = this.state.lanHost
+      let url: URL
+      try {
+        url = new URL(req.url ?? '/', `http://${lanHost || '127.0.0.1'}`)
+      } catch {
+        sendJson(res, 400, { ok: false, error: 'bad_request' })
+        return
+      }
+
+      if (req.method === 'GET' && url.pathname === '/') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' })
+        res.end(this.mobileHtml)
+        return
+      }
+      if (req.method === 'POST' && url.pathname === '/api/pair') {
+        await this.handlePair(req, res, reqGen)
+        return
+      }
+      const session = this.authenticate(req)
+      if (!session) {
+        sendJson(res, 401, { ok: false, error: 'pairing_required' })
+        return
+      }
+      if (req.method === 'GET' && url.pathname === '/api/status') {
+        sendJson(res, 200, { ok: true, connectedClients: this.sessions.size, recentCaptures: this.recentCaptures })
+        return
+      }
+      if (req.method === 'POST' && url.pathname === '/api/capture') {
+        await this.handleCapture(req, res, session, reqGen)
+        return
+      }
+      sendJson(res, 404, { ok: false, error: 'not_found' })
+    } catch {
+      sendJson(res, 400, { ok: false, error: 'bad_request' })
+    }
+  }
+
+  private async handlePair(req: IncomingMessage, res: ServerResponse, reqGen: number): Promise<void> {
+    const ip = req.socket?.remoteAddress || 'unknown'
+    const now = this.nowFn()
+    if (this.isPinRateLimited(ip, now)) {
+      sendJson(res, 429, { ok: false, error: 'too_many_attempts' })
+      return
+    }
     let body: unknown
     try {
       body = await readJsonBody(req)
@@ -277,15 +437,32 @@ export class PhoneCompanionLanServer {
       sendJson(res, 400, { ok: false, error: 'invalid_json' })
       return
     }
+    if (!this.isActiveGeneration(reqGen) || this.state.kind !== 'running') {
+      sendJson(res, 503, { ok: false, error: 'server_stopped' })
+      return
+    }
+    const postNow = this.nowFn()
+    if (this.isPinRateLimited(ip, postNow)) {
+      sendJson(res, 429, { ok: false, error: 'too_many_attempts' })
+      return
+    }
     const rec = (body && typeof body === 'object' ? body : {}) as { pin?: unknown; clientLabel?: unknown }
     const pin = typeof rec.pin === 'string' ? rec.pin.trim() : ''
-    if (!safeEqual(pin, this.pairingPin)) {
+    if (!safeEqual(pin, this.state.pairingPin)) {
+      this.recordPinFailure(ip, postNow)
       sendJson(res, 403, { ok: false, error: 'invalid_pin' })
       return
     }
+    this.pinFailures.delete(ip)
     const token = randomBytes(32).toString('hex')
     const clientLabel = typeof rec.clientLabel === 'string' ? rec.clientLabel.slice(0, 80) : 'Phone'
-    this.sessions.set(token, { token, clientLabel, pairedAt: this.nowFn() })
+    this.evictStaleSessions(postNow)
+    while (this.sessions.size >= MAX_SESSIONS) {
+      const oldest = this.sessions.keys().next().value
+      if (oldest === undefined) break
+      this.sessions.delete(oldest)
+    }
+    this.sessions.set(token, { token, clientLabel, pairedAt: postNow, lastSeenAt: postNow })
     sendJson(
       res,
       200,
@@ -294,13 +471,22 @@ export class PhoneCompanionLanServer {
     )
   }
 
-  private async handleCapture(req: IncomingMessage, res: ServerResponse, session: SessionRecord): Promise<void> {
+  private async handleCapture(
+    req: IncomingMessage,
+    res: ServerResponse,
+    session: SessionRecord,
+    reqGen: number
+  ): Promise<void> {
     let body: unknown
     try {
       body = await readJsonBody(req)
     } catch (err) {
       const code = err instanceof Error && err.message === 'payload_too_large' ? 413 : 400
       sendJson(res, code, { ok: false, error: 'invalid_payload' })
+      return
+    }
+    if (!this.isActiveGeneration(reqGen)) {
+      sendJson(res, 503, { ok: false, error: 'server_stopped' })
       return
     }
     const rec = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>
@@ -332,6 +518,10 @@ export class PhoneCompanionLanServer {
       ...(audioBase64 ? { audioBase64 } : {}),
       ...(mimeType ? { mimeType } : {})
     })
+    if (!this.isActiveGeneration(reqGen)) {
+      sendJson(res, 503, { ok: false, error: 'server_stopped' })
+      return
+    }
     this.recentCaptures.unshift(baseItem)
     if (this.recentCaptures.length > MAX_RECENT_CAPTURES) this.recentCaptures.length = MAX_RECENT_CAPTURES
     sendJson(res, 200, { ok: true, id })

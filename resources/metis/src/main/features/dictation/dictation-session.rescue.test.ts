@@ -113,6 +113,12 @@ describe('dictation rescue: words that cannot be typed are handed over, not lost
     await speak(ctx)
     expect(ctx.copied).toEqual([])
     expect(ctx.session.snapshot().reason).toBe('insertion_failed')
+
+    // A brand-new user-initiated turn after an uncertain outcome reconciles cleanly instead of bricking.
+    ctx.session.onChordEvent(armed)
+    await flush()
+    expect(ctx.begins).toHaveLength(2)
+    expect(ctx.session.snapshot().state).toBe('listening')
   })
 
   it('no rescue port, or a port that declines, leaves the old behaviour', async () => {

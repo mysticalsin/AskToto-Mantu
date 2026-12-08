@@ -23,7 +23,7 @@ import {
 } from '@shared/coach-edge-machine'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import type { CoachMeetingContext } from '@shared/live-coach/meeting-context'
-import { FloatingScratchpad } from '../components/FloatingScratchpad'
+import { FloatingScratchpadView, type FloatingScratchpadViewProps } from '../components/FloatingScratchpad'
 import { LiveCoachMount } from '../components/live-coach/LiveCoachMount'
 import type { CoachBriefApi } from '../lib/live-coach/use-coach-brief'
 import type { LiveCoachApi } from '../lib/live-coach/use-live-coach'
@@ -259,7 +259,45 @@ export function CoachEdge(): JSX.Element | null {
     []
   )
 
+  const [scratchOpen, setScratchOpen] = useState(false)
+  const [scratchNotes, setScratchNotes] = useState<string[]>([])
+  const [scratchDraft, setScratchDraft] = useState('')
+  const [scratchSaving, setScratchSaving] = useState(false)
+  const [scratchSaved, setScratchSaved] = useState(false)
+
   const view = machine.view
+  const scratchpadPath =
+    (view as (CoachEdgeView & { meetingFilePath?: string | null }) | null)?.meetingFilePath ?? null
+  const commitScratchNotes = async (next: string[]): Promise<void> => {
+    setScratchNotes(next)
+    setScratchSaved(false)
+    setScratchSaving(true)
+    try {
+      await persistCoachScratchpadNotes(next, scratchpadPath)
+      if (next.length > 0) setScratchSaved(true)
+    } finally {
+      setScratchSaving(false)
+    }
+  }
+  const scratchpadProps: FloatingScratchpadViewProps = {
+    open: scratchOpen,
+    notes: scratchNotes,
+    draft: scratchDraft,
+    saving: scratchSaving,
+    savedFlag: scratchSaved,
+    onToggleOpen: () => setScratchOpen((v) => !v),
+    onClose: () => setScratchOpen(false),
+    onDraftChange: setScratchDraft,
+    onAddBullet: async () => {
+      const clean = scratchDraft.trim()
+      if (!clean) return
+      setScratchDraft('')
+      await commitScratchNotes([...scratchNotes, clean])
+    },
+    onRemoveBullet: async (index: number) => {
+      await commitScratchNotes(scratchNotes.filter((_, i) => i !== index))
+    }
+  }
   const coach = useMemo<LiveCoachApi | null>(
     () =>
       view && {
@@ -298,6 +336,7 @@ export function CoachEdge(): JSX.Element | null {
       context={view.context ?? null}
       phase={machine.phase}
       hasUnreadCue={machine.hasUnreadCue}
+      scratchpad={scratchpadProps}
       rootRef={rootRef}
       surfaceRef={surfaceRef}
       onKeyDown={onCoachKey}
@@ -357,6 +396,28 @@ function isCoachTab(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && target.getAttribute('data-coach-affordance') === 'right'
 }
 
+const COACH_SCRATCHPAD_STORAGE_KEY = 'metis.coach.scratchpad'
+
+async function persistCoachScratchpadNotes(notes: string[], meetingFilePath?: string | null): Promise<void> {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage?.setItem(COACH_SCRATCHPAD_STORAGE_KEY, JSON.stringify(notes))
+    }
+  } catch {
+    // Best-effort local persistence when storage is unavailable
+  }
+  if (notes.length === 0 || !meetingFilePath) return
+  try {
+    await window.toto?.meetingWorkflows?.saveScratchpadNotes({
+      filePath: meetingFilePath,
+      notes,
+      timestamp: new Date().toISOString()
+    })
+  } catch {
+    // Never crash the overlay if IPC is unavailable or the meeting file is not yet saved
+  }
+}
+
 /** What the edge window draws: the resting pill while shut, the coach panel while it opens, shows, or closes. */
 export function CoachEdgeSurface({
   view,
@@ -365,6 +426,7 @@ export function CoachEdgeSurface({
   context,
   phase,
   hasUnreadCue = false,
+  scratchpad,
   rootRef,
   surfaceRef,
   tabRef,
@@ -385,6 +447,7 @@ export function CoachEdgeSurface({
   context?: CoachMeetingContext | null
   phase: CoachEdgePhase
   hasUnreadCue?: boolean
+  scratchpad?: FloatingScratchpadViewProps
   rootRef?: Ref<HTMLDivElement>
   surfaceRef?: Ref<HTMLDivElement>
   tabRef?: Ref<HTMLButtonElement>
@@ -491,9 +554,9 @@ export function CoachEdgeSurface({
               minimized={false}
               context={context}
             />
-            {view.listening && (
+            {view.listening && !waiting && !view.consentNeeded && scratchpad && (
               <div className="px-2 pb-2">
-                <FloatingScratchpad />
+                <FloatingScratchpadView {...scratchpad} />
               </div>
             )}
           </div>

@@ -121,4 +121,58 @@ describe('PhoneCompanionLanServer & QR SVG generator', () => {
     expect(stopped.pairingPin).toBe('')
     expect(stopped.qrSvg).toBe('')
   })
+
+  it('coalesces concurrent start(), enforces PIN rate limiting (429), caps sessions at 32, and handles malformed cookies', async () => {
+    let clock = 1_000_000
+    const srv = new PhoneCompanionLanServer({
+      port: 0,
+      hostOverride: '127.0.0.1',
+      onCapture: () => undefined,
+      now: () => clock
+    })
+    servers.push(srv)
+
+    const [s1, s2] = await Promise.all([srv.start(), srv.start()])
+    expect(s1.url).toBe(s2.url)
+    expect(s1.pairingPin).toBe(s2.pairingPin)
+
+    // Malformed percent-encoded cookie must not throw unhandled rejection
+    const badCookie = await srv.inject({
+      method: 'GET',
+      path: '/api/status',
+      headers: { Cookie: 'metis_phone_session=%E0%A4%A' }
+    })
+    expect(badCookie.status).toBe(401)
+
+    // 5 failed PIN attempts trigger HTTP 429 rate limit
+    for (let i = 0; i < 5; i += 1) {
+      const fail = await srv.inject({
+        method: 'POST',
+        path: '/api/pair',
+        remoteAddress: '10.0.0.9',
+        body: JSON.stringify({ pin: '000000' })
+      })
+      expect(fail.status).toBe(403)
+    }
+    const limited = await srv.inject({
+      method: 'POST',
+      path: '/api/pair',
+      remoteAddress: '10.0.0.9',
+      body: JSON.stringify({ pin: s1.pairingPin })
+    })
+    expect(limited.status).toBe(429)
+
+    // Pairing more than 32 clients caps sessions at 32
+    for (let i = 0; i < 36; i += 1) {
+      const ok = await srv.inject({
+        method: 'POST',
+        path: '/api/pair',
+        remoteAddress: `10.0.1.${i}`,
+        body: JSON.stringify({ pin: s1.pairingPin, clientLabel: `Phone ${i}` })
+      })
+      expect(ok.status).toBe(200)
+      clock += 10
+    }
+    expect(srv.getStatus().connectedClients).toBe(32)
+  })
 })

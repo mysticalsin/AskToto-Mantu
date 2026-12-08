@@ -113,7 +113,7 @@ export function LocalToolsWebhooksCard({
     >
       <div className="flex flex-col gap-3">
         {webhooks.length === 0 ? (
-          <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">No meeting webhooks configured yet.</p>
+          <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">No webhooks.</p>
         ) : (
           <div className="flex flex-col gap-2">
             {webhooks.map((hook) => (
@@ -164,7 +164,7 @@ export function LocalToolsWebhooksCard({
             disabled={busy || disabled}
             onClick={() => setShowAddHook((v) => !v)}
           >
-            {showAddHook ? 'Cancel webhook' : 'Add webhook'}
+            {showAddHook ? 'Cancel' : 'Add webhook'}
           </button>
         </div>
 
@@ -215,13 +215,11 @@ export function LocalToolsWebhooksCard({
               disabled={busy || disabled}
               onClick={() => setShowAddRoute((v) => !v)}
             >
-              {showAddRoute ? 'Cancel route' : 'Add route'}
+              {showAddRoute ? 'Cancel' : 'Add route'}
             </button>
           </div>
           {routes.length === 0 ? (
-            <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-              No voice routes yet (for example, &quot;ask claude code&quot; or &quot;send to webhook&quot;).
-            </p>
+            <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">No voice routes.</p>
           ) : (
             <div className="flex flex-col gap-1.5">
               {routes.map((route) => (

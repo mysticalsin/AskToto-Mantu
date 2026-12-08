@@ -785,6 +785,7 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
       warmed = false
       clearModelRelease()
       releaseArm()
+      releaseMicSlot(false)
       chord.stop()
       session.dispose()
       capture?.dispose()

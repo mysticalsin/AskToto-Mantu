@@ -33,9 +33,9 @@ export interface PolishWithFactGuardOptions {
 
 const URL_RE = /(?:https?:\/\/|mailto:)[^\s<>)"']+/giu
 const EMAIL_RE = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,}/giu
-const PERCENT_RE = /\b\d+(?:[.,]\d+)?\s*%/gu
-const CURRENCY_SYMBOL_RE = /[€$£¥]\s*\d+(?:[.,]\d+)*/gu
-const CURRENCY_CODE_RE = /\b\d+(?:[.,]\d+)*\s*(?:EUR|USD|GBP|CHF|CAD|JPY|AUD)\b/giu
+const PERCENT_RE = /(?<![\p{L}\p{N}])(?:-|\u2212)?\d+(?:[.,]\d+)?\s*%/gu
+const CURRENCY_SYMBOL_RE = /(?<![\p{L}\p{N}])(?:-|\u2212)?[€$£¥]\s*(?:-|\u2212)?\d+(?:[.,]\d+)*/gu
+const CURRENCY_CODE_RE = /(?<![\p{L}\p{N}])(?:-|\u2212)?\d+(?:[.,]\d+)*\s*(?:EUR|USD|GBP|CHF|CAD|JPY|AUD)\b/giu
 const ISO_DATE_RE = /\b\d{4}-\d{1,2}-\d{1,2}\b/gu
 const SLASH_DATE_RE = /\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/gu
 const MONTH_NAME =
@@ -45,8 +45,19 @@ const MONTH_DAY_RE = new RegExp(
   'giu'
 )
 const QUARTER_RE = /\bQ[1-4](?:\s*\d{4})?\b/giu
-const NUMBER_RE = /\b\d+(?:[.,]\d+)*(?:\/\d+)?(?:st|nd|rd|th)?\b/giu
+const NUMBER_RE = /(?<![\p{L}\p{N}])(?:-|\u2212)?\d+(?:[.,]\d+)*(?:\/\d+)?(?:st|nd|rd|th)?\b/giu
 const WORD_RE = /(?<![\p{L}\p{N}_])[\p{L}][\p{L}\p{N}\p{M}'’\-]*(?![\p{L}\p{N}_])/gu
+
+const SENTENCE_START_STOPWORDS = new Set([
+  'the', 'a', 'an', 'this', 'that', 'these', 'those', 'we', 'you', 'he', 'she', 'it', 'they',
+  'our', 'your', 'my', 'his', 'her', 'its', 'their', 'here', 'there', 'please', 'thanks', 'thank',
+  'hi', 'hello', 'hey', 'yes', 'no', 'ok', 'okay', 'well', 'so', 'but', 'and', 'or', 'if', 'when',
+  'while', 'after', 'before', 'since', 'because', 'although', 'however', 'therefore', 'thus',
+  'also', 'then', 'now', 'today', 'tomorrow', 'yesterday', 'let', "let's", 'on', 'in', 'at', 'for',
+  'from', 'with', 'by', 'to', 'of', 'as', 'not', 'all', 'some', 'any', 'each', 'every', 'both',
+  'do', 'does', 'did', 'can', 'could', 'will', 'would', 'should', 'may', 'might', 'must',
+  'have', 'has', 'had', 'is', 'are', 'was', 'were', 'be', 'been', 'what', 'which', 'who', 'why', 'how', 'where'
+])
 
 const POLISH_SYSTEM_PROMPT =
   'Lightly polish grammar and punctuation for clarity. Keep every number, currency, percentage, date, URL, email, and proper noun completely unchanged. Return only the polished text.'
@@ -60,8 +71,8 @@ function normalizeUrl(raw: string): string {
 }
 
 function normalizeNumber(raw: string): string {
-  // Collapse thousands separators like 1,200 -> 1200 while keeping decimals and fractions.
-  return raw.toLowerCase().replace(/(\d),(?=\d{3}(?:\b|[.,]))/g, '$1')
+  // Normalize Unicode minus to ASCII '-' and collapse thousands separators like 1,200 -> 1200.
+  return raw.replace(/\u2212/g, '-').toLowerCase().replace(/(\d),(?=\d{3}(?:\b|[.,]))/g, '$1')
 }
 
 function sortedCounts(items: readonly string[]): string[] {
@@ -128,8 +139,10 @@ function extractProperNouns(scrubbed: string): Set<string> {
       nouns.add(word)
       continue
     }
-    if (/^\p{Lu}/u.test(word) && !isSentenceStart(scrubbed, offset)) {
-      nouns.add(word)
+    if (/^\p{Lu}/u.test(word)) {
+      if (!isSentenceStart(scrubbed, offset) || !SENTENCE_START_STOPWORDS.has(word.toLowerCase())) {
+        nouns.add(word)
+      }
     }
   }
   return nouns
@@ -144,6 +157,11 @@ function containsExactWord(text: string, word: string): boolean {
   return re.test(text)
 }
 
+function containsWordCaseInsensitive(text: string, word: string): boolean {
+  const re = new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRegExp(word)}(?![\\p{L}\\p{N}_])`, 'iu')
+  return re.test(text)
+}
+
 /**
  * Inspects whether `candidate` strictly preserves every factual entity in `original`.
  */
@@ -152,7 +170,11 @@ export function inspectFactPreservation(original: string, candidate: string): Fa
   const cand = candidate.trim()
   if (!orig || !cand) return { ok: orig === cand, ...(orig === cand ? {} : { reason: 'empty' }) }
 
-  if (orig.length >= 24 && (cand.length > orig.length * 1.85 || cand.length < orig.length * 0.45)) {
+  if (orig.length >= 24) {
+    if (cand.length > orig.length * 1.85 || cand.length < orig.length * 0.45) {
+      return { ok: false, reason: 'length-drift' }
+    }
+  } else if (cand.length > Math.max(orig.length * 2.5, orig.length + 40)) {
     return { ok: false, reason: 'length-drift' }
   }
 
@@ -175,9 +197,17 @@ export function inspectFactPreservation(original: string, candidate: string): Fa
     return { ok: false, reason: 'numbers' }
   }
 
-  const properNouns = extractProperNouns(origScrubbed)
-  for (const noun of properNouns) {
+  const origProperNouns = extractProperNouns(origScrubbed)
+  for (const noun of origProperNouns) {
     if (!containsExactWord(candScrubbed, noun)) {
+      return { ok: false, reason: 'proper-nouns' }
+    }
+  }
+
+  // Reject hallucinated new proper nouns not present in original (while allowing casing fixes like "john" -> "John").
+  const candProperNouns = extractProperNouns(candScrubbed)
+  for (const noun of candProperNouns) {
+    if (!containsWordCaseInsensitive(origScrubbed, noun)) {
       return { ok: false, reason: 'proper-nouns' }
     }
   }

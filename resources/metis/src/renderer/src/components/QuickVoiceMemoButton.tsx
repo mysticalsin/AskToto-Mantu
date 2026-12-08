@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Check, Mic, Square } from 'lucide-react'
+import { Check, Square, Voicemail } from 'lucide-react'
 
 export interface QuickVoiceMemoButtonProps {
   /** External recording state when controlled by parent. */
@@ -94,7 +94,7 @@ export function QuickVoiceMemoButton({
       ) : justSaved ? (
         <Check size={15} strokeWidth={2} aria-hidden="true" />
       ) : (
-        <Mic size={16} strokeWidth={1.85} aria-hidden="true" />
+        <Voicemail size={16} strokeWidth={1.85} aria-hidden="true" />
       )}
     </button>
   )
