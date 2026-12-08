@@ -88,6 +88,17 @@ export interface MeetingEdgeDockState {
   readonly bookmarked?: boolean
 }
 
+export interface MeetingNotchEarsState {
+  readonly active: boolean
+  readonly elapsedSec: number
+  readonly micLabel?: string
+  readonly paused?: boolean
+  readonly systemAudio?: boolean
+}
+
+export const PILL_QUICK_LANGUAGES = ['auto', 'en', 'fr', 'es', 'de'] as const
+export type PillQuickLanguage = (typeof PILL_QUICK_LANGUAGES)[number]
+
 export interface DictationHudPresentation {
   readonly style: DictationHudStyle
   readonly pillLayout: DictationPillLayout
@@ -98,6 +109,9 @@ export interface DictationHudPresentation {
   readonly handsFree?: boolean
   readonly engineLabel?: string | null
   readonly languageLabel?: string | null
+  readonly micLabel?: string | null
+  readonly livePillPreview?: boolean
+  readonly notchEars?: MeetingNotchEarsState | null
 }
 
 export const DEFAULT_HUD_PRESENTATION: DictationHudPresentation = {
@@ -143,6 +157,12 @@ export type DictationHudCommand =
   | { readonly type: 'pasteHint'; readonly hint: PasteHintPayload | null }
   /** Show or hide the optional Meeting Screen Edge Dock strip. */
   | { readonly type: 'meetingDock'; readonly dock: MeetingEdgeDockState | null }
+  /** Show or hide the optional Top Notch Meeting Ears strip flanking the camera notch. */
+  | { readonly type: 'notchEars'; readonly notchEars: MeetingNotchEarsState | null }
+  /** Stream live partial transcription preview text into the Bottom Pill / hover menu. */
+  | { readonly type: 'preview'; readonly text: string }
+  /** Dismiss the active HUD indicator with a particle poof or quiet fade animation. */
+  | { readonly type: 'dismiss'; readonly style?: 'poof' | 'fade' }
   /** Show or clear an audio-health warning badge (clipping, low-SNR, clamshell mic fallback). */
   | { readonly type: 'audioWarning'; readonly warning: AudioHealthWarning | null }
 
@@ -150,7 +170,15 @@ export type DictationHudCommand =
 export const HUD_FAILURE_REASONS = ['denied', 'missing', 'busy', 'lost', 'unavailable'] as const
 export type HudFailureReason = (typeof HUD_FAILURE_REASONS)[number]
 
-export const HUD_ACTION_KINDS = ['undo-whisper', 'dock-pause', 'dock-bookmark', 'dock-stop'] as const
+export const HUD_ACTION_KINDS = [
+  'undo-whisper',
+  'dock-pause',
+  'dock-bookmark',
+  'dock-stop',
+  'set-language',
+  'sliver-lock',
+  'sliver-stop'
+] as const
 export type HudActionKind = (typeof HUD_ACTION_KINDS)[number]
 
 const TurnId = z.string().min(1).max(64)

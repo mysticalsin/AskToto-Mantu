@@ -1510,6 +1510,8 @@ struct SavedPasteboard {
     let items: [[(NSPasteboard.PasteboardType, Data)]]
 }
 
+let axChromiumCustomDataType = NSPasteboard.PasteboardType("org.chromium.web-custom-data")
+
 func savePasteboard(_ pasteboard: NSPasteboard) -> SavedPasteboard? {
     let count = pasteboard.changeCount
     var total = 0
@@ -1517,6 +1519,8 @@ func savePasteboard(_ pasteboard: NSPasteboard) -> SavedPasteboard? {
     for item in pasteboard.pasteboardItems ?? [] {
         var entries: [(NSPasteboard.PasteboardType, Data)] = []
         for type in item.types {
+            // Skip Chromium web-custom-data to avoid synchronous browser pasteboard IPC stalls.
+            if type == axChromiumCustomDataType { continue }
             guard let data = item.data(forType: type) else { continue }
             total += data.count
             if total > axMaxClipboardBytes { return nil }
@@ -1550,6 +1554,15 @@ func axStillBound(_ snapshot: AxSnapshot, _ request: AxInsertRequest) -> Bool {
           let selection = snapshot.selection else { return false }
     return sha256Hex(value) == request.valueHash && value.utf16.count == request.valueLength
         && selection.location == request.selectionLocation && selection.length == request.selectionLength
+}
+
+/// Detects the DOM placeholder overlay trap on AXTextArea: when a non-empty placeholder equals
+/// the current field value, direct AX mutation overwrites or collides with placeholder text, so
+/// refuse direct AX write and fall through cleanly to Cmd+V.
+func axIsPlaceholderTrap(_ element: AXUIElement, role: String, currentValue: String) -> Bool {
+    guard role == (kAXTextAreaRole as String), !currentValue.isEmpty else { return false }
+    let placeholder = axText(element, kAXPlaceholderValueAttribute as String)
+    return !placeholder.isEmpty && placeholder == currentValue
 }
 
 func runAxInsert() -> Never {
@@ -1589,8 +1602,11 @@ func runAxInsert() -> Never {
     let expectedHash = sha256Hex(expected)
 
     // 3. AX insertion by selected-text replacement. Terminals never take this path: their text area is the
-    //    scrollback, not the shell, so only a paste reaches the command line.
-    if !terminal, axSettable(snapshot.element, kAXSelectedTextAttribute as String), !(request.allowPaste && request.preferPaste == true) {
+    //    scrollback, not the shell, so only a paste reaches the command line. Also refuse direct AX write
+    //    when an AXTextArea value matches its non-empty placeholder (DOM placeholder overlay trap).
+    if !terminal, axSettable(snapshot.element, kAXSelectedTextAttribute as String),
+       !axIsPlaceholderTrap(snapshot.element, role: snapshot.role, currentValue: before),
+       !(request.allowPaste && request.preferPaste == true) {
         let status = AXUIElementSetAttributeValue(snapshot.element, kAXSelectedTextAttribute as CFString, text as CFString)
         if status == .success || !axDefiniteRefusals.contains(status) {
             // Only a definite refusal means nothing was written. A success, a messaging timeout or any other status
@@ -1632,9 +1648,12 @@ func runAxInsert() -> Never {
     }
     let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
     let transient = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
-    let token = pasteboard.declareTypes([.string, concealed, transient], owner: nil)
+    let transientLegacy = NSPasteboard.PasteboardType("de.petermaurer.TransientPasteboardType")
+    let token = pasteboard.declareTypes([.string, concealed, transient, transientLegacy], owner: nil)
     let wrote = pasteboard.setString(text, forType: .string)
-        && pasteboard.setData(Data(), forType: concealed) && pasteboard.setData(Data(), forType: transient)
+        && pasteboard.setData(Data(), forType: concealed)
+        && pasteboard.setData(Data(), forType: transient)
+        && pasteboard.setData(Data(), forType: transientLegacy)
     guard wrote, pasteboard.changeCount == token else {
         // Still ours (a partial write): give the user's contents back. A newer copy is never touched.
         if pasteboard.changeCount == token { restorePasteboard(pasteboard, saved) }

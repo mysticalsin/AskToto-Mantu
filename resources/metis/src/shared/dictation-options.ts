@@ -47,7 +47,17 @@ export const DICTATION_CHORD_DEFAULTS: { mac: VoiceChordToken[]; win: VoiceChord
 export const DICTATION_INSERT_MODES = ['auto', 'type'] as const
 export type DictationInsertMode = (typeof DICTATION_INSERT_MODES)[number]
 
-export const DICTATION_HUD_STYLES = ['pill', 'caret', 'edge', 'glass', 'slit'] as const
+export const DICTATION_HUD_STYLES = [
+  'pill',
+  'caret',
+  'edge',
+  'glass',
+  'slit',
+  'circle',
+  'sliver',
+  'chamfer',
+  'pip'
+] as const
 export type DictationHudStyle = (typeof DICTATION_HUD_STYLES)[number]
 
 export const DICTATION_PILL_LAYOUTS = ['glass', 'compact', 'minimal'] as const
@@ -151,6 +161,12 @@ export const DictationSettingsSchema = z.object({
   hudDisplayId: z.string().nullable().default(null),
   /** Optional compact Screen Edge Dock pill while a meeting is being recorded. */
   meetingEdgeDock: z.boolean().default(false),
+  /** Optional menu-bar-height Notch Ears flanking the camera notch during a meeting on macOS. */
+  meetingNotchEars: z.boolean().default(false),
+  /** Stream live partial words inside the Bottom Pill while holding the dictation key. */
+  livePillPreview: z.boolean().default(true),
+  /** Automatically format spoken ordinal lists and repair ASR tokenization seams. */
+  autoLists: z.boolean().default(true),
   /** Live micro-activity glyph in the macOS menu bar while listening or recording. */
   menuBarActivityGlyph: z.boolean().default(true),
   /** Subtle caret-side confirmation toast when a manual correction is auto-learned. */
@@ -199,6 +215,9 @@ export const DEFAULT_DICTATION_SETTINGS: DictationSettings = {
   hudEdgeSide: 'bottom',
   hudDisplayId: null,
   meetingEdgeDock: false,
+  meetingNotchEars: false,
+  livePillPreview: true,
+  autoLists: true,
   menuBarActivityGlyph: true,
   memoryWhisper: true,
   pasteRecoveryHint: true,

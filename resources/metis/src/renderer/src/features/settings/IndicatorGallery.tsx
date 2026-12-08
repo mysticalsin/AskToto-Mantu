@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   DICTATION_EDGE_SIDES,
   DICTATION_HUD_STYLES,
@@ -12,8 +12,10 @@ import {
   type GlassOrbSize,
   type GlassOrbTint
 } from '@shared/dictation-options'
+import { createFrameLoop } from '../../lib/decorative-frame-loop'
 import { prefersReducedMotion, subscribeReducedMotion } from '../../lib/orb-motion'
 import { ctl } from '../../ui/ctl'
+import { opticalCenterForMark } from '../../ui/optical-center'
 import { ToggleRow } from '../../ui/Toggle'
 
 export interface IndicatorDisplayOption {
@@ -28,9 +30,13 @@ export const INDICATOR_STYLE_CARDS: ReadonlyArray<{
 }> = [
   { id: 'pill', title: 'Bottom Pill', caption: 'Floating bar above the dock.' },
   { id: 'caret', title: 'Caret Dot', caption: 'Tiny dot beside your cursor.' },
-  { id: 'edge', title: 'Screen Edge', caption: 'Glow strip along the edge.' },
   { id: 'glass', title: 'Glass Orb', caption: 'Translucent voice sphere.' },
-  { id: 'slit', title: 'Bezel Slit', caption: 'Thin bottom-edge hairline.' }
+  { id: 'circle', title: 'Glass Circle', caption: 'Floating disc with radial ticks.' },
+  { id: 'edge', title: 'Screen Edge', caption: 'Glow strip along the edge.' },
+  { id: 'slit', title: 'Bezel Slit', caption: 'Thin bottom-edge hairline.' },
+  { id: 'sliver', title: 'Left Sliver', caption: 'Slim tab on the left edge.' },
+  { id: 'chamfer', title: 'Corner Chamfer', caption: 'Arc tucked in the bottom-left.' },
+  { id: 'pip', title: 'Window Pip', caption: 'Aperture dot in window corner.' }
 ]
 
 const PILL_LABELS: Record<DictationPillLayout, string> = { glass: 'Glass', compact: 'Compact', minimal: 'Minimal' }
@@ -39,6 +45,11 @@ const TINT_LABELS: Record<GlassOrbTint, string> = {
 }
 const SIZE_LABELS: Record<GlassOrbSize, string> = { small: 'Small', medium: 'Medium', large: 'Large' }
 const EDGE_LABELS: Record<DictationEdgeSide, string> = { bottom: 'Bottom', left: 'Left' }
+const PULSE_DURATION_MS = 1_800
+const CIRCLE_TICK_INDEXES = Array.from({ length: 18 }, (_, i) => i)
+const CHAMFER_INNER_INDEXES = [0, 1, 2, 3]
+const CHAMFER_OUTER_INDEXES = [0, 1, 2, 3, 4, 5]
+const CIRCLE_OPTICAL = opticalCenterForMark('mic', 18)
 
 const segCls = (on: boolean): string =>
   `no-drag cl-focus rounded-md border px-2 py-1 text-[11px] font-medium ${
@@ -48,16 +59,29 @@ const segCls = (on: boolean): string =>
   }`
 
 function MiniPreview({
-  style, selected, animated, tint, edgeSide
+  style,
+  selected,
+  animated,
+  energy,
+  tint,
+  edgeSide
 }: {
-  style: DictationHudStyle; selected: boolean; animated: boolean; tint: GlassOrbTint; edgeSide: DictationEdgeSide
+  style: DictationHudStyle
+  selected: boolean
+  animated: boolean
+  energy: number
+  tint: GlassOrbTint
+  edgeSide: DictationEdgeSide
 }): JSX.Element {
-  const pulse = selected && animated ? 'animate-pulse' : ''
+  const activeAnim = animated && (selected || energy > 0.02)
+  const pulse = activeAnim ? 'animate-pulse' : ''
+  const boost = animated ? energy : 0
+
   return (
     <div
       className="relative flex h-11 w-full items-center justify-center overflow-hidden rounded-md border border-[var(--cl-border)] bg-[var(--cl-bg)]"
       data-indicator-preview={style}
-      data-indicator-animated={selected && animated ? 'true' : 'false'}
+      data-indicator-animated={activeAnim ? 'true' : 'false'}
       aria-hidden="true"
     >
       {style === 'pill' && (
@@ -65,7 +89,11 @@ function MiniPreview({
           <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-hud-accent)]" />
           <span className="flex h-2.5 items-center gap-0.5">
             {[40, 70, 100, 75, 45].map((pct, i) => (
-              <span key={i} className="block w-0.5 rounded-full bg-[var(--color-hud-ink)]" style={{ height: `${pct}%` }} />
+              <span
+                key={i}
+                className="block w-0.5 rounded-full bg-[var(--color-hud-ink)]"
+                style={{ height: `${Math.min(100, Math.round(pct * (0.65 + 0.55 * (boost || 0.6))))}%` }}
+              />
             ))}
           </span>
         </span>
@@ -73,8 +101,41 @@ function MiniPreview({
       {style === 'caret' && (
         <span className="flex items-center gap-1.5">
           <span className="block h-4 w-px bg-[var(--color-hud-ink-muted)]" />
-          <span className={`grid h-4 w-4 place-items-center rounded-full border border-[var(--color-hud-accent)] bg-[var(--color-hud-surface-strong)] ${pulse}`}>
+          <span
+            className={`grid h-4 w-4 place-items-center rounded-full border border-[var(--color-hud-accent)] bg-[var(--color-hud-surface-strong)] ${pulse}`}
+            style={{ transform: boost > 0 ? `scale(${1 + boost * 0.14})` : undefined }}
+          >
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-hud-ink)]" />
+          </span>
+        </span>
+      )}
+      {style === 'glass' && (
+        <span
+          className={`block h-6 w-6 rounded-full ${pulse}`}
+          style={{
+            background: `radial-gradient(circle at 32% 28%, var(--color-glass-orb-specular) 0%, transparent 40%), radial-gradient(circle at 50% 50%, var(--color-glass-orb-${tint}-core) 0%, var(--color-glass-orb-shell) 86%)`,
+            boxShadow: `inset 0 0 0 1px var(--color-glass-orb-${tint}-rim)`,
+            transform: boost > 0 ? `scale(${1 + boost * 0.12})` : undefined
+          }}
+        />
+      )}
+      {style === 'circle' && (
+        <span className={`relative grid h-8 w-8 place-items-center ${pulse}`}>
+          {CIRCLE_TICK_INDEXES.map((i) => (
+            <span
+              key={i}
+              className="absolute left-1/2 top-1/2 block h-1 w-[1.5px] rounded-full bg-[var(--color-hud-accent)]"
+              style={{
+                transform: `translate(-50%, -100%) rotate(${i * 20}deg) translateY(-10px) scaleY(${0.6 + 0.55 * (boost || (i % 3 === 0 ? 0.7 : 0.35))})`,
+                opacity: 0.45 + 0.5 * (boost || (i % 2 === 0 ? 0.7 : 0.35))
+              }}
+            />
+          ))}
+          <span className="grid h-4 w-4 place-items-center rounded-full border border-[var(--color-hud-border-active)] bg-[var(--color-hud-surface)]">
+            <span
+              className="h-1.5 w-1.5 rounded-full bg-[var(--color-hud-ink)]"
+              style={{ transform: `translate(${CIRCLE_OPTICAL.dx}px, ${CIRCLE_OPTICAL.dy}px)` }}
+            />
           </span>
         </span>
       )}
@@ -83,22 +144,55 @@ function MiniPreview({
           className={`absolute rounded-full bg-[var(--color-hud-accent)] ${pulse} ${
             edgeSide === 'left' ? 'left-1 top-2 bottom-2 w-1' : 'bottom-1 left-4 right-4 h-1'
           }`}
-        />
-      )}
-      {style === 'glass' && (
-        <span
-          className={`block h-6 w-6 rounded-full ${pulse}`}
-          style={{
-            background: `radial-gradient(circle at 32% 28%, var(--color-glass-orb-specular) 0%, transparent 40%), radial-gradient(circle at 50% 50%, var(--color-glass-orb-${tint}-core) 0%, var(--color-glass-orb-shell) 86%)`,
-            boxShadow: `inset 0 0 0 1px var(--color-glass-orb-${tint}-rim)`
-          }}
+          style={{ opacity: 0.65 + boost * 0.35 }}
         />
       )}
       {style === 'slit' && (
         <span className={`absolute bottom-1.5 flex w-12 items-center gap-0.5 ${pulse}`}>
           {[0.3, 0.55, 0.85, 1, 0.85, 0.55, 0.3].map((op, i) => (
-            <span key={i} className="block h-[2.5px] flex-1 rounded-full bg-[var(--color-hud-accent)]" style={{ opacity: op }} />
+            <span
+              key={i}
+              className="block h-[2.5px] flex-1 rounded-full bg-[var(--color-hud-accent)]"
+              style={{ opacity: Math.min(1, op * (0.7 + boost * 0.55)) }}
+            />
           ))}
+        </span>
+      )}
+      {style === 'sliver' && (
+        <span className={`absolute left-0 top-1.5 bottom-1.5 flex w-2 flex-col items-center justify-center gap-0.5 rounded-r bg-[var(--color-hud-surface-strong)] border-r border-[var(--color-hud-border-active)] ${pulse}`}>
+          {[0.4, 0.75, 1, 0.75, 0.4].map((op, i) => (
+            <span
+              key={i}
+              className="block h-1 w-1 rounded-full bg-[var(--color-hud-accent)]"
+              style={{ opacity: Math.min(1, op * (0.7 + boost * 0.5)) }}
+            />
+          ))}
+        </span>
+      )}
+      {style === 'chamfer' && (
+        <span className={`absolute bottom-0 left-0 h-7 w-7 overflow-hidden rounded-tr-full border-r border-t border-[var(--color-hud-border-active)] bg-[var(--color-hud-surface-strong)] ${pulse}`}>
+          {CHAMFER_INNER_INDEXES.map((i) => (
+            <span
+              key={`in-${i}`}
+              className="absolute bottom-1 left-1 block h-1 w-1 rounded-full bg-[var(--color-hud-ink)]"
+              style={{ transform: `rotate(${-12 - i * 22}deg) translateX(9px)`, opacity: 0.6 + boost * 0.4 }}
+            />
+          ))}
+          {CHAMFER_OUTER_INDEXES.map((i) => (
+            <span
+              key={`out-${i}`}
+              className="absolute bottom-1 left-1 block h-1 w-1 rounded-full bg-[var(--color-hud-accent)]"
+              style={{ transform: `rotate(${-8 - i * 15}deg) translateX(16px)`, opacity: 0.5 + boost * 0.5 }}
+            />
+          ))}
+        </span>
+      )}
+      {style === 'pip' && (
+        <span className="absolute right-2 top-2 grid h-4 w-4 place-items-center rounded-full border border-[var(--color-hud-accent)] bg-[var(--color-hud-surface-strong)]">
+          <span
+            className={`h-1.5 w-1.5 rounded-full bg-[var(--color-hud-ink)] ${pulse}`}
+            style={{ transform: boost > 0 ? `scale(${0.85 + boost * 0.45})` : undefined }}
+          />
         </span>
       )}
     </div>
@@ -106,9 +200,8 @@ function MiniPreview({
 }
 
 /**
- * Live Indicator Gallery and Multi-Display Pinning (R5) inside Settings > Speech > Dictation.
- * Compact visual cards with live mini-previews (static under prefers-reduced-motion),
- * plus layout, glass tint/size/opacity, edge side, display pinning, and presence toggles.
+ * Interactive 9-Card Live-Animated Indicator Gallery and Multi-Display Pinning (V7)
+ * inside Settings > Speech > Dictation. Static crisp poses under prefers-reduced-motion.
  */
 export function IndicatorGallery({
   dictation,
@@ -128,7 +221,52 @@ export function IndicatorGallery({
   onChange: (next: Partial<DictationSettings>) => void
 }): JSX.Element {
   const [reducedMotion, setReducedMotion] = useState<boolean>(() => prefersReducedMotion())
+  const [pulseEnergy, setPulseEnergy] = useState(0)
+  const [pulsing, setPulsing] = useState(false)
+  const loopRef = useRef<ReturnType<typeof createFrameLoop> | null>(null)
+
   useEffect(() => subscribeReducedMotion((next) => setReducedMotion(next)), [])
+  useEffect(() => {
+    return () => {
+      loopRef.current?.stop()
+      loopRef.current = null
+    }
+  }, [])
+
+  const triggerTestPulse = (): void => {
+    if (disabled) return
+    loopRef.current?.stop()
+    loopRef.current = null
+    if (reducedMotion) {
+      setPulsing(true)
+      setPulseEnergy(0.75)
+      setTimeout(() => {
+        setPulsing(false)
+        setPulseEnergy(0)
+      }, 600)
+      return
+    }
+    const startedAt = performance.now()
+    setPulsing(true)
+    const loop = createFrameLoop(
+      (now) => {
+        const elapsed = now - startedAt
+        if (elapsed >= PULSE_DURATION_MS) {
+          loop.stop()
+          loopRef.current = null
+          setPulsing(false)
+          setPulseEnergy(0)
+          return
+        }
+        const env = Math.sin((elapsed / PULSE_DURATION_MS) * Math.PI)
+        const wave = 0.55 + 0.45 * Math.sin(elapsed * 0.018)
+        setPulseEnergy(Math.round(env * wave * 100) / 100)
+      },
+      () => 30
+    )
+    loopRef.current = loop
+    loop.start()
+  }
 
   const activeStyle = DICTATION_HUD_STYLES.includes(dictation.hudStyle) ? dictation.hudStyle : 'pill'
   const pillLayout = DICTATION_PILL_LAYOUTS.includes(dictation.hudPillLayout) ? dictation.hudPillLayout : 'glass'
@@ -144,18 +282,30 @@ export function IndicatorGallery({
 
   return (
     <div className="mt-1 flex flex-col gap-2 border-t border-[var(--cl-border)] px-1 pt-2 pb-1" data-indicator-gallery>
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <span className="text-[13px] font-medium text-[color:var(--cl-foreground)]">Dictation indicator</span>
-        <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-          {INDICATOR_STYLE_CARDS.find((c) => c.id === activeStyle)?.title}
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
+            {INDICATOR_STYLE_CARDS.find((c) => c.id === activeStyle)?.title}
+          </span>
+          <button
+            type="button"
+            disabled={disabled}
+            data-indicator-test-pulse
+            data-pulsing={pulsing ? 'true' : 'false'}
+            onClick={triggerTestPulse}
+            className={segCls(pulsing)}
+          >
+            Test pulse
+          </button>
+        </div>
       </div>
 
       <div
         role="radiogroup"
         aria-label="Dictation indicator style"
         aria-describedby={describedBy}
-        className="grid grid-cols-3 gap-1.5 sm:grid-cols-5"
+        className="grid grid-cols-3 gap-1.5"
       >
         {INDICATOR_STYLE_CARDS.map((card) => {
           const on = activeStyle === card.id
@@ -174,7 +324,14 @@ export function IndicatorGallery({
                 disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'
               ].join(' ')}
             >
-              <MiniPreview style={card.id} selected={on} animated={animated} tint={glassTint} edgeSide={edgeSide} />
+              <MiniPreview
+                style={card.id}
+                selected={on}
+                animated={animated}
+                energy={pulseEnergy}
+                tint={glassTint}
+                edgeSide={edgeSide}
+              />
               <span className="text-[11.5px] font-medium leading-tight text-[color:var(--cl-foreground)]">{card.title}</span>
               <span className="text-[10px] leading-snug text-[color:var(--cl-muted-foreground)]">{card.caption}</span>
             </button>
@@ -310,7 +467,9 @@ export function IndicatorGallery({
         </select>
       </div>
 
+      <ToggleRow label="Live preview in pill" on={dictation.livePillPreview !== false} onChange={(v) => onChange({ livePillPreview: v })} disabled={disabled} describedBy={describedBy} managedChip={managed} />
       <ToggleRow label="Meeting edge dock" on={dictation.meetingEdgeDock === true} onChange={(v) => onChange({ meetingEdgeDock: v })} disabled={disabled} describedBy={describedBy} managedChip={managed} />
+      <ToggleRow label="Meeting notch ears" on={dictation.meetingNotchEars === true} onChange={(v) => onChange({ meetingNotchEars: v })} disabled={disabled} describedBy={describedBy} managedChip={managed} />
       {!windows && (
         <ToggleRow label="Menu bar activity icon" on={dictation.menuBarActivityGlyph !== false} onChange={(v) => onChange({ menuBarActivityGlyph: v })} disabled={disabled} describedBy={describedBy} managedChip={managed} />
       )}

@@ -2,11 +2,17 @@ import { describe, expect, it } from 'vitest'
 import { DICTATION_HUD_WORKLET_NAME, DICTATION_HUD_WORKLET_SRC } from './worklet-src'
 import {
   CARET_DOTS,
+  CHAMFER_INNER_DOTS,
+  CHAMFER_OUTER_DOTS,
+  CIRCLE_TICKS,
   GLASS_PILL_BARS,
   METER_BARS,
   PreRollRing,
   SLIT_SEGMENTS,
+  SLIVER_DOTS,
   caretMicroDots,
+  chamferArcDots,
+  circleRadialTicks,
   failureForError,
   formatElapsedClock,
   formatMemoryWhisper,
@@ -14,6 +20,7 @@ import {
   gaussianWaveformBars,
   meterBars,
   slitSegments,
+  sliverDots,
   viewLabel
 } from './hud-model'
 
@@ -85,6 +92,18 @@ describe('meterBars and presence visual models', () => {
     const slit = slitSegments([0.2, 0.6, 0.8])
     expect(slit).toHaveLength(SLIT_SEGMENTS)
     expect(slit.every((v) => v >= 0.18 && v <= 1)).toBe(true)
+
+    const ticks = circleRadialTicks(0.85, 0.2)
+    expect(ticks).toHaveLength(CIRCLE_TICKS)
+    expect(ticks.every((v) => v >= 0.28 && v <= 1)).toBe(true)
+
+    const sliver = sliverDots([0.1, 0.5, 0.9])
+    expect(sliver).toHaveLength(SLIVER_DOTS)
+    expect(sliver.every((v) => v >= 0.2 && v <= 1)).toBe(true)
+
+    const chamfer = chamferArcDots(0.75, 0.5)
+    expect(chamfer.inner).toHaveLength(CHAMFER_INNER_DOTS)
+    expect(chamfer.outer).toHaveLength(CHAMFER_OUTER_DOTS)
   })
 
   it('formats tabular elapsed clock, memory whisper, and paste recovery hint without em dashes', () => {

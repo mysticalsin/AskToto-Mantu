@@ -10,6 +10,7 @@ import {
   type OrbMood
 } from '../lib/bar-pill-orb'
 import { createFrameLoop, orbFrameBudget } from '../lib/decorative-frame-loop'
+import { createGlassOrbWebGL2, parseCssColorToRgb, type GlassOrbShaderPalette } from '../lib/glass-orb-shader'
 import { currentDevicePixelRatio, orbBackingDpr, sizeOrbCanvas, subscribeDevicePixelRatio } from '../lib/orb-backing'
 import { PACKAGE_REDUCED_POSE_T } from '../lib/orb-first-frame'
 import {
@@ -70,6 +71,18 @@ function resolvePalette(tint: GlassOrbTint): GlassOrbPaletteTokens {
     specular: readToken(cs, names.specular, 'rgba(255, 255, 255, 0.88)'),
     ring: readToken(cs, names.ring, 'rgba(255, 255, 255, 0.54)'),
     lockRing: readToken(cs, names.lockRing, 'rgba(179, 136, 240, 0.86)')
+  }
+}
+
+function resolveShaderPalette(palette: GlassOrbPaletteTokens): GlassOrbShaderPalette {
+  return {
+    shell: parseCssColorToRgb(palette.shell, [0.05, 0.03, 0.09]),
+    core: parseCssColorToRgb(palette.core, [0.58, 0.2, 0.92]),
+    rim: parseCssColorToRgb(palette.rim, [0.75, 0.52, 0.99]),
+    caustic: parseCssColorToRgb(palette.caustic, [0.91, 0.84, 1.0]),
+    specular: parseCssColorToRgb(palette.specular, [1, 1, 1]),
+    ring: parseCssColorToRgb(palette.ring, [1, 1, 1]),
+    lockRing: parseCssColorToRgb(palette.lockRing, [0.7, 0.53, 0.94])
   }
 }
 
@@ -225,19 +238,25 @@ export function GlassOrb({
     const minDpr = BAR_PILL_BACKING_DPR
     let dpr = orbBackingDpr(currentDevicePixelRatio(), minDpr)
     sizeOrbCanvas(canvas, sizePx, dpr)
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
+    const webgl = createGlassOrbWebGL2(canvas)
+    const ctx = webgl ? null : canvas.getContext('2d')
+    if (!webgl && !ctx) return
+    webgl?.resize(canvas.width, canvas.height)
     const palette = resolvePalette(tint)
+    const shaderPalette = resolveShaderPalette(palette)
     const clock = createOrbClock(active ? 1.45 : 0.85, false, performance.now())
     let moving = shouldAnimateOrb(prefersReducedMotion())
     const paintNow = (): void => {
+      const t = moving ? clock.seconds(performance.now()) : PACKAGE_REDUCED_POSE_T
+      const energy = listening ? Math.max(0.18, levelRef.current) : active ? 0.35 : 0.08
+      const opacity = active ? 1 : Math.min(1, Math.max(0.35, idleOpacity))
+      if (webgl) {
+        webgl.render({ time: t, energy, rings, opacity, active, palette: shaderPalette })
+        return
+      }
+      if (!ctx) return
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-      drawGlassSphere(ctx, sizePx, moving ? clock.seconds(performance.now()) : PACKAGE_REDUCED_POSE_T, palette, {
-        energy: listening ? Math.max(0.18, levelRef.current) : active ? 0.35 : 0.08,
-        rings,
-        idleOpacity,
-        active
-      })
+      drawGlassSphere(ctx, sizePx, t, palette, { energy, rings, idleOpacity, active })
     }
     const surfaceHidden = (): boolean => document.visibilityState === 'hidden' || overlayHidden()
     const deferred = createDeferredPaint(paintNow, surfaceHidden)
@@ -254,12 +273,14 @@ export function GlassOrb({
     const unsubscribeDpr = subscribeDevicePixelRatio((next) => {
       dpr = orbBackingDpr(next, minDpr)
       sizeOrbCanvas(canvas, sizePx, dpr)
+      webgl?.resize(canvas.width, canvas.height)
       deferred.request()
     })
     if (!animate) {
       return () => {
         unsubscribeDpr()
         deferred.dispose()
+        webgl?.dispose()
       }
     }
     let onScreen = typeof IntersectionObserver === 'undefined'
@@ -299,6 +320,7 @@ export function GlassOrb({
       unsubscribeDpr()
       unsubscribeReduced()
       io?.disconnect()
+      webgl?.dispose()
       document.removeEventListener('visibilitychange', onVis)
       window.removeEventListener('focus', onFocus)
       window.removeEventListener('blur', onBlur)

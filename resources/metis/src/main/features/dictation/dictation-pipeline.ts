@@ -12,12 +12,14 @@
 import { formatSpokenNumbers } from '@shared/inverse-text-normalisation'
 import { detectLanguage as detectUtterance } from '@shared/lang-id'
 import type { DictationPolishLevels, SmartLinkRule, VoiceSnippetRule } from '@shared/dictation-options'
+import { repairCollapsedRuns, repairFragmentedWords, repairSeamCasing } from './asr-seam-repair'
 import { cleanupDictationText, collapseWhitespace, verifyNoInvention } from './dictation-cleanup'
 import { isEmptyOrRecognizerSentinel, stripRecognizerMarkers } from './dictation-gate'
 import { resolveLanguage, type ResolvedLanguage } from './dictation-language'
 import { contentUnits, stripFillerUnits } from './dictation-script'
 import { applyLearnedCasing, repairScreenNameSpelling } from './entity-spelling'
 import { applyNumberAndCurrencyStyling } from './number-styling'
+import { applyPauseSegmentation, type WordTiming } from './pause-segmenter'
 import {
   FINISHING_BUDGET_MS,
   guardWordBoundaries,
@@ -28,6 +30,7 @@ import {
 import { applyQuestionInference } from './question-inference'
 import { applySelfCorrections } from './self-correction'
 import { expandSmartLinksAndSnippets } from './smart-links'
+import { applySmartAutoLists } from './smart-lists'
 import { applySmartInsertionSpacing, type SurroundingContext } from './smart-spacing'
 import { applySpokenCommands } from './spoken-commands'
 import { applySurfacePolish, resolvePolishLevel, type AppSurface } from './surface-polish'
@@ -84,6 +87,12 @@ export interface DictationPipelineOptions {
   visibleNames?: readonly string[]
   /** V5: Learned term casing list (`iOS`, `ExCom`, `GraphQL`, `Mantu`, `Métis`). Active when non-empty. */
   learnedCasing?: readonly string[]
+  /** C3: Optional recognizer word timings for pause-driven paragraph segmentation. */
+  wordTimings?: readonly WordTiming[]
+  /** C4: Repair collapsed SentencePiece runs, fragmented subwords, and decode-window seam casing. Opt-in (default: false). */
+  seamRepair?: boolean
+  /** C6: Format spoken ordinal and numbered lists into numbered lines. Opt-in (default: false). */
+  autoLists?: boolean
 }
 
 /** Names `formatSpokenNumbers` understands. Any other pinned code is passed through so it is left unwritten. */
@@ -166,9 +175,21 @@ export function runDictationPipeline(raw: string, options: DictationPipelineOpti
   let corrected = baseCorrected
   let transformed = false
 
-  // Canonical text-intelligence sequence: self-corrections -> number/currency styling ->
-  // optional surface polish -> spoken commands -> learned casing -> screen-name spelling ->
-  // question inference -> word-boundary integrity guard.
+  // Canonical text-intelligence sequence: pause segmentation -> ASR seam repairs -> self-corrections ->
+  // number/currency styling -> optional surface polish -> spoken commands -> smart auto-lists ->
+  // learned casing -> screen-name spelling -> question inference -> word-boundary integrity guard.
+  if (options.wordTimings && options.wordTimings.length >= 2) {
+    corrected = applyPauseSegmentation(corrected, options.wordTimings)
+    transformed = true
+  }
+
+  if (options.seamRepair === true) {
+    corrected = repairCollapsedRuns(corrected, knownTerms)
+    corrected = repairFragmentedWords(corrected, knownTerms)
+    corrected = repairSeamCasing(corrected)
+    transformed = true
+  }
+
   if (options.selfCorrections === true) {
     corrected = applySelfCorrections(corrected)
     transformed = true
@@ -199,6 +220,11 @@ export function runDictationPipeline(raw: string, options: DictationPipelineOpti
 
   if (options.spokenCommands === true) {
     corrected = applySpokenCommands(corrected)
+    transformed = true
+  }
+
+  if (options.autoLists === true) {
+    corrected = applySmartAutoLists(corrected)
     transformed = true
   }
 

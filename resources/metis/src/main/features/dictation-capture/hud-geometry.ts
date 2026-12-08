@@ -41,6 +41,8 @@ export interface HudPlacementOptions {
   readonly platform?: NodeJS.Platform
   readonly magneticOffset?: Point | null
   readonly meetingDockActive?: boolean
+  readonly meetingNotchEarsActive?: boolean
+  readonly displayBounds?: Rect | null
 }
 
 /** The HUD is a small pill; it never needs more room than this by default. */
@@ -51,10 +53,18 @@ export const HUD_BOTTOM_MARGIN = 28
 export const HUD_EDGE_INSET = 10
 /** Magnetic snapping radius for draggable bottom pills. */
 export const HUD_MAGNETIC_SNAP_PX = 28
+/** Throw-snap projection horizon (seconds) and maximum throw travel (px) for Floating Glass Circle (V3). */
+export const THROW_SNAP_HORIZON_SEC = 0.18
+export const THROW_SNAP_MAX_PX = 240
 
 const CARET_WINDOW_SIZE = { width: 220, height: 52 } as const
 const SLIT_WINDOW_SIZE = { width: 84, height: 14 } as const
+const CIRCLE_WINDOW_SIZE = { width: 96, height: 96 } as const
+const SLIVER_WINDOW_SIZE = { width: 28, height: 44 } as const
+const CHAMFER_WINDOW_SIZE = { width: 36, height: 36 } as const
+const PIP_WINDOW_SIZE = { width: 32, height: 32 } as const
 const MEETING_DOCK_SIZE = { width: 268, height: 48 } as const
+export const MEETING_NOTCH_EARS_SIZE = { width: 420, height: 36 } as const
 
 const GLASS_ORB_WINDOW_SIZES: Record<GlassOrbSize, { readonly width: number; readonly height: number }> = {
   small: { width: 56, height: 56 },
@@ -113,8 +123,9 @@ export function isPlausibleCaretRect(rect: CaretRect | null | undefined, workAre
 /** Window dimensions for a given presence style and display work area. */
 export function hudSizeForStyle(
   area: Rect,
-  opts: Pick<HudPlacementOptions, 'style' | 'glassSize' | 'edgeSide' | 'meetingDockActive'> = {}
+  opts: Pick<HudPlacementOptions, 'style' | 'glassSize' | 'edgeSide' | 'meetingDockActive' | 'meetingNotchEarsActive'> = {}
 ): { readonly width: number; readonly height: number } {
+  if (opts.meetingNotchEarsActive) return MEETING_NOTCH_EARS_SIZE
   if (opts.meetingDockActive) return MEETING_DOCK_SIZE
   const style = opts.style ?? 'pill'
   switch (style) {
@@ -122,6 +133,14 @@ export function hudSizeForStyle(
       return CARET_WINDOW_SIZE
     case 'glass':
       return GLASS_ORB_WINDOW_SIZES[opts.glassSize ?? 'medium']
+    case 'circle':
+      return CIRCLE_WINDOW_SIZE
+    case 'sliver':
+      return SLIVER_WINDOW_SIZE
+    case 'chamfer':
+      return CHAMFER_WINDOW_SIZE
+    case 'pip':
+      return PIP_WINDOW_SIZE
     case 'slit':
       return SLIT_WINDOW_SIZE
     case 'edge':
@@ -132,6 +151,58 @@ export function hudSizeForStyle(
     case 'pill':
     default:
       return HUD_WINDOW_SIZE
+  }
+}
+
+/**
+ * Pure inertial throw-snap for Floating Glass Circle (V3): projects `origin` forward by `velocity * 0.18s`
+ * (capped at 240px travel) and snaps cleanly to the nearest of 9 anchor points (4 corners, 4 edge midpoints,
+ * and center) wholly inside `workArea`.
+ */
+export function projectThrowSnap(
+  origin: Point,
+  velocity: Point,
+  workArea: Rect,
+  size: { readonly width: number; readonly height: number } = CIRCLE_WINDOW_SIZE
+): Rect {
+  const width = Math.min(size.width, workArea.width)
+  const height = Math.min(size.height, workArea.height)
+  const vx = Number.isFinite(velocity.x) ? velocity.x : 0
+  const vy = Number.isFinite(velocity.y) ? velocity.y : 0
+  const rawDx = vx * THROW_SNAP_HORIZON_SEC
+  const rawDy = vy * THROW_SNAP_HORIZON_SEC
+  const dist = Math.hypot(rawDx, rawDy)
+  const scale = dist > THROW_SNAP_MAX_PX && dist > 0 ? THROW_SNAP_MAX_PX / dist : 1
+  const projectedX = (Number.isFinite(origin.x) ? origin.x : workArea.x) + rawDx * scale
+  const projectedY = (Number.isFinite(origin.y) ? origin.y : workArea.y) + rawDy * scale
+
+  const minX = workArea.x + HUD_EDGE_INSET
+  const maxX = Math.max(minX, workArea.x + workArea.width - width - HUD_EDGE_INSET)
+  const midX = Math.round((minX + maxX) / 2)
+  const minY = workArea.y + HUD_EDGE_INSET
+  const maxY = Math.max(minY, workArea.y + workArea.height - height - HUD_EDGE_INSET)
+  const midY = Math.round((minY + maxY) / 2)
+
+  const xs = [minX, midX, maxX]
+  const ys = [minY, midY, maxY]
+  let bestX = midX
+  let bestY = maxY
+  let bestDist = Infinity
+  for (const ax of xs) {
+    for (const ay of ys) {
+      const d = Math.hypot(projectedX - ax, projectedY - ay)
+      if (d < bestDist) {
+        bestDist = d
+        bestX = ax
+        bestY = ay
+      }
+    }
+  }
+  return {
+    x: Math.round(clamp(bestX, workArea.x, workArea.x + workArea.width - width)),
+    y: Math.round(clamp(bestY, workArea.y, workArea.y + workArea.height - height)),
+    width,
+    height
   }
 }
 
@@ -227,7 +298,7 @@ export function hudPlacement(
   return { x, y: Math.max(area.y, y), width, height }
 }
 
-/** Placement for all five presence styles (pill, caret, edge, glass, slit) and optional Meeting Edge Dock. */
+/** Placement for all nine presence styles, Meeting Edge Dock, and Top Notch Meeting Ears. */
 export function hudPlacementForStyle(
   workAreas: readonly Rect[],
   pointer: Point,
@@ -237,6 +308,20 @@ export function hudPlacementForStyle(
   const size = hudSizeForStyle(area, opts)
   const width = Math.min(size.width, area.width)
   const height = Math.min(size.height, area.height)
+
+  if (opts.meetingNotchEarsActive) {
+    const x = Math.round(area.x + (area.width - width) / 2)
+    if (opts.displayBounds) {
+      const band = area.y - opts.displayBounds.y
+      const clampedH = band > 0 ? Math.min(height, band) : height
+      return { x, y: opts.displayBounds.y, width, height: clampedH }
+    }
+    if (area.y > 0) {
+      const clampedH = Math.min(height, area.y)
+      return { x, y: area.y - clampedH, width, height: clampedH }
+    }
+    return { x, y: area.y, width, height }
+  }
 
   if (opts.meetingDockActive) {
     const x = Math.round(area.x + (area.width - width) / 2)
@@ -266,6 +351,47 @@ export function hudPlacementForStyle(
   if (style === 'slit') {
     const x = Math.round(area.x + (area.width - width) / 2)
     return { x, y: Math.max(area.y, area.y + area.height - height - 2), width, height }
+  }
+  if (style === 'sliver') {
+    // Strictly left screen edge so Live Coach owns the right edge band untouched.
+    const y = Math.round(area.y + (area.height - height) / 2)
+    return { x: area.x, y: Math.max(area.y, y), width, height }
+  }
+  if (style === 'chamfer') {
+    return { x: area.x, y: Math.max(area.y, area.y + area.height - height), width, height }
+  }
+  if (style === 'pip') {
+    const scaleFactor = opts.scaleFactor ?? 1
+    const platform = opts.platform ?? process.platform
+    if (isPlausibleCaretRect(opts.fieldRect, area, scaleFactor, platform)) {
+      const dip = normalizeCaretRectToDip(opts.fieldRect!, scaleFactor, platform)
+      const rawX = dip.x + dip.width - 24 - Math.round(width / 2)
+      const rawY = dip.y + 12
+      return {
+        x: Math.round(clamp(rawX, area.x, area.x + area.width - width)),
+        y: Math.round(clamp(rawY, area.y, area.y + area.height - height)),
+        width,
+        height
+      }
+    }
+    return {
+      x: Math.round(clamp(area.x + area.width - 24 - Math.round(width / 2), area.x, area.x + area.width - width)),
+      y: Math.round(clamp(area.y + 12, area.y, area.y + area.height - height)),
+      width,
+      height
+    }
+  }
+  if (style === 'circle') {
+    const base = hudPlacement([area], { x: area.x, y: area.y }, { width, height })
+    if (opts.magneticOffset) {
+      return projectThrowSnap(
+        { x: base.x + opts.magneticOffset.x, y: base.y + opts.magneticOffset.y },
+        { x: 0, y: 0 },
+        area,
+        { width, height }
+      )
+    }
+    return base
   }
   if (style === 'glass') {
     return hudPlacement([area], { x: area.x, y: area.y }, { width, height })

@@ -110,6 +110,14 @@ export function SmartDictationPanel({
         describedBy={describedBy}
         managedChip={managed}
       />
+      <ToggleRow
+        label="Smart auto-lists"
+        on={dictation.autoLists !== false}
+        onChange={(v) => onChange({ autoLists: v })}
+        disabled={disabled}
+        describedBy={describedBy}
+        managedChip={managed}
+      />
 
       <div className="flex flex-col gap-1.5 py-1">
         <span className="text-[12px] text-[color:var(--cl-foreground)]">Formatting style</span>

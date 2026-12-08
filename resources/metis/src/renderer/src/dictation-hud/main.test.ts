@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DictationHudCommand, DictationHudEvent, HudViewState } from '@shared/dictation-hud'
-import { METER_BARS } from './hud-model'
+import {
+  CHAMFER_INNER_DOTS,
+  CHAMFER_OUTER_DOTS,
+  CIRCLE_TICKS,
+  METER_BARS,
+  POOF_PARTICLES,
+  SLIVER_DOTS
+} from './hud-model'
 
 /**
  * The HUD page runs in the node test environment, which has no DOM. This stands in for the few document and audio
@@ -318,5 +325,33 @@ describe('dictation HUD status', () => {
     hud.send({ type: 'audioWarning', warning: { kind: 'clipping', message: 'Mic input too loud' } })
     expect(hud.host.dataset.warning).toBe('clipping')
     expect(hud.host.querySelector('.hud-warn')?.textContent).toBe('Mic input too loud')
+  })
+
+  it('renders V1 gooey drop menu, V3/V4 presence shapes, V5 notch ears, and V6 particle poof dismiss', async () => {
+    const hud = await boot()
+    expect(hud.host.querySelector('.hud-goo-svg')).not.toBeNull()
+    expect(hud.host.querySelectorAll('.hud-drop-lang')).toHaveLength(5)
+    expect(hud.host.querySelectorAll('.hud-circle-ticks i')).toHaveLength(CIRCLE_TICKS)
+    expect(hud.host.querySelectorAll('.hud-sliver-dots i')).toHaveLength(SLIVER_DOTS)
+    expect(hud.host.querySelectorAll('.hud-chamfer-arc--inner i')).toHaveLength(CHAMFER_INNER_DOTS)
+    expect(hud.host.querySelectorAll('.hud-chamfer-arc--outer i')).toHaveLength(CHAMFER_OUTER_DOTS)
+    expect(hud.host.querySelector('.hud-pip-core')).not.toBeNull()
+    expect(hud.host.querySelectorAll('.hud-poof i')).toHaveLength(POOF_PARTICLES)
+
+    hud.send({ type: 'preview', text: 'Send the summary to legal' })
+    expect(hud.host.dataset.hasPreview).toBe('true')
+    expect(hud.host.querySelector('.hud-drop-preview')?.textContent).toBe('Send the summary to legal')
+
+    hud.send({
+      type: 'notchEars',
+      notchEars: { active: true, elapsedSec: 305, micLabel: 'AirPods', paused: false, systemAudio: true }
+    })
+    expect(hud.host.dataset.notchEars).toBe('true')
+    expect(hud.host.dataset.notchSystemAudio).toBe('true')
+    expect(hud.host.querySelector('.hud-notch-clock')?.textContent).toBe('05:05')
+    expect(hud.host.querySelector('.hud-notch-mic')?.textContent).toBe('AirPods')
+
+    hud.send({ type: 'dismiss', style: 'poof' })
+    expect(hud.host.dataset.dismiss).toBe('poof')
   })
 })

@@ -24,11 +24,14 @@ const COMMANDS = new Set([
   'whisper',
   'pasteHint',
   'meetingDock',
+  'notchEars',
+  'preview',
+  'dismiss',
   'audioWarning'
 ])
 const VIEW_STATES = new Set(['starting', 'listening', 'thinking', 'inserting', 'done', 'failed'])
 const CUES = new Set(['start', 'stop', 'lock', 'done', 'warning', 'command', 'error'])
-const STYLES = new Set(['pill', 'caret', 'edge', 'glass', 'slit'])
+const STYLES = new Set(['pill', 'caret', 'edge', 'glass', 'slit', 'circle', 'sliver', 'chamfer', 'pip'])
 const PILL_LAYOUTS = new Set(['glass', 'compact', 'minimal'])
 const GLASS_TINTS = new Set(['clear', 'violet', 'blue', 'mint', 'amber', 'pink', 'graphite'])
 const GLASS_SIZES = new Set(['small', 'medium', 'large'])
@@ -46,6 +49,21 @@ function wellFormedWarning(w: unknown): boolean {
   if (typeof w !== 'object') return false
   const rec = w as Record<string, unknown>
   return typeof rec.kind === 'string' && AUDIO_WARNINGS.has(rec.kind) && text(rec.message, 120)
+}
+
+function wellFormedNotchEars(n: unknown): boolean {
+  if (n === null || n === undefined) return true
+  if (typeof n !== 'object') return false
+  const rec = n as Record<string, unknown>
+  return (
+    typeof rec.active === 'boolean' &&
+    typeof rec.elapsedSec === 'number' &&
+    Number.isFinite(rec.elapsedSec) &&
+    rec.elapsedSec >= 0 &&
+    optionalText(rec.micLabel, 48) &&
+    (rec.paused === undefined || typeof rec.paused === 'boolean') &&
+    (rec.systemAudio === undefined || typeof rec.systemAudio === 'boolean')
+  )
 }
 
 function wellFormedCommand(payload: unknown): boolean {
@@ -82,7 +100,10 @@ function wellFormedCommand(payload: unknown): boolean {
         EDGE_SIDES.has(p.edgeSide) &&
         (p.handsFree === undefined || typeof p.handsFree === 'boolean') &&
         optionalText(p.engineLabel, 40) &&
-        optionalText(p.languageLabel, 24)
+        optionalText(p.languageLabel, 24) &&
+        optionalText(p.micLabel, 48) &&
+        (p.livePillPreview === undefined || typeof p.livePillPreview === 'boolean') &&
+        wellFormedNotchEars(p.notchEars)
       )
     }
     case 'whisper': {
@@ -119,6 +140,12 @@ function wellFormedCommand(payload: unknown): boolean {
         d.level <= 1
       )
     }
+    case 'notchEars':
+      return wellFormedNotchEars(c.notchEars)
+    case 'preview':
+      return typeof c.text === 'string' && c.text.length <= 240
+    case 'dismiss':
+      return c.style === undefined || c.style === 'poof' || c.style === 'fade'
     case 'audioWarning':
       return wellFormedWarning(c.warning)
     case 'view': {

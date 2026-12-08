@@ -10,6 +10,7 @@ import type { AudioHealthMetrics, AudioHealthMonitor } from './audio-health'
 import type { ClipRecoveryStore } from './clip-recovery'
 import type { DictationPipelineOptions } from './dictation-pipeline'
 import type { MediaAutoPauseController } from './media-auto-pause'
+import type { ContactsNameIndex } from './smart-lists'
 import type { SurroundingContext } from './smart-spacing'
 import { classifyAppSurface, type AppSurface } from './surface-polish'
 import { countSpokenWords, type VoiceInsightsStore } from './voice-insights'
@@ -24,6 +25,7 @@ export interface DictationAssistSettings {
   readonly voiceSnippets?: readonly VoiceSnippetRule[]
   readonly clipRecovery?: boolean
   readonly voiceInsights?: boolean
+  readonly autoLists?: boolean
 }
 
 export interface DictationAssistPorts {
@@ -32,6 +34,7 @@ export interface DictationAssistPorts {
   readonly onAudioHealth?: (metrics: AudioHealthMetrics) => void
   readonly voiceInsights?: Pick<VoiceInsightsStore, 'recordUtterance'>
   readonly clipRecovery?: Pick<ClipRecoveryStore, 'beginCapture' | 'completeCapture'>
+  readonly contactsIndex?: Pick<ContactsNameIndex, 'list'>
   readonly readTurnAudio?: () => Uint8Array | undefined
   readonly readSurrounding?: () => SurroundingContext | null
   readonly readSettings?: () => DictationAssistSettings | undefined
@@ -126,12 +129,23 @@ export function assistPipelineOptions(
             : cfg.polishLevels.default)
     : 'clean'
   const enableSmartWriting = effectiveLevel !== 'verbatim'
+  const enableAutoListsAndSeams = enableSmartWriting && cfg?.autoLists !== false
+  let visibleNames: readonly string[] | undefined
+  if (ports?.contactsIndex) {
+    try {
+      const names = ports.contactsIndex.list(6)
+      if (names.length > 0) visibleNames = names
+    } catch {
+      /* fail-open */
+    }
+  }
   return {
     ...(ctx && (cfg?.polishLevels || cfg?.emailSignOff) ? { surface: ctx.appSurface } : {}),
     ...(cfg?.polishLevels ? { polishLevels: cfg.polishLevels } : {}),
     ...(cfg?.emailSignOff ? { emailSignOff: cfg.emailSignOff } : {}),
     ...(cfg?.smartLinks?.length ? { smartLinks: cfg.smartLinks } : {}),
     ...(cfg?.voiceSnippets?.length ? { voiceSnippets: cfg.voiceSnippets } : {}),
+    ...(visibleNames ? { visibleNames } : {}),
     ...(surrounding ? { surrounding, smartSpacing: cfg?.smartSpacing ?? true } : {}),
     ...(enableSmartWriting
       ? {
@@ -139,6 +153,12 @@ export function assistPipelineOptions(
           selfCorrections: true,
           questionInference: true,
           numberStyling: true
+        }
+      : {}),
+    ...(enableAutoListsAndSeams
+      ? {
+          autoLists: true,
+          seamRepair: true
         }
       : {})
   }

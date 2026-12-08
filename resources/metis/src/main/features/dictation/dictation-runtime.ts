@@ -56,7 +56,10 @@ import type { DictationMemory, DictationMemorySink } from './dictation-memory'
 import { encodePcm16Wav } from './dictation-pcm-wav'
 import type { DictationAssistPorts } from './dictation-assist-hooks'
 import { currentDictationAssist, type DictationAssistBundle } from './dictation-assist-registry'
+import { LivePreviewTranscript } from './live-preview-transcript'
+import { createContactsNameIndex, type ContactsNameIndex } from './smart-lists'
 import type { SurroundingContext } from './smart-spacing'
+import { SpeculativeStreamCoordinator } from './speculative-stream'
 import { UNSUPPORTED_DICTATION_PORTS, type DictationHostPorts } from './dictation-ports'
 import { DICTATION_STATUS_IPC, type DictationShortcut, type DictationStatus } from '@shared/dictation-status'
 import { toDictationStatus } from './dictation-status'
@@ -135,6 +138,8 @@ export interface DictationRuntimeDeps {
   memory?(): DictationMemory | null
   /** Optional dictation assist bundle seam (R8, R9, R15, R16). Defaults to `currentDictationAssist()`. */
   assist?(): DictationAssistBundle | null
+  /** Optional local zero-egress contacts name index feeding phonetic name spelling repair. */
+  contactsIndex?: ContactsNameIndex
   now?(): number
   newTurnId?(): string
   audit?(phase: DictationAuditPhase, detail?: { reason?: string }): void
@@ -301,6 +306,9 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
   }
   const memory = deps.memory ?? currentDictationMemory
   const assistBundle = deps.assist ?? currentDictationAssist
+  const contactsIndex = deps.contactsIndex ?? createContactsNameIndex()
+  const speculativeStream = new SpeculativeStreamCoordinator()
+  const livePreview = new LivePreviewTranscript()
   const MAX_RECOVERY_SAMPLES = Math.floor(((HUD_MAX_TURN_MS + HUD_ARM_AUDIO_MS) / 1000) * HUD_SAMPLE_RATE)
   let turnPcmChunks: Float32Array[] = []
   let turnPcmSamples = 0
@@ -310,6 +318,8 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     for (const chunk of turnPcmChunks) chunk.fill(0)
     turnPcmChunks = []
     turnPcmSamples = 0
+    speculativeStream.reset()
+    livePreview.reset()
   }
   const appendTurnAudio = (samples: Float32Array): void => {
     if (samples.length === 0 || turnPcmSamples >= MAX_RECOVERY_SAMPLES) return
@@ -370,6 +380,7 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     },
     readTurnAudio: () => (dictation()?.clipRecovery !== false ? takeTurnWav() : undefined),
     readSurrounding: () => boundSurrounding ?? assistBundle()?.ports.readSurrounding?.() ?? null,
+    contactsIndex,
     readSettings: () => {
       const d = dictation()
       if (!d) return undefined
@@ -382,7 +393,8 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
         smartLinks: d.smartLinks,
         voiceSnippets: d.voiceSnippets,
         clipRecovery: d.clipRecovery,
-        voiceInsights: d.voiceInsights
+        voiceInsights: d.voiceInsights,
+        autoLists: d.autoLists
       }
     }
   }
@@ -601,6 +613,7 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     abandon: (why) => session.cancel(why === 'escape' ? 'user' : 'focus'),
     onAudioFrame: (samples) => {
       session.onAudioFrame(samples)
+      speculativeStream.push(samples)
       if (dictation()?.clipRecovery !== false) appendTurnAudio(samples)
     },
     onHudAction: (action, id) => {

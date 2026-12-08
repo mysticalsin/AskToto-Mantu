@@ -3,12 +3,16 @@ import {
   HUD_BOTTOM_MARGIN,
   HUD_EDGE_INSET,
   HUD_WINDOW_SIZE,
+  MEETING_NOTCH_EARS_SIZE,
+  THROW_SNAP_HORIZON_SEC,
+  THROW_SNAP_MAX_PX,
   hudPlacement,
   hudPlacementForStyle,
   hudSizeForStyle,
   hudWindowSpec,
   isPlausibleCaretRect,
   normalizeCaretRectToDip,
+  projectThrowSnap,
   resolveCaretAnchor,
   snapPillToMagneticAnchor
 } from './hud-geometry'
@@ -137,6 +141,107 @@ describe('multi-style placement and magnetic pill snapping', () => {
       workArea
     )
     expect(snappedLeft.x).toBe(HUD_EDGE_INSET)
+  })
+
+  it('sizes and places circle (96x96), sliver (28x44 left edge), chamfer (36x36 bottom-left), and pip (32x32 top-right)', () => {
+    expect(hudSizeForStyle(workArea, { style: 'circle' })).toEqual({ width: 96, height: 96 })
+
+    const sliver = hudPlacementForStyle([workArea], { x: 300, y: 300 }, { style: 'sliver' })
+    expect(sliver.width).toBe(28)
+    expect(sliver.height).toBe(44)
+    expect(sliver.x).toBe(workArea.x)
+    expect(sliver.y).toBe(Math.round(workArea.y + (workArea.height - 44) / 2))
+
+    const chamfer = hudPlacementForStyle([workArea], { x: 300, y: 300 }, { style: 'chamfer' })
+    expect(chamfer).toEqual({
+      x: workArea.x,
+      y: workArea.y + workArea.height - 36,
+      width: 36,
+      height: 36
+    })
+
+    const pipField = hudPlacementForStyle(
+      [workArea],
+      { x: 300, y: 300 },
+      { style: 'pip', fieldRect: { x: 200, y: 120, width: 600, height: 400, unit: 'dip' } }
+    )
+    expect(pipField.width).toBe(32)
+    expect(pipField.height).toBe(32)
+    expect(pipField.x + pipField.width / 2).toBe(200 + 600 - 24)
+    expect(pipField.y).toBe(120 + 12)
+
+    const pipFallback = hudPlacementForStyle([workArea], { x: 300, y: 300 }, { style: 'pip', fieldRect: null })
+    expect(pipFallback.x + pipFallback.width / 2).toBe(workArea.x + workArea.width - 24)
+    expect(pipFallback.y).toBe(workArea.y + 12)
+  })
+
+  it('projects circle throw-snap across all 9 anchors with 0.18s horizon and 240px max throw clamp', () => {
+    expect(THROW_SNAP_HORIZON_SEC).toBe(0.18)
+    expect(THROW_SNAP_MAX_PX).toBe(240)
+    const size = { width: 96, height: 96 }
+    const minX = workArea.x + HUD_EDGE_INSET
+    const maxX = workArea.x + workArea.width - size.width - HUD_EDGE_INSET
+    const midX = Math.round((minX + maxX) / 2)
+    const minY = workArea.y + HUD_EDGE_INSET
+    const maxY = workArea.y + workArea.height - size.height - HUD_EDGE_INSET
+    const midY = Math.round((minY + maxY) / 2)
+
+    // Center snap with zero velocity
+    expect(projectThrowSnap({ x: midX + 5, y: midY - 5 }, { x: 0, y: 0 }, workArea, size)).toEqual({
+      x: midX,
+      y: midY,
+      ...size
+    })
+    // Strong throw right from center-right snaps to right-middle anchor
+    expect(projectThrowSnap({ x: midX + 220, y: midY }, { x: 3000, y: 0 }, workArea, size)).toEqual({
+      x: maxX,
+      y: midY,
+      ...size
+    })
+    // Strong throw up-left from near top-left snaps to top-left corner and stays clamped
+    expect(projectThrowSnap({ x: 180, y: 180 }, { x: -5000, y: -5000 }, workArea, size)).toEqual({
+      x: minX,
+      y: minY,
+      ...size
+    })
+    // Max throw distance cap (240px): huge velocity from center cannot jump all the way to right edge
+    const capped = projectThrowSnap({ x: midX, y: midY }, { x: 100_000, y: 0 }, workArea, size)
+    expect(capped.x).toBe(midX)
+    expect(capped.y).toBe(midY)
+    // Bottom-right corner snap
+    expect(projectThrowSnap({ x: maxX - 80, y: maxY - 80 }, { x: 900, y: 900 }, workArea, size)).toEqual({
+      x: maxX,
+      y: maxY,
+      ...size
+    })
+  })
+
+  it('places Top Notch Meeting Ears as a 420x36 top-center menu-bar strip that never drops below the menu bar', () => {
+    const notchedBounds = { x: 0, y: 0, width: 1512, height: 982 }
+    const notchedWork = { x: 0, y: 38, width: 1512, height: 944 }
+    expect(hudSizeForStyle(notchedWork, { meetingNotchEarsActive: true })).toEqual(MEETING_NOTCH_EARS_SIZE)
+
+    const notched = hudPlacementForStyle(
+      [notchedWork],
+      { x: 500, y: 400 },
+      { meetingNotchEarsActive: true, displayBounds: notchedBounds }
+    )
+    expect(notched.width).toBe(420)
+    expect(notched.height).toBe(36)
+    expect(notched.x).toBe(Math.round((1512 - 420) / 2))
+    expect(notched.y).toBe(0)
+    expect(notched.y + notched.height).toBeLessThanOrEqual(notchedWork.y)
+
+    // Standard 25px menu bar display: height clamps to menu bar band so it never drops below menu bar
+    const stdBounds = { x: 0, y: 0, width: 1440, height: 900 }
+    const stdWork = { x: 0, y: 25, width: 1440, height: 875 }
+    const std = hudPlacementForStyle(
+      [stdWork],
+      { x: 500, y: 400 },
+      { meetingNotchEarsActive: true, displayBounds: stdBounds }
+    )
+    expect(std.y).toBe(0)
+    expect(std.y + std.height).toBeLessThanOrEqual(stdWork.y)
   })
 })
 

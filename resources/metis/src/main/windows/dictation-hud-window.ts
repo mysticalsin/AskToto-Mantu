@@ -110,6 +110,7 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
   let lastCaretRect: CaretRect | null = null
   let lastFieldRect: CaretRect | null = null
   let dockActive = false
+  let notchEarsActive = false
   let whisperActive = false
   const activity = opts.menuBarActivity ?? createMenuBarActivityController({ platform, enabled: false })
 
@@ -165,11 +166,13 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
     const pinnedDisplay = pinnedId ? displays.find((d) => String(d.id) === pinnedId) : undefined
     const cursorDisplay = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
     const area = pinnedDisplay?.workArea ?? opts.workArea?.() ?? cursorDisplay.workArea
+    const displayBounds = pinnedDisplay?.bounds ?? (opts.workArea ? null : cursorDisplay.bounds)
     const scaleFactor = pinnedDisplay?.scaleFactor ?? cursorDisplay.scaleFactor ?? 1
     const extra = { ...opts.placementOptions?.(), ...livePlacementOptions }
     const style = extra?.style ?? lastPresentation?.style
+    const earsOn = notchEarsActive || Boolean(extra?.meetingNotchEarsActive)
     const useExtended = Boolean(
-      dockActive || (style && style !== 'pill') || extra?.caretRect || lastCaretRect || extra?.magneticOffset
+      earsOn || dockActive || (style && style !== 'pill') || extra?.caretRect || lastCaretRect || extra?.magneticOffset
     )
     const rect = useExtended
       ? hudPlacementForStyle([area], { x: area.x, y: area.y }, {
@@ -182,11 +185,13 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
           scaleFactor,
           platform,
           magneticOffset: extra?.magneticOffset,
-          meetingDockActive: dockActive || extra?.meetingDockActive
+          meetingDockActive: dockActive || extra?.meetingDockActive,
+          meetingNotchEarsActive: earsOn,
+          displayBounds
         })
       : hudPlacement([area], { x: area.x, y: area.y })
     const home = screen.getDisplayMatching(rect)
-    return clampToDisplays(rect, displays, home)
+    return clampToDisplays(rect, displays, home, earsOn ? 'bounds' : 'workArea')
   }
 
   const place = (current: BrowserWindow): void => {
@@ -311,7 +316,8 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
     setCaretAnchor(caretRect, fieldRect = null) {
       lastCaretRect = caretRect
       lastFieldRect = fieldRect
-      if (win && !win.isDestroyed() && win.isVisible() && lastPresentation?.style === 'caret') {
+      const style = lastPresentation?.style
+      if (win && !win.isDestroyed() && win.isVisible() && (style === 'caret' || style === 'pip')) {
         place(win)
       }
     },
@@ -319,12 +325,20 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
     send(command) {
       if (command.type === 'presentation') {
         lastPresentation = command.presentation
+        if (command.presentation.notchEars !== undefined) {
+          notchEarsActive = Boolean(command.presentation.notchEars?.active)
+        }
         if (win && !win.isDestroyed() && win.isVisible()) place(win)
       } else if (command.type === 'meetingDock') {
         dockActive = Boolean(command.dock?.active)
         if (dockActive) activity.setState('meeting')
         else activity.reset()
         syncMouseEvents(win)
+        if (win && !win.isDestroyed() && win.isVisible()) place(win)
+      } else if (command.type === 'notchEars') {
+        notchEarsActive = Boolean(command.notchEars?.active)
+        if (notchEarsActive) activity.setState('meeting')
+        else if (!dockActive) activity.reset()
         if (win && !win.isDestroyed() && win.isVisible()) place(win)
       } else if (command.type === 'whisper') {
         whisperActive = command.whisper !== null
@@ -336,7 +350,9 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
         else activity.reset()
       }
       const alive = Boolean(win && !win.isDestroyed())
-      const live = LIVE_HUD_COMMANDS.has(command.type)
+      const live =
+        LIVE_HUD_COMMANDS.has(command.type) ||
+        (command.type === 'notchEars' && Boolean(command.notchEars?.active))
       if (!alive && !live && !hudKeepsWarmRenderer()) {
         if (CACHED_IDLE_COMMANDS.has(command.type)) {
           pending.push(command)
@@ -372,6 +388,7 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
     hide() {
       activity.reset()
       dockActive = false
+      notchEarsActive = false
       whisperActive = false
       if (!win || win.isDestroyed()) return
       if (hudKeepsWarmRenderer()) {

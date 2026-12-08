@@ -239,4 +239,20 @@ describe('dictation HUD stays unloaded while idle', () => {
     })
     expect(made).toHaveLength(0)
   })
+
+  it('wires notchEars, preview, dismiss, and new presence styles without breaking idle click-through', () => {
+    const hud = make()
+    hud.send({ type: 'notchEars', notchEars: null })
+    hud.send({ type: 'preview', text: 'partial words' })
+    hud.send({ type: 'dismiss', style: 'poof' })
+    expect(made).toHaveLength(0)
+
+    hud.send({
+      type: 'notchEars',
+      notchEars: { active: true, elapsedSec: 42, micLabel: 'Built-in', paused: false, systemAudio: true }
+    })
+    expect(made).toHaveLength(1)
+    expect(made[0]!.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
+    hud.hide()
+  })
 })

@@ -137,3 +137,63 @@ export {
   type DictationAssistPorts,
   type DictationAssistSettings
 } from './dictation-assist-hooks'
+export {
+  CHUNK_SAMPLES,
+  DEFAULT_MAX_FINITE_PEAK,
+  MAX_QUEUE_SAMPLES,
+  MIN_SPECULATIVE_SAMPLES,
+  SPECULATIVE_SAMPLE_RATE,
+  SpeculativeStreamCoordinator,
+  TAIL_RESERVE_SAMPLES,
+  hasValidFinitePeak,
+  sha256Float32Prefix,
+  type SpeculativeDecoder,
+  type SpeculativeFallbackReason,
+  type SpeculativeFinishResult,
+  type SpeculativeStreamOptions
+} from './speculative-stream'
+export {
+  INITIAL_PREVIEW_DELAY_MS,
+  LivePreviewTranscript,
+  MIN_PREVIEW_DELAY_MS,
+  PREVIEW_DUTY_MULTIPLIER,
+  PREVIEW_WINDOW_SAMPLES,
+  computeNextPreviewDelayMs,
+  groupSubwordTokens,
+  type LivePreviewSnapshot,
+  type PreviewToken,
+  type PreviewWord
+} from './live-preview-transcript'
+export {
+  DEFAULT_ANNOTATION_GAP_SEC,
+  DEFAULT_PARAGRAPH_GAP_SEC,
+  DEFAULT_SENTENCE_GAP_SEC,
+  PauseSegmenter,
+  VAD_FRAME_SIZE,
+  VAD_HOP_SIZE,
+  VAD_NOISE_MULTIPLIER,
+  VAD_SAMPLE_RATE,
+  analyzePreAsrSpeechGate,
+  annotateShortPauses,
+  applyPauseSegmentation,
+  shouldRecoverMissingSegments,
+  type MissingSegmentRecoveryInput,
+  type PauseAnnotationOptions,
+  type PauseSegmentOptions,
+  type PreAsrSpeechGateOptions,
+  type PreAsrSpeechGateResult,
+  type VadSpeechSegment,
+  type WordTiming
+} from './pause-segmenter'
+export {
+  repairCollapsedRuns,
+  repairFragmentedWords,
+  repairSeamCasing
+} from './asr-seam-repair'
+export {
+  ContactsNameIndex,
+  MAX_CONTACTS_NAME_ENTRIES,
+  applySmartAutoLists,
+  createContactsNameIndex,
+  type ContactsNameIndexOptions
+} from './smart-lists'

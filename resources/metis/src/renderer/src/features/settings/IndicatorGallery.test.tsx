@@ -25,17 +25,23 @@ function renderGallery(
   )
 }
 
-describe('IndicatorGallery (R5)', () => {
-  it('renders all 5 presence cards with clean user-facing copy and zero em dashes or codenames', () => {
+describe('IndicatorGallery (V7)', () => {
+  it('renders all 9 presence cards in a 3x3 grid with Test pulse, new toggles, and zero em dashes or codenames', () => {
     const html = renderGallery()
+    expect(INDICATOR_STYLE_CARDS).toHaveLength(9)
     for (const card of INDICATOR_STYLE_CARDS) {
       expect(html).toContain(`data-indicator-card="${card.id}"`)
+      expect(html).toContain(`data-indicator-preview="${card.id}"`)
       expect(html).toContain(card.title)
     }
+    expect(html).toContain('Test pulse')
+    expect(html).toContain('data-indicator-test-pulse')
     expect(html).toContain('Pill layout')
     expect(html).toContain('Follow active window')
     expect(html).toContain('Studio Display')
+    expect(html).toContain('Live preview in pill')
     expect(html).toContain('Meeting edge dock')
+    expect(html).toContain('Meeting notch ears')
     expect(html).toContain('Menu bar activity icon')
     expect(html).not.toMatch(/\u2014/)
     expect(html).not.toMatch(/Obsidian|Jarvis|Vibe Island/)
@@ -86,6 +92,7 @@ describe('IndicatorGallery (R5)', () => {
     expect(html).toContain('Pause media while dictating')
     expect(html).toContain('Audio quality alerts')
     expect(html).toContain('Smart spacing and casing')
+    expect(html).toContain('Smart auto-lists')
     expect(html).toContain('Formatting style')
     expect(html).toContain('Email sign-off')
     expect(html).toContain('Transform highlighted text')

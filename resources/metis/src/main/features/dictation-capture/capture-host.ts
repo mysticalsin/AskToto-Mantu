@@ -30,6 +30,7 @@ import {
   type HudActionKind,
   type HudFailureReason,
   type MeetingEdgeDockState,
+  type MeetingNotchEarsState,
   type MemoryWhisperPayload,
   type PasteHintPayload
 } from '@shared/dictation-hud'
@@ -150,7 +151,16 @@ const FAILURES: Readonly<Record<HudFailureReason, DictationCaptureFailure>> = {
 /** The statuses in which Escape means "cancel this dictation". Once words are going into the field it cannot recall them. */
 const ESCAPE_STATES: ReadonlySet<DictationStatus['state']> = new Set(['starting', 'listening', 'thinking'])
 
-export function createDictationCaptureHost(deps: DictationCaptureHostDeps): DictationCaptureHost {
+export interface ExtendedDictationCaptureHost extends DictationCaptureHost {
+  /** Show or hide the optional Top Notch Meeting Ears strip flanking the camera notch. */
+  sendNotchEars(notchEars: MeetingNotchEarsState | null): void
+  /** Stream live partial words into the Bottom Pill / hover drop menu. */
+  sendPreview(text: string): void
+  /** Dismiss the active HUD presence with a particle poof or fade animation. */
+  sendDismiss(style?: 'poof' | 'fade'): void
+}
+
+export function createDictationCaptureHost(deps: DictationCaptureHostDeps): ExtendedDictationCaptureHost {
   const sealTimeoutMs = deps.sealTimeoutMs ?? SEAL_TIMEOUT_MS
   const openDeadlineMs = deps.openDeadlineMs ?? HUD_OPEN_DEADLINE_MS
   const preDecode = deps.preDecode ?? DICTATION_PRE_DECODE_ENABLED
@@ -551,6 +561,27 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
       }
       if (deps.hud.ready()) deps.hud.send({ type: 'meetingDock', dock: null })
       if (!turn && armTimer === null) deps.hud.hide()
+    },
+
+    sendNotchEars(notchEars: MeetingNotchEarsState | null) {
+      if (disposed) return
+      if (notchEars?.active) {
+        deps.hud.send({ type: 'notchEars', notchEars })
+        deps.hud.show()
+        return
+      }
+      if (deps.hud.ready()) deps.hud.send({ type: 'notchEars', notchEars: null })
+      if (!turn && armTimer === null) deps.hud.hide()
+    },
+
+    sendPreview(text: string) {
+      if (disposed || !deps.hud.ready()) return
+      deps.hud.send({ type: 'preview', text })
+    },
+
+    sendDismiss(style: 'poof' | 'fade' = 'poof') {
+      if (disposed || !deps.hud.ready()) return
+      deps.hud.send({ type: 'dismiss', style })
     },
 
     dispose() {

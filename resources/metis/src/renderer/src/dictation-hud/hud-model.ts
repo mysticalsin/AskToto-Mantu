@@ -85,6 +85,11 @@ export const GLASS_PILL_BARS = 15
 export const CARET_DOTS = 8
 export const SLIT_SEGMENTS = 17
 export const SPINNER_DOTS = 7
+export const CIRCLE_TICKS = 18
+export const SLIVER_DOTS = 5
+export const CHAMFER_INNER_DOTS = 4
+export const CHAMFER_OUTER_DOTS = 6
+export const POOF_PARTICLES = 8
 
 /** Bar heights (0.15..1) from a rolling level history, newest on the right, so the meter reads as a waveform. */
 export function meterBars(history: readonly number[], bars = METER_BARS): number[] {
@@ -131,6 +136,44 @@ export function caretMicroDots(level: number, phase = 0, count = CARET_DOTS): nu
 /** 17 micro-segment intensities (0.18..1) for the 68x3 bottom-bezel hairline slit (R4). */
 export function slitSegments(history: readonly number[], count = SLIT_SEGMENTS): number[] {
   return gaussianWaveformBars(history, count).map((v) => Math.round(Math.min(1, Math.max(0.18, v)) * 100) / 100)
+}
+
+/** 18 radial voice-reactive perimeter tick scales (0.28..1) around the Floating Glass Circle (V3). */
+export function circleRadialTicks(level: number, phase = 0, count = CIRCLE_TICKS): number[] {
+  const energy = Math.min(1, Math.max(0, Number.isFinite(level) ? level : 0))
+  const out: number[] = []
+  for (let i = 0; i < count; i++) {
+    const theta = (i / count) * Math.PI * 2 + phase
+    const harmonic = 0.5 + 0.35 * Math.sin(theta * 3) + 0.15 * Math.cos(theta * 5 - phase)
+    const scale = 0.28 + energy * (0.22 + 0.5 * harmonic)
+    out.push(Math.round(Math.min(1, Math.max(0.28, scale)) * 100) / 100)
+  }
+  return out
+}
+
+/** 5 vertical audio dot intensities (0.2..1) for the Left Margin Sliver (V4). */
+export function sliverDots(history: readonly number[], count = SLIVER_DOTS): number[] {
+  return gaussianWaveformBars(history, count).map((v) => Math.round(Math.min(1, Math.max(0.2, v)) * 100) / 100)
+}
+
+/** Concentric dot-arc intensities (4 inner + 6 outer) for the bottom-left Corner Chamfer (V4). */
+export function chamferArcDots(
+  level: number,
+  phase = 0
+): { readonly inner: number[]; readonly outer: number[] } {
+  const energy = Math.min(1, Math.max(0, Number.isFinite(level) ? level : 0))
+  const build = (count: number, offset: number): number[] => {
+    const out: number[] = []
+    for (let i = 0; i < count; i++) {
+      const wave = 0.5 + 0.5 * Math.sin((i / Math.max(1, count - 1)) * Math.PI + phase + offset)
+      out.push(Math.round((0.35 + energy * (0.25 + 0.4 * wave)) * 100) / 100)
+    }
+    return out
+  }
+  return {
+    inner: build(CHAMFER_INNER_DOTS, 0),
+    outer: build(CHAMFER_OUTER_DOTS, 0.9)
+  }
 }
 
 /** Tabular clock string (`00:00` or `1:02:05`) for the Meeting Screen Edge Dock (R4). */
