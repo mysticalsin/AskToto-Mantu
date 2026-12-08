@@ -1,9 +1,9 @@
 /**
- * Lifecycle wiring for Resonant dictation capabilities (R8, R9, R13, R15, R16).
+ * Lifecycle wiring for dictation assist capabilities (R8, R9, R13, R15, R16).
  *
  * Keeps `src/main/index.ts` and `dictation-memory-wiring.ts` untouched while wiring
  * `ClipRecoveryStore`, `VoiceInsightsStore`, `MediaAutoPauseController`, `AudioHealthMonitor`,
- * and `registerDictationResonantIpc` cleanly from `owner-session-wiring.ts`.
+ * and `registerDictationAssistIpc` cleanly from `owner-session-wiring.ts`.
  */
 import { join } from 'node:path'
 import type { IpcMain } from 'electron'
@@ -13,15 +13,15 @@ import {
   MediaAutoPauseController,
   VoiceInsightsStore,
   decodePcm16Wav,
-  type DictationResonantPorts,
+  type DictationAssistPorts,
   type SurroundingContext
 } from '../features/dictation'
-import { registerDictationResonantIpc } from '../ipc/dictation-resonant-ipc'
+import { registerDictationAssistIpc } from '../ipc/dictation-assist-ipc'
 import type { AuthorizeSender } from '../ipc/sender-auth'
 import { parakeetTranscribe } from '../parakeet'
 import type { SettingsObservation } from '../settings-observation'
 
-export interface DictationResonantWiringDeps {
+export interface DictationAssistWiringDeps {
   readonly ipcMain: Pick<IpcMain, 'handle'>
   readonly authorizeSender: AuthorizeSender
   readonly requireAuth: () => boolean
@@ -34,15 +34,15 @@ export interface DictationResonantWiringDeps {
   readonly readSurrounding?: () => SurroundingContext | null
 }
 
-export interface DictationResonantWiring {
+export interface DictationAssistWiring {
   readonly clipRecovery: ClipRecoveryStore
   readonly voiceInsights: VoiceInsightsStore
   readonly mediaAutoPause: MediaAutoPauseController
   readonly audioHealth: AudioHealthMonitor
-  readonly ports: DictationResonantPorts
+  readonly ports: DictationAssistPorts
 }
 
-export function bootstrapDictationResonant(deps: DictationResonantWiringDeps): DictationResonantWiring {
+export function bootstrapDictationAssist(deps: DictationAssistWiringDeps): DictationAssistWiring {
   const dictationSettings = () => deps.readSettings()?.settings.voiceActions?.dictation
 
   const clipRecovery = new ClipRecoveryStore({
@@ -73,7 +73,7 @@ export function bootstrapDictationResonant(deps: DictationResonantWiringDeps): D
       return parakeetTranscribe(samples, { priority: 'dictation', ...(language ? { language } : {}) })
     })
 
-  registerDictationResonantIpc({
+  registerDictationAssistIpc({
     ipcMain: deps.ipcMain,
     authorizeSender: deps.authorizeSender,
     requireAuth: deps.requireAuth,
@@ -93,7 +93,7 @@ export function bootstrapDictationResonant(deps: DictationResonantWiringDeps): D
     }
   }
 
-  const ports: DictationResonantPorts = {
+  const ports: DictationAssistPorts = {
     mediaAutoPause,
     audioHealth,
     voiceInsights,

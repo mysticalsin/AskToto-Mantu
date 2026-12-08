@@ -16,9 +16,23 @@ import { cleanupDictationText, collapseWhitespace, verifyNoInvention } from './d
 import { isEmptyOrRecognizerSentinel, stripRecognizerMarkers } from './dictation-gate'
 import { resolveLanguage, type ResolvedLanguage } from './dictation-language'
 import { contentUnits, stripFillerUnits } from './dictation-script'
+import { applyLearnedCasing, repairScreenNameSpelling } from './entity-spelling'
+import { applyNumberAndCurrencyStyling } from './number-styling'
+import {
+  FINISHING_BUDGET_MS,
+  guardWordBoundaries,
+  raceFinishingBudget,
+  stripAssistantPreamble,
+  type FinishingBudgetMode
+} from './quality-guard'
+import { applyQuestionInference } from './question-inference'
+import { applySelfCorrections } from './self-correction'
 import { expandSmartLinksAndSnippets } from './smart-links'
 import { applySmartInsertionSpacing, type SurroundingContext } from './smart-spacing'
+import { applySpokenCommands } from './spoken-commands'
 import { applySurfacePolish, resolvePolishLevel, type AppSurface } from './surface-polish'
+
+export { FINISHING_BUDGET_MS, raceFinishingBudget, type FinishingBudgetMode }
 
 export interface DictationRevisions {
   /** The recognizer's text exactly as received. Never altered, never lost. */
@@ -58,6 +72,18 @@ export interface DictationPipelineOptions {
   surrounding?: SurroundingContext
   /** R11: Toggle smart insertion spacing when `surrounding` is provided (defaults to true). */
   smartSpacing?: boolean
+  /** V1: Convert spoken structural commands (`new paragraph`, `new line`, `bullet point`). Opt-in (default: false). */
+  spokenCommands?: boolean
+  /** V2: Apply spoken self-corrections, stutters, and phrase retractions. Opt-in (default: false). */
+  selfCorrections?: boolean
+  /** V3: Infer question marks on high-precision interrogative utterances. Opt-in (default: false). */
+  questionInference?: boolean
+  /** V4: Merge numeric fragments, style currencies, and recompose phone numbers. Opt-in (default: false). */
+  numberStyling?: boolean
+  /** V5: Visible on-screen person names for phonetic spelling alignment. Active when non-empty. */
+  visibleNames?: readonly string[]
+  /** V5: Learned term casing list (`iOS`, `ExCom`, `GraphQL`, `Mantu`, `Métis`). Active when non-empty. */
+  learnedCasing?: readonly string[]
 }
 
 /** Names `formatSpokenNumbers` understands. Any other pinned code is passed through so it is left unwritten. */
@@ -127,8 +153,9 @@ function spokenNumberLanguage(code: string, text: string): string | undefined {
 
 export function runDictationPipeline(raw: string, options: DictationPipelineOptions = {}): DictationPipelineResult {
   if (isEmptyOrRecognizerSentinel(raw)) return { kind: 'dropped', reason: raw.trim() ? 'wrapper' : 'empty' }
+  const knownTerms = collectKnownTerms(options)
   const stripped = stripRecognizerMarkers(raw)
-  const repaired = refineSpoken(stripped, options.refine)
+  const repaired = refineSpoken(stripped, options.refine, knownTerms)
   const language = resolveLanguage(repaired, options.language)
   const spoken = formatSpokenNumbers(repaired, spokenNumberLanguage(language.code, repaired))
   const cleaned = cleanupDictationText(spoken, language.code)
@@ -137,17 +164,63 @@ export function runDictationPipeline(raw: string, options: DictationPipelineOpti
   if (stripFillerUnits(contentUnits(baseCorrected)).length === 0) return { kind: 'dropped', reason: 'silence' }
 
   let corrected = baseCorrected
+  let transformed = false
+
+  // Canonical text-intelligence sequence: self-corrections -> number/currency styling ->
+  // optional surface polish -> spoken commands -> learned casing -> screen-name spelling ->
+  // question inference -> word-boundary integrity guard.
+  if (options.selfCorrections === true) {
+    corrected = applySelfCorrections(corrected)
+    transformed = true
+    if (stripFillerUnits(contentUnits(corrected)).length === 0) {
+      return { kind: 'dropped', reason: 'silence' }
+    }
+  }
+
+  const guardBaseline = corrected
+
+  if (options.numberStyling === true) {
+    corrected = applyNumberAndCurrencyStyling(corrected)
+    transformed = true
+  }
+
   if (options.surface !== undefined || options.polishLevels !== undefined) {
     const surface: AppSurface = options.surface ?? 'default'
     const level = resolvePolishLevel(surface, options.polishLevels)
-    const sourceForPolish = level === 'verbatim' ? spoken : corrected
+    const sourceForPolish = level === 'verbatim' && !transformed ? spoken : corrected
     corrected = applySurfacePolish(sourceForPolish, {
       surface,
       level,
       emailSignOff: options.emailSignOff,
       language: language.code
     })
+    transformed = true
   }
+
+  if (options.spokenCommands === true) {
+    corrected = applySpokenCommands(corrected)
+    transformed = true
+  }
+
+  if (options.learnedCasing && options.learnedCasing.length > 0) {
+    corrected = applyLearnedCasing(corrected, options.learnedCasing)
+    transformed = true
+  }
+
+  if (options.visibleNames && options.visibleNames.length > 0) {
+    corrected = repairScreenNameSpelling(corrected, options.visibleNames)
+    transformed = true
+  }
+
+  if (options.questionInference === true) {
+    corrected = applyQuestionInference(corrected)
+    transformed = true
+  }
+
+  if (transformed && corrected.trim().length > 0) {
+    corrected = guardWordBoundaries(guardBaseline, corrected, knownTerms)
+  }
+
   if ((options.smartLinks && options.smartLinks.length > 0) || (options.voiceSnippets && options.voiceSnippets.length > 0)) {
     corrected = expandSmartLinksAndSnippets(corrected, {
       smartLinks: options.smartLinks,
@@ -161,11 +234,25 @@ export function runDictationPipeline(raw: string, options: DictationPipelineOpti
   return { kind: 'text', text: corrected, revisions: { raw, corrected }, language }
 }
 
-function refineSpoken(text: string, refine: ((text: string) => string) | undefined): string {
+function collectKnownTerms(options: DictationPipelineOptions): readonly string[] | undefined {
+  const learned = options.learnedCasing ?? []
+  const visible = options.visibleNames ?? []
+  if (learned.length === 0 && visible.length === 0) return undefined
+  return [...learned, ...visible]
+}
+
+function refineSpoken(
+  text: string,
+  refine: ((text: string) => string) | undefined,
+  knownTerms: readonly string[] | undefined
+): string {
   if (!refine) return text
   try {
     const refined = refine(text)
-    return typeof refined === 'string' && refined.trim().length > 0 ? refined : text
+    if (typeof refined !== 'string' || refined.trim().length === 0) return text
+    const unwrapped = stripAssistantPreamble(refined, text)
+    if (unwrapped.trim().length === 0) return text
+    return guardWordBoundaries(text, unwrapped, knownTerms)
   } catch {
     return text
   }

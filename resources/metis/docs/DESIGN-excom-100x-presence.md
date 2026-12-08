@@ -1,4 +1,4 @@
-# Design Specification: ExCom 100x Dashboard & Resonant Presence Modes
+# Design Specification: ExCom 100x Dashboard & Presence Modes
 
 This specification extends `DESIGN.md` without modifying frozen contracts (`Hide`, `Island`, `Bar` default `jakub` orb, Coach right-edge ownership, screen-share `setContentProtection(true)`, or `tokens.css` single-source colors).
 
@@ -29,7 +29,7 @@ This specification extends `DESIGN.md` without modifying frozen contracts (`Hide
 
 ---
 
-## 2. Resonant Presence Modes & Voice Capabilities (`R1` - `R16`)
+## 2. Presence Modes & Voice Capabilities (`R1` - `R16`)
 
 All visual tokens live exclusively in `src/renderer/src/tokens.css` (zero raw hex literals outside `tokens.css`). All indicators stay screen-share invisible (`setContentProtection(true)`), click-through unless explicitly hovered/dragged, and respect `prefers-reduced-motion` and `0%` idle CPU budgets.
 

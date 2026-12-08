@@ -38,7 +38,7 @@ describe('IndicatorGallery (R5)', () => {
     expect(html).toContain('Meeting edge dock')
     expect(html).toContain('Menu bar activity icon')
     expect(html).not.toMatch(/\u2014/)
-    expect(html).not.toMatch(/Resonant|Obsidian|Jarvis|Vibe Island/)
+    expect(html).not.toMatch(/Obsidian|Jarvis|Vibe Island/)
   })
 
   it('shows Glass Orb tint/size/opacity controls only when glass is selected and edge side only when edge is selected', () => {
@@ -96,6 +96,6 @@ describe('IndicatorGallery (R5)', () => {
     expect(html).toContain('my calendar (Calendar)')
     expect(html).toContain('intro: Thanks for reaching out.')
     expect(html).not.toMatch(/\u2014/)
-    expect(html).not.toMatch(/Resonant|Obsidian|Jarvis|Vibe Island/)
+    expect(html).not.toMatch(/Obsidian|Jarvis|Vibe Island/)
   })
 })

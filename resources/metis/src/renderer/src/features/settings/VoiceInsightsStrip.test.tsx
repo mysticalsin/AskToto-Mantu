@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_SETTINGS, PublicSettingsSchema, type PublicSettings } from '@shared/ipc'
-import type { VoiceInsightsSummaryView } from '@shared/dictation-resonant'
+import type { VoiceInsightsSummaryView } from '@shared/dictation-assist'
 import { VoiceInsightsStrip, formatTimeSaved } from './VoiceInsightsStrip'
 
 function makeSettings(voiceInsights = true): PublicSettings {

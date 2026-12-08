@@ -33,6 +33,7 @@ function Emit-Snapshot($status, $s) {
     status = $status; pid = $null; bundleId = $null; processStartMs = $null; windowId = $null; role = $null
     subrole = $null; token = $null; secure = $false; editable = $false; terminal = $false; valueHash = $null
     valueLength = $null; valueTooLarge = $false; selection = $null; caretRect = $null
+    beforeCaret = $null; afterCaret = $null; secureInputApp = $null
   }
   if ($null -ne $s) { foreach ($k in @($o.Keys)) { if ($s.ContainsKey($k)) { $o[$k] = $s[$k] } } }
   Emit $o
@@ -377,7 +378,8 @@ function Get-Pattern($element, $pattern) {
 # The field's text and selection through TextPattern (preferred: offsets are coherent) or ValuePattern. Never output.
 function Read-Field($element, [uint32]$fgThreadId = 0) {
   $r = @{
-    text = $null; selection = $null; caretRect = $null; tooLarge = $false; readOnly = $false; hasValue = $false; hasText = $false
+    text = $null; selection = $null; caretRect = $null; beforeCaret = $null; afterCaret = $null
+    tooLarge = $false; readOnly = $false; hasValue = $false; hasText = $false
     textOnly = $false; rangeReadOnly = $false
   }
   $tp = Get-Pattern $element ([System.Windows.Automation.TextPattern]::Pattern)
@@ -417,6 +419,22 @@ function Read-Field($element, [uint32]$fgThreadId = 0) {
       $r.text = $text
     }
   } catch { $r.text = $null; $r.selection = $null }
+  if ($null -ne $r.text -and $null -ne $r.selection) {
+    try {
+      $selLoc = [int]$r.selection.location
+      $selLen = [int]$r.selection.length
+      if ($selLoc -ge 0 -and $selLen -ge 0 -and ($selLoc + $selLen) -le $r.text.Length) {
+        $bStart = [Math]::Max(0, $selLoc - 2)
+        $bCount = $selLoc - $bStart
+        $bSlice = $r.text.Substring($bStart, $bCount)
+        if ($bSlice.Length -le 4) { $r.beforeCaret = $bSlice }
+        $aStart = $selLoc + $selLen
+        $aCount = [Math]::Min(2, $r.text.Length - $aStart)
+        $aSlice = $r.text.Substring($aStart, $aCount)
+        if ($aSlice.Length -le 4) { $r.afterCaret = $aSlice }
+      }
+    } catch { $r.beforeCaret = $null; $r.afterCaret = $null }
+  }
   if ($null -eq $r.caretRect -and $fgThreadId -gt 0) {
     try {
       $guiCaret = [MetisWin]::CaretRect($fgThreadId)
@@ -497,7 +515,8 @@ function Resolve-Focus() {
     role = $role; subrole = $null; token = $token
     secure = [bool]$info.IsPassword
     editable = $false; terminal = [bool]$terminal
-    valueHash = $null; valueLength = $null; valueTooLarge = $false; selection = $null; caretRect = $null; text = $null; opaque = $false
+    valueHash = $null; valueLength = $null; valueTooLarge = $false; selection = $null; caretRect = $null
+    beforeCaret = $null; afterCaret = $null; secureInputApp = $null; text = $null; opaque = $false
     rangeReadOnly = $false
   }
   # A field that names itself a password is secure even when the app does not set IsPassword.
@@ -510,6 +529,8 @@ function Resolve-Focus() {
   $s.valueTooLarge = $f.tooLarge
   $s.selection = $f.selection
   $s.caretRect = $f.caretRect
+  $s.beforeCaret = $f.beforeCaret
+  $s.afterCaret = $f.afterCaret
   if ($null -ne $f.text) {
     $s.text = $f.text
     $s.valueHash = Sha256Hex $f.text
@@ -526,12 +547,19 @@ function Resolve-Focus() {
   if ($info.IsEnabled -and $info.IsKeyboardFocusable -and -not $readOnly -and $reach) { $s.editable = $true }
   if ($s.editable -and -not $s.valueTooLarge -and $null -ne $s.text -and $null -eq $s.selection) {
     $s.selection = @{ location = [int]$s.valueLength; length = 0 }
+    if ($null -eq $s.beforeCaret) {
+      $bStart = [Math]::Max(0, $s.text.Length - 2)
+      $s.beforeCaret = $s.text.Substring($bStart, $s.text.Length - $bStart)
+      $s.afterCaret = ''
+    }
   }
   if ($s.editable -and -not $s.valueTooLarge -and ($null -eq $s.valueHash -or $null -eq $s.selection)) {
     $s.opaque = $true
     $s.valueHash = $OpaqueHash
     $s.valueLength = 0
     $s.selection = @{ location = 0; length = 0 }
+    $s.beforeCaret = $null
+    $s.afterCaret = $null
     $s.text = $null
   }
   return $s

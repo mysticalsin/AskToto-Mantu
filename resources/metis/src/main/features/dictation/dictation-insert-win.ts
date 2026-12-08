@@ -22,6 +22,7 @@
 import type { DictationHostPorts } from './dictation-ports'
 import { winAxHelperClient, winAxHelperPresent } from '../../win-ax-helper'
 import type { AxHelperClient, AxInsertResult } from '../../mac-ax-helper'
+import type { DeliveryStrategyMemory } from './delivery-memory'
 import { createMacDictationPorts, type MacInsertAudit } from './dictation-insert-mac'
 
 export type WinInsertAudit = MacInsertAudit
@@ -75,6 +76,8 @@ export interface WinDictationPortsDeps {
   allowPaste?: () => boolean
   /** Apps where the words are pasted instead of typed. "Never paste" wins over this list. */
   pasteApps?: () => readonly string[]
+  /** Optional per-app delivery strategy memory (V7). */
+  deliveryMemory?: DeliveryStrategyMemory
 }
 
 /**
@@ -105,7 +108,8 @@ export function createWinDictationPorts(deps: WinDictationPortsDeps = {}): Dicta
     now: deps.now,
     audit: deps.audit,
     allowPaste: deps.allowPaste,
-    pasteApps: deps.pasteApps
+    pasteApps: deps.pasteApps,
+    deliveryMemory: deps.deliveryMemory
   })
 }
 

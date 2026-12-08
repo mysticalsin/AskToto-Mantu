@@ -48,11 +48,20 @@ const SnapshotSchema = z.object({
   valueLength: nul(z.number().int().nonnegative()),
   valueTooLarge: z.boolean(),
   selection: nul(z.object({ location: z.number().int().nonnegative(), length: z.number().int().nonnegative() })),
-  caretRect: nul(CaretRectSchema)
+  caretRect: nul(CaretRectSchema),
+  beforeCaret: nul(z.string().max(4)),
+  afterCaret: nul(z.string().max(4)),
+  secureInputApp: nul(z.string().max(80))
 })
 
-export type AxFocusSnapshot = Omit<z.infer<typeof SnapshotSchema>, 'caretRect'> & {
+export type AxFocusSnapshot = Omit<
+  z.infer<typeof SnapshotSchema>,
+  'caretRect' | 'beforeCaret' | 'afterCaret' | 'secureInputApp'
+> & {
   caretRect?: z.infer<typeof CaretRectSchema> | null
+  beforeCaret?: string | null
+  afterCaret?: string | null
+  secureInputApp?: string | null
 }
 
 export const AX_REFUSAL_REASONS = [

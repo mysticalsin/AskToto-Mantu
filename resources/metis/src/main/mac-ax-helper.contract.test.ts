@@ -53,7 +53,10 @@ const snapshotJson = {
   valueLength: 3,
   valueTooLarge: false,
   selection: { location: 3, length: 0 },
-  caretRect: null
+  caretRect: null,
+  beforeCaret: null,
+  afterCaret: null,
+  secureInputApp: null
 }
 const insertJson = {
   outcome: 'verified',
@@ -144,10 +147,21 @@ describe('ax helper gateway (G23)', () => {
       parseAxFocusSnapshot(
         JSON.stringify({
           ...snapshotJson,
-          caretRect: { x: 420, y: 310, width: 2, height: 18, unit: 'dip' }
+          caretRect: { x: 420, y: 310, width: 2, height: 18, unit: 'dip' },
+          beforeCaret: ', ',
+          afterCaret: 'at',
+          secureInputApp: '1Password'
         })
       )
-    ).toMatchObject({ caretRect: { x: 420, y: 310, width: 2, height: 18, unit: 'dip' } })
+    ).toMatchObject({
+      caretRect: { x: 420, y: 310, width: 2, height: 18, unit: 'dip' },
+      beforeCaret: ', ',
+      afterCaret: 'at',
+      secureInputApp: '1Password'
+    })
+    // Reject unbounded surrounding text (>4 chars) so field text can never cross
+    expect(parseAxFocusSnapshot(JSON.stringify({ ...snapshotJson, beforeCaret: '12345' }))).toBeNull()
+    expect(parseAxFocusSnapshot(JSON.stringify({ ...snapshotJson, afterCaret: '12345' }))).toBeNull()
     expect(
       parseAxInsert(
         JSON.stringify({
@@ -243,12 +257,15 @@ describe('metis-mac-helper ax-*: privacy and safety by construction (G23)', () =
     const resolve = block('func resolveFocusedElement')
     expect(resolve).toMatch(/kAXSecureTextFieldSubrole/)
     expect(resolve).toMatch(/IsSecureEventInputEnabled\(\)/)
-    // The value and the selection are read only inside the not-secure branch.
+    // The value, selection, and bounded 2-char surrounding slice are read only inside the not-secure branch.
     const branch = resolve.slice(resolve.indexOf('if !secure {'))
     expect(branch).toMatch(/kAXValueAttribute/)
+    expect(branch).toMatch(/axSurroundingChars/)
     expect(resolve.slice(0, resolve.indexOf('if !secure {'))).not.toMatch(
-      /kAXValueAttribute as String\) as\? String|kAXSelectedTextRangeAttribute/
+      /kAXValueAttribute as String\) as\? String|kAXSelectedTextRangeAttribute|axSurroundingChars/
     )
+    expect(swift).toMatch(/IOConsoleUsers/)
+    expect(swift).toMatch(/kCGSSessionSecureInputPID/)
   })
 
   it('compare-and-insert: re-resolves, refuses secure first, and compares process, window, element, value and selection', () => {

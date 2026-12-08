@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { DICTATION_STATUS_MESSAGE_MAX, DictationStatusSchema } from '@shared/dictation-status'
-import { DICTATION_REASON_COPY, toDictationStatus } from './dictation-status'
+import { DICTATION_REASON_COPY, formatSecureInputMessage, toDictationStatus } from './dictation-status'
 import type { DictationReason, DictationSnapshot } from './dictation-session'
 
 // Typed as the full union so a new DictationReason without copy fails to compile here as well as at the table.
@@ -145,5 +145,37 @@ describe('dictation sleep and lock copy (FA-07)', () => {
     })
     expect(mistyped.message).toBeNull()
     expect(JSON.stringify(mistyped)).not.toMatch(/\bmac\b/i)
+  })
+})
+
+describe('secure input app attribution copy (V8)', () => {
+  it('names the blocking app cleanly when Secure Event Input reports one', () => {
+    const status = toDictationStatus({
+      revision: 3,
+      state: 'failed',
+      turnId: null,
+      reason: 'secure_field',
+      enabled: true,
+      shortcut: 'running',
+      secureInputApp: '1Password'
+    })
+    expect(status.message).toBe("Secure input is active in 1Password, so Métis didn't type.")
+    expect(DictationStatusSchema.safeParse(status).success).toBe(true)
+    expect(JSON.stringify(status)).not.toContain('secureInputApp')
+  })
+
+  it('suggests lock and unlock when loginwindow holds Secure Event Input', () => {
+    const status = toDictationStatus({
+      revision: 4,
+      state: 'failed',
+      turnId: null,
+      reason: 'secure_field',
+      enabled: true,
+      shortcut: 'running',
+      secureInputApp: 'loginwindow'
+    })
+    expect(status.message).toBe('Secure input is locked by loginwindow. Lock and unlock your screen to clear it.')
+    expect(DictationStatusSchema.safeParse(status).success).toBe(true)
+    expect(formatSecureInputMessage('   ')).toBeNull()
   })
 })

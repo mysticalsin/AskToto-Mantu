@@ -24,11 +24,7 @@ import { stripRecognizerMarkers } from './dictation-gate'
 import type { DictationMemorySink } from './dictation-memory'
 import { runDictationPipeline, type DictationRevisions } from './dictation-pipeline'
 import type { BoundTarget, DictationHostPorts, DictationInsertionResult, DictationTargetObservation } from './dictation-ports'
-import {
-  createResonantTurnContext, resonantOnAudioFrame, resonantOnDelivered,
-  resonantOnListening, resonantOnTurnEnded, resonantPipelineOptions,
-  type DictationResonantPorts, type ResonantTurnContext
-} from './dictation-resonant-hooks'
+import { assistOnAudioFrame, assistOnDelivered, assistOnListening, assistOnTurnEnded, assistPipelineOptions, createAssistTurnContext, type AssistTurnContext, type DictationAssistPorts } from './dictation-assist-hooks'
 import type { AudioHealthMetrics } from './audio-health'
 import {
   isRescuable,
@@ -52,6 +48,8 @@ export interface DictationSnapshot {
   readonly enabled: boolean
   /** Whether the dictation key can do anything right now (see DICTATION_SHORTCUT_STATES). */
   readonly shortcut: DictationShortcut
+  /** Optional app name when macOS Secure Event Input blocks dictation. */
+  readonly secureInputApp?: string | null
 }
 
 export type DictationAuditPhase = 'started' | 'refused' | 'cancelled' | 'finished'
@@ -104,8 +102,8 @@ export interface DictationSessionDeps {
   memory?: DictationMemorySink
   /** Rescue port when recognized words cannot be typed; never called for secure/uncertain writes. */
   rescue?: { copy(text: string): boolean }
-  /** Optional Resonant ports (media auto-pause, audio health, smart spacing, surface polish, clip recovery, insights). */
-  resonant?: DictationResonantPorts
+  /** Optional assist ports (media auto-pause, audio health, smart spacing, surface polish, clip recovery, insights). */
+  assist?: DictationAssistPorts
   /** Called once a target is bound for a turn (carries optional caretRect for Caret Dot placement). */
   onTargetBound?(bound: BoundTarget): void
   /** Called when direct insertion fell back to rescue copy (`copied_instead`). */
@@ -125,7 +123,7 @@ interface Turn {
   /** A stop arrived while the target was still being bound: nothing was opened, so nothing is sealed. */
   stopRequested: boolean
   lease: DictationLease | null
-  resonantCtx: ResonantTurnContext | null
+  assistCtx: AssistTurnContext | null
 }
 
 /** Guard operation ids (`dictation:N`, reset each launch) remembered for the drafts it keeps after their turn ended. */
@@ -140,6 +138,7 @@ export class DictationSession {
   #stopping = false
   #state: DictationUiState = 'off'
   #reason: DictationReason | null = null
+  #secureInputApp: string | null = null
   #turnIdShown: string | null = null
   #revision = 0
   #snapshot: DictationSnapshot
@@ -190,7 +189,7 @@ export class DictationSession {
   /** Feed a 16kHz PCM frame into the optional AudioHealthMonitor while a turn is listening. */
   onAudioFrame(samples: Float32Array): AudioHealthMetrics | null {
     if (this.#disposed || this.#turn?.phase !== 'listening') return null
-    return resonantOnAudioFrame(this.deps.resonant, samples)
+    return assistOnAudioFrame(this.deps.assist, samples)
   }
 
   /** The key watcher changed state (started, held back, lost, gave up): push a fresh status. */
@@ -400,7 +399,7 @@ export class DictationSession {
     const piped = runDictationPipeline(text, {
       language: turn.language,
       refine: refined === undefined ? undefined : () => refined,
-      ...resonantPipelineOptions(this.deps.resonant, turn.resonantCtx)
+      ...assistPipelineOptions(this.deps.assist, turn.assistCtx)
     })
     if (piped.kind === 'text') {
       this.#revisions.set(turn.id, piped.revisions)
@@ -456,7 +455,7 @@ export class DictationSession {
       claimed: false,
       stopRequested: false,
       lease: null,
-      resonantCtx: null
+      assistCtx: null
     }
     this.#turn = turn
     this.#set('starting', null)
@@ -481,7 +480,7 @@ export class DictationSession {
       return
     }
     if (observation.kind !== 'target') {
-      this.#refuse(reasonForUnavailable(observation.reason))
+      this.#refuse(reasonForUnavailable(observation.reason), observation.secureInputApp)
       return
     }
     const targetReason = reasonForTarget(observation.target)
@@ -510,9 +509,9 @@ export class DictationSession {
       return
     }
     turn.phase = 'listening'
-    turn.resonantCtx = createResonantTurnContext(turn.id, this.deps.now(), observation.target, turn.language)
+    turn.assistCtx = createAssistTurnContext(turn.id, this.deps.now(), observation.target, turn.language, observation.surrounding)
     this.deps.onTargetBound?.(observation)
-    resonantOnListening(this.deps.resonant, turn.resonantCtx)
+    assistOnListening(this.deps.assist, turn.assistCtx)
     this.#audit('started')
     this.#set('listening', null)
     this.deps.push.begin({ turnId: turn.id, maxMs: VOICE_TURN_MAX_MS, purpose: 'dictation' })
@@ -644,7 +643,7 @@ export class DictationSession {
     }
     if (verified) {
       this.#journal((sink) => sink.inserted(turn.id, piped.text))
-      resonantOnDelivered(this.deps.resonant, turn.resonantCtx, piped.text, this.deps.now())
+      assistOnDelivered(this.deps.assist, turn.assistCtx, piped.text, this.deps.now())
       this.#audit('finished')
       this.#endTurn()
       this.#flash(null, 'done')
@@ -682,10 +681,10 @@ export class DictationSession {
   }
 
   /** The turn never opened a microphone: say why, mint nothing further, free the slot. */
-  #refuse(reason: DictationReason): void {
+  #refuse(reason: DictationReason, secureInputApp?: string | null): void {
     this.#audit('refused', { reason })
     this.#endTurn()
-    this.#flash(reason)
+    this.#flash(reason, 'failed', secureInputApp)
   }
 
   /**
@@ -722,16 +721,16 @@ export class DictationSession {
     this.#turn = null
     if (ended) {
       this.#journal((sink) => sink.turnEnded(ended.id))
-      resonantOnTurnEnded(this.deps.resonant)
+      assistOnTurnEnded(this.deps.assist)
     }
     this.#clearCap()
     this.#clearWatchdog()
     this.deps.activation.revoke()
   }
 
-  #flash(reason: DictationReason | null, state: 'failed' | 'done' = 'failed'): void {
+  #flash(reason: DictationReason | null, state: 'failed' | 'done' = 'failed', secureInputApp?: string | null): void {
     this.#clearFlash()
-    this.#set(state, reason)
+    this.#set(state, reason, secureInputApp ?? null)
     this.#flashTimer = setTimeout(() => {
       this.#flashTimer = null
       if ((this.#state === 'failed' || this.#state === 'done') && !this.#turn) this.#set('idle', null)
@@ -770,9 +769,10 @@ export class DictationSession {
     }
   }
 
-  #set(state: DictationUiState, reason: DictationReason | null): void {
+  #set(state: DictationUiState, reason: DictationReason | null, secureInputApp: string | null = null): void {
     this.#state = state
     this.#reason = reason
+    this.#secureInputApp = reason === 'secure_field' && secureInputApp ? secureInputApp : null
     this.#turnIdShown = this.#turn?.id ?? null
     this.#snapshot = this.#build()
     try {
@@ -790,7 +790,8 @@ export class DictationSession {
       turnId: this.#turnIdShown,
       reason: this.#reason,
       enabled: this.#enabled,
-      shortcut: this.#enabled ? (this.deps.shortcut?.() ?? 'running') : 'off'
+      shortcut: this.#enabled ? (this.deps.shortcut?.() ?? 'running') : 'off',
+      ...(this.#secureInputApp ? { secureInputApp: this.#secureInputApp } : {})
     }
   }
 }

@@ -24,6 +24,7 @@ import {
   type AxRefusalReason
 } from '../../mac-ax-helper'
 import { macHelperPresent } from '../../mac-helper'
+import { createDeliveryStrategyMemory, type DeliveryStrategyMemory } from './delivery-memory'
 import type {
   DictationHostPorts,
   DictationInsertionPort,
@@ -69,6 +70,8 @@ export interface MacDictationPortsDeps {
    * absent means none. The "never paste" choice (`allowPaste` false) wins over this list.
    */
   pasteApps?: () => readonly string[]
+  /** Optional per-app delivery strategy LRU cache (V7). Defaults to a fresh instance per ports adapter. */
+  deliveryMemory?: DeliveryStrategyMemory
 }
 
 const fnv32 = (text: string): number => {
@@ -117,7 +120,13 @@ export function targetFromSnapshot(snapshot: AxFocusSnapshot | null, observedAtM
   if (snapshot.status === 'permission') return { kind: 'unavailable', reason: 'permission' }
   if (snapshot.status === 'no_focus') return { kind: 'unavailable', reason: 'no_focus' }
   // A secure field is never bound, whatever else the snapshot says.
-  if (snapshot.secure) return { kind: 'unavailable', reason: 'secure_field' }
+  if (snapshot.secure) {
+    return {
+      kind: 'unavailable',
+      reason: 'secure_field',
+      ...(snapshot.secureInputApp ? { secureInputApp: snapshot.secureInputApp } : {})
+    }
+  }
   const { pid, bundleId, processStartMs, windowId, token, valueHash, valueLength, selection } = snapshot
   if (
     pid === null ||
@@ -145,7 +154,16 @@ export function targetFromSnapshot(snapshot: AxFocusSnapshot | null, observedAtM
     secure: false,
     observedAtMs
   }
-  return { kind: 'target', target, ...(snapshot.caretRect ? { caretRect: snapshot.caretRect } : {}) }
+  const surrounding =
+    typeof snapshot.beforeCaret === 'string' || typeof snapshot.afterCaret === 'string'
+      ? { before: snapshot.beforeCaret ?? '', after: snapshot.afterCaret ?? '' }
+      : undefined
+  return {
+    kind: 'target',
+    target,
+    ...(snapshot.caretRect ? { caretRect: snapshot.caretRect } : {}),
+    ...(surrounding ? { surrounding } : {})
+  }
 }
 
 type HelperRequest = Parameters<AxHelperClient['insert']>[0]
@@ -196,6 +214,7 @@ export function createMacDictationPorts(deps: MacDictationPortsDeps = {}): Dicta
   const platform = deps.platform ?? process.platform
   const now = deps.now ?? Date.now
   const present = deps.helperPresent ?? (() => macHelperPresent(platform))
+  const deliveryMemory = deps.deliveryMemory ?? createDeliveryStrategyMemory()
   const usable = (): boolean => platform === (deps.expectedPlatform ?? 'darwin') && present()
   const audit = (detail: MacInsertAudit): void => {
     try {
@@ -237,12 +256,15 @@ export function createMacDictationPorts(deps: MacDictationPortsDeps = {}): Dicta
     async insert(request: DictationInsertRequest): Promise<DictationInsertionResult> {
       if (!usable()) return { outcome: 'unsupported' }
       const allowPaste = deps.allowPaste?.() ?? true
-      let preferPaste = false
+      const targetKey = { appId: request.args.target.appId }
+      let explicitPreferPaste = false
       try {
-        preferPaste = allowPaste && pasteInsteadForApp(deps.pasteApps?.() ?? [], request.args.target.appId)
+        explicitPreferPaste = allowPaste && pasteInsteadForApp(deps.pasteApps?.() ?? [], request.args.target.appId)
       } catch {
         /* an unreadable rule means type */
       }
+      const memoryPreferPaste = allowPaste && !explicitPreferPaste && deliveryMemory.shouldPreferPaste(targetKey)
+      const preferPaste = explicitPreferPaste || memoryPreferPaste
       const helperRequest = helperRequestFor(request, allowPaste, preferPaste)
       if (helperRequest === null) {
         auditOnly({ kind: 'refused', reason: 'target_changed' }, request, null)
@@ -255,6 +277,7 @@ export function createMacDictationPorts(deps: MacDictationPortsDeps = {}): Dicta
         result = null
       }
       if (result === null) {
+        if (memoryPreferPaste) deliveryMemory.recordOutcome(targetKey, 'paste_failed')
         // The helper died, timed out or answered nonsense after it may have written. Never retried, never verified.
         audit({
           outcome: 'inserted_unverified',
@@ -270,15 +293,22 @@ export function createMacDictationPorts(deps: MacDictationPortsDeps = {}): Dicta
       // A write may have reached the application even though the helper then refused or gave up: that is never a
       // "nothing happened" receipt (a retry would insert twice).
       if (result.attempted && (outcome.kind === 'refused' || result.outcome === 'unsupported')) {
+        if (memoryPreferPaste) deliveryMemory.recordOutcome(targetKey, 'paste_failed')
         return { outcome: 'uncertain', evidenceId: 'ax:attempted' }
       }
       if (outcome.kind === 'refused') {
+        if (memoryPreferPaste) deliveryMemory.recordOutcome(targetKey, 'paste_failed')
         return outcome.reason === 'unsupported'
           ? { outcome: 'unsupported' }
           : { outcome: 'no_effect', evidenceId: `ax:refused:${outcome.reason}` }
       }
-      if (outcome.kind === 'inserted_unverified')
+      if (outcome.kind === 'inserted_unverified') {
+        if (!result.terminal) {
+          if (outcome.method === 'ax') deliveryMemory.recordOutcome(targetKey, 'ax_ignored')
+          else if (outcome.method === 'paste') deliveryMemory.recordOutcome(targetKey, 'paste_failed')
+        }
         return { outcome: 'uncertain', evidenceId: `ax:unverified:${outcome.method}` }
+      }
       // A verified claim must name exactly the text this adapter expects the helper to have written: the dictated text,
       // or, when the helper reports making it inert, that text after the sink's own transform (trailing blanks trimmed for
       // a terminal only). Any other hash is not a verified insertion.
@@ -292,6 +322,13 @@ export function createMacDictationPorts(deps: MacDictationPortsDeps = {}): Dicta
       // against). A terminal sink that rewrote the dictation did not insert the draft verbatim: that is never a verified
       // receipt for the original draft, so it settles uncertain and the session journals nothing.
       if (expected !== request.args.textHash) return { outcome: 'uncertain', evidenceId: 'ax:inert-not-verbatim' }
+      if (!result.terminal) {
+        if (outcome.method === 'ax') {
+          deliveryMemory.recordOutcome(targetKey, 'ax_succeeded')
+        } else if (outcome.method === 'paste') {
+          deliveryMemory.recordOutcome(targetKey, memoryPreferPaste ? 'paste_succeeded' : 'ax_ignored')
+        }
+      }
       return {
         outcome: 'verified',
         receipt: {

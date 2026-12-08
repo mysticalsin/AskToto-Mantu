@@ -111,7 +111,10 @@ describe('the script speaks the macOS helper JSON (G24 parity)', () => {
     valueLength: 3,
     valueTooLarge: false,
     selection: { location: 3, length: 0 },
-    caretRect: null
+    caretRect: null,
+    beforeCaret: null,
+    afterCaret: null,
+    secureInputApp: null
   }
 
   it('accepts a Windows snapshot and a permission/no_focus answer with null fields', () => {

@@ -1,6 +1,6 @@
 import type { IpcRenderer } from 'electron'
 import {
-  DICTATION_RESONANT_IPC,
+  DICTATION_ASSIST_IPC,
   EMPTY_VOICE_INSIGHTS,
   RecoverableClipListSchema,
   RetranscribeClipReplySchema,
@@ -12,24 +12,24 @@ import {
   type TransformSelectionReply,
   type TransformSelectionRequest,
   type VoiceInsightsSummaryView
-} from '../shared/dictation-resonant'
+} from '../shared/dictation-assist'
 
-export interface DictationResonantPreloadApi {
+export interface DictationAssistPreloadApi {
   listRecoverableClips(): Promise<RecoverableClipList>
   retranscribeLastClip(req?: RetranscribeClipRequest): Promise<RetranscribeClipReply>
   getVoiceInsights(): Promise<VoiceInsightsSummaryView>
   transformSelection(req: TransformSelectionRequest): Promise<TransformSelectionReply>
 }
 
-export function createDictationResonantPreloadApi(ipc: Pick<IpcRenderer, 'invoke'>): {
-  dictationResonant: DictationResonantPreloadApi
+export function createDictationAssistPreloadApi(ipc: Pick<IpcRenderer, 'invoke'>): {
+  dictationAssist: DictationAssistPreloadApi
 } {
   return {
-    dictationResonant: {
+    dictationAssist: {
       async listRecoverableClips() {
         try {
           const parsed = RecoverableClipListSchema.safeParse(
-            await ipc.invoke(DICTATION_RESONANT_IPC.listRecoverableClips)
+            await ipc.invoke(DICTATION_ASSIST_IPC.listRecoverableClips)
           )
           return parsed.success ? parsed.data : { clips: [] }
         } catch {
@@ -39,7 +39,7 @@ export function createDictationResonantPreloadApi(ipc: Pick<IpcRenderer, 'invoke
       async retranscribeLastClip(req = {}) {
         try {
           const parsed = RetranscribeClipReplySchema.safeParse(
-            await ipc.invoke(DICTATION_RESONANT_IPC.retranscribeLastClip, req)
+            await ipc.invoke(DICTATION_ASSIST_IPC.retranscribeLastClip, req)
           )
           return parsed.success ? parsed.data : { ok: false, clipId: '', reason: 'invalid_reply' }
         } catch {
@@ -49,7 +49,7 @@ export function createDictationResonantPreloadApi(ipc: Pick<IpcRenderer, 'invoke
       async getVoiceInsights() {
         try {
           const parsed = VoiceInsightsSummarySchema.safeParse(
-            await ipc.invoke(DICTATION_RESONANT_IPC.getVoiceInsights)
+            await ipc.invoke(DICTATION_ASSIST_IPC.getVoiceInsights)
           )
           return parsed.success ? parsed.data : EMPTY_VOICE_INSIGHTS
         } catch {
@@ -59,7 +59,7 @@ export function createDictationResonantPreloadApi(ipc: Pick<IpcRenderer, 'invoke
       async transformSelection(req) {
         try {
           const parsed = TransformSelectionReplySchema.safeParse(
-            await ipc.invoke(DICTATION_RESONANT_IPC.transformSelection, req)
+            await ipc.invoke(DICTATION_ASSIST_IPC.transformSelection, req)
           )
           return parsed.success
             ? parsed.data

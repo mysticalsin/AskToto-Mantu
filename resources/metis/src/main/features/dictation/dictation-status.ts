@@ -40,9 +40,28 @@ export const DICTATION_REASON_COPY: Readonly<Record<DictationReason, string>> = 
   copied_instead: "Métis couldn't type here, so your words are copied. Paste them where you want them."
 }
 
+/** Build a bounded, safe refusal sentence when macOS Secure Event Input attributes a blocking app. */
+export function formatSecureInputMessage(appName: string): string | null {
+  const cleaned = appName
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2014\u2013]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 48)
+  if (!cleaned) return null
+  if (cleaned.toLowerCase().includes('loginwindow')) {
+    return 'Secure input is locked by loginwindow. Lock and unlock your screen to clear it.'
+  }
+  const msg = `Secure input is active in ${cleaned}, so Métis didn't type.`
+  return msg.length <= DICTATION_STATUS_MESSAGE_MAX ? msg : null
+}
+
 /** The renderer-facing status for a session snapshot. The turn id and the raw reason stay in main. */
 export function toDictationStatus(snapshot: DictationSnapshot): DictationStatus {
-  const copy = snapshot.reason === null ? null : (DICTATION_REASON_COPY[snapshot.reason] ?? null)
+  const secureCopy =
+    snapshot.reason === 'secure_field' && snapshot.secureInputApp
+      ? formatSecureInputMessage(snapshot.secureInputApp)
+      : null
+  const copy = secureCopy ?? (snapshot.reason === null ? null : (DICTATION_REASON_COPY[snapshot.reason] ?? null))
   return {
     revision: snapshot.revision,
     state: snapshot.state,

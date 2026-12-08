@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Clock, Flame, Gauge, Sparkles } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
-import { EMPTY_VOICE_INSIGHTS, type VoiceInsightsSummaryView } from '@shared/dictation-resonant'
+import { EMPTY_VOICE_INSIGHTS, type VoiceInsightsSummaryView } from '@shared/dictation-assist'
 import { totoMembers } from '../../components/voice/use-bridge-state'
 
 export type VoiceInsightsPeriod = 'today' | 'last7d' | 'last30d'
 
-interface ResonantBridge {
+interface AssistBridge {
   getVoiceInsights(): Promise<VoiceInsightsSummaryView>
 }
 
@@ -16,8 +16,8 @@ const PERIOD_LABELS: ReadonlyArray<readonly [VoiceInsightsPeriod, string]> = [
   ['last30d', '30d']
 ]
 
-function resonantBridge(): ResonantBridge | null {
-  const bridge = totoMembers().dictationResonant as ResonantBridge | undefined
+function assistBridge(): AssistBridge | null {
+  const bridge = totoMembers().dictationAssist as AssistBridge | undefined
   return bridge && typeof bridge.getVoiceInsights === 'function' ? bridge : null
 }
 
@@ -49,7 +49,7 @@ export function VoiceInsightsStrip({ settings, initialSummary }: VoiceInsightsSt
 
   useEffect(() => {
     if (!enabled || initialSummary) return
-    const bridge = resonantBridge()
+    const bridge = assistBridge()
     if (!bridge) return
     let cancelled = false
     void bridge

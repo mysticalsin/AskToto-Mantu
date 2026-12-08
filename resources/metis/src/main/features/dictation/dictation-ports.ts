@@ -24,12 +24,17 @@ export interface BoundTarget {
   readonly kind: 'target'
   readonly target: DictationTarget
   readonly caretRect?: DictationCaretRect | null
+  readonly surrounding?: { readonly before: string; readonly after: string } | null
 }
 
 export type DictationTargetObservation =
   /** A fresh snapshot of the focused field (`observedAtMs` is the observation time, not a cached one). */
   | BoundTarget
-  | { readonly kind: 'unavailable'; readonly reason: DictationTargetUnavailable }
+  | {
+      readonly kind: 'unavailable'
+      readonly reason: DictationTargetUnavailable
+      readonly secureInputApp?: string | null
+    }
 
 /** The focused app and field fingerprint, observed by a trusted OS adapter (G23, G24). */
 export interface DictationTargetSource {

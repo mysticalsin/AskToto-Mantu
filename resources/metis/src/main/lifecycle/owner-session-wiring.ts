@@ -34,8 +34,8 @@ import { dustConversationState } from '../llm/dust-conversation-state'
 import { bootstrapDataRights } from './data-rights-wiring'
 import { createProductionDataRights } from './data-rights-host'
 import { bootstrapDictationMemory } from './dictation-memory-wiring'
-import { bootstrapDictationResonant } from './dictation-resonant-wiring'
-import { installDictationResonant } from '../features/dictation'
+import { bootstrapDictationAssist } from './dictation-assist-wiring'
+import { installDictationAssist } from '../features/dictation'
 import { bootstrapUserMemory } from './user-memory-wiring'
 import { bootstrapMeetingRecord } from './meeting-record-wiring'
 import { bootstrapMeetingAudio } from './meeting-audio-wiring'
@@ -223,22 +223,22 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
     audit: (record) => auditLog('dictation.memory', { ...record }),
     onWillQuit: (listener) => subscribeWillQuit(listener)
   })
-  const dictationResonant = bootstrapDictationResonant({
+  const dictationAssist = bootstrapDictationAssist({
     ipcMain,
     authorizeSender,
     requireAuth: () => requireAuth(),
     userDataPath: () => app.getPath('userData'),
     readSettings: getPublishedSettingsObservation
   })
-  installDictationResonant(dictationResonant)
+  installDictationAssist(dictationAssist)
   ownerSession.onRevoked((_ref, reason) => {
-    void dictationResonant.mediaAutoPause.resumeIfPaused().catch(() => undefined)
-    dictationResonant.audioHealth.reset()
-    if (reason === 'sign-out' || reason === 'quit') installDictationResonant(null)
+    void dictationAssist.mediaAutoPause.resumeIfPaused().catch(() => undefined)
+    dictationAssist.audioHealth.reset()
+    if (reason === 'sign-out' || reason === 'quit') installDictationAssist(null)
   })
   subscribeWillQuit(() => {
-    void dictationResonant.mediaAutoPause.resumeIfPaused().catch(() => undefined)
-    installDictationResonant(null)
+    void dictationAssist.mediaAutoPause.resumeIfPaused().catch(() => undefined)
+    installDictationAssist(null)
   })
   ensureDefaultAsrVocabularyProvider()
   // G53: real files a turn produced, by artifactId; the registry is the seam producers (export, tools) register into.

@@ -54,8 +54,9 @@ import { onCorrectionLearned } from './dictation-dictionary-changed'
 import { currentDictationMemory } from './dictation-memory-registry'
 import type { DictationMemory, DictationMemorySink } from './dictation-memory'
 import { encodePcm16Wav } from './dictation-pcm-wav'
-import type { DictationResonantPorts } from './dictation-resonant-hooks'
-import { currentDictationResonant, type DictationResonantBundle } from './dictation-resonant-registry'
+import type { DictationAssistPorts } from './dictation-assist-hooks'
+import { currentDictationAssist, type DictationAssistBundle } from './dictation-assist-registry'
+import type { SurroundingContext } from './smart-spacing'
 import { UNSUPPORTED_DICTATION_PORTS, type DictationHostPorts } from './dictation-ports'
 import { DICTATION_STATUS_IPC, type DictationShortcut, type DictationStatus } from '@shared/dictation-status'
 import { toDictationStatus } from './dictation-status'
@@ -132,8 +133,8 @@ export interface DictationRuntimeDeps {
    * builds it runs after this runtime exists. Defaults to the process's installed memory; null journals nothing.
    */
   memory?(): DictationMemory | null
-  /** Optional Resonant bundle seam (R8, R9, R15, R16). Defaults to `currentDictationResonant()`. */
-  resonant?(): DictationResonantBundle | null
+  /** Optional dictation assist bundle seam (R8, R9, R15, R16). Defaults to `currentDictationAssist()`. */
+  assist?(): DictationAssistBundle | null
   now?(): number
   newTurnId?(): string
   audit?(phase: DictationAuditPhase, detail?: { reason?: string }): void
@@ -299,11 +300,12 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     holdMicSlot(previous)
   }
   const memory = deps.memory ?? currentDictationMemory
-  const resonantBundle = deps.resonant ?? currentDictationResonant
+  const assistBundle = deps.assist ?? currentDictationAssist
   const MAX_RECOVERY_SAMPLES = Math.floor(((HUD_MAX_TURN_MS + HUD_ARM_AUDIO_MS) / 1000) * HUD_SAMPLE_RATE)
   let turnPcmChunks: Float32Array[] = []
   let turnPcmSamples = 0
   let lastWarningKind: AudioHealthWarning['kind'] | null = null
+  let boundSurrounding: SurroundingContext | null = null
   const clearTurnAudio = (): void => {
     for (const chunk of turnPcmChunks) chunk.fill(0)
     turnPcmChunks = []
@@ -328,16 +330,16 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     if (warning === 'silent') return { kind: 'low-snr', message: 'Mic is very quiet' }
     return null
   }
-  const resonantPorts: DictationResonantPorts = {
+  const assistPorts: DictationAssistPorts = {
     mediaAutoPause: {
       pauseIfPlaying: () =>
-        resonantBundle()?.mediaAutoPause.pauseIfPlaying() ?? Promise.resolve({ paused: false, targets: [] }),
+        assistBundle()?.mediaAutoPause.pauseIfPlaying() ?? Promise.resolve({ paused: false, targets: [] }),
       resumeIfPaused: () =>
-        resonantBundle()?.mediaAutoPause.resumeIfPaused() ?? Promise.resolve({ resumed: false, targets: [] })
+        assistBundle()?.mediaAutoPause.resumeIfPaused() ?? Promise.resolve({ resumed: false, targets: [] })
     },
     audioHealth: {
       analyzeFrame: (samples) => {
-        const monitor = resonantBundle()?.audioHealth
+        const monitor = assistBundle()?.audioHealth
         if (!monitor) {
           return { peak: 0, truePeakDb: -120, rmsDb: -120, clipRatio: 0, noiseFloorDb: -70, snrDb: 0, silentMs: 0, warning: null }
         }
@@ -345,12 +347,12 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
       },
       reset: () => {
         lastWarningKind = null
-        resonantBundle()?.audioHealth.reset()
+        assistBundle()?.audioHealth.reset()
         capture?.sendAudioWarning?.(null)
       }
     },
     onAudioHealth: (metrics) => {
-      if (!resonantBundle()) return
+      if (!assistBundle()) return
       const mapped = hudWarningFor(metrics.warning)
       const nextKind = mapped?.kind ?? null
       if (nextKind === lastWarningKind) return
@@ -358,16 +360,16 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
       capture?.sendAudioWarning?.(mapped)
     },
     voiceInsights: {
-      recordUtterance: (record) => resonantBundle()?.voiceInsights.recordUtterance(record) ?? Promise.resolve(false)
+      recordUtterance: (record) => assistBundle()?.voiceInsights.recordUtterance(record) ?? Promise.resolve(false)
     },
     clipRecovery: {
       beginCapture: (id, meta, audioBuffer) =>
-        resonantBundle()?.clipRecovery.beginCapture(id, meta, audioBuffer) ?? Promise.resolve({ ok: false }),
+        assistBundle()?.clipRecovery.beginCapture(id, meta, audioBuffer) ?? Promise.resolve({ ok: false }),
       completeCapture: (id, details) =>
-        resonantBundle()?.clipRecovery.completeCapture(id, details) ?? Promise.resolve({ ok: false })
+        assistBundle()?.clipRecovery.completeCapture(id, details) ?? Promise.resolve({ ok: false })
     },
     readTurnAudio: () => (dictation()?.clipRecovery !== false ? takeTurnWav() : undefined),
-    readSurrounding: () => resonantBundle()?.ports.readSurrounding?.() ?? null,
+    readSurrounding: () => boundSurrounding ?? assistBundle()?.ports.readSurrounding?.() ?? null,
     readSettings: () => {
       const d = dictation()
       if (!d) return undefined
@@ -488,9 +490,10 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
             })
           : UNSUPPORTED_DICTATION_PORTS),
     memory: memorySink,
-    resonant: resonantPorts,
+    assist: assistPorts,
     onTargetBound: (bound) => {
       clearTurnAudio()
+      boundSurrounding = bound.surrounding ?? null
       if (pasteHintActive) {
         pasteHintActive = false
         capture?.sendPasteHint?.(null)
@@ -506,6 +509,7 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     onSnapshot: (snapshot) => {
       if (snapshot.state === 'idle' || snapshot.state === 'off' || snapshot.state === 'done' || snapshot.state === 'failed') {
         clearTurnAudio()
+        boundSurrounding = null
         if (lastWarningKind !== null) {
           lastWarningKind = null
           capture?.sendAudioWarning?.(null)

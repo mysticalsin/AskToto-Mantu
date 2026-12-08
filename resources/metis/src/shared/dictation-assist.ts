@@ -1,16 +1,16 @@
 /**
- * Shared IPC contract for Resonant dictation intelligence (R13, R15, R16).
+ * Shared IPC contract for dictation assist capabilities (R13, R15, R16).
  *
  * Lives in its own module (like `dictation-memory.ts`) so `src/shared/ipc.ts` stays untouched.
  * Every channel is renderer -> main, gated by `authorizeSender` + `requireAuth()`, with strict Zod validation.
  */
 import { z } from 'zod'
 
-export const DICTATION_RESONANT_IPC = {
-  retranscribeLastClip: 'dictationResonant:retranscribeLastClip',
-  listRecoverableClips: 'dictationResonant:listRecoverableClips',
-  getVoiceInsights: 'dictationResonant:getVoiceInsights',
-  transformSelection: 'dictationResonant:transformSelection'
+export const DICTATION_ASSIST_IPC = {
+  retranscribeLastClip: 'dictation-assist:retranscribeLastClip',
+  listRecoverableClips: 'dictation-assist:listRecoverableClips',
+  getVoiceInsights: 'dictation-assist:getVoiceInsights',
+  transformSelection: 'dictation-assist:transformSelection'
 } as const
 
 export const APP_SURFACES = ['code', 'terminal', 'chat', 'email', 'docs', 'default'] as const

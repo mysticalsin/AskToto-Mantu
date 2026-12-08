@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { DICTATION_RESONANT_IPC, EMPTY_VOICE_INSIGHTS } from '@shared/dictation-resonant'
+import { DICTATION_ASSIST_IPC, EMPTY_VOICE_INSIGHTS } from '@shared/dictation-assist'
 import type { AuthorizeSender } from './sender-auth'
-import { registerDictationResonantIpc } from './dictation-resonant-ipc'
+import { registerDictationAssistIpc } from './dictation-assist-ipc'
 
-describe('registerDictationResonantIpc', () => {
+describe('registerDictationAssistIpc', () => {
   it('registers all 4 channels behind authorizeSender + requireAuth and handles valid + refused calls', async () => {
     const handlers = new Map<string, (event: unknown, raw?: unknown) => Promise<unknown>>()
     let signedIn = true
@@ -40,7 +40,7 @@ describe('registerDictationResonantIpc', () => {
       }))
     }
 
-    registerDictationResonantIpc({
+    registerDictationAssistIpc({
       ipcMain: { handle: (channel: string, fn: never) => void handlers.set(channel, fn) },
       authorizeSender,
       requireAuth: () => signedIn,
@@ -49,14 +49,14 @@ describe('registerDictationResonantIpc', () => {
       transcribeClip: async () => 'Recovered text'
     })
 
-    expect([...handlers.keys()].sort()).toEqual(Object.values(DICTATION_RESONANT_IPC).sort())
+    expect([...handlers.keys()].sort()).toEqual(Object.values(DICTATION_ASSIST_IPC).sort())
 
     // List recoverable clips
-    const clips = await handlers.get(DICTATION_RESONANT_IPC.listRecoverableClips)!({})
+    const clips = await handlers.get(DICTATION_ASSIST_IPC.listRecoverableClips)!({})
     expect(clips).toEqual({ clips: [expect.objectContaining({ id: 'clip-1', status: 'interrupted' })] })
 
     // Re-transcribe latest clip with engine/language override
-    const retried = await handlers.get(DICTATION_RESONANT_IPC.retranscribeLastClip)!({}, { engine: 'parakeet', language: 'fr' })
+    const retried = await handlers.get(DICTATION_ASSIST_IPC.retranscribeLastClip)!({}, { engine: 'parakeet', language: 'fr' })
     expect(retried).toEqual({
       ok: true,
       clipId: 'clip-1',
@@ -66,11 +66,11 @@ describe('registerDictationResonantIpc', () => {
     })
 
     // Voice insights
-    const insights = await handlers.get(DICTATION_RESONANT_IPC.getVoiceInsights)!({})
+    const insights = await handlers.get(DICTATION_ASSIST_IPC.getVoiceInsights)!({})
     expect((insights as { today: { words: number } }).today.words).toBe(120)
 
     // Selection transform (local fast-path)
-    const transformed = await handlers.get(DICTATION_RESONANT_IPC.transformSelection)!(
+    const transformed = await handlers.get(DICTATION_ASSIST_IPC.transformSelection)!(
       {},
       { selection: 'hello world', instruction: 'uppercase' }
     )
@@ -78,9 +78,9 @@ describe('registerDictationResonantIpc', () => {
 
     // Signed out -> fail-closed safe fallbacks
     signedIn = false
-    expect(await handlers.get(DICTATION_RESONANT_IPC.listRecoverableClips)!({})).toEqual({ clips: [] })
-    expect(await handlers.get(DICTATION_RESONANT_IPC.getVoiceInsights)!({})).toEqual(EMPTY_VOICE_INSIGHTS)
-    expect(await handlers.get(DICTATION_RESONANT_IPC.retranscribeLastClip)!({}, {})).toEqual({
+    expect(await handlers.get(DICTATION_ASSIST_IPC.listRecoverableClips)!({})).toEqual({ clips: [] })
+    expect(await handlers.get(DICTATION_ASSIST_IPC.getVoiceInsights)!({})).toEqual(EMPTY_VOICE_INSIGHTS)
+    expect(await handlers.get(DICTATION_ASSIST_IPC.retranscribeLastClip)!({}, {})).toEqual({
       ok: false,
       clipId: '',
       reason: 'refused'

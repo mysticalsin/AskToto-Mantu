@@ -21,7 +21,27 @@ export type {
   DictationCaptureHost,
   DictationCaptureSink
 } from './dictation-capture-port'
-export { adaptChordEvent, type DictationGestureMode } from './dictation-gesture'
+export {
+  adaptChordEvent,
+  createHoldDebounceGuard,
+  DEFAULT_HOLD_DEBOUNCE_MS,
+  isHoldSpaceLockGesture,
+  type DictationGestureMode,
+  type HoldDebounceGuard,
+  type HoldSpaceLockInput
+} from './dictation-gesture'
+export {
+  createDeliveryStrategyMemory,
+  DELIVERY_IGNORED_THRESHOLD,
+  DELIVERY_MEMORY_MAX_ENTRIES,
+  DELIVERY_PROBE_INTERVAL,
+  deliveryMemoryKey,
+  type DeliveryMemoryEntry,
+  type DeliveryOutcome,
+  type DeliveryStrategyMemory,
+  type DeliveryStrategyMemoryOptions,
+  type DeliveryTargetKey
+} from './delivery-memory'
 export {
   holdStandaloneMicSlot,
   releaseStandaloneMicSlot,
@@ -39,10 +59,10 @@ export {
 } from './dictation-memory'
 export { currentDictationMemory, installDictationMemory } from './dictation-memory-registry'
 export {
-  currentDictationResonant,
-  installDictationResonant,
-  type DictationResonantBundle
-} from './dictation-resonant-registry'
+  currentDictationAssist,
+  installDictationAssist,
+  type DictationAssistBundle
+} from './dictation-assist-registry'
 export { decodePcm16Wav, encodePcm16Wav } from './dictation-pcm-wav'
 export { onCorrectionLearned, onDictionaryChanged, type LearnedCorrection } from './dictation-dictionary-changed'
 export { createMemoryKeyring, type DictationKeyCustody, type MemoryKeyring } from './dictation-memory-crypto'
@@ -111,4 +131,9 @@ export {
   type VoiceInsightsTelemetrySummary,
   type VoiceInsightTopApp
 } from './voice-insights'
-export type { DictationResonantPorts, DictationResonantSettings } from './dictation-resonant-hooks'
+export {
+  createDictationAssistController,
+  type AssistTurnContext,
+  type DictationAssistPorts,
+  type DictationAssistSettings
+} from './dictation-assist-hooks'

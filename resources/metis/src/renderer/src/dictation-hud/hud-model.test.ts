@@ -59,7 +59,7 @@ describe('PreRollRing', () => {
   })
 })
 
-describe('meterBars and resonant presence visual models', () => {
+describe('meterBars and presence visual models', () => {
   it('maps the newest levels to bar heights, silent bars staying visible', () => {
     expect(meterBars([])).toEqual(new Array(METER_BARS).fill(0.15))
     const bars = meterBars([0, 0, 0, 0, 0, 0.5, 1])

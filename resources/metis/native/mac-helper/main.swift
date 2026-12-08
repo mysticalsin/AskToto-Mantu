@@ -121,6 +121,7 @@ import ApplicationServices
 import Carbon.HIToolbox
 import CryptoKit
 import Darwin
+import IOKit
 import Security
 import Speech
 
@@ -1122,6 +1123,9 @@ struct AxSnapshot {
     let valueTooLarge: Bool
     let selection: CFRange?
     let caretRect: AxRectOut?
+    let beforeCaret: String?
+    let afterCaret: String?
+    let secureInputApp: String?
 }
 
 enum AxResolution {
@@ -1203,6 +1207,56 @@ func axSettable(_ element: AXUIElement, _ attribute: String) -> Bool {
     return AXUIElementIsAttributeSettable(element, attribute as CFString, &settable) == .success && settable.boolValue
 }
 
+/// Strictly bounded surrounding-character readback (max 2 chars before and 2 chars after selection).
+/// Called ONLY on non-secure fields so Smart Insertion Spacing works without exfiltrating field text.
+func axSurroundingChars(_ value: String, selection: CFRange) -> (before: String?, after: String?) {
+    let utf16 = value.utf16
+    let count = utf16.count
+    guard selection.location >= 0, selection.length >= 0, selection.location + selection.length <= count else {
+        return (nil, nil)
+    }
+    let startU16 = utf16.index(utf16.startIndex, offsetBy: selection.location)
+    let endU16 = utf16.index(utf16.startIndex, offsetBy: selection.location + selection.length)
+    guard let startIdx = String.Index(startU16, within: value),
+          let endIdx = String.Index(endU16, within: value) else {
+        return (nil, nil)
+    }
+    let rawBefore = String(value[..<startIdx].suffix(2))
+    let rawAfter = String(value[endIdx...].prefix(2))
+    let before = rawBefore.utf16.count <= 4 ? rawBefore : nil
+    let after = rawAfter.utf16.count <= 4 ? rawAfter : nil
+    return (before, after)
+}
+
+/// Attributes the process holding macOS Secure Event Input via IOKit IOConsoleUsers.
+func axSecureInputAppName() -> String? {
+    guard IsSecureEventInputEnabled() else { return nil }
+    let root = IORegistryGetRootEntry(kIOMainPortDefault)
+    guard root != 0 else { return nil }
+    defer { IOObjectRelease(root) }
+    guard let prop = IORegistryEntryCreateCFProperty(
+        root, "IOConsoleUsers" as CFString, kCFAllocatorDefault, 0
+    )?.takeRetainedValue(),
+          let users = prop as? [[String: Any]] else {
+        return nil
+    }
+    for user in users {
+        guard let rawPid = user["kCGSSessionSecureInputPID"] as? NSNumber else { continue }
+        let pid = pid_t(rawPid.int32Value)
+        guard pid > 0 else { continue }
+        if let name = NSRunningApplication(processIdentifier: pid)?.localizedName, !name.isEmpty {
+            return String(name.prefix(80))
+        }
+        var buf = [CChar](repeating: 0, count: 256)
+        let len = proc_name(pid, &buf, UInt32(buf.count))
+        if len > 0 {
+            let name = String(cString: buf)
+            if !name.isEmpty { return String(name.prefix(80)) }
+        }
+    }
+    return nil
+}
+
 /// Looks at the frontmost application's focused element. Read-only; Accessibility trust is checked without a prompt.
 func resolveFocusedElement() -> AxResolution {
     guard AXIsProcessTrusted() else { return .permission }
@@ -1263,12 +1317,20 @@ func resolveFocusedElement() -> AxResolution {
     var tooLarge = false
     var selection: CFRange?
     var caretRect: AxRectOut?
+    var beforeCaret: String?
+    var afterCaret: String?
+    let secureInputApp: String? = secure ? axSecureInputAppName() : nil
     if !secure {
         if let text = axCopy(element, kAXValueAttribute as String) as? String {
             if text.utf16.count > axMaxValueUnits { tooLarge = true } else { value = text }
         }
         selection = axRange(element)
         caretRect = axCaretRect(element, selection: selection)
+        if let val = value, let sel = selection {
+            let surrounding = axSurroundingChars(val, selection: sel)
+            beforeCaret = surrounding.before
+            afterCaret = surrounding.after
+        }
     }
     // A missing launch date is no process identity: never 0, which would let two unknown processes match.
     guard let launchDate = app.launchDate else { return .noFocus }
@@ -1277,7 +1339,8 @@ func resolveFocusedElement() -> AxResolution {
     let snapshot = AxSnapshot(
         element: element, pid: owner, bundleId: bundleId, processStartMs: launch, windowId: windowId,
         role: role, subrole: subrole, token: token, secure: secure, editable: editable, terminal: terminal,
-        value: value, valueTooLarge: tooLarge, selection: selection, caretRect: caretRect
+        value: value, valueTooLarge: tooLarge, selection: selection, caretRect: caretRect,
+        beforeCaret: beforeCaret, afterCaret: afterCaret, secureInputApp: secureInputApp
     )
     return secure ? .secure(snapshot) : .found(snapshot)
 }
@@ -1305,13 +1368,17 @@ struct AxSnapshotResult: Encodable {
     let valueTooLarge: Bool
     let selection: AxSelectionOut?
     let caretRect: AxRectOut?
+    let beforeCaret: String?
+    let afterCaret: String?
+    let secureInputApp: String?
 }
 
 func axSnapshotResult(_ resolution: AxResolution) -> AxSnapshotResult {
     func empty(_ status: String) -> AxSnapshotResult {
         AxSnapshotResult(status: status, pid: nil, bundleId: nil, processStartMs: nil, windowId: nil, role: nil,
                          subrole: nil, token: nil, secure: false, editable: false, terminal: false, valueHash: nil,
-                         valueLength: nil, valueTooLarge: false, selection: nil, caretRect: nil)
+                         valueLength: nil, valueTooLarge: false, selection: nil, caretRect: nil,
+                         beforeCaret: nil, afterCaret: nil, secureInputApp: nil)
     }
     switch resolution {
     case .permission: return empty("permission")
@@ -1323,7 +1390,10 @@ func axSnapshotResult(_ resolution: AxResolution) -> AxSnapshotResult {
             terminal: s.terminal, valueHash: s.value.map { sha256Hex($0) }, valueLength: s.value?.utf16.count,
             valueTooLarge: s.valueTooLarge,
             selection: s.selection.map { AxSelectionOut(location: $0.location, length: $0.length) },
-            caretRect: s.caretRect
+            caretRect: s.caretRect,
+            beforeCaret: s.beforeCaret,
+            afterCaret: s.afterCaret,
+            secureInputApp: s.secureInputApp
         )
     }
 }

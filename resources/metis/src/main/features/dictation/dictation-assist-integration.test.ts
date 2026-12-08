@@ -10,21 +10,21 @@ import { emitCorrectionLearned, resetDictionaryChangedForTest } from './dictatio
 import { targetFromSnapshot } from './dictation-insert-mac'
 import { decodePcm16Wav } from './dictation-pcm-wav'
 import { createDictationRuntime } from './dictation-runtime'
-import { installDictationResonant } from './dictation-resonant-registry'
+import { installDictationAssist } from './dictation-assist-registry'
 import { DictationSession } from './dictation-session'
 import { MediaAutoPauseController } from './media-auto-pause'
 import { VoiceInsightsStore } from './voice-insights'
 import type { DictationCaptureHost, DictationCaptureSink } from './dictation-capture-port'
 import type { DictationTarget } from '../desktop-contract'
 
-describe('runDictationPipeline resonant extensions (R11, R12, R14)', () => {
+describe('runDictationPipeline assist extensions (R11, R12, R14)', () => {
   it('applies surface polish, smart links/snippets, and smart spacing cleanly while preserving backward compatibility', () => {
-    // Baseline unchanged when resonant options omitted
+    // Baseline unchanged when assist options omitted
     const baseline = runDictationPipeline('um hello world', { language: 'en' })
     expect(baseline.kind).toBe('text')
     if (baseline.kind === 'text') expect(baseline.text).toBe('Hello world')
 
-    // Full resonant pass on email surface
+    // Full assist pass on email surface
     const email = runDictationPipeline('hi Alex, see my calendar for our Q4 review', {
       language: 'en',
       surface: 'email',
@@ -50,7 +50,7 @@ describe('runDictationPipeline resonant extensions (R11, R12, R14)', () => {
   })
 })
 
-describe('DictationSession resonant port wiring (R8, R9, R11, R15, R16)', () => {
+describe('DictationSession assist port wiring (R8, R9, R11, R15, R16)', () => {
   it('invokes mediaAutoPause, clipRecovery, audioHealth, smartSpacing, and voiceInsights across a full turn', async () => {
     let nowMs = 1_700_000_000_000
     const target = (): DictationTarget => ({
@@ -108,7 +108,7 @@ describe('DictationSession resonant port wiring (R8, R9, R11, R15, R16)', () => 
       push: { begin: () => undefined, end: () => undefined },
       newTurnId: () => 'turn-res-1',
       now: () => nowMs,
-      resonant: {
+      assist: {
         mediaAutoPause: { pauseIfPlaying, resumeIfPaused },
         audioHealth: new AudioHealthMonitor(),
         onAudioHealth,
@@ -196,7 +196,7 @@ describe('DictationSession resonant port wiring (R8, R9, R11, R15, R16)', () => 
       push: { begin: () => undefined, end: () => undefined },
       newTurnId: () => 'turn-opt-out',
       now: () => nowMs,
-      resonant: {
+      assist: {
         mediaAutoPause: { pauseIfPlaying, resumeIfPaused },
         readSettings: () => ({})
       }
@@ -207,18 +207,89 @@ describe('DictationSession resonant port wiring (R8, R9, R11, R15, R16)', () => 
     expect(pauseIfPlaying).not.toHaveBeenCalled()
     session.dispose()
   })
+
+  it('uses live BoundTarget.surrounding from native beforeCaret/afterCaret for smart spacing & lowercase', async () => {
+    const nowMs = 1_700_000_000_000
+    const bound = targetFromSnapshot(
+      {
+        status: 'ok',
+        pid: 42,
+        bundleId: 'com.apple.Notes',
+        processStartMs: 123456,
+        windowId: 'w1',
+        role: 'AXTextArea',
+        subrole: null,
+        token: 'tok-live-surrounding',
+        secure: false,
+        editable: true,
+        terminal: false,
+        valueHash: 'a'.repeat(64),
+        valueLength: 10,
+        valueTooLarge: false,
+        selection: { location: 5, length: 0 },
+        beforeCaret: 'e,',
+        afterCaret: 'at'
+      },
+      nowMs
+    )
+    expect(bound.kind).toBe('target')
+    let insertedText = ''
+    const session = new DictationSession({
+      settings: () => ({ enabled: true, language: 'en' }),
+      gate: {
+        signedIn: () => true,
+        meetingReserved: () => false,
+        onboardingActive: () => false,
+        windowVisible: () => true,
+        captureBusy: () => false,
+        availability: () => ({ ok: true })
+      },
+      activation: { mint: () => true, revoke: () => undefined },
+      stopLease: () => undefined,
+      speech: { prewarm: async () => undefined },
+      ports: {
+        target: { captureTarget: async () => bound },
+        insertion: {
+          insert: async (req) => {
+            insertedText = req.args.text
+            return {
+              outcome: 'verified',
+              evidenceId: 'ev-surrounding',
+              receipt: {
+                operationId: req.args.operationId,
+                targetFingerprint: req.args.targetFingerprint,
+                textHash: req.args.textHash,
+                argsHash: req.argsHash
+              }
+            }
+          }
+        }
+      },
+      push: { begin: () => undefined, end: () => undefined },
+      newTurnId: () => 'turn-live-surrounding',
+      now: () => nowMs
+    })
+    session.refresh()
+    session.onChordEvent({ type: 'armed' })
+    await vi.waitFor(() => expect(session.snapshot().state).toBe('listening'))
+    session.onChordEvent({ type: 'released', reason: 'release' })
+    session.onTranscript('Tomorrow morning')
+    await vi.waitFor(() => expect(session.snapshot().state).toBe('done'))
+    expect(insertedText).toBe(' tomorrow morning ')
+    session.dispose()
+  })
 })
 
-describe('DictationRuntime live end-to-end Resonant wiring (Critics #1 & #2)', () => {
+describe('DictationRuntime live end-to-end assist wiring (Critics #1 & #2)', () => {
   const dirs: string[] = []
   afterEach(() => {
-    installDictationResonant(null)
+    installDictationAssist(null)
     resetDictionaryChangedForTest()
     while (dirs.length > 0) rmSync(dirs.pop()!, { recursive: true, force: true })
   })
 
   it('wires registry, PCM audio frames, WAV clip recovery, audio warnings, caret anchor, whispers, and paste hints', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'metis-resonant-rt-'))
+    const dir = mkdtempSync(join(tmpdir(), 'metis-assist-rt-'))
     dirs.push(dir)
     const nowMs = 1_700_000_100_000
     const clipRecovery = new ClipRecoveryStore({ rootDir: join(dir, 'clips'), enabled: () => true, now: () => nowMs })
@@ -229,7 +300,7 @@ describe('DictationRuntime live end-to-end Resonant wiring (Critics #1 & #2)', (
       runner: async () => ({ ok: true, stdout: 'idle' })
     })
     const audioHealth = new AudioHealthMonitor()
-    installDictationResonant({
+    installDictationAssist({
       clipRecovery,
       voiceInsights,
       mediaAutoPause,
@@ -237,7 +308,7 @@ describe('DictationRuntime live end-to-end Resonant wiring (Critics #1 & #2)', (
       ports: { clipRecovery, voiceInsights, mediaAutoPause, audioHealth }
     })
 
-    // Verify targetFromSnapshot preserves caretRect
+    // Verify targetFromSnapshot preserves caretRect and bounded surrounding chars
     const caretRect = { x: 240, y: 180, width: 2, height: 18, unit: 'dip' as const }
     const observed = targetFromSnapshot(
       {
@@ -256,12 +327,17 @@ describe('DictationRuntime live end-to-end Resonant wiring (Critics #1 & #2)', (
         valueLength: 0,
         valueTooLarge: false,
         selection: { location: 0, length: 0 },
-        caretRect
+        caretRect,
+        beforeCaret: 's,',
+        afterCaret: 'at'
       },
       nowMs
     )
     expect(observed.kind).toBe('target')
-    if (observed.kind === 'target') expect(observed.caretRect).toEqual(caretRect)
+    if (observed.kind === 'target') {
+      expect(observed.caretRect).toEqual(caretRect)
+      expect(observed.surrounding).toEqual({ before: 's,', after: 'at' })
+    }
 
     let attachedSink: DictationCaptureSink | null = null
     const setCaretAnchor = vi.fn()

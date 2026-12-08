@@ -1,8 +1,8 @@
 /**
- * Resonant session integration hooks (R8, R9, R11, R12, R14, R15, R16).
+ * Dictation assist session integration hooks (R8, R9, R11, R12, R14, R15, R16).
  *
  * Bundles optional injected ports for `DictationSession` so session logic stays concise (< 800 lines, FF-04)
- * and 100% backward-compatible when resonant ports are omitted. Every hook is fail-open and never throws.
+ * and 100% backward-compatible when assist ports are omitted. Every hook is fail-open and never throws.
  */
 import type { DictationPolishLevels, SmartLinkRule, VoiceSnippetRule } from '@shared/dictation-options'
 import type { DictationTarget } from '../desktop-contract'
@@ -14,7 +14,7 @@ import type { SurroundingContext } from './smart-spacing'
 import { classifyAppSurface, type AppSurface } from './surface-polish'
 import { countSpokenWords, type VoiceInsightsStore } from './voice-insights'
 
-export interface DictationResonantSettings {
+export interface DictationAssistSettings {
   readonly mediaAutoPause?: boolean
   readonly audioHealthAlerts?: boolean
   readonly smartSpacing?: boolean
@@ -26,7 +26,7 @@ export interface DictationResonantSettings {
   readonly voiceInsights?: boolean
 }
 
-export interface DictationResonantPorts {
+export interface DictationAssistPorts {
   readonly mediaAutoPause?: Pick<MediaAutoPauseController, 'pauseIfPlaying' | 'resumeIfPaused'>
   readonly audioHealth?: Pick<AudioHealthMonitor, 'analyzeFrame' | 'reset'>
   readonly onAudioHealth?: (metrics: AudioHealthMetrics) => void
@@ -34,34 +34,37 @@ export interface DictationResonantPorts {
   readonly clipRecovery?: Pick<ClipRecoveryStore, 'beginCapture' | 'completeCapture'>
   readonly readTurnAudio?: () => Uint8Array | undefined
   readonly readSurrounding?: () => SurroundingContext | null
-  readonly readSettings?: () => DictationResonantSettings | undefined
+  readonly readSettings?: () => DictationAssistSettings | undefined
 }
 
-export interface ResonantTurnContext {
+export interface AssistTurnContext {
   readonly turnId: string
   readonly startedAtMs: number
   readonly language?: string
   readonly appId: string
   readonly appSurface: AppSurface
+  readonly surrounding?: SurroundingContext | null
 }
 
-export function createResonantTurnContext(
+export function createAssistTurnContext(
   turnId: string,
   startedAtMs: number,
   target: DictationTarget,
-  language?: string
-): ResonantTurnContext {
+  language?: string,
+  surrounding?: SurroundingContext | null
+): AssistTurnContext {
   const appId = target.appId || ''
   return {
     turnId,
     startedAtMs,
     language,
     appId,
-    appSurface: classifyAppSurface({ bundleId: appId, processName: appId })
+    appSurface: classifyAppSurface({ bundleId: appId, processName: appId }),
+    ...(surrounding ? { surrounding } : {})
   }
 }
 
-export function resonantOnListening(ports: DictationResonantPorts | undefined, ctx: ResonantTurnContext): void {
+export function assistOnListening(ports: DictationAssistPorts | undefined, ctx: AssistTurnContext): void {
   if (!ports) return
   try {
     ports.audioHealth?.reset()
@@ -79,8 +82,8 @@ export function resonantOnListening(ports: DictationResonantPorts | undefined, c
   }
 }
 
-export function resonantOnAudioFrame(
-  ports: DictationResonantPorts | undefined,
+export function assistOnAudioFrame(
+  ports: DictationAssistPorts | undefined,
   samples: Float32Array
 ): AudioHealthMetrics | null {
   if (!ports?.audioHealth) return null
@@ -95,34 +98,55 @@ export function resonantOnAudioFrame(
   }
 }
 
-export function resonantPipelineOptions(
-  ports: DictationResonantPorts | undefined,
-  ctx: ResonantTurnContext | null
+export function assistPipelineOptions(
+  ports: DictationAssistPorts | undefined,
+  ctx: AssistTurnContext | null
 ): Partial<DictationPipelineOptions> {
-  if (!ports) return {}
-  const cfg = safeSettings(ports)
+  if (!ports && !ctx?.surrounding) return {}
+  const cfg = ports ? safeSettings(ports) : undefined
   let surrounding: SurroundingContext | undefined
-  if (cfg?.smartSpacing !== false && ports.readSurrounding) {
-    try {
-      const read = ports.readSurrounding()
-      if (read) surrounding = read
-    } catch {
-      /* fail-open */
+  if (cfg?.smartSpacing !== false) {
+    if (ports?.readSurrounding) {
+      try {
+        const read = ports.readSurrounding()
+        if (read) surrounding = read
+      } catch {
+        /* fail-open */
+      }
     }
+    if (!surrounding && ctx?.surrounding) surrounding = ctx.surrounding
   }
+  const effectiveLevel = ctx && cfg?.polishLevels
+    ? (ctx.appSurface === 'code' || ctx.appSurface === 'terminal'
+        ? cfg.polishLevels.code
+        : ctx.appSurface === 'chat'
+          ? cfg.polishLevels.chat
+          : ctx.appSurface === 'email'
+            ? cfg.polishLevels.email
+            : cfg.polishLevels.default)
+    : 'clean'
+  const enableSmartWriting = effectiveLevel !== 'verbatim'
   return {
     ...(ctx && (cfg?.polishLevels || cfg?.emailSignOff) ? { surface: ctx.appSurface } : {}),
     ...(cfg?.polishLevels ? { polishLevels: cfg.polishLevels } : {}),
     ...(cfg?.emailSignOff ? { emailSignOff: cfg.emailSignOff } : {}),
     ...(cfg?.smartLinks?.length ? { smartLinks: cfg.smartLinks } : {}),
     ...(cfg?.voiceSnippets?.length ? { voiceSnippets: cfg.voiceSnippets } : {}),
-    ...(surrounding ? { surrounding, smartSpacing: cfg?.smartSpacing ?? true } : {})
+    ...(surrounding ? { surrounding, smartSpacing: cfg?.smartSpacing ?? true } : {}),
+    ...(enableSmartWriting
+      ? {
+          spokenCommands: true,
+          selfCorrections: true,
+          questionInference: true,
+          numberStyling: true
+        }
+      : {})
   }
 }
 
-export function resonantOnDelivered(
-  ports: DictationResonantPorts | undefined,
-  ctx: ResonantTurnContext | null,
+export function assistOnDelivered(
+  ports: DictationAssistPorts | undefined,
+  ctx: AssistTurnContext | null,
   text: string,
   nowMs: number
 ): void {
@@ -161,12 +185,24 @@ export function resonantOnDelivered(
   }
 }
 
-export function resonantOnTurnEnded(ports: DictationResonantPorts | undefined): void {
+export function assistOnTurnEnded(ports: DictationAssistPorts | undefined): void {
   if (!ports?.mediaAutoPause) return
   void ports.mediaAutoPause.resumeIfPaused().catch(() => undefined)
 }
 
-function safeSettings(ports: DictationResonantPorts): DictationResonantSettings | undefined {
+export function createDictationAssistController(ports: DictationAssistPorts | undefined) {
+  return {
+    createContext: createAssistTurnContext,
+    onListening: (ctx: AssistTurnContext) => assistOnListening(ports, ctx),
+    onAudioFrame: (samples: Float32Array) => assistOnAudioFrame(ports, samples),
+    pipelineOptions: (ctx: AssistTurnContext | null) => assistPipelineOptions(ports, ctx),
+    onDelivered: (ctx: AssistTurnContext | null, text: string, nowMs: number) =>
+      assistOnDelivered(ports, ctx, text, nowMs),
+    onTurnEnded: () => assistOnTurnEnded(ports)
+  }
+}
+
+function safeSettings(ports: DictationAssistPorts): DictationAssistSettings | undefined {
   try {
     return ports.readSettings?.()
   } catch {

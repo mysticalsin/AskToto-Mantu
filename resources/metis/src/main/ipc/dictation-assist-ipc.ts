@@ -1,6 +1,6 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import {
-  DICTATION_RESONANT_IPC,
+  DICTATION_ASSIST_IPC,
   EMPTY_VOICE_INSIGHTS,
   RetranscribeClipRequestSchema,
   TransformSelectionRequestSchema,
@@ -8,7 +8,7 @@ import {
   type RetranscribeClipReply,
   type TransformSelectionReply,
   type VoiceInsightsSummaryView
-} from '@shared/dictation-resonant'
+} from '@shared/dictation-assist'
 import {
   transformSelectedText,
   type ClipRecoveryStore,
@@ -17,7 +17,7 @@ import {
 } from '../features/dictation'
 import type { AuthorizeSender, SenderEventLike } from './sender-auth'
 
-export interface DictationResonantIpcDeps {
+export interface DictationAssistIpcDeps {
   readonly ipcMain: Pick<IpcMain, 'handle'>
   readonly authorizeSender: AuthorizeSender
   readonly requireAuth: () => boolean
@@ -33,7 +33,7 @@ export interface DictationResonantIpcDeps {
 const REFUSED_RETRANSCRIBE: RetranscribeClipReply = { ok: false, clipId: '', reason: 'refused' }
 
 /**
- * Renderer IPC for Resonant dictation capabilities:
+ * Renderer IPC for dictation assist capabilities:
  *  - `retranscribeLastClip` (R15)
  *  - `listRecoverableClips` (R15)
  *  - `getVoiceInsights` (R16)
@@ -42,10 +42,10 @@ const REFUSED_RETRANSCRIBE: RetranscribeClipReply = { ok: false, clipId: '', rea
  * Every handler sits behind `authorizeSender` (main-window top-frame) and `requireAuth()`,
  * validates payloads with Zod, and returns typed, content-safe fallbacks on refusal or error.
  */
-export function registerDictationResonantIpc(deps: DictationResonantIpcDeps): void {
+export function registerDictationAssistIpc(deps: DictationAssistIpcDeps): void {
   const guard = (event: IpcMainInvokeEvent, surface: string): boolean => {
     deps.authorizeSender(event as unknown as SenderEventLike, {
-      surface: `dictation.resonant.${surface}`,
+      surface: `dictation.assist.${surface}`,
       requireOwner: false,
       allowedFrames: 'main-window-top'
     })
@@ -53,7 +53,7 @@ export function registerDictationResonantIpc(deps: DictationResonantIpcDeps): vo
   }
 
   deps.ipcMain.handle(
-    DICTATION_RESONANT_IPC.listRecoverableClips,
+    DICTATION_ASSIST_IPC.listRecoverableClips,
     async (event): Promise<RecoverableClipList> => {
       if (!guard(event, 'listRecoverableClips')) return { clips: [] }
       try {
@@ -66,7 +66,7 @@ export function registerDictationResonantIpc(deps: DictationResonantIpcDeps): vo
   )
 
   deps.ipcMain.handle(
-    DICTATION_RESONANT_IPC.retranscribeLastClip,
+    DICTATION_ASSIST_IPC.retranscribeLastClip,
     async (event, raw?: unknown): Promise<RetranscribeClipReply> => {
       if (!guard(event, 'retranscribeLastClip')) return REFUSED_RETRANSCRIBE
       const parsed = RetranscribeClipRequestSchema.safeParse(raw ?? {})
@@ -93,7 +93,7 @@ export function registerDictationResonantIpc(deps: DictationResonantIpcDeps): vo
   )
 
   deps.ipcMain.handle(
-    DICTATION_RESONANT_IPC.getVoiceInsights,
+    DICTATION_ASSIST_IPC.getVoiceInsights,
     async (event): Promise<VoiceInsightsSummaryView> => {
       if (!guard(event, 'getVoiceInsights')) return EMPTY_VOICE_INSIGHTS
       try {
@@ -109,7 +109,7 @@ export function registerDictationResonantIpc(deps: DictationResonantIpcDeps): vo
   )
 
   deps.ipcMain.handle(
-    DICTATION_RESONANT_IPC.transformSelection,
+    DICTATION_ASSIST_IPC.transformSelection,
     async (event, raw: unknown): Promise<TransformSelectionReply> => {
       if (!guard(event, 'transformSelection')) {
         return { ok: false, text: '', mode: 'none', reason: 'refused' }
