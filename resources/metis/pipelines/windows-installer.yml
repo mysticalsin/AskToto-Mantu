@@ -1,12 +1,14 @@
-# Métis for Windows: the x64 setup .exe (NSIS), built on a Microsoft-hosted Windows agent and published as
-# the pipeline's artifact `windows`. Azure DevOps translation of .github/workflows/build.yml → build-windows,
+# Métis for Windows: the lean x64 setup .exe (NSIS, ~200 MB), built on a Microsoft-hosted Windows agent and
+# published as the pipeline's artifact `windows`. Azure DevOps translation of .github/workflows/build.yml → build-windows,
 # with the lessons from Novance Desktop's pipelines. macOS: pipelines/mac-installer.yml.
 #
 # Runs on every merge into main that touches the app (not docs or specs alone), and on any branch by hand
-# (Pipelines → Run pipeline). No tests here: the build itself is the check. `npm run dist:win` (and its
-# predist:win) fetches the models, builds, packages, then starts the packaged Metis.exe on a clean profile and
-# runs a real speech decode through it (check-packaged-launch, check-packaged-asr). An installer that does not
-# start never becomes an artifact.
+# (Pipelines → Run pipeline). No tests here: the build itself is the check. `scripts/lean-release.mjs win x64`
+# builds the lean release profile (scripts/lib/lean-release-plan.mjs): no local model, speech model or inference
+# runtime in the package; the local LLM, Whisper and Parakeet are optional components the app offers with consent.
+# The legacy full profile (`npm run dist:win`, ~2 GB with every model bundled) is for 1.9.x hotfixes only.
+# The packaged Metis.exe is then started on a clean profile (check-packaged-launch): an installer that does not
+# start never becomes an artifact. There is no bundled speech model, so check-packaged-asr does not apply.
 #
 # Keyless and unsigned, like the GitHub build job:
 #   - no Cloudflare key or Operator enrolment token is embedded (embed-* steps say so and skip);
@@ -135,32 +137,7 @@ jobs:
         workingDirectory: $(APP)
         displayName: Install
 
-      # Runtime assets, cached per invalidation boundary as in the GitHub job (the ASR models alone are ~1.3 GB).
-      - task: Cache@2
-        displayName: Cache ASR models
-        inputs:
-          key: 'models | "$(Agent.OS)" | resources/metis/scripts/fetch-models.mjs | resources/metis/resources/runtime-assets-manifest.json'
-          path: $(APP)/resources/models
-      - task: Cache@2
-        displayName: Cache ASR runtime
-        inputs:
-          key: 'asr | "$(Agent.OS)" | resources/metis/scripts/fetch-models.mjs | resources/metis/resources/runtime-assets-manifest.json'
-          path: $(APP)/resources/asr
-      - task: Cache@2
-        displayName: Cache ONNX runtime files
-        inputs:
-          key: 'ort | "$(Agent.OS)" | resources/metis/scripts/fetch-models.mjs | resources/metis/resources/runtime-assets-manifest.json'
-          path: $(APP)/resources/ort
-      - task: Cache@2
-        displayName: Cache llama-server
-        inputs:
-          key: 'llama | "$(Agent.OS)" | resources/metis/scripts/fetch-llama-server.mjs'
-          path: $(APP)/resources/llama
-      - task: Cache@2
-        displayName: Cache the local model
-        inputs:
-          key: 'local-llm | "$(Agent.OS)" | resources/metis/scripts/fetch-local-model.mjs | resources/metis/scripts/local-model-assets.mjs'
-          path: $(APP)/resources/local-llm
+      # The lean package carries no model or inference runtime, so only the OCR addon is cached.
       - task: Cache@2
         displayName: Cache the OCR addon
         inputs:
@@ -176,17 +153,22 @@ jobs:
       - pwsh: Get-PSDrive -PSProvider FileSystem | Format-Table Name, @{n='FreeGB';e={[math]::Round($_.Free/1GB,1)}}
         displayName: Free disk space
 
-      # predist:win (asset gates and downloads), then dist:win: build, electron-builder, and the packaged checks.
-      - script: npm run dist:win
+      # Lean plan: embed (skipped, keyless), managed Node, build, electron-builder into release/lean-win-x64, fuse and
+      # embed checks, size measurement, then the installers move to release/.
+      - script: node scripts/lean-release.mjs win x64
         workingDirectory: $(APP)
-        displayName: Build the installer
+        displayName: Build the lean installer
+
+      - script: node scripts/check-packaged-launch.mjs release/lean-win-x64/win-unpacked/Metis.exe
+        workingDirectory: $(APP)
+        displayName: Launch the packaged app on a clean profile
 
       - pwsh: |
           $out = "$(Build.ArtifactStagingDirectory)/windows"
           New-Item -ItemType Directory -Force $out | Out-Null
-          # Installers and update metadata only: release/win-unpacked is ~7.5 GB.
-          if (-not (Test-Path release/*.exe)) { throw 'No installer in release/.' }
-          Copy-Item release/*.exe, release/*.blockmap, release/latest*.yml $out
+          # The setup installer and its update metadata only: no unpacked tree, no portable copy.
+          if (-not (Test-Path release/Metis-Setup-*.exe)) { throw 'No setup installer in release/.' }
+          Copy-Item release/Metis-Setup-*.exe, release/lean-win-x64/Metis-Setup-*.blockmap, release/lean-win-x64/latest*.yml $out
           Get-ChildItem $out | Format-Table Name, Length
         workingDirectory: $(APP)
         displayName: Collect the installer
