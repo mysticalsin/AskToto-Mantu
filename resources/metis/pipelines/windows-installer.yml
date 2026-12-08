@@ -153,6 +153,19 @@ jobs:
       - pwsh: Get-PSDrive -PSProvider FileSystem | Format-Table Name, @{n='FreeGB';e={[math]::Round($_.Free/1GB,1)}}
         displayName: Free disk space
 
+      # The lean stage (scripts/prepare-lean-package-stage.mjs) refuses a dirty checkout, so its inventory's sourceCommit
+      # names the built source. The OCR addon built above lands untracked in native/ocr-core/prebuilt (only the darwin
+      # addon is in git): it is a build output of this commit, so git is told to ignore it here. Anything else that
+      # dirties the tree fails this step and is listed.
+      - pwsh: |
+          $ErrorActionPreference = 'Stop'
+          Add-Content -Path (git rev-parse --git-path info/exclude) -Value 'resources/metis/native/ocr-core/prebuilt/ocr-core.win32-x64.node'
+          $dirty = git status --porcelain --untracked-files=normal
+          if ($dirty) { $dirty | ForEach-Object { Write-Host "##[error]$_" }; throw 'The checkout is dirty before the lean build.' }
+          Write-Host 'Checkout clean.'
+        workingDirectory: $(APP)
+        displayName: Clean checkout for the lean stage
+
       # Lean plan: embed (skipped, keyless), managed Node, build, electron-builder into release/lean-win-x64, fuse and
       # embed checks, size measurement, then the installers move to release/.
       - script: node scripts/lean-release.mjs win x64
