@@ -209,11 +209,11 @@ export function createJarvisPointSprite(): DataTexture {
         continue
       }
       const edge = 1 - d
-      const core = Math.exp(-d * d * 18.0)
-      const halo = Math.exp(-d * 3.1) * edge * edge
-      const rayH = Math.exp(-Math.abs(dy) * 14.0) * Math.exp(-Math.abs(dx) * 3.4) * edge
-      const rayV = Math.exp(-Math.abs(dx) * 14.0) * Math.exp(-Math.abs(dy) * 3.4) * edge
-      const intensity = Math.min(1, core * 0.95 + halo * 0.62 + (rayH + rayV) * 0.28)
+      const core = Math.exp(-d * d * 12.0)
+      const halo = Math.exp(-d * 2.55) * edge * edge
+      const rayH = Math.exp(-Math.abs(dy) * 12.5) * Math.exp(-Math.abs(dx) * 3.2) * edge
+      const rayV = Math.exp(-Math.abs(dx) * 12.5) * Math.exp(-Math.abs(dy) * 3.2) * edge
+      const intensity = Math.min(1, core * 0.82 + halo * 0.54 + (rayH + rayV) * 0.28)
       data[i] = 255
       data[i + 1] = 255
       data[i + 2] = 255
@@ -325,7 +325,7 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
     size: jarvisPointSizeForHost(0.4, hostPx),
     map: pointSprite,
     transparent: true,
-    opacity: hostPx <= JARVIS_PILL_HOST_PX ? 0.9 : 0.7,
+    opacity: hostPx <= JARVIS_PILL_HOST_PX ? 0.68 : 0.62,
     sizeAttenuation: attenuate,
     blending: AdditiveBlending,
     depthWrite: false
