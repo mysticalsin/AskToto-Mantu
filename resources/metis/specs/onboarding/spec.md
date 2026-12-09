@@ -24,7 +24,8 @@ needs, records the user's recording-consent promise and lands them on the overla
 ## Requirements
 
 - **ONBOARDING-FR-1**: Until onboarding is done, the app MUST show the tour on one opaque full-screen stage on the
-  current display and nothing else of the overlay.
+  current display and nothing else of the overlay. That stage, and the SSO sign-in wall that reuses it, MUST NOT be
+  pinned above other apps on any OS, so the Microsoft sign-in page in the browser can come in front of it.
 - **ONBOARDING-FR-2**: The tour MUST run in this order: hero, problem, demo, appearance, setup, personalize, role
   interview (only when signed in), license (only when the license gate is on), Ready.
 - **ONBOARDING-FR-3**: The demo MUST drive the real Bar and answer components with scripted example data only, and
@@ -91,6 +92,7 @@ needs, records the user's recording-consent promise and lands them on the overla
 | ONBOARDING-AC-16 | Onboarding finished | Stage closes | Overlay parks in the chosen layout; no music keeps playing | by hand |
 | ONBOARDING-AC-17 | Settings | User confirms Replay onboarding | `onboardingDone` is set false and the tour restarts | test `resources/metis/src/renderer/src/components/OnboardingExperience.mqa283.test.ts` |
 | ONBOARDING-AC-18 | Overlay is up | Coach dock shows | Empty shell | contract |
+| ONBOARDING-AC-19 | macOS or Windows, full-screen tour or SSO sign-in wall | User clicks Sign in with Microsoft | The browser comes in front; the stage is not pinned on top | test `resources/metis/src/main/windows/overlay-app-window.test.ts` |
 
 ## Out of scope
 

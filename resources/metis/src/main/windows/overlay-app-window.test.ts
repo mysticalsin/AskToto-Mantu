@@ -20,12 +20,22 @@ describe('overlayAppWindow', () => {
     expect(win(true, false, true)).toEqual({ skipTaskbar: false, minimizable: true, pinnedOnTop: false })
   })
 
-  it('macOS keeps the overlay chrome: out of the Dock switcher, not minimizable, pinned', () => {
-    for (const onboardingLive of [true, false]) {
-      expect(overlayAppWindow({ platform: 'darwin', onboardingLive, transparent: !onboardingLive, keepOnTop: false })).toEqual({
+  it('macOS overlay keeps the overlay chrome: out of the Dock switcher, not minimizable, pinned', () => {
+    expect(overlayAppWindow({ platform: 'darwin', onboardingLive: false, transparent: true, keepOnTop: false })).toEqual({
+      skipTaskbar: true,
+      minimizable: false,
+      pinnedOnTop: true
+    })
+  })
+
+  // Owner report (2026-12-09, macOS): the sign-in wall covered the screen above everything, so the Microsoft sign-in
+  // page opened in the browser stayed hidden behind it and nothing else could be reached.
+  it('macOS full-screen stage (tour, SSO sign-in wall) is never pinned above other apps', () => {
+    for (const keepOnTop of [false, true]) {
+      expect(overlayAppWindow({ platform: 'darwin', onboardingLive: true, transparent: false, keepOnTop })).toEqual({
         skipTaskbar: true,
         minimizable: false,
-        pinnedOnTop: true
+        pinnedOnTop: false
       })
     }
   })
