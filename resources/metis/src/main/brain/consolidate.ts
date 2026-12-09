@@ -16,6 +16,7 @@ import { loadJson, readJson, writeJson } from './store'
 import { startBackfill, type BackfillStartResult } from './ingest'
 import { auditLog, mainLog } from '../logger'
 import { currentPartitionId } from '../memory-partition/memory-access'
+import { runCoachDreamingMaintenance } from '../features/live-coach/coach-dreaming'
 
 const STATE_FILE = 'consolidate-state.json'
 
@@ -109,6 +110,8 @@ export async function runConsolidationIfDue(s: Settings = getSettings()): Promis
   if (consolidating) return { ran: false, queued: 0, reason: 'in-flight' }
   consolidating = true
   try {
+    // Piggyback anonymized Live Coach preference dreaming on the existing consolidation slot (no extra timer).
+    await runCoachDreamingMaintenance(s).catch(() => undefined)
     let result: BackfillStartResult
     try {
       result = await startBackfill(undefined, { trigger: 'automatic' })

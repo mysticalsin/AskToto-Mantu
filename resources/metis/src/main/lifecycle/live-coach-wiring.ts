@@ -13,6 +13,7 @@ import { brainLookupFrom, gatherCoachGrounding } from '../features/live-coach/co
 import { coachScreenTerms, withScreenTerms } from '../features/live-coach/coach-screen-terms'
 import { activeScreenRing } from '../features/screen-ocr/screen-ring'
 import { coachModelReady, coachRoute, createCoachAnalyzeFn, type CoachCallDeps } from '../features/live-coach/coach-call'
+import { loadActiveCoachingRuleLines } from '../features/live-coach/coach-dreaming'
 import { registerCoachEdgeIpc, revokeCoachSurface } from '../ipc/coach-edge-ipc'
 import { displayTarget } from '../display-target-runtime'
 import { createCoachConsent, type CoachConsent } from '../features/live-coach/consent-store'
@@ -277,7 +278,8 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
                 return { ok: false, reason: 'failed' }
               }
             }
-          })
+          }),
+        coachingRules: () => loadActiveCoachingRuleLines(callDeps.getSettings())
       })(request, signal)
     },
     modelReady: () => coachModelReady(deps.providerDeps()),

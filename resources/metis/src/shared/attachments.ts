@@ -31,6 +31,20 @@ export const ATTACHMENT_TEXT_EXTENSIONS = [
   'log',
   'xml'
 ] as const
+/** Rich office, PDF, email, and markup documents normalized offline to bounded Markdown in main. */
+export const ATTACHMENT_DOCUMENT_EXTENSIONS = [
+  'pdf',
+  'docx',
+  'pptx',
+  'xlsx',
+  'odt',
+  'ods',
+  'odp',
+  'eml',
+  'html',
+  'htm',
+  'svg'
+] as const
 /** Read as a picture; checked against its magic bytes, not its name. */
 export const ATTACHMENT_IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'webp'] as const
 
@@ -108,7 +122,7 @@ export function attachmentRefusalCopy(reason: AttachmentRefusal, name?: string):
   const file = name ? `"${name}"` : 'This file'
   switch (reason) {
     case 'unsupported-type':
-      return `${file} is a type Métis cannot read yet. Text files and images work.`
+      return `${file} is a type Métis cannot read yet. Documents, text files and images work.`
     case 'too-large':
       return `${file} is larger than ${mib(ATTACHMENT_MAX_FILE_BYTES)}.`
     case 'empty':

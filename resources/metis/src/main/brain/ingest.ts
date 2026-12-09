@@ -21,7 +21,7 @@ import { intelligenceNoProviderMessage, intelligenceRequiresLocal } from '@share
 import { verifyIntegrity } from '../llm/local-models'
 import { getState as localRuntimeState, activeStreams as localActiveStreams } from '../llm/local-runtime'
 import { parse, readMeetingFields } from '../features/meetings/meeting-document'
-import { isLocalPreemption, whenLocalInteractiveIdle } from '../llm/local'
+import { isLocalPreemption, whenLocalBackgroundReady } from '../llm/local'
 import {
   EXTRACTION_REMINDER,
   ExtractionDoesNotFitError,
@@ -357,7 +357,7 @@ async function runCompletionYielding(
   id: string
 ): Promise<string> {
   for (;;) {
-    if (picked.provider === 'local') await whenLocalInteractiveIdle()
+    if (picked.provider === 'local') await whenLocalBackgroundReady()
     try {
       return await runCompletionOnce(s, picked, system, userText, id)
     } catch (e) {

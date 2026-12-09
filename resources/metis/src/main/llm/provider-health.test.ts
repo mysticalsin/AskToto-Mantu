@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import {
   AUTH_FAILURES_BEFORE_UNHEALTHY,
   COOLDOWN_MS,
+  HALF_OPEN_PROBE_TIMEOUT_MS,
   QUOTA_COOLDOWN_MS,
   RATE_LIMIT_COOLDOWN_MS,
   isAuthFailure,
@@ -142,6 +143,25 @@ describe('kind-aware cooldown — rate-limit / quota / usage-cap (OmniRoute inte
     recordRateLimited('openai', 5 * 60_000, t0)
     expect(isCoolingDown('openai', t0 + 4 * 60_000)).toBe(true)
     expect(isCoolingDown('openai', t0 + 5 * 60_000)).toBe(false)
+  })
+
+  it('uses a single half-open probe on rate-limit expiry to prevent thundering herds', () => {
+    const t0 = 4_000_000
+    recordRateLimited('anthropic', 30_000, t0)
+    const expiry = t0 + 30_000
+    // First caller after expiry is admitted as the single half-open probe.
+    expect(isCoolingDown('anthropic', expiry)).toBe(false)
+    // Concurrent second caller is held back while the probe is in flight.
+    expect(isCoolingDown('anthropic', expiry + 100)).toBe(true)
+    // Once the probe succeeds, normal traffic resumes immediately.
+    recordSuccess('anthropic')
+    expect(isCoolingDown('anthropic', expiry + 200)).toBe(false)
+
+    // If a probe stalls without settling, it self-expires after HALF_OPEN_PROBE_TIMEOUT_MS.
+    recordRateLimited('openai', 30_000, t0)
+    expect(isCoolingDown('openai', expiry)).toBe(false)
+    expect(isCoolingDown('openai', expiry + HALF_OPEN_PROBE_TIMEOUT_MS - 1)).toBe(true)
+    expect(isCoolingDown('openai', expiry + HALF_OPEN_PROBE_TIMEOUT_MS)).toBe(false)
   })
 
   it('credit exhaustion cools for ~1h and reads as reason "quota-exhausted"', () => {

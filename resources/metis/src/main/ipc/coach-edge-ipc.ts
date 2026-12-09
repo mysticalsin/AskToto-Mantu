@@ -24,6 +24,7 @@ import { placeWindowOn } from '../display-target'
 import { scheduleFirstShow } from '../lifecycle/first-show'
 import { coachCaptureOn } from '../windows/coach-capture'
 import { createCoachWindow, destroyCoachWindow } from '../windows/coach-window'
+import { recordCoachFeedbackSignal } from '../features/live-coach/coach-dreaming'
 import type { AuthorizeSender, SenderEventLike } from './sender-auth'
 
 let coachWin: BrowserWindow | null = null
@@ -292,6 +293,15 @@ export function registerCoachEdgeIpc(deps: {
     } else if (op === 'hit') {
       edge.setIgnoreMouseEvents(payload !== true, { forward: true })
     } else if (isCoachEdgeAction(payload) && op === 'act' && overlay && !overlay.isDestroyed()) {
+      if ((payload === 'done' || payload === 'not-useful') && isCoachEdgeLive(latest)) {
+        const activeCue = latest.state?.arbiter?.visible
+        if (activeCue?.type) {
+          void recordCoachFeedbackSignal(getSettings(), {
+            cueType: activeCue.type,
+            outcome: payload === 'done' ? 'used' : 'skipped'
+          })
+        }
+      }
       overlay.send(COACH_EDGE_ACT, payload)
     }
   })

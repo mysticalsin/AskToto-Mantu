@@ -1,3 +1,5 @@
+import { totalmem } from 'node:os'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { AppleEngineStatus, AskMode } from '@shared/ipc'
 import { mainLog } from '../logger'
 import { modelPaths as resolveLocalModelPaths, verifyIntegrity } from './local-models'
@@ -36,7 +38,11 @@ export function localSlotTokens(modelId: string): number {
 // meanwhile fails the same way before any engine work. Background callers wait for
 // whenLocalInteractiveIdle() and resend; they never retry on their own schedule.
 export const LOCAL_PREEMPTED_MESSAGE = 'Background on-device work paused for a meeting recap.'
+/** Quiet window (ms) held after an interactive local turn on <=16 GiB hosts so background Brain extraction does not evict the warm KV prompt cache between back-to-back turns. */
+export const CONSTRAINED_LOCAL_FOREGROUND_QUIET_MS = 20_000
+const CONSTRAINED_LOCAL_RAM_CEILING_BYTES = 16 * 1024 * 1024 * 1024
 let interactiveSummaries = 0
+let lastInteractiveLocalAtMs = 0
 let idleWaiters: Array<() => void> = []
 const backgroundPreemptions = new Set<() => void>()
 
@@ -45,10 +51,39 @@ export function isLocalPreemption(error: unknown): boolean {
   return message === LOCAL_PREEMPTED_MESSAGE
 }
 
+/** Remaining ms in the foreground KV-cache quiet window (0 on >16 GiB machines or once elapsed). */
+export function localForegroundQuietRemainingMs(
+  now = Date.now(),
+  totalMemoryBytes = totalmem(),
+  quietMs = CONSTRAINED_LOCAL_FOREGROUND_QUIET_MS
+): number {
+  if (lastInteractiveLocalAtMs <= 0 || quietMs <= 0) return 0
+  if (totalMemoryBytes > CONSTRAINED_LOCAL_RAM_CEILING_BYTES) return 0
+  return Math.max(0, quietMs - Math.max(0, now - lastInteractiveLocalAtMs))
+}
+
+/** Test seam: clears the recorded foreground quiet timestamp. */
+export function resetLocalInteractiveQuietForTests(): void {
+  lastInteractiveLocalAtMs = 0
+}
+
 /** Resolves once no user-facing local summary is in flight (immediately when none is). */
 export function whenLocalInteractiveIdle(): Promise<void> {
   if (interactiveSummaries === 0) return Promise.resolve()
   return new Promise((resolve) => idleWaiters.push(resolve))
+}
+
+/** Resolves once no interactive summary is in flight AND the constrained-RAM KV-cache quiet hold has elapsed. */
+export async function whenLocalBackgroundReady(opts?: {
+  quietMs?: number
+  totalMemoryBytes?: number
+}): Promise<void> {
+  for (;;) {
+    await whenLocalInteractiveIdle()
+    const remaining = localForegroundQuietRemainingMs(Date.now(), opts?.totalMemoryBytes, opts?.quietMs)
+    if (remaining <= 0) return
+    await delay(remaining, undefined, { ref: false })
+  }
 }
 
 function beginInteractiveSummary(): () => void {
@@ -234,6 +269,7 @@ export function streamLocal(opts: StreamOptions): StreamHandle {
   const settle = (): void => {
     releaseStream()
     releaseInteractive()
+    if (!background) lastInteractiveLocalAtMs = Date.now()
     if (preempt) backgroundPreemptions.delete(preempt)
   }
   if (background) {

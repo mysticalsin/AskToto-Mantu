@@ -74,38 +74,12 @@ export interface FallbackHindsightResult {
   contextBlock: string
 }
 
-const HINDSIGHT_SYNONYMS: Readonly<Record<string, readonly string[]>> = {
-  risque: ['risk'],
-  risques: ['risk', 'risks'],
-  blocage: ['blocker', 'blocked'],
-  blocages: ['blocker', 'blocked'],
-  securite: ['security'],
-  conformite: ['compliance'],
-  engagement: ['commitment'],
-  engagements: ['commitment', 'commitments'],
-  livrable: ['deliverable'],
-  livrables: ['deliverable', 'deliverables'],
-  client: ['account', 'customer'],
-  clients: ['account', 'customer']
-}
-
-function editDistanceAtMost(a: string, b: string, maxDist: number): boolean {
-  if (Math.abs(a.length - b.length) > maxDist) return false
-  let prev = Array.from({ length: b.length + 1 }, (_, i) => i)
-  for (let i = 1; i <= a.length; i++) {
-    const curr = [i]
-    let rowMin = i
-    for (let j = 1; j <= b.length; j++) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1
-      const val = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost)
-      curr[j] = val
-      if (val < rowMin) rowMin = val
-    }
-    if (rowMin > maxDist) return false
-    prev = curr
-  }
-  return prev[b.length] <= maxDist
-}
+import {
+  buildTwoTierRecallBlock,
+  fuseTwoPassRrf,
+  scoreRecallCandidate,
+  type TwoTierRecallEntry
+} from './recall-ranking'
 
 function extractTemporalWindowJs(queryText: string): { label: string; start: string; end: string } | null {
   const qMatch = /\bQ([1-4])\s+(20\d{2})\b/i.exec(queryText)
@@ -214,35 +188,26 @@ export function runHindsightRecallJsFallback(
   const t0 = performance.now()
   const qNorm = normNameJs(queryText)
   const rawTokens = tokenizeQueryJs(qNorm)
-  const qTokens = [...new Set(rawTokens.flatMap((tok) => [tok, ...(HINDSIGHT_SYNONYMS[tok] ?? [])]))]
   const temporal = extractTemporalWindowJs(queryText)
   const strategyBoosts = temporal ? ['temporal:high'] : []
-  const items: FallbackHindsightItem[] = []
-  const mentalModels: FallbackHindsightItem[] = []
-
-  const scoreText = (text: string, date = ''): number => {
-    const tNorm = normNameJs(text)
-    let hits = 0
-    if (tNorm && qTokens.length > 0) {
-      const words = tNorm.split(/\s+/).filter(Boolean)
-      for (const tok of qTokens) {
-        if (tNorm.includes(tok)) {
-          hits += 1
-        } else if (tok.length >= 5 && words.some((w) => w.length >= 5 && editDistanceAtMost(tok, w, 2))) {
-          hits += 0.85
-        }
-      }
-    }
-    const base = qTokens.length > 0 ? hits / qTokens.length : 0
-    const temporalBoost = temporal && date && date >= temporal.start && date <= temporal.end ? 0.5 : 0
-    return base + temporalBoost
-  }
+  type ScoredCandidate = FallbackHindsightItem & { coverageBucket: number; subjectHit: boolean }
+  const scoredItems: ScoredCandidate[] = []
+  const scoredModels: ScoredCandidate[] = []
 
   for (const r of payload.readings) {
     const text = `${r.subjectLabel} [${r.attributeKey}]: ${r.value}${r.date ? ` (${r.date})` : ''}`
-    const sc = scoreText(`${text} ${r.quote}`, r.date)
-    if (sc <= 0) continue
-    items.push({
+    const ranked = scoreRecallCandidate({
+      textNorm: normNameJs(`${text} ${r.quote}`),
+      subjectNorm: normNameJs(r.subjectLabel),
+      rawTokens,
+      date: r.date,
+      temporalWindow: temporal
+    })
+    if (ranked.score <= 0) continue
+    const arms = ['bm25:#1']
+    if (ranked.subjectHit) arms.push('subject:boost')
+    if (ranked.temporalHit) arms.push('temporal:#1')
+    scoredItems.push({
       id: r.id,
       network:
         r.attributeKey === 'commitment' || r.attributeKey === 'risk' || r.attributeKey === 'win_reason'
@@ -254,17 +219,25 @@ export function runHindsightRecallJsFallback(
       text,
       date: r.date,
       proofCount: 1,
-      score: Math.round(sc * 1000) / 1000,
-      rrfScore: Math.round((1 / 61) * 10000) / 10000,
-      arms: temporal && r.date >= temporal.start && r.date <= temporal.end ? ['bm25:#1', 'temporal:#1'] : ['bm25:#1'],
-      sourceFiles: r.sourceFile ? [r.sourceFile] : []
+      score: ranked.score,
+      rrfScore: 0,
+      arms,
+      sourceFiles: r.sourceFile ? [r.sourceFile] : [],
+      coverageBucket: ranked.coverageBucket,
+      subjectHit: ranked.subjectHit
     })
   }
   for (const n of payload.nodes) {
     const text = `Mental Model [${n.label} | ${n.kind}]: ${n.description || n.label}`
-    const sc = scoreText(`${n.label} ${n.aliases.join(' ')} ${n.description}`, n.occurredOn ?? '')
-    if (sc <= 0) continue
-    const item: FallbackHindsightItem = {
+    const ranked = scoreRecallCandidate({
+      textNorm: normNameJs(`${n.label} ${n.aliases.join(' ')} ${n.description}`),
+      subjectNorm: normNameJs(`${n.label} ${n.aliases.join(' ')}`),
+      rawTokens,
+      date: n.occurredOn ?? '',
+      temporalWindow: temporal
+    })
+    if (ranked.score <= 0) continue
+    const item: ScoredCandidate = {
       id: `u:mm:${n.id}`,
       network: 'mental_model',
       subjectId: n.id,
@@ -273,34 +246,36 @@ export function runHindsightRecallJsFallback(
       text,
       date: n.occurredOn ?? '',
       proofCount: Math.max(1, n.meetings.length),
-      score: Math.round(sc * 1000) / 1000,
-      rrfScore: Math.round((1 / 61) * 10000) / 10000,
-      arms: ['mental_model:direct'],
-      sourceFiles: n.meetings.slice(0, 4)
+      score: ranked.score,
+      rrfScore: 0,
+      arms: ranked.subjectHit ? ['mental_model:direct', 'subject:boost'] : ['mental_model:direct'],
+      sourceFiles: n.meetings.slice(0, 4),
+      coverageBucket: ranked.coverageBucket,
+      subjectHit: ranked.subjectHit
     }
     if (n.kind === 'person' || n.kind === 'account' || n.kind === 'deal') {
-      mentalModels.push(item)
+      scoredModels.push(item)
     }
-    items.push(item)
+    scoredItems.push(item)
   }
 
-  items.sort((a, b) => b.score - a.score)
-  mentalModels.sort((a, b) => b.score - a.score)
-  const topItems = items.slice(0, maxResults)
-  const topModels = mentalModels.slice(0, 3)
-  const blocks: string[] = []
-  if (topModels.length > 0) {
-    blocks.push(
-      'Hindsight Mental Models (standing entity synthesis):\n' + topModels.map((m) => `- ${m.text}`).join('\n')
-    )
-  }
-  const nonMm = topItems.filter((i) => i.network !== 'mental_model').slice(0, 6)
-  if (nonMm.length > 0) {
-    blocks.push(
-      'Top recalled memories (4-way RRF: BM25 + Semantic + Graph + Temporal):\n' +
-        nonMm.map((i) => `- [${i.network}] ${i.text}${i.sourceFiles[0] ? ` [${i.sourceFiles[0]}]` : ''}`).join('\n')
-    )
-  }
+  const stripMeta = ({ coverageBucket: _cb, subjectHit: _sh, ...rest }: ScoredCandidate): FallbackHindsightItem => rest
+  const topItems = fuseTwoPassRrf(scoredItems).slice(0, maxResults).map(stripMeta)
+  const topModels = fuseTwoPassRrf(scoredModels).slice(0, 3).map(stripMeta)
+
+  const twoTierEntries: TwoTierRecallEntry[] = [
+    ...topModels.map((m) => ({ id: m.id, tier: 'summary' as const, line: m.text, sourceFiles: m.sourceFiles, date: m.date })),
+    ...topItems
+      .filter((i) => i.network !== 'mental_model')
+      .map((i) => ({
+        id: i.id,
+        tier: 'original' as const,
+        line: `[${i.network}] ${i.text}${i.sourceFiles[0] ? ` [${i.sourceFiles[0]}]` : ''}`,
+        sourceFiles: i.sourceFiles,
+        date: i.date
+      }))
+  ]
+  const shaped = buildTwoTierRecallBlock(twoTierEntries, { maxChars: 2200, maxOriginals: 6, maxSummaries: 3 })
 
   return {
     ok: true,
@@ -314,6 +289,6 @@ export function runHindsightRecallJsFallback(
     observations: [],
     causalChains: [],
     joinPaths: [],
-    contextBlock: blocks.join('\n\n')
+    contextBlock: shaped.block
   }
 }

@@ -1,5 +1,9 @@
 import { dialog, clipboard, BrowserWindow } from 'electron'
-import { ATTACHMENT_IMAGE_EXTENSIONS, ATTACHMENT_TEXT_EXTENSIONS } from '@shared/attachments'
+import {
+  ATTACHMENT_DOCUMENT_EXTENSIONS,
+  ATTACHMENT_IMAGE_EXTENSIONS,
+  ATTACHMENT_TEXT_EXTENSIONS
+} from '@shared/attachments'
 import { pathsFromClipboardFormats } from '../attachments'
 import { isUnderProtectedRoot } from './protected-roots'
 import type { AttachmentServiceDeps, ClipboardPayload } from '../attachments'
@@ -13,7 +17,10 @@ export function createAttachmentSources(
       const options = {
         properties: ['openFile', 'multiSelections'] as Array<'openFile' | 'multiSelections'>,
         filters: [
-          { name: 'Text and images', extensions: [...ATTACHMENT_TEXT_EXTENSIONS, ...ATTACHMENT_IMAGE_EXTENSIONS] }
+          {
+            name: 'Documents, text and images',
+            extensions: [...ATTACHMENT_DOCUMENT_EXTENSIONS, ...ATTACHMENT_TEXT_EXTENSIONS, ...ATTACHMENT_IMAGE_EXTENSIONS]
+          }
         ]
       }
       const parent = BrowserWindow.getFocusedWindow()

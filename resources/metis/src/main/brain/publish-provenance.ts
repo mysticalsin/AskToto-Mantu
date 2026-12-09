@@ -2,6 +2,22 @@ import { basename } from 'node:path'
 import { RENDERABLE_PROVENANCE_STATES, type ProvenanceState, type Confidence, type ProvenantField } from '@shared/brain'
 import { isDismissedSuggestion } from '@shared/provenance-dismiss'
 import { slugify } from './store'
+import {
+  appendDeterministicChangeLog,
+  applyIdKeyedListOps,
+  detectPlaceholderLeaks,
+  extractBracketCitations,
+  normalizeDeterministicChangeLog,
+  validateSectionPatch
+} from './section-patch-validator'
+
+export {
+  appendDeterministicChangeLog,
+  applyIdKeyedListOps,
+  detectPlaceholderLeaks,
+  extractBracketCitations,
+  validateSectionPatch
+}
 
 function passesSoftGate(state: ProvenanceState, confidence: Confidence): boolean {
   return RENDERABLE_PROVENANCE_STATES.has(state) || (state === 'extracted' && confidence === 'EXTRACTED')
@@ -107,7 +123,7 @@ export function changelogEntries(
       rows.push({ date: entry.date, text: `${label} was ${format(entry.value)}${source}` })
     }
   }
-  return rows.sort((a, b) => (a.date === b.date ? a.text.localeCompare(b.text) : a.date > b.date ? -1 : 1)).slice(0, 10)
+  return normalizeDeterministicChangeLog(rows, 10)
 }
 
 // ── Changelog (superseded history, capped 10, confidential entries excluded) ───────────────────────────

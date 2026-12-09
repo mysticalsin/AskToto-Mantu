@@ -2,12 +2,14 @@ import { constants } from 'node:fs'
 import { lstat, open, realpath, type FileHandle } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import {
+  ATTACHMENT_DOCUMENT_EXTENSIONS,
   ATTACHMENT_IMAGE_EXTENSIONS,
   ATTACHMENT_MAX_FILE_BYTES,
   ATTACHMENT_TEXT_EXTENSIONS,
   type AttachmentKind,
   type AttachmentRefusal
 } from '@shared/attachments'
+import { normalizeDocumentBuffer } from './document-normalizer'
 
 export interface InspectedFile {
   name: string
@@ -53,6 +55,7 @@ const EXECUTABLE_EXTENSIONS: ReadonlySet<string> = new Set([
   'desktop'
 ])
 const TEXT: ReadonlySet<string> = new Set(ATTACHMENT_TEXT_EXTENSIONS)
+const DOCUMENT: ReadonlySet<string> = new Set(ATTACHMENT_DOCUMENT_EXTENSIONS)
 const IMAGE: ReadonlySet<string> = new Set(ATTACHMENT_IMAGE_EXTENSIONS)
 
 /** Path segments main never reads on a drop, whatever the file is called: keys, cloud credentials, keychains. */
@@ -134,7 +137,7 @@ export async function inspectFile(
   if (isProtectedByName(path) || isProtectedPath(path)) return { ok: false, reason: 'protected-location', name }
   const ext = extname(name).slice(1).toLowerCase()
   if (EXECUTABLE_EXTENSIONS.has(ext)) return { ok: false, reason: 'executable', name }
-  if (!TEXT.has(ext) && !IMAGE.has(ext)) return { ok: false, reason: 'unsupported-type', name }
+  if (!TEXT.has(ext) && !DOCUMENT.has(ext) && !IMAGE.has(ext)) return { ok: false, reason: 'unsupported-type', name }
   try {
     const link = await lstat(path)
     if (link.isSymbolicLink()) return { ok: false, reason: 'symlink', name }
@@ -181,6 +184,12 @@ export async function inspectFile(
           return mime
             ? { ok: true, name, kind: 'image', bytes: data.length, data: Buffer.from(data), mime }
             : { ok: false, reason: 'not-an-image', name }
+        }
+        if (DOCUMENT.has(ext)) {
+          const normalized = normalizeDocumentBuffer(ext, data)
+          if (!normalized.ok) return { ok: false, reason: 'unreadable', name }
+          const out = Buffer.from(normalized.markdown, 'utf8')
+          return { ok: true, name, kind: 'text', bytes: out.length, data: out }
         }
         // Text: no NUL bytes in the head and valid UTF-8, or it is a binary file wearing a text name.
         if (data.subarray(0, 8192).includes(0)) return { ok: false, reason: 'unreadable', name }

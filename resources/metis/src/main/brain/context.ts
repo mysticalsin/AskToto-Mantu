@@ -34,6 +34,7 @@ import { matchEntries, prewarmBrainMatchKeys } from './match-key-build'
 import type { MatchKeyEntry } from './match-key-cache'
 import { queryAgendaMemory } from './agenda-memory'
 import { queryBrainOntology, recallBrainHindsight } from './ontology-engine'
+import { buildTwoTierRecallBlock, type TwoTierRecallEntry } from './recall-ranking'
 
 export { resetMatchKeyCacheForTests, prewarmBrainMatchKeys }
 
@@ -596,13 +597,34 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
           : Promise.resolve(null)
       ])
 
-      if (hindsight && hindsight.ok && hindsight.contextBlock) {
+      if (hindsight && hindsight.ok && (hindsight.contextBlock || hindsight.items.length > 0)) {
         const mark = markEntity()
+        const twoTierEntries: TwoTierRecallEntry[] = [
+          ...hindsight.mentalModels.map((m) => ({
+            id: m.id,
+            tier: 'summary' as const,
+            line: m.text,
+            sourceFiles: m.sourceFiles,
+            date: m.date
+          })),
+          ...[...hindsight.observations, ...hindsight.items]
+            .filter((i) => i.network !== 'mental_model')
+            .map((i) => ({
+              id: i.id,
+              tier: 'original' as const,
+              line: `[${i.network}] ${i.text}${i.sourceFiles[0] ? ` [${i.sourceFiles[0]}]` : ''}`,
+              sourceFiles: i.sourceFiles,
+              date: i.date
+            }))
+        ]
+        const shaped = twoTierEntries.length > 0 ? buildTwoTierRecallBlock(twoTierEntries, { maxChars: 2200 }) : null
         const trimmed =
-          hindsight.contextBlock.length > 2200
-            ? `${hindsight.contextBlock.slice(0, 2200)}\n(...more in Hindsight memory)`
-            : hindsight.contextBlock
-        lines.push(trimmed)
+          shaped && shaped.block
+            ? shaped.block
+            : hindsight.contextBlock.length > 2200
+              ? `${hindsight.contextBlock.slice(0, 2200)}\n(...more in Hindsight memory)`
+              : hindsight.contextBlock
+        if (trimmed) lines.push(trimmed)
         const seenFiles = new Set<string>()
         for (const item of [...hindsight.observations, ...hindsight.items].slice(0, 8)) {
           for (const f of item.sourceFiles) {
