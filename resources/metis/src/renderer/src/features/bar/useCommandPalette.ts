@@ -16,6 +16,7 @@ export interface UseCommandPaletteInput {
   disabled?: boolean
   minimized: boolean
   unminimize: () => void
+  revealOverlay?: () => void
   toggleListen: () => void
   capture: () => void
   onQuickAction: (kind: 'what-next' | 'factcheck' | 'followup') => void
@@ -71,6 +72,7 @@ export function useCommandPalette(input: UseCommandPaletteInput): UseCommandPale
     disabled = false,
     minimized,
     unminimize,
+    revealOverlay,
     toggleListen,
     capture,
     onQuickAction,
@@ -95,12 +97,13 @@ export function useCommandPalette(input: UseCommandPaletteInput): UseCommandPale
         if (target?.dataset?.shortcutRecorder === 'true') return
         e.preventDefault()
         if (minimized) unminimize()
+        revealOverlay?.()
         dispatch({ type: 'toggle' })
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [disabled, minimized, unminimize])
+  }, [disabled, minimized, revealOverlay, unminimize])
 
   // Lazily refresh recent meetings when palette opens.
   useEffect(() => {

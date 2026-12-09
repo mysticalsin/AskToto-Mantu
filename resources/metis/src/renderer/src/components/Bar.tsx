@@ -31,7 +31,6 @@ import { ObsidianOrb } from './ObsidianOrb'
 import { GlassOrb } from './GlassOrb'
 import { JarvisOrbButton } from './JarvisOrbButton'
 import { MarkMomentButton } from './MarkMomentButton'
-import { ConnectedQuickVoiceMemo } from './ConnectedQuickVoiceMemo'
 import { BAR_MARK_SIZE_PX, type OrbMood } from '../lib/bar-pill-orb'
 import { overlayUsesGlassOrb, overlayUsesJarvisOrb, type OverlayOrbStyle } from '@shared/overlay-orb'
 import { HISTORY_LABEL, PAUSE_MEETING_LABEL, RESUME_MEETING_LABEL } from '@shared/meeting-labels'
@@ -780,7 +779,6 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
               <ChevronDown size={13} strokeWidth={ICON_STROKE} />
             </button>
           )}
-          {!props.listening && !props.readOnlyInput ? <ConnectedQuickVoiceMemo /> : null}
           {props.canMinimize !== false ? (
             overlayUsesGlassOrb('bar', props.orbStyle) ? (
               <GlassOrb

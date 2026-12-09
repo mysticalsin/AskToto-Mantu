@@ -22,8 +22,10 @@ export const REST_ORB_FPS_ENGAGED = 120
 export const REST_ORB_FPS_AMBIENT = 120
 /** Visible resting orb cadence (Bar Circle, Sparkle/Jarvis, Glass, selected Settings preview). */
 export const REST_ORB_FPS_IDLE = 120
-/** Resting orb cadence on 2-core / <= 4 GB laptops: keeps integrated-GPU wakeups low while time-based motion stays smooth. */
+/** Resting orb cadence on 2-core / <= 4 GB laptops when unfocused: keeps integrated-GPU wakeups low. */
 export const REST_ORB_FPS_ULTRA_LOW = 15
+/** Resting orb cadence on <= 4 GB laptops when focused: smooth idle without burning 35% CPU on integrated GPUs. */
+export const REST_ORB_FPS_LOW_FOCUSED = 30
 /** Ceiling for every orb state (native 120 Hz ProMotion vsync). */
 export const ORB_FPS_MAX = 120
 
@@ -75,7 +77,7 @@ export function orbFrameBudget(
   const live = sources ?? readIdleOrbSources()
   if (idleOrbCadenceOff(live)) return input.engaged ? REST_ORB_FPS_ENGAGED : REST_ORB_FPS_AMBIENT
   const lowSpec = input.lowSpecHardware ?? isUltraLowSpecOrbHardware()
-  if (lowSpec && !input.engaged) return REST_ORB_FPS_ULTRA_LOW
+  if (lowSpec) return input.engaged ? REST_ORB_FPS_LOW_FOCUSED : REST_ORB_FPS_ULTRA_LOW
   return REST_ORB_FPS_IDLE
 }
 

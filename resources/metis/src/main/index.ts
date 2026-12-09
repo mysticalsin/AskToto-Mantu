@@ -2491,12 +2491,11 @@ function publicSettings(): PublicSettings {
   }
 }
 
-/** Wiped-profile / mid-tour: exclusive fullscreen owns the display until onboardingDone. */
 function onboardingExclusiveLive(): boolean {
+  if (devEnv('ASKTOTO_DEMO') && devEnv('ASKTOTO_DEMO') !== 'onboarding') return false
   try {
     return !getSettings().onboardingDone
   } catch {
-    // Fail closed to exclusive — parking Hide/Island 8×2 then jumping is the flash.
     return true
   }
 }

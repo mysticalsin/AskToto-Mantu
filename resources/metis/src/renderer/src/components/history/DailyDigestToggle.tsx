@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react'
 import { CalendarDays, ChevronDown, ChevronUp } from 'lucide-react'
 import type { DailyDigestSummary } from '@shared/meeting-workflows'
 import { DailyDigestPanel } from '../DailyDigestPanel'
+import { ConnectedQuickVoiceMemo } from '../ConnectedQuickVoiceMemo'
 
 export function DailyDigestToggle(): JSX.Element {
   const [open, setOpen] = useState(false)
@@ -29,16 +30,19 @@ export function DailyDigestToggle(): JSX.Element {
 
   return (
     <div className="mb-2">
-      <button
-        type="button"
-        data-testid="daily-digest-toggle"
-        onClick={() => void toggle()}
-        className="no-drag focus-ring inline-flex items-center gap-1.5 rounded-[var(--radius-pill)] border border-[var(--color-hair)] bg-[var(--color-chip-wash)] px-3 py-1 text-[11.5px] font-medium text-[color:var(--color-ink-2)] transition-colors hover:bg-[var(--color-re-fill-10)] hover:text-[color:var(--color-ink)]"
-      >
-        <CalendarDays size={13} aria-hidden="true" />
-        <span>Today&apos;s Digest</span>
-        {open ? <ChevronUp size={12} aria-hidden="true" /> : <ChevronDown size={12} aria-hidden="true" />}
-      </button>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          data-testid="daily-digest-toggle"
+          onClick={() => void toggle()}
+          className="no-drag focus-ring inline-flex items-center gap-1.5 rounded-[var(--radius-pill)] border border-[var(--color-hair)] bg-[var(--color-chip-wash)] px-3 py-1 text-[11.5px] font-medium text-[color:var(--color-ink-2)] transition-colors hover:bg-[var(--color-re-fill-10)] hover:text-[color:var(--color-ink)]"
+        >
+          <CalendarDays size={13} aria-hidden="true" />
+          <span>Today&apos;s Digest</span>
+          {open ? <ChevronUp size={12} aria-hidden="true" /> : <ChevronDown size={12} aria-hidden="true" />}
+        </button>
+        <ConnectedQuickVoiceMemo />
+      </div>
       {open && (
         <div className="mt-2">
           {loading && !digest ? (

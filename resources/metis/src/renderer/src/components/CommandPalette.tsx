@@ -298,23 +298,25 @@ export function CommandPalette({
         )}
 
         {state.mode === 'prep' && (
-          <CompanyPrepPanel
-            initialCompany={state.company}
-            recentMeetings={recentMeetings}
-            onOpenMeeting={(id) => {
-              onOpenMeeting?.(id)
-              dispatch({ type: 'close' })
-            }}
-            lookupCompany={lookupCompany}
-            onEnableMajorMedia={onEnableMajorMedia}
-            onPinToScratchpad={onPinToScratchpad}
-            onBack={() => dispatch({ type: 'back-to-commands' })}
-          />
+          <div className="max-h-[400px] overflow-y-auto">
+            <CompanyPrepPanel
+              initialCompany={state.company}
+              recentMeetings={recentMeetings}
+              onOpenMeeting={(id) => {
+                onOpenMeeting?.(id)
+                dispatch({ type: 'close' })
+              }}
+              lookupCompany={lookupCompany}
+              onEnableMajorMedia={onEnableMajorMedia}
+              onPinToScratchpad={onPinToScratchpad}
+              onBack={() => dispatch({ type: 'back-to-commands' })}
+            />
+          </div>
         )}
 
         {state.mode === 'coach-demo' && (
           <div className="flex flex-col" data-command-palette-coach-demo>
-            <div className="flex h-[44px] items-center justify-between gap-2 border-b border-[var(--color-hair-soft)] px-3">
+            <div className="flex h-[44px] shrink-0 items-center justify-between gap-2 border-b border-[var(--color-hair-soft)] px-3">
               <button
                 type="button"
                 onClick={() => dispatch({ type: 'back-to-commands' })}
@@ -334,7 +336,7 @@ export function CommandPalette({
                 {escLabel}
               </button>
             </div>
-            <div className="p-3">{renderCoachDemo?.() ?? null}</div>
+            <div className="max-h-[420px] overflow-y-auto p-3">{renderCoachDemo?.() ?? null}</div>
           </div>
         )}
       </div>

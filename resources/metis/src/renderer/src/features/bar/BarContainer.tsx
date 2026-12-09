@@ -102,6 +102,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
     listening: Boolean(listen?.listening),
     minimized: Boolean(minimized),
     unminimize: () => unminimize?.(),
+    revealOverlay: () => revealOverlay?.(),
     toggleListen: () => toggleListen?.(),
     capture: () => capture?.(),
     onQuickAction: (kind) => onQuickAction?.(kind),
