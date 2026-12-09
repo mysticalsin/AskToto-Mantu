@@ -212,8 +212,13 @@ export function useOverlayChrome(deps: OverlayChromeInput) {
     setMinimized(false)
     void Promise.resolve(window.toto.minimize(false)).catch(() => {})
   }, [minimized, canMinimize])
-  const prevOrbStyleRef = useRef<OverlayOrbStyle>(overlayOrbStyle)
+  const prevOrbStyleRef = useRef<OverlayOrbStyle | null>(settings ? overlayOrbStyle : null)
   useEffect(() => {
+    if (!settings) return
+    if (prevOrbStyleRef.current === null) {
+      prevOrbStyleRef.current = overlayOrbStyle
+      return
+    }
     if (!canMinimize) {
       prevOrbStyleRef.current = overlayOrbStyle
       if (!minimized) return
@@ -242,7 +247,7 @@ export function useOverlayChrome(deps: OverlayChromeInput) {
       setMinimized(false)
       void Promise.resolve(window.toto.minimize(false)).catch(() => {})
     }
-  }, [canMinimize, overlayLayout, overlayOrbStyle, minimized, view])
+  }, [settings, canMinimize, overlayLayout, overlayOrbStyle, minimized, view])
   useEffect(() => {
     dispatchAutoHide({ type: 'set-forced', forced: autoHideForced })
   }, [autoHideForced])

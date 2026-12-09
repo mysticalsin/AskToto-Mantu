@@ -85,14 +85,18 @@ float smin(float a, float b, float k) {
 
 float mapScene(vec3 p) {
   float e = clamp(u_energy, 0.0, 1.0), t = u_time;
-  float breathe = 0.03 * sin(t * 2.4) + 0.055 * e, orbit = 0.14 + 0.12 * e;
+  float breathe = 0.018 * sin(t * 2.1) + 0.032 * e;
+  float orbit = 0.075 + 0.055 * e;
+  // Crisp spherical liquid-glass envelope with subtle orbiting internal metaball waves.
+  float shell = length(p) - (0.86 + breathe);
   vec3 c0 = vec3(cos(t * 0.95) * orbit, sin(t * 1.15) * orbit * 0.85, sin(t * 0.7) * orbit * 0.65);
   vec3 c1 = vec3(cos(t * 0.8 + 1.57) * orbit, cos(t * 1.05 + 1.1) * orbit, sin(t * 0.9 + 2.1) * orbit * 0.7);
   vec3 c2 = vec3(sin(t * 1.1 + 3.14) * orbit, sin(t * 0.85 + 2.4) * orbit, cos(t * 0.75 + 4.2) * orbit * 0.6);
   vec3 c3 = vec3(cos(t * 0.7 + 4.71) * orbit * 0.75, sin(t * 1.3 + 4.0) * orbit * 0.75, cos(t * 1.0) * orbit * 0.5);
-  float d = smin(length(p - c0) - (0.50 + breathe), length(p - c1) - (0.37 + 0.05 * e), 0.36);
-  d = smin(d, length(p - c2) - (0.34 + 0.04 * e), 0.34);
-  return smin(d, length(p - c3) - (0.31 + 0.04 * e), 0.32);
+  float d = smin(shell, length(p - c0) - (0.76 + 0.03 * e), 0.16);
+  d = smin(d, length(p - c1) - (0.72 + 0.03 * e), 0.15);
+  d = smin(d, length(p - c2) - (0.70 + 0.025 * e), 0.14);
+  return smin(d, length(p - c3) - (0.68 + 0.025 * e), 0.14);
 }
 
 vec3 calcNormal(vec3 p) {
@@ -101,11 +105,11 @@ vec3 calcNormal(vec3 p) {
 }
 
 vec3 envRadiance(vec3 dir) {
-  float softbox = smoothstep(0.68, 0.96, dot(dir, normalize(vec3(-0.42, 0.68, 0.60))));
-  float keyRim = smoothstep(0.25, 0.88, dot(dir, normalize(vec3(0.55, 0.35, -0.55))));
-  float floorBounce = smoothstep(-0.15, -0.85, dir.y);
-  vec3 col = mix(u_shell * 0.42, u_core * 0.85, clamp(dir.y * 0.5 + 0.5, 0.0, 1.0));
-  return col + u_specular * softbox * 1.95 + u_rim * keyRim * 0.65 + u_caustic * floorBounce * (0.62 + 0.38 * u_energy);
+  float softbox = smoothstep(0.76, 0.985, dot(dir, normalize(vec3(-0.44, 0.66, 0.60))));
+  float keyRim = smoothstep(0.32, 0.90, dot(dir, normalize(vec3(0.55, 0.35, -0.55))));
+  float floorBounce = smoothstep(-0.22, -0.88, dir.y);
+  vec3 col = mix(u_shell * 0.28, u_core * 0.72, clamp(dir.y * 0.5 + 0.5, 0.0, 1.0));
+  return col + u_specular * softbox * 2.15 + u_rim * keyRim * 0.78 + u_caustic * floorBounce * (0.72 + 0.38 * u_energy);
 }
 
 vec3 aces(vec3 x) {
@@ -116,8 +120,8 @@ void main() {
   vec2 p = v_uv * 2.0 - 1.0;
   p.x *= u_res.x / max(u_res.y, 1.0);
   float dist2D = length(p);
-  float ringPad = (u_rings > 1.5) ? 0.17 : ((u_rings > 0.5) ? 0.11 : 0.04);
-  vec3 ro = vec3(0.0, 0.0, 2.35), rd = normalize(vec3(p / (1.0 - ringPad), -1.85));
+  float ringPad = (u_rings > 1.5) ? 0.16 : ((u_rings > 0.5) ? 0.10 : 0.035);
+  vec3 ro = vec3(0.0, 0.0, 2.24), rd = normalize(vec3(p / (1.0 - ringPad), -1.96));
 
   float t = 0.0;
   bool hit = false;
@@ -133,7 +137,7 @@ void main() {
   if (hit) {
     vec3 pos = ro + rd * t, n = calcNormal(pos);
     float ndv = max(dot(-rd, n), 0.0);
-    float fresnel = 0.04 + 0.96 * pow(1.0 - ndv, 4.2);
+    float fresnel = 0.05 + 0.95 * pow(1.0 - ndv, 3.6);
     // Primary internal refraction (IOR 1.515) + 6-band chromatic dispersion (1.460..1.585)
     vec3 baseRefract = refract(rd, n, 1.0 / 1.515);
     float iors[6] = float[6](1.460, 1.485, 1.510, 1.535, 1.560, 1.585);
@@ -147,16 +151,18 @@ void main() {
     }
     dispersed *= (1.0 / 2.25);
 
-    // Beer-Lambert optical absorption from tokens.css tint vectors
-    float thickness = clamp(1.15 - ndv * 0.72, 0.25, 1.45);
-    vec3 sigma = max(vec3(0.12), (vec3(1.0) - u_core) * 1.45);
+    // Beer-Lambert optical absorption with rich obsidian depth in the glass core
+    float thickness = clamp(1.28 - ndv * 0.58, 0.35, 1.55);
+    vec3 sigma = max(vec3(0.18), (vec3(1.0) - u_core) * 1.65);
     vec3 transmittance = exp(-sigma * thickness);
-    float causticFloor = smoothstep(0.15, -0.78, n.y) * (0.45 + 0.55 * u_energy);
-    vec3 body = dispersed * transmittance * mix(u_core, u_caustic, 0.42) + u_caustic * causticFloor * 0.52;
-    body = mix(body, envRadiance(reflect(rd, n)), clamp(fresnel * 0.92, 0.08, 0.92));
-    body += u_rim * pow(1.0 - ndv, 3.0) * (0.55 + 0.35 * u_active);
-    color = aces(body * (1.12 + 0.22 * u_energy));
-    alpha = clamp(0.88 + 0.12 * fresnel, 0.0, 1.0) * smoothstep(0.0, 0.16, ndv + 0.08);
+    float causticFloor = smoothstep(0.10, -0.78, n.y) * (0.55 + 0.45 * u_energy);
+    float topSpec = pow(max(dot(reflect(rd, n), normalize(vec3(-0.42, 0.68, 0.60))), 0.0), 26.0);
+    vec3 coreDepth = mix(u_shell * 0.55, dispersed * transmittance * mix(u_core, u_caustic, 0.34), 0.72);
+    vec3 body = coreDepth + u_caustic * causticFloor * 0.58 + u_specular * topSpec * 0.95;
+    body = mix(body, envRadiance(reflect(rd, n)), clamp(fresnel * 0.88, 0.08, 0.88));
+    body += u_rim * pow(1.0 - ndv, 2.6) * (0.72 + 0.35 * u_active);
+    color = aces(body * (1.06 + 0.22 * u_energy));
+    alpha = clamp(0.92 + 0.08 * fresnel, 0.0, 1.0) * smoothstep(0.0, 0.12, ndv + 0.04);
   }
 
   float px = 2.0 / max(min(u_res.x, u_res.y), 1.0);

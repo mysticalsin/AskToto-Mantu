@@ -36,7 +36,7 @@
     "src/renderer/src/lib/tap/tap-worklet-src.ts": 1
   },
   "FF-04": {
-    "src/main/auth.ts": 914,
+    "src/main/auth.ts": 909,
     "src/main/brain/agenda-memory.ts": 1058,
     "src/main/brain/corrections.ts": 1608,
     "src/main/brain/ingest.ts": 2820,

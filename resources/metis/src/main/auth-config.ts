@@ -1,9 +1,17 @@
 import { url as inspectorUrl } from 'node:inspector'
 import type { Settings } from '@shared/ipc'
 import { readKeychainAzure } from './auth-keychain'
-import { allowedDomainList } from './auth-session-policy'
 import { mainLog } from './logger'
 import { getSettings } from './store'
+
+/** The configured value is one domain or a comma-separated list (`mantu.com,amaris.com`); a leading `@` is ignored. */
+export function allowedDomainList(allowedDomain: unknown): string[] {
+  if (typeof allowedDomain !== 'string') return []
+  return allowedDomain
+    .split(',')
+    .map((d) => d.trim().replace(/^@/, '').toLowerCase())
+    .filter((d) => d.length > 0)
+}
 
 export interface AzureConfig {
   clientId: string

@@ -393,7 +393,7 @@ describe('MQA-306 Whisper decoded as sherpa-onnx inside the Parakeet utility pro
 
   function parakeetHost() {
     const child = new FakeChild()
-    const utilityProcess = { fork: vi.fn(() => child) }
+    const utilityProcess = { fork: vi.fn((..._args: unknown[]) => child) }
     installAsrObserver({ utilityProcess })
     utilityProcess.fork(`${resourcesPath}/app.asar/out/main/parakeet-asr-host.js`, [], { serviceName: 'metis-parakeet-asr-2' })
     child.emit('spawn')
@@ -442,7 +442,7 @@ describe('MQA-306 Whisper decoded as sherpa-onnx inside the Parakeet utility pro
     h.decode(1, parakeetFiles)
     h.decode(2, tierFiles())
     const seen = {
-      engine: 'whisper', job: { state: 'done' }, fixture: fixtureFacts(Buffer.from('not a wave file')),
+      engine: 'whisper', job: { state: 'done' }, meeting: undefined, fixture: fixtureFacts(Buffer.from('not a wave file')),
       observed: gateGlobal.__metisPackagedAsrGate, afterSequence: 0, mainLog: ''
     }
     const report = importReport(seen)

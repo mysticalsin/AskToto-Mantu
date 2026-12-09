@@ -1,4 +1,5 @@
-import type { AzureConfig } from './auth-config'
+import { allowedDomainList, type AzureConfig } from './auth-config'
+export { allowedDomainList }
 
 export interface AuthSession {
   email: string
@@ -13,15 +14,6 @@ export const MAX_SESSION_AGE_MS = 7 * 24 * 60 * 60 * 1000
 export function tenantMatches(tid: string, configuredTenantId: string): boolean {
   if (typeof tid !== 'string' || typeof configuredTenantId !== 'string') return false
   return tid.trim().toLowerCase() === configuredTenantId.trim().toLowerCase()
-}
-
-/** The configured value is one domain or a comma-separated list (`mantu.com,amaris.com`); a leading `@` is ignored. */
-export function allowedDomainList(allowedDomain: unknown): string[] {
-  if (typeof allowedDomain !== 'string') return []
-  return allowedDomain
-    .split(',')
-    .map((d) => d.trim().replace(/^@/, '').toLowerCase())
-    .filter((d) => d.length > 0)
 }
 
 /** The allowed domain the address ends with (`@` plus the domain, lowercased), or null. */

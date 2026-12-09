@@ -783,13 +783,7 @@ export async function signIn(opts?: { beforeOpenBrowser?: () => void }): Promise
       return { ok: false, configured: true, error: `Use your @${allowedDomainLabel(cfg.allowedDomain)} account.` }
     }
 
-    saveSession({
-      email,
-      name: result.account?.name,
-      domain: matchedDomain,
-      tid,
-      at: Date.now()
-    })
+    saveSession({ email, name: result.account?.name, domain: matchedDomain, tid, at: Date.now() })
     // The cache is shared: nothing but this validated account stays in it (earlier unvalidated attempts go).
     await removeOtherAccounts(pca, result.account ?? null)
     if (!lkgWriteAllowed(ranked.source) || writeLkgConfig(cfg)) writeStickyConfigured()
