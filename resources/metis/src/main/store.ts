@@ -297,6 +297,25 @@ function preserveUnreadableSettings(buf: Buffer, reason: string): void {
 }
 
 /**
+ * Keep a legacy V1 file that this backend never probes in `settings.json.v1-legacy`, written once and never
+ * overwritten, so later unreadable events cannot clobber it. True only when that sibling holds exactly these
+ * bytes: the live file may then be replaced. Anything else (write failed, a different V1 already kept) is false.
+ */
+function keepLegacyV1Aside(buf: Buffer): boolean {
+  const keptPath = `${settingsPath()}.v1-legacy`
+  try {
+    writeFileSync(keptPath, buf, { mode: 0o600, flag: 'wx' })
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') return false
+  }
+  try {
+    return readFileSync(keptPath).equals(buf)
+  } catch {
+    return false
+  }
+}
+
+/**
  * Try a `.recovered` sibling left behind by a previous preserveUnreadableSettings() call. Only consulted
  * when the live settings.json is missing or unreadable — a readable live file always wins and this is
  * never even looked at. Returns null when there's nothing usable there (absent, or itself unreadable
@@ -371,10 +390,17 @@ function readUserRawDecoded(): Record<string, unknown> | null {
   if (buf.length >= ENC_MARKER_V1.length && buf.subarray(0, ENC_MARKER_V1.length).equals(ENC_MARKER_V1)) {
     // Only touch safeStorage (the Keychain) when the file backend is NOT in force. On a keystore-forced
     // build, reading a legacy V1 blob would re-open the very Keychain prompt we route around at boot — so
-    // treat it as unreadable and serve conservative defaults without caching it as fresh, never prompting.
+    // treat it as unreadable, never prompting. No run under this backend can ever read it, so failing
+    // closed would refuse every save forever: once its bytes are safely kept aside, start a fresh profile.
     if (usesMasterKeyBackend()) {
       const recovered = tryRecoveredSettings()
       if (recovered) return recovered
+      if (keepLegacyV1Aside(buf)) {
+        mainLog.warn(
+          `[store] settings.json (legacy V1) is unreadable under the master-key backend; kept it in ${settingsPath()}.v1-legacy and starting fresh settings`
+        )
+        return {}
+      }
       preserveUnreadableSettings(
         buf,
         'settings.json (legacy V1) is unreadable: master-key backend is active, so safeStorage is not probed'

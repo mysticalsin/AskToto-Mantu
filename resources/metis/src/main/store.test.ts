@@ -793,6 +793,30 @@ describe('store', () => {
       expect(readFileSync(recoveredPath)).toEqual(garbage)
     })
 
+    // Field bug 2026-12-09: a legacy V1 file is never probed under the master-key backend, so every save
+    // (onboarding Appearance included) failed forever. Its bytes are kept aside and the profile starts fresh.
+    it('PLATFORM-AC-6b: keeps an unprobed legacy V1 settings file aside and lets saves through', () => {
+      const settingsFile = join(userData, 'settings.json')
+      const legacy = Buffer.concat([ENC_V1, Buffer.from('safeStorage-ciphertext-never-probed')])
+      writeFileSync(settingsFile, legacy)
+
+      expect(() => setSettings({ overlayLayout: 'bar' })).not.toThrow()
+      expect(readPersisted(settingsFile).overlayLayout).toBe('bar')
+      expect(readFileSync(`${settingsFile}.v1-legacy`)).toEqual(legacy)
+    })
+
+    it('PLATFORM-AC-6b: fails closed when a different legacy V1 file is already kept aside', () => {
+      const settingsFile = join(userData, 'settings.json')
+      const legacy = Buffer.concat([ENC_V1, Buffer.from('second-unprobed-ciphertext')])
+      const earlier = Buffer.concat([ENC_V1, Buffer.from('first-unprobed-ciphertext')])
+      writeFileSync(settingsFile, legacy)
+      writeFileSync(`${settingsFile}.v1-legacy`, earlier)
+
+      expect(() => setSettings({ overlayLayout: 'bar' })).toThrow(/can't read its existing settings file/)
+      expect(readFileSync(settingsFile)).toEqual(legacy)
+      expect(readFileSync(`${settingsFile}.v1-legacy`)).toEqual(earlier)
+    })
+
     it("returns a readable .recovered file's content when the main settings.json is corrupt", () => {
       const settingsFile = join(userData, 'settings.json')
       const garbage = Buffer.concat([ENC_V2, Buffer.from('another-invalid-ciphertext-blob')])
