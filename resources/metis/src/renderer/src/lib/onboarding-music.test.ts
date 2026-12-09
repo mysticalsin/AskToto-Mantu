@@ -110,6 +110,17 @@ describe('onboarding music — CC0 Goldberg Aria, HTML audio, no choir synth', (
     expect(production).toMatch(/const playing = el\.play\(\)[\s\S]*?if \(opts\.restart\) el\.currentTime = 0/)
   })
 
+  it('never starts playback while the window document is hidden', () => {
+    const el = { currentTime: 0, play: vi.fn(() => Promise.resolve()) } as unknown as HTMLAudioElement
+    vi.stubGlobal('document', { visibilityState: 'hidden' })
+    try {
+      playOnboardingAudio(el)
+      expect(el.play).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('stop/teardown actually ends playback and finish invokes it', () => {
     const el = {
       autoplay: true,

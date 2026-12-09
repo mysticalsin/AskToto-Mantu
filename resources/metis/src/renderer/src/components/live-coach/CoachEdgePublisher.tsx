@@ -240,9 +240,13 @@ export function CoachEdgeLivePublisher({
 export function CoachEdgePublisher(props: PublisherProps): JSX.Element | null {
   const on = props.coach.enabled === true
   const wasOn = useRef(false)
+  const onClearRequestedTool = props.onClearRequestedTool
   useEffect(() => {
-    if (!on && wasOn.current) void window.toto?.coachEdge?.publish(coachEdgeOff())
+    if (!on) {
+      if (wasOn.current) void Promise.resolve(window.toto?.coachEdge?.publish(coachEdgeOff())).catch(() => {})
+      onClearRequestedTool?.()
+    }
     wasOn.current = on
-  }, [on])
+  }, [on, onClearRequestedTool])
   return on ? <CoachEdgeLivePublisher {...props} /> : null
 }

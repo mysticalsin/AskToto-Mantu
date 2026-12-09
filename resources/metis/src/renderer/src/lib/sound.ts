@@ -94,9 +94,14 @@ export const CLICK_OVERTONE_RATIO = 2.4
 export const CLICK_DURATION_S = 0.055
 export const CLICK_PEAK = 0.032
 
+function windowHidden(): boolean {
+  return typeof document !== 'undefined' && document.visibilityState === 'hidden'
+}
+
 /** Crisp tactile click sound (bundled MP3 decoded once into WebAudio, with quiet synthesized fallback). Gated by the master setting. */
 export function playClick(): void {
   if (!soundsOn) return
+  if (windowHidden()) return
   try {
     const ctx = sharedClickCtx()
     if (!ctx) return
@@ -161,7 +166,7 @@ export const LISTEN_DURATION_S = 0.09
 export const LISTEN_PEAK = 0.022
 
 export function playCue(kind: Cue): void {
-  if (!soundsOn) return
+  if (!soundsOn || windowHidden()) return
   if (kind === 'listen' && voiceToTextAssetUrl) {
     try {
       const ctx = sharedClickCtx()

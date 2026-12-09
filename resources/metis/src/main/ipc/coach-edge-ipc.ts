@@ -60,10 +60,17 @@ export function revokeCoachSurface(): void {
   tearDown?.()
 }
 
+/** True when Settings explicitly switched Live Coach off. (Unit tests that omit `liveCoach` stay allowed.) */
+const coachSwitchedOffInSettings = (): boolean => getSettings().liveCoach === false
+
 /** Mirror Métis's desktop visibility on the coach window so hiding Métis hides Coach too. */
 export function setCoachOverlayVisible(visible: boolean): void {
   overlayVisible = visible
   if (!coachWin || coachWin.isDestroyed()) return
+  if (coachSwitchedOffInSettings()) {
+    tearDown?.()
+    return
+  }
   if (!visible) {
     if (coachWin.isVisible()) coachWin.hide()
     return
@@ -118,6 +125,10 @@ export function registerCoachEdgeIpc(deps: {
   tearDown = close
 
   const syncContentProtection = (): void => {
+    if (coachSwitchedOffInSettings()) {
+      close()
+      return
+    }
     const on = coachCpOn()
     if (isCoachEdgeLive(latest)) {
       latest = { ...latest, contentProtection: on }
@@ -161,7 +172,7 @@ export function registerCoachEdgeIpc(deps: {
   }
 
   const ensure = (): BrowserWindow | null => {
-    if (sessionBlocked()) return null
+    if (sessionBlocked() || coachSwitchedOffInSettings()) return null
     if (coachWin && !coachWin.isDestroyed()) return coachWin
     const devServer = devEnv('ELECTRON_RENDERER_URL')
     const display = deps.display?.current() ?? screen.getPrimaryDisplay()
@@ -192,6 +203,10 @@ export function registerCoachEdgeIpc(deps: {
       win,
       () => {
         if (coachWin !== win) return
+        if (coachSwitchedOffInSettings()) {
+          close()
+          return
+        }
         coachFirstShown = true
         if (overlayVisible) {
           win.showInactive()
@@ -229,7 +244,7 @@ export function registerCoachEdgeIpc(deps: {
         allowedFrames: 'main-window-top'
       })
       // Off, or anything unreadable: no window, no cached state.
-      if (!isCoachEdgeLive(payload) || !getSettings().onboardingDone) return close()
+      if (!isCoachEdgeLive(payload) || !getSettings().onboardingDone || coachSwitchedOffInSettings()) return close()
       overlay = event.sender
       const cp = coachCpOn()
       const stampedBase = payload.contentProtection === cp ? payload : { ...payload, contentProtection: cp }
@@ -243,6 +258,7 @@ export function registerCoachEdgeIpc(deps: {
       if (!win.webContents.isLoading()) win.webContents.send(COACH_EDGE_STATE, stamped)
       return
     }
+    if (coachSwitchedOffInSettings()) return close()
     const edge = coachWin
     if (!edge || edge.isDestroyed()) return
     const isEdge = event.sender === edge.webContents

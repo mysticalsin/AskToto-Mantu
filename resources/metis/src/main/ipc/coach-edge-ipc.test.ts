@@ -124,6 +124,24 @@ describe('coach edge window in main', () => {
     )
   })
 
+  it('destroys the coach window immediately when Settings flips liveCoach off and blocks stale publishes', () => {
+    settings = { contentProtection: true, onboardingDone: true, liveCoach: true } as typeof settings
+    handler(overlayEvent, 'state', live)
+    expect(created).toHaveLength(1)
+    created[0]!.readyToShow()
+    expect(created[0]!.visible).toBe(true)
+
+    // User flips Live Coach off in Settings: settingsPatch emits COACH_EDGE_SYNC_CP_EVENT.
+    settings = { contentProtection: true, onboardingDone: true, liveCoach: false } as typeof settings
+    process.emit(COACH_EDGE_SYNC_CP_EVENT as never)
+    expect(created[0]!.destroyed).toBe(true)
+
+    // A stale live publish or overlay-show while liveCoach is false must never rebuild or show the coach window.
+    handler(overlayEvent, 'state', live)
+    coachEdgeIpc.setCoachOverlayVisible(true)
+    expect(created).toHaveLength(1)
+  })
+
   it('creates the window only on a live view, keeps capture protection on, and feeds it', () => {
     handler(overlayEvent, 'state', live)
     expect(created).toHaveLength(1)

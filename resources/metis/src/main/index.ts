@@ -3154,6 +3154,8 @@ function createWindow(targetDisplay?: Electron.Display): void {
   // `closed` fires after Electron destroys WebContents. Capture the exact wrappers and owner ID while
   // live so cleanup never reads a destroyed getter or revokes a replacement renderer.
   const selfWebContents = self.webContents
+  const muteTestAudio = devEnv('ASKTOTO_MUTE_AUDIO') === '1'
+  if (muteTestAudio || !self.isVisible()) selfWebContents.setAudioMuted(true)
   const selfOwner: CloudSttWindowOwner<BrowserWindow, Electron.WebContents> = {
     window: self,
     webContents: selfWebContents,
@@ -3166,19 +3168,13 @@ function createWindow(targetDisplay?: Electron.Display): void {
   )
   win.on('blur', () => commandControl.onWindowBlurred(win === self, parkRightEdgeReaderOnBlur))
   win.on('hide', () => {
-    if (win === self) {
-      setCoachOverlayVisible(false)
-      hardStopInputSession('window-hidden')
-      revokePendingMeetingMicCaptureGrants('window-hidden')
-    }
+    if (!self.isDestroyed()) selfWebContents.setAudioMuted(true)
+    if (win === self) { setCoachOverlayVisible(false); hardStopInputSession('window-hidden'); revokePendingMeetingMicCaptureGrants('window-hidden') }
     commandControl.onWindowHidden(win === self)
   })
   const revalidateInputSessionAfterShow = (): void => {
-    if (win === self) {
-      setCoachOverlayVisible(true)
-      hardStopInputSession('cancelled')
-      revokePendingMeetingMicCaptureGrants('cancelled')
-    }
+    if (!self.isDestroyed()) selfWebContents.setAudioMuted(muteTestAudio)
+    if (win === self) { setCoachOverlayVisible(true); hardStopInputSession('cancelled'); revokePendingMeetingMicCaptureGrants('cancelled') }
   }
   win.on('show', revalidateInputSessionAfterShow)
   win.on('restore', revalidateInputSessionAfterShow)
