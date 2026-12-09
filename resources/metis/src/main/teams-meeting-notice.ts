@@ -151,6 +151,50 @@ export function currentTeamsJoinUrl(events: readonly CalendarEventLite[], now: n
   return urls.size === 1 ? [...urls][0] : null
 }
 
+/** Counts only (never a link or subject): why no current meeting was chosen. */
+export function calendarRowsSummary(events: readonly CalendarEventLite[], now: number): string {
+  let withJoin = 0
+  let cancelled = 0
+  let nearest: number | null = null
+  for (const ev of events) {
+    if (ev?.isCancelled) cancelled++
+    const joinUrl = ev?.onlineMeeting?.joinUrl
+    if (typeof joinUrl !== 'string' || !joinUrl) continue
+    withJoin++
+    const start = utcMs(ev.start?.dateTime)
+    if (Number.isFinite(start) && (nearest === null || Math.abs(start - now) < Math.abs(nearest - now))) nearest = start
+  }
+  const current = new Set<string>()
+  for (const ev of events) {
+    const joinUrl = ev?.onlineMeeting?.joinUrl
+    if (ev?.isCancelled || typeof joinUrl !== 'string' || !joinUrl) continue
+    const start = utcMs(ev.start?.dateTime)
+    const end = utcMs(ev.end?.dateTime)
+    if (start - EARLY_START_MS <= now && now < end) current.add(joinUrl)
+  }
+  const nearestMin = nearest === null ? 'none' : String(Math.round((nearest - now) / 60_000))
+  return `rows=${events.length} cancelled=${cancelled} withJoin=${withJoin} current=${current.size} nearestStartMin=${nearestMin}`
+}
+
+/** Field names only (never values) of the rows, and what onlineMeeting looked like: missing, null or no joinUrl. */
+export function calendarRowsShape(events: readonly unknown[]): string {
+  const keys = new Set<string>()
+  let missing = 0
+  let nul = 0
+  let noJoin = 0
+  for (const ev of events) {
+    if (!ev || typeof ev !== 'object') continue
+    for (const k of Object.keys(ev)) if (!k.startsWith('@odata')) keys.add(k)
+    if (!('onlineMeeting' in ev)) missing++
+    else {
+      const om = (ev as { onlineMeeting?: unknown }).onlineMeeting
+      if (om === null) nul++
+      else if (!om || typeof om !== 'object' || typeof (om as { joinUrl?: unknown }).joinUrl !== 'string') noJoin++
+    }
+  }
+  return `onlineMeeting:missing=${missing},null=${nul},noJoinUrl=${noJoin} keys=${[...keys].sort().join(',')}`
+}
+
 /** A classic Teams join link carries the meeting chat's thread id (`19:meeting_…@thread.v2`) in its path. */
 export function threadIdFromJoinUrl(joinUrl: string): string | null {
   const match = /\/l\/meetup-join\/([^/?#]+)/.exec(joinUrl)
@@ -539,23 +583,37 @@ async function findThreadId(
   const end = new Date(now + EARLY_START_MS).toISOString()
   const url =
     `${GRAPH}/me/calendarView?startDateTime=${encodeURIComponent(start)}&endDateTime=${encodeURIComponent(end)}` +
-    '&$select=start,end,isCancelled,onlineMeeting&$top=50'
+    // Same fields as the Agenda's query (calendar.ts EVENT_SELECT), which does get onlineMeeting back: the short
+    // select `start,end,isCancelled,onlineMeeting` came back without a join link, so no meeting was ever found.
+    '&$select=subject,start,end,location,isAllDay,onlineMeeting,attendees,sensitivity,isCancelled' +
+    '&$orderby=start/dateTime&$top=50'
   let joinUrl: string | null
   try {
     const res = await deps.fetch(url, {
       headers: { Authorization: `Bearer ${token}`, Prefer: 'outlook.timezone="UTC"' },
       signal
     })
-    if (!res.ok) return 'no-teams-meeting'
+    if (!res.ok) {
+      deps.log(`[teams-notice] calendar:http_${res.status}`)
+      return 'no-teams-meeting'
+    }
     const data = (await res.json()) as { value?: CalendarEventLite[] }
-    joinUrl = currentTeamsJoinUrl(data.value || [], now)
-  } catch {
+    const rows = data.value || []
+    joinUrl = currentTeamsJoinUrl(rows, now)
+    if (!joinUrl) {
+      deps.log(`[teams-notice] calendar:no_current ${calendarRowsSummary(rows, now)} ${calendarRowsShape(rows)}`)
+    }
+  } catch (error) {
+    deps.log(`[teams-notice] calendar:error ${error instanceof Error ? error.name : 'unknown'}`)
     return 'no-teams-meeting'
   }
   if (!joinUrl) return 'no-teams-meeting'
   try {
-    return await threadFromJoin(deps, joinUrl, signal)
-  } catch {
+    const found = await threadFromJoin(deps, joinUrl, signal)
+    if (found === 'no-chat') deps.log('[teams-notice] chat:unresolved')
+    return found
+  } catch (error) {
+    deps.log(`[teams-notice] chat:error ${error instanceof Error ? error.name : 'unknown'}`)
     return 'no-chat'
   }
 }
@@ -588,7 +646,10 @@ async function resolveMeeting(
     }
   }
   const token = await deps.getToken(CALENDAR_SCOPES)
-  if (!token) return 'no-teams-meeting'
+  if (!token) {
+    deps.log('[teams-notice] calendar:no_token')
+    return 'no-teams-meeting'
+  }
   return findThreadId(deps, token, signal)
 }
 

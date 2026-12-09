@@ -27,6 +27,8 @@ import {
   TEAMS_CONSENT_UNREADABLE_LINE,
   TEAMS_NOTICE_TEXT,
   type TeamsNoticeDeps,
+  calendarRowsShape,
+  calendarRowsSummary,
   currentTeamsJoinUrl,
   findTeamsObjection,
   resetTeamsNoticeMemory,
@@ -850,5 +852,37 @@ describe('Teams chat consent watch', () => {
     const refused = watchDeps(() => [], { readStatus: 403 })
     await tellTeamsMeetingChat(true, refused.d)
     await vi.waitFor(() => expect(refused.lines.filter((l) => l === TEAMS_CONSENT_UNREADABLE_LINE)).toHaveLength(1))
+  })
+})
+
+// MEETINGS-AC-23: the calendar read asks the Agenda's fields and logs why no meeting was chosen, counts only.
+describe('Teams meeting lookup diagnostics', () => {
+  it('reads the calendar with the Agenda field set, ordered by start', async () => {
+    const { d, calls } = deps([event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', CLASSIC_JOIN)])
+    await tellTeamsMeetingChat(true, d)
+    const url = decodeURIComponent(calls.find((c) => c.url.includes('/calendarView'))?.url ?? '')
+    expect(url).toContain('$select=subject,start,end,location,isAllDay,onlineMeeting,attendees,sensitivity,isCancelled')
+    expect(url).toContain('$orderby=start/dateTime')
+  })
+
+  it('logs calendar:no_current with counts and calendar:no_token, never a link', async () => {
+    const later = deps([event('2026-11-24T10:20:00Z', '2026-11-24T11:00:00Z', CLASSIC_JOIN)])
+    expect(await tellTeamsMeetingChat(true, later.d)).toBe('no-teams-meeting')
+    const lines = vi.mocked(later.d.log).mock.calls.map((c) => String(c[0]))
+    expect(lines.some((l) => l.startsWith('[teams-notice] calendar:no_current rows=1'))).toBe(true)
+    expect(lines.join('\n')).not.toContain('teams.microsoft.com')
+    const none = deps([], { token: null })
+    await tellTeamsMeetingChat(true, none.d)
+    expect(vi.mocked(none.d.log).mock.calls.map((c) => String(c[0]))).toContain('[teams-notice] calendar:no_token')
+  })
+
+  it('summarises rows and onlineMeeting shape by counts and field names only', () => {
+    expect(calendarRowsSummary([], NOW)).toBe('rows=0 cancelled=0 withJoin=0 current=0 nearestStartMin=none')
+    const shape = calendarRowsShape([
+      { id: 'x', '@odata.etag': 'e', subject: 'secret', onlineMeeting: null },
+      { id: 'y', subject: 'secret' },
+      { id: 'z', onlineMeeting: { conferenceId: '1' } }
+    ])
+    expect(shape).toBe('onlineMeeting:missing=1,null=1,noJoinUrl=1 keys=id,onlineMeeting,subject')
   })
 })
