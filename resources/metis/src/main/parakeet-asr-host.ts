@@ -271,7 +271,7 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
         arch: process.arch,
         platform: process.platform
       }).asrThreads
-      const threads = Math.min(listeningAsrThreads(cpus().length, marketedRamGB(totalMem)), hwThreads)
+      const threads = Math.min(listeningAsrThreads(cpus().length, marketedRamGB(totalmem())), hwThreads)
       const config = whisperSherpaRecognizerConfig(normalizeModelFiles(files), threads, isoLang)
       if (recognizer) {
         if (typeof recognizer.setConfig === 'function') {
