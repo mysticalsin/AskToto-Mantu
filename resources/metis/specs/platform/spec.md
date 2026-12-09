@@ -55,9 +55,11 @@ live and how they are protected, what IT can enforce, and which network hosts th
 - **PLATFORM-FR-12**: Privileged actions MUST require a signed-in Microsoft (Entra) session when SSO is configured or
   when sign-in is forced (`requireAuth` in managed-config or the environment). A packaged build with no SSO
   configuration MUST wall the app unless the machine-wide policy sets `allowNoSso` (the per-user file cannot).
-  The tenant id MUST be a single-tenant GUID. SSO config ranks: environment, machine-wide managed-config, build-time
-  default (`METIS_SSO_CLIENT_ID`, `METIS_SSO_TENANT_ID`, `METIS_SSO_ALLOWED_DOMAIN` at build; never committed),
-  Keychain, Settings, sticky last-known-good.
+  The tenant id MUST be a single-tenant GUID. The allowed e-mail domain MAY be a comma-separated list
+  (`mantu.com,amaris.com`); an account on any listed domain is accepted, any other is refused. SSO config ranks: environment, machine-wide managed-config, build-time
+  default (`METIS_SSO_CLIENT_ID`, `METIS_SSO_TENANT_ID`, `METIS_SSO_ALLOWED_DOMAIN` at build; Mantu's values are the mac-installer and windows-installer pipelines' run-parameter defaults),
+  Keychain, Settings, sticky last-known-good. A scripted launch with `ASKTOTO_ALLOW_NO_SSO=1` MAY ignore the build-time
+  default only while the Node inspector is live, which the shipped fuses never allow (release-harness copies only).
 - **PLATFORM-FR-13**: Device licensing MUST stay compiled off: no license gate, no activation form and no heartbeat,
   whatever `licenseGateEnabled` a setting or managed-config holds.
 - **PLATFORM-FR-14**: The installed app (Windows NSIS, macOS dmg/zip) MUST check for updates at
@@ -104,6 +106,7 @@ live and how they are protected, what IT can enforce, and which network hosts th
 | PLATFORM-AC-10 | Managed-config locks a key | The user changes that key | The change is dropped | test `src/main/store.test.ts` |
 | PLATFORM-AC-11 (Windows) | A standard user planted the machine managed-config | The app reads policy | The file is not trusted | test `src/main/win-security.test.ts` |
 | PLATFORM-AC-12 | Packaged build, no SSO config, `allowNoSso` only in the per-user file | A privileged action is requested | It is blocked and the sign-in wall shows | test `src/main/auth.no-sso-packaged.test.ts` |
+| PLATFORM-AC-12b | Allowed domain `mantu.com,amaris.com` | A `@amaris.com` account signs in | It is accepted; a `@gmail.com` account is refused | test `src/main/auth-allowed-domains.test.ts` |
 | PLATFORM-AC-13 | Managed-config sets `requireAuth: true`, SSO unconfigured | The user is signed out | Privileged actions are refused | test `src/main/auth.test.ts` |
 | PLATFORM-AC-14 | Enforcement off | Checked | constant false; example omits the key | drift |
 | PLATFORM-AC-15 | A Store (APPX) package or an admin-frozen fleet | The user checks for updates | The release feed is never contacted | test `src/main/updater.test.ts` |
@@ -113,6 +116,7 @@ live and how they are protected, what IT can enforce, and which network hosts th
 | PLATFORM-AC-19 | An `egressAllowlist` is set | A request goes to an unlisted host, directly or via redirect | It fails like a dead network before that host is contacted | test `src/main/net/egress-guard.test.ts` |
 | PLATFORM-AC-20 | Dictation is running | Focus moves to another app before insertion | Insertion is refused and the draft is kept | test `src/main/features/desktop-contract/dictation-target-guard.test.ts` |
 | PLATFORM-AC-21 | A build set the `METIS_SSO_*` triple, no runtime SSO source | SSO config is resolved | The build-time triple is used; env or machine policy override it; Keychain and Settings do not | test `src/main/auth-config.embedded.test.ts` |
+| PLATFORM-AC-22 | A build set the `METIS_SSO_*` triple and the process has `ASKTOTO_ALLOW_NO_SSO=1` | SSO config is resolved | The triple is ignored only while the Node inspector is live (the release-harness copy); a shipped seat, inspector off, keeps it | test `src/main/auth-config.embedded.test.ts` |
 
 ## Out of scope
 

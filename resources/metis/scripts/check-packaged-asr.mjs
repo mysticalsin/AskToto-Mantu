@@ -147,6 +147,12 @@ const env = {
   ...process.env,
   ASKTOTO_USERDATA: userData,
   ASKTOTO_LOCAL_KEYSTORE: '1',
+  // A packaged build with no Entra config fails closed (auth-enforcement.ts, F-01): settings:set returns the
+  // settings unchanged, so asrEngine would never stick. This scripted launch on a throwaway profile is the
+  // documented opt-out; the shipped package itself is untouched. A build that embeds the METIS_SSO_* triple
+  // drops it here too, because this copy runs with the inspector live (auth-config.ts harnessIgnoresEmbeddedSso,
+  // PLATFORM-AC-22); the shipped binary, inspector fused off, keeps its wall.
+  ASKTOTO_ALLOW_NO_SSO: '1',
   ELECTRON_DISABLE_SECURITY_WARNINGS: 'true'
 }
 for (const key of Object.keys(env)) if (/_API_KEY$/i.test(key)) delete env[key]
@@ -236,6 +242,8 @@ async function main() {
   console.log('[check:packaged-asr] attached to the main window.')
   const resourcesPath = await app.evaluate(() => process.resourcesPath)
   const mainLogPath = join(await app.evaluate(({ app: electronApp }) => electronApp.getPath('logs')), 'main.log')
+  // Where the app provisions and digest-verifies its sherpa-onnx Whisper tiers (whisper-device-provisioner.ts).
+  const whisperSherpaRoot = join(await app.evaluate(({ app: electronApp }) => electronApp.getPath('userData')), 'whisper-sherpa')
 
   // ── 3. Substitute only the native picker's RETURN VALUE inside the real main process. ───────────────
   // Runs in Electron's main process (not a Chromium page — this is Playwright's Electron bridge), so this
@@ -319,6 +327,7 @@ async function main() {
       verified = assertPackagedAsrEvidence(engine, {
         ...observed,
         resourcesPath,
+        whisperSherpaRoot,
         afterSequence,
         transcript,
         mainLog: readFileSync(mainLogPath, 'utf8').slice(logOffset)

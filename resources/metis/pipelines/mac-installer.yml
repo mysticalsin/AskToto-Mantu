@@ -1,0 +1,238 @@
+# Métis for macOS: the lean .dmg and .zip per architecture (Apple silicon and Intel, ~200 MB each), built on a
+# Microsoft-hosted Mac and published as the pipeline's artifact `macos`. Azure DevOps translation of
+# .github/workflows/build.yml → build-macos, with the lessons from Novance Desktop's Mac pipeline.
+# Windows: pipelines/windows-installer.yml.
+#
+# Runs on every merge into main that touches the app (not docs or specs alone), and on any branch by hand
+# (Pipelines → Run pipeline). `scripts/lean-release.mjs mac <arch>` builds the lean release profile
+# (scripts/lib/lean-release-plan.mjs) once per architecture: no local model, speech model or inference runtime in
+# the package; the local LLM, Whisper and Parakeet are optional components the app offers with consent. The legacy
+# full universal profile (`npm run dist`, ~2 GB with every model bundled) is for 1.9.x hotfixes only.
+# The app for the agent's own architecture is then started on a clean profile (check-packaged-launch); the other
+# one is checked by the lean package gates, never executed (Novance's arm64 build broke exactly by executing it).
+#
+# Signed ad hoc, not with a Developer ID, and not notarized (like the GitHub build job): it is for internal
+# testing. On first open: right-click → Open. Customer releases need Mantu's Apple Developer ID and the
+# release path (npm run release), which this pipeline does not run.
+# Keyless: no Cloudflare key or Operator enrolment token is embedded.
+#
+# FFmpeg: the two reviewed macOS binaries are not in git (only resources/ffmpeg/manifest.json is). Each run
+# downloads them from the public ffmpeg-sidecar-v1 release the manifest names (`source`), checks each against the
+# manifest's sha256 before anything else runs, and caches them keyed on the manifest.
+#
+# SSO (PLATFORM-FR-12): a packaged build with no Entra config is walled, so the run needs the build-time triple
+# METIS_SSO_CLIENT_ID / METIS_SSO_TENANT_ID / METIS_SSO_ALLOWED_DOMAIN (electron.vite.config.ts embeds it).
+# The run parameters default to Mantu's Entra app, tenant and allowed domains (owner decision); a run that blanks
+# one falls back to the pipeline variable of the same name (Edit → Variables). Missing → fail at step one.
+# The allowed domain may be a comma-separated list (mantu.com,amaris.com).
+# Same rule as pipelines/windows-installer.yml.
+#
+# Version: package.json's version, unchanged (the release process bumps it).
+
+parameters:
+  - name: ssoClientId
+    displayName: Entra app (client) ID (blank = pipeline variable METIS_SSO_CLIENT_ID)
+    type: string
+    default: '116bc951-f511-44a4-a9a0-b6f5f616d4c5'
+  - name: ssoTenantId
+    displayName: Entra tenant ID (blank = pipeline variable METIS_SSO_TENANT_ID)
+    type: string
+    default: 'ce57ebe3-a63d-4708-b5cf-c274b48bd26c'
+  - name: ssoAllowedDomain
+    displayName: Allowed sign-in domains, comma-separated (blank = pipeline variable METIS_SSO_ALLOWED_DOMAIN, else mantu.com,amaris.com)
+    type: string
+    default: 'mantu.com,amaris.com'
+
+trigger:
+  branches:
+    include: [main]
+  paths:
+    include:
+      - resources/metis
+    exclude:
+      - resources/metis/docs
+      - resources/metis/specs
+      - resources/metis/**/*.md
+      - resources/metis/pipelines/windows-installer.yml
+pr: none
+
+variables:
+  APP: $(Build.SourcesDirectory)/resources/metis
+  # Azure Pipelines sets TF_BUILD, not CI. The repository's CI scripts (build-ocr-core-target.sh above all)
+  # install their toolchain only when CI=true, as on GitHub.
+  CI: 'true'
+
+jobs:
+  - job: Mac
+    displayName: macOS package
+    pool:
+      vmImage: macOS-15
+    # The GitHub job allows 90 minutes; the first run has no caches.
+    timeoutInMinutes: 150
+    steps:
+      - checkout: self
+        fetchDepth: 1
+        lfs: false
+
+      # Run parameter first, then the pipeline variable of the same name. The result is set as a job variable,
+      # which every later step (the lean builds above all) sees as an environment variable.
+      - bash: |
+          set -euo pipefail
+          trim() { local v="$1"; v="${v#"${v%%[![:space:]]*}"}"; printf '%s' "${v%"${v##*[![:space:]]}"}"; }
+          pick() { local p; p=$(trim "$1"); if [ -n "$p" ]; then printf '%s' "$p"; else trim "$2"; fi; }
+          client=$(pick "${P_CLIENT:-}" "${METIS_SSO_CLIENT_ID:-}")
+          tenant=$(pick "${P_TENANT:-}" "${METIS_SSO_TENANT_ID:-}")
+          domain=$(pick "${P_DOMAIN:-}" "${METIS_SSO_ALLOWED_DOMAIN:-}"); domain="${domain#@}"
+          [ -n "$domain" ] || domain=mantu.com,amaris.com
+          guid='^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+          [[ "$client" =~ $guid ]] || { echo '##vso[task.logissue type=error]Entra client ID missing or not a GUID: fill the run parameter or the METIS_SSO_CLIENT_ID pipeline variable.'; exit 1; }
+          [[ "$tenant" =~ $guid ]] || { echo '##vso[task.logissue type=error]Entra tenant ID missing or not a single-tenant GUID: fill the run parameter or the METIS_SSO_TENANT_ID pipeline variable.'; exit 1; }
+          echo "##vso[task.setvariable variable=METIS_SSO_CLIENT_ID]$client"
+          echo "##vso[task.setvariable variable=METIS_SSO_TENANT_ID]$tenant"
+          echo "##vso[task.setvariable variable=METIS_SSO_ALLOWED_DOMAIN]$domain"
+          echo "SSO triple set (allowed domain: $domain)."
+        displayName: SSO build-time config
+        env:
+          P_CLIENT: ${{ parameters.ssoClientId }}
+          P_TENANT: ${{ parameters.ssoTenantId }}
+          P_DOMAIN: ${{ parameters.ssoAllowedDomain }}
+
+      - task: NodeTool@0
+        displayName: Node 22.22.3 (package.json engines)
+        inputs:
+          versionSpec: '22.22.3'
+
+      # Keyed on the manifest, so a cached copy outlives the upstream download and a new pin refetches.
+      - task: Cache@2
+        displayName: Cache the FFmpeg sidecars
+        inputs:
+          key: 'ffmpeg | darwin | resources/metis/resources/ffmpeg/manifest.json'
+          path: $(Pipeline.Workspace)/ffmpeg-darwin
+          cacheHitVar: FFMPEG_CACHED
+
+      - bash: |
+          set -euo pipefail
+          for arch in arm64 x64; do
+            url=$(node -p "require('./resources/ffmpeg/manifest.json').binaries['darwin-$arch/ffmpeg'].source")
+            mkdir -p "$FFMPEG_DIR"
+            curl -fsSL --retry 3 -o "$FFMPEG_DIR/ffmpeg-darwin-$arch" "$url" || { echo "##[error]FFmpeg download failed: $url. Re-pin darwin-$arch/ffmpeg in resources/ffmpeg/manifest.json."; exit 1; }
+          done
+        workingDirectory: $(APP)
+        displayName: FFmpeg sidecars (download the pinned release files)
+        condition: and(succeeded(), ne(variables.FFMPEG_CACHED, 'true'))
+        env:
+          FFMPEG_DIR: $(Pipeline.Workspace)/ffmpeg-darwin
+
+      - bash: |
+          set -euo pipefail
+          for arch in arm64 x64; do
+            mkdir -p "resources/ffmpeg/darwin-$arch"
+            cp "$FFMPEG_DIR/ffmpeg-darwin-$arch" "resources/ffmpeg/darwin-$arch/ffmpeg"
+            chmod +x "resources/ffmpeg/darwin-$arch/ffmpeg"
+            # A downloaded, unsigned Mach-O may be quarantined and then killed on exec. Trust comes from the
+            # reviewed sha256 that check-ffmpeg-sidecar.mjs checks before running it, not from Gatekeeper.
+            xattr -d com.apple.quarantine "resources/ffmpeg/darwin-$arch/ffmpeg" 2>/dev/null || true
+          done
+          # Fail here, in seconds, if a file is not the reviewed binary.
+          node scripts/check-ffmpeg-sidecar.mjs mac arm64
+          node scripts/check-ffmpeg-sidecar.mjs mac x64
+        workingDirectory: $(APP)
+        displayName: FFmpeg sidecars (reviewed, sha256-checked)
+        env:
+          FFMPEG_DIR: $(Pipeline.Workspace)/ffmpeg-darwin
+
+      - bash: npm ci --no-audit --no-fund
+        workingDirectory: $(APP)
+        displayName: Install
+
+      # The lean package carries no model or inference runtime: only the Mac helper and the OCR addons are cached.
+      - task: Cache@2
+        displayName: Cache the Mac helper
+        inputs:
+          key: 'mac-helper | universal | resources/metis/native/mac-helper/** | resources/metis/scripts/build-mac-helper.mjs'
+          path: $(APP)/resources/mac-helper
+      - task: Cache@2
+        displayName: Cache the OCR addons
+        inputs:
+          key: 'ocr-core | darwin-universal | resources/metis/native/ocr-core/Cargo.toml | resources/metis/native/ocr-core/Cargo.lock | resources/metis/native/ocr-core/src/** | resources/metis/native/ocr-core/align-macho.py | resources/metis/scripts/build-ocr-core.mjs'
+          path: $(APP)/native/ocr-core/prebuilt
+          cacheHitVar: OCR_CORE_CACHED
+
+      # Both architectures from the Intel agent: Rust cross-compiles the arm64 addon, nothing arm64 is executed.
+      - bash: |
+          set -euo pipefail
+          bash scripts/ci/build-ocr-core-target.sh darwin-arm64
+          bash scripts/ci/build-ocr-core-target.sh darwin-x64
+        workingDirectory: $(APP)
+        displayName: On-device OCR addons (arm64 and x64)
+        condition: and(succeeded(), ne(variables.OCR_CORE_CACHED, 'true'))
+
+      - bash: df -h "$(Build.SourcesDirectory)"
+        displayName: Free disk space
+
+      # npm ci installs only the host's os/cpu-gated native packages, so the Intel agent has no sherpa-onnx-darwin-arm64
+      # (and no arm64 sharp pair): the arm64 lean package then fails its sherpa runtime gate. Install both Mac arches'
+      # natives, pinned to the locked versions, the same way the full predist does. --no-save leaves the lockfile alone.
+      - bash: |
+          set -euo pipefail
+          node scripts/provision-mac-natives.mjs
+          node scripts/check-sherpa-platform.mjs mac arm64
+          node scripts/check-sherpa-platform.mjs mac x64
+        workingDirectory: $(APP)
+        displayName: Native packages for both Mac architectures
+
+      # The lean stage (scripts/prepare-lean-package-stage.mjs) refuses a dirty checkout, so its inventory's sourceCommit
+      # names the built source. The OCR addons built above are build outputs of this commit: the x64 one is untracked
+      # (git is told to ignore it here) and the tracked arm64 one is rebuilt in place (git is told to keep its index
+      # entry). Anything else that dirties the tree fails this step and is listed.
+      - bash: |
+          set -euo pipefail
+          echo 'resources/metis/native/ocr-core/prebuilt/ocr-core.darwin-x64.node' >> "$(git rev-parse --git-path info/exclude)"
+          git update-index --assume-unchanged native/ocr-core/prebuilt/ocr-core.darwin-arm64.node
+          dirty=$(git status --porcelain --untracked-files=normal)
+          if [ -n "$dirty" ]; then
+            while IFS= read -r line; do echo "##[error]$line"; done <<<"$dirty"
+            echo '##[error]The checkout is dirty before the lean build.'; exit 1
+          fi
+          echo 'Checkout clean.'
+        workingDirectory: $(APP)
+        displayName: Clean checkout for the lean stage
+
+      # Lean plan per architecture: embed (skipped, keyless), Electron distribution, Swift helper, managed Node, build,
+      # electron-builder with an ad-hoc signature into release/lean-mac-<arch>, fuse and embed checks, size
+      # measurement, then the installers move to release/. ASKTOTO_DISABLE_CP as in the GitHub build job.
+      - bash: |
+          set -euo pipefail
+          for arch in arm64 x64; do node scripts/lean-release.mjs mac "$arch"; done
+        workingDirectory: $(APP)
+        displayName: Build the lean .dmg (arm64 and x64)
+        env:
+          ASKTOTO_DISABLE_CP: '1'
+
+      - bash: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            arm64) app=release/lean-mac-arm64/mac-arm64/Metis.app ;;
+            x86_64) app=release/lean-mac-x64/mac/Metis.app ;;
+            *) echo "##[error]Unknown agent architecture $(uname -m)"; exit 1 ;;
+          esac
+          ASKTOTO_MAC_LAUNCH_GATE=1 node scripts/check-packaged-launch.mjs "$app"
+        workingDirectory: $(APP)
+        displayName: Launch the packaged app on a clean profile
+
+      - bash: |
+          set -euo pipefail
+          out="$(Build.ArtifactStagingDirectory)/macos"
+          mkdir -p "$out"
+          # Installers and their blockmaps only: no unpacked .app tree.
+          shopt -s nullglob
+          files=(release/*.dmg release/*.zip release/lean-mac-*/*.blockmap)
+          [ "${#files[@]}" -gt 0 ] || { echo "##[error]No installer in release/"; exit 1; }
+          cp "${files[@]}" "$out/"
+          ls -l "$out"
+        workingDirectory: $(APP)
+        displayName: Collect the .dmg
+
+      - publish: $(Build.ArtifactStagingDirectory)/macos
+        artifact: macos
+        displayName: Publish the .dmg
