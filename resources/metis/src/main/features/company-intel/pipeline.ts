@@ -103,8 +103,32 @@ const isAggregatorUrl = (url: string): number => {
   }
 }
 
-/** Inside its window, deduplicated (the more credible source wins), most credible first, high-signal investments/hiring/news boosted, newest first within a tier. */
-export function rankAndDedupe(items: readonly IntelItem[], nowMs: number): IntelItem[] {
+const escapeRegex = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+function companyNamePattern(companyName: string): RegExp {
+  const escaped = escapeRegex(companyName).replace(/\s+/g, '\\s+')
+  const lead = /^\w/.test(companyName) ? '\\b' : '(?:^|[^\\w])'
+  const trail = /\w$/.test(companyName) ? '\\b' : '(?:$|[^\\w])'
+  return new RegExp(`${lead}${escaped}${trail}`, 'i')
+}
+
+/**
+ * Headline-first relevance score for a single intel item:
+ * 2 when the company appears directly in the headline,
+ * 1 when it is an official Tier A source, a reference profile, or mentioned in the snippet (or when no company name is supplied),
+ * 0 for incidental mentions.
+ */
+export function headlineRelevance(item: IntelItem, companyName?: string): 0 | 1 | 2 {
+  const trimmed = companyName?.trim()
+  if (!trimmed) return 1
+  const pattern = companyNamePattern(trimmed)
+  if (pattern.test(item.title)) return 2
+  if (item.tier === 'A' || item.kind === 'profile' || pattern.test(item.snippet)) return 1
+  return 0
+}
+
+/** Inside its window, deduplicated (the more credible source wins), most credible first, headline matches ahead of snippet-only mentions, high-signal events boosted, newest first within a tier. */
+export function rankAndDedupe(items: readonly IntelItem[], nowMs: number, companyName?: string): IntelItem[] {
   const fresh = items.filter((i) => {
     if (i.kind === 'profile') return true
     const at = Date.parse(`${i.date}T00:00:00Z`)
@@ -116,6 +140,7 @@ export function rankAndDedupe(items: readonly IntelItem[], nowMs: number): Intel
     i.kind === 'hiring' || i.kind === 'filing' || HIGH_SIGNAL_NEWS.test(`${i.title} ${i.snippet}`) ? 1 : 0
   const order = (a: IntelItem, b: IntelItem): number =>
     TIER_RANK[b.tier] - TIER_RANK[a.tier] ||
+    headlineRelevance(b, companyName) - headlineRelevance(a, companyName) ||
     signalScore(b) - signalScore(a) ||
     b.date.localeCompare(a.date) ||
     isAggregatorUrl(a.url) - isAggregatorUrl(b.url)
@@ -167,7 +192,8 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
   async function runAdapter(
     a: IntelAdapter,
     company: CompanyRef,
-    parentSignal?: AbortSignal
+    parentSignal?: AbortSignal,
+    preview = false
   ): Promise<{ items: IntelItem[]; failed: boolean; timedOut: boolean }> {
     const s = deps.settings()
     const publishers = publishersFrom(s.companyIntelFeeds)
@@ -195,7 +221,8 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
           today: new Date(deps.now()).toISOString().slice(0, 10),
           nowMs: deps.now(),
           contact: deps.contact?.() ?? '',
-          publishers
+          publishers,
+          preview
         })
         .then(
           (items) => ({ items, failed: false, timedOut: false }),
@@ -233,7 +260,8 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
 
   async function build(
     company: CompanyRef,
-    active: IntelAdapter[]
+    active: IntelAdapter[],
+    preview = false
   ): Promise<{ brief: IntelBrief | null; failed: string[]; timedOut: boolean }> {
     // Soft-settle optimization: when timeoutMs is at production scale (>= 3s), Tier-A adapters
     // (job boards, newsroom, SEC) NEVER abort each other. Once all Tier-A adapters finish with at least
@@ -265,7 +293,7 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
       runs = await Promise.all(
         active.map(async (a) => {
           const signal = a.def.tier === 'A' ? forgetAc.signal : tierBAc.signal
-          const res = await runAdapter(a, company, signal)
+          const res = await runAdapter(a, company, signal, preview)
           if (a.def.tier === 'A') {
             tierADone += 1
             if (res.items.length > 0) tierAReady = true
@@ -284,7 +312,7 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
     const failed = runs.filter((r) => r.failed).map((r) => r.a.def.label)
     const timedOut = runs.some((r) => r.timedOut)
     const gathered = runs.flatMap((r) => r.items)
-    const ranked = rankAndDedupe(screenItems(gathered), deps.now()).slice(0, INTEL_ITEMS_MAX)
+    const ranked = rankAndDedupe(screenItems(gathered), deps.now(), company.name).slice(0, INTEL_ITEMS_MAX)
     if (ranked.length === 0) return { brief: null, failed, timedOut }
     const top = ranked.slice(0, MODEL_ITEMS)
     let bullets = headlineBullets(top)
@@ -347,7 +375,7 @@ export function createIntelPipeline(deps: IntelPipelineDeps) {
       const running = inFlight.get(`${key}|${sources}`)
       if (running) return running
       const gen = forgetGen
-      const job = build(company, active)
+      const job = build(company, active, opts?.preview === true)
         .then(({ brief, failed, timedOut }) => {
           if (gen === forgetGen) {
             if (cache.size >= 50) cache.clear()

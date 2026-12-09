@@ -10,7 +10,29 @@ import {
   type SaveRecapTemplateInput
 } from '@shared/meeting-workflows'
 import { Section } from '../../ui/Section'
-import { ToggleRow } from '../../ui/Toggle'
+import { Toggle } from '../../ui/Toggle'
+
+function WorkflowSwitchRow({
+  label,
+  desc,
+  on,
+  onChange
+}: {
+  label: string
+  desc?: string
+  on: boolean
+  onChange: (v: boolean) => void
+}): JSX.Element {
+  return (
+    <div className="flex items-start justify-between gap-3 py-1.5">
+      <div className="min-w-0">
+        <div className="text-[12.5px] font-medium text-[color:var(--cl-foreground)]">{label}</div>
+        {desc && <div className="mt-0.5 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">{desc}</div>}
+      </div>
+      <Toggle on={on} onChange={onChange} label={label} />
+    </div>
+  )
+}
 
 export interface MeetingsSmartSectionProps {
   config?: MeetingDetectionConfig
@@ -99,13 +121,13 @@ export function MeetingsSmartSection({
         icon={Radio}
       >
         <div className="flex flex-col gap-1">
-          <ToggleRow
+          <WorkflowSwitchRow
             label="Auto-detect calls"
             desc="Detect Teams, Zoom, Google Meet, Webex, or Slack Huddles and show a Start Listen prompt."
             on={config.autoDetectCalls}
             onChange={(v) => void onUpdateConfig?.({ autoDetectCalls: v })}
           />
-          <ToggleRow
+          <WorkflowSwitchRow
             label="Smart auto-stop"
             desc="Stop recording cleanly after a call window closes, audio ends, or silence persists."
             on={config.smartAutoStop}

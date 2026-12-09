@@ -13,11 +13,13 @@ import {
   caretMicroDots,
   chamferArcDots,
   circleRadialTicks,
+  diffFormattedTokens,
   failureForError,
   formatElapsedClock,
   formatMemoryWhisper,
   formatPasteHint,
   gaussianWaveformBars,
+  isFormattedItnToken,
   meterBars,
   slitSegments,
   sliverDots,
@@ -144,5 +146,72 @@ describe('worklet source', () => {
     expect(DICTATION_HUD_WORKLET_SRC).toContain("event.data === 'flush'")
     expect(DICTATION_HUD_WORKLET_SRC).not.toContain('seal')
     expect(DICTATION_HUD_WORKLET_SRC).toContain('const FRAME_SAMPLES = 1024')
+  })
+})
+
+describe('isFormattedItnToken and diffFormattedTokens', () => {
+  it('detects currency, percent, time, decimal, date, and multi-digit ITN tokens', () => {
+    for (const token of ['€500', '$250', '£19.99', '25%', '3.5%', '14:30', '9:05', '1,250', '2026-12-08', '42']) {
+      expect(isFormattedItnToken(token), token).toBe(true)
+    }
+    for (const plain of ['', '   ', 'hello', 'tomorrow', 'twenty', 'v2', 'a']) {
+      expect(isFormattedItnToken(plain), plain).toBe(false)
+    }
+  })
+
+  it('keeps common prefixes stable and marks newly appended words as entered', () => {
+    expect(diffFormattedTokens('', '')).toEqual([])
+    expect(diffFormattedTokens('Send the summary', '   ')).toEqual([])
+    expect(diffFormattedTokens('Send the summary', 'Send the summary to legal')).toEqual([
+      { text: 'Send', kind: 'stable' },
+      { text: 'the', kind: 'stable' },
+      { text: 'summary', kind: 'stable' },
+      { text: 'to', kind: 'entered' },
+      { text: 'legal', kind: 'entered' }
+    ])
+  })
+
+  it('marks ITN upgrades and trailing punctuation upgrades as snapped', () => {
+    expect(diffFormattedTokens('twenty five percent', '25%')).toEqual([{ text: '25%', kind: 'snapped' }])
+    expect(diffFormattedTokens('Budget is five hundred euros', 'Budget is €500')).toEqual([
+      { text: 'Budget', kind: 'stable' },
+      { text: 'is', kind: 'stable' },
+      { text: '€500', kind: 'snapped' }
+    ])
+    expect(diffFormattedTokens('hello', 'hello.')).toEqual([{ text: 'hello.', kind: 'snapped' }])
+    expect(diffFormattedTokens('See you tomorrow', 'See you tomorrow.')).toEqual([
+      { text: 'See', kind: 'stable' },
+      { text: 'you', kind: 'stable' },
+      { text: 'tomorrow.', kind: 'snapped' }
+    ])
+    expect(diffFormattedTokens('Call at', 'Call at 14:30 for $250')).toEqual([
+      { text: 'Call', kind: 'stable' },
+      { text: 'at', kind: 'stable' },
+      { text: '14:30', kind: 'snapped' },
+      { text: 'for', kind: 'entered' },
+      { text: '$250', kind: 'snapped' }
+    ])
+  })
+
+  it('always reconstructs normalized next text across arbitrary unicode inputs', () => {
+    const samples = [
+      '',
+      '   ',
+      'Bonjour   l’équipe  à 14:30',
+      'Réunion prévue pour €1,250.50 demain.',
+      '日本語テスト 25% 完了',
+      'Café naïve résumé $99!',
+      'line1\t\n  line2   42'
+    ]
+    for (const prev of samples) {
+      for (const next of samples) {
+        const tokens = diffFormattedTokens(prev, next)
+        const normalizedNext = next.trim().replace(/\s+/g, ' ')
+        expect(tokens.map((t) => t.text).join(' ')).toBe(normalizedNext)
+        if (prev.trim().replace(/\s+/g, ' ') === normalizedNext && normalizedNext.length > 0) {
+          expect(tokens.every((t) => t.kind === 'stable')).toBe(true)
+        }
+      }
+    }
   })
 })

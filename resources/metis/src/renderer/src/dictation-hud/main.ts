@@ -30,6 +30,7 @@ import {
   caretMicroDots,
   chamferArcDots,
   circleRadialTicks,
+  diffFormattedTokens,
   formatElapsedClock,
   formatMemoryWhisper,
   formatPasteHint,
@@ -37,7 +38,8 @@ import {
   meterBars,
   slitSegments,
   sliverDots,
-  viewLabel
+  viewLabel,
+  type PreviewToken
 } from './hud-model'
 import '../tokens.css'
 import './hud.css'
@@ -189,6 +191,7 @@ if (bridge && host) {
   let lastMicAt = 0
   let previewUntil = 0
   let previewStart = 0
+  let lastPreviewText = ''
 
   const reducedMotionOn = (): boolean => {
     try {
@@ -285,12 +288,60 @@ if (bridge && host) {
     }
   }
 
+  const renderPreviewTokens = (
+    el: HTMLElement | null,
+    tokens: readonly PreviewToken[],
+    fallbackText: string
+  ): void => {
+    if (!el) return
+    if (tokens.length === 0) {
+      if (el.textContent !== '') el.textContent = ''
+      return
+    }
+    const canBuildNodes =
+      typeof document !== 'undefined' &&
+      typeof document.createElement === 'function' &&
+      typeof el.appendChild === 'function'
+    if (!canBuildNodes) {
+      if (el.textContent !== fallbackText) el.textContent = fallbackText
+      return
+    }
+    el.textContent = ''
+    for (let i = 0; i < tokens.length; i++) {
+      if (i > 0) {
+        if (typeof document.createTextNode === 'function') {
+          el.appendChild(document.createTextNode(' '))
+        } else {
+          const sp = document.createElement('span')
+          sp.textContent = ' '
+          el.appendChild(sp)
+        }
+      }
+      const token = tokens[i]!
+      const span = document.createElement('span')
+      span.className = `hud-tok hud-tok-${token.kind}`
+      span.textContent = token.text
+      el.appendChild(span)
+    }
+  }
+
   const applyPreviewText = (raw: string): void => {
     const clean = raw.trim()
+    const normalized = clean.replace(/\s+/g, ' ')
     host.dataset.hasPreview = clean.length > 0 ? 'true' : 'false'
-    if (preview && preview.textContent !== raw) preview.textContent = raw
-    if (notchPreview && notchPreview.textContent !== clean) notchPreview.textContent = clean
-    if (dropPreview && dropPreview.textContent !== clean) dropPreview.textContent = clean
+    if (clean.length === 0) {
+      lastPreviewText = ''
+      renderPreviewTokens(preview, [], '')
+      renderPreviewTokens(notchPreview, [], '')
+      renderPreviewTokens(dropPreview, [], '')
+      return
+    }
+    if (normalized === lastPreviewText) return
+    const tokens = diffFormattedTokens(lastPreviewText, normalized)
+    lastPreviewText = normalized
+    renderPreviewTokens(preview, tokens, raw)
+    renderPreviewTokens(notchPreview, tokens, clean)
+    renderPreviewTokens(dropPreview, tokens, clean)
   }
 
   const applyNotchEars = (ears: MeetingNotchEarsState | null | undefined): void => {

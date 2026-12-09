@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { INTEL_CACHE_MS, type CompanyRef, type IntelItem } from '@shared/live-coach/company-intel'
-import { rankAndDedupe } from './pipeline'
-import { createIntelPipeline, type IntelPipelineDeps } from './pipeline'
+import { createIntelPipeline, headlineRelevance, rankAndDedupe, type IntelPipelineDeps } from './pipeline'
 
 const NOW = Date.parse('2026-11-25T12:00:00Z')
 const ACME: CompanyRef = { name: 'Acme', domain: 'acme.com', country: null, ticker: null, confidence: 0.9 }
@@ -235,6 +234,135 @@ describe('ranking, window and dedupe', () => {
       NOW
     )
     expect(ranked.map((i) => `${i.sourceName}:${i.title}`)).toEqual(['Acme:ACME cuts costs!'])
+  })
+
+  it('headlineRelevance scores title match as 2, official/profile/snippet as 1, incidental as 0, and missing company as neutral 1', () => {
+    const base = item({
+      sourceName: 'BBC',
+      tier: 'B',
+      kind: 'news',
+      title: 'General market wrap',
+      snippet: 'Broad tech stocks rose.'
+    })
+    expect(headlineRelevance(base)).toBe(1)
+    expect(headlineRelevance(base, '   ')).toBe(1)
+    expect(headlineRelevance({ ...base, title: 'Microsoft opens Zurich AI lab' }, 'Microsoft')).toBe(2)
+    expect(headlineRelevance({ ...base, title: 'microsoft cloud demand climbs' }, 'Microsoft')).toBe(2)
+    expect(headlineRelevance({ ...base, title: 'AT&T expands fiber footprint' }, 'AT&T')).toBe(2)
+    expect(headlineRelevance({ ...base, title: 'Foo (Bar) wins rail contract' }, 'Foo (Bar)')).toBe(2)
+    // Word boundary rejects partial substring overlap
+    expect(headlineRelevance({ ...base, title: 'Acmetech reports quarterly results' }, 'Acme')).toBe(0)
+    // Snippet-only mention scores 1
+    expect(
+      headlineRelevance(
+        {
+          ...base,
+          title: 'NYT clashes with xAI over training data',
+          snippet: 'Lawyers also cited earlier licensing talks involving Microsoft.'
+        },
+        'Microsoft'
+      )
+    ).toBe(1)
+    // Tier A official disclosure and reference profile score at least 1 even without company in title
+    expect(headlineRelevance({ ...base, tier: 'A', kind: 'filing', title: 'Form 8-K Current Report' }, 'Microsoft')).toBe(1)
+    expect(headlineRelevance({ ...base, tier: 'C', kind: 'profile', title: 'Overview' }, 'Microsoft')).toBe(1)
+    expect(headlineRelevance(base, 'Microsoft')).toBe(0)
+  })
+
+  it('ranks headline-matched BBC/Forbes/FT/Reuters items ahead of newer high-signal snippet-only mentions', () => {
+    const ranked = rankAndDedupe(
+      [
+        item({
+          sourceName: 'Financial Times',
+          tier: 'B',
+          title: 'NYT clashes with xAI over funding and acquisition talk',
+          snippet: 'Analysts compared the dispute to earlier Microsoft licensing deals.',
+          date: '2026-11-24',
+          url: 'https://www.ft.com/content/incidental'
+        }),
+        item({
+          sourceName: 'BBC',
+          tier: 'B',
+          title: 'Microsoft unveils enterprise cloud roadmap in London',
+          snippet: 'New regional data centers open next year.',
+          date: '2026-11-18',
+          url: 'https://www.bbc.com/news/articles/msft-1'
+        }),
+        item({
+          sourceName: 'Forbes',
+          tier: 'B',
+          title: 'Microsoft expands security engineering team',
+          snippet: 'Enterprise demand continues to grow.',
+          date: '2026-11-19',
+          url: 'https://www.forbes.com/sites/msft-2'
+        }),
+        item({
+          sourceName: 'Reuters',
+          tier: 'B',
+          title: 'Microsoft wins multi-year European banking contract',
+          snippet: 'Contract covers regulated workloads.',
+          date: '2026-11-17',
+          url: 'https://www.reuters.com/technology/msft-3'
+        }),
+        item({
+          sourceName: 'SEC EDGAR',
+          tier: 'A',
+          kind: 'filing',
+          title: 'Current report (8-K): Quarterly update',
+          snippet: 'Official filing.',
+          date: '2026-11-10',
+          url: 'https://www.sec.gov/Archives/edgar/data/789019/a.htm'
+        })
+      ],
+      NOW,
+      'Microsoft'
+    )
+    // Tier A official stays first, then all 3 headline-matched Tier B items (high-signal Reuters first, then Forbes newer than BBC), then snippet-only FT item last
+    expect(ranked.map((i) => i.sourceName)).toEqual(['SEC EDGAR', 'Reuters', 'Forbes', 'BBC', 'Financial Times'])
+  })
+
+  it('property: across randomized orders, dates and signals, headline-matched Tier B outlets always precede snippet-only mentions', () => {
+    const outlets = ['BBC', 'Forbes', 'Financial Times', 'Reuters'] as const
+    const dates = ['2026-11-01', '2026-11-10', '2026-11-20', '2026-11-24'] as const
+    let seed = 42
+    const nextRand = (): number => {
+      seed = (seed * 1664525 + 1013904223) >>> 0
+      return seed / 0x100000000
+    }
+    for (let trial = 0; trial < 25; trial += 1) {
+      const pool: IntelItem[] = []
+      for (let idx = 0; idx < 12; idx += 1) {
+        const outlet = outlets[idx % outlets.length]!
+        const date = dates[Math.floor(nextRand() * dates.length)]!
+        const isHeadline = idx % 3 === 0
+        const isSnippet = idx % 3 === 1
+        const hasSignal = nextRand() > 0.5
+        pool.push(
+          item({
+            sourceName: outlet,
+            tier: 'B',
+            title: isHeadline
+              ? `Microsoft ${hasSignal ? 'raises funding for' : 'updates'} plan ${trial}-${idx}`
+              : `Rival ${hasSignal ? 'acquisition and earnings' : 'briefing'} story ${trial}-${idx}`,
+            snippet: isSnippet ? `Passing mention of Microsoft in footnote ${idx}.` : `Unrelated summary ${idx}.`,
+            date,
+            url: `https://www.outlet-${idx}.example/story-${trial}-${idx}`
+          })
+        )
+      }
+      // Deterministic Fisher-Yates shuffle
+      for (let i = pool.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(nextRand() * (i + 1))
+        const tmp = pool[i]!
+        pool[i] = pool[j]!
+        pool[j] = tmp
+      }
+      const ranked = rankAndDedupe(pool, NOW, 'Microsoft')
+      const scores = ranked.map((r) => headlineRelevance(r, 'Microsoft'))
+      for (let i = 1; i < scores.length; i += 1) {
+        expect(scores[i - 1]).toBeGreaterThanOrEqual(scores[i]!)
+      }
+    }
   })
 })
 

@@ -36,6 +36,8 @@ export interface AdapterContext {
   /** The contact address for the SEC from the admin policy, or empty. The only value here a person's own setting cannot supply. */
   contact: string
   publishers: readonly Publisher[]
+  /** True for an explicit user-triggered lookup (Company Prep / Settings test), false for background polling. */
+  preview?: boolean
 }
 
 export interface IntelAdapter {
@@ -186,19 +188,21 @@ function gdeltAdapter(): IntelAdapter {
     def: SOURCE('gdelt-news'),
     hosts: () => ['api.gdeltproject.org', 'news.google.com'],
     async run(company, ctx) {
-      if (ctx.nowMs - last < GDELT_GAP_MS) return []
-      last = ctx.nowMs
+      if (!ctx.preview && ctx.nowMs - last < GDELT_GAP_MS) return []
       const def = SOURCE('gdelt-news')
-      const domains = ctx.publishers.flatMap((p) => p.domains)
-      const query = `"${stemOf(company.name)}" (${domains.map((d) => `domainis:${d}`).join(' OR ')})`
-      const url = `https://api.gdeltproject.org/api/v2/doc/doc?query=${encodeURIComponent(query)}&mode=artlist&maxrecords=25&format=json&timespan=3months&sort=datedesc`
-      const res = await probe(ctx, url, GDELT_PROBE_MS)
       const gdeltOut: IntelItem[] = []
-      if (res && res.status === 200) {
-        for (const e of parseGdelt(parseJson(res.text))) {
-          const pub = ctx.publishers.find((p) => p.domains.some((d) => e.domain === d || e.domain.endsWith(`.${d}`)))
-          if (!pub || !e.date || !hostIn(e.link, pub.domains)) continue
-          gdeltOut.push(item(def, 'news', pub.name, { title: e.title, snippet: '', url: e.link, date: e.date }))
+      if (ctx.nowMs - last >= GDELT_GAP_MS) {
+        last = ctx.nowMs
+        const domains = ctx.publishers.flatMap((p) => p.domains)
+        const query = `"${stemOf(company.name)}" (${domains.map((d) => `domainis:${d}`).join(' OR ')})`
+        const url = `https://api.gdeltproject.org/api/v2/doc/doc?query=${encodeURIComponent(query)}&mode=artlist&maxrecords=25&format=json&timespan=3months&sort=datedesc`
+        const res = await probe(ctx, url, GDELT_PROBE_MS)
+        if (res && res.status === 200) {
+          for (const e of parseGdelt(parseJson(res.text))) {
+            const pub = ctx.publishers.find((p) => p.domains.some((d) => e.domain === d || e.domain.endsWith(`.${d}`)))
+            if (!pub || !e.date || !hostIn(e.link, pub.domains)) continue
+            gdeltOut.push(item(def, 'news', pub.name, { title: e.title, snippet: '', url: e.link, date: e.date }))
+          }
         }
       }
       const hasFreshMajorMedia = gdeltOut.some(

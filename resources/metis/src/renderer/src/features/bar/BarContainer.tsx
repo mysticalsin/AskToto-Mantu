@@ -22,6 +22,9 @@ import { FailoverChip } from '../../components/FailoverChip'
 import { ApiKeyPrompt } from '../../components/ApiKeyPrompt'
 import { Panel } from '../../components/Panel'
 import { VoiceActionsLayer } from '../../components/voice/VoiceActionsLayer'
+import { CommandPalette } from '../../components/CommandPalette'
+import { CoachSimulatorView } from '../../components/live-coach/CoachSimulatorView'
+import { useCommandPalette } from './useCommandPalette'
 import { ConfirmSheet } from '../../ui/ConfirmSheet'
 import { LazyPanel, SettingsSheet } from '../../ui/PanelLoading'
 import { preloadView, surfaceLabel } from '../../lib/lazy-views'
@@ -94,6 +97,27 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
   const latestSettingsRef = useRef(settings)
   latestSettingsRef.current = settings
   const speakControllerRef = useRef<BarSpeakToWriteController | null>(null)
+  const palette = useCommandPalette({
+    settings,
+    listening: Boolean(listen?.listening),
+    minimized: Boolean(minimized),
+    unminimize: () => unminimize?.(),
+    toggleListen: () => toggleListen?.(),
+    capture: () => capture?.(),
+    onQuickAction: (kind) => onQuickAction?.(kind),
+    openIntelligenceDashboard: () => openIntelligenceDashboard?.(),
+    onBarHistory: () => onBarHistory?.(),
+    openSettings: (tab, notice) => openSettings?.(tab, notice),
+    onToggleStealth: () => onToggleStealth?.(),
+    patch: (p) => patch?.(p),
+    submitAsk: (prompt) => {
+      if (typeof ask?.send === 'function') {
+        void ask.send(prompt)
+      } else if (typeof setInput === 'function') {
+        setInput(prompt)
+      }
+    }
+  })
 
   useEffect(() => {
     const controller = createBarSpeakToWriteController({
@@ -275,6 +299,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
         stopping={stopInProgress(meetingSessionRef.current)}
         contentProtection={hiddenFromScreenShare(settings?.contentProtection)}
         onHideIt={() => void patch({ contentProtection: true })}
+        onAskDeeper={palette.askDeeperFromCue}
       />
       {showBarOrb ? (
         <div className="flex w-full justify-center">
@@ -639,6 +664,29 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
           )}
         </>
       )}
+      <CommandPalette
+        state={palette.state}
+        dispatch={palette.dispatch}
+        commands={palette.commands}
+        recentMeetings={palette.recentMeetings}
+        onOpenMeeting={() => {
+          palette.dispatch({ type: 'close' })
+          onBarHistory?.()
+        }}
+        onEnableMajorMedia={palette.enableMajorMedia}
+        onPinToScratchpad={palette.pinToScratchpad}
+        renderCoachDemo={() => (
+          <CoachSimulatorView
+            onPin={(cue) => {
+              const cite = cue.citation ? ` (${cue.citation})` : ''
+              palette.pinToScratchpad(`[${cue.chip}] "${cue.say}"${cite}`)
+            }}
+            onAskDeeper={palette.askDeeperFromCue}
+            onPrepCompany={() => palette.dispatch({ type: 'enter-prep', company: '' })}
+            onClose={() => palette.dispatch({ type: 'close' })}
+          />
+        )}
+      />
       <VoiceActionsLayer
         placement={rightEdgeDockVisible ? 'right-edge' : 'top-center'}
         soundCues={settings?.soundCues ?? true}

@@ -225,3 +225,67 @@ export function failureForError(error: unknown): HudFailureReason {
   if (name === 'NotReadableError' || name === 'TrackStartError' || name === 'AbortError') return 'busy'
   return 'unavailable'
 }
+
+export type PreviewTokenKind = 'stable' | 'entered' | 'snapped'
+
+export interface PreviewToken {
+  text: string
+  kind: PreviewTokenKind
+}
+
+const ITN_TOKEN_RE = /[€$£¥%]|\d+:\d+|\d+[.,/-]\d+|\b\d{2,}\b/
+const TRAILING_PUNCT_RE = /[.!?,;:]+$/
+
+/** True for tokens carrying ITN-formatted numbers, currency, percentages, dates, or times. */
+export function isFormattedItnToken(token: string): boolean {
+  const clean = token.trim()
+  if (!clean) return false
+  return ITN_TOKEN_RE.test(clean)
+}
+
+function isPunctuationUpgrade(prevToken: string, nextToken: string): boolean {
+  if (prevToken === nextToken) return false
+  const nextPunct = nextToken.match(TRAILING_PUNCT_RE)?.[0] ?? ''
+  if (!nextPunct) return false
+  const prevPunct = prevToken.match(TRAILING_PUNCT_RE)?.[0] ?? ''
+  if (nextPunct === prevPunct) return false
+  const prevBase = prevToken.replace(TRAILING_PUNCT_RE, '').toLowerCase()
+  const nextBase = nextToken.replace(TRAILING_PUNCT_RE, '').toLowerCase()
+  return prevBase.length > 0 && prevBase === nextBase
+}
+
+/**
+ * Classifies live dictation preview tokens against the previous preview string:
+ * unchanged leading tokens stay 'stable', newly spoken words are 'entered', and
+ * tokens locked in by ITN formatting or trailing punctuation upgrades are 'snapped'.
+ */
+export function diffFormattedTokens(prev: string, next: string): PreviewToken[] {
+  const nextClean = next.trim()
+  if (!nextClean) return []
+  const nextTokens = nextClean.split(/\s+/)
+  const prevClean = prev.trim()
+  const prevTokens = prevClean ? prevClean.split(/\s+/) : []
+
+  let prefix = 0
+  const minLen = Math.min(prevTokens.length, nextTokens.length)
+  while (prefix < minLen && prevTokens[prefix] === nextTokens[prefix]) {
+    prefix += 1
+  }
+
+  const out: PreviewToken[] = []
+  for (let i = 0; i < nextTokens.length; i++) {
+    const text = nextTokens[i]!
+    if (i < prefix) {
+      out.push({ text, kind: 'stable' })
+      continue
+    }
+    if (i < prevTokens.length) {
+      const prevToken = prevTokens[i]!
+      const snapped = isFormattedItnToken(text) || isPunctuationUpgrade(prevToken, text)
+      out.push({ text, kind: snapped ? 'snapped' : 'entered' })
+      continue
+    }
+    out.push({ text, kind: isFormattedItnToken(text) ? 'snapped' : 'entered' })
+  }
+  return out
+}

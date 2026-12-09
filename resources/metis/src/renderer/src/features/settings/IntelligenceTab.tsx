@@ -31,7 +31,7 @@ import { LocalToolsSection } from './LocalToolsSection'
 import { openGraphMessage } from '../../lib/open-outcome-copy'
 import { TimeSavedView } from '../../components/TimeSavedView'
 import { AgentStatus, InlineOrb } from '../../components/AgentStatus'
-import { Section } from '../../ui/Section'
+import { ExpandableSection, Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 import { ctl } from '../../ui/ctl'
 import { activePillStyle } from './ProductConnections'
@@ -523,7 +523,9 @@ export function IntelligenceTab({
         <>
           <BrainConnectionsSection settings={settings} patch={patch} />
           <OperatorMcpServersSection />
-          <LocalToolsSection />
+          <ExpandableSection title="Power & integrations">
+            <LocalToolsSection />
+          </ExpandableSection>
         </>
       ) : null}
     </div>

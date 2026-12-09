@@ -357,4 +357,68 @@ describe('CueCard semantic tone, keyboard hints, and copy phrasing', () => {
       vi.unstubAllGlobals()
     }
   })
+
+  it('omits Pin and Deeper buttons when handlers are not provided', () => {
+    const { mounted } = setup()
+    expect(mounted.all().some((node) => node.props['data-cue-pin'] !== undefined)).toBe(false)
+    expect(mounted.all().some((node) => node.props['data-cue-deeper'] !== undefined)).toBe(false)
+    mounted.unmount()
+  })
+
+  it('renders Pin pill when onPin is provided, calls onPin(cue), and shows Pinned for 1.5s', async () => {
+    vi.useFakeTimers()
+    try {
+      const onPin = vi.fn()
+      const onDone = vi.fn()
+      const onNotUseful = vi.fn()
+      const mounted = mountComponent(CueCard, { cue, onDone, onNotUseful, onPin })
+      const pinBtn = (): El =>
+        mounted.one((node) => node.type === 'button' && node.props['data-cue-pin'] !== undefined, 'pin button')
+
+      expect(pinBtn().props['aria-label']).toBe('Pin to scratchpad')
+      expect(pinBtn().props['data-pinned']).toBe('false')
+      expect(textOf(pinBtn())).toContain('Pin')
+
+      pinBtn().props.onClick({ stopPropagation: () => {} })
+      await Promise.resolve()
+      expect(onPin).toHaveBeenCalledTimes(1)
+      expect(onPin).toHaveBeenCalledWith(cue)
+      expect(onDone).not.toHaveBeenCalled()
+      expect(onNotUseful).not.toHaveBeenCalled()
+      expect(pinBtn().props['data-pinned']).toBe('true')
+      expect(textOf(pinBtn())).toContain('Pinned')
+
+      vi.advanceTimersByTime(1499)
+      await Promise.resolve()
+      expect(pinBtn().props['data-pinned']).toBe('true')
+
+      vi.advanceTimersByTime(1)
+      await Promise.resolve()
+      expect(pinBtn().props['data-pinned']).toBe('false')
+      expect(textOf(pinBtn())).not.toContain('Pinned')
+      mounted.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('renders Deeper pill when onAskDeeper is provided and invokes onAskDeeper(cue)', () => {
+    const onAskDeeper = vi.fn()
+    const onDone = vi.fn()
+    const onNotUseful = vi.fn()
+    const mounted = mountComponent(CueCard, { cue, onDone, onNotUseful, onAskDeeper })
+    const deeperBtn = mounted.one(
+      (node) => node.type === 'button' && node.props['data-cue-deeper'] !== undefined,
+      'deeper button'
+    )
+    expect(deeperBtn.props['aria-label']).toBe('Go deeper')
+    expect(textOf(deeperBtn)).toContain('Deeper')
+
+    deeperBtn.props.onClick({ stopPropagation: () => {} })
+    expect(onAskDeeper).toHaveBeenCalledTimes(1)
+    expect(onAskDeeper).toHaveBeenCalledWith(cue)
+    expect(onDone).not.toHaveBeenCalled()
+    expect(onNotUseful).not.toHaveBeenCalled()
+    mounted.unmount()
+  })
 })

@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { initialCoachState, type CoachState } from '@shared/live-coach/engine'
 import { intelCue } from '@shared/live-coach/company-intel'
+import type { LiveReflex } from '@shared/live-coach/reflex'
 import type { CaptureItem, CoachCue } from '@shared/live-coach/types'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import { LiveCoachPanel } from './LiveCoachPanel'
@@ -212,5 +213,56 @@ describe('LiveCoachPanel', () => {
     expect(out).toContain('BBC, 8 Dec')
     expect(out).toContain('Airbus opens new European AI hub')
     expect(html(stateOf({}, cue))).not.toContain('data-coach-intel-cue')
+  })
+
+  it('shows the live reflex pill when reflex is present and no cue is visible, and hides it when a cue is shown', () => {
+    const reflex: LiveReflex = {
+      kind: 'pricing',
+      label: 'Pricing pushback detected, framing counter',
+      matchedText: 'Your proposal is 25% above our Q3 budget.',
+      detectedAtMs: 1_000
+    }
+    const idleWithReflex = renderToStaticMarkup(
+      createElement(LiveCoachPanel, {
+        variant: 'dock',
+        state: stateOf({ status: 'on' }),
+        aiReady: true,
+        reflex,
+        onDone: vi.fn(),
+        onNotUseful: vi.fn()
+      })
+    )
+    expect(idleWithReflex).toContain('data-coach-reflex')
+    expect(idleWithReflex).toContain('data-reflex-kind="pricing"')
+    expect(idleWithReflex).toContain('Pricing pushback detected, framing counter')
+    expect(idleWithReflex).not.toContain(LIVE_COACH_COPY.idle)
+
+    const cueWithReflex = renderToStaticMarkup(
+      createElement(LiveCoachPanel, {
+        variant: 'dock',
+        state: stateOf({ status: 'on' }, cue),
+        aiReady: true,
+        reflex,
+        onDone: vi.fn(),
+        onNotUseful: vi.fn()
+      })
+    )
+    expect(cueWithReflex).not.toContain('data-coach-reflex')
+    expect(cueWithReflex).toContain('data-cue-card')
+  })
+
+  it('passes onPin and onAskDeeper through to CueCard when provided', () => {
+    const out = renderToStaticMarkup(
+      createElement(LiveCoachPanel, {
+        variant: 'dock',
+        state: stateOf({ status: 'on' }, cue),
+        onDone: vi.fn(),
+        onNotUseful: vi.fn(),
+        onPin: vi.fn(),
+        onAskDeeper: vi.fn()
+      })
+    )
+    expect(out).toContain('data-cue-pin')
+    expect(out).toContain('data-cue-deeper')
   })
 })

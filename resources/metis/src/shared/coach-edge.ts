@@ -7,6 +7,7 @@ import type { BriefResult } from './live-coach/brief'
 import type { IntelBrief } from './live-coach/company-intel'
 import type { CoachState } from './live-coach/engine'
 import type { CoachMeetingContext } from './live-coach/meeting-context'
+import type { LiveReflex } from './live-coach/reflex'
 import { RIGHT_EDGE_CARD_WIDTH, anchorY, cardTop, restRect, type Rect } from './right-edge-geometry'
 
 export const COACH_EDGE_IPC = 'coach-edge'
@@ -29,7 +30,8 @@ export const COACH_EDGE_ACTIONS = [
   'hide-it',
   'hover-pause',
   'hover-resume',
-  'nudge-now'
+  'nudge-now',
+  'ask-deeper'
 ] as const
 export type CoachEdgeAction = (typeof COACH_EDGE_ACTIONS)[number]
 
@@ -53,6 +55,8 @@ export interface CoachEdgeView {
   brief: { shown: boolean; loading: boolean; result: BriefResult | null; intel?: IntelBrief | null }
   /** Account context the overlay already asked for. Null until that answer arrives. */
   context: CoachMeetingContext | null
+  /** Sub-second local reflex pulse while the model prepares a cue. */
+  reflex?: LiveReflex | null
 }
 
 export type CoachActionNotice = 'asking' | 'failed' | null

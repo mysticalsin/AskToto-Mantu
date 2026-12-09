@@ -2,7 +2,7 @@ import { EyeOff, Lock, Pause, Play, Radio, TriangleAlert } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import type { CoachMeetingContext } from '@shared/live-coach/meeting-context'
-import type { CoachStatus } from '@shared/live-coach/types'
+import type { CoachCue, CoachStatus } from '@shared/live-coach/types'
 import type { LiveCoachApi } from '../../lib/live-coach/use-live-coach'
 import type { CoachBriefApi } from '../../lib/live-coach/use-coach-brief'
 import { CoachBriefCard, CoachBriefView } from './CoachBriefCard'
@@ -20,6 +20,10 @@ export interface LiveCoachMountProps {
   brief?: CoachBriefApi
   /** Account context already loaded by a hook host. This component does not call hooks. */
   context?: CoachMeetingContext | null
+  /** Pin the visible cue into the call scratchpad. */
+  onPin?: (cue: CoachCue) => void
+  /** Expand the visible cue into concrete talking points in Ask. */
+  onAskDeeper?: (cue: CoachCue) => void
 }
 
 const SMALL_BUTTON =
@@ -72,7 +76,9 @@ export function LiveCoachMount({
   stopping,
   minimized,
   brief,
-  context
+  context,
+  onPin,
+  onAskDeeper
 }: LiveCoachMountProps): JSX.Element | null {
   const { state } = coach
   if (minimized) return null
@@ -104,11 +110,14 @@ export function LiveCoachMount({
         variant="dock"
         state={state}
         aiReady={coach.aiReady}
+        reflex={coach.reflex}
         actionNotice={coach.actionNotice}
         onDone={coach.done}
         onNotUseful={coach.notUseful}
         {...(coach.confirmAction ? { onAction: coach.confirmAction } : {})}
         {...(nudgeNow ? { onNudgeNow: nudgeNow } : {})}
+        {...(onPin ? { onPin } : {})}
+        {...(onAskDeeper ? { onAskDeeper } : {})}
       />
       {privacyRow()}
     </section>

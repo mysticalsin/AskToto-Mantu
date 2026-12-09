@@ -1,4 +1,6 @@
 import { useEffect, useRef } from 'react'
+import { visibleCue } from '@shared/live-coach/next-question'
+import type { CoachCue } from '@shared/live-coach/types'
 import { applyCoachEdgeAction, coachEdgeOff, coachEdgeView } from '../../lib/live-coach/coach-edge-bridge'
 import { useCoachBrief } from '../../lib/live-coach/use-coach-brief'
 import { useCoachContext } from '../../lib/live-coach/use-coach-context'
@@ -10,6 +12,7 @@ interface PublisherProps {
   stopping: boolean
   contentProtection: boolean
   onHideIt(): void
+  onAskDeeper?: (cue: CoachCue) => void
 }
 
 /** Same ask the edge window used: on while the coach is enabled and not stopping, including when listen is idle. */
@@ -25,12 +28,13 @@ export function CoachEdgeLivePublisher({
   listening,
   stopping,
   contentProtection,
-  onHideIt
+  onHideIt,
+  onAskDeeper
 }: PublisherProps): null {
   const brief = useCoachBrief()
   const context = useCoachContext(contextActive(coach, listening, stopping))
-  const latest = useRef({ coach, brief, onHideIt })
-  latest.current = { coach, brief, onHideIt }
+  const latest = useRef({ coach, brief, onHideIt, onAskDeeper })
+  latest.current = { coach, brief, onHideIt, onAskDeeper }
   const wasListening = useRef(false)
 
   useEffect(() => {
@@ -44,17 +48,36 @@ export function CoachEdgeLivePublisher({
     )
     // The hook hands back a new object each render; only what it holds decides whether the view changed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [coach, brief.shown, brief.loading, brief.result, brief.intel, listening, stopping, contentProtection, context])
+  }, [
+    coach,
+    coach.reflex,
+    brief.shown,
+    brief.loading,
+    brief.result,
+    brief.intel,
+    listening,
+    stopping,
+    contentProtection,
+    context
+  ])
 
   useEffect(
     () =>
       window.toto?.coachEdge?.onAct((action) => {
-        const { coach: c, brief: b, onHideIt: hide } = latest.current
+        const { coach: c, brief: b, onHideIt: hide, onAskDeeper: deeper } = latest.current
         if (action === 'nudge-now') {
           c.nudgeNow?.()
           return
         }
-        applyCoachEdgeAction(action, { coach: c, brief: b, hideIt: hide })
+        applyCoachEdgeAction(action, {
+          coach: c,
+          brief: b,
+          hideIt: hide,
+          askDeeper: () => {
+            const cue = visibleCue(c.state)
+            if (cue) deeper?.(cue)
+          }
+        })
       }),
     []
   )

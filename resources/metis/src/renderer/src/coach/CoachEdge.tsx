@@ -23,6 +23,7 @@ import {
 } from '@shared/coach-edge-machine'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import type { CoachMeetingContext } from '@shared/live-coach/meeting-context'
+import type { CoachCue } from '@shared/live-coach/types'
 import { FloatingScratchpadView, type FloatingScratchpadViewProps } from '../components/FloatingScratchpad'
 import { LiveCoachMount } from '../components/live-coach/LiveCoachMount'
 import type { CoachBriefApi } from '../lib/live-coach/use-coach-brief'
@@ -313,6 +314,7 @@ export function CoachEdge(): JSX.Element | null {
         harness: view.harness,
         enabled: true,
         aiReady: view.aiReady,
+        reflex: view.reflex ?? null,
         actionNotice: coachActionNotice(view.actionNotice)
       },
     [view]
@@ -337,6 +339,13 @@ export function CoachEdge(): JSX.Element | null {
       phase={machine.phase}
       hasUnreadCue={machine.hasUnreadCue}
       scratchpad={scratchpadProps}
+      onPinCue={(cue) => {
+        const cite = cue.citation ? ` (${cue.citation})` : ''
+        const line = `[${cue.chip}] "${cue.say}"${cite}`
+        setScratchOpen(true)
+        void commitScratchNotes([...scratchNotes, line])
+      }}
+      onAskDeeperCue={() => act('ask-deeper')}
       rootRef={rootRef}
       surfaceRef={surfaceRef}
       onKeyDown={onCoachKey}
@@ -427,6 +436,8 @@ export function CoachEdgeSurface({
   phase,
   hasUnreadCue = false,
   scratchpad,
+  onPinCue,
+  onAskDeeperCue,
   rootRef,
   surfaceRef,
   tabRef,
@@ -448,6 +459,8 @@ export function CoachEdgeSurface({
   phase: CoachEdgePhase
   hasUnreadCue?: boolean
   scratchpad?: FloatingScratchpadViewProps
+  onPinCue?: (cue: CoachCue) => void
+  onAskDeeperCue?: (cue: CoachCue) => void
   rootRef?: Ref<HTMLDivElement>
   surfaceRef?: Ref<HTMLDivElement>
   tabRef?: Ref<HTMLButtonElement>
@@ -553,6 +566,8 @@ export function CoachEdgeSurface({
               stopping={view.stopping}
               minimized={false}
               context={context}
+              {...(onPinCue ? { onPin: onPinCue } : {})}
+              {...(onAskDeeperCue ? { onAskDeeper: onAskDeeperCue } : {})}
             />
             {view.listening && !waiting && !view.consentNeeded && scratchpad && (
               <div className="px-2 pb-2">

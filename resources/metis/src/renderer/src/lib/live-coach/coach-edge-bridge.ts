@@ -31,7 +31,8 @@ export function coachEdgeView(input: {
     harness: coach.harness === true,
     actionNotice: coachActionNotice(coach.actionNotice),
     brief: { shown: brief.shown, loading: brief.loading, result: brief.result, intel: brief.intel },
-    context: input.context ?? null
+    context: input.context ?? null,
+    reflex: coach.reflex ?? null
   }
 }
 
@@ -45,6 +46,7 @@ export interface CoachEdgeHandlers {
   >
   brief: Pick<CoachBriefApi, 'open' | 'close' | 'refresh'>
   hideIt(): void
+  askDeeper?(): void
 }
 
 /** One tap from the edge window. Unknown taps do nothing. */
@@ -64,7 +66,8 @@ export function applyCoachEdgeAction(action: unknown, h: CoachEdgeHandlers): voi
     'hide-it': () => h.hideIt(),
     'hover-pause': () => h.coach.setHold?.(true),
     'hover-resume': () => h.coach.setHold?.(false),
-    'nudge-now': () => h.coach.nudgeNow?.()
+    'nudge-now': () => h.coach.nudgeNow?.(),
+    'ask-deeper': () => h.askDeeper?.()
   }
   run[action]()
 }

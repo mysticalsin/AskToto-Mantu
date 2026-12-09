@@ -23,7 +23,8 @@ import {
 } from '@shared/live-coach/live-context'
 import type { CoachMeetingContext } from '@shared/live-coach/meeting-context'
 import { speechLines } from '@shared/live-coach/pace'
-import { CHECKLIST_ITEMS, INTENSITY, MIN_GAP_FLOOR_MS } from '@shared/live-coach/types'
+import { detectLiveReflex, type LiveReflex } from '@shared/live-coach/reflex'
+import { CHECKLIST_ITEMS, INTENSITY } from '@shared/live-coach/types'
 import type { TranscriptLine } from '@shared/transcript-line'
 import type { CaptureDegraded } from '../listen-capture-state'
 import { type CompanyIntelFeed, createCompanyIntelFeed } from './company-intel-feed'
@@ -40,6 +41,8 @@ import { harnessInput, useCoachHarness } from './use-coach-harness'
 import { recognizerFailed, transcriptHealth } from './transcript-health'
 
 const TICK_MS = 1000
+export const URGENT_GAP_FLOOR_MS = 1_500
+const REFLEX_TTL_MS = 6_000
 const UNAVAILABLE_PAUSE_MS = 60_000
 const FAILED_BACKOFF_BASE_MS = 15_000
 const FAILED_BACKOFF_MAX_MS = 60_000
@@ -119,6 +122,8 @@ export interface LiveCoachApi {
   setHold?(held: boolean): void
   /** Trigger an immediate contextual model check while live, bypassing the interval cooldown. */
   nudgeNow?(): void
+  /** Sub-millisecond local reflex while the model prepares a cue for a live buyer turn. */
+  reflex?: LiveReflex | null
 }
 
 export interface LiveCoachInput {
@@ -193,6 +198,26 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
   /** Main's answer on whether any AI could run the model check. Null until it has answered for this meeting. */
   const [aiReady, setAiReady] = useState<boolean | null>(null)
   const aiReadyRef = useRef<boolean | null>(null)
+  const [reflex, setReflex] = useState<LiveReflex | null>(null)
+  const reflexTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const reflexScannedCountRef = useRef(0)
+
+  const clearReflex = useCallback((): void => {
+    if (reflexTimerRef.current !== null) {
+      clearTimeout(reflexTimerRef.current)
+      reflexTimerRef.current = null
+    }
+    setReflex(null)
+  }, [])
+
+  const showReflex = useCallback((next: LiveReflex): void => {
+    if (reflexTimerRef.current !== null) clearTimeout(reflexTimerRef.current)
+    setReflex(next)
+    reflexTimerRef.current = setTimeout(() => {
+      reflexTimerRef.current = null
+      setReflex(null)
+    }, REFLEX_TTL_MS)
+  }, [])
   /** Cues from the connections the person allowed: made once, held, and fed to the engine as candidates. */
   const sourceFeed = useRef<CoachSourceFeed | null>(null)
   sourceFeed.current ??= createCoachSourceFeed({
@@ -237,18 +262,21 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
         sent = coachWindow(cur.lines, c.lastT)
         if (sent.length === 0) sent = coachWindow(cur.lines, 0)
       } else {
-        const minIntervalMs = hasUrgentSignal(cur.lines, c.sentCount)
-          ? MIN_GAP_FLOOR_MS
-          : INTENSITY[intensity].checkEveryMs
-        const due = nextAnalysisDue({
-          nowMs: now,
-          lastAtMs: c.lastAtMs,
-          minIntervalMs,
-          inFlight: c.inFlight,
-          newFinalLines: final - c.sentCount,
-          failures: c.failures,
-          pausedUntilMs: c.pausedUntilMs
-        })
+        const urgent = hasUrgentSignal(cur.lines, c.sentCount)
+        const due = urgent
+          ? !c.inFlight &&
+            final - c.sentCount > 0 &&
+            now - c.lastAtMs >= URGENT_GAP_FLOOR_MS &&
+            now >= c.pausedUntilMs
+          : nextAnalysisDue({
+              nowMs: now,
+              lastAtMs: c.lastAtMs,
+              minIntervalMs: INTENSITY[intensity].checkEveryMs,
+              inFlight: c.inFlight,
+              newFinalLines: final - c.sentCount,
+              failures: c.failures,
+              pausedUntilMs: c.pausedUntilMs
+            })
         sent = due ? coachWindow(cur.lines, c.lastT) : []
       }
       const open = CHECKLIST_ITEMS.filter((item) => before.checklist[item] !== 'done')
@@ -480,6 +508,8 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
     setAiReady(null)
     setUserPaused(false)
     calendarEndMs.current = null
+    reflexScannedCountRef.current = 0
+    clearReflex()
     if (!i.listening || !accepted) return
     offered.current = false
     let live = true
@@ -509,8 +539,9 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       live = false
       run.current += 1
       clearInterval(timer)
+      clearReflex()
     }
-  }, [i.listening, accepted, step, askReady, askBriefMeeting])
+  }, [i.listening, accepted, step, askReady, askBriefMeeting, clearReflex])
 
   // Whether any AI could run the model check is main's to say: once at the start, again when the settings change.
   useEffect(() => {
@@ -644,12 +675,33 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
   useEffect(() => {
     asking.current = false
     resetActionNotice(noticeClock.current, setActionNotice)
+    if (state.arbiter.visible !== null) clearReflex()
     return () => resetActionNotice(noticeClock.current, setActionNotice)
-  }, [state.arbiter.visible?.id])
+  }, [state.arbiter.visible?.id, clearReflex])
+
+  useEffect(() => {
+    if (!i.listening || !accepted || !enabled || state.status !== 'on' || userPaused || aiReady !== true) {
+      clearReflex()
+      return
+    }
+    const finalCount = speechLines(i.lines).length
+    if (finalCount < reflexScannedCountRef.current) reflexScannedCountRef.current = 0
+    if (finalCount <= reflexScannedCountRef.current) return
+    const now = Date.now()
+    const detected = detectLiveReflex(i.lines, checks.current.sentCount, now)
+    reflexScannedCountRef.current = finalCount
+    if (detected) {
+      showReflex(detected)
+    }
+    if (hasUrgentSignal(i.lines, checks.current.sentCount)) {
+      check(now)
+    }
+  }, [i.lines, i.listening, accepted, enabled, state.status, userPaused, aiReady, check, showReflex, clearReflex])
 
   const consentNeeded = i.listening && enabled && consent === 'unset'
   // Without a recorded yes the coach is off to every reader, whatever the engine last held.
   const exposed = accepted ? state : NOT_ASKED
+  const exposedReflex = accepted && state.status === 'on' && !userPaused && aiReady === true ? reflex : null
   return useMemo(
     () => ({
       state: exposed,
@@ -665,7 +717,8 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       confirmAction,
       actionNotice,
       setHold,
-      nudgeNow
+      nudgeNow,
+      reflex: exposedReflex
     }),
     [
       exposed,
@@ -681,7 +734,8 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       confirmAction,
       actionNotice,
       setHold,
-      nudgeNow
+      nudgeNow,
+      exposedReflex
     ]
   )
 }

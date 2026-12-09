@@ -28,13 +28,27 @@ class El {
     return this.attrs.get('class') ?? ''
   }
 
+  set className(value: string) {
+    this.attrs.set('class', value)
+  }
+
   get textContent(): string {
+    if (this.children.length > 0) {
+      return this.children.map((child) => child.textContent).join('')
+    }
     return this.#text
   }
 
   set textContent(value: string) {
     this.textWrites += 1
+    this.children.length = 0
     this.#text = String(value)
+  }
+
+  appendChild(child: El): El {
+    child.parent = this
+    this.children.push(child)
+    return child
   }
 
   getAttribute(name: string): string | null {
@@ -153,6 +167,14 @@ async function boot(): Promise<Hud> {
   vi.stubGlobal('document', {
     getElementById(id: string): El | null {
       return id === 'hud' ? host : null
+    },
+    createElement(tag: string): El {
+      return new El(tag.toLowerCase())
+    },
+    createTextNode(text: string): El {
+      const node = new El('#text')
+      node.textContent = text
+      return node
     }
   })
   vi.stubGlobal('AudioContext', FakeCueContext)
@@ -368,5 +390,40 @@ describe('dictation HUD status', () => {
 
     hud.send({ type: 'dismiss', style: 'poof' })
     expect(hud.host.dataset.dismiss).toBe('poof')
+  })
+
+  it('animates entered and ITN-snapped preview tokens while preserving exact textContent', async () => {
+    const hud = await boot()
+    const preview = hud.host.querySelector('.hud-preview')
+    if (!preview) throw new Error('hud preview was not created')
+
+    hud.send({ type: 'preview', text: 'Budget is five hundred euros' })
+    expect(preview.textContent).toBe('Budget is five hundred euros')
+    expect(preview.querySelectorAll('.hud-tok-entered').map((el) => el.textContent)).toEqual([
+      'Budget',
+      'is',
+      'five',
+      'hundred',
+      'euros'
+    ])
+    expect(preview.querySelectorAll('.hud-tok-snapped')).toHaveLength(0)
+
+    hud.send({ type: 'preview', text: 'Budget is €500' })
+    expect(preview.textContent).toBe('Budget is €500')
+    expect(preview.querySelectorAll('.hud-tok-stable').map((el) => el.textContent)).toEqual(['Budget', 'is'])
+    expect(preview.querySelectorAll('.hud-tok-snapped').map((el) => el.textContent)).toEqual(['€500'])
+
+    hud.send({ type: 'preview', text: 'Budget is €500 tomorrow' })
+    expect(preview.textContent).toBe('Budget is €500 tomorrow')
+    expect(preview.querySelectorAll('.hud-tok-stable').map((el) => el.textContent)).toEqual(['Budget', 'is', '€500'])
+    expect(preview.querySelectorAll('.hud-tok-entered').map((el) => el.textContent)).toEqual(['tomorrow'])
+
+    hud.send({ type: 'preview', text: '' })
+    expect(preview.textContent).toBe('')
+    expect(hud.host.dataset.hasPreview).toBe('false')
+
+    hud.send({ type: 'preview', text: 'Budget is' })
+    expect(preview.textContent).toBe('Budget is')
+    expect(preview.querySelectorAll('.hud-tok-entered').map((el) => el.textContent)).toEqual(['Budget', 'is'])
   })
 })

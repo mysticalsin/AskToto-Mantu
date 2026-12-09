@@ -17,11 +17,11 @@ export function ConnectedMeetingsSmartSection(): JSX.Element {
 
   const refresh = useCallback(async () => {
     const api = window.toto?.meetingWorkflows
-    if (!api) return
+    if (!api || typeof api.getDetectionConfig !== 'function') return
     const [cfg, tpls, ruleList] = await Promise.all([
       api.getDetectionConfig().catch(() => DEFAULT_MEETING_DETECTION_CONFIG),
-      api.listRecapTemplates().catch(() => []),
-      api.listAutoFilingRules().catch(() => [])
+      typeof api.listRecapTemplates === 'function' ? api.listRecapTemplates().catch(() => []) : Promise.resolve([]),
+      typeof api.listAutoFilingRules === 'function' ? api.listAutoFilingRules().catch(() => []) : Promise.resolve([])
     ])
     setConfig(cfg)
     setTemplates(tpls)
