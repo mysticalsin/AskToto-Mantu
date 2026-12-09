@@ -57,7 +57,7 @@ live and how they are protected, what IT can enforce, and which network hosts th
   configuration MUST wall the app unless the machine-wide policy sets `allowNoSso` (the per-user file cannot).
   The tenant id MUST be a single-tenant GUID. The allowed e-mail domain MAY be a comma-separated list
   (`mantu.com,amaris.com`); an account on any listed domain is accepted, any other is refused. SSO config ranks: environment, machine-wide managed-config, build-time
-  default (`METIS_SSO_CLIENT_ID`, `METIS_SSO_TENANT_ID`, `METIS_SSO_ALLOWED_DOMAIN` at build; Mantu's values are the mac-installer pipeline's run-parameter defaults),
+  default (`METIS_SSO_CLIENT_ID`, `METIS_SSO_TENANT_ID`, `METIS_SSO_ALLOWED_DOMAIN` at build; Mantu's values are the mac-installer and windows-installer pipelines' run-parameter defaults),
   Keychain, Settings, sticky last-known-good. A scripted launch with `ASKTOTO_ALLOW_NO_SSO=1` MAY ignore the build-time
   default only while the Node inspector is live, which the shipped fuses never allow (release-harness copies only).
 - **PLATFORM-FR-13**: Device licensing MUST stay compiled off: no license gate, no activation form and no heartbeat,

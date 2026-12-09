@@ -23,8 +23,9 @@
 #
 # SSO (PLATFORM-FR-12): a packaged build with no Entra config is walled, so the run needs the build-time triple
 # METIS_SSO_CLIENT_ID / METIS_SSO_TENANT_ID / METIS_SSO_ALLOWED_DOMAIN (electron.vite.config.ts embeds it).
-# A manual run takes it from the three run parameters; a run left blank (the main trigger included) falls back to
-# pipeline variables of the same names (Edit → Variables). No ID is stored in the repo. Missing → fail at step one.
+# The run parameters default to Mantu's Entra app, tenant and allowed domains (owner decision); a run that blanks
+# one falls back to the pipeline variable of the same name (Edit → Variables). Missing → fail at step one.
+# The allowed domain may be a comma-separated list (mantu.com,amaris.com).
 #
 # Version: package.json's version, unchanged (the release process bumps it).
 
@@ -32,15 +33,15 @@ parameters:
   - name: ssoClientId
     displayName: Entra app (client) ID (blank = pipeline variable METIS_SSO_CLIENT_ID)
     type: string
-    default: ' '
+    default: '116bc951-f511-44a4-a9a0-b6f5f616d4c5'
   - name: ssoTenantId
     displayName: Entra tenant ID (blank = pipeline variable METIS_SSO_TENANT_ID)
     type: string
-    default: ' '
+    default: 'ce57ebe3-a63d-4708-b5cf-c274b48bd26c'
   - name: ssoAllowedDomain
-    displayName: Allowed sign-in domain (blank = pipeline variable METIS_SSO_ALLOWED_DOMAIN, else mantu.com)
+    displayName: Allowed sign-in domains, comma-separated (blank = pipeline variable METIS_SSO_ALLOWED_DOMAIN, else mantu.com,amaris.com)
     type: string
-    default: ' '
+    default: 'mantu.com,amaris.com'
 
 trigger:
   branches:
@@ -85,7 +86,7 @@ jobs:
           $client = Pick $env:P_CLIENT $env:METIS_SSO_CLIENT_ID
           $tenant = Pick $env:P_TENANT $env:METIS_SSO_TENANT_ID
           $domain = (Pick $env:P_DOMAIN $env:METIS_SSO_ALLOWED_DOMAIN) -replace '^@', ''
-          if (-not $domain) { $domain = 'mantu.com' }
+          if (-not $domain) { $domain = 'mantu.com,amaris.com' }
           $guid = '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
           if ($client -notmatch $guid) { Write-Host '##vso[task.logissue type=error]Entra client ID missing or not a GUID: fill the run parameter or the METIS_SSO_CLIENT_ID pipeline variable.'; exit 1 }
           if ($tenant -notmatch $guid) { Write-Host '##vso[task.logissue type=error]Entra tenant ID missing or not a single-tenant GUID: fill the run parameter or the METIS_SSO_TENANT_ID pipeline variable.'; exit 1 }
