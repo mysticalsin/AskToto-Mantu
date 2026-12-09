@@ -48,35 +48,59 @@ export function CoachEdgeLivePublisher({
   const context = useCoachContext(contextActive(coach, listening, stopping))
   const [prep, setPrep] = useState<CoachEdgePrepState | null>(null)
   const prepGenRef = useRef(0)
-  const lastPrepCompanyRef = useRef('')
+  const inFlightPrepRef = useRef<{ key: string; gen: number; seq?: number } | null>(null)
 
-  const runPrepCompany = useCallback((rawCompany: string): void => {
+  const runPrepCompany = useCallback((rawCompany: string, seq?: number): void => {
     const company = rawCompany.trim()
     if (company.length < 2) return
-    lastPrepCompanyRef.current = company
+    const key = company.toLowerCase()
+    if (inFlightPrepRef.current && inFlightPrepRef.current.key === key) {
+      if (seq !== undefined) inFlightPrepRef.current.seq = seq
+      return
+    }
     const gen = ++prepGenRef.current
-    setPrep({ company, phase: 'loading', brief: null })
+    inFlightPrepRef.current = { key, gen, ...(seq !== undefined ? { seq } : {}) }
+    setPrep({ company, phase: 'loading', brief: null, ...(seq !== undefined ? { seq } : {}) })
     const askIntel = window.toto?.liveCoach?.intelTest
     if (typeof askIntel !== 'function') {
-      setPrep({ company, phase: 'error', brief: null })
+      inFlightPrepRef.current = null
+      setPrep({ company, phase: 'error', brief: null, ...(seq !== undefined ? { seq } : {}) })
       return
     }
     void askIntel(company)
       .then((reply) => {
         if (prepGenRef.current !== gen) return
+        const resolvedSeq = inFlightPrepRef.current?.gen === gen ? inFlightPrepRef.current.seq : seq
+        if (inFlightPrepRef.current?.gen === gen) inFlightPrepRef.current = null
+        const seqPart = resolvedSeq !== undefined ? { seq: resolvedSeq } : {}
         if (reply.kind === 'off') {
-          setPrep({ company, phase: 'off', brief: null })
+          setPrep({ company, phase: 'off', brief: null, ...seqPart })
           return
         }
-        if (reply.kind === 'ready' && reply.brief && reply.brief.bullets.length > 0) {
-          setPrep({ company: reply.brief.company || company, phase: 'ready', brief: reply.brief })
+        const hasPrepContent = Boolean(
+          reply.brief &&
+            (reply.brief.bullets.length > 0 ||
+              (reply.brief.dossier &&
+                (reply.brief.dossier.memoryContext.length > 0 ||
+                  reply.brief.dossier.newsRecap.length > 0 ||
+                  reply.brief.dossier.howToWorkWithThem.length > 0)))
+        )
+        if (reply.kind === 'ready' && reply.brief && hasPrepContent) {
+          setPrep({ company: reply.brief.company || company, phase: 'ready', brief: reply.brief, ...seqPart })
           return
         }
-        setPrep({ company, phase: 'empty', brief: null })
+        setPrep({ company, phase: 'empty', brief: null, ...seqPart })
       })
       .catch(() => {
         if (prepGenRef.current !== gen) return
-        setPrep({ company, phase: 'error', brief: null })
+        const resolvedSeq = inFlightPrepRef.current?.gen === gen ? inFlightPrepRef.current.seq : seq
+        if (inFlightPrepRef.current?.gen === gen) inFlightPrepRef.current = null
+        setPrep({
+          company,
+          phase: 'error',
+          brief: null,
+          ...(resolvedSeq !== undefined ? { seq: resolvedSeq } : {})
+        })
       })
   }, [])
 
@@ -101,12 +125,6 @@ export function CoachEdgeLivePublisher({
   const wasListening = useRef(false)
 
   useEffect(() => {
-    if (requestedTool?.tool === 'prep' && requestedTool.company && requestedTool.company.trim().length >= 2) {
-      runPrepCompany(requestedTool.company)
-    }
-  }, [requestedTool?.seq, requestedTool?.tool, requestedTool?.company, runPrepCompany])
-
-  useEffect(() => {
     if (wasListening.current && !listening) void window.toto?.liveCoach?.contextPin?.()
     wasListening.current = listening
   }, [listening])
@@ -122,7 +140,8 @@ export function CoachEdgeLivePublisher({
         context,
         prep,
         openTool: requestedTool?.tool ?? null,
-        openToolSeq: requestedTool?.seq
+        openToolSeq: requestedTool?.seq,
+        openToolCompany: requestedTool?.company ?? null
       })
     )
     // The hook hands back a new object each render; only what it holds decides whether the view changed.
@@ -140,7 +159,8 @@ export function CoachEdgeLivePublisher({
     context,
     prep,
     requestedTool?.tool,
-    requestedTool?.seq
+    requestedTool?.seq,
+    requestedTool?.company
   ])
 
   useEffect(
@@ -163,17 +183,38 @@ export function CoachEdgeLivePublisher({
           coach: c,
           brief: b,
           hideIt: hide,
-          askDeeper: () => {
+          askDeeper: (payload) => {
+            if (payload) {
+              const live = visibleCue(c.state)
+              const cue: CoachCue =
+                live && live.say === payload.say
+                  ? live
+                  : {
+                      id: `edge-deeper:${Date.now()}`,
+                      type: 'context',
+                      key: 'edge-deeper',
+                      chip: payload.chip ?? 'Coach',
+                      say: payload.say,
+                      why: payload.why ?? payload.chip ?? '',
+                      ...(payload.citation ? { citation: payload.citation } : {}),
+                      createdAtMs: Date.now(),
+                      evidenceT: null,
+                      priority: 0
+                    }
+              deeper?.(cue)
+              return
+            }
             const cue = visibleCue(c.state)
             if (cue) deeper?.(cue)
           },
-          prepCompany: (company) => runPrep(company),
+          prepCompany: (company, seq) => runPrep(company, seq),
           prepEnableMedia: () => {
             if (!enableMedia) return
             void enableMedia()
           },
           prepClear: () => {
             prepGenRef.current += 1
+            inFlightPrepRef.current = null
             setPrep(null)
             clearTool?.()
           }

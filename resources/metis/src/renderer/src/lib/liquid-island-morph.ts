@@ -12,6 +12,7 @@
  */
 
 import type { PeekView } from '../components/peek/peek-model'
+import { isUltraLowSpecOrbHardware } from './decorative-frame-loop'
 import { subscribeOverlayHidden } from './orb-motion'
 
 export type LiquidIslandTone = 'brand' | 'live' | 'working' | 'warn' | 'quiet'
@@ -381,10 +382,22 @@ export function createLiquidIslandRenderer(
   let phase = 0.24 // Start right as the liquid satellite pulls out so Tony sees the signature morph right away!
   let curSplit = evalLiquidSplit(phase)
   let lastMs = typeof performance !== 'undefined' ? performance.now() : Date.now()
+  let lastPaintMs = Number.NEGATIVE_INFINITY
+  const lowSpecHardware = isUltraLowSpecOrbHardware()
+  const LOW_SPEC_IDLE_FRAME_MS = 66 // ~15 fps throttle when resting idle on <= 2 cores or <= 4 GB RAM
   let width = 432
   let height = 68
   let lastDpr = Math.min(window.devicePixelRatio || 1, 2)
   let glLost = false
+
+  function isRestingIdle(): boolean {
+    return (
+      !state.recording &&
+      !state.hovered &&
+      !state.recordHovered &&
+      (state.tone === 'brand' || state.tone === 'quiet')
+    )
+  }
 
   let gl: WebGL2RenderingContext | null = null
   try {
@@ -629,6 +642,7 @@ export function createLiquidIslandRenderer(
     if (destroyed || rafId !== 0) return
     if (paused || reducedMotion || isHidden()) return
     lastMs = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    lastPaintMs = Number.NEGATIVE_INFINITY
     rafId = window.requestAnimationFrame(tick)
   }
 
@@ -642,8 +656,13 @@ export function createLiquidIslandRenderer(
   function tick(now: number): void {
     rafId = 0
     if (destroyed || paused || reducedMotion || isHidden()) return
-    const dt = clamp((now - lastMs) * 0.001, 0.001, 0.05)
+    if (lowSpecHardware && isRestingIdle() && now - lastPaintMs < LOW_SPEC_IDLE_FRAME_MS) {
+      rafId = window.requestAnimationFrame(tick)
+      return
+    }
+    const dt = clamp((now - lastMs) * 0.001, 0.001, 0.08)
     lastMs = now
+    lastPaintMs = now
     phase = (phase + (dt * state.morphSpeed) / DEFAULT_DURATION_S) % 1
     renderFrame(dt, false)
     rafId = window.requestAnimationFrame(tick)
@@ -723,6 +742,14 @@ export function createLiquidIslandRenderer(
       if (gl && !glLost) {
         if (vao) gl.deleteVertexArray(vao)
         if (program) gl.deleteProgram(program)
+        vao = null
+        program = null
+        try {
+          const detached = typeof Element === 'undefined' || !(glCanvas instanceof Element) || !glCanvas.isConnected
+          if (detached) gl.getExtension('WEBGL_lose_context')?.loseContext()
+        } catch {
+          // Ignore environments without WEBGL_lose_context
+        }
       }
     }
   }

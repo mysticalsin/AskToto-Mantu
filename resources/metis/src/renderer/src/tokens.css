@@ -360,6 +360,35 @@
   }
 }
 
+/* Hardware-adaptive visual craft:
+   - [data-quality-tier="low"] (<= 4 GB RAM / <= 2 cores): lightweight 12px blur + slightly denser backing so
+     budget Windows/Mac laptops stay fast and cool without sacrificing legibility.
+   - [data-quality-tier="luxury"] (8+ cores / high-DPI 4K & Retina): crisp subpixel specular top-edge highlight,
+     richer 185% glass refraction, and optical 4K legibility. */
+:root[data-quality-tier='low'] {
+  --blur-bar: 12px;
+  --blur-panel: 14px;
+  --blur-bar-listening: 10px;
+  --blur-panel-listening: 12px;
+  --blur-saturate: 125%;
+  --glass-fill: rgb(30 12 54 / calc(0.84 * var(--overlay-opacity-scale)));
+  --glass-fill-elevated: rgb(36 16 64 / calc(0.9 * var(--overlay-opacity-scale)));
+  --glass-fill-strong: rgb(24 9 46 / calc(0.92 * var(--overlay-opacity-scale)));
+}
+
+:root[data-quality-tier='luxury'] {
+  --blur-bar: 38px;
+  --blur-panel: 46px;
+  --blur-saturate: 185%;
+  --color-rim-light: rgba(255, 255, 255, 0.24);
+  --shadow-bar: 0 2px 4px rgba(0, 0, 0, 0.42), inset 0 0.5px 0 var(--color-rim-light), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --shadow-panel: 0 2px 4px rgba(0, 0, 0, 0.46), inset 0 0.5px 0 var(--color-rim-light), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --shadow-sheet: 0 2px 4px rgba(0, 0, 0, 0.48), inset 0 0.5px 0 var(--color-rim-light);
+  text-rendering: optimizeLegibility;
+  font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased;
+}
+
 /* Forced colors (Windows High Contrast): the system palette replaces ours, so make focus and button
    boundaries explicit with system colors. Outlines, not borders, so layout does not shift. */
 @media (forced-colors: active) {

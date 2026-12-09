@@ -513,7 +513,7 @@ describe('Settings › Speech › Voice actions (V06)', () => {
     await row.waitFor()
     const text = (await row.textContent()) ?? ''
     expect(text).toContain('Voice actions')
-    expect(text).toContain('Change it in Settings › Speech.')
+    expect(text).toContain('Change it in Settings > Speech & Audio.')
     expect(await row.locator('input, button').count()).toBe(0)
   })
 })

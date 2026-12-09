@@ -39,6 +39,7 @@ import { createAttentionLatch, useRightEdgePins } from '../../lib/right-edge/pin
 import { decideCircleRestMinimize, parseOverlayOrbStyle, type OverlayOrbStyle } from '@shared/overlay-orb'
 import {
   CIRCLE_REST_COLLAPSE_MS,
+  CIRCLE_REST_EXPAND_MS,
   OVERLAY_PARK_FALLBACK_MS,
   circleRestSpringAfterCollapse,
   circleRestSpringAfterExpand,
@@ -50,6 +51,7 @@ import {
   type CircleRestSpring,
   type OverlaySpring
 } from '../../lib/overlay-motion'
+import { preloadView } from '../../lib/lazy-views'
 import { toggleScreenShareVisibility } from '../../lib/screen-share-visibility'
 import { hiddenFromScreenShare } from '@shared/screen-share-visibility'
 
@@ -252,6 +254,10 @@ export function useOverlayChrome(deps: OverlayChromeInput) {
   const edgeDockParked = rightEdgePresentation && rightEdgeDockDismissed
   const [overlaySpring, setOverlaySpring] = useState<OverlaySpring>('rest')
   const [circleRestSpring, setCircleRestSpring] = useState<CircleRestSpring>('idle')
+  const [expandingWindow, setExpandingWindow] = useState(false)
+  const expandingWindowRef = useRef(false)
+  const openingSettingsRef = useRef(false)
+  const isMorphing = circleRestSpring !== 'idle' || expandingWindow
   const keepAskMounted = overlayKeepsAskMounted(rightEdgePresentation, overlayRestsHidden(overlayLayout))
   const overlayPeeked =
     (edgeDockParked && overlaySpring === 'rest') ||
@@ -450,20 +456,37 @@ export function useOverlayChrome(deps: OverlayChromeInput) {
     })
   }, [])
   const unminimize = useCallback((): void => {
+    if (expandingWindowRef.current) return
+    expandingWindowRef.current = true
+    setExpandingWindow(true)
     setView((v) => (v === 'settings' ? 'answer' : v))
-    setCircleRestSpring(circleRestSpringAfterExpand(prefersOverlayReducedMotion()))
-    void window.toto.minimize(false).then(() => {
-      setMinimized(false)
-    })
     if (autoHideSetting) {
       dispatchAutoHide({ type: 'collapse-now' })
       setOverlaySpring('rest')
     }
+    void window.toto.minimize(false).then(
+      () => {
+        expandingWindowRef.current = false
+        setExpandingWindow(false)
+        setMinimized(false)
+        setCircleRestSpring(circleRestSpringAfterExpand(prefersOverlayReducedMotion()))
+      },
+      () => {
+        expandingWindowRef.current = false
+        setExpandingWindow(false)
+      }
+    )
   }, [autoHideSetting])
   useEffect(() => {
-    if (circleRestSpring !== 'collapse') return
-    const t = window.setTimeout(() => commitCircleRestMinimize(), CIRCLE_REST_COLLAPSE_MS + 80)
-    return () => window.clearTimeout(t)
+    if (circleRestSpring === 'collapse') {
+      const t = window.setTimeout(() => commitCircleRestMinimize(), CIRCLE_REST_COLLAPSE_MS + 80)
+      return () => window.clearTimeout(t)
+    }
+    if (circleRestSpring === 'expand') {
+      const t = window.setTimeout(() => setCircleRestSpring('idle'), CIRCLE_REST_EXPAND_MS + 100)
+      return () => window.clearTimeout(t)
+    }
+    return undefined
   }, [circleRestSpring, commitCircleRestMinimize])
 
   const lastHistoryToggleRef = useRef(0)
@@ -479,8 +502,22 @@ export function useOverlayChrome(deps: OverlayChromeInput) {
   const openSettingsDefault = useCallback((): void => {
     setSettingsInitialTab(undefined)
     setSettingsNotice(undefined)
-    setView((v) => (v === 'settings' ? 'answer' : 'settings'))
-    setCollapsed(false)
+    if (viewRef.current === 'settings') {
+      setView('answer')
+      setCollapsed(false)
+      return
+    }
+    if (openingSettingsRef.current) return
+    openingSettingsRef.current = true
+    void Promise.all([
+      preloadView('settings').catch(() => undefined),
+      Promise.resolve(window.toto.windowMode('settings')).catch(() => undefined)
+    ]).finally(() => {
+      openingSettingsRef.current = false
+      if (viewRef.current === 'settings') return
+      setView('settings')
+      setCollapsed(false)
+    })
   }, [])
   const lastSettingsToggleRef = useRef(0)
   const onBarSettings = useCallback(() => {
@@ -525,7 +562,7 @@ export function useOverlayChrome(deps: OverlayChromeInput) {
     rightEdgeDismissalLockRef, overlayLayout, rightEdgeReaderKind, rightEdgeReaderScroll,
     rightEdgeCopy, overlayOrbStyle, canMinimize, showBarOrb,
     overlayIdle, overlaySpring, setOverlaySpring, circleRestSpring,
-    setCircleRestSpring, overlayPeeked, overlaySurfaceRevealed, rightEdgeReaderShown,
+    setCircleRestSpring, isMorphing, overlayPeeked, overlaySurfaceRevealed, rightEdgeReaderShown,
     overlayRevealedRef, revealOverlay, revealForVoiceAsk, onOverlayPointerEnter, onOverlayPointerLeave,
     parkCurrentOverlayAfterHide, closeRightEdgeDock, hideRightEdgeReader, openRightEdgeReader,
     leaveRightEdgeReader, dispatchAutoHide, setRightEdgeReaderRequest, setRightEdgeDockDismissed,

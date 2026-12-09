@@ -40,7 +40,7 @@ export function AboutFooterLinks({ address }: { address: string }): JSX.Element 
   return (
     <>
       <span aria-hidden>·</span>
-      <a href={`mailto:${email}`} className={FOOTER_LINK_CLASS}>
+      <a href={`mailto:${email}`} target="_blank" rel="noopener noreferrer" className={FOOTER_LINK_CLASS}>
         Support
       </a>
     </>
@@ -66,7 +66,7 @@ export const WHY_METIS_COPY =
 
 /** Settings → About: the update check, diagnostics, the story, the thanks and the version footer. */
 export function AboutTab({ onOpenReport }: { onOpenReport?: () => void } = {}): JSX.Element {
-  const [reportKind, setReportKind] = useReporterOpen()
+  const [reportKind, setReportKind] = useReporterOpen(!onOpenReport)
   return (
     // Everything in About is centered: the story, the thanks, and the footer.
     <div className="flex flex-col gap-6 text-center">

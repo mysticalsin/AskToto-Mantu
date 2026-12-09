@@ -1,11 +1,27 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+
+const electronMock = vi.hoisted(() => ({
+  windows: [] as unknown[],
+  showOpenDialog: vi.fn(async () => ({ canceled: true, filePaths: [] as string[] })),
+  focus: vi.fn()
+}))
+
+vi.mock('electron', () => ({
+  app: { focus: electronMock.focus },
+  BrowserWindow: { getAllWindows: () => electronMock.windows },
+  dialog: { showOpenDialog: electronMock.showOpenDialog }
+}))
+
+import type { BrowserWindow } from 'electron'
+import { windowPolicy } from '@shared/window-layering'
 import {
   humanizeFilename,
   AUDIO_EXTENSIONS,
   audioPickerDialogOptions,
+  presentOpenDialogOverOverlay,
   offerAudioPaths,
   consumePickedAudio,
   MAX_SOURCE_BYTES
@@ -16,8 +32,10 @@ function writeId3(path: string, body = 'audio'): void {
 }
 
 describe('audio picker options', () => {
-  it('asks the native dialog for several files at once', () => {
+  it('asks the native dialog for several files at once with a Windows-visible title', () => {
     const opts = audioPickerDialogOptions()
+    expect(opts.title).toBe('Import meetings')
+    expect(opts.message).toBe('Choose audio or video recordings to import')
     expect(opts.properties).toEqual(expect.arrayContaining(['openFile', 'multiSelections']))
   })
 })
@@ -96,5 +114,52 @@ describe('humanizeFilename', () => {
 
   it('handles a filename with no extension', () => {
     expect(humanizeFilename('standup-notes')).toBe('Standup Notes')
+  })
+})
+
+describe('presentOpenDialogOverOverlay layering restoration', () => {
+  afterEach(() => {
+    electronMock.windows = []
+    electronMock.showOpenDialog.mockClear()
+    electronMock.focus.mockClear()
+  })
+
+  it('restores each always-on-top window with its distinct layering policy and relativeLevel', async () => {
+    const makeWin = (opts: { title: string; url: string; top: boolean }) => ({
+      isAlwaysOnTop: () => opts.top,
+      setAlwaysOnTop: vi.fn(),
+      isDestroyed: () => false,
+      isVisible: () => true,
+      isMinimized: () => false,
+      getBounds: () => ({ x: 0, y: 0, width: 880, height: 600 }),
+      getTitle: () => opts.title,
+      webContents: { getURL: () => opts.url },
+      blur: vi.fn()
+    })
+    const overlay = makeWin({ title: 'Métis', url: 'file:///app/index.html', top: true })
+    const coach = makeWin({ title: 'Métis Coach', url: 'file:///app/coach.html', top: true })
+    const confirm = makeWin({ title: 'Métis confirm', url: 'file:///app/confirm-window.html', top: true })
+    const hud = makeWin({ title: 'Métis', url: 'file:///app/dictation-hud.html', top: true })
+    const helper = makeWin({ title: 'Métis', url: 'file:///app/permission-helper.html', top: true })
+    const dashboard = makeWin({ title: 'Mantu Intelligence', url: 'file:///app/intelligence.html', top: false })
+    electronMock.windows = [overlay, coach, confirm, hud, helper, dashboard]
+
+    await presentOpenDialogOverOverlay(overlay as unknown as BrowserWindow, audioPickerDialogOptions(), 'darwin')
+
+    expect(overlay.setAlwaysOnTop.mock.calls).toEqual([[false], [true, 'screen-saver']])
+    expect(coach.setAlwaysOnTop.mock.calls).toEqual([
+      [false],
+      [true, 'screen-saver', windowPolicy('coach').relativeLevel]
+    ])
+    expect(confirm.setAlwaysOnTop.mock.calls).toEqual([
+      [false],
+      [true, 'screen-saver', windowPolicy('connector-confirm').relativeLevel]
+    ])
+    expect(hud.setAlwaysOnTop.mock.calls).toEqual([
+      [false],
+      [true, 'screen-saver', windowPolicy('dictation-hud').relativeLevel]
+    ])
+    expect(helper.setAlwaysOnTop.mock.calls).toEqual([[false], [true, 'floating']])
+    expect(dashboard.setAlwaysOnTop).not.toHaveBeenCalled()
   })
 })

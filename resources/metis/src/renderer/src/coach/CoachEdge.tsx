@@ -1,33 +1,21 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type Ref } from 'react'
-import { Building2, Eye, EyeOff, PanelRightClose, Sparkles } from 'lucide-react'
+import { Building2, Eye, EyeOff, Lock, PanelRightClose, Unlock } from 'lucide-react'
 import {
-  COACH_FIRST_OPEN_MS,
-  COACH_HOVER_GRACE_MS,
-  coachActionNotice,
-  coachEdgeContentHeight,
-  isCoachEdgeLive,
-  type CoachEdgeAction,
-  type CoachEdgeView
+  COACH_FIRST_OPEN_MS, COACH_HOVER_GRACE_MS, coachActionNotice, coachEdgeContentHeight, isCoachEdgeLive,
+  type CoachEdgeAction, type CoachEdgeView
 } from '@shared/coach-edge'
 import {
-  COACH_EDGE_CLOSE_FALLBACK_MS,
-  COACH_EDGE_ENTER_FALLBACK_MS,
-  COACH_EDGE_REDUCED_CLOSE_FALLBACK_MS,
-  COACH_EDGE_REDUCED_ENTER_FALLBACK_MS,
-  coachEdgeMachineStep,
-  initialCoachEdgeMachine,
-  type CoachEdgeEffect,
-  type CoachEdgeMachineEvent,
-  type CoachEdgeMachineState,
-  type CoachEdgePhase
+  COACH_EDGE_CLOSE_FALLBACK_MS, COACH_EDGE_ENTER_FALLBACK_MS, COACH_EDGE_REDUCED_CLOSE_FALLBACK_MS,
+  COACH_EDGE_REDUCED_ENTER_FALLBACK_MS, coachEdgeMachineStep, initialCoachEdgeMachine,
+  type CoachEdgeEffect, type CoachEdgeMachineEvent, type CoachEdgeMachineState, type CoachEdgePhase
 } from '@shared/coach-edge-machine'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import type { CoachMeetingContext } from '@shared/live-coach/meeting-context'
 import type { CoachCue } from '@shared/live-coach/types'
 import { FloatingScratchpadView, type FloatingScratchpadViewProps } from '../components/FloatingScratchpad'
 import { CompanyPrepPanel } from '../components/CompanyPrepPanel'
-import { CoachSimulatorView } from '../components/live-coach/CoachSimulatorView'
 import { LiveCoachMount } from '../components/live-coach/LiveCoachMount'
+export type { CoachSimulatorViewProps } from '../components/live-coach/CoachSimulatorView'
 import type { IntelTestReply } from '@shared/live-coach/company-intel'
 import type { CoachBriefApi } from '../lib/live-coach/use-coach-brief'
 import type { LiveCoachApi } from '../lib/live-coach/use-live-coach'
@@ -63,6 +51,22 @@ export function CoachEdge(): JSX.Element | null {
   const lastSent = useRef<number | null>(null)
   const frame = useRef(0)
   const coachEdgeRef = useRef<{ park: () => void }>({ park: () => undefined })
+  const [scratchOpen, setScratchOpen] = useState(false)
+  const [scratchNotes, setScratchNotes] = useState<string[]>(() => loadCoachScratchpadNotes())
+  const [scratchDraft, setScratchDraft] = useState('')
+  const [scratchSaving, setScratchSaving] = useState(false)
+  const [scratchSaved, setScratchSaved] = useState(false)
+  const [activeTool, setActiveTool] = useState<'prep' | null>(null)
+  const [externallyRequestedCompany, setExternallyRequestedCompany] = useState('')
+  const [prepEpoch, setPrepEpoch] = useState(0)
+  const activeToolRef = useRef<'prep' | null>(null)
+  activeToolRef.current = activeTool
+  const lastToolSeqRef = useRef<number | undefined>(undefined)
+  const prepSeqRef = useRef(0)
+  const isPrepLoadingRef = useRef(false)
+  const prepResolversRef = useRef<
+    Array<{ seq: number; resolve: (reply: IntelTestReply) => void; reject: (err: Error) => void }>
+  >([])
 
   const clearTimer = (key: TimerKey): void => {
     const id = timers.current[key]
@@ -147,8 +151,18 @@ export function CoachEdge(): JSX.Element | null {
     if (inside) commit({ type: 'pointer-enter' })
     commit(event)
   }
+  const clearActiveTool = (): void => {
+    isPrepLoadingRef.current = false
+    prepResolversRef.current = []
+    setActiveTool(null)
+    setExternallyRequestedCompany('')
+    act('prep-clear')
+  }
   dispatchRef.current = dispatch
-  coachEdgeRef.current.park = () => dispatchRef.current({ type: 'fold' })
+  coachEdgeRef.current.park = () => {
+    if (activeToolRef.current !== null || machineRef.current.view?.openTool) clearActiveTool()
+    dispatchRef.current({ type: 'fold' })
+  }
   const { onCoachKey, foldCoach } = useCoachPanel(
     coachEdgeRef.current,
     true,
@@ -156,10 +170,18 @@ export function CoachEdge(): JSX.Element | null {
   )
 
   const dismiss = (): void => {
-    commit({ type: 'focus-out' })
-    commit({ type: 'pointer-leave' })
-    commit({ type: 'grace-elapsed' })
-    commit({ type: 'first-open-elapsed' })
+    const curView = machineRef.current.view
+    const hasTool = activeToolRef.current !== null || !!curView?.openTool
+    const hasBrief = !!curView?.brief.shown && !curView.listening && !curView.stopping
+    if (hasTool || hasBrief || machineRef.current.locked) {
+      if (hasTool) clearActiveTool()
+      commit({ type: 'fold' })
+    } else {
+      commit({ type: 'focus-out' })
+      commit({ type: 'pointer-leave' })
+      commit({ type: 'grace-elapsed' })
+      commit({ type: 'first-open-elapsed' })
+    }
     if (machineRef.current.phase === 'closing') commit({ type: 'exit-done' })
     if (machineRef.current.phase === 'shut') void window.toto.coachEdge.hit?.(false)
   }
@@ -229,6 +251,8 @@ export function CoachEdge(): JSX.Element | null {
       const raw = el.scrollHeight > 0 ? el.scrollHeight : typeof block === 'number' ? block : 0
       const height = coachEdgeContentHeight(raw, lastRaw.current)
       if (height === null) return
+      // Never shrink downward mid-lookup while a prep request is in flight.
+      if (isPrepLoadingRef.current && lastSent.current !== null && height < lastSent.current) return
       lastRaw.current = raw
       if (height === lastSent.current) return
       lastSent.current = height
@@ -254,7 +278,7 @@ export function CoachEdge(): JSX.Element | null {
       if (frame.current) cancelAnimationFrame(frame.current)
       frame.current = 0
     }
-  }, [machine.phase])
+  }, [machine.phase, activeTool, prepEpoch])
 
   useEffect(
     () => () => {
@@ -263,42 +287,57 @@ export function CoachEdge(): JSX.Element | null {
     []
   )
 
-  const [scratchOpen, setScratchOpen] = useState(false)
-  const [scratchNotes, setScratchNotes] = useState<string[]>([])
-  const [scratchDraft, setScratchDraft] = useState('')
-  const [scratchSaving, setScratchSaving] = useState(false)
-  const [scratchSaved, setScratchSaved] = useState(false)
-  const [activeTool, setActiveTool] = useState<'prep' | 'demo' | null>(null)
-  const lastToolSeqRef = useRef<number | undefined>(undefined)
-  const prepResolversRef = useRef<Array<(reply: IntelTestReply) => void>>([])
-
   const view = machine.view
   useEffect(() => {
-    if (view?.openTool && view.openToolSeq !== lastToolSeqRef.current) {
-      lastToolSeqRef.current = view.openToolSeq
-      setActiveTool(view.openTool)
+    if (view?.listening || view?.consentNeeded) {
+      setActiveTool(null)
+      setExternallyRequestedCompany('')
     }
-  }, [view?.openTool, view?.openToolSeq])
+  }, [view?.listening, view?.consentNeeded])
 
-  // Resolve pending CompanyPrepPanel lookups whenever the overlay publishes a terminal prep state.
+  const localToolOpen = !view?.listening && !view?.consentNeeded && activeTool !== null
+  useEffect(() => {
+    dispatchRef.current({ type: 'tool-active', active: localToolOpen })
+  }, [localToolOpen])
+
+  useEffect(() => {
+    if (view?.openTool === 'prep' && view.openToolSeq !== lastToolSeqRef.current) {
+      lastToolSeqRef.current = view.openToolSeq
+      setActiveTool('prep')
+      setExternallyRequestedCompany(view.openToolCompany?.trim() ?? '')
+    }
+  }, [view?.openTool, view?.openToolSeq, view?.openToolCompany])
+
+  // Resolve pending CompanyPrepPanel lookups only when the overlay publishes a matching seq.
   useEffect(() => {
     const p = view?.prep
-    if (!p || p.phase === 'idle' || p.phase === 'loading') return
-    const waiters = prepResolversRef.current.splice(0, prepResolversRef.current.length)
-    if (waiters.length === 0) return
+    if (!p || p.phase === 'idle' || p.phase === 'loading' || p.seq === undefined) return
+    const matched = prepResolversRef.current.filter((w) => w.seq === p.seq)
+    if (matched.length === 0) return
+    prepResolversRef.current = prepResolversRef.current.filter((w) => w.seq > p.seq!)
+    if (prepResolversRef.current.length === 0) {
+      isPrepLoadingRef.current = false
+      setPrepEpoch((n) => n + 1)
+    }
+    if (p.phase === 'error') {
+      for (const w of matched) w.reject(new Error('Company prep lookup failed'))
+      return
+    }
     const reply: IntelTestReply =
       p.phase === 'ready'
         ? { kind: 'ready', brief: p.brief }
         : p.phase === 'off'
           ? { kind: 'off', brief: null }
           : { kind: 'empty', brief: null }
-    for (const resolve of waiters) resolve(reply)
+    for (const w of matched) w.resolve(reply)
   }, [view?.prep])
 
   const lookupCompanyViaCoachEdge = (company: string): Promise<IntelTestReply> =>
-    new Promise((resolve) => {
-      prepResolversRef.current.push(resolve)
-      act({ type: 'prep-company', company })
+    new Promise((resolve, reject) => {
+      const seq = ++prepSeqRef.current
+      isPrepLoadingRef.current = true
+      prepResolversRef.current.push({ seq, resolve, reject })
+      act({ type: 'prep-company', company, seq })
     })
   const scratchpadPath =
     (view as (CoachEdgeView & { meetingFilePath?: string | null }) | null)?.meetingFilePath ?? null
@@ -371,11 +410,19 @@ export function CoachEdge(): JSX.Element | null {
       context={view.context ?? null}
       phase={machine.phase}
       hasUnreadCue={machine.hasUnreadCue}
+      locked={machine.locked}
+      onToggleLock={() => dispatch({ type: 'toggle-lock' })}
       scratchpad={scratchpadProps}
       activeTool={activeTool}
+      prepInitialCompany={externallyRequestedCompany}
       onToggleTool={(next) => {
+        setExternallyRequestedCompany('')
         setActiveTool((cur) => {
           const target = cur === next ? null : next
+          if (target !== 'prep') {
+            isPrepLoadingRef.current = false
+            prepResolversRef.current = []
+          }
           if (target === null) act('prep-clear')
           return target
         })
@@ -395,7 +442,15 @@ export function CoachEdge(): JSX.Element | null {
         setScratchOpen(true)
         void commitScratchNotes([...scratchNotes, line])
       }}
-      onAskDeeperCue={() => act('ask-deeper')}
+      onAskDeeperCue={(cue) =>
+        act({
+          type: 'ask-deeper',
+          say: cue.say,
+          chip: cue.chip,
+          ...(cue.citation ? { citation: cue.citation } : {}),
+          ...(cue.why ? { why: cue.why } : {})
+        })
+      }
       rootRef={rootRef}
       surfaceRef={surfaceRef}
       onKeyDown={onCoachKey}
@@ -442,8 +497,8 @@ function focusFirstControl(root: HTMLElement | null): void {
   const nodes = root.querySelectorAll<HTMLElement>(PANEL_FOCUSABLE)
   for (const node of nodes) {
     const hidden = node.getAttribute('aria-hidden') === 'true' || node.getAttribute('aria-disabled') === 'true'
-    // Fold is the head's park control. Keyboard open still lands on the first coach control.
-    if (node.hasAttribute('data-coach-fold')) continue
+    // Fold and Lock are header controls. Keyboard open still lands on the first coach control.
+    if (node.hasAttribute('data-coach-fold') || node.hasAttribute('data-coach-lock')) continue
     if (hidden || node.hasAttribute('disabled') || node.hasAttribute('hidden')) continue
     node.focus()
     return
@@ -456,6 +511,18 @@ function isCoachTab(target: EventTarget | null): boolean {
 }
 
 const COACH_SCRATCHPAD_STORAGE_KEY = 'metis.coach.scratchpad'
+
+function loadCoachScratchpadNotes(): string[] {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return []
+    const raw = window.localStorage.getItem(COACH_SCRATCHPAD_STORAGE_KEY)
+    if (!raw) return []
+    const parsed: unknown = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : []
+  } catch {
+    return []
+  }
+}
 
 async function persistCoachScratchpadNotes(notes: string[], meetingFilePath?: string | null): Promise<void> {
   try {
@@ -477,6 +544,13 @@ async function persistCoachScratchpadNotes(notes: string[], meetingFilePath?: st
   }
 }
 
+const toolSwitchClass = (active: boolean): string =>
+  `no-drag cl-focus inline-flex w-full items-center justify-center gap-1.5 rounded-[10px] border px-2.5 py-1.5 text-[11.5px] font-medium transition-colors ${
+    active
+      ? 'border-[var(--color-re-chip-border)] bg-[var(--color-re-active-fill)] text-[color:var(--color-ink)]'
+      : 'border-[var(--color-hair)] bg-[var(--color-chip-wash)] text-[color:var(--color-ink-2)] hover:text-[color:var(--color-ink)]'
+  }`
+
 /** What the edge window draws: the resting pill while shut, the coach panel while it opens, shows, or closes. */
 export function CoachEdgeSurface({
   view,
@@ -485,8 +559,11 @@ export function CoachEdgeSurface({
   context,
   phase,
   hasUnreadCue = false,
+  locked = false,
+  onToggleLock,
   scratchpad,
   activeTool = null,
+  prepInitialCompany = '',
   onToggleTool,
   onLookupCompany,
   onEnableMajorMedia,
@@ -513,9 +590,12 @@ export function CoachEdgeSurface({
   context?: CoachMeetingContext | null
   phase: CoachEdgePhase
   hasUnreadCue?: boolean
+  locked?: boolean
+  onToggleLock?: () => void
   scratchpad?: FloatingScratchpadViewProps
-  activeTool?: 'prep' | 'demo' | null
-  onToggleTool?: (tool: 'prep' | 'demo') => void
+  activeTool?: 'prep' | null
+  prepInitialCompany?: string
+  onToggleTool?: (tool: 'prep') => void
   onLookupCompany?: (company: string) => Promise<IntelTestReply>
   onEnableMajorMedia?: () => Promise<void>
   onPinText?: (text: string) => void
@@ -527,8 +607,8 @@ export function CoachEdgeSurface({
   panelRef?: Ref<HTMLDivElement>
   onEnter(): void
   onLeave(): void
-  onKeyDown(event: ReactKeyboardEvent<HTMLElement>): void
-  foldCoach(dock: ParentNode): void
+  onKeyDown?(event: ReactKeyboardEvent<HTMLElement>): void
+  foldCoach?(dock: ParentNode): void
   onTabKey?(event: ReactKeyboardEvent<HTMLButtonElement>): void
   onFocus?(): void
   onBlur?(): void
@@ -537,7 +617,12 @@ export function CoachEdgeSurface({
   onAnimationEnd?(name: string): void
 }): JSX.Element {
   const open = phase !== 'shut'
+  const shownTool = view.listening || view.consentNeeded ? null : activeTool
   const waiting = !view.consentNeeded && !view.brief.shown && (!view.listening || view.state.status === 'off')
+  const showScratchpad =
+    !view.consentNeeded &&
+    scratchpad !== undefined &&
+    ((view.listening && !waiting) || scratchpad.open || scratchpad.notes.length > 0)
   return (
     <div
       ref={rootRef}
@@ -562,7 +647,7 @@ export function CoachEdgeSurface({
         if (event.key !== 'Escape' || !open || view.consentNeeded) return
         const target = event.target
         if (target instanceof HTMLElement && target.hasAttribute('data-coach-fold')) {
-          onKeyDown(event)
+          onKeyDown?.(event)
           return
         }
         event.preventDefault()
@@ -599,79 +684,70 @@ export function CoachEdgeSurface({
                   </>
                 )}
               </span>
-              <button
-                type="button"
-                data-coach-fold
-                aria-label="Fold"
-                className="coach-edge__fold no-drag focus-ring"
-                onClick={(event) => {
-                  event.stopPropagation()
-                  const dock = event.currentTarget.closest('[data-coach-dock]')
-                  foldCoach(dock instanceof HTMLElement ? dock : document)
-                }}
-              >
-                <PanelRightClose size={12} aria-hidden="true" />
-                <span>Fold</span>
-              </button>
+              <div className="coach-edge__header-actions">
+                <button
+                  type="button"
+                  data-coach-lock
+                  data-locked={locked ? 'true' : 'false'}
+                  aria-pressed={locked}
+                  aria-label={locked ? 'Unlock panel' : 'Lock panel open'}
+                  title={locked ? 'Unlock Coach panel' : 'Lock Coach panel open'}
+                  className="coach-edge__lock no-drag focus-ring"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    onToggleLock?.()
+                  }}
+                >
+                  {locked ? <Lock size={12} aria-hidden="true" /> : <Unlock size={12} aria-hidden="true" />}
+                  <span>{locked ? 'Locked' : 'Lock'}</span>
+                </button>
+                <button
+                  type="button"
+                  data-coach-fold
+                  aria-label="Fold"
+                  className="coach-edge__fold no-drag focus-ring"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    const dock = event.currentTarget.closest('[data-coach-dock]')
+                    foldCoach?.(dock instanceof HTMLElement ? dock : document)
+                  }}
+                >
+                  <PanelRightClose size={12} aria-hidden="true" />
+                  <span>Fold</span>
+                </button>
+              </div>
             </header>
             {!view.listening && !view.consentNeeded && onToggleTool && (
-              <div className="flex items-center gap-1.5 px-2 pb-1">
+              <div role="group" aria-label="Coach tools">
                 <button
                   type="button"
                   data-coach-edge-prep-toggle
+                  aria-pressed={shownTool === 'prep'}
                   onClick={() => onToggleTool('prep')}
-                  className={`no-drag cl-focus inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
-                    activeTool === 'prep'
-                      ? 'border-[var(--color-re-chip-border)] bg-[var(--color-re-active-fill)] text-[color:var(--color-ink)]'
-                      : 'border-[var(--color-hair)] bg-[var(--color-chip-wash)] text-[color:var(--color-ink-2)] hover:text-[color:var(--color-ink)]'
-                  }`}
+                  className={toolSwitchClass(shownTool === 'prep')}
                 >
                   <Building2 size={12} aria-hidden="true" />
                   <span>Prep a meeting</span>
                 </button>
-                <button
-                  type="button"
-                  data-coach-edge-demo-toggle
-                  onClick={() => onToggleTool('demo')}
-                  className={`no-drag cl-focus inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
-                    activeTool === 'demo'
-                      ? 'border-[var(--color-re-chip-border)] bg-[var(--color-re-active-fill)] text-[color:var(--color-ink)]'
-                      : 'border-[var(--color-hair)] bg-[var(--color-chip-wash)] text-[color:var(--color-ink-2)] hover:text-[color:var(--color-ink)]'
-                  }`}
-                >
-                  <Sparkles size={12} aria-hidden="true" />
-                  <span>Try Coach</span>
-                </button>
               </div>
             )}
-            {!view.listening && activeTool === 'prep' && (
-              <div className="max-h-[340px] overflow-y-auto px-1 pb-2" data-coach-edge-prep-panel>
+            {shownTool === 'prep' && (
+              <div data-coach-edge-prep-panel>
                 <CompanyPrepPanel
-                  initialCompany={view.prep?.company ?? ''}
+                  compact
+                  initialCompany={prepInitialCompany}
                   lookupCompany={onLookupCompany}
                   onEnableMajorMedia={onEnableMajorMedia}
                   onPinToScratchpad={onPinText}
-                  onBack={() => onToggleTool?.('prep')}
                 />
               </div>
             )}
-            {!view.listening && activeTool === 'demo' && (
-              <div className="max-h-[340px] overflow-y-auto px-2 pb-2" data-coach-edge-demo-panel>
-                <CoachSimulatorView
-                  intelBrief={view.prep?.brief ?? view.brief.intel ?? null}
-                  onPin={onPinCue}
-                  onAskDeeper={onAskDeeperCue}
-                  onPrepCompany={() => onToggleTool?.('prep')}
-                  onClose={() => onToggleTool?.('demo')}
-                />
-              </div>
-            )}
-            {waiting && !activeTool && (
+            {waiting && !shownTool && (
               <p data-coach-waiting className="coach-edge__waiting">
                 {LIVE_COACH_COPY.edgeWaiting}
               </p>
             )}
-            {!activeTool && (
+            {!shownTool && (
               <LiveCoachMount
                 coach={coach}
                 brief={brief}
@@ -683,8 +759,8 @@ export function CoachEdgeSurface({
                 {...(onAskDeeperCue ? { onAskDeeper: onAskDeeperCue } : {})}
               />
             )}
-            {view.listening && !waiting && !view.consentNeeded && scratchpad && (
-              <div className="px-2 pb-2">
+            {showScratchpad && scratchpad && (
+              <div>
                 <FloatingScratchpadView {...scratchpad} />
               </div>
             )}

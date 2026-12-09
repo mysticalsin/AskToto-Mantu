@@ -255,8 +255,19 @@ export function createGlassOrbWebGL2(canvas: HTMLCanvasElement): GlassOrbWebGL2R
       gl.drawArrays(gl.TRIANGLES, 0, 3)
     },
     dispose() {
-      if (vao) gl.deleteVertexArray(vao)
-      gl.deleteProgram(program)
+      if (!gl) return
+      const ctx = gl
+      gl = null
+      try {
+        if (vao) ctx.deleteVertexArray(vao)
+        ctx.deleteProgram(program)
+        const detached = typeof Element === 'undefined' || !(ctx.canvas instanceof Element) || !ctx.canvas.isConnected
+        if (detached && !ctx.isContextLost()) {
+          ctx.getExtension('WEBGL_lose_context')?.loseContext()
+        }
+      } catch {
+        // Ignore teardown errors on lost or stubbed contexts
+      }
     }
   }
 }

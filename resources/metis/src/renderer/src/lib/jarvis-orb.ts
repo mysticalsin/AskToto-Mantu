@@ -30,6 +30,12 @@ export const JARVIS_ORB_COLOR = 0x4ca8e8
 const COLOR_IDLE = new Color(JARVIS_ORB_COLOR)
 const COLOR_THINKING = new Color(0x6ec4ff)
 const COLOR_SPEAKING = new Color(0x5ab8f0)
+const MAT_TARGET_IDLE = new Color(0xffffff).lerp(COLOR_IDLE, 0.22)
+const MAT_TARGET_THINKING = new Color(0xffffff).lerp(COLOR_THINKING, 0.22)
+const MAT_TARGET_SPEAKING = new Color(0xffffff).lerp(COLOR_SPEAKING, 0.22)
+const LINE_TARGET_IDLE = new Color(0x9b6bff).lerp(COLOR_IDLE, 0.45)
+const LINE_TARGET_THINKING = new Color(0x9b6bff).lerp(COLOR_THINKING, 0.45)
+const LINE_TARGET_SPEAKING = new Color(0x9b6bff).lerp(COLOR_SPEAKING, 0.45)
 
 export const JARVIS_DT_DEFAULT_S = 1 / 60
 export const JARVIS_DT_MIN_S = 0.001
@@ -51,7 +57,7 @@ export function jarvisDampFactor(factor: number, step: number): number {
   return Math.pow(factor, step)
 }
 import { JARVIS_ORB_STATES, isJarvisOrbState, resolveJarvisOrbState, type JarvisOrbState } from './jarvis-orb-state'
-import { createFrameLoop, jarvisLoopFps } from './decorative-frame-loop'
+import { createFrameLoop, isUltraLowSpecOrbHardware, jarvisLoopFps } from './decorative-frame-loop'
 import { subscribeDevicePixelRatio } from './orb-backing'
 import { createOrbLoopController } from './orb-motion'
 export { JARVIS_ORB_STATES, isJarvisOrbState, resolveJarvisOrbState, type JarvisOrbState }
@@ -151,16 +157,19 @@ export function jarvisPointSizeForHost(baseSize: number, hostPx: number): number
   return baseSize * (JARVIS_SIZE_REF_PX / Math.max(1, hostPx))
 }
 
-/** Never muddy 1x. Retina stays 2–3. */
-export function jarvisPixelRatio(dpr?: number): number {
+export const JARVIS_LOW_SPEC_MAX_DPR = 1.25
+
+/** Never muddy 1x on standard hardware; cap at 1.25 on ultra-low-spec machines. Retina stays 2-3. */
+export function jarvisPixelRatio(dpr?: number, lowSpec = isUltraLowSpecOrbHardware()): number {
   const n =
     dpr && dpr > 0 ? dpr : typeof window !== 'undefined' ? window.devicePixelRatio || JARVIS_MIN_DPR : JARVIS_MIN_DPR
+  if (lowSpec) return Math.min(JARVIS_LOW_SPEC_MAX_DPR, Math.max(1, n))
   return Math.min(3, Math.max(JARVIS_MIN_DPR, n))
 }
 
-export function jarvisLineStepForCount(count: number): number {
-  if (count <= 320) return Math.max(2, Math.floor(count / 90))
-  return Math.max(1, Math.floor(count / 600))
+export function jarvisLineStepForCount(count: number, lowSpec = isUltraLowSpecOrbHardware()): number {
+  const base = count <= 320 ? Math.max(2, Math.floor(count / 90)) : Math.max(1, Math.floor(count / 600))
+  return lowSpec ? Math.max(4, base) : base
 }
 
 function cssBoxSize(el: { clientWidth?: number; clientHeight?: number } | null | undefined): number {
@@ -397,6 +406,7 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
 
   const clock = new Clock()
   let disposed = false
+  let contextLost = false
   const reduced = opts.reducedMotion === true
   const validScale = (scale: number | undefined): number =>
     typeof scale === 'number' && Number.isFinite(scale) && scale > 0 ? scale : 1
@@ -417,7 +427,7 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
   applyTargets()
 
   const paint = (): void => {
-    if (disposed) return
+    if (disposed || contextLost) return
     const clockAt = clock.getElapsedTime()
     const rawDt = jarvisFrameDt(clockAt, lastClockAt)
     lastClockAt = clockAt
@@ -626,10 +636,13 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
     electronMat.size = jarvisPointSizeForHost(0.95, hostPx)
 
     const colorAlpha = jarvisLerpAlpha(0.02, step)
-    const targetColor = state === 'thinking' ? COLOR_THINKING : state === 'speaking' ? COLOR_SPEAKING : COLOR_IDLE
+    const matTarget =
+      state === 'thinking' ? MAT_TARGET_THINKING : state === 'speaking' ? MAT_TARGET_SPEAKING : MAT_TARGET_IDLE
+    const lineTarget =
+      state === 'thinking' ? LINE_TARGET_THINKING : state === 'speaking' ? LINE_TARGET_SPEAKING : LINE_TARGET_IDLE
     // Keep mat.color luminous white-tinted so per-vertex cosmic violet/cyan/magenta sparkles shine vividly
-    mat.color.lerp(new Color(0xffffff).lerp(targetColor, 0.22), colorAlpha)
-    lineMat.color.lerp(new Color(0x9b6bff).lerp(targetColor, 0.45), colorAlpha)
+    mat.color.lerp(matTarget, colorAlpha)
+    lineMat.color.lerp(lineTarget, colorAlpha)
 
     const drift = hostPx <= JARVIS_PILL_HOST_PX ? 0.35 : 1
     camera.position.x = Math.sin(t * 0.02) * 5 * drift
@@ -649,7 +662,7 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
   )
 
   const onHostResize = (): void => {
-    if (disposed) return
+    if (disposed || contextLost) return
     hostPx = fit()
     camera.aspect = 1
     camera.position.z = jarvisCameraZForHost(hostPx)
@@ -679,7 +692,7 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
   const controller = createOrbLoopController(loop, {
     animate: !reduced,
     documentHidden: () => typeof document !== 'undefined' && document.visibilityState === 'hidden',
-    onScreen: () => true
+    onScreen: () => !contextLost
   })
   const syncMotion = (): void => {
     if (!disposed) controller.sync()
@@ -687,6 +700,21 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
   const onVis = (): void => {
     syncMotion()
   }
+  const onContextLost = (event: Event): void => {
+    event.preventDefault()
+    contextLost = true
+    loop.stop()
+  }
+  const onContextRestored = (): void => {
+    if (disposed) return
+    contextLost = false
+    lastClockAt = null
+    hostPx = fit()
+    paint()
+    syncMotion()
+  }
+  canvas.addEventListener?.('webglcontextlost', onContextLost)
+  canvas.addEventListener?.('webglcontextrestored', onContextRestored)
   // The renderer pixel ratio is re-fitted when the window moves to a display with another scale.
   const unsubscribeDpr = subscribeDevicePixelRatio(() => onHostResize())
   paint()
@@ -723,6 +751,8 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onVis)
       }
+      canvas.removeEventListener?.('webglcontextlost', onContextLost)
+      canvas.removeEventListener?.('webglcontextrestored', onContextRestored)
       scene.remove(points, lines, electrons)
       geo.dispose()
       lineGeo.dispose()
@@ -731,7 +761,16 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
       lineMat.dispose()
       electronMat.dispose()
       pointSprite.dispose()
+      const gl = renderer.getContext()
       renderer.dispose()
+      try {
+        const detached = typeof Element === 'undefined' || !(canvas instanceof Element) || !canvas.isConnected
+        if (detached && gl && !gl.isContextLost()) {
+          gl.getExtension('WEBGL_lose_context')?.loseContext()
+        }
+      } catch {
+        // Ignore teardown errors on lost or stubbed contexts
+      }
     }
   }
 }

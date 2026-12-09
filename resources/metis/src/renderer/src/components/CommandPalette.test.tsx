@@ -1,171 +1,120 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import {
-  INITIAL_COMMAND_PALETTE_STATE,
-  reduceCommandPalette,
-  type CommandItem,
-  type CommandPaletteEvent,
-  type CommandPaletteState
-} from '../lib/command-palette'
+import { DEFAULT_SETTINGS, DEFAULT_SHORTCUTS, PublicSettingsSchema } from '@shared/ipc'
+import { accelLabel } from '../lib/keys'
 import { mountComponent, textOf, type Mounted } from '../test-helpers/hook-runtime'
-import { CommandPalette, type CommandPaletteProps } from './CommandPalette'
-import { CompanyPrepPanel } from './CompanyPrepPanel'
+import { CommandsSection, type CommandsSectionProps } from '../features/settings/CommandsSection'
 
 vi.mock('react', async (original) =>
   (await import('../test-helpers/hook-runtime')).installHookRuntime(await original<typeof import('react')>())
 )
 
-let mounted: Mounted<CommandPaletteProps> | null = null
+let mountedSection: Mounted<CommandsSectionProps> | null = null
 
 beforeEach(() => {
-  mounted = null
+  mountedSection = null
 })
 
 afterEach(() => {
-  mounted?.unmount()
+  mountedSection?.unmount()
   vi.unstubAllGlobals()
 })
 
-function makeCommands() {
-  const onListen = vi.fn()
-  const onSettings = vi.fn()
-  const onDemo = vi.fn()
-  const commands: CommandItem[] = [
-    {
-      id: 'start-listening',
-      label: 'Start listening',
-      group: 'Meetings',
-      shortcut: 'CommandOrControl+L',
-      icon: 'mic',
-      run: onListen
-    },
-    {
-      id: 'try-coach',
-      label: 'Try Live Coach',
-      group: 'Coach',
-      keywords: ['demo', 'preview'],
-      icon: 'coach',
-      run: onDemo
-    },
-    {
-      id: 'open-settings',
-      label: 'Open settings',
-      group: 'Settings',
-      shortcut: 'CommandOrControl+,',
-      icon: 'settings',
-      run: onSettings
-    }
-  ]
-  return { commands, onListen, onSettings, onDemo }
+function makeSettings(overrides: Record<string, unknown> = {}) {
+  return PublicSettingsSchema.parse({
+    ...DEFAULT_SETTINGS,
+    hasApiKey: true,
+    providerReady: true,
+    visionReady: true,
+    hasKeys: {},
+    hasEncryption: true,
+    resolvedMeetingsFolder: '',
+    ...overrides
+  })
 }
 
-describe('CommandPalette', () => {
-  it('renders nothing when closed and renders accessible dialog when open', () => {
-    const { commands } = makeCommands()
-    const dispatch = vi.fn()
-    mounted = mountComponent(CommandPalette, {
-      state: INITIAL_COMMAND_PALETTE_STATE,
-      dispatch,
-      commands
-    })
-    expect(mounted.tree()).toBeNull()
-
-    mounted.update({ state: { phase: 'open', mode: 'commands', query: '', activeIndex: 0 } })
-    const dialog = mounted.one((e) => e.props.role === 'dialog', 'dialog')
-    expect(dialog.props['aria-modal']).toBe('true')
-    expect(dialog.props['aria-label']).toBe('Command palette')
-    expect(mounted.text()).toContain('Start listening')
-    expect(mounted.text()).toContain('Try Live Coach')
-    expect(mounted.text()).toContain('Open settings')
-  })
-
-  it('promotes Prep brief for "<Company>" on prep/brief prefix and on zero-match standalone company name', () => {
-    const { commands } = makeCommands()
-    const dispatch = vi.fn()
-    mounted = mountComponent(CommandPalette, {
-      state: { phase: 'open', mode: 'commands', query: 'prep Airbus', activeIndex: 0 },
-      dispatch,
-      commands
+describe('Settings CommandsSection', () => {
+  it('routes whatnext, connections, recent meeting review, and prep <company> cleanly without floating backdrop', async () => {
+    const onQuickAction = vi.fn()
+    const onJumpTab = vi.fn()
+    const onOpenMeeting = vi.fn()
+    const onOpenCoachTool = vi.fn()
+    const onOpenHistory = vi.fn()
+    const onClose = vi.fn()
+    const onReset = vi.fn()
+    const importAudioPick = vi.fn(async () => ({
+      files: [{ token: 'tok_01234567890123456789', name: 'call.mp3', sizeBytes: 1024, mtimeMs: 1 }]
+    }))
+    const importAudioStartBatch = vi.fn(async () => [])
+    vi.stubGlobal('window', {
+      toto: { importAudioPick, importAudioStartBatch }
     })
 
-    const options = mounted.all().filter((e) => e.props.role === 'option')
-    expect(textOf(options[0])).toContain('Prep brief for "Airbus"')
-
-    const dialog = mounted.one((e) => e.props.role === 'dialog', 'dialog')
-    dialog.props.onKeyDown({ key: 'Enter', preventDefault: vi.fn() })
-    expect(dispatch).toHaveBeenCalledWith({ type: 'enter-prep', company: 'Airbus' })
-
-    // Zero command matches + standalone company query promotes Prep row too
-    dispatch.mockClear()
-    mounted.update({ state: { phase: 'open', mode: 'commands', query: 'TotalEnergies', activeIndex: 0 } })
-    const fallbackOptions = mounted.all().filter((e) => e.props.role === 'option')
-    expect(fallbackOptions).toHaveLength(1)
-    expect(textOf(fallbackOptions[0])).toContain('Prep brief for "TotalEnergies"')
-
-    mounted
-      .one((e) => e.props.role === 'dialog', 'dialog')
-      .props.onKeyDown({ key: 'Enter', preventDefault: vi.fn() })
-    expect(dispatch).toHaveBeenCalledWith({ type: 'enter-prep', company: 'TotalEnergies' })
-  })
-
-  it('handles ArrowDown, ArrowUp, Enter, and Escape keyboard navigation cleanly', () => {
-    const { commands, onDemo } = makeCommands()
-    let state: CommandPaletteState = { phase: 'open', mode: 'commands', query: '', activeIndex: 0 }
-    const dispatch = vi.fn((event: CommandPaletteEvent) => {
-      state = reduceCommandPalette(state, event)
-      mounted?.update({ state })
+    const settings = makeSettings()
+    mountedSection = mountComponent(CommandsSection, {
+      settings,
+      patch: async () => settings,
+      onClose,
+      onJumpTab,
+      onQuickAction,
+      onOpenMeeting,
+      onOpenCoachTool,
+      onOpenHistory,
+      onReset,
+      initialRecentMeetings: [{ id: 'airbus-q4.md', title: 'Airbus Q4 Steering', date: '2026-12-01' }]
     })
 
-    mounted = mountComponent(CommandPalette, { state, dispatch, commands })
-    const sendKey = (key: string) =>
-      mounted!
-        .one((e) => e.props.role === 'dialog', 'dialog')
-        .props.onKeyDown({ key, preventDefault: vi.fn() })
+    // Zero floating backdrop or dialog
+    expect(mountedSection.all().some((e) => e.props.role === 'dialog')).toBe(false)
+    expect(mountedSection.one((e) => 'data-quick-commands' in e.props, 'quick commands')).toBeDefined()
 
-    sendKey('ArrowDown')
-    expect(state).toEqual({ phase: 'open', mode: 'commands', query: '', activeIndex: 1 })
-    sendKey('Enter')
-    expect(onDemo).toHaveBeenCalledTimes(1)
+    // P2 #19: shortcut badges match DEFAULT_SHORTCUTS
+    const listenRow = mountedSection.one((e) => e.props['data-command-id'] === 'toggle-listen', 'toggle-listen')
+    expect(textOf(listenRow)).toContain(accelLabel(DEFAULT_SHORTCUTS['toggle-listen']))
+    const captureRow = mountedSection.one((e) => e.props['data-command-id'] === 'capture-screen', 'capture-screen')
+    expect(textOf(captureRow)).toContain(accelLabel(DEFAULT_SHORTCUTS.capture))
+    const resetRow = mountedSection.one((e) => e.props['data-command-id'] === 'reset-session', 'reset-session')
+    expect(textOf(resetRow)).toContain(accelLabel(DEFAULT_SHORTCUTS.reset))
 
-    sendKey('ArrowUp')
-    expect(state).toEqual({ phase: 'open', mode: 'commands', query: '', activeIndex: 0 })
+    // P0 #3: What should I say next calls onQuickAction('whatnext')
+    const whatNextRow = mountedSection.one((e) => e.props['data-command-id'] === 'ask-what-next', 'ask-what-next')
+    whatNextRow.props.onClick()
+    expect(onQuickAction).toHaveBeenCalledWith('whatnext')
+    expect(onClose).toHaveBeenCalled()
 
-    sendKey('Escape')
-    expect(state).toEqual({ phase: 'closed' })
-  })
+    // P1 #12: Power and integrations jumps to connections (not intelligence)
+    const powerRow = mountedSection.one(
+      (e) => e.props['data-command-id'] === 'open-power-integrations',
+      'open-power-integrations'
+    )
+    powerRow.props.onClick()
+    expect(onJumpTab).toHaveBeenCalledWith('connections', undefined)
 
-  it('renders CompanyPrepPanel in prep mode with initialCompany and onBack', () => {
-    const { commands } = makeCommands()
-    const dispatch = vi.fn()
-    mounted = mountComponent(CommandPalette, {
-      state: { phase: 'open', mode: 'prep', company: 'Stripe' },
-      dispatch,
-      commands
+    // P1 #11: Recent meeting calls onOpenMeeting(id) directly
+    const recentRow = mountedSection.one((e) => e.props['data-command-id'] === 'recent:airbus-q4.md', 'recent meeting')
+    recentRow.props.onClick()
+    expect(onOpenMeeting).toHaveBeenCalledWith('airbus-q4.md')
+
+    // P0 #4: Import meeting audio consumes picked tokens and navigates to History
+    const importRow = mountedSection.one((e) => e.props['data-command-id'] === 'import-audio', 'import-audio')
+    importRow.props.onClick()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(importAudioPick).toHaveBeenCalledTimes(1)
+    expect(importAudioStartBatch).toHaveBeenCalledWith(['tok_01234567890123456789'])
+    expect(onOpenHistory).toHaveBeenCalledTimes(1)
+
+    // Typing `prep Airbus` promotes Prep brief and routes straight to Right-Side Coach Edge
+    const searchInput = mountedSection.one((e) => e.type === 'input', 'search input')
+    searchInput.props.onChange({ target: { value: 'prep Airbus' } })
+    await mountedSection.settle()
+    const prepOption = mountedSection.one((e) => e.props['data-command-id'] === 'dynamic-prep:airbus', 'dynamic prep')
+    expect(textOf(prepOption)).toContain('Prep brief for "Airbus"')
+    onClose.mockClear()
+    mountedSection.one((e) => e.type === 'input', 'search input').props.onKeyDown({
+      key: 'Enter',
+      preventDefault: vi.fn()
     })
-    const prepPanel = mounted.one((e) => e.type === CompanyPrepPanel, 'CompanyPrepPanel')
-    expect(prepPanel.props.initialCompany).toBe('Stripe')
-    prepPanel.props.onBack()
-    expect(dispatch).toHaveBeenCalledWith({ type: 'back-to-commands' })
-  })
-
-  it('renders renderCoachDemo slot in coach-demo mode and supports returning to commands', () => {
-    const { commands } = makeCommands()
-    const dispatch = vi.fn()
-    const renderCoachDemo = vi.fn(() => <div data-demo-slot>Interactive Coach Demo</div>)
-    mounted = mountComponent(CommandPalette, {
-      state: { phase: 'open', mode: 'coach-demo' },
-      dispatch,
-      commands,
-      renderCoachDemo
-    })
-    expect(renderCoachDemo).toHaveBeenCalledTimes(1)
-    expect(mounted.text()).toContain('Interactive Coach Demo')
-
-    const backBtn = mounted
-      .all()
-      .filter((e) => e.type === 'button')
-      .find((e) => e.props['aria-label'] === 'Back to commands')
-    expect(backBtn).toBeDefined()
-    backBtn!.props.onClick()
-    expect(dispatch).toHaveBeenCalledWith({ type: 'back-to-commands' })
+    expect(onOpenCoachTool).toHaveBeenCalledWith('prep', 'Airbus')
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 })

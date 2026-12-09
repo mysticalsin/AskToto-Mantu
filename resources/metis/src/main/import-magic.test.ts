@@ -45,6 +45,16 @@ describe('isAudioOrVideoMagic', () => {
     expect(isAudioOrVideoMagic(Buffer.from('\x02ds2\x00\x00'))).toBe(true)
   })
 
+  it('admits raw ADTS AAC sync frames while still rejecting UTF-16LE BOM and non-audio bytes', () => {
+    expect(isAudioOrVideoMagic(bytes(0xff, 0xf1, 0x50, 0x80))).toBe(true)
+    expect(isAudioOrVideoMagic(bytes(0xff, 0xf9, 0x50, 0x80))).toBe(true)
+    expect(isAudioOrVideoMagic(bytes(0xff, 0xf0, 0x50, 0x80))).toBe(true)
+    expect(isAudioOrVideoMagic(bytes(0xff, 0xf8, 0x50, 0x80))).toBe(true)
+    expect(isAudioOrVideoMagic(bytes(0xff, 0xfe, 0x48, 0x00))).toBe(false)
+    expect(isAudioOrVideoMagic(bytes(0xff, 0xe0, 0x00, 0x00))).toBe(false)
+    expect(isAudioOrVideoMagic(bytes(0xff, 0x00, 0x12, 0x34))).toBe(false)
+  })
+
   it('refuses executables, HTML, PDF, and empty blobs', () => {
     expect(isAudioOrVideoMagic(Buffer.from('MZ\x90\x00'))).toBe(false)
     expect(isAudioOrVideoMagic(Buffer.from('\x7fELF'))).toBe(false)

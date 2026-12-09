@@ -138,6 +138,8 @@ describe('M2-0431 reveal sets bounds before opacity 1 (no hard cut)', () => {
 
   it('an already-revealed bar re-applies no bounds, background or opacity', () => {
     const { w, calls } = mockWindow({ bounds: REVEALED_BAR, opacity: 1 })
+    chromeFor(w, REVEALED)()
+    calls.length = 0
     revealOverlaySurface(w, REVEALED_BAR, chromeFor(w, REVEALED))
     expect(calls).toEqual([])
   })
@@ -147,7 +149,24 @@ describe('M2-0431 applyOverlaySurfaceChrome skips unchanged values', () => {
   it('re-applying the same chrome makes no native call', () => {
     const { w, calls } = mockWindow({ opacity: 0 })
     chromeFor(w, PARKED)()
+    calls.length = 0
+    chromeFor(w, PARKED)()
     expect(calls).toEqual([])
+  })
+
+  it('distinguishes opaque #000000 from transparent #00000000 in both directions', () => {
+    const { w, calls, state } = mockWindow({ opacity: 1, background: '#000000' })
+    const chrome = skipUnchangedChrome(w)
+    chrome.setBackgroundColor('#000000')
+    chrome.setBackgroundColor(OVERLAY_REST_BACKGROUND)
+    chrome.setBackgroundColor(OVERLAY_REST_BACKGROUND)
+    chrome.setBackgroundColor('#000000')
+    expect(calls).toEqual([
+      'setBackgroundColor:#000000',
+      `setBackgroundColor:${OVERLAY_REST_BACKGROUND}`,
+      'setBackgroundColor:#000000'
+    ])
+    expect(state.background).toBe('#000000')
   })
 
   it('a changed value is still applied once, then skipped', () => {
@@ -179,8 +198,30 @@ describe('M2-0431 Settings never shows an opaque slab before its resize', () => 
 
   it('opening Settings from a revealed bar resizes and keeps the window transparent', () => {
     const { w, calls } = mockWindow({ bounds: REVEALED_BAR, opacity: 1 })
+    chromeFor(w, REVEALED)()
+    calls.length = 0
     openOverlaySettingsSurface(w, settingsOpenRect(DISPLAY, 8), chromeFor(w, SETTINGS))
     expect(calls).toEqual([`setMinimumSize:${SETTINGS_WINDOW_MIN.width}x${SETTINGS_WINDOW_MIN.height}`, 'setBounds'])
+  })
+
+  it('clamps Settings width and minimum width on a narrow scaled Windows display', () => {
+    const scaledLaptop: DisplayMetrics = {
+      bounds: { x: 0, y: 0, width: 853, height: 480 },
+      workArea: { x: 0, y: 0, width: 853, height: 440 },
+      hasNotch: false,
+      notchWidth: 0,
+      menuBarHeight: 0,
+      source: 'heuristic'
+    }
+    const open = settingsOpenRect(scaledLaptop, 8)
+    expect(open.width).toBe(837)
+    expect(open.x).toBe(8)
+    expect(open.x + open.width).toBeLessThanOrEqual(scaledLaptop.workArea.width)
+    const { w, state } = mockWindow()
+    const fitted = fitSettingsSurface(open, scaledLaptop.workArea.height, 44)
+    openOverlaySettingsSurface(w, fitted, chromeFor(w, SETTINGS), scaledLaptop.workArea.height)
+    expect(state.minWidth).toBe(837)
+    expect(state.bounds.width).toBe(837)
   })
 })
 

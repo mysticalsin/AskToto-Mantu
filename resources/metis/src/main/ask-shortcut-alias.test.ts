@@ -110,8 +110,8 @@ describe('Ask alias for the retired command hotkey', () => {
     }
     try {
       set('win32')
-      expect(shortcutClaimKey('CommandOrControl+Shift+M')).toBe('CommandOrControl+Shift+M')
-      expect(shortcutClaimKey('Ctrl+Shift+M')).toBe('Ctrl+Shift+M')
+      expect(shortcutClaimKey('CommandOrControl+Shift+M')).toBe('control+m+shift')
+      expect(shortcutClaimKey('Ctrl+Shift+M')).toBe('control+m+shift')
       set('darwin')
       const mac = shortcutClaimKey('CommandOrControl+Shift+M')
       expect(mac).toBe(shortcutClaimKey('Cmd+Shift+M'))

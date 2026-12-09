@@ -34,4 +34,11 @@ describe('Settings › About › Thanks', () => {
     expect(whyHtml).toContain('Titaness of wisdom and deep counsel')
     expect(whyHtml).not.toContain('rounded-[12px] border')
   })
+
+  it('opens the Support mailto link externally with target="_blank" and rel="noopener noreferrer"', () => {
+    const anchor = html.match(/<a [^>]*>Support<\/a>/)?.[0] ?? ''
+    expect(anchor).toContain('href="mailto:')
+    expect(anchor).toContain('target="_blank"')
+    expect(anchor).toContain('rel="noopener noreferrer"')
+  })
 })

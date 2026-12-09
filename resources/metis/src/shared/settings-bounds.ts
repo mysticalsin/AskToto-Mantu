@@ -66,6 +66,15 @@ function positiveLength(value: number | undefined, fallback: number): number {
 }
 
 /**
+ * Settings / Bar width clamped to narrow scaled work areas. Preserves 880 whenever
+ * workAreaWidth >= 896 (or when omitted / non-finite).
+ */
+export function settingsSurfaceWidth(workAreaWidth?: number): number {
+  const area = positiveLength(workAreaWidth, SETTINGS_WINDOW_MIN.width + 16)
+  return Math.min(SETTINGS_WINDOW_MIN.width, Math.max(320, Math.round(area) - 16))
+}
+
+/**
  * Floor Electron will allow for Settings. 880×800 when that fits in the work area.
  * A shorter fitted height is the floor on a short display, and it is never taller than
  * the work area, so setBounds can shrink. Missing or non-finite input keeps the 800
@@ -73,9 +82,11 @@ function positiveLength(value: number | undefined, fallback: number): number {
  */
 export function settingsSurfaceMinSize(
   fittedHeight?: number,
-  workAreaHeight?: number
+  workAreaHeight?: number,
+  fittedWidth?: number
 ): { width: number; height: number } {
-  const width = SETTINGS_WINDOW_MIN.width
+  const preferredW = SETTINGS_WINDOW_MIN.width
+  const width = fittedWidth == null ? preferredW : Math.min(preferredW, positiveLength(fittedWidth, preferredW))
   const preferred = SETTINGS_WINDOW_MIN.height
   if (fittedHeight == null && workAreaHeight == null) return { width, height: preferred }
   const fitted = positiveLength(fittedHeight, preferred)

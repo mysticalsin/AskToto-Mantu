@@ -8,13 +8,15 @@ import type { IntelBrief } from './live-coach/company-intel'
 import type { CoachState } from './live-coach/engine'
 import type { CoachMeetingContext } from './live-coach/meeting-context'
 import type { LiveReflex } from './live-coach/reflex'
-import { RIGHT_EDGE_CARD_WIDTH, anchorY, cardTop, restRect, type Rect } from './right-edge-geometry'
+import { anchorY, cardTop, restRect, type Rect } from './right-edge-geometry'
 
 export const COACH_EDGE_IPC = 'coach-edge'
 /** Main to the edge window: the latest published view. */
 export const COACH_EDGE_STATE = 'coach-edge:state'
 /** Main to the overlay window: a tap made in the edge window. */
 export const COACH_EDGE_ACT = 'coach-edge:act'
+/** Main-process internal signal to sync capture protection and Private/Visible badge on the live coach edge window. */
+export const COACH_EDGE_SYNC_CP_EVENT = 'metis:coach-edge-sync-cp'
 
 /** The taps the edge window may send back. Anything else is dropped in main. */
 export const COACH_EDGE_ACTIONS = [
@@ -36,16 +38,47 @@ export const COACH_EDGE_ACTIONS = [
   'prep-clear'
 ] as const
 export type CoachEdgeActionToken = (typeof COACH_EDGE_ACTIONS)[number]
-export type CoachEdgePrepAction = { type: 'prep-company'; company: string }
-export type CoachEdgeAction = CoachEdgeActionToken | CoachEdgePrepAction
+export type CoachEdgePrepAction = { type: 'prep-company'; company: string; seq?: number }
+export type CoachEdgeAskDeeperAction = {
+  type: 'ask-deeper'
+  say: string
+  chip?: string
+  citation?: string
+  why?: string
+}
+export type CoachEdgeAction = CoachEdgeActionToken | CoachEdgePrepAction | CoachEdgeAskDeeperAction
+
+const isCleanOptionalText = (value: unknown, maxLen: number): boolean =>
+  value === undefined || (typeof value === 'string' && value.length <= maxLen && !/[\x00-\x1f]/.test(value))
 
 export const isCoachEdgeAction = (value: unknown): value is CoachEdgeAction => {
   if (typeof value === 'string') return (COACH_EDGE_ACTIONS as readonly string[]).includes(value)
   if (typeof value === 'object' && value !== null) {
-    const rec = value as { type?: unknown; company?: unknown }
+    const rec = value as {
+      type?: unknown
+      company?: unknown
+      seq?: unknown
+      say?: unknown
+      chip?: unknown
+      citation?: unknown
+      why?: unknown
+    }
     if (rec.type === 'prep-company' && typeof rec.company === 'string') {
       const trimmed = rec.company.trim()
-      return trimmed.length >= 2 && trimmed.length <= 80 && !/[\r\n\t\x00-\x1f]/.test(trimmed)
+      const seqValid =
+        rec.seq === undefined || (typeof rec.seq === 'number' && Number.isInteger(rec.seq) && rec.seq >= 0)
+      return seqValid && trimmed.length >= 2 && trimmed.length <= 80 && !/[\r\n\t\x00-\x1f]/.test(trimmed)
+    }
+    if (rec.type === 'ask-deeper' && typeof rec.say === 'string') {
+      const trimmed = rec.say.trim()
+      return (
+        trimmed.length >= 1 &&
+        trimmed.length <= 500 &&
+        !/[\x00-\x1f]/.test(trimmed) &&
+        isCleanOptionalText(rec.chip, 80) &&
+        isCleanOptionalText(rec.citation, 200) &&
+        isCleanOptionalText(rec.why, 500)
+      )
     }
   }
   return false
@@ -55,6 +88,7 @@ export interface CoachEdgePrepState {
   company: string
   phase: 'idle' | 'loading' | 'ready' | 'empty' | 'off' | 'error'
   brief: IntelBrief | null
+  seq?: number
 }
 
 /** Everything the panel needs, as plain data. Nothing here is a function. */
@@ -81,6 +115,9 @@ export interface CoachEdgeView {
   /** Requested Coach-side tool drawer ('prep' or 'demo') opened from the right edge. */
   openTool?: 'prep' | 'demo' | null
   openToolSeq?: number
+  openToolCompany?: string | null
+  /** Monotonic counter bumped when the overlay explicitly opens the edge window (e.g. from ExternalPreBriefPopup). */
+  openRequestSeq?: number
 }
 
 export type CoachActionNotice = 'asking' | 'failed' | null
@@ -99,10 +136,10 @@ export function isCoachEdgeLive(payload: unknown): payload is CoachEdgeView {
   return typeof payload === 'object' && payload !== null && (payload as { enabled?: unknown }).enabled === true
 }
 
-/** Open card width, the same 344 px card the right edge already uses. */
-export const COACH_OPEN_WIDTH = RIGHT_EDGE_CARD_WIDTH
+/** Open card width sized for single-row actions and comfortable two-line headlines. */
+export const COACH_OPEN_WIDTH = 420
 export const COACH_MIN_OPEN_HEIGHT = 136
-export const COACH_MAX_OPEN_HEIGHT = 460
+export const COACH_MAX_OPEN_HEIGHT = 960
 export const COACH_DEFAULT_OPEN_HEIGHT = 320
 
 /** How long a hover stays open after the pointer leaves, so the window can grow under it. */
@@ -148,7 +185,7 @@ export function coachEdgeRect(workArea: Rect, open: boolean, heightPx?: number):
   const anchor = anchorY(workArea)
   if (!open) return restRect('handle', workArea, anchor)
   const width = Math.max(0, Math.min(COACH_OPEN_WIDTH, Math.max(0, workArea.width - 24)))
-  const limit = Math.max(0, Math.min(COACH_MAX_OPEN_HEIGHT, workArea.height - 24))
+  const limit = Math.max(0, Math.min(COACH_MAX_OPEN_HEIGHT, workArea.height - 48))
   const ceiled = Math.ceil(finiteHeight(heightPx) / 8) * 8
   const height = Math.min(Math.max(ceiled, Math.min(COACH_MIN_OPEN_HEIGHT, limit)), limit)
   let x = workArea.x + workArea.width - 12 - width

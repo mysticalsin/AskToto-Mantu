@@ -89,6 +89,24 @@ describe('the overlay side of the edge coach', () => {
     expect(() => applyCoachEdgeAction('nudge-now', handlers())).not.toThrow()
   })
 
+  it('forwards structured prep-company and ask-deeper payloads', () => {
+    const h = handlers()
+    const prepCompany = vi.fn()
+    const askDeeper = vi.fn()
+    applyCoachEdgeAction({ type: 'prep-company', company: '  Airbus ', seq: 4 }, { ...h, prepCompany, askDeeper })
+    expect(prepCompany).toHaveBeenCalledWith('Airbus', 4)
+    applyCoachEdgeAction(
+      { type: 'ask-deeper', say: 'Ask about rollout.', chip: 'Counter', citation: 'BBC, 8 Dec', why: 'Objection.' },
+      { ...h, prepCompany, askDeeper }
+    )
+    expect(askDeeper).toHaveBeenCalledWith({
+      say: 'Ask about rollout.',
+      chip: 'Counter',
+      citation: 'BBC, 8 Dec',
+      why: 'Objection.'
+    })
+  })
+
   it('ignores a tap it does not know, so a consent can only come from Accept', () => {
     const h = handlers()
     for (const bad of ['consent', 'accept', '', null, 5, { type: 'consent-accept' }]) applyCoachEdgeAction(bad, h)

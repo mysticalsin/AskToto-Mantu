@@ -74,7 +74,11 @@ export function isAudioOrVideoMagic(buf: Uint8Array): boolean {
       }
     }
   }
-  // MPEG ADTS / MP3 / MP2 frame sync (exclude UTF-16LE BOM 0xFF 0xFE and reserved layer 00)
+  // ADTS AAC frame sync (ISO/IEC 13818-7 / 14496-3): layer bits are always 00 (0xFF 0xF0/0xF1/0xF8/0xF9)
+  if (buf[0] === 0xff && (buf[1] & 0xf6) === 0xf0) {
+    return true
+  }
+  // MPEG Layer I/II/III (MP3 / MP2) frame sync (exclude UTF-16LE BOM 0xFF 0xFE and reserved layer 00)
   if (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0 && (buf[1] & 0x06) !== 0x00 && buf[1] !== 0xfe) {
     return true
   }

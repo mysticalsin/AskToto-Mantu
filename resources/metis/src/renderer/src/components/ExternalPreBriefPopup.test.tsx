@@ -44,7 +44,7 @@ describe('ExternalPreBriefPopup', () => {
     expect(privateHtml).toContain('aw-hidden-rainbow')
     expect(privateHtml).toContain('data-stealth="true"')
     expect(privateHtml).toContain('data-prebrief-visibility="private"')
-    expect(privateHtml).toContain('Private view')
+    expect(privateHtml).toContain('Hidden from screen share')
 
     const visibleHtml = renderToStaticMarkup(
       <ExternalPreBriefPopup payload={FULL_PAYLOAD} onDismiss={vi.fn()} onOpenCoach={vi.fn()} stealth={false} />

@@ -212,11 +212,36 @@ export const IntelBulletSchema = z
   .strict()
 export type IntelBullet = z.infer<typeof IntelBulletSchema>
 
+export const PrepMemoryItemSchema = z
+  .object({
+    title: z.string().min(1).max(160),
+    date: z.string().max(40).optional(),
+    summary: z.string().min(1).max(320),
+    source: z.enum(['meeting', 'second-brain'])
+  })
+  .strict()
+export type PrepMemoryItem = z.infer<typeof PrepMemoryItemSchema>
+
+export const PrepDossierSchema = z
+  .object({
+    /** Bullet-point recap of verified recent news with source citations. */
+    newsRecap: z.array(z.string().min(1).max(240)).max(10),
+    /** Relevant past meetings, conversations, contacts, and open follow-ups from Second Brain. */
+    memoryContext: z.array(PrepMemoryItemSchema).max(10),
+    /** Concrete ways we can work with them, grounded in news and past history. */
+    howToWorkWithThem: z.array(z.string().min(1).max(260)).max(6),
+    /** Tactical call game plan: opening hook, discovery angles, watch-outs, concrete next step. */
+    callGamePlan: z.array(z.string().min(1).max(260)).max(6)
+  })
+  .strict()
+export type PrepDossier = z.infer<typeof PrepDossierSchema>
+
 export const IntelBriefSchema = z
   .object({
     company: z.string().min(1).max(80),
     generatedAtMs: z.number().int().nonnegative(),
-    bullets: z.array(IntelBulletSchema).max(INTEL_BULLETS_MAX)
+    bullets: z.array(IntelBulletSchema).max(INTEL_BULLETS_MAX),
+    dossier: PrepDossierSchema.optional()
   })
   .strict()
 export type IntelBrief = z.infer<typeof IntelBriefSchema>

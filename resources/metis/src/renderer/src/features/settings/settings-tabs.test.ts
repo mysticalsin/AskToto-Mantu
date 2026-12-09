@@ -74,9 +74,15 @@ describe('Settings tabs', () => {
 
   it('routes AI Models, Connections, Intelligence, and Shortcuts searches to their dedicated sections', () => {
     expect(searchSettingsTabs('your account').map((t) => t.id)).toContain('ai')
+    expect(searchSettingsTabs('your coding level').map((t) => t.id)).toEqual(['ai'])
     expect(searchSettingsTabs('pipedream').map((t) => t.id)).toEqual(['connections'])
+    for (const term of ['power & integrations', 'local ai tools', 'webhooks', 'phone companion', 'qr']) {
+      expect(searchSettingsTabs(term).map((t) => t.id), term).toContain('connections')
+    }
     expect(searchSettingsTabs('knowledge graph').map((t) => t.id)).toEqual(['intelligence'])
-    expect(searchSettingsTabs('keyboard shortcuts').map((t) => t.id)).toEqual(['shortcuts'])
+    for (const term of ['keyboard shortcuts', 'quick commands', 'command palette', 'commands']) {
+      expect(searchSettingsTabs(term).map((t) => t.id), term).toContain('shortcuts')
+    }
   })
 
   it('does not offer a removed Other providers search or retired connectors', () => {

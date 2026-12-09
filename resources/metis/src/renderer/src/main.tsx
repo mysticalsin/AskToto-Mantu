@@ -7,6 +7,9 @@ import { useAutoResize } from './state'
 import { crashReport } from './lib/crash-context'
 import { createCrashReportLimiter, createReloadBudget, installGlobalCrashHandlers } from './lib/renderer-crash-guard'
 import { installVoiceTurnCapture } from './lib/voice-turn-capture'
+import { installQualityTier } from './lib/quality-tier'
+
+installQualityTier()
 
 /**
  * The boundary's fallback replaces the ENTIRE App tree — including App's useAutoResize instance, the

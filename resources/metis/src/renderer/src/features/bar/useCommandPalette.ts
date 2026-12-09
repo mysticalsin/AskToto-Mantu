@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useState } from 'react'
-import type { PublicSettings } from '@shared/ipc'
+import { adaptAcceleratorForPlatform } from '@shared/accelerator'
+import { DEFAULT_SHORTCUTS, type HotkeyAction, type PublicSettings } from '@shared/ipc'
 import type { CoachCue } from '@shared/live-coach/types'
 import {
   INITIAL_COMMAND_PALETTE_STATE,
@@ -8,7 +9,9 @@ import {
   type CommandPaletteEvent,
   type CommandPaletteState
 } from '../../lib/command-palette'
+import { isMac, isWindows } from '../../lib/keys'
 import type { RecentMeetingRef } from '../../components/CompanyPrepPanel'
+import type { QuickKind } from '../../components/QuickActions'
 
 export interface UseCommandPaletteInput {
   settings: PublicSettings | null
@@ -19,7 +22,7 @@ export interface UseCommandPaletteInput {
   revealOverlay?: () => void
   toggleListen: () => void
   capture: () => void
-  onQuickAction: (kind: 'what-next' | 'factcheck' | 'followup') => void
+  onQuickAction: (kind: QuickKind) => void
   openIntelligenceDashboard: () => void
   onBarHistory: () => void
   openSettings: (tab?: string, notice?: string) => void
@@ -29,6 +32,9 @@ export interface UseCommandPaletteInput {
   onOpenMeeting?: (file: string) => void
   /** When provided, routes Coach-only prep and preview strictly into the right-side Coach Edge window. */
   onOpenCoachTool?: (tool: 'prep' | 'demo', company?: string) => void
+  /** When provided, Cmd+K / Ctrl+K invokes this handler (e.g. opening Settings > Shortcuts) instead of an overlay popup. */
+  onShortcutOpen?: () => void
+  onReset?: () => void
 }
 
 export interface UseCommandPaletteApi {
@@ -39,6 +45,27 @@ export interface UseCommandPaletteApi {
   enableMajorMedia: () => Promise<void>
   pinToScratchpad: (text: string) => void
   askDeeperFromCue: (cue: CoachCue) => void
+}
+
+export interface QuickCommandsBuilderInput {
+  settings: PublicSettings | null
+  listening: boolean
+  recentMeetings: readonly RecentMeetingRef[]
+  afterRun?: () => void
+  toggleListen?: () => void
+  capture?: () => void
+  onQuickAction?: (kind: QuickKind) => void
+  openIntelligenceDashboard?: () => void
+  onOpenHistory?: () => void
+  openSettingsTab?: (tab?: string, notice?: string) => void
+  onToggleStealth?: () => void
+  patch?: (p: Partial<PublicSettings>) => Promise<PublicSettings> | void
+  onOpenMeeting?: (file: string) => void
+  onOpenCoachTool?: (tool: 'prep' | 'demo', company?: string) => void
+  onEnterPrepFallback?: () => void
+  onEnterCoachDemoFallback?: () => void
+  onReset?: () => void
+  includeOpenSettings?: boolean
 }
 
 const SCRATCHPAD_KEY = 'metis.coach.scratchpad'
@@ -63,9 +90,319 @@ export function buildCueDeeperPrompt(cue: CoachCue): string {
   return `Unpack this live call cue into 3 crisp, concrete talking points I can say right now: "${cue.say}"${cite}. Context: ${cue.why}`
 }
 
+export function resolvedCommandShortcut(
+  settings: PublicSettings | null | undefined,
+  action: HotkeyAction
+): string | undefined {
+  const hostPlatform: NodeJS.Platform = isWindows ? 'win32' : isMac ? 'darwin' : 'linux'
+  const raw = settings?.shortcuts?.[action] ?? DEFAULT_SHORTCUTS[action] ?? ''
+  if (!raw) return undefined
+  const adapted = adaptAcceleratorForPlatform(raw, hostPlatform)
+  return adapted || undefined
+}
+
+/** Picks meeting audio files, starts the batch import with returned tokens, and navigates to History. */
+export async function importMeetingAudioFromCommand(
+  onOpenHistory?: () => void,
+  afterRun?: () => void
+): Promise<void> {
+  const pick = window.toto?.importAudioPick
+  if (typeof pick !== 'function') return
+  try {
+    const picked = await pick()
+    if (!picked || picked.cancelled || picked.error) return
+    const tokens =
+      Array.isArray(picked.files) && picked.files.length > 0
+        ? picked.files.map((file) => file.token).filter((token): token is string => typeof token === 'string' && token.length > 0)
+        : typeof picked.token === 'string' && picked.token.length > 0
+          ? [picked.token]
+          : []
+    if (tokens.length === 0) return
+    await window.toto?.importAudioStartBatch?.(tokens)
+    afterRun?.()
+    onOpenHistory?.()
+  } catch {
+    // Picker or batch start failed; leave the current view intact.
+  }
+}
+
+/** Shared command catalog used by Settings Quick commands and palette helpers. */
+export function buildQuickCommands(input: QuickCommandsBuilderInput): CommandItem[] {
+  const {
+    settings,
+    listening,
+    recentMeetings,
+    afterRun,
+    toggleListen,
+    capture,
+    onQuickAction,
+    openIntelligenceDashboard,
+    onOpenHistory,
+    openSettingsTab,
+    onToggleStealth,
+    patch,
+    onOpenMeeting,
+    onOpenCoachTool,
+    onEnterPrepFallback,
+    onEnterCoachDemoFallback,
+    onReset,
+    includeOpenSettings = true
+  } = input
+
+  const runAndFinish = (fn?: () => void): (() => void) => () => {
+    afterRun?.()
+    fn?.()
+  }
+
+  const listenShortcut = resolvedCommandShortcut(settings, 'toggle-listen')
+  const captureShortcut = resolvedCommandShortcut(settings, 'capture')
+  const factcheckShortcut = resolvedCommandShortcut(settings, 'factcheck')
+  const resetShortcut = resolvedCommandShortcut(settings, 'reset')
+  const settingsShortcut = resolvedCommandShortcut(settings, 'settings') ?? 'CommandOrControl+,'
+
+  const items: CommandItem[] = [
+    {
+      id: 'prep-company',
+      label: 'Prep for a meeting (Coach)',
+      group: 'Prepare',
+      icon: 'prep',
+      keywords: [
+        'company',
+        'intel',
+        'bbc',
+        'forbes',
+        'ft',
+        'reuters',
+        'bloomberg',
+        'research',
+        'dossier',
+        'account',
+        'meeting'
+      ],
+      run: () => {
+        if (onOpenCoachTool) {
+          afterRun?.()
+          onOpenCoachTool('prep', '')
+        } else {
+          onEnterPrepFallback?.()
+        }
+      }
+    },
+    {
+      id: 'coach-demo',
+      label: 'Try Live Coach (Coach)',
+      group: 'Coach',
+      icon: 'coach',
+      keywords: ['simulate', 'demo', 'objection', 'reflex', 'live coach', 'test'],
+      run: () => {
+        if (onOpenCoachTool) {
+          afterRun?.()
+          onOpenCoachTool('demo')
+        } else {
+          onEnterCoachDemoFallback?.()
+        }
+      }
+    },
+    {
+      id: 'toggle-listen',
+      label: listening ? 'Stop listening' : 'Start listening',
+      group: 'Meetings',
+      icon: 'listen',
+      ...(listenShortcut ? { shortcut: listenShortcut } : {}),
+      keywords: ['record', 'meeting', 'transcribe', 'audio', 'call'],
+      run: runAndFinish(toggleListen)
+    },
+    {
+      id: 'import-audio',
+      label: 'Import meeting audio',
+      group: 'Meetings',
+      icon: 'import',
+      keywords: ['upload', 'mp3', 'wav', 'm4a', 'recording', 'file'],
+      run: () => {
+        void importMeetingAudioFromCommand(onOpenHistory, afterRun)
+      }
+    },
+    {
+      id: 'open-history',
+      label: 'Past meetings',
+      group: 'Meetings',
+      icon: 'recent',
+      keywords: ['history', 'recall', 'notes', 'recap', 'transcripts'],
+      run: runAndFinish(onOpenHistory)
+    },
+    {
+      id: 'open-brain',
+      label: 'Intelligence dashboard',
+      group: 'Meetings',
+      icon: 'sparkles',
+      keywords: ['brain', 'graph', 'insights', 'time saved'],
+      run: runAndFinish(openIntelligenceDashboard)
+    },
+    {
+      id: 'capture-screen',
+      label: 'Capture screen',
+      group: 'Meetings',
+      icon: 'sparkles',
+      ...(captureShortcut ? { shortcut: captureShortcut } : {}),
+      keywords: ['screenshot', 'ask screen', 'vision'],
+      run: runAndFinish(capture)
+    },
+    ...(onReset
+      ? [
+          {
+            id: 'reset-session',
+            label: 'Reset conversation',
+            group: 'Meetings' as const,
+            icon: 'sparkles',
+            ...(resetShortcut ? { shortcut: resetShortcut } : {}),
+            keywords: ['clear', 'new chat', 'reset'],
+            run: runAndFinish(onReset)
+          }
+        ]
+      : []),
+    {
+      id: 'ask-what-next',
+      label: 'What should I say next',
+      group: 'Coach',
+      icon: 'coach',
+      keywords: ['suggest', 'next', 'reply', 'prompt'],
+      run: runAndFinish(() => onQuickAction?.('whatnext'))
+    },
+    {
+      id: 'ask-fact-check',
+      label: 'Fact check last point',
+      group: 'Coach',
+      icon: 'coach',
+      ...(factcheckShortcut ? { shortcut: factcheckShortcut } : {}),
+      keywords: ['verify', 'check', 'claim'],
+      run: runAndFinish(() => onQuickAction?.('factcheck'))
+    },
+    {
+      id: 'toggle-live-coach',
+      label: settings?.liveCoach ? 'Turn off Live Coach' : 'Turn on Live Coach',
+      group: 'Coach',
+      icon: 'coach',
+      keywords: ['coach', 'enable', 'disable', 'edge'],
+      run: () => {
+        if (settings?.managedKeys?.includes('liveCoach')) {
+          openSettingsTab?.('modes', 'Live Coach is managed by your organization.')
+          return
+        }
+        afterRun?.()
+        void patch?.({ liveCoach: !(settings?.liveCoach ?? false) })
+      }
+    },
+    {
+      id: 'toggle-stealth',
+      label: settings?.contentProtection ? 'Show in screen share' : 'Hide from screen share',
+      group: 'Presence',
+      icon: 'privacy',
+      keywords: ['stealth', 'invisible', 'privacy', 'capture', 'zoom', 'teams'],
+      run: runAndFinish(onToggleStealth)
+    },
+    {
+      id: 'toggle-private-view',
+      label: settings?.privateView ? 'Disable Private View' : 'Enable Private View',
+      group: 'Presence',
+      icon: 'privacy',
+      keywords: ['private', 'screen', 'block'],
+      run: () => {
+        if (settings?.managedKeys?.includes('privateView')) {
+          openSettingsTab?.('privacy', 'Private View is managed by your organization.')
+          return
+        }
+        afterRun?.()
+        void patch?.({ privateView: !(settings?.privateView ?? false) })
+      }
+    },
+    {
+      id: 'orb-glass',
+      label: 'Switch orb to Glass',
+      group: 'Presence',
+      icon: 'sparkles',
+      keywords: ['orb', 'presence', 'style', 'appearance'],
+      run: runAndFinish(() => {
+        void patch?.({ overlayOrbStyle: 'glass' })
+      })
+    },
+    {
+      id: 'orb-circle',
+      label: 'Switch orb to Circle',
+      group: 'Presence',
+      icon: 'sparkles',
+      keywords: ['orb', 'presence', 'style', 'appearance', 'default'],
+      run: runAndFinish(() => {
+        void patch?.({ overlayOrbStyle: 'jakub' })
+      })
+    },
+    {
+      id: 'orb-sparkle',
+      label: 'Switch orb to Sparkle',
+      group: 'Presence',
+      icon: 'sparkles',
+      keywords: ['orb', 'presence', 'style', 'appearance', 'obsidian', 'particles'],
+      run: runAndFinish(() => {
+        void patch?.({ overlayOrbStyle: 'obsidian' })
+      })
+    },
+    ...(includeOpenSettings
+      ? [
+          {
+            id: 'open-settings',
+            label: 'Open Settings',
+            group: 'Settings' as const,
+            icon: 'settings',
+            shortcut: settingsShortcut,
+            keywords: ['preferences', 'config', 'options'],
+            run: runAndFinish(() => openSettingsTab?.())
+          },
+          {
+            id: 'open-shortcuts',
+            label: 'Keyboard shortcuts',
+            group: 'Settings' as const,
+            icon: 'settings',
+            keywords: ['keybinds', 'hotkeys', 'mac', 'windows'],
+            run: runAndFinish(() => openSettingsTab?.('shortcuts'))
+          }
+        ]
+      : []),
+    {
+      id: 'open-power-integrations',
+      label: 'Power and integrations',
+      group: 'Settings',
+      icon: 'settings',
+      keywords: ['mcp', 'webhooks', 'phone', 'qr', 'companion', 'local tools', 'connections'],
+      run: () => openSettingsTab?.('connections')
+    },
+    {
+      id: 'open-coach-settings',
+      label: 'Coach and media intel settings',
+      group: 'Settings',
+      icon: 'coach',
+      keywords: ['bbc', 'forbes', 'ft', 'reuters', 'bloomberg', 'company intel'],
+      run: () => openSettingsTab?.('modes')
+    }
+  ]
+
+  for (const m of recentMeetings.slice(0, 5)) {
+    items.push({
+      id: `recent:${m.id}`,
+      label: m.title,
+      group: 'Recent',
+      icon: 'recent',
+      keywords: [m.title, m.date ?? ''].filter(Boolean),
+      run: runAndFinish(() => {
+        if (onOpenMeeting) onOpenMeeting(m.id)
+        else onOpenHistory?.()
+      })
+    })
+  }
+
+  return items
+}
+
 /**
- * Controller for the universal Cmd+K / Ctrl+K Command Palette, Company Prep Dossier, and Live Coach preview.
- * Keeps App.tsx and BarContainer.tsx minimal while giving 1-keystroke access to every Metis capability.
+ * Controller for Cmd+K / Ctrl+K shortcut routing, Coach Edge deeper asks, and command items.
  */
 export function useCommandPalette(input: UseCommandPaletteInput): UseCommandPaletteApi {
   const {
@@ -85,13 +422,15 @@ export function useCommandPalette(input: UseCommandPaletteInput): UseCommandPale
     patch,
     submitAsk,
     onOpenMeeting,
-    onOpenCoachTool
+    onOpenCoachTool,
+    onShortcutOpen,
+    onReset
   } = input
 
   const [state, dispatch] = useReducer(reduceCommandPalette, INITIAL_COMMAND_PALETTE_STATE)
   const [recentMeetings, setRecentMeetings] = useState<RecentMeetingRef[]>([])
 
-  // Global Cmd+K (macOS) / Ctrl+K (Windows/Linux) toggle while inside Metis overlay.
+  // Global Cmd+K (macOS) / Ctrl+K (Windows/Linux) shortcut inside the Metis overlay.
   useEffect(() => {
     if (disabled || typeof window === 'undefined') return
     const onKeyDown = (e: KeyboardEvent): void => {
@@ -101,14 +440,18 @@ export function useCommandPalette(input: UseCommandPaletteInput): UseCommandPale
         e.preventDefault()
         if (minimized) unminimize()
         revealOverlay?.()
-        dispatch({ type: 'toggle' })
+        if (onShortcutOpen) {
+          onShortcutOpen()
+        } else {
+          dispatch({ type: 'toggle' })
+        }
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [disabled, minimized, revealOverlay, unminimize])
+  }, [disabled, minimized, onShortcutOpen, revealOverlay, unminimize])
 
-  // Lazily refresh recent meetings when palette opens.
+  // Lazily refresh recent meetings when standalone palette opens.
   useEffect(() => {
     if (state.phase !== 'open') return
     let active = true
@@ -157,229 +500,47 @@ export function useCommandPalette(input: UseCommandPaletteInput): UseCommandPale
     [minimized, submitAsk, unminimize]
   )
 
-  const commands = useMemo<CommandItem[]>(() => {
-    const runAndClose = (fn: () => void): (() => void) => () => {
-      dispatch({ type: 'close' })
-      fn()
-    }
-    const items: CommandItem[] = [
-      {
-        id: 'prep-company',
-        label: 'Prep for a meeting (Coach)',
-        group: 'Prepare',
-        icon: 'prep',
-        keywords: ['company', 'intel', 'bbc', 'forbes', 'ft', 'reuters', 'bloomberg', 'research', 'dossier', 'account', 'meeting'],
-        run: () => {
-          if (onOpenCoachTool) {
-            dispatch({ type: 'close' })
-            onOpenCoachTool('prep', '')
-          } else {
-            dispatch({ type: 'enter-prep', company: '' })
-          }
-        }
-      },
-      {
-        id: 'coach-demo',
-        label: 'Try Live Coach (Coach)',
-        group: 'Coach',
-        icon: 'coach',
-        keywords: ['simulate', 'demo', 'objection', 'reflex', 'live coach', 'test'],
-        run: () => {
-          if (onOpenCoachTool) {
-            dispatch({ type: 'close' })
-            onOpenCoachTool('demo')
-          } else {
-            dispatch({ type: 'enter-coach-demo' })
-          }
-        }
-      },
-      {
-        id: 'toggle-listen',
-        label: listening ? 'Stop listening' : 'Start listening',
-        group: 'Meetings',
-        icon: 'listen',
-        shortcut: settings?.shortcuts?.listen ?? 'CommandOrControl+Shift+L',
-        keywords: ['record', 'meeting', 'transcribe', 'audio', 'call'],
-        run: runAndClose(toggleListen)
-      },
-      {
-        id: 'import-audio',
-        label: 'Import meeting audio',
-        group: 'Meetings',
-        icon: 'import',
-        keywords: ['upload', 'mp3', 'wav', 'm4a', 'recording', 'file'],
-        run: runAndClose(() => {
-          void window.toto?.importAudioPick?.()
-        })
-      },
-      {
-        id: 'open-history',
-        label: 'Past meetings',
-        group: 'Meetings',
-        icon: 'recent',
-        keywords: ['history', 'recall', 'notes', 'recap', 'transcripts'],
-        run: runAndClose(onBarHistory)
-      },
-      {
-        id: 'open-brain',
-        label: 'Intelligence dashboard',
-        group: 'Meetings',
-        icon: 'sparkles',
-        keywords: ['brain', 'graph', 'insights', 'time saved'],
-        run: runAndClose(openIntelligenceDashboard)
-      },
-      {
-        id: 'capture-screen',
-        label: 'Capture screen',
-        group: 'Meetings',
-        icon: 'sparkles',
-        shortcut: settings?.shortcuts?.capture ?? 'CommandOrControl+Shift+Space',
-        keywords: ['screenshot', 'ask screen', 'vision'],
-        run: runAndClose(capture)
-      },
-      {
-        id: 'ask-what-next',
-        label: 'What should I say next',
-        group: 'Coach',
-        icon: 'coach',
-        keywords: ['suggest', 'next', 'reply', 'prompt'],
-        run: runAndClose(() => onQuickAction('what-next'))
-      },
-      {
-        id: 'ask-fact-check',
-        label: 'Fact check last point',
-        group: 'Coach',
-        icon: 'coach',
-        keywords: ['verify', 'check', 'claim'],
-        run: runAndClose(() => onQuickAction('factcheck'))
-      },
-      {
-        id: 'toggle-live-coach',
-        label: settings?.liveCoach ? 'Turn off Live Coach' : 'Turn on Live Coach',
-        group: 'Coach',
-        icon: 'coach',
-        keywords: ['coach', 'enable', 'disable', 'edge'],
-        run: runAndClose(() => {
-          void patch({ liveCoach: !(settings?.liveCoach ?? false) })
-        })
-      },
-      {
-        id: 'toggle-stealth',
-        label: settings?.contentProtection ? 'Show in screen share' : 'Hide from screen share',
-        group: 'Presence',
-        icon: 'privacy',
-        keywords: ['stealth', 'invisible', 'privacy', 'capture', 'zoom', 'teams'],
-        run: runAndClose(onToggleStealth)
-      },
-      {
-        id: 'toggle-private-view',
-        label: settings?.privateView ? 'Disable Private View' : 'Enable Private View',
-        group: 'Presence',
-        icon: 'privacy',
-        keywords: ['private', 'screen', 'block'],
-        run: runAndClose(() => {
-          void patch({ privateView: !(settings?.privateView ?? false) })
-        })
-      },
-      {
-        id: 'orb-glass',
-        label: 'Switch orb to Glass',
-        group: 'Presence',
-        icon: 'sparkles',
-        keywords: ['orb', 'presence', 'style', 'appearance'],
-        run: runAndClose(() => {
-          void patch({ overlayOrbStyle: 'glass' })
-        })
-      },
-      {
-        id: 'orb-circle',
-        label: 'Switch orb to Circle',
-        group: 'Presence',
-        icon: 'sparkles',
-        keywords: ['orb', 'presence', 'style', 'appearance', 'default'],
-        run: runAndClose(() => {
-          void patch({ overlayOrbStyle: 'jakub' })
-        })
-      },
-      {
-        id: 'orb-sparkle',
-        label: 'Switch orb to Sparkle',
-        group: 'Presence',
-        icon: 'sparkles',
-        keywords: ['orb', 'presence', 'style', 'appearance', 'obsidian', 'particles'],
-        run: runAndClose(() => {
-          void patch({ overlayOrbStyle: 'obsidian' })
-        })
-      },
-      {
-        id: 'open-settings',
-        label: 'Open Settings',
-        group: 'Settings',
-        icon: 'settings',
-        shortcut: 'CommandOrControl+,',
-        keywords: ['preferences', 'config', 'options'],
-        run: runAndClose(() => openSettings())
-      },
-      {
-        id: 'open-shortcuts',
-        label: 'Keyboard shortcuts',
-        group: 'Settings',
-        icon: 'settings',
-        keywords: ['keybinds', 'hotkeys', 'mac', 'windows'],
-        run: runAndClose(() => openSettings('shortcuts'))
-      },
-      {
-        id: 'open-power-integrations',
-        label: 'Power and integrations',
-        group: 'Settings',
-        icon: 'settings',
-        keywords: ['mcp', 'webhooks', 'phone', 'qr', 'companion', 'local tools'],
-        run: runAndClose(() => openSettings('intelligence'))
-      },
-      {
-        id: 'open-coach-settings',
-        label: 'Coach and media intel settings',
-        group: 'Settings',
-        icon: 'coach',
-        keywords: ['bbc', 'forbes', 'ft', 'reuters', 'bloomberg', 'company intel'],
-        run: runAndClose(() => openSettings('modes'))
-      }
+  const commands = useMemo<CommandItem[]>(
+    () =>
+      buildQuickCommands({
+        settings,
+        listening,
+        recentMeetings,
+        afterRun: () => dispatch({ type: 'close' }),
+        toggleListen,
+        capture,
+        onQuickAction,
+        openIntelligenceDashboard,
+        onOpenHistory: onBarHistory,
+        openSettingsTab: (tab, notice) => {
+          dispatch({ type: 'close' })
+          openSettings(tab, notice)
+        },
+        onToggleStealth,
+        patch,
+        onOpenMeeting,
+        onOpenCoachTool,
+        onEnterPrepFallback: () => dispatch({ type: 'enter-prep', company: '' }),
+        onEnterCoachDemoFallback: () => dispatch({ type: 'enter-coach-demo' }),
+        onReset
+      }),
+    [
+      capture,
+      listening,
+      onBarHistory,
+      onOpenCoachTool,
+      onOpenMeeting,
+      onQuickAction,
+      onReset,
+      onToggleStealth,
+      openIntelligenceDashboard,
+      openSettings,
+      patch,
+      recentMeetings,
+      settings,
+      toggleListen
     ]
-
-    for (const m of recentMeetings.slice(0, 5)) {
-      items.push({
-        id: `recent:${m.id}`,
-        label: m.title,
-        group: 'Recent',
-        icon: 'recent',
-        keywords: [m.title, m.date ?? ''].filter(Boolean),
-        run: runAndClose(() => {
-          if (onOpenMeeting) onOpenMeeting(m.id)
-          else onBarHistory()
-        })
-      })
-    }
-
-    return items
-  }, [
-    capture,
-    listening,
-    onBarHistory,
-    onOpenCoachTool,
-    onOpenMeeting,
-    onQuickAction,
-    onToggleStealth,
-    openIntelligenceDashboard,
-    openSettings,
-    patch,
-    recentMeetings,
-    settings?.contentProtection,
-    settings?.liveCoach,
-    settings?.privateView,
-    settings?.shortcuts?.capture,
-    settings?.shortcuts?.listen,
-    toggleListen
-  ])
+  )
 
   return {
     state,

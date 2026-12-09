@@ -517,11 +517,14 @@ describe('formatTrayAccelerator (M2-0515)', () => {
     expect(formatTrayAccelerator('CommandOrControl+Shift+Return', 'win32')).toBe('Ctrl+Shift+Enter')
     expect(formatTrayAccelerator('Control+Alt+L', 'win32')).toBe('Ctrl+Alt+L')
     expect(formatTrayAccelerator('Super+Space', 'win32')).toBe('Win+Space')
+    expect(formatTrayAccelerator('Option+Shift+S', 'win32')).toBe('Alt+Shift+S')
+    expect(formatTrayAccelerator('Cmd+Shift+S', 'win32')).toBe('Win+Shift+S')
   })
 
   it('uses macOS modifier symbols with no separators on darwin', () => {
     expect(formatTrayAccelerator('CommandOrControl+Shift+Return', 'darwin')).toBe('⌘⇧↵')
-    expect(formatTrayAccelerator('Alt+Control+L', 'darwin')).toBe('⌥CtrlL')
+    expect(formatTrayAccelerator('Alt+Control+L', 'darwin')).toBe('⌥⌃L')
+    expect(formatTrayAccelerator('Control+Command+A', 'darwin')).toBe('⌃⌘A')
     expect(formatTrayAccelerator('CmdOrCtrl+Shift+H', 'darwin')).toBe('⌘⇧H')
   })
 

@@ -13,6 +13,7 @@ import { statSync } from 'node:fs'
 import { basename } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import type { ImportAudioPickResult, ImportAudioPickedFile, ImportAudioSkippedFile } from '@shared/ipc'
+import { windowPolicy, type NativeWindowId } from '@shared/window-layering'
 import type { ImportJobSource } from './import-jobs'
 import { IMPORT_NOT_MEDIA, sniffMediaFile } from './import-magic'
 
@@ -91,6 +92,7 @@ function clearExpiredPicks(now = Date.now()): void {
 
 export function audioPickerDialogOptions(): Electron.OpenDialogOptions {
   return {
+    title: 'Import meetings',
     properties: ['openFile', 'multiSelections'],
     filters: [
       { name: 'All audio and video recordings', extensions: AUDIO_EXTENSIONS },
@@ -167,11 +169,40 @@ export function audioPickerParent(win: BrowserWindow | null): BrowserWindow | nu
   return width >= 400 && height >= 300 ? win : null
 }
 
+function windowLayerPolicyFor(
+  candidate: BrowserWindow
+): { level: 'screen-saver' | 'floating'; relativeLevel: number } {
+  let pathname = ''
+  try {
+    const rawUrl = candidate.webContents?.getURL?.() ?? ''
+    if (rawUrl) pathname = new URL(rawUrl).pathname
+  } catch {
+    /* headless or mock window */
+  }
+  let title = ''
+  try {
+    title = candidate.getTitle?.() ?? ''
+  } catch {
+    /* headless or mock window */
+  }
+  let policyId: NativeWindowId = 'overlay'
+  if (pathname.endsWith('/dictation-hud.html')) policyId = 'dictation-hud'
+  else if (pathname.endsWith('/confirm-window.html') || title === 'Métis confirm') policyId = 'connector-confirm'
+  else if (pathname.endsWith('/coach.html') || title === 'Métis Coach') policyId = 'coach'
+  else if (pathname.endsWith('/permission-helper.html')) policyId = 'permission-helper'
+  const policy = windowPolicy(policyId)
+  return {
+    level: policy.alwaysOnTop ?? 'screen-saver',
+    relativeLevel: policy.relativeLevel ?? 0
+  }
+}
+
 /**
  * Present a native open dialog strictly OVER Metis on macOS and Windows.
  * On macOS the overlay (and companion HUD/coach windows) sit at screen-saver level, so we step down
  * every always-on-top window, blur the overlay, let WindowServer commit the lowered level, and focus
- * the app so the modal NSOpenPanel renders cleanly in front of Metis. Everything restores in finally.
+ * the app so the modal NSOpenPanel renders cleanly in front of Metis. Everything restores in finally
+ * with each window's layering policy preserved.
  */
 export async function presentOpenDialogOverOverlay(
   win: BrowserWindow | null,
@@ -179,7 +210,7 @@ export async function presentOpenDialogOverOverlay(
   platform: NodeJS.Platform = process.platform
 ): Promise<Electron.OpenDialogReturnValue> {
   const parent = platform === 'darwin' ? null : audioPickerParent(win)
-  const steppedDown: BrowserWindow[] = []
+  const steppedDown: Array<{ window: BrowserWindow; level: 'screen-saver' | 'floating'; relativeLevel: number }> = []
   const seen = new Set<BrowserWindow>()
   const candidates: BrowserWindow[] = []
   if (win) candidates.push(win)
@@ -195,8 +226,9 @@ export async function presentOpenDialogOverOverlay(
     seen.add(candidate)
     try {
       if (!candidate.isDestroyed() && candidate.isAlwaysOnTop()) {
+        const layer = windowLayerPolicyFor(candidate)
         candidate.setAlwaysOnTop(false)
-        steppedDown.push(candidate)
+        steppedDown.push({ window: candidate, ...layer })
       }
     } catch {
       /* the dialog still opens */
@@ -231,9 +263,12 @@ export async function presentOpenDialogOverOverlay(
     return parent ? await dialog.showOpenDialog(parent, opts) : await dialog.showOpenDialog(opts)
   } finally {
     if (refocusTimer) clearTimeout(refocusTimer)
-    for (const w of steppedDown) {
+    for (const { window: w, level, relativeLevel } of steppedDown) {
       try {
-        if (!w.isDestroyed()) w.setAlwaysOnTop(true, 'screen-saver')
+        if (!w.isDestroyed()) {
+          if (relativeLevel > 0) w.setAlwaysOnTop(true, level, relativeLevel)
+          else w.setAlwaysOnTop(true, level)
+        }
       } catch {
         /* the overlay re-asserts its own level on the next move */
       }

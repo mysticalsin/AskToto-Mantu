@@ -134,4 +134,17 @@ describe('CoachSimulatorView', () => {
 
     mounted.unmount()
   })
+
+  it('uses concise single-row footer labels when compact is true', async () => {
+    const mounted = mountComponent(CoachSimulatorView, { compact: true, onPrepCompany: vi.fn() })
+    await mounted.settle()
+
+    const nextBtn = mounted.one((n) => n.type === 'button' && n.props['data-sim-next'] !== undefined, 'Next')
+    const prepBtn = mounted.one((n) => n.type === 'button' && n.props['data-sim-prep'] !== undefined, 'Prep')
+    expect(textOf(nextBtn).trim()).toBe('Next')
+    expect(textOf(prepBtn).trim()).toBe('Prep')
+    expect(mounted.all().some((n) => n.props['data-sim-close'] !== undefined)).toBe(false)
+
+    mounted.unmount()
+  })
 })

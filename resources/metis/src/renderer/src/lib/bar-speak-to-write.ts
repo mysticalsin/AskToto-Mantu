@@ -695,6 +695,16 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
     }, partialIntervalMs)
   }
 
+  const commitTranscript = (text: string): string => {
+    if (phase.kind === 'disposed') return text
+    // Mark idle internally before onTranscript (prevents re-entrant stop errors),
+    // then notify onStateChange('idle') after so callers do not clear base input early.
+    phase = { kind: 'idle' }
+    deps.onTranscript(text)
+    if (phase.kind === 'idle') deps.onStateChange('idle', null)
+    return text
+  }
+
   const stop = async (): Promise<string> => {
     if (phase.kind !== 'listening') return ''
     const currentRun = phase.runId
@@ -707,47 +717,31 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
     capturedRawSamples = 0
     lastPartialDecodedSamples = 0
     lastPartialText = ''
-
     // Release microphone and AudioContext immediately so the OS mic indicator never stays on.
     releaseCaptureResources()
-
     const samples = downsampleTo16kMono(raw, capturedRate)
     if (samples.length === 0) {
-      if (liveText) {
-        transition({ kind: 'idle' }, null)
-        deps.onTranscript(liveText)
-        return liveText
-      }
+      if (liveText) return commitTranscript(liveText)
       emitTemporaryError('No speech captured. Try again.')
       return ''
     }
-
     // If live streaming already decoded up to the end of the utterance, commit immediately with zero loading lag.
     if (deps.onPartialTranscript && liveText && raw.length - liveDecodedSamples < capturedRate * 0.2) {
-      transition({ kind: 'idle' }, null)
-      deps.onTranscript(liveText)
-      return liveText
+      return commitTranscript(liveText)
     }
-
     transition({ kind: 'transcribing', runId: currentRun }, null)
-
     const { text: decoded, hadError, unavailable } = await decodeSamples(samples, false, currentRun)
     if (!isTranscribingRun(currentRun)) return ''
     if (unavailable) {
       emitTemporaryError('Speech engine is unavailable.')
       return ''
     }
-
     const finalText = decoded || liveText
     if (!finalText) {
-      emitTemporaryError(
-        hadError ? 'Could not transcribe speech. Try again.' : 'No speech detected. Try again.'
-      )
+      emitTemporaryError(hadError ? 'Could not transcribe speech. Try again.' : 'No speech detected. Try again.')
       return ''
     }
-    transition({ kind: 'idle' }, null)
-    deps.onTranscript(finalText)
-    return finalText
+    return commitTranscript(finalText)
   }
 
   const toggle = async (): Promise<void> => {

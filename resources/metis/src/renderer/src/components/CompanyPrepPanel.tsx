@@ -31,17 +31,25 @@ export interface CompanyPrepPanelProps {
   onEnableMajorMedia?: () => Promise<void>
   onPinToScratchpad?: (text: string) => void
   onBack?: () => void
+  compact?: boolean
 }
 
 const BUTTON =
   'no-drag cl-focus inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--color-hair)] bg-[var(--color-chip-wash)] px-3 py-1 text-[12px] font-medium text-[color:var(--color-ink)] transition-colors hover:border-[var(--color-hair-strong)] hover:bg-[var(--color-re-fill-10)] disabled:opacity-50'
+const COMPACT_BUTTON =
+  'no-drag cl-focus inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--color-hair)] bg-[var(--color-chip-wash)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-ink)] transition-colors hover:border-[var(--color-hair-strong)] hover:bg-[var(--color-re-fill-10)] disabled:opacity-50'
 const PRIMARY_BUTTON =
   'no-drag cl-focus inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--color-hair-strong)] bg-[var(--cl-primary)] px-3 py-1 text-[12px] font-medium text-[color:var(--cl-primary-foreground)] transition-opacity hover:opacity-90 disabled:opacity-50'
 const SECTION_CARD =
   'flex flex-col gap-1.5 rounded-[10px] border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash-quiet)] px-3 py-2.5'
+const COMPACT_SECTION_CARD =
+  'flex flex-col gap-1 rounded-[10px] border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash-quiet)] px-2.5 py-1.5'
 const SECTION_HEADING =
-  'text-[11px] font-semibold uppercase tracking-wider text-[color:var(--color-ink-3)]'
+  'text-[10.5px] font-semibold uppercase tracking-wider text-[color:var(--color-ink-3)]'
 const LINE = 'text-[13px] leading-relaxed text-[color:var(--color-ink)]'
+const COMPACT_LINE = 'text-[11.5px] leading-[1.35] text-[color:var(--color-ink)]'
+const EXPAND_BUTTON =
+  'no-drag cl-focus mt-0.5 self-start rounded-full px-1.5 py-0.5 text-[11px] font-medium text-[color:var(--color-ink-2)] transition-colors hover:text-[color:var(--color-ink)]'
 const CITATION_PILL =
   'inline-flex items-center rounded-full border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash)] px-2 py-px text-[11px] text-[color:var(--color-ink-3)]'
 const CITATION_LINK =
@@ -100,7 +108,7 @@ export function buildConversationOpeners(brief: IntelBrief): string[] {
   return out
 }
 
-/** Formats a verified company brief and its openers into clean plain text for the clipboard or Scratchpad. */
+/** Formats a verified company brief (and executive dossier when present) into clean plain text for the clipboard or Scratchpad. */
 export function formatBriefForClipboard(
   company: string,
   brief: IntelBrief,
@@ -108,6 +116,46 @@ export function formatBriefForClipboard(
 ): string {
   const title = company.trim() || brief.company
   const lines: string[] = [`Company prep: ${title}`]
+  if (brief.dossier) {
+    const { dossier } = brief
+    lines.push('', 'News recap:')
+    if (brief.bullets.length > 0) {
+      for (const b of brief.bullets) {
+        const tipPart = b.tip ? ` (${b.tip})` : ''
+        lines.push(`- ${b.text} [${citationOf(b)}]${tipPart} ${b.url}`)
+      }
+    } else if (dossier.newsRecap.length > 0) {
+      for (const item of dossier.newsRecap) lines.push(`- ${item}`)
+    } else {
+      lines.push(`- No recent major-media headlines found for ${title}.`)
+    }
+
+    lines.push('', 'Second Brain & past conversations:')
+    if (dossier.memoryContext.length > 0) {
+      for (const mem of dossier.memoryContext) {
+        const datePart = mem.date ? ` (${shortDate(mem.date)})` : ''
+        lines.push(`- ${mem.title}${datePart}: ${mem.summary}`)
+      }
+    } else {
+      lines.push(`- No prior meetings or notes found for ${title} yet.`)
+    }
+
+    if (dossier.howToWorkWithThem.length > 0) {
+      lines.push('', 'How we can work with them:')
+      for (const angle of dossier.howToWorkWithThem) {
+        lines.push(`- ${angle}`)
+      }
+    }
+
+    if (dossier.callGamePlan.length > 0) {
+      lines.push('', 'How to tackle the call:')
+      dossier.callGamePlan.forEach((move, idx) => {
+        lines.push(`${idx + 1}. ${move}`)
+      })
+    }
+    return lines.join('\n')
+  }
+
   if (brief.bullets.length > 0) {
     lines.push('', 'Verified headlines:')
     for (const b of brief.bullets) {
@@ -122,6 +170,18 @@ export function formatBriefForClipboard(
     })
   }
   return lines.join('\n')
+}
+
+function hasBriefContent(brief: IntelBrief): boolean {
+  if (brief.bullets.length > 0) return true
+  const d = brief.dossier
+  return Boolean(d && (d.memoryContext.length > 0 || d.newsRecap.length > 0 || d.howToWorkWithThem.length > 0))
+}
+
+function splitLabeledMove(text: string): { label: string | null; body: string } {
+  const m = /^(Opening hook|Discovery angle|Watch-out|Next step):\s*(.+)$/i.exec(text)
+  if (!m) return { label: null, body: text }
+  return { label: m[1]!, body: m[2]! }
 }
 
 function escapeRegex(text: string): string {
@@ -151,25 +211,33 @@ export function CompanyPrepPanel({
   lookupCompany,
   onEnableMajorMedia,
   onPinToScratchpad,
-  onBack
+  onBack,
+  compact = false
 }: CompanyPrepPanelProps): JSX.Element {
   const [input, setInput] = useState(initialCompany)
   const [state, setState] = useState<PrepDossierState>({ phase: 'idle' })
+  const [refreshing, setRefreshing] = useState(false)
   const [enabling, setEnabling] = useState(false)
   const [copied, setCopied] = useState(false)
   const [pinned, setPinned] = useState(false)
+  const [showAllHeadlines, setShowAllHeadlines] = useState(false)
+  const [showAllOpeners, setShowAllOpeners] = useState(false)
 
   const attemptRef = useRef(0)
   const mountedRef = useRef(true)
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lookupRef = useRef(lookupCompany)
   lookupRef.current = lookupCompany
+  const stateRef = useRef(state)
+  stateRef.current = state
+  const lastAutoCompanyRef = useRef('')
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
       attemptRef.current += 1
+      lastAutoCompanyRef.current = ''
       if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current)
     }
   }, [])
@@ -180,16 +248,24 @@ export function CompanyPrepPanel({
     const attempt = ++attemptRef.current
     setCopied(false)
     setPinned(false)
-    setState({ phase: 'loading', company })
+    if (stateRef.current.phase === 'ready') {
+      setRefreshing(true)
+    } else {
+      setRefreshing(false)
+      setState({ phase: 'loading', company })
+    }
     const ask = lookupRef.current ?? defaultLookupCompany
     try {
       const reply = await ask(company)
       if (!mountedRef.current || attemptRef.current !== attempt) return
+      setRefreshing(false)
+      setShowAllHeadlines(false)
+      setShowAllOpeners(false)
       if (reply.kind === 'off') {
         setState({ phase: 'needs-sources', company })
         return
       }
-      if (reply.kind === 'ready' && reply.brief && reply.brief.bullets.length > 0) {
+      if (reply.kind === 'ready' && reply.brief && hasBriefContent(reply.brief)) {
         const openers = buildConversationOpeners(reply.brief)
         setState({ phase: 'ready', company: reply.brief.company || company, brief: reply.brief, openers })
         return
@@ -197,13 +273,17 @@ export function CompanyPrepPanel({
       setState({ phase: 'empty', company })
     } catch {
       if (!mountedRef.current || attemptRef.current !== attempt) return
+      setRefreshing(false)
       setState({ phase: 'error', company })
     }
   }, [])
 
   useEffect(() => {
     const trimmed = initialCompany.trim()
-    setInput(initialCompany)
+    const normalized = trimmed.toLowerCase()
+    if (normalized === lastAutoCompanyRef.current) return
+    lastAutoCompanyRef.current = normalized
+    setInput(trimmed)
     if (trimmed.length >= 2) {
       void runLookup(trimmed)
     }
@@ -253,18 +333,55 @@ export function CompanyPrepPanel({
     feedbackTimerRef.current = setTimeout(() => setPinned(false), 1500)
   }, [onPinToScratchpad, state])
 
+  const dossier = state.phase === 'ready' ? state.brief.dossier : undefined
   const sourceCount =
     state.phase === 'ready' ? new Set(state.brief.bullets.map((b) => b.sourceName)).size : 0
-  const sourceCountLabel = sourceCount === 1 ? '1 source' : `${sourceCount} sources`
+  const memoryCount = dossier?.memoryContext.length ?? 0
+  const sourceCountLabel =
+    sourceCount > 0
+      ? sourceCount === 1
+        ? '1 source'
+        : `${sourceCount} sources`
+      : memoryCount === 1
+        ? '1 note'
+        : `${memoryCount} notes`
+  const isLoading = state.phase === 'loading' || refreshing
+  const cardClass = compact ? COMPACT_SECTION_CARD : SECTION_CARD
+  const lineClass = compact ? COMPACT_LINE : LINE
+  const actionButtonClass = compact ? COMPACT_BUTTON : BUTTON
+  const headlineCap = dossier ? (compact ? 3 : 4) : compact ? 3 : Infinity
+  const visibleBullets =
+    state.phase === 'ready'
+      ? !showAllHeadlines && Number.isFinite(headlineCap)
+        ? state.brief.bullets.slice(0, headlineCap)
+        : state.brief.bullets
+      : []
+  const hiddenBulletCount = state.phase === 'ready' ? state.brief.bullets.length - visibleBullets.length : 0
+  const showHeadlineToggle =
+    state.phase === 'ready' &&
+    Number.isFinite(headlineCap) &&
+    (hiddenBulletCount > 0 || (showAllHeadlines && state.brief.bullets.length > headlineCap))
+  const visibleOpeners =
+    state.phase === 'ready'
+      ? compact && !showAllOpeners
+        ? state.openers.slice(0, 2)
+        : state.openers
+      : []
+  const hiddenOpenerCount = state.phase === 'ready' ? state.openers.length - visibleOpeners.length : 0
 
   return (
     <section
       aria-label="Company prep"
       data-company-prep-panel
       data-prep-phase={state.phase}
-      className="no-drag flex w-full flex-col gap-3 p-3 text-[color:var(--color-ink)]"
+      data-prep-loading={isLoading ? 'true' : 'false'}
+      className={
+        compact
+          ? 'no-drag flex w-full flex-col gap-2 p-0 text-[color:var(--color-ink)]'
+          : 'no-drag flex w-full flex-col gap-3 p-3 text-[color:var(--color-ink)]'
+      }
     >
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-1.5">
         {onBack && (
           <button
             type="button"
@@ -297,16 +414,18 @@ export function CompanyPrepPanel({
         </div>
         <button
           type="button"
+          data-prep-go
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => void runLookup(input)}
-          disabled={state.phase === 'loading' || input.trim().length < 2}
+          disabled={isLoading || input.trim().length < 2}
           className={PRIMARY_BUTTON}
         >
-          Go
+          {refreshing ? '...' : 'Go'}
         </button>
       </div>
 
       {state.phase === 'idle' && (
-        <div className={SECTION_CARD}>
+        <div className={cardClass}>
           <p className="text-[12px] text-[color:var(--color-ink-2)]">
             Enter a company name to pull cited headlines and conversation openers from major media.
           </p>
@@ -314,7 +433,7 @@ export function CompanyPrepPanel({
       )}
 
       {state.phase === 'loading' && (
-        <div role="status" aria-live="polite" className={SECTION_CARD}>
+        <div role="status" aria-live="polite" className={cardClass}>
           <p className="text-[12px] text-[color:var(--color-ink-2)]">
             {`Looking up ${state.company}...`}
           </p>
@@ -322,7 +441,7 @@ export function CompanyPrepPanel({
       )}
 
       {state.phase === 'needs-sources' && (
-        <div className={SECTION_CARD} data-prep-needs-sources>
+        <div className={cardClass} data-prep-needs-sources>
           <p className="text-[12px] text-[color:var(--color-ink-2)]">
             Major media sources are currently off for Company Prep.
           </p>
@@ -330,6 +449,7 @@ export function CompanyPrepPanel({
             <div className="pt-1">
               <button
                 type="button"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => void handleEnableSources()}
                 disabled={enabling}
                 className={PRIMARY_BUTTON}
@@ -343,7 +463,7 @@ export function CompanyPrepPanel({
       )}
 
       {state.phase === 'empty' && (
-        <div className={SECTION_CARD} data-prep-empty>
+        <div className={cardClass} data-prep-empty>
           <p className="text-[12px] text-[color:var(--color-ink-2)]">
             {`No recent verified coverage found for ${state.company}.`}
           </p>
@@ -351,13 +471,14 @@ export function CompanyPrepPanel({
       )}
 
       {state.phase === 'error' && (
-        <div className={SECTION_CARD} data-prep-error>
+        <div className={`${cardClass} motion-error-shake`} data-prep-error data-error-shake="true">
           <p className="text-[12px] text-[color:var(--color-ink-2)]">
             {`Could not complete the lookup for ${state.company}.`}
           </p>
           <div className="pt-1">
             <button
               type="button"
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => void runLookup(state.company)}
               className={BUTTON}
             >
@@ -369,78 +490,245 @@ export function CompanyPrepPanel({
       )}
 
       {state.phase === 'ready' && (
-        <div className="flex flex-col gap-2.5" data-prep-ready>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <h2 className="text-[15px] font-semibold tracking-tight text-[color:var(--color-ink)]">
+        <div
+          className={`flex flex-col transition-opacity ${compact ? 'gap-2' : 'gap-2.5'} ${
+            refreshing ? 'pointer-events-none opacity-60' : ''
+          }`}
+          data-prep-ready
+          data-prep-refreshing={refreshing ? 'true' : 'false'}
+        >
+          <div className={`flex items-center justify-between gap-1.5 ${compact ? 'flex-nowrap' : 'flex-wrap gap-2'}`}>
+            <div className="flex min-w-0 items-center gap-1.5">
+              <h2
+                className={`truncate font-semibold tracking-tight text-[color:var(--color-ink)] ${
+                  compact ? 'text-[14px]' : 'text-[15px]'
+                }`}
+              >
                 {state.company}
               </h2>
-              <span data-prep-source-count className={CITATION_PILL}>
+              <span data-prep-source-count className={`${CITATION_PILL} shrink-0`}>
                 {sourceCountLabel}
               </span>
             </div>
-            <div className="flex items-center gap-1.5">
-              <button type="button" onClick={handleCopy} className={BUTTON}>
-                {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-                <span>{copied ? 'Copied' : 'Copy brief'}</span>
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                aria-label="Copy brief"
+                onClick={handleCopy}
+                className={actionButtonClass}
+              >
+                {copied ? <Check size={11} aria-hidden="true" /> : <Copy size={11} aria-hidden="true" />}
+                <span>{copied ? 'Copied' : compact ? 'Copy' : 'Copy brief'}</span>
               </button>
               {onPinToScratchpad && (
-                <button type="button" onClick={handlePin} className={BUTTON}>
-                  {pinned ? <Check size={12} aria-hidden="true" /> : <Pin size={12} aria-hidden="true" />}
-                  <span>{pinned ? 'Pinned' : 'Pin to scratchpad'}</span>
+                <button
+                  type="button"
+                  aria-label="Pin to scratchpad"
+                  onClick={handlePin}
+                  className={actionButtonClass}
+                >
+                  {pinned ? <Check size={11} aria-hidden="true" /> : <Pin size={11} aria-hidden="true" />}
+                  <span>{pinned ? 'Pinned' : compact ? 'Pin' : 'Pin to scratchpad'}</span>
                 </button>
               )}
             </div>
           </div>
 
-          <div className={SECTION_CARD}>
-            <h3 className={SECTION_HEADING}>Verified headlines</h3>
-            <ul className="m-0 flex list-none flex-col gap-2 p-0">
-              {state.brief.bullets.map((bullet, idx) => {
-                const href = safeHref(bullet.url)
-                const label = citationOf(bullet)
-                return (
-                  <li key={`${bullet.url}-${idx}`} className={LINE}>
-                    <span>{bullet.text} </span>
-                    {href ? (
-                      <a
-                        href={href}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        data-prep-citation-link
-                        aria-label={`Open ${label}`}
-                        onClick={(e) => e.stopPropagation()}
-                        className={CITATION_LINK}
+          {dossier ? (
+            <>
+              <div className={cardClass} data-prep-section="news">
+                <h3 className={SECTION_HEADING}>News recap</h3>
+                {visibleBullets.length > 0 ? (
+                  <>
+                    <ul className={`m-0 flex list-none flex-col p-0 ${compact ? 'gap-1' : 'gap-2'}`}>
+                      {visibleBullets.map((bullet, idx) => {
+                        const href = safeHref(bullet.url)
+                        const label = citationOf(bullet)
+                        const displayText = bullet.text.replace(
+                          /^(?:BBC|Reuters|Bloomberg|Forbes|CNBC|Financial Times|FT|WSJ|Wall Street Journal|The Guardian|TechCrunch|AP|AFP)\s*:\s*/i,
+                          ''
+                        )
+                        return (
+                          <li key={`${bullet.url}-${idx}`} className={lineClass}>
+                            <span>{displayText} </span>
+                            {href ? (
+                              <a
+                                href={href}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                data-prep-citation-link
+                                aria-label={`Open ${label}`}
+                                onClick={(e) => e.stopPropagation()}
+                                className={CITATION_LINK}
+                              >
+                                <span>{label}</span>
+                                <ExternalLink size={10} aria-hidden="true" />
+                              </a>
+                            ) : (
+                              <span className={CITATION_PILL}>{label}</span>
+                            )}
+                          </li>
+                        )
+                      })}
+                    </ul>
+                    {showHeadlineToggle && (
+                      <button
+                        type="button"
+                        data-prep-headlines-toggle
+                        onClick={() => setShowAllHeadlines((v) => !v)}
+                        className={EXPAND_BUTTON}
                       >
-                        <span>{label}</span>
-                        <ExternalLink size={10} aria-hidden="true" />
-                      </a>
-                    ) : (
-                      <span className={CITATION_PILL}>{label}</span>
+                        {showAllHeadlines ? 'Show fewer' : `+${hiddenBulletCount} more`}
+                      </button>
                     )}
-                  </li>
-                )
-              })}
-            </ul>
-          </div>
+                  </>
+                ) : dossier.newsRecap.length > 0 ? (
+                  <ul className={`m-0 flex list-none flex-col p-0 ${compact ? 'gap-1.5' : 'gap-2'}`}>
+                    {dossier.newsRecap.map((item, idx) => (
+                      <li key={`recap-${idx}`} className={lineClass}>
+                        {item}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-[12px] text-[color:var(--color-ink-2)]">
+                    {`No recent major-media headlines found for ${state.company}.`}
+                  </p>
+                )}
+              </div>
 
-          {state.openers.length > 0 && (
-            <div className={SECTION_CARD}>
-              <h3 className={SECTION_HEADING}>Conversation openers</h3>
-              <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
-                {state.openers.map((opener, idx) => (
-                  <li key={`opener-${idx}`} className={LINE}>
-                    {opener}
-                  </li>
-                ))}
-              </ul>
-            </div>
+              <div className={cardClass} data-prep-section="memory">
+                <h3 className={SECTION_HEADING}>Second Brain &amp; past conversations</h3>
+                {dossier.memoryContext.length > 0 ? (
+                  <ul className={`m-0 flex list-none flex-col p-0 ${compact ? 'gap-1.5' : 'gap-2'}`}>
+                    {dossier.memoryContext.map((item, idx) => (
+                      <li key={`${item.title}-${item.date ?? ''}-${idx}`} className="flex flex-col gap-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[12px] font-medium text-[color:var(--color-ink)]">{item.title}</span>
+                          {item.date && <span className={CITATION_PILL}>{shortDate(item.date)}</span>}
+                          <span className={CITATION_PILL}>
+                            {item.source === 'meeting' ? 'Meeting' : 'Second Brain'}
+                          </span>
+                        </div>
+                        <p className="m-0 text-[12px] leading-snug text-[color:var(--color-ink-2)]">{item.summary}</p>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="m-0 text-[12px] text-[color:var(--color-ink-2)]">
+                    {`No prior meetings or notes found for ${state.company} yet.`}
+                  </p>
+                )}
+              </div>
+
+              {dossier.howToWorkWithThem.length > 0 && (
+                <div className={cardClass} data-prep-section="work">
+                  <h3 className={SECTION_HEADING}>How we can work with them</h3>
+                  <ul className={`m-0 flex list-disc flex-col pl-4 ${compact ? 'gap-1' : 'gap-1.5'}`}>
+                    {dossier.howToWorkWithThem.map((angle, idx) => (
+                      <li key={`work-${idx}`} className={lineClass}>
+                        {angle}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {dossier.callGamePlan.length > 0 && (
+                <div className={cardClass} data-prep-section="gameplan">
+                  <h3 className={SECTION_HEADING}>How to tackle the call</h3>
+                  <ul className={`m-0 flex list-none flex-col p-0 ${compact ? 'gap-1.5' : 'gap-2'}`}>
+                    {dossier.callGamePlan.map((move, idx) => {
+                      const parts = splitLabeledMove(move)
+                      return (
+                        <li key={`move-${idx}`} className={lineClass}>
+                          {parts.label ? (
+                            <>
+                              <span className="font-medium text-[color:var(--color-ink)]">{`${parts.label}: `}</span>
+                              <span>{parts.body}</span>
+                            </>
+                          ) : (
+                            move
+                          )}
+                        </li>
+                      )
+                    })}
+                  </ul>
+                </div>
+              )}
+            </>
+          ) : (
+            <>
+              <div className={cardClass}>
+                <h3 className={SECTION_HEADING}>Verified headlines</h3>
+                <ul className={`m-0 flex list-none flex-col p-0 ${compact ? 'gap-1.5' : 'gap-2'}`}>
+                  {visibleBullets.map((bullet, idx) => {
+                    const href = safeHref(bullet.url)
+                    const label = citationOf(bullet)
+                    return (
+                      <li key={`${bullet.url}-${idx}`} className={lineClass}>
+                        <span className={compact ? 'line-clamp-2' : ''}>{bullet.text} </span>
+                        {href ? (
+                          <a
+                            href={href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            data-prep-citation-link
+                            aria-label={`Open ${label}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className={CITATION_LINK}
+                          >
+                            <span>{label}</span>
+                            <ExternalLink size={10} aria-hidden="true" />
+                          </a>
+                        ) : (
+                          <span className={CITATION_PILL}>{label}</span>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
+                {compact && showHeadlineToggle && (
+                  <button
+                    type="button"
+                    data-prep-headlines-toggle
+                    onClick={() => setShowAllHeadlines((v) => !v)}
+                    className={EXPAND_BUTTON}
+                  >
+                    {showAllHeadlines ? 'Show fewer' : `Show +${hiddenBulletCount} more`}
+                  </button>
+                )}
+              </div>
+
+              {state.openers.length > 0 && (
+                <div className={cardClass}>
+                  <h3 className={SECTION_HEADING}>Conversation openers</h3>
+                  <ul className={`m-0 flex list-none flex-col p-0 ${compact ? 'gap-1' : 'gap-1.5'}`}>
+                    {visibleOpeners.map((opener, idx) => (
+                      <li key={`opener-${idx}`} className={lineClass}>
+                        {opener}
+                      </li>
+                    ))}
+                  </ul>
+                  {compact && (hiddenOpenerCount > 0 || (showAllOpeners && state.openers.length > 2)) && (
+                    <button
+                      type="button"
+                      data-prep-openers-toggle
+                      onClick={() => setShowAllOpeners((v) => !v)}
+                      className={EXPAND_BUTTON}
+                    >
+                      {showAllOpeners ? 'Show fewer' : `+${hiddenOpenerCount} more`}
+                    </button>
+                  )}
+                </div>
+              )}
+            </>
           )}
         </div>
       )}
 
       {matchedMeetings.length > 0 && (
-        <div className={SECTION_CARD} data-prep-meetings>
+        <div className={cardClass} data-prep-meetings>
           <h3 className={SECTION_HEADING}>Past meetings</h3>
           <ul className="m-0 flex list-none flex-col gap-1 p-0">
             {matchedMeetings.map((meeting) => (

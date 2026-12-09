@@ -1,0 +1,191 @@
+/* Global luxury motion language: weight, precision, and restraint across every surface.
+   All animations stay on GPU transform + opacity (zero animated top/left/width/height). */
+
+:root {
+  interpolate-size: allow-keywords;
+  --motion-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-duration-enter: 300ms;
+  --motion-duration-press: 150ms;
+  --motion-duration-direction: 280ms;
+  --motion-duration-shake: 360ms;
+  --motion-stagger-1: 24ms;
+  --motion-stagger-2: 52ms;
+  --motion-stagger-3: 84ms;
+  --motion-tooltip-delay: 240ms;
+}
+
+/* 1. Entrances: always enter from scale(0.97) + opacity 0 -> scale(1) + opacity 1 (280-340ms ease-out). */
+@keyframes motion-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+.motion-enter,
+.fade-up,
+[data-bar-mode-popover],
+[data-coach-simulator],
+[data-company-prep-panel],
+[data-quick-commands] {
+  animation: motion-enter var(--motion-duration-enter) var(--motion-ease-out) both;
+}
+
+/* Non-uniform human stagger utilities for sibling cards/rows. */
+.motion-stagger-1 { animation-delay: var(--motion-stagger-1); }
+.motion-stagger-2 { animation-delay: var(--motion-stagger-2); }
+.motion-stagger-3 { animation-delay: var(--motion-stagger-3); }
+
+/* 2. Press / Active feedback: physical 0.97 scale (0.96 for large primary CTAs), 150ms ease-out. */
+button:not(:disabled),
+[role='button']:not([aria-disabled='true']),
+.cl-tab {
+  transition-property: transform, background-color, border-color, color, opacity;
+  transition-duration: var(--motion-duration-press);
+  transition-timing-function: var(--motion-ease-out);
+}
+
+button:not(:disabled):active,
+[role='button']:not([aria-disabled='true']):active,
+.cl-tab:active {
+  transform: scale(0.97);
+}
+
+button.motion-press-lg:not(:disabled):active,
+.cl-btn-primary:not(:disabled):active {
+  transform: scale(0.96);
+}
+
+/* 3. Error states: tactile horizontal shake (0 -> -10 -> 10 -> -6 -> 6 -> -3 -> 0 over 360ms) + danger ring. */
+@keyframes motion-error-shake {
+  0% { transform: translate3d(0, 0, 0); }
+  16% { transform: translate3d(-10px, 0, 0); }
+  33% { transform: translate3d(10px, 0, 0); }
+  50% { transform: translate3d(-6px, 0, 0); }
+  66% { transform: translate3d(6px, 0, 0); }
+  83% { transform: translate3d(-3px, 0, 0); }
+  100% { transform: translate3d(0, 0, 0); }
+}
+
+.motion-error-shake,
+[data-error-shake='true'],
+[aria-invalid='true'] {
+  animation: motion-error-shake var(--motion-duration-shake) var(--motion-ease-out) both;
+  border-color: var(--color-danger);
+}
+
+/* 4. Directional navigation (Settings tabs, multi-step panels, Coach beats). */
+@keyframes motion-slide-forward {
+  from {
+    opacity: 0;
+    transform: translate3d(14px, 0, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes motion-slide-backward {
+  from {
+    opacity: 0;
+    transform: translate3d(-14px, 0, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+[data-nav-dir='forward'] {
+  animation: motion-slide-forward var(--motion-duration-direction) var(--motion-ease-out) both;
+}
+
+[data-nav-dir='backward'] {
+  animation: motion-slide-backward var(--motion-duration-direction) var(--motion-ease-out) both;
+}
+
+/* 5. Smooth height: auto accordions & disclosures via Chromium interpolate-size: allow-keywords. */
+details::details-content {
+  block-size: 0;
+  opacity: 0;
+  overflow: clip;
+  transition:
+    block-size var(--motion-duration-enter) var(--motion-ease-out),
+    opacity 220ms var(--motion-ease-out),
+    content-visibility var(--motion-duration-enter) allow-discrete;
+}
+
+details[open]::details-content {
+  block-size: auto;
+  opacity: 1;
+}
+
+.motion-accordion {
+  overflow: clip;
+  transition:
+    height var(--motion-duration-enter) var(--motion-ease-out),
+    opacity 220ms var(--motion-ease-out);
+}
+
+/* 7. Instant intentional theme/mode switch (suppresses transitional muddiness). */
+.theme-switching,
+.theme-switching *,
+.theme-switching *::before,
+.theme-switching *::after {
+  transition: none !important;
+}
+
+/* 8. Tooltip enter animation using dynamic per-group delay (--tooltip-delay: 240ms first, 0ms warm). */
+@keyframes motion-tooltip-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-50%, 3px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1);
+  }
+}
+
+.motion-tooltip {
+  animation: motion-tooltip-in 180ms var(--motion-ease-out) var(--tooltip-delay, var(--motion-tooltip-delay)) both;
+}
+
+/* 10. Boundary scroll containment on panels, sheets, and lists. */
+.scroll-thin,
+.cl-content,
+.coach-edge__panel {
+  overscroll-behavior: contain;
+}
+
+/* Accessibility: zero decorative transforms under OS reduced-motion preference. */
+@media (prefers-reduced-motion: reduce) {
+  .motion-enter,
+  .fade-up,
+  [data-bar-mode-popover],
+  [data-coach-simulator],
+  [data-company-prep-panel],
+  [data-quick-commands],
+  .motion-error-shake,
+  [data-error-shake='true'],
+  [aria-invalid='true'],
+  [data-nav-dir='forward'],
+  [data-nav-dir='backward'],
+  .motion-tooltip {
+    animation-duration: 0ms !important;
+    animation-delay: 0ms !important;
+  }
+
+  button:not(:disabled):active,
+  [role='button']:not([aria-disabled='true']):active,
+  .cl-tab:active,
+  button.motion-press-lg:not(:disabled):active,
+  .cl-btn-primary:not(:disabled):active {
+    transform: none;
+  }
+}

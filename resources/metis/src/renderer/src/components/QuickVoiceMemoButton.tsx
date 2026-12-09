@@ -1,13 +1,15 @@
-import { useEffect, useState } from 'react'
-import { Check, Square, Voicemail } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { AlertCircle, Check, Square, Voicemail } from 'lucide-react'
 
 export interface QuickVoiceMemoButtonProps {
   /** External recording state when controlled by parent. */
   recording?: boolean
   /** Called when the user starts recording a quick voice memo. */
   onStartRecording?: () => void | Promise<void>
-  /** Called when the user stops recording and saves into Recall/Brain. */
-  onStopAndSave?: (durationSec: number) => void | Promise<void>
+  /** Called when the user stops recording and saves into Recall/Brain. Returns true only when saved. */
+  onStopAndSave?: (durationSec: number) => boolean | Promise<boolean>
+  /** Optional error hint surfaced when capture or save fails. */
+  errorMessage?: string | null
   disabled?: boolean
 }
 
@@ -25,13 +27,25 @@ export function QuickVoiceMemoButton({
   recording: controlledRecording,
   onStartRecording,
   onStopAndSave,
+  errorMessage = null,
   disabled = false
 }: QuickVoiceMemoButtonProps): JSX.Element {
   const [internalRecording, setInternalRecording] = useState(false)
   const [elapsedSec, setElapsedSec] = useState(0)
   const [justSaved, setJustSaved] = useState(false)
+  const [saveFailed, setSaveFailed] = useState(false)
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const isRecording = controlledRecording ?? internalRecording
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current !== null) {
+        clearTimeout(feedbackTimerRef.current)
+        feedbackTimerRef.current = null
+      }
+    }
+  }, [])
 
   useEffect(() => {
     if (!isRecording) {
@@ -42,26 +56,52 @@ export function QuickVoiceMemoButton({
     return () => clearInterval(id)
   }, [isRecording])
 
+  const scheduleFeedbackReset = (ms: number): void => {
+    if (feedbackTimerRef.current !== null) clearTimeout(feedbackTimerRef.current)
+    feedbackTimerRef.current = setTimeout(() => {
+      feedbackTimerRef.current = null
+      setJustSaved(false)
+      setSaveFailed(false)
+    }, ms)
+  }
+
   const handleClick = async (): Promise<void> => {
     if (disabled) return
     if (!isRecording) {
       setJustSaved(false)
+      setSaveFailed(false)
       if (controlledRecording === undefined) setInternalRecording(true)
       await onStartRecording?.()
       return
     }
     const duration = elapsedSec
     if (controlledRecording === undefined) setInternalRecording(false)
-    await onStopAndSave?.(duration)
-    setJustSaved(true)
-    setTimeout(() => setJustSaved(false), 1800)
+    let saved = false
+    try {
+      saved = onStopAndSave ? (await onStopAndSave(duration)) === true : true
+    } catch {
+      saved = false
+    }
+    if (saved) {
+      setSaveFailed(false)
+      setJustSaved(true)
+      scheduleFeedbackReset(1800)
+    } else {
+      setJustSaved(false)
+      setSaveFailed(true)
+      scheduleFeedbackReset(2500)
+    }
   }
 
+  const showError = !isRecording && !justSaved && (saveFailed || Boolean(errorMessage))
+  const errorLabel = errorMessage || 'No speech heard'
   const label = isRecording
     ? `Stop voice memo (${formatDuration(elapsedSec)})`
     : justSaved
       ? 'Voice memo saved'
-      : 'Quick voice memo'
+      : showError
+        ? errorLabel
+        : 'Quick voice memo'
 
   return (
     <button
@@ -71,11 +111,12 @@ export function QuickVoiceMemoButton({
       aria-pressed={isRecording}
       disabled={disabled}
       data-quick-voice-memo
+      data-quick-voice-memo-state={isRecording ? 'recording' : justSaved ? 'saved' : showError ? 'error' : 'idle'}
       onClick={() => void handleClick()}
       className={[
         'no-drag focus-ring inline-flex items-center gap-1.5 rounded-[10px] px-1.5 py-1',
         'transition-colors duration-[var(--duration-hover)] disabled:opacity-50',
-        isRecording
+        isRecording || showError
           ? 'bg-[var(--color-danger-soft)] text-[color:var(--color-danger)]'
           : justSaved
             ? 'bg-[var(--color-success-soft)] text-[color:var(--color-success)]'
@@ -93,6 +134,11 @@ export function QuickVoiceMemoButton({
         </>
       ) : justSaved ? (
         <Check size={15} strokeWidth={2} aria-hidden="true" />
+      ) : showError ? (
+        <>
+          <AlertCircle size={13} strokeWidth={2} aria-hidden="true" />
+          <span className="text-[11px] font-medium">{errorLabel}</span>
+        </>
       ) : (
         <Voicemail size={16} strokeWidth={1.85} aria-hidden="true" />
       )}

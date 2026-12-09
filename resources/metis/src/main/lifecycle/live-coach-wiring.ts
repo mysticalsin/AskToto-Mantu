@@ -1,4 +1,6 @@
 import type { App, IpcMain } from 'electron'
+import { policyCapabilityFor } from '@shared/capability-router'
+import type { IntelTestReply } from '@shared/live-coach/company-intel'
 import type { BriefService } from '../features/live-coach/brief-service'
 import { readSavedBrainConnection } from '../features/brain-connections/read-live'
 import { createCoachSources } from '../features/live-coach/coach-sources'
@@ -10,7 +12,7 @@ import { calendarPastHistoryForBrain } from '../calendar'
 import { brainLookupFrom, gatherCoachGrounding } from '../features/live-coach/coach-brain-context'
 import { coachScreenTerms, withScreenTerms } from '../features/live-coach/coach-screen-terms'
 import { activeScreenRing } from '../features/screen-ocr/screen-ring'
-import { coachModelReady, createCoachAnalyzeFn, type CoachCallDeps } from '../features/live-coach/coach-call'
+import { coachModelReady, coachRoute, createCoachAnalyzeFn, type CoachCallDeps } from '../features/live-coach/coach-call'
 import { registerCoachEdgeIpc, revokeCoachSurface } from '../ipc/coach-edge-ipc'
 import { displayTarget } from '../display-target-runtime'
 import { createCoachConsent, type CoachConsent } from '../features/live-coach/consent-store'
@@ -28,9 +30,13 @@ import { registerLiveCoachIpc } from '../ipc/live-coach-ipc'
 import { createProductionCoachContext } from '../features/live-coach/meeting-context-wiring'
 import { createIntelPipeline } from '../features/company-intel/pipeline'
 import { adminIntelContact } from '../features/company-intel/contact'
+import { enrichBriefWithPrepDossier } from '../features/company-intel/prep-dossier'
+import { findExistingMantuCompassResearch } from '../features/company-intel/dust-compass-lookup'
 import { createCompanyIntel, type CompanyIntel } from '../features/company-intel/service'
 import { adminManagedContent } from '../store'
 import { createIntelSummarise } from '../features/company-intel/summarise'
+import { runTranscriptCompletion } from '../import-recap'
+import { resolveMeetingsFolder } from '../infra/storage/paths'
 import { authSessionGeneration, authStatus } from '../auth'
 import type { AuthorizeSender } from '../ipc/sender-auth'
 import { decryptSecret, encryptSecret } from '../secrets'
@@ -264,6 +270,102 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
         }
       : {})
   })
+  const intelForIpc: Pick<CompanyIntel, 'sources' | 'test' | 'cues' | 'held'> = {
+    sources: () => intel.sources(),
+    cues: (request) => intel.cues(request),
+    held: () => intel.held(),
+    test: async (company): Promise<IntelTestReply> => {
+      const reply = await intel.test(company)
+      if (reply.kind === 'off' || reply.kind === 'unclear') return reply
+      const callDeps = deps.providerDeps()
+      const settings = (() => {
+        try {
+          return callDeps?.getSettings?.()
+        } catch {
+          return undefined
+        }
+      })()
+      const meetingsRoot = (() => {
+        if (!settings) return null
+        try {
+          return resolveMeetingsFolder(settings)
+        } catch {
+          return null
+        }
+      })()
+      const brainSearch = async (query: string) => {
+        if (!settings) return []
+        try {
+          const lookup = brainLookupFrom(await buildBrainContextWithSources(settings, query))
+          if (!lookup.ok) return []
+          return lookup.hits.map((hit) => ({
+            text: settings.redactSensitive && callDeps?.redactSecrets ? callDeps.redactSecrets(hit.text) : hit.text,
+            source: hit.source,
+            date: hit.date
+          }))
+        } catch {
+          return []
+        }
+      }
+      const askFastLlm = (() => {
+        if (!settings) return undefined
+        try {
+          const { candidates } = coachRoute(callDeps)
+          if (candidates.length === 0) return undefined
+          return ({ system, user, signal }: { system: string; user: string; signal: AbortSignal }) =>
+            runTranscriptCompletion(
+              {
+                reqId: `prep-dossier-${Date.now()}`,
+                system,
+                transcript: user,
+                idleMs: 3_500,
+                disableThinking: true,
+                maxOutputTokens: 700,
+                policyCapability: policyCapabilityFor('suggest') ?? 'askChat',
+                candidates,
+                label: 'Prep dossier',
+                noneMessage: 'No AI provider is ready for prep dossier refinement.',
+                signal
+              },
+              callDeps
+            )
+        } catch {
+          return undefined
+        }
+      })()
+      const mantuCompassLookup = (() => {
+        const workspaceId = settings?.dustWorkspaceId?.trim() ?? ''
+        const apiKey = callDeps?.getApiKey?.('dust')?.trim() ?? ''
+        if (!workspaceId || !apiKey) return undefined
+        return (target: string) =>
+          findExistingMantuCompassResearch(target, {
+            workspaceId,
+            apiKey,
+            baseUrl: settings?.dustBaseUrl
+          })
+      })()
+      try {
+        const enriched = await enrichBriefWithPrepDossier({
+          company,
+          brief: reply.kind === 'ready' ? reply.brief : null,
+          meetingsRoot,
+          brainSearch,
+          ...(mantuCompassLookup ? { mantuCompassLookup } : {}),
+          ...(askFastLlm ? { askFastLlm } : {})
+        })
+        if (enriched) {
+          return {
+            kind: 'ready',
+            brief: enriched,
+            ...(reply.needsContact ? { needsContact: true } : {})
+          }
+        }
+      } catch {
+        // Fall back to the verified intel reply if dossier enrichment fails.
+      }
+      return reply
+    }
+  }
   registerCompanyIntelIpc({
     ipcMain,
     authorizeSender,
@@ -271,7 +373,7 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
     coachingAllowed: deps.coachingAllowed,
     testAllowed: deps.orgCoachingAllowed ?? deps.coachingAllowed,
     consent,
-    intel
+    intel: intelForIpc
   })
   // The right-edge coach window: it exists only while the coach is switched on, and is fed by the overlay.
   registerCoachEdgeIpc({

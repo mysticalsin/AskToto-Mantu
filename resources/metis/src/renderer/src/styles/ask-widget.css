@@ -95,8 +95,8 @@
 /* hover menu off the mark + the mode popover */
 .aw-menu {
   background: var(--aw-glass-bot);
-  -webkit-backdrop-filter: blur(20px);
-  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(var(--blur-bar, 20px));
+  backdrop-filter: blur(var(--blur-bar, 20px));
   border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow: 0 12px 26px -10px rgba(0, 0, 0, 0.6);
 }
@@ -107,8 +107,8 @@
 .aw-pill {
   border-radius: 999px;
   background: var(--aw-glass-bot);
-  -webkit-backdrop-filter: blur(20px) saturate(150%);
-  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(var(--blur-bar, 20px)) saturate(150%);
+  backdrop-filter: blur(var(--blur-bar, 20px)) saturate(150%);
   border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow:
     0 0 0 1px rgba(127, 0, 218, 0.14),

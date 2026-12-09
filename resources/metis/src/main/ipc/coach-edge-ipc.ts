@@ -9,6 +9,7 @@ import {
   COACH_EDGE_ACT,
   COACH_EDGE_IPC,
   COACH_EDGE_STATE,
+  COACH_EDGE_SYNC_CP_EVENT,
   COACH_MAX_OPEN_HEIGHT,
   COACH_MIN_OPEN_HEIGHT,
   coachEdgeRect,
@@ -33,6 +34,18 @@ let readGeneration: () => number = () => 0
 /** Tests that omit `signedIn` stay open once the generation moves. Production passes the live profile. */
 let readSignedIn: () => boolean = () => true
 let tearDown: (() => void) | null = null
+let syncProtection: (() => void) | null = null
+let removeCpListener: (() => void) | null = null
+
+export interface CoachEdgeIpcHandle {
+  dispose(): void
+  syncContentProtection(): void
+}
+
+/** Immediately sync native capture protection and the Private/Visible badge on the live coach edge window. */
+export function syncCoachEdgeContentProtection(): void {
+  syncProtection?.()
+}
 
 function sessionBlocked(): boolean {
   if (blockedEpoch === null) return false
@@ -79,7 +92,7 @@ export function registerCoachEdgeIpc(deps: {
   sessionGeneration?: () => number
   /** Live profile. Omitted tests stay signed in, so a moved generation opens the coach again. */
   signedIn?: () => boolean
-}): void {
+}): CoachEdgeIpcHandle {
   blockedEpoch = null
   overlayVisible = true
   readGeneration = deps.sessionGeneration ?? (() => 0)
@@ -88,6 +101,7 @@ export function registerCoachEdgeIpc(deps: {
   let latest: unknown = null
   let lastOpen = false
   let lastHeightPx: number | undefined
+  let overlayOpenSeq = 0
   let stopWatchingScreen: (() => void) | null = null
 
   const close = (): void => {
@@ -96,10 +110,31 @@ export function registerCoachEdgeIpc(deps: {
     latest = null
     lastOpen = false
     lastHeightPx = undefined
+    overlayOpenSeq = 0
     coachFirstShown = false
     stopWatchingScreen?.()
   }
   tearDown = close
+
+  const syncContentProtection = (): void => {
+    const on = coachCpOn()
+    if (isCoachEdgeLive(latest)) {
+      latest = { ...latest, contentProtection: on }
+    }
+    if (!coachWin || coachWin.isDestroyed()) return
+    coachWin.setContentProtection(on)
+    if (isCoachEdgeLive(latest) && !coachWin.webContents.isLoading()) {
+      coachWin.webContents.send(COACH_EDGE_STATE, latest)
+    }
+  }
+  syncProtection = syncContentProtection
+  removeCpListener?.()
+  const onSyncCp = (): void => syncContentProtection()
+  process.on(COACH_EDGE_SYNC_CP_EVENT as never, onSyncCp)
+  removeCpListener = () => {
+    process.removeListener(COACH_EDGE_SYNC_CP_EVENT as never, onSyncCp)
+    removeCpListener = null
+  }
 
   /** The edge rect for the display `bounds` is on, held wholly inside one display's work area (F11). */
   const edgeRectFor = (bounds: Electron.Rectangle, open: boolean): Electron.Rectangle => {
@@ -149,7 +184,10 @@ export function registerCoachEdgeIpc(deps: {
       () => {
         if (coachWin !== win) return
         coachFirstShown = true
-        if (overlayVisible) win.showInactive()
+        if (overlayVisible) {
+          win.showInactive()
+          if (process.platform === 'win32' && !win.isDestroyed()) place(lastOpen)
+        }
       },
       { settleBounds: () => coachWin === win && place(lastOpen) }
     )
@@ -184,17 +222,35 @@ export function registerCoachEdgeIpc(deps: {
       // Off, or anything unreadable: no window, no cached state.
       if (!isCoachEdgeLive(payload) || !getSettings().onboardingDone) return close()
       overlay = event.sender
-      latest = payload
+      const cp = coachCpOn()
+      const stamped = payload.contentProtection === cp ? payload : { ...payload, contentProtection: cp }
+      latest = stamped
       const win = ensure()
       if (!win) return
       // Every publish re-asserts capture protection so Coach mirrors Métis's Hide from screen capture setting.
-      win.setContentProtection(coachCpOn())
+      win.setContentProtection(cp)
       if (!overlayVisible && win.isVisible()) win.hide()
-      if (!win.webContents.isLoading()) win.webContents.send(COACH_EDGE_STATE, payload)
+      if (!win.webContents.isLoading()) win.webContents.send(COACH_EDGE_STATE, stamped)
       return
     }
     const edge = coachWin
-    if (!edge || edge.isDestroyed() || event.sender !== edge.webContents) return
+    if (!edge || edge.isDestroyed()) return
+    const isEdge = event.sender === edge.webContents
+    if (!isEdge) {
+      if (op !== 'open' || !overlay || event.sender !== overlay) return
+      deps.authorizeSender(event as unknown as SenderEventLike, {
+        surface: 'coach-edge.open',
+        requireOwner: true,
+        allowedFrames: 'main-window-top'
+      })
+      lastHeightPx = acceptedHeight(payload)
+      place(true)
+      if (isCoachEdgeLive(latest) && !edge.webContents.isLoading()) {
+        overlayOpenSeq += 1
+        edge.webContents.send(COACH_EDGE_STATE, { ...latest, openRequestSeq: overlayOpenSeq })
+      }
+      return
+    }
     if (op === 'open') {
       lastHeightPx = acceptedHeight(payload)
       place(true)
@@ -207,4 +263,13 @@ export function registerCoachEdgeIpc(deps: {
       overlay.send(COACH_EDGE_ACT, payload)
     }
   })
+
+  const dispose = (): void => {
+    close()
+    deps.ipcMain.removeHandler?.(COACH_EDGE_IPC)
+    removeCpListener?.()
+    if (tearDown === close) tearDown = null
+    if (syncProtection === syncContentProtection) syncProtection = null
+  }
+  return { dispose, syncContentProtection }
 }

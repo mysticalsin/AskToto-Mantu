@@ -14,7 +14,7 @@ import {
 import { TextButton } from './ui'
 import { AgentStatus } from './AgentStatus'
 import { beginHistoryRequest, type HistoryRequest } from '../lib/history-trace'
-import { accelLabel } from '../lib/keys'
+import { accelLabel, isMac, isWindows } from '../lib/keys'
 import { ImportQueueSection } from './ImportQueueSection'
 import { UpcomingSection } from './UpcomingSection'
 import { DailyDigestToggle } from './history/DailyDigestToggle'
@@ -30,10 +30,10 @@ import { fetchHistory, type HistoryItem } from './history/list-fetch'
 import { tabStopFile } from './history/list-keyboard'
 import { useRelistOnFocus } from './history/relist'
 import { useRowKeyboard } from './history/use-row-keyboard'
-import { armSlowNotice, degradedBanner, listBody, nextListPhase, type ListPhase } from './history/list-status'
-import { emptyHistoryCopy } from './history/list-status'
+import { armSlowNotice, degradedBanner, emptyHistoryCopy, listBody, nextListPhase, type ListPhase } from './history/list-status'
+import { adaptAcceleratorForPlatform } from '@shared/accelerator'
 import { RECALL_SEARCH_MAX_CHARS, searchCapNotice } from '@shared/recall-search'
-import type { MeetingSummary, RecallHit } from '@shared/ipc'
+import { DEFAULT_SHORTCUTS, type MeetingSummary, type RecallHit } from '@shared/ipc'
 import { useExportNotice } from '../features/export/ExportReceiptNotice'
 import {
   meetingLengthLabel,
@@ -343,7 +343,7 @@ export function RecallView({
   activeFile,
   onNewChat,
   onOpenMeeting,
-  onIntelligence
+  onIntelligence, settings
 }: {
   onOpenFolder: () => void
   /** Optional: ← back button in the header. */
@@ -352,7 +352,7 @@ export function RecallView({
   onConnectCalendar?: () => void
   /** Optional: any row whose file === activeFile shows a purple "Just saved" badge. */
   activeFile?: string
-  /** Optional: called by the "New chat ⌘R" footer button. */
+  /** Optional: called by the "New chat" footer button. */
   onNewChat?: () => void
   /** Optional: open a meeting's recap in-app (Cluely recap detail). Falls back to OS-open when absent.
    *  `reportError`, when given, receives the failure instead of the app's window-wide notice. */
@@ -361,7 +361,7 @@ export function RecallView({
   onIntelligence?: () => void
   /** The parent still passes these. History does not open Settings or a second Intelligence window. */
   onOpenSettings?: () => void
-  onDashboardOpen?: () => void
+  onDashboardOpen?: () => void; settings?: { shortcuts?: { reset?: string } }
 }): JSX.Element {
   const [q, setQ] = useState('')
   // Always the LATEST typed query, readable from a stable (empty-deps) callback — refreshList (below)
@@ -909,7 +909,7 @@ export function RecallView({
           <TextButton onClick={onNewChat}>
             New chat
             <kbd className="rounded bg-white/[0.06] px-1 py-0.5 text-[11px] text-[color:var(--color-ink-3)]">
-              {accelLabel('CommandOrControl+R')}
+              {accelLabel(adaptAcceleratorForPlatform(settings?.shortcuts?.reset ?? DEFAULT_SHORTCUTS.reset, isWindows ? 'win32' : isMac ? 'darwin' : 'linux'))}
             </kbd>
           </TextButton>
         )}

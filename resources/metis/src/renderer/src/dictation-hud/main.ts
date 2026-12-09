@@ -11,6 +11,7 @@ import {
   type MemoryWhisperPayload,
   type PasteHintPayload
 } from '@shared/dictation-hud'
+import { installQualityTier } from '../lib/quality-tier'
 import { opticalCenterForMark } from '../ui/optical-center'
 import { HudCapture } from './capture'
 import { cueForView, playCue } from './hud-cues'
@@ -43,6 +44,8 @@ interface HudBridge {
   onCommand(listener: (command: DictationHudCommand) => void): () => void
   send(event: DictationHudEvent): void
 }
+
+installQualityTier()
 
 const bridge = (window as unknown as { metisDictationHud?: HudBridge }).metisDictationHud
 const host = document.getElementById('hud')

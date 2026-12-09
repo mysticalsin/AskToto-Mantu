@@ -530,4 +530,10 @@ describe('Bar speak-to-write mic button, report issue button, and centered ModeP
     expect(barSrc).toContain('max-w-[calc(100%-16px)]')
     expect(barSrc).toContain("style={{ left: '50%' }}")
   })
+
+  it('wraps bar content in .aw-widget__content inside .aw-widget for clean orb morph choreography', () => {
+    const rendered = renderToStaticMarkup(<Bar {...props()} />)
+    expect(rendered).toContain('class="aw-widget__content"')
+    expect(rendered.indexOf('aw-widget w-full')).toBeLessThan(rendered.indexOf('aw-widget__content'))
+  })
 })

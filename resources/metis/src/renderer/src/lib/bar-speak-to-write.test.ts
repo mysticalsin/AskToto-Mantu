@@ -627,6 +627,65 @@ describe('createBarSpeakToWriteController engine routing (Grok W5 review)', () =
     ctrl.dispose()
   })
 
+  it('invokes onTranscript before onStateChange(idle) after streaming partials so BarContainer never duplicates text', async () => {
+    for (const extraTailSamples of [0, 8000]) {
+      const env = createFakeAudioEnv(16_000)
+      const events: string[] = []
+      const scheduled: Array<() => void> = []
+      let latestInput = ''
+      let speakBaseInput: string | null = null
+
+      const parakeetFeed = vi.fn(async () => ({ text: 'hello world' }))
+      const ctrl = createBarSpeakToWriteController({
+        getUserMedia: vi.fn(async () => env.stream),
+        createAudioContext: () => env.ctx,
+        parakeetFeed,
+        onStateChange: (s) => {
+          events.push(`state:${s}`)
+          if (s === 'listening') {
+            speakBaseInput = latestInput
+          } else if (s === 'idle' || s === 'error') {
+            speakBaseInput = null
+          }
+        },
+        onPartialTranscript: (liveText) => {
+          events.push(`partial:${liveText}`)
+          const base = speakBaseInput ?? latestInput
+          latestInput = appendSpokenText(base, liveText)
+        },
+        onTranscript: (finalText) => {
+          events.push(`transcript:${finalText}`)
+          const base = speakBaseInput ?? latestInput
+          latestInput = appendSpokenText(base, finalText)
+          speakBaseInput = null
+        },
+        partialIntervalMs: 300,
+        setTimer: (fn) => {
+          scheduled.push(fn)
+          return scheduled.length as unknown as ReturnType<typeof setTimeout>
+        },
+        clearTimer: vi.fn()
+      })
+
+      await ctrl.start()
+      env.pushChunk(new Float32Array(8000).fill(0.15))
+      scheduled[0]?.()
+      await Promise.resolve()
+      await Promise.resolve()
+
+      expect(latestInput).toBe('hello world')
+      if (extraTailSamples > 0) {
+        env.pushChunk(new Float32Array(extraTailSamples).fill(0.15))
+      }
+
+      await ctrl.stop()
+      expect(latestInput).toBe('hello world')
+      expect(events.indexOf('transcript:hello world')).toBeGreaterThan(-1)
+      expect(events.indexOf('state:idle')).toBeGreaterThan(events.indexOf('transcript:hello world'))
+      ctrl.dispose()
+    }
+  })
+
   it('cancels injected retry timers cleanly on dispose during transient acquisition failure', async () => {
     const clearTimer = vi.fn()
     let scheduledRetry: (() => void) | null = null

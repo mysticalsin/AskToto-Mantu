@@ -100,7 +100,10 @@ export function keyEventToAccelerator(
   // Must have at least one modifier — bare keys would conflict with typing
   if (parts.length === 0) return null
 
-  // Normalise the main key to Electron accelerator notation
+  // Normalise the main key to Electron accelerator notation.
+  // Prefer physical Key*/Digit* codes when Alt is held or e.key is non-alphanumeric so macOS Option+S ('ß') records 'Alt+S'.
+  const code = typeof e.code === 'string' ? e.code : ''
+  const codeMatch = /^(?:Key([A-Z])|Digit([0-9]))$/.exec(code)
   let main = key
   if (key === ' ') main = 'Space'
   else if (key === 'Enter') main = 'Return'
@@ -111,14 +114,27 @@ export function keyEventToAccelerator(
   else if (key === 'Escape') main = 'Escape'
   else if (key === 'Backspace') main = 'Backspace'
   else if (key === 'Delete') main = 'Delete'
+  else if (codeMatch && (e.altKey || !/^[a-zA-Z0-9]$/.test(key))) main = codeMatch[1] ?? codeMatch[2]
   else if (key.length === 1) main = key.toUpperCase() // A-Z, 0-9, punctuation
-  // Function keys (F1-F24), PageUp/PageDown, Home, End, Insert — pass through as-is
+  // Function keys (F1-F24), PageUp/PageDown, Home, End, Insert pass through as-is
 
   parts.push(main)
   return parts.join('+')
 }
 
-function KeyChips({ accelerator, id }: { accelerator: string; id?: string }): JSX.Element {
+export function splitDisplayAccelerator(display: string): string[] {
+  const trimmed = display.trim()
+  if (!trimmed) return []
+  if (trimmed === '+') return ['+']
+  if (/\+\s*\+$/.test(trimmed)) {
+    const prefix = trimmed.replace(/\+\s*\+$/, '')
+    const mods = prefix ? prefix.split('+').map((t) => t.trim()).filter(Boolean) : []
+    return [...mods, '+']
+  }
+  return trimmed.split('+').map((t) => t.trim()).filter(Boolean)
+}
+
+export function KeyChips({ accelerator, id }: { accelerator: string; id?: string }): JSX.Element {
   if (!accelerator) {
     return (
       <span id={id} className="text-[11px] text-[color:var(--cl-muted-foreground)]">
@@ -126,7 +142,7 @@ function KeyChips({ accelerator, id }: { accelerator: string; id?: string }): JS
       </span>
     )
   }
-  const parts = displayAccelerator(accelerator).split('+')
+  const parts = splitDisplayAccelerator(displayAccelerator(accelerator))
   return (
     <span id={id} className="flex flex-wrap items-center gap-0.5">
       {parts.map((part, i) => (
@@ -232,6 +248,7 @@ function KeyRecorder({
           ref={inputRef}
           type="text"
           readOnly
+          data-shortcut-recorder="true"
           value={preview !== null ? displayAccelerator(preview) : 'Recording… press keys'}
           onBlur={onBlur}
           onKeyDown={onKeyDown}
@@ -433,7 +450,7 @@ export function Shortcuts({
           </span>
           <div className="flex flex-1 items-center gap-2">
             <ChordChips tokens={dictationChord} platform={isMac ? 'darwin' : 'win32'} />
-            <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">Change it in Settings › Speech.</span>
+            <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">Change it in Settings &gt; Speech &amp; Audio.</span>
           </div>
         </div>
         {voice.enabled === true && (
@@ -444,7 +461,7 @@ export function Shortcuts({
             </span>
             <div className="flex flex-1 items-center gap-2">
               <ChordChips tokens={voiceChord} platform={isMac ? 'darwin' : 'win32'} />
-              <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">Change it in Settings › Speech.</span>
+              <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">Change it in Settings &gt; Speech &amp; Audio.</span>
             </div>
           </div>
         )}

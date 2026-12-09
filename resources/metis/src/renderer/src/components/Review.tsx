@@ -255,7 +255,7 @@ export const Review = memo(function Review({
   }, [confidential, savedPath])
   const changeConfidential = async (next: boolean): Promise<void> => {
     if (!savedPath || confidentialBusy) return
-    const file = savedPath.split('/').pop() ?? savedPath
+    const file = savedPath.split(/[/\\]/).pop() ?? savedPath
     setConfidentialBusy(true)
     setConfidentialFlag(next) // optimistic — reverted below only when main did not save it
     setConfidentialError(null)
@@ -376,7 +376,7 @@ export const Review = memo(function Review({
     setRecapSaving(true)
     setRecapEditError(null)
     try {
-      const file = savedPath.split('/').pop() ?? savedPath
+      const file = savedPath.split(/[/\\]/).pop() ?? savedPath
       const r = await (onUpdateRecap
         ? onUpdateRecap(file, submittedDraft)
         : window.toto.recallUpdateRecap(file, submittedDraft))

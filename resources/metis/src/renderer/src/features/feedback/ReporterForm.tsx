@@ -57,7 +57,7 @@ export function clearReporterRequest(): void {
   pendingKind = null
 }
 
-function takeReporterRequest(): ReporterOpenKind | null {
+export function takeReporterRequest(): ReporterOpenKind | null {
   const kind = pendingKind
   pendingKind = null
   return kind
@@ -72,16 +72,19 @@ export function subscribeReporterRequest(listener: (kind: ReporterOpenKind) => v
 }
 
 /** The form About is showing, including a request that arrived before this mount. */
-export function useReporterOpen(): [ReporterOpenKind | null, (kind: ReporterOpenKind | null) => void] {
+export function useReporterOpen(
+  enabled = true
+): [ReporterOpenKind | null, (kind: ReporterOpenKind | null) => void] {
   const [kind, setKind] = useState<ReporterOpenKind | null>(null)
   useEffect(() => {
+    if (!enabled) return
     const queued = takeReporterRequest()
     if (queued) setKind(queued)
     return subscribeReporterRequest((next) => {
       pendingKind = null
       setKind(next)
     })
-  }, [])
+  }, [enabled])
   return [kind, setKind]
 }
 
@@ -201,10 +204,11 @@ export function ReporterForm({
     const onKey = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return
       event.preventDefault()
+      event.stopImmediatePropagation?.()
       onCancel()
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey, { capture: true })
+    return () => window.removeEventListener('keydown', onKey, { capture: true })
   }, [onCancel])
 
   async function showPreview(): Promise<void> {

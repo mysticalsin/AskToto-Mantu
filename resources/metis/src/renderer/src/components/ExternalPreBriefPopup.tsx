@@ -54,11 +54,12 @@ export function ExternalPreBriefPopup({
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
         event.preventDefault()
+        event.stopImmediatePropagation?.()
         onDismiss()
       }
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, { capture: true })
+    return () => window.removeEventListener('keydown', onKeyDown, { capture: true })
   }, [payload, overlayHidden, onDismiss])
 
   useEffect(() => {
@@ -107,7 +108,7 @@ export function ExternalPreBriefPopup({
             {stealth ? (
               <>
                 <EyeOff size={11} aria-hidden="true" />
-                <span>Private view</span>
+                <span>Hidden from screen share</span>
               </>
             ) : (
               <>

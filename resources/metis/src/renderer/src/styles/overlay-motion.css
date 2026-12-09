@@ -127,39 +127,87 @@
     transform: translateY(-5px);
   }
 }
-/* Circle/Jarvis rest → Ask bar. Same spring family. Not a hard cut. */
+/* Dynamic Island horizontal-first orb morph. GPU compositor only (transform + opacity). */
 .circle-rest-spring {
   transform-origin: top center;
-  will-change: transform, opacity;
 }
 .circle-rest-spring--expand {
-  animation: circle-rest-expand 380ms var(--ease-spring) both;
+  will-change: transform, opacity;
+  animation: circle-rest-expand 280ms var(--ease-spring) both;
 }
 .circle-rest-spring--collapse {
-  animation: circle-rest-collapse 340ms var(--ease-spring) both;
+  will-change: transform, opacity;
+  animation: circle-rest-collapse 230ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+.circle-rest-spring--expand .aw-widget,
+.circle-rest-spring--collapse .aw-widget {
+  background: var(--glass-fill-strong);
+}
+.circle-rest-spring--collapse .aw-widget__content {
+  will-change: opacity;
+  animation: circle-rest-content-out 90ms ease-out both;
+}
+.circle-rest-spring--expand .aw-widget__content {
+  will-change: opacity;
+  animation: circle-rest-content-in 160ms var(--ease-spring) 60ms both;
 }
 @keyframes circle-rest-expand {
   0% {
-    opacity: 0;
-    transform: scale(0.22) translateY(-6px);
+    opacity: 0.55;
+    transform: scaleX(0.08) scaleY(0.55) translate3d(0, -2px, 0);
   }
-  70% {
+  65% {
     opacity: 1;
-    transform: scale(1.02) translateY(0);
+    transform: scaleX(1.012) scaleY(1.008) translate3d(0, 0, 0);
   }
   100% {
     opacity: 1;
-    transform: scale(1) translateY(0);
+    transform: scaleX(1) scaleY(1) translate3d(0, 0, 0);
   }
 }
 @keyframes circle-rest-collapse {
   0% {
     opacity: 1;
-    transform: scale(1) translateY(0);
+    transform: scaleX(1) scaleY(1) translate3d(0, 0, 0);
   }
   100% {
     opacity: 0;
-    transform: scale(0.22) translateY(-6px);
+    transform: scaleX(0.08) scaleY(0.55) translate3d(0, -2px, 0);
+  }
+}
+@keyframes circle-rest-content-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+@keyframes circle-rest-content-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+/* Minimized orb pill spring settle on entrance. */
+.control-pill-enter {
+  transform-origin: center center;
+  animation: control-pill-settle 200ms var(--ease-spring) both;
+}
+@keyframes control-pill-settle {
+  0% {
+    opacity: 0.72;
+    transform: scale(0.86);
+  }
+  62% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
   }
 }
 
@@ -266,6 +314,13 @@
   *::after {
     animation-duration: 0ms !important;
     transition-duration: 0ms !important;
+  }
+  .circle-rest-spring--expand,
+  .circle-rest-spring--collapse,
+  .circle-rest-spring--expand .aw-widget__content,
+  .circle-rest-spring--collapse .aw-widget__content,
+  .control-pill-enter {
+    will-change: auto;
   }
   /* The recording dot is a liveness + consent signal — it must keep moving, not freeze. Opacity-only
      pulse (no scale) respects reduced-motion while still clearly reading as "we are live". */

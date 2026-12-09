@@ -20,6 +20,7 @@ export interface CoachSimulatorViewProps {
   onAskDeeper?: (cue: CoachCue) => void
   onPrepCompany?: () => void
   onClose?: () => void
+  compact?: boolean
 }
 
 function startState(intelBrief?: IntelBrief | null): SimulatorState {
@@ -28,6 +29,8 @@ function startState(intelBrief?: IntelBrief | null): SimulatorState {
 
 const SECONDARY_BUTTON =
   'no-drag cl-focus inline-flex items-center gap-1.5 rounded-full border border-[var(--color-hair)] bg-[var(--color-chip-wash)] px-3 py-1.5 text-[12px] font-medium text-[color:var(--color-ink)] transition-colors hover:border-[var(--color-hair-strong)] hover:bg-[var(--color-hair)]'
+const COMPACT_SECONDARY_BUTTON =
+  'no-drag cl-focus inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--color-hair)] bg-[var(--color-chip-wash)] px-2.5 py-1 text-[11.5px] font-medium text-[color:var(--color-ink)] transition-colors hover:border-[var(--color-hair-strong)] hover:bg-[var(--color-hair)]'
 
 /**
  * Self-contained 10-second interactive Live Coach preview.
@@ -38,7 +41,8 @@ export function CoachSimulatorView({
   onPin,
   onAskDeeper,
   onPrepCompany,
-  onClose
+  onClose,
+  compact = false
 }: CoachSimulatorViewProps): JSX.Element {
   const [sim, dispatch] = useReducer(reduceSimulator, intelBrief, startState)
   const step = currentSimulatorStep(sim)
@@ -70,13 +74,18 @@ export function CoachSimulatorView({
   }, [intelBrief])
 
   const isIntelBeat = Boolean(step?.cue && step.cue.type === 'context' && step.cue.key.startsWith('intel:'))
+  const footerButton = compact ? COMPACT_SECONDARY_BUTTON : SECONDARY_BUTTON
 
   return (
     <div
       data-coach-simulator
       data-sim-phase={sim.phase}
       data-sim-beat={step?.id ?? 'done'}
-      className="no-drag flex flex-col gap-3 rounded-[14px] border border-[var(--color-hair)] bg-[var(--color-chip-wash-quiet)] p-3.5"
+      className={
+        compact
+          ? 'no-drag flex flex-col gap-2 rounded-[12px] border border-[var(--color-hair)] bg-[var(--color-chip-wash-quiet)] p-2.5'
+          : 'no-drag flex flex-col gap-3 rounded-[14px] border border-[var(--color-hair)] bg-[var(--color-chip-wash-quiet)] p-3.5'
+      }
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -129,7 +138,9 @@ export function CoachSimulatorView({
       {step && (
         <div
           data-sim-transcript
-          className="rounded-[10px] border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash)] px-3 py-2"
+          className={`rounded-[10px] border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash)] ${
+            compact ? 'px-2.5 py-1.5' : 'px-3 py-2'
+          }`}
         >
           <span className="text-[10px] font-semibold uppercase tracking-wider text-[color:var(--color-ink-3)]">
             Buyer
@@ -187,7 +198,9 @@ export function CoachSimulatorView({
       {sim.phase === 'done' && (
         <div
           data-sim-done
-          className="fade-up flex flex-col gap-2.5 rounded-[12px] border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash)] px-3.5 py-3"
+          className={`fade-up flex flex-col gap-2 rounded-[12px] border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash)] ${
+            compact ? 'px-3 py-2.5' : 'px-3.5 py-3'
+          }`}
         >
           <div className="flex items-center gap-2 text-[13px] font-medium text-[color:var(--color-ink)]">
             <CheckCircle2 size={15} aria-hidden="true" className="shrink-0 text-[var(--color-success)]" />
@@ -199,21 +212,21 @@ export function CoachSimulatorView({
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+      <div className={compact ? 'flex items-center gap-1.5 pt-0.5' : 'flex flex-wrap items-center gap-2 pt-0.5'}>
         {sim.phase === 'running' && (
-          <button type="button" data-sim-next onClick={handleNext} className={SECONDARY_BUTTON}>
-            <span>Next beat</span>
-            <ArrowRight size={13} aria-hidden="true" />
+          <button type="button" data-sim-next onClick={handleNext} className={footerButton}>
+            <span>{compact ? 'Next' : 'Next beat'}</span>
+            <ArrowRight size={12} aria-hidden="true" />
           </button>
         )}
-        <button type="button" data-sim-replay onClick={handleReplay} className={SECONDARY_BUTTON}>
-          <RotateCcw size={13} aria-hidden="true" />
+        <button type="button" data-sim-replay onClick={handleReplay} className={footerButton}>
+          <RotateCcw size={12} aria-hidden="true" />
           <span>{copy.tryCoach.replay}</span>
         </button>
         {onPrepCompany && (
-          <button type="button" data-sim-prep onClick={onPrepCompany} className={`${SECONDARY_BUTTON} ml-auto`}>
-            <Building2 size={13} aria-hidden="true" />
-            <span>Prep a company</span>
+          <button type="button" data-sim-prep onClick={onPrepCompany} className={`${footerButton} ml-auto`}>
+            <Building2 size={12} aria-hidden="true" />
+            <span>{compact ? 'Prep' : 'Prep a company'}</span>
           </button>
         )}
       </div>

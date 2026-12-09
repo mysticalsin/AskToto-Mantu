@@ -778,4 +778,42 @@ describe('coach edge keyboard', () => {
     await hold(shownCue())
     await hold(view({ listening: false, brief: { shown: true, loading: false, result: null } }))
   })
+
+  it('Escape closes Coach Edge and clears active Prep tool when open', async () => {
+    const host = await mount()
+    await act(async () => {
+      publish(view({ listening: false, openTool: 'prep', openToolSeq: 1 }))
+    })
+    expect(find(host, (node) => node.hasAttribute('data-coach-edge-prep-panel'))).toBeTruthy()
+    await act(async () => {
+      win?.press('Escape')
+    })
+    expect(find(host, (node) => node.getAttribute('data-coach-open') === 'false')).toBeTruthy()
+    expect(taps).toHaveBeenCalledWith('prep-clear')
+  })
+
+  it('Lock keeps Coach Edge open past the first-open timer and focus-out until Escape or unlock', async () => {
+    vi.useFakeTimers()
+    const host = await mount()
+    await act(async () => {
+      publish(view({ listening: true }))
+    })
+    const lockBtn = find(host, (node) => node.hasAttribute('data-coach-lock'))
+    expect(lockBtn).toBeTruthy()
+    expect(lockBtn?.getAttribute('data-locked')).toBe('false')
+    await act(async () => {
+      lockBtn?.dispatch('click')
+    })
+    expect(find(host, (node) => node.hasAttribute('data-coach-lock'))?.getAttribute('data-locked')).toBe('true')
+    const edge = find(host, (node) => node.getAttribute('data-coach-edge') === 'right')
+    await act(async () => {
+      edge?.dispatch('focusout')
+      await vi.advanceTimersByTimeAsync(COACH_FIRST_OPEN_MS + COACH_EDGE_CLOSE_FALLBACK_MS)
+    })
+    expect(find(host, (node) => node.getAttribute('data-coach-open') === 'true')).toBeTruthy()
+    await act(async () => {
+      win?.press('Escape')
+    })
+    expect(find(host, (node) => node.getAttribute('data-coach-open') === 'false')).toBeTruthy()
+  })
 })

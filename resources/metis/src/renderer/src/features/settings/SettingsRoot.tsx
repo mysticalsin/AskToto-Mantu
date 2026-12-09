@@ -1,13 +1,11 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { clearOnboardingResumeSetup } from '../../components/OnboardingScreenSetup'
 import { confirmAction, type NavigationGuardService } from '../../lib/navigation-guard'
 import { isWindows } from '../../lib/keys'
 import { PersonalizeModes } from './PersonalizeModes'
 import { ShowOnDisplay } from './ShowOnDisplay'
-import { IntelligenceTab } from './IntelligenceTab'
 import { OperatorLicenseCard } from './OperatorLicenseCard'
 import { SupportBundleSection } from './SupportBundleSection'
-import { Shortcuts } from './Shortcuts'
 import { ProfileEditor } from './ProfileEditor'
 import { MicrosoftAccountSection } from './MicrosoftAccountSection'
 import {
@@ -21,57 +19,45 @@ import { resolveOverlayPresentation } from '@shared/overlay-presentation'
 import { OverlayChromePicker } from '../../components/OverlayChromePicker'
 import { OverlayOrbPicker } from '../../components/OverlayOrbPicker'
 import { overlayOpacityStatus, reportingPatch } from '../../lib/report-settings-patch'
-import { formatResetPhrase } from '@shared/reset-time'
-import {
-  type PublicSettings,
-  type TestKeyResponse,
-  type ProfileRecoveryResult,
-  type ConversationMode
-} from '@shared/ipc'
-import {
-  PROVIDERS,
-  PROVIDER_IDS,
-  requiresUserBaseUrl,
-  detectProvider,
-  resolveModelTier,
-  applyInteractiveGuardrail,
-  isDustReady,
-  type ProviderId
-} from '@shared/providers'
+import type { PublicSettings, TestKeyResponse, ProfileRecoveryResult } from '@shared/ipc'
+import type { ProviderId } from '@shared/providers'
+import type { QuickKind } from '../../components/QuickActions'
 import { LANGUAGE_OPTIONS } from '@shared/lang-id'
 import { MetisMark } from '../../components/MetisMark'
-import { ExpandableSection, Section, TabIconContext } from '../../ui/Section'
+import { Section, TabIconContext } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 import { LazyTextarea } from '../../ui/LazyText'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { ctl } from '../../ui/ctl'
-import { DustSetup } from './DustSetup'
 import { PrivacyObservationSections } from './PrivacyObservationSections'
 import { MeetingAudioSection } from './MeetingAudioSection'
 import { SensitiveDataSection } from './SensitiveDataSection'
 import { UserMemorySection } from './UserMemorySection'
 import { OperatorReportingSection, OperatorSourceLine } from './OperatorReportingSection'
 import { ReplayHint, SaveErrorLine } from './SettingsNotices'
-import { CoachTab } from './CoachTab'
-import { AboutTab } from './AboutTab'
 import {
   SettingsReportHeaderButton,
   SettingsReportModal,
   SettingsReportSidebarFooter
 } from './SettingsReportModal'
-import { subscribeReporterRequest, type ReporterOpenKind } from '../feedback/ReporterForm'
-import { MeetingsTab } from './MeetingsTab'
+import { useReporterOpen } from '../feedback/ReporterForm'
 import { LOG_OUT_CONFIRMATION, REPLAY_ONBOARDING_CONFIRMATION } from './settings-confirmations'
 import { PermissionsSection, screenRecordingJustGranted } from './PermissionsSection'
-import { AudioTab } from './AudioTab'
 import { SAVED_PANE_IDS, TABS, resolveSettingsTab, searchSettingsTabs, type TabId } from './settings-tabs'
-import { AiSection } from './AiSection'
-import { PROFILE_CREDENTIAL_STORE, isProfileUnlockError } from './credential-store'
+import { CommandsSection } from './CommandsSection'
 import { pickReadyProvider } from './provider-readiness'
 import { searchInput } from './settings-search'
 import { haltAllOnboardingAudio, unlockOnboardingAudio } from '../../lib/onboarding-music'
 import { readLastSettingsPane, writeLastSettingsPane } from '../../lib/settings-last-pane'
 import { SETTINGS_SHEET_FRAME_CLASS } from '../../ui/PanelLoading'
+
+import { AiSection } from './AiSection'
+import { AudioTab } from './AudioTab'
+import { IntelligenceTab } from './IntelligenceTab'
+import { MeetingsTab } from './MeetingsTab'
+import { CoachTab } from './CoachTab'
+import { AboutTab } from './AboutTab'
+import { Shortcuts } from './Shortcuts'
 
 // Kept importable from here: its focused tests and callers predate the move to features/settings.
 export { pickReadyProvider, screenRecordingJustGranted, searchSettingsTabs }
@@ -117,6 +103,7 @@ export function Settings({
   testKey,
   onClose,
   initialTab,
+  initialTabSeq,
   notice,
   onQuit,
   onLogout,
@@ -124,7 +111,13 @@ export function Settings({
   navigationGuard,
   onOpenIntelligence,
   onOpenHistory,
-  onOpenMeeting
+  onOpenMeeting,
+  onToggleListen,
+  onCapture,
+  onQuickAction,
+  onToggleStealth,
+  onOpenCoachTool,
+  onReset
 }: {
   settings: PublicSettings
   refreshSettings: () => Promise<void>
@@ -135,19 +128,20 @@ export function Settings({
   testKey: (provider: ProviderId, k: string) => Promise<TestKeyResponse>
   onClose?: () => void
   initialTab?: TabId
-  // Mantu Intelligence tab navigation — routed through the parent because the dashboard (BrainView),
-  // meeting History, and a past meeting's Review are top-level views, not children of Settings.
+  initialTabSeq?: number
   onOpenIntelligence?: () => void
   onOpenHistory?: () => void
   onOpenMeeting?: (file: string) => void
+  onToggleListen?: () => void
+  onCapture?: () => void
+  onQuickAction?: (kind: QuickKind) => void
+  onToggleStealth?: () => void
+  onOpenCoachTool?: (tool: 'prep' | 'demo', company?: string) => void
+  onReset?: () => void
   navigationGuard: NavigationGuardService
-  // Banner under the header explaining a redirect here (for example, no provider ready).
   notice?: string
-  // Quit / Log out routed through the parent so any in-flight meeting is flushed to disk first.
-  // Fall back to the raw IPC if a parent doesn't supply them (keeps the component standalone).
   onQuit?: () => void
   onLogout?: () => void
-  // True while Listen is live: Replay onboarding would swap the window and end the capture, so it is dimmed.
   listening?: boolean
 }): JSX.Element {
   // HIG: Settings reopens on the most recently viewed pane unless a caller targets one.
@@ -165,7 +159,7 @@ export function Settings({
   const replayHintId = useId()
   const opacityStatus = overlayOpacityStatus(settings.overlayOpacity)
   const [replayState, setReplayState] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null })
-  const [quickReportKind, setQuickReportKind] = useState<ReporterOpenKind | null>(null)
+  const [quickReportKind, setQuickReportKind] = useReporterOpen()
   const searchMatches = useMemo(() => searchSettingsTabs(query), [query])
   const jumpTo = (id: TabId): void => {
     setTab(id)
@@ -201,23 +195,23 @@ export function Settings({
     }
     setReplayState({ busy: false, error: null })
   }
-  // App reuses the same Settings instance across opens (no remount), so a later requireProvider redirect
-  // that passes a new initialTab (e.g. 'ai') would otherwise leave `tab` stuck on whatever tab was open
-  // before — re-sync whenever the caller hands us a fresh target tab.
+  // Re-sync whenever the caller deep-links to a tab (including repeated jumps to the same tab via initialTabSeq).
   useEffect(() => {
     if (initialTarget) setTab(initialTarget)
-  }, [initialTarget])
-  // A report request opens the popup modal directly over the active Settings tab instead of forcing a tab switch.
-  useEffect(() => subscribeReporterRequest((kind) => { setQuickReportKind(kind) }), [])
+  }, [initialTarget, initialTabSeq])
   const managed = settings.managedKeys.length > 0
   // Switching tabs must land at the top of the new tab's content — the scroll container otherwise
   // keeps whatever scroll position the previous tab was left at. useLayoutEffect (not useEffect) so this
   // runs before the browser paints the new tab, avoiding a one-frame flash at the old scroll offset.
   const contentRef = useRef<HTMLElement>(null)
+  const prevTabIdxRef = useRef(TABS.findIndex((t) => t.id === tab))
+  const curTabIdx = TABS.findIndex((t) => t.id === tab)
+  const navDir = curTabIdx === prevTabIdxRef.current ? undefined : curTabIdx > prevTabIdxRef.current ? 'forward' : 'backward'
   useLayoutEffect(() => {
+    prevTabIdxRef.current = curTabIdx
     if (contentRef.current) contentRef.current.scrollTop = 0
     writeLastSettingsPane(tab)
-  }, [tab])
+  }, [tab, curTabIdx])
 
   return (
     <div className={SETTINGS_SHEET_FRAME_CLASS}>
@@ -367,9 +361,9 @@ export function Settings({
             className={SETTINGS_CONTENT_SCROLL_CLASS}
           >
             <TabIconContext.Provider value={TABS.find((t) => t.id === tab)?.icon}>
-              <div className="flex min-w-0 max-w-full flex-col gap-6 px-5 pt-5 pb-16">
+              <div key={tab} data-nav-dir={navDir} className="flex min-w-0 max-w-full flex-col gap-4 px-5 pt-4 pb-6">
                 {tab === 'personalize' && (
-                  <div className="flex flex-col gap-6">
+                  <div className="flex flex-col gap-4">
                     <Section title="Appearance" icon={Sparkles}>
                       <label className="flex items-center justify-between gap-3 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
                         <span className="flex items-center gap-2">
@@ -392,7 +386,7 @@ export function Settings({
                           ].join(' ')}
                         />
                       </label>
-                      <div className="glass-strong mt-1 flex items-center gap-2 rounded-[12px] px-3 py-2.5">
+                      <div className="mt-1 flex items-center gap-2 rounded-[12px] border border-[var(--color-hair)] bg-[var(--color-chip-wash-quiet)] px-3 py-2.5">
                         <MetisMark size={16} />
                         <span className="text-[12px] text-[color:var(--color-ink)]">
                           This is how the overlay bar will look.
@@ -506,7 +500,7 @@ export function Settings({
                 )}
 
                 {tab === 'profile' && (
-                  <div className="flex flex-col gap-6">
+                  <div className="flex flex-col gap-4">
                     <OperatorLicenseCard refreshSettings={refreshSettings} showIdentity />
                     <OperatorSourceLine />
                     <MicrosoftAccountSection onSignOut={onLogout} />
@@ -552,7 +546,7 @@ export function Settings({
                 )}
 
                 {tab === 'modes' && (
-                  <div className="flex flex-col gap-6">
+                  <div className="flex flex-col gap-4">
                     <Section title="Modes" icon={Wand2}>
                       <PersonalizeModes settings={settings} patch={reportedPatch} />
                     </Section>
@@ -561,64 +555,56 @@ export function Settings({
                 )}
 
                 {tab === 'ai' && (
-                  <div className="flex flex-col gap-6">
+                  <div className="flex flex-col gap-4">
                     <AiSection
-                      settings={settings}
-                      patch={reportedPatch}
-                      saveKey={saveKey}
-                      recoverEncryptedProfile={recoverEncryptedProfile}
-                      clearKey={clearKey}
-                      testKey={testKey}
-                      refresh={refreshSettings}
-                      onSignOut={onLogout}
+                      settings={settings} patch={reportedPatch} saveKey={saveKey}
+                      recoverEncryptedProfile={recoverEncryptedProfile} clearKey={clearKey}
+                      testKey={testKey} refresh={refreshSettings} onSignOut={onLogout}
                     />
                   </div>
                 )}
 
                 {tab === 'connections' && (
-                  <div className="flex flex-col gap-6">
+                  <div className="flex flex-col gap-4">
                     <IntelligenceTab
-                      section="connections"
-                      settings={settings}
-                      patch={reportedPatch}
-                      clearKey={clearKey}
-                      refreshSettings={refreshSettings}
-                      onOpenIntelligence={onOpenIntelligence}
-                      onOpenHistory={onOpenHistory}
-                      onOpenMeeting={onOpenMeeting}
+                      section="connections" settings={settings} patch={reportedPatch} clearKey={clearKey}
+                      refreshSettings={refreshSettings} onOpenIntelligence={onOpenIntelligence}
+                      onOpenHistory={onOpenHistory} onOpenMeeting={onOpenMeeting}
                     />
                   </div>
                 )}
 
                 {tab === 'intelligence' && (
-                  <div className="flex flex-col gap-6">
+                  <div className="flex flex-col gap-4">
                     <IntelligenceTab
-                      section="intelligence"
-                      settings={settings}
-                      patch={reportedPatch}
-                      clearKey={clearKey}
-                      refreshSettings={refreshSettings}
-                      onOpenIntelligence={onOpenIntelligence}
-                      onOpenHistory={onOpenHistory}
-                      onOpenMeeting={onOpenMeeting}
+                      section="intelligence" settings={settings} patch={reportedPatch} clearKey={clearKey}
+                      refreshSettings={refreshSettings} onOpenIntelligence={onOpenIntelligence}
+                      onOpenHistory={onOpenHistory} onOpenMeeting={onOpenMeeting}
                     />
                   </div>
                 )}
 
                 {tab === 'audio' && (
-                  <div className="flex flex-col gap-6">
+                  <div className="flex flex-col gap-4">
                     <AudioTab settings={settings} patch={reportedPatch} refreshSettings={refreshSettings} />
                   </div>
                 )}
 
                 {tab === 'meetings' && (
-                  <div className="flex flex-col gap-6">
+                  <div className="flex flex-col gap-4">
                     <MeetingsTab settings={settings} patch={reportedPatch} onSignOut={onLogout} />
                   </div>
                 )}
 
                 {tab === 'shortcuts' && (
-                  <div className="flex flex-col gap-6">
+                  <div className="flex flex-col gap-4">
+                    <CommandsSection
+                      settings={settings} patch={reportedPatch} listening={listening} onClose={onClose}
+                      onJumpTab={(target) => jumpTo(target)} onToggleListen={onToggleListen} onCapture={onCapture}
+                      onQuickAction={onQuickAction} onOpenIntelligence={onOpenIntelligence} onOpenHistory={onOpenHistory}
+                      onOpenMeeting={onOpenMeeting} onToggleStealth={onToggleStealth}
+                      onOpenCoachTool={onOpenCoachTool} onReset={onReset}
+                    />
                     <Section title="Keyboard shortcuts" icon={Settings2}>
                       <Shortcuts settings={settings} patch={reportedPatch} />
                     </Section>
@@ -626,7 +612,7 @@ export function Settings({
                 )}
 
                 {tab === 'privacy' && (
-                  <div className="flex flex-col gap-6">
+                  <div className="flex flex-col gap-4">
                     <Section title="Screen capture" icon={Camera}>
                       <ToggleRow
                         label="Hide from screen capture"
@@ -763,9 +749,7 @@ export function Settings({
                   </div>
                 )}
 
-                {tab === 'about' && (
-                  <AboutTab onOpenReport={openQuickReporter} />
-                )}
+                {tab === 'about' && <AboutTab onOpenReport={openQuickReporter} />}
               </div>
             </TabIconContext.Provider>
           </main>

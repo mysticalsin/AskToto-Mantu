@@ -127,9 +127,9 @@ describe('overlay hide/reveal spring timings', () => {
   })
 
   it('Circle/Jarvis expand is a spring, not a hard cut; reduced-motion skips it', () => {
-    expect(CIRCLE_REST_EXPAND_MS).toBeGreaterThanOrEqual(380)
+    expect(CIRCLE_REST_EXPAND_MS).toBeGreaterThanOrEqual(240)
     expect(CIRCLE_REST_EXPAND_MS).toBeLessThanOrEqual(380)
-    expect(CIRCLE_REST_COLLAPSE_MS).toBeGreaterThanOrEqual(280)
+    expect(CIRCLE_REST_COLLAPSE_MS).toBeGreaterThanOrEqual(200)
     expect(CIRCLE_REST_COLLAPSE_MS).toBeLessThanOrEqual(380)
     expect(circleRestSpringAfterExpand(false)).toBe('expand')
     expect(circleRestSpringAfterExpand(true)).toBe('idle')
@@ -184,16 +184,16 @@ describe('overlay hide/reveal spring timings', () => {
 
   it('UX-11: circle expand is at most 380ms and the stylesheet matches the constant', () => {
     const css = motionCss()
-    expect(CIRCLE_REST_EXPAND_MS).toBe(380)
+    expect(CIRCLE_REST_EXPAND_MS).toBe(280)
     expect(CIRCLE_REST_EXPAND_MS).toBeLessThanOrEqual(380)
-    expect(CIRCLE_REST_EXPAND_MS).toBeGreaterThanOrEqual(320)
+    expect(CIRCLE_REST_EXPAND_MS).toBeGreaterThanOrEqual(240)
     const expand = ruleBlock(css, '.circle-rest-spring--expand {')
     expect(expand).toContain(`circle-rest-expand ${CIRCLE_REST_EXPAND_MS}ms`)
     expect(expand).not.toMatch(/420ms/)
     const frames = keyframes(css, 'circle-rest-expand')
-    expect(frames).toMatch(/scale\(0\.22\) translateY\(-6px\)/)
-    expect(frames).toMatch(/scale\(1\.02\) translateY\(0\)/)
-    expect(frames).toMatch(/scale\(1\) translateY\(0\)/)
+    expect(frames).toMatch(/scaleX\(0\.08\) scaleY\(0\.55\)/)
+    expect(frames).toMatch(/scaleX\(1\.012\) scaleY\(1\.008\)/)
+    expect(frames).toMatch(/scaleX\(1\) scaleY\(1\)/)
     const collapse = ruleBlock(css, '.circle-rest-spring--collapse {')
     expect(collapse).toContain(`circle-rest-collapse ${CIRCLE_REST_COLLAPSE_MS}ms`)
     expect(css.slice(0, css.indexOf('@media (prefers-reduced-motion: reduce)'))).not.toMatch(/win32|darwin/)

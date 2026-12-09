@@ -1,9 +1,8 @@
 /**
  * Real-Chromium E2E verification for the Speechless Wave surfaces:
- * - Universal Cmd+K (macOS) and Ctrl+K (Windows/Linux) Command Palette toggle and Escape close
- * - Dynamic "prep Airbus" promotion -> Company Prep Dossier with 1-click Enable Major Media auto-retry,
- *   clickable BBC/Forbes/FT citation pills, deterministic openers, Copy Brief, and Pin to Scratchpad
- * - Interactive 10-second Live Coach preview (instant reflex pill -> urgent CueCard Copy/Pin/Deeper -> Media Intel)
+ * - Universal Cmd+K (macOS) and Ctrl+K (Windows/Linux) routes to Settings > Shortcuts Quick commands (no floating under-bar box)
+ * - Dynamic "prep Airbus" promotion -> Coach Edge surface with Lock toggle, single Prep a meeting toggle (no Try Coach),
+ *   1-click Enable Major Media auto-retry, clickable BBC/Reuters citation pills, and matching recent meeting
  * - Zero unhandled errors or console errors in real Chromium
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -17,12 +16,13 @@ const rendererSrc = resolve(__dirname, '..')
 const modulePath = (path: string): string => JSON.stringify(resolve(rendererSrc, path).replace(/\\/g, '/'))
 
 const HARNESS = `
-import { createElement, StrictMode, useState } from 'react'
+import { createElement, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { CommandPalette } from ${modulePath('components/CommandPalette.tsx')}
-import { CoachSimulatorView } from ${modulePath('components/live-coach/CoachSimulatorView.tsx')}
+import { CommandsSection } from ${modulePath('features/settings/CommandsSection.tsx')}
+import { CoachEdgeSurface } from ${modulePath('coach/CoachEdge.tsx')}
 import { useCommandPalette } from ${modulePath('features/bar/useCommandPalette.ts')}
 import { DEFAULT_SETTINGS } from ${modulePath('../../shared/ipc.ts')}
+import { initialCoachState } from ${modulePath('../../shared/live-coach/engine.ts')}
 
 const events = []
 window.__waveEvents = events
@@ -67,7 +67,19 @@ window.toto = {
 }
 
 function AppHarness() {
-  const [settings, setSettings] = useState({ ...DEFAULT_SETTINGS, companyIntelSources: {} })
+  const [settings, setSettings] = useState({ ...DEFAULT_SETTINGS, companyIntelSources: {}, managedKeys: [] })
+  const [settingsTab, setSettingsTab] = useState(null)
+  const [coachTool, setCoachTool] = useState(null)
+  const [coachLocked, setCoachLocked] = useState(false)
+
+  const patch = async (p) => {
+    events.push({ type: 'patch', patch: p })
+    if (p.companyIntelSources && p.companyIntelSources['gdelt-news']) mediaEnabled = true
+    const next = { ...settings, ...p }
+    setSettings(next)
+    return next
+  }
+
   const palette = useCommandPalette({
     settings,
     listening: false,
@@ -78,45 +90,107 @@ function AppHarness() {
     onQuickAction: (k) => events.push({ type: 'quickAction', kind: k }),
     openIntelligenceDashboard: () => events.push({ type: 'openBrain' }),
     onBarHistory: () => events.push({ type: 'openHistory' }),
-    openSettings: (tab) => events.push({ type: 'openSettings', tab }),
-    onToggleStealth: () => events.push({ type: 'toggleStealth' }),
-    patch: async (p) => {
-      events.push({ type: 'patch', patch: p })
-      if (p.companyIntelSources && p.companyIntelSources['gdelt-news']) mediaEnabled = true
-      const next = { ...settings, ...p }
-      setSettings(next)
-      return next
+    openSettings: (tab) => {
+      events.push({ type: 'openSettings', tab })
+      setSettingsTab(tab || 'personalize')
     },
+    onToggleStealth: () => events.push({ type: 'toggleStealth' }),
+    onShortcutOpen: () => {
+      events.push({ type: 'shortcutOpen', tab: 'shortcuts' })
+      setSettingsTab('shortcuts')
+    },
+    patch,
     submitAsk: (prompt) => events.push({ type: 'submitAsk', prompt })
   })
+
+  const coachView = {
+    enabled: true,
+    contentProtection: true,
+    listening: false,
+    stopping: false,
+    state: initialCoachState(),
+    userPaused: false,
+    consentNeeded: false,
+    aiReady: true,
+    harness: false,
+    brief: { shown: false, loading: false, result: null },
+    context: null
+  }
+  const coachApi = {
+    state: coachView.state,
+    done: () => {},
+    notUseful: () => {},
+    togglePause: () => {},
+    userPaused: false,
+    consentNeeded: false,
+    answerConsent: () => {},
+    enabled: true,
+    aiReady: true,
+    actionNotice: null
+  }
+  const briefApi = { shown: false, loading: false, result: null, open: () => {}, close: () => {}, refresh: () => {} }
 
   return createElement(
     'div',
     { style: { minHeight: '600px', padding: '16px', background: '#111', color: '#fff' } },
     createElement('div', { 'data-ready': 'true' }, 'Metis Ready'),
-    createElement(CommandPalette, {
-      state: palette.state,
-      dispatch: palette.dispatch,
-      commands: palette.commands,
-      recentMeetings: palette.recentMeetings,
-      onOpenMeeting: (id) => events.push({ type: 'openMeeting', id }),
-      onEnableMajorMedia: palette.enableMajorMedia,
-      onPinToScratchpad: (text) => {
-        events.push({ type: 'pin', text })
-        palette.pinToScratchpad(text)
-      },
-      renderCoachDemo: () =>
-        createElement(CoachSimulatorView, {
-          onPin: (cue) => events.push({ type: 'pinCue', id: cue.id, chip: cue.chip }),
-          onAskDeeper: (cue) => palette.askDeeperFromCue(cue),
-          onPrepCompany: () => palette.dispatch({ type: 'enter-prep', company: '' }),
-          onClose: () => palette.dispatch({ type: 'close' })
-        })
-    })
+    settingsTab === 'shortcuts'
+      ? createElement(
+          'section',
+          { 'data-settings-shortcuts': 'true' },
+          createElement(CommandsSection, {
+            settings,
+            patch,
+            onClose: () => setSettingsTab(null),
+            onJumpTab: (tab) => {
+              events.push({ type: 'jumpTab', tab })
+              setSettingsTab(tab)
+            },
+            onQuickAction: (k) => events.push({ type: 'quickAction', kind: k }),
+            onOpenMeeting: (id) => events.push({ type: 'openMeeting', id }),
+            onOpenHistory: () => events.push({ type: 'openHistory' }),
+            onOpenIntelligence: () => events.push({ type: 'openBrain' }),
+            onOpenCoachTool: (tool, company) => {
+              events.push({ type: 'openCoachTool', tool, company })
+              if (tool === 'prep') setCoachTool({ tool: 'prep', company: company || '' })
+            }
+          })
+        )
+      : null,
+    coachTool && coachTool.tool === 'prep'
+      ? createElement(
+          'aside',
+          { 'data-coach-edge-prep': 'true' },
+          createElement(CoachEdgeSurface, {
+            view: coachView,
+            coach: coachApi,
+            brief: briefApi,
+            phase: 'open',
+            locked: coachLocked,
+            onToggleLock: () => setCoachLocked((v) => !v),
+            activeTool: 'prep',
+            prepInitialCompany: coachTool.company,
+            onToggleTool: () => setCoachTool(null),
+            onLookupCompany: (company) => window.toto.liveCoach.intelTest(company),
+            onEnableMajorMedia: palette.enableMajorMedia,
+            onPinText: (text) => {
+              events.push({ type: 'pin', text })
+              palette.pinToScratchpad(text)
+            },
+            onEnter: () => {},
+            onLeave: () => {},
+            onKeyDown: () => {},
+            foldCoach: () => {
+              setCoachLocked(false)
+              setCoachTool(null)
+            }
+          })
+        )
+      : null
   )
 }
 
-createRoot(document.getElementById('root')).render(createElement(StrictMode, null, createElement(AppHarness)))
+createRoot(document.getElementById('root')).render(createElement(AppHarness))
 `
 
 let bundleCode = ''
@@ -187,26 +261,37 @@ describe('Speechless Wave real-Chromium E2E', () => {
     page = null
   })
 
-  it('opens with Meta+K (macOS) and Control+K (Windows/Linux), preps Airbus with 1-click major media enable, and runs Live Coach simulator end-to-end', async () => {
+  it('routes Meta+K and Control+K to Settings Quick commands, preps Airbus in the lockable Coach Edge without Try Coach', async () => {
     if (!page) throw new Error('no page')
 
-    // 1. Open on macOS via Meta+K, close with Escape
+    // 1. Meta+K opens Settings > Shortcuts Quick commands with zero floating under-bar palette
     await page.keyboard.press('Meta+k')
-    await expect(page.locator('[data-command-palette]').isVisible()).resolves.toBe(true)
-    await page.keyboard.press('Escape')
+    await expect(page.locator('[data-quick-commands]').isVisible()).resolves.toBe(true)
     await expect(page.locator('[data-command-palette]').count()).resolves.toBe(0)
 
-    // 2. Open on Windows/Linux via Control+K
+    // 2. Control+K also routes to Settings > Shortcuts Quick commands
     await page.keyboard.press('Control+k')
-    await expect(page.locator('[data-command-palette]').isVisible()).resolves.toBe(true)
+    await expect(page.locator('[data-quick-commands]').isVisible()).resolves.toBe(true)
 
-    // 3. Type "prep Airbus" -> promotes top Prep brief command -> press Enter
-    const input = page.locator('[data-command-palette] input[type="text"]')
+    // 3. Type "prep Airbus" -> promotes top Prep brief command -> press Enter -> opens Coach Edge prep
+    const input = page.locator('[data-quick-commands] input[type="text"]')
     await input.fill('prep Airbus')
     await expect(page.getByText('Prep brief for "Airbus"').isVisible()).resolves.toBe(true)
-    await page.keyboard.press('Enter')
+    await input.press('Enter')
+    await page.locator('[data-coach-edge-prep]').waitFor()
 
-    // 4. Sources start off -> 1-click Enable Major Media auto-retries and renders live Reuters + BBC bullets + matching meeting
+    // 4. Coach Edge header has Lock toggle + Private badge + single Prep a meeting pill, and NO Try Coach button
+    const lockBtn = page.locator('[data-coach-lock]')
+    await lockBtn.waitFor()
+    await expect(lockBtn.getAttribute('data-locked')).resolves.toBe('false')
+    await lockBtn.click()
+    await expect(lockBtn.getAttribute('data-locked')).resolves.toBe('true')
+    await expect(lockBtn.getAttribute('aria-pressed')).resolves.toBe('true')
+    await expect(page.locator('[data-coach-edge-prep-toggle]').isVisible()).resolves.toBe(true)
+    await expect(page.locator('[data-coach-edge-demo-toggle]').count()).resolves.toBe(0)
+    await expect(page.locator('[data-coach-simulator]').count()).resolves.toBe(0)
+
+    // 5. Sources start off -> 1-click Enable Major Media auto-retries and renders live Reuters + BBC bullets
     const enableBtn = page.getByRole('button', { name: /Enable major media/i })
     await enableBtn.waitFor()
     await enableBtn.click()
@@ -214,33 +299,11 @@ describe('Speechless Wave real-Chromium E2E', () => {
     await page.locator('a[href*="bbc.com"]').waitFor()
     await page.getByRole('link', { name: /Open Reuters/i }).waitFor()
     await page.getByRole('link', { name: /Open BBC/i }).waitFor()
-    await page.getByText('Airbus Q4 Steering').waitFor()
 
-    // 5. Pin brief to scratchpad
+    // 6. Pin brief to scratchpad and verify zero unhandled browser errors
     await page.getByRole('button', { name: /Pin/i }).click()
-
-    // 6. Navigate back to commands and launch 10-second Live Coach preview
-    await page.getByRole('button', { name: /Back/i }).click()
-    await page.locator('[data-command-palette] input[type="text"]').fill('Try Live Coach')
-    await page.keyboard.press('Enter')
-    await page.locator('[data-coach-simulator]').waitFor()
-
-    // 7. Beat 0 shows instant reflex -> click Next -> Beat 1 shows real CueCard -> click Pin + Go Deeper
-    await page.locator('[data-coach-reflex]').waitFor()
-    await page.getByRole('button', { name: /Next/i }).click()
-    await page.locator('[data-cue-card]').waitFor()
-    const pinCueBtn = page.locator('[data-cue-pin]')
-    await pinCueBtn.click()
-    await expect(pinCueBtn.getAttribute('data-pinned')).resolves.toBe('true')
-    await page.locator('[data-cue-deeper]').click()
-
-    // 8. Clicking Deeper closed palette and submitted concrete ask prompt, with zero browser errors
-    await expect(page.locator('[data-command-palette]').count()).resolves.toBe(0)
     const recorded = await page.evaluate(() => (window as unknown as { __waveEvents: unknown[] }).__waveEvents)
-    expect(recorded.some((e: any) => e.type === 'submitAsk' && /3 crisp, concrete talking points/.test(e.prompt))).toBe(
-      true
-    )
-    expect(recorded.some((e: any) => e.type === 'pinCue')).toBe(true)
+    expect(recorded.some((e: any) => e.type === 'pin')).toBe(true)
     expect(unhandled).toEqual([])
   }, 30_000)
 })

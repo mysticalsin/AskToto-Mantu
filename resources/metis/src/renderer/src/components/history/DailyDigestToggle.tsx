@@ -9,24 +9,36 @@ export function DailyDigestToggle(): JSX.Element {
   const [digest, setDigest] = useState<DailyDigestSummary | null>(null)
   const [loading, setLoading] = useState(false)
 
+  const loadDigest = useCallback(async () => {
+    const api = window.toto?.meetingWorkflows
+    if (!api || typeof api.getDailyDigest !== 'function') {
+      setDigest(null)
+      setLoading(false)
+      return
+    }
+    setLoading(true)
+    try {
+      const next = await api.getDailyDigest()
+      setDigest(next ?? null)
+    } catch {
+      setDigest(null)
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
   const toggle = useCallback(async () => {
     if (open) {
       setOpen(false)
       return
     }
     setOpen(true)
-    const api = window.toto?.meetingWorkflows
-    if (!api) return
-    setLoading(true)
-    try {
-      const next = await api.getDailyDigest()
-      setDigest(next)
-    } catch {
-      setDigest(null)
-    } finally {
-      setLoading(false)
-    }
-  }, [open])
+    await loadDigest()
+  }, [open, loadDigest])
+
+  const handleVoiceMemoSaved = useCallback(() => {
+    if (open) void loadDigest()
+  }, [open, loadDigest])
 
   return (
     <div className="mb-2">
@@ -41,7 +53,7 @@ export function DailyDigestToggle(): JSX.Element {
           <span>Today&apos;s Digest</span>
           {open ? <ChevronUp size={12} aria-hidden="true" /> : <ChevronDown size={12} aria-hidden="true" />}
         </button>
-        <ConnectedQuickVoiceMemo />
+        <ConnectedQuickVoiceMemo onSaved={handleVoiceMemoSaved} />
       </div>
       {open && (
         <div className="mt-2">
@@ -51,7 +63,18 @@ export function DailyDigestToggle(): JSX.Element {
             </div>
           ) : digest ? (
             <DailyDigestPanel digest={digest} />
-          ) : null}
+          ) : (
+            <div className="flex items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash-quiet)] px-3 py-2 text-[11.5px] text-[color:var(--color-ink-3)]">
+              <span>Could not load today&apos;s digest.</span>
+              <button
+                type="button"
+                onClick={() => void loadDigest()}
+                className="no-drag focus-ring rounded-[var(--radius-sm)] border border-[var(--color-hair)] bg-[var(--color-chip-wash)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-ink-2)] transition-colors hover:bg-[var(--color-re-fill-10)] hover:text-[color:var(--color-ink)]"
+              >
+                Retry
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

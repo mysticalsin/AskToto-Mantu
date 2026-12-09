@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, Copy, Pin, Plus, Sparkles, X } from 'lucide-react'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import { CUE_TTL_MS, type CoachCue, type CueType } from '@shared/live-coach/types'
+import { accelLabel } from '../../lib/keys'
 
 const BUTTON =
-  'no-drag cl-focus inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] font-medium'
+  'no-drag cl-focus inline-flex min-h-[28px] shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[12px] font-medium'
 
 const COPIED_RESET_MS = 1_500
 const PINNED_RESET_MS = 1_500
@@ -224,12 +225,12 @@ function card(
           onDone()
         }
       }}
-      className="coach-cue-card no-drag cl-focus fade-up glass-strong relative flex flex-col gap-3 overflow-hidden rounded-[14px] px-4 py-3.5"
+      className="coach-cue-card no-drag cl-focus fade-up glass-strong relative flex flex-col gap-2 overflow-hidden rounded-[12px] px-3 py-2.5"
     >
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 items-center gap-1.5">
         <span
           data-cue-chip
-          className="coach-cue-chip w-fit shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium tracking-wide"
+          className="coach-cue-chip w-fit shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium tracking-wide"
         >
           {cue.chip}
         </span>
@@ -249,26 +250,26 @@ function card(
           aria-label={LIVE_COACH_COPY.copyCue.label}
           title={LIVE_COACH_COPY.copyCue.label}
           onClick={onCopy}
-          className="coach-cue-copy no-drag cl-focus ml-auto inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium"
+          className="coach-cue-copy no-drag cl-focus ml-auto inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
         >
           {copied ? (
             <>
-              <Check size={12} aria-hidden="true" />
+              <Check size={11} aria-hidden="true" />
               <span>{LIVE_COACH_COPY.copyCue.copied}</span>
             </>
           ) : (
-            <Copy size={12} aria-hidden="true" />
+            <Copy size={11} aria-hidden="true" />
           )}
         </button>
       </div>
-      <p className="font-serif text-[15px] italic leading-snug text-[color:var(--color-ink)]">{`“${cue.say}”`}</p>
+      <p className="font-serif text-[14px] italic leading-snug text-[color:var(--color-ink)]">{`“${cue.say}”`}</p>
       <p className="text-[12px] leading-snug text-[color:var(--color-ink-2)]">{cue.why}</p>
       {action && (
-        <p className="text-[13px] leading-snug text-[color:var(--color-ink)]" data-cue-action-preview>
+        <p className="text-[12.5px] leading-snug text-[color:var(--color-ink)]" data-cue-action-preview>
           {action.preview}
         </p>
       )}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex items-center gap-1.5">
         {action ? (
           onAction && (
             <button
@@ -276,7 +277,7 @@ function card(
               onClick={onAction}
               className={`${BUTTON} bg-[var(--cl-primary)] text-white hover:opacity-90`}
             >
-              <Plus size={15} aria-hidden="true" />
+              <Plus size={13} aria-hidden="true" />
               {LIVE_COACH_COPY.sources.actionButton.replace('{label}', () => action.connectionLabel)}
             </button>
           )
@@ -287,14 +288,14 @@ function card(
             onClick={onDone}
             className={`${BUTTON} bg-[var(--cl-primary)] text-white hover:opacity-90`}
           >
-            <Check size={15} aria-hidden="true" />
+            <Check size={13} aria-hidden="true" />
             {LIVE_COACH_COPY.buttons.done}
             <kbd
               aria-hidden="true"
               data-cue-kbd
-              className="coach-cue-kbd ml-0.5 rounded px-1.5 py-0.5 font-sans text-[11px] leading-none"
+              className="coach-cue-kbd ml-0.5 rounded px-1 py-0.5 font-sans text-[10px] leading-none"
             >
-              ↵
+              {accelLabel('Return')}
             </kbd>
           </button>
         )}
@@ -304,18 +305,18 @@ function card(
           onClick={onNotUseful}
           className={`${BUTTON} bg-white/10 text-[color:var(--color-ink)] hover:bg-white/15`}
         >
-          <X size={15} aria-hidden="true" />
+          <X size={13} aria-hidden="true" />
           {LIVE_COACH_COPY.buttons.notUseful}
           <kbd
             aria-hidden="true"
             data-cue-kbd
-            className="coach-cue-kbd ml-0.5 rounded px-1.5 py-0.5 font-sans text-[11px] leading-none"
+            className="coach-cue-kbd ml-0.5 rounded px-1 py-0.5 font-sans text-[10px] leading-none"
           >
             Esc
           </kbd>
         </button>
         {(onPinClick || onAskDeeper) && (
-          <div className="ml-auto flex items-center gap-1.5">
+          <div className="ml-auto flex shrink-0 items-center gap-1">
             {onPinClick && (
               <button
                 type="button"
@@ -324,7 +325,7 @@ function card(
                 aria-label={LIVE_COACH_COPY.pinCue.label}
                 title={LIVE_COACH_COPY.pinCue.label}
                 onClick={onPinClick}
-                className={`coach-cue-copy no-drag cl-focus inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium ${
+                className={`coach-cue-copy no-drag cl-focus inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium ${
                   pinned
                     ? 'border-[color-mix(in_srgb,var(--color-success)_45%,transparent)] bg-[var(--color-success-soft)] text-[var(--color-success)]'
                     : ''
@@ -332,12 +333,12 @@ function card(
               >
                 {pinned ? (
                   <>
-                    <Check size={12} aria-hidden="true" />
+                    <Check size={11} aria-hidden="true" />
                     <span>{LIVE_COACH_COPY.pinCue.pinned}</span>
                   </>
                 ) : (
                   <>
-                    <Pin size={12} aria-hidden="true" />
+                    <Pin size={11} aria-hidden="true" />
                     <span>Pin</span>
                   </>
                 )}
@@ -353,9 +354,9 @@ function card(
                   e?.stopPropagation?.()
                   onAskDeeper(cue)
                 }}
-                className="coach-cue-copy no-drag cl-focus inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium"
+                className="coach-cue-copy no-drag cl-focus inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium"
               >
-                <Sparkles size={12} aria-hidden="true" />
+                <Sparkles size={11} aria-hidden="true" />
                 <span>Deeper</span>
               </button>
             )}

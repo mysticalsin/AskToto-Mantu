@@ -43,7 +43,7 @@ describe('coach display edge', () => {
     expect(shut.width).toBe(RIGHT_EDGE_HANDLE.width)
     expect(shut.height).toBe(RIGHT_EDGE_HANDLE.height)
     expect(shut.x + shut.width).toBe(WORK.x + WORK.width)
-    expect(open.width).toBe(344)
+    expect(open.width).toBe(420)
     expect(open.height).toBe(184)
     expect(WORK.x + WORK.width - (open.x + open.width)).toBe(12)
     expect(open.y).toBe(cardTop(WORK, anchor, open.height))
@@ -55,7 +55,7 @@ describe('coach display edge', () => {
 
   it('ceils the open height to 8 px and clamps it, including on a display with a negative origin', () => {
     expect(coachEdgeRect(WORK, true, 50).height).toBe(136)
-    expect(coachEdgeRect(WORK, true, 900).height).toBe(460)
+    expect(coachEdgeRect(WORK, true, 900).height).toBe(752)
     expect(coachEdgeRect(WORK, true, Number.NaN).height).toBe(320)
     expect(coachEdgeRect(WORK, true, Number.POSITIVE_INFINITY).height).toBe(320)
     expect(coachEdgeRect(WORK, true).height).toBe(320)
@@ -65,8 +65,9 @@ describe('coach display edge', () => {
     expect(slim.x + slim.width).toBeLessThanOrEqual(narrow.x + narrow.width)
     const top = { x: -70, y: -1055, width: 1920, height: 1055 }
     const raised = coachEdgeRect(top, true, 180)
-    expect(raised.width).toBe(344)
+    expect(raised.width).toBe(420)
     expect(raised.height).toBe(184)
+    expect(coachEdgeRect(top, true, 1200).height).toBe(960)
     expect(top.x + top.width - (raised.x + raised.width)).toBe(12)
     expect(raised.x).toBeGreaterThanOrEqual(top.x)
     expect(raised.y).toBeGreaterThanOrEqual(top.y)
@@ -74,6 +75,7 @@ describe('coach display edge', () => {
     expect(raised.y + raised.height).toBeLessThanOrEqual(top.y + top.height)
     const short = { x: 0, y: 0, width: 800, height: 100 }
     const fitted = coachEdgeRect(short, true, 400)
+    expect(fitted.height).toBe(52)
     expect(fitted.y).toBeGreaterThanOrEqual(short.y)
     expect(fitted.y + fitted.height).toBeLessThanOrEqual(short.y + short.height)
   })
@@ -90,7 +92,7 @@ describe('coach display edge', () => {
     expect(coachEdgeContentHeight(184, 180)).toBeNull()
     expect(coachEdgeContentHeight(190, 180)).toBe(192)
     expect(coachEdgeContentHeight(50, null)).toBe(136)
-    expect(coachEdgeContentHeight(900, null)).toBe(460)
+    expect(coachEdgeContentHeight(1200, null)).toBe(960)
     expect(coachEdgeContentHeight(Number.NaN, null)).toBeNull()
     expect(coachEdgeContentHeight(0, null)).toBeNull()
     expect(coachEdgeContentHeight(-4, null)).toBeNull()
@@ -132,6 +134,10 @@ describe('coach display edge', () => {
     expect(isCoachEdgeAction('hover-pause')).toBe(true)
     expect(isCoachEdgeAction('hover-resume')).toBe(true)
     expect(isCoachEdgeAction('nudge-now')).toBe(true)
+    expect(isCoachEdgeAction({ type: 'prep-company', company: 'Airbus', seq: 2 })).toBe(true)
+    expect(isCoachEdgeAction({ type: 'prep-company', company: 'Airbus', seq: -1 })).toBe(false)
+    expect(isCoachEdgeAction({ type: 'ask-deeper', say: 'Ask about timeline.', chip: 'Counter', citation: 'BBC, 8 Dec' })).toBe(true)
+    expect(isCoachEdgeAction({ type: 'ask-deeper', say: '   ' })).toBe(false)
   })
 })
 

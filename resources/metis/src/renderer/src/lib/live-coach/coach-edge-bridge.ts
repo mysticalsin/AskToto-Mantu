@@ -21,6 +21,7 @@ export function coachEdgeView(input: {
   prep?: CoachEdgePrepState | null
   openTool?: 'prep' | 'demo' | null
   openToolSeq?: number
+  openToolCompany?: string | null
 }): CoachEdgeView {
   const { coach, brief } = input
   return {
@@ -39,12 +40,20 @@ export function coachEdgeView(input: {
     reflex: coach.reflex ?? null,
     ...(input.prep ? { prep: input.prep } : {}),
     ...(input.openTool ? { openTool: input.openTool } : {}),
-    ...(input.openToolSeq !== undefined ? { openToolSeq: input.openToolSeq } : {})
+    ...(input.openToolSeq !== undefined ? { openToolSeq: input.openToolSeq } : {}),
+    ...(input.openToolCompany ? { openToolCompany: input.openToolCompany } : {})
   }
 }
 
 /** What the view looks like when the coach is off. Published once, on the switch going off. */
 export const coachEdgeOff = (): typeof COACH_EDGE_OFF => COACH_EDGE_OFF
+
+export interface CoachEdgeDeeperPayload {
+  say: string
+  chip?: string
+  citation?: string
+  why?: string
+}
 
 export interface CoachEdgeHandlers {
   coach: Pick<
@@ -53,8 +62,8 @@ export interface CoachEdgeHandlers {
   >
   brief: Pick<CoachBriefApi, 'open' | 'close' | 'refresh'>
   hideIt(): void
-  askDeeper?(): void
-  prepCompany?(company: string): void
+  askDeeper?(payload?: CoachEdgeDeeperPayload): void
+  prepCompany?(company: string, seq?: number): void
   prepEnableMedia?(): void
   prepClear?(): void
 }
@@ -63,7 +72,19 @@ export interface CoachEdgeHandlers {
 export function applyCoachEdgeAction(action: unknown, h: CoachEdgeHandlers): void {
   if (!isCoachEdgeAction(action)) return
   if (typeof action === 'object') {
-    h.prepCompany?.(action.company.trim())
+    if (action.type === 'prep-company') {
+      h.prepCompany?.(action.company.trim(), action.seq)
+      return
+    }
+    if (action.type === 'ask-deeper') {
+      h.askDeeper?.({
+        say: action.say.trim(),
+        ...(action.chip ? { chip: action.chip } : {}),
+        ...(action.citation ? { citation: action.citation } : {}),
+        ...(action.why ? { why: action.why } : {})
+      })
+      return
+    }
     return
   }
   const run: Record<CoachEdgeActionToken, () => void> = {

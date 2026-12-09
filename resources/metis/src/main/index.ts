@@ -290,11 +290,11 @@ import {
   applySettingsSurfaceChrome,
   fitSettingsSurface,
   openOverlaySettingsSurface,
-  revealOverlaySurface,
-  skipUnchangedChrome
+  revealOverlaySurface, skipUnchangedChrome
 } from './island/overlay-surface'
 import { createOverlayRevealLog, type OverlayTransitionCause } from './island/overlay-reveal-log'
-import { OVERLAY_REST_BACKGROUND, SETTINGS_WINDOW_MIN, settingsContentHeight } from '@shared/settings-bounds'
+import { OVERLAY_REST_BACKGROUND, SETTINGS_WINDOW_MIN, settingsOpenedHeight } from '@shared/settings-bounds'
+import { COACH_EDGE_SYNC_CP_EVENT } from '@shared/coach-edge'
 import { windowPolicy } from '@shared/window-layering'
 import { ONBOARDING_AUDIO_LOCK_EVENT } from '@shared/onboarding-audio'
 import { createRightEdgeAnchors } from './island/right-edge-anchor'
@@ -2964,7 +2964,8 @@ function currentOverlayAppWindow(transparent = overlayWindowTransparent): Return
 function applyOverlayAlwaysOnTop(w: BrowserWindow): void {
   if (!currentOverlayAppWindow().pinnedOnTop) return void lowerOverlayWindow(w)
   try {
-    w.setAlwaysOnTop(true, 'screen-saver', windowPolicy('overlay').relativeLevel ?? 0)
+    if (w === win) win.setAlwaysOnTop(true, 'screen-saver', windowPolicy('overlay').relativeLevel ?? 0)
+    else w.setAlwaysOnTop(true, 'screen-saver', windowPolicy('overlay').relativeLevel ?? 0)
     pinWindowOnAllWorkspaces(w)
   } catch { /* headless / already destroyed */ }
 }
@@ -3431,19 +3432,8 @@ function resizeTo(height: number): void {
     applyExclusiveOnboardingStage(win)
     return
   }
-  // MQA-286 — Settings hug reports ~325px. Never keep park / bar height while Settings is open.
-  // Circle rest must not take this branch: settingsSurfaceOpen leftover + isMinimized was the
-  // 880×1017 gray Settings sheet under the Ask bar.
-  if (settingsSurfaceOpen() && !isMinimized()) {
-    const display = screen.getDisplayMatching(win.getBounds())
-    const open = settingsOpenRect(getDisplayMetrics(display), ISLAND_TOP_MARGIN)
-    const rect = fitSettingsSurface(open, display.workArea.height, BAR_MIN_HEIGHT, settingsContentHeight(height))
-    currentWidth = SETTINGS_WINDOW_MIN.width
-    const b = win.getBounds()
-    if (b.width === rect.width && b.height === rect.height && b.y === rect.y) return
-    win.setBounds(rect, false)
-    return
-  }
+  // Settings bounds are owned exclusively by applySettingsSurface(); skip renderer auto-resize churn.
+  if (settingsSurfaceOpen() && !isMinimized()) return
   const display = screen.getDisplayMatching(win.getBounds())
   const layout = liveOverlayLayout()
   const placement = resolvedOverlayPlacementForDisplay(display)
@@ -4051,11 +4041,7 @@ function restoreBarWidth(): void {
   cancelOverlayLeavePark()
   applyOverlayChrome({ type: 'reveal' })
   applyHideClickThrough()
-  try {
-    win.setAlwaysOnTop(true, 'screen-saver', windowPolicy('overlay').relativeLevel ?? 0)
-  } catch {
-    /* headless */
-  }
+  applyOverlayAlwaysOnTop(win)
   const display = screen.getDisplayMatching(win.getBounds())
   const b = win.getBounds()
   const layout = liveOverlayLayout()
@@ -4073,11 +4059,12 @@ function restoreBarWidth(): void {
       : rememberBarContentHeight(Math.max(lastBarHeight, BAR_HEIGHT), BAR_IDLE_HEIGHT_PX)
     if (isSettingsTallHeight(revealedHeight))
       revealedHeight = overlayUsesHover(layout) ? ASK_REVEAL_MIN_HEIGHT_PX : BAR_IDLE_HEIGHT_PX
-    const wasBarWidth = currentWidth === BAR_WIDTH
-    currentWidth = BAR_WIDTH
+    const barWidth = Math.min(BAR_WIDTH, Math.max(320, display.workArea.width - 16))
+    const wasBarWidth = currentWidth === barWidth
+    currentWidth = barWidth
     const y = resizeTopFor(display, liveOverlayLayout(), false, revealedHeight)
-    const x = wasBarWidth ? b.x : recenterXForWidth(b.x, b.width, BAR_WIDTH, display.workArea, 0)
-    next = { x, y, width: BAR_WIDTH, height: revealedHeight }
+    const x = wasBarWidth ? b.x : recenterXForWidth(b.x, b.width, barWidth, display.workArea, 0)
+    next = { x, y, width: barWidth, height: revealedHeight }
   }
   setCoachOverlayVisible(true)
   revealOverlaySurface(win, next, applyOverlaySurfaceChrome)
@@ -4114,18 +4101,13 @@ function repairOverlayBoundsForReveal(): void {
 function applySettingsSurface(): void {
   if (!win || win.isDestroyed() || exclusiveStageLive()) return
   applyOverlayChrome({ type: 'open-settings' })
-  currentWidth = SETTINGS_WINDOW_MIN.width
   const display = screen.getDisplayMatching(win.getBounds())
-  const rect = fitSettingsSurface(
-    settingsOpenRect(getDisplayMetrics(display), ISLAND_TOP_MARGIN),
-    display.workArea.height,
-    BAR_MIN_HEIGHT
-  )
-  try {
-    win.setMinimumSize(rect.width, rect.height)
-  } catch {
-    /* headless */
+  const base = fitSettingsSurface(settingsOpenRect(getDisplayMetrics(display), ISLAND_TOP_MARGIN), display.workArea.height, BAR_MIN_HEIGHT)
+  const rect = {
+    ...base,
+    height: settingsOpenedHeight(960, base.height, Math.max(base.height, display.workArea.height - 48))
   }
+  currentWidth = rect.width
   openOverlaySettingsSurface(win, rect, applyOverlaySurfaceChrome, display.workArea.height)
   applyHideClickThrough()
 }
@@ -4324,7 +4306,7 @@ function showForExclusiveOnboarding(w: BrowserWindow): void {
   presentExclusiveOnboarding(w, () => { w.show(); w.focus() }, () => {
     const display = screen.getDisplayMatching(w.getBounds())
     reconcileExclusiveOnboardingBounds(w, display)
-    return exclusiveOnboardingBounds(display.bounds, display.workArea)
+    return exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
   })
 }
 
@@ -5460,7 +5442,7 @@ function registerIpc(): void {
     if (lastAppliedManagedSnapshot !== null && managedSnap !== lastAppliedManagedSnapshot) {
       win?.setContentProtection(contentProtectionOn())
       syncIntelContentProtection() // keep the dashboard window's Private View in lockstep with the overlay
-      syncCoachContentProtection() // coach Private View tracks the overlay
+      syncCoachContentProtection(); process.emit(COACH_EDGE_SYNC_CP_EVENT as never) // coach Private View tracks the overlay
       registerShortcuts()
       rebuildTrayMenu()
     }
@@ -5822,15 +5804,14 @@ function registerIpc(): void {
     }
     win?.setContentProtection(contentProtectionOn())
     syncIntelContentProtection() // keep the dashboard window's Private View in lockstep with the overlay
-    syncCoachContentProtection() // coach Private View tracks the overlay
+    syncCoachContentProtection(); process.emit(COACH_EDGE_SYNC_CP_EVENT as never) // coach Private View tracks the overlay
     // Only reconfigure the OS login item when that setting actually changed. Calling it on every
     // unrelated save is wasteful and, on unsigned/dev builds, logs a noisy "Operation not permitted".
     // The cache is re-read from the OS after the write, so a refused login item never shows as on (HIG).
     if ('launchAtLogin' in p) applyLoginItem(next.launchAtLogin, refreshLoginItemOpenAtLoginCache)
     if ('keepOnTop' in p && win && !win.isDestroyed()) applyOverlayAlwaysOnTop(win)
-    // Shortcuts may have changed — re-register from the new settings, then rebuild the tray menu so its
-    // accelerator labels reflect the new bindings instead of the ones baked in at createTray() boot time.
-    registerShortcuts()
+    // Only re-register global shortcuts when shortcuts changed; unregisterAll drops active dictation Escape.
+    if ('shortcuts' in p) registerShortcuts()
     rebuildTrayMenu()
     if (cur.operatorUrl !== next.operatorUrl || cur.operatorIngestSecret !== next.operatorIngestSecret) {
       startOperatorRuntime(() => getSettings(), operatorRuntimeHooks())

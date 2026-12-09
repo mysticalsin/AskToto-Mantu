@@ -19,6 +19,7 @@
 @import './styles/voice-actions.css';
 @import './styles/task-cards.css';
 @import './styles/coach-card.css';
+@import './styles/luxury-motion.css';
 
 /* streamdown styles itself with Tailwind utilities — Tailwind v4 must scan its dist to emit them */
 @source "../../../node_modules/streamdown/dist";

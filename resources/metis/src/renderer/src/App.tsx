@@ -27,7 +27,8 @@ import {
   Review,
   Settings,
 } from './lib/lazy-views'
-import { useLazyViewWarmup, useViewIntentPreload } from './lib/lazy-views'
+import { preloadView, useLazyViewWarmup, useViewIntentPreload } from './lib/lazy-views'
+import type { CoachEdgeToolRequest } from './components/live-coach/CoachEdgePublisher'
 import { installDecorativeMotionGate } from './lib/decorative-motion'
 import { isOnboardingBoot } from './lib/onboarding-boot'
 import { settleCompletedOnboardingCompositor } from './lib/idle-compositor'
@@ -240,7 +241,6 @@ export function App(): JSX.Element {
     refresh
   })
 
-
   const ask = useAsk() // answer view + recap
   const suggest = useAsk() // live copilot card
   // MQA-269 (retires the MQA-053/MQA-059 force-refetch that lived here): provider health no longer re-fetches
@@ -303,7 +303,9 @@ export function App(): JSX.Element {
   // synchronous lane: a cold chunk would suspend DURING sync input and throw #426 (error boundary, seen on first
   // "Start listening"). Fix: view switches are transitions, so the old view stays up until the chunk mounts.
   // setView keeps a stable identity and records History transitions.
-  const [view, setViewNow, setViewRaw] = useTransitionView(initialViewFromLaunch)
+  const [view, setViewNow, setViewRaw] = useTransitionView(() =>
+    DEMO === 'settings' ? 'settings' : initialViewFromLaunch()
+  )
   // Leaving Review is recorded when requested: the exit animation and the transition delay the commit.
   const [setView, afterSurfaceExit] = useSurfaceExitView(view, setViewNow, undefined, (from, to) => {
     if (from === 'review' && to !== 'review') advanceMeetingSession(meetingSessionRef, 'leave')
@@ -363,9 +365,11 @@ export function App(): JSX.Element {
   // keeps showing the generated text (recapGenTarget stays set), but without this the refusal was
   // invisible and the user only discovered it on reopening the meeting, by which point it was gone.
   const [recapSaveError, setRecapSaveError] = useState<string | null>(null)
-  // Which Settings tab to open on (e.g. the bar's mode icon → 'personalize', calendar CTA → 'meetings').
   const [settingsInitialTab, setSettingsInitialTab] = useState<OpenTab | undefined>(initialSettingsTabFromLaunch)
-  // Shown as a banner inside Settings — set when we redirect the user there for a specific reason (e.g. no provider configured).
+  const [settingsOpenSeq, setSettingsOpenSeq] = useState(0)
+  const [coachToolReq, setCoachToolReq] = useState<CoachEdgeToolRequest | null>(null)
+  const coachToolSeqRef = useRef(0)
+  const clearCoachToolReq = useCallback(() => setCoachToolReq(null), [])
   const [settingsNotice, setSettingsNotice] = useState<string | undefined>(undefined)
   // Wave 2 failover chip: hide locally the instant the user dismisses, keyed by the event's `at` (a stale poll cannot re-show the same hop).
   const [failoverDismissedAt, setFailoverDismissedAt] = useState(0)
@@ -826,12 +830,14 @@ export function App(): JSX.Element {
   useQuietRelease(listen.listening, settings, suggest)
 
   const openSettings = useCallback((tab?: OpenTab, notice?: string): void => {
-    setSettingsInitialTab(tab) // generic open (no tab) → default tab; callers can target a specific one
+    setSettingsInitialTab(tab)
+    setSettingsOpenSeq((n) => n + 1)
     setSettingsNotice(notice)
     setMinimized(false)
-    void window.toto.minimize(false)
     setView('settings')
     setCollapsed(false)
+    void preloadView('settings')
+    void window.toto.windowMode('settings')
   }, [])
 
   // Hooks above every early return (sign-in wall / onboarding). React #300: the count must not change.
@@ -846,6 +852,23 @@ export function App(): JSX.Element {
     meetingSessionRef, coach, setCaptureError, setCapturing, capturingRef, setScreenCapturedAt,
     setFocusSignal, openSettings, setOperatorGateNotice, ownerKey
   })
+  const openCoachEdgeTool = useCallback((tool: 'prep' | 'demo', company?: string): void => {
+    if (settings?.managedKeys?.includes('liveCoach') && !settings?.liveCoach) {
+      openSettings('modes', 'Live Coach is managed off by your organization.')
+      return
+    }
+    if (!settings?.liveCoach) void patch({ liveCoach: true })
+    setCoachToolReq({ tool, ...(company ? { company } : {}), seq: ++coachToolSeqRef.current })
+  }, [openSettings, patch, settings?.liveCoach, settings?.managedKeys])
+  const submitAskPrompt = useCallback((prompt: string): void => {
+    const q = prompt.trim()
+    if (!q || !requireProvider()) return
+    if (minimized) unminimize()
+    setView('answer')
+    setCollapsed(false)
+    const id = ask.run({ mode: 'answer', prompt: q, inputOrigin: 'user-typed', history: historyRef.current })
+    pendingUserRef.current = { id, q }
+  }, [ask.run, historyRef, minimized, pendingUserRef, requireProvider, setCollapsed, setView, unminimize])
   const clearAnswer = useCallback(() => {
     setDemoDismissed(true)
     clearLiveAnswer()
@@ -1942,52 +1965,25 @@ export function App(): JSX.Element {
   // ITS OWN inputs change, so React bails out of the untouched subtree entirely.
   const settingsBody = useMemo(() => {
     if (!settings) return null
-    // Settings is self-contained (its own rounded panel) — rendered below the bar, NOT inside <Panel>.
     return (
       <Settings
-        refreshSettings={refresh}
-        settings={settings}
-        patch={patch}
-        saveKey={saveKey}
-        recoverEncryptedProfile={recoverEncryptedProfile}
-        clearKey={clearKey}
-        testKey={testKey}
-        initialTab={settingsInitialTab}
-        notice={settingsNotice}
-        onClose={() => setView('answer')}
-        onQuit={quitApp}
-        onLogout={logOut}
-        listening={listen.listening}
-        navigationGuard={navigationGuard}
-        onOpenIntelligence={() => {
-          brainReturnViewRef.current = 'settings'
-          setMinimized(false)
-          setCollapsed(false)
-          setView('brain')
-        }}
-        onOpenHistory={() => {
-          setMinimized(false)
-          setCollapsed(false)
-          setView('history')
-        }}
+        refreshSettings={refresh} settings={settings} patch={patch} saveKey={saveKey}
+        recoverEncryptedProfile={recoverEncryptedProfile} clearKey={clearKey} testKey={testKey}
+        initialTab={settingsInitialTab} initialTabSeq={settingsOpenSeq} notice={settingsNotice}
+        onClose={() => setView('answer')} onQuit={quitApp} onLogout={logOut}
+        listening={listen.listening} navigationGuard={navigationGuard}
+        onOpenIntelligence={() => { brainReturnViewRef.current = 'settings'; setMinimized(false); setCollapsed(false); setView('brain') }}
+        onOpenHistory={() => { setMinimized(false); setCollapsed(false); setView('history') }}
         onOpenMeeting={(file) => void openPastMeeting(file)}
+        onToggleListen={toggleListen} onCapture={capture} onQuickAction={onQuickAction}
+        onToggleStealth={onToggleStealth} onOpenCoachTool={openCoachEdgeTool} onReset={reset}
       />
     )
   }, [
-    settings,
-    refresh,
-    patch,
-    saveKey,
-    recoverEncryptedProfile,
-    clearKey,
-    testKey,
-    settingsInitialTab,
-    settingsNotice,
-    quitApp,
-    logOut,
-    listen.listening,
-    navigationGuard,
-    openPastMeeting
+    settings, refresh, patch, saveKey, recoverEncryptedProfile, clearKey, testKey,
+    settingsInitialTab, settingsOpenSeq, settingsNotice, quitApp, logOut, listen.listening,
+    navigationGuard, openPastMeeting, toggleListen, capture, onQuickAction,
+    onToggleStealth, openCoachEdgeTool, reset
   ])
   const historyBody = useMemo(
     () => (
@@ -2190,7 +2186,7 @@ export function App(): JSX.Element {
   const activeDemoView = demoActive && (DEMO === 'answer' || DEMO === 'copilot' || DEMO === 'history') && view === DEMO
   const body: JSX.Element | null = activeDemoView
     ? demoBody
-    : overlayShowsSettingsSheet(view === 'settings' || DEMO === 'settings' ? 'settings' : view, minimized) && settings
+    : overlayShowsSettingsSheet(view, minimized) && settings
       ? settingsBody
       : view === 'history'
         ? historyBody
@@ -2206,13 +2202,14 @@ export function App(): JSX.Element {
 
   const dismissExternalPreBrief = useCallback(() => setExternalPreBrief(null), [])
   const openExternalPreBriefCoach = useCallback(() => {
+    const company = externalPreBrief?.company?.trim() || ''
     setExternalPreBrief(null)
-    if (coachOn && typeof window.toto?.coachEdge?.open === 'function') {
-      void window.toto.coachEdge.open()
-    } else {
+    if (settings?.managedKeys?.includes('liveCoach') && !settings?.liveCoach) {
       setView('brain')
+      return
     }
-  }, [coachOn, setView])
+    openCoachEdgeTool('prep', company || undefined)
+  }, [externalPreBrief?.company, openCoachEdgeTool, setView, settings?.liveCoach, settings?.managedKeys])
 
   const gateView = renderAppGate({
     licenseEnforced,
@@ -2404,18 +2401,14 @@ export function App(): JSX.Element {
       barBody={barBody}
       meetingStartRef={meetingStartRef}
       meetingPauseRef={meetingPauseRef}
-      onTogglePause={onTogglePause}
-      toggleTranscript={toggleTranscript}
-      collapsed={collapsed}
-      transcriptShown={transcriptShown}
-      capture={capture}
-      openIntelligenceDashboard={openIntelligenceDashboard}
-      spotlightRef={spotlightRef}
-      spotlightRefReady={spotlightRefReady}
-      onBarHistory={onBarHistory}
-      liveError={liveError}
-      onBarSettings={onBarSettings}
-      openRightEdgeReader={openRightEdgeReader}
+      onTogglePause={onTogglePause} toggleTranscript={toggleTranscript}
+      collapsed={collapsed} setCollapsed={setCollapsed} transcriptShown={transcriptShown}
+      capture={capture} openIntelligenceDashboard={openIntelligenceDashboard}
+      spotlightRef={spotlightRef} spotlightRefReady={spotlightRefReady}
+      onBarHistory={onBarHistory} openPastMeeting={openPastMeeting} liveError={liveError}
+      onBarSettings={onBarSettings} openRightEdgeReader={openRightEdgeReader}
+      submitAskPrompt={submitAskPrompt} coachToolReq={coachToolReq}
+      onClearCoachToolReq={clearCoachToolReq} openCoachEdgeTool={openCoachEdgeTool}
       readerDetailErrors={readerDetailErrors}
       rightEdgeCopy={rightEdgeCopy}
       rightEdgeReaderKind={rightEdgeReaderKind}

@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { COACH_EDGE_ACT, COACH_EDGE_IPC, COACH_EDGE_STATE, COACH_EDGE_OFF } from '@shared/coach-edge'
+import {
+  COACH_EDGE_ACT,
+  COACH_EDGE_IPC,
+  COACH_EDGE_OFF,
+  COACH_EDGE_STATE,
+  COACH_EDGE_SYNC_CP_EVENT
+} from '@shared/coach-edge'
 import { readModuleSource } from '../../test-helpers/module-source'
 import { placeWindowOn } from '../display-target'
 
@@ -206,14 +212,26 @@ describe('coach edge window in main', () => {
     expect(created).toHaveLength(0)
   })
 
-  it('takes open, shut and taps only from the edge window itself', () => {
+  it('takes shut and taps only from the edge window, while allowing authorized overlay open', () => {
     handler(overlayEvent, 'state', live)
     created[0]!.readyToShow()
     created[0]!.setBounds.mockClear()
     const edge = { sender: created[0]!.webContents }
     const stranger = { sender: { id: 9 } }
     handler(stranger, 'open', undefined)
+    expect(created[0]!.setBounds).not.toHaveBeenCalled()
+
+    // Authorized overlay (e.g. ExternalPreBriefPopup) can open Coach Edge and notifies the edge renderer.
     handler(overlayEvent, 'open', undefined)
+    expect(authorize).toHaveBeenCalledWith(
+      overlayEvent,
+      expect.objectContaining({ surface: 'coach-edge.open', requireOwner: true, allowedFrames: 'main-window-top' })
+    )
+    expect(created[0]!.setBounds).toHaveBeenCalledTimes(process.platform === 'win32' ? 2 : 1)
+    expect(created[0]!.sent.at(-1)).toEqual([COACH_EDGE_STATE, expect.objectContaining({ openRequestSeq: 1 })])
+
+    created[0]!.setBounds.mockClear()
+    handler(overlayEvent, 'shut', undefined)
     expect(created[0]!.setBounds).not.toHaveBeenCalled()
     handler(edge, 'open', undefined)
     handler(edge, 'shut', undefined)
@@ -232,7 +250,7 @@ describe('coach edge window in main', () => {
     handler(stranger, 'open', 220)
     expect(win.bounds.height).toBe(72)
     handler(edge, 'open', 220)
-    expect(win.bounds.width).toBe(344)
+    expect(win.bounds.width).toBe(420)
     expect(win.bounds.height).toBe(224)
     const area = BUILT_IN.workArea
     expect(area.x + area.width - (win.bounds.x + win.bounds.width)).toBe(12)
@@ -540,5 +558,34 @@ describe('coach edge window first show and display changes (F11)', () => {
     const wiring = readModuleSource(__dirname, '../lifecycle/live-coach-wiring').text
     expect(wiring).toContain('signedIn: () => authStatus().signedIn')
     expect(wiring).not.toContain('signedIn: () => requireAuth()')
+  })
+
+  it('syncContentProtection immediately updates setContentProtection and pushes updated badge state to the coach renderer', () => {
+    let local!: Handler
+    const handle = registerCoachEdgeIpc({
+      ipcMain: { handle: vi.fn((_c: string, fn: Handler) => void (local = fn)), removeHandler: vi.fn() } as never,
+      authorizeSender: vi.fn() as never
+    })
+    settings = { contentProtection: false, onboardingDone: true }
+    local(overlayEvent, 'state', { ...live, contentProtection: false })
+    const win = created.at(-1)!
+    expect(win.protection).toBe(false)
+    win.sent.length = 0
+
+    // Turning Eye back to Invisible immediately updates native protection and pushes contentProtection: true.
+    settings = { contentProtection: true, onboardingDone: true }
+    handle.syncContentProtection()
+    expect(win.protection).toBe(true)
+    expect(win.sent.at(-1)).toEqual([COACH_EDGE_STATE, expect.objectContaining({ contentProtection: true })])
+
+    // Main-process sync event triggers the exact same immediate sync in reverse.
+    win.sent.length = 0
+    settings = { contentProtection: false, onboardingDone: true }
+    process.emit(COACH_EDGE_SYNC_CP_EVENT as never)
+    expect(win.protection).toBe(false)
+    expect(win.sent.at(-1)).toEqual([COACH_EDGE_STATE, expect.objectContaining({ contentProtection: false })])
+
+    handle.dispose()
+    expect(win.destroyed).toBe(true)
   })
 })

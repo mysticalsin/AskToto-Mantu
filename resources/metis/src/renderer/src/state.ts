@@ -30,29 +30,11 @@ export function uid(): string {
   return Math.random().toString(36).slice(2) + Date.now().toString(36)
 }
 
-// SHRINK is committed in two stages (see measureAndPush's shrink branch) — both cancelled the same
-// way by the unconditional clearTimeout at the top of measureAndPush, so neither stage adds latency
-// to a stream that's still actively producing content; they only delay commitment while it might be.
-//
-// Stage 1 (SHRINK_SETTLE_MS): after the window has been quiet for this long, commit a shrink
-// QUANTIZED to the same 24px grid GROW uses (not the exact measured height). Streamed markdown
-// reflows transiently — an incomplete bold/list/link token resolving, a code block's async syntax
-// highlighting mounting — and for a beat the measured height can dip even though more (taller)
-// content is still arriving a moment later. Measured directly during the jank investigation: a 140ms
-// settle let one of these dips commit an EXACT shrink (312px -> 266px), and the very next streamed
-// token grew straight back past it (266 -> 288 -> 312, round-tripped within ~230ms) — a visible
-// shrink-then-grow "twitch". Bumping the settle to 300ms alone cut that (measured across 27 trials:
-// 3/10 streamed answers showing a reversal before, 2/17 after) but couldn't fully close it — an EXACT
-// shrink commit almost never lands exactly on grow's 24px grid, so the instant more content arrives,
-// grow's own comparison (`h >= lastSentRef`) is essentially guaranteed to fire, turning every
-// shrink-then-recover into a SECOND, visible correction. Quantizing stage 1 the same way GROW is
-// quantized means the next tick is either a no-op (already matches) or one small step, not a 46-66px
-// round trip.
+// SHRINK commits in two stages, both cancelled by measureAndPush so active streams never lag.
+// Stage 1 (SHRINK_SETTLE_MS) commits a shrink quantized to the 24px GROW grid to stop streaming
+// markdown reflows from bouncing between exact shrink and immediate quantized re-grow.
 const SHRINK_SETTLE_MS = 300
-// Stage 2: once stage 1's quantized shrink has ALSO been quiet for this long, commit the exact
-// measured height for a snug final resting size (the window hugging its content tightly once truly
-// idle is worth keeping — it's what the original single-stage code did). Short, because by this point
-// stage 1 already confirmed the quiet; this is only insurance against one more late-arriving tick.
+// Stage 2 commits the exact measured height once stage 1 has stayed quiet for SHRINK_HUG_MS.
 const SHRINK_HUG_MS = 200
 
 /**
@@ -153,6 +135,19 @@ export function useAutoResize(): (el: HTMLElement | null) => void {
       cancelAnimationFrame(rafRef.current)
       rafRef.current = 0
       microRef.current = false
+      // Settings bounds are owned by applySettingsSurface(); active orb morphs hold native bounds
+      // steady so no competing resize IPC can fire mid-transition.
+      if (
+        typeof el.hasAttribute === 'function' &&
+        (el.hasAttribute('data-settings-surface') || el.hasAttribute('data-morphing'))
+      ) {
+        if (shrinkRef.current) {
+          clearTimeout(shrinkRef.current)
+          shrinkRef.current = null
+        }
+        lastSentRef.current = 0
+        return
+      }
       const surfaceView = readSurfaceView()
       if (surfaceView !== lastSurfaceView) {
         lastSurfaceView = surfaceView
@@ -245,7 +240,12 @@ export function useAutoResize(): (el: HTMLElement | null) => void {
         }
       }
     })
-    mo.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-surface-view'] })
+    mo.observe(el, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['data-surface-view', 'data-settings-surface', 'data-morphing']
+    })
     moRef.current = mo
     send()
   }, [])

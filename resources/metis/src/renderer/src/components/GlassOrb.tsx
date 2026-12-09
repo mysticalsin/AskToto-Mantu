@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { GlassOrbTint } from '@shared/dictation-options'
 import { useWindowDrag } from '../lib/window-drag'
 import {
@@ -225,6 +225,7 @@ export function GlassOrb({
   animate?: boolean
 }): JSX.Element {
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const [use2dFallback, setUse2dFallback] = useState(false)
   const levelRef = useRef(level)
   levelRef.current = level
   const drag = useWindowDrag(undefined, { armOnControls: true, deadZonePx: 8 })
@@ -238,8 +239,8 @@ export function GlassOrb({
     const minDpr = BAR_PILL_BACKING_DPR
     let dpr = orbBackingDpr(currentDevicePixelRatio(), minDpr)
     sizeOrbCanvas(canvas, sizePx, dpr)
-    const webgl = createGlassOrbWebGL2(canvas)
-    const ctx = webgl ? null : canvas.getContext('2d')
+    let webgl = use2dFallback ? null : createGlassOrbWebGL2(canvas)
+    let ctx = webgl ? null : canvas.getContext('2d')
     if (!webgl && !ctx) return
     webgl?.resize(canvas.width, canvas.height)
     const palette = resolvePalette(tint)
@@ -260,6 +261,32 @@ export function GlassOrb({
     }
     const surfaceHidden = (): boolean => document.visibilityState === 'hidden' || overlayHidden()
     const deferred = createDeferredPaint(paintNow, surfaceHidden)
+    const onContextLost = (event: Event): void => {
+      event.preventDefault()
+      webgl?.dispose()
+      webgl = null
+      ctx = ctx ?? canvas.getContext('2d')
+      if (ctx) {
+        deferred.request()
+      } else {
+        // HTML canvas permanently locks to WebGL2 once acquired; remount a fresh 2D canvas for drawGlassSphere.
+        setUse2dFallback(true)
+      }
+    }
+    const onContextRestored = (): void => {
+      if (use2dFallback) return
+      webgl = createGlassOrbWebGL2(canvas)
+      if (webgl) {
+        ctx = null
+        webgl.resize(canvas.width, canvas.height)
+      } else {
+        ctx = ctx ?? canvas.getContext('2d')
+        if (!ctx) setUse2dFallback(true)
+      }
+      deferred.request()
+    }
+    canvas.addEventListener('webglcontextlost', onContextLost)
+    canvas.addEventListener('webglcontextrestored', onContextRestored)
     const resting = orbState === ORB_STATE.idle
     let engaged = typeof document.hasFocus === 'function' ? document.hasFocus() : true
     let pointerInside = false
@@ -278,6 +305,8 @@ export function GlassOrb({
     })
     if (!animate) {
       return () => {
+        canvas.removeEventListener('webglcontextlost', onContextLost)
+        canvas.removeEventListener('webglcontextrestored', onContextRestored)
         unsubscribeDpr()
         deferred.dispose()
         webgl?.dispose()
@@ -314,6 +343,8 @@ export function GlassOrb({
     })
     syncLoop()
     return () => {
+      canvas.removeEventListener('webglcontextlost', onContextLost)
+      canvas.removeEventListener('webglcontextrestored', onContextRestored)
       controller.dispose()
       loop.stop()
       deferred.dispose()
@@ -327,11 +358,12 @@ export function GlassOrb({
       document.removeEventListener('pointerover', onPointerOver)
       document.removeEventListener('pointerout', onPointerOut)
     }
-  }, [orbState, listening, active, rings, tint, sizePx, idleOpacity, animate])
+  }, [orbState, listening, active, rings, tint, sizePx, idleOpacity, animate, use2dFallback])
 
   const orb = (
     <span className="glass-orb" style={{ width: sizePx, height: sizePx }} aria-hidden="true">
       <canvas
+        key={use2dFallback ? '2d' : 'webgl2'}
         ref={canvasRef}
         className="glass-orb__canvas"
         width={sizePx * BAR_PILL_BACKING_DPR}

@@ -22,9 +22,7 @@ import { FailoverChip } from '../../components/FailoverChip'
 import { ApiKeyPrompt } from '../../components/ApiKeyPrompt'
 import { Panel } from '../../components/Panel'
 import { VoiceActionsLayer } from '../../components/voice/VoiceActionsLayer'
-import { CommandPalette } from '../../components/CommandPalette'
 import { useCommandPalette } from './useCommandPalette'
-import type { CommandPaletteEvent } from '../../lib/command-palette'
 import { ConfirmSheet } from '../../ui/ConfirmSheet'
 import { LazyPanel, SettingsSheet } from '../../ui/PanelLoading'
 import { preloadView, surfaceLabel } from '../../lib/lazy-views'
@@ -32,7 +30,6 @@ import { prepareListenStartWindow, prepareTranscriptOpenWindow } from '../../lib
 import { dropsMeetingStartGrant } from '../../lib/consent'
 import { stopInProgress } from '../../lib/meeting-session'
 import { resolveOrbMood } from '../../lib/bar-pill-orb'
-import { DEMO } from '../../lib/app-demo'
 import { overlayRestsHidden, overlayShowsSettingsSheet } from '@shared/overlay-chrome'
 import { hiddenFromScreenShare } from '@shared/screen-share-visibility'
 import {
@@ -72,7 +69,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
     commitCircleRestMinimize, closeRightEdgeDock, focusSignal, input,
     setInput, submit, onStop, rightEdge,
     capturing, barBody, meetingStartRef, meetingPauseRef,
-    onTogglePause, toggleTranscript, collapsed, transcriptShown,
+    onTogglePause, toggleTranscript, collapsed, setCollapsed, transcriptShown,
     capture, openIntelligenceDashboard, spotlightRef, spotlightRefReady,
     onBarHistory, liveError, onBarSettings, openRightEdgeReader,
     readerDetailErrors, rightEdgeCopy,
@@ -84,6 +81,8 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
     hasAnswer, clearAnswer, ctxCapturedAt, onToggleThinking,
     onBarMinimize, canMinimize, onToggleStealth, onTogglePanel, stealthLocked,
     canTogglePanel, consentObjectionStopped, onDismissConsentObjectionStopped, onConsentObjectionStop,
+    submitAskPrompt, coachToolReq: externalCoachToolReq, onClearCoachToolReq,
+    openCoachEdgeTool: externalOpenCoachEdgeTool, openPastMeeting, isMorphing: externalIsMorphing
   } = raw as Record<string, any>
   const settings = raw.settings as PublicSettings | null
   const [speakingToWrite, setSpeakingToWrite] = useState<BarSpeakToWriteState>('idle')
@@ -97,13 +96,43 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
   const latestSettingsRef = useRef(settings)
   latestSettingsRef.current = settings
   const speakControllerRef = useRef<BarSpeakToWriteController | null>(null)
-  const [coachToolReq, setCoachToolReq] = useState<CoachEdgeToolRequest | null>(null)
+  const [localCoachToolReq, setLocalCoachToolReq] = useState<CoachEdgeToolRequest | null>(null)
+  const localCoachToolSeqRef = useRef(0)
+  const coachToolReq = externalCoachToolReq !== undefined ? externalCoachToolReq : localCoachToolReq
+  const clearCoachToolReq = useCallback(() => {
+    if (typeof onClearCoachToolReq === 'function') onClearCoachToolReq()
+    else setLocalCoachToolReq(null)
+  }, [onClearCoachToolReq])
   const openCoachEdgeTool = useCallback(
     (tool: 'prep' | 'demo', company?: string) => {
+      if (typeof externalOpenCoachEdgeTool === 'function') {
+        externalOpenCoachEdgeTool(tool, company)
+        return
+      }
+      if (settings?.managedKeys?.includes('liveCoach') && !settings?.liveCoach) {
+        openSettings?.('modes', 'Live Coach is managed off by your organization.')
+        return
+      }
       if (!settings?.liveCoach) void patch?.({ liveCoach: true })
-      setCoachToolReq((prev) => ({ tool, ...(company ? { company } : {}), seq: (prev?.seq ?? 0) + 1 }))
+      setLocalCoachToolReq({ tool, ...(company ? { company } : {}), seq: ++localCoachToolSeqRef.current })
     },
-    [patch, settings?.liveCoach]
+    [externalOpenCoachEdgeTool, openSettings, patch, settings?.liveCoach, settings?.managedKeys]
+  )
+  const runDeeperAsk = useCallback(
+    (prompt: string) => {
+      if (typeof submitAskPrompt === 'function') {
+        submitAskPrompt(prompt)
+        return
+      }
+      if (typeof ask?.run === 'function') {
+        setView?.('answer')
+        setCollapsed?.(false)
+        ask.run({ mode: 'answer', prompt, inputOrigin: 'user-typed' })
+      } else if (typeof setInput === 'function') {
+        setInput(prompt)
+      }
+    },
+    [ask, setCollapsed, setInput, setView, submitAskPrompt]
   )
   const palette = useCommandPalette({
     settings,
@@ -120,32 +149,10 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
     onToggleStealth: () => onToggleStealth?.(),
     patch: (p) => patch?.(p),
     onOpenCoachTool: openCoachEdgeTool,
-    submitAsk: (prompt) => {
-      if (typeof ask?.send === 'function') {
-        void ask.send(prompt)
-      } else if (typeof setInput === 'function') {
-        setInput(prompt)
-      }
-    }
+    onOpenMeeting: (file) => openPastMeeting?.(file),
+    onShortcutOpen: () => openSettings?.('shortcuts'),
+    submitAsk: runDeeperAsk
   })
-
-  // Route dynamic `prep <company>` from Cmd+K straight into the right-side Coach Edge window.
-  const handlePaletteDispatch = useCallback(
-    (event: CommandPaletteEvent) => {
-      if (event.type === 'enter-prep') {
-        openCoachEdgeTool('prep', event.company)
-        palette.dispatch({ type: 'close' })
-        return
-      }
-      if (event.type === 'enter-coach-demo') {
-        openCoachEdgeTool('demo')
-        palette.dispatch({ type: 'close' })
-        return
-      }
-      palette.dispatch(event)
-    },
-    [openCoachEdgeTool, palette]
-  )
 
   useEffect(() => {
     const controller = createBarSpeakToWriteController({
@@ -161,7 +168,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
       onStateChange: (nextState, message) => {
         if (nextState === 'listening') {
           speakBaseInputRef.current = latestInputRef.current
-        } else if (nextState === 'idle' || nextState === 'error') {
+        } else if (nextState === 'error') {
           speakBaseInputRef.current = null
         }
         setSpeakingToWrite(nextState)
@@ -196,6 +203,16 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
   const onToggleSpeakToWrite = useCallback(() => {
     void speakControllerRef.current?.toggle()
   }, [])
+
+  const handleBarSubmit = useCallback(() => {
+    if (speakingToWrite === 'listening' || speakControllerRef.current?.getState() === 'listening') {
+      speakControllerRef.current?.cancel()
+      speakBaseInputRef.current = null
+    }
+    submit?.()
+  }, [speakingToWrite, submit])
+
+  const isMorphing = typeof externalIsMorphing === 'boolean' ? externalIsMorphing : circleRestSpring !== 'idle'
 
   const onBarToggleListen = (): void => {
     prepareListenStartWindow({
@@ -236,6 +253,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
       // can calmly click the satellite record circle without the full bar snapping open.
       onMouseEnter={interactiveTopIslandPill ? undefined : onOverlayPointerEnter}
       onMouseLeave={onOverlayPointerLeave}
+      data-morphing={isMorphing ? '' : undefined}
       data-settings-surface={overlayShowsSettingsSheet(view, minimized) || undefined}
       data-surface-view={`${view}:${panelOpen ? 'panel' : 'bar'}:${showListeningChrome ? 'listen' : 'idle'}:${transcriptShown ? 'tx' : 'notx'}`}
       className={[
@@ -277,6 +295,8 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
         recoveredDraftCount={recoveredDraftCount}
         onOpenRecoveredHistory={() => {
           setRecoveredDraftCount(0)
+          if (minimized) unminimize?.()
+          setCollapsed?.(false)
           setView('history')
         }}
         onDismissRecoveredDrafts={() => setRecoveredDraftCount(0)}
@@ -304,7 +324,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
         onCancelConsent={() => { if (dropsMeetingStartGrant('cancel')) setConsentReminderOpen(false) }}
         onDismissConsent={() => { if (dropsMeetingStartGrant('dismiss')) setConsentReminderOpen(false) }}
         onAckConsentReminder={() => void patch({ lastConsentReminderAt: Date.now() })}
-        onOpenShortcuts={() => openSettings('personalize')}
+        onOpenShortcuts={() => openSettings('shortcuts')}
         onOpenSpeechSettings={() => openSettings('audio')}
         onOpenReport={() => {
           requestReporter('crash')
@@ -330,10 +350,10 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
         onAskDeeper={palette.askDeeperFromCue}
         onEnableMajorMedia={palette.enableMajorMedia}
         requestedTool={coachToolReq}
-        onClearRequestedTool={() => setCoachToolReq(null)}
+        onClearRequestedTool={clearCoachToolReq}
       />
       {showBarOrb ? (
-        <div className="flex w-full justify-center">
+        <div className="control-pill-enter flex w-full justify-center">
           {controlPill ?? (
           <ControlPill
             orbMood={resolveOrbMood({
@@ -397,7 +417,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                 commandState={commandState}
                 value={input}
                 onChange={setInput}
-                onSubmit={submit}
+                onSubmit={handleBarSubmit}
                 onStop={onStop}
                 onComposerActivity={rightEdge.noteComposerActivity}
                 onComposingChange={rightEdge.setComposing}
@@ -429,7 +449,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
               <Bar
                 value={input}
                 onChange={setInput}
-                onSubmit={submit}
+                onSubmit={handleBarSubmit}
                 onStop={onStop}
                 busy={(ask?.answer?.streaming || suggest?.answer?.streaming) ?? false}
                 listening={showListeningChrome}
@@ -678,11 +698,8 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                 })())}
               {isPanelBody &&
                 panelOpen &&
-                (overlayShowsSettingsSheet(
-                  view === 'settings' || DEMO === 'settings' ? 'settings' : view,
-                  minimized
-                ) ? (
-                  // Settings is its own self-contained panel — render directly under the bar (bar stays on top).
+                (overlayShowsSettingsSheet(view, minimized) ? (
+                  // Settings is its own self-contained panel; render directly under the bar (bar stays on top).
                   <SettingsSheet className="flex min-h-0 flex-1 flex-col">{body}</SettingsSheet>
                 ) : (
                   <Panel>
@@ -695,18 +712,6 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
           )}
         </>
       )}
-      <CommandPalette
-        state={palette.state}
-        dispatch={handlePaletteDispatch}
-        commands={palette.commands}
-        recentMeetings={palette.recentMeetings}
-        onOpenMeeting={() => {
-          palette.dispatch({ type: 'close' })
-          onBarHistory?.()
-        }}
-        onEnableMajorMedia={palette.enableMajorMedia}
-        onPinToScratchpad={palette.pinToScratchpad}
-      />
       <VoiceActionsLayer
         placement={rightEdgeDockVisible ? 'right-edge' : 'top-center'}
         soundCues={settings?.soundCues ?? true}

@@ -23,6 +23,10 @@ export interface CoachEdgeMachineState {
   reducedMotion: boolean
   /** The person parked the panel. A cue does not reopen it; a pointer enter does. */
   folded: boolean
+  /** The person locked the panel open. Hovering away or losing focus never folds it. */
+  locked: boolean
+  /** Local Coach tool (Prep) is active while idle, anchoring the panel open. */
+  localToolActive: boolean
   /** Latest live view. Null when the coach is off. */
   view: CoachEdgeView | null
   /** True after hold-on until hold-off, so the pair is emitted once. */
@@ -40,6 +44,8 @@ export type CoachEdgeMachineEvent =
   | { type: 'enter-done' }
   | { type: 'exit-done' }
   | { type: 'fold' }
+  | { type: 'toggle-lock' }
+  | { type: 'tool-active'; active: boolean }
   | { type: 'reduced-motion'; value: boolean }
 
 export type CoachEdgeEffect =
@@ -72,6 +78,8 @@ export function initialCoachEdgeMachine(): CoachEdgeMachineState {
     hasUnreadCue: false,
     reducedMotion: false,
     folded: false,
+    locked: false,
+    localToolActive: false,
     view: null,
     holding: false
   }
@@ -91,9 +99,11 @@ const toolOpen = (view: CoachEdgeView | null): boolean =>
 const anchored = (state: CoachEdgeMachineState): boolean => {
   const view = state.view
   if (!view?.enabled) return false
+  if (state.locked) return true
   if (state.hovered || state.focused) return true
   if (view.consentNeeded && view.listening && !view.stopping) return true
   if (view.brief.shown && !view.listening && !view.stopping) return true
+  if (state.localToolActive && !view.listening && !view.stopping) return true
   if (toolOpen(view)) return true
   return cueOf(view) !== null
 }
@@ -102,9 +112,11 @@ const wantsOpen = (state: CoachEdgeMachineState): boolean => {
   if (state.folded) return false
   const view = state.view
   if (!view?.enabled) return false
+  if (state.locked) return true
   if (state.hovered || state.focused || state.graceActive || state.firstOpenActive) return true
   if (view.consentNeeded && view.listening && !view.stopping) return true
   if (view.brief.shown && !view.listening && !view.stopping) return true
+  if (state.localToolActive && !view.listening && !view.stopping) return true
   if (toolOpen(view)) return true
   return cueOf(view) !== null
 }
@@ -184,12 +196,38 @@ export function coachEdgeMachineStep(state: CoachEdgeMachineState, event: CoachE
         {
           ...state,
           folded: true,
+          locked: false,
+          localToolActive: false,
           hovered: false,
           focused: false,
           graceActive: false,
           firstOpenActive: false
         },
         effects
+      )
+    }
+    case 'toggle-lock': {
+      const locked = !state.locked
+      const effects: CoachEdgeEffect[] = []
+      if (locked && state.graceActive) effects.push({ type: 'cancel-grace' })
+      return applyPhase(
+        {
+          ...state,
+          locked,
+          ...(locked ? { folded: false, graceActive: false } : {})
+        },
+        effects
+      )
+    }
+    case 'tool-active': {
+      if (state.localToolActive === event.active) return { state, effects: [] }
+      return applyPhase(
+        {
+          ...state,
+          localToolActive: event.active,
+          ...(event.active ? { folded: false } : {})
+        },
+        []
       )
     }
     case 'focus-in':
@@ -208,19 +246,25 @@ export function coachEdgeMachineStep(state: CoachEdgeMachineState, event: CoachE
     case 'view': {
       const effects: CoachEdgeEffect[] = []
       if (!event.view?.enabled) {
-        return finish(forceShut({ ...state, view: event.view, folded: false }, effects), effects)
+        return finish(
+          forceShut({ ...state, view: event.view, folded: false, locked: false, localToolActive: false }, effects),
+          effects
+        )
       }
       const prev = state.view
       const callEnded = callLive(prev) && !callLive(event.view)
       const consentAnswered = prev !== null && prev.enabled && prev.consentNeeded && !event.view.consentNeeded
       const explicitToolRequest =
         toolOpen(event.view) && event.view.openToolSeq !== undefined && event.view.openToolSeq !== prev?.openToolSeq
+      const explicitOpenRequest =
+        event.view.openRequestSeq !== undefined && event.view.openRequestSeq !== prev?.openRequestSeq
       let next: CoachEdgeMachineState = {
         ...state,
         view: event.view,
-        ...(explicitToolRequest ? { folded: false } : {})
+        ...(event.view.listening ? { localToolActive: false } : {}),
+        ...(explicitToolRequest || explicitOpenRequest ? { folded: false } : {})
       }
-      if (!next.folded && coachRevealTrigger(state.view, event.view)) {
+      if ((!next.folded && coachRevealTrigger(state.view, event.view)) || explicitOpenRequest) {
         next = { ...next, firstOpenActive: true }
         effects.push({ type: 'cancel-first-open' }, { type: 'start-first-open' })
       }

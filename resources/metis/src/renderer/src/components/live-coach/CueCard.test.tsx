@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { CoachCue } from '@shared/live-coach/types'
+import { accelLabel } from '../../lib/keys'
 import { mountComponent, textOf, type El } from '../../test-helpers/hook-runtime'
 import { CueCard } from './CueCard'
 
@@ -313,15 +314,34 @@ describe('CueCard semantic tone, keyboard hints, and copy phrasing', () => {
 
   it('shows subtle keyboard hints on Used it and Skip that stay aria-hidden', () => {
     const { button, mounted } = setup()
+    const expectedReturn = accelLabel('Return')
     const usedKbd = mounted
       .all()
       .filter((node) => node.type === 'kbd')
       .map((node) => ({ text: textOf(node), hidden: node.props['aria-hidden'], cls: String(node.props.className) }))
-    expect(usedKbd).toContainEqual(expect.objectContaining({ text: '↵', hidden: 'true' }))
+    expect(usedKbd).toContainEqual(expect.objectContaining({ text: expectedReturn, hidden: 'true' }))
     expect(usedKbd).toContainEqual(expect.objectContaining({ text: 'Esc', hidden: 'true' }))
-    expect(textOf(button('Used it'))).toContain('↵')
+    expect(textOf(button('Used it'))).toContain(expectedReturn)
     expect(textOf(button('Skip'))).toContain('Esc')
     mounted.unmount()
+  })
+
+  it('formats the Used it return hint as Enter on Windows instead of the macOS glyph', async () => {
+    vi.resetModules()
+    vi.stubGlobal('navigator', { platform: 'Win32' })
+    try {
+      const { CueCard: WinCueCard } = await import('./CueCard')
+      const mounted = mountComponent(WinCueCard, { cue, onDone: () => {}, onNotUseful: () => {} })
+      try {
+        expect(textOf(mounted.tree())).toContain('Enter')
+        expect(textOf(mounted.tree())).not.toContain('↵')
+      } finally {
+        mounted.unmount()
+      }
+    } finally {
+      vi.unstubAllGlobals()
+      vi.resetModules()
+    }
   })
 
   it('copies cue.say on click, shows Copied for 1.5s, and does not dismiss the cue', async () => {

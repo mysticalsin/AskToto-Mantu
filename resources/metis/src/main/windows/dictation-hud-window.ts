@@ -35,6 +35,7 @@ import { windowPolicy } from '@shared/window-layering'
 import { placeWindowOn } from '../display-target'
 import type { HudPort } from '../features/dictation-capture/capture-host'
 import { hudBackgroundThrottleAllowed, hudKeepsWarmRenderer } from '../lifecycle/idle-chromium'
+import { pinWindowOnAllWorkspaces } from '../overlay-workspace-pinning'
 import { createMenuBarActivityController, type MenuBarActivityController } from '../tray/menu-bar-activity'
 
 export interface DictationHudWindowOptions {
@@ -162,15 +163,20 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
     const pinnedId = liveDisplayId !== undefined ? liveDisplayId : (opts.displayId?.() ?? null)
     const pinnedDisplay = pinnedId ? displays.find((d) => String(d.id) === pinnedId) : undefined
     const anchor = lastCaretRect ?? lastFieldRect
-    const anchorDisplay =
-      !pinnedDisplay && anchor && Number.isFinite(anchor.x) && Number.isFinite(anchor.y) && anchor.height > 0
-        ? screen.getDisplayMatching({
-            x: Math.round(anchor.x),
-            y: Math.round(anchor.y),
-            width: Math.max(1, Math.round(anchor.width)),
-            height: Math.max(1, Math.round(anchor.height))
-          })
-        : undefined
+    let anchorDisplay: Electron.Display | undefined
+    if (!pinnedDisplay && anchor && Number.isFinite(anchor.x) && Number.isFinite(anchor.y) && anchor.height > 0) {
+      const rawRect = {
+        x: Math.round(anchor.x),
+        y: Math.round(anchor.y),
+        width: Math.max(1, Math.round(anchor.width)),
+        height: Math.max(1, Math.round(anchor.height))
+      }
+      const matchRect =
+        platform === 'win32' && anchor.unit === 'px' && typeof screen.screenToDipRect === 'function'
+          ? screen.screenToDipRect(null, rawRect)
+          : rawRect
+      anchorDisplay = screen.getDisplayMatching(matchRect)
+    }
     const cursorDisplay = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
     const activeDisplay = pinnedDisplay ?? (opts.workArea ? undefined : anchorDisplay) ?? cursorDisplay
     const area = pinnedDisplay?.workArea ?? opts.workArea?.() ?? activeDisplay.workArea
@@ -365,7 +371,7 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
       if (!current || current.isDestroyed()) return
       place(current)
       setThrottle(current, true)
-      current.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
+      pinWindowOnAllWorkspaces(current, platform)
       current.showInactive()
       setThrottle(current, true)
       // A hidden HWND still uses the primary DPI, so the pre-show size is wrong on another scale.

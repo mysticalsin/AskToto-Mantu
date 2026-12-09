@@ -9,6 +9,7 @@
  */
 import { lazy, useEffect, type ComponentType, type LazyExoticComponent } from 'react'
 import { afterFirstPaint } from './after-first-paint'
+import { isUltraLowSpecOrbHardware } from './decorative-frame-loop'
 
 // React.lazy's own constraint; each view's props stay typed through T.
 type AnyComponent = ComponentType<any>
@@ -113,10 +114,13 @@ export function useViewIntentPreload(
   }, [doc])
 }
 
+const SETTINGS_IDLE_WARM_MS = 1500
+
 /**
  * Idle warm-ups. Answer and Copilot are reachable from the very first keystroke, and their first mount runs in a
  * transition (React #426, see App), so they load once the boot settles. Review loads while a meeting is live:
- * Stop always lands there. MQA-270 (B10) retired the boot-time Settings/Recall warm; those load on intent.
+ * Stop always lands there. Settings warms lazily ~1.5s after first paint on standard hardware so opening
+ * Settings lands with the chunk already parsed in memory, while skipping ultra-low-spec machines.
  */
 export function useLazyViewWarmup(listening: boolean): void {
   useEffect(() => {
@@ -124,6 +128,35 @@ export function useLazyViewWarmup(listening: boolean): void {
       void preloadView('answer')
       void preloadView('copilot')
     }, 120)
+    if (isUltraLowSpecOrbHardware()) return
+    let timer: ReturnType<typeof setTimeout> | null = null
+    let idleHandle: number | null = null
+    const cancelPaint = afterFirstPaint(() => {
+      timer = setTimeout(() => {
+        timer = null
+        const win = window as unknown as {
+          requestIdleCallback?: (cb: () => void) => number
+          cancelIdleCallback?: (id: number) => void
+        }
+        if (win.requestIdleCallback) {
+          idleHandle = win.requestIdleCallback(() => {
+            idleHandle = null
+            void preloadView('settings')
+          })
+        } else {
+          timer = setTimeout(() => {
+            timer = null
+            void preloadView('settings')
+          }, 250)
+        }
+      }, SETTINGS_IDLE_WARM_MS)
+    })
+    return () => {
+      cancelPaint()
+      if (timer !== null) clearTimeout(timer)
+      const cancelIdle = (window as unknown as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback
+      if (idleHandle !== null && cancelIdle) cancelIdle(idleHandle)
+    }
   }, [])
   useEffect(() => {
     if (listening) idle(() => void preloadView('review'), 1000)

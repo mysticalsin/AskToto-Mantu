@@ -20,22 +20,33 @@ function sameRect(a: Rect, b: Rect): boolean {
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
 }
 
-function backgroundIs(w: OverlaySurfaceWindow, color: string): boolean {
+const appliedBackgrounds = new WeakMap<object, string>()
+
+function normalizeBackground(color: string): string {
+  return color.trim().toLowerCase()
+}
+
+function backgroundIs(w: OverlaySurfaceWindow, normalized: string): boolean {
+  if (appliedBackgrounds.get(w) !== normalized) return false
   try {
-    return w.getBackgroundColor().toLowerCase() === color.slice(0, 7).toLowerCase()
+    return w.getBackgroundColor().trim().toLowerCase() === normalized.slice(0, 7)
   } catch {
-    return false
+    return true
   }
 }
 
 /** Chrome setters that never re-apply a value the window already has. The overlay re-applies its chrome on
  *  every reveal, park and surface change, and a repeated setBackgroundColor/setOpacity repaints the whole
- *  native surface. getBackgroundColor drops alpha; every overlay background has a distinct RGB, so comparing
- *  RGB is exact. */
+ *  native surface. getBackgroundColor drops alpha (so #000000 and #00000000 look identical); caching the
+ *  full RGBA string per window preserves alpha transitions while still skipping unchanged paints. */
 export function skipUnchangedChrome(w: OverlaySurfaceWindow): OverlayChromeSetter {
   return {
     setBackgroundColor: (color) => {
-      if (!backgroundIs(w, color)) w.setBackgroundColor(color)
+      const normalized = normalizeBackground(color)
+      if (!backgroundIs(w, normalized)) {
+        w.setBackgroundColor(color)
+        appliedBackgrounds.set(w, normalized)
+      }
     },
     setOpacity: (opacity) => {
       if (w.getOpacity() !== opacity) w.setOpacity(opacity)
@@ -99,7 +110,7 @@ export function openOverlaySettingsSurface(
   applyChrome: () => void,
   workAreaHeight = rect.height
 ): void {
-  const min = settingsSurfaceMinSize(rect.height, workAreaHeight)
+  const min = settingsSurfaceMinSize(rect.height, workAreaHeight, rect.width)
   try {
     w.setMinimumSize(min.width, min.height)
   } catch {
