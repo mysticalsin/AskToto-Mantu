@@ -37,6 +37,9 @@ live and how they are protected, what IT can enforce, and which network hosts th
   legacy plaintext settings are read and re-written encrypted.
 - **PLATFORM-FR-6**: When the settings file exists but cannot be read, the system MUST keep a copy of its bytes,
   serve conservative defaults and refuse further settings writes rather than overwrite the only copy.
+  Exception: a legacy V1 (`ATKENC1`) file under the master-key backend, which never probes safeStorage, is kept
+  once in `settings.json.v1-legacy` (never overwritten) and the profile starts fresh; if that copy cannot be made or
+  differs, writes stay refused.
 - **PLATFORM-FR-7**: The master key MUST never be silently regenerated over existing encrypted data. (Windows) In the
   packaged app it is wrapped with DPAPI and bound to the signed-in Windows account; from another account the app fails
   closed and names the credential store. (macOS) In the packaged app it is kept in the login Keychain, falling back to
@@ -100,6 +103,7 @@ live and how they are protected, what IT can enforce, and which network hosts th
 | PLATFORM-AC-4 | A meeting is live | The user quits and the overlay never acknowledges | The overlay is asked to flush and the app quits at the 12 s ceiling | test `src/main/lifecycle/app-quit-lifecycle.test.ts` |
 | PLATFORM-AC-5 | Context documents and profile are saved | The settings file is read from disk | Neither appears as plaintext | test `src/main/store.test.ts` |
 | PLATFORM-AC-6 | The settings file exists but cannot be read | A settings write is attempted | The write fails closed and saved overrides are not erased | test `src/main/settings-persistence.mqa.test.ts` |
+| PLATFORM-AC-6b | A legacy V1 settings file and the master-key backend | A settings write is attempted | Its bytes are kept in `settings.json.v1-legacy` and the write succeeds; a different kept copy keeps writes refused | test `src/main/store.test.ts` |
 | PLATFORM-AC-7 (Windows) | A DPAPI-wrapped profile opened from a different Windows account | A settings write is attempted | It is refused; key and ciphertext stay byte-intact | test `src/main/windows-keystore-dpapi.test.ts` |
 | PLATFORM-AC-8 | A custom, Cloudflare or Dust key is stored | The overlay sends a different base URL | That provider's credential is disconnected | test `src/main/settings/settings-set-guards.test.ts` |
 | PLATFORM-AC-9 | Any state | The overlay sends `meetingsFolder` or `licenseServerUrl` | Those keys are dropped; other keys in the patch apply | test `src/main/settings/settings-set-guards.test.ts` |
