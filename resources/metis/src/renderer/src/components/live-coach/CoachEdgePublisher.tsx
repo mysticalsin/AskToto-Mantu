@@ -126,7 +126,9 @@ export function CoachEdgeLivePublisher({
   const lastPublishedRef = useRef<string | null>(null)
 
   useEffect(() => {
-    if (wasListening.current && !listening) void window.toto?.liveCoach?.contextPin?.()
+    if (wasListening.current && !listening) {
+      void Promise.resolve(window.toto?.liveCoach?.contextPin?.()).catch(() => {})
+    }
     wasListening.current = listening
   }, [listening])
 
@@ -151,7 +153,9 @@ export function CoachEdgeLivePublisher({
     }
     if (serialized !== null && serialized === lastPublishedRef.current) return
     lastPublishedRef.current = serialized
-    void window.toto?.coachEdge?.publish(view)
+    // Main refuses coach-edge publishes with `owner-session-refused` when signed out or in unsigned preview;
+    // swallow rejection so it never leaks as an unhandledrejection renderer crash report.
+    void Promise.resolve(window.toto?.coachEdge?.publish(view)).catch(() => {})
     // The hook hands back a new object each render; only what it holds decides whether the view changed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [

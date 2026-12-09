@@ -28,7 +28,8 @@ import type { CoachBriefApi } from '../lib/live-coach/use-coach-brief'
 import type { LiveCoachApi } from '../lib/live-coach/use-live-coach'
 import { useCoachPanel } from '../lib/right-edge/use-coach-panel'
 
-const act = (action: CoachEdgeAction): void => void window.toto.coachEdge.act(action)
+const ignoreRejection = (p: Promise<unknown> | undefined): void => void Promise.resolve(p).catch(() => {})
+const act = (action: CoachEdgeAction): void => ignoreRejection(window.toto.coachEdge.act(action))
 
 const PREP_LOOKUP_TIMEOUT_MS = 20_000
 const MEDIA_ENABLE_WAIT_MS = 250
@@ -99,14 +100,13 @@ export function CoachEdge(): JSX.Element | null {
     const reduced = machineRef.current.reducedMotion
     switch (effect.type) {
       case 'open-window':
-        void window.toto.coachEdge.open(lastSent.current ?? undefined)
+        ignoreRejection(window.toto.coachEdge.open(lastSent.current ?? undefined))
         return
       case 'shut-window':
         lastSent.current = null
         lastRaw.current = null
-        void window.toto.coachEdge.shut()
-        // A focus-loss close never passes pointer-leave, so release the pointer when the panel is actually shut.
-        void window.toto.coachEdge.hit?.(false)
+        ignoreRejection(window.toto.coachEdge.shut())
+        ignoreRejection(window.toto.coachEdge.hit?.(false))
         return
       case 'hold-on':
         act('hover-pause')
@@ -210,7 +210,7 @@ export function CoachEdge(): JSX.Element | null {
       commit({ type: 'first-open-elapsed' })
     }
     if (machineRef.current.phase === 'closing') commit({ type: 'exit-done' })
-    if (machineRef.current.phase === 'shut') void window.toto.coachEdge.hit?.(false)
+    if (machineRef.current.phase === 'shut') ignoreRejection(window.toto.coachEdge.hit?.(false))
   }
   const dismissRef = useRef(dismiss)
   dismissRef.current = dismiss
@@ -283,7 +283,7 @@ export function CoachEdge(): JSX.Element | null {
       lastRaw.current = raw
       if (height === lastSent.current) return
       lastSent.current = height
-      void window.toto.coachEdge.open(height)
+      ignoreRejection(window.toto.coachEdge.open(height))
     }
     const schedule = (entry?: ResizeObserverEntry): void => {
       if (typeof requestAnimationFrame !== 'function') {
@@ -528,18 +528,18 @@ export function CoachEdge(): JSX.Element | null {
       panelRef={panelRef}
       onEnter={(explicit) => {
         if (!explicit && Date.now() < suppressHoverUntilRef.current) return
-        void window.toto.coachEdge.hit?.(true)
+        ignoreRejection(window.toto.coachEdge.hit?.(true))
         dispatch({ type: 'pointer-enter' })
       }}
       onLeave={() => {
-        void window.toto.coachEdge.hit?.(false)
+        ignoreRejection(window.toto.coachEdge.hit?.(false))
         dispatch({ type: 'pointer-leave' })
       }}
       onTabKey={(event) => {
         if (event.key !== 'Enter' && event.key !== ' ') return
         event.preventDefault()
         keyboard.current = true
-        void window.toto.coachEdge.hit?.(true)
+        ignoreRejection(window.toto.coachEdge.hit?.(true))
         dispatch({ type: 'focus-in' })
       }}
       onFocus={() => dispatch({ type: 'focus-in' })}
