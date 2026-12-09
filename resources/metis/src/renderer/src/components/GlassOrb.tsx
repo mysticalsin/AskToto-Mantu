@@ -9,7 +9,7 @@ import {
   shouldAnimateOrb,
   type OrbMood
 } from '../lib/bar-pill-orb'
-import { createFrameLoop, orbFrameBudget } from '../lib/decorative-frame-loop'
+import { createFrameLoop, isUltraLowSpecOrbHardware, orbFrameBudget } from '../lib/decorative-frame-loop'
 import { createGlassOrbWebGL2, parseCssColorToRgb, type GlassOrbShaderPalette } from '../lib/glass-orb-shader'
 import { currentDevicePixelRatio, orbBackingDpr, sizeOrbCanvas, subscribeDevicePixelRatio } from '../lib/orb-backing'
 import { PACKAGE_REDUCED_POSE_T } from '../lib/orb-first-frame'
@@ -103,7 +103,8 @@ function drawGlassSphere(
 
   ctx.clearRect(0, 0, size, size)
   ctx.save()
-  ctx.globalAlpha = opts.active ? 1 : Math.min(1, Math.max(0.35, opts.idleOpacity))
+  const baseAlpha = opts.active ? 1 : Math.min(1, Math.max(0.35, opts.idleOpacity))
+  ctx.globalAlpha = baseAlpha
 
   if (opts.rings >= 1) {
     ctx.beginPath()
@@ -143,7 +144,7 @@ function drawGlassSphere(
     lobeGrad.addColorStop(0.55, palette.core)
     lobeGrad.addColorStop(1, 'rgba(0, 0, 0, 0)')
     ctx.globalCompositeOperation = 'screen'
-    ctx.globalAlpha = (opts.active ? 0.62 : 0.42) + energy * 0.2
+    ctx.globalAlpha = baseAlpha * ((opts.active ? 0.62 : 0.42) + energy * 0.2)
     ctx.fillStyle = lobeGrad
     ctx.beginPath()
     ctx.arc(lx, ly, lr, 0, Math.PI * 2)
@@ -151,7 +152,7 @@ function drawGlassSphere(
   }
 
   ctx.globalCompositeOperation = 'screen'
-  ctx.globalAlpha = 0.46 + energy * 0.22
+  ctx.globalAlpha = baseAlpha * (0.46 + energy * 0.22)
   const bounceX = cx + radius * 0.28
   const bounceY = cy + radius * 0.36
   const bounceGrad = ctx.createRadialGradient(bounceX, bounceY, 0, bounceX, bounceY, radius * 0.56)
@@ -163,7 +164,7 @@ function drawGlassSphere(
   ctx.fill()
 
   ctx.globalCompositeOperation = 'source-over'
-  ctx.globalAlpha = 0.78
+  ctx.globalAlpha = baseAlpha * 0.78
   const specX = cx - radius * 0.32
   const specY = cy - radius * 0.36
   const specGrad = ctx.createRadialGradient(specX, specY, 0, specX, specY, radius * 0.44)
@@ -239,9 +240,13 @@ export function GlassOrb({
     const minDpr = BAR_PILL_BACKING_DPR
     let dpr = orbBackingDpr(currentDevicePixelRatio(), minDpr)
     sizeOrbCanvas(canvas, sizePx, dpr)
-    let webgl = use2dFallback ? null : createGlassOrbWebGL2(canvas)
+    let webgl = use2dFallback || isUltraLowSpecOrbHardware() ? null : createGlassOrbWebGL2(canvas)
     let ctx = webgl ? null : canvas.getContext('2d')
-    if (!webgl && !ctx) return
+    if (!webgl && !ctx) {
+      // Canvas locked to WebGL2 after shader compile/link failure: remount a fresh 2D canvas.
+      if (!use2dFallback) setUse2dFallback(true)
+      return
+    }
     webgl?.resize(canvas.width, canvas.height)
     const palette = resolvePalette(tint)
     const shaderPalette = resolveShaderPalette(palette)

@@ -3053,8 +3053,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
     // move reports 8×44 (Tony listwins) even after clampHeight lets 2px through.
     minWidth: 1,
     minHeight: 1,
-    // Hide park is at bounds.y (0 on primary). Without this, darwin clamps
-    // setBounds into workArea.y≈39 — the visible purple 8×2 hairline.
+    ...(process.platform === 'win32' && chrome.transparent ? { thickFrame: false } : {}),
     enableLargerThanScreen: true,
     // FITO-185-Z: exclusive MUST show immediately with the no-JS Act1 shell in index.html.
     // 185-Y hid exclusive until paint (ctor show gated off while onboarding live) and left
@@ -4785,7 +4784,8 @@ function moveBy(dx: number, dy: number): void {
     isReachable,
     refit: (r) => refitToDisplay(r, display.id)
   })
-  userAnchor.set(next.y, screen.getDisplayMatching(next).id) // a deliberate move re-arms the anchor resizeTo slides against
+  userAnchor.set(next.y, screen.getDisplayMatching(next).id)
+  if (settingsSurfaceOpen()) w.setMinimumSize(Math.min(880, next.width), Math.min(800, next.height))
   w.setBounds(next)
   if (orbDrag.enabled()) orbDrag.moved()
 }

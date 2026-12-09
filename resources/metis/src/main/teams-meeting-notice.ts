@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import { BrowserWindow } from 'electron'
 import { IPC } from '@shared/ipc'
 import { COMMAND_CONFIRM_IPC } from '@shared/metis-command-contract'
@@ -20,8 +19,16 @@ import { getGraphToken } from './auth'
 import { writeJsonAtomic } from './features/connectors/account-store'
 import { auditLog, mainLog } from './logger'
 import { tryTeamsPresenceJoin } from './teams-meeting-presence'
+import {
+  CHAIN_TIMEOUT_MS,
+  EARLY_START_MS,
+  TEAMS_NOTICE_LOGO_FILE,
+  readTeamsNoticeLogo,
+  teamsNoticeLogoPaths,
+  teamsNoticeTextFallback
+} from './teams-meeting-notice-assets'
 
-export { TEAMS_NOTICE_TEXT }
+export { TEAMS_NOTICE_LOGO_FILE, TEAMS_NOTICE_TEXT, teamsNoticeLogoPaths }
 
 /**
  * Teams chat notice. ON unless the user turns it off in Settings > Calendar (a message posted as the user is
@@ -46,48 +53,6 @@ const CALENDAR_SCOPES = ['Calendars.Read']
 const POST_SCOPES = ['ChatMessage.Send']
 /** Short join links only. Requested alone when the URL has no thread id. */
 const ONLINE_MEETING_SCOPES = ['OnlineMeetings.Read']
-export const TEAMS_NOTICE_LOGO_FILE = 'teams-notice-logo.png'
-
-/** Packaged apps read the logo from resourcesPath; dev and tests read build/ beside the bundle. */
-export function teamsNoticeLogoPaths(resourcesPath: string | undefined, moduleDir: string): string[] {
-  const dev = join(moduleDir, '..', '..', 'build', TEAMS_NOTICE_LOGO_FILE)
-  if (!resourcesPath) return [dev]
-  return [join(resourcesPath, TEAMS_NOTICE_LOGO_FILE), dev]
-}
-
-function noticeModuleDir(): string {
-  if (typeof __dirname === 'string' && __dirname) return __dirname
-  return dirname(fileURLToPath(import.meta.url))
-}
-
-function isEnoent(error: unknown): boolean {
-  if (typeof error !== 'object' || error === null || !('code' in error)) return false
-  return (error as { code?: unknown }).code === 'ENOENT'
-}
-
-async function readTeamsNoticeLogo(): Promise<Buffer> {
-  const fromHere = fileURLToPath(new URL(`../../build/${TEAMS_NOTICE_LOGO_FILE}`, import.meta.url))
-  const paths = [...teamsNoticeLogoPaths(process.resourcesPath, noticeModuleDir()), fromHere]
-  let missing: unknown
-  for (const path of paths) {
-    try {
-      return await readFile(path)
-    } catch (error) {
-      if (!isEnoent(error)) throw error
-      missing = error
-    }
-  }
-  throw missing instanceof Error ? missing : new Error('Teams notice logo is missing')
-}
-
-/** A 4xx other than 401/403 means the logo message was rejected; the plain sentence can still be posted. */
-function teamsNoticeTextFallback(status: number): boolean {
-  return status >= 400 && status < 500 && status !== 401 && status !== 403
-}
-// A Listen up to 10 minutes before the invite's start still belongs to that meeting.
-const EARLY_START_MS = 10 * 60_000
-// The house bound for one outbound Graph exchange (see graph-transcript.ts's CHAIN_TIMEOUT_MS).
-const CHAIN_TIMEOUT_MS = 15_000
 
 export type TeamsNoticeOutcome =
   | 'posted'

@@ -33,6 +33,9 @@ export function createCoachWindow(opts: CoachWindowOptions): BrowserWindow {
     alwaysOnTop: true,
     hasShadow: false,
     focusable: true,
+    minWidth: 1,
+    minHeight: 1,
+    ...(process.platform === 'win32' ? { thickFrame: false } : {}),
     webPreferences: {
       preload: opts.preload,
       sandbox: true,

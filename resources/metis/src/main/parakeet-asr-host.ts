@@ -43,6 +43,28 @@ const TAIL_PAD_SAMPLES = Math.round(SAMPLE_RATE * PARAKEET_TAIL_PAD_SECONDS)
  * is retried this way; a short one is more likely real silence or a stray syllable.
  */
 const HEAD_TRIM_MIN_SAMPLES = Math.round(SAMPLE_RATE * 2.5)
+
+/** Strip Windows \\?\ verbatim prefix when below MAX_PATH so sherpa-onnx/ONNX Runtime resolve external .onnx.data. */
+function normalizeNativePath(p: string): string {
+  if (process.platform !== 'win32') return p
+  if (p.startsWith('\\\\?\\UNC\\')) {
+    const plain = `\\\\${p.slice(8)}`
+    return plain.length < 260 ? plain : p
+  }
+  if (p.startsWith('\\\\?\\')) {
+    const plain = p.slice(4)
+    return plain.length < 260 ? plain : p
+  }
+  return p
+}
+
+function normalizeModelFiles<T extends object>(files: T): T {
+  const out = { ...files } as Record<string, unknown>
+  for (const key of ['encoder', 'decoder', 'joiner', 'tokens']) {
+    if (typeof out[key] === 'string') out[key] = normalizeNativePath(out[key] as string)
+  }
+  return out as unknown as T
+}
 const HEAD_TRIMS_SEC = [0.1, 0.2, 0.3, 0.4]
 /** Blank-step bias from the synthetic bench. Greedy stays; beam and edge overlap measured worse. */
 export const PARAKEET_BLANK_PENALTY = 0.5
@@ -209,7 +231,7 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
         arch: process.arch,
         platform: process.platform
       }).threads
-      const config = cohereSherpaRecognizerConfig(files, threads, isoLang)
+      const config = cohereSherpaRecognizerConfig(normalizeModelFiles(files), threads, isoLang)
       if (recognizer) {
         if (typeof recognizer.setConfig === 'function') {
           recognizer.setConfig(config)
@@ -250,7 +272,7 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
         platform: process.platform
       }).asrThreads
       const threads = Math.min(listeningAsrThreads(cpus().length, marketedRamGB(totalMem)), hwThreads)
-      const config = whisperSherpaRecognizerConfig(files, threads, isoLang)
+      const config = whisperSherpaRecognizerConfig(normalizeModelFiles(files), threads, isoLang)
       if (recognizer) {
         if (typeof recognizer.setConfig === 'function') {
           recognizer.setConfig(config)
@@ -289,7 +311,7 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
     }).asrThreads
     const threads = Math.min(listeningAsrThreads(cpus().length, marketedRamGB(totalMem)), hwThreads)
     recognizer = new native.OfflineRecognizer({
-      ...parakeetRecognizerConfig(files, threads),
+      ...parakeetRecognizerConfig(normalizeModelFiles(files), threads),
       decodingMethod,
       blankPenalty: PARAKEET_BLANK_PENALTY
     })

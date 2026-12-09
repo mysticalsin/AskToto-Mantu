@@ -19,6 +19,7 @@ import {
 import { devEnv } from '../dev-env'
 import { getSettings } from '../store'
 import { clampToDisplays } from '@shared/display-target'
+import { rightAnchoredParkPosition } from '../island/geometry'
 import { placeWindowOn } from '../display-target'
 import { scheduleFirstShow } from '../lifecycle/first-show'
 import { coachCaptureOn } from '../windows/coach-capture'
@@ -146,7 +147,15 @@ export function registerCoachEdgeIpc(deps: {
   const place = (open: boolean): void => {
     if (!coachWin || coachWin.isDestroyed()) return
     lastOpen = open
-    placeWindowOn(coachWin, edgeRectFor(coachWin.getBounds(), open))
+    const rect = edgeRectFor(coachWin.getBounds(), open)
+    placeWindowOn(coachWin, rect)
+    if (!open) {
+      const after = coachWin.getBounds()
+      if (after.width > rect.width) {
+        const anchored = rightAnchoredParkPosition(rect, after.width)
+        coachWin.setPosition(anchored.x, rect.y)
+      }
+    }
     // The first show is the window's own (ready-to-show, below); later placements keep it visible while Métis is visible.
     if (coachFirstShown && overlayVisible && !coachWin.isVisible()) coachWin.showInactive()
   }

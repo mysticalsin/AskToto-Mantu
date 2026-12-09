@@ -54,6 +54,7 @@ export interface OverlayWindowPort {
   isDestroyed(): boolean
   getBounds(): Rect
   setBounds(bounds: Rect, animate?: boolean): void
+  setMinimumSize?(width: number, height: number): void
   isVisible(): boolean
   isAlwaysOnTop(): boolean
   showInactive(): void
@@ -156,6 +157,8 @@ export function createOverlayReconciler<D extends DisplayInfo>(ports: OverlayRec
   function apply(win: OverlayWindowPort, action: OverlayAction): void {
     switch (action.kind) {
       case 'setBounds':
+        // Lower Win32 WM_GETMINMAXINFO floor before shrinking onto a shorter/higher-DPI display.
+        win.setMinimumSize?.(Math.min(1, action.bounds.width), Math.min(1, action.bounds.height))
         win.setBounds(action.bounds, false)
         // Across displays of different scale the OS can rescale the size by the display the window left (Windows).
         if (!sameSize(win.getBounds(), action.bounds)) win.setBounds(action.bounds, false)

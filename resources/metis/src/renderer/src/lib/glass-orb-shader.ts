@@ -136,12 +136,12 @@ void main() {
   float alpha = 0.0;
   if (hit) {
     vec3 pos = ro + rd * t, n = calcNormal(pos);
-    float ndv = max(dot(-rd, n), 0.0);
-    float fresnel = 0.05 + 0.95 * pow(1.0 - ndv, 3.6);
+    float ndv = clamp(dot(-rd, n), 0.0, 1.0);
+    float fresnel = 0.05 + 0.95 * pow(max(1.0 - ndv, 0.0001), 3.6);
     // Primary internal refraction (IOR 1.515) + 6-band chromatic dispersion (1.460..1.585)
     vec3 baseRefract = refract(rd, n, 1.0 / 1.515);
-    float iors[6] = float[6](1.460, 1.485, 1.510, 1.535, 1.560, 1.585);
-    vec3 bands[6] = vec3[6](
+    const float iors[6] = float[6](1.460, 1.485, 1.510, 1.535, 1.560, 1.585);
+    const vec3 bands[6] = vec3[6](
       vec3(1.00, 0.12, 0.06), vec3(1.00, 0.54, 0.06), vec3(0.86, 0.92, 0.14),
       vec3(0.14, 0.92, 0.42), vec3(0.10, 0.68, 1.00), vec3(0.58, 0.18, 1.00)
     );
@@ -156,11 +156,11 @@ void main() {
     vec3 sigma = max(vec3(0.18), (vec3(1.0) - u_core) * 1.65);
     vec3 transmittance = exp(-sigma * thickness);
     float causticFloor = smoothstep(0.10, -0.78, n.y) * (0.55 + 0.45 * u_energy);
-    float topSpec = pow(max(dot(reflect(rd, n), normalize(vec3(-0.42, 0.68, 0.60))), 0.0), 26.0);
+    float topSpec = pow(max(dot(reflect(rd, n), normalize(vec3(-0.42, 0.68, 0.60))), 0.0001), 26.0);
     vec3 coreDepth = mix(u_shell * 0.55, dispersed * transmittance * mix(u_core, u_caustic, 0.34), 0.72);
     vec3 body = coreDepth + u_caustic * causticFloor * 0.58 + u_specular * topSpec * 0.95;
     body = mix(body, envRadiance(reflect(rd, n)), clamp(fresnel * 0.88, 0.08, 0.88));
-    body += u_rim * pow(1.0 - ndv, 2.6) * (0.72 + 0.35 * u_active);
+    body += u_rim * pow(max(1.0 - ndv, 0.0001), 2.6) * (0.72 + 0.35 * u_active);
     color = aces(body * (1.06 + 0.22 * u_energy));
     alpha = clamp(0.92 + 0.08 * fresnel, 0.0, 1.0) * smoothstep(0.0, 0.12, ndv + 0.04);
   }
@@ -199,7 +199,12 @@ export function createGlassOrbWebGL2(canvas: HTMLCanvasElement): GlassOrbWebGL2R
   let gl: WebGL2RenderingContext | null = null
   try {
     gl = canvas.getContext('webgl2', {
-      alpha: true, antialias: true, premultipliedAlpha: true, powerPreference: 'low-power', preserveDrawingBuffer: false
+      alpha: true,
+      antialias: true,
+      premultipliedAlpha: true,
+      powerPreference: 'low-power',
+      preserveDrawingBuffer: false,
+      failIfMajorPerformanceCaveat: true
     })
   } catch {
     return null

@@ -134,8 +134,19 @@ function encryptedProfileFiles(): string[] {
 }
 
 function ensureDir(): void {
-  const d = dir()
-  if (!existsSync(d)) mkdirSync(d, { recursive: true })
+  mkdirSync(dir(), { recursive: true })
+}
+
+function writeSealedBlobAtomic(p: string, blob: Buffer, errPrefix: string): void {
+  const tmp = `${p}.tmp`
+  try {
+    writeFileSync(tmp, blob, { mode: 0o600 })
+    renameSync(tmp, p)
+  } catch (e) {
+    try { rmSync(tmp, { force: true }) } catch { /* ignore */ }
+    const suffix = e instanceof Error && e.message ? ` (${e.message})` : ''
+    throw new Error(`${errPrefix}${suffix}.`)
+  }
 }
 
 type Shape = Record<string, { safeParse: (v: unknown) => { success: boolean; data?: unknown } }>
@@ -296,23 +307,13 @@ function preserveUnreadableSettings(buf: Buffer, reason: string): void {
   mainLog.warn(`[store] ${reason}; preserved the unreadable settings file to ${recoveredPath}`)
 }
 
-/**
- * Keep a legacy V1 file that this backend never probes in `settings.json.v1-legacy`, written once and never
- * overwritten, so later unreadable events cannot clobber it. True only when that sibling holds exactly these
- * bytes: the live file may then be replaced. Anything else (write failed, a different V1 already kept) is false.
- */
+/** Keep a legacy V1 file aside once in `settings.json.v1-legacy` (never overwritten); true only if bytes match. */
 function keepLegacyV1Aside(buf: Buffer): boolean {
   const keptPath = `${settingsPath()}.v1-legacy`
-  try {
-    writeFileSync(keptPath, buf, { mode: 0o600, flag: 'wx' })
-  } catch (e) {
+  try { writeFileSync(keptPath, buf, { mode: 0o600, flag: 'wx' }) } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'EEXIST') return false
   }
-  try {
-    return readFileSync(keptPath).equals(buf)
-  } catch {
-    return false
-  }
+  try { return readFileSync(keptPath).equals(buf) } catch { return false }
 }
 
 /**
@@ -946,24 +947,8 @@ export function setApiKey(provider: ProviderId, key: string): void {
     }
     blob = safeStorage.encryptString(trimmed)
   }
-  // Atomic write: a crash mid-write must not leave a truncated/corrupt key file (which would silently
-  // read back as "no key"). Mirrors the tmp-file + rename pattern already used in setSettings.
-  const tmp = `${p}.tmp`
-  try {
-    writeFileSync(tmp, blob, { mode: 0o600 })
-    renameSync(tmp, p)
-  } catch (e) {
-    try {
-      if (existsSync(tmp)) rmSync(tmp) // don't leave an orphaned .tmp behind
-    } catch {
-      /* ignore */
-    }
-    throw new Error(
-      `Couldn't save your API key — Métis can't write to its data folder${
-        e instanceof Error && e.message ? ` (${e.message})` : ''
-      }. Check that the disk isn't full and the folder is writable.`
-    )
-  }
+  // Atomic write: a crash mid-write must not leave a truncated/corrupt key file.
+  writeSealedBlobAtomic(p, blob, "Couldn't save your API key — Métis can't write to its data folder")
   _apiKeyCache.delete(provider)
   forgetRefusal('provider-api-key', provider)
   _settingsCache = null
@@ -1196,22 +1181,7 @@ export function setDustRefreshToken(token: string): void {
     }
     blob = safeStorage.encryptString(trimmed)
   }
-  const tmp = `${p}.tmp`
-  try {
-    writeFileSync(tmp, blob, { mode: 0o600 })
-    renameSync(tmp, p)
-  } catch (e) {
-    try {
-      if (existsSync(tmp)) rmSync(tmp)
-    } catch {
-      /* ignore */
-    }
-    throw new Error(
-      `Couldn't save your Dust session — Métis can't write to its data folder${
-        e instanceof Error && e.message ? ` (${e.message})` : ''
-      }.`
-    )
-  }
+  writeSealedBlobAtomic(p, blob, "Couldn't save your Dust session — Métis can't write to its data folder")
   forgetRefusal('dust-oauth-refresh')
 }
 

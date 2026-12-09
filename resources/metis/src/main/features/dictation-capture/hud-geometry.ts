@@ -372,7 +372,11 @@ export interface HudWindowSpec {
   readonly maximizable: false
   readonly fullscreenable: false
   readonly hasShadow: false
+  readonly minWidth: 1
+  readonly minHeight: 1
   readonly backgroundColor: string
+  /** Windows only: drop DWM thick frame on frameless transparent windows to prevent resize border flashes. */
+  readonly thickFrame?: false
   /** macOS only: a panel never activates the app, so showing it cannot move the keyboard focus. */
   readonly type?: 'panel'
 }
@@ -391,9 +395,13 @@ export function hudWindowSpec(platform: NodeJS.Platform): HudWindowSpec {
     maximizable: false,
     fullscreenable: false,
     hasShadow: false,
+    minWidth: 1,
+    minHeight: 1,
     backgroundColor: '#00000000'
   } as const
-  return platform === 'darwin' ? { ...common, type: 'panel' } : common
+  if (platform === 'darwin') return { ...common, type: 'panel' }
+  if (platform === 'win32') return { ...common, thickFrame: false }
+  return common
 }
 
 /** Above full-screen apps on macOS ('screen-saver' level) and above the taskbar on Windows. */

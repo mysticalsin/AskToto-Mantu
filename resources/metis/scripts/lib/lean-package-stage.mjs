@@ -263,11 +263,13 @@ export async function removeElectronDefaultAppTemplate(resourcesRoot, templateOr
       throw new Error('Lean package default_app.asar changed before cleanup')
     }
     if (!sameVersion(template.stat, finalTemplate)) throw new Error('Electron factory template changed before cleanup')
+    await packaged.handle.close()
+    packaged.handle = null
     unlinkSync(packagedPath)
     return true
   } finally {
     await Promise.all(
-      [packaged?.handle.close(), ownsTemplateHandle ? template?.handle.close() : undefined].filter(Boolean)
+      [packaged?.handle?.close(), ownsTemplateHandle ? template?.handle.close() : undefined].filter(Boolean)
     )
   }
 }

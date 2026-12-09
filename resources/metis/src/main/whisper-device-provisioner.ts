@@ -10,12 +10,50 @@ import {
   createWriteStream,
   existsSync,
   mkdirSync,
-  renameSync,
   rmSync,
   statSync,
   statfsSync,
   writeFileSync
 } from 'node:fs'
+import { rename, rm, stat } from 'node:fs/promises'
+
+async function renameWithRetry(from: string, to: string, maxAttempts = 4): Promise<void> {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      await rename(from, to)
+      return
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code
+      if ((code === 'EPERM' || code === 'EBUSY') && attempt + 1 < maxAttempts) {
+        await new Promise((r) => setTimeout(r, 50 * (attempt + 1)))
+        continue
+      }
+      throw err
+    }
+  }
+}
+
+async function atomicReplace(partial: string, dest: string): Promise<void> {
+  try {
+    await renameWithRetry(partial, dest)
+  } catch {
+    const backup = `${dest}.bak.${process.pid}`
+    let movedBackup = false
+    try {
+      await renameWithRetry(dest, backup)
+      movedBackup = true
+    } catch {
+      /* destination did not exist */
+    }
+    try {
+      await renameWithRetry(partial, dest)
+      if (movedBackup) await rm(backup, { force: true }).catch(() => undefined)
+    } catch (err) {
+      if (movedBackup) await renameWithRetry(backup, dest).catch(() => undefined)
+      throw err
+    }
+  }
+}
 import { cpus, totalmem } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
@@ -314,7 +352,7 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
     parent.throwIfAborted()
     mkdirSync(dirname(dest), { recursive: true })
     const partial = `${dest}.${seq}.partial`
-    for (const stale of [partial, `${dest}.partial`]) rmSync(stale, { force: true })
+    for (const stale of [partial, `${dest}.partial`]) await rm(stale, { force: true }).catch(() => undefined)
 
     const ctrl = new AbortController()
     const stopParent = (): void => {
@@ -387,12 +425,12 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
       if (digest !== file.sha256) {
         throw new Error(`${file.filename}: sha256 did not verify`)
       }
-      renameSync(partial, dest)
-      const st = statSync(dest)
+      await atomicReplace(partial, dest)
+      const st = await stat(dest)
       verifiedCache.set(dest, { size: st.size, mtimeMs: st.mtimeMs, sha256: digest })
     } catch (error) {
       if (outputClosed) await outputClosed.catch(() => undefined)
-      rmSync(partial, { force: true })
+      await rm(partial, { force: true }).catch(() => undefined)
       throw error
     } finally {
       if (timer) clearTimeout(timer)
@@ -561,7 +599,7 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
     for (const tierId of WHISPER_TIER_PRIORITY) {
       const dir = tierDir(tierId)
       if (existsSync(dir)) {
-        rmSync(dir, { recursive: true, force: true })
+        await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
         removed.push(tierId)
       }
     }
