@@ -78,6 +78,7 @@ html.metis-bar-land .aw-widget {
 }
 .aw-orb[data-hug-width]:active {
   cursor: grabbing;
+  transform: none;
 }
 /* Avatar stays 64 CSS + 2x backing. Visible 41 is a compositor scale, not a 1x bitmap shrink. */
 .aw-orb__host {

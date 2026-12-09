@@ -56,6 +56,44 @@ describe('createMoveSizeLatch', () => {
     expect(latch.hold({ width: Number.NaN, height: 10 })).toEqual({ width: Number.NaN, height: 10 })
     expect(latch.hold({ width: 640, height: 80 })).toEqual({ width: 640, height: 80 })
   })
+
+  it('anchors drag steps to OS cursor so stale Blink e.screenX deltas never bounce the orb backward', () => {
+    let t = 0
+    const latch = createMoveSizeLatch(() => t)
+    let win = { x: 500, y: -600, width: 51, height: 51 }
+    // User presses at center (525, -575) and drags +12 right, +6 down to (537, -569).
+    const step1 = latch.resolveStep!(win, 12, 6, { x: 537, y: -569 })
+    expect(step1).toEqual({ dx: 12, dy: 6 })
+    win = { ...win, x: win.x + step1.dx, y: win.y + step1.dy }
+    expect(win).toMatchObject({ x: 512, y: -594 })
+
+    // Next frame: window moved but Blink's cached window.screenX lagged, sending a bogus -12,-6 bounce-back
+    // while the real OS cursor actually advanced to (545, -565).
+    t += 8
+    const step2 = latch.resolveStep!(win, -12, -6, { x: 545, y: -565 })
+    expect(step2).toEqual({ dx: 8, dy: 4 })
+    win = { ...win, x: win.x + step2.dx, y: win.y + step2.dy }
+    expect(win).toMatchObject({ x: 520, y: -590 })
+
+    // Even if OS getBounds() lagged by a frame (still reporting x=512), target still lands on exact cursor - offset.
+    t += 8
+    const step3 = latch.resolveStep!({ ...win, x: 512 }, -8, 0, { x: 545, y: -565 })
+    expect(step3).toEqual({ dx: 8, dy: 0 })
+
+    // If the cursor is stationary and Blink sends a bounce-back, step resolves to 0,0 (no bounce).
+    t += 8
+    const step4 = latch.resolveStep!(win, -10, -5, { x: 545, y: -565 })
+    expect(step4).toEqual({ dx: 0, dy: 0 })
+
+    latch.release()
+  })
+
+  it('falls back to raw (dx, dy) when cursor is null or far away (synthetic Playwright / unit test drag)', () => {
+    const latch = createMoveSizeLatch(() => 0)
+    const win = { x: 500, y: 100, width: 51, height: 51 }
+    expect(latch.resolveStep!(win, 15, -8, null)).toEqual({ dx: 15, dy: -8 })
+    expect(latch.resolveStep!(win, 15, -8, { x: 50, y: 800 })).toEqual({ dx: 15, dy: -8 })
+  })
 })
 
 describe('overlayMouseIgnore', () => {

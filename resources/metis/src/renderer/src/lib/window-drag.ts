@@ -27,9 +27,9 @@ import { createWindowDragController, type WindowDragController } from './window-
  * (hoisted over the whole app, including scrollable panels) so a touchscreen drag-to-scroll gesture on
  * Windows keeps scrolling instead of moving the window. Mouse and pen are unaffected.
  */
-/** Next-frame scheduler for the drag flush: rAF, with a short timer as the race partner because a blurred,
- *  always-on-top overlay can have its requestAnimationFrame throttled while timers still fire. */
-const FLUSH_FALLBACK_MS = 24
+/** Next-frame scheduler for the drag flush: rAF, with an 8ms (125 Hz) timer as the race partner because a
+ *  blurred, always-on-top overlay can have its requestAnimationFrame throttled while timers still fire. */
+const FLUSH_FALLBACK_MS = 8
 function scheduleDragFlush(run: () => void): () => void {
   let done = false
   const fire = (): void => {
@@ -143,6 +143,16 @@ export function useWindowDrag(
       }
       if (e.button === 0) {
         captureRef.current = e.currentTarget as Element
+        // On the tiny 41px orb (`armOnControls`), acquire pointer capture immediately on pointerdown so a
+        // fast flick never leaves the 51x51 window before crossing the 8px dead zone. The button itself is
+        // `e.currentTarget`, so normal clicks still fire `onClick` cleanly on release.
+        if (armOnControls) {
+          try {
+            captureRef.current.setPointerCapture(e.pointerId)
+          } catch {
+            /* synthetic event or pointer already gone */
+          }
+        }
         controller.press({ x: e.screenX, y: e.screenY, pointerId: e.pointerId })
       }
     },

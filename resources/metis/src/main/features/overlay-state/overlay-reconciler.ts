@@ -83,6 +83,8 @@ export interface OverlayReconcilerPorts<D extends DisplayInfo> {
   /** The "Show Métis on" choice: `pinned()` is the display every window is held to (null keeps windows where they are);
    *  `onChange` re-runs the passes when the choice or its display changes. */
   target?: { pinned(): D | null; onChange(listener: () => void): unknown }
+  /** True while the user is actively dragging the overlay; passes must not snap bounds back mid-drag. */
+  isDragging?: () => boolean
   powerMonitor: EventSourcePort
   screen: EventSourcePort
   timers?: PassTimers
@@ -210,9 +212,11 @@ export function createOverlayReconciler<D extends DisplayInfo>(ports: OverlayRec
       target: ports.target?.pinned() ?? null,
       topEdgePosition: ports.topEdgePosition
     })
+    const dragging = ports.isDragging?.() === true
     applying = true
     try {
       for (const action of actions) {
+        if (dragging && (action.kind === 'setBounds' || action.kind === 'reanchor')) continue
         try {
           apply(win, action)
         } catch (error) {

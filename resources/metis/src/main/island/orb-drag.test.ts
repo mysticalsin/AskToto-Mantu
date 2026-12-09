@@ -126,4 +126,31 @@ describe('orb drag settle follows the drag-end signal, not a timer', () => {
     expect(t.writes).toEqual([])
     expect(t.get().y).toBe(1450)
   })
+
+  it('reports isActive() during a live drag and notifies onMoved so reconciler anchors stay in sync', () => {
+    let movedCalls = 0
+    let bounds = { ...STRIP }
+    const drag = createOrbDrag({
+      window: () => ({
+        isDestroyed: () => false,
+        getBounds: () => ({ ...bounds }),
+        setBounds: (b) => {
+          bounds = { ...b }
+        }
+      }),
+      enabled: () => true,
+      workAreas: () => WORK,
+      pad: 5,
+      onMoved: () => {
+        movedCalls += 1
+      },
+      onSettled: () => {}
+    })
+    expect(drag.isActive()).toBe(false)
+    drag.moved()
+    expect(drag.isActive()).toBe(true)
+    expect(movedCalls).toBe(1)
+    drag.end()
+    expect(drag.isActive()).toBe(false)
+  })
 })

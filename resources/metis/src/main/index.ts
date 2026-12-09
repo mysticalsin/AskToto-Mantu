@@ -4752,27 +4752,24 @@ const orbDrag = createOrbDrag({
   window: () => win,
   enabled: () => circleRestActive(isMinimized(), liveOverlayLayout(), getSettings().overlayOrbStyle),
   workAreas: () => screen.getAllDisplays().map((d) => d.workArea),
-  onSettled: (b) => userAnchor.set(b.y, screen.getDisplayMatching(b).id)
+  onMoved: () => overlayReconciler.captureDesired(),
+  onSettled: (b) => { userAnchor.set(b.y, screen.getDisplayMatching(b).id); overlayReconciler.captureDesired() }
 })
 
 function moveBy(dx: number, dy: number): void {
-  // Exclusive onboarding or SSO SignInWall owns the display. Click-hold / scroll-nudge must not drag it off-screen.
   if (onboardingExclusiveLive()) return
   if (ssoGateExclusiveLive()) return
-  // Self-heal a null win (e.g. a one-time createWindow() throw during boot) — mirrors sendHotkey/
-  // toggleVisible so scroll/move hotkeys recover instead of staying permanently dead for the process life.
   const w = ensureWindow()
   if (!w) return
   const b = moveSizeLatch.hold(w.getBounds())
-  // Right edge is a vertical-only sidecar. Keeping ownership on its current display avoids a
-  // misleading cross-display drag while preserving a stable per-display anchor A, which every rect follows.
+  const cursor = typeof screen.getCursorScreenPoint === 'function' ? screen.getCursorScreenPoint() : null
+  ;({ dx, dy } = moveSizeLatch.resolveStep?.(b, dx, dy, cursor) ?? { dx, dy })
   const display = screen.getDisplayMatching(b)
   if (!settingsSurfaceOpen() && resolvedOverlayPlacementForDisplay(display) === 'right-edge') {
     if (dy !== 0) rightEdgeAnchors.drag(display, rightEdgeAnchors.y(display) + dy)
     applyRightEdgeBounds(islandResting() ? 'rest' : 'open', display)
     return
   }
-  // Top-center Hide/Island stays anchored under the notch; a drag would move its park position (M2-0431).
   if (!settingsSurfaceOpen() && overlayUsesHover(liveOverlayLayout())) return
   const next = resolveDragBounds({
     from: b,
@@ -4786,7 +4783,7 @@ function moveBy(dx: number, dy: number): void {
   })
   userAnchor.set(next.y, screen.getDisplayMatching(next).id)
   if (settingsSurfaceOpen()) w.setMinimumSize(Math.min(880, next.width), Math.min(800, next.height))
-  w.setBounds(next)
+  if (next.x !== b.x || next.y !== b.y || next.width !== b.width || next.height !== b.height) w.setBounds(next, false)
   if (orbDrag.enabled()) orbDrag.moved()
 }
 
@@ -4848,6 +4845,7 @@ const overlayReconciler = createOverlayReconciler({
     overlayPositionForDisplay(width, height, liveOverlayLayout(), display, ISLAND_TOP_MARGIN),
   barMinHeight: BAR_MIN_HEIGHT,
   target: displayTarget,
+  isDragging: () => orbDrag.isActive?.() === true,
   powerMonitor,
   screen,
   onError: (where, error) => mainLog.warn(`[overlay-reconcile] ${where}`, error)
