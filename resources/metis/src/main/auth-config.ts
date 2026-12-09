@@ -1,5 +1,7 @@
+import { url as inspectorUrl } from 'node:inspector'
 import type { Settings } from '@shared/ipc'
 import { readKeychainAzure } from './auth-keychain'
+import { allowedDomainList } from './auth-session-policy'
 import { mainLog } from './logger'
 import { getSettings } from './store'
 
@@ -15,6 +17,12 @@ function isSafeConfigValue(value: unknown): boolean {
   )
 }
 
+function allowedDomainsPlausible(value: unknown): boolean {
+  if (typeof value !== 'string' || value.length > 1024) return false
+  const domains = allowedDomainList(value)
+  return domains.length > 0 && domains.every(isSafeConfigValue)
+}
+
 const TENANT_GUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
 
 export function isPlausibleAzureConfig(config: AzureConfig): boolean {
@@ -22,7 +30,7 @@ export function isPlausibleAzureConfig(config: AzureConfig): boolean {
     isSafeConfigValue(config.clientId) &&
     isSafeConfigValue(config.tenantId) &&
     TENANT_GUID_RE.test(config.tenantId) &&
-    isSafeConfigValue(config.allowedDomain)
+    allowedDomainsPlausible(config.allowedDomain)
   )
 }
 
@@ -69,8 +77,23 @@ export function readSettingsAzure(settings?: Settings): Partial<AzureConfig> {
 
 declare const __METIS_EMBEDDED_AZURE__: Partial<AzureConfig> | undefined
 
+/**
+ * PLATFORM-AC-22: a scripted release-harness launch (ASKTOTO_ALLOW_NO_SSO=1) ignores the build-time triple, and only
+ * while the Node inspector is live. The shipped binary keeps EnableNodeCliInspectArguments off
+ * (scripts/lib/electron-fuses.mjs), so --inspect and SIGUSR1 never start it there and this stays false on every
+ * installed seat. Only the gate's throwaway copy (check-packaged-asr, one fuse byte flipped) runs with it, and an
+ * attached inspector already controls the main process, so the wall protects nothing in that case.
+ */
+export function harnessIgnoresEmbeddedSso(
+  env: NodeJS.ProcessEnv = process.env,
+  liveInspector: string | undefined = inspectorUrl()
+): boolean {
+  return /^(1|true|yes)$/i.test(env.ASKTOTO_ALLOW_NO_SSO || '') && !!liveInspector
+}
+
 /** Build-time default triple (electron.vite.config.ts, METIS_SSO_* env). Empty outside such a build. */
-export function embeddedAzure(): Partial<AzureConfig> {
+export function embeddedAzure(ignore: boolean = harnessIgnoresEmbeddedSso()): Partial<AzureConfig> {
+  if (ignore) return {}
   return typeof __METIS_EMBEDDED_AZURE__ === 'object' && __METIS_EMBEDDED_AZURE__ ? __METIS_EMBEDDED_AZURE__ : {}
 }
 
