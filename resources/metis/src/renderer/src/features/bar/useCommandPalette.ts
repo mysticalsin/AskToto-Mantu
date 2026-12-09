@@ -27,6 +27,8 @@ export interface UseCommandPaletteInput {
   patch: (p: Partial<PublicSettings>) => Promise<PublicSettings> | void
   submitAsk: (prompt: string) => void
   onOpenMeeting?: (file: string) => void
+  /** When provided, routes Coach-only prep and preview strictly into the right-side Coach Edge window. */
+  onOpenCoachTool?: (tool: 'prep' | 'demo', company?: string) => void
 }
 
 export interface UseCommandPaletteApi {
@@ -82,7 +84,8 @@ export function useCommandPalette(input: UseCommandPaletteInput): UseCommandPale
     onToggleStealth,
     patch,
     submitAsk,
-    onOpenMeeting
+    onOpenMeeting,
+    onOpenCoachTool
   } = input
 
   const [state, dispatch] = useReducer(reduceCommandPalette, INITIAL_COMMAND_PALETTE_STATE)
@@ -162,19 +165,33 @@ export function useCommandPalette(input: UseCommandPaletteInput): UseCommandPale
     const items: CommandItem[] = [
       {
         id: 'prep-company',
-        label: 'Prep company brief',
+        label: 'Prep for a meeting (Coach)',
         group: 'Prepare',
         icon: 'prep',
-        keywords: ['company', 'intel', 'bbc', 'forbes', 'ft', 'reuters', 'bloomberg', 'research', 'dossier', 'account'],
-        run: () => dispatch({ type: 'enter-prep', company: '' })
+        keywords: ['company', 'intel', 'bbc', 'forbes', 'ft', 'reuters', 'bloomberg', 'research', 'dossier', 'account', 'meeting'],
+        run: () => {
+          if (onOpenCoachTool) {
+            dispatch({ type: 'close' })
+            onOpenCoachTool('prep', '')
+          } else {
+            dispatch({ type: 'enter-prep', company: '' })
+          }
+        }
       },
       {
         id: 'coach-demo',
-        label: 'Try Live Coach preview',
+        label: 'Try Live Coach (Coach)',
         group: 'Coach',
         icon: 'coach',
         keywords: ['simulate', 'demo', 'objection', 'reflex', 'live coach', 'test'],
-        run: () => dispatch({ type: 'enter-coach-demo' })
+        run: () => {
+          if (onOpenCoachTool) {
+            dispatch({ type: 'close' })
+            onOpenCoachTool('demo')
+          } else {
+            dispatch({ type: 'enter-coach-demo' })
+          }
+        }
       },
       {
         id: 'toggle-listen',
@@ -348,6 +365,7 @@ export function useCommandPalette(input: UseCommandPaletteInput): UseCommandPale
     capture,
     listening,
     onBarHistory,
+    onOpenCoachTool,
     onOpenMeeting,
     onQuickAction,
     onToggleStealth,

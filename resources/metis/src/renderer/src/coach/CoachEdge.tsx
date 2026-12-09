@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type Ref } from 'react'
-import { Eye, EyeOff, PanelRightClose } from 'lucide-react'
+import { Building2, Eye, EyeOff, PanelRightClose, Sparkles } from 'lucide-react'
 import {
   COACH_FIRST_OPEN_MS,
   COACH_HOVER_GRACE_MS,
@@ -25,7 +25,10 @@ import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import type { CoachMeetingContext } from '@shared/live-coach/meeting-context'
 import type { CoachCue } from '@shared/live-coach/types'
 import { FloatingScratchpadView, type FloatingScratchpadViewProps } from '../components/FloatingScratchpad'
+import { CompanyPrepPanel } from '../components/CompanyPrepPanel'
+import { CoachSimulatorView } from '../components/live-coach/CoachSimulatorView'
 import { LiveCoachMount } from '../components/live-coach/LiveCoachMount'
+import type { IntelTestReply } from '@shared/live-coach/company-intel'
 import type { CoachBriefApi } from '../lib/live-coach/use-coach-brief'
 import type { LiveCoachApi } from '../lib/live-coach/use-live-coach'
 import { useCoachPanel } from '../lib/right-edge/use-coach-panel'
@@ -265,8 +268,38 @@ export function CoachEdge(): JSX.Element | null {
   const [scratchDraft, setScratchDraft] = useState('')
   const [scratchSaving, setScratchSaving] = useState(false)
   const [scratchSaved, setScratchSaved] = useState(false)
+  const [activeTool, setActiveTool] = useState<'prep' | 'demo' | null>(null)
+  const lastToolSeqRef = useRef<number | undefined>(undefined)
+  const prepResolversRef = useRef<Array<(reply: IntelTestReply) => void>>([])
 
   const view = machine.view
+  useEffect(() => {
+    if (view?.openTool && view.openToolSeq !== lastToolSeqRef.current) {
+      lastToolSeqRef.current = view.openToolSeq
+      setActiveTool(view.openTool)
+    }
+  }, [view?.openTool, view?.openToolSeq])
+
+  // Resolve pending CompanyPrepPanel lookups whenever the overlay publishes a terminal prep state.
+  useEffect(() => {
+    const p = view?.prep
+    if (!p || p.phase === 'idle' || p.phase === 'loading') return
+    const waiters = prepResolversRef.current.splice(0, prepResolversRef.current.length)
+    if (waiters.length === 0) return
+    const reply: IntelTestReply =
+      p.phase === 'ready'
+        ? { kind: 'ready', brief: p.brief }
+        : p.phase === 'off'
+          ? { kind: 'off', brief: null }
+          : { kind: 'empty', brief: null }
+    for (const resolve of waiters) resolve(reply)
+  }, [view?.prep])
+
+  const lookupCompanyViaCoachEdge = (company: string): Promise<IntelTestReply> =>
+    new Promise((resolve) => {
+      prepResolversRef.current.push(resolve)
+      act({ type: 'prep-company', company })
+    })
   const scratchpadPath =
     (view as (CoachEdgeView & { meetingFilePath?: string | null }) | null)?.meetingFilePath ?? null
   const commitScratchNotes = async (next: string[]): Promise<void> => {
@@ -339,6 +372,23 @@ export function CoachEdge(): JSX.Element | null {
       phase={machine.phase}
       hasUnreadCue={machine.hasUnreadCue}
       scratchpad={scratchpadProps}
+      activeTool={activeTool}
+      onToggleTool={(next) => {
+        setActiveTool((cur) => {
+          const target = cur === next ? null : next
+          if (target === null) act('prep-clear')
+          return target
+        })
+      }}
+      onLookupCompany={lookupCompanyViaCoachEdge}
+      onEnableMajorMedia={async () => {
+        act('prep-enable-media')
+        await new Promise((r) => setTimeout(r, 150))
+      }}
+      onPinText={(text) => {
+        setScratchOpen(true)
+        void commitScratchNotes([...scratchNotes, text])
+      }}
       onPinCue={(cue) => {
         const cite = cue.citation ? ` (${cue.citation})` : ''
         const line = `[${cue.chip}] "${cue.say}"${cite}`
@@ -436,6 +486,11 @@ export function CoachEdgeSurface({
   phase,
   hasUnreadCue = false,
   scratchpad,
+  activeTool = null,
+  onToggleTool,
+  onLookupCompany,
+  onEnableMajorMedia,
+  onPinText,
   onPinCue,
   onAskDeeperCue,
   rootRef,
@@ -459,6 +514,11 @@ export function CoachEdgeSurface({
   phase: CoachEdgePhase
   hasUnreadCue?: boolean
   scratchpad?: FloatingScratchpadViewProps
+  activeTool?: 'prep' | 'demo' | null
+  onToggleTool?: (tool: 'prep' | 'demo') => void
+  onLookupCompany?: (company: string) => Promise<IntelTestReply>
+  onEnableMajorMedia?: () => Promise<void>
+  onPinText?: (text: string) => void
   onPinCue?: (cue: CoachCue) => void
   onAskDeeperCue?: (cue: CoachCue) => void
   rootRef?: Ref<HTMLDivElement>
@@ -554,21 +614,75 @@ export function CoachEdgeSurface({
                 <span>Fold</span>
               </button>
             </header>
-            {waiting && (
+            {!view.listening && !view.consentNeeded && onToggleTool && (
+              <div className="flex items-center gap-1.5 px-2 pb-1">
+                <button
+                  type="button"
+                  data-coach-edge-prep-toggle
+                  onClick={() => onToggleTool('prep')}
+                  className={`no-drag cl-focus inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                    activeTool === 'prep'
+                      ? 'border-[var(--color-re-chip-border)] bg-[var(--color-re-active-fill)] text-[color:var(--color-ink)]'
+                      : 'border-[var(--color-hair)] bg-[var(--color-chip-wash)] text-[color:var(--color-ink-2)] hover:text-[color:var(--color-ink)]'
+                  }`}
+                >
+                  <Building2 size={12} aria-hidden="true" />
+                  <span>Prep a meeting</span>
+                </button>
+                <button
+                  type="button"
+                  data-coach-edge-demo-toggle
+                  onClick={() => onToggleTool('demo')}
+                  className={`no-drag cl-focus inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                    activeTool === 'demo'
+                      ? 'border-[var(--color-re-chip-border)] bg-[var(--color-re-active-fill)] text-[color:var(--color-ink)]'
+                      : 'border-[var(--color-hair)] bg-[var(--color-chip-wash)] text-[color:var(--color-ink-2)] hover:text-[color:var(--color-ink)]'
+                  }`}
+                >
+                  <Sparkles size={12} aria-hidden="true" />
+                  <span>Try Coach</span>
+                </button>
+              </div>
+            )}
+            {!view.listening && activeTool === 'prep' && (
+              <div className="max-h-[340px] overflow-y-auto px-1 pb-2" data-coach-edge-prep-panel>
+                <CompanyPrepPanel
+                  initialCompany={view.prep?.company ?? ''}
+                  lookupCompany={onLookupCompany}
+                  onEnableMajorMedia={onEnableMajorMedia}
+                  onPinToScratchpad={onPinText}
+                  onBack={() => onToggleTool?.('prep')}
+                />
+              </div>
+            )}
+            {!view.listening && activeTool === 'demo' && (
+              <div className="max-h-[340px] overflow-y-auto px-2 pb-2" data-coach-edge-demo-panel>
+                <CoachSimulatorView
+                  intelBrief={view.prep?.brief ?? view.brief.intel ?? null}
+                  onPin={onPinCue}
+                  onAskDeeper={onAskDeeperCue}
+                  onPrepCompany={() => onToggleTool?.('prep')}
+                  onClose={() => onToggleTool?.('demo')}
+                />
+              </div>
+            )}
+            {waiting && !activeTool && (
               <p data-coach-waiting className="coach-edge__waiting">
                 {LIVE_COACH_COPY.edgeWaiting}
               </p>
             )}
-            <LiveCoachMount
-              coach={coach}
-              brief={brief}
-              listening={view.listening}
-              stopping={view.stopping}
-              minimized={false}
-              context={context}
-              {...(onPinCue ? { onPin: onPinCue } : {})}
-              {...(onAskDeeperCue ? { onAskDeeper: onAskDeeperCue } : {})}
-            />
+            {!activeTool && (
+              <LiveCoachMount
+                coach={coach}
+                brief={brief}
+                listening={view.listening}
+                stopping={view.stopping}
+                minimized={false}
+                context={context}
+                {...(onPinCue ? { onPin: onPinCue } : {})}
+                {...(onAskDeeperCue ? { onAskDeeper: onAskDeeperCue } : {})}
+              />
+            )}
             {view.listening && !waiting && !view.consentNeeded && scratchpad && (
               <div className="px-2 pb-2">
                 <FloatingScratchpadView {...scratchpad} />

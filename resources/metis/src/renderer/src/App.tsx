@@ -2187,22 +2187,22 @@ export function App(): JSX.Element {
     listen.listening,
     coachOn
   ])
-  const body: JSX.Element | null =
-    DEMO === 'answer' || DEMO === 'copilot' || DEMO === 'history'
-      ? demoBody
-      : overlayShowsSettingsSheet(view === 'settings' || DEMO === 'settings' ? 'settings' : view, minimized) && settings
-        ? settingsBody
-        : view === 'history'
-          ? historyBody
-          : view === 'brain'
-            ? brainBody
-            : view === 'agenda'
-              ? agendaBody
-              : view === 'copilot'
-                ? copilotBody
-                : view === 'review'
-                  ? reviewBody
-                  : answerBody
+  const activeDemoView = (DEMO === 'answer' || DEMO === 'copilot' || DEMO === 'history') && view === DEMO
+  const body: JSX.Element | null = activeDemoView
+    ? demoBody
+    : overlayShowsSettingsSheet(view === 'settings' || DEMO === 'settings' ? 'settings' : view, minimized) && settings
+      ? settingsBody
+      : view === 'history'
+        ? historyBody
+        : view === 'brain'
+          ? brainBody
+          : view === 'agenda'
+            ? agendaBody
+            : view === 'copilot'
+              ? copilotBody
+              : view === 'review'
+                ? reviewBody
+                : answerBody
 
   const dismissExternalPreBrief = useCallback(() => setExternalPreBrief(null), [])
   const openExternalPreBriefCoach = useCallback(() => {
@@ -2235,12 +2235,12 @@ export function App(): JSX.Element {
   })
   if (gateView) return gateView
 
-  const panelOpen = (body != null && !collapsed) || DEMO != null
+  const panelOpen = body != null && !collapsed
   // The collapse-chevron only has something to do when there's actual content behind it. Idle (no
   // answer, no history/settings/review open) means toggling `collapsed` flips a bit nothing reads —
   // a click that visibly does nothing reads as a broken button, so disable it instead.
-  const canTogglePanel = body != null || DEMO != null
-  const answerView = view === 'answer' || view === 'copilot' || DEMO === 'answer' || DEMO === 'copilot'
+  const canTogglePanel = body != null
+  const answerView = view === 'answer' || view === 'copilot'
   // Answer / live-copilot render INSIDE the expanded bar (one surface: big input → body → toolbar at the
   // bottom). Only the full views (settings / history / review / agenda) render as a panel below the bar.
   // On the right edge the dock holds a one-line summary of the answer or suggestion, never the full body: that
@@ -2272,10 +2272,8 @@ export function App(): JSX.Element {
   const rightEdgeDockVisible = rightEdgePresentation && !isPanelBody
   // An actual answer/suggestion is open → the bar shows the ← back arrow + the follow-up placeholder.
   const hasAnswer =
-    (view === 'answer' && (!!ask.answer || capturing)) ||
-    (view === 'copilot' && !!suggest.answer) ||
-    DEMO === 'answer' ||
-    DEMO === 'copilot'
+    (view === 'answer' && (!!ask.answer || capturing || DEMO === 'answer')) ||
+    (view === 'copilot' && (!!suggest.answer || DEMO === 'copilot'))
   // Screen-freshness chip when the active answer was grounded in a screenshot — Bar ticks its own label.
   const ctxCapturedAt = showingScreenChip ? screenCapturedAt : null
   // Recording chrome (Heard live chip, timer, Pause/Stop, Transcript pill, Quick Actions, the consent reminder,

@@ -84,6 +84,9 @@ const cueOf = (view: CoachEdgeView | null): string | null => {
 
 const callLive = (view: CoachEdgeView | null): boolean => !!view?.enabled && view.listening && !view.stopping
 
+const toolOpen = (view: CoachEdgeView | null): boolean =>
+  !!view?.enabled && (view.openTool === 'prep' || view.openTool === 'demo') && !view.listening && !view.stopping
+
 /** Open for a reason other than the first-reveal timer or the leave grace. */
 const anchored = (state: CoachEdgeMachineState): boolean => {
   const view = state.view
@@ -91,6 +94,7 @@ const anchored = (state: CoachEdgeMachineState): boolean => {
   if (state.hovered || state.focused) return true
   if (view.consentNeeded && view.listening && !view.stopping) return true
   if (view.brief.shown && !view.listening && !view.stopping) return true
+  if (toolOpen(view)) return true
   return cueOf(view) !== null
 }
 
@@ -101,6 +105,7 @@ const wantsOpen = (state: CoachEdgeMachineState): boolean => {
   if (state.hovered || state.focused || state.graceActive || state.firstOpenActive) return true
   if (view.consentNeeded && view.listening && !view.stopping) return true
   if (view.brief.shown && !view.listening && !view.stopping) return true
+  if (toolOpen(view)) return true
   return cueOf(view) !== null
 }
 

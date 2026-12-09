@@ -31,12 +31,31 @@ export const COACH_EDGE_ACTIONS = [
   'hover-pause',
   'hover-resume',
   'nudge-now',
-  'ask-deeper'
+  'ask-deeper',
+  'prep-enable-media',
+  'prep-clear'
 ] as const
-export type CoachEdgeAction = (typeof COACH_EDGE_ACTIONS)[number]
+export type CoachEdgeActionToken = (typeof COACH_EDGE_ACTIONS)[number]
+export type CoachEdgePrepAction = { type: 'prep-company'; company: string }
+export type CoachEdgeAction = CoachEdgeActionToken | CoachEdgePrepAction
 
-export const isCoachEdgeAction = (value: unknown): value is CoachEdgeAction =>
-  typeof value === 'string' && (COACH_EDGE_ACTIONS as readonly string[]).includes(value)
+export const isCoachEdgeAction = (value: unknown): value is CoachEdgeAction => {
+  if (typeof value === 'string') return (COACH_EDGE_ACTIONS as readonly string[]).includes(value)
+  if (typeof value === 'object' && value !== null) {
+    const rec = value as { type?: unknown; company?: unknown }
+    if (rec.type === 'prep-company' && typeof rec.company === 'string') {
+      const trimmed = rec.company.trim()
+      return trimmed.length >= 2 && trimmed.length <= 80 && !/[\r\n\t\x00-\x1f]/.test(trimmed)
+    }
+  }
+  return false
+}
+
+export interface CoachEdgePrepState {
+  company: string
+  phase: 'idle' | 'loading' | 'ready' | 'empty' | 'off' | 'error'
+  brief: IntelBrief | null
+}
 
 /** Everything the panel needs, as plain data. Nothing here is a function. */
 export interface CoachEdgeView {
@@ -57,6 +76,11 @@ export interface CoachEdgeView {
   context: CoachMeetingContext | null
   /** Sub-second local reflex pulse while the model prepares a cue. */
   reflex?: LiveReflex | null
+  /** Coach-only on-demand company prep dossier published from the overlay's company-intel bridge. */
+  prep?: CoachEdgePrepState | null
+  /** Requested Coach-side tool drawer ('prep' or 'demo') opened from the right edge. */
+  openTool?: 'prep' | 'demo' | null
+  openToolSeq?: number
 }
 
 export type CoachActionNotice = 'asking' | 'failed' | null
@@ -108,6 +132,7 @@ export function coachEdgeWantsOpen(view: CoachEdgeView | null, hoverOpen: boolea
   if (view?.enabled !== true) return false
   if (view.consentNeeded && view.listening && !view.stopping) return true
   if (view.brief.shown && !view.listening && !view.stopping) return true
+  if ((view.openTool === 'prep' || view.openTool === 'demo') && !view.listening && !view.stopping) return true
   if (coachEdgeCueShown(view)) return true
   return reveal && view.listening && !view.stopping
 }

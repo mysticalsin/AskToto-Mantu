@@ -2,7 +2,8 @@ import {
   COACH_EDGE_OFF,
   coachActionNotice,
   isCoachEdgeAction,
-  type CoachEdgeAction,
+  type CoachEdgeActionToken,
+  type CoachEdgePrepState,
   type CoachEdgeView
 } from '@shared/coach-edge'
 import type { CoachMeetingContext } from '@shared/live-coach/meeting-context'
@@ -17,6 +18,9 @@ export function coachEdgeView(input: {
   stopping: boolean
   contentProtection: boolean
   context?: CoachMeetingContext | null
+  prep?: CoachEdgePrepState | null
+  openTool?: 'prep' | 'demo' | null
+  openToolSeq?: number
 }): CoachEdgeView {
   const { coach, brief } = input
   return {
@@ -32,7 +36,10 @@ export function coachEdgeView(input: {
     actionNotice: coachActionNotice(coach.actionNotice),
     brief: { shown: brief.shown, loading: brief.loading, result: brief.result, intel: brief.intel },
     context: input.context ?? null,
-    reflex: coach.reflex ?? null
+    reflex: coach.reflex ?? null,
+    ...(input.prep ? { prep: input.prep } : {}),
+    ...(input.openTool ? { openTool: input.openTool } : {}),
+    ...(input.openToolSeq !== undefined ? { openToolSeq: input.openToolSeq } : {})
   }
 }
 
@@ -47,12 +54,19 @@ export interface CoachEdgeHandlers {
   brief: Pick<CoachBriefApi, 'open' | 'close' | 'refresh'>
   hideIt(): void
   askDeeper?(): void
+  prepCompany?(company: string): void
+  prepEnableMedia?(): void
+  prepClear?(): void
 }
 
 /** One tap from the edge window. Unknown taps do nothing. */
 export function applyCoachEdgeAction(action: unknown, h: CoachEdgeHandlers): void {
   if (!isCoachEdgeAction(action)) return
-  const run: Record<CoachEdgeAction, () => void> = {
+  if (typeof action === 'object') {
+    h.prepCompany?.(action.company.trim())
+    return
+  }
+  const run: Record<CoachEdgeActionToken, () => void> = {
     done: () => h.coach.done(),
     'not-useful': () => h.coach.notUseful(),
     'toggle-pause': () => h.coach.togglePause(),
@@ -67,7 +81,9 @@ export function applyCoachEdgeAction(action: unknown, h: CoachEdgeHandlers): voi
     'hover-pause': () => h.coach.setHold?.(true),
     'hover-resume': () => h.coach.setHold?.(false),
     'nudge-now': () => h.coach.nudgeNow?.(),
-    'ask-deeper': () => h.askDeeper?.()
+    'ask-deeper': () => h.askDeeper?.(),
+    'prep-enable-media': () => h.prepEnableMedia?.(),
+    'prep-clear': () => h.prepClear?.()
   }
   run[action]()
 }

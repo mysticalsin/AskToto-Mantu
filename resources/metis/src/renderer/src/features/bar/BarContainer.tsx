@@ -9,7 +9,7 @@ import {
 } from '../../lib/bar-speak-to-write'
 import { OverlayToasts, consentListenProps } from '../../components/OverlayToasts'
 import { FeedbackOpenBridge, requestReporter } from '../feedback/ReporterForm'
-import { CoachEdgePublisher } from '../../components/live-coach/CoachEdgePublisher'
+import { CoachEdgePublisher, type CoachEdgeToolRequest } from '../../components/live-coach/CoachEdgePublisher'
 import { ControlPill } from '../../components/ControlPill'
 import { OverlayPeek } from '../../components/OverlayPeek'
 import { RightEdgeSidecar } from '../../components/RightEdgeSidecar'
@@ -23,8 +23,8 @@ import { ApiKeyPrompt } from '../../components/ApiKeyPrompt'
 import { Panel } from '../../components/Panel'
 import { VoiceActionsLayer } from '../../components/voice/VoiceActionsLayer'
 import { CommandPalette } from '../../components/CommandPalette'
-import { CoachSimulatorView } from '../../components/live-coach/CoachSimulatorView'
 import { useCommandPalette } from './useCommandPalette'
+import type { CommandPaletteEvent } from '../../lib/command-palette'
 import { ConfirmSheet } from '../../ui/ConfirmSheet'
 import { LazyPanel, SettingsSheet } from '../../ui/PanelLoading'
 import { preloadView, surfaceLabel } from '../../lib/lazy-views'
@@ -97,6 +97,14 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
   const latestSettingsRef = useRef(settings)
   latestSettingsRef.current = settings
   const speakControllerRef = useRef<BarSpeakToWriteController | null>(null)
+  const [coachToolReq, setCoachToolReq] = useState<CoachEdgeToolRequest | null>(null)
+  const openCoachEdgeTool = useCallback(
+    (tool: 'prep' | 'demo', company?: string) => {
+      if (!settings?.liveCoach) void patch?.({ liveCoach: true })
+      setCoachToolReq((prev) => ({ tool, ...(company ? { company } : {}), seq: (prev?.seq ?? 0) + 1 }))
+    },
+    [patch, settings?.liveCoach]
+  )
   const palette = useCommandPalette({
     settings,
     listening: Boolean(listen?.listening),
@@ -111,6 +119,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
     openSettings: (tab, notice) => openSettings?.(tab, notice),
     onToggleStealth: () => onToggleStealth?.(),
     patch: (p) => patch?.(p),
+    onOpenCoachTool: openCoachEdgeTool,
     submitAsk: (prompt) => {
       if (typeof ask?.send === 'function') {
         void ask.send(prompt)
@@ -119,6 +128,24 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
       }
     }
   })
+
+  // Route dynamic `prep <company>` from Cmd+K straight into the right-side Coach Edge window.
+  const handlePaletteDispatch = useCallback(
+    (event: CommandPaletteEvent) => {
+      if (event.type === 'enter-prep') {
+        openCoachEdgeTool('prep', event.company)
+        palette.dispatch({ type: 'close' })
+        return
+      }
+      if (event.type === 'enter-coach-demo') {
+        openCoachEdgeTool('demo')
+        palette.dispatch({ type: 'close' })
+        return
+      }
+      palette.dispatch(event)
+    },
+    [openCoachEdgeTool, palette]
+  )
 
   useEffect(() => {
     const controller = createBarSpeakToWriteController({
@@ -301,6 +328,9 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
         contentProtection={hiddenFromScreenShare(settings?.contentProtection)}
         onHideIt={() => void patch({ contentProtection: true })}
         onAskDeeper={palette.askDeeperFromCue}
+        onEnableMajorMedia={palette.enableMajorMedia}
+        requestedTool={coachToolReq}
+        onClearRequestedTool={() => setCoachToolReq(null)}
       />
       {showBarOrb ? (
         <div className="flex w-full justify-center">
@@ -667,7 +697,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
       )}
       <CommandPalette
         state={palette.state}
-        dispatch={palette.dispatch}
+        dispatch={handlePaletteDispatch}
         commands={palette.commands}
         recentMeetings={palette.recentMeetings}
         onOpenMeeting={() => {
@@ -676,17 +706,6 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
         }}
         onEnableMajorMedia={palette.enableMajorMedia}
         onPinToScratchpad={palette.pinToScratchpad}
-        renderCoachDemo={() => (
-          <CoachSimulatorView
-            onPin={(cue) => {
-              const cite = cue.citation ? ` (${cue.citation})` : ''
-              palette.pinToScratchpad(`[${cue.chip}] "${cue.say}"${cite}`)
-            }}
-            onAskDeeper={palette.askDeeperFromCue}
-            onPrepCompany={() => palette.dispatch({ type: 'enter-prep', company: '' })}
-            onClose={() => palette.dispatch({ type: 'close' })}
-          />
-        )}
       />
       <VoiceActionsLayer
         placement={rightEdgeDockVisible ? 'right-edge' : 'top-center'}
