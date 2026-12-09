@@ -559,6 +559,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
       'speech-packs',
       'voxtral-audio',
       'whisper-sherpa',
+      'cohere-sherpa',
       'managed-node',
       'managed-cli',
       'vcredist',

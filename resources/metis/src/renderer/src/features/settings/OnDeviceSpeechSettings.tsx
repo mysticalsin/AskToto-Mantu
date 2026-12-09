@@ -12,6 +12,7 @@ import { SpeechBackupStatus, useSpeechBackup } from './SpeechBackupStatus'
 import { appleSpeechOption, parakeetOptionLabel } from './speech-backup-copy'
 import { SpeechPackSection, type SpeechPackBridge } from './SpeechPackSection'
 import { SpeechModelCatalog } from './SpeechModelCatalog'
+import { CohereDeviceModelCard } from './CohereDeviceModelCard'
 import { WhisperDeviceModelCard } from './WhisperDeviceModelCard'
 import { VoxtralAudioModelCard } from './VoxtralAudioModelCard'
 
@@ -50,6 +51,7 @@ export function OnDeviceSpeechSettings({
       <OptionalComponentsSection bridge={bridge} />
       <WhisperQualityRow bundled={bundled} settings={settings} patch={patch} />
       <WhisperDeviceModelCard engine={settings.asrEngine} />
+      <CohereDeviceModelCard engine={settings.asrEngine} />
       <VoxtralAudioModelCard />
       <div className="flex flex-col gap-1.5 px-1 py-1">
         <label className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
@@ -71,13 +73,14 @@ export function OnDeviceSpeechSettings({
         </label>
         <select
           value={settings.asrEngine}
-          onChange={(e) => patch({ asrEngine: e.target.value as 'parakeet' | 'whisper' | 'apple' })}
+          onChange={(e) => patch({ asrEngine: e.target.value as 'parakeet' | 'whisper' | 'apple' | 'cohere' })}
           disabled={settings.managedKeys.includes('asrEngine')}
           aria-label="Transcription engine"
           className={'w-full ' + ctl}
         >
           <option value="parakeet">{parakeetOptionLabel(speech.lean === true, speech.backup)}</option>
           <option value="whisper">Whisper · multilingual</option>
+          <option value="cohere">Cohere Transcribe 2 · 14 languages</option>
           <option value="apple" disabled={appleSpeechOption(isWindows).disabled}>
             {appleSpeechOption(isWindows).label}
           </option>

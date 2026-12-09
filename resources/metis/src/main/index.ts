@@ -869,23 +869,9 @@ import * as importJobsSnapshotIpc from './import-jobs-snapshot-ipc'
 import { fetchTeamsTranscriptForMeeting } from './graph-transcript'
 import { pullTeamsTranscripts } from './teams-transcript-sync'
 import { retryWhileTranscriptPending } from './infra/scheduler/teams-transcript-retry'
-import {
-  parakeetModelReady,
-  ensureParakeetModel,
-  parakeetTranscribe,
-  importParakeetLanguage,
-  whisperSherpaTranscribe,
-  parakeetRelease,
-  peekParakeetHostFault,
-  killParakeetHostForQuit
-} from './parakeet'
-import {
-  bestInstalledWhisperTier,
-  getWhisperDeviceTierState,
-  installRecommendedWhisperTier,
-  maybeAutoInstallBestWhisperForDevice,
-  removeWhisperDeviceModels
-} from './whisper-device-provisioner'
+import { parakeetModelReady, ensureParakeetModel, parakeetTranscribe, importParakeetLanguage, whisperSherpaTranscribe, cohereSherpaTranscribe, parakeetRelease, peekParakeetHostFault, killParakeetHostForQuit } from './parakeet'
+import { bestInstalledWhisperTier, getWhisperDeviceTierState, installRecommendedWhisperTier, maybeAutoInstallBestWhisperForDevice, removeWhisperDeviceModels } from './whisper-device-provisioner'
+import { cohereTierIpcDeps, maybeAutoInstallCohereForDevice } from './cohere-device-provisioner'
 import { noteListening } from './listening-state-ipc'
 import { appleSpeechLocale, appleSpeechTranscribe } from './apple-speech'
 import {
@@ -2177,6 +2163,13 @@ function initializeImportJobs(): void {
       if (engine === 'parakeet') {
         await ensureParakeetModel()
         return parakeetTranscribe(samples, importParakeetLanguage(opts?.language))
+      }
+      if (engine === 'cohere') {
+        const cohere = await cohereTierIpcDeps.bestInstalledCohere()
+        if (cohere) {
+          const lang = getSettings().asrLanguage
+          return cohereSherpaTranscribe(samples, cohere.files, { language: lang !== 'auto' ? lang : (opts?.language ?? undefined) })
+        }
       }
       try {
         const userPin = getSettings().asrLanguage
@@ -5721,6 +5714,8 @@ function registerIpc(): void {
     speechPackDesktop?.refresh()
     if (next.asrEngine === 'whisper' && cur.asrEngine !== 'whisper') {
       void maybeAutoInstallBestWhisperForDevice({ resetUserRemoved: true })
+    } else if (next.asrEngine === 'cohere' && cur.asrEngine !== 'cohere') {
+      void maybeAutoInstallCohereForDevice({ resetUserRemoved: true })
     }
     auditLog('settings.changed', { keys: Object.keys(p) })
     if (next.onboardingDone && win && !win.isDestroyed() && !onboardingExclusiveLive()) {
@@ -6533,6 +6528,8 @@ function registerIpc(): void {
     getVoxtralState: getVoxtralDeviceState,
     installVoxtral: installVoxtralModel,
     removeVoxtral: removeVoxtralModel,
+    ...cohereTierIpcDeps,
+    cohereSherpaTranscribe,
     bestInstalledTier: bestInstalledWhisperTier,
     whisperSherpaTranscribe,
     getSettings,
@@ -8446,7 +8443,9 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         }
       })
       bootWork.run('maybeAutoInstallWhisperTier', () => {
-        if (getSettings().asrEngine === 'whisper') void maybeAutoInstallBestWhisperForDevice()
+        const eng = getSettings().asrEngine
+        if (eng === 'whisper') void maybeAutoInstallBestWhisperForDevice()
+        else if (eng === 'cohere') void maybeAutoInstallCohereForDevice()
       })
       // Unpackaged (dev/QA) runs show Electron's default icon in the Dock — brand them with the Mantu M.
       if (process.platform === 'darwin' && !app.isPackaged) {

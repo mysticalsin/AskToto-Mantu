@@ -25,7 +25,7 @@ export function listenOperatorGateNotice(settings: OperatorSettings): string | n
   return gate.allowed ? null : gate.reason || 'Listen is not available.'
 }
 
-type ListenEngine = 'whisper' | 'parakeet' | 'apple' | 'cloud'
+type ListenEngine = 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud'
 
 export function resolveListenEngine(
   settings?: {

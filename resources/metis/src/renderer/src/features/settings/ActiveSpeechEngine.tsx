@@ -3,7 +3,8 @@ import type { PublicSettings } from '@shared/ipc'
 const NAMES: Record<PublicSettings['asrEngine'], string> = {
   parakeet: 'Parakeet',
   whisper: 'Whisper',
-  apple: 'Apple Speech'
+  apple: 'Apple Speech',
+  cohere: 'Cohere Transcribe 2'
 }
 
 /** The name of the engine that transcribes a meeting right now, in plain words. */

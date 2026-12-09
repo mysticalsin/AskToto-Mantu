@@ -71,7 +71,7 @@ export function createSpeechPackBridge(transport: {
       return transport.invoke(IPC.whisperTierState) as Promise<WhisperDeviceTierState>
     },
     whisperTierInstall(
-      options?: { target?: 'whisper' | 'voxtral' }
+      options?: { target?: 'whisper' | 'voxtral' | 'cohere' }
     ): Promise<{ ok: boolean; state?: WhisperDeviceTierState; error?: string }> {
       const invokeInstall = options
         ? transport.invoke(IPC.whisperTierInstall, options)
@@ -83,7 +83,7 @@ export function createSpeechPackBridge(transport: {
       }>
     },
     whisperTierRemove(
-      options?: { target?: 'whisper' | 'voxtral' }
+      options?: { target?: 'whisper' | 'voxtral' | 'cohere' }
     ): Promise<{ ok: boolean; state?: WhisperDeviceTierState; error?: string }> {
       const invokeRemove = options
         ? transport.invoke(IPC.whisperTierRemove, options)
@@ -104,6 +104,26 @@ export function createSpeechPackBridge(transport: {
       string | { text: string; name?: string; echo?: boolean; cluster?: string; separation?: 'warming' | 'unavailable' }
     > {
       return transport.invoke(IPC.whisperSherpaFeed, {
+        samples,
+        speaker,
+        startedAt,
+        ...(partial ? { partial: true } : {}),
+        ...(language ? { language } : {})
+      }) as Promise<
+        | string
+        | { text: string; name?: string; echo?: boolean; cluster?: string; separation?: 'warming' | 'unavailable' }
+      >
+    },
+    cohereSherpaFeed(
+      samples: Float32Array,
+      speaker: string,
+      startedAt?: number,
+      partial?: boolean,
+      language?: string
+    ): Promise<
+      string | { text: string; name?: string; echo?: boolean; cluster?: string; separation?: 'warming' | 'unavailable' }
+    > {
+      return transport.invoke(IPC.cohereSherpaFeed, {
         samples,
         speaker,
         startedAt,

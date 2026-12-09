@@ -10,7 +10,7 @@ import { ensureWhisperWorkerProfile } from './whisper-profile-admission'
 import { hasWhisperSherpaBoot } from './listen-whisper-sherpa'
 
 /** Engines Listen can start with. */
-export type ListenStartEngine = 'whisper' | 'parakeet' | 'apple' | 'cloud'
+export type ListenStartEngine = 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud'
 
 export type StartEngineGate =
   | { ok: true; engine: ListenStartEngine }

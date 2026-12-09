@@ -42,7 +42,7 @@ export function createListenBrokerTransport(getHost: () => Record<string, any>) 
   const requestedQualityRef = getHost().requestedQualityRef
   const asrLanguageRef = getHost().asrLanguageRef as { current: string }
   const cloudSttNovaLangRef = getHost().cloudSttNovaLangRef
-  const engineRef = getHost().engineRef as { current: 'whisper' | 'parakeet' | 'apple' | 'cloud' }
+  const engineRef = getHost().engineRef as { current: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud' }
   const enterpriseLiveRef = getHost().enterpriseLiveRef
   const cloudSttProviderRef = getHost().cloudSttProviderRef
   const brokerSpeechRef = getHost().brokerSpeechRef
@@ -164,7 +164,7 @@ export function createListenBrokerTransport(getHost: () => Record<string, any>) 
   const runListenStart = async (
       source: AudioSource,
       quality: 'best' | 'fast' = 'best',
-      engine: 'whisper' | 'parakeet' | 'apple' | 'cloud' = 'parakeet',
+      engine: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud' = 'parakeet',
       language: string = 'auto',
       startedAt?: number,
       cloudConsent?: CloudSpeechConsentAcknowledgement

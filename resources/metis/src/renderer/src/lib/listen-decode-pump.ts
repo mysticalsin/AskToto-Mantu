@@ -40,6 +40,7 @@ import {
   trimQueue
 } from './listen-queue-policy'
 import { recognizerStatusFor, type RecognizerStatus } from './listen-recognizer-status'
+import { dispatchCohereSherpaWindow, hasCohereSherpaFeed } from './listen-cohere-sherpa'
 import {
   bootWhisperSherpaSession,
   dispatchWhisperSherpaWindow,
@@ -74,7 +75,7 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
   const requestedQualityRef = getHost().requestedQualityRef
   const asrLanguageRef = getHost().asrLanguageRef as { current: string }
   const cloudSttNovaLangRef = getHost().cloudSttNovaLangRef
-  const engineRef = getHost().engineRef as { current: 'whisper' | 'parakeet' | 'apple' | 'cloud' }
+  const engineRef = getHost().engineRef as { current: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud' }
   const enterpriseLiveRef = getHost().enterpriseLiveRef
   const cloudCaptureIdRef = getHost().cloudCaptureIdRef
   const cloudSttPushesRef = getHost().cloudSttPushesRef
@@ -396,6 +397,25 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
           busy.current = false
           pump()
         })
+      return
+    }
+    if (engineRef.current === 'cohere' && hasCohereSherpaFeed()) {
+      dispatchCohereSherpaWindow({
+        audio: job.audio,
+        speaker: job.speaker,
+        startedAt: job.startedAt,
+        partial: job.partial,
+        language: asrLanguageRef?.current ?? 'auto',
+        jobEpoch,
+        currentEpoch: () => sessionEpochRef.current,
+        clearProvisional,
+        dropProvisionalSpeaker,
+        commitLine,
+        setBusy: (next) => {
+          busy.current = next
+        },
+        pump
+      })
       return
     }
     if (engineRef.current === 'whisper' && hasWhisperSherpaFeed()) {

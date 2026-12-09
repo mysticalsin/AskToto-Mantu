@@ -1,0 +1,174 @@
+/**
+ * Live Listen bridge for hardware-aware sherpa-onnx Cohere Transcribe 2 (main-process utilityProcess).
+ * Keeps listen-worker-host.ts and listen-decode-pump.ts compact and mirrors listen-whisper-sherpa.ts.
+ */
+import type { WhisperDeviceTierState } from '@shared/whisper-device-tier'
+import { recognizerStatusFor, type RecognizerStatus } from './listen-recognizer-status'
+import { rememberFeedVoice } from './speaker-voice-memory'
+
+const COHERE_SHERPA_FEED_TIMEOUT_MS = 15_000
+const TIER_POLL_MS = 500
+
+type Speaker = 'them' | 'you'
+
+interface CohereSherpaFeedResult {
+  text: string
+  name?: string
+  speakerCluster?: string
+  echo?: boolean
+}
+
+interface CohereSherpaTotoBridge {
+  cohereSherpaFeed?: (
+    audio: Float32Array,
+    speaker: Speaker,
+    startedAt?: number,
+    partial?: boolean,
+    language?: string
+  ) => Promise<string | CohereSherpaFeedResult>
+  whisperTierState?: () => Promise<WhisperDeviceTierState>
+  whisperTierInstall?: (options?: {
+    target?: 'whisper' | 'voxtral' | 'cohere'
+  }) => Promise<{ ok: boolean; state?: WhisperDeviceTierState; error?: string }>
+}
+
+function getCohereBridge(): CohereSherpaTotoBridge | undefined {
+  return (globalThis as unknown as { window?: { toto?: CohereSherpaTotoBridge } }).window?.toto
+}
+
+export function hasCohereSherpaFeed(): boolean {
+  return typeof getCohereBridge()?.cohereSherpaFeed === 'function'
+}
+
+export function hasCohereSherpaBoot(): boolean {
+  const toto = getCohereBridge()
+  return (
+    typeof toto?.cohereSherpaFeed === 'function' &&
+    typeof toto?.whisperTierState === 'function' &&
+    typeof toto?.whisperTierInstall === 'function'
+  )
+}
+
+export async function bootCohereSherpaSession(opts: {
+  language: string
+  isOpen: () => boolean
+  setReadyNow: (ready: boolean) => void
+  onLoading: (pct: number | null) => void
+  onReady: (status: RecognizerStatus) => void
+  onFail: (message: string) => void
+  pump: () => void
+}): Promise<void> {
+  opts.setReadyNow(false)
+  opts.onLoading(null)
+  const toto = getCohereBridge()
+  if (!toto?.whisperTierState || !toto?.whisperTierInstall) {
+    opts.onFail('Cohere Transcribe 2 is not available for this install.')
+    return
+  }
+  const whisperTierState = toto.whisperTierState
+  const whisperTierInstall = toto.whisperTierInstall
+
+  let state: WhisperDeviceTierState
+  try {
+    state = await whisperTierState()
+  } catch (error) {
+    if (!opts.isOpen()) return
+    opts.onFail(error instanceof Error && error.message ? error.message : 'Cohere Transcribe 2 status check failed.')
+    return
+  }
+  if (!opts.isOpen()) return
+
+  let cohere = state.cohere
+  if (!cohere?.ready) {
+    if (!cohere?.available) {
+      opts.onFail(cohere?.reason ?? 'Cohere Transcribe 2 is not available on this device.')
+      return
+    }
+    opts.onLoading(Math.round(cohere.progress * 100))
+    const poll = setInterval(() => {
+      if (!opts.isOpen()) {
+        clearInterval(poll)
+        return
+      }
+      void whisperTierState()
+        .then((next) => {
+          if (!opts.isOpen()) return
+          if (next.cohere?.status === 'downloading') opts.onLoading(Math.round(next.cohere.progress * 100))
+        })
+        .catch(() => undefined)
+    }, TIER_POLL_MS)
+
+    try {
+      const res = await whisperTierInstall({ target: 'cohere' })
+      clearInterval(poll)
+      if (!opts.isOpen()) return
+      if (!res.ok && !res.state?.cohere?.ready) {
+        opts.onFail(res.error ?? res.state?.cohere?.error ?? 'Could not download Cohere Transcribe 2.')
+        return
+      }
+      cohere = res.state?.cohere ?? (await whisperTierState()).cohere
+    } catch (error) {
+      clearInterval(poll)
+      if (!opts.isOpen()) return
+      opts.onFail(error instanceof Error && error.message ? error.message : 'Could not download Cohere Transcribe 2.')
+      return
+    }
+  }
+
+  if (!opts.isOpen()) return
+  if (!cohere?.ready) {
+    opts.onFail(cohere?.error ?? 'Cohere Transcribe 2 is not ready.')
+    return
+  }
+  opts.setReadyNow(true)
+  opts.onReady(recognizerStatusFor('cohere', null, opts.language, null))
+  opts.pump()
+}
+
+export function dispatchCohereSherpaWindow(opts: {
+  audio: Float32Array
+  speaker: Speaker
+  startedAt?: number
+  partial?: boolean
+  language: string
+  jobEpoch: number
+  currentEpoch: () => number
+  clearProvisional: () => void
+  dropProvisionalSpeaker: (speaker: Speaker) => void
+  commitLine: (text: string, speaker: Speaker, name?: string, partial?: boolean) => number | null
+  setBusy: (busy: boolean) => void
+  pump: () => void
+}): void {
+  const toto = getCohereBridge()
+  if (!toto?.cohereSherpaFeed) {
+    opts.setBusy(false)
+    return
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const feed = toto.cohereSherpaFeed(opts.audio, opts.speaker, opts.startedAt, opts.partial, opts.language)
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('cohere sherpa feed timed out')), COHERE_SHERPA_FEED_TIMEOUT_MS)
+  })
+  void Promise.race([feed, timeout])
+    .then((res) => {
+      if (opts.currentEpoch() !== opts.jobEpoch) return
+      opts.clearProvisional()
+      const text = typeof res === 'string' ? res : res.text
+      const speakerName = typeof res === 'string' ? undefined : res.name
+      if (typeof res !== 'string') rememberFeedVoice(res)
+      const echoed = typeof res !== 'string' && res.echo === true
+      if (echoed) opts.dropProvisionalSpeaker(opts.speaker)
+      if (text !== '') opts.commitLine(text, opts.speaker, speakerName, !!opts.partial)
+    })
+    .catch((err) => {
+      if (opts.currentEpoch() !== opts.jobEpoch) return
+      console.warn('[listen] cohere sherpa window failed:', (err as Error)?.message)
+    })
+    .finally(() => {
+      if (timer) clearTimeout(timer)
+      if (opts.currentEpoch() !== opts.jobEpoch) return
+      opts.clearProvisional()
+      opts.setBusy(false)
+      opts.pump()
+    })
+}

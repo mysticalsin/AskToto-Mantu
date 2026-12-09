@@ -146,7 +146,7 @@ export function probeResultIsStale(
   dispatchEpoch: number,
   currentEpoch: number,
   live: boolean,
-  engine: 'whisper' | 'parakeet' | 'apple' | 'cloud',
+  engine: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud',
   language: string
 ): boolean {
   return dispatchEpoch !== currentEpoch || !live || engine !== 'whisper' || language !== 'auto'

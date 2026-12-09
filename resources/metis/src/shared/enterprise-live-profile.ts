@@ -65,7 +65,7 @@ export function isSummaryOnlyProfile(profile: EnterpriseLiveProfile): boolean {
  * Local ASR engines that must not boot / must not be used as fallback under CLOUD_ONLY.
  * 'cloud' is the managed adapter id (not a Settings asrEngine enum value today).
  */
-export const LOCAL_ASR_ENGINES = ['whisper', 'parakeet', 'apple'] as const
+export const LOCAL_ASR_ENGINES = ['whisper', 'parakeet', 'apple', 'cohere'] as const
 export type LocalAsrEngine = (typeof LOCAL_ASR_ENGINES)[number]
 
 export function isLocalAsrEngine(engine: string | undefined | null): engine is LocalAsrEngine {

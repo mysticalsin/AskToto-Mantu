@@ -2,7 +2,7 @@ import { CaptureSchema, type Capture, type Track } from '@shared/contracts/speec
 import { THEM_LOST_MSG } from './listen-notes'
 
 export type ListenCaptureSource = 'mic' | 'system' | 'both'
-export type ListenCaptureEngine = 'whisper' | 'parakeet' | 'apple' | 'cloud'
+export type ListenCaptureEngine = 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud'
 
 export interface CaptureDegraded {
   side: 'you' | 'them'
@@ -120,7 +120,7 @@ export function shouldShowNoSpeechWarning(
 
 /** Map a real Listen engine selection to its contract identity; cloud providers are never inferred. */
 export function listenSpeechEngine(engine: unknown, cloudProvider?: unknown): Capture['engine'] | null {
-  if (engine === 'whisper' || engine === 'parakeet' || engine === 'apple') return engine
+  if (engine === 'whisper' || engine === 'parakeet' || engine === 'apple' || engine === 'cohere') return engine
   if (engine !== 'cloud') return null
   return cloudProvider === 'cloudflare-nova3' || cloudProvider === 'deepgram-nova3' ? cloudProvider : null
 }

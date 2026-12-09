@@ -169,11 +169,11 @@ export const IPC = {
   // Apple Speech (SFSpeechRecognizer, on-device via the mac-helper sidecar) — opt-in third ASR engine.
   // No status/progress channels: nothing to download; the helper transcribes or resolves '' (main/apple-speech.ts).
   appleSpeechFeed: 'apple-speech:feed',
-  // Hardware-aware offline Whisper via sherpa-onnx (macOS + Windows, lean + full, live + imports).
   whisperTierState: 'whisper-tier:state',
   whisperTierInstall: 'whisper-tier:install',
   whisperTierRemove: 'whisper-tier:remove',
   whisperSherpaFeed: 'whisper-sherpa:feed',
+  cohereSherpaFeed: 'cohere-sherpa:feed',
   // Cloud STT live WebSocket (Nova-3) — main holds credentials; renderer streams PCM.
   cloudSttStart: 'cloud-stt:start',
   cloudSttStop: 'cloud-stt:stop',
@@ -1162,7 +1162,7 @@ export const BaseSettingsSchema = z.object({
   // (SFSpeechRecognizer via the mac-helper sidecar), macOS 13+ only — see main/apple-speech.ts.
   // Completed sparse legacy profiles keep Parakeet; every explicit or managed engine remains authoritative.
   // NOTE: this zod default is effectively dead (store.ts layers DEFAULT_SETTINGS first); keep both declarations identical.
-  asrEngine: z.enum(['whisper', 'parakeet', 'apple']).default('parakeet'),
+  asrEngine: z.enum(['whisper', 'parakeet', 'apple', 'cohere']).default('parakeet'),
   ...CloudSpeechSettingsSchema.shape,
   ...VOICE_SETTINGS_SHAPE,
   /** Cloudflare AI Gateway id for Nova-3 live WS (verifyDefaultGatewayPrivacy uses `default`); blank falls through env then `default`. Not a secret. */

@@ -14,6 +14,8 @@ export const AUDIO_TAB_KEYWORDS: string[] = [
   'asr',
   'parakeet',
   'whisper',
+  'cohere',
+  'transcribe 2',
   'apple speech',
   'voxtral',
   'superwhisper',

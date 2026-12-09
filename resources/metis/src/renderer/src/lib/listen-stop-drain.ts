@@ -27,7 +27,7 @@ export const CLOUD_STT_FINALIZE_INCOMPLETE_MSG =
 const WHISPER_STOP_DRAIN_NO_PROGRESS_MS = 180_000
 
 export function stopDrainNoProgressMs(engine: string, nativeMs: number): number {
-  return engine === 'parakeet' || engine === 'apple' ? nativeMs : WHISPER_STOP_DRAIN_NO_PROGRESS_MS
+  return engine === 'parakeet' || engine === 'apple' || engine === 'cohere' ? nativeMs : WHISPER_STOP_DRAIN_NO_PROGRESS_MS
 }
 
 /** The banner after Stop: what was already shown, plus a line for each part of the stop that did not finish. */

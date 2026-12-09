@@ -165,6 +165,8 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
         window.toto.appleSpeechFeed(samples, speaker, startedAt, partial),
       whisperSherpaFeed: (samples, speaker, startedAt, partial, language) =>
         window.toto.whisperSherpaFeed(samples, speaker, startedAt, partial, language),
+      cohereSherpaFeed: (samples, speaker, startedAt, partial, language) =>
+        window.toto.cohereSherpaFeed(samples, speaker, startedAt, partial, language),
       onStateChange: (nextState, message) => {
         if (nextState === 'listening') {
           speakBaseInputRef.current = latestInputRef.current

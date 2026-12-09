@@ -1,6 +1,6 @@
 export interface RecognizerStatus {
-  engine: 'whisper' | 'parakeet' | 'apple' | 'cloud'
-  model: 'whisper-base' | 'whisper-large-v3-turbo' | 'parakeet' | 'apple-speech' | 'cloud-stt' | null
+  engine: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud'
+  model: 'whisper-base' | 'whisper-large-v3-turbo' | 'parakeet' | 'apple-speech' | 'cohere-transcribe-2-nano' | 'cloud-stt' | null
   /** Effective engine behavior, which can differ from the user's requested language. */
   languageMode: 'explicit' | 'detecting' | 'pinned' | 'engine-auto'
   language: string | null
@@ -24,7 +24,9 @@ export function recognizerStatusFor(
         ? 'parakeet'
         : engine === 'apple'
           ? 'apple-speech'
-          : 'cloud-stt'
+          : engine === 'cohere'
+            ? 'cohere-transcribe-2-nano'
+            : 'cloud-stt'
   const requestedLanguage = language === 'auto' ? null : language
   // Parakeet's live recognizer auto-detects regardless of the configured preference. Keep the preference
   // separately for supportability, but never present it as an engine-enforced language.

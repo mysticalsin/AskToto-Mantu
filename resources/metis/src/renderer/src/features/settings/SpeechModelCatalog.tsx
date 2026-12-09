@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
+import { COHERE_DEVICE_TIERS, evaluateCohereHardware } from '@shared/cohere-device-tier'
 import {
   SUPERWHISPER_S1_MINI_SPEC,
   VOXTRAL_REALTIME_4B_SPEC,
@@ -37,12 +38,15 @@ interface AudioModelCardDef {
 
 const GIB = 1024 ** 3
 
-/** Optional multilingual Apache-2.0 GGUF catalog entry alongside Parakeet, Whisper, and Voxtral. */
+const COHERE_NANO_SPEC = COHERE_DEVICE_TIERS['cohere-transcribe-2-nano']
+const COHERE_NANO_SIZE = formatWhisperTierSize(COHERE_NANO_SPEC.totalBytes)
+
+/** Cohere Transcribe 2 catalog metadata alongside Parakeet, Whisper, and Apple Speech. */
 export const COHERE_TRANSCRIBE_NANO_SPEC = {
-  id: 'cohere-transcribe-2-nano-450m',
+  id: 'cohere-transcribe-2-nano',
   title: 'Cohere Transcribe 2 Nano (450M)',
-  meta: '14 languages · Apache-2.0 GGUF · ~450 MB',
-  desc: 'Optional multilingual 450M GGUF speech model covering 14 languages (Apache-2.0, optional download).'
+  meta: `14 languages · ${COHERE_NANO_SIZE} · Apache-2.0`,
+  desc: 'Auto-downloads for your device for 14-language live meetings, Speak to Text, and imports.'
 } as const
 
 /**
@@ -137,7 +141,18 @@ export function SpeechModelCatalog({
     return () => {
       mountedRef.current = false
     }
-  }, [hasBridge, refresh])
+  }, [hasBridge, refresh, settings.asrEngine])
+
+  const anyDownloading =
+    tierState?.status === 'downloading' ||
+    tierState?.cohere?.status === 'downloading' ||
+    tierState?.voxtral?.status === 'downloading'
+
+  useEffect(() => {
+    if (!hasBridge || !anyDownloading) return
+    const timer = setInterval(() => void refresh(), 700)
+    return () => clearInterval(timer)
+  }, [hasBridge, anyDownloading, refresh])
 
   const ramGB = tierState?.ramGB ?? 16
   const cpuCores = tierState?.cpuCores ?? 6
@@ -164,6 +179,19 @@ export function SpeechModelCatalog({
   const localModelLocked = settings.managedKeys.includes('localLlm')
   const currentLocalModelId = settings.localLlm?.modelId ?? hw.recommendedAudioModel
 
+  const cohereHw = evaluateCohereHardware({
+    totalMemoryBytes: ramGB * GIB,
+    availableMemoryBytes: Math.max(2, ramGB * 0.45) * GIB,
+    cpuCores,
+    arch: tierState?.arch ?? 'x64',
+    platform: tierState?.platform ?? (platformWindows ? 'win32' : 'darwin')
+  })
+  const cohereState = tierState?.cohere
+  const cohereEligible = cohereState ? cohereState.available : cohereHw.eligible
+  const cohereReady = cohereState?.ready === true
+  const cohereDownloading = cohereState?.status === 'downloading'
+  const coherePct = cohereState ? Math.max(0, Math.min(100, Math.round(cohereState.progress * 100))) : 0
+
   const engineCards: EngineCardDef[] = [
     {
       id: 'parakeet',
@@ -179,6 +207,19 @@ export function SpeechModelCatalog({
         tierState?.ready === true
           ? 'Installed offline for live meetings, Speak to Text, and imported recordings.'
           : 'Auto-sized to your computer for 99-language live transcription and imports.'
+    },
+    {
+      id: 'cohere',
+      title: COHERE_TRANSCRIBE_NANO_SPEC.title,
+      meta: COHERE_TRANSCRIBE_NANO_SPEC.meta,
+      desc: !cohereEligible
+        ? (cohereState?.reason ?? cohereHw.reason)
+        : cohereDownloading
+          ? `Downloading for your device (${coherePct}%)...`
+          : cohereReady
+            ? 'Installed offline for live meetings, Speak to Text, and imported recordings.'
+            : COHERE_TRANSCRIBE_NANO_SPEC.desc,
+      disabled: !cohereEligible
     },
     {
       id: 'apple',
@@ -314,25 +355,6 @@ export function SpeechModelCatalog({
               </button>
             )
           })}
-          <div
-            data-optional-speech-model={COHERE_TRANSCRIBE_NANO_SPEC.id}
-            className="flex w-full flex-col gap-0.5 rounded-[10px] border border-[var(--cl-border)] bg-white/[0.02] px-3 py-2 text-left"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="flex flex-wrap items-center gap-1.5 text-[12px] font-medium text-[color:var(--cl-foreground)]">
-                {COHERE_TRANSCRIBE_NANO_SPEC.title}
-                <span className="text-[11px] font-normal text-[color:var(--cl-muted-foreground)]">
-                  {COHERE_TRANSCRIBE_NANO_SPEC.meta}
-                </span>
-              </span>
-              <span className="rounded-full bg-[var(--cl-muted-30)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
-                Optional download
-              </span>
-            </div>
-            <span className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-              {COHERE_TRANSCRIBE_NANO_SPEC.desc}
-            </span>
-          </div>
         </div>
       </div>
 

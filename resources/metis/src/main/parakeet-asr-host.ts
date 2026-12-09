@@ -11,13 +11,16 @@ import { dirname } from 'node:path'
 import { applyAsrNoiseFront } from '../shared/asr-noise-front'
 import { applyTermCorrector, compileTermCorrector, type TermCorrector } from '../shared/asr-term-corrector'
 import { isFaintAudioHallucination } from '../shared/faint-transcript-filter'
+import { cohereIsoLanguageCode, evaluateCohereHardware } from '../shared/cohere-device-tier'
 import { asrThreadsForCpu, listeningAsrThreads, marketedRamGB } from '../shared/device-budget'
 import { selectHardwareSpeechProfile } from '../shared/speech-hardware-tier'
 import { whisperIsoLanguageCode } from '../shared/whisper-device-tier'
 import {
   PARAKEET_TAIL_PAD_SECONDS,
+  cohereSherpaRecognizerConfig,
   parakeetRecognizerConfig,
   whisperSherpaRecognizerConfig,
+  type CohereSherpaModelFiles,
   type ParakeetModelFiles,
   type WhisperSherpaModelFiles
 } from './parakeet-decode-config'
@@ -55,10 +58,14 @@ function rmsOf(samples: Float32Array): number {
   return samples.length === 0 ? 0 : Math.sqrt(sum / samples.length)
 }
 
-type ModelFiles = ParakeetModelFiles | WhisperSherpaModelFiles
+type ModelFiles = ParakeetModelFiles | WhisperSherpaModelFiles | CohereSherpaModelFiles
 
 function isWhisperFiles(files: ModelFiles): files is WhisperSherpaModelFiles {
   return 'kind' in files && files.kind === 'whisper'
+}
+
+function isCohereFiles(files: ModelFiles): files is CohereSherpaModelFiles {
+  return 'kind' in files && files.kind === 'cohere'
 }
 
 /** `language` is accepted and ignored: this offline recognizer does not change its transcript for a language tag. */
@@ -106,8 +113,8 @@ function errorMessage(error: unknown): string {
 
 function validFiles(value: unknown): value is ModelFiles {
   if (!value || typeof value !== 'object') return false
-  const record = value as Partial<ParakeetModelFiles & WhisperSherpaModelFiles>
-  if (record.kind === 'whisper') {
+  const record = value as Record<string, unknown>
+  if (record.kind === 'whisper' || record.kind === 'cohere') {
     return [record.encoder, record.decoder, record.tokens].every((file) => typeof file === 'string' && file.length > 0)
   }
   return [record.encoder, record.decoder, record.joiner, record.tokens].every(
@@ -176,6 +183,45 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
   }
 
   function getRecognizer(files: ModelFiles, decodingMethod: 'greedy_search', language?: string): any {
+    if (isCohereFiles(files)) {
+      const isoLang = cohereIsoLanguageCode(language ?? files.language)
+      const key = `cohere:${files.encoder}:${files.decoder}:${files.tokens}`
+      if (recognizer && recognizerKey === key && recognizerLanguage === isoLang) {
+        return recognizer
+      }
+      if (recognizer && recognizerKey !== key) {
+        throw new Error('Parakeet model files changed while the helper was active.')
+      }
+      const totalMem = totalmem()
+      const threads = evaluateCohereHardware({
+        totalMemoryBytes: totalMem,
+        availableMemoryBytes: freemem(),
+        cpuCores: cpus().length,
+        arch: process.arch,
+        platform: process.platform
+      }).threads
+      const config = cohereSherpaRecognizerConfig(files, threads, isoLang)
+      if (recognizer) {
+        if (typeof recognizer.setConfig === 'function') {
+          recognizer.setConfig(config)
+        } else {
+          try {
+            recognizer.free?.()
+          } catch {
+            /* best effort native release */
+          }
+          const native = addon()
+          recognizer = new native.OfflineRecognizer(config)
+        }
+        recognizerLanguage = isoLang
+        return recognizer
+      }
+      const native = addon()
+      recognizer = new native.OfflineRecognizer(config)
+      recognizerKey = key
+      recognizerLanguage = isoLang
+      return recognizer
+    }
     if (isWhisperFiles(files)) {
       const isoLang = whisperIsoLanguageCode(language ?? files.language)
       const key = `whisper:${files.encoder}:${files.decoder}:${files.tokens}`
@@ -268,9 +314,10 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
         throw new Error('Invalid Parakeet request.')
       }
       const vocabulary = requestVocabulary(request)
-      const decodingMethod = isWhisperFiles(request.files)
-        ? ('greedy_search' as const)
-        : (await parakeetDecodeConfig(request.files.tokens, vocabulary, request.language)).decodingMethod
+      const decodingMethod =
+        isWhisperFiles(request.files) || isCohereFiles(request.files)
+          ? ('greedy_search' as const)
+          : (await parakeetDecodeConfig(request.files.tokens, vocabulary, request.language)).decodingMethod
       if (request.type === 'warmup') {
         getRecognizer(request.files, decodingMethod, request.language)
         port.postMessage({ type: 'result', id: request.id })

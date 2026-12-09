@@ -81,27 +81,12 @@ export interface BarSpeakToWriteDeps {
   /** Optional OS permission prompt contingency before retrying mic acquisition. */
   requestMicPermission?: () => Promise<{ microphone?: string } | null | undefined>
   createAudioContext?: () => BarSpeakAudioContext
-  parakeetFeed?: (
-    samples: Float32Array,
-    speaker: string,
-    startedAt?: number,
-    partial?: boolean,
-    language?: string
-  ) => Promise<SpeakFeedReply>
-  appleSpeechFeed?: (
-    samples: Float32Array,
-    speaker: string,
-    startedAt?: number,
-    partial?: boolean
-  ) => Promise<SpeakFeedReply>
+  parakeetFeed?: (samples: Float32Array, speaker: string, startedAt?: number, partial?: boolean, language?: string) => Promise<SpeakFeedReply>
+  appleSpeechFeed?: (samples: Float32Array, speaker: string, startedAt?: number, partial?: boolean) => Promise<SpeakFeedReply>
   /** On-device Whisper (best tier for this device). Used when the selected engine is `whisper`. */
-  whisperSherpaFeed?: (
-    samples: Float32Array,
-    speaker: string,
-    startedAt?: number,
-    partial?: boolean,
-    language?: string
-  ) => Promise<SpeakFeedReply>
+  whisperSherpaFeed?: (samples: Float32Array, speaker: string, startedAt?: number, partial?: boolean, language?: string) => Promise<SpeakFeedReply>
+  /** On-device Cohere Transcribe 2 (sherpa-onnx int8). Used when the selected engine is `cohere`. */
+  cohereSherpaFeed?: (samples: Float32Array, speaker: string, startedAt?: number, partial?: boolean, language?: string) => Promise<SpeakFeedReply>
   onStateChange: (state: BarSpeakToWriteState, message?: string | null) => void
   onTranscript: (text: string) => void
   /** Optional live partial callback: streams recognized words into the Bar input while the user speaks. */
@@ -607,13 +592,17 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
     const backend = deps.getAsrBackend?.()
     const useApple = backend === 'apple' || backend === 'apple-speech'
     const useWhisper = backend === 'whisper'
+    const useCohere = backend === 'cohere'
     const language = deps.getLanguage?.()
     const normalizedLang = language && language !== 'auto' ? language : undefined
 
     type EngineAttempt = {
-      id: 'whisper' | 'apple' | 'parakeet'
+      id: 'whisper' | 'apple' | 'parakeet' | 'cohere'
       run: () => Promise<SpeakFeedReply>
     }
+    const cohereAttempt: EngineAttempt | null = deps.cohereSherpaFeed
+      ? { id: 'cohere', run: () => deps.cohereSherpaFeed!(samples, 'you', startedAt, partial, normalizedLang) }
+      : null
     const whisperAttempt: EngineAttempt | null = deps.whisperSherpaFeed
       ? { id: 'whisper', run: () => deps.whisperSherpaFeed!(samples, 'you', startedAt, partial, normalizedLang) }
       : null
@@ -625,11 +614,13 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
       : null
 
     const ordered: EngineAttempt[] = (
-      useWhisper
-        ? [whisperAttempt, appleAttempt, parakeetAttempt]
-        : useApple
-          ? [appleAttempt, whisperAttempt, parakeetAttempt]
-          : [parakeetAttempt, whisperAttempt, appleAttempt]
+      useCohere
+        ? [cohereAttempt, whisperAttempt, appleAttempt, parakeetAttempt]
+        : useWhisper
+          ? [whisperAttempt, appleAttempt, parakeetAttempt]
+          : useApple
+            ? [appleAttempt, whisperAttempt, parakeetAttempt]
+            : [parakeetAttempt, whisperAttempt, appleAttempt]
     ).filter((a): a is EngineAttempt => a !== null)
 
     if (ordered.length === 0) return { text: '', hadError: false, unavailable: true }

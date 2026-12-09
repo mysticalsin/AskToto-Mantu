@@ -6,11 +6,13 @@ import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { IPC } from '@shared/ipc'
 import { isAnonymousSpeakerName } from '@shared/speaker-screen-names'
 import { isSessionSpeakerLabel, systemSpeakerFeed } from '@shared/speaker-names'
+import type { CohereDeviceState } from '@shared/cohere-device-tier'
 import type { WhisperDeviceTierState } from '@shared/whisper-device-tier'
 import type { VoxtralDeviceState } from '@shared/speech-hardware-tier'
+import type { InstalledCohereTier } from '../cohere-device-provisioner'
 import type { InstalledWhisperTier } from '../whisper-device-provisioner'
 import type { InstalledVoxtralFiles } from '../voxtral-provisioner'
-import type { WhisperSherpaFiles } from '../parakeet'
+import type { CohereSherpaFiles, WhisperSherpaFiles } from '../parakeet'
 
 interface WhisperFeedPayload {
   samples?: unknown
@@ -42,6 +44,15 @@ export interface WhisperTierIpcDependencies {
   getVoxtralState?(): Promise<VoxtralDeviceState>
   installVoxtral?(): Promise<InstalledVoxtralFiles | null>
   removeVoxtral?(): Promise<void>
+  getCohereState?(): Promise<CohereDeviceState>
+  installCohere?(): Promise<InstalledCohereTier | null>
+  removeCohere?(): Promise<void>
+  bestInstalledCohere?(): Promise<InstalledCohereTier | null>
+  cohereSherpaTranscribe?(
+    samples: Float32Array,
+    files: CohereSherpaFiles,
+    options?: { language?: string }
+  ): Promise<string>
   bestInstalledTier(): Promise<InstalledWhisperTier | null>
   whisperSherpaTranscribe(
     samples: Float32Array,
@@ -109,6 +120,11 @@ export function registerWhisperTierIpc(deps: WhisperTierIpcDependencies): void {
     getVoxtralState,
     installVoxtral,
     removeVoxtral,
+    getCohereState,
+    installCohere,
+    removeCohere,
+    bestInstalledCohere,
+    cohereSherpaTranscribe,
     bestInstalledTier,
     whisperSherpaTranscribe,
     getSettings,
@@ -119,12 +135,14 @@ export function registerWhisperTierIpc(deps: WhisperTierIpcDependencies): void {
 
   const readCombinedState = async (): Promise<WhisperDeviceTierState> => {
     const base = await getTierState()
-    if (!getVoxtralState) return base
-    try {
-      const voxtral = await getVoxtralState()
-      return { ...base, voxtral }
-    } catch {
-      return base
+    const [voxtral, cohere] = await Promise.all([
+      getVoxtralState ? getVoxtralState().catch(() => undefined) : Promise.resolve(undefined),
+      getCohereState ? getCohereState().catch(() => undefined) : Promise.resolve(undefined)
+    ])
+    return {
+      ...base,
+      ...(voxtral ? { voxtral } : {}),
+      ...(cohere ? { cohere } : {})
     }
   }
 
@@ -137,7 +155,8 @@ export function registerWhisperTierIpc(deps: WhisperTierIpcDependencies): void {
   ipcMain.handle(IPC.whisperTierInstall, async (e, raw?: unknown) => {
     assertMainWindow(e)
     if (!requireAuth()) return { ok: false, error: 'Sign in to Métis before downloading this model.' }
-    const target = (raw as { target?: unknown } | null | undefined)?.target === 'voxtral' ? 'voxtral' : 'whisper'
+    const rawTarget = (raw as { target?: unknown } | null | undefined)?.target
+    const target = rawTarget === 'voxtral' ? 'voxtral' : rawTarget === 'cohere' ? 'cohere' : 'whisper'
     try {
       if (target === 'voxtral') {
         if (!installVoxtral) return { ok: false, error: 'Voxtral audio model is not available on this build.' }
@@ -145,6 +164,15 @@ export function registerWhisperTierIpc(deps: WhisperTierIpcDependencies): void {
         const state = await readCombinedState()
         if (!installed && !state.voxtral?.ready) {
           return { ok: false, state, error: state.voxtral?.error ?? 'Could not install Mistral Voxtral Realtime 4B.' }
+        }
+        return { ok: true, state }
+      }
+      if (target === 'cohere') {
+        if (!installCohere) return { ok: false, error: 'Cohere Transcribe 2 is not available on this build.' }
+        const installed = await installCohere()
+        const state = await readCombinedState()
+        if (!installed && !state.cohere?.ready) {
+          return { ok: false, state, error: state.cohere?.error ?? 'Could not install Cohere Transcribe 2.' }
         }
         return { ok: true, state }
       }
@@ -159,7 +187,9 @@ export function registerWhisperTierIpc(deps: WhisperTierIpcDependencies): void {
       const fallbackMsg =
         target === 'voxtral'
           ? 'Could not install Mistral Voxtral Realtime 4B.'
-          : 'Could not install the Whisper model.'
+          : target === 'cohere'
+            ? 'Could not install Cohere Transcribe 2.'
+            : 'Could not install the Whisper model.'
       const message = error instanceof Error && error.message ? error.message : fallbackMsg
       return { ok: false, state, error: message }
     }
@@ -168,13 +198,19 @@ export function registerWhisperTierIpc(deps: WhisperTierIpcDependencies): void {
   ipcMain.handle(IPC.whisperTierRemove, async (e, raw?: unknown) => {
     assertMainWindow(e)
     if (!requireAuth()) return { ok: false, error: 'Sign in to Métis before managing models.' }
-    const target = (raw as { target?: unknown } | null | undefined)?.target === 'voxtral' ? 'voxtral' : 'whisper'
+    const rawTarget = (raw as { target?: unknown } | null | undefined)?.target
+    const target = rawTarget === 'voxtral' ? 'voxtral' : rawTarget === 'cohere' ? 'cohere' : 'whisper'
     try {
       if (target === 'voxtral') {
         if (!removeVoxtral) {
           return { ok: false, error: 'Voxtral voice-to-text model is not available on this build.' }
         }
         await removeVoxtral()
+      } else if (target === 'cohere') {
+        if (!removeCohere) {
+          return { ok: false, error: 'Cohere Transcribe 2 is not available on this build.' }
+        }
+        await removeCohere()
       } else {
         await removeModels()
       }
@@ -183,27 +219,48 @@ export function registerWhisperTierIpc(deps: WhisperTierIpcDependencies): void {
     } catch (error) {
       const state = await readCombinedState().catch(() => unavailableState())
       const fallbackMsg =
-        target === 'voxtral' ? 'Could not remove Mistral Voxtral Realtime 4B.' : 'Could not remove the Whisper model.'
+        target === 'voxtral'
+          ? 'Could not remove Mistral Voxtral Realtime 4B.'
+          : target === 'cohere'
+            ? 'Could not remove Cohere Transcribe 2.'
+            : 'Could not remove the Whisper model.'
       const message = error instanceof Error && error.message ? error.message : fallbackMsg
       return { ok: false, state, error: message }
     }
   })
 
-  ipcMain.handle(IPC.whisperSherpaFeed, async (e, payload: unknown) => {
+  const handleSherpaFeed = async (
+    e: IpcMainInvokeEvent,
+    payload: unknown,
+    engine: 'whisper' | 'cohere'
+  ): Promise<
+    | string
+    | { text: string; echo?: true; name?: string; cluster?: string; separation?: 'warming' | 'unavailable' }
+  > => {
     assertMainWindow(e)
     if (!requireAuth()) return ''
     if (!takeHotPath('asr-feed')) return ''
     const p = payload as WhisperFeedPayload
     if (!(p?.samples instanceof Float32Array)) return ''
     if (p.samples.length > MAX_SAMPLES) return ''
-    const resolved = await bestInstalledTier()
+    const resolved =
+      engine === 'cohere'
+        ? bestInstalledCohere
+          ? await bestInstalledCohere()
+          : null
+        : await bestInstalledTier()
     if (!resolved) return ''
     const speakerKey = captureLiveSpeakerKey(p.startedAt)
     const partial = p.partial === true
     const labeling = !partial && p.speaker === 'them'
     const settings = getSettings()
     const language = typeof p.language === 'string' && p.language.trim() ? p.language : settings.asrLanguage
-    const decode = whisperSherpaTranscribe(p.samples, resolved.files, { language })
+    const decode =
+      engine === 'cohere'
+        ? cohereSherpaTranscribe
+          ? cohereSherpaTranscribe(p.samples, resolved.files, { language })
+          : Promise.resolve('')
+        : whisperSherpaTranscribe(p.samples, resolved.files, { language })
     const labelTask = (labeling ? labelThemAudio(p.samples, speakerKey, 'live') : Promise.resolve(null)).catch(
       () => null
     )
@@ -224,5 +281,8 @@ export function registerWhisperTierIpc(deps: WhisperTierIpcDependencies): void {
     }
     if (text && label) return { text, name: label.name }
     return { text }
-  })
+  }
+
+  ipcMain.handle(IPC.whisperSherpaFeed, (e, payload: unknown) => handleSherpaFeed(e, payload, 'whisper'))
+  ipcMain.handle(IPC.cohereSherpaFeed, (e, payload: unknown) => handleSherpaFeed(e, payload, 'cohere'))
 }

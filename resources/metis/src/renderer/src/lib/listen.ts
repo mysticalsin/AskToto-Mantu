@@ -168,7 +168,7 @@ export function useListen(
   const asrLanguageRef = useRef<string>('auto')
   // Cloud STT (Nova-3) language query derived from Settings — never leave Deepgram on en default.
   const cloudSttNovaLangRef = useRef<Nova3LanguageQuery>(resolveNova3LanguageQuery('auto'))
-  const engineRef = useRef<'whisper' | 'parakeet' | 'apple' | 'cloud'>('parakeet') // active ASR engine for this session
+  const engineRef = useRef<'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud'>('parakeet') // active ASR engine for this session
   // Trusted managed profile from Settings — ref so mid-session CLOUD_ONLY checks (fallback) see latest policy.
   const enterpriseLiveRef = useRef<EnterpriseLiveProfile | undefined>(enterpriseLive)
   enterpriseLiveRef.current = enterpriseLive
@@ -482,7 +482,7 @@ export function useListen(
     async (
       source: AudioSource,
       quality: 'best' | 'fast' = 'best',
-      engine: 'whisper' | 'parakeet' | 'apple' | 'cloud' = 'parakeet',
+      engine: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud' = 'parakeet',
       language: string = 'auto', startedAt?: number,
       cloudConsent?: CloudSpeechConsentAcknowledgement
     ): Promise<void> => runListenStart(source, quality, engine, language, startedAt, cloudConsent),

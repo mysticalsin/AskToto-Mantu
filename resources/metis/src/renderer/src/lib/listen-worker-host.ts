@@ -27,6 +27,7 @@ import { loadParakeet, whisperFallbackGate } from './listen-engine-fallback'
 import { legacyStartRefusal } from './listen-on-device-switch'
 import type { MeetingPhase } from '@shared/meeting-phase'
 import { recognizerStatusFor, statusAfterLanguageChange, type RecognizerStatus } from './listen-recognizer-status'
+import { bootCohereSherpaSession, hasCohereSherpaBoot } from './listen-cohere-sherpa'
 import { bootWhisperSherpaSession, hasWhisperSherpaBoot } from './listen-whisper-sherpa'
 type Speaker = 'them' | 'you'
 export function createListenWorkerHost(getHost: () => Record<string, any>) {
@@ -35,7 +36,7 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
   const requestedQualityRef = getHost().requestedQualityRef
   const asrLanguageRef = getHost().asrLanguageRef as { current: string }
   const cloudSttNovaLangRef = getHost().cloudSttNovaLangRef
-  const engineRef = getHost().engineRef as { current: 'whisper' | 'parakeet' | 'apple' | 'cloud' }
+  const engineRef = getHost().engineRef as { current: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud' }
   const enterpriseLiveRef = getHost().enterpriseLiveRef
   const micProfileNameRef = getHost().micProfileNameRef
   const cloudSttUnsubRef = getHost().cloudSttUnsubRef
@@ -314,7 +315,7 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
     }
   const bootSessionEngines = async (
     quality: 'best' | 'fast',
-    engine: 'whisper' | 'parakeet' | 'apple' | 'cloud',
+    engine: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud',
     language: string,
     startedAt: number | undefined,
     cloudProvider: any,
@@ -482,6 +483,36 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
         if (!updateCaptureEngine(myEpoch, 'whisper')) return
         engineRef.current = 'whisper'
       }
+    }
+
+    if (engine === 'cohere') {
+      if (workerRef.current) {
+        workerRef.current.terminate()
+        workerRef.current = null
+      }
+      loadedQualityRef.current = null
+      if (hasCohereSherpaBoot()) {
+        await bootCohereSherpaSession({
+          language: asrLanguageRef.current,
+          isOpen: () => captureAdmissionIsOpen(myEpoch),
+          setReadyNow,
+          onLoading: (pct) => setState((s) => ({ ...s, loading: true, loadingPct: pct })),
+          onReady: (status) =>
+            setState((s) => ({
+              ...s,
+              ready: true,
+              loading: false,
+              loadingPct: null,
+              qualityDegraded: false,
+              recognizerStatus: status
+            })),
+          onFail: (message) => failAdmittedCapture(message),
+          pump
+        })
+        return
+      }
+      failAdmittedCapture('Cohere Transcribe 2 is not available on this install.')
+      return
     }
 
     if (engine === 'apple') {
