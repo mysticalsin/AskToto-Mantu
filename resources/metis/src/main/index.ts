@@ -2486,8 +2486,9 @@ function publicSettings(): PublicSettings {
   }
 }
 
+let onboardingReplayOverride = false
 function onboardingExclusiveLive(): boolean {
-  if (devEnv('ASKTOTO_DEMO') && devEnv('ASKTOTO_DEMO') !== 'onboarding') return false
+  if (!onboardingReplayOverride && devEnv('ASKTOTO_DEMO') && devEnv('ASKTOTO_DEMO') !== 'onboarding') return false
   try {
     return !getSettings().onboardingDone
   } catch {
@@ -2510,7 +2511,7 @@ function overlayRendererUrl(): string {
     params.set('tab', 'ai')
   }
   const demo = devEnv('ASKTOTO_DEMO')
-  if (demo) params.set('demo', demo)
+  if (demo && !onboardingLive) params.set('demo', demo)
   if (!params.size) return rendererUrl
 
   const url = new URL(rendererUrl)
@@ -5572,13 +5573,11 @@ function registerIpc(): void {
   // The renderer only sends these one-way events after that response lands.
   ipcMain.on(IPC.onboardingEnter, (e) => {
     if (!isMainWindowSender(e)) return
-    // This channel is exposed to the trusted renderer, but it must not be able to force a completed
-    // session back into an opaque full-screen constructor swap. A real replay has already persisted
-    // onboardingDone:false before it sends this event. Never while recording: the swap would end the capture.
+    if (devEnv('ASKTOTO_DEMO')) {
+      try { if (!getSettings().onboardingDone) onboardingReplayOverride = true } catch { /* ignore */ }
+    }
     if (!onboardingExclusiveLive() || recordingPowerSaveBlockerId !== null) return
-    // The persisted setting already says onboarding is live, so it cannot identify whether this is a
-    // replay from a transparent overlay or a freshly-created opaque onboarding window. The constructor
-    // state can: only the former needs a replacement.
+    // The persisted setting already says onboarding is live; overlayWindowTransparent identifies a replay.
     if (!win || win.isDestroyed() || !overlayWindowTransparent) return
     replaceTransparentOverlayWithExclusiveOnboarding()
   })
@@ -5586,6 +5585,7 @@ function registerIpc(): void {
   ipcMain.on(IPC.onboardingExit, (e, destination: unknown) => {
     if (!isMainWindowSender(e)) return
     if (onboardingExclusiveLive()) return
+    onboardingReplayOverride = false
     if (!win || win.isDestroyed()) return
     clearCompletedOnboardingExitFallback(win)
     postOnboardingDestination = destination === 'settings' ? 'settings' : 'answer'
