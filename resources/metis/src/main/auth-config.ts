@@ -1,6 +1,7 @@
 import { url as inspectorUrl } from 'node:inspector'
 import type { Settings } from '@shared/ipc'
 import { readKeychainAzure } from './auth-keychain'
+import { allowedDomainList } from './auth-session-policy'
 import { mainLog } from './logger'
 import { getSettings } from './store'
 
@@ -16,6 +17,12 @@ function isSafeConfigValue(value: unknown): boolean {
   )
 }
 
+function allowedDomainsPlausible(value: unknown): boolean {
+  if (typeof value !== 'string' || value.length > 1024) return false
+  const domains = allowedDomainList(value)
+  return domains.length > 0 && domains.every(isSafeConfigValue)
+}
+
 const TENANT_GUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
 
 export function isPlausibleAzureConfig(config: AzureConfig): boolean {
@@ -23,7 +30,7 @@ export function isPlausibleAzureConfig(config: AzureConfig): boolean {
     isSafeConfigValue(config.clientId) &&
     isSafeConfigValue(config.tenantId) &&
     TENANT_GUID_RE.test(config.tenantId) &&
-    isSafeConfigValue(config.allowedDomain)
+    allowedDomainsPlausible(config.allowedDomain)
   )
 }
 
