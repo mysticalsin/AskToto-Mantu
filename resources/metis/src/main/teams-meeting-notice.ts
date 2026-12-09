@@ -118,6 +118,8 @@ export interface TeamsNoticeDeps {
   bilingualConsent?: boolean
   userLanguage?: string | null
   systemLocale?: string | null
+  /** Test seam: called on a participant's objection. Production tells every window (IPC.consentObjection). */
+  onObjection?: (locale: ConsentNoticeLocale, phrase: string) => void
 }
 
 interface CalendarEventLite {
@@ -147,6 +149,50 @@ export function currentTeamsJoinUrl(events: readonly CalendarEventLite[], now: n
     if (start - EARLY_START_MS <= now && now < end) urls.add(joinUrl)
   }
   return urls.size === 1 ? [...urls][0] : null
+}
+
+/** Counts only (never a link or subject): why no current meeting was chosen. */
+export function calendarRowsSummary(events: readonly CalendarEventLite[], now: number): string {
+  let withJoin = 0
+  let cancelled = 0
+  let nearest: number | null = null
+  for (const ev of events) {
+    if (ev?.isCancelled) cancelled++
+    const joinUrl = ev?.onlineMeeting?.joinUrl
+    if (typeof joinUrl !== 'string' || !joinUrl) continue
+    withJoin++
+    const start = utcMs(ev.start?.dateTime)
+    if (Number.isFinite(start) && (nearest === null || Math.abs(start - now) < Math.abs(nearest - now))) nearest = start
+  }
+  const current = new Set<string>()
+  for (const ev of events) {
+    const joinUrl = ev?.onlineMeeting?.joinUrl
+    if (ev?.isCancelled || typeof joinUrl !== 'string' || !joinUrl) continue
+    const start = utcMs(ev.start?.dateTime)
+    const end = utcMs(ev.end?.dateTime)
+    if (start - EARLY_START_MS <= now && now < end) current.add(joinUrl)
+  }
+  const nearestMin = nearest === null ? 'none' : String(Math.round((nearest - now) / 60_000))
+  return `rows=${events.length} cancelled=${cancelled} withJoin=${withJoin} current=${current.size} nearestStartMin=${nearestMin}`
+}
+
+/** Field names only (never values) of the rows, and what onlineMeeting looked like: missing, null or no joinUrl. */
+export function calendarRowsShape(events: readonly unknown[]): string {
+  const keys = new Set<string>()
+  let missing = 0
+  let nul = 0
+  let noJoin = 0
+  for (const ev of events) {
+    if (!ev || typeof ev !== 'object') continue
+    for (const k of Object.keys(ev)) if (!k.startsWith('@odata')) keys.add(k)
+    if (!('onlineMeeting' in ev)) missing++
+    else {
+      const om = (ev as { onlineMeeting?: unknown }).onlineMeeting
+      if (om === null) nul++
+      else if (!om || typeof om !== 'object' || typeof (om as { joinUrl?: unknown }).joinUrl !== 'string') noJoin++
+    }
+  }
+  return `onlineMeeting:missing=${missing},null=${nul},noJoinUrl=${noJoin} keys=${[...keys].sort().join(',')}`
 }
 
 /** A classic Teams join link carries the meeting chat's thread id (`19:meeting_…@thread.v2`) in its path. */
@@ -200,8 +246,13 @@ interface ToldRow {
 // sha256(thread id) to time, capped, and the hashes being told right now (two quick Listens).
 const toldAt = new Map<string, number>()
 const telling = new Set<string>()
-const CHAT_READ_SCOPES = ['Chat.Read']
+// Listing a chat's messages needs Chat.Read; ChatMessage.Read is tried when Chat.Read is not granted.
+const CHAT_READ_SCOPE_SETS = [['Chat.Read'], ['ChatMessage.Read']]
+/** Reads the signed-in user's id so their own replies never count as an objection. Granted at sign-in. */
+const ME_SCOPES = ['User.Read']
 const OBJECTION_POLL_MS = 3_000
+export const TEAMS_CONSENT_UNREADABLE_LINE =
+  'Métis cannot read the Teams meeting chat, so objections there are not seen. Recording continues.'
 
 interface ActiveTeamsConsentSession {
   threadId: string
@@ -209,6 +260,34 @@ interface ActiveTeamsConsentSession {
   userLanguage: string | null
   systemLocale: string | null
   objectionTriggered: boolean
+  /** The signed-in user's Graph id once read; undefined until tried, null when it could not be read. */
+  meId?: string | null
+  warned?: boolean
+}
+
+interface ChatMessageLite {
+  messageType?: string
+  createdDateTime?: string
+  deletedDateTime?: string | null
+  from?: { user?: { id?: string } | null } | null
+  body?: { content?: string }
+}
+
+/** The first objection in `messages` from someone other than `meId`, sent at or after `since`. */
+export function findTeamsObjection(
+  messages: readonly ChatMessageLite[],
+  meId: string | null | undefined,
+  since: number
+): { locale: ConsentNoticeLocale; phrase: string } | null {
+  for (const msg of messages) {
+    if (!msg || (msg.messageType ?? 'message') !== 'message' || msg.deletedDateTime) continue
+    if (meId && msg.from?.user?.id === meId) continue
+    const createdMs = msg.createdDateTime ? Date.parse(msg.createdDateTime) : Number.NaN
+    if (Number.isFinite(createdMs) && createdMs < since - 2_000) continue
+    const match = detectConsentObjection(stripHtmlTags(msg.body?.content ?? ''))
+    if (match.objected && match.locale && match.matchedPhrase) return { locale: match.locale, phrase: match.matchedPhrase }
+  }
+  return null
 }
 
 let activeConsentSession: ActiveTeamsConsentSession | null = null
@@ -236,43 +315,79 @@ export function stopTeamsObjectionWatch(): void {
   }
 }
 
+async function chatReadToken(deps: TeamsNoticeDeps): Promise<string | null> {
+  for (const scopes of CHAT_READ_SCOPE_SETS) {
+    const token = await deps.getToken(scopes)
+    if (token) return token
+  }
+  return null
+}
+
+async function readMeId(deps: TeamsNoticeDeps): Promise<string | null> {
+  try {
+    const token = await deps.getToken(ME_SCOPES)
+    if (!token) return null
+    const res = await deps.fetch(`${GRAPH}/me?$select=id`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(CHAIN_TIMEOUT_MS)
+    })
+    if (!res.ok) return null
+    const me = (await res.json()) as { id?: unknown }
+    return typeof me.id === 'string' && me.id ? me.id : null
+  } catch {
+    return null
+  }
+}
+
+/** Says once per watch that the chat cannot be read; recording continues. */
+function warnUnreadable(session: ActiveTeamsConsentSession, deps: TeamsNoticeDeps, reason: string): void {
+  if (session.warned) return
+  session.warned = true
+  deps.log(`[teams-notice] consent-unreadable:${reason}`)
+  try {
+    deps.notify?.(TEAMS_CONSENT_UNREADABLE_LINE)
+  } catch {
+    // A display failure never changes recording.
+  }
+}
+
 function startTeamsObjectionWatch(session: ActiveTeamsConsentSession, deps: TeamsNoticeDeps): void {
   stopTeamsObjectionWatch()
   activeConsentSession = session
+  let inFlight = false
   const poll = async (): Promise<void> => {
-    if (!activeConsentSession || activeConsentSession.threadId !== session.threadId) return
-    if (activeConsentSession.objectionTriggered) return
+    if (inFlight) return
+    if (activeConsentSession !== session || session.objectionTriggered) return
+    inFlight = true
     try {
-      const token = await deps.getToken(CHAT_READ_SCOPES)
-      if (!token) return
-      const res = await deps.fetch(
-        `${GRAPH}/chats/${encodeURIComponent(session.threadId)}/messages?$top=10`,
-        {
-          headers: { Authorization: `Bearer ${token}` },
-          signal: AbortSignal.timeout(CHAIN_TIMEOUT_MS)
-        }
-      )
-      if (!res.ok) return
-      const data = (await res.json()) as {
-        value?: Array<{ createdDateTime?: string; body?: { content?: string } }>
+      if (session.meId === undefined) session.meId = await readMeId(deps)
+      const token = await chatReadToken(deps)
+      if (!token) {
+        warnUnreadable(session, deps, 'no_token')
+        return
       }
-      for (const msg of data.value ?? []) {
-        const createdMs = msg.createdDateTime ? Date.parse(msg.createdDateTime) : Number.NaN
-        if (Number.isFinite(createdMs) && createdMs < session.postedAtMs - 2_000) continue
-        const text = stripHtmlTags(msg.body?.content ?? '')
-        const match = detectConsentObjection(text)
-        if (match.objected && match.locale && match.matchedPhrase) {
-          activeConsentSession.objectionTriggered = true
-          stopTeamsObjectionWatch()
-          deps.log(`[teams-notice] consent objection detected (${match.locale})`)
-          broadcastConsentObjection(match.locale, match.matchedPhrase)
-          return
-        }
+      const res = await deps.fetch(`${GRAPH}/chats/${encodeURIComponent(session.threadId)}/messages?$top=50`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(CHAIN_TIMEOUT_MS)
+      })
+      if (!res.ok) {
+        if (res.status === 401 || res.status === 403) warnUnreadable(session, deps, `http_${res.status}`)
+        return
       }
+      const data = (await res.json()) as { value?: ChatMessageLite[] }
+      const found = findTeamsObjection(data.value ?? [], session.meId, session.postedAtMs)
+      if (!found || activeConsentSession !== session || session.objectionTriggered) return
+      session.objectionTriggered = true
+      stopTeamsObjectionWatch()
+      deps.log(`[teams-notice] consent objection detected (${found.locale})`) // locale only, never content
+      ;(deps.onObjection ?? broadcastConsentObjection)(found.locale, found.phrase)
     } catch {
       /* transient poll errors never interrupt recording */
+    } finally {
+      inFlight = false
     }
   }
+  void poll()
   objectionPollTimer = setInterval(() => {
     void poll()
   }, OBJECTION_POLL_MS)
@@ -468,23 +583,37 @@ async function findThreadId(
   const end = new Date(now + EARLY_START_MS).toISOString()
   const url =
     `${GRAPH}/me/calendarView?startDateTime=${encodeURIComponent(start)}&endDateTime=${encodeURIComponent(end)}` +
-    '&$select=start,end,isCancelled,onlineMeeting&$top=50'
+    // Same fields as the Agenda's query (calendar.ts EVENT_SELECT), which does get onlineMeeting back: the short
+    // select `start,end,isCancelled,onlineMeeting` came back without a join link, so no meeting was ever found.
+    '&$select=subject,start,end,location,isAllDay,onlineMeeting,attendees,sensitivity,isCancelled' +
+    '&$orderby=start/dateTime&$top=50'
   let joinUrl: string | null
   try {
     const res = await deps.fetch(url, {
       headers: { Authorization: `Bearer ${token}`, Prefer: 'outlook.timezone="UTC"' },
       signal
     })
-    if (!res.ok) return 'no-teams-meeting'
+    if (!res.ok) {
+      deps.log(`[teams-notice] calendar:http_${res.status}`)
+      return 'no-teams-meeting'
+    }
     const data = (await res.json()) as { value?: CalendarEventLite[] }
-    joinUrl = currentTeamsJoinUrl(data.value || [], now)
-  } catch {
+    const rows = data.value || []
+    joinUrl = currentTeamsJoinUrl(rows, now)
+    if (!joinUrl) {
+      deps.log(`[teams-notice] calendar:no_current ${calendarRowsSummary(rows, now)} ${calendarRowsShape(rows)}`)
+    }
+  } catch (error) {
+    deps.log(`[teams-notice] calendar:error ${error instanceof Error ? error.name : 'unknown'}`)
     return 'no-teams-meeting'
   }
   if (!joinUrl) return 'no-teams-meeting'
   try {
-    return await threadFromJoin(deps, joinUrl, signal)
-  } catch {
+    const found = await threadFromJoin(deps, joinUrl, signal)
+    if (found === 'no-chat') deps.log('[teams-notice] chat:unresolved')
+    return found
+  } catch (error) {
+    deps.log(`[teams-notice] chat:error ${error instanceof Error ? error.name : 'unknown'}`)
     return 'no-chat'
   }
 }
@@ -517,7 +646,10 @@ async function resolveMeeting(
     }
   }
   const token = await deps.getToken(CALENDAR_SCOPES)
-  if (!token) return 'no-teams-meeting'
+  if (!token) {
+    deps.log('[teams-notice] calendar:no_token')
+    return 'no-teams-meeting'
+  }
   return findThreadId(deps, token, signal)
 }
 
@@ -560,19 +692,26 @@ export async function tellTeamsMeetingChat(
   deps: TeamsNoticeDeps = defaultDeps
 ): Promise<TeamsNoticeOutcome> {
   if (enabled === true && deps === defaultDeps) {
+    let presenceThread = null as string | null
     const presence = await tryTeamsPresenceJoin(true, async () => {
       const signal = AbortSignal.timeout(CHAIN_TIMEOUT_MS)
       const found = await resolveMeeting(deps, signal).catch(() => 'no-teams-meeting' as const)
-      return typeof found === 'string' ? null : { threadId: found.threadId, joinWebUrl: found.joinWebUrl }
+      if (typeof found === 'string') return null
+      presenceThread = found.threadId
+      return { threadId: found.threadId, joinWebUrl: found.joinWebUrl }
     })
-    if (
-      presence.status === 'joined' ||
-      presence.status === 'already-joined' ||
-      presence.status === 'cancelled' ||
-      presence.status === 'pending-leave-blocked'
-    ) {
+    if (presence.status === 'joined' || presence.status === 'already-joined') {
+      // The presence service announced Métis in the chat: objections there must still stop Listen.
+      if (presenceThread) {
+        const { userLanguage, systemLocale } = consentLocale(deps)
+        startTeamsObjectionWatch(
+          { threadId: presenceThread, postedAtMs: deps.now(), userLanguage, systemLocale, objectionTriggered: false },
+          deps
+        )
+      }
       return 'posted'
     }
+    if (presence.status === 'cancelled' || presence.status === 'pending-leave-blocked') return 'posted'
   }
   const outcome = await tell(enabled, deps)
   if (outcome !== 'off') deps.log(`[teams-notice] ${outcome}`)
@@ -585,6 +724,27 @@ export async function tellTeamsMeetingChat(
     }
   }
   return outcome
+}
+
+/** The user's language and OS locale for the bilingual consent copy. Test deps pass their own. */
+function consentLocale(deps: TeamsNoticeDeps): { userLanguage: string | null; systemLocale: string | null } {
+  let userLanguage: string | null = deps.userLanguage ?? null
+  let systemLocale: string | null = deps.systemLocale ?? null
+  if (deps !== defaultDeps) return { userLanguage, systemLocale }
+  try {
+    const { getSettings } = require('./store') as typeof import('./store')
+    const s = getSettings()
+    userLanguage = (s.outputLanguage && s.outputLanguage !== 'auto' ? s.outputLanguage : s.asrLanguage) || null
+  } catch {
+    userLanguage = null
+  }
+  try {
+    const { app } = require('electron') as typeof import('electron')
+    systemLocale = app.getLocale()
+  } catch {
+    systemLocale = null
+  }
+  return { userLanguage, systemLocale }
 }
 
 async function tell(enabled: boolean, deps: TeamsNoticeDeps): Promise<TeamsNoticeOutcome> {
@@ -600,7 +760,17 @@ async function tell(enabled: boolean, deps: TeamsNoticeDeps): Promise<TeamsNotic
   const threadId = found.threadId
   const now = deps.now()
   const hash = threadHash(threadId)
-  if (telling.has(hash) || memoryFresh(hash, now)) return 'already-told'
+  const useBilingualConsent = deps === defaultDeps || deps.bilingualConsent === true
+  // The chat was asked earlier (an earlier Listen, or before a restart): keep reading it for objections.
+  const watchTold = (askedAt: number): 'already-told' => {
+    if (useBilingualConsent) {
+      const { userLanguage, systemLocale } = consentLocale(deps)
+      startTeamsObjectionWatch({ threadId, postedAtMs: askedAt, userLanguage, systemLocale, objectionTriggered: false }, deps)
+    }
+    return 'already-told'
+  }
+  if (telling.has(hash)) return 'already-told'
+  if (memoryFresh(hash, now)) return watchTold(toldAt.get(hash) ?? now)
   let owned = ''
   let dir = ''
   let loaded: Awaited<ReturnType<typeof loadTold>> | null = null
@@ -617,7 +787,7 @@ async function tell(enabled: boolean, deps: TeamsNoticeDeps): Promise<TeamsNotic
     if (known) {
       if (loaded.dirty) await persistTold(dir, loaded.rows, deps.log)
       remember(hash, known.at)
-      return 'already-told'
+      return watchTold(known.at)
     }
   }
   const token = await deps.getToken(POST_SCOPES)
@@ -629,24 +799,7 @@ async function tell(enabled: boolean, deps: TeamsNoticeDeps): Promise<TeamsNotic
     owned = hash
     telling.add(hash)
     const logo = await (deps.readLogo ? deps.readLogo() : readTeamsNoticeLogo())
-    const useBilingualConsent = deps === defaultDeps || deps.bilingualConsent === true
-    let userLanguage: string | null = deps.userLanguage ?? null
-    let systemLocale: string | null = deps.systemLocale ?? null
-    if (useBilingualConsent && deps === defaultDeps) {
-      try {
-        const { getSettings } = require('./store') as typeof import('./store')
-        const s = getSettings()
-        userLanguage = (s.outputLanguage && s.outputLanguage !== 'auto' ? s.outputLanguage : s.asrLanguage) || null
-      } catch {
-        userLanguage = null
-      }
-      try {
-        const { app } = require('electron') as typeof import('electron')
-        systemLocale = app.getLocale()
-      } catch {
-        systemLocale = null
-      }
-    }
+    const { userLanguage, systemLocale } = consentLocale(deps)
     const cardPayload = useBilingualConsent
       ? teamsConsentCardMessage(logo.toString('base64'), userLanguage, systemLocale)
       : teamsNoticeCardMessage(logo.toString('base64'))
