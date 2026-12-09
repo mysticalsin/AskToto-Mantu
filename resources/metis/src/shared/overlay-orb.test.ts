@@ -176,6 +176,15 @@ describe('orb selection persist + Bar-only law', () => {
         styleChanged: true
       })
     ).toBe('expand')
+    // Clicking the orb to minimize on Full bar (styleChanged: false) must stay minimized, never bounce back!
+    expect(
+      decideCircleRestMinimize({
+        layout: 'bar',
+        style: 'bar',
+        minimized: true,
+        styleChanged: false
+      })
+    ).toBe('stay')
     expect(
       decideCircleRestMinimize({
         layout: 'hide',

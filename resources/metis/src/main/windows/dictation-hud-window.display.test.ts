@@ -68,7 +68,7 @@ vi.mock('electron', () => ({
 }))
 vi.mock('../dev-env', () => ({ devToolsEnabled: () => false }))
 
-import { createDictationHudWindow, NOTCH_HUD_WINDOW_SIZE } from './dictation-hud-window'
+import { createDictationHudWindow } from './dictation-hud-window'
 
 const make = (workArea?: () => FakeDisplay['workArea'], platform: NodeJS.Platform = 'darwin') =>
   createDictationHudWindow({
@@ -162,26 +162,6 @@ describe('dictation HUD placement', () => {
     expect(w.setContentProtection).toHaveBeenCalledWith(true)
     expect(w.setAlwaysOnTop).toHaveBeenCalledWith(true, 'screen-saver', windowPolicy('dictation-hud').relativeLevel)
     expect(w.setFocusable).toHaveBeenCalledWith(false)
-  })
-
-  it('anchors the Top Notch drop-down style flush at top center of the active display (248x52)', () => {
-    const hud = make()
-    hud.configurePresentation({
-      presentation: {
-        style: 'notch',
-        pillLayout: 'glass',
-        glassTint: 'violet',
-        glassSize: 'medium',
-        glassIdleOpacity: 0.85,
-        edgeSide: 'bottom'
-      }
-    })
-    hud.show()
-    const b = made[0]!.bounds
-    expect(b.width).toBe(NOTCH_HUD_WINDOW_SIZE.width)
-    expect(b.height).toBe(NOTCH_HUD_WINDOW_SIZE.height)
-    expect(b.y).toBe(BUILT_IN.bounds.y)
-    expect(b.x).toBe(Math.round(BUILT_IN.bounds.x + (BUILT_IN.bounds.width - NOTCH_HUD_WINDOW_SIZE.width) / 2))
   })
 })
 

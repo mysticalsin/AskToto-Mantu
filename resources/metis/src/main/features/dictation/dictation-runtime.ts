@@ -633,53 +633,14 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
       glassTint: d?.hudGlassTint ?? DEFAULT_DICTATION_SETTINGS.hudGlassTint,
       glassSize: d?.hudGlassSize ?? DEFAULT_DICTATION_SETTINGS.hudGlassSize,
       glassIdleOpacity: d?.hudGlassIdleOpacity ?? DEFAULT_DICTATION_SETTINGS.hudGlassIdleOpacity,
-      edgeSide: d?.hudEdgeSide ?? DEFAULT_DICTATION_SETTINGS.hudEdgeSide,
       handsFree: resolveDictationLatch(d),
       livePillPreview: d?.livePillPreview !== false
     }
   }
   let lastIndicatorKey: string | null = null
-  let lastMeetingDockPref: boolean | null = null
-  let lastNotchEarsPref: boolean | null = null
-  let meetingPresenceTimer: ReturnType<typeof setTimeout> | null = null
-  let meetingStartedAt: number | null = null
-  const clearMeetingPresence = (hideSurface = true): void => {
-    if (meetingPresenceTimer !== null) clearTimeout(meetingPresenceTimer)
-    meetingPresenceTimer = null
-    meetingStartedAt = null
-    if (hideSurface) {
-      capture?.sendMeetingDock?.(null)
-      capture?.sendNotchEars?.(null)
-    }
-  }
-  const syncMeetingPresence = (): void => {
-    const d = dictation()
-    const earsOn = d?.meetingNotchEars === true
-    const dockOn = d?.meetingEdgeDock === true
-    if (!deps.authority.hasMeetingReservation || (!earsOn && !dockOn)) {
-      clearMeetingPresence(true)
-      return
-    }
-    const nowFn = deps.now ?? Date.now
-    meetingStartedAt ??= nowFn()
-    const elapsedSec = Math.max(0, Math.floor((nowFn() - meetingStartedAt) / 1000))
-    capture?.sendNotchEars?.(earsOn ? { active: true, elapsedSec, micLabel: 'Mic', paused: false, systemAudio: true } : null)
-    capture?.sendMeetingDock?.(dockOn && !earsOn ? { active: true, paused: false, elapsedSec, speaker: 'idle', level: 0.25 } : null)
-  }
-  const previewMeetingSurface = (kind: 'dock' | 'ears'): void => {
-    if (session.active() || capture?.busy() || deps.voiceTurnBusy() || deps.authority.hasMeetingReservation) return
-    clearMeetingPresence(true)
-    if (kind === 'ears') capture?.sendNotchEars?.({ active: true, elapsedSec: 12, micLabel: 'Mic', paused: false, systemAudio: true })
-    else capture?.sendMeetingDock?.({ active: true, paused: false, elapsedSec: 12, speaker: 'me', level: 0.62 })
-    meetingPresenceTimer = setTimeout(() => {
-      meetingPresenceTimer = null
-      if (!deps.authority.hasMeetingReservation) clearMeetingPresence(true)
-    }, 2_200)
-    meetingPresenceTimer.unref?.()
-  }
 
   const indicatorKey = (p: DictationHudPresentation, displayId: string | null): string =>
-    [p.style, p.pillLayout, p.glassTint, p.glassSize, p.glassIdleOpacity, p.edgeSide, displayId ?? ''].join('|')
+    [p.style, p.pillLayout, p.glassTint, p.glassSize, p.glassIdleOpacity, displayId ?? ''].join('|')
 
   const configureCapture = (previewOnStyleChange = false): void => {
     syncSpeculativeDecoder()
@@ -687,31 +648,26 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     const presentation = buildPresentation()
     const displayId = d?.hudDisplayId ?? null
     const nextKey = indicatorKey(presentation, displayId)
-    const dockPref = d?.meetingEdgeDock === true
-    const earsPref = d?.meetingNotchEars === true
     const styleChanged = lastIndicatorKey !== null && nextKey !== lastIndicatorKey
-    const dockTurnedOn = lastMeetingDockPref === false && dockPref
-    const earsTurnedOn = lastNotchEarsPref === false && earsPref
     lastIndicatorKey = nextKey
-    lastMeetingDockPref = dockPref
-    lastNotchEarsPref = earsPref
     capture?.configure({
       enabled: effectiveEnabled(),
       warmMs: resolveDictationKeepWarm(d) && effectiveEnabled() ? HUD_WARM_MS : 0,
       cues: resolveDictationSounds(d, deps.getSettings().uiSounds),
       presentation,
       displayId,
-      menuBarActivityGlyph: d?.menuBarActivityGlyph !== false,
-      meetingEdgeDock: dockPref
+      menuBarActivityGlyph: d?.menuBarActivityGlyph !== false
     })
-    if (deps.authority.hasMeetingReservation) {
-      syncMeetingPresence()
-    } else if (previewOnStyleChange && effectiveEnabled()) {
-      if (earsTurnedOn) previewMeetingSurface('ears')
-      else if (dockTurnedOn) previewMeetingSurface('dock')
-      else if (styleChanged && !session.active() && !capture?.busy() && !deps.voiceTurnBusy()) {
-        capture?.previewIndicator?.(2_200)
-      }
+    if (
+      !deps.authority.hasMeetingReservation &&
+      previewOnStyleChange &&
+      effectiveEnabled() &&
+      styleChanged &&
+      !session.active() &&
+      !capture?.busy() &&
+      !deps.voiceTurnBusy()
+    ) {
+      capture?.previewIndicator?.(2_200)
     }
   }
   return {
@@ -744,7 +700,6 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     },
     onMeetingReserved: () => {
       session.onMeetingReserved()
-      syncMeetingPresence()
     },
     onRendererReset() {
       if (!capture) session.onRendererReset()
@@ -777,7 +732,6 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     },
     dispose() {
       registerPendingKnownTerms([])
-      clearMeetingPresence(false)
       stopCorrectionWhisper()
       clearWhisperTimer()
       clearTurnAudio()

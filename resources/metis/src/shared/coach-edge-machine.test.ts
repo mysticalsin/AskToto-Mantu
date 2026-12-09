@@ -359,4 +359,35 @@ describe('coach edge machine', () => {
     expect(names(swapped.effects)).not.toContain('start-close-fallback')
     expect(names(swapped.effects)).not.toContain('shut-window')
   })
+
+  it('unfolds when the user explicitly requests a Coach tool (prep or demo) after folding', () => {
+    let state = step(initialCoachEdgeMachine(), {
+      type: 'view',
+      view: view({ listening: false, openTool: 'prep', openToolSeq: 1 })
+    }).state
+    state = step(state, { type: 'enter-done' }).state
+    expect(state.phase).toBe('open')
+
+    state = step(state, { type: 'fold' }).state
+    state = step(state, { type: 'exit-done' }).state
+    expect(state.phase).toBe('shut')
+    expect(state.folded).toBe(true)
+
+    // Same seq stays folded (passive re-publish must not pop back open)
+    const passive = step(state, {
+      type: 'view',
+      view: view({ listening: false, openTool: 'prep', openToolSeq: 1 })
+    })
+    expect(passive.state.phase).toBe('shut')
+    expect(passive.state.folded).toBe(true)
+
+    // New explicit openToolSeq unfolds immediately
+    const reopened = step(passive.state, {
+      type: 'view',
+      view: view({ listening: false, openTool: 'prep', openToolSeq: 2 })
+    })
+    expect(reopened.state.folded).toBe(false)
+    expect(reopened.state.phase).toBe('opening')
+    expect(names(reopened.effects)).toContain('open-window')
+  })
 })

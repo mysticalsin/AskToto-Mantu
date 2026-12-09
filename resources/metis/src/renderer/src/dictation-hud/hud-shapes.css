@@ -1,17 +1,7 @@
-/* Dictation HUD extended presence shapes (V1, V3, V4, V5, V6):
+/* Dictation HUD extended presence shapes (V1, V3, V4, V6):
    Liquid gooey Bottom Pill drop menu, Floating Glass Circle, Left Margin Sliver,
-   Corner Chamfer, Window Corner Pip, Top Notch Meeting Ears, and Particle Poof dismiss.
+   Window Corner Pip, and Particle Poof dismiss.
    All colors flow strictly from tokens.css with zero hex literals. */
-
-.hud[data-notch-ears='true'] {
-  opacity: 1;
-  transform: none;
-  padding: 0;
-}
-.hud[data-notch-ears='true'] .hud-core,
-.hud[data-notch-ears='true'] .hud-dock {
-  display: none;
-}
 
 .hud-goo-svg {
   position: absolute;
@@ -23,10 +13,7 @@
 
 .hud-circle,
 .hud-sliver,
-.hud-chamfer,
 .hud-pip,
-.hud-notch-drop,
-.hud-notch-ears,
 .hud-poof {
   display: none;
 }
@@ -154,12 +141,10 @@
   color: var(--color-hud-warn);
 }
 
-/* Shared chromeless reset for V3/V4/Top Notch minimalist shapes */
+/* Shared chromeless reset for V3/V4 minimalist shapes */
 .hud[data-style='circle'] .hud-core,
 .hud[data-style='sliver'] .hud-core,
-.hud[data-style='chamfer'] .hud-core,
-.hud[data-style='pip'] .hud-core,
-.hud[data-style='notch'] .hud-core {
+.hud[data-style='pip'] .hud-core {
   padding: 0;
   min-height: 0;
   background: transparent;
@@ -179,24 +164,12 @@
 .hud[data-style='sliver'] .hud-copy,
 .hud[data-style='sliver'] .hud-meta,
 .hud[data-style='sliver'] .hud-drop-wrap,
-.hud[data-style='chamfer'] .hud-mark,
-.hud[data-style='chamfer'] .hud-bars,
-.hud[data-style='chamfer'] .hud-wave,
-.hud[data-style='chamfer'] .hud-copy,
-.hud[data-style='chamfer'] .hud-meta,
-.hud[data-style='chamfer'] .hud-drop-wrap,
 .hud[data-style='pip'] .hud-mark,
 .hud[data-style='pip'] .hud-bars,
 .hud[data-style='pip'] .hud-wave,
 .hud[data-style='pip'] .hud-copy,
 .hud[data-style='pip'] .hud-meta,
-.hud[data-style='pip'] .hud-drop-wrap,
-.hud[data-style='notch'] .hud-mark,
-.hud[data-style='notch'] .hud-bars,
-.hud[data-style='notch'] .hud-wave,
-.hud[data-style='notch'] .hud-copy,
-.hud[data-style='notch'] .hud-meta,
-.hud[data-style='notch'] .hud-drop-wrap {
+.hud[data-style='pip'] .hud-drop-wrap {
   display: none;
 }
 
@@ -341,65 +314,6 @@
   color: var(--color-hud-danger);
 }
 
-/* V4: Corner Chamfer (`hudStyle: 'chamfer'`) - 36x36 bottom-left quarter-circle with 2 dot arcs */
-.hud[data-style='chamfer'] {
-  align-items: flex-end;
-  justify-content: flex-start;
-  padding: 0;
-}
-.hud[data-style='chamfer'] .hud-chamfer {
-  display: block;
-  position: relative;
-  width: 36px;
-  height: 36px;
-  border-radius: 0 36px 0 0;
-  background: var(--color-hud-surface-strong);
-  box-shadow:
-    4px -4px 14px var(--color-hud-shadow),
-    inset -1px 1px 0 var(--color-hud-border-active);
-  overflow: hidden;
-}
-.hud-chamfer-lock {
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  width: 34px;
-  height: 34px;
-  border-radius: 0 34px 0 0;
-  border-top: 1.5px solid var(--color-glass-orb-lock-ring);
-  border-right: 1.5px solid var(--color-glass-orb-lock-ring);
-  opacity: 0;
-}
-.hud[data-hands-free='true'] .hud-chamfer-lock {
-  opacity: 1;
-}
-.hud-chamfer-arc {
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  width: 100%;
-  height: 100%;
-}
-.hud-chamfer-arc i {
-  --h: 0.4;
-  position: absolute;
-  left: 4px;
-  bottom: 4px;
-  width: 2.5px;
-  height: 2.5px;
-  border-radius: 50%;
-  background: var(--color-hud-ink);
-  opacity: var(--h);
-  will-change: opacity;
-}
-.hud-chamfer-arc--inner i {
-  transform: rotate(calc(-12deg - var(--i) * 22deg)) translateX(13px);
-}
-.hud-chamfer-arc--outer i {
-  background: var(--color-hud-accent);
-  transform: rotate(calc(-8deg - var(--i) * 14.5deg)) translateX(23px);
-}
-
 /* V4: Window Corner Pip (`hudStyle: 'pip'`) - crisp 16x16 aperture ring */
 .hud[data-style='pip'] .hud-pip {
   display: grid;
@@ -436,178 +350,6 @@
 }
 .hud[data-state='failed'] .hud-pip-core {
   background: var(--color-hud-danger);
-}
-
-/* 10th indicator: Top Notch drop-down (`hudStyle: 'notch'`) - continuous top-attached squircle */
-.hud[data-style='notch'] {
-  align-items: flex-start;
-  justify-content: center;
-  padding: 0;
-  transform: translateY(-6px);
-}
-.hud[data-style='notch'][data-state='starting'],
-.hud[data-style='notch'][data-state='listening'],
-.hud[data-style='notch'][data-state='thinking'],
-.hud[data-style='notch'][data-state='inserting'],
-.hud[data-style='notch'][data-state='done'],
-.hud[data-style='notch'][data-state='failed'] {
-  transform: translateY(0);
-}
-.hud[data-style='notch'] .hud-notch-drop {
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-width: 148px;
-  max-width: 244px;
-  height: 36px;
-  padding: 2px 14px 4px;
-  border-radius: 0 0 18px 18px;
-  background: var(--color-hud-surface-strong);
-  backdrop-filter: blur(22px) saturate(160%);
-  -webkit-backdrop-filter: blur(22px) saturate(160%);
-  box-shadow:
-    0 8px 22px var(--color-hud-shadow),
-    inset 1px 0 0 var(--color-hud-border-active),
-    inset -1px 0 0 var(--color-hud-border-active),
-    inset 0 -1px 0 var(--color-hud-border-active);
-  transform-origin: 50% 0%;
-  transition: transform 180ms var(--ease-spring), opacity 150ms ease-out;
-}
-.hud[data-style='notch'][data-state='listening'] .hud-notch-drop {
-  box-shadow:
-    0 8px 24px var(--color-hud-shadow),
-    0 0 14px var(--color-hud-accent-soft),
-    inset 1px 0 0 var(--color-hud-border-active),
-    inset -1px 0 0 var(--color-hud-border-active),
-    inset 0 -1px 0 var(--color-hud-border-active);
-}
-.hud[data-style='notch'][data-dismiss='poof'] .hud-notch-drop {
-  opacity: 0;
-  transform: translateY(-8px) scale(0.88);
-}
-.hud-notch-dot {
-  width: 6.5px;
-  height: 6.5px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--color-hud-accent);
-  box-shadow: 0 0 8px var(--color-hud-accent-glow);
-}
-.hud[data-hands-free='true'] .hud-notch-dot {
-  box-shadow:
-    0 0 0 2px var(--color-hud-surface-strong),
-    0 0 0 3.2px var(--color-hud-accent);
-}
-.hud[data-state='done'] .hud-notch-dot {
-  background: var(--color-hud-success);
-}
-.hud[data-state='failed'] .hud-notch-dot {
-  background: var(--color-hud-danger);
-}
-.hud-notch-wave {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  height: 16px;
-  flex: none;
-}
-.hud-notch-wave i {
-  --h: 0.16;
-  display: block;
-  width: 2px;
-  height: 100%;
-  border-radius: 999px;
-  background: linear-gradient(180deg, var(--color-hud-ink) 0%, var(--color-hud-accent) 100%);
-  transform: scaleY(var(--h));
-  will-change: transform;
-}
-.hud[data-state='failed'] .hud-notch-wave i {
-  background: var(--color-hud-warn);
-}
-.hud-notch-preview {
-  min-width: 0;
-  max-width: 152px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--color-hud-ink);
-}
-.hud-notch-preview:empty {
-  display: none;
-}
-
-/* V5: Top Notch Meeting Ears (`meetingNotchEars`) - 420x36 menu-bar strip */
-.hud[data-notch-ears='true'] .hud-notch-ears {
-  display: grid;
-  grid-template-columns: 1fr 180px 1fr;
-  align-items: center;
-  width: 100%;
-  height: 100%;
-  max-height: 36px;
-}
-.hud-notch-ear {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  height: 24px;
-  padding: 0 10px;
-  border-radius: 999px;
-  background: var(--color-hud-surface-strong);
-  box-shadow:
-    0 4px 12px var(--color-hud-shadow),
-    inset 0 0 0 1px var(--color-hud-border);
-}
-.hud-notch-ear--left {
-  justify-self: end;
-}
-.hud-notch-ear--right {
-  justify-self: start;
-}
-.hud-notch-gap {
-  width: 180px;
-  height: 100%;
-  background: transparent;
-}
-.hud-notch-rec {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--color-hud-rec);
-  flex: none;
-}
-.hud[data-notch-paused='true'] .hud-notch-rec {
-  background: var(--color-hud-warn);
-}
-.hud-notch-clock {
-  font-variant-numeric: tabular-nums;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--color-hud-ink);
-}
-.hud-notch-mic {
-  max-width: 72px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--color-hud-ink);
-}
-.hud-notch-sys {
-  font-size: 11px;
-  font-weight: 700;
-  padding: 1px 5px;
-  border-radius: 999px;
-  background: var(--color-hud-border);
-  color: var(--color-hud-ink-muted);
-}
-.hud[data-notch-system-audio='true'] .hud-notch-sys {
-  background: var(--color-hud-accent-soft);
-  color: var(--color-hud-ink);
 }
 
 /* V6: Particle Poof Dismiss (`data-dismiss="poof"`) */
@@ -659,10 +401,7 @@
   .hud-sliver,
   .hud-sliver-dots i,
   .hud-sliver-actions,
-  .hud-chamfer-arc i,
   .hud-pip-core,
-  .hud-notch-drop,
-  .hud-notch-wave i,
   .hud[data-dismiss='poof'] .hud-core,
   .hud[data-dismiss='fade'] {
     transition: none;

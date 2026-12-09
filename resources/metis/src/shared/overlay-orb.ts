@@ -125,7 +125,7 @@ export function decideCircleRestMinimize(input: {
   minimized: boolean
   styleChanged: boolean
 }): 'minimize' | 'expand' | 'stay' {
-  if (input.layout === 'bar' && input.style === 'bar' && input.minimized) return 'expand'
+  if (input.layout === 'bar' && input.style === 'bar' && input.minimized && input.styleChanged) return 'expand'
   if (!overlayOrbRestIsCircle(input.layout, input.style)) return 'stay'
   if (input.styleChanged && !input.minimized) return 'minimize'
   return 'stay'

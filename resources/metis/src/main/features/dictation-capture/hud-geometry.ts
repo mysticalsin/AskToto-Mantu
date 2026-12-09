@@ -4,7 +4,6 @@
  * both macOS and Windows.
  */
 import type {
-  DictationEdgeSide,
   DictationHudStyle,
   DictationPillLayout,
   GlassOrbSize
@@ -34,15 +33,11 @@ export interface HudPlacementOptions {
   readonly style?: DictationHudStyle
   readonly pillLayout?: DictationPillLayout
   readonly glassSize?: GlassOrbSize
-  readonly edgeSide?: DictationEdgeSide
   readonly caretRect?: CaretRect | null
   readonly fieldRect?: CaretRect | null
   readonly scaleFactor?: number
   readonly platform?: NodeJS.Platform
   readonly magneticOffset?: Point | null
-  readonly meetingDockActive?: boolean
-  readonly meetingNotchEarsActive?: boolean
-  readonly displayBounds?: Rect | null
 }
 
 /** The HUD is a small pill; it never needs more room than this by default. */
@@ -61,10 +56,7 @@ const CARET_WINDOW_SIZE = { width: 220, height: 52 } as const
 const SLIT_WINDOW_SIZE = { width: 84, height: 14 } as const
 const CIRCLE_WINDOW_SIZE = { width: 96, height: 96 } as const
 const SLIVER_WINDOW_SIZE = { width: 28, height: 44 } as const
-const CHAMFER_WINDOW_SIZE = { width: 36, height: 36 } as const
 const PIP_WINDOW_SIZE = { width: 32, height: 32 } as const
-const MEETING_DOCK_SIZE = { width: 268, height: 48 } as const
-export const MEETING_NOTCH_EARS_SIZE = { width: 420, height: 36 } as const
 
 const GLASS_ORB_WINDOW_SIZES: Record<GlassOrbSize, { readonly width: number; readonly height: number }> = {
   small: { width: 56, height: 56 },
@@ -122,11 +114,9 @@ export function isPlausibleCaretRect(rect: CaretRect | null | undefined, workAre
 
 /** Window dimensions for a given presence style and display work area. */
 export function hudSizeForStyle(
-  area: Rect,
-  opts: Pick<HudPlacementOptions, 'style' | 'glassSize' | 'edgeSide' | 'meetingDockActive' | 'meetingNotchEarsActive'> = {}
+  _area: Rect,
+  opts: Pick<HudPlacementOptions, 'style' | 'glassSize'> = {}
 ): { readonly width: number; readonly height: number } {
-  if (opts.meetingNotchEarsActive) return MEETING_NOTCH_EARS_SIZE
-  if (opts.meetingDockActive) return MEETING_DOCK_SIZE
   const style = opts.style ?? 'pill'
   switch (style) {
     case 'caret':
@@ -137,17 +127,10 @@ export function hudSizeForStyle(
       return CIRCLE_WINDOW_SIZE
     case 'sliver':
       return SLIVER_WINDOW_SIZE
-    case 'chamfer':
-      return CHAMFER_WINDOW_SIZE
     case 'pip':
       return PIP_WINDOW_SIZE
     case 'slit':
       return SLIT_WINDOW_SIZE
-    case 'edge':
-      // Never right edge: Live Coach owns the right edge band.
-      return opts.edgeSide === 'left'
-        ? { width: 14, height: Math.max(120, Math.min(360, Math.round(area.height * 0.42))) }
-        : { width: Math.max(180, Math.min(420, Math.round(area.width * 0.42))), height: 14 }
     case 'pill':
     default:
       return HUD_WINDOW_SIZE
@@ -298,7 +281,7 @@ export function hudPlacement(
   return { x, y: Math.max(area.y, y), width, height }
 }
 
-/** Placement for all nine presence styles, Meeting Edge Dock, and Top Notch Meeting Ears. */
+/** Placement for all seven active presence styles. */
 export function hudPlacementForStyle(
   workAreas: readonly Rect[],
   pointer: Point,
@@ -308,26 +291,6 @@ export function hudPlacementForStyle(
   const size = hudSizeForStyle(area, opts)
   const width = Math.min(size.width, area.width)
   const height = Math.min(size.height, area.height)
-
-  if (opts.meetingNotchEarsActive) {
-    const x = Math.round(area.x + (area.width - width) / 2)
-    if (opts.displayBounds) {
-      const band = area.y - opts.displayBounds.y
-      const clampedH = band > 0 ? Math.min(height, band) : height
-      return { x, y: opts.displayBounds.y, width, height: clampedH }
-    }
-    if (area.y > 0) {
-      const clampedH = Math.min(height, area.y)
-      return { x, y: area.y - clampedH, width, height: clampedH }
-    }
-    return { x, y: area.y, width, height }
-  }
-
-  if (opts.meetingDockActive) {
-    const x = Math.round(area.x + (area.width - width) / 2)
-    const y = Math.max(area.y, Math.round(area.y + area.height - height - HUD_EDGE_INSET))
-    return { x, y, width, height }
-  }
 
   const style = opts.style ?? 'pill'
   if (style === 'caret') {
@@ -340,14 +303,6 @@ export function hudPlacementForStyle(
       platform: opts.platform
     }).rect
   }
-  if (style === 'edge') {
-    if (opts.edgeSide === 'left') {
-      const y = Math.round(area.y + (area.height - height) / 2)
-      return { x: area.x + 2, y: Math.max(area.y, y), width, height }
-    }
-    const x = Math.round(area.x + (area.width - width) / 2)
-    return { x, y: Math.max(area.y, area.y + area.height - height - 2), width, height }
-  }
   if (style === 'slit') {
     const x = Math.round(area.x + (area.width - width) / 2)
     return { x, y: Math.max(area.y, area.y + area.height - height - 2), width, height }
@@ -356,9 +311,6 @@ export function hudPlacementForStyle(
     // Strictly left screen edge so Live Coach owns the right edge band untouched.
     const y = Math.round(area.y + (area.height - height) / 2)
     return { x: area.x, y: Math.max(area.y, y), width, height }
-  }
-  if (style === 'chamfer') {
-    return { x: area.x, y: Math.max(area.y, area.y + area.height - height), width, height }
   }
   if (style === 'pip') {
     const scaleFactor = opts.scaleFactor ?? 1

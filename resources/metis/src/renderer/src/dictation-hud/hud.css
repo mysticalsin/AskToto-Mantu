@@ -1,5 +1,5 @@
-/* Dictation HUD: Bottom Pill (glass/compact/minimal), Caret Dot, Screen Edge, Glass Orb, Bezel Slit,
-   Top Notch drop-down, Meeting Edge Dock, Memory Whisper, and Paste Recovery Hint. All colors flow from tokens.css. */
+/* Dictation HUD: Bottom Pill (glass/compact/minimal), Caret Dot, Glass Orb, Bezel Slit,
+   Memory Whisper, and Paste Recovery Hint. All colors flow from tokens.css. */
 :root {
   color-scheme: dark;
 }
@@ -41,7 +41,6 @@ body {
 .hud[data-state='inserting'],
 .hud[data-state='done'],
 .hud[data-state='failed'],
-.hud[data-meeting-dock='true'],
 .hud[data-whisper='true'],
 .hud[data-paste-hint='true'] {
   opacity: 1;
@@ -127,9 +126,7 @@ body {
 /* Hide mode-specific widgets by default; reveal per data-style */
 .hud-caret,
 .hud-glass-sphere,
-.hud-edge-strip,
 .hud-slit,
-.hud-dock,
 .hud-whisper,
 .hud-paste-hint {
   display: none;
@@ -453,61 +450,6 @@ body {
   opacity: 1;
 }
 
-/* R4: Screen Edge (`hudStyle: 'edge'`) - bottom bezel or left margin, never right edge */
-.hud[data-style='edge'] {
-  padding: 0;
-}
-.hud[data-style='edge'] .hud-core {
-  width: 100%;
-  height: 100%;
-  max-width: none;
-  min-height: 0;
-  padding: 0;
-  background: transparent;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  box-shadow: none;
-}
-.hud[data-style='edge'] .hud-mark,
-.hud[data-style='edge'] .hud-bars,
-.hud[data-style='edge'] .hud-wave,
-.hud[data-style='edge'] .hud-copy,
-.hud[data-style='edge'] .hud-meta {
-  display: none;
-}
-.hud[data-style='edge'] .hud-edge-strip {
-  display: block;
-  width: 100%;
-  height: 5px;
-  border-radius: 999px;
-  overflow: hidden;
-  background: var(--color-hud-accent-soft);
-  box-shadow: 0 0 14px var(--color-hud-accent-glow);
-}
-.hud[data-style='edge'][data-edge-side='left'] .hud-edge-strip {
-  width: 5px;
-  height: 100%;
-}
-.hud-edge-glow {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, var(--color-hud-accent-soft), var(--color-hud-accent), var(--color-hud-accent-soft));
-  transform: scaleX(calc(0.35 + var(--lvl) * 0.65));
-  will-change: transform;
-}
-.hud[data-style='edge'][data-edge-side='left'] .hud-edge-glow {
-  background: linear-gradient(180deg, var(--color-hud-accent-soft), var(--color-hud-accent), var(--color-hud-accent-soft));
-  transform: scaleY(calc(0.35 + var(--lvl) * 0.65));
-}
-.hud[data-state='failed'] .hud-edge-glow {
-  background: var(--color-hud-danger);
-}
-.hud[data-state='done'] .hud-edge-glow {
-  background: var(--color-hud-success);
-}
-
 /* R4: Bezel Slit (`hudStyle: 'slit'`) - 68x3 bottom-bezel hairline with 17 micro-segments */
 .hud[data-style='slit'] .hud-core {
   padding: 0;
@@ -545,86 +487,6 @@ body {
 }
 .hud[data-state='failed'] .hud-slit i {
   background: var(--color-hud-danger);
-}
-
-/* R4: Optional Meeting Screen Edge Dock */
-.hud[data-meeting-dock='true'] .hud-core {
-  display: none;
-}
-.hud[data-meeting-dock='true'] .hud-dock {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 34px;
-  padding: 0 12px;
-  border-radius: 999px;
-  background: var(--color-hud-surface-strong);
-  box-shadow:
-    0 8px 24px var(--color-hud-shadow),
-    inset 0 0 0 1px var(--color-hud-border);
-  pointer-events: auto;
-}
-.hud-dock-rec {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--color-hud-rec);
-  flex: none;
-}
-.hud[data-dock-paused='true'] .hud-dock-rec {
-  background: var(--color-hud-warn);
-}
-.hud-dock-wave {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  height: 16px;
-}
-.hud-dock-wave i {
-  --h: 0.14;
-  display: block;
-  width: 2px;
-  height: 100%;
-  border-radius: 999px;
-  background: var(--color-hud-bar-dim);
-  transform: scaleY(var(--h));
-  will-change: transform;
-}
-.hud[data-speaker='me'] .hud-dock-wave i {
-  background: var(--color-hud-me);
-}
-.hud[data-speaker='them'] .hud-dock-wave i {
-  background: var(--color-hud-them);
-}
-.hud-dock-clock {
-  font-variant-numeric: tabular-nums;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--color-hud-ink);
-}
-.hud-dock-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  opacity: 0.72;
-  transition: opacity 120ms ease-out;
-}
-.hud-dock:hover .hud-dock-actions {
-  opacity: 1;
-}
-.hud-dock-btn {
-  border: 0;
-  border-radius: 999px;
-  padding: 2px 6px;
-  font-size: 11px;
-  font-weight: 600;
-  background: var(--color-hud-accent-soft);
-  color: var(--color-hud-ink);
-  cursor: pointer;
-}
-.hud-dock-btn--stop {
-  background: var(--color-hud-danger-soft);
-  color: var(--color-hud-danger);
 }
 
 /* R7: Caret Memory Whisper (24px pill: "heard -> written" + Undo) & Paste Recovery Hint */
@@ -708,13 +570,10 @@ body {
   .hud,
   .hud-bars i,
   .hud-wave i,
-  .hud-dock-wave i,
   .hud-caret-dots i,
   .hud-slit i,
   .hud-glass-body,
-  .hud-edge-glow,
-  .hud-caret-ring,
-  .hud-dock-actions {
+  .hud-caret-ring {
     transition: none;
   }
   .hud-spinner,

@@ -50,14 +50,11 @@ export type DictationInsertMode = (typeof DICTATION_INSERT_MODES)[number]
 export const DICTATION_HUD_STYLES = [
   'pill',
   'caret',
-  'edge',
   'glass',
   'slit',
   'circle',
   'sliver',
-  'chamfer',
-  'pip',
-  'notch'
+  'pip'
 ] as const
 export const DictationHudStyleSchema = z.enum(DICTATION_HUD_STYLES)
 export type DictationHudStyle = (typeof DICTATION_HUD_STYLES)[number]
@@ -70,10 +67,6 @@ export type GlassOrbTint = (typeof GLASS_ORB_TINTS)[number]
 
 export const GLASS_ORB_SIZES = ['small', 'medium', 'large'] as const
 export type GlassOrbSize = (typeof GLASS_ORB_SIZES)[number]
-
-/** Edge placement for the Screen Edge dictation strip (right edge stays reserved for Live Coach). */
-export const DICTATION_EDGE_SIDES = ['bottom', 'left'] as const
-export type DictationEdgeSide = (typeof DICTATION_EDGE_SIDES)[number]
 
 export const DICTATION_POLISH_LEVELS = ['verbatim', 'clean', 'polished'] as const
 export type DictationPolishLevel = (typeof DICTATION_POLISH_LEVELS)[number]
@@ -155,8 +148,13 @@ export const DictationSettingsSchema = z.object({
    * dictation-app-rules.ts for what an entry is. The insert mode "never paste" overrides it.
    */
   pasteInApps: z.preprocess(normalizePasteApps, z.array(z.string())).default([]),
-  /** Active dictation presence style: Bottom Pill, Caret Dot, Screen Edge, Glass Orb, Bezel Slit, or Top Notch. */
-  hudStyle: DictationHudStyleSchema.default('pill'),
+  /** Active dictation presence style: Bottom Pill, Caret Dot, Glass Orb, Glass Circle, Bezel Slit, Left Sliver, or Window Pip. */
+  hudStyle: z
+    .preprocess(
+      (v) => (typeof v === 'string' && (DICTATION_HUD_STYLES as readonly string[]).includes(v) ? v : 'pill'),
+      DictationHudStyleSchema
+    )
+    .default('pill'),
   /** Layout variant when `hudStyle` is `pill`. */
   hudPillLayout: z.enum(DICTATION_PILL_LAYOUTS).default('glass'),
   /** Optical tint for Glass Orb presence (Bar orb or Dictation HUD). */
@@ -165,14 +163,8 @@ export const DictationSettingsSchema = z.object({
   hudGlassSize: z.enum(GLASS_ORB_SIZES).default('medium'),
   /** Resting opacity (0.35-1.0) for Glass Orb presence. */
   hudGlassIdleOpacity: z.number().min(0.35).max(1).default(0.85),
-  /** Screen edge side when `hudStyle` is `edge`. */
-  hudEdgeSide: z.enum(DICTATION_EDGE_SIDES).default('bottom'),
   /** Optional display id pinning the indicator to a specific monitor (`null` follows active window). */
   hudDisplayId: z.string().nullable().default(null),
-  /** Optional compact Screen Edge Dock pill while a meeting is being recorded. */
-  meetingEdgeDock: z.boolean().default(false),
-  /** Optional menu-bar-height Notch Ears flanking the camera notch during a meeting on macOS. */
-  meetingNotchEars: z.boolean().default(false),
   /** Stream live partial words inside the Bottom Pill while holding the dictation key. */
   livePillPreview: z.boolean().default(true),
   /** Automatically format spoken ordinal lists and repair ASR tokenization seams. */
@@ -230,10 +222,7 @@ export const DEFAULT_DICTATION_SETTINGS: DictationSettings = {
   hudGlassTint: 'violet',
   hudGlassSize: 'medium',
   hudGlassIdleOpacity: 0.85,
-  hudEdgeSide: 'bottom',
   hudDisplayId: null,
-  meetingEdgeDock: false,
-  meetingNotchEars: false,
   livePillPreview: true,
   autoLists: true,
   menuBarActivityGlyph: true,

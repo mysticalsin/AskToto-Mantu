@@ -29,8 +29,6 @@ import {
   type DictationHudPresentation,
   type HudActionKind,
   type HudFailureReason,
-  type MeetingEdgeDockState,
-  type MeetingNotchEarsState,
   type MemoryWhisperPayload,
   type PasteHintPayload
 } from '@shared/dictation-hud'
@@ -108,7 +106,7 @@ export interface DictationCaptureHostDeps {
    * off until fixture text matches a whole-utterance decode.
    */
   preDecode?: boolean
-  /** Optional handler for interactive HUD clicks (dock-pause, dock-bookmark, dock-stop, undo-whisper). */
+  /** Optional handler for interactive HUD clicks (undo-whisper, language, sliver actions). */
   onHudAction?(action: HudActionKind, id?: string): void
 }
 
@@ -152,8 +150,6 @@ const FAILURES: Readonly<Record<HudFailureReason, DictationCaptureFailure>> = {
 const ESCAPE_STATES: ReadonlySet<DictationStatus['state']> = new Set(['starting', 'listening', 'thinking'])
 
 export interface ExtendedDictationCaptureHost extends DictationCaptureHost {
-  /** Show or hide the optional Top Notch Meeting Ears strip flanking the camera notch. */
-  sendNotchEars(notchEars: MeetingNotchEarsState | null): void
   /** Stream live partial words into the Bottom Pill / hover drop menu. */
   sendPreview(text: string): void
   /** Dismiss the active HUD presence with a particle poof or fade animation. */
@@ -560,28 +556,6 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Exte
       if (whisper === null && !deps.hud.ready()) return
       if (whisper !== null) deps.hud.show()
       deps.hud.send({ type: 'whisper', whisper })
-    },
-
-    sendMeetingDock(dock: MeetingEdgeDockState | null) {
-      if (disposed) return
-      if (dock?.active) {
-        deps.hud.show()
-        deps.hud.send({ type: 'meetingDock', dock })
-        return
-      }
-      if (deps.hud.ready()) deps.hud.send({ type: 'meetingDock', dock: null })
-      if (!turn && armTimer === null) deps.hud.hide()
-    },
-
-    sendNotchEars(notchEars: MeetingNotchEarsState | null) {
-      if (disposed) return
-      if (notchEars?.active) {
-        deps.hud.send({ type: 'notchEars', notchEars })
-        deps.hud.show()
-        return
-      }
-      if (deps.hud.ready()) deps.hud.send({ type: 'notchEars', notchEars: null })
-      if (!turn && armTimer === null) deps.hud.hide()
     },
 
     sendPreview(text: string) {

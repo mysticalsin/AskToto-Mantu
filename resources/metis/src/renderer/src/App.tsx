@@ -596,7 +596,6 @@ export function App(): JSX.Element {
   // lives in Bar's ScreenFreshnessChip (own 500ms interval), not here.
   const showingScreenChip = view === 'copilot' ? !!suggest.answer?.usedScreen : !!ask.answer?.usedScreen
 
-
   const manualSave = useCallback(async (): Promise<void> => {
     const a = ask.answer
     if (a?.streaming || !listen.lines.length) return
@@ -826,7 +825,6 @@ export function App(): JSX.Element {
   useAppSoundCues(ask.answer, settings?.soundCues, settings?.uiSounds)
   useQuietRelease(listen.listening, settings, suggest)
 
-
   const openSettings = useCallback((tab?: OpenTab, notice?: string): void => {
     setSettingsInitialTab(tab) // generic open (no tab) → default tab; callers can target a specific one
     setSettingsNotice(notice)
@@ -836,18 +834,22 @@ export function App(): JSX.Element {
     setCollapsed(false)
   }, [])
 
-
   // Hooks above every early return (sign-in wall / onboarding). React #300: the count must not change.
+  const [demoDismissed, setDemoDismissed] = useState(false)
   const {
     memory, retireSpeculativeMeeting, showSpec, specWatermarkRef, historyRef, copilotHistoryRef,
     pendingUserRef, requireProvider, askScreen, assist, submit, capture, tryAdoptSpeculative, onStop,
-    retryAnswer, goDeeper, clearAnswer
+    retryAnswer, goDeeper, clearAnswer: clearLiveAnswer
   } = useAskController({
     ask, suggest, speculative, listen, settings, patch, auth, input, setInput, view, setView,
     setCollapsed, minimized, unminimize, revealForVoiceAsk, mode, interventionGate, onQuestionRef, meetingStartRef,
     meetingSessionRef, coach, setCaptureError, setCapturing, capturingRef, setScreenCapturedAt,
     setFocusSignal, openSettings, setOperatorGateNotice, ownerKey
   })
+  const clearAnswer = useCallback(() => {
+    setDemoDismissed(true)
+    clearLiveAnswer()
+  }, [clearLiveAnswer])
   const { factCheck, answerNow, whatNext, spotlightRef, onQuickAction } = useQuickActions({
     ask, suggest, listen, settings, input, setInput, setView, setCollapsed, setCaptureError,
     requireProvider, askScreen, tryAdoptSpeculative, historyRef, copilotHistoryRef, pendingUserRef
@@ -933,7 +935,6 @@ export function App(): JSX.Element {
     )
     booking.run({ ...bookMeetingsAsk(notes), ...(dustReady ? { providerOverride: 'dust' as const } : {}) })
   }, [coaching.answer, booking.run, settings?.hasKeys, settings?.dustWorkspaceId, settings?.providerModels])
-
 
   // A Settings language change applies to the RUNNING session; listen.setLanguage is a no-op when unchanged.
   useEffect(() => {
@@ -1455,7 +1456,6 @@ export function App(): JSX.Element {
     await auth.signOut()
   }, [flushLiveMeeting, auth.signOut])
 
-
   const retryLiveRecap = useCallback(() => {
     const p = ask.answer?.prompt
     if (!p) return
@@ -1471,8 +1471,8 @@ export function App(): JSX.Element {
     setRecapSaveError(null)
   }, [ask.answer, ask.retry, savedPath])
 
-
   const reset = useCallback(() => {
+    setDemoDismissed(true)
     if (typeof meetingSaveRetry !== 'undefined') meetingSaveRetry?.leaveMeeting()
     const wasListening = listen.listening
     const recapSnapshot = ask.cancel()
@@ -1601,7 +1601,6 @@ export function App(): JSX.Element {
       clearDiscardIntent()
     }
   }, [savedPath, listen.lines, mode, reset, meetingSaveRetry])
-
 
   // The live transcript lives in Copilot. A screen answer can replace that view during a meeting, so
   // the first Transcript click must return to Copilot and show it; a pressed-looking button with an
@@ -2187,7 +2186,8 @@ export function App(): JSX.Element {
     listen.listening,
     coachOn
   ])
-  const activeDemoView = (DEMO === 'answer' || DEMO === 'copilot' || DEMO === 'history') && view === DEMO
+  const demoActive = !demoDismissed && !ask.answer && !capturing && !suggest.answer && !captureError
+  const activeDemoView = demoActive && (DEMO === 'answer' || DEMO === 'copilot' || DEMO === 'history') && view === DEMO
   const body: JSX.Element | null = activeDemoView
     ? demoBody
     : overlayShowsSettingsSheet(view === 'settings' || DEMO === 'settings' ? 'settings' : view, minimized) && settings
@@ -2246,7 +2246,7 @@ export function App(): JSX.Element {
   // On the right edge the dock holds a one-line summary of the answer or suggestion, never the full body: that
   // mounts only in the Reader (RE-L05), which the dock's Open ↗ opens.
   const islandAnswer = deriveIslandAnswer({
-    demo: DEMO,
+    demo: demoActive ? DEMO : null,
     view,
     suggestAnswer: suggest.answer,
     capturing,
@@ -2272,8 +2272,8 @@ export function App(): JSX.Element {
   const rightEdgeDockVisible = rightEdgePresentation && !isPanelBody
   // An actual answer/suggestion is open → the bar shows the ← back arrow + the follow-up placeholder.
   const hasAnswer =
-    (view === 'answer' && (!!ask.answer || capturing || DEMO === 'answer')) ||
-    (view === 'copilot' && (!!suggest.answer || DEMO === 'copilot'))
+    (view === 'answer' && (!!ask.answer || capturing || (demoActive && DEMO === 'answer'))) ||
+    (view === 'copilot' && (!!suggest.answer || (demoActive && DEMO === 'copilot')))
   // Screen-freshness chip when the active answer was grounded in a screenshot — Bar ticks its own label.
   const ctxCapturedAt = showingScreenChip ? screenCapturedAt : null
   // Recording chrome (Heard live chip, timer, Pause/Stop, Transcript pill, Quick Actions, the consent reminder,

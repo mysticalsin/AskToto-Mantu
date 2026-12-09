@@ -198,7 +198,7 @@ describe('dictation HUD stays unloaded while idle', () => {
     expect(made).toHaveLength(1)
   })
 
-  it('toggles click-through off ONLY while meetingDock or whisper is active and restores click-through on dismiss', () => {
+  it('toggles click-through off ONLY while whisper is active and restores click-through on dismiss', () => {
     const hud = make()
     hud.show()
     const win = made[0]!
@@ -212,15 +212,6 @@ describe('dictation HUD stays unloaded while idle', () => {
 
     hud.send({ type: 'whisper', whisper: null })
     expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
-
-    hud.send({
-      type: 'meetingDock',
-      dock: { active: true, paused: false, elapsedSec: 12, speaker: 'me', level: 0.4 }
-    })
-    expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
-
-    hud.send({ type: 'meetingDock', dock: null })
-    expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
   })
 
   it('configurePresentation stores live style without spawning an idle window', () => {
@@ -231,8 +222,7 @@ describe('dictation HUD stays unloaded while idle', () => {
         pillLayout: 'glass',
         glassTint: 'mint',
         glassSize: 'large',
-        glassIdleOpacity: 0.75,
-        edgeSide: 'bottom'
+        glassIdleOpacity: 0.75
       },
       displayId: '2',
       menuBarActivityGlyph: true
@@ -240,19 +230,10 @@ describe('dictation HUD stays unloaded while idle', () => {
     expect(made).toHaveLength(0)
   })
 
-  it('wires notchEars, preview, dismiss, and new presence styles without breaking idle click-through', () => {
+  it('wires preview and dismiss without spawning an idle window', () => {
     const hud = make()
-    hud.send({ type: 'notchEars', notchEars: null })
     hud.send({ type: 'preview', text: 'partial words' })
     hud.send({ type: 'dismiss', style: 'poof' })
     expect(made).toHaveLength(0)
-
-    hud.send({
-      type: 'notchEars',
-      notchEars: { active: true, elapsedSec: 42, micLabel: 'Built-in', paused: false, systemAudio: true }
-    })
-    expect(made).toHaveLength(1)
-    expect(made[0]!.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
-    hud.hide()
   })
 })

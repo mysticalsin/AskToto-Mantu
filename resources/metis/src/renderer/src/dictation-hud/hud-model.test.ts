@@ -2,8 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { DICTATION_HUD_WORKLET_NAME, DICTATION_HUD_WORKLET_SRC } from './worklet-src'
 import {
   CARET_DOTS,
-  CHAMFER_INNER_DOTS,
-  CHAMFER_OUTER_DOTS,
   CIRCLE_TICKS,
   GLASS_PILL_BARS,
   METER_BARS,
@@ -11,11 +9,9 @@ import {
   SLIT_SEGMENTS,
   SLIVER_DOTS,
   caretMicroDots,
-  chamferArcDots,
   circleRadialTicks,
   diffFormattedTokens,
   failureForError,
-  formatElapsedClock,
   formatMemoryWhisper,
   formatPasteHint,
   gaussianWaveformBars,
@@ -102,16 +98,9 @@ describe('meterBars and presence visual models', () => {
     const sliver = sliverDots([0.1, 0.5, 0.9])
     expect(sliver).toHaveLength(SLIVER_DOTS)
     expect(sliver.every((v) => v >= 0.2 && v <= 1)).toBe(true)
-
-    const chamfer = chamferArcDots(0.75, 0.5)
-    expect(chamfer.inner).toHaveLength(CHAMFER_INNER_DOTS)
-    expect(chamfer.outer).toHaveLength(CHAMFER_OUTER_DOTS)
   })
 
-  it('formats tabular elapsed clock, memory whisper, and paste recovery hint without em dashes', () => {
-    expect(formatElapsedClock(0)).toBe('00:00')
-    expect(formatElapsedClock(75)).toBe('01:15')
-    expect(formatElapsedClock(3665)).toBe('1:01:05')
+  it('formats memory whisper and paste recovery hint without em dashes', () => {
     expect(formatMemoryWhisper({ heard: 'amarys', written: 'Amaris' })).toBe('amarys -> Amaris')
     expect(formatPasteHint({ shortcut: 'Cmd+V' })).toBe('Copied. Press Cmd+V')
     expect(formatPasteHint({ shortcut: 'Ctrl+V' })).toBe('Copied. Press Ctrl+V')

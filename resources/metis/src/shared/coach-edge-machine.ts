@@ -213,7 +213,13 @@ export function coachEdgeMachineStep(state: CoachEdgeMachineState, event: CoachE
       const prev = state.view
       const callEnded = callLive(prev) && !callLive(event.view)
       const consentAnswered = prev !== null && prev.enabled && prev.consentNeeded && !event.view.consentNeeded
-      let next: CoachEdgeMachineState = { ...state, view: event.view }
+      const explicitToolRequest =
+        toolOpen(event.view) && event.view.openToolSeq !== undefined && event.view.openToolSeq !== prev?.openToolSeq
+      let next: CoachEdgeMachineState = {
+        ...state,
+        view: event.view,
+        ...(explicitToolRequest ? { folded: false } : {})
+      }
       if (!next.folded && coachRevealTrigger(state.view, event.view)) {
         next = { ...next, firstOpenActive: true }
         effects.push({ type: 'cancel-first-open' }, { type: 'start-first-open' })

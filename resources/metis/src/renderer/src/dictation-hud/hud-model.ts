@@ -1,7 +1,7 @@
 /**
  * The dictation HUD's pure logic: the short pre-roll the page keeps while the microphone is warm, the level meter's
  * bars (classic 7-bar, 15-bar Gaussian bell waveform, 8 caret aperture micro-dots, 17 bezel-slit segments),
- * formatting helpers for memory whispers, paste recovery hints, and meeting dock clocks, and error mapping.
+ * formatting helpers for memory whispers and paste recovery hints, and error mapping.
  * No DOM, so every function is directly unit-tested.
  */
 import {
@@ -87,8 +87,6 @@ export const SLIT_SEGMENTS = 17
 export const SPINNER_DOTS = 7
 export const CIRCLE_TICKS = 18
 export const SLIVER_DOTS = 5
-export const CHAMFER_INNER_DOTS = 4
-export const CHAMFER_OUTER_DOTS = 6
 export const POOF_PARTICLES = 8
 
 /** Bar heights (0.15..1) from a rolling level history, newest on the right, so the meter reads as a waveform. */
@@ -102,7 +100,7 @@ export function meterBars(history: readonly number[], bars = METER_BARS): number
 }
 
 /**
- * 15-bar Gaussian bell waveform driven by the 64 ms RMS `hudLevel` stream (R3 & R4 Meeting Edge Dock).
+ * 15-bar Gaussian bell waveform driven by the 64 ms RMS `hudLevel` stream (R3).
  * Peaks gently toward the center so quiet speech reads smoothly without harsh flat edges.
  */
 export function gaussianWaveformBars(history: readonly number[], bars = GLASS_PILL_BARS): number[] {
@@ -154,37 +152,6 @@ export function circleRadialTicks(level: number, phase = 0, count = CIRCLE_TICKS
 /** 5 vertical audio dot intensities (0.2..1) for the Left Margin Sliver (V4). */
 export function sliverDots(history: readonly number[], count = SLIVER_DOTS): number[] {
   return gaussianWaveformBars(history, count).map((v) => Math.round(Math.min(1, Math.max(0.2, v)) * 100) / 100)
-}
-
-/** Concentric dot-arc intensities (4 inner + 6 outer) for the bottom-left Corner Chamfer (V4). */
-export function chamferArcDots(
-  level: number,
-  phase = 0
-): { readonly inner: number[]; readonly outer: number[] } {
-  const energy = Math.min(1, Math.max(0, Number.isFinite(level) ? level : 0))
-  const build = (count: number, offset: number): number[] => {
-    const out: number[] = []
-    for (let i = 0; i < count; i++) {
-      const wave = 0.5 + 0.5 * Math.sin((i / Math.max(1, count - 1)) * Math.PI + phase + offset)
-      out.push(Math.round((0.35 + energy * (0.25 + 0.4 * wave)) * 100) / 100)
-    }
-    return out
-  }
-  return {
-    inner: build(CHAMFER_INNER_DOTS, 0),
-    outer: build(CHAMFER_OUTER_DOTS, 0.9)
-  }
-}
-
-/** Tabular clock string (`00:00` or `1:02:05`) for the Meeting Screen Edge Dock (R4). */
-export function formatElapsedClock(seconds: number): string {
-  const safe = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0
-  const hrs = Math.floor(safe / 3600)
-  const mins = Math.floor((safe % 3600) / 60)
-  const secs = safe % 60
-  const mm = String(mins).padStart(2, '0')
-  const ss = String(secs).padStart(2, '0')
-  return hrs > 0 ? `${hrs}:${mm}:${ss}` : `${mm}:${ss}`
 }
 
 function trimShort(value: string, max: number): string {

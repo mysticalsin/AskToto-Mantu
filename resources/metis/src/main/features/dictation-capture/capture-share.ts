@@ -90,18 +90,13 @@ export function shareCaptureHost(host: DictationCaptureHost): SharedCapture {
       configured.dictation.menuBarActivityGlyph !== undefined
         ? configured.dictation.menuBarActivityGlyph
         : configured.voice.menuBarActivityGlyph
-    const meetingEdgeDock =
-      configured.dictation.meetingEdgeDock !== undefined
-        ? configured.dictation.meetingEdgeDock
-        : configured.voice.meetingEdgeDock
     return {
       enabled: on.length > 0,
       warmMs: on.reduce((max, o) => Math.max(max, o.warmMs), 0),
       cues: on.some((o) => o.cues === true),
       ...(presentation !== undefined ? { presentation } : {}),
       ...(displayId !== undefined ? { displayId } : {}),
-      ...(menuBarActivityGlyph !== undefined ? { menuBarActivityGlyph } : {}),
-      ...(meetingEdgeDock !== undefined ? { meetingEdgeDock } : {})
+      ...(menuBarActivityGlyph !== undefined ? { menuBarActivityGlyph } : {})
     }
   }
 
@@ -168,12 +163,6 @@ export function shareCaptureHost(host: DictationCaptureHost): SharedCapture {
     },
     sendWhisper(whisper) {
       host.sendWhisper?.(whisper)
-    },
-    sendMeetingDock(dock) {
-      host.sendMeetingDock?.(dock)
-    },
-    sendNotchEars(notchEars) {
-      host.sendNotchEars?.(notchEars)
     },
     sendPreview(text) {
       host.sendPreview?.(text)

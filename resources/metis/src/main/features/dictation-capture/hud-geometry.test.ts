@@ -3,7 +3,6 @@ import {
   HUD_BOTTOM_MARGIN,
   HUD_EDGE_INSET,
   HUD_WINDOW_SIZE,
-  MEETING_NOTCH_EARS_SIZE,
   THROW_SNAP_HORIZON_SEC,
   THROW_SNAP_MAX_PX,
   hudPlacement,
@@ -107,16 +106,6 @@ describe('caret rect validation, Windows DPI conversion, and 3-tier anchor fallb
 describe('multi-style placement and magnetic pill snapping', () => {
   const workArea = { x: 0, y: 25, width: 1440, height: 875 }
 
-  it('places Screen Edge on bottom bezel or left edge only, never right edge', () => {
-    const bottom = hudPlacementForStyle([workArea], { x: 300, y: 300 }, { style: 'edge', edgeSide: 'bottom' })
-    expect(bottom.height).toBe(14)
-    expect(bottom.y + bottom.height).toBe(workArea.y + workArea.height - 2)
-
-    const left = hudPlacementForStyle([workArea], { x: 300, y: 300 }, { style: 'edge', edgeSide: 'left' })
-    expect(left.width).toBe(14)
-    expect(left.x).toBe(workArea.x + 2)
-  })
-
   it('sizes Glass Orb presets and Bezel Slit compactly inside the work area', () => {
     expect(hudSizeForStyle(workArea, { style: 'glass', glassSize: 'small' })).toEqual({ width: 56, height: 56 })
     expect(hudSizeForStyle(workArea, { style: 'glass', glassSize: 'medium' })).toEqual({ width: 72, height: 72 })
@@ -143,7 +132,7 @@ describe('multi-style placement and magnetic pill snapping', () => {
     expect(snappedLeft.x).toBe(HUD_EDGE_INSET)
   })
 
-  it('sizes and places circle (96x96), sliver (28x44 left edge), chamfer (36x36 bottom-left), and pip (32x32 top-right)', () => {
+  it('sizes and places circle (96x96), sliver (28x44 left edge), and pip (32x32 top-right)', () => {
     expect(hudSizeForStyle(workArea, { style: 'circle' })).toEqual({ width: 96, height: 96 })
 
     const sliver = hudPlacementForStyle([workArea], { x: 300, y: 300 }, { style: 'sliver' })
@@ -151,14 +140,6 @@ describe('multi-style placement and magnetic pill snapping', () => {
     expect(sliver.height).toBe(44)
     expect(sliver.x).toBe(workArea.x)
     expect(sliver.y).toBe(Math.round(workArea.y + (workArea.height - 44) / 2))
-
-    const chamfer = hudPlacementForStyle([workArea], { x: 300, y: 300 }, { style: 'chamfer' })
-    expect(chamfer).toEqual({
-      x: workArea.x,
-      y: workArea.y + workArea.height - 36,
-      width: 36,
-      height: 36
-    })
 
     const pipField = hudPlacementForStyle(
       [workArea],
@@ -214,34 +195,6 @@ describe('multi-style placement and magnetic pill snapping', () => {
       y: maxY,
       ...size
     })
-  })
-
-  it('places Top Notch Meeting Ears as a 420x36 top-center menu-bar strip that never drops below the menu bar', () => {
-    const notchedBounds = { x: 0, y: 0, width: 1512, height: 982 }
-    const notchedWork = { x: 0, y: 38, width: 1512, height: 944 }
-    expect(hudSizeForStyle(notchedWork, { meetingNotchEarsActive: true })).toEqual(MEETING_NOTCH_EARS_SIZE)
-
-    const notched = hudPlacementForStyle(
-      [notchedWork],
-      { x: 500, y: 400 },
-      { meetingNotchEarsActive: true, displayBounds: notchedBounds }
-    )
-    expect(notched.width).toBe(420)
-    expect(notched.height).toBe(36)
-    expect(notched.x).toBe(Math.round((1512 - 420) / 2))
-    expect(notched.y).toBe(0)
-    expect(notched.y + notched.height).toBeLessThanOrEqual(notchedWork.y)
-
-    // Standard 25px menu bar display: height clamps to menu bar band so it never drops below menu bar
-    const stdBounds = { x: 0, y: 0, width: 1440, height: 900 }
-    const stdWork = { x: 0, y: 25, width: 1440, height: 875 }
-    const std = hudPlacementForStyle(
-      [stdWork],
-      { x: 500, y: 400 },
-      { meetingNotchEarsActive: true, displayBounds: stdBounds }
-    )
-    expect(std.y).toBe(0)
-    expect(std.y + std.height).toBeLessThanOrEqual(stdWork.y)
   })
 })
 

@@ -383,7 +383,7 @@ export function CoachEdge(): JSX.Element | null {
       onLookupCompany={lookupCompanyViaCoachEdge}
       onEnableMajorMedia={async () => {
         act('prep-enable-media')
-        await new Promise((r) => setTimeout(r, 150))
+        await new Promise((r) => setTimeout(r, 250))
       }}
       onPinText={(text) => {
         setScratchOpen(true)

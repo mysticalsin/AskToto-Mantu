@@ -105,23 +105,34 @@ describe('dictation settings (G22)', () => {
       expect(VoiceActionsSettingsSchema.safeParse({ dictation: { language } }).success).toBe(false)
   })
 
-  it('supports the notch HUD style and Track A defaults with safe parsing', () => {
-    expect(DICTATION_HUD_STYLES).toContain('notch')
-    expect(DictationHudStyleSchema.parse('notch')).toBe('notch')
+  it('migrates retired HUD styles (notch, chamfer, edge) safely to pill and preserves Track A defaults', () => {
+    expect(DICTATION_HUD_STYLES).toEqual(['pill', 'caret', 'glass', 'slit', 'circle', 'sliver', 'pip'])
+    for (const retired of ['notch', 'chamfer', 'edge']) {
+      expect(DictationHudStyleSchema.safeParse(retired).success).toBe(false)
+      const migrated = DictationSettingsSchema.parse({
+        hudStyle: retired,
+        hudEdgeSide: 'left',
+        meetingEdgeDock: true,
+        meetingNotchEars: true
+      })
+      expect(migrated.hudStyle).toBe('pill')
+    }
+
     const parsed = DictationSettingsSchema.parse({})
+    expect(parsed.hudStyle).toBe('pill')
     expect(parsed.fastStreamingPreDecode).toBe(true)
     expect(parsed.continuousHotMic).toBe(false)
     expect(parsed.factGuardedPolish).toBe(false)
     expect(parsed.customSpokenRules).toEqual([])
 
     const custom = DictationSettingsSchema.parse({
-      hudStyle: 'notch',
+      hudStyle: 'glass',
       fastStreamingPreDecode: false,
       continuousHotMic: true,
       factGuardedPolish: true,
       customSpokenRules: [{ id: 'r1', spoken: 'q four', written: 'Q4', enabled: true }]
     })
-    expect(custom.hudStyle).toBe('notch')
+    expect(custom.hudStyle).toBe('glass')
     expect(custom.fastStreamingPreDecode).toBe(false)
     expect(custom.continuousHotMic).toBe(true)
     expect(custom.factGuardedPolish).toBe(true)

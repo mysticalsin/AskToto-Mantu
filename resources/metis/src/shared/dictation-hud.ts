@@ -12,7 +12,6 @@
  */
 import { z } from 'zod'
 import type {
-  DictationEdgeSide,
   DictationHudStyle,
   DictationPillLayout,
   GlassOrbSize,
@@ -20,7 +19,7 @@ import type {
 } from './dictation-options'
 
 export const DICTATION_HUD_IPC = {
-  /** main -> HUD: one command (open, seal, cancel, view, release, presentation, cue, whisper, pasteHint, dock, warning). */
+  /** main -> HUD: one command (open, seal, cancel, view, release, presentation, cue, whisper, pasteHint, warning). */
   command: 'dictation-hud:command',
   /** HUD -> main: one event (ready, opened, frame, sealed, failed, action). */
   event: 'dictation-hud:event'
@@ -79,23 +78,6 @@ export interface PasteHintPayload {
   readonly reason?: string | null
 }
 
-export interface MeetingEdgeDockState {
-  readonly active: boolean
-  readonly paused: boolean
-  readonly elapsedSec: number
-  readonly speaker: 'me' | 'them' | 'idle'
-  readonly level: number
-  readonly bookmarked?: boolean
-}
-
-export interface MeetingNotchEarsState {
-  readonly active: boolean
-  readonly elapsedSec: number
-  readonly micLabel?: string
-  readonly paused?: boolean
-  readonly systemAudio?: boolean
-}
-
 export const PILL_QUICK_LANGUAGES = ['auto', 'en', 'fr', 'es', 'de'] as const
 export type PillQuickLanguage = (typeof PILL_QUICK_LANGUAGES)[number]
 
@@ -105,13 +87,11 @@ export interface DictationHudPresentation {
   readonly glassTint: GlassOrbTint
   readonly glassSize: GlassOrbSize
   readonly glassIdleOpacity: number
-  readonly edgeSide: DictationEdgeSide
   readonly handsFree?: boolean
   readonly engineLabel?: string | null
   readonly languageLabel?: string | null
   readonly micLabel?: string | null
   readonly livePillPreview?: boolean
-  readonly notchEars?: MeetingNotchEarsState | null
 }
 
 export const DEFAULT_HUD_PRESENTATION: DictationHudPresentation = {
@@ -119,8 +99,7 @@ export const DEFAULT_HUD_PRESENTATION: DictationHudPresentation = {
   pillLayout: 'glass',
   glassTint: 'violet',
   glassSize: 'medium',
-  glassIdleOpacity: 0.85,
-  edgeSide: 'bottom'
+  glassIdleOpacity: 0.85
 }
 
 /** What the HUD draws. `message` is fixed copy chosen in main from a machine reason; never speech or field text. */
@@ -149,16 +128,12 @@ export type DictationHudCommand =
   | { readonly type: 'cues'; readonly enabled: boolean }
   /** Play a specific procedural earcon immediately when cues are enabled. */
   | { readonly type: 'cue'; readonly cue: HudCueKind }
-  /** Update the visual presence mode, layout, tint, size, opacity, and edge placement. */
+  /** Update the visual presence mode, layout, tint, size, and opacity. */
   | { readonly type: 'presentation'; readonly presentation: DictationHudPresentation }
   /** Show or clear a subtle caret-side memory whisper ("heard -> written" + Undo). */
   | { readonly type: 'whisper'; readonly whisper: MemoryWhisperPayload | null }
   /** Show or clear a non-activating paste recovery hint ("Copied. Press Cmd+V / Ctrl+V"). */
   | { readonly type: 'pasteHint'; readonly hint: PasteHintPayload | null }
-  /** Show or hide the optional Meeting Screen Edge Dock strip. */
-  | { readonly type: 'meetingDock'; readonly dock: MeetingEdgeDockState | null }
-  /** Show or hide the optional Top Notch Meeting Ears strip flanking the camera notch. */
-  | { readonly type: 'notchEars'; readonly notchEars: MeetingNotchEarsState | null }
   /** Stream live partial transcription preview text into the Bottom Pill / hover menu. */
   | { readonly type: 'preview'; readonly text: string }
   /** Dismiss the active HUD indicator with a particle poof or quiet fade animation. */
@@ -174,9 +149,6 @@ export type HudFailureReason = (typeof HUD_FAILURE_REASONS)[number]
 
 export const HUD_ACTION_KINDS = [
   'undo-whisper',
-  'dock-pause',
-  'dock-bookmark',
-  'dock-stop',
   'set-language',
   'sliver-lock',
   'sliver-stop'

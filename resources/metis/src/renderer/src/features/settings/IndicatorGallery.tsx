@@ -1,11 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  DICTATION_EDGE_SIDES,
   DICTATION_HUD_STYLES,
   DICTATION_PILL_LAYOUTS,
   GLASS_ORB_SIZES,
   GLASS_ORB_TINTS,
-  type DictationEdgeSide,
   type DictationHudStyle,
   type DictationPillLayout,
   type DictationSettings,
@@ -32,12 +30,9 @@ export const INDICATOR_STYLE_CARDS: ReadonlyArray<{
   { id: 'caret', title: 'Caret Dot', caption: 'Tiny dot beside your cursor.' },
   { id: 'glass', title: 'Glass Orb', caption: 'Translucent voice sphere.' },
   { id: 'circle', title: 'Glass Circle', caption: 'Floating disc with radial ticks.' },
-  { id: 'edge', title: 'Screen Edge', caption: 'Glow strip along the edge.' },
   { id: 'slit', title: 'Bezel Slit', caption: 'Thin bottom-edge hairline.' },
   { id: 'sliver', title: 'Left Sliver', caption: 'Slim tab on the left edge.' },
-  { id: 'chamfer', title: 'Corner Chamfer', caption: 'Arc tucked in the bottom-left.' },
-  { id: 'pip', title: 'Window Pip', caption: 'Aperture dot in window corner.' },
-  { id: 'notch', title: 'Top Notch', caption: 'Drop-down bar from the top notch.' }
+  { id: 'pip', title: 'Window Pip', caption: 'Aperture dot in window corner.' }
 ]
 
 const PILL_LABELS: Record<DictationPillLayout, string> = { glass: 'Glass', compact: 'Compact', minimal: 'Minimal' }
@@ -45,11 +40,8 @@ const TINT_LABELS: Record<GlassOrbTint, string> = {
   clear: 'Clear', violet: 'Violet', blue: 'Blue', mint: 'Mint', amber: 'Amber', pink: 'Pink', graphite: 'Graphite'
 }
 const SIZE_LABELS: Record<GlassOrbSize, string> = { small: 'Small', medium: 'Medium', large: 'Large' }
-const EDGE_LABELS: Record<DictationEdgeSide, string> = { bottom: 'Bottom', left: 'Left' }
 const PULSE_DURATION_MS = 1_800
 const CIRCLE_TICK_INDEXES = Array.from({ length: 18 }, (_, i) => i)
-const CHAMFER_INNER_INDEXES = [0, 1, 2, 3]
-const CHAMFER_OUTER_INDEXES = [0, 1, 2, 3, 4, 5]
 const CIRCLE_OPTICAL = opticalCenterForMark('mic', 18)
 
 const segCls = (on: boolean): string =>
@@ -64,15 +56,13 @@ function MiniPreview({
   selected,
   animated,
   energy,
-  tint,
-  edgeSide
+  tint
 }: {
   style: DictationHudStyle
   selected: boolean
   animated: boolean
   energy: number
   tint: GlassOrbTint
-  edgeSide: DictationEdgeSide
 }): JSX.Element {
   const activeAnim = animated && (selected || energy > 0.02)
   const pulse = activeAnim ? 'animate-pulse' : ''
@@ -140,14 +130,6 @@ function MiniPreview({
           </span>
         </span>
       )}
-      {style === 'edge' && (
-        <span
-          className={`absolute rounded-full bg-[var(--color-hud-accent)] ${pulse} ${
-            edgeSide === 'left' ? 'left-1 top-2 bottom-2 w-1' : 'bottom-1 left-4 right-4 h-1'
-          }`}
-          style={{ opacity: 0.65 + boost * 0.35 }}
-        />
-      )}
       {style === 'slit' && (
         <span className={`absolute bottom-1.5 flex w-12 items-center gap-0.5 ${pulse}`}>
           {[0.3, 0.55, 0.85, 1, 0.85, 0.55, 0.3].map((op, i) => (
@@ -170,24 +152,6 @@ function MiniPreview({
           ))}
         </span>
       )}
-      {style === 'chamfer' && (
-        <span className={`absolute bottom-0 left-0 h-7 w-7 overflow-hidden rounded-tr-full border-r border-t border-[var(--color-hud-border-active)] bg-[var(--color-hud-surface-strong)] ${pulse}`}>
-          {CHAMFER_INNER_INDEXES.map((i) => (
-            <span
-              key={`in-${i}`}
-              className="absolute bottom-1 left-1 block h-1 w-1 rounded-full bg-[var(--color-hud-ink)]"
-              style={{ transform: `rotate(${-12 - i * 22}deg) translateX(9px)`, opacity: 0.6 + boost * 0.4 }}
-            />
-          ))}
-          {CHAMFER_OUTER_INDEXES.map((i) => (
-            <span
-              key={`out-${i}`}
-              className="absolute bottom-1 left-1 block h-1 w-1 rounded-full bg-[var(--color-hud-accent)]"
-              style={{ transform: `rotate(${-8 - i * 15}deg) translateX(16px)`, opacity: 0.5 + boost * 0.5 }}
-            />
-          ))}
-        </span>
-      )}
       {style === 'pip' && (
         <span className="absolute right-2 top-2 grid h-4 w-4 place-items-center rounded-full border border-[var(--color-hud-accent)] bg-[var(--color-hud-surface-strong)]">
           <span
@@ -196,28 +160,12 @@ function MiniPreview({
           />
         </span>
       )}
-      {style === 'notch' && (
-        <span
-          className={`absolute top-0 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-b-xl border-x border-b border-[var(--color-hud-border-active)] bg-[var(--color-hud-surface-strong)] px-2.5 py-1 ${pulse}`}
-        >
-          <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-hud-accent)]" />
-          <span className="flex h-2.5 items-center gap-0.5">
-            {[45, 75, 100, 75, 45].map((pct, i) => (
-              <span
-                key={i}
-                className="block w-0.5 rounded-full bg-[var(--color-hud-ink)]"
-                style={{ height: `${Math.min(100, Math.round(pct * (0.65 + 0.55 * (boost || 0.6))))}%` }}
-              />
-            ))}
-          </span>
-        </span>
-      )}
     </div>
   )
 }
 
 /**
- * Interactive 10-Card Live-Animated Indicator Gallery and Multi-Display Pinning (V7)
+ * Interactive 7-Card Live-Animated Indicator Gallery and Multi-Display Pinning (V7)
  * inside Settings > Speech > Dictation. Static crisp poses under prefers-reduced-motion.
  */
 export function IndicatorGallery({
@@ -293,7 +241,6 @@ export function IndicatorGallery({
   const pillLayout = DICTATION_PILL_LAYOUTS.includes(dictation.hudPillLayout) ? dictation.hudPillLayout : 'glass'
   const glassTint = GLASS_ORB_TINTS.includes(dictation.hudGlassTint) ? dictation.hudGlassTint : 'violet'
   const glassSize = GLASS_ORB_SIZES.includes(dictation.hudGlassSize) ? dictation.hudGlassSize : 'medium'
-  const edgeSide = DICTATION_EDGE_SIDES.includes(dictation.hudEdgeSide) ? dictation.hudEdgeSide : 'bottom'
   const idleOpacityPct = Math.round(Math.min(1, Math.max(0.35, dictation.hudGlassIdleOpacity ?? 0.85)) * 100)
   const animated = !reducedMotion && !disabled
   const displayOptions: IndicatorDisplayOption[] =
@@ -351,7 +298,6 @@ export function IndicatorGallery({
                 animated={animated}
                 energy={pulseEnergy}
                 tint={glassTint}
-                edgeSide={edgeSide}
               />
               <span className="text-[12px] font-medium leading-tight text-[color:var(--cl-foreground)]">{card.title}</span>
               <span className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">{card.caption}</span>
@@ -446,27 +392,6 @@ export function IndicatorGallery({
         </div>
       )}
 
-      {activeStyle === 'edge' && (
-        <div className="flex items-center justify-between gap-2 py-0.5">
-          <span className="text-[12px] text-[color:var(--cl-foreground)]">Edge side</span>
-          <div role="radiogroup" aria-label="Screen edge side" className="flex gap-1">
-            {DICTATION_EDGE_SIDES.map((side) => (
-              <button
-                key={side}
-                type="button"
-                role="radio"
-                aria-checked={edgeSide === side}
-                disabled={disabled}
-                onClick={() => onChange({ hudEdgeSide: side })}
-                className={segCls(edgeSide === side)}
-              >
-                {EDGE_LABELS[side]}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
       <div className="flex items-center justify-between gap-2 py-0.5">
         <label htmlFor="dictation-hud-display" className="text-[12px] text-[color:var(--cl-foreground)]">
           Display
@@ -489,8 +414,6 @@ export function IndicatorGallery({
       </div>
 
       <ToggleRow label="Live preview in pill" on={dictation.livePillPreview !== false} onChange={(v) => patch({ voiceActions: { livePillPreview: v } })} disabled={managedKeys.includes('voiceActions') || disabled} describedBy={describedBy} managedChip={managed} />
-      <ToggleRow label="Meeting edge dock" on={dictation.meetingEdgeDock === true} onChange={(v) => patch({ voiceActions: { meetingEdgeDock: v } })} disabled={managedKeys.includes('voiceActions') || disabled} describedBy={describedBy} managedChip={managed} />
-      <ToggleRow label="Meeting notch ears" on={dictation.meetingNotchEars === true} onChange={(v) => patch({ voiceActions: { meetingNotchEars: v } })} disabled={managedKeys.includes('voiceActions') || disabled} describedBy={describedBy} managedChip={managed} />
       {!windows && (
         <ToggleRow label="Menu bar activity icon" on={dictation.menuBarActivityGlyph !== false} onChange={(v) => patch({ voiceActions: { menuBarActivityGlyph: v } })} disabled={managedKeys.includes('voiceActions') || disabled} describedBy={describedBy} managedChip={managed} />
       )}

@@ -1,8 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DictationHudCommand, DictationHudEvent, HudViewState } from '@shared/dictation-hud'
 import {
-  CHAMFER_INNER_DOTS,
-  CHAMFER_OUTER_DOTS,
   CIRCLE_TICKS,
   METER_BARS,
   POOF_PARTICLES,
@@ -303,7 +301,7 @@ describe('dictation HUD status', () => {
     expect(hud.label.textWrites).toBe(2)
   })
 
-  it('applies presentation, memory whisper, paste hint, meeting dock, audio warning, and explicit cues', async () => {
+  it('applies presentation, memory whisper, paste hint, audio warning, and explicit cues', async () => {
     const hud = await boot()
     hud.send({ type: 'cues', enabled: true })
     hud.send({
@@ -314,7 +312,6 @@ describe('dictation HUD status', () => {
         glassTint: 'mint',
         glassSize: 'large',
         glassIdleOpacity: 0.7,
-        edgeSide: 'left',
         handsFree: true,
         engineLabel: 'Local',
         languageLabel: 'FR'
@@ -336,57 +333,28 @@ describe('dictation HUD status', () => {
     expect(hud.host.dataset.pasteHint).toBe('true')
     expect(hud.host.querySelector('.hud-paste-hint')?.textContent).toBe('Copied. Press Cmd+V')
 
-    hud.send({
-      type: 'meetingDock',
-      dock: { active: true, paused: false, elapsedSec: 125, speaker: 'them', level: 0.65 }
-    })
-    expect(hud.host.dataset.meetingDock).toBe('true')
-    expect(hud.host.dataset.speaker).toBe('them')
-    expect(hud.host.querySelector('.hud-dock-clock')?.textContent).toBe('02:05')
-
     hud.send({ type: 'audioWarning', warning: { kind: 'clipping', message: 'Mic input too loud' } })
     expect(hud.host.dataset.warning).toBe('clipping')
     expect(hud.host.querySelector('.hud-warn')?.textContent).toBe('Mic input too loud')
   })
 
-  it('renders V1 gooey drop menu, V3/V4 presence shapes, V5 notch ears, and V6 particle poof dismiss', async () => {
+  it('renders V1 gooey drop menu, remaining V3/V4 presence shapes, and V6 particle poof dismiss', async () => {
     const hud = await boot()
     expect(hud.host.querySelector('.hud-goo-svg')).not.toBeNull()
     expect(hud.host.querySelectorAll('.hud-drop-lang')).toHaveLength(5)
     expect(hud.host.querySelectorAll('.hud-circle-ticks i')).toHaveLength(CIRCLE_TICKS)
     expect(hud.host.querySelectorAll('.hud-sliver-dots i')).toHaveLength(SLIVER_DOTS)
-    expect(hud.host.querySelectorAll('.hud-chamfer-arc--inner i')).toHaveLength(CHAMFER_INNER_DOTS)
-    expect(hud.host.querySelectorAll('.hud-chamfer-arc--outer i')).toHaveLength(CHAMFER_OUTER_DOTS)
     expect(hud.host.querySelector('.hud-pip-core')).not.toBeNull()
     expect(hud.host.querySelectorAll('.hud-poof i')).toHaveLength(POOF_PARTICLES)
+    expect(hud.host.querySelector('.hud-chamfer')).toBeNull()
+    expect(hud.host.querySelector('.hud-notch-drop')).toBeNull()
+    expect(hud.host.querySelector('.hud-notch-ears')).toBeNull()
+    expect(hud.host.querySelector('.hud-edge-strip')).toBeNull()
+    expect(hud.host.querySelector('.hud-dock')).toBeNull()
 
     hud.send({ type: 'preview', text: 'Send the summary to legal' })
     expect(hud.host.dataset.hasPreview).toBe('true')
     expect(hud.host.querySelector('.hud-drop-preview')?.textContent).toBe('Send the summary to legal')
-    expect(hud.host.querySelector('.hud-notch-preview')?.textContent).toBe('Send the summary to legal')
-    expect(hud.host.querySelectorAll('.hud-notch-wave i')).toHaveLength(METER_BARS)
-
-    hud.send({
-      type: 'presentation',
-      presentation: {
-        style: 'notch',
-        pillLayout: 'glass',
-        glassTint: 'violet',
-        glassSize: 'medium',
-        glassIdleOpacity: 0.85,
-        edgeSide: 'bottom'
-      }
-    })
-    expect(hud.host.dataset.style).toBe('notch')
-
-    hud.send({
-      type: 'notchEars',
-      notchEars: { active: true, elapsedSec: 305, micLabel: 'AirPods', paused: false, systemAudio: true }
-    })
-    expect(hud.host.dataset.notchEars).toBe('true')
-    expect(hud.host.dataset.notchSystemAudio).toBe('true')
-    expect(hud.host.querySelector('.hud-notch-clock')?.textContent).toBe('05:05')
-    expect(hud.host.querySelector('.hud-notch-mic')?.textContent).toBe('AirPods')
 
     hud.send({ type: 'dismiss', style: 'poof' })
     expect(hud.host.dataset.dismiss).toBe('poof')

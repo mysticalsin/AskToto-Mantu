@@ -259,7 +259,6 @@ describe('shared capture host: one window, two sessions', () => {
       glassTint: 'violet' as const,
       glassSize: 'medium' as const,
       glassIdleOpacity: 0.72,
-      edgeSide: 'bottom' as const,
       handsFree: false,
       livePillPreview: true
     }
@@ -269,8 +268,7 @@ describe('shared capture host: one window, two sessions', () => {
       cues: true,
       presentation,
       displayId: '2',
-      menuBarActivityGlyph: true,
-      meetingEdgeDock: true
+      menuBarActivityGlyph: true
     })
     // A subsequent voice refresh without presentation must never wipe dictation's chosen HUD style.
     voice.configure({ enabled: true, warmMs: 0, cues: false })
@@ -278,7 +276,6 @@ describe('shared capture host: one window, two sessions', () => {
     expect(latest.presentation).toEqual(presentation)
     expect(latest.displayId).toBe('2')
     expect(latest.menuBarActivityGlyph).toBe(true)
-    expect(latest.meetingEdgeDock).toBe(true)
 
     dictation.sendPreview?.('hello world')
     dictation.setCaretAnchor?.({ x: 100, y: 200, width: 2, height: 18 })

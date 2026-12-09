@@ -169,11 +169,8 @@ export function CoachEdgeLivePublisher({
           },
           prepCompany: (company) => runPrep(company),
           prepEnableMedia: () => {
-            const target = lastPrepCompanyRef.current
             if (!enableMedia) return
-            void enableMedia().then(() => {
-              if (target.length >= 2) runPrep(target)
-            })
+            void enableMedia()
           },
           prepClear: () => {
             prepGenRef.current += 1

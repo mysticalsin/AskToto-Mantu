@@ -26,10 +26,10 @@ function renderGallery(
 }
 
 describe('IndicatorGallery (V7)', () => {
-  it('renders all 10 presence cards with Top Notch, Test pulse, new toggles, and zero em dashes or codenames', () => {
+  it('renders all 7 active presence cards, excludes retired styles/toggles, and has zero em dashes or codenames', () => {
     const html = renderGallery()
-    expect(INDICATOR_STYLE_CARDS).toHaveLength(10)
-    expect(INDICATOR_STYLE_CARDS.some((c) => c.id === 'notch' && c.title === 'Top Notch')).toBe(true)
+    expect(INDICATOR_STYLE_CARDS).toHaveLength(7)
+    expect(INDICATOR_STYLE_CARDS.map((c) => c.id)).toEqual(['pill', 'caret', 'glass', 'circle', 'slit', 'sliver', 'pip'])
     for (const card of INDICATOR_STYLE_CARDS) {
       expect(html).toContain(`data-indicator-card="${card.id}"`)
       expect(html).toContain(`data-indicator-preview="${card.id}"`)
@@ -41,24 +41,27 @@ describe('IndicatorGallery (V7)', () => {
     expect(html).toContain('Follow active window')
     expect(html).toContain('Studio Display')
     expect(html).toContain('Live preview in pill')
-    expect(html).toContain('Meeting edge dock')
-    expect(html).toContain('Meeting notch ears')
     expect(html).toContain('Menu bar activity icon')
+    expect(html).not.toContain('Corner Chamfer')
+    expect(html).not.toContain('Top Notch')
+    expect(html).not.toContain('Screen Edge')
+    expect(html).not.toContain('Meeting edge dock')
+    expect(html).not.toContain('Meeting notch ears')
+    expect(html).not.toContain('Edge side')
     expect(html).not.toMatch(/\u2014/)
     expect(html).not.toMatch(/Obsidian|Jarvis|Vibe Island/)
   })
 
-  it('shows Glass Orb tint/size/opacity controls only when glass is selected and edge side only when edge is selected', () => {
+  it('shows Glass Orb tint/size/opacity controls only when glass is selected', () => {
     const glassHtml = renderGallery({ hudStyle: 'glass', hudGlassTint: 'mint', hudGlassIdleOpacity: 0.7 })
     expect(glassHtml).toContain('data-glass-orb-controls')
     expect(glassHtml).toContain('Idle opacity')
     expect(glassHtml).toContain('70%')
     expect(glassHtml).not.toContain('Pill layout')
 
-    const edgeHtml = renderGallery({ hudStyle: 'edge', hudEdgeSide: 'left' })
-    expect(edgeHtml).toContain('Edge side')
-    expect(edgeHtml).toContain('Left')
-    expect(edgeHtml).not.toContain('Right')
+    const pillHtml = renderGallery({ hudStyle: 'pill' })
+    expect(pillHtml).toContain('Pill layout')
+    expect(pillHtml).not.toContain('data-glass-orb-controls')
   })
 
   it('freezes live mini-previews under prefers-reduced-motion and hides macOS menu bar toggle on Windows', () => {

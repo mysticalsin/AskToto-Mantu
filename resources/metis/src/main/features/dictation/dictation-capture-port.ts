@@ -13,8 +13,6 @@ import type {
   AudioHealthWarning,
   DictationHudPresentation,
   HudActionKind,
-  MeetingEdgeDockState,
-  MeetingNotchEarsState,
   MemoryWhisperPayload,
   PasteHintPayload
 } from '@shared/dictation-hud'
@@ -45,7 +43,7 @@ export interface DictationCaptureSink {
   abandon(why: 'escape' | 'focus'): void
   /** Live 16 kHz mono PCM frame for audio health monitoring and crash-recovery clip buffering. */
   onAudioFrame?(samples: Float32Array): void
-  /** Interactive HUD button click (whisper undo or meeting edge dock controls). */
+  /** Interactive HUD button click (whisper undo, language, sliver actions). */
   onHudAction?(action: HudActionKind, id?: string): void
 }
 
@@ -88,7 +86,6 @@ export interface DictationCaptureHost {
     readonly presentation?: DictationHudPresentation
     readonly displayId?: string | null
     readonly menuBarActivityGlyph?: boolean
-    readonly meetingEdgeDock?: boolean
   }): void
   /** Update the caret anchor rect for Caret Dot placement. */
   setCaretAnchor?(caretRect: DictationCaretRect | null): void
@@ -98,10 +95,6 @@ export interface DictationCaptureHost {
   sendPasteHint?(hint: PasteHintPayload | null): void
   /** Show or clear a caret-side correction whisper toast in the HUD. */
   sendWhisper?(whisper: MemoryWhisperPayload | null): void
-  /** Show or hide the optional Meeting Screen Edge Dock strip. */
-  sendMeetingDock?(dock: MeetingEdgeDockState | null): void
-  /** Show or hide the optional Top Notch Meeting Ears strip. */
-  sendNotchEars?(notchEars: MeetingNotchEarsState | null): void
   /** Stream live partial words into the Bottom Pill / hover drop menu. */
   sendPreview?(text: string): void
   /** Dismiss the active HUD presence with a particle poof or fade animation. */
