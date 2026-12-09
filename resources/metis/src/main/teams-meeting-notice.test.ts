@@ -24,9 +24,11 @@ import { TEAMS_NOTICE_LINES } from '@shared/teams-chat-notice'
 import { readModuleSource } from '../test-helpers/module-source'
 import { auditLog } from './logger'
 import {
+  TEAMS_CONSENT_UNREADABLE_LINE,
   TEAMS_NOTICE_TEXT,
   type TeamsNoticeDeps,
   currentTeamsJoinUrl,
+  findTeamsObjection,
   resetTeamsNoticeMemory,
   tellTeamsMeetingChat,
   threadIdFromJoinUrl
@@ -755,5 +757,98 @@ describe('the notice line reaches open windows synchronously', () => {
     expect(text).toContain('isDestroyed()')
     expect(text).not.toContain("import('electron').then")
     expect(text).not.toContain('void import(')
+  })
+})
+
+// MEETINGS-FR-25, MEETINGS-AC-24/25: the meeting chat is read for objections whenever consent was asked.
+describe('Teams chat consent watch', () => {
+  const NOW_EVENT = event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', CLASSIC_JOIN)
+  const ME = 'me-id'
+  const msg = (from: string, content: string, at = NOW + 60_000, extra: Record<string, unknown> = {}) => ({
+    messageType: 'message',
+    createdDateTime: new Date(at).toISOString(),
+    from: { user: { id: from } },
+    body: { content },
+    ...extra
+  })
+
+  function watchDeps(
+    chat: () => unknown[],
+    opts: { readScopes?: string[]; readStatus?: number; toldDir?: string } = {}
+  ) {
+    const reads: string[] = []
+    const objections: string[] = []
+    const lines: string[] = []
+    const base = deps([NOW_EVENT], { toldDir: opts.toldDir })
+    const d = {
+      ...base.d,
+      bilingualConsent: true,
+      userLanguage: 'fr',
+      notify: (line: string) => lines.push(line),
+      onObjection: (locale: string) => objections.push(locale),
+      getToken: vi.fn(async (scopes: string[]) => {
+        if (scopes.includes('Chat.Read') || scopes.includes('ChatMessage.Read')) {
+          const allowed = opts.readScopes ?? ['Chat.Read']
+          return scopes.some((s) => allowed.includes(s)) ? `read:${scopes[0]}` : null
+        }
+        return 'tok'
+      }),
+      fetch: vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input)
+        if (url.includes('/calendarView')) return ok({ value: [NOW_EVENT] })
+        if (url.endsWith('/me?$select=id')) return ok({ id: ME })
+        if (url.includes('/messages') && init?.method === 'POST') return ok({ id: 'm1' })
+        if (url.includes('/messages')) {
+          reads.push(String((init?.headers as Record<string, string>)?.Authorization))
+          if (opts.readStatus) return { ok: false, status: opts.readStatus, json: async () => ({}) } as unknown as Response
+          return ok({ value: chat() })
+        }
+        return fail()
+      }) as unknown as typeof fetch
+    } as TeamsNoticeDeps
+    return { d, reads, objections, lines, toldDir: base.toldDir }
+  }
+
+  it('ignores own replies, system events, deleted and older messages', () => {
+    const since = NOW
+    expect(findTeamsObjection([msg(ME, 'Je ne consens pas')], ME, since)).toBeNull()
+    expect(findTeamsObjection([msg('x', 'Je ne consens pas', NOW - 60_000)], ME, since)).toBeNull()
+    expect(findTeamsObjection([msg('x', 'Je ne consens pas', NOW, { messageType: 'systemEventMessage' })], ME, since)).toBeNull()
+    expect(findTeamsObjection([msg('x', 'Je ne consens pas', NOW, { deletedDateTime: '2026-11-24T10:06:00Z' })], ME, since)).toBeNull()
+    expect(findTeamsObjection([msg('x', 'ok pour moi')], ME, since)).toBeNull()
+    expect(findTeamsObjection([msg('x', '<p>Je ne consens pas</p>')], ME, since)?.locale).toBe('fr')
+  })
+
+  it('stops on another participant\'s objection after the consent card is posted', async () => {
+    const w = watchDeps(() => [msg('other', 'I do not consent')])
+    expect(await tellTeamsMeetingChat(true, w.d)).toBe('posted')
+    await vi.waitFor(() => expect(w.objections).toEqual(['en']))
+  })
+
+  it('keeps reading the chat on a second Listen in the same meeting (already told)', async () => {
+    const toldDir = tempToldDir()
+    const first = watchDeps(() => [], { toldDir })
+    expect(await tellTeamsMeetingChat(true, first.d)).toBe('posted')
+    resetTeamsNoticeMemory() // restart: memory gone, the told file stays
+    const second = watchDeps(() => [msg('other', 'Je ne consens pas')], { toldDir })
+    expect(await tellTeamsMeetingChat(true, second.d)).toBe('already-told')
+    await vi.waitFor(() => expect(second.objections).toEqual(['fr']))
+  })
+
+  it('falls back to ChatMessage.Read when Chat.Read is not granted', async () => {
+    const w = watchDeps(() => [msg('other', 'I do not consent')], { readScopes: ['ChatMessage.Read'] })
+    await tellTeamsMeetingChat(true, w.d)
+    await vi.waitFor(() => expect(w.objections).toEqual(['en']))
+    expect(w.reads[0]).toBe('Bearer read:ChatMessage.Read')
+  })
+
+  it('says once that objections cannot be read when no read token or Graph refuses', async () => {
+    const none = watchDeps(() => [], { readScopes: [] })
+    await tellTeamsMeetingChat(true, none.d)
+    await vi.waitFor(() => expect(none.lines).toContain(TEAMS_CONSENT_UNREADABLE_LINE))
+    resetTeamsNoticeMemory()
+    const refused = watchDeps(() => [], { readStatus: 403 })
+    await tellTeamsMeetingChat(true, refused.d)
+    await vi.waitFor(() => expect(refused.lines.filter((l) => l === TEAMS_CONSENT_UNREADABLE_LINE)).toHaveLength(1))
   })
 })
