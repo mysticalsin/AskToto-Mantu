@@ -2947,7 +2947,7 @@ const { arm: armCompletedOnboardingExitFallback, clear: clearCompletedOnboarding
       postOnboardingDestination = 'answer'
       mainLog.warn('[onboarding] renderer missed completion handoff; recovering completed setup')
       auditLog('app.recovery', { kind: 'onboarding-completion-handoff' })
-      exitExclusiveOnboardingStage()
+      onboardingReplayOverride = false; exitExclusiveOnboardingStage()
     }
   })
 
@@ -3176,8 +3176,8 @@ function createWindow(targetDisplay?: Electron.Display): void {
     if (!self.isDestroyed()) selfWebContents.setAudioMuted(muteTestAudio)
     if (win === self) { setCoachOverlayVisible(true); hardStopInputSession('cancelled'); revokePendingMeetingMicCaptureGrants('cancelled') }
   }
-  win.on('show', revalidateInputSessionAfterShow)
-  win.on('restore', revalidateInputSessionAfterShow)
+  win.on('minimize', () => { if (!self.isDestroyed()) selfWebContents.setAudioMuted(true) })
+  win.on('show', revalidateInputSessionAfterShow); win.on('restore', revalidateInputSessionAfterShow)
   win.on('closed', () =>
     observeClosedCleanup(quitTrace, () => {
       clearCompletedOnboardingExitFallback(self)
@@ -4752,14 +4752,14 @@ const orbDrag = createOrbDrag({
   onSettled: (b) => { userAnchor.set(b.y, screen.getDisplayMatching(b).id); overlayReconciler.captureDesired() }
 })
 
-function moveBy(dx: number, dy: number): void {
+function moveBy(dx: number, dy: number, fromKeyboard = false): void {
   if (onboardingExclusiveLive()) return
   if (ssoGateExclusiveLive()) return
   const w = ensureWindow()
   if (!w) return
   const b = moveSizeLatch.hold(w.getBounds())
-  const cursor = typeof screen.getCursorScreenPoint === 'function' ? screen.getCursorScreenPoint() : null
-  ;({ dx, dy } = moveSizeLatch.resolveStep?.(b, dx, dy, cursor) ?? { dx, dy })
+  const cursor = !fromKeyboard && typeof screen.getCursorScreenPoint === 'function' ? screen.getCursorScreenPoint() : null
+  if (!fromKeyboard) ({ dx, dy } = moveSizeLatch.resolveStep?.(b, dx, dy, cursor) ?? { dx, dy })
   const display = screen.getDisplayMatching(b)
   if (!settingsSurfaceOpen() && resolvedOverlayPlacementForDisplay(display) === 'right-edge') {
     if (dy !== 0) rightEdgeAnchors.drag(display, rightEdgeAnchors.y(display) + dy)
@@ -4780,7 +4780,7 @@ function moveBy(dx: number, dy: number): void {
   userAnchor.set(next.y, screen.getDisplayMatching(next).id)
   if (settingsSurfaceOpen()) w.setMinimumSize(Math.min(880, next.width), Math.min(800, next.height))
   if (next.x !== b.x || next.y !== b.y || next.width !== b.width || next.height !== b.height) w.setBounds(next, false)
-  if (orbDrag.enabled()) orbDrag.moved()
+  if (!fromKeyboard && orbDrag.enabled()) orbDrag.moved()
 }
 
 /**
@@ -4902,10 +4902,10 @@ const shortcutActions: Record<string, () => void> = {
   // 'settings' hotkey (sendHotkey('settings') above), so this mirrors that.
   settings: () => sendHotkey('settings'),
   home: () => sendHotkey('home'),
-  'scroll-up': () => moveBy(0, -60),
-  'scroll-down': () => moveBy(0, 60),
-  'scroll-left': () => moveBy(-60, 0),
-  'scroll-right': () => moveBy(60, 0)
+  'scroll-up': () => moveBy(0, -60, true),
+  'scroll-down': () => moveBy(0, 60, true),
+  'scroll-left': () => moveBy(-60, 0, true),
+  'scroll-right': () => moveBy(60, 0, true)
 }
 
 // Reserved macOS escape hatch. This intentionally stays outside Settings' configurable shortcuts:
@@ -6391,7 +6391,7 @@ function registerIpc(): void {
     voiceActions?.onSignedIn()
     if (status.ok) runDeferredBrainBootIfNeeded()
     if (status.ok && requireAuth() && !onboardingExclusiveLive() && !overlayWindowTransparent) {
-      exitExclusiveOnboardingStage()
+      onboardingReplayOverride = false; exitExclusiveOnboardingStage()
     }
     return status
   })

@@ -113,7 +113,7 @@ export function playClick(): void {
 
     if (buttonClickAssetUrl) {
       void ensureClickBuffer(ctx).then((decoded) => {
-        if (decoded && soundsOn) playDecodedBuffer(ctx, decoded, CLICK_ASSET_GAIN)
+        if (decoded && soundsOn && !windowHidden()) playDecodedBuffer(ctx, decoded, CLICK_ASSET_GAIN)
       })
       return
     }
@@ -176,7 +176,7 @@ export function playCue(kind: Cue): void {
           return
         }
         void ensureVoiceBuffer(ctx).then((decoded) => {
-          if (decoded && soundsOn) playDecodedBuffer(ctx, decoded, VOICE_ASSET_GAIN)
+          if (decoded && soundsOn && !windowHidden()) playDecodedBuffer(ctx, decoded, VOICE_ASSET_GAIN)
         })
         return
       }

@@ -231,9 +231,10 @@ export async function runTranscriptCompletion(
   // Advisory provider-health ordering: try healthy providers before cooling-down ones so an expired
   // or rate-limited provider does not burn 300-3,400 ms on every Coach/Intel/Translation call, while
   // keeping cooling providers as last-resort fallback (never a hard lockout).
+  const coolingSet = new Set(request.candidates.filter((p) => isCoolingDown(p)))
   const prioritized = [
-    ...request.candidates.filter((p) => !isCoolingDown(p)),
-    ...request.candidates.filter((p) => isCoolingDown(p))
+    ...request.candidates.filter((p) => !coolingSet.has(p)),
+    ...request.candidates.filter((p) => coolingSet.has(p))
   ]
   const attempts = prioritized.slice(0, IMPORT_RECAP_MAX_ATTEMPTS)
 

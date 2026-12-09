@@ -200,16 +200,16 @@ describe('M2-0430: local slot size, summary warm and Apple engine qualification'
     expect(await appleEngineStatus()).toBe('unsupported')
   })
 
-  it('holds background extraction for 20s after an interactive local turn on <=16 GiB machines', async () => {
+  it('holds background extraction for 20s after an interactive local turn on <=16 GiB machines and honors AbortSignal', async () => {
     resetLocalInteractiveQuietForTests()
     const sixteenGiB = 16 * 1024 * 1024 * 1024
     const thirtyTwoGiB = 32 * 1024 * 1024 * 1024
-    expect(localForegroundQuietRemainingMs(Date.now(), sixteenGiB)).toBe(0)
+    expect(localForegroundQuietRemainingMs(performance.now(), sixteenGiB)).toBe(0)
 
     const recap = summary(false)
     streamLocal(recap.opts)
     await vi.waitFor(() => expect(modelCalls).toHaveLength(1))
-    const doneAt = Date.now()
+    const doneAt = performance.now()
     modelCalls[0].opts.handlers.onDone({})
 
     const remConstrained = localForegroundQuietRemainingMs(doneAt + 5_000, sixteenGiB)
@@ -218,6 +218,10 @@ describe('M2-0430: local slot size, summary warm and Apple engine qualification'
     expect(localForegroundQuietRemainingMs(doneAt + 5_000, thirtyTwoGiB)).toBe(0)
     expect(localForegroundQuietRemainingMs(doneAt + CONSTRAINED_LOCAL_FOREGROUND_QUIET_MS + 100, sixteenGiB)).toBe(0)
 
+    const ac = new AbortController()
+    const waiting = whenLocalBackgroundReady({ quietMs: 20_000, totalMemoryBytes: sixteenGiB, signal: ac.signal })
+    ac.abort()
+    await expect(waiting).resolves.toBeUndefined()
     await expect(whenLocalBackgroundReady({ quietMs: 5, totalMemoryBytes: sixteenGiB })).resolves.toBeUndefined()
     resetLocalInteractiveQuietForTests()
   })

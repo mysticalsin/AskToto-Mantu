@@ -44,35 +44,53 @@ export const RECALL_SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   account: ['client', 'customer'],
   customer: ['client', 'account'],
   decideur: ['stakeholder', 'sponsor', 'buyer'],
-  stakeholder: ['decideur', 'sponsor', 'buyer'],
+  decideurs: ['stakeholder', 'stakeholders', 'sponsor', 'buyer'],
+  stakeholder: ['decideur', 'decideurs', 'sponsor', 'buyer'],
+  sponsor: ['decideur', 'stakeholder', 'buyer'],
+  buyer: ['decideur', 'stakeholder', 'sponsor'],
   // Commercials, pricing, renewal
   tarif: ['pricing', 'price', 'rate', 'tjm'],
+  tarifs: ['pricing', 'price', 'rate', 'tjm'],
   prix: ['pricing', 'price', 'rate', 'cost'],
-  pricing: ['tarif', 'prix', 'rate', 'tjm', 'margin'],
-  price: ['tarif', 'prix', 'pricing', 'rate'],
-  tjm: ['rate', 'pricing', 'tarif'],
+  pricing: ['tarif', 'tarifs', 'prix', 'rate', 'tjm', 'margin'],
+  price: ['tarif', 'tarifs', 'prix', 'pricing', 'rate'],
+  rate: ['tarif', 'tarifs', 'tjm', 'pricing'],
+  tjm: ['rate', 'pricing', 'tarif', 'tarifs'],
   marge: ['margin', 'profitability'],
   margin: ['marge', 'pricing'],
-  budget: ['cost', 'cout', 'pricing', 'amount'],
-  cout: ['cost', 'budget', 'pricing'],
+  budget: ['cost', 'costs', 'cout', 'couts', 'pricing', 'amount'],
+  cost: ['cout', 'couts', 'budget', 'pricing'],
+  costs: ['cout', 'couts', 'budget', 'pricing'],
+  cout: ['cost', 'costs', 'budget', 'pricing'],
+  couts: ['cost', 'costs', 'budget', 'pricing'],
   renouvellement: ['renewal', 'renew'],
   renewal: ['renouvellement', 'renew'],
-  contrat: ['contract', 'msa', 'sow'],
-  contract: ['contrat', 'msa', 'sow'],
-  facture: ['invoice', 'billing'],
-  invoice: ['facture', 'billing'],
+  contrat: ['contract', 'contracts', 'msa', 'sow'],
+  contrats: ['contract', 'contracts', 'msa', 'sow'],
+  contract: ['contrat', 'contrats', 'msa', 'sow'],
+  facture: ['invoice', 'invoices', 'billing'],
+  factures: ['invoice', 'invoices', 'billing'],
+  invoice: ['facture', 'factures', 'billing'],
   // Schedule & scope
-  echeance: ['deadline', 'timeline', 'date'],
-  deadline: ['echeance', 'timeline'],
+  echeance: ['deadline', 'deadlines', 'timeline', 'date'],
+  echeances: ['deadline', 'deadlines', 'timeline', 'date'],
+  deadline: ['echeance', 'echeances', 'timeline'],
+  deadlines: ['echeance', 'echeances', 'timeline'],
   planning: ['timeline', 'schedule', 'calendrier'],
   timeline: ['planning', 'schedule', 'deadline', 'echeance'],
   perimetre: ['scope', 'deliverable'],
   scope: ['perimetre', 'deliverable'],
   validation: ['approval', 'signoff', 'approved'],
   approval: ['validation', 'signoff', 'approved'],
-  frein: ['objection', 'concern', 'blocker'],
-  objection: ['frein', 'concern', 'risk']
+  frein: ['objection', 'objections', 'concern', 'blocker'],
+  freins: ['objection', 'objections', 'concern', 'blocker'],
+  objection: ['frein', 'freins', 'concern', 'risk'],
+  objections: ['frein', 'freins', 'concern', 'risk']
 }
+
+const TINY_STOPWORDS = new Set([
+  'de', 'le', 'la', 'les', 'du', 'au', 'en', 'et', 'ou', 'un', 'in', 'to', 'is', 'of', 'on', 'at', 'an', 'by', 'or', 'as'
+])
 
 const DEFAULT_RECENCY_HALF_LIFE_DAYS = 60
 const DEFAULT_TWO_TIER_MAX_CHARS = 2200
@@ -159,7 +177,8 @@ function tokenMatchesHaystack(token: string, hayNorm: string, hayWords: readonly
 export function scoreRecallCandidate(input: RecallScoreInput): RecallScoreOutput {
   const { textNorm, subjectNorm, rawTokens, date = '', temporalWindow = null, nowMs = Date.now() } = input
   const temporalHit = Boolean(temporalWindow && date && date >= temporalWindow.start && date <= temporalWindow.end)
-  const uniqueRaw = [...new Set(rawTokens.filter(Boolean))]
+  const filtered = rawTokens.filter((t) => Boolean(t) && !TINY_STOPWORDS.has(t))
+  const uniqueRaw = [...new Set(filtered.length > 0 ? filtered : rawTokens.filter(Boolean))]
   if (uniqueRaw.length === 0) {
     return {
       score: temporalHit ? 0.5 : 0,
@@ -330,7 +349,9 @@ export function buildTwoTierRecallBlock(
   const remainingBudget = Math.max(0, maxChars - origFit.rendered.length - sepChars)
   const sumFit = fitLinesToBudget(sumPool, summariesHeader, remainingBudget)
 
-  const sections = [sumFit.rendered, origFit.rendered].filter(Boolean)
+  // Always emit verified originals BEFORE standing entity summaries so downstream receipt parsers
+  // (e.g. Live Coach B1..B4) prioritize cited verbatim facts over general entity recaps.
+  const sections = [origFit.rendered, sumFit.rendered].filter(Boolean)
   const status: TwoTierRecallStatus =
     origFit.kept.length > 0 ? 'grounded' : sumFit.kept.length > 0 ? 'partial' : 'empty'
 

@@ -289,7 +289,7 @@ async function listBrainNames(settings: Settings, relDir: string): Promise<strin
   return listing.status === 'missing' ? [] : null
 }
 
-export async function writeJson(settings: Settings, rel: string, value: unknown): Promise<void> {
+export async function writeJson(settings: Settings, rel: string, value: unknown, opts?: { bumpWriteGen?: boolean }): Promise<void> {
   ensureDirs(settings)
   const p = join(brainDir(settings), rel)
   // Asked again at the rename: a purge that landed while the bytes were being written must not see them land.
@@ -297,7 +297,7 @@ export async function writeJson(settings: Settings, rel: string, value: unknown)
   // Invalidate rather than pre-populate: `value` is the pre-serialize object, not necessarily what a fresh parse of
   // the written JSON yields (zod defaults and transforms), and mtime alone can miss a same-mtime write-then-read.
   deleteJsonCacheKey(p)
-  _writeGen += 1
+  if (opts?.bumpWriteGen !== false) _writeGen += 1
 }
 
 // MI-2.5 Fix C: the ONE serialization lane every read-modify-write mutation of `.brain/` entity files

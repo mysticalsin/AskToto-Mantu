@@ -228,7 +228,7 @@ export function runHindsightRecallJsFallback(
     })
   }
   for (const n of payload.nodes) {
-    const text = `Mental Model [${n.label} | ${n.kind}]: ${n.description || n.label}`
+    const text = `Mental Model (${n.label}, ${n.kind}): ${n.description || n.label}`
     const ranked = scoreRecallCandidate({
       textNorm: normNameJs(`${n.label} ${n.aliases.join(' ')} ${n.description}`),
       subjectNorm: normNameJs(`${n.label} ${n.aliases.join(' ')}`),

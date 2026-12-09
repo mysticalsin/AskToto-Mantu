@@ -33,6 +33,14 @@ import {
   type Rect
 } from './overlay-state'
 
+const dialogSteppedDownWindows = new WeakSet<object>()
+
+/** Temporarily suspend always-on-top drift snap-back while a native OS file dialog is presented over a window. */
+export function markOverlayDialogSteppedDown(win: object, active: boolean): void {
+  if (active) dialogSteppedDownWindows.add(win)
+  else dialogSteppedDownWindows.delete(win)
+}
+
 export type OverlayReconcileReason = 'resume' | 'unlock' | 'display' | 'space' | 'drift'
 
 /** What the app's own flags and settings say right now. Read on every pass, never cached. */
@@ -259,7 +267,7 @@ export function createOverlayReconciler<D extends DisplayInfo>(ports: OverlayRec
   function onAlwaysOnTopChanged(): void {
     if (applying || episodeActive) return
     const win = ports.window()
-    if (!win || win.isDestroyed() || win.isAlwaysOnTop()) return
+    if (!win || win.isDestroyed() || win.isAlwaysOnTop() || dialogSteppedDownWindows.has(win)) return
     runPass('drift', 0)
   }
 

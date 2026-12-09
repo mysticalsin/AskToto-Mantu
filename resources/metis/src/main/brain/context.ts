@@ -599,38 +599,68 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
 
       if (hindsight && hindsight.ok && (hindsight.contextBlock || hindsight.items.length > 0)) {
         const mark = markEntity()
+        const seenOriginalIds = new Set<string>()
+        const seenOriginalTexts = new Set<string>()
+        const dedupedOriginals = [...hindsight.observations, ...hindsight.items].filter((i) => {
+          if (i.network === 'mental_model') return false
+          const normText = i.text.replace(/\s+/g, ' ').trim().toLowerCase()
+          if (seenOriginalIds.has(i.id) || (normText && seenOriginalTexts.has(normText))) return false
+          seenOriginalIds.add(i.id)
+          if (normText) seenOriginalTexts.add(normText)
+          return true
+        })
         const twoTierEntries: TwoTierRecallEntry[] = [
+          ...dedupedOriginals.map((i) => ({
+            id: i.id,
+            tier: 'original' as const,
+            line: `${i.text}${i.sourceFiles[0] ? ` [${i.sourceFiles[0]}]` : ''}`,
+            sourceFiles: i.sourceFiles,
+            date: i.date
+          })),
           ...hindsight.mentalModels.map((m) => ({
             id: m.id,
             tier: 'summary' as const,
-            line: m.text,
+            // Avoid `[label | kind]` brackets that mimic source-meeting citations in downstream parsers.
+            line: m.text.replace(/^Mental Model \[([^\]]+)\]:/, 'Mental Model ($1):'),
             sourceFiles: m.sourceFiles,
             date: m.date
-          })),
-          ...[...hindsight.observations, ...hindsight.items]
-            .filter((i) => i.network !== 'mental_model')
-            .map((i) => ({
-              id: i.id,
-              tier: 'original' as const,
-              line: `[${i.network}] ${i.text}${i.sourceFiles[0] ? ` [${i.sourceFiles[0]}]` : ''}`,
-              sourceFiles: i.sourceFiles,
-              date: i.date
-            }))
+          }))
         ]
-        const shaped = twoTierEntries.length > 0 ? buildTwoTierRecallBlock(twoTierEntries, { maxChars: 2200 }) : null
-        const trimmed =
+        const shaped = twoTierEntries.length > 0 ? buildTwoTierRecallBlock(twoTierEntries, { maxChars: 2000 }) : null
+        const graphExtras: string[] = []
+        if (hindsight.causalChains.length > 0) {
+          graphExtras.push('Causal chains:\n' + hindsight.causalChains.slice(0, 3).map((c) => `- ${c}`).join('\n'))
+        }
+        if (hindsight.joinPaths.length > 0) {
+          graphExtras.push('Connected paths:\n' + hindsight.joinPaths.slice(0, 3).map((p) => `- ${p}`).join('\n'))
+        }
+        const combined =
           shaped && shaped.block
-            ? shaped.block
-            : hindsight.contextBlock.length > 2200
-              ? `${hindsight.contextBlock.slice(0, 2200)}\n(...more in Hindsight memory)`
-              : hindsight.contextBlock
+            ? [shaped.block, ...graphExtras].join('\n\n')
+            : hindsight.contextBlock
+        const trimmed =
+          combined.length > 2200 ? `${combined.slice(0, 2200)}\n(...more in Hindsight memory)` : combined
         if (trimmed) lines.push(trimmed)
+        // Only register sourceReferences for kept entries whose meeting files have valid ingestion
+        // receipts (never letting additive Hindsight hits poison `sourceReferencesComplete`).
         const seenFiles = new Set<string>()
-        for (const item of [...hindsight.observations, ...hindsight.items].slice(0, 8)) {
-          for (const f of item.sourceFiles) {
+        const keptEntries = shaped ? [...shaped.originals, ...shaped.summaries] : []
+        for (const entry of keptEntries) {
+          for (const f of entry.sourceFiles ?? []) {
             if (!f || confidentialSet.has(f) || seenFiles.has(f)) continue
+            const receipt = ingestionReceipts[f]
+            if (
+              !receipt?.ok ||
+              !/^[a-f0-9]{64}$/.test(receipt.sourceRootId ?? '') ||
+              !/^[a-f0-9]{64}$/.test(receipt.sourceDigest ?? '')
+            ) {
+              continue
+            }
             seenFiles.add(f)
-            addSource('meeting', f, item.date || undefined)
+            if (!sourceOwners.has(f)) {
+              sourceOwners.set(f, [{ file: f, date: entry.date ?? '', title: f, sourceRootId: receipt.sourceRootId }])
+            }
+            addSource('meeting', f, entry.date || undefined)
           }
         }
         undoIfOverflow(mark)

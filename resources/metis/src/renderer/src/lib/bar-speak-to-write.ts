@@ -718,7 +718,8 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
     capturedRawSamples = 0
     lastPartialDecodedSamples = 0
     lastPartialText = ''
-    // Release microphone and AudioContext immediately so the OS mic indicator never stays on.
+    // Cancel any in-flight partial decode and release microphone/AudioContext immediately.
+    abortDecode?.()
     releaseCaptureResources()
     const samples = downsampleTo16kMono(raw, capturedRate)
     if (samples.length === 0) {

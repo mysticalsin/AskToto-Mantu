@@ -19,7 +19,12 @@
 import { AnswerFirstFilter } from '@shared/answer-first'
 import { redactSecrets } from '@shared/redact'
 import type { ProviderId } from '@shared/providers'
-import { isCoolingDown, unhealthyProviders } from './provider-health'
+import {
+  claimHalfOpenProbe,
+  isCoolingDown,
+  releaseHalfOpenProbe,
+  unhealthyProviders
+} from './provider-health'
 import { isTransient, nextBackoff } from './retry'
 import type { StreamHandle, StreamOptions } from './shared'
 import { errMsg } from './shared'
@@ -154,6 +159,10 @@ export function wrapEnterpriseStream(
   const started = now()
   const hardMs = resolveHardTimeoutMs(opts.idleMs, wrap.hardTimeoutMs)
   const circuit = evaluateCircuit(opts.providerId, started)
+  const claimedProbe = claimHalfOpenProbe(opts.providerId, started)
+  const releaseProbe = (): void => {
+    if (claimedProbe) releaseHalfOpenProbe(opts.providerId)
+  }
   const answerFirst =
     wrap.answerFirst ??
     ((opts.req.mode === 'answer' || opts.req.mode === 'vision') && opts.req.kind !== 'factcheck')
@@ -199,6 +208,7 @@ export function wrapEnterpriseStream(
         if (finished || cancelled) return
         finished = true
         stopTimer()
+        releaseProbe()
         const tail = filter ? filter.flush() : ''
         if (tail) {
           if (ttftMs == null) ttftMs = now() - started
@@ -211,6 +221,7 @@ export function wrapEnterpriseStream(
         if (finished || cancelled) return
         finished = true
         stopTimer()
+        releaseProbe()
         finishMetrics()
         handlers.onError(
           honestError(message, `${opts.providerId} failed. Check the provider in Settings → AI.`)
@@ -232,6 +243,7 @@ export function wrapEnterpriseStream(
     timedOut = true
     finished = true
     stopTimer()
+    releaseProbe()
     abortInner()
     finishMetrics()
     handlers.onError(timeoutMessage(opts.providerId, hardMs))
@@ -245,6 +257,7 @@ export function wrapEnterpriseStream(
       cancelled = true
       finished = true
       stopTimer()
+      releaseProbe()
       abortInner()
       finishMetrics()
       // Do not call onError: a user cancel is not a failure the UI should toast as one.

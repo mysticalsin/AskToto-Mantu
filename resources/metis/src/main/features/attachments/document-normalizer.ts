@@ -1,61 +1,56 @@
-import { inflateRawSync, inflateSync } from 'node:zlib'
-
 /**
- * Pure-Node offline document normalizer for composer attachments (zero external dependencies, zero
- * network calls, zero remote asset loads). Converts PDF, DOCX, PPTX, XLSX, ODT/ODS/ODP, EML, HTML,
- * and SVG buffers into bounded canonical UTF-8 Markdown so downstream Ask/Brain flows quote them as
- * untrusted `document` data via `quoteAsData`.
- *
- * Security limits guard against zip bombs, XML entity expansion, huge spreadsheets, and corrupt streams.
+ * Pure-Node offline document normalizer (zero external dependencies, 100% offline).
+ * Converts binary office/document formats (.pdf, .docx, .pptx, .xlsx, .odt, .ods, .odp, .eml, .html, .htm, .svg)
+ * into clean, bounded Markdown so existing text attachment pipelines work identically across macOS and Windows.
  */
+import { inflateRawSync } from 'node:zlib'
+import { decodeWinAnsiBytes, extractPdfText } from './pdf-text'
 
-export const DOC_NORMALIZER_LIMITS = Object.freeze({
-  maxZipEntries: 512,
+export const DOC_NORMALIZER_LIMITS = {
+  maxZipEntries: 4_096,
   maxEntryUncompressedBytes: 16 * 1024 * 1024,
   maxTotalUncompressedBytes: 32 * 1024 * 1024,
-  maxZipExpansionRatio: 100,
+  maxZipExpansionRatio: 400,
   maxTableCells: 10_000,
   maxPdfStreams: 512,
   maxOutputChars: 120_000
-})
+} as const
 
 export type DocumentNormalizerResult =
   | { ok: true; markdown: string; truncated: boolean }
   | { ok: false; reason: 'invalid-magic' | 'zip-limit' | 'empty-content' | 'unsupported' }
 
 const XML_ENTITIES: Readonly<Record<string, string>> = {
-  amp: '&',
-  lt: '<',
-  gt: '>',
-  quot: '"',
-  apos: "'",
-  nbsp: ' '
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ',
+  euro: '€', copy: '©', reg: '®', trade: '™', bull: '•', hellip: '…',
+  mdash: '-', ndash: '-', lsquo: "'", rsquo: "'", ldquo: '"', rdquo: '"',
+  laquo: '«', raquo: '»', eacute: 'é', egrave: 'è', ecirc: 'ê', euml: 'ë',
+  agrave: 'à', acirc: 'â', ccedil: 'ç', icirc: 'î', iuml: 'ï', ocirc: 'ô',
+  ugrave: 'ù', ucirc: 'û', oelig: 'œ', Eacute: 'É', Egrave: 'È', Agrave: 'À', Ccedil: 'Ç'
 }
 
-function decodeEntities(text: string): string {
-  return text.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[a-zA-Z]+);/g, (full, body: string) => {
-    if (body[0] === '#') {
-      const cp = body[1]?.toLowerCase() === 'x' ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10)
-      if (!Number.isFinite(cp) || cp <= 0 || cp > 0x10ffff) return ''
-      try {
-        return String.fromCodePoint(cp)
-      } catch {
-        return ''
-      }
+function decodeEntities(raw: string): string {
+  return raw.replace(/&(#x[0-9a-fA-F]+|#\d+|[a-zA-Z]+);/g, (full, body: string) => {
+    if (body.startsWith('#x') || body.startsWith('#X')) {
+      const cp = Number.parseInt(body.slice(2), 16)
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ''
     }
-    return XML_ENTITIES[body.toLowerCase()] ?? full
+    if (body.startsWith('#')) {
+      const cp = Number.parseInt(body.slice(1), 10)
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ''
+    }
+    return XML_ENTITIES[body] ?? full
   })
 }
 
 function stripTags(xml: string): string {
-  return decodeEntities(xml.replace(/<[^>]+>/g, ' '))
-    .replace(/[ \t]+/g, ' ')
-    .trim()
+  return decodeEntities(xml.replace(/<[^>]+>/g, ''))
 }
 
-function normalizeWhitespace(raw: string): string {
-  return raw
+function normalizeWhitespace(text: string): string {
+  return text
     .replace(/\r\n?/g, '\n')
+    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
@@ -68,32 +63,30 @@ function boundOutput(raw: string): DocumentNormalizerResult {
     return { ok: true, markdown: clean, truncated: false }
   }
   const suffix = '\n\n[Document truncated to fit attachment limit.]'
-  const head = clean.slice(0, DOC_NORMALIZER_LIMITS.maxOutputChars - suffix.length).trimEnd()
-  return { ok: true, markdown: head + suffix, truncated: true }
+  return { ok: true, markdown: clean.slice(0, DOC_NORMALIZER_LIMITS.maxOutputChars - suffix.length).trimEnd() + suffix, truncated: true }
 }
 
 // ── Bounded ZIP reader (OOXML + ODF) ─────────────────────────────────────────────────────────────────
 
-function isZipMagic(buf: Buffer): boolean {
-  return buf.length >= 4 && buf[0] === 0x50 && buf[1] === 0x4b && (buf[2] === 0x03 || buf[2] === 0x05)
-}
-
-function findEocdOffset(buf: Buffer): number {
-  const minOffset = Math.max(0, buf.length - 65_557)
-  for (let i = buf.length - 22; i >= minOffset; i--) {
-    if (buf[i] === 0x50 && buf[i + 1] === 0x4b && buf[i + 2] === 0x05 && buf[i + 3] === 0x06) {
-      return i
-    }
-  }
-  return -1
+function normalizeZipPath(name: string): string {
+  return name.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase()
 }
 
 function readZipEntries(
   buf: Buffer,
-  wanted: (name: string) => boolean
+  wanted: (normName: string) => boolean
 ): { ok: true; entries: Map<string, Buffer> } | { ok: false; reason: 'invalid-magic' | 'zip-limit' } {
-  if (!isZipMagic(buf)) return { ok: false, reason: 'invalid-magic' }
-  const eocd = findEocdOffset(buf)
+  if (buf.length < 22 || buf[0] !== 0x50 || buf[1] !== 0x4b || (buf[2] !== 0x03 && buf[2] !== 0x05)) {
+    return { ok: false, reason: 'invalid-magic' }
+  }
+  const minOff = Math.max(0, buf.length - 65_557)
+  let eocd = -1
+  for (let i = buf.length - 22; i >= minOff; i--) {
+    if (buf[i] === 0x50 && buf[i + 1] === 0x4b && buf[i + 2] === 0x05 && buf[i + 3] === 0x06) {
+      eocd = i
+      break
+    }
+  }
   if (eocd < 0) return { ok: false, reason: 'invalid-magic' }
   const totalEntries = buf.readUInt16LE(eocd + 10)
   const cdSize = buf.readUInt32LE(eocd + 12)
@@ -105,8 +98,9 @@ function readZipEntries(
   let cursor = cdOffset
   let totalUncompressed = 0
   for (let i = 0; i < totalEntries; i++) {
-    if (cursor + 46 > buf.length) return { ok: false, reason: 'invalid-magic' }
-    if (buf.readUInt32LE(cursor) !== 0x02014b50) return { ok: false, reason: 'invalid-magic' }
+    if (cursor + 46 > buf.length || buf.readUInt32LE(cursor) !== 0x02014b50) {
+      return { ok: false, reason: 'invalid-magic' }
+    }
     const method = buf.readUInt16LE(cursor + 10)
     const compressedSize = buf.readUInt32LE(cursor + 20)
     const uncompressedSize = buf.readUInt32LE(cursor + 24)
@@ -114,17 +108,16 @@ function readZipEntries(
     const extraLen = buf.readUInt16LE(cursor + 30)
     const commentLen = buf.readUInt16LE(cursor + 32)
     const localOffset = buf.readUInt32LE(cursor + 42)
-    const name = buf.subarray(cursor + 46, cursor + 46 + nameLen).toString('utf8')
+    if (cursor + 46 + nameLen > buf.length) return { ok: false, reason: 'invalid-magic' }
+    const normName = normalizeZipPath(buf.subarray(cursor + 46, cursor + 46 + nameLen).toString('utf8'))
     cursor += 46 + nameLen + extraLen + commentLen
 
-    if (name.includes('..') || name.endsWith('/')) continue
-    if (uncompressedSize > DOC_NORMALIZER_LIMITS.maxEntryUncompressedBytes) {
-      return { ok: false, reason: 'zip-limit' }
-    }
+    // Skip unneeded XML/media entries BEFORE enforcing ratio/decompression limits.
+    if (!wanted(normName)) continue
+    if (uncompressedSize > DOC_NORMALIZER_LIMITS.maxEntryUncompressedBytes) return { ok: false, reason: 'zip-limit' }
     if (compressedSize > 0 && uncompressedSize / compressedSize > DOC_NORMALIZER_LIMITS.maxZipExpansionRatio) {
       return { ok: false, reason: 'zip-limit' }
     }
-    if (!wanted(name)) continue
     if (localOffset + 30 > buf.length || buf.readUInt32LE(localOffset) !== 0x04034b50) {
       return { ok: false, reason: 'invalid-magic' }
     }
@@ -135,598 +128,530 @@ function readZipEntries(
     if (dataEnd > buf.length) return { ok: false, reason: 'invalid-magic' }
 
     const rawSlice = buf.subarray(dataStart, dataEnd)
-    let inflated: Buffer
-    try {
-      if (method === 0) {
-        inflated = Buffer.from(rawSlice)
-      } else if (method === 8) {
-        inflated = inflateRawSync(rawSlice, { maxOutputLength: DOC_NORMALIZER_LIMITS.maxEntryUncompressedBytes })
-      } else {
-        continue
+    let out: Buffer
+    if (method === 0) {
+      out = Buffer.from(rawSlice)
+    } else if (method === 8) {
+      try {
+        out = inflateRawSync(rawSlice, { maxOutputLength: DOC_NORMALIZER_LIMITS.maxEntryUncompressedBytes })
+      } catch {
+        return { ok: false, reason: 'zip-limit' }
       }
-    } catch {
+    } else {
+      continue
+    }
+    if (compressedSize > 0 && out.length / compressedSize > DOC_NORMALIZER_LIMITS.maxZipExpansionRatio) {
       return { ok: false, reason: 'zip-limit' }
     }
-    if (compressedSize > 0 && inflated.length / compressedSize > DOC_NORMALIZER_LIMITS.maxZipExpansionRatio) {
-      return { ok: false, reason: 'zip-limit' }
-    }
-    totalUncompressed += inflated.length
-    if (totalUncompressed > DOC_NORMALIZER_LIMITS.maxTotalUncompressedBytes) {
-      return { ok: false, reason: 'zip-limit' }
-    }
-    entries.set(name, inflated)
+    totalUncompressed += out.length
+    if (totalUncompressed > DOC_NORMALIZER_LIMITS.maxTotalUncompressedBytes) return { ok: false, reason: 'zip-limit' }
+    entries.set(normName, out)
   }
   return { ok: true, entries }
 }
 
-// ── Office formats (DOCX, PPTX, XLSX, ODF) ───────────────────────────────────────────────────────────
-
-function extractDocxXml(xml: string): string {
-  const out: string[] = []
-  // Render tables and paragraphs in document order by scanning top-level blocks inside <w:body>.
-  const bodyMatch = /<w:body\b[^>]*>([\s\S]*?)<\/w:body>/i.exec(xml)
-  const src = bodyMatch ? bodyMatch[1] : xml
-  const blockRe = /<w:(tbl|p)\b[^>]*>[\s\S]*?<\/w:\1>/gi
-  let cellCount = 0
-  let match: RegExpExecArray | null
-  while ((match = blockRe.exec(src)) !== null) {
-    const tag = match[1].toLowerCase()
-    const chunk = match[0]
-    if (tag === 'tbl') {
-      const rows: string[][] = []
-      const rowRe = /<w:tr\b[^>]*>([\s\S]*?)<\/w:tr>/gi
-      let rm: RegExpExecArray | null
-      while ((rm = rowRe.exec(chunk)) !== null) {
-        const cells: string[] = []
-        const cellRe = /<w:tc\b[^>]*>([\s\S]*?)<\/w:tc>/gi
-        let cm: RegExpExecArray | null
-        while ((cm = cellRe.exec(rm[1])) !== null) {
-          if (++cellCount > DOC_NORMALIZER_LIMITS.maxTableCells) break
-          cells.push(extractWordRuns(cm[1]).replace(/\|/g, '\\|').replace(/\n+/g, ' '))
-        }
-        if (cells.length > 0) rows.push(cells)
-        if (cellCount > DOC_NORMALIZER_LIMITS.maxTableCells) break
-      }
-      if (rows.length > 0) out.push(formatMarkdownTable(rows))
+function parseRelsMap(xml: string, baseDir: string): Map<string, string> {
+  const map = new Map<string, string>()
+  const re = /<Relationship\b([^>]*)\/?>/gi
+  let m: RegExpExecArray | null
+  while ((m = re.exec(xml)) !== null) {
+    const attrs = m[1] ?? ''
+    const id = /\bId="([^"]+)"/i.exec(attrs)?.[1]
+    const target = /\bTarget="([^"]+)"/i.exec(attrs)?.[1]
+    if (!id || !target) continue
+    const cleanTarget = target.replace(/\\/g, '/')
+    let resolved: string
+    if (cleanTarget.startsWith('/')) {
+      resolved = cleanTarget.slice(1)
     } else {
-      const text = extractWordRuns(chunk)
-      if (!text) continue
-      const heading = /<w:pStyle\b[^>]*w:val="(?:Heading|Titre)(\d)"/i.exec(chunk)
-      if (heading) {
-        const level = Math.min(6, Math.max(1, Number(heading[1])))
-        out.push(`${'#'.repeat(level)} ${text}`)
-      } else if (/<w:numPr\b/i.test(chunk)) {
-        out.push(`- ${text}`)
-      } else {
-        out.push(text)
+      const parts = `${baseDir}${cleanTarget}`.split('/')
+      const stack: string[] = []
+      for (const seg of parts) {
+        if (!seg || seg === '.') continue
+        if (seg === '..') stack.pop()
+        else stack.push(seg)
       }
+      resolved = stack.join('/')
+    }
+    map.set(id, resolved.toLowerCase())
+  }
+  return map
+}
+
+function renderMarkdownTable(rows: string[][]): string {
+  if (rows.length === 0) return ''
+  const colCount = Math.min(64, Math.max(...rows.map((r) => r.length)))
+  if (colCount === 0) return ''
+  const pad = (r: string[]): string[] => Array.from({ length: colCount }, (_, i) => (r[i] ?? '').replace(/\|/g, '\\|'))
+  const head = pad(rows[0]!)
+  const lines = [
+    `| ${head.join(' | ')} |`,
+    `| ${head.map(() => '---').join(' | ')} |`
+  ]
+  for (let i = 1; i < rows.length; i++) lines.push(`| ${pad(rows[i]!).join(' | ')} |`)
+  return lines.join('\n')
+}
+
+// ── OOXML: DOCX / PPTX / XLSX ────────────────────────────────────────────────────────────────────────
+
+function extractWordRuns(pXml: string): string {
+  const tokenRe = /<w:t(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/w:t>|<w:(tab|br|cr)\b[^>]*\/?>/gi
+  const parts: string[] = []
+  let m: RegExpExecArray | null
+  while ((m = tokenRe.exec(pXml)) !== null) {
+    if (m[2]) {
+      parts.push(m[2].toLowerCase() === 'tab' ? '\t' : '\n')
+    } else if (m[1] !== undefined) {
+      parts.push(decodeEntities(m[1]))
     }
   }
-  return out.join('\n\n')
+  return parts.join('').replace(/[ \t]+\n/g, '\n').trim()
 }
 
-function extractWordRuns(xml: string): string {
-  const withBreaks = xml.replace(/<w:tab\b[^>]*\/>/gi, '\t').replace(/<w:br\b[^>]*\/>/gi, '\n')
-  const parts: string[] = []
-  const textRe = /<w:t\b[^>]*>([\s\S]*?)<\/w:t>/gi
+function renderDocxXmlFragment(xml: string): string[] {
+  const blocks: string[] = []
+  // Match non-self-closing <w:tbl> or <w:p> so empty <w:p/> never swallows a following table.
+  const blockRe = /<w:tbl(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/w:tbl>|<w:p(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/w:p>/gi
+  let cellCount = 0
   let m: RegExpExecArray | null
-  while ((m = textRe.exec(withBreaks)) !== null) parts.push(decodeEntities(m[1]))
-  return parts.join('').replace(/[ \t]+/g, ' ').trim()
-}
-
-function formatMarkdownTable(rows: string[][]): string {
-  if (rows.length === 0) return ''
-  const cols = Math.max(...rows.map((r) => r.length))
-  const padRow = (r: string[]): string =>
-    `| ${Array.from({ length: cols }, (_, i) => (r[i] ?? '').trim()).join(' | ')} |`
-  const header = padRow(rows[0])
-  const sep = `| ${Array.from({ length: cols }, () => '---').join(' | ')} |`
-  const body = rows.slice(1).map(padRow)
-  return [header, sep, ...body].join('\n')
-}
-
-function numericPathSort(a: string, b: string): number {
-  const na = Number(/(\d+)\.xml$/i.exec(a)?.[1] ?? 0)
-  const nb = Number(/(\d+)\.xml$/i.exec(b)?.[1] ?? 0)
-  return na - nb || a.localeCompare(b)
+  while ((m = blockRe.exec(xml)) !== null) {
+    if (m[1] !== undefined) {
+      const rows: string[][] = []
+      const rowRe = /<w:tr(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/w:tr>/gi
+      let rm: RegExpExecArray | null
+      while ((rm = rowRe.exec(m[1])) !== null) {
+        const cells: string[] = []
+        const cellRe = /<w:tc(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/w:tc>/gi
+        let cm: RegExpExecArray | null
+        while ((cm = cellRe.exec(rm[1]!)) !== null) {
+          if (++cellCount > DOC_NORMALIZER_LIMITS.maxTableCells) break
+          const pTexts: string[] = []
+          const pRe = /<w:p(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/w:p>/gi
+          let pm: RegExpExecArray | null
+          while ((pm = pRe.exec(cm[1]!)) !== null) {
+            const t = extractWordRuns(pm[1]!)
+            if (t) pTexts.push(t)
+          }
+          cells.push(pTexts.join(' ').replace(/\s+/g, ' ').trim())
+        }
+        if (cells.some(Boolean)) rows.push(cells)
+        if (cellCount > DOC_NORMALIZER_LIMITS.maxTableCells) break
+      }
+      const md = renderMarkdownTable(rows)
+      if (md) blocks.push(md)
+    } else if (m[2] !== undefined) {
+      const pXml = m[2]
+      const text = extractWordRuns(pXml)
+      if (!text) continue
+      const styleMatch = /<w:pStyle[^>]*w:val="([^"]+)"/i.exec(pXml)
+      const style = styleMatch?.[1] ?? ''
+      const headingLevel = /^Heading([1-6])$/i.exec(style)?.[1]
+      if (headingLevel) blocks.push(`${'#'.repeat(Number(headingLevel))} ${text}`)
+      else if (/^Title$/i.test(style)) blocks.push(`# ${text}`)
+      else if (/<w:numPr\b/i.test(pXml)) blocks.push(`- ${text}`)
+      else blocks.push(text)
+    }
+  }
+  return blocks
 }
 
 function normalizeDocx(buf: Buffer): DocumentNormalizerResult {
-  const zip = readZipEntries(buf, (n) => /^word\/(document|header\d+|footer\d+)\.xml$/i.test(n))
+  const zip = readZipEntries(
+    buf,
+    (name) => name === 'word/document.xml' || /^word\/(header\d+|footer\d+|footnotes)\.xml$/.test(name)
+  )
   if (!zip.ok) return zip
-  const doc = zip.entries.get('word/document.xml')
-  if (!doc) return { ok: false, reason: 'invalid-magic' }
-  const parts: string[] = []
-  const body = extractDocxXml(doc.toString('utf8'))
-  if (body) parts.push(body)
-  return boundOutput(parts.join('\n\n'))
+  const docXml = zip.entries.get('word/document.xml')?.toString('utf8')
+  if (!docXml) return { ok: false, reason: 'invalid-magic' }
+  const blocks: string[] = []
+  const headers = [...zip.entries.keys()].filter((k) => /^word\/header\d+\.xml$/.test(k)).sort()
+  for (const h of headers) blocks.push(...renderDocxXmlFragment(zip.entries.get(h)!.toString('utf8')))
+  blocks.push(...renderDocxXmlFragment(docXml))
+  const footnotes = zip.entries.get('word/footnotes.xml')?.toString('utf8')
+  if (footnotes) blocks.push(...renderDocxXmlFragment(footnotes))
+  const footers = [...zip.entries.keys()].filter((k) => /^word\/footer\d+\.xml$/.test(k)).sort()
+  for (const f of footers) blocks.push(...renderDocxXmlFragment(zip.entries.get(f)!.toString('utf8')))
+  return boundOutput(blocks.join('\n\n'))
 }
 
-function extractDrawingParagraphs(xml: string): string[] {
+function extractDrawingText(xml: string): string {
   const lines: string[] = []
-  const pRe = /<a:p\b[^>]*>([\s\S]*?)<\/a:p>/gi
+  const pRe = /<a:p(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/a:p>/gi
   let pm: RegExpExecArray | null
   while ((pm = pRe.exec(xml)) !== null) {
-    const runs: string[] = []
-    const tRe = /<a:t\b[^>]*>([\s\S]*?)<\/a:t>/gi
+    const tokenRe = /<a:t(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/a:t>|<a:br\b[^>]*\/?>/gi
+    const parts: string[] = []
     let tm: RegExpExecArray | null
-    while ((tm = tRe.exec(pm[1])) !== null) runs.push(decodeEntities(tm[1]))
-    const line = runs.join('').replace(/[ \t]+/g, ' ').trim()
+    while ((tm = tokenRe.exec(pm[1]!)) !== null) {
+      parts.push(tm[1] !== undefined ? decodeEntities(tm[1]) : '\n')
+    }
+    const line = parts.join('').replace(/[ \t]+\n/g, '\n').trim()
     if (line) lines.push(line)
   }
-  return lines
+  return lines.join('\n')
 }
 
 function normalizePptx(buf: Buffer): DocumentNormalizerResult {
   const zip = readZipEntries(
     buf,
-    (n) => /^ppt\/slides\/slide\d+\.xml$/i.test(n) || /^ppt\/notesSlides\/notesSlide\d+\.xml$/i.test(n)
+    (name) =>
+      name === 'ppt/presentation.xml' ||
+      name === 'ppt/_rels/presentation.xml.rels' ||
+      /^ppt\/slides\/slide\d+\.xml$/.test(name) ||
+      /^ppt\/slides\/_rels\/slide\d+\.xml\.rels$/.test(name) ||
+      /^ppt\/notesslides\/notesslide\d+\.xml$/.test(name)
   )
   if (!zip.ok) return zip
-  const slides = [...zip.entries.keys()].filter((k) => /^ppt\/slides\/slide\d+\.xml$/i.test(k)).sort(numericPathSort)
-  if (slides.length === 0) return { ok: false, reason: 'invalid-magic' }
-  const sections: string[] = []
-  for (const slidePath of slides) {
-    const num = /(\d+)\.xml$/i.exec(slidePath)?.[1] ?? ''
-    const lines = extractDrawingParagraphs(zip.entries.get(slidePath)!.toString('utf8'))
-    const notesBuf = zip.entries.get(`ppt/notesSlides/notesSlide${num}.xml`)
-    const notes = notesBuf ? extractDrawingParagraphs(notesBuf.toString('utf8')).filter((l) => l !== num) : []
-    if (lines.length === 0 && notes.length === 0) continue
-    const block = [`## Slide ${num}`, ...lines]
-    if (notes.length > 0) block.push(`Notes: ${notes.join(' ')}`)
-    sections.push(block.join('\n'))
+
+  // Honor true slide ordering from ppt/presentation.xml + rels when present.
+  let slideOrder: string[] = []
+  const presXml = zip.entries.get('ppt/presentation.xml')?.toString('utf8')
+  const presRelsXml = zip.entries.get('ppt/_rels/presentation.xml.rels')?.toString('utf8')
+  if (presXml && presRelsXml) {
+    const rels = parseRelsMap(presRelsXml, 'ppt/')
+    const idRe = /<p:sldId\b[^>]*r:id="([^"]+)"/gi
+    let m: RegExpExecArray | null
+    while ((m = idRe.exec(presXml)) !== null) {
+      const target = rels.get(m[1]!)
+      if (target && zip.entries.has(target)) slideOrder.push(target)
+    }
   }
-  return boundOutput(sections.join('\n\n'))
+  if (slideOrder.length === 0) {
+    slideOrder = [...zip.entries.keys()]
+      .filter((k) => /^ppt\/slides\/slide\d+\.xml$/.test(k))
+      .sort((a, b) => Number(a.match(/slide(\d+)/)?.[1] ?? 0) - Number(b.match(/slide(\d+)/)?.[1] ?? 0))
+  }
+  if (slideOrder.length === 0) return { ok: false, reason: 'invalid-magic' }
+
+  const out: string[] = []
+  for (let i = 0; i < slideOrder.length; i++) {
+    const slidePath = slideOrder[i]!
+    const slideNum = slidePath.match(/slide(\d+)\.xml$/)?.[1]
+    const body = extractDrawingText(zip.entries.get(slidePath)!.toString('utf8'))
+    // Resolve speaker notes via slide rels first, falling back to notesSlideN.xml.
+    let notesPath: string | undefined
+    const slideRels = slideNum ? zip.entries.get(`ppt/slides/_rels/slide${slideNum}.xml.rels`)?.toString('utf8') : undefined
+    if (slideRels) {
+      const rels = parseRelsMap(slideRels, 'ppt/slides/')
+      notesPath = [...rels.values()].find((v) => /notesslide\d+\.xml$/.test(v) && zip.entries.has(v))
+    }
+    if (!notesPath && slideNum) {
+      const fallback = `ppt/notesslides/notesslide${slideNum}.xml`
+      if (zip.entries.has(fallback)) notesPath = fallback
+    }
+    const notesText = notesPath ? extractDrawingText(zip.entries.get(notesPath)!.toString('utf8')) : ''
+    if (!body && !notesText) continue
+    out.push(`## Slide ${i + 1}\n${body}${notesText ? `\n\nNotes: ${notesText}` : ''}`)
+  }
+  return boundOutput(out.join('\n\n'))
+}
+
+function colLettersToIndex(letters: string): number {
+  let idx = 0
+  for (let i = 0; i < letters.length; i++) idx = idx * 26 + (letters.charCodeAt(i) - 64)
+  return Math.max(0, idx - 1)
 }
 
 function parseSharedStrings(xml: string): string[] {
   const out: string[] = []
-  const siRe = /<si\b[^>]*>([\s\S]*?)<\/si>/gi
-  let sm: RegExpExecArray | null
-  while ((sm = siRe.exec(xml)) !== null) {
+  const siRe = /<si(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/si>/gi
+  let m: RegExpExecArray | null
+  while ((m = siRe.exec(xml)) !== null) {
+    // Strip phonetic guide runs (<rPh>...</rPh>) so CJK/ruby text does not duplicate characters.
+    const cleanSi = m[1]!.replace(/<rPh\b[^>]*>[\s\S]*?<\/rPh>/gi, '')
     const parts: string[] = []
-    const tRe = /<t\b[^>]*>([\s\S]*?)<\/t>/gi
+    const tRe = /<t(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/t>/gi
     let tm: RegExpExecArray | null
-    while ((tm = tRe.exec(sm[1])) !== null) parts.push(decodeEntities(tm[1]))
+    while ((tm = tRe.exec(cleanSi)) !== null) parts.push(decodeEntities(tm[1]!))
     out.push(parts.join(''))
   }
   return out
 }
 
-function columnIndex(cellRef: string): number {
-  const letters = /^[A-Z]+/i.exec(cellRef)?.[0]?.toUpperCase() ?? ''
-  let col = 0
-  for (let i = 0; i < letters.length; i++) col = col * 26 + (letters.charCodeAt(i) - 64)
-  return Math.max(0, col - 1)
-}
-
 function normalizeXlsx(buf: Buffer): DocumentNormalizerResult {
   const zip = readZipEntries(
     buf,
-    (n) => n === 'xl/sharedStrings.xml' || n === 'xl/workbook.xml' || /^xl\/worksheets\/sheet\d+\.xml$/i.test(n)
+    (name) =>
+      name === 'xl/workbook.xml' ||
+      name === 'xl/_rels/workbook.xml.rels' ||
+      name === 'xl/sharedstrings.xml' ||
+      /^xl\/worksheets\/sheet\d+\.xml$/.test(name)
   )
   if (!zip.ok) return zip
-  const sheets = [...zip.entries.keys()]
-    .filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(k))
-    .sort(numericPathSort)
-  if (sheets.length === 0) return { ok: false, reason: 'invalid-magic' }
-  const shared = zip.entries.has('xl/sharedStrings.xml')
-    ? parseSharedStrings(zip.entries.get('xl/sharedStrings.xml')!.toString('utf8'))
+  const shared = zip.entries.has('xl/sharedstrings.xml')
+    ? parseSharedStrings(zip.entries.get('xl/sharedstrings.xml')!.toString('utf8'))
     : []
-  const sheetNames: string[] = []
-  if (zip.entries.has('xl/workbook.xml')) {
-    const wb = zip.entries.get('xl/workbook.xml')!.toString('utf8')
-    const sRe = /<sheet\b[^>]*name="([^"]+)"/gi
-    let m: RegExpExecArray | null
-    while ((m = sRe.exec(wb)) !== null) sheetNames.push(decodeEntities(m[1]))
-  }
 
+  const sheets: Array<{ name: string; path: string }> = []
+  const wbXml = zip.entries.get('xl/workbook.xml')?.toString('utf8') ?? ''
+  const wbRelsXml = zip.entries.get('xl/_rels/workbook.xml.rels')?.toString('utf8')
+  const wbRels = wbRelsXml ? parseRelsMap(wbRelsXml, 'xl/') : null
+  const sheetTagRe = /<sheet\b([^>]*)\/?>/gi
+  let sm: RegExpExecArray | null
+  let fallbackIdx = 1
+  while ((sm = sheetTagRe.exec(wbXml)) !== null) {
+    const attrs = sm[1] ?? ''
+    const name = decodeEntities(/\bname="([^"]+)"/i.exec(attrs)?.[1] ?? `Sheet ${fallbackIdx}`)
+    const rid = /\br:id="([^"]+)"/i.exec(attrs)?.[1]
+    const relTarget = rid && wbRels ? wbRels.get(rid) : undefined
+    const path = relTarget && zip.entries.has(relTarget) ? relTarget : `xl/worksheets/sheet${fallbackIdx}.xml`
+    if (zip.entries.has(path)) sheets.push({ name, path })
+    fallbackIdx += 1
+  }
+  if (sheets.length === 0) {
+    const sorted = [...zip.entries.keys()]
+      .filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/.test(k))
+      .sort((a, b) => Number(a.match(/sheet(\d+)/)?.[1] ?? 0) - Number(b.match(/sheet(\d+)/)?.[1] ?? 0))
+    sorted.forEach((path, i) => sheets.push({ name: `Sheet ${i + 1}`, path }))
+  }
+  if (sheets.length === 0) return { ok: false, reason: 'invalid-magic' }
+
+  const out: string[] = []
   let totalCells = 0
-  const sections: string[] = []
-  for (let idx = 0; idx < sheets.length; idx++) {
-    const xml = zip.entries.get(sheets[idx])!.toString('utf8')
+  for (const sheet of sheets) {
+    const xml = zip.entries.get(sheet.path)!.toString('utf8')
     const rows: string[][] = []
-    const rowRe = /<row\b[^>]*>([\s\S]*?)<\/row>/gi
+    const rowRe = /<row(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/row>/gi
     let rm: RegExpExecArray | null
     while ((rm = rowRe.exec(xml)) !== null) {
       const row: string[] = []
-      const cellRe = /<c\b([^>]*)>([\s\S]*?)<\/c>/gi
+      // Forbid trailing `/` before `>` so empty self-closing cells `<c r="A2" s="1"/>` never swallow the next cell.
+      const cellRe = /<c\b([^>]*?)(?<!\/)>([\s\S]*?)<\/c>/gi
       let cm: RegExpExecArray | null
-      while ((cm = cellRe.exec(rm[1])) !== null) {
+      while ((cm = cellRe.exec(rm[1]!)) !== null) {
         if (++totalCells > DOC_NORMALIZER_LIMITS.maxTableCells) break
-        const attrs = cm[1]
-        const inner = cm[2]
-        const ref = /\br="([A-Z]+\d+)"/i.exec(attrs)?.[1]
-        const type = /\bt="([^"]+)"/i.exec(attrs)?.[1] ?? ''
+        const attrs = cm[1] ?? ''
+        const inner = cm[2] ?? ''
+        const refMatch = /\br="([A-Z]+)\d+"/i.exec(attrs)
+        const typeMatch = /\bt="([^"]+)"/i.exec(attrs)
+        const colIdx = refMatch ? colLettersToIndex(refMatch[1]!.toUpperCase()) : row.length
+        const vMatch = /<v(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/v>/i.exec(inner)
         let val = ''
-        if (type === 's') {
-          const v = /<v>([\s\S]*?)<\/v>/i.exec(inner)?.[1]
-          val = v !== undefined ? (shared[Number(v)] ?? '') : ''
-        } else if (type === 'inlineStr') {
-          val = stripTags(inner)
-        } else {
-          const v = /<v>([\s\S]*?)<\/v>/i.exec(inner)?.[1]
-          val = v !== undefined ? decodeEntities(v) : ''
+        if (typeMatch?.[1] === 's' && vMatch) {
+          val = shared[Number(vMatch[1])] ?? ''
+        } else if (typeMatch?.[1] === 'b' && vMatch) {
+          val = vMatch[1]!.trim() === '1' ? 'TRUE' : 'FALSE'
+        } else if (typeMatch?.[1] === 'inlineStr') {
+          const tParts: string[] = []
+          const tRe = /<t(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/t>/gi
+          let tm: RegExpExecArray | null
+          while ((tm = tRe.exec(inner)) !== null) tParts.push(decodeEntities(tm[1]!))
+          val = tParts.join('')
+        } else if (vMatch) {
+          val = decodeEntities(vMatch[1]!)
         }
-        const cleanVal = val.replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim()
-        if (ref) {
-          const ci = columnIndex(ref)
-          if (ci < 64) row[ci] = cleanVal
-        } else {
-          row.push(cleanVal)
+        if (colIdx < 256) {
+          while (row.length <= colIdx) row.push('')
+          row[colIdx] = val.replace(/\s+/g, ' ').trim()
         }
       }
-      if (row.some((cell) => cell && cell.length > 0)) rows.push(row)
+      if (row.some(Boolean)) rows.push(row)
       if (totalCells > DOC_NORMALIZER_LIMITS.maxTableCells) break
     }
-    if (rows.length > 0) {
-      const title = sheetNames[idx] || `Sheet ${idx + 1}`
-      sections.push(`## ${title}\n${formatMarkdownTable(rows)}`)
-    }
-    if (totalCells > DOC_NORMALIZER_LIMITS.maxTableCells) break
+    const md = renderMarkdownTable(rows)
+    if (md) out.push(`## ${sheet.name}\n\n${md}`)
   }
-  return boundOutput(sections.join('\n\n'))
+  return boundOutput(out.join('\n\n'))
 }
 
-function normalizeOdf(buf: Buffer): DocumentNormalizerResult {
-  const zip = readZipEntries(buf, (n) => n === 'content.xml')
+// ── OpenDocument (ODT / ODS / ODP) ───────────────────────────────────────────────────────────────────
+
+function normalizeOdf(buf: Buffer, ext: string): DocumentNormalizerResult {
+  const zip = readZipEntries(buf, (name) => name === 'content.xml')
   if (!zip.ok) return zip
-  const content = zip.entries.get('content.xml')
-  if (!content) return { ok: false, reason: 'invalid-magic' }
-  const xml = content.toString('utf8')
-  const blocks: string[] = []
-  const re = /<(text:h|text:p|table:table-row)\b[^>]*>([\s\S]*?)<\/\1>/gi
-  let m: RegExpExecArray | null
-  let cells = 0
-  while ((m = re.exec(xml)) !== null) {
-    const tag = m[1].toLowerCase()
-    if (tag === 'table:table-row') {
-      const row: string[] = []
-      const cellRe = /<table:table-cell\b[^>]*>([\s\S]*?)<\/table:table-cell>/gi
-      let cm: RegExpExecArray | null
-      while ((cm = cellRe.exec(m[2])) !== null) {
-        if (++cells > DOC_NORMALIZER_LIMITS.maxTableCells) break
-        const txt = stripTags(cm[1]).replace(/\|/g, '\\|')
-        if (txt) row.push(txt)
+  const xml = zip.entries.get('content.xml')?.toString('utf8')
+  if (!xml) return { ok: false, reason: 'invalid-magic' }
+  if (ext === 'ods') {
+    const sheets: string[] = []
+    const tableRe = /<table:table\b([^>]*?)(?<!\/)>([\s\S]*?)<\/table:table>/gi
+    let tm: RegExpExecArray | null
+    let cells = 0
+    while ((tm = tableRe.exec(xml)) !== null) {
+      const name = decodeEntities(/table:name="([^"]+)"/i.exec(tm[1]!)?.[1] ?? `Sheet ${sheets.length + 1}`)
+      const rows: string[][] = []
+      const rowRe = /<table:table-row(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/table:table-row>/gi
+      let rm: RegExpExecArray | null
+      while ((rm = rowRe.exec(tm[2]!)) !== null) {
+        const row: string[] = []
+        const cellRe = /<table:table-cell(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/table:table-cell>/gi
+        let cm: RegExpExecArray | null
+        while ((cm = cellRe.exec(rm[1]!)) !== null) {
+          if (++cells > DOC_NORMALIZER_LIMITS.maxTableCells) break
+          row.push(stripTags(cm[1]!).replace(/\s+/g, ' ').trim())
+        }
+        if (row.some(Boolean)) rows.push(row)
+        if (cells > DOC_NORMALIZER_LIMITS.maxTableCells) break
       }
-      if (row.length > 0) blocks.push(`| ${row.join(' | ')} |`)
+      const md = renderMarkdownTable(rows)
+      if (md) sheets.push(`## ${name}\n\n${md}`)
+    }
+    return boundOutput(sheets.join('\n\n'))
+  }
+  const blocks: string[] = []
+  const re = /<text:(h|p)\b([^>]*?)(?<!\/)>([\s\S]*?)<\/text:\1>/gi
+  let m: RegExpExecArray | null
+  while ((m = re.exec(xml)) !== null) {
+    const text = stripTags(m[3]!).replace(/\s+/g, ' ').trim()
+    if (!text) continue
+    if (m[1] === 'h') {
+      const level = Math.min(6, Math.max(1, Number(/text:outline-level="(\d+)"/i.exec(m[2]!)?.[1] ?? 1)))
+      blocks.push(`${'#'.repeat(level)} ${text}`)
     } else {
-      const text = stripTags(m[2])
-      if (!text) continue
-      blocks.push(tag === 'text:h' ? `## ${text}` : text)
+      blocks.push(text)
     }
   }
   return boundOutput(blocks.join('\n\n'))
 }
 
-// ── PDF text extractor (pure Node zlib, uncompressed + FlateDecode + ToUnicode CMap) ─────────────────
-
-function decodePdfLiteral(raw: string): string {
-  let out = ''
-  for (let i = 0; i < raw.length; i++) {
-    const ch = raw[i]
-    if (ch !== '\\') {
-      out += ch
-      continue
-    }
-    const next = raw[++i]
-    if (next === undefined) break
-    if (next === 'n') out += '\n'
-    else if (next === 'r') out += '\r'
-    else if (next === 't') out += '\t'
-    else if (next === 'b') out += '\b'
-    else if (next === 'f') out += '\f'
-    else if (next === '\n' || next === '\r') {
-      if (next === '\r' && raw[i + 1] === '\n') i++
-    } else if (next >= '0' && next <= '7') {
-      let oct = next
-      if (raw[i + 1] >= '0' && raw[i + 1] <= '7') oct += raw[++i]
-      if (raw[i + 1] >= '0' && raw[i + 1] <= '7') oct += raw[++i]
-      out += String.fromCharCode(parseInt(oct, 8))
-    } else {
-      out += next
-    }
-  }
-  return out
-}
-
-function decodePdfHex(hex: string, cmap: ReadonlyMap<string, string>): string {
-  const clean = hex.replace(/\s+/g, '').toUpperCase()
-  if (!clean) return ''
-  if (cmap.size > 0) {
-    let mapped = ''
-    let matchedAny = false
-    for (const width of [4, 2]) {
-      if (clean.length % width !== 0) continue
-      let candidate = ''
-      let hits = 0
-      for (let i = 0; i < clean.length; i += width) {
-        const key = clean.slice(i, i + width)
-        const val = cmap.get(key)
-        if (val !== undefined) {
-          candidate += val
-          hits++
-        }
-      }
-      if (hits > 0 && hits * width >= clean.length / 2) {
-        mapped = candidate
-        matchedAny = true
-        break
-      }
-    }
-    if (matchedAny) return mapped
-  }
-  const padded = clean.length % 2 === 1 ? `${clean}0` : clean
-  const bytes = Buffer.from(padded, 'hex')
-  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
-    let out = ''
-    for (let i = 2; i + 1 < bytes.length; i += 2) {
-      out += String.fromCharCode((bytes[i] << 8) | bytes[i + 1])
-    }
-    return out
-  }
-  return bytes.toString('latin1')
-}
-
-function parseToUnicodeCMap(text: string, target: Map<string, string>): void {
-  const decodeTargetHex = (hex: string): string => {
-    const clean = hex.replace(/\s+/g, '')
-    if (clean.length % 4 === 0 && clean.length >= 4) {
-      let s = ''
-      for (let i = 0; i < clean.length; i += 4) s += String.fromCharCode(parseInt(clean.slice(i, i + 4), 16))
-      return s
-    }
-    return Buffer.from(clean.length % 2 ? `${clean}0` : clean, 'hex').toString('latin1')
-  }
-  const bfCharRe = /beginbfchar([\s\S]*?)endbfchar/g
-  let m: RegExpExecArray | null
-  while ((m = bfCharRe.exec(text)) !== null) {
-    const pairRe = /<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>/g
-    let pm: RegExpExecArray | null
-    while ((pm = pairRe.exec(m[1])) !== null) {
-      target.set(pm[1].toUpperCase(), decodeTargetHex(pm[2]))
-    }
-  }
-  const bfRangeRe = /beginbfrange([\s\S]*?)endbfrange/g
-  while ((m = bfRangeRe.exec(text)) !== null) {
-    const rangeRe = /<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>/g
-    let rm: RegExpExecArray | null
-    while ((rm = rangeRe.exec(m[1])) !== null) {
-      const start = parseInt(rm[1], 16)
-      const end = parseInt(rm[2], 16)
-      const base = parseInt(rm[3], 16)
-      const width = rm[1].length
-      const span = Math.min(256, Math.max(0, end - start))
-      for (let offset = 0; offset <= span; offset++) {
-        const key = (start + offset).toString(16).toUpperCase().padStart(width, '0')
-        target.set(key, String.fromCodePoint(base + offset))
-      }
-    }
-  }
-}
-
-function extractTextFromPdfContent(content: string, cmap: ReadonlyMap<string, string>): string {
-  const chunks: string[] = []
-  const btRe = /\bBT\b([\s\S]*?)\bET\b/g
-  let bm: RegExpExecArray | null
-  while ((bm = btRe.exec(content)) !== null) {
-    const block = bm[1]
-    const lineParts: string[] = []
-    let i = 0
-    while (i < block.length) {
-      const ch = block[i]
-      if (ch === '(') {
-        let depth = 1
-        let j = i + 1
-        while (j < block.length && depth > 0) {
-          if (block[j] === '\\') {
-            j += 2
-            continue
-          }
-          if (block[j] === '(') depth++
-          else if (block[j] === ')') depth--
-          j++
-        }
-        const lit = decodePdfLiteral(block.slice(i + 1, j - 1))
-        if (lit) lineParts.push(lit)
-        i = j
-      } else if (ch === '<' && block[i + 1] !== '<') {
-        const end = block.indexOf('>', i + 1)
-        if (end < 0) break
-        const hex = decodePdfHex(block.slice(i + 1, end), cmap)
-        if (hex) lineParts.push(hex)
-        i = end + 1
-      } else if (ch === 'T' && (block[i + 1] === '*' || block[i + 1] === 'd' || block[i + 1] === 'D')) {
-        lineParts.push('\n')
-        i += 2
-      } else {
-        i++
-      }
-    }
-    const text = lineParts
-      .join('')
-      .replace(/[^\t\n\r\x20-\x7e\u00a0-\uffff]/g, '')
-      .replace(/[ \t]+/g, ' ')
-      .trim()
-    if (text) chunks.push(text)
-  }
-  return chunks.join('\n')
-}
+// ── PDF text extractor (delegated to pdf-text.ts) ────────────────────────────────────────────────────
 
 function normalizePdf(buf: Buffer): DocumentNormalizerResult {
-  if (buf.length < 5 || buf.subarray(0, 5).toString('latin1') !== '%PDF-') {
-    return { ok: false, reason: 'invalid-magic' }
-  }
-  const raw = buf.toString('latin1')
-  const streams: string[] = []
-  const cmap = new Map<string, string>()
-  const streamRe = /<<([\s\S]{0,2048}?)>>\s*stream\r?\n/g
-  let m: RegExpExecArray | null
-  let totalDecompressed = 0
-  let count = 0
-  while ((m = streamRe.exec(raw)) !== null && count < DOC_NORMALIZER_LIMITS.maxPdfStreams) {
-    count++
-    const dict = m[1]
-    const dataStart = m.index + m[0].length
-    const endIdx = raw.indexOf('endstream', dataStart)
-    if (endIdx < 0) break
-    let dataEnd = endIdx
-    if (dataEnd > dataStart && buf[dataEnd - 1] === 0x0a) dataEnd--
-    if (dataEnd > dataStart && buf[dataEnd - 1] === 0x0d) dataEnd--
-    const slice = buf.subarray(dataStart, dataEnd)
-    const isFlate = /\/FlateDecode\b/.test(dict)
-    const isImage = /\/Subtype\s*\/Image\b/.test(dict)
-    if (isImage) {
-      streamRe.lastIndex = endIdx + 9
-      continue
-    }
-    let decoded: Buffer = slice
-    if (isFlate) {
-      try {
-        decoded = inflateSync(slice, { maxOutputLength: DOC_NORMALIZER_LIMITS.maxEntryUncompressedBytes })
-      } catch {
-        try {
-          decoded = inflateRawSync(slice, { maxOutputLength: DOC_NORMALIZER_LIMITS.maxEntryUncompressedBytes })
-        } catch {
-          streamRe.lastIndex = endIdx + 9
-          continue
-        }
-      }
-    }
-    totalDecompressed += decoded.length
-    if (totalDecompressed > DOC_NORMALIZER_LIMITS.maxTotalUncompressedBytes) break
-    const text = decoded.toString('latin1')
-    if (text.includes('beginbfchar') || text.includes('beginbfrange')) {
-      parseToUnicodeCMap(text, cmap)
-    } else if (text.includes('BT') && text.includes('ET')) {
-      streams.push(text)
-    }
-    streamRe.lastIndex = endIdx + 9
-  }
-
-  const extracted = streams.map((s) => extractTextFromPdfContent(s, cmap)).filter(Boolean)
-  if (extracted.length === 0 && raw.includes('BT') && raw.includes('ET')) {
-    const direct = extractTextFromPdfContent(raw, cmap)
-    if (direct) extracted.push(direct)
-  }
-  return boundOutput(extracted.join('\n\n'))
+  const res = extractPdfText(buf, DOC_NORMALIZER_LIMITS)
+  if (!res.ok) return res
+  return boundOutput(res.text)
 }
 
 // ── HTML / SVG / EML ─────────────────────────────────────────────────────────────────────────────────
 
-function htmlToMarkdown(html: string): string {
-  const withoutScripts = html
-    .replace(/<!DOCTYPE[^>]*>/gi, '')
-    .replace(/<(script|style|noscript|head)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|section|article|tr|h[1-6]|li|blockquote)>/gi, '\n\n')
-    .replace(/<li\b[^>]*>/gi, '- ')
-    .replace(/<h([1-6])\b[^>]*>/gi, (_, n: string) => `${'#'.repeat(Number(n))} `)
-  return decodeEntities(withoutScripts.replace(/<[^>]+>/g, ' '))
+function normalizeHtmlText(raw: string): string {
+  return decodeEntities(
+    raw
+      .replace(/<(script|style|noscript|template)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+      .replace(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi, (_, lvl: string, body: string) => `\n\n${'#'.repeat(Number(lvl))} ${stripTags(body).trim()}\n\n`)
+      .replace(/<li\b[^>]*>([\s\S]*?)<\/li>/gi, (_, body: string) => `\n- ${stripTags(body).trim()}`)
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/(p|div|section|article|tr|blockquote|header|footer|pre)>/gi, '\n\n')
+      .replace(/<t[dh]\b[^>]*>/gi, ' | ')
+      .replace(/<[^>]+>/g, ' ')
+  )
 }
 
-function decodeQuotedPrintable(input: string): string {
-  const unfolded = input.replace(/=\r?\n/g, '')
+function decodeCharsetBuffer(buf: Buffer, charset: string): string {
+  const norm = charset.trim().toLowerCase().replace(/^["']|["']$/g, '')
+  if (norm === 'iso-8859-1' || norm === 'latin1' || norm === 'windows-1252' || norm === 'cp1252') {
+    return decodeWinAnsiBytes([...buf])
+  }
+  return buf.toString('utf8')
+}
+
+function decodeQuotedPrintableBytes(rawLatin1: string): Buffer {
+  const unfolded = rawLatin1.replace(/=\r?\n/g, '')
   const bytes: number[] = []
   for (let i = 0; i < unfolded.length; i++) {
     if (unfolded[i] === '=' && /^[0-9a-fA-F]{2}$/.test(unfolded.slice(i + 1, i + 3))) {
-      bytes.push(parseInt(unfolded.slice(i + 1, i + 3), 16))
+      bytes.push(Number.parseInt(unfolded.slice(i + 1, i + 3), 16))
       i += 2
     } else {
       bytes.push(unfolded.charCodeAt(i) & 0xff)
     }
   }
-  return Buffer.from(bytes).toString('utf8')
+  return Buffer.from(bytes)
 }
 
-function decodeBody(raw: string, encoding: string): string {
-  const enc = encoding.trim().toLowerCase()
+function decodeRfc2047Header(value: string): string {
+  return value.replace(/=\?([^?]+)\?([bBqQ])\?([^?]*)\?=/g, (_, charset: string, enc: string, payload: string) => {
+    try {
+      const rawBuf =
+        enc.toUpperCase() === 'B'
+          ? Buffer.from(payload, 'base64')
+          : decodeQuotedPrintableBytes(payload.replace(/_/g, ' '))
+      return decodeCharsetBuffer(rawBuf, charset)
+    } catch {
+      return payload
+    }
+  })
+}
+
+function decodeMimeBody(headersLower: string, bodyLatin1: string): string {
+  const charset = /charset=([^\s;]+)/i.exec(headersLower)?.[1] ?? 'utf-8'
+  const encMatch = /content-transfer-encoding:\s*([^\s;]+)/i.exec(headersLower)
+  const enc = encMatch?.[1]?.toLowerCase() ?? '7bit'
   if (enc === 'base64') {
     try {
-      return Buffer.from(raw.replace(/\s+/g, ''), 'base64').toString('utf8')
+      return decodeCharsetBuffer(Buffer.from(bodyLatin1.replace(/\s+/g, ''), 'base64'), charset)
     } catch {
-      return raw
+      return bodyLatin1
     }
   }
-  if (enc === 'quoted-printable') return decodeQuotedPrintable(raw)
-  return raw
+  if (enc === 'quoted-printable') {
+    return decodeCharsetBuffer(decodeQuotedPrintableBytes(bodyLatin1), charset)
+  }
+  return decodeCharsetBuffer(Buffer.from(bodyLatin1, 'latin1'), charset)
+}
+
+function extractMimeLeafText(headersLower: string, bodyLatin1: string, depth = 0): { plain: string; html: string } {
+  if (depth > 6) return { plain: '', html: '' }
+  const boundaryMatch = /boundary=(?:"([^"]+)"|([^\s;]+))/i.exec(headersLower)
+  if (boundaryMatch && /multipart\//i.test(headersLower)) {
+    const boundary = boundaryMatch[1] ?? boundaryMatch[2]!
+    const parts = bodyLatin1.split(`--${boundary}`)
+    let plain = ''
+    let html = ''
+    for (const part of parts) {
+      if (!part.trim() || part.trimStart().startsWith('--')) continue
+      const pSplit = part.match(/\r?\n\r?\n/)
+      if (!pSplit || pSplit.index === undefined) continue
+      const pHeadLower = part.slice(0, pSplit.index).toLowerCase()
+      const pBody = part.slice(pSplit.index + pSplit[0].length)
+      if (/content-disposition:\s*attachment/i.test(pHeadLower)) continue
+      const sub = extractMimeLeafText(pHeadLower, pBody, depth + 1)
+      if (!plain && sub.plain) plain = sub.plain
+      if (!html && sub.html) html = sub.html
+    }
+    return { plain, html }
+  }
+  if (/content-type:\s*text\/html/i.test(headersLower)) {
+    return { plain: '', html: normalizeHtmlText(decodeMimeBody(headersLower, bodyLatin1)) }
+  }
+  if (!/content-type:/i.test(headersLower) || /content-type:\s*text\/plain/i.test(headersLower)) {
+    return { plain: decodeMimeBody(headersLower, bodyLatin1), html: '' }
+  }
+  return { plain: '', html: '' }
 }
 
 function normalizeEml(buf: Buffer): DocumentNormalizerResult {
-  const raw = buf.toString('utf8')
-  const sep = /\r?\n\r?\n/.exec(raw)
-  const headerRaw = sep ? raw.slice(0, sep.index) : raw
-  const bodyRaw = sep ? raw.slice(sep.index + sep[0].length) : ''
+  const raw = buf.toString('latin1')
+  const split = raw.match(/\r?\n\r?\n/)
+  const headerRaw = split ? raw.slice(0, split.index) : raw
+  const bodyRaw = split ? raw.slice((split.index ?? 0) + split[0].length) : ''
   const unfoldedHeaders = headerRaw.replace(/\r?\n[ \t]+/g, ' ')
-  const headers = new Map<string, string>()
+  const wantedHeaders = ['from', 'to', 'cc', 'date', 'subject']
+  const headerLines: string[] = []
   for (const line of unfoldedHeaders.split(/\r?\n/)) {
     const idx = line.indexOf(':')
     if (idx <= 0) continue
     const key = line.slice(0, idx).trim().toLowerCase()
-    if (!headers.has(key)) headers.set(key, line.slice(idx + 1).trim())
-  }
-  const meta: string[] = []
-  for (const [label, key] of [
-    ['Subject', 'subject'],
-    ['From', 'from'],
-    ['To', 'to'],
-    ['Date', 'date']
-  ] as const) {
-    const val = headers.get(key)
-    if (val) meta.push(`${label}: ${val}`)
-  }
-
-  const ct = headers.get('content-type') ?? 'text/plain'
-  const boundary = /boundary="?([^";\r\n]+)"?/i.exec(ct)?.[1]
-  let textBody = ''
-  if (boundary) {
-    const parts = bodyRaw.split(`--${boundary}`).slice(1)
-    let htmlFallback = ''
-    for (const part of parts) {
-      if (part.startsWith('--')) break
-      const pSep = /\r?\n\r?\n/.exec(part)
-      if (!pSep) continue
-      const pHead = part.slice(0, pSep.index).toLowerCase()
-      const pBody = part.slice(pSep.index + pSep[0].length).trim()
-      const pEnc = /content-transfer-encoding:\s*([^\r\n]+)/i.exec(pHead)?.[1] ?? ''
-      if (pHead.includes('text/plain') && !textBody) {
-        textBody = decodeBody(pBody, pEnc)
-      } else if (pHead.includes('text/html') && !htmlFallback) {
-        htmlFallback = htmlToMarkdown(decodeBody(pBody, pEnc))
-      }
+    if (wantedHeaders.includes(key)) {
+      headerLines.push(`${key[0]!.toUpperCase()}${key.slice(1)}: ${decodeRfc2047Header(line.slice(idx + 1).trim())}`)
     }
-    textBody = textBody || htmlFallback
-  } else {
-    const enc = headers.get('content-transfer-encoding') ?? ''
-    const decoded = decodeBody(bodyRaw, enc)
-    textBody = ct.toLowerCase().includes('text/html') ? htmlToMarkdown(decoded) : decoded
   }
-  return boundOutput([...meta, textBody].filter(Boolean).join('\n\n'))
+  const { plain, html } = extractMimeLeafText(unfoldedHeaders.toLowerCase(), bodyRaw)
+  const content = (plain || html).trim()
+  return boundOutput([...headerLines, content ? `\n${content}` : ''].join('\n'))
 }
 
-/** Normalize a supported document buffer offline into bounded UTF-8 Markdown. */
-export function normalizeDocumentBuffer(ext: string, data: Buffer): DocumentNormalizerResult {
-  const cleanExt = ext.toLowerCase().replace(/^\./, '')
-  switch (cleanExt) {
-    case 'docx':
-      return normalizeDocx(data)
-    case 'pptx':
-      return normalizePptx(data)
-    case 'xlsx':
-      return normalizeXlsx(data)
-    case 'odt':
-    case 'ods':
-    case 'odp':
-      return normalizeOdf(data)
-    case 'pdf':
-      return normalizePdf(data)
-    case 'eml':
-      return normalizeEml(data)
-    case 'html':
-    case 'htm':
-    case 'svg':
-      return boundOutput(htmlToMarkdown(data.toString('utf8')))
-    default:
-      return { ok: false, reason: 'unsupported' }
+function normalizeSvg(buf: Buffer): DocumentNormalizerResult {
+  const xml = buf.toString('utf8')
+  const parts: string[] = []
+  const re = /<(title|desc|text|tspan)\b[^>]*>([\s\S]*?)<\/\1>/gi
+  let m: RegExpExecArray | null
+  while ((m = re.exec(xml)) !== null) {
+    const t = stripTags(m[2]!).replace(/\s+/g, ' ').trim()
+    if (t) parts.push(t)
   }
+  return boundOutput(parts.join('\n'))
+}
+
+/** Normalizes a binary/markup document buffer into bounded UTF-8 Markdown completely offline. */
+export function normalizeDocumentBuffer(extWithOrWithoutDot: string, buf: Buffer): DocumentNormalizerResult {
+  const ext = extWithOrWithoutDot.replace(/^\./, '').toLowerCase()
+  if (ext === 'docx') return normalizeDocx(buf)
+  if (ext === 'pptx') return normalizePptx(buf)
+  if (ext === 'xlsx') return normalizeXlsx(buf)
+  if (ext === 'odt' || ext === 'ods' || ext === 'odp') return normalizeOdf(buf, ext)
+  if (ext === 'pdf') return normalizePdf(buf)
+  if (ext === 'eml') return normalizeEml(buf)
+  if (ext === 'html' || ext === 'htm') return boundOutput(normalizeHtmlText(buf.toString('utf8')))
+  if (ext === 'svg') return normalizeSvg(buf)
+  return { ok: false, reason: 'unsupported' }
 }

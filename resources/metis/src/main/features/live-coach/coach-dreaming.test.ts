@@ -101,4 +101,33 @@ describe('coach-dreaming (Live Coach anonymized feedback loop)', () => {
     expect(activeCoachingRuleLines(revoked)).toEqual([])
     expect(formatCoachingRulesBlock(activeCoachingRuleLines(revoked))).toBe('')
   })
+
+  it('never drops same-millisecond events, supersedes contradictory stances, and prioritizes LLM insight rules', () => {
+    let state = emptyCoachDreamingState()
+    // Two events at the exact same timestamp must both be processed via monotonic seq
+    state = appendFeedbackEvent(state, { cueType: 'risk', outcome: 'skipped', atMs: T0 })
+    const p1 = runCoachDreamingPass(state, T0)
+    const s2 = appendFeedbackEvent(p1.next, { cueType: 'risk', outcome: 'skipped', atMs: T0 })
+    const p2 = runCoachDreamingPass(s2, T0)
+    expect(p2.next.rules.some((r) => r.id === 'rule:risk:suppress' && !r.revoked)).toBe(true)
+
+    // Later positive uses supersede the opposite suppress rule so prompts never contradict
+    let s3 = p2.next
+    for (let i = 0; i < 3; i++) {
+      s3 = appendFeedbackEvent(s3, { cueType: 'risk', outcome: 'used', atMs: T0 + 10_000 + i })
+    }
+    const p3 = runCoachDreamingPass(s3, T0 + 11_000)
+    const activeRisk = p3.next.rules.filter((r) => r.cueType === 'risk' && !r.revoked)
+    expect(activeRisk).toHaveLength(1)
+    expect(activeRisk[0]?.stance).toBe('prefer')
+
+    // LLM insight cue types rank ahead of local-only cue types (e.g. pace)
+    let s4 = p3.next
+    s4 = appendFeedbackEvent(s4, { cueType: 'pace', outcome: 'skipped', atMs: T0 + 20_000 })
+    s4 = appendFeedbackEvent(s4, { cueType: 'pace', outcome: 'skipped', atMs: T0 + 20_001 })
+    const p4 = runCoachDreamingPass(s4, T0 + 20_002)
+    const lines = activeCoachingRuleLines(p4.next)
+    expect(lines[0]).toContain('"risk"')
+    expect(lines[1]).toContain('"pace"')
+  })
 })

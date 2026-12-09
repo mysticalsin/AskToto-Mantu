@@ -204,10 +204,93 @@ describe('document-normalizer (offline pure-Node extraction)', () => {
       reason: 'invalid-magic'
     })
 
-    // 400 KiB of zeros deflates to ~400 bytes -> > 100x expansion ratio triggers zip-limit
-    const bomb = buildZip([{ name: 'word/document.xml', content: Buffer.alloc(400_000, 0x41), compress: true }])
+    // 1 MiB of 'A' deflates to ~1 KiB -> > 400x expansion ratio triggers zip-limit
+    const bomb = buildZip([{ name: 'word/document.xml', content: Buffer.alloc(1_000_000, 0x41), compress: true }])
     const bombRes = normalizeDocumentBuffer('.docx', bomb)
     expect(bombRes).toEqual({ ok: false, reason: 'zip-limit' })
+  })
+
+  it('handles real-world edge cases: self-closing XLSX/DOCX tags, DOCX breaks/headers, PDF ET & nested dicts, nested multipart EML', () => {
+    // 1. XLSX self-closing empty formatted cell before shared string cell + boolean cell
+    const xlsxZip = buildZip([
+      { name: 'xl/workbook.xml', content: '<workbook><sheets><sheet name="Deals" r:id="rId1"/></sheets></workbook>' },
+      { name: 'xl/_rels/workbook.xml.rels', content: '<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>' },
+      { name: 'xl/sharedStrings.xml', content: '<sst><si><t>Airbus</t></si></sst>' },
+      {
+        name: 'xl/worksheets/sheet1.xml',
+        content:
+          '<worksheet><sheetData><row r="1"><c r="A1" s="12"/><c r="B1" t="s"><v>0</v></c><c r="C1" t="b"><v>1</v></c></row></sheetData></worksheet>'
+      }
+    ])
+    const xlsxRes = normalizeDocumentBuffer('.xlsx', xlsxZip)
+    expect(xlsxRes.ok).toBe(true)
+    if (xlsxRes.ok) {
+      expect(xlsxRes.markdown).toContain('Airbus')
+      expect(xlsxRes.markdown).toContain('TRUE')
+    }
+
+    // 2. DOCX self-closing <w:p/> + <w:br/> + header1.xml
+    const docxZip = buildZip([
+      { name: 'word/header1.xml', content: '<w:hdr><w:p><w:r><w:t>CONFIDENTIAL BRIEF</w:t></w:r></w:p></w:hdr>' },
+      {
+        name: 'word/document.xml',
+        content:
+          '<w:document><w:body><w:p/><w:p><w:r><w:t>Line One</w:t><w:br/><w:t>Line Two</w:t></w:r></w:p></w:body></w:document>'
+      }
+    ])
+    const docxRes = normalizeDocumentBuffer('.docx', docxZip)
+    expect(docxRes.ok).toBe(true)
+    if (docxRes.ok) {
+      expect(docxRes.markdown).toContain('CONFIDENTIAL BRIEF')
+      expect(docxRes.markdown).toContain('Line One\nLine Two')
+    }
+
+    // 3. PDF with nested /DecodeParms << ... >>, uppercase "ET" inside string, WinAnsi € (0x80), and array beginbfrange
+    const arrayCmap = 'beginbfrange\n<01> <02> [<0041> <0042>]\nendbfrange'
+    const pdfBody = deflateSync(Buffer.from('BT (CONTRAT ET CONDITIONS 500\x80) Tj [<01><02> -220 (OK)] TJ ET', 'latin1'))
+    const complexPdf = Buffer.concat([
+      Buffer.from(`%PDF-1.7\n1 0 obj\n<< /Length ${arrayCmap.length} >>\nstream\n${arrayCmap}\nendstream\nendobj\n`, 'latin1'),
+      Buffer.from(
+        `2 0 obj\n<< /Filter /FlateDecode /DecodeParms << /Predictor 1 >> /Length ${pdfBody.length} >>\nstream\n`,
+        'latin1'
+      ),
+      pdfBody,
+      Buffer.from('\nendstream\nendobj\n%%EOF', 'latin1')
+    ])
+    const pdfRes = normalizeDocumentBuffer('.pdf', complexPdf)
+    expect(pdfRes.ok).toBe(true)
+    if (pdfRes.ok) {
+      expect(pdfRes.markdown).toContain('CONTRAT ET CONDITIONS 500€')
+      expect(pdfRes.markdown).toContain('AB OK')
+    }
+
+    // 4. Nested multipart/mixed -> multipart/alternative EML with RFC 2047 UTF-8 subject
+    const nestedEml = [
+      'From: Claire <claire@client.example>',
+      'Subject: =?UTF-8?B?UmVub3V2ZWxsZW1lbnQgQ29udHJhdA==?=',
+      'Content-Type: multipart/mixed; boundary="outer"',
+      '',
+      '--outer',
+      'Content-Type: multipart/alternative; boundary="inner"',
+      '',
+      '--inner',
+      'Content-Type: text/plain; charset=utf-8',
+      '',
+      'Budget validé pour Q1.',
+      '--inner--',
+      '--outer',
+      'Content-Type: application/pdf',
+      'Content-Disposition: attachment; filename="quote.pdf"',
+      '',
+      'binary',
+      '--outer--'
+    ].join('\r\n')
+    const emlRes = normalizeDocumentBuffer('.eml', Buffer.from(nestedEml, 'utf8'))
+    expect(emlRes.ok).toBe(true)
+    if (emlRes.ok) {
+      expect(emlRes.markdown).toContain('Subject: Renouvellement Contrat')
+      expect(emlRes.markdown).toContain('Budget validé pour Q1.')
+    }
   })
 
   it('bounds huge extracted text cleanly to maxOutputChars', () => {

@@ -111,6 +111,7 @@ export function registerCoachEdgeIpc(deps: {
   let lastOpen = false
   let lastHeightPx: number | undefined
   let overlayOpenSeq = 0
+  let lastFeedbackCueId: string | null = null
   let stopWatchingScreen: (() => void) | null = null
 
   const close = (): void => {
@@ -291,11 +292,13 @@ export function registerCoachEdgeIpc(deps: {
       place(false)
       edge.setIgnoreMouseEvents(true, { forward: true })
     } else if (op === 'hit') {
-      edge.setIgnoreMouseEvents(payload !== true, { forward: true })
+      // Keep an open/locked Coach card interactive so fast mouse-leave/re-entry never drops clicks.
+      edge.setIgnoreMouseEvents(lastOpen ? false : payload !== true, { forward: true })
     } else if (isCoachEdgeAction(payload) && op === 'act' && overlay && !overlay.isDestroyed()) {
-      if ((payload === 'done' || payload === 'not-useful') && isCoachEdgeLive(latest)) {
+      if ((payload === 'done' || payload === 'not-useful') && isCoachEdgeLive(latest) && !latest.harness) {
         const activeCue = latest.state?.arbiter?.visible
-        if (activeCue?.type) {
+        if (activeCue?.type && activeCue.id && activeCue.id !== lastFeedbackCueId) {
+          lastFeedbackCueId = activeCue.id
           void recordCoachFeedbackSignal(getSettings(), {
             cueType: activeCue.type,
             outcome: payload === 'done' ? 'used' : 'skipped'

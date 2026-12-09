@@ -9,6 +9,7 @@
  * humanizer import-jobs' own title derivation is based on.
  */
 import { app, BrowserWindow, dialog } from 'electron'
+import { markOverlayDialogSteppedDown } from './features/overlay-state/overlay-reconciler'
 import { statSync } from 'node:fs'
 import { basename } from 'node:path'
 import { randomBytes } from 'node:crypto'
@@ -227,6 +228,7 @@ export async function presentOpenDialogOverOverlay(
     try {
       if (!candidate.isDestroyed() && candidate.isAlwaysOnTop()) {
         const layer = windowLayerPolicyFor(candidate)
+        markOverlayDialogSteppedDown(candidate, true)
         candidate.setAlwaysOnTop(false)
         steppedDown.push({ window: candidate, ...layer })
       }
@@ -271,6 +273,8 @@ export async function presentOpenDialogOverOverlay(
         }
       } catch {
         /* the overlay re-asserts its own level on the next move */
+      } finally {
+        markOverlayDialogSteppedDown(w, false)
       }
     }
   }

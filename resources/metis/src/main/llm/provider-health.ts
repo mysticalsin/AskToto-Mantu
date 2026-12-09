@@ -194,24 +194,46 @@ export function resetAllProviderHealth(): void {
 }
 
 /**
- * Should routing avoid this provider right now, if it has any alternative? Advisory only — see the module
- * comment. Expired cooldowns self-heal on read so nothing has to run a timer.
+ * Should routing avoid this provider right now, if it has any alternative? Advisory & PURE read-only
+ * (never mutates half-open probe state, so dry-run failover checks or multi-pass filters cannot burn
+ * probe slots). Expired non-probe cooldowns self-heal on read.
  */
 export function isCoolingDown(provider: ProviderId, now = Date.now()): boolean {
   const h = health.get(provider)
   if (!h || h.coolingUntil == null) return false
   if (now < h.coolingUntil) return true
   if (h.reason === 'rate-limit') {
-    // Half-open recovery: admit ONE probe caller when the 429 cooldown expires and hold concurrent
-    // callers until recordSuccess/recordRateLimited settles or the probe window expires.
-    if (h.halfOpenProbeUntil == null) {
-      h.halfOpenProbeUntil = now + HALF_OPEN_PROBE_TIMEOUT_MS
-      return false
+    if (h.halfOpenProbeUntil != null) {
+      if (now < h.halfOpenProbeUntil) return true
+      health.delete(provider) // stale probe timed out; let it prove itself again
     }
-    if (now < h.halfOpenProbeUntil) return true
+    return false
   }
-  health.delete(provider) // cooldown served (or stale half-open probe expired); let it prove itself again
+  health.delete(provider) // cooldown served; let it prove itself again
   return false
+}
+
+/**
+ * Explicitly claim the single half-open probe slot right as a real request is dispatched after a
+ * `rate-limit` cooldown expired. Returns true when this caller owns the probe lock (and must settle
+ * via `recordSuccess`, `recordRateLimited`, or `releaseHalfOpenProbe`). Pure no-op returning false
+ * when no expired rate-limit exists or another probe is already active.
+ */
+export function claimHalfOpenProbe(provider: ProviderId, now = Date.now()): boolean {
+  const h = health.get(provider)
+  if (!h || h.reason !== 'rate-limit' || h.coolingUntil == null) return false
+  if (now < h.coolingUntil) return false
+  if (h.halfOpenProbeUntil != null && now < h.halfOpenProbeUntil) return false
+  h.halfOpenProbeUntil = now + HALF_OPEN_PROBE_TIMEOUT_MS
+  return true
+}
+
+/** Release a claimed half-open probe on abort, timeout, or non-429 error so peers are not held 30s. */
+export function releaseHalfOpenProbe(provider: ProviderId): void {
+  const h = health.get(provider)
+  if (h && h.halfOpenProbeUntil != null) {
+    h.halfOpenProbeUntil = null
+  }
 }
 
 export interface UnhealthyProvider {

@@ -171,7 +171,12 @@ export async function inspectFile(
         if (stat.size > ATTACHMENT_MAX_FILE_BYTES) return { ok: false, reason: 'too-large', name }
         if (stat.size > remainingBytes) return { ok: false, reason: 'turn-too-large', name }
         const buffer = Buffer.alloc(Math.min(stat.size, ATTACHMENT_MAX_FILE_BYTES) + 1)
-        const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
+        let bytesRead = 0
+        while (bytesRead < buffer.length) {
+          const chunk = await handle.read(buffer, bytesRead, buffer.length - bytesRead, bytesRead)
+          if (chunk.bytesRead === 0) break
+          bytesRead += chunk.bytesRead
+        }
         if (bytesRead > ATTACHMENT_MAX_FILE_BYTES) return { ok: false, reason: 'too-large', name }
         if (!(await parentPinMatches(parentHandle, parentReal))) {
           return { ok: false, reason: 'unreadable', name }

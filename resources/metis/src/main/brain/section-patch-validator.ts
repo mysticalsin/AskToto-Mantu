@@ -14,7 +14,7 @@
  */
 
 const PLACEHOLDER_PATTERNS: readonly RegExp[] = [
-  /\[(?:tbd|todo|placeholder|pending|unknown\s+source)\]/gi,
+  /\[(?:tbd|todo|placeholder|unknown\s+source)\]/gi,
   /\[\s*insert\b[^\]]*\]/gi,
   /\b(?:TODO|FIXME)\s*:/g,
   /\{\{[^}]{1,80}\}\}/g
@@ -61,12 +61,9 @@ export function extractBracketCitations(text: string): string[] {
   while ((m = CITATION_RE.exec(text)) !== null) {
     const inner = m[1]!.replace(/\s+/g, ' ').trim()
     if (!inner || PLACEHOLDER_TOKEN_RE.test(inner)) continue
-    const afterIdx = m.index + m[0].length
-    const isMarkdownLink = text[afterIdx] === '('
     const looksLikeReceipt =
       /\b20\d{2}-\d{2}-\d{2}\b/.test(inner) || /\.md\b/i.test(inner) || inner.includes(',')
-    if (isMarkdownLink && !looksLikeReceipt) continue
-    if (!isMarkdownLink && !looksLikeReceipt) continue
+    if (!looksLikeReceipt) continue
     const key = normRef(inner)
     if (!seen.has(key)) {
       seen.add(key)
