@@ -26,7 +26,7 @@ import {
   MAX_SESSION_AGE_MS,
   coarseSignInFailure,
   createSignInBackoffController,
-  emailOnAllowedDomain, expiryReasonAt, signInIdentity,
+  allowedDomainLabel, matchAllowedDomain, expiryReasonAt, signInIdentity,
   selfServeResetAllowed, ssoBootstrapDecision,
   tenantMatches,
   type AuthSession
@@ -64,7 +64,7 @@ const SIGN_IN_SCOPES = ['User.Read', 'Calendars.Read', 'openid', 'profile', 'ema
  * `http://localhost`). Provide via env, managed-config, or Keychain service name:
  *   AZURE_CLIENT_ID        — Entra application (client) ID
  *   AZURE_TENANT_ID        — Mantu tenant ID (locks sign-in to the org)
- *   ASKTOTO_ALLOWED_DOMAIN — e.g. "mantu.com" (rejects accounts outside the domain)
+ *   ASKTOTO_ALLOWED_DOMAIN — e.g. "mantu.com" or "mantu.com,amaris.com" (rejects accounts outside these domains)
  *
  * Until those are set, a packaged build fails closed: requireAuth() stays false and the SignInWall stays
  * up (see noSsoAccessAllowed). Unpackaged dev builds, machine-wide managed-config `allowNoSso: true`, or
@@ -650,7 +650,7 @@ export function authStatus(): AuthStatus {
     signedIn: !!session,
     email: session?.email,
     name: session?.name,
-    domain: cfg?.allowedDomain,
+    domain: cfg ? allowedDomainLabel(cfg.allowedDomain) : undefined,
     // Lets the renderer gate the SignInWall even when `configured` is false (e.g. sticky-configured
     // survives a cleared Settings azure block, or a packaged build has no SSO at all) — mirrors
     // requireAuth()'s own enforcement check exactly, so the wall and the IPC gate can never disagree
@@ -776,23 +776,24 @@ export async function signIn(opts?: { beforeOpenBrowser?: () => void }): Promise
       auditLog('auth.denied', redactedSignInDenial(cfg.allowedDomain, email, tid, expected))
       return { ok: false, configured: true, error: 'That account is outside your organization.' }
     }
-    if (!emailOnAllowedDomain(email, cfg.allowedDomain)) {
+    const matchedDomain = matchAllowedDomain(email, cfg.allowedDomain)
+    if (!matchedDomain) {
       await purgeRejected()
       auditLog('auth.denied', redactedSignInDenial(cfg.allowedDomain, email, tid))
-      return { ok: false, configured: true, error: `Use your @${cfg.allowedDomain} account.` }
+      return { ok: false, configured: true, error: `Use your @${allowedDomainLabel(cfg.allowedDomain)} account.` }
     }
 
     saveSession({
       email,
       name: result.account?.name,
-      domain: cfg.allowedDomain,
+      domain: matchedDomain,
       tid,
       at: Date.now()
     })
     // The cache is shared: nothing but this validated account stays in it (earlier unvalidated attempts go).
     await removeOtherAccounts(pca, result.account ?? null)
     if (!lkgWriteAllowed(ranked.source) || writeLkgConfig(cfg)) writeStickyConfigured()
-    auditLog('auth.signin', { domain: cfg.allowedDomain })
+    auditLog('auth.signin', { domain: matchedDomain })
     signInBackoff.recordSignInSuccess()
     return { ok: true, configured: true, email }
   } catch (e) {
