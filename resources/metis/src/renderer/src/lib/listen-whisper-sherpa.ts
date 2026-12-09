@@ -133,11 +133,18 @@ export function dispatchWhisperSherpaWindow(opts: {
   clearProvisional: () => void
   dropProvisionalSpeaker: (speaker: Speaker) => void
   commitLine: (text: string, speaker: Speaker, name?: string, partial?: boolean) => number | null
+  settleWarming?: (
+    committedAt: number | null,
+    speakerName: string | undefined,
+    echoed: boolean,
+    res: unknown
+  ) => void
   setBusy: (busy: boolean) => void
   pump: () => void
 }): void {
   const toto = getWhisperBridge()
   if (!toto?.whisperSherpaFeed) {
+    opts.clearProvisional()
     opts.setBusy(false)
     return
   }
@@ -155,7 +162,8 @@ export function dispatchWhisperSherpaWindow(opts: {
       if (typeof res !== 'string') rememberFeedVoice(res)
       const echoed = typeof res !== 'string' && res.echo === true
       if (echoed) opts.dropProvisionalSpeaker(opts.speaker)
-      if (text !== '') opts.commitLine(text, opts.speaker, speakerName, !!opts.partial)
+      const committedAt = text !== '' ? opts.commitLine(text, opts.speaker, speakerName, !!opts.partial) : null
+      opts.settleWarming?.(committedAt, speakerName, echoed, res)
     })
     .catch((err) => {
       if (opts.currentEpoch() !== opts.jobEpoch) return

@@ -70,8 +70,8 @@ export function buildSpeechHardwareDefaults(input: {
   s1MiniDefault: boolean
   summaryLine: string
 } {
-  const safeRam = Number.isFinite(input.ramGB) && input.ramGB > 0 ? input.ramGB : 16
-  const safeCores = Number.isFinite(input.cpuCores) && input.cpuCores > 0 ? input.cpuCores : 6
+  const safeRam = Number.isFinite(input.ramGB) && input.ramGB > 0 ? input.ramGB : 4
+  const safeCores = Number.isFinite(input.cpuCores) && input.cpuCores > 0 ? input.cpuCores : 2
   const resolvedPlatform = input.platform ?? (input.windows ? 'win32' : 'darwin')
   const resolvedArch = input.arch ?? 'x64'
   const profile = selectHardwareSpeechProfile({
@@ -137,9 +137,25 @@ export function SpeechModelCatalog({
 
   useEffect(() => {
     mountedRef.current = true
-    if (hasBridge) void refresh()
+    let followUp: ReturnType<typeof setTimeout> | null = null
+    if (hasBridge) {
+      void refresh()
+      if (settings.asrEngine === 'whisper' || settings.asrEngine === 'cohere') {
+        followUp = setTimeout(() => void refresh(), 250)
+      }
+    }
+    const onTierChanged = (): void => {
+      void refresh()
+    }
+    if (hasBridge && typeof window.addEventListener === 'function') {
+      window.addEventListener('metis:speech-tier-changed', onTierChanged)
+    }
     return () => {
       mountedRef.current = false
+      if (followUp) clearTimeout(followUp)
+      if (hasBridge && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('metis:speech-tier-changed', onTierChanged)
+      }
     }
   }, [hasBridge, refresh, settings.asrEngine])
 
@@ -154,8 +170,9 @@ export function SpeechModelCatalog({
     return () => clearInterval(timer)
   }, [hasBridge, anyDownloading, refresh])
 
-  const ramGB = tierState?.ramGB ?? 16
-  const cpuCores = tierState?.cpuCores ?? 6
+  const hardwareUnverified = hasBridge && (!tierState || tierState.status === 'unavailable' || tierState.ramGB <= 0)
+  const ramGB = hasBridge ? (tierState?.ramGB ?? 0) : 16
+  const cpuCores = hasBridge ? (tierState?.cpuCores ?? 0) : 6
   const hw = useMemo(
     () =>
       buildSpeechHardwareDefaults({
@@ -164,15 +181,26 @@ export function SpeechModelCatalog({
         windows: platformWindows,
         platform: tierState?.platform,
         arch: tierState?.arch,
-        recommendedTierId: tierState?.recommendedTierId,
-        voxtralEligible: tierState?.voxtral?.eligible
+        recommendedTierId: hardwareUnverified ? 'whisper-base' : tierState?.recommendedTierId,
+        voxtralEligible: hardwareUnverified ? false : tierState?.voxtral?.eligible
       }),
-    [ramGB, cpuCores, platformWindows, tierState?.platform, tierState?.arch, tierState?.recommendedTierId, tierState?.voxtral?.eligible]
+    [
+      ramGB,
+      cpuCores,
+      platformWindows,
+      tierState?.platform,
+      tierState?.arch,
+      tierState?.recommendedTierId,
+      tierState?.voxtral?.eligible,
+      hardwareUnverified
+    ]
   )
 
-  const whisperTierSpec = tierState
-    ? WHISPER_DEVICE_TIERS[tierState.recommendedTierId]
-    : WHISPER_DEVICE_TIERS['whisper-turbo']
+  const whisperTierSpec = hardwareUnverified
+    ? WHISPER_DEVICE_TIERS['whisper-base']
+    : tierState
+      ? WHISPER_DEVICE_TIERS[tierState.recommendedTierId]
+      : WHISPER_DEVICE_TIERS['whisper-turbo']
   const whisperSize = formatWhisperTierSize(whisperTierSpec.totalBytes)
 
   const engineLocked = settings.managedKeys.includes('asrEngine')
@@ -181,13 +209,13 @@ export function SpeechModelCatalog({
 
   const cohereHw = evaluateCohereHardware({
     totalMemoryBytes: ramGB * GIB,
-    availableMemoryBytes: Math.max(2, ramGB * 0.45) * GIB,
+    availableMemoryBytes: Math.max(0, ramGB * 0.45) * GIB,
     cpuCores,
     arch: tierState?.arch ?? 'x64',
     platform: tierState?.platform ?? (platformWindows ? 'win32' : 'darwin')
   })
   const cohereState = tierState?.cohere
-  const cohereEligible = cohereState ? cohereState.available : cohereHw.eligible
+  const cohereEligible = hardwareUnverified ? false : cohereState ? cohereState.available : cohereHw.eligible
   const cohereReady = cohereState?.ready === true
   const cohereDownloading = cohereState?.status === 'downloading'
   const coherePct = cohereState ? Math.max(0, Math.min(100, Math.round(cohereState.progress * 100))) : 0
@@ -213,7 +241,9 @@ export function SpeechModelCatalog({
       title: COHERE_TRANSCRIBE_NANO_SPEC.title,
       meta: COHERE_TRANSCRIBE_NANO_SPEC.meta,
       desc: !cohereEligible
-        ? (cohereState?.reason ?? cohereHw.reason)
+        ? hardwareUnverified
+          ? (cohereState?.reason ?? 'Device hardware specs unavailable. Requires >= 8 GB RAM and >= 4 cores.')
+          : (cohereState?.reason ?? cohereHw.reason)
         : cohereDownloading
           ? `Downloading for your device (${coherePct}%)...`
           : cohereReady
@@ -233,7 +263,11 @@ export function SpeechModelCatalog({
   ]
 
   const voxtralReady = tierState?.voxtral?.ready === true
-  const voxtralEligible = tierState?.voxtral ? tierState.voxtral.eligible : hw.voxtralEligible
+  const voxtralEligible = hardwareUnverified
+    ? false
+    : tierState?.voxtral
+      ? tierState.voxtral.eligible
+      : hw.voxtralEligible
   const audioModelCards: AudioModelCardDef[] = [
     {
       id: 'mistral-voxtral-4b',
@@ -244,7 +278,9 @@ export function SpeechModelCatalog({
         : 'Mistral real-time voice-to-text & audio model (13 languages, Apache-2.0).',
       eligible: voxtralEligible,
       recommended: hw.recommendedAudioModel === 'mistral-voxtral-4b',
-      ineligibleReason: tierState?.voxtral?.reason ?? 'Requires >= 16 GB RAM and >= 6 cores.'
+      ineligibleReason: hardwareUnverified
+        ? (tierState?.voxtral?.reason ?? 'Device hardware specs unavailable. Requires >= 16 GB RAM and >= 6 cores.')
+        : (tierState?.voxtral?.reason ?? 'Requires >= 16 GB RAM and >= 6 cores.')
     },
     {
       id: 'superwhisper-s1-mini',

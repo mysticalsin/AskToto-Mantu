@@ -1139,6 +1139,32 @@ describe('store', () => {
       expect(result.ok).toBe(true)
       expect(result.agents?.map((a) => a.sId).sort()).toEqual(['GOr913Zr5V', 'user-pickable'])
     })
+
+    it('fetches all Dust views concurrently and preserves DUST_AGENT_LIST_VIEWS priority order on merge', async () => {
+      const resolvers: Record<string, (value: unknown) => void> = {}
+      const requestedViews: string[] = []
+      getAgentConfigurations.mockImplementation(({ view }: { view: string }) => {
+        requestedViews.push(view)
+        return new Promise((resolve) => {
+          resolvers[view] = resolve
+        })
+      })
+
+      const pending = listDustAgents()
+      // All 4 views must be dispatched before any single view resolves (proves Promise.all concurrency).
+      expect(requestedViews).toEqual(['all', 'workspace', 'published', 'list'])
+
+      // Resolve in reverse priority order so 'list' lands first and 'all' lands last.
+      resolvers.list({ isErr: () => false, value: [{ sId: 'shared', name: 'From List', status: 'active' }] })
+      resolvers.published({ isErr: () => false, value: [{ sId: 'shared', name: 'From Published', status: 'active' }] })
+      resolvers.workspace({ isErr: () => false, value: [{ sId: 'shared', name: 'From Workspace', status: 'active' }] })
+      resolvers.all({ isErr: () => false, value: [{ sId: 'shared', name: 'From All', status: 'active' }] })
+
+      const result = await pending
+      expect(result.ok).toBe(true)
+      expect(result.agents).toHaveLength(1)
+      expect(result.agents?.[0]?.name).toBe('From All')
+    })
   })
 
   // Cloudflare is the one provider whose endpoint Métis cannot know: each operator deploys their own

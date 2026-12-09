@@ -30,6 +30,7 @@ import { prepareListenStartWindow, prepareTranscriptOpenWindow } from '../../lib
 import { dropsMeetingStartGrant } from '../../lib/consent'
 import { stopInProgress } from '../../lib/meeting-session'
 import { resolveOrbMood } from '../../lib/bar-pill-orb'
+import { isWindows } from '../../lib/keys'
 import { overlayRestsHidden, overlayShowsSettingsSheet } from '@shared/overlay-chrome'
 import { hiddenFromScreenShare } from '@shared/screen-share-visibility'
 import {
@@ -82,12 +83,15 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
     onBarMinimize, canMinimize, onToggleStealth, onTogglePanel, stealthLocked,
     canTogglePanel, consentObjectionStopped, onDismissConsentObjectionStopped, onConsentObjectionStop,
     submitAskPrompt, coachToolReq: externalCoachToolReq, onClearCoachToolReq,
-    openCoachEdgeTool: externalOpenCoachEdgeTool, openPastMeeting, isMorphing: externalIsMorphing
+    openCoachEdgeTool: externalOpenCoachEdgeTool, openPastMeeting, isMorphing: externalIsMorphing,
+    cancelSpeakToWriteRef
   } = raw as Record<string, any>
   const settings = raw.settings as PublicSettings | null
   const [speakingToWrite, setSpeakingToWrite] = useState<BarSpeakToWriteState>('idle')
   const [speakToWriteMessage, setSpeakToWriteMessage] = useState<string | null>(null)
   const [speakFocusBump, setSpeakFocusBump] = useState(0)
+  const speakingToWriteRef = useRef<BarSpeakToWriteState>(speakingToWrite)
+  speakingToWriteRef.current = speakingToWrite
   const latestInputRef = useRef(typeof input === 'string' ? input : '')
   latestInputRef.current = typeof input === 'string' ? input : ''
   const speakBaseInputRef = useRef<string | null>(null)
@@ -96,6 +100,34 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
   const latestSettingsRef = useRef(settings)
   latestSettingsRef.current = settings
   const speakControllerRef = useRef<BarSpeakToWriteController | null>(null)
+  const barCallbacksRef = useRef({
+    showListeningChrome: Boolean(showListeningChrome),
+    listening: Boolean(listen?.listening),
+    minimized: Boolean(minimized),
+    rightEdgePresentation: Boolean(rightEdgePresentation),
+    view: typeof view === 'string' ? view : '',
+    collapsed: Boolean(collapsed),
+    transcriptShown: Boolean(transcriptShown),
+    toggleListen,
+    toggleTranscript,
+    patch,
+    submit,
+    onBarMinimize
+  })
+  barCallbacksRef.current = {
+    showListeningChrome: Boolean(showListeningChrome),
+    listening: Boolean(listen?.listening),
+    minimized: Boolean(minimized),
+    rightEdgePresentation: Boolean(rightEdgePresentation),
+    view: typeof view === 'string' ? view : '',
+    collapsed: Boolean(collapsed),
+    transcriptShown: Boolean(transcriptShown),
+    toggleListen,
+    toggleTranscript,
+    patch,
+    submit,
+    onBarMinimize
+  }
   const [localCoachToolReq, setLocalCoachToolReq] = useState<CoachEdgeToolRequest | null>(null)
   const localCoachToolSeqRef = useRef(0)
   const coachToolReq = externalCoachToolReq !== undefined ? externalCoachToolReq : localCoachToolReq
@@ -151,7 +183,8 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
     onOpenCoachTool: openCoachEdgeTool,
     onOpenMeeting: (file) => openPastMeeting?.(file),
     onShortcutOpen: () => openSettings?.('shortcuts'),
-    submitAsk: runDeeperAsk
+    submitAsk: runDeeperAsk,
+    buildCommands: false
   })
 
   useEffect(() => {
@@ -161,8 +194,10 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
       getMicDeviceId: () => latestSettingsRef.current?.micDeviceId,
       parakeetFeed: (samples, speaker, startedAt, partial, language) =>
         window.toto.parakeetFeed(samples, speaker, startedAt, partial, language),
-      appleSpeechFeed: (samples, speaker, startedAt, partial) =>
-        window.toto.appleSpeechFeed(samples, speaker, startedAt, partial),
+      appleSpeechFeed: !isWindows
+        ? (samples, speaker, startedAt, partial) =>
+            window.toto.appleSpeechFeed(samples, speaker, startedAt, partial)
+        : undefined,
       whisperSherpaFeed: (samples, speaker, startedAt, partial, language) =>
         window.toto.whisperSherpaFeed(samples, speaker, startedAt, partial, language),
       cohereSherpaFeed: (samples, speaker, startedAt, partial, language) =>
@@ -206,43 +241,69 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
     void speakControllerRef.current?.toggle()
   }, [])
 
-  const handleBarSubmit = useCallback(() => {
-    if (speakingToWrite === 'listening' || speakControllerRef.current?.getState() === 'listening') {
-      speakControllerRef.current?.cancel()
-      speakBaseInputRef.current = null
+  const cancelSpeakToWrite = useCallback((): boolean => {
+    const controllerState = speakControllerRef.current?.getState()
+    const active = speakingToWriteRef.current !== 'idle' || (controllerState !== undefined && controllerState !== 'idle')
+    if (!active) return false
+    speakControllerRef.current?.cancel()
+    speakBaseInputRef.current = null
+    return true
+  }, [])
+
+  useEffect(() => {
+    if (!cancelSpeakToWriteRef) return
+    cancelSpeakToWriteRef.current = cancelSpeakToWrite
+    return () => {
+      if (cancelSpeakToWriteRef.current === cancelSpeakToWrite) cancelSpeakToWriteRef.current = null
     }
-    submit?.()
-  }, [speakingToWrite, submit])
+  }, [cancelSpeakToWrite, cancelSpeakToWriteRef])
+
+  const handleBarSubmit = useCallback(() => {
+    cancelSpeakToWrite()
+    barCallbacksRef.current.submit?.()
+  }, [cancelSpeakToWrite])
 
   const isMorphing = typeof externalIsMorphing === 'boolean' ? externalIsMorphing : circleRestSpring !== 'idle'
 
-  const onBarToggleListen = (): void => {
+  const onBarToggleListen = useCallback((): void => {
+    const cur = barCallbacksRef.current
     prepareListenStartWindow({
-      listening: Boolean(showListeningChrome || listen?.listening),
-      minimized: Boolean(minimized),
-      rightEdgePresentation: Boolean(rightEdgePresentation),
-      view: typeof view === 'string' ? view : '',
+      listening: Boolean(cur.showListeningChrome || cur.listening),
+      minimized: cur.minimized,
+      rightEdgePresentation: cur.rightEdgePresentation,
+      view: cur.view,
       innerHeight: typeof window !== 'undefined' ? window.innerHeight : 0,
       resize: (height) => {
         if (typeof window !== 'undefined') window.toto?.resize?.(height)
       },
       preloadCopilot: () => void preloadView('copilot')
     })
-    toggleListen()
-  }
-  const onBarToggleTranscript = (): void => {
+    cur.toggleListen?.()
+  }, [])
+
+  const onBarToggleTranscript = useCallback((): void => {
+    const cur = barCallbacksRef.current
     prepareTranscriptOpenWindow({
-      transcriptShown: Boolean(view === 'copilot' && !collapsed && transcriptShown),
-      minimized: Boolean(minimized),
-      rightEdgePresentation: Boolean(rightEdgePresentation),
+      transcriptShown: Boolean(cur.view === 'copilot' && !cur.collapsed && cur.transcriptShown),
+      minimized: cur.minimized,
+      rightEdgePresentation: cur.rightEdgePresentation,
       innerHeight: typeof window !== 'undefined' ? window.innerHeight : 0,
       resize: (height) => {
         if (typeof window !== 'undefined') window.toto?.resize?.(height)
       },
       preloadCopilot: () => void preloadView('copilot')
     })
-    toggleTranscript()
-  }
+    cur.toggleTranscript?.()
+  }, [])
+
+  const onHideIt = useCallback((): void => {
+    void barCallbacksRef.current.patch?.({ contentProtection: true })
+  }, [])
+
+  const handleBarMinimize = useCallback((): void => {
+    cancelSpeakToWrite()
+    barCallbacksRef.current.onBarMinimize?.()
+  }, [cancelSpeakToWrite])
   const interactiveTopIslandPill =
     Boolean(overlayPeeked) && !rightEdgeDockVisible && !rightEdgePresentation && !overlayRestsHidden(overlayLayout)
   return (
@@ -348,7 +409,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
         listening={listen.listening}
         stopping={stopInProgress(meetingSessionRef.current)}
         contentProtection={hiddenFromScreenShare(settings?.contentProtection)}
-        onHideIt={() => void patch({ contentProtection: true })}
+        onHideIt={onHideIt}
         onAskDeeper={palette.askDeeperFromCue}
         onEnableMajorMedia={palette.enableMajorMedia}
         requestedTool={coachToolReq}
@@ -486,7 +547,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                 )}
                 onHistory={onBarHistory}
                 onSettings={onBarSettings}
-                onMinimize={onBarMinimize}
+                onMinimize={handleBarMinimize}
                 canMinimize={canMinimize}
                 orbStyle={overlayOrbStyle}
                 orbMood={resolveOrbMood({

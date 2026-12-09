@@ -129,4 +129,27 @@ describe('whisper-tier-ipc', () => {
     expect(removed).toMatchObject({ ok: true })
     expect(h.removeModels).toHaveBeenCalledTimes(1)
   })
+
+  it('blocks whisperSherpaFeed and cohereSherpaFeed under CLOUD_ONLY enterprise profile', async () => {
+    const cohereSherpaTranscribe = vi.fn(async () => 'Cohere hello')
+    const bestInstalledCohere = vi.fn(async () => ({
+      tier: { id: 'cohere-transcribe-2-nano' } as never,
+      files: { encoder: '/c/enc', decoder: '/c/dec', tokens: '/c/tok' }
+    }))
+    const h = setupIpc({
+      getSettings: () => ({
+        asrLanguage: 'auto',
+        speakerId: { enabled: true },
+        enterpriseLive: { managed: true, inferenceMode: 'cloud-only', summaryOnly: false }
+      }),
+      bestInstalledCohere,
+      cohereSherpaTranscribe
+    })
+    const samples = new Float32Array(1600).fill(0.1)
+    expect(await h.handlers.get(IPC.whisperSherpaFeed)!({}, { samples, speaker: 'you' })).toBe('')
+    expect(await h.handlers.get(IPC.cohereSherpaFeed)!({}, { samples, speaker: 'you' })).toBe('')
+    expect(h.whisperSherpaTranscribe).not.toHaveBeenCalled()
+    expect(cohereSherpaTranscribe).not.toHaveBeenCalled()
+    expect(bestInstalledCohere).not.toHaveBeenCalled()
+  })
 })

@@ -193,6 +193,38 @@ describe('CoachEdgePublisher', () => {
     onActCb!('nudge-now')
     expect(nudgeNow).toHaveBeenCalledOnce()
   })
+
+  it('dedupes publish IPC calls when re-rendered with an identical coach view', async () => {
+    const publish = vi.fn(async () => undefined)
+    vi.stubGlobal('window', {
+      toto: {
+        coachEdge: { publish, onAct: () => () => undefined },
+        liveCoach: {}
+      }
+    })
+    const Harness = ({ listening }: { listening: boolean }): null => {
+      CoachEdgeLivePublisher({
+        coach: { ...coach },
+        listening,
+        stopping: false,
+        contentProtection: true,
+        onHideIt: vi.fn()
+      })
+      return null
+    }
+    mounted = mountComponent(Harness, { listening: false })
+    await mounted.settle()
+    const initialCalls = publish.mock.calls.length
+    expect(initialCalls).toBe(1)
+
+    mounted.update({ listening: false })
+    await mounted.settle()
+    expect(publish.mock.calls.length).toBe(1)
+
+    mounted.update({ listening: true })
+    await mounted.settle()
+    expect(publish.mock.calls.length).toBe(2)
+  })
 })
 
 const TSX = String.fromCharCode(46, 116, 115, 120)

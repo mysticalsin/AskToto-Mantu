@@ -136,11 +136,20 @@ export function dispatchCohereSherpaWindow(opts: {
   clearProvisional: () => void
   dropProvisionalSpeaker: (speaker: Speaker) => void
   commitLine: (text: string, speaker: Speaker, name?: string, partial?: boolean) => number | null
+  settleWarming?: (
+    committedAt: number | null,
+    speakerName: string | undefined,
+    echoed: boolean,
+    res: unknown
+  ) => void
+  onSuccess?: () => void
+  onFailure?: (error: unknown) => void
   setBusy: (busy: boolean) => void
   pump: () => void
 }): void {
   const toto = getCohereBridge()
   if (!toto?.cohereSherpaFeed) {
+    opts.clearProvisional()
     opts.setBusy(false)
     return
   }
@@ -153,16 +162,19 @@ export function dispatchCohereSherpaWindow(opts: {
     .then((res) => {
       if (opts.currentEpoch() !== opts.jobEpoch) return
       opts.clearProvisional()
+      opts.onSuccess?.()
       const text = typeof res === 'string' ? res : res.text
       const speakerName = typeof res === 'string' ? undefined : res.name
       if (typeof res !== 'string') rememberFeedVoice(res)
       const echoed = typeof res !== 'string' && res.echo === true
       if (echoed) opts.dropProvisionalSpeaker(opts.speaker)
-      if (text !== '') opts.commitLine(text, opts.speaker, speakerName, !!opts.partial)
+      const committedAt = text !== '' ? opts.commitLine(text, opts.speaker, speakerName, !!opts.partial) : null
+      opts.settleWarming?.(committedAt, speakerName, echoed, res)
     })
     .catch((err) => {
       if (opts.currentEpoch() !== opts.jobEpoch) return
       console.warn('[listen] cohere sherpa window failed:', (err as Error)?.message)
+      opts.onFailure?.(err)
     })
     .finally(() => {
       if (timer) clearTimeout(timer)

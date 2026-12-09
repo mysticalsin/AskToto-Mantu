@@ -1,7 +1,11 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { buildSpeechHardwareDefaults, SpeechModelCatalog } from './SpeechModelCatalog'
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 describe('SpeechModelCatalog', () => {
   it('picks hardware-matched defaults for high-spec and low-end devices', () => {
@@ -87,5 +91,37 @@ describe('SpeechModelCatalog', () => {
     expect(html).not.toMatch(/data-speech-engine-option="whisper"[^>]*disabled=""/)
     expect(html).toContain('Mistral Voxtral Realtime 4B')
     expect(html).toContain('Superwhisper S1-mini')
+  })
+
+  it('fails closed on 0 GB or unverified hardware when the preload bridge is present', () => {
+    const unknownHw = buildSpeechHardwareDefaults({ ramGB: 0, cpuCores: 0, windows: false })
+    expect(unknownHw.voxtralEligible).toBe(false)
+    expect(unknownHw.recommendedAudioModel).toBe('superwhisper-s1-mini')
+    expect(unknownHw.whisperLabel).toBe('Whisper Base')
+
+    vi.stubGlobal('window', {
+      toto: { whisperTierState: async () => ({ status: 'unavailable', available: false, ramGB: 0, cpuCores: 0 }) }
+    })
+    const html = renderToStaticMarkup(
+      createElement(SpeechModelCatalog, {
+        settings: {
+          asrEngine: 'parakeet',
+          asrQuality: 'best',
+          managedKeys: [],
+          localLlm: {
+            enabled: false,
+            modelId: 'superwhisper-s1-mini',
+            useFor: { suggest: false, summary: false },
+            fallback: false
+          }
+        },
+        patch: () => undefined,
+        platformWindows: false
+      })
+    )
+    expect(html).toMatch(/data-speech-engine-option="cohere"[^>]*disabled=""/)
+    expect(html).toMatch(/data-audio-model-option="mistral-voxtral-4b"[^>]*disabled=""/)
+    expect(html).not.toMatch(/data-speech-engine-option="parakeet"[^>]*disabled=""/)
+    expect(html).not.toMatch(/data-audio-model-option="superwhisper-s1-mini"[^>]*disabled=""/)
   })
 })

@@ -3,6 +3,7 @@
  * Kept separate from src/main/ipc/asr-feed-ipc.ts to preserve exact handler ordering contracts.
  */
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
+import { assertCloudOnlyAllowsEngine, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { IPC } from '@shared/ipc'
 import { isAnonymousSpeakerName } from '@shared/speaker-screen-names'
 import { isSessionSpeakerLabel, systemSpeakerFeed } from '@shared/speaker-names'
@@ -31,6 +32,7 @@ interface SpeakerLabel {
 interface WhisperTierSettings {
   asrLanguage?: string
   speakerId?: { enabled?: boolean }
+  enterpriseLive?: unknown
 }
 
 export interface WhisperTierIpcDependencies {
@@ -243,6 +245,10 @@ export function registerWhisperTierIpc(deps: WhisperTierIpcDependencies): void {
     const p = payload as WhisperFeedPayload
     if (!(p?.samples instanceof Float32Array)) return ''
     if (p.samples.length > MAX_SAMPLES) return ''
+    const settings = getSettings()
+    if (!assertCloudOnlyAllowsEngine(resolveEnterpriseLiveProfile(settings.enterpriseLive ?? {}), engine).ok) {
+      return ''
+    }
     const resolved =
       engine === 'cohere'
         ? bestInstalledCohere
@@ -253,7 +259,6 @@ export function registerWhisperTierIpc(deps: WhisperTierIpcDependencies): void {
     const speakerKey = captureLiveSpeakerKey(p.startedAt)
     const partial = p.partial === true
     const labeling = !partial && p.speaker === 'them'
-    const settings = getSettings()
     const language = typeof p.language === 'string' && p.language.trim() ? p.language : settings.asrLanguage
     const decode =
       engine === 'cohere'

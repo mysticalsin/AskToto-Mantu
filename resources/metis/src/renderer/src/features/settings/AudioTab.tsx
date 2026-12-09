@@ -12,7 +12,7 @@ import { ctl } from '../../ui/ctl'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
-import { AsrModelRow } from './AiSection'
+import { AsrModelRow } from './WhisperQualityRow'
 import type { OptionalComponentsBridge } from './OptionalComponentsSection'
 import type { SpeechPackBridge } from './SpeechPackSection'
 import { OnDeviceSpeechSettings } from './OnDeviceSpeechSettings'
@@ -288,9 +288,12 @@ export function AudioTab({
   const [parakeetAddonError, setParakeetAddonError] = useState<string | null>(null)
   useEffect(() => {
     let cancelled = false
-    void window.toto.parakeetStatus().then((st) => {
-      if (!cancelled) setParakeetAddonError(st.addonError)
-    })
+    void window.toto
+      .parakeetStatus()
+      .then((st) => {
+        if (!cancelled) setParakeetAddonError(st.addonError)
+      })
+      .catch(() => {})
     return () => {
       cancelled = true
     }
@@ -398,12 +401,12 @@ export function AudioTab({
             Spoken language
             <FieldHint text={[
                     'The language your meetings usually start in. Whisper decodes in this language and',
-                    'follows automatically if the conversation switches mid-meeting; Apple Speech uses it as',
-                    'its recognizer language; Parakeet always auto-detects; cloud STT (Nova-3) maps Auto to',
-                    'multilingual detect for French, English, Spanish, Portuguese, and Italian (and more),',
-                    'pins sticky when speech settles, and follows mid-meeting switches. Explicit French still',
-                    'prefers fr-CA. Applies immediately, even during a live meeting. Auto = detect from',
-                    'speech.'
+                    'follows automatically if the conversation switches mid-meeting; Cohere Transcribe 2',
+                    'uses it across its 14 supported languages; Apple Speech uses it as its recognizer',
+                    'language; Parakeet always auto-detects; cloud STT (Nova-3) maps Auto to multilingual',
+                    'detect for French, English, Spanish, Portuguese, and Italian (and more), pins sticky',
+                    'when speech settles, and follows mid-meeting switches. Explicit French still prefers',
+                    'fr-CA. Applies immediately, even during a live meeting. Auto = detect from speech.'
                   ].join(' ')}>
               <Info
                 size={12}

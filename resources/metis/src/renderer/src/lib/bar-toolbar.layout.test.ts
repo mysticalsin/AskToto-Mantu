@@ -111,7 +111,7 @@ describe('Bar toolbar reserved boxes (production overlay width)', () => {
     })
     expect(BAR_OVERLAY_WIDTH_PX).toBe(880)
     expect(transcriptCopy).toBe(true)
-    expect(children.map((c) => c.name)).toEqual(['mark', 'tools', 'timer', 'transcript', 'orb', 'chevron'])
+    expect(children.map((c) => c.name)).toEqual(['mark', 'tools', 'timer', 'transcript', 'orb'])
     expect(children.map((c) => c.name)).not.toContain('new-meeting')
 
     const measured = children.map((child) => child.getBoundingClientRect())
@@ -129,7 +129,7 @@ describe('Bar toolbar reserved boxes (production overlay width)', () => {
 
   it('idle History + orb do not clip the locked M and have no timer', () => {
     const { children, rects } = layoutToolbarRow({ listening: false, overlayWidth: BAR_OVERLAY_WIDTH_PX })
-    expect(children.map((c) => c.name)).toEqual(['mark', 'tools', 'history', 'orb', 'chevron'])
+    expect(children.map((c) => c.name)).toEqual(['mark', 'tools', 'history', 'orb'])
     expect(overlappingPairs(children.map((c) => c.getBoundingClientRect()))).toEqual([])
     const byName = named(rects)
     expect(byName.mark.width).toBe(30)
@@ -139,11 +139,11 @@ describe('Bar toolbar reserved boxes (production overlay width)', () => {
   })
 
   it('drops Transcript copy before any slot may overlap, and refuses a row that still cannot fit', () => {
-    const tight = layoutToolbarRow({ listening: true, overlayWidth: 388 })
+    const tight = layoutToolbarRow({ listening: true, overlayWidth: 346 })
     expect(tight.transcriptCopy).toBe(false)
     expect(overlappingPairs(tight.rects)).toEqual([])
 
-    const exact = layoutToolbarRow({ listening: true, overlayWidth: 313 })
+    const exact = layoutToolbarRow({ listening: true, overlayWidth: 271 })
     expect(exact.transcriptCopy).toBe(false)
     expect(exact.rects.find((rect) => rect.name === 'tools')?.width).toBe(0)
     expect(overlappingPairs(exact.rects)).toEqual([])
@@ -207,7 +207,6 @@ describe('listening toolbar fixture at production overlay width', () => {
           (node.hasAttribute('data-bar-listen-timer') && 'timer') ||
           (node.hasAttribute('data-bar-transcript') && 'transcript') ||
           (node.hasAttribute('data-bar-pill-orb') && 'orb') ||
-          (node.hasAttribute('data-bar-chevron') && 'chevron') ||
           'unknown'
         return { name, left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }
       })
@@ -216,11 +215,10 @@ describe('listening toolbar fixture at production overlay width', () => {
       '[data-bar-tools]',
       '[data-bar-listen-timer]',
       '[data-bar-transcript]',
-      '[data-bar-pill-orb]',
-      '[data-bar-chevron]'
+      '[data-bar-pill-orb]'
     ].join(','))
 
-    expect(measured.map((m) => m.name)).toEqual(['mark', 'tools', 'timer', 'transcript', 'orb', 'chevron'])
+    expect(measured.map((m) => m.name)).toEqual(['mark', 'tools', 'timer', 'transcript', 'orb'])
     expect(measured.every((m) => m.width > 0 && m.height > 0)).toBe(true)
 
     const hits: Array<[string, string]> = []

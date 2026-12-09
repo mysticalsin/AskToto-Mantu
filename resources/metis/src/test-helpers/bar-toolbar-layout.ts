@@ -20,7 +20,6 @@ export const BAR_TOOLBAR_TIMER_MIN_PX = 96
 export const BAR_TOOLBAR_TRANSCRIPT_MIN_PX = 108
 export const BAR_TOOLBAR_TRANSCRIPT_ICON_PX = 32
 export const BAR_TOOLBAR_ORB_PX = 41
-export const BAR_TOOLBAR_CHEVRON_PX = 36
 export const BAR_TOOLBAR_HISTORY_MIN_PX = 88
 
 export type ToolbarRect = {
@@ -79,13 +78,7 @@ export function overlappingPairs(rects: ToolbarRect[]): Array<[string, string]> 
 
 function actionsWidth(listening: boolean, transcriptCopy: boolean): number {
   if (!listening) {
-    return (
-      BAR_TOOLBAR_HISTORY_MIN_PX +
-      BAR_TOOLBAR_ACTIONS_GAP_PX +
-      BAR_TOOLBAR_ORB_PX +
-      BAR_TOOLBAR_ACTIONS_GAP_PX +
-      BAR_TOOLBAR_CHEVRON_PX
-    )
+    return BAR_TOOLBAR_HISTORY_MIN_PX + BAR_TOOLBAR_ACTIONS_GAP_PX + BAR_TOOLBAR_ORB_PX
   }
   const transcript = transcriptCopy ? BAR_TOOLBAR_TRANSCRIPT_MIN_PX : BAR_TOOLBAR_TRANSCRIPT_ICON_PX
   return (
@@ -93,9 +86,7 @@ function actionsWidth(listening: boolean, transcriptCopy: boolean): number {
     BAR_TOOLBAR_ACTIONS_GAP_PX +
     transcript +
     BAR_TOOLBAR_ACTIONS_GAP_PX +
-    BAR_TOOLBAR_ORB_PX +
-    BAR_TOOLBAR_ACTIONS_GAP_PX +
-    BAR_TOOLBAR_CHEVRON_PX
+    BAR_TOOLBAR_ORB_PX
   )
 }
 
@@ -151,8 +142,6 @@ export function layoutToolbarRow(opts: { listening: boolean; overlayWidth?: numb
   }
 
   rects.push(box('orb', x, BAR_TOOLBAR_ORB_PX, BAR_TOOLBAR_ORB_PX))
-  x += BAR_TOOLBAR_ORB_PX + BAR_TOOLBAR_ACTIONS_GAP_PX
-  rects.push(box('chevron', x, BAR_TOOLBAR_CHEVRON_PX))
 
   return {
     transcriptCopy,
@@ -170,8 +159,7 @@ export const TOOLBAR_MEASURE_SELECTOR = [
   '[data-bar-listen-timer]',
   '[data-bar-transcript]',
   '[data-bar-history]',
-  '[data-bar-pill-orb]',
-  '[data-bar-chevron]'
+  '[data-bar-pill-orb]'
 ].join(',')
 
 export type MeasuredToolbarChild = {
@@ -197,7 +185,6 @@ export function measureToolbarChildren(root: ParentNode): MeasuredToolbarChild[]
       (el.getAttribute('data-bar-transcript') !== null && 'transcript') ||
       (el.getAttribute('data-bar-history') !== null && 'history') ||
       (el.getAttribute('data-bar-pill-orb') !== null && 'orb') ||
-      (el.getAttribute('data-bar-chevron') !== null && 'chevron') ||
       el.getAttribute('data-bar-slot') ||
       el.tagName.toLowerCase()
     return {
@@ -288,14 +275,6 @@ export function listeningToolbarFixtureHtml(overlayWidth = BAR_OVERLAY_WIDTH_PX)
     border: 0;
     background: #2a2a36;
   }
-  .aw-toolbar__chevron {
-    flex: 0 0 ${BAR_TOOLBAR_CHEVRON_PX}px;
-    width: ${BAR_TOOLBAR_CHEVRON_PX}px;
-    height: 32px;
-    border: 0;
-    background: transparent;
-    color: #888;
-  }
   @container aw-toolbar (max-width: 720px) {
     .aw-toolbar__transcript-copy { display: none; }
   }
@@ -321,7 +300,6 @@ export function listeningToolbarFixtureHtml(overlayWidth = BAR_OVERLAY_WIDTH_PX)
         <span class="aw-toolbar__transcript-copy">Transcript</span>
       </button>
       <button type="button" class="aw-orb" data-bar-pill-orb aria-label="Minimize to the orb"></button>
-      <button type="button" class="aw-toolbar__chevron" data-bar-chevron aria-label="Expand">⌃</button>
     </div>
   </div>
 </body></html>`

@@ -588,4 +588,49 @@ describe('coach edge window first show and display changes (F11)', () => {
     handle.dispose()
     expect(win.destroyed).toBe(true)
   })
+
+  it('disables click-through on open, restores click-through on shut, stamps openRequestSeq before loading finishes, and unsubscribes display listener on dispose', () => {
+    const unsubscribeDisplay = vi.fn()
+    let local!: Handler
+    const handle = registerCoachEdgeIpc({
+      ipcMain: { handle: vi.fn((_c: string, fn: Handler) => void (local = fn)), removeHandler: vi.fn() } as never,
+      authorizeSender: vi.fn() as never,
+      display: {
+        current: () => BUILT_IN as never,
+        displayFor: () => BUILT_IN as never,
+        onChange: () => unsubscribeDisplay
+      }
+    })
+
+    local(overlayEvent, 'state', live)
+    const win = created.at(-1)!
+    // Simulate window still loading when programmatic open arrives.
+    let loading = true
+    win.webContents.isLoading = () => loading
+    win.sent.length = 0
+
+    local(overlayEvent, 'open', 400)
+    expect(win.ignore.at(-1)).toBe(false)
+    expect(win.sent).toHaveLength(0)
+
+    // did-finish-load delivers latest with openRequestSeq already stamped.
+    loading = false
+    const finishLoad = win.webContents.on.mock.calls.find(([ev]) => ev === 'did-finish-load')?.[1] as (() => void) | undefined
+    expect(finishLoad).toEqual(expect.any(Function))
+    finishLoad?.()
+    expect(win.sent.at(-1)).toEqual([COACH_EDGE_STATE, expect.objectContaining({ openRequestSeq: 1 })])
+
+    // Shut restores click-through with mouse-move forwarding.
+    const edge = { sender: win.webContents }
+    local(edge, 'shut', undefined)
+    expect(win.ignore.at(-1)).toBe(true)
+    expect(win.forwarded).toBe(true)
+
+    // Edge-initiated open also disables click-through.
+    local(edge, 'open', 360)
+    expect(win.ignore.at(-1)).toBe(false)
+
+    handle.dispose()
+    expect(unsubscribeDisplay).toHaveBeenCalledOnce()
+  })
 })

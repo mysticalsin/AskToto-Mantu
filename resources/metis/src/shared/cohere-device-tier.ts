@@ -54,6 +54,7 @@ export type CohereIsoLanguage =
 
 export interface CohereHardwareDecision {
   eligible: boolean
+  eligibleForRuntime: boolean
   recommended: boolean
   tierId: CohereDeviceTierId
   spec: CohereDeviceTierSpec
@@ -191,6 +192,10 @@ export function evaluateCohereHardware(specs: CohereDeviceHardwareSpecs): Cohere
       : null
 
   const spec = COHERE_DEVICE_TIERS['cohere-transcribe-2-nano']
+  const eligibleForRuntime =
+    ramGB >= COHERE_MIN_RAM_GB &&
+    cpuCores >= COHERE_MIN_CORES &&
+    avail >= COHERE_RUNTIME_FLOOR_BYTES
   const eligible =
     ramGB >= COHERE_MIN_RAM_GB &&
     cpuCores >= COHERE_MIN_CORES &&
@@ -198,8 +203,10 @@ export function evaluateCohereHardware(specs: CohereDeviceHardwareSpecs): Cohere
     (freeDisk === null || freeDisk >= COHERE_MIN_DISK_BYTES)
 
   const highSpec = eligible && ramGB >= COHERE_HIGH_SPEC_MIN_RAM_GB && cpuCores >= COHERE_HIGH_SPEC_MIN_CORES
+  const highSpecRuntime =
+    eligibleForRuntime && ramGB >= COHERE_HIGH_SPEC_MIN_RAM_GB && cpuCores >= COHERE_HIGH_SPEC_MIN_CORES
   const baseThreads = listeningAsrThreads(cpuCores, ramGB)
-  const threads = highSpec ? Math.min(4, Math.max(2, baseThreads)) : Math.min(2, Math.max(1, baseThreads))
+  const threads = highSpecRuntime ? Math.min(4, Math.max(2, baseThreads)) : Math.min(2, Math.max(1, baseThreads))
 
   const reason = eligible
     ? highSpec
@@ -213,6 +220,7 @@ export function evaluateCohereHardware(specs: CohereDeviceHardwareSpecs): Cohere
 
   return {
     eligible,
+    eligibleForRuntime,
     recommended: highSpec,
     tierId: spec.id,
     spec,

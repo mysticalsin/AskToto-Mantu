@@ -1,6 +1,6 @@
-import type { App, IpcMain } from 'electron'
+import { net, type App, type IpcMain } from 'electron'
 import { policyCapabilityFor } from '@shared/capability-router'
-import type { IntelTestReply } from '@shared/live-coach/company-intel'
+import type { IntelBrief, IntelTestReply } from '@shared/live-coach/company-intel'
 import type { BriefService } from '../features/live-coach/brief-service'
 import { readSavedBrainConnection } from '../features/brain-connections/read-live'
 import { createCoachSources } from '../features/live-coach/coach-sources'
@@ -30,10 +30,12 @@ import { registerLiveCoachIpc } from '../ipc/live-coach-ipc'
 import { createProductionCoachContext } from '../features/live-coach/meeting-context-wiring'
 import { createIntelPipeline } from '../features/company-intel/pipeline'
 import { adminIntelContact } from '../features/company-intel/contact'
-import { enrichBriefWithPrepDossier } from '../features/company-intel/prep-dossier'
+import { enrichBriefWithPrepDossier, findLocalMemoryContext } from '../features/company-intel/prep-dossier'
 import { findExistingMantuCompassResearch } from '../features/company-intel/dust-compass-lookup'
 import { createCompanyIntel, type CompanyIntel } from '../features/company-intel/service'
-import { adminManagedContent } from '../store'
+import { adminManagedContent, getEgressAllowlist } from '../store'
+import { getSettingsObservationEpoch } from '../settings-observation'
+import { hostAllowed, requestHostname } from '../net/egress-policy'
 import { createIntelSummarise } from '../features/company-intel/summarise'
 import { runTranscriptCompletion } from '../import-recap'
 import { resolveMeetingsFolder } from '../infra/storage/paths'
@@ -74,6 +76,29 @@ export interface LiveCoachWiringDeps {
   brief?: BriefService
   /** Test seam: monotonic clock for the on-device screen-term budget (defaults to performance.now). */
   screenClock?: () => number
+}
+
+const PREP_DOSSIER_CACHE_TTL_MS = 10 * 60_000
+const PREP_DOSSIER_CACHE_MAX = 24
+
+function normalizePrepCompany(company: string): string {
+  return company.trim().toLowerCase().replace(/\s+/g, ' ')
+}
+
+function compassEgressFetch(): typeof fetch {
+  return ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const host = requestHostname(input)
+    let allow: string[] | null = null
+    try {
+      allow = getEgressAllowlist()
+    } catch {
+      allow = null
+    }
+    if (!host || !hostAllowed(host, allow)) {
+      return Promise.reject(new Error(`Blocked by egressAllowlist: ${host ?? 'unknown'}`))
+    }
+    return (net?.fetch ? net.fetch(input as string, init as never) : fetch(input, init)) as ReturnType<typeof fetch>
+  }) as typeof fetch
 }
 
 /**
@@ -135,11 +160,22 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
     }
   })
   let lastContextWarmKey: string | null = null
+  const prepDossierCache = new Map<
+    string,
+    { companyKey: string; generatedAtMs: number; settingsEpoch: number; atMs: number; brief: IntelBrief }
+  >()
+  const clearPrepDossierCache = (): void => {
+    prepDossierCache.clear()
+  }
+  const resetIntelAndDossierCache = (): void => {
+    clearPrepDossierCache()
+    intel.reset()
+  }
   // What was fetched for a meeting does not outlive it: the owner signing out or changing, or that call ending.
   host.ownerSession.onRevoked?.((_ref, reason) => {
     if (reason === 'sign-out' || reason === 'auth-changed') {
       lastContextWarmKey = null
-      intel.reset()
+      resetIntelAndDossierCache()
       revokeCoachSurface()
       coachContext.reset()
     }
@@ -275,8 +311,43 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
     cues: (request) => intel.cues(request),
     held: () => intel.held(),
     test: async (company): Promise<IntelTestReply> => {
-      const reply = await intel.test(company)
-      if (reply.kind === 'off' || reply.kind === 'unclear') return reply
+      const cleanCompany = company.trim()
+      if (cleanCompany.length < 2) return intel.test(company)
+
+      const companyKey = normalizePrepCompany(cleanCompany)
+      const settingsEpoch = getSettingsObservationEpoch()
+      const nowMs = Date.now()
+      const findFreshCached = (generatedAtMs: number): IntelBrief | null => {
+        const key = `${companyKey}|${generatedAtMs}|${settingsEpoch}`
+        const hit = prepDossierCache.get(key)
+        if (!hit) return null
+        if (nowMs - hit.atMs >= PREP_DOSSIER_CACHE_TTL_MS) {
+          prepDossierCache.delete(key)
+          return null
+        }
+        return hit.brief
+      }
+      const hasWarmCandidate = (): boolean => {
+        for (const [k, entry] of prepDossierCache) {
+          if (nowMs - entry.atMs >= PREP_DOSSIER_CACHE_TTL_MS) {
+            prepDossierCache.delete(k)
+            continue
+          }
+          if (entry.companyKey === companyKey && entry.settingsEpoch === settingsEpoch) return true
+        }
+        return false
+      }
+      const rememberCached = (generatedAtMs: number, brief: IntelBrief): void => {
+        const key = `${companyKey}|${generatedAtMs}|${settingsEpoch}`
+        prepDossierCache.delete(key)
+        prepDossierCache.set(key, { companyKey, generatedAtMs, settingsEpoch, atMs: Date.now(), brief })
+        while (prepDossierCache.size > PREP_DOSSIER_CACHE_MAX) {
+          const oldest = prepDossierCache.keys().next().value
+          if (oldest === undefined) break
+          prepDossierCache.delete(oldest)
+        }
+      }
+
       const callDeps = deps.providerDeps()
       const settings = (() => {
         try {
@@ -333,6 +404,7 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
           return undefined
         }
       })()
+      const fetchImpl = compassEgressFetch()
       const mantuCompassLookup = (() => {
         const workspaceId = settings?.dustWorkspaceId?.trim() ?? ''
         const apiKey = callDeps?.getApiKey?.('dust')?.trim() ?? ''
@@ -341,19 +413,55 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
           findExistingMantuCompassResearch(target, {
             workspaceId,
             apiKey,
-            baseUrl: settings?.dustBaseUrl
+            baseUrl: settings?.dustBaseUrl,
+            fetchImpl
           })
       })()
+
+      // Fast path: when a warm PrepDossier entry already exists for this (company, settingsEpoch), check
+      // intel.test(company) first (hits 6h pipeline cache in <1ms) and return the cached dossier immediately
+      // without repeating disk scans, Dust GETs, or LLM refinement.
+      let reply: IntelTestReply
+      let localMemory: Awaited<ReturnType<typeof findLocalMemoryContext>>
+      let compassHit: Awaited<ReturnType<typeof findExistingMantuCompassResearch>>
+      if (hasWarmCandidate()) {
+        reply = await intel.test(company)
+        if (reply.kind === 'unclear') return reply
+        const briefGenMs = reply.kind === 'ready' ? (reply.brief?.generatedAtMs ?? 0) : 0
+        const cached = findFreshCached(briefGenMs)
+        if (cached) {
+          return {
+            kind: 'ready',
+            brief: cached,
+            ...(reply.needsContact ? { needsContact: true } : {})
+          }
+        }
+        ;[localMemory, compassHit] = await Promise.all([
+          findLocalMemoryContext({ company: cleanCompany, meetingsRoot, brainSearch }).catch(() => []),
+          mantuCompassLookup ? mantuCompassLookup(cleanCompany).catch(() => null) : Promise.resolve(null)
+        ])
+      } else {
+        // Cold path: overlap public intel, local Second Brain / meetings, and MantuCompass Dust lookup in parallel.
+        ;[reply, localMemory, compassHit] = await Promise.all([
+          intel.test(company),
+          findLocalMemoryContext({ company: cleanCompany, meetingsRoot, brainSearch }).catch(() => []),
+          mantuCompassLookup ? mantuCompassLookup(cleanCompany).catch(() => null) : Promise.resolve(null)
+        ])
+        if (reply.kind === 'unclear') return reply
+      }
+
+      const briefGenMs = reply.kind === 'ready' ? (reply.brief?.generatedAtMs ?? 0) : 0
       try {
+        // Even when major-media intel is 'off', enrich if MantuCompass or local Second Brain / past meetings found context.
         const enriched = await enrichBriefWithPrepDossier({
           company,
           brief: reply.kind === 'ready' ? reply.brief : null,
-          meetingsRoot,
-          brainSearch,
-          ...(mantuCompassLookup ? { mantuCompassLookup } : {}),
+          preloadedLocalMemory: localMemory,
+          preloadedCompassHit: compassHit,
           ...(askFastLlm ? { askFastLlm } : {})
         })
         if (enriched) {
+          rememberCached(briefGenMs, enriched)
           return {
             kind: 'ready',
             brief: enriched,

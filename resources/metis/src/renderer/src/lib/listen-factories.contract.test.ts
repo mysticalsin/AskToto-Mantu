@@ -83,7 +83,7 @@ describe('listen factories stay imported by listen.ts and do not import each oth
     expect(listen).not.toContain('sys = await acquireLoopback(myEpoch)')
     expect(listen).toContain('const SR = 16000')
     expect(listen).toContain("quality: 'best' | 'fast' = 'best'")
-    expect(listen).toContain("engine: 'whisper' | 'parakeet' | 'apple' | 'cloud' = 'parakeet'")
+    expect(listen).toContain("engine: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud' = 'parakeet'")
   })
 })
 

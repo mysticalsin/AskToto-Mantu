@@ -25,6 +25,8 @@ export const BAR_SPEAK_MAX_SECONDS = 30
 export const BAR_SPEAK_MAX_SAMPLES = BAR_SPEAK_TARGET_SAMPLE_RATE * BAR_SPEAK_MAX_SECONDS
 export const BAR_SPEAK_MAX_DURATION_MS = BAR_SPEAK_MAX_SECONDS * 1000
 const DEFAULT_ERROR_RESET_MS = 2500
+const PARTIAL_DECODE_TIMEOUT_MS = 8_000
+const FINAL_DECODE_TIMEOUT_MS = 15_000
 
 export type SpeakFeedReply =
   | string
@@ -183,6 +185,23 @@ function stopMediaTracks(stream: BarSpeakMediaStream | null): void {
   }
 }
 
+function disconnectNode(node: BarSpeakAudioNode | null): void {
+  if (!node) return
+  try {
+    node.disconnect?.()
+  } catch {
+    /* ignore */
+  }
+}
+
+function closeAudioContext(ctx: BarSpeakAudioContext): void {
+  try {
+    void Promise.resolve(ctx.close()).catch(() => undefined)
+  } catch {
+    /* ignore close errors */
+  }
+}
+
 function defaultGetUserMedia(constraints: MediaStreamConstraints): Promise<BarSpeakMediaStream> {
   if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
     return Promise.reject(new Error('Microphone access is unavailable in this environment.'))
@@ -243,6 +262,7 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
   let partialTimer: ReturnType<typeof setTimeout> | null = null
   let retryTimer: ReturnType<typeof setTimeout> | null = null
   let resolveRetryWait: (() => void) | null = null
+  let abortDecode: (() => void) | null = null
   let lastPartialDecodedSamples = 0
   let lastPartialText = ''
 
@@ -288,6 +308,7 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
 
   const clearTimers = (): void => {
     clearRetryTimer()
+    abortDecode?.()
     if (autoStopTimer !== null) {
       clearTimer(autoStopTimer)
       autoStopTimer = null
@@ -336,31 +357,13 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
     if (phase.kind === 'starting') {
       phase.abort.abort()
     }
-    if (processorNode) {
-      processorNode.onaudioprocess = null
-      try {
-        processorNode.disconnect?.()
-      } catch {
-        /* ignore */
-      }
-      processorNode = null
-    }
-    if (sinkNode) {
-      try {
-        sinkNode.disconnect?.()
-      } catch {
-        /* ignore */
-      }
-      sinkNode = null
-    }
-    if (sourceNode) {
-      try {
-        sourceNode.disconnect?.()
-      } catch {
-        /* ignore */
-      }
-      sourceNode = null
-    }
+    if (processorNode) processorNode.onaudioprocess = null
+    disconnectNode(processorNode)
+    processorNode = null
+    disconnectNode(sinkNode)
+    sinkNode = null
+    disconnectNode(sourceNode)
+    sourceNode = null
     stopMediaTracks(stream)
     stream = null
     if (unsubRevoke) {
@@ -383,14 +386,7 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
     if (audioCtx) {
       const ctxToClose = audioCtx
       audioCtx = null
-      try {
-        const closed = ctxToClose.close()
-        if (closed && typeof (closed as Promise<void>).catch === 'function') {
-          void (closed as Promise<void>).catch(() => undefined)
-        }
-      } catch {
-        /* ignore close errors */
-      }
+      closeAudioContext(ctxToClose)
     }
   }
 
@@ -495,11 +491,7 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
         if (phase.kind === 'starting' && phase.runId === currentRun) phase = { kind: 'idle' }
         stopMediaTracks(acquiredStream)
         if (acquiredAdmission) void Promise.resolve(acquiredAdmission.release()).catch(() => undefined)
-        try {
-          void ctx.close()
-        } catch {
-          /* ignore */
-        }
+        closeAudioContext(ctx)
         return
       }
       const src = ctx.createMediaStreamSource(acquiredStream)
@@ -566,13 +558,7 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
         }
       }, maxDurationMs)
     } catch {
-      if (createdCtx && createdCtx !== audioCtx) {
-        try {
-          void createdCtx.close()
-        } catch {
-          /* ignore */
-        }
-      }
+      if (createdCtx && createdCtx !== audioCtx) closeAudioContext(createdCtx)
       stopMediaTracks(acquiredStream)
       if (acquiredAdmission && acquiredAdmission !== admission) {
         void Promise.resolve(acquiredAdmission.release()).catch(() => undefined)
@@ -627,9 +613,32 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
 
     let text = ''
     let hadError = false
+    const timeoutMs = partial ? PARTIAL_DECODE_TIMEOUT_MS : FINAL_DECODE_TIMEOUT_MS
+    const runBounded = (run: () => Promise<SpeakFeedReply>): Promise<SpeakFeedReply> =>
+      new Promise<SpeakFeedReply>((resolve, reject) => {
+        let settled = false
+        const finish = (cb: () => void): void => {
+          if (settled) return
+          settled = true
+          clearTimer(timer)
+          if (abortDecode === onAbort) abortDecode = null
+          cb()
+        }
+        const onAbort = (): void => finish(() => reject(new Error('Speech decode cancelled.')))
+        const timer = setTimer(() => finish(() => reject(new Error('Speech decode timed out.'))), timeoutMs)
+        abortDecode = onAbort
+        try {
+          run().then(
+            (v) => finish(() => resolve(v)),
+            (e) => finish(() => reject(e))
+          )
+        } catch (e) {
+          finish(() => reject(e))
+        }
+      })
     for (const engine of ordered) {
       try {
-        const reply = await engine.run()
+        const reply = await runBounded(engine.run)
         if (isDisposed() || currentRun !== runId) return { text: '', hadError: false, unavailable: false }
         const candidate = extractSpeakFeedText(reply)
         if (candidate) {
@@ -638,6 +647,7 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
         }
         if (reply !== null && typeof reply === 'object') break
       } catch {
+        if (isDisposed() || currentRun !== runId) return { text: '', hadError: false, unavailable: false }
         hadError = true
       }
     }
@@ -736,11 +746,11 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
   }
 
   const toggle = async (): Promise<void> => {
-    if (phase.kind === 'disposed' || phase.kind === 'transcribing') return
+    if (phase.kind === 'disposed') return
     if (phase.kind === 'listening') {
       await stop()
-    } else if (phase.kind === 'starting') {
-      // Second click while getUserMedia/AudioContext is still opening cancels instead of re-arming.
+    } else if (phase.kind === 'starting' || phase.kind === 'transcribing') {
+      // Second click while mic is still opening or speech is transcribing cancels cleanly.
       cancel()
     } else {
       await start()

@@ -2141,10 +2141,8 @@ function initializeImportJobs(): void {
     store: new EncryptedImportJobStore(getSettings),
     onDecodeAdmission: async (_job, memory) => {
       let highTierVerified = false
-      if (
-        getSettings().asrEngine !== 'parakeet' &&
-        hasHighMemoryWhisperImportHeadroom(memory.totalMemoryBytes, memory.freeMemoryBytes)
-      ) {
+      const asrEngine = getSettings().asrEngine
+      if (asrEngine !== 'parakeet' && asrEngine !== 'cohere' && hasHighMemoryWhisperImportHeadroom(memory.totalMemoryBytes, memory.freeMemoryBytes)) {
         try {
           highTierVerified = await isHighTierAsrModelReady()
         } catch {
@@ -2165,10 +2163,14 @@ function initializeImportJobs(): void {
         return parakeetTranscribe(samples, importParakeetLanguage(opts?.language))
       }
       if (engine === 'cohere') {
-        const cohere = await cohereTierIpcDeps.bestInstalledCohere()
-        if (cohere) {
-          const lang = getSettings().asrLanguage
-          return cohereSherpaTranscribe(samples, cohere.files, { language: lang !== 'auto' ? lang : (opts?.language ?? undefined) })
+        try {
+          const cohere = await cohereTierIpcDeps.bestInstalledCohere()
+          if (cohere) {
+            const lang = getSettings().asrLanguage
+            return await cohereSherpaTranscribe(samples, cohere.files, { language: lang !== 'auto' ? lang : (opts?.language ?? undefined) })
+          }
+        } catch (err) {
+          mainLog.warn(`[import] cohere transcriber unavailable, falling back: ${err instanceof Error ? err.message : String(err)}`)
         }
       }
       try {
@@ -8283,16 +8285,11 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
     .whenReady()
     .then(async () => {
       if (process.platform === 'win32') app.setAppUserModelId(toastAppUserModelId(QA_IDENTITY_BUILD))
-      await migrateSettingsFileOnBoot() // G09: bounded, never rejects; runs before any window or IPC handler can save settings
-      if (process.platform === 'win32') {
-        await portableToastShortcut(toastAppUserModelId(QA_IDENTITY_BUILD), portableShortcutIo(app, shell, mainLog))
-      }
-      await dropRemovedConnectorStores(app.getPath('userData'))
       const resourcesRoot = app.isPackaged ? process.resourcesPath : join(__dirname, '..', '..', 'resources')
-      const { packageRuntimeContract, verifiedPackageContract } = await prepareSpeechPackRuntime(
-        resourcesRoot,
-        app.isPackaged
-      )
+      const speechPackBoot = prepareSpeechPackRuntime(resourcesRoot, app.isPackaged)
+      speechPackBoot.catch(() => undefined)
+      await migrateSettingsFileOnBoot() // G09: bounded, never rejects; runs before any window or IPC handler can save settings
+      const { packageRuntimeContract, verifiedPackageContract } = await speechPackBoot
       commandControl.initialize(powerMonitor, initLogging, mainLog)
       // Capture admission remains closed unless both suspend and lock-screen invalidation are observed.
       installInputPowerLifecycleHooks()
@@ -8300,12 +8297,14 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       voiceActions?.start()
       const bootWork = createBootWork() // M2-0031: non-first-paint fs work starts after the first show, under the pool cap
       bootWorkGate = bootWork
+      if (process.platform === 'win32') {
+        bootWork.run('portableToastShortcut', () => portableToastShortcut(toastAppUserModelId(QA_IDENTITY_BUILD), portableShortcutIo(app, shell, mainLog)))
+      }
+      bootWork.run('dropRemovedConnectorStores', () => dropRemovedConnectorStores(app.getPath('userData')))
       configureSidecarRegistry(createSidecarRegistry(app.getPath('userData')))
       // M2-0518: child processes first paint does not need; the reaper spares this launch's own sidecars, the memory gate reads freemem() meanwhile.
       bootWork.run('runBootSidecarReaper', () => runBootSidecarReaper(app.getPath('userData')))
-      bootWork.run('startAvailableMemorySampler', () => {
-        startAvailableMemorySampler()
-      }) // M2-0430: vm_stat reading for the local-model memory gate
+      bootWork.run('startAvailableMemorySampler', () => { startAvailableMemorySampler() }) // M2-0430: vm_stat reading for the local-model memory gate
       // M2-0033: unattended model work waits for the maintenance gate.
       startMaintenanceGate({ interactiveActive: () => localRuntime.activeStreams() + fmRuntime.activeStreams() > 0 })
       app.on('web-contents-created', (_event, contents) => {
@@ -8621,9 +8620,8 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       // its ~1h life, so it never expires mid-meeting and the user never sees a Dust reconnect. The
       // OAuth refresh is single-flighted, so this is safe alongside the on-401 path.
       trackTimer(setInterval(() => refreshAndPersistDust('interval'), 10 * 60 * 1000))
-      // Catch the case where encryption was already on (managed-config or a previous run) with a stale
-      // plaintext graph sitting on disk since before the first settingsGet poll from the renderer.
-      runStep('purgeGraphIfEncryptedAndStale', () => purgeGraphIfEncryptedAndStale('encryption-active-boot'))
+      // Catch stale plaintext graph on disk when encryption is already active; deferred behind first show.
+      bootWork.run('purgeGraphIfEncryptedAndStale', () => runStep('purgeGraphIfEncryptedAndStale', () => purgeGraphIfEncryptedAndStale('encryption-active-boot')))
       // FITO-185-X: registerIpc also stays ahead of createWindow — handlers read win/tray lazily at
       // invocation time, and first paint must not race loadURL before settings/auth IPC exists.
       runStep('registerShortcuts', registerShortcuts)

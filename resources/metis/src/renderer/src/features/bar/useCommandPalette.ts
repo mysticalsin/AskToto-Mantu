@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useState } from 'react'
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { adaptAcceleratorForPlatform } from '@shared/accelerator'
 import { DEFAULT_SHORTCUTS, type HotkeyAction, type PublicSettings } from '@shared/ipc'
 import type { CoachCue } from '@shared/live-coach/types'
@@ -35,6 +35,8 @@ export interface UseCommandPaletteInput {
   /** When provided, Cmd+K / Ctrl+K invokes this handler (e.g. opening Settings > Shortcuts) instead of an overlay popup. */
   onShortcutOpen?: () => void
   onReset?: () => void
+  /** When false, skips building the command list (e.g. BarContainer only uses shortcut + Coach Edge helpers). */
+  buildCommands?: boolean
 }
 
 export interface UseCommandPaletteApi {
@@ -144,7 +146,6 @@ export function buildQuickCommands(input: QuickCommandsBuilderInput): CommandIte
     onOpenMeeting,
     onOpenCoachTool,
     onEnterPrepFallback,
-    onEnterCoachDemoFallback,
     onReset,
     includeOpenSettings = true
   } = input
@@ -185,21 +186,6 @@ export function buildQuickCommands(input: QuickCommandsBuilderInput): CommandIte
           onOpenCoachTool('prep', '')
         } else {
           onEnterPrepFallback?.()
-        }
-      }
-    },
-    {
-      id: 'coach-demo',
-      label: 'Try Live Coach (Coach)',
-      group: 'Coach',
-      icon: 'coach',
-      keywords: ['simulate', 'demo', 'objection', 'reflex', 'live coach', 'test'],
-      run: () => {
-        if (onOpenCoachTool) {
-          afterRun?.()
-          onOpenCoachTool('demo')
-        } else {
-          onEnterCoachDemoFallback?.()
         }
       }
     },
@@ -401,6 +387,8 @@ export function buildQuickCommands(input: QuickCommandsBuilderInput): CommandIte
   return items
 }
 
+const EMPTY_COMMANDS: readonly CommandItem[] = []
+
 /**
  * Controller for Cmd+K / Ctrl+K shortcut routing, Coach Edge deeper asks, and command items.
  */
@@ -424,13 +412,54 @@ export function useCommandPalette(input: UseCommandPaletteInput): UseCommandPale
     onOpenMeeting,
     onOpenCoachTool,
     onShortcutOpen,
-    onReset
+    onReset,
+    buildCommands = true
   } = input
 
   const [state, dispatch] = useReducer(reduceCommandPalette, INITIAL_COMMAND_PALETTE_STATE)
   const [recentMeetings, setRecentMeetings] = useState<RecentMeetingRef[]>([])
 
+  const callbacksRef = useRef({
+    settings,
+    minimized,
+    unminimize,
+    revealOverlay,
+    toggleListen,
+    capture,
+    onQuickAction,
+    openIntelligenceDashboard,
+    onBarHistory,
+    openSettings,
+    onToggleStealth,
+    patch,
+    submitAsk,
+    onOpenMeeting,
+    onOpenCoachTool,
+    onShortcutOpen,
+    onReset
+  })
+  callbacksRef.current = {
+    settings,
+    minimized,
+    unminimize,
+    revealOverlay,
+    toggleListen,
+    capture,
+    onQuickAction,
+    openIntelligenceDashboard,
+    onBarHistory,
+    openSettings,
+    onToggleStealth,
+    patch,
+    submitAsk,
+    onOpenMeeting,
+    onOpenCoachTool,
+    onShortcutOpen,
+    onReset
+  }
+
   // Global Cmd+K (macOS) / Ctrl+K (Windows/Linux) shortcut inside the Metis overlay.
+  // Mounts once per disabled state by reading mutable callbacks through callbacksRef.
   useEffect(() => {
     if (disabled || typeof window === 'undefined') return
     const onKeyDown = (e: KeyboardEvent): void => {
@@ -438,10 +467,11 @@ export function useCommandPalette(input: UseCommandPaletteInput): UseCommandPale
         const target = e.target as HTMLElement | null
         if (target?.dataset?.shortcutRecorder === 'true') return
         e.preventDefault()
-        if (minimized) unminimize()
-        revealOverlay?.()
-        if (onShortcutOpen) {
-          onShortcutOpen()
+        const cbs = callbacksRef.current
+        if (cbs.minimized) cbs.unminimize()
+        cbs.revealOverlay?.()
+        if (cbs.onShortcutOpen) {
+          cbs.onShortcutOpen()
         } else {
           dispatch({ type: 'toggle' })
         }
@@ -449,7 +479,7 @@ export function useCommandPalette(input: UseCommandPaletteInput): UseCommandPale
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [disabled, minimized, onShortcutOpen, revealOverlay, unminimize])
+  }, [disabled])
 
   // Lazily refresh recent meetings when standalone palette opens.
   useEffect(() => {
@@ -475,9 +505,10 @@ export function useCommandPalette(input: UseCommandPaletteInput): UseCommandPale
   }, [state.phase])
 
   const enableMajorMedia = useCallback(async (): Promise<void> => {
-    const current = settings?.companyIntelSources ?? {}
+    const cbs = callbacksRef.current
+    const current = cbs.settings?.companyIntelSources ?? {}
     await Promise.resolve(
-      patch({
+      cbs.patch({
         companyIntelSources: {
           ...current,
           'gdelt-news': true,
@@ -485,62 +516,49 @@ export function useCommandPalette(input: UseCommandPaletteInput): UseCommandPale
         }
       })
     )
-  }, [patch, settings?.companyIntelSources])
+  }, [])
 
   const pinToScratchpad = useCallback((text: string): void => {
     appendLocalScratchpad(text)
   }, [])
 
-  const askDeeperFromCue = useCallback(
-    (cue: CoachCue): void => {
-      if (minimized) unminimize()
-      dispatch({ type: 'close' })
-      submitAsk(buildCueDeeperPrompt(cue))
-    },
-    [minimized, submitAsk, unminimize]
-  )
+  const askDeeperFromCue = useCallback((cue: CoachCue): void => {
+    const cbs = callbacksRef.current
+    if (cbs.minimized) cbs.unminimize()
+    dispatch({ type: 'close' })
+    cbs.submitAsk(buildCueDeeperPrompt(cue))
+  }, [])
 
-  const commands = useMemo<CommandItem[]>(
-    () =>
-      buildQuickCommands({
-        settings,
-        listening,
-        recentMeetings,
-        afterRun: () => dispatch({ type: 'close' }),
-        toggleListen,
-        capture,
-        onQuickAction,
-        openIntelligenceDashboard,
-        onOpenHistory: onBarHistory,
-        openSettingsTab: (tab, notice) => {
-          dispatch({ type: 'close' })
-          openSettings(tab, notice)
-        },
-        onToggleStealth,
-        patch,
-        onOpenMeeting,
-        onOpenCoachTool,
-        onEnterPrepFallback: () => dispatch({ type: 'enter-prep', company: '' }),
-        onEnterCoachDemoFallback: () => dispatch({ type: 'enter-coach-demo' }),
-        onReset
-      }),
-    [
-      capture,
-      listening,
-      onBarHistory,
-      onOpenCoachTool,
-      onOpenMeeting,
-      onQuickAction,
-      onReset,
-      onToggleStealth,
-      openIntelligenceDashboard,
-      openSettings,
-      patch,
-      recentMeetings,
+  const hasOpenMeeting = Boolean(onOpenMeeting)
+  const hasOpenCoachTool = Boolean(onOpenCoachTool)
+  const hasReset = Boolean(onReset)
+
+  const commands = useMemo<readonly CommandItem[]>(() => {
+    if (!buildCommands) return EMPTY_COMMANDS
+    return buildQuickCommands({
       settings,
-      toggleListen
-    ]
-  )
+      listening,
+      recentMeetings,
+      afterRun: () => dispatch({ type: 'close' }),
+      toggleListen: () => callbacksRef.current.toggleListen(),
+      capture: () => callbacksRef.current.capture(),
+      onQuickAction: (kind) => callbacksRef.current.onQuickAction(kind),
+      openIntelligenceDashboard: () => callbacksRef.current.openIntelligenceDashboard(),
+      onOpenHistory: () => callbacksRef.current.onBarHistory(),
+      openSettingsTab: (tab, notice) => {
+        dispatch({ type: 'close' })
+        callbacksRef.current.openSettings(tab, notice)
+      },
+      onToggleStealth: () => callbacksRef.current.onToggleStealth(),
+      patch: (p) => callbacksRef.current.patch(p),
+      onOpenMeeting: hasOpenMeeting ? (file) => callbacksRef.current.onOpenMeeting?.(file) : undefined,
+      onOpenCoachTool: hasOpenCoachTool
+        ? (tool, company) => callbacksRef.current.onOpenCoachTool?.(tool, company)
+        : undefined,
+      onEnterPrepFallback: () => dispatch({ type: 'enter-prep', company: '' }),
+      onReset: hasReset ? () => callbacksRef.current.onReset?.() : undefined
+    })
+  }, [buildCommands, hasOpenCoachTool, hasOpenMeeting, hasReset, listening, recentMeetings, settings])
 
   return {
     state,

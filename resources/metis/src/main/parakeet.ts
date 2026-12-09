@@ -8,7 +8,7 @@ import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { app, utilityProcess, type UtilityProcess } from 'electron'
 import { mainLog } from './logger'
-import { SILENCE_RMS_THRESHOLD, isSilentChunk } from './silence-gate'
+import { SILENCE_RMS_THRESHOLD } from './silence-gate'
 import { resolveFrenchLanguageHint } from '../shared/asr-decode-bias'
 import {
   currentAsrLanguagePin,
@@ -30,6 +30,7 @@ export { carefulFrenchRequest, importParakeetLanguage, majorityTranscriptLanguag
 
 const SAMPLE_RATE = 16_000
 const MAX_SAMPLES = SAMPLE_RATE * 30
+const SILENCE_WINDOW_SAMPLES = Math.max(1, Math.round(SAMPLE_RATE * 0.1))
 // The child serializes decode, so bound audio admitted across both its message queue and the parent.
 // Two worst-case windows leave one queued behind one active without allowing an unbounded PCM backlog.
 const MAX_QUEUED_PCM_BYTES = MAX_SAMPLES * Float32Array.BYTES_PER_ELEMENT * 2
@@ -364,9 +365,22 @@ async function requestHost(
         }
   let generation = await activeGeneration(prepareBeforeSpawn, revision)
   assertCurrentOperation(revision)
-  // activeGeneration crosses an async boundary. A release can begin before this continuation resumes;
-  // never enqueue into that dying generation. Waiting on its exact exit also prevents two recognizers.
-  while (generation.state !== 'active') {
+  // activeGeneration crosses an async boundary. A release can begin or another caller can claim
+  // the helper for a different model before this continuation resumes; never enqueue into a dying
+  // or mismatched generation.
+  while (
+    generation.state !== 'active' ||
+    (desiredKey !== null && generation.modelKey !== null && generation.modelKey !== desiredKey)
+  ) {
+    if (
+      generation.state === 'active' &&
+      desiredKey !== null &&
+      generation.modelKey !== null &&
+      generation.modelKey !== desiredKey
+    ) {
+      await terminateGeneration(generation, new Error('Switching ASR model in helper.'))
+      assertCurrentOperation(revision)
+    }
     generation = await activeGeneration(prepareBeforeSpawn, revision)
     assertCurrentOperation(revision)
   }
@@ -491,6 +505,31 @@ function windowFrenchHint(pinned: string | undefined): 'fr' | null {
   return resolveFrenchLanguageHint({ session: currentAsrLanguagePin(), osLocale })
 }
 
+/**
+ * Single-pass PCM validator and 100 ms RMS silence detector.
+ * Throws if any sample is non-finite (even after an audible window). Returns true when every
+ * 100 ms window is below SILENCE_RMS_THRESHOLD. Empty chunks return false to keep their admission path.
+ */
+function validatePcmAndCheckSilent(samples: Float32Array, label: string): boolean {
+  if (!(samples instanceof Float32Array)) throw new Error(`${label} PCM must be Float32 samples.`)
+  if (samples.length > MAX_SAMPLES) throw new Error(`${label} PCM is too large.`)
+  if (samples.length === 0) return false
+  let silent = true
+  for (let start = 0; start < samples.length; start += SILENCE_WINDOW_SAMPLES) {
+    const end = Math.min(samples.length, start + SILENCE_WINDOW_SAMPLES)
+    let sumSq = 0
+    for (let i = start; i < end; i += 1) {
+      const sample = samples[i]
+      if (!Number.isFinite(sample)) throw new Error(`${label} PCM samples must be finite.`)
+      if (silent) sumSq += sample * sample
+    }
+    if (silent && !(Math.sqrt(sumSq / (end - start)) < SILENCE_RMS_THRESHOLD)) {
+      silent = false
+    }
+  }
+  return silent
+}
+
 /** Transcribe one mono 16kHz Float32 PCM window. Empty text means genuine silence. */
 export async function parakeetTranscribe(
   samples: Float32Array,
@@ -498,14 +537,9 @@ export async function parakeetTranscribe(
 ): Promise<string> {
   // Validation and bounded reservation precede authority so the caller cannot mutate an awaited view.
   // Malformed/busy inputs take precedence over a simultaneous runtime refusal; valid work still gates host use.
-  if (!(samples instanceof Float32Array)) throw new Error('Parakeet PCM must be Float32 samples.')
-  if (samples.length > MAX_SAMPLES) throw new Error('Parakeet PCM is too large.')
-  for (const sample of samples) {
-    if (!Number.isFinite(sample)) throw new Error('Parakeet PCM samples must be finite.')
-  }
   // A chunk with no speech-level window cannot yield text; skip the host round trip. An empty chunk keeps
   // its normal admission path.
-  if (samples.length > 0 && isSilentChunk(samples, SILENCE_RMS_THRESHOLD, SAMPLE_RATE)) return ''
+  if (validatePcmAndCheckSilent(samples, 'Parakeet')) return ''
   // The caller still owns this view and may detach or resize its buffer while decode is pending.
   // Capture the admitted amount once; accounting must never reread mutable caller-owned metadata.
   const admittedBytes = samples.byteLength
@@ -543,12 +577,7 @@ export async function whisperSherpaTranscribe(
   files: WhisperSherpaFiles,
   options?: { language?: string; vocabulary?: readonly string[]; priority?: 'dictation' | 'live' }
 ): Promise<string> {
-  if (!(samples instanceof Float32Array)) throw new Error('Whisper PCM must be Float32 samples.')
-  if (samples.length > MAX_SAMPLES) throw new Error('Whisper PCM is too large.')
-  for (const sample of samples) {
-    if (!Number.isFinite(sample)) throw new Error('Whisper PCM samples must be finite.')
-  }
-  if (samples.length > 0 && isSilentChunk(samples, SILENCE_RMS_THRESHOLD, SAMPLE_RATE)) return ''
+  if (validatePcmAndCheckSilent(samples, 'Whisper')) return ''
   const admittedBytes = samples.byteLength
   const priority = options?.priority === 'dictation' ? 'dictation' : 'live'
   return admitted(admittedBytes, async (revision) => {
@@ -579,12 +608,7 @@ export async function cohereSherpaTranscribe(
   files: CohereSherpaFiles,
   options?: { language?: string; vocabulary?: readonly string[]; priority?: 'dictation' | 'live' }
 ): Promise<string> {
-  if (!(samples instanceof Float32Array)) throw new Error('Cohere PCM must be Float32 samples.')
-  if (samples.length > MAX_SAMPLES) throw new Error('Cohere PCM is too large.')
-  for (const sample of samples) {
-    if (!Number.isFinite(sample)) throw new Error('Cohere PCM samples must be finite.')
-  }
-  if (samples.length > 0 && isSilentChunk(samples, SILENCE_RMS_THRESHOLD, SAMPLE_RATE)) return ''
+  if (validatePcmAndCheckSilent(samples, 'Cohere')) return ''
   const admittedBytes = samples.byteLength
   const priority = options?.priority === 'dictation' ? 'dictation' : 'live'
   return admitted(admittedBytes, async (revision) => {

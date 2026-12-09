@@ -114,7 +114,8 @@ const vitestConfig = defineConfig({
   },
   resolve: {
     alias: {
-      '@shared': resolve(__dirname, 'src/shared')
+      '@shared': resolve(__dirname, 'src/shared'),
+      '@settings-tabs': resolve(__dirname, 'src/test-helpers/settings-tabs-sync.tsx')
     }
   }
 })

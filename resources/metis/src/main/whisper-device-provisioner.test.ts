@@ -209,4 +209,51 @@ describe('whisper-device-provisioner', () => {
     await h.provisioner.maybeAutoInstallBestWhisperForDevice({ resetUserRemoved: true })
     expect(h.fetchImpl).toHaveBeenCalledTimes(3)
   })
+
+  it('blocks bestInstalledWhisperTier in cloud-only mode or when runtime is unavailable and refreshes memory once', async () => {
+    let cloudOnly = false
+    let runtimeOk = true
+    const refreshFlags: boolean[] = []
+    const h = setupHarness({
+      isCloudOnly: () => cloudOnly,
+      runtimeAvailable: async () => runtimeOk,
+      readSpecs: async (refreshMemory) => {
+        refreshFlags.push(refreshMemory)
+        return {
+          totalMemoryBytes: 32 * GIB,
+          availableMemoryBytes: 14 * GIB,
+          cpuCores: 10,
+          arch: 'arm64',
+          platform: 'darwin',
+          freeDiskBytes: 60 * GIB
+        }
+      }
+    })
+    await h.provisioner.installRecommendedWhisperTier({ explicit: true })
+    expect(refreshFlags[0]).toBe(true)
+    expect((await h.provisioner.bestInstalledWhisperTier())?.tier.id).toBe('whisper-turbo')
+
+    cloudOnly = true
+    expect(await h.provisioner.bestInstalledWhisperTier()).toBeNull()
+    cloudOnly = false
+
+    runtimeOk = false
+    expect(await h.provisioner.bestInstalledWhisperTier()).toBeNull()
+  })
+
+  it('cancels an install aborted during async preflight before touching the network', async () => {
+    let resolveRuntime!: (ok: boolean) => void
+    const h = setupHarness({
+      runtimeAvailable: () =>
+        new Promise<boolean>((resolve) => {
+          resolveRuntime = resolve
+        })
+    })
+    const installing = h.provisioner.installRecommendedWhisperTier({ explicit: true })
+    const removing = h.provisioner.removeWhisperDeviceModels()
+    resolveRuntime(true)
+    expect(await installing).toBeNull()
+    await removing
+    expect(h.fetchImpl).not.toHaveBeenCalled()
+  })
 })

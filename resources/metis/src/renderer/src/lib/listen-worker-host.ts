@@ -491,6 +491,7 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
         workerRef.current = null
       }
       loadedQualityRef.current = null
+      let cohereFailed: string | null = null
       if (hasCohereSherpaBoot()) {
         await bootCohereSherpaSession({
           language: asrLanguageRef.current,
@@ -506,13 +507,25 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
               qualityDegraded: false,
               recognizerStatus: status
             })),
-          onFail: (message) => failAdmittedCapture(message),
+          onFail: (message) => {
+            cohereFailed = message
+          },
           pump
         })
+      } else {
+        cohereFailed = 'Cohere Transcribe 2 is not available on this install.'
+      }
+      if (!captureAdmissionIsOpen(myEpoch)) return
+      if (cohereFailed === null) return
+      const whisperGate = whisperFallbackGate(enterpriseLiveRef.current)
+      if (!whisperGate.ok) {
+        console.warn('[listen] cohere unavailable; CLOUD_ONLY blocks Whisper fallback')
+        failAdmittedCapture(whisperGate.error)
         return
       }
-      failAdmittedCapture('Cohere Transcribe 2 is not available on this install.')
-      return
+      console.warn('[listen] cohere unavailable, using whisper:', cohereFailed)
+      if (!updateCaptureEngine(myEpoch, 'whisper')) return
+      engineRef.current = 'whisper'
     }
 
     if (engine === 'apple') {

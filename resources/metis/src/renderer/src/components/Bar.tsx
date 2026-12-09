@@ -5,7 +5,6 @@ import {
   X,
   Eye,
   EyeOff,
-  ChevronUp,
   ChevronDown,
   ChevronLeft,
   AudioLines,
@@ -634,7 +633,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
           {/* Mode: click opens the ModePicker popover. It renders OUTSIDE .aw-widget (see its closing tag)
                 because the widget has overflow:hidden for the rounded blur backdrop, which would clip it.
                 The tooltip shows the CURRENT mode name. */}
-          <div ref={modeRef}>
+          <div ref={modeRef} className="flex items-center">
             <IconTool
               title={modeLabel(props.mode, props.customModes)}
               onClick={() => setModeOpen((o) => !o)}
@@ -797,26 +796,6 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
               />
             )
           ) : null}
-          {/* Collapse-chevron: plain ghost, disabled when there is nothing behind the bar. */}
-          <button
-            type="button"
-            data-bar-chevron
-            title={!props.canTogglePanel ? 'Nothing to expand yet' : props.panelOpen ? 'Collapse' : 'Expand'}
-            aria-label={props.panelOpen ? 'Collapse' : 'Expand'}
-            aria-disabled={!props.canTogglePanel}
-            disabled={!props.canTogglePanel}
-            onClick={props.onTogglePanel}
-            className={[
-              'no-drag focus-ring grid h-[32px] w-[36px] place-items-center rounded-[10px] text-[color:var(--color-ink-3)] transition-colors duration-[var(--duration-hover)]',
-              props.canTogglePanel ? 'hover:text-[color:var(--color-ink)]' : 'cursor-not-allowed opacity-40'
-            ].join(' ')}
-          >
-            {props.panelOpen ? (
-              <ChevronUp size={16} strokeWidth={ICON_STROKE} />
-            ) : (
-              <ChevronDown size={16} strokeWidth={ICON_STROKE} />
-            )}
-          </button>
         </div>
       </div>
     ),
@@ -848,10 +827,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
       props.onMinimize,
       props.canMinimize,
       props.orbMood,
-      props.orbStyle,
-      props.canTogglePanel,
-      props.panelOpen,
-      props.onTogglePanel
+      props.orbStyle
     ]
   )
 

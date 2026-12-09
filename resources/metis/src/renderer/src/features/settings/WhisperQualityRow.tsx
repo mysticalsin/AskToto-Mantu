@@ -58,7 +58,9 @@ export function asrImportModelDescription(state: AsrImportModelState, engine: Pu
   const selection =
     engine === 'parakeet'
       ? ' Parakeet is selected, so imports still use Parakeet. Select Whisper to use this model for imports.'
-      : ' Available larger models are used for Whisper imports.'
+      : engine === 'cohere'
+        ? ' Cohere Transcribe 2 is selected, so imports use Cohere Transcribe 2 when installed. Select Whisper to use this model for imports.'
+        : ' Available larger models are used for Whisper imports.'
   return `${availability}${selection} This does not upgrade live transcription.`
 }
 

@@ -111,6 +111,8 @@ const item = (
 const GDELT_GAP_MS = 5_000
 /** Fast per-request ceiling for GDELT so slow/rate-limited GDELT responses fall back to trusted media search in time. */
 const GDELT_PROBE_MS = 1_500
+/** Short grace window for GDELT during explicit preview once trusted media news has already arrived. */
+const GDELT_PREVIEW_GRACE_MS = 350
 const DAY_MS = 24 * 60 * 60_000
 const WIRE_PUBLISHERS = new Set(['Business Wire', 'PR Newswire'])
 
@@ -184,27 +186,64 @@ async function searchTrustedMediaNews(
 
 function gdeltAdapter(): IntelAdapter {
   let last = Number.NEGATIVE_INFINITY
+  const fetchGdelt = async (company: CompanyRef, ctx: AdapterContext, def: IntelSourceDef): Promise<IntelItem[]> => {
+    const out: IntelItem[] = []
+    const domains = ctx.publishers.flatMap((p) => p.domains)
+    const query = `"${stemOf(company.name)}" (${domains.map((d) => `domainis:${d}`).join(' OR ')})`
+    const url = `https://api.gdeltproject.org/api/v2/doc/doc?query=${encodeURIComponent(query)}&mode=artlist&maxrecords=25&format=json&timespan=3months&sort=datedesc`
+    const res = await probe(ctx, url, GDELT_PROBE_MS)
+    if (res && res.status === 200) {
+      for (const e of parseGdelt(parseJson(res.text))) {
+        const pub = ctx.publishers.find((p) => p.domains.some((d) => e.domain === d || e.domain.endsWith(`.${d}`)))
+        if (!pub || !e.date || !hostIn(e.link, pub.domains)) continue
+        out.push(item(def, 'news', pub.name, { title: e.title, snippet: '', url: e.link, date: e.date }))
+      }
+    }
+    return out
+  }
   return {
     def: SOURCE('gdelt-news'),
     hosts: () => ['api.gdeltproject.org', 'news.google.com'],
     async run(company, ctx) {
       if (!ctx.preview && ctx.nowMs - last < GDELT_GAP_MS) return []
       const def = SOURCE('gdelt-news')
-      const gdeltOut: IntelItem[] = []
-      if (ctx.nowMs - last >= GDELT_GAP_MS) {
-        last = ctx.nowMs
-        const domains = ctx.publishers.flatMap((p) => p.domains)
-        const query = `"${stemOf(company.name)}" (${domains.map((d) => `domainis:${d}`).join(' OR ')})`
-        const url = `https://api.gdeltproject.org/api/v2/doc/doc?query=${encodeURIComponent(query)}&mode=artlist&maxrecords=25&format=json&timespan=3months&sort=datedesc`
-        const res = await probe(ctx, url, GDELT_PROBE_MS)
-        if (res && res.status === 200) {
-          for (const e of parseGdelt(parseJson(res.text))) {
-            const pub = ctx.publishers.find((p) => p.domains.some((d) => e.domain === d || e.domain.endsWith(`.${d}`)))
-            if (!pub || !e.date || !hostIn(e.link, pub.domains)) continue
-            gdeltOut.push(item(def, 'news', pub.name, { title: e.title, snippet: '', url: e.link, date: e.date }))
+      const canQueryGdelt = ctx.nowMs - last >= GDELT_GAP_MS
+      if (canQueryGdelt) last = ctx.nowMs
+
+      if (ctx.preview) {
+        if (!canQueryGdelt) return searchTrustedMediaNews(company, ctx, def)
+        // Explicit Company Prep preview: run trusted major-media search concurrently with GDELT instead of
+        // waiting serially for GDELT's 1,500ms timeout, so BBC/Reuters/Bloomberg/Forbes/FT/CNBC/WSJ land ~1s faster.
+        const gdeltAc = new AbortController()
+        const onParentAbort = (): void => gdeltAc.abort()
+        ctx.signal.addEventListener('abort', onParentAbort, { once: true })
+        let graceTimer: ReturnType<typeof setTimeout> | undefined
+        try {
+          const gdeltPromise = fetchGdelt(company, { ...ctx, signal: gdeltAc.signal }, def)
+          const mediaOut = await searchTrustedMediaNews(company, ctx, def)
+          let gdeltOut: IntelItem[]
+          if (mediaOut.length > 0) {
+            gdeltOut = await Promise.race([
+              gdeltPromise,
+              new Promise<IntelItem[]>((resolve) => {
+                graceTimer = setTimeout(() => {
+                  gdeltAc.abort()
+                  resolve([])
+                }, GDELT_PREVIEW_GRACE_MS)
+              })
+            ])
+          } else {
+            gdeltOut = await gdeltPromise
           }
+          return [...gdeltOut, ...mediaOut]
+        } finally {
+          if (graceTimer) clearTimeout(graceTimer)
+          gdeltAc.abort()
+          ctx.signal.removeEventListener('abort', onParentAbort)
         }
       }
+
+      const gdeltOut = canQueryGdelt ? await fetchGdelt(company, ctx, def) : []
       const hasFreshMajorMedia = gdeltOut.some(
         (it) => !WIRE_PUBLISHERS.has(it.sourceName) && isFreshNewsDate(it.date, ctx.nowMs)
       )

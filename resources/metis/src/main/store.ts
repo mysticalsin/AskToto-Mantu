@@ -141,21 +141,33 @@ function ensureDir(): void {
 type Shape = Record<string, { safeParse: (v: unknown) => { success: boolean; data?: unknown } }>
 const shape = (): Shape => BaseSettingsSchema.shape as unknown as Shape
 
+type UserManagedCache = { path: string; mtime: number; size: number; ino: number; raw: string | null; error?: unknown }
+let _userManagedCache: UserManagedCache | null = null
+
+function readUserManagedCached(path: string): { raw: string | null; error?: unknown } {
+  const st = safeStat(path)
+  if (st?.absent) { _userManagedCache = { path, mtime: 0, size: 0, ino: 0, raw: null }; return _userManagedCache }
+  const c = _userManagedCache
+  if (st && c && c.path === path && c.mtime === st.mtime && c.size === st.size && c.ino === st.ino) return c
+  try {
+    const raw = readFileSync(path, 'utf8')
+    if (st) { _userManagedCache = { path, ...st, raw }; return _userManagedCache }
+    return { raw }
+  } catch (error) {
+    if (st) { _userManagedCache = { path, ...st, raw: null, error }; return _userManagedCache }
+    return { raw: null, error }
+  }
+}
+
 function readPolicyFile<T>(path: string, source: 'user' | 'admin', fallback: T, parse: (raw: string) => T): T {
   if (source === 'user' && freshUserManagedRead) {
     if (freshUserManagedRead.status === 'absent') return fallback
-    if (freshUserManagedRead.status !== 'present') {
-      managedPolicyAuthority.setUnreadable(source)
-      return fallback
-    }
+    if (freshUserManagedRead.status !== 'present') { managedPolicyAuthority.setUnreadable(source); return fallback }
     return parse(Buffer.from(freshUserManagedRead.bytes).toString('utf8'))
   }
-  try {
-    return parse(readFileSync(path, 'utf8'))
-  } catch (error) {
-    managedPolicyAuthority.noteReadFailure(source, error)
-    return fallback
-  }
+  const res = readUserManagedCached(path)
+  if (res.error !== undefined) { managedPolicyAuthority.noteReadFailure(source, res.error); return fallback }
+  return res.raw === null ? fallback : parse(res.raw)
 }
 
 /** Read raw managed-config policy keys that validatedManaged() drops because they are not settings. */
@@ -184,21 +196,13 @@ export function getLockedKeys(): string[] {
   return [...new Set([...user, ...machine])]
 }
 
-/**
- * Optional org allowlist of network HOSTS (managed-config `egressAllowlist`, see docs/NETWORK-EGRESS.md).
- * Null = no restriction, which is every install's behavior unless IT sets the key. Same precedence as
- * `allowedProviders`: machine (admin) policy wins over the per-user managed file. Enforced at boot by
- * net/egress-guard.ts on both the main-process fetch and the Chromium session.
- */
+/** Optional org egress allowlist (managed-config `egressAllowlist`); admin wins over per-user file. */
 export function getEgressAllowlist(): string[] | null {
   const admin = adminManagedContent()
   const fromAdmin = admin ? parseEgressAllowlist(admin) : null
   if (fromAdmin) return fromAdmin
-  try {
-    return parseEgressAllowlist(readFileSync(join(dir(), 'managed-config.json'), 'utf8'))
-  } catch {
-    return null
-  }
+  const user = readUserManagedCached(join(dir(), 'managed-config.json')).raw
+  return user ? parseEgressAllowlist(user) : null
 }
 
 /** Raw managed provider allowlist. Machine (admin) policy wins over the per-user managed file, mirroring
@@ -450,22 +454,12 @@ export const migrateSettingsFileOnBoot = (tuning?: Partial<Parameters<typeof mig
     ...tuning
   })
 }
-// ─── Settings memoisation ────────────────────────────────────────────────────────
-// getSettings() is called on every IPC handler and every /ask. The full parse path includes an AES
-// decrypt of settings.json + JSON parse + Zod validation — expensive at conversation pace.
-// Strategy: cache the parsed result keyed on the mtimes of all three on-disk inputs so that:
-//   • user writes (setSettings) are picked up via a changed settings.json mtime, and
-//   • org-policy changes (IT edits managed-config) are picked up via changed managed-config mtimes
-//     without requiring an app restart.
-// Cache is also explicitly invalidated in setSettings / setApiKey / clearApiKey for safety.
-
-function safeMtime(p: string): number {
-  try {
-    return statSync(p).mtimeMs
-  } catch {
-    return 0
-  }
+// Settings memoisation keyed on mtimes of settings.json, user managed-config, and admin managed-config.
+function safeStat(p: string): { mtime: number; size: number; ino: number; absent?: false } | { absent: true } | null {
+  try { const s = statSync(p); return { mtime: s.mtimeMs, size: s.size, ino: s.ino } }
+  catch (e) { return (e as NodeJS.ErrnoException).code === 'ENOENT' ? { absent: true } : null }
 }
+const safeMtime = (p: string): number => { const st = safeStat(p); return st && !st.absent ? st.mtime : 0 }
 
 interface SettingsCache {
   value: Settings
@@ -497,12 +491,10 @@ export function resetAsrHardwarePreferenceForTests(): void {
   _freshAsrEngine = null
 }
 
-/** Test-only: drop the settings cache between cases that swap `app.getPath('userData')`. Redundant now
- *  that the cache key includes the settings path (see `userPath` below), but kept because existing suites
- *  call it in beforeEach and an explicit reset is a harmless belt-and-braces. Production never swaps
- *  userData. */
+/** Test-only: drop settings and user managed-config caches between isolated profile cases. */
 export function resetSettingsCacheForTests(): void {
   _settingsCache = null
+  _userManagedCache = null
   releaseSettingsMtimeLease()
   freshLeanSpeechAuthority.reset()
   managedPolicyAuthority.reset()
@@ -529,6 +521,7 @@ export function readSettingsAtAuthorityBoundary(): Promise<SettingsPolicyAuthori
     },
     resetCaches: () => {
       _settingsCache = null
+      _userManagedCache = null
       adminCache.reset()
     },
     readSettings: getSettings,
@@ -1072,11 +1065,11 @@ async function fetchDustAgentList(apiKey: string, settings: Settings): Promise<D
       workspaceId: settings.dustWorkspaceId,
       apiKey
     })
+    const results = await Promise.all(DUST_AGENT_LIST_VIEWS.map((view) => api.getAgentConfigurations({ view })))
     const bySid = new Map<string, DustAgent>()
     let lastError: string | null = null
     let anyOk = false
-    for (const view of DUST_AGENT_LIST_VIEWS) {
-      const r = await api.getAgentConfigurations({ view })
+    for (const r of results) {
       if (r.isErr()) {
         lastError = scrubDustLogText(r.error.message, apiKey)
         continue

@@ -73,7 +73,31 @@ describe('cohere-device-tier', () => {
       freeDiskBytes: 500 * 1024 * 1024
     })
     expect(lowDisk.eligible).toBe(false)
+    expect(lowDisk.eligibleForRuntime).toBe(true)
+    expect(lowDisk.threads).toBe(4)
     expect(lowDisk.reason).toContain('disk space')
+
+    const runtimeFloorOnly = evaluateCohereHardware({
+      totalMemoryBytes: 16 * GIB,
+      availableMemoryBytes: 1.6 * GIB,
+      cpuCores: 8,
+      arch: 'arm64',
+      platform: 'darwin',
+      freeDiskBytes: 100 * 1024 * 1024
+    })
+    expect(runtimeFloorOnly.eligible).toBe(false)
+    expect(runtimeFloorOnly.eligibleForRuntime).toBe(true)
+
+    const belowRuntimeFloor = evaluateCohereHardware({
+      totalMemoryBytes: 16 * GIB,
+      availableMemoryBytes: 1.2 * GIB,
+      cpuCores: 8,
+      arch: 'arm64',
+      platform: 'darwin',
+      freeDiskBytes: 20 * GIB
+    })
+    expect(belowRuntimeFloor.eligible).toBe(false)
+    expect(belowRuntimeFloor.eligibleForRuntime).toBe(false)
   })
 
   it('resolves all 14 supported languages and never returns an empty language string', () => {

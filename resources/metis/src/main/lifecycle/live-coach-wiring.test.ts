@@ -1,4 +1,8 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { COMPANY_INTEL_IPC, type IntelTestReply } from '@shared/live-coach/company-intel'
 import { LIVE_COACH_IPC } from '@shared/live-coach/analysis'
 import type { BriefResult } from '@shared/live-coach/brief'
 import { QA_CHANNELS } from '@shared/live-coach/qa'
@@ -419,6 +423,87 @@ describe('bootstrapLiveCoach', () => {
       bootBrief({ isPackaged: true })
       await settle()
       expect(production.createProductionBrief.mock.calls[0]![0].harnessCallLive?.()).toBe(false)
+    })
+  })
+
+  describe('company intel prep dossier enrichment & caching', () => {
+    const tempDirs: string[] = []
+    afterEach(async () => {
+      while (tempDirs.length > 0) await rm(tempDirs.pop()!, { recursive: true, force: true })
+    })
+
+    it('enriches from local Second Brain even when major-media intel is off, caches repeat opens, and clears cache on sign-out reset', async () => {
+      const meetingsDir = await mkdtemp(join(tmpdir(), 'metis-wiring-prep-'))
+      tempDirs.push(meetingsDir)
+      await writeFile(
+        join(meetingsDir, '2026-12-01_100000-airbus-steering.md'),
+        '---\ntitle: "Airbus Steering Sync"\ndate: "2026-12-01"\n---\n# Airbus Steering Sync\n## Next steps\n- Confirm Toulouse engineering pod budget.',
+        'utf8'
+      )
+
+      const intelTest = vi.fn(async (): Promise<IntelTestReply> => ({ kind: 'off', brief: null }))
+      const intelReset = vi.fn()
+      let revoked: (ref: unknown, reason: string) => void = () => {}
+      const handlers = new Map<string, (event: unknown, raw?: unknown) => Promise<unknown>>()
+      const getSettings = vi.fn(() => ({
+        meetingsFolder: meetingsDir,
+        redactSensitive: false
+      }))
+
+      bootstrapLiveCoach({
+        brief: briefStub(),
+        intel: {
+          sources: vi.fn(() => []),
+          test: intelTest,
+          cues: vi.fn(() => null),
+          held: vi.fn(() => null),
+          prefetch: vi.fn(),
+          reset: intelReset,
+          end: vi.fn()
+        } as never,
+        ipcMain: { handle: vi.fn((channel: string, fn: never) => void handlers.set(channel, fn)) },
+        authorizeSender: (() => null) as unknown as AuthorizeSender,
+        requireAuth: () => true,
+        providerDeps: () => ({ getSettings, redactSecrets: (s: string) => s }) as never,
+        coachingAllowed: () => true,
+        coachingOff: () => false,
+        host: {
+          app: { getPath: () => meetingsDir, isPackaged: true },
+          ownerSession: {
+            currentOwnerKey: () => null,
+            currentTenantKey: () => null,
+            onRevoked: (cb: (ref: unknown, reason: string) => void) => {
+              revoked = cb
+              return () => undefined
+            }
+          } as never
+        },
+        consent: { get: async () => 'unset', set: async () => false },
+        env: {}
+      })
+
+      const runPrep = (company: string) =>
+        handlers.get(COMPANY_INTEL_IPC.test)!({ sender: { id: 1 } }, { company }) as Promise<IntelTestReply>
+
+      // 1. Even with intel.test returning 'off', local Second Brain / meetings produce a ready brief.
+      const first = await runPrep('Airbus')
+      expect(first.kind).toBe('ready')
+      expect(first.brief?.dossier?.memoryContext[0]?.title).toBe('Airbus Steering Sync')
+
+      // 2. Delete the local file on disk: repeat Prep open within 10 minutes hits the dossier cache (<5ms)
+      //    and returns the cached brief without rescanning disk.
+      await rm(join(meetingsDir, '2026-12-01_100000-airbus-steering.md'))
+      const t0 = Date.now()
+      const cached = await runPrep('  airbus ')
+      expect(Date.now() - t0).toBeLessThan(50)
+      expect(cached.kind).toBe('ready')
+      expect(cached.brief?.dossier?.memoryContext[0]?.title).toBe('Airbus Steering Sync')
+
+      // 3. Sign-out calls intel.reset() and clears the PrepDossier cache: subsequent Prep sees 'off'.
+      revoked({}, 'sign-out')
+      expect(intelReset).toHaveBeenCalledTimes(1)
+      const afterReset = await runPrep('Airbus')
+      expect(afterReset.kind).toBe('off')
     })
   })
 })

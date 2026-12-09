@@ -277,4 +277,79 @@ describe('enrichBriefWithPrepDossier', () => {
     expect(afterError!.dossier!.howToWorkWithThem).toHaveLength(3)
     expect(afterError!.dossier!.callGamePlan).toHaveLength(4)
   })
+
+  it('does not starve Second Brain entity files behind 80+ recent dated meetings', async () => {
+    const dir = await makeTempMeetingsDir()
+    // Create 85 recent dated meeting files unrelated to Airbus.
+    await Promise.all(
+      Array.from({ length: 85 }, (_, i) => {
+        const day = String(1 + (i % 28)).padStart(2, '0')
+        const idx = String(i).padStart(3, '0')
+        return writeFile(
+          join(dir, `2026-12-${day}_100${idx}-internal-standup-${idx}.md`),
+          `---\ntitle: "Internal Standup ${idx}"\ndate: "2026-12-${day}"\n---\nRoutine internal sync.`,
+          'utf8'
+        )
+      })
+    )
+    await mkdir(join(dir, 'brain', 'entities', 'account'), { recursive: true })
+    await writeFile(
+      join(dir, 'brain', 'entities', 'account', 'airbus.json'),
+      JSON.stringify({
+        name: 'Airbus',
+        sector: 'Aerospace',
+        commitments: [{ status: 'open', by: 'Tony', text: 'Send Toulouse architecture proposal' }]
+      }),
+      'utf8'
+    )
+
+    const enriched = await enrichBriefWithPrepDossier({
+      company: 'Airbus',
+      brief: null,
+      meetingsRoot: dir
+    })
+
+    expect(enriched).not.toBeNull()
+    expect(enriched!.dossier!.memoryContext).toHaveLength(1)
+    expect(enriched!.dossier!.memoryContext[0]?.source).toBe('second-brain')
+    expect(enriched!.dossier!.memoryContext[0]?.summary).toContain('Toulouse architecture proposal')
+  })
+
+  it('surfaces all MantuCompass highlights (up to 4) alongside local Second Brain context and skips extra LLM calls', async () => {
+    const askFastLlm = vi.fn(async () => '{"howToWorkWithThem":[],"callGamePlan":[]}')
+    const enriched = await enrichBriefWithPrepDossier({
+      company: 'Airbus',
+      brief: AIRBUS_BRIEF,
+      mantuCompassLookup: async () => ({
+        memory: {
+          title: 'MantuCompass (Dust): Airbus Q1 Brief',
+          date: '2026-12-07',
+          summary: 'A320neo output target rising to 75 per month across Toulouse and Hamburg.',
+          source: 'second-brain'
+        },
+        highlights: [
+          'A320neo output target rising to 75 per month across Toulouse and Hamburg.',
+          'Avionics software verification backlog creates immediate specialist demand.',
+          'Hydrogen ZEROe program entering supplier selection for flight controls.',
+          'Procurement consolidating Tier-1 engineering partners under multi-year frame agreements.',
+          'Fifth highlight should be capped by the 4-highlight budget.'
+        ]
+      }),
+      brainSearch: async () => [
+        { text: 'Previous steering note with Claire Laurent on Toulouse staffing.', source: 'Steering Note', date: '2026-12-05' }
+      ],
+      askFastLlm
+    })
+
+    expect(enriched).not.toBeNull()
+    expect(IntelBriefSchema.safeParse(enriched).success).toBe(true)
+    expect(askFastLlm).not.toHaveBeenCalled()
+    const summaries = enriched!.dossier!.memoryContext.map((m) => m.summary)
+    expect(summaries.some((s) => s.includes('A320neo'))).toBe(true)
+    expect(summaries.some((s) => s.includes('Avionics software verification'))).toBe(true)
+    expect(summaries.some((s) => s.includes('Hydrogen ZEROe'))).toBe(true)
+    expect(summaries.some((s) => s.includes('Tier-1 engineering partners'))).toBe(true)
+    expect(summaries.some((s) => s.includes('Fifth highlight'))).toBe(false)
+    expect(summaries.some((s) => s.includes('Claire Laurent'))).toBe(true)
+  })
 })

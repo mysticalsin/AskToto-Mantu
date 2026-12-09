@@ -481,5 +481,16 @@ describe('coach edge machine', () => {
     const disabled = step(relocked.state, { type: 'view', view: null })
     expect(disabled.state.locked).toBe(false)
     expect(disabled.state.phase).toBe('shut')
+
+    // Locking during the opening phase preserves locked across enter-done and first-open-elapsed
+    const entering = step(initialCoachEdgeMachine(), { type: 'view', view: view({ listening: true }) }).state
+    expect(entering.phase).toBe('opening')
+    const lockedEntering = step(entering, { type: 'toggle-lock' }).state
+    expect(lockedEntering.locked).toBe(true)
+    expect(lockedEntering.phase).toBe('opening')
+    const entered = step(lockedEntering, { type: 'enter-done' }).state
+    const afterFirstOpen = step(entered, { type: 'first-open-elapsed' }).state
+    expect(afterFirstOpen.phase).toBe('open')
+    expect(afterFirstOpen.locked).toBe(true)
   })
 })

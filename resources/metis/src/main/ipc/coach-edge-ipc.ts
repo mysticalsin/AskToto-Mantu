@@ -207,7 +207,7 @@ export function registerCoachEdgeIpc(deps: {
     return win
   }
   // "Show Métis on" changed, or the chosen display came or went: the edge handle follows to that display's right edge.
-  deps.display?.onChange(() => place(lastOpen))
+  const stopWatchingDisplay = deps.display?.onChange(() => place(lastOpen))
 
   deps.ipcMain.removeHandler?.(COACH_EDGE_IPC)
   deps.ipcMain.handle(COACH_EDGE_IPC, (event: IpcMainInvokeEvent, op: unknown, payload: unknown) => {
@@ -223,7 +223,8 @@ export function registerCoachEdgeIpc(deps: {
       if (!isCoachEdgeLive(payload) || !getSettings().onboardingDone) return close()
       overlay = event.sender
       const cp = coachCpOn()
-      const stamped = payload.contentProtection === cp ? payload : { ...payload, contentProtection: cp }
+      const stampedBase = payload.contentProtection === cp ? payload : { ...payload, contentProtection: cp }
+      const stamped = overlayOpenSeq > 0 ? { ...stampedBase, openRequestSeq: overlayOpenSeq } : stampedBase
       latest = stamped
       const win = ensure()
       if (!win) return
@@ -245,18 +246,24 @@ export function registerCoachEdgeIpc(deps: {
       })
       lastHeightPx = acceptedHeight(payload)
       place(true)
-      if (isCoachEdgeLive(latest) && !edge.webContents.isLoading()) {
+      edge.setIgnoreMouseEvents(false)
+      if (isCoachEdgeLive(latest)) {
         overlayOpenSeq += 1
-        edge.webContents.send(COACH_EDGE_STATE, { ...latest, openRequestSeq: overlayOpenSeq })
+        latest = { ...latest, openRequestSeq: overlayOpenSeq }
+        if (!edge.webContents.isLoading()) {
+          edge.webContents.send(COACH_EDGE_STATE, latest)
+        }
       }
       return
     }
     if (op === 'open') {
       lastHeightPx = acceptedHeight(payload)
       place(true)
+      edge.setIgnoreMouseEvents(false)
     } else if (op === 'shut') {
       lastHeightPx = undefined
       place(false)
+      edge.setIgnoreMouseEvents(true, { forward: true })
     } else if (op === 'hit') {
       edge.setIgnoreMouseEvents(payload !== true, { forward: true })
     } else if (isCoachEdgeAction(payload) && op === 'act' && overlay && !overlay.isDestroyed()) {
@@ -266,6 +273,7 @@ export function registerCoachEdgeIpc(deps: {
 
   const dispose = (): void => {
     close()
+    if (typeof stopWatchingDisplay === 'function') stopWatchingDisplay()
     deps.ipcMain.removeHandler?.(COACH_EDGE_IPC)
     removeCpListener?.()
     if (tearDown === close) tearDown = null

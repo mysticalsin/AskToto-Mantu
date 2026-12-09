@@ -2,7 +2,7 @@ import { cloneElement, createElement, isValidElement, type ReactElement, type Re
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PublicSettings } from '@shared/ipc'
-import { AsrModelRow } from './AiSection'
+import { AsrModelRow, asrImportModelDescription } from './WhisperQualityRow'
 
 const hooks = vi.hoisted(() => ({
   slots: new Map<number, { current: unknown }>(),
@@ -224,5 +224,11 @@ describe('Whisper model download and removal errors (BTN-04)', () => {
     for (const cleanup of cleanups) cleanup()
 
     expect(view().html).not.toContain('Sign in required')
+  })
+
+  it('states that imports use Cohere Transcribe 2 when Cohere is selected', () => {
+    const copy = asrImportModelDescription({ status: 'ready', ready: true, progress: 1, bytes: 1_610_000_000 }, 'cohere')
+    expect(copy).toContain('Cohere Transcribe 2 is selected, so imports use Cohere Transcribe 2 when installed.')
+    expect(copy).toContain('does not upgrade live transcription')
   })
 })

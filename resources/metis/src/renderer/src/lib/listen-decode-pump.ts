@@ -352,10 +352,11 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
       // sidecar — same batch-per-window IPC contract as Parakeet above, just a different engine and IPC
       // channel. Reuses the exact same race-against-timeout / failure-count / empty-run / fallback-to-
       // Whisper logic (the two engines are mutually exclusive per session, so sharing the counters is safe).
+      let appleTimer: ReturnType<typeof setTimeout> | undefined
       const feed = window.toto.appleSpeechFeed(job.audio, job.speaker, job.startedAt, job.partial)
-      const timeout = new Promise<string>((_, reject) =>
-        setTimeout(() => reject(new Error('apple speech feed timed out')), PARAKEET_FEED_TIMEOUT_MS)
-      )
+      const timeout = new Promise<string>((_, reject) => {
+        appleTimer = setTimeout(() => reject(new Error('apple speech feed timed out')), PARAKEET_FEED_TIMEOUT_MS)
+      })
       void Promise.race([feed, timeout])
         .then((res) => {
           if (sessionEpochRef.current !== jobEpoch) return
@@ -371,7 +372,7 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
             } else {
               parakeetEmptyRunRef.current += 1
               if (parakeetEmptyRunRef.current >= PARAKEET_EMPTY_RUN_MAX) {
-                console.warn('[listen] apple speech returning empty every window — falling back to Whisper')
+                console.warn('[listen] apple speech returning empty every window, falling back to Whisper')
                 fallBackToWhisper()
               }
             }
@@ -392,6 +393,7 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
           if (parakeetFailures.current >= PARAKEET_MAX_FAILURES) fallBackToWhisper()
         })
         .finally(() => {
+          if (appleTimer) clearTimeout(appleTimer)
           if (sessionEpochRef.current !== jobEpoch) return // a replacement session owns busy/placeholder/queue
           clearProvisional()
           busy.current = false
@@ -411,9 +413,13 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
         clearProvisional,
         dropProvisionalSpeaker,
         commitLine,
-        setBusy: (next) => {
-          busy.current = next
+        settleWarming: (at, name, echoed, res) => settleWarming(job, jobEpoch, at, name, echoed, retainedLabel(res)),
+        onSuccess: () => { parakeetFailures.current = 0 },
+        onFailure: () => {
+          parakeetFailures.current += 1
+          if (parakeetFailures.current >= PARAKEET_MAX_FAILURES) fallBackToWhisper()
         },
+        setBusy: (next) => { busy.current = next },
         pump
       })
       return
@@ -430,9 +436,8 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
         clearProvisional,
         dropProvisionalSpeaker,
         commitLine,
-        setBusy: (next) => {
-          busy.current = next
-        },
+        settleWarming: (at, name, echoed, res) => settleWarming(job, jobEpoch, at, name, echoed, retainedLabel(res)),
+        setBusy: (next) => { busy.current = next },
         pump
       })
       return
@@ -488,22 +493,24 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
   const fallBackToWhisper = (): void => {
     if (engineRef.current === 'cloud') return
 
-    if (engineRef.current !== 'parakeet' && engineRef.current !== 'apple') return // already switched
+    if (engineRef.current !== 'parakeet' && engineRef.current !== 'apple' && engineRef.current !== 'cohere') return
     const epoch = sessionEpochRef.current
     const failedEngine = engineRef.current
     const gate = whisperFallbackGate(enterpriseLiveRef.current)
     if (!gate.ok) {
-      // CLOUD_ONLY: never silently swap to local Whisper — surface the honest refusal.
+      // CLOUD_ONLY: never silently swap to local Whisper, surface the honest refusal.
       console.warn('[listen] CLOUD_ONLY blocked local Whisper fallback')
       failAdmittedCapture(gate.error)
       return
     }
-    console.warn(`[listen] ${failedEngine} failing repeatedly — switching to Whisper for the rest of this session`)
+    console.warn(`[listen] ${failedEngine} failing repeatedly, switching to Whisper for the rest of this session`)
     if (!updateCaptureEngine(epoch, 'whisper')) return
     engineRef.current = 'whisper'
     setReadyNow(false)
     parakeetFailures.current = 0
-    onFallbackRef.current?.(`${failedEngine === 'apple' ? 'Apple Speech' : 'Parakeet'} failed repeatedly`)
+    const failedLabel =
+      failedEngine === 'apple' ? 'Apple Speech' : failedEngine === 'cohere' ? 'Cohere Transcribe 2' : 'Parakeet'
+    onFallbackRef.current?.(`${failedLabel} failed repeatedly`)
     // Keep fallback silent; onEngineFallback records its Settings footnote.
     setState((s) => ({ ...s, loading: true }))
     if (hasWhisperSherpaBoot()) {

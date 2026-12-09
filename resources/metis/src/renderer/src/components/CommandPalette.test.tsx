@@ -66,6 +66,8 @@ describe('Settings CommandsSection', () => {
     // Zero floating backdrop or dialog
     expect(mountedSection.all().some((e) => e.props.role === 'dialog')).toBe(false)
     expect(mountedSection.one((e) => 'data-quick-commands' in e.props, 'quick commands')).toBeDefined()
+    expect(mountedSection.all().some((e) => e.props['data-command-id'] === 'coach-demo')).toBe(false)
+    expect(mountedSection.one((e) => e.props['data-command-id'] === 'prep-company', 'prep-company')).toBeDefined()
 
     // P2 #19: shortcut badges match DEFAULT_SHORTCUTS
     const listenRow = mountedSection.one((e) => e.props['data-command-id'] === 'toggle-listen', 'toggle-listen')

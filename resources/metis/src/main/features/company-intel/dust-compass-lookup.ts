@@ -9,6 +9,8 @@ export interface MantuCompassLookupDeps {
   workspaceId: string
   apiKey: string
   baseUrl?: string
+  /** Optional custom fetch transport (e.g. Electron net.fetch wrapped with egress policy). */
+  fetchImpl?: typeof fetch
   fetchFn?: typeof fetch
   timeoutMs?: number
 }
@@ -31,7 +33,7 @@ function normalizeBaseUrl(raw?: string): string {
 
 function companyRegex(company: string): RegExp {
   const escaped = company.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')
-  return new RegExp(`\\b${escaped}\\b`, 'i')
+  return new RegExp(`(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`, 'iu')
 }
 
 function cleanLine(raw: string, max = 220): string {
@@ -113,7 +115,7 @@ export async function findExistingMantuCompassResearch(
   const apiKey = deps.apiKey.trim()
   if (trimmed.length < 2 || !workspaceId || !apiKey) return null
 
-  const fetchFn = deps.fetchFn ?? fetch
+  const fetchFn = deps.fetchImpl ?? deps.fetchFn ?? fetch
   const baseUrl = normalizeBaseUrl(deps.baseUrl)
   const ac = new AbortController()
   const timer = setTimeout(() => ac.abort(), deps.timeoutMs ?? DEFAULT_TIMEOUT_MS)
@@ -136,13 +138,21 @@ export async function findExistingMantuCompassResearch(
       )
     ].slice(0, 3)
 
-    for (const conv of candidates) {
-      if (!conv.sId) continue
-      const detailUrl = `${baseUrl}/api/v1/w/${encodeURIComponent(workspaceId)}/assistant/conversations/${encodeURIComponent(conv.sId)}`
-      const detail = (await fetchJson(fetchFn, detailUrl, apiKey, ac.signal)) as {
-        conversation?: { title?: string | null; created?: number; content?: DustMessage[][] }
-      } | null
-      const batches = Array.isArray(detail?.conversation?.content) ? detail.conversation.content : []
+    const details = await Promise.all(
+      candidates.map(async (conv) => {
+        if (!conv.sId) return null
+        const detailUrl = `${baseUrl}/api/v1/w/${encodeURIComponent(workspaceId)}/assistant/conversations/${encodeURIComponent(conv.sId)}`
+        const detail = (await fetchJson(fetchFn, detailUrl, apiKey, ac.signal).catch(() => null)) as {
+          conversation?: { title?: string | null; created?: number; content?: DustMessage[][] }
+        } | null
+        return { conv, detail }
+      })
+    )
+
+    for (const entry of details) {
+      if (!entry?.detail) continue
+      const { conv, detail } = entry
+      const batches = Array.isArray(detail.conversation?.content) ? detail.conversation.content : []
       const messages = batches.flatMap((b) => (Array.isArray(b) ? b : []))
 
       const compassReply = [...messages]
@@ -160,8 +170,8 @@ export async function findExistingMantuCompassResearch(
       const highlights = extractHighlights(compassReply.content)
       if (highlights.length === 0) continue
 
-      const title = cleanLine(conv.title || detail?.conversation?.title || `${trimmed} research`, 110)
-      const date = formatDate(conv.updated ?? conv.created ?? detail?.conversation?.created)
+      const title = cleanLine(conv.title || detail.conversation?.title || `${trimmed} research`, 110)
+      const date = formatDate(conv.updated ?? conv.created ?? detail.conversation?.created)
       return {
         memory: {
           title: `MantuCompass (Dust): ${title}`,

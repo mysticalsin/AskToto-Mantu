@@ -52,6 +52,15 @@ export function parakeetThreadCount(cpuCount: number = cpus().length): number {
   return asrThreadsForCpu(cpuCount)
 }
 
+/**
+ * Estimate available memory for ASR thread sizing. On macOS, os.freemem() excludes inactive and
+ * purgeable file cache and regularly reports < 1 GB on healthy 16-32 GB Macs, which would
+ * otherwise throttle ASR from 4 threads down to 2.
+ */
+function hostAvailableMemoryBytes(totalMem: number): number {
+  return process.platform === 'darwin' ? Math.floor(totalMem * 0.5) : freemem()
+}
+
 function rmsOf(samples: Float32Array): number {
   let sum = 0
   for (const sample of samples) sum += sample * sample
@@ -195,7 +204,7 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
       const totalMem = totalmem()
       const threads = evaluateCohereHardware({
         totalMemoryBytes: totalMem,
-        availableMemoryBytes: freemem(),
+        availableMemoryBytes: hostAvailableMemoryBytes(totalMem),
         cpuCores: cpus().length,
         arch: process.arch,
         platform: process.platform
@@ -235,7 +244,7 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
       const totalMem = totalmem()
       const hwThreads = selectHardwareSpeechProfile({
         totalMemoryBytes: totalMem,
-        availableMemoryBytes: freemem(),
+        availableMemoryBytes: hostAvailableMemoryBytes(totalMem),
         cpuCores: cpus().length,
         arch: process.arch,
         platform: process.platform
@@ -273,12 +282,12 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
     const totalMem = totalmem()
     const hwThreads = selectHardwareSpeechProfile({
       totalMemoryBytes: totalMem,
-      availableMemoryBytes: freemem(),
+      availableMemoryBytes: hostAvailableMemoryBytes(totalMem),
       cpuCores: cpus().length,
       arch: process.arch,
       platform: process.platform
     }).asrThreads
-    const threads = Math.min(listeningAsrThreads(cpus().length, marketedRamGB(totalmem())), hwThreads)
+    const threads = Math.min(listeningAsrThreads(cpus().length, marketedRamGB(totalMem)), hwThreads)
     recognizer = new native.OfflineRecognizer({
       ...parakeetRecognizerConfig(files, threads),
       decodingMethod,

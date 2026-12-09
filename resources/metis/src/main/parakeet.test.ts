@@ -190,6 +190,13 @@ describe('bundled Parakeet runtime', () => {
     expect(nativeHost.fork).not.toHaveBeenCalled()
   })
 
+  it('rejects non-finite samples even after an audible opening window', async () => {
+    const chunk = new Float32Array(3200).fill(0.1)
+    chunk[chunk.length - 1] = Number.NaN
+    await expect(parakeetTranscribe(chunk)).rejects.toThrow(/finite/)
+    expect(nativeHost.fork).not.toHaveBeenCalled()
+  })
+
   it('a development fetch failure stays an honest connection error', async () => {
     setAsrEnsureTestHooks(
       withTestResources({

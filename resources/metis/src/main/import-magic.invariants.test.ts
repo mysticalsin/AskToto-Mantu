@@ -18,7 +18,9 @@ describe('import-magic invariants (fast-check)', () => {
 
   it('accepts valid MPEG audio sync frames and rejects reserved layer 00', () => {
     const validSecondByte = fc.integer({ min: 0xe0, max: 0xff }).filter((b) => (b & 0x06) !== 0 && b !== 0xfe)
-    const invalidLayerByte = fc.integer({ min: 0xe0, max: 0xff }).filter((b) => (b & 0x06) === 0)
+    const invalidLayerByte = fc
+      .integer({ min: 0xe0, max: 0xff })
+      .filter((b) => (b & 0x06) === 0 && (b & 0xf6) !== 0xf0)
 
     fc.assert(
       fc.property(validSecondByte, fc.uint8Array({ minLength: 2, maxLength: 16 }), (b1, tail) => {

@@ -1876,8 +1876,7 @@ export function App(): JSX.Element {
     })
     })
   }, [pastMeeting, startListen, settings?.audioSource])
-
-
+  const cancelSpeakToWriteRef = useRef<(() => boolean) | null>(null)
   useGlobalHotkeys({
     flushLiveMeeting,
     settings,
@@ -1914,10 +1913,7 @@ export function App(): JSX.Element {
     persistAndRetireLiveMeeting,
     liveRecapTargetRef,
     setPastMeeting,
-    closeRightEdgeDock,
-    collapsed,
-    viewRef,
-    setUpdateReady,
+    closeRightEdgeDock, collapsed, viewRef, setUpdateReady, cancelSpeakToWriteRef
   })
 
   // BrainView is reachable from two different entry points — Settings' "Intelligence dashboard" card and
@@ -2201,6 +2197,10 @@ export function App(): JSX.Element {
                 : answerBody
 
   const dismissExternalPreBrief = useCallback(() => setExternalPreBrief(null), [])
+  const startExternalPreBriefListen = useCallback(() => {
+    dismissExternalPreBrief()
+    if (!listen.listening) toggleListen()
+  }, [dismissExternalPreBrief, listen.listening, toggleListen])
   const openExternalPreBriefCoach = useCallback(() => {
     const company = externalPreBrief?.company?.trim() || ''
     setExternalPreBrief(null)
@@ -2320,7 +2320,7 @@ export function App(): JSX.Element {
         <ExternalPreBriefPopup
           payload={externalPreBrief}
           onDismiss={dismissExternalPreBrief}
-          onOpenCoach={openExternalPreBriefCoach} onStartListen={() => { dismissExternalPreBrief(); toggleListen() }}
+          onOpenCoach={openExternalPreBriefCoach} onStartListen={startExternalPreBriefListen}
           stealth={hiddenFromScreenShare(settings?.contentProtection)}
           overlayHidden={isExternalPreBriefOverlayHidden({
             overlayPeeked: Boolean(overlayPeeked),
@@ -2434,13 +2434,9 @@ export function App(): JSX.Element {
       hasAnswer={hasAnswer}
       clearAnswer={clearAnswer}
       ctxCapturedAt={ctxCapturedAt}
-      onToggleThinking={onToggleThinking}
-      onBarMinimize={onBarMinimize}
-      canMinimize={canMinimize}
-      onToggleStealth={onToggleStealth}
-      onTogglePanel={onTogglePanel}
-      stealthLocked={stealthLocked}
-      canTogglePanel={canTogglePanel}
+      onToggleThinking={onToggleThinking} onBarMinimize={onBarMinimize} canMinimize={canMinimize}
+      onToggleStealth={onToggleStealth} onTogglePanel={onTogglePanel} stealthLocked={stealthLocked}
+      canTogglePanel={canTogglePanel} cancelSpeakToWriteRef={cancelSpeakToWriteRef}
     />
   )
 }

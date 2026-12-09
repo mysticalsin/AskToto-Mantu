@@ -433,4 +433,54 @@ describe('CompanyPrepPanel', () => {
     expect(mounted.text()).toContain('No recent major-media headlines found for Northwind Private.')
     expect(mounted.text()).toContain('Northwind Steering Committee')
   })
+
+  it('uses separate copy and pin feedback timers and matches Unicode/symbol company names on word boundaries', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    try {
+      const lookupCompany = vi.fn(async (): Promise<IntelTestReply> => ({
+        kind: 'ready',
+        brief: { ...SAMPLE_BRIEF, company: 'Société Générale' }
+      }))
+      const onPinToScratchpad = vi.fn()
+      const writeText = vi.fn(async () => undefined)
+      vi.stubGlobal('navigator', { clipboard: { writeText } })
+
+      mounted = mountComponent(CompanyPrepPanel, {
+        initialCompany: 'Société Générale',
+        lookupCompany,
+        onPinToScratchpad,
+        recentMeetings: [
+          { id: 'sg-1', title: 'Société Générale Q1 Kickoff', date: '2026-12-01' },
+          { id: 'sg-2', title: 'Other Société GénéraleX Sync', date: '2026-12-02' }
+        ]
+      })
+      await mounted.settle()
+
+      expect(mounted.text()).toContain('Société Générale Q1 Kickoff')
+      expect(mounted.text()).not.toContain('Société GénéraleX Sync')
+
+      findButton(mounted, 'Copy brief')!.props.onClick()
+      await mounted.settle()
+      expect(mounted.text()).toContain('Copied')
+
+      await vi.advanceTimersByTimeAsync(500)
+      findButton(mounted, 'Pin to scratchpad')!.props.onClick()
+      await mounted.settle()
+      expect(mounted.text()).toContain('Copied')
+      expect(mounted.text()).toContain('Pinned')
+
+      // At 1500ms after Copy (1000ms after Pin), Copy resets independently while Pin stays active.
+      await vi.advanceTimersByTimeAsync(1000)
+      await mounted.settle()
+      expect(mounted.text()).toContain('Copy brief')
+      expect(mounted.text()).toContain('Pinned')
+
+      // 500ms later, Pin resets too.
+      await vi.advanceTimersByTimeAsync(500)
+      await mounted.settle()
+      expect(mounted.text()).toContain('Pin to scratchpad')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

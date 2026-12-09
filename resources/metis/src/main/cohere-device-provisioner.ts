@@ -15,7 +15,6 @@ import { app, net } from 'electron'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import {
   COHERE_DEVICE_TIERS,
-  COHERE_RUNTIME_FLOOR_BYTES,
   COHERE_TIER_PRIORITY,
   cohereTierFileUrl,
   evaluateCohereHardware,
@@ -100,22 +99,76 @@ function sha256File(filePath: string): Promise<string> {
   })
 }
 
+const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EBUSY'])
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+async function renameWithRetry(from: string, to: string): Promise<void> {
+  let lastErr: unknown
+  for (let attempt = 0; attempt <= 3; attempt += 1) {
+    try {
+      await rename(from, to)
+      return
+    } catch (err) {
+      lastErr = err
+      const code = (err as NodeJS.ErrnoException | null)?.code
+      if (attempt === 3 || !code || !RETRYABLE_RENAME_CODES.has(code)) throw err
+      await sleep(50 * (attempt + 1))
+    }
+  }
+  throw lastErr
+}
+
 async function atomicReplace(partPath: string, destPath: string): Promise<void> {
   try {
-    await rename(partPath, destPath)
+    await renameWithRetry(partPath, destPath)
   } catch (renameErr) {
     if (!(await pathExists(destPath))) throw renameErr
     const bakPath = `${destPath}.bak`
     await rm(bakPath, { force: true }).catch(() => undefined)
-    await rename(destPath, bakPath)
+    await renameWithRetry(destPath, bakPath)
     try {
-      await rename(partPath, destPath)
+      await renameWithRetry(partPath, destPath)
     } catch (swapErr) {
-      await rename(bakPath, destPath).catch(() => undefined)
+      await renameWithRetry(bakPath, destPath).catch(() => undefined)
       throw swapErr
     }
     await rm(bakPath, { force: true }).catch(() => undefined)
   }
+}
+
+function abortedError(signal: AbortSignal): Error {
+  const reason = signal.reason
+  return reason instanceof Error ? reason : new Error('cancelled')
+}
+
+function readChunk(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  signal: AbortSignal
+): Promise<Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>['read']>>> {
+  if (signal.aborted) {
+    void reader.cancel().catch(() => undefined)
+    return Promise.reject(abortedError(signal))
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = (): void => {
+      reject(abortedError(signal))
+      void reader.cancel().catch(() => undefined)
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    reader.read().then(
+      (result) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(result)
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error instanceof Error ? error : new Error('cancelled'))
+      }
+    )
+  })
 }
 
 async function downloadAndVerifyFile(
@@ -132,7 +185,7 @@ async function downloadAndVerifyFile(
   const onParentAbort = (): void => {
     if (!controller.signal.aborted) controller.abort(signal.reason ?? new Error('cancelled'))
   }
-  if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : new Error('cancelled')
+  if (signal.aborted) throw abortedError(signal)
   signal.addEventListener('abort', onParentAbort, { once: true })
 
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -144,9 +197,9 @@ async function downloadAndVerifyFile(
 
   let out: ReturnType<typeof createWriteStream> | null = null
   let closed: Promise<void> | null = null
-  let verifiedPart = false
   try {
     const res = await fetchImpl(url, { signal: controller.signal })
+    if (controller.signal.aborted) throw abortedError(controller.signal)
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     if (!res.body) throw new Error('Empty response body')
 
@@ -163,12 +216,17 @@ async function downloadAndVerifyFile(
 
     const reader = res.body.getReader()
     let written = 0
+    let streamDone = false
     try {
       while (true) {
         if (streamErr) throw streamErr
+        if (controller.signal.aborted) throw abortedError(controller.signal)
         armTimeout(IDLE_TIMEOUT_MS, 'Download stalled')
-        const { done, value } = await reader.read()
-        if (done) break
+        const { done, value } = await readChunk(reader, controller.signal)
+        if (done) {
+          streamDone = true
+          break
+        }
         if (!value || value.byteLength === 0) continue
         written += value.byteLength
         if (written > file.bytes) {
@@ -176,31 +234,86 @@ async function downloadAndVerifyFile(
         }
         hash.update(value)
         if (!out.write(value)) {
+          const stream = out
           await new Promise<void>((resolve, reject) => {
             if (streamErr) return reject(streamErr)
+            if (controller.signal.aborted) return reject(abortedError(controller.signal))
+            const cleanup = (): void => {
+              stream.off('drain', onDrain)
+              stream.off('error', onErr)
+              stream.off('close', onClose)
+              controller.signal.removeEventListener('abort', onAbort)
+            }
             const onDrain = (): void => {
-              out!.off('error', onErr)
+              cleanup()
               resolve()
             }
             const onErr = (err: Error): void => {
-              out!.off('drain', onDrain)
+              cleanup()
               reject(err)
             }
-            out!.once('drain', onDrain)
-            out!.once('error', onErr)
+            const onClose = (): void => {
+              cleanup()
+              reject(streamErr ?? new Error('Output stream closed while draining'))
+            }
+            const onAbort = (): void => {
+              cleanup()
+              reject(abortedError(controller.signal))
+            }
+            stream.once('drain', onDrain)
+            stream.once('error', onErr)
+            stream.once('close', onClose)
+            controller.signal.addEventListener('abort', onAbort, { once: true })
           })
         }
         onBytes(value.byteLength)
       }
       if (streamErr) throw streamErr
+      if (controller.signal.aborted) throw abortedError(controller.signal)
+      const stream = out
       await new Promise<void>((resolve, reject) => {
-        out!.end((err?: Error | null) => (err ? reject(err) : resolve()))
+        if (streamErr) {
+          reject(streamErr)
+          return
+        }
+        const cleanup = (): void => {
+          stream.off('finish', onFinish)
+          stream.off('error', onErr)
+          stream.off('close', onClose)
+        }
+        const onFinish = (): void => {
+          cleanup()
+          resolve()
+        }
+        const onErr = (err: Error): void => {
+          cleanup()
+          reject(err)
+        }
+        const onClose = (): void => {
+          cleanup()
+          if (streamErr) reject(streamErr)
+          else if (stream.writableFinished) resolve()
+          else reject(new Error('Output stream closed before finishing'))
+        }
+        stream.once('finish', onFinish)
+        stream.once('error', onErr)
+        stream.once('close', onClose)
+        stream.end()
       })
       await closed
       out = null
       closed = null
+    } catch (loopErr) {
+      if (!streamDone) {
+        void reader.cancel().catch(() => undefined)
+      }
+      throw loopErr
     } finally {
-      reader.releaseLock()
+      try {
+        reader.releaseLock()
+      } catch {
+        /* ignore if reader lock cannot be released during cancellation */
+      }
     }
 
     if (written !== file.bytes) {
@@ -210,7 +323,6 @@ async function downloadAndVerifyFile(
     if (digest !== file.sha256) {
       throw new Error(`SHA-256 mismatch for ${file.filename}`)
     }
-    verifiedPart = true
     await atomicReplace(partPath, destPath)
   } catch (err) {
     if (out) {
@@ -219,9 +331,7 @@ async function downloadAndVerifyFile(
       out = null
       closed = null
     }
-    if (!verifiedPart) {
-      await rm(partPath, { force: true }).catch(() => undefined)
-    }
+    await rm(partPath, { force: true }).catch(() => undefined)
     throw err
   } finally {
     signal.removeEventListener('abort', onParentAbort)
@@ -230,7 +340,7 @@ async function downloadAndVerifyFile(
 }
 
 async function defaultReadSpecs(rootDir: string, refreshMemory: boolean): Promise<CohereDeviceHardwareSpecs> {
-  if (refreshMemory) {
+  if (refreshMemory && process.platform === 'darwin') {
     try {
       await refreshVmStatReading()
     } catch {
@@ -287,6 +397,7 @@ export function createCohereDeviceProvisioner(overrides: Partial<CohereProvision
   let lastError: string | undefined
   let inflight: Promise<InstalledCohereTier | null> | null = null
   let stopDownload: AbortController | null = null
+  let removeDepth = 0
   let memoryRefreshedOnce = false
 
   const tierDir = (tierId: CohereDeviceTierId): string => join(deps.rootDir(), tierId)
@@ -371,7 +482,7 @@ export function createCohereDeviceProvisioner(overrides: Partial<CohereProvision
     const specs = await deps.readSpecs(!memoryRefreshedOnce)
     memoryRefreshedOnce = true
     const decision = evaluateCohereHardware(specs)
-    if (!decision.eligible || specs.availableMemoryBytes < COHERE_RUNTIME_FLOOR_BYTES) return null
+    if (!decision.eligibleForRuntime) return null
     const spec = tiers[installed[0]]
     return { tier: spec, files: filesForTier(spec) }
   }
@@ -386,9 +497,8 @@ export function createCohereDeviceProvisioner(overrides: Partial<CohereProvision
       isUserRemoved()
     ])
     const installedTierId = installed[0] ?? null
-    const available = runtimeOk && decision.eligible
-    const activeTierId =
-      available && installedTierId && specs.availableMemoryBytes >= COHERE_RUNTIME_FLOOR_BYTES ? installedTierId : null
+    const activeTierId = runtimeOk && decision.eligibleForRuntime && installedTierId ? installedTierId : null
+    const available = runtimeOk && (decision.eligible || activeTierId !== null)
 
     const effectiveSpec = activeDownloadTierId ? tiers[activeDownloadTierId] : tiers[decision.tierId]
     const total = bytesTotal > 0 && inflight ? bytesTotal : effectiveSpec.totalBytes
@@ -431,21 +541,25 @@ export function createCohereDeviceProvisioner(overrides: Partial<CohereProvision
   const install = async (options?: { explicit?: boolean }): Promise<InstalledCohereTier | null> => {
     if (inflight) return inflight
     const explicit = options?.explicit === true
+    const abort = new AbortController()
+    stopDownload = abort
 
     const run = Promise.resolve().then(async (): Promise<InstalledCohereTier | null> => {
-      const abort = new AbortController()
-      stopDownload = abort
       try {
+        if (abort.signal.aborted || removeDepth > 0) return null
         if (deps.isCloudOnly()) {
           throw new Error('On-device Cohere Transcribe 2 downloads are disabled in Cloud-only mode.')
         }
         if (!(await deps.runtimeAvailable())) {
           throw new Error('On-device sherpa-onnx speech runtime is not available on this build.')
         }
+        if (abort.signal.aborted || removeDepth > 0) return null
         if (!explicit && (await isUserRemoved())) return null
+        if (abort.signal.aborted || removeDepth > 0) return null
 
         const specs = await deps.readSpecs(true)
         memoryRefreshedOnce = true
+        if (abort.signal.aborted || removeDepth > 0) return null
         const decision = evaluateCohereHardware(specs)
         if (!decision.eligible) {
           throw new Error(`This device does not meet Cohere Transcribe 2 requirements (${decision.reason}).`)
@@ -453,6 +567,7 @@ export function createCohereDeviceProvisioner(overrides: Partial<CohereProvision
 
         const spec = tiers[decision.tierId]
         if (await isTierVerified(spec.id)) {
+          if (abort.signal.aborted || removeDepth > 0) return null
           await setUserRemoved(false)
           status = 'ready'
           bytesTotal = spec.totalBytes
@@ -460,6 +575,7 @@ export function createCohereDeviceProvisioner(overrides: Partial<CohereProvision
           lastError = undefined
           return { tier: spec, files: filesForTier(spec) }
         }
+        if (abort.signal.aborted || removeDepth > 0) return null
 
         if (!deps.egressAllowed(HUGGINGFACE_HOST)) {
           throw new Error('Model downloads from huggingface.co are blocked by network policy.')
@@ -474,6 +590,7 @@ export function createCohereDeviceProvisioner(overrides: Partial<CohereProvision
 
         const dir = tierDir(spec.id)
         await mkdir(dir, { recursive: true })
+        if (abort.signal.aborted || removeDepth > 0) return null
         await setUserRemoved(false)
         activeDownloadTierId = spec.id
         status = 'downloading'
@@ -488,6 +605,7 @@ export function createCohereDeviceProvisioner(overrides: Partial<CohereProvision
         })
 
         for (const file of spec.files) {
+          if (abort.signal.aborted || removeDepth > 0) return null
           const dest = join(dir, file.filename)
           if (await verifyFile(dest, file)) {
             bytesDone = Math.min(spec.totalBytes, bytesDone + file.bytes)
@@ -507,6 +625,7 @@ export function createCohereDeviceProvisioner(overrides: Partial<CohereProvision
           verifiedCache.set(dest, { size: st.size, mtimeMs: st.mtimeMs, sha256: file.sha256 })
         }
 
+        if (abort.signal.aborted || removeDepth > 0) return null
         if (!(await isTierVerified(spec.id))) {
           throw new Error(VERIFY_ERROR)
         }
@@ -516,6 +635,13 @@ export function createCohereDeviceProvisioner(overrides: Partial<CohereProvision
         deps.log.info('[cohere-tier] download verified and ready', { tierId: spec.id, bytes: spec.totalBytes })
         return { tier: spec, files: filesForTier(spec) }
       } catch (err) {
+        if (abort.signal.aborted && (removeDepth > 0 || (await isUserRemoved()))) {
+          status = 'idle'
+          bytesDone = 0
+          bytesTotal = 0
+          lastError = undefined
+          return null
+        }
         status = 'error'
         lastError = cohereDeviceUserError(err)
         deps.log.warn('[cohere-tier] download failed:', lastError)
@@ -532,23 +658,29 @@ export function createCohereDeviceProvisioner(overrides: Partial<CohereProvision
   }
 
   const remove = async (): Promise<void> => {
-    if (stopDownload) {
-      stopDownload.abort(new Error('cancelled'))
+    removeDepth += 1
+    try {
+      await setUserRemoved(true)
+      if (stopDownload) {
+        stopDownload.abort(new Error('cancelled'))
+      }
+      if (inflight) {
+        await inflight.catch(() => undefined)
+      }
+      await deps.releaseHost().catch(() => undefined)
+      verifiedCache.clear()
+      for (const tierId of COHERE_TIER_PRIORITY) {
+        await rm(tierDir(tierId), { recursive: true, force: true })
+      }
+      await setUserRemoved(true)
+      status = 'idle'
+      bytesDone = 0
+      bytesTotal = 0
+      lastError = undefined
+      deps.log.info('[cohere-tier] model removed by user')
+    } finally {
+      removeDepth -= 1
     }
-    if (inflight) {
-      await inflight.catch(() => undefined)
-    }
-    await deps.releaseHost().catch(() => undefined)
-    verifiedCache.clear()
-    for (const tierId of COHERE_TIER_PRIORITY) {
-      await rm(tierDir(tierId), { recursive: true, force: true })
-    }
-    await setUserRemoved(true)
-    status = 'idle'
-    bytesDone = 0
-    bytesTotal = 0
-    lastError = undefined
-    deps.log.info('[cohere-tier] model removed by user')
   }
 
   const triggerAutoProvisionIfSelected = (): void => {

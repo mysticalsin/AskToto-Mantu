@@ -194,7 +194,10 @@ function matchMeetings(
 ): RecentMeetingRef[] {
   const trimmed = company.trim()
   if (!meetings || meetings.length === 0 || trimmed.length < 2) return []
-  const pattern = new RegExp(`\\b${escapeRegex(trimmed).replace(/\s+/g, '\\s+')}\\b`, 'i')
+  const pattern = new RegExp(
+    `(?<![\\p{L}\\p{N}_])${escapeRegex(trimmed).replace(/\s+/g, '\\s+')}(?![\\p{L}\\p{N}_])`,
+    'iu'
+  )
   return meetings.filter((m) => pattern.test(m.title))
 }
 
@@ -225,7 +228,8 @@ export function CompanyPrepPanel({
 
   const attemptRef = useRef(0)
   const mountedRef = useRef(true)
-  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pinTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lookupRef = useRef(lookupCompany)
   lookupRef.current = lookupCompany
   const stateRef = useRef(state)
@@ -238,7 +242,8 @@ export function CompanyPrepPanel({
       mountedRef.current = false
       attemptRef.current += 1
       lastAutoCompanyRef.current = ''
-      if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current)
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+      if (pinTimerRef.current) clearTimeout(pinTimerRef.current)
     }
   }, [])
 
@@ -246,6 +251,14 @@ export function CompanyPrepPanel({
     const company = rawCompany.trim()
     if (company.length < 2) return
     const attempt = ++attemptRef.current
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = null
+    }
+    if (pinTimerRef.current) {
+      clearTimeout(pinTimerRef.current)
+      pinTimerRef.current = null
+    }
     setCopied(false)
     setPinned(false)
     if (stateRef.current.phase === 'ready') {
@@ -320,8 +333,11 @@ export function CompanyPrepPanel({
       void navigator.clipboard.writeText(text).catch(() => undefined)
     }
     setCopied(true)
-    if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current)
-    feedbackTimerRef.current = setTimeout(() => setCopied(false), 1500)
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = setTimeout(() => {
+      copyTimerRef.current = null
+      setCopied(false)
+    }, 1500)
   }, [state])
 
   const handlePin = useCallback((): void => {
@@ -329,8 +345,11 @@ export function CompanyPrepPanel({
     const text = formatBriefForClipboard(state.company, state.brief, state.openers)
     onPinToScratchpad(text)
     setPinned(true)
-    if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current)
-    feedbackTimerRef.current = setTimeout(() => setPinned(false), 1500)
+    if (pinTimerRef.current) clearTimeout(pinTimerRef.current)
+    pinTimerRef.current = setTimeout(() => {
+      pinTimerRef.current = null
+      setPinned(false)
+    }, 1500)
   }, [onPinToScratchpad, state])
 
   const dossier = state.phase === 'ready' ? state.brief.dossier : undefined

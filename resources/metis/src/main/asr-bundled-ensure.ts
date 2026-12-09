@@ -30,6 +30,7 @@ import {
   legacyRuntimeClosureAvailable,
   packagedParakeetRuntimeAvailable
 } from './features/components'
+import { resetSpeechPackProfileCacheForTests } from './features/components/speech-pack/profile'
 
 import {
   ASR_SPEECH_PACK_MISSING,
@@ -136,6 +137,7 @@ let state: AsrAssetsProgress = { status: 'idle', progress: 0, label: '' }
 export function setAsrEnsureTestHooks(hooks: AsrEnsureTestHooks | null): void {
   testHooks = hooks
   setSelectedAsrEngineOverride(hooks?.selectedAsrEngine ?? null)
+  resetSpeechPackProfileCacheForTests()
 }
 
 export function resetAsrEnsureStateForTests(): void {
@@ -143,6 +145,7 @@ export function resetAsrEnsureStateForTests(): void {
   parakeetInFlight = null
   whisperInFlight = null
   state = { status: 'idle', progress: 0, label: '' }
+  resetSpeechPackProfileCacheForTests()
 }
 
 export function asrAssetsProgress(): AsrAssetsProgress {

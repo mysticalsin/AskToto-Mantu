@@ -137,4 +137,58 @@ describe('cohere-device-provisioner', () => {
     expect(state.ready).toBe(false)
     expect(state.status).toBe('error')
   })
+
+  it('keeps an installed tier active on low free disk when runtime memory floor is met', async () => {
+    let freeDiskBytes = 20 * GIB
+    let availableMemoryBytes = 8 * GIB
+    const h = makeHarness({
+      readSpecs: async () => ({
+        totalMemoryBytes: 16 * GIB,
+        availableMemoryBytes,
+        cpuCores: 8,
+        arch: 'arm64',
+        platform: 'darwin',
+        freeDiskBytes
+      })
+    })
+    await h.provisioner.install({ explicit: true })
+
+    freeDiskBytes = 200 * 1024 * 1024
+    availableMemoryBytes = 1.6 * GIB
+    const active = await h.provisioner.bestInstalledTier()
+    expect(active?.tier.id).toBe('cohere-transcribe-2-nano')
+    const state = await h.provisioner.getState()
+    expect(state.ready).toBe(true)
+    expect(state.activeTierId).toBe('cohere-transcribe-2-nano')
+    expect(state.status).toBe('ready')
+  })
+
+  it('aborts an in-flight download on remove() without flashing error state', async () => {
+    let releaseRead!: () => void
+    const h = makeHarness({
+      fetchImpl: vi.fn(async (_url: string, init?: { signal?: AbortSignal }) => {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            init?.signal?.addEventListener('abort', () => {
+              try {
+                controller.error(new Error('aborted'))
+              } catch {
+                /* already closed */
+              }
+            })
+            releaseRead = () => controller.close()
+          }
+        })
+        return new Response(stream, { status: 200 })
+      })
+    })
+    const pendingInstall = h.provisioner.install({ explicit: true })
+    await h.provisioner.remove()
+    releaseRead?.()
+    await expect(pendingInstall).resolves.toBeNull()
+    const state = await h.provisioner.getState()
+    expect(state.status).toBe('idle')
+    expect(state.error).toBeUndefined()
+    expect(state.userRemoved).toBe(true)
+  })
 })

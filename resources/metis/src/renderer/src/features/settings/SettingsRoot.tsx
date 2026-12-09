@@ -1,13 +1,8 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { clearOnboardingResumeSetup } from '../../components/OnboardingScreenSetup'
 import { confirmAction, type NavigationGuardService } from '../../lib/navigation-guard'
 import { isWindows } from '../../lib/keys'
-import { PersonalizeModes } from './PersonalizeModes'
 import { ShowOnDisplay } from './ShowOnDisplay'
-import { OperatorLicenseCard } from './OperatorLicenseCard'
-import { SupportBundleSection } from './SupportBundleSection'
-import { ProfileEditor } from './ProfileEditor'
-import { MicrosoftAccountSection } from './MicrosoftAccountSection'
 import {
   AlignLeft, Camera, Eye, FileSearch, LogOut, MessageSquare, Power,
   RotateCcw, Search, Settings2, ShieldCheck, Sparkles, User, Wand2, X
@@ -29,55 +24,36 @@ import { ToggleRow } from '../../ui/Toggle'
 import { LazyTextarea } from '../../ui/LazyText'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { ctl } from '../../ui/ctl'
-import { PrivacyObservationSections } from './PrivacyObservationSections'
-import { MeetingAudioSection } from './MeetingAudioSection'
-import { SensitiveDataSection } from './SensitiveDataSection'
-import { UserMemorySection } from './UserMemorySection'
-import { OperatorReportingSection, OperatorSourceLine } from './OperatorReportingSection'
 import { ReplayHint, SaveErrorLine } from './SettingsNotices'
-import {
-  SettingsReportHeaderButton,
-  SettingsReportModal,
-  SettingsReportSidebarFooter
-} from './SettingsReportModal'
+import { SettingsReportHeaderButton, SettingsReportSidebarFooter } from './SettingsReportModal'
 import { useReporterOpen } from '../feedback/ReporterForm'
 import { LOG_OUT_CONFIRMATION, REPLAY_ONBOARDING_CONFIRMATION } from './settings-confirmations'
-import { PermissionsSection, screenRecordingJustGranted } from './PermissionsSection'
 import { SAVED_PANE_IDS, TABS, resolveSettingsTab, searchSettingsTabs, type TabId } from './settings-tabs'
-import { CommandsSection } from './CommandsSection'
 import { pickReadyProvider } from './provider-readiness'
 import { searchInput } from './settings-search'
 import { haltAllOnboardingAudio, unlockOnboardingAudio } from '../../lib/onboarding-music'
 import { readLastSettingsPane, writeLastSettingsPane } from '../../lib/settings-last-pane'
 import { SETTINGS_SHEET_FRAME_CLASS } from '../../ui/PanelLoading'
+import {
+  AboutTab, AiSection, AudioTab, CoachTab, CommandsSection, IntelligenceTab,
+  MeetingAudioSection, MeetingsTab, MicrosoftAccountSection, OperatorLicenseCard,
+  OperatorReportingSection, OperatorSourceLine, PermissionsSection, PersonalizeModes,
+  PrivacyObservationSections, ProfileEditor, SensitiveDataSection, SettingsReportModal,
+  Shortcuts, SupportBundleSection, UserMemorySection, preloadSettingsReportModal, preloadSettingsTab
+} from '@settings-tabs'
 
-import { AiSection } from './AiSection'
-import { AudioTab } from './AudioTab'
-import { IntelligenceTab } from './IntelligenceTab'
-import { MeetingsTab } from './MeetingsTab'
-import { CoachTab } from './CoachTab'
-import { AboutTab } from './AboutTab'
-import { Shortcuts } from './Shortcuts'
-
-// Kept importable from here: its focused tests and callers predate the move to features/settings.
-export { pickReadyProvider, screenRecordingJustGranted, searchSettingsTabs }
-export { asrImportModelDescription, detectHint, WhisperQualityRow } from './AiSection'
+// Kept importable from here via tiny leaf modules so heavy tab bundles stay code-split.
+export { pickReadyProvider, searchSettingsTabs }
+export { screenRecordingJustGranted } from './screen-recording-just-granted'
+export { asrImportModelDescription, WhisperQualityRow } from './WhisperQualityRow'
+export { detectHint } from './detect-hint'
 export {
-  CoreAsrAssetsRow,
-  OFFICIAL_METIS_INSTALLER_URL,
-  coreAsrAssetsView,
-  readCoreAsrAssetsStatus,
-  retryCoreAsrAssets
+  CoreAsrAssetsRow, OFFICIAL_METIS_INSTALLER_URL, coreAsrAssetsView, readCoreAsrAssetsStatus, retryCoreAsrAssets
 } from './CoreAsrAssetsRow'
-export { parseAsrCorrections, sameAsrCorrections, serializeAsrCorrections } from './AudioTab'
+export { parseAsrCorrections, sameAsrCorrections, serializeAsrCorrections } from '../../lib/asr-corrections'
+export { METIS_FEEDBACK_EMAIL } from './feedback-email'
 
-export { METIS_FEEDBACK_EMAIL } from './AboutTab'
-
-/**
- * Settings tabpanel scroll classes. Vertical scroll only — overflow-x must stay hidden/clip.
- * overflow-y-auto alone computes overflow-x: auto (CSS overflow pairing), which is the Win
- * Settings sideways-pan bug on Audio / AI.
- */
+/** Settings tabpanel scroll classes. Vertical scroll only; overflow-x must stay hidden/clip. */
 export const SETTINGS_CONTENT_SCROLL_CLASS = 'cl-content scroll-thin min-h-0 flex-1 overflow-y-auto overflow-x-hidden'
 
 const OVERFLOW_X_CLIP = new Set(['overflow-x-hidden', 'overflow-x-clip'])
@@ -87,37 +63,18 @@ const OVERFLOW_Y_SCROLL = new Set(['overflow-y-auto', 'overflow-y-scroll'])
 /** True when a Settings scroll-root class allows Y scroll and clips X (no sideways bar/pan). */
 export function settingsScrollClipsOverflowX(className: string): boolean {
   const tokens = className.trim().split(/\s+/)
-  const allowsY = tokens.some((t) => OVERFLOW_Y_SCROLL.has(t))
-  const clipsX = tokens.some((t) => OVERFLOW_X_CLIP.has(t))
-  const allowsX = tokens.some((t) => OVERFLOW_X_ALLOW.has(t))
-  return allowsY && clipsX && !allowsX
+  return (
+    tokens.some((t) => OVERFLOW_Y_SCROLL.has(t)) &&
+    tokens.some((t) => OVERFLOW_X_CLIP.has(t)) &&
+    !tokens.some((t) => OVERFLOW_X_ALLOW.has(t))
+  )
 }
 
 export function Settings({
-  settings,
-  refreshSettings,
-  patch,
-  saveKey,
-  recoverEncryptedProfile,
-  clearKey,
-  testKey,
-  onClose,
-  initialTab,
-  initialTabSeq,
-  notice,
-  onQuit,
-  onLogout,
-  listening = false,
-  navigationGuard,
-  onOpenIntelligence,
-  onOpenHistory,
-  onOpenMeeting,
-  onToggleListen,
-  onCapture,
-  onQuickAction,
-  onToggleStealth,
-  onOpenCoachTool,
-  onReset
+  settings, refreshSettings, patch, saveKey, recoverEncryptedProfile, clearKey, testKey, onClose,
+  initialTab, initialTabSeq, notice, onQuit, onLogout, listening = false, navigationGuard,
+  onOpenIntelligence, onOpenHistory, onOpenMeeting, onToggleListen, onCapture, onQuickAction,
+  onToggleStealth, onOpenCoachTool, onReset
 }: {
   settings: PublicSettings
   refreshSettings: () => Promise<void>
@@ -160,24 +117,37 @@ export function Settings({
   const opacityStatus = overlayOpacityStatus(settings.overlayOpacity)
   const [replayState, setReplayState] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null })
   const [quickReportKind, setQuickReportKind] = useReporterOpen()
+  const [localNotice, setLocalNotice] = useState<{ tab: TabId; text: string } | null>(null)
+  const mountedRef = useRef(true)
+  const listeningRef = useRef(listening)
+  listeningRef.current = listening
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
   const searchMatches = useMemo(() => searchSettingsTabs(query), [query])
-  const jumpTo = (id: TabId): void => {
+  const jumpTo = (id: TabId, nextNotice?: string): void => {
     setTab(id)
     setQuery('')
+    setLocalNotice(nextNotice ? { tab: id, text: nextNotice } : null)
   }
   const openQuickReporter = (): void => {
     // Always open the inline SettingsReportModal overlay from every tab (including About) so the
     // user stays in place instead of jumping/scrolling to an embedded form in the main About flow.
+    preloadSettingsReportModal()
     setQuickReportKind('bug')
   }
   const replayOnboarding = async (): Promise<void> => {
-    if (replayState.busy || listening) return
+    if (replayState.busy || listeningRef.current) return
     // A deliberately chosen, reversible action: two buttons (Cancel, Replay), Replay is the default.
     const replay = await confirmAction(navigationGuard, REPLAY_ONBOARDING_CONFIRMATION)
-    if (!replay) return
+    if (!replay || !mountedRef.current || listeningRef.current) return
     setReplayState({ busy: true, error: null })
     try {
       const saved = await patch({ onboardingDone: false })
+      if (!mountedRef.current) return
       // Auth/managed policy can return a valid snapshot while refusing this mutation. Never replace the
       // current Settings window unless the reply proves the gate is actually re-armed.
       if (saved.onboardingDone !== false) throw new Error('onboarding replay was not saved')
@@ -190,15 +160,26 @@ export function Settings({
       }
       window.toto.onboardingEnter()
     } catch {
-      setReplayState({ busy: false, error: "Métis couldn't start setup again. Try again." })
+      if (mountedRef.current) {
+        setReplayState({ busy: false, error: "Métis couldn't start setup again. Try again." })
+      }
       return
     }
-    setReplayState({ busy: false, error: null })
+    if (mountedRef.current) setReplayState({ busy: false, error: null })
   }
   // Re-sync whenever the caller deep-links to a tab (including repeated jumps to the same tab via initialTabSeq).
   useEffect(() => {
-    if (initialTarget) setTab(initialTarget)
+    if (initialTarget) {
+      setTab(initialTarget)
+      setLocalNotice(null)
+    }
   }, [initialTarget, initialTabSeq])
+  const activeNotice =
+    localNotice && localNotice.tab === tab
+      ? localNotice.text
+      : notice && tab === (initialTarget ?? 'personalize')
+        ? notice
+        : null
   const managed = settings.managedKeys.length > 0
   // Switching tabs must land at the top of the new tab's content — the scroll container otherwise
   // keeps whatever scroll position the previous tab was left at. useLayoutEffect (not useEffect) so this
@@ -239,7 +220,12 @@ export function Settings({
             }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && searchMatches.length > 0) jumpTo(searchMatches[0].id)
-              if (e.key === 'Escape') setQuery('')
+              if (e.key === 'Escape' && query) {
+                e.preventDefault()
+                e.stopPropagation()
+                setQuery('')
+                e.currentTarget.blur()
+              }
             }}
             placeholder="Search settings…"
             aria-label="Search settings"
@@ -259,9 +245,9 @@ export function Settings({
       {/* The redirect nudge (e.g. "Add an API key here") is targeted at a specific tab via
           openSettings(tab, notice), so only show it while the user is ON that tab — once they navigate
           away it no longer points at anything visible. Reappears if they come back to the tab. */}
-      {notice && tab === (initialTarget ?? 'personalize') && (
+      {activeNotice && (
         <div className="no-drag shrink-0 border-b border-[var(--cl-primary)]/30 bg-[var(--cl-primary-soft)] px-3.5 py-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
-          {notice}
+          {activeNotice}
         </div>
       )}
 
@@ -288,6 +274,8 @@ export function Settings({
                   aria-selected={active}
                   aria-controls="settings-panel"
                   tabIndex={active ? 0 : -1}
+                  onPointerEnter={() => preloadSettingsTab(t.id)}
+                  onFocus={() => preloadSettingsTab(t.id)}
                   onClick={() => jumpTo(t.id)}
                   onKeyDown={(e) => {
                     const forward = e.key === 'ArrowDown' || e.key === 'ArrowRight'
@@ -337,6 +325,8 @@ export function Settings({
                   <button
                     key={m.id}
                     type="button"
+                    onPointerEnter={() => preloadSettingsTab(m.id)}
+                    onFocus={() => preloadSettingsTab(m.id)}
                     onClick={() => jumpTo(m.id)}
                     className="no-drag cl-focus flex items-center gap-2 rounded-[8px] px-1.5 py-1 text-left text-[11px] text-[color:var(--cl-foreground)] hover:bg-white/[0.06]"
                   >
@@ -461,11 +451,7 @@ export function Settings({
                         className={'w-full ' + ctl}
                       >
                         <option value="auto">Auto · match the conversation</option>
-                        {LANGUAGE_OPTIONS.map((l) => (
-                          <option key={l} value={l}>
-                            {l}
-                          </option>
-                        ))}
+                        {LANGUAGE_OPTIONS.map((l) => <option key={l} value={l}>{l}</option>)}
                       </select>
                       <label className="mb-1 mt-3 block text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
                         Saved summary
@@ -478,11 +464,7 @@ export function Settings({
                         className={'w-full ' + ctl}
                       >
                         <option value="auto">Same as answers</option>
-                        {LANGUAGE_OPTIONS.map((l) => (
-                          <option key={l} value={l}>
-                            {l}
-                          </option>
-                        ))}
+                        {LANGUAGE_OPTIONS.map((l) => <option key={l} value={l}>{l}</option>)}
                       </select>
                     </Section>
                     <Section title="Custom instructions" icon={AlignLeft}>
@@ -499,6 +481,7 @@ export function Settings({
                   </div>
                 )}
 
+                <Suspense fallback={null}>
                 {tab === 'profile' && (
                   <div className="flex flex-col gap-4">
                     <OperatorLicenseCard refreshSettings={refreshSettings} showIdentity />
@@ -515,28 +498,21 @@ export function Settings({
                       <button
                         type="button"
                         onClick={() => {
-                          void (async () => {
-                            const logOut = await confirmAction(navigationGuard, LOG_OUT_CONFIRMATION)
-                            if (logOut) onLogout ? onLogout() : void window.toto.signOut()
-                          })()
+                          void confirmAction(navigationGuard, LOG_OUT_CONFIRMATION).then((logOut) => {
+                            if (!logOut) return
+                            if (onLogout) onLogout()
+                            else void Promise.resolve(window.toto.signOut()).catch(() => undefined)
+                          })
                         }}
-                        className={[
-                          'no-drag cl-focus flex items-center gap-1.5 rounded-[10px] border border-[var(--cl-border)]',
-                          'bg-white/[0.03] px-3 py-2 text-[12px] text-[color:var(--cl-foreground)]',
-                          'transition-colors hover:border-[var(--cl-input)] hover:bg-white/[0.08]'
-                        ].join(' ')}
+                        className="no-drag cl-focus flex items-center gap-1.5 rounded-[10px] border border-[var(--cl-border)] bg-white/[0.03] px-3 py-2 text-[12px] text-[color:var(--cl-foreground)] transition-colors hover:border-[var(--cl-input)] hover:bg-white/[0.08]"
                       >
                         <LogOut size={13} className="shrink-0 text-[color:var(--cl-muted-foreground)]" />
                         Sign out of Métis
                       </button>
                       <button
                         type="button"
-                        onClick={() => (onQuit ? onQuit() : void window.toto.quit())}
-                        className={[
-                          'no-drag cl-focus flex items-center gap-1.5 rounded-[10px] border',
-                          'border-[var(--cl-destructive)]/30 bg-[var(--cl-destructive)]/5 px-3 py-2 text-[12px]',
-                          'text-[color:var(--cl-destructive)] transition-colors hover:bg-[var(--cl-destructive)]/15'
-                        ].join(' ')}
+                        onClick={() => (onQuit ? onQuit() : void Promise.resolve(window.toto.quit()).catch(() => undefined))}
+                        className="no-drag cl-focus flex items-center gap-1.5 rounded-[10px] border border-[var(--cl-destructive)]/30 bg-[var(--cl-destructive)]/5 px-3 py-2 text-[12px] text-[color:var(--cl-destructive)] transition-colors hover:bg-[var(--cl-destructive)]/15"
                       >
                         <Power size={13} className="shrink-0" />
                         Quit
@@ -600,7 +576,8 @@ export function Settings({
                   <div className="flex flex-col gap-4">
                     <CommandsSection
                       settings={settings} patch={reportedPatch} listening={listening} onClose={onClose}
-                      onJumpTab={(target) => jumpTo(target)} onToggleListen={onToggleListen} onCapture={onCapture}
+                      onJumpTab={(target, jumpNotice) => jumpTo(target, jumpNotice)}
+                      onToggleListen={onToggleListen} onCapture={onCapture}
                       onQuickAction={onQuickAction} onOpenIntelligence={onOpenIntelligence} onOpenHistory={onOpenHistory}
                       onOpenMeeting={onOpenMeeting} onToggleStealth={onToggleStealth}
                       onOpenCoachTool={onOpenCoachTool} onReset={onReset}
@@ -686,7 +663,7 @@ export function Settings({
                           </span>
                           <button
                             type="button"
-                            onClick={() => void window.toto.answerCacheClear?.()}
+                            onClick={() => void Promise.resolve(window.toto.answerCacheClear?.()).catch(() => undefined)}
                             className="focus-ring rounded-md border border-[var(--color-hair)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-ink-2)] hover:text-[color:var(--color-ink)]"
                           >
                             Clear cache
@@ -750,11 +727,14 @@ export function Settings({
                 )}
 
                 {tab === 'about' && <AboutTab onOpenReport={openQuickReporter} />}
+                </Suspense>
               </div>
             </TabIconContext.Provider>
           </main>
           {quickReportKind ? (
-            <SettingsReportModal kind={quickReportKind} onClose={() => setQuickReportKind(null)} />
+            <Suspense fallback={null}>
+              <SettingsReportModal kind={quickReportKind} onClose={() => setQuickReportKind(null)} />
+            </Suspense>
           ) : null}
         </div>
       </div>

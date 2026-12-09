@@ -896,4 +896,32 @@ describe('source specifics', () => {
       url: 'https://www.bbc.com/news/articles/acme-cloud'
     })
   })
+
+  it('launches trusted major-media search concurrently with GDELT during explicit preview instead of waiting for GDELT timeout', async () => {
+    const GNEWS = `<rss version="2.0"><channel>
+      <item>
+        <title>Acme opens Zurich AI lab with 100 engineers - Reuters</title>
+        <link>https://news.google.com/rss/articles/reuters-fast</link>
+        <pubDate>Tue, 24 Nov 2026 09:00:00 GMT</pubDate>
+        <source url="https://www.reuters.com">Reuters</source>
+      </item>
+    </channel></rss>`
+    const t = make({
+      on: ['gdelt-news'],
+      routes: [
+        { match: 'api.gdeltproject.org', hang: true },
+        { match: 'news.google.com/rss/search', body: GNEWS }
+      ]
+    })
+    const t0 = Date.now()
+    const brief = await t.pipeline.lookup(ACME, { preview: true })
+    const elapsed = Date.now() - t0
+    expect(brief?.bullets).toHaveLength(1)
+    expect(brief?.bullets[0]).toMatchObject({
+      sourceName: 'Reuters',
+      text: 'Acme opens Zurich AI lab with 100 engineers'
+    })
+    // Must land well before GDELT's 1,500ms probe ceiling.
+    expect(elapsed).toBeLessThan(1_100)
+  })
 })

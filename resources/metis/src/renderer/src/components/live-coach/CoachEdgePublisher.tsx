@@ -123,6 +123,7 @@ export function CoachEdgeLivePublisher({
     runPrepCompany
   }
   const wasListening = useRef(false)
+  const lastPublishedRef = useRef<string | null>(null)
 
   useEffect(() => {
     if (wasListening.current && !listening) void window.toto?.liveCoach?.contextPin?.()
@@ -130,20 +131,27 @@ export function CoachEdgeLivePublisher({
   }, [listening])
 
   useEffect(() => {
-    void window.toto?.coachEdge?.publish(
-      coachEdgeView({
-        coach,
-        brief,
-        listening,
-        stopping,
-        contentProtection,
-        context,
-        prep,
-        openTool: requestedTool?.tool ?? null,
-        openToolSeq: requestedTool?.seq,
-        openToolCompany: requestedTool?.company ?? null
-      })
-    )
+    const view = coachEdgeView({
+      coach,
+      brief,
+      listening,
+      stopping,
+      contentProtection,
+      context,
+      prep,
+      openTool: requestedTool?.tool ?? null,
+      openToolSeq: requestedTool?.seq,
+      openToolCompany: requestedTool?.company ?? null
+    })
+    let serialized: string | null = null
+    try {
+      serialized = JSON.stringify(view)
+    } catch {
+      serialized = null
+    }
+    if (serialized !== null && serialized === lastPublishedRef.current) return
+    lastPublishedRef.current = serialized
+    void window.toto?.coachEdge?.publish(view)
     // The hook hands back a new object each render; only what it holds decides whether the view changed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [

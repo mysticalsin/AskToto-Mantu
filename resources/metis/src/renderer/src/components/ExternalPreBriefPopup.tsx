@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { Briefcase, CalendarClock, Eye, EyeOff, FileText, FolderOpen, Mic, Sparkles, Users, X } from 'lucide-react'
 import type { ExternalPreBriefPayload } from '@shared/external-prebrief'
 import { overlayRestsHidden, type OverlayLayout } from '@shared/overlay-chrome'
@@ -17,6 +17,7 @@ export interface ExternalPreBriefPopupProps {
 
 const FALLBACK_TTL_MS = 10 * 60_000
 const MAX_TTL_MS = 11 * 60_000
+const COUNTDOWN_TICK_MS = 30_000
 
 
 /** True when the overlay is peeked or parked at rest in Hide layout so the pre-brief hides in sync. */
@@ -62,6 +63,30 @@ export function ExternalPreBriefPopup({
     return () => window.removeEventListener('keydown', onKeyDown, { capture: true })
   }, [payload, overlayHidden, onDismiss])
 
+  const payloadKey = payload ? `${payload.meetingKey}:${payload.minutesUntil}:${payload.startIso}` : null
+  const [countdown, setCountdown] = useState<{ key: string; minutes: number } | null>(null)
+  const displayedMinutes =
+    payloadKey !== null && countdown?.key === payloadKey
+      ? countdown.minutes
+      : Math.max(0, payload?.minutesUntil ?? 0)
+
+  useEffect(() => {
+    if (!payload || payloadKey === null) return
+    const openedAtMs = Date.now()
+    const initialMinutes = Math.max(0, payload.minutesUntil)
+    const parsedStartMs = Date.parse(payload.startIso)
+    const useWallClock = Number.isFinite(parsedStartMs) && parsedStartMs > openedAtMs
+    const tick = (): void => {
+      const nowMs = Date.now()
+      const next = useWallClock
+        ? Math.max(0, Math.ceil((parsedStartMs - nowMs) / 60_000))
+        : Math.max(0, initialMinutes - Math.floor((nowMs - openedAtMs) / 60_000))
+      setCountdown((prev) => (prev?.key === payloadKey && prev.minutes === next ? prev : { key: payloadKey, minutes: next }))
+    }
+    const interval = window.setInterval(tick, COUNTDOWN_TICK_MS)
+    return () => window.clearInterval(interval)
+  }, [payload, payloadKey])
+
   useEffect(() => {
     if (!payload) return
     const remaining = remainingPreBriefMs(payload.startIso)
@@ -92,7 +117,7 @@ export function ExternalPreBriefPopup({
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <span className="inline-flex items-center gap-1 rounded-[var(--radius-pill)] border border-[var(--color-re-chip-border)] bg-[var(--color-accent-soft)] px-2.5 py-0.5 text-[11px] font-semibold tracking-tight tabular-nums text-[var(--color-accent-text)]">
             <CalendarClock size={12} aria-hidden="true" />
-            Starts in {payload.minutesUntil} min
+            Starts in {displayedMinutes} min
           </span>
           <span className="truncate rounded-[var(--radius-pill)] border border-[var(--color-hair)] bg-[var(--color-chip-wash)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--color-ink-2)]">
             {payload.company}

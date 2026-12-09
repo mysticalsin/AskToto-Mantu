@@ -129,46 +129,53 @@ export function CommandsSection({
     }
   }, [initialRecentMeetings])
 
-  const commands = useMemo<CommandItem[]>(
-    () =>
-      buildQuickCommands({
-        settings,
-        listening,
-        recentMeetings,
-        afterRun: onClose,
-        toggleListen: onToggleListen,
-        capture: onCapture,
-        onQuickAction,
-        openIntelligenceDashboard: onOpenIntelligence,
-        onOpenHistory,
-        openSettingsTab: (tab, notice) => {
-          if (tab) onJumpTab(tab as ActiveTabId, notice)
-        },
-        onToggleStealth,
-        patch,
-        onOpenMeeting,
-        onOpenCoachTool,
-        onReset,
-        includeOpenSettings: false
-      }),
-    [
+  const commands = useMemo<CommandItem[]>(() => {
+    const closeThen = <Args extends unknown[]>(fn?: (...args: Args) => void): ((...args: Args) => void) | undefined =>
+      fn
+        ? (...args: Args) => {
+            onClose?.()
+            fn(...args)
+          }
+        : undefined
+    return buildQuickCommands({
+      settings,
       listening,
-      onCapture,
-      onClose,
-      onJumpTab,
-      onOpenCoachTool,
-      onOpenHistory,
-      onOpenIntelligence,
-      onOpenMeeting,
-      onQuickAction,
-      onReset,
-      onToggleListen,
+      recentMeetings,
+      // Wrap only actions that leave Settings; in-place toggles (Live Coach, Private View,
+      // screen-share visibility, orb style) stay in Settings, and Recent meetings open directly
+      // via onOpenMeeting without first racing an intermediate onClose() view switch.
+      toggleListen: closeThen(onToggleListen),
+      capture: closeThen(onCapture),
+      onQuickAction: closeThen(onQuickAction),
+      openIntelligenceDashboard: closeThen(onOpenIntelligence),
+      onOpenHistory: closeThen(onOpenHistory),
+      openSettingsTab: (tab, notice) => {
+        if (tab) onJumpTab(tab as ActiveTabId, notice)
+      },
       onToggleStealth,
       patch,
-      recentMeetings,
-      settings
-    ]
-  )
+      onOpenMeeting,
+      onOpenCoachTool: closeThen(onOpenCoachTool),
+      onReset: closeThen(onReset),
+      includeOpenSettings: false
+    })
+  }, [
+    listening,
+    onCapture,
+    onClose,
+    onJumpTab,
+    onOpenCoachTool,
+    onOpenHistory,
+    onOpenIntelligence,
+    onOpenMeeting,
+    onQuickAction,
+    onReset,
+    onToggleListen,
+    onToggleStealth,
+    patch,
+    recentMeetings,
+    settings
+  ])
 
   const { visibleCommands, sections } = useMemo(() => {
     const trimmed = query.trim()

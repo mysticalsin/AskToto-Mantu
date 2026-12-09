@@ -5,7 +5,7 @@ import { FieldHint } from '../../components/ui'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { ctl } from '../../ui/ctl'
 import { ActiveSpeechEngine } from './ActiveSpeechEngine'
-import { WhisperQualityRow } from './AiSection'
+import { WhisperQualityRow } from './WhisperQualityRow'
 import { CoreAsrAssetsRow } from './CoreAsrAssetsRow'
 import { OptionalComponentsSection, type OptionalComponentsBridge } from './OptionalComponentsSection'
 import { SpeechBackupStatus, useSpeechBackup } from './SpeechBackupStatus'
@@ -45,7 +45,7 @@ export function OnDeviceSpeechSettings({
           parakeet={speech.parakeet}
           refresh={speech.refresh}
         />
-      ) : speech.lean === false ? (
+      ) : speech.lean === false && settings.asrEngine !== 'cohere' ? (
         <SpeechPackSection bridge={bridge} selectedEngine={settings.asrEngine} />
       ) : null}
       <OptionalComponentsSection bridge={bridge} />
@@ -60,9 +60,11 @@ export function OnDeviceSpeechSettings({
             'Parakeet is the default for live transcription on every device. It follows language',
             'changes mid-sentence and supports 25 European languages. Choose Whisper for a language',
             'Parakeet does not cover; a pinned language it lacks switches to Whisper automatically.',
-            'Existing choices and organization policy are preserved. Apple Speech uses the macOS',
-            'on-device recognizer for live meetings; imports use Whisper. Managed cloud profiles hide',
-            'these on-device engines and use Cloudflare Nova-3 instead.'
+            'Cohere Transcribe 2 supports 14 languages and auto-downloads for your device for live',
+            'meetings, Speak to Text, and imports. Existing choices and organization policy are',
+            'preserved. Apple Speech uses the macOS on-device recognizer for live meetings; imports',
+            'use Whisper. Managed cloud profiles hide these on-device engines and use Cloudflare',
+            'Nova-3 instead.'
           ].join(' ')}>
             <Info
               size={12}

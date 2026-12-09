@@ -47,8 +47,8 @@ export function createCoachWindow(opts: CoachWindowOptions): BrowserWindow {
   if (process.platform === 'darwin') pinWindowOnAllWorkspaces(coachWin, 'darwin')
   coachWin.setContentProtection(opts.contentProtection)
   installLinkPolicy(coachWin.webContents)
-  if (opts.devUrl) void coachWin.loadURL(opts.devUrl)
-  else void coachWin.loadFile(opts.file)
+  if (opts.devUrl) void Promise.resolve(coachWin.loadURL(opts.devUrl)).catch(() => undefined)
+  else void Promise.resolve(coachWin.loadFile(opts.file)).catch(() => undefined)
   return coachWin
 }
 

@@ -35,7 +35,8 @@ describe('one STT provider enum', () => {
       'cloudflare-nova3',
       'parakeet',
       'whisper',
-      'apple'
+      'apple',
+      'cohere'
     ])
   })
 

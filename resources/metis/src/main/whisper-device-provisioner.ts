@@ -274,9 +274,10 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
    * selects the smaller installed tier; otherwise loads the verified installed model.
    */
   async function bestInstalledWhisperTier(): Promise<InstalledWhisperTier | null> {
+    if (deps.isCloudOnly() || !(await deps.runtimeAvailable())) return null
     const installed = await listInstalledTiers()
     if (installed.length === 0) return null
-    const specs = await deps.readSpecs(false)
+    const specs = await readSpecsFreshIfNeeded()
     let chosen: WhisperDeviceTierId = installed[0]
     if (
       chosen === 'whisper-turbo' &&
@@ -404,98 +405,109 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
   ): Promise<InstalledWhisperTier | null> {
     if (inFlight) return inFlight
 
+    const controller = new AbortController()
+    stopDownload = controller
+
     const run = (async (): Promise<InstalledWhisperTier | null> => {
-      if (!(await deps.runtimeAvailable())) {
-        status = 'unavailable'
-        lastError = 'The on-device Whisper runtime is not configured for this install.'
-        return null
-      }
-      if (deps.isCloudOnly()) {
-        status = 'unavailable'
-        lastError = 'On-device Whisper downloads are disabled by organization policy.'
-        return null
-      }
-      if (!deps.egressAllowed(HUGGINGFACE_HOST)) {
-        status = 'error'
-        lastError = 'Model downloads from huggingface.co are blocked by network egress policy.'
-        return null
-      }
-
-      if (options.explicit) setUserRemoved(false)
-
-      const specs = await readSpecsFreshIfNeeded()
-      const rec = recommendWhisperDeviceTier(specs)
-      const spec = tiers[rec.tierId]
-
-      if (await isTierVerified(spec.id)) {
-        status = 'ready'
-        progress = 1
-        bytesDone = spec.totalBytes
-        bytesTotal = spec.totalBytes
-        lastError = undefined
-        return { tier: spec, files: filesForTier(spec) }
-      }
-
-      assertDiskHeadroom(spec.totalBytes, specs.freeDiskBytes ?? null)
-
-      const seq = ++transferSeq
-      const controller = new AbortController()
-      stopDownload = controller
-      activeDownloadTierId = spec.id
-      status = 'downloading'
-      lastError = undefined
-      bytesTotal = spec.totalBytes
-      bytesDone = 0
-      progress = 0
-
-      deps.audit('asr.whisper_tier.install_started', { tierId: spec.id, bytes: spec.totalBytes })
-      deps.log.info(`[whisper-tier] downloading ${spec.id} (${spec.totalBytes} bytes)`)
-
-      const dir = tierDir(spec.id)
-      let completedBytes = 0
       try {
-        for (const file of spec.files) {
-          const dest = join(dir, file.filename)
-          if (await verifyFile(dest, file)) {
-            completedBytes += file.bytes
-            bytesDone = completedBytes
-            progress = Math.min(1, bytesDone / Math.max(1, bytesTotal))
-            options.onProgress?.({ tierId: spec.id, progress, bytesDone, bytesTotal })
-            continue
-          }
-          await downloadOne(
-            spec,
-            file,
-            dest,
-            seq,
-            (chunkBytes) => {
-              completedBytes += chunkBytes
-              bytesDone = Math.min(bytesTotal, completedBytes)
-              progress = Math.min(1, bytesDone / Math.max(1, bytesTotal))
-              options.onProgress?.({ tierId: spec.id, progress, bytesDone, bytesTotal })
-            },
-            controller.signal
-          )
-        }
-        status = 'ready'
-        progress = 1
-        bytesDone = spec.totalBytes
-        lastError = undefined
-        deps.audit('asr.whisper_tier.ready', { tierId: spec.id })
-        return { tier: spec, files: filesForTier(spec) }
-      } catch (error) {
-        if (controller.signal.aborted && isUserRemoved()) {
-          status = 'idle'
-          progress = 0
-          bytesDone = 0
-          lastError = undefined
+        if (controller.signal.aborted) return null
+        if (!(await deps.runtimeAvailable())) {
+          if (controller.signal.aborted) return null
+          status = 'unavailable'
+          lastError = 'The on-device Whisper runtime is not configured for this install.'
           return null
         }
-        const message = whisperDeviceUserError(error)
-        status = 'error'
-        lastError = message
-        deps.log.warn(`[whisper-tier] download failed for ${spec.id}:`, message)
-        throw new Error(message)
+        if (controller.signal.aborted) return null
+        if (deps.isCloudOnly()) {
+          status = 'unavailable'
+          lastError = 'On-device Whisper downloads are disabled by organization policy.'
+          return null
+        }
+        if (!deps.egressAllowed(HUGGINGFACE_HOST)) {
+          status = 'error'
+          lastError = 'Model downloads from huggingface.co are blocked by network egress policy.'
+          return null
+        }
+
+        if (options.explicit) setUserRemoved(false)
+
+        const specs = await readSpecsFreshIfNeeded()
+        if (controller.signal.aborted) return null
+        const rec = recommendWhisperDeviceTier(specs)
+        const spec = tiers[rec.tierId]
+
+        if (await isTierVerified(spec.id)) {
+          if (controller.signal.aborted) return null
+          status = 'ready'
+          progress = 1
+          bytesDone = spec.totalBytes
+          bytesTotal = spec.totalBytes
+          lastError = undefined
+          return { tier: spec, files: filesForTier(spec) }
+        }
+        if (controller.signal.aborted) return null
+
+        assertDiskHeadroom(spec.totalBytes, specs.freeDiskBytes ?? null)
+
+        const seq = ++transferSeq
+        activeDownloadTierId = spec.id
+        status = 'downloading'
+        lastError = undefined
+        bytesTotal = spec.totalBytes
+        bytesDone = 0
+        progress = 0
+
+        deps.audit('asr.whisper_tier.install_started', { tierId: spec.id, bytes: spec.totalBytes })
+        deps.log.info(`[whisper-tier] downloading ${spec.id} (${spec.totalBytes} bytes)`)
+
+        const dir = tierDir(spec.id)
+        let completedBytes = 0
+        try {
+          for (const file of spec.files) {
+            if (controller.signal.aborted) throw abortedError(controller.signal)
+            const dest = join(dir, file.filename)
+            if (await verifyFile(dest, file)) {
+              completedBytes += file.bytes
+              bytesDone = completedBytes
+              progress = Math.min(1, bytesDone / Math.max(1, bytesTotal))
+              options.onProgress?.({ tierId: spec.id, progress, bytesDone, bytesTotal })
+              continue
+            }
+            await downloadOne(
+              spec,
+              file,
+              dest,
+              seq,
+              (chunkBytes) => {
+                completedBytes += chunkBytes
+                bytesDone = Math.min(bytesTotal, completedBytes)
+                progress = Math.min(1, bytesDone / Math.max(1, bytesTotal))
+                options.onProgress?.({ tierId: spec.id, progress, bytesDone, bytesTotal })
+              },
+              controller.signal
+            )
+          }
+          if (controller.signal.aborted) throw abortedError(controller.signal)
+          status = 'ready'
+          progress = 1
+          bytesDone = spec.totalBytes
+          lastError = undefined
+          deps.audit('asr.whisper_tier.ready', { tierId: spec.id })
+          return { tier: spec, files: filesForTier(spec) }
+        } catch (error) {
+          if (controller.signal.aborted && isUserRemoved()) {
+            status = 'idle'
+            progress = 0
+            bytesDone = 0
+            lastError = undefined
+            return null
+          }
+          const message = whisperDeviceUserError(error)
+          status = 'error'
+          lastError = message
+          deps.log.warn(`[whisper-tier] download failed for ${spec.id}:`, message)
+          throw new Error(message)
+        }
       } finally {
         if (stopDownload === controller) stopDownload = null
         activeDownloadTierId = null

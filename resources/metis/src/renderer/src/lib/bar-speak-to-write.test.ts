@@ -590,10 +590,7 @@ describe('createBarSpeakToWriteController engine routing (Grok W5 review)', () =
     env.pushChunk(new Float32Array(8000).fill(0.15))
     // Fire the first scheduled partial timer (index 0) while still listening.
     scheduled[0]?.()
-    await Promise.resolve()
-    await Promise.resolve()
-
-    expect(partials).toEqual(['Draft the Q4 update'])
+    await vi.waitFor(() => expect(partials).toEqual(['Draft the Q4 update']))
     expect(parakeetFeed).toHaveBeenCalledWith(expect.any(Float32Array), 'you', expect.any(Number), true, undefined)
 
     // Stop immediately with no extra tail audio: should commit live text straight to idle with zero transcribing wait.
@@ -670,10 +667,7 @@ describe('createBarSpeakToWriteController engine routing (Grok W5 review)', () =
       await ctrl.start()
       env.pushChunk(new Float32Array(8000).fill(0.15))
       scheduled[0]?.()
-      await Promise.resolve()
-      await Promise.resolve()
-
-      expect(latestInput).toBe('hello world')
+      await vi.waitFor(() => expect(latestInput).toBe('hello world'))
       if (extraTailSamples > 0) {
         env.pushChunk(new Float32Array(extraTailSamples).fill(0.15))
       }
@@ -708,5 +702,67 @@ describe('createBarSpeakToWriteController engine routing (Grok W5 review)', () =
     ctrl.dispose()
     await pending
     expect(clearTimer).toHaveBeenCalledWith(42)
+  })
+
+  it('bounds final engine.run() with a 15s timeout and allows toggle() to cancel while transcribing', async () => {
+    vi.useFakeTimers()
+    try {
+      const env = createFakeAudioEnv(16_000)
+      const states: BarSpeakToWriteState[] = []
+      const neverResolving = vi.fn(() => new Promise<string>(() => undefined))
+
+      const ctrl = createBarSpeakToWriteController({
+        getUserMedia: vi.fn(async () => env.stream),
+        createAudioContext: () => env.ctx,
+        parakeetFeed: neverResolving,
+        onStateChange: (s) => states.push(s),
+        onTranscript: vi.fn(),
+        errorResetMs: 1000
+      })
+
+      await ctrl.start()
+      env.pushChunk(new Float32Array(1600).fill(0.2))
+      const stopPromise = ctrl.stop()
+      expect(ctrl.getState()).toBe('transcribing')
+
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(await stopPromise).toBe('')
+      expect(ctrl.getState()).toBe('error')
+
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(ctrl.getState()).toBe('idle')
+
+      // Now verify toggle() cancels cleanly while transcribing.
+      await ctrl.start()
+      env.pushChunk(new Float32Array(1600).fill(0.2))
+      const secondStop = ctrl.stop()
+      expect(ctrl.getState()).toBe('transcribing')
+      await ctrl.toggle()
+      expect(await secondStop).toBe('')
+      expect(ctrl.getState()).toBe('idle')
+      ctrl.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('handles AudioContext.close() rejection without unhandled promise errors', async () => {
+    const env = createFakeAudioEnv(16_000)
+    const rejectingCtx: BarSpeakAudioContext = {
+      ...env.ctx,
+      close: vi.fn(() => Promise.reject(new Error('already closed')))
+    }
+    const ctrl = createBarSpeakToWriteController({
+      getUserMedia: vi.fn(async () => env.stream),
+      createAudioContext: () => rejectingCtx,
+      parakeetFeed: vi.fn(async () => 'ok'),
+      onStateChange: () => undefined,
+      onTranscript: vi.fn()
+    })
+    await ctrl.start()
+    env.pushChunk(new Float32Array(1600).fill(0.2))
+    await expect(ctrl.stop()).resolves.toBe('ok')
+    expect(rejectingCtx.close).toHaveBeenCalledTimes(1)
+    ctrl.dispose()
   })
 })

@@ -28,16 +28,22 @@ export interface PrepDossierInput {
   meetingsRoot?: string | null
   brainSearch?: (company: string) => Promise<readonly PrepBrainHit[]>
   mantuCompassLookup?: (company: string) => Promise<MantuCompassHit | null>
+  /** Optional pre-fetched memory items (e.g. overlapped with intel lookup in live-coach-wiring). */
+  preloadedLocalMemory?: readonly PrepMemoryItem[]
+  /** Optional pre-fetched MantuCompass hit (undefined = run mantuCompassLookup if provided). */
+  preloadedCompassHit?: MantuCompassHit | null
   askFastLlm?: (prompt: { system: string; user: string; signal: AbortSignal }) => Promise<string>
   llmTimeoutMs?: number
   now?: () => number
 }
 
 const MAX_MEMORY_ITEMS = 5
-const MAX_SCAN_FILES = 80
+const MAX_DOSSIER_MEMORY_ITEMS = 8
+const MAX_BRAIN_SCAN_FILES = 40
+const MAX_MEETING_SCAN_FILES = 40
 const MAX_FILE_BYTES = 256 * 1024
 const READ_CONCURRENCY = 8
-const BRAIN_SEARCH_TIMEOUT_MS = 350
+const BRAIN_SEARCH_TIMEOUT_MS = 600
 const DEFAULT_LLM_TIMEOUT_MS = 3_500
 const MAX_SUMMARY_CHARS = 260
 const MAX_LINE_CHARS = 240
@@ -91,9 +97,7 @@ const cleanTopic = (raw: string, max = 72): string => {
 function companyPattern(company: string): RegExp {
   const trimmed = company.trim()
   const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')
-  const lead = /^\w/.test(trimmed) ? '\\b' : '(?:^|[^\\w])'
-  const trail = /\w$/.test(trimmed) ? '\\b' : '(?:$|[^\\w])'
-  return new RegExp(`${lead}${escaped}${trail}`, 'i')
+  return new RegExp(`(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`, 'iu')
 }
 
 function normalizeDate(raw: string | undefined | null): string | undefined {
@@ -234,14 +238,25 @@ const BRAIN_SUBDIRS: ReadonlyArray<{ rel: string; exts: readonly ('md' | 'json')
   { rel: 'accounts', exts: ['md'] }
 ]
 
-async function collectLocalCandidates(meetingsRoot: string): Promise<CandidateFile[]> {
+function filenameMatchScore(file: CandidateFile, pattern: RegExp): number {
+  const spaced = file.name.replace(/\.(?:md|json)$/i, '').replace(/[-_]+/g, ' ')
+  return pattern.test(file.name) || pattern.test(spaced) ? 1 : 0
+}
+
+async function collectLocalCandidates(meetingsRoot: string, pattern: RegExp): Promise<CandidateFile[]> {
   const [rootMeetings, ...subLists] = await Promise.all([
     listCandidatesInDir(meetingsRoot, 'meeting', ['md']),
     ...BRAIN_SUBDIRS.map((sub) => listCandidatesInDir(join(meetingsRoot, sub.rel), 'second-brain', sub.exts))
   ])
-  const all = [...rootMeetings, ...subLists.flat()]
-  all.sort((a, b) => b.sortHint.localeCompare(a.sortHint) || b.name.localeCompare(a.name))
-  return all.slice(0, MAX_SCAN_FILES)
+  const brainFiles = subLists.flat()
+  brainFiles.sort(
+    (a, b) =>
+      filenameMatchScore(b, pattern) - filenameMatchScore(a, pattern) ||
+      b.sortHint.localeCompare(a.sortHint) ||
+      b.name.localeCompare(a.name)
+  )
+  rootMeetings.sort((a, b) => b.sortHint.localeCompare(a.sortHint) || b.name.localeCompare(a.name))
+  return [...brainFiles.slice(0, MAX_BRAIN_SCAN_FILES), ...rootMeetings.slice(0, MAX_MEETING_SCAN_FILES)]
 }
 
 function extractMemoryFromEntityJson(raw: string, filename: string, pattern: RegExp): PrepMemoryItem | null {
@@ -374,7 +389,7 @@ export async function findLocalMemoryContext(input: {
     (async (): Promise<PrepMemoryItem[]> => {
       const root = input.meetingsRoot?.trim()
       if (!root) return []
-      const candidates = await collectLocalCandidates(root)
+      const candidates = await collectLocalCandidates(root, pattern)
       if (candidates.length === 0) return []
       const matched = await mapLimited(candidates, READ_CONCURRENCY, (file) => readCandidateMemory(file, pattern))
       return matched.filter((item): item is PrepMemoryItem => item !== null)
@@ -618,6 +633,31 @@ async function refineDossierWithLlm(
   }
 }
 
+function expandCompassMemoryItems(hit: MantuCompassHit | null): PrepMemoryItem[] {
+  if (!hit) return []
+  const items: PrepMemoryItem[] = []
+  const seen = new Set<string>()
+  const pushSummary = (rawSummary: string): void => {
+    const summary = clip(rawSummary, MAX_SUMMARY_CHARS)
+    if (!summary) return
+    const key = summary.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    items.push({
+      title: clip(hit.memory.title, MAX_TITLE_CHARS),
+      ...(hit.memory.date ? { date: hit.memory.date } : {}),
+      summary,
+      source: 'second-brain'
+    })
+  }
+  pushSummary(hit.memory.summary)
+  for (const highlight of hit.highlights.slice(0, 4)) {
+    if (items.length >= 4) break
+    pushSummary(highlight)
+  }
+  return items
+}
+
 /**
  * Enriches a company intel brief with a 4-section Executive Pre-Call Dossier grounded in verified news
  * and local Second Brain / past meeting history. Returns null only when both news and local memory are empty.
@@ -627,16 +667,21 @@ export async function enrichBriefWithPrepDossier(input: PrepDossierInput): Promi
   if (cleanCompany.length < 2) return input.brief
 
   const [localMemory, compassHit] = await Promise.all([
-    findLocalMemoryContext({
-      company: cleanCompany,
-      meetingsRoot: input.meetingsRoot,
-      brainSearch: input.brainSearch
-    }),
-    input.mantuCompassLookup ? input.mantuCompassLookup(cleanCompany).catch(() => null) : Promise.resolve(null)
+    input.preloadedLocalMemory !== undefined
+      ? Promise.resolve([...input.preloadedLocalMemory])
+      : findLocalMemoryContext({
+          company: cleanCompany,
+          meetingsRoot: input.meetingsRoot,
+          brainSearch: input.brainSearch
+        }),
+    input.preloadedCompassHit !== undefined
+      ? Promise.resolve(input.preloadedCompassHit)
+      : input.mantuCompassLookup
+        ? input.mantuCompassLookup(cleanCompany).catch(() => null)
+        : Promise.resolve(null)
   ])
-  const memoryContext = compassHit
-    ? [compassHit.memory, ...localMemory].slice(0, MAX_MEMORY_ITEMS)
-    : localMemory
+  const compassItems = expandCompassMemoryItems(compassHit)
+  const memoryContext = [...compassItems, ...localMemory].slice(0, MAX_DOSSIER_MEMORY_ITEMS)
 
   const bullets = input.brief?.bullets ?? []
   if (bullets.length === 0 && memoryContext.length === 0) return null

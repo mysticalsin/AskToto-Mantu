@@ -604,6 +604,10 @@ export function withBootIpcTimeout<T>(promise: Promise<T>, label: string, ms = B
   })
 }
 
+const keepIfEqual = <T,>(prev: T | null, next: T): T => {
+  if (prev === next || prev === null) return next
+  try { return JSON.stringify(prev) === JSON.stringify(next) ? prev : next } catch { return next }
+}
 export function useSettings(): {
   settings: PublicSettings | null
   bootError: string | null
@@ -620,14 +624,11 @@ export function useSettings(): {
   // spinning forever (a persistent getSettings failure: broken preload, unreadable settings, etc.).
   const [bootError, setBootError] = useState<string | null>(null)
   const refresh = useCallback(async () => {
-    // Swallow post-boot refresh failures (focus/poll): a transient reject must not surface as an
-    // unhandled rejection, and the next trigger retries. The boot load below owns first-paint recovery.
+    // Swallow post-boot refresh failures (focus/poll); keep prior ref when payload is structurally identical.
     try {
-      setSettings(await window.toto.getSettings())
-      // A later focus-refresh that succeeds means settings ARE reachable again — clear a stale
-      // bootError from the earlier retry-exhausted boot failure so the "couldn't start" card doesn't
-      // linger once the underlying problem (e.g. a transient disk/IPC hiccup) has resolved itself.
-      setBootError(null)
+      const next = await window.toto.getSettings()
+      setSettings((prev) => keepIfEqual(prev, next))
+      setBootError((prev) => (prev === null ? prev : null))
     } catch (e) {
       console.error('[settings] refresh failed', e)
     }
@@ -743,12 +744,11 @@ export function useAuth(): {
   const [status, setStatus] = useState<AuthStatus | null>(null)
   const [bootError, setBootError] = useState<string | null>(null)
   const refresh = useCallback(async () => {
-    // Swallow post-boot poll/focus failures; the boot loader below owns first-paint recovery.
+    // Swallow post-boot poll/focus failures; keep prior ref when payload is structurally identical.
     try {
-      setStatus(await window.toto.authStatus())
-      // A later successful retry means the onboarding finish gate can safely reopen; otherwise an
-      // old timeout leaves the recovery screen stuck even though main is answering again.
-      setBootError(null)
+      const next = await window.toto.authStatus()
+      setStatus((prev) => keepIfEqual(prev, next))
+      setBootError((prev) => (prev === null ? prev : null))
     } catch (e) {
       console.error('[auth] refresh failed', e)
     }

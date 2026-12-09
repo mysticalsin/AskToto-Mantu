@@ -5,6 +5,13 @@ import { selectHardwareSpeechProfile } from '@shared/speech-hardware-tier'
 import { TextButton } from '../../components/ui'
 
 const POLL_INTERVAL_MS = 600
+const INITIAL_POLL_DELAY_MS = 150
+
+function notifySpeechTierChanged(): void {
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+    window.dispatchEvent(new CustomEvent('metis:speech-tier-changed'))
+  }
+}
 
 export function whisperDeviceSpecsLine(state: WhisperDeviceTierState): string {
   const rec = WHISPER_DEVICE_TIERS[state.recommendedTierId]
@@ -66,6 +73,7 @@ export function WhisperDeviceModelCard({ engine }: { engine: PublicSettings['asr
       busyRef.current = false
       if (mountedRef.current) setBusy(false)
       void refresh()
+      notifySpeechTierChanged()
     }
   }, [hasBridge, refresh])
 
@@ -88,6 +96,7 @@ export function WhisperDeviceModelCard({ engine }: { engine: PublicSettings['asr
       busyRef.current = false
       if (mountedRef.current) setBusy(false)
       void refresh()
+      notifySpeechTierChanged()
     }
   }, [hasBridge, refresh])
 
@@ -109,11 +118,19 @@ export function WhisperDeviceModelCard({ engine }: { engine: PublicSettings['asr
     })
   }, [engine, hasBridge, refresh, startInstall])
 
+  const polling = busy || state?.status === 'downloading'
   useEffect(() => {
-    if (engine !== 'whisper' || !hasBridge || state?.status !== 'downloading') return
+    if (engine !== 'whisper' || !hasBridge || !polling) return
+    const kick = setTimeout(() => {
+      void refresh()
+      notifySpeechTierChanged()
+    }, INITIAL_POLL_DELAY_MS)
     const timer = setInterval(() => void refresh(), POLL_INTERVAL_MS)
-    return () => clearInterval(timer)
-  }, [engine, hasBridge, state?.status, refresh])
+    return () => {
+      clearTimeout(kick)
+      clearInterval(timer)
+    }
+  }, [engine, hasBridge, polling, refresh])
 
   if (engine !== 'whisper' || !hasBridge || !state || !state.available) return null
 

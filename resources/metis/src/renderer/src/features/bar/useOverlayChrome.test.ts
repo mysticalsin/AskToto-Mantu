@@ -418,8 +418,50 @@ describe('useOverlayChrome', () => {
 
   it('mounts when the main process has no right-edge surface channel', () => {
     installWindow()
+    const orig = toto.onRightEdgeSurface
     ;(window.toto as { onRightEdgeSurface?: unknown }).onRightEdgeSurface = undefined
-    expect(() => mount()).not.toThrow()
-    expect(api.current?.rightEdgePresentation).toBe(false)
+    try {
+      expect(() => mount()).not.toThrow()
+      expect(api.current?.rightEdgePresentation).toBe(false)
+    } finally {
+      toto.onRightEdgeSurface = orig
+    }
+  })
+
+  it('resets circleRestSpring if minimize(true) rejects and guards minimize/unminimize and reportRightEdgeState against stale resolutions', async () => {
+    installWindow()
+    let rejectMinimize!: (err: Error) => void
+    toto.minimize.mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectMinimize = reject
+        })
+    )
+    const setMinimized = vi.fn()
+    const chrome = mount({ setMinimized, settings: { overlayLayout: 'bar', onboardingDone: true, overlayOrbStyle: 'circle', contentProtection: false, overlayPlacement: 'top' } })
+    chrome.setCircleRestSpring('collapse')
+    await flush()
+    chrome.commitCircleRestMinimize()
+    rejectMinimize(new Error('ipc rejected'))
+    await flush()
+    expect(chrome.circleRestSpring).toBe('idle')
+    expect(setMinimized).not.toHaveBeenCalledWith(true)
+
+    // Race: commitCircleRestMinimize is superseded by unminimize before minimize(true) resolves.
+    let resolveMinTrue!: () => void
+    let resolveMinFalse!: () => void
+    toto.minimize
+      .mockImplementationOnce(() => new Promise<void>((r) => void (resolveMinTrue = r)))
+      .mockImplementationOnce(() => new Promise<void>((r) => void (resolveMinFalse = r)))
+    setMinimized.mockClear()
+    chrome.commitCircleRestMinimize()
+    chrome.unminimize()
+    resolveMinFalse()
+    await flush()
+    expect(setMinimized).toHaveBeenCalledWith(false)
+    setMinimized.mockClear()
+    resolveMinTrue()
+    await flush()
+    expect(setMinimized).not.toHaveBeenCalledWith(true)
   })
 })
