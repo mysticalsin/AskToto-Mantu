@@ -72,7 +72,7 @@ export function bootstrapMonidPrep(deps: MonidPrepWiringDeps): { reset: () => vo
       const s = deps.getSettings()
       return {
         enabled: s.monidPrepEnabled === true,
-        autoSecondBrain: s.monidAutoSecondBrain !== false,
+        autoSecondBrain: s.monidAutoSecondBrain === true,
         vaultSyncFolder: s.monidVaultSyncFolder ?? ''
       }
     },
@@ -124,7 +124,7 @@ export function bootstrapMonidPrep(deps: MonidPrepWiringDeps): { reset: () => vo
       },
       signal
     )
-    if (!signal.aborted && result.ok && s.monidAutoSecondBrain !== false) {
+    if (!signal.aborted && result.ok && s.monidAutoSecondBrain === true) {
       void sync(result).catch(() => undefined)
     }
     return result

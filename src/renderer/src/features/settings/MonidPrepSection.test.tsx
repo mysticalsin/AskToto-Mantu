@@ -7,7 +7,7 @@ import { MonidPrepSection } from './MonidPrepSection'
 function sampleSettings(over: Partial<PublicSettings> = {}): PublicSettings {
   return {
     monidPrepEnabled: false,
-    monidAutoSecondBrain: true,
+    monidAutoSecondBrain: false,
     monidVaultSyncFolder: '',
     managedKeys: [],
     ...over
@@ -23,6 +23,7 @@ describe('MonidPrepSection', () => {
     expect(html).toContain('Feed Second Brain automatically after enrichment')
     expect(html).toContain('Obsidian Second Brain vault folder (optional)')
     expect(html).toContain('Test 360 attendee and company lookup')
+    expect(html).not.toMatch(/role="switch"[^>]*aria-checked="true"/)
     expect(html).not.toContain('\u2014')
   })
 

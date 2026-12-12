@@ -179,7 +179,7 @@ export function MonidPrepSection({
         <ToggleRow
           label="Feed Second Brain automatically after enrichment"
           ariaLabel="Feed Second Brain automatically after Monid enrichment"
-          on={settings.monidAutoSecondBrain !== false}
+          on={settings.monidAutoSecondBrain === true}
           onChange={(on) => void patch({ monidAutoSecondBrain: on })}
           disabled={!configured || settings.managedKeys.includes('monidAutoSecondBrain')}
           managedChip={settings.managedKeys.includes('monidAutoSecondBrain')}

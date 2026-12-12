@@ -21,8 +21,8 @@ export const LIVE_COACH_FEATURE = defineSettingsFeature({
     companyIntelContact: z.string().max(120).default(''),
     // Opt-in Monid.ai 360 meeting prep (LinkedIn + company firmographics). Off until explicitly enabled.
     monidPrepEnabled: z.boolean().default(false),
-    // Automatically feed Monid 360 work-context snapshots into Metis Brain Foundation and optional Obsidian vault.
-    monidAutoSecondBrain: z.boolean().default(true),
+    // Opt-in automatic sync of Monid 360 work-context snapshots into Metis Brain Foundation and optional Obsidian vault.
+    monidAutoSecondBrain: z.boolean().default(false),
     // Optional Obsidian Second Brain vault path for meeting-prep Markdown exports (00_Inbox/from-metis/meeting-prep/).
     monidVaultSyncFolder: z.string().max(400).default('')
   }
@@ -36,6 +36,6 @@ export const LIVE_COACH_SETTINGS_DEFAULTS = {
   companyIntelFeeds: [] as string[],
   companyIntelContact: '',
   monidPrepEnabled: false,
-  monidAutoSecondBrain: true,
+  monidAutoSecondBrain: false,
   monidVaultSyncFolder: ''
 }
