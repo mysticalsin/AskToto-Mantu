@@ -21,7 +21,8 @@ export const EXTERNAL_PREBRIEF_TIMEOUT_MS = 1_500
 export type ExternalPreBriefEnricher = (
   ev: CalendarEvent,
   externalInfo: ExternalMeetingInfo,
-  company: string
+  company: string,
+  signal: AbortSignal
 ) => Promise<MonidMeetingPrepResult | null>
 
 let registeredEnricher: ExternalPreBriefEnricher | null = null
@@ -211,12 +212,16 @@ async function runEnricherWithTimeout(
   company: string,
   timeoutMs: number
 ): Promise<MonidMeetingPrepResult | null> {
+  const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     return await Promise.race([
-      Promise.resolve().then(() => enricher(ev, externalInfo, company)),
+      Promise.resolve().then(() => enricher(ev, externalInfo, company, controller.signal)),
       new Promise<null>((resolve) => {
-        timer = setTimeout(() => resolve(null), timeoutMs)
+        timer = setTimeout(() => {
+          controller.abort()
+          resolve(null)
+        }, timeoutMs)
       })
     ])
   } catch {

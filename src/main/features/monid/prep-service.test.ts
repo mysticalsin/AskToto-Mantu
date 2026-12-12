@@ -168,4 +168,178 @@ describe('createMonidPrepService', () => {
     })
     expect(res.people).toHaveLength(3)
   })
+
+  it('parses comma-separated litescrape specialties, fetches profile posts when requested, and drops unsafe URLs', async () => {
+    const run = vi.fn(async (provider: string, endpoint: string) => {
+      if (provider === 'ploid' && endpoint === '/linkedin/profile') {
+        return {
+          ok: true,
+          status: 200,
+          costUsd: 0.01,
+          output: {
+            data: {
+              fullName: 'Claire Dupont',
+              headline: 'CTO at Nova',
+              profileUrl: 'javascript:alert(1)',
+              currentPosition: { title: 'CTO', companyName: 'Nova', current: true },
+              positions: []
+            }
+          }
+        }
+      }
+      if (provider === 'ploid' && endpoint === '/linkedin/posts') {
+        return {
+          ok: true,
+          status: 200,
+          costUsd: 0.01,
+          output: { data: { items: [{ text: 'Hiring AI platform engineers in Montreal.' }] } }
+        }
+      }
+      if (provider === 'litescrape' && endpoint === '/linkedin/company') {
+        return {
+          ok: true,
+          status: 200,
+          costUsd: 0.00015,
+          output: {
+            name: 'Nova',
+            industry: 'Technology',
+            specialties: 'Cloud Computing, AI, Quantum Computing',
+            url: 'https://www.linkedin.com/company/nova'
+          }
+        }
+      }
+      if (provider === 'litescrape' && endpoint === '/linkedin/company-posts') {
+        return { ok: true, status: 200, costUsd: 0.00015, output: { posts: [] } }
+      }
+      return { ok: false, status: 404, output: null, costUsd: 0 }
+    }) as MonidClient['run']
+    const service = createMonidPrepService({
+      client: { checkWallet: vi.fn(), run }
+    })
+
+    const res = await service.enrichMeeting({
+      subject: 'Nova Deep Dive',
+      company: 'Nova',
+      attendees: [{ name: 'Claire Dupont', linkedinUrl: 'https://www.linkedin.com/in/claire-dupont' }],
+      includePosts: true
+    })
+
+    expect(res.ok).toBe(true)
+    expect(res.people[0]?.linkedinUrl).toBeNull()
+    expect(res.people[0]?.recentPosts).toEqual(['Hiring AI platform engineers in Montreal.'])
+    expect(res.company?.specialties).toEqual(['Cloud Computing', 'AI', 'Quantum Computing'])
+  })
+
+  it('short-circuits on 402 low-balance errors without making redundant downstream calls', async () => {
+    const run = vi.fn(async () => ({
+      ok: false,
+      status: 402,
+      output: null,
+      costUsd: 0,
+      error: 'Monid wallet balance is too low for this lookup.'
+    })) as MonidClient['run']
+    const service = createMonidPrepService({
+      client: { checkWallet: vi.fn(), run }
+    })
+
+    const res = await service.enrichMeeting({
+      subject: 'Blocked Call',
+      attendees: [{ name: 'Alice Martin', email: 'alice@acme.com' }],
+      includePosts: false
+    })
+
+    expect(res.ok).toBe(false)
+    expect(res.error).toContain('balance')
+    expect(run).toHaveBeenCalledTimes(1)
+  })
+
+  it('isolates cache keys for distinct no-email attendees and rejects spoofed non-LinkedIn URLs', async () => {
+    const run = vi.fn(
+      async (provider: string, endpoint: string, input: { body?: { filters?: { keywords?: string } } }) => {
+        if (provider === 'ploid' && endpoint === '/linkedin/search') {
+          const who = input.body?.filters?.keywords ?? ''
+          if (who.includes('Alice')) {
+            return {
+              ok: true,
+              status: 200,
+              costUsd: 0,
+              output: { data: { items: [{ profileUrl: 'https://evil.com/?r=linkedin.com/in/alice' }] } }
+            }
+          }
+          return {
+            ok: true,
+            status: 200,
+            costUsd: 0,
+            output: { data: { items: [{ profileUrl: 'https://www.linkedin.com/in/bob-chen' }] } }
+          }
+        }
+        if (provider === 'ploid' && endpoint === '/linkedin/profile') {
+          return {
+            ok: true,
+            status: 200,
+            costUsd: 0.01,
+            output: {
+              data: {
+                fullName: 'Bob Chen',
+                headline: 'VP Data at Beta',
+                profileUrl: 'https://www.linkedin.com/in/bob-chen',
+                currentPosition: { title: 'VP Data', companyName: 'Beta', current: true },
+                positions: []
+              }
+            }
+          }
+        }
+        return { ok: false, status: 404, output: null, costUsd: 0 }
+      }
+    ) as MonidClient['run']
+    const service = createMonidPrepService({ client: { checkWallet: vi.fn(), run } })
+
+    const bob = await service.enrichPerson({ name: 'Bob Chen', company: 'Beta' })
+    const alice = await service.enrichPerson({
+      name: 'Alice Martin',
+      company: 'Acme',
+      linkedinUrl: 'https://evil-linkedin.com/in/alice-martin'
+    })
+
+    expect(bob.person.name).toBe('Bob Chen')
+    expect(bob.person.linkedinUrl).toBe('https://www.linkedin.com/in/bob-chen')
+    expect(alice.person.name).toBe('Alice Martin')
+    expect(alice.person.cached).toBe(false)
+    expect(alice.person.linkedinUrl).toBeNull()
+  })
+
+  it('clips oversized Hunter titles and subjects cleanly without schema failure and surfaces 429 errors', async () => {
+    const longTitle = `Senior Executive Vice President of ${'Global Platform Engineering '.repeat(12)}`
+    const run = vi.fn(async (provider: string, endpoint: string) => {
+      if (provider === 'hunterio' && endpoint === '/combined/find') {
+        return {
+          ok: true,
+          status: 200,
+          costUsd: 0.0049,
+          output: {
+            data: {
+              person: {
+                name: { fullName: 'Jean-Luc Picard' },
+                employment: { title: longTitle, name: 'Starfleet Enterprise Corp' }
+              },
+              company: { name: 'Starfleet Enterprise Corp', domain: 'starfleet.example' }
+            }
+          }
+        }
+      }
+      return { ok: false, status: 429, output: null, costUsd: 0, error: 'Rate limit exceeded' }
+    }) as MonidClient['run']
+    const service = createMonidPrepService({ client: { checkWallet: vi.fn(), run } })
+
+    const res = await service.enrichMeeting({
+      subject: `Quarterly Architecture Sync ${'with extended title '.repeat(20)}`,
+      attendees: [{ name: 'Jean-Luc Picard', email: 'picard@starfleet.example' }],
+      includePosts: false
+    })
+
+    expect(res.ok).toBe(false)
+    expect(res.error).toContain('Rate limit')
+    expect(res.subject.length).toBeLessThanOrEqual(240)
+    expect((res.people[0]?.headline ?? '').length).toBeLessThanOrEqual(240)
+  })
 })

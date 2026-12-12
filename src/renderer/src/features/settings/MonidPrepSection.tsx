@@ -13,7 +13,7 @@ export function MonidPrepSection({
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => void | Promise<unknown>
 }): JSX.Element {
-  const api = window.toto?.liveCoach?.monidPrep
+  const api = typeof window !== 'undefined' ? window.toto?.liveCoach?.monidPrep : undefined
   const [status, setStatus] = useState<MonidStatus | null>(null)
   const [apiKeyInput, setApiKeyInput] = useState('')
   const [savingKey, setSavingKey] = useState(false)
@@ -173,14 +173,16 @@ export function MonidPrepSection({
           ariaLabel="Enrich external pre-meeting recaps automatically via Monid"
           on={settings.monidPrepEnabled === true}
           onChange={(on) => void patch({ monidPrepEnabled: on })}
-          disabled={!configured}
+          disabled={!configured || settings.managedKeys.includes('monidPrepEnabled')}
+          managedChip={settings.managedKeys.includes('monidPrepEnabled')}
         />
         <ToggleRow
           label="Feed Second Brain automatically after enrichment"
           ariaLabel="Feed Second Brain automatically after Monid enrichment"
           on={settings.monidAutoSecondBrain !== false}
           onChange={(on) => void patch({ monidAutoSecondBrain: on })}
-          disabled={!configured}
+          disabled={!configured || settings.managedKeys.includes('monidAutoSecondBrain')}
+          managedChip={settings.managedKeys.includes('monidAutoSecondBrain')}
         />
 
         {/* Optional Obsidian vault path */}
@@ -274,15 +276,15 @@ export function MonidPrepSection({
 
           {prepResult?.ok && (
             <div className="flex flex-col gap-2 rounded-lg border border-[color:var(--cl-border)] p-3 text-[12px]">
-              {prepResult.people.map((person) => {
+              {prepResult.people.map((person, idx) => {
                 const liHref = person.linkedinUrl ? safeHref(person.linkedinUrl) : null
                 return (
-                  <div key={person.name} className="flex flex-col gap-1">
+                  <div key={`${person.name}-${idx}`} className="flex flex-col gap-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <Users size={12} aria-hidden="true" />
                       <span className="font-semibold text-[color:var(--cl-foreground)]">{person.name}</span>
                       {person.seniority && (
-                        <span className="rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[10px] text-[color:var(--cl-primary)]">
+                        <span className="rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] text-[color:var(--cl-primary)]">
                           {person.seniority}
                         </span>
                       )}

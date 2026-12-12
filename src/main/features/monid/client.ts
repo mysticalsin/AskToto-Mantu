@@ -152,11 +152,13 @@ export function createMonidClient(deps: MonidClientDeps) {
     }
     const wData = whoami.data as { workspace?: { name?: unknown } } | null
     const bData = balance.data as { balance?: { value?: unknown }; held?: { value?: unknown } } | null
+    const rawBal = bData?.balance?.value
+    const rawHeld = bData?.held?.value
     return {
       ok: true,
       workspaceName: typeof wData?.workspace?.name === 'string' ? wData.workspace.name.slice(0, 120) : null,
-      balanceUsd: typeof bData?.balance?.value === 'number' ? bData.balance.value : null,
-      heldUsd: typeof bData?.held?.value === 'number' ? bData.held.value : null
+      balanceUsd: typeof rawBal === 'number' && Number.isFinite(rawBal) && rawBal >= 0 ? rawBal : null,
+      heldUsd: typeof rawHeld === 'number' && Number.isFinite(rawHeld) && rawHeld >= 0 ? rawHeld : null
     }
   }
 

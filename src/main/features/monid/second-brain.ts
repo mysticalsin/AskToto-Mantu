@@ -1,5 +1,5 @@
 import { access, mkdir, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import type {
   MonidCompanySnapshot,
   MonidMeetingPrepResult,
@@ -18,9 +18,25 @@ export interface SecondBrainSyncOptions {
 function yamlQuoted(raw: string): string {
   const clean = raw
     .replace(/[\r\n]+/g, ' ')
+    .replace(/\\/g, '\\\\')
     .replace(/"/g, "'")
     .trim()
   return `"${clean}"`
+}
+
+function safeMarkdownHttpsUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  try {
+    const u = new URL(trimmed)
+    if (u.protocol !== 'https:') return null
+    const href = u.href.slice(0, 400)
+    if (/[\s()<>[\]]/.test(href)) return null
+    return href
+  } catch {
+    return null
+  }
 }
 
 function personOneLine(p: MonidPersonSnapshot): string {
@@ -51,7 +67,8 @@ function renderCompanyBlock(c: MonidCompanySnapshot): string[] {
     lines.push('', '#### Recent company LinkedIn posts', '')
     for (const post of c.recentPosts) {
       const dateBit = post.publishedAt ? ` (${post.publishedAt.slice(0, 10)})` : ''
-      const linkBit = post.url ? ` [link](${post.url})` : ''
+      const safePostUrl = safeMarkdownHttpsUrl(post.url)
+      const linkBit = safePostUrl ? ` [link](${safePostUrl})` : ''
       lines.push(`- ${post.text}${dateBit}${linkBit}`)
     }
   }
@@ -171,15 +188,31 @@ export async function syncPrepToSecondBrain(
   let vaultNotePath: string | null = null
   const trimmedVault = options.vaultRoot?.trim() ?? ''
   if (trimmedVault) {
+    if (!isAbsolute(trimmedVault)) {
+      return {
+        ok: false,
+        foundationPeoplePaths,
+        vaultNotePath: null,
+        error: 'Second Brain vault path must be an absolute directory path.'
+      }
+    }
     const absVault = resolve(trimmedVault)
     const targetDir = join(absVault, '00_Inbox', 'from-metis', 'meeting-prep')
     await mkdir(targetDir, { recursive: true })
     const dateStr = nowIso.slice(0, 10)
-    const slug = slugifyConcept(prep.company?.name || prep.subject || 'meeting-prep')
-    const targetPath = await pickNonCollidingPath(targetDir, `${dateStr}-${slug}`)
+    const slug = slugifyConcept(prep.company?.name || prep.subject || 'meeting-prep') || 'meeting-prep'
     const content = renderSecondBrainPrepNote(prep, nowIso)
-    await writeFile(targetPath, content, { encoding: 'utf8', flag: 'wx' })
-    vaultNotePath = targetPath
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const targetPath = await pickNonCollidingPath(targetDir, `${dateStr}-${slug}`)
+      try {
+        await writeFile(targetPath, content, { encoding: 'utf8', flag: 'wx' })
+        vaultNotePath = targetPath
+        break
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code === 'EEXIST' && attempt < 4) continue
+        throw err
+      }
+    }
   }
 
   if (foundationPeoplePaths.length === 0 && !vaultNotePath) {

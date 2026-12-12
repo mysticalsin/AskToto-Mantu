@@ -3,6 +3,7 @@ import type { Settings } from '@shared/ipc'
 import { classifyExternalMeeting } from '@shared/mantu-domains'
 import type { MonidMeetingPrepResult } from '@shared/monid-prep'
 import { authStatus } from '../auth'
+import { deriveOwnDomains } from '../brain/own-domains'
 import { foundationRoot } from '../brain/foundation/paths'
 import { calendarTodayForAlert } from '../calendar'
 import { setExternalPreBriefEnricher } from '../calendar/external-prebrief'
@@ -39,14 +40,17 @@ export function bootstrapMonidPrep(deps: MonidPrepWiringDeps): { reset: () => vo
   })
   const prep = createMonidPrepService({ client })
 
-  const ownDomains = (): string[] => {
-    const st = authStatus()
-    const out: string[] = []
-    const emailDom = st.email?.split('@')[1]?.trim().toLowerCase()
-    if (emailDom) out.push(emailDom)
-    const dom = st.domain?.trim().toLowerCase()
-    if (dom && !out.includes(dom)) out.push(dom)
-    return out
+  const ownDomains = (): string[] => deriveOwnDomains({ email: authStatus().email, domain: authStatus().domain })
+
+  const clip = (s: string | undefined, max: number): string => (s ?? '').replace(/\s+/g, ' ').trim().slice(0, max)
+
+  const isPrivateEvent = (ev: { isPrivate?: boolean; sensitivity?: unknown }): boolean => {
+    if (ev.isPrivate === true) return true
+    if (typeof ev.sensitivity === 'string') {
+      const norm = ev.sensitivity.trim().toLowerCase()
+      if (norm === 'private' || norm === 'confidential') return true
+    }
+    return false
   }
 
   const sync = (result: MonidMeetingPrepResult) => {
@@ -72,6 +76,7 @@ export function bootstrapMonidPrep(deps: MonidPrepWiringDeps): { reset: () => vo
         vaultSyncFolder: s.monidVaultSyncFolder ?? ''
       }
     },
+    ownDomains,
     client,
     prep,
     resolveMeetingAttendees: async (subject, startIso) => {
@@ -100,22 +105,26 @@ export function bootstrapMonidPrep(deps: MonidPrepWiringDeps): { reset: () => vo
     syncSecondBrain: sync
   })
 
-  setExternalPreBriefEnricher(async (ev, externalInfo, company) => {
+  setExternalPreBriefEnricher(async (ev, externalInfo, company, signal) => {
     const s = deps.getSettings()
     if (!s.monidPrepEnabled || readMonidKey().length === 0) return null
-    const result = await prep.enrichMeeting({
-      subject: ev.subject || 'Upcoming meeting',
-      startIso: ev.start,
-      company,
-      domain: externalInfo.externalDomains[0],
-      attendees: externalInfo.externalAttendees.map((a) => ({
-        name: a.name,
-        email: a.email,
-        domain: a.domain
-      })),
-      includePosts: false
-    })
-    if (result.ok && s.monidAutoSecondBrain !== false) {
+    if (isPrivateEvent(ev as { isPrivate?: boolean; sensitivity?: unknown })) return null
+    const result = await prep.enrichMeeting(
+      {
+        subject: clip(ev.subject, 240) || 'Upcoming meeting',
+        startIso: clip(ev.start, 64),
+        company: clip(company, 120),
+        domain: clip(externalInfo.externalDomains[0], 120) || undefined,
+        attendees: externalInfo.externalAttendees.map((a) => ({
+          name: clip(a.name, 120) || 'External attendee',
+          email: clip(a.email, 200) || undefined,
+          domain: clip(a.domain, 120) || undefined
+        })),
+        includePosts: false
+      },
+      signal
+    )
+    if (!signal.aborted && result.ok && s.monidAutoSecondBrain !== false) {
       void sync(result).catch(() => undefined)
     }
     return result

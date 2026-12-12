@@ -64,17 +64,50 @@ function safeHttpsUrl(raw: unknown, max = 300): string | null {
   }
 }
 
+function isLinkedinHost(hostname: string): boolean {
+  const h = hostname.toLowerCase()
+  return h === 'linkedin.com' || h.endsWith('.linkedin.com')
+}
+
 function normalizeLinkedinPersonUrl(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
   const v = raw.trim()
   if (!v) return null
   if (/^https?:\/\//i.test(v)) {
     const safe = safeHttpsUrl(v)
-    return safe && /linkedin\.com\/in\//i.test(safe) ? safe : null
+    if (!safe) return null
+    try {
+      const u = new URL(safe)
+      if (!isLinkedinHost(u.hostname)) return null
+      const match = /^\/in\/([a-zA-Z0-9._-]{2,120})(?:\/.*)?$/i.exec(u.pathname)
+      return match ? `https://www.linkedin.com/in/${match[1]}` : null
+    } catch {
+      return null
+    }
   }
   const slug = v.replace(/^@/, '').replace(/^in\//i, '').replace(/\/+$/, '')
   if (!/^[a-zA-Z0-9._-]{2,120}$/.test(slug)) return null
   return `https://www.linkedin.com/in/${slug}`
+}
+
+function normalizeLinkedinCompanyUrl(raw: unknown, fallbackSlug: string): string {
+  const safe = safeHttpsUrl(raw)
+  if (safe) {
+    try {
+      const u = new URL(safe)
+      if (isLinkedinHost(u.hostname) && /^\/company\/[a-zA-Z0-9._-]+/i.test(u.pathname)) {
+        return `${u.origin}${u.pathname}`.slice(0, 300)
+      }
+    } catch {
+      // fall through to canonical slug URL
+    }
+  }
+  return `https://www.linkedin.com/company/${fallbackSlug}`
+}
+
+function isHardMonidError(res: { status?: number; error?: string }): boolean {
+  if (res.status === 401 || res.status === 402 || res.status === 403 || res.status === 429) return true
+  return /egress|not configured|blocked/i.test(res.error ?? '')
 }
 
 function normalizeCompanySlug(raw: unknown): string | null {
@@ -277,7 +310,7 @@ function parseLitescrapeCompany(raw: unknown, fallbackName: string, slug: string
     followers: cleanInt(d.followers),
     ticker: null,
     linkedinSlug: slug,
-    linkedinUrl: safeHttpsUrl(d.url) ?? `https://www.linkedin.com/company/${slug}`,
+    linkedinUrl: normalizeLinkedinCompanyUrl(d.url, slug),
     techStack: [],
     specialties,
     recentPosts: [],
@@ -370,6 +403,15 @@ export function createMonidPrepService(deps: MonidPrepServiceDeps) {
     companyCache.clear()
   }
 
+  function companyCacheKeys(values: ReadonlyArray<string | null | undefined>): string[] {
+    const out = new Set<string>()
+    for (const raw of values) {
+      const key = (raw ?? '').trim().toLowerCase()
+      if (key) out.add(key)
+    }
+    return [...out]
+  }
+
   async function enrichCompany(
     input: {
       name?: string | null
@@ -380,12 +422,14 @@ export function createMonidPrepService(deps: MonidPrepServiceDeps) {
     signal?: AbortSignal
   ): Promise<{ company: MonidCompanySnapshot | null; costUsd: number }> {
     const slug = normalizeCompanySlug(input.linkedinSlug) ?? slugFromDomainOrName(input.domain, input.name)
-    const cacheKey = (slug ?? input.domain ?? input.name ?? '').trim().toLowerCase()
-    if (!cacheKey) return { company: input.seed ?? null, costUsd: 0 }
+    const lookupKeys = companyCacheKeys([slug, input.domain, input.name])
+    if (lookupKeys.length === 0) return { company: input.seed ?? null, costUsd: 0 }
 
-    const cached = readCache(companyCache, cacheKey)
-    if (cached) {
-      return { company: mergeCompanies(input.seed ?? null, { ...cached, cached: true }), costUsd: 0 }
+    for (const key of lookupKeys) {
+      const cached = readCache(companyCache, key)
+      if (cached) {
+        return { company: mergeCompanies(input.seed ?? null, { ...cached, cached: true }), costUsd: 0 }
+      }
     }
 
     let costUsd = 0
@@ -412,7 +456,16 @@ export function createMonidPrepService(deps: MonidPrepServiceDeps) {
       }
     }
 
-    if (merged) writeCache(companyCache, cacheKey, merged)
+    if (merged) {
+      const storeKeys = companyCacheKeys([
+        ...lookupKeys,
+        merged.linkedinSlug,
+        merged.domain,
+        merged.name,
+        slugFromDomainOrName(merged.domain, merged.name)
+      ])
+      for (const key of storeKeys) writeCache(companyCache, key, merged)
+    }
     return { company: merged, costUsd }
   }
 
@@ -425,9 +478,9 @@ export function createMonidPrepService(deps: MonidPrepServiceDeps) {
     costUsd: number
     error?: string
   }> {
-    const email = query.email?.trim().toLowerCase() || ''
+    const email = query.email?.trim().toLowerCase() || null
     const directUrl = normalizeLinkedinPersonUrl(query.linkedinUrl)
-    const cacheKey = (directUrl ?? email ?? `${query.name}|${query.company ?? query.domain ?? ''}`).toLowerCase()
+    const cacheKey = (directUrl ?? email ?? `${query.name.trim()}|${query.company ?? query.domain ?? ''}`).toLowerCase()
 
     const cached = readCache(personCache, cacheKey)
     if (cached && (!options.includePosts || cached.recentPosts.length > 0)) {
@@ -448,7 +501,7 @@ export function createMonidPrepService(deps: MonidPrepServiceDeps) {
         hunterHint = parseHunterCombined(res.output)
         companySeed = hunterHint.company
         if (!linkedinUrl && hunterHint.linkedinUrl) linkedinUrl = hunterHint.linkedinUrl
-      } else if (res.status === 401 || res.status === 402 || res.status === 403) {
+      } else if (isHardMonidError(res)) {
         lastError = res.error
       }
     }
@@ -467,7 +520,7 @@ export function createMonidPrepService(deps: MonidPrepServiceDeps) {
       costUsd += searchRes.costUsd
       if (searchRes.ok && searchRes.output) {
         linkedinUrl = parsePloidSearchFirstUrl(searchRes.output)
-      } else if (searchRes.status === 401 || searchRes.status === 402 || searchRes.status === 403) {
+      } else if (isHardMonidError(searchRes)) {
         lastError = searchRes.error
       }
     }
@@ -484,7 +537,7 @@ export function createMonidPrepService(deps: MonidPrepServiceDeps) {
       costUsd += profRes.costUsd
       if (profRes.ok && profRes.output) {
         snapshot = parsePloidProfile(profRes.output, query.name)
-      } else if (profRes.status === 401 || profRes.status === 402 || profRes.status === 403) {
+      } else if (isHardMonidError(profRes)) {
         lastError = profRes.error
       }
     }
@@ -507,15 +560,23 @@ export function createMonidPrepService(deps: MonidPrepServiceDeps) {
             sources: [...new Set([...snapshot.sources, 'ploid/linkedin/posts'])].slice(0, 6)
           })
         }
+      } else if (isHardMonidError(postsRes)) {
+        lastError = postsRes.error
       }
     }
 
     if (!snapshot) {
+      const fallbackName = cleanText(hunterHint?.personName ?? query.name, 120) ?? query.name.trim().slice(0, 120)
+      const fallbackHeadline = cleanText(
+        hunterHint?.title ? `${hunterHint.title}${companySeed?.name ? ` at ${companySeed.name}` : ''}` : null,
+        240
+      )
+      const fallbackCompany = cleanText(companySeed?.name ?? query.company, 120)
       snapshot = MonidPersonSnapshotSchema.parse({
-        name: hunterHint?.personName ?? query.name.trim(),
-        headline: hunterHint?.title ? `${hunterHint.title}${companySeed?.name ? ` at ${companySeed.name}` : ''}` : null,
+        name: fallbackName,
+        headline: fallbackHeadline,
         title: hunterHint?.title ?? null,
-        company: companySeed?.name ?? query.company ?? null,
+        company: fallbackCompany,
         seniority: hunterHint?.seniority ?? null,
         department: hunterHint?.department ?? null,
         location: hunterHint?.location ?? null,
@@ -594,7 +655,7 @@ export function createMonidPrepService(deps: MonidPrepServiceDeps) {
 
     return MonidMeetingPrepResultSchema.parse({
       ok: !hardError,
-      subject: request.subject,
+      subject: cleanText(request.subject, 240) ?? 'Meeting prep',
       generatedAtIso: new Date(now()).toISOString(),
       company,
       people,

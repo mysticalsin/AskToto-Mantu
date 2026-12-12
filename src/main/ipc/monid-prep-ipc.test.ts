@@ -104,4 +104,45 @@ describe('registerMonidPrepIpc', () => {
     expect(res.ok).toBe(false)
     expect(res.error).toContain('Private or confidential')
   })
+
+  it('refuses private or confidential meetings even when explicit attendees are supplied', async () => {
+    const ctx = setupIpc({
+      hasKey: () => true,
+      resolveMeetingAttendees: async () => ({ attendees: [], restricted: true })
+    })
+    const res = (await ctx.handlers.get(MONID_PREP_IPC.enrichMeeting)!(
+      {},
+      {
+        subject: 'Confidential HR',
+        attendees: [{ name: 'External Legal', email: 'counsel@external.example' }],
+        includePosts: false
+      }
+    )) as { ok: boolean; error?: string }
+    expect(res.ok).toBe(false)
+    expect(res.error).toContain('Private or confidential')
+  })
+
+  it('excludes internal Mantu and own-domain contacts from enrichPerson and enrichMeeting', async () => {
+    const ctx = setupIpc({
+      hasKey: () => true,
+      ownDomains: () => ['mantu.com', 'amaris.com']
+    })
+    const personRes = (await ctx.handlers.get(MONID_PREP_IPC.enrichPerson)!(
+      {},
+      { name: 'Internal Colleague', email: 'colleague@amaris.com' }
+    )) as { ok: boolean; error?: string }
+    expect(personRes.ok).toBe(false)
+    expect(personRes.error).toContain('Internal')
+
+    const meetingRes = (await ctx.handlers.get(MONID_PREP_IPC.enrichMeeting)!(
+      {},
+      {
+        subject: 'Internal Sync',
+        attendees: [{ name: 'Colleague', email: 'peer@mantu.com' }],
+        includePosts: false
+      }
+    )) as { ok: boolean; error?: string }
+    expect(meetingRes.ok).toBe(false)
+    expect(meetingRes.error).toContain('external attendees')
+  })
 })

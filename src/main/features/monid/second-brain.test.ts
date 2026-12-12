@@ -88,7 +88,9 @@ describe('Monid Second Brain sync', () => {
     })
     expect(first.ok).toBe(true)
     expect(first.foundationPeoplePaths).toEqual(['people/alice-martin.md'])
-    expect(first.vaultNotePath).toContain('00_Inbox/from-metis/meeting-prep/2026-12-12-acme-corp.md')
+    expect(first.vaultNotePath?.replace(/\\/g, '/')).toContain(
+      '00_Inbox/from-metis/meeting-prep/2026-12-12-acme-corp.md'
+    )
 
     const noteContent = await readFile(first.vaultNotePath!, 'utf8')
     expect(noteContent).toContain('# Meeting Prep: Acme AI Transformation Discovery')
@@ -100,6 +102,46 @@ describe('Monid Second Brain sync', () => {
       nowIso: '2026-12-12T18:05:00.000Z'
     })
     expect(second.ok).toBe(true)
-    expect(second.vaultNotePath).toContain('2026-12-12-acme-corp-v2.md')
+    expect(second.vaultNotePath?.replace(/\\/g, '/')).toContain('2026-12-12-acme-corp-v2.md')
+  })
+
+  it('omits unsafe post links, rejects relative vault paths, and falls back to meeting-prep slug for non-Latin titles', async () => {
+    const unsafePrep: MonidMeetingPrepResult = {
+      ...SAMPLE_PREP,
+      subject: '東京会議',
+      company: {
+        ...SAMPLE_PREP.company!,
+        name: '株式会社',
+        recentPosts: [
+          {
+            text: 'Product update',
+            url: 'https://www.linkedin.com/feed/update/1) [bad](javascript:alert(1)',
+            publishedAt: '2026-12-01',
+            reactions: 10
+          }
+        ]
+      }
+    }
+    const md = renderSecondBrainPrepNote(unsafePrep, '2026-12-12T18:00:00.000Z')
+    expect(md).not.toContain('javascript:')
+    expect(md).not.toContain('[link](')
+
+    const relRes = await syncPrepToSecondBrain(unsafePrep, {
+      foundationRoot: null,
+      vaultRoot: 'relative/vault/path',
+      nowIso: '2026-12-12T18:00:00.000Z'
+    })
+    expect(relRes.ok).toBe(false)
+    expect(relRes.error).toContain('absolute')
+
+    const vaultRoot = await mkdtemp(join(tmpdir(), 'metis-monid-nonlatin-'))
+    dirs.push(vaultRoot)
+    const fallbackRes = await syncPrepToSecondBrain(unsafePrep, {
+      foundationRoot: null,
+      vaultRoot,
+      nowIso: '2026-12-12T18:00:00.000Z'
+    })
+    expect(fallbackRes.ok).toBe(true)
+    expect(fallbackRes.vaultNotePath?.replace(/\\/g, '/')).toContain('2026-12-12-meeting-prep.md')
   })
 })

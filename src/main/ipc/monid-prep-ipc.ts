@@ -1,4 +1,5 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
+import { isInternalMantuDomain } from '@shared/mantu-domains'
 import {
   MONID_PREP_IPC,
   MonidAttendeeQuerySchema,
@@ -21,6 +22,7 @@ export interface MonidPrepIpcDeps {
   saveKey: (apiKey: string) => void
   clearKey: () => boolean
   getConfig: () => { enabled: boolean; autoSecondBrain: boolean; vaultSyncFolder: string }
+  ownDomains?: () => readonly string[]
   client: Pick<MonidClient, 'checkWallet'>
   prep: Pick<MonidPrepService, 'enrichPerson' | 'enrichCompany' | 'enrichMeeting' | 'reset'>
   resolveMeetingAttendees?: (
@@ -46,6 +48,14 @@ export function registerMonidPrepIpc(deps: MonidPrepIpcDeps): void {
       requireOwner: true,
       allowedFrames: 'main-window-top'
     })
+  }
+
+  const isInternalDomain = (raw?: string | null): boolean => {
+    const d = (raw ?? '').trim().toLowerCase()
+    if (!d) return false
+    const domain = d.includes('@') ? d.slice(d.lastIndexOf('@') + 1) : d
+    if (!domain) return false
+    return isInternalMantuDomain(domain, deps.ownDomains?.())
   }
 
   deps.ipcMain.handle(MONID_PREP_IPC.status, async (event: IpcMainInvokeEvent): Promise<MonidStatus> => {
@@ -180,6 +190,17 @@ export function registerMonidPrepIpc(deps: MonidPrepIpcDeps): void {
           error: 'Enter at least a person name to look up.'
         }
       }
+      if (isInternalDomain(parsed.data.email) || isInternalDomain(parsed.data.domain)) {
+        return {
+          ok: false,
+          subject: 'Contact lookup',
+          generatedAtIso: nowIso,
+          company: null,
+          people: [],
+          estimatedCostUsd: 0,
+          error: 'Internal Mantu and organization contacts are excluded from external enrichment.'
+        }
+      }
       const result = await deps.prep.enrichMeeting({
         subject: `Contact prep: ${parsed.data.name}`,
         company: parsed.data.company,
@@ -223,7 +244,7 @@ export function registerMonidPrepIpc(deps: MonidPrepIpcDeps): void {
         }
       }
       let req = parsed.data
-      if (req.attendees.length === 0 && deps.resolveMeetingAttendees) {
+      if (deps.resolveMeetingAttendees) {
         const resolved = await deps.resolveMeetingAttendees(req.subject, req.startIso).catch(() => null)
         if (resolved?.restricted) {
           return {
@@ -236,7 +257,11 @@ export function registerMonidPrepIpc(deps: MonidPrepIpcDeps): void {
             error: 'Private or confidential meetings are never sent to external enrichment.'
           }
         }
-        if (resolved && (resolved.attendees.length > 0 || resolved.company || resolved.domain)) {
+        if (
+          req.attendees.length === 0 &&
+          resolved &&
+          (resolved.attendees.length > 0 || resolved.company || resolved.domain)
+        ) {
           req = {
             ...req,
             company: req.company ?? resolved.company,
@@ -245,6 +270,10 @@ export function registerMonidPrepIpc(deps: MonidPrepIpcDeps): void {
           }
         }
       }
+      // Defense-in-depth: strip any internal Mantu/brand/own-domain attendees or domain hints.
+      const externalAttendees = req.attendees.filter((a) => !isInternalDomain(a.email) && !isInternalDomain(a.domain))
+      const externalDomain = isInternalDomain(req.domain) ? undefined : req.domain
+      req = { ...req, attendees: externalAttendees, domain: externalDomain }
       if (req.attendees.length === 0 && !req.company && !req.domain) {
         return {
           ok: false,

@@ -324,7 +324,7 @@ export function CalendarTab({
                 '00000000-0000-0000-0000-000000000000',
                 'azureTenantId'
               )}
-              {idField('Allowed email domain', domain, setDomain, 'mantu.com', 'azureAllowedDomain')}
+              {idField('Allowed email domains', domain, setDomain, 'mantu.com, amaris.com', 'azureAllowedDomain')}
               {outlookErr && (
                 <span role="alert" className="text-[11px] text-[color:var(--cl-destructive)]">
                   {outlookErr}

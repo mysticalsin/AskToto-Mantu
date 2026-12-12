@@ -13,9 +13,9 @@ function fmtTime(iso: string): string {
   return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 }
 
-function EventRow({ ev }: { ev: CalendarEvent }): JSX.Element {
+function EventRow({ ev, monidConfigured }: { ev: CalendarEvent; monidConfigured: boolean }): JSX.Element {
   const joinHref = ev.online ? safeHref(ev.joinUrl) : null
-  const monid = window.toto?.liveCoach?.monidPrep
+  const monid = typeof window !== 'undefined' ? window.toto?.liveCoach?.monidPrep : undefined
   const [prepOpen, setPrepOpen] = useState(false)
   const [prepBusy, setPrepBusy] = useState(false)
   const [prep, setPrep] = useState<MonidMeetingPrepResult | null>(null)
@@ -91,11 +91,11 @@ function EventRow({ ev }: { ev: CalendarEvent }): JSX.Element {
                 <Video size={11} /> Join <ExternalLink size={9} />
               </a>
             )}
-            {monid && !ev.allDay && (
+            {monid && monidConfigured && !ev.allDay && (
               <button
                 type="button"
                 onClick={() => void onPrep()}
-                className="no-drag focus-ring inline-flex items-center gap-1 rounded-full border border-[var(--color-hair)] px-2 py-0.5 text-[10px] font-medium text-[color:var(--color-accent-text)] hover:bg-white/10"
+                className="no-drag focus-ring inline-flex items-center gap-1 rounded-full border border-[var(--color-hair)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-accent-text)] hover:bg-white/10"
               >
                 <Sparkles size={10} aria-hidden="true" />
                 {prepBusy ? 'Prepping...' : prepOpen ? 'Hide 360' : 'Prep 360'}
@@ -113,14 +113,14 @@ function EventRow({ ev }: { ev: CalendarEvent }): JSX.Element {
           )}
           {!prepBusy && prep?.ok && (
             <>
-              {prep.people.map((person) => {
+              {prep.people.map((person, idx) => {
                 const liHref = person.linkedinUrl ? safeHref(person.linkedinUrl) : null
                 return (
-                  <div key={person.name} className="flex flex-col gap-0.5">
+                  <div key={`${person.name}-${idx}`} className="flex flex-col gap-0.5">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-semibold text-[color:var(--color-ink)]">{person.name}</span>
                       {person.seniority && (
-                        <span className="rounded-full bg-[var(--color-accent-soft)] px-1.5 py-px text-[10px] text-[color:var(--color-accent-text)]">
+                        <span className="rounded-full bg-[var(--color-accent-soft)] px-1.5 py-px text-[11px] text-[color:var(--color-accent-text)]">
                           {person.seniority}
                         </span>
                       )}
@@ -173,14 +173,14 @@ function EventRow({ ev }: { ev: CalendarEvent }): JSX.Element {
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <span className="text-[10px] text-[color:var(--color-ink-3)] tabular-nums">
+                <span className="text-[11px] text-[color:var(--color-ink-3)] tabular-nums">
                   Monid cost ${prep.estimatedCostUsd.toFixed(4)}
                 </span>
                 <button
                   type="button"
                   onClick={() => void onSync()}
                   disabled={syncBusy}
-                  className="no-drag focus-ring inline-flex items-center gap-1 rounded-full border border-[var(--color-hair)] px-2 py-0.5 text-[10px] font-medium text-[color:var(--color-ink)] hover:bg-white/10 disabled:opacity-50"
+                  className="no-drag focus-ring inline-flex items-center gap-1 rounded-full border border-[var(--color-hair)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-ink)] hover:bg-white/10 disabled:opacity-50"
                 >
                   <Save size={10} aria-hidden="true" />
                   {syncBusy ? 'Saving...' : syncRes?.ok ? 'Saved to Second Brain' : 'Save to Second Brain'}
@@ -201,6 +201,22 @@ export function AgendaView(): JSX.Element {
   const [res, setRes] = useState<CalendarTodayResult | null>(null)
   const [connecting, setConnecting] = useState(false)
   const [notConfigured, setNotConfigured] = useState(false)
+  const [monidConfigured, setMonidConfigured] = useState(false)
+
+  useEffect(() => {
+    const monid = typeof window !== 'undefined' ? window.toto?.liveCoach?.monidPrep : undefined
+    if (!monid) return
+    let active = true
+    void monid
+      .status()
+      .then((st) => {
+        if (active) setMonidConfigured(st.configured === true)
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+    }
+  }, [])
 
   const load = useCallback(async (): Promise<void> => {
     setLoading(true)
@@ -274,7 +290,7 @@ export function AgendaView(): JSX.Element {
     body = (
       <div className="flex flex-col gap-1.5">
         {res.events.map((ev, i) => (
-          <EventRow key={i} ev={ev} />
+          <EventRow key={i} ev={ev} monidConfigured={monidConfigured} />
         ))}
       </div>
     )
