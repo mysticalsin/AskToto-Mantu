@@ -6,6 +6,7 @@ import { useCompanyIntelSources } from '../../lib/live-coach/use-company-intel-s
 import { CoachSourcesSection } from './CoachSourcesSection'
 import { CompanyIntelSection } from './CompanyIntelSection'
 import { LiveCoachSection } from './LiveCoachSection'
+import { MonidPrepSection } from './MonidPrepSection'
 
 /** Settings → Coach: every coach control in one place. The coach is off until the owner turns it on here. */
 export function CoachTab({
@@ -46,6 +47,8 @@ export function CoachTab({
       <CoachSourcesSection sources={sources} settings={settings} patch={patch} />
       {/* Company intel: its own switch per source, every one off, and none read while the coach is off. */}
       <CompanyIntelSection sources={intelSources} settings={settings} patch={patch} />
+      {/* Monid.ai 360 meeting prep: opt-in LinkedIn attendee + company enrichment and Second Brain sync. */}
+      <MonidPrepSection settings={settings} patch={patch} />
     </>
   )
 }

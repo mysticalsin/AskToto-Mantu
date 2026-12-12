@@ -103,6 +103,40 @@ describe('ExternalPreBriefPopup', () => {
     expect(remainingPreBriefMs('not-a-date', now)).toBe(5 * 60_000)
   })
 
+  it('renders Monid LinkedIn attendee enrichment and company 360 snapshot when present', () => {
+    const enriched: ExternalPreBriefPayload = {
+      ...FULL_PAYLOAD,
+      attendees: [
+        {
+          name: 'Alice Martin',
+          role: 'VP Engineering',
+          domain: 'acme.com',
+          headline: 'VP Engineering at Acme Corp | Cloud & AI',
+          seniority: 'VP',
+          linkedinUrl: 'https://www.linkedin.com/in/alice-martin',
+          pastRole: 'Director of Cloud at Beta Tech'
+        }
+      ],
+      companySnapshot: {
+        industry: 'Software Development',
+        companySize: '2,450 employees',
+        headquarters: 'Paris, France',
+        linkedinUrl: 'https://www.linkedin.com/company/acme-corp',
+        techStack: ['sap', 'salesforce', 'azure'],
+        latestPost: 'Launching European AI governance center'
+      }
+    }
+    const html = renderToStaticMarkup(
+      <ExternalPreBriefPopup payload={enriched} onDismiss={vi.fn()} onOpenCoach={vi.fn()} />
+    )
+    expect(html).toContain('VP Engineering at Acme Corp | Cloud &amp; AI')
+    expect(html).toContain('https://www.linkedin.com/in/alice-martin')
+    expect(html).toContain('Director of Cloud at Beta Tech')
+    expect(html).toContain('Company 360')
+    expect(html).toContain('sap, salesforce, azure')
+    expect(html).toContain('Launching European AI governance center')
+  })
+
   it('uses CSS tokens only (zero hex literals) and binds Escape key dismissal', () => {
     const source = readModuleSource(__dirname, './ExternalPreBriefPopup').text
     expect(source).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)

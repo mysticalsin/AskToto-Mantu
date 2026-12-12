@@ -14,7 +14,10 @@ describe('live coach settings', () => {
       liveCoachSources: {},
       companyIntelSources: {},
       companyIntelFeeds: [],
-      companyIntelContact: ''
+      companyIntelContact: '',
+      monidPrepEnabled: false,
+      monidAutoSecondBrain: true,
+      monidVaultSyncFolder: ''
     })
     expect((DEFAULT_SETTINGS as Record<string, unknown>).companyIntelSources).toEqual({})
     expect((DEFAULT_SETTINGS as Record<string, unknown>).liveCoachSources).toEqual({})

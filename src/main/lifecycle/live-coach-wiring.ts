@@ -25,6 +25,7 @@ import {
 } from '../features/live-coach/recording-session'
 import { registerCompanyIntelIpc } from '../ipc/company-intel-ipc'
 import { registerLiveCoachIpc } from '../ipc/live-coach-ipc'
+import { bootstrapMonidPrep } from './monid-prep-wiring'
 import { createProductionCoachContext } from '../features/live-coach/meeting-context-wiring'
 import { createIntelPipeline } from '../features/company-intel/pipeline'
 import { adminIntelContact } from '../features/company-intel/contact'
@@ -129,11 +130,18 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
     }
   })
   let lastContextWarmKey: string | null = null
+  const monidPrep = bootstrapMonidPrep({
+    ipcMain,
+    authorizeSender,
+    requireAuth,
+    getSettings: () => deps.providerDeps().getSettings()
+  })
   // What was fetched for a meeting does not outlive it: the owner signing out or changing, or that call ending.
   host.ownerSession.onRevoked?.((_ref, reason) => {
     if (reason === 'sign-out' || reason === 'auth-changed') {
       lastContextWarmKey = null
       intel.reset()
+      monidPrep.reset()
       revokeCoachSurface()
       coachContext.reset()
     }

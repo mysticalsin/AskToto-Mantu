@@ -1,7 +1,8 @@
 import { useEffect } from 'react'
-import { Briefcase, CalendarClock, Eye, EyeOff, Sparkles, Users, X } from 'lucide-react'
+import { Briefcase, Building2, CalendarClock, ExternalLink, Eye, EyeOff, Sparkles, Users, X } from 'lucide-react'
 import type { ExternalPreBriefPayload } from '@shared/external-prebrief'
 import { overlayRestsHidden, type OverlayLayout } from '@shared/overlay-chrome'
+import { safeHref } from '@shared/safe-url'
 
 export interface ExternalPreBriefPopupProps {
   payload: ExternalPreBriefPayload | null
@@ -15,7 +16,6 @@ export interface ExternalPreBriefPopupProps {
 
 const FALLBACK_TTL_MS = 5 * 60_000
 const MAX_TTL_MS = 6 * 60_000
-
 
 /** True when the overlay is peeked or parked at rest in Hide layout so the pre-brief hides in sync. */
 export function isExternalPreBriefOverlayHidden(input: {
@@ -69,7 +69,8 @@ export function ExternalPreBriefPopup({
 
   if (!payload || overlayHidden) return null
 
-  const hasContext = payload.deals.length > 0 || payload.lastMeeting !== null || payload.win !== null
+  const hasContext =
+    payload.deals.length > 0 || payload.lastMeeting !== null || payload.win !== null || Boolean(payload.companySnapshot)
 
   return (
     <section
@@ -135,23 +136,73 @@ export function ExternalPreBriefPopup({
             <span>Who&apos;s in the meeting</span>
           </div>
           <ul className="mt-1.5 flex flex-wrap gap-1.5">
-            {payload.attendees.map((person) => (
-              <li
-                key={`${person.name}-${person.domain}`}
-                className="inline-flex max-w-full items-center gap-1.5 rounded-[var(--radius-pill)] border border-[var(--color-hair)] bg-[var(--color-chip-wash)] px-2.5 py-1 text-[12px] leading-tight"
-              >
-                <span className="truncate font-medium text-[var(--color-ink)]">{person.name}</span>
-                <span className="truncate rounded-[var(--radius-pill)] bg-[var(--color-hair-soft)] px-1.5 py-px text-[11px] text-[var(--color-ink-3)]">
-                  {person.role ?? person.domain}
-                </span>
-              </li>
-            ))}
+            {payload.attendees.map((person) => {
+              const liHref = person.linkedinUrl ? safeHref(person.linkedinUrl) : null
+              return (
+                <li
+                  key={`${person.name}-${person.domain}`}
+                  className="flex max-w-full flex-col gap-0.5 rounded-[var(--radius-md)] border border-[var(--color-hair)] bg-[var(--color-chip-wash)] px-2.5 py-1.5 text-[12px] leading-tight"
+                >
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="truncate font-medium text-[var(--color-ink)]">{person.name}</span>
+                    <span className="truncate rounded-[var(--radius-pill)] bg-[var(--color-hair-soft)] px-1.5 py-px text-[11px] text-[var(--color-ink-3)]">
+                      {person.role ?? person.domain}
+                    </span>
+                    {person.seniority && (
+                      <span className="rounded-[var(--radius-pill)] bg-[var(--color-accent-soft)] px-1.5 py-px text-[10px] font-medium text-[var(--color-accent-text)]">
+                        {person.seniority}
+                      </span>
+                    )}
+                    {liHref && (
+                      <a
+                        href={liHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="no-drag inline-flex items-center gap-0.5 text-[11px] font-medium text-[var(--color-accent-text)] hover:underline"
+                      >
+                        LinkedIn <ExternalLink size={10} aria-hidden="true" />
+                      </a>
+                    )}
+                  </div>
+                  {person.headline && (
+                    <span className="truncate text-[11px] text-[var(--color-ink-2)]">{person.headline}</span>
+                  )}
+                  {person.pastRole && (
+                    <span className="truncate text-[10px] text-[var(--color-ink-3)]">Prev: {person.pastRole}</span>
+                  )}
+                </li>
+              )
+            })}
           </ul>
         </div>
       )}
 
       {/* Context recap */}
       <div className="mt-3 flex flex-col gap-2.5 border-t border-[var(--color-hair-soft)] pt-3">
+        {payload.companySnapshot && (
+          <div className="rounded-[var(--radius-md)] border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash-quiet)] px-3 py-2">
+            <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+              <span className="inline-flex items-center gap-1 font-semibold uppercase tracking-wider text-[var(--color-ink-3)]">
+                <Building2 size={11} aria-hidden="true" />
+                Company 360
+              </span>
+              <span className="text-[var(--color-ink-2)]">
+                {[payload.companySnapshot.industry, payload.companySnapshot.companySize].filter(Boolean).join(' · ')}
+              </span>
+            </div>
+            {payload.companySnapshot.techStack.length > 0 && (
+              <p className="mt-1 truncate text-[11px] text-[var(--color-ink-2)]">
+                Stack: {payload.companySnapshot.techStack.join(', ')}
+              </p>
+            )}
+            {payload.companySnapshot.latestPost && (
+              <p className="mt-1 line-clamp-2 text-[11px] text-[var(--color-ink-3)]">
+                Latest LinkedIn post: {payload.companySnapshot.latestPost}
+              </p>
+            )}
+          </div>
+        )}
+
         {payload.deals.length > 0 && (
           <div className="flex flex-col gap-1.5">
             <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-ink-3)]">
@@ -165,9 +216,7 @@ export function ExternalPreBriefPopup({
                   className="inline-flex items-center gap-1.5 rounded-[var(--radius-pill)] border border-[var(--color-re-chip-border)] bg-[var(--color-accent-soft)] px-2.5 py-0.5 text-[11px] text-[var(--color-ink)]"
                 >
                   <span className="font-medium">{deal.name}</span>
-                  {deal.stage && (
-                    <span className="font-medium text-[var(--color-accent-text)]">({deal.stage})</span>
-                  )}
+                  {deal.stage && <span className="font-medium text-[var(--color-accent-text)]">({deal.stage})</span>}
                 </span>
               ))}
             </div>
@@ -184,16 +233,11 @@ export function ExternalPreBriefPopup({
                 </span>
               )}
             </div>
-            <p className="mt-1.5 text-[12px] leading-relaxed text-[var(--color-ink-2)]">
-              {payload.lastMeeting.recap}
-            </p>
+            <p className="mt-1.5 text-[12px] leading-relaxed text-[var(--color-ink-2)]">{payload.lastMeeting.recap}</p>
             {payload.lastMeeting.followUps.length > 0 && (
               <ul className="mt-2 flex flex-col gap-1 text-[11px] text-[var(--color-ink-2)]">
                 {payload.lastMeeting.followUps.map((item) => (
-                  <li
-                    key={item}
-                    className="truncate border-l-2 border-[var(--color-warn)] pl-2 leading-snug"
-                  >
+                  <li key={item} className="truncate border-l-2 border-[var(--color-warn)] pl-2 leading-snug">
                     Open follow-up: {item}
                   </li>
                 ))}

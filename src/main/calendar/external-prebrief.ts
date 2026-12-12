@@ -3,6 +3,7 @@ import { ExternalPreBriefPayloadSchema, type ExternalPreBriefPayload } from '@sh
 import type { CalendarEvent, Settings } from '@shared/ipc'
 import type { CoachMeetingContext } from '@shared/live-coach/meeting-context'
 import type { ExternalMeetingInfo } from '@shared/mantu-domains'
+import { MONID_PREBRIEF_TIMEOUT_MS, type MonidMeetingPrepResult } from '@shared/monid-prep'
 import { readAliasMap } from '../brain/corrections'
 import { readConfidentialMeetings } from '../brain/publish'
 import { loadAccount, loadDeal, loadEntitySlugs, loadPerson } from '../brain/store'
@@ -16,6 +17,19 @@ import {
 import { getPublishedSettingsObservation } from '../settings-observation'
 
 export const EXTERNAL_PREBRIEF_TIMEOUT_MS = 1_500
+
+export type ExternalPreBriefEnricher = (
+  ev: CalendarEvent,
+  externalInfo: ExternalMeetingInfo,
+  company: string
+) => Promise<MonidMeetingPrepResult | null>
+
+let registeredEnricher: ExternalPreBriefEnricher | null = null
+
+/** Registers an opt-in Monid enricher for T-5m external pre-briefs. Null keeps pre-brief strictly on-device. */
+export function setExternalPreBriefEnricher(enricher: ExternalPreBriefEnricher | null): void {
+  registeredEnricher = enricher
+}
 
 const MAX_ACCOUNTS = 200
 const MAX_PEOPLE = 8
@@ -190,15 +204,39 @@ function normalizedName(name: string): string {
   return name.trim().replace(/\s+/g, ' ').toLowerCase()
 }
 
+async function runEnricherWithTimeout(
+  enricher: ExternalPreBriefEnricher,
+  ev: CalendarEvent,
+  externalInfo: ExternalMeetingInfo,
+  company: string,
+  timeoutMs: number
+): Promise<MonidMeetingPrepResult | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      Promise.resolve().then(() => enricher(ev, externalInfo, company)),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), timeoutMs)
+      })
+    ])
+  } catch {
+    return null
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
 /**
- * Builds the 5-minute external pre-meeting recap payload from calendar attendees and on-device Brain context.
- * Never throws and never blocks past `EXTERNAL_PREBRIEF_TIMEOUT_MS`.
+ * Builds the 5-minute external pre-meeting recap payload from calendar attendees and on-device Brain context,
+ * plus optional opt-in Monid.ai LinkedIn/company enrichment when configured and enabled.
+ * Never throws and never blocks past the timeout budgets.
  */
 export async function buildExternalPreBrief(
   ev: CalendarEvent,
   externalInfo: ExternalMeetingInfo,
   loadContext: ExternalPreBriefContextLoader,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  enricher: ExternalPreBriefEnricher | null = registeredEnricher
 ): Promise<ExternalPreBriefPayload> {
   const ctx = await runWithTimeout(loadContext, ev, externalInfo, EXTERNAL_PREBRIEF_TIMEOUT_MS)
 
@@ -217,11 +255,50 @@ export async function buildExternalPreBrief(
   const company =
     ctx.kind === 'ready' || ctx.kind === 'none' ? clip(ctx.company, 120) : inferCompanyName(ev, externalInfo)
 
-  const attendees = externalInfo.externalAttendees.slice(0, 12).map((attendee) => ({
-    name: clip(attendee.name, 120),
-    role: roleByName.get(normalizedName(attendee.name)) ?? null,
-    domain: clip(attendee.domain, 120)
-  }))
+  const enriched = enricher
+    ? await runEnricherWithTimeout(enricher, ev, externalInfo, company, MONID_PREBRIEF_TIMEOUT_MS)
+    : null
+
+  const enrichedByName = new Map<string, MonidMeetingPrepResult['people'][number]>()
+  if (enriched?.ok) {
+    for (const p of enriched.people) {
+      enrichedByName.set(normalizedName(p.name), p)
+    }
+  }
+
+  const attendees = externalInfo.externalAttendees.slice(0, 12).map((attendee) => {
+    const monid = enrichedByName.get(normalizedName(attendee.name))
+    const brainRole = roleByName.get(normalizedName(attendee.name)) ?? null
+    const role = brainRole ?? (monid?.title ? clip(monid.title, 120) : null)
+    const firstPast = monid?.pastRoles[0]
+    const pastRole = firstPast ? clip(`${firstPast.title} at ${firstPast.company}`, 180) : null
+    return {
+      name: clip(attendee.name, 120),
+      role,
+      domain: clip(attendee.domain, 120),
+      ...(monid?.headline ? { headline: clip(monid.headline, 240) } : {}),
+      ...(monid?.seniority ? { seniority: clip(monid.seniority, 80) } : {}),
+      ...(monid?.linkedinUrl ? { linkedinUrl: clip(monid.linkedinUrl, 300) } : {}),
+      ...(pastRole ? { pastRole } : {})
+    }
+  })
+
+  const companySnapshot =
+    enriched?.ok && enriched.company
+      ? {
+          industry: enriched.company.industry ? clip(enriched.company.industry, 120) : null,
+          companySize:
+            enriched.company.employeeCount != null
+              ? `${enriched.company.employeeCount.toLocaleString('en-US')} employees`
+              : enriched.company.companySize
+                ? clip(enriched.company.companySize, 60)
+                : null,
+          headquarters: enriched.company.headquarters ? clip(enriched.company.headquarters, 140) : null,
+          linkedinUrl: enriched.company.linkedinUrl ? clip(enriched.company.linkedinUrl, 300) : null,
+          techStack: enriched.company.techStack.slice(0, 6).map((t) => clip(t, 60)),
+          latestPost: enriched.company.recentPosts[0]?.text ? clip(enriched.company.recentPosts[0].text, 240) : null
+        }
+      : undefined
 
   const deals =
     ctx.kind === 'ready'
@@ -241,7 +318,8 @@ export async function buildExternalPreBrief(
     : null
 
   const win = ctx.kind === 'ready' && ctx.wins[0]?.text ? clip(ctx.wins[0].text, 240) : null
-  const hasHistory = deals.length > 0 || lastMeeting !== null || win !== null || ctx.kind === 'ready'
+  const hasHistory =
+    deals.length > 0 || lastMeeting !== null || win !== null || ctx.kind === 'ready' || companySnapshot !== undefined
   const fallbackLine = hasHistory ? null : clip(`First tracked meeting with ${company}`, 180)
 
   return ExternalPreBriefPayloadSchema.parse({
@@ -249,13 +327,14 @@ export async function buildExternalPreBrief(
     subject: clip(ev.subject || 'Upcoming meeting', 240),
     startIso: clip(ev.start || new Date(nowMs + 5 * 60_000).toISOString(), 64),
     minutesUntil,
-    company,
+    company: enriched?.ok && enriched.company?.name ? clip(enriched.company.name, 120) : company,
     externalDomains: externalInfo.externalDomains.slice(0, 20).map((d) => clip(d, 120)),
     attendees,
     deals,
     lastMeeting,
     win,
-    fallbackLine
+    fallbackLine,
+    ...(companySnapshot ? { companySnapshot } : {})
   })
 }
 

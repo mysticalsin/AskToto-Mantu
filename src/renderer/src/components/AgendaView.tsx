@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Calendar, Video, RefreshCw, ExternalLink, Users } from 'lucide-react'
+import { Building2, Calendar, Video, RefreshCw, ExternalLink, Save, Sparkles, Users } from 'lucide-react'
 import type { CalendarEvent, CalendarTodayResult } from '@shared/ipc'
+import type { MonidMeetingPrepResult, MonidSecondBrainSyncResult } from '@shared/monid-prep'
 import { SIGN_IN_TO_ENABLE } from '@shared/sso-onboarding'
 import { safeHref } from '@shared/safe-url'
 import { AgentStatus, InlineOrb } from './AgentStatus'
@@ -14,43 +15,181 @@ function fmtTime(iso: string): string {
 
 function EventRow({ ev }: { ev: CalendarEvent }): JSX.Element {
   const joinHref = ev.online ? safeHref(ev.joinUrl) : null
+  const monid = window.toto?.liveCoach?.monidPrep
+  const [prepOpen, setPrepOpen] = useState(false)
+  const [prepBusy, setPrepBusy] = useState(false)
+  const [prep, setPrep] = useState<MonidMeetingPrepResult | null>(null)
+  const [syncBusy, setSyncBusy] = useState(false)
+  const [syncRes, setSyncRes] = useState<MonidSecondBrainSyncResult | null>(null)
+
+  const onPrep = async (): Promise<void> => {
+    if (!monid) return
+    if (prepOpen && prep) {
+      setPrepOpen(false)
+      return
+    }
+    setPrepOpen(true)
+    if (prep?.ok || prepBusy) return
+    setPrepBusy(true)
+    try {
+      setPrep(
+        await monid.enrichMeeting({
+          subject: ev.subject || 'Upcoming meeting',
+          startIso: ev.start,
+          attendees: [],
+          includePosts: false
+        })
+      )
+    } finally {
+      setPrepBusy(false)
+    }
+  }
+
+  const onSync = async (): Promise<void> => {
+    if (!monid || !prep?.ok || syncBusy) return
+    setSyncBusy(true)
+    try {
+      setSyncRes(await monid.syncSecondBrain(prep))
+    } finally {
+      setSyncBusy(false)
+    }
+  }
+
   return (
-    <div className="flex items-start gap-3 rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.03] px-3 py-2.5">
-      <div className="w-[64px] shrink-0 pt-0.5 text-right">
-        <div className="whitespace-nowrap text-[12px] font-medium tabular-nums text-[color:var(--color-ink)]">
-          {ev.allDay ? 'All day' : fmtTime(ev.start)}
-        </div>
-        {!ev.allDay && (
-          <div className="whitespace-nowrap text-[11px] tabular-nums text-[color:var(--color-ink-3)]">
-            {fmtTime(ev.end)}
+    <div className="flex flex-col gap-2 rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.03] px-3 py-2.5">
+      <div className="flex items-start gap-3">
+        <div className="w-[64px] shrink-0 pt-0.5 text-right">
+          <div className="whitespace-nowrap text-[12px] font-medium tabular-nums text-[color:var(--color-ink)]">
+            {ev.allDay ? 'All day' : fmtTime(ev.start)}
           </div>
-        )}
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-[13px] font-medium text-[color:var(--color-ink)]">{ev.subject}</div>
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-[color:var(--color-ink-2)]">
-          {ev.location && (
-            <span title={ev.location} className="min-w-0 max-w-[180px] truncate">
-              {ev.location}
-            </span>
-          )}
-          {ev.attendees > 0 && (
-            <span className="inline-flex items-center gap-1">
-              <Users size={11} /> {ev.attendees}
-            </span>
-          )}
-          {joinHref && (
-            <a
-              href={joinHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="no-drag inline-flex items-center gap-1 text-[color:var(--color-accent-text)] hover:underline"
-            >
-              <Video size={11} /> Join <ExternalLink size={9} />
-            </a>
+          {!ev.allDay && (
+            <div className="whitespace-nowrap text-[11px] tabular-nums text-[color:var(--color-ink-3)]">
+              {fmtTime(ev.end)}
+            </div>
           )}
         </div>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-[13px] font-medium text-[color:var(--color-ink)]">{ev.subject}</div>
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-[color:var(--color-ink-2)]">
+            {ev.location && (
+              <span title={ev.location} className="min-w-0 max-w-[180px] truncate">
+                {ev.location}
+              </span>
+            )}
+            {ev.attendees > 0 && (
+              <span className="inline-flex items-center gap-1">
+                <Users size={11} /> {ev.attendees}
+              </span>
+            )}
+            {joinHref && (
+              <a
+                href={joinHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="no-drag inline-flex items-center gap-1 text-[color:var(--color-accent-text)] hover:underline"
+              >
+                <Video size={11} /> Join <ExternalLink size={9} />
+              </a>
+            )}
+            {monid && !ev.allDay && (
+              <button
+                type="button"
+                onClick={() => void onPrep()}
+                className="no-drag focus-ring inline-flex items-center gap-1 rounded-full border border-[var(--color-hair)] px-2 py-0.5 text-[10px] font-medium text-[color:var(--color-accent-text)] hover:bg-white/10"
+              >
+                <Sparkles size={10} aria-hidden="true" />
+                {prepBusy ? 'Prepping...' : prepOpen ? 'Hide 360' : 'Prep 360'}
+              </button>
+            )}
+          </div>
+        </div>
       </div>
+
+      {prepOpen && (
+        <div className="flex flex-col gap-2 border-t border-[var(--color-hair-soft)] pt-2 text-[11px]">
+          {prepBusy && <p className="text-[color:var(--color-ink-2)]">Pulling LinkedIn and company context...</p>}
+          {!prepBusy && prep && !prep.ok && (
+            <p className="text-[color:var(--color-ink-3)]">{prep.error ?? 'No external context found.'}</p>
+          )}
+          {!prepBusy && prep?.ok && (
+            <>
+              {prep.people.map((person) => {
+                const liHref = person.linkedinUrl ? safeHref(person.linkedinUrl) : null
+                return (
+                  <div key={person.name} className="flex flex-col gap-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold text-[color:var(--color-ink)]">{person.name}</span>
+                      {person.seniority && (
+                        <span className="rounded-full bg-[var(--color-accent-soft)] px-1.5 py-px text-[10px] text-[color:var(--color-accent-text)]">
+                          {person.seniority}
+                        </span>
+                      )}
+                      {liHref && (
+                        <a
+                          href={liHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="no-drag inline-flex items-center gap-0.5 text-[color:var(--color-accent-text)] hover:underline"
+                        >
+                          LinkedIn <ExternalLink size={9} aria-hidden="true" />
+                        </a>
+                      )}
+                    </div>
+                    {person.headline && <span className="text-[color:var(--color-ink-2)]">{person.headline}</span>}
+                    {person.pastRoles[0] && (
+                      <span className="text-[color:var(--color-ink-3)]">
+                        Prev: {person.pastRoles[0].title} at {person.pastRoles[0].company}
+                      </span>
+                    )}
+                  </div>
+                )
+              })}
+
+              {prep.company && (
+                <div className="flex flex-col gap-0.5 border-t border-[var(--color-hair-soft)] pt-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Building2 size={11} aria-hidden="true" />
+                    <span className="font-semibold text-[color:var(--color-ink)]">{prep.company.name}</span>
+                    {prep.company.industry && (
+                      <span className="text-[color:var(--color-ink-3)]">{prep.company.industry}</span>
+                    )}
+                    {prep.company.employeeCount != null && (
+                      <span className="text-[color:var(--color-ink-3)]">
+                        · {prep.company.employeeCount.toLocaleString('en-US')} employees
+                      </span>
+                    )}
+                  </div>
+                  {prep.company.techStack.length > 0 && (
+                    <span className="text-[color:var(--color-ink-2)]">
+                      Stack: {prep.company.techStack.slice(0, 8).join(', ')}
+                    </span>
+                  )}
+                  {prep.company.recentPosts[0] && (
+                    <span className="text-[color:var(--color-ink-3)]">
+                      Latest post: {prep.company.recentPosts[0].text}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <span className="text-[10px] text-[color:var(--color-ink-3)] tabular-nums">
+                  Monid cost ${prep.estimatedCostUsd.toFixed(4)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void onSync()}
+                  disabled={syncBusy}
+                  className="no-drag focus-ring inline-flex items-center gap-1 rounded-full border border-[var(--color-hair)] px-2 py-0.5 text-[10px] font-medium text-[color:var(--color-ink)] hover:bg-white/10 disabled:opacity-50"
+                >
+                  <Save size={10} aria-hidden="true" />
+                  {syncBusy ? 'Saving...' : syncRes?.ok ? 'Saved to Second Brain' : 'Save to Second Brain'}
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
     </div>
   )
 }

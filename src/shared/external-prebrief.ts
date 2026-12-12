@@ -3,7 +3,20 @@ import { z } from 'zod'
 export const ExternalPreBriefAttendeeSchema = z.object({
   name: z.string().min(1).max(120),
   role: z.string().max(120).nullable(),
-  domain: z.string().min(1).max(120)
+  domain: z.string().min(1).max(120),
+  headline: z.string().max(240).nullable().optional(),
+  seniority: z.string().max(80).nullable().optional(),
+  linkedinUrl: z.string().max(300).nullable().optional(),
+  pastRole: z.string().max(180).nullable().optional()
+})
+
+export const ExternalPreBriefCompanySnapshotSchema = z.object({
+  industry: z.string().max(120).nullable(),
+  companySize: z.string().max(60).nullable(),
+  headquarters: z.string().max(140).nullable(),
+  linkedinUrl: z.string().max(300).nullable(),
+  techStack: z.array(z.string().max(60)).max(6).default([]),
+  latestPost: z.string().max(240).nullable()
 })
 
 export const ExternalPreBriefDealSchema = z.object({
@@ -28,7 +41,8 @@ export const ExternalPreBriefPayloadSchema = z.object({
   deals: z.array(ExternalPreBriefDealSchema).max(4),
   lastMeeting: ExternalPreBriefLastMeetingSchema.nullable(),
   win: z.string().min(1).max(240).nullable(),
-  fallbackLine: z.string().min(1).max(180).nullable()
+  fallbackLine: z.string().min(1).max(180).nullable(),
+  companySnapshot: ExternalPreBriefCompanySnapshotSchema.nullable().optional()
 })
 
 export type ExternalPreBriefPayload = z.infer<typeof ExternalPreBriefPayloadSchema>

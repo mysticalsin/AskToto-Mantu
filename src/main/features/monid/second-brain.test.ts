@@ -1,0 +1,105 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import type { MonidMeetingPrepResult } from '@shared/monid-prep'
+import { renderSecondBrainPrepNote, syncPrepToSecondBrain } from './second-brain'
+
+const SAMPLE_PREP: MonidMeetingPrepResult = {
+  ok: true,
+  subject: 'Acme AI Transformation Discovery',
+  generatedAtIso: '2026-12-12T18:00:00.000Z',
+  estimatedCostUsd: 0.0152,
+  company: {
+    name: 'Acme Corp',
+    domain: 'acme.com',
+    industry: 'Software Development',
+    tagline: 'Enterprise cloud',
+    description: 'Cloud platform provider',
+    headquarters: 'Paris, France',
+    employeeCount: 2450,
+    companySize: '1K-5K',
+    followers: 42000,
+    ticker: 'ACME',
+    linkedinSlug: 'acme-corp',
+    linkedinUrl: 'https://www.linkedin.com/company/acme-corp',
+    techStack: ['sap', 'salesforce', 'azure'],
+    specialties: ['Cloud', 'AI'],
+    recentPosts: [
+      {
+        text: 'Announcing European AI center',
+        url: 'https://www.linkedin.com/feed/update/1',
+        publishedAt: '2026-12-01',
+        reactions: 120
+      }
+    ],
+    sources: ['hunterio/combined/find', 'litescrape/linkedin/company'],
+    cached: false
+  },
+  people: [
+    {
+      name: 'Alice Martin',
+      headline: 'VP Engineering at Acme Corp',
+      title: 'VP Engineering',
+      company: 'Acme Corp',
+      seniority: 'VP',
+      department: 'Engineering',
+      location: 'Paris, France',
+      summary: 'Leads platform engineering and AI rollout.',
+      linkedinUrl: 'https://www.linkedin.com/in/alice-martin',
+      followerCount: 5400,
+      tenureStart: 'Jan 2023',
+      pastRoles: [{ title: 'Director of Cloud', company: 'Beta Tech', period: '2019 to 2022' }],
+      education: ['Ecole Polytechnique (MSc)'],
+      recentPosts: [],
+      sources: ['ploid/linkedin/profile'],
+      cached: false
+    }
+  ]
+}
+
+const dirs: string[] = []
+afterEach(async () => {
+  while (dirs.length > 0) {
+    const dir = dirs.pop()
+    if (dir) await rm(dir, { recursive: true, force: true })
+  }
+})
+
+describe('Monid Second Brain sync', () => {
+  it('renders vault-compliant Markdown with frontmatter and zero em dashes', () => {
+    const md = renderSecondBrainPrepNote(SAMPLE_PREP, '2026-12-12T18:00:00.000Z')
+    expect(md).toContain('source: metis-monid')
+    expect(md).toContain('type: meeting-prep')
+    expect(md).toContain('Alice Martin')
+    expect(md).toContain('sap, salesforce, azure')
+    expect(md).not.toContain('\u2014')
+  })
+
+  it('writes to Metis Brain Foundation and Obsidian vault inbox without overwriting existing notes', async () => {
+    const foundationRoot = await mkdtemp(join(tmpdir(), 'metis-monid-foundation-'))
+    const vaultRoot = await mkdtemp(join(tmpdir(), 'metis-monid-vault-'))
+    dirs.push(foundationRoot, vaultRoot)
+
+    const first = await syncPrepToSecondBrain(SAMPLE_PREP, {
+      foundationRoot,
+      vaultRoot,
+      nowIso: '2026-12-12T18:00:00.000Z'
+    })
+    expect(first.ok).toBe(true)
+    expect(first.foundationPeoplePaths).toEqual(['people/alice-martin.md'])
+    expect(first.vaultNotePath).toContain('00_Inbox/from-metis/meeting-prep/2026-12-12-acme-corp.md')
+
+    const noteContent = await readFile(first.vaultNotePath!, 'utf8')
+    expect(noteContent).toContain('# Meeting Prep: Acme AI Transformation Discovery')
+
+    // Second write must create -v2 and never overwrite the first file.
+    const second = await syncPrepToSecondBrain(SAMPLE_PREP, {
+      foundationRoot,
+      vaultRoot,
+      nowIso: '2026-12-12T18:05:00.000Z'
+    })
+    expect(second.ok).toBe(true)
+    expect(second.vaultNotePath).toContain('2026-12-12-acme-corp-v2.md')
+  })
+})
