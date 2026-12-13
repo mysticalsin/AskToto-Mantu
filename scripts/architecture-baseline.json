@@ -56,11 +56,11 @@
     "src/shared/perception.ts": 1
   },
   "FF-04": {
-    "src/main/auth.ts": 914,
+    "src/main/auth.ts": 909,
     "src/main/brain/agenda-memory.ts": 1058,
     "src/main/brain/corrections.ts": 1608,
     "src/main/brain/ingest.ts": 2820,
-    "src/main/brain/ontology-engine.ts": 1684,
+    "src/main/brain/ontology-engine.ts": 1675,
     "src/main/brain/publish.ts": 953,
     "src/main/brain/store.ts": 1222,
     "src/main/cli.ts": 1649,

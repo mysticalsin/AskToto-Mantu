@@ -44,8 +44,12 @@ const PUBLIC_EMAIL_DOMAINS = new Set([
   'yahoo.com',
   'icloud.com',
   'me.com',
-  'msn.com'
+  'mac.com',
+  'msn.com',
+  'proton.me',
+  'protonmail.com'
 ])
+const MULTI_PART_SECOND_LEVEL = new Set(['co', 'com', 'org', 'net', 'gov', 'ac', 'edu'])
 
 export type ExternalPreBriefContextLoader = (
   ev: CalendarEvent,
@@ -78,8 +82,13 @@ function readAccountAliases(settings: Settings): Map<string, string> {
 function domainToLabel(domain: string): string {
   const parts = domain.toLowerCase().split('.').filter(Boolean)
   if (parts.length === 0) return ''
-  // Pick the registrable org label (second-to-last label for multi-part domains like mail.acme.com -> acme).
-  const candidate = parts.length >= 2 ? parts[parts.length - 2] : parts[0]
+  // Pick the registrable org label (handles multi-part ccTLDs like barclays.co.uk -> barclays).
+  const candidate =
+    parts.length >= 3 && parts[parts.length - 1].length === 2 && MULTI_PART_SECOND_LEVEL.has(parts[parts.length - 2])
+      ? parts[parts.length - 3]
+      : parts.length >= 2
+        ? parts[parts.length - 2]
+        : parts[0]
   if (!candidate) return ''
   return candidate
     .split(/[-_]+/)
@@ -92,11 +101,6 @@ function inferCompanyName(ev: CalendarEvent, externalInfo: ExternalMeetingInfo):
   const nonPublicDomain = externalInfo.externalDomains.find((d) => !PUBLIC_EMAIL_DOMAINS.has(d))
   if (nonPublicDomain) {
     const label = domainToLabel(nonPublicDomain)
-    if (label) return clip(label, 80)
-  }
-  const firstDomain = externalInfo.externalDomains[0]
-  if (firstDomain) {
-    const label = domainToLabel(firstDomain)
     if (label) return clip(label, 80)
   }
   const subject = ev.subject.trim()
@@ -189,7 +193,9 @@ async function runWithTimeout(
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     return await Promise.race([
-      Promise.resolve().then(() => loader(ev, externalInfo)),
+      Promise.resolve()
+        .then(() => loader(ev, externalInfo))
+        .catch((): CoachMeetingContext => ({ kind: 'unavailable' })),
       new Promise<CoachMeetingContext>((resolve) => {
         timer = setTimeout(() => resolve({ kind: 'unavailable' }), timeoutMs)
       })
@@ -216,7 +222,9 @@ async function runEnricherWithTimeout(
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     return await Promise.race([
-      Promise.resolve().then(() => enricher(ev, externalInfo, company, controller.signal)),
+      Promise.resolve()
+        .then(() => enricher(ev, externalInfo, company, controller.signal))
+        .catch(() => null),
       new Promise<null>((resolve) => {
         timer = setTimeout(() => {
           controller.abort()
@@ -264,15 +272,18 @@ export async function buildExternalPreBrief(
     ? await runEnricherWithTimeout(enricher, ev, externalInfo, company, MONID_PREBRIEF_TIMEOUT_MS)
     : null
 
+  const enrichedPeople = enriched ? enriched.people.filter((p) => p.sources.length > 0) : []
   const enrichedByName = new Map<string, MonidMeetingPrepResult['people'][number]>()
-  if (enriched?.ok) {
-    for (const p of enriched.people) {
-      enrichedByName.set(normalizedName(p.name), p)
-    }
+  for (const p of enrichedPeople) {
+    enrichedByName.set(normalizedName(p.name), p)
   }
 
-  const attendees = externalInfo.externalAttendees.slice(0, 12).map((attendee) => {
-    const monid = enrichedByName.get(normalizedName(attendee.name))
+  const attendees = externalInfo.externalAttendees.slice(0, 12).map((attendee, idx) => {
+    const positional =
+      enriched && idx < enriched.people.length && enriched.people[idx].sources.length > 0
+        ? enriched.people[idx]
+        : undefined
+    const monid = enrichedByName.get(normalizedName(attendee.name)) ?? positional
     const brainRole = roleByName.get(normalizedName(attendee.name)) ?? null
     const role = brainRole ?? (monid?.title ? clip(monid.title, 120) : null)
     const firstPast = monid?.pastRoles[0]
@@ -288,21 +299,30 @@ export async function buildExternalPreBrief(
     }
   })
 
+  const rawCompanySnapshot = enriched?.company
+    ? {
+        industry: enriched.company.industry ? clip(enriched.company.industry, 120) : null,
+        companySize:
+          enriched.company.employeeCount != null
+            ? `${enriched.company.employeeCount.toLocaleString('en-US')} employees`
+            : enriched.company.companySize
+              ? clip(enriched.company.companySize, 60)
+              : null,
+        headquarters: enriched.company.headquarters ? clip(enriched.company.headquarters, 140) : null,
+        linkedinUrl: enriched.company.linkedinUrl ? clip(enriched.company.linkedinUrl, 300) : null,
+        techStack: enriched.company.techStack.slice(0, 6).map((t) => clip(t, 60)),
+        latestPost: enriched.company.recentPosts[0]?.text ? clip(enriched.company.recentPosts[0].text, 240) : null
+      }
+    : undefined
   const companySnapshot =
-    enriched?.ok && enriched.company
-      ? {
-          industry: enriched.company.industry ? clip(enriched.company.industry, 120) : null,
-          companySize:
-            enriched.company.employeeCount != null
-              ? `${enriched.company.employeeCount.toLocaleString('en-US')} employees`
-              : enriched.company.companySize
-                ? clip(enriched.company.companySize, 60)
-                : null,
-          headquarters: enriched.company.headquarters ? clip(enriched.company.headquarters, 140) : null,
-          linkedinUrl: enriched.company.linkedinUrl ? clip(enriched.company.linkedinUrl, 300) : null,
-          techStack: enriched.company.techStack.slice(0, 6).map((t) => clip(t, 60)),
-          latestPost: enriched.company.recentPosts[0]?.text ? clip(enriched.company.recentPosts[0].text, 240) : null
-        }
+    rawCompanySnapshot &&
+    (rawCompanySnapshot.industry ||
+      rawCompanySnapshot.companySize ||
+      rawCompanySnapshot.headquarters ||
+      rawCompanySnapshot.linkedinUrl ||
+      rawCompanySnapshot.techStack.length > 0 ||
+      rawCompanySnapshot.latestPost)
+      ? rawCompanySnapshot
       : undefined
 
   const deals =
@@ -332,7 +352,7 @@ export async function buildExternalPreBrief(
     subject: clip(ev.subject || 'Upcoming meeting', 240),
     startIso: clip(ev.start || new Date(nowMs + 5 * 60_000).toISOString(), 64),
     minutesUntil,
-    company: enriched?.ok && enriched.company?.name ? clip(enriched.company.name, 120) : company,
+    company: enriched?.company?.name ? clip(enriched.company.name, 120) : company,
     externalDomains: externalInfo.externalDomains.slice(0, 20).map((d) => clip(d, 120)),
     attendees,
     deals,

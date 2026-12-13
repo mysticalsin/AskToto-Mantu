@@ -18,6 +18,7 @@ import type { Readable, Writable } from 'node:stream'
 import { RENDERABLE_PROVENANCE_STATES, type BrainGraph, type BrainRead, type Confidence } from '@shared/brain'
 import { redactSecrets } from '@shared/redact'
 import { excludeConfidentialFromEntity } from './context-retention'
+import { createOntologyIdTracker } from './ontology-graph-ids'
 import {
   findJoinPathsJs,
   formatFallbackOntologyYaml,
@@ -523,19 +524,17 @@ export function buildOntologyPayloadFromBrain(
     }
   }
 
-  // Track entity IDs completely excluded because all of their source meetings are confidential,
-  // so Step 4 (brain.graph.nodes / edges) never re-injects confidential codenames into Hindsight or Ontology.
-  const excludedConfidentialIds = new Set<string>()
+  // Track entity IDs excluded as confidential and normalize IDs to `<kind>:<slug>`.
+  const { canonicalEntityId, markExcluded, resolveGraphNode, resolveGraphEdge } = createOntologyIdTracker(conf, clean)
 
   // 1. People (D3 confidential-filtered before entering the ontology)
   for (const rawP of brain.people ?? []) {
     const p = excludeConfidentialFromEntity(rawP, conf)
     if (!p) {
-      const hiddenId = clean(rawP.id || rawP.name)
-      if (hiddenId) excludedConfidentialIds.add(hiddenId)
+      markExcluded('person', rawP.id || rawP.name)
       continue
     }
-    const id = clean(p.id || p.name)
+    const id = canonicalEntityId('person', p.id || p.name)
     if (!id) continue
     const label = clean(p.name) || id
     const certified =
@@ -593,10 +592,11 @@ export function buildOntologyPayloadFromBrain(
         certified: true
       })
     }
-    if (p.account) {
+    const accId = p.account ? canonicalEntityId('account', p.account) : ''
+    if (accId) {
       edges.push({
         from: id,
-        to: clean(p.account),
+        to: accId,
         kind: 'works-at',
         confidence: 'EXTRACTED',
         weight: Math.max(1, p.meetings?.length ?? 1),
@@ -609,11 +609,10 @@ export function buildOntologyPayloadFromBrain(
   for (const rawA of brain.accounts ?? []) {
     const a = excludeConfidentialFromEntity(rawA, conf)
     if (!a) {
-      const hiddenId = clean(rawA.id || rawA.name)
-      if (hiddenId) excludedConfidentialIds.add(hiddenId)
+      markExcluded('account', rawA.id || rawA.name)
       continue
     }
-    const id = clean(a.id || a.name)
+    const id = canonicalEntityId('account', a.id || a.name)
     if (!id) continue
     const label = clean(a.name) || id
     const certified = RENDERABLE_PROVENANCE_STATES.has(
@@ -668,7 +667,7 @@ export function buildOntologyPayloadFromBrain(
       })
     }
     for (const dealSlug of a.deals ?? []) {
-      const d = clean(dealSlug)
+      const d = canonicalEntityId('deal', dealSlug)
       if (d) {
         edges.push({
           from: id,
@@ -686,11 +685,10 @@ export function buildOntologyPayloadFromBrain(
   for (const rawD of brain.deals ?? []) {
     const d = excludeConfidentialFromEntity(rawD, conf)
     if (!d) {
-      const hiddenId = clean(rawD.id || rawD.name)
-      if (hiddenId) excludedConfidentialIds.add(hiddenId)
+      markExcluded('deal', rawD.id || rawD.name)
       continue
     }
-    const id = clean(d.id || d.name)
+    const id = canonicalEntityId('deal', d.id || d.name)
     if (!id) continue
     const label = clean(d.name) || id
     const certified =
@@ -759,9 +757,10 @@ export function buildOntologyPayloadFromBrain(
         certified: sig.confidence === 'EXTRACTED'
       })
     }
-    if (d.account) {
+    const accId = d.account ? canonicalEntityId('account', d.account) : ''
+    if (accId) {
       edges.push({
-        from: clean(d.account),
+        from: accId,
         to: id,
         kind: 'has-deal',
         confidence: 'EXTRACTED',
@@ -772,16 +771,9 @@ export function buildOntologyPayloadFromBrain(
   }
 
   // 4. Existing graph nodes & edges (skip confidential meeting nodes and confidential-only entities)
-  const isConfidentialGraphId = (id: string): boolean => {
-    if (excludedConfidentialIds.has(id)) return true
-    if (conf.has(id)) return true
-    const stripped = id.startsWith('meeting:') ? id.slice('meeting:'.length) : id
-    return conf.has(stripped)
-  }
   for (const gn of brain.graph?.nodes ?? []) {
-    const id = clean(gn.id)
+    const id = resolveGraphNode(gn.id, gn.type)
     if (!id) continue
-    if (isConfidentialGraphId(id)) continue
     addNode({
       id,
       kind: gn.type,
@@ -793,12 +785,11 @@ export function buildOntologyPayloadFromBrain(
     })
   }
   for (const ge of brain.graph?.edges ?? []) {
-    const from = clean(ge.from)
-    const to = clean(ge.to)
-    if (!from || !to || isConfidentialGraphId(from) || isConfidentialGraphId(to)) continue
+    const pair = resolveGraphEdge(ge.from, ge.to)
+    if (!pair) continue
     edges.push({
-      from,
-      to,
+      from: pair.from,
+      to: pair.to,
       kind: clean(ge.rel),
       confidence: ge.confidence,
       weight: 1,

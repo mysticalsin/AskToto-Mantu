@@ -34,13 +34,13 @@ export function Pill({ tone = 'neutral', children, title }: { tone?: Tone; child
   )
 }
 
-/** The meeting a claim comes from, as a link to its node in the relationship graph. */
+/** The meeting a claim comes from, linked directly to its row in MeetingsView. */
 export function MeetingLink({ evidence }: { evidence: Pick<Evidence, 'meeting' | 'date' | 'title'> }) {
   const label = [evidence.date, evidence.title].filter(Boolean).join(' · ') || evidence.meeting
   return (
     <Link
-      to={`/graph?focus=meeting:${slug(evidence.meeting)}`}
-      title={`Open ${evidence.meeting} in Relationships`}
+      to={`/meetings?highlight=${encodeURIComponent(slug(evidence.meeting))}`}
+      title={`Open ${evidence.meeting} in Meetings`}
       className="font-mono text-[10px] text-mantu-light/80 hover:text-mantu-light hover:underline"
     >
       {label}

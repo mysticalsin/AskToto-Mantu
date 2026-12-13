@@ -126,13 +126,10 @@ export function registerMonidPrepIpc(deps: MonidPrepIpcDeps): void {
         error: 'Enter a valid Monid API key.'
       }
     }
-    deps.saveKey(parsed.data.apiKey)
-    deps.prep.reset()
-    const wallet = await deps.client.checkWallet()
+    const wallet = await deps.client.checkWallet(undefined, parsed.data.apiKey)
     if (!wallet.ok && wallet.error?.includes('rejected')) {
-      deps.clearKey()
       return {
-        configured: false,
+        configured: deps.hasKey(),
         enabled: cfg.enabled,
         autoSecondBrain: cfg.autoSecondBrain,
         vaultSyncFolder: cfg.vaultSyncFolder,
@@ -142,6 +139,21 @@ export function registerMonidPrepIpc(deps: MonidPrepIpcDeps): void {
         error: wallet.error
       }
     }
+    try {
+      deps.saveKey(parsed.data.apiKey)
+    } catch {
+      return {
+        configured: deps.hasKey(),
+        enabled: cfg.enabled,
+        autoSecondBrain: cfg.autoSecondBrain,
+        vaultSyncFolder: cfg.vaultSyncFolder,
+        workspaceName: null,
+        balanceUsd: null,
+        heldUsd: null,
+        error: 'Could not store Monid API key securely.'
+      }
+    }
+    deps.prep.reset()
     return {
       configured: true,
       enabled: cfg.enabled,

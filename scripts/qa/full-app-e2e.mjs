@@ -580,6 +580,17 @@ async function main() {
       assert(notes.length >= 2, `Expected >=2 non-overwritten vault notes, got ${JSON.stringify(notes)}`)
       const noteMd = await readFile(join(inboxDir, notes[0]), 'utf8')
       assert(noteMd.includes('source: metis-monid') && !noteMd.includes('\u2014'))
+      const brainAfterMonid = await page.evaluate(() => window.toto.brainRead())
+      const brainPeople = (brainAfterMonid?.people ?? []).map((p) => p.name || p.id || '')
+      const brainAccounts = (brainAfterMonid?.accounts ?? []).map((a) => a.name || a.id || '')
+      assert(
+        brainPeople.some((n) => /Satya Nadella/i.test(n)),
+        `Monid 360 did not upsert Satya Nadella into .brain people: ${JSON.stringify(brainPeople)}`
+      )
+      assert(
+        brainAccounts.some((n) => /Microsoft/i.test(n)),
+        `Monid 360 did not upsert Microsoft into .brain accounts: ${JSON.stringify(brainAccounts)}`
+      )
       await page.screenshot({ path: join(OUT_DIR, 'w06-monid-360.png') })
 
       // Repeat lookup -> $0.0000 cache hit

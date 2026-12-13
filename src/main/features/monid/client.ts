@@ -76,7 +76,6 @@ function errorLabel(status: number, parsed: unknown): string {
 export function createMonidClient(deps: MonidClientDeps) {
   const fetchFn: MonidFetchLike = deps.fetchFn ?? ((url, init) => fetch(url, init))
   const timeoutMs = deps.timeoutMs ?? MONID_REQUEST_TIMEOUT_MS
-  const sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
   const isLoopbackBase = typeof deps.baseUrl === 'string' && /^http:\/\/127\.0\.0\.1:\d+$/.test(deps.baseUrl)
   const apiBase = isLoopbackBase ? deps.baseUrl! : MONID_API_BASE
 
@@ -137,8 +136,37 @@ export function createMonidClient(deps: MonidClientDeps) {
     }
   }
 
-  async function checkWallet(signal?: AbortSignal): Promise<MonidWalletInfo> {
-    const gate = assertAllowed()
+  async function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+    if (deps.sleep) {
+      await deps.sleep(ms)
+      return
+    }
+    if (signal?.aborted) return
+    await new Promise<void>((resolve) => {
+      const onAbort = (): void => {
+        clearTimeout(timer)
+        resolve()
+      }
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', onAbort)
+        resolve()
+      }, ms)
+      signal?.addEventListener('abort', onAbort, { once: true })
+    })
+  }
+
+  async function checkWallet(signal?: AbortSignal, apiKeyOverride?: string): Promise<MonidWalletInfo> {
+    const gate =
+      apiKeyOverride !== undefined
+        ? (() => {
+            const key = apiKeyOverride.trim()
+            if (!key) return { ok: false as const, error: 'Monid API key is not configured.' }
+            if (!isLoopbackBase && deps.egressAllowed && !deps.egressAllowed(MONID_API_HOST)) {
+              return { ok: false as const, error: 'Monid access is blocked by your organization egress policy.' }
+            }
+            return { ok: true as const, key }
+          })()
+        : assertAllowed()
     if (!gate.ok) {
       return { ok: false, workspaceName: null, balanceUsd: null, heldUsd: null, error: gate.error }
     }
@@ -146,6 +174,15 @@ export function createMonidClient(deps: MonidClientDeps) {
       requestJson('GET', '/v1/auth/whoami', gate.key, undefined, signal),
       requestJson('GET', '/v1/wallet/balance', gate.key, undefined, signal)
     ])
+    if (whoami.status === 401 || whoami.status === 403 || balance.status === 401 || balance.status === 403) {
+      return {
+        ok: false,
+        workspaceName: null,
+        balanceUsd: null,
+        heldUsd: null,
+        error: 'Monid API key was rejected.'
+      }
+    }
     if (!whoami.ok && !balance.ok) {
       return {
         ok: false,
@@ -182,7 +219,7 @@ export function createMonidClient(deps: MonidClientDeps) {
       microDollarsToUsd((initial.data as { billing?: unknown } | null)?.billing) === 0 &&
       !signal?.aborted
     ) {
-      await sleep(TRANSIENT_RETRY_MS)
+      await sleepAbortable(TRANSIENT_RETRY_MS, signal)
       if (!signal?.aborted) {
         initial = await requestJson('POST', '/v1/run', gate.key, { provider, endpoint, input }, signal)
       }
@@ -205,13 +242,22 @@ export function createMonidClient(deps: MonidClientDeps) {
     } | null
     let body: MonidRunBody = initial.data as MonidRunBody
 
-    if (initial.status === 202 && typeof body?.runId === 'string') {
+    if (initial.status === 202) {
+      if (typeof body?.runId !== 'string' || !body.runId.trim()) {
+        return {
+          ok: false,
+          status: initial.status,
+          output: null,
+          costUsd: microDollarsToUsd(body?.billing),
+          error: 'Monid accepted async lookup without a runId.'
+        }
+      }
       const runId = body.runId
       for (let i = 0; i < MAX_POLLS; i++) {
         if (signal?.aborted) {
           return { ok: false, status: 0, output: null, costUsd: 0, error: 'Lookup cancelled.' }
         }
-        await sleep(POLL_INTERVAL_MS)
+        await sleepAbortable(POLL_INTERVAL_MS, signal)
         const polled = await requestJson('GET', `/v1/runs/${encodeURIComponent(runId)}`, gate.key, undefined, signal)
         if (!polled.ok) {
           return { ok: false, status: polled.status, output: null, costUsd: 0, error: polled.error }

@@ -28,7 +28,17 @@ export function excludeConfidentialFromEntity<T extends { meetings: MeetingRef[]
       (key.endsWith('_provenance') || key === 'amount' || key === 'close_date')
     ) {
       const file = (value as Sourced).source_file
-      if (typeof file === 'string' && confidential.has(file)) out[key] = undefined
+      if (typeof file === 'string' && confidential.has(file)) {
+        out[key] = undefined
+        if (key === 'role_provenance') out.role = undefined
+        else if (key === 'org_provenance') out.account = undefined
+        else if (key === 'stage_provenance') out.stage = undefined
+        else if (key === 'sector_provenance') out.sector = undefined
+        else if (key === 'band_provenance') {
+          out.win_likelihood_band = undefined
+          out.band_evidence = undefined
+        }
+      }
     }
   }
   return out as T

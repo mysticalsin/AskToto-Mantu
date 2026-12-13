@@ -190,7 +190,7 @@ function MeetingRow({
     <div
       ref={rowRef}
       data-highlighted={highlighted ? 'true' : undefined}
-      className={`meeting-row flex items-center gap-3 rounded-lg border px-4 py-3 ${
+      className={`meeting-row flex flex-wrap items-center gap-3 rounded-lg border px-4 py-3 ${
         highlighted
           ? 'border-mantu bg-mantu/10 ring-1 ring-mantu/40'
           : 'border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)]'
@@ -202,7 +202,7 @@ function MeetingRow({
         title={hasSentiment ? bandLabel[meeting.sentiment] : 'No sentiment recorded'}
       />
       <span className="flex-shrink-0 whitespace-nowrap text-xs text-white/40">{humanizeDate(meeting.date)}</span>
-      <span className="min-w-0 flex-1 truncate text-sm text-white/85">{meeting.title24}</span>
+      <span className="min-w-[180px] flex-1 truncate text-sm text-white/85">{meeting.title24}</span>
       {meeting.account && accountIsLinkable && (
         <Link
           to={`/graph?focus=${accountNodeId}`}

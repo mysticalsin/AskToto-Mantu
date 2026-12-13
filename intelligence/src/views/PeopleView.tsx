@@ -40,9 +40,13 @@ export function PeopleView({ data }: Props) {
   const [selected, setSelected] = useState(personParam ?? data.people[0]?.slug ?? '')
 
   useEffect(() => {
-    if (personParam && personParam !== selected) setSelected(personParam)
+    if (personParam && personParam !== selected) {
+      setSelected(personParam)
+    } else if (!personParam && (!selected || !data.people.some((p) => p.slug === selected)) && data.people.length > 0) {
+      setSelected(data.people[0].slug)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [personParam])
+  }, [personParam, data.people])
 
   const person = useMemo(
     () => data.people.find((p) => p.slug === selected),

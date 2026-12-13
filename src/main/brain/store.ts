@@ -39,7 +39,7 @@ import { classifyAll, storageAt } from '../infra/storage/meetings-storage'
 import { mapWithConcurrency } from '../infra/concurrency'
 import { readStableSnapshotBytes } from '../infra/storage/stable-read'
 import { mainLog, auditLog } from '../logger'
-import { fileKeyState, isKeychainAvailable } from '../secrets'
+import { fileKeyState, isKeychainAvailable, localKeystoreEnabled } from '../secrets'
 import { cloneEntity } from './entity-values'
 import { indexUnavailableMessage } from './index-messages'
 import { migrateAccount, migrateDeal, migratePerson } from './entity-migrate'
@@ -1086,7 +1086,7 @@ export function deletePreservedBrainIndex(
 function assertRebuildKeyContextAllowsPreserve(indexBytes: Buffer): void {
   const kind = envelopeKeyKind(indexBytes)
   if (kind === 'keychain') {
-    if (process.env.ASKTOTO_LOCAL_KEYSTORE === '1' || !isKeychainAvailable()) {
+    if (localKeystoreEnabled() || !isKeychainAvailable()) {
       throw new BrainIndexRebuildError(BRAIN_INDEX_ERROR_CODE.keystoreUnavailable)
     }
     return

@@ -93,6 +93,7 @@ import {
 import { brainDir as resolveBrainDir } from '../brain/brain-root'
 import { readOkfState } from '../brain/okf-daily-organizer'
 import { startOkfDailyScheduler, triggerOkfOrganize } from '../brain/okf-daily-scheduler'
+import { syncDeterministicMeetingsIfNoProvider } from '../brain/deterministic-extraction'
 import { syncAgendaMemoryIfDue } from '../brain/agenda-memory'
 import { calendarPastHistoryForBrain } from '../calendar'
 
@@ -172,6 +173,10 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
           // current. requestBackfill detects changed/deleted sources and schedules the clean rebuild.
           const r = await requestBackfill()
           auditLog('brain.backfill.start', { queued: r.queued, deferred: r.deferred, automatic: true })
+          if (r.deferred === 'no-provider') {
+            const det = await syncDeterministicMeetingsIfNoProvider(getSettings())
+            if (det.indexed > 0) await markBrainChanged(getSettings())
+          }
         } catch (err) {
           mainLog.warn('[brain] automatic dashboard backfill check failed:', err)
         }
@@ -585,11 +590,12 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
     const parsed = FieldDecisionPayloadSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid request.' }
-    const { entityKind, entityId, field, decision } = parsed.data
+    const { entityKind, entityId: rawEntityId, field, decision } = parsed.data
+    const s = getSettings()
+    const entityId = resolveEntitySlug(readAliasMap(s), entityKind, rawEntityId)
     if (decision === 'dismiss') {
       // Feature 001: the reviewer rejects the suggested value. Journal-first through dismissEntityField, which
       // refuses unless the field is still pending with the value the reviewer saw. The audit carries no value.
-      const s = getSettings()
       const current = readFieldProvenance(s, { kind: entityKind, id: entityId, field })
       if (!current) return { ok: false, error: `"${field}" has no pending suggestion to dismiss.` }
       const expected = parsed.data.expectedValue === undefined ? current.value : parsed.data.expectedValue
@@ -601,7 +607,6 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
       }
       return d
     }
-    const s = getSettings()
     const provenance = readFieldProvenance(s, { kind: entityKind, id: entityId, field })
     if (!provenance) return { ok: false, error: `"${field}" has no pending suggestion to accept.` }
     if (provenance.state !== 'extracted' || isDismissedSuggestion(provenance))

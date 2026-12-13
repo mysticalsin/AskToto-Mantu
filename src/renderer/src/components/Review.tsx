@@ -255,7 +255,7 @@ export const Review = memo(function Review({
   }, [confidential, savedPath])
   const changeConfidential = async (next: boolean): Promise<void> => {
     if (!savedPath || confidentialBusy) return
-    const file = savedPath.split('/').pop() ?? savedPath
+    const file = savedPath.split(/[/\\]/).pop() || savedPath
     setConfidentialBusy(true)
     setConfidentialFlag(next) // optimistic — reverted below only when main did not save it
     setConfidentialError(null)
@@ -376,7 +376,7 @@ export const Review = memo(function Review({
     setRecapSaving(true)
     setRecapEditError(null)
     try {
-      const file = savedPath.split('/').pop() ?? savedPath
+      const file = savedPath.split(/[/\\]/).pop() || savedPath
       const r = await (onUpdateRecap
         ? onUpdateRecap(file, submittedDraft)
         : window.toto.recallUpdateRecap(file, submittedDraft))
@@ -903,7 +903,7 @@ export const Review = memo(function Review({
         <div
           role="status"
           aria-live="polite"
-          className="rounded-lg border border-amber-400/25 bg-amber-400/[0.08] px-3 py-2 text-[12px] text-[color:var(--color-ink-2)]"
+          className="rounded-lg border border-[var(--color-warn)]/30 bg-[var(--color-warn)]/10 px-3 py-2 text-[12px] text-[color:var(--color-ink-2)]"
         >
           This meeting was recovered after an interruption. Review the transcript and notes.
         </div>

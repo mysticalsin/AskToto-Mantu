@@ -131,17 +131,23 @@ function domainOfEmail(email?: string): string | null {
   return d && d.includes('.') && !PUBLIC_DOMAINS.has(d) ? d : null
 }
 
+const MULTI_PART_SECOND_LEVEL = new Set(['co', 'com', 'org', 'net', 'gov', 'ac', 'edu'])
+
 function slugFromDomainOrName(domain?: string | null, company?: string | null): string | null {
   if (domain && !PUBLIC_DOMAINS.has(domain.toLowerCase())) {
     const parts = domain.toLowerCase().split('.').filter(Boolean)
-    const core = parts.length >= 2 ? parts[parts.length - 2] : parts[0]
+    const core =
+      parts.length >= 3 && parts[parts.length - 1].length === 2 && MULTI_PART_SECOND_LEVEL.has(parts[parts.length - 2])
+        ? parts[parts.length - 3]
+        : parts.length >= 2
+          ? parts[parts.length - 2]
+          : parts[0]
     if (core && /^[a-z0-9][a-z0-9-]{1,60}$/.test(core)) return core
   }
   if (company) {
-    const s = company
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
+    const lowerComp = company.trim().toLowerCase()
+    if (PUBLIC_DOMAINS.has(`${lowerComp}.com`) || lowerComp === 'external contact') return null
+    const s = lowerComp.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
     if (s.length >= 2 && s.length <= 60) return s
   }
   return null
@@ -398,7 +404,10 @@ export function createMonidPrepService(deps: MonidPrepServiceDeps) {
     map.set(key, { at: now(), value })
   }
 
+  let generation = 0
+
   function reset(): void {
+    generation += 1
     personCache.clear()
     companyCache.clear()
   }
@@ -420,7 +429,8 @@ export function createMonidPrepService(deps: MonidPrepServiceDeps) {
       seed?: MonidCompanySnapshot | null
     },
     signal?: AbortSignal
-  ): Promise<{ company: MonidCompanySnapshot | null; costUsd: number }> {
+  ): Promise<{ company: MonidCompanySnapshot | null; costUsd: number; error?: string }> {
+    const gen = generation
     const slug = normalizeCompanySlug(input.linkedinSlug) ?? slugFromDomainOrName(input.domain, input.name)
     const lookupKeys = companyCacheKeys([slug, input.domain, input.name])
     if (lookupKeys.length === 0) return { company: input.seed ?? null, costUsd: 0 }
@@ -428,12 +438,18 @@ export function createMonidPrepService(deps: MonidPrepServiceDeps) {
     for (const key of lookupKeys) {
       const cached = readCache(companyCache, key)
       if (cached) {
-        return { company: mergeCompanies(input.seed ?? null, { ...cached, cached: true }), costUsd: 0 }
+        const mergedCached = mergeCompanies(input.seed ?? null, { ...cached, cached: true })
+        if (mergedCached && input.seed && gen === generation) {
+          writeCache(companyCache, key, mergedCached)
+        }
+        return { company: mergedCached, costUsd: 0 }
       }
     }
 
     let costUsd = 0
     let merged = input.seed ?? null
+    let hardError: string | undefined
+    let litescrapeSucceeded = false
     if (slug) {
       // Run sequentially to avoid upstream 503 bursts when hitting litescrape concurrently for the same company.
       const compRes = await deps.client.run(
@@ -444,10 +460,13 @@ export function createMonidPrepService(deps: MonidPrepServiceDeps) {
       )
       costUsd += compRes.costUsd
       if (compRes.ok && compRes.output) {
+        litescrapeSucceeded = true
         const parsed = parseLitescrapeCompany(compRes.output, input.name ?? slug, slug)
         merged = mergeCompanies(merged, parsed)
+      } else if (isHardMonidError(compRes)) {
+        hardError = compRes.error
       }
-      if (!signal?.aborted && merged) {
+      if (!signal?.aborted && !hardError && merged) {
         const postsRes = await deps.client.run(
           'litescrape',
           '/linkedin/company-posts',
@@ -456,6 +475,7 @@ export function createMonidPrepService(deps: MonidPrepServiceDeps) {
         )
         costUsd += postsRes.costUsd
         if (postsRes.ok && postsRes.output) {
+          litescrapeSucceeded = true
           const recentPosts = parseLitescrapePosts(postsRes.output)
           if (recentPosts.length > 0) {
             merged = MonidCompanySnapshotSchema.parse({
@@ -464,11 +484,13 @@ export function createMonidPrepService(deps: MonidPrepServiceDeps) {
               sources: [...new Set([...merged.sources, 'litescrape/linkedin/company-posts'])].slice(0, 6)
             })
           }
+        } else if (isHardMonidError(postsRes)) {
+          hardError = postsRes.error
         }
       }
     }
 
-    if (merged) {
+    if (merged && litescrapeSucceeded && gen === generation) {
       const storeKeys = companyCacheKeys([
         ...lookupKeys,
         merged.linkedinSlug,
@@ -478,7 +500,7 @@ export function createMonidPrepService(deps: MonidPrepServiceDeps) {
       ])
       for (const key of storeKeys) writeCache(companyCache, key, merged)
     }
-    return { company: merged, costUsd }
+    return { company: merged, costUsd, ...(hardError ? { error: hardError } : {}) }
   }
 
   async function enrichPerson(
@@ -490,13 +512,18 @@ export function createMonidPrepService(deps: MonidPrepServiceDeps) {
     costUsd: number
     error?: string
   }> {
+    const gen = generation
     const email = query.email?.trim().toLowerCase() || null
     const directUrl = normalizeLinkedinPersonUrl(query.linkedinUrl)
-    const cacheKey = (directUrl ?? email ?? `${query.name.trim()}|${query.company ?? query.domain ?? ''}`).toLowerCase()
+    const nameKey = `${query.name.trim()}|${query.company ?? query.domain ?? ''}`.toLowerCase()
+    const lookupKeys = [directUrl?.toLowerCase(), email, nameKey].filter((k): k is string => Boolean(k))
+    const cacheKey = lookupKeys[0] ?? nameKey
 
-    const cached = readCache(personCache, cacheKey)
-    if (cached && (!options.includePosts || cached.recentPosts.length > 0)) {
-      return { person: { ...cached, cached: true }, companySeed: null, costUsd: 0 }
+    for (const k of lookupKeys) {
+      const cached = readCache(personCache, k)
+      if (cached && (!options.includePosts || cached.recentPosts.length > 0)) {
+        return { person: { ...cached, cached: true }, companySeed: null, costUsd: 0 }
+      }
     }
 
     let costUsd = 0
@@ -605,11 +632,24 @@ export function createMonidPrepService(deps: MonidPrepServiceDeps) {
     } else if (hunterHint) {
       snapshot = MonidPersonSnapshotSchema.parse({
         ...snapshot,
+        title: snapshot.title ?? hunterHint.title,
+        company: snapshot.company ?? companySeed?.name ?? null,
+        seniority: snapshot.seniority ?? hunterHint.seniority,
+        department: snapshot.department ?? hunterHint.department,
+        location: snapshot.location ?? hunterHint.location,
         sources: [...new Set([...snapshot.sources, 'hunterio/combined/find'])].slice(0, 6)
       })
     }
 
-    if (snapshot.sources.length > 0) writeCache(personCache, cacheKey, snapshot)
+    if (snapshot.sources.length > 0 && gen === generation) {
+      const storeKeys = new Set<string>([
+        cacheKey,
+        ...lookupKeys,
+        ...(snapshot.linkedinUrl ? [snapshot.linkedinUrl.toLowerCase()] : []),
+        `${snapshot.name.trim()}|${snapshot.company ?? query.domain ?? ''}`.toLowerCase()
+      ])
+      for (const k of storeKeys) writeCache(personCache, k, snapshot)
+    }
     return { person: snapshot, companySeed, costUsd, ...(lastError ? { error: lastError } : {}) }
   }
 
@@ -663,6 +703,11 @@ export function createMonidPrepService(deps: MonidPrepServiceDeps) {
       )
       totalCost += compRes.costUsd
       company = compRes.company
+      if (!hardError && compRes.error) hardError = compRes.error
+    }
+
+    if (!hardError && signal?.aborted) {
+      hardError = 'Lookup cancelled.'
     }
 
     return MonidMeetingPrepResultSchema.parse({

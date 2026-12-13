@@ -1,4 +1,5 @@
 import { access, mkdir, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import type {
   MonidCompanySnapshot,
@@ -186,7 +187,9 @@ export async function syncPrepToSecondBrain(
   }
 
   let vaultNotePath: string | null = null
-  const trimmedVault = options.vaultRoot?.trim() ?? ''
+  const rawVault = options.vaultRoot?.trim() ?? ''
+  const trimmedVault =
+    rawVault.startsWith('~/') || rawVault.startsWith('~\\') ? join(homedir(), rawVault.slice(2)) : rawVault
   if (trimmedVault) {
     if (!isAbsolute(trimmedVault)) {
       return {
@@ -198,19 +201,28 @@ export async function syncPrepToSecondBrain(
     }
     const absVault = resolve(trimmedVault)
     const targetDir = join(absVault, '00_Inbox', 'from-metis', 'meeting-prep')
-    await mkdir(targetDir, { recursive: true })
-    const dateStr = nowIso.slice(0, 10)
-    const slug = slugifyConcept(prep.company?.name || prep.subject || 'meeting-prep') || 'meeting-prep'
-    const content = renderSecondBrainPrepNote(prep, nowIso)
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const targetPath = await pickNonCollidingPath(targetDir, `${dateStr}-${slug}`)
-      try {
-        await writeFile(targetPath, content, { encoding: 'utf8', flag: 'wx' })
-        vaultNotePath = targetPath
-        break
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException)?.code === 'EEXIST' && attempt < 4) continue
-        throw err
+    try {
+      await mkdir(targetDir, { recursive: true })
+      const dateStr = nowIso.slice(0, 10)
+      const slug = slugifyConcept(prep.company?.name || prep.subject || 'meeting-prep') || 'meeting-prep'
+      const content = renderSecondBrainPrepNote(prep, nowIso)
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const targetPath = await pickNonCollidingPath(targetDir, `${dateStr}-${slug}`)
+        try {
+          await writeFile(targetPath, content, { encoding: 'utf8', flag: 'wx' })
+          vaultNotePath = targetPath
+          break
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException)?.code === 'EEXIST' && attempt < 4) continue
+          throw err
+        }
+      }
+    } catch (err) {
+      return {
+        ok: false,
+        foundationPeoplePaths,
+        vaultNotePath: null,
+        error: err instanceof Error ? err.message.slice(0, 180) : 'Could not write Second Brain vault note.'
       }
     }
   }

@@ -115,7 +115,14 @@ export function StatsView({ data }: Props) {
 
   const worstReliability = useMemo(() => {
     const byPerson: Record<string, Commitment[]> = {}
-    for (const c of allCommitments) (byPerson[c.by] ??= []).push(c)
+    const displayLabel: Record<string, string> = {}
+    for (const c of allCommitments) {
+      const raw = (c.by || '').trim()
+      const norm = raw.toLowerCase()
+      if (!norm || norm === 'you' || norm === 'them') continue
+      if (!displayLabel[norm]) displayLabel[norm] = raw
+      ;(byPerson[displayLabel[norm]] ??= []).push(c)
+    }
     // 3+ settled to rank: with the old `> 0` gate a single broken promise (0/1) crowned someone the
     // org's least reliable person off one data point — same class of bug as the cadence caveat below.
     return reliabilityByOwner(byPerson)

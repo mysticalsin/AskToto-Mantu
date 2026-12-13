@@ -25,9 +25,13 @@ export function AccountsView({ data }: Props) {
   const [selected, setSelected] = useState(acctParam ?? data.accounts[0]?.slug ?? '')
 
   useEffect(() => {
-    if (acctParam && acctParam !== selected) setSelected(acctParam)
+    if (acctParam && acctParam !== selected) {
+      setSelected(acctParam)
+    } else if (!acctParam && (!selected || !data.accounts.some((a) => a.slug === selected)) && data.accounts.length > 0) {
+      setSelected(data.accounts[0].slug)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [acctParam])
+  }, [acctParam, data.accounts])
 
   const account = useMemo(
     () => data.accounts.find((a) => a.slug === selected),
@@ -38,7 +42,6 @@ export function AccountsView({ data }: Props) {
     () => new Map(data.account_graph.nodes.map((n) => [n.id, n])),
     [data.account_graph.nodes],
   )
-  const graphNodeIds = useMemo(() => new Set(nodeById.keys()), [nodeById])
 
   function selectAccount(acctSlug: string) {
     setSelected(acctSlug)
@@ -179,12 +182,10 @@ export function AccountsView({ data }: Props) {
               </h3>
               <div className="space-y-2">
                 {peopleHere.map((p) => {
-                  const personId = `person:${p.slug}`
-                  const linkable = graphNodeIds.has(personId)
                   return (
                     <Link
                       key={p.slug}
-                      to={linkable ? `/people?person=${p.slug}` : '/people'}
+                      to={`/people?person=${encodeURIComponent(p.slug)}`}
                       className="flex items-center justify-between rounded-lg border border-white/5 bg-black/20 px-3 py-2 text-xs transition-colors hover:border-mantu/40 hover:bg-white/5"
                     >
                       <span className="text-white/80">{p.name}</span>

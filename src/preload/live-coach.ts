@@ -332,7 +332,7 @@ export function createLiveCoachPreloadApi(
           const fallback: MonidStatus = {
             configured: false,
             enabled: false,
-            autoSecondBrain: true,
+            autoSecondBrain: false,
             vaultSyncFolder: '',
             workspaceName: null,
             balanceUsd: null,
@@ -349,7 +349,7 @@ export function createLiveCoachPreloadApi(
           const fallback: MonidStatus = {
             configured: false,
             enabled: false,
-            autoSecondBrain: true,
+            autoSecondBrain: false,
             vaultSyncFolder: '',
             workspaceName: null,
             balanceUsd: null,

@@ -5,37 +5,37 @@
     "humanizer": {
       "path": "humanizer/SKILL.md",
       "version": "1.1.0",
-      "sha256": "f45e86696aab25fe6e19a424bcab93bec1fb0b35e31e5d3980bfb98803091cac"
+      "sha256": "b4227b44d76eb9342a00d643b5391427765f326bc058e17214b8676bdc2b5586"
     },
     "caveman": {
       "path": "caveman/SKILL.md",
       "version": "1.0.0",
-      "sha256": "0bb94c233fe9b00c2f4c3d5336f933c1cc4636668b249308a3b523603e1f7909"
+      "sha256": "c0b3b6ae6b43d40b1d5522e140ccb5e8cd82bec5f82a6f38cd0fda4a376a5047"
     },
     "general": {
       "path": "modes/general/SKILL.md",
       "version": "1.2.0",
-      "sha256": "2bff5d90240a97b41f47638258a1c8cc317ac98be90eb995e7ad99599220e715"
+      "sha256": "e5b3e526375699a0c2577f02794ec19f1968b2c13fca519a36f6f0c58725706b"
     },
     "meeting": {
       "path": "modes/meeting/SKILL.md",
       "version": "1.2.0",
-      "sha256": "8ecb074f3a74cfa2fe46b7ea159f199b77f75220a3a434154ac807bff43d6208"
+      "sha256": "4e331f12e744adcb86b1aa9b6864b0a1e44607be7194713a1c841585c07ea69f"
     },
     "sales": {
       "path": "modes/sales/SKILL.md",
       "version": "1.2.0",
-      "sha256": "c1fa5a17aeaa73e8e69a881b6c58589ef05adfd5a3d39cc3cfc08962e6932545"
+      "sha256": "39e1a526b752adec58409d782f6eccd34986910e43113d3811ecc2cdf489e95a"
     },
     "cold-call": {
       "path": "modes/cold-call/SKILL.md",
       "version": "1.1.0",
-      "sha256": "0b563c3c654693c5c1d97ce4f6b37b0dc13c8083f031876d6feb777f1c165ec0"
+      "sha256": "8db81110f937a6d3a5bad6d8aea1271bf54d9f3d206fd410d64be3e9ca319466"
     },
     "interview": {
       "path": "modes/interview/SKILL.md",
       "version": "1.2.0",
-      "sha256": "ba8d13018668f303d8ee4fb09b999c3916834d001321f38932a5ca739d08b636"
+      "sha256": "58ad406440643f68a63158104fb9ecc91509fe559bf7fd8921df863a31b2df90"
     }
   }
 }

@@ -827,7 +827,7 @@ export function BrainView({
                       <span
                         className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold"
                         style={{
-                          color: yours ? 'var(--color-accent-2)' : MIXED_COLOR,
+                          color: yours ? 'var(--color-accent-text)' : MIXED_COLOR,
                           background: 'var(--color-chip-wash)'
                         }}
                       >

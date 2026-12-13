@@ -196,17 +196,19 @@ export function MonidPrepSection({
               id="monid-vault-folder"
               value={vaultFolder}
               onChange={(e) => setVaultFolder(e.target.value)}
+              disabled={settings.managedKeys.includes('monidVaultSyncFolder')}
               placeholder="/path/to/AI Second Brain"
-              className="no-drag cl-focus min-w-0 flex-1 rounded-md border border-[color:var(--cl-border)] bg-transparent px-2.5 py-1 text-[12px] text-[color:var(--cl-foreground)]"
+              className="no-drag cl-focus min-w-0 flex-1 rounded-md border border-[color:var(--cl-border)] bg-transparent px-2.5 py-1 text-[12px] text-[color:var(--cl-foreground)] disabled:opacity-50"
             />
             <button
               type="button"
-              onClick={() => {
-                void patch({ monidVaultSyncFolder: vaultFolder.trim() })
+              disabled={settings.managedKeys.includes('monidVaultSyncFolder')}
+              onClick={async () => {
+                await patch({ monidVaultSyncFolder: vaultFolder.trim() })
                 setPathSaved(true)
                 window.setTimeout(() => setPathSaved(false), 2500)
               }}
-              className="no-drag cl-focus rounded-full border border-[color:var(--cl-border)] px-3 py-1 text-[12px] font-medium text-[color:var(--cl-foreground)] hover:bg-[color:var(--cl-muted)]"
+              className="no-drag cl-focus rounded-full border border-[color:var(--cl-border)] px-3 py-1 text-[12px] font-medium text-[color:var(--cl-foreground)] hover:bg-[color:var(--cl-muted)] disabled:opacity-50"
             >
               {pathSaved ? 'Path saved' : 'Save path'}
             </button>
@@ -279,79 +281,103 @@ export function MonidPrepSection({
             </p>
           )}
 
-          {prepResult?.ok && (
-            <div className="flex flex-col gap-2 rounded-lg border border-[color:var(--cl-border)] p-3 text-[12px]">
-              {prepResult.people.map((person, idx) => {
-                const liHref = person.linkedinUrl ? safeHref(person.linkedinUrl) : null
-                return (
-                  <div key={`${person.name}-${idx}`} className="flex flex-col gap-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Users size={12} aria-hidden="true" />
-                      <span className="font-semibold text-[color:var(--cl-foreground)]">{person.name}</span>
-                      {person.seniority && (
-                        <span className="rounded-full border border-[var(--cl-primary)]/35 bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-foreground)]">
-                          {person.seniority}
-                        </span>
-                      )}
-                      {liHref && (
-                        <a
-                          href={liHref}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[color:var(--color-accent-text)] hover:underline"
-                        >
-                          LinkedIn <ExternalLink size={10} aria-hidden="true" />
-                        </a>
+          {prepResult &&
+            (prepResult.ok || prepResult.people.some((p) => p.sources.length > 0) || prepResult.company) && (
+              <div className="flex flex-col gap-2 rounded-lg border border-[color:var(--cl-border)] p-3 text-[12px]">
+                {prepResult.people.map((person, idx) => {
+                  const liHref = person.linkedinUrl ? safeHref(person.linkedinUrl) : null
+                  return (
+                    <div key={`${person.name}-${idx}`} className="flex flex-col gap-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Users size={12} aria-hidden="true" />
+                        <span className="font-semibold text-[color:var(--cl-foreground)]">{person.name}</span>
+                        {person.seniority && (
+                          <span className="rounded-full border border-[var(--cl-primary)]/35 bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-foreground)]">
+                            {person.seniority}
+                          </span>
+                        )}
+                        {liHref && (
+                          <a
+                            href={liHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[color:var(--color-accent-text)] hover:underline"
+                          >
+                            LinkedIn <ExternalLink size={10} aria-hidden="true" />
+                          </a>
+                        )}
+                      </div>
+                      {person.headline && <p className="text-[color:var(--cl-muted-foreground)]">{person.headline}</p>}
+                      {person.pastRoles.length > 0 && (
+                        <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">
+                          Previously:{' '}
+                          {person.pastRoles
+                            .slice(0, 2)
+                            .map((r) => `${r.title} at ${r.company}`)
+                            .join(' · ')}
+                        </p>
                       )}
                     </div>
-                    {person.headline && <p className="text-[color:var(--cl-muted-foreground)]">{person.headline}</p>}
-                    {person.pastRoles.length > 0 && (
-                      <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-                        Previously:{' '}
-                        {person.pastRoles
-                          .slice(0, 2)
-                          .map((r) => `${r.title} at ${r.company}`)
-                          .join(' · ')}
-                      </p>
-                    )}
-                  </div>
-                )
-              })}
+                  )
+                })}
 
-              {prepResult.company && (
-                <div className="flex flex-col gap-1 border-t border-[color:var(--cl-border)] pt-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Building2 size={12} aria-hidden="true" />
-                    <span className="font-semibold text-[color:var(--cl-foreground)]">{prepResult.company.name}</span>
-                    {prepResult.company.industry && (
-                      <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-                        {prepResult.company.industry}
-                      </span>
-                    )}
-                    {prepResult.company.employeeCount != null && (
-                      <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-                        · {prepResult.company.employeeCount.toLocaleString('en-US')} employees
-                      </span>
-                    )}
-                  </div>
-                  {prepResult.company.techStack.length > 0 && (
-                    <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-                      Tech stack: {prepResult.company.techStack.slice(0, 8).join(', ')}
-                    </p>
-                  )}
-                  {prepResult.company.recentPosts[0] && (
-                    <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-                      Latest post: {prepResult.company.recentPosts[0].text}
-                    </p>
-                  )}
+                {prepResult.company &&
+                  (() => {
+                    const compLiHref = prepResult.company.linkedinUrl ? safeHref(prepResult.company.linkedinUrl) : null
+                    const sizeText =
+                      prepResult.company.employeeCount != null
+                        ? `${prepResult.company.employeeCount.toLocaleString('en-US')} employees`
+                        : prepResult.company.companySize
+                    return (
+                      <div className="flex flex-col gap-1 border-t border-[color:var(--cl-border)] pt-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Building2 size={12} aria-hidden="true" />
+                          <span className="font-semibold text-[color:var(--cl-foreground)]">
+                            {prepResult.company.name}
+                          </span>
+                          {prepResult.company.industry && (
+                            <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
+                              {prepResult.company.industry}
+                            </span>
+                          )}
+                          {sizeText && (
+                            <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">· {sizeText}</span>
+                          )}
+                          {prepResult.company.headquarters && (
+                            <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
+                              · {prepResult.company.headquarters}
+                            </span>
+                          )}
+                          {compLiHref && (
+                            <a
+                              href={compLiHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[color:var(--color-accent-text)] hover:underline"
+                            >
+                              LinkedIn <ExternalLink size={10} aria-hidden="true" />
+                            </a>
+                          )}
+                        </div>
+                        {prepResult.company.techStack.length > 0 && (
+                          <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">
+                            Tech stack: {prepResult.company.techStack.slice(0, 8).join(', ')}
+                          </p>
+                        )}
+                        {prepResult.company.recentPosts[0] && (
+                          <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">
+                            Latest post: {prepResult.company.recentPosts[0].text}
+                          </p>
+                        )}
+                      </div>
+                    )
+                  })()}
+
+                <div className="text-[11px] text-[color:var(--cl-muted-foreground)] tabular-nums">
+                  Cost: ${prepResult.estimatedCostUsd.toFixed(4)}
                 </div>
-              )}
-
-              <div className="text-[11px] text-[color:var(--cl-muted-foreground)] tabular-nums">
-                Cost: ${prepResult.estimatedCostUsd.toFixed(4)}
               </div>
-            </div>
-          )}
+            )}
 
           {syncResult && (
             <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">

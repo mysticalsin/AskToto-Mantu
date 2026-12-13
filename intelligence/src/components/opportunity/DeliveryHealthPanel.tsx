@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import { deliveryHealth, type DeliveryStatus } from '../../lib/opportunity/deliveryHealth'
+import { slug } from '../../lib/slug'
 import type { CallInsight } from '../../lib/opportunity/types'
 import { CoverageNote, EmptyNote, EvidenceLine, Pill, SectionTitle } from './parts'
 import { card } from './style'
@@ -16,7 +17,7 @@ const KIND: Record<string, string> = { escalation: 'Escalation', satisfaction: '
 /** Delivery health of one account, from its analysed delivery calls. Customer context only, never people. */
 export function DeliveryHealthPanel({ accountSlug, calls }: { accountSlug: string; calls: readonly CallInsight[] }) {
   const h = useMemo(() => deliveryHealth(accountSlug, calls), [accountSlug, calls])
-  const mine = calls.filter((c) => c.category === 'delivery')
+  const mine = calls.filter((c) => c.category === 'delivery' && c.account && slug(c.account) === accountSlug)
   const s = STATUS[h.status]
   return (
     <div className={card} aria-label="Delivery health">

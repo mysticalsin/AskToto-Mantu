@@ -550,12 +550,7 @@ function loadSession(): void {
     // Fallback / migration: try safeStorage only when master-key backend is NOT in force (e.g. Windows DPAPI).
     // Skipping safeStorage when ASKTOTO_LOCAL_KEYSTORE=1 or ASKTOTO_MAC_KEYCHAIN_KEY=1 avoids hidden Keychain
     // dialogs on unsigned/ad-hoc macOS builds.
-    if (
-      json === null &&
-      !usesMasterKeyBackend() &&
-      process.env.ASKTOTO_LOCAL_KEYSTORE !== '1' &&
-      safeStorage.isEncryptionAvailable()
-    ) {
+    if (json === null && !usesMasterKeyBackend() && safeStorage.isEncryptionAvailable()) {
       try {
         json = safeStorage.decryptString(buf)
       } catch {

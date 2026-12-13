@@ -106,9 +106,13 @@ export function DealView({ data }: Props) {
   const [selected, setSelected] = useState(bidParam ?? data.deals[0]?.bid_id ?? '')
 
   useEffect(() => {
-    if (bidParam && bidParam !== selected) setSelected(bidParam)
+    if (bidParam && bidParam !== selected) {
+      setSelected(bidParam)
+    } else if (!bidParam && (!selected || !data.deals.some((d) => d.bid_id === selected)) && data.deals.length > 0) {
+      setSelected(data.deals[0].bid_id)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bidParam])
+  }, [bidParam, data.deals])
 
   const deal = useMemo(
     () => data.deals.find((d) => d.bid_id === selected),

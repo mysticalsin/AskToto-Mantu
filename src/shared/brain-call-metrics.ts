@@ -19,7 +19,7 @@ interface Turn {
   words: number
 }
 
-const LINE = /^\*\*\[(\d{1,2}):(\d{2})(?::(\d{2}))?\]\s+(You|Them|Speaker(?:\s+\d+)?)(?:\s*\([^)]*\))?:\*\*\s*(.*)$/
+const LINE = /^\*\*\[(\d{1,2}):(\d{2})(?::(\d{2}))?\]\s+([^:*\n][^:\n]{0,60}?)(?:\s*\([^)]*\))?:\*\*\s*(.*)$/
 
 const countWords = (s: string): number => (s.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu) ?? []).length
 
@@ -31,10 +31,19 @@ export function parseTurns(text: string): Turn[] {
   for (const raw of text.split('\n')) {
     const m = LINE.exec(raw.trim())
     if (!m) continue
-    const clock = Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3] ?? 0)
+    const clock =
+      m[3] !== undefined
+        ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])
+        : Number(m[1]) * 60 + Number(m[2])
     if (prevClock >= 0 && clock + 3600 < prevClock) day += 86400
     prevClock = clock
-    const side: Side = m[4] === 'You' ? 'you' : m[4] === 'Them' ? 'them' : 'unknown'
+    const speaker = m[4].trim()
+    const side: Side =
+      speaker === 'You'
+        ? 'you'
+        : /^Speaker(?:\s+\d+)?$/i.test(speaker)
+          ? 'unknown'
+          : 'them'
     const body = m[5].trim()
     turns.push({ side, text: body, t: clock + day, words: countWords(body) })
   }

@@ -34,7 +34,7 @@ function EventRow({ ev, monidConfigured }: { ev: CalendarEvent; monidConfigured:
     try {
       setPrep(
         await monid.enrichMeeting({
-          subject: ev.subject || 'Upcoming meeting',
+          subject: (ev.subject || 'Upcoming meeting').trim().slice(0, 240),
           startIso: ev.start,
           attendees: [],
           includePosts: false
@@ -91,7 +91,7 @@ function EventRow({ ev, monidConfigured }: { ev: CalendarEvent; monidConfigured:
                 <Video size={11} /> Join <ExternalLink size={9} />
               </a>
             )}
-            {monid && monidConfigured && !ev.allDay && (
+            {monid && monidConfigured && !ev.allDay && ev.attendees > 0 && (
               <button
                 type="button"
                 onClick={() => void onPrep()}
@@ -111,7 +111,7 @@ function EventRow({ ev, monidConfigured }: { ev: CalendarEvent; monidConfigured:
           {!prepBusy && prep && !prep.ok && (
             <p className="text-[color:var(--color-ink-3)]">{prep.error ?? 'No external context found.'}</p>
           )}
-          {!prepBusy && prep?.ok && (
+          {!prepBusy && prep && (prep.ok || prep.people.some((p) => p.sources.length > 0) || prep.company) && (
             <>
               {prep.people.map((person, idx) => {
                 const liHref = person.linkedinUrl ? safeHref(person.linkedinUrl) : null
@@ -145,32 +145,49 @@ function EventRow({ ev, monidConfigured }: { ev: CalendarEvent; monidConfigured:
                 )
               })}
 
-              {prep.company && (
-                <div className="flex flex-col gap-0.5 border-t border-[var(--color-hair-soft)] pt-1.5">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Building2 size={11} aria-hidden="true" />
-                    <span className="font-semibold text-[color:var(--color-ink)]">{prep.company.name}</span>
-                    {prep.company.industry && (
-                      <span className="text-[color:var(--color-ink-3)]">{prep.company.industry}</span>
-                    )}
-                    {prep.company.employeeCount != null && (
-                      <span className="text-[color:var(--color-ink-3)]">
-                        · {prep.company.employeeCount.toLocaleString('en-US')} employees
-                      </span>
-                    )}
-                  </div>
-                  {prep.company.techStack.length > 0 && (
-                    <span className="text-[color:var(--color-ink-2)]">
-                      Stack: {prep.company.techStack.slice(0, 8).join(', ')}
-                    </span>
-                  )}
-                  {prep.company.recentPosts[0] && (
-                    <span className="text-[color:var(--color-ink-3)]">
-                      Latest post: {prep.company.recentPosts[0].text}
-                    </span>
-                  )}
-                </div>
-              )}
+              {prep.company &&
+                (() => {
+                  const compLiHref = prep.company.linkedinUrl ? safeHref(prep.company.linkedinUrl) : null
+                  const sizeText =
+                    prep.company.employeeCount != null
+                      ? `${prep.company.employeeCount.toLocaleString('en-US')} employees`
+                      : prep.company.companySize
+                  return (
+                    <div className="flex flex-col gap-0.5 border-t border-[var(--color-hair-soft)] pt-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Building2 size={11} aria-hidden="true" />
+                        <span className="font-semibold text-[color:var(--color-ink)]">{prep.company.name}</span>
+                        {prep.company.industry && (
+                          <span className="text-[color:var(--color-ink-3)]">{prep.company.industry}</span>
+                        )}
+                        {sizeText && <span className="text-[color:var(--color-ink-3)]">· {sizeText}</span>}
+                        {prep.company.headquarters && (
+                          <span className="text-[color:var(--color-ink-3)]">· {prep.company.headquarters}</span>
+                        )}
+                        {compLiHref && (
+                          <a
+                            href={compLiHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="no-drag inline-flex items-center gap-0.5 text-[color:var(--color-accent-text)] hover:underline"
+                          >
+                            LinkedIn <ExternalLink size={9} aria-hidden="true" />
+                          </a>
+                        )}
+                      </div>
+                      {prep.company.techStack.length > 0 && (
+                        <span className="text-[color:var(--color-ink-2)]">
+                          Stack: {prep.company.techStack.slice(0, 8).join(', ')}
+                        </span>
+                      )}
+                      {prep.company.recentPosts[0] && (
+                        <span className="text-[color:var(--color-ink-3)]">
+                          Latest post: {prep.company.recentPosts[0].text}
+                        </span>
+                      )}
+                    </div>
+                  )
+                })()}
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <span className="text-[11px] text-[color:var(--color-ink-3)] tabular-nums">
@@ -186,6 +203,11 @@ function EventRow({ ev, monidConfigured }: { ev: CalendarEvent; monidConfigured:
                   {syncBusy ? 'Saving...' : syncRes?.ok ? 'Saved to Second Brain' : 'Save to Second Brain'}
                 </button>
               </div>
+              {syncRes && !syncRes.ok && (
+                <p className="text-[11px] text-[color:var(--color-ink-3)]">
+                  {syncRes.error ?? 'Could not save to Second Brain.'}
+                </p>
+              )}
             </>
           )}
         </div>
@@ -290,7 +312,7 @@ export function AgendaView(): JSX.Element {
     body = (
       <div className="flex flex-col gap-1.5">
         {res.events.map((ev, i) => (
-          <EventRow key={i} ev={ev} monidConfigured={monidConfigured} />
+          <EventRow key={`${ev.start}-${ev.subject}-${i}`} ev={ev} monidConfigured={monidConfigured} />
         ))}
       </div>
     )

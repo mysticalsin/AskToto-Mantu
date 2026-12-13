@@ -179,29 +179,54 @@ export function ExternalPreBriefPopup({
 
       {/* Context recap */}
       <div className="mt-3 flex flex-col gap-2.5 border-t border-[var(--color-hair-soft)] pt-3">
-        {payload.companySnapshot && (
-          <div className="rounded-[var(--radius-md)] border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash-quiet)] px-3 py-2">
-            <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
-              <span className="inline-flex items-center gap-1 font-semibold uppercase tracking-wider text-[var(--color-ink-3)]">
-                <Building2 size={11} aria-hidden="true" />
-                Company 360
-              </span>
-              <span className="text-[var(--color-ink-2)]">
-                {[payload.companySnapshot.industry, payload.companySnapshot.companySize].filter(Boolean).join(' · ')}
-              </span>
-            </div>
-            {payload.companySnapshot.techStack.length > 0 && (
-              <p className="mt-1 truncate text-[11px] text-[var(--color-ink-2)]">
-                Stack: {payload.companySnapshot.techStack.join(', ')}
-              </p>
-            )}
-            {payload.companySnapshot.latestPost && (
-              <p className="mt-1 line-clamp-2 text-[11px] text-[var(--color-ink-3)]">
-                Latest LinkedIn post: {payload.companySnapshot.latestPost}
-              </p>
-            )}
-          </div>
-        )}
+        {payload.companySnapshot &&
+          (() => {
+            const compLiHref = payload.companySnapshot.linkedinUrl
+              ? safeHref(payload.companySnapshot.linkedinUrl)
+              : null
+            return (
+              <div className="rounded-[var(--radius-md)] border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash-quiet)] px-3 py-2">
+                <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                  <span className="inline-flex items-center gap-1 font-semibold uppercase tracking-wider text-[var(--color-ink-3)]">
+                    <Building2 size={11} aria-hidden="true" />
+                    Company 360
+                  </span>
+                  <span className="inline-flex flex-wrap items-center gap-1.5 text-[var(--color-ink-2)]">
+                    {[
+                      payload.companySnapshot.industry,
+                      payload.companySnapshot.companySize,
+                      payload.companySnapshot.headquarters
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                    {compLiHref && (
+                      <a
+                        href={compLiHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="no-drag inline-flex items-center gap-0.5 text-[color:var(--color-accent-text)] hover:underline"
+                      >
+                        LinkedIn <ExternalLink size={9} aria-hidden="true" />
+                      </a>
+                    )}
+                  </span>
+                </div>
+                {payload.companySnapshot.techStack.length > 0 && (
+                  <p
+                    title={payload.companySnapshot.techStack.join(', ')}
+                    className="mt-1 truncate text-[11px] text-[var(--color-ink-2)]"
+                  >
+                    Stack: {payload.companySnapshot.techStack.join(', ')}
+                  </p>
+                )}
+                {payload.companySnapshot.latestPost && (
+                  <p className="mt-1 line-clamp-2 text-[11px] text-[var(--color-ink-3)]">
+                    Latest LinkedIn post: {payload.companySnapshot.latestPost}
+                  </p>
+                )}
+              </div>
+            )
+          })()}
 
         {payload.deals.length > 0 && (
           <div className="flex flex-col gap-1.5">

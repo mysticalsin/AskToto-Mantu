@@ -28,6 +28,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - name: Validate all 16 Metis repo skills + SHA-256 lock
+        run: node scripts/validate-metis-skills.mjs
       - name: Run 13-step real Windows Electron Monid 360 E2E
         env:
           MONID_E2E_OUT: ${{ runner.temp }}/monid-e2e-windows
@@ -36,6 +38,10 @@ jobs:
         env:
           FULL_E2E_OUT: ${{ runner.temp }}/monid-e2e-windows/full-app
         run: node scripts/qa/full-app-e2e.mjs
+      - name: Run 5-Meeting Mantu Intelligence Accuracy & Privacy E2E (Windows)
+        env:
+          INTEL_E2E_OUT: ${{ runner.temp }}/monid-e2e-windows/intel-accuracy
+        run: node scripts/qa/intelligence-accuracy-e2e.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:

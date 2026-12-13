@@ -22,6 +22,7 @@ import { resolveMemoryAccess } from '../memory-partition/memory-access'
 import { resolveMeetingsFolder } from '../transcripts'
 import { mapWithConcurrency } from '../infra/concurrency'
 import { readConfidentialMeetings } from './publish'
+import { excludeConfidentialFromEntity } from './context-retention'
 import { readAgendaMemory, readAgendaPeopleSummary } from './agenda-memory'
 
 /** D8-6: at most this many entity or extraction files are read at once, whatever the size of the brain. */
@@ -144,20 +145,33 @@ export async function readBrainDashboard(s: Settings) {
     ...entity,
     meetings: entity.meetings.map(stripMeetingReceipt)
   })
+  const confidential = await readConfidentialMeetings(s).catch(() => new Set<string>())
   const publicMeetings = meetings
-    .filter((meeting): meeting is NonNullable<typeof meeting> => !!meeting && !!index.ingested[meeting.source_file]?.ok)
+    .filter(
+      (meeting): meeting is NonNullable<typeof meeting> =>
+        !!meeting && !!index.ingested[meeting.source_file]?.ok && !confidential.has(meeting.source_file)
+    )
     .map((meeting) => {
       const { sourceDigest: _sourceDigest, sourceRootId: _sourceRootId, ...visible } = meeting
       return coachingAllowed ? visible : withoutCoaching(visible)
     })
-  const confidential = await readConfidentialMeetings(s).catch(() => new Set<string>())
   const agendaHistory = readAgendaMemory(s, { confidential })
   const agendaPeople = readAgendaPeopleSummary(s, { confidential })
-  const visiblePeople = people.filter((person): person is NonNullable<typeof person> => !!person).map(stripEntityReceipts)
+  const visiblePeople = people
+    .filter((person): person is NonNullable<typeof person> => !!person)
+    .map((person) => excludeConfidentialFromEntity(person, confidential))
+    .filter((person): person is NonNullable<typeof person> => !!person)
+    .map(stripEntityReceipts)
   const visibleAccounts = accounts
     .filter((account): account is NonNullable<typeof account> => !!account)
+    .map((account) => excludeConfidentialFromEntity(account, confidential))
+    .filter((account): account is NonNullable<typeof account> => !!account)
     .map(stripEntityReceipts)
-  const visibleDeals = deals.filter((deal): deal is NonNullable<typeof deal> => !!deal).map(stripEntityReceipts)
+  const visibleDeals = deals
+    .filter((deal): deal is NonNullable<typeof deal> => !!deal)
+    .map((deal) => excludeConfidentialFromEntity(deal, confidential))
+    .filter((deal): deal is NonNullable<typeof deal> => !!deal)
+    .map(stripEntityReceipts)
   const visibleDecisions = decisionsForLiveDeals(decisionsRead.decisions, dealSlugs, readAliasMap(s))
 
   const baseDashboard = {

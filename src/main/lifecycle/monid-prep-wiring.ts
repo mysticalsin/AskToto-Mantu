@@ -3,16 +3,37 @@ import type { Settings } from '@shared/ipc'
 import { classifyExternalMeeting } from '@shared/mantu-domains'
 import type { MonidMeetingPrepResult } from '@shared/monid-prep'
 import { authStatus } from '../auth'
+import { brainDir } from '../brain/brain-root'
 import { deriveOwnDomains } from '../brain/own-domains'
-import { foundationRoot } from '../brain/foundation/paths'
 import { calendarTodayForAlert } from '../calendar'
 import { setExternalPreBriefEnricher } from '../calendar/external-prebrief'
-import { createMonidClient, createMonidPrepService, syncPrepToSecondBrain } from '../features/monid'
+import {
+  createMonidClient,
+  createMonidPrepService,
+  syncPrepToSecondBrain,
+  upsertMonidPrepIntoBrain
+} from '../features/monid'
 import { registerMonidPrepIpc } from '../ipc/monid-prep-ipc'
 import type { AuthorizeSender } from '../ipc/sender-auth'
 import { clearMcpApiKey, getMcpApiKey, setMcpApiKey } from '../mcp/mcpSecrets'
+import { resolveMemoryAccess } from '../memory-partition/memory-access'
 import { hostAllowed } from '../net/egress-policy'
 import { getEgressAllowlist } from '../store'
+
+const PUBLIC_DOMAINS = new Set([
+  'gmail.com',
+  'googlemail.com',
+  'outlook.com',
+  'hotmail.com',
+  'live.com',
+  'msn.com',
+  'yahoo.com',
+  'icloud.com',
+  'me.com',
+  'mac.com',
+  'proton.me',
+  'protonmail.com'
+])
 
 export interface MonidPrepWiringDeps {
   ipcMain: Pick<IpcMain, 'handle'>
@@ -60,12 +81,22 @@ export function bootstrapMonidPrep(deps: MonidPrepWiringDeps): { reset: () => vo
     return false
   }
 
-  const sync = (result: MonidMeetingPrepResult) => {
+  const sync = async (result: MonidMeetingPrepResult) => {
     const s = deps.getSettings()
-    return syncPrepToSecondBrain(result, {
-      foundationRoot: foundationRoot(s),
+    const access = await resolveMemoryAccess().catch(() => ({ status: 'locked' as const }))
+    const brainRoot = access.status === 'ok' ? brainDir(s) : null
+    const synced = await syncPrepToSecondBrain(result, {
+      foundationRoot: brainRoot && !s.encryptTranscripts ? brainRoot : null,
       vaultRoot: s.monidVaultSyncFolder?.trim() || null
     })
+    const upserted = await upsertMonidPrepIntoBrain(s, result).catch(() => ({
+      accountsUpserted: 0,
+      peopleUpserted: 0
+    }))
+    if (!synced.ok && (upserted.accountsUpserted > 0 || upserted.peopleUpserted > 0)) {
+      return { ...synced, ok: true, error: undefined }
+    }
+    return synced
   }
 
   registerMonidPrepIpc({
@@ -90,7 +121,9 @@ export function bootstrapMonidPrep(deps: MonidPrepWiringDeps): { reset: () => vo
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
       const today = await calendarTodayForAlert(tz).catch(() => null)
       if (!today?.ok || !today.events) return null
-      const matched = today.events.find((ev) => ev.subject === subject && (!startIso || ev.start === startIso))
+      const matched = today.events.find(
+        (ev) => clip(ev.subject, 240) === clip(subject, 240) && (!startIso || ev.start === startIso)
+      )
       if (!matched) return null
       const sensitivity = (matched as { sensitivity?: unknown }).sensitivity
       const restricted =
@@ -100,8 +133,9 @@ export function bootstrapMonidPrep(deps: MonidPrepWiringDeps): { reset: () => vo
       if (restricted) return { attendees: [], restricted: true }
       const info = classifyExternalMeeting(matched.attendeeList, ownDomains())
       if (!info.isExternal) return { attendees: [] }
+      const corpDomain = info.externalDomains.find((d) => !PUBLIC_DOMAINS.has(d.toLowerCase()))
       return {
-        domain: info.externalDomains[0],
+        domain: corpDomain,
         attendees: info.externalAttendees.map((a) => ({
           name: a.name,
           email: a.email,
@@ -116,12 +150,17 @@ export function bootstrapMonidPrep(deps: MonidPrepWiringDeps): { reset: () => vo
     const s = deps.getSettings()
     if (!s.monidPrepEnabled || readMonidKey().length === 0) return null
     if (isPrivateEvent(ev as { isPrivate?: boolean; sensitivity?: unknown })) return null
+    const corpDomain = externalInfo.externalDomains.find((d) => !PUBLIC_DOMAINS.has(d.toLowerCase()))
+    const safeCompany =
+      corpDomain || (company && company !== 'External contact' && !PUBLIC_DOMAINS.has(`${company.toLowerCase()}.com`))
+        ? clip(company, 120)
+        : ''
     const result = await prep.enrichMeeting(
       {
         subject: clip(ev.subject, 240) || 'Upcoming meeting',
         startIso: clip(ev.start, 64),
-        company: clip(company, 120),
-        domain: clip(externalInfo.externalDomains[0], 120) || undefined,
+        company: safeCompany || undefined,
+        domain: clip(corpDomain, 120) || undefined,
         attendees: externalInfo.externalAttendees.map((a) => ({
           name: clip(a.name, 120) || 'External attendee',
           email: clip(a.email, 200) || undefined,
@@ -131,7 +170,7 @@ export function bootstrapMonidPrep(deps: MonidPrepWiringDeps): { reset: () => vo
       },
       signal
     )
-    if (!signal.aborted && result.ok && s.monidAutoSecondBrain === true) {
+    if (!signal.aborted && deps.requireAuth() && result.ok && s.monidAutoSecondBrain === true) {
       void sync(result).catch(() => undefined)
     }
     return result

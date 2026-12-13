@@ -117,6 +117,7 @@ interface BrainMeeting {
   call_metrics?: BrainCallMetrics
 }
 interface BrainAccount {
+  id?: string
   name: string
   sector: string
   strategic: boolean
@@ -128,6 +129,7 @@ interface BrainAccount {
   sector_provenance?: BrainProvenance
 }
 interface BrainPerson {
+  id?: string
   name: string
   role: string | null
   account: string | null
@@ -387,7 +389,7 @@ function toDeal(
   const { close_date, pending: closeDatePending } = closeDateFrom(d.close_date)
 
   return {
-    bid_id: slug(d.name),
+    bid_id: d.id || slug(d.name),
     account: d.account,
     sector: accountBySlug.get(slug(d.account))?.sector ?? 'other',
     display_name: d.name,
@@ -750,7 +752,7 @@ export function brainToDashboard(b: BrainRead): DashboardData {
   })
 
   const accountsOut: Account[] = rawAccounts.map((a) => ({
-    slug: slug(a.name),
+    slug: a.id || slug(a.name),
     name: a.name,
     sector: a.sector,
     strategic: a.strategic,
@@ -762,7 +764,7 @@ export function brainToDashboard(b: BrainRead): DashboardData {
   }))
 
   const peopleOut: Person[] = rawPeople.map((p) => ({
-    slug: slug(p.name),
+    slug: p.id || slug(p.name),
     name: p.name,
     role: p.role,
     account: p.account,

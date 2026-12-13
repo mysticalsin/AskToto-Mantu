@@ -359,7 +359,7 @@ function inferAccountFromTitleOrText(
     return { name: cleanScalar(withMatch[1]), confidence: 'INFERRED' }
   }
 
-  const sepParts = title.split(/\s*(?:[-|:/]|x)\s+/).map((p) => p.trim()).filter(Boolean)
+  const sepParts = title.split(/(?:\s+[-|:/x×]\s+|\s*[:|/]\s+)/).map((p) => p.trim()).filter(Boolean)
   if (sepParts.length >= 2) {
     for (const part of sepParts) {
       if (isAcceptable(part) && /^[A-Z0-9]/.test(part) && part.split(/\s+/).length <= 3) {
@@ -457,6 +457,8 @@ export function extractMeetingDeterministically(
     let org: string | null = null
     if (domain && !isOwnOrFreeDomain(domain, ownDomains)) {
       externalDomains.set(domain, (externalDomains.get(domain) ?? 0) + 1)
+      org = domainToOrgName(domain) || null
+    } else if (domain && ownDomains.has(domain)) {
       org = domainToOrgName(domain) || null
     }
     const candidateName = angle ? angle[1] : emailMatch ? normalizeEmailToName(emailMatch) : entry
@@ -669,7 +671,7 @@ export function extractMeetingDeterministically(
     commitments,
     numeric_facts: [],
     feedback: [],
-    call_type: { category: deal ? 'sales' : 'other', confidence: 0.7 }
+    call_type: { category: deal ? 'sales' : account ? 'delivery' : 'internal', confidence: 0.7 }
   })
 }
 
@@ -739,6 +741,10 @@ export async function ensureDeterministicMeetingGraph(
       mainLog.warn('[brain] deterministic publishIndexes failed:', err instanceof Error ? err.message : err)
     })
   })
+  const afterRec = readIndex(s).ingested[key]
+  if (afterRec && !afterRec.ok) {
+    return { ok: false, applied: false, reason: 'retention-skipped' }
+  }
   return { ok: true, applied: true }
 }
 
