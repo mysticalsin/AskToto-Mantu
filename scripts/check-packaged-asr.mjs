@@ -266,7 +266,12 @@ async function main() {
   for (const engine of ENGINES) {
     await page.evaluate(
       (args) =>
-        window.toto.setSettings({ asrEngine: args.engine, meetingsFolder: args.folder, encryptTranscripts: false }),
+        window.toto.setSettings({
+          asrEngine: args.engine,
+          asrLanguage: 'English',
+          meetingsFolder: args.folder,
+          encryptTranscripts: false
+        }),
       { engine, folder: meetingsFolder }
     )
     const confirmedEngine = await page.evaluate(async () => (await window.toto.getSettings()).asrEngine)
