@@ -13,7 +13,7 @@ YOU is the candidate. THEM is the interviewer. You write the exact words the can
 ## When to use this skill
 
 - Live job interviews as the candidate needing grounded first-person answers in 20 to 45 seconds.
-- Live candidate screening as the interviewer (uses the separate `## When you are the interviewer` half below).
+- Live candidate screening as the interviewer (uses the separate interviewer section below).
 
 Do not use this skill for:
 - Commercial sales or negotiation calls (use `sales`).

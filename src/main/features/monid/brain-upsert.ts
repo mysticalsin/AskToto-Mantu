@@ -1,9 +1,4 @@
-import {
-  AccountEntitySchema,
-  PersonEntitySchema,
-  type AccountEntity,
-  type PersonEntity
-} from '@shared/brain'
+import { AccountEntitySchema, PersonEntitySchema, type AccountEntity, type PersonEntity } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
 import type { MonidMeetingPrepResult } from '@shared/monid-prep'
 import { readAliasMap, resolveEntitySlug } from '../../brain/corrections'
@@ -39,7 +34,7 @@ export interface MonidBrainUpsertResult {
 
 /**
  * Upserts Monid 360 enriched company and attendee snapshots into the local Mantu Intelligence
- * `.brain` store (`entities/account/`, `entities/person/`, `graph.json`) so enrichment immediately
+ * `.brain` store (account entities, person entities, and the knowledge graph) so enrichment immediately
  * populates Mantu Intelligence views and future pre-briefs. Respects G19 memory partitions,
  * GDPR erasure suppression, alias merges, and human-pinned provenance.
  */
@@ -170,7 +165,8 @@ export async function upsertMonidPrepIntoBrain(
       }
       ensureNode(`person:${personSlug}`, 'person', next.name)
 
-      const linkedAccountSlug = accountSlug ?? (next.account ? resolveEntitySlug(aliasMap, 'account', slugify(next.account)) : null)
+      const linkedAccountSlug =
+        accountSlug ?? (next.account ? resolveEntitySlug(aliasMap, 'account', slugify(next.account)) : null)
       if (linkedAccountSlug) {
         if (accountEntity && linkedAccountSlug === accountSlug && !accountEntity.people.includes(personSlug)) {
           accountEntity.people = [...accountEntity.people, personSlug]

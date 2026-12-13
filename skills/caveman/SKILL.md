@@ -1,9 +1,7 @@
 ---
 id: caveman
-name: caveman
 version: 1.0.0
 locked: true
-description: Terse technical answer register for typed Metis Ask queries (lite/full/ultra/wenyan) that cuts filler while keeping exact technical substance and Auto-Clarity safety. Use on typed Ask answer/vision queries. Don't use for live spoken replies (use humanizer) or fact-checks.
 ---
 
 # Caveman Ask Register
@@ -69,9 +67,11 @@ Classical chars = wenyan modes only. Never swap a word to a classical char at no
 
 ### Auto-Clarity (drop caveman temporarily, resume after clear part)
 
-- Security warnings or irreversible action confirmations (e.g., `DROP TABLE`).
+- Security warnings (e.g., credential exposure, privilege escalation, unsafe permissions).
+- Irreversible action confirmations (e.g., `DROP TABLE`, commands that permanently delete data).
 - Multi-step sequences where fragment order or omitted conjunctions risk misread.
-- Compression itself creates technical ambiguity, or user asks to clarify / repeats question.
+- Compression itself creates technical ambiguity.
+- User asks to clarify or repeats question.
 
 ### Boundaries & Métis Ask
 

@@ -1,14 +1,5 @@
 /**
- * Mantu Intelligence Native Rust Auto-Ontology Engine Client & Fallback.
- *
- * Inspired by NVIDIA Auto-Ontology (`conversations/semantic/{consolidate,derive,audit,paths,note}.py`
- * and Apache Ossie export). Runs a persistent, zero-dependency native Rust daemon (`ontology-engine --serve`)
- * for sub-millisecond ontology compilation, structural auditing, revision/contradiction derivation,
- * multi-hop join discovery, and grounded `note.py` context retrieval — with an automatic 100% parity
- * TypeScript fallback whenever the binary is unavailable in dev/test.
- *
- * Strictly backend-only: keeps Mantu Intelligence's exact settings and visuals unchanged while
- * upgrading the underlying graph structure, entity canonicalization, revision tracking, and retrieval.
+ * Mantu Intelligence Native Rust Auto-Ontology Engine Client & TypeScript Fallback.
  */
 import { spawn, type ChildProcessByStdio } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -19,11 +10,7 @@ import { RENDERABLE_PROVENANCE_STATES, type BrainGraph, type BrainRead, type Con
 import { redactSecrets } from '@shared/redact'
 import { excludeConfidentialFromEntity } from './context-retention'
 import { createOntologyIdTracker } from './ontology-graph-ids'
-import {
-  findJoinPathsJs,
-  formatFallbackOntologyYaml,
-  runHindsightRecallJsFallback
-} from './ontology-fallback-helpers'
+import { findJoinPathsJs, formatFallbackOntologyYaml, runHindsightRecallJsFallback } from './ontology-fallback-helpers'
 
 export interface OntologyEntityNode {
   id: string
@@ -1013,9 +1000,7 @@ export function compileOntologyJsFallback(payload: OntologyCompilePayload): Comp
             const wa = new Set(la.split(/\s+/).filter(Boolean))
             const wb = new Set(lb.split(/\s+/).filter(Boolean))
             const subset =
-              wa.size >= 2 &&
-              wb.size >= 2 &&
-              ([...wa].every((w) => wb.has(w)) || [...wb].every((w) => wa.has(w)))
+              wa.size >= 2 && wb.size >= 2 && ([...wa].every((w) => wb.has(w)) || [...wb].every((w) => wa.has(w)))
             if (!subset) continue
             const s = trigramCosineJs(normLabels[i], normLabels[j])
             const ratio = Math.min(la.length, lb.length) / Math.max(1, Math.max(la.length, lb.length))
@@ -1169,7 +1154,10 @@ export function compileOntologyJsFallback(payload: OntologyCompilePayload): Comp
     .filter((x): x is { node: OntologyEntityNode; days: number } => x.days !== null)
     .sort((a, b) => a.days - b.days || a.node.id.localeCompare(b.node.id))
   const totalPairs = (dated.length * (dated.length - 1)) / 2
-  const emitPrecedes = (a: { node: OntologyEntityNode; days: number }, b: { node: OntologyEntityNode; days: number }) => {
+  const emitPrecedes = (
+    a: { node: OntologyEntityNode; days: number },
+    b: { node: OntologyEntityNode; days: number }
+  ) => {
     if (a.days >= b.days) return
     audit.precedesDerived += 1
     semanticEdges.push({
@@ -1259,7 +1247,13 @@ export function queryOntologyJsFallback(
 ): OntologyQueryResult {
   const t0 = performance.now()
   const qNorm = ` ${normNameJs(query)} `
-  const qTokens = [...new Set(normNameJs(query).split(/\s+/).filter((w) => w.length >= 2))]
+  const qTokens = [
+    ...new Set(
+      normNameJs(query)
+        .split(/\s+/)
+        .filter((w) => w.length >= 2)
+    )
+  ]
   if (qTokens.length === 0) {
     return {
       ok: true,
@@ -1297,9 +1291,13 @@ export function queryOntologyJsFallback(
     if (matchedSet.has(se.subjectId) || qTokens.some((t) => hay.includes(t))) {
       for (const t of qTokens) if (hay.includes(t)) covered.add(t)
       if (se.role === 'supersedes' && revisions.length < 4) {
-        revisions.push(`${se.subjectLabel} [${se.attributeKey}]: '${se.currentValue}' rather than '${se.previousValue}' (${se.reason})`)
+        revisions.push(
+          `${se.subjectLabel} [${se.attributeKey}]: '${se.currentValue}' rather than '${se.previousValue}' (${se.reason})`
+        )
       } else if (se.role === 'contradicts' && contradictions.length < 4) {
-        contradictions.push(`${se.subjectLabel} [${se.attributeKey}]: '${se.previousValue}' but also '${se.currentValue}' (${se.reason})`)
+        contradictions.push(
+          `${se.subjectLabel} [${se.attributeKey}]: '${se.previousValue}' but also '${se.currentValue}' (${se.reason})`
+        )
       }
     }
   }
@@ -1308,9 +1306,7 @@ export function queryOntologyJsFallback(
   for (const e of compiled.edges) {
     if (knowledgePaths.length >= maxPaths) break
     if (matchedSet.has(e.from) || matchedSet.has(e.to)) {
-      knowledgePaths.push(
-        `${labelById.get(e.from) ?? e.from} --[${e.kind}]--> ${labelById.get(e.to) ?? e.to}`
-      )
+      knowledgePaths.push(`${labelById.get(e.from) ?? e.from} --[${e.kind}]--> ${labelById.get(e.to) ?? e.to}`)
     }
   }
   const joinPaths = findJoinPathsJs(compiled.edges, matchedEntities, labelById)
@@ -1332,7 +1328,10 @@ export function queryOntologyJsFallback(
   }
   if (knowledgePaths.length > 0) {
     sections.push(
-      `Grounded relations (\`subject --[relation]--> object\`):\n${knowledgePaths.slice(0, 6).map((l) => `- ${l}`).join('\n')}`
+      `Grounded relations (\`subject --[relation]--> object\`):\n${knowledgePaths
+        .slice(0, 6)
+        .map((l) => `- ${l}`)
+        .join('\n')}`
     )
   }
   return {
@@ -1367,9 +1366,11 @@ export interface QueryOntologyOptions {
   confidential?: ReadonlySet<string>
 }
 
-function normalizeCompileOptions(
-  opts?: readonly string[] | CompileOntologyOptions
-): { extraRoots: readonly string[]; writeGen: number; confidential?: ReadonlySet<string> } {
+function normalizeCompileOptions(opts?: readonly string[] | CompileOntologyOptions): {
+  extraRoots: readonly string[]
+  writeGen: number
+  confidential?: ReadonlySet<string>
+} {
   if (!opts) return { extraRoots: [], writeGen: 0 }
   if (Array.isArray(opts)) return { extraRoots: opts, writeGen: 0 }
   const o = opts as CompileOntologyOptions
@@ -1577,7 +1578,12 @@ export async function recallBrainHindsight(
 
 export async function getBrainMentalModels(
   partitionKey: string,
-  options: { limit?: number; extraRoots?: readonly string[]; expectedWriteGen?: number; confidential?: ReadonlySet<string> } = {}
+  options: {
+    limit?: number
+    extraRoots?: readonly string[]
+    expectedWriteGen?: number
+    confidential?: ReadonlySet<string>
+  } = {}
 ): Promise<HindsightMentalModelsResult | null> {
   const cached = partitionCache.get(partitionKey)
   if (!cached) return null
@@ -1632,10 +1638,7 @@ export async function retainBrainHindsightFact(
   const mirrorId = `retained:${fact.subjectId}:${fact.attributeKey}:${date}:${cached.payload.readings.length}`
   const alreadyMirrored = cached.payload.readings.some(
     (r) =>
-      r.subjectId === fact.subjectId &&
-      r.attributeKey === fact.attributeKey &&
-      r.value === cleanText &&
-      r.date === date
+      r.subjectId === fact.subjectId && r.attributeKey === fact.attributeKey && r.value === cleanText && r.date === date
   )
   // Mirror into cached.payload.readings so daemon restarts, re-hydration, and JS fallback never lose retained facts.
   if (!alreadyMirrored) {

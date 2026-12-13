@@ -113,10 +113,7 @@ function deleteJsonCacheKey(key: string): void {
   jsonCacheBytes = Math.max(0, jsonCacheBytes - existing.bytes)
 }
 
-function touchJsonCache(
-  key: string,
-  entry: { mtimeMs: number; ctimeMs?: number; size: number; value: unknown }
-): void {
+function touchJsonCache(key: string, entry: { mtimeMs: number; ctimeMs?: number; size: number; value: unknown }): void {
   deleteJsonCacheKey(key)
   const bytes = Math.max(256, entry.size)
   // Never let one huge extraction push out the whole working set.
@@ -795,7 +792,11 @@ export async function loadEntityDisplayNames(s: Settings): Promise<{ names: stri
   const [personSlugs, accountSlugs] = await Promise.all([loadEntitySlugs(s, 'person'), loadEntitySlugs(s, 'account')])
   const entries = [
     ...personSlugs.map((slug) => ({ kind: 'person' as const, slug, rel: join('entities', 'person', `${slug}.json`) })),
-    ...accountSlugs.map((slug) => ({ kind: 'account' as const, slug, rel: join('entities', 'account', `${slug}.json`) }))
+    ...accountSlugs.map((slug) => ({
+      kind: 'account' as const,
+      slug,
+      rel: join('entities', 'account', `${slug}.json`)
+    }))
   ].slice(0, ENTITY_NAMES_CAP * 2)
   if (entries.length === 0) return { names: [] }
   const root = brainRelDir()
@@ -1085,15 +1086,10 @@ export function deletePreservedBrainIndex(
 
 function assertRebuildKeyContextAllowsPreserve(indexBytes: Buffer): void {
   const kind = envelopeKeyKind(indexBytes)
-  if (kind === 'keychain') {
-    if (localKeystoreEnabled() || !isKeychainAvailable()) {
-      throw new BrainIndexRebuildError(BRAIN_INDEX_ERROR_CODE.keystoreUnavailable)
-    }
-    return
-  }
-  if (kind === 'file' && fileKeyState() === 'locked') {
-    throw new BrainIndexRebuildError(BRAIN_INDEX_ERROR_CODE.keystoreUnavailable)
-  }
+  const blocked =
+    (kind === 'keychain' && (localKeystoreEnabled() || !isKeychainAvailable())) ||
+    (kind === 'file' && fileKeyState() === 'locked')
+  if (blocked) throw new BrainIndexRebuildError(BRAIN_INDEX_ERROR_CODE.keystoreUnavailable)
 }
 
 function preserveUnreadableIndexBeforeRebuild(settings: Settings): void {

@@ -78,38 +78,22 @@ export {
   type CrmPayload,
   type NextStepArgs
 } from '../lib/review-push-memory'
-
 import {
   INCOMPLETE_RECAP_COPY,
   RecapBody,
   coldCallHasPeopleToFollowUp,
   displayedRecapText,
-  saveStatusLine
+  saveStatusLine,
+  type EditedRecap
 } from './review/review-recap'
-import type { EditedRecap } from './review/review-recap'
-export {
-  INCOMPLETE_RECAP_COPY,
-  coldCallHasPeopleToFollowUp,
-  displayedRecapText,
-  saveStatusLine
-} from './review/review-recap'
-export type { EditedRecap } from './review/review-recap'
+export { INCOMPLETE_RECAP_COPY, coldCallHasPeopleToFollowUp, displayedRecapText, saveStatusLine, type EditedRecap }
 
-const NOTES_FIELD_CLASS = [
-  'scroll-thin no-drag focus-ring w-full resize-y rounded-xl border border-[var(--color-hair-soft)]',
-  'bg-white/[0.02] p-3 text-[13px] leading-relaxed text-[color:var(--color-ink)]'
-].join(' ')
-const SECTION_LABEL = [
-  'mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide',
-  'text-[color:var(--color-ink-3)]'
-].join(' ')
+const NOTES_FIELD_CLASS =
+  'scroll-thin no-drag focus-ring w-full resize-y rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] p-3 text-[13px] leading-relaxed text-[color:var(--color-ink)]'
+const SECTION_LABEL =
+  'mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]'
 const EMPTY_NOTE = 'm-0 text-[13px] text-[color:var(--color-ink-2)]'
-
-/**
- * MQA-092 — a push that landed before the meeting had a file yet. A LIVE meeting's `savedPath` stays null until
- * autosave lands (up to 5 retries), so a push in that window has nothing to stamp the marker onto. One slot suffices:
- * only the live meeting can have a null savedPath. The flush is guarded on the fingerprint matching the CURRENT payload.
- */
+// MQA-092: CRM marker queued while a live meeting's savedPath is still pending autosave.
 let pendingCrmMarker: string | null = null
 
 export const Review = memo(function Review({
@@ -320,7 +304,8 @@ export const Review = memo(function Review({
   const hasSummary = recapText.trim().length > 0
   const noSpeech = !emptyMeeting.canGenerate(lines)
   const coldCallShowsEmpty =
-    modeBlockSelected(mode, 'cold-call') && !!coldCall &&
+    modeBlockSelected(mode, 'cold-call') &&
+    !!coldCall &&
     noSpeech &&
     !coldCall.coaching?.text?.trim() &&
     !coldCall.coaching?.error &&
@@ -1016,7 +1001,9 @@ export const Review = memo(function Review({
           <ListTree size={12} /> Summary
         </div>
         {announcement ? (
-          <p className="sr-only" role="status" aria-live="polite" data-recap-announcement="">{announcement}</p>
+          <p className="sr-only" role="status" aria-live="polite" data-recap-announcement="">
+            {announcement}
+          </p>
         ) : null}
         {exportError && <div className="mb-1.5 text-[11px] text-[var(--color-danger)]">{exportError}</div>}
         {recapStatus === 'incomplete' && (
@@ -1070,7 +1057,9 @@ export const Review = memo(function Review({
                 <RecapBody text={recapText} mode={mode} />
               </div>
             )}
-            <div className="text-[13px] text-[var(--color-danger)]" role="alert">{recap.error}</div>
+            <div className="text-[13px] text-[var(--color-danger)]" role="alert">
+              {recap.error}
+            </div>
             {/* Scoped retry — replays just the recap request. Previously the only recovery was
                 "New meeting", which throws away the whole saved transcript. */}
             {onRetryRecap && (
@@ -1095,7 +1084,9 @@ export const Review = memo(function Review({
           <AgentStatus kind="writing" size="hero" />
         ) : recapStatus === 'incomplete' ? (
           <div className="flex flex-col gap-2">
-            <p className={EMPTY_NOTE} data-review-empty="">No summary text was generated.</p>
+            <p className={EMPTY_NOTE} data-review-empty="">
+              No summary text was generated.
+            </p>
             {onRetryRecap && (
               <div className="flex items-center gap-1.5">
                 <TextButton icon={RotateCcw} onClick={onRetryRecap}>
@@ -1107,13 +1098,19 @@ export const Review = memo(function Review({
         ) : isPastMeeting ? (
           // A past meeting saved without a recap (e.g. a keyless summary failure) and nothing generating
           // right now. Not a spinner — the work is long over; offer to add notes instead.
-          <p className={EMPTY_NOTE} data-review-empty="">No notes saved for this meeting. Select Edit to add some.</p>
+          <p className={EMPTY_NOTE} data-review-empty="">
+            No notes saved for this meeting. Select Edit to add some.
+          </p>
         ) : !recap && noSpeech ? (
           coldCallShowsEmpty ? null : (
-            <p className={EMPTY_NOTE} data-review-empty="">{NOTHING_TO_SAVE_OR_GENERATE}</p>
+            <p className={EMPTY_NOTE} data-review-empty="">
+              {NOTHING_TO_SAVE_OR_GENERATE}
+            </p>
           )
         ) : recap && !hasSummary ? (
-          <p className={EMPTY_NOTE} data-review-empty="">No summary text was generated.</p>
+          <p className={EMPTY_NOTE} data-review-empty="">
+            No summary text was generated.
+          </p>
         ) : finishingTranscript ? (
           <div className="flex items-center gap-2 py-1 text-[13px] text-[color:var(--color-ink-2)]">
             <Spinner size={13} /> finishing transcript…
@@ -1127,8 +1124,11 @@ export const Review = memo(function Review({
         menu={
           editingRecap ? undefined : (
             <ReviewExportMenu
-              canExport={hasSummary} jsonCopied={jsonCopied} onExportJson={exportJson}
-              pdfMarkdown={recapText} pdfTitle={meetingMeta?.title}
+              canExport={hasSummary}
+              jsonCopied={jsonCopied}
+              onExportJson={exportJson}
+              pdfMarkdown={recapText}
+              pdfTitle={meetingMeta?.title}
               onEmail={hasSummary && onGenerateFollowup ? onGenerateFollowup : undefined}
             />
           )
@@ -1219,11 +1219,7 @@ export const Review = memo(function Review({
                 title="Regenerate this summary from the transcript"
               >
                 {recap?.streaming ? <InlineOrb kind="writing" /> : <RotateCcw size={11} />}
-                {recap?.streaming
-                  ? 'Regenerating'
-                  : recapStatus === 'incomplete'
-                    ? 'Retry summary'
-                    : 'Regenerate'}
+                {recap?.streaming ? 'Regenerating' : recapStatus === 'incomplete' ? 'Retry summary' : 'Regenerate'}
               </TextButton>
             )}
           </>
@@ -1457,9 +1453,7 @@ export const Review = memo(function Review({
                   </select>
                 </label>
               ) : (
-                <div className="text-[11px] text-[color:var(--color-danger)]">
-                  {crmText.noTools}
-                </div>
+                <div className="text-[11px] text-[color:var(--color-danger)]">{crmText.noTools}</div>
               )}
 
               {/* Exact payload preview — shown before anything is sent, same review-first discipline as
@@ -1611,28 +1605,28 @@ export const Review = memo(function Review({
                           {checked && (
                             <div className="flex flex-col gap-1.5 pl-6">
                               {options.length > 0 ? (
-                                    <select
-                                      value={tool}
-                                      onChange={(e) => setConnTool((s) => ({ ...s, [conn.id]: e.target.value }))}
-                                      className="no-drag rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.02] px-2 py-1.5 text-[12px] text-[color:var(--color-ink)]"
-                                    >
-                                      {options.map((opt) => (
-                                        <option key={opt.name} value={opt.name}>
-                                          {opt.label}
-                                        </option>
-                                      ))}
-                                    </select>
-                                  ) : (
-                                    <div className="text-[11px] text-[var(--color-danger)]">
-                                      {conn.label} has no tools in this key's scope, so there's nothing to push to.
-                                    </div>
-                                  )}
-                                  <input
-                                    value={connTarget[conn.id] || ''}
-                                    onChange={(e) => setConnTarget((s) => ({ ...s, [conn.id]: e.target.value }))}
-                                    placeholder={`${conn.label} project ID (optional)`}
-                                    className="w-full rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.02] px-2 py-1.5 text-[12px] text-[color:var(--color-ink)]"
-                                  />
+                                <select
+                                  value={tool}
+                                  onChange={(e) => setConnTool((s) => ({ ...s, [conn.id]: e.target.value }))}
+                                  className="no-drag rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.02] px-2 py-1.5 text-[12px] text-[color:var(--color-ink)]"
+                                >
+                                  {options.map((opt) => (
+                                    <option key={opt.name} value={opt.name}>
+                                      {opt.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <div className="text-[11px] text-[var(--color-danger)]">
+                                  {conn.label} has no tools in this key's scope, so there's nothing to push to.
+                                </div>
+                              )}
+                              <input
+                                value={connTarget[conn.id] || ''}
+                                onChange={(e) => setConnTarget((s) => ({ ...s, [conn.id]: e.target.value }))}
+                                placeholder={`${conn.label} project ID (optional)`}
+                                className="w-full rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.02] px-2 py-1.5 text-[12px] text-[color:var(--color-ink)]"
+                              />
                             </div>
                           )}
                         </div>
@@ -1702,7 +1696,8 @@ export const Review = memo(function Review({
       {/* No inner scroll: the transcript flows in full and the single review panel scrolls as one. */}
       {lines.length === 0 ? null : (
         <ReviewTranscript
-          savedFile={isPastMeeting ? savedPath?.split(/[\\/]/).pop() : null} startedAt={startedAt}
+          savedFile={isPastMeeting ? savedPath?.split(/[\\/]/).pop() : null}
+          startedAt={startedAt}
           speechLines={speechLines}
           open={transcriptOpen}
           onOpenChange={setTranscriptOpen}
@@ -1717,8 +1712,7 @@ export const Review = memo(function Review({
           <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
             <Clock size={11} /> Recent meetings
           </div>
-          <div
-            className="flex flex-col gap-0.5 rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] p-1.5">
+          <div className="flex flex-col gap-0.5 rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] p-1.5">
             {groupByDate(recentMeetings).map(([date, items]) => (
               <div key={date}>
                 <div className="px-2 pb-0.5 pt-1 text-[11px] font-semibold uppercase tracking-wider text-[color:var(--color-ink-3)]">
@@ -1735,9 +1729,12 @@ export const Review = memo(function Review({
                     }}
                     className="no-drag focus-ring flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-white/[0.06]"
                   >
-                    <span title={item.title}
-                      className="min-w-0 flex-1 truncate text-[12px] text-[color:var(--color-ink)]">
-                      {item.title}</span>
+                    <span
+                      title={item.title}
+                      className="min-w-0 flex-1 truncate text-[12px] text-[color:var(--color-ink)]"
+                    >
+                      {item.title}
+                    </span>
                     <span className="shrink-0 text-[11px] text-[color:var(--color-ink-3)]">
                       {meetingTime(item.date)}
                     </span>

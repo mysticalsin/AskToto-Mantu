@@ -107,6 +107,9 @@ vi.mock('../brain/okf-daily-scheduler', () => ({
   startOkfDailyScheduler: vi.fn(() => () => {}),
   triggerOkfOrganize: vi.fn(async () => ({ ok: true, ran: true, receipt: null }))
 }))
+vi.mock('../brain/deterministic-extraction', () => ({
+  syncDeterministicMeetingsIfNoProvider: vi.fn(async () => ({ synced: 0, skipped: 0 }))
+}))
 
 import { registerBrainIpc } from './brain-ipc'
 import { loadMeetingExtraction } from '../brain/store'

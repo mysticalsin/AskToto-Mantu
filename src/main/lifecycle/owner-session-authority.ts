@@ -5,7 +5,6 @@ import { app, safeStorage, webContents } from 'electron'
 import { OwnerSessionRefSchema } from '@shared/contracts/owner-session'
 import type { OwnerSessionRef, OwnerSessionRevokeReason } from '@shared/contracts/owner-session'
 import { authSessionGeneration, authStatus, authTenantId } from '../auth'
-import { usesMasterKeyBackend } from '../secrets'
 
 /** Structural stand-in for Electron.WebFrameMain so tests can use plain objects. */
 export interface FrameLike {
@@ -304,7 +303,7 @@ export function createMainOwnerSessionAuthority(currentContextRevision: () => nu
   let salt: Buffer | null = null
   const path = join(app.getPath('userData'), 'identity', 'owner-key-salt.v1')
   const crypto: OwnerKeySaltCrypto = {
-    wrap: app.isPackaged && !usesMasterKeyBackend() && safeStorage.isEncryptionAvailable(),
+    wrap: app.isPackaged && process.env.ASKTOTO_LOCAL_KEYSTORE !== '1' && safeStorage.isEncryptionAvailable(),
     encrypt: (plain) => safeStorage.encryptString(plain),
     decrypt: (buf) => safeStorage.decryptString(buf)
   }

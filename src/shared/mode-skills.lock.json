@@ -10,7 +10,7 @@
     "caveman": {
       "path": "caveman/SKILL.md",
       "version": "1.0.0",
-      "sha256": "c0b3b6ae6b43d40b1d5522e140ccb5e8cd82bec5f82a6f38cd0fda4a376a5047"
+      "sha256": "24729fcddc4a5e43081bdaa2d47081fdd873d6da43504106a9df938cf9ccae9a"
     },
     "general": {
       "path": "modes/general/SKILL.md",
@@ -35,7 +35,7 @@
     "interview": {
       "path": "modes/interview/SKILL.md",
       "version": "1.2.0",
-      "sha256": "58ad406440643f68a63158104fb9ecc91509fe559bf7fd8921df863a31b2df90"
+      "sha256": "d1c0f0137e2caa2195adfba8419c668e628ad08b296dd4b2b69d163b8a923a35"
     }
   }
 }

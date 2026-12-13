@@ -32,18 +32,11 @@ export function parseTurns(text: string): Turn[] {
     const m = LINE.exec(raw.trim())
     if (!m) continue
     const clock =
-      m[3] !== undefined
-        ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])
-        : Number(m[1]) * 60 + Number(m[2])
+      m[3] !== undefined ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : Number(m[1]) * 60 + Number(m[2])
     if (prevClock >= 0 && clock + 3600 < prevClock) day += 86400
     prevClock = clock
     const speaker = m[4].trim()
-    const side: Side =
-      speaker === 'You'
-        ? 'you'
-        : /^Speaker(?:\s+\d+)?$/i.test(speaker)
-          ? 'unknown'
-          : 'them'
+    const side: Side = speaker === 'You' ? 'you' : /^Speaker(?:\s+\d+)?$/i.test(speaker) ? 'unknown' : 'them'
     const body = m[5].trim()
     turns.push({ side, text: body, t: clock + day, words: countWords(body) })
   }

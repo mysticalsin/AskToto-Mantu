@@ -86,9 +86,17 @@ const FULL_MEETINGS = [
       '- [ ] Claire Dupont to introduce CFO Marc Leroy for procurement sign-off.'
     ].join('\n'),
     lines: [
-      { speaker: 'them', text: 'We are evaluating the AI platform renewal across 600 engineers at Acme Corp.', t: 10000 },
+      {
+        speaker: 'them',
+        text: 'We are evaluating the AI platform renewal across 600 engineers at Acme Corp.',
+        t: 10000
+      },
       { speaker: 'you', text: 'What is blocking final sign-off for Q4? Is security review the main gate?', t: 32000 },
-      { speaker: 'them', text: 'Yes, SOC2 Type II and EU data residency are hard requirements from our CISO.', t: 55000 },
+      {
+        speaker: 'them',
+        text: 'Yes, SOC2 Type II and EU data residency are hard requirements from our CISO.',
+        t: 55000
+      },
       { speaker: 'you', text: 'I will send the complete SOC2 pack and GDPR DPA by Friday.', t: 85000 }
     ]
   },
@@ -107,7 +115,11 @@ const FULL_MEETINGS = [
     lines: [
       { speaker: 'them', text: 'Budget is approved up to $450,000 if we lock a two-year rate cap.', t: 12000 },
       { speaker: 'you', text: 'We can hold pricing for 24 months if procurement signs before December 20.', t: 38000 },
-      { speaker: 'them', text: 'Deal risk: legal review takes 5 business days so send the redlines by Wednesday.', t: 68000 },
+      {
+        speaker: 'them',
+        text: 'Deal risk: legal review takes 5 business days so send the redlines by Wednesday.',
+        t: 68000
+      },
       { speaker: 'you', text: 'I will send the clean MSA redlines tomorrow morning.', t: 92000 }
     ]
   },
@@ -126,8 +138,16 @@ const FULL_MEETINGS = [
     lines: [
       { speaker: 'them', text: 'Phase 1 telemetry looks solid, zero production incidents over 30 days.', t: 15000 },
       { speaker: 'you', text: 'How confident is your SRE team on the January 15 cutover window?', t: 40000 },
-      { speaker: 'them', text: 'Concern: legacy billing latency spikes at month-end; we need a rollback rehearsal first.', t: 70000 },
-      { speaker: 'you', text: 'I will deliver the migration runbook by Monday and run the rehearsal on January 8.', t: 98000 }
+      {
+        speaker: 'them',
+        text: 'Concern: legacy billing latency spikes at month-end; we need a rollback rehearsal first.',
+        t: 70000
+      },
+      {
+        speaker: 'you',
+        text: 'I will deliver the migration runbook by Monday and run the rehearsal on January 8.',
+        t: 98000
+      }
     ]
   },
   {
@@ -143,7 +163,11 @@ const FULL_MEETINGS = [
       '- [ ] Draft Phase 3 pilot SOW and pricing tiers by Thursday.'
     ].join('\n'),
     lines: [
-      { speaker: 'them', text: 'Sofia leads our analytics team and wants real-time grid forecasting in Phase 3.', t: 14000 },
+      {
+        speaker: 'them',
+        text: 'Sofia leads our analytics team and wants real-time grid forecasting in Phase 3.',
+        t: 14000
+      },
       { speaker: 'you', text: 'What KPIs define a successful 6-week pilot for your operations leads?', t: 42000 },
       { speaker: 'them', text: 'Sub-2-second dashboard queries and 15 percent faster anomaly triage.', t: 74000 },
       { speaker: 'you', text: 'I will draft the pilot SOW and commercial options by Thursday.', t: 102000 }
@@ -156,7 +180,11 @@ const FULL_MEETINGS = [
     confidential: true,
     recap: `## Summary\nInternal confidential review containing ${CONFIDENTIAL_CANARY} salary band adjustments.`,
     lines: [
-      { speaker: 'you', text: `Confidential note: ${CONFIDENTIAL_CANARY} must never appear in Mantu Intelligence.`, t: 10000 }
+      {
+        speaker: 'you',
+        text: `Confidential note: ${CONFIDENTIAL_CANARY} must never appear in Mantu Intelligence.`,
+        t: 10000
+      }
     ]
   }
 ]
