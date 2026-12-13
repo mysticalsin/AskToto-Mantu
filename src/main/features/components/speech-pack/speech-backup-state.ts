@@ -97,7 +97,16 @@ export function createSpeechBackupStateStore(
         const tmp = `${filePath}.tmp`
         try {
           await writeFile(tmp, JSON.stringify(safe), { encoding: 'utf8', mode: 0o600 })
-          await rename(tmp, filePath)
+          for (let attempt = 0; ; attempt += 1) {
+            try {
+              await rename(tmp, filePath)
+              break
+            } catch (err) {
+              const code = (err as NodeJS.ErrnoException)?.code
+              if (attempt >= 5 || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) throw err
+              await new Promise((resolve) => setTimeout(resolve, 15 * (attempt + 1)))
+            }
+          }
         } catch (error) {
           await rm(tmp, { force: true }).catch(() => undefined)
           throw error
