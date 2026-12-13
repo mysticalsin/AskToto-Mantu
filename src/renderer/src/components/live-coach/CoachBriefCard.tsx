@@ -62,7 +62,7 @@ function intelSection(intel: IntelBrief | null | undefined): JSX.Element | null 
         <h3 className={SECTION_HEADING}>{`${copy.companyIntel}: ${intel.company}`}</h3>
         <span
           data-intel-source-count
-          className="rounded-full border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash)] px-1.5 py-px text-[10px] font-medium tabular-nums text-[color:var(--color-ink-3)]"
+          className="rounded-full border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash)] px-1.5 py-px text-[11px] font-medium tabular-nums text-[color:var(--color-ink-3)]"
         >
           {countLabel}
         </span>

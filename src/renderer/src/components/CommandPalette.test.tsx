@@ -102,7 +102,7 @@ describe('Settings CommandsSection', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(importAudioPick).toHaveBeenCalledTimes(1)
-    expect(importAudioStartBatch).toHaveBeenCalledWith(['tok_01234567890123456789'])
+    expect(importAudioStartBatch).toHaveBeenCalledWith(['audio-file-1'])
     expect(onOpenHistory).toHaveBeenCalledTimes(1)
 
     // Typing `prep Airbus` promotes Prep brief and routes straight to Right-Side Coach Edge

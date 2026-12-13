@@ -56,7 +56,7 @@ export function FloatingScratchpadView({
         <NotebookPen size={13} aria-hidden="true" className="text-[color:var(--color-accent-text)]" />
         <span>Scratchpad</span>
         {notes.length > 0 && (
-          <span className="rounded-full bg-[var(--color-accent-soft)] px-1.5 text-[10px] font-semibold text-[color:var(--color-accent-text)]">
+          <span className="rounded-full bg-[var(--color-accent-soft)] px-1.5 text-[11px] font-semibold text-[color:var(--color-accent-text)]">
             {notes.length}
           </span>
         )}
@@ -79,7 +79,7 @@ export function FloatingScratchpadView({
             {savedFlag && !saving && (
               <span
                 role="status"
-                className="inline-flex items-center gap-1 text-[10px] font-medium text-[color:var(--color-success)]"
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[color:var(--color-success)]"
               >
                 <Check size={11} aria-hidden="true" /> Saved
               </span>

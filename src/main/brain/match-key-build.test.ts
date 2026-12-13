@@ -46,6 +46,7 @@ import { configureMatchKeyPrewarm, PREWARM_QUIET_MS, prewarmBrainMatchKeys } fro
 import { getMatchKeyCache } from './match-key-cache'
 import { brainDir, writePerson } from './store'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
+import { useStorageForTests } from '../infra/storage/meetings-storage'
 
 const settingsFor = (folder: string): Settings => ({ meetingsFolder: folder }) as Settings
 const person = (slug: string, aliases: string[] = []): ReturnType<typeof PersonEntitySchema.parse> =>
@@ -58,6 +59,7 @@ describe('match-key build and prewarm', () => {
 
   beforeEach(() => {
     resetMatchKeyCacheForTests()
+    useStorageForTests()
     folder = realpathSync.native(mkdtempSync(join(tmpdir(), 'asktoto-match-keys-')))
     s = settingsFor(folder)
     calls.person = 0
@@ -185,7 +187,11 @@ describe('match-key build and prewarm', () => {
     const cached = getMatchKeyCache().get(dir)
     expect(cached?.entries.map((e) => e.slug)).toEqual(['maria-silva'])
     // simulate a sync-client change: the cache entry survives but its stamp no longer describes the directory
-    if (cached) getMatchKeyCache().set(dir, { ...cached, stamp: { ...cached.stamp, mtimeMs: cached.stamp.mtimeMs - 1000, count: 99 } })
+    if (cached)
+      getMatchKeyCache().set(dir, {
+        ...cached,
+        stamp: { ...cached.stamp, mtimeMs: cached.stamp.mtimeMs - 1000, count: 99 }
+      })
     const before = calls.person
     const { matched } = await buildBrainContext(s, 'Maria Silva?')
     expect(matched).toBe(true)

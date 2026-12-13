@@ -196,7 +196,7 @@ export function ExternalPreBriefPopup({
                       {person.role ?? person.domain}
                     </span>
                     {person.seniority && (
-                      <span className="rounded-[var(--radius-pill)] bg-[var(--color-accent-soft)] px-1.5 py-px text-[10px] font-medium text-[var(--color-accent-text)]">
+                      <span className="rounded-[var(--radius-pill)] bg-[var(--color-accent-soft)] px-1.5 py-px text-[11px] font-medium text-[var(--color-accent-text)]">
                         {person.seniority}
                       </span>
                     )}

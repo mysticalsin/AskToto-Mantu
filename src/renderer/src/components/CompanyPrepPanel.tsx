@@ -44,9 +44,9 @@ const SECTION_CARD =
   'flex flex-col gap-1.5 rounded-[10px] border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash-quiet)] px-3 py-2.5'
 const COMPACT_SECTION_CARD =
   'flex flex-col gap-1 rounded-[10px] border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash-quiet)] px-2.5 py-1.5'
-const SECTION_HEADING = 'text-[10.5px] font-semibold uppercase tracking-wider text-[color:var(--color-ink-3)]'
+const SECTION_HEADING = 'text-[11px] font-semibold uppercase tracking-wider text-[color:var(--color-ink-3)]'
 const LINE = 'text-[13px] leading-relaxed text-[color:var(--color-ink)]'
-const COMPACT_LINE = 'text-[11.5px] leading-[1.35] text-[color:var(--color-ink)]'
+const COMPACT_LINE = 'text-[12px] leading-[1.35] text-[color:var(--color-ink)]'
 const EXPAND_BUTTON =
   'no-drag cl-focus mt-0.5 self-start rounded-full px-1.5 py-0.5 text-[11px] font-medium text-[color:var(--color-ink-2)] transition-colors hover:text-[color:var(--color-ink)]'
 const CITATION_PILL =
@@ -502,7 +502,7 @@ export function CompanyPrepPanel({
             <div className="flex min-w-0 items-center gap-1.5">
               <h2
                 className={`truncate font-semibold tracking-tight text-[color:var(--color-ink)] ${
-                  compact ? 'text-[14px]' : 'text-[15px]'
+                  compact ? 'text-[13px]' : 'text-[15px]'
                 }`}
               >
                 {state.company}

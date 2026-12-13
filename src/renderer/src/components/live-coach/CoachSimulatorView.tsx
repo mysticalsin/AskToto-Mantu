@@ -30,7 +30,7 @@ function startState(intelBrief?: IntelBrief | null): SimulatorState {
 const SECONDARY_BUTTON =
   'no-drag cl-focus inline-flex items-center gap-1.5 rounded-full border border-[var(--color-hair)] bg-[var(--color-chip-wash)] px-3 py-1.5 text-[12px] font-medium text-[color:var(--color-ink)] transition-colors hover:border-[var(--color-hair-strong)] hover:bg-[var(--color-hair)]'
 const COMPACT_SECONDARY_BUTTON =
-  'no-drag cl-focus inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--color-hair)] bg-[var(--color-chip-wash)] px-2.5 py-1 text-[11.5px] font-medium text-[color:var(--color-ink)] transition-colors hover:border-[var(--color-hair-strong)] hover:bg-[var(--color-hair)]'
+  'no-drag cl-focus inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--color-hair)] bg-[var(--color-chip-wash)] px-2.5 py-1 text-[11px] font-medium text-[color:var(--color-ink)] transition-colors hover:border-[var(--color-hair-strong)] hover:bg-[var(--color-hair)]'
 
 /**
  * Self-contained 10-second interactive Live Coach preview.
@@ -142,7 +142,7 @@ export function CoachSimulatorView({
             compact ? 'px-2.5 py-1.5' : 'px-3 py-2'
           }`}
         >
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-[color:var(--color-ink-3)]">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-[color:var(--color-ink-3)]">
             Buyer
           </span>
           <p className="mt-0.5 text-[12px] leading-snug text-[color:var(--color-ink)]">{step.transcriptLine}</p>
@@ -177,7 +177,7 @@ export function CoachSimulatorView({
               {step.cue.citation && (
                 <span
                   data-coach-intel-outlet
-                  className="rounded-full border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash)] px-1.5 py-px text-[10px] font-medium text-[color:var(--color-ink)]"
+                  className="rounded-full border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash)] px-1.5 py-px text-[11px] font-medium text-[color:var(--color-ink)]"
                 >
                   {step.cue.citation}
                 </span>

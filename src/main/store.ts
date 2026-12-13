@@ -123,6 +123,7 @@ export const adminManagedContent = (): string | null => {
 }
 export function resetAdminManagedCache(): void {
   adminCache.reset()
+  clearPolicyParseCaches()
   managedPolicyAuthority.setAdminReadable(true)
   adminPolicyPathState = 'unknown'
 }
@@ -215,8 +216,6 @@ function readPolicyFile<T>(path: string, source: 'user' | 'admin', fallback: T, 
 /** Read raw managed-config policy keys that validatedManaged() drops because they are not settings. */
 const readManagedFrom = (path: string): Record<string, unknown> =>
   readPolicyFile(path, 'user', {}, (raw) => managedPolicyAuthority.parseManaged(raw, 'user', validSettingsKeysOnly))
-const readLockedFrom = (path: string): string[] =>
-  readPolicyFile(path, 'user', [], (raw) => managedPolicyAuthority.parseLocked(raw, 'user'))
 const readRawPolicyFrom = (path: string, source: 'user' | 'admin' = 'user'): string | null =>
   readPolicyFile(path, source, null, (raw) => raw)
 
@@ -230,29 +229,31 @@ export function validatedManaged(): Record<string, unknown> {
   }
 }
 
-let _policyCacheKey = ''
-let _lockedKeysCache: string[] | null = null
-let _allowedProvidersCache: string[] | null | undefined
-
-function policyCacheKey(): string {
-  const m = currentSettingsMtimes()
-  return `${m.userPath}|${m.managedMtime}|${m.adminMtime}`
+const policyCaches = new Map<string, { admin: string | null; user: string | null; value: unknown }>()
+const clearPolicyParseCaches = (): void => policyCaches.clear()
+function cachedPolicyParse<T>(key: string, compute: (admin: string | null, user: string | null) => T): T {
+  const admin = adminManagedContent()
+  const user = readRawPolicyFrom(join(dir(), 'managed-config.json'))
+  const hit = policyCaches.get(key)
+  if (!freshAdminRead && !freshUserManagedRead && hit && hit.admin === admin && hit.user === user) {
+    return hit.value as T
+  }
+  const readableBefore = managedPolicyAuthority.readable
+  const value = compute(admin, user)
+  if (!freshAdminRead && !freshUserManagedRead && (!readableBefore || managedPolicyAuthority.readable)) {
+    policyCaches.set(key, { admin, user, value })
+  }
+  return value
 }
 
 /** Keys that IT has locked; user edits to these are silently dropped. */
-export function getLockedKeys(): string[] {
-  const key = policyCacheKey()
-  if (_policyCacheKey === key && _lockedKeysCache !== null) return _lockedKeysCache
-  if (_policyCacheKey !== key) {
-    _policyCacheKey = key
-    _allowedProvidersCache = undefined
-  }
-  const user = readLockedFrom(join(dir(), 'managed-config.json'))
-  const admin = adminManagedContent()
-  const machine = admin ? managedPolicyAuthority.parseLocked(admin, 'admin') : []
-  _lockedKeysCache = [...new Set([...user, ...machine])]
-  return _lockedKeysCache
-}
+export const getLockedKeys = (): string[] =>
+  cachedPolicyParse('locked', (admin, user) => [
+    ...new Set([
+      ...(user ? managedPolicyAuthority.parseLocked(user, 'user') : []),
+      ...(admin ? managedPolicyAuthority.parseLocked(admin, 'admin') : [])
+    ])
+  ])
 
 /** Optional org egress allowlist (managed-config `egressAllowlist`); admin wins over per-user file. */
 export function getEgressAllowlist(): string[] | null {
@@ -266,20 +267,13 @@ export function getEgressAllowlist(): string[] | null {
 /** Raw managed provider allowlist. Machine (admin) policy wins over the per-user managed file, mirroring
  *  validatedManaged() precedence. Read from raw JSON because `allowedProviders` is a policy key, not a
  *  settings-schema key, and an explicit empty array is a deny-all policy. */
-export function getAllowedProviders(): string[] | null {
-  const key = policyCacheKey()
-  if (_policyCacheKey === key && _allowedProvidersCache !== undefined) return _allowedProvidersCache
-  if (_policyCacheKey !== key) {
-    _policyCacheKey = key
-    _lockedKeysCache = null
-  }
-  const admin = adminManagedContent()
-  const user = readRawPolicyFrom(join(dir(), 'managed-config.json'))
-  _allowedProvidersCache =
-    (admin ? managedPolicyAuthority.parseAllowed(admin, 'admin') : null) ??
-    (user ? managedPolicyAuthority.parseAllowed(user, 'user') : null)
-  return _allowedProvidersCache
-}
+export const getAllowedProviders = (): string[] | null =>
+  cachedPolicyParse(
+    'allowed',
+    (admin, user) =>
+      (admin ? managedPolicyAuthority.parseAllowed(admin, 'admin') : null) ??
+      (user ? managedPolicyAuthority.parseAllowed(user, 'user') : null)
+  )
 
 export function getAdminLocalSpeechPackPolicy(): LocalSpeechPackPolicy | null {
   const admin = adminManagedContent()
@@ -592,6 +586,7 @@ export function resetAsrHardwarePreferenceForTests(): void {
 export function resetSettingsCacheForTests(): void {
   _settingsCache = null
   _userManagedCache = null
+  clearPolicyParseCaches()
   releaseSettingsMtimeLease()
   freshLeanSpeechAuthority.reset()
   managedPolicyAuthority.reset()
@@ -619,6 +614,7 @@ export function readSettingsAtAuthorityBoundary(): Promise<SettingsPolicyAuthori
     resetCaches: () => {
       _settingsCache = null
       _userManagedCache = null
+      clearPolicyParseCaches()
       adminCache.reset()
     },
     readSettings: getSettings,

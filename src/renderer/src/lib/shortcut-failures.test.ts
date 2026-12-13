@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { readModuleSource } from '../../../test-helpers/module-source'
-import { displayAccelerator, isWindows } from './keys'
+import { displayAccelerator, isMac } from './keys'
 import { createShortcutFailureAnnouncer, shortcutFailureMessage } from './shortcut-failures'
 
 const plain = (a: string): string => a
@@ -120,7 +120,7 @@ describe('shortcutFailureMessage (D10-5)', () => {
   it('uses the platform formatter by default and still names Identity', () => {
     const msg = shortcutFailureMessage([hide])
     expect(msg).toContain(displayAccelerator(hide.accel))
-    expect(msg).toContain(isWindows ? 'Ctrl+Shift+H' : '⌘+⇧+H')
+    expect(msg).toContain(isMac ? '⌘+⇧+H' : 'Ctrl+Shift+H')
     expectIdentity(msg)
   })
 

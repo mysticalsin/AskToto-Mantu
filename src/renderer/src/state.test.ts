@@ -172,13 +172,16 @@ describe('startAuthRefreshLoop', () => {
 describe('useAuth boot recovery contract', () => {
   it('clears a stale boot error after a later successful auth refresh', () => {
     const source = readFileSync(join(__dirname, 'state.ts'), 'utf8')
-    const auth = source.slice(source.indexOf('export function useAuth'), source.indexOf('export const PERMISSIONS_POLL_MS'))
+    const auth = source.slice(
+      source.indexOf('export function useAuth'),
+      source.indexOf('export const PERMISSIONS_POLL_MS')
+    )
     const refresh = auth.slice(auth.indexOf('const refresh = useCallback'), auth.indexOf('useEffect(() =>'))
-    expect(refresh).toMatch(/setStatus\(await window\.toto\.authStatus\(\)\)/)
-    expect(refresh).toMatch(/setBootError\(null\)/)
+    expect(refresh).toMatch(/await window\.toto\.authStatus\(\)/)
+    expect(refresh).toMatch(/setStatus\(/)
+    expect(refresh).toMatch(/setBootError\((?:null|\(prev\) => \(prev === null \? prev : null\))\)/)
   })
 })
-
 
 describe('FITO-185-G-TIMEOUT withBootIpcTimeout', () => {
   it('resolves when the promise settles before the timeout', async () => {

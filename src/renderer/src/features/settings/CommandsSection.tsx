@@ -289,7 +289,7 @@ export function CommandsSection({
             sections.map((section, sectionIdx) => (
               <div key={section.group ?? `results-${sectionIdx}`} className="flex flex-col gap-0.5">
                 {section.group && (
-                  <div className="cl-eyebrow px-2 pb-0.5 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-[color:var(--cl-muted-foreground)]">
+                  <div className="cl-eyebrow px-2 pb-0.5 pt-1.5 text-[11px] font-semibold uppercase tracking-wider text-[color:var(--cl-muted-foreground)]">
                     {section.group}
                   </div>
                 )}

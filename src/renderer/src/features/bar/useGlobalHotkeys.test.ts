@@ -5,7 +5,9 @@ import { useGlobalHotkeys } from './useGlobalHotkeys'
 
 vi.mock('../../lib/keys', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/keys')>()),
-  isWindows: false
+  isWindows: false,
+  isLinux: false,
+  isMac: true
 }))
 
 vi.mock('react', async (original) =>

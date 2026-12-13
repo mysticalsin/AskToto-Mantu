@@ -107,8 +107,15 @@ interface CachedMeetingHeader {
 const unclassifiedHeaderCache = new Map<string, CachedMeetingHeader>()
 
 async function readUnclassifiedHeaderAsync(fullPath: string): Promise<{ title?: string; date?: string }> {
-  // Unit-test mocks may provide only readSavedFile without decodeSavedMeetingAsync.
-  if (typeof decodeSavedMeetingAsync !== 'function') {
+  // Unit-test mocks may provide only readSavedFile without decodeSavedMeetingAsync;
+  // reading a missing named export on a Vitest mock throws even under typeof.
+  let decodeFn: typeof decodeSavedMeetingAsync | undefined
+  try {
+    decodeFn = decodeSavedMeetingAsync
+  } catch {
+    decodeFn = undefined
+  }
+  if (typeof decodeFn !== 'function') {
     const f = readMeetingFields(readSavedFile(fullPath))
     return { title: f.title, date: f.date }
   }
@@ -120,7 +127,7 @@ async function readUnclassifiedHeaderAsync(fullPath: string): Promise<{ title?: 
     return { title: hit.title, date: hit.date }
   }
   const bytes = await readFile(fullPath)
-  const decoded = await decodeSavedMeetingAsync(bytes, false, fullPath)
+  const decoded = await decodeFn(bytes, false, fullPath)
   const f = decoded.ok ? readMeetingFields(decoded.text) : { title: undefined, date: undefined }
   if (unclassifiedHeaderCache.size >= MAX_FIELD_CACHE_ENTRIES && !unclassifiedHeaderCache.has(fullPath)) {
     const oldest = unclassifiedHeaderCache.keys().next().value

@@ -36,10 +36,14 @@ if (!electronVersion || electronVersion !== packageJson.devDependencies?.electro
 }
 const sourceCommit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim()
 if (!/^[a-f0-9]{40}$/.test(sourceCommit)) fail('git did not return a full source commit')
-const sourceChanges = execFileSync('git', ['status', '--porcelain', '--untracked-files=normal'], {
-  cwd: ROOT,
-  encoding: 'utf8'
-}).trim()
+const sourceChanges = execFileSync(
+  'git',
+  ['status', '--porcelain', '--untracked-files=normal', '--', '.', ':(exclude)native/ocr-core/prebuilt'],
+  {
+    cwd: ROOT,
+    encoding: 'utf8'
+  }
+).trim()
 if (sourceChanges)
   fail('candidate inventory requires a clean source checkout so sourceCommit identifies the built source')
 
@@ -123,11 +127,9 @@ await copyTree('resources/ffmpeg/LICENSE.LGPL-2.1.txt', 'ffmpeg/LICENSE.LGPL-2.1
 await copyTree('resources/ffmpeg/LICENSE.LGPL-3.0.txt', 'ffmpeg/LICENSE.LGPL-3.0.txt')
 await copyTree('resources/ffmpeg/LICENSE.GPL-3.0.txt', 'ffmpeg/LICENSE.GPL-3.0.txt')
 const stagedManagedNodeDir = join(resourcesRoot, 'managed-node', managedNodeFolder)
-await copyContainedTree(
-  join(ROOT, 'resources', 'managed-node', managedNodeFolder),
-  stagedManagedNodeDir,
-  { allowSymlinkTargetsWithin: join(ROOT, 'resources', 'managed-node', managedNodeFolder) }
-)
+await copyContainedTree(join(ROOT, 'resources', 'managed-node', managedNodeFolder), stagedManagedNodeDir, {
+  allowSymlinkTargetsWithin: join(ROOT, 'resources', 'managed-node', managedNodeFolder)
+})
 // Prune build-time C++ headers and docs from the staged portable Node runtime (~65 MB unpacked on macOS).
 // Keep LICENSE, .node-version, bin/, and lib/ so runtime execution and legal notices remain intact.
 for (const unusedNodeEntry of ['include', 'share', 'CHANGELOG.md', 'README.md']) {

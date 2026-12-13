@@ -636,7 +636,8 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     leavesDeviceDetail:
       'Stored locally under app data; webhooks only send when you explicitly enable and configure an endpoint.',
     retention: 'Kept until you delete individual items or clear app data.',
-    howToDelete: 'Delete templates, rules, webhooks, or memos directly in Settings or History.',
+    howToDelete:
+      'Delete templates, rules, webhooks, or memos in Settings or History, or Erase in Settings › Meetings › Your data.',
     userDataEntries: [
       'metis-workflows',
       'webhooks.json',

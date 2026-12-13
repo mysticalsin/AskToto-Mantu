@@ -26,7 +26,7 @@ function WorkflowSwitchRow({
   return (
     <div className="flex items-start justify-between gap-3 py-1.5">
       <div className="min-w-0">
-        <div className="text-[12.5px] font-medium text-[color:var(--cl-foreground)]">{label}</div>
+        <div className="text-[13px] font-medium text-[color:var(--cl-foreground)]">{label}</div>
         {desc && <div className="mt-0.5 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">{desc}</div>}
       </div>
       <Toggle on={on} onChange={onChange} label={label} />
@@ -280,7 +280,7 @@ export function MeetingsSmartSection({
                   className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.04] px-2.5 py-2 text-[12px]"
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                    <span className="rounded bg-[var(--cl-primary-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[color:var(--color-accent-text)]">
+                    <span className="rounded bg-[var(--cl-primary-soft)] px-1.5 py-0.5 text-[11px] font-semibold text-[color:var(--color-accent-text)]">
                       {MATCH_LABELS[rule.matchType]}
                     </span>
                     <span className="truncate font-medium text-[color:var(--cl-foreground)]">{rule.pattern}</span>

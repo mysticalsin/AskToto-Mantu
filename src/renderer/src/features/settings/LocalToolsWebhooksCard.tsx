@@ -143,7 +143,7 @@ export function LocalToolsWebhooksCard({
                   {hook.events.map((ev) => (
                     <span
                       key={ev}
-                      className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] text-[color:var(--cl-muted-foreground)]"
+                      className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[11px] text-[color:var(--cl-muted-foreground)]"
                     >
                       {EVENT_LABELS[ev]}
                     </span>

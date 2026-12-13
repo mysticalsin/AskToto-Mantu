@@ -120,7 +120,7 @@ export function DailyDigestPanel({ digest, onCopyDigest, className = '' }: Daily
                     <li key={entry.id} className="flex flex-col gap-0.5">
                       <div className="flex items-center gap-1.5 text-[12px]">
                         <span
-                          className={['shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold', meta.badgeClass].join(
+                          className={['shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold', meta.badgeClass].join(
                             ' '
                           )}
                         >
@@ -129,7 +129,7 @@ export function DailyDigestPanel({ digest, onCopyDigest, className = '' }: Daily
                         <span className="min-w-0 flex-1 truncate font-medium text-[color:var(--color-ink)]">
                           {entry.title}
                         </span>
-                        <span className="shrink-0 text-[10px] text-[color:var(--color-ink-3)]">{entry.wordCount}w</span>
+                        <span className="shrink-0 text-[11px] text-[color:var(--color-ink-3)]">{entry.wordCount}w</span>
                       </div>
                       {entry.preview && (
                         <p className="line-clamp-2 pl-1 text-[11px] leading-snug text-[color:var(--color-ink-3)]">

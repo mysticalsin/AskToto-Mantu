@@ -276,7 +276,7 @@ export function LocalToolsSection({ api: injectedApi }: { api?: LocalToolsApi } 
                 </div>
                 <div>
                   <div className="text-[11px] text-[color:var(--cl-muted-foreground)]">6-digit pairing PIN</div>
-                  <div className="font-mono text-[20px] font-semibold tracking-[0.2em] text-[color:var(--cl-foreground)]">
+                  <div className="font-mono text-[18px] font-semibold tracking-[0.2em] text-[color:var(--cl-foreground)]">
                     {phone.pairingPin}
                   </div>
                 </div>

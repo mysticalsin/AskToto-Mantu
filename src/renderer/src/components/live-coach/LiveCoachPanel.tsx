@@ -73,7 +73,7 @@ export function LiveCoachPanel({
               {intelOutlet && (
                 <span
                   data-coach-intel-outlet
-                  className="rounded-full border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash)] px-1.5 py-px text-[10px] font-medium text-[color:var(--color-ink)]"
+                  className="rounded-full border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash)] px-1.5 py-px text-[11px] font-medium text-[color:var(--color-ink)]"
                 >
                   {intelOutlet}
                 </span>

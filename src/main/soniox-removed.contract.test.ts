@@ -496,7 +496,7 @@ describe('Soniox cloud speech is removed', () => {
   })
 
   it('drops a leftover key file and leaves every other file, without throwing', async () => {
-    expect(source('./store')).toMatch(/try \{ clearSonioxApiKey\(\) \} catch/)
+    expect(source('./store')).toMatch(/try\s*\{\s*clearSonioxApiKey\(\)\s*\}\s*catch/)
     const { app } = await import('electron')
     const loaded = await import('./store')
     const drop = (): void => {
