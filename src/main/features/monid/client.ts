@@ -33,6 +33,7 @@ export interface MonidWalletInfo {
 }
 
 const POLL_INTERVAL_MS = 1_200
+const TRANSIENT_RETRY_MS = 700
 const MAX_POLLS = 10
 
 function microDollarsToUsd(raw: unknown): number {
@@ -170,7 +171,18 @@ export function createMonidClient(deps: MonidClientDeps) {
   ): Promise<MonidRunResult<T>> {
     const gate = assertAllowed()
     if (!gate.ok) return { ok: false, status: 0, output: null, costUsd: 0, error: gate.error }
-    const initial = await requestJson('POST', '/v1/run', gate.key, { provider, endpoint, input }, signal)
+    let initial = await requestJson('POST', '/v1/run', gate.key, { provider, endpoint, input }, signal)
+    if (
+      !initial.ok &&
+      (initial.status === 502 || initial.status === 503 || initial.status === 504) &&
+      microDollarsToUsd((initial.data as { billing?: unknown } | null)?.billing) === 0 &&
+      !signal?.aborted
+    ) {
+      await sleep(TRANSIENT_RETRY_MS)
+      if (!signal?.aborted) {
+        initial = await requestJson('POST', '/v1/run', gate.key, { provider, endpoint, input }, signal)
+      }
+    }
     if (!initial.ok) {
       return {
         ok: false,

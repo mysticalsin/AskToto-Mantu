@@ -435,23 +435,35 @@ export function createMonidPrepService(deps: MonidPrepServiceDeps) {
     let costUsd = 0
     let merged = input.seed ?? null
     if (slug) {
-      const [compRes, postsRes] = await Promise.all([
-        deps.client.run('litescrape', '/linkedin/company', { queryParams: { company: slug } }, signal),
-        deps.client.run('litescrape', '/linkedin/company-posts', { queryParams: { company: slug, limit: 3 } }, signal)
-      ])
-      costUsd += compRes.costUsd + postsRes.costUsd
+      // Run sequentially to avoid upstream 503 bursts when hitting litescrape concurrently for the same company.
+      const compRes = await deps.client.run(
+        'litescrape',
+        '/linkedin/company',
+        { queryParams: { company: slug } },
+        signal
+      )
+      costUsd += compRes.costUsd
       if (compRes.ok && compRes.output) {
         const parsed = parseLitescrapeCompany(compRes.output, input.name ?? slug, slug)
         merged = mergeCompanies(merged, parsed)
       }
-      if (postsRes.ok && postsRes.output && merged) {
-        const recentPosts = parseLitescrapePosts(postsRes.output)
-        if (recentPosts.length > 0) {
-          merged = MonidCompanySnapshotSchema.parse({
-            ...merged,
-            recentPosts,
-            sources: [...new Set([...merged.sources, 'litescrape/linkedin/company-posts'])].slice(0, 6)
-          })
+      if (!signal?.aborted && merged) {
+        const postsRes = await deps.client.run(
+          'litescrape',
+          '/linkedin/company-posts',
+          { queryParams: { company: slug, limit: 3 } },
+          signal
+        )
+        costUsd += postsRes.costUsd
+        if (postsRes.ok && postsRes.output) {
+          const recentPosts = parseLitescrapePosts(postsRes.output)
+          if (recentPosts.length > 0) {
+            merged = MonidCompanySnapshotSchema.parse({
+              ...merged,
+              recentPosts,
+              sources: [...new Set([...merged.sources, 'litescrape/linkedin/company-posts'])].slice(0, 6)
+            })
+          }
         }
       }
     }

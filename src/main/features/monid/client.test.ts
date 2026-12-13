@@ -81,5 +81,31 @@ describe('createMonidClient', () => {
     expect(res.ok).toBe(false)
     expect(res.status).toBe(402)
     expect(res.error).toContain('balance')
+    expect(fetchFn).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries once on zero-cost transient 503 errors and succeeds cleanly', async () => {
+    let calls = 0
+    const fetchFn = vi.fn(async () => {
+      calls += 1
+      if (calls === 1) return jsonResponse({ message: 'upstream busy' }, 503)
+      return jsonResponse({
+        status: 'COMPLETED',
+        output: { name: 'Stripe' },
+        billing: { reportedCost: { value: 150, unit: 'MICRO_DOLLAR' } }
+      })
+    })
+    const client = createMonidClient({
+      apiKey: () => 'placeholder-not-a-real-key',
+      fetchFn,
+      sleep: async () => undefined
+    })
+    const res = await client.run<{ name: string }>('litescrape', '/linkedin/company', {
+      queryParams: { company: 'stripe' }
+    })
+    expect(res.ok).toBe(true)
+    expect(res.output).toEqual({ name: 'Stripe' })
+    expect(res.costUsd).toBeCloseTo(0.00015, 6)
+    expect(calls).toBe(2)
   })
 })
