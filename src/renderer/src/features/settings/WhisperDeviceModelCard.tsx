@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { COHERE_TRANSCRIBE_MODEL_ID } from '@shared/cohere-transcribe'
 import type { PublicSettings } from '@shared/ipc'
 import { formatWhisperTierSize, WHISPER_DEVICE_TIERS, type WhisperDeviceTierState } from '@shared/whisper-device-tier'
 import { selectHardwareSpeechProfile } from '@shared/speech-hardware-tier'
@@ -24,7 +25,14 @@ export function whisperDeviceProgressLine(state: WhisperDeviceTierState): string
  * Hardware-aware offline Whisper tier card (live meetings + imported recordings).
  * Renders only when Whisper is selected and the whisper-tier preload bridge is present.
  */
-export function WhisperDeviceModelCard({ engine }: { engine: PublicSettings['asrEngine'] }): JSX.Element | null {
+export function WhisperDeviceModelCard({
+  engine,
+  asrLocalModel
+}: {
+  engine: PublicSettings['asrEngine']
+  asrLocalModel?: PublicSettings['asrLocalModel']
+}): JSX.Element | null {
+  const cohereActive = asrLocalModel === COHERE_TRANSCRIBE_MODEL_ID
   const hasBridge = typeof window !== 'undefined' && typeof window.toto?.whisperTierState === 'function'
   const [state, setState] = useState<WhisperDeviceTierState | null>(null)
   const [busy, setBusy] = useState(false)
@@ -99,7 +107,7 @@ export function WhisperDeviceModelCard({ engine }: { engine: PublicSettings['asr
   }, [])
 
   useEffect(() => {
-    if (engine !== 'whisper' || !hasBridge) return
+    if (engine !== 'whisper' || cohereActive || !hasBridge) return
     void refresh().then((next) => {
       if (!mountedRef.current || !next) return
       if (!autoTriggeredRef.current && next.available && next.status === 'idle' && !next.ready && !next.userRemoved) {
@@ -107,15 +115,15 @@ export function WhisperDeviceModelCard({ engine }: { engine: PublicSettings['asr
         void startInstall()
       }
     })
-  }, [engine, hasBridge, refresh, startInstall])
+  }, [engine, cohereActive, hasBridge, refresh, startInstall])
 
   useEffect(() => {
-    if (engine !== 'whisper' || !hasBridge || state?.status !== 'downloading') return
+    if (engine !== 'whisper' || cohereActive || !hasBridge || state?.status !== 'downloading') return
     const timer = setInterval(() => void refresh(), POLL_INTERVAL_MS)
     return () => clearInterval(timer)
-  }, [engine, hasBridge, state?.status, refresh])
+  }, [engine, cohereActive, hasBridge, state?.status, refresh])
 
-  if (engine !== 'whisper' || !hasBridge || !state || !state.available) return null
+  if (engine !== 'whisper' || cohereActive || !hasBridge || !state || !state.available) return null
 
   const pct = Math.max(0, Math.min(100, Math.round(state.progress * 100)))
   const sizeLabel = formatWhisperTierSize(state.bytesTotal)

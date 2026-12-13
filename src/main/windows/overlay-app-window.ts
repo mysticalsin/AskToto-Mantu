@@ -6,9 +6,10 @@
  * (`keepOnTop`) pins the overlay above everything for people who want the floating copilot during calls; the
  * full-screen first-run tour is never pinned, so it can always be switched away from.
  *
- * macOS: overlay chrome (no Dock/switcher entry, not minimizable, pinned on top), except the opaque full-screen stage
- * (first-run tour, SSO sign-in wall): it is never pinned, so the Microsoft sign-in page that opens in the browser
- * comes in front of it instead of being trapped behind a screen-covering window with no Dock or Cmd+Tab entry.
+ * macOS: overlay chrome (no Dock/switcher entry, not minimizable, pinned on top at screen-saver level so the
+ * full-screen onboarding / lady stage covers the menu bar and Dock edge-to-edge on Electron 43+ where
+ * simpleFullScreen is disabled). During interactive SSO sign-in, `createSsoOverlayHandoff` temporarily drops
+ * alwaysOnTop and blurs right before launching the browser, then restores full-screen pinning on return.
  */
 export interface OverlayAppWindow {
   skipTaskbar: boolean
@@ -22,7 +23,7 @@ export function overlayAppWindow(input: {
   transparent: boolean
   keepOnTop: boolean
 }): OverlayAppWindow {
+  if (input.platform !== 'win32') return { skipTaskbar: true, minimizable: false, pinnedOnTop: true }
   const fullScreenTour = input.onboardingLive && !input.transparent
-  if (input.platform !== 'win32') return { skipTaskbar: true, minimizable: false, pinnedOnTop: !fullScreenTour }
   return { skipTaskbar: false, minimizable: true, pinnedOnTop: input.keepOnTop && !fullScreenTour }
 }

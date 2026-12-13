@@ -4,9 +4,13 @@ import { createSsoOverlayHandoff, openSsoUrlInForeground, type SsoOverlayWindow 
 describe('SSO foreground browser handoff', () => {
   it('yields screen-saver alwaysOnTop + blurs overlay BEFORE calling openExternal with activate:true, then restores on finish', async () => {
     const order: string[] = []
+    const fullBounds = { x: 0, y: 0, width: 1800, height: 1169 }
     const win: SsoOverlayWindow = {
       isDestroyed: () => false,
+      getBounds: vi.fn(() => fullBounds),
+      setBounds: vi.fn((b) => order.push(`bounds:${b.x},${b.y},${b.width}x${b.height}`)),
       setAlwaysOnTop: vi.fn((flag, level) => order.push(`aot:${flag}:${level ?? ''}`)),
+      moveTop: vi.fn(() => order.push('moveTop')),
       blur: vi.fn(() => order.push('blur')),
       show: vi.fn(() => order.push('show')),
       focus: vi.fn(() => order.push('focus'))
@@ -25,7 +29,16 @@ describe('SSO foreground browser handoff', () => {
       handoff.restoreOverlay()
     }
 
-    expect(order).toEqual(['aot:false:', 'blur', 'open:true', 'aot:true:screen-saver', 'show', 'focus'])
+    expect(order).toEqual([
+      'aot:false:',
+      'blur',
+      'open:true',
+      'aot:true:screen-saver',
+      'bounds:0,0,1800x1169',
+      'moveTop',
+      'show',
+      'focus'
+    ])
     expect(openExternal).toHaveBeenCalledWith('https://login.microsoftonline.com/authorize', { activate: true })
   })
 

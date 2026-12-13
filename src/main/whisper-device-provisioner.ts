@@ -692,7 +692,11 @@ const defaultProvisioner = createWhisperDeviceProvisioner({
   runtimeAvailable: packagedParakeetRuntimeAvailable,
   isCloudOnly: () => isCloudOnlyProfile(resolveEnterpriseLiveProfile(storeMod.getSettings?.().enterpriseLive ?? {})),
   egressAllowed: (host) => hostAllowed(host, storeMod.getEgressAllowlist?.() ?? null),
-  selectedEngine: () => storeMod.getSettings?.().asrEngine ?? 'parakeet',
+  selectedEngine: () => {
+    const s = storeMod.getSettings?.()
+    if (s?.asrLocalModel === 'cohere-transcribe-2-nano') return 'cohere'
+    return s?.asrEngine ?? 'parakeet'
+  },
   fetchImpl: (url, init) => net.fetch(url, init),
   releaseHost: parakeetRelease,
   audit: (event, data) => loggerMod.auditLog?.(event, data),

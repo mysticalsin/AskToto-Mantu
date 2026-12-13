@@ -27,7 +27,10 @@ import {
 } from './features/components/speech-pack/package-runtime-state'
 import { isSilentChunk } from './silence-gate'
 import { resolveAsrVocabulary } from './asr-vocabulary'
-import { whisperSherpaTranscribe } from './parakeet'
+import { COHERE_TRANSCRIBE_MODEL_ID } from '@shared/cohere-transcribe'
+import { getInstalledCohereModel } from './cohere-transcribe-provisioner'
+import { cohereSherpaTranscribe, whisperSherpaTranscribe } from './parakeet'
+import * as storeMod from './store'
 import { bestInstalledWhisperTier, ensureBestWhisperForDevice } from './whisper-device-provisioner'
 
 /** resources/models — or userData/asr-models when the floor was fetched after install. */
@@ -528,6 +531,14 @@ export async function whisperImportTranscribe(
 ): Promise<string> {
   // An all-quiet chunk has nothing to decode: skip the host round trip and the language follow for it.
   if (isSilentChunk(samples)) return ''
+  if (storeMod.getSettings?.().asrLocalModel === COHERE_TRANSCRIBE_MODEL_ID) {
+    const installedCohere = await getInstalledCohereModel().catch(() => null)
+    if (installedCohere) {
+      const vocabulary = await resolveAsrVocabulary(options?.vocabulary)
+      const rawText = await cohereSherpaTranscribe(samples, installedCohere.files, { language, vocabulary })
+      return finalizeDecodedText(rawText)
+    }
+  }
   // Prefer a verified sherpa-onnx Whisper tier when present, or auto-provision one on lean builds
   // where the legacy transformers.js runtime closure is absent.
   const installedSherpa = await bestInstalledWhisperTier().catch(() => null)

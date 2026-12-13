@@ -27,7 +27,9 @@ interface WhisperSherpaTotoBridge {
     language?: string
   ) => Promise<string | WhisperSherpaFeedResult>
   whisperTierState?: () => Promise<WhisperDeviceTierState>
-  whisperTierInstall?: () => Promise<{ ok: boolean; state?: WhisperDeviceTierState; error?: string }>
+  whisperTierInstall?: (options?: {
+    target?: 'whisper' | 'voxtral' | 'cohere'
+  }) => Promise<{ ok: boolean; state?: WhisperDeviceTierState; error?: string }>
 }
 
 function getWhisperBridge(): WhisperSherpaTotoBridge | undefined {
@@ -75,12 +77,19 @@ export async function bootWhisperSherpaSession(opts: {
   }
   if (!opts.isOpen()) return
 
-  if (!tier.ready) {
-    if (!tier.available) {
-      opts.onFail(tier.error ?? 'Offline Whisper is not available for this install.')
+  const useCohere = tier.cohere?.selected === true
+  const modelReady = useCohere ? tier.cohere?.ready === true : tier.ready
+  const modelAvailable = useCohere ? tier.cohere?.available === true : tier.available
+  const modelProgress = useCohere ? (tier.cohere?.progress ?? 0) : tier.progress
+  const modelError = useCohere ? tier.cohere?.error : tier.error
+  const modelName = useCohere ? 'Cohere Transcribe 2 Nano' : 'the Whisper model'
+
+  if (!modelReady) {
+    if (!modelAvailable) {
+      opts.onFail(modelError ?? `Offline ${modelName} is not available for this install.`)
       return
     }
-    opts.onLoading(Math.round(tier.progress * 100))
+    opts.onLoading(Math.round(modelProgress * 100))
     const poll = setInterval(() => {
       if (!opts.isOpen()) {
         clearInterval(poll)
@@ -89,35 +98,43 @@ export async function bootWhisperSherpaSession(opts: {
       void whisperTierState()
         .then((next: WhisperDeviceTierState) => {
           if (!opts.isOpen()) return
-          if (next.status === 'downloading') opts.onLoading(Math.round(next.progress * 100))
+          if (useCohere) {
+            if (next.cohere?.status === 'downloading') opts.onLoading(Math.round(next.cohere.progress * 100))
+          } else if (next.status === 'downloading') {
+            opts.onLoading(Math.round(next.progress * 100))
+          }
         })
         .catch(() => undefined)
     }, TIER_POLL_MS)
 
     try {
-      const res = await whisperTierInstall()
+      const res = useCohere ? await whisperTierInstall({ target: 'cohere' }) : await whisperTierInstall()
       clearInterval(poll)
       if (!opts.isOpen()) return
-      if (!res.ok && !res.state?.ready) {
-        opts.onFail(res.error ?? res.state?.error ?? 'Could not download the Whisper model.')
+      const resReady = useCohere ? res.state?.cohere?.ready === true : res.state?.ready === true
+      if (!res.ok && !resReady) {
+        opts.onFail(
+          res.error ?? (useCohere ? res.state?.cohere?.error : res.state?.error) ?? `Could not download ${modelName}.`
+        )
         return
       }
       tier = res.state ?? (await whisperTierState())
     } catch (error) {
       clearInterval(poll)
       if (!opts.isOpen()) return
-      opts.onFail(error instanceof Error && error.message ? error.message : 'Could not download the Whisper model.')
+      opts.onFail(error instanceof Error && error.message ? error.message : `Could not download ${modelName}.`)
       return
     }
   }
 
   if (!opts.isOpen()) return
-  if (!tier.ready) {
-    opts.onFail(tier.error ?? 'Whisper model is not ready.')
+  const finalReady = useCohere ? tier.cohere?.ready === true : tier.ready
+  if (!finalReady) {
+    opts.onFail((useCohere ? tier.cohere?.error : tier.error) ?? `${modelName} is not ready.`)
     return
   }
   opts.setReadyNow(true)
-  const modelHint = tier.activeTierId === 'whisper-turbo' ? 'webgpu' : 'wasm'
+  const modelHint = useCohere || tier.activeTierId === 'whisper-turbo' ? 'webgpu' : 'wasm'
   opts.onReady(recognizerStatusFor('whisper', modelHint, opts.language, null))
   opts.pump()
 }

@@ -51,6 +51,7 @@ describe('SpeechModelCatalog', () => {
     )
     expect(html).toContain('Speech &amp; Audio models')
     expect(html).toContain('Parakeet TDT v3')
+    expect(html).toContain('Cohere Transcribe 2 Nano')
     expect(html).toContain('Whisper Large v3 Turbo')
     expect(html).toContain('Apple Speech')
     expect(html).toContain('Mistral Voxtral Realtime 4B')
@@ -80,8 +81,26 @@ describe('SpeechModelCatalog', () => {
     expect(html).toContain('Only on a Mac')
     expect(html).toMatch(/data-speech-engine-option="apple"[^>]*disabled=""/)
     expect(html).not.toMatch(/data-speech-engine-option="parakeet"[^>]*disabled=""/)
+    expect(html).not.toMatch(/data-speech-engine-option="cohere-transcribe-2-nano"[^>]*disabled=""/)
     expect(html).not.toMatch(/data-speech-engine-option="whisper"[^>]*disabled=""/)
     expect(html).toContain('Mistral Voxtral Realtime 4B')
     expect(html).toContain('Superwhisper S1-mini')
+  })
+
+  it('marks Cohere Transcribe 2 Nano as active main engine when selected', () => {
+    const html = renderToStaticMarkup(
+      createElement(SpeechModelCatalog, {
+        settings: {
+          asrEngine: 'whisper',
+          asrLocalModel: 'cohere-transcribe-2-nano',
+          asrQuality: 'best',
+          managedKeys: []
+        },
+        patch: () => undefined,
+        platformWindows: false
+      })
+    )
+    expect(html).toMatch(/data-speech-engine-option="cohere-transcribe-2-nano"[^>]*aria-pressed="true"/)
+    expect(html).toMatch(/data-speech-engine-option="whisper"[^>]*aria-pressed="false"/)
   })
 })

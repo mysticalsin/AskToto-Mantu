@@ -129,4 +129,64 @@ describe('whisper-tier-ipc', () => {
     expect(removed).toMatchObject({ ok: true })
     expect(h.removeModels).toHaveBeenCalledTimes(1)
   })
+
+  it('routes Cohere Transcribe 2 Nano state, install, remove, and live audio decode when selected', async () => {
+    const cohereState = {
+      status: 'ready' as const,
+      ready: true,
+      available: true,
+      selected: true,
+      label: 'Cohere Transcribe 2 Nano',
+      bytesTotal: 517_940_087,
+      bytesDone: 517_940_087,
+      progress: 1,
+      ramGB: 36,
+      cpuCores: 14,
+      userRemoved: false
+    }
+    const installCohere = vi.fn(async () => ({
+      spec: {} as never,
+      files: { encoder: '/c/enc', decoder: '/c/dec', tokens: '/c/tok' }
+    }))
+    const removeCohere = vi.fn(async () => undefined)
+    const getInstalledCohere = vi.fn(async () => ({
+      spec: {} as never,
+      files: { encoder: '/c/enc', decoder: '/c/dec', tokens: '/c/tok' }
+    }))
+    const cohereSherpaTranscribe = vi.fn(async () => 'Bonjour de Cohere')
+
+    const h = setupIpc({
+      getCohereState: vi.fn(async () => cohereState),
+      installCohere,
+      removeCohere,
+      getInstalledCohere,
+      cohereSherpaTranscribe,
+      getSettings: () => ({
+        asrLanguage: 'French',
+        asrLocalModel: 'cohere-transcribe-2-nano',
+        speakerId: { enabled: true }
+      })
+    })
+
+    const state = await h.handlers.get(IPC.whisperTierState)!({})
+    expect(state).toMatchObject({ cohere: { ready: true, selected: true, label: 'Cohere Transcribe 2 Nano' } })
+
+    const installed = await h.handlers.get(IPC.whisperTierInstall)!({}, { target: 'cohere' })
+    expect(installed).toMatchObject({ ok: true })
+    expect(installCohere).toHaveBeenCalledTimes(1)
+
+    const samples = new Float32Array(1600).fill(0.1)
+    const feedRes = await h.handlers.get(IPC.whisperSherpaFeed)!({}, { samples, speaker: 'you', startedAt: 1000 })
+    expect(cohereSherpaTranscribe).toHaveBeenCalledWith(
+      samples,
+      { encoder: '/c/enc', decoder: '/c/dec', tokens: '/c/tok' },
+      { language: 'French' }
+    )
+    expect(h.whisperSherpaTranscribe).not.toHaveBeenCalled()
+    expect(feedRes).toEqual({ text: 'Bonjour de Cohere' })
+
+    const removed = await h.handlers.get(IPC.whisperTierRemove)!({}, { target: 'cohere' })
+    expect(removed).toMatchObject({ ok: true })
+    expect(removeCohere).toHaveBeenCalledTimes(1)
+  })
 })

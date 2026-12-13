@@ -1,5 +1,5 @@
 import { IPC } from '../shared/ipc'
-import type { WhisperDeviceTierState } from '../shared/whisper-device-tier'
+import type { WhisperDeviceTierState, WhisperTierActionTarget } from '../shared/whisper-device-tier'
 import {
   SpeechPackActionRequestSchema,
   SpeechPackActionResultSchema,
@@ -70,9 +70,9 @@ export function createSpeechPackBridge(transport: {
     whisperTierState(): Promise<WhisperDeviceTierState> {
       return transport.invoke(IPC.whisperTierState) as Promise<WhisperDeviceTierState>
     },
-    whisperTierInstall(
-      options?: { target?: 'whisper' | 'voxtral' }
-    ): Promise<{ ok: boolean; state?: WhisperDeviceTierState; error?: string }> {
+    whisperTierInstall(options?: {
+      target?: WhisperTierActionTarget
+    }): Promise<{ ok: boolean; state?: WhisperDeviceTierState; error?: string }> {
       const invokeInstall = options
         ? transport.invoke(IPC.whisperTierInstall, options)
         : transport.invoke(IPC.whisperTierInstall)
@@ -82,9 +82,9 @@ export function createSpeechPackBridge(transport: {
         error?: string
       }>
     },
-    whisperTierRemove(
-      options?: { target?: 'whisper' | 'voxtral' }
-    ): Promise<{ ok: boolean; state?: WhisperDeviceTierState; error?: string }> {
+    whisperTierRemove(options?: {
+      target?: WhisperTierActionTarget
+    }): Promise<{ ok: boolean; state?: WhisperDeviceTierState; error?: string }> {
       const invokeRemove = options
         ? transport.invoke(IPC.whisperTierRemove, options)
         : transport.invoke(IPC.whisperTierRemove)

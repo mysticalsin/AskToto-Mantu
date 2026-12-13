@@ -30,14 +30,14 @@ describe('overlayAppWindow', () => {
     })
   })
 
-  // Owner report (2026-12-09, macOS): the sign-in wall covered the screen above everything, so the Microsoft sign-in
-  // page opened in the browser stayed hidden behind it and nothing else could be reached.
-  it('macOS full-screen stage (tour, SSO sign-in wall) is never pinned above other apps', () => {
+  // macOS full-screen stage (tour, lady screen, post-SSO return) stays pinned at screen-saver level so it covers
+  // the macOS menu bar and Dock edge-to-edge on Electron 43+; auth-browser-focus yields before launching the SSO browser.
+  it('macOS full-screen stage stays pinned above menu bar and Dock (SSO handoff yields during browser login)', () => {
     for (const keepOnTop of [false, true]) {
       expect(overlayAppWindow({ platform: 'darwin', onboardingLive: true, transparent: false, keepOnTop })).toEqual({
         skipTaskbar: true,
         minimizable: false,
-        pinnedOnTop: false
+        pinnedOnTop: true
       })
     }
   })

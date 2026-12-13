@@ -4,10 +4,11 @@
  */
 import { marketedRamGB } from './device-budget'
 import type { LanguageName } from './lang-id'
+import type { CohereTranscribeDeviceState } from './cohere-transcribe'
 import type { VoxtralDeviceState } from './speech-hardware-tier'
 
 export type WhisperDeviceTierId = 'whisper-base' | 'whisper-small' | 'whisper-turbo'
-export type WhisperTierActionTarget = 'whisper' | 'voxtral'
+export type WhisperTierActionTarget = 'whisper' | 'voxtral' | 'cohere'
 
 export interface WhisperTierFile {
   readonly filename: string
@@ -66,6 +67,8 @@ export interface WhisperDeviceTierState {
   error?: string
   /** Hardware-gated Mistral Voxtral Mini 3B Audio-LLM state (eligible on >= 16 GB RAM / >= 6 cores). */
   voxtral?: VoxtralDeviceState
+  /** Compact Cohere Transcribe 2.0 Nano (518 MB, 14 languages, Apache-2.0) sherpa-onnx model state. */
+  cohere?: CohereTranscribeDeviceState
 }
 
 const GIB = 1024 ** 3

@@ -10,10 +10,20 @@
  * once sign-in completes, fails, or is cancelled.
  */
 
+export interface SsoOverlayBounds {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
 export interface SsoOverlayWindow {
   isDestroyed(): boolean
   isAlwaysOnTop?(): boolean
+  getBounds?(): SsoOverlayBounds
+  setBounds?(bounds: SsoOverlayBounds, animate?: boolean): void
   setAlwaysOnTop(flag: boolean, level?: 'screen-saver' | 'floating' | 'normal', relativeLevel?: number): void
+  moveTop?(): void
   blur(): void
   show(): void
   focus(): void
@@ -34,6 +44,7 @@ export function createSsoOverlayHandoff(
 ): SsoBrowserHandoff {
   let yielded = false
   let wasPinned = true
+  let savedBounds: SsoOverlayBounds | null = null
   return {
     beforeOpenBrowser() {
       const w = getWindow()
@@ -41,6 +52,7 @@ export function createSsoOverlayHandoff(
       yielded = true
       try {
         wasPinned = typeof w.isAlwaysOnTop === 'function' ? w.isAlwaysOnTop() : true
+        savedBounds = typeof w.getBounds === 'function' ? { ...w.getBounds() } : null
         if (wasPinned) w.setAlwaysOnTop(false)
         w.blur()
       } catch {
@@ -53,11 +65,17 @@ export function createSsoOverlayHandoff(
       const w = getWindow()
       if (!w || w.isDestroyed()) return
       try {
-        if (wasPinned) w.setAlwaysOnTop(true, 'screen-saver', relativeLevel)
+        if (wasPinned) {
+          w.setAlwaysOnTop(true, 'screen-saver', relativeLevel)
+          if (savedBounds) w.setBounds?.(savedBounds, false)
+          w.moveTop?.()
+        }
         w.show()
         w.focus()
       } catch {
         /* best-effort window restore */
+      } finally {
+        savedBounds = null
       }
     }
   }

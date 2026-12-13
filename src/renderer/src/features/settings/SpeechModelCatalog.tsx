@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { COHERE_TRANSCRIBE_2_NANO_SPEC, COHERE_TRANSCRIBE_MODEL_ID } from '@shared/cohere-transcribe'
 import type { PublicSettings } from '@shared/ipc'
 import {
   SUPERWHISPER_S1_MINI_SPEC,
@@ -15,13 +16,16 @@ import {
 import { isWindows } from '../../lib/keys'
 
 export type SpeechCatalogSettings = Pick<PublicSettings, 'asrEngine' | 'asrQuality' | 'managedKeys'> &
-  Partial<Pick<PublicSettings, 'localLlm'>>
+  Partial<Pick<PublicSettings, 'localLlm' | 'asrLocalModel'>>
+
+type EngineCardId = SpeechEngineOption | typeof COHERE_TRANSCRIBE_MODEL_ID
 
 interface EngineCardDef {
-  id: SpeechEngineOption
+  id: EngineCardId
   title: string
   meta: string
   desc: string
+  badge?: string
   disabled?: boolean
 }
 
@@ -75,15 +79,9 @@ export function buildSpeechHardwareDefaults(input: {
   const recommendedAudioModel = voxtralEligible ? 'mistral-voxtral-4b' : 'superwhisper-s1-mini'
   const coreLabel = safeCores === 1 ? '1 core' : `${safeCores} cores`
   const tierLabel =
-    profile.hardwareClass === 'high-end'
-      ? 'High-spec'
-      : profile.hardwareClass === 'balanced'
-        ? 'Balanced'
-        : 'Compact'
+    profile.hardwareClass === 'high-end' ? 'High-spec' : profile.hardwareClass === 'balanced' ? 'Balanced' : 'Compact'
   const defaultAudioLabel =
-    recommendedAudioModel === 'mistral-voxtral-4b'
-      ? 'Mistral Voxtral Realtime 4B'
-      : 'Superwhisper S1-mini'
+    recommendedAudioModel === 'mistral-voxtral-4b' ? 'Mistral Voxtral Realtime 4B' : 'Superwhisper S1-mini'
   return {
     recommendedEngine: profile.recommendedEngine,
     recommendedAudioModel,
@@ -144,7 +142,15 @@ export function SpeechModelCatalog({
         recommendedTierId: tierState?.recommendedTierId,
         voxtralEligible: tierState?.voxtral?.eligible
       }),
-    [ramGB, cpuCores, platformWindows, tierState?.platform, tierState?.arch, tierState?.recommendedTierId, tierState?.voxtral?.eligible]
+    [
+      ramGB,
+      cpuCores,
+      platformWindows,
+      tierState?.platform,
+      tierState?.arch,
+      tierState?.recommendedTierId,
+      tierState?.voxtral?.eligible
+    ]
   )
 
   const whisperTierSpec = tierState
@@ -155,6 +161,9 @@ export function SpeechModelCatalog({
   const engineLocked = settings.managedKeys.includes('asrEngine')
   const localModelLocked = settings.managedKeys.includes('localLlm')
   const currentLocalModelId = settings.localLlm?.modelId ?? hw.recommendedAudioModel
+  const cohereSelected = settings.asrEngine === 'whisper' && settings.asrLocalModel === COHERE_TRANSCRIBE_MODEL_ID
+  const cohereSize = formatWhisperTierSize(COHERE_TRANSCRIBE_2_NANO_SPEC.totalBytes)
+  const cohereReady = tierState?.cohere?.ready === true
 
   const engineCards: EngineCardDef[] = [
     {
@@ -162,6 +171,15 @@ export function SpeechModelCatalog({
       title: 'Parakeet TDT v3',
       meta: '25 European languages · Fast',
       desc: 'Ultra-fast local speech engine that follows mid-sentence language switches.'
+    },
+    {
+      id: COHERE_TRANSCRIBE_MODEL_ID,
+      title: COHERE_TRANSCRIBE_2_NANO_SPEC.label,
+      meta: `14 languages · ${cohereSize} · Fast · Apache-2.0`,
+      badge: 'Main · Compact',
+      desc: cohereReady
+        ? 'Installed offline for live meetings, Speak to Text, and imported recordings with punctuation.'
+        : 'Small, high-accuracy Cohere speech model (518 MB) for fast local live transcription and Speak to Text.'
     },
     {
       id: 'whisper',
@@ -182,6 +200,15 @@ export function SpeechModelCatalog({
       disabled: platformWindows
     }
   ]
+
+  const selectEngineCard = (cardId: EngineCardId): void => {
+    if (engineLocked) return
+    if (cardId === COHERE_TRANSCRIBE_MODEL_ID) {
+      patch({ asrEngine: 'whisper', asrLocalModel: COHERE_TRANSCRIBE_MODEL_ID })
+      return
+    }
+    patch({ asrEngine: cardId, asrLocalModel: 'default' })
+  }
 
   const voxtralReady = tierState?.voxtral?.ready === true
   const voxtralEligible = tierState?.voxtral ? tierState.voxtral.eligible : hw.voxtralEligible
@@ -219,11 +246,14 @@ export function SpeechModelCatalog({
   }
 
   const isUsingHardwareDefault =
-    settings.asrEngine === hw.recommendedEngine && currentLocalModelId === hw.recommendedAudioModel
+    settings.asrEngine === hw.recommendedEngine && !cohereSelected && currentLocalModelId === hw.recommendedAudioModel
 
   const applyHardwareDefault = (): void => {
     const next: Partial<PublicSettings> = {}
-    if (!engineLocked) next.asrEngine = hw.recommendedEngine
+    if (!engineLocked) {
+      next.asrEngine = hw.recommendedEngine
+      next.asrLocalModel = 'default'
+    }
     if (!localModelLocked) {
       const current = settings.localLlm ?? {
         enabled: true,
@@ -265,8 +295,11 @@ export function SpeechModelCatalog({
         </span>
         <div className="flex flex-col gap-1.5">
           {engineCards.map((card) => {
-            const active = settings.asrEngine === card.id
-            const recommended = hw.recommendedEngine === card.id
+            const active =
+              card.id === COHERE_TRANSCRIBE_MODEL_ID
+                ? cohereSelected
+                : settings.asrEngine === card.id && !cohereSelected
+            const recommended = card.id !== COHERE_TRANSCRIBE_MODEL_ID && hw.recommendedEngine === card.id
             const disabled = engineLocked || card.disabled === true
             return (
               <button
@@ -275,7 +308,7 @@ export function SpeechModelCatalog({
                 data-speech-engine-option={card.id}
                 aria-pressed={active}
                 disabled={disabled}
-                onClick={() => patch({ asrEngine: card.id })}
+                onClick={() => selectEngineCard(card.id)}
                 className={[
                   'no-drag cl-focus flex w-full flex-col gap-0.5 rounded-[10px] border px-3 py-2 text-left transition-colors',
                   active
@@ -290,6 +323,11 @@ export function SpeechModelCatalog({
                     <span className="text-[11px] font-normal text-[color:var(--cl-muted-foreground)]">{card.meta}</span>
                   </span>
                   <span className="flex items-center gap-1.5">
+                    {card.badge && (
+                      <span className="rounded-full bg-[var(--cl-muted-30)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-foreground)]">
+                        {card.badge}
+                      </span>
+                    )}
                     {recommended && (
                       <span className="rounded-full bg-[var(--cl-muted-30)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-foreground)]">
                         Device default
@@ -309,7 +347,11 @@ export function SpeechModelCatalog({
         </div>
       </div>
 
-      <div className="flex flex-col gap-1.5 border-t border-[var(--cl-border)]/70 pt-2.5" role="group" aria-label="On-device audio models">
+      <div
+        className="flex flex-col gap-1.5 border-t border-[var(--cl-border)]/70 pt-2.5"
+        role="group"
+        aria-label="On-device audio models"
+      >
         <span className="text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
           On-device Audio AI &amp; cleanup model
         </span>
@@ -336,7 +378,9 @@ export function SpeechModelCatalog({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="flex flex-wrap items-center gap-1.5 text-[12px] font-medium text-[color:var(--cl-foreground)]">
                     {card.title}
-                    <span className="text-[11px] font-normal text-[color:var(--cl-muted-foreground)]">{card.sizeLabel}</span>
+                    <span className="text-[11px] font-normal text-[color:var(--cl-muted-foreground)]">
+                      {card.sizeLabel}
+                    </span>
                   </span>
                   <span className="flex items-center gap-1.5">
                     {card.recommended && (
