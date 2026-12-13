@@ -2,6 +2,7 @@ import type { PublicSettings } from '@shared/ipc'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { resolveSpeechSlot, speechSlotPatchForManaged } from '@shared/speech-slot'
 import { Info } from 'lucide-react'
+import { isWindows } from '../../lib/keys'
 import { FieldHint } from '../../components/ui'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { ctl } from '../../ui/ctl'
@@ -11,12 +12,29 @@ type SlotSettings = Pick<
   'asrEngine' | 'brokerSpeech' | 'managedKeys' | 'enterpriseLive' | 'cloudSttProvider'
 >
 
-const HINT =
-  'Local keeps audio on this Mac with Parakeet v3. Cloud sends it to Nova-3 after you agree in the consent dialog. ' +
-  'The key stays in the existing credential store and is never written into settings. If the network or sign-in ' +
-  'fails, Listen continues on Parakeet and keeps the audio already captured.'
+function localEngineOptionLabel(engine: PublicSettings['asrEngine']): string {
+  switch (engine) {
+    case 'cohere':
+      return 'Local · Cohere Transcribe 2'
+    case 'whisper':
+      return 'Local · Whisper'
+    case 'apple':
+      return 'Local · Apple Speech'
+    default:
+      return 'Local · Parakeet v3'
+  }
+}
 
-/** One control: Local (Parakeet v3) or Cloud (Nova-3). Organization cloud-only profiles keep their own source. */
+function speechSlotHint(windows: boolean): string {
+  const device = windows ? 'this PC' : 'this Mac'
+  return (
+    `Local keeps audio on ${device} with your selected on-device engine. Cloud sends it to Nova-3 after you agree in the consent dialog. ` +
+    'The key stays in the existing credential store and is never written into settings. If the network or sign-in ' +
+    'fails, Listen continues on your on-device engine and keeps the audio already captured.'
+  )
+}
+
+/** One control: Local (active on-device engine) or Cloud (Nova-3). Organization cloud-only profiles keep their own source. */
 export function SpeechSlotControl({
   settings,
   patch
@@ -36,7 +54,7 @@ export function SpeechSlotControl({
     <div className="flex flex-col gap-1.5 px-1 py-1">
       <label className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
         Transcription source
-        <FieldHint text={HINT}>
+        <FieldHint text={speechSlotHint(isWindows)}>
           <Info size={12} className="shrink-0 text-[color:var(--cl-muted-foreground)]" />
         </FieldHint>
         <ManagedChip keys={settings.managedKeys} k="brokerSpeech" />
@@ -56,7 +74,7 @@ export function SpeechSlotControl({
             Saved hosted route
           </option>
         ) : null}
-        <option value="local">Local · Parakeet v3</option>
+        <option value="local">{localEngineOptionLabel(settings.asrEngine)}</option>
         <option value="cloud">Cloud · Nova-3</option>
       </select>
       {otherHosted ? (

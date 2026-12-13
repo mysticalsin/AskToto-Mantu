@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Link, useSearchParams } from 'react-router-dom'
-import type { Commitment, DashboardData, GraphNode, Grounding } from '../types/data'
+import type { Commitment, DashboardData, GraphNode, Grounding, MeetingRef } from '../types/data'
+import type { CallInsight } from '../lib/opportunity/types'
 import {
   bandColor,
   bandLabel,
@@ -19,6 +20,9 @@ import { AcceptSuggestion } from '../components/AcceptSuggestion'
 import { DealIntelligence } from '../components/opportunity/DealIntelligence'
 import { PortfolioPatterns } from '../components/opportunity/PortfolioPatterns'
 
+const EMPTY_CALLS: readonly CallInsight[] = []
+const EMPTY_MEETINGS: MeetingRef[] = []
+
 interface Props {
   data: DashboardData
 }
@@ -26,10 +30,10 @@ interface Props {
 // Internal-only calls (prep, dry-runs, debriefs) are deliberately never graded as if they were client
 // interactions — 'not-applicable' is a real, expected value, not a missing one.
 const gradeColor: Record<string, string> = {
-  good: '#35c98f',
-  mixed: '#e0a836',
-  concerning: '#e05a6b',
-  'not-applicable': '#4a4a5e',
+  good: 'var(--color-band-positive)',
+  mixed: 'var(--color-band-stalled)',
+  concerning: 'var(--color-band-negative)',
+  'not-applicable': 'rgba(255,255,255,0.28)',
 }
 const gradeGlyph: Record<string, string> = {
   good: '✓',
@@ -100,27 +104,79 @@ function dealRisk(commitments: Commitment[], node: GraphNode | undefined): DealR
   return { score, reasons }
 }
 
-export function DealView({ data }: Props) {
+export const DealView = memo(function DealView({ data }: Props) {
   const [params, setParams] = useSearchParams()
   const bidParam = params.get('bid')
   const [selected, setSelected] = useState(bidParam ?? data.deals[0]?.bid_id ?? '')
+  const now = Math.floor(Date.now() / 60_000) * 60_000
+  const calls = data.calls ?? EMPTY_CALLS
 
   useEffect(() => {
-    if (bidParam && bidParam !== selected) setSelected(bidParam)
+    if (bidParam && bidParam !== selected) {
+      setSelected(bidParam)
+    } else if (
+      !bidParam &&
+      (!selected || !data.deals.some((d) => d.bid_id === selected || slug(d.display_name) === selected)) &&
+      data.deals.length > 0
+    ) {
+      setSelected(data.deals[0].bid_id)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bidParam])
+  }, [bidParam, data.deals])
 
   const deal = useMemo(
-    () => data.deals.find((d) => d.bid_id === selected),
+    () => data.deals.find((d) => d.bid_id === selected || slug(d.display_name) === selected),
     [data.deals, selected],
   )
 
   // Real node ids from the same graph the Relationships tab renders — a mention only becomes a link
-  // when a matching node genuinely exists.
-  const graphNodeIds = useMemo(
-    () => new Set(data.account_graph.nodes.map((n) => n.id)),
-    [data.account_graph.nodes],
-  )
+  // when a matching node genuinely exists. Also map display-name slugs to canonical node ids so
+  // renamed accounts and people stay linkable.
+  const { graphNodeIds, accountNodeByKey, personNodeByKey } = useMemo(() => {
+    const ids = new Set(data.account_graph.nodes.map((n) => n.id))
+    const accMap = new Map<string, string>()
+    const pplMap = new Map<string, string>()
+    for (const a of data.accounts) {
+      const id = `account:${a.slug}`
+      accMap.set(a.slug, id)
+      const ns = slug(a.name)
+      if (ns && !accMap.has(ns)) accMap.set(ns, id)
+    }
+    for (const p of data.people) {
+      const id = `person:${p.slug}`
+      pplMap.set(p.slug, id)
+      const ns = slug(p.name)
+      if (ns && !pplMap.has(ns)) pplMap.set(ns, id)
+    }
+    for (const n of data.account_graph.nodes) {
+      if (n.type === 'account') {
+        const bare = n.id.replace(/^account:/, '')
+        if (!accMap.has(bare)) accMap.set(bare, n.id)
+        const ls = slug(n.label)
+        if (ls && !accMap.has(ls)) accMap.set(ls, n.id)
+      } else if (n.type === 'person') {
+        const bare = n.id.replace(/^person:/, '')
+        if (!pplMap.has(bare)) pplMap.set(bare, n.id)
+        const ls = slug(n.label)
+        if (ls && !pplMap.has(ls)) pplMap.set(ls, n.id)
+      }
+    }
+    return { graphNodeIds: ids, accountNodeByKey: accMap, personNodeByKey: pplMap }
+  }, [data.account_graph.nodes, data.accounts, data.people])
+
+  const resolveAccountNodeId = (name: string | null | undefined): string | null => {
+    const trimmed = name?.trim()
+    if (!trimmed) return null
+    const s = slug(trimmed)
+    return accountNodeByKey.get(s) ?? accountNodeId(trimmed)
+  }
+
+  const resolvePersonNodeId = (name: string | null | undefined): string | null => {
+    const trimmed = name?.trim()
+    if (!trimmed || MENTION_SENTINELS.has(trimmed.toLowerCase())) return null
+    const s = slug(trimmed)
+    return personNodeByKey.get(s) ?? personNodeId(trimmed)
+  }
 
   // Chip picker, risk-first: join each deal to its own account_graph node (by type + bid_id) for the
   // relationship-health signals, score it alongside its broken-commitment count, and put the deal that
@@ -182,7 +238,7 @@ export function DealView({ data }: Props) {
     return (b.date ?? '').localeCompare(a.date ?? '')
   })
 
-  const accountLinkId = accountNodeId(deal.account)
+  const accountLinkId = resolveAccountNodeId(deal.account)
   const accountIsLinkable = accountLinkId !== null && graphNodeIds.has(accountLinkId)
 
   return (
@@ -192,7 +248,7 @@ export function DealView({ data }: Props) {
         Per-deal psychology claims and call-grade timeline.
       </p>
 
-      <PortfolioPatterns deals={data.deals} calls={data.calls ?? []} accounts={data.accounts} />
+      <PortfolioPatterns deals={data.deals} calls={calls} accounts={data.accounts} />
 
       <div className="mt-6 flex flex-wrap gap-2">
         {rankedDeals.map(({ deal: d, risk }) => (
@@ -350,7 +406,7 @@ export function DealView({ data }: Props) {
               <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-white/60">
                 Meeting history
               </h3>
-              <Timeline meetings={deal.meetings ?? []} emptyText="No meetings mapped to this deal yet." />
+              <Timeline meetings={deal.meetings ?? EMPTY_MEETINGS} emptyText="No meetings mapped to this deal yet." />
             </div>
 
             <div className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-5">
@@ -365,7 +421,7 @@ export function DealView({ data }: Props) {
               </div>
               <div className="space-y-3">
                 {sortedCommitments.map((c, i) => {
-                  const byId = personNodeId(c.by)
+                  const byId = resolvePersonNodeId(c.by)
                   const byIsLinkable = byId !== null && graphNodeIds.has(byId)
                   return (
                     <div
@@ -455,14 +511,14 @@ export function DealView({ data }: Props) {
 
           <div className="lg:col-span-2">
             <div className="mb-6">
-              <DealIntelligence deal={deal} calls={data.calls ?? []} now={Date.now()} />
+              <DealIntelligence deal={deal} calls={calls} now={now} />
             </div>
             <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-white/60">
               Psychology claims ({deal.claims.length})
             </h3>
             <div className="space-y-3">
               {deal.claims.map((claim, i) => {
-                const raisedById = personNodeId(claim.raised_by)
+                const raisedById = resolvePersonNodeId(claim.raised_by)
                 const raisedByIsLinkable = raisedById !== null && graphNodeIds.has(raisedById)
                 return (
                   <motion.div
@@ -520,7 +576,7 @@ export function DealView({ data }: Props) {
       </AnimatePresence>
     </div>
   )
-}
+})
 
 function Row({
   label,

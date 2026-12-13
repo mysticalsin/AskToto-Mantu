@@ -38,7 +38,10 @@ const rows = text
   .split(/\r?\n/)
   .filter((line) => /^\|\s*MQA-\d{3}\s*\|/.test(line))
   .map((line, i) => {
-    const cells = line.split('|').slice(1, -1).map((c) => c.trim())
+    const cells = line
+      .split('|')
+      .slice(1, -1)
+      .map((c) => c.trim())
     return { line, lineNo: i, cells }
   })
 
@@ -47,7 +50,7 @@ if (!rows.length) {
   process.exit(1)
 }
 
-const COL = { id: 0, title: 1, workflow: 2, severity: 3, status: 4, test: 5 }
+const COL = { id: 0, title: 1, workflow: 2, severity: 3, status: 4, test: 5, repro: 6 }
 const seenIds = new Map()
 const seenTitles = new Map()
 const numbers = []
@@ -60,7 +63,9 @@ for (const row of rows) {
   const testCell = cells[COL.test] ?? ''
 
   if (cells.length < 6) {
-    problems.push(`${id || row.line.slice(0, 40)}: row has ${cells.length} columns, expected at least 6 (id|title|workflow|severity|status|test).`)
+    problems.push(
+      `${id || row.line.slice(0, 40)}: row has ${cells.length} columns, expected at least 6 (id|title|workflow|severity|status|test).`
+    )
     continue
   }
 
@@ -76,7 +81,9 @@ for (const row of rows) {
 
   const titleKey = title.toLowerCase().replace(/\s+/g, ' ').trim()
   if (titleKey && seenTitles.has(titleKey)) {
-    problems.push(`${id} duplicates the title of ${seenTitles.get(titleKey)} — mark one DUPLICATE instead of tracking it twice.`)
+    problems.push(
+      `${id} duplicates the title of ${seenTitles.get(titleKey)} — mark one DUPLICATE instead of tracking it twice.`
+    )
   } else if (titleKey) {
     seenTitles.set(titleKey, id)
   }
@@ -94,7 +101,9 @@ for (const row of rows) {
       .filter((p) => /\.(test|spec)\.(ts|tsx|mts|mjs|js)$/.test(p))
 
     if (!paths.length) {
-      problems.push(`${id} is FIXED but names no regression test. A fix without a test that cites ${id} can regress silently — that is exactly what this ledger exists to prevent.`)
+      problems.push(
+        `${id} is FIXED but names no regression test. A fix without a test that cites ${id} can regress silently — that is exactly what this ledger exists to prevent.`
+      )
       continue
     }
     for (const rel of paths) {
@@ -105,7 +114,9 @@ for (const row of rows) {
       }
       const body = readFileSync(abs, 'utf8')
       if (!body.includes(id)) {
-        problems.push(`${id}: "${rel}" exists but never mentions ${id}. Cite the bug id in the test name or a comment so a future failure points back to this ledger entry.`)
+        problems.push(
+          `${id}: "${rel}" exists but never mentions ${id}. Cite the bug id in the test name or a comment so a future failure points back to this ledger entry.`
+        )
       }
     }
   }
@@ -113,7 +124,9 @@ for (const row of rows) {
   if (status === 'OPEN') {
     const repro = (cells[COL.repro] ?? '').trim()
     if (!repro && !text.includes(`### ${id}`)) {
-      warn.push(`${id} is OPEN with no repro cell and no "### ${id}" detail section — it will be hard for anyone else to act on.`)
+      warn.push(
+        `${id} is OPEN with no repro cell and no "### ${id}" detail section — it will be hard for anyone else to act on.`
+      )
     }
   }
 }
@@ -126,7 +139,9 @@ for (let i = 1; i < sorted.length; i++) {
   if (sorted[i] !== sorted[i - 1] + 1) {
     const missing = []
     for (let n = sorted[i - 1] + 1; n < sorted[i]; n++) missing.push(`MQA-${String(n).padStart(3, '0')}`)
-    warn.push(`gap in ids: ${missing.join(', ')} — if those were resolved, mark them WONTFIX/DUPLICATE instead of deleting the row.`)
+    warn.push(
+      `gap in ids: ${missing.join(', ')} — if those were resolved, mark them WONTFIX/DUPLICATE instead of deleting the row.`
+    )
   }
 }
 
@@ -141,4 +156,6 @@ if (problems.length) {
   process.exit(1)
 }
 
-console.log(`[check:bugs] OK — ${rows.length} tracked (${fixedCount} FIXED each pinned by a regression test that cites its id, ${openCount} OPEN).`)
+console.log(
+  `[check:bugs] OK — ${rows.length} tracked (${fixedCount} FIXED each pinned by a regression test that cites its id, ${openCount} OPEN).`
+)

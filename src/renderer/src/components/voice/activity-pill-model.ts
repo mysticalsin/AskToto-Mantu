@@ -14,6 +14,8 @@ export interface DictationStatusInput {
   readonly enabled: boolean
   /** Main's push order; a new revision of the same terminal state is a new occurrence. */
   readonly revision?: number
+  /** True when the dedicated standalone dictation HUD owns the live visual indicator. */
+  readonly standaloneHud?: boolean
 }
 
 export interface ConversationStatusInput {
@@ -78,7 +80,7 @@ function occurrenceId(view: PillContent, inputs: ActivityInputs): string {
 }
 
 function dictationView(d: DictationStatusInput | null | undefined): PillContent | null {
-  if (!d?.enabled) return null
+  if (!d?.enabled || d.standaloneHud === true) return null
   const base = { source: 'dictation' as const, key: `dictation:${d.state}`, action: null }
   switch (d.state) {
     case 'starting':

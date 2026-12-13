@@ -13,6 +13,7 @@
 import { BrowserWindow } from 'electron'
 import { windowPolicy } from '@shared/window-layering'
 import { devToolsEnabled } from '../dev-env'
+import { pinWindowOnAllWorkspaces } from '../overlay-workspace-pinning'
 
 export interface ConnectorConfirmWindowOptions {
   preload: string
@@ -64,6 +65,7 @@ export function createConnectorConfirmWindow(opts: ConnectorConfirmWindowOptions
   })
   // Above the coach. Same screen-saver level, higher relativeLevel (layering matrix, R038, T1131-024).
   win.setAlwaysOnTop(true, 'screen-saver', windowPolicy('connector-confirm').relativeLevel ?? 0)
+  if (process.platform === 'darwin') pinWindowOnAllWorkspaces(win, 'darwin')
   // Hide from screen capture: the one setting every visible Métis window follows (R038).
   win.setContentProtection(opts.contentProtection)
   const contents = win.webContents

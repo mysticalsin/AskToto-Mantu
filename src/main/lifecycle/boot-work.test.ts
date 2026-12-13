@@ -211,6 +211,13 @@ describe('boot wiring in index.ts (M2-0518)', () => {
   // boot child process or fs/crypto job must sit inside a job handed to bootWork.run.
   const indexPath = join(__dirname, '..', 'index.ts')
   const indexSource = ts.createSourceFile(indexPath, readFileSync(indexPath, 'utf8'), ts.ScriptTarget.Latest, true)
+  const postWindowPath = join(__dirname, 'boot-post-window.ts')
+  const postWindowSource = ts.createSourceFile(
+    postWindowPath,
+    readFileSync(postWindowPath, 'utf8'),
+    ts.ScriptTarget.Latest,
+    true
+  )
 
   const findAll = (root: ts.Node, match: (node: ts.Node) => boolean): ts.Node[] => {
     const found: ts.Node[] = []
@@ -221,18 +228,19 @@ describe('boot wiring in index.ts (M2-0518)', () => {
     visit(root)
     return found
   }
-  const isCallTo = (node: ts.Node, callee: string): node is ts.CallExpression =>
-    ts.isCallExpression(node) && node.expression.getText(indexSource).replace(/\s+/g, '') === callee.replace(/\s+/g, '')
+  const isCallToIn = (sourceFile: ts.SourceFile, node: ts.Node, callee: string): node is ts.CallExpression =>
+    ts.isCallExpression(node) && node.expression.getText(sourceFile).replace(/\s+/g, '') === callee.replace(/\s+/g, '')
+  const isCallTo = (node: ts.Node, callee: string): node is ts.CallExpression => isCallToIn(indexSource, node, callee)
 
   const whenReady = findAll(indexSource, (node) => isCallTo(node, 'app.whenReady().then')) as ts.CallExpression[]
   const bootCallback = whenReady[0]?.arguments[0]
 
   /** True when `node` is, or sits inside, the job argument of a bootWork.run call (or a periodic setInterval re-run). */
-  const insideBootJob = (node: ts.Node): boolean => {
-    for (let current: ts.Node = node; current !== bootCallback && current.parent; current = current.parent) {
+  const insideBootJob = (sourceFile: ts.SourceFile, stopAt: ts.Node, node: ts.Node): boolean => {
+    for (let current: ts.Node = node; current !== stopAt && current.parent; current = current.parent) {
       const parent = current.parent
-      if (isCallTo(parent, 'bootWork.run') && parent.arguments[1] === current) return true
-      if (isCallTo(parent, 'setInterval')) return true
+      if (isCallToIn(sourceFile, parent, 'bootWork.run') && parent.arguments[1] === current) return true
+      if (isCallToIn(sourceFile, parent, 'setInterval')) return true
     }
     return false
   }
@@ -252,18 +260,32 @@ describe('boot wiring in index.ts (M2-0518)', () => {
   ])('starts %s at launch only through the boot-work queue', (name) => {
     expect(whenReady).toHaveLength(1)
     expect(bootCallback).toBeDefined()
-    const references = findAll(
-      bootCallback!,
-      (node) =>
-        ts.isIdentifier(node) &&
-        node.text === name &&
-        !(ts.isVariableDeclaration(node.parent) && node.parent.name === node) &&
-        !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)
-    )
+    const matchIdentifier = (node: ts.Node): boolean =>
+      ts.isIdentifier(node) &&
+      node.text === name &&
+      !ts.isImportSpecifier(node.parent) &&
+      !(ts.isVariableDeclaration(node.parent) && node.parent.name === node) &&
+      !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)
+    const indexRefs = findAll(bootCallback!, matchIdentifier).map((node) => ({
+      sourceFile: indexSource,
+      stopAt: bootCallback!,
+      label: 'index.ts',
+      node
+    }))
+    const postWindowRefs = findAll(postWindowSource, matchIdentifier).map((node) => ({
+      sourceFile: postWindowSource,
+      stopAt: postWindowSource,
+      label: 'boot-post-window.ts',
+      node
+    }))
+    const references = [...indexRefs, ...postWindowRefs]
     expect(references.length, `${name} is never started at launch`).toBeGreaterThan(0)
-    for (const reference of references) {
-      const { line } = indexSource.getLineAndCharacterOfPosition(reference.getStart(indexSource))
-      expect(insideBootJob(reference), `index.ts:${line + 1} starts ${name} outside bootWork.run`).toBe(true)
+    for (const ref of references) {
+      const { line } = ref.sourceFile.getLineAndCharacterOfPosition(ref.node.getStart(ref.sourceFile))
+      expect(
+        insideBootJob(ref.sourceFile, ref.stopAt, ref.node),
+        `${ref.label}:${line + 1} starts ${name} outside bootWork.run`
+      ).toBe(true)
     }
   })
 

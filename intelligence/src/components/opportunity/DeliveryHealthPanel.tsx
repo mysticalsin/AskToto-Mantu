@@ -1,5 +1,6 @@
-import { useMemo } from 'react'
+import { memo, useMemo } from 'react'
 import { deliveryHealth, type DeliveryStatus } from '../../lib/opportunity/deliveryHealth'
+import { slug } from '../../lib/slug'
 import type { CallInsight } from '../../lib/opportunity/types'
 import { CoverageNote, EmptyNote, EvidenceLine, Pill, SectionTitle } from './parts'
 import { card } from './style'
@@ -14,9 +15,33 @@ const STATUS: Record<DeliveryStatus, { tone: 'good' | 'warn' | 'bad' | 'neutral'
 const KIND: Record<string, string> = { escalation: 'Escalation', satisfaction: 'Satisfaction', scope_change: 'Scope change', risk: 'Risk', praise: 'Praise' }
 
 /** Delivery health of one account, from its analysed delivery calls. Customer context only, never people. */
-export function DeliveryHealthPanel({ accountSlug, calls }: { accountSlug: string; calls: readonly CallInsight[] }) {
-  const h = useMemo(() => deliveryHealth(accountSlug, calls), [accountSlug, calls])
-  const mine = calls.filter((c) => c.category === 'delivery')
+export const DeliveryHealthPanel = memo(function DeliveryHealthPanel({
+  accountSlug,
+  accountName,
+  accountMeetingFiles,
+  calls
+}: {
+  accountSlug: string
+  accountName?: string
+  accountMeetingFiles?: ReadonlySet<string>
+  calls: readonly CallInsight[]
+}) {
+  const accountNameSlug = accountName ? slug(accountName) : ''
+  const mine = useMemo(() => {
+    const matched: CallInsight[] = []
+    for (const c of calls) {
+      if (c.category !== 'delivery') continue
+      const cSlug = c.account ? slug(c.account) : ''
+      const matches =
+        (cSlug !== '' && (cSlug === accountSlug || (accountNameSlug !== '' && cSlug === accountNameSlug))) ||
+        (accountMeetingFiles !== undefined && accountMeetingFiles.has(c.file))
+      if (matches) {
+        matched.push(cSlug === accountSlug ? c : { ...c, account: accountSlug })
+      }
+    }
+    return matched
+  }, [accountSlug, accountNameSlug, accountMeetingFiles, calls])
+  const h = useMemo(() => deliveryHealth(accountSlug, mine), [accountSlug, mine])
   const s = STATUS[h.status]
   return (
     <div className={card} aria-label="Delivery health">
@@ -57,4 +82,4 @@ export function DeliveryHealthPanel({ accountSlug, calls }: { accountSlug: strin
       )}
     </div>
   )
-}
+})

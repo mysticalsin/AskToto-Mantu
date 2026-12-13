@@ -42,7 +42,7 @@ describe('onboarding user-facing copy — no em dash (U+2014)', () => {
     expect(source).toContain("scene === 'coach' ? ' onboard-root--coach'")
     expect(source).toContain('onBack={() => setScene(sceneBeforeReveal())}')
     expect(source).toContain('speech pack bridge missing')
-    expect(source).toContain('Promise.resolve().then')
+    expect(source).toMatch(/Promise\.resolve\(\)\s*\.then/)
     expect(source).toContain('window.toto?.speechPackState')
     expect(source).toContain("typeof read !== 'function'")
     expect(source).not.toMatch(/window\.toto\s*\.speechPackState\s*\(/)

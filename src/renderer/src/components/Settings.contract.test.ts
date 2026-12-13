@@ -283,20 +283,20 @@ describe('MQA-062 — CLI Integration verifies the real session when the panel o
   const block = (): string => blockAfter('const sessionCheckedRef = useRef(false)', 'const disconnectCli')
 
   it('probes through main, not by spawning a billed testCli from the renderer', () => {
-    expect(block()).toMatch(/window\.toto\.cliVerifySessions\(\)/)
+    expect(block()).toMatch(/window\.toto\.cliVerifySessions(?:\?\.)?\(\)/)
     expect(block()).not.toMatch(/cliTest/)
   })
 
   it('fires on open even with nothing connected: main connects a CLI that signed in since the last start', () => {
     expect(block()).not.toMatch(/if \(!cliConnected\['claude-cli'\]/)
-    expect(block()).toMatch(/window\.toto\.cliVerifySessions\(\)/)
+    expect(block()).toMatch(/window\.toto\.cliVerifySessions(?:\?\.)?\(\)/)
   })
 
   it('runs once per mount — the ref is set before the await, not after', () => {
     const body = block()
     expect(body).toMatch(/if \(sessionCheckedRef\.current\) return/)
     expect(body.indexOf('sessionCheckedRef.current = true')).toBeLessThan(
-      body.indexOf('window.toto.cliVerifySessions()')
+      body.search(/window\.toto\.cliVerifySessions(?:\?\.)?\(\)/)
     )
     expect(body).toMatch(/\}, \[\]\)/) // mount-only, like the Dust probe above it
   })
@@ -309,7 +309,7 @@ describe('CLI Integration copy — managed install, not npm i -g', () => {
     // The install requirement is a chip on the card now; the managed-install behaviour lives in the setup flow.
     expect(block).toMatch(/chip="Local install"/)
     expect(blockAfter('function CliIntegration(', '\n// FILE: features/settings/CalendarTab.tsx')).toMatch(
-      /cliVerifySessions\(\)/
+      /cliVerifySessions(?:\?\.)?\(\)/
     )
   })
 })
@@ -320,7 +320,7 @@ describe('Connect your AI: Settings hosts the one shared card', () => {
   it('keeps the real-session check and the disconnect, and drops the duplicate CLI notice', () => {
     const body = cli()
     expect(body).toMatch(/<AiConnectCard/)
-    expect(body).toMatch(/cliVerifySessions\(\)/)
+    expect(body).toMatch(/cliVerifySessions(?:\?\.)?\(\)/)
     expect(body).toMatch(/lastClickedCli/)
     expect(body).toMatch(/AI from your CLI/)
     expect(body).not.toMatch(/title="CLI Integration"/)

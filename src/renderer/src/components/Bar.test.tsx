@@ -354,9 +354,7 @@ describe('Bar has one Stop meeting control', () => {
     const paused = renderToStaticMarkup(<Bar {...props({ listening: true, paused: true })} />)
     expect(ariaLabels(paused).filter((label) => label === 'Stop meeting')).toHaveLength(1)
     expect(paused).toContain('aria-label="Recording paused"')
-    const pausedBusy = renderToStaticMarkup(
-      <Bar {...props({ listening: true, paused: true, busy: true })} />
-    )
+    const pausedBusy = renderToStaticMarkup(<Bar {...props({ listening: true, paused: true, busy: true })} />)
     expect(ariaLabels(pausedBusy).filter((label) => label === 'Stop meeting')).toHaveLength(1)
     expect(ariaLabels(pausedBusy).filter((label) => label === 'Stop')).toHaveLength(1)
     expect(pausedBusy).toContain('aria-label="Resume meeting"')
@@ -394,9 +392,7 @@ const CHIP_RULES: Record<string, string> = {
 }
 
 function chipCss(html: string): string {
-  const present = new Set(
-    [...html.matchAll(/class="([^"]*)"/g)].flatMap((match) => match[1].split(/\s+/))
-  )
+  const present = new Set([...html.matchAll(/class="([^"]*)"/g)].flatMap((match) => match[1].split(/\s+/)))
   return Object.entries(CHIP_RULES)
     .filter(([name]) => present.has(name))
     .map(([name, body]) => `.${name.replace(/\./g, '\\.')}{${body}}`)
@@ -405,14 +401,10 @@ function chipCss(html: string): string {
 
 describe('Quick action chips stay inside a 360px card', () => {
   it('the chip row is constrained to the card width', () => {
-    const html = renderToStaticMarkup(
-      <QuickActions onAction={() => undefined} rainbowRing={false} providerReady />
-    )
+    const html = renderToStaticMarkup(<QuickActions onAction={() => undefined} rainbowRing={false} providerReady />)
     const rows = [...html.matchAll(/<div class="([^"]*)"/g)].map((match) => match[1])
     const chipRow = rows.find((row) => row.includes('flex-wrap'))
-    expect(chipRow?.split(/\s+/)).toEqual(
-      expect.arrayContaining(['flex-wrap', 'w-full', 'min-w-0', 'max-w-full'])
-    )
+    expect(chipRow?.split(/\s+/)).toEqual(expect.arrayContaining(['flex-wrap', 'w-full', 'min-w-0', 'max-w-full']))
     const buttons = [...html.matchAll(/<button\b([^>]*)>/g)].map((match) => {
       return /class="([^"]*)"/.exec(match[1])?.[1] ?? ''
     })
@@ -529,5 +521,11 @@ describe('Bar speak-to-write mic button, report issue button, and centered ModeP
     expect(barSrc).toContain('-translate-x-1/2')
     expect(barSrc).toContain('max-w-[calc(100%-16px)]')
     expect(barSrc).toContain("style={{ left: '50%' }}")
+  })
+
+  it('wraps bar content in .aw-widget__content inside .aw-widget for clean orb morph choreography', () => {
+    const rendered = renderToStaticMarkup(<Bar {...props()} />)
+    expect(rendered).toContain('class="aw-widget__content"')
+    expect(rendered.indexOf('aw-widget w-full')).toBeLessThan(rendered.indexOf('aw-widget__content'))
   })
 })

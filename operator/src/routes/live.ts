@@ -4,7 +4,7 @@
  * and `GET /v1/admin/realtime/geo.json` back the Realtime page's people table and geo table; the old
  * `GET /v1/admin/realtime.geo.json` keeps working as an alias of its original shape.
  */
-import { buildDashboard, buildLiveSnapshot, ONLINE_MS } from '../dashboard'
+import { buildDashboard, buildLiveSnapshot, ONLINE_MS, sanitizeLiveSnapshotForViewer } from '../dashboard'
 import { isRealSeat } from '../fleet'
 import { json, noStoreHeaders } from '../http'
 import { sessionDurationMs } from '../sessions'
@@ -12,7 +12,7 @@ import type { GroupRow, IntegrationRow, IssuedLicenseRow, OperatorStore, SeatRow
 import { resolveTierAndEntitlements } from '../tiers'
 import { readOperatorSettings } from './settings-store'
 import { defineRoute } from './registry'
-import { cloudflareForDashboard, keyFlags, type AdminCtx } from './admin-ctx'
+import { keyFlags, type AdminCtx } from './admin-ctx'
 import { profileOf, safeCity } from './seat-view'
 
 const THIRTY_MIN_MS = 30 * 60 * 1000
@@ -36,7 +36,10 @@ function etagMatches(ifNoneMatch: string, etag: string): boolean {
 function liveJsonResponse(body: unknown, etag: string, status: 200 | 304 = 200): Response {
   const headers: Record<string, string> = { ...noStoreHeaders(), etag }
   if (status === 304) return new Response(null, { status, headers })
-  return new Response(JSON.stringify(body), { status, headers: { ...headers, 'content-type': 'application/json; charset=utf-8' } })
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...headers, 'content-type': 'application/json; charset=utf-8' }
+  })
 }
 
 export interface LiveSeatTableRow {
@@ -122,7 +125,14 @@ async function buildGeoTable(store: OperatorStore, now: number): Promise<GeoTabl
   const seatsById = new Map(seatsRaw.map((s) => [s.device_id, s]))
   const seats = seatsRaw.filter(isRealSeat).filter((s) => s.last_seen >= since && Boolean(s.country))
 
-  type Bucket = { country: string; city: string | null; seats: Set<string>; live: Set<string>; events: number; durations: number[] }
+  type Bucket = {
+    country: string
+    city: string | null
+    seats: Set<string>
+    live: Set<string>
+    events: number
+    durations: number[]
+  }
   const buckets = new Map<string, Bucket>()
   function bucketFor(country: string, city: string | null): Bucket {
     const key = `${country}\0${city ?? ''}`
@@ -280,15 +290,18 @@ export function registerLiveRoutes(): void {
     method: 'GET',
     pattern: '/v1/admin/live.json',
     auth: 'admin',
+    viewerAllowed: true,
     handler: async (request, ctx) => {
       const sinceParam = new URL(request.url).searchParams.get('since')
-      const since = sinceParam != null && sinceParam !== '' && Number.isFinite(Number(sinceParam)) ? Number(sinceParam) : undefined
+      const since =
+        sinceParam != null && sinceParam !== '' && Number.isFinite(Number(sinceParam)) ? Number(sinceParam) : undefined
       const { settingsVersion } = await readOperatorSettings(ctx.env.DB)
-      const snapshot = await buildLiveSnapshot(ctx.store, ctx.now, { since, settingsVersion })
+      const rawSnapshot = await buildLiveSnapshot(ctx.store, ctx.now, { since, settingsVersion })
+      const snapshot = ctx.role === 'viewer' ? sanitizeLiveSnapshotForViewer(rawSnapshot) : rawSnapshot
       const etag = `W/"${snapshot.generation}"`
       const ifNoneMatch = request.headers.get('if-none-match')
       if (ifNoneMatch && etagMatches(ifNoneMatch, etag)) return liveJsonResponse(null, etag, 304)
-      return liveJsonResponse({ ok: true, ...snapshot, serverNow: ctx.now }, etag)
+      return liveJsonResponse({ ok: true, role: ctx.role, ...snapshot, serverNow: ctx.now }, etag)
     }
   })
   defineRoute<AdminCtx>({
@@ -296,7 +309,27 @@ export function registerLiveRoutes(): void {
     pattern: '/v1/admin/realtime.geo.json',
     auth: 'admin',
     handler: async (_request, ctx) => {
-      const dash = await buildDashboard(ctx.store, ctx.email, ctx.now, keyFlags(ctx.env), await cloudflareForDashboard(ctx.store, ctx.env, ctx.opts, ctx.now))
+      const { values } = await readOperatorSettings(ctx.env.DB)
+      const dash = await buildDashboard(
+        ctx.store,
+        ctx.email,
+        ctx.now,
+        keyFlags(ctx.env),
+        undefined,
+        {
+          hourlyRate: values.hourlyRate,
+          currency: values.currency,
+          usdToCurrencyRate: values.usdToCurrencyRate,
+          replacedToolName: values.replacedToolName,
+          replacedToolMonthlyPerSeat: values.replacedToolMonthlyPerSeat,
+          targetAdoptionPct: values.targetAdoptionPct,
+          targetHabitualPct: values.targetHabitualPct,
+          dormantThresholdDays: values.dormantThresholdDays
+        },
+        undefined,
+        undefined,
+        { role: ctx.role, includeImpact: false }
+      )
       return json({ ok: true, geo: dash.geo, regions: dash.geoRegions })
     }
   })
@@ -317,8 +350,14 @@ export function registerLiveRoutes(): void {
     pattern: '/v1/admin/search.json',
     auth: 'admin',
     handler: async (request, ctx) => {
-      const limited = await ctx.store.hitRate(`admin-read-search:${ctx.email}`, ctx.now, SEARCH_RATE_WINDOW_MS, SEARCH_RATE_MAX)
-      if (limited) return json({ ok: false, error: 'rate limited', code: 'rate', retryAfterMs: SEARCH_RATE_WINDOW_MS }, 429)
+      const limited = await ctx.store.hitRate(
+        `admin-read-search:${ctx.email}`,
+        ctx.now,
+        SEARCH_RATE_WINDOW_MS,
+        SEARCH_RATE_MAX
+      )
+      if (limited)
+        return json({ ok: false, error: 'rate limited', code: 'rate', retryAfterMs: SEARCH_RATE_WINDOW_MS }, 429)
       const q = (new URL(request.url).searchParams.get('q') || '').trim().slice(0, SEARCH_QUERY_MAX_LENGTH)
       if (!q) return json({ ok: true, seats: [], licenses: [], groups: [], integrations: [] })
       const results = await buildSearchResults(ctx.store, q)

@@ -155,11 +155,19 @@ function encryptedProxyKeyRoute(store: string, secrets: string): boolean {
       compact(node.left) === 'blob' &&
       node.operatorToken.kind === ts.SyntaxKind.EqualsToken
   )
-  const writes = setter.statements.find((node): node is ts.TryStatement => ts.isTryStatement(node))?.tryBlock.statements
+  const atomicWriter = functionBody(source, 'writeSealedBlobAtomic')
+  const atomicNodes = atomicWriter ? nodes(atomicWriter) : []
+  const writes = (atomicWriter ?? setter).statements.find((node): node is ts.TryStatement => ts.isTryStatement(node))
+    ?.tryBlock.statements
+  const writesViaAtomic =
+    !!atomicWriter &&
+    writer.some((node) => ts.isCallExpression(node) && compact(node).startsWith('writeSealedBlobAtomic(p,blob,')) &&
+    atomicNodes.some((node) => ts.isVariableDeclaration(node) && compact(node) === 'tmp=`${p}.tmp`')
+  const writesInline = writer.some((node) => ts.isVariableDeclaration(node) && compact(node) === 'tmp=`${p}.tmp`')
   return (
     writer.some((node) => ts.isVariableDeclaration(node) && compact(node) === 'p=keyPath(provider)') &&
     writer.some((node) => ts.isVariableDeclaration(node) && compact(node) === 'trimmed=key.trim()') &&
-    writer.some((node) => ts.isVariableDeclaration(node) && compact(node) === 'tmp=`${p}.tmp`') &&
+    (writesViaAtomic || writesInline) &&
     assignments.length === 2 &&
     nodes(branch.thenStatement).some(
       (node) =>
@@ -311,7 +319,11 @@ describe('an unconfigured endpoint is a routing decision, never a silent redirec
     expect(ready).toMatch(/hasApiKey\(p\) \|\| funded\.includes\(p\)/)
     expect(ready).not.toMatch(/operatorVisionModel|PROVIDERS\[p\]\.vision/)
     expect(indexSource).not.toMatch(/OPERATOR_VISION_MODEL|operatorVisionModel/)
-    expect(Object.values(PROVIDERS).filter((def) => def.vision).map((def) => def.id)).toEqual([])
+    expect(
+      Object.values(PROVIDERS)
+        .filter((def) => def.vision)
+        .map((def) => def.id)
+    ).toEqual([])
     expect(indexSource).not.toMatch(/providerVisionOk/)
     expect(indexSource).toMatch(/settleScreenAsk\(req\)/)
     expect(sliceFrom('function publicSettings()', 'const screenAnswerReady =')).toMatch(

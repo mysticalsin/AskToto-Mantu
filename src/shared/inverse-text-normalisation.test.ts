@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatSpokenNumbers } from './inverse-text-normalisation'
+import { applyCustomSpokenRules, formatSpokenNumbers } from './inverse-text-normalisation'
 
 describe('inverse text normalisation: English', () => {
   it.each([
@@ -124,5 +124,61 @@ describe('transcriptDisplayText', () => {
     const { transcriptDisplayText } = await import('./inverse-text-normalisation')
     expect(transcriptDisplayText({ text: 'See you at ten thirty', lang: 'English' })).toBe('See you at 10:30')
     expect(transcriptDisplayText({ text: 'Ciao a tutti' })).toBe('Ciao a tutti')
+  })
+})
+
+describe('inverse text normalisation: fractions, ordinals, measurements, and custom spoken rules', () => {
+  it.each([
+    ['We finished three quarters of the deck', 'We finished 3/4 of the deck'],
+    ['Add one half cup of water', 'Add 1/2 cup of water'],
+    ['Almost two thirds agreed', 'Almost 2/3 agreed'],
+    ['About three-quarters done', 'About 3/4 done']
+  ])('normalises common fraction: %s', (input, expected) => {
+    expect(formatSpokenNumbers(input, 'English')).toBe(expected)
+  })
+
+  it.each([
+    ['This is the twenty first slide', 'This is the 21st slide'],
+    ['On the thirty-second floor', 'On the 32nd floor'],
+    ['The forty third edition', 'The 43rd edition'],
+    ['On March third we launch', 'On March 3rd we launch'],
+    ['The twentieth milestone', 'The 20th milestone']
+  ])('normalises ordinals: %s', (input, expected) => {
+    expect(formatSpokenNumbers(input, 'English')).toBe(expected)
+  })
+
+  it('does not rewrite bare prose ordinals like first or second', () => {
+    expect(formatSpokenNumbers('First, wait a second before sending', 'English')).toBe(
+      'First, wait a second before sending'
+    )
+  })
+
+  it.each([
+    ['We ran five kilometers today', 'We ran 5 km today'],
+    ['The file is ten megabytes large', 'The file is 10 MB large'],
+    ['Needs twenty five gigabytes free', 'Needs 25 GB free'],
+    ['Latency was two hundred milliseconds', 'Latency was 200 ms'],
+    ['Package weighs 2.5 kilograms', 'Package weighs 2.5 kg'],
+    ['Driving at sixty miles per hour', 'Driving at 60 mph']
+  ])('normalises simple measurements: %s', (input, expected) => {
+    expect(formatSpokenNumbers(input, 'English')).toBe(expected)
+  })
+
+  it('applies user-defined customSpokenRules safely on word boundaries and skips disabled rules and URLs', () => {
+    const rules = [
+      { id: 'r1', spoken: 'q four', written: 'Q4', enabled: true },
+      { id: 'r2', spoken: 'cat', written: 'CAT', enabled: true },
+      { id: 'r3', spoken: 'skip me', written: 'SKIPPED', enabled: false },
+      { id: 'r4', spoken: 'price', written: '$100', enabled: true }
+    ]
+    expect(
+      applyCustomSpokenRules('Our q four category has a cat, skip me, and price at https://q.four/cat', rules)
+    ).toBe('Our Q4 category has a CAT, skip me, and $100 at https://q.four/cat')
+
+    expect(
+      formatSpokenNumbers('q four target', 'German', {
+        customSpokenRules: [{ id: 'r1', spoken: 'q four', written: 'Q4', enabled: true }]
+      })
+    ).toBe('Q4 target')
   })
 })

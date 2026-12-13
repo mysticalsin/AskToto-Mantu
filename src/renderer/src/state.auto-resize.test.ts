@@ -202,4 +202,52 @@ describe('useAutoResize frame scheduling', () => {
       vi.useRealTimers()
     }
   })
+
+  it('skips resize IPC while data-settings-surface or data-morphing is active and resumes once cleared', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      let height = 800
+      const attrs = new Set<string>(['data-settings-surface'])
+      const el = {
+        getBoundingClientRect: () => ({ top: 0, bottom: height }),
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        getAttribute: () => 'settings:panel:idle:notx',
+        hasAttribute: (name: string) => attrs.has(name)
+      } as unknown as HTMLElement
+
+      const flushFrame = (): void => {
+        const entries = Array.from(frameCallbacks.entries())
+        frameCallbacks.clear()
+        for (const [, cb] of entries) cb(0)
+      }
+
+      const setRoot = useAutoResize()
+      setRoot(el)
+      flushFrame()
+      height = 824
+      ResizeObserverStub.instances[0].fire()
+      MutationObserverStub.instances[0].fire()
+      flushFrame()
+      expect(resize).not.toHaveBeenCalled()
+
+      // Switch guard to data-morphing (orb expand/collapse): still zero resize IPCs.
+      attrs.delete('data-settings-surface')
+      attrs.add('data-morphing')
+      height = 120
+      ResizeObserverStub.instances[0].fire()
+      MutationObserverStub.instances[0].fire()
+      flushFrame()
+      expect(resize).not.toHaveBeenCalled()
+
+      // Clearing both guards resumes measurement on the next attribute mutation and frame.
+      attrs.delete('data-morphing')
+      MutationObserverStub.instances[0].fire()
+      flushFrame()
+      expect(resize).toHaveBeenCalledTimes(1)
+      expect(resize).toHaveBeenLastCalledWith(144, undefined)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

@@ -8,6 +8,15 @@ import { rememberFeedVoice } from './speaker-voice-memory'
 
 const WHISPER_SHERPA_FEED_TIMEOUT_MS = 15_000
 const TIER_POLL_MS = 500
+const PERSISTENT_FAILURE_THRESHOLD = 3
+
+let lastFailureEpoch = -1
+let consecutiveFailures = 0
+
+export function resetWhisperSherpaFailureCount(): void {
+  lastFailureEpoch = -1
+  consecutiveFailures = 0
+}
 
 type Speaker = 'them' | 'you'
 
@@ -54,12 +63,23 @@ export async function bootWhisperSherpaSession(opts: {
   onLoading: (pct: number | null) => void
   onReady: (status: RecognizerStatus) => void
   onFail: (message: string) => void
+  onAbort?: () => void
   pump: () => void
 }): Promise<void> {
+  resetWhisperSherpaFailureCount()
   opts.setReadyNow(false)
   opts.onLoading(null)
+  let settled = false
+  const settleAborted = (): void => {
+    if (settled) return
+    settled = true
+    opts.setReadyNow(false)
+    if (opts.onAbort) opts.onAbort()
+    else opts.onFail('Whisper model download cancelled.')
+  }
   const toto = getWhisperBridge()
   if (!toto?.whisperTierState || !toto?.whisperTierInstall) {
+    settled = true
     opts.onFail('Offline Whisper is not available for this install.')
     return
   }
@@ -69,53 +89,86 @@ export async function bootWhisperSherpaSession(opts: {
   try {
     tier = await whisperTierState()
   } catch (error) {
-    if (!opts.isOpen()) return
+    if (!opts.isOpen()) {
+      settleAborted()
+      return
+    }
+    settled = true
     opts.onFail(error instanceof Error && error.message ? error.message : 'Whisper model status failed.')
     return
   }
-  if (!opts.isOpen()) return
+  if (!opts.isOpen()) {
+    settleAborted()
+    return
+  }
 
   if (!tier.ready) {
     if (!tier.available) {
+      settled = true
       opts.onFail(tier.error ?? 'Offline Whisper is not available for this install.')
       return
     }
     opts.onLoading(Math.round(tier.progress * 100))
-    const poll = setInterval(() => {
-      if (!opts.isOpen()) {
-        clearInterval(poll)
-        return
-      }
-      void whisperTierState()
-        .then((next: WhisperDeviceTierState) => {
-          if (!opts.isOpen()) return
-          if (next.status === 'downloading') opts.onLoading(Math.round(next.progress * 100))
-        })
-        .catch(() => undefined)
-    }, TIER_POLL_MS)
+    let poll: ReturnType<typeof setInterval> | undefined
+    const closed = new Promise<'aborted'>((resolve) => {
+      poll = setInterval(() => {
+        if (!opts.isOpen()) {
+          if (poll) clearInterval(poll)
+          resolve('aborted')
+          return
+        }
+        void whisperTierState()
+          .then((next: WhisperDeviceTierState) => {
+            if (!opts.isOpen()) {
+              if (poll) clearInterval(poll)
+              resolve('aborted')
+              return
+            }
+            if (next.status === 'downloading') opts.onLoading(Math.round(next.progress * 100))
+          })
+          .catch(() => undefined)
+      }, TIER_POLL_MS)
+    })
+
+    const installPromise = whisperTierInstall()
+    // Prevent an unhandled rejection if Stop Meeting aborts the race before install settles.
+    void installPromise.catch(() => undefined)
 
     try {
-      const res = await whisperTierInstall()
-      clearInterval(poll)
-      if (!opts.isOpen()) return
-      if (!res.ok && !res.state?.ready) {
-        opts.onFail(res.error ?? res.state?.error ?? 'Could not download the Whisper model.')
+      const raceResult = await Promise.race([installPromise, closed])
+      if (poll) clearInterval(poll)
+      if (raceResult === 'aborted' || !opts.isOpen()) {
+        settleAborted()
         return
       }
-      tier = res.state ?? (await whisperTierState())
+      if (!raceResult.ok && !raceResult.state?.ready) {
+        settled = true
+        opts.onFail(raceResult.error ?? raceResult.state?.error ?? 'Could not download the Whisper model.')
+        return
+      }
+      tier = raceResult.state ?? (await whisperTierState())
     } catch (error) {
-      clearInterval(poll)
-      if (!opts.isOpen()) return
+      if (poll) clearInterval(poll)
+      if (!opts.isOpen()) {
+        settleAborted()
+        return
+      }
+      settled = true
       opts.onFail(error instanceof Error && error.message ? error.message : 'Could not download the Whisper model.')
       return
     }
   }
 
-  if (!opts.isOpen()) return
+  if (!opts.isOpen()) {
+    settleAborted()
+    return
+  }
   if (!tier.ready) {
+    settled = true
     opts.onFail(tier.error ?? 'Whisper model is not ready.')
     return
   }
+  settled = true
   opts.setReadyNow(true)
   const modelHint = tier.activeTierId === 'whisper-turbo' ? 'webgpu' : 'wasm'
   opts.onReady(recognizerStatusFor('whisper', modelHint, opts.language, null))
@@ -133,11 +186,16 @@ export function dispatchWhisperSherpaWindow(opts: {
   clearProvisional: () => void
   dropProvisionalSpeaker: (speaker: Speaker) => void
   commitLine: (text: string, speaker: Speaker, name?: string, partial?: boolean) => number | null
+  settleWarming?: (committedAt: number | null, speakerName: string | undefined, echoed: boolean, res: unknown) => void
+  onSuccess?: () => void
+  onFailure?: (error: unknown, consecutiveFailures: number) => void
+  onPersistentError?: (message: string, consecutiveFailures: number) => void
   setBusy: (busy: boolean) => void
   pump: () => void
 }): void {
   const toto = getWhisperBridge()
   if (!toto?.whisperSherpaFeed) {
+    opts.clearProvisional()
     opts.setBusy(false)
     return
   }
@@ -149,17 +207,33 @@ export function dispatchWhisperSherpaWindow(opts: {
   void Promise.race([feed, timeout])
     .then((res) => {
       if (opts.currentEpoch() !== opts.jobEpoch) return
+      if (lastFailureEpoch === opts.jobEpoch) consecutiveFailures = 0
       opts.clearProvisional()
+      opts.onSuccess?.()
       const text = typeof res === 'string' ? res : res.text
       const speakerName = typeof res === 'string' ? undefined : res.name
       if (typeof res !== 'string') rememberFeedVoice(res)
       const echoed = typeof res !== 'string' && res.echo === true
       if (echoed) opts.dropProvisionalSpeaker(opts.speaker)
-      if (text !== '') opts.commitLine(text, opts.speaker, speakerName, !!opts.partial)
+      const committedAt = text !== '' ? opts.commitLine(text, opts.speaker, speakerName, !!opts.partial) : null
+      opts.settleWarming?.(committedAt, speakerName, echoed, res)
     })
     .catch((err) => {
       if (opts.currentEpoch() !== opts.jobEpoch) return
-      console.warn('[listen] whisper sherpa window failed:', (err as Error)?.message)
+      const detail = err instanceof Error && err.message ? err.message : 'Whisper transcription failed.'
+      console.warn('[listen] whisper sherpa window failed:', detail)
+      if (lastFailureEpoch !== opts.jobEpoch) {
+        lastFailureEpoch = opts.jobEpoch
+        consecutiveFailures = 0
+      }
+      consecutiveFailures += 1
+      opts.onFailure?.(err, consecutiveFailures)
+      if (consecutiveFailures >= PERSISTENT_FAILURE_THRESHOLD) {
+        opts.onPersistentError?.(
+          'Offline Whisper is having trouble transcribing. Audio decode failed repeatedly.',
+          consecutiveFailures
+        )
+      }
     })
     .finally(() => {
       if (timer) clearTimeout(timer)

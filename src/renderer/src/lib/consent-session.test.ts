@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { readModuleSource } from '../../../test-helpers/module-source'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { InfrastructureError, withInfraRetry } from '../../../main/features/components/speech-pack/packaged-verifier-harness'
+import { InfrastructureError, withInfraRetry } from '../../../test-helpers/packaged-verifier-harness'
 import {
   REMINDER_TTL_MS,
   consentEnterAction,
@@ -70,7 +70,10 @@ describe('consent reminder session dismissal', () => {
     expect(consentReminderOpen(session, required)).toBe(false)
     session = await beginPreCaptureWait(session)
     expect(
-      consentReminderOpen(session, view({ requireIndicator: true, listening: false, requested: true, preCapture: true }))
+      consentReminderOpen(
+        session,
+        view({ requireIndicator: true, listening: false, requested: true, preCapture: true })
+      )
     ).toBe(true)
     expect(consentReminderOpen(session, required)).toBe(true)
     session = dismissConsentReminder(session)
@@ -134,11 +137,14 @@ describe('consent reminder session dismissal', () => {
 
   it('keeps the boundary between a fresh session and a dismissed one', () => {
     expect(consentReminderOpen(freshConsentReminderSession(), view({ lastReminderAt: 0 }))).toBe(true)
-    expect(consentReminderOpen(dismissConsentReminder(freshConsentReminderSession()), view({ lastReminderAt: 0 }))).toBe(
-      false
-    )
     expect(
-      consentReminderOpen(freshConsentReminderSession(), view({ listening: false, lastReminderAt: 5_000, nowMs: 5_000 }))
+      consentReminderOpen(dismissConsentReminder(freshConsentReminderSession()), view({ lastReminderAt: 0 }))
+    ).toBe(false)
+    expect(
+      consentReminderOpen(
+        freshConsentReminderSession(),
+        view({ listening: false, lastReminderAt: 5_000, nowMs: 5_000 })
+      )
     ).toBe(false)
   })
 })

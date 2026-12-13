@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { contrastRatio, textContrast, type Rgb } from './right-edge/contrast'
+import { contrastRatio, textContrast, type Rgb } from '../../../test-helpers/right-edge-contrast'
 
 const dir = join(__dirname, '../styles')
 const files = [

@@ -43,14 +43,13 @@ import {
  * dispatcher untouched, so this is a strict no-op for users on an open network. Best-effort throughout:
  * a failure here must never block startup — fetch just stays on its default path.
  *
- * "Must never block startup" is a LATENCY promise too, not just an exception one (MQA-190). This runs as
- * the first await inside app.whenReady(), ahead of createTray/createWindow, and `resolveProxy` on a
- * machine configured with an automatic-configuration script has to fetch and compile the PAC file before
- * it can answer — off the corporate network that host can black-hole. So the probe is bounded, and a
- * late answer upgrades the dispatcher in place rather than being thrown away: a merely-slow corporate
- * PAC must not cost the session the proxy routing this module exists to provide.
+ * "Must never block startup" is a LATENCY promise too, not just an exception one (MQA-190). This runs
+ * inside app.whenReady() ahead of createWindow, and `resolveProxy` on a machine configured with an
+ * automatic-configuration script has to fetch and compile the PAC file before it can answer (off the
+ * corporate network that host can black-hole). So when no env proxy is set, we install a direct
+ * keep-alive dispatcher immediately unless `resolveProxy` has already settled, and upgrade in place
+ * in the background when the OS probe answers.
  */
-const OS_PROXY_DEADLINE_MS = 2_000
 
 /** How main-process fetch reaches the network. Kept, not just applied, so routeDispatcher() below can
  *  build ANOTHER dispatcher (for one MCP session's own connect-time DNS pin — see mcpClient.ts) that
@@ -157,7 +156,7 @@ function installSystemProxy(resolved: string, late: boolean): SystemProxyKind {
   if (!systemProxy) return kind
   useRoute({ kind: 'system', proxy: systemProxy })
   mainLog.info(
-    `[net] proxy-aware fetch installed from system config${late ? ' (late — after the boot deadline)' : ''}`,
+    `[net] proxy-aware fetch installed from system config${late ? ' (background OS probe)' : ''}`,
     systemProxy,
     `(resolved: ${resolved})`
   )
@@ -192,28 +191,15 @@ export async function installProxyAwareFetch(bootWork?: DeferredBootWork): Promi
       return
     }
 
-    // No env proxy - consult the OS proxy config via Electron for a representative provider host. Resolve
-    // against dust.tt specifically: it is the provider that surfaced the failure, and a corporate PAC can
-    // return different results per host.
+    // No env proxy: start the OS proxy probe via Electron for a representative provider host, without
+    // blocking createWindow(). If resolveProxy has not already settled on this microtask turn, install
+    // the direct keep-alive dispatcher immediately and hot-swap in the background when the probe resolves.
     const resolving = session.defaultSession.resolveProxy('https://dust.tt').catch(() => 'DIRECT')
-    let deadline: ReturnType<typeof setTimeout> | undefined
-    const resolved = await Promise.race([
-      resolving,
-      new Promise<null>((r) => {
-        deadline = setTimeout(() => r(null), OS_PROXY_DEADLINE_MS)
-      })
-    ])
-    clearTimeout(deadline)
+    const resolved = await Promise.race([resolving, Promise.resolve().then(() => null)])
 
     if (resolved === null) {
-      // The probe outran the deadline. Boot proceeds on a direct dispatcher NOW so the tray and window
-      // appear, but the resolver is left running: when it lands we swap the dispatcher for the real
-      // proxy. Dropping it here instead would turn a merely-slow PAC into a whole session of
-      // `TypeError: fetch failed` - the exact failure this module was written to remove.
       useRoute({ kind: 'direct' })
-      mainLog.warn(
-        `[net] OS proxy resolution exceeded ${OS_PROXY_DEADLINE_MS}ms; continuing direct and upgrading if it lands`
-      )
+      mainLog.info('[net] direct connection; keep-alive fetch agent installed (checking OS proxy in background)')
       void resolving.then((answer) => installSystemProxy(answer, true)).catch(() => {})
       return
     }

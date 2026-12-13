@@ -19,7 +19,7 @@ fail() { echo "FAIL - $1"; failures=$((failures + 1)); }
 expect_exit() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1 (exit $3, wanted $2)"; fi; }
 py() { /usr/bin/python3 -c "$1"; }
 
-swiftc -O -o "$helper" "$here/../main.swift" || { echo "FAIL - compile main.swift"; exit 1; }
+swiftc -O -o "$helper" "$here/../main.swift" "$here/../OcrEngine.swift" || { echo "FAIL - compile main.swift"; exit 1; }
 
 # --- entry-point argument parsing ------------------------------------------------------------------
 err="$("$helper" 2>&1 >/dev/null)"; code=$?

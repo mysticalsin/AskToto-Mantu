@@ -30,29 +30,11 @@ export function uid(): string {
   return Math.random().toString(36).slice(2) + Date.now().toString(36)
 }
 
-// SHRINK is committed in two stages (see measureAndPush's shrink branch) — both cancelled the same
-// way by the unconditional clearTimeout at the top of measureAndPush, so neither stage adds latency
-// to a stream that's still actively producing content; they only delay commitment while it might be.
-//
-// Stage 1 (SHRINK_SETTLE_MS): after the window has been quiet for this long, commit a shrink
-// QUANTIZED to the same 24px grid GROW uses (not the exact measured height). Streamed markdown
-// reflows transiently — an incomplete bold/list/link token resolving, a code block's async syntax
-// highlighting mounting — and for a beat the measured height can dip even though more (taller)
-// content is still arriving a moment later. Measured directly during the jank investigation: a 140ms
-// settle let one of these dips commit an EXACT shrink (312px -> 266px), and the very next streamed
-// token grew straight back past it (266 -> 288 -> 312, round-tripped within ~230ms) — a visible
-// shrink-then-grow "twitch". Bumping the settle to 300ms alone cut that (measured across 27 trials:
-// 3/10 streamed answers showing a reversal before, 2/17 after) but couldn't fully close it — an EXACT
-// shrink commit almost never lands exactly on grow's 24px grid, so the instant more content arrives,
-// grow's own comparison (`h >= lastSentRef`) is essentially guaranteed to fire, turning every
-// shrink-then-recover into a SECOND, visible correction. Quantizing stage 1 the same way GROW is
-// quantized means the next tick is either a no-op (already matches) or one small step, not a 46-66px
-// round trip.
+// SHRINK commits in two stages, both cancelled by measureAndPush so active streams never lag.
+// Stage 1 (SHRINK_SETTLE_MS) commits a shrink quantized to the 24px GROW grid to stop streaming
+// markdown reflows from bouncing between exact shrink and immediate quantized re-grow.
 const SHRINK_SETTLE_MS = 300
-// Stage 2: once stage 1's quantized shrink has ALSO been quiet for this long, commit the exact
-// measured height for a snug final resting size (the window hugging its content tightly once truly
-// idle is worth keeping — it's what the original single-stage code did). Short, because by this point
-// stage 1 already confirmed the quiet; this is only insurance against one more late-arriving tick.
+// Stage 2 commits the exact measured height once stage 1 has stayed quiet for SHRINK_HUG_MS.
 const SHRINK_HUG_MS = 200
 
 /**
@@ -153,6 +135,19 @@ export function useAutoResize(): (el: HTMLElement | null) => void {
       cancelAnimationFrame(rafRef.current)
       rafRef.current = 0
       microRef.current = false
+      // Settings bounds are owned by applySettingsSurface(); active orb morphs hold native bounds
+      // steady so no competing resize IPC can fire mid-transition.
+      if (
+        typeof el.hasAttribute === 'function' &&
+        (el.hasAttribute('data-settings-surface') || el.hasAttribute('data-morphing'))
+      ) {
+        if (shrinkRef.current) {
+          clearTimeout(shrinkRef.current)
+          shrinkRef.current = null
+        }
+        lastSentRef.current = 0
+        return
+      }
       const surfaceView = readSurfaceView()
       if (surfaceView !== lastSurfaceView) {
         lastSurfaceView = surfaceView
@@ -222,7 +217,8 @@ export function useAutoResize(): (el: HTMLElement | null) => void {
       return (
         element.hasAttribute('data-overlay') ||
         element.hasAttribute('data-hug-width') ||
-        (typeof element.querySelector === 'function' && Boolean(element.querySelector('[data-overlay], [data-hug-width]')))
+        (typeof element.querySelector === 'function' &&
+          Boolean(element.querySelector('[data-overlay], [data-hug-width]')))
       )
     }
     const mo = new MutationObserver((records) => {
@@ -245,7 +241,12 @@ export function useAutoResize(): (el: HTMLElement | null) => void {
         }
       }
     })
-    mo.observe(el, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-surface-view'] })
+    mo.observe(el, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['data-surface-view', 'data-settings-surface', 'data-morphing']
+    })
     moRef.current = mo
     send()
   }, [])
@@ -542,7 +543,14 @@ export function useAsk(): {
     if (id) void window.toto.cancel(id)
   }, [resetBuffer, updateAnswer])
 
-  useEffect(() => subscribeCoachPartition(() => { clear(); notifyCoachPartition() }), [clear])
+  useEffect(
+    () =>
+      subscribeCoachPartition(() => {
+        clear()
+        notifyCoachPartition()
+      }),
+    [clear]
+  )
 
   // Replay the last request EXACTLY (same mode + screenshot + prompt) so retrying a vision answer re-sends
   // the image instead of silently re-asking text-only and getting a blind "I can't see your screen" answer.
@@ -604,6 +612,14 @@ export function withBootIpcTimeout<T>(promise: Promise<T>, label: string, ms = B
   })
 }
 
+const keepIfEqual = <T>(prev: T | null, next: T): T => {
+  if (prev === next || prev === null) return next
+  try {
+    return JSON.stringify(prev) === JSON.stringify(next) ? prev : next
+  } catch {
+    return next
+  }
+}
 export function useSettings(): {
   settings: PublicSettings | null
   bootError: string | null
@@ -619,15 +635,17 @@ export function useSettings(): {
   // the app then shows an actionable "couldn't start" card instead of the "Starting Métis…" strip
   // spinning forever (a persistent getSettings failure: broken preload, unreadable settings, etc.).
   const [bootError, setBootError] = useState<string | null>(null)
+  const generationRef = useRef(0)
+  const appliedGenerationRef = useRef(0)
   const refresh = useCallback(async () => {
-    // Swallow post-boot refresh failures (focus/poll): a transient reject must not surface as an
-    // unhandled rejection, and the next trigger retries. The boot load below owns first-paint recovery.
+    const generation = ++generationRef.current
+    // Swallow post-boot refresh failures (focus/poll); keep prior ref when payload is structurally identical.
     try {
-      setSettings(await window.toto.getSettings())
-      // A later focus-refresh that succeeds means settings ARE reachable again — clear a stale
-      // bootError from the earlier retry-exhausted boot failure so the "couldn't start" card doesn't
-      // linger once the underlying problem (e.g. a transient disk/IPC hiccup) has resolved itself.
-      setBootError(null)
+      const next = await window.toto.getSettings()
+      if (generation < appliedGenerationRef.current) return
+      appliedGenerationRef.current = generation
+      setSettings((prev) => keepIfEqual(prev, next))
+      setBootError((prev) => (prev === null ? prev : null))
     } catch (e) {
       console.error('[settings] refresh failed', e)
     }
@@ -644,11 +662,13 @@ export function useSettings(): {
     const deadline = Date.now() + BOOT_DEADLINE_MS
     void (async () => {
       for (let attempt = 0; !cancelled; attempt++) {
+        const generation = ++generationRef.current
         try {
           const s = await withBootIpcTimeout(window.toto.getSettings(), 'getSettings')
-          if (!cancelled) {
-            setSettings(s)
-            setBootError(null)
+          if (!cancelled && generation >= appliedGenerationRef.current) {
+            appliedGenerationRef.current = generation
+            setSettings((prev) => keepIfEqual(prev, s))
+            setBootError((prev) => (prev === null ? prev : null))
           }
           return
         } catch (e) {
@@ -674,8 +694,12 @@ export function useSettings(): {
     }
   }, [refresh])
   const patch = useCallback(async (p: Partial<PublicSettings>) => {
+    const generation = ++generationRef.current
     const next = await window.toto.setSettings(p)
-    setSettings(next)
+    if (generation >= appliedGenerationRef.current) {
+      appliedGenerationRef.current = generation
+      setSettings((prev) => keepIfEqual(prev, next))
+    }
     return next
   }, [])
   const saveKey = useCallback(
@@ -742,13 +766,17 @@ export function useAuth(): {
 } {
   const [status, setStatus] = useState<AuthStatus | null>(null)
   const [bootError, setBootError] = useState<string | null>(null)
+  const generationRef = useRef(0)
+  const appliedGenerationRef = useRef(0)
   const refresh = useCallback(async () => {
-    // Swallow post-boot poll/focus failures; the boot loader below owns first-paint recovery.
+    const generation = ++generationRef.current
+    // Swallow post-boot poll/focus failures; keep prior ref when payload is structurally identical.
     try {
-      setStatus(await window.toto.authStatus())
-      // A later successful retry means the onboarding finish gate can safely reopen; otherwise an
-      // old timeout leaves the recovery screen stuck even though main is answering again.
-      setBootError(null)
+      const next = await window.toto.authStatus()
+      if (generation < appliedGenerationRef.current) return
+      appliedGenerationRef.current = generation
+      setStatus((prev) => keepIfEqual(prev, next))
+      setBootError((prev) => (prev === null ? prev : null))
     } catch (e) {
       console.error('[auth] refresh failed', e)
     }
@@ -763,11 +791,13 @@ export function useAuth(): {
     const deadline = Date.now() + BOOT_DEADLINE_MS
     void (async () => {
       for (let attempt = 0; !cancelled; attempt++) {
+        const generation = ++generationRef.current
         try {
           const st = await withBootIpcTimeout(window.toto.authStatus(), 'authStatus')
-          if (!cancelled) {
-            setStatus(st)
-            setBootError(null)
+          if (!cancelled && generation >= appliedGenerationRef.current) {
+            appliedGenerationRef.current = generation
+            setStatus((prev) => keepIfEqual(prev, st))
+            setBootError((prev) => (prev === null ? prev : null))
           }
           return
         } catch (e) {

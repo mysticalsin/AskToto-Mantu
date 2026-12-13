@@ -431,7 +431,7 @@ button.onboard-cta {
   -webkit-mask-composite: xor;
   mask-composite: exclude;
   pointer-events: none;
-  animation: ready-gleam-sweep 1400ms steps(60, end) 120ms both;
+  animation: ready-gleam-sweep 1400ms linear 120ms both;
 }
 @keyframes ready-spark {
   0% {

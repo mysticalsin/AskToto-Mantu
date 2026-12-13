@@ -1,4 +1,4 @@
-import { isValidElement, cloneElement, useEffect, useMemo, useRef, type ReactElement } from 'react'
+import { isValidElement, cloneElement, memo, useEffect, useMemo, useRef, type ReactElement } from 'react'
 import { prepareAnswerMarkdown } from '@shared/answer-markdown'
 import { Streamdown } from 'streamdown'
 import { CodeBlock, warmHighlighter } from './CodeBlock'
@@ -39,7 +39,7 @@ export function shouldWarmHighlighter(warmed: boolean, markdown: string): boolea
   return !warmed && FENCED_CODE.test(markdown)
 }
 
-export function Markdown({ children }: { children: string }): JSX.Element {
+export const Markdown = memo(function Markdown({ children }: { children: string }): JSX.Element {
   // Plain streamed answers should not schedule Shiki. When a real fence arrives, warm once before the
   // block renderer's debounce fires so the first code block stays responsive.
   const warmed = useRef(false)
@@ -56,4 +56,4 @@ export function Markdown({ children }: { children: string }): JSX.Element {
       </Streamdown>
     </div>
   )
-}
+})

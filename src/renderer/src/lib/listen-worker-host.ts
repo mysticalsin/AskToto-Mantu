@@ -27,6 +27,7 @@ import { loadParakeet, whisperFallbackGate } from './listen-engine-fallback'
 import { legacyStartRefusal } from './listen-on-device-switch'
 import type { MeetingPhase } from '@shared/meeting-phase'
 import { recognizerStatusFor, statusAfterLanguageChange, type RecognizerStatus } from './listen-recognizer-status'
+import { bootCohereSherpaSession, hasCohereSherpaBoot } from './listen-cohere-sherpa'
 import { bootWhisperSherpaSession, hasWhisperSherpaBoot } from './listen-whisper-sherpa'
 type Speaker = 'them' | 'you'
 export function createListenWorkerHost(getHost: () => Record<string, any>) {
@@ -35,15 +36,16 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
   const requestedQualityRef = getHost().requestedQualityRef
   const asrLanguageRef = getHost().asrLanguageRef as { current: string }
   const cloudSttNovaLangRef = getHost().cloudSttNovaLangRef
-  const engineRef = getHost().engineRef as { current: 'whisper' | 'parakeet' | 'apple' | 'cloud' }
+  const engineRef = getHost().engineRef as { current: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud' }
   const enterpriseLiveRef = getHost().enterpriseLiveRef
   const micProfileNameRef = getHost().micProfileNameRef
   const cloudSttUnsubRef = getHost().cloudSttUnsubRef
   const cloudCaptureIdRef = getHost().cloudCaptureIdRef
   const cloudSttFinalizingRef = getHost().cloudSttFinalizingRef
   const activeBrokerSpeechRef = getHost().activeBrokerSpeechRef
-  const brokerRetainedStreamsRef = getHost().brokerRetainedStreamsRef as
-    { current: Partial<Record<string, BrokerRetainedCapture>> }
+  const brokerRetainedStreamsRef = getHost().brokerRetainedStreamsRef as {
+    current: Partial<Record<string, BrokerRetainedCapture>>
+  }
   const getAsrBundled = (): Promise<boolean> => getHost().getAsrBundled()
   const drainTimerRef = getHost().drainTimerRef
   const stopDrainRef = getHost().stopDrainRef
@@ -279,49 +281,48 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
    * through to the original raw-error behavior unchanged.
    */
   const armNetworkRetry = (rawMessage: string): boolean => {
-      if (readyNow()) return false // already loaded — a per-window error, not a load failure
-      if (!looksLikeNetworkError(rawMessage, navigator.onLine)) return false // unrelated failure — surface as-is
-      setState((s) => ({ ...s, loading: false, loadingPct: null, error: OFFLINE_MSG }))
+    if (readyNow()) return false // already loaded — a per-window error, not a load failure
+    if (!looksLikeNetworkError(rawMessage, navigator.onLine)) return false // unrelated failure — surface as-is
+    setState((s) => ({ ...s, loading: false, loadingPct: null, error: OFFLINE_MSG }))
+    disarmNetworkRetry()
+    const retry = (): void => {
       disarmNetworkRetry()
-      const retry = (): void => {
-        disarmNetworkRetry()
-        if (!liveNow() || readyNow() || engineRef.current !== 'whisper') return
-        setState((s) => ({ ...s, loading: true, loadingPct: null, error: RECONNECTING_MSG }))
-        workerRef.current?.terminate()
-        workerRef.current = null
-        setReadyNow(false)
-        void getAsrBundled()
-          .then((bundled) => {
-            if (!liveNow() || readyNow()) return
-            ensureWorker().postMessage({
-              type: 'init',
-              quality: requestedQualityRef.current,
-              bundled,
-              language: asrLanguageRef.current
-            })
+      if (!liveNow() || readyNow() || engineRef.current !== 'whisper') return
+      setState((s) => ({ ...s, loading: true, loadingPct: null, error: RECONNECTING_MSG }))
+      workerRef.current?.terminate()
+      workerRef.current = null
+      setReadyNow(false)
+      void getAsrBundled()
+        .then((bundled) => {
+          if (!liveNow() || readyNow()) return
+          ensureWorker().postMessage({
+            type: 'init',
+            quality: requestedQualityRef.current,
+            bundled,
+            language: asrLanguageRef.current
           })
-          .catch(() => {})
-      }
-      if (navigator.onLine) {
-        // The connection is already back by the time we got here — retry now. The browser only fires
-        // 'online' on a state TRANSITION, so waiting for a future event that may never come would wedge.
-        retry()
-      } else {
-        window.addEventListener('online', retry)
-        networkRetryCleanupRef.current = () => window.removeEventListener('online', retry)
-      }
-      return true
+        })
+        .catch(() => {})
     }
+    if (navigator.onLine) {
+      // The connection is already back by the time we got here — retry now. The browser only fires
+      // 'online' on a state TRANSITION, so waiting for a future event that may never come would wedge.
+      retry()
+    } else {
+      window.addEventListener('online', retry)
+      networkRetryCleanupRef.current = () => window.removeEventListener('online', retry)
+    }
+    return true
+  }
   const bootSessionEngines = async (
     quality: 'best' | 'fast',
-    engine: 'whisper' | 'parakeet' | 'apple' | 'cloud',
+    engine: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud',
     language: string,
     startedAt: number | undefined,
     cloudProvider: any,
     myEpoch: number,
     cloudCaptureId: string
   ): Promise<void> => {
-
     if (engine === 'cloud' && activeBrokerSpeechRef.current?.transport === 'broker-v1') {
       if (workerRef.current) {
         workerRef.current.terminate()
@@ -484,6 +485,49 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
       }
     }
 
+    if (engine === 'cohere') {
+      if (workerRef.current) {
+        workerRef.current.terminate()
+        workerRef.current = null
+      }
+      loadedQualityRef.current = null
+      let cohereFailed: string | null = null
+      if (hasCohereSherpaBoot()) {
+        await bootCohereSherpaSession({
+          language: asrLanguageRef.current,
+          isOpen: () => captureAdmissionIsOpen(myEpoch),
+          setReadyNow,
+          onLoading: (pct) => setState((s) => ({ ...s, loading: true, loadingPct: pct })),
+          onReady: (status) =>
+            setState((s) => ({
+              ...s,
+              ready: true,
+              loading: false,
+              loadingPct: null,
+              qualityDegraded: false,
+              recognizerStatus: status
+            })),
+          onFail: (message) => {
+            cohereFailed = message
+          },
+          pump
+        })
+      } else {
+        cohereFailed = 'Cohere Transcribe 2 is not available on this install.'
+      }
+      if (!captureAdmissionIsOpen(myEpoch)) return
+      if (cohereFailed === null) return
+      const whisperGate = whisperFallbackGate(enterpriseLiveRef.current)
+      if (!whisperGate.ok) {
+        console.warn('[listen] cohere unavailable; CLOUD_ONLY blocks Whisper fallback')
+        failAdmittedCapture(whisperGate.error)
+        return
+      }
+      console.warn('[listen] cohere unavailable, using whisper:', cohereFailed)
+      if (!updateCaptureEngine(myEpoch, 'whisper')) return
+      engineRef.current = 'whisper'
+    }
+
     if (engine === 'apple') {
       // Apple Speech has no bundled-model check; an unavailable helper returns empty windows.
       if (workerRef.current) {
@@ -570,7 +614,6 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
       }
       if (readyNow()) pump() // warm worker already ready → drain immediately
     }
-
   }
   // MQA-285: once Settings has resolved a concrete Whisper choice, prewarm it after first paint so Listen
   // finds ASR already running. No 4s delay, requestIdleCallback, or idle-unload of that hot worker.
@@ -587,7 +630,6 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
     asrQuality: 'best' | 'fast' | undefined,
     enterpriseLive: EnterpriseLiveProfile | undefined
   ): (() => void) | void => {
-
     if (asrEngine !== 'whisper') return
     // CLOUD_ONLY managed profiles must not boot a local Whisper worker even for prewarm.
     if (!whisperFallbackGate(enterpriseLive).ok) return
@@ -625,43 +667,42 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
       cancelled = true
       cancelPaint()
     }
-
   }
 
   // Mid-session spoken-language change (Settings → Audio while listening). The ref update covers every
   // engine's future reads; only a live Whisper worker needs an explicit nudge — a warm re-init whose
   // language lands before the worker's already-loaded early return (see whisper.worker.ts).
   const setLanguage = async (language: string): Promise<void> => {
-      if (asrLanguageRef.current === language) return
-      asrLanguageRef.current = language
-      cloudSttNovaLangRef.current = resolveNova3LanguageQuery(language)
-      // A real language change abandons any in-progress Parakeet probe/pin from the previous setting —
-      // mirrors whisper-import.ts's applyInitLanguage delta-reset (and whisper.worker.ts's own
-      // resetLanguageFollow, triggered below by the 'init' message reaching an unchanged-quality warm
-      // worker through its delta path). Applies whether the OLD or the NEW value was 'auto': a real
-      // language change either way must never inherit a stale pin.
-      probePinnedRef.current = false
-      pinnedLangRef.current = null
-      probeWindowCountRef.current = 0
-      probeSwitchRunRef.current = null
-      // A live cloud session cannot switch language on its open sockets, so the running session keeps its
-      // status and the banner says when the change lands (D2-2). Main's reconnect reads the updated options.
-      const cloudLive = engineRef.current === 'cloud' && liveNow()
-      if (cloudLive)
-        void window.toto.cloudSttUpdateLang(language, null, cloudCaptureIdRef.current ?? undefined).catch(() => {})
-      setState((state) => ({
-        ...state,
-        error: cloudLive ? (state.error ?? CLOUD_LANGUAGE_NEXT_START_MSG) : state.error,
-        recognizerStatus: statusAfterLanguageChange(state.recognizerStatus, engineRef.current, language, cloudLive)
-      }))
-      if (engineRef.current !== 'whisper' || !workerRef.current || !liveNow()) return
-      try {
-        const bundled = await getAsrBundled()
-        workerRef.current.postMessage({ type: 'init', quality: requestedQualityRef.current, bundled, language })
-      } catch {
-        /* best-effort: the next session's start() re-sends the language anyway */
-      }
+    if (asrLanguageRef.current === language) return
+    asrLanguageRef.current = language
+    cloudSttNovaLangRef.current = resolveNova3LanguageQuery(language)
+    // A real language change abandons any in-progress Parakeet probe/pin from the previous setting —
+    // mirrors whisper-import.ts's applyInitLanguage delta-reset (and whisper.worker.ts's own
+    // resetLanguageFollow, triggered below by the 'init' message reaching an unchanged-quality warm
+    // worker through its delta path). Applies whether the OLD or the NEW value was 'auto': a real
+    // language change either way must never inherit a stale pin.
+    probePinnedRef.current = false
+    pinnedLangRef.current = null
+    probeWindowCountRef.current = 0
+    probeSwitchRunRef.current = null
+    // A live cloud session cannot switch language on its open sockets, so the running session keeps its
+    // status and the banner says when the change lands (D2-2). Main's reconnect reads the updated options.
+    const cloudLive = engineRef.current === 'cloud' && liveNow()
+    if (cloudLive)
+      void window.toto.cloudSttUpdateLang(language, null, cloudCaptureIdRef.current ?? undefined).catch(() => {})
+    setState((state) => ({
+      ...state,
+      error: cloudLive ? (state.error ?? CLOUD_LANGUAGE_NEXT_START_MSG) : state.error,
+      recognizerStatus: statusAfterLanguageChange(state.recognizerStatus, engineRef.current, language, cloudLive)
+    }))
+    if (engineRef.current !== 'whisper' || !workerRef.current || !liveNow()) return
+    try {
+      const bundled = await getAsrBundled()
+      workerRef.current.postMessage({ type: 'init', quality: requestedQualityRef.current, bundled, language })
+    } catch {
+      /* best-effort: the next session's start() re-sends the language anyway */
     }
+  }
   return {
     ensureWorker,
     armNetworkRetry,
@@ -671,4 +712,3 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
     bootSessionEngines
   }
 }
-

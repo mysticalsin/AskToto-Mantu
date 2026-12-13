@@ -10,12 +10,50 @@ import {
   createWriteStream,
   existsSync,
   mkdirSync,
-  renameSync,
   rmSync,
   statSync,
   statfsSync,
   writeFileSync
 } from 'node:fs'
+import { rename, rm, stat } from 'node:fs/promises'
+
+async function renameWithRetry(from: string, to: string, maxAttempts = 4): Promise<void> {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      await rename(from, to)
+      return
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code
+      if ((code === 'EPERM' || code === 'EBUSY') && attempt + 1 < maxAttempts) {
+        await new Promise((r) => setTimeout(r, 50 * (attempt + 1)))
+        continue
+      }
+      throw err
+    }
+  }
+}
+
+async function atomicReplace(partial: string, dest: string): Promise<void> {
+  try {
+    await renameWithRetry(partial, dest)
+  } catch {
+    const backup = `${dest}.bak.${process.pid}`
+    let movedBackup = false
+    try {
+      await renameWithRetry(dest, backup)
+      movedBackup = true
+    } catch {
+      /* destination did not exist */
+    }
+    try {
+      await renameWithRetry(partial, dest)
+      if (movedBackup) await rm(backup, { force: true }).catch(() => undefined)
+    } catch (err) {
+      if (movedBackup) await renameWithRetry(backup, dest).catch(() => undefined)
+      throw err
+    }
+  }
+}
 import { cpus, totalmem } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
@@ -165,6 +203,7 @@ function readChunk(
 export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
   const tiers = deps.tiers ?? WHISPER_DEVICE_TIERS
   const verifiedCache = new Map<string, { size: number; mtimeMs: number; sha256: string }>()
+  const verifyingInFlight = new Map<string, Promise<boolean>>()
   let status: WhisperDeviceModelStatus = 'idle'
   let progress = 0
   let bytesDone = 0
@@ -231,18 +270,27 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
     if (cached && cached.size === st.size && cached.mtimeMs === st.mtimeMs && cached.sha256 === spec.sha256) {
       return true
     }
-    try {
-      const digest = await sha256Of(path)
-      if (digest !== spec.sha256) {
+    const flightKey = `${path}:${st.size}:${st.mtimeMs}:${spec.sha256}`
+    const pending = verifyingInFlight.get(flightKey)
+    if (pending) return pending
+    const task = (async (): Promise<boolean> => {
+      try {
+        const digest = await sha256Of(path)
+        if (digest !== spec.sha256) {
+          verifiedCache.delete(path)
+          return false
+        }
+        verifiedCache.set(path, { size: st.size, mtimeMs: st.mtimeMs, sha256: digest })
+        return true
+      } catch {
         verifiedCache.delete(path)
         return false
       }
-      verifiedCache.set(path, { size: st.size, mtimeMs: st.mtimeMs, sha256: digest })
-      return true
-    } catch {
-      verifiedCache.delete(path)
-      return false
-    }
+    })().finally(() => {
+      if (verifyingInFlight.get(flightKey) === task) verifyingInFlight.delete(flightKey)
+    })
+    verifyingInFlight.set(flightKey, task)
+    return task
   }
 
   async function isTierVerified(tierId: WhisperDeviceTierId): Promise<boolean> {
@@ -268,15 +316,11 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
     return deps.readSpecs(refresh)
   }
 
-  /**
-   * Returns the highest-quality verified installed tier safe for current available RAM.
-   * If whisper-turbo is installed but available RAM drops below 3 GB and a smaller tier is on disk,
-   * selects the smaller installed tier; otherwise loads the verified installed model.
-   */
-  async function bestInstalledWhisperTier(): Promise<InstalledWhisperTier | null> {
-    const installed = await listInstalledTiers()
+  function selectBestFromInstalled(
+    installed: WhisperDeviceTierId[],
+    specs: DeviceHardwareSpecs
+  ): InstalledWhisperTier | null {
     if (installed.length === 0) return null
-    const specs = await deps.readSpecs(false)
     let chosen: WhisperDeviceTierId = installed[0]
     if (
       chosen === 'whisper-turbo' &&
@@ -288,6 +332,19 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
     }
     const spec = tiers[chosen]
     return { tier: spec, files: filesForTier(spec) }
+  }
+
+  /**
+   * Returns the highest-quality verified installed tier safe for current available RAM.
+   * If whisper-turbo is installed but available RAM drops below 3 GB and a smaller tier is on disk,
+   * selects the smaller installed tier; otherwise loads the verified installed model.
+   */
+  async function bestInstalledWhisperTier(): Promise<InstalledWhisperTier | null> {
+    if (deps.isCloudOnly() || !(await deps.runtimeAvailable())) return null
+    const installed = await listInstalledTiers()
+    if (installed.length === 0) return null
+    const specs = await readSpecsFreshIfNeeded()
+    return selectBestFromInstalled(installed, specs)
   }
 
   function assertDiskHeadroom(bytes: number, freeDiskBytes: number | null): void {
@@ -313,7 +370,7 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
     parent.throwIfAborted()
     mkdirSync(dirname(dest), { recursive: true })
     const partial = `${dest}.${seq}.partial`
-    for (const stale of [partial, `${dest}.partial`]) rmSync(stale, { force: true })
+    for (const stale of [partial, `${dest}.partial`]) await rm(stale, { force: true }).catch(() => undefined)
 
     const ctrl = new AbortController()
     const stopParent = (): void => {
@@ -386,12 +443,12 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
       if (digest !== file.sha256) {
         throw new Error(`${file.filename}: sha256 did not verify`)
       }
-      renameSync(partial, dest)
-      const st = statSync(dest)
+      await atomicReplace(partial, dest)
+      const st = await stat(dest)
       verifiedCache.set(dest, { size: st.size, mtimeMs: st.mtimeMs, sha256: digest })
     } catch (error) {
       if (outputClosed) await outputClosed.catch(() => undefined)
-      rmSync(partial, { force: true })
+      await rm(partial, { force: true }).catch(() => undefined)
       throw error
     } finally {
       if (timer) clearTimeout(timer)
@@ -404,98 +461,109 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
   ): Promise<InstalledWhisperTier | null> {
     if (inFlight) return inFlight
 
+    const controller = new AbortController()
+    stopDownload = controller
+
     const run = (async (): Promise<InstalledWhisperTier | null> => {
-      if (!(await deps.runtimeAvailable())) {
-        status = 'unavailable'
-        lastError = 'The on-device Whisper runtime is not configured for this install.'
-        return null
-      }
-      if (deps.isCloudOnly()) {
-        status = 'unavailable'
-        lastError = 'On-device Whisper downloads are disabled by organization policy.'
-        return null
-      }
-      if (!deps.egressAllowed(HUGGINGFACE_HOST)) {
-        status = 'error'
-        lastError = 'Model downloads from huggingface.co are blocked by network egress policy.'
-        return null
-      }
-
-      if (options.explicit) setUserRemoved(false)
-
-      const specs = await readSpecsFreshIfNeeded()
-      const rec = recommendWhisperDeviceTier(specs)
-      const spec = tiers[rec.tierId]
-
-      if (await isTierVerified(spec.id)) {
-        status = 'ready'
-        progress = 1
-        bytesDone = spec.totalBytes
-        bytesTotal = spec.totalBytes
-        lastError = undefined
-        return { tier: spec, files: filesForTier(spec) }
-      }
-
-      assertDiskHeadroom(spec.totalBytes, specs.freeDiskBytes ?? null)
-
-      const seq = ++transferSeq
-      const controller = new AbortController()
-      stopDownload = controller
-      activeDownloadTierId = spec.id
-      status = 'downloading'
-      lastError = undefined
-      bytesTotal = spec.totalBytes
-      bytesDone = 0
-      progress = 0
-
-      deps.audit('asr.whisper_tier.install_started', { tierId: spec.id, bytes: spec.totalBytes })
-      deps.log.info(`[whisper-tier] downloading ${spec.id} (${spec.totalBytes} bytes)`)
-
-      const dir = tierDir(spec.id)
-      let completedBytes = 0
       try {
-        for (const file of spec.files) {
-          const dest = join(dir, file.filename)
-          if (await verifyFile(dest, file)) {
-            completedBytes += file.bytes
-            bytesDone = completedBytes
-            progress = Math.min(1, bytesDone / Math.max(1, bytesTotal))
-            options.onProgress?.({ tierId: spec.id, progress, bytesDone, bytesTotal })
-            continue
-          }
-          await downloadOne(
-            spec,
-            file,
-            dest,
-            seq,
-            (chunkBytes) => {
-              completedBytes += chunkBytes
-              bytesDone = Math.min(bytesTotal, completedBytes)
-              progress = Math.min(1, bytesDone / Math.max(1, bytesTotal))
-              options.onProgress?.({ tierId: spec.id, progress, bytesDone, bytesTotal })
-            },
-            controller.signal
-          )
-        }
-        status = 'ready'
-        progress = 1
-        bytesDone = spec.totalBytes
-        lastError = undefined
-        deps.audit('asr.whisper_tier.ready', { tierId: spec.id })
-        return { tier: spec, files: filesForTier(spec) }
-      } catch (error) {
-        if (controller.signal.aborted && isUserRemoved()) {
-          status = 'idle'
-          progress = 0
-          bytesDone = 0
-          lastError = undefined
+        if (controller.signal.aborted) return null
+        if (!(await deps.runtimeAvailable())) {
+          if (controller.signal.aborted) return null
+          status = 'unavailable'
+          lastError = 'The on-device Whisper runtime is not configured for this install.'
           return null
         }
-        const message = whisperDeviceUserError(error)
-        status = 'error'
-        lastError = message
-        deps.log.warn(`[whisper-tier] download failed for ${spec.id}:`, message)
-        throw new Error(message)
+        if (controller.signal.aborted) return null
+        if (deps.isCloudOnly()) {
+          status = 'unavailable'
+          lastError = 'On-device Whisper downloads are disabled by organization policy.'
+          return null
+        }
+        if (!deps.egressAllowed(HUGGINGFACE_HOST)) {
+          status = 'error'
+          lastError = 'Model downloads from huggingface.co are blocked by network egress policy.'
+          return null
+        }
+
+        if (options.explicit) setUserRemoved(false)
+
+        const specs = await readSpecsFreshIfNeeded()
+        if (controller.signal.aborted) return null
+        const rec = recommendWhisperDeviceTier(specs)
+        const spec = tiers[rec.tierId]
+
+        if (await isTierVerified(spec.id)) {
+          if (controller.signal.aborted) return null
+          status = 'ready'
+          progress = 1
+          bytesDone = spec.totalBytes
+          bytesTotal = spec.totalBytes
+          lastError = undefined
+          return { tier: spec, files: filesForTier(spec) }
+        }
+        if (controller.signal.aborted) return null
+
+        assertDiskHeadroom(spec.totalBytes, specs.freeDiskBytes ?? null)
+
+        const seq = ++transferSeq
+        activeDownloadTierId = spec.id
+        status = 'downloading'
+        lastError = undefined
+        bytesTotal = spec.totalBytes
+        bytesDone = 0
+        progress = 0
+
+        deps.audit('asr.whisper_tier.install_started', { tierId: spec.id, bytes: spec.totalBytes })
+        deps.log.info(`[whisper-tier] downloading ${spec.id} (${spec.totalBytes} bytes)`)
+
+        const dir = tierDir(spec.id)
+        let completedBytes = 0
+        try {
+          for (const file of spec.files) {
+            if (controller.signal.aborted) throw abortedError(controller.signal)
+            const dest = join(dir, file.filename)
+            if (await verifyFile(dest, file)) {
+              completedBytes += file.bytes
+              bytesDone = completedBytes
+              progress = Math.min(1, bytesDone / Math.max(1, bytesTotal))
+              options.onProgress?.({ tierId: spec.id, progress, bytesDone, bytesTotal })
+              continue
+            }
+            await downloadOne(
+              spec,
+              file,
+              dest,
+              seq,
+              (chunkBytes) => {
+                completedBytes += chunkBytes
+                bytesDone = Math.min(bytesTotal, completedBytes)
+                progress = Math.min(1, bytesDone / Math.max(1, bytesTotal))
+                options.onProgress?.({ tierId: spec.id, progress, bytesDone, bytesTotal })
+              },
+              controller.signal
+            )
+          }
+          if (controller.signal.aborted) throw abortedError(controller.signal)
+          status = 'ready'
+          progress = 1
+          bytesDone = spec.totalBytes
+          lastError = undefined
+          deps.audit('asr.whisper_tier.ready', { tierId: spec.id })
+          return { tier: spec, files: filesForTier(spec) }
+        } catch (error) {
+          if (controller.signal.aborted && isUserRemoved()) {
+            status = 'idle'
+            progress = 0
+            bytesDone = 0
+            lastError = undefined
+            return null
+          }
+          const message = whisperDeviceUserError(error)
+          status = 'error'
+          lastError = message
+          deps.log.warn(`[whisper-tier] download failed for ${spec.id}:`, message)
+          throw new Error(message)
+        }
       } finally {
         if (stopDownload === controller) stopDownload = null
         activeDownloadTierId = null
@@ -549,11 +617,12 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
     for (const tierId of WHISPER_TIER_PRIORITY) {
       const dir = tierDir(tierId)
       if (existsSync(dir)) {
-        rmSync(dir, { recursive: true, force: true })
+        await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
         removed.push(tierId)
       }
     }
     verifiedCache.clear()
+    verifyingInFlight.clear()
     status = 'idle'
     progress = 0
     bytesDone = 0
@@ -570,7 +639,7 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
     const rec = recommendWhisperDeviceTier(specs)
     const installedList = await listInstalledTiers()
     const installedTierId = installedList[0] ?? null
-    const best = installedList.length > 0 ? await bestInstalledWhisperTier() : null
+    const best = available ? selectBestFromInstalled(installedList, specs) : null
     const activeTierId = best?.tier.id ?? null
     const removed = isUserRemoved()
 

@@ -9,18 +9,16 @@ import type { TranscriptLine } from '@shared/ipc'
 
 import type { EnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 
-import { resolveNova3LanguageQuery, type Nova3LanguageQuery } from '@shared/cloud-stt-language'
-
 import { cloudCaptureWorkletUrl, whisperWorkletUrl } from './cloud-capture-worklet-src'
 import { isWindows } from './keys'
 
 import { shouldUseBundledAsr } from './asr-offline'
 import { withDiagnosedThemNote } from './screen-permission-copy'
 import { sysRetryDelayMs } from './loopback-retry'
-import type { CloudSpeechController } from './cloud-speech-controller'
 
 import type { BrokerSpeechSettingsLoaded } from '@shared/broker-speech-settings'
 import type { CloudSpeechConsentAcknowledgement } from './cloud-speech-listen'
+import { createListenFactoryRefs, type ListenFactoryRefs } from './listen-host-refs'
 import {
   captureHealthForTrack,
   captureHealthIfCurrent,
@@ -35,11 +33,9 @@ import {
   themRecoveryFailureIsNoop
 } from './listen-capture-state'
 import type { CaptureDegraded, CaptureHealth, CaptureSelectionOutcome } from './listen-capture-state'
-import type { StopDrainCallback, StopDrainOperation } from './listen-stop-drain'
 import {
   createListenAudioChannels,
   playListenChime,
-  type BrokerRetainedCapture,
   type ListenAudioChannel,
   type ListenMicCapture
 } from './listen-audio-channels'
@@ -77,7 +73,7 @@ import {
 } from './listen-notes'
 
 import type { MeetingPhase } from '@shared/meeting-phase'
-import type { AudioSource, BrokerStartInput, ListenApi } from './listen-api-types'
+import type { AudioSource, ListenApi } from './listen-api-types'
 import {
   initialListenSession,
   isListenSessionLive,
@@ -88,7 +84,6 @@ import {
   type ListenSessionState
 } from './listen-phase-reducer'
 export type { AudioSource, ListenApi } from './listen-api-types'
-import { feedEmptyIsEcho, trimQueue, type EmbedRingBuffer } from './listen-queue-policy'
 import type { TurnTrigger } from './listen-question'
 import { recognizerStatusFor, type RecognizerStatus } from './listen-recognizer-status'
 export {
@@ -104,10 +99,8 @@ export { recognizerStatusFor, type RecognizerStatus } from './listen-recognizer-
 
 const SR = 16000
 const NO_SPEECH_WARNING_MS = 30_000
-const WINDOW_SEC = 6
 const THEM_WATCHDOG_MS = 20_000 // 20 s with the 'them' channel open but no window emitted → surface soft note
 type Speaker = 'them' | 'you'
-type LiveAudioWindow = { audio: Float32Array; speaker: Speaker; partial?: boolean; startedAt?: number }
 
 type Channel = ListenAudioChannel
 type MicCapture = ListenMicCapture
@@ -144,10 +137,20 @@ export function useListen(
   brokerSpeech?: BrokerSpeechSettingsLoaded
 ): ListenApi {
   const [state, setReactState] = useState({
-    phase: 'idle' as MeetingPhase, admitted: false, listening: false, capturing: false, paused: false,
-    ready: false, loading: false, crashed: false, error: null as string | null, loadingPct: null as number | null,
-    qualityDegraded: false, captureDegraded: null as CaptureDegraded | null,
-    captureHealth: null as CaptureHealth | null, noSpeechWarning: false,
+    phase: 'idle' as MeetingPhase,
+    admitted: false,
+    listening: false,
+    capturing: false,
+    paused: false,
+    ready: false,
+    loading: false,
+    crashed: false,
+    error: null as string | null,
+    loadingPct: null as number | null,
+    qualityDegraded: false,
+    captureDegraded: null as CaptureDegraded | null,
+    captureHealth: null as CaptureHealth | null,
+    noSpeechWarning: false,
     recognizerStatus: null as RecognizerStatus | null,
     endedBy: null as { reason: string; startedAt: number } | null
   })
@@ -155,21 +158,10 @@ export function useListen(
   const viewRef = useRef(state)
   const [lines, setLines] = useState<TranscriptLine[]>([])
 
-  const workerRef = useRef<Worker | null>(null)
-  const loadedQualityRef = useRef<'best' | 'fast' | null>(null) // quality the warm worker was loaded with
-  // The quality the USER actually asked for when start() was called, captured unconditionally of engine
-  // and independent of loadedQualityRef (which stays null whenever the whisper worker hasn't loaded yet,
-  // e.g. mid-Parakeet/Apple session). fallBackToWhisper and armNetworkRetry's retry() read this so a
-  // mid-session engine swap or a network-recovery reload honors the original choice instead of 'fast'.
+  const factoryRefsRef = useRef<ListenFactoryRefs | null>(null)
+  if (factoryRefsRef.current === null) factoryRefsRef.current = createListenFactoryRefs()
   const requestedQualityRef = useRef<'best' | 'fast'>('best')
-  // Spoken-language hint from settings ('auto' or a language display name, e.g. 'Portuguese'). Read
-  // through a ref for the same reason as requestedQualityRef: fallback/retry re-inits fire long after
-  // start() returned and must re-send the language the session was started with.
-  const asrLanguageRef = useRef<string>('auto')
-  // Cloud STT (Nova-3) language query derived from Settings — never leave Deepgram on en default.
-  const cloudSttNovaLangRef = useRef<Nova3LanguageQuery>(resolveNova3LanguageQuery('auto'))
-  const engineRef = useRef<'whisper' | 'parakeet' | 'apple' | 'cloud'>('parakeet') // active ASR engine for this session
-  // Trusted managed profile from Settings — ref so mid-session CLOUD_ONLY checks (fallback) see latest policy.
+  const engineRef = useRef<'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud'>('parakeet')
   const enterpriseLiveRef = useRef<EnterpriseLiveProfile | undefined>(enterpriseLive)
   enterpriseLiveRef.current = enterpriseLive
   const cloudSttProviderRef = useRef<string | undefined>(cloudSttProvider)
@@ -178,31 +170,11 @@ export function useListen(
   brokerSpeechRef.current = brokerSpeech
   const micProfileNameRef = useRef<string | undefined>(micProfileName)
   micProfileNameRef.current = micProfileName
-  const cloudSttUnsubRef = useRef<(() => void) | null>(null)
-  // Main binds each cloud session to this opaque id. Snapshot it before every stop so a delayed stop
-  // from an older meeting cannot close the same renderer's newer cloud session.
   const cloudCaptureIdRef = useRef<string | null>(null)
-  // `invoke()` resolves only after main accepted a PCM frame. Stop must await every accepted frame before
-  // it asks the provider to flush; otherwise an empty provider end-frame can race an IPC feed and lose tail
-  // words. Keep the bounded set per session: a never-settling push from a superseded meeting must never
-  // make the next meeting wait for its 180s no-progress ceiling before it can stop.
-  const cloudSttPushesRef = useRef(new Map<number, Set<Promise<void>>>())
-  const cloudSttFinalizingRef = useRef(false)
   const activeBrokerSpeechRef = useRef<BrokerSpeechSettingsLoaded | null>(null)
-  const brokerConsentRef = useRef<CloudSpeechConsentAcknowledgement | null>(null)
-  const brokerRetainedStreamsRef = useRef<Partial<Record<Speaker, BrokerRetainedCapture>>>({})
-  const brokerPausedCompleteRef = useRef(false)
-  const brokerPausePromiseRef = useRef<Promise<void> | null>(null)
-  const brokerResumeAfterPauseRef = useRef(false)
-  const cloudSpeechControllerRef = useRef<CloudSpeechController | null>(null)
-  const cloudSegmentLinesRef = useRef(new Map<string, number>())
-  const brokerStopCallbacksRef = useRef<StopDrainCallback[]>([])
   const failAdmittedCaptureRef = useRef<
     (error: string, options?: { forceCloudStop?: boolean; cloudCaptureId?: string }) => void
   >(() => {})
-  const startBrokerSessionRef = useRef<((input: BrokerStartInput) => Promise<boolean>) | null>(null)
-  const resumeBrokerSessionRef = useRef<(() => Promise<void>) | null>(null)
-  const captureMonotonicStartRef = useRef(0)
 
   // Cached bundled-model flag: queried once from the main process and reused for every init message.
   // Fail closed on an IPC/preload error: installed builds must never turn a broken capability probe into
@@ -216,18 +188,17 @@ export function useListen(
     }
     return asrBundledRef.current
   }, [])
-  const workerIdleTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const channels = useRef<Partial<Record<Speaker, Channel>>>({})
-  const drainTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const stopDrainRef = useRef<StopDrainOperation | null>(null)
   const stopFlushAckRef = useRef<((speaker: Speaker, requestId: string) => void) | null>(null)
-  const nextStopRequestRef = useRef(1)
   const sessionEpochRef = useRef(0) // incremented each start(); drain/finishTeardown bails if epoch changed
   const pauseCtlRef = useRef<ListenPauseController | null>(null)
   function commitSession(action: ListenPhaseAction): ListenSessionState {
     if (
-      action.type === 'START_REQUEST' || action.type === 'STOP_BEGIN' || action.type === 'FAIL_CAPTURE' ||
-      action.type === 'WORKER_CRASH' || action.type === 'RESUME'
+      action.type === 'START_REQUEST' ||
+      action.type === 'STOP_BEGIN' ||
+      action.type === 'FAIL_CAPTURE' ||
+      action.type === 'WORKER_CRASH' ||
+      action.type === 'RESUME'
     )
       pauseCtlRef.current?.clearHold()
     const previous = sessionRef.current
@@ -284,13 +255,6 @@ export function useListen(
   const noSpeechTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   // Supplied by App from the persisted meeting owner; legacy callers have no speaker identity.
   const sessionStartedAtRef = useRef<number | undefined>(undefined)
-  const queue = useRef<LiveAudioWindow[]>([])
-  const busy = useRef(false)
-  const loadFailedRef = useRef(false) // the Whisper worker reported a load failure: Stop must not wait on it
-
-  // Exact text of the note a failed audio window put in the banner, so the next window that decodes can
-  // retract THAT note and nothing else (see noteAfterDecodedWindow). Null whenever nothing is outstanding.
-  const decodeNoteRef = useRef<string | null>(null)
   function captureSessionIsOpen(epoch: number): boolean {
     const session = sessionRef.current
     return isListenSessionLive(session) && session.phase !== 'stopping' && sessionEpochRef.current === epoch
@@ -361,87 +325,80 @@ export function useListen(
       )
     }, NO_SPEECH_WARNING_MS)
   }
-  const parakeetFailures = useRef(0) // consecutive Parakeet IPC failures → switch to Whisper after a few
-  const parakeetEmptyRunRef = useRef(0) // consecutive '' returns on flowing audio → engine stall detection
   // fires if 'them' emits nothing for THEM_WATCHDOG_MS
   const themWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   // flips true on the first real 'them' window so we clear the watchdog note exactly once
   const themHeardRef = useRef(false)
-  // Rolling proof-of-life for the device-change probation (see armThemProbation): true once a 'them' window
-  // has arrived SINCE the probation was armed. Deliberately a bare boolean — the per-window audio callback
-  // that sets it must stay free of clock reads and React state churn.
   const themWindowSeenRef = useRef(false)
-  // The 'them'-side degradation cause, held independently of the single exposed `captureDegraded` slot so
-  // a mic blip's {side:'you'} write + clear cannot erase a still-live mic-only stretch (MQA-156). Written
-  // by every site that degrades 'them', dropped only when 'them' is genuinely capturing again or a new
-  // session starts.
   const themDegradedRef = useRef<CaptureDegraded | null>(null)
   const onQRef = useRef(onQuestion)
   onQRef.current = onQuestion
   const onFallbackRef = useRef(onEngineFallback)
   onFallbackRef.current = onEngineFallback
-  // Preferred mic, read through a ref so the latest choice is used on every (re)acquire.
   const micDeviceIdRef = useRef<string>('')
   micDeviceIdRef.current = micDeviceId ?? ''
   const linesRef = useRef<TranscriptLine[]>([])
   linesRef.current = lines
-  // ASR quality (1B.2b) — the interim/provisional bubble currently shown while pump() has a window
-  // dequeued and is decoding it. pump() processes windows strictly one at a time (the `busy` gate), so at
-  // most one decode is ever in flight — a single ref (not a per-speaker map) is enough to track it.
-  const provisionalRef = useRef<{ t: number; speaker: Speaker } | null>(null)
-  // Speaker Intelligence (1C.2) — a raw-audio COPY of the 'them' window currently in flight through the
-  // Whisper worker, stashed here right before its buffer transfers to the worker (postMessage's transfer
-  // list detaches it — see pump() below), so the 'text' response handler can still hand the exact same
-  // samples to window.toto.speakerEmbed. Whisper processes one window at a time same as pump() above, so
-  // this single ref is enough; null whenever the in-flight window is 'you' (never labeled) or absent.
-  const pendingWhisperEmbedRef = useRef<Float32Array | null>(null)
-  // Epoch stamped when the Whisper audio window was posted — the worker reply is async and can land
-  // after stop()/start() of the next meeting; without this check commitLine would paste into the new
-  // transcript. Same class as the Parakeet/Apple jobEpoch guards in pump().
-  const pendingWhisperEpochRef = useRef(0)
-  const pendingWhisperStartedAtRef = useRef<number | undefined>(undefined)
-  // Cloud STT: last 'them' window audio kept so onCloudSttFinal can voiceprint after commit
-  // (mapCloudFinalToLine already stamps Speaker N / Unknown — attachSpeakerName upgrades it).
-  const lastThemEmbedRef = useRef<{ ring: EmbedRingBuffer; startedAt?: number; epoch: number } | null>(null)
-  // Trailing run of consecutive 'them' speech (joined) since the last 'you' turn or last auto-answer fire.
-  // The auto-answer endpoints on this COALESCED turn rather than a single VAD window, so a question split
-  // across windows by a mid-sentence hesitation pause (more likely now the endpoint is a snappy 0.6s) still
-  // fires once and complete — instead of firing on the truncated first fragment and then being locked out
-  // by the App-level suggest throttle. Reset on a 'you' line, on fire, and on start()/clear().
-  const themRunRef = useRef('')
-  // Trailing run of consecutive committed lines with the same normalized text + speaker — the state for
-  // the MAX_CONSECUTIVE_DUPES guard. Reset on start() so a phrase legitimately reopening a new meeting
-  // is never suppressed by the previous session's tail.
-  const repeatRunRef = useRef<{ key: string; speaker: string; count: number }>({ key: '', speaker: '', count: 0 })
-  // Per-session Whisper language probe. Reset on start and on a real language change.
-  const probePinnedRef = useRef(false)
-  const pinnedLangRef = useRef<string | null>(null)
-  const probeWindowCountRef = useRef(0)
-  const probeSwitchRunRef = useRef<{ lang: string; count: number } | null>(null)
 
   const hostRef = useRef<Record<string, any>>({})
   const host = hostRef.current
-  Object.assign(host, {
-    state, setReactState, sessionRef, viewRef, lines, setLines, workerRef, loadedQualityRef,
-    requestedQualityRef, asrLanguageRef, cloudSttNovaLangRef, engineRef,
-    enterpriseLiveRef, cloudSttProviderRef, brokerSpeechRef, micProfileNameRef, cloudSttUnsubRef,
-    cloudCaptureIdRef, cloudSttPushesRef, cloudSttFinalizingRef, activeBrokerSpeechRef,
-    brokerConsentRef, brokerRetainedStreamsRef, brokerPausedCompleteRef, brokerPausePromiseRef,
-    brokerResumeAfterPauseRef, cloudSpeechControllerRef, cloudSegmentLinesRef,
-    brokerStopCallbacksRef, failAdmittedCaptureRef, startBrokerSessionRef, resumeBrokerSessionRef,
-    captureMonotonicStartRef, asrBundledRef, getAsrBundled, workerIdleTimer, channels,
-    drainTimerRef, stopDrainRef, stopFlushAckRef, nextStopRequestRef, sessionEpochRef,
-    commitSession, setState, notifyMeetingPhase, setReadyNow, readyNow, liveNow, stoppingNow,
-    pausedNow, crashedNow, clearStartToken, endOpenSession, captureStateRef, captureStateFailureRef,
-    activeMicTrackRef, micAcquisitionAbortRef, captureHealthRef, micSpeechAdmittedRef,
-    noSpeechTimerRef, sessionStartedAtRef, queue, busy, loadFailedRef, decodeNoteRef,
-    captureSessionIsOpen, captureAdmissionIsOpen, publishCaptureState, updateCaptureTrack,
-    updateCaptureEngine, publishCaptureHealth, clearNoSpeechWarning, markMicSpeechAdmitted,
-    armNoSpeechWarning, parakeetFailures, parakeetEmptyRunRef, themWatchdogRef, themHeardRef,
-    themWindowSeenRef, themDegradedRef, onQRef, onFallbackRef, micDeviceIdRef, linesRef,
-    provisionalRef, pendingWhisperEmbedRef, pendingWhisperEpochRef, pendingWhisperStartedAtRef,
-    lastThemEmbedRef, themRunRef, repeatRunRef, probePinnedRef, pinnedLangRef, probeWindowCountRef,
-    probeSwitchRunRef
+  Object.assign(host, factoryRefsRef.current, {
+    state,
+    setReactState,
+    sessionRef,
+    viewRef,
+    lines,
+    setLines,
+    requestedQualityRef,
+    engineRef,
+    enterpriseLiveRef,
+    cloudSttProviderRef,
+    brokerSpeechRef,
+    micProfileNameRef,
+    cloudCaptureIdRef,
+    activeBrokerSpeechRef,
+    failAdmittedCaptureRef,
+    asrBundledRef,
+    getAsrBundled,
+    channels,
+    stopFlushAckRef,
+    sessionEpochRef,
+    commitSession,
+    setState,
+    notifyMeetingPhase,
+    setReadyNow,
+    readyNow,
+    liveNow,
+    stoppingNow,
+    pausedNow,
+    crashedNow,
+    clearStartToken,
+    endOpenSession,
+    captureStateRef,
+    captureStateFailureRef,
+    activeMicTrackRef,
+    micAcquisitionAbortRef,
+    captureHealthRef,
+    micSpeechAdmittedRef,
+    noSpeechTimerRef,
+    sessionStartedAtRef,
+    captureSessionIsOpen,
+    captureAdmissionIsOpen,
+    publishCaptureState,
+    updateCaptureTrack,
+    updateCaptureEngine,
+    publishCaptureHealth,
+    clearNoSpeechWarning,
+    markMicSpeechAdmitted,
+    armNoSpeechWarning,
+    themWatchdogRef,
+    themHeardRef,
+    themWindowSeenRef,
+    themDegradedRef,
+    onQRef,
+    onFallbackRef,
+    micDeviceIdRef,
+    linesRef
   })
   const partsRef = useRef<any>(null)
   if (partsRef.current === null) {
@@ -456,34 +413,21 @@ export function useListen(
   }
   const parts = partsRef.current
   parts.pipeline.syncVocabulary(corrections, entityNames)
-  const {
-    pushAudio, pump, probeLanguageWindow, fallBackToWhisper, parakeetStalled, openAdmittedCapture
-  } = parts.decode
-  const {
-    ensureWorker, armNetworkRetry, disarmNetworkRetry, installPrewarm, setLanguage, bootSessionEngines
-  } = parts.worker
+  const { pushAudio } = parts.decode
+  const { disarmNetworkRetry, installPrewarm, setLanguage } = parts.worker
   const { onFlushAck, failAdmittedCapture, pause, pauseCtl, resume, stop, unmountTeardown } = parts.stop
   pauseCtlRef.current = pauseCtl
-  const { clear, text, getLines, commitLine } = parts.pipeline
-  const {
-    beginProvisional, clearProvisional, attachSpeakerName, dropCommittedLine, dropProvisionalSpeaker
-  } = parts.pipeline
-  const { runListenStart, releaseMeetingAdmission, flushBrokerStopCallbacks, onDevice } = parts.broker
-  Object.assign(host, {
-    pushAudio, pump, probeLanguageWindow, fallBackToWhisper, parakeetStalled, openAdmittedCapture,
-    ensureWorker, armNetworkRetry, disarmNetworkRetry, installPrewarm, setLanguage,
-    bootSessionEngines, onFlushAck, failAdmittedCapture, pause, resume, stop, unmountTeardown,
-    clear, text, getLines, commitLine, beginProvisional, clearProvisional, attachSpeakerName,
-    dropCommittedLine, dropProvisionalSpeaker, runListenStart, releaseMeetingAdmission,
-    flushBrokerStopCallbacks, onDevice
-  })
+  const { clear, text, getLines } = parts.pipeline
+  const { runListenStart } = parts.broker
+  Object.assign(host, parts.pipeline, parts.decode, parts.worker, parts.stop, parts.broker)
   stopFlushAckRef.current = onFlushAck
   const start = useCallback(
     async (
       source: AudioSource,
       quality: 'best' | 'fast' = 'best',
-      engine: 'whisper' | 'parakeet' | 'apple' | 'cloud' = 'parakeet',
-      language: string = 'auto', startedAt?: number,
+      engine: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud' = 'parakeet',
+      language: string = 'auto',
+      startedAt?: number,
       cloudConsent?: CloudSpeechConsentAcknowledgement
     ): Promise<void> => runListenStart(source, quality, engine, language, startedAt, cloudConsent),
     [runListenStart]
@@ -760,9 +704,12 @@ export function useListen(
     [failAdmittedCapture]
   )
 
-  useEffect(() => () => {
-    unmountTeardown()
-  }, [closeChannel, disarmNetworkRetry, unmountTeardown])
+  useEffect(
+    () => () => {
+      unmountTeardown()
+    },
+    [closeChannel, disarmNetworkRetry, unmountTeardown]
+  )
 
   useEffect(
     () => installPrewarm(asrEngine, asrQuality, enterpriseLive),
@@ -780,7 +727,16 @@ export function useListen(
   // useCallback-stable, so without this the returned object was a fresh literal on every render.
   return useMemo(
     () => ({
-      ...state, lines, start, stop, pause, resume, clear, text, getLines, setLanguage,
+      ...state,
+      lines,
+      start,
+      stop,
+      pause,
+      resume,
+      clear,
+      text,
+      getLines,
+      setLanguage,
       recoverSystem: audioRecovery.recoverSystemAudio
     }),
     [state, lines, start, stop, pause, resume, clear, text, getLines, setLanguage, audioRecovery]

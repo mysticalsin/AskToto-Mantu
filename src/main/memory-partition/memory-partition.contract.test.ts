@@ -57,6 +57,9 @@ describe('G19 memory partition seams', () => {
   it('the Intelligence status reports the typed recall status, signed out included', () => {
     const ipc = source('../ipc/brain-ipc')
     expect(ipc).toContain("recallStatus: 'signed-out' as const")
-    expect(ipc).toMatch(/recallStatus: await brainRecallStatus\(s\)/)
+    expect(ipc).toMatch(
+      /const \[[^\]]*\brecallStatus\b[^\]]*\] = await Promise\.all\([\s\S]{0,600}?brainRecallStatus\(s\)/
+    )
+    expect(ipc).toMatch(/\n\s+recallStatus,/)
   })
 })

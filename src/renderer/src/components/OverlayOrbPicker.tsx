@@ -8,6 +8,7 @@ import {
 } from '@shared/overlay-orb'
 import { JarvisOrbButton } from './JarvisOrbButton'
 import { ObsidianOrb } from './ObsidianOrb'
+import { GlassOrb } from './GlassOrb'
 
 function OrbDiagram({ id, animate }: { id: OverlayOrbPickerCard; animate: boolean }): JSX.Element {
   return (
@@ -19,6 +20,8 @@ function OrbDiagram({ id, animate }: { id: OverlayOrbPickerCard; animate: boolea
     >
       {id === 'jakub' ? (
         <JarvisOrbButton preview animate={animate} onActivate={() => undefined} title="" ariaLabel="" />
+      ) : id === 'glass' ? (
+        <GlassOrb preview animate={animate} onActivate={() => undefined} title="" ariaLabel="" />
       ) : (
         <ObsidianOrb preview animate={animate} onActivate={() => undefined} title="" ariaLabel="" />
       )}
@@ -37,7 +40,7 @@ export function OverlayOrbPicker({
 }): JSX.Element {
   const selected = overlayOrbPickerSelected(parseOverlayOrbStyle(value))
   return (
-    <div role="radiogroup" aria-label="Minimized bar look" className="overlay-chrome-grid overlay-chrome-grid--two">
+    <div role="radiogroup" aria-label="Minimized bar look" className="overlay-chrome-grid overlay-chrome-grid--three">
       {OVERLAY_ORB_PICKER_CARDS.map((id) => {
         const on = selected === id
         return (

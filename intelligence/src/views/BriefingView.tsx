@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { memo, useMemo } from 'react'
 import { motion } from 'framer-motion'
 import { Link } from 'react-router-dom'
 import type { Commitment, DashboardData, GoingColdRow } from '../types/data'
@@ -6,8 +6,10 @@ import { bandDistribution, ledgerTotals, agingBuckets, type AgeBucketLabel } fro
 import { COOLING_DAYS } from '../lib/goingCold'
 import { StatTile } from '../components/charts'
 import { EmptyState } from '../components/EmptyState'
-import { buildStandLayers, type StandFact } from '../lib/stand-snapshot'
+import { buildStandLayers, type StandAnswer, type StandFact } from '../lib/stand-snapshot'
 import { PreCallBrief } from '../components/opportunity/PreCallBrief'
+
+const EMPTY_GOING_COLD: GoingColdRow[] = []
 
 // framer-motion wrapper around the router Link, so the attention rows animate in like every other
 // list on this page while still navigating through HashRouter (raw hash anchors are reserved for
@@ -124,15 +126,14 @@ function flattenCommitments(data: DashboardData, nodeIds: Set<string>): OwnedCom
   return out
 }
 
-export function BriefingView({ data }: Props) {
-  const now = Date.now()
-
+export const BriefingView = memo(function BriefingView({ data }: Props) {
+  const now = Math.floor(Date.now() / 60_000) * 60_000
 
   const openDeals = useMemo(() => data.deals.filter((d) => d.outcome === 'open'), [data.deals])
   // Open deals only — every other number on this page is scoped to open work, and a lost deal's
   // concerning band is not a "this morning" signal.
   const bands = useMemo(() => bandDistribution(openDeals), [openDeals])
-  const goingCold: GoingColdRow[] = data.going_cold ?? []
+  const goingCold: GoingColdRow[] = data.going_cold ?? EMPTY_GOING_COLD
 
   const attention = useMemo(() => buildAttention(data, now), [data, now])
   const stand = useMemo(() => buildStandLayers(data, now), [data, now])
@@ -167,6 +168,93 @@ export function BriefingView({ data }: Props) {
     return { rows, undated: bucketed.undated.length }
   }, [owned, now])
 
+  // Keep the top "Where do we stand?" summary card 100% consistent with the lower tiles and sections
+  // (deduped broken/aging commitments across deals+people, and the full Needs attention signal set).
+  const standAnswers: StandAnswer[] = useMemo(() => {
+    const attentionLabels = attention.map((a) => a.label)
+    const unassignedCount = owned.filter(
+      (o) => o.commitment.status === 'open' && (!o.commitment.by || !o.commitment.by.trim()),
+    ).length
+    return stand.deterministic.answers.map((answer) => {
+      if (answer.question === 'Where do we stand overall?') {
+        const facts = answer.facts.map((f) =>
+          f.kind === 'count' && f.key === 'broken' ? { ...f, value: ledger.broken } : f,
+        )
+        const summary =
+          bands.concerning > 0 || ledger.broken > 0
+            ? 'Pressure on open work: concerning bands and/or broken commitments need a look.'
+            : openDeals.length === 0
+              ? 'No open deals in the connected brain right now.'
+              : 'Open book looks steady on deterministic signals.'
+        return { ...answer, facts, summary }
+      }
+      if (answer.question === 'What needs attention?') {
+        const facts: StandFact[] = [
+          { kind: 'count', key: 'attention', value: attention.length, label: 'Needs attention' },
+        ]
+        if (attentionLabels.length > 0) {
+          facts.push({
+            kind: 'list',
+            key: 'attentionList',
+            label: 'Top',
+            items: attentionLabels.slice(0, 5),
+            truncated: Math.max(0, attentionLabels.length - 5),
+          })
+        }
+        return {
+          ...answer,
+          facts,
+          summary:
+            attention.length > 0
+              ? `${attention.length} open deal(s) flagged on real signals.`
+              : 'Nothing needs attention right now. Every open deal looks healthy.',
+        }
+      }
+      if (answer.question === 'What needs me today?') {
+        const facts: StandFact[] = [
+          { kind: 'count', key: 'needsMe', value: attention.length, label: 'Needs me today' },
+        ]
+        if (attentionLabels.length > 0) {
+          facts.push({
+            kind: 'list',
+            key: 'needsMeList',
+            label: 'Focus',
+            items: attentionLabels.slice(0, 5),
+            truncated: Math.max(0, attentionLabels.length - 5),
+          })
+        }
+        return {
+          ...answer,
+          facts,
+          summary:
+            attention.length > 0
+              ? 'Start with the flagged open deals (same attention set).'
+              : 'No deterministic "needs me" flags this morning.',
+        }
+      }
+      if (answer.question === 'Overdue/unassigned?') {
+        const facts: StandFact[] = [
+          { kind: 'count', key: 'overdue', value: aging.rows.length, label: 'Overdue (30d+)' },
+          { kind: 'count', key: 'unassigned', value: unassignedCount, label: 'Unassigned open' },
+        ]
+        if (aging.undated > 0) {
+          facts.push({
+            kind: 'count',
+            key: 'undatedOpen',
+            value: aging.undated,
+            label: 'Open commitments with undated due (not aged into overdue)',
+          })
+        }
+        return {
+          ...answer,
+          facts,
+          summary: `Overdue ${aging.rows.length}; unassigned ${unassignedCount}.`,
+        }
+      }
+      return answer
+    })
+  }, [stand.deterministic.answers, attention, owned, ledger.broken, bands.concerning, openDeals.length, aging])
+
   const brainLooksEmpty =
     (data.people?.length ?? 0) === 0 &&
     (data.deals?.length ?? 0) === 0 &&
@@ -198,7 +286,7 @@ export function BriefingView({ data }: Props) {
           >
             <span aria-hidden="true">⚠</span>
             <span>
-              {data.ingest_errors.length} meeting{data.ingest_errors.length === 1 ? '' : 's'} failed to index —
+              {data.ingest_errors.length} meeting{data.ingest_errors.length === 1 ? '' : 's'} failed to index,
               see details
             </span>
           </Link>
@@ -220,7 +308,7 @@ export function BriefingView({ data }: Props) {
           <div>
             <h2 className="text-lg font-semibold text-white/95">Where do we stand?</h2>
             <p className="mt-1 text-sm text-white/50">
-              Deterministic facts from your brain. Jev classifies only — never invents counts.
+              Deterministic facts from your brain. Jev classifies only, never invents counts.
             </p>
           </div>
           <div className="flex flex-wrap gap-2 text-[11px] font-semibold uppercase tracking-wide">
@@ -235,17 +323,17 @@ export function BriefingView({ data }: Props) {
         </div>
         <p className="mt-2 text-[11px] text-white/40">Suggested actions require preview before run.</p>
         <div className="mt-4 grid gap-3 md:grid-cols-2">
-          {stand.deterministic.answers.map((a) => (
+          {standAnswers.map((a) => (
             <div key={a.question} className="rounded-lg border border-white/10 bg-black/20 p-3">
               <div className="text-[11px] font-semibold uppercase tracking-wide text-mantu-light">{a.question}</div>
-              <p className="mt-1 text-sm text-white/85">{a.summary}</p>
+              <p className="mt-1 text-sm text-white/85">{a.summary.replace(/\s*—\s*/g, ': ')}</p>
               <ul className="mt-2 space-y-1 text-xs text-white/55">
                 {a.facts.map((f: StandFact) => (
                   <li key={f.key + f.kind}>
                     {f.kind === 'missing' ? (
-                      <span className="text-amber-200/90">{f.label}: insufficient ({f.reason}) — not 0</span>
+                      <span className="text-amber-200/90">{f.label}: insufficient ({f.reason}), not 0</span>
                     ) : f.kind === 'count' ? (
-                      <span>{f.label}: <strong className="text-white/80">{f.value}</strong></span>
+                      <span>{f.label.replace(/\s*—\s*/g, ', ')}: <strong className="text-white/80">{f.value}</strong></span>
                     ) : (
                       <span>{f.label}: {f.items.join(', ')}{f.truncated ? ` (+${f.truncated})` : ''}</span>
                     )}
@@ -386,7 +474,10 @@ export function BriefingView({ data }: Props) {
                           {r.account && <span className="truncate text-[10px] text-white/35">{r.account}</span>}
                           <span
                             className="ml-auto shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold"
-                            style={{ color: r.daysQuiet > COOLING_DAYS ? '#f7768e' : '#e0af68', background: 'rgba(255,255,255,0.06)' }}
+                            style={{
+                              color: r.daysQuiet > COOLING_DAYS ? 'var(--color-band-negative)' : 'var(--color-band-stalled)',
+                              background: 'rgba(255,255,255,0.06)',
+                            }}
                           >
                             {r.daysQuiet}d quiet
                           </span>
@@ -421,7 +512,7 @@ export function BriefingView({ data }: Props) {
       </div>
     </div>
   )
-}
+})
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -448,7 +539,7 @@ function Empty({ text }: { text: string }) {
   return <div className="text-xs text-white/30">{text}</div>
 }
 
-function CommitmentRow({
+const CommitmentRow = memo(function CommitmentRow({
   owned,
   tone,
   ageLabel,
@@ -479,4 +570,4 @@ function CommitmentRow({
   ) : (
     content
   )
-}
+})

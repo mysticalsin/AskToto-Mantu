@@ -45,7 +45,9 @@ function assertFreshBuild() {
   const artifacts = builtArtifactPaths()
   const missing = artifacts.filter((artifact) => !existsSync(artifact))
   if (missing.length > 0) {
-    throw new Error(`Cannot verify the current build: expected ${APP_EXECUTABLE ? 'packaged app.asar' : 'renderer, main, and preload output'} at ${missing.join(', ')}.`)
+    throw new Error(
+      `Cannot verify the current build: expected ${APP_EXECUTABLE ? 'packaged app.asar' : 'renderer, main, and preload output'} at ${missing.join(', ')}.`
+    )
   }
   const sources = [
     join(ROOT, 'src', 'renderer', 'src', 'App.tsx'),
@@ -53,7 +55,6 @@ function assertFreshBuild() {
     join(ROOT, 'src', 'renderer', 'src', 'components', 'OnboardingExperience.tsx'),
     join(ROOT, 'src', 'renderer', 'src', 'components', 'OnboardingAppearance.tsx'),
     join(ROOT, 'src', 'renderer', 'src', 'components', 'OverlayChromePicker.tsx'),
-    join(ROOT, 'src', 'renderer', 'src', 'components', 'OverlayPlacementPicker.tsx'),
     join(ROOT, 'src', 'renderer', 'src', 'lib', 'onboarding-appearance.ts'),
     join(ROOT, 'src', 'renderer', 'src', 'lib', 'overlay-motion.ts'),
     join(ROOT, 'src', 'shared', 'overlay-chrome.ts'),
@@ -71,12 +72,17 @@ function assertFreshBuild() {
   const newestSource = Math.max(...sources.map((path) => statSync(path).mtimeMs))
   const staleArtifacts = artifacts.filter((artifact) => statSync(artifact).mtimeMs < newestSource)
   if (staleArtifacts.length > 0) {
-    throw new Error(`Refusing stale E2E evidence: ${staleArtifacts.join(', ')} predates the edited right-edge source. Rebuild/package before running this smoke test.`)
+    throw new Error(
+      `Refusing stale E2E evidence: ${staleArtifacts.join(', ')} predates the edited right-edge source. Rebuild/package before running this smoke test.`
+    )
   }
 }
 
 const delay = sleep
-const ok = (name) => { steps.push({ name, ok: true }); console.log(`  ✓ ${name}`) }
+const ok = (name) => {
+  steps.push({ name, ok: true })
+  console.log(`  ✓ ${name}`)
+}
 const fail = (name, error) => {
   const message = String(error?.message || error)
   steps.push({ name, ok: false, err: message })
@@ -112,7 +118,9 @@ async function latestMétisWindow({ onboardingDone } = {}) {
     }
     await delay(150)
   }
-  throw new Error(`No ${onboardingDone === undefined ? 'Métis' : onboardingDone ? 'completed' : 'onboarding'} window appeared within 15s.`)
+  throw new Error(
+    `No ${onboardingDone === undefined ? 'Métis' : onboardingDone ? 'completed' : 'onboarding'} window appeared within 15s.`
+  )
 }
 
 async function bodyText() {
@@ -140,7 +148,10 @@ const {
 } = createOnboardingFlows(ctx)
 
 async function launchFreshProfile(presentation) {
-  console.log(`Launching ${APP_EXECUTABLE ? 'packaged' : 'built'} Métis app with isolated ${presentation} profile:`, userDataDir)
+  console.log(
+    `Launching ${APP_EXECUTABLE ? 'packaged' : 'built'} Métis app with isolated ${presentation} profile:`,
+    userDataDir
+  )
   // A packaged-app run uses the exact executable emitted by electron-builder; the unpackaged run starts the
   // project root, because passing out/main/index.js makes Electron treat out/main as an app root, bypass
   // this project's package.json and often open its stock shell. The driver merges process.env.
@@ -164,13 +175,16 @@ async function launchFreshProfile(presentation) {
   ok(`${presentation}: app launched + first window`)
   await ctx.win.waitForLoadState('domcontentloaded').catch(() => {})
 
-  await ctx.win.waitForFunction(
-    () => {
-      const text = document.body.innerText
-      return text && !/Starting Métis…/.test(text) && text.trim().length > 0 && typeof window.toto !== 'undefined'
-    },
-    { timeout: 15_000 }
-  ).then(() => ok(`${presentation}: boot cleared the loading strip`)).catch((error) => fail(`${presentation}: boot cleared the loading strip (stuck loader?)`, error))
+  await ctx.win
+    .waitForFunction(
+      () => {
+        const text = document.body.innerText
+        return text && !/Starting Métis…/.test(text) && text.trim().length > 0 && typeof window.toto !== 'undefined'
+      },
+      { timeout: 15_000 }
+    )
+    .then(() => ok(`${presentation}: boot cleared the loading strip`))
+    .catch((error) => fail(`${presentation}: boot cleared the loading strip (stuck loader?)`, error))
   await screenshot(`01-${presentation}-boot`)
   const initial = await bodyText()
   console.log(`   ${presentation} after boot:`, initial.slice(0, 120))
@@ -179,7 +193,9 @@ async function launchFreshProfile(presentation) {
   // phrase from whichever scene has painted, is the authoritative signal that this is onboarding.
   const initialSettings = await ctx.win.evaluate(() => window.toto.getSettings())
   if (initialSettings.onboardingDone !== false) {
-    throw new Error(`A fresh isolated ${presentation} profile did not show onboarding (onboardingDone=${initialSettings.onboardingDone}).`)
+    throw new Error(
+      `A fresh isolated ${presentation} profile did not show onboarding (onboardingDone=${initialSettings.onboardingDone}).`
+    )
   }
   ok(`${presentation}: onboarding shown on first run`)
   await assertExclusiveOnboardingNativeBounds(`${presentation}: first onboarding paint`)
@@ -237,7 +253,9 @@ try {
   await beginFreshProfile()
   const topCenterSettings = await launchFreshProfile('top-center-bar')
   if (topCenterSettings.overlayPlacement !== 'top-center' || topCenterSettings.overlayLayout !== 'bar') {
-    throw new Error(`Top-center Bar preference did not survive onboarding completion: ${JSON.stringify({ overlayPlacement: topCenterSettings.overlayPlacement, overlayLayout: topCenterSettings.overlayLayout })}`)
+    throw new Error(
+      `Top-center Bar preference did not survive onboarding completion: ${JSON.stringify({ overlayPlacement: topCenterSettings.overlayPlacement, overlayLayout: topCenterSettings.overlayLayout })}`
+    )
   }
   ok('Top center Bar settings survive onboarding completion')
   await verifyBarSurface()
@@ -248,7 +266,8 @@ try {
     await minimize.click({ timeout: 5_000 })
     await delay(900)
     const after = await ctx.win.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }))
-    if (after.width < before.width && after.width <= 260) ok(`minimize shrank the window (${before.width}→${after.width}px wide)`)
+    if (after.width < before.width && after.width <= 260)
+      ok(`minimize shrank the window (${before.width}→${after.width}px wide)`)
     else fail('minimize shrank the window', new Error(`width ${before.width}→${after.width} (expected ≤260)`))
     const expand = ctx.win.locator('button[aria-label="Expand Métis"], button[title="Expand Métis"]').first()
     if (await expand.count()) {

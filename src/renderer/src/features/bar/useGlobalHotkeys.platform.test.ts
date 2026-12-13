@@ -3,7 +3,7 @@ import { mountComponent } from '../../test-helpers/hook-runtime'
 import { IDLE_SESSION } from '../../lib/meeting-session'
 import { useGlobalHotkeys } from './useGlobalHotkeys'
 
-vi.mock('../../lib/keys', () => ({ isWindows: true }))
+vi.mock('../../lib/keys', () => ({ isWindows: true, isMac: false }))
 vi.mock('react', async (original) =>
   (await import('../../test-helpers/hook-runtime')).installHookRuntime(await original<typeof import('react')>())
 )
@@ -93,9 +93,12 @@ describe('useGlobalHotkeys on Windows', () => {
     dispatch = installWindow().dispatch
     openSettings = vi.fn()
     api.current = null
-    mountComponent(Probe as never, {
-      input: { ...input(), openSettingsDefault: openSettings, viewRef: { current: 'answer' } }
-    } as never)
+    mountComponent(
+      Probe as never,
+      {
+        input: { ...input(), openSettingsDefault: openSettings, viewRef: { current: 'answer' } }
+      } as never
+    )
   })
 
   it('opens Settings on Control-Comma and ignores Command-Comma', () => {

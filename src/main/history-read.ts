@@ -211,6 +211,9 @@ interface CacheEntry {
 const READ_CACHE_MAX = 2000
 const readCache = new ByteBudgetCache<CacheEntry>(READ_CACHE_MAX, READ_CACHE_MAX_BYTES)
 const newestFirstDateCollator = new Intl.Collator()
+const SEARCH_BURST_TTL_MS = 250
+let searchBurstCache: { folder: string; at: number; reads: Array<Read | null> } | null = null
+let listInFlight: Promise<HistoryRow[]> | null = null
 
 export function compareMeetingRowsNewestFirst(a: Pick<HistoryRow, 'date'>, b: Pick<HistoryRow, 'date'>): number {
   return newestFirstDateCollator.compare(b.date || '', a.date || '')
@@ -219,6 +222,7 @@ export function compareMeetingRowsNewestFirst(a: Pick<HistoryRow, 'date'>, b: Pi
 /** An account switch or a sign-out ends the session the decrypted text was cached for (G19). */
 export function clearHistoryReadCache(): void {
   readCache.clear()
+  searchBurstCache = null
 }
 
 function cachedRead(path: string): CacheEntry | undefined {
@@ -405,15 +409,23 @@ async function readMeetingUncached(
   }
 }
 
-/** Newest-first list of saved meetings. */
+/** Newest-first list of saved meetings. Coalesces concurrent calls single-flight while staying strictly fresh on disk. */
 export async function listMeetings(): Promise<HistoryRow[]> {
-  await migrateAsksIfInstalled().catch(() => undefined)
-  const folder = resolveMeetingsFolder(getSettings())
-  const read = await readMeetings(folder, await meetingFiles(folder))
-  return read
-    .filter((r): r is Read => r !== null)
-    .map((r) => r.sum)
-    .sort(compareMeetingRowsNewestFirst)
+  if (listInFlight) return listInFlight
+  const run = (async () => {
+    await migrateAsksIfInstalled().catch(() => undefined)
+    const folder = resolveMeetingsFolder(getSettings())
+    const reads = await readMeetings(folder, await meetingFiles(folder))
+    searchBurstCache = { folder, at: Date.now(), reads }
+    return reads
+      .filter((r): r is Read => r !== null)
+      .map((r) => r.sum)
+      .sort(compareMeetingRowsNewestFirst)
+  })().finally(() => {
+    if (listInFlight === run) listInFlight = null
+  })
+  listInFlight = run
+  return run
 }
 
 /** The search terms: the query cut at the character cap, lowercased, one-character words dropped, at most the
@@ -427,13 +439,37 @@ export function parseSearchTerms(query: string): string[] {
     .slice(0, RECALL_SEARCH_MAX_TERMS)
 }
 
+async function readMeetingsForSearch(
+  folder: string,
+  signal?: AbortSignal,
+  allowBurst = false
+): Promise<Array<Read | null>> {
+  if (
+    allowBurst &&
+    searchBurstCache &&
+    searchBurstCache.folder === folder &&
+    Date.now() - searchBurstCache.at <= SEARCH_BURST_TTL_MS
+  ) {
+    return searchBurstCache.reads
+  }
+  const files = await meetingFiles(folder, signal)
+  if (signal?.aborted) return []
+  const reads = await readMeetings(folder, files, signal)
+  if (!signal?.aborted) searchBurstCache = { folder, at: Date.now(), reads }
+  return reads
+}
+
 /** Keyword search across saved meetings; returns the best scored hits with a snippet, and how many matched. */
-export async function searchMeetings(query: string, signal?: AbortSignal): Promise<RecallSearchResult> {
+export async function searchMeetings(
+  query: string,
+  signal?: AbortSignal,
+  allowBurst = false
+): Promise<RecallSearchResult> {
   await migrateAsksIfInstalled().catch(() => undefined)
   const folder = resolveMeetingsFolder(getSettings())
   const terms = parseSearchTerms(query)
   if (!terms.length) return { hits: [], total: 0 }
-  const read = await readMeetings(folder, await meetingFiles(folder, signal), signal)
+  const read = await readMeetingsForSearch(folder, signal, allowBurst)
   const hits: RecallHit[] = []
   for (const r of read) {
     if (!r) continue
@@ -479,7 +515,7 @@ let activeSearch: AbortController | null = null
 export function searchMeetingsLatest(query: string): Promise<RecallSearchResult> {
   activeSearch?.abort()
   const search = (activeSearch = new AbortController())
-  return searchMeetings(query, search.signal).finally(() => {
+  return searchMeetings(query, search.signal, true).finally(() => {
     if (activeSearch === search) activeSearch = null
   })
 }

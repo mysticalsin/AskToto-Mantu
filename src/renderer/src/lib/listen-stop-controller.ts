@@ -33,14 +33,15 @@ type Speaker = 'them' | 'you'
 export function createListenStopController(getHost: () => Record<string, any>) {
   const sessionRef = getHost().sessionRef
   const workerRef = getHost().workerRef
-  const engineRef = getHost().engineRef as { current: 'whisper' | 'parakeet' | 'apple' | 'cloud' }
+  const engineRef = getHost().engineRef as { current: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud' }
   const cloudSttUnsubRef = getHost().cloudSttUnsubRef
   const cloudCaptureIdRef = getHost().cloudCaptureIdRef
   const cloudSttPushesRef = getHost().cloudSttPushesRef
   const cloudSttFinalizingRef = getHost().cloudSttFinalizingRef
   const activeBrokerSpeechRef = getHost().activeBrokerSpeechRef
-  const brokerRetainedStreamsRef = getHost().brokerRetainedStreamsRef as
-    { current: Partial<Record<string, BrokerRetainedCapture>> }
+  const brokerRetainedStreamsRef = getHost().brokerRetainedStreamsRef as {
+    current: Partial<Record<string, BrokerRetainedCapture>>
+  }
   const brokerPausedCompleteRef = getHost().brokerPausedCompleteRef
   const brokerPausePromiseRef = getHost().brokerPausePromiseRef
   const brokerResumeAfterPauseRef = getHost().brokerResumeAfterPauseRef
@@ -131,88 +132,88 @@ export function createListenStopController(getHost: () => Record<string, any>) {
    * must instead release every capture handle immediately and send the same start identity back to main.
    */
   const failAdmittedCapture = (
-      error: string,
-      options: {
-        forceCloudStop?: boolean
-        cloudCaptureId?: string
-        force?: boolean
-        endedBy?: { reason: string; startedAt: number }
-      } = {}
-    ): void => {
-      // A normal Stop owns its seal and drain once phase is stopping. A decoder rejection that lands
-      // after that boundary belongs to the retiring session and must not bypass the final-audio path.
-      if (!options.force && !captureSessionIsOpen(sessionEpochRef.current)) return
-      clearStartToken()
-      micAcquisitionAbortRef.current?.abort()
-      micAcquisitionAbortRef.current = null
-      const startedAt = sessionStartedAtRef.current
-      const epoch = sessionEpochRef.current
-      if (options.force) {
-        // A main-owned revoke is terminal even when the ordinary Stop path is sealing/draining.
-        // Invalidate that drain so it cannot later publish or retain work for this revoked epoch.
-        sessionEpochRef.current += 1
-        // Idle before observers run, so a stop() inside a revoke callback cannot open another drain.
-        commitSession({
-          type: 'FAIL_CAPTURE',
-          epoch: sessionEpochRef.current,
-          error,
-          endedBy: options.endedBy
-        })
-        if (drainTimerRef.current) clearTimeout(drainTimerRef.current)
-        drainTimerRef.current = null
-        const activeStop = stopDrainRef.current
-        if (activeStop) {
-          if (activeStop.ackTimer) clearTimeout(activeStop.ackTimer)
-          activeStop.ackTimer = null
-          activeStop.phase = 'finished'
-          settleStopCallbacks(activeStop, 'revoked')
-        }
-        stopDrainRef.current = null
-        flushBrokerStopCallbacks('revoked')
-        workerRef.current?.terminate()
-        workerRef.current = null
+    error: string,
+    options: {
+      forceCloudStop?: boolean
+      cloudCaptureId?: string
+      force?: boolean
+      endedBy?: { reason: string; startedAt: number }
+    } = {}
+  ): void => {
+    // A normal Stop owns its seal and drain once phase is stopping. A decoder rejection that lands
+    // after that boundary belongs to the retiring session and must not bypass the final-audio path.
+    if (!options.force && !captureSessionIsOpen(sessionEpochRef.current)) return
+    clearStartToken()
+    micAcquisitionAbortRef.current?.abort()
+    micAcquisitionAbortRef.current = null
+    const startedAt = sessionStartedAtRef.current
+    const epoch = sessionEpochRef.current
+    if (options.force) {
+      // A main-owned revoke is terminal even when the ordinary Stop path is sealing/draining.
+      // Invalidate that drain so it cannot later publish or retain work for this revoked epoch.
+      sessionEpochRef.current += 1
+      // Idle before observers run, so a stop() inside a revoke callback cannot open another drain.
+      commitSession({
+        type: 'FAIL_CAPTURE',
+        epoch: sessionEpochRef.current,
+        error,
+        endedBy: options.endedBy
+      })
+      if (drainTimerRef.current) clearTimeout(drainTimerRef.current)
+      drainTimerRef.current = null
+      const activeStop = stopDrainRef.current
+      if (activeStop) {
+        if (activeStop.ackTimer) clearTimeout(activeStop.ackTimer)
+        activeStop.ackTimer = null
+        activeStop.phase = 'finished'
+        settleStopCallbacks(activeStop, 'revoked')
       }
-      const brokerCapture = activeBrokerSpeechRef.current?.transport === 'broker-v1'
-      const brokerController = cloudSpeechControllerRef.current
-      if (brokerCapture) {
-        cloudSttFinalizingRef.current = false
-        cloudSpeechControllerRef.current = null
-        activeBrokerSpeechRef.current = null
-        if (brokerController) {
-          void brokerController.cancel()
-          brokerController.dispose()
-        }
+      stopDrainRef.current = null
+      flushBrokerStopCallbacks('revoked')
+      workerRef.current?.terminate()
+      workerRef.current = null
+    }
+    const brokerCapture = activeBrokerSpeechRef.current?.transport === 'broker-v1'
+    const brokerController = cloudSpeechControllerRef.current
+    if (brokerCapture) {
+      cloudSttFinalizingRef.current = false
+      cloudSpeechControllerRef.current = null
+      activeBrokerSpeechRef.current = null
+      if (brokerController) {
+        void brokerController.cancel()
+        brokerController.dispose()
+      }
+      cloudCaptureIdRef.current = null
+    }
+    activeMicTrackRef.current = null
+    clearNoSpeechWarning()
+    busy.current = false
+    queue.current = []
+    releaseAdmittedQueue(queue)
+    clearProvisional()
+    pendingWhisperEmbedRef.current = null
+    pendingWhisperStartedAtRef.current = undefined
+    themRunRef.current = ''
+    disarmNetworkRetry()
+    for (const speaker of ['you', 'them'] as const) closeChannel(speaker)
+    for (const capture of Object.values(brokerRetainedStreamsRef.current)) releaseBrokerRetainedCapture(capture)
+    brokerRetainedStreamsRef.current = {}
+    captureStateRef.current.clear(epoch)
+    if (options.forceCloudStop && !brokerCapture) {
+      cloudSttFinalizingRef.current = false
+      cloudSttUnsubRef.current?.()
+      cloudSttUnsubRef.current = null
+      cloudSttPushesRef.current.clear()
+      if (options.cloudCaptureId && cloudCaptureIdRef.current === options.cloudCaptureId) {
         cloudCaptureIdRef.current = null
       }
-      activeMicTrackRef.current = null
-      clearNoSpeechWarning()
-      busy.current = false
-      queue.current = []
-      releaseAdmittedQueue(queue)
-      clearProvisional()
-      pendingWhisperEmbedRef.current = null
-      pendingWhisperStartedAtRef.current = undefined
-      themRunRef.current = ''
-      disarmNetworkRetry()
-      for (const speaker of ['you', 'them'] as const) closeChannel(speaker)
-      for (const capture of Object.values(brokerRetainedStreamsRef.current)) releaseBrokerRetainedCapture(capture)
-      brokerRetainedStreamsRef.current = {}
-      captureStateRef.current.clear(epoch)
-      if (options.forceCloudStop && !brokerCapture) {
-        cloudSttFinalizingRef.current = false
-        cloudSttUnsubRef.current?.()
-        cloudSttUnsubRef.current = null
-        cloudSttPushesRef.current.clear()
-        if (options.cloudCaptureId && cloudCaptureIdRef.current === options.cloudCaptureId) {
-          cloudCaptureIdRef.current = null
-        }
-        void window.toto
-          .cloudSttStop(options.cloudCaptureId ? { force: true, captureId: options.cloudCaptureId } : { force: true })
-          .catch(() => {})
-      }
-      releaseMeetingAdmission(startedAt)
-      commitSession({ type: 'FAIL_CAPTURE', epoch: sessionEpochRef.current, error })
+      void window.toto
+        .cloudSttStop(options.cloudCaptureId ? { force: true, captureId: options.cloudCaptureId } : { force: true })
+        .catch(() => {})
     }
+    releaseMeetingAdmission(startedAt)
+    commitSession({ type: 'FAIL_CAPTURE', epoch: sessionEpochRef.current, error })
+  }
 
   // Pause waits until main accepts. Effects then suspend local capture or finish broker speech.
   const pauseCtl: ListenPauseController = createListenPauseController(() => ({
@@ -308,282 +309,277 @@ export function createListenStopController(getHost: () => Record<string, any>) {
   }
 
   const stop = (onDrained?: StopDrainCallback): void => {
-      // A worker crash already tore capture down. stop() must not wipe that error or redo the teardown.
-      if (crashedNow()) {
-        onDrained?.('aborted')
-        return
+    // A worker crash already tore capture down. stop() must not wipe that error or redo the teardown.
+    if (crashedNow()) {
+      onDrained?.('aborted')
+      return
+    }
+    const phase = sessionRef.current.phase
+    if (phase === 'idle' || phase === 'drained') {
+      if (sessionRef.current.startToken) clearStartToken()
+      onDrained?.(sessionRef.current.endedBy ? 'revoked' : 'drained')
+      return
+    }
+    if (phase === 'stopping') {
+      const brokerLive = activeBrokerSpeechRef.current?.transport === 'broker-v1'
+      if (onDrained && stopDrainRef.current) stopDrainRef.current.callbacks.push(onDrained)
+      else if (onDrained && (brokerStopCallbacksRef.current.length > 0 || brokerLive))
+        brokerStopCallbacksRef.current.push(onDrained)
+      else if (onDrained) {
+        commitSession({ type: 'FAIL_CAPTURE', epoch: sessionEpochRef.current, error: sessionRef.current.error })
+        onDrained('revoked')
       }
-      const phase = sessionRef.current.phase
-      if (phase === 'idle' || phase === 'drained') {
-        if (sessionRef.current.startToken) clearStartToken()
-        onDrained?.(sessionRef.current.endedBy ? 'revoked' : 'drained')
-        return
-      }
-      if (phase === 'stopping') {
-        const brokerLive = activeBrokerSpeechRef.current?.transport === 'broker-v1'
-        if (onDrained && stopDrainRef.current) stopDrainRef.current.callbacks.push(onDrained)
-        else if (onDrained && (brokerStopCallbacksRef.current.length > 0 || brokerLive))
-          brokerStopCallbacksRef.current.push(onDrained)
-        else if (onDrained) {
-          commitSession({ type: 'FAIL_CAPTURE', epoch: sessionEpochRef.current, error: sessionRef.current.error })
-          onDrained('revoked')
-        }
-        return
-      }
-      const wasPaused = pausedNow()
-      const myEpoch = sessionEpochRef.current
-      const cloudCaptureId = cloudCaptureIdRef.current
-      const startedAt = sessionStartedAtRef.current
-      const ownedSession = liveNow()
-      commitSession({ type: 'STOP_BEGIN', epoch: myEpoch })
-      notifyMeetingPhase('stopping')
-      clearStartToken()
-      micAcquisitionAbortRef.current?.abort()
-      micAcquisitionAbortRef.current = null
-      if (activeBrokerSpeechRef.current?.transport === 'broker-v1') {
-        if (onDrained) brokerStopCallbacksRef.current.push(onDrained)
-        const ownedStops = brokerStopCallbacksRef.current
-        cloudSttFinalizingRef.current = true
-        const controller = cloudSpeechControllerRef.current
-        const wasPausedComplete = !controller && brokerPausedCompleteRef.current
-        void (async () => {
-          let outcome: StopDrainOutcome = 'aborted'
+      return
+    }
+    const wasPaused = pausedNow()
+    const myEpoch = sessionEpochRef.current
+    const cloudCaptureId = cloudCaptureIdRef.current
+    const startedAt = sessionStartedAtRef.current
+    const ownedSession = liveNow()
+    commitSession({ type: 'STOP_BEGIN', epoch: myEpoch })
+    notifyMeetingPhase('stopping')
+    clearStartToken()
+    micAcquisitionAbortRef.current?.abort()
+    micAcquisitionAbortRef.current = null
+    if (activeBrokerSpeechRef.current?.transport === 'broker-v1') {
+      if (onDrained) brokerStopCallbacksRef.current.push(onDrained)
+      const ownedStops = brokerStopCallbacksRef.current
+      cloudSttFinalizingRef.current = true
+      const controller = cloudSpeechControllerRef.current
+      const wasPausedComplete = !controller && brokerPausedCompleteRef.current
+      void (async () => {
+        let outcome: StopDrainOutcome = 'aborted'
+        try {
+          let result: Awaited<ReturnType<CloudSpeechController['stop']>> | null = null
           try {
-            let result: Awaited<ReturnType<CloudSpeechController['stop']>> | null = null
-            try {
-              if (controller) result = await controller.stop()
-            } catch {
-              result = null
-            }
-            const complete = wasPausedComplete || (!!result?.ok && result.complete)
-            if (sessionEpochRef.current !== myEpoch) return
-            cloudSttFinalizingRef.current = false
-            setReadyNow(false)
-            activeMicTrackRef.current = null
-            clearNoSpeechWarning()
-            closeChannel('you')
-            closeChannel('them')
-            for (const capture of Object.values(brokerRetainedStreamsRef.current)) {
-              releaseBrokerRetainedCapture(capture)
-            }
-            brokerRetainedStreamsRef.current = {}
-            brokerPausedCompleteRef.current = false
-            captureStateRef.current.clear(myEpoch)
-            if (controller) controller.dispose()
-            if (cloudSpeechControllerRef.current === controller) cloudSpeechControllerRef.current = null
-            activeBrokerSpeechRef.current = null
-            if (cloudCaptureIdRef.current === cloudCaptureId) cloudCaptureIdRef.current = null
-            if (ownedSession) releaseMeetingAdmission(startedAt)
-            const incomplete = 'Cloud speech could not confirm a complete transcript before Stop.'
-            const error = !complete ? sessionRef.current.error || incomplete : sessionRef.current.error
-            commitSession({ type: 'STOP_DRAINED', epoch: myEpoch, error })
-            outcome = 'drained'
-          } finally {
-            if (brokerStopCallbacksRef.current !== ownedStops) return
-            if (sessionEpochRef.current !== myEpoch) outcome = 'aborted'
-            flushBrokerStopCallbacks(outcome)
+            if (controller) result = await controller.stop()
+          } catch {
+            result = null
           }
-        })()
-        return
-      }
-      const requestId = `stop:${myEpoch}:${nextStopRequestRef.current++}`
-
-      // 0. A worklet's port message is handled on the audio-rendering thread — it won't run while that
-      //    thread is suspended. Resume before flushing so a Stop hit while Paused still processes the flush
-      //    and commits the final window, instead of silently dropping it.
-      if (wasPaused) {
-        for (const ch of Object.values(channels.current)) void ch?.ctx.resume().catch(() => {})
-      }
-
-      // Seal each open worklet, then drain only after every flush ACK.
-      const speakers: Speaker[] = ['you', 'them']
-      let operation!: StopDrainOperation
-      const beginDrain = (): void => {
-        if (
-          stopDrainRef.current !== operation ||
-          operation.epoch !== sessionEpochRef.current ||
-          operation.phase !== 'sealing'
-        )
-          return
-        operation.phase = 'draining'
-        if (operation.ackTimer) clearTimeout(operation.ackTimer)
-        operation.ackTimer = null
-        commitSession({ type: 'DROP_TRACKS', epoch: myEpoch })
-
-        // 2. Once the producer frontier is sealed, drain the finite queue/busy state. Healthy serial work can
-        //    take longer than one decode window in aggregate, so bound *lack of progress*, not total elapsed
-        //    time. Only a strict decrease in queue + in-flight work earns a fresh engine-specific interval.
-        const outstandingWork = (): number => {
-          const slot = getHost().themDegradedRef
-          const liveQueued = slot ? unheldLength(queue.current, slot) : queue.current.length
-          const queued = liveQueued + admittedOverflowCount(queue)
-          return (
-            queued +
-            Number(busy.current) +
-            (engineRef.current === 'cloud' ? (cloudSttPushesRef.current.get(myEpoch)?.size ?? 0) : 0)
-          )
+          const complete = wasPausedComplete || (!!result?.ok && result.complete)
+          if (sessionEpochRef.current !== myEpoch) return
+          cloudSttFinalizingRef.current = false
+          setReadyNow(false)
+          activeMicTrackRef.current = null
+          clearNoSpeechWarning()
+          closeChannel('you')
+          closeChannel('them')
+          for (const capture of Object.values(brokerRetainedStreamsRef.current)) {
+            releaseBrokerRetainedCapture(capture)
+          }
+          brokerRetainedStreamsRef.current = {}
+          brokerPausedCompleteRef.current = false
+          captureStateRef.current.clear(myEpoch)
+          if (controller) controller.dispose()
+          if (cloudSpeechControllerRef.current === controller) cloudSpeechControllerRef.current = null
+          activeBrokerSpeechRef.current = null
+          if (cloudCaptureIdRef.current === cloudCaptureId) cloudCaptureIdRef.current = null
+          if (ownedSession) releaseMeetingAdmission(startedAt)
+          const incomplete = 'Cloud speech could not confirm a complete transcript before Stop.'
+          const error = !complete ? sessionRef.current.error || incomplete : sessionRef.current.error
+          commitSession({ type: 'STOP_DRAINED', epoch: myEpoch, error })
+          outcome = 'drained'
+        } finally {
+          if (brokerStopCallbacksRef.current !== ownedStops) return
+          if (sessionEpochRef.current !== myEpoch) outcome = 'aborted'
+          flushBrokerStopCallbacks(outcome)
         }
-        const noProgressFor = (): number => stopDrainNoProgressMs(engineRef.current, NATIVE_STOP_DRAIN_NO_PROGRESS_MS)
-        let leastOutstanding = outstandingWork()
-        let lastProgressAt = Date.now()
-        let noProgressMs = noProgressFor()
-        const finishTeardown = (): void => {
-          // A new start() ran while we were draining — it already owns the session; do not clobber it.
+      })()
+      return
+    }
+    const requestId = `stop:${myEpoch}:${nextStopRequestRef.current++}`
+
+    // 0. A worklet's port message is handled on the audio-rendering thread — it won't run while that
+    //    thread is suspended. Resume before flushing so a Stop hit while Paused still processes the flush
+    //    and commits the final window, instead of silently dropping it.
+    if (wasPaused) {
+      for (const ch of Object.values(channels.current)) void ch?.ctx.resume().catch(() => {})
+    }
+
+    // Seal each open worklet, then drain only after every flush ACK.
+    const speakers: Speaker[] = ['you', 'them']
+    let operation!: StopDrainOperation
+    const beginDrain = (): void => {
+      if (
+        stopDrainRef.current !== operation ||
+        operation.epoch !== sessionEpochRef.current ||
+        operation.phase !== 'sealing'
+      )
+        return
+      operation.phase = 'draining'
+      if (operation.ackTimer) clearTimeout(operation.ackTimer)
+      operation.ackTimer = null
+      commitSession({ type: 'DROP_TRACKS', epoch: myEpoch })
+
+      // 2. Once the producer frontier is sealed, drain the finite queue/busy state. Healthy serial work can
+      //    take longer than one decode window in aggregate, so bound *lack of progress*, not total elapsed
+      //    time. Only a strict decrease in queue + in-flight work earns a fresh engine-specific interval.
+      const outstandingWork = (): number => {
+        const slot = getHost().themDegradedRef
+        const liveQueued = slot ? unheldLength(queue.current, slot) : queue.current.length
+        const queued = liveQueued + admittedOverflowCount(queue)
+        return (
+          queued +
+          Number(busy.current) +
+          (engineRef.current === 'cloud' ? (cloudSttPushesRef.current.get(myEpoch)?.size ?? 0) : 0)
+        )
+      }
+      const noProgressFor = (): number => stopDrainNoProgressMs(engineRef.current, NATIVE_STOP_DRAIN_NO_PROGRESS_MS)
+      let leastOutstanding = outstandingWork()
+      let lastProgressAt = Date.now()
+      let noProgressMs = noProgressFor()
+      const finishTeardown = (): void => {
+        // A new start() ran while we were draining — it already owns the session; do not clobber it.
+        if (sessionEpochRef.current !== myEpoch || stopDrainRef.current !== operation || operation.phase !== 'draining')
+          return
+        activeMicTrackRef.current = null
+        captureHealthRef.current = null
+        clearNoSpeechWarning()
+        disarmNetworkRetry()
+        queue.current = [] // drop anything still undispatched once the bounded drain ends
+        releaseAdmittedQueue(queue)
+        clearProvisional()
+        pendingWhisperEmbedRef.current = null
+        pendingWhisperStartedAtRef.current = undefined
+        themRunRef.current = ''
+        closeChannel('you')
+        closeChannel('them')
+        captureStateRef.current.clear(myEpoch)
+        const completeStop = (finalizeIncomplete = false): void => {
           if (
             sessionEpochRef.current !== myEpoch ||
             stopDrainRef.current !== operation ||
-            operation.phase !== 'draining'
+            (operation.phase !== 'draining' && operation.phase !== 'finalizing')
           )
             return
-          activeMicTrackRef.current = null
-          captureHealthRef.current = null
-          clearNoSpeechWarning()
-          disarmNetworkRetry()
-          queue.current = [] // drop anything still undispatched once the bounded drain ends
+          operation.phase = 'finished'
+          cloudSttFinalizingRef.current = false
+          cloudSttUnsubRef.current?.()
+          cloudSttUnsubRef.current = null
+          cloudSttPushesRef.current.delete(myEpoch)
+          if (cloudCaptureId && cloudCaptureIdRef.current === cloudCaptureId) {
+            cloudCaptureIdRef.current = null
+          }
+          if (ownedSession) releaseMeetingAdmission(startedAt)
+          // A speech failure ends with its meeting.
+          const priorError = loadFailedRef.current ? null : sessionRef.current.error
+          const error = stopBannerError(priorError, operation, finalizeIncomplete)
+          commitSession({ type: 'STOP_DRAINED', epoch: myEpoch, error })
+          if (sessionRef.current.phase === 'drained') {
+            setState((s) => ({
+              ...s,
+              listening: false,
+              capturing: false,
+              paused: false,
+              loading: false,
+              error,
+              captureDegraded: null,
+              captureHealth: null
+            }))
+          }
+          drainTimerRef.current = null
+          stopDrainRef.current = null
+          settleStopCallbacks(operation, 'drained')
+          // MQA-285: keep the hot engine. Unmount still tears the worker down.
+        }
+
+        if (engineRef.current !== 'cloud') {
+          completeStop()
+          return
+        }
+
+        // Keep `listening` true until main has delivered and committed the provider's terminal response.
+        // App starts its automatic recap only when that flag turns false, so ending it earlier would save a
+        // summary without the final words that this protocol close exists to preserve.
+        operation.phase = 'finalizing'
+        cloudSttFinalizingRef.current = true
+        void Promise.resolve()
+          .then(() => window.toto.cloudSttStop(cloudCaptureId ? { captureId: cloudCaptureId } : undefined))
+          .then((result) => completeStop(result.timedOut))
+          .catch(() => completeStop(true))
+      }
+      const waitForDrain = (): void => {
+        if (sessionEpochRef.current !== myEpoch || stopDrainRef.current !== operation) return
+        const outstanding = outstandingWork()
+        if (outstanding === 0) {
+          finishTeardown()
+          return
+        }
+        if (engineRef.current === 'whisper' && !readyNow() && loadFailedRef.current) {
+          finishTeardown() // nothing will ever decode the queue: do not wait out the no-progress bound
+          return
+        }
+        if (outstanding < leastOutstanding) {
+          leastOutstanding = outstanding
+          lastProgressAt = Date.now()
+          noProgressMs = noProgressFor()
+        } else if (Date.now() - lastProgressAt >= noProgressMs) {
+          operation.drainIncomplete = true
+          queue.current = []
           releaseAdmittedQueue(queue)
-          clearProvisional()
-          pendingWhisperEmbedRef.current = null
-          pendingWhisperStartedAtRef.current = undefined
-          themRunRef.current = ''
-          closeChannel('you')
-          closeChannel('them')
-          captureStateRef.current.clear(myEpoch)
-          const completeStop = (finalizeIncomplete = false): void => {
-            if (
-              sessionEpochRef.current !== myEpoch ||
-              stopDrainRef.current !== operation ||
-              (operation.phase !== 'draining' && operation.phase !== 'finalizing')
-            )
-              return
-            operation.phase = 'finished'
-            cloudSttFinalizingRef.current = false
-            cloudSttUnsubRef.current?.()
-            cloudSttUnsubRef.current = null
-            cloudSttPushesRef.current.delete(myEpoch)
-            if (cloudCaptureId && cloudCaptureIdRef.current === cloudCaptureId) {
-              cloudCaptureIdRef.current = null
-            }
-            if (ownedSession) releaseMeetingAdmission(startedAt)
-            // A speech failure ends with its meeting.
-            const priorError = loadFailedRef.current ? null : sessionRef.current.error
-            const error = stopBannerError(priorError, operation, finalizeIncomplete)
-            commitSession({ type: 'STOP_DRAINED', epoch: myEpoch, error })
-            if (sessionRef.current.phase === 'drained') {
-              setState((s) => ({
-                ...s,
-                listening: false,
-                capturing: false,
-                paused: false,
-                loading: false,
-                error,
-                captureDegraded: null,
-                captureHealth: null
-              }))
-            }
-            drainTimerRef.current = null
-            stopDrainRef.current = null
-            settleStopCallbacks(operation, 'drained')
-            // MQA-285: keep the hot engine. Unmount still tears the worker down.
+          busy.current = false
+          if (engineRef.current === 'whisper') {
+            const stalledWorker = workerRef.current
+            workerRef.current = null // invalidate late messages before terminating this exact generation
+            setReadyNow(false)
+            stalledWorker?.terminate()
           }
-
-          if (engineRef.current !== 'cloud') {
-            completeStop()
-            return
-          }
-
-          // Keep `listening` true until main has delivered and committed the provider's terminal response.
-          // App starts its automatic recap only when that flag turns false, so ending it earlier would save a
-          // summary without the final words that this protocol close exists to preserve.
-          operation.phase = 'finalizing'
-          cloudSttFinalizingRef.current = true
-          void Promise.resolve()
-            .then(() => window.toto.cloudSttStop(cloudCaptureId ? { captureId: cloudCaptureId } : undefined))
-            .then((result) => completeStop(result.timedOut))
-            .catch(() => completeStop(true))
+          finishTeardown()
+          return
         }
-        const waitForDrain = (): void => {
-          if (sessionEpochRef.current !== myEpoch || stopDrainRef.current !== operation) return
-          const outstanding = outstandingWork()
-          if (outstanding === 0) {
-            finishTeardown()
-            return
-          }
-          if (engineRef.current === 'whisper' && !readyNow() && loadFailedRef.current) {
-            finishTeardown() // nothing will ever decode the queue: do not wait out the no-progress bound
-            return
-          }
-          if (outstanding < leastOutstanding) {
-            leastOutstanding = outstanding
-            lastProgressAt = Date.now()
-            noProgressMs = noProgressFor()
-          } else if (Date.now() - lastProgressAt >= noProgressMs) {
-            operation.drainIncomplete = true
-            queue.current = []
-            releaseAdmittedQueue(queue)
-            busy.current = false
-            if (engineRef.current === 'whisper') {
-              const stalledWorker = workerRef.current
-              workerRef.current = null // invalidate late messages before terminating this exact generation
-              setReadyNow(false)
-              stalledWorker?.terminate()
-            }
-            finishTeardown()
-            return
-          }
-          drainTimerRef.current = setTimeout(waitForDrain, 60)
-        }
-        waitForDrain()
+        drainTimerRef.current = setTimeout(waitForDrain, 60)
       }
-
-      operation = {
-        epoch: myEpoch,
-        requestId,
-        phase: 'sealing',
-        pendingAcks: new Map(
-          speakers.flatMap((speaker) => {
-            const channel = channels.current[speaker]
-            return channel ? [[speaker, channel] as const] : []
-          })
-        ),
-        callbacks: onDrained ? [onDrained] : [],
-        ackTimer: null,
-        flushIncomplete: false,
-        drainIncomplete: false,
-        beginDrain
-      }
-      stopDrainRef.current = operation
-
-      if (operation.pendingAcks.size === 0) {
-        beginDrain()
-        return
-      }
-      operation.ackTimer = setTimeout(() => {
-        if (stopDrainRef.current !== operation || operation.pendingAcks.size === 0) return
-        operation.flushIncomplete = true
-        // A missing ACK means the worklet never confirmed its producer frontier. Close those exact channels
-        // now so capture is nevertheless bounded, then drain whatever audio did reach the renderer.
-        for (const [speaker, channel] of operation.pendingAcks) closeChannel(speaker, channel)
-        operation.pendingAcks.clear()
-        beginDrain()
-      }, STOP_FLUSH_ACK_TIMEOUT_MS)
-
-      for (const [speaker, channel] of [...operation.pendingAcks]) {
-        if (channels.current[speaker] !== channel) {
-          operation.pendingAcks.delete(speaker)
-          continue
-        }
-        try {
-          channel.worklet.port.postMessage({ type: 'seal-and-flush', requestId })
-        } catch {
-          operation.flushIncomplete = true
-          operation.pendingAcks.delete(speaker)
-          closeChannel(speaker, channel)
-        }
-      }
-      if (operation.pendingAcks.size === 0) beginDrain()
+      waitForDrain()
     }
-  const unmountTeardown = (): void => {
 
+    operation = {
+      epoch: myEpoch,
+      requestId,
+      phase: 'sealing',
+      pendingAcks: new Map(
+        speakers.flatMap((speaker) => {
+          const channel = channels.current[speaker]
+          return channel ? [[speaker, channel] as const] : []
+        })
+      ),
+      callbacks: onDrained ? [onDrained] : [],
+      ackTimer: null,
+      flushIncomplete: false,
+      drainIncomplete: false,
+      beginDrain
+    }
+    stopDrainRef.current = operation
+
+    if (operation.pendingAcks.size === 0) {
+      beginDrain()
+      return
+    }
+    operation.ackTimer = setTimeout(() => {
+      if (stopDrainRef.current !== operation || operation.pendingAcks.size === 0) return
+      operation.flushIncomplete = true
+      // A missing ACK means the worklet never confirmed its producer frontier. Close those exact channels
+      // now so capture is nevertheless bounded, then drain whatever audio did reach the renderer.
+      for (const [speaker, channel] of operation.pendingAcks) closeChannel(speaker, channel)
+      operation.pendingAcks.clear()
+      beginDrain()
+    }, STOP_FLUSH_ACK_TIMEOUT_MS)
+
+    for (const [speaker, channel] of [...operation.pendingAcks]) {
+      if (channels.current[speaker] !== channel) {
+        operation.pendingAcks.delete(speaker)
+        continue
+      }
+      try {
+        channel.worklet.port.postMessage({ type: 'seal-and-flush', requestId })
+      } catch {
+        operation.flushIncomplete = true
+        operation.pendingAcks.delete(speaker)
+        closeChannel(speaker, channel)
+      }
+    }
+    if (operation.pendingAcks.size === 0) beginDrain()
+  }
+  const unmountTeardown = (): void => {
     // Unmount must release hardware synchronously -- stop()'s drain is asynchronously bounded
     // and would keep running (and re-arm a new workerIdleTimer) after this instance is gone with nothing
     // left able to cancel it. So this bypasses stop() entirely and tears everything down directly.
@@ -630,7 +626,6 @@ export function createListenStopController(getHost: () => Record<string, any>) {
     if (workerIdleTimer.current) clearTimeout(workerIdleTimer.current)
     workerRef.current?.terminate()
     workerRef.current = null
-
   }
   return {
     onFlushAck,
@@ -642,4 +637,3 @@ export function createListenStopController(getHost: () => Record<string, any>) {
     unmountTeardown
   }
 }
-

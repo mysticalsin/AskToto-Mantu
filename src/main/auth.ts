@@ -26,8 +26,12 @@ import {
   MAX_SESSION_AGE_MS,
   coarseSignInFailure,
   createSignInBackoffController,
-  emailOnAllowedDomain, expiryReasonAt, signInIdentity,
-  selfServeResetAllowed, ssoBootstrapDecision,
+  allowedDomainLabel,
+  matchAllowedDomain,
+  expiryReasonAt,
+  signInIdentity,
+  selfServeResetAllowed,
+  ssoBootstrapDecision,
   tenantMatches,
   type AuthSession
 } from './auth-session-policy'
@@ -64,7 +68,7 @@ const SIGN_IN_SCOPES = ['User.Read', 'Calendars.Read', 'openid', 'profile', 'ema
  * `http://localhost`). Provide via env, managed-config, or Keychain service name:
  *   AZURE_CLIENT_ID        — Entra application (client) ID
  *   AZURE_TENANT_ID        — Mantu tenant ID (locks sign-in to the org)
- *   ASKTOTO_ALLOWED_DOMAIN — e.g. "mantu.com" (rejects accounts outside the domain)
+ *   ASKTOTO_ALLOWED_DOMAIN — e.g. "mantu.com" or "mantu.com,amaris.com" (rejects accounts outside these domains)
  *
  * Until those are set, a packaged build fails closed: requireAuth() stays false and the SignInWall stays
  * up (see noSsoAccessAllowed). Unpackaged dev builds, machine-wide managed-config `allowNoSso: true`, or
@@ -85,8 +89,11 @@ function readUserManagedRaw(): string | null {
 function rankCurrentAzure(): RankedAzure | null {
   const sticky = isStickyConfigured()
   return rankAzureConfig({
-    env: { clientId: process.env.AZURE_CLIENT_ID, tenantId: process.env.AZURE_TENANT_ID,
-      allowedDomain: process.env.ASKTOTO_ALLOWED_DOMAIN },
+    env: {
+      clientId: process.env.AZURE_CLIENT_ID,
+      tenantId: process.env.AZURE_TENANT_ID,
+      allowedDomain: process.env.ASKTOTO_ALLOWED_DOMAIN
+    },
     ...managedRankFields(readTrustedAdminManaged(), readUserManagedRaw()),
     embedded: embeddedAzure(),
     keychain: readKeychainAzure,
@@ -553,7 +560,12 @@ function loadSession(): void {
     // Fallback / migration: try safeStorage only when master-key backend is NOT in force (e.g. Windows DPAPI).
     // Skipping safeStorage when ASKTOTO_LOCAL_KEYSTORE=1 or ASKTOTO_MAC_KEYCHAIN_KEY=1 avoids hidden Keychain
     // dialogs on unsigned/ad-hoc macOS builds.
-    if (json === null && !usesMasterKeyBackend() && process.env.ASKTOTO_LOCAL_KEYSTORE !== '1' && safeStorage.isEncryptionAvailable()) {
+    if (
+      json === null &&
+      !usesMasterKeyBackend() &&
+      process.env.ASKTOTO_LOCAL_KEYSTORE !== '1' &&
+      safeStorage.isEncryptionAvailable()
+    ) {
       try {
         json = safeStorage.decryptString(buf)
       } catch {
@@ -650,7 +662,7 @@ export function authStatus(): AuthStatus {
     signedIn: !!session,
     email: session?.email,
     name: session?.name,
-    domain: cfg?.allowedDomain,
+    domain: cfg ? allowedDomainLabel(cfg.allowedDomain) : undefined,
     // Lets the renderer gate the SignInWall even when `configured` is false (e.g. sticky-configured
     // survives a cleared Settings azure block, or a packaged build has no SSO at all) — mirrors
     // requireAuth()'s own enforcement check exactly, so the wall and the IPC gate can never disagree
@@ -751,11 +763,12 @@ export async function signIn(opts?: { beforeOpenBrowser?: () => void }): Promise
         }),
       undefined,
       {
-      isValidatedAccount: (username) =>
-        purgeDeps.hasSession() && username.toLowerCase() === session?.email.toLowerCase(),
-      purge: (account) => purgeUnvalidated(pca, account, purgeDeps),
-      pkce: () => new (msal().CryptoProvider)().generatePkceCodes()
-    })
+        isValidatedAccount: (username) =>
+          purgeDeps.hasSession() && username.toLowerCase() === session?.email.toLowerCase(),
+        purge: (account) => purgeUnvalidated(pca, account, purgeDeps),
+        pkce: () => new (msal().CryptoProvider)().generatePkceCodes()
+      }
+    )
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const claims = (result.idTokenClaims || {}) as any
@@ -776,23 +789,18 @@ export async function signIn(opts?: { beforeOpenBrowser?: () => void }): Promise
       auditLog('auth.denied', redactedSignInDenial(cfg.allowedDomain, email, tid, expected))
       return { ok: false, configured: true, error: 'That account is outside your organization.' }
     }
-    if (!emailOnAllowedDomain(email, cfg.allowedDomain)) {
+    const matchedDomain = matchAllowedDomain(email, cfg.allowedDomain)
+    if (!matchedDomain) {
       await purgeRejected()
       auditLog('auth.denied', redactedSignInDenial(cfg.allowedDomain, email, tid))
-      return { ok: false, configured: true, error: `Use your @${cfg.allowedDomain} account.` }
+      return { ok: false, configured: true, error: `Use your @${allowedDomainLabel(cfg.allowedDomain)} account.` }
     }
 
-    saveSession({
-      email,
-      name: result.account?.name,
-      domain: cfg.allowedDomain,
-      tid,
-      at: Date.now()
-    })
+    saveSession({ email, name: result.account?.name, domain: matchedDomain, tid, at: Date.now() })
     // The cache is shared: nothing but this validated account stays in it (earlier unvalidated attempts go).
     await removeOtherAccounts(pca, result.account ?? null)
     if (!lkgWriteAllowed(ranked.source) || writeLkgConfig(cfg)) writeStickyConfigured()
-    auditLog('auth.signin', { domain: cfg.allowedDomain })
+    auditLog('auth.signin', { domain: matchedDomain })
     signInBackoff.recordSignInSuccess()
     return { ok: true, configured: true, email }
   } catch (e) {
@@ -884,7 +892,9 @@ export function resetSelfServeSso(): boolean {
 export function ssoBootstrapAllowed(): boolean {
   loadSession()
   return ssoBootstrapDecision({
-    hasSession: !!session, enforced: authEnforced(), sticky: isStickyConfigured()
+    hasSession: !!session,
+    enforced: authEnforced(),
+    sticky: isStickyConfigured()
   })
 }
 

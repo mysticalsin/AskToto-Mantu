@@ -171,7 +171,7 @@ describe('MQA-283 — Replay onboarding in Settings re-arms the same gate a firs
 
   it('only enters onboarding after a confirmed save, and keeps a replay failure actionable', () => {
     const start = settingsSrc.indexOf('const replayOnboarding = async')
-    const end = settingsSrc.indexOf('// App reuses the same Settings instance', start)
+    const end = settingsSrc.indexOf('// Re-sync whenever the caller deep-links', start)
     expect(start).toBeGreaterThan(-1)
     expect(end).toBeGreaterThan(start)
     const block = settingsSrc.slice(start, end)

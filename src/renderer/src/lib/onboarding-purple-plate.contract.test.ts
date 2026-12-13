@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { contrastRatio, textContrast, type Rgb } from './right-edge/contrast'
+import { contrastRatio, textContrast, type Rgb } from '../../../test-helpers/right-edge-contrast'
 
 const scenes = readFileSync(join(__dirname, '../styles/onboarding-scenes.css'), 'utf8')
 const appearance = readFileSync(join(__dirname, '../styles/onboarding-appearance.css'), 'utf8')
@@ -12,10 +12,7 @@ const stage = readFileSync(join(__dirname, '../styles/onboarding-stage.css'), 'u
 const orb = readFileSync(join(__dirname, '../styles/orb.css'), 'utf8')
 // Split so this file does not add an FF-07 source-path literal.
 const gridExt = ['t', 's', 'x'].join('')
-const grid = readFileSync(
-  `${join(__dirname, '../components/onboarding', 'KineticGrid')}.${gridExt}`,
-  'utf8'
-)
+const grid = readFileSync(`${join(__dirname, '../components/onboarding', 'KineticGrid')}.${gridExt}`, 'utf8')
 
 interface CssRule {
   selector: string

@@ -3,8 +3,13 @@ import type { PublicSettings } from '@shared/ipc'
 import { formatWhisperTierSize, WHISPER_DEVICE_TIERS, type WhisperDeviceTierState } from '@shared/whisper-device-tier'
 import { selectHardwareSpeechProfile } from '@shared/speech-hardware-tier'
 import { TextButton } from '../../components/ui'
-
-const POLL_INTERVAL_MS = 600
+import {
+  dispatchSpeechTierChanged,
+  publishSpeechTierState,
+  refreshSpeechTierState,
+  setSpeechTierBusy,
+  useSpeechTierState
+} from './speech-tier-store'
 
 export function whisperDeviceSpecsLine(state: WhisperDeviceTierState): string {
   const rec = WHISPER_DEVICE_TIERS[state.recommendedTierId]
@@ -26,34 +31,23 @@ export function whisperDeviceProgressLine(state: WhisperDeviceTierState): string
  */
 export function WhisperDeviceModelCard({ engine }: { engine: PublicSettings['asrEngine'] }): JSX.Element | null {
   const hasBridge = typeof window !== 'undefined' && typeof window.toto?.whisperTierState === 'function'
-  const [state, setState] = useState<WhisperDeviceTierState | null>(null)
+  const state = useSpeechTierState()
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const mountedRef = useRef(true)
   const autoTriggeredRef = useRef(false)
   const busyRef = useRef(false)
 
-  const refresh = useCallback(async (): Promise<WhisperDeviceTierState | null> => {
-    if (!hasBridge) return null
-    try {
-      const next = await window.toto.whisperTierState()
-      if (mountedRef.current) setState(next)
-      return next
-    } catch {
-      if (mountedRef.current) setState(null)
-      return null
-    }
-  }, [hasBridge])
-
   const startInstall = useCallback(async (): Promise<void> => {
     if (!hasBridge || busyRef.current) return
     busyRef.current = true
     setBusy(true)
+    setSpeechTierBusy('whisper', true)
     setActionError(null)
     try {
       const res = await window.toto.whisperTierInstall()
+      if (res.state) publishSpeechTierState(res.state)
       if (!mountedRef.current) return
-      if (res.state) setState(res.state)
       if (!res.ok && !res.state?.ready) {
         setActionError(res.error ?? 'Could not download the Whisper model.')
       }
@@ -64,20 +58,23 @@ export function WhisperDeviceModelCard({ engine }: { engine: PublicSettings['asr
       }
     } finally {
       busyRef.current = false
+      setSpeechTierBusy('whisper', false)
       if (mountedRef.current) setBusy(false)
-      void refresh()
+      void refreshSpeechTierState()
+      dispatchSpeechTierChanged()
     }
-  }, [hasBridge, refresh])
+  }, [hasBridge])
 
   const removeModels = useCallback(async (): Promise<void> => {
     if (!hasBridge || busyRef.current) return
     busyRef.current = true
     setBusy(true)
+    setSpeechTierBusy('whisper', true)
     setActionError(null)
     try {
       const res = await window.toto.whisperTierRemove()
+      if (res.state) publishSpeechTierState(res.state)
       if (!mountedRef.current) return
-      if (res.state) setState(res.state)
       if (!res.ok) setActionError(res.error ?? 'Could not remove the Whisper model.')
     } catch (error) {
       if (mountedRef.current) {
@@ -86,34 +83,28 @@ export function WhisperDeviceModelCard({ engine }: { engine: PublicSettings['asr
       }
     } finally {
       busyRef.current = false
+      setSpeechTierBusy('whisper', false)
       if (mountedRef.current) setBusy(false)
-      void refresh()
+      void refreshSpeechTierState()
+      dispatchSpeechTierChanged()
     }
-  }, [hasBridge, refresh])
+  }, [hasBridge])
 
   useEffect(() => {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      setSpeechTierBusy('whisper', false)
     }
   }, [])
 
   useEffect(() => {
-    if (engine !== 'whisper' || !hasBridge) return
-    void refresh().then((next) => {
-      if (!mountedRef.current || !next) return
-      if (!autoTriggeredRef.current && next.available && next.status === 'idle' && !next.ready && !next.userRemoved) {
-        autoTriggeredRef.current = true
-        void startInstall()
-      }
-    })
-  }, [engine, hasBridge, refresh, startInstall])
-
-  useEffect(() => {
-    if (engine !== 'whisper' || !hasBridge || state?.status !== 'downloading') return
-    const timer = setInterval(() => void refresh(), POLL_INTERVAL_MS)
-    return () => clearInterval(timer)
-  }, [engine, hasBridge, state?.status, refresh])
+    if (engine !== 'whisper' || !hasBridge || !state) return
+    if (!autoTriggeredRef.current && state.available && state.status === 'idle' && !state.ready && !state.userRemoved) {
+      autoTriggeredRef.current = true
+      void startInstall()
+    }
+  }, [engine, hasBridge, state, startInstall])
 
   if (engine !== 'whisper' || !hasBridge || !state || !state.available) return null
 

@@ -189,23 +189,25 @@ export function importEmbeddedCloudflareKey(): void {
  * A keyless build (the normal case) answers false, so the restore affordance never appears where there is
  * nothing to restore.
  */
+let cachedEmbeddedPath: string | undefined
 let cachedEmbeddedCredential: EmbeddedCloudflareCredential | null | undefined
 
 /**
  * In-memory reader for the shipped enterprise Cloudflare credential (`resources/cloudflare-embed/key.json`).
- * Memoized after the first decrypt so enterprise features (such as `@cf/cloudflare/clairic` OCR) use
- * the single org Cloudflare account even on existing profiles or when the user selects another chat provider.
- * Never writes plaintext to disk or logs.
+ * Memoized by resolved bundle path after the first decrypt so enterprise features and getSettings() never
+ * re-run scryptSync + AES-256-GCM on every poll. Never writes plaintext to disk or logs.
  */
 export function getEmbeddedCloudflareCredential(): EmbeddedCloudflareCredential | null {
-  if (cachedEmbeddedCredential === undefined) {
+  const path = bundlePath()
+  if (cachedEmbeddedPath !== path || cachedEmbeddedCredential === undefined) {
+    cachedEmbeddedPath = path
     cachedEmbeddedCredential = readEmbeddedCredential()
   }
   return cachedEmbeddedCredential
 }
 
 export function embeddedCloudflareKeyAvailable(): boolean {
-  return readEmbeddedCredential() !== null
+  return getEmbeddedCloudflareCredential() !== null
 }
 
 /**

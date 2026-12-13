@@ -32,9 +32,7 @@
   border-right: 0;
   border-radius: 999px 0 0 999px;
   background: var(--aw-glass-bot);
-  box-shadow:
-    -4px 0 12px -7px var(--color-re-shadow-58),
-    0 0 14px -8px var(--color-accent-glow);
+  box-shadow: -4px 0 12px -7px var(--color-re-shadow-58);
   transform-origin: right center;
   transition:
     transform 120ms var(--ease-spring),
@@ -52,9 +50,7 @@
 .right-edge-sidecar__tab:hover .right-edge-sidecar__rail,
 .right-edge-sidecar__tab:focus-visible .right-edge-sidecar__rail {
   transform: scaleX(1.25);
-  box-shadow:
-    -5px 0 14px -7px var(--color-re-shadow-62),
-    0 0 18px -6px var(--color-accent-glow);
+  box-shadow: -5px 0 14px -7px var(--color-re-shadow-62);
 }
 .right-edge-sidecar--open .right-edge-sidecar__tab {
   opacity: 0;
@@ -304,7 +300,6 @@
 .right-edge-sidecar__chat[data-busy] .right-edge-sidecar__chat-submit {
   background: var(--color-accent);
   color: white;
-  box-shadow: 0 4px 14px -6px var(--color-accent-glow);
 }
 .right-edge-sidecar__chat-submit:hover:not(:disabled) {
   background: color-mix(in srgb, var(--color-accent) 88%, white);

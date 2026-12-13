@@ -14,10 +14,7 @@ import {
   type BriefInProgressReply,
   type BriefResult
 } from '../shared/live-coach/brief'
-import {
-  CoachMeetingContextSchema,
-  type CoachMeetingContext
-} from '../shared/live-coach/meeting-context'
+import { CoachMeetingContextSchema, type CoachMeetingContext } from '../shared/live-coach/meeting-context'
 import { ConsentReplySchema, type ConsentState } from '../shared/live-coach/consent'
 import {
   COACH_SOURCES_IPC,
@@ -36,6 +33,17 @@ import {
   type IntelSourceStatus,
   type IntelTestReply
 } from '../shared/live-coach/company-intel'
+import {
+  MONID_PREP_IPC,
+  MonidMeetingPrepResultSchema,
+  MonidSecondBrainSyncResultSchema,
+  MonidStatusSchema,
+  type MonidAttendeeQuery,
+  type MonidMeetingPrepRequest,
+  type MonidMeetingPrepResult,
+  type MonidSecondBrainSyncResult,
+  type MonidStatus
+} from '../shared/monid-prep'
 import {
   COACH_QA_ARG,
   QA_CHANNELS,
@@ -156,6 +164,14 @@ export function createLiveCoachPreloadApi(
     /** Before a call: the cited company intel main fetched for the next meeting. Null when none is held. */
     intelBrief(): Promise<IntelBrief | null>
     intelCues(request: { meetingStartedAt: number; mentions: string[] }): Promise<IntelBrief | null>
+    monidPrep: {
+      status(): Promise<MonidStatus>
+      saveKey(apiKey: string): Promise<MonidStatus>
+      clearKey(): Promise<{ ok: boolean }>
+      enrichPerson(query: MonidAttendeeQuery): Promise<MonidMeetingPrepResult>
+      enrichMeeting(request: MonidMeetingPrepRequest): Promise<MonidMeetingPrepResult>
+      syncSecondBrain(prep: MonidMeetingPrepResult): Promise<MonidSecondBrainSyncResult>
+    }
   }
 } {
   /** An unreadable or malformed reply is `unavailable`: the brief shows nothing it could not read. */
@@ -242,9 +258,7 @@ export function createLiveCoachPreloadApi(
         const checked = CoachSourcesQueryRequestSchema.safeParse(request)
         if (!checked.success) return []
         try {
-          const parsed = CoachSourcesQueryReplySchema.safeParse(
-            await ipc.invoke(COACH_SOURCES_IPC.query, checked.data)
-          )
+          const parsed = CoachSourcesQueryReplySchema.safeParse(await ipc.invoke(COACH_SOURCES_IPC.query, checked.data))
           return parsed.success ? parsed.data.tips : []
         } catch {
           return []
@@ -312,6 +326,103 @@ export function createLiveCoachPreloadApi(
         }
         ipc.on?.(BRIEF_DUE_EVENT, handler)
         return () => void ipc.removeListener?.(BRIEF_DUE_EVENT, handler)
+      },
+      monidPrep: {
+        async status() {
+          const fallback: MonidStatus = {
+            configured: false,
+            enabled: false,
+            autoSecondBrain: false,
+            vaultSyncFolder: '',
+            workspaceName: null,
+            balanceUsd: null,
+            heldUsd: null
+          }
+          try {
+            const parsed = MonidStatusSchema.safeParse(await ipc.invoke(MONID_PREP_IPC.status))
+            return parsed.success ? parsed.data : fallback
+          } catch {
+            return fallback
+          }
+        },
+        async saveKey(apiKey) {
+          const fallback: MonidStatus = {
+            configured: false,
+            enabled: false,
+            autoSecondBrain: false,
+            vaultSyncFolder: '',
+            workspaceName: null,
+            balanceUsd: null,
+            heldUsd: null,
+            error: 'Could not save Monid API key.'
+          }
+          try {
+            const parsed = MonidStatusSchema.safeParse(await ipc.invoke(MONID_PREP_IPC.saveKey, { apiKey }))
+            return parsed.success ? parsed.data : fallback
+          } catch {
+            return fallback
+          }
+        },
+        async clearKey() {
+          try {
+            const answer = (await ipc.invoke(MONID_PREP_IPC.clearKey)) as { ok?: boolean } | undefined
+            return { ok: answer?.ok === true }
+          } catch {
+            return { ok: false }
+          }
+        },
+        async enrichPerson(query) {
+          const fallback: MonidMeetingPrepResult = {
+            ok: false,
+            subject: `Contact prep: ${query.name}`,
+            generatedAtIso: new Date().toISOString(),
+            company: null,
+            people: [],
+            estimatedCostUsd: 0,
+            error: 'Monid lookup failed.'
+          }
+          try {
+            const parsed = MonidMeetingPrepResultSchema.safeParse(await ipc.invoke(MONID_PREP_IPC.enrichPerson, query))
+            return parsed.success ? parsed.data : fallback
+          } catch {
+            return fallback
+          }
+        },
+        async enrichMeeting(request) {
+          const fallback: MonidMeetingPrepResult = {
+            ok: false,
+            subject: request.subject,
+            generatedAtIso: new Date().toISOString(),
+            company: null,
+            people: [],
+            estimatedCostUsd: 0,
+            error: 'Monid meeting prep failed.'
+          }
+          try {
+            const parsed = MonidMeetingPrepResultSchema.safeParse(
+              await ipc.invoke(MONID_PREP_IPC.enrichMeeting, request)
+            )
+            return parsed.success ? parsed.data : fallback
+          } catch {
+            return fallback
+          }
+        },
+        async syncSecondBrain(prep) {
+          const fallback: MonidSecondBrainSyncResult = {
+            ok: false,
+            foundationPeoplePaths: [],
+            vaultNotePath: null,
+            error: 'Could not sync to Second Brain.'
+          }
+          try {
+            const parsed = MonidSecondBrainSyncResultSchema.safeParse(
+              await ipc.invoke(MONID_PREP_IPC.syncSecondBrain, { prep })
+            )
+            return parsed.success ? parsed.data : fallback
+          } catch {
+            return fallback
+          }
+        }
       }
     }
   }

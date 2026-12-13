@@ -48,11 +48,21 @@ export function modesUsedFrontmatter(modes: readonly string[] | undefined): stri
   return ids.length ? [`modesUsed: [${ids.join(', ')}]`] : []
 }
 
+/** Deterministic local 24-hour clock time (HH:MM:SS), independent of host locale quirks (e.g. en-CA "p.m."). */
+function localClockTime(t: number): string {
+  if (typeof t !== 'number' || !Number.isFinite(t)) return '00:00:00'
+  const d = new Date(t)
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mm = String(d.getMinutes()).padStart(2, '0')
+  const ss = String(d.getSeconds()).padStart(2, '0')
+  return `${hh}:${mm}:${ss}`
+}
+
 /** `## Marked moments`: one line per mark, local clock time then the note. Never for a summary-only meeting. */
 export function marksSection(marks: readonly MeetingMark[], summaryOnly: boolean): string {
   if (summaryOnly || marks.length === 0) return ''
   const rows = marks.map((m) => {
-    const time = new Date(m.t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    const time = localClockTime(m.t)
     const note = m.note
       .replace(/[\r\n]+/g, ' ')
       .replace(/^#+\s*/, '')

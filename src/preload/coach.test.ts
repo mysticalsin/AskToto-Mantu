@@ -48,7 +48,8 @@ describe('coach window preload', () => {
     expect(src).toContain("const STATE = 'coach-edge:state'")
     expect(src).not.toMatch(/from ['"]@shared|from ['"]\.\.\/shared/)
     coachEdge.onView(() => {})
-    expect(listened).toEqual([COACH_EDGE_STATE])
+    // Preload registers one early-capture listener at module load (before React mounts) + one on onView(), both on COACH_EDGE_STATE only.
+    expect(listened).toEqual([COACH_EDGE_STATE, COACH_EDGE_STATE])
     expect(COACH_EDGE_ACT).toBe('coach-edge:act')
   })
 
@@ -69,7 +70,11 @@ describe('which windows load which preload', () => {
   })
 
   it('the dictation HUD page and preload call only their own two channels', () => {
-    for (const file of ['./dictation-hud', '../renderer/src/dictation-hud/main', '../renderer/src/dictation-hud/capture']) {
+    for (const file of [
+      './dictation-hud',
+      '../renderer/src/dictation-hud/main',
+      '../renderer/src/dictation-hud/capture'
+    ]) {
       const src = readModuleSource(__dirname, file).text
       expect(src, file).not.toMatch(/activation-cancel|startActivationCancel|conversations:open|window\.toto/)
     }

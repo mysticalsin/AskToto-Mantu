@@ -93,6 +93,7 @@ import {
 import { brainDir as resolveBrainDir } from '../brain/brain-root'
 import { readOkfState } from '../brain/okf-daily-organizer'
 import { startOkfDailyScheduler, triggerOkfOrganize } from '../brain/okf-daily-scheduler'
+import { syncDeterministicMeetingsIfNoProvider } from '../brain/deterministic-extraction'
 import { syncAgendaMemoryIfDue } from '../brain/agenda-memory'
 import { calendarPastHistoryForBrain } from '../calendar'
 
@@ -172,6 +173,10 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
           // current. requestBackfill detects changed/deleted sources and schedules the clean rebuild.
           const r = await requestBackfill()
           auditLog('brain.backfill.start', { queued: r.queued, deferred: r.deferred, automatic: true })
+          if (r.deferred === 'no-provider') {
+            const det = await syncDeterministicMeetingsIfNoProvider(getSettings())
+            if (det.indexed > 0) await markBrainChanged(getSettings())
+          }
         } catch (err) {
           mainLog.warn('[brain] automatic dashboard backfill check failed:', err)
         }
@@ -197,10 +202,17 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
       }
     }
     const s = getSettings()
-    const idx = await loadBrainIndexForStatus(s)
-    // M2-0003: non-null while an existing index.json exists but cannot be used on this device — idx
-    // above is then only the empty stand-in, so this must be read before deciding what "no data" means.
-    const unavailable = await indexUnavailableAsync(s)
+    const [idx, unavailable, corruptionBlocked, recallStatus, lastIndexedAt, intelligenceIndex] = await Promise.all([
+      loadBrainIndexForStatus(s),
+      // M2-0003: non-null while an existing index.json exists but cannot be used on this device.
+      indexUnavailableAsync(s),
+      // MI-2.5 review round 3: computed fresh from the on-disk sentinel each poll.
+      isJournalCorruptionBlockedAsync(s),
+      // G19: ok, partition-empty (a new or switched account), locked, ...
+      brainRecallStatus(s),
+      lastIndexedAtAsync(s),
+      intelligenceIndexStatusAsync(s)
+    ])
     const counts = await brainStatusCounts(s, idx.revision)
     // T6 6c: durable failure counts read straight from the index — unlike backfill.failed below (an
     // ephemeral per-run counter), these stay visible for as long as a source has ok:false, independent
@@ -209,18 +221,20 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     // Per-file error text for the same failing sources, bounded to 20 — powers the failed-row tooltip
     // (RecallView) and the expandable failure detail (BrainView) without shipping the whole ledger.
     const failureDetails = ingestFailureDetails(idx)
+    const ingestedFiles: string[] = []
+    const failedFiles: string[] = []
+    for (const [file, v] of Object.entries(idx.ingested)) {
+      if (v.ok) ingestedFiles.push(file)
+      else if (!isPendingIngestRecord(v)) failedFiles.push(file)
+    }
     return {
-      meetings: Object.values(idx.ingested).filter((v) => v.ok).length,
-      ingestedFiles: Object.entries(idx.ingested)
-        .filter(([, v]) => v.ok)
-        .map(([file]) => file),
+      meetings: ingestedFiles.length,
+      ingestedFiles,
       // 6d: failing-source filenames, the failed-side counterpart to ingestedFiles above — lets a
       // per-meeting indicator (indexed/pending/failed) be derived without a second, heavier IPC call.
       // Pending (deferred for consolidation) is NOT a failure — same discriminator ingestFailureCounts
       // already uses. Listing pending here painted every just-saved meeting as a red "failed" History dot.
-      failedFiles: Object.entries(idx.ingested)
-        .filter(([, v]) => !v.ok && !isPendingIngestRecord(v))
-        .map(([file]) => file),
+      failedFiles,
       ...(failureDetails.length ? { failedDetails: failureDetails } : {}),
       backfillRequested: idx.backfillRequested,
       ...counts,
@@ -231,16 +245,14 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
       failed: failure.failed,
       exhausted: failure.exhausted,
       ...(failure.topError ? { topError: failure.topError } : {}),
-      // MI-2.5 review round 3: computed fresh from the on-disk sentinel each poll — lets BrainView offer
-      // the in-app "Reset corrections lock" recovery instead of a hand-deleted hidden .brain file.
-      corruptionBlocked: await isJournalCorruptionBlockedAsync(s),
+      corruptionBlocked,
       // MQA-230: entity files can still hold items attributed to an already-deleted meeting until the
       // deferred source refresh runs (it needs a usable provider). Surfaced so the UI can say the
       // cleanup is pending instead of silently claiming the delete was complete.
       cleanupPending: idx.sourceRefreshRequested === true,
-      recallStatus: await brainRecallStatus(s), // G19: ok, partition-empty (a new or switched account), locked, ...
-      lastIndexedAt: await lastIndexedAtAsync(s),
-      intelligenceIndex: await intelligenceIndexStatusAsync(s),
+      recallStatus,
+      lastIndexedAt,
+      intelligenceIndex,
       // M2-0003: surfaces the degraded read-only state instead of silently reporting an empty brain.
       ...(unavailable ? { indexUnavailable: unavailable, error: indexUnavailableMessage(unavailable) } : {})
     }
@@ -585,11 +597,12 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
     const parsed = FieldDecisionPayloadSchema.safeParse(raw)
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message || 'Invalid request.' }
-    const { entityKind, entityId, field, decision } = parsed.data
+    const { entityKind, entityId: rawEntityId, field, decision } = parsed.data
+    const s = getSettings()
+    const entityId = resolveEntitySlug(readAliasMap(s), entityKind, rawEntityId)
     if (decision === 'dismiss') {
       // Feature 001: the reviewer rejects the suggested value. Journal-first through dismissEntityField, which
       // refuses unless the field is still pending with the value the reviewer saw. The audit carries no value.
-      const s = getSettings()
       const current = readFieldProvenance(s, { kind: entityKind, id: entityId, field })
       if (!current) return { ok: false, error: `"${field}" has no pending suggestion to dismiss.` }
       const expected = parsed.data.expectedValue === undefined ? current.value : parsed.data.expectedValue
@@ -601,7 +614,6 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
       }
       return d
     }
-    const s = getSettings()
     const provenance = readFieldProvenance(s, { kind: entityKind, id: entityId, field })
     if (!provenance) return { ok: false, error: `"${field}" has no pending suggestion to accept.` }
     if (provenance.state !== 'extracted' || isDismissedSuggestion(provenance))

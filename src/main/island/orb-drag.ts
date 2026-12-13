@@ -9,7 +9,7 @@ export interface RendererEvents {
 export interface OrbDragWindow {
   isDestroyed(): boolean
   getBounds(): Rect
-  setBounds(bounds: Rect): void
+  setBounds(bounds: Rect, animate?: boolean): void
 }
 
 /**
@@ -25,12 +25,14 @@ export function createOrbDrag(deps: {
   enabled: () => boolean
   workAreas: () => Rect[]
   pad?: number
+  onMoved?: () => void
   onSettled: (bounds: Rect) => void
 }): {
   moved: () => void
   end: () => void
   resized: () => void
   enabled: () => boolean
+  isActive: () => boolean
   endOnRendererLoss: (wc: RendererEvents, live?: () => boolean) => void
 } {
   let active = false
@@ -41,18 +43,20 @@ export function createOrbDrag(deps: {
     const b = w.getBounds()
     const next = { ...b, ...settleOrbPosition(b, deps.pad ?? ORB_PAD_PX, deps.workAreas()) }
     if (next.x === b.x && next.y === b.y) return
-    w.setBounds(next)
+    w.setBounds(next, false)
     deps.onSettled(next)
   }
   return {
     moved: () => {
       active = true
+      deps.onMoved?.()
     },
     end: settle,
     resized: () => {
       if (!active) settle()
     },
     enabled: deps.enabled,
+    isActive: () => active,
     // `live` says whether the window that owns `wc` is still the current one: a retired window's late
     // event must not settle the new window's orb.
     endOnRendererLoss: (wc, live = () => true) => {

@@ -44,7 +44,7 @@ describe('ExternalPreBriefPopup', () => {
     expect(privateHtml).toContain('aw-hidden-rainbow')
     expect(privateHtml).toContain('data-stealth="true"')
     expect(privateHtml).toContain('data-prebrief-visibility="private"')
-    expect(privateHtml).toContain('Private view')
+    expect(privateHtml).toContain('Hidden from screen share')
 
     const visibleHtml = renderToStaticMarkup(
       <ExternalPreBriefPopup payload={FULL_PAYLOAD} onDismiss={vi.fn()} onOpenCoach={vi.fn()} stealth={false} />
@@ -96,11 +96,45 @@ describe('ExternalPreBriefPopup', () => {
     expect(html).not.toContain('Last meeting')
   })
 
-  it('computes auto-dismiss delay until startIso with 0 floor and 5-minute invalid fallback', () => {
+  it('computes auto-dismiss delay until startIso with 0 floor and 10-minute invalid fallback', () => {
     const now = Date.parse('2026-11-30T14:55:00.000Z')
     expect(remainingPreBriefMs('2026-11-30T15:00:00.000Z', now)).toBe(5 * 60_000)
     expect(remainingPreBriefMs('2026-11-30T14:50:00.000Z', now)).toBe(0)
-    expect(remainingPreBriefMs('not-a-date', now)).toBe(5 * 60_000)
+    expect(remainingPreBriefMs('not-a-date', now)).toBe(10 * 60_000)
+  })
+
+  it('renders Monid LinkedIn attendee enrichment and company 360 snapshot when present', () => {
+    const enriched: ExternalPreBriefPayload = {
+      ...FULL_PAYLOAD,
+      attendees: [
+        {
+          name: 'Alice Martin',
+          role: 'VP Engineering',
+          domain: 'acme.com',
+          headline: 'VP Engineering at Acme Corp | Cloud & AI',
+          seniority: 'VP',
+          linkedinUrl: 'https://www.linkedin.com/in/alice-martin',
+          pastRole: 'Director of Cloud at Beta Tech'
+        }
+      ],
+      companySnapshot: {
+        industry: 'Software Development',
+        companySize: '2,450 employees',
+        headquarters: 'Paris, France',
+        linkedinUrl: 'https://www.linkedin.com/company/acme-corp',
+        techStack: ['sap', 'salesforce', 'azure'],
+        latestPost: 'Launching European AI governance center'
+      }
+    }
+    const html = renderToStaticMarkup(
+      <ExternalPreBriefPopup payload={enriched} onDismiss={vi.fn()} onOpenCoach={vi.fn()} />
+    )
+    expect(html).toContain('VP Engineering at Acme Corp | Cloud &amp; AI')
+    expect(html).toContain('https://www.linkedin.com/in/alice-martin')
+    expect(html).toContain('Director of Cloud at Beta Tech')
+    expect(html).toContain('Company 360')
+    expect(html).toContain('sap, salesforce, azure')
+    expect(html).toContain('Launching European AI governance center')
   })
 
   it('uses CSS tokens only (zero hex literals) and binds Escape key dismissal', () => {

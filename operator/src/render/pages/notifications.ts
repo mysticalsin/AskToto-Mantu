@@ -7,7 +7,7 @@ import { statusBadge } from '../../components/ui/status-badge'
 import { CRM_FILTER_ORDER } from '../../crm'
 import type { DashboardPayload } from '../../dashboard'
 import { esc, pageHeader, type RenderCtx } from '../index'
-import { field, kpiCard, MISSING, when } from './_shared'
+import { field, kpiCard, MISSING, renderAnomaliesStrip, when } from './_shared'
 
 export function renderNotifications(data: DashboardPayload, _ctx: RenderCtx): string {
   const canRetry = (status: string): boolean => status === 'failed' || status === 'expired'
@@ -18,12 +18,11 @@ export function renderNotifications(data: DashboardPayload, _ctx: RenderCtx): st
         : r.remoteId
           ? esc(r.remoteId)
           : ''
-      const retry =
-        canRetry(r.status)
-          ? `<button data-retry="${esc(r.id)}">Retry</button>`
-          : r.retryRequested
-            ? '<span class="muted">retry asked</span>'
-            : ''
+      const retry = canRetry(r.status)
+        ? `<button data-retry="${esc(r.id)}">Retry</button>`
+        : r.retryRequested
+          ? '<span class="muted">retry asked</span>'
+          : ''
       return `<tr data-status="${esc(r.status)}">
         <td>${statusBadge(r.status)}</td>
         <td>${esc(r.title)}${r.error ? `<div class="muted">${esc(r.error)}</div>` : ''}</td>
@@ -80,10 +79,10 @@ export function renderNotifications(data: DashboardPayload, _ctx: RenderCtx): st
     )
     .join('')
   const funnelTabs = CRM_FILTER_ORDER.map(
-    (s) =>
-      `<button class="tab" data-crm-filter="${s}" type="button">${statusBadge(s)} ${data.crm.counts[s]}</button>`
+    (s) => `<button class="tab" data-crm-filter="${s}" type="button">${statusBadge(s)} ${data.crm.counts[s]}</button>`
   ).join('')
   return `${pageHeader({ title: 'Notifications', subtitle: 'What needs attention.' })}
+    ${renderAnomaliesStrip(data.anomalies)}
     <article class="card pad-b10">
       <p class="eyebrow">Notifications</p>
       <div class="sub muted pad-b8">Pending seat approvals, failed CRM pushes, and skill diffs. Real D1. Not a stub.</div>

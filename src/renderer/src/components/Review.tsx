@@ -251,26 +251,34 @@ export const Review = memo(function Review({
   const [confidentialError, setConfidentialError] = useState<{ message: string; target: boolean } | null>(null)
   useEffect(() => {
     setConfidentialFlag(!!confidential)
+    setConfidentialBusy(false)
     setConfidentialError(null)
   }, [confidential, savedPath])
   const changeConfidential = async (next: boolean): Promise<void> => {
     if (!savedPath || confidentialBusy) return
-    const file = savedPath.split('/').pop() ?? savedPath
+    const forPath = savedPath
+    const file = forPath.split(/[/\\]/).pop() ?? forPath
     setConfidentialBusy(true)
     setConfidentialFlag(next) // optimistic — reverted below only when main did not save it
     setConfidentialError(null)
+    if (next) {
+      setPushOpen(false)
+      setNextStepsOpen(false)
+    }
     try {
       const r = await window.toto.recallSetConfidential(file, next)
+      if (savedPathRef.current !== forPath) return
       if (!r.ok) {
         // `flagSaved`: the write is durable and only the republish failed, so the toggle keeps the file's real value.
         if (!r.flagSaved) setConfidentialFlag(!next)
         setConfidentialError({ message: r.error || "Couldn't change the confidential flag. Try again.", target: next })
       }
     } catch {
+      if (savedPathRef.current !== forPath) return
       setConfidentialFlag(!next)
       setConfidentialError({ message: "Couldn't change the confidential flag. Try again.", target: next })
     } finally {
-      setConfidentialBusy(false)
+      if (savedPathRef.current === forPath) setConfidentialBusy(false)
     }
   }
   const toggleConfidential = (): Promise<void> => changeConfidential(!confidentialFlag)
@@ -320,7 +328,8 @@ export const Review = memo(function Review({
   const hasSummary = recapText.trim().length > 0
   const noSpeech = !emptyMeeting.canGenerate(lines)
   const coldCallShowsEmpty =
-    modeBlockSelected(mode, 'cold-call') && !!coldCall &&
+    modeBlockSelected(mode, 'cold-call') &&
+    !!coldCall &&
     noSpeech &&
     !coldCall.coaching?.text?.trim() &&
     !coldCall.coaching?.error &&
@@ -376,7 +385,7 @@ export const Review = memo(function Review({
     setRecapSaving(true)
     setRecapEditError(null)
     try {
-      const file = savedPath.split('/').pop() ?? savedPath
+      const file = savedPath.split(/[/\\]/).pop() ?? savedPath
       const r = await (onUpdateRecap
         ? onUpdateRecap(file, submittedDraft)
         : window.toto.recallUpdateRecap(file, submittedDraft))
@@ -436,10 +445,16 @@ export const Review = memo(function Review({
   useEffect(() => {
     // Keyed on savedPath (not just mount): the meeting's own async save lands AFTER this screen mounts,
     // so a mount-only fetch never includes the meeting you just finished. Re-fetch when the save resolves.
+    let cancelled = false
     window.toto
       .recallList()
-      .then((list) => setRecentMeetings(list.slice(0, 20)))
+      .then((list) => {
+        if (!cancelled) setRecentMeetings(list.slice(0, 20))
+      })
       .catch(() => {})
+    return () => {
+      cancelled = true
+    }
   }, [savedPath])
 
   // Drop non-speech captions ("[BELL RINGS]", "(applause)"…) from the displayed/copied transcript. New
@@ -611,7 +626,8 @@ export const Review = memo(function Review({
   }, [nextStepsPushedKeys])
   // ...and stamp a push that beat the meeting's own autosave, once the file finally exists. Guarded on
   // the fingerprint matching THIS payload, so a marker can never land on a different meeting's file.
-  const crmPayloadKey = crmPushKey(crmPayload)
+  const activeCrmId = activeCrmConn?.id
+  const crmPayloadKey = crmPushKey(crmPayload, activeCrmId)
   useEffect(() => {
     if (!savedPath || pendingCrmMarker !== crmPayloadKey) return
     pendingCrmMarker = null
@@ -619,7 +635,7 @@ export const Review = memo(function Review({
   }, [savedPath, crmPayloadKey])
   // Not just `pushState.phase === 'sent'`: that memory dies with the component, and this meeting may have
   // been pushed earlier in the session — or in an earlier session (see pushedCrmPayloads / crm_pushed).
-  const crmPushed = crmPushDone(pushState.phase, crmPayload)
+  const crmPushed = crmPushDone(pushState.phase, crmPayload, activeCrmId)
 
   const sendToCrm = async (): Promise<void> => {
     if (pushState.phase === 'sending') return
@@ -631,13 +647,14 @@ export const Review = memo(function Review({
     }
     // Remember the payload that was actually sent — recapText can move on (an edit, a regeneration) while
     // the call is in flight, and the CRM holds what left here, not what the screen shows when it lands.
+    const connectionId = activeCrmConn.id
     const payload = crmPayload
     const file = savedPath
     setPushState({ phase: 'sending', error: null })
     let r: Awaited<ReturnType<typeof window.toto.mcpPush>>
     try {
       r = await window.toto.mcpPush({
-        connectionId: activeCrmConn.id,
+        connectionId,
         toolName: pushTool,
         args: { ...payload, confidential: confidentialFlag },
         ...(file ? { meetingFile: file.split(/[/\\]/).pop() || file } : {})
@@ -648,14 +665,14 @@ export const Review = memo(function Review({
       return
     }
     if (r.ok) {
-      markCrmPushed(payload)
+      markCrmPushed(payload, connectionId)
       setPushState({ phase: 'sent', error: null })
       // Durable half. Best-effort on purpose: the push itself already succeeded, and failing to write a
       // dedupe marker must never be reported as a failed push — the session memory above still covers
       // this run. `file` is captured before the await for the same reason payload is; with no file yet
       // (a live meeting whose autosave is still retrying) the marker is parked for the effect above.
-      if (file) void window.toto.recallSetCrmPushed(file, crmPushKey(payload)).catch(() => {})
-      else pendingCrmMarker = crmPushKey(payload)
+      if (file) void window.toto.recallSetCrmPushed(file, crmPushKey(payload, connectionId)).catch(() => {})
+      else pendingCrmMarker = crmPushKey(payload, connectionId)
     } else {
       setPushState({ phase: 'error', error: r.error || 'Push failed.' })
     }
@@ -1016,7 +1033,9 @@ export const Review = memo(function Review({
           <ListTree size={12} /> Summary
         </div>
         {announcement ? (
-          <p className="sr-only" role="status" aria-live="polite" data-recap-announcement="">{announcement}</p>
+          <p className="sr-only" role="status" aria-live="polite" data-recap-announcement="">
+            {announcement}
+          </p>
         ) : null}
         {exportError && <div className="mb-1.5 text-[11px] text-[var(--color-danger)]">{exportError}</div>}
         {recapStatus === 'incomplete' && (
@@ -1070,7 +1089,9 @@ export const Review = memo(function Review({
                 <RecapBody text={recapText} mode={mode} />
               </div>
             )}
-            <div className="text-[13px] text-[var(--color-danger)]" role="alert">{recap.error}</div>
+            <div className="text-[13px] text-[var(--color-danger)]" role="alert">
+              {recap.error}
+            </div>
             {/* Scoped retry — replays just the recap request. Previously the only recovery was
                 "New meeting", which throws away the whole saved transcript. */}
             {onRetryRecap && (
@@ -1095,7 +1116,9 @@ export const Review = memo(function Review({
           <AgentStatus kind="writing" size="hero" />
         ) : recapStatus === 'incomplete' ? (
           <div className="flex flex-col gap-2">
-            <p className={EMPTY_NOTE} data-review-empty="">No summary text was generated.</p>
+            <p className={EMPTY_NOTE} data-review-empty="">
+              No summary text was generated.
+            </p>
             {onRetryRecap && (
               <div className="flex items-center gap-1.5">
                 <TextButton icon={RotateCcw} onClick={onRetryRecap}>
@@ -1107,13 +1130,19 @@ export const Review = memo(function Review({
         ) : isPastMeeting ? (
           // A past meeting saved without a recap (e.g. a keyless summary failure) and nothing generating
           // right now. Not a spinner — the work is long over; offer to add notes instead.
-          <p className={EMPTY_NOTE} data-review-empty="">No notes saved for this meeting. Select Edit to add some.</p>
+          <p className={EMPTY_NOTE} data-review-empty="">
+            No notes saved for this meeting. Select Edit to add some.
+          </p>
         ) : !recap && noSpeech ? (
           coldCallShowsEmpty ? null : (
-            <p className={EMPTY_NOTE} data-review-empty="">{NOTHING_TO_SAVE_OR_GENERATE}</p>
+            <p className={EMPTY_NOTE} data-review-empty="">
+              {NOTHING_TO_SAVE_OR_GENERATE}
+            </p>
           )
         ) : recap && !hasSummary ? (
-          <p className={EMPTY_NOTE} data-review-empty="">No summary text was generated.</p>
+          <p className={EMPTY_NOTE} data-review-empty="">
+            No summary text was generated.
+          </p>
         ) : finishingTranscript ? (
           <div className="flex items-center gap-2 py-1 text-[13px] text-[color:var(--color-ink-2)]">
             <Spinner size={13} /> finishing transcript…
@@ -1127,8 +1156,11 @@ export const Review = memo(function Review({
         menu={
           editingRecap ? undefined : (
             <ReviewExportMenu
-              canExport={hasSummary} jsonCopied={jsonCopied} onExportJson={exportJson}
-              pdfMarkdown={recapText} pdfTitle={meetingMeta?.title}
+              canExport={hasSummary}
+              jsonCopied={jsonCopied}
+              onExportJson={exportJson}
+              pdfMarkdown={recapText}
+              pdfTitle={meetingMeta?.title}
               onEmail={hasSummary && onGenerateFollowup ? onGenerateFollowup : undefined}
             />
           )
@@ -1219,11 +1251,7 @@ export const Review = memo(function Review({
                 title="Regenerate this summary from the transcript"
               >
                 {recap?.streaming ? <InlineOrb kind="writing" /> : <RotateCcw size={11} />}
-                {recap?.streaming
-                  ? 'Regenerating'
-                  : recapStatus === 'incomplete'
-                    ? 'Retry summary'
-                    : 'Regenerate'}
+                {recap?.streaming ? 'Regenerating' : recapStatus === 'incomplete' ? 'Retry summary' : 'Regenerate'}
               </TextButton>
             )}
           </>
@@ -1408,15 +1436,17 @@ export const Review = memo(function Review({
             <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
               <Send size={12} /> {activeCrmConn.kind === 'odoo' ? activeCrmConn.label : 'CRM'}
             </div>
-            {connectedCrmConns.length > 1 && !crmPushed && (
+            {connectedCrmConns.length > 1 && (
               <select
                 aria-label="Choose CRM connection"
                 value={activeCrmConn.id}
+                disabled={pushState.phase === 'sending'}
                 onChange={(e) => {
                   setSelectedCrmId(e.target.value)
                   setPushTool('')
+                  setPushState({ phase: 'idle', error: null })
                 }}
-                className="no-drag rounded-md border border-[var(--color-hair-soft)] bg-white/[0.02] px-1.5 py-0.5 text-[11px] text-[color:var(--color-ink)]"
+                className="no-drag rounded-md border border-[var(--color-hair-soft)] bg-white/[0.02] px-1.5 py-0.5 text-[11px] text-[color:var(--color-ink)] disabled:opacity-50"
               >
                 {connectedCrmConns.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -1457,9 +1487,7 @@ export const Review = memo(function Review({
                   </select>
                 </label>
               ) : (
-                <div className="text-[11px] text-[color:var(--color-danger)]">
-                  {crmText.noTools}
-                </div>
+                <div className="text-[11px] text-[color:var(--color-danger)]">{crmText.noTools}</div>
               )}
 
               {/* Exact payload preview — shown before anything is sent, same review-first discipline as
@@ -1611,28 +1639,28 @@ export const Review = memo(function Review({
                           {checked && (
                             <div className="flex flex-col gap-1.5 pl-6">
                               {options.length > 0 ? (
-                                    <select
-                                      value={tool}
-                                      onChange={(e) => setConnTool((s) => ({ ...s, [conn.id]: e.target.value }))}
-                                      className="no-drag rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.02] px-2 py-1.5 text-[12px] text-[color:var(--color-ink)]"
-                                    >
-                                      {options.map((opt) => (
-                                        <option key={opt.name} value={opt.name}>
-                                          {opt.label}
-                                        </option>
-                                      ))}
-                                    </select>
-                                  ) : (
-                                    <div className="text-[11px] text-[var(--color-danger)]">
-                                      {conn.label} has no tools in this key's scope, so there's nothing to push to.
-                                    </div>
-                                  )}
-                                  <input
-                                    value={connTarget[conn.id] || ''}
-                                    onChange={(e) => setConnTarget((s) => ({ ...s, [conn.id]: e.target.value }))}
-                                    placeholder={`${conn.label} project ID (optional)`}
-                                    className="w-full rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.02] px-2 py-1.5 text-[12px] text-[color:var(--color-ink)]"
-                                  />
+                                <select
+                                  value={tool}
+                                  onChange={(e) => setConnTool((s) => ({ ...s, [conn.id]: e.target.value }))}
+                                  className="no-drag rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.02] px-2 py-1.5 text-[12px] text-[color:var(--color-ink)]"
+                                >
+                                  {options.map((opt) => (
+                                    <option key={opt.name} value={opt.name}>
+                                      {opt.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <div className="text-[11px] text-[var(--color-danger)]">
+                                  {conn.label} has no tools in this key's scope, so there's nothing to push to.
+                                </div>
+                              )}
+                              <input
+                                value={connTarget[conn.id] || ''}
+                                onChange={(e) => setConnTarget((s) => ({ ...s, [conn.id]: e.target.value }))}
+                                placeholder={`${conn.label} project ID (optional)`}
+                                className="w-full rounded-lg border border-[var(--color-hair-soft)] bg-white/[0.02] px-2 py-1.5 text-[12px] text-[color:var(--color-ink)]"
+                              />
                             </div>
                           )}
                         </div>
@@ -1685,13 +1713,28 @@ export const Review = memo(function Review({
                     })}
                   </div>
 
-                  <div className="flex items-center gap-1.5">
-                    <Chip onClick={() => void confirmNextSteps()} variant="accent" disabled={pushingNextSteps}>
-                      {pushingNextSteps ? <InlineOrb kind="connecting" /> : <ListTree size={13} />}
-                      {pushingNextSteps ? 'Pushing…' : 'Confirm push'}
-                    </Chip>
-                    <TextButton onClick={() => setNextStepsOpen(false)}>Cancel</TextButton>
-                  </div>
+                  {(() => {
+                    const selectedItemsCount = nextStepsData.filter((_, i) => itemChecked[i] ?? true).length
+                    const selectedConns = taskConnections.filter((c) => connChecked[c.id] ?? true)
+                    const selectedToolsCount = selectedConns.filter((c) =>
+                      Boolean(connTool[c.id] || pushToolOptionsFor(c)[0]?.name)
+                    ).length
+                    const canConfirmNextSteps =
+                      selectedItemsCount > 0 && selectedConns.length > 0 && selectedToolsCount > 0
+                    return (
+                      <div className="flex items-center gap-1.5">
+                        <Chip
+                          onClick={() => void confirmNextSteps()}
+                          variant="accent"
+                          disabled={pushingNextSteps || !canConfirmNextSteps}
+                        >
+                          {pushingNextSteps ? <InlineOrb kind="connecting" /> : <ListTree size={13} />}
+                          {pushingNextSteps ? 'Pushing…' : 'Confirm push'}
+                        </Chip>
+                        <TextButton onClick={() => setNextStepsOpen(false)}>Cancel</TextButton>
+                      </div>
+                    )
+                  })()}
                 </>
               ) : null}
             </div>
@@ -1702,7 +1745,8 @@ export const Review = memo(function Review({
       {/* No inner scroll: the transcript flows in full and the single review panel scrolls as one. */}
       {lines.length === 0 ? null : (
         <ReviewTranscript
-          savedFile={isPastMeeting ? savedPath?.split(/[\\/]/).pop() : null} startedAt={startedAt}
+          savedFile={isPastMeeting ? savedPath?.split(/[\\/]/).pop() : null}
+          startedAt={startedAt}
           speechLines={speechLines}
           open={transcriptOpen}
           onOpenChange={setTranscriptOpen}
@@ -1717,8 +1761,7 @@ export const Review = memo(function Review({
           <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
             <Clock size={11} /> Recent meetings
           </div>
-          <div
-            className="flex flex-col gap-0.5 rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] p-1.5">
+          <div className="flex flex-col gap-0.5 rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] p-1.5">
             {groupByDate(recentMeetings).map(([date, items]) => (
               <div key={date}>
                 <div className="px-2 pb-0.5 pt-1 text-[11px] font-semibold uppercase tracking-wider text-[color:var(--color-ink-3)]">
@@ -1735,9 +1778,12 @@ export const Review = memo(function Review({
                     }}
                     className="no-drag focus-ring flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-white/[0.06]"
                   >
-                    <span title={item.title}
-                      className="min-w-0 flex-1 truncate text-[12px] text-[color:var(--color-ink)]">
-                      {item.title}</span>
+                    <span
+                      title={item.title}
+                      className="min-w-0 flex-1 truncate text-[12px] text-[color:var(--color-ink)]"
+                    >
+                      {item.title}
+                    </span>
                     <span className="shrink-0 text-[11px] text-[color:var(--color-ink-3)]">
                       {meetingTime(item.date)}
                     </span>

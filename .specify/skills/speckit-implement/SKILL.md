@@ -1,6 +1,6 @@
 ---
-name: "speckit-implement"
-description: "Execute the implementation plan by processing and executing all tasks defined in tasks.md"
+name: speckit-implement
+description: "Execute all tasks in tasks.md step by step with checklist gates, test verification, and progress tracking. Use after speckit-tasks and speckit-analyze pass. Don't use to generate tasks (use speckit-tasks) or design plans (use speckit-plan)."
 argument-hint: "Optional implementation guidance or task filter"
 compatibility: "Requires spec-kit project structure with .specify/ directory"
 metadata:
@@ -10,8 +10,20 @@ user-invocable: true
 disable-model-invocation: false
 ---
 
+# Speckit Implement
 
-## User Input
+## When to use this skill
+
+- Execute all tasks in tasks.md step by step with checklist gates, test verification, and progress tracking. Use after speckit-tasks and speckit-analyze pass.
+
+Do not use this skill for:
+- Creating or revising spec.md (use `speckit-specify` or `speckit-clarify`).
+- Designing plan.md or generating tasks.md (use `speckit-plan` or `speckit-tasks`).
+- Auditing remaining unbuilt gaps without coding (use `speckit-converge`).
+
+## How to use it
+
+### User Input
 
 ```text
 $ARGUMENTS
@@ -19,7 +31,7 @@ $ARGUMENTS
 
 You **MUST** consider the user input before proceeding (if not empty).
 
-## Pre-Execution Checks
+### Pre-Execution Checks
 
 **Check for extension hooks (before implementation)**:
 - Check if `.specify/extensions.yml` exists in the project root.
@@ -55,7 +67,7 @@ You **MUST** consider the user input before proceeding (if not empty).
     After emitting the block above you MUST actually invoke the hook and wait for it to finish before continuing. Run it the same way you would run the command yourself in this agent/session (the invocation may differ from the literal `{command}` id shown above, e.g. a skills-mode agent runs it as `/skill:speckit-...` or `$speckit-...`). Emitting the block alone does not run the hook.
 - If no hooks are registered or `.specify/extensions.yml` does not exist, skip silently
 
-## Outline
+### Outline
 
 1. Run `.specify/scripts/powershell/check-prerequisites.ps1 -Json -RequireTasks -IncludeTasks` from repo root and parse FEATURE_DIR and AVAILABLE_DOCS list. All paths must be absolute. For single quotes in args like "I'm Groot", use escape syntax: e.g 'I'\''m Groot' (or double-quote if possible: "I'm Groot").
 
@@ -182,7 +194,9 @@ You **MUST** consider the user input before proceeding (if not empty).
 
 Note: This command assumes a complete task breakdown exists in tasks.md. If tasks are incomplete or missing, suggest running `/speckit-tasks` first to regenerate the task list.
 
-## Mandatory Post-Execution Hooks
+## Decision tree / checklist
+
+### Mandatory Post-Execution Hooks
 
 **You MUST complete this section before reporting completion to the user.**
 
@@ -196,7 +210,7 @@ Check if `.specify/extensions.yml` exists in the project root.
   - If the hook defines a non-empty `condition`, skip the hook and leave condition evaluation to the HookExecutor implementation
 - When constructing command invocations from hook command names, replace dots (`.`) with hyphens (`-`). For example, `speckit.git.commit` → `/speckit-git-commit`.
 - For each executable hook, output the following based on its `optional` flag:
-  - **Mandatory hook** (`optional: false`) — **You MUST emit `EXECUTE_COMMAND:` for each mandatory hook**:
+  - **Mandatory hook** (`optional: false`) - **You MUST emit `EXECUTE_COMMAND:` for each mandatory hook**:
     ```
     ## Extension Hooks
 
@@ -217,11 +231,11 @@ Check if `.specify/extensions.yml` exists in the project root.
     To execute: `/{command}`
     ```
 
-## Completion Report
+### Completion Report
 
 Report final status with summary of completed work.
 
-## Done When
+### Done When
 
 - [ ] All tasks in tasks.md completed and marked `[X]`
 - [ ] Implementation validated against specification, plan, and test coverage

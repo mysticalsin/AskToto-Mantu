@@ -163,12 +163,18 @@ export function initGroups(section: HTMLElement, _data: DashboardPayload | null)
     })
   })
 
-  // 8. Delete custom group
+  // 8. Delete custom group (with safety confirmation)
   section.querySelectorAll<HTMLButtonElement>('[data-group-delete]').forEach(function (btn) {
     if (btn.dataset.govBound) return
     btn.dataset.govBound = '1'
     btn.addEventListener('click', async function () {
       var id = btn.getAttribute('data-group-delete') || ''
+      if (
+        typeof window.confirm === 'function' &&
+        !window.confirm('Delete this custom group? Members will become unassigned.')
+      ) {
+        return
+      }
       var j = await api('/v1/admin/groups/' + encodeURIComponent(id), undefined, 'DELETE')
       if (j && j.ok) {
         toast({ kind: 'ok', text: 'Group deleted.' })

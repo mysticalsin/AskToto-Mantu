@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { lstat, mkdir, open } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { safeStorage } from 'electron'
-import { decryptSecret, encryptSecret, localKeystoreEnabled, useFileBackend } from '../../secrets'
+import { decryptSecret, encryptSecret, localKeystoreEnabled, usesMasterKeyBackend } from '../../secrets'
 import { atomicSavedWrite } from '../storage/atomic-saved-write'
 
 /**
@@ -94,7 +94,7 @@ export function wrapContentKeyWithFileBackend(key: Buffer): string {
  */
 export function wrapContentKey(key: Buffer): ContentKeyWrapResult {
   try {
-    if (!useFileBackend() && safeStorage.isEncryptionAvailable()) {
+    if (!usesMasterKeyBackend() && safeStorage.isEncryptionAvailable()) {
       return { ok: true, wrapped: 'S:' + safeStorage.encryptString(key.toString('base64')).toString('base64') }
     }
     return { ok: true, wrapped: wrapContentKeyWithFileBackend(key) }

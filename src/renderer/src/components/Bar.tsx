@@ -5,7 +5,6 @@ import {
   X,
   Eye,
   EyeOff,
-  ChevronUp,
   ChevronDown,
   ChevronLeft,
   AudioLines,
@@ -28,16 +27,18 @@ import type { CaptureDegraded, CaptureHealth, RecognizerStatus } from '../lib/li
 import { heardLiveChipTitle } from '../lib/heard-live-chip-title'
 import { CaptureRightFix } from './CaptureRightRow'
 import { ObsidianOrb } from './ObsidianOrb'
+import { GlassOrb } from './GlassOrb'
 import { JarvisOrbButton } from './JarvisOrbButton'
 import { MarkMomentButton } from './MarkMomentButton'
 import { BAR_MARK_SIZE_PX, type OrbMood } from '../lib/bar-pill-orb'
-import { overlayUsesJarvisOrb, type OverlayOrbStyle } from '@shared/overlay-orb'
+import { overlayUsesGlassOrb, overlayUsesJarvisOrb, type OverlayOrbStyle } from '@shared/overlay-orb'
 import { HISTORY_LABEL, PAUSE_MEETING_LABEL, RESUME_MEETING_LABEL } from '@shared/meeting-labels'
 
 /** Single source of truth for toolbar icon stroke — prevents per-icon drift. */
 const ICON_STROKE = 1.85
 
 import { answerBodyMaxHeight } from '../lib/bar-answer-height'
+import { sharedTooltipGroup } from '../lib/luxury-motion'
 
 export { answerBodyMaxHeight }
 
@@ -188,7 +189,8 @@ export interface BarProps {
  *  Tooltip is a custom instant label (Cluely-style — appears immediately on hover, no OS delay) rather
  *  than the native `title` attribute; `aria-label` keeps it accessible to screen readers. */
 function IconTool({
-  title, status,
+  title,
+  status,
   ariaLabel,
   nativeTitle,
   onClick,
@@ -243,8 +245,37 @@ function IconTool({
   ariaPressed?: boolean
   children: ReactNode
 }): JSX.Element {
+  const [tipDelay, setTipDelay] = useState(0)
+  const tipOpenRef = useRef(false)
+  const tipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(
+    () => () => {
+      if (tipTimerRef.current) clearTimeout(tipTimerRef.current)
+      if (tipOpenRef.current) sharedTooltipGroup.leave()
+    },
+    []
+  )
+  const onTipEnter = (): void => {
+    const delay = sharedTooltipGroup.enter()
+    setTipDelay(delay)
+    if (tipTimerRef.current) clearTimeout(tipTimerRef.current)
+    tipTimerRef.current = setTimeout(() => {
+      tipOpenRef.current = true
+      sharedTooltipGroup.opened()
+    }, delay)
+  }
+  const onTipLeave = (): void => {
+    if (tipTimerRef.current) {
+      clearTimeout(tipTimerRef.current)
+      tipTimerRef.current = null
+    }
+    if (tipOpenRef.current) {
+      tipOpenRef.current = false
+      sharedTooltipGroup.leave()
+    }
+  }
   return (
-    <div className="group relative inline-flex">
+    <div className="group relative inline-flex" onMouseEnter={onTipEnter} onMouseLeave={onTipLeave}>
       <button
         type="button"
         title={nativeTitle}
@@ -258,7 +289,7 @@ function IconTool({
         onMouseEnter={onMouseEnter}
         onMouseDown={onMouseDown}
         className={[
-          'no-drag focus-ring peer grid place-items-center rounded-[10px] p-1 transition-colors duration-[var(--duration-hover)] active:scale-[0.92]',
+          'no-drag focus-ring peer grid place-items-center rounded-[10px] p-1 transition-colors duration-[var(--duration-hover)] active:scale-[0.97]',
           rainbow ? 'rainbow-ring' : '',
           disabled ? 'cursor-not-allowed opacity-40' : '',
           danger && active
@@ -279,6 +310,7 @@ function IconTool({
           on-screen and clear of "Ask anything…" above, at the cost of a couple of px tucked over the
           icon's own padding — invisible in practice since the cursor is already on the icon on hover. */}
       <span
+        style={{ transitionDelay: `${tipDelay}ms` }}
         className={[
           'pointer-events-none absolute top-1.5 z-20 -translate-y-full whitespace-nowrap rounded-lg bg-black/90 px-2.5 py-0.5 text-[11px] font-medium text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 peer-focus-visible:opacity-100',
           edgeRight ? 'right-0' : edgeLeft ? 'left-0' : 'left-1/2 -translate-x-1/2'
@@ -554,7 +586,10 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
             type="button"
             title={`Ask (${accelLabel('Return')})`}
             aria-label="Ask"
-            onClick={() => { inputRef.current?.focus(); props.onSubmit() }}
+            onClick={() => {
+              inputRef.current?.focus()
+              props.onSubmit()
+            }}
             className="aw-fill no-drag focus-ring flex-none grid h-[38px] w-[46px] place-items-center rounded-[10px] text-white transition-colors duration-[var(--duration-hover)]"
           >
             <CornerDownLeft size={15} strokeWidth={ICON_STROKE} />
@@ -633,7 +668,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
           {/* Mode: click opens the ModePicker popover. It renders OUTSIDE .aw-widget (see its closing tag)
                 because the widget has overflow:hidden for the rounded blur backdrop, which would clip it.
                 The tooltip shows the CURRENT mode name. */}
-          <div ref={modeRef}>
+          <div ref={modeRef} className="flex items-center">
             <IconTool
               title={modeLabel(props.mode, props.customModes)}
               onClick={() => setModeOpen((o) => !o)}
@@ -758,7 +793,8 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
             <button
               type="button"
               data-bar-transcript
-              title={transcriptLabel(props.transcriptShown)} aria-label={transcriptLabel(props.transcriptShown)}
+              title={transcriptLabel(props.transcriptShown)}
+              aria-label={transcriptLabel(props.transcriptShown)}
               onClick={props.onTranscript}
               onMouseEnter={() => void preloadView('copilot')}
               onMouseDown={() => void preloadView('copilot')}
@@ -779,7 +815,15 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
             </button>
           )}
           {props.canMinimize !== false ? (
-            overlayUsesJarvisOrb('bar', props.orbStyle) ? (
+            overlayUsesGlassOrb('bar', props.orbStyle) ? (
+              <GlassOrb
+                orbMood={props.orbMood ?? 'idle'}
+                listening={props.listening}
+                title="Minimize to the orb"
+                ariaLabel="Minimize to the orb"
+                onActivate={props.onMinimize}
+              />
+            ) : overlayUsesJarvisOrb('bar', props.orbStyle) ? (
               <ObsidianOrb
                 orbMood={props.orbMood ?? 'idle'}
                 listening={props.listening}
@@ -797,28 +841,6 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
               />
             )
           ) : null}
-          {/* Collapse-chevron: plain ghost, not aw-fill. Submit is the only accent-filled control.
-                Disabled (not hidden, so the toolbar doesn't jump) when there's nothing behind the bar
-                for it to reveal — e.g. idle with no answer/history/settings open. */}
-          <button
-            type="button"
-            data-bar-chevron
-            title={!props.canTogglePanel ? 'Nothing to expand yet' : props.panelOpen ? 'Collapse' : 'Expand'}
-            aria-label={props.panelOpen ? 'Collapse' : 'Expand'}
-            aria-disabled={!props.canTogglePanel}
-            disabled={!props.canTogglePanel}
-            onClick={props.onTogglePanel}
-            className={[
-              'no-drag focus-ring grid h-[32px] w-[36px] place-items-center rounded-[10px] text-[color:var(--color-ink-3)] transition-colors duration-[var(--duration-hover)]',
-              props.canTogglePanel ? 'hover:text-[color:var(--color-ink)]' : 'cursor-not-allowed opacity-40'
-            ].join(' ')}
-          >
-            {props.panelOpen ? (
-              <ChevronUp size={16} strokeWidth={ICON_STROKE} />
-            ) : (
-              <ChevronDown size={16} strokeWidth={ICON_STROKE} />
-            )}
-          </button>
         </div>
       </div>
     ),
@@ -850,10 +872,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
       props.onMinimize,
       props.canMinimize,
       props.orbMood,
-      props.orbStyle,
-      props.canTogglePanel,
-      props.panelOpen,
-      props.onTogglePanel
+      props.orbStyle
     ]
   )
 
@@ -863,47 +882,39 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
       <div
         className={[
           'aw-widget w-full',
-          // Working → fast rainbow ring; hide-from-share on → calm slow rainbow contour as the indicator.
+          // Working -> fast rainbow ring; hide-from-share on -> calm slow rainbow contour as the indicator.
           props.busy ? 'rainbow-ring' : props.stealth ? 'aw-hidden-rainbow' : ''
         ].join(' ')}
       >
-        {/* Row 1 — hero input + ↵ submit (memoized element above). */}
-        {inputRow}
-
-        {/* Body — grid-rows 0fr<->1fr switches INSTANTLY (not transitioned); only opacity animates.
-            Always rendered so the fade runs on mount rather than snapping on conditional mount/unmount.
-            grid-template-rows used to be in the transitioned-properties list too, animating height over
-            var(--duration-panel) on EVERY answer/suggestion mount — a layout property, not transform/
-            opacity, so Chromium re-lays-out this box on every animation frame of that transition, and
-            each of those frames is a real ResizeObserver tick that pushed an immediate (unthrottled,
-            un-quantized-away) native window resize the whole time the panel was opening. Jumping the
-            grid track straight to its final size turns that into the single instantaneous step the rest
-            of the app already treats content changes as, while the opacity fade (GPU/compositor-only,
-            no further layout work) keeps the same visual reveal. */}
-        <div
-          className="grid overflow-hidden transition-opacity duration-[var(--duration-panel)] ease-[var(--ease-spring)]"
-          style={{
-            gridTemplateRows: props.body ? '1fr' : '0fr',
-            opacity: props.body ? 1 : 0
-          }}
-        >
-          <div className="min-h-0">
-            <div className="aw-body scroll-thin overflow-y-auto px-5 py-3" style={{ maxHeight: answerBodyMaxHeight() }}>
-              <Suspense
-                fallback={
-                  <div className="min-h-[56px] py-2 text-[13px] text-[color:var(--color-ink-2)]" role="status">
-                    Starting live session...
-                  </div>
-                }
+        <div className="aw-widget__content">
+          {inputRow}
+          {/* Grid track switches instantaneously so ResizeObserver fires once; opacity fades on the GPU. */}
+          <div
+            className="grid overflow-hidden transition-opacity duration-[var(--duration-panel)] ease-[var(--ease-spring)]"
+            style={{
+              gridTemplateRows: props.body ? '1fr' : '0fr',
+              opacity: props.body ? 1 : 0
+            }}
+          >
+            <div className="min-h-0">
+              <div
+                className="aw-body scroll-thin overflow-y-auto px-5 py-3"
+                style={{ maxHeight: answerBodyMaxHeight() }}
               >
-                {props.body}
-              </Suspense>
+                <Suspense
+                  fallback={
+                    <div className="min-h-[56px] py-2 text-[13px] text-[color:var(--color-ink-2)]" role="status">
+                      Starting live session...
+                    </div>
+                  }
+                >
+                  {props.body}
+                </Suspense>
+              </div>
             </div>
           </div>
+          {toolbarRow}
         </div>
-
-        {/* Row 2 — toolbar (memoized element above, same rationale as Row 1). */}
-        {toolbarRow}
       </div>
 
       {/* Mode popover: rendered as a sibling of .aw-widget so overflow:hidden never clips it,

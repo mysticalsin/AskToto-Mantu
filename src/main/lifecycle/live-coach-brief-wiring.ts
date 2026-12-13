@@ -6,7 +6,7 @@ import type { QaBrainFixture } from '@shared/live-coach/qa'
 import { readAliasMap } from '../brain/corrections'
 import { deriveOwnDomains } from '../brain/own-domains'
 import { brainRecallStatus } from '../brain/recall-status'
-import { readConfidentialMeetings } from '../brain/publish'
+import { readConfidentialMeetingsMemo } from '../brain/confidential-memo'
 import { queryAgendaMemory } from '../brain/agenda-memory'
 import {
   loadAccountsBatch,
@@ -68,7 +68,7 @@ export function createProductionBrief(host: ProductionBriefHost): { service: Bri
   const brain = createBrainBriefPort({
     settings: readableSettings,
     recallStatus: brainRecallStatus,
-    confidential: readConfidentialMeetings,
+    confidential: readConfidentialMeetingsMemo,
     async accounts(settings) {
       const slugs = (await loadEntitySlugs(settings, 'account')).slice(0, MAX_ACCOUNTS_READ)
       return loadAccountsBatch(settings, slugs)

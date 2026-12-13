@@ -23,21 +23,23 @@ import {
   HUD_MAX_TURN_MS,
   HUD_OPEN_DEADLINE_MS,
   HUD_SAMPLE_RATE,
+  type AudioHealthWarning,
   type DictationHudCommand,
   type DictationHudEvent,
-  type HudFailureReason
+  type DictationHudPresentation,
+  type HudActionKind,
+  type HudFailureReason,
+  type MemoryWhisperPayload,
+  type PasteHintPayload
 } from '@shared/dictation-hud'
 import type {
   DictationCaptureFailure,
   DictationCaptureHost,
-  DictationCaptureSink
+  DictationCaptureSink,
+  DictationCaretRect
 } from '../dictation'
 import { PcmTurnBuffer } from './pcm-turn'
-import {
-  DICTATION_PRE_DECODE_ENABLED,
-  createPreDecodeCursor,
-  joinDictationSegments
-} from './pre-decode'
+import { DICTATION_PRE_DECODE_ENABLED, createPreDecodeCursor, joinDictationSegments } from './pre-decode'
 
 /** The HUD window as the host sees it. */
 export interface HudPort {
@@ -45,6 +47,14 @@ export interface HudPort {
   prepare?(): void
   /** Dictation went off: whatever was kept ready for it can go. */
   idle?(): void
+  /** Update live presentation, display pin, and menu bar glyph settings without waking an idle window. */
+  configurePresentation?(config: {
+    readonly presentation?: DictationHudPresentation
+    readonly displayId?: string | null
+    readonly menuBarActivityGlyph?: boolean
+  }): void
+  /** Update the caret anchor rect for Caret Dot placement. */
+  setCaretAnchor?(caretRect: DictationCaretRect | null): void
   /** The page has loaded and can take commands. */
   ready(): boolean
   send(command: DictationHudCommand): void
@@ -92,6 +102,8 @@ export interface DictationCaptureHostDeps {
    * off until fixture text matches a whole-utterance decode.
    */
   preDecode?: boolean
+  /** Optional handler for interactive HUD clicks (undo-whisper, language, sliver actions). */
+  onHudAction?(action: HudActionKind, id?: string): void
 }
 
 type Phase = 'opening' | 'recording' | 'sealing' | 'recognizing'
@@ -133,7 +145,14 @@ const FAILURES: Readonly<Record<HudFailureReason, DictationCaptureFailure>> = {
 /** The statuses in which Escape means "cancel this dictation". Once words are going into the field it cannot recall them. */
 const ESCAPE_STATES: ReadonlySet<DictationStatus['state']> = new Set(['starting', 'listening', 'thinking'])
 
-export function createDictationCaptureHost(deps: DictationCaptureHostDeps): DictationCaptureHost {
+export interface ExtendedDictationCaptureHost extends DictationCaptureHost {
+  /** Stream live partial words into the Bottom Pill / hover drop menu. */
+  sendPreview(text: string): void
+  /** Dismiss the active HUD presence with a particle poof or fade animation. */
+  sendDismiss(style?: 'poof' | 'fade'): void
+}
+
+export function createDictationCaptureHost(deps: DictationCaptureHostDeps): ExtendedDictationCaptureHost {
   const sealTimeoutMs = deps.sealTimeoutMs ?? SEAL_TIMEOUT_MS
   const openDeadlineMs = deps.openDeadlineMs ?? HUD_OPEN_DEADLINE_MS
   const preDecode = deps.preDecode ?? DICTATION_PRE_DECODE_ENABLED
@@ -144,6 +163,12 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
   let escapeHeld = false
   let disposed = false
   let armTimer: ReturnType<typeof setTimeout> | null = null
+  let previewTimer: ReturnType<typeof setTimeout> | null = null
+  const clearPreview = (): void => {
+    if (previewTimer === null) return
+    clearTimeout(previewTimer)
+    previewTimer = null
+  }
   const dropArm = (): boolean => {
     if (armTimer === null) return false
     clearTimeout(armTimer)
@@ -263,6 +288,12 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
       if (cues !== null) deps.hud.send({ type: 'cues', enabled: cues })
       return
     }
+    if (event.type === 'action') {
+      if (event.action === 'undo-whisper') deps.hud.send({ type: 'whisper', whisper: null })
+      deps.onHudAction?.(event.action, event.id)
+      sink?.onHudAction?.(event.action, event.id)
+      return
+    }
     if (!t) return
     if (event.turnId !== t.id) return
     switch (event.type) {
@@ -279,6 +310,9 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
         const before = t.buffer.samples
         if (t.buffer.push(event.sequence, event.samples) === 'invalid') return
         t.frames = event.sequence + 1
+        if (t.phase === 'opening' || t.phase === 'recording') {
+          sink?.onAudioFrame?.(event.samples)
+        }
         if (!t.cursor || (t.phase !== 'opening' && t.phase !== 'recording')) return
         const stored = t.buffer.samples - before
         if (stored <= 0) return
@@ -320,6 +354,7 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
       // The page may still be loading. The arm command creates the hidden HUD and waits there,
       // so the first key is not dropped and the microphone can open as soon as the page is ready.
       if (disposed || turn || armTimer !== null || deps.micGranted?.() !== true) return
+      clearPreview()
       armTimer = setTimeout(() => {
         armTimer = null
         endIdleArm()
@@ -347,6 +382,7 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
 
     begin({ turnId, maxMs, warm }) {
       if (disposed || turn) return
+      clearPreview()
       // The turn's own `open` takes the early arm over. If one was running, keep telling the HUD until `open`.
       const renewArm = dropArm()
       warmRecognizer()
@@ -450,15 +486,17 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
       else releaseEscape()
       switch (status.state) {
         case 'off':
+          clearPreview()
           deps.hud.hide()
           return
         case 'idle':
-          // The key-down idle must not destroy the HUD this arm just created.
+          // The key-down idle must not destroy the HUD this arm (or live indicator preview) just created.
           // disarm() hides that window. Once the timer is gone, idle hides too.
-          if (armTimer !== null) return
+          if (armTimer !== null || previewTimer !== null) return
           deps.hud.hide()
           return
         default:
+          clearPreview()
           deps.hud.show()
           deps.hud.send({ type: 'view', view: { state: status.state, message: status.message } })
       }
@@ -467,6 +505,17 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
     configure(options) {
       if (options.enabled) deps.hud.prepare?.()
       else deps.hud.idle?.()
+      if (
+        options.presentation !== undefined ||
+        options.displayId !== undefined ||
+        options.menuBarActivityGlyph !== undefined
+      ) {
+        deps.hud.configurePresentation?.({
+          ...(options.presentation ? { presentation: options.presentation } : {}),
+          ...(options.displayId !== undefined ? { displayId: options.displayId } : {}),
+          ...(options.menuBarActivityGlyph !== undefined ? { menuBarActivityGlyph: options.menuBarActivityGlyph } : {})
+        })
+      }
       const wantCues = options.cues === true
       if (options.enabled && wantCues !== (cues ?? false)) deps.hud.send({ type: 'cues', enabled: wantCues })
       if (options.enabled) cues = wantCues
@@ -478,9 +527,58 @@ export function createDictationCaptureHost(deps: DictationCaptureHostDeps): Dict
       if (!turn && deps.hud.ready() && ((wasWarm && next === 0) || !options.enabled)) deps.hud.send({ type: 'release' })
     },
 
+    setCaretAnchor(caretRect) {
+      if (disposed) return
+      deps.hud.setCaretAnchor?.(caretRect)
+    },
+
+    sendAudioWarning(warning: AudioHealthWarning | null) {
+      if (disposed) return
+      if (warning === null && !deps.hud.ready()) return
+      deps.hud.send({ type: 'audioWarning', warning })
+    },
+
+    sendPasteHint(hint: PasteHintPayload | null) {
+      if (disposed) return
+      if (hint === null && !deps.hud.ready()) return
+      if (hint !== null) deps.hud.show()
+      deps.hud.send({ type: 'pasteHint', hint })
+    },
+
+    sendWhisper(whisper: MemoryWhisperPayload | null) {
+      if (disposed) return
+      if (whisper === null && !deps.hud.ready()) return
+      if (whisper !== null) deps.hud.show()
+      deps.hud.send({ type: 'whisper', whisper })
+    },
+
+    sendPreview(text: string) {
+      if (disposed || !deps.hud.ready()) return
+      deps.hud.send({ type: 'preview', text })
+    },
+
+    sendDismiss(style: 'poof' | 'fade' = 'poof') {
+      if (disposed || !deps.hud.ready()) return
+      deps.hud.send({ type: 'dismiss', style })
+    },
+
+    previewIndicator(durationMs = 2_200) {
+      if (disposed || turn || armTimer !== null) return
+      clearPreview()
+      const ms = Math.min(4_000, Math.max(400, Math.floor(durationMs)))
+      deps.hud.show()
+      deps.hud.send({ type: 'previewPulse', durationMs: ms })
+      previewTimer = setTimeout(() => {
+        previewTimer = null
+        if (!disposed && !turn && armTimer === null) deps.hud.hide()
+      }, ms + 160)
+      previewTimer.unref?.()
+    },
+
     dispose() {
       if (disposed) return
       disposed = true
+      clearPreview()
       dropArm()
       if (turn) finish(turn)
       releaseEscape()

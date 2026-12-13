@@ -49,7 +49,7 @@ describe('G16 — no capture without a named trigger', () => {
 
   it('getScreenshot maps the phase onto a trigger and delegates; unknown phases are not admitted', () => {
     const fn = functionBody('function getScreenshot(')
-    expect(fn).toMatch(/screenObservation\.capture\(/)
+    expect(fn).toMatch(/screenObservation\s*\.capture\(/)
     expect(fn).toMatch(/captureReasonForPhase\(phase\)/)
   })
 

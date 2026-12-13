@@ -4,7 +4,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { DATA_DISCLOSURES } from '@shared/data-disclosure'
+import { DATA_DISCLOSURES } from '../../../test-helpers/data-disclosure'
 
 describe('sweep D: user-facing punctuation and platform copy', () => {
   it('the speech privacy row does not name Parakeet', () => {

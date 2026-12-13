@@ -20,9 +20,21 @@ describe('overlayAppWindow', () => {
     expect(win(true, false, true)).toEqual({ skipTaskbar: false, minimizable: true, pinnedOnTop: false })
   })
 
-  it('macOS keeps the overlay chrome: out of the Dock switcher, not minimizable, pinned', () => {
-    for (const onboardingLive of [true, false]) {
-      expect(overlayAppWindow({ platform: 'darwin', onboardingLive, transparent: !onboardingLive, keepOnTop: false })).toEqual({
+  it('macOS overlay keeps the overlay chrome: out of the Dock switcher, not minimizable, pinned', () => {
+    expect(
+      overlayAppWindow({ platform: 'darwin', onboardingLive: false, transparent: true, keepOnTop: false })
+    ).toEqual({
+      skipTaskbar: true,
+      minimizable: false,
+      pinnedOnTop: true
+    })
+  })
+
+  // macOS full-screen stage (tour, lady screen, post-SSO return) stays pinned at screen-saver level so it covers
+  // the macOS menu bar and Dock edge-to-edge on Electron 43+; auth-browser-focus yields before launching the SSO browser.
+  it('macOS full-screen stage stays pinned above menu bar and Dock (SSO handoff yields during browser login)', () => {
+    for (const keepOnTop of [false, true]) {
+      expect(overlayAppWindow({ platform: 'darwin', onboardingLive: true, transparent: false, keepOnTop })).toEqual({
         skipTaskbar: true,
         minimizable: false,
         pinnedOnTop: true

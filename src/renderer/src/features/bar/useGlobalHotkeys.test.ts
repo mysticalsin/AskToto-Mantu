@@ -115,7 +115,6 @@ function mount(over: Record<string, unknown> = {}): Hotkeys {
 }
 
 describe('useGlobalHotkeys', () => {
-
   it('flushes quit before an onboarding gate can block the other hotkeys', async () => {
     const flushLiveMeeting = vi.fn(async () => {})
     const toggleListen = vi.fn()
@@ -468,5 +467,23 @@ describe('useGlobalHotkeys', () => {
     hotkeys.handlersRef.current('not-a-command' as 'hide')
     expect(toggleListen).not.toHaveBeenCalled()
     expect(toto.toggle).not.toHaveBeenCalled()
+  })
+
+  it('gives active Speak to Text highest priority on Escape before stream stop, blur, or hide', async () => {
+    const cancelSpeak = vi.fn(() => true)
+    const onStop = vi.fn()
+    const blur = vi.fn()
+    ;(document as unknown as { activeElement: unknown }).activeElement = { tagName: 'INPUT', blur }
+    const hotkeys = mount({
+      cancelSpeakToWriteRef: { current: cancelSpeak },
+      ask: { answer: { streaming: true }, cancel: vi.fn(() => null), clear: vi.fn() },
+      onStop
+    })
+    hotkeys.escapeRef.current()
+    await flush()
+    expect(cancelSpeak).toHaveBeenCalledOnce()
+    expect(onStop).not.toHaveBeenCalled()
+    expect(blur).not.toHaveBeenCalled()
+    expect(toto.hide).not.toHaveBeenCalled()
   })
 })

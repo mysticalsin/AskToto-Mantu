@@ -13,6 +13,7 @@ import type { RendererView } from '@shared/renderer-view'
 import { LicenseGate } from '../../components/LicenseGate'
 import { SignInWall } from '../../components/SignInWall'
 import { OnboardingV2 } from '../../components/OnboardingExperience'
+import { OnboardingWindowControls } from '../../components/OnboardingWindowControls'
 import { Panel } from '../../components/Panel'
 import { AgentStatus } from '../../components/AgentStatus'
 import { SettingsSheet } from '../../ui/PanelLoading'
@@ -187,6 +188,7 @@ export function renderAppGate(props: AppGateProps): JSX.Element | null {
     return (
       <div ref={setRoot} className="onboard-stage onboard-stage--portal-open onboard-exclusive-lock">
         <div className="onboard-portal-content relative z-10 flex h-full min-h-0 w-full flex-col">
+          <OnboardingWindowControls quitTitle="Quit Métis" />
           <SignInWall
             status={status}
             onSignIn={auth.signIn}

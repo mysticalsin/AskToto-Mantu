@@ -1,6 +1,8 @@
 /**
  * The dictation HUD's pure logic: the short pre-roll the page keeps while the microphone is warm, the level meter's
- * bars, the words for each state and what a failed getUserMedia means. No DOM, so it is unit-tested.
+ * bars (classic 7-bar, 15-bar Gaussian bell waveform, 8 caret aperture micro-dots, 17 bezel-slit segments),
+ * formatting helpers for memory whispers and paste recovery hints, and error mapping.
+ * No DOM, so every function is directly unit-tested.
  */
 import {
   HUD_ARM_AUDIO_MS,
@@ -8,7 +10,9 @@ import {
   HUD_SAMPLE_RATE,
   type DictationHudView,
   type HudFailureReason,
-  type HudViewState
+  type HudViewState,
+  type MemoryWhisperPayload,
+  type PasteHintPayload
 } from '@shared/dictation-hud'
 
 /**
@@ -77,6 +81,13 @@ export class PreRollRing {
 }
 
 export const METER_BARS = 7
+export const GLASS_PILL_BARS = 15
+export const CARET_DOTS = 8
+export const SLIT_SEGMENTS = 17
+export const SPINNER_DOTS = 7
+export const CIRCLE_TICKS = 18
+export const SLIVER_DOTS = 5
+export const POOF_PARTICLES = 8
 
 /** Bar heights (0.15..1) from a rolling level history, newest on the right, so the meter reads as a waveform. */
 export function meterBars(history: readonly number[], bars = METER_BARS): number[] {
@@ -86,6 +97,76 @@ export function meterBars(history: readonly number[], bars = METER_BARS): number
     out.push(Math.round((0.15 + 0.85 * Math.min(1, Math.max(0, level))) * 100) / 100)
   }
   return out
+}
+
+/**
+ * 15-bar Gaussian bell waveform driven by the 64 ms RMS `hudLevel` stream (R3).
+ * Peaks gently toward the center so quiet speech reads smoothly without harsh flat edges.
+ */
+export function gaussianWaveformBars(history: readonly number[], bars = GLASS_PILL_BARS): number[] {
+  const out: number[] = []
+  const center = (bars - 1) / 2
+  const sigma = bars / 3.4
+  for (let i = 0; i < bars; i++) {
+    const raw = history[history.length - bars + i] ?? 0
+    const clamped = Math.min(1, Math.max(0, raw))
+    const dist = (i - center) / sigma
+    const envelope = Math.exp(-0.5 * dist * dist)
+    const weighted = clamped * (0.45 + 0.55 * envelope)
+    out.push(Math.round((0.14 + 0.86 * weighted) * 100) / 100)
+  }
+  return out
+}
+
+/** 8 audio-reactive micro-dot scales (0.45..1.45) arranged around the 16x16 Caret Dot aperture (R2). */
+export function caretMicroDots(level: number, phase = 0, count = CARET_DOTS): number[] {
+  const energy = Math.min(1, Math.max(0, Number.isFinite(level) ? level : 0))
+  const out: number[] = []
+  for (let i = 0; i < count; i++) {
+    const angle = (i / count) * Math.PI * 2 + phase
+    const wave = 0.5 + 0.5 * Math.sin(angle * 2)
+    const scale = 0.55 + energy * (0.45 + 0.45 * wave)
+    out.push(Math.round(scale * 100) / 100)
+  }
+  return out
+}
+
+/** 17 micro-segment intensities (0.18..1) for the 68x3 bottom-bezel hairline slit (R4). */
+export function slitSegments(history: readonly number[], count = SLIT_SEGMENTS): number[] {
+  return gaussianWaveformBars(history, count).map((v) => Math.round(Math.min(1, Math.max(0.18, v)) * 100) / 100)
+}
+
+/** 18 radial voice-reactive perimeter tick scales (0.28..1) around the Floating Glass Circle (V3). */
+export function circleRadialTicks(level: number, phase = 0, count = CIRCLE_TICKS): number[] {
+  const energy = Math.min(1, Math.max(0, Number.isFinite(level) ? level : 0))
+  const out: number[] = []
+  for (let i = 0; i < count; i++) {
+    const theta = (i / count) * Math.PI * 2 + phase
+    const harmonic = 0.5 + 0.35 * Math.sin(theta * 3) + 0.15 * Math.cos(theta * 5 - phase)
+    const scale = 0.28 + energy * (0.22 + 0.5 * harmonic)
+    out.push(Math.round(Math.min(1, Math.max(0.28, scale)) * 100) / 100)
+  }
+  return out
+}
+
+/** 5 vertical audio dot intensities (0.2..1) for the Left Margin Sliver (V4). */
+export function sliverDots(history: readonly number[], count = SLIVER_DOTS): number[] {
+  return gaussianWaveformBars(history, count).map((v) => Math.round(Math.min(1, Math.max(0.2, v)) * 100) / 100)
+}
+
+function trimShort(value: string, max: number): string {
+  const clean = value.trim().replace(/\s+/g, ' ')
+  return clean.length <= max ? clean : `${clean.slice(0, max - 1)}...`
+}
+
+/** Compact caret-side memory whisper label (`"heard -> written"`, R7). */
+export function formatMemoryWhisper(whisper: MemoryWhisperPayload): string {
+  return `${trimShort(whisper.heard, 22)} -> ${trimShort(whisper.written, 22)}`
+}
+
+/** Non-activating paste recovery hint label (`"Copied. Press Cmd+V"` / `"Copied. Press Ctrl+V"`, R7). */
+export function formatPasteHint(hint: PasteHintPayload): string {
+  return `Copied. Press ${hint.shortcut}`
 }
 
 const LABELS: Readonly<Record<HudViewState, string>> = {
@@ -110,4 +191,68 @@ export function failureForError(error: unknown): HudFailureReason {
   if (name === 'NotFoundError' || name === 'OverconstrainedError' || name === 'DevicesNotFoundError') return 'missing'
   if (name === 'NotReadableError' || name === 'TrackStartError' || name === 'AbortError') return 'busy'
   return 'unavailable'
+}
+
+export type PreviewTokenKind = 'stable' | 'entered' | 'snapped'
+
+export interface PreviewToken {
+  text: string
+  kind: PreviewTokenKind
+}
+
+const ITN_TOKEN_RE = /[€$£¥%]|\d+:\d+|\d+[.,/-]\d+|\b\d{2,}\b/
+const TRAILING_PUNCT_RE = /[.!?,;:]+$/
+
+/** True for tokens carrying ITN-formatted numbers, currency, percentages, dates, or times. */
+export function isFormattedItnToken(token: string): boolean {
+  const clean = token.trim()
+  if (!clean) return false
+  return ITN_TOKEN_RE.test(clean)
+}
+
+function isPunctuationUpgrade(prevToken: string, nextToken: string): boolean {
+  if (prevToken === nextToken) return false
+  const nextPunct = nextToken.match(TRAILING_PUNCT_RE)?.[0] ?? ''
+  if (!nextPunct) return false
+  const prevPunct = prevToken.match(TRAILING_PUNCT_RE)?.[0] ?? ''
+  if (nextPunct === prevPunct) return false
+  const prevBase = prevToken.replace(TRAILING_PUNCT_RE, '').toLowerCase()
+  const nextBase = nextToken.replace(TRAILING_PUNCT_RE, '').toLowerCase()
+  return prevBase.length > 0 && prevBase === nextBase
+}
+
+/**
+ * Classifies live dictation preview tokens against the previous preview string:
+ * unchanged leading tokens stay 'stable', newly spoken words are 'entered', and
+ * tokens locked in by ITN formatting or trailing punctuation upgrades are 'snapped'.
+ */
+export function diffFormattedTokens(prev: string, next: string): PreviewToken[] {
+  const nextClean = next.trim()
+  if (!nextClean) return []
+  const nextTokens = nextClean.split(/\s+/)
+  const prevClean = prev.trim()
+  const prevTokens = prevClean ? prevClean.split(/\s+/) : []
+
+  let prefix = 0
+  const minLen = Math.min(prevTokens.length, nextTokens.length)
+  while (prefix < minLen && prevTokens[prefix] === nextTokens[prefix]) {
+    prefix += 1
+  }
+
+  const out: PreviewToken[] = []
+  for (let i = 0; i < nextTokens.length; i++) {
+    const text = nextTokens[i]!
+    if (i < prefix) {
+      out.push({ text, kind: 'stable' })
+      continue
+    }
+    if (i < prevTokens.length) {
+      const prevToken = prevTokens[i]!
+      const snapped = isFormattedItnToken(text) || isPunctuationUpgrade(prevToken, text)
+      out.push({ text, kind: snapped ? 'snapped' : 'entered' })
+      continue
+    }
+    out.push({ text, kind: isFormattedItnToken(text) ? 'snapped' : 'entered' })
+  }
+  return out
 }

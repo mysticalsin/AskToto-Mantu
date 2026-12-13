@@ -125,4 +125,46 @@ describe('listen-whisper-sherpa', () => {
     expect(dropProvisionalSpeaker).toHaveBeenCalledWith('them')
     expect(commitLine).not.toHaveBeenCalled()
   })
+
+  it('clears provisional placeholder on early-return guard and invokes settleWarming on result', async () => {
+    const audio = new Float32Array(1600).fill(0.1)
+    vi.stubGlobal('window', { toto: {} })
+
+    const clearProvisional = vi.fn()
+    const setBusy = vi.fn()
+    const pump = vi.fn()
+    dispatchWhisperSherpaWindow({
+      audio,
+      speaker: 'them',
+      language: 'auto',
+      jobEpoch: 1,
+      currentEpoch: () => 1,
+      clearProvisional,
+      dropProvisionalSpeaker: vi.fn(),
+      commitLine: vi.fn(() => 100),
+      setBusy,
+      pump
+    })
+    expect(clearProvisional).toHaveBeenCalledTimes(1)
+    expect(setBusy).toHaveBeenCalledWith(false)
+
+    const feedRes = { text: 'Warming line', name: 'Identifying speaker...' }
+    vi.stubGlobal('window', { toto: { whisperSherpaFeed: vi.fn(async () => feedRes) } })
+    const settleWarming = vi.fn()
+    dispatchWhisperSherpaWindow({
+      audio,
+      speaker: 'them',
+      language: 'auto',
+      jobEpoch: 1,
+      currentEpoch: () => 1,
+      clearProvisional,
+      dropProvisionalSpeaker: vi.fn(),
+      commitLine: vi.fn(() => 777),
+      settleWarming,
+      setBusy,
+      pump
+    })
+    await vi.waitFor(() => expect(pump).toHaveBeenCalledTimes(1))
+    expect(settleWarming).toHaveBeenCalledWith(777, 'Identifying speaker...', false, feedRes)
+  })
 })

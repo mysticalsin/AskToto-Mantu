@@ -1,14 +1,5 @@
 /**
- * Mantu Intelligence Native Rust Auto-Ontology Engine Client & Fallback.
- *
- * Inspired by NVIDIA Auto-Ontology (`conversations/semantic/{consolidate,derive,audit,paths,note}.py`
- * and Apache Ossie export). Runs a persistent, zero-dependency native Rust daemon (`ontology-engine --serve`)
- * for sub-millisecond ontology compilation, structural auditing, revision/contradiction derivation,
- * multi-hop join discovery, and grounded `note.py` context retrieval — with an automatic 100% parity
- * TypeScript fallback whenever the binary is unavailable in dev/test.
- *
- * Strictly backend-only: keeps Mantu Intelligence's exact settings and visuals unchanged while
- * upgrading the underlying graph structure, entity canonicalization, revision tracking, and retrieval.
+ * Mantu Intelligence Native Rust Auto-Ontology Engine Client & TypeScript Fallback.
  */
 import { spawn, type ChildProcessByStdio } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -18,11 +9,8 @@ import type { Readable, Writable } from 'node:stream'
 import { RENDERABLE_PROVENANCE_STATES, type BrainGraph, type BrainRead, type Confidence } from '@shared/brain'
 import { redactSecrets } from '@shared/redact'
 import { excludeConfidentialFromEntity } from './context-retention'
-import {
-  findJoinPathsJs,
-  formatFallbackOntologyYaml,
-  runHindsightRecallJsFallback
-} from './ontology-fallback-helpers'
+import { createOntologyIdTracker } from './ontology-graph-ids'
+import { findJoinPathsJs, formatFallbackOntologyYaml, runHindsightRecallJsFallback } from './ontology-fallback-helpers'
 
 export interface OntologyEntityNode {
   id: string
@@ -400,6 +388,7 @@ interface PartitionCacheEntry {
   revision: number
   writeGen: number
   confidentialFp: string
+  excludedFp: string
   compiled: CompiledOntologyResult
   payload: OntologyCompilePayload
 }
@@ -448,7 +437,8 @@ function formatProvenantVal(val: unknown): string {
 
 export function buildOntologyPayloadFromBrain(
   brain: BrainRead,
-  confidential?: ReadonlySet<string>
+  confidential?: ReadonlySet<string>,
+  excludedIds?: ReadonlySet<string>
 ): OntologyCompilePayload {
   const conf = confidential ?? new Set<string>()
   const nodes: OntologyEntityNode[] = []
@@ -523,20 +513,22 @@ export function buildOntologyPayloadFromBrain(
     }
   }
 
-  // Track entity IDs completely excluded because all of their source meetings are confidential,
-  // so Step 4 (brain.graph.nodes / edges) never re-injects confidential codenames into Hindsight or Ontology.
-  const excludedConfidentialIds = new Set<string>()
+  // Track entity IDs excluded as confidential or externally excluded, and normalize IDs to `<kind>:<slug>`.
+  const { canonicalEntityId, markExcluded, isConfidentialGraphId, resolveGraphNode, resolveGraphEdge } =
+    createOntologyIdTracker(conf, clean, excludedIds)
 
   // 1. People (D3 confidential-filtered before entering the ontology)
   for (const rawP of brain.people ?? []) {
     const p = excludeConfidentialFromEntity(rawP, conf)
     if (!p) {
-      const hiddenId = clean(rawP.id || rawP.name)
-      if (hiddenId) excludedConfidentialIds.add(hiddenId)
+      markExcluded('person', rawP.id || rawP.name)
       continue
     }
-    const id = clean(p.id || p.name)
-    if (!id) continue
+    const id = canonicalEntityId('person', p.id || p.name)
+    if (!id || isConfidentialGraphId(id)) {
+      if (id) markExcluded('person', id)
+      continue
+    }
     const label = clean(p.name) || id
     const certified =
       RENDERABLE_PROVENANCE_STATES.has((p.role_provenance?.state ?? '') as 'verified' | 'pinned' | 'edited') ||
@@ -593,10 +585,11 @@ export function buildOntologyPayloadFromBrain(
         certified: true
       })
     }
-    if (p.account) {
+    const accId = p.account ? canonicalEntityId('account', p.account) : ''
+    if (accId) {
       edges.push({
         from: id,
-        to: clean(p.account),
+        to: accId,
         kind: 'works-at',
         confidence: 'EXTRACTED',
         weight: Math.max(1, p.meetings?.length ?? 1),
@@ -609,12 +602,14 @@ export function buildOntologyPayloadFromBrain(
   for (const rawA of brain.accounts ?? []) {
     const a = excludeConfidentialFromEntity(rawA, conf)
     if (!a) {
-      const hiddenId = clean(rawA.id || rawA.name)
-      if (hiddenId) excludedConfidentialIds.add(hiddenId)
+      markExcluded('account', rawA.id || rawA.name)
       continue
     }
-    const id = clean(a.id || a.name)
-    if (!id) continue
+    const id = canonicalEntityId('account', a.id || a.name)
+    if (!id || isConfidentialGraphId(id)) {
+      if (id) markExcluded('account', id)
+      continue
+    }
     const label = clean(a.name) || id
     const certified = RENDERABLE_PROVENANCE_STATES.has(
       (a.sector_provenance?.state ?? '') as 'verified' | 'pinned' | 'edited'
@@ -668,7 +663,7 @@ export function buildOntologyPayloadFromBrain(
       })
     }
     for (const dealSlug of a.deals ?? []) {
-      const d = clean(dealSlug)
+      const d = canonicalEntityId('deal', dealSlug)
       if (d) {
         edges.push({
           from: id,
@@ -686,12 +681,14 @@ export function buildOntologyPayloadFromBrain(
   for (const rawD of brain.deals ?? []) {
     const d = excludeConfidentialFromEntity(rawD, conf)
     if (!d) {
-      const hiddenId = clean(rawD.id || rawD.name)
-      if (hiddenId) excludedConfidentialIds.add(hiddenId)
+      markExcluded('deal', rawD.id || rawD.name)
       continue
     }
-    const id = clean(d.id || d.name)
-    if (!id) continue
+    const id = canonicalEntityId('deal', d.id || d.name)
+    if (!id || isConfidentialGraphId(id)) {
+      if (id) markExcluded('deal', id)
+      continue
+    }
     const label = clean(d.name) || id
     const certified =
       RENDERABLE_PROVENANCE_STATES.has((d.stage_provenance?.state ?? '') as 'verified' | 'pinned' | 'edited') ||
@@ -759,9 +756,10 @@ export function buildOntologyPayloadFromBrain(
         certified: sig.confidence === 'EXTRACTED'
       })
     }
-    if (d.account) {
+    const accId = d.account ? canonicalEntityId('account', d.account) : ''
+    if (accId) {
       edges.push({
-        from: clean(d.account),
+        from: accId,
         to: id,
         kind: 'has-deal',
         confidence: 'EXTRACTED',
@@ -772,16 +770,9 @@ export function buildOntologyPayloadFromBrain(
   }
 
   // 4. Existing graph nodes & edges (skip confidential meeting nodes and confidential-only entities)
-  const isConfidentialGraphId = (id: string): boolean => {
-    if (excludedConfidentialIds.has(id)) return true
-    if (conf.has(id)) return true
-    const stripped = id.startsWith('meeting:') ? id.slice('meeting:'.length) : id
-    return conf.has(stripped)
-  }
   for (const gn of brain.graph?.nodes ?? []) {
-    const id = clean(gn.id)
+    const id = resolveGraphNode(gn.id, gn.type)
     if (!id) continue
-    if (isConfidentialGraphId(id)) continue
     addNode({
       id,
       kind: gn.type,
@@ -793,12 +784,11 @@ export function buildOntologyPayloadFromBrain(
     })
   }
   for (const ge of brain.graph?.edges ?? []) {
-    const from = clean(ge.from)
-    const to = clean(ge.to)
-    if (!from || !to || isConfidentialGraphId(from) || isConfidentialGraphId(to)) continue
+    const pair = resolveGraphEdge(ge.from, ge.to)
+    if (!pair) continue
     edges.push({
-      from,
-      to,
+      from: pair.from,
+      to: pair.to,
       kind: clean(ge.rel),
       confidence: ge.confidence,
       weight: 1,
@@ -813,6 +803,7 @@ export function buildOntologyPayloadFromBrain(
     const file = clean(m.source_file)
     if (!file) continue
     const id = `meeting:${file}`
+    if (isConfidentialGraphId(id)) continue
     addNode({
       id,
       kind: 'meeting',
@@ -825,11 +816,12 @@ export function buildOntologyPayloadFromBrain(
     })
   }
 
+  // Drop entity-derived edges whose target was marked confidential/excluded in a later pass.
   return {
     revision: brain.index?.revision ?? 0,
     threshold: DEFAULT_THRESHOLD,
     nodes,
-    edges,
+    edges: edges.filter((e) => !isConfidentialGraphId(e.from) && !isConfidentialGraphId(e.to)),
     readings
   }
 }
@@ -1022,9 +1014,7 @@ export function compileOntologyJsFallback(payload: OntologyCompilePayload): Comp
             const wa = new Set(la.split(/\s+/).filter(Boolean))
             const wb = new Set(lb.split(/\s+/).filter(Boolean))
             const subset =
-              wa.size >= 2 &&
-              wb.size >= 2 &&
-              ([...wa].every((w) => wb.has(w)) || [...wb].every((w) => wa.has(w)))
+              wa.size >= 2 && wb.size >= 2 && ([...wa].every((w) => wb.has(w)) || [...wb].every((w) => wa.has(w)))
             if (!subset) continue
             const s = trigramCosineJs(normLabels[i], normLabels[j])
             const ratio = Math.min(la.length, lb.length) / Math.max(1, Math.max(la.length, lb.length))
@@ -1178,7 +1168,10 @@ export function compileOntologyJsFallback(payload: OntologyCompilePayload): Comp
     .filter((x): x is { node: OntologyEntityNode; days: number } => x.days !== null)
     .sort((a, b) => a.days - b.days || a.node.id.localeCompare(b.node.id))
   const totalPairs = (dated.length * (dated.length - 1)) / 2
-  const emitPrecedes = (a: { node: OntologyEntityNode; days: number }, b: { node: OntologyEntityNode; days: number }) => {
+  const emitPrecedes = (
+    a: { node: OntologyEntityNode; days: number },
+    b: { node: OntologyEntityNode; days: number }
+  ) => {
     if (a.days >= b.days) return
     audit.precedesDerived += 1
     semanticEdges.push({
@@ -1268,7 +1261,13 @@ export function queryOntologyJsFallback(
 ): OntologyQueryResult {
   const t0 = performance.now()
   const qNorm = ` ${normNameJs(query)} `
-  const qTokens = [...new Set(normNameJs(query).split(/\s+/).filter((w) => w.length >= 2))]
+  const qTokens = [
+    ...new Set(
+      normNameJs(query)
+        .split(/\s+/)
+        .filter((w) => w.length >= 2)
+    )
+  ]
   if (qTokens.length === 0) {
     return {
       ok: true,
@@ -1306,9 +1305,13 @@ export function queryOntologyJsFallback(
     if (matchedSet.has(se.subjectId) || qTokens.some((t) => hay.includes(t))) {
       for (const t of qTokens) if (hay.includes(t)) covered.add(t)
       if (se.role === 'supersedes' && revisions.length < 4) {
-        revisions.push(`${se.subjectLabel} [${se.attributeKey}]: '${se.currentValue}' rather than '${se.previousValue}' (${se.reason})`)
+        revisions.push(
+          `${se.subjectLabel} [${se.attributeKey}]: '${se.currentValue}' rather than '${se.previousValue}' (${se.reason})`
+        )
       } else if (se.role === 'contradicts' && contradictions.length < 4) {
-        contradictions.push(`${se.subjectLabel} [${se.attributeKey}]: '${se.previousValue}' but also '${se.currentValue}' (${se.reason})`)
+        contradictions.push(
+          `${se.subjectLabel} [${se.attributeKey}]: '${se.previousValue}' but also '${se.currentValue}' (${se.reason})`
+        )
       }
     }
   }
@@ -1317,9 +1320,7 @@ export function queryOntologyJsFallback(
   for (const e of compiled.edges) {
     if (knowledgePaths.length >= maxPaths) break
     if (matchedSet.has(e.from) || matchedSet.has(e.to)) {
-      knowledgePaths.push(
-        `${labelById.get(e.from) ?? e.from} --[${e.kind}]--> ${labelById.get(e.to) ?? e.to}`
-      )
+      knowledgePaths.push(`${labelById.get(e.from) ?? e.from} --[${e.kind}]--> ${labelById.get(e.to) ?? e.to}`)
     }
   }
   const joinPaths = findJoinPathsJs(compiled.edges, matchedEntities, labelById)
@@ -1341,7 +1342,10 @@ export function queryOntologyJsFallback(
   }
   if (knowledgePaths.length > 0) {
     sections.push(
-      `Grounded relations (\`subject --[relation]--> object\`):\n${knowledgePaths.slice(0, 6).map((l) => `- ${l}`).join('\n')}`
+      `Grounded relations (\`subject --[relation]--> object\`):\n${knowledgePaths
+        .slice(0, 6)
+        .map((l) => `- ${l}`)
+        .join('\n')}`
     )
   }
   return {
@@ -1367,6 +1371,7 @@ export interface CompileOntologyOptions {
   extraRoots?: readonly string[]
   writeGen?: number
   confidential?: ReadonlySet<string>
+  excludedIds?: ReadonlySet<string>
 }
 
 export interface QueryOntologyOptions {
@@ -1376,16 +1381,20 @@ export interface QueryOntologyOptions {
   confidential?: ReadonlySet<string>
 }
 
-function normalizeCompileOptions(
-  opts?: readonly string[] | CompileOntologyOptions
-): { extraRoots: readonly string[]; writeGen: number; confidential?: ReadonlySet<string> } {
+function normalizeCompileOptions(opts?: readonly string[] | CompileOntologyOptions): {
+  extraRoots: readonly string[]
+  writeGen: number
+  confidential?: ReadonlySet<string>
+  excludedIds?: ReadonlySet<string>
+} {
   if (!opts) return { extraRoots: [], writeGen: 0 }
   if (Array.isArray(opts)) return { extraRoots: opts, writeGen: 0 }
   const o = opts as CompileOntologyOptions
   return {
     extraRoots: o.extraRoots ?? [],
     writeGen: o.writeGen ?? 0,
-    confidential: o.confidential
+    confidential: o.confidential,
+    excludedIds: o.excludedIds
   }
 }
 
@@ -1394,19 +1403,21 @@ export async function compileBrainOntology(
   brain: BrainRead,
   options?: readonly string[] | CompileOntologyOptions
 ): Promise<CompiledOntologyResult> {
-  const { extraRoots, writeGen, confidential } = normalizeCompileOptions(options)
+  const { extraRoots, writeGen, confidential, excludedIds } = normalizeCompileOptions(options)
   const revision = brain.index?.revision ?? 0
   const confidentialFp = confidentialSetFingerprint(confidential)
+  const excludedFp = confidentialSetFingerprint(excludedIds)
   const cached = partitionCache.get(partitionKey)
   if (
     cached &&
     cached.revision === revision &&
     cached.writeGen === writeGen &&
-    cached.confidentialFp === confidentialFp
+    cached.confidentialFp === confidentialFp &&
+    cached.excludedFp === excludedFp
   ) {
     return cached.compiled
   }
-  const payload = buildOntologyPayloadFromBrain(brain, confidential)
+  const payload = buildOntologyPayloadFromBrain(brain, confidential, excludedIds)
   const rustResp = await daemon.call({ op: 'compile', partitionKey, payload }, extraRoots)
   const compiled: CompiledOntologyResult =
     rustResp && rustResp.ok === true
@@ -1420,7 +1431,7 @@ export async function compileBrainOntology(
       void daemon.call({ op: 'evict', partitionKey: oldest }, extraRoots).catch(() => undefined)
     }
   }
-  partitionCache.set(partitionKey, { revision, writeGen, confidentialFp, compiled, payload })
+  partitionCache.set(partitionKey, { revision, writeGen, confidentialFp, excludedFp, compiled, payload })
   return compiled
 }
 
@@ -1586,7 +1597,12 @@ export async function recallBrainHindsight(
 
 export async function getBrainMentalModels(
   partitionKey: string,
-  options: { limit?: number; extraRoots?: readonly string[]; expectedWriteGen?: number; confidential?: ReadonlySet<string> } = {}
+  options: {
+    limit?: number
+    extraRoots?: readonly string[]
+    expectedWriteGen?: number
+    confidential?: ReadonlySet<string>
+  } = {}
 ): Promise<HindsightMentalModelsResult | null> {
   const cached = partitionCache.get(partitionKey)
   if (!cached) return null
@@ -1641,10 +1657,7 @@ export async function retainBrainHindsightFact(
   const mirrorId = `retained:${fact.subjectId}:${fact.attributeKey}:${date}:${cached.payload.readings.length}`
   const alreadyMirrored = cached.payload.readings.some(
     (r) =>
-      r.subjectId === fact.subjectId &&
-      r.attributeKey === fact.attributeKey &&
-      r.value === cleanText &&
-      r.date === date
+      r.subjectId === fact.subjectId && r.attributeKey === fact.attributeKey && r.value === cleanText && r.date === date
   )
   // Mirror into cached.payload.readings so daemon restarts, re-hydration, and JS fallback never lose retained facts.
   if (!alreadyMirrored) {

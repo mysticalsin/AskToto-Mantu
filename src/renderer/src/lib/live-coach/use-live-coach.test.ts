@@ -1,7 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TranscriptLine } from '@shared/transcript-line'
 import { mountComponent, type Mounted } from '../../test-helpers/hook-runtime'
-import { coachEnabled, hasUrgentSignal, useLiveCoach, type LiveCoachApi, type LiveCoachInput } from './use-live-coach'
+import {
+  URGENT_GAP_FLOOR_MS,
+  coachEnabled,
+  hasUrgentSignal,
+  useLiveCoach,
+  type LiveCoachApi,
+  type LiveCoachInput
+} from './use-live-coach'
 
 vi.mock('react', async (original) =>
   (await import('../../test-helpers/hook-runtime')).installHookRuntime(await original<typeof import('react')>())
@@ -451,6 +458,88 @@ describe('useLiveCoach model check', () => {
     m.update({ lines: [...lines] })
     await run(SECOND)
     expect(analyze).toHaveBeenCalledTimes(2)
+  })
+
+  it('exposes immediate reflex and triggers urgent check at URGENT_GAP_FLOOR_MS (1500ms) without waiting for 1s tick', async () => {
+    expect(URGENT_GAP_FLOOR_MS).toBe(1_500)
+    let resolveSecond: (value: unknown) => void = () => {}
+    analyze
+      .mockResolvedValueOnce(OK_EMPTY)
+      .mockImplementationOnce(() => new Promise((resolve) => (resolveSecond = resolve)))
+    const lines = [them(SAID, 2 * SECOND)]
+    const m = await start({
+      settings: { ...READY, liveCoachIntensity: 'calm' },
+      lines,
+      meetingStartMs: Date.now()
+    })
+    await run(SECOND)
+    expect(analyze).toHaveBeenCalledTimes(1)
+    expect(latest.reflex).toBeNull()
+
+    // Wait 1600 ms (past URGENT_GAP_FLOOR_MS=1500ms, well below MIN_GAP_FLOOR_MS=5000ms)
+    await run(1_600)
+    expect(analyze).toHaveBeenCalledTimes(1)
+
+    const urgentLine = them('Your proposal is 25% above our Q3 budget.', 0)
+    lines.push(urgentLine)
+    m.update({ lines: [...lines] })
+    await m.settle()
+
+    // Reflex surfaces synchronously and urgent analyze fires immediately without waiting for the next 1s tick.
+    expect(latest.reflex?.kind).toBe('pricing')
+    expect(latest.reflex?.label).toBe('Pricing pushback detected, framing counter')
+    expect(analyze).toHaveBeenCalledTimes(2)
+
+    // Reflex clears as soon as the model returns a visible cue.
+    resolveSecond({
+      kind: 'ok',
+      output: {
+        checklist: [],
+        captures: [],
+        insights: [
+          {
+            kind: 'objection',
+            say: 'Which Q3 deliverable carries the highest cost if it slips?',
+            why: 'Anchors value before adjusting price.',
+            evidenceQuote: 'proposal is 25% above our Q3 budget',
+            confidence: 0.92
+          }
+        ]
+      }
+    })
+    await m.settle()
+    expect(latest.state.arbiter.visible?.type).toBe('objection')
+    expect(latest.reflex).toBeNull()
+  })
+
+  it('auto-clears reflex after 6000ms or when paused or stopped, and respects 1500ms urgent floor', async () => {
+    analyze.mockResolvedValue(OK_EMPTY)
+    const lines = [them(SAID, 2 * SECOND)]
+    const m = await start({ settings: READY, lines, meetingStartMs: Date.now() })
+    await run(SECOND)
+    expect(analyze).toHaveBeenCalledTimes(1)
+
+    // Only 500ms since lastAtMs: reflex shows, but urgent check waits for URGENT_GAP_FLOOR_MS (1500ms).
+    await run(500)
+    lines.push(them('We are already comparing a competitor.', 0))
+    m.update({ lines: [...lines] })
+    await m.settle()
+    expect(latest.reflex?.kind).toBe('competitor')
+    expect(analyze).toHaveBeenCalledTimes(1)
+
+    // After 6000ms without a cue arriving, reflex clears automatically.
+    await run(6_000)
+    expect(latest.reflex).toBeNull()
+    expect(analyze).toHaveBeenCalledTimes(2)
+
+    // Pausing clears an active reflex immediately.
+    lines.push(them('Our legal team has a GDPR compliance question.', 0))
+    m.update({ lines: [...lines] })
+    await m.settle()
+    expect(latest.reflex?.kind).toBe('security')
+    latest.togglePause()
+    await m.settle()
+    expect(latest.reflex).toBeNull()
   })
 
   it('nudgeNow() immediately triggers analyze bypassing cooldown and new-lines gate when live and ready', async () => {

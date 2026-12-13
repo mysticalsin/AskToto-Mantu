@@ -31,7 +31,7 @@ import {
   wrapContentKey,
   writeWrappedKeyFile
 } from '../infra/security/content-key-wrap'
-import { startMeetingAudioSweep } from '../infra/scheduler/meeting-audio-sweep'
+import { startInterval } from '../infra/scheduler/timers'
 import { registerMeetingAudioIpc } from '../ipc/meeting-audio-ipc'
 import type { AuthorizeSender } from '../ipc/sender-auth'
 import { carefulFrenchRequest, majorityTranscriptLanguage } from '../french-decode-hint'
@@ -81,9 +81,10 @@ const DEFAULT_KEYS: SpoolKeyCustody = {
  * seams, ends the audio on owner-session revocation, aborts the pass on quit, and sweeps leftovers at launch and then
  * hourly. Hangs off `createOwnerSessionWiring` so index.ts gains no lines.
  */
-export function bootstrapMeetingAudio(
-  deps: MeetingAudioWiringDeps
-): { spool: MeetingAudioSpool; service: CarefulPassService } {
+export function bootstrapMeetingAudio(deps: MeetingAudioWiringDeps): {
+  spool: MeetingAudioSpool
+  service: CarefulPassService
+} {
   const spool = createMeetingAudioSpool({
     userDataPath: () => meetingAudioBase(deps.userDataPath()),
     enabled: () => meetingAudioAllowed(deps.readSettings()),
@@ -164,24 +165,26 @@ export function bootstrapMeetingAudio(
   // Owner revoked: the files go (above) and so does any pass still working on them.
   // Launch: recover a crashed spool (ready or still recording) before the sweep deletes what cannot be resumed.
   // Draft promotion waits on this promise, so it cannot publish the pre-pass copy of the meeting.
-  trackCrashedMeetingAudioRecovery(resumeCrashedMeetingAudio({
-    spool,
-    service,
-    files: () => meetingBasenames(meetingsFolder()),
-    fileForRecording: (startedAt, files) => {
-      const folder = meetingsFolder()
-      return folder ? fileForRecordingStart(folder, startedAt, files) : Promise.resolve(null)
-    },
-    saveRecording: (startedAt, lines) =>
-      appendRecoveredTranscript({
-        userDataPath: deps.userDataPath(),
-        ownerKey: deps.currentOwnerKey(),
-        startedAt,
-        lines,
-        keys: DEFAULT_KEYS
-      })
-  }))
+  trackCrashedMeetingAudioRecovery(
+    resumeCrashedMeetingAudio({
+      spool,
+      service,
+      files: () => meetingBasenames(meetingsFolder()),
+      fileForRecording: (startedAt, files) => {
+        const folder = meetingsFolder()
+        return folder ? fileForRecordingStart(folder, startedAt, files) : Promise.resolve(null)
+      },
+      saveRecording: (startedAt, lines) =>
+        appendRecoveredTranscript({
+          userDataPath: deps.userDataPath(),
+          ownerKey: deps.currentOwnerKey(),
+          startedAt,
+          lines,
+          keys: DEFAULT_KEYS
+        })
+    })
+  )
   // Idle sessions after 10 minutes, spools after 24 hours.
-  startMeetingAudioSweep(() => void spool.sweep().catch(() => undefined), 10 * 60 * 1000)
+  startInterval(() => void spool.sweep().catch(() => undefined), 10 * 60 * 1000)
   return { spool, service }
 }

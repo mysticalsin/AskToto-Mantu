@@ -100,7 +100,7 @@ export const INTEL_SOURCES: readonly IntelSourceDef[] = [
     slot: false,
     needsKey: false,
     blurb:
-      'News, funding, M&A and expansion headlines from reputable publishers and wires. Links only, nothing behind a paywall.'
+      'News, funding, M&A and expansion headlines from major media outlets (BBC, Forbes, Reuters, Bloomberg, FT, WSJ, CNBC, TechCrunch and more). Links only, nothing behind a paywall.'
   },
   {
     id: 'publisher-feeds',
@@ -108,7 +108,8 @@ export const INTEL_SOURCES: readonly IntelSourceDef[] = [
     tier: 'B',
     slot: false,
     needsKey: false,
-    blurb: 'Headlines from the public feeds of the reputable publishers below.'
+    blurb:
+      'Public business RSS feeds from BBC, Forbes, FT, Bloomberg, WSJ, CNBC, The Guardian, TechCrunch and Les Echos.'
   },
   {
     id: 'wikipedia',
@@ -155,7 +156,20 @@ export const DEFAULT_PUBLISHERS: readonly Publisher[] = [
   },
   { name: 'Les Echos', domains: ['lesechos.fr'], feed: 'https://www.lesechos.fr/rss/rss_une.xml' },
   { name: 'BBC', domains: ['bbc.com', 'bbc.co.uk'], feed: 'https://feeds.bbci.co.uk/news/business/rss.xml' },
-  { name: 'TechCrunch', domains: ['techcrunch.com'], feed: null },
+  { name: 'Forbes', domains: ['forbes.com'], feed: 'https://www.forbes.com/business/feed/' },
+  {
+    name: 'CNBC',
+    domains: ['cnbc.com'],
+    feed: 'https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10001147'
+  },
+  { name: 'The Guardian', domains: ['theguardian.com'], feed: 'https://www.theguardian.com/uk/business/rss' },
+  { name: 'TechCrunch', domains: ['techcrunch.com'], feed: 'https://techcrunch.com/feed/' },
+  { name: 'The Economist', domains: ['economist.com'], feed: null },
+  { name: 'Fortune', domains: ['fortune.com'], feed: null },
+  { name: 'Axios', domains: ['axios.com'], feed: null },
+  { name: 'Harvard Business Review', domains: ['hbr.org'], feed: null },
+  { name: 'Le Figaro', domains: ['lefigaro.fr'], feed: null },
+  { name: 'MarketWatch', domains: ['marketwatch.com'], feed: null },
   { name: 'Business Wire', domains: ['businesswire.com'], feed: null },
   { name: 'PR Newswire', domains: ['prnewswire.com'], feed: null }
 ]
@@ -199,11 +213,36 @@ export const IntelBulletSchema = z
   .strict()
 export type IntelBullet = z.infer<typeof IntelBulletSchema>
 
+export const PrepMemoryItemSchema = z
+  .object({
+    title: z.string().min(1).max(160),
+    date: z.string().max(40).optional(),
+    summary: z.string().min(1).max(320),
+    source: z.enum(['meeting', 'second-brain'])
+  })
+  .strict()
+export type PrepMemoryItem = z.infer<typeof PrepMemoryItemSchema>
+
+export const PrepDossierSchema = z
+  .object({
+    /** Bullet-point recap of verified recent news with source citations. */
+    newsRecap: z.array(z.string().min(1).max(240)).max(10),
+    /** Relevant past meetings, conversations, contacts, and open follow-ups from Second Brain. */
+    memoryContext: z.array(PrepMemoryItemSchema).max(10),
+    /** Concrete ways we can work with them, grounded in news and past history. */
+    howToWorkWithThem: z.array(z.string().min(1).max(260)).max(6),
+    /** Tactical call game plan: opening hook, discovery angles, watch-outs, concrete next step. */
+    callGamePlan: z.array(z.string().min(1).max(260)).max(6)
+  })
+  .strict()
+export type PrepDossier = z.infer<typeof PrepDossierSchema>
+
 export const IntelBriefSchema = z
   .object({
     company: z.string().min(1).max(80),
     generatedAtMs: z.number().int().nonnegative(),
-    bullets: z.array(IntelBulletSchema).max(INTEL_BULLETS_MAX)
+    bullets: z.array(IntelBulletSchema).max(INTEL_BULLETS_MAX),
+    dossier: PrepDossierSchema.optional()
   })
   .strict()
 export type IntelBrief = z.infer<typeof IntelBriefSchema>
@@ -277,11 +316,13 @@ export function intelCue(bullet: IntelBullet, nowMs: number): CoachCue {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .slice(0, 40)}`
-  const why = `${citationOf(bullet)}${bullet.tip ? `: ${bullet.tip}` : ''}`
+  const cite = citationOf(bullet)
+  const why = `${cite}${bullet.tip ? `: ${bullet.tip}` : ''}`
   return {
     id: key,
     type: 'context',
     key,
+    citation: cite.slice(0, 56),
     ...cueLine('context', { say: bullet.text, why }),
     createdAtMs: nowMs,
     evidenceT: null,

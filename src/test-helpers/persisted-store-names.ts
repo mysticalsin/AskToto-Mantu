@@ -142,10 +142,7 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
     'lifecycle/removed-store-drop.ts::m365-research.json',
     skip('removed Microsoft 365 research state, deleted on load')
   ],
-  [
-    'lifecycle/removed-store-drop.ts::handoff-nonces.json',
-    skip('removed link-handoff nonce file, deleted on load')
-  ],
+  ['lifecycle/removed-store-drop.ts::handoff-nonces.json', skip('removed link-handoff nonce file, deleted on load')],
   ['lifecycle/removed-store-drop.ts::key-mcp-clickup.bin', skip(CREDENTIAL)],
   ['lifecycle/removed-store-drop.ts::key-mcp-clickup-refresh.bin', skip(CREDENTIAL)],
   ['lifecycle/removed-store-drop.ts::key-mcp-clickup-client.bin', skip(CREDENTIAL)],
@@ -161,6 +158,9 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['features/dictation/dictation-dictionary.ts::${partition}.dd1', store('dictation-memory')],
   ['features/dictation/dictation-history.ts::${partition}.dh1', store('dictation-memory')],
   ['features/dictation/dictation-journal.ts::${id}.dj1', store('dictation-memory')],
+  ['features/dictation/clip-recovery.ts::.active.json', store('dictation-recovery')],
+  ['features/dictation/clip-recovery.ts::.clip.json', store('dictation-recovery')],
+  ['features/dictation/voice-insights.ts::voice-insights.json', store('dictation-insights')],
   ['features/user-memory/user-memory-store.ts::${partition}.um1', store('user-memory')],
   ['features/export/diagnostics-bundle.ts::boot-incomplete.json', store('boot-incomplete.json')],
   [
@@ -251,9 +251,6 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['features/feedback/outbox.ts::${id}.bin', store('feedback-outbox')],
   ['features/feedback/outbox.ts::${item.payload.reportId}.bin', store('feedback-outbox')],
   ['features/feedback/outbox.ts::feedback-outbox', store('feedback-outbox')],
-  ['features/feedback/approve-ticket.ts::${ticketId}.json', store('feedback-tickets')],
-  ['features/feedback/approve-ticket.ts::${ticketId}.task.json', store('feedback-tickets')],
-  ['features/feedback/approve-ticket.ts::feedback-tickets', store('feedback-tickets')],
   ['features/feedback/ticket-email-dispatch.ts::${ticketId}.json', store('feedback-tickets')],
   ['features/feedback/ticket-email-dispatch.ts::feedback-tickets', store('feedback-tickets')],
   [
@@ -272,10 +269,41 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
     'features/feedback/ticket-email-dispatch.ts::Metis-Diagnostics-${ticketId}.log',
     skip('an exported redacted diagnostics log attached to the email draft in Downloads')
   ],
+  ['ipc/feedback-ipc.ts::report.json', skip('a member name inside the in-memory feedback archive, not a file on disk')],
   [
-    'ipc/feedback-ipc.ts::report.json',
-    skip('a member name inside the in-memory feedback archive, not a file on disk')
-  ]
+    'features/import/external-history-importer.ts::meeting_saved_chat.txt',
+    skip('read-only Zoom chat export file selected by the user during import, not a Métis store')
+  ],
+  ['features/live-coach/coach-dreaming.ts::coach-dreaming.json', store('coach-dreaming.json')],
+  [
+    'features/local-mcp/mcp-client-installer.ts::.claude.json',
+    skip('external Claude Code MCP config file outside Métis userData')
+  ],
+  [
+    'features/local-mcp/mcp-client-installer.ts::mcp.json',
+    skip('external AI client MCP config file outside Métis userData')
+  ],
+  [
+    'features/local-mcp/mcp-client-installer.ts::mcp_config.json',
+    skip('external AI client MCP config file outside Métis userData')
+  ],
+  [
+    'features/local-mcp/mcp-client-installer.ts::claude_desktop_config.json',
+    skip('external Claude Desktop MCP config file outside Métis userData')
+  ],
+  [
+    'features/local-mcp/mcp-client-installer.ts::settings.json',
+    skip('external AI client settings file outside Métis userData')
+  ],
+  ['lifecycle/next-wave-wiring.ts::webhooks.json', store('webhooks.json')],
+  ['lifecycle/next-wave-wiring.ts::webhook-secrets.json', store('webhook-secrets.json')],
+  ['lifecycle/next-wave-wiring.ts::voice-routes.json', store('voice-routes.json')],
+  ['lifecycle/next-wave-wiring.ts::meeting-detection.json', store('meeting-detection.json')],
+  ['lifecycle/next-wave-wiring.ts::imported-hashes.json', store('imported-hashes.json')],
+  ['lifecycle/next-wave-wiring.ts::webhook-outbox.json', store('webhook-outbox.json')],
+  ['lifecycle/next-wave-wiring.ts::recap-templates.json', store('recap-templates.json')],
+  ['lifecycle/next-wave-wiring.ts::auto-filing-rules.json', store('auto-filing-rules.json')],
+  ['lifecycle/next-wave-wiring.ts::voice-memos.json', store('voice-memos.json')]
 ])
 
 /** The review of one hit, or undefined when none exists (the tests then fail with the hit's key). */

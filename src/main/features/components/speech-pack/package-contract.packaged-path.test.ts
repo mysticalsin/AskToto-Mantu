@@ -11,7 +11,7 @@ import {
   readPackageRuntimeContract,
   type PackageInventoryV1
 } from './package-contract'
-import { InfrastructureError, withInfraRetry } from './packaged-verifier-harness'
+import { InfrastructureError, withInfraRetry } from '../../../../test-helpers/packaged-verifier-harness'
 
 /**
  * Measured on Tony's lean mac arm64 package at 60f67d0b (prepare-lean-package-stage log).
@@ -23,7 +23,9 @@ const OLD_RUNTIME_FILE_CAP = 4096
 const roots: string[] = []
 
 afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })))
+  await Promise.all(
+    roots.splice(0).map((root) => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }))
+  )
 })
 
 function profileBytes(): Buffer {
@@ -40,9 +42,7 @@ function coreFile(path: string, seed: number): { path: string; bytes: number; sh
 }
 
 function inventoryFor(count: number, profile: Buffer): PackageInventoryV1 {
-  const files = [
-    coreFile('speech-pack-profile.json', profile.byteLength)
-  ]
+  const files = [coreFile('speech-pack-profile.json', profile.byteLength)]
   files[0] = {
     path: 'speech-pack-profile.json',
     bytes: profile.byteLength,
@@ -109,7 +109,9 @@ const options = (root: string) => ({
 describe('packaged lean inventory verifier', () => {
   it('has no skip or xfail in this file', () => {
     const src = readFileSync(fileURLToPath(import.meta.url), 'utf8')
-    expect(src).not.toMatch(/\b(?:it|test|describe)\.skip\b|\bxit\(|\bxdescribe\(|\bit\.todo\(|\btest\.todo\(|\.fails\(/)
+    expect(src).not.toMatch(
+      /\b(?:it|test|describe)\.skip\b|\bxit\(|\bxdescribe\(|\bit\.todo\(|\btest\.todo\(|\.fails\(/
+    )
   })
 
   it('counts a timeout as an infrastructure error after one retry', async () => {

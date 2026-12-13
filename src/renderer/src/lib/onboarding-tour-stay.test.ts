@@ -9,7 +9,6 @@ import {
 } from './onboarding-portal'
 import { readModuleSource } from '../../../test-helpers/module-source'
 import { shouldMountKineticGrid } from './onboarding-kinetic-grid'
-import { shouldMountStarfield } from './onboarding-starfield-spec'
 
 const experience = readFileSync(join(__dirname, '../components/OnboardingExperience.tsx'), 'utf8')
 const demo = readFileSync(join(__dirname, '../components/OnboardingDemoScene.tsx'), 'utf8')
@@ -19,8 +18,6 @@ const portal = readFileSync(join(__dirname, './onboarding-portal.ts'), 'utf8')
 
 describe('Mac-show tour stay-visible + quieter bar land', () => {
   it('KineticGrid mounts after the lady beat, never starfield', () => {
-    expect(shouldMountStarfield('hero')).toBe(false)
-    expect(shouldMountStarfield('problem')).toBe(false)
     expect(shouldMountKineticGrid('hero')).toBe(false)
     expect(shouldMountKineticGrid('problem')).toBe(true)
     expect(experience).toMatch(/shouldMountKineticGrid\(scene\) && <KineticGrid/)

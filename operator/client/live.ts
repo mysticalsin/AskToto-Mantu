@@ -14,6 +14,7 @@ import { relativeTime } from '../src/render'
 import {
   badgeCountsFromSnapshot,
   displayLiveState,
+  formatUpdatedClock,
   initialPollState,
   liveStatusText,
   nextPollState,
@@ -74,6 +75,13 @@ function updateLivePills(snapshot: LiveSnapshotLike): void {
   })
 }
 
+function updateClockStamps(now: number): void {
+  var label = formatUpdatedClock(now)
+  document.querySelectorAll<HTMLElement>('[data-live-updated]').forEach(function (el) {
+    el.textContent = label
+  })
+}
+
 function schedule(): void {
   if (pollTimer) clearTimeout(pollTimer)
   var delay = pollDelayMs(poll, documentVisible())
@@ -88,13 +96,17 @@ async function runPoll(): Promise<void> {
   try {
     var res = await fetch(LIVE_URL, { credentials: 'include', headers: headers })
     if (res.status === 304) {
-      poll = nextPollState(poll, { kind: 'not-modified' }, Date.now())
+      var ts304 = Date.now()
+      poll = nextPollState(poll, { kind: 'not-modified' }, ts304)
+      updateClockStamps(ts304)
     } else if (res.ok) {
+      var ts200 = Date.now()
       var etag = (res.headers && res.headers.get && res.headers.get('etag')) || null
       var body = (await res.json()) as LiveSnapshotLike
-      poll = nextPollState(poll, { kind: 'ok', etag: etag }, Date.now())
+      poll = nextPollState(poll, { kind: 'ok', etag: etag }, ts200)
       updateBadges(body)
       updateLivePills(body)
+      updateClockStamps(ts200)
       window.dispatchEvent(new CustomEvent('metis:live', { detail: body }))
     } else {
       poll = nextPollState(poll, { kind: 'error' }, Date.now())

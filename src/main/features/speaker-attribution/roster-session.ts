@@ -9,13 +9,9 @@
  * stays "Speaker n". `labelVoiceCluster` returns the display label.
  */
 import { audit as reportRoster } from './roster-audit'
-import { startTeamsRosterPoll } from '../../infra/scheduler/teams-roster-poll'
+import { startInterval } from '../../infra/scheduler/timers'
 import { cleanRosterDisplayName } from '@shared/speaker-attribution/roster-names'
-import {
-  clearTeamsRosterBindings,
-  replaceRosterCandidates,
-  LIVE_ROSTER_SESSION
-} from './roster-bindings'
+import { clearTeamsRosterBindings, replaceRosterCandidates, LIVE_ROSTER_SESSION } from './roster-bindings'
 
 export {
   attributeWindowSpeaker,
@@ -39,10 +35,7 @@ export interface TeamsRosterFetchInit {
   signal: AbortSignal
 }
 
-export type TeamsRosterFetch = (
-  url: string,
-  init: TeamsRosterFetchInit
-) => Promise<{ status: number; body: unknown }>
+export type TeamsRosterFetch = (url: string, init: TeamsRosterFetchInit) => Promise<{ status: number; body: unknown }>
 
 export interface TeamsRosterFeedDeps {
   fetchImpl: TeamsRosterFetch
@@ -148,7 +141,7 @@ export function createTeamsRosterFeed(deps: TeamsRosterFeedDeps): TeamsRosterFee
           if (flight === ticket) flight = 0
         })
       }
-      stopPoll = schedule ? schedule(tick, POLL_MS) : startTeamsRosterPoll(tick, POLL_MS)
+      stopPoll = schedule ? schedule(tick, POLL_MS) : startInterval(tick, POLL_MS)
     },
     stop() {
       generation += 1

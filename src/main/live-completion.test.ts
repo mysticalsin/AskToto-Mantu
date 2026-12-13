@@ -17,6 +17,19 @@ import { isProxyOperatorFault, isTransient, nextBackoff, stripProxyFaultMarker }
 import type { StreamHandle, StreamHandlers, StreamOptions } from './llm/shared'
 import { pathTagForSeatProvider } from './operator-ingest'
 
+const telemetryMocks = vi.hoisted(() => ({
+  record: vi.fn()
+}))
+vi.mock('./operator-ingest', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./operator-ingest')>()),
+  recordOperatorAsk: (...args: unknown[]) => telemetryMocks.record(...args)
+}))
+vi.mock('./mode-skills', () => ({
+  loadVerifiedSkill: () => ({ id: 'synthetic', version: '1' })
+}))
+
+import { finalizeSuccessfulAskStream } from './lifecycle/ask-completion-telemetry'
+
 const source = ts.createSourceFile(
   'index.ts',
   readFileSync(join(__dirname, 'index.ts'), 'utf8'),
@@ -31,7 +44,7 @@ function visit(node: ts.Node): void {
     node.initializer &&
     ts.isArrowFunction(node.initializer) &&
     ts.isBlock(node.initializer.body) &&
-    node.initializer.body.getText(source).includes('noteQualifyingUse(req.mode')
+    node.initializer.body.getText(source).includes('finalizeSuccessfulAskStream(')
   ) {
     if (attemptBody) throw new Error('Expected one production live attempt')
     attemptBody = node.initializer.body
@@ -69,6 +82,7 @@ function setup(
     record = vi.fn(),
     qualifying = vi.fn(),
     firstVisible = vi.fn()
+  telemetryMocks.record = record
   const streams = options.streams ?? new Map<string, StreamHandle>()
   const handle = { abort: vi.fn() }
   const failover = vi.fn(() => options.failoverAvailable ?? false)
@@ -121,6 +135,7 @@ function setup(
     brain: { refresh: refreshBrainContextForProviderAttempt },
     auditLog: audit,
     recordOperatorAsk: record,
+    finalizeSuccessfulAskStream,
     pathTagForSeatProvider,
     noteQualifyingUse: qualifying,
     askTiming: { firstVisible },

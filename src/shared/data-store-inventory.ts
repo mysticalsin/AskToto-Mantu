@@ -26,6 +26,7 @@ export type DataStoreId =
   | 'save-receipts'
   | 'import-jobs'
   | 'dictation-memory'
+  | 'dictation-assist'
   | 'brain'
   | 'brain-backup'
   | 'brain-preserved'
@@ -70,6 +71,8 @@ export type DataStoreId =
   | 'teams-notice-told'
   | 'teams-presence-active'
   | 'teams-transcripts-synced'
+  | 'coach-dreaming'
+  | 'metis-workflows'
 
 export type DataClass =
   | 'meeting-content'
@@ -176,9 +179,20 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     owner: 'infra/storage/meeting-journal-purge.ts',
     paths: ['meeting-journal']
   }),
-  row({ id: 'meeting-audio', label: 'Temporary meeting audio', dataClass: 'meeting-content', location: 'user-data', phase: 2,
-    encryptedAtRest: 'always', scope: 'device', recreatedBy: ['Listen with the temporary audio setting on'], onMeetingDelete: 'scrub-or-delete',
-    names: ['meeting-audio'], owner: 'features/meetings/meeting-audio-spool.ts', paths: ['meeting-audio'] }),
+  row({
+    id: 'meeting-audio',
+    label: 'Temporary meeting audio',
+    dataClass: 'meeting-content',
+    location: 'user-data',
+    phase: 2,
+    encryptedAtRest: 'always',
+    scope: 'device',
+    recreatedBy: ['Listen with the temporary audio setting on'],
+    onMeetingDelete: 'scrub-or-delete',
+    names: ['meeting-audio'],
+    owner: 'features/meetings/meeting-audio-spool.ts',
+    paths: ['meeting-audio']
+  }),
   row({
     id: 'save-receipts',
     label: 'Saved-transcript receipts',
@@ -219,6 +233,20 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     owner: 'lifecycle/dictation-memory-wiring.ts',
     paths: ['dictation-memory/journal'],
     partitionPaths: ['dictation-memory/dictionary/{pid}.dd1', 'dictation-memory/history/{pid}.dh1']
+  }),
+  row({
+    id: 'dictation-assist',
+    label: 'Interrupted dictation clip recovery and local voice insights',
+    dataClass: 'dictation',
+    location: 'user-data',
+    encryptedAtRest: 'never',
+    scope: 'device',
+    exportable: false,
+    phase: 2,
+    recreatedBy: ['dictation recovery', 'voice insights'],
+    names: ['dictation-recovery', 'dictation-insights'],
+    owner: 'lifecycle/dictation-assist-wiring.ts',
+    paths: ['dictation-recovery', 'dictation-insights']
   }),
   row({
     id: 'brain',
@@ -746,15 +774,82 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     erase: 'external',
     reason: 'cloud-sync-recycle-bin'
   }),
-  row({ id: 'teams-notice-told', label: 'Teams notice dedupe', dataClass: 'cache', location: 'user-data',
-    encryptedAtRest: 'never', scope: 'device', phase: 4, recreatedBy: ['a Teams notice post'],
-    names: ['teams-notice-told.json'], owner: 'teams-meeting-notice.ts', paths: ['teams-notice-told.json'] }),
-  row({ id: 'teams-presence-active', label: 'Teams presence session', dataClass: 'cache', location: 'user-data',
-    encryptedAtRest: 'never', scope: 'device', phase: 4, recreatedBy: ['a Teams presence join'],
-    names: ['teams-presence-active.json'], owner: 'teams-meeting-presence.ts', paths: ['teams-presence-active.json'] }),
-  row({ id: 'teams-transcripts-synced', label: 'Teams transcript sync dedupe', dataClass: 'cache', location: 'user-data',
-    encryptedAtRest: 'never', scope: 'device', phase: 4, recreatedBy: ['a Teams transcript sync'],
-    names: ['teams-transcripts-synced.json'], owner: 'teams-transcript-sync.ts', paths: ['teams-transcripts-synced.json'] })
+  row({
+    id: 'teams-notice-told',
+    label: 'Teams notice dedupe',
+    dataClass: 'cache',
+    location: 'user-data',
+    encryptedAtRest: 'never',
+    scope: 'device',
+    phase: 4,
+    recreatedBy: ['a Teams notice post'],
+    names: ['teams-notice-told.json'],
+    owner: 'teams-meeting-notice.ts',
+    paths: ['teams-notice-told.json']
+  }),
+  row({
+    id: 'teams-presence-active',
+    label: 'Teams presence session',
+    dataClass: 'cache',
+    location: 'user-data',
+    encryptedAtRest: 'never',
+    scope: 'device',
+    phase: 4,
+    recreatedBy: ['a Teams presence join'],
+    names: ['teams-presence-active.json'],
+    owner: 'teams-meeting-presence.ts',
+    paths: ['teams-presence-active.json']
+  }),
+  row({
+    id: 'teams-transcripts-synced',
+    label: 'Teams transcript sync dedupe',
+    dataClass: 'cache',
+    location: 'user-data',
+    encryptedAtRest: 'never',
+    scope: 'device',
+    phase: 4,
+    recreatedBy: ['a Teams transcript sync'],
+    names: ['teams-transcripts-synced.json'],
+    owner: 'teams-transcript-sync.ts',
+    paths: ['teams-transcripts-synced.json']
+  }),
+  row({
+    id: 'coach-dreaming',
+    label: 'Coach dreaming consolidation state',
+    dataClass: 'derived-knowledge',
+    location: 'user-data',
+    encryptedAtRest: 'never',
+    scope: 'device',
+    phase: 2,
+    recreatedBy: ['nightly coach dreaming pass'],
+    names: ['coach-dreaming.json'],
+    owner: 'features/live-coach/coach-dreaming.ts',
+    paths: ['coach-dreaming.json']
+  }),
+  row({
+    id: 'metis-workflows',
+    label: 'Local workflow rules, templates, webhooks, and voice memos',
+    dataClass: 'memory',
+    location: 'user-data',
+    encryptedAtRest: 'never',
+    scope: 'device',
+    phase: 2,
+    recreatedBy: ['saving a workflow rule, template, webhook, or voice memo'],
+    names: [
+      'metis-workflows',
+      'webhooks.json',
+      'webhook-secrets.json',
+      'voice-routes.json',
+      'meeting-detection.json',
+      'imported-hashes.json',
+      'webhook-outbox.json',
+      'recap-templates.json',
+      'auto-filing-rules.json',
+      'voice-memos.json'
+    ],
+    owner: 'lifecycle/next-wave-wiring.ts',
+    paths: ['metis-workflows']
+  })
 ]
 
 export const DATA_STORE_IDS: readonly DataStoreId[] = DATA_STORES.map((entry) => entry.id)

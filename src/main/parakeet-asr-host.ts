@@ -11,13 +11,16 @@ import { dirname } from 'node:path'
 import { applyAsrNoiseFront } from '../shared/asr-noise-front'
 import { applyTermCorrector, compileTermCorrector, type TermCorrector } from '../shared/asr-term-corrector'
 import { isFaintAudioHallucination } from '../shared/faint-transcript-filter'
+import { cohereIsoLanguageCode, evaluateCohereHardware } from '../shared/cohere-device-tier'
 import { asrThreadsForCpu, listeningAsrThreads, marketedRamGB } from '../shared/device-budget'
 import { selectHardwareSpeechProfile } from '../shared/speech-hardware-tier'
 import { whisperIsoLanguageCode } from '../shared/whisper-device-tier'
 import {
   PARAKEET_TAIL_PAD_SECONDS,
+  cohereSherpaRecognizerConfig,
   parakeetRecognizerConfig,
   whisperSherpaRecognizerConfig,
+  type CohereSherpaModelFiles,
   type ParakeetModelFiles,
   type WhisperSherpaModelFiles
 } from './parakeet-decode-config'
@@ -40,6 +43,28 @@ const TAIL_PAD_SAMPLES = Math.round(SAMPLE_RATE * PARAKEET_TAIL_PAD_SECONDS)
  * is retried this way; a short one is more likely real silence or a stray syllable.
  */
 const HEAD_TRIM_MIN_SAMPLES = Math.round(SAMPLE_RATE * 2.5)
+
+/** Strip Windows \\?\ verbatim prefix when below MAX_PATH so sherpa-onnx/ONNX Runtime resolve external .onnx.data. */
+function normalizeNativePath(p: string): string {
+  if (process.platform !== 'win32') return p
+  if (p.startsWith('\\\\?\\UNC\\')) {
+    const plain = `\\\\${p.slice(8)}`
+    return plain.length < 260 ? plain : p
+  }
+  if (p.startsWith('\\\\?\\')) {
+    const plain = p.slice(4)
+    return plain.length < 260 ? plain : p
+  }
+  return p
+}
+
+function normalizeModelFiles<T extends object>(files: T): T {
+  const out = { ...files } as Record<string, unknown>
+  for (const key of ['encoder', 'decoder', 'joiner', 'tokens']) {
+    if (typeof out[key] === 'string') out[key] = normalizeNativePath(out[key] as string)
+  }
+  return out as unknown as T
+}
 const HEAD_TRIMS_SEC = [0.1, 0.2, 0.3, 0.4]
 /** Blank-step bias from the synthetic bench. Greedy stays; beam and edge overlap measured worse. */
 export const PARAKEET_BLANK_PENALTY = 0.5
@@ -49,16 +74,29 @@ export function parakeetThreadCount(cpuCount: number = cpus().length): number {
   return asrThreadsForCpu(cpuCount)
 }
 
+/**
+ * Estimate available memory for ASR thread sizing. On macOS, os.freemem() excludes inactive and
+ * purgeable file cache and regularly reports < 1 GB on healthy 16-32 GB Macs, which would
+ * otherwise throttle ASR from 4 threads down to 2.
+ */
+function hostAvailableMemoryBytes(totalMem: number): number {
+  return process.platform === 'darwin' ? Math.floor(totalMem * 0.5) : freemem()
+}
+
 function rmsOf(samples: Float32Array): number {
   let sum = 0
   for (const sample of samples) sum += sample * sample
   return samples.length === 0 ? 0 : Math.sqrt(sum / samples.length)
 }
 
-type ModelFiles = ParakeetModelFiles | WhisperSherpaModelFiles
+type ModelFiles = ParakeetModelFiles | WhisperSherpaModelFiles | CohereSherpaModelFiles
 
 function isWhisperFiles(files: ModelFiles): files is WhisperSherpaModelFiles {
   return 'kind' in files && files.kind === 'whisper'
+}
+
+function isCohereFiles(files: ModelFiles): files is CohereSherpaModelFiles {
+  return 'kind' in files && files.kind === 'cohere'
 }
 
 /** `language` is accepted and ignored: this offline recognizer does not change its transcript for a language tag. */
@@ -106,8 +144,8 @@ function errorMessage(error: unknown): string {
 
 function validFiles(value: unknown): value is ModelFiles {
   if (!value || typeof value !== 'object') return false
-  const record = value as Partial<ParakeetModelFiles & WhisperSherpaModelFiles>
-  if (record.kind === 'whisper') {
+  const record = value as Record<string, unknown>
+  if (record.kind === 'whisper' || record.kind === 'cohere') {
     return [record.encoder, record.decoder, record.tokens].every((file) => typeof file === 'string' && file.length > 0)
   }
   return [record.encoder, record.decoder, record.joiner, record.tokens].every(
@@ -176,6 +214,33 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
   }
 
   function getRecognizer(files: ModelFiles, decodingMethod: 'greedy_search', language?: string): any {
+    if (isCohereFiles(files)) {
+      const isoLang = cohereIsoLanguageCode(language ?? files.language)
+      // Include language in the host key: sherpa-onnx-node has no native free() for OfflineRecognizer,
+      // so recreating a second Cohere recognizer in-process would leak ~518 MB of ONNX arena memory.
+      // The parent (parakeet.ts) recycles this utility process whenever the Cohere language changes.
+      const key = `cohere:${files.encoder}:${files.decoder}:${files.tokens}:${isoLang}`
+      if (recognizer && recognizerKey === key && recognizerLanguage === isoLang) {
+        return recognizer
+      }
+      if (recognizer && recognizerKey !== key) {
+        throw new Error('Cohere model or language changed while the helper was active.')
+      }
+      const totalMem = totalmem()
+      const threads = evaluateCohereHardware({
+        totalMemoryBytes: totalMem,
+        availableMemoryBytes: hostAvailableMemoryBytes(totalMem),
+        cpuCores: cpus().length,
+        arch: process.arch,
+        platform: process.platform
+      }).threads
+      const config = cohereSherpaRecognizerConfig(normalizeModelFiles(files), threads, isoLang)
+      const native = addon()
+      recognizer = new native.OfflineRecognizer(config)
+      recognizerKey = key
+      recognizerLanguage = isoLang
+      return recognizer
+    }
     if (isWhisperFiles(files)) {
       const isoLang = whisperIsoLanguageCode(language ?? files.language)
       const key = `whisper:${files.encoder}:${files.decoder}:${files.tokens}`
@@ -189,13 +254,13 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
       const totalMem = totalmem()
       const hwThreads = selectHardwareSpeechProfile({
         totalMemoryBytes: totalMem,
-        availableMemoryBytes: freemem(),
+        availableMemoryBytes: hostAvailableMemoryBytes(totalMem),
         cpuCores: cpus().length,
         arch: process.arch,
         platform: process.platform
       }).asrThreads
-      const threads = Math.min(listeningAsrThreads(cpus().length, marketedRamGB(totalMem)), hwThreads)
-      const config = whisperSherpaRecognizerConfig(files, threads, isoLang)
+      const threads = Math.min(listeningAsrThreads(cpus().length, marketedRamGB(totalmem())), hwThreads)
+      const config = whisperSherpaRecognizerConfig(normalizeModelFiles(files), threads, isoLang)
       if (recognizer) {
         if (typeof recognizer.setConfig === 'function') {
           recognizer.setConfig(config)
@@ -227,14 +292,14 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
     const totalMem = totalmem()
     const hwThreads = selectHardwareSpeechProfile({
       totalMemoryBytes: totalMem,
-      availableMemoryBytes: freemem(),
+      availableMemoryBytes: hostAvailableMemoryBytes(totalMem),
       cpuCores: cpus().length,
       arch: process.arch,
       platform: process.platform
     }).asrThreads
-    const threads = Math.min(listeningAsrThreads(cpus().length, marketedRamGB(totalmem())), hwThreads)
+    const threads = Math.min(listeningAsrThreads(cpus().length, marketedRamGB(totalMem)), hwThreads)
     recognizer = new native.OfflineRecognizer({
-      ...parakeetRecognizerConfig(files, threads),
+      ...parakeetRecognizerConfig(normalizeModelFiles(files), threads),
       decodingMethod,
       blankPenalty: PARAKEET_BLANK_PENALTY
     })
@@ -268,9 +333,10 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
         throw new Error('Invalid Parakeet request.')
       }
       const vocabulary = requestVocabulary(request)
-      const decodingMethod = isWhisperFiles(request.files)
-        ? ('greedy_search' as const)
-        : (await parakeetDecodeConfig(request.files.tokens, vocabulary, request.language)).decodingMethod
+      const decodingMethod =
+        isWhisperFiles(request.files) || isCohereFiles(request.files)
+          ? ('greedy_search' as const)
+          : (await parakeetDecodeConfig(request.files.tokens, vocabulary, request.language)).decodingMethod
       if (request.type === 'warmup') {
         getRecognizer(request.files, decodingMethod, request.language)
         port.postMessage({ type: 'result', id: request.id })

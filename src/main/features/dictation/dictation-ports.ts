@@ -11,10 +11,30 @@ import type { DictationInsertRequest, DictationReceipt, DictationTarget } from '
 /** Why no target could be bound. Machine reasons only. */
 export type DictationTargetUnavailable = 'unsupported' | 'no_focus' | 'secure_field' | 'permission'
 
+/** Caret bounding box from Accessibility / UI Automation for Caret Dot placement. */
+export interface DictationCaretRect {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+  readonly unit?: 'dip' | 'px'
+}
+
+export interface BoundTarget {
+  readonly kind: 'target'
+  readonly target: DictationTarget
+  readonly caretRect?: DictationCaretRect | null
+  readonly surrounding?: { readonly before: string; readonly after: string } | null
+}
+
 export type DictationTargetObservation =
   /** A fresh snapshot of the focused field (`observedAtMs` is the observation time, not a cached one). */
-  | { readonly kind: 'target'; readonly target: DictationTarget }
-  | { readonly kind: 'unavailable'; readonly reason: DictationTargetUnavailable }
+  | BoundTarget
+  | {
+      readonly kind: 'unavailable'
+      readonly reason: DictationTargetUnavailable
+      readonly secureInputApp?: string | null
+    }
 
 /** The focused app and field fingerprint, observed by a trusted OS adapter (G23, G24). */
 export interface DictationTargetSource {

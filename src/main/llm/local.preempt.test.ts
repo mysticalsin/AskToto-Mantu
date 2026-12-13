@@ -9,7 +9,14 @@ import type { StreamHandle, StreamOptions } from './shared'
 
 vi.mock('../logger', () => ({ mainLog: { info: vi.fn(), warn: vi.fn() }, auditLog: vi.fn() }))
 vi.mock('./local-models', () => ({
-  modelPaths: vi.fn(() => ({ dir: '/m', gguf: '/m/model.gguf', mmproj: '/m/mmproj.gguf', ctxSize: 8192, parallel: 2, gpuLayers: 0 })),
+  modelPaths: vi.fn(() => ({
+    dir: '/m',
+    gguf: '/m/model.gguf',
+    mmproj: '/m/mmproj.gguf',
+    ctxSize: 8192,
+    parallel: 2,
+    gpuLayers: 0
+  })),
   verifyIntegrity: vi.fn(async () => {})
 }))
 vi.mock('./local-runtime', () => ({
@@ -55,13 +62,17 @@ vi.mock('./openai', () => ({
 import * as localRuntime from './local-runtime'
 import * as fmRuntime from './fm-runtime'
 import {
+  CONSTRAINED_LOCAL_FOREGROUND_QUIET_MS,
   LOCAL_PREEMPTED_MESSAGE,
   appleEngineStatus,
   isLocalPreemption,
+  localForegroundQuietRemainingMs,
   localSlotTokens,
   pickLocalEngine,
   prewarmLocal,
+  resetLocalInteractiveQuietForTests,
   streamLocal,
+  whenLocalBackgroundReady,
   whenLocalInteractiveIdle
 } from './local'
 
@@ -77,7 +88,13 @@ function summary(background: boolean) {
     model: 'qwen3.5-4b',
     temperature: 0,
     system: 'sys',
-    req: { id: background ? 'brain-1' : 'recap-1', mode: 'summary', prompt: '', transcript: 'THEM: synthetic', history: [] } as AskStart,
+    req: {
+      id: background ? 'brain-1' : 'recap-1',
+      mode: 'summary',
+      prompt: '',
+      transcript: 'THEM: synthetic',
+      history: []
+    } as AskStart,
     handlers,
     ...(background ? { background: true } : {})
   } as StreamOptions
@@ -122,7 +139,9 @@ describe('M2-0430: a recap pre-empts in-flight background extraction', () => {
     expect(modelCalls).toHaveLength(2)
 
     let resumed = false
-    const idle = whenLocalInteractiveIdle().then(() => { resumed = true })
+    const idle = whenLocalInteractiveIdle().then(() => {
+      resumed = true
+    })
     await settled()
     expect(resumed).toBe(false)
 
@@ -160,21 +179,24 @@ describe('M2-0430: a recap pre-empts in-flight background extraction', () => {
 })
 
 describe('M2-0430: local slot size, summary warm and Apple engine qualification', () => {
-  it('uses the running sidecar\'s slot, and the profile when none is up', () => {
+  it("uses the running sidecar's slot, and the profile when none is up", () => {
     expect(localSlotTokens('qwen3.5-4b')).toBe(24_576)
     llama.activeSlotTokens.mockReturnValueOnce(null)
     expect(localSlotTokens('qwen3.5-4b')).toBe(4096)
   })
 
   it('the Stop-time summary warm prefills the summary slot (1); the suggest warm keeps slot 0', async () => {
-    const messages = [{ role: 'system', content: 'sys' }, { role: 'user', content: 'THEM: hi' }]
+    const messages = [
+      { role: 'system', content: 'sys' },
+      { role: 'user', content: 'THEM: hi' }
+    ]
     await prewarmLocal('qwen3.5-4b', messages, undefined, 'summary')
     expect(llama.prewarm).toHaveBeenLastCalledWith(messages, 1)
     await prewarmLocal('qwen3.5-4b', messages)
     expect(llama.prewarm).toHaveBeenLastCalledWith(messages)
   })
 
-  it('a summary Apple\'s 4,096-token window cannot hold goes to llama-server without probing', async () => {
+  it("a summary Apple's 4,096-token window cannot hold goes to llama-server without probing", async () => {
     fm.supported.mockReturnValue(true)
     fm.probeAvailability.mockResolvedValue({ available: true, reason: null })
     expect(await pickLocalEngine('summary', 3_000, 512)).toBe('apple')
@@ -194,5 +216,31 @@ describe('M2-0430: local slot size, summary warm and Apple engine qualification'
     expect(await appleEngineStatus()).toBe('available')
     fm.supported.mockReturnValue(false)
     expect(await appleEngineStatus()).toBe('unsupported')
+  })
+
+  it('holds background extraction for 20s after an interactive local turn on <=16 GiB machines and honors AbortSignal', async () => {
+    resetLocalInteractiveQuietForTests()
+    const sixteenGiB = 16 * 1024 * 1024 * 1024
+    const thirtyTwoGiB = 32 * 1024 * 1024 * 1024
+    expect(localForegroundQuietRemainingMs(performance.now(), sixteenGiB)).toBe(0)
+
+    const recap = summary(false)
+    streamLocal(recap.opts)
+    await vi.waitFor(() => expect(modelCalls).toHaveLength(1))
+    const doneAt = performance.now()
+    modelCalls[0].opts.handlers.onDone({})
+
+    const remConstrained = localForegroundQuietRemainingMs(doneAt + 5_000, sixteenGiB)
+    expect(remConstrained).toBeGreaterThan(14_000)
+    expect(remConstrained).toBeLessThanOrEqual(CONSTRAINED_LOCAL_FOREGROUND_QUIET_MS)
+    expect(localForegroundQuietRemainingMs(doneAt + 5_000, thirtyTwoGiB)).toBe(0)
+    expect(localForegroundQuietRemainingMs(doneAt + CONSTRAINED_LOCAL_FOREGROUND_QUIET_MS + 100, sixteenGiB)).toBe(0)
+
+    const ac = new AbortController()
+    const waiting = whenLocalBackgroundReady({ quietMs: 20_000, totalMemoryBytes: sixteenGiB, signal: ac.signal })
+    ac.abort()
+    await expect(waiting).resolves.toBeUndefined()
+    await expect(whenLocalBackgroundReady({ quietMs: 5, totalMemoryBytes: sixteenGiB })).resolves.toBeUndefined()
+    resetLocalInteractiveQuietForTests()
   })
 })

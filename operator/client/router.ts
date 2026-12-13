@@ -38,18 +38,28 @@ export const titles: Record<string, string> = {
 }
 
 export function route(to?: string): void {
+  var isViewer =
+    typeof document !== 'undefined' &&
+    document.body &&
+    typeof document.body.getAttribute === 'function' &&
+    document.body.getAttribute('data-role') === 'viewer'
   if (typeof to === 'string') {
     var next = to
     if (next.charAt(0) === '#') next = next.slice(1)
     if (next.charAt(0) === '/') next = next.slice(1)
-    if (!next) next = 'overview'
-    if (titles[next] || next === 'map') {
-      var want = '#' + next
+    var qPos = next.indexOf('?')
+    var nextBase = qPos >= 0 ? next.slice(0, qPos) : next
+    var nextQuery = qPos >= 0 ? next.slice(qPos) : ''
+    if (!nextBase) nextBase = isViewer ? 'impact' : 'overview'
+    if (isViewer) nextBase = 'impact'
+    if (titles[nextBase] || nextBase === 'map') {
+      var want = '#' + nextBase + nextQuery
       if (location.hash !== want) location.hash = want
     }
   }
-  var raw = (location.hash || '#overview').replace('#', '')
-  var requested = titles[raw] ? raw : 'overview'
+  var rawFull = (location.hash || (isViewer ? '#impact' : '#overview')).replace('#', '')
+  var raw = rawFull.split('?')[0]
+  var requested = isViewer ? 'impact' : titles[raw] ? raw : 'overview'
   var id = requested === 'map' ? 'realtime' : requested
   if (id === 'feedback') {
     var feedbackPresent = false
@@ -57,6 +67,7 @@ export function route(to?: string): void {
       if (p.getAttribute('data-page') === 'feedback') feedbackPresent = true
     })
     if (!feedbackPresent) {
+      // Preserve `#feedback` hash during initial async mount so mountFeedbackInbox() reveals it on arrival.
       id = 'overview'
       requested = 'overview'
     }

@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { ROUTER_CAPABILITIES } from './capability-router'
 import { SpeechEngineIdSchema } from './contracts/capability'
-import { DATA_DISCLOSURES } from './data-disclosure'
+import { DATA_DISCLOSURES } from '../test-helpers/data-disclosure'
 import { hitKey, reviewOf, scanPersistedNames } from '../test-helpers/persisted-store-names'
 
 const mainRoot = join(__dirname, '..', 'main')
@@ -119,8 +119,7 @@ describe('disclosure inventory (G83)', () => {
     const retention =
       'Kept while that CLI stays signed in, including after Disconnect. ' +
       'Removed when that CLI is signed out or missing. A usage limit drops after its reset time.'
-    const howToDelete =
-      'Sign out or remove that CLI to drop its offer. Delete Métis app data to remove both files.'
+    const howToDelete = 'Sign out or remove that CLI to drop its offer. Delete Métis app data to remove both files.'
     expect(row?.retention).toBe(retention)
     expect(row?.howToDelete).toBe(howToDelete)
     const copy = `${row?.reads} ${row?.storedAt} ${row?.retention} ${row?.howToDelete}`

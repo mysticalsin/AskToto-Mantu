@@ -12,7 +12,16 @@ import { contextBridge, ipcRenderer } from 'electron'
 const IPC = 'coach-edge'
 const STATE = 'coach-edge:state'
 
-const call = (op: string, payload?: unknown): Promise<void> => ipcRenderer.invoke(IPC, op, payload).then(() => undefined)
+const call = (op: string, payload?: unknown): Promise<void> =>
+  ipcRenderer.invoke(IPC, op, payload).then(() => undefined)
+
+// Capture any initial view pushed during did-finish-load before React mounts useEffect.
+let hasLatestView = false
+let latestView: unknown = null
+ipcRenderer.on(STATE, (_event: unknown, payload: unknown) => {
+  hasLatestView = true
+  latestView = payload
+})
 
 const api = {
   coachEdge: {
@@ -25,6 +34,7 @@ const api = {
     onView(listener: (view: unknown) => void): () => void {
       const handler = (_event: unknown, payload: unknown): void => listener(payload)
       ipcRenderer.on(STATE, handler)
+      if (hasLatestView) listener(latestView)
       return () => void ipcRenderer.removeListener(STATE, handler)
     }
   }

@@ -359,4 +359,138 @@ describe('coach edge machine', () => {
     expect(names(swapped.effects)).not.toContain('start-close-fallback')
     expect(names(swapped.effects)).not.toContain('shut-window')
   })
+
+  it('unfolds when the user explicitly requests a Coach tool (prep or demo) after folding', () => {
+    let state = step(initialCoachEdgeMachine(), {
+      type: 'view',
+      view: view({ listening: false, openTool: 'prep', openToolSeq: 1 })
+    }).state
+    state = step(state, { type: 'enter-done' }).state
+    expect(state.phase).toBe('open')
+
+    state = step(state, { type: 'fold' }).state
+    state = step(state, { type: 'exit-done' }).state
+    expect(state.phase).toBe('shut')
+    expect(state.folded).toBe(true)
+
+    // Same seq stays folded (passive re-publish must not pop back open)
+    const passive = step(state, {
+      type: 'view',
+      view: view({ listening: false, openTool: 'prep', openToolSeq: 1 })
+    })
+    expect(passive.state.phase).toBe('shut')
+    expect(passive.state.folded).toBe(true)
+
+    // New explicit openToolSeq unfolds immediately
+    const reopened = step(passive.state, {
+      type: 'view',
+      view: view({ listening: false, openTool: 'prep', openToolSeq: 2 })
+    })
+    expect(reopened.state.folded).toBe(false)
+    expect(reopened.state.phase).toBe('opening')
+    expect(names(reopened.effects)).toContain('open-window')
+  })
+
+  it('anchors the panel open across focus-out and pointer-leave while a local tool is active', () => {
+    let state = step(initialCoachEdgeMachine(), { type: 'view', view: view({ listening: false }) }).state
+    state = step(state, { type: 'enter-done' }).state
+    state = step(state, { type: 'first-open-elapsed' }).state
+    state = step(state, { type: 'tool-active', active: true }).state
+    expect(state.localToolActive).toBe(true)
+    expect(state.phase).toBe('opening')
+    state = step(state, { type: 'enter-done' }).state
+
+    // Clicking disabled Go blurs focus and moves pointer: panel stays anchored open without closing flash.
+    const blurred = step(step(state, { type: 'focus-out' }).state, { type: 'pointer-leave' })
+    expect(blurred.state.phase).toBe('open')
+    expect(names(blurred.effects)).not.toContain('start-close-fallback')
+
+    // Folding resets localToolActive and closes cleanly.
+    const folded = step(blurred.state, { type: 'fold' })
+    expect(folded.state.localToolActive).toBe(false)
+    expect(folded.state.phase).toBe('closing')
+
+    // Going live clears localToolActive too.
+    const live = step(step(blurred.state, { type: 'tool-active', active: true }).state, {
+      type: 'view',
+      view: view({ listening: true })
+    })
+    expect(live.state.localToolActive).toBe(false)
+  })
+
+  it('unfolds and opens when an explicit overlay openRequestSeq arrives', () => {
+    let state = step(initialCoachEdgeMachine(), { type: 'view', view: view({ listening: false }) }).state
+    state = step(state, { type: 'fold' }).state
+    state = step(state, { type: 'exit-done' }).state
+    expect(state.phase).toBe('shut')
+
+    const opened = step(state, {
+      type: 'view',
+      view: view({ listening: false, openRequestSeq: 1 })
+    })
+    expect(opened.state.folded).toBe(false)
+    expect(opened.state.phase).toBe('opening')
+    expect(opened.state.firstOpenActive).toBe(true)
+    expect(names(opened.effects)).toContain('open-window')
+  })
+
+  it('stays open across pointer-leave, focus-out, and call end while locked, and unlocks or folds cleanly', () => {
+    let state = step(initialCoachEdgeMachine(), { type: 'view', view: view({ listening: true }) }).state
+    state = step(state, { type: 'enter-done' }).state
+    state = step(state, { type: 'first-open-elapsed' }).state
+    state = step(state, { type: 'pointer-enter' }).state
+    state = step(state, { type: 'enter-done' }).state
+
+    // Lock the panel open
+    const locked = step(state, { type: 'toggle-lock' })
+    expect(locked.state.locked).toBe(true)
+    expect(locked.state.phase).toBe('open')
+
+    // Leaving pointer, blurring focus, and ending the call must NOT close or start grace while locked
+    const left = step(locked.state, { type: 'pointer-leave' })
+    expect(left.state.phase).toBe('open')
+    expect(left.state.graceActive).toBe(false)
+    expect(names(left.effects)).not.toContain('start-grace')
+    expect(names(left.effects)).not.toContain('start-close-fallback')
+
+    const blurred = step(left.state, { type: 'focus-out' })
+    expect(blurred.state.phase).toBe('open')
+    expect(names(blurred.effects)).not.toContain('start-close-fallback')
+
+    const callEnded = step(blurred.state, { type: 'view', view: view({ listening: false }) })
+    expect(callEnded.state.phase).toBe('open')
+    expect(callEnded.state.locked).toBe(true)
+    expect(names(callEnded.effects)).not.toContain('start-close-fallback')
+
+    // Unlocking when not hovered or focused glides shut cleanly
+    const unlocked = step(callEnded.state, { type: 'toggle-lock' })
+    expect(unlocked.state.locked).toBe(false)
+    expect(unlocked.state.phase).toBe('closing')
+    expect(names(unlocked.effects)).toContain('start-close-fallback')
+
+    // Folding while locked resets locked to false and closes
+    const relocked = step(unlocked.state, { type: 'toggle-lock' })
+    expect(relocked.state.locked).toBe(true)
+    expect(relocked.state.phase).toBe('opening')
+    const folded = step(relocked.state, { type: 'fold' })
+    expect(folded.state.locked).toBe(false)
+    expect(folded.state.folded).toBe(true)
+    expect(folded.state.phase).toBe('closing')
+
+    // Disabling the view while locked resets locked to false and forces shut
+    const disabled = step(relocked.state, { type: 'view', view: null })
+    expect(disabled.state.locked).toBe(false)
+    expect(disabled.state.phase).toBe('shut')
+
+    // Locking during the opening phase preserves locked across enter-done and first-open-elapsed
+    const entering = step(initialCoachEdgeMachine(), { type: 'view', view: view({ listening: true }) }).state
+    expect(entering.phase).toBe('opening')
+    const lockedEntering = step(entering, { type: 'toggle-lock' }).state
+    expect(lockedEntering.locked).toBe(true)
+    expect(lockedEntering.phase).toBe('opening')
+    const entered = step(lockedEntering, { type: 'enter-done' }).state
+    const afterFirstOpen = step(entered, { type: 'first-open-elapsed' }).state
+    expect(afterFirstOpen.phase).toBe('open')
+    expect(afterFirstOpen.locked).toBe(true)
+  })
 })

@@ -1,4 +1,8 @@
-import type { App, IpcMain } from 'electron'
+import { net, type App, type IpcMain } from 'electron'
+import { policyCapabilityFor } from '@shared/capability-router'
+import type { IntelBrief, IntelTestReply, PrepMemoryItem } from '@shared/live-coach/company-intel'
+import type { MonidMeetingPrepResult } from '@shared/monid-prep'
+import { bootstrapMonidPrep, type MonidPrepHandle } from './monid-prep-wiring'
 import type { BriefService } from '../features/live-coach/brief-service'
 import { readSavedBrainConnection } from '../features/brain-connections/read-live'
 import { createCoachSources } from '../features/live-coach/coach-sources'
@@ -10,7 +14,13 @@ import { calendarPastHistoryForBrain } from '../calendar'
 import { brainLookupFrom, gatherCoachGrounding } from '../features/live-coach/coach-brain-context'
 import { coachScreenTerms, withScreenTerms } from '../features/live-coach/coach-screen-terms'
 import { activeScreenRing } from '../features/screen-ocr/screen-ring'
-import { coachModelReady, createCoachAnalyzeFn, type CoachCallDeps } from '../features/live-coach/coach-call'
+import {
+  coachModelReady,
+  coachRoute,
+  createCoachAnalyzeFn,
+  type CoachCallDeps
+} from '../features/live-coach/coach-call'
+import { loadActiveCoachingRuleLines } from '../features/live-coach/coach-dreaming'
 import { registerCoachEdgeIpc, revokeCoachSurface } from '../ipc/coach-edge-ipc'
 import { displayTarget } from '../display-target-runtime'
 import { createCoachConsent, type CoachConsent } from '../features/live-coach/consent-store'
@@ -28,9 +38,15 @@ import { registerLiveCoachIpc } from '../ipc/live-coach-ipc'
 import { createProductionCoachContext } from '../features/live-coach/meeting-context-wiring'
 import { createIntelPipeline } from '../features/company-intel/pipeline'
 import { adminIntelContact } from '../features/company-intel/contact'
+import { enrichBriefWithPrepDossier, findLocalMemoryContext } from '../features/company-intel/prep-dossier'
+import { findExistingMantuCompassResearch } from '../features/company-intel/dust-compass-lookup'
 import { createCompanyIntel, type CompanyIntel } from '../features/company-intel/service'
-import { adminManagedContent } from '../store'
+import { adminManagedContent, getEgressAllowlist } from '../store'
+import { getSettingsObservationEpoch } from '../settings-observation'
+import { hostAllowed, requestHostname } from '../net/egress-policy'
 import { createIntelSummarise } from '../features/company-intel/summarise'
+import { runTranscriptCompletion } from '../import-recap'
+import { resolveMeetingsFolder } from '../infra/storage/paths'
 import { authSessionGeneration, authStatus } from '../auth'
 import type { AuthorizeSender } from '../ipc/sender-auth'
 import { decryptSecret, encryptSecret } from '../secrets'
@@ -70,13 +86,74 @@ export interface LiveCoachWiringDeps {
   screenClock?: () => number
 }
 
+const PREP_DOSSIER_CACHE_TTL_MS = 10 * 60_000
+const PREP_DOSSIER_CACHE_MAX = 24
+
+function normalizePrepCompany(company: string): string {
+  return company.trim().toLowerCase().replace(/\s+/g, ' ')
+}
+
+function compassEgressFetch(): typeof fetch {
+  return ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const host = requestHostname(input)
+    let allow: string[] | null = null
+    try {
+      allow = getEgressAllowlist()
+    } catch {
+      allow = null
+    }
+    if (!host || !hostAllowed(host, allow)) {
+      return Promise.reject(new Error(`Blocked by egressAllowlist: ${host ?? 'unknown'}`))
+    }
+    return (net?.fetch ? net.fetch(input as string, init as never) : fetch(input, init)) as ReturnType<typeof fetch>
+  }) as typeof fetch
+}
+
 /**
  * Registers the live coach model check and its consent behind the shared sender authorizer. Hangs off
  * `createOwnerSessionWiring`, so index.ts gains no lines. The provider seam is the one live translation uses. Nothing
  * live runs without a recorded yes, and the QA harness exists only in an unpackaged build started with its flag.
  */
+function monidResultToPrepMemory(company: string, res: MonidMeetingPrepResult | null): PrepMemoryItem[] {
+  if (!res?.company) return []
+  const c = res.company
+  const facts: string[] = []
+  const meta = [c.industry, c.companySize, c.headquarters].filter(Boolean).join(' · ')
+  if (meta) facts.push(meta)
+  if (c.techStack.length > 0) facts.push(`Stack: ${c.techStack.slice(0, 6).join(', ')}`)
+  if (c.description) facts.push(c.description.slice(0, 140))
+  const out: PrepMemoryItem[] = []
+  if (facts.length > 0) {
+    out.push({
+      title: `Monid 360: ${c.name || company}`,
+      summary: facts.join(' | ').slice(0, 260),
+      source: 'second-brain'
+    })
+  }
+  const latestPost = c.recentPosts[0]
+  if (latestPost?.text) {
+    out.push({
+      title: `${c.name || company} latest LinkedIn signal`,
+      summary: latestPost.text.slice(0, 260),
+      source: 'second-brain'
+    })
+  }
+  return out
+}
+
 export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
   const { ipcMain, authorizeSender, requireAuth, host } = deps
+  let monidPrep: MonidPrepHandle | null = null
+  try {
+    monidPrep = bootstrapMonidPrep({
+      ipcMain,
+      authorizeSender,
+      requireAuth,
+      getSettings: () => deps.providerDeps().getSettings()
+    })
+  } catch {
+    monidPrep = null
+  }
   // The page names the meeting key, so a decision counts only inside the recording main owns. The QA harness has no
   // recording of its own: once it is loaded its meeting may be asked, and only then.
   let harnessLoaded = false
@@ -129,11 +206,23 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
     }
   })
   let lastContextWarmKey: string | null = null
+  const prepDossierCache = new Map<
+    string,
+    { companyKey: string; generatedAtMs: number; settingsEpoch: number; atMs: number; brief: IntelBrief }
+  >()
+  const clearPrepDossierCache = (): void => {
+    prepDossierCache.clear()
+  }
+  const resetIntelAndDossierCache = (): void => {
+    clearPrepDossierCache()
+    intel.reset()
+  }
   // What was fetched for a meeting does not outlive it: the owner signing out or changing, or that call ending.
   host.ownerSession.onRevoked?.((_ref, reason) => {
     if (reason === 'sign-out' || reason === 'auth-changed') {
       lastContextWarmKey = null
-      intel.reset()
+      resetIntelAndDossierCache()
+      monidPrep?.reset()
       revokeCoachSurface()
       coachContext.reset()
     }
@@ -235,7 +324,8 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
                 return { ok: false, reason: 'failed' }
               }
             }
-          })
+          }),
+        coachingRules: () => loadActiveCoachingRuleLines(callDeps.getSettings())
       })(request, signal)
     },
     modelReady: () => coachModelReady(deps.providerDeps()),
@@ -264,6 +354,179 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
         }
       : {})
   })
+  const intelForIpc: Pick<CompanyIntel, 'sources' | 'test' | 'cues' | 'held'> = {
+    sources: () => intel.sources(),
+    cues: (request) => intel.cues(request),
+    held: () => intel.held(),
+    test: async (company): Promise<IntelTestReply> => {
+      const cleanCompany = company.trim()
+      if (cleanCompany.length < 2) return intel.test(company)
+
+      const companyKey = normalizePrepCompany(cleanCompany)
+      const settingsEpoch = getSettingsObservationEpoch()
+      const nowMs = Date.now()
+      const findFreshCached = (generatedAtMs: number): IntelBrief | null => {
+        const key = `${companyKey}|${generatedAtMs}|${settingsEpoch}`
+        const hit = prepDossierCache.get(key)
+        if (!hit) return null
+        if (nowMs - hit.atMs >= PREP_DOSSIER_CACHE_TTL_MS) {
+          prepDossierCache.delete(key)
+          return null
+        }
+        return hit.brief
+      }
+      const hasWarmCandidate = (): boolean => {
+        for (const [k, entry] of prepDossierCache) {
+          if (nowMs - entry.atMs >= PREP_DOSSIER_CACHE_TTL_MS) {
+            prepDossierCache.delete(k)
+            continue
+          }
+          if (entry.companyKey === companyKey && entry.settingsEpoch === settingsEpoch) return true
+        }
+        return false
+      }
+      const rememberCached = (generatedAtMs: number, brief: IntelBrief): void => {
+        const key = `${companyKey}|${generatedAtMs}|${settingsEpoch}`
+        prepDossierCache.delete(key)
+        prepDossierCache.set(key, { companyKey, generatedAtMs, settingsEpoch, atMs: Date.now(), brief })
+        while (prepDossierCache.size > PREP_DOSSIER_CACHE_MAX) {
+          const oldest = prepDossierCache.keys().next().value
+          if (oldest === undefined) break
+          prepDossierCache.delete(oldest)
+        }
+      }
+
+      const callDeps = deps.providerDeps()
+      const settings = (() => {
+        try {
+          return callDeps?.getSettings?.()
+        } catch {
+          return undefined
+        }
+      })()
+      const meetingsRoot = (() => {
+        if (!settings) return null
+        try {
+          return resolveMeetingsFolder(settings)
+        } catch {
+          return null
+        }
+      })()
+      const brainSearch = async (query: string) => {
+        if (!settings) return []
+        try {
+          const lookup = brainLookupFrom(await buildBrainContextWithSources(settings, query))
+          if (!lookup.ok) return []
+          return lookup.hits.map((hit) => ({
+            text: settings.redactSensitive && callDeps?.redactSecrets ? callDeps.redactSecrets(hit.text) : hit.text,
+            source: hit.source,
+            date: hit.date
+          }))
+        } catch {
+          return []
+        }
+      }
+      const askFastLlm = (() => {
+        if (!settings) return undefined
+        try {
+          const { candidates } = coachRoute(callDeps)
+          if (candidates.length === 0) return undefined
+          return ({ system, user, signal }: { system: string; user: string; signal: AbortSignal }) =>
+            runTranscriptCompletion(
+              {
+                reqId: `prep-dossier-${Date.now()}`,
+                system,
+                transcript: user,
+                idleMs: 3_500,
+                disableThinking: true,
+                maxOutputTokens: 700,
+                policyCapability: policyCapabilityFor('suggest') ?? 'askChat',
+                candidates,
+                label: 'Prep dossier',
+                noneMessage: 'No AI provider is ready for prep dossier refinement.',
+                signal
+              },
+              callDeps
+            )
+        } catch {
+          return undefined
+        }
+      })()
+      const fetchImpl = compassEgressFetch()
+      const mantuCompassLookup = (() => {
+        const workspaceId = settings?.dustWorkspaceId?.trim() ?? ''
+        const apiKey = callDeps?.getApiKey?.('dust')?.trim() ?? ''
+        if (!workspaceId || !apiKey) return undefined
+        return (target: string) =>
+          findExistingMantuCompassResearch(target, {
+            workspaceId,
+            apiKey,
+            baseUrl: settings?.dustBaseUrl,
+            fetchImpl
+          })
+      })()
+
+      // Fast path: when a warm PrepDossier entry already exists for this (company, settingsEpoch), check
+      // intel.test(company) first (hits 6h pipeline cache in <1ms) and return the cached dossier immediately
+      // without repeating disk scans, Dust GETs, or LLM refinement.
+      let reply: IntelTestReply
+      let localMemory: Awaited<ReturnType<typeof findLocalMemoryContext>>
+      let compassHit: Awaited<ReturnType<typeof findExistingMantuCompassResearch>>
+      let monidHit: MonidMeetingPrepResult | null = null
+      if (hasWarmCandidate()) {
+        reply = await intel.test(company)
+        if (reply.kind === 'unclear') return reply
+        const briefGenMs = reply.kind === 'ready' ? (reply.brief?.generatedAtMs ?? 0) : 0
+        const cached = findFreshCached(briefGenMs)
+        if (cached) {
+          return {
+            kind: 'ready',
+            brief: cached,
+            ...(reply.needsContact ? { needsContact: true } : {})
+          }
+        }
+        ;[localMemory, compassHit, monidHit] = await Promise.all([
+          findLocalMemoryContext({ company: cleanCompany, meetingsRoot, brainSearch }).catch(() => []),
+          mantuCompassLookup ? mantuCompassLookup(cleanCompany).catch(() => null) : Promise.resolve(null),
+          monidPrep ? monidPrep.lookupCompanyForCoach(cleanCompany).catch(() => null) : Promise.resolve(null)
+        ])
+      } else {
+        // Cold path: overlap public intel, local Second Brain / meetings, MantuCompass Dust, and Monid 360 in parallel.
+        ;[reply, localMemory, compassHit, monidHit] = await Promise.all([
+          intel.test(company),
+          findLocalMemoryContext({ company: cleanCompany, meetingsRoot, brainSearch }).catch(() => []),
+          mantuCompassLookup ? mantuCompassLookup(cleanCompany).catch(() => null) : Promise.resolve(null),
+          monidPrep ? monidPrep.lookupCompanyForCoach(cleanCompany).catch(() => null) : Promise.resolve(null)
+        ])
+        if (reply.kind === 'unclear') return reply
+      }
+      const monidMemory = monidResultToPrepMemory(cleanCompany, monidHit)
+      const combinedLocalMemory = monidMemory.length > 0 ? [...monidMemory, ...localMemory] : localMemory
+
+      const briefGenMs = reply.kind === 'ready' ? (reply.brief?.generatedAtMs ?? 0) : 0
+      try {
+        // Even when major-media intel is 'off', enrich if MantuCompass, Monid 360, or local Second Brain found context.
+        const enriched = await enrichBriefWithPrepDossier({
+          company,
+          brief: reply.kind === 'ready' ? reply.brief : null,
+          preloadedLocalMemory: combinedLocalMemory,
+          preloadedCompassHit: compassHit,
+          ...(askFastLlm ? { askFastLlm } : {})
+        })
+        if (enriched) {
+          rememberCached(briefGenMs, enriched)
+          return {
+            kind: 'ready',
+            brief: enriched,
+            ...(reply.needsContact ? { needsContact: true } : {})
+          }
+        }
+      } catch {
+        // Fall back to the verified intel reply if dossier enrichment fails.
+      }
+      return reply
+    }
+  }
   registerCompanyIntelIpc({
     ipcMain,
     authorizeSender,
@@ -271,7 +534,7 @@ export function bootstrapLiveCoach(deps: LiveCoachWiringDeps): void {
     coachingAllowed: deps.coachingAllowed,
     testAllowed: deps.orgCoachingAllowed ?? deps.coachingAllowed,
     consent,
-    intel
+    intel: intelForIpc
   })
   // The right-edge coach window: it exists only while the coach is switched on, and is fed by the overlay.
   registerCoachEdgeIpc({

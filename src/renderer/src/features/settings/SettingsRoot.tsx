@@ -1,18 +1,24 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { clearOnboardingResumeSetup } from '../../components/OnboardingScreenSetup'
 import { confirmAction, type NavigationGuardService } from '../../lib/navigation-guard'
 import { isWindows } from '../../lib/keys'
-import { PersonalizeModes } from './PersonalizeModes'
 import { ShowOnDisplay } from './ShowOnDisplay'
-import { IntelligenceTab } from './IntelligenceTab'
-import { OperatorLicenseCard } from './OperatorLicenseCard'
-import { SupportBundleSection } from './SupportBundleSection'
-import { Shortcuts } from './Shortcuts'
-import { ProfileEditor } from './ProfileEditor'
-import { MicrosoftAccountSection } from './MicrosoftAccountSection'
 import {
-  AlignLeft, Camera, Eye, FileSearch, LogOut, MessageSquare, Power,
-  RotateCcw, Search, Settings2, ShieldCheck, Sparkles, User, Wand2, X
+  AlignLeft,
+  Camera,
+  Eye,
+  FileSearch,
+  LogOut,
+  MessageSquare,
+  Power,
+  RotateCcw,
+  Search,
+  Settings2,
+  ShieldCheck,
+  Sparkles,
+  User,
+  Wand2,
+  X
 } from 'lucide-react'
 import { autoHideOverlayForLayout, overlayLayoutCopy } from '@shared/overlay-chrome'
 import { overlayShowsBarRestPicker } from '@shared/overlay-orb'
@@ -21,61 +27,57 @@ import { resolveOverlayPresentation } from '@shared/overlay-presentation'
 import { OverlayChromePicker } from '../../components/OverlayChromePicker'
 import { OverlayOrbPicker } from '../../components/OverlayOrbPicker'
 import { overlayOpacityStatus, reportingPatch } from '../../lib/report-settings-patch'
-import { formatResetPhrase } from '@shared/reset-time'
-import {
-  type PublicSettings,
-  type TestKeyResponse,
-  type ProfileRecoveryResult,
-  type ConversationMode
-} from '@shared/ipc'
-import {
-  PROVIDERS,
-  PROVIDER_IDS,
-  requiresUserBaseUrl,
-  detectProvider,
-  resolveModelTier,
-  applyInteractiveGuardrail,
-  isDustReady,
-  type ProviderId
-} from '@shared/providers'
+import type { PublicSettings, TestKeyResponse, ProfileRecoveryResult } from '@shared/ipc'
+import type { ProviderId } from '@shared/providers'
+import type { QuickKind } from '../../components/QuickActions'
 import { LANGUAGE_OPTIONS } from '@shared/lang-id'
 import { MetisMark } from '../../components/MetisMark'
-import { ExpandableSection, Section, TabIconContext } from '../../ui/Section'
+import { Section, TabIconContext } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 import { LazyTextarea } from '../../ui/LazyText'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { ctl } from '../../ui/ctl'
-import { DustSetup } from './DustSetup'
-import { PrivacyObservationSections } from './PrivacyObservationSections'
-import { MeetingAudioSection } from './MeetingAudioSection'
-import { SensitiveDataSection } from './SensitiveDataSection'
-import { UserMemorySection } from './UserMemorySection'
-import { OperatorReportingSection, OperatorSourceLine } from './OperatorReportingSection'
 import { ReplayHint, SaveErrorLine } from './SettingsNotices'
-import { CoachTab } from './CoachTab'
-import { AboutTab } from './AboutTab'
-import {
-  SettingsReportHeaderButton,
-  SettingsReportModal,
-  SettingsReportSidebarFooter
-} from './SettingsReportModal'
-import { requestReporter, subscribeReporterRequest, type ReporterOpenKind } from '../feedback/ReporterForm'
-import { MeetingsTab } from './MeetingsTab'
+import { SettingsReportHeaderButton, SettingsReportSidebarFooter } from './SettingsReportModal'
+import { useReporterOpen } from '../feedback/ReporterForm'
 import { LOG_OUT_CONFIRMATION, REPLAY_ONBOARDING_CONFIRMATION } from './settings-confirmations'
-import { PermissionsSection, screenRecordingJustGranted } from './PermissionsSection'
-import { AudioTab } from './AudioTab'
 import { SAVED_PANE_IDS, TABS, resolveSettingsTab, searchSettingsTabs, type TabId } from './settings-tabs'
-import { AiSection } from './AiSection'
-import { PROFILE_CREDENTIAL_STORE, isProfileUnlockError } from './credential-store'
 import { pickReadyProvider } from './provider-readiness'
 import { searchInput } from './settings-search'
 import { haltAllOnboardingAudio, unlockOnboardingAudio } from '../../lib/onboarding-music'
 import { readLastSettingsPane, writeLastSettingsPane } from '../../lib/settings-last-pane'
 import { SETTINGS_SHEET_FRAME_CLASS } from '../../ui/PanelLoading'
+import {
+  AboutTab,
+  AiSection,
+  AudioTab,
+  CoachTab,
+  CommandsSection,
+  IntelligenceTab,
+  MeetingAudioSection,
+  MeetingsTab,
+  MicrosoftAccountSection,
+  OperatorLicenseCard,
+  OperatorReportingSection,
+  OperatorSourceLine,
+  PermissionsSection,
+  PersonalizeModes,
+  PrivacyObservationSections,
+  ProfileEditor,
+  SensitiveDataSection,
+  SettingsReportModal,
+  Shortcuts,
+  SupportBundleSection,
+  UserMemorySection,
+  preloadSettingsReportModal,
+  preloadSettingsTab
+} from '@settings-tabs'
 
-// Kept importable from here: its focused tests and callers predate the move to features/settings.
-export { pickReadyProvider, screenRecordingJustGranted, searchSettingsTabs }
-export { asrImportModelDescription, detectHint, WhisperQualityRow } from './AiSection'
+// Kept importable from here via tiny leaf modules so heavy tab bundles stay code-split.
+export { pickReadyProvider, searchSettingsTabs }
+export { screenRecordingJustGranted } from './screen-recording-just-granted'
+export { asrImportModelDescription, WhisperQualityRow } from './WhisperQualityRow'
+export { detectHint } from './detect-hint'
 export {
   CoreAsrAssetsRow,
   OFFICIAL_METIS_INSTALLER_URL,
@@ -83,15 +85,10 @@ export {
   readCoreAsrAssetsStatus,
   retryCoreAsrAssets
 } from './CoreAsrAssetsRow'
-export { parseAsrCorrections, sameAsrCorrections, serializeAsrCorrections } from './AudioTab'
+export { parseAsrCorrections, sameAsrCorrections, serializeAsrCorrections } from '../../lib/asr-corrections'
+export { METIS_FEEDBACK_EMAIL } from './feedback-email'
 
-export { METIS_FEEDBACK_EMAIL } from './AboutTab'
-
-/**
- * Settings tabpanel scroll classes. Vertical scroll only — overflow-x must stay hidden/clip.
- * overflow-y-auto alone computes overflow-x: auto (CSS overflow pairing), which is the Win
- * Settings sideways-pan bug on Audio / AI.
- */
+/** Settings tabpanel scroll classes. Vertical scroll only; overflow-x must stay hidden/clip. */
 export const SETTINGS_CONTENT_SCROLL_CLASS = 'cl-content scroll-thin min-h-0 flex-1 overflow-y-auto overflow-x-hidden'
 
 const OVERFLOW_X_CLIP = new Set(['overflow-x-hidden', 'overflow-x-clip'])
@@ -101,10 +98,11 @@ const OVERFLOW_Y_SCROLL = new Set(['overflow-y-auto', 'overflow-y-scroll'])
 /** True when a Settings scroll-root class allows Y scroll and clips X (no sideways bar/pan). */
 export function settingsScrollClipsOverflowX(className: string): boolean {
   const tokens = className.trim().split(/\s+/)
-  const allowsY = tokens.some((t) => OVERFLOW_Y_SCROLL.has(t))
-  const clipsX = tokens.some((t) => OVERFLOW_X_CLIP.has(t))
-  const allowsX = tokens.some((t) => OVERFLOW_X_ALLOW.has(t))
-  return allowsY && clipsX && !allowsX
+  return (
+    tokens.some((t) => OVERFLOW_Y_SCROLL.has(t)) &&
+    tokens.some((t) => OVERFLOW_X_CLIP.has(t)) &&
+    !tokens.some((t) => OVERFLOW_X_ALLOW.has(t))
+  )
 }
 
 export function Settings({
@@ -117,6 +115,7 @@ export function Settings({
   testKey,
   onClose,
   initialTab,
+  initialTabSeq,
   notice,
   onQuit,
   onLogout,
@@ -124,7 +123,13 @@ export function Settings({
   navigationGuard,
   onOpenIntelligence,
   onOpenHistory,
-  onOpenMeeting
+  onOpenMeeting,
+  onToggleListen,
+  onCapture,
+  onQuickAction,
+  onToggleStealth,
+  onOpenCoachTool,
+  onReset
 }: {
   settings: PublicSettings
   refreshSettings: () => Promise<void>
@@ -135,19 +140,20 @@ export function Settings({
   testKey: (provider: ProviderId, k: string) => Promise<TestKeyResponse>
   onClose?: () => void
   initialTab?: TabId
-  // Mantu Intelligence tab navigation — routed through the parent because the dashboard (BrainView),
-  // meeting History, and a past meeting's Review are top-level views, not children of Settings.
+  initialTabSeq?: number
   onOpenIntelligence?: () => void
   onOpenHistory?: () => void
   onOpenMeeting?: (file: string) => void
+  onToggleListen?: () => void
+  onCapture?: () => void
+  onQuickAction?: (kind: QuickKind) => void
+  onToggleStealth?: () => void
+  onOpenCoachTool?: (tool: 'prep' | 'demo', company?: string) => void
+  onReset?: () => void
   navigationGuard: NavigationGuardService
-  // Banner under the header explaining a redirect here (for example, no provider ready).
   notice?: string
-  // Quit / Log out routed through the parent so any in-flight meeting is flushed to disk first.
-  // Fall back to the raw IPC if a parent doesn't supply them (keeps the component standalone).
   onQuit?: () => void
   onLogout?: () => void
-  // True while Listen is live: Replay onboarding would swap the window and end the capture, so it is dimmed.
   listening?: boolean
 }): JSX.Element {
   // HIG: Settings reopens on the most recently viewed pane unless a caller targets one.
@@ -165,29 +171,38 @@ export function Settings({
   const replayHintId = useId()
   const opacityStatus = overlayOpacityStatus(settings.overlayOpacity)
   const [replayState, setReplayState] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null })
-  const [quickReportKind, setQuickReportKind] = useState<ReporterOpenKind | null>(null)
+  const [quickReportKind, setQuickReportKind] = useReporterOpen()
+  const [localNotice, setLocalNotice] = useState<{ tab: TabId; text: string } | null>(null)
+  const mountedRef = useRef(true)
+  const listeningRef = useRef(listening)
+  listeningRef.current = listening
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
   const searchMatches = useMemo(() => searchSettingsTabs(query), [query])
-  const jumpTo = (id: TabId): void => {
-    if (id === 'about') setQuickReportKind(null)
+  const jumpTo = (id: TabId, nextNotice?: string): void => {
     setTab(id)
     setQuery('')
+    setLocalNotice(nextNotice ? { tab: id, text: nextNotice } : null)
   }
   const openQuickReporter = (): void => {
-    if (tab === 'about') {
-      setQuickReportKind(null)
-      requestReporter('bug')
-      return
-    }
+    // Always open the inline SettingsReportModal overlay from every tab (including About) so the
+    // user stays in place instead of jumping/scrolling to an embedded form in the main About flow.
+    preloadSettingsReportModal()
     setQuickReportKind('bug')
   }
   const replayOnboarding = async (): Promise<void> => {
-    if (replayState.busy || listening) return
+    if (replayState.busy || listeningRef.current) return
     // A deliberately chosen, reversible action: two buttons (Cancel, Replay), Replay is the default.
     const replay = await confirmAction(navigationGuard, REPLAY_ONBOARDING_CONFIRMATION)
-    if (!replay) return
+    if (!replay || !mountedRef.current || listeningRef.current) return
     setReplayState({ busy: true, error: null })
     try {
       const saved = await patch({ onboardingDone: false })
+      if (!mountedRef.current) return
       // Auth/managed policy can return a valid snapshot while refusing this mutation. Never replace the
       // current Settings window unless the reply proves the gate is actually re-armed.
       if (saved.onboardingDone !== false) throw new Error('onboarding replay was not saved')
@@ -200,28 +215,40 @@ export function Settings({
       }
       window.toto.onboardingEnter()
     } catch {
-      setReplayState({ busy: false, error: "Métis couldn't start setup again. Try again." })
+      if (mountedRef.current) {
+        setReplayState({ busy: false, error: "Métis couldn't start setup again. Try again." })
+      }
       return
     }
-    setReplayState({ busy: false, error: null })
+    if (mountedRef.current) setReplayState({ busy: false, error: null })
   }
-  // App reuses the same Settings instance across opens (no remount), so a later requireProvider redirect
-  // that passes a new initialTab (e.g. 'ai') would otherwise leave `tab` stuck on whatever tab was open
-  // before — re-sync whenever the caller hands us a fresh target tab.
+  // Re-sync whenever the caller deep-links to a tab (including repeated jumps to the same tab via initialTabSeq).
   useEffect(() => {
-    if (initialTarget) setTab(initialTarget)
-  }, [initialTarget])
-  // A report request must land on About even when this sheet is already mounted on that tab.
-  useEffect(() => subscribeReporterRequest(() => { setQuickReportKind(null); setTab('about') }), [])
+    if (initialTarget) {
+      setTab(initialTarget)
+      setLocalNotice(null)
+    }
+  }, [initialTarget, initialTabSeq])
+  const activeNotice =
+    localNotice && localNotice.tab === tab
+      ? localNotice.text
+      : notice && tab === (initialTarget ?? 'personalize')
+        ? notice
+        : null
   const managed = settings.managedKeys.length > 0
   // Switching tabs must land at the top of the new tab's content — the scroll container otherwise
   // keeps whatever scroll position the previous tab was left at. useLayoutEffect (not useEffect) so this
   // runs before the browser paints the new tab, avoiding a one-frame flash at the old scroll offset.
   const contentRef = useRef<HTMLElement>(null)
+  const prevTabIdxRef = useRef(TABS.findIndex((t) => t.id === tab))
+  const curTabIdx = TABS.findIndex((t) => t.id === tab)
+  const navDir =
+    curTabIdx === prevTabIdxRef.current ? undefined : curTabIdx > prevTabIdxRef.current ? 'forward' : 'backward'
   useLayoutEffect(() => {
+    prevTabIdxRef.current = curTabIdx
     if (contentRef.current) contentRef.current.scrollTop = 0
     writeLastSettingsPane(tab)
-  }, [tab])
+  }, [tab, curTabIdx])
 
   return (
     <div className={SETTINGS_SHEET_FRAME_CLASS}>
@@ -249,7 +276,12 @@ export function Settings({
             }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && searchMatches.length > 0) jumpTo(searchMatches[0].id)
-              if (e.key === 'Escape') setQuery('')
+              if (e.key === 'Escape' && query) {
+                e.preventDefault()
+                e.stopPropagation()
+                setQuery('')
+                e.currentTarget.blur()
+              }
             }}
             placeholder="Search settings…"
             aria-label="Search settings"
@@ -269,9 +301,9 @@ export function Settings({
       {/* The redirect nudge (e.g. "Add an API key here") is targeted at a specific tab via
           openSettings(tab, notice), so only show it while the user is ON that tab — once they navigate
           away it no longer points at anything visible. Reappears if they come back to the tab. */}
-      {notice && tab === (initialTarget ?? 'personalize') && (
+      {activeNotice && (
         <div className="no-drag shrink-0 border-b border-[var(--cl-primary)]/30 bg-[var(--cl-primary-soft)] px-3.5 py-2 text-[12px] leading-snug text-[color:var(--cl-foreground)]">
-          {notice}
+          {activeNotice}
         </div>
       )}
 
@@ -298,6 +330,8 @@ export function Settings({
                   aria-selected={active}
                   aria-controls="settings-panel"
                   tabIndex={active ? 0 : -1}
+                  onPointerEnter={() => preloadSettingsTab(t.id)}
+                  onFocus={() => preloadSettingsTab(t.id)}
                   onClick={() => jumpTo(t.id)}
                   onKeyDown={(e) => {
                     const forward = e.key === 'ArrowDown' || e.key === 'ArrowRight'
@@ -347,6 +381,8 @@ export function Settings({
                   <button
                     key={m.id}
                     type="button"
+                    onPointerEnter={() => preloadSettingsTab(m.id)}
+                    onFocus={() => preloadSettingsTab(m.id)}
                     onClick={() => jumpTo(m.id)}
                     className="no-drag cl-focus flex items-center gap-2 rounded-[8px] px-1.5 py-1 text-left text-[11px] text-[color:var(--cl-foreground)] hover:bg-white/[0.06]"
                   >
@@ -371,9 +407,9 @@ export function Settings({
             className={SETTINGS_CONTENT_SCROLL_CLASS}
           >
             <TabIconContext.Provider value={TABS.find((t) => t.id === tab)?.icon}>
-              <div className="flex min-w-0 max-w-full flex-col gap-6 px-5 pt-5 pb-16">
+              <div key={tab} data-nav-dir={navDir} className="flex min-w-0 max-w-full flex-col gap-4 px-5 pt-4 pb-6">
                 {tab === 'personalize' && (
-                  <div className="flex flex-col gap-6">
+                  <div className="flex flex-col gap-4">
                     <Section title="Appearance" icon={Sparkles}>
                       <label className="flex items-center justify-between gap-3 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
                         <span className="flex items-center gap-2">
@@ -396,7 +432,7 @@ export function Settings({
                           ].join(' ')}
                         />
                       </label>
-                      <div className="glass-strong mt-1 flex items-center gap-2 rounded-[12px] px-3 py-2.5">
+                      <div className="mt-1 flex items-center gap-2 rounded-[12px] border border-[var(--color-hair)] bg-[var(--color-chip-wash-quiet)] px-3 py-2.5">
                         <MetisMark size={16} />
                         <span className="text-[12px] text-[color:var(--color-ink)]">
                           This is how the overlay bar will look.
@@ -509,272 +545,288 @@ export function Settings({
                   </div>
                 )}
 
-                {tab === 'profile' && (
-                  <div className="flex flex-col gap-6">
-                    <OperatorLicenseCard refreshSettings={refreshSettings} showIdentity />
-                    <OperatorSourceLine />
-                    <MicrosoftAccountSection onSignOut={onLogout} />
-                    <Section title="About you" icon={User}>
-                      <ProfileEditor
-                        profile={settings.profile}
-                        onChange={(p) => reportedPatch({ profile: p })}
-                        disabled={settings.managedKeys.includes('profile')}
-                      />
-                    </Section>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void (async () => {
-                            const logOut = await confirmAction(navigationGuard, LOG_OUT_CONFIRMATION)
-                            if (logOut) onLogout ? onLogout() : void window.toto.signOut()
-                          })()
-                        }}
-                        className={[
-                          'no-drag cl-focus flex items-center gap-1.5 rounded-[10px] border border-[var(--cl-border)]',
-                          'bg-white/[0.03] px-3 py-2 text-[12px] text-[color:var(--cl-foreground)]',
-                          'transition-colors hover:border-[var(--cl-input)] hover:bg-white/[0.08]'
-                        ].join(' ')}
-                      >
-                        <LogOut size={13} className="shrink-0 text-[color:var(--cl-muted-foreground)]" />
-                        Sign out of Métis
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => (onQuit ? onQuit() : void window.toto.quit())}
-                        className={[
-                          'no-drag cl-focus flex items-center gap-1.5 rounded-[10px] border',
-                          'border-[var(--cl-destructive)]/30 bg-[var(--cl-destructive)]/5 px-3 py-2 text-[12px]',
-                          'text-[color:var(--cl-destructive)] transition-colors hover:bg-[var(--cl-destructive)]/15'
-                        ].join(' ')}
-                      >
-                        <Power size={13} className="shrink-0" />
-                        Quit
-                      </button>
+                <Suspense fallback={null}>
+                  {tab === 'profile' && (
+                    <div className="flex flex-col gap-4">
+                      <OperatorLicenseCard refreshSettings={refreshSettings} showIdentity />
+                      <OperatorSourceLine />
+                      <MicrosoftAccountSection onSignOut={onLogout} />
+                      <Section title="About you" icon={User}>
+                        <ProfileEditor
+                          profile={settings.profile}
+                          onChange={(p) => reportedPatch({ profile: p })}
+                          disabled={settings.managedKeys.includes('profile')}
+                        />
+                      </Section>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void confirmAction(navigationGuard, LOG_OUT_CONFIRMATION).then((logOut) => {
+                              if (!logOut) return
+                              if (onLogout) onLogout()
+                              else void Promise.resolve(window.toto.signOut()).catch(() => undefined)
+                            })
+                          }}
+                          className="no-drag cl-focus flex items-center gap-1.5 rounded-[10px] border border-[var(--cl-border)] bg-white/[0.03] px-3 py-2 text-[12px] text-[color:var(--cl-foreground)] transition-colors hover:border-[var(--cl-input)] hover:bg-white/[0.08]"
+                        >
+                          <LogOut size={13} className="shrink-0 text-[color:var(--cl-muted-foreground)]" />
+                          Sign out of Métis
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onQuit ? onQuit() : void Promise.resolve(window.toto.quit()).catch(() => undefined)
+                          }
+                          className="no-drag cl-focus flex items-center gap-1.5 rounded-[10px] border border-[var(--cl-destructive)]/30 bg-[var(--cl-destructive)]/5 px-3 py-2 text-[12px] text-[color:var(--cl-destructive)] transition-colors hover:bg-[var(--cl-destructive)]/15"
+                        >
+                          <Power size={13} className="shrink-0" />
+                          Quit
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
 
-                {tab === 'modes' && (
-                  <div className="flex flex-col gap-6">
-                    <Section title="Modes" icon={Wand2}>
-                      <PersonalizeModes settings={settings} patch={reportedPatch} />
-                    </Section>
-                    <CoachTab settings={settings} patch={reportedPatch} />
-                  </div>
-                )}
+                  {tab === 'modes' && (
+                    <div className="flex flex-col gap-4">
+                      <Section title="Modes" icon={Wand2}>
+                        <PersonalizeModes settings={settings} patch={reportedPatch} />
+                      </Section>
+                      <CoachTab settings={settings} patch={reportedPatch} />
+                    </div>
+                  )}
 
-                {tab === 'ai' && (
-                  <div className="flex flex-col gap-6">
-                    <AiSection
-                      settings={settings}
-                      patch={reportedPatch}
-                      saveKey={saveKey}
-                      recoverEncryptedProfile={recoverEncryptedProfile}
-                      clearKey={clearKey}
-                      testKey={testKey}
-                      refresh={refreshSettings}
-                      onSignOut={onLogout}
-                    />
-                  </div>
-                )}
-
-                {tab === 'connections' && (
-                  <div className="flex flex-col gap-6">
-                    <IntelligenceTab
-                      section="connections"
-                      settings={settings}
-                      patch={reportedPatch}
-                      clearKey={clearKey}
-                      refreshSettings={refreshSettings}
-                      onOpenIntelligence={onOpenIntelligence}
-                      onOpenHistory={onOpenHistory}
-                      onOpenMeeting={onOpenMeeting}
-                    />
-                  </div>
-                )}
-
-                {tab === 'intelligence' && (
-                  <div className="flex flex-col gap-6">
-                    <IntelligenceTab
-                      section="intelligence"
-                      settings={settings}
-                      patch={reportedPatch}
-                      clearKey={clearKey}
-                      refreshSettings={refreshSettings}
-                      onOpenIntelligence={onOpenIntelligence}
-                      onOpenHistory={onOpenHistory}
-                      onOpenMeeting={onOpenMeeting}
-                    />
-                  </div>
-                )}
-
-                {tab === 'audio' && (
-                  <div className="flex flex-col gap-6">
-                    <AudioTab settings={settings} patch={reportedPatch} refreshSettings={refreshSettings} />
-                  </div>
-                )}
-
-                {tab === 'meetings' && (
-                  <div className="flex flex-col gap-6">
-                    <MeetingsTab settings={settings} patch={reportedPatch} onSignOut={onLogout} />
-                  </div>
-                )}
-
-                {tab === 'shortcuts' && (
-                  <div className="flex flex-col gap-6">
-                    <Section title="Keyboard shortcuts" icon={Settings2}>
-                      <Shortcuts settings={settings} patch={reportedPatch} />
-                    </Section>
-                  </div>
-                )}
-
-                {tab === 'privacy' && (
-                  <div className="flex flex-col gap-6">
-                    <Section title="Screen capture" icon={Camera}>
-                      <ToggleRow
-                        label="Hide from screen capture"
-                        desc="Hides the Métis window from screen capture and sharing so people you share with never see it. Screen questions still work."
-                        on={settings.contentProtection}
-                        onChange={(v) => reportedPatch({ contentProtection: v })}
-                        disabled={settings.managedKeys.includes('contentProtection')}
-                        icon={Camera}
-                      />
-                      <ToggleRow
-                        label="Private View"
-                        // MQA-036: the bar's eye button toggles contentProtection (whether OTHERS can see the
-                        // overlay), not this setting (whether MÉTIS can see your screen). Claiming they are
-                        // the same switch is what made the eye button read as a privacy control.
-                        desc="Métis won't look at or capture your screen while this is on. Screen questions answer from context only."
-                        on={settings.privateView}
-                        onChange={(v) => reportedPatch({ privateView: v })}
-                        disabled={settings.managedKeys.includes('privateView')}
-                      >
-                        <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                          Separate from the eye button on the bar, which only hides Métis in a screen share.
-                        </div>
-                      </ToggleRow>
-                    </Section>
-                    <Section title="Screen access" icon={Eye}>
-                      <ToggleRow
-                        label="Let Métis see your screen on request"
-                        desc="Covers the Capture button, its shortcut, quick actions and Enter on an empty box. Typed questions never capture your screen."
-                        on={settings.screenAsk}
-                        onChange={(v) => reportedPatch({ screenAsk: v })}
-                        disabled={settings.managedKeys.includes('screenAsk')}
-                        icon={Eye}
-                      />
-                    </Section>
-                    <PrivacyObservationSections />
-                    <MeetingAudioSection settings={settings} patch={reportedPatch} />
-                    <Section title="Conversation memory" icon={MessageSquare}>
-                      <ToggleRow
-                        label="Carry context into follow-up questions"
-                        on={settings.askFollowUpMemory}
-                        onChange={(v) => reportedPatch({ askFollowUpMemory: v })}
-                        disabled={settings.managedKeys.includes('askFollowUpMemory')}
-                      >
-                        <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                          On by default. Follow-ups can refer back to the recent answers of this chat and expire after
-                          10 idle minutes. During a live meeting, the meeting context is always kept.
-                        </div>
-                      </ToggleRow>
-                      <ToggleRow
-                        label="Keep my chats on this computer"
-                        on={settings.askSaveConversations}
-                        onChange={(v) => reportedPatch({ askSaveConversations: v })}
-                        disabled={settings.managedKeys.includes('askSaveConversations')}
-                      >
-                        <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                          Off by default. When on, your questions and answers are saved on this computer and come back
-                          after you restart. When off, nothing from your chats is saved. Needs the follow-up setting
-                          above to be on.
-                        </div>
-                      </ToggleRow>
-                      <ToggleRow
-                        label="Cache general answers (0 LLM tokens)"
-                        on={settings.generalAnswerCache}
-                        onChange={(v) => reportedPatch({ generalAnswerCache: v })}
-                        disabled={settings.managedKeys.includes('generalAnswerCache')}
-                      >
-                        <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                          <span>
-                            On by default. Reuses encrypted on-device answers for repeated general questions without
-                            calling the LLM. Never caches meetings, screen asks, files, personal context, or live data.
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => void window.toto.answerCacheClear?.()}
-                            className="focus-ring rounded-md border border-[var(--color-hair)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-ink-2)] hover:text-[color:var(--color-ink)]"
-                          >
-                            Clear cache
-                          </button>
-                        </div>
-                      </ToggleRow>
-                      <UserMemorySection />
-                    </Section>
-                    <Section
-                      title="Recording consent"
-                      desc="This reminder is for you. It does not notify other participants, and getting their consent is on you."
-                      notice="consent"
-                      icon={ShieldCheck}
-                    >
-                      <ToggleRow
-                        label="I will inform participants before recording"
-                        desc="Your acknowledgement that you follow company policy and the law when recording."
-                        on={settings.recordingConsent}
-                        onChange={(v) => reportedPatch({ recordingConsent: v })}
-                        disabled={settings.managedKeys.includes('recordingConsent')}
-                      />
-                      <ToggleRow
-                        label="Require consent reminder"
-                        desc='Show the "other participants are being recorded" reminder every time Listen starts, not once a day.'
-                        on={settings.requireConsentIndicator}
-                        onChange={(v) => reportedPatch({ requireConsentIndicator: v })}
-                        disabled={settings.managedKeys.includes('requireConsentIndicator')}
-                      >
-                        <div className="mt-1.5 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                          Sensitive topics (health, legal, financial) are not flagged. Everything spoken is transcribed
-                          the same way.
-                        </div>
-                      </ToggleRow>
-                    </Section>
-                    <SensitiveDataSection settings={settings} patch={reportedPatch} />
-                    <Section title="Permissions" icon={ShieldCheck}>
-                      <PermissionsSection />
-                    </Section>
-                    <Section
-                      title="Usage"
-                      desc="On-device performance and quality. Never leaves this device."
-                      notice="privacy"
-                      icon={FileSearch}
-                    >
-                      <SupportBundleSection />
-                    </Section>
-                    <Section
-                      title="Organisation reporting"
-                      desc="What this device reports to your organisation."
-                      notice="privacy"
-                      icon={Settings2}
-                    >
-                      <OperatorReportingSection
+                  {tab === 'ai' && (
+                    <div className="flex flex-col gap-4">
+                      <AiSection
                         settings={settings}
-                        patch={patch}
-                        reportedPatch={reportedPatch}
-                        refreshSettings={refreshSettings}
+                        patch={reportedPatch}
+                        saveKey={saveKey}
+                        recoverEncryptedProfile={recoverEncryptedProfile}
+                        clearKey={clearKey}
+                        testKey={testKey}
+                        refresh={refreshSettings}
+                        onSignOut={onLogout}
                       />
-                    </Section>
-                  </div>
-                )}
+                    </div>
+                  )}
 
-                {tab === 'about' && (
-                  <AboutTab />
-                )}
+                  {tab === 'connections' && (
+                    <div className="flex flex-col gap-4">
+                      <IntelligenceTab
+                        section="connections"
+                        settings={settings}
+                        patch={reportedPatch}
+                        clearKey={clearKey}
+                        refreshSettings={refreshSettings}
+                        onOpenIntelligence={onOpenIntelligence}
+                        onOpenHistory={onOpenHistory}
+                        onOpenMeeting={onOpenMeeting}
+                      />
+                    </div>
+                  )}
+
+                  {tab === 'intelligence' && (
+                    <div className="flex flex-col gap-4">
+                      <IntelligenceTab
+                        section="intelligence"
+                        settings={settings}
+                        patch={reportedPatch}
+                        clearKey={clearKey}
+                        refreshSettings={refreshSettings}
+                        onOpenIntelligence={onOpenIntelligence}
+                        onOpenHistory={onOpenHistory}
+                        onOpenMeeting={onOpenMeeting}
+                      />
+                    </div>
+                  )}
+
+                  {tab === 'audio' && (
+                    <div className="flex flex-col gap-4">
+                      <AudioTab settings={settings} patch={reportedPatch} refreshSettings={refreshSettings} />
+                    </div>
+                  )}
+
+                  {tab === 'meetings' && (
+                    <div className="flex flex-col gap-4">
+                      <MeetingsTab settings={settings} patch={reportedPatch} onSignOut={onLogout} />
+                    </div>
+                  )}
+
+                  {tab === 'shortcuts' && (
+                    <div className="flex flex-col gap-4">
+                      <CommandsSection
+                        settings={settings}
+                        patch={reportedPatch}
+                        listening={listening}
+                        onClose={onClose}
+                        onJumpTab={(target, jumpNotice) => jumpTo(target, jumpNotice)}
+                        onToggleListen={onToggleListen}
+                        onCapture={onCapture}
+                        onQuickAction={onQuickAction}
+                        onOpenIntelligence={onOpenIntelligence}
+                        onOpenHistory={onOpenHistory}
+                        onOpenMeeting={onOpenMeeting}
+                        onToggleStealth={onToggleStealth}
+                        onOpenCoachTool={onOpenCoachTool}
+                        onReset={onReset}
+                      />
+                      <Section title="Keyboard shortcuts" icon={Settings2}>
+                        <Shortcuts settings={settings} patch={reportedPatch} />
+                      </Section>
+                    </div>
+                  )}
+
+                  {tab === 'privacy' && (
+                    <div className="flex flex-col gap-4">
+                      <Section title="Screen capture" icon={Camera}>
+                        <ToggleRow
+                          label="Hide from screen capture"
+                          desc="Hides the Métis window from screen capture and sharing so people you share with never see it. Screen questions still work."
+                          on={settings.contentProtection}
+                          onChange={(v) => reportedPatch({ contentProtection: v })}
+                          disabled={settings.managedKeys.includes('contentProtection')}
+                          icon={Camera}
+                        />
+                        <ToggleRow
+                          label="Private View"
+                          // MQA-036: the bar's eye button toggles contentProtection (whether OTHERS can see the
+                          // overlay), not this setting (whether MÉTIS can see your screen). Claiming they are
+                          // the same switch is what made the eye button read as a privacy control.
+                          desc="Métis won't look at or capture your screen while this is on. Screen questions answer from context only."
+                          on={settings.privateView}
+                          onChange={(v) => reportedPatch({ privateView: v })}
+                          disabled={settings.managedKeys.includes('privateView')}
+                        >
+                          <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                            Separate from the eye button on the bar, which only hides Métis in a screen share.
+                          </div>
+                        </ToggleRow>
+                      </Section>
+                      <Section title="Screen access" icon={Eye}>
+                        <ToggleRow
+                          label="Let Métis see your screen on request"
+                          desc="Covers the Capture button, its shortcut, quick actions and Enter on an empty box. Typed questions never capture your screen."
+                          on={settings.screenAsk}
+                          onChange={(v) => reportedPatch({ screenAsk: v })}
+                          disabled={settings.managedKeys.includes('screenAsk')}
+                          icon={Eye}
+                        />
+                      </Section>
+                      <PrivacyObservationSections />
+                      <MeetingAudioSection settings={settings} patch={reportedPatch} />
+                      <Section title="Conversation memory" icon={MessageSquare}>
+                        <ToggleRow
+                          label="Carry context into follow-up questions"
+                          on={settings.askFollowUpMemory}
+                          onChange={(v) => reportedPatch({ askFollowUpMemory: v })}
+                          disabled={settings.managedKeys.includes('askFollowUpMemory')}
+                        >
+                          <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                            On by default. Follow-ups can refer back to the recent answers of this chat and expire after
+                            10 idle minutes. During a live meeting, the meeting context is always kept.
+                          </div>
+                        </ToggleRow>
+                        <ToggleRow
+                          label="Keep my chats on this computer"
+                          on={settings.askSaveConversations}
+                          onChange={(v) => reportedPatch({ askSaveConversations: v })}
+                          disabled={settings.managedKeys.includes('askSaveConversations')}
+                        >
+                          <div className="mt-1 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                            Off by default. When on, your questions and answers are saved on this computer and come back
+                            after you restart. When off, nothing from your chats is saved. Needs the follow-up setting
+                            above to be on.
+                          </div>
+                        </ToggleRow>
+                        <ToggleRow
+                          label="Cache general answers (0 LLM tokens)"
+                          on={settings.generalAnswerCache}
+                          onChange={(v) => reportedPatch({ generalAnswerCache: v })}
+                          disabled={settings.managedKeys.includes('generalAnswerCache')}
+                        >
+                          <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                            <span>
+                              On by default. Reuses encrypted on-device answers for repeated general questions without
+                              calling the LLM. Never caches meetings, screen asks, files, personal context, or live
+                              data.
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void Promise.resolve(window.toto.answerCacheClear?.()).catch(() => undefined)
+                              }
+                              className="focus-ring rounded-md border border-[var(--color-hair)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-ink-2)] hover:text-[color:var(--color-ink)]"
+                            >
+                              Clear cache
+                            </button>
+                          </div>
+                        </ToggleRow>
+                        <UserMemorySection />
+                      </Section>
+                      <Section
+                        title="Recording consent"
+                        desc="This reminder is for you. It does not notify other participants, and getting their consent is on you."
+                        notice="consent"
+                        icon={ShieldCheck}
+                      >
+                        <ToggleRow
+                          label="I will inform participants before recording"
+                          desc="Your acknowledgement that you follow company policy and the law when recording."
+                          on={settings.recordingConsent}
+                          onChange={(v) => reportedPatch({ recordingConsent: v })}
+                          disabled={settings.managedKeys.includes('recordingConsent')}
+                        />
+                        <ToggleRow
+                          label="Require consent reminder"
+                          desc='Show the "other participants are being recorded" reminder every time Listen starts, not once a day.'
+                          on={settings.requireConsentIndicator}
+                          onChange={(v) => reportedPatch({ requireConsentIndicator: v })}
+                          disabled={settings.managedKeys.includes('requireConsentIndicator')}
+                        >
+                          <div className="mt-1.5 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                            Sensitive topics (health, legal, financial) are not flagged. Everything spoken is
+                            transcribed the same way.
+                          </div>
+                        </ToggleRow>
+                      </Section>
+                      <SensitiveDataSection settings={settings} patch={reportedPatch} />
+                      <Section title="Permissions" icon={ShieldCheck}>
+                        <PermissionsSection />
+                      </Section>
+                      <Section
+                        title="Usage"
+                        desc="On-device performance and quality. Never leaves this device."
+                        notice="privacy"
+                        icon={FileSearch}
+                      >
+                        <SupportBundleSection />
+                      </Section>
+                      <Section
+                        title="Organisation reporting"
+                        desc="What this device reports to your organisation."
+                        notice="privacy"
+                        icon={Settings2}
+                      >
+                        <OperatorReportingSection
+                          settings={settings}
+                          patch={patch}
+                          reportedPatch={reportedPatch}
+                          refreshSettings={refreshSettings}
+                        />
+                      </Section>
+                    </div>
+                  )}
+
+                  {tab === 'about' && <AboutTab onOpenReport={openQuickReporter} />}
+                </Suspense>
               </div>
             </TabIconContext.Provider>
           </main>
-          {quickReportKind && tab !== 'about' ? (
-            <SettingsReportModal kind={quickReportKind} onClose={() => setQuickReportKind(null)} />
+          {quickReportKind ? (
+            <Suspense fallback={null}>
+              <SettingsReportModal kind={quickReportKind} onClose={() => setQuickReportKind(null)} />
+            </Suspense>
           ) : null}
         </div>
       </div>

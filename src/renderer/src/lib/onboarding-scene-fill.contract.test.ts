@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { readModuleSource } from '../../../test-helpers/module-source'
-import { contrastRatio, textContrast, type Rgb, type Rgba } from './right-edge/contrast'
+import { contrastRatio, textContrast, type Rgb, type Rgba } from '../../../test-helpers/right-edge-contrast'
 
 const STYLE_FILES = [
   'onboarding-scenes.css',
@@ -68,7 +68,10 @@ function cssRules(css: string): CssRule[] {
 }
 
 function selectorParts(selector: string): string[] {
-  return selector.split(',').map((part) => part.trim()).filter((part) => part.length > 0)
+  return selector
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0)
 }
 
 /** Form controls and the selected card may keep a fill. The quote pill is checked apart. */
@@ -90,7 +93,10 @@ function isSceneContainer(part: string): boolean {
 function nonClearBackgrounds(body: string): string[] {
   const hits: string[] = []
   for (const match of body.matchAll(/background(?:-color|-image)?\s*:[^;]*;/gi)) {
-    const value = match[0].replace(/^background(?:-color|-image)?\s*:/i, '').replace(/;\s*$/, '').trim()
+    const value = match[0]
+      .replace(/^background(?:-color|-image)?\s*:/i, '')
+      .replace(/;\s*$/, '')
+      .trim()
     if (value.length > 0 && !/^(transparent|none)$/i.test(value)) hits.push(value.replace(/\s+/g, ' '))
   }
   return hits
@@ -128,7 +134,7 @@ describe('onboarding scene containers have no filled panel', () => {
     expect(sceneFillHits('.onboard-tell-card { color: red; }')).toEqual([])
     expect(sceneFillHits('.onboard-tell-card { background: transparent; }')).toEqual([])
     expect(sceneFillHits('.onboard-tell-card { background: ; }')).toEqual([])
-    expect(sceneFillHits(".onboard-tour-slot input { background: rgba(255, 255, 255, 0.4); }")).toEqual([])
+    expect(sceneFillHits('.onboard-tour-slot input { background: rgba(255, 255, 255, 0.4); }')).toEqual([])
     expect(sceneFillHits('.onboard-persona.is-selected { background: rgba(255, 255, 255, 0.2); }')).toEqual([])
     expect(sceneFillHits('.onboard-tell-quote { background: rgba(255, 255, 255, 0.2); }')).toEqual([])
     const flagged = sceneFillHits('.onboard-tell-card { background: rgba(255, 255, 255, 0.22); }')

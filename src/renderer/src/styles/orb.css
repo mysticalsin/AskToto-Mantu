@@ -78,6 +78,7 @@ html.metis-bar-land .aw-widget {
 }
 .aw-orb[data-hug-width]:active {
   cursor: grabbing;
+  transform: none;
 }
 /* Avatar stays 64 CSS + 2x backing. Visible 41 is a compositor scale, not a 1x bitmap shrink. */
 .aw-orb__host {
@@ -150,4 +151,30 @@ html.metis-bar-land .aw-widget {
 .aw-orb[data-orb-mood='factcheck'],
 .aw-orb[data-orb-mood='connecting'] {
   border-radius: 50%;
+}
+.aw-orb--glass {
+  inline-size: 41px;
+  block-size: 41px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.glass-orb {
+  position: relative;
+  display: block;
+  inline-size: 41px;
+  block-size: 41px;
+  overflow: visible;
+  border-radius: 50%;
+  background: transparent;
+  pointer-events: none;
+}
+.glass-orb__canvas {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  pointer-events: none;
 }

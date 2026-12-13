@@ -37,13 +37,24 @@ export function useCallTypes(): { map: CallTypeListResult; refresh: () => Promis
   const [map, setMap] = useState<CallTypeListResult>({})
   const [loaded, setLoaded] = useState(false)
   const inFlightRef = useRef(false)
+  const lastJsonRef = useRef<string | null>(null)
   const refresh = useCallback(async () => {
     const fn = bridge()?.getCallTypes
     if (!fn) return setLoaded(true)
     if (inFlightRef.current) return
     inFlightRef.current = true
     try {
-      setMap(await fn())
+      const next = await fn()
+      let serialized: string | null = null
+      try {
+        serialized = JSON.stringify(next)
+      } catch {
+        serialized = null
+      }
+      if (serialized === null || serialized !== lastJsonRef.current) {
+        lastJsonRef.current = serialized
+        setMap(next)
+      }
     } catch {
       /* keep the last list */
     } finally {

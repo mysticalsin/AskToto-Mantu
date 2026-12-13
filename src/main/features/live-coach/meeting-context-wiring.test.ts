@@ -26,7 +26,7 @@ vi.mock('../../auth', () => ({
 }))
 vi.mock('../../brain/corrections', () => ({ readAliasMap: () => new Map() }))
 vi.mock('../../brain/own-domains', () => ({ deriveOwnDomains: () => ['mantu.example'] }))
-vi.mock('../../brain/publish', () => ({ readConfidentialMeetings: mocks.confidential }))
+vi.mock('../../brain/confidential-memo', () => ({ readConfidentialMeetingsMemo: mocks.confidential }))
 vi.mock('../../brain/store', () => ({
   loadAccount: mocks.loadAccount,
   loadDeal: mocks.loadDeal,

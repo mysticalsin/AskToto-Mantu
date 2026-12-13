@@ -1,4 +1,5 @@
-import type { AzureConfig } from './auth-config'
+import { allowedDomainList, type AzureConfig } from './auth-config'
+export { allowedDomainList }
 
 export interface AuthSession {
   email: string
@@ -15,10 +16,26 @@ export function tenantMatches(tid: string, configuredTenantId: string): boolean 
   return tid.trim().toLowerCase() === configuredTenantId.trim().toLowerCase()
 }
 
-/** The address must end with `@` plus the allowed domain. Both sides are compared lowercased. */
+/** The allowed domain the address ends with (`@` plus the domain, lowercased), or null. */
+export function matchAllowedDomain(email: string, allowedDomain: string): string | null {
+  if (typeof email !== 'string') return null
+  const address = email.toLowerCase()
+  return allowedDomainList(allowedDomain).find((d) => address.endsWith(`@${d}`)) ?? null
+}
+
 export function emailOnAllowedDomain(email: string, allowedDomain: string): boolean {
-  if (typeof email !== 'string' || typeof allowedDomain !== 'string' || allowedDomain.length === 0) return false
-  return email.toLowerCase().endsWith(`@${allowedDomain.toLowerCase()}`)
+  return matchAllowedDomain(email, allowedDomain) !== null
+}
+
+/** Display form without the first `@`, which callers prefix: `mantu.com or @amaris.com`. */
+export function allowedDomainLabel(allowedDomain: string): string {
+  return allowedDomainList(allowedDomain).join(' or @')
+}
+
+function sessionDomainAllowed(session: AuthSession, config: AzureConfig): boolean {
+  return (
+    typeof session.domain === 'string' && allowedDomainList(config.allowedDomain).includes(session.domain.toLowerCase())
+  )
 }
 
 /** Sign-in claims are untrusted. A non-string name or tid becomes empty so the gate can reject and purge. */
@@ -65,7 +82,7 @@ export function expiryReason(
   maxAgeMs = MAX_SESSION_AGE_MS
 ): 'max_age' | 'domain' | 'tenant' | null {
   if (typeof session.at !== 'number' || Date.now() - session.at > maxAgeMs) return 'max_age'
-  if (config && session.domain !== config.allowedDomain) return 'domain'
+  if (config && !sessionDomainAllowed(session, config)) return 'domain'
   if (config && (typeof session.tid !== 'string' || !tenantMatches(session.tid, config.tenantId))) return 'tenant'
   return null
 }
@@ -78,7 +95,7 @@ export function expiryReasonAt(
   maxAgeMs = MAX_SESSION_AGE_MS
 ): 'max_age' | 'domain' | 'tenant' | null {
   if (!Number.isFinite(session.at) || now < session.at || now - session.at > maxAgeMs) return 'max_age'
-  if (config && session.domain !== config.allowedDomain) return 'domain'
+  if (config && !sessionDomainAllowed(session, config)) return 'domain'
   if (config && (typeof session.tid !== 'string' || !tenantMatches(session.tid, config.tenantId))) return 'tenant'
   return null
 }

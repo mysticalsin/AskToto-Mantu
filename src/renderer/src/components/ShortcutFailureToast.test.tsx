@@ -77,13 +77,13 @@ describe('ShortcutFailureToast (D10-5)', () => {
     expect(text).toMatch(/shortcutToast\.message/)
   })
 
-  it('names the destination in source, and the click opens the General tab', () => {
+  it('names the destination in source, and the click opens the Shortcuts tab', () => {
     const toast = readModuleSource(__dirname, './ShortcutFailureToast').text
     const bar = readModuleSource(__dirname, '../features/bar/BarContainer').text
     expect(toast).not.toContain('Open Shortcuts')
     expect(toast).not.toContain('Settings → Shortcuts')
     expect(toast).toContain('SHORTCUT_FAILURE_DESTINATION')
     expect(toast).toMatch(/onOpenShortcuts\(\)\s*\n\s*onDismiss\(\)/)
-    expect(bar).toMatch(/onOpenShortcuts=\{\(\) => openSettings\('personalize'\)\}/)
+    expect(bar).toMatch(/onOpenShortcuts=\{\(\) => openSettings\('shortcuts'\)\}/)
   })
 })

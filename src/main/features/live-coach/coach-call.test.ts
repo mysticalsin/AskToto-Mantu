@@ -122,6 +122,8 @@ describe('coachSystemPrompt', () => {
     expect(prompt).toMatch(/C1\.\.C6/)
     expect(prompt).toMatch(/140/)
     expect(prompt).toMatch(/120/)
+    expect(prompt).toMatch(/"confidence":0\.88/)
+    expect(prompt).not.toMatch(/"confidence":0[},]/)
     expect(prompt).not.toMatch(/[\u2013\u2014]/)
     expect(prompt).not.toContain('weekly reporting')
   })

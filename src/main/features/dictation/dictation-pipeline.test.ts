@@ -318,4 +318,18 @@ describe('dictation pipeline (G25)', () => {
     expect(detectLanguage('the plan is not ready and we will not ship')).toBe('en')
     expect(detectLanguage('12345')).toBe('und')
   })
+
+  it('applies domain vocab boosting and custom spoken rules while keeping raw revision intact', () => {
+    const raw = 'um review am aris ex com med pic for q four and five kilometers'
+    const result = runDictationPipeline(raw, {
+      language: 'en',
+      vocabularyTerms: ['Amaris', 'ExCom', 'MEDDPICC'],
+      brainEntities: ['Mantu Group'],
+      customSpokenRules: [{ id: 'q4', spoken: 'q four', written: 'Q4', enabled: true }]
+    })
+    expect(result.kind).toBe('text')
+    if (result.kind !== 'text') return
+    expect(result.text).toBe('Review Amaris ExCom MEDDPICC for Q4 and 5 km')
+    expect(result.revisions.raw).toBe(raw)
+  })
 })

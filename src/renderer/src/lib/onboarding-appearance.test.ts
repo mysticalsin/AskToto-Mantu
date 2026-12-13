@@ -29,7 +29,6 @@ import {
   seedOnboardingPlacement
 } from './onboarding-appearance'
 import { shouldMountKineticGrid, KINETIC_GRID_SCENES } from './onboarding-kinetic-grid'
-import { shouldMountStarfield } from './onboarding-starfield-spec'
 import {
   sceneAfterAppearance,
   sceneAfterCoach,
@@ -356,7 +355,6 @@ describe('onboarding appearance — live preview, no lag', () => {
     expect(e2eSmoke).toMatch(/OnboardingAppearance\.tsx/)
     expect(e2eSmoke).toMatch(/onboarding-appearance\.ts/)
     expect(e2eSmoke).toMatch(/OverlayChromePicker\.tsx/)
-    expect(e2eSmoke).toMatch(/OverlayPlacementPicker\.tsx/)
     expect(e2eSmoke).toMatch(/shared', 'overlay-presentation\.ts/)
     expect(e2eSmoke).toMatch(/shared', 'overlay-chrome\.ts/)
     expect(e2eSmoke).toMatch(/shared', 'overlay-placement\.ts/)
@@ -388,12 +386,16 @@ describe('onboarding appearance — live preview, no lag', () => {
     expect(barSlot).toMatch(/right:\s*0/)
     expect(barSlot).toMatch(/margin-inline:\s*auto/)
     expect(barSlot).not.toMatch(/translateX/)
-    expect(css).toMatch(/\.overlay-placement-diagram--top-center \.overlay-placement-diagram__mark \{[^}]*margin-inline:\s*auto/)
+    expect(css).toMatch(
+      /\.overlay-placement-diagram--top-center \.overlay-placement-diagram__mark \{[^}]*margin-inline:\s*auto/
+    )
     expect(css).toMatch(/\.onboard-appearance \.onboard-chrome-choices \{\s*width:\s*100%;/)
     expect(css).toMatch(/\.onboard-appearance \.overlay-chrome-card \{[\s\S]*text-align:\s*center/)
     expect(css).toMatch(/\.onboard-appearance \.overlay-chrome-diagram \{[\s\S]*align-self:\s*stretch/)
     expect(css).toMatch(/\.onboard-appearance \.overlay-chrome-diagram \{[\s\S]*width:\s*100%/)
-    expect(css).toMatch(/\.onboard-appearance \.overlay-chrome-card__title,\s*\.onboard-appearance \.overlay-chrome-card__desc \{[\s\S]*text-align:\s*center/)
+    expect(css).toMatch(
+      /\.onboard-appearance \.overlay-chrome-card__title,\s*\.onboard-appearance \.overlay-chrome-card__desc \{[\s\S]*text-align:\s*center/
+    )
     expect(e2eSmoke).toMatch(/How should Métis look\?/)
     expect(e2eSmoke).toMatch(/Hidden, Pill, and Bar/)
     expect(e2eSmoke).not.toMatch(/Continue to appearance/)
@@ -491,9 +493,6 @@ describe('onboarding appearance — scene hop sits after the demo', () => {
     expect(KINETIC_GRID_SCENES).toContain('appearance')
     expect(KINETIC_GRID_SCENES.indexOf('appearance')).toBeLessThan(KINETIC_GRID_SCENES.indexOf('setup'))
     expect(shouldMountKineticGrid('appearance')).toBe(true)
-    expect(shouldMountStarfield('appearance')).toBe(false)
-    expect(shouldMountStarfield('hero')).toBe(false)
-    expect(shouldMountStarfield('reveal')).toBe(false)
     expect(experience).toMatch(
       /GUIDED_SCENES: Scene\[\] = \['problem', 'reveal', 'coach', 'appearance', 'setup', 'personalize', 'interview'\]/
     )

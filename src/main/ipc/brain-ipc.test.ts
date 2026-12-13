@@ -107,6 +107,9 @@ vi.mock('../brain/okf-daily-scheduler', () => ({
   startOkfDailyScheduler: vi.fn(() => () => {}),
   triggerOkfOrganize: vi.fn(async () => ({ ok: true, ran: true, receipt: null }))
 }))
+vi.mock('../brain/deterministic-extraction', () => ({
+  syncDeterministicMeetingsIfNoProvider: vi.fn(async () => ({ synced: 0, skipped: 0 }))
+}))
 
 import { registerBrainIpc } from './brain-ipc'
 import { loadMeetingExtraction } from '../brain/store'
@@ -457,7 +460,7 @@ describe('brain IPC behaviour kept from the entry point', () => {
     })
     expect(mocks.updateEntityField).toHaveBeenCalledWith(
       settings,
-      { kind: 'deal', id: 'acme', field: 'stage', value: 'proposal' },
+      { kind: 'deal', id: 'resolved-acme', field: 'stage', value: 'proposal' },
       { expectedValue: 'proposal' }
     )
     expect(mocks.auditLog).not.toHaveBeenCalledWith('brain.entity.field_decision', expect.anything())
@@ -474,11 +477,11 @@ describe('brain IPC behaviour kept from the entry point', () => {
       })
       expect(mocks.dismissEntityField).toHaveBeenCalledWith(
         settings,
-        { kind: 'deal', id: 'acme', field: 'stage' },
+        { kind: 'deal', id: 'resolved-acme', field: 'stage' },
         'proposal'
       )
       expect(mocks.markBrainChanged).toHaveBeenCalledTimes(1)
-      expect(mocks.publishEntity).toHaveBeenCalledWith(settings, 'deal', 'acme')
+      expect(mocks.publishEntity).toHaveBeenCalledWith(settings, 'deal', 'resolved-acme')
       expect(mocks.auditLog).toHaveBeenCalledWith('brain.entity.field_decision', {
         kind: 'deal',
         field: 'stage',
@@ -493,7 +496,7 @@ describe('brain IPC behaviour kept from the entry point', () => {
       await handler(IPC.brainFieldDecision)(event, dismiss)
       expect(mocks.dismissEntityField).toHaveBeenCalledWith(
         settings,
-        { kind: 'deal', id: 'acme', field: 'stage' },
+        { kind: 'deal', id: 'resolved-acme', field: 'stage' },
         'proposal'
       )
     })
@@ -560,7 +563,7 @@ describe('brain IPC behaviour kept from the entry point', () => {
     expect(result).toEqual({ ok: true })
     expect(mocks.updateEntityField).toHaveBeenCalledWith(
       settings,
-      { kind: 'deal', id: 'acme', field: 'stage', value: 'proposal' },
+      { kind: 'deal', id: 'resolved-acme', field: 'stage', value: 'proposal' },
       { expectedValue: 'proposal' }
     )
   })

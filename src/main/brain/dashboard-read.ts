@@ -17,18 +17,45 @@ import {
   loadMeetingExtraction,
   loadMeetingExtractionSlugs
 } from './store'
-import { compileBrainOntology, projectCompiledBrainGraph } from './ontology-engine'
+import { compileBrainOntology, confidentialSetFingerprint, projectCompiledBrainGraph } from './ontology-engine'
 import { resolveMemoryAccess } from '../memory-partition/memory-access'
 import { resolveMeetingsFolder } from '../transcripts'
 import { mapWithConcurrency } from '../infra/concurrency'
-import { readConfidentialMeetings } from './publish'
+import { readConfidentialMeetingsMemo } from './confidential-memo'
+import { excludeConfidentialFromEntity } from './context-retention'
 import { readAgendaMemory, readAgendaPeopleSummary } from './agenda-memory'
 
 /** D8-6: at most this many entity or extraction files are read at once, whatever the size of the brain. */
 const READ_CONCURRENCY = 16
+const MAX_SNAPSHOT_CACHE_ENTRIES = 8
 
 type BrainStatusCounts = { people: number; accounts: number; deals: number; nodes: number; edges: number }
 let brainStatusCountsCache: { partitionKey: string; revision: number; counts: BrainStatusCounts } | null = null
+
+const dashboardSnapshotCache = new Map<string, Awaited<ReturnType<typeof computeBrainDashboard>>>()
+const dashboardInFlight = new Map<string, Promise<Awaited<ReturnType<typeof computeBrainDashboard>>>>()
+
+export function clearDashboardSnapshotCache(): void {
+  dashboardSnapshotCache.clear()
+  dashboardInFlight.clear()
+}
+
+function normalizeGraphSlug(raw: string): string {
+  return raw
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+}
+
+function canCacheDashboardSnapshot(): boolean {
+  try {
+    return typeof brainWriteGeneration === 'function' && typeof brainDir === 'function'
+  } catch {
+    return false
+  }
+}
 
 function safeBrainPartitionKey(s: Settings): string {
   try {
@@ -98,14 +125,13 @@ function decisionsForLiveDeals(
   return out
 }
 
-export async function readBrainDashboard(s: Settings) {
-  // Settle any pending boot/sign-in partition activation before pinning partitionKey so an early
-  // dashboard read can never straddle `.brain-closed` -> `.brain` mid-flight.
-  await resolveMemoryAccess().catch(() => undefined)
-  // Pin partitionKey & writeGen BEFORE reading entity files so a mid-read G19 owner switch
-  // can never store owner A's compiled ontology under owner B's cache key.
-  const partitionKey = safeBrainPartitionKey(s)
-  const writeGen = safeBrainWriteGen()
+async function computeBrainDashboard(
+  s: Settings,
+  partitionKey: string,
+  writeGen: number,
+  coachingAllowed: boolean,
+  confidential: Set<string>
+) {
   const [index, graph, personSlugs, accountSlugs, dealSlugs, meetingSlugs, decisionsRead] = await Promise.all([
     loadIndexForStatus(s),
     loadGraph(s),
@@ -126,7 +152,6 @@ export async function readBrainDashboard(s: Settings) {
   ])
   // Source receipts bind private on-device paths/bytes to ingestion. Keep them Main-only even though the
   // dashboard needs the ordinary meeting refs and extraction fields.
-  const coachingAllowed = readBrainRetentionPolicy(s).coaching
   const stripMeetingReceipt = <T extends { sourceRootId?: string }>(meeting: T) => {
     const { sourceRootId: _sourceRootId, ...visible } = meeting
     return visible
@@ -145,24 +170,106 @@ export async function readBrainDashboard(s: Settings) {
     meetings: entity.meetings.map(stripMeetingReceipt)
   })
   const publicMeetings = meetings
-    .filter((meeting): meeting is NonNullable<typeof meeting> => !!meeting && !!index.ingested[meeting.source_file]?.ok)
+    .filter(
+      (meeting): meeting is NonNullable<typeof meeting> =>
+        !!meeting && !!index.ingested[meeting.source_file]?.ok && !confidential.has(meeting.source_file)
+    )
     .map((meeting) => {
       const { sourceDigest: _sourceDigest, sourceRootId: _sourceRootId, ...visible } = meeting
       return coachingAllowed ? visible : withoutCoaching(visible)
     })
-  const confidential = await readConfidentialMeetings(s).catch(() => new Set<string>())
   const agendaHistory = readAgendaMemory(s, { confidential })
   const agendaPeople = readAgendaPeopleSummary(s, { confidential })
-  const visiblePeople = people.filter((person): person is NonNullable<typeof person> => !!person).map(stripEntityReceipts)
-  const visibleAccounts = accounts
-    .filter((account): account is NonNullable<typeof account> => !!account)
-    .map(stripEntityReceipts)
-  const visibleDeals = deals.filter((deal): deal is NonNullable<typeof deal> => !!deal).map(stripEntityReceipts)
-  const visibleDecisions = decisionsForLiveDeals(decisionsRead.decisions, dealSlugs, readAliasMap(s))
+
+  const excludedGraphIds = new Set<string>()
+  const addExcludedEntity = (kind: 'person' | 'account' | 'deal', entity: { id?: string; name?: string }): void => {
+    const idRaw = (entity.id ?? '').trim()
+    const idSlug = idRaw ? normalizeGraphSlug(idRaw) : ''
+    const nameSlug = entity.name ? normalizeGraphSlug(entity.name) : ''
+    if (idRaw) {
+      excludedGraphIds.add(idRaw)
+      excludedGraphIds.add(`${kind}:${idRaw}`)
+    }
+    if (idSlug) {
+      excludedGraphIds.add(idSlug)
+      excludedGraphIds.add(`${kind}:${idSlug}`)
+    }
+    if (nameSlug) {
+      excludedGraphIds.add(nameSlug)
+      excludedGraphIds.add(`${kind}:${nameSlug}`)
+    }
+  }
+  for (const file of confidential) {
+    excludedGraphIds.add(file)
+    excludedGraphIds.add(`meeting:${file}`)
+    const fileSlug = normalizeGraphSlug(file)
+    if (fileSlug) {
+      excludedGraphIds.add(fileSlug)
+      excludedGraphIds.add(`meeting:${fileSlug}`)
+    }
+  }
+
+  const filterVisible = <
+    T extends { id?: string; name?: string; meetings: Array<{ file: string; sourceRootId?: string }> }
+  >(
+    kind: 'person' | 'account' | 'deal',
+    items: Array<T | null | undefined>
+  ) => {
+    const out: Array<ReturnType<typeof stripEntityReceipts<T>>> = []
+    for (const item of items) {
+      if (!item) continue
+      const filtered = excludeConfidentialFromEntity(
+        item as T & { meetings: Array<{ file: string; date: string; title: string }> },
+        confidential
+      )
+      if (!filtered) {
+        addExcludedEntity(kind, item)
+        continue
+      }
+      out.push(stripEntityReceipts(filtered as T))
+    }
+    return out
+  }
+
+  const visiblePeople = filterVisible('person', people)
+  const visibleAccounts = filterVisible('account', accounts)
+  const visibleDeals = filterVisible('deal', deals)
+  const liveDealSlugs =
+    excludedGraphIds.size === 0
+      ? dealSlugs
+      : dealSlugs.filter((slug) => !excludedGraphIds.has(slug) && !excludedGraphIds.has(`deal:${slug}`))
+  const visibleDecisions = decisionsForLiveDeals(decisionsRead.decisions, liveDealSlugs, readAliasMap(s))
+
+  const isExcludedGraphNode = (rawId: string): boolean => {
+    if (excludedGraphIds.size === 0) return false
+    if (excludedGraphIds.has(rawId)) return true
+    const colon = rawId.indexOf(':')
+    const bare = colon >= 0 ? rawId.slice(colon + 1) : rawId
+    return excludedGraphIds.has(bare) || excludedGraphIds.has(normalizeGraphSlug(bare))
+  }
+
+  let filteredGraph = graph
+  if (excludedGraphIds.size > 0) {
+    const keptEdges = graph.edges.filter((e) => !isExcludedGraphNode(e.from) && !isExcludedGraphNode(e.to))
+    const hadEdge = new Set<string>()
+    for (const e of graph.edges) {
+      hadEdge.add(e.from)
+      hadEdge.add(e.to)
+    }
+    const keptEdgeNodes = new Set<string>()
+    for (const e of keptEdges) {
+      keptEdgeNodes.add(e.from)
+      keptEdgeNodes.add(e.to)
+    }
+    const keptNodes = graph.nodes.filter(
+      (n) => !isExcludedGraphNode(n.id) && (n.type !== 'sector' || !hadEdge.has(n.id) || keptEdgeNodes.has(n.id))
+    )
+    filteredGraph = { nodes: keptNodes, edges: keptEdges }
+  }
 
   const baseDashboard = {
     index: publicIndex,
-    graph,
+    graph: filteredGraph,
     people: visiblePeople,
     accounts: visibleAccounts,
     deals: visibleDeals,
@@ -175,24 +282,81 @@ export async function readBrainDashboard(s: Settings) {
 
   // Upgrade the underlying graph & ontology index via the native Rust Auto-Ontology engine
   // (G19 partition-pinned, D3 confidential-filtered, writeGen-keyed; < 0.1 ms warm, < 3 ms cold).
-  let auditedGraph = graph
+  // Never fall back to raw unfiltered `graph` when all entities/meetings are confidential.
+  let auditedGraph = filteredGraph
   try {
     const currentPartition = safeBrainPartitionKey(s)
     if (currentPartition === partitionKey) {
       const compiled = await compileBrainOntology(partitionKey, baseDashboard, {
         writeGen,
-        confidential
+        confidential,
+        excludedIds: excludedGraphIds
       })
-      if (compiled.ok && (compiled.nodes.length > 0 || compiled.edges.length > 0)) {
-        auditedGraph = projectCompiledBrainGraph(compiled)
+      if (compiled.ok) {
+        if (compiled.nodes.length > 0 || compiled.edges.length > 0) {
+          auditedGraph = projectCompiledBrainGraph(compiled)
+        } else if (
+          visiblePeople.length === 0 &&
+          visibleAccounts.length === 0 &&
+          visibleDeals.length === 0 &&
+          filteredGraph.nodes.length === 0
+        ) {
+          auditedGraph = { nodes: [], edges: [] }
+        }
       }
     }
   } catch {
-    // Non-fatal: dashboard always renders even if ontology compilation fails.
+    // Non-fatal: dashboard always renders with confidential-filtered graph even if ontology compilation fails.
   }
 
   return {
     ...baseDashboard,
     graph: auditedGraph
+  }
+}
+
+export async function readBrainDashboard(s: Settings) {
+  // Settle any pending boot/sign-in partition activation before pinning partitionKey so an early
+  // dashboard read can never straddle `.brain-closed` -> `.brain` mid-flight.
+  await resolveMemoryAccess().catch(() => undefined)
+  // Pin partitionKey & writeGen BEFORE reading entity files so a mid-read G19 owner switch
+  // can never store owner A's compiled ontology under owner B's cache key.
+  const partitionKey = safeBrainPartitionKey(s)
+  const writeGen = safeBrainWriteGen()
+  const coachingAllowed = readBrainRetentionPolicy(s).coaching
+  const confidential = await readConfidentialMeetingsMemo(s).catch(() => new Set<string>())
+  const confidentialKey = confidentialSetFingerprint(confidential)
+  const cacheable = canCacheDashboardSnapshot()
+  const cacheKey = `${partitionKey}\0${writeGen}\0${coachingAllowed ? '1' : '0'}\0${confidentialKey}`
+
+  if (cacheable) {
+    const hit = dashboardSnapshotCache.get(cacheKey)
+    if (hit) {
+      dashboardSnapshotCache.delete(cacheKey)
+      dashboardSnapshotCache.set(cacheKey, hit)
+      return hit
+    }
+    const existing = dashboardInFlight.get(cacheKey)
+    if (existing) return existing
+  }
+
+  const promise = computeBrainDashboard(s, partitionKey, writeGen, coachingAllowed, confidential)
+  if (!cacheable) return promise
+
+  dashboardInFlight.set(cacheKey, promise)
+  try {
+    const result = await promise
+    if (safeBrainPartitionKey(s) === partitionKey && safeBrainWriteGen() === writeGen) {
+      if (dashboardSnapshotCache.size >= MAX_SNAPSHOT_CACHE_ENTRIES && !dashboardSnapshotCache.has(cacheKey)) {
+        const oldest = dashboardSnapshotCache.keys().next().value
+        if (oldest !== undefined) dashboardSnapshotCache.delete(oldest)
+      }
+      dashboardSnapshotCache.set(cacheKey, result)
+    }
+    return result
+  } finally {
+    if (dashboardInFlight.get(cacheKey) === promise) {
+      dashboardInFlight.delete(cacheKey)
+    }
   }
 }

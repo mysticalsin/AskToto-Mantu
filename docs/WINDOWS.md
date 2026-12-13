@@ -55,9 +55,19 @@ Métis bundles its ASR models, local-LLM weights, and native sidecars into the i
 are downloaded at runtime. Provision them in this order — it mirrors `predist:win` in `package.json`:
 
 **1. ffmpeg sidecar — the one asset with no fetch script.** Every other sidecar below has a
-`fetch-*.mjs`; ffmpeg does not. Since 2026-11-20 the reviewed Windows binary is the FFmpeg-Builds win64 LGPL
-static build pinned in `resources/ffmpeg/manifest.json` (`win32-x64/ffmpeg.exe`: `source`, `sourceSha256`,
-`sourcePath`). Download that exact archive, check its SHA-256, and extract only `bin/ffmpeg.exe`:
+`fetch-*.mjs`; ffmpeg does not. Since 2026-12-07 the reviewed Windows binary is the FFmpeg-Builds win64 LGPL
+static build `n8.1.4-4-g49be4137df`, pinned by `sha256` in `resources/ffmpeg/manifest.json` (`win32-x64/ffmpeg.exe`).
+FFmpeg-Builds deletes dated builds and replaces `latest`, so the manifest's `source` may no longer serve these bytes:
+take the copy kept in the VibeApps Azure Artifacts feed `metis-sidecars` (Universal Package `ffmpeg-win32-x64`,
+file `ffmpeg-win32-x64.exe`; the macOS pair is package `ffmpeg-darwin`) and copy it to
+`resources/ffmpeg/win32-x64/ffmpeg.exe`. Publish a new version there (never overwrite one) when the manifest changes:
+
+```bash
+az artifacts universal publish --organization https://dev.azure.com/Mantu --project VibeApps --scope project \
+  --feed metis-sidecars --name ffmpeg-win32-x64 --version 1.0.0 --path <folder holding only ffmpeg-win32-x64.exe>
+```
+
+While `source` still matches `sourceSha256`, this also works:
 
 ```bash
 curl -L -o ffmpeg-win64-lgpl.zip "$(node -p "require('./resources/ffmpeg/manifest.json').binaries['win32-x64/ffmpeg.exe'].source")"

@@ -71,6 +71,7 @@ export function DangerZoneSection({
   patch: (p: Partial<PublicSettings>) => Promise<PublicSettings> | void
 }): JSX.Element {
   const [busy, setBusy] = useState(false)
+  const [deletePending, setDeletePending] = useState(false)
   const [result, setResult] = useState<RecallDeleteAllOutcome | null>(null)
   const [dangerErr, setDangerErr] = useState<string | null>(null)
   const [preservedBusy, setPreservedBusy] = useState<string | null>(null)
@@ -87,8 +88,12 @@ export function DangerZoneSection({
   }
 
   const refreshPreservedCopies = useCallback(async (): Promise<void> => {
-    const r = await window.toto.preservedBrainIndexesList()
-    setPreservedCopies(r.copies)
+    try {
+      const r = await window.toto.preservedBrainIndexesList()
+      setPreservedCopies(r.copies)
+    } catch {
+      /* keep existing preserved copies list if refresh fails */
+    }
   }, [])
 
   useEffect(() => {
@@ -110,43 +115,59 @@ export function DangerZoneSection({
 
   // Busy and the outcome are the run's (status read and pushes); the reply paints only a Cancel, not a run move.
   const deleteAll = async (): Promise<void> => {
+    if (deletePending || busy) return
+    setDeletePending(true)
     setDangerErr(null)
     try {
       const reply = await window.toto.recallDeleteAll()
       if (reply.error === 'cancelled') setResult({ ok: false, deleted: 0, skipped: 0, error: 'cancelled' })
     } catch {
       setDangerErr("Couldn't delete. Try again.")
+    } finally {
+      setDeletePending(false)
     }
   }
 
   const restorePreserved = async (id: string): Promise<void> => {
+    if (preservedBusy !== null) return
     setPreservedBusy(id)
     setPreservedMsg(null)
-    const r = await window.toto.preservedBrainIndexRestore(id)
-    setPreservedMsg(
-      r.ok
-        ? 'Restored the preserved brain index.'
-        : r.error === 'cancelled'
-          ? 'Cancelled. Nothing was changed.'
-          : r.error || 'Could not restore that preserved copy.'
-    )
-    await refreshPreservedCopies()
-    setPreservedBusy(null)
+    try {
+      const r = await window.toto.preservedBrainIndexRestore(id)
+      setPreservedMsg(
+        r.ok
+          ? 'Restored the preserved brain index.'
+          : r.error === 'cancelled'
+            ? 'Cancelled. Nothing was changed.'
+            : r.error || 'Could not restore that preserved copy.'
+      )
+      await refreshPreservedCopies()
+    } catch (err) {
+      setPreservedMsg(err instanceof Error && err.message ? err.message : 'Could not restore that preserved copy.')
+    } finally {
+      setPreservedBusy(null)
+    }
   }
 
   const deletePreserved = async (id: string): Promise<void> => {
+    if (preservedBusy !== null) return
     setPreservedBusy(id)
     setPreservedMsg(null)
-    const r = await window.toto.preservedBrainIndexDelete(id)
-    setPreservedMsg(
-      r.ok
-        ? 'Deleted the preserved brain index copy.'
-        : r.error === 'cancelled'
-          ? 'Cancelled. Nothing was deleted.'
-          : r.error || 'Could not delete that preserved copy.'
-    )
-    await refreshPreservedCopies()
-    setPreservedBusy(null)
+    try {
+      const r = await window.toto.preservedBrainIndexDelete(id)
+      setPreservedMsg(
+        r.ok
+          ? 'Deleted the preserved brain index copy.'
+          : r.error === 'cancelled'
+            ? 'Cancelled. Nothing was deleted.'
+            : r.error || 'Could not delete that preserved copy.'
+      )
+      await refreshPreservedCopies()
+    } catch (err) {
+      setPreservedMsg(err instanceof Error && err.message ? err.message : 'Could not delete that preserved copy.')
+    } finally {
+      setPreservedBusy(null)
+    }
   }
 
   return (
@@ -183,7 +204,7 @@ export function DangerZoneSection({
         <button
           type="button"
           onClick={() => void deleteAll()}
-          disabled={busy}
+          disabled={busy || deletePending}
           className="no-drag cl-focus flex shrink-0 items-center gap-1.5 rounded-[10px] border border-[var(--cl-destructive)]/40 bg-[var(--cl-destructive)]/15 px-3 py-2 text-[12px] font-medium text-[color:var(--cl-destructive)] hover:bg-[var(--cl-destructive)]/25 disabled:opacity-50"
         >
           <Trash2 size={13} /> {busy ? 'Deleting…' : 'Delete everything'}

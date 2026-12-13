@@ -20,13 +20,14 @@ const pushedCrmPayloads = new Set<string>()
  * because it already exists in shared/hash.ts and this is dedupe, not security. An edited recap hashes
  * differently and correctly re-arms the chip — that is a different record, not a duplicate.
  */
-export function crmPushKey(p: CrmPayload): string {
-  return fnv1a(JSON.stringify([p.title, p.date, p.summary])).toString(36)
+export function crmPushKey(p: CrmPayload, connectionId?: string): string {
+  const fields = connectionId ? [connectionId, p.title, p.date, p.summary] : [p.title, p.date, p.summary]
+  return fnv1a(JSON.stringify(fields)).toString(36)
 }
 
 /** Remember a push the CRM accepted, so re-opening this meeting doesn't offer to send it again. */
-export function markCrmPushed(p: CrmPayload): void {
-  pushedCrmPayloads.add(crmPushKey(p))
+export function markCrmPushed(p: CrmPayload, connectionId?: string): void {
+  pushedCrmPayloads.add(crmPushKey(p, connectionId))
 }
 
 /** Seed the session memory from a meeting's durable marker, so a push made before the last relaunch is
@@ -38,8 +39,10 @@ export function seedCrmPushed(key: string | undefined): void {
 /** Whether THIS payload already reached the CRM — drives both the "Pushed to Polo Pre-Sales." line and
  *  the hiding of the "Push to CRM" chip, so neither depends on Review still being mounted. A changed
  *  recap is a different payload and re-arms the chip, which is correct: it is no longer the same record. */
-export function crmPushDone(phase: CrmPushPhase, p: CrmPayload): boolean {
-  return phase === 'sent' || pushedCrmPayloads.has(crmPushKey(p))
+export function crmPushDone(phase: CrmPushPhase, p: CrmPayload, connectionId?: string): boolean {
+  if (phase === 'sent') return true
+  if (connectionId && pushedCrmPayloads.has(crmPushKey(p, connectionId))) return true
+  return pushedCrmPayloads.has(crmPushKey(p))
 }
 
 // ── ClickUp — one task per meeting recap (Q07, D4-6) ───────────────────────────────────────────────────

@@ -1,10 +1,7 @@
 #!/usr/bin/env node
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import {
-  ELECTRON_VITE_5_RUN_AS_NODE,
-  mainProcessBytecodeEnabled
-} from '../lib/bytecode-snapshot-policy.mjs'
+import { ELECTRON_VITE_5_RUN_AS_NODE, mainProcessBytecodeEnabled } from '../lib/bytecode-snapshot-policy.mjs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -18,7 +15,6 @@ const sharedTestFiles = [
   'src/main/features/meetings/incremental-meeting-journal-format.test.ts',
   'src/main/features/meetings/incremental-meeting-journal.test.ts',
   'src/main/features/meetings/incremental-meeting-journal-files.test.ts',
-  'src/main/features/meetings/meeting-public-projection.test.ts',
   'src/main/infra/storage/gateway.test.ts',
   'src/main/infra/storage/gateway-stream.test.ts',
   'src/main/infra/storage/atomic-saved-write-stream.test.ts'
@@ -46,7 +42,8 @@ function requireBuiltWorker() {
     universal: process.env.ASKTOTO_MAC_UNIVERSAL === '1',
     compiler: ELECTRON_VITE_5_RUN_AS_NODE
   })
-  if (!existsSync(workerLoader) || (bytecode && !existsSync(workerBytecode))) throw new Error('Built worker is missing.')
+  if (!existsSync(workerLoader) || (bytecode && !existsSync(workerBytecode)))
+    throw new Error('Built worker is missing.')
   const source = readFileSync(workerLoader, 'utf8')
   if (bytecode) {
     if (!source.includes('bytecode-loader.cjs') || !source.includes('meeting-speech-worker.jsc'))

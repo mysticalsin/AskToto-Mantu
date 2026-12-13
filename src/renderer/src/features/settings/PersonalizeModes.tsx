@@ -184,7 +184,11 @@ function ContextDocs({
           type="file"
           multiple
           className="hidden"
-          onChange={(e) => e.target.files && void ingest(e.target.files)}
+          onChange={(e) => {
+            const files = Array.from(e.target.files ?? [])
+            e.target.value = ''
+            if (files.length > 0) void ingest(files)
+          }}
         />
       </label>
 
@@ -291,7 +295,7 @@ export function PersonalizeModes({
       setNewLabel('')
       return
     }
-    const label = newLabel.trim()
+    const label = newLabel.trim().slice(0, 60)
     // Fires on both Enter and the input's onBlur (clicking away) — an empty/whitespace-only label must
     // cancel instead of silently persisting a junk "New Mode" entry.
     if (!label) {
@@ -327,7 +331,7 @@ export function PersonalizeModes({
       setRenaming(false)
       return
     }
-    const label = renameValue.trim()
+    const label = renameValue.trim().slice(0, 60)
     if (label && !isBuiltinSelected) {
       patch({ customModes: customModes.map((c) => (c.id === safeSelected ? { ...c, label } : c)) })
     }
@@ -416,6 +420,7 @@ export function PersonalizeModes({
           <div className="mb-1 flex items-center gap-1">
             <input
               autoFocus
+              maxLength={60}
               value={newLabel}
               onChange={(e) => setNewLabel(e.target.value)}
               onKeyDown={(e) => {
@@ -480,6 +485,7 @@ export function PersonalizeModes({
             {renaming && !isBuiltinSelected ? (
               <input
                 autoFocus
+                maxLength={60}
                 value={renameValue}
                 onChange={(e) => setRenameValue(e.target.value)}
                 onKeyDown={(e) => {

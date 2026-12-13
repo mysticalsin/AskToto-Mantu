@@ -14,9 +14,10 @@ import {
 import { TextButton } from './ui'
 import { AgentStatus } from './AgentStatus'
 import { beginHistoryRequest, type HistoryRequest } from '../lib/history-trace'
-import { accelLabel } from '../lib/keys'
+import { accelLabel, isMac, isWindows } from '../lib/keys'
 import { ImportQueueSection } from './ImportQueueSection'
 import { UpcomingSection } from './UpcomingSection'
+import { DailyDigestToggle } from './history/DailyDigestToggle'
 import { useImportQueue } from './useImportQueue'
 import { RowIcon, RowStatusChip, useRecallHydration } from './history/RowStatusChip'
 import { RowTrailing } from './history/RowTrailing'
@@ -29,10 +30,17 @@ import { fetchHistory, type HistoryItem } from './history/list-fetch'
 import { tabStopFile } from './history/list-keyboard'
 import { useRelistOnFocus } from './history/relist'
 import { useRowKeyboard } from './history/use-row-keyboard'
-import { armSlowNotice, degradedBanner, listBody, nextListPhase, type ListPhase } from './history/list-status'
-import { emptyHistoryCopy } from './history/list-status'
+import {
+  armSlowNotice,
+  degradedBanner,
+  emptyHistoryCopy,
+  listBody,
+  nextListPhase,
+  type ListPhase
+} from './history/list-status'
+import { adaptAcceleratorForPlatform } from '@shared/accelerator'
 import { RECALL_SEARCH_MAX_CHARS, searchCapNotice } from '@shared/recall-search'
-import type { MeetingSummary, RecallHit } from '@shared/ipc'
+import { DEFAULT_SHORTCUTS, type MeetingSummary, type RecallHit } from '@shared/ipc'
 import { useExportNotice } from '../features/export/ExportReceiptNotice'
 import {
   meetingLengthLabel,
@@ -133,8 +141,9 @@ export const MeetingRow = memo(function MeetingRow({
           `Intelligence extraction failed${indexError ? `: ${indexError}` : ''}. Retry from Mantu Intelligence.`
         : 'Queued for Mantu Intelligence indexing'
 
+  const actionVis = isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
   return (
-    <div className={`rounded-lg transition-colors${isSelected ? ' bg-white/[0.08]' : ''}`}>
+    <div className={`group rounded-lg transition-colors${isSelected ? ' bg-white/[0.08]' : ''}`}>
       {/* Row */}
       <div className="flex items-center gap-1">
         {isEditing ? (
@@ -193,9 +202,12 @@ export const MeetingRow = memo(function MeetingRow({
                   }`}
                 />
               )}
-              <span title={m.title}
-                className="min-w-0 flex-1 truncate text-[12px] font-medium text-[color:var(--color-ink)]">
-                {m.title}</span>
+              <span
+                title={m.title}
+                className="min-w-0 flex-1 truncate text-[12px] font-medium text-[color:var(--color-ink)]"
+              >
+                {m.title}
+              </span>
               {m.recovered && (
                 <span
                   role="img"
@@ -251,7 +263,7 @@ export const MeetingRow = memo(function MeetingRow({
               title="Rename"
               disabled={isRenaming}
               onClick={() => onStartEdit(m.file, m.title)}
-              className="no-drag focus-ring grid h-7 w-7 shrink-0 place-items-center rounded-full text-[color:var(--color-ink-3)] transition-colors hover:bg-white/[0.06] hover:text-[color:var(--color-ink)] disabled:opacity-40"
+              className={`no-drag focus-ring grid h-7 w-7 shrink-0 place-items-center rounded-full text-[color:var(--color-ink-3)] transition-[opacity,colors] hover:bg-white/[0.06] hover:text-[color:var(--color-ink)] disabled:opacity-40 ${actionVis}`}
             >
               <Pencil size={12} />
             </button>
@@ -264,20 +276,19 @@ export const MeetingRow = memo(function MeetingRow({
               aria-expanded={isOpen}
               title="Connections"
               onClick={() => onToggleConnections(m.file)}
-              className="no-drag focus-ring grid h-7 w-7 shrink-0 place-items-center rounded-full text-[color:var(--color-ink-3)] transition-colors hover:bg-white/[0.06] hover:text-[color:var(--color-ink)]"
+              className={`no-drag focus-ring grid h-7 w-7 shrink-0 place-items-center rounded-full text-[color:var(--color-ink-3)] transition-[opacity,colors] hover:bg-white/[0.06] hover:text-[color:var(--color-ink)] ${actionVis}`}
             >
               <Network size={12} />
             </button>
 
-            {/* Export a decrypted markdown copy (native save dialog) — the hand-off for external tools
-                like Claude local ingesting this meeting into the second brain. */}
+            {/* Export a decrypted markdown copy (native save dialog) */}
             <button
               type="button"
               aria-label="Export meeting copy"
               tabIndex={tab}
               title="Export copy (.md)"
               onClick={() => onExport(m.file)}
-              className="no-drag focus-ring grid h-7 w-7 shrink-0 place-items-center rounded-full text-[color:var(--color-ink-3)] transition-colors hover:bg-white/[0.06] hover:text-[color:var(--color-ink)]"
+              className={`no-drag focus-ring grid h-7 w-7 shrink-0 place-items-center rounded-full text-[color:var(--color-ink-3)] transition-[opacity,colors] hover:bg-white/[0.06] hover:text-[color:var(--color-ink)] ${actionVis}`}
             >
               <FileDown size={12} />
             </button>
@@ -290,7 +301,7 @@ export const MeetingRow = memo(function MeetingRow({
               title="Delete"
               disabled={isDeleting}
               onClick={() => onTrash(m.file, m.title)}
-              className="no-drag focus-ring grid h-7 w-7 shrink-0 place-items-center rounded-full text-[color:var(--color-ink-3)] transition-colors hover:bg-[var(--color-danger)]/10 hover:text-[var(--color-danger)] disabled:opacity-40"
+              className={`no-drag focus-ring grid h-7 w-7 shrink-0 place-items-center rounded-full text-[color:var(--color-ink-3)] transition-[opacity,colors] hover:bg-[var(--color-danger)]/10 hover:text-[var(--color-danger)] disabled:opacity-40 ${actionVis}`}
             >
               <Trash2 size={12} />
             </button>
@@ -303,8 +314,9 @@ export const MeetingRow = memo(function MeetingRow({
 
       {/* Search snippet (RecallHit only) */}
       {hit?.snippet && (
-        <div title={hit.snippet}
-          className="line-clamp-2 px-7 pb-1 text-[11px] text-[color:var(--color-ink-2)]">…{hit.snippet}…</div>
+        <div title={hit.snippet} className="line-clamp-2 px-7 pb-1 text-[11px] text-[color:var(--color-ink-2)]">
+          …{hit.snippet}…
+        </div>
       )}
 
       {/* Topic chips — up to 3, derived from the recap's "## Tags" section (see saveMeeting). */}
@@ -312,7 +324,8 @@ export const MeetingRow = memo(function MeetingRow({
         <div className="flex flex-wrap gap-1 px-7 pb-1.5">
           {m.topics.slice(0, 3).map((t, i) => (
             <span
-              key={`${t}-${i}`} title={t}
+              key={`${t}-${i}`}
+              title={t}
               className="truncate max-w-full rounded-full bg-[var(--color-accent-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-accent-text)]"
             >
               {t}
@@ -342,7 +355,8 @@ export function RecallView({
   activeFile,
   onNewChat,
   onOpenMeeting,
-  onIntelligence
+  onIntelligence,
+  settings
 }: {
   onOpenFolder: () => void
   /** Optional: ← back button in the header. */
@@ -351,7 +365,7 @@ export function RecallView({
   onConnectCalendar?: () => void
   /** Optional: any row whose file === activeFile shows a purple "Just saved" badge. */
   activeFile?: string
-  /** Optional: called by the "New chat ⌘R" footer button. */
+  /** Optional: called by the "New chat" footer button. */
   onNewChat?: () => void
   /** Optional: open a meeting's recap in-app (Cluely recap detail). Falls back to OS-open when absent.
    *  `reportError`, when given, receives the failure instead of the app's window-wide notice. */
@@ -361,6 +375,7 @@ export function RecallView({
   /** The parent still passes these. History does not open Settings or a second Intelligence window. */
   onOpenSettings?: () => void
   onDashboardOpen?: () => void
+  settings?: { shortcuts?: { reset?: string } }
 }): JSX.Element {
   const [q, setQ] = useState('')
   // Always the LATEST typed query, readable from a stable (empty-deps) callback — refreshList (below)
@@ -425,27 +440,73 @@ export function RecallView({
   } | null>(null)
   useEffect(() => {
     let stale = false
+    let iv: ReturnType<typeof setInterval> | null = null
+    const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean => {
+      if (a === b) return true
+      if (a.size !== b.size) return false
+      for (const value of a) {
+        if (!b.has(value)) return false
+      }
+      return true
+    }
+    const sameMap = (a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean => {
+      if (a === b) return true
+      if (a.size !== b.size) return false
+      for (const [k, v] of a) {
+        if (b.get(k) !== v) return false
+      }
+      return true
+    }
     const poll = (): void => {
       void window.toto
         .brainStatus()
         .then((b) => {
           if (stale || !b) return
-          setIngestStatus({
+          const next = {
             indexed: new Set(b.ingestedFiles ?? []),
             failed: new Set(b.failedFiles ?? []),
             errors: new Map(
               (b.failedDetails ?? []).map((d) => [d.file, d.exhausted ? `Exhausted: ${d.error}` : d.error])
             ),
             backfillRequested: !!b.backfillRequested
-          })
+          }
+          setIngestStatus((prev) =>
+            prev &&
+            prev.backfillRequested === next.backfillRequested &&
+            sameSet(prev.indexed, next.indexed) &&
+            sameSet(prev.failed, next.failed) &&
+            sameMap(prev.errors, next.errors)
+              ? prev
+              : next
+          )
         })
         .catch(() => {})
     }
-    poll()
-    const iv = setInterval(poll, 5000)
+    const stopPolling = (): void => {
+      if (iv !== null) {
+        clearInterval(iv)
+        iv = null
+      }
+    }
+    const startPolling = (): void => {
+      if (stale || iv !== null) return
+      poll()
+      iv = setInterval(poll, 5000)
+    }
+    const onVisibility = (): void => {
+      if (typeof document !== 'undefined' && document.hidden) stopPolling()
+      else startPolling()
+    }
+    if (typeof document === 'undefined' || !document.hidden) startPolling()
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility)
+    }
     return () => {
       stale = true
-      clearInterval(iv)
+      stopPolling()
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility)
+      }
     }
   }, [])
 
@@ -622,8 +683,10 @@ export function RecallView({
     policyHeldJobIds: policyHeldImportIds,
     inventoryOverflow: importInventoryOverflow,
     policyHoldOverflow,
-    error: importError, notice: importNotice,
-    assets: importAssets, dragOver: importDragOver,
+    error: importError,
+    notice: importNotice,
+    assets: importAssets,
+    dragOver: importDragOver,
     importAudio,
     onDragOver: onImportDragOver,
     onDragLeave: onImportDragLeave,
@@ -786,7 +849,7 @@ export function RecallView({
           title={
             importPolicyBlocked
               ? 'Your organization’s summary-only policy prevents recording import.'
-              : 'Import one or more recordings. They keep processing in the background while you navigate.'
+              : 'Import recordings'
           }
         >
           Import meetings
@@ -808,9 +871,8 @@ export function RecallView({
         onOpenMeeting={openMeeting}
       />
 
-      {/* ── UPCOMING CALENDAR SECTION ───────────────────────────────────── */}
+      <DailyDigestToggle />
       <UpcomingSection onConnectCalendar={onConnectCalendar} />
-
       {/* The status strip waits until there is a meeting, or the list is not the empty answer. */}
       {(items.length > 0 || body !== 'empty') && (
         <div className="mb-2">
@@ -909,7 +971,12 @@ export function RecallView({
           <TextButton onClick={onNewChat}>
             New chat
             <kbd className="rounded bg-white/[0.06] px-1 py-0.5 text-[11px] text-[color:var(--color-ink-3)]">
-              {accelLabel('CommandOrControl+R')}
+              {accelLabel(
+                adaptAcceleratorForPlatform(
+                  settings?.shortcuts?.reset ?? DEFAULT_SHORTCUTS.reset,
+                  isWindows ? 'win32' : isMac ? 'darwin' : 'linux'
+                )
+              )}
             </kbd>
           </TextButton>
         )}

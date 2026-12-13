@@ -40,7 +40,7 @@ export function AboutFooterLinks({ address }: { address: string }): JSX.Element 
   return (
     <>
       <span aria-hidden>·</span>
-      <a href={`mailto:${email}`} className={FOOTER_LINK_CLASS}>
+      <a href={`mailto:${email}`} target="_blank" rel="noopener noreferrer" className={FOOTER_LINK_CLASS}>
         Support
       </a>
     </>
@@ -65,8 +65,8 @@ export const WHY_METIS_COPY =
   'bringing the right context and words when you need them.'
 
 /** Settings → About: the update check, diagnostics, the story, the thanks and the version footer. */
-export function AboutTab(): JSX.Element {
-  const [reportKind, setReportKind] = useReporterOpen()
+export function AboutTab({ onOpenReport }: { onOpenReport?: () => void } = {}): JSX.Element {
+  const [reportKind, setReportKind] = useReporterOpen(!onOpenReport)
   return (
     // Everything in About is centered: the story, the thanks, and the footer.
     <div className="flex flex-col gap-6 text-center">
@@ -78,12 +78,12 @@ export function AboutTab(): JSX.Element {
       <div className="flex flex-col items-stretch gap-3 text-left">
         <button
           type="button"
-          onClick={() => setReportKind('bug')}
+          onClick={() => (onOpenReport ? onOpenReport() : setReportKind('bug'))}
           className="no-drag focus-ring self-center rounded-[10px] px-3 py-2 text-[13px] font-medium"
         >
           Report a problem or suggest a feature
         </button>
-        {reportKind ? <ReporterForm initialKind={reportKind} onCancel={() => setReportKind(null)} /> : null}
+        {!onOpenReport && reportKind && <ReporterForm initialKind={reportKind} onCancel={() => setReportKind(null)} />}
       </div>
       <Section title="Why “Métis”" icon={Sparkles}>
         <div className="mx-auto flex max-w-[460px] flex-col items-center gap-3 px-2 py-1 text-center">

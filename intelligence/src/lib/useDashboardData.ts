@@ -111,25 +111,44 @@ export function useDashboardData(): State & {
     // for the life of the mount, not just until the first quiet tick.
     let statusPolling: ReturnType<typeof startSingleFlightStatusPolling<BrainStatusSnapshot | null>> | null = null
     if (window.intelligence) {
+      let lastStatusJson: string | null = null
+      const statusChanged = (next: BrainStatusSnapshot | null): boolean => {
+        let serialized: string
+        try {
+          serialized = JSON.stringify(next)
+        } catch {
+          return true
+        }
+        if (serialized === lastStatusJson) return false
+        lastStatusJson = serialized
+        return true
+      }
       const consumeStatus = (st: BrainStatusSnapshot | null): BrainStatusSnapshot | null => {
         if (cancelled) return st
         if (st?.error) {
           wasUnavailable = true
-          setStatus(st)
-          setState((prev) => ({
-            data: prev.data,
-            loading: false,
-            error: prev.data ? null : st.error!,
-            stale: prev.data ? st.error! : null
-          }))
+          if (statusChanged(st)) setStatus(st)
+          setState((prev) => {
+            const nextError = prev.data ? null : st.error!
+            const nextStale = prev.data ? st.error! : null
+            if (!prev.loading && prev.error === nextError && prev.stale === nextStale) return prev
+            return {
+              data: prev.data,
+              loading: false,
+              error: nextError,
+              stale: nextStale
+            }
+          })
           return st
         }
         if (!st) {
           wasUnavailable = true
-          setStatus({ error: INTELLIGENCE_STATUS_UNAVAILABLE_COPY })
+          if (statusChanged({ error: INTELLIGENCE_STATUS_UNAVAILABLE_COPY })) {
+            setStatus({ error: INTELLIGENCE_STATUS_UNAVAILABLE_COPY })
+          }
           return null
         }
-        setStatus(st)
+        if (statusChanged(st)) setStatus(st)
         const now = Date.now()
         if (
           shouldReloadForBrainStatus({
@@ -156,7 +175,9 @@ export function useDashboardData(): State & {
           // retrying, and explicit callers also surface fixed safe uncertain copy.
           if (!cancelled) {
             wasUnavailable = true
-            setStatus({ error: INTELLIGENCE_STATUS_UNAVAILABLE_COPY })
+            if (statusChanged({ error: INTELLIGENCE_STATUS_UNAVAILABLE_COPY })) {
+              setStatus({ error: INTELLIGENCE_STATUS_UNAVAILABLE_COPY })
+            }
           }
         },
         intervalMs: 2_000

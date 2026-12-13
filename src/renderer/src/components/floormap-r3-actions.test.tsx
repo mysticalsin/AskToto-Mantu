@@ -53,7 +53,8 @@ describe('gap 8: Open meetings folder always ends in a visible state', () => {
 
   it('Settings > Meetings shows the outcome next to the button', () => {
     const src = read('../features/settings/MeetingsTab.tsx')
-    expect(src).toMatch(/meetingsFolderOutcome\(await window\.toto\.openMeetingsFolder\(\)\)/)
+    expect(src).toMatch(/await window\.toto\.openMeetingsFolder\(\)(?:\.catch\([^)]*\))?/)
+    expect(src).toMatch(/setFolderOpen\(meetingsFolderOutcome\(/)
     expect(src).toMatch(/role="status"/)
   })
 })

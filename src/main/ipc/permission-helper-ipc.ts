@@ -28,7 +28,7 @@ import {
 } from '@shared/permission-helper'
 import { appBundlePathFromExecPath } from '../capture-permissions/diagnose'
 import { devEnv } from '../dev-env'
-import { afterPermissionHelperDelay, startPermissionHelperPoll } from '../infra/scheduler/permission-helper-poll'
+import { scheduleReferencedTimeout, startInterval } from '../infra/scheduler/timers'
 import { createElectronNativeDeps, isNativeKind, nativeHelperStatus } from '../native-permissions'
 import { createPermissionHelper, type PermissionHelper } from '../permission-helper'
 import { getPlatformPermissions, probeScreenCapture } from '../platform-perms'
@@ -88,8 +88,8 @@ export function registerPermissionHelperIpc(deps: {
     paneUrl: deps.paneUrl,
     openPane: (url) => void shell.openExternal(url).catch(() => undefined),
     readStatus: (kind) => readHelperStatus(kind, platform),
-    poll: startPermissionHelperPoll,
-    delay: afterPermissionHelperDelay,
+    poll: startInterval,
+    delay: scheduleReferencedTimeout,
     relaunch: deps.relaunch,
     place: (helperPlatform) =>
       placeHelper(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea, HELPER_SIZE, helperPlatform),

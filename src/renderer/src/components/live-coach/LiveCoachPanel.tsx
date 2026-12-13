@@ -1,7 +1,9 @@
-import { Sparkles } from 'lucide-react'
+import { Newspaper, Sparkles } from 'lucide-react'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import type { CoachState } from '@shared/live-coach/engine'
 import { followUpCount, nextQuestion, visibleCue } from '@shared/live-coach/next-question'
+import type { LiveReflex } from '@shared/live-coach/reflex'
+import type { CoachCue } from '@shared/live-coach/types'
 import { CoachStatusLines, coachStatusFlags } from './CoachStatusLines'
 import { CueCard } from './CueCard'
 
@@ -13,9 +15,12 @@ import { CueCard } from './CueCard'
 export function LiveCoachPanel({
   state,
   aiReady,
+  reflex,
   onDone,
   onNotUseful,
   onAction,
+  onPin,
+  onAskDeeper,
   onNudgeNow,
   actionNotice
 }: {
@@ -23,18 +28,29 @@ export function LiveCoachPanel({
   /** Main's answer on whether any AI could run the model check. Null or absent means not asked yet. */
   aiReady?: boolean | null
   state: CoachState
+  /** Instant sub-millisecond local reflex while the model prepares a cue. */
+  reflex?: LiveReflex | null
   onDone(): void
   onNotUseful(): void
   onAction?(): void
+  /** Pin the visible cue to the persistent scratchpad. */
+  onPin?(cue: CoachCue): void
+  /** Send the visible cue context to Ask for a deeper breakdown. */
+  onAskDeeper?(cue: CoachCue): void
   /** Manual trigger for an immediate contextual check while active with AI ready. */
   onNudgeNow?(): void
   /** Set while a suggested action is waiting on confirm, or after that confirm failed. */
   actionNotice?: 'asking' | 'failed' | null
 }): JSX.Element {
   const cue = visibleCue(state)
+  const isIntelCue = Boolean(cue && cue.type === 'context' && cue.key.startsWith('intel:'))
+  const intelOutlet = isIntelCue && cue ? cue.citation || cue.why.split(':')[0]?.trim() || '' : ''
+  const displayCue =
+    isIntelCue && cue && !cue.citation && intelOutlet ? { ...cue, citation: intelOutlet.slice(0, 56) } : cue
   const question = nextQuestion(state)
   const followUps = followUpCount(state)
   const listening = state.status === 'on' && !cue
+  const showReflex = Boolean(reflex && !displayCue && state.status === 'on')
   const canNudge = state.status === 'on' && aiReady === true && Boolean(onNudgeNow)
   const flags = coachStatusFlags(state, aiReady)
   // Main said no AI is ready: that is the reason, so the "checks are off" line (a check was tried and failed) stays out.
@@ -45,29 +61,67 @@ export function LiveCoachPanel({
       data-live-coach-panel
       className="no-drag flex flex-col gap-3 rounded-[12px] border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash-quiet)] px-3.5 py-3"
     >
-      {cue && (
-        <div className="flex items-start gap-2">
-          <div className="min-w-0 flex-1">
-            <CueCard
-              key={cue.id}
-              cue={cue}
-              paused={state.arbiter.pausedAtMs != null}
-              onDone={onDone}
-              onNotUseful={onNotUseful}
-              {...(onAction ? { onAction } : {})}
-            />
-          </div>
-          {state.arbiter.queue.length > 0 && (
-            <span
-              data-coach-queue-count
-              className="shrink-0 rounded-full border border-[var(--color-hair)] bg-[var(--color-chip-wash)] px-2 py-0.5 text-[11px] font-medium tabular-nums text-[color:var(--color-ink-2)]"
+      {displayCue && (
+        <div className="flex flex-col gap-1.5">
+          {isIntelCue && (
+            <div
+              data-coach-intel-cue
+              className="flex items-center gap-1.5 px-0.5 text-[11px] font-medium text-[color:var(--color-ink-2)]"
             >
-              +{state.arbiter.queue.length}
-            </span>
+              <Newspaper size={12} aria-hidden="true" className="shrink-0 text-[color:var(--color-ink-3)]" />
+              <span className="uppercase tracking-wider text-[color:var(--color-ink-3)]">{copy.intel.title}</span>
+              {intelOutlet && (
+                <span
+                  data-coach-intel-outlet
+                  className="rounded-full border border-[var(--color-hair-soft)] bg-[var(--color-chip-wash)] px-1.5 py-px text-[10px] font-medium text-[color:var(--color-ink)]"
+                >
+                  {intelOutlet}
+                </span>
+              )}
+            </div>
           )}
+          <div className="flex items-start gap-2">
+            <div className="min-w-0 flex-1">
+              <CueCard
+                key={displayCue.id}
+                cue={displayCue}
+                paused={state.arbiter.pausedAtMs != null}
+                onDone={onDone}
+                onNotUseful={onNotUseful}
+                {...(onAction ? { onAction } : {})}
+                {...(onPin ? { onPin } : {})}
+                {...(onAskDeeper ? { onAskDeeper } : {})}
+              />
+            </div>
+            {state.arbiter.queue.length > 0 && (
+              <span
+                data-coach-queue-count
+                className="shrink-0 rounded-full border border-[var(--color-hair)] bg-[var(--color-chip-wash)] px-2 py-0.5 text-[11px] font-medium tabular-nums text-[color:var(--color-ink-2)]"
+              >
+                +{state.arbiter.queue.length}
+              </span>
+            )}
+          </div>
         </div>
       )}
-      {listening && <p className="text-[12px] leading-relaxed text-[color:var(--color-ink-2)]">{copy.idle}</p>}
+      {showReflex && reflex && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-coach-reflex
+          data-reflex-kind={reflex.kind}
+          className="fade-up flex items-center gap-2 rounded-full border border-[var(--color-re-chip-border)] bg-[var(--color-accent-soft)] px-3 py-1.5 text-[12px] font-medium text-[color:var(--color-ink)] backdrop-blur-md"
+        >
+          <span
+            aria-hidden="true"
+            className="h-2 w-2 shrink-0 rounded-full bg-[var(--cl-primary)] motion-safe:animate-pulse"
+          />
+          <span className="min-w-0 truncate">{reflex.label}</span>
+        </div>
+      )}
+      {listening && !showReflex && (
+        <p className="text-[12px] leading-relaxed text-[color:var(--color-ink-2)]">{copy.idle}</p>
+      )}
       {canNudge && (
         <div className="flex items-center">
           <button

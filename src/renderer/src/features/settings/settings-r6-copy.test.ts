@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { readModuleSource } from '../../../../test-helpers/module-source'
 
 const read = (f: string): string => readFileSync(join(__dirname, f), 'utf8')
 
@@ -13,9 +14,9 @@ describe('R6 settings copy', () => {
     expect(card).toMatch(/limitRow\s*\?\s*'Limit reached'\s*:\s*'Connected'/)
     expect(card).toContain('Connect CLI')
   })
-  it('voice actions stay, and the section has no wake-word row', () => {
-    const src = read('VoiceActionsSection.tsx')
-    expect(src).toContain('Use voice actions')
+  it('unified dictation section has no wake-word row and retired VoiceActionsSection is gone', () => {
+    expect(() => readModuleSource(__dirname, './VoiceActionsSection')).toThrow(/did not resolve/)
+    const src = readModuleSource(__dirname, './DictationSection').text
     expect(src).not.toMatch(/Hey Métis|wakeWord|wakeOpen/)
   })
 })

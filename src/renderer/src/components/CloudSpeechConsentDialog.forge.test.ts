@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { Track } from '@shared/contracts/speech'
 import { cloudSpeechLiveClause } from './CloudSpeechConsentDialog'
-import { InfrastructureError, withInfraRetry } from '../../../main/features/components/speech-pack/packaged-verifier-harness'
+import { InfrastructureError, withInfraRetry } from '../../../test-helpers/packaged-verifier-harness'
 
 const subsets: Track[][] = [[], ['microphone'], ['system'], ['microphone', 'system'], ['system', 'microphone']]
 

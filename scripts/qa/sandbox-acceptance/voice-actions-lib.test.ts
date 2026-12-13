@@ -673,11 +673,6 @@ describe('the step list', () => {
     )
   })
 
-  it('the Speech switch label the harness looks for is the one the app renders', () => {
-    const source = readModuleSource(__dirname, '../../../src/renderer/src/features/settings/VoiceActionsSection').text
-    expect(source).toContain("toggleLabel: 'Use voice actions'")
-  })
-
   it('the spoken markers cover each utterance that must not persist', () => {
     for (const text of [UTTERANCES['create-note'], UTTERANCES.question])
       expect(PRIVACY_MARKERS.some((marker) => text.toLowerCase().includes(marker))).toBe(true)

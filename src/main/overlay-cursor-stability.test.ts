@@ -123,7 +123,8 @@ function nativeHover(
     }
   }
   const deps = {
-    ...cursorWatch, transitionOverlayChrome,
+    ...cursorWatch,
+    transitionOverlayChrome,
     win,
     screen: {
       getDisplayMatching: () => ({ ...display, id: displayId }),
@@ -252,9 +253,9 @@ function nativeHover(
   )
   const layoutChangeHandler = lift('function parkOverlayForLayoutChange(): void {', '/** Pin the overlay')
   const moveHandler = lift(
-    'function moveBy(dx: number, dy: number): void {',
+    'function moveBy(dx: number, dy: number, fromKeyboard = false): void {',
     '/**\n * Keep the overlay reachable',
-    'function moveBy(dx, dy) {'
+    'function moveBy(dx, dy, fromKeyboard = false) {'
   )
   const resizeTopForHandler = lift(
     'function resizeTopFor(display: Electron.Display, layout: OverlayLayout, resting: boolean, height: number): number {',
@@ -285,7 +286,9 @@ function nativeHover(
   )
   const blurHandler = lift('function parkRightEdgeReaderOnBlur(): void {', 'function currentRightEdgeSurface')
   const chromeBoot = chromeFlagsForLift(
-    bar?.minimized ?? false, bar ? false : rightEdge ? rightEdge.resting : true, rightEdge?.latched === true
+    bar?.minimized ?? false,
+    bar ? false : rightEdge ? rightEdge.resting : true,
+    rightEdge?.latched === true
   )
   const build = new Function(
     ...Object.keys(deps),
@@ -971,9 +974,19 @@ describe('the drag end rides the windowMoveBy channel and settles the orb only t
     expect(begin).toBeGreaterThan(-1)
     expect(stop).toBeGreaterThan(begin)
     const { code } = await transformWithEsbuild(source.slice(begin, stop), 'lifted', { loader: 'ts' })
-    const calls: string[] = []; const withLatch = `const moveSizeLatch={hold:(b)=>b,release(){}};${code}`
+    const calls: string[] = []
+    const withLatch = `const moveSizeLatch={hold:(b)=>b,release(){}};${code}`
     let handler: ((e: unknown, d: unknown) => void) | undefined
-    new Function('ipcMain', 'IPC', 'assertMainWindow', 'onboardingExclusiveLive', 'ssoGateExclusiveLive', 'moveBy', 'orbDrag', withLatch)(
+    new Function(
+      'ipcMain',
+      'IPC',
+      'assertMainWindow',
+      'onboardingExclusiveLive',
+      'ssoGateExclusiveLive',
+      'moveBy',
+      'orbDrag',
+      withLatch
+    )(
       { handle: (_channel: string, fn: typeof handler) => (handler = fn) },
       { windowMoveBy: 'window:moveBy' },
       (e: unknown) => calls.push(`gate:${String(e)}`),

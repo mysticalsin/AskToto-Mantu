@@ -10,12 +10,43 @@ import { contextBridge, ipcRenderer } from 'electron'
 const COMMAND_CHANNEL = 'dictation-hud:command'
 const EVENT_CHANNEL = 'dictation-hud:event'
 
-const COMMANDS = new Set(['arm', 'disarm', 'open', 'seal', 'cancel', 'view', 'release', 'cues'])
+const COMMANDS = new Set([
+  'arm',
+  'disarm',
+  'open',
+  'seal',
+  'cancel',
+  'view',
+  'release',
+  'cues',
+  'cue',
+  'presentation',
+  'whisper',
+  'pasteHint',
+  'preview',
+  'dismiss',
+  'audioWarning',
+  'previewPulse'
+])
 const VIEW_STATES = new Set(['starting', 'listening', 'thinking', 'inserting', 'done', 'failed'])
-const EVENTS = new Set(['ready', 'opened', 'frame', 'sealed', 'failed'])
+const CUES = new Set(['start', 'stop', 'lock', 'done', 'warning', 'command', 'error'])
+const STYLES = new Set(['pill', 'caret', 'glass', 'slit', 'circle', 'sliver', 'pip'])
+const PILL_LAYOUTS = new Set(['glass', 'compact', 'minimal'])
+const GLASS_TINTS = new Set(['clear', 'violet', 'blue', 'mint', 'amber', 'pink', 'graphite'])
+const GLASS_SIZES = new Set(['small', 'medium', 'large'])
+const AUDIO_WARNINGS = new Set(['clipping', 'low-snr', 'clamshell-mic'])
+const EVENTS = new Set(['ready', 'opened', 'frame', 'sealed', 'failed', 'action'])
 
 const text = (v: unknown, max: number): boolean => typeof v === 'string' && v.length > 0 && v.length <= max
+const optionalText = (v: unknown, max: number): boolean => v === undefined || v === null || text(v, max)
 const count = (v: unknown, max: number): boolean => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= max
+
+function wellFormedWarning(w: unknown): boolean {
+  if (w === null || w === undefined) return true
+  if (typeof w !== 'object') return false
+  const rec = w as Record<string, unknown>
+  return typeof rec.kind === 'string' && AUDIO_WARNINGS.has(rec.kind) && text(rec.message, 120)
+}
 
 function wellFormedCommand(payload: unknown): boolean {
   if (typeof payload !== 'object' || payload === null) return false
@@ -29,6 +60,56 @@ function wellFormedCommand(payload: unknown): boolean {
       return text(c.turnId, 64)
     case 'cues':
       return typeof c.enabled === 'boolean'
+    case 'cue':
+      return typeof c.cue === 'string' && CUES.has(c.cue)
+    case 'presentation': {
+      const p = c.presentation as Record<string, unknown> | null
+      return (
+        typeof p === 'object' &&
+        p !== null &&
+        typeof p.style === 'string' &&
+        STYLES.has(p.style) &&
+        typeof p.pillLayout === 'string' &&
+        PILL_LAYOUTS.has(p.pillLayout) &&
+        typeof p.glassTint === 'string' &&
+        GLASS_TINTS.has(p.glassTint) &&
+        typeof p.glassSize === 'string' &&
+        GLASS_SIZES.has(p.glassSize) &&
+        typeof p.glassIdleOpacity === 'number' &&
+        p.glassIdleOpacity >= 0.35 &&
+        p.glassIdleOpacity <= 1 &&
+        (p.handsFree === undefined || typeof p.handsFree === 'boolean') &&
+        optionalText(p.engineLabel, 40) &&
+        optionalText(p.languageLabel, 24) &&
+        optionalText(p.micLabel, 48) &&
+        (p.livePillPreview === undefined || typeof p.livePillPreview === 'boolean')
+      )
+    }
+    case 'whisper': {
+      if (c.whisper === null) return true
+      const w = c.whisper as Record<string, unknown> | null
+      return (
+        typeof w === 'object' && w !== null && text(w.heard, 80) && text(w.written, 80) && optionalText(w.undoId, 64)
+      )
+    }
+    case 'pasteHint': {
+      if (c.hint === null) return true
+      const h = c.hint as Record<string, unknown> | null
+      return (
+        typeof h === 'object' &&
+        h !== null &&
+        (h.shortcut === 'Cmd+V' || h.shortcut === 'Ctrl+V') &&
+        optionalText(h.reason, 80)
+      )
+    }
+    case 'preview':
+      return typeof c.text === 'string' && c.text.length <= 240
+    case 'dismiss':
+      return c.style === undefined || c.style === 'poof' || c.style === 'fade'
+    case 'audioWarning':
+      return wellFormedWarning(c.warning)
+    case 'previewPulse':
+      return c.durationMs === undefined || count(c.durationMs, 10_000)
     case 'view': {
       const v = c.view as Record<string, unknown> | null
       return (
@@ -36,7 +117,12 @@ function wellFormedCommand(payload: unknown): boolean {
         v !== null &&
         typeof v.state === 'string' &&
         VIEW_STATES.has(v.state) &&
-        (v.message === null || text(v.message, 120))
+        (v.message === null || text(v.message, 120)) &&
+        (v.handsFree === undefined || typeof v.handsFree === 'boolean') &&
+        optionalText(v.previewText, 120) &&
+        optionalText(v.engineLabel, 40) &&
+        optionalText(v.languageLabel, 24) &&
+        wellFormedWarning(v.audioWarning)
       )
     }
     default:

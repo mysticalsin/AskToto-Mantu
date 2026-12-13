@@ -154,6 +154,7 @@ export function PermissionsSection(): JSX.Element {
   const alive = useRef(true)
   const checkLock = useRef(false)
   useEffect(() => {
+    alive.current = true
     return () => {
       alive.current = false
     }

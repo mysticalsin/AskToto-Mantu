@@ -1,3 +1,4 @@
+import { cohereIsoLanguageCode } from '../shared/cohere-device-tier'
 import { PARAKEET_V3_DEFAULTS } from '../shared/parakeet-v3-candidates'
 import { whisperIsoLanguageCode } from '../shared/whisper-device-tier'
 
@@ -10,6 +11,14 @@ export interface ParakeetModelFiles {
 
 export interface WhisperSherpaModelFiles {
   kind: 'whisper'
+  encoder: string
+  decoder: string
+  tokens: string
+  language?: string
+}
+
+export interface CohereSherpaModelFiles {
+  kind: 'cohere'
   encoder: string
   decoder: string
   tokens: string
@@ -82,6 +91,45 @@ export function whisperSherpaRecognizerConfig(
         language: whisperIsoLanguageCode(language),
         task: 'transcribe',
         tailPaddings: -1
+      },
+      tokens: files.tokens,
+      numThreads,
+      debug: 0,
+      provider: 'cpu'
+    }
+  }
+}
+
+/** Recognizer options for sherpa-onnx int8 Cohere Transcribe 2 models (14 languages, punctuation + ITN enabled). */
+export function cohereSherpaRecognizerConfig(
+  files: Pick<CohereSherpaModelFiles, 'encoder' | 'decoder' | 'tokens'>,
+  numThreads: number,
+  language?: string
+): {
+  featConfig: { sampleRate: number; featureDim: number }
+  modelConfig: {
+    cohereTranscribe: {
+      encoder: string
+      decoder: string
+      language: string
+      usePunct: 1
+      useItn: 1
+    }
+    tokens: string
+    numThreads: number
+    debug: 0
+    provider: 'cpu'
+  }
+} {
+  return {
+    featConfig: { sampleRate: 16_000, featureDim: 80 },
+    modelConfig: {
+      cohereTranscribe: {
+        encoder: files.encoder,
+        decoder: files.decoder,
+        language: cohereIsoLanguageCode(language),
+        usePunct: 1,
+        useItn: 1
       },
       tokens: files.tokens,
       numThreads,

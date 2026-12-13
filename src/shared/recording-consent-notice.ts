@@ -84,6 +84,10 @@ const LANGUAGE_TOKEN_TO_LOCALE: Readonly<Record<string, ConsentNoticeLocale>> = 
   portugues: 'pt'
 }
 
+function lookupConsentLocale(token: string): ConsentNoticeLocale | null {
+  return Object.prototype.hasOwnProperty.call(LANGUAGE_TOKEN_TO_LOCALE, token) ? LANGUAGE_TOKEN_TO_LOCALE[token] : null
+}
+
 function parseSupportedLocale(raw?: string | null): ConsentNoticeLocale | null {
   if (!raw || typeof raw !== 'string') return null
   const normalized = raw
@@ -92,10 +96,10 @@ function parseSupportedLocale(raw?: string | null): ConsentNoticeLocale | null {
     .trim()
     .toLowerCase()
   if (!normalized || normalized === 'auto') return null
-  const direct = LANGUAGE_TOKEN_TO_LOCALE[normalized]
+  const direct = lookupConsentLocale(normalized)
   if (direct) return direct
   const base = normalized.split(/[-_\s(]/)[0]
-  return LANGUAGE_TOKEN_TO_LOCALE[base] ?? null
+  return lookupConsentLocale(base)
 }
 
 /**

@@ -2,8 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { VoxtralDeviceState } from '@shared/speech-hardware-tier'
 import { formatWhisperTierSize } from '@shared/whisper-device-tier'
 import { TextButton } from '../../components/ui'
-
-const POLL_INTERVAL_MS = 600
+import {
+  dispatchSpeechTierChanged,
+  publishSpeechTierState,
+  refreshSpeechTierState,
+  setSpeechTierBusy,
+  useSpeechTierState
+} from './speech-tier-store'
 
 export function voxtralSpecsLine(state: VoxtralDeviceState): string {
   const size = formatWhisperTierSize(state.bytesTotal)
@@ -25,34 +30,23 @@ export function voxtralProgressLine(state: VoxtralDeviceState): string {
  */
 export function VoxtralAudioModelCard(): JSX.Element | null {
   const hasBridge = typeof window !== 'undefined' && typeof window.toto?.whisperTierState === 'function'
-  const [state, setState] = useState<VoxtralDeviceState | null>(null)
+  const tierState = useSpeechTierState()
+  const state = tierState?.voxtral ?? null
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const mountedRef = useRef(true)
   const busyRef = useRef(false)
 
-  const refresh = useCallback(async (): Promise<VoxtralDeviceState | null> => {
-    if (!hasBridge) return null
-    try {
-      const next = await window.toto.whisperTierState()
-      const vox = next?.voxtral ?? null
-      if (mountedRef.current) setState(vox)
-      return vox
-    } catch {
-      if (mountedRef.current) setState(null)
-      return null
-    }
-  }, [hasBridge])
-
   const startInstall = useCallback(async (): Promise<void> => {
     if (!hasBridge || busyRef.current) return
     busyRef.current = true
     setBusy(true)
+    setSpeechTierBusy('voxtral', true)
     setActionError(null)
     try {
       const res = await window.toto.whisperTierInstall({ target: 'voxtral' })
+      if (res.state) publishSpeechTierState(res.state)
       if (!mountedRef.current) return
-      if (res.state?.voxtral) setState(res.state.voxtral)
       if (!res.ok && !res.state?.voxtral?.ready) {
         setActionError(res.error ?? 'Could not download Mistral Voxtral Realtime 4B.')
       }
@@ -63,20 +57,23 @@ export function VoxtralAudioModelCard(): JSX.Element | null {
       }
     } finally {
       busyRef.current = false
+      setSpeechTierBusy('voxtral', false)
       if (mountedRef.current) setBusy(false)
-      void refresh()
+      void refreshSpeechTierState()
+      dispatchSpeechTierChanged()
     }
-  }, [hasBridge, refresh])
+  }, [hasBridge])
 
   const removeModel = useCallback(async (): Promise<void> => {
     if (!hasBridge || busyRef.current) return
     busyRef.current = true
     setBusy(true)
+    setSpeechTierBusy('voxtral', true)
     setActionError(null)
     try {
       const res = await window.toto.whisperTierRemove({ target: 'voxtral' })
+      if (res.state) publishSpeechTierState(res.state)
       if (!mountedRef.current) return
-      if (res.state?.voxtral) setState(res.state.voxtral)
       if (!res.ok) setActionError(res.error ?? 'Could not remove Mistral Voxtral Realtime 4B.')
     } catch (error) {
       if (mountedRef.current) {
@@ -85,24 +82,20 @@ export function VoxtralAudioModelCard(): JSX.Element | null {
       }
     } finally {
       busyRef.current = false
+      setSpeechTierBusy('voxtral', false)
       if (mountedRef.current) setBusy(false)
-      void refresh()
+      void refreshSpeechTierState()
+      dispatchSpeechTierChanged()
     }
-  }, [hasBridge, refresh])
+  }, [hasBridge])
 
   useEffect(() => {
     mountedRef.current = true
-    if (hasBridge) void refresh()
     return () => {
       mountedRef.current = false
+      setSpeechTierBusy('voxtral', false)
     }
-  }, [hasBridge, refresh])
-
-  useEffect(() => {
-    if (!hasBridge || state?.status !== 'downloading') return
-    const timer = setInterval(() => void refresh(), POLL_INTERVAL_MS)
-    return () => clearInterval(timer)
-  }, [hasBridge, state?.status, refresh])
+  }, [])
 
   if (!hasBridge || !state || !state.available) return null
 
@@ -142,9 +135,7 @@ export function VoxtralAudioModelCard(): JSX.Element | null {
         )}
       </div>
 
-      <p className="m-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-        {voxtralSpecsLine(state)}
-      </p>
+      <p className="m-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">{voxtralSpecsLine(state)}</p>
 
       {state.status === 'downloading' ? (
         <div className="flex flex-col gap-1">

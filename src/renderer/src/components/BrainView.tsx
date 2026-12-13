@@ -31,8 +31,6 @@ import type { DealDecisionInput } from '@shared/brain-decision'
 import { AgentStatus, InlineOrb } from './AgentStatus'
 import { WorkProgressMeter } from './WorkProgressMeter'
 import { SectorBars, WeeklyBars } from './BrainBars'
-
-// Kept exported from here: BrainView.weeks.test.ts exercises the weekly bucketing through this module.
 export { computeWeeklyBars } from './BrainBars'
 import {
   BrainRecordPage,
@@ -814,9 +812,10 @@ export function BrainView({
               <div className="flex flex-col gap-1">
                 {openPromises.map((c) => {
                   const parsed = c.date ? Date.parse(c.date) : Number.NaN
-                  const days = Number.isFinite(parsed) ? Math.max(0, Math.floor((Date.now() - parsed) / 86400000)) : null
+                  const days = Number.isFinite(parsed)
+                    ? Math.max(0, Math.floor((Date.now() - parsed) / 86400000))
+                    : null
                   const yours = c.by === 'you'
-                  // Person-only rows have no deal to settle against (settleCommitment is deal-keyed only).
                   const dealName = c.deal
                   return (
                     <div
@@ -827,7 +826,7 @@ export function BrainView({
                       <span
                         className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold"
                         style={{
-                          color: yours ? 'var(--color-accent-2)' : MIXED_COLOR,
+                          color: yours ? 'var(--color-accent-text)' : MIXED_COLOR,
                           background: 'var(--color-chip-wash)'
                         }}
                       >

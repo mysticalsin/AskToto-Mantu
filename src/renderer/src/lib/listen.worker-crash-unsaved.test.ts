@@ -364,6 +364,7 @@ function meetingHost(options: {
     copilotHistoryRef: { current: [] },
     pendingUserRef: { current: null },
     setInput: vi.fn(),
+    setDemoDismissed: vi.fn(),
     setCaptureError: vi.fn(),
     setPastMeeting: vi.fn(),
     window: { toto: { resetAskContext: vi.fn(async () => undefined) } }

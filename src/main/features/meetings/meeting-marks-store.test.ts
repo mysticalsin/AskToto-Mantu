@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { marksSection } from './meeting-save-document'
 import { meetingMarksFor, resetMeetingMarks, setMeetingMark } from './meeting-marks-store'
@@ -41,5 +42,33 @@ describe('marked moments section of the saved meeting', () => {
     expect(lines).toHaveLength(4)
     expect(lines[2]).toMatch(/^- .*: Full transcript second line$/)
     expect(lines[3]).toMatch(/^- \S+$|^- .*\d$|^- .*[AP]M$/i)
+  })
+
+  it('always emits deterministic HH:MM:SS single-line rows across arbitrary timestamps and notes (locale-independent)', () => {
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.record({
+            t: fc.oneof(
+              fc.integer({ min: 0, max: 4_102_444_800_000 }),
+              fc.constant(Number.NaN),
+              fc.constant(Number.POSITIVE_INFINITY)
+            ),
+            note: fc.string({ maxLength: 160 })
+          }),
+          { minLength: 1, maxLength: 8 }
+        ),
+        (items) => {
+          const out = marksSection(items, false)
+          const rows = out.trim().split('\n').slice(2)
+          expect(rows).toHaveLength(items.length)
+          for (const row of rows) {
+            expect(row).toMatch(/^- \d{2}:\d{2}:\d{2}(?:: [^\r\n]+)?$/)
+            expect(row).not.toMatch(/^- \d{2}:\d{2}:\d{2}: #/)
+          }
+        }
+      ),
+      { seed: 20261208, numRuns: 150 }
+    )
   })
 })

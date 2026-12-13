@@ -128,7 +128,8 @@ export function verifyInsight(input: {
   const sayFull = insight.say.replace(/\s+/g, ' ').trim()
   const whyFull = insight.why.replace(/\s+/g, ' ').trim()
   if (sayFull === '' || whyFull === '') return null
-  const hay = `${line.text}\n${entry?.text ?? ''}`
+  // Numbers may come from any line in the current live window or from the cited source, never fabricated.
+  const hay = `${sent.map((item) => item.text).join('\n')}\n${entry?.text ?? ''}`
   const found = [...numberTokens(sayFull), ...numberTokens(whyFull)]
   for (const token of found) if (!hasNumber(hay, token)) return null
   const say = sayFull.slice(0, SAY_MAX).trimEnd()

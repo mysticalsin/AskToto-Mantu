@@ -22,12 +22,28 @@ export type SettingsCurrency = 'CAD' | 'EUR' | 'USD' | 'GBP' | 'CHF'
 export type SettingsDensity = 'comfortable' | 'compact'
 export type SettingsReducedMotion = 'system' | 'reduce'
 
+export const DEFAULT_FX_RATES: Readonly<Record<SettingsCurrency, number>> = {
+  EUR: 0.92,
+  USD: 1.0,
+  GBP: 0.79,
+  CHF: 0.88,
+  CAD: 1.38
+}
+
+export function defaultFxRate(currency: string): number {
+  return DEFAULT_FX_RATES[currency as SettingsCurrency] ?? 1.0
+}
+
 export interface OperatorSettingsValue {
   hourlyRate: number | null
   currency: SettingsCurrency
+  usdToCurrencyRate: number
   replacedToolName: string | null
   replacedToolMonthlyPerSeat: number | null
   dailyTokenBudgetPerSeat: number | null
+  targetAdoptionPct: number
+  targetHabitualPct: number
+  dormantThresholdDays: number
   density: SettingsDensity
   reducedMotion: SettingsReducedMotion
 }
@@ -35,9 +51,13 @@ export interface OperatorSettingsValue {
 export const SETTINGS_KEYS = [
   'hourlyRate',
   'currency',
+  'usdToCurrencyRate',
   'replacedToolName',
   'replacedToolMonthlyPerSeat',
   'dailyTokenBudgetPerSeat',
+  'targetAdoptionPct',
+  'targetHabitualPct',
+  'dormantThresholdDays',
   'density',
   'reducedMotion'
 ] as const
@@ -45,10 +65,14 @@ export type SettingsKey = (typeof SETTINGS_KEYS)[number]
 
 export const DEFAULT_OPERATOR_SETTINGS: OperatorSettingsValue = {
   hourlyRate: null,
-  currency: 'USD',
+  currency: 'EUR',
+  usdToCurrencyRate: 0.92,
   replacedToolName: null,
   replacedToolMonthlyPerSeat: null,
   dailyTokenBudgetPerSeat: null,
+  targetAdoptionPct: 60,
+  targetHabitualPct: 30,
+  dormantThresholdDays: 14,
   density: 'comfortable',
   reducedMotion: 'system'
 }
@@ -92,6 +116,9 @@ export function validateSettingValue(
       return INVALID
     case 'currency':
       return raw === 'CAD' || raw === 'EUR' || raw === 'USD' || raw === 'GBP' || raw === 'CHF' ? raw : INVALID
+    case 'usdToCurrencyRate':
+      if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0.01 && raw <= 1000) return raw
+      return INVALID
     case 'replacedToolName': {
       if (raw === null) return null
       if (typeof raw !== 'string') return INVALID
@@ -107,6 +134,15 @@ export function validateSettingValue(
     case 'dailyTokenBudgetPerSeat':
       if (raw === null) return null
       if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 0 && raw <= 50_000_000) return raw
+      return INVALID
+    case 'targetAdoptionPct':
+      if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 1 && raw <= 100) return raw
+      return INVALID
+    case 'targetHabitualPct':
+      if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 1 && raw <= 100) return raw
+      return INVALID
+    case 'dormantThresholdDays':
+      if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 7 && raw <= 90) return raw
       return INVALID
     case 'density':
       return raw === 'comfortable' || raw === 'compact' ? raw : INVALID
@@ -132,16 +168,23 @@ export async function readOperatorSettings(db: D1DatabaseLike | undefined): Prom
   }
   const values: OperatorSettingsValue = { ...DEFAULT_OPERATOR_SETTINGS }
   let settingsVersion = 0
+  let hasExplicitFxRate = false
   for (const row of rows) {
     if (!(SETTINGS_KEYS as readonly string[]).includes(row.key)) continue
     try {
       const parsed = JSON.parse(row.value_json) as unknown
       const validated = validateSettingValue(row.key as SettingsKey, parsed)
-      if (validated !== INVALID) (values as unknown as Record<string, unknown>)[row.key] = validated
+      if (validated !== INVALID) {
+        ;(values as unknown as Record<string, unknown>)[row.key] = validated
+        if (row.key === 'usdToCurrencyRate') hasExplicitFxRate = true
+      }
     } catch {
       /* corrupt row: keep the default for this key */
     }
     if (row.updated_at > settingsVersion) settingsVersion = row.updated_at
+  }
+  if (!hasExplicitFxRate) {
+    values.usdToCurrencyRate = defaultFxRate(values.currency)
   }
   return { values, settingsVersion }
 }
@@ -176,7 +219,16 @@ export async function writeOperatorSettingsPatch(
     if (value === INVALID) return { ok: false, error: `invalid ${key}`, field: key }
     ;(validated as Record<string, unknown>)[key] = value
   }
-  for (const key of keysPresent) {
+  const keysToWrite: SettingsKey[] = [...keysPresent]
+  if (keysPresent.includes('currency') && !keysPresent.includes('usdToCurrencyRate')) {
+    const current = await readOperatorSettings(db)
+    const nextCurrency = validated.currency as SettingsCurrency
+    if (nextCurrency !== current.values.currency) {
+      validated.usdToCurrencyRate = defaultFxRate(nextCurrency)
+      keysToWrite.push('usdToCurrencyRate')
+    }
+  }
+  for (const key of keysToWrite) {
     const value = (validated as Record<string, unknown>)[key]
     await db
       .prepare(
@@ -226,7 +278,14 @@ export function registerSettingsRoutes(): void {
       }
       const beforeChanged: Record<string, unknown> = {}
       const afterChanged: Record<string, unknown> = {}
-      for (const key of known) {
+      const auditedKeys: SettingsKey[] = [...known]
+      if (
+        !auditedKeys.includes('usdToCurrencyRate') &&
+        result.values.usdToCurrencyRate !== before.values.usdToCurrencyRate
+      ) {
+        auditedKeys.push('usdToCurrencyRate')
+      }
+      for (const key of auditedKeys) {
         beforeChanged[key] = before.values[key]
         afterChanged[key] = result.values[key]
       }

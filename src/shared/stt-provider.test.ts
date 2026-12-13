@@ -35,7 +35,8 @@ describe('one STT provider enum', () => {
       'cloudflare-nova3',
       'parakeet',
       'whisper',
-      'apple'
+      'apple',
+      'cohere'
     ])
   })
 
@@ -71,9 +72,9 @@ describe('resolvedIdentity', () => {
     expect(sttResolvedIdentity({ provider: 'deepgram-nova3', transport: 'broker-v1', account: null }).model).toBe(
       'nova-3'
     )
-    expect(
-      sttResolvedIdentity({ provider: 'cloudflare-nova3', transport: 'direct-token', account: null }).model
-    ).toBe('@cf/deepgram/nova-3')
+    expect(sttResolvedIdentity({ provider: 'cloudflare-nova3', transport: 'direct-token', account: null }).model).toBe(
+      '@cf/deepgram/nova-3'
+    )
   })
 
   it('rejects a retired provider id', () => {

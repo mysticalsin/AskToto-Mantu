@@ -42,11 +42,11 @@ import {
 } from '../features/dictation'
 import type { InputSessionAuthority } from '../input-session-authority'
 import { auditLog } from '../logger'
-import { startRepeatingTimer } from '../infra/scheduler/repeating-timer'
+import { startReferencedInterval } from '../infra/scheduler/timers'
 import type { ChordWatcherEvent } from './chord-watcher'
 import { createVoiceChordWiring, type VoiceChordWiring } from './chord-wiring'
 import { METIS_PACKAGE_PROFILE } from '@shared/package-profile'
-import { commandSpeechAvailability, createParakeetPresence } from './voice-availability'
+import { commandSpeechAvailability, createCoherePresence, createParakeetPresence } from './voice-availability'
 import { onSpeechBackupUsableChange, speechBackupAvailability } from '../speech-backup-status'
 import { VoiceSession, type VoiceAuditPhase, type VoiceTurnClaim } from './voice-session'
 import { voiceHudStatus } from './voice-hud-status'
@@ -284,7 +284,7 @@ export function createVoiceActionsRuntime(deps: VoiceActionsRuntimeDeps): VoiceA
           voiceArmed = true
           stopKeepAlive()
           let renewals = 0
-          stopKeepAliveTimer = startRepeatingTimer(() => {
+          stopKeepAliveTimer = startReferencedInterval(() => {
             if (renewals >= KEEP_ARM_MAX) {
               stopKeepAlive()
               capture.disarm?.()
@@ -627,12 +627,20 @@ export function createCommandMicAvailability(deps: {
   requireAuth(): boolean
   getSettings(): { enterpriseLive?: Parameters<typeof resolveEnterpriseLiveProfile>[0]; asrEngine: string }
   modelReady(): Promise<boolean>
+  cohereReady?: () => Promise<boolean>
 }): { availability(): CommandMicAvailabilityResult; refreshPresence(): Promise<boolean> } {
   const presence = createParakeetPresence(deps.modelReady)
+  const coherePresence = deps.cohereReady ? createCoherePresence(deps.cohereReady) : null
   // The backup becoming usable (or not) changes what the model probe finds; refresh instead of waiting for a poll.
-  onSpeechBackupUsableChange(() => void presence.refresh())
+  onSpeechBackupUsableChange(() => {
+    void presence.refresh()
+    void coherePresence?.refresh()
+  })
   return {
-    refreshPresence: presence.refresh,
+    refreshPresence: async () => {
+      const [parakeetOk] = await Promise.all([presence.refresh(), coherePresence?.refresh() ?? Promise.resolve(false)])
+      return parakeetOk
+    },
     availability() {
       const settings = deps.getSettings()
       return commandSpeechAvailability({
@@ -643,6 +651,7 @@ export function createCommandMicAvailability(deps: {
         ).ok,
         asrEngine: settings.asrEngine,
         parakeetPresent: presence.get(),
+        coherePresent: coherePresence?.get(),
         parakeetBackup: METIS_PACKAGE_PROFILE === 'lean' ? speechBackupAvailability() : 'not-applicable'
       })
     }

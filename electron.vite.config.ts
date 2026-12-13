@@ -163,7 +163,8 @@ const fullConfig: UserConfig = {
     resolve: {
       alias: {
         '@': resolve(__dirname, 'src/renderer/src'),
-        '@shared': resolve(__dirname, 'src/shared')
+        '@shared': resolve(__dirname, 'src/shared'),
+        '@settings-tabs': resolve(__dirname, 'src/renderer/src/features/settings/settings-tabs-lazy.tsx')
       }
     },
     plugins: [react(), tailwindcss()],

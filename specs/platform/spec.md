@@ -37,6 +37,9 @@ live and how they are protected, what IT can enforce, and which network hosts th
   legacy plaintext settings are read and re-written encrypted.
 - **PLATFORM-FR-6**: When the settings file exists but cannot be read, the system MUST keep a copy of its bytes,
   serve conservative defaults and refuse further settings writes rather than overwrite the only copy.
+  Exception: a legacy V1 (`ATKENC1`) file under the master-key backend, which never probes safeStorage, is kept
+  once in `settings.json.v1-legacy` (never overwritten) and the profile starts fresh; if that copy cannot be made or
+  differs, writes stay refused.
 - **PLATFORM-FR-7**: The master key MUST never be silently regenerated over existing encrypted data. (Windows) In the
   packaged app it is wrapped with DPAPI and bound to the signed-in Windows account; from another account the app fails
   closed and names the credential store. (macOS) In the packaged app it is kept in the login Keychain, falling back to
@@ -55,9 +58,11 @@ live and how they are protected, what IT can enforce, and which network hosts th
 - **PLATFORM-FR-12**: Privileged actions MUST require a signed-in Microsoft (Entra) session when SSO is configured or
   when sign-in is forced (`requireAuth` in managed-config or the environment). A packaged build with no SSO
   configuration MUST wall the app unless the machine-wide policy sets `allowNoSso` (the per-user file cannot).
-  The tenant id MUST be a single-tenant GUID. SSO config ranks: environment, machine-wide managed-config, build-time
-  default (`METIS_SSO_CLIENT_ID`, `METIS_SSO_TENANT_ID`, `METIS_SSO_ALLOWED_DOMAIN` at build; never committed),
-  Keychain, Settings, sticky last-known-good.
+  The tenant id MUST be a single-tenant GUID. The allowed e-mail domain MAY be a comma-separated list
+  (`mantu.com,amaris.com`); an account on any listed domain is accepted, any other is refused. SSO config ranks: environment, machine-wide managed-config, build-time
+  default (`METIS_SSO_CLIENT_ID`, `METIS_SSO_TENANT_ID`, `METIS_SSO_ALLOWED_DOMAIN` at build; Mantu's values are the mac-installer and windows-installer pipelines' run-parameter defaults),
+  Keychain, Settings, sticky last-known-good. A scripted launch with `ASKTOTO_ALLOW_NO_SSO=1` MAY ignore the build-time
+  default only while the Node inspector is live, which the shipped fuses never allow (release-harness copies only).
 - **PLATFORM-FR-13**: Device licensing MUST stay compiled off: no license gate, no activation form and no heartbeat,
   whatever `licenseGateEnabled` a setting or managed-config holds.
 - **PLATFORM-FR-14**: The installed app (Windows NSIS, macOS dmg/zip) MUST check for updates at
@@ -98,12 +103,14 @@ live and how they are protected, what IT can enforce, and which network hosts th
 | PLATFORM-AC-4 | A meeting is live | The user quits and the overlay never acknowledges | The overlay is asked to flush and the app quits at the 12 s ceiling | test `src/main/lifecycle/app-quit-lifecycle.test.ts` |
 | PLATFORM-AC-5 | Context documents and profile are saved | The settings file is read from disk | Neither appears as plaintext | test `src/main/store.test.ts` |
 | PLATFORM-AC-6 | The settings file exists but cannot be read | A settings write is attempted | The write fails closed and saved overrides are not erased | test `src/main/settings-persistence.mqa.test.ts` |
+| PLATFORM-AC-6b | A legacy V1 settings file and the master-key backend | A settings write is attempted | Its bytes are kept in `settings.json.v1-legacy` and the write succeeds; a different kept copy keeps writes refused | test `src/main/store.test.ts` |
 | PLATFORM-AC-7 (Windows) | A DPAPI-wrapped profile opened from a different Windows account | A settings write is attempted | It is refused; key and ciphertext stay byte-intact | test `src/main/windows-keystore-dpapi.test.ts` |
 | PLATFORM-AC-8 | A custom, Cloudflare or Dust key is stored | The overlay sends a different base URL | That provider's credential is disconnected | test `src/main/settings/settings-set-guards.test.ts` |
 | PLATFORM-AC-9 | Any state | The overlay sends `meetingsFolder` or `licenseServerUrl` | Those keys are dropped; other keys in the patch apply | test `src/main/settings/settings-set-guards.test.ts` |
 | PLATFORM-AC-10 | Managed-config locks a key | The user changes that key | The change is dropped | test `src/main/store.test.ts` |
 | PLATFORM-AC-11 (Windows) | A standard user planted the machine managed-config | The app reads policy | The file is not trusted | test `src/main/win-security.test.ts` |
 | PLATFORM-AC-12 | Packaged build, no SSO config, `allowNoSso` only in the per-user file | A privileged action is requested | It is blocked and the sign-in wall shows | test `src/main/auth.no-sso-packaged.test.ts` |
+| PLATFORM-AC-12b | Allowed domain `mantu.com,amaris.com` | A `@amaris.com` account signs in | It is accepted; a `@gmail.com` account is refused | test `src/main/auth-allowed-domains.test.ts` |
 | PLATFORM-AC-13 | Managed-config sets `requireAuth: true`, SSO unconfigured | The user is signed out | Privileged actions are refused | test `src/main/auth.test.ts` |
 | PLATFORM-AC-14 | Enforcement off | Checked | constant false; example omits the key | drift |
 | PLATFORM-AC-15 | A Store (APPX) package or an admin-frozen fleet | The user checks for updates | The release feed is never contacted | test `src/main/updater.test.ts` |
@@ -113,6 +120,7 @@ live and how they are protected, what IT can enforce, and which network hosts th
 | PLATFORM-AC-19 | An `egressAllowlist` is set | A request goes to an unlisted host, directly or via redirect | It fails like a dead network before that host is contacted | test `src/main/net/egress-guard.test.ts` |
 | PLATFORM-AC-20 | Dictation is running | Focus moves to another app before insertion | Insertion is refused and the draft is kept | test `src/main/features/desktop-contract/dictation-target-guard.test.ts` |
 | PLATFORM-AC-21 | A build set the `METIS_SSO_*` triple, no runtime SSO source | SSO config is resolved | The build-time triple is used; env or machine policy override it; Keychain and Settings do not | test `src/main/auth-config.embedded.test.ts` |
+| PLATFORM-AC-22 | A build set the `METIS_SSO_*` triple and the process has `ASKTOTO_ALLOW_NO_SSO=1` | SSO config is resolved | The triple is ignored only while the Node inspector is live (the release-harness copy); a shipped seat, inspector off, keeps it | test `src/main/auth-config.embedded.test.ts` |
 
 ## Out of scope
 

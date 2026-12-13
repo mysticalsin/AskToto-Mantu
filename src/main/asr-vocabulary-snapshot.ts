@@ -13,7 +13,7 @@ import {
   subscribeDictationDictionaryWrites,
   subscribeDictationKeyDown
 } from './features/dictation/dictation-dictionary'
-import { scheduleStdioDescendantTick } from './infra/scheduler/stdio-descendant-poll'
+import { scheduleTimeout } from './infra/scheduler/timers'
 import { getSettings } from './store'
 
 const REFRESH_MS = 60_000
@@ -58,7 +58,7 @@ function defaultDeps(): AsrVocabularySnapshotDeps {
   return {
     resolve: () => resolveAsrVocabulary(),
     now: () => Date.now(),
-    schedule: (run) => scheduleStdioDescendantTick(run, REFRESH_MS),
+    schedule: (run) => scheduleTimeout(run, REFRESH_MS),
     brainGeneration: safeBrainGeneration,
     dictionaryGeneration: () => dictationDictionaryWriteGeneration(),
     signedIn: () => {
@@ -148,27 +148,27 @@ function run(): Promise<string[] | null> {
     pending = Promise.reject(new Error('vocabulary unread'))
   }
   return pending.then(
-      (raw) => {
-        if (!installed) return []
-        const terms = normalizeAsrVocabulary(Array.isArray(raw) ? raw : [])
-        if (stamp() !== stampAtStart) return null
-        cache = { stamp: stampAtStart, terms }
-        return terms
-      },
-      () => {
-        if (!installed) return []
-        const current = stamp()
-        // A closed gate must not keep names gathered while the person was signed in.
-        if (gateClosed()) {
-          const empty: string[] = []
-          cache = { stamp: current, terms: empty }
-          return empty
-        }
-        const kept = cache?.terms ?? []
-        cache = { stamp: current, terms: kept }
-        return kept
+    (raw) => {
+      if (!installed) return []
+      const terms = normalizeAsrVocabulary(Array.isArray(raw) ? raw : [])
+      if (stamp() !== stampAtStart) return null
+      cache = { stamp: stampAtStart, terms }
+      return terms
+    },
+    () => {
+      if (!installed) return []
+      const current = stamp()
+      // A closed gate must not keep names gathered while the person was signed in.
+      if (gateClosed()) {
+        const empty: string[] = []
+        cache = { stamp: current, terms: empty }
+        return empty
       }
-    )
+      const kept = cache?.terms ?? []
+      cache = { stamp: current, terms: kept }
+      return kept
+    }
+  )
 }
 
 function startFlight(attempt = 0): Promise<string[]> {

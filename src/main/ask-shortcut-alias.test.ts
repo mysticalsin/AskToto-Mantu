@@ -3,12 +3,14 @@ import { isSafeAccelerator } from '@shared/accelerator'
 import { ASK_FROM_COMMAND_ACCELERATOR, bindAskAlias } from './ask-shortcut-alias'
 import { shortcutClaimKey } from './shortcut-claim-key'
 
-function bind(over: {
-  accel?: string
-  claimed?: Map<string, string>
-  register?: (accel: string, fn: () => void) => boolean
-  claimKey?: (accel: string) => string
-} = {}): {
+function bind(
+  over: {
+    accel?: string
+    claimed?: Map<string, string>
+    register?: (accel: string, fn: () => void) => boolean
+    claimKey?: (accel: string) => string
+  } = {}
+): {
   failures: { action: string; accel: string }[]
   warns: string[]
   registered: Array<[string, () => void]>
@@ -22,10 +24,12 @@ function bind(over: {
   const sendAsk = vi.fn()
   bindAskAlias(
     {
-      register: over.register ?? ((accel, fn) => {
-        registered.push([accel, fn])
-        return true
-      })
+      register:
+        over.register ??
+        ((accel, fn) => {
+          registered.push([accel, fn])
+          return true
+        })
     },
     claimed,
     failures,
@@ -110,8 +114,8 @@ describe('Ask alias for the retired command hotkey', () => {
     }
     try {
       set('win32')
-      expect(shortcutClaimKey('CommandOrControl+Shift+M')).toBe('CommandOrControl+Shift+M')
-      expect(shortcutClaimKey('Ctrl+Shift+M')).toBe('Ctrl+Shift+M')
+      expect(shortcutClaimKey('CommandOrControl+Shift+M')).toBe('control+m+shift')
+      expect(shortcutClaimKey('Ctrl+Shift+M')).toBe('control+m+shift')
       set('darwin')
       const mac = shortcutClaimKey('CommandOrControl+Shift+M')
       expect(mac).toBe(shortcutClaimKey('Cmd+Shift+M'))

@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest'
 import type { StdioSpawn } from '../custom-mcp'
 import { connectCustomMcp, stopLocalProgram, type CustomConnectDeps } from './connect'
 import { readSavedBrainConnection } from './read-live'
-import { crash, scriptedChild } from './local-program.fixtures'
+import { crash, scriptedChild } from '../../../test-helpers/local-program.fixtures'
 
 const NOW = Date.UTC(2026, 10, 29, 18, 5)
 const A = 'aabbccddeeff0011'

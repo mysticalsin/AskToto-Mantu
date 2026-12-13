@@ -4,6 +4,7 @@ import { PRIVATE_EVENT_DETAIL_KINDS } from './privacy'
 import { applyPulse, isSessionStale, type SessionRow as SessionState } from './sessions'
 import type {
   AskRow,
+  AskSummaryBucketRow,
   AuditQueryOpts,
   AuditRow,
   EnrollSlotResult,
@@ -537,6 +538,105 @@ export function d1Store(db: D1DatabaseLike): OperatorStore {
         return r.results
       }
       const r = await db.prepare('SELECT * FROM asks ORDER BY ts DESC LIMIT ?').bind(limit).all<AskRow>()
+      return r.results
+    },
+    async countAsks(since) {
+      const row =
+        since != null
+          ? await db.prepare('SELECT COUNT(*) AS n FROM asks WHERE ts >= ?').bind(since).first<{ n: number }>()
+          : await db.prepare('SELECT COUNT(*) AS n FROM asks').first<{ n: number }>()
+      return Number(row?.n ?? 0)
+    },
+    async listAsksUncapped(since, maxRows = 50_000) {
+      const countRow =
+        since != null
+          ? await db.prepare('SELECT COUNT(*) AS n FROM asks WHERE ts >= ?').bind(since).first<{ n: number }>()
+          : await db.prepare('SELECT COUNT(*) AS n FROM asks').first<{ n: number }>()
+      const totalCount = Number(countRow?.n ?? 0)
+      if (totalCount === 0) return { rows: [], totalCount: 0, truncated: false }
+
+      const pageSize = Math.min(10_000, maxRows)
+      const colsFull =
+        'id, device_id, ts, mode, skill_id, skill_version, provider, model, ttft_ms, total_ms, ' +
+        'input_tokens, output_tokens, cache_read, cache_write, cache_uncached, cache_status, cache_ttl, ' +
+        'outcome, rating, NULL AS prompt_cipher, NULL AS prompt_iv, NULL AS preview, question_type, path_tag'
+      const colsLegacy =
+        'id, device_id, ts, mode, skill_id, skill_version, provider, model, ttft_ms, total_ms, ' +
+        'input_tokens, output_tokens, cache_read, cache_write, cache_uncached, cache_status, cache_ttl, ' +
+        'outcome, rating, NULL AS prompt_cipher, NULL AS prompt_iv, NULL AS preview, NULL AS question_type, NULL AS path_tag'
+
+      let cols = colsFull
+      const rows: AskRow[] = []
+      let cursorTs: number | null = null
+      let cursorId: string | null = null
+
+      while (rows.length < maxRows) {
+        const remaining = maxRows - rows.length
+        const batchLimit = Math.min(pageSize, remaining)
+        const where: string[] = []
+        const args: unknown[] = []
+        if (since != null) {
+          where.push('ts >= ?')
+          args.push(since)
+        }
+        if (cursorTs != null && cursorId != null) {
+          where.push('(ts < ? OR (ts = ? AND id < ?))')
+          args.push(cursorTs, cursorTs, cursorId)
+        }
+        const buildSql = (c: string) =>
+          `SELECT ${c} FROM asks ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY ts DESC, id DESC LIMIT ?`
+        let batch: AskRow[]
+        try {
+          const r = await db
+            .prepare(buildSql(cols))
+            .bind(...args, batchLimit)
+            .all<AskRow>()
+          batch = r.results
+        } catch (e) {
+          if (cols === colsFull && (isMissingColumnError(e, 'question_type') || isMissingColumnError(e, 'path_tag'))) {
+            cols = colsLegacy
+            const r = await db
+              .prepare(buildSql(cols))
+              .bind(...args, batchLimit)
+              .all<AskRow>()
+            batch = r.results
+          } else {
+            throw e
+          }
+        }
+        if (!batch.length) break
+        rows.push(...batch)
+        if (batch.length < batchLimit) break
+        const last = batch[batch.length - 1]
+        cursorTs = last.ts
+        cursorId = last.id
+      }
+      return { rows, totalCount, truncated: totalCount > rows.length }
+    },
+    async summarizeAsksInWindow(since) {
+      const where = since != null ? 'WHERE ts >= ?' : ''
+      const sql = `SELECT
+        (CAST(ts / 86400000 AS INTEGER) * 86400000) AS day_ts,
+        COALESCE(NULLIF(provider, ''), 'unknown') AS provider,
+        COALESCE(NULLIF(model, ''), 'unknown') AS model,
+        device_id,
+        COUNT(*) AS asks,
+        SUM(CASE WHEN outcome = 'answered' THEN 1 ELSE 0 END) AS answered,
+        SUM(CASE WHEN outcome = 'error' THEN 1 ELSE 0 END) AS errors,
+        SUM(CASE WHEN rating IN ('up', 'down') THEN 1 ELSE 0 END) AS rated,
+        SUM(CASE WHEN rating = 'up' THEN 1 ELSE 0 END) AS thumbs_up,
+        SUM(COALESCE(input_tokens, 0)) AS input_tokens,
+        SUM(COALESCE(output_tokens, 0)) AS output_tokens,
+        SUM(COALESCE(cache_read, 0)) AS cache_read,
+        SUM(COALESCE(cache_write, 0)) AS cache_write,
+        SUM(COALESCE(cache_uncached, 0)) AS cache_uncached,
+        SUM(CASE WHEN input_tokens IS NOT NULL OR output_tokens IS NOT NULL OR cache_read IS NOT NULL OR cache_write IS NOT NULL OR cache_uncached IS NOT NULL THEN 1 ELSE 0 END) AS with_tokens,
+        SUM(CASE WHEN input_tokens IS NULL AND output_tokens IS NULL AND cache_read IS NULL AND cache_write IS NULL AND cache_uncached IS NULL THEN 1 ELSE 0 END) AS missing_tokens
+      FROM asks ${where}
+      GROUP BY day_ts, provider, model, device_id`
+      const stmt = db.prepare(sql)
+      const r =
+        since != null ? await stmt.bind(since).all<AskSummaryBucketRow>() : await stmt.all<AskSummaryBucketRow>()
       return r.results
     },
     async sumSeatManagedTokensSince(deviceId, since) {

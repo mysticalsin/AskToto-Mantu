@@ -33,16 +33,12 @@ export const DEFAULT_ENTERPRISE_LIVE_PROFILE: EnterpriseLiveProfile = {
 }
 
 /** Parse a partial managed-config / settings blob into a validated profile. */
-export function resolveEnterpriseLiveProfile(
-  raw: unknown
-): EnterpriseLiveProfile {
+export function resolveEnterpriseLiveProfile(raw: unknown): EnterpriseLiveProfile {
   if (!raw || typeof raw !== 'object') return { ...DEFAULT_ENTERPRISE_LIVE_PROFILE }
   const o = raw as Record<string, unknown>
   // Accept either nested `enterpriseLive: {...}` or flat managed-config keys.
   const nested =
-    o.enterpriseLive && typeof o.enterpriseLive === 'object'
-      ? (o.enterpriseLive as Record<string, unknown>)
-      : o
+    o.enterpriseLive && typeof o.enterpriseLive === 'object' ? (o.enterpriseLive as Record<string, unknown>) : o
   const parsed = EnterpriseLiveProfileSchema.safeParse({
     managed: nested.managed ?? nested.enterpriseLiveManaged,
     inferenceMode: nested.inferenceMode ?? nested.enterpriseLiveInferenceMode,
@@ -65,7 +61,7 @@ export function isSummaryOnlyProfile(profile: EnterpriseLiveProfile): boolean {
  * Local ASR engines that must not boot / must not be used as fallback under CLOUD_ONLY.
  * 'cloud' is the managed adapter id (not a Settings asrEngine enum value today).
  */
-export const LOCAL_ASR_ENGINES = ['whisper', 'parakeet', 'apple'] as const
+export const LOCAL_ASR_ENGINES = ['whisper', 'parakeet', 'apple', 'cohere'] as const
 export type LocalAsrEngine = (typeof LOCAL_ASR_ENGINES)[number]
 
 export function isLocalAsrEngine(engine: string | undefined | null): engine is LocalAsrEngine {
