@@ -3,7 +3,7 @@
  * and never written to the repo. Do not add a PEM block to git.
  */
 import { createHash, createPrivateKey, generateKeyPairSync, sign } from 'node:crypto'
-import type { OperatorSkillPack } from '../main/operator-skill-verify'
+import type { OperatorSkillPack } from './operator-skill-verify'
 
 export function generateOperatorTestKeypair(): { privateKeyPem: string; publicKeyRaw: string } {
   const pair = generateKeyPairSync('ed25519')

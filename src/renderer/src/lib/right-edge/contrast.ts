@@ -1,5 +1,5 @@
 /**
- * right-edge-contrast.ts - WCAG 2.2 contrast for the right-edge surfaces (M2-0202, spec v3 §8, §13): the layout tests
+ * contrast.ts — WCAG 2.2 contrast for the right-edge surfaces (M2-0202, spec v3 §8, §13): the layout tests
  * judge every text sample of a rendered surface with it, against the colours the browser computed.
  *
  * Invariants: colours are sRGB [r, g, b] in 0-255 with an optional alpha in 0-1; a translucent layer is

@@ -2,7 +2,9 @@
   "FF-01": {
     "src/main/features/meetings/session-closure.test.ts": 1,
     "src/main/wave5-m4-fixes.bugprop.test.ts": 1,
+    "src/renderer/src/components/CloudSpeechConsentDialog.forge.test.ts": 1,
     "src/renderer/src/lib/consent-grant-steps.test.ts": 1,
+    "src/renderer/src/lib/consent-session.test.ts": 1,
     "src/renderer/src/lib/liquid-island-morph.test.ts": 1,
     "src/renderer/src/lib/onboarding-coach-advance.browser.test.ts": 1,
     "src/renderer/src/lib/onboarding-kinetic-grid.test.ts": 1,
@@ -20,7 +22,12 @@
     "src/main/infra/observability/projection.ts": 1,
     "src/shared/speech-hardware-tier.ts": 1
   },
-  "FF-03": {},
+  "FF-03": {
+    "src/main/features/brain-connections/local-program.fixtures.ts": 1,
+    "src/main/features/components/speech-pack/packaged-verifier-harness.ts": 1,
+    "src/main/operator-test-keypair.ts": 1,
+    "src/renderer/src/lib/right-edge/contrast.ts": 1
+  },
   "FF-04": {
     "src/main/auth.ts": 924,
     "src/main/brain/agenda-memory.ts": 1058,
