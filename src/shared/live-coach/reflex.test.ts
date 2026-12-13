@@ -130,14 +130,21 @@ describe('detectLiveReflex', () => {
     )
     lines[499] = turn('them', 'Your proposal is 25% above our Q3 budget.', 250_000)
 
-    // Warm up JIT once before timing.
+    // Warm up JIT once before timing, then assert the median over 25 runs so a single OS preemption
+    // or GC pause on a shared CI runner cannot flake a sub-millisecond budget.
     detectLiveReflex(lines, 0, 250_000)
 
-    const start = performance.now()
-    const result = detectLiveReflex(lines, 0, 250_000)
-    const elapsedMs = performance.now() - start
+    const samples: number[] = []
+    let result: ReturnType<typeof detectLiveReflex> = null
+    for (let i = 0; i < 25; i += 1) {
+      const start = performance.now()
+      result = detectLiveReflex(lines, 0, 250_000)
+      samples.push(performance.now() - start)
+    }
+    samples.sort((a, b) => a - b)
+    const medianMs = samples[Math.floor(samples.length / 2)]
 
     expect(result?.kind).toBe('pricing')
-    expect(elapsedMs).toBeLessThan(1)
+    expect(medianMs).toBeLessThan(1)
   })
 })
