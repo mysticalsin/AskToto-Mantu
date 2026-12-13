@@ -42,4 +42,20 @@ describe('SSO foreground browser handoff', () => {
     handoff.restoreOverlay()
     expect(setAlwaysOnTop).not.toHaveBeenCalled()
   })
+
+  it('does not re-pin an unpinned full-screen onboarding or SSO stage at screen-saver level on restore', () => {
+    const order: string[] = []
+    const win: SsoOverlayWindow = {
+      isDestroyed: () => false,
+      isAlwaysOnTop: () => false,
+      setAlwaysOnTop: vi.fn((flag, level) => order.push(`aot:${flag}:${level ?? ''}`)),
+      blur: vi.fn(() => order.push('blur')),
+      show: vi.fn(() => order.push('show')),
+      focus: vi.fn(() => order.push('focus'))
+    }
+    const handoff = createSsoOverlayHandoff(() => win, 0)
+    handoff.beforeOpenBrowser()
+    handoff.restoreOverlay()
+    expect(order).toEqual(['blur', 'show', 'focus'])
+  })
 })

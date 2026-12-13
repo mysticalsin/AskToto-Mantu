@@ -19,8 +19,8 @@ export const MONID_PREP_IPC = {
 
 export const MONID_MAX_ATTENDEES_PER_MEETING = 3
 export const MONID_CACHE_TTL_MS = 24 * 60 * 60_000
-export const MONID_REQUEST_TIMEOUT_MS = 12_000
-export const MONID_PREBRIEF_TIMEOUT_MS = 5_000
+export const MONID_REQUEST_TIMEOUT_MS = 25_000
+export const MONID_PREBRIEF_TIMEOUT_MS = 18_000
 
 export const MonidSaveKeyPayloadSchema = z
   .object({

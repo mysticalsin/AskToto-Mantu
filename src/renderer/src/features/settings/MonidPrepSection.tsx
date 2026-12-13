@@ -18,6 +18,7 @@ export function MonidPrepSection({
   const [apiKeyInput, setApiKeyInput] = useState('')
   const [savingKey, setSavingKey] = useState(false)
   const [vaultFolder, setVaultFolder] = useState(settings.monidVaultSyncFolder ?? '')
+  const [pathSaved, setPathSaved] = useState(false)
 
   const [testName, setTestName] = useState('')
   const [testCompany, setTestCompany] = useState('')
@@ -115,7 +116,7 @@ export function MonidPrepSection({
               <span className="text-[color:var(--cl-muted-foreground)]">({status.workspaceName})</span>
             )}
             {status?.balanceUsd != null && (
-              <span className="rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)] tabular-nums">
+              <span className="rounded-full border border-[var(--cl-primary)]/35 bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-foreground)] tabular-nums">
                 Balance ${status.balanceUsd.toFixed(4)}
               </span>
             )}
@@ -200,10 +201,14 @@ export function MonidPrepSection({
             />
             <button
               type="button"
-              onClick={() => void patch({ monidVaultSyncFolder: vaultFolder.trim() })}
+              onClick={() => {
+                void patch({ monidVaultSyncFolder: vaultFolder.trim() })
+                setPathSaved(true)
+                window.setTimeout(() => setPathSaved(false), 2500)
+              }}
               className="no-drag cl-focus rounded-full border border-[color:var(--cl-border)] px-3 py-1 text-[12px] font-medium text-[color:var(--cl-foreground)] hover:bg-[color:var(--cl-muted)]"
             >
-              Save path
+              {pathSaved ? 'Path saved' : 'Save path'}
             </button>
           </div>
           <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">
@@ -263,7 +268,7 @@ export function MonidPrepSection({
                 className="no-drag cl-focus inline-flex items-center gap-1 rounded-full border border-[color:var(--cl-border)] px-3 py-1 text-[12px] font-medium text-[color:var(--cl-foreground)] hover:bg-[color:var(--cl-muted)] disabled:opacity-50"
               >
                 <Save size={12} aria-hidden="true" />
-                {syncing ? 'Saving...' : 'Save to Second Brain'}
+                {syncing ? 'Saving...' : syncResult?.ok ? 'Saved to Second Brain' : 'Save to Second Brain'}
               </button>
             )}
           </div>
@@ -284,7 +289,7 @@ export function MonidPrepSection({
                       <Users size={12} aria-hidden="true" />
                       <span className="font-semibold text-[color:var(--cl-foreground)]">{person.name}</span>
                       {person.seniority && (
-                        <span className="rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] text-[color:var(--cl-primary)]">
+                        <span className="rounded-full border border-[var(--cl-primary)]/35 bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-foreground)]">
                           {person.seniority}
                         </span>
                       )}
@@ -293,7 +298,7 @@ export function MonidPrepSection({
                           href={liHref}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-0.5 text-[11px] text-[color:var(--cl-primary)] hover:underline"
+                          className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[color:var(--color-accent-text)] hover:underline"
                         >
                           LinkedIn <ExternalLink size={10} aria-hidden="true" />
                         </a>
@@ -351,7 +356,14 @@ export function MonidPrepSection({
           {syncResult && (
             <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">
               {syncResult.ok
-                ? `Saved to Second Brain (${syncResult.foundationPeoplePaths.length} Brain profile${syncResult.foundationPeoplePaths.length === 1 ? '' : 's'}${syncResult.vaultNotePath ? ' + Obsidian vault note' : ''}).`
+                ? `Saved to Second Brain (${[
+                    syncResult.foundationPeoplePaths.length > 0
+                      ? `${syncResult.foundationPeoplePaths.length} Brain profile${syncResult.foundationPeoplePaths.length === 1 ? '' : 's'}`
+                      : '',
+                    syncResult.vaultNotePath ? 'Obsidian vault note' : ''
+                  ]
+                    .filter(Boolean)
+                    .join(' + ')}).`
                 : (syncResult.error ?? 'Second Brain sync skipped.')}
             </p>
           )}

@@ -8,6 +8,8 @@ export interface MonidClientDeps {
   egressAllowed?: (host: string) => boolean
   timeoutMs?: number
   sleep?: (ms: number) => Promise<void>
+  /** Test-only loopback override (http://127.0.0.1:<port>). Ignored for any non-loopback origin. */
+  baseUrl?: string
 }
 
 export interface MonidRunInput {
@@ -75,9 +77,11 @@ export function createMonidClient(deps: MonidClientDeps) {
   const fetchFn: MonidFetchLike = deps.fetchFn ?? ((url, init) => fetch(url, init))
   const timeoutMs = deps.timeoutMs ?? MONID_REQUEST_TIMEOUT_MS
   const sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
+  const isLoopbackBase = typeof deps.baseUrl === 'string' && /^http:\/\/127\.0\.0\.1:\d+$/.test(deps.baseUrl)
+  const apiBase = isLoopbackBase ? deps.baseUrl! : MONID_API_BASE
 
   function assertAllowed(): { ok: true; key: string } | { ok: false; error: string } {
-    if (deps.egressAllowed && !deps.egressAllowed(MONID_API_HOST)) {
+    if (!isLoopbackBase && deps.egressAllowed && !deps.egressAllowed(MONID_API_HOST)) {
       return { ok: false, error: 'Network egress policy blocks api.monid.ai.' }
     }
     const key = deps.apiKey().trim()
@@ -103,7 +107,7 @@ export function createMonidClient(deps: MonidClientDeps) {
       parentSignal.addEventListener('abort', onParentAbort, { once: true })
     }
     try {
-      const res = await fetchFn(`${MONID_API_BASE}${path}`, {
+      const res = await fetchFn(`${apiBase}${path}`, {
         method,
         headers: {
           Authorization: `Bearer ${key}`,

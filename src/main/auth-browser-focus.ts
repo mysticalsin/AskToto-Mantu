@@ -12,6 +12,7 @@
 
 export interface SsoOverlayWindow {
   isDestroyed(): boolean
+  isAlwaysOnTop?(): boolean
   setAlwaysOnTop(flag: boolean, level?: 'screen-saver' | 'floating' | 'normal', relativeLevel?: number): void
   blur(): void
   show(): void
@@ -32,13 +33,15 @@ export function createSsoOverlayHandoff(
   relativeLevel = 0
 ): SsoBrowserHandoff {
   let yielded = false
+  let wasPinned = true
   return {
     beforeOpenBrowser() {
       const w = getWindow()
       if (!w || w.isDestroyed()) return
       yielded = true
       try {
-        w.setAlwaysOnTop(false)
+        wasPinned = typeof w.isAlwaysOnTop === 'function' ? w.isAlwaysOnTop() : true
+        if (wasPinned) w.setAlwaysOnTop(false)
         w.blur()
       } catch {
         /* best-effort window handoff */
@@ -50,7 +53,7 @@ export function createSsoOverlayHandoff(
       const w = getWindow()
       if (!w || w.isDestroyed()) return
       try {
-        w.setAlwaysOnTop(true, 'screen-saver', relativeLevel)
+        if (wasPinned) w.setAlwaysOnTop(true, 'screen-saver', relativeLevel)
         w.show()
         w.focus()
       } catch {

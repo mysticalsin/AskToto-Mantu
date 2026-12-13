@@ -1,4 +1,4 @@
-import type { IpcMain } from 'electron'
+import { app, type IpcMain } from 'electron'
 import type { Settings } from '@shared/ipc'
 import { classifyExternalMeeting } from '@shared/mantu-domains'
 import type { MonidMeetingPrepResult } from '@shared/monid-prep'
@@ -33,10 +33,17 @@ function readMonidKey(): string {
  * T-5m external pre-brief enricher. Returns a reset handle for auth/owner sign-out cleanup.
  */
 export function bootstrapMonidPrep(deps: MonidPrepWiringDeps): { reset: () => void } {
+  const testBase =
+    !app?.isPackaged &&
+    Boolean(process.env.ASKTOTO_USERDATA) &&
+    /^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.METIS_MONID_TEST_BASE ?? '')
+      ? process.env.METIS_MONID_TEST_BASE
+      : undefined
   const client = createMonidClient({
     apiKey: readMonidKey,
     fetchFn: (url, init) => fetch(url, init),
-    egressAllowed: (host) => hostAllowed(host, getEgressAllowlist())
+    egressAllowed: (host) => hostAllowed(host, getEgressAllowlist()),
+    ...(testBase ? { baseUrl: testBase } : {})
   })
   const prep = createMonidPrepService({ client })
 
