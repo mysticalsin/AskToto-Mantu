@@ -62,7 +62,10 @@ function code(block: string): string {
 // auth.test.ts and index-audit-fixes.contract.test.ts), so the renderer half below completes it.
 describe('MQA-066 — Settings is reachable from behind the sign-in wall', () => {
   it('puts a resolved SSO sign-in gate before onboarding so blocked settings writes cannot masquerade as completion', () => {
-    const sso = sourceIndexOf(source, '// Azure AD gate — after the tour, blocks the app when SSO is configured OR enforced')
+    const sso = sourceIndexOf(
+      source,
+      '// Azure AD gate — after the tour, blocks the app when SSO is configured OR enforced'
+    )
     const onboarding = sourceIndexOf(source, '// Onboarding gate FIRST')
     expect(sso).toBeGreaterThan(-1)
     expect(onboarding).toBeGreaterThan(-1)
@@ -72,7 +75,7 @@ describe('MQA-066 — Settings is reachable from behind the sign-in wall', () =>
   it('renders Settings in place of the wall, the way the onboarding gate already does', () => {
     const wall = blockBetween(
       '// Azure AD gate — after the tour, blocks the app when SSO is configured OR enforced',
-      'const panelOpen = (body != null && !collapsed)'
+      'const panelOpen = body != null && !collapsed'
     )
     expect(code(wall)).toMatch(/if \(view === 'settings'\) \{/)
     expect(code(wall)).toMatch(/\{settingsBody\}/)
@@ -83,7 +86,7 @@ describe('MQA-066 — Settings is reachable from behind the sign-in wall', () =>
   it('hands the wall a route to the screen its own remedy names', () => {
     const wall = blockBetween(
       '// Azure AD gate — after the tour, blocks the app when SSO is configured OR enforced',
-      'const panelOpen = (body != null && !collapsed)'
+      'const panelOpen = body != null && !collapsed'
     )
     // Meetings, not Account: the Entra client/tenant/domain fields live on the Meetings tab (Calendar merged
     // into it), and there is no Account tab at all — the old copy pointed at a screen that does not exist.
@@ -228,9 +231,7 @@ describe('MQA-099 — the double-capture guard is armed, not just cleared', () =
   })
 
   it('drops `capturing` from the callback deps so the guard cannot go stale', () => {
-    expect(source).toMatch(
-      sourceSnippet('[ask.run, requireProvider, settings?.backgroundScreenContext, listen]')
-    )
+    expect(source).toMatch(sourceSnippet('[ask.run, requireProvider, settings?.backgroundScreenContext, listen]'))
   })
 })
 

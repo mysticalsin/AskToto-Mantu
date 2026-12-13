@@ -186,8 +186,8 @@ describe('ASR engine fallback and fresh-setup contracts', () => {
     expect(app).toContain("import { listenOperatorGateNotice, resolveListenEngine } from './lib/listen-startup-policy'")
     const listenPath = 'src/renderer/src/lib/listen.ts'
     const listen = read(listenPath)
-    expect(listen).toMatch(/useRef<'whisper' \| 'parakeet' \| 'apple' \| 'cloud'>\('parakeet'\)/)
-    expect(listen).toMatch(/engine: 'whisper' \| 'parakeet' \| 'apple' \| 'cloud' = 'parakeet'/)
+    expect(listen).toMatch(/useRef<'whisper' \| 'parakeet' \| 'apple' \| 'cohere' \| 'cloud'>\('parakeet'\)/)
+    expect(listen).toMatch(/engine: 'whisper' \| 'parakeet' \| 'apple' \| 'cohere' \| 'cloud' = 'parakeet'/)
     const policyPath = 'src/renderer/src/lib/listen-startup-policy.ts'
     findAppEngineBinding(appPath, app, policyPath, read(policyPath))
   })

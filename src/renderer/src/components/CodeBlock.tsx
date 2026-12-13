@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 // Curated, fine-grained shiki: only the languages below ship, instead of the full ~200-grammar bundle
 // that `codeToHtml` from 'shiki' pulls in (which code-split into wolfram/emacs-lisp/cpp megachunks).
 import { createHighlighterCore, type HighlighterCore } from 'shiki/core'
-import { createOnigurumaEngine } from 'shiki/engine/oniguruma'
+import { createJavaScriptRegexEngine } from 'shiki/engine/javascript'
 import githubDark from 'shiki/themes/github-dark.mjs'
 import { Copy, Check, WrapText } from 'lucide-react'
 import { sanitizeShikiHtml } from '@shared/sanitize-html'
@@ -12,11 +12,35 @@ import { sanitizeShikiHtml } from '@shared/sanitize-html'
 // (c/cpp/csharp/ruby/php/swift/kotlin/scala/toml) are dropped — they render as plain text, trimming the
 // shipped grammar chunks (incl. the ~637KB cpp chunk).
 const ALIAS: Record<string, string> = {
-  ts: 'typescript', typescript: 'typescript', tsx: 'tsx', js: 'javascript', javascript: 'javascript',
-  jsx: 'jsx', json: 'json', python: 'python', py: 'python', bash: 'bash', sh: 'bash', shell: 'bash',
-  shellscript: 'bash', zsh: 'bash', html: 'html', xml: 'html', css: 'css', go: 'go', golang: 'go',
-  rust: 'rust', rs: 'rust', java: 'java', sql: 'sql', yaml: 'yaml', yml: 'yaml',
-  markdown: 'markdown', md: 'markdown', diff: 'diff', patch: 'diff'
+  ts: 'typescript',
+  typescript: 'typescript',
+  tsx: 'tsx',
+  js: 'javascript',
+  javascript: 'javascript',
+  jsx: 'jsx',
+  json: 'json',
+  python: 'python',
+  py: 'python',
+  bash: 'bash',
+  sh: 'bash',
+  shell: 'bash',
+  shellscript: 'bash',
+  zsh: 'bash',
+  html: 'html',
+  xml: 'html',
+  css: 'css',
+  go: 'go',
+  golang: 'go',
+  rust: 'rust',
+  rs: 'rust',
+  java: 'java',
+  sql: 'sql',
+  yaml: 'yaml',
+  yml: 'yaml',
+  markdown: 'markdown',
+  md: 'markdown',
+  diff: 'diff',
+  patch: 'diff'
 }
 const norm = (l: string): string => ALIAS[(l || '').toLowerCase()] || 'text'
 
@@ -46,7 +70,7 @@ function highlighter(): Promise<HighlighterCore> {
         import('shiki/langs/markdown.mjs'),
         import('shiki/langs/diff.mjs')
       ],
-      engine: createOnigurumaEngine(import('shiki/wasm'))
+      engine: createJavaScriptRegexEngine({ forgiving: true })
     })
   }
   return hlPromise
@@ -105,7 +129,10 @@ function Block({ code, lang }: { code: string; lang: string }): JSX.Element {
     // O(n^2). Collapse rapid updates into one highlight ~90ms after the last change.
     const t = setTimeout(() => {
       highlighter()
-        .then((h) => alive && setHtml(safeHighlight(() => h.codeToHtml(code, { lang: norm(lang), theme: 'github-dark' }), code)))
+        .then(
+          (h) =>
+            alive && setHtml(safeHighlight(() => h.codeToHtml(code, { lang: norm(lang), theme: 'github-dark' }), code))
+        )
         .catch(() => alive && setHtml(''))
     }, 90)
     return () => {
@@ -148,7 +175,9 @@ function Block({ code, lang }: { code: string; lang: string }): JSX.Element {
           onClick={copy}
           className={[
             'no-drag focus-ring flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] hover:bg-white/10',
-            copied ? 'text-[var(--color-success)]' : 'text-[color:var(--color-ink-2)] hover:text-[color:var(--color-ink)]'
+            copied
+              ? 'text-[var(--color-success)]'
+              : 'text-[color:var(--color-ink-2)] hover:text-[color:var(--color-ink)]'
           ].join(' ')}
         >
           {copied ? <Check size={11} /> : <Copy size={11} />}
@@ -162,7 +191,9 @@ function Block({ code, lang }: { code: string; lang: string }): JSX.Element {
           dangerouslySetInnerHTML={{ __html: html }}
         />
       ) : (
-        <pre className={`max-h-[min(46vh,420px)] overflow-auto p-3 text-[13px] leading-relaxed text-[color:var(--color-ink)] ${wrap ? 'whitespace-pre-wrap break-words' : ''}`}>
+        <pre
+          className={`max-h-[min(46vh,420px)] overflow-auto p-3 text-[13px] leading-relaxed text-[color:var(--color-ink)] ${wrap ? 'whitespace-pre-wrap break-words' : ''}`}
+        >
           <code>{code}</code>
         </pre>
       )}
@@ -189,9 +220,7 @@ export function CodeBlock(props: any): JSX.Element {
   const lang = /language-(\w+)/.exec(className || '')?.[1] || ''
   if (!isFencedBlock(props)) {
     return (
-      <code className="rounded-[5px] bg-white/[0.09] px-[0.36em] py-[0.1em] text-[0.9em] break-words">
-        {children}
-      </code>
+      <code className="rounded-[5px] bg-white/[0.09] px-[0.36em] py-[0.1em] text-[0.9em] break-words">{children}</code>
     )
   }
   return <Block code={text} lang={lang} />

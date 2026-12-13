@@ -33,6 +33,14 @@ import {
   type Rect
 } from './overlay-state'
 
+const dialogSteppedDownWindows = new WeakSet<object>()
+
+/** Temporarily suspend always-on-top drift snap-back while a native OS file dialog is presented over a window. */
+export function markOverlayDialogSteppedDown(win: object, active: boolean): void {
+  if (active) dialogSteppedDownWindows.add(win)
+  else dialogSteppedDownWindows.delete(win)
+}
+
 export type OverlayReconcileReason = 'resume' | 'unlock' | 'display' | 'space' | 'drift'
 
 /** What the app's own flags and settings say right now. Read on every pass, never cached. */
@@ -54,6 +62,7 @@ export interface OverlayWindowPort {
   isDestroyed(): boolean
   getBounds(): Rect
   setBounds(bounds: Rect, animate?: boolean): void
+  setMinimumSize?(width: number, height: number): void
   isVisible(): boolean
   isAlwaysOnTop(): boolean
   showInactive(): void
@@ -82,6 +91,8 @@ export interface OverlayReconcilerPorts<D extends DisplayInfo> {
   /** The "Show Métis on" choice: `pinned()` is the display every window is held to (null keeps windows where they are);
    *  `onChange` re-runs the passes when the choice or its display changes. */
   target?: { pinned(): D | null; onChange(listener: () => void): unknown }
+  /** True while the user is actively dragging the overlay; passes must not snap bounds back mid-drag. */
+  isDragging?: () => boolean
   powerMonitor: EventSourcePort
   screen: EventSourcePort
   timers?: PassTimers
@@ -156,6 +167,8 @@ export function createOverlayReconciler<D extends DisplayInfo>(ports: OverlayRec
   function apply(win: OverlayWindowPort, action: OverlayAction): void {
     switch (action.kind) {
       case 'setBounds':
+        // Lower Win32 WM_GETMINMAXINFO floor before shrinking onto a shorter/higher-DPI display.
+        win.setMinimumSize?.(Math.min(1, action.bounds.width), Math.min(1, action.bounds.height))
         win.setBounds(action.bounds, false)
         // Across displays of different scale the OS can rescale the size by the display the window left (Windows).
         if (!sameSize(win.getBounds(), action.bounds)) win.setBounds(action.bounds, false)
@@ -207,9 +220,11 @@ export function createOverlayReconciler<D extends DisplayInfo>(ports: OverlayRec
       target: ports.target?.pinned() ?? null,
       topEdgePosition: ports.topEdgePosition
     })
+    const dragging = ports.isDragging?.() === true
     applying = true
     try {
       for (const action of actions) {
+        if (dragging && (action.kind === 'setBounds' || action.kind === 'reanchor')) continue
         try {
           apply(win, action)
         } catch (error) {
@@ -252,7 +267,7 @@ export function createOverlayReconciler<D extends DisplayInfo>(ports: OverlayRec
   function onAlwaysOnTopChanged(): void {
     if (applying || episodeActive) return
     const win = ports.window()
-    if (!win || win.isDestroyed() || win.isAlwaysOnTop()) return
+    if (!win || win.isDestroyed() || win.isAlwaysOnTop() || dialogSteppedDownWindows.has(win)) return
     runPass('drift', 0)
   }
 

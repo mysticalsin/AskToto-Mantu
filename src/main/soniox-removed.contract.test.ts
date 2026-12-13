@@ -11,10 +11,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { readModuleSource } from '../test-helpers/module-source'
 import { IPC } from '../shared/ipc'
 import { SpeechEngineIdSchema } from '../shared/contracts/capability'
-import {
-  DIRECT_STT_PROVIDER_IDS,
-  STT_CLOUD_PROVIDER_IDS
-} from '../shared/contracts/stt-provider'
+import { DIRECT_STT_PROVIDER_IDS, STT_CLOUD_PROVIDER_IDS } from '../shared/contracts/stt-provider'
 import { resolveCloudSttProvider } from '../shared/cloud-stt-provider'
 import { cloudSttStartAcknowledgement } from '../shared/cloud-stt-start'
 import {
@@ -60,7 +57,7 @@ describe('Soniox cloud speech is removed', () => {
     const egress = doc()
     expect(egress).not.toContain('stt-rt.soniox.com')
     expect(egress).not.toContain('Soniox')
-    expect(source('../shared/data-disclosure')).not.toContain('Soniox')
+    expect(source('../test-helpers/data-disclosure')).not.toContain('Soniox')
   })
 
   it('is not a speech provider, and a stored soniox choice cannot start a session', () => {
@@ -177,7 +174,9 @@ describe('Soniox cloud speech is removed', () => {
       'teams-notice-default-on',
       'drop-retired-soniox-provider',
       'drop-metis-command-shortcut',
-      'drop-home-bounds', 'drop-plane-clickup'])
+      'drop-home-bounds',
+      'drop-plane-clickup'
+    ])
     expect(plan.raw).not.toHaveProperty('suggestionsEnabled')
     expect(plan.raw).not.toHaveProperty('tapControl')
     expect(plan.raw.cloudSttProvider).toBe('unconfigured')
@@ -255,7 +254,9 @@ describe('Soniox cloud speech is removed', () => {
       'teams-notice-default-on',
       'drop-retired-soniox-provider',
       'drop-metis-command-shortcut',
-      'drop-home-bounds', 'drop-plane-clickup'])
+      'drop-home-bounds',
+      'drop-plane-clickup'
+    ])
     expect(plan.changesData).toBe(true)
     expect(plan.raw.cloudSttProvider).toBe('unconfigured')
     expect(plan.raw.suggestionsEnabled).toBe(true)
@@ -284,7 +285,9 @@ describe('Soniox cloud speech is removed', () => {
       'teams-notice-default-on',
       'drop-retired-soniox-provider',
       'drop-metis-command-shortcut',
-      'drop-home-bounds', 'drop-plane-clickup'])
+      'drop-home-bounds',
+      'drop-plane-clickup'
+    ])
     expect(bothPlan.changesData).toBe(true)
     expect(bothPlan.raw).not.toHaveProperty('suggestionsEnabled')
     expect(bothPlan.raw.cloudSttProvider).toBe('unconfigured')
@@ -308,7 +311,9 @@ describe('Soniox cloud speech is removed', () => {
       'teams-notice-default-on',
       'drop-retired-soniox-provider',
       'drop-metis-command-shortcut',
-      'drop-home-bounds', 'drop-plane-clickup'])
+      'drop-home-bounds',
+      'drop-plane-clickup'
+    ])
     expect(quietPlan.raw.cloudSttProvider).toBe('cloudflare-nova3')
     expect(quietPlan.raw.suggestionsEnabled).toBe(false)
     expect(quietPlan.raw.asrEngine).toBe('parakeet')
@@ -410,7 +415,9 @@ describe('Soniox cloud speech is removed', () => {
       'teams-notice-default-on',
       'drop-retired-soniox-provider',
       'drop-metis-command-shortcut',
-      'drop-home-bounds', 'drop-plane-clickup'])
+      'drop-home-bounds',
+      'drop-plane-clickup'
+    ])
     expect(plan.changesData).toBe(true)
     expect(plan.raw).not.toHaveProperty('tapControl')
     expect(plan.raw).not.toHaveProperty('suggestionsEnabled')
@@ -489,7 +496,7 @@ describe('Soniox cloud speech is removed', () => {
   })
 
   it('drops a leftover key file and leaves every other file, without throwing', async () => {
-    expect(source('./store')).toMatch(/try \{ clearSonioxApiKey\(\) \} catch/)
+    expect(source('./store')).toMatch(/try\s*\{\s*clearSonioxApiKey\(\)\s*\}\s*catch/)
     const { app } = await import('electron')
     const loaded = await import('./store')
     const drop = (): void => {

@@ -108,4 +108,64 @@ describe('useCoachContext', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(latest).toBeNull()
   })
+
+  it('bails out on structurally identical payloads without re-rendering', async () => {
+    let renders = 0
+    const CountingHarness = ({ active }: { active: boolean }): null => {
+      renders += 1
+      latest = useCoachContext(active)
+      return null
+    }
+    contextGet.mockImplementation(async () => ({ ...northwind }))
+    mounted = mountComponent(CountingHarness, { active: true })
+    await mounted.settle()
+    const firstRef = latest
+    const rendersAfterFirst = renders
+    expect(firstRef).toEqual(northwind)
+
+    await run(POLL_MS)
+    await run(POLL_MS)
+    expect(contextGet).toHaveBeenCalledTimes(3)
+    expect(latest).toBe(firstRef)
+    expect(renders).toBe(rendersAfterFirst)
+  })
+
+  it('pauses polling while document.hidden is true and resumes on visibilitychange', async () => {
+    const listeners = new Set<() => void>()
+    const fakeDoc = {
+      hidden: true,
+      addEventListener: (_type: string, fn: () => void) => void listeners.add(fn),
+      removeEventListener: (_type: string, fn: () => void) => void listeners.delete(fn)
+    }
+    vi.stubGlobal('document', fakeDoc)
+    contextGet.mockResolvedValue(northwind)
+    mounted = mountComponent(Harness, { active: true })
+    await mounted.settle()
+    await run(POLL_MS * 2)
+    expect(contextGet).not.toHaveBeenCalled()
+
+    fakeDoc.hidden = false
+    for (const fn of listeners) fn()
+    await mounted.settle()
+    expect(contextGet).toHaveBeenCalledTimes(1)
+    expect(latest).toEqual(northwind)
+  })
+
+  it('shares one 2s poller across two active consumers in the same window', async () => {
+    let secondLatest: CoachMeetingContext | null = null
+    const DualHarness = ({ active }: { active: boolean }): null => {
+      latest = useCoachContext(active)
+      secondLatest = useCoachContext(active)
+      return null
+    }
+    contextGet.mockResolvedValue(northwind)
+    mounted = mountComponent(DualHarness, { active: true })
+    await mounted.settle()
+    expect(contextGet).toHaveBeenCalledTimes(1)
+    expect(latest).toEqual(northwind)
+    expect(secondLatest).toEqual(northwind)
+
+    await run(POLL_MS)
+    expect(contextGet).toHaveBeenCalledTimes(2)
+  })
 })

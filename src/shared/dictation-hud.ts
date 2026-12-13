@@ -11,11 +11,12 @@
  * secondary chunks). A test pins the preload's copies to these.
  */
 import { z } from 'zod'
+import type { DictationHudStyle, DictationPillLayout, GlassOrbSize, GlassOrbTint } from './dictation-options'
 
 export const DICTATION_HUD_IPC = {
-  /** main -> HUD: one command (open, seal, cancel, view, release). */
+  /** main -> HUD: one command (open, seal, cancel, view, release, presentation, cue, whisper, pasteHint, warning). */
   command: 'dictation-hud:command',
-  /** HUD -> main: one event (opened, frame, sealed, failed). */
+  /** HUD -> main: one event (ready, opened, frame, sealed, failed, action). */
   event: 'dictation-hud:event'
 } as const
 
@@ -50,10 +51,61 @@ export const HUD_OPEN_DEADLINE_MS = 5_000
 export const HUD_VIEW_STATES = ['starting', 'listening', 'thinking', 'inserting', 'done', 'failed'] as const
 export type HudViewState = (typeof HUD_VIEW_STATES)[number]
 
+export const HUD_CUE_KINDS = ['start', 'stop', 'lock', 'done', 'warning', 'command', 'error'] as const
+export type HudCueKind = (typeof HUD_CUE_KINDS)[number]
+
+export const AUDIO_HEALTH_KINDS = ['clipping', 'low-snr', 'clamshell-mic'] as const
+export type AudioHealthKind = (typeof AUDIO_HEALTH_KINDS)[number]
+
+export interface AudioHealthWarning {
+  readonly kind: AudioHealthKind
+  readonly message: string
+}
+
+export interface MemoryWhisperPayload {
+  readonly heard: string
+  readonly written: string
+  readonly undoId?: string | null
+}
+
+export interface PasteHintPayload {
+  readonly shortcut: 'Cmd+V' | 'Ctrl+V'
+  readonly reason?: string | null
+}
+
+export const PILL_QUICK_LANGUAGES = ['auto', 'en', 'fr', 'es', 'de'] as const
+export type PillQuickLanguage = (typeof PILL_QUICK_LANGUAGES)[number]
+
+export interface DictationHudPresentation {
+  readonly style: DictationHudStyle
+  readonly pillLayout: DictationPillLayout
+  readonly glassTint: GlassOrbTint
+  readonly glassSize: GlassOrbSize
+  readonly glassIdleOpacity: number
+  readonly handsFree?: boolean
+  readonly engineLabel?: string | null
+  readonly languageLabel?: string | null
+  readonly micLabel?: string | null
+  readonly livePillPreview?: boolean
+}
+
+export const DEFAULT_HUD_PRESENTATION: DictationHudPresentation = {
+  style: 'pill',
+  pillLayout: 'glass',
+  glassTint: 'violet',
+  glassSize: 'medium',
+  glassIdleOpacity: 0.85
+}
+
 /** What the HUD draws. `message` is fixed copy chosen in main from a machine reason; never speech or field text. */
 export interface DictationHudView {
   readonly state: HudViewState
   readonly message: string | null
+  readonly handsFree?: boolean
+  readonly previewText?: string | null
+  readonly engineLabel?: string | null
+  readonly languageLabel?: string | null
+  readonly audioWarning?: AudioHealthWarning | null
 }
 
 export type DictationHudCommand =
@@ -69,10 +121,29 @@ export type DictationHudCommand =
   | { readonly type: 'release' }
   /** Whether the HUD plays its short start, stop and error sounds. Off until told otherwise. */
   | { readonly type: 'cues'; readonly enabled: boolean }
+  /** Play a specific procedural earcon immediately when cues are enabled. */
+  | { readonly type: 'cue'; readonly cue: HudCueKind }
+  /** Update the visual presence mode, layout, tint, size, and opacity. */
+  | { readonly type: 'presentation'; readonly presentation: DictationHudPresentation }
+  /** Show or clear a subtle caret-side memory whisper ("heard -> written" + Undo). */
+  | { readonly type: 'whisper'; readonly whisper: MemoryWhisperPayload | null }
+  /** Show or clear a non-activating paste recovery hint ("Copied. Press Cmd+V / Ctrl+V"). */
+  | { readonly type: 'pasteHint'; readonly hint: PasteHintPayload | null }
+  /** Stream live partial transcription preview text into the Bottom Pill / hover menu. */
+  | { readonly type: 'preview'; readonly text: string }
+  /** Dismiss the active HUD indicator with a particle poof or quiet fade animation. */
+  | { readonly type: 'dismiss'; readonly style?: 'poof' | 'fade' }
+  /** Show or clear an audio-health warning badge (clipping, low-SNR, clamshell mic fallback). */
+  | { readonly type: 'audioWarning'; readonly warning: AudioHealthWarning | null }
+  /** Play a brief visual-only voice wave preview on the desktop HUD (never touches the microphone). */
+  | { readonly type: 'previewPulse'; readonly durationMs?: number }
 
 /** Why the HUD could not capture. `denied` is the microphone permission; the others are devices. */
 export const HUD_FAILURE_REASONS = ['denied', 'missing', 'busy', 'lost', 'unavailable'] as const
 export type HudFailureReason = (typeof HUD_FAILURE_REASONS)[number]
+
+export const HUD_ACTION_KINDS = ['undo-whisper', 'set-language', 'sliver-lock', 'sliver-stop'] as const
+export type HudActionKind = (typeof HUD_ACTION_KINDS)[number]
 
 const TurnId = z.string().min(1).max(64)
 
@@ -87,8 +158,17 @@ export const DictationHudEventSchema = z.discriminatedUnion('type', [
       samples: z.instanceof(Float32Array).refine((s) => s.length > 0 && s.length <= HUD_FRAME_MAX_SAMPLES)
     })
     .strict(),
-  z.object({ type: z.literal('sealed'), turnId: TurnId, frameCount: z.number().int().nonnegative().max(100_000) }).strict(),
-  z.object({ type: z.literal('failed'), turnId: TurnId, reason: z.enum(HUD_FAILURE_REASONS) }).strict()
+  z
+    .object({ type: z.literal('sealed'), turnId: TurnId, frameCount: z.number().int().nonnegative().max(100_000) })
+    .strict(),
+  z.object({ type: z.literal('failed'), turnId: TurnId, reason: z.enum(HUD_FAILURE_REASONS) }).strict(),
+  z
+    .object({
+      type: z.literal('action'),
+      action: z.enum(HUD_ACTION_KINDS),
+      id: z.string().max(64).optional()
+    })
+    .strict()
 ])
 export type DictationHudEvent = z.infer<typeof DictationHudEventSchema>
 

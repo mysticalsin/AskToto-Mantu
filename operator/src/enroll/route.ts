@@ -450,7 +450,7 @@ export async function handleEnroll(
   }
 
   // ---- 4. mint through the one minting path ----------------------------------------------------------------
-  const mintCtx: AdminCtx = { request, url: new URL(request.url), env, store, email: actor, now, opts }
+  const mintCtx: AdminCtx = { request, url: new URL(request.url), env, store, email: actor, role: 'admin', now, opts }
   const minted = await mintOperatorLicense(mintCtx, {
     days,
     tier,

@@ -1,18 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo } from 'react'
 import type { PublicSettings } from '@shared/ipc'
+import { COHERE_DEVICE_TIERS, evaluateCohereHardware } from '@shared/cohere-device-tier'
 import {
   SUPERWHISPER_S1_MINI_SPEC,
   VOXTRAL_REALTIME_4B_SPEC,
   selectHardwareSpeechProfile,
   type SpeechEngineOption
 } from '@shared/speech-hardware-tier'
-import {
-  formatWhisperTierSize,
-  WHISPER_DEVICE_TIERS,
-  type WhisperDeviceTierId,
-  type WhisperDeviceTierState
-} from '@shared/whisper-device-tier'
+import { formatWhisperTierSize, WHISPER_DEVICE_TIERS, type WhisperDeviceTierId } from '@shared/whisper-device-tier'
 import { isWindows } from '../../lib/keys'
+import { refreshSpeechTierState, useSpeechTierState } from './speech-tier-store'
 
 export type SpeechCatalogSettings = Pick<PublicSettings, 'asrEngine' | 'asrQuality' | 'managedKeys'> &
   Partial<Pick<PublicSettings, 'localLlm'>>
@@ -23,6 +20,7 @@ interface EngineCardDef {
   meta: string
   desc: string
   disabled?: boolean
+  downloadingPct?: number
 }
 
 interface AudioModelCardDef {
@@ -33,9 +31,21 @@ interface AudioModelCardDef {
   eligible: boolean
   recommended: boolean
   ineligibleReason?: string
+  downloadingPct?: number
 }
 
 const GIB = 1024 ** 3
+
+const COHERE_NANO_SPEC = COHERE_DEVICE_TIERS['cohere-transcribe-2-nano']
+const COHERE_NANO_SIZE = formatWhisperTierSize(COHERE_NANO_SPEC.totalBytes)
+
+/** Cohere Transcribe 2 catalog metadata alongside Parakeet, Whisper, and Apple Speech. */
+export const COHERE_TRANSCRIBE_NANO_SPEC = {
+  id: 'cohere-transcribe-2-nano',
+  title: 'Cohere Transcribe 2 Nano (450M)',
+  meta: `14 languages · ${COHERE_NANO_SIZE} · Apache-2.0`,
+  desc: 'Auto-downloads for your device for 14-language live meetings, Speak to Text, and imports.'
+} as const
 
 /**
  * Pure helper that maps hardware specs + platform to the default engine and audio model
@@ -58,8 +68,8 @@ export function buildSpeechHardwareDefaults(input: {
   s1MiniDefault: boolean
   summaryLine: string
 } {
-  const safeRam = Number.isFinite(input.ramGB) && input.ramGB > 0 ? input.ramGB : 16
-  const safeCores = Number.isFinite(input.cpuCores) && input.cpuCores > 0 ? input.cpuCores : 6
+  const safeRam = Number.isFinite(input.ramGB) && input.ramGB > 0 ? input.ramGB : 4
+  const safeCores = Number.isFinite(input.cpuCores) && input.cpuCores > 0 ? input.cpuCores : 2
   const resolvedPlatform = input.platform ?? (input.windows ? 'win32' : 'darwin')
   const resolvedArch = input.arch ?? 'x64'
   const profile = selectHardwareSpeechProfile({
@@ -75,15 +85,9 @@ export function buildSpeechHardwareDefaults(input: {
   const recommendedAudioModel = voxtralEligible ? 'mistral-voxtral-4b' : 'superwhisper-s1-mini'
   const coreLabel = safeCores === 1 ? '1 core' : `${safeCores} cores`
   const tierLabel =
-    profile.hardwareClass === 'high-end'
-      ? 'High-spec'
-      : profile.hardwareClass === 'balanced'
-        ? 'Balanced'
-        : 'Compact'
+    profile.hardwareClass === 'high-end' ? 'High-spec' : profile.hardwareClass === 'balanced' ? 'Balanced' : 'Compact'
   const defaultAudioLabel =
-    recommendedAudioModel === 'mistral-voxtral-4b'
-      ? 'Mistral Voxtral Realtime 4B'
-      : 'Superwhisper S1-mini'
+    recommendedAudioModel === 'mistral-voxtral-4b' ? 'Mistral Voxtral Realtime 4B' : 'Superwhisper S1-mini'
   return {
     recommendedEngine: profile.recommendedEngine,
     recommendedAudioModel,
@@ -110,29 +114,18 @@ export function SpeechModelCatalog({
   platformWindows?: boolean
 }): JSX.Element {
   const hasBridge = typeof window !== 'undefined' && typeof window.toto?.whisperTierState === 'function'
-  const [tierState, setTierState] = useState<WhisperDeviceTierState | null>(null)
-  const mountedRef = useRef(true)
-
-  const refresh = useCallback(async (): Promise<void> => {
-    if (!hasBridge) return
-    try {
-      const next = await window.toto.whisperTierState()
-      if (mountedRef.current) setTierState(next)
-    } catch {
-      if (mountedRef.current) setTierState(null)
-    }
-  }, [hasBridge])
+  const tierState = useSpeechTierState()
 
   useEffect(() => {
-    mountedRef.current = true
-    if (hasBridge) void refresh()
-    return () => {
-      mountedRef.current = false
-    }
-  }, [hasBridge, refresh])
+    if (!hasBridge) return
+    if (settings.asrEngine !== 'whisper' && settings.asrEngine !== 'cohere') return
+    const followUp = setTimeout(() => void refreshSpeechTierState(), 250)
+    return () => clearTimeout(followUp)
+  }, [hasBridge, settings.asrEngine])
 
-  const ramGB = tierState?.ramGB ?? 16
-  const cpuCores = tierState?.cpuCores ?? 6
+  const hardwareUnverified = hasBridge && (!tierState || tierState.status === 'unavailable' || tierState.ramGB <= 0)
+  const ramGB = hasBridge ? (tierState?.ramGB ?? 0) : 16
+  const cpuCores = hasBridge ? (tierState?.cpuCores ?? 0) : 6
   const hw = useMemo(
     () =>
       buildSpeechHardwareDefaults({
@@ -141,20 +134,47 @@ export function SpeechModelCatalog({
         windows: platformWindows,
         platform: tierState?.platform,
         arch: tierState?.arch,
-        recommendedTierId: tierState?.recommendedTierId,
-        voxtralEligible: tierState?.voxtral?.eligible
+        recommendedTierId: hardwareUnverified ? 'whisper-base' : tierState?.recommendedTierId,
+        voxtralEligible: hardwareUnverified ? false : tierState?.voxtral?.eligible
       }),
-    [ramGB, cpuCores, platformWindows, tierState?.platform, tierState?.arch, tierState?.recommendedTierId, tierState?.voxtral?.eligible]
+    [
+      ramGB,
+      cpuCores,
+      platformWindows,
+      tierState?.platform,
+      tierState?.arch,
+      tierState?.recommendedTierId,
+      tierState?.voxtral?.eligible,
+      hardwareUnverified
+    ]
   )
 
-  const whisperTierSpec = tierState
-    ? WHISPER_DEVICE_TIERS[tierState.recommendedTierId]
-    : WHISPER_DEVICE_TIERS['whisper-turbo']
+  const whisperTierSpec = hardwareUnverified
+    ? WHISPER_DEVICE_TIERS['whisper-base']
+    : tierState
+      ? WHISPER_DEVICE_TIERS[tierState.recommendedTierId]
+      : WHISPER_DEVICE_TIERS['whisper-turbo']
   const whisperSize = formatWhisperTierSize(whisperTierSpec.totalBytes)
 
   const engineLocked = settings.managedKeys.includes('asrEngine')
   const localModelLocked = settings.managedKeys.includes('localLlm')
   const currentLocalModelId = settings.localLlm?.modelId ?? hw.recommendedAudioModel
+
+  const cohereHw = evaluateCohereHardware({
+    totalMemoryBytes: ramGB * GIB,
+    availableMemoryBytes: Math.max(0, ramGB * 0.45) * GIB,
+    cpuCores,
+    arch: tierState?.arch ?? 'x64',
+    platform: tierState?.platform ?? (platformWindows ? 'win32' : 'darwin')
+  })
+  const cohereState = tierState?.cohere
+  const cohereEligible = hardwareUnverified ? false : cohereState ? cohereState.available : cohereHw.eligible
+  const cohereReady = cohereState?.ready === true
+  const cohereDownloading = cohereState?.status === 'downloading'
+  const coherePct = cohereState ? Math.max(0, Math.min(100, Math.round(cohereState.progress * 100))) : 0
+
+  const whisperDownloading = tierState?.status === 'downloading'
+  const whisperPct = tierState ? Math.max(0, Math.min(100, Math.round(tierState.progress * 100))) : 0
 
   const engineCards: EngineCardDef[] = [
     {
@@ -167,10 +187,28 @@ export function SpeechModelCatalog({
       id: 'whisper',
       title: whisperTierSpec.label,
       meta: `99 languages · ${whisperSize}`,
-      desc:
-        tierState?.ready === true
+      desc: whisperDownloading
+        ? `Downloading for your device (${whisperPct}%)...`
+        : tierState?.ready === true
           ? 'Installed offline for live meetings, Speak to Text, and imported recordings.'
-          : 'Auto-sized to your computer for 99-language live transcription and imports.'
+          : 'Auto-sized to your computer for 99-language live transcription and imports.',
+      ...(whisperDownloading ? { downloadingPct: whisperPct } : {})
+    },
+    {
+      id: 'cohere',
+      title: COHERE_TRANSCRIBE_NANO_SPEC.title,
+      meta: COHERE_TRANSCRIBE_NANO_SPEC.meta,
+      desc: !cohereEligible
+        ? hardwareUnverified
+          ? (cohereState?.reason ?? 'Device hardware specs unavailable. Requires >= 8 GB RAM and >= 4 cores.')
+          : (cohereState?.reason ?? cohereHw.reason)
+        : cohereDownloading
+          ? `Downloading for your device (${coherePct}%)...`
+          : cohereReady
+            ? 'Installed offline for live meetings, Speak to Text, and imported recordings.'
+            : COHERE_TRANSCRIBE_NANO_SPEC.desc,
+      disabled: !cohereEligible,
+      ...(cohereDownloading ? { downloadingPct: coherePct } : {})
     },
     {
       id: 'apple',
@@ -183,19 +221,27 @@ export function SpeechModelCatalog({
     }
   ]
 
-  const voxtralReady = tierState?.voxtral?.ready === true
-  const voxtralEligible = tierState?.voxtral ? tierState.voxtral.eligible : hw.voxtralEligible
+  const voxtralState = tierState?.voxtral
+  const voxtralReady = voxtralState?.ready === true
+  const voxtralDownloading = voxtralState?.status === 'downloading'
+  const voxtralPct = voxtralState ? Math.max(0, Math.min(100, Math.round(voxtralState.progress * 100))) : 0
+  const voxtralEligible = hardwareUnverified ? false : voxtralState ? voxtralState.eligible : hw.voxtralEligible
   const audioModelCards: AudioModelCardDef[] = [
     {
       id: 'mistral-voxtral-4b',
       title: VOXTRAL_REALTIME_4B_SPEC.label,
       sizeLabel: formatWhisperTierSize(VOXTRAL_REALTIME_4B_SPEC.totalBytes),
-      desc: voxtralReady
-        ? 'Installed offline · 13 languages · real-time streaming voice-to-text.'
-        : 'Mistral real-time voice-to-text & audio model (13 languages, Apache-2.0).',
+      desc: voxtralDownloading
+        ? `Downloading for your device (${voxtralPct}%)...`
+        : voxtralReady
+          ? 'Installed offline · 13 languages · real-time streaming voice-to-text.'
+          : 'Mistral real-time voice-to-text & audio model (13 languages, Apache-2.0).',
       eligible: voxtralEligible,
       recommended: hw.recommendedAudioModel === 'mistral-voxtral-4b',
-      ineligibleReason: tierState?.voxtral?.reason ?? 'Requires >= 16 GB RAM and >= 6 cores.'
+      ineligibleReason: hardwareUnverified
+        ? (voxtralState?.reason ?? 'Device hardware specs unavailable. Requires >= 16 GB RAM and >= 6 cores.')
+        : (voxtralState?.reason ?? 'Requires >= 16 GB RAM and >= 6 cores.'),
+      ...(voxtralDownloading ? { downloadingPct: voxtralPct } : {})
     },
     {
       id: 'superwhisper-s1-mini',
@@ -303,13 +349,32 @@ export function SpeechModelCatalog({
                   </span>
                 </div>
                 <span className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">{card.desc}</span>
+                {card.downloadingPct !== undefined && (
+                  <span
+                    role="progressbar"
+                    aria-label={`${card.title} download progress`}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={card.downloadingPct}
+                    className="mt-1 block h-1 w-full overflow-hidden rounded-full bg-[color:var(--cl-border)]"
+                  >
+                    <span
+                      className="block h-full rounded-full bg-[color:var(--cl-primary)] transition-all"
+                      style={{ width: `${card.downloadingPct}%` }}
+                    />
+                  </span>
+                )}
               </button>
             )
           })}
         </div>
       </div>
 
-      <div className="flex flex-col gap-1.5 border-t border-[var(--cl-border)]/70 pt-2.5" role="group" aria-label="On-device audio models">
+      <div
+        className="flex flex-col gap-1.5 border-t border-[var(--cl-border)]/70 pt-2.5"
+        role="group"
+        aria-label="On-device audio models"
+      >
         <span className="text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
           On-device Audio AI &amp; cleanup model
         </span>
@@ -336,7 +401,9 @@ export function SpeechModelCatalog({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="flex flex-wrap items-center gap-1.5 text-[12px] font-medium text-[color:var(--cl-foreground)]">
                     {card.title}
-                    <span className="text-[11px] font-normal text-[color:var(--cl-muted-foreground)]">{card.sizeLabel}</span>
+                    <span className="text-[11px] font-normal text-[color:var(--cl-muted-foreground)]">
+                      {card.sizeLabel}
+                    </span>
                   </span>
                   <span className="flex items-center gap-1.5">
                     {card.recommended && (
@@ -354,6 +421,21 @@ export function SpeechModelCatalog({
                 <span className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
                   {card.eligible ? card.desc : card.ineligibleReason}
                 </span>
+                {card.downloadingPct !== undefined && (
+                  <span
+                    role="progressbar"
+                    aria-label={`${card.title} download progress`}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={card.downloadingPct}
+                    className="mt-1 block h-1 w-full overflow-hidden rounded-full bg-[color:var(--cl-border)]"
+                  >
+                    <span
+                      className="block h-full rounded-full bg-[color:var(--cl-primary)] transition-all"
+                      style={{ width: `${card.downloadingPct}%` }}
+                    />
+                  </span>
+                )}
               </button>
             )
           })}

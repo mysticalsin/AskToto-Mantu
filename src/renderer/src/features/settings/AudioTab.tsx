@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { AlertCircle, AudioLines, Headphones, Info, MessageSquare, MessageSquareQuote, Mic, Volume2 } from 'lucide-react'
+import {
+  AlertCircle,
+  AudioLines,
+  Headphones,
+  Info,
+  MessageSquare,
+  MessageSquareQuote,
+  Mic,
+  Volume2
+} from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
 import { LANGUAGE_OPTIONS } from '@shared/lang-id'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
@@ -12,7 +21,7 @@ import { ctl } from '../../ui/ctl'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
-import { AsrModelRow } from './AiSection'
+import { AsrModelRow } from './WhisperQualityRow'
 import type { OptionalComponentsBridge } from './OptionalComponentsSection'
 import type { SpeechPackBridge } from './SpeechPackSection'
 import { OnDeviceSpeechSettings } from './OnDeviceSpeechSettings'
@@ -20,6 +29,7 @@ import { CloudSpeechSection } from './CloudSpeechSection'
 import { SpeechSlotControl } from './SpeechSlotControl'
 import { MicLevelMeter } from './MicLevelMeter'
 import { DictationSection } from './DictationSection'
+import { VoiceInsightsStrip } from './VoiceInsightsStrip'
 import { LiveTranslationRow } from './LiveTranslationRow'
 import { VocabCorrectionsTextarea, VocabSuggestions } from './AudioVocab'
 import { ProactiveControlsSection } from './ProactiveControlsSection'
@@ -62,8 +72,7 @@ function getAudioChoices(): {
   ]
 }
 
-const AUDIO_SOURCE_LOCK_REASON =
-  "Your organization chooses whose audio is transcribed. You can't change it here."
+const AUDIO_SOURCE_LOCK_REASON = "Your organization chooses whose audio is transcribed. You can't change it here."
 
 function AudioChoices({
   settings,
@@ -84,34 +93,34 @@ function AudioChoices({
         </p>
       ) : null}
       <div className="grid min-w-0 grid-cols-3 gap-2">
-      {getAudioChoices().map((c) => {
-        const active = c.id === settings.audioSource
-        return (
-          <button
-            key={c.id}
-            type="button"
-            aria-pressed={active}
-            disabled={settings.managedKeys.includes('audioSource')}
-            aria-describedby={locked ? 'audio-source-lock-reason' : undefined}
-            onClick={() => patch({ audioSource: c.id })}
-            className={[
-              'no-drag cl-focus flex min-w-0 w-full flex-col items-center gap-1 rounded-[var(--cl-radius)] border px-2 py-3 text-center transition-colors',
-              active
-                ? 'border-[var(--cl-primary)] bg-[var(--cl-primary-soft)]'
-                : 'border-[var(--cl-border)] bg-white/[0.02] hover:bg-white/[0.05]',
-              locked ? 'opacity-60 cursor-not-allowed' : ''
-            ].join(' ')}
-          >
-            <c.icon
-              size={16}
-              className={active ? 'text-[color:var(--cl-primary)]' : 'text-[color:var(--cl-muted-foreground)]'}
-            />
-            <span className="text-[13px] font-medium text-[color:var(--cl-foreground)]">{c.label}</span>
-            <span className="min-w-0 break-words text-[11px] text-[color:var(--cl-muted-foreground)]">{c.desc}</span>
-            <span className="min-w-0 break-words text-[11px] text-[color:var(--cl-muted-foreground)]">{c.perm}</span>
-          </button>
-        )
-      })}
+        {getAudioChoices().map((c) => {
+          const active = c.id === settings.audioSource
+          return (
+            <button
+              key={c.id}
+              type="button"
+              aria-pressed={active}
+              disabled={settings.managedKeys.includes('audioSource')}
+              aria-describedby={locked ? 'audio-source-lock-reason' : undefined}
+              onClick={() => patch({ audioSource: c.id })}
+              className={[
+                'no-drag cl-focus flex min-w-0 w-full flex-col items-center gap-1 rounded-[var(--cl-radius)] border px-2 py-3 text-center transition-colors',
+                active
+                  ? 'border-[var(--cl-primary)] bg-[var(--cl-primary-soft)]'
+                  : 'border-[var(--cl-border)] bg-white/[0.02] hover:bg-white/[0.05]',
+                locked ? 'opacity-60 cursor-not-allowed' : ''
+              ].join(' ')}
+            >
+              <c.icon
+                size={16}
+                className={active ? 'text-[color:var(--cl-primary)]' : 'text-[color:var(--cl-muted-foreground)]'}
+              />
+              <span className="text-[13px] font-medium text-[color:var(--cl-foreground)]">{c.label}</span>
+              <span className="min-w-0 break-words text-[11px] text-[color:var(--cl-muted-foreground)]">{c.desc}</span>
+              <span className="min-w-0 break-words text-[11px] text-[color:var(--cl-muted-foreground)]">{c.perm}</span>
+            </button>
+          )
+        })}
       </div>
     </div>
   )
@@ -287,9 +296,12 @@ export function AudioTab({
   const [parakeetAddonError, setParakeetAddonError] = useState<string | null>(null)
   useEffect(() => {
     let cancelled = false
-    void window.toto.parakeetStatus().then((st) => {
-      if (!cancelled) setParakeetAddonError(st.addonError)
-    })
+    void window.toto
+      .parakeetStatus()
+      .then((st) => {
+        if (!cancelled) setParakeetAddonError(st.addonError)
+      })
+      .catch(() => {})
     return () => {
       cancelled = true
     }
@@ -329,11 +341,13 @@ export function AudioTab({
               <div className="flex flex-col gap-1.5 px-1 py-1">
                 <label className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
                   Transcript source
-                  <FieldHint text={[
-                    'This organization profile sends meeting audio to approved cloud speech recognition.',
-                    'Cloudflare Nova-3 is the cloud engine. On-device Whisper, Parakeet, and Apple Speech',
-                    'stay off for this profile, including when cloud speech fails.'
-                  ].join(' ')}>
+                  <FieldHint
+                    text={[
+                      'This organization profile sends meeting audio to approved cloud speech recognition.',
+                      'Cloudflare Nova-3 is the cloud engine. On-device Whisper, Parakeet, and Apple Speech',
+                      'stay off for this profile, including when cloud speech fails.'
+                    ].join(' ')}
+                  >
                     <Info
                       size={12}
                       className="shrink-0 text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]"
@@ -395,15 +409,17 @@ export function AudioTab({
         <div className="flex flex-col gap-1.5 px-1 py-1">
           <label className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
             Spoken language
-            <FieldHint text={[
-                    'The language your meetings usually start in. Whisper decodes in this language and',
-                    'follows automatically if the conversation switches mid-meeting; Apple Speech uses it as',
-                    'its recognizer language; Parakeet always auto-detects; cloud STT (Nova-3) maps Auto to',
-                    'multilingual detect for French, English, Spanish, Portuguese, and Italian (and more),',
-                    'pins sticky when speech settles, and follows mid-meeting switches. Explicit French still',
-                    'prefers fr-CA. Applies immediately, even during a live meeting. Auto = detect from',
-                    'speech.'
-                  ].join(' ')}>
+            <FieldHint
+              text={[
+                'The language your meetings usually start in. Whisper decodes in this language and',
+                'follows automatically if the conversation switches mid-meeting; Cohere Transcribe 2',
+                'uses it across its 14 supported languages; Apple Speech uses it as its recognizer',
+                'language; Parakeet always auto-detects; cloud STT (Nova-3) maps Auto to multilingual',
+                'detect for French, English, Spanish, Portuguese, and Italian (and more), pins sticky',
+                'when speech settles, and follows mid-meeting switches. Explicit French still prefers',
+                'fr-CA. Applies immediately, even during a live meeting. Auto = detect from speech.'
+              ].join(' ')}
+            >
               <Info
                 size={12}
                 className="shrink-0 text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]"
@@ -480,6 +496,7 @@ export function AudioTab({
         )}
       </Section>
       <DictationSection settings={settings} patch={patch} />
+      <VoiceInsightsStrip settings={settings} />
       <ProactiveControlsSection settings={settings} patch={patch} />
       <Section title="Listen to" desc="Whose audio Métis transcribes during a meeting." notice="privacy" icon={Mic}>
         <div className="mb-2">

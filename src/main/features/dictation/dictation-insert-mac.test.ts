@@ -467,4 +467,70 @@ describe('DictationSession over the macOS ports (G23)', () => {
     await dictate(session, begins)
     expect(session.snapshot()).toMatchObject({ state: 'failed' })
   })
+
+  it('preserves bounded surrounding chars and surfaces secureInputApp on secure refusal (V8)', async () => {
+    const withSurrounding = targetFromSnapshot(snapshot({ beforeCaret: 'a,', afterCaret: 'at' }), NOW)
+    expect(withSurrounding.kind).toBe('target')
+    if (withSurrounding.kind === 'target') {
+      expect(withSurrounding.surrounding).toEqual({ before: 'a,', after: 'at' })
+    }
+
+    const { client } = fakeClient({ snapshots: [snapshot({ secure: true, secureInputApp: '1Password' })] })
+    const { session, begins } = sessionOver(client)
+    session.onChordEvent(armed)
+    await flush()
+    expect(begins).toEqual([])
+    expect(session.snapshot()).toMatchObject({
+      state: 'failed',
+      reason: 'secure_field',
+      secureInputApp: '1Password'
+    })
+  })
+})
+
+describe('createMacDictationPorts delivery strategy memory (V7)', () => {
+  it('learns preferPaste after 2 consecutive ignored AX writes and self-heals on paste failure', async () => {
+    const requests: AxInsertRequest[] = []
+    const answers: AxInsertResult[] = [
+      inserted({ outcome: 'verified', method: 'paste' }),
+      inserted({ outcome: 'verified', method: 'paste' }),
+      inserted({ outcome: 'verified', method: 'paste' }),
+      inserted({ outcome: 'unverified', method: 'paste' }),
+      inserted({ outcome: 'verified', method: 'ax' })
+    ]
+    const client: AxHelperClient = {
+      snapshot: async () => snapshot(),
+      insert: vi.fn(async (req) => {
+        requests.push(req)
+        return answers.shift() ?? inserted()
+      })
+    }
+    const p = ports(client)
+    const obs = targetFromSnapshot(snapshot(), NOW)
+    if (obs.kind !== 'target') throw new Error('expected target')
+    const mkReq = () => ({
+      kind: 'dictation.insert' as const,
+      argsHash: 'h'.repeat(64),
+      args: {
+        operationId: 'op-1',
+        text: TEXT,
+        textHash: sha(TEXT),
+        target: obs.target,
+        targetFingerprint: 'fp',
+        transcriptRevision: 1
+      }
+    })
+
+    // 1st and 2nd writes try AX first (preferPaste: false) and fall back to paste
+    await p.insertion.insert(mkReq())
+    await p.insertion.insert(mkReq())
+    // 3rd write automatically skips AX (preferPaste: true)
+    await p.insertion.insert(mkReq())
+    // 4th write still prefers paste, but paste returns unverified -> resets memory
+    await p.insertion.insert(mkReq())
+    // 5th write probes AX again (preferPaste: false)
+    await p.insertion.insert(mkReq())
+
+    expect(requests.map((r) => r.preferPaste)).toEqual([false, false, true, true, false])
+  })
 })

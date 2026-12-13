@@ -406,7 +406,7 @@ describe('right-edge dock', () => {
     for (const call of rightEdgeCalls) {
       expect(call).toContain('value={input}')
       expect(call).toContain('onChange={setInput}')
-      expect(call).toContain('onSubmit={submit}')
+      expect(call).toMatch(/onSubmit=\{(?:submit|handleBarSubmit)\}/)
       expect(call).toContain('onStop={onStop}')
       expect(call).toContain('onClose={closeRightEdgeDock}')
       expect(call).toContain('canClose={rightEdgeDockVisible}')
@@ -721,7 +721,13 @@ async function bundleK01Harness(): Promise<{ js: string; css: string }> {
     configFile: false,
     logLevel: 'silent',
     define: { __METIS_FEEDBACK_EMAIL__: '""', __METIS_QA_IDENTITY__: 'false' },
-    resolve: { alias: { '@': rendererSrc, '@shared': join(rendererSrc, '../../shared') } },
+    resolve: {
+      alias: {
+        '@': rendererSrc,
+        '@shared': join(rendererSrc, '../../shared'),
+        '@settings-tabs': join(rendererSrc, 'features/settings/settings-tabs-lazy.tsx')
+      }
+    },
     plugins: [
       react(),
       {

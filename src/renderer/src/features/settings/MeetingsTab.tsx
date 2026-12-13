@@ -9,8 +9,10 @@ import { ManagedChip } from '../../ui/ManagedChip'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 import { CalendarTab } from './CalendarTab'
+import { ConnectedMeetingsSmartSection } from './ConnectedMeetingsSmartSection'
 import { DangerZoneSection } from './DangerZoneSection'
 import { DataRightsSection } from './DataRightsSection'
+import { ImportHistoryCard } from './ImportHistoryCard'
 import { meetingsFolderOutcome } from './meetings-folder'
 import { loginItemView, useSettingsOsState } from './os-state'
 import { OsSettingsHint } from './OsSettingsHint'
@@ -141,14 +143,11 @@ export function MeetingsTab({
             </button>
             <button
               type="button"
-              disabled={settings.managedKeys.includes('meetingsFolder')}
               onClick={async () => {
-                setFolderOpen(meetingsFolderOutcome(await window.toto.openMeetingsFolder()))
+                const outcome = await window.toto.openMeetingsFolder().catch(() => 'Could not open the folder.')
+                setFolderOpen(meetingsFolderOutcome(outcome))
               }}
-              className={[
-                'no-drag cl-focus flex items-center gap-1 rounded-lg bg-white/[0.05] px-2.5 py-1.5 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.1]',
-                settings.managedKeys.includes('meetingsFolder') ? 'opacity-60 cursor-not-allowed' : ''
-              ].join(' ')}
+              className="no-drag cl-focus flex items-center gap-1 rounded-lg bg-white/[0.05] px-2.5 py-1.5 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.1]"
             >
               <FolderOpen size={12} /> Open
             </button>
@@ -247,7 +246,11 @@ export function MeetingsTab({
               ) : (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="flex items-start gap-1.5">
-                    <AlertCircle size={12} className="mt-0.5 shrink-0 text-[color:var(--cl-primary)]" aria-hidden="true" />
+                    <AlertCircle
+                      size={12}
+                      className="mt-0.5 shrink-0 text-[color:var(--cl-primary)]"
+                      aria-hidden="true"
+                    />
                     <span>{teamsPullResult.error || 'Could not pull Teams transcripts.'}</span>
                   </span>
                   {teamsPullResult.needsSignIn && (
@@ -382,6 +385,8 @@ export function MeetingsTab({
           {loginItem.hint && <OsSettingsHint id={loginHintId} text={loginItem.hint} pane="loginItems" />}
         </div>
       </Section>
+      <ConnectedMeetingsSmartSection />
+      <ImportHistoryCard />
       <DangerZoneSection settings={settings} patch={patch} />
       <DataRightsSection />
     </>

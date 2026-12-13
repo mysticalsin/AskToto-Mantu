@@ -43,11 +43,15 @@ describe('Keep open', () => {
     expect(park).toMatch(/if \(force\) applyOverlayChrome\(\{ type: 'drop-pin' \}\)/)
   })
   it('the pin is session state: set only through the IPC, never persisted', () => {
-    expect(src).toMatch(/ipcMain\.handle\(IPC\.overlayPin/)
+    expect(src).toMatch(/ipcMain\.handle\(\s*IPC\.overlayPin/)
     expect(src).not.toMatch(/setSettings\(\{[^}]*overlayPinned/)
   })
   it('the answer footer carries the control and Settings has the always-open preference', () => {
-    expect(readFileSync(join(__dirname, '../renderer/src/components/Answer.tsx'), 'utf8')).toContain('<KeepOpenButton />')
-    expect(readFileSync(join(__dirname, '../renderer/src/features/settings/SettingsRoot.tsx'), 'utf8')).toContain('Always keep answers open')
+    expect(readFileSync(join(__dirname, '../renderer/src/components/Answer.tsx'), 'utf8')).toContain(
+      '<KeepOpenButton />'
+    )
+    expect(readFileSync(join(__dirname, '../renderer/src/features/settings/SettingsRoot.tsx'), 'utf8')).toContain(
+      'Always keep answers open'
+    )
   })
 })

@@ -56,12 +56,38 @@ export function installAsrObserver({ utilityProcess }) {
 
 const WHISPER_MODEL = 'Xenova/whisper-base'
 const PARAKEET_MODEL = 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8'
+// Whisper also runs as sherpa-onnx inside the Parakeet utility process (parakeet.ts whisperSherpaTranscribe):
+// a 'transcribe' request whose files are { kind: 'whisper', encoder, decoder, tokens } from one tier the app
+// provisioned and digest-verified under <userData>/whisper-sherpa/<tier>/ (whisper-device-provisioner.ts).
+const WHISPER_SHERPA_TIERS = { 'whisper-base': 'base', 'whisper-small': 'small', 'whisper-turbo': 'turbo' }
 const normalizePath = (path) =>
   String(path ?? '')
     .replace(/\\/g, '/')
     .replace(/\/+$/, '')
     .toLowerCase()
 const recognizable = (text) => /seven million|revenue/i.test(String(text ?? ''))
+
+/** The sherpa-onnx Whisper tier a request decoded with, or null when its files are not one tier's set. */
+function whisperSherpaTier(files, sherpaRoot) {
+  if (files?.kind !== 'whisper' || !sherpaRoot) return null
+  for (const [tier, prefix] of Object.entries(WHISPER_SHERPA_TIERS)) {
+    const dir = `${sherpaRoot}/${tier}`
+    if (
+      normalizePath(files.encoder) === `${dir}/${prefix}-encoder.int8.onnx` &&
+      normalizePath(files.decoder) === `${dir}/${prefix}-decoder.int8.onnx` &&
+      normalizePath(files.tokens) === `${dir}/${prefix}-tokens.txt`
+    )
+      return tier
+  }
+  return null
+}
+
+const hostKind = (host) => {
+  const entry = normalizePath(host.entry)
+  if (entry.endsWith('/whisper-asr-host.js')) return 'whisper'
+  if (entry.endsWith('/parakeet-asr-host.js')) return 'parakeet'
+  return null
+}
 
 export function assertPackagedAsrEvidence(engine, evidence) {
   if (engine !== 'whisper' && engine !== 'parakeet') throw new Error(`Unsupported ASR gate engine: ${engine}`)
@@ -72,20 +98,30 @@ export function assertPackagedAsrEvidence(engine, evidence) {
   }
   const root = normalizePath(evidence.resourcesPath)
   if (!root) throw new Error('Missing packaged resources path')
-  const expectedEntry = `${root}/app.asar/out/main/${engine}-asr-host.js`
-  const hosts = (evidence.hosts ?? []).filter((host) => normalizePath(host.entry).endsWith(`/${engine}-asr-host.js`))
+  const sherpaRoot = normalizePath(evidence.whisperSherpaRoot)
   const results = []
   const processIds = new Set()
+  const models = new Set()
   let unfinished = 0
-  for (const host of hosts) {
-    const requests = host.requests.filter((request) => request.sequence > evidence.afterSequence)
+  for (const host of evidence.hosts ?? []) {
+    const kind = hostKind(host)
+    if (!kind) continue
+    // A Whisper import may also ask Parakeet for its language (probe/vote): those requests are not the Whisper
+    // decode and are left out. A Parakeet import counts only Parakeet-model requests.
+    const requests = host.requests.filter(
+      (request) =>
+        request.sequence > evidence.afterSequence &&
+        (engine === 'whisper'
+          ? kind === 'whisper' || request.files?.kind === 'whisper'
+          : kind === 'parakeet' && request.files?.kind !== 'whisper')
+    )
     if (!requests.length) continue
     const serviceMatches =
-      engine === 'whisper'
+      kind === 'whisper'
         ? host.serviceName === 'metis-whisper-import'
         : /^metis-parakeet-asr-\d+$/.test(host.serviceName ?? '')
     if (
-      normalizePath(host.entry) !== expectedEntry ||
+      normalizePath(host.entry) !== `${root}/app.asar/out/main/${kind}-asr-host.js` ||
       !serviceMatches ||
       !Number.isInteger(host.pid) ||
       host.pid <= 0
@@ -101,11 +137,16 @@ export function assertPackagedAsrEvidence(engine, evidence) {
       if (!Number.isInteger(request.pcmBytes) || request.pcmBytes <= 0 || request.pcmBytes % 4 !== 0) {
         throw new Error(`${engine}: native result has no matching PCM decode request`)
       }
-      if (engine === 'whisper') {
+      if (engine === 'whisper' && kind === 'whisper') {
         if (request.tier !== WHISPER_MODEL) throw new Error(`Whisper model mismatch: ${request.tier ?? 'unknown'}`)
         if (normalizePath(request.modelsPath) !== `${root}/models`) {
           throw new Error('Whisper did not decode with the bundled installation models')
         }
+        models.add(WHISPER_MODEL)
+      } else if (engine === 'whisper') {
+        const tier = whisperSherpaTier(request.files, sherpaRoot)
+        if (!tier) throw new Error('Whisper did not decode with a provisioned sherpa-onnx Whisper tier')
+        models.add(`sherpa-onnx ${tier}`)
       } else {
         for (const [key, name] of Object.entries({
           encoder: 'encoder.int8.onnx',
@@ -117,6 +158,7 @@ export function assertPackagedAsrEvidence(engine, evidence) {
             throw new Error(`Parakeet model mismatch: ${key}`)
           }
         }
+        models.add(PARAKEET_MODEL)
       }
       results.push(request)
       processIds.add(host.pid)
@@ -130,7 +172,7 @@ export function assertPackagedAsrEvidence(engine, evidence) {
   }
   return {
     engine,
-    model: engine === 'whisper' ? WHISPER_MODEL : PARAKEET_MODEL,
+    model: [...models].join(', '),
     processIds: [...processIds],
     resultCount: results.length
   }

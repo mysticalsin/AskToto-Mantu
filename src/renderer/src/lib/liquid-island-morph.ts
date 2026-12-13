@@ -12,6 +12,7 @@
  */
 
 import type { PeekView } from '../components/peek/peek-model'
+import { isUltraLowSpecOrbHardware } from './decorative-frame-loop'
 import { subscribeOverlayHidden } from './orb-motion'
 
 export type LiquidIslandTone = 'brand' | 'live' | 'working' | 'warn' | 'quiet'
@@ -37,7 +38,8 @@ export interface LiquidIslandVisualState {
 
 const TWO_PI = Math.PI * 2
 const DEFAULT_DURATION_S = 8.0
-const MONO_FONT = "'JetBrains Mono', 'SF Mono', 'Cascadia Mono', Consolas, ui-monospace, SFMono-Regular, Menlo, monospace"
+const MONO_FONT =
+  "'JetBrains Mono', 'SF Mono', 'Cascadia Mono', Consolas, ui-monospace, SFMono-Regular, Menlo, monospace"
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v))
@@ -98,8 +100,20 @@ export function resolveLiquidIslandState(view: PeekView, stealth: boolean): Liqu
     return { label: 'WAIT', tone: 'warn', eqEnergy: 0.5, morphSpeed: 0.95, satelliteBadge: badge ?? '!', stealth }
   }
   if (p.kind === 'next') {
-    const shortLabel = view.label ? view.label.replace(/^In\s+/i, '').slice(0, 6).toUpperCase() : 'NEXT'
-    return { label: shortLabel || 'NEXT', tone: 'brand', eqEnergy: 0.42, morphSpeed: 0.95, satelliteBadge: badge, stealth }
+    const shortLabel = view.label
+      ? view.label
+          .replace(/^In\s+/i, '')
+          .slice(0, 6)
+          .toUpperCase()
+      : 'NEXT'
+    return {
+      label: shortLabel || 'NEXT',
+      tone: 'brand',
+      eqEnergy: 0.42,
+      morphSpeed: 0.95,
+      satelliteBadge: badge,
+      stealth
+    }
   }
   if (view.quiet) {
     return { label: 'QUIET', tone: 'quiet', eqEnergy: 0.24, morphSpeed: 0.7, satelliteBadge: badge, stealth }
@@ -339,14 +353,7 @@ function createProgram(gl: WebGL2RenderingContext, vsSrc: string, fsSrc: string)
   return prog
 }
 
-function drawRoundedRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number
-): void {
+function drawRoundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
   const rad = Math.min(r, w * 0.5, h * 0.5)
   ctx.beginPath()
   ctx.moveTo(x + rad, y)
@@ -381,10 +388,19 @@ export function createLiquidIslandRenderer(
   let phase = 0.24 // Start right as the liquid satellite pulls out so Tony sees the signature morph right away!
   let curSplit = evalLiquidSplit(phase)
   let lastMs = typeof performance !== 'undefined' ? performance.now() : Date.now()
+  let lastPaintMs = Number.NEGATIVE_INFINITY
+  const lowSpecHardware = isUltraLowSpecOrbHardware()
+  const LOW_SPEC_IDLE_FRAME_MS = 66 // ~15 fps throttle when resting idle on <= 2 cores or <= 4 GB RAM
   let width = 432
   let height = 68
   let lastDpr = Math.min(window.devicePixelRatio || 1, 2)
   let glLost = false
+
+  function isRestingIdle(): boolean {
+    return (
+      !state.recording && !state.hovered && !state.recordHovered && (state.tone === 'brand' || state.tone === 'quiet')
+    )
+  }
 
   let gl: WebGL2RenderingContext | null = null
   try {
@@ -629,6 +645,7 @@ export function createLiquidIslandRenderer(
     if (destroyed || rafId !== 0) return
     if (paused || reducedMotion || isHidden()) return
     lastMs = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    lastPaintMs = Number.NEGATIVE_INFINITY
     rafId = window.requestAnimationFrame(tick)
   }
 
@@ -642,8 +659,13 @@ export function createLiquidIslandRenderer(
   function tick(now: number): void {
     rafId = 0
     if (destroyed || paused || reducedMotion || isHidden()) return
-    const dt = clamp((now - lastMs) * 0.001, 0.001, 0.05)
+    if (lowSpecHardware && isRestingIdle() && now - lastPaintMs < LOW_SPEC_IDLE_FRAME_MS) {
+      rafId = window.requestAnimationFrame(tick)
+      return
+    }
+    const dt = clamp((now - lastMs) * 0.001, 0.001, 0.08)
     lastMs = now
+    lastPaintMs = now
     phase = (phase + (dt * state.morphSpeed) / DEFAULT_DURATION_S) % 1
     renderFrame(dt, false)
     rafId = window.requestAnimationFrame(tick)
@@ -655,10 +677,13 @@ export function createLiquidIslandRenderer(
     schedule()
   }
 
-  const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => {
-    resize()
-    if (reducedMotion || paused) renderFrame(0.016, reducedMotion)
-  }) : null
+  const ro =
+    typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(() => {
+          resize()
+          if (reducedMotion || paused) renderFrame(0.016, reducedMotion)
+        })
+      : null
   ro?.observe(host)
 
   const onVis = (): void => {
@@ -723,6 +748,14 @@ export function createLiquidIslandRenderer(
       if (gl && !glLost) {
         if (vao) gl.deleteVertexArray(vao)
         if (program) gl.deleteProgram(program)
+        vao = null
+        program = null
+        try {
+          const detached = typeof Element === 'undefined' || !(glCanvas instanceof Element) || !glCanvas.isConnected
+          if (detached) gl.getExtension('WEBGL_lose_context')?.loseContext()
+        } catch {
+          // Ignore environments without WEBGL_lose_context
+        }
       }
     }
   }

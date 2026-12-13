@@ -40,6 +40,8 @@ export const QUOTA_COOLDOWN_MS = 60 * 60 * 1000
 const MIN_COOLDOWN_MS = 15 * 1000
 const MAX_RATE_LIMIT_COOLDOWN_MS = 30 * 60 * 1000
 const MAX_COOLDOWN_MS = 8 * 24 * 60 * 60 * 1000
+/** Maximum window a single half-open rate-limit probe may hold off concurrent callers before self-expiring. */
+export const HALF_OPEN_PROBE_TIMEOUT_MS = 30 * 1000
 
 export type HealthReason = 'auth' | ExhaustionKind // 'auth' | 'rate-limit' | 'quota-exhausted' | 'usage-cap'
 
@@ -48,6 +50,8 @@ interface Health {
   consecutiveAuthFailures: number
   /** Absolute epoch-ms the cooldown expires. Null = healthy. The single source of "is it cooling". */
   coolingUntil: number | null
+  /** Half-open single-probe guard for rate-limit recovery: admits one caller after cooldown expiry. */
+  halfOpenProbeUntil: number | null
   /** Why it is cooling — drives the user-facing message and the cooldown length. */
   reason: HealthReason | null
   /** When the current cooling state began. */
@@ -77,7 +81,14 @@ function changed(): void {
 function entry(provider: ProviderId): Health {
   let h = health.get(provider)
   if (!h) {
-    h = { consecutiveAuthFailures: 0, coolingUntil: null, reason: null, since: 0, lastError: '' }
+    h = {
+      consecutiveAuthFailures: 0,
+      coolingUntil: null,
+      halfOpenProbeUntil: null,
+      reason: null,
+      since: 0,
+      lastError: ''
+    }
     health.set(provider, h)
   }
   return h
@@ -118,10 +129,7 @@ export function recordAuthFailure(provider: ProviderId, message: string, now = D
   // Escalate to the auth cooldown even if the provider is ALREADY cooling for a shorter, less-serious
   // reason (a 60s rate-limit): a dead key will keep failing until a human fixes it, so once the 2-strike
   // threshold is crossed the auth verdict wins and the cooldown extends to the later of the two expiries.
-  if (
-    h.consecutiveAuthFailures >= AUTH_FAILURES_BEFORE_UNHEALTHY &&
-    (h.coolingUntil == null || h.reason !== 'auth')
-  ) {
+  if (h.consecutiveAuthFailures >= AUTH_FAILURES_BEFORE_UNHEALTHY && (h.coolingUntil == null || h.reason !== 'auth')) {
     h.reason = 'auth'
     h.coolingUntil = Math.max(h.coolingUntil ?? 0, now + COOLDOWN_MS)
     h.since = now
@@ -154,6 +162,7 @@ function setCooling(provider: ProviderId, reason: HealthReason, until: number, m
   const h = entry(provider)
   h.reason = reason
   h.coolingUntil = until
+  h.halfOpenProbeUntil = null
   h.since = now
   h.lastError = message
   // A rate-limit / quota / usage-cap is a different failure class than an auth strike — don't let a prior
@@ -182,17 +191,46 @@ export function resetAllProviderHealth(): void {
 }
 
 /**
- * Should routing avoid this provider right now, if it has any alternative? Advisory only — see the module
- * comment. Expired cooldowns self-heal on read so nothing has to run a timer.
+ * Should routing avoid this provider right now, if it has any alternative? Advisory & PURE read-only
+ * (never mutates half-open probe state, so dry-run failover checks or multi-pass filters cannot burn
+ * probe slots). Expired non-probe cooldowns self-heal on read.
  */
 export function isCoolingDown(provider: ProviderId, now = Date.now()): boolean {
   const h = health.get(provider)
   if (!h || h.coolingUntil == null) return false
-  if (now >= h.coolingUntil) {
-    health.delete(provider) // cooldown served; let it prove itself again
+  if (now < h.coolingUntil) return true
+  if (h.reason === 'rate-limit') {
+    if (h.halfOpenProbeUntil != null) {
+      if (now < h.halfOpenProbeUntil) return true
+      health.delete(provider) // stale probe timed out; let it prove itself again
+    }
     return false
   }
+  health.delete(provider) // cooldown served; let it prove itself again
+  return false
+}
+
+/**
+ * Explicitly claim the single half-open probe slot right as a real request is dispatched after a
+ * `rate-limit` cooldown expired. Returns true when this caller owns the probe lock (and must settle
+ * via `recordSuccess`, `recordRateLimited`, or `releaseHalfOpenProbe`). Pure no-op returning false
+ * when no expired rate-limit exists or another probe is already active.
+ */
+export function claimHalfOpenProbe(provider: ProviderId, now = Date.now()): boolean {
+  const h = health.get(provider)
+  if (!h || h.reason !== 'rate-limit' || h.coolingUntil == null) return false
+  if (now < h.coolingUntil) return false
+  if (h.halfOpenProbeUntil != null && now < h.halfOpenProbeUntil) return false
+  h.halfOpenProbeUntil = now + HALF_OPEN_PROBE_TIMEOUT_MS
   return true
+}
+
+/** Release a claimed half-open probe on abort, timeout, or non-429 error so peers are not held 30s. */
+export function releaseHalfOpenProbe(provider: ProviderId): void {
+  const h = health.get(provider)
+  if (h && h.halfOpenProbeUntil != null) {
+    h.halfOpenProbeUntil = null
+  }
 }
 
 export interface UnhealthyProvider {

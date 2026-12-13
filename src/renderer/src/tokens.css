@@ -84,14 +84,13 @@
   /* Focus ring — single shared hue (lighter purple → clears 3:1 contrast floor on dark surfaces) */
   --color-focus: #b388f0;
 
-  /* Elevation — depth + a faint Mantu-purple ambient glow for a premium, on-brand feel. */
-  --shadow-bar: 0 8px 28px rgba(0, 0, 0, 0.42), 0 2px 18px rgba(127, 0, 218, 0.12),
-    inset 0 0.5px 0 var(--color-rim-light);
-  --shadow-panel: 0 16px 48px rgba(0, 0, 0, 0.5), 0 4px 28px rgba(127, 0, 218, 0.12),
-    inset 0 1px 0 var(--color-rim-light);
+  /* Elevation: kept strictly inside the 6px (p-1.5) overlay window gutter (offset + blur <= 4px)
+     so the frameless Electron window never clips a shadow into a visible rectangle around Metis. */
+  --shadow-bar: 0 1px 3px rgba(0, 0, 0, 0.34), inset 0 0.5px 0 var(--color-rim-light);
+  --shadow-panel: 0 1px 3px rgba(0, 0, 0, 0.4), inset 0 1px 0 var(--color-rim-light);
   /* Settings sheet: the overlay window gutter is 6px (p-1.5), so the sheet shadow stays
-     inside it (offset + blur <= 6). */
-  --shadow-sheet: 0 1px 4px rgba(0, 0, 0, 0.45), inset 0 1px 0 var(--color-rim-light);
+     strictly inside it (offset + blur <= 4px, zero edge alpha). */
+  --shadow-sheet: 0 1px 3px rgba(0, 0, 0, 0.42), inset 0 1px 0 var(--color-rim-light);
   --shadow-float: 0 4px 16px rgba(0, 0, 0, 0.35);
 
   /* Screen marks (G45, DESIGN.md "Transient pointers"): an accent stroke inside a dark halo reads on any app. */
@@ -186,9 +185,56 @@
   --aw-btnfill: rgba(127, 0, 218, 0.45);
   --aw-btnfill-hover: rgba(127, 0, 218, 0.62);
 
-  /* Dictation HUD pill (dictation-hud/hud.css) */
+  /* Dictation HUD pill, caret dot, glass orb, and minimalist shapes (dictation-hud/hud.css) */
   --color-hud-ink: #f5f5f7;
+  --color-hud-ink-muted: rgba(245, 245, 247, 0.72);
   --color-hud-warn: #ff9f0a;
+  --color-hud-surface: rgba(18, 12, 28, 0.84);
+  --color-hud-surface-strong: rgba(14, 10, 22, 0.94);
+  --color-hud-border: rgba(255, 255, 255, 0.14);
+  --color-hud-border-active: rgba(179, 136, 240, 0.48);
+  --color-hud-accent: #a64dff;
+  --color-hud-accent-soft: rgba(166, 77, 255, 0.24);
+  --color-hud-accent-glow: rgba(166, 77, 255, 0.52);
+  --color-hud-success: #34d399;
+  --color-hud-success-soft: rgba(52, 211, 153, 0.22);
+  --color-hud-danger: #f87171;
+  --color-hud-danger-soft: rgba(248, 113, 113, 0.22);
+  --color-hud-me: #a64dff;
+  --color-hud-them: #38bdf8;
+  --color-hud-rec: #f43f5e;
+  --color-hud-caret-ring: rgba(255, 255, 255, 0.28);
+  --color-hud-bar-dim: rgba(245, 245, 247, 0.36);
+  --color-hud-shadow: rgba(0, 0, 0, 0.48);
+  --color-hud-whisper-bg: rgba(20, 14, 34, 0.94);
+  --color-hud-hint-bg: rgba(24, 18, 38, 0.94);
+
+  /* Refractive Glass Orb optical tints (GlassOrb.tsx, IndicatorGallery.tsx, dictation-hud/hud.css) */
+  --color-glass-orb-shell: #0c0816;
+  --color-glass-orb-specular: rgba(255, 255, 255, 0.88);
+  --color-glass-orb-ring: rgba(255, 255, 255, 0.54);
+  --color-glass-orb-lock-ring: #b388f0;
+  --color-glass-orb-clear-core: #e2e8f0;
+  --color-glass-orb-clear-rim: #cbd5e1;
+  --color-glass-orb-clear-caustic: #ffffff;
+  --color-glass-orb-violet-core: #9333ea;
+  --color-glass-orb-violet-rim: #c084fc;
+  --color-glass-orb-violet-caustic: #e9d5ff;
+  --color-glass-orb-blue-core: #2563eb;
+  --color-glass-orb-blue-rim: #60a5fa;
+  --color-glass-orb-blue-caustic: #bfdbfe;
+  --color-glass-orb-mint-core: #10b981;
+  --color-glass-orb-mint-rim: #34d399;
+  --color-glass-orb-mint-caustic: #a7f3d0;
+  --color-glass-orb-amber-core: #d97706;
+  --color-glass-orb-amber-rim: #fbbf24;
+  --color-glass-orb-amber-caustic: #fef08a;
+  --color-glass-orb-pink-core: #db2777;
+  --color-glass-orb-pink-rim: #f472b6;
+  --color-glass-orb-pink-caustic: #fbcfe8;
+  --color-glass-orb-graphite-core: #475569;
+  --color-glass-orb-graphite-rim: #94a3b8;
+  --color-glass-orb-graphite-caustic: #e2e8f0;
 
   /* API key provider marks (Settings -> AI -> ApiKeyOne) */
   --color-provider-anthropic: #c96442;
@@ -312,6 +358,35 @@
     --color-ink-2: #fff;
     --color-ink-3: rgba(255, 255, 255, 0.92);
   }
+}
+
+/* Hardware-adaptive visual craft:
+   - [data-quality-tier="low"] (<= 4 GB RAM / <= 2 cores): lightweight 12px blur + slightly denser backing so
+     budget Windows/Mac laptops stay fast and cool without sacrificing legibility.
+   - [data-quality-tier="luxury"] (8+ cores / high-DPI 4K & Retina): crisp subpixel specular top-edge highlight,
+     richer 185% glass refraction, and optical 4K legibility. */
+:root[data-quality-tier='low'] {
+  --blur-bar: 12px;
+  --blur-panel: 14px;
+  --blur-bar-listening: 10px;
+  --blur-panel-listening: 12px;
+  --blur-saturate: 125%;
+  --glass-fill: rgb(30 12 54 / calc(0.84 * var(--overlay-opacity-scale)));
+  --glass-fill-elevated: rgb(36 16 64 / calc(0.9 * var(--overlay-opacity-scale)));
+  --glass-fill-strong: rgb(24 9 46 / calc(0.92 * var(--overlay-opacity-scale)));
+}
+
+:root[data-quality-tier='luxury'] {
+  --blur-bar: 38px;
+  --blur-panel: 46px;
+  --blur-saturate: 185%;
+  --color-rim-light: rgba(255, 255, 255, 0.24);
+  --shadow-bar: 0 2px 4px rgba(0, 0, 0, 0.42), inset 0 0.5px 0 var(--color-rim-light), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --shadow-panel: 0 2px 4px rgba(0, 0, 0, 0.46), inset 0 0.5px 0 var(--color-rim-light), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --shadow-sheet: 0 2px 4px rgba(0, 0, 0, 0.48), inset 0 0.5px 0 var(--color-rim-light);
+  text-rendering: optimizeLegibility;
+  font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased;
 }
 
 /* Forced colors (Windows High Contrast): the system palette replaces ours, so make focus and button

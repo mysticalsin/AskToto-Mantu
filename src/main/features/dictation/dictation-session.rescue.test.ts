@@ -36,7 +36,8 @@ function setup(over: {
   const copied: string[] = []
   const begins: string[] = []
   let n = 0
-  const rescue = over.rescue === null ? undefined : (over.rescue ?? { copy: (text: string) => (copied.push(text), true) })
+  const rescue =
+    over.rescue === null ? undefined : (over.rescue ?? { copy: (text: string) => (copied.push(text), true) })
   const session = new DictationSession({
     settings: () => ({ enabled: true }),
     gate: {
@@ -92,7 +93,12 @@ describe('dictation rescue: words that cannot be typed are handed over, not lost
 
   it('a field that stopped being a text field while the person spoke is rescued', async () => {
     // 1st look binds the field at the key; the look after recognition says it is no longer editable
-    const ctx = setup({ observations: [{ kind: 'target', target: target() }, { kind: 'target', target: target({ editable: false }) }] })
+    const ctx = setup({
+      observations: [
+        { kind: 'target', target: target() },
+        { kind: 'target', target: target({ editable: false }) }
+      ]
+    })
     await speak(ctx)
     expect(ctx.copied).toEqual([TEXT])
     expect(ctx.session.snapshot().reason).toBe('copied_instead')
@@ -102,7 +108,12 @@ describe('dictation rescue: words that cannot be typed are handed over, not lost
     const refused = setup({ insert: { outcome: 'no_effect', evidenceId: 'ax:refused:secure_field' } })
     await speak(refused)
     expect(refused.copied).toEqual([])
-    const turned = setup({ observations: [{ kind: 'target', target: target() }, { kind: 'unavailable', reason: 'secure_field' }] })
+    const turned = setup({
+      observations: [
+        { kind: 'target', target: target() },
+        { kind: 'unavailable', reason: 'secure_field' }
+      ]
+    })
     await speak(turned)
     expect(turned.copied).toEqual([])
     expect(turned.session.snapshot().reason).toBe('secure_field')
@@ -113,6 +124,12 @@ describe('dictation rescue: words that cannot be typed are handed over, not lost
     await speak(ctx)
     expect(ctx.copied).toEqual([])
     expect(ctx.session.snapshot().reason).toBe('insertion_failed')
+
+    // A brand-new user-initiated turn after an uncertain outcome reconciles cleanly instead of bricking.
+    ctx.session.onChordEvent(armed)
+    await flush()
+    expect(ctx.begins).toHaveLength(2)
+    expect(ctx.session.snapshot().state).toBe('listening')
   })
 
   it('no rescue port, or a port that declines, leaves the old behaviour', async () => {

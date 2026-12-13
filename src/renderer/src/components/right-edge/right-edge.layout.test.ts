@@ -597,7 +597,13 @@ async function bundleHarness(): Promise<{ js: string; css: string }> {
     configFile: false,
     logLevel: 'silent',
     define: { __METIS_FEEDBACK_EMAIL__: '""', __METIS_QA_IDENTITY__: 'false' },
-    resolve: { alias: { '@': RENDERER_SRC, '@shared': resolve(rendererRoot, '../shared') } },
+    resolve: {
+      alias: {
+        '@': RENDERER_SRC,
+        '@shared': resolve(rendererRoot, '../shared'),
+        '@settings-tabs': resolve(RENDERER_SRC, 'features/settings/settings-tabs-lazy.tsx')
+      }
+    },
     plugins: [
       react(),
       {

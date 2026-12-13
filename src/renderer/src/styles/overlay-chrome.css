@@ -1,6 +1,9 @@
 .overlay-chrome-grid--two {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
+.overlay-chrome-grid--three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
 /* The Appearance controls wrapper is a flex item, so the first label's mt-3
    does not collapse into the wrapper's own mt-3. That stacked margin is the
    blank band under the preview. Later labels keep their mt-3. */
@@ -156,7 +159,8 @@
 }
 .overlay-orb-diagram,
 .overlay-orb-diagram--jakub,
-.overlay-orb-diagram--obsidian {
+.overlay-orb-diagram--obsidian,
+.overlay-orb-diagram--glass {
   position: relative;
   display: flex;
   align-items: center;
@@ -201,7 +205,18 @@
   height: 41px;
   padding: 0;
   border: 0;
+  border-radius: 50%;
   background: transparent;
+  box-shadow: none;
+  filter: none;
+  transform: none;
+}
+.aw-orb--obsidian:hover,
+.aw-orb--obsidian:active {
+  background: transparent;
+  box-shadow: none;
+  filter: none;
+  transform: none;
 }
 .obsidian-orb {
   position: relative;
@@ -210,8 +225,36 @@
   height: 41px;
   overflow: hidden;
   border-radius: 50%;
-  background: #050508;
+  background:
+    radial-gradient(circle at 30% 26%, rgba(167, 139, 250, 0.32) 0%, rgba(91, 33, 182, 0.38) 36%, rgba(15, 10, 34, 0.92) 72%, rgba(5, 5, 8, 0.98) 100%),
+    #050508;
+  box-shadow:
+    inset 0 1px 1.5px rgba(255, 255, 255, 0.52),
+    inset 0 -4px 9px rgba(124, 58, 237, 0.58),
+    inset 0 0 10px rgba(56, 189, 248, 0.28);
   clip-path: circle(50% at 50% 50%);
+  transition: box-shadow 180ms ease;
+}
+.aw-orb--obsidian:hover .obsidian-orb {
+  box-shadow:
+    inset 0 1px 2px rgba(255, 255, 255, 0.64),
+    inset 0 -4px 10px rgba(139, 92, 246, 0.64),
+    inset 0 0 9px rgba(56, 189, 248, 0.32);
+}
+.obsidian-orb::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 68% 36% at 36% 14%, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.06) 55%, transparent 100%),
+    radial-gradient(ellipse 64% 32% at 62% 90%, rgba(167, 139, 250, 0.34) 0%, transparent 100%);
+  box-shadow: inset 0 0 0 1px rgba(216, 180, 254, 0.32);
+  transition: box-shadow 180ms ease, opacity 180ms ease;
+}
+.aw-orb--obsidian:hover .obsidian-orb::after {
+  box-shadow: inset 0 0 0 1.2px rgba(233, 213, 255, 0.54);
 }
 /* Must beat the thinking-orb 64 backing rule. A 64 canvas in this 41 clip
    shows the top-left of the sphere packed into the bottom-right. */

@@ -13,7 +13,10 @@ export function initLicenseActions(): void {
     if (b.dataset.licBound) return
     b.dataset.licBound = '1'
     b.addEventListener('click', async function () {
-      var j = await api('/v1/admin/licenses/' + encodeURIComponent(b.getAttribute('data-license-approve') || '') + '/approve', {})
+      var j = await api(
+        '/v1/admin/licenses/' + encodeURIComponent(b.getAttribute('data-license-approve') || '') + '/approve',
+        {}
+      )
       if (j && j.ok) {
         toast({ kind: 'ok', text: 'Seat approved.' })
         rerender(currentPage())
@@ -27,7 +30,16 @@ export function initLicenseActions(): void {
     if (b.dataset.licBound) return
     b.dataset.licBound = '1'
     b.addEventListener('click', async function () {
-      var j = await api('/v1/admin/licenses/' + encodeURIComponent(b.getAttribute('data-license-revoke') || '') + '/revoke', {})
+      if (
+        typeof window.confirm === 'function' &&
+        !window.confirm('Revoke this license or seat? Access to platform keys and connectors will stop immediately.')
+      ) {
+        return
+      }
+      var j = await api(
+        '/v1/admin/licenses/' + encodeURIComponent(b.getAttribute('data-license-revoke') || '') + '/revoke',
+        {}
+      )
       if (j && j.ok) {
         toast({ kind: 'ok', text: 'License revoked.' })
         rerender(currentPage())
@@ -41,6 +53,9 @@ export function initLicenseActions(): void {
     if (b.dataset.licBound) return
     b.dataset.licBound = '1'
     b.addEventListener('click', async function () {
+      if (typeof window.confirm === 'function' && !window.confirm('Remove this issued license record permanently?')) {
+        return
+      }
       var j = await api(
         '/v1/admin/licenses/issued/' + encodeURIComponent(b.getAttribute('data-issued-delete') || ''),
         undefined,
@@ -59,6 +74,14 @@ export function initLicenseActions(): void {
     if (b.dataset.licBound) return
     b.dataset.licBound = '1'
     b.addEventListener('click', async function () {
+      if (
+        typeof window.confirm === 'function' &&
+        !window.confirm(
+          'Remove this seat from tracked devices? If the app is still running, it will reappear on its next heartbeat.'
+        )
+      ) {
+        return
+      }
       var j = await api(
         '/v1/admin/seats/' + encodeURIComponent(b.getAttribute('data-seat-delete') || ''),
         undefined,
@@ -103,14 +126,7 @@ export function initLicenseActions(): void {
       if (j && j.ok) {
         toast({
           kind: 'ok',
-          text:
-            'Rescan complete: ' +
-            j.valid +
-            ' valid, ' +
-            j.removed +
-            ' removed, ' +
-            j.reconciled +
-            ' reconciled.'
+          text: 'Rescan complete: ' + j.valid + ' valid, ' + j.removed + ' removed, ' + j.reconciled + ' reconciled.'
         })
         rerender(currentPage())
       } else {

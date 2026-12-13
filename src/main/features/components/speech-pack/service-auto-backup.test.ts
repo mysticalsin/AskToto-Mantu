@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { DATA_DISCLOSURES } from '@shared/data-disclosure'
+import { DATA_DISCLOSURES } from '../../../../test-helpers/data-disclosure'
 import { AUTO_BACKUP_HOST } from './service-auto-backup'
 import type { SpeechPackEngine, SpeechPackEngineOptions, SpeechPackState } from './engine'
 import { PARAKEET_TDT_V3_INT8, WHISPER_BASE_Q8, SPEECH_PACK_COMPONENTS, type SpeechPackComponentId } from './manifest'

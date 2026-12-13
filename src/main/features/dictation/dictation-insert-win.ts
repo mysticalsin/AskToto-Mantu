@@ -22,6 +22,7 @@
 import type { DictationHostPorts } from './dictation-ports'
 import { winAxHelperClient, winAxHelperPresent } from '../../win-ax-helper'
 import type { AxHelperClient, AxInsertResult } from '../../mac-ax-helper'
+import type { DeliveryStrategyMemory } from './delivery-memory'
 import { createMacDictationPorts, type MacInsertAudit } from './dictation-insert-mac'
 
 export type WinInsertAudit = MacInsertAudit
@@ -61,7 +62,11 @@ export const SLOW_PASTE_HOSTS: readonly string[] = [
 
 /** Milliseconds to leave a guarded paste on the clipboard. `win:` and `.exe` are ignored. */
 export function windowsPasteRestoreDelayMs(processName: string): number {
-  const name = processName.trim().toLowerCase().replace(/^win:/, '').replace(/\.exe$/, '')
+  const name = processName
+    .trim()
+    .toLowerCase()
+    .replace(/^win:/, '')
+    .replace(/\.exe$/, '')
   return SLOW_PASTE_HOSTS.includes(name) ? PASTE_RESTORE_SLOW_MS : PASTE_RESTORE_FAST_MS
 }
 
@@ -75,6 +80,8 @@ export interface WinDictationPortsDeps {
   allowPaste?: () => boolean
   /** Apps where the words are pasted instead of typed. "Never paste" wins over this list. */
   pasteApps?: () => readonly string[]
+  /** Optional per-app delivery strategy memory (V7). */
+  deliveryMemory?: DeliveryStrategyMemory
 }
 
 /**
@@ -105,7 +112,8 @@ export function createWinDictationPorts(deps: WinDictationPortsDeps = {}): Dicta
     now: deps.now,
     audit: deps.audit,
     allowPaste: deps.allowPaste,
-    pasteApps: deps.pasteApps
+    pasteApps: deps.pasteApps,
+    deliveryMemory: deps.deliveryMemory
   })
 }
 

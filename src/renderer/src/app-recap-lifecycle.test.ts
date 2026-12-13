@@ -2016,7 +2016,8 @@ describe('meeting exit while the stop drain is in flight', () => {
       setCaptureError: vi.fn(),
       setPastMeeting: vi.fn(),
       setView: vi.fn(),
-      setCollapsed: vi.fn()
+      setCollapsed: vi.fn(),
+      setDemoDismissed: vi.fn()
     })
     h.context.window.toto.resetAskContext = vi.fn(async () => undefined)
     h.context.ask.clear = vi.fn()
@@ -2253,6 +2254,8 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
     setFocusSignal: vi.fn(),
     setScreenCapturedAt: vi.fn(),
     setCapturing: vi.fn(),
+    setDemoDismissed: vi.fn(),
+    cancelSpeakToWriteRef: ref(null),
     // What the view state commits, once the exit animation and the transition let it.
     setViewNow: vi.fn((next: string | ((v: string) => string)) => {
       ctx.view = typeof next === 'function' ? next(ctx.view) : next

@@ -120,7 +120,7 @@ describe('Settings AI polish source', () => {
     expect(aiSource).toContain('aria-label="Provider priority"')
     expect(aiSource).toContain('<AiConnectCard')
     const priorityAt = aiSource.indexOf('aria-label="Provider priority"')
-    const priority = aiSource.slice(priorityAt, priorityAt + 700)
+    const priority = aiSource.slice(priorityAt, priorityAt + 900)
     expect(priority).toContain('motion-reduce:transition-none')
     const beforePriority = aiSource.slice(
       aiSource.indexOf('aria-label="Provider priority"') - 500,

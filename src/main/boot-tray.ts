@@ -110,13 +110,14 @@ export function formatTrayAccelerator(accelerator: string, platform: NodeJS.Plat
   return platform === 'win32'
     ? accelerator
         .replace(/CommandOrControl|CmdOrCtrl|Control/g, 'Ctrl')
-        .replace(/Command|Meta|Super/g, 'Win')
+        .replace(/Option/g, 'Alt')
+        .replace(/Command|\bCmd\b|Meta|Super/g, 'Win')
         .replace(/Return/g, 'Enter')
     : accelerator
-        .replace(/CommandOrControl|CmdOrCtrl|Command|Meta/g, '⌘')
+        .replace(/CommandOrControl|CmdOrCtrl|Command|\bCmd\b|Meta/g, '⌘')
         .replace(/Shift/g, '⇧')
-        .replace(/Alt/g, '⌥')
-        .replace(/Control/g, 'Ctrl')
+        .replace(/Option|Alt/g, '⌥')
+        .replace(/Control|\bCtrl\b/g, '⌃')
         .replace(/Return/g, '↵')
         .replace(/\+/g, '')
 }

@@ -668,7 +668,7 @@ export function aliasMapFromJournal(entries: CorrectionEntry[]): AliasMap {
       map.set(k, next)
       toSet.add(k)
     }
-    byTarget.delete(fromTk)
+    if (fromTk !== toTk) byTarget.delete(fromTk)
   }
   const annulled = new Set<number>()
   for (const e of entries) if (e.kind === 'entity_unmerge') annulled.add(e.payload.targetSeq)
@@ -1092,9 +1092,8 @@ async function applyMerge(
   else if (payload.kind === 'account') await sweepAccountNameDependents(s, target.name, fromSurfaceForms)
   else await sweepDealNameDependents(s, target.name, fromSurfaceForms)
 
-  // Rewrite graph edges fromId -> intoId (never touches nodes — an orphaned fromId node is harmless and
-  // out of this task's scope), dropping any resulting self-loop and de-duping exactly like ingest.ts's
-  // own addEdge does.
+  // Rewrite graph edges fromId -> intoId, drop self-loops/dupes, and prune the merged-away fromNode
+  // so no ghost duplicate node remains in graph.nodes.
   const graph = readGraph(s)
   const fromNode = `${payload.kind}:${payload.fromId}`
   const intoNode = `${payload.kind}:${payload.intoId}`
@@ -1103,8 +1102,10 @@ async function applyMerge(
     .filter((e) => e.from !== e.to)
   const deduped: typeof rewritten = []
   for (const e of rewritten) pushUnique(deduped, e, (x) => `${x.from}|${x.to}|${x.rel}`)
-  graph.edges = deduped
-  await writeGraph(s, graph)
+  await writeGraph(s, {
+    nodes: graph.nodes.filter((n) => n.id !== fromNode),
+    edges: deduped
+  })
 
   return { ok: true, snapshot }
 }

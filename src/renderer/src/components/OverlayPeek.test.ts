@@ -39,7 +39,7 @@ describe('OverlayPeek hide rest is invisible', () => {
     expect(app).toMatch(/overlayPeeked/)
     expect(app).toMatch(/p-0/)
     expect(app).toMatch(
-      /function parkOverlayAfterHide\(force = false\): void \{\s*if \(force\) setPinned\(false, false\)[^\n]*\n\s*void window\.toto\.parkAfterHide\(force\)\.catch\(\(\) => \{\}\)/
+      /function parkOverlayAfterHide\(force = false\): void \{\s*if \(force\) setPinned\(false, false\)[^\n]*\n\s*void (?:Promise\.resolve\()?window\.toto\.parkAfterHide\(force\)\)?\.catch\(\(\) => \{\}\)/
     )
     expect(app).toContain('const parkCurrentOverlayAfterHide = useCallback')
     expect(app).toMatch(/overlayShowPeek/)

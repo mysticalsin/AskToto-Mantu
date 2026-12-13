@@ -9,7 +9,7 @@ import {
 } from '../../lib/bar-speak-to-write'
 import { OverlayToasts, consentListenProps } from '../../components/OverlayToasts'
 import { FeedbackOpenBridge, requestReporter } from '../feedback/ReporterForm'
-import { CoachEdgePublisher } from '../../components/live-coach/CoachEdgePublisher'
+import { CoachEdgePublisher, type CoachEdgeToolRequest } from '../../components/live-coach/CoachEdgePublisher'
 import { ControlPill } from '../../components/ControlPill'
 import { OverlayPeek } from '../../components/OverlayPeek'
 import { RightEdgeSidecar } from '../../components/RightEdgeSidecar'
@@ -22,6 +22,7 @@ import { FailoverChip } from '../../components/FailoverChip'
 import { ApiKeyPrompt } from '../../components/ApiKeyPrompt'
 import { Panel } from '../../components/Panel'
 import { VoiceActionsLayer } from '../../components/voice/VoiceActionsLayer'
+import { useCommandPalette } from './useCommandPalette'
 import { ConfirmSheet } from '../../ui/ConfirmSheet'
 import { LazyPanel, SettingsSheet } from '../../ui/PanelLoading'
 import { preloadView, surfaceLabel } from '../../lib/lazy-views'
@@ -29,14 +30,10 @@ import { prepareListenStartWindow, prepareTranscriptOpenWindow } from '../../lib
 import { dropsMeetingStartGrant } from '../../lib/consent'
 import { stopInProgress } from '../../lib/meeting-session'
 import { resolveOrbMood } from '../../lib/bar-pill-orb'
-import { DEMO } from '../../lib/app-demo'
+import { isWindows } from '../../lib/keys'
 import { overlayRestsHidden, overlayShowsSettingsSheet } from '@shared/overlay-chrome'
 import { hiddenFromScreenShare } from '@shared/screen-share-visibility'
-import {
-  circleRestSpringClassName,
-  overlayHideParkedClassName,
-  overlaySpringClassName
-} from '../../lib/overlay-motion'
+import { circleRestSpringClassName, overlayHideParkedClassName, overlaySpringClassName } from '../../lib/overlay-motion'
 import { PROVIDERS, isSpotlightRefReady, providerBaseUrl, requiresUserBaseUrl } from '@shared/providers'
 export { commandSpeechPanelView } from '../../components/command-speech-panel-model'
 
@@ -52,47 +49,229 @@ export interface BarContainerProps {
 export function BarContainer(props: BarContainerProps): JSX.Element {
   const { overlayToasts, externalPreBrief, controlPill, apiKeyNotice, ...raw } = props
   const {
-    setRoot, minimized, windowDrag, onOverlayPointerEnter,
-    onOverlayPointerLeave, view, rightEdgeDockVisible, overlayPeeked,
-    showListeningChrome, navigationGuard, navigationGuardRequest,
-    commandState, cloudConsentFlow, startListen, updateReady,
-    setUpdateReady, newMeetingToast, setNewMeetingToast, recoveredDraftCount,
-    setRecoveredDraftCount, setView, visibilityToast, setVisibilityToast,
-    openMeetingError, setOpenMeetingError, operatorGateNotice, setOperatorGateNotice,
-    rightsStart, toggleListen, newMeeting, resumePastMeeting,
-    listen, consentReminderOpen, setConsentReminderOpen, patch,
-    openSettings, coach, meetingSessionRef, showBarOrb,
-    ask, suggest, unminimize, overlayOrbStyle,
-    overlayLayout, revealOverlay, rightEdgeReaderShown, overlayIdle,
-    overlaySpring, rightEdgePresentation, circleRestSpring, overlaySurfaceRevealed,
-    setOverlaySpring, overlayRevealedRef, parkCurrentOverlayAfterHide, setCircleRestSpring,
-    commitCircleRestMinimize, closeRightEdgeDock, focusSignal, input,
-    setInput, submit, onStop, rightEdge,
-    capturing, barBody, meetingStartRef, meetingPauseRef,
-    onTogglePause, toggleTranscript, collapsed, transcriptShown,
-    capture, openIntelligenceDashboard, spotlightRef, spotlightRefReady,
-    onBarHistory, liveError, onBarSettings, openRightEdgeReader,
-    readerDetailErrors, rightEdgeCopy,
-    rightEdgeReaderKind, readerTone, leaveRightEdgeReader, hideRightEdgeReader,
-    rightEdgeReaderScroll, rightEdgeReaderBody, showWideMeetingChrome, onQuickAction,
-    recapSaveError, setRecapSaveError, failoverDismissedAt, setFailoverDismissedAt,
-    refresh, nudgeExpired, isPanelBody, panelOpen,
-    body, captureAccel, mode, onSetMode,
-    hasAnswer, clearAnswer, ctxCapturedAt, onToggleThinking,
-    onBarMinimize, canMinimize, onToggleStealth, onTogglePanel, stealthLocked,
-    canTogglePanel, consentObjectionStopped, onDismissConsentObjectionStopped, onConsentObjectionStop,
+    setRoot,
+    minimized,
+    windowDrag,
+    onOverlayPointerEnter,
+    onOverlayPointerLeave,
+    view,
+    rightEdgeDockVisible,
+    overlayPeeked,
+    showListeningChrome,
+    navigationGuard,
+    navigationGuardRequest,
+    commandState,
+    cloudConsentFlow,
+    startListen,
+    updateReady,
+    setUpdateReady,
+    newMeetingToast,
+    setNewMeetingToast,
+    recoveredDraftCount,
+    setRecoveredDraftCount,
+    setView,
+    visibilityToast,
+    setVisibilityToast,
+    openMeetingError,
+    setOpenMeetingError,
+    operatorGateNotice,
+    setOperatorGateNotice,
+    rightsStart,
+    toggleListen,
+    newMeeting,
+    resumePastMeeting,
+    listen,
+    consentReminderOpen,
+    setConsentReminderOpen,
+    patch,
+    openSettings,
+    coach,
+    meetingSessionRef,
+    showBarOrb,
+    ask,
+    suggest,
+    unminimize,
+    overlayOrbStyle,
+    overlayLayout,
+    revealOverlay,
+    rightEdgeReaderShown,
+    overlayIdle,
+    overlaySpring,
+    rightEdgePresentation,
+    circleRestSpring,
+    overlaySurfaceRevealed,
+    setOverlaySpring,
+    overlayRevealedRef,
+    parkCurrentOverlayAfterHide,
+    setCircleRestSpring,
+    commitCircleRestMinimize,
+    closeRightEdgeDock,
+    focusSignal,
+    input,
+    setInput,
+    submit,
+    onStop,
+    rightEdge,
+    capturing,
+    barBody,
+    meetingStartRef,
+    meetingPauseRef,
+    onTogglePause,
+    toggleTranscript,
+    collapsed,
+    setCollapsed,
+    transcriptShown,
+    capture,
+    openIntelligenceDashboard,
+    spotlightRef,
+    spotlightRefReady,
+    onBarHistory,
+    liveError,
+    onBarSettings,
+    openRightEdgeReader,
+    readerDetailErrors,
+    rightEdgeCopy,
+    rightEdgeReaderKind,
+    readerTone,
+    leaveRightEdgeReader,
+    hideRightEdgeReader,
+    rightEdgeReaderScroll,
+    rightEdgeReaderBody,
+    showWideMeetingChrome,
+    onQuickAction,
+    recapSaveError,
+    setRecapSaveError,
+    failoverDismissedAt,
+    setFailoverDismissedAt,
+    refresh,
+    nudgeExpired,
+    isPanelBody,
+    panelOpen,
+    body,
+    captureAccel,
+    mode,
+    onSetMode,
+    hasAnswer,
+    clearAnswer,
+    ctxCapturedAt,
+    onToggleThinking,
+    onBarMinimize,
+    canMinimize,
+    onToggleStealth,
+    onTogglePanel,
+    stealthLocked,
+    canTogglePanel,
+    consentObjectionStopped,
+    onDismissConsentObjectionStopped,
+    onConsentObjectionStop,
+    submitAskPrompt,
+    coachToolReq: externalCoachToolReq,
+    onClearCoachToolReq,
+    openCoachEdgeTool: externalOpenCoachEdgeTool,
+    openPastMeeting,
+    isMorphing: externalIsMorphing,
+    cancelSpeakToWriteRef
   } = raw as Record<string, any>
   const settings = raw.settings as PublicSettings | null
   const [speakingToWrite, setSpeakingToWrite] = useState<BarSpeakToWriteState>('idle')
   const [speakToWriteMessage, setSpeakToWriteMessage] = useState<string | null>(null)
   const [speakFocusBump, setSpeakFocusBump] = useState(0)
+  const speakingToWriteRef = useRef<BarSpeakToWriteState>(speakingToWrite)
+  speakingToWriteRef.current = speakingToWrite
   const latestInputRef = useRef(typeof input === 'string' ? input : '')
   latestInputRef.current = typeof input === 'string' ? input : ''
+  const speakBaseInputRef = useRef<string | null>(null)
   const latestSetInputRef = useRef(setInput)
   latestSetInputRef.current = setInput
   const latestSettingsRef = useRef(settings)
   latestSettingsRef.current = settings
   const speakControllerRef = useRef<BarSpeakToWriteController | null>(null)
+  const barCallbacksRef = useRef({
+    showListeningChrome: Boolean(showListeningChrome),
+    listening: Boolean(listen?.listening),
+    minimized: Boolean(minimized),
+    rightEdgePresentation: Boolean(rightEdgePresentation),
+    view: typeof view === 'string' ? view : '',
+    collapsed: Boolean(collapsed),
+    transcriptShown: Boolean(transcriptShown),
+    toggleListen,
+    toggleTranscript,
+    patch,
+    submit,
+    onBarMinimize
+  })
+  barCallbacksRef.current = {
+    showListeningChrome: Boolean(showListeningChrome),
+    listening: Boolean(listen?.listening),
+    minimized: Boolean(minimized),
+    rightEdgePresentation: Boolean(rightEdgePresentation),
+    view: typeof view === 'string' ? view : '',
+    collapsed: Boolean(collapsed),
+    transcriptShown: Boolean(transcriptShown),
+    toggleListen,
+    toggleTranscript,
+    patch,
+    submit,
+    onBarMinimize
+  }
+  const [localCoachToolReq, setLocalCoachToolReq] = useState<CoachEdgeToolRequest | null>(null)
+  const localCoachToolSeqRef = useRef(0)
+  const coachToolReq = externalCoachToolReq !== undefined ? externalCoachToolReq : localCoachToolReq
+  const clearCoachToolReq = useCallback(() => {
+    if (typeof onClearCoachToolReq === 'function') onClearCoachToolReq()
+    else setLocalCoachToolReq(null)
+  }, [onClearCoachToolReq])
+  const openCoachEdgeTool = useCallback(
+    (tool: 'prep' | 'demo', company?: string) => {
+      if (typeof externalOpenCoachEdgeTool === 'function') {
+        externalOpenCoachEdgeTool(tool, company)
+        return
+      }
+      if (settings?.managedKeys?.includes('liveCoach') && !settings?.liveCoach) {
+        openSettings?.('modes', 'Live Coach is managed off by your organization.')
+        return
+      }
+      if (!settings?.liveCoach) void patch?.({ liveCoach: true })
+      setLocalCoachToolReq({ tool, ...(company ? { company } : {}), seq: ++localCoachToolSeqRef.current })
+    },
+    [externalOpenCoachEdgeTool, openSettings, patch, settings?.liveCoach, settings?.managedKeys]
+  )
+  const runDeeperAsk = useCallback(
+    (prompt: string) => {
+      if (typeof submitAskPrompt === 'function') {
+        submitAskPrompt(prompt)
+        return
+      }
+      if (typeof ask?.run === 'function') {
+        setView?.('answer')
+        setCollapsed?.(false)
+        ask.run({ mode: 'answer', prompt, inputOrigin: 'user-typed' })
+      } else if (typeof setInput === 'function') {
+        setInput(prompt)
+      }
+    },
+    [ask, setCollapsed, setInput, setView, submitAskPrompt]
+  )
+  const palette = useCommandPalette({
+    settings,
+    listening: Boolean(listen?.listening),
+    minimized: Boolean(minimized),
+    unminimize: () => unminimize?.(),
+    revealOverlay: () => revealOverlay?.(),
+    toggleListen: () => toggleListen?.(),
+    capture: () => capture?.(),
+    onQuickAction: (kind) => onQuickAction?.(kind),
+    openIntelligenceDashboard: () => openIntelligenceDashboard?.(),
+    onBarHistory: () => onBarHistory?.(),
+    openSettings: (tab, notice) => openSettings?.(tab, notice),
+    onToggleStealth: () => onToggleStealth?.(),
+    patch: (p) => patch?.(p),
+    onOpenCoachTool: openCoachEdgeTool,
+    onOpenMeeting: (file) => openPastMeeting?.(file),
+    onShortcutOpen: () => openSettings?.('shortcuts'),
+    submitAsk: runDeeperAsk,
+    buildCommands: false
+  })
 
   useEffect(() => {
     const controller = createBarSpeakToWriteController({
@@ -101,16 +280,34 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
       getMicDeviceId: () => latestSettingsRef.current?.micDeviceId,
       parakeetFeed: (samples, speaker, startedAt, partial, language) =>
         window.toto.parakeetFeed(samples, speaker, startedAt, partial, language),
-      appleSpeechFeed: (samples, speaker, startedAt, partial) =>
-        window.toto.appleSpeechFeed(samples, speaker, startedAt, partial),
+      appleSpeechFeed: !isWindows
+        ? (samples, speaker, startedAt, partial) => window.toto.appleSpeechFeed(samples, speaker, startedAt, partial)
+        : undefined,
       whisperSherpaFeed: (samples, speaker, startedAt, partial, language) =>
         window.toto.whisperSherpaFeed(samples, speaker, startedAt, partial, language),
+      cohereSherpaFeed: (samples, speaker, startedAt, partial, language) =>
+        window.toto.cohereSherpaFeed(samples, speaker, startedAt, partial, language),
       onStateChange: (nextState, message) => {
+        if (nextState === 'listening') {
+          speakBaseInputRef.current = latestInputRef.current
+        } else if (nextState === 'error') {
+          speakBaseInputRef.current = null
+        }
         setSpeakingToWrite(nextState)
         setSpeakToWriteMessage(message ?? null)
       },
+      onPartialTranscript: (liveText) => {
+        const base = speakBaseInputRef.current ?? latestInputRef.current
+        const next = appendSpokenText(base, liveText)
+        latestInputRef.current = next
+        if (typeof latestSetInputRef.current === 'function') {
+          latestSetInputRef.current(next)
+        }
+      },
       onTranscript: (text) => {
-        const next = appendSpokenText(latestInputRef.current, text)
+        const base = speakBaseInputRef.current ?? latestInputRef.current
+        const next = appendSpokenText(base, text)
+        speakBaseInputRef.current = null
         latestInputRef.current = next
         if (typeof latestSetInputRef.current === 'function') {
           latestSetInputRef.current(next)
@@ -129,33 +326,83 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
     void speakControllerRef.current?.toggle()
   }, [])
 
-  const onBarToggleListen = (): void => {
+  const cancelSpeakToWrite = useCallback((): boolean => {
+    const controllerState = speakControllerRef.current?.getState()
+    const active =
+      speakingToWriteRef.current !== 'idle' || (controllerState !== undefined && controllerState !== 'idle')
+    if (!active) return false
+    speakControllerRef.current?.cancel()
+    speakBaseInputRef.current = null
+    return true
+  }, [])
+
+  useEffect(() => {
+    if (!cancelSpeakToWriteRef) return
+    cancelSpeakToWriteRef.current = cancelSpeakToWrite
+    return () => {
+      if (cancelSpeakToWriteRef.current === cancelSpeakToWrite) cancelSpeakToWriteRef.current = null
+    }
+  }, [cancelSpeakToWrite, cancelSpeakToWriteRef])
+
+  const barHidden = Boolean(
+    minimized || showBarOrb || overlayPeeked || rightEdgeReaderShown || rightEdgeDockVisible || rightEdgePresentation
+  )
+  useEffect(() => {
+    if (barHidden) cancelSpeakToWrite()
+    if (typeof document === 'undefined') return
+    const onVisibility = (): void => {
+      if (document.hidden) cancelSpeakToWrite()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [barHidden, cancelSpeakToWrite])
+
+  const handleBarSubmit = useCallback(() => {
+    cancelSpeakToWrite()
+    barCallbacksRef.current.submit?.()
+  }, [cancelSpeakToWrite])
+
+  const isMorphing = typeof externalIsMorphing === 'boolean' ? externalIsMorphing : circleRestSpring !== 'idle'
+
+  const onBarToggleListen = useCallback((): void => {
+    const cur = barCallbacksRef.current
     prepareListenStartWindow({
-      listening: Boolean(showListeningChrome || listen?.listening),
-      minimized: Boolean(minimized),
-      rightEdgePresentation: Boolean(rightEdgePresentation),
-      view: typeof view === 'string' ? view : '',
+      listening: Boolean(cur.showListeningChrome || cur.listening),
+      minimized: cur.minimized,
+      rightEdgePresentation: cur.rightEdgePresentation,
+      view: cur.view,
       innerHeight: typeof window !== 'undefined' ? window.innerHeight : 0,
       resize: (height) => {
         if (typeof window !== 'undefined') window.toto?.resize?.(height)
       },
       preloadCopilot: () => void preloadView('copilot')
     })
-    toggleListen()
-  }
-  const onBarToggleTranscript = (): void => {
+    cur.toggleListen?.()
+  }, [])
+
+  const onBarToggleTranscript = useCallback((): void => {
+    const cur = barCallbacksRef.current
     prepareTranscriptOpenWindow({
-      transcriptShown: Boolean(view === 'copilot' && !collapsed && transcriptShown),
-      minimized: Boolean(minimized),
-      rightEdgePresentation: Boolean(rightEdgePresentation),
+      transcriptShown: Boolean(cur.view === 'copilot' && !cur.collapsed && cur.transcriptShown),
+      minimized: cur.minimized,
+      rightEdgePresentation: cur.rightEdgePresentation,
       innerHeight: typeof window !== 'undefined' ? window.innerHeight : 0,
       resize: (height) => {
         if (typeof window !== 'undefined') window.toto?.resize?.(height)
       },
       preloadCopilot: () => void preloadView('copilot')
     })
-    toggleTranscript()
-  }
+    cur.toggleTranscript?.()
+  }, [])
+
+  const onHideIt = useCallback((): void => {
+    void barCallbacksRef.current.patch?.({ contentProtection: true })
+  }, [])
+
+  const handleBarMinimize = useCallback((): void => {
+    cancelSpeakToWrite()
+    barCallbacksRef.current.onBarMinimize?.()
+  }, [cancelSpeakToWrite])
   const interactiveTopIslandPill =
     Boolean(overlayPeeked) && !rightEdgeDockVisible && !rightEdgePresentation && !overlayRestsHidden(overlayLayout)
   return (
@@ -168,6 +415,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
       // can calmly click the satellite record circle without the full bar snapping open.
       onMouseEnter={interactiveTopIslandPill ? undefined : onOverlayPointerEnter}
       onMouseLeave={onOverlayPointerLeave}
+      data-morphing={isMorphing ? '' : undefined}
       data-settings-surface={overlayShowsSettingsSheet(view, minimized) || undefined}
       data-surface-view={`${view}:${panelOpen ? 'panel' : 'bar'}:${showListeningChrome ? 'listen' : 'idle'}:${transcriptShown ? 'tx' : 'notx'}`}
       className={[
@@ -196,61 +444,67 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
       {overlayShowsSettingsSheet(view, minimized) ? null : <WalkthroughCoachDock />}
       <CommandProposalHost state={commandState} />
       <CloudSpeechConsentPrompt flow={cloudConsentFlow} onStart={startListen} />
-      <FeedbackOpenBridge
-        openSettings={typeof openSettings === 'function' ? openSettings : undefined}
-      />
+      <FeedbackOpenBridge openSettings={typeof openSettings === 'function' ? openSettings : undefined} />
       {overlayToasts ?? (
-      <OverlayToasts
-        minimized={minimized}
-        updateReady={updateReady}
-        onDismissUpdate={() => setUpdateReady({ open: false })}
-        newMeetingToast={newMeetingToast}
-        onDismissNewMeeting={() => setNewMeetingToast(false)}
-        recoveredDraftCount={recoveredDraftCount}
-        onOpenRecoveredHistory={() => {
-          setRecoveredDraftCount(0)
-          setView('history')
-        }}
-        onDismissRecoveredDrafts={() => setRecoveredDraftCount(0)}
-        visibilityToast={visibilityToast}
-        onDismissVisibility={() => setVisibilityToast(null)}
-        openMeetingError={openMeetingError}
-        onDismissOpenMeetingError={() => setOpenMeetingError(null)}
-        operatorGateNotice={operatorGateNotice}
-        onDismissOperatorGate={() => setOperatorGateNotice(null)}
-        onListenRightsReady={() =>
-          rightsStart.runPending(
-            { listen: toggleListen, 'new-meeting': newMeeting, resume: resumePastMeeting },
-            listen.listening
-          )
-        }
-        {...consentListenProps(listen, showListeningChrome)}
-        lastConsentReminderAt={settings?.lastConsentReminderAt ?? 0}
-        requireConsentIndicator={settings?.requireConsentIndicator ?? false}
-        consentReminderOpen={consentReminderOpen}
-        onConsentReminderOpenChange={(open) => {
-          setConsentReminderOpen(open)
-          if (open) void dropsMeetingStartGrant('consent-wait')
-        }}
-        onDeclineConsent={() => { if (dropsMeetingStartGrant('decline')) setConsentReminderOpen(false) }}
-        onCancelConsent={() => { if (dropsMeetingStartGrant('cancel')) setConsentReminderOpen(false) }}
-        onDismissConsent={() => { if (dropsMeetingStartGrant('dismiss')) setConsentReminderOpen(false) }}
-        onAckConsentReminder={() => void patch({ lastConsentReminderAt: Date.now() })}
-        onOpenShortcuts={() => openSettings('personalize')}
-        onOpenSpeechSettings={() => openSettings('audio')}
-        onOpenReport={() => {
-          requestReporter('crash')
-          if (typeof openSettings === 'function') openSettings('about')
-        }}
-        consentLanguage={
-          (settings?.outputLanguage && settings.outputLanguage !== 'auto'
-            ? settings.outputLanguage
-            : settings?.asrLanguage) || null
-        }
-        consentObjectionStopped={consentObjectionStopped === true}
-        onDismissConsentObjectionStopped={onDismissConsentObjectionStopped}
-        onConsentObjectionStop={onConsentObjectionStop}
-      />
+        <OverlayToasts
+          minimized={minimized}
+          updateReady={updateReady}
+          onDismissUpdate={() => setUpdateReady({ open: false })}
+          newMeetingToast={newMeetingToast}
+          onDismissNewMeeting={() => setNewMeetingToast(false)}
+          recoveredDraftCount={recoveredDraftCount}
+          onOpenRecoveredHistory={() => {
+            setRecoveredDraftCount(0)
+            if (minimized) unminimize?.()
+            setCollapsed?.(false)
+            setView('history')
+          }}
+          onDismissRecoveredDrafts={() => setRecoveredDraftCount(0)}
+          visibilityToast={visibilityToast}
+          onDismissVisibility={() => setVisibilityToast(null)}
+          openMeetingError={openMeetingError}
+          onDismissOpenMeetingError={() => setOpenMeetingError(null)}
+          operatorGateNotice={operatorGateNotice}
+          onDismissOperatorGate={() => setOperatorGateNotice(null)}
+          onListenRightsReady={() =>
+            rightsStart.runPending(
+              { listen: toggleListen, 'new-meeting': newMeeting, resume: resumePastMeeting },
+              listen.listening
+            )
+          }
+          {...consentListenProps(listen, showListeningChrome)}
+          lastConsentReminderAt={settings?.lastConsentReminderAt ?? 0}
+          requireConsentIndicator={settings?.requireConsentIndicator ?? false}
+          consentReminderOpen={consentReminderOpen}
+          onConsentReminderOpenChange={(open) => {
+            setConsentReminderOpen(open)
+            if (open) void dropsMeetingStartGrant('consent-wait')
+          }}
+          onDeclineConsent={() => {
+            if (dropsMeetingStartGrant('decline')) setConsentReminderOpen(false)
+          }}
+          onCancelConsent={() => {
+            if (dropsMeetingStartGrant('cancel')) setConsentReminderOpen(false)
+          }}
+          onDismissConsent={() => {
+            if (dropsMeetingStartGrant('dismiss')) setConsentReminderOpen(false)
+          }}
+          onAckConsentReminder={() => void patch({ lastConsentReminderAt: Date.now() })}
+          onOpenShortcuts={() => openSettings('shortcuts')}
+          onOpenSpeechSettings={() => openSettings('audio')}
+          onOpenReport={() => {
+            requestReporter('crash')
+            if (typeof openSettings === 'function') openSettings('about')
+          }}
+          consentLanguage={
+            (settings?.outputLanguage && settings.outputLanguage !== 'auto'
+              ? settings.outputLanguage
+              : settings?.asrLanguage) || null
+          }
+          consentObjectionStopped={consentObjectionStopped === true}
+          onDismissConsentObjectionStopped={onDismissConsentObjectionStopped}
+          onConsentObjectionStop={onConsentObjectionStop}
+        />
       )}
       {externalPreBrief}
       <CoachEdgePublisher
@@ -258,21 +512,25 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
         listening={listen.listening}
         stopping={stopInProgress(meetingSessionRef.current)}
         contentProtection={hiddenFromScreenShare(settings?.contentProtection)}
-        onHideIt={() => void patch({ contentProtection: true })}
+        onHideIt={onHideIt}
+        onAskDeeper={palette.askDeeperFromCue}
+        onEnableMajorMedia={palette.enableMajorMedia}
+        requestedTool={coachToolReq}
+        onClearRequestedTool={clearCoachToolReq}
       />
       {showBarOrb ? (
-        <div className="flex w-full justify-center">
+        <div className="control-pill-enter flex w-full justify-center">
           {controlPill ?? (
-          <ControlPill
-            orbMood={resolveOrbMood({
-              factcheck: ask?.answer?.kind === 'factcheck' && !!ask?.answer?.streaming,
-              thinking: !!(ask?.answer?.streaming || suggest?.answer?.streaming)
-            })}
-            listening={showListeningChrome}
-            degradedNote={listen.captureDegraded?.note ?? null}
-            onExpand={unminimize}
-            orbStyle={overlayOrbStyle}
-          />
+            <ControlPill
+              orbMood={resolveOrbMood({
+                factcheck: ask?.answer?.kind === 'factcheck' && !!ask?.answer?.streaming,
+                thinking: !!(ask?.answer?.streaming || suggest?.answer?.streaming)
+              })}
+              listening={showListeningChrome}
+              degradedNote={listen.captureDegraded?.note ?? null}
+              onExpand={unminimize}
+              orbStyle={overlayOrbStyle}
+            />
           )}
         </div>
       ) : overlayPeeked && !rightEdgeDockVisible ? (
@@ -325,7 +583,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                 commandState={commandState}
                 value={input}
                 onChange={setInput}
-                onSubmit={submit}
+                onSubmit={handleBarSubmit}
                 onStop={onStop}
                 onComposerActivity={rightEdge.noteComposerActivity}
                 onComposingChange={rightEdge.setComposing}
@@ -357,7 +615,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
               <Bar
                 value={input}
                 onChange={setInput}
-                onSubmit={submit}
+                onSubmit={handleBarSubmit}
                 onStop={onStop}
                 busy={(ask?.answer?.streaming || suggest?.answer?.streaming) ?? false}
                 listening={showListeningChrome}
@@ -392,7 +650,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                 )}
                 onHistory={onBarHistory}
                 onSettings={onBarSettings}
-                onMinimize={onBarMinimize}
+                onMinimize={handleBarMinimize}
                 canMinimize={canMinimize}
                 orbStyle={overlayOrbStyle}
                 orbMood={resolveOrbMood({
@@ -454,7 +712,13 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                 <QuickActions
                   onAction={onQuickAction}
                   rainbowRing={settings?.quickActionsRainbow !== false}
-                  providerReady={settings?.providerReady ?? false}
+                  providerReady={Boolean(
+                    settings?.providerReady ||
+                      settings?.localFallbackReady ||
+                      settings?.localSuggestReady ||
+                      settings?.localSummaryReady ||
+                      settings?.localVisionReady
+                  )}
                 />
               )}
               {/* Listen-engine status (offline/reconnecting/crash notes) — shown regardless of which view is
@@ -476,11 +740,13 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                   click that triggered it can come from History, Settings' Mantu Intelligence list, or Review's
                   own Recent-meetings/Related panel. Dismissible since it's a one-off, not a recurring status. */}
               {openMeetingError && (
-                <div className={
-                  'fade-up flex items-center justify-between gap-2 rounded-xl border ' +
-                  'border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-1.5 text-[11px] ' +
-                  'leading-snug text-[var(--color-danger)]'
-                }>
+                <div
+                  className={
+                    'fade-up flex items-center justify-between gap-2 rounded-xl border ' +
+                    'border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-1.5 text-[11px] ' +
+                    'leading-snug text-[var(--color-danger)]'
+                  }
+                >
                   <span className="line-clamp-2">{openMeetingError}</span>
                   <button
                     type="button"
@@ -496,11 +762,13 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                   (recapGenTarget stays set), but it exists nowhere else — say so while the user can still act
                   on it, instead of letting them navigate away and lose it. */}
               {recapSaveError && (
-                <div className={
-                  'fade-up flex items-center justify-between gap-2 rounded-xl border ' +
-                  'border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-1.5 text-[11px] ' +
-                  'leading-snug text-[var(--color-danger)]'
-                }>
+                <div
+                  className={
+                    'fade-up flex items-center justify-between gap-2 rounded-xl border ' +
+                    'border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-1.5 text-[11px] ' +
+                    'leading-snug text-[var(--color-danger)]'
+                  }
+                >
                   <span className="line-clamp-2">Couldn’t save this summary: {recapSaveError}</span>
                   <button
                     type="button"
@@ -569,48 +837,41 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                 !showListeningChrome && (
                   <FailoverChip hop={settings.lastFailover} onHide={setFailoverDismissedAt} refresh={refresh} />
                 )}
-              {/* Suppressed once the on-device safety net can answer: this CTA asks for an API key, and a user
-                  running Métis Local with no cloud provider does not need one — that install is finished, not
-                  half-configured. Telling them to "Add your Cloudflare API key" while the local model answers
-                  every question is the app contradicting itself. Same flag the requireProvider gate reads. */}
-              {apiKeyNotice ?? (settings &&
-                !rightEdgeDockVisible &&
-                !settings.providerReady &&
-                !settings.localFallbackReady &&
-                !nudgeExpired &&
-                view !== 'settings' &&
-                !showListeningChrome &&
-                (() => {
-                  const activeDef = PROVIDERS[settings.provider]
-                  // MQA-216: same three cases as requireProvider above, in the same order. Reading a saved key
-                  // as proof of an org policy made the CTA tell a Cloudflare user to "switch to an approved
-                  // provider" when all they were missing was the Worker URL their operator sends separately.
-                  const blockedByOrg =
-                    !!settings.allowedProviders && !settings.allowedProviders.includes(settings.provider)
-                  const needsEndpoint =
-                    requiresUserBaseUrl(settings.provider) && !providerBaseUrl(settings.provider, settings).trim()
-                  const cta =
-                    activeDef.kind === 'cli'
-                      ? `Connect ${activeDef.label} in Settings`
-                      : blockedByOrg
-                        ? 'Switch to an approved provider'
-                        : needsEndpoint
-                          ? `Add your ${activeDef.label} endpoint URL`
-                          : `Set up ${activeDef.label} in Settings`
-                  const notice = blockedByOrg
-                    ? 'Your organization restricts which providers you can use. Switch to an approved provider here.'
-                    : needsEndpoint
-                      ? `No endpoint URL set for ${activeDef.label}. Open Settings → Advanced and add it.`
-                      : 'Sign in to use your company AI, or connect your AI CLI in Settings.'
-                  return <ApiKeyPrompt label={cta} onOpen={() => openSettings('ai', notice)} />
-                })())}
+              {/* Suppressed once the on-device safety net can answer (matches requireProvider gate). */}
+              {apiKeyNotice ??
+                (settings &&
+                  !rightEdgeDockVisible &&
+                  !settings.providerReady &&
+                  !settings.localFallbackReady &&
+                  !nudgeExpired &&
+                  view !== 'settings' &&
+                  !showListeningChrome &&
+                  (() => {
+                    const activeDef = PROVIDERS[settings.provider]
+                    // MQA-216: same three cases as requireProvider above, in the same order.
+                    const blockedByOrg =
+                      !!settings.allowedProviders && !settings.allowedProviders.includes(settings.provider)
+                    const needsEndpoint =
+                      requiresUserBaseUrl(settings.provider) && !providerBaseUrl(settings.provider, settings).trim()
+                    const cta =
+                      activeDef.kind === 'cli'
+                        ? `Connect ${activeDef.label} in Settings`
+                        : blockedByOrg
+                          ? 'Switch to an approved provider'
+                          : needsEndpoint
+                            ? `Add your ${activeDef.label} endpoint URL`
+                            : `Set up ${activeDef.label} in Settings`
+                    const notice = blockedByOrg
+                      ? 'Your organization restricts which providers you can use. Switch to an approved provider here.'
+                      : needsEndpoint
+                        ? `No endpoint URL set for ${activeDef.label}. Open Settings → Advanced and add it.`
+                        : 'Sign in to use your company AI, or connect your AI CLI in Settings.'
+                    return <ApiKeyPrompt label={cta} onOpen={() => openSettings('ai', notice)} />
+                  })())}
               {isPanelBody &&
                 panelOpen &&
-                (overlayShowsSettingsSheet(
-                  view === 'settings' || DEMO === 'settings' ? 'settings' : view,
-                  minimized
-                ) ? (
-                  // Settings is its own self-contained panel — render directly under the bar (bar stays on top).
+                (overlayShowsSettingsSheet(view, minimized) ? (
+                  // Settings is its own self-contained panel; render directly under the bar (bar stays on top).
                   <SettingsSheet className="flex min-h-0 flex-1 flex-col">{body}</SettingsSheet>
                 ) : (
                   <Panel>

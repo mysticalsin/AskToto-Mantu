@@ -34,7 +34,7 @@ class DictationHudWorklet extends AudioWorkletProcessor {
   }
   process(inputs) {
     const input = inputs[0]
-    if (!input || input.length !== 1 || !input[0] || !this.resampler.valid) return true
+    if (!input || input.length === 0 || !input[0] || !this.resampler.valid) return true
     const count = this.resampler.write(input[0], this.converted)
     for (let i = 0; i < count; i++) {
       this.frame[this.fill++] = this.converted[i]

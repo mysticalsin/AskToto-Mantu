@@ -192,7 +192,8 @@ export function isSettingsTallHeight(height: number): boolean {
 export function rememberBarContentHeight(height: number, fallback = BAR_IDLE_HEIGHT_PX): number {
   if (!Number.isFinite(height) || height <= 0) return fallback
   if (isSettingsTallHeight(height)) return fallback
-  return Math.round(height)
+  const rounded = Math.round(height)
+  return rounded > 0 ? rounded : fallback
 }
 
 /**

@@ -270,6 +270,7 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
     'save-receipts': pathEraser(entry('save-receipts'), host),
     'import-jobs': pathEraser(entry('import-jobs'), host),
     'dictation-memory': pathEraser(entry('dictation-memory'), host),
+    'dictation-assist': pathEraser(entry('dictation-assist'), host),
     brain,
     'brain-backup': brain,
     'brain-preserved': brain,
@@ -323,6 +324,8 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
     'teams-notice-told': pathEraser(entry('teams-notice-told'), host),
     'teams-presence-active': pathEraser(entry('teams-presence-active'), host),
     'teams-transcripts-synced': pathEraser(entry('teams-transcripts-synced'), host),
+    'coach-dreaming': pathEraser(entry('coach-dreaming'), host),
+    'metis-workflows': pathEraser(entry('metis-workflows'), host),
     'main-log': {
       async erase() {
         await host.clearMainLog()

@@ -4,7 +4,7 @@ import { authSessionGeneration, authStatus } from '../../auth'
 import { queryAgendaMemory } from '../../brain/agenda-memory'
 import { deriveOwnDomains } from '../../brain/own-domains'
 import { readAliasMap } from '../../brain/corrections'
-import { readConfidentialMeetings } from '../../brain/publish'
+import { readConfidentialMeetingsMemo } from '../../brain/confidential-memo'
 import { loadAccount, loadDeal, loadEntitySlugs, loadPerson, writeAccount } from '../../brain/store'
 import { calendarUpcomingForCoach, type CalendarEventWithSensitivity } from '../../calendar'
 import { getPublishedSettingsObservation } from '../../settings-observation'
@@ -189,7 +189,7 @@ export function createProductionCoachContext(host: {
       domains: meeting.domains,
       ownDomains: deriveOwnDomains({ email: authStatus().email ?? undefined, domain: authStatus().domain })
     }
-    const hidden = await readConfidentialMeetings(settings).catch(() => new Set<string>())
+    const hidden = await readConfidentialMeetingsMemo(settings).catch(() => new Set<string>())
     const library: CoachContextLibrary = {
       accounts: loaded.map((account) => ({
         id: account.id,

@@ -150,7 +150,7 @@ describe('Review.tsx — next steps and cold-call coaching cannot strand or dupl
     // Released on every path, including a throw mid-push.
     expect(body).toMatch(/finally \{[\s\S]*?pushingNextStepsRef\.current = false/)
     // And the button reflects it rather than looking clickable.
-    expect(src).toMatch(/disabled=\{pushingNextSteps\}/)
+    expect(src).toMatch(/disabled=\{pushingNextSteps(?:\s*\|\|\s*!canConfirmNextSteps)?\}/)
   })
 
   // MQA-141: coaching === null means it was never STARTED (nothing transcribed → generateColdCallCoaching
@@ -252,12 +252,14 @@ describe('the deferred CRM marker — a push that beat its own autosave (MQA-092
 
   it('parks the fingerprint when there is no file yet instead of dropping it', () => {
     const send = between('const sendToCrm = async ()', 'const taskConnections')
-    expect(send).toMatch(/if \(file\) void window\.toto\.recallSetCrmPushed\(file, crmPushKey\(payload\)\)/)
-    expect(send).toMatch(/else pendingCrmMarker = crmPushKey\(payload\)/)
+    expect(send).toMatch(
+      /if \(file\) void window\.toto\.recallSetCrmPushed\(file, crmPushKey\(payload, connectionId\)\)/
+    )
+    expect(send).toMatch(/else pendingCrmMarker = crmPushKey\(payload, connectionId\)/)
   })
 
   it('writes the parked marker only once a path exists AND it matches this payload', () => {
-    const flush = between('const crmPayloadKey = crmPushKey(crmPayload)', 'const sendToCrm')
+    const flush = between('const crmPayloadKey = crmPushKey(crmPayload, activeCrmId)', 'const sendToCrm')
     // Both halves of the guard are load-bearing: without the fingerprint check, navigating to another
     // meeting after a file-less push would stamp THIS fingerprint onto THAT meeting's frontmatter.
     expect(flush).toMatch(/if \(!savedPath \|\| pendingCrmMarker !== crmPayloadKey\) return/)

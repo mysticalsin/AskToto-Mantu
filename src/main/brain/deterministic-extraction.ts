@@ -14,27 +14,11 @@ import { retractMeeting } from './retract-meeting'
 import { publishIndexes } from './publish'
 import { hasUsableProvider, ingestExtraction } from './ingest'
 
-const FREE_MAIL_DOMAINS = new Set([
-  'gmail.com',
-  'googlemail.com',
-  'outlook.com',
-  'hotmail.com',
-  'live.com',
-  'msn.com',
-  'yahoo.com',
-  'yahoo.fr',
-  'icloud.com',
-  'me.com',
-  'mac.com',
-  'proton.me',
-  'protonmail.com',
-  'aol.com',
-  'gmx.com',
-  'zoho.com',
-  'example.com',
-  'example.org',
-  'local.invalid'
-])
+const FREE_MAIL_DOMAINS = new Set(
+  'gmail.com googlemail.com outlook.com hotmail.com live.com msn.com yahoo.com yahoo.fr icloud.com me.com mac.com proton.me protonmail.com aol.com gmx.com zoho.com example.com example.org local.invalid'.split(
+    ' '
+  )
+)
 
 const GENERIC_SPEAKERS = new Set([
   'you',
@@ -111,7 +95,10 @@ const GENERIC_ACCOUNT_STOPWORDS = new Set([
 type Sector = MeetingExtraction['account'] extends { sector: infer S } | null ? S : never
 
 const SECTOR_KEYWORDS: ReadonlyArray<readonly [Sector, RegExp]> = [
-  ['banking', /\b(bank|banking|credit|treasury|wealth management|asset management|fintech|capital markets|bnp|societe generale|hsbc|barclays|jpmorgan)\b/i],
+  [
+    'banking',
+    /\b(bank|banking|credit|treasury|wealth management|asset management|fintech|capital markets|bnp|societe generale|hsbc|barclays|jpmorgan)\b/i
+  ],
   ['insurance', /\b(insurance|insurer|underwriting|actuarial|reinsurance|axa|allianz|zurich)\b/i],
   ['pharma', /\b(pharma|pharmaceutical|biotech|clinical trial|fda|ema|sanofi|novartis|roche|pfizer)\b/i],
   ['healthcare', /\b(healthcare|hospital|medical device|clinic|patient care|medtech|healthtech)\b/i],
@@ -120,7 +107,10 @@ const SECTOR_KEYWORDS: ReadonlyArray<readonly [Sector, RegExp]> = [
   ['energy', /\b(energy|oil & gas|renewable|utilities|grid|solar|wind|nuclear|totalenergies|edf|engie|shell)\b/i],
   ['telecom', /\b(telecom|telecommunications|5g|carrier|mobile network|orange|vodafone|sfr|bouygues)\b/i],
   ['retail', /\b(retail|e-commerce|ecommerce|storefront|merchandising|carrefour|lvmh|sephora|walmart)\b/i],
-  ['manufacturing', /\b(manufacturing|factory|industrial|supply chain|semiconductor|materials|owens corning|schneider|siemens)\b/i],
+  [
+    'manufacturing',
+    /\b(manufacturing|factory|industrial|supply chain|semiconductor|materials|owens corning|schneider|siemens)\b/i
+  ],
   ['logistics', /\b(logistics|freight|shipping|warehouse|fleet|dhl|maersk|fedex)\b/i],
   ['media', /\b(media|broadcast|publishing|streaming|entertainment|advertising)\b/i],
   ['public-sector', /\b(public sector|government|ministry|municipality|federal|regulatory agency)\b/i],
@@ -171,14 +161,17 @@ function domainToOrgName(domain: string): string {
   const clean = domain.trim().toLowerCase().replace(/^@/, '')
   const parts = clean.split('.').filter(Boolean)
   if (parts.length < 2) return ''
-  const stem = parts.length >= 3 && parts[parts.length - 1].length === 2 && parts[parts.length - 2].length <= 3
-    ? parts[parts.length - 3]
-    : parts[parts.length - 2]
+  const stem =
+    parts.length >= 3 && parts[parts.length - 1].length === 2 && parts[parts.length - 2].length <= 3
+      ? parts[parts.length - 3]
+      : parts[parts.length - 2]
   if (!stem || stem.length < 2) return ''
   return stem
     .split(/[-_]+/)
     .filter(Boolean)
-    .map((part) => (part.length <= 3 && /^[a-z]+$/.test(part) ? part.toUpperCase() : part[0].toUpperCase() + part.slice(1)))
+    .map((part) =>
+      part.length <= 3 && /^[a-z]+$/.test(part) ? part.toUpperCase() : part[0].toUpperCase() + part.slice(1)
+    )
     .join(' ')
 }
 
@@ -337,7 +330,9 @@ function inferAccountFromTitleOrText(
   ownStems: Set<string>
 ): { name: string; confidence: 'EXTRACTED' | 'INFERRED' } | null {
   const isAcceptable = (candidate: string): boolean => {
-    const clean = cleanScalar(candidate).replace(/^(the|a|an)\s+/i, '').trim()
+    const clean = cleanScalar(candidate)
+      .replace(/^(the|a|an)\s+/i, '')
+      .trim()
     if (clean.length < 2 || clean.length > 56) return false
     const lower = clean.toLowerCase()
     if (ownStems.has(lower)) return false
@@ -359,7 +354,10 @@ function inferAccountFromTitleOrText(
     return { name: cleanScalar(withMatch[1]), confidence: 'INFERRED' }
   }
 
-  const sepParts = title.split(/\s*(?:[-|:/]|x)\s+/).map((p) => p.trim()).filter(Boolean)
+  const sepParts = title
+    .split(/(?:\s+[-|:/x×]\s+|\s*[:|/]\s+)/)
+    .map((p) => p.trim())
+    .filter(Boolean)
   if (sepParts.length >= 2) {
     for (const part of sepParts) {
       if (isAcceptable(part) && /^[A-Z0-9]/.test(part) && part.split(/\s+/).length <= 3) {
@@ -458,6 +456,8 @@ export function extractMeetingDeterministically(
     if (domain && !isOwnOrFreeDomain(domain, ownDomains)) {
       externalDomains.set(domain, (externalDomains.get(domain) ?? 0) + 1)
       org = domainToOrgName(domain) || null
+    } else if (domain && ownDomains.has(domain)) {
+      org = domainToOrgName(domain) || null
     }
     const candidateName = angle ? angle[1] : emailMatch ? normalizeEmailToName(emailMatch) : entry
     addPerson(candidateName, org, 'EXTRACTED')
@@ -525,7 +525,13 @@ export function extractMeetingDeterministically(
   // Commitments / Next steps
   const commitments: MeetingExtraction['commitments'] = []
   const seenCommitments = new Set<string>()
-  const pushCommitment = (text: string, by: string, dueHint: string, quote: string, confidence: 'EXTRACTED' | 'INFERRED') => {
+  const pushCommitment = (
+    text: string,
+    by: string,
+    dueHint: string,
+    quote: string,
+    confidence: 'EXTRACTED' | 'INFERRED'
+  ) => {
     const clean = text.trim()
     if (!clean || clean.length < 4) return
     const k = clean.toLowerCase()
@@ -554,7 +560,11 @@ export function extractMeetingDeterministically(
     for (const line of transcriptLines) {
       if (!COMMITMENT_LINE_RE.test(line.text)) continue
       const due = line.text.match(DUE_HINT_RE)?.[0] ?? ''
-      const by = isUsablePersonName(line.speaker) ? line.speaker : line.speaker.toLowerCase() === 'them' ? 'them' : 'you'
+      const by = isUsablePersonName(line.speaker)
+        ? line.speaker
+        : line.speaker.toLowerCase() === 'them'
+          ? 'them'
+          : 'you'
       pushCommitment(line.text, by, due, line.text, 'INFERRED')
       if (commitments.length >= 6) break
     }
@@ -563,7 +573,12 @@ export function extractMeetingDeterministically(
   // Signals: decisions, objections/risks, summary highlights, notable quotes
   const signals: MeetingExtraction['signals'] = []
   const seenSignals = new Set<string>()
-  const pushSignal = (kind: 'positive' | 'objection' | 'neutral', statement: string, quote: string, confidence: 'EXTRACTED' | 'INFERRED') => {
+  const pushSignal = (
+    kind: 'positive' | 'objection' | 'neutral',
+    statement: string,
+    quote: string,
+    confidence: 'EXTRACTED' | 'INFERRED'
+  ) => {
     const clean = statement.trim()
     if (!clean) return
     const key = clean.toLowerCase()
@@ -584,7 +599,10 @@ export function extractMeetingDeterministically(
   const scanForObjections = [
     ...extractBullets(recapBody),
     ...recap.openQuestions,
-    ...debriefSection.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('_') && !l.startsWith('<!--')),
+    ...debriefSection
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('_') && !l.startsWith('<!--')),
     ...transcriptLines.map((l) => l.text)
   ]
   for (const line of scanForObjections) {
@@ -657,6 +675,13 @@ export function extractMeetingDeterministically(
         ? 'good'
         : 'mixed'
 
+  const hasExternalCustomer = Boolean(
+    deal ||
+      account ||
+      externalDomains.size > 0 ||
+      people.some((p) => Boolean(p.org) && !ownStems.has(p.org!.toLowerCase()))
+  )
+
   return MeetingExtractionSchema.parse({
     title24,
     topics,
@@ -669,7 +694,7 @@ export function extractMeetingDeterministically(
     commitments,
     numeric_facts: [],
     feedback: [],
-    call_type: { category: deal ? 'sales' : 'other', confidence: 0.7 }
+    call_type: { category: hasExternalCustomer ? 'sales' : 'internal', confidence: 0.7 }
   })
 }
 
@@ -739,6 +764,8 @@ export async function ensureDeterministicMeetingGraph(
       mainLog.warn('[brain] deterministic publishIndexes failed:', err instanceof Error ? err.message : err)
     })
   })
+  const afterRec = readIndex(s).ingested[key]
+  if (afterRec && !afterRec.ok) return { ok: false, applied: false, reason: 'retention-skipped' }
   return { ok: true, applied: true }
 }
 

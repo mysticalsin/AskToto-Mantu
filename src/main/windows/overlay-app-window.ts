@@ -6,7 +6,10 @@
  * (`keepOnTop`) pins the overlay above everything for people who want the floating copilot during calls; the
  * full-screen first-run tour is never pinned, so it can always be switched away from.
  *
- * macOS: unchanged overlay chrome (no Dock/switcher entry, not minimizable, pinned on top).
+ * macOS: overlay chrome (no Dock/switcher entry, not minimizable, pinned on top at screen-saver level so the
+ * full-screen onboarding / lady stage covers the menu bar and Dock edge-to-edge on Electron 43+ where
+ * simpleFullScreen is disabled). During interactive SSO sign-in, `createSsoOverlayHandoff` temporarily drops
+ * alwaysOnTop and blurs right before launching the browser, then restores full-screen pinning on return.
  */
 export interface OverlayAppWindow {
   skipTaskbar: boolean

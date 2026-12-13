@@ -18,7 +18,11 @@ import type { OverlayLayout } from '@shared/overlay-chrome'
 import { windowsOnboardingBounds } from './windows-onboarding-bounds'
 import { overlayUsesHover } from '@shared/overlay-chrome'
 import type { OverlayPlacement } from '@shared/overlay-placement'
-import { SETTINGS_WINDOW_MIN, isFatHoverTrigger as sharedIsFatHoverTrigger } from '@shared/settings-bounds'
+import {
+  SETTINGS_WINDOW_MIN,
+  isFatHoverTrigger as sharedIsFatHoverTrigger,
+  settingsSurfaceWidth
+} from '@shared/settings-bounds'
 import {
   RIGHT_EDGE_DRAWER_WIDTH,
   RIGHT_EDGE_MARGIN_PX,
@@ -595,7 +599,11 @@ export function isForbiddenMidFlowCard(win: Pick<Rect, 'width' | 'height'>): boo
 
 /** Rest size after exclusive exit / createWindow. Hide is a 1–8px invisible hairline. Island hugs the peek. */
 export function overlayRestSize(layout: OverlayLayout, m?: DisplayMetrics): { width: number; height: number } {
-  if (layout === 'bar') return { width: OVERLAY_BAR_REST.width, height: OVERLAY_BAR_REST.height }
+  if (layout === 'bar')
+    return {
+      width: m ? settingsSurfaceWidth(m.workArea.width) : OVERLAY_BAR_REST.width,
+      height: OVERLAY_BAR_REST.height
+    }
   if (layout === 'hide') return { width: OVERLAY_HIDE_PARK.width, height: OVERLAY_HIDE_PARK.height }
   return {
     width: OVERLAY_ISLAND_PEEK.width + OVERLAY_PEEK_WIDTH_PAD,
@@ -735,7 +743,7 @@ export function parkAfterExclusiveOnboarding(
       m.workArea.x,
       m.workArea.width
     )
-    return { x, y: hoverRestTop(m), width: size.width, height: size.height }
+    return { x, y: islandSafeTop(m) + 4, width: size.width, height: size.height }
   }
   const { x, y } = topCenterPosition(size.width, layout, m, topMargin)
   return { x, y, width: size.width, height: size.height }
@@ -788,7 +796,7 @@ export function shouldParkHoverRestAfterLeavingSurface(input: {
  * Width/height are Apple-grade Settings mins. Hide/Island park after close, not here.
  */
 export function settingsOpenRect(m: DisplayMetrics, _topMargin: number): Rect {
-  const width = SETTINGS_WINDOW_MIN.width
+  const width = settingsSurfaceWidth(m.workArea.width)
   const height = SETTINGS_WINDOW_MIN.height
   const x = clampAxis(Math.round(m.workArea.x + (m.workArea.width - width) / 2), width, m.workArea.x, m.workArea.width)
   return { x, y: islandSafeTop(m), width, height }

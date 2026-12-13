@@ -121,7 +121,13 @@ async function bundleHarness(): Promise<string> {
     configFile: false,
     logLevel: 'silent',
     define: { __METIS_FEEDBACK_EMAIL__: '""', __METIS_QA_IDENTITY__: 'false' },
-    resolve: { alias: { '@': rendererSrc, '@shared': resolve(rendererRoot, '../shared') } },
+    resolve: {
+      alias: {
+        '@': rendererSrc,
+        '@shared': resolve(rendererRoot, '../shared'),
+        '@settings-tabs': resolve(rendererSrc, '../../test-helpers/settings-tabs-sync.tsx')
+      }
+    },
     plugins: [
       react(),
       {

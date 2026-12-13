@@ -1,6 +1,6 @@
 import type { PermissionStatus } from '@shared/ipc'
 import { getNativeSpeechPermissions } from '../platform-perms'
-import { scheduleAutoStartDeadline } from '../infra/scheduler/autostart-deadline'
+import { scheduleTimeout } from '../infra/scheduler/timers'
 import { mainLog } from '../logger'
 import { showQuietNotification } from '../quiet-output'
 import { getSettings } from '../store'
@@ -52,7 +52,7 @@ export function createMeetingAutoStartHost(host: MeetingAutoStartHost): ReturnTy
     },
     start: host.toggleListen,
     stop: host.toggleListen,
-    schedule: scheduleAutoStartDeadline,
+    schedule: scheduleTimeout,
     warn: (message) => mainLog.warn(message),
     notifyStarted: (subject, stop) =>
       notify('Métis started recording', `${subject}. Click to open Métis.`, {

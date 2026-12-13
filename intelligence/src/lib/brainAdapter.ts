@@ -81,6 +81,7 @@ interface BrainDecision {
 interface BrainDeal {
   /** The entity's stable id (the file slug, and the key of BrainRead.decisions). Absent on older reads. */
   id?: string
+  aliases?: string[]
   name: string
   account: string
   stage: string
@@ -117,8 +118,10 @@ interface BrainMeeting {
   call_metrics?: BrainCallMetrics
 }
 interface BrainAccount {
+  id?: string
+  aliases?: string[]
   name: string
-  sector: string
+  sector?: string
   strategic: boolean
   people: string[]
   deals: string[]
@@ -128,6 +131,8 @@ interface BrainAccount {
   sector_provenance?: BrainProvenance
 }
 interface BrainPerson {
+  id?: string
+  aliases?: string[]
   name: string
   role: string | null
   account: string | null
@@ -335,6 +340,24 @@ function toDecision(r: BrainDecision, meetingDays: string[]): DealDecisionView {
   }
 }
 
+const safeSector = (sector: string | null | undefined): string => (sector ?? '').trim() || 'other'
+
+function indexEntities<T extends { id?: string; name: string; aliases?: string[] }>(items: readonly T[]): Map<string, T> {
+  const map = new Map<string, T>()
+  for (const item of items) {
+    if (item.id) map.set(item.id, item)
+    const nameSlug = slug(item.name)
+    if (nameSlug && !map.has(nameSlug)) map.set(nameSlug, item)
+  }
+  for (const item of items) {
+    for (const al of item.aliases ?? []) {
+      const alSlug = slug(al)
+      if (alSlug && !map.has(alSlug)) map.set(alSlug, item)
+    }
+  }
+  return map
+}
+
 function toDeal(
   d: BrainDeal,
   accountBySlug: Map<string, BrainAccount>,
@@ -344,8 +367,9 @@ function toDeal(
   // raised_by and was_deciding_factor are deliberately absent: the signal extraction schema has no
   // "who raised this" or "was this the deciding factor" field to ground either in, and the previous
   // code faked them ('meeting participant', false) — an honest adapter omits what it doesn't know.
+  const dealId = d.id || slug(d.name)
   const claims: Claim[] = (d.signals ?? []).map((sig, i) => ({
-    claim_id: `${slug(d.name)}-${i}`,
+    claim_id: `${dealId}-${i}`,
     statement: sig.statement,
     category: categorize(sig.statement + ' ' + sig.quote),
     stance: sig.kind === 'positive' ? 'positive-signal' : sig.kind === 'objection' ? 'objection' : 'neutral-observation',
@@ -387,9 +411,9 @@ function toDeal(
   const { close_date, pending: closeDatePending } = closeDateFrom(d.close_date)
 
   return {
-    bid_id: slug(d.name),
+    bid_id: dealId,
     account: d.account,
-    sector: accountBySlug.get(slug(d.account))?.sector ?? 'other',
+    sector: safeSector((d.account ? accountBySlug.get(slug(d.account)) : undefined)?.sector),
     display_name: d.name,
     outcome: d.outcome,
     win_likelihood_band: d.win_likelihood_band ?? null, // preserve "ungraded" — never fabricate a band
@@ -456,11 +480,12 @@ interface RawObservation {
 function toInsights(deals: BrainDeal[]): CoachingInsight[] {
   const observations: RawObservation[] = []
   for (const d of deals) {
+    const dealId = d.id || slug(d.name)
     for (const f of d.feedback ?? []) {
-      observations.push({ kind: 'feedback', text: f.note, why: '', quote: f.quote ?? '', confidence: f.confidence ?? 'INFERRED', meeting: f.meeting, dealSlug: slug(d.name) })
+      observations.push({ kind: 'feedback', text: f.note, why: '', quote: f.quote ?? '', confidence: f.confidence ?? 'INFERRED', meeting: f.meeting, dealSlug: dealId })
     }
     for (const ms of d.missed_signals ?? []) {
-      observations.push({ kind: 'missed', text: ms.statement, why: ms.why_it_matters, quote: ms.quote ?? '', confidence: ms.confidence ?? 'INFERRED', meeting: ms.meeting, dealSlug: slug(d.name) })
+      observations.push({ kind: 'missed', text: ms.statement, why: ms.why_it_matters, quote: ms.quote ?? '', confidence: ms.confidence ?? 'INFERRED', meeting: ms.meeting, dealSlug: dealId })
     }
   }
 
@@ -614,48 +639,41 @@ export function brainToDashboard(b: BrainRead): DashboardData {
   const rawIngested = b.index?.ingested ?? {}
   const rawWarnings = b.index?.warnings ?? []
 
-  const sectorByAccount = new Map(rawAccounts.map((a) => [a.name, a.sector]))
-  const bandByDeal = new Map(rawDeals.map((d) => [slug(d.name), d.win_likelihood_band ?? null]))
-  const accountByPerson = new Map(rawPeople.map((p) => [slug(p.name), p.account ?? undefined]))
-  const accountBySlug = new Map(rawAccounts.map((a) => [slug(a.name), a]))
-  const personBySlug = new Map(rawPeople.map((p) => [slug(p.name), p]))
-  const dealBySlug = new Map(rawDeals.map((d) => [slug(d.name), d]))
+  const accountByKey = indexEntities(rawAccounts)
+  const personByKey = indexEntities(rawPeople)
+  const dealByKey = indexEntities(rawDeals)
 
   // Raw extraction files can survive a crash before their entity merge/index success. They are a local
   // checkpoint, not visible Intelligence until index.json says the source completed successfully.
   const indexedMeetings = (b.meetings ?? []).filter((m) => rawIngested[m.source_file]?.ok)
   const meetingsByFile = new Map(indexedMeetings.map((m) => [m.source_file, m]))
-  const deals = rawDeals.map((d) => toDeal(d, accountBySlug, meetingsByFile, b.decisions ?? {}))
+  const deals = rawDeals.map((d) => toDeal(d, accountByKey, meetingsByFile, b.decisions ?? {}))
+  const dealById = new Map(deals.map((d) => [d.bid_id, d]))
   const insights = toInsights(rawDeals)
-  const dealByFile = new Map(rawDeals.flatMap((d) => (d.meetings ?? []).map((m) => [m.file, slug(d.name)] as const)))
+  const dealByFile = new Map(
+    rawDeals.flatMap((d) => (d.meetings ?? []).map((m) => [m.file, d.id || slug(d.name)] as const))
+  )
 
   // Going-Cold layer: freshness per entity from its own dated meeting refs + structural risk
   // (single-threaded deals, unmapped accounts). Stamped once at adapt time.
   const cold = buildGoingCold(b, Date.now())
 
-  // The display graph is the whole brain graph: GraphView narrows it by account/sector/community/band,
-  // never by node type. A meeting node carries its own ref/date and its owning account's canonical
-  // name/sector so those filters apply to it.
-  // A meeting node resolves itself via `meetingBySlug`, keyed by the same slug ingest.ts minted its
-  // id from (`meeting:${slugify(file)}`, slug() mirrors slugify() byte-for-byte) — giving it its own
-  // ref/date, never another entity's latest meeting. It resolves its owning account via
-  // `accountByMeetingFile`, the SAME join ingest.ts performs when it resolves `x.account.name`
-  // through resolveEntitySlug and pushes the ref into that account's own `meetings` list — giving it
-  // that account's canonical name/sector even after a manual merge/rename correction, never a
-  // name-equality/slug guess against the meeting's own (independently extracted, possibly drifted)
-  // account field.
   const meetingBySlug = new Map(indexedMeetings.map((m) => [slug(m.source_file), m]))
   const accountByMeetingFile = new Map(rawAccounts.flatMap((a) => (a.meetings ?? []).map((m) => [m.file, a] as const)))
   const nodes: GraphNode[] = rawNodes
     .map((n) => {
       const bare = n.id.replace(/^[a-z_]+:/, '')
-      const t = cold.touch.get(n.id)
+      const labelSlug = slug(n.label)
+      const t = cold.touch.get(n.id) ?? (labelSlug ? cold.touch.get(`${n.type}:${labelSlug}`) : undefined)
       const ownMeeting = n.type === 'meeting' ? meetingBySlug.get(bare) : undefined
       const owner = ownMeeting ? accountByMeetingFile.get(ownMeeting.source_file) : undefined
+      const matchedAccount = n.type === 'account' ? (accountByKey.get(bare) ?? accountByKey.get(labelSlug)) : undefined
+      const matchedPerson = n.type === 'person' ? (personByKey.get(bare) ?? personByKey.get(labelSlug)) : undefined
+      const matchedDeal = n.type === 'deal' ? (dealByKey.get(bare) ?? dealByKey.get(labelSlug)) : undefined
       const entityMeetings =
-        n.type === 'account' ? accountBySlug.get(bare)?.meetings
-        : n.type === 'person' ? personBySlug.get(bare)?.meetings
-        : n.type === 'deal' ? dealBySlug.get(bare)?.meetings
+        n.type === 'account' ? matchedAccount?.meetings
+        : n.type === 'person' ? matchedPerson?.meetings
+        : n.type === 'deal' ? matchedDeal?.meetings
         : undefined
       const ref = ownMeeting ? { file: ownMeeting.source_file, date: ownMeeting.date } : latestMeetingRef(entityMeetings)
       return {
@@ -665,17 +683,17 @@ export function brainToDashboard(b: BrainRead): DashboardData {
         // A meeting answers to its own account/sector, so hiding an account or sector also hides the
         // notes that belong to it, instead of leaving them floating, unfiltered, on the canvas.
         account:
-          n.type === 'person' ? accountByPerson.get(bare)
-          : n.type === 'account' ? n.label
+          n.type === 'person' ? matchedPerson?.account ?? undefined
+          : n.type === 'account' ? (matchedAccount?.name ?? n.label)
           : n.type === 'meeting' ? owner?.name
           : undefined,
         sector:
-          n.type === 'account' ? sectorByAccount.get(n.label)
+          n.type === 'account' ? (matchedAccount ? safeSector(matchedAccount.sector) : undefined)
           : n.type === 'sector' ? n.label
-          : n.type === 'meeting' ? owner?.sector
+          : n.type === 'meeting' ? (owner ? safeSector(owner.sector) : undefined)
           : undefined,
-        win_likelihood_band: n.type === 'deal' ? bandByDeal.get(bare) ?? undefined : undefined,
-        bid_id: n.type === 'deal' ? bare : undefined,
+        win_likelihood_band: n.type === 'deal' ? (matchedDeal?.win_likelihood_band ?? undefined) : undefined,
+        bid_id: n.type === 'deal' ? (matchedDeal?.id || bare) : undefined,
         degree: 0,
         community_id: 0,
         community_label: '',
@@ -714,25 +732,29 @@ export function brainToDashboard(b: BrainRead): DashboardData {
     return [...byCurrency.entries()].map(([currency, value]) => ({ currency, value }))
   }
   const accountSummaries: ScopeSummary[] = rawAccounts.map((a) => {
-    // Joined by slug, not raw name equality — `d.account` and `a.name` are independently frozen at two
-    // different first-creation timestamps in ingest.ts, so casing/punctuation drift between two LLM
-    // extractions of the same account name (e.g. "Acme Corp" vs "ACME Corp.") must still resolve to the
-    // same account, exactly as accountBySlug/dealBySlug/personBySlug already do above.
-    const accSlug = slug(a.name)
+    const accId = a.id || slug(a.name)
+    const accKeys = new Set<string>([accId, slug(a.name), ...(a.aliases ?? []).map((al) => slug(al))].filter(Boolean))
+    const accDeals = deals.filter((d) => {
+      if (!d.account) return false
+      const dAccSlug = slug(d.account)
+      if (accKeys.has(dAccSlug)) return true
+      const resolved = accountByKey.get(dAccSlug)
+      return resolved !== undefined && (resolved.id || slug(resolved.name)) === accId
+    })
+    const accDealIds = new Set(accDeals.map((d) => d.bid_id))
     const counts = band0()
     // Ungraded deals (null band) are deliberately NOT counted into any band — no fabrication.
-    for (const d of deals.filter((d) => slug(d.account) === accSlug)) if (d.win_likelihood_band) counts[d.win_likelihood_band]++
-    const accDeals = deals.filter((d) => slug(d.account) === accSlug)
+    for (const d of accDeals) if (d.win_likelihood_band) counts[d.win_likelihood_band]++
     return {
-      key: accSlug,
+      key: accId,
       label: a.name,
       deal_count: accDeals.length,
       total_value: sumAmounts(accDeals),
       band_counts: counts,
-      insight_ids: insights.filter((i) => i.deals.some((bd) => slug(deals.find((d) => d.bid_id === bd)?.account ?? '') === accSlug)).map((i) => i.insight_id)
+      insight_ids: insights.filter((i) => i.deals.some((bd) => accDealIds.has(bd))).map((i) => i.insight_id)
     }
   })
-  const sectors = [...new Set(rawAccounts.map((a) => a.sector))]
+  const sectors = [...new Set(rawAccounts.map((a) => safeSector(a.sector)))]
   const sectorSummaries: ScopeSummary[] = sectors.map((sec) => {
     const inSector = deals.filter((d) => d.sector === sec)
     const counts = band0()
@@ -745,14 +767,14 @@ export function brainToDashboard(b: BrainRead): DashboardData {
       band_counts: counts,
       // Same rollup as the account summary above, keyed by sector instead of account name — this was
       // hardcoded to [] before, silently emptying every sector's coaching-insight panel.
-      insight_ids: insights.filter((i) => i.deals.some((bd) => deals.find((d) => d.bid_id === bd)?.sector === sec)).map((i) => i.insight_id)
+      insight_ids: insights.filter((i) => i.deals.some((bd) => dealById.get(bd)?.sector === sec)).map((i) => i.insight_id)
     }
   })
 
   const accountsOut: Account[] = rawAccounts.map((a) => ({
-    slug: slug(a.name),
+    slug: a.id || slug(a.name),
     name: a.name,
-    sector: a.sector,
+    sector: safeSector(a.sector),
     strategic: a.strategic,
     win_reasons: a.win_reasons ?? [],
     loss_reasons: a.loss_reasons ?? [],
@@ -762,7 +784,7 @@ export function brainToDashboard(b: BrainRead): DashboardData {
   }))
 
   const peopleOut: Person[] = rawPeople.map((p) => ({
-    slug: slug(p.name),
+    slug: p.id || slug(p.name),
     name: p.name,
     role: p.role,
     account: p.account,

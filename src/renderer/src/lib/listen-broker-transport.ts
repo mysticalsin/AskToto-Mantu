@@ -42,7 +42,7 @@ export function createListenBrokerTransport(getHost: () => Record<string, any>) 
   const requestedQualityRef = getHost().requestedQualityRef
   const asrLanguageRef = getHost().asrLanguageRef as { current: string }
   const cloudSttNovaLangRef = getHost().cloudSttNovaLangRef
-  const engineRef = getHost().engineRef as { current: 'whisper' | 'parakeet' | 'apple' | 'cloud' }
+  const engineRef = getHost().engineRef as { current: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud' }
   const enterpriseLiveRef = getHost().enterpriseLiveRef
   const cloudSttProviderRef = getHost().cloudSttProviderRef
   const brokerSpeechRef = getHost().brokerSpeechRef
@@ -52,14 +52,16 @@ export function createListenBrokerTransport(getHost: () => Record<string, any>) 
   const cloudSttFinalizingRef = getHost().cloudSttFinalizingRef
   const activeBrokerSpeechRef = getHost().activeBrokerSpeechRef
   const brokerConsentRef = getHost().brokerConsentRef
-  const brokerRetainedStreamsRef = getHost().brokerRetainedStreamsRef as
-    { current: Partial<Record<string, BrokerRetainedCapture>> }
+  const brokerRetainedStreamsRef = getHost().brokerRetainedStreamsRef as {
+    current: Partial<Record<string, BrokerRetainedCapture>>
+  }
   const brokerPausedCompleteRef = getHost().brokerPausedCompleteRef
   const cloudSpeechControllerRef = getHost().cloudSpeechControllerRef
   const cloudSegmentLinesRef = getHost().cloudSegmentLinesRef
   const brokerStopCallbacksRef = getHost().brokerStopCallbacksRef
-  const startBrokerSessionRef = getHost().startBrokerSessionRef as
-    { current: ((input: BrokerStartInput) => Promise<boolean>) | null }
+  const startBrokerSessionRef = getHost().startBrokerSessionRef as {
+    current: ((input: BrokerStartInput) => Promise<boolean>) | null
+  }
   const resumeBrokerSessionRef = getHost().resumeBrokerSessionRef
   const captureMonotonicStartRef = getHost().captureMonotonicStartRef
   const workerIdleTimer = getHost().workerIdleTimer
@@ -130,12 +132,20 @@ export function createListenBrokerTransport(getHost: () => Record<string, any>) 
     }
   })
   const wantsSystemRef = {
-    get current(): boolean { return getHost().wantsSystemRef.current },
-    set current(value: boolean) { getHost().wantsSystemRef.current = value }
+    get current(): boolean {
+      return getHost().wantsSystemRef.current
+    },
+    set current(value: boolean) {
+      getHost().wantsSystemRef.current = value
+    }
   }
   const wantsMicRef = {
-    get current(): boolean { return getHost().wantsMicRef.current },
-    set current(value: boolean) { getHost().wantsMicRef.current = value }
+    get current(): boolean {
+      return getHost().wantsMicRef.current
+    },
+    set current(value: boolean) {
+      getHost().wantsMicRef.current = value
+    }
   }
   const commitLine = (...args: any[]): any => getHost().commitLine(...args)
   const clear = (...args: any[]): any => getHost().clear(...args)
@@ -162,303 +172,303 @@ export function createListenBrokerTransport(getHost: () => Record<string, any>) 
   }
 
   const runListenStart = async (
-      source: AudioSource,
-      quality: 'best' | 'fast' = 'best',
-      engine: 'whisper' | 'parakeet' | 'apple' | 'cloud' = 'parakeet',
-      language: string = 'auto',
-      startedAt?: number,
-      cloudConsent?: CloudSpeechConsentAcknowledgement
-    ): Promise<void> => {
-      // Synchronous re-entry guard, cleared in finally so a later start is not wedged.
-      if (sessionRef.current.startToken) return
-      const startOwner = Symbol('listen-start')
-      commitSession({ type: 'ARM_START', startToken: startOwner })
-      try {
-        const configuredBroker = brokerSpeechRef.current
-        const brokerMode = configuredBroker?.transport === 'broker-v1' && !cloudConsent?.onDeviceFallback
-        engine = liveEngineForLanguage(cloudConsent?.onDeviceFallback ? 'parakeet' : engine, language)
-        if (configuredBroker?.transport === 'refused' || (brokerMode && configuredBroker.engine === 'unconfigured')) {
-          setState((s) => ({ ...s, error: 'Broker speech settings are invalid or unconfigured.' }))
-          return
-        }
-        if (brokerMode && engine !== 'cloud') {
-          setState((s) => ({ ...s, error: 'Broker speech requires the selected cloud speech engine.' }))
-          return
-        }
-        if (
-          brokerMode &&
-          !cloudSpeechConsentMatches(
-            configuredBroker?.transport === 'broker-v1' ? configuredBroker.engine : null,
-            source,
-            cloudConsent
-          )
-        ) {
-          setState((s) => ({ ...s, error: 'Confirm cloud speech disclosure before starting Listen.' }))
-          return
-        }
-        // Enterprise-live CLOUD_ONLY: refuse local Whisper/Parakeet/Apple before any host/worker boots.
-        // Honest error — never silently fall through to another local engine.
-        const startGate = await gateStartEngine(engine, enterpriseLiveRef.current, cloudSttProviderRef.current)
-        engine = startGate.engine
-        if (!startGate.ok) {
-          setState((s) => ({
-            ...s,
-            listening: false,
-            capturing: false,
-            loading: false,
-            ready: false,
-            error: startGate.error
-          }))
-          return
-        }
-        const cloudProvider =
-          engine === 'cloud'
-            ? configuredBroker?.transport === 'broker-v1'
-              ? configuredBroker.engine
-              : effectiveCloudSttProvider(enterpriseLiveRef.current ?? {}, cloudSttProviderRef.current)
-            : undefined
-        if (!listenSpeechEngine(engine, cloudProvider)) {
-          setState((s) => ({
-            ...s,
-            error: 'The selected speech engine is not configured.'
-          }))
-          return
-        }
-        // Capture the caller's requested quality up front, unconditional of which engine ends up running
-        // this session — fallBackToWhisper and armNetworkRetry's retry() (both able to fire well after this
-        // start() call returns) read requestedQualityRef instead of loadedQualityRef, which stays null for
-        // the whole lifetime of a Parakeet session.
-        requestedQualityRef.current = quality
-        asrLanguageRef.current = language
-        // CLOUD_ONLY / enterprise Nova-3: pin language from Settings (auto→multi+detect; French→fr-CA).
-        // URL builders / session authorize must read this ref — never omit language (Deepgram defaults to en).
-        cloudSttNovaLangRef.current = resolveNova3LanguageQuery(language)
-        if (workerIdleTimer.current) {
-          clearTimeout(workerIdleTimer.current)
-          workerIdleTimer.current = null
-        }
-        // A stop() may still be sealing or draining. A fresh session supersedes it, so cancel both stages,
-        // abandon its callbacks (the public contract documents that behavior), and close its old channels.
-        let supersededStop = false
-        const activeStop = stopDrainRef.current
-        if (activeStop) {
-          if (activeStop.ackTimer) clearTimeout(activeStop.ackTimer)
-          stopDrainRef.current = null
-          supersededStop = true
-        }
-        if (drainTimerRef.current) {
-          clearTimeout(drainTimerRef.current)
-          drainTimerRef.current = null
-          supersededStop = true
-        }
-        if (supersededStop) {
-          // The cancelled stop never got to run finishTeardown's closeChannel calls -- close both channels
-          // so a speaker the new source excludes cannot leak its AudioContext/MediaStream indefinitely.
-          closeChannel('you')
-          closeChannel('them')
-        }
-        if (activeBrokerSpeechRef.current?.transport === 'broker-v1') {
-          flushBrokerStopCallbacks('aborted')
-          const retiringController = cloudSpeechControllerRef.current
-          cloudSpeechControllerRef.current = null
-          cloudSttFinalizingRef.current = false
-          activeBrokerSpeechRef.current = null
-          void retiringController?.cancel()
-          retiringController?.dispose()
-          closeChannel('you')
-          closeChannel('them')
-          cloudSegmentLinesRef.current.clear()
-          cloudCaptureIdRef.current = null
-          endOpenSession()
-        }
-        if (cloudSttFinalizingRef.current) {
-          // A fresh session supersedes the old meeting's bounded provider close. This matters especially
-          // when the replacement is local ASR: there is no next cloud start to evict main's authenticated
-          // WebSocket, so detach its callbacks and force-close it here instead of letting it run to timeout.
-          cloudSttFinalizingRef.current = false
-          cloudSttUnsubRef.current?.()
-          cloudSttUnsubRef.current = null
-          const retiringCloudCaptureId = cloudCaptureIdRef.current
-          void window.toto
-            .cloudSttStop(retiringCloudCaptureId ? { force: true, captureId: retiringCloudCaptureId } : { force: true })
-            .catch(() => {})
-        }
-        // Do not let an unresponsive cloud IPC from the superseded meeting hold the fresh meeting's
-        // graceful close. Each current session re-registers only its own accepted pushes in pump().
-        cloudSttPushesRef.current.clear()
-        // A warm Whisper worker can be reused only when it has no decode in flight. If a replacement
-        // session starts mid-decode, retire that worker so its eventual text/error callback cannot be
-        // confused with the new session's job (worker replies carry no request/session identifier).
-        if (busy.current && engineRef.current === 'whisper' && workerRef.current) {
-          const staleWorker = workerRef.current
-          workerRef.current = null
-          staleWorker.terminate()
-          loadedQualityRef.current = null
-          setReadyNow(false)
-        }
-        const releasedStart = sessionRef.current.startToken !== startOwner
-        const myEpoch = ++sessionEpochRef.current
-        loadFailedRef.current = false
-        commitSession({
-          type: 'START_REQUEST',
-          epoch: myEpoch,
-          startedAt,
-          startToken: startOwner,
-          error: startGate.note,
-          recognizerStatus: recognizerStatusFor(engine, null, language, null)
-        })
-        if (releasedStart) clearStartToken(startOwner)
-        micAcquisitionAbortRef.current?.abort()
-        micAcquisitionAbortRef.current = new AbortController()
-        const captureStart = captureStateRef.current.begin({
-          generation: myEpoch,
-          source,
-          engine,
-          cloudProvider
-        })
-        if (!captureStart.ok) {
-          commitSession({
-            type: 'FAIL_CAPTURE',
-            epoch: myEpoch,
-            error: 'Capture state could not be validated; Listen stopped.'
-          })
-          return
-        }
-        // This identity lets a failed capture tear down only its own asynchronous cloud start.  A
-        // force-stop can otherwise arrive in main before cloudSttStart has installed an owner, then
-        // accidentally stop a later Listen session when the old start finally resolves.
-        const cloudCaptureId = engine === 'cloud' && brokerMode ? crypto.randomUUID() : `listen:${myEpoch}`
-        cloudCaptureIdRef.current = engine === 'cloud' ? cloudCaptureId : null
-        activeBrokerSpeechRef.current = brokerMode ? configuredBroker : null
-        brokerConsentRef.current = brokerMode ? (cloudConsent ?? null) : null
-        brokerPausedCompleteRef.current = false
-        for (const capture of Object.values(brokerRetainedStreamsRef.current)) releaseBrokerRetainedCapture(capture)
-        brokerRetainedStreamsRef.current = {}
-        cloudSpeechControllerRef.current?.dispose()
-        cloudSpeechControllerRef.current = null
-        cloudSegmentLinesRef.current.clear()
-        onDevice.begin()
-        captureMonotonicStartRef.current = performance.now()
-        sessionStartedAtRef.current = startedAt
-        queue.current = []
-        provisionalRef.current = null // fresh session — no carried-over placeholder from the previous one
-        pendingWhisperEmbedRef.current = null
-        pendingWhisperStartedAtRef.current = undefined
-        busy.current = false
-        wantsSystemRef.current = source === 'system' || source === 'both'
-        wantsMicRef.current = source === 'mic' || source === 'both'
-        audioRecovery.resetSystemRetry() // fresh session → no carried-over loopback-retry backoff
-        disarmNetworkRetry() // a fresh session supersedes any retry armed for the previous one
-        parakeetFailures.current = 0 // reset the failure streak so a new session gets a clean shot at Parakeet
-        parakeetEmptyRunRef.current = 0 // clear the empty-window run counter for a fresh session
-        engineRef.current = engine
-        themRunRef.current = '' // fresh session → no carried-over 'them' question turn
-        repeatRunRef.current = { key: '', speaker: '', count: 0 } // fresh session → no carried-over dupe run
-        // Fresh session → no carried-over Parakeet language pin (mirrors whisper.worker.ts's own
-        // resetFollow, sent further below as part of the 'init' message for the exact same reason).
-        probePinnedRef.current = false
-        pinnedLangRef.current = null
-        probeWindowCountRef.current = 0
-        probeSwitchRunRef.current = null
-        clearCloudHold(themDegradedRef) // fresh session → no carried-over 'them' degradation cause
-        activeMicTrackRef.current = null
-        captureHealthRef.current = null
-        micSpeechAdmittedRef.current = false
-        clearNoSpeechWarning()
-        // Both input paths and recovery must wait for Main's exact reservation. A live local
-        // epoch alone is not permission to arm loopback, acquire media, or start speech transport.
-        const meetingAdmitted = await window.toto.setListeningState(true, startedAt).catch(() => false)
-        if (!captureSessionIsOpen(myEpoch)) {
-          // Check ownership before handling denial: a late reply must not fail a successor.
-          releaseMeetingAdmission(startedAt)
-          return
-        }
-        if (!meetingAdmitted) {
-          failAdmittedCapture(admissionDeniedMessage(window.toto.lastMeetingStartDenial?.()))
-          return
-        }
-        commitSession({ type: 'MAIN_ADMITTED', epoch: myEpoch })
-        if (cloudConsent?.onDeviceFallback) onDevice.reportStart(cloudConsent.onDeviceFallback.code)
-        const micP: Promise<MicCapture> | null =
-          source === 'mic' || source === 'both'
-            ? acquireMic(micDeviceIdRef.current, startedAt, micAcquisitionAbortRef.current?.signal)
-            : null
-        void bootSessionEngines(quality, engine, language, startedAt, cloudProvider, myEpoch, cloudCaptureId)
-
-        await openAdmittedCapture(source, cloudConsent, myEpoch, cloudCaptureId, micP)
-      } finally {
-        // Every exit path (the several early `return`s above, a thrown error, or the normal fall-through)
-        // clears the guard so a later, legitimate start() is never permanently blocked.
-        if (sessionRef.current.startToken === startOwner) clearStartToken(startOwner)
+    source: AudioSource,
+    quality: 'best' | 'fast' = 'best',
+    engine: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud' = 'parakeet',
+    language: string = 'auto',
+    startedAt?: number,
+    cloudConsent?: CloudSpeechConsentAcknowledgement
+  ): Promise<void> => {
+    // Synchronous re-entry guard, cleared in finally so a later start is not wedged.
+    if (sessionRef.current.startToken) return
+    const startOwner = Symbol('listen-start')
+    commitSession({ type: 'ARM_START', startToken: startOwner })
+    try {
+      const configuredBroker = brokerSpeechRef.current
+      const brokerMode = configuredBroker?.transport === 'broker-v1' && !cloudConsent?.onDeviceFallback
+      engine = liveEngineForLanguage(cloudConsent?.onDeviceFallback ? 'parakeet' : engine, language)
+      if (configuredBroker?.transport === 'refused' || (brokerMode && configuredBroker.engine === 'unconfigured')) {
+        setState((s) => ({ ...s, error: 'Broker speech settings are invalid or unconfigured.' }))
+        return
       }
+      if (brokerMode && engine !== 'cloud') {
+        setState((s) => ({ ...s, error: 'Broker speech requires the selected cloud speech engine.' }))
+        return
+      }
+      if (
+        brokerMode &&
+        !cloudSpeechConsentMatches(
+          configuredBroker?.transport === 'broker-v1' ? configuredBroker.engine : null,
+          source,
+          cloudConsent
+        )
+      ) {
+        setState((s) => ({ ...s, error: 'Confirm cloud speech disclosure before starting Listen.' }))
+        return
+      }
+      // Enterprise-live CLOUD_ONLY: refuse local Whisper/Parakeet/Apple before any host/worker boots.
+      // Honest error — never silently fall through to another local engine.
+      const startGate = await gateStartEngine(engine, enterpriseLiveRef.current, cloudSttProviderRef.current)
+      engine = startGate.engine
+      if (!startGate.ok) {
+        setState((s) => ({
+          ...s,
+          listening: false,
+          capturing: false,
+          loading: false,
+          ready: false,
+          error: startGate.error
+        }))
+        return
+      }
+      const cloudProvider =
+        engine === 'cloud'
+          ? configuredBroker?.transport === 'broker-v1'
+            ? configuredBroker.engine
+            : effectiveCloudSttProvider(enterpriseLiveRef.current ?? {}, cloudSttProviderRef.current)
+          : undefined
+      if (!listenSpeechEngine(engine, cloudProvider)) {
+        setState((s) => ({
+          ...s,
+          error: 'The selected speech engine is not configured.'
+        }))
+        return
+      }
+      // Capture the caller's requested quality up front, unconditional of which engine ends up running
+      // this session — fallBackToWhisper and armNetworkRetry's retry() (both able to fire well after this
+      // start() call returns) read requestedQualityRef instead of loadedQualityRef, which stays null for
+      // the whole lifetime of a Parakeet session.
+      requestedQualityRef.current = quality
+      asrLanguageRef.current = language
+      // CLOUD_ONLY / enterprise Nova-3: pin language from Settings (auto→multi+detect; French→fr-CA).
+      // URL builders / session authorize must read this ref — never omit language (Deepgram defaults to en).
+      cloudSttNovaLangRef.current = resolveNova3LanguageQuery(language)
+      if (workerIdleTimer.current) {
+        clearTimeout(workerIdleTimer.current)
+        workerIdleTimer.current = null
+      }
+      // A stop() may still be sealing or draining. A fresh session supersedes it, so cancel both stages,
+      // abandon its callbacks (the public contract documents that behavior), and close its old channels.
+      let supersededStop = false
+      const activeStop = stopDrainRef.current
+      if (activeStop) {
+        if (activeStop.ackTimer) clearTimeout(activeStop.ackTimer)
+        stopDrainRef.current = null
+        supersededStop = true
+      }
+      if (drainTimerRef.current) {
+        clearTimeout(drainTimerRef.current)
+        drainTimerRef.current = null
+        supersededStop = true
+      }
+      if (supersededStop) {
+        // The cancelled stop never got to run finishTeardown's closeChannel calls -- close both channels
+        // so a speaker the new source excludes cannot leak its AudioContext/MediaStream indefinitely.
+        closeChannel('you')
+        closeChannel('them')
+      }
+      if (activeBrokerSpeechRef.current?.transport === 'broker-v1') {
+        flushBrokerStopCallbacks('aborted')
+        const retiringController = cloudSpeechControllerRef.current
+        cloudSpeechControllerRef.current = null
+        cloudSttFinalizingRef.current = false
+        activeBrokerSpeechRef.current = null
+        void retiringController?.cancel()
+        retiringController?.dispose()
+        closeChannel('you')
+        closeChannel('them')
+        cloudSegmentLinesRef.current.clear()
+        cloudCaptureIdRef.current = null
+        endOpenSession()
+      }
+      if (cloudSttFinalizingRef.current) {
+        // A fresh session supersedes the old meeting's bounded provider close. This matters especially
+        // when the replacement is local ASR: there is no next cloud start to evict main's authenticated
+        // WebSocket, so detach its callbacks and force-close it here instead of letting it run to timeout.
+        cloudSttFinalizingRef.current = false
+        cloudSttUnsubRef.current?.()
+        cloudSttUnsubRef.current = null
+        const retiringCloudCaptureId = cloudCaptureIdRef.current
+        void window.toto
+          .cloudSttStop(retiringCloudCaptureId ? { force: true, captureId: retiringCloudCaptureId } : { force: true })
+          .catch(() => {})
+      }
+      // Do not let an unresponsive cloud IPC from the superseded meeting hold the fresh meeting's
+      // graceful close. Each current session re-registers only its own accepted pushes in pump().
+      cloudSttPushesRef.current.clear()
+      // A warm Whisper worker can be reused only when it has no decode in flight. If a replacement
+      // session starts mid-decode, retire that worker so its eventual text/error callback cannot be
+      // confused with the new session's job (worker replies carry no request/session identifier).
+      if (busy.current && engineRef.current === 'whisper' && workerRef.current) {
+        const staleWorker = workerRef.current
+        workerRef.current = null
+        staleWorker.terminate()
+        loadedQualityRef.current = null
+        setReadyNow(false)
+      }
+      const releasedStart = sessionRef.current.startToken !== startOwner
+      const myEpoch = ++sessionEpochRef.current
+      loadFailedRef.current = false
+      commitSession({
+        type: 'START_REQUEST',
+        epoch: myEpoch,
+        startedAt,
+        startToken: startOwner,
+        error: startGate.note,
+        recognizerStatus: recognizerStatusFor(engine, null, language, null)
+      })
+      if (releasedStart) clearStartToken(startOwner)
+      micAcquisitionAbortRef.current?.abort()
+      micAcquisitionAbortRef.current = new AbortController()
+      const captureStart = captureStateRef.current.begin({
+        generation: myEpoch,
+        source,
+        engine,
+        cloudProvider
+      })
+      if (!captureStart.ok) {
+        commitSession({
+          type: 'FAIL_CAPTURE',
+          epoch: myEpoch,
+          error: 'Capture state could not be validated; Listen stopped.'
+        })
+        return
+      }
+      // This identity lets a failed capture tear down only its own asynchronous cloud start.  A
+      // force-stop can otherwise arrive in main before cloudSttStart has installed an owner, then
+      // accidentally stop a later Listen session when the old start finally resolves.
+      const cloudCaptureId = engine === 'cloud' && brokerMode ? crypto.randomUUID() : `listen:${myEpoch}`
+      cloudCaptureIdRef.current = engine === 'cloud' ? cloudCaptureId : null
+      activeBrokerSpeechRef.current = brokerMode ? configuredBroker : null
+      brokerConsentRef.current = brokerMode ? (cloudConsent ?? null) : null
+      brokerPausedCompleteRef.current = false
+      for (const capture of Object.values(brokerRetainedStreamsRef.current)) releaseBrokerRetainedCapture(capture)
+      brokerRetainedStreamsRef.current = {}
+      cloudSpeechControllerRef.current?.dispose()
+      cloudSpeechControllerRef.current = null
+      cloudSegmentLinesRef.current.clear()
+      onDevice.begin()
+      captureMonotonicStartRef.current = performance.now()
+      sessionStartedAtRef.current = startedAt
+      queue.current = []
+      provisionalRef.current = null // fresh session — no carried-over placeholder from the previous one
+      pendingWhisperEmbedRef.current = null
+      pendingWhisperStartedAtRef.current = undefined
+      busy.current = false
+      wantsSystemRef.current = source === 'system' || source === 'both'
+      wantsMicRef.current = source === 'mic' || source === 'both'
+      audioRecovery.resetSystemRetry() // fresh session → no carried-over loopback-retry backoff
+      disarmNetworkRetry() // a fresh session supersedes any retry armed for the previous one
+      parakeetFailures.current = 0 // reset the failure streak so a new session gets a clean shot at Parakeet
+      parakeetEmptyRunRef.current = 0 // clear the empty-window run counter for a fresh session
+      engineRef.current = engine
+      themRunRef.current = '' // fresh session → no carried-over 'them' question turn
+      repeatRunRef.current = { key: '', speaker: '', count: 0 } // fresh session → no carried-over dupe run
+      // Fresh session → no carried-over Parakeet language pin (mirrors whisper.worker.ts's own
+      // resetFollow, sent further below as part of the 'init' message for the exact same reason).
+      probePinnedRef.current = false
+      pinnedLangRef.current = null
+      probeWindowCountRef.current = 0
+      probeSwitchRunRef.current = null
+      clearCloudHold(themDegradedRef) // fresh session → no carried-over 'them' degradation cause
+      activeMicTrackRef.current = null
+      captureHealthRef.current = null
+      micSpeechAdmittedRef.current = false
+      clearNoSpeechWarning()
+      // Both input paths and recovery must wait for Main's exact reservation. A live local
+      // epoch alone is not permission to arm loopback, acquire media, or start speech transport.
+      const meetingAdmitted = await window.toto.setListeningState(true, startedAt).catch(() => false)
+      if (!captureSessionIsOpen(myEpoch)) {
+        // Check ownership before handling denial: a late reply must not fail a successor.
+        releaseMeetingAdmission(startedAt)
+        return
+      }
+      if (!meetingAdmitted) {
+        failAdmittedCapture(admissionDeniedMessage(window.toto.lastMeetingStartDenial?.()))
+        return
+      }
+      commitSession({ type: 'MAIN_ADMITTED', epoch: myEpoch })
+      if (cloudConsent?.onDeviceFallback) onDevice.reportStart(cloudConsent.onDeviceFallback.code)
+      const micP: Promise<MicCapture> | null =
+        source === 'mic' || source === 'both'
+          ? acquireMic(micDeviceIdRef.current, startedAt, micAcquisitionAbortRef.current?.signal)
+          : null
+      void bootSessionEngines(quality, engine, language, startedAt, cloudProvider, myEpoch, cloudCaptureId)
+
+      await openAdmittedCapture(source, cloudConsent, myEpoch, cloudCaptureId, micP)
+    } finally {
+      // Every exit path (the several early `return`s above, a thrown error, or the normal fall-through)
+      // clears the guard so a later, legitimate start() is never permanently blocked.
+      if (sessionRef.current.startToken === startOwner) clearStartToken(startOwner)
     }
+  }
   // Cloud speech failed and the on-device backup may take over (LS-2): listen-on-device-switch decides, these are the
   // effects.
   const onDevice = createOnDeviceSwitch({
-        bridge: () => window.toto,
-        isOpen: captureAdmissionIsOpen,
-        profile: () => enterpriseLiveRef.current,
-        startedAt: () => sessionStartedAtRef.current,
-        elapsedMs: () =>
-          sessionStartedAtRef.current !== undefined
-            ? Date.now() - sessionStartedAtRef.current
-            : performance.now() - captureMonotonicStartRef.current,
-        retireCloud: () => {
-          const controller = cloudSpeechControllerRef.current
-          const captureId = cloudCaptureIdRef.current ?? undefined
-          cloudSpeechControllerRef.current = null
-          activeBrokerSpeechRef.current = null
-          brokerConsentRef.current = null
-          engineRef.current = 'parakeet' // queued windows now wait for the engine; nothing is pushed to the cloud
-          dropHeldCloudAudio(queue.current, themDegradedRef)
-          setReadyNow(false)
-          retireBrokerForLocalDecode(controller, captureId, sessionStartedAtRef.current, queue.current)
-          cloudSttUnsubRef.current?.()
-          cloudSttUnsubRef.current = null
-          if (!controller) void window.toto.cloudSttStop({ force: true, captureId }).catch(() => {})
-          cloudCaptureIdRef.current = null
-          cloudSttFinalizingRef.current = false
-          cloudSttPushesRef.current.clear()
-          cloudSegmentLinesRef.current.clear()
-        },
-        announce: (note) => {
-          if (isCloudTrackNote(themDegradedRef.current?.note)) themDegradedRef.current = null
-          setState((s) => ({
-            ...withoutCloudTrackNotes(s),
-            error: note,
-            ready: false,
-            loading: true,
-            loadingPct: null,
-            recognizerStatus: recognizerStatusFor('parakeet', null, asrLanguageRef.current, null)
-          }))
-        },
-        restartChannels: async (epoch) => {
-          const open = (['you', 'them'] as const).flatMap((sp) => {
-            const channel = channels.current[sp]
-            return channel ? [{ sp, stream: channel.stream, mic: channel.micCapture }] : []
-          })
-          for (const { sp } of open) closeChannel(sp, undefined, { retainStream: true, retainCaptureState: true })
-          if (!updateCaptureEngine(epoch, 'parakeet')) return false
-          parakeetFailures.current = 0
-          for (const { sp, stream, mic } of open) if (!(await openChannel(sp, stream, epoch, mic))) return false
-          return true
-        },
-        loadParakeet: async (epoch) => {
-          const loaded = await loadParakeet(
-            window.toto,
-            () => captureAdmissionIsOpen(epoch),
-            (pct) => setState((s) => ({ ...s, loadingPct: pct }))
-          )
-          return typeof loaded === 'string' ? loaded : 'unavailable'
-        },
-        ready: () => {
-          setReadyNow(true)
-          setState((s) => ({ ...s, ready: true, loading: false, loadingPct: null }))
-          pump()
-        },
-        fail: failAdmittedCapture,
-        onFallback: (reason) => onFallbackRef.current?.(reason)
+    bridge: () => window.toto,
+    isOpen: captureAdmissionIsOpen,
+    profile: () => enterpriseLiveRef.current,
+    startedAt: () => sessionStartedAtRef.current,
+    elapsedMs: () =>
+      sessionStartedAtRef.current !== undefined
+        ? Date.now() - sessionStartedAtRef.current
+        : performance.now() - captureMonotonicStartRef.current,
+    retireCloud: () => {
+      const controller = cloudSpeechControllerRef.current
+      const captureId = cloudCaptureIdRef.current ?? undefined
+      cloudSpeechControllerRef.current = null
+      activeBrokerSpeechRef.current = null
+      brokerConsentRef.current = null
+      engineRef.current = 'parakeet' // queued windows now wait for the engine; nothing is pushed to the cloud
+      dropHeldCloudAudio(queue.current, themDegradedRef)
+      setReadyNow(false)
+      retireBrokerForLocalDecode(controller, captureId, sessionStartedAtRef.current, queue.current)
+      cloudSttUnsubRef.current?.()
+      cloudSttUnsubRef.current = null
+      if (!controller) void window.toto.cloudSttStop({ force: true, captureId }).catch(() => {})
+      cloudCaptureIdRef.current = null
+      cloudSttFinalizingRef.current = false
+      cloudSttPushesRef.current.clear()
+      cloudSegmentLinesRef.current.clear()
+    },
+    announce: (note) => {
+      if (isCloudTrackNote(themDegradedRef.current?.note)) themDegradedRef.current = null
+      setState((s) => ({
+        ...withoutCloudTrackNotes(s),
+        error: note,
+        ready: false,
+        loading: true,
+        loadingPct: null,
+        recognizerStatus: recognizerStatusFor('parakeet', null, asrLanguageRef.current, null)
+      }))
+    },
+    restartChannels: async (epoch) => {
+      const open = (['you', 'them'] as const).flatMap((sp) => {
+        const channel = channels.current[sp]
+        return channel ? [{ sp, stream: channel.stream, mic: channel.micCapture }] : []
       })
+      for (const { sp } of open) closeChannel(sp, undefined, { retainStream: true, retainCaptureState: true })
+      if (!updateCaptureEngine(epoch, 'parakeet')) return false
+      parakeetFailures.current = 0
+      for (const { sp, stream, mic } of open) if (!(await openChannel(sp, stream, epoch, mic))) return false
+      return true
+    },
+    loadParakeet: async (epoch) => {
+      const loaded = await loadParakeet(
+        window.toto,
+        () => captureAdmissionIsOpen(epoch),
+        (pct) => setState((s) => ({ ...s, loadingPct: pct }))
+      )
+      return typeof loaded === 'string' ? loaded : 'unavailable'
+    },
+    ready: () => {
+      setReadyNow(true)
+      setState((s) => ({ ...s, ready: true, loading: false, loadingPct: null }))
+      pump()
+    },
+    fail: failAdmittedCapture,
+    onFallback: (reason) => onFallbackRef.current?.(reason)
+  })
 
   const brokerOwnerCallbacks = cloudSpeechListenOwnerCallbacks(
     (identity, reason) =>
@@ -594,4 +604,3 @@ export function createListenBrokerTransport(getHost: () => Record<string, any>) 
     onDevice
   }
 }
-

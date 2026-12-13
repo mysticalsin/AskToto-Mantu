@@ -1,0 +1,231 @@
+/**
+ * IPC handlers for read-only external history imports (Zoom local recordings,
+ * transcript/audio folders, and external dictation archives such as flow.sqlite).
+ * Every handler is guarded by sender-auth.ts (main-window top frame).
+ */
+import { access } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import type { IpcMain, IpcMainInvokeEvent } from 'electron'
+import { z } from 'zod'
+import {
+  importDictationArchive,
+  importTranscriptFolder,
+  scanZoomRecordings,
+  type DictationSqliteReader,
+  type ImportedDictationEntry,
+  type ImportedTranscriptItem,
+  type ImportedZoomMeeting
+} from '../features/import/external-history-importer'
+import { SenderRefusal, type AuthorizeSender, type SenderEventLike } from './sender-auth'
+
+export const EXTERNAL_IMPORT_IPC = {
+  scanSources: 'import:scan-sources',
+  runZoom: 'import:run-zoom',
+  runFolder: 'import:run-folder',
+  runDictationArchive: 'import:run-dictation-archive'
+} as const
+
+export interface ExternalImportSummary {
+  ok: boolean
+  cancelled?: boolean
+  imported: number
+  skipped: number
+  scanned: number
+  errors?: string[]
+  error?: string
+}
+
+export interface ExternalImportSourcesSnapshot {
+  ok: boolean
+  sources?: {
+    zoomDir: string | null
+    zoomCount: number
+    dictationArchivePath: string | null
+  }
+  error?: string
+}
+
+export interface ExternalImportIpcDeps {
+  ipcMain: Pick<IpcMain, 'handle'>
+  authorizeSender: AuthorizeSender
+  requireAuth?: () => boolean
+  defaultZoomDir?: string
+  defaultDictationArchivePaths?: readonly string[]
+  pickDirectory?: (title: string) => Promise<string | null>
+  pickArchiveFile?: (title: string) => Promise<string | null>
+  sqliteReader?: DictationSqliteReader
+  getExistingHashes?: () => Promise<ReadonlySet<string>>
+  persistZoomMeetings?: (items: readonly ImportedZoomMeeting[]) => Promise<void>
+  persistTranscripts?: (items: readonly ImportedTranscriptItem[]) => Promise<void>
+  persistDictations?: (items: readonly ImportedDictationEntry[]) => Promise<void>
+}
+
+const OptionalPathPayloadSchema = z
+  .object({
+    path: z.string().trim().min(1).max(2048).optional()
+  })
+  .strict()
+  .optional()
+
+async function pathExists(target: string): Promise<boolean> {
+  try {
+    await access(target)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function registerExternalImportIpc(deps: ExternalImportIpcDeps): void {
+  const { ipcMain } = deps
+  const defaultZoomDir = deps.defaultZoomDir ?? join(homedir(), 'Documents', 'Zoom')
+  const defaultArchivePaths = deps.defaultDictationArchivePaths ?? []
+
+  const guard = (event: IpcMainInvokeEvent, surface: string): boolean => {
+    try {
+      deps.authorizeSender(event as unknown as SenderEventLike, {
+        surface: `externalImport.${surface}`,
+        requireOwner: true,
+        allowedFrames: 'main-window-top'
+      })
+    } catch (error) {
+      if (error instanceof SenderRefusal && error.reason === 'signed-out') return false
+      throw error
+    }
+    return deps.requireAuth ? deps.requireAuth() : true
+  }
+
+  ipcMain.handle(EXTERNAL_IMPORT_IPC.scanSources, async (event): Promise<ExternalImportSourcesSnapshot> => {
+    if (!guard(event, 'scanSources')) {
+      return { ok: false, error: 'Sign in first to scan local import sources.' }
+    }
+
+    let zoomDir: string | null = null
+    let zoomCount = 0
+    if (await pathExists(defaultZoomDir)) {
+      zoomDir = defaultZoomDir
+      const existingHashes = deps.getExistingHashes ? await deps.getExistingHashes() : undefined
+      const scanned = await scanZoomRecordings(defaultZoomDir, { existingHashes })
+      zoomCount = scanned.items.length
+    }
+
+    let dictationArchivePath: string | null = null
+    for (const candidate of defaultArchivePaths) {
+      if (await pathExists(candidate)) {
+        dictationArchivePath = candidate
+        break
+      }
+    }
+
+    return {
+      ok: true,
+      sources: { zoomDir, zoomCount, dictationArchivePath }
+    }
+  })
+
+  ipcMain.handle(EXTERNAL_IMPORT_IPC.runZoom, async (event, raw): Promise<ExternalImportSummary> => {
+    if (!guard(event, 'runZoom')) {
+      return { ok: false, imported: 0, skipped: 0, scanned: 0, error: 'Sign in first to import history.' }
+    }
+    const parsed = OptionalPathPayloadSchema.safeParse(raw)
+    if (!parsed.success) {
+      return { ok: false, imported: 0, skipped: 0, scanned: 0, error: 'Invalid folder path.' }
+    }
+
+    let targetDir = parsed.data?.path ?? null
+    if (!targetDir) {
+      if (deps.pickDirectory) {
+        targetDir = await deps.pickDirectory('Select Zoom recordings folder')
+        if (!targetDir) return { ok: true, cancelled: true, imported: 0, skipped: 0, scanned: 0 }
+      } else if (await pathExists(defaultZoomDir)) {
+        targetDir = defaultZoomDir
+      } else {
+        return { ok: false, imported: 0, skipped: 0, scanned: 0, error: 'No Zoom recordings folder found.' }
+      }
+    }
+
+    const existingHashes = deps.getExistingHashes ? await deps.getExistingHashes() : undefined
+    const res = await scanZoomRecordings(targetDir, { existingHashes })
+    if (res.items.length > 0 && deps.persistZoomMeetings) {
+      await deps.persistZoomMeetings(res.items)
+    }
+    return {
+      ok: res.errors.length === 0 || res.items.length > 0 || res.skipped > 0,
+      imported: res.items.length,
+      skipped: res.skipped,
+      scanned: res.scanned,
+      ...(res.errors.length > 0 ? { errors: res.errors, error: res.errors[0] } : {})
+    }
+  })
+
+  ipcMain.handle(EXTERNAL_IMPORT_IPC.runFolder, async (event, raw): Promise<ExternalImportSummary> => {
+    if (!guard(event, 'runFolder')) {
+      return { ok: false, imported: 0, skipped: 0, scanned: 0, error: 'Sign in first to import history.' }
+    }
+    const parsed = OptionalPathPayloadSchema.safeParse(raw)
+    if (!parsed.success) {
+      return { ok: false, imported: 0, skipped: 0, scanned: 0, error: 'Invalid folder path.' }
+    }
+
+    let targetDir = parsed.data?.path ?? null
+    if (!targetDir) {
+      if (!deps.pickDirectory) {
+        return { ok: false, imported: 0, skipped: 0, scanned: 0, error: 'Choose a folder to import.' }
+      }
+      targetDir = await deps.pickDirectory('Select transcript or audio folder')
+      if (!targetDir) return { ok: true, cancelled: true, imported: 0, skipped: 0, scanned: 0 }
+    }
+
+    const existingHashes = deps.getExistingHashes ? await deps.getExistingHashes() : undefined
+    const res = await importTranscriptFolder(targetDir, { existingHashes })
+    if (res.items.length > 0 && deps.persistTranscripts) {
+      await deps.persistTranscripts(res.items)
+    }
+    return {
+      ok: res.errors.length === 0 || res.items.length > 0 || res.skipped > 0,
+      imported: res.items.length,
+      skipped: res.skipped,
+      scanned: res.scanned,
+      ...(res.errors.length > 0 ? { errors: res.errors, error: res.errors[0] } : {})
+    }
+  })
+
+  ipcMain.handle(EXTERNAL_IMPORT_IPC.runDictationArchive, async (event, raw): Promise<ExternalImportSummary> => {
+    if (!guard(event, 'runDictationArchive')) {
+      return { ok: false, imported: 0, skipped: 0, scanned: 0, error: 'Sign in first to import history.' }
+    }
+    const parsed = OptionalPathPayloadSchema.safeParse(raw)
+    if (!parsed.success) {
+      return { ok: false, imported: 0, skipped: 0, scanned: 0, error: 'Invalid archive path.' }
+    }
+
+    let targetFile = parsed.data?.path ?? null
+    if (!targetFile) {
+      if (!deps.pickArchiveFile) {
+        return {
+          ok: false,
+          imported: 0,
+          skipped: 0,
+          scanned: 0,
+          error: 'Choose an external dictation database (flow.sqlite), JSON, or CSV archive.'
+        }
+      }
+      targetFile = await deps.pickArchiveFile('Select external dictation database (flow.sqlite, JSON, or CSV)')
+      if (!targetFile) return { ok: true, cancelled: true, imported: 0, skipped: 0, scanned: 0 }
+    }
+
+    const existingHashes = deps.getExistingHashes ? await deps.getExistingHashes() : undefined
+    const res = await importDictationArchive(targetFile, deps.sqliteReader, { existingHashes })
+    if (res.items.length > 0 && deps.persistDictations) {
+      await deps.persistDictations(res.items)
+    }
+    return {
+      ok: res.errors.length === 0,
+      imported: res.items.length,
+      skipped: res.skipped,
+      scanned: res.scanned,
+      ...(res.errors.length > 0 ? { errors: res.errors, error: res.errors[0] } : {})
+    }
+  })
+}

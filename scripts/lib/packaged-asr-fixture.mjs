@@ -132,6 +132,8 @@ export function importReport({ engine, job, meeting, fixture, observed, afterSeq
         id: request.id,
         sequence: request.sequence,
         pcmBytes: request.pcmBytes ?? null,
+        // Which model the request named, never its paths: a Whisper import can also run Parakeet language probes.
+        ...(request.files ? { model: request.files.kind === 'whisper' ? 'whisper-sherpa' : 'parakeet' } : {}),
         ...(request.error
           ? { outcome: 'error', error: request.error }
           : request.complete
@@ -171,7 +173,7 @@ export function importDiagnostics(input) {
           ? `result chars=${request.resultChars}`
           : 'pending'
     out.push(
-      `asr request: host=${request.host ?? 'unknown'} pid=${request.pid ?? 'unknown'} id=${request.id} seq=${request.sequence} pcmBytes=${request.pcmBytes ?? 'none'} ${outcome}`
+      `asr request: host=${request.host ?? 'unknown'} pid=${request.pid ?? 'unknown'} id=${request.id} seq=${request.sequence} pcmBytes=${request.pcmBytes ?? 'none'}${request.model ? ` model=${request.model}` : ''} ${outcome}`
     )
   }
   if (!mainLog.length) out.push('main log: no import/ASR/storage lines')

@@ -12,10 +12,7 @@ const stage = readFileSync(join(__dirname, '../styles/onboarding-stage.css'), 'u
 const orb = readFileSync(join(__dirname, '../styles/orb.css'), 'utf8')
 // Split so this file does not add an FF-07 source-path literal.
 const gridExt = ['t', 's', 'x'].join('')
-const grid = readFileSync(
-  `${join(__dirname, '../components/onboarding', 'KineticGrid')}.${gridExt}`,
-  'utf8'
-)
+const grid = readFileSync(`${join(__dirname, '../components/onboarding', 'KineticGrid')}.${gridExt}`, 'utf8')
 
 interface CssRule {
   selector: string

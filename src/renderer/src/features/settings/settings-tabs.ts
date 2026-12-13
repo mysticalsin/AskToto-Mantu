@@ -98,11 +98,15 @@ export const TABS: SettingsTab[] = [
       'modes',
       'modes & coach',
       'context documents',
-      'your coding level',
       'live coach',
       'métis coach',
       'coach',
       'company intel',
+      'meeting prep 360 (monid.ai)',
+      'monid',
+      'monid 360',
+      'meeting prep 360',
+      'linkedin',
       'live tips',
       'right edge',
       'talk share',
@@ -150,6 +154,7 @@ export const TABS: SettingsTab[] = [
       'cloudflare account id',
       'cf ai gateway id',
       'speaker identification',
+      'your coding level',
       'api'
     ]
   },
@@ -160,6 +165,11 @@ export const TABS: SettingsTab[] = [
     keywords: [
       'connections',
       'operator-managed connections',
+      'power & integrations',
+      'local ai tools',
+      'webhooks',
+      'phone companion',
+      'qr',
       'pipedream',
       'slack',
       'notion',
@@ -250,7 +260,15 @@ export const TABS: SettingsTab[] = [
     id: 'shortcuts',
     label: 'Shortcuts',
     icon: Keyboard,
-    keywords: ['shortcuts', 'keyboard shortcuts', 'hotkeys', 'keybinds']
+    keywords: [
+      'shortcuts',
+      'keyboard shortcuts',
+      'hotkeys',
+      'keybinds',
+      'quick commands',
+      'command palette',
+      'commands'
+    ]
   },
   {
     id: 'privacy',

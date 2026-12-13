@@ -3,6 +3,8 @@
   // WebWorker lib: the e2e scenarios import operator/src (meeting-claims, a Worker module), which uses crypto.subtle/fetch types.
   //   npx tsc --noEmit -p meeting-bot/tsconfig.json
   "compilerOptions": {
+    "incremental": true,
+    "tsBuildInfoFile": "../node_modules/.cache/tsc/meeting-bot.tsbuildinfo",
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "Bundler",

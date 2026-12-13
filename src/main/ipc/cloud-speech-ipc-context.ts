@@ -1,5 +1,5 @@
 import type { Authority, CloudSpeechIpcOptions, Owner, SpeechIpcEvent } from './cloud-speech-ipc-support'
-import type { CaptureDeadlineScheduler } from '../infra/scheduler/capture-deadline'
+import type { DelayScheduler } from '../infra/scheduler/timers'
 import type { RelayTrackClosure } from '../cloud-stt/relay-session'
 import type { CloudSpeechFailure } from '../../shared/cloud-speech'
 
@@ -23,7 +23,7 @@ export type CaptureLifecycleContext = {
   readonly state: Readonly<Pick<CloudSpeechIpcState, 'current'>>
   readonly now: () => number
   readonly monotonicNow: () => number
-  readonly schedule: CaptureDeadlineScheduler
+  readonly schedule: DelayScheduler
   readonly prepareAuthority?: CloudSpeechIpcOptions['prepareAuthority']
   readonly onDelivered?: CloudSpeechIpcOptions['onSegmentDelivered']
   readonly currentAuthority: (owner: Owner, requireCapture: boolean) => Authority | null

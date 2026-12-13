@@ -67,19 +67,19 @@ function fakeDisplay(hz: number) {
 }
 
 describe('orbFrameBudget', () => {
-  it('paints every visible resting orb at a smooth 60 fps, focused or unfocused', () => {
-    expect(REST_ORB_FPS_IDLE).toBe(60)
-    expect(REST_ORB_FPS_ENGAGED).toBe(60)
-    expect(REST_ORB_FPS_AMBIENT).toBe(60)
-    expect(orbFrameBudget({ resting: true, engaged: true })).toBe(60)
-    expect(orbFrameBudget({ resting: true, engaged: false })).toBe(60)
+  it('paints every visible resting orb at a smooth 120 fps, focused or unfocused', () => {
+    expect(REST_ORB_FPS_IDLE).toBe(120)
+    expect(REST_ORB_FPS_ENGAGED).toBe(120)
+    expect(REST_ORB_FPS_AMBIENT).toBe(120)
+    expect(orbFrameBudget({ resting: true, engaged: true })).toBe(120)
+    expect(orbFrameBudget({ resting: true, engaged: false })).toBe(120)
     const on = { envValue: '1' }
     expect(orbFrameBudget({ resting: true, engaged: true }, on)).toBe(REST_ORB_FPS_ENGAGED)
     expect(orbFrameBudget({ resting: true, engaged: false }, on)).toBe(REST_ORB_FPS_AMBIENT)
   })
 
-  it('caps every state that is animating for a reason at 60 fps (no 120 Hz doubling on ProMotion)', () => {
-    expect(ORB_FPS_MAX).toBe(60)
+  it('runs every active orb state at native 120 Hz ProMotion ceiling', () => {
+    expect(ORB_FPS_MAX).toBe(120)
     expect(orbFrameBudget({ resting: false, engaged: true })).toBe(ORB_FPS_MAX)
     expect(orbFrameBudget({ resting: false, engaged: false })).toBe(ORB_FPS_MAX)
   })
@@ -90,12 +90,12 @@ describe('orbFrameBudget', () => {
         const fps = orbFrameBudget({ resting, engaged })
         expect(fps).not.toBeNull()
         expect(fps as number).toBeGreaterThan(0)
-        expect(fps as number).toBeLessThanOrEqual(60)
+        expect(fps as number).toBeLessThanOrEqual(120)
       }
     }
   })
 
-  it('an unfocused resting orb on a 120 Hz panel paints cleanly at 60 fps with zero timer jitter', () => {
+  it('an unfocused resting orb on a 120 Hz panel paints cleanly at 120 fps with zero timer jitter', () => {
     const display = fakeDisplay(120)
     let paints = 0
     const loop = createFrameLoop(
@@ -107,8 +107,8 @@ describe('orbFrameBudget', () => {
     )
     loop.start()
     display.run(1000)
-    expect(paints).toBeGreaterThanOrEqual(58)
-    expect(paints).toBeLessThanOrEqual(61)
+    expect(paints).toBeGreaterThanOrEqual(118)
+    expect(paints).toBeLessThanOrEqual(121)
     expect(display.stats.timers).toBe(0)
   })
 })
@@ -250,10 +250,10 @@ describe('createFrameLoop', () => {
   })
 })
 
-describe('smooth 60 fps visible orb cadence across 60 Hz and 120 Hz displays', () => {
-  it('focused and unfocused visible resting orbs both run at 60 fps', () => {
-    expect(orbFrameBudget({ resting: true, engaged: true })).toBe(60)
-    expect(orbFrameBudget({ resting: true, engaged: false })).toBe(60)
+describe('smooth 120 fps visible orb cadence across 60 Hz and 120 Hz displays', () => {
+  it('focused and unfocused visible resting orbs both run at 120 fps', () => {
+    expect(orbFrameBudget({ resting: true, engaged: true })).toBe(120)
+    expect(orbFrameBudget({ resting: true, engaged: false })).toBe(120)
     expect(orbFrameBudget({ resting: false, engaged: true })).toBe(ORB_FPS_MAX)
     expect(orbFrameBudget({ resting: false, engaged: false })).toBe(ORB_FPS_MAX)
   })
@@ -275,7 +275,7 @@ describe('smooth 60 fps visible orb cadence across 60 Hz and 120 Hz displays', (
     expect(display.stats.timers).toBe(0)
   })
 
-  it('a focused resting loop on a 120 Hz ProMotion panel paints every second vsync at 60 fps with zero timers', () => {
+  it('a focused resting loop on a 120 Hz ProMotion panel paints every vsync at 120 fps with zero timers', () => {
     const display = fakeDisplay(120)
     let paints = 0
     const loop = createFrameLoop(
@@ -287,12 +287,12 @@ describe('smooth 60 fps visible orb cadence across 60 Hz and 120 Hz displays', (
     )
     loop.start()
     display.run(1000)
-    expect(paints).toBeGreaterThanOrEqual(58)
-    expect(paints).toBeLessThanOrEqual(61)
+    expect(paints).toBeGreaterThanOrEqual(118)
+    expect(paints).toBeLessThanOrEqual(121)
     expect(display.stats.timers).toBe(0)
   })
 
-  it('transitioning from resting to listening stays locked at 60 fps without hitching', () => {
+  it('transitioning from resting to listening stays locked at 120 fps without hitching', () => {
     const display = fakeDisplay(120)
     let resting = true
     let paints = 0
@@ -308,21 +308,21 @@ describe('smooth 60 fps visible orb cadence across 60 Hz and 120 Hz displays', (
     const idlePaints = paints
     resting = false
     display.run(2000)
-    expect(idlePaints).toBeGreaterThanOrEqual(58)
-    expect(idlePaints).toBeLessThanOrEqual(61)
-    expect(paints - idlePaints).toBeGreaterThanOrEqual(58)
-    expect(paints - idlePaints).toBeLessThanOrEqual(61)
+    expect(idlePaints).toBeGreaterThanOrEqual(118)
+    expect(idlePaints).toBeLessThanOrEqual(121)
+    expect(paints - idlePaints).toBeGreaterThanOrEqual(118)
+    expect(paints - idlePaints).toBeLessThanOrEqual(121)
   })
 
-  it('keeps 60 fps across empty, bridged, launch-arg, and env override sources', () => {
-    expect(orbFrameBudget({ resting: true, engaged: true }, {})).toBe(60)
-    expect(orbFrameBudget({ resting: true, engaged: true }, { bridged: false })).toBe(60)
+  it('keeps 120 fps across empty, bridged, launch-arg, and env override sources', () => {
+    expect(orbFrameBudget({ resting: true, engaged: true }, {})).toBe(120)
+    expect(orbFrameBudget({ resting: true, engaged: true }, { bridged: false })).toBe(120)
     expect(orbFrameBudget({ resting: true, engaged: true }, { bridged: true })).toBe(REST_ORB_FPS_ENGAGED)
     expect(orbFrameBudget({ resting: true, engaged: false }, { bridged: true })).toBe(REST_ORB_FPS_AMBIENT)
-    expect(orbFrameBudget({ resting: true, engaged: true }, { argv: ['--metis-perf-idle-orb-off'] })).toBe(60)
+    expect(orbFrameBudget({ resting: true, engaged: true }, { argv: ['--metis-perf-idle-orb-off'] })).toBe(120)
     for (const envValue of [undefined, '', '0', '1', 'true', 'yes', ' 1', '1\n', 'off']) {
-      expect(orbFrameBudget({ resting: true, engaged: true }, { envValue })).toBe(60)
-      expect(orbFrameBudget({ resting: true, engaged: false }, { envValue })).toBe(60)
+      expect(orbFrameBudget({ resting: true, engaged: true }, { envValue })).toBe(120)
+      expect(orbFrameBudget({ resting: true, engaged: false }, { envValue })).toBe(120)
     }
   })
 
@@ -339,8 +339,8 @@ describe('smooth 60 fps visible orb cadence across 60 Hz and 120 Hz displays', (
     }
   })
 
-  it('Jarvis cloud runs at a smooth 60 fps in idle, listening, thinking and speaking', () => {
-    expect(jarvisLoopFps('idle')).toBe(60)
+  it('Jarvis cloud runs at a smooth 120 fps in idle, listening, thinking and speaking', () => {
+    expect(jarvisLoopFps('idle')).toBe(120)
     expect(jarvisLoopFps('idle')).toBe(REST_ORB_FPS_IDLE)
     for (const state of ['listening', 'thinking', 'speaking', '', 'IDLE']) {
       expect(jarvisLoopFps(state)).toBe(ORB_FPS_MAX)

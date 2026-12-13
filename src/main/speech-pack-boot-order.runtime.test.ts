@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { InfrastructureError, withInfraRetry } from './features/components/speech-pack/packaged-verifier-harness'
-import { speechPackRegistersBeforeFirstWindow } from './speech-pack-boot-order'
+import { speechPackRegistersBeforeFirstWindow } from '../test-helpers/speech-pack-boot-order'
 
 const CALL = '\n      startSpeechPackForBoot()\n'
 const FIRST_WINDOW = 'withBootFirstShowDeferred(createWindow)'
@@ -85,7 +85,21 @@ export function bootMutant(source: string, id: string): string {
   throw new Error(id)
 }
 
-const MUTANTS = ['M1', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M11', 'M12', 'microtask', 'timeout', 'decoy-computed']
+const MUTANTS = [
+  'M1',
+  'M4',
+  'M5',
+  'M6',
+  'M7',
+  'M8',
+  'M9',
+  'M10',
+  'M11',
+  'M12',
+  'microtask',
+  'timeout',
+  'decoy-computed'
+]
 
 describe('speech-pack boot reachable order', () => {
   it('has no skip or xfail in this file', () => {

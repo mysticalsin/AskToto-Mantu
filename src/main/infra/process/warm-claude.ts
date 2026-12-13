@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { childEnv, validatedWindowsSystemRoot } from '../../child-env'
-import { scheduleWarmTimer, type WarmTimer } from '../scheduler/warm-cli-timer'
+import { scheduleTimeout, type DelayScheduler } from '../scheduler/timers'
 
 export interface WarmTarget {
   command: string
@@ -107,7 +107,7 @@ export interface WarmSessionOptions {
    * (or a throw) signals the child immediately.
    */
   killTree?: (pid: number | undefined) => void | Promise<void>
-  timer?: WarmTimer
+  timer?: DelayScheduler
 }
 
 export class WarmSession {
@@ -125,11 +125,11 @@ export class WarmSession {
   private cancelGrace: (() => void) | null = null
   private ended = false
   private everReady = false
-  private readonly timer: WarmTimer
+  private readonly timer: DelayScheduler
 
   constructor(private readonly opts: WarmSessionOptions) {
     this.model = opts.model
-    this.timer = opts.timer ?? scheduleWarmTimer
+    this.timer = opts.timer ?? scheduleTimeout
     void this.start()
   }
 

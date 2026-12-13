@@ -1,5 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type Ref } from 'react'
-import { Eye, EyeOff, PanelRightClose } from 'lucide-react'
+import { Building2, Eye, EyeOff, Lock, PanelRightClose, Unlock } from 'lucide-react'
+import {
+  focusFirstControl,
+  isCoachTab,
+  loadCoachScratchpadNotes,
+  persistCoachScratchpadNotes,
+  toolSwitchClass
+} from './coach-edge-helpers'
 import {
   COACH_FIRST_OPEN_MS,
   COACH_HOVER_GRACE_MS,
@@ -23,12 +30,22 @@ import {
 } from '@shared/coach-edge-machine'
 import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
 import type { CoachMeetingContext } from '@shared/live-coach/meeting-context'
+import type { CoachCue } from '@shared/live-coach/types'
+import { FloatingScratchpadView, type FloatingScratchpadViewProps } from '../components/FloatingScratchpad'
+import { CompanyPrepPanel } from '../components/CompanyPrepPanel'
 import { LiveCoachMount } from '../components/live-coach/LiveCoachMount'
+export type { CoachSimulatorViewProps } from '../components/live-coach/CoachSimulatorView'
+import type { IntelTestReply } from '@shared/live-coach/company-intel'
 import type { CoachBriefApi } from '../lib/live-coach/use-coach-brief'
 import type { LiveCoachApi } from '../lib/live-coach/use-live-coach'
 import { useCoachPanel } from '../lib/right-edge/use-coach-panel'
 
-const act = (action: CoachEdgeAction): void => void window.toto.coachEdge.act(action)
+const ignoreRejection = (p: Promise<unknown> | undefined): void => void Promise.resolve(p).catch(() => {})
+const act = (action: CoachEdgeAction): void => ignoreRejection(window.toto.coachEdge.act(action))
+
+const PREP_LOOKUP_TIMEOUT_MS = 20_000
+const MEDIA_ENABLE_WAIT_MS = 250
+const MEDIA_ENABLE_RETRY_WAIT_MS = 350
 
 type TimerKey = 'grace' | 'first' | 'enter' | 'close'
 
@@ -58,6 +75,27 @@ export function CoachEdge(): JSX.Element | null {
   const lastSent = useRef<number | null>(null)
   const frame = useRef(0)
   const coachEdgeRef = useRef<{ park: () => void }>({ park: () => undefined })
+  const [scratchOpen, setScratchOpen] = useState(false)
+  const [scratchNotes, setScratchNotes] = useState<string[]>(() => loadCoachScratchpadNotes())
+  const scratchNotesRef = useRef<string[]>(scratchNotes)
+  const scratchSaveSeqRef = useRef(0)
+  const scratchSaveQueueRef = useRef<Promise<void>>(Promise.resolve())
+  const [scratchDraft, setScratchDraft] = useState('')
+  const [scratchSaving, setScratchSaving] = useState(false)
+  const [scratchSaved, setScratchSaved] = useState(false)
+  const [activeTool, setActiveTool] = useState<'prep' | null>(null)
+  const [externallyRequestedCompany, setExternallyRequestedCompany] = useState('')
+  const [prepEpoch, setPrepEpoch] = useState(0)
+  const activeToolRef = useRef<'prep' | null>(null)
+  activeToolRef.current = activeTool
+  const mountedRef = useRef(true)
+  const lastToolSeqRef = useRef<number | undefined>(undefined)
+  const prepSeqRef = useRef(0)
+  const isPrepLoadingRef = useRef(false)
+  const mediaJustEnabledRef = useRef(false)
+  const prepResolversRef = useRef<
+    Array<{ seq: number; timer: number; resolve: (reply: IntelTestReply) => void; reject: (err: Error) => void }>
+  >([])
 
   const clearTimer = (key: TimerKey): void => {
     const id = timers.current[key]
@@ -74,14 +112,13 @@ export function CoachEdge(): JSX.Element | null {
     const reduced = machineRef.current.reducedMotion
     switch (effect.type) {
       case 'open-window':
-        void window.toto.coachEdge.open(lastSent.current ?? undefined)
+        ignoreRejection(window.toto.coachEdge.open(lastSent.current ?? undefined))
         return
       case 'shut-window':
         lastSent.current = null
         lastRaw.current = null
-        void window.toto.coachEdge.shut()
-        // A focus-loss close never passes pointer-leave, so release the pointer when the panel is actually shut.
-        void window.toto.coachEdge.hit?.(false)
+        ignoreRejection(window.toto.coachEdge.shut())
+        ignoreRejection(window.toto.coachEdge.hit?.(false))
         return
       case 'hold-on':
         act('hover-pause')
@@ -142,21 +179,50 @@ export function CoachEdge(): JSX.Element | null {
     if (inside) commit({ type: 'pointer-enter' })
     commit(event)
   }
+  const settlePendingPrepLookups = (reason = 'Company prep lookup cancelled'): void => {
+    isPrepLoadingRef.current = false
+    mediaJustEnabledRef.current = false
+    const pending = prepResolversRef.current
+    prepResolversRef.current = []
+    for (const entry of pending) {
+      window.clearTimeout(entry.timer)
+      entry.reject(new Error(reason))
+    }
+  }
+  const clearActiveTool = (): void => {
+    settlePendingPrepLookups('Company prep closed')
+    setActiveTool(null)
+    setExternallyRequestedCompany('')
+    act('prep-clear')
+  }
   dispatchRef.current = dispatch
-  coachEdgeRef.current.park = () => dispatchRef.current({ type: 'fold' })
+  coachEdgeRef.current.park = () => {
+    if (activeToolRef.current !== null || machineRef.current.view?.openTool) clearActiveTool()
+    dispatchRef.current({ type: 'fold' })
+  }
   const { onCoachKey, foldCoach } = useCoachPanel(
     coachEdgeRef.current,
     true,
     machine.phase === 'shut' && machine.folded
   )
 
+  const suppressHoverUntilRef = useRef(0)
   const dismiss = (): void => {
-    commit({ type: 'focus-out' })
-    commit({ type: 'pointer-leave' })
-    commit({ type: 'grace-elapsed' })
-    commit({ type: 'first-open-elapsed' })
+    if (machineRef.current.hovered) suppressHoverUntilRef.current = Date.now() + 250
+    const curView = machineRef.current.view
+    const hasTool = activeToolRef.current !== null || !!curView?.openTool
+    const hasBrief = !!curView?.brief.shown && !curView.listening && !curView.stopping
+    if (hasTool || hasBrief || machineRef.current.locked) {
+      if (hasTool) clearActiveTool()
+      commit({ type: 'fold' })
+    } else {
+      commit({ type: 'focus-out' })
+      commit({ type: 'pointer-leave' })
+      commit({ type: 'grace-elapsed' })
+      commit({ type: 'first-open-elapsed' })
+    }
     if (machineRef.current.phase === 'closing') commit({ type: 'exit-done' })
-    if (machineRef.current.phase === 'shut') void window.toto.coachEdge.hit?.(false)
+    if (machineRef.current.phase === 'shut') ignoreRejection(window.toto.coachEdge.hit?.(false))
   }
   const dismissRef = useRef(dismiss)
   dismissRef.current = dismiss
@@ -224,10 +290,12 @@ export function CoachEdge(): JSX.Element | null {
       const raw = el.scrollHeight > 0 ? el.scrollHeight : typeof block === 'number' ? block : 0
       const height = coachEdgeContentHeight(raw, lastRaw.current)
       if (height === null) return
+      // Never shrink downward mid-lookup while a prep request is in flight.
+      if (isPrepLoadingRef.current && lastSent.current !== null && height < lastSent.current) return
       lastRaw.current = raw
       if (height === lastSent.current) return
       lastSent.current = height
-      void window.toto.coachEdge.open(height)
+      ignoreRejection(window.toto.coachEdge.open(height))
     }
     const schedule = (entry?: ResizeObserverEntry): void => {
       if (typeof requestAnimationFrame !== 'function') {
@@ -249,16 +317,140 @@ export function CoachEdge(): JSX.Element | null {
       if (frame.current) cancelAnimationFrame(frame.current)
       frame.current = 0
     }
-  }, [machine.phase])
+  }, [machine.phase, activeTool, prepEpoch])
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
       for (const key of ['grace', 'first', 'enter', 'close'] as const) clearTimer(key)
-    },
-    []
-  )
+      settlePendingPrepLookups('Coach edge unmounted')
+    }
+  }, [])
 
   const view = machine.view
+  useEffect(() => {
+    if (view?.listening || view?.consentNeeded) {
+      settlePendingPrepLookups('Live call started')
+      setActiveTool(null)
+      setExternallyRequestedCompany('')
+    }
+  }, [view?.listening, view?.consentNeeded])
+
+  const localToolOpen = !view?.listening && !view?.consentNeeded && activeTool !== null
+  useEffect(() => {
+    dispatchRef.current({ type: 'tool-active', active: localToolOpen })
+  }, [localToolOpen])
+
+  useEffect(() => {
+    if (view?.openTool === 'prep' && view.openToolSeq !== lastToolSeqRef.current) {
+      lastToolSeqRef.current = view.openToolSeq
+      setActiveTool('prep')
+      setExternallyRequestedCompany(view.openToolCompany?.trim() ?? '')
+    }
+  }, [view?.openTool, view?.openToolSeq, view?.openToolCompany])
+
+  // Resolve pending CompanyPrepPanel lookups only when the overlay publishes a matching seq.
+  useEffect(() => {
+    const p = view?.prep
+    if (!p || p.phase === 'idle' || p.phase === 'loading' || p.seq === undefined) return
+    const matched = prepResolversRef.current.filter((w) => w.seq === p.seq)
+    if (matched.length === 0) return
+    const superseded = prepResolversRef.current.filter((w) => w.seq < p.seq!)
+    prepResolversRef.current = prepResolversRef.current.filter((w) => w.seq > p.seq!)
+    for (const old of superseded) {
+      window.clearTimeout(old.timer)
+      old.reject(new Error('Superseded company prep lookup'))
+    }
+    for (const w of matched) window.clearTimeout(w.timer)
+    if (prepResolversRef.current.length === 0) {
+      isPrepLoadingRef.current = false
+      setPrepEpoch((n) => n + 1)
+    }
+    if (p.phase === 'error') {
+      for (const w of matched) w.reject(new Error('Company prep lookup failed'))
+      return
+    }
+    const reply: IntelTestReply =
+      p.phase === 'ready'
+        ? { kind: 'ready', brief: p.brief }
+        : p.phase === 'off'
+          ? { kind: 'off', brief: null }
+          : { kind: 'empty', brief: null }
+    for (const w of matched) w.resolve(reply)
+  }, [view?.prep])
+
+  const requestCompanyPrepLookup = (company: string): Promise<IntelTestReply> =>
+    new Promise((resolve, reject) => {
+      const seq = ++prepSeqRef.current
+      isPrepLoadingRef.current = true
+      const timer = window.setTimeout(() => {
+        const idx = prepResolversRef.current.findIndex((entry) => entry.seq === seq)
+        if (idx === -1) return
+        prepResolversRef.current.splice(idx, 1)
+        if (prepResolversRef.current.length === 0) {
+          isPrepLoadingRef.current = false
+          setPrepEpoch((n) => n + 1)
+        }
+        reject(new Error('Company prep lookup timed out'))
+      }, PREP_LOOKUP_TIMEOUT_MS)
+      prepResolversRef.current.push({ seq, timer, resolve, reject })
+      act({ type: 'prep-company', company, seq })
+    })
+  const lookupCompanyViaCoachEdge = async (company: string): Promise<IntelTestReply> => {
+    const shouldRetryOff = mediaJustEnabledRef.current
+    mediaJustEnabledRef.current = false
+    const first = await requestCompanyPrepLookup(company)
+    if (shouldRetryOff && first.kind === 'off') {
+      await new Promise((r) => setTimeout(r, MEDIA_ENABLE_RETRY_WAIT_MS))
+      if (!mountedRef.current || activeToolRef.current !== 'prep') return first
+      return requestCompanyPrepLookup(company)
+    }
+    return first
+  }
+  const scratchpadPath = (view as (CoachEdgeView & { meetingFilePath?: string | null }) | null)?.meetingFilePath ?? null
+  const commitScratchNotes = (updater: (prev: string[]) => string[]): Promise<void> => {
+    const next = updater(scratchNotesRef.current)
+    scratchNotesRef.current = next
+    setScratchNotes(next)
+    const saveSeq = ++scratchSaveSeqRef.current
+    setScratchSaved(false)
+    setScratchSaving(true)
+    const path = scratchpadPath
+    const run = scratchSaveQueueRef.current
+      .catch(() => undefined)
+      .then(() => persistCoachScratchpadNotes(next, path))
+      .then(() => {
+        if (!mountedRef.current || scratchSaveSeqRef.current !== saveSeq) return
+        if (next.length > 0) setScratchSaved(true)
+        setScratchSaving(false)
+      })
+      .catch(() => {
+        if (!mountedRef.current || scratchSaveSeqRef.current !== saveSeq) return
+        setScratchSaving(false)
+      })
+    scratchSaveQueueRef.current = run
+    return run
+  }
+  const scratchpadProps: FloatingScratchpadViewProps = {
+    open: scratchOpen,
+    notes: scratchNotes,
+    draft: scratchDraft,
+    saving: scratchSaving,
+    savedFlag: scratchSaved,
+    onToggleOpen: () => setScratchOpen((v) => !v),
+    onClose: () => setScratchOpen(false),
+    onDraftChange: setScratchDraft,
+    onAddBullet: async () => {
+      const clean = scratchDraft.trim()
+      if (!clean) return
+      setScratchDraft('')
+      await commitScratchNotes((prev) => [...prev, clean])
+    },
+    onRemoveBullet: async (index: number) => {
+      await commitScratchNotes((prev) => prev.filter((_, i) => i !== index))
+    }
+  }
   const coach = useMemo<LiveCoachApi | null>(
     () =>
       view && {
@@ -274,6 +466,7 @@ export function CoachEdge(): JSX.Element | null {
         harness: view.harness,
         enabled: true,
         aiReady: view.aiReady,
+        reflex: view.reflex ?? null,
         actionNotice: coachActionNotice(view.actionNotice)
       },
     [view]
@@ -297,25 +490,67 @@ export function CoachEdge(): JSX.Element | null {
       context={view.context ?? null}
       phase={machine.phase}
       hasUnreadCue={machine.hasUnreadCue}
+      locked={machine.locked}
+      onToggleLock={() => dispatch({ type: 'toggle-lock' })}
+      scratchpad={scratchpadProps}
+      activeTool={activeTool}
+      prepInitialCompany={externallyRequestedCompany}
+      onToggleTool={(next) => {
+        setExternallyRequestedCompany('')
+        setActiveTool((cur) => {
+          const target = cur === next ? null : next
+          if (target !== 'prep') {
+            settlePendingPrepLookups('Company prep closed')
+          }
+          if (target === null) act('prep-clear')
+          return target
+        })
+      }}
+      onLookupCompany={lookupCompanyViaCoachEdge}
+      onEnableMajorMedia={async () => {
+        mediaJustEnabledRef.current = true
+        act('prep-enable-media')
+        await new Promise((r) => setTimeout(r, MEDIA_ENABLE_WAIT_MS))
+      }}
+      onPinText={(text) => {
+        setScratchOpen(true)
+        void commitScratchNotes((prev) => [...prev, text])
+      }}
+      onPinCue={(cue) => {
+        const cite = cue.citation ? ` (${cue.citation})` : ''
+        const line = `[${cue.chip}] "${cue.say}"${cite}`
+        setScratchOpen(true)
+        void commitScratchNotes((prev) => [...prev, line])
+      }}
+      onAskDeeperCue={(cue) =>
+        act({
+          type: 'ask-deeper',
+          say: cue.say,
+          chip: cue.chip,
+          ...(cue.citation ? { citation: cue.citation } : {}),
+          ...(cue.why ? { why: cue.why } : {})
+        })
+      }
       rootRef={rootRef}
       surfaceRef={surfaceRef}
       onKeyDown={onCoachKey}
       foldCoach={foldCoach}
       tabRef={tabRef}
       panelRef={panelRef}
-      onEnter={() => {
-        void window.toto.coachEdge.hit?.(true)
+      onEnter={(explicit) => {
+        if (!explicit && Date.now() < suppressHoverUntilRef.current) return
+        ignoreRejection(window.toto.coachEdge.hit?.(true))
         dispatch({ type: 'pointer-enter' })
       }}
       onLeave={() => {
-        void window.toto.coachEdge.hit?.(false)
+        ignoreRejection(window.toto.coachEdge.hit?.(false))
         dispatch({ type: 'pointer-leave' })
       }}
       onTabKey={(event) => {
         if (event.key !== 'Enter' && event.key !== ' ') return
         event.preventDefault()
         keyboard.current = true
-        void window.toto.coachEdge.hit?.(true)
+        ignoreRejection(window.toto.coachEdge.hit?.(true))
         dispatch({ type: 'focus-in' })
       }}
       onFocus={() => dispatch({ type: 'focus-in' })}
@@ -336,26 +571,6 @@ export function CoachEdge(): JSX.Element | null {
   )
 }
 
-const PANEL_FOCUSABLE = 'button, a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-
-function focusFirstControl(root: HTMLElement | null): void {
-  if (!root) return
-  const nodes = root.querySelectorAll<HTMLElement>(PANEL_FOCUSABLE)
-  for (const node of nodes) {
-    const hidden = node.getAttribute('aria-hidden') === 'true' || node.getAttribute('aria-disabled') === 'true'
-    // Fold is the head's park control. Keyboard open still lands on the first coach control.
-    if (node.hasAttribute('data-coach-fold')) continue
-    if (hidden || node.hasAttribute('disabled') || node.hasAttribute('hidden')) continue
-    node.focus()
-    return
-  }
-  root.focus()
-}
-
-function isCoachTab(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement && target.getAttribute('data-coach-affordance') === 'right'
-}
-
 /** What the edge window draws: the resting pill while shut, the coach panel while it opens, shows, or closes. */
 export function CoachEdgeSurface({
   view,
@@ -364,6 +579,17 @@ export function CoachEdgeSurface({
   context,
   phase,
   hasUnreadCue = false,
+  locked = false,
+  onToggleLock,
+  scratchpad,
+  activeTool = null,
+  prepInitialCompany = '',
+  onToggleTool,
+  onLookupCompany,
+  onEnableMajorMedia,
+  onPinText,
+  onPinCue,
+  onAskDeeperCue,
   rootRef,
   surfaceRef,
   tabRef,
@@ -384,14 +610,25 @@ export function CoachEdgeSurface({
   context?: CoachMeetingContext | null
   phase: CoachEdgePhase
   hasUnreadCue?: boolean
+  locked?: boolean
+  onToggleLock?: () => void
+  scratchpad?: FloatingScratchpadViewProps
+  activeTool?: 'prep' | null
+  prepInitialCompany?: string
+  onToggleTool?: (tool: 'prep') => void
+  onLookupCompany?: (company: string) => Promise<IntelTestReply>
+  onEnableMajorMedia?: () => Promise<void>
+  onPinText?: (text: string) => void
+  onPinCue?: (cue: CoachCue) => void
+  onAskDeeperCue?: (cue: CoachCue) => void
   rootRef?: Ref<HTMLDivElement>
   surfaceRef?: Ref<HTMLDivElement>
   tabRef?: Ref<HTMLButtonElement>
   panelRef?: Ref<HTMLDivElement>
-  onEnter(): void
+  onEnter(explicit?: boolean): void
   onLeave(): void
-  onKeyDown(event: ReactKeyboardEvent<HTMLElement>): void
-  foldCoach(dock: ParentNode): void
+  onKeyDown?(event: ReactKeyboardEvent<HTMLElement>): void
+  foldCoach?(dock: ParentNode): void
   onTabKey?(event: ReactKeyboardEvent<HTMLButtonElement>): void
   onFocus?(): void
   onBlur?(): void
@@ -400,7 +637,12 @@ export function CoachEdgeSurface({
   onAnimationEnd?(name: string): void
 }): JSX.Element {
   const open = phase !== 'shut'
+  const shownTool = view.listening || view.consentNeeded ? null : activeTool
   const waiting = !view.consentNeeded && !view.brief.shown && (!view.listening || view.state.status === 'off')
+  const showScratchpad =
+    !view.consentNeeded &&
+    scratchpad !== undefined &&
+    ((view.listening && !waiting) || scratchpad.open || scratchpad.notes.length > 0)
   return (
     <div
       ref={rootRef}
@@ -410,7 +652,7 @@ export function CoachEdgeSurface({
       data-coach-phase={phase}
       tabIndex={-1}
       data-coach-open={open ? 'true' : 'false'}
-      onMouseEnter={onEnter}
+      onMouseEnter={() => onEnter(false)}
       onMouseLeave={onLeave}
       onFocus={(event) => {
         if (isCoachTab(event.target)) return
@@ -425,7 +667,7 @@ export function CoachEdgeSurface({
         if (event.key !== 'Escape' || !open || view.consentNeeded) return
         const target = event.target
         if (target instanceof HTMLElement && target.hasAttribute('data-coach-fold')) {
-          onKeyDown(event)
+          onKeyDown?.(event)
           return
         }
         event.preventDefault()
@@ -462,34 +704,87 @@ export function CoachEdgeSurface({
                   </>
                 )}
               </span>
-              <button
-                type="button"
-                data-coach-fold
-                aria-label="Fold"
-                className="coach-edge__fold no-drag focus-ring"
-                onClick={(event) => {
-                  event.stopPropagation()
-                  const dock = event.currentTarget.closest('[data-coach-dock]')
-                  foldCoach(dock instanceof HTMLElement ? dock : document)
-                }}
-              >
-                <PanelRightClose size={12} aria-hidden="true" />
-                <span>Fold</span>
-              </button>
+              <div className="coach-edge__header-actions">
+                <button
+                  type="button"
+                  data-coach-lock
+                  data-locked={locked ? 'true' : 'false'}
+                  aria-pressed={locked}
+                  aria-label={locked ? 'Unlock panel' : 'Lock panel open'}
+                  title={locked ? 'Unlock Coach panel' : 'Lock Coach panel open'}
+                  className="coach-edge__lock no-drag focus-ring"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    onToggleLock?.()
+                  }}
+                >
+                  {locked ? <Lock size={12} aria-hidden="true" /> : <Unlock size={12} aria-hidden="true" />}
+                  <span>{locked ? 'Locked' : 'Lock'}</span>
+                </button>
+                <button
+                  type="button"
+                  data-coach-fold
+                  aria-label="Fold"
+                  className="coach-edge__fold no-drag focus-ring"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    const dock = event.currentTarget.closest('[data-coach-dock]')
+                    if (foldCoach) foldCoach(dock instanceof HTMLElement ? dock : document)
+                  }}
+                >
+                  <PanelRightClose size={12} aria-hidden="true" />
+                  <span>Fold</span>
+                </button>
+              </div>
             </header>
-            {waiting && (
+            {!view.listening && !view.consentNeeded && onToggleTool && (
+              <div role="group" aria-label="Coach tools">
+                <button
+                  type="button"
+                  data-coach-edge-prep-toggle
+                  aria-pressed={shownTool === 'prep'}
+                  onClick={() => onToggleTool('prep')}
+                  className={toolSwitchClass(shownTool === 'prep')}
+                >
+                  <Building2 size={12} aria-hidden="true" />
+                  <span>Prep a meeting</span>
+                </button>
+              </div>
+            )}
+            {shownTool === 'prep' && (
+              <div data-coach-edge-prep-panel>
+                <CompanyPrepPanel
+                  compact
+                  initialCompany={prepInitialCompany}
+                  lookupCompany={onLookupCompany}
+                  onEnableMajorMedia={onEnableMajorMedia}
+                  onPinToScratchpad={onPinText}
+                />
+              </div>
+            )}
+            {waiting && !shownTool && (
               <p data-coach-waiting className="coach-edge__waiting">
                 {LIVE_COACH_COPY.edgeWaiting}
               </p>
             )}
-            <LiveCoachMount
-              coach={coach}
-              brief={brief}
-              listening={view.listening}
-              stopping={view.stopping}
-              minimized={false}
-              context={context}
-            />
+            {!shownTool && (
+              <LiveCoachMount
+                coach={coach}
+                brief={brief}
+                listening={view.listening}
+                stopping={view.stopping}
+                minimized={false}
+                context={context}
+                {...(onPinCue ? { onPin: onPinCue } : {})}
+                {...(onAskDeeperCue ? { onAskDeeper: onAskDeeperCue } : {})}
+              />
+            )}
+            {showScratchpad && scratchpad && (
+              <div>
+                <FloatingScratchpadView {...scratchpad} />
+              </div>
+            )}
           </div>
         </div>
       ) : (
@@ -500,7 +795,7 @@ export function CoachEdgeSurface({
           aria-label="Show the coach"
           data-coach-affordance="right"
           data-coach-toggle
-          onClick={onEnter}
+          onClick={() => onEnter(true)}
           onKeyDown={onTabKey}
         >
           <span

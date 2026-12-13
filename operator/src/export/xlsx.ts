@@ -30,7 +30,7 @@ const CRC_TABLE = (() => {
   const table = new Uint32Array(256)
   for (let n = 0; n < 256; n++) {
     let c = n
-    for (let k = 0; k < 8; k++) c = c & 1 ? (0xedb88320 ^ (c >>> 1)) : c >>> 1
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
     table[n] = c >>> 0
   }
   return table
@@ -98,14 +98,19 @@ function sanitizeSheetName(name: string): string {
 // Fixed-content XML parts.
 // ---------------------------------------------------------------------------
 
-function contentTypesXml(): string {
+function contentTypesXml(sheetCount = 1): string {
+  const sheetOverrides = Array.from(
+    { length: sheetCount },
+    (_, i) =>
+      `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
+  ).join('')
   return (
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
     '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
     '<Default Extension="xml" ContentType="application/xml"/>' +
     '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
-    '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>' +
+    sheetOverrides +
     '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
     '</Types>'
   )
@@ -120,22 +125,46 @@ function packageRelsXml(): string {
   )
 }
 
-function workbookXml(sheetName: string): string {
+function uniqueSheetNames(rawNames: string[]): string[] {
+  const seen = new Set<string>()
+  return rawNames.map((raw, idx) => {
+    const base = sanitizeSheetName(raw || `Sheet${idx + 1}`)
+    let candidate = base
+    let n = 2
+    while (seen.has(candidate.toLowerCase())) {
+      const suffix = ` ${n++}`
+      candidate = `${base.slice(0, Math.max(1, 31 - suffix.length))}${suffix}`
+    }
+    seen.add(candidate.toLowerCase())
+    return candidate
+  })
+}
+
+function workbookXml(sheetNames: string | string[]): string {
+  const names = uniqueSheetNames(Array.isArray(sheetNames) ? sheetNames : [sheetNames])
+  const sheetsMarkup = names
+    .map((name, i) => `<sheet name="${xmlEscapeText(name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`)
+    .join('')
   return (
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ' +
     'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
-    `<sheets><sheet name="${xmlEscapeText(sanitizeSheetName(sheetName))}" sheetId="1" r:id="rId1"/></sheets>` +
+    `<sheets>${sheetsMarkup}</sheets>` +
     '</workbook>'
   )
 }
 
-function workbookRelsXml(): string {
+function workbookRelsXml(sheetCount = 1): string {
+  const rels = Array.from(
+    { length: sheetCount },
+    (_, i) =>
+      `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`
+  ).join('')
   return (
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
-    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>' +
-    '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>' +
+    rels +
+    `<Relationship Id="rId${sheetCount + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
     '</Relationships>'
   )
 }
@@ -188,7 +217,10 @@ function cellFor(ref: string, value: ExportRow[string], type: ExportColumn['type
 /** The worksheet body, as a stream of XML string chunks. Row numbers start at 2 (row 1 is the
  *  header); `<autoFilter>` is only emitted once every batch has been consumed, since it needs the
  *  final row count and the OOXML schema allows it after `<sheetData>`. */
-export async function* sheetXmlChunks(columns: ExportColumn[], batches: AsyncIterable<ExportRow[]>): AsyncGenerator<string> {
+export async function* sheetXmlChunks(
+  columns: ExportColumn[],
+  batches: AsyncIterable<ExportRow[]>
+): AsyncGenerator<string> {
   yield '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
   yield '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
   yield '<sheetViews><sheetView tabSelected="1" workbookViewId="0">' +
@@ -228,8 +260,12 @@ interface ZipEntry {
 }
 
 function dosDateTime(date: Date): { dosTime: number; dosDate: number } {
-  const dosTime = ((date.getHours() & 0x1f) << 11) | ((date.getMinutes() & 0x3f) << 5) | ((Math.floor(date.getSeconds() / 2)) & 0x1f)
-  const dosDate = (((Math.max(1980, date.getFullYear()) - 1980) & 0x7f) << 9) | (((date.getMonth() + 1) & 0xf) << 5) | (date.getDate() & 0x1f)
+  const dosTime =
+    ((date.getHours() & 0x1f) << 11) | ((date.getMinutes() & 0x3f) << 5) | (Math.floor(date.getSeconds() / 2) & 0x1f)
+  const dosDate =
+    (((Math.max(1980, date.getFullYear()) - 1980) & 0x7f) << 9) |
+    (((date.getMonth() + 1) & 0xf) << 5) |
+    (date.getDate() & 0x1f)
   return { dosTime, dosDate }
 }
 
@@ -313,7 +349,12 @@ export interface XlsxSheetInput {
  * then the worksheet written via the streaming (data-descriptor) convention from `sheetXmlChunks`,
  * then the central directory and end-of-central-directory record.
  */
-export async function* buildXlsxStream({ columns, sheetName = 'Sheet1', batches, now = new Date() }: XlsxSheetInput): AsyncGenerator<Uint8Array> {
+export async function* buildXlsxStream({
+  columns,
+  sheetName = 'Sheet1',
+  batches,
+  now = new Date()
+}: XlsxSheetInput): AsyncGenerator<Uint8Array> {
   const encoder = new TextEncoder()
   const { dosTime, dosDate } = dosDateTime(now)
   let offset = 0
@@ -360,7 +401,15 @@ export async function* buildXlsxStream({ columns, sheetName = 'Sheet1', batches,
     yield bytes
   }
   const sheetCrc = crcState.digest()
-  entries.push({ nameBytes: sheetNameBytes, offset: sheetLocalOffset, crc: sheetCrc, size: sheetSize, dosTime, dosDate, streaming: true })
+  entries.push({
+    nameBytes: sheetNameBytes,
+    offset: sheetLocalOffset,
+    crc: sheetCrc,
+    size: sheetSize,
+    dosTime,
+    dosDate,
+    streaming: true
+  })
   const descriptor = dataDescriptor(sheetCrc, sheetSize)
   offset += descriptor.length
   yield descriptor
@@ -373,4 +422,108 @@ export async function* buildXlsxStream({ columns, sheetName = 'Sheet1', batches,
   }
   const cdSize = offset - cdStart
   yield endOfCentralDirectory(entries.length, cdSize, cdStart)
+}
+
+export interface MultiSheetXlsxSheet {
+  name: string
+  headers: string[]
+  rows: unknown[][]
+}
+
+function autoCellFor(ref: string, value: unknown): string {
+  if (value == null) return `<c r="${ref}"/>`
+  if (typeof value === 'number') return numberCell(ref, value)
+  if (value instanceof Date) return dateCell(ref, value.getTime())
+  if (typeof value === 'boolean') return stringCell(ref, value ? 'yes' : 'no')
+  return stringCell(ref, String(value))
+}
+
+function buildStaticSheetXml(sheet: MultiSheetXlsxSheet, tabSelected: boolean): string {
+  const cols = sheet.headers.length
+    ? `<cols>${sheet.headers.map((h, i) => `<col min="${i + 1}" max="${i + 1}" width="${columnWidth(h)}" customWidth="1"/>`).join('')}</cols>`
+    : ''
+  const parts: string[] = [
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">',
+    `<sheetViews><sheetView${tabSelected ? ' tabSelected="1"' : ''} workbookViewId="0">` +
+      '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>' +
+      '<selection pane="bottomLeft" activeCell="A2" sqref="A2"/>' +
+      '</sheetView></sheetViews>',
+    '<sheetFormatPr defaultRowHeight="15"/>',
+    cols,
+    '<sheetData>',
+    `<row r="1">${sheet.headers.map((h, i) => stringCell(`${colLetter(i)}1`, h, HEADER_STYLE)).join('')}</row>`
+  ]
+  for (let r = 0; r < sheet.rows.length; r++) {
+    const rowNum = r + 2
+    const row = sheet.rows[r]
+    const cells = sheet.headers.map((_, i) => autoCellFor(`${colLetter(i)}${rowNum}`, row[i])).join('')
+    parts.push(`<row r="${rowNum}">${cells}</row>`)
+  }
+  parts.push('</sheetData>')
+  if (sheet.headers.length > 0) {
+    const lastCol = colLetter(sheet.headers.length - 1)
+    parts.push(`<autoFilter ref="A1:${lastCol}${sheet.rows.length + 1}"/>`)
+  }
+  parts.push('</worksheet>')
+  return parts.join('')
+}
+
+/** Builds a multi-sheet OOXML (.xlsx) workbook as a single Uint8Array (E9 Board Pack). */
+export function buildMultiSheetXlsx(sheets: MultiSheetXlsxSheet[], opts: { now?: Date } = {}): Uint8Array {
+  const effectiveSheets = sheets.length ? sheets : [{ name: 'Sheet1', headers: [], rows: [] }]
+  const encoder = new TextEncoder()
+  const { dosTime, dosDate } = dosDateTime(opts.now ?? new Date())
+  const sheetCount = effectiveSheets.length
+
+  const files: [string, Uint8Array][] = [
+    ['[Content_Types].xml', encoder.encode(contentTypesXml(sheetCount))],
+    ['_rels/.rels', encoder.encode(packageRelsXml())],
+    ['xl/workbook.xml', encoder.encode(workbookXml(effectiveSheets.map((s) => s.name)))],
+    ['xl/_rels/workbook.xml.rels', encoder.encode(workbookRelsXml(sheetCount))],
+    ['xl/styles.xml', encoder.encode(stylesXml())]
+  ]
+  for (let i = 0; i < effectiveSheets.length; i++) {
+    files.push([`xl/worksheets/sheet${i + 1}.xml`, encoder.encode(buildStaticSheetXml(effectiveSheets[i], i === 0))])
+  }
+
+  const chunks: Uint8Array[] = []
+  let offset = 0
+  const entries: ZipEntry[] = []
+
+  for (const [name, content] of files) {
+    const nameBytes = encoder.encode(name)
+    const crc = crc32(content)
+    const header = localFileHeader({ nameBytes, crc, size: content.length, dosTime, dosDate, streaming: false })
+    entries.push({ nameBytes, offset, crc, size: content.length, dosTime, dosDate, streaming: false })
+    chunks.push(header, content)
+    offset += header.length + content.length
+  }
+
+  const cdStart = offset
+  for (const entry of entries) {
+    const cd = centralDirectoryHeader(entry)
+    chunks.push(cd)
+    offset += cd.length
+  }
+  const cdSize = offset - cdStart
+  const eocd = endOfCentralDirectory(entries.length, cdSize, cdStart)
+  chunks.push(eocd)
+  offset += eocd.length
+
+  const out = new Uint8Array(offset)
+  let pos = 0
+  for (const c of chunks) {
+    out.set(c, pos)
+    pos += c.length
+  }
+  return out
+}
+
+/** Async stream wrapper around `buildMultiSheetXlsx` for `routes/export.ts`. */
+export async function* buildMultiSheetXlsxStream(
+  sheets: MultiSheetXlsxSheet[],
+  opts: { now?: Date } = {}
+): AsyncGenerator<Uint8Array> {
+  yield buildMultiSheetXlsx(sheets, opts)
 }

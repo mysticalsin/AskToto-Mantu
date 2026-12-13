@@ -68,6 +68,7 @@ export interface GlobalHotkeyInput {
   collapsed: boolean
   viewRef: { current: RendererView }
   setUpdateReady: Dispatch<SetStateAction<UpdateReadyState>>
+  cancelSpeakToWriteRef?: { current: (() => boolean) | null }
 }
 
 export function useGlobalHotkeys(deps: GlobalHotkeyInput) {
@@ -110,7 +111,8 @@ export function useGlobalHotkeys(deps: GlobalHotkeyInput) {
     closeRightEdgeDock,
     collapsed,
     viewRef,
-    setUpdateReady
+    setUpdateReady,
+    cancelSpeakToWriteRef
   } = deps
   const handlersRef = useRef<(a: HotkeyAction | 'quit-flush') => void>(() => {})
   handlersRef.current = (a: HotkeyAction | 'quit-flush'): void => {
@@ -215,6 +217,10 @@ export function useGlobalHotkeys(deps: GlobalHotkeyInput) {
       // branch below, because the ask input keeps focus after Enter-submit (submit clears its value but never
       // blurs). Without this ordering the first Esc during a stream only drops focus/the caret and the answer
       // keeps streaming; only a second Esc (once focus has moved off the input) would reach onStop().
+      // Active Speak to Text takes highest priority on Escape before stream stop, blur, collapse, or hide.
+      if (cancelSpeakToWriteRef?.current?.()) {
+        return
+      }
       if (ask.answer?.streaming || suggest.answer?.streaming) {
         onStop()
         return

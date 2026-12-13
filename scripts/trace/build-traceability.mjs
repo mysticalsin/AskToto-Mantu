@@ -24,7 +24,10 @@ const SOURCE_REFERENCE_EXPECTATIONS = Object.freeze([
     // (353->357, 970->974, 1550->1563) after the dismissals became order independent and content free.
     // Re-pinned after extracting foldProvenant to corrections-fold.ts (a095dd405): readCorrectionsJournalSafe (356),
     // renameEntity (957) and replayCorrections (1517) retain the same journal gate, append-before-apply and lock.
-    expected_sha256: '27e647a667e441e77d166e0057423d87e291d45630bb78af75ee5c5d25fa40a1',
+    // Re-pinned after feat/unified-main (ead4dec71): alias self-delete guard and merged-away graph node prune;
+    // readCorrectionsJournalSafe (356), renameEntity (957) and replayCorrections (1518) keep the same journal gate,
+    // append-before-apply and entity lock.
+    expected_sha256: 'cc8e90b24a4ed395b1e25d51b1996e61e85e83d9639378e5330473823ec9a97d',
     hash_policy: SOURCE_REFERENCE_HASH_POLICY
   },
   {
@@ -32,7 +35,9 @@ const SOURCE_REFERENCE_EXPECTATIONS = Object.freeze([
     reference_path: 'src/main/brain/publish.ts',
     // Re-pinned after BRAIN-S2/S3A (2.12): recruiting extractions never reach the wiki; the confidentiality gates and
     // once-per-regeneration scans cited below are unchanged, at the line numbers updated there (Opus review).
-    expected_sha256: 'a6f836202fa662c20e0e4d5f2988f7d5b18930bc1a3f684148e5cccf8b16e970',
+    // Re-pinned after feat/unified-main (ead4dec71): bounded-concurrency readConfidentialMeetings (253) keeps
+    // fail-closed semantics; publishEntity (506) and publishAll (921) confidentiality gates are unchanged.
+    expected_sha256: 'c4aa9f7cbf4942909d821a5d8d27454b32f7ccb4d45dcb4ba51cef9221fbc53e',
     hash_policy: SOURCE_REFERENCE_HASH_POLICY
   },
   {
@@ -45,7 +50,9 @@ const SOURCE_REFERENCE_EXPECTATIONS = Object.freeze([
     reference_commit: 'bf38b0bc74c91a7cf35b22829a0aac85746034e8',
     reference_path: 'src/main/brain/publish-provenance.ts',
     // Re-pinned after FRI-02: a dismissed suggestion never renders; the gates are otherwise unchanged.
-    expected_sha256: '93ae0b539d6fb2cad91bd4434d734e7461a764a05130a841e6f5340a7bdcb9ad',
+    // Re-pinned after feat/unified-main (ead4dec71): deterministic changelog normalization and section-patch validator
+    // re-exports added; provenance rendering gates are unchanged.
+    expected_sha256: 'd20b74cafe2c74436fe8369726b18c906d9e674072cd520449c574b876f984a8',
     hash_policy: SOURCE_REFERENCE_HASH_POLICY
   }
 ])
@@ -117,7 +124,7 @@ const ticketActions = [
     evidence: [
       'src/main/brain/corrections.ts:356 readCorrectionsJournalSafe gates write paths before mutation.',
       'src/main/brain/corrections.ts:957 renameEntity appends the correction before applyRename.',
-      'src/main/brain/corrections.ts:1517 replayCorrections reuses apply functions under the entity lock.'
+      'src/main/brain/corrections.ts:1518 replayCorrections reuses apply functions under the entity lock.'
     ]
   },
   {
@@ -130,9 +137,9 @@ const ticketActions = [
       text: 'Record that publish.ts was read in full and its current confidentiality gates, batch scans, and owned-wiki deletion constraints are covered by existing code.'
     },
     evidence: [
-      'src/main/brain/publish.ts:250 readConfidentialMeetings fails closed on unreadable/confidential meetings.',
-      'src/main/brain/publish.ts:496 publishEntity removes confidential-only entity pages.',
-      'src/main/brain/publish.ts:916 publishAll batches confidential and alias scans once per regeneration.'
+      'src/main/brain/publish.ts:253 readConfidentialMeetings fails closed on unreadable/confidential meetings.',
+      'src/main/brain/publish.ts:506 publishEntity removes confidential-only entity pages.',
+      'src/main/brain/publish.ts:921 publishAll batches confidential and alias scans once per regeneration.'
     ]
   },
   {

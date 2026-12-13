@@ -35,12 +35,7 @@ import {
 } from './dust-setup-effects'
 import { AgentPicker } from './AgentPicker'
 import { PROFILE_CREDENTIAL_STORE, isProfileUnlockError } from './credential-store'
-import {
-  beginDustSignIn,
-  dustAgentsOutcome,
-  dustRemoveFallbackProvider,
-  listDustAgentsSafe
-} from './dust-setup-calls'
+import { beginDustSignIn, dustAgentsOutcome, dustRemoveFallbackProvider, listDustAgentsSafe } from './dust-setup-calls'
 import { DUST_DISCONNECT_CONFIRMATION, DUST_REMOVE_KEY_CONFIRMATION } from './settings-confirmations'
 import { dustDisconnectPatch } from './dust-disconnect'
 import { dustAgentLabel, dustAgentMissingFallback } from './dust-agent-label'
@@ -61,6 +56,7 @@ export function DustSetup({
   active: boolean
 }): JSX.Element {
   const [link, setLink] = useState('')
+  const [wsDraft, setWsDraft] = useState(settings.dustWorkspaceId)
   const [dustKey, setDustKey] = useState('')
   const [keySaving, setKeySaving] = useState(false)
   const [recoveryBusy, setRecoveryBusy] = useState(false)
@@ -311,10 +307,21 @@ export function DustSetup({
     setLink(v)
     const p = parseDustUrl(v)
     const next: Partial<PublicSettings> = {}
-    if (p.workspaceId) next.dustWorkspaceId = p.workspaceId
+    if (p.workspaceId) {
+      next.dustWorkspaceId = p.workspaceId
+      setWsDraft(p.workspaceId)
+    }
     if (p.baseUrl) next.dustBaseUrl = p.baseUrl
     if (p.agentId) next.providerModels = { ...settings.providerModels, dust: p.agentId }
     if (Object.keys(next).length) patch(next)
+  }
+
+  const commitWorkspaceId = (raw = wsDraft): void => {
+    if (settings.managedKeys.includes('dustWorkspaceId')) return
+    const trimmed = raw.trim()
+    if (trimmed !== settings.dustWorkspaceId) {
+      patch({ dustWorkspaceId: trimmed })
+    }
   }
 
   // `ws` is the workspace the list is for (a connect passes the one it just saved, before settings catch up).
@@ -341,6 +348,7 @@ export function DustSetup({
   // A's stale agents. Invalidate when the id leaves the workspace the card shows or loads (retiring that load);
   // settings catching up to the workspace a connect is loading keeps it. Declared first so a mount load follows it.
   useEffect(() => {
+    setWsDraft(settings.dustWorkspaceId)
     if (shownWs.current !== settings.dustWorkspaceId) resetAgents()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings.dustWorkspaceId])
@@ -595,8 +603,15 @@ export function DustSetup({
               <div className="flex items-center gap-2">
                 <input
                   id={wsId}
-                  value={settings.dustWorkspaceId}
-                  onChange={(e) => patch({ dustWorkspaceId: e.target.value })}
+                  value={wsDraft}
+                  onChange={(e) => setWsDraft(e.target.value)}
+                  onBlur={() => commitWorkspaceId()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      commitWorkspaceId(e.currentTarget.value)
+                    }
+                  }}
                   placeholder="Workspace ID (e.g. abc123)"
                   disabled={settings.managedKeys.includes('dustWorkspaceId')}
                   className={
@@ -657,7 +672,12 @@ export function DustSetup({
                     type="password"
                     value={dustKey}
                     onChange={(e) => setDustKey(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && saveDustKey()}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !keySaving && dustKey.trim() && !(locked && active)) {
+                        e.preventDefault()
+                        void saveDustKey()
+                      }
+                    }}
                     placeholder="Paste your Dust API key (sk-…)"
                     className={'flex-1 ' + ctl}
                   />

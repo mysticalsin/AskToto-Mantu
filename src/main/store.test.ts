@@ -793,6 +793,30 @@ describe('store', () => {
       expect(readFileSync(recoveredPath)).toEqual(garbage)
     })
 
+    // Field bug 2026-12-09: a legacy V1 file is never probed under the master-key backend, so every save
+    // (onboarding Appearance included) failed forever. Its bytes are kept aside and the profile starts fresh.
+    it('PLATFORM-AC-6b: keeps an unprobed legacy V1 settings file aside and lets saves through', () => {
+      const settingsFile = join(userData, 'settings.json')
+      const legacy = Buffer.concat([ENC_V1, Buffer.from('safeStorage-ciphertext-never-probed')])
+      writeFileSync(settingsFile, legacy)
+
+      expect(() => setSettings({ overlayLayout: 'bar' })).not.toThrow()
+      expect(readPersisted(settingsFile).overlayLayout).toBe('bar')
+      expect(readFileSync(`${settingsFile}.v1-legacy`)).toEqual(legacy)
+    })
+
+    it('PLATFORM-AC-6b: fails closed when a different legacy V1 file is already kept aside', () => {
+      const settingsFile = join(userData, 'settings.json')
+      const legacy = Buffer.concat([ENC_V1, Buffer.from('second-unprobed-ciphertext')])
+      const earlier = Buffer.concat([ENC_V1, Buffer.from('first-unprobed-ciphertext')])
+      writeFileSync(settingsFile, legacy)
+      writeFileSync(`${settingsFile}.v1-legacy`, earlier)
+
+      expect(() => setSettings({ overlayLayout: 'bar' })).toThrow(/can't read its existing settings file/)
+      expect(readFileSync(settingsFile)).toEqual(legacy)
+      expect(readFileSync(`${settingsFile}.v1-legacy`)).toEqual(earlier)
+    })
+
     it("returns a readable .recovered file's content when the main settings.json is corrupt", () => {
       const settingsFile = join(userData, 'settings.json')
       const garbage = Buffer.concat([ENC_V2, Buffer.from('another-invalid-ciphertext-blob')])
@@ -1139,6 +1163,32 @@ describe('store', () => {
       expect(result.ok).toBe(true)
       expect(result.agents?.map((a) => a.sId).sort()).toEqual(['GOr913Zr5V', 'user-pickable'])
     })
+
+    it('fetches all Dust views concurrently and preserves DUST_AGENT_LIST_VIEWS priority order on merge', async () => {
+      const resolvers: Record<string, (value: unknown) => void> = {}
+      const requestedViews: string[] = []
+      getAgentConfigurations.mockImplementation(({ view }: { view: string }) => {
+        requestedViews.push(view)
+        return new Promise((resolve) => {
+          resolvers[view] = resolve
+        })
+      })
+
+      const pending = listDustAgents()
+      // All 4 views must be dispatched before any single view resolves (proves Promise.all concurrency).
+      expect(requestedViews).toEqual(['all', 'workspace', 'published', 'list'])
+
+      // Resolve in reverse priority order so 'list' lands first and 'all' lands last.
+      resolvers.list({ isErr: () => false, value: [{ sId: 'shared', name: 'From List', status: 'active' }] })
+      resolvers.published({ isErr: () => false, value: [{ sId: 'shared', name: 'From Published', status: 'active' }] })
+      resolvers.workspace({ isErr: () => false, value: [{ sId: 'shared', name: 'From Workspace', status: 'active' }] })
+      resolvers.all({ isErr: () => false, value: [{ sId: 'shared', name: 'From All', status: 'active' }] })
+
+      const result = await pending
+      expect(result.ok).toBe(true)
+      expect(result.agents).toHaveLength(1)
+      expect(result.agents?.[0]?.name).toBe('From All')
+    })
   })
 
   // Cloudflare is the one provider whose endpoint Métis cannot know: each operator deploys their own
@@ -1173,10 +1223,15 @@ describe('store', () => {
       // What the Worker actually puts on the wire when Cloudflare rejects the OPERATOR's account token.
       // The '[metis-proxy-config]' prefix exists so the ask path can tell an operator fault from an
       // ordinary 502 blip; it is routing plumbing, and a user cannot act on it.
-      vi.stubGlobal('fetch', async () => new Response(
-        '502 [metis-proxy-config] Cloudflare rejected this proxy account credential. ' +
-          'The operator needs to check CLOUDFLARE_API_TOKEN and CF_ACCOUNT_ID.',
-        { status: 502 }))
+      vi.stubGlobal(
+        'fetch',
+        async () =>
+          new Response(
+            '502 [metis-proxy-config] Cloudflare rejected this proxy account credential. ' +
+              'The operator needs to check CLOUDFLARE_API_TOKEN and CF_ACCOUNT_ID.',
+            { status: 502 }
+          )
+      )
 
       const result = await testApiKey('cloudflare', 'operator-issued-proxy-secret')
 

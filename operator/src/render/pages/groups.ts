@@ -86,7 +86,7 @@ function renderGroupCard(group: DashboardGroupRow, tiers: DashboardPayload['grou
         .join('')}</ul>`
     : `<p class="sub muted gov-empty-members">No members assigned yet. Add an @mantu.com email or valid device ID below.</p>`
 
-  return `<article class="card gov-card" data-group-card="${id}" data-governance="${group.governance ? '1' : '0'}">
+  return `<article class="card gov-card" data-group-card="${id}" data-group-name="${esc(group.name)}" data-group-tier="${esc(group.tier)}" data-governance="${group.governance ? '1' : '0'}">
     <div class="gov-card-head">
       <div>
         <div class="gov-title-row">

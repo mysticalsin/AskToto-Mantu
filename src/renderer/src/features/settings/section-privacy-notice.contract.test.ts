@@ -28,8 +28,7 @@ const SECTION_MODULES = [
   './ProductConnections',
   './SensitiveDataSection',
   './SettingsRoot',
-  './SupportBundleSection',
-  './VoiceActionsSection'
+  './SupportBundleSection'
 ] as const
 
 const NOTICE_KIND = 'safety|consent|privacy|data-loss|error'
@@ -192,7 +191,10 @@ describe('section privacy notices', () => {
     for (const phrase of REQUIRED_PRIVACY) {
       const hits = shown.filter((hit) => hit.text === phrase)
       expect(hits.length, phrase).toBeGreaterThan(0)
-      expect(hits.every((hit) => hit.notice === 'privacy'), phrase).toBe(true)
+      expect(
+        hits.every((hit) => hit.notice === 'privacy'),
+        phrase
+      ).toBe(true)
     }
 
     expect(DISCLOSURE.test(DICTATION_COPY.desc)).toBe(false)
@@ -201,6 +203,7 @@ describe('section privacy notices', () => {
     // The shared task-browser copy left with the task browser.
     expect(existsSync(join(__dirname, 'DataDisclosureSection.tsx'))).toBe(false)
     expect(existsSync(join(__dirname, 'TaskBrowserSection.tsx'))).toBe(false)
+    expect(existsSync(join(__dirname, 'VoiceActionsSection.tsx'))).toBe(false)
     expect(existsSync(join(__dirname, '../../../../shared/task-browser.ts'))).toBe(false)
     const audio = readModuleSource(__dirname, './AudioTab').text
     const vocab = sectionOpenings(audio).find((opening) => opening.includes('Vocabulary corrections'))

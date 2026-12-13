@@ -9,7 +9,7 @@ import type {
   ConnectorConfirmState
 } from '@shared/connector-confirm'
 import { COMMAND_PROPOSAL_TTL_ASSISTIVE_MS } from '@shared/metis-command-contract'
-import { scheduleConfirmDeadline, type ConfirmDeadlineScheduler } from '../../infra/scheduler/confirm-deadline'
+import { scheduleTimeout, type DelayScheduler } from '../../infra/scheduler/timers'
 import type { ConnectorApproval } from './connector-executor'
 import { connectorApprovalLedger, type ApprovalLedger } from './approval-ledger'
 
@@ -44,7 +44,7 @@ export interface ConnectorConfirmBrokerDeps {
   now?(): number
   ttlMs?: number
   minDecideDelayMs?: number
-  schedule?: ConfirmDeadlineScheduler
+  schedule?: DelayScheduler
   /** G97 (S-08): where a confirmed approval is minted. The write gate accepts nothing else. */
   ledger?: Pick<ApprovalLedger, 'mint'>
 }
@@ -84,7 +84,7 @@ export function createConnectorConfirmBroker(deps: ConnectorConfirmBrokerDeps): 
   const now = deps.now ?? (() => Date.now())
   const ttl = deps.ttlMs ?? COMMAND_PROPOSAL_TTL_ASSISTIVE_MS
   const guardMs = deps.minDecideDelayMs ?? COMMAND_RETURN_GUARD_MS
-  const schedule = deps.schedule ?? scheduleConfirmDeadline
+  const schedule = deps.schedule ?? scheduleTimeout
   const ledger = deps.ledger ?? connectorApprovalLedger()
   const byId = new Map<string, Pending>()
   const byOwner = new Map<number, string>()

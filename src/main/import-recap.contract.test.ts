@@ -46,7 +46,10 @@ describe('ASR echo defense returns echo:true so the renderer can act (Parakeet /
 
 describe('brain status failedFiles excludes pending deferred ingest', () => {
   it('filters with isPendingIngestRecord so consolidation-queued meetings are not red "failed"', () => {
-    expect(brainIpcSrc).toMatch(/failedFiles: Object\.entries\(idx\.ingested\)/)
-    expect(brainIpcSrc).toMatch(/!v\.ok && !isPendingIngestRecord\(v\)/)
+    expect(brainIpcSrc).toMatch(/for \(const \[file, v\] of Object\.entries\(idx\.ingested\)\)/)
+    expect(brainIpcSrc).toMatch(
+      /if \(v\.ok\) ingestedFiles\.push\(file\)\s*\n\s*else if \(!isPendingIngestRecord\(v\)\) failedFiles\.push\(file\)/
+    )
+    expect(brainIpcSrc).toMatch(/\bfailedFiles,/)
   })
 })

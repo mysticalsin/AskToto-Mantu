@@ -9,8 +9,7 @@ import {
   Link2,
   Lock,
   Network,
-  RefreshCw,
-  Timer
+  RefreshCw
 } from 'lucide-react'
 import type { GraphStatus, MeetingSummary, PublicSettings } from '@shared/ipc'
 import { HISTORY_LABEL } from '@shared/meeting-labels'
@@ -24,13 +23,15 @@ import {
   layoutSnapshot,
   shouldApplyBrainStatus
 } from './brain-layout-status'
-import { timeSavedFromTotals } from '@shared/time-saved'
 import { wikiPublishDisclosure } from '@shared/wiki-publish-disclosure'
 import { MantuMark } from '../../components/MantuMark'
+import { LocalToolsSection } from './LocalToolsSection'
 import { openGraphMessage } from '../../lib/open-outcome-copy'
-import { TimeSavedView } from '../../components/TimeSavedView'
 import { AgentStatus, InlineOrb } from '../../components/AgentStatus'
-import { Section } from '../../ui/Section'
+import { TimeSavedSettings } from './TimeSavedSettings'
+export { TimeSavedSettings }
+import { ExpandableSection, Section } from '../../ui/Section'
+import { ManagedChip } from '../../ui/ManagedChip'
 import { ToggleRow } from '../../ui/Toggle'
 import { ctl } from '../../ui/ctl'
 import { activePillStyle } from './ProductConnections'
@@ -42,113 +43,6 @@ import { OpenClaudeFolderButton } from './OpenClaudeFolderButton'
  * (graphs), the knowledge-graph builder, and the recent meetings history with follow-up entry points.
  * Navigation is delegated to the parent (BrainView / History / a meeting's Review are top-level views).
  */
-/**
- * Time saved — the durable lifetime figure, plus the transparent assumption editor. The estimate is
- * recomputed live as the user drags the sliders, so the number is visibly THEIRS: they can see exactly
- * what write-up-per-meeting assumption produces it. Honest by construction — an "≈", the word "estimate",
- * and every input on screen. A managed/locked `timeSaved` key disables the editor (org policy wins), like
- * every other locked setting.
- */
-export function TimeSavedSettings({
-  settings,
-  patch
-}: {
-  settings: PublicSettings
-  patch: (p: Partial<PublicSettings>) => void
-}): JSX.Element {
-  const a = settings.timeSaved
-  const saved = timeSavedFromTotals(settings.usageStats, a)
-  const locked = settings.managedKeys?.includes('timeSaved') ?? false
-  const setAssumption = (next: Partial<typeof a>): void => patch({ timeSaved: { ...a, ...next } })
-  const NumberRow = ({
-    label,
-    value,
-    min,
-    max,
-    step,
-    suffix,
-    onChange
-  }: {
-    label: string
-    value: number
-    min: number
-    max: number
-    step: number
-    suffix: string
-    onChange: (v: number) => void
-  }): JSX.Element => (
-    <label className="flex items-center justify-between gap-3 py-1">
-      <span className="text-[12px] text-[color:var(--cl-foreground)]">{label}</span>
-      <span className="flex items-center gap-2">
-        <input
-          type="range"
-          min={min}
-          max={max}
-          step={step}
-          value={value}
-          disabled={locked}
-          onChange={(e) => onChange(Number(e.target.value))}
-          className="no-drag h-1 w-32 cursor-pointer accent-[var(--cl-primary)] disabled:cursor-not-allowed"
-        />
-        <span className="w-14 shrink-0 text-right text-[12px] tabular-nums text-[color:var(--cl-muted-foreground)]">
-          {value}
-          {suffix}
-        </span>
-      </span>
-    </label>
-  )
-  return (
-    <Section title="Time saved" icon={Timer}>
-      <TimeSavedView meetingWriteupMinutes={saved.savedMinutes} meetingCount={saved.meetings} />
-      <div className="cl-card px-3.5 py-3">
-        <div className="mb-2 text-[11px] font-medium uppercase tracking-wide text-[color:var(--cl-muted-foreground)]">
-          Meeting-note assumption
-        </div>
-        {saved.meetings === 0 ? (
-          <div className="text-[12px] text-[color:var(--cl-muted-foreground)]">
-            Summarize your first meeting and the write-up estimate shows up here.
-          </div>
-        ) : (
-          <>
-            <div className="flex flex-col gap-0.5">
-              <NumberRow
-                label="Write-up time, as % of the meeting"
-                value={Math.round(a.writeupRatio * 100)}
-                min={0}
-                max={60}
-                step={5}
-                suffix="%"
-                onChange={(v) => setAssumption({ writeupRatio: v / 100 })}
-              />
-              <NumberRow
-                label="Minimum credited per meeting"
-                value={a.floorMin}
-                min={0}
-                max={30}
-                step={1}
-                suffix=" min"
-                onChange={(v) => setAssumption({ floorMin: v })}
-              />
-              <NumberRow
-                label="Maximum credited per meeting"
-                value={a.capMin}
-                min={5}
-                max={90}
-                step={5}
-                suffix=" min"
-                onChange={(v) => setAssumption({ capMin: v })}
-              />
-            </div>
-            <div className="mt-2 text-[11px] text-[color:var(--cl-muted-foreground)]">
-              Currently crediting ~{saved.perMeetingAvgMin} min of write-up avoided per meeting. This is an estimate,
-              not a measured figure.{locked ? ' Managed by your organization.' : ''}
-            </div>
-          </>
-        )}
-      </div>
-    </Section>
-  )
-}
 
 export type IntelligenceTabSection = 'all' | 'intelligence' | 'connections'
 
@@ -291,8 +185,7 @@ export function IntelligenceTab({
               <div
                 aria-live="polite"
                 className={
-                  'text-[13px] ' +
-                  (brainOk ? 'text-[color:var(--cl-foreground)]' : 'text-[color:var(--color-danger)]')
+                  'text-[13px] ' + (brainOk ? 'text-[color:var(--cl-foreground)]' : 'text-[color:var(--color-danger)]')
                 }
               >
                 {brainLine}
@@ -462,18 +355,23 @@ export function IntelligenceTab({
             {settings.brainConsolidation.enabled && (
               <>
                 <div className="mt-2 flex items-center justify-between gap-3">
-                  <span className="text-[12px] text-[color:var(--cl-foreground)]">Max passes per day</span>
+                  <span className="flex items-center gap-2 text-[12px] text-[color:var(--cl-foreground)]">
+                    Max passes per day
+                    <ManagedChip keys={settings.managedKeys} k="brainConsolidation" />
+                  </span>
                   <select
-                    className="no-drag cl-focus rounded-lg border border-[var(--cl-input)] bg-white/[0.04] px-2 py-1 text-[12px]"
+                    disabled={settings.managedKeys.includes('brainConsolidation')}
+                    className="no-drag cl-focus rounded-lg border border-[var(--cl-input)] bg-white/[0.04] px-2 py-1 text-[12px] disabled:cursor-not-allowed disabled:opacity-60"
                     value={settings.brainConsolidation.maxPassesPerDay}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      if (settings.managedKeys.includes('brainConsolidation')) return
                       patch({
                         brainConsolidation: {
                           ...settings.brainConsolidation,
                           maxPassesPerDay: Number(e.target.value) as 1 | 2 | 3 | 4
                         }
                       })
-                    }
+                    }}
                   >
                     {[1, 2, 3, 4].map((n) => (
                       <option key={n} value={n}>
@@ -521,8 +419,10 @@ export function IntelligenceTab({
       {showConnections ? (
         <>
           <BrainConnectionsSection settings={settings} patch={patch} />
-
           <OperatorMcpServersSection />
+          <ExpandableSection title="Power & integrations">
+            <LocalToolsSection />
+          </ExpandableSection>
         </>
       ) : null}
     </div>
@@ -748,12 +648,23 @@ export function GraphSection({
             </div>
           </ToggleRow>
           <div className="flex items-center gap-2">
-            <span className="shrink-0 text-[12px] text-[color:var(--cl-muted-foreground)]">Engine</span>
+            <span className="flex shrink-0 items-center gap-1.5 text-[12px] text-[color:var(--cl-muted-foreground)]">
+              Engine
+              <ManagedChip keys={settings.managedKeys} k="graphifyBackend" />
+            </span>
             <select
               value={settings.graphifyBackend}
-              onChange={(e) => patch({ graphifyBackend: e.target.value as 'auto' | 'claude' | 'openai' })}
+              disabled={settings.managedKeys.includes('graphifyBackend')}
+              onChange={(e) => {
+                if (settings.managedKeys.includes('graphifyBackend')) return
+                patch({ graphifyBackend: e.target.value as 'auto' | 'claude' | 'openai' })
+              }}
               aria-label="Graphify engine"
-              className={'flex-1 ' + ctl}
+              className={[
+                'flex-1',
+                ctl,
+                settings.managedKeys.includes('graphifyBackend') ? 'cursor-not-allowed opacity-60' : ''
+              ].join(' ')}
             >
               <option value="auto">Auto · Claude Code, then your Claude or OpenAI key</option>
               <option value="claude">Claude · uses your Anthropic key</option>

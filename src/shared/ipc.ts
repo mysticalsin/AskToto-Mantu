@@ -169,11 +169,11 @@ export const IPC = {
   // Apple Speech (SFSpeechRecognizer, on-device via the mac-helper sidecar) — opt-in third ASR engine.
   // No status/progress channels: nothing to download; the helper transcribes or resolves '' (main/apple-speech.ts).
   appleSpeechFeed: 'apple-speech:feed',
-  // Hardware-aware offline Whisper via sherpa-onnx (macOS + Windows, lean + full, live + imports).
   whisperTierState: 'whisper-tier:state',
   whisperTierInstall: 'whisper-tier:install',
   whisperTierRemove: 'whisper-tier:remove',
   whisperSherpaFeed: 'whisper-sherpa:feed',
+  cohereSherpaFeed: 'cohere-sherpa:feed',
   // Cloud STT live WebSocket (Nova-3) — main holds credentials; renderer streams PCM.
   cloudSttStart: 'cloud-stt:start',
   cloudSttStop: 'cloud-stt:stop',
@@ -280,12 +280,14 @@ export const IPC = {
   windowMode: 'window:mode',
   windowMoveBy: 'window:moveBy',
   windowAirClickThrough: 'window:airClickThrough',
-  windowHide: 'window:hide', windowToggle: 'window:toggle',
+  windowHide: 'window:hide',
+  windowToggle: 'window:toggle',
   windowQuit: 'window:quit',
   windowRelaunch: 'window:relaunch',
   // Renderer -> main (one way): the live meeting is flushed, so a pending quit may proceed (Q02).
   quitFlushDone: 'window:quitFlushDone',
-  windowMinimize: 'window:minimize', windowMinimizeOs: 'window:minimizeOs',
+  windowMinimize: 'window:minimize',
+  windowMinimizeOs: 'window:minimizeOs',
   // Vibe-Island auto-hide: pin the overlay to the top-center of its current display and re-arm the
   // resizeTo anchor there, so the peek strip / revealed bar grow downward from the top edge. Never
   // shows or focuses the window — a pure setBounds, so the user's foreground app keeps focus.
@@ -1118,7 +1120,8 @@ export const BaseSettingsSchema = z.object({
   /** A stored skipped value loads as signedOut. The enum value stays so an old profile still parses. */
   microsoftAuth: z.preprocess(
     (v) => (v === 'skipped' ? 'signedOut' : v),
-    z.enum(['signedOut', 'skipped', 'signedIn']).default('signedOut')),
+    z.enum(['signedOut', 'skipped', 'signedIn']).default('signedOut')
+  ),
   // Epoch ms when onboarding finished. 0 means never. Anchors the API-key nudge across relaunch.
   onboardingDoneAt: z.number().default(0),
   recordingConsent: z.boolean().default(false),
@@ -1147,7 +1150,7 @@ export const BaseSettingsSchema = z.object({
   /** Overlay chrome: hide (default, fully hidden until top hover), island (visible peek), bar (classic). */
   overlayLayout: z.enum(['hide', 'island', 'bar']).default('hide'),
   /** Bar rest look. Hide/Island ignore this. Default Circle is the Jakub thinking-orb. */
-  overlayOrbStyle: z.enum(['bar', 'jakub', 'obsidian']).default('jakub'),
+  overlayOrbStyle: z.enum(['bar', 'jakub', 'obsidian', 'glass']).default('jakub'),
   /** Physical location is separate from the overlay chrome. Legacy profiles stay top-center. */
   overlayPlacement: z.enum(['top-center', 'right-edge']).default('top-center'),
   showOnDisplay: showOnDisplaySchema, // "Show Métis on": null = where the pointer is, else the picked display
@@ -1162,7 +1165,7 @@ export const BaseSettingsSchema = z.object({
   // (SFSpeechRecognizer via the mac-helper sidecar), macOS 13+ only — see main/apple-speech.ts.
   // Completed sparse legacy profiles keep Parakeet; every explicit or managed engine remains authoritative.
   // NOTE: this zod default is effectively dead (store.ts layers DEFAULT_SETTINGS first); keep both declarations identical.
-  asrEngine: z.enum(['whisper', 'parakeet', 'apple']).default('parakeet'),
+  asrEngine: z.enum(['whisper', 'parakeet', 'apple', 'cohere']).default('parakeet'),
   ...CloudSpeechSettingsSchema.shape,
   ...VOICE_SETTINGS_SHAPE,
   /** Cloudflare AI Gateway id for Nova-3 live WS (verifyDefaultGatewayPrivacy uses `default`); blank falls through env then `default`. Not a secret. */
@@ -1697,10 +1700,11 @@ export type HotkeyAction =
 // (no Node globals — falls back to the `navigator.platform` check already used elsewhere for
 // renderer-side platform branching). `typeof` guards are required: referencing a bare undeclared
 // global throws in the renderer, but `typeof x !== 'undefined'` never does.
-function isWindowsPlatform(): boolean {
-  if (typeof process !== 'undefined' && process.platform) return process.platform === 'win32'
-  if (typeof navigator !== 'undefined' && navigator.platform) return navigator.platform.toLowerCase().includes('win')
-  return false
+function isPlatform(os: 'win' | 'mac'): boolean {
+  if (typeof process !== 'undefined' && process.platform)
+    return process.platform === (os === 'win' ? 'win32' : 'darwin')
+  const p = typeof navigator !== 'undefined' && navigator.platform ? navigator.platform.toLowerCase() : ''
+  return os === 'win' ? p.includes('win') : !p.includes('win') && !p.includes('linux')
 }
 
 export const DEFAULT_SHORTCUTS: Record<HotkeyAction, string> = {
@@ -1719,12 +1723,12 @@ export const DEFAULT_SHORTCUTS: Record<HotkeyAction, string> = {
   // Ctrl+Alt+Arrow is the long-standing Intel iGPU control-panel hotkey for rotating the display on
   // Windows — Windows gets a different modifier set to avoid that collision; mac/Linux are unaffected
   // and keep Cmd/Ctrl+Alt+Arrow.
-  'scroll-up': isWindowsPlatform() ? 'Alt+Shift+Up' : 'CommandOrControl+Alt+Up',
-  'scroll-down': isWindowsPlatform() ? 'Alt+Shift+Down' : 'CommandOrControl+Alt+Down',
-  'scroll-left': isWindowsPlatform() ? 'Alt+Shift+Left' : 'CommandOrControl+Alt+Left',
-  'scroll-right': isWindowsPlatform() ? 'Alt+Shift+Right' : 'CommandOrControl+Alt+Right',
+  'scroll-up': isPlatform('win') ? 'Alt+Shift+Up' : 'CommandOrControl+Alt+Up',
+  'scroll-down': isPlatform('win') ? 'Alt+Shift+Down' : 'CommandOrControl+Alt+Down',
+  'scroll-left': isPlatform('win') ? 'Alt+Shift+Left' : 'CommandOrControl+Alt+Left',
+  'scroll-right': isPlatform('win') ? 'Alt+Shift+Right' : 'CommandOrControl+Alt+Right',
   settings: '', // no global shortcut by default; opened from bar or tray
-  home: isWindowsPlatform() ? 'Alt+Shift+H' : 'Control+Command+A', // G51 Home (Clicky's Control+Command+A on macOS)
+  home: isPlatform('mac') ? 'Control+Command+A' : 'Alt+Shift+H', // G51 Home (Control+Command+A on macOS, Alt+Shift+H on Win/Linux)
   // Agenda is reached from the tray only (the Cluely bar redesign dropped its toolbar button). Kept out
   // of HOTKEY_ACTIONS so it gets no global key / no Settings row, but typed so the tray can trigger it.
   agenda: ''

@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Link, useSearchParams } from 'react-router-dom'
-import type { DashboardData } from '../types/data'
+import type { DashboardData, MeetingRef } from '../types/data'
 import { freshnessColor, freshnessLabel } from '../lib/format'
 import { ledgerTotals } from '../lib/ledgerstats'
 import { slug } from '../lib/slug'
 import { Timeline } from '../components/Timeline'
 import { AcceptSuggestion } from '../components/AcceptSuggestion'
 import { EmptyState } from '../components/EmptyState'
+
+const EMPTY_MEETINGS: MeetingRef[] = []
 
 interface Props {
   data: DashboardData
@@ -34,24 +36,54 @@ function stanceLabel(kind: string): string {
 
 /** Master-detail person list, mirroring DealView.tsx's structure — a champion's role/account, meeting
  *  history, commitment ledger, and full stance trail across meetings (for spotting a cooling champion). */
-export function PeopleView({ data }: Props) {
+export const PeopleView = memo(function PeopleView({ data }: Props) {
   const [params, setParams] = useSearchParams()
   const personParam = params.get('person')
   const [selected, setSelected] = useState(personParam ?? data.people[0]?.slug ?? '')
 
   useEffect(() => {
-    if (personParam && personParam !== selected) setSelected(personParam)
+    if (personParam && personParam !== selected) {
+      setSelected(personParam)
+    } else if (
+      !personParam &&
+      (!selected || !data.people.some((p) => p.slug === selected || slug(p.name) === selected)) &&
+      data.people.length > 0
+    ) {
+      setSelected(data.people[0].slug)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [personParam])
+  }, [personParam, data.people])
 
   const person = useMemo(
-    () => data.people.find((p) => p.slug === selected),
+    () => data.people.find((p) => p.slug === selected || slug(p.name) === selected),
     [data.people, selected],
   )
 
   const nodeById = useMemo(
     () => new Map(data.account_graph.nodes.map((n) => [n.id, n])),
     [data.account_graph.nodes],
+  )
+
+  const accountSlugByKey = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const a of data.accounts) {
+      map.set(a.slug, a.slug)
+      const nameSlug = slug(a.name)
+      if (nameSlug && !map.has(nameSlug)) map.set(nameSlug, a.slug)
+    }
+    for (const n of data.account_graph.nodes) {
+      if (n.type !== 'account') continue
+      const bare = n.id.replace(/^account:/, '')
+      if (!map.has(bare)) map.set(bare, bare)
+      const labelSlug = slug(n.label)
+      if (labelSlug && !map.has(labelSlug)) map.set(labelSlug, bare)
+    }
+    return map
+  }, [data.accounts, data.account_graph.nodes])
+
+  const knownAccountSlugs = useMemo(
+    () => new Set(data.accounts.map((a) => a.slug)),
+    [data.accounts],
   )
 
   function selectPerson(personSlug: string) {
@@ -83,7 +115,7 @@ export function PeopleView({ data }: Props) {
     return (
       <EmptyState
         title="People"
-        standfirst="Every mapped contact — role, commitments, and the stances they've taken."
+        standfirst="Every mapped contact: role, commitments, and the stances they've taken."
         headline="No people mapped yet."
         body="People appear here as Métis extracts them from your meetings. Record or import a meeting where attendees are named, and each one shows up with their role, the commitments they made, and the positions they took."
       />
@@ -103,14 +135,16 @@ export function PeopleView({ data }: Props) {
   // the same convention every dated list on this page uses. Never fabricates a date to sort on.
   const sortedStanceTrail = [...person.stance_trail].reverse()
 
-  const accountSlug = person.account ? slug(person.account) : null
+  const rawAccountSlug = person.account ? slug(person.account) : null
+  const accountSlug = rawAccountSlug ? (accountSlugByKey.get(rawAccountSlug) ?? rawAccountSlug) : null
   const accountLinkId = accountSlug ? `account:${accountSlug}` : null
-  const accountIsLinkable = accountLinkId !== null && nodeById.has(accountLinkId)
+  const accountIsLinkable =
+    accountSlug !== null && (knownAccountSlugs.has(accountSlug) || (accountLinkId !== null && nodeById.has(accountLinkId)))
 
   return (
     <div className="mx-auto max-w-7xl px-6 py-8">
       <h1 className="text-2xl font-semibold text-white/95">People</h1>
-      <p className="mt-1 text-sm text-white/50">Every mapped contact — role, commitments, and the stances they've taken.</p>
+      <p className="mt-1 text-sm text-white/50">Every mapped contact: role, commitments, and the stances they've taken.</p>
 
       <div className="mt-6 flex flex-wrap gap-2">
         {data.people.map((p) => {
@@ -166,7 +200,7 @@ export function PeopleView({ data }: Props) {
                 <Row
                   label="Account"
                   value={person.account ?? 'Unmapped'}
-                  linkTo={accountIsLinkable ? `/accounts?acct=${accountSlug}` : undefined}
+                  linkTo={accountIsLinkable && accountSlug ? `/accounts?acct=${encodeURIComponent(accountSlug)}` : undefined}
                   linkTitle={person.account ? `Open ${person.account} in Accounts` : undefined}
                   extra={
                     person.field_state?.org === 'extracted' && (
@@ -194,7 +228,7 @@ export function PeopleView({ data }: Props) {
               <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-white/60">
                 Meeting history
               </h3>
-              <Timeline meetings={person.meetings ?? []} emptyText="No meetings mapped to this person yet." />
+              <Timeline meetings={person.meetings ?? EMPTY_MEETINGS} emptyText="No meetings mapped to this person yet." />
             </div>
 
             <div className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-5">
@@ -255,7 +289,7 @@ export function PeopleView({ data }: Props) {
       </AnimatePresence>
     </div>
   )
-}
+})
 
 function Row({
   label,

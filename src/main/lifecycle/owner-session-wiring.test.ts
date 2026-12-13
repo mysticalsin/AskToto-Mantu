@@ -14,10 +14,12 @@ import { DISPLAY_TARGET_IPC } from '@shared/display-target'
 import { CONVERSATION_IPC } from '@shared/conversations'
 import { DATA_RIGHTS_IPC } from '@shared/data-rights'
 import { CUSTOM_MCP_IPC } from '@shared/custom-mcp'
+import { DICTATION_ASSIST_IPC } from '@shared/dictation-assist'
 import { DICTATION_LIBRARY_IPC } from '@shared/dictation-library'
 import { DICTATION_MEMORY_IPC } from '@shared/dictation-memory'
 import { USER_MEMORY_IPC } from '@shared/user-memory'
 import { MEETING_RECORD_IPC } from '@shared/meeting-record'
+import { MONID_PREP_IPC } from '@shared/monid-prep'
 import { MEETING_AUDIO_IPC } from '@shared/meeting-audio'
 import { COACH_EDGE_IPC } from '@shared/coach-edge'
 import { LIVE_COACH_IPC } from '@shared/live-coach/analysis'
@@ -83,8 +85,8 @@ function wire() {
     assertMainWindow: vi.fn(),
     currentInputSessionContext: () => ({ authSessionGeneration: 1, contextRevision: 3 }),
     privateView: () => false,
-      translationProviderDeps: () => ({}) as never
-    })
+    translationProviderDeps: () => ({}) as never
+  })
   return { ipcMain, wiring }
 }
 
@@ -107,6 +109,10 @@ describe('owner session wiring', () => {
       IPC.appendMeetingJournal,
       ...Object.values(MEETING_AUDIO_IPC),
       ...Object.values({ ...DICTATION_MEMORY_IPC, ...DICTATION_LIBRARY_IPC }),
+      DICTATION_ASSIST_IPC.listRecoverableClips,
+      DICTATION_ASSIST_IPC.retranscribeLastClip,
+      DICTATION_ASSIST_IPC.getVoiceInsights,
+      DICTATION_ASSIST_IPC.transformSelection,
       ARTIFACT_IPC.forTurn,
       ARTIFACT_IPC.open,
       ARTIFACT_IPC.reveal,
@@ -121,6 +127,7 @@ describe('owner session wiring', () => {
       DISPLAY_TARGET_IPC.list,
       ...Object.values(USER_MEMORY_IPC),
       ...Object.values(MEETING_RECORD_IPC),
+      ...Object.values(MONID_PREP_IPC),
       // The coach registers its checks and consent reads first, then the pre-call brief, then the consent write and
       // the model-ready read.
       LIVE_COACH_IPC.analyze,
@@ -129,7 +136,8 @@ describe('owner session wiring', () => {
       LIVE_COACH_IPC.contextGet,
       LIVE_COACH_IPC.contextLink,
       LIVE_COACH_IPC.contextPin,
-      ...Object.values(COACH_SOURCES_IPC), ...Object.values(COMPANY_INTEL_IPC),
+      ...Object.values(COACH_SOURCES_IPC),
+      ...Object.values(COMPANY_INTEL_IPC),
       COACH_EDGE_IPC,
       ...Object.values(DATA_RIGHTS_IPC)
     ])
@@ -183,7 +191,7 @@ describe('owner session wiring', () => {
             Object.values(APPLE_CALENDAR_IPC).length +
             Object.values(CUSTOM_MCP_IPC).length +
             Object.values(MEETING_AUDIO_IPC).length +
-            Object.values({ ...DICTATION_MEMORY_IPC, ...DICTATION_LIBRARY_IPC }).length +
+            Object.values({ ...DICTATION_MEMORY_IPC, ...DICTATION_LIBRARY_IPC, ...DICTATION_ASSIST_IPC }).length +
             7 +
             Object.values(ASSISTANT_IPC).length +
             Object.values(ONBOARDING_INTERVIEW_IPC).length +
@@ -192,8 +200,10 @@ describe('owner session wiring', () => {
             1 +
             Object.values(USER_MEMORY_IPC).length +
             Object.values(MEETING_RECORD_IPC).length +
+            Object.values(MONID_PREP_IPC).length +
             Object.values(LIVE_COACH_IPC).length +
-            Object.values(COACH_SOURCES_IPC).length + Object.values(COMPANY_INTEL_IPC).length +
+            Object.values(COACH_SOURCES_IPC).length +
+            Object.values(COMPANY_INTEL_IPC).length +
             1 +
             Object.values(DATA_RIGHTS_IPC).length
         },

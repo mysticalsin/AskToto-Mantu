@@ -70,6 +70,7 @@ export function playOnboardingAudio(
   opts: { restart?: boolean } = {}
 ): Promise<void> | undefined {
   if (!el || onboardingAudioLocked) return
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
   const playing = el.play()
   if (opts.restart) el.currentTime = 0
   void playing.catch(() => {})
@@ -219,7 +220,7 @@ export function createOnboardingMusicBed(): OnboardingMusicBed {
   })
   el.loop = true
   el.preload = 'metadata'
-  el.autoplay = true
+  el.autoplay = false
   el.setAttribute('playsinline', '')
   el.volume = ONBOARDING_MUSIC_GAIN
 

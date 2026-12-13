@@ -8,12 +8,15 @@ import { approvalPill, field, MISSING, when } from './_shared'
 
 function renderProfiles(rows: ProfileRow[], osFilter?: string): string {
   const filtered = osFilter
-    ? rows.filter((r) => (osFilter === 'darwin' ? r.os === 'darwin' : r.os === 'win' || r.os === 'win32' || r.os === 'windows'))
+    ? rows.filter((r) =>
+        osFilter === 'darwin' ? r.os === 'darwin' : r.os === 'win' || r.os === 'win32' || r.os === 'windows'
+      )
     : rows
   if (!filtered.length) return '<div class="empty">No seats on the fleet yet.</div>'
   const body = filtered
     .map((r) => {
-      const q = `${r.hostname || ''} ${r.email || ''} ${r.city || ''} ${r.country || ''} ${r.deviceId} ${r.os}`.toLowerCase()
+      const q =
+        `${r.hostname || ''} ${r.email || ''} ${r.city || ''} ${r.country || ''} ${r.deviceId} ${r.os}`.toLowerCase()
       return `<tr data-seat-row data-country="${esc(r.country || '')}" data-os="${esc(r.os)}" data-q="${esc(q)}" data-seat-computer="${esc(r.hostname || r.device)}" data-seat-location="${esc([r.city, r.region, r.country].filter(Boolean).join(' · '))}" data-seat-license="${esc(r.license || '')}" data-seat-identity="${esc(r.email || '')}" data-seat-last="${esc(when(r.lastSeen))}" data-seat-version="${esc(r.appVersion)}" data-seat-status="${r.live ? 'Live' : 'Idle'}" data-seat-status-id="${r.live ? 'live' : 'inactive'}">
         <td>${field(r.hostname)}</td>
         <td>${field(r.city)}</td>
@@ -33,11 +36,15 @@ function renderProfiles(rows: ProfileRow[], osFilter?: string): string {
 }
 
 export function renderSessions(data: DashboardPayload, _ctx: RenderCtx): string {
-  return `${pageHeader({ title: 'Sessions', subtitle: 'Seat sessions built from heartbeats, asks and recaps.' })}
+  return `${pageHeader({
+    title: 'Sessions',
+    subtitle: 'Seat sessions built from heartbeats, asks and recaps.',
+    action: `<div class="export-actions"><a class="tool" href="/v1/admin/export.csv?table=sessions" download>Export CSV</a><a class="tool" href="/v1/admin/export.xlsx?table=sessions" download>Export XLSX</a></div>`
+  })}
     <article class="card pad-b10" data-sessions>
       <p class="eyebrow">Sessions</p>
       <input class="search-bar" id="sessions-search" type="search" placeholder="Search city, device, computer…" autocomplete="off">
-      <div class="sub muted pad-b8">Real seats. City from request.cf. usage-import filtered. Idle is last seen, not missing.</div>
+      <div class="sub muted pad-b8">Real seats. Region from sign-in. usage-import filtered. Idle is last seen, not missing.</div>
       ${renderProfiles(data.profiles)}
       <div id="sessions-empty" class="empty" hidden>No matching sessions.</div>
     </article>

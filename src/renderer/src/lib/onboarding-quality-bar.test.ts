@@ -12,19 +12,11 @@ import {
   ONBOARDING_PORTAL_OPEN_GAIN
 } from './onboarding-portal'
 import { ONBOARDING_MUSIC_ENVELOPE_FLOOR, ONBOARDING_MUSIC_GAIN, onboardingMusicLoopEnvelope } from './onboarding-music'
-import {
-  APPEAR_OPACITY_FLOOR,
-  appearOpacity,
-  breathScrollTarget,
-  STARFIELD_PIXEL_RATIO_CAP,
-  STARFIELD_SEED_DT
-} from './onboarding-starfield-spec'
 
 const experience = readFileSync(join(__dirname, '../components/OnboardingExperience.tsx'), 'utf8')
 const demo = readFileSync(join(__dirname, '../components/OnboardingDemoScene.tsx'), 'utf8')
 const footer = readModuleSource(__dirname, '../components/OnboardingDemoFooter').text
 const footerLib = readModuleSource(__dirname, './onboarding-demo-footer').text
-const engine = readFileSync(join(__dirname, './onboarding-starfield-engine.ts'), 'utf8')
 const css = readAppCss()
 
 function actSlice(src: string, start: string, end: string): string {
@@ -34,17 +26,6 @@ function actSlice(src: string, start: string, end: string): string {
 }
 
 describe('Apple-grade quality bar — PR 66 re-pass', () => {
-  it('starfield is 60fps-class on Retina: pixel cap, seed dt, moving frame 1', () => {
-    expect(STARFIELD_PIXEL_RATIO_CAP).toBe(1.25)
-    expect(STARFIELD_SEED_DT).toBeCloseTo(1 / 60, 10)
-    expect(breathScrollTarget(0, false)).toBeCloseTo(0.56, 8)
-    expect(appearOpacity(0)).toBe(APPEAR_OPACITY_FLOOR)
-    expect(APPEAR_OPACITY_FLOOR).toBeCloseTo(1.15, 8)
-    expect(engine).toMatch(/Math\.min\(dpr, STARFIELD_PIXEL_RATIO_CAP\)/)
-    expect(engine).toMatch(/firstFrame \? STARFIELD_SEED_DT/)
-    expect(engine).not.toMatch(/setPixelRatio\([\s\S]{0,80}, 2\)/)
-  })
-
   it('Aria is audible under portal OPEN; mute still zeros; portal does not pause the bed', () => {
     const first = onboardingMusicLoopEnvelope(0, 300) * ONBOARDING_MUSIC_GAIN
     expect(ONBOARDING_MUSIC_ENVELOPE_FLOOR).toBeCloseTo(0.48, 8)
@@ -52,7 +33,6 @@ describe('Apple-grade quality bar — PR 66 re-pass', () => {
     expect(first).toBeLessThan(ONBOARDING_PORTAL_OPEN_GAIN)
     expect(experience).toMatch(/music\.start\(\)\s*playPortalOpen\(music\.muted\)\s*music\.start\(\)/)
     expect(experience).toMatch(/onboard-mute/)
-    expect(engine).not.toMatch(/audio\.pause|bed\.stop/)
   })
 
   it('springs are Vibe Island, not toy CSS; bar-land quieter than OPEN/CLOSE', () => {
@@ -102,22 +82,16 @@ describe('Apple-grade quality bar — PR 66 re-pass', () => {
     expect(demo).not.toMatch(/\{hasNext && \(/)
   })
 
-  it('hero video is hero-only; KineticGrid and the starfield bed stay after Next', () => {
+  it('hero video is hero-only; KineticGrid stays after Next', () => {
     expect(experience).toMatch(/scene === 'hero' && <OnboardingHeroVideo/)
     expect(experience).not.toMatch(/scene === 'hero' \|\| scene === 'problem' \|\| scene === 'reveal'/)
-    expect(engine).toMatch(/canvas\.style\.opacity = '0'/)
-    expect(engine).toMatch(/setClearColor\(0x05010a/)
-    expect(css).toMatch(/\.onboard-starfield canvas \{[\s\S]*?opacity:\s*0/)
     expect(css).toMatch(/\.onboard-cta \{[\s\S]*?opacity:\s*1/)
     expect(css).toMatch(/\.onboard-cta \{[\s\S]*?pointer-events:\s*auto/)
   })
 })
 
 describe('G56 interview quality bar', () => {
-  const sources = [
-    '../components/OnboardingInterviewScene',
-    '../../../shared/onboarding-interview'
-  ]
+  const sources = ['../components/OnboardingInterviewScene', '../../../shared/onboarding-interview']
   const texts = sources.map((specifier) => readModuleSource(__dirname, specifier).text)
 
   it('collapses interview motion under prefers-reduced-motion', () => {

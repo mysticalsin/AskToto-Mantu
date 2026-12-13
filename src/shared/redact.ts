@@ -53,6 +53,21 @@ function luhnValid(digits: string): boolean {
   return sum % 10 === 0
 }
 
+/** Match real payment-card IIN/BIN prefixes and lengths so 13-digit Unix ms timestamps (1...) are never redacted. */
+function looksLikePaymentCard(digits: string): boolean {
+  const len = digits.length
+  if (len < 13 || len > 19) return false
+  if (digits.startsWith('4')) return len === 13 || len === 16 || len === 19 // Visa
+  if (/^5[1-5]/.test(digits) || /^(?:222[1-9]|22[3-9]\d|2[3-6]\d{2}|27[01]\d|2720)/.test(digits)) return len === 16 // Mastercard
+  if (/^3[47]/.test(digits)) return len === 15 // Amex
+  if (/^(?:6011|65|64[4-9])/.test(digits)) return len >= 16 && len <= 19 // Discover
+  if (/^(?:30[0-5]|36|3[89])/.test(digits)) return len >= 14 && len <= 19 // Diners
+  if (/^35(?:2[89]|[3-8]\d)/.test(digits)) return len >= 16 && len <= 19 // JCB
+  if (digits.startsWith('62')) return len >= 16 && len <= 19 // UnionPay
+  if (/^(?:50|5[6-9]|6\d)/.test(digits)) return len >= 13 && len <= 19 // Maestro / RuPay
+  return false
+}
+
 // Quoted values may contain spaces. A backslash escapes the next character. An already-redacted
 // value stays, so the key remains visible in the log line.
 function readTokenValue(text: string, i: number): { value: string; end: number } | null {
@@ -226,11 +241,12 @@ export function redactSecrets(input: string): string {
   // 4. US SSN (xxx-xx-xxxx) — distinct from phone numbers (xxx-xxx-xxxx), so no phone collisions.
   text = text.replace(/\b\d{3}-\d{2}-\d{4}\b/g, '[redacted SSN]')
 
-  // 5. Credit-card numbers: 13-19 digit runs (optionally grouped by spaces/dashes) that pass Luhn. The
-  // separator sits only BETWEEN digits (\d then 12-18 × [sep]\d) so a trailing space is never swallowed.
+  // 5. Credit-card numbers: 13-19 digit runs (optionally grouped by spaces/dashes) that match a real
+  // payment-card IIN/length and pass Luhn. Gating on IIN prevents 13-digit Unix ms timestamps (1...)
+  // and ordinary numeric IDs from being mangled into [redacted card].
   text = text.replace(/\b\d(?:[ -]?\d){12,18}\b/g, (m) => {
     const digits = m.replace(/[ -]/g, '')
-    if (digits.length < 13 || digits.length > 19) return m
+    if (!looksLikePaymentCard(digits)) return m
     return luhnValid(digits) ? '[redacted card]' : m
   })
 

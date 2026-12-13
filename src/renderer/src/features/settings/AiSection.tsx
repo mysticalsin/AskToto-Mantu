@@ -64,7 +64,7 @@ export function AiSection({
   onSignOut
 }: {
   settings: PublicSettings
-  patch: (p: Partial<PublicSettings>) => void
+  patch: (p: Partial<PublicSettings>) => Promise<PublicSettings> | void
   saveKey: (provider: ProviderId, k: string) => Promise<void>
   recoverEncryptedProfile: () => Promise<ProfileRecoveryResult>
   clearKey: (provider: ProviderId) => Promise<void>
@@ -534,10 +534,20 @@ function CliIntegration({
   patch
 }: {
   settings: PublicSettings
-  patch: (p: Partial<PublicSettings>) => void
+  patch: (p: Partial<PublicSettings>) => Promise<PublicSettings> | void
 }): JSX.Element {
   const provider = settings.provider
   const cliConnected = settings.cliConnected ?? {}
+  const [cliBusy, setCliBusy] = useState(false)
+  const [cliError, setCliError] = useState<string | null>(null)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   // MQA-062: opening the tab re-checks the real CLI session (main: zero-token status probe, throttled) and connects a
   // CLI that signed in since the last start; the returned snapshot reaches this panel before the next poll.
@@ -545,10 +555,29 @@ function CliIntegration({
   useEffect(() => {
     if (sessionCheckedRef.current) return
     sessionCheckedRef.current = true
-    void window.toto.cliVerifySessions()
+    void Promise.resolve(window.toto.cliVerifySessions?.()).catch(() => undefined)
   }, [])
 
+  const applyCliPatch = async (p: Partial<PublicSettings>): Promise<PublicSettings> => {
+    if (mountedRef.current) {
+      setCliBusy(true)
+      setCliError(null)
+    }
+    try {
+      const updated = await patch(p)
+      return updated ?? settings
+    } catch (err) {
+      if (mountedRef.current) {
+        setCliError(err instanceof Error && err.message ? err.message : 'Could not update CLI settings. Try again.')
+      }
+      return settings
+    } finally {
+      if (mountedRef.current) setCliBusy(false)
+    }
+  }
+
   const anyCli = CLI_PROVIDER_IDS.some((id) => !!cliConnected[id])
+  const priorityLocked = settings.managedKeys.includes('providerPriority')
 
   // Disconnect Métis from a CLI provider. Clears the connected flag (the CLI itself is left installed, it is the
   // user's own tool) and, if it was the active provider, switches to a ready one.
@@ -567,21 +596,18 @@ function CliIntegration({
         settings.providerModels,
         settings.allowedProviders
       )
-    patch(next)
+    void applyCliPatch(next)
   }
 
   return (
     <Section title="AI from your CLI" chip="Local install" icon={Link2}>
       <div className="flex flex-col gap-3">
-        <AiConnectCard
-          settings={settings}
-          patch={async (p) => {
-            patch(p)
-            return settings
-          }}
-          variant="settings"
-          onDisconnect={disconnectCli}
-        />
+        <AiConnectCard settings={settings} patch={applyCliPatch} variant="settings" onDisconnect={disconnectCli} />
+        {cliError && (
+          <p role="alert" className="m-0 text-[11px] text-[color:var(--cl-destructive)]">
+            {cliError}
+          </p>
+        )}
         {/* CLI-vs-API priority — only meaningful once a CLI is connected alongside an API provider. */}
         {anyCli && (
           <div className="flex items-center justify-between gap-3">
@@ -602,10 +628,11 @@ function CliIntegration({
                   key={opt}
                   type="button"
                   role="radio"
+                  disabled={cliBusy || priorityLocked}
                   aria-checked={effectiveProviderPriority(settings) === opt}
-                  onClick={() => patch({ providerPriority: opt })}
+                  onClick={() => void applyCliPatch({ providerPriority: opt })}
                   className={[
-                    'no-drag cl-focus rounded-[6px] px-3 py-1 text-[12px] font-medium',
+                    'no-drag cl-focus rounded-[6px] px-3 py-1 text-[12px] font-medium disabled:opacity-50',
                     'transition-colors motion-reduce:transition-none',
                     effectiveProviderPriority(settings) === opt
                       ? 'bg-[var(--cl-primary)] text-white'

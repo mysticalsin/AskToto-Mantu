@@ -7,7 +7,7 @@ import type {
   UpdateInstallResult,
   UpdateLifecycleState
 } from '@shared/update-lifecycle'
-import { startUpdateIdlePoll } from './infra/scheduler/update-idle-poll'
+import { startInterval } from './infra/scheduler/timers'
 import { setHelperTrust } from './update/helper-quarantine'
 import { stagedFileSha512Base64, stagedFileSize } from './update/staged-file'
 import {
@@ -363,7 +363,7 @@ function dispatch(event: UpdateEvent): void {
 
 function syncIdlePoll(): void {
   const deferred = lifecycle.phase === 'install-deferred' || lifecycle.phase === 'available-deferred'
-  if (deferred && !stopIdlePoll) stopIdlePoll = startUpdateIdlePoll(idleTick, activeDeps.idlePollMs)
+  if (deferred && !stopIdlePoll) stopIdlePoll = startInterval(idleTick, activeDeps.idlePollMs ?? 15_000)
   else if (!deferred && stopIdlePoll) {
     stopIdlePoll()
     stopIdlePoll = null

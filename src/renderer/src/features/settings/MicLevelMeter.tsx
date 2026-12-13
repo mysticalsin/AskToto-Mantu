@@ -111,6 +111,7 @@ export function MicLevelMeter({
       // The inline level lives exactly as long as the lease, so no run, restart or refusal can leave the bar
       // frozen at the last reading.
       if (barRef.current) {
+        barRef.current.style.transform = ''
         barRef.current.style.width = ''
         barRef.current.style.opacity = ''
       }
@@ -178,7 +179,7 @@ export function MicLevelMeter({
           const rms = Math.sqrt(sumSquares / data.length)
           const level = Math.min(1, rms / MIC_METER_FULL_SCALE)
           if (barRef.current) {
-            barRef.current.style.width = `${level * 100}%`
+            barRef.current.style.transform = `scaleX(${level})`
             barRef.current.style.opacity = String(0.35 + level * 0.65)
           }
           raf = requestAnimationFrame(tick)
@@ -289,7 +290,7 @@ export function MicLevelMeter({
     >
       <div
         ref={barRef}
-        className="h-full w-0 rounded-full bg-[var(--cl-primary)] opacity-40 transition-[width,opacity] duration-75 ease-out"
+        className="h-full w-full origin-left scale-x-0 rounded-full bg-[var(--cl-primary)] opacity-40 transition-[transform,opacity] duration-75 ease-out will-change-transform"
       />
     </div>
   )

@@ -107,7 +107,30 @@ export function buildGoingCold(b: BrainRead, now: number): GoingCold {
   const accounts = b.accounts ?? []
   const people = b.people ?? []
 
-  // Open commitments grouped by account (via that account's deals) — fuel for re-engagement hooks.
+  // Canonical account id lookup: maps stable id, current name slug, and any historical alias slug
+  // to the account's stable entity id so renames never orphan deals/people/hooks/structural risks.
+  const accountIdByAlias = new Map<string, string>()
+  for (const a of accounts) {
+    const accId = a.id || slug(a.name)
+    if (!accId) continue
+    accountIdByAlias.set(accId, accId)
+    const nameSlug = slug(a.name)
+    if (nameSlug && !accountIdByAlias.has(nameSlug)) accountIdByAlias.set(nameSlug, accId)
+  }
+  for (const a of accounts) {
+    const accId = a.id || slug(a.name)
+    if (!accId) continue
+    for (const al of a.aliases ?? []) {
+      const alSlug = slug(al)
+      if (alSlug && !accountIdByAlias.has(alSlug)) accountIdByAlias.set(alSlug, accId)
+    }
+  }
+  const resolveAccountKey = (name: string): string => {
+    const s = slug(name)
+    return accountIdByAlias.get(s) ?? accountIdByAlias.get(name) ?? s
+  }
+
+  // Open commitments grouped by canonical account id (via that account's deals) — fuel for re-engagement hooks.
   const openByAccount = new Map<string, Commitment[]>()
   for (const d of deals) {
     // Legacy shape: a commitment written before `status` existed has no key at all — the schema
@@ -115,14 +138,15 @@ export function buildGoingCold(b: BrainRead, now: number): GoingCold {
     // here rather than silently treating undefined as "not open".
     const open = (d.commitments ?? []).filter((c) => (c.status ?? 'open') === 'open')
     if (!open.length || !d.account) continue
-    const key = slug(d.account)
+    const key = resolveAccountKey(d.account)
     openByAccount.set(key, [...(openByAccount.get(key) ?? []), ...open])
   }
 
   for (const a of accounts) {
     const t = touchOf(a.meetings, now)
     if (!t) continue
-    const id = `account:${slug(a.name)}`
+    const accId = a.id || slug(a.name)
+    const id = `account:${accId}`
     touch.set(id, t)
     if (t.freshness !== 'fresh') {
       const lastTitle = [...(a.meetings ?? [])].filter((m) => m.date).sort((x, y) => x.date.localeCompare(y.date)).pop()?.title ?? ''
@@ -131,7 +155,7 @@ export function buildGoingCold(b: BrainRead, now: number): GoingCold {
         label: a.name,
         type: 'account',
         daysQuiet: t.daysQuiet,
-        hook: hookFor(openByAccount.get(slug(a.name)) ?? [], lastTitle)
+        hook: hookFor(openByAccount.get(accId) ?? [], lastTitle)
       })
     }
   }
@@ -139,13 +163,14 @@ export function buildGoingCold(b: BrainRead, now: number): GoingCold {
   for (const p of people) {
     const t = touchOf(p.meetings, now)
     if (!t) continue
-    const id = `person:${slug(p.name)}`
+    const personId = p.id || slug(p.name)
+    const id = `person:${personId}`
     touch.set(id, t)
     if (t.freshness !== 'fresh') {
       // A person's own open commitments beat the account-level pool as a reopener. Same legacy-status
       // fallback as the deal-level pool above.
       const own = (p.commitments ?? []).filter((c) => (c.status ?? 'open') === 'open')
-      const pool = own.length ? own : p.account ? (openByAccount.get(slug(p.account)) ?? []) : []
+      const pool = own.length ? own : p.account ? (openByAccount.get(resolveAccountKey(p.account)) ?? []) : []
       const lastTitle = [...(p.meetings ?? [])].filter((m) => m.date).sort((x, y) => x.date.localeCompare(y.date)).pop()?.title ?? ''
       rail.push({ nodeId: id, label: p.name, type: 'person', account: p.account ?? undefined, daysQuiet: t.daysQuiet, hook: hookFor(pool, lastTitle) })
     }
@@ -153,33 +178,28 @@ export function buildGoingCold(b: BrainRead, now: number): GoingCold {
 
   for (const d of deals) {
     const t = touchOf(d.meetings, now)
-    if (t) touch.set(`deal:${slug(d.name)}`, t)
+    if (t) touch.set(`deal:${d.id || slug(d.name)}`, t)
   }
 
   rail.sort((a, b2) => b2.daysQuiet - a.daysQuiet)
 
-  // Structural risk: how many humans are mapped at each account? Keyed by slug, never by raw name.
-  // `a.name`, `d.account` and `p.account` are three display strings frozen independently, at different
-  // first-creation timestamps in ingest.ts, so casing and punctuation drift between two extractions of
-  // the same company must still resolve to one account — the convention brainAdapter's accountSummaries
-  // and AccountsView's dealsHere/peopleHere already follow. Joining on the raw lowercased string meant
-  // "Acme Corp." and "Acme Corp" counted as two accounts, and this rail then reported the real one as
-  // having nobody mapped: a false "unmapped" badge and a false "single-threaded" risk on a healthy
-  // account, on the panel a user reads to decide who to call.
+  // Structural risk: how many humans are mapped at each account? Keyed by canonical account id,
+  // resolving current name and aliases so casing/punctuation drift or renames never orphan counts.
   const peopleAtAccount = new Map<string, number>()
   for (const p of people) {
     if (!p.account) continue
-    const k = slug(p.account)
+    const k = resolveAccountKey(p.account)
     peopleAtAccount.set(k, (peopleAtAccount.get(k) ?? 0) + 1)
   }
   const singleThreaded = new Set<string>()
   for (const d of deals) {
     if (d.outcome !== 'open' || !d.account) continue
-    if ((peopleAtAccount.get(slug(d.account)) ?? 0) <= 1) singleThreaded.add(`deal:${slug(d.name)}`)
+    if ((peopleAtAccount.get(resolveAccountKey(d.account)) ?? 0) <= 1) singleThreaded.add(`deal:${d.id || slug(d.name)}`)
   }
   const unmapped = new Set<string>()
   for (const a of accounts) {
-    if ((peopleAtAccount.get(slug(a.name)) ?? 0) === 0) unmapped.add(`account:${slug(a.name)}`)
+    const accId = a.id || slug(a.name)
+    if ((peopleAtAccount.get(accId) ?? 0) === 0) unmapped.add(`account:${accId}`)
   }
 
   return { touch, rail, singleThreaded, unmapped }

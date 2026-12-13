@@ -26,7 +26,7 @@ vi.mock('../../auth', () => ({
 }))
 vi.mock('../../brain/corrections', () => ({ readAliasMap: () => new Map() }))
 vi.mock('../../brain/own-domains', () => ({ deriveOwnDomains: () => ['mantu.example'] }))
-vi.mock('../../brain/publish', () => ({ readConfidentialMeetings: mocks.confidential }))
+vi.mock('../../brain/confidential-memo', () => ({ readConfidentialMeetingsMemo: mocks.confidential }))
 vi.mock('../../brain/store', () => ({
   loadAccount: mocks.loadAccount,
   loadDeal: mocks.loadDeal,
@@ -196,7 +196,7 @@ describe('coach context wiring', () => {
     expect(mocks.loadEntitySlugs).toHaveBeenCalledTimes(1)
   })
 
-  it('never writes a null-title link onto an account other than the current meeting\'s', async () => {
+  it("never writes a null-title link onto an account other than the current meeting's", async () => {
     let events = [event('Northwind Example quarterly review', 'northwind.example')]
     const service = createProductionCoachContext({
       harnessCalendar: () => events,
@@ -321,7 +321,7 @@ describe('coach context wiring', () => {
     expect(mocks.writeAccount).not.toHaveBeenCalled()
   })
 
-  it('keeps the same meeting\'s last published account on screen when its refresh hangs', async () => {
+  it("keeps the same meeting's last published account on screen when its refresh hangs", async () => {
     let now = Date.now()
     const spy = vi.spyOn(Date, 'now').mockImplementation(() => now)
     try {

@@ -9,7 +9,11 @@ export function freshMeetingPauseClock(): MeetingPauseClock {
 }
 
 export function setMeetingPaused(clock: MeetingPauseClock, paused: boolean, now: number): MeetingPauseClock {
-  if (paused) return clock.pausedAt === null ? { ...clock, pausedAt: now } : clock
-  if (clock.pausedAt === null) return clock
-  return { pausedMs: clock.pausedMs + Math.max(0, now - clock.pausedAt), pausedAt: null }
+  if (!Number.isFinite(now)) return clock
+  const safePausedMs = Number.isFinite(clock.pausedMs) && clock.pausedMs >= 0 ? clock.pausedMs : 0
+  if (paused) return clock.pausedAt === null ? { pausedMs: safePausedMs, pausedAt: now } : clock
+  if (clock.pausedAt === null || !Number.isFinite(clock.pausedAt)) {
+    return { pausedMs: safePausedMs, pausedAt: null }
+  }
+  return { pausedMs: safePausedMs + Math.max(0, now - clock.pausedAt), pausedAt: null }
 }

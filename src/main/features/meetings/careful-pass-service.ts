@@ -2,7 +2,7 @@ import type { MeetingAudioSpeaker, MeetingAudioStatus } from '@shared/meeting-au
 import { mergeCarefulWindows, type CarefulWindow } from '@shared/careful-pass'
 import type { TranscriptLine } from '@shared/transcript-line'
 import { carefulPassAllowed, runCarefulPass, type PowerSnapshot } from '../../careful-pass-runner'
-import { pace } from '../../infra/scheduler/pace'
+import { pace } from '../../infra/scheduler/timers'
 import type { MeetingAudioSpool, SpoolInfo } from './meeting-audio-spool'
 
 /**

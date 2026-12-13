@@ -1,16 +1,16 @@
 import { useEffect, useRef, type MutableRefObject } from 'react'
 import type { RendererView } from '@shared/renderer-view'
-import { isWindows } from './keys'
+import { isMac } from './keys'
 
 export { setPinned } from './overlay-pin'
 
-/** Command-Comma on macOS (Control-Comma on Windows): the platform's Settings shortcut, no other modifier. */
+/** Command-Comma on macOS (Control-Comma on Windows/Linux): the platform's Settings shortcut, no other modifier. */
 export function isSettingsShortcut(
   event: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'isComposing'>,
-  windows = isWindows
+  nonMac = !isMac
 ): boolean {
   if (event.key !== ',' || event.altKey || event.shiftKey || event.isComposing) return false
-  return windows ? event.ctrlKey && !event.metaKey : event.metaKey && !event.ctrlKey
+  return nonMac ? event.ctrlKey && !event.metaKey : event.metaKey && !event.ctrlKey
 }
 
 /** Opens Settings on Command-Comma while the overlay has keyboard focus (HIG: the app's Settings… item). It only

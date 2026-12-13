@@ -15,6 +15,8 @@ export interface RouteDef<Ctx> {
   method: string
   pattern: RegExp | string
   auth: RouteAuth
+  /** Explicit opt-in for read-only ExCom viewers (`VIEWER_EMAILS`). Default false (fail closed). */
+  viewerAllowed?: boolean
   handler: (request: Request, ctx: Ctx, match: RouteMatch) => Promise<Response> | Response
 }
 
@@ -47,13 +49,40 @@ function matchPattern(pattern: RegExp | string, pathname: string): RouteMatch | 
   return { params: { ...(m.groups ?? {}) } }
 }
 
-export async function matchRoute<Ctx>(request: Request, ctx: Ctx): Promise<Response | null> {
+export function findRoute<Ctx>(request: Request): { route: RouteDef<Ctx>; match: RouteMatch } | null {
   const pathname = new URL(request.url).pathname
   for (const route of routes) {
     if (route.method !== request.method) continue
     const match = matchPattern(route.pattern, pathname)
     if (!match) continue
-    return route.handler(request, ctx as Ctx, match)
+    return { route: route as RouteDef<Ctx>, match }
   }
   return null
+}
+
+export async function matchRoute<Ctx>(request: Request, ctx: Ctx): Promise<Response | null> {
+  const found = findRoute<Ctx>(request)
+  if (!found) return null
+  return found.route.handler(request, ctx as Ctx, found.match)
+}
+
+/** Dispatches an authenticated admin/viewer request with fail-closed viewer RBAC (E7). */
+export async function dispatchAdminRoute<Ctx extends { role: string }>(
+  request: Request,
+  ctx: Ctx,
+  makeJson: (body: unknown, status?: number) => Response
+): Promise<Response> {
+  if (ctx.role === 'viewer' && request.method !== 'GET') {
+    return makeJson({ ok: false, error: 'ADMIN_REQUIRED', code: 'VIEWER_FORBIDDEN' }, 403)
+  }
+  const found = findRoute<Ctx>(request)
+  if (!found) {
+    return ctx.role === 'viewer'
+      ? makeJson({ ok: false, error: 'ADMIN_REQUIRED', code: 'VIEWER_FORBIDDEN' }, 403)
+      : makeJson({ ok: false, error: 'not found' }, 404)
+  }
+  if (ctx.role === 'viewer' && !found.route.viewerAllowed) {
+    return makeJson({ ok: false, error: 'ADMIN_REQUIRED', code: 'VIEWER_FORBIDDEN' }, 403)
+  }
+  return found.route.handler(request, ctx, found.match)
 }

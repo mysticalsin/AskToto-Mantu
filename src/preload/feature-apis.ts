@@ -7,6 +7,7 @@ import { createTranscriptRevisionPreloadApi } from './transcript-revision'
 import { createMetricsPreloadApi } from './metrics'
 import { createDictationMemoryPreloadApi } from './dictation-memory'
 import { createDictationLibraryPreloadApi } from './dictation-library'
+import { createDictationAssistPreloadApi } from './dictation-assist'
 import { createVoiceActionsPreloadApi } from './voice-actions'
 import { createSessionContextPreloadApi } from './session-context'
 import { createTaskCardsPreloadApi } from './task-cards'
@@ -48,6 +49,7 @@ import { createSignInCancelPreloadApi } from './sign-in-cancel'
 import { createCoachEdgePreloadApi } from './coach-edge'
 import { createDisplayTargetPreloadApi } from './display-target'
 import { createOverlayVisibilityPreloadApi } from './overlay-visibility'
+import { createNextWavePreloadApi } from './next-wave'
 
 declare const __METIS_QA_IDENTITY__: boolean
 
@@ -69,6 +71,7 @@ export function createFeaturePreloadApis(ipc: IpcRenderer) {
     ...createVoiceActionsPreloadApi(ipc),
     ...createDictationMemoryPreloadApi(ipc),
     ...createDictationLibraryPreloadApi(ipc),
+    ...createDictationAssistPreloadApi(ipc),
     ...createSessionContextPreloadApi(ipc),
     ...createCommandConfirmPreloadApi(ipc),
     ...createTaskCardsPreloadApi(ipc),
@@ -114,6 +117,7 @@ export function createFeaturePreloadApis(ipc: IpcRenderer) {
     ...createOverlayVisibilityPreloadApi(ipc),
     ...createSignInCancelPreloadApi(ipc),
     ...createCaptureRightsPreloadApi(ipc),
-    ...createAiClisPreloadApi(ipc)
+    ...createAiClisPreloadApi(ipc),
+    ...createNextWavePreloadApi(ipc)
   }
 }

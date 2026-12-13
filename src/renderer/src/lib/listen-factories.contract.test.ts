@@ -83,7 +83,7 @@ describe('listen factories stay imported by listen.ts and do not import each oth
     expect(listen).not.toContain('sys = await acquireLoopback(myEpoch)')
     expect(listen).toContain('const SR = 16000')
     expect(listen).toContain("quality: 'best' | 'fast' = 'best'")
-    expect(listen).toContain("engine: 'whisper' | 'parakeet' | 'apple' | 'cloud' = 'parakeet'")
+    expect(listen).toContain("engine: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud' = 'parakeet'")
   })
 })
 
@@ -440,7 +440,14 @@ describe('stop controller pause and broker flush', () => {
   function sessionHost(session = initialListenSession()) {
     const host = bag()
     const box = { session }
-    host.sessionRef = { get current() { return box.session }, set current(next) { box.session = next } }
+    host.sessionRef = {
+      get current() {
+        return box.session
+      },
+      set current(next) {
+        box.session = next
+      }
+    }
     host.sessionEpochRef = { current: session.epoch }
     host.liveNow = () => isListenSessionLive(box.session)
     host.pausedNow = () => box.session.phase === 'paused'

@@ -89,6 +89,9 @@ describe('the right-edge coach window', () => {
     expect(html).toContain('data-live-coach-panel')
     expect(html).toContain(LIVE_COACH_COPY.idle)
     expect(html).toContain('coach-edge__header')
+    expect(html).toContain('coach-edge__lock')
+    expect(html).toContain('data-coach-lock')
+    expect(html).toContain('data-locked="false"')
     expect(html).toContain('coach-edge__fold')
     expect(html).toContain('data-coach-visibility="private"')
     expect(html).toContain('Private')
@@ -96,6 +99,22 @@ describe('the right-edge coach window', () => {
     const visibleHtml = draw(view({ contentProtection: false }), true)
     expect(visibleHtml).toContain('data-coach-visibility="visible"')
     expect(visibleHtml).toContain('Visible')
+
+    const lockedHtml = renderToStaticMarkup(
+      <CoachEdgeSurface
+        view={view()}
+        coach={coachOf(view())}
+        brief={briefOf(view())}
+        phase="open"
+        locked
+        onToggleLock={vi.fn()}
+        onEnter={vi.fn()}
+        onLeave={vi.fn()}
+      />
+    )
+    expect(lockedHtml).toContain('data-locked="true"')
+    expect(lockedHtml).toContain('aria-pressed="true"')
+    expect(lockedHtml).toContain('Locked')
   })
 
   it('before a call it shows the brief button instead of an empty box', () => {
@@ -156,5 +175,58 @@ describe('coach edge choreography', () => {
     expect(shut).toContain('data-coach-affordance="right"')
     expect(shut).toContain('data-has-cue="true"')
     expect(shut).not.toContain('data-live-coach-panel')
+  })
+
+  it('never hides LiveCoachMount during a live call even if activeTool is set, and shows pinned idle scratchpad', () => {
+    const liveWithTool = renderToStaticMarkup(
+      <CoachEdgeSurface
+        view={view({ listening: true })}
+        coach={coachOf(view({ listening: true }))}
+        brief={briefOf(view({ listening: true }))}
+        phase="open"
+        activeTool="prep"
+        onToggleTool={vi.fn()}
+        onEnter={vi.fn()}
+        onLeave={vi.fn()}
+        onKeyDown={vi.fn()}
+        foldCoach={vi.fn()}
+      />
+    )
+    expect(liveWithTool).toContain('data-live-coach-panel')
+    expect(liveWithTool).not.toContain('data-coach-edge-prep-panel')
+
+    const idleWithPinnedNote = renderToStaticMarkup(
+      <CoachEdgeSurface
+        view={view({ listening: false })}
+        coach={coachOf(view({ listening: false }))}
+        brief={briefOf(view({ listening: false }))}
+        phase="open"
+        activeTool="prep"
+        onToggleTool={vi.fn()}
+        scratchpad={{
+          open: true,
+          notes: ['Pinned Airbus brief'],
+          draft: '',
+          saving: false,
+          savedFlag: true,
+          onToggleOpen: vi.fn(),
+          onClose: vi.fn(),
+          onDraftChange: vi.fn(),
+          onAddBullet: vi.fn(),
+          onRemoveBullet: vi.fn()
+        }}
+        onEnter={vi.fn()}
+        onLeave={vi.fn()}
+        onKeyDown={vi.fn()}
+        foldCoach={vi.fn()}
+      />
+    )
+    expect(idleWithPinnedNote).toContain('data-coach-edge-prep-panel')
+    expect(idleWithPinnedNote).toContain('data-coach-edge-prep-toggle')
+    expect(idleWithPinnedNote).toContain('Prep a meeting')
+    expect(idleWithPinnedNote).not.toContain('Try Coach')
+    expect(idleWithPinnedNote).not.toContain('data-coach-edge-demo-toggle')
+    expect(idleWithPinnedNote).not.toContain('max-h-[340px]')
+    expect(idleWithPinnedNote).toContain('Pinned Airbus brief')
   })
 })

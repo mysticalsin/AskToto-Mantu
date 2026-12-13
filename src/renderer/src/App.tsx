@@ -1,10 +1,7 @@
 import { defaultListenPreflight, isListenRightsNotice } from './lib/listen-preflight'
 import { useRightsStart } from './lib/use-rights-start'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import {
-  deriveIslandAnswer,
-  useAnswerContainer,
-} from './features/answer/AnswerContainer'
+import { deriveIslandAnswer, useAnswerContainer } from './features/answer/AnswerContainer'
 import { useAskController } from './features/answer/useAskController'
 import { useQuickActions } from './features/answer/useQuickActions'
 import { RightEdgeAnswerSummary } from './components/RightEdgeSidecar'
@@ -13,21 +10,16 @@ import {
   RightEdgeReaderTranscript,
   readerKindForView,
   rightEdgeDetailErrors,
-  rightEdgeReaderTone,
+  rightEdgeReaderTone
 } from './components/right-edge/RightEdgeReader'
 import { startDraftAutosave } from './lib/draft-autosave'
 import { storedMeetingDurationMs } from '@shared/meeting-length'
 import { installOnboardingAudioLockHooks, lockOnboardingAudio } from './lib/onboarding-music'
 // Code-split views, their intent preloads and idle warm-ups: lib/lazy-views.ts. Every lazy surface loads
 // through LazyPanel (ui/PanelLoading.tsx); a close plays its exit first (lib/surface-exit.ts).
-import {
-  AgendaView,
-  BrainView,
-  RecallView,
-  Review,
-  Settings,
-} from './lib/lazy-views'
-import { useLazyViewWarmup, useViewIntentPreload } from './lib/lazy-views'
+import { AgendaView, BrainView, RecallView, Review, Settings } from './lib/lazy-views'
+import { preloadView, useLazyViewWarmup, useViewIntentPreload } from './lib/lazy-views'
+import type { CoachEdgeToolRequest } from './components/live-coach/CoachEdgePublisher'
 import { installDecorativeMotionGate } from './lib/decorative-motion'
 import { isOnboardingBoot } from './lib/onboarding-boot'
 import { settleCompletedOnboardingCompositor } from './lib/idle-compositor'
@@ -38,14 +30,7 @@ import type { ExternalPreBriefPayload } from '@shared/external-prebrief'
 import { hiddenFromScreenShare } from '@shared/screen-share-visibility'
 import { detectConsentObjection } from '@shared/recording-consent-notice'
 import { useAppCoach } from './lib/live-coach/use-app-coach'
-import {
-  useAsk,
-  useAutoResize,
-  useSettings,
-  useAuth,
-  useQuietRelease,
-  type AnswerState,
-} from './state'
+import { useAsk, useAutoResize, useSettings, useAuth, useQuietRelease, type AnswerState } from './state'
 import { useLimitRecheckOnFocus } from './lib/limit-recheck'
 import { useAirClickThrough } from './lib/air-click-through'
 import { useWindowDrag } from './lib/window-drag'
@@ -63,10 +48,7 @@ import { useCloudSpeechConsent } from './lib/cloud-speech-consent'
 import { freshMeetingPauseClock, setMeetingPaused } from './lib/meeting-clock'
 import { listenOperatorGateNotice, resolveListenEngine } from './lib/listen-startup-policy'
 import { runListenToggle, useStartWatchdog } from './lib/listen-toggle'
-import {
-  listenGate,
-  noticeIfBlocked,
-} from './lib/action-outcome'
+import { listenGate, noticeIfBlocked } from './lib/action-outcome'
 import { transcriptToText, recapPersistAction, type RecapPersistTarget } from './lib/transcript'
 import { SAVE_RETRY_MAX_DELAY_MS, retrySave, useMeetingSaveRetry } from './features/review/useMeetingPersistence'
 import { WriteupSpans } from './lib/writeup-spans'
@@ -77,7 +59,7 @@ import {
   nextMeetingStart,
   persistRecapOnExit,
   recapFileIdentity,
-  retireRecapWriteKeys,
+  retireRecapWriteKeys
 } from './lib/recap-write-coordinator'
 import { type RetiringMeeting, retiringMeeting } from './lib/retiring-meeting'
 import { IDLE_SESSION, advanceMeetingSession, canStop, drainAction, stopInProgress } from './lib/meeting-session'
@@ -97,7 +79,7 @@ import {
   reviewMarkerProps,
   withEditedRecap,
   withGeneratedRecap,
-  type PastMeeting,
+  type PastMeeting
 } from './lib/past-meeting'
 import type { TranscriptLine, ConversationMode, MetisCommandState } from '@shared/ipc'
 import type { RecapStatus } from '@shared/recap-status'
@@ -110,11 +92,7 @@ import { afterMeetingCoachEnabled } from './lib/after-meeting-coach'
 import { coldCallSummarySelected, reviewModeFor, useMeetingRunMode } from './lib/mode-summary-gate'
 import { rendererOwnerKey, useRecoveredDraftCount } from './lib/recovered-draft-count'
 import { DEMO } from './lib/app-demo'
-import {
-  bookMeetingsAsk,
-  coldCallCoachingAsk,
-  emailRecapAsk,
-} from './lib/ask-context'
+import { bookMeetingsAsk, coldCallCoachingAsk, emailRecapAsk } from './lib/ask-context'
 import { useOverlayChrome } from './features/bar/useOverlayChrome'
 import { useGlobalHotkeys } from './features/bar/useGlobalHotkeys'
 import { renderAppGate, useAppBootGates } from './features/bar/AppGates'
@@ -182,11 +160,13 @@ export function saveFailureReason(err: unknown): string {
 export function App(): JSX.Element {
   const autoResizeRoot = useAutoResize() // callback ref — tracks the live root across view switches
   const rootElementRef = useRef<HTMLElement | null>(null)
-  const setRoot = useCallback((el: HTMLElement | null) => {
-    rootElementRef.current = el
-    autoResizeRoot(el)
-  },
-  [autoResizeRoot])
+  const setRoot = useCallback(
+    (el: HTMLElement | null) => {
+      rootElementRef.current = el
+      autoResizeRoot(el)
+    },
+    [autoResizeRoot]
+  )
 
   useAirClickThrough(rootElementRef)
   // Single window-drag instance for post-onboarding surfaces (loading strip, sign-in, bar/panel).
@@ -239,7 +219,6 @@ export function App(): JSX.Element {
     bootError,
     refresh
   })
-
 
   const ask = useAsk() // answer view + recap
   const suggest = useAsk() // live copilot card
@@ -303,7 +282,9 @@ export function App(): JSX.Element {
   // synchronous lane: a cold chunk would suspend DURING sync input and throw #426 (error boundary, seen on first
   // "Start listening"). Fix: view switches are transitions, so the old view stays up until the chunk mounts.
   // setView keeps a stable identity and records History transitions.
-  const [view, setViewNow, setViewRaw] = useTransitionView(initialViewFromLaunch)
+  const [view, setViewNow, setViewRaw] = useTransitionView(() =>
+    DEMO === 'settings' ? 'settings' : initialViewFromLaunch()
+  )
   // Leaving Review is recorded when requested: the exit animation and the transition delay the commit.
   const [setView, afterSurfaceExit] = useSurfaceExitView(view, setViewNow, undefined, (from, to) => {
     if (from === 'review' && to !== 'review') advanceMeetingSession(meetingSessionRef, 'leave')
@@ -363,9 +344,11 @@ export function App(): JSX.Element {
   // keeps showing the generated text (recapGenTarget stays set), but without this the refusal was
   // invisible and the user only discovered it on reopening the meeting, by which point it was gone.
   const [recapSaveError, setRecapSaveError] = useState<string | null>(null)
-  // Which Settings tab to open on (e.g. the bar's mode icon → 'personalize', calendar CTA → 'meetings').
   const [settingsInitialTab, setSettingsInitialTab] = useState<OpenTab | undefined>(initialSettingsTabFromLaunch)
-  // Shown as a banner inside Settings — set when we redirect the user there for a specific reason (e.g. no provider configured).
+  const [settingsOpenSeq, setSettingsOpenSeq] = useState(0)
+  const [coachToolReq, setCoachToolReq] = useState<CoachEdgeToolRequest | null>(null)
+  const coachToolSeqRef = useRef(0)
+  const clearCoachToolReq = useCallback(() => setCoachToolReq(null), [])
   const [settingsNotice, setSettingsNotice] = useState<string | undefined>(undefined)
   // Wave 2 failover chip: hide locally the instant the user dismisses, keyed by the event's `at` (a stale poll cannot re-show the same hop).
   const [failoverDismissedAt, setFailoverDismissedAt] = useState(0)
@@ -432,7 +415,6 @@ export function App(): JSX.Element {
   const ownerKey = rendererOwnerKey(auth.status, settings)
   const [recoveredDraftCount, setRecoveredDraftCount] = useRecoveredDraftCount(ownerKey)
   const [visibilityToast, setVisibilityToast] = useState<VisibilityToastState>(null)
-
 
   // Where the meeting on screen is between Start and leaving its Review; see lib/meeting-session.
   const meetingSessionRef = useRef(IDLE_SESSION)
@@ -528,7 +510,7 @@ export function App(): JSX.Element {
     onBarSettings,
     onBarMinimize,
     onToggleStealth,
-    onTogglePanel,
+    onTogglePanel
   } = useOverlayChrome({
     settings,
     commandState,
@@ -555,7 +537,7 @@ export function App(): JSX.Element {
     setSettingsInitialTab,
     setSettingsNotice,
     confirmReviewNavigation,
-    guardReviewNav,
+    guardReviewNav
   })
   navigationGuard.setReveal(() => {
     revealOverlay()
@@ -595,7 +577,6 @@ export function App(): JSX.Element {
   // current answer/suggestion stopped being screen-grounded. The actual ticking/label formatting now
   // lives in Bar's ScreenFreshnessChip (own 500ms interval), not here.
   const showingScreenChip = view === 'copilot' ? !!suggest.answer?.usedScreen : !!ask.answer?.usedScreen
-
 
   const manualSave = useCallback(async (): Promise<void> => {
     const a = ask.answer
@@ -790,7 +771,7 @@ export function App(): JSX.Element {
         saveRetryTimerRef.current = null
         clearTimeout(t)
       }
-      detach = typeof meetingSaveRetry !== 'undefined' ? meetingSaveRetry?.armTimer(t, release) ?? release : release
+      detach = typeof meetingSaveRetry !== 'undefined' ? (meetingSaveRetry?.armTimer(t, release) ?? release) : release
       return () => detach?.()
     }
   }, [
@@ -826,31 +807,111 @@ export function App(): JSX.Element {
   useAppSoundCues(ask.answer, settings?.soundCues, settings?.uiSounds)
   useQuietRelease(listen.listening, settings, suggest)
 
-
   const openSettings = useCallback((tab?: OpenTab, notice?: string): void => {
-    setSettingsInitialTab(tab) // generic open (no tab) → default tab; callers can target a specific one
+    setSettingsInitialTab(tab)
+    setSettingsOpenSeq((n) => n + 1)
     setSettingsNotice(notice)
     setMinimized(false)
-    void window.toto.minimize(false)
     setView('settings')
     setCollapsed(false)
+    void preloadView('settings')
+    void window.toto.windowMode('settings')
   }, [])
 
-
   // Hooks above every early return (sign-in wall / onboarding). React #300: the count must not change.
+  const [demoDismissed, setDemoDismissed] = useState(false)
   const {
-    memory, retireSpeculativeMeeting, showSpec, specWatermarkRef, historyRef, copilotHistoryRef,
-    pendingUserRef, requireProvider, askScreen, assist, submit, capture, tryAdoptSpeculative, onStop,
-    retryAnswer, goDeeper, clearAnswer
+    memory,
+    retireSpeculativeMeeting,
+    showSpec,
+    specWatermarkRef,
+    historyRef,
+    copilotHistoryRef,
+    pendingUserRef,
+    requireProvider,
+    askScreen,
+    assist,
+    submit,
+    capture,
+    tryAdoptSpeculative,
+    onStop,
+    retryAnswer,
+    goDeeper,
+    clearAnswer: clearLiveAnswer
   } = useAskController({
-    ask, suggest, speculative, listen, settings, patch, auth, input, setInput, view, setView,
-    setCollapsed, minimized, unminimize, revealForVoiceAsk, mode, interventionGate, onQuestionRef, meetingStartRef,
-    meetingSessionRef, coach, setCaptureError, setCapturing, capturingRef, setScreenCapturedAt,
-    setFocusSignal, openSettings, setOperatorGateNotice, ownerKey
+    ask,
+    suggest,
+    speculative,
+    listen,
+    settings,
+    patch,
+    auth,
+    input,
+    setInput,
+    view,
+    setView,
+    setCollapsed,
+    minimized,
+    unminimize,
+    revealForVoiceAsk,
+    mode,
+    interventionGate,
+    onQuestionRef,
+    meetingStartRef,
+    meetingSessionRef,
+    coach,
+    setCaptureError,
+    setCapturing,
+    capturingRef,
+    setScreenCapturedAt,
+    setFocusSignal,
+    openSettings,
+    setOperatorGateNotice,
+    ownerKey
   })
+  const openCoachEdgeTool = useCallback(
+    (tool: 'prep' | 'demo', company?: string): void => {
+      if (settings?.managedKeys?.includes('liveCoach') && !settings?.liveCoach) {
+        openSettings('modes', 'Live Coach is managed off by your organization.')
+        return
+      }
+      if (!settings?.liveCoach) void patch({ liveCoach: true })
+      setCoachToolReq({ tool, ...(company ? { company } : {}), seq: ++coachToolSeqRef.current })
+    },
+    [openSettings, patch, settings?.liveCoach, settings?.managedKeys]
+  )
+  const submitAskPrompt = useCallback(
+    (prompt: string): void => {
+      const q = prompt.trim()
+      if (!q || !requireProvider()) return
+      if (minimized) unminimize()
+      setView('answer')
+      setCollapsed(false)
+      const id = ask.run({ mode: 'answer', prompt: q, inputOrigin: 'user-typed', history: historyRef.current })
+      pendingUserRef.current = { id, q }
+    },
+    [ask.run, historyRef, minimized, pendingUserRef, requireProvider, setCollapsed, setView, unminimize]
+  )
+  const clearAnswer = useCallback(() => {
+    setDemoDismissed(true)
+    clearLiveAnswer()
+  }, [clearLiveAnswer])
   const { factCheck, answerNow, whatNext, spotlightRef, onQuickAction } = useQuickActions({
-    ask, suggest, listen, settings, input, setInput, setView, setCollapsed, setCaptureError,
-    requireProvider, askScreen, tryAdoptSpeculative, historyRef, copilotHistoryRef, pendingUserRef
+    ask,
+    suggest,
+    listen,
+    settings,
+    input,
+    setInput,
+    setView,
+    setCollapsed,
+    setCaptureError,
+    requireProvider,
+    askScreen,
+    tryAdoptSpeculative,
+    historyRef,
+    copilotHistoryRef,
+    pendingUserRef
   })
 
   // Review screen's "Generate follow-up" — there is no separate follow-up agent; the Métis base Dust
@@ -933,7 +994,6 @@ export function App(): JSX.Element {
     )
     booking.run({ ...bookMeetingsAsk(notes), ...(dustReady ? { providerOverride: 'dust' as const } : {}) })
   }, [coaching.answer, booking.run, settings?.hasKeys, settings?.dustWorkspaceId, settings?.providerModels])
-
 
   // A Settings language change applies to the RUNNING session; listen.setLanguage is a no-op when unchanged.
   useEffect(() => {
@@ -1053,7 +1113,9 @@ export function App(): JSX.Element {
       settings?.playListenChime,
       settings?.showLiveTranscript,
       settings?.operatorUrl,
-      auth.status, settings?.operatorConfigured, meetingSaveRetry,
+      auth.status,
+      settings?.operatorConfigured,
+      meetingSaveRetry,
       settings?.operatorTier,
       settings?.operatorEntitlements,
       settings?.operatorEntitlementsAt
@@ -1073,8 +1135,15 @@ export function App(): JSX.Element {
       settings?.providerModels ?? {}
     )
     coaching.run({ ...coldCallCoachingAsk(tx), ...(dustReady ? { providerOverride: 'dust' as const } : {}) })
-  }, [listen.lines, listen.text, coaching.run, meetingRunMode, settings?.hasKeys, settings?.dustWorkspaceId,
-    settings?.providerModels])
+  }, [
+    listen.lines,
+    listen.text,
+    coaching.run,
+    meetingRunMode,
+    settings?.hasKeys,
+    settings?.dustWorkspaceId,
+    settings?.providerModels
+  ])
 
   const maybeFireRecap = useCallback(() => {
     if (listen.listening) return
@@ -1146,9 +1215,11 @@ export function App(): JSX.Element {
     if (cloudCoachOn && coldCallSummarySelected(classifiedLiveMode(meetingRunMode(), liveTitle())))
       generateColdCallCoaching()
   }, [
-    listen.listening, listen.crashed,
+    listen.listening,
+    listen.crashed,
     listen.text,
-    listen.lines, listen.getLines,
+    listen.lines,
+    listen.getLines,
     ask.run,
     ask.clear,
     settings?.providerReady,
@@ -1420,15 +1491,19 @@ export function App(): JSX.Element {
   )
 
   // "New meeting" from the bar: preflight the rights, save the meeting being left, start fresh, toast to confirm.
-  const newMeeting = useCallback(() => rightsStart.start('new-meeting', settings?.audioSource, () => {
-    if (!(listen.listening && stopInProgress(meetingSessionRef.current))) {
-      beginOwnedMeetingExit(ask.cancel, (snapshot) => {
-        void persistAndRetireLiveMeeting(snapshot)
-      })
-    }
-    startListen(false)
-    setNewMeetingToast(true)
-  }), [ask.cancel, persistAndRetireLiveMeeting, startListen, listen.listening, settings?.audioSource])
+  const newMeeting = useCallback(
+    () =>
+      rightsStart.start('new-meeting', settings?.audioSource, () => {
+        if (!(listen.listening && stopInProgress(meetingSessionRef.current))) {
+          beginOwnedMeetingExit(ask.cancel, (snapshot) => {
+            void persistAndRetireLiveMeeting(snapshot)
+          })
+        }
+        startListen(false)
+        setNewMeetingToast(true)
+      }),
+    [ask.cancel, persistAndRetireLiveMeeting, startListen, listen.listening, settings?.audioSource]
+  )
 
   // Quit / Log out / quit-flush: stop a running capture, wait for its drain (capped), then one best-effort save.
   const flushLiveMeeting = useCallback(async (): Promise<void> => {
@@ -1455,7 +1530,6 @@ export function App(): JSX.Element {
     await auth.signOut()
   }, [flushLiveMeeting, auth.signOut])
 
-
   const retryLiveRecap = useCallback(() => {
     const p = ask.answer?.prompt
     if (!p) return
@@ -1471,8 +1545,8 @@ export function App(): JSX.Element {
     setRecapSaveError(null)
   }, [ask.answer, ask.retry, savedPath])
 
-
   const reset = useCallback(() => {
+    setDemoDismissed(true)
     if (typeof meetingSaveRetry !== 'undefined') meetingSaveRetry?.leaveMeeting()
     const wasListening = listen.listening
     const recapSnapshot = ask.cancel()
@@ -1480,9 +1554,13 @@ export function App(): JSX.Element {
     const owner = meetingStartRef.current
     const ownerKey = String(owner)
     const unsavedOutsideReview =
-      !wasListening && view !== 'review' && listen.lines.length > 0 &&
-      savedRef.current !== ownerKey && discardedMeetingRef.current !== ownerKey
-    const persistsOnExit = discardedMeetingRef.current !== ownerKey &&
+      !wasListening &&
+      view !== 'review' &&
+      listen.lines.length > 0 &&
+      savedRef.current !== ownerKey &&
+      discardedMeetingRef.current !== ownerKey
+    const persistsOnExit =
+      discardedMeetingRef.current !== ownerKey &&
       (wasListening || (view === 'review' && listen.lines.length > 0) || unsavedOutsideReview)
     const retiring = retiringMeeting(owner, liveRecapTargetRef.current, listen.lines, listen.getLines)
     if (persistsOnExit && !wasListening) void persistAndRetireLiveMeeting(recapSnapshot)
@@ -1528,7 +1606,8 @@ export function App(): JSX.Element {
     listen.stop,
     listen.clear,
     view,
-    persistAndRetireLiveMeeting, meetingSaveRetry
+    persistAndRetireLiveMeeting,
+    meetingSaveRetry
   ])
 
   // Summary "Disregard": throw this meeting away instead of keeping it. By the time the post-meeting
@@ -1601,7 +1680,6 @@ export function App(): JSX.Element {
       clearDiscardIntent()
     }
   }, [savedPath, listen.lines, mode, reset, meetingSaveRetry])
-
 
   // The live transcript lives in Copilot. A screen answer can replace that view during a meeting, so
   // the first Transcript click must return to Copilot and show it; a pressed-looking button with an
@@ -1842,20 +1920,19 @@ export function App(): JSX.Element {
     if (newMeetingWaitRef.current) return // a start already waits for this drain and wins; the Review stays until it lands
     const pm = pastMeeting
     rightsStart.start('resume', settings?.audioSource, () => {
-    setPastMeeting(null) // only once the start is allowed: a refused start leaves the Review on screen
-    startListen(true, undefined, () => {
-      copilotHistoryRef.current = [] // drop the prior session's memory before (maybe) seeding the recap
-      if (pm?.recap?.trim()) {
-        copilotHistoryRef.current = [
-          { role: 'user', content: 'Context from the earlier part of this meeting:\n' + pm.recap.slice(0, 4000) },
-          { role: 'assistant', content: 'Understood. Continuing from there.' }
-        ]
-      }
-    })
+      setPastMeeting(null) // only once the start is allowed: a refused start leaves the Review on screen
+      startListen(true, undefined, () => {
+        copilotHistoryRef.current = [] // drop the prior session's memory before (maybe) seeding the recap
+        if (pm?.recap?.trim()) {
+          copilotHistoryRef.current = [
+            { role: 'user', content: 'Context from the earlier part of this meeting:\n' + pm.recap.slice(0, 4000) },
+            { role: 'assistant', content: 'Understood. Continuing from there.' }
+          ]
+        }
+      })
     })
   }, [pastMeeting, startListen, settings?.audioSource])
-
-
+  const cancelSpeakToWriteRef = useRef<(() => boolean) | null>(null)
   useGlobalHotkeys({
     flushLiveMeeting,
     settings,
@@ -1896,6 +1973,7 @@ export function App(): JSX.Element {
     collapsed,
     viewRef,
     setUpdateReady,
+    cancelSpeakToWriteRef
   })
 
   // BrainView is reachable from two different entry points — Settings' "Intelligence dashboard" card and
@@ -1943,7 +2021,6 @@ export function App(): JSX.Element {
   // ITS OWN inputs change, so React bails out of the untouched subtree entirely.
   const settingsBody = useMemo(() => {
     if (!settings) return null
-    // Settings is self-contained (its own rounded panel) — rendered below the bar, NOT inside <Panel>.
     return (
       <Settings
         refreshSettings={refresh}
@@ -1954,6 +2031,7 @@ export function App(): JSX.Element {
         clearKey={clearKey}
         testKey={testKey}
         initialTab={settingsInitialTab}
+        initialTabSeq={settingsOpenSeq}
         notice={settingsNotice}
         onClose={() => setView('answer')}
         onQuit={quitApp}
@@ -1972,6 +2050,12 @@ export function App(): JSX.Element {
           setView('history')
         }}
         onOpenMeeting={(file) => void openPastMeeting(file)}
+        onToggleListen={toggleListen}
+        onCapture={capture}
+        onQuickAction={onQuickAction}
+        onToggleStealth={onToggleStealth}
+        onOpenCoachTool={openCoachEdgeTool}
+        onReset={reset}
       />
     )
   }, [
@@ -1983,12 +2067,19 @@ export function App(): JSX.Element {
     clearKey,
     testKey,
     settingsInitialTab,
+    settingsOpenSeq,
     settingsNotice,
     quitApp,
     logOut,
     listen.listening,
     navigationGuard,
-    openPastMeeting
+    openPastMeeting,
+    toggleListen,
+    capture,
+    onQuickAction,
+    onToggleStealth,
+    openCoachEdgeTool,
+    reset
   ])
   const historyBody = useMemo(
     () => (
@@ -2039,9 +2130,27 @@ export function App(): JSX.Element {
   )
   const agendaBody = useMemo(() => <AgendaView />, [])
   const { copilotBody, answerBody, demoBody } = useAnswerContainer({
-    listen, suggest, speculative, ask, showSpec, specWatermarkRef, meetingStartRef, mode, liveError,
-    captureError, setCaptureError, autosaveWarn, transcriptShown, settings, endReview, capturing,
-    retryAnswer, goDeeper, captureAccel, rightEdgePresentation, openSettings
+    listen,
+    suggest,
+    speculative,
+    ask,
+    showSpec,
+    specWatermarkRef,
+    meetingStartRef,
+    mode,
+    liveError,
+    captureError,
+    setCaptureError,
+    autosaveWarn,
+    transcriptShown,
+    settings,
+    endReview,
+    capturing,
+    retryAnswer,
+    goDeeper,
+    captureAccel,
+    rightEdgePresentation,
+    openSettings
   })
   const reviewBody = useMemo(() => {
     // Live summary is this meeting's recap run; History shows the saved past-meeting recap.
@@ -2187,32 +2296,38 @@ export function App(): JSX.Element {
     listen.listening,
     coachOn
   ])
-  const body: JSX.Element | null =
-    DEMO === 'answer' || DEMO === 'copilot' || DEMO === 'history'
-      ? demoBody
-      : overlayShowsSettingsSheet(view === 'settings' || DEMO === 'settings' ? 'settings' : view, minimized) && settings
-        ? settingsBody
-        : view === 'history'
-          ? historyBody
-          : view === 'brain'
-            ? brainBody
-            : view === 'agenda'
-              ? agendaBody
-              : view === 'copilot'
-                ? copilotBody
-                : view === 'review'
-                  ? reviewBody
-                  : answerBody
+  const demoActive = !demoDismissed && !ask.answer && !capturing && !suggest.answer && !captureError
+  const activeDemoView = demoActive && (DEMO === 'answer' || DEMO === 'copilot' || DEMO === 'history') && view === DEMO
+  const body: JSX.Element | null = activeDemoView
+    ? demoBody
+    : overlayShowsSettingsSheet(view, minimized) && settings
+      ? settingsBody
+      : view === 'history'
+        ? historyBody
+        : view === 'brain'
+          ? brainBody
+          : view === 'agenda'
+            ? agendaBody
+            : view === 'copilot'
+              ? copilotBody
+              : view === 'review'
+                ? reviewBody
+                : answerBody
 
   const dismissExternalPreBrief = useCallback(() => setExternalPreBrief(null), [])
+  const startExternalPreBriefListen = useCallback(() => {
+    dismissExternalPreBrief()
+    if (!listen.listening) toggleListen()
+  }, [dismissExternalPreBrief, listen.listening, toggleListen])
   const openExternalPreBriefCoach = useCallback(() => {
+    const company = externalPreBrief?.company?.trim() || ''
     setExternalPreBrief(null)
-    if (coachOn && typeof window.toto?.coachEdge?.open === 'function') {
-      void window.toto.coachEdge.open()
-    } else {
+    if (settings?.managedKeys?.includes('liveCoach') && !settings?.liveCoach) {
       setView('brain')
+      return
     }
-  }, [coachOn, setView])
+    openCoachEdgeTool('prep', company || undefined)
+  }, [externalPreBrief?.company, openCoachEdgeTool, setView, settings?.liveCoach, settings?.managedKeys])
 
   const gateView = renderAppGate({
     licenseEnforced,
@@ -2231,22 +2346,22 @@ export function App(): JSX.Element {
     refresh,
     bootError,
     settingsBootError,
-    bootSlow,
+    bootSlow
   })
   if (gateView) return gateView
 
-  const panelOpen = (body != null && !collapsed) || DEMO != null
+  const panelOpen = body != null && !collapsed
   // The collapse-chevron only has something to do when there's actual content behind it. Idle (no
   // answer, no history/settings/review open) means toggling `collapsed` flips a bit nothing reads —
   // a click that visibly does nothing reads as a broken button, so disable it instead.
-  const canTogglePanel = body != null || DEMO != null
-  const answerView = view === 'answer' || view === 'copilot' || DEMO === 'answer' || DEMO === 'copilot'
+  const canTogglePanel = body != null
+  const answerView = view === 'answer' || view === 'copilot'
   // Answer / live-copilot render INSIDE the expanded bar (one surface: big input → body → toolbar at the
   // bottom). Only the full views (settings / history / review / agenda) render as a panel below the bar.
   // On the right edge the dock holds a one-line summary of the answer or suggestion, never the full body: that
   // mounts only in the Reader (RE-L05), which the dock's Open ↗ opens.
   const islandAnswer = deriveIslandAnswer({
-    demo: DEMO,
+    demo: demoActive ? DEMO : null,
     view,
     suggestAnswer: suggest.answer,
     capturing,
@@ -2272,10 +2387,8 @@ export function App(): JSX.Element {
   const rightEdgeDockVisible = rightEdgePresentation && !isPanelBody
   // An actual answer/suggestion is open → the bar shows the ← back arrow + the follow-up placeholder.
   const hasAnswer =
-    (view === 'answer' && (!!ask.answer || capturing)) ||
-    (view === 'copilot' && !!suggest.answer) ||
-    DEMO === 'answer' ||
-    DEMO === 'copilot'
+    (view === 'answer' && (!!ask.answer || capturing || (demoActive && DEMO === 'answer'))) ||
+    (view === 'copilot' && (!!suggest.answer || (demoActive && DEMO === 'copilot')))
   // Screen-freshness chip when the active answer was grounded in a screenshot — Bar ticks its own label.
   const ctxCapturedAt = showingScreenChip ? screenCapturedAt : null
   // Recording chrome (Heard live chip, timer, Pause/Stop, Transcript pill, Quick Actions, the consent reminder,
@@ -2326,6 +2439,7 @@ export function App(): JSX.Element {
           payload={externalPreBrief}
           onDismiss={dismissExternalPreBrief}
           onOpenCoach={openExternalPreBriefCoach}
+          onStartListen={startExternalPreBriefListen}
           stealth={hiddenFromScreenShare(settings?.contentProtection)}
           overlayHidden={isExternalPreBriefOverlayHidden({
             overlayPeeked: Boolean(overlayPeeked),
@@ -2409,15 +2523,21 @@ export function App(): JSX.Element {
       onTogglePause={onTogglePause}
       toggleTranscript={toggleTranscript}
       collapsed={collapsed}
+      setCollapsed={setCollapsed}
       transcriptShown={transcriptShown}
       capture={capture}
       openIntelligenceDashboard={openIntelligenceDashboard}
       spotlightRef={spotlightRef}
       spotlightRefReady={spotlightRefReady}
       onBarHistory={onBarHistory}
+      openPastMeeting={openPastMeeting}
       liveError={liveError}
       onBarSettings={onBarSettings}
       openRightEdgeReader={openRightEdgeReader}
+      submitAskPrompt={submitAskPrompt}
+      coachToolReq={coachToolReq}
+      onClearCoachToolReq={clearCoachToolReq}
+      openCoachEdgeTool={openCoachEdgeTool}
       readerDetailErrors={readerDetailErrors}
       rightEdgeCopy={rightEdgeCopy}
       rightEdgeReaderKind={rightEdgeReaderKind}
@@ -2450,6 +2570,7 @@ export function App(): JSX.Element {
       onTogglePanel={onTogglePanel}
       stealthLocked={stealthLocked}
       canTogglePanel={canTogglePanel}
+      cancelSpeakToWriteRef={cancelSpeakToWriteRef}
     />
   )
 }

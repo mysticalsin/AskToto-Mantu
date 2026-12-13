@@ -38,19 +38,28 @@ export async function settleCommitment(
     if (!readDealFile.commitments.some((c) => commitmentKey(c.text) === key)) {
       return { ok: false, error: 'Commitment not found on this deal.' }
     }
+    if (!readDealFile.commitments.some((c) => commitmentKey(c.text) === key && c.status !== 'rejected')) {
+      return { ok: false, error: 'Commitment was rejected.' }
+    }
     // D8-2: journal-first. The human mark is durable before any derived file changes, so a rebuild
     // that lands between the two writes still re-applies it (human-marks.ts).
     await recordCommitmentMark(s, dealSlug, key, status)
     // Clone before mutating — readJson hands back the cached object by reference (see cloneEntity).
     const deal = cloneEntity(readDealFile)
-    for (const c of deal.commitments) if (commitmentKey(c.text) === key) c.status = status
+    for (const c of deal.commitments) {
+      if (c.status === 'rejected') continue
+      if (commitmentKey(c.text) === key) c.status = status
+    }
     await writeDeal(s, dealSlug, deal)
     // Mirror onto the named person's own ledger when one holds the same promise.
     for (const pslug of listEntities(s, 'person')) {
       const readPersonFile = readPerson(s, pslug)
-      if (!readPersonFile?.commitments?.some((c) => commitmentKey(c.text) === key)) continue
+      if (!readPersonFile?.commitments?.some((c) => commitmentKey(c.text) === key && c.status !== 'rejected')) continue
       const person = cloneEntity(readPersonFile)
-      for (const c of person.commitments ?? []) if (commitmentKey(c.text) === key) c.status = status
+      for (const c of person.commitments ?? []) {
+        if (c.status === 'rejected') continue
+        if (commitmentKey(c.text) === key) c.status = status
+      }
       await writePerson(s, pslug, person)
     }
     return { ok: true }

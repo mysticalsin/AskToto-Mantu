@@ -94,8 +94,11 @@ describe('write paths cannot bypass the ActionGuard', () => {
 
   it('wires the Outlook IPC writes through the connector runtime, not the raw functions', () => {
     const index = files.find((f) => f.rel === 'index')?.text ?? ''
+    const connectorsTimeIpc = files.find((f) => f.rel === 'ipc/connectors-time-ipc')?.text ?? ''
     expect(index).not.toMatch(/\bcreateOutlook(?:Draft|Event)\s*\(/)
-    expect(index).toMatch(/runConnectorWrite\(\s*'outlook\.draft\.create'/)
-    expect(index).toMatch(/runConnectorWrite\(\s*'outlook\.event\.create'/)
+    expect(connectorsTimeIpc).not.toMatch(/\bcreateOutlook(?:Draft|Event)\s*\(/)
+    expect(index).toMatch(/registerConnectorsTimeIpc\([\s\S]{0,600}?\brunConnectorWrite\b/)
+    expect(connectorsTimeIpc).toMatch(/runConnectorWrite\(\s*'outlook\.draft\.create'/)
+    expect(connectorsTimeIpc).toMatch(/runConnectorWrite\(\s*'outlook\.event\.create'/)
   })
 })

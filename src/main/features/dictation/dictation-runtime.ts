@@ -12,17 +12,26 @@ import { randomUUID } from 'node:crypto'
 import type { CommandMicAvailabilityResult, CommandSpeechResult } from '@shared/command-speech'
 import { IPC } from '@shared/ipc'
 import type { InputSessionLease, InputSessionStopReason } from '@shared/input-session'
+import { applyCustomSpokenRules } from '@shared/inverse-text-normalisation'
 import {
+  DEFAULT_DICTATION_SETTINGS,
   resolveDictationAllowPaste,
   resolveDictationChordMask,
   resolveDictationEnabled,
   resolveDictationKeepWarm,
-  resolveDictationSounds,
   resolveDictationLatch,
+  resolveDictationSounds,
   resolveDictationToggle
 } from '@shared/dictation-options'
 import { resolveDictationPasteApps } from '@shared/dictation-app-rules'
-import { HUD_WARM_MS } from '@shared/dictation-hud'
+import {
+  HUD_ARM_AUDIO_MS,
+  HUD_MAX_TURN_MS,
+  HUD_SAMPLE_RATE,
+  HUD_WARM_MS,
+  type AudioHealthWarning,
+  type DictationHudPresentation
+} from '@shared/dictation-hud'
 import type { VoiceActionsSettings } from '@shared/voice-actions-settings'
 import { VOICE_ACTIONS_IPC, type VoiceReport } from '@shared/voice/voice-turn'
 import type { InputSessionAuthority } from '../../input-session-authority'
@@ -42,17 +51,24 @@ import {
   type StandaloneMicSlot
 } from './dictation-standalone'
 import { noteDictationKeyDown } from './dictation-dictionary'
+import { onCorrectionLearned } from './dictation-dictionary-changed'
 import { currentDictationMemory } from './dictation-memory-registry'
 import type { DictationMemory, DictationMemorySink } from './dictation-memory'
+import { encodePcm16Wav } from './dictation-pcm-wav'
+import type { DictationAssistPorts } from './dictation-assist-hooks'
+import { currentDictationAssist, type DictationAssistBundle } from './dictation-assist-registry'
+import { LivePreviewTranscript } from './live-preview-transcript'
+import { createContactsNameIndex, type ContactsNameIndex } from './smart-lists'
+import type { SurroundingContext } from './smart-spacing'
+import { SpeculativeStreamCoordinator, type SpeculativeDecoder } from './speculative-stream'
+import { polishWithFactGuard, type FactGuardedLlmInvoker } from './fact-guarded-polish'
+import { registerPendingKnownTerms } from './dictation-pipeline'
+import { boostDomainVocabulary } from './vocab-boost'
 import { UNSUPPORTED_DICTATION_PORTS, type DictationHostPorts } from './dictation-ports'
 import { DICTATION_STATUS_IPC, type DictationShortcut, type DictationStatus } from '@shared/dictation-status'
 import { toDictationStatus } from './dictation-status'
 import { DictationSession, type DictationAuditPhase, type DictationSnapshot } from './dictation-session'
-import {
-  DICTATION_MODEL_RELEASE_MS,
-  dictationReleaseDelayMs,
-  dictationReleaseRetryMs
-} from './dictation-model-release'
+import { DICTATION_MODEL_RELEASE_MS, dictationReleaseDelayMs, dictationReleaseRetryMs } from './dictation-model-release'
 
 interface WindowLike {
   isDestroyed(): boolean
@@ -61,69 +77,40 @@ interface WindowLike {
 }
 
 export interface DictationRuntimeDeps {
-  /** Defaults to this process's platform. */
   platform?: NodeJS.Platform
-  /** The QA-identity build: dictation is ON by default there and OFF (Preview) in release builds. */
   qaIdentity: boolean
-  /** The stored settings; `voiceActions.dictation` has the managed policy already overlaid by the store. */
   getSettings(): { voiceActions?: VoiceActionsSettings; uiSounds?: boolean }
   requireAuth(): boolean
   authority: Pick<InputSessionAuthority, 'activeLease' | 'hasMeetingReservation' | 'hardStop'> &
     Partial<Pick<InputSessionAuthority, 'preemptAmbientProbe' | 'start' | 'stop'>>
-  /** Mints and revokes the `hardware-dictation` activation from main's own window frame (never a renderer value). */
   activation: { mint(): boolean; revoke(): void }
   window(): WindowLike | null | undefined
   onboardingActive(): boolean
-  /** The same availability the activation authority and IPC handlers use (engine-decoupled). */
   availability(): CommandMicAvailabilityResult
-  parakeet: { ensure(): Promise<void>; release?: () => Promise<void> }
-  /** A meeting or an import still owns the recognizer. Absent means this runtime is the only owner. */
+  parakeet: {
+    ensure(): Promise<void>
+    release?: () => Promise<void>
+    transcribe?: (pcm: Float32Array) => Promise<string>
+  }
+  polishLlm?: FactGuardedLlmInvoker
+  brainEntities?: () => readonly string[]
   asrSharedBusy?: () => boolean
-  /** The voice hold chord's mask: a dictation chord equal to it is switched off. */
   voiceChordMask(): number
-  /** A voice turn is listening or being recognized. */
   voiceTurnBusy(): boolean
-  /** The Settings chord recorder is open: a hold opens nothing. */
   chordRecorderActive(): boolean
-  /** The dictation chord's watcher. Defaults to the real one; tests may replace it. */
   chord?: VoiceChordWiring
-  /**
-   * The OS ports. Absent: macOS binds the focused field through the helper's Accessibility commands (G23), Windows
-   * through UI Automation (G24), every other platform is refused before the microphone opens.
-   */
   ports?: DictationHostPorts
-  /**
-   * The standalone capture host (see dictation-capture-port.ts). With it a dictation listens in a context of its own:
-   * it needs no visible Métis window, no activation and no renderer, and a window hide or a renderer reset no longer
-   * ends it. It holds the shared mic slot for the turn. Without the host the renderer captures as before.
-   */
   capture?: DictationCaptureHost
-  /**
-   * A conservative wording repair run on recognized text before cleanup (vocabulary). Spoken numbers are written
-   * afterwards, once the turn's language is known. The raw recognizer text stays beside the repaired one.
-   */
   refine?(text: string): string | Promise<string>
-  /**
-   * Where words go that could not be typed (see DictationSessionDeps.rescue). The person's insert choice decides whether
-   * it is used at all: `type` promises the system's shared copy buffer is never touched.
-   */
   rescue?: { copy(text: string): boolean }
-  /** Runs before capture opens, so a listener can react at the turn boundary. */
   onBegin?(): void
-  /**
-   * A fixed-copy failure sentence for a moment when Metis has no visible window to show it in (hidden to the tray, minimized).
-   * Without it a refusal there would be silent. Never speech, never field text.
-   */
   notify?(message: string): void
-  /**
-   * The encrypted segment journal and dictionary (G26). Resolved on every use, because the owner-session wiring that
-   * builds it runs after this runtime exists. Defaults to the process's installed memory; null journals nothing.
-   */
   memory?(): DictationMemory | null
+  assist?(): DictationAssistBundle | null
+  contactsIndex?: ContactsNameIndex
   now?(): number
   newTurnId?(): string
   audit?(phase: DictationAuditPhase, detail?: { reason?: string }): void
-  /** Loads the custom dictionary before a key goes down. Absent in tests. */
   warmDictionary?(): void
 }
 
@@ -285,6 +272,209 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     holdMicSlot(previous)
   }
   const memory = deps.memory ?? currentDictationMemory
+  const assistBundle = deps.assist ?? currentDictationAssist
+  const contactsIndex = deps.contactsIndex ?? createContactsNameIndex()
+  const speculativeStream = new SpeculativeStreamCoordinator()
+  const livePreview = new LivePreviewTranscript()
+  const HOTMIC_SPEECH_RMS = 0.025
+  const HOTMIC_SILENCE_RMS = 0.012
+  const HOTMIC_MIN_SPEECH_SAMPLES = Math.round(0.4 * HUD_SAMPLE_RATE)
+  const HOTMIC_PAUSE_SILENCE_SAMPLES = Math.round(1.2 * HUD_SAMPLE_RATE)
+  let hotMicSpeechSamples = 0
+  let hotMicSilenceSamples = 0
+  const prefixParts: string[] = []
+  let prefixSec = 0
+  const speculativeDecoder: SpeculativeDecoder | null = deps.parakeet.transcribe
+    ? {
+        decodePrefixChunk: async (chunk) => {
+          const text = (await deps.parakeet.transcribe!(chunk)).trim()
+          const start = prefixSec
+          prefixSec += chunk.length / HUD_SAMPLE_RATE
+          if (!text) return
+          prefixParts.push(text)
+          const snap = livePreview.update(start, [{ text, start, end: prefixSec }])
+          if (dictation()?.livePillPreview !== false && snap.text) capture?.sendPreview?.(snap.text)
+        },
+        decodeTailAndFinalize: async (tailPcm) => {
+          const tail = tailPcm.length > 0 ? (await deps.parakeet.transcribe!(tailPcm)).trim() : ''
+          return [...prefixParts, tail].filter(Boolean).join(' ')
+        },
+        reset: () => {
+          prefixParts.length = 0
+          prefixSec = 0
+        }
+      }
+    : null
+  const syncSpeculativeDecoder = (): void => {
+    speculativeStream.attachDecoder(dictation()?.fastStreamingPreDecode !== false ? speculativeDecoder : null)
+  }
+  syncSpeculativeDecoder()
+  const MAX_RECOVERY_SAMPLES = Math.floor(((HUD_MAX_TURN_MS + HUD_ARM_AUDIO_MS) / 1000) * HUD_SAMPLE_RATE)
+  let turnPcmChunks: Float32Array[] = []
+  let turnPcmSamples = 0
+  let lastWarningKind: AudioHealthWarning['kind'] | null = null
+  let boundSurrounding: SurroundingContext | null = null
+  const clearTurnAudio = (): void => {
+    for (const chunk of turnPcmChunks) chunk.fill(0)
+    turnPcmChunks = []
+    turnPcmSamples = 0
+    hotMicSpeechSamples = 0
+    hotMicSilenceSamples = 0
+    speculativeStream.reset()
+    livePreview.reset()
+  }
+  const frameRms = (samples: Float32Array): number => {
+    let sum = 0
+    for (let i = 0; i < samples.length; i += 1) sum += (samples[i] as number) * (samples[i] as number)
+    return Math.sqrt(sum / samples.length)
+  }
+  const stepHotMicEndpoint = (samples: Float32Array): void => {
+    if (dictation()?.continuousHotMic !== true || session.snapshot().state !== 'listening' || samples.length === 0)
+      return
+    const rms = frameRms(samples)
+    if (rms >= HOTMIC_SPEECH_RMS) {
+      hotMicSpeechSamples += samples.length
+      hotMicSilenceSamples = 0
+    } else if (hotMicSpeechSamples >= HOTMIC_MIN_SPEECH_SAMPLES && rms <= HOTMIC_SILENCE_RMS) {
+      hotMicSilenceSamples += samples.length
+      if (hotMicSilenceSamples >= HOTMIC_PAUSE_SILENCE_SAMPLES) {
+        hotMicSpeechSamples = 0
+        hotMicSilenceSamples = 0
+        session.stop()
+      }
+    }
+  }
+  const applyPostRefine = (value: string): string | Promise<string> => {
+    const d = dictation()
+    let out = value
+    const known: string[] = []
+    if (d?.customSpokenRules?.length) {
+      out = applyCustomSpokenRules(out, d.customSpokenRules)
+      for (const r of d.customSpokenRules) if (r.enabled !== false) known.push(r.written)
+    }
+    const entities = deps.brainEntities?.()
+    if (entities && entities.length > 0) {
+      out = boostDomainVocabulary(out, { brainEntities: entities })
+      known.push(...entities)
+    }
+    if (known.length > 0) registerPendingKnownTerms(known)
+    if (d?.factGuardedPolish === true && deps.polishLlm) return polishWithFactGuard(out, 'polished', deps.polishLlm)
+    return out
+  }
+  const refineTurn = (rawText: string): string | Promise<string> => {
+    const base = deps.refine ? deps.refine(rawText) : rawText
+    return typeof base === 'string' ? applyPostRefine(base) : base.then((next) => applyPostRefine(next))
+  }
+  const appendTurnAudio = (samples: Float32Array): void => {
+    if (samples.length === 0 || turnPcmSamples >= MAX_RECOVERY_SAMPLES) return
+    const room = MAX_RECOVERY_SAMPLES - turnPcmSamples
+    const slice = samples.length <= room ? new Float32Array(samples) : new Float32Array(samples.subarray(0, room))
+    turnPcmChunks.push(slice)
+    turnPcmSamples += slice.length
+  }
+  const takeTurnWav = (): Uint8Array | undefined => {
+    if (turnPcmChunks.length === 0) return undefined
+    const wav = encodePcm16Wav(turnPcmChunks, HUD_SAMPLE_RATE)
+    clearTurnAudio()
+    return wav.byteLength > 0 ? wav : undefined
+  }
+  const hudWarningFor = (warning: 'clipping' | 'noisy' | 'silent' | null): AudioHealthWarning | null => {
+    if (warning === 'clipping') return { kind: 'clipping', message: 'Mic is clipping' }
+    if (warning === 'noisy') return { kind: 'low-snr', message: 'Noisy room detected' }
+    if (warning === 'silent') return { kind: 'low-snr', message: 'Mic is very quiet' }
+    return null
+  }
+  const assistPorts: DictationAssistPorts = {
+    mediaAutoPause: {
+      pauseIfPlaying: () =>
+        assistBundle()?.mediaAutoPause.pauseIfPlaying() ?? Promise.resolve({ paused: false, targets: [] }),
+      resumeIfPaused: () =>
+        assistBundle()?.mediaAutoPause.resumeIfPaused() ?? Promise.resolve({ resumed: false, targets: [] })
+    },
+    audioHealth: {
+      analyzeFrame: (samples) =>
+        assistBundle()?.audioHealth.analyzeFrame(samples) ?? {
+          peak: 0,
+          truePeakDb: -120,
+          rmsDb: -120,
+          clipRatio: 0,
+          noiseFloorDb: -70,
+          snrDb: 0,
+          silentMs: 0,
+          warning: null
+        },
+      reset: () => {
+        lastWarningKind = null
+        assistBundle()?.audioHealth.reset()
+        capture?.sendAudioWarning?.(null)
+      }
+    },
+    onAudioHealth: (metrics) => {
+      if (!assistBundle()) return
+      const mapped = hudWarningFor(metrics.warning)
+      const nextKind = mapped?.kind ?? null
+      if (nextKind === lastWarningKind) return
+      lastWarningKind = nextKind
+      capture?.sendAudioWarning?.(mapped)
+    },
+    voiceInsights: {
+      recordUtterance: (record) => assistBundle()?.voiceInsights.recordUtterance(record) ?? Promise.resolve(false)
+    },
+    clipRecovery: {
+      beginCapture: (id, meta, audioBuffer) =>
+        assistBundle()?.clipRecovery.beginCapture(id, meta, audioBuffer) ?? Promise.resolve({ ok: false }),
+      completeCapture: (id, details) =>
+        assistBundle()?.clipRecovery.completeCapture(id, details) ?? Promise.resolve({ ok: false })
+    },
+    readTurnAudio: () => (dictation()?.clipRecovery !== false ? takeTurnWav() : undefined),
+    readSurrounding: () => boundSurrounding ?? assistBundle()?.ports.readSurrounding?.() ?? null,
+    contactsIndex,
+    readSettings: () => {
+      const d = dictation()
+      if (!d) return undefined
+      const {
+        mediaAutoPause,
+        audioHealthAlerts,
+        smartSpacing,
+        polishLevels,
+        emailSignOff,
+        smartLinks,
+        voiceSnippets,
+        clipRecovery,
+        voiceInsights,
+        autoLists
+      } = d
+      return {
+        mediaAutoPause,
+        audioHealthAlerts,
+        smartSpacing,
+        polishLevels,
+        emailSignOff,
+        smartLinks,
+        voiceSnippets,
+        clipRecovery,
+        voiceInsights,
+        autoLists
+      }
+    }
+  }
+  let whisperTimer: ReturnType<typeof setTimeout> | null = null
+  const clearWhisperTimer = (): void => {
+    if (!whisperTimer) return
+    clearTimeout(whisperTimer)
+    whisperTimer = null
+  }
+  const stopCorrectionWhisper = onCorrectionLearned((pair) => {
+    if (!effectiveEnabled() || dictation()?.memoryWhisper === false) return
+    clearWhisperTimer()
+    capture?.sendWhisper?.({ heard: pair.heard, written: pair.written, undoId: pair.undoId ?? null })
+    whisperTimer = setTimeout(() => {
+      whisperTimer = null
+      capture?.sendWhisper?.(null)
+    }, 5_000)
+    whisperTimer.unref?.()
+  })
+  let pasteHintActive = false
   let warmed = false
   let modelTicket = 0
   let releaseTail: Promise<void> = Promise.resolve()
@@ -308,7 +498,7 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
   }
   const session: DictationSession = new DictationSession({
     settings: () => ({ enabled: effectiveEnabled(), language: dictation()?.language }),
-    refine: deps.refine,
+    refine: refineTurn,
     shortcut: (): DictationShortcut => {
       switch (chord.status()) {
         case 'running':
@@ -372,15 +562,50 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
             })
           : UNSUPPORTED_DICTATION_PORTS),
     memory: memorySink,
-    rescue: deps.rescue ? { copy: (text) => resolveDictationAllowPaste(dictation()) && deps.rescue?.copy(text) === true } : undefined,
+    assist: assistPorts,
+    onTargetBound: (bound) => {
+      clearTurnAudio()
+      boundSurrounding = bound.surrounding ?? null
+      if (pasteHintActive) {
+        pasteHintActive = false
+        capture?.sendPasteHint?.(null)
+      }
+      capture?.setCaretAnchor?.(bound.caretRect ?? null)
+    },
+    onCopiedInstead: () => {
+      if (dictation()?.pasteRecoveryHint === false) return
+      pasteHintActive = true
+      capture?.sendPasteHint?.({ shortcut: platform === 'darwin' ? 'Cmd+V' : 'Ctrl+V' })
+    },
+    rescue: deps.rescue
+      ? { copy: (text) => resolveDictationAllowPaste(dictation()) && deps.rescue?.copy(text) === true }
+      : undefined,
     onSnapshot: (snapshot) => {
+      if (
+        snapshot.state === 'idle' ||
+        snapshot.state === 'off' ||
+        snapshot.state === 'done' ||
+        snapshot.state === 'failed'
+      ) {
+        clearTurnAudio()
+        boundSurrounding = null
+        if (lastWarningKind !== null) {
+          lastWarningKind = null
+          capture?.sendAudioWarning?.(null)
+        }
+        if (pasteHintActive && (snapshot.state === 'idle' || snapshot.state === 'off')) {
+          pasteHintActive = false
+          capture?.sendPasteHint?.(null)
+        }
+      }
       // A refusal or a cancel takes the key-down arm back. Starting and listening still need it. Idle before the
       // hold engages is the key-down itself, so that idle must not close the microphone.
       if (snapshot.state === 'starting' || snapshot.state === 'listening') holdEngaged = true
       const keyDownIdle = snapshot.state === 'idle' && !holdEngaged
       const keepArm = snapshot.state === 'starting' || snapshot.state === 'listening' || keyDownIdle
       if (dictationArmed && !keepArm) releaseArm()
-      const status = toDictationStatus(snapshot)
+      const baseStatus = toDictationStatus(snapshot)
+      const status = capture ? { ...baseStatus, standaloneHud: true } : baseStatus
       send(DICTATION_STATUS_IPC.state, status)
       capture?.show(status)
       // With a standalone indicator the failure is shown there. A notification stands in only when it cannot be.
@@ -453,20 +678,75 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     nothing: (turnId, reason) => {
       if (session.ownsTurn(turnId)) session.onSpeechFinished({ ok: false, reason })
     },
-    abandon: (why) => session.cancel(why === 'escape' ? 'user' : 'focus')
+    abandon: (why) => session.cancel(why === 'escape' ? 'user' : 'focus'),
+    onAudioFrame: (samples) => {
+      session.onAudioFrame(samples)
+      if (dictation()?.fastStreamingPreDecode !== false) speculativeStream.push(samples)
+      if (dictation()?.clipRecovery !== false) appendTurnAudio(samples)
+      stepHotMicEndpoint(samples)
+    },
+    onHudAction: (action, id) => {
+      if (action === 'undo-whisper') {
+        clearWhisperTimer()
+        capture?.sendWhisper?.(null)
+        if (id)
+          void memory()
+            ?.dictionaryRemove({ id })
+            .catch(() => undefined)
+      }
+    }
   }
   capture?.attach(sink)
-  const configureCapture = (): void =>
+  const buildPresentation = (): DictationHudPresentation => {
+    const d = dictation()
+    return {
+      style: d?.hudStyle ?? DEFAULT_DICTATION_SETTINGS.hudStyle,
+      pillLayout: d?.hudPillLayout ?? DEFAULT_DICTATION_SETTINGS.hudPillLayout,
+      glassTint: d?.hudGlassTint ?? DEFAULT_DICTATION_SETTINGS.hudGlassTint,
+      glassSize: d?.hudGlassSize ?? DEFAULT_DICTATION_SETTINGS.hudGlassSize,
+      glassIdleOpacity: d?.hudGlassIdleOpacity ?? DEFAULT_DICTATION_SETTINGS.hudGlassIdleOpacity,
+      handsFree: resolveDictationLatch(d),
+      livePillPreview: d?.livePillPreview !== false
+    }
+  }
+  let lastIndicatorKey: string | null = null
+
+  const indicatorKey = (p: DictationHudPresentation, displayId: string | null): string =>
+    [p.style, p.pillLayout, p.glassTint, p.glassSize, p.glassIdleOpacity, displayId ?? ''].join('|')
+
+  const configureCapture = (previewOnStyleChange = false): void => {
+    syncSpeculativeDecoder()
+    const d = dictation()
+    const presentation = buildPresentation()
+    const displayId = d?.hudDisplayId ?? null
+    const nextKey = indicatorKey(presentation, displayId)
+    const styleChanged = lastIndicatorKey !== null && nextKey !== lastIndicatorKey
+    lastIndicatorKey = nextKey
     capture?.configure({
       enabled: effectiveEnabled(),
-      warmMs: resolveDictationKeepWarm(dictation()) && effectiveEnabled() ? HUD_WARM_MS : 0,
-      cues: resolveDictationSounds(dictation(), deps.getSettings().uiSounds)
+      warmMs: resolveDictationKeepWarm(d) && effectiveEnabled() ? HUD_WARM_MS : 0,
+      cues: resolveDictationSounds(d, deps.getSettings().uiSounds),
+      presentation,
+      displayId,
+      menuBarActivityGlyph: d?.menuBarActivityGlyph !== false
     })
+    if (
+      !deps.authority.hasMeetingReservation &&
+      previewOnStyleChange &&
+      effectiveEnabled() &&
+      styleChanged &&
+      !session.active() &&
+      !capture?.busy() &&
+      !deps.voiceTurnBusy()
+    ) {
+      capture?.previewIndicator?.(2_200)
+    }
+  }
   return {
     start() {
       chord.start()
       session.refresh()
-      configureCapture()
+      configureCapture(false)
       warmInsertHelper()
       deps.warmDictionary?.()
     },
@@ -474,7 +754,7 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
       // The watcher reads the same effective setting, so refresh starts, re-aims or stops its helper.
       session.refresh()
       chord.refresh()
-      configureCapture()
+      configureCapture(true)
       warmInsertHelper()
       deps.warmDictionary?.()
     },
@@ -490,7 +770,9 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
       } else if (reason !== 'owner-replaced') restoreMicSlot()
       else releaseMicSlot(false)
     },
-    onMeetingReserved: () => session.onMeetingReserved(),
+    onMeetingReserved: () => {
+      session.onMeetingReserved()
+    },
     onRendererReset() {
       if (!capture) session.onRendererReset()
     },
@@ -516,12 +798,20 @@ export function createDictationRuntime(deps: DictationRuntimeDeps): DictationRun
     },
     active: () => session.active(),
     snapshot: () => session.snapshot(),
-    status: () => toDictationStatus(session.snapshot()),
+    status: () => {
+      const base = toDictationStatus(session.snapshot())
+      return capture ? { ...base, standaloneHud: true } : base
+    },
     dispose() {
+      registerPendingKnownTerms([])
+      stopCorrectionWhisper()
+      clearWhisperTimer()
+      clearTurnAudio()
       modelTicket += 1
       warmed = false
       clearModelRelease()
       releaseArm()
+      releaseMicSlot(false)
       chord.stop()
       session.dispose()
       capture?.dispose()

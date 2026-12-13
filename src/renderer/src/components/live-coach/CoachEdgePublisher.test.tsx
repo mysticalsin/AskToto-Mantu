@@ -193,6 +193,74 @@ describe('CoachEdgePublisher', () => {
     onActCb!('nudge-now')
     expect(nudgeNow).toHaveBeenCalledOnce()
   })
+
+  it('dedupes publish IPC calls when re-rendered with an identical coach view', async () => {
+    const publish = vi.fn(async () => undefined)
+    vi.stubGlobal('window', {
+      toto: {
+        coachEdge: { publish, onAct: () => () => undefined },
+        liveCoach: {}
+      }
+    })
+    const Harness = ({ listening }: { listening: boolean }): null => {
+      CoachEdgeLivePublisher({
+        coach: { ...coach },
+        listening,
+        stopping: false,
+        contentProtection: true,
+        onHideIt: vi.fn()
+      })
+      return null
+    }
+    mounted = mountComponent(Harness, { listening: false })
+    await mounted.settle()
+    const initialCalls = publish.mock.calls.length
+    expect(initialCalls).toBe(1)
+
+    mounted.update({ listening: false })
+    await mounted.settle()
+    expect(publish.mock.calls.length).toBe(1)
+
+    mounted.update({ listening: true })
+    await mounted.settle()
+    expect(publish.mock.calls.length).toBe(2)
+  })
+
+  it('swallows owner-session-refused publish/contextPin rejections without unhandled rejections', async () => {
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown): void => void unhandled.push(reason)
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      const publish = vi.fn(() => Promise.reject(new Error('owner-session-refused')))
+      const contextPin = vi.fn(() => Promise.reject(new Error('owner-session-refused')))
+      vi.stubGlobal('window', {
+        toto: {
+          coachEdge: { publish, onAct: () => () => undefined },
+          liveCoach: { contextPin }
+        }
+      })
+      const Harness = ({ listening }: { listening: boolean }): null => {
+        CoachEdgeLivePublisher({
+          coach: { ...coach },
+          listening,
+          stopping: false,
+          contentProtection: true,
+          onHideIt: vi.fn()
+        })
+        return null
+      }
+      mounted = mountComponent(Harness, { listening: true })
+      await mounted.settle()
+      mounted.update({ listening: false })
+      await mounted.settle()
+      await new Promise((r) => setTimeout(r, 10))
+      expect(publish).toHaveBeenCalled()
+      expect(contextPin).toHaveBeenCalled()
+      expect(unhandled).toEqual([])
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+    }
+  })
 })
 
 const TSX = String.fromCharCode(46, 116, 115, 120)

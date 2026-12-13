@@ -15,7 +15,9 @@ export function transcriptSpanMs(lines: Timing['lines']): number {
     first = Math.min(first, line.t)
     last = Math.max(last, line.t)
   }
-  return first === Infinity ? 0 : last - first
+  if (first === Infinity) return 0
+  const span = last - first
+  return Number.isFinite(span) && span > 0 ? span : 0
 }
 
 export function meetingDurationMinutes(meeting: Timing): number {
@@ -25,13 +27,26 @@ export function meetingDurationMinutes(meeting: Timing): number {
   return Math.max(1, Math.round(transcriptSpanMs(meeting.lines) / 60_000))
 }
 
-export function reviewDurationSeconds(meeting: Timing & {
-  startedAt?: number; endedAt: number; isPastMeeting?: boolean
-}): number {
+export function reviewDurationSeconds(
+  meeting: Timing & {
+    startedAt?: number
+    endedAt: number
+    isPastMeeting?: boolean
+  }
+): number {
   const measured = measuredDurationMs(meeting.durationMs)
   if (measured !== undefined) return Math.round(measured / 1000)
   if (meeting.lines.length > 1) return Math.floor(transcriptSpanMs(meeting.lines) / 1000)
   // Unknown legacy duration must not grow just because its Review was opened today.
-  if (meeting.isPastMeeting || !meeting.startedAt) return 0
-  return Math.max(0, Math.floor((meeting.endedAt - meeting.startedAt) / 1000))
+  if (
+    meeting.isPastMeeting ||
+    typeof meeting.startedAt !== 'number' ||
+    !Number.isFinite(meeting.startedAt) ||
+    !meeting.startedAt ||
+    !Number.isFinite(meeting.endedAt)
+  ) {
+    return 0
+  }
+  const delta = meeting.endedAt - meeting.startedAt
+  return Number.isFinite(delta) && delta > 0 ? Math.floor(delta / 1000) : 0
 }

@@ -17,6 +17,7 @@ import {
   createWriteStream,
   existsSync,
   mkdirSync,
+  promises as fsp,
   renameSync,
   rmSync,
   statSync,
@@ -133,15 +134,54 @@ function defaultDeps(): VoxtralProvisionerDeps {
   }
 }
 
+function abortedError(signal: AbortSignal): Error {
+  const reason = signal.reason
+  return reason instanceof Error ? reason : new Error('cancelled')
+}
+
+function readChunk(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  signal: AbortSignal
+): Promise<Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>['read']>>> {
+  if (signal.aborted) {
+    void reader.cancel().catch(() => undefined)
+    return Promise.reject(abortedError(signal))
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = (): void => {
+      reject(abortedError(signal))
+      void reader.cancel().catch(() => undefined)
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    reader.read().then(
+      (result) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(result)
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error instanceof Error ? error : new Error('cancelled'))
+      }
+    )
+  })
+}
+
 async function downloadAndVerifyFile(
   file: VoxtralModelFile,
   destPath: string,
   fetchImpl: VoxtralProvisionerDeps['fetchImpl'],
+  signal: AbortSignal,
   onBytes: (delta: number) => void
 ): Promise<void> {
   const partPath = `${destPath}.part`
   rmSync(partPath, { force: true })
   const controller = new AbortController()
+  const onParentAbort = (): void => {
+    if (!controller.signal.aborted) controller.abort(signal.reason ?? new Error('cancelled'))
+  }
+  if (signal.aborted) throw abortedError(signal)
+  signal.addEventListener('abort', onParentAbort, { once: true })
+
   let timer: ReturnType<typeof setTimeout> | undefined
   const armTimeout = (ms: number, reason: string): void => {
     if (timer) clearTimeout(timer)
@@ -154,6 +194,7 @@ async function downloadAndVerifyFile(
   let verifiedPart = false
   try {
     const res = await fetchImpl(file.url, { signal: controller.signal })
+    if (controller.signal.aborted) throw abortedError(controller.signal)
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     if (!res.body) throw new Error('Empty response body')
 
@@ -171,13 +212,18 @@ async function downloadAndVerifyFile(
 
     const reader = res.body.getReader()
     let written = 0
+    let streamDone = false
 
     try {
       while (true) {
         if (streamErr) throw streamErr
+        if (controller.signal.aborted) throw abortedError(controller.signal)
         armTimeout(IDLE_TIMEOUT_MS, 'Download stalled')
-        const { done, value } = await reader.read()
-        if (done) break
+        const { done, value } = await readChunk(reader, controller.signal)
+        if (done) {
+          streamDone = true
+          break
+        }
         if (!value || value.byteLength === 0) continue
         written += value.byteLength
         if (written > file.bytes) {
@@ -185,31 +231,59 @@ async function downloadAndVerifyFile(
         }
         hash.update(value)
         if (!out.write(value)) {
+          const stream = out
           await new Promise<void>((resolve, reject) => {
             if (streamErr) return reject(streamErr)
+            if (controller.signal.aborted) return reject(abortedError(controller.signal))
+            const cleanup = (): void => {
+              stream.off('drain', onDrain)
+              stream.off('error', onErr)
+              stream.off('close', onClose)
+              controller.signal.removeEventListener('abort', onAbort)
+            }
             const onDrain = (): void => {
-              out!.off('error', onErr)
+              cleanup()
               resolve()
             }
             const onErr = (err: Error): void => {
-              out!.off('drain', onDrain)
+              cleanup()
               reject(err)
             }
-            out!.once('drain', onDrain)
-            out!.once('error', onErr)
+            const onClose = (): void => {
+              cleanup()
+              reject(streamErr ?? new Error('Output stream closed while draining'))
+            }
+            const onAbort = (): void => {
+              cleanup()
+              reject(abortedError(controller.signal))
+            }
+            stream.once('drain', onDrain)
+            stream.once('error', onErr)
+            stream.once('close', onClose)
+            controller.signal.addEventListener('abort', onAbort, { once: true })
           })
         }
         onBytes(value.byteLength)
       }
       if (streamErr) throw streamErr
+      if (controller.signal.aborted) throw abortedError(controller.signal)
       await new Promise<void>((resolve, reject) => {
         out!.end((err?: Error | null) => (err ? reject(err) : resolve()))
       })
       await closed
       out = null
       closed = null
+    } catch (loopErr) {
+      if (!streamDone) {
+        void reader.cancel().catch(() => undefined)
+      }
+      throw loopErr
     } finally {
-      reader.releaseLock()
+      try {
+        reader.releaseLock()
+      } catch {
+        /* ignore if reader lock cannot be released during cancellation */
+      }
     }
 
     if (written !== file.bytes) {
@@ -267,6 +341,7 @@ async function downloadAndVerifyFile(
     }
     throw err
   } finally {
+    signal.removeEventListener('abort', onParentAbort)
     if (timer) clearTimeout(timer)
   }
 }
@@ -297,6 +372,8 @@ export function createVoxtralProvisioner(overrides: Partial<VoxtralProvisionerDe
   let bytesDone = 0
   let lastError: string | undefined
   let inflight: Promise<InstalledVoxtralFiles | null> | null = null
+  let stopDownload: AbortController | null = null
+  let removeDepth = 0
   // Per-file SHA-256 verification cache keyed by path -> (mtimeMs, size, verifiedSha256)
   const verifiedHashCache = new Map<string, { mtimeMs: number; size: number; sha256: string }>()
 
@@ -386,13 +463,18 @@ export function createVoxtralProvisioner(overrides: Partial<VoxtralProvisionerDe
   const install = async (): Promise<InstalledVoxtralFiles | null> => {
     if (inflight) return inflight
 
+    const abort = new AbortController()
+    stopDownload = abort
+
     // Defer execution by one microtask so `inflight = run` always binds BEFORE `finally` clears it,
     // preventing a synchronous pre-await throw from latching a dead rejected promise.
     const run = Promise.resolve().then(async (): Promise<InstalledVoxtralFiles | null> => {
       try {
+        if (abort.signal.aborted || removeDepth > 0) return null
         if (deps.isCloudOnly()) throw new Error('On-device Voxtral downloads are disabled in Cloud-only mode.')
         if (!deps.llamaServerAvailable()) throw new Error('Local AI runtime is not available on this device.')
         const specs = await deps.readSpecs(true)
+        if (abort.signal.aborted || removeDepth > 0) return null
         const decision = evaluateVoxtralHardware(specs)
         if (!decision.eligible) {
           throw new Error(`This device does not meet Voxtral requirements (${decision.reason}).`)
@@ -400,6 +482,7 @@ export function createVoxtralProvisioner(overrides: Partial<VoxtralProvisionerDe
 
         // Only reuse pre-existing files after hardware/policy gates AND full SHA-256 verification pass.
         const existingVerified = await verifyInstalledFiles()
+        if (abort.signal.aborted || removeDepth > 0) return null
         if (existingVerified) {
           status = 'ready'
           bytesDone = spec.totalBytes
@@ -418,6 +501,7 @@ export function createVoxtralProvisioner(overrides: Partial<VoxtralProvisionerDe
           throw new Error(`Not enough free disk space for Voxtral Realtime 4B (need ${needGb} GB, ${haveGb} GB free).`)
         }
 
+        if (abort.signal.aborted || removeDepth > 0) return null
         mkdirSync(modelDir(), { recursive: true })
         rmSync(markerPath(), { force: true })
         status = 'downloading'
@@ -426,20 +510,24 @@ export function createVoxtralProvisioner(overrides: Partial<VoxtralProvisionerDe
         deps.log.info('[voxtral] download started', { bytes: spec.totalBytes, ramGB: decision.ramGB })
 
         for (const file of spec.files) {
+          if (abort.signal.aborted || removeDepth > 0) return null
           const dest = join(modelDir(), file.filename)
           if (await verifyFileIntegrity(dest, file)) {
             bytesDone += file.bytes
             continue
           }
-          await downloadAndVerifyFile(file, dest, deps.fetchImpl, (delta) => {
+          await downloadAndVerifyFile(file, dest, deps.fetchImpl, abort.signal, (delta) => {
             bytesDone = Math.min(spec.totalBytes, bytesDone + delta)
           })
+          if (abort.signal.aborted || removeDepth > 0) return null
           // Cache verified hash immediately after atomic rename.
           const st = statSync(dest)
           verifiedHashCache.set(dest, { mtimeMs: st.mtimeMs, size: st.size, sha256: file.sha256 })
         }
 
+        if (abort.signal.aborted || removeDepth > 0) return null
         const ready = await verifyInstalledFiles()
+        if (abort.signal.aborted || removeDepth > 0) return null
         if (!ready) throw new Error(VERIFY_ERROR)
         status = 'ready'
         bytesDone = spec.totalBytes
@@ -447,11 +535,18 @@ export function createVoxtralProvisioner(overrides: Partial<VoxtralProvisionerDe
         deps.log.info('[voxtral] download verified and ready', { bytes: spec.totalBytes })
         return ready
       } catch (err) {
+        if (abort.signal.aborted && (removeDepth > 0 || isUserRemoved())) {
+          status = 'idle'
+          bytesDone = 0
+          lastError = undefined
+          return null
+        }
         status = 'error'
         lastError = voxtralUserError(err)
         deps.log.warn('[voxtral] download failed:', lastError)
         throw new Error(lastError)
       } finally {
+        if (stopDownload === abort) stopDownload = null
         inflight = null
       }
     })
@@ -461,17 +556,27 @@ export function createVoxtralProvisioner(overrides: Partial<VoxtralProvisionerDe
   }
 
   const remove = async (): Promise<void> => {
-    if (inflight) {
-      await inflight.catch(() => undefined)
+    removeDepth += 1
+    try {
+      await fsp.mkdir(deps.rootDir(), { recursive: true })
+      await fsp.writeFile(markerPath(), `${Date.now()}\n`, { encoding: 'utf8', mode: 0o600 })
+      if (stopDownload) {
+        stopDownload.abort(new Error('cancelled'))
+      }
+      if (inflight) {
+        await inflight.catch(() => undefined)
+      }
+      verifiedHashCache.clear()
+      await fsp.rm(modelDir(), { recursive: true, force: true })
+      await fsp.mkdir(deps.rootDir(), { recursive: true })
+      await fsp.writeFile(markerPath(), `${Date.now()}\n`, { encoding: 'utf8', mode: 0o600 })
+      status = 'idle'
+      bytesDone = 0
+      lastError = undefined
+      deps.log.info('[voxtral] model removed by user')
+    } finally {
+      removeDepth -= 1
     }
-    verifiedHashCache.clear()
-    rmSync(modelDir(), { recursive: true, force: true })
-    mkdirSync(deps.rootDir(), { recursive: true })
-    writeFileSync(markerPath(), `${Date.now()}\n`, { encoding: 'utf8', mode: 0o600 })
-    status = 'idle'
-    bytesDone = 0
-    lastError = undefined
-    deps.log.info('[voxtral] model removed by user')
   }
 
   const canRunNow = async (): Promise<InstalledVoxtralFiles | null> => {
@@ -500,8 +605,7 @@ export function buildVoxtralTranscribePayload(
   messages: Array<{
     role: 'user'
     content: Array<
-      | { type: 'text'; text: string }
-      | { type: 'input_audio'; input_audio: { data: string; format: 'wav' } }
+      { type: 'text'; text: string } | { type: 'input_audio'; input_audio: { data: string; format: 'wav' } }
     >
   }>
 } {
@@ -509,9 +613,10 @@ export function buildVoxtralTranscribePayload(
   if (!cleaned || cleaned.length > MAX_VOXTRAL_WAV_BASE64_BYTES) {
     throw new Error('Voxtral audio chunk is empty or exceeds the 25 MB limit.')
   }
-  const langHint = typeof language === 'string' && language.trim() && language.trim().toLowerCase() !== 'auto'
-    ? ` Language: ${language.trim()}.`
-    : ''
+  const langHint =
+    typeof language === 'string' && language.trim() && language.trim().toLowerCase() !== 'auto'
+      ? ` Language: ${language.trim()}.`
+      : ''
   return {
     model: VOXTRAL_REALTIME_4B_SPEC.gguf.filename,
     temperature: 0,

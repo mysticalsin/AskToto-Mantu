@@ -3,8 +3,10 @@ import { ExternalPreBriefPayloadSchema, type ExternalPreBriefPayload } from '@sh
 import type { CalendarEvent, Settings } from '@shared/ipc'
 import type { CoachMeetingContext } from '@shared/live-coach/meeting-context'
 import type { ExternalMeetingInfo } from '@shared/mantu-domains'
+import type { AutoFilingRule, RecapTemplate, VoiceMemoRecord } from '@shared/meeting-workflows'
+import { MONID_PREBRIEF_TIMEOUT_MS, type MonidMeetingPrepResult } from '@shared/monid-prep'
 import { readAliasMap } from '../brain/corrections'
-import { readConfidentialMeetings } from '../brain/publish'
+import { readConfidentialMeetingsMemo } from '../brain/confidential-memo'
 import { loadAccount, loadDeal, loadEntitySlugs, loadPerson } from '../brain/store'
 import { orgOfAddress } from '../calendar'
 import {
@@ -13,9 +15,25 @@ import {
   type CoachContextLibrary,
   type CoachContextQuery
 } from '../features/live-coach/meeting-context'
+import { resolveAutoFiling } from '../features/meetings/meeting-auto-filer'
+import { BUILT_IN_RECAP_TEMPLATES, matchRecapTemplate } from '../features/meetings/recap-templates'
 import { getPublishedSettingsObservation } from '../settings-observation'
 
 export const EXTERNAL_PREBRIEF_TIMEOUT_MS = 1_500
+
+export type ExternalPreBriefEnricher = (
+  ev: CalendarEvent,
+  externalInfo: ExternalMeetingInfo,
+  company: string,
+  signal: AbortSignal
+) => Promise<MonidMeetingPrepResult | null>
+
+let registeredEnricher: ExternalPreBriefEnricher | null = null
+
+/** Registers an opt-in Monid enricher for T-10m external pre-briefs. Null keeps pre-brief strictly on-device. */
+export function setExternalPreBriefEnricher(enricher: ExternalPreBriefEnricher | null): void {
+  registeredEnricher = enricher
+}
 
 const MAX_ACCOUNTS = 200
 const MAX_PEOPLE = 8
@@ -29,8 +47,12 @@ const PUBLIC_EMAIL_DOMAINS = new Set([
   'yahoo.com',
   'icloud.com',
   'me.com',
-  'msn.com'
+  'mac.com',
+  'msn.com',
+  'proton.me',
+  'protonmail.com'
 ])
+const MULTI_PART_SECOND_LEVEL = new Set(['co', 'com', 'org', 'net', 'gov', 'ac', 'edu'])
 
 export type ExternalPreBriefContextLoader = (
   ev: CalendarEvent,
@@ -61,28 +83,36 @@ function readAccountAliases(settings: Settings): Map<string, string> {
 }
 
 function domainToLabel(domain: string): string {
-  const parts = domain.toLowerCase().split('.').filter(Boolean)
+  const parts = domain
+    .trim()
+    .toLowerCase()
+    .split('.')
+    .map((p) => p.trim())
+    .filter(Boolean)
   if (parts.length === 0) return ''
-  // Pick the registrable org label (second-to-last label for multi-part domains like mail.acme.com -> acme).
-  const candidate = parts.length >= 2 ? parts[parts.length - 2] : parts[0]
+  // Pick the registrable org label (handles multi-part ccTLDs like barclays.co.uk -> barclays).
+  const candidate =
+    parts.length >= 3 && parts[parts.length - 1].length === 2 && MULTI_PART_SECOND_LEVEL.has(parts[parts.length - 2])
+      ? parts[parts.length - 3]
+      : parts.length >= 2
+        ? parts[parts.length - 2]
+        : parts[0]
   if (!candidate) return ''
   return candidate
-    .split(/[-_]+/)
+    .split(/[-_\s]+/)
     .filter(Boolean)
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(' ')
 }
 
 function inferCompanyName(ev: CalendarEvent, externalInfo: ExternalMeetingInfo): string {
-  const nonPublicDomain = externalInfo.externalDomains.find((d) => !PUBLIC_EMAIL_DOMAINS.has(d))
+  const nonPublicDomain = externalInfo.externalDomains.find((d) => {
+    const cleanDomain = d.trim().toLowerCase()
+    return cleanDomain.length > 0 && !PUBLIC_EMAIL_DOMAINS.has(cleanDomain)
+  })
   if (nonPublicDomain) {
-    const label = domainToLabel(nonPublicDomain)
-    if (label) return clip(label, 80)
-  }
-  const firstDomain = externalInfo.externalDomains[0]
-  if (firstDomain) {
-    const label = domainToLabel(firstDomain)
-    if (label) return clip(label, 80)
+    const label = clip(domainToLabel(nonPublicDomain), 80)
+    if (label) return label
   }
   const subject = ev.subject.trim()
   return subject ? clip(subject, 80) : 'External contact'
@@ -115,7 +145,7 @@ export async function loadExternalPreBriefContext(
     domains: externalInfo.externalDomains,
     ownDomains: [...ownDomains]
   }
-  const hiddenFiles = await readConfidentialMeetings(settings).catch(() => new Set<string>())
+  const hiddenFiles = await readConfidentialMeetingsMemo(settings).catch(() => new Set<string>())
   const library: CoachContextLibrary = {
     accounts: loaded.map((account) => ({
       id: account.id,
@@ -174,7 +204,9 @@ async function runWithTimeout(
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     return await Promise.race([
-      Promise.resolve().then(() => loader(ev, externalInfo)),
+      Promise.resolve()
+        .then(() => loader(ev, externalInfo))
+        .catch((): CoachMeetingContext => ({ kind: 'unavailable' })),
       new Promise<CoachMeetingContext>((resolve) => {
         timer = setTimeout(() => resolve({ kind: 'unavailable' }), timeoutMs)
       })
@@ -190,20 +222,89 @@ function normalizedName(name: string): string {
   return name.trim().replace(/\s+/g, ' ').toLowerCase()
 }
 
+export interface ExternalPreBriefEnrichment {
+  templates?: readonly RecapTemplate[]
+  filingRules?: readonly AutoFilingRule[]
+  memos?: readonly VoiceMemoRecord[]
+  enricher?: ExternalPreBriefEnricher | null
+}
+
+async function runEnricherWithTimeout(
+  enricher: ExternalPreBriefEnricher,
+  ev: CalendarEvent,
+  externalInfo: ExternalMeetingInfo,
+  company: string,
+  timeoutMs: number
+): Promise<MonidMeetingPrepResult | null> {
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      Promise.resolve()
+        .then(() => enricher(ev, externalInfo, company, controller.signal))
+        .catch(() => null),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => {
+          controller.abort()
+          resolve(null)
+        }, timeoutMs)
+      })
+    ])
+  } catch {
+    return null
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
+function matchRelevantMemos(
+  memos: readonly VoiceMemoRecord[] | undefined,
+  company: string,
+  attendeeNames: readonly string[],
+  subject: string
+): Array<{ id: string; title: string; snippet: string }> {
+  if (!memos || memos.length === 0) return []
+  const needles = [company, ...attendeeNames, subject].map((s) => s.trim().toLowerCase()).filter((s) => s.length >= 3)
+  if (needles.length === 0) return []
+  const hits: Array<{ id: string; title: string; snippet: string }> = []
+  for (const memo of memos) {
+    const hay = `${memo.title} ${memo.transcript} ${memo.tags.join(' ')}`.toLowerCase()
+    if (needles.some((needle) => hay.includes(needle))) {
+      hits.push({
+        id: clip(memo.id, 120),
+        title: clip(memo.title || 'Voice note', 120),
+        snippet: clip(memo.transcript, 160)
+      })
+      if (hits.length >= 2) break
+    }
+  }
+  return hits
+}
+
 /**
- * Builds the 5-minute external pre-meeting recap payload from calendar attendees and on-device Brain context.
+ * Builds the 10-minute external pre-meeting recap payload from calendar attendees, on-device Brain context,
+ * matched recap template, auto-filing target, and relevant voice memos.
  * Never throws and never blocks past `EXTERNAL_PREBRIEF_TIMEOUT_MS`.
  */
 export async function buildExternalPreBrief(
   ev: CalendarEvent,
   externalInfo: ExternalMeetingInfo,
   loadContext: ExternalPreBriefContextLoader,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  enrichmentOrEnricher?: ExternalPreBriefEnrichment | ExternalPreBriefEnricher | null
 ): Promise<ExternalPreBriefPayload> {
+  const enrichment: ExternalPreBriefEnrichment | undefined =
+    typeof enrichmentOrEnricher === 'function' || enrichmentOrEnricher === null
+      ? { enricher: enrichmentOrEnricher }
+      : enrichmentOrEnricher
+  const enricher = enrichment?.enricher !== undefined ? enrichment.enricher : registeredEnricher
   const ctx = await runWithTimeout(loadContext, ev, externalInfo, EXTERNAL_PREBRIEF_TIMEOUT_MS)
 
+  const safeNowMs = Number.isFinite(nowMs) ? nowMs : Date.now()
   const startMs = Date.parse(ev.start)
-  const minutesUntil = Number.isFinite(startMs) ? Math.max(0, Math.min(60, Math.round((startMs - nowMs) / 60_000))) : 5
+  const minutesUntil = Number.isFinite(startMs)
+    ? Math.max(0, Math.min(60, Math.round((startMs - safeNowMs) / 60_000)))
+    : 10
 
   const roleByName = new Map<string, string>()
   if (ctx.kind === 'ready') {
@@ -214,14 +315,65 @@ export async function buildExternalPreBrief(
     }
   }
 
-  const company =
-    ctx.kind === 'ready' || ctx.kind === 'none' ? clip(ctx.company, 120) : inferCompanyName(ev, externalInfo)
+  const ctxCompany = ctx.kind === 'ready' || ctx.kind === 'none' ? clip(ctx.company, 120) : ''
+  const baseCompany = ctxCompany || inferCompanyName(ev, externalInfo)
 
-  const attendees = externalInfo.externalAttendees.slice(0, 12).map((attendee) => ({
-    name: clip(attendee.name, 120),
-    role: roleByName.get(normalizedName(attendee.name)) ?? null,
-    domain: clip(attendee.domain, 120)
-  }))
+  const monid =
+    enricher && externalInfo.externalAttendees.length > 0
+      ? await runEnricherWithTimeout(enricher, ev, externalInfo, baseCompany, MONID_PREBRIEF_TIMEOUT_MS)
+      : null
+
+  const company = monid?.company?.name?.trim() ? clip(monid.company.name, 120) : baseCompany
+
+  const monidByName = new Map<string, MonidMeetingPrepResult['people'][number]>()
+  if (monid) {
+    for (const p of monid.people) {
+      if (p.name) monidByName.set(normalizedName(p.name), p)
+    }
+  }
+
+  const attendees = externalInfo.externalAttendees
+    .slice(0, 12)
+    .map((attendee) => {
+      const domain = clip(attendee.domain, 120)
+      if (!domain) return null
+      const m = monidByName.get(normalizedName(attendee.name)) ?? null
+      const localRole = roleByName.get(normalizedName(attendee.name)) ?? null
+      const bestRole = localRole ?? (m?.title?.trim() ? clip(m.title, 120) : null)
+      const pastEntry = m?.pastRoles?.[0]
+      const pastLabel = pastEntry
+        ? [pastEntry.title, pastEntry.company ? `at ${pastEntry.company}` : ''].filter(Boolean).join(' ')
+        : ''
+      const past = pastLabel ? clip(pastLabel, 180) : null
+      return {
+        name: clip(m?.name?.trim() || attendee.name, 120) || 'Attendee',
+        role: bestRole,
+        domain,
+        ...(m?.headline ? { headline: clip(m.headline, 240) } : {}),
+        ...(m?.seniority ? { seniority: clip(m.seniority, 80) } : {}),
+        ...(m?.linkedinUrl ? { linkedinUrl: clip(m.linkedinUrl, 300) } : {}),
+        ...(past ? { pastRole: past } : {})
+      }
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null)
+
+  const formattedCompanySize =
+    monid?.company && typeof monid.company.employeeCount === 'number' && monid.company.employeeCount > 0
+      ? clip(`${monid.company.employeeCount.toLocaleString('en-US')} employees`, 60)
+      : monid?.company?.companySize
+        ? clip(monid.company.companySize, 60)
+        : null
+
+  const companySnapshot = monid?.company
+    ? {
+        industry: monid.company.industry ? clip(monid.company.industry, 120) : null,
+        companySize: formattedCompanySize,
+        headquarters: monid.company.headquarters ? clip(monid.company.headquarters, 140) : null,
+        linkedinUrl: monid.company.linkedinUrl ? clip(monid.company.linkedinUrl, 300) : null,
+        techStack: monid.company.techStack.slice(0, 6).map((t) => clip(t, 60)),
+        latestPost: monid.company.recentPosts[0]?.text ? clip(monid.company.recentPosts[0].text, 240) : null
+      }
+    : null
 
   const deals =
     ctx.kind === 'ready'
@@ -241,21 +393,59 @@ export async function buildExternalPreBrief(
     : null
 
   const win = ctx.kind === 'ready' && ctx.wins[0]?.text ? clip(ctx.wins[0].text, 240) : null
-  const hasHistory = deals.length > 0 || lastMeeting !== null || win !== null || ctx.kind === 'ready'
+  const matchedTemplate = matchRecapTemplate(ev.subject || '', enrichment?.templates ?? BUILT_IN_RECAP_TEMPLATES)
+  const suggestedTemplate = matchedTemplate
+    ? { id: clip(matchedTemplate.id, 80), name: clip(matchedTemplate.name, 80) }
+    : null
+  const filed =
+    enrichment?.filingRules && enrichment.filingRules.length > 0
+      ? resolveAutoFiling(
+          {
+            title: ev.subject || '',
+            attendees: attendees.map((a) => a.name),
+            companies: [company]
+          },
+          enrichment.filingRules
+        )
+      : null
+  const filingTarget = filed?.targetFolder ? clip(filed.targetFolder, 120) : null
+  const recentMemos = matchRelevantMemos(
+    enrichment?.memos,
+    company,
+    attendees.map((a) => a.name),
+    ev.subject || ''
+  )
+  const hasHistory =
+    deals.length > 0 ||
+    lastMeeting !== null ||
+    win !== null ||
+    recentMemos.length > 0 ||
+    companySnapshot !== null ||
+    ctx.kind === 'ready'
   const fallbackLine = hasHistory ? null : clip(`First tracked meeting with ${company}`, 180)
 
+  const fallbackDate = new Date(safeNowMs + 10 * 60_000)
+  const fallbackIso = Number.isFinite(fallbackDate.getTime()) ? fallbackDate.toISOString() : new Date().toISOString()
+
   return ExternalPreBriefPayloadSchema.parse({
-    meetingKey: clip(`${ev.subject}@${ev.start}`, 300),
-    subject: clip(ev.subject || 'Upcoming meeting', 240),
-    startIso: clip(ev.start || new Date(nowMs + 5 * 60_000).toISOString(), 64),
+    meetingKey: clip(`${ev.subject}@${ev.start}`, 300) || '@',
+    subject: clip(ev.subject.trim() || 'Upcoming meeting', 240),
+    startIso: clip(ev.start.trim() || fallbackIso, 64),
     minutesUntil,
     company,
-    externalDomains: externalInfo.externalDomains.slice(0, 20).map((d) => clip(d, 120)),
+    externalDomains: externalInfo.externalDomains
+      .slice(0, 20)
+      .map((d) => clip(d, 120))
+      .filter(Boolean),
     attendees,
     deals,
     lastMeeting,
     win,
-    fallbackLine
+    fallbackLine,
+    suggestedTemplate,
+    filingTarget,
+    recentMemos,
+    ...(companySnapshot ? { companySnapshot } : {})
   })
 }
 

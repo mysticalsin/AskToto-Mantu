@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import type { DashboardData, MeetingFeedRow } from '../types/data'
 import { bandColor, bandLabel } from '../lib/format'
@@ -28,9 +28,10 @@ function humanizeDate(dateStr: string): string {
  * The meeting feed the dashboard never had: every ingested meeting, newest first, with a thin
  * cadence strip on top. Outer container/scroll pattern copied from StatsView for visual consistency.
  */
-export function MeetingsView({ data }: Props) {
+export const MeetingsView = memo(function MeetingsView({ data }: Props) {
   const { map: callTypes, refresh } = useCallTypes()
   const [onlyNeeding, setOnlyNeeding] = useState(false)
+  const now = Math.floor(Date.now() / 60_000) * 60_000
   const location = useLocation()
   const [searchParams] = useSearchParams()
   const stateHighlight =
@@ -42,24 +43,45 @@ export function MeetingsView({ data }: Props) {
     () => data.meetings_feed.filter((m) => meetingHasContent(m)),
     [data.meetings_feed]
   )
-  const meetings = onlyNeeding
-    ? withContent.filter((m) => m.file && callTypes[m.file]?.needsClassification)
-    : withContent
+  const meetings = useMemo(
+    () => (onlyNeeding ? withContent.filter((m) => m.file && callTypes[m.file]?.needsClassification) : withContent),
+    [onlyNeeding, withContent, callTypes],
+  )
+
+  const handleToggleNeeding = useCallback(() => setOnlyNeeding((v) => !v), [])
+  const handleRefresh = useCallback(() => {
+    void refresh()
+  }, [refresh])
 
   // meetingsPerWeek only reads `.date` — pass the minimal shape rather than the full feed row so this
   // stays structurally valid regardless of how MeetingFeedRow's other fields evolve.
   const density = useMemo(
-    () => meetingsPerWeek(meetings.map((m) => ({ date: m.date })), Date.now(), 12),
-    [meetings],
+    () => meetingsPerWeek(meetings.map((m) => ({ date: m.date })), now, 12),
+    [meetings, now],
   )
   const maxCount = Math.max(0, ...density.buckets.map((b) => b.count))
 
   // Real account node ids from the same graph the Relationships tab renders — an account badge only
   // becomes a link when a matching node genuinely exists, otherwise it stays the plain text it is today.
-  const accountNodeIds = useMemo(
-    () => new Set(data.account_graph.nodes.filter((n) => n.type === 'account').map((n) => n.id)),
-    [data.account_graph.nodes],
-  )
+  const { accountNodeIds, accountNodeByKey } = useMemo(() => {
+    const ids = new Set<string>()
+    const byKey = new Map<string, string>()
+    for (const a of data.accounts) {
+      const id = `account:${a.slug}`
+      byKey.set(a.slug, id)
+      const ns = slug(a.name)
+      if (ns && !byKey.has(ns)) byKey.set(ns, id)
+    }
+    for (const n of data.account_graph.nodes) {
+      if (n.type !== 'account') continue
+      ids.add(n.id)
+      const bare = n.id.replace(/^account:/, '')
+      if (!byKey.has(bare)) byKey.set(bare, n.id)
+      const ls = slug(n.label)
+      if (ls && !byKey.has(ls)) byKey.set(ls, n.id)
+    }
+    return { accountNodeIds: ids, accountNodeByKey: byKey }
+  }, [data.account_graph.nodes, data.accounts])
   const needing = useMemo(() => needingRows(callTypes), [callTypes])
 
   if (withContent.length === 0 && needing.length === 0) {
@@ -85,8 +107,8 @@ export function MeetingsView({ data }: Props) {
       <NeedsCallType
         callTypes={callTypes}
         onlyNeeding={onlyNeeding}
-        onToggle={() => setOnlyNeeding((v) => !v)}
-        onChanged={() => void refresh()}
+        onToggle={handleToggleNeeding}
+        onChanged={handleRefresh}
       />
 
       {withContent.length > 0 && (
@@ -139,9 +161,10 @@ export function MeetingsView({ data }: Props) {
               key={m.slug}
               meeting={m}
               accountNodeIds={accountNodeIds}
+              accountNodeByKey={accountNodeByKey}
               callTypes={callTypes}
               highlighted={highlightSlug === m.slug}
-              onChanged={() => void refresh()}
+              onChanged={handleRefresh}
             />
           ))
         )}
@@ -149,17 +172,19 @@ export function MeetingsView({ data }: Props) {
       )}
     </div>
   )
-}
+})
 
-function MeetingRow({
+const MeetingRow = memo(function MeetingRow({
   meeting,
   accountNodeIds,
+  accountNodeByKey,
   callTypes,
   highlighted,
   onChanged
 }: {
   meeting: MeetingFeedRow
   accountNodeIds: Set<string>
+  accountNodeByKey: Map<string, string>
   callTypes: CallTypeListResult
   highlighted?: boolean
   onChanged: () => void
@@ -182,7 +207,8 @@ function MeetingRow({
   const hasSentiment = meeting.sentiment != null
   // Deep-link contract: `account:<slug>` matches the id convention minted at ingest (ingest.ts) and
   // carried through unchanged in account_graph.nodes — only link when that exact node exists.
-  const accountNodeId = meeting.account ? `account:${slug(meeting.account)}` : null
+  const accountKey = meeting.account ? slug(meeting.account) : null
+  const accountNodeId = accountKey ? (accountNodeByKey.get(accountKey) ?? `account:${accountKey}`) : null
   const accountIsLinkable = accountNodeId !== null && accountNodeIds.has(accountNodeId)
   const accountBadgeClass =
     'max-w-[140px] flex-shrink-0 truncate rounded-full bg-white/5 px-2 py-0.5 text-[10px] font-medium text-white/60'
@@ -190,7 +216,7 @@ function MeetingRow({
     <div
       ref={rowRef}
       data-highlighted={highlighted ? 'true' : undefined}
-      className={`meeting-row flex items-center gap-3 rounded-lg border px-4 py-3 ${
+      className={`meeting-row flex flex-wrap items-center gap-3 rounded-lg border px-4 py-3 ${
         highlighted
           ? 'border-mantu bg-mantu/10 ring-1 ring-mantu/40'
           : 'border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)]'
@@ -202,7 +228,7 @@ function MeetingRow({
         title={hasSentiment ? bandLabel[meeting.sentiment] : 'No sentiment recorded'}
       />
       <span className="flex-shrink-0 whitespace-nowrap text-xs text-white/40">{humanizeDate(meeting.date)}</span>
-      <span className="min-w-0 flex-1 truncate text-sm text-white/85">{meeting.title24}</span>
+      <span className="min-w-[180px] flex-1 truncate text-sm text-white/85">{meeting.title24}</span>
       {meeting.account && accountIsLinkable && (
         <Link
           to={`/graph?focus=${accountNodeId}`}
@@ -230,4 +256,4 @@ function MeetingRow({
       )}
     </div>
   )
-}
+})

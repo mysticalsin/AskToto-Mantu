@@ -18,7 +18,13 @@ export const LIVE_COACH_FEATURE = defineSettingsFeature({
     // Extra https feeds of publishers the person trusts, read for headlines that name the company.
     companyIntelFeeds: z.array(z.string().url().max(300).startsWith('https://')).max(20).default([]),
     // A contact address the SEC asks of every automated reader. Set by the company; empty keeps the SEC source quiet.
-    companyIntelContact: z.string().max(120).default('')
+    companyIntelContact: z.string().max(120).default(''),
+    // Opt-in Monid.ai 360 meeting prep (LinkedIn + company firmographics). Off until explicitly enabled.
+    monidPrepEnabled: z.boolean().default(false),
+    // Opt-in automatic sync of Monid 360 work-context snapshots into Metis Brain Foundation and optional Obsidian vault.
+    monidAutoSecondBrain: z.boolean().default(false),
+    // Optional Obsidian Second Brain vault path for meeting-prep Markdown exports (00_Inbox/from-metis/meeting-prep/).
+    monidVaultSyncFolder: z.string().max(400).default('')
   }
 })
 
@@ -28,5 +34,8 @@ export const LIVE_COACH_SETTINGS_DEFAULTS = {
   liveCoachSources: {} as Record<string, boolean>,
   companyIntelSources: {} as Record<string, boolean>,
   companyIntelFeeds: [] as string[],
-  companyIntelContact: ''
+  companyIntelContact: '',
+  monidPrepEnabled: false,
+  monidAutoSecondBrain: false,
+  monidVaultSyncFolder: ''
 }

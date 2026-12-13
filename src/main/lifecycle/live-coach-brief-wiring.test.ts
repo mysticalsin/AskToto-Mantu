@@ -27,7 +27,7 @@ vi.mock('../logger', () => ({ auditLog: vi.fn(), mainLog: { error: vi.fn(), warn
 vi.mock('../secrets', () => ({ encryptSecret: (plain: string) => Buffer.from(plain), decryptSecret: String }))
 vi.mock('../auth', () => ({ authStatus: () => ({ signedIn: true, email: mocks.email() }) }))
 vi.mock('../brain/recall-status', () => ({ brainRecallStatus: mocks.recallStatus }))
-vi.mock('../brain/publish', () => ({ readConfidentialMeetings: mocks.confidential }))
+vi.mock('../brain/confidential-memo', () => ({ readConfidentialMeetingsMemo: mocks.confidential }))
 vi.mock('../brain/store', () => ({
   loadAccount: vi.fn(),
   loadDeal: mocks.loadDeal,

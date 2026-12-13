@@ -84,10 +84,13 @@ record of decisions and actions, imported recordings, exports, and the calendar 
   auto-join setting. Agenda Join stays a link the user clicks.
 - **MEETINGS-FR-23**: After a Teams meeting, speaker names from the Teams transcript MAY be added when the account can
   read it; any failure leaves the saved meeting unchanged.
-- **MEETINGS-FR-25**: The Teams chat notice MUST ask for consent (reply "no" to object, in English and French). While
-  Listen runs, Métis MUST read that chat (Chat.Read, else ChatMessage.Read) every 10 s for replies sent since the question; a refusal from
-  another participant stops Listen, shows a line, and posts that recording stopped. Message content is never logged
-  or kept. When the chat cannot be read (no token, or Graph refuses), Métis says once that it cannot read objections and keeps recording.
+- **MEETINGS-FR-25**: The Teams chat notice MUST ask for consent (reply "I do not consent" to object, in English plus
+  the user's language). While Listen runs, Métis MUST read that chat (Chat.Read, else ChatMessage.Read) every 3 s for
+  replies sent since the question, including on a later Listen in the same meeting, after a restart, or when the
+  presence service announced Métis; a refusal from another participant stops Listen, shows a line, and posts that
+  recording stopped. The user's own replies, system events and deleted messages never count. Message content is never
+  logged or kept. When the chat cannot be read (no token, or Graph refuses), Métis says once that it cannot read
+  objections and keeps recording.
 
 ## Acceptance criteria
 
@@ -111,8 +114,8 @@ record of decisions and actions, imported recordings, exports, and the calendar 
 | MEETINGS-AC-17 | Source tree | Contract check runs | No Teams calling/join API, no auto-join key; Join is a user-click link | test `src/main/teams-auto-join-disposition.contract.test.ts` |
 | MEETINGS-AC-19 | macOS, Apple Calendar permission granted | User confirms "Add to calendar" | Event is reported created only after readback matches | by hand |
 | MEETINGS-AC-23 | Chat notice on, no current Teams meeting found | Listen starts | The log names the cause (`calendar:no_token`, `calendar:http_<status>`, `calendar:error`, `calendar:no_current` with row counts, `chat:unresolved`), counts only, no link or subject | test `src/main/teams-meeting-notice.test.ts` |
-| MEETINGS-AC-24 | Chat replies such as "non", "Je refuse", "stop recording", "no problem", "oui" | Each is checked | The refusals match; agreement and unrelated text do not; own replies and older ones are ignored | test `src/main/teams-chat-consent.test.ts` |
-| MEETINGS-AC-25 | Listen running, consent asked in the meeting chat | Another participant replies "Non, je refuse" | Listen stops, the overlay says why, the chat is told; when the chat cannot be read (no token or 403) one line says objections cannot be read | test `src/main/teams-chat-consent.test.ts` |
+| MEETINGS-AC-24 | Chat replies such as "Je ne consens pas", "I do not consent", "ok pour moi" | Each is checked | The refusals match; unrelated text does not; own replies, system events, deleted and older ones are ignored | test `src/main/teams-meeting-notice.test.ts` |
+| MEETINGS-AC-25 | Listen running, consent asked in the meeting chat | Another participant replies "Je ne consens pas" | Listen stops, the overlay says why, the chat is told; a second Listen in the same meeting still reads the chat; ChatMessage.Read is used when Chat.Read is missing; when the chat cannot be read (no token or 403) one line says objections cannot be read | test `src/main/teams-meeting-notice.test.ts` |
 
 ## Out of scope
 

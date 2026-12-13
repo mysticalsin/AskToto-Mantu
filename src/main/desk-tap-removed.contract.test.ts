@@ -4,9 +4,6 @@
  *
  * MQA-083, MQA-084 and MQA-158 were defects in that control. Their regression is this file: the
  * control cannot come back. MQA-082's hide toggle stays in app-audit-fixes.contract.test.ts.
- *
- * The protected worklet suite still imports the onset helper, so that helper and its worklet string
- * stay on disk. No app entry point may import them.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
@@ -21,10 +18,9 @@ const root = join(__dirname, '../..')
 const renderer = join(root, 'src/renderer/src')
 const TAP_DIR = join(root, 'src/renderer/src/lib/tap')
 const MENTION = /tapControl|TapControlCard|TapCalibration|startTapControl|useTapControl|Desk Tap Control/
-const migrationRel = relative(
-  root,
-  readModuleSource(join(root, 'src/shared'), './settings-migrations').path
-).split(sep).join('/')
+const migrationRel = relative(root, readModuleSource(join(root, 'src/shared'), './settings-migrations').path)
+  .split(sep)
+  .join('/')
 
 function isSettingsMigration(file: string): boolean {
   return file === migrationRel
@@ -225,7 +221,11 @@ describe('Desk Tap Control cannot start', () => {
     './lib/tap/calibrate',
     './lib/tap/classify',
     './lib/tap/features',
-    './lib/tap/tap-profile'
+    './lib/tap/tap-profile',
+    './lib/tap/tap-worklet-src',
+    './lib/tap/gates',
+    './lib/tap/onset',
+    './lib/tap/fft'
   ]
 
   it('the card, the calibration entry, and the capture runtime do not resolve', () => {
@@ -249,10 +249,7 @@ describe('Desk Tap Control cannot start', () => {
     expect(preload).not.toMatch(/registerProcessor\('tap-worklet'|new AudioWorkletNode/)
   })
 
-  it('the protected worklet helper stays, and the app shell does not import it', () => {
-    for (const specifier of ['./lib/tap/tap-worklet-src', './lib/tap/gates', './lib/tap/onset', './lib/tap/fft']) {
-      expect(readModuleSource(renderer, specifier).text.length, specifier).toBeGreaterThan(0)
-    }
+  it('the app shell does not import or reference any tap module', () => {
     const app = readModuleSource(renderer, './App').text
     const settings = readModuleSource(renderer, './features/settings/SettingsRoot').text
     const audio = readModuleSource(renderer, './features/settings/AudioTab').text

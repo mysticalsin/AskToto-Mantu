@@ -22,10 +22,12 @@ import {
 } from 'lucide-react'
 import type { HotkeyAction, PublicSettings, ShortcutFailure } from '@shared/ipc'
 import { DEFAULT_SHORTCUTS, HOTKEY_ACTIONS } from '@shared/ipc'
+import { adaptAcceleratorForPlatform } from '@shared/accelerator'
 import { DEFAULT_DICTATION_SETTINGS } from '@shared/dictation-options'
 import { DEFAULT_VOICE_ACTIONS_SETTINGS } from '@shared/voice-actions-settings'
-import { displayAccelerator, isWindows } from '../../lib/keys'
+import { deviceOsLabel, displayAccelerator, isMac, isWindows } from '../../lib/keys'
 import { SHORTCUT_LABELS } from '../../lib/shortcut-labels'
+import { ManagedChip } from '../../ui/ManagedChip'
 import { ChordChips } from './HoldChordRecorder'
 
 type ShortcutGroup = 'General' | 'Window'
@@ -80,7 +82,7 @@ const LONE_MODIFIERS = new Set(['Control', 'Shift', 'Alt', 'Meta', 'OS', 'AltGra
  */
 export function keyEventToAccelerator(
   e: React.KeyboardEvent<HTMLInputElement>,
-  windows: boolean = isWindows
+  windows: boolean = !isMac
 ): string | null {
   const key = e.key
   if (LONE_MODIFIERS.has(key)) return null // lone modifier — not a complete combo
@@ -99,7 +101,10 @@ export function keyEventToAccelerator(
   // Must have at least one modifier — bare keys would conflict with typing
   if (parts.length === 0) return null
 
-  // Normalise the main key to Electron accelerator notation
+  // Normalise the main key to Electron accelerator notation.
+  // Prefer physical Key*/Digit* codes when Alt is held or e.key is non-alphanumeric so macOS Option+S ('ß') records 'Alt+S'.
+  const code = typeof e.code === 'string' ? e.code : ''
+  const codeMatch = /^(?:Key([A-Z])|Digit([0-9]))$/.exec(code)
   let main = key
   if (key === ' ') main = 'Space'
   else if (key === 'Enter') main = 'Return'
@@ -110,14 +115,35 @@ export function keyEventToAccelerator(
   else if (key === 'Escape') main = 'Escape'
   else if (key === 'Backspace') main = 'Backspace'
   else if (key === 'Delete') main = 'Delete'
+  else if (codeMatch && (e.altKey || !/^[a-zA-Z0-9]$/.test(key))) main = codeMatch[1] ?? codeMatch[2]
   else if (key.length === 1) main = key.toUpperCase() // A-Z, 0-9, punctuation
-  // Function keys (F1-F24), PageUp/PageDown, Home, End, Insert — pass through as-is
+  // Function keys (F1-F24), PageUp/PageDown, Home, End, Insert pass through as-is
 
   parts.push(main)
   return parts.join('+')
 }
 
-function KeyChips({ accelerator, id }: { accelerator: string; id?: string }): JSX.Element {
+export function splitDisplayAccelerator(display: string): string[] {
+  const trimmed = display.trim()
+  if (!trimmed) return []
+  if (trimmed === '+') return ['+']
+  if (/\+\s*\+$/.test(trimmed)) {
+    const prefix = trimmed.replace(/\+\s*\+$/, '')
+    const mods = prefix
+      ? prefix
+          .split('+')
+          .map((t) => t.trim())
+          .filter(Boolean)
+      : []
+    return [...mods, '+']
+  }
+  return trimmed
+    .split('+')
+    .map((t) => t.trim())
+    .filter(Boolean)
+}
+
+export function KeyChips({ accelerator, id }: { accelerator: string; id?: string }): JSX.Element {
   if (!accelerator) {
     return (
       <span id={id} className="text-[11px] text-[color:var(--cl-muted-foreground)]">
@@ -125,7 +151,7 @@ function KeyChips({ accelerator, id }: { accelerator: string; id?: string }): JS
       </span>
     )
   }
-  const parts = displayAccelerator(accelerator).split('+')
+  const parts = splitDisplayAccelerator(displayAccelerator(accelerator))
   return (
     <span id={id} className="flex flex-wrap items-center gap-0.5">
       {parts.map((part, i) => (
@@ -143,12 +169,14 @@ function KeyChips({ accelerator, id }: { accelerator: string; id?: string }): JS
 function KeyRecorder({
   value,
   label,
+  disabled = false,
   onChange
 }: {
   value: string
   // The action's name; the recorder is named by it ("Ask (global) shortcut") so a screen reader does not
   // announce only the key combination or the changing recording text.
   label: string
+  disabled?: boolean
   // Returns a conflict message to display inline (and block the change) or null once the accelerator
   // was accepted and committed.
   onChange: (v: string) => string | null
@@ -163,6 +191,14 @@ function KeyRecorder({
   // away. The input unmounts either way, so without this focus falls to <body> and a keyboard user restarts
   // from the top of a nine-tab Settings panel.
   const returnFocus = useRef(false)
+
+  useEffect(() => {
+    if (disabled && recording) {
+      setRecording(false)
+      setPreview(null)
+      setConflictMsg(null)
+    }
+  }, [disabled, recording])
 
   // Auto-focus the capture input when recording starts; hand focus back to the row's trigger when a
   // keypress ends it, so the keyboard user stays where they were.
@@ -231,6 +267,7 @@ function KeyRecorder({
           ref={inputRef}
           type="text"
           readOnly
+          data-shortcut-recorder="true"
           value={preview !== null ? displayAccelerator(preview) : 'Recording… press keys'}
           onBlur={onBlur}
           onKeyDown={onKeyDown}
@@ -253,10 +290,13 @@ function KeyRecorder({
     <button
       ref={triggerRef}
       type="button"
-      onClick={() => setRecording(true)}
+      disabled={disabled}
+      onClick={() => {
+        if (!disabled) setRecording(true)
+      }}
       aria-label={`Edit ${label} shortcut`}
       aria-describedby={chipsId}
-      className="no-drag cl-focus cl-input flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 px-2 py-1 text-left transition-colors hover:bg-white/[0.04]"
+      className="no-drag cl-focus cl-input flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 px-2 py-1 text-left transition-colors hover:bg-white/[0.04] disabled:cursor-not-allowed disabled:opacity-55"
     >
       <KeyChips accelerator={value} id={chipsId} />
       <Pencil size={12} aria-hidden="true" className="shrink-0 text-[color:var(--cl-muted-foreground)]" />
@@ -272,6 +312,7 @@ export function Shortcuts({
   patch: (p: Partial<PublicSettings>) => void
 }): JSX.Element {
   const user = settings.shortcuts ?? {}
+  const locked = settings.managedKeys?.includes('shortcuts') ?? false
   // Bindings main could NOT register globally (another app or the OS already owns the combo — Electron
   // fails silently, so without this the row looks bound but the key does nothing). Keyed on
   // settings.shortcuts rather than a manual refetch-after-save: patch() only updates settings once the
@@ -287,13 +328,26 @@ export function Shortcuts({
       cancelled = true
     }
   }, [settings.shortcuts])
-  // An action's currently-resolved binding — its own override, or the shipped default.
-  const resolvedShortcut = (a: HotkeyAction): string => user[a] ?? DEFAULT_SHORTCUTS[a] ?? ''
+  const hostPlatform: NodeJS.Platform = isWindows ? 'win32' : isMac ? 'darwin' : 'linux'
+  // An action's currently-resolved binding, adapted to the current device OS (Mac vs Windows/Linux).
+  const resolvedShortcut = (a: HotkeyAction): string =>
+    adaptAcceleratorForPlatform(user[a] ?? DEFAULT_SHORTCUTS[a] ?? '', hostPlatform)
+  const hasCustomShortcuts = HOTKEY_ACTIONS.some((a) => {
+    const current = resolvedShortcut(a)
+    const def = adaptAcceleratorForPlatform(DEFAULT_SHORTCUTS[a] ?? '', hostPlatform)
+    return current !== def
+  })
+  const resetAll = (): void => {
+    if (locked) return
+    setResetConflict(null)
+    patch({ shortcuts: {} })
+  }
   // Rebinding one action must never silently steal another's hotkey (Electron's registerShortcuts()
   // just rebinds duplicates to whichever registers last, with no error), so validate against every
   // other action's resolved binding before committing. Returns a conflict message to surface inline
   // (and blocks the save) instead of committing, or null once the value is safely persisted.
   const set = (action: HotkeyAction, value: string): string | null => {
+    if (locked) return null
     if (value) {
       const other = HOTKEY_ACTIONS.find((a) => a !== action && resolvedShortcut(a) === value)
       if (other) return `Already used by ${SHORTCUT_LABELS[other]}.`
@@ -304,6 +358,7 @@ export function Shortcuts({
   // Reset is a rebind to the default, so it goes through the same collision check and says so in the row.
   const [resetConflict, setResetConflict] = useState<{ action: HotkeyAction; message: string } | null>(null)
   const reset = (action: HotkeyAction): void => {
+    if (locked) return
     setResetConflict(null)
     const message = set(action, DEFAULT_SHORTCUTS[action] ?? '')
     if (message) setResetConflict({ action, message })
@@ -311,12 +366,33 @@ export function Shortcuts({
 
   const groups: ShortcutGroup[] = ['General', 'Window']
   const voice = settings.voiceActions ?? DEFAULT_VOICE_ACTIONS_SETTINGS
-  const chordKey = isWindows ? 'win' : 'mac'
+  const chordKey = isMac ? 'mac' : 'win'
   const dictationChord = (voice.dictation ?? DEFAULT_DICTATION_SETTINGS).chord[chordKey]
   const voiceChord = voice.holdChord[chordKey]
 
   return (
     <div className="flex flex-col gap-4">
+      {locked && (
+        <div className="flex items-center px-1">
+          <ManagedChip keys={settings.managedKeys} k="shortcuts" />
+        </div>
+      )}
+      {hasCustomShortcuts && (
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--cl-border)] bg-[var(--cl-card)]/60 px-3 py-2 text-[11px] text-[color:var(--cl-muted-foreground)]">
+          <span>
+            Keybinds adapted for{' '}
+            <strong className="font-medium text-[color:var(--cl-foreground)]">{deviceOsLabel}</strong>
+          </span>
+          <button
+            type="button"
+            disabled={locked}
+            onClick={resetAll}
+            className="no-drag cl-focus rounded-md px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)] hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Reset all to {deviceOsLabel} defaults
+          </button>
+        </div>
+      )}
       {failures.length > 0 && (
         <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--cl-destructive)]/30 bg-[var(--cl-destructive)]/5 px-3 py-2.5">
           <div className="flex items-start gap-1.5 text-[11px] leading-snug text-[color:var(--cl-destructive)]">
@@ -347,8 +423,9 @@ export function Shortcuts({
               {group}
             </div>
             {actions.map((action) => {
-              const current = user[action] ?? DEFAULT_SHORTCUTS[action] ?? ''
-              const isDefault = current === (DEFAULT_SHORTCUTS[action] ?? '')
+              const current = resolvedShortcut(action)
+              const defaultForOs = adaptAcceleratorForPlatform(DEFAULT_SHORTCUTS[action] ?? '', hostPlatform)
+              const isDefault = current === defaultForOs
               const Icon = SHORTCUT_ICONS[action]
               return (
                 <div key={action}>
@@ -361,6 +438,7 @@ export function Shortcuts({
                       <KeyRecorder
                         value={current}
                         label={SHORTCUT_LABELS[action]}
+                        disabled={locked}
                         onChange={(v) => {
                           setResetConflict(null)
                           return set(action, v)
@@ -368,16 +446,18 @@ export function Shortcuts({
                       />
                       <button
                         type="button"
+                        disabled={locked}
                         onClick={() => set(action, '')}
-                        className="no-drag cl-focus rounded-md px-2 py-1 text-[11px] text-[color:var(--cl-muted-foreground)] hover:bg-white/[0.06] hover:text-[color:var(--cl-foreground)]"
+                        className="no-drag cl-focus rounded-md px-2 py-1 text-[11px] text-[color:var(--cl-muted-foreground)] hover:bg-white/[0.06] hover:text-[color:var(--cl-foreground)] disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         Clear
                       </button>
                       {!isDefault && (
                         <button
                           type="button"
+                          disabled={locked}
                           onClick={() => reset(action)}
-                          className="no-drag cl-focus rounded-md px-2 py-1 text-[11px] text-[color:var(--cl-primary)] hover:bg-white/[0.06]"
+                          className="no-drag cl-focus rounded-md px-2 py-1 text-[11px] text-[color:var(--cl-primary)] hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           Reset
                         </button>
@@ -405,8 +485,10 @@ export function Shortcuts({
             Speak to Text (Dictation)
           </span>
           <div className="flex flex-1 items-center gap-2">
-            <ChordChips tokens={dictationChord} platform={isWindows ? 'win32' : 'darwin'} />
-            <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">Change it in Settings › Speech.</span>
+            <ChordChips tokens={dictationChord} platform={isMac ? 'darwin' : 'win32'} />
+            <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
+              Change it in Settings &gt; Speech &amp; Audio.
+            </span>
           </div>
         </div>
         {voice.enabled === true && (
@@ -416,8 +498,10 @@ export function Shortcuts({
               Voice actions
             </span>
             <div className="flex flex-1 items-center gap-2">
-              <ChordChips tokens={voiceChord} platform={isWindows ? 'win32' : 'darwin'} />
-              <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">Change it in Settings › Speech.</span>
+              <ChordChips tokens={voiceChord} platform={isMac ? 'darwin' : 'win32'} />
+              <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
+                Change it in Settings &gt; Speech &amp; Audio.
+              </span>
             </div>
           </div>
         )}

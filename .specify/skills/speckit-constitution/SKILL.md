@@ -1,6 +1,6 @@
 ---
-name: "speckit-constitution"
-description: "Create or update the project constitution from interactive or provided principle inputs."
+name: speckit-constitution
+description: "Create or amend the project constitution (.specify/memory/constitution.md) with explicit version bumps and sync checks. Use for governance principles. Don't use for feature specs (use speckit-specify) or architecture plans (use speckit-plan)."
 argument-hint: "Principles or values for the project constitution"
 compatibility: "Requires spec-kit project structure with .specify/ directory"
 metadata:
@@ -10,8 +10,20 @@ user-invocable: true
 disable-model-invocation: false
 ---
 
+# Speckit Constitution
 
-## User Input
+## When to use this skill
+
+- Create or amend the project constitution (.specify/memory/constitution.md) with explicit version bumps and sync checks. Use for governance principles.
+
+Do not use this skill for:
+- Writing a feature-level specification (use `speckit-specify`).
+- Designing a feature implementation plan (use `speckit-plan`).
+- Generating task breakdowns (use `speckit-tasks`).
+
+## How to use it
+
+### User Input
 
 ```text
 $ARGUMENTS
@@ -19,7 +31,7 @@ $ARGUMENTS
 
 You **MUST** consider the user input before proceeding (if not empty).
 
-## Scope Guard
+### Scope Guard
 
 This command's own work is limited to updating the project constitution itself. Dependent templates
 and commands read the constitution at runtime and are not modified here.
@@ -38,7 +50,7 @@ and commands read the constitution at runtime and are not modified here.
   as `/speckit-specify`, without invoking it.
 - If there are no non-governance intents, omit the `Next Actions` section.
 
-## Pre-Execution Checks
+### Pre-Execution Checks
 
 **Check for extension hooks (before constitution update)**:
 - Check if `.specify/extensions.yml` exists in the project root.
@@ -74,7 +86,7 @@ and commands read the constitution at runtime and are not modified here.
     After emitting the block above you MUST actually invoke the hook and wait for it to finish before continuing. Run it the same way you would run the command yourself in this agent/session (the invocation may differ from the literal `{command}` id shown above, e.g. a skills-mode agent runs it as `/skill:speckit-...` or `$speckit-...`). Emitting the block alone does not run the hook.
 - If no hooks are registered or `.specify/extensions.yml` does not exist, skip silently
 
-## Outline
+### Outline
 
 You are updating the project constitution at `.specify/memory/constitution.md`. The active
 constitution scaffold is resolved at command time from `constitution-template` through the Spec Kit
@@ -106,7 +118,7 @@ Follow this execution flow:
    - If version bump type ambiguous, propose reasoning before finalizing.
 
 3. Draft the updated constitution content using the resolved template as the required structure:
-   - Replace every placeholder with concrete text (no bracketed tokens left except intentionally retained template slots that the project has chosen not to define yet—explicitly justify any left).
+   - Replace every placeholder with concrete text (no bracketed tokens left except intentionally retained template slots that the project has chosen not to define yet - explicitly justify any left).
    - Preserve heading hierarchy and comments can be removed once replaced unless they still add clarifying guidance.
    - Ensure each Principle section: succinct name line, paragraph (or bullet list) capturing non‑negotiable rules, explicit rationale if not obvious.
    - Ensure Governance section lists amendment procedure, versioning policy, and compliance review expectations.
@@ -147,7 +159,9 @@ If critical info missing (e.g., ratification date truly unknown), insert `TODO(<
 
 Write only `.specify/memory/constitution.md`; do not create or modify template source files.
 
-## Post-Execution Checks
+## Decision tree / checklist
+
+### Post-Execution Checks
 
 **Check for extension hooks (after constitution update)**:
 Check if `.specify/extensions.yml` exists in the project root.

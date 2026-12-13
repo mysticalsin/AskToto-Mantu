@@ -12,7 +12,11 @@ const removedFiles = [
   'scripts/perf/electron-stub.mjs',
   'operator/scripts/build-css.mjs',
   'operator/scripts/seed-dev.mjs',
-  'scripts/qa/probe.mjs'
+  'scripts/qa/probe.mjs',
+  'src/main/application-catalog-view.ts',
+  'src/main/application-catalog.ts',
+  'src/main/application-discovery.ts',
+  'src/main/application-intents.ts'
 ]
 
 /**
@@ -20,10 +24,6 @@ const removedFiles = [
  * so nothing imports them and nothing in the file calls them.
  */
 const removedExports: Array<[string, string]> = [
-  ['src/main/application-intents.ts', 'ApplicationListIntent'],
-  ['src/main/application-intents.ts', 'ApplicationOpenIntent'],
-  ['src/main/application-intents.ts', 'ApplicationFocusIntent'],
-  ['src/main/application-intents.ts', 'ApplicationQuitIntent'],
   ['src/main/llm/openai.ts', 'resetOpenAICacheSupportForTests'],
   ['src/main/llm/openai.ts', 'markOpenAICacheUnsupportedForTests'],
   ['src/main/mode-skills.ts', 'setModeSkillsLockForTests'],
@@ -60,17 +60,13 @@ describe('dead-code-1 removed surface', () => {
     const stillExported: string[] = []
     for (const [rel, name] of removedExports) {
       const text = readText(rel)
-      const exported = new RegExp(
-        `export\\s+(?:async\\s+)?(?:function|const|class|type|interface)\\s+${name}\\b`
-      )
+      const exported = new RegExp(`export\\s+(?:async\\s+)?(?:function|const|class|type|interface)\\s+${name}\\b`)
       if (exported.test(text)) stillExported.push(`${rel}#${name}`)
     }
     expect(stillExported).toEqual([])
   })
 
   it('keeps the live neighbours of each removed export', () => {
-    const intents = readText('src/main/application-intents.ts')
-    expect(intents).toMatch(/export function parseApplicationIntent/)
     const skills = readText('src/main/mode-skills.ts')
     expect(skills).toMatch(/export function setModeSkillsRootForTests/)
     expect(skills).toMatch(/return modeSkillLock\(\)/)

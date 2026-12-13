@@ -2,7 +2,7 @@ import { measuredDurationMs, reviewDurationSeconds } from './meeting-duration'
 
 /** Same m:ss label Review already shows for a duration in seconds. */
 export function formatDurationSeconds(sec: number): string {
-  const whole = Math.max(0, Math.floor(sec))
+  const whole = Number.isFinite(sec) ? Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, Math.floor(sec))) : 0
   const minutes = Math.floor(whole / 60)
   const seconds = whole % 60
   return `${minutes}:${seconds.toString().padStart(2, '0')}`

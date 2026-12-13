@@ -56,10 +56,8 @@ interface NoticeBody {
   }>
 }
 
-function messageCalls(
-  calls: Array<{ url: string; init?: RequestInit }>
-): Array<{ url: string; init?: RequestInit }> {
-  return calls.filter((call) => call.url.includes('/messages'))
+function messageCalls(calls: Array<{ url: string; init?: RequestInit }>): Array<{ url: string; init?: RequestInit }> {
+  return calls.filter((call) => call.url.includes('/messages') && (call.init?.method ?? 'GET').toUpperCase() === 'POST')
 }
 
 function bodyOf(call: { init?: RequestInit } | undefined): NoticeBody {
@@ -79,6 +77,7 @@ function scripted(events: unknown[], statuses: number[]) {
       calls.push({ url, init })
       if (url.includes('/calendarView')) return ok({ value: events })
       if (url.includes('/messages')) {
+        if ((init?.method ?? 'GET').toUpperCase() !== 'POST') return ok({ value: [] })
         const status = statuses[n++] ?? 500
         const success = status >= 200 && status < 300
         return { ok: success, status, json: async () => ({}) } as unknown as Response
@@ -143,14 +142,18 @@ describe('Teams notice logo asset', () => {
 
   it('the poster reads the logo without a dynamic import and escapes the sentence', () => {
     const main = readModuleSource(HERE, './teams-meeting-notice').text
+    const assets = readModuleSource(HERE, './teams-meeting-notice-assets').text
     const shared = readModuleSource(fileURLToPath(new URL('../shared', import.meta.url)), './teams-chat-notice').text
     expect(main).toContain('teamsNoticeCardMessage(')
     expect(main).toContain('teamsNoticeTextMessage()')
     expect(main).toContain("from 'node:fs/promises'")
-    expect(main).toContain('join(resourcesPath, TEAMS_NOTICE_LOGO_FILE)')
-    expect(main).not.toContain('readFileSync')
-    expect(main).not.toContain('existsSync')
-    expect(main).not.toContain('await import(')
+    expect(assets).toContain("from 'node:fs/promises'")
+    expect(assets).toContain('join(resourcesPath, TEAMS_NOTICE_LOGO_FILE)')
+    for (const src of [main, assets]) {
+      expect(src).not.toContain('readFileSync')
+      expect(src).not.toContain('existsSync')
+      expect(src).not.toContain('await import(')
+    }
     expect(shared).toContain('escapeTeamsNoticeHtml(text)')
     expect(shared).toContain('teamsNoticeHtml(TEAMS_NOTICE_TEXT)')
   })
@@ -415,7 +418,9 @@ describe('Teams notice card and plain-text fallback', () => {
     expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
     const firstPost = bodyOf(postsOf(calls)[0])
     expect(firstPost.body.contentType).toBe('html')
-    expect(firstPost.body.content).toContain('<img src="../hostedContents/1/$value" width="60" height="32" alt="Mantu">')
+    expect(firstPost.body.content).toContain(
+      '<img src="../hostedContents/1/$value" width="60" height="32" alt="Mantu">'
+    )
     expect(firstPost.body.content).toContain('MÉTIS BY MANTU')
     expect(firstPost.body.content).toContain('I do not consent')
     expect(firstPost.body.content).toContain('Je ne consens pas')
@@ -425,7 +430,7 @@ describe('Teams notice card and plain-text fallback', () => {
     const stoppedPost = bodyOf(postsOf(calls)[1])
     expect(stoppedPost.body.contentType).toBe('html')
     expect(stoppedPost.body.content).toContain('Métis has stopped recording because a participant did not consent.')
-    expect(stoppedPost.body.content).toContain("Métis a arrêté l&#39;enregistrement")
+    expect(stoppedPost.body.content).toContain('Métis a arrêté l&#39;enregistrement')
     expect(stoppedPost.hostedContents?.[0].contentBytes).toBe(readFileSync(LOGO).toString('base64'))
   })
 })

@@ -90,4 +90,21 @@ describe('SpeechSlotControl', () => {
     expect(text).not.toContain('continues on it')
     expect(text).not.toContain('continues on Parakeet')
   })
+
+  it('reflects the active on-device engine in the Local option label', () => {
+    const cohere = renderToStaticMarkup(
+      createElement(SpeechSlotControl, { settings: { ...base, asrEngine: 'cohere' }, patch: () => undefined })
+    )
+    expect(cohere).toContain('Local · Cohere Transcribe 2')
+
+    const whisper = renderToStaticMarkup(
+      createElement(SpeechSlotControl, { settings: { ...base, asrEngine: 'whisper' }, patch: () => undefined })
+    )
+    expect(whisper).toContain('Local · Whisper')
+
+    const apple = renderToStaticMarkup(
+      createElement(SpeechSlotControl, { settings: { ...base, asrEngine: 'apple' }, patch: () => undefined })
+    )
+    expect(apple).toContain('Local · Apple Speech')
+  })
 })

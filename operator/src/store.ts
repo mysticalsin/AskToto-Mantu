@@ -393,6 +393,31 @@ export interface IntegrationGrantRow {
   ts: number
 }
 
+export interface AskSummaryBucketRow {
+  day_ts: number
+  provider: string
+  model: string
+  device_id: string
+  asks: number
+  answered: number
+  errors: number
+  rated: number
+  thumbs_up: number
+  input_tokens: number
+  output_tokens: number
+  cache_read: number
+  cache_write: number
+  cache_uncached: number
+  with_tokens: number
+  missing_tokens: number
+}
+
+export interface UncappedAsksResult {
+  rows: AskRow[]
+  totalCount: number
+  truncated: boolean
+}
+
 export interface OperatorStore {
   takeNonce(nonce: string, ts: number): Promise<boolean>
   hitRate(deviceId: string, now: number, windowMs: number, max: number): Promise<boolean>
@@ -406,6 +431,12 @@ export interface OperatorStore {
   insertAsk(row: AskRow): Promise<boolean>
   updateAskRating(id: string, rating: string): Promise<void>
   listAsks(limit: number, since?: number): Promise<AskRow[]>
+  /** Exact count of asks in store (optional since floor) so analytics can disclose coverage honestly. */
+  countAsks?(since?: number): Promise<number>
+  /** Paginated, zero-prompt-content Ask read with exact total count and explicit truncation flag (E3). */
+  listAsksUncapped?(since?: number, maxRows?: number): Promise<UncappedAsksResult>
+  /** SQL GROUP BY daily/provider/model/device rollup for large fleets (E3). */
+  summarizeAsksInWindow?(since?: number): Promise<AskSummaryBucketRow[]>
   /** Input plus output tokens of one device's Portal-proxied asks (`portal-cf` / `portal-direct`) at or after `since`. */
   sumSeatManagedTokensSince(deviceId: string, since: number): Promise<number | null>
   getAsk(id: string): Promise<AskRow | null>
@@ -749,6 +780,70 @@ export function memoryStore(): OperatorStore {
       let rows = [...asks.values()]
       if (since != null) rows = rows.filter((a) => a.ts >= since)
       return rows.sort((a, b) => b.ts - a.ts).slice(0, limit)
+    },
+    async countAsks(since) {
+      if (since == null) return asks.size
+      let n = 0
+      for (const a of asks.values()) if (a.ts >= since) n++
+      return n
+    },
+    async listAsksUncapped(since, maxRows = 50_000) {
+      let rows = [...asks.values()]
+      if (since != null) rows = rows.filter((a) => a.ts >= since)
+      const totalCount = rows.length
+      rows.sort((a, b) => b.ts - a.ts || b.id.localeCompare(a.id))
+      const capped = rows.slice(0, maxRows)
+      return { rows: capped, totalCount, truncated: totalCount > capped.length }
+    },
+    async summarizeAsksInWindow(since) {
+      const map = new Map<string, AskSummaryBucketRow>()
+      for (const a of asks.values()) {
+        if (since != null && a.ts < since) continue
+        const dayTs = Math.floor(a.ts / 86_400_000) * 86_400_000
+        const provider = a.provider || 'unknown'
+        const model = a.model || 'unknown'
+        const key = `${dayTs}\0${provider}\0${model}\0${a.device_id}`
+        const cur = map.get(key) ?? {
+          day_ts: dayTs,
+          provider,
+          model,
+          device_id: a.device_id,
+          asks: 0,
+          answered: 0,
+          errors: 0,
+          rated: 0,
+          thumbs_up: 0,
+          input_tokens: 0,
+          output_tokens: 0,
+          cache_read: 0,
+          cache_write: 0,
+          cache_uncached: 0,
+          with_tokens: 0,
+          missing_tokens: 0
+        }
+        cur.asks++
+        if (a.outcome === 'answered') cur.answered++
+        if (a.outcome === 'error') cur.errors++
+        if (a.rating === 'up' || a.rating === 'down') {
+          cur.rated++
+          if (a.rating === 'up') cur.thumbs_up++
+        }
+        const hasTok =
+          a.input_tokens != null ||
+          a.output_tokens != null ||
+          a.cache_read != null ||
+          a.cache_write != null ||
+          a.cache_uncached != null
+        if (hasTok) cur.with_tokens++
+        else cur.missing_tokens++
+        cur.input_tokens += a.input_tokens ?? 0
+        cur.output_tokens += a.output_tokens ?? 0
+        cur.cache_read += a.cache_read ?? 0
+        cur.cache_write += a.cache_write ?? 0
+        cur.cache_uncached += a.cache_uncached ?? 0
+        map.set(key, cur)
+      }
+      return [...map.values()]
     },
     async sumSeatManagedTokensSince(deviceId, since) {
       let sum = 0

@@ -57,7 +57,7 @@ export function clearReporterRequest(): void {
   pendingKind = null
 }
 
-function takeReporterRequest(): ReporterOpenKind | null {
+export function takeReporterRequest(): ReporterOpenKind | null {
   const kind = pendingKind
   pendingKind = null
   return kind
@@ -72,16 +72,17 @@ export function subscribeReporterRequest(listener: (kind: ReporterOpenKind) => v
 }
 
 /** The form About is showing, including a request that arrived before this mount. */
-export function useReporterOpen(): [ReporterOpenKind | null, (kind: ReporterOpenKind | null) => void] {
+export function useReporterOpen(enabled = true): [ReporterOpenKind | null, (kind: ReporterOpenKind | null) => void] {
   const [kind, setKind] = useState<ReporterOpenKind | null>(null)
   useEffect(() => {
+    if (!enabled) return
     const queued = takeReporterRequest()
     if (queued) setKind(queued)
     return subscribeReporterRequest((next) => {
       pendingKind = null
       setKind(next)
     })
-  }, [])
+  }, [enabled])
   return [kind, setKind]
 }
 
@@ -201,10 +202,11 @@ export function ReporterForm({
     const onKey = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return
       event.preventDefault()
+      event.stopImmediatePropagation?.()
       onCancel()
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey, { capture: true })
+    return () => window.removeEventListener('keydown', onKey, { capture: true })
   }, [onCancel])
 
   async function showPreview(): Promise<void> {
@@ -342,10 +344,7 @@ export function ReporterForm({
   if (!settled) return null
 
   return (
-    <div
-      data-reporter="form"
-      className="fade-up motion-reduce:animate-none flex w-full flex-col gap-3 text-left"
-    >
+    <div data-reporter="form" className="fade-up motion-reduce:animate-none flex w-full flex-col gap-3 text-left">
       <div
         role="radiogroup"
         aria-label="Report type"
@@ -473,7 +472,11 @@ export function ReporterForm({
             <p className="m-0 text-[11px] font-medium text-[color:var(--cl-foreground)]" data-reporter="attached-log">
               Attached log file: {receipt.attachedLogName}
               {typeof receipt.attachedLogFiles === 'number' ? ` (${receipt.attachedLogFiles} files` : ''}
-              {formatBytesKb(receipt.attachedLogBytes) ? `, ${formatBytesKb(receipt.attachedLogBytes)})` : typeof receipt.attachedLogFiles === 'number' ? ')' : ''}
+              {formatBytesKb(receipt.attachedLogBytes)
+                ? `, ${formatBytesKb(receipt.attachedLogBytes)})`
+                : typeof receipt.attachedLogFiles === 'number'
+                  ? ')'
+                  : ''}
             </p>
           ) : null}
           <div className="flex flex-wrap gap-2 pt-0.5">

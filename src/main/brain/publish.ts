@@ -42,6 +42,7 @@ import {
 } from './store'
 import { readAliasMap, resolveEntitySlug, type AliasMap } from './corrections'
 import { storageAt } from '../infra/storage/meetings-storage'
+import { mapWithConcurrency } from '../infra/concurrency'
 
 /**
  * Task MI-5 — the Dust-readable markdown mirror. Renders the CRM-corrected brain (entities +
@@ -247,19 +248,28 @@ function addConfidentialTeamMeetings(s: Settings, out: Set<string>): void {
  *  full readdir + synchronous read+decrypt of EVERY saved meeting, so letting publishAll/publishForExtraction
  *  re-scan per page turns one toggle into O(pages × meetings) blocking main-process reads. They read it once
  *  and thread the result through `knownConfidential`. */
+const CONFIDENTIAL_READ_CONCURRENCY = 16
+
 export async function readConfidentialMeetings(s: Settings): Promise<Set<string>> {
   const folder = resolveMeetingsFolder(s)
   const out = new Set<string>()
   const maxBytes = getMeetingSpeechReadLimitBytes()
-  for (const f of listSavedMeetingFiles(s)) {
-    const raw = await storageAt(folder).read(f, { ...(maxBytes ? { maxBytes } : {}) })
-    if (raw.status !== 'ok') {
-      out.add(f)
-      continue
+  const readOpts = maxBytes ? { maxBytes } : {}
+  const storage = storageAt(folder)
+  const files = listSavedMeetingFiles(s)
+  const flags = await mapWithConcurrency(files, CONFIDENTIAL_READ_CONCURRENCY, async (f) => {
+    try {
+      const raw = await storage.read(f, readOpts)
+      if (raw.status !== 'ok') return true
+      const decoded = await decodeSavedMeetingAsync(raw.bytes, false, join(folder, f))
+      const md = decoded.ok ? decoded.text : ''
+      return !md || readFrontmatterFlag(md, 'confidential')
+    } catch {
+      return true
     }
-    const decoded = await decodeSavedMeetingAsync(raw.bytes, false, join(folder, f))
-    const md = decoded.ok ? decoded.text : ''
-    if (!md || readFrontmatterFlag(md, 'confidential')) out.add(f)
+  })
+  for (let i = 0; i < files.length; i++) {
+    if (flags[i]) out.add(files[i])
   }
   addConfidentialTeamMeetings(s, out)
   return out

@@ -172,8 +172,8 @@ describe('QuickActions and gate reachability for a zero-API-key install', () => 
   const qaSrc = readSrc('./components/QuickActions')
   const shell = `${appOnly}\n${readSrc('./features/bar/BarContainer')}`
 
-  it('Local AI is removed: App passes only providerReady into QuickActions', () => {
-    expect(shell).toMatch(/providerReady=\{settings\?\.providerReady \?\? false\}/)
+  it('QuickActions unlocks for cloud providerReady or on-device local readiness flags', () => {
+    expect(shell).toMatch(/providerReady=\{Boolean\(\s*settings\?\.providerReady \|\|\s*settings\?\.localFallbackReady/)
     expect(shell).not.toMatch(/localSummaryReady=\{/)
     expect(shell).not.toMatch(/localSuggestReady=\{/)
     expect(shell).not.toMatch(/localFallbackReady=\{/)
@@ -243,10 +243,7 @@ describe('CRITICAL: follow-up draft cross-meeting leak (finding 6)', () => {
 })
 
 describe('Disregard-vs-autosave race (finding 7)', () => {
-  const autosaveBlock = blockBetween(
-    '// auto-save the meeting to the OneDrive folder',
-    'useAppSoundCues('
-  )
+  const autosaveBlock = blockBetween('// auto-save the meeting to the OneDrive folder', 'useAppSoundCues(')
   const discardBlock = blockBetween('const discardMeeting = useCallback(', 'const toggleTranscript = useCallback(')
   const startListenBlock = blockBetween('const startListen = useCallback(', 'const endReview = useCallback(')
 
@@ -353,10 +350,9 @@ describe('Speculative (showSpec) suggestion stays until click or a new question 
   })
 
   it('click dismisses via clearAnswer and does not send the suggestion', () => {
-    const clearAnswer = blockBetween(
-      'const clearAnswer = useCallback(',
-      '}, [ask.clear, suggest.clear, listen.listening])'
-    )
+    const startIdx = sourceIndexOf(askSrc, 'const clearAnswer = useCallback(')
+    const endIdx = sourceIndexOf(askSrc, '}, [ask.clear, suggest.clear, listen.listening])', startIdx)
+    const clearAnswer = askSrc.slice(startIdx, endIdx)
     expect(clearAnswer).toMatch(/suggest\.clear\(\)/)
     expect(clearAnswer).not.toMatch(/ask\.run|suggest\.run|submit/)
   })

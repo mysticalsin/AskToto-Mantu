@@ -93,7 +93,13 @@ async function bundleHarness(): Promise<{ js: string; css: string }> {
     configFile: false,
     logLevel: 'silent',
     define: { __METIS_FEEDBACK_EMAIL__: '""', __METIS_QA_IDENTITY__: 'false' },
-    resolve: { alias: { '@': rendererSrc, '@shared': resolve(rendererRoot, '../shared') } },
+    resolve: {
+      alias: {
+        '@': rendererSrc,
+        '@shared': resolve(rendererRoot, '../shared'),
+        '@settings-tabs': resolve(rendererSrc, 'features/settings/settings-tabs-lazy.tsx')
+      }
+    },
     plugins: [
       react(),
       {
@@ -225,6 +231,11 @@ describe('LazyPanel loading state (HIG Loading, Progress indicators)', () => {
       await expect.poll(() => loader().count(), { interval: 10, timeout: 1000 }).toBe(1)
       await page.clock.resume()
       await loader().waitFor({ state: 'visible' })
+      if (frame === 'sheet') {
+        await page
+          .locator('.lazy-panel--sheet')
+          .evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished.catch(() => undefined))))
+      }
       const placeholder = await box('.lazy-panel__placeholder')
       const orb = center(await box('.lazy-panel__loader .agent-status__orb'))
       expect(Math.abs(orb.x - center(placeholder).x), `${frame} x`).toBeLessThanOrEqual(1)

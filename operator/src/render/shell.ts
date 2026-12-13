@@ -11,6 +11,7 @@
  * (operator/client/search.ts builds the dropdown from the rendered page, this file only ships
  * the empty `[data-search-results]` container).
  */
+import type { Role } from '../access'
 import type { RenderCtx } from './index'
 import { esc } from './index'
 import { mantuMarkSvg } from './brand'
@@ -58,8 +59,13 @@ function railNav(
   activePage: NavId | 'feedback',
   navCounts: Partial<Record<NavId, number>>,
   owner: boolean,
-  feedbackNew: number
+  feedbackNew: number,
+  role: Role = 'admin'
 ): string {
+  if (role === 'viewer') {
+    const icon = iconSvg(navIconPath(NAV_ICON_BY_ID.impact), { class: 'tool-ic' })
+    return `<nav id="rail-nav"><div class="nav-sec"><p>Executive</p><a class="nav-item on" data-nav="impact" href="#impact" aria-current="page">${icon}<span class="nav-label">Impact &amp; ExCom</span></a></div></nav>`
+  }
   const sections = NAV_SECTIONS.map((sec) => {
     const items = sec.items
       .map((item) => {
@@ -77,28 +83,25 @@ function railNav(
   return `<nav id="rail-nav">${sections}${feedback}</nav>`
 }
 
-/** Which of the three primary-action variants is correct for a page (plan 6.1). Mirrored
- * exactly in operator/client/router.ts's `railActionFor()` so a hash-only route change (no
- * reload, first paint is always the 'overview' variant server-side since a URL fragment never
- * reaches the Worker) can toggle the right one back into view. */
+/** Which primary CTA button accompanies the always-visible rail search box (E13). Mirrored
+ * in operator/client/router.ts's `railActionFor()` so a hash-only route change flips the right
+ * CTA while keeping the search box visible on every admin page. */
 export function railActionFor(page: NavId | 'feedback'): 'generate' | 'connector' | 'search' {
   if (page === 'overview' || page === 'licenses') return 'generate'
   if (page === 'connectors') return 'connector'
   return 'search'
 }
 
-/** All three variants always render (plan P0.4: "the rail shows the right ... primary action");
- * only the one `railActionFor(page)` picks is not `hidden`. operator/client/router.ts's route()
- * flips which one is hidden on every navigation, so the button is correct after the very first
- * hash change even though the server can only guess 'overview' for opts.page. */
-function primaryAction(page: NavId | 'feedback'): string {
+/** Rail primary actions + always-visible Search (E13). For read-only ExCom viewers (`role === 'viewer'`),
+ * admin action buttons and seat/license search are omitted cleanly. */
+function primaryAction(page: NavId | 'feedback', role: Role = 'admin'): string {
+  if (role === 'viewer') return ''
   const active = railActionFor(page)
   const generateHidden = active === 'generate' ? '' : ' hidden'
   const connectorHidden = active === 'connector' ? '' : ' hidden'
-  const searchHidden = active === 'search' ? '' : ' hidden'
   return `<button type="button" class="tool rail-action" data-rail-action="generate" data-rail-generate${generateHidden}>${iconSvg(NAV_ICON_PATHS.plus, { class: 'tool-ic' })}<span>Generate license</span></button>
   <button type="button" class="tool rail-action" data-rail-action="connector" data-rail-add-connector${connectorHidden}>${iconSvg(NAV_ICON_PATHS.plus, { class: 'tool-ic' })}<span>Add connector</span></button>
-  <div class="rail-search-shell" data-rail-action="search" data-rail-search${searchHidden}>
+  <div class="rail-search-shell" data-rail-search>
     <div class="search-wrap rail-search-wrap">
       ${iconSvg(NAV_ICON_PATHS.search, { class: 'tool-ic' })}
       <input id="nav-search" class="rail-search" type="search" placeholder="Search seats, licenses, groups" autocomplete="off" spellcheck="false">
@@ -122,6 +125,7 @@ export function shell(
     title: string
     live: number
     email: string
+    role?: Role
     /** Per-nav-item badge count (e.g. licenses: pending approvals, notifications: open notices). */
     navCounts?: Partial<Record<NavId, number>>
     /** Owner-only Feedback nav. Omitted unless this is true, so a non-owner never sees the inbox. */
@@ -131,8 +135,10 @@ export function shell(
     bodyHtml: string
   }
 ): string {
+  const role = opts.role ?? 'admin'
   const navCounts = opts.navCounts ?? {}
-  return `<div class="shell">
+  const accessLabel = role === 'viewer' ? 'ExCom Read-Only View' : 'Private, Access'
+  return `<div class="shell" data-role="${esc(role)}">
   <button type="button" class="rail-backdrop" id="rail-backdrop" data-open="0" aria-label="Close menu" tabindex="-1"></button>
   <aside class="rail hide-scrollbar" id="rail">
     <div class="rail-brand">
@@ -148,10 +154,10 @@ export function shell(
       <i class="live-dot" aria-hidden="true"></i>
       <span data-live-text>${esc(seedLiveText(opts.live))}</span>
     </div>
-    ${primaryAction(opts.page)}
-    ${railNav(opts.page, navCounts, opts.owner === true, opts.feedbackNew ?? 0)}
+    ${primaryAction(opts.page, role)}
+    ${railNav(opts.page, navCounts, opts.owner === true, opts.feedbackNew ?? 0, role)}
     <div class="rail-foot">
-      <span class="access-chip" data-access-solid>Private, Access</span>
+      <span class="access-chip" data-access-solid>${esc(accessLabel)}</span>
       <div class="who">${esc(opts.email)}</div>
       <div class="theme-seg" role="radiogroup" aria-label="Theme">
         <button type="button" class="theme-btn" data-theme-choice="system" aria-pressed="${ctx.theme === 'system' ? 'true' : 'false'}">System</button>

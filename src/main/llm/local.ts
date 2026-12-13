@@ -1,3 +1,5 @@
+import { totalmem } from 'node:os'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { AppleEngineStatus, AskMode } from '@shared/ipc'
 import { mainLog } from '../logger'
 import { modelPaths as resolveLocalModelPaths, verifyIntegrity } from './local-models'
@@ -36,8 +38,14 @@ export function localSlotTokens(modelId: string): number {
 // meanwhile fails the same way before any engine work. Background callers wait for
 // whenLocalInteractiveIdle() and resend; they never retry on their own schedule.
 export const LOCAL_PREEMPTED_MESSAGE = 'Background on-device work paused for a meeting recap.'
+/** Quiet window (ms) held after an interactive local turn on <=16 GiB hosts so background Brain extraction does not evict the warm KV prompt cache between back-to-back turns. */
+export const CONSTRAINED_LOCAL_FOREGROUND_QUIET_MS = 20_000
+const CONSTRAINED_LOCAL_RAM_CEILING_BYTES = 16 * 1024 * 1024 * 1024
 let interactiveSummaries = 0
+let activeInteractiveLocal = 0
+let lastInteractiveLocalAtMs = 0
 let idleWaiters: Array<() => void> = []
+let foregroundWaiters: Array<() => void> = []
 const backgroundPreemptions = new Set<() => void>()
 
 export function isLocalPreemption(error: unknown): boolean {
@@ -45,10 +53,54 @@ export function isLocalPreemption(error: unknown): boolean {
   return message === LOCAL_PREEMPTED_MESSAGE
 }
 
+/** Remaining ms in the foreground KV-cache quiet window (0 on >16 GiB machines or once elapsed). */
+export function localForegroundQuietRemainingMs(
+  now = performance.now(),
+  totalMemoryBytes = totalmem(),
+  quietMs = CONSTRAINED_LOCAL_FOREGROUND_QUIET_MS
+): number {
+  if (lastInteractiveLocalAtMs <= 0 || quietMs <= 0) return 0
+  if (totalMemoryBytes > CONSTRAINED_LOCAL_RAM_CEILING_BYTES) return 0
+  return Math.max(0, quietMs - Math.max(0, now - lastInteractiveLocalAtMs))
+}
+
+/** Test seam: clears the recorded foreground quiet timestamp. */
+export function resetLocalInteractiveQuietForTests(): void {
+  lastInteractiveLocalAtMs = 0
+  activeInteractiveLocal = 0
+}
+
 /** Resolves once no user-facing local summary is in flight (immediately when none is). */
 export function whenLocalInteractiveIdle(): Promise<void> {
   if (interactiveSummaries === 0) return Promise.resolve()
   return new Promise((resolve) => idleWaiters.push(resolve))
+}
+
+function whenNoInteractiveLocalActive(): Promise<void> {
+  if (activeInteractiveLocal === 0) return Promise.resolve()
+  return new Promise((resolve) => foregroundWaiters.push(resolve))
+}
+
+/** Resolves once no interactive local turn is in flight AND the constrained-RAM KV-cache quiet hold has elapsed. */
+export async function whenLocalBackgroundReady(opts?: {
+  quietMs?: number
+  totalMemoryBytes?: number
+  signal?: AbortSignal
+}): Promise<void> {
+  for (;;) {
+    if (opts?.signal?.aborted) return
+    await whenLocalInteractiveIdle()
+    if (opts?.signal?.aborted) return
+    await whenNoInteractiveLocalActive()
+    if (opts?.signal?.aborted) return
+    const remaining = localForegroundQuietRemainingMs(performance.now(), opts?.totalMemoryBytes, opts?.quietMs)
+    if (remaining <= 0) return
+    try {
+      await delay(remaining, undefined, { ref: false, signal: opts?.signal })
+    } catch {
+      return
+    }
+  }
 }
 
 function beginInteractiveSummary(): () => void {
@@ -172,9 +224,14 @@ export async function prewarmLocal(
 ): Promise<void> {
   // A summary warm must land on the engine and slot the recap itself will use, so it is qualified with
   // the same prompt size and answer budget the recap request carries.
-  const engine = purpose === 'summary'
-    ? await pickLocalEngine('summary', messages.reduce((n, m) => n + m.content.length, 0), LOCAL_OUTPUT_TOKEN_BUDGETS.summary)
-    : await pickLocalEngine('suggest')
+  const engine =
+    purpose === 'summary'
+      ? await pickLocalEngine(
+          'summary',
+          messages.reduce((n, m) => n + m.content.length, 0),
+          LOCAL_OUTPUT_TOKEN_BUDGETS.summary
+        )
+      : await pickLocalEngine('suggest')
   if (engine === 'apple') {
     // Engine selection is async. Recheck after it, directly before loading fm serve, so a concurrent
     // import can defer this best-effort warm without affecting the later user-initiated request.
@@ -202,20 +259,29 @@ export function streamLocal(opts: StreamOptions): StreamHandle {
       if (aborted) return
       opts.handlers.onError(
         'This transcript is too long to summarize locally without omitting earlier discussion. ' +
-        'Use a shorter transcript, or explicitly choose a cloud provider in Settings → AI. ' +
-        'Métis will not send this local request to the cloud automatically.'
+          'Use a shorter transcript, or explicitly choose a cloud provider in Settings → AI. ' +
+          'Métis will not send this local request to the cloud automatically.'
       )
     })
-    return { abort: () => { aborted = true } }
+    return {
+      abort: () => {
+        aborted = true
+      }
+    }
   }
   const background = opts.background === true
   if (background && interactiveSummaries > 0) {
     queueMicrotask(() => {
       if (!aborted) opts.handlers.onError(LOCAL_PREEMPTED_MESSAGE)
     })
-    return { abort: () => { aborted = true } }
+    return {
+      abort: () => {
+        aborted = true
+      }
+    }
   }
   const releaseInteractive = !background && opts.req.mode === 'summary' ? beginInteractiveSummary() : () => {}
+  if (!background) activeInteractiveLocal += 1
   let inner: StreamHandle | null = null
   // Engine-owned release for the beginStream()/endStream() pairing (switch-kill hardening on llama;
   // idle/teardown accounting on fm). Set by whichever engine actually attaches a stream, fired exactly
@@ -229,11 +295,23 @@ export function streamLocal(opts: StreamOptions): StreamHandle {
     r()
   }
   // Terminal release of everything this request holds: its engine stream, its interactive-summary hold
-  // and its pre-emption registration. Fired by onDone/onError/abort/start failure.
+  // and its pre-emption registration. Fired at most once by onDone/onError/abort/start failure.
   let preempt: (() => void) | null = null
+  let settled = false
   const settle = (): void => {
+    if (settled) return
+    settled = true
     releaseStream()
     releaseInteractive()
+    if (!background) {
+      lastInteractiveLocalAtMs = performance.now()
+      activeInteractiveLocal = Math.max(0, activeInteractiveLocal - 1)
+      if (activeInteractiveLocal === 0 && foregroundWaiters.length > 0) {
+        const waiters = foregroundWaiters
+        foregroundWaiters = []
+        for (const w of waiters) w()
+      }
+    }
     if (preempt) backgroundPreemptions.delete(preempt)
   }
   if (background) {
@@ -335,7 +413,11 @@ export function streamLocal(opts: StreamOptions): StreamHandle {
       // Only a summary is qualified against Apple's window: it is the request that can outgrow it, and
       // suggest keeps its established engine choice.
       const summary = opts.req.mode === 'summary'
-      const promptChars = summary ? localSystem.length + (localReq.transcript?.length ?? 0) : 0
+      const promptChars = summary
+        ? localSystem.length + (localReq.transcript?.length ?? 0)
+        : localReq.prompt.length > 2000
+          ? localSystem.length + localReq.prompt.length
+          : 0
       if ((await pickLocalEngine(opts.req.mode, promptChars, summary ? maxOutputTokens : 0)) === 'apple') {
         try {
           await runApple()

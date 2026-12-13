@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { hideParkWindowOpacity, rightEdgeSidecarBounds, settingsOpenRect, type DisplayMetrics, type Rect } from './geometry'
+import {
+  hideParkWindowOpacity,
+  rightEdgeSidecarBounds,
+  settingsOpenRect,
+  type DisplayMetrics,
+  type Rect
+} from './geometry'
 import {
   applyRestChrome,
   applySettingsSurfaceChrome,
@@ -138,6 +144,8 @@ describe('M2-0431 reveal sets bounds before opacity 1 (no hard cut)', () => {
 
   it('an already-revealed bar re-applies no bounds, background or opacity', () => {
     const { w, calls } = mockWindow({ bounds: REVEALED_BAR, opacity: 1 })
+    chromeFor(w, REVEALED)()
+    calls.length = 0
     revealOverlaySurface(w, REVEALED_BAR, chromeFor(w, REVEALED))
     expect(calls).toEqual([])
   })
@@ -147,7 +155,24 @@ describe('M2-0431 applyOverlaySurfaceChrome skips unchanged values', () => {
   it('re-applying the same chrome makes no native call', () => {
     const { w, calls } = mockWindow({ opacity: 0 })
     chromeFor(w, PARKED)()
+    calls.length = 0
+    chromeFor(w, PARKED)()
     expect(calls).toEqual([])
+  })
+
+  it('distinguishes opaque #000000 from transparent #00000000 in both directions', () => {
+    const { w, calls, state } = mockWindow({ opacity: 1, background: '#000000' })
+    const chrome = skipUnchangedChrome(w)
+    chrome.setBackgroundColor('#000000')
+    chrome.setBackgroundColor(OVERLAY_REST_BACKGROUND)
+    chrome.setBackgroundColor(OVERLAY_REST_BACKGROUND)
+    chrome.setBackgroundColor('#000000')
+    expect(calls).toEqual([
+      'setBackgroundColor:#000000',
+      `setBackgroundColor:${OVERLAY_REST_BACKGROUND}`,
+      'setBackgroundColor:#000000'
+    ])
+    expect(state.background).toBe('#000000')
   })
 
   it('a changed value is still applied once, then skipped', () => {
@@ -179,8 +204,30 @@ describe('M2-0431 Settings never shows an opaque slab before its resize', () => 
 
   it('opening Settings from a revealed bar resizes and keeps the window transparent', () => {
     const { w, calls } = mockWindow({ bounds: REVEALED_BAR, opacity: 1 })
+    chromeFor(w, REVEALED)()
+    calls.length = 0
     openOverlaySettingsSurface(w, settingsOpenRect(DISPLAY, 8), chromeFor(w, SETTINGS))
     expect(calls).toEqual([`setMinimumSize:${SETTINGS_WINDOW_MIN.width}x${SETTINGS_WINDOW_MIN.height}`, 'setBounds'])
+  })
+
+  it('clamps Settings width and minimum width on a narrow scaled Windows display', () => {
+    const scaledLaptop: DisplayMetrics = {
+      bounds: { x: 0, y: 0, width: 853, height: 480 },
+      workArea: { x: 0, y: 0, width: 853, height: 440 },
+      hasNotch: false,
+      notchWidth: 0,
+      menuBarHeight: 0,
+      source: 'heuristic'
+    }
+    const open = settingsOpenRect(scaledLaptop, 8)
+    expect(open.width).toBe(837)
+    expect(open.x).toBe(8)
+    expect(open.x + open.width).toBeLessThanOrEqual(scaledLaptop.workArea.width)
+    const { w, state } = mockWindow()
+    const fitted = fitSettingsSurface(open, scaledLaptop.workArea.height, 44)
+    openOverlaySettingsSurface(w, fitted, chromeFor(w, SETTINGS), scaledLaptop.workArea.height)
+    expect(state.minWidth).toBe(837)
+    expect(state.bounds.width).toBe(837)
   })
 })
 
@@ -193,7 +240,10 @@ describe('Settings paints on the sheet, never as a window fill (black box behind
   it.each([
     ['a parked Hide', mockWindow()],
     ['a revealed bar', mockWindow({ bounds: REVEALED_BAR, opacity: 1 })],
-    ['a window still carrying a leftover opaque fill', mockWindow({ opacity: 1, background: SETTINGS_SURFACE_BACKGROUND })]
+    [
+      'a window still carrying a leftover opaque fill',
+      mockWindow({ opacity: 1, background: SETTINGS_SURFACE_BACKGROUND })
+    ]
   ])('opening Settings from %s never sets an opaque window background', (_name, { w, calls, state }) => {
     openOverlaySettingsSurface(w, settingsOpenRect(DISPLAY, 8), chromeFor(w, SETTINGS))
     expect(opaqueCalls(calls)).toEqual([])
@@ -215,12 +265,17 @@ describe('M2-0431 leaving Settings for the Hide park is never shown at the Setti
     const settings = settingsOpenRect(DISPLAY, 8)
     const { w, calls, state } = mockWindow({ bounds: settings, opacity: 1, background: SETTINGS_SURFACE_BACKGROUND })
     const shownOffTarget: string[] = []
-    const record = <A extends unknown[]>(name: string, call: (...args: A) => void) => (...args: A) => {
-      call(...args)
-      if (state.opacity === 1 && (state.bounds.width !== PARKED_HIDE.width || state.bounds.height !== PARKED_HIDE.height)) {
-        shownOffTarget.push(name)
+    const record =
+      <A extends unknown[]>(name: string, call: (...args: A) => void) =>
+      (...args: A) => {
+        call(...args)
+        if (
+          state.opacity === 1 &&
+          (state.bounds.width !== PARKED_HIDE.width || state.bounds.height !== PARKED_HIDE.height)
+        ) {
+          shownOffTarget.push(name)
+        }
       }
-    }
     w.setOpacity = record('setOpacity', w.setOpacity)
     w.setBackgroundColor = record('setBackgroundColor', w.setBackgroundColor)
     w.setBounds = record('setBounds', w.setBounds)

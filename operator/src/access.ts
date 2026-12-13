@@ -61,6 +61,8 @@ export type AccessCtx = {
   access?: { getIdentity: () => Promise<{ email?: string } | null | undefined> }
 }
 
+export type Role = 'owner' | 'admin' | 'viewer'
+
 export type AdminEnv = {
   ADMIN_EMAILS?: string
   /** M2-0412: the fleet owner(s) — a subset of ADMIN_EMAILS allowed to change the Models policy.
@@ -68,6 +70,9 @@ export type AdminEnv = {
    *  every admin until an operator explicitly configures this, the same fail-closed default
    *  ADMIN_EMAILS itself uses. */
   OWNER_EMAILS?: string
+  /** ExCom read-only viewers: granted access ONLY to zero-PII executive views and exports.
+   *  Unset (the default) means no viewer addresses are configured. */
+  VIEWER_EMAILS?: string
   TEAM_DOMAIN?: string
   POLICY_AUD?: string
   OPERATOR_PROMPT_KEY?: string
@@ -75,7 +80,7 @@ export type AdminEnv = {
 }
 
 export type IdentityResult =
-  | { status: 'ok'; email: string; sessionIat?: number }
+  | { status: 'ok'; email: string; role: Role; sessionIat?: number }
   | { status: 'none' }
   | { status: 'denied' }
   | { status: 'misconfigured'; error: string }
@@ -115,6 +120,29 @@ export function ownerEmailsFromEnv(env: AdminEnv): readonly string[] | null {
  *  narrows WHICH admin may change the fleet model policy. */
 export function isOwnerEmail(raw: string, env: AdminEnv): boolean {
   return isAdminEmail(raw, env) && (ownerEmailsFromEnv(env)?.includes(normalizeAdminEmail(raw)) ?? false)
+}
+
+/** Comma-separated ExCom read-only viewer list. Silent when unset (fail closed). */
+export function viewerEmailsFromEnv(env: AdminEnv): readonly string[] | null {
+  const raw = env.VIEWER_EMAILS
+  if (!raw?.trim()) return null
+  const emails = Array.from(new Set(raw.split(',').map(normalizeAdminEmail).filter(Boolean)))
+  return emails.length ? emails : null
+}
+
+/** True only when the address is configured as a read-only viewer and not an admin/owner. */
+export function isViewerEmail(raw: string, env: AdminEnv): boolean {
+  return !isAdminEmail(raw, env) && (viewerEmailsFromEnv(env)?.includes(normalizeAdminEmail(raw)) ?? false)
+}
+
+/** Resolves the highest privilege role for an Access identity, or null when unauthorized. */
+export function resolveRole(raw: string, env: AdminEnv): Role | null {
+  const normalized = normalizeAdminEmail(raw)
+  if (!normalized) return null
+  if (isOwnerEmail(normalized, env)) return 'owner'
+  if (isAdminEmail(normalized, env)) return 'admin'
+  if (viewerEmailsFromEnv(env)?.includes(normalized)) return 'viewer'
+  return null
 }
 
 export function isConsolePath(pathname: string): boolean {
@@ -305,7 +333,7 @@ export async function verifySessionToken(
   const iat = Number(parts[1])
   const email = normalizeAdminEmail(parts[2] || '')
   const sig = (parts[3] || '').toLowerCase()
-  if (!Number.isFinite(iat) || now < iat || now >= iat + SESSION_ABSOLUTE_TTL_MS || !isAdminEmail(email, env) || !sig)
+  if (!Number.isFinite(iat) || now < iat || now >= iat + SESSION_ABSOLUTE_TTL_MS || !resolveRole(email, env) || !sig)
     return null
   const expected = await hmacHex(secret, `metis-operator-session:v1|${iat}|${email}`)
   if (!timingSafeEqualHex(expected, sig)) return null
@@ -332,7 +360,8 @@ export async function resolveAdminIdentity(
       const identity = await ctx.access.getIdentity()
       const email = identity?.email?.trim().toLowerCase()
       if (email) {
-        if (isAdminEmail(email, env)) return { status: 'ok', email }
+        const role = resolveRole(email, env)
+        if (role) return { status: 'ok', email, role }
         return { status: 'denied' }
       }
     } catch {
@@ -348,10 +377,16 @@ export async function resolveAdminIdentity(
       return { status: 'misconfigured', error: 'Cloudflare Access is misconfigured: POLICY_AUD is unset' }
     }
     const email = await verifyAccessJwt(jwt, accessTeamDomain(env.TEAM_DOMAIN)!, env.POLICY_AUD.trim(), now)
-    if (email && isAdminEmail(email, env)) return { status: 'ok', email }
+    if (email) {
+      const role = resolveRole(email, env)
+      if (role) return { status: 'ok', email, role }
+    }
   }
   const session = await verifySessionCookie(request, await deriveSessionSecret(env), now, env)
-  if (session) return { status: 'ok', email: session.email, sessionIat: session.iat }
+  if (session) {
+    const role = resolveRole(session.email, env)
+    if (role) return { status: 'ok', email: session.email, role, sessionIat: session.iat }
+  }
   if (jwt) return { status: 'denied' }
   return { status: 'none' }
 }

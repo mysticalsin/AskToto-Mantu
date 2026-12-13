@@ -38,6 +38,17 @@ export function GraphBar(): JSX.Element {
   const [brain, setBrain] = useState<BrainStatus | null>(null)
   const [statusError, setStatusError] = useState<string | null>(null)
   const statusSeq = useMemo(createStatusSequencer, [])
+  const setBrainIfChanged = useCallback((next: BrainStatus | null): void => {
+    setBrain((prev) => {
+      if (prev === next) return prev
+      if (prev === null || next === null) return next
+      try {
+        return JSON.stringify(prev) === JSON.stringify(next) ? prev : next
+      } catch {
+        return next
+      }
+    })
+  }, [])
   const readStatus = useCallback((): void => {
     const token = statusSeq.begin()
     void window.toto
@@ -45,7 +56,7 @@ export function GraphBar(): JSX.Element {
       .then((st) => {
         const readable = readableBrain(st)
         applyStatusRead(statusSeq, token, readable, readable ? null : STATUS_UNAVAILABLE, {
-          setStatus: setBrain,
+          setStatus: setBrainIfChanged,
           setStatusError
         })
       })
@@ -55,18 +66,43 @@ export function GraphBar(): JSX.Element {
           setStatusError(STATUS_UNAVAILABLE)
         })
       })
-  }, [statusSeq])
+  }, [setBrainIfChanged, statusSeq])
 
   useEffect(() => {
-    readStatus()
+    if (typeof document === 'undefined' || !document.hidden) readStatus()
   }, [readStatus])
 
   const liveRunning = !!brain?.live?.running
   const preparing = !!brain?.backfill?.preparing
   const brainWorking = brainStatusIsWorking(brain)
   useEffect(() => {
-    const iv = setInterval(readStatus, brainWorking ? 1000 : 5000)
-    return () => clearInterval(iv)
+    const intervalMs = brainWorking ? 1000 : 5000
+    let iv: ReturnType<typeof setInterval> | null = null
+    const stopPolling = (): void => {
+      if (iv !== null) {
+        clearInterval(iv)
+        iv = null
+      }
+    }
+    const startPolling = (immediate: boolean): void => {
+      if (iv !== null) return
+      if (immediate) readStatus()
+      iv = setInterval(readStatus, intervalMs)
+    }
+    const onVisibility = (): void => {
+      if (typeof document !== 'undefined' && document.hidden) stopPolling()
+      else startPolling(true)
+    }
+    if (typeof document === 'undefined' || !document.hidden) startPolling(false)
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onVisibility)
+    }
+    return () => {
+      stopPolling()
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibility)
+      }
+    }
   }, [brainWorking, readStatus])
 
   const backfilling = !!brain?.backfill?.running || preparing
@@ -99,8 +135,8 @@ export function GraphBar(): JSX.Element {
             </span>
           ) : brain && brain.meetings > 0 ? (
             <>
-              Intelligence · {countLabel(brain.meetings, 'meeting')} ·{' '}
-              {countLabel(brain.people, 'person', 'people')} · {countLabel(brain.accounts, 'account')}
+              Intelligence · {countLabel(brain.meetings, 'meeting')} · {countLabel(brain.people, 'person', 'people')} ·{' '}
+              {countLabel(brain.accounts, 'account')}
               {brain.deals > 0 ? ` · ${countLabel(brain.deals, 'deal')}` : ''}
             </>
           ) : null}

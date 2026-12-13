@@ -44,9 +44,9 @@ describe('will-quit hub', () => {
     expect(good).toHaveBeenCalledOnce()
   })
 
-  it('owner-session wiring registers its five teardowns through the hub', () => {
+  it('owner-session wiring registers its six teardowns through the hub', () => {
     const source = readFileSync(join(__dirname, 'owner-session-wiring.ts'), 'utf8')
     expect(source).not.toMatch(/app\.(on|once)\(\s*['"]will-quit['"]/)
-    expect(source.match(/subscribeWillQuit\(/g)).toHaveLength(5)
+    expect(source.match(/subscribeWillQuit\(/g)).toHaveLength(6)
   })
 })

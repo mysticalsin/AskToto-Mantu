@@ -80,7 +80,7 @@ describe('UX-12 recent meetings use the panel scroller', () => {
   })
 
   it('puts the full string on history titles, chips, the search snippet, and the cue citation', () => {
-    expect(recall).toMatch(/<span title=\{m\.title\}/)
+    expect(recall).toMatch(/<span\s+title=\{m\.title\}/)
     expect(recall).toMatch(/title=\{t\}/)
     expect(recall).toMatch(/title=\{hit\.snippet\}/)
     expect(cue).toMatch(/title=\{cue\.citation\}/)

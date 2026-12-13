@@ -25,6 +25,7 @@ export const BKLIT_CSS = `
 /* Shared crosshair & focus dot */
 .bk-grid-line { stroke: var(--hair); stroke-dasharray: 3 4; stroke-width: 1; }
 .bk-axis-tick { fill: var(--ink3); font: 500 9.5px var(--mono); }
+.bk-axis-tick-right { fill: var(--live); font-weight: 600; }
 .bk-crosshair { stroke: color-mix(in srgb, var(--accent) 55%, var(--ink3)); stroke-width: 1; stroke-dasharray: 3 3; pointer-events: none; }
 .bk-focus-ring { fill: color-mix(in srgb, var(--live) 22%, transparent); pointer-events: none; }
 .bk-focus-dot { fill: var(--live); stroke: var(--surface); stroke-width: 1.6; pointer-events: none; }

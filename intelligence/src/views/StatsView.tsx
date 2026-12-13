@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { memo, useMemo } from 'react'
 import { motion } from 'framer-motion'
 import { Link } from 'react-router-dom'
 import type { Category, Commitment, DashboardData, Stance } from '../types/data'
@@ -58,11 +58,14 @@ function dedupeCommitments(commitments: Commitment[]): Commitment[] {
   return Array.from(seen.values())
 }
 
-export function StatsView({ data }: Props) {
-  const now = Date.now()
+export const StatsView = memo(function StatsView({ data }: Props) {
+  const now = Math.floor(Date.now() / 60_000) * 60_000
 
-  const totalClaims = data.deals.reduce((sum, d) => sum + d.claims.length, 0)
-  const recurringInsights = data.coaching_insights.filter((i) => i.n_observations >= 2).length
+  const totalClaims = useMemo(() => data.deals.reduce((sum, d) => sum + d.claims.length, 0), [data.deals])
+  const recurringInsights = useMemo(
+    () => data.coaching_insights.filter((i) => i.n_observations >= 2).length,
+    [data.coaching_insights],
+  )
 
   const allClaims = useMemo(() => data.deals.flatMap((d) => d.claims), [data.deals])
 
@@ -81,7 +84,10 @@ export function StatsView({ data }: Props) {
   const closedRate = useMemo(() => closingRate(data.deals), [data.deals])
   const bandDist = useMemo(() => bandDistribution(data.deals), [data.deals])
   const pipelineMax = Math.max(1, data.deals.length)
-  const timeSavedLabel = formatSavedMinutes(minutesSavedForFeed(data.meetings_feed))
+  const timeSavedLabel = useMemo(
+    () => formatSavedMinutes(minutesSavedForFeed(data.meetings_feed)),
+    [data.meetings_feed],
+  )
 
   // momentum.ts's MeetingLike wants `account?: string`; the feed's account is `string | null` — normalize
   // null to undefined rather than widening the shared lib's type for one caller.
@@ -97,10 +103,41 @@ export function StatsView({ data }: Props) {
 
   // Deep-link resolution: a mention only becomes a link when a matching node id already exists in the
   // real graph (never fabricated) — 'you'/'them' sentinels never link, they aren't graph entities.
-  const graphNodeIds = useMemo(() => new Set(data.account_graph.nodes.map((n) => n.id)), [data.account_graph.nodes])
+  const { graphNodeIds, accountNodeByKey, personNodeByKey } = useMemo(() => {
+    const ids = new Set(data.account_graph.nodes.map((n) => n.id))
+    const accMap = new Map<string, string>()
+    const pplMap = new Map<string, string>()
+    for (const a of data.accounts) {
+      const id = `account:${a.slug}`
+      accMap.set(a.slug, id)
+      const ns = slug(a.name)
+      if (ns && !accMap.has(ns)) accMap.set(ns, id)
+    }
+    for (const p of data.people) {
+      const id = `person:${p.slug}`
+      pplMap.set(p.slug, id)
+      const ns = slug(p.name)
+      if (ns && !pplMap.has(ns)) pplMap.set(ns, id)
+    }
+    for (const n of data.account_graph.nodes) {
+      if (n.type === 'account') {
+        const bare = n.id.replace(/^account:/, '')
+        if (!accMap.has(bare)) accMap.set(bare, n.id)
+        const ls = slug(n.label)
+        if (ls && !accMap.has(ls)) accMap.set(ls, n.id)
+      } else if (n.type === 'person') {
+        const bare = n.id.replace(/^person:/, '')
+        if (!pplMap.has(bare)) pplMap.set(bare, n.id)
+        const ls = slug(n.label)
+        if (ls && !pplMap.has(ls)) pplMap.set(ls, n.id)
+      }
+    }
+    return { graphNodeIds: ids, accountNodeByKey: accMap, personNodeByKey: pplMap }
+  }, [data.account_graph.nodes, data.accounts, data.people])
   function graphFocusHref(kind: 'account' | 'person', name: string): string | null {
     if (kind === 'person' && (name.toLowerCase() === 'you' || name.toLowerCase() === 'them')) return null
-    const id = `${kind}:${slug(name)}`
+    const key = slug(name)
+    const id = (kind === 'account' ? accountNodeByKey.get(key) : personNodeByKey.get(key)) ?? `${kind}:${key}`
     return graphNodeIds.has(id) ? `/graph?focus=${encodeURIComponent(id)}` : null
   }
 
@@ -115,7 +152,14 @@ export function StatsView({ data }: Props) {
 
   const worstReliability = useMemo(() => {
     const byPerson: Record<string, Commitment[]> = {}
-    for (const c of allCommitments) (byPerson[c.by] ??= []).push(c)
+    const displayLabel: Record<string, string> = {}
+    for (const c of allCommitments) {
+      const raw = (c.by || '').trim()
+      const norm = raw.toLowerCase()
+      if (!norm || norm === 'you' || norm === 'them') continue
+      if (!displayLabel[norm]) displayLabel[norm] = raw
+      ;(byPerson[displayLabel[norm]] ??= []).push(c)
+    }
     // 3+ settled to rank: with the old `> 0` gate a single broken promise (0/1) crowned someone the
     // org's least reliable person off one data point — same class of bug as the cadence caveat below.
     return reliabilityByOwner(byPerson)
@@ -154,7 +198,7 @@ export function StatsView({ data }: Props) {
           value={
             closedRate
               ? `${Math.round(closedRate.rate * 100)}%`
-              : '—'
+              : '-'
           }
         />
         <StatTile label="Time saved (est.)" value={timeSavedLabel} />
@@ -339,7 +383,7 @@ export function StatsView({ data }: Props) {
           <Card>
             <CardLabel>Least reliable (kept rate, 3+ settled promises)</CardLabel>
             {worstReliability.length === 0 ? (
-              <Empty text="No one has 3+ settled promises yet — a reliability rank needs at least three data points." />
+              <Empty text="No one has 3+ settled promises yet. A reliability rank needs at least three data points." />
             ) : (
               <div className="space-y-2">
                 {worstReliability.map((r) => {
@@ -439,7 +483,7 @@ export function StatsView({ data }: Props) {
       <p className="mt-6 text-xs text-white/50">{data.meta.note}</p>
     </div>
   )
-}
+})
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (

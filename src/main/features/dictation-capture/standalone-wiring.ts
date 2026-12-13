@@ -12,9 +12,11 @@ import { resolveFrenchLanguageHint } from '@shared/asr-decode-bias'
 import { startForegroundWatcher, type ForegroundWatcher } from '../../foreground-watcher'
 import { devEnv } from '../../dev-env'
 import { mainLog } from '../../logger'
-import { ensureParakeetModel, parakeetModelReady, parakeetTranscribe } from '../../parakeet'
+import { bestInstalledCohereTier } from '../../cohere-device-provisioner'
+import { cohereSherpaTranscribe, ensureParakeetModel, parakeetModelReady, parakeetTranscribe } from '../../parakeet'
 import { getSettings } from '../../store'
-import { displayTarget } from '../../display-target-runtime'
+import { createMenuBarActivityController } from '../../tray/menu-bar-activity'
+import { createElectronTrayActivityTarget } from '../../tray/tray-registry'
 import { createDictationHudWindow } from '../../windows/dictation-hud-window'
 import type { DictationCaptureHost } from '../dictation'
 import { createDictationCaptureHost, type EscapeKeyPort, type FocusPort } from './capture-host'
@@ -79,7 +81,13 @@ export function createStandaloneDictationCapture(
 
   // The recognizer loads its model on first use; the key going down starts that load (never a download).
   const recognizer = createModelWarmer({
-    ready: parakeetModelReady,
+    ready: async () => {
+      if (getSettings().asrEngine === 'cohere') {
+        const installedCohere = await bestInstalledCohereTier().catch(() => null)
+        if (installedCohere) return false
+      }
+      return parakeetModelReady()
+    },
     warmup: () => ensureParakeetModel(),
     now: Date.now
   })
@@ -87,13 +95,19 @@ export function createStandaloneDictationCapture(
   // The permission handler asks the host, which exists only after the window; bind it late.
   let host: DictationCaptureHost | null = null
   const devServer = devEnv('ELECTRON_RENDERER_URL')
+  const menuBarActivity = createMenuBarActivityController({
+    platform,
+    enabled: getSettings().voiceActions?.dictation?.menuBarActivityGlyph !== false,
+    target: createElectronTrayActivityTarget()
+  })
   const hudWindow = createDictationHudWindow({
     platform,
     preload: join(__dirname, '../preload/dictation-hud.js'),
     devUrl: devServer ? new URL('/dictation-hud.html', devServer).toString() : null,
     file: join(__dirname, '../renderer/dictation-hud.html'),
     micWanted: () => host?.busy() === true || host?.armed?.() === true,
-    workArea: () => displayTarget.current().workArea,
+    displayId: () => getSettings().voiceActions?.dictation?.hudDisplayId ?? null,
+    menuBarActivity,
     warn: (message) => mainLog.warn(message)
   })
   host = createDictationCaptureHost({
@@ -109,11 +123,22 @@ export function createStandaloneDictationCapture(
         hudWindow.dispose()
       }
     },
-    transcribe: (samples) => {
+    transcribe: async (samples) => {
+      const settings = getSettings()
+      if (settings.asrEngine === 'cohere') {
+        const installedCohere = await bestInstalledCohereTier().catch(() => null)
+        if (installedCohere) {
+          const lang = settings.asrLanguage
+          return cohereSherpaTranscribe(samples, installedCohere.files, {
+            priority: 'dictation',
+            ...(lang && lang !== 'auto' ? { language: lang } : {})
+          })
+        }
+      }
       let language: 'fr' | null = null
       try {
         language = resolveFrenchLanguageHint({
-          session: getSettings().asrLanguage,
+          session: settings.asrLanguage,
           osLocale: app.getLocale()
         })
       } catch {

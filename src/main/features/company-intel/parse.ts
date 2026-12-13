@@ -9,6 +9,10 @@ export interface RawEntry {
   /** `YYYY-MM-DD`, or null when the entry has no readable date. */
   date: string | null
   summary: string
+  /** Optional RSS 2.0 `<source url="...">` origin address, when present and http(s). */
+  sourceUrl?: string
+  /** Optional RSS 2.0 `<source>` publisher label, when present. */
+  sourceLabel?: string
 }
 
 const MAX_ENTRIES = 50
@@ -58,6 +62,20 @@ function atomLink(block: string): string {
   return pick ? (/href=["']([^"']+)["']/i.exec(pick)?.[1] ?? '') : ''
 }
 
+function rssSource(block: string): { sourceUrl?: string; sourceLabel?: string } {
+  const m = /<source\b([^>]*?)(?:\/>|>([\s\S]*?)<\/source>)/i.exec(block)
+  if (!m) return {}
+  const attrs = m[1] ?? ''
+  const rawUrl = /url=["']([^"']+)["']/i.exec(attrs)?.[1]
+  const decodedUrl = rawUrl ? decode(rawUrl).trim() : ''
+  const sourceUrl = /^https?:\/\//i.test(decodedUrl) ? decodedUrl : undefined
+  const sourceLabel = text(m[2]) || undefined
+  return {
+    ...(sourceUrl ? { sourceUrl } : {}),
+    ...(sourceLabel ? { sourceLabel } : {})
+  }
+}
+
 /** RSS 2.0 and Atom entries, at most 50, as plain text. */
 export function parseRss(xml: string): RawEntry[] {
   const out: RawEntry[] = []
@@ -67,6 +85,7 @@ export function parseRss(xml: string): RawEntry[] {
     const linkField = text(field(block, 'link'))
     const link = decode(linkField && /^https?:/i.test(linkField) ? linkField : atomLink(block)).trim()
     if (!title || !link) continue
+    const source = rssSource(block)
     out.push({
       title,
       link,
@@ -76,7 +95,8 @@ export function parseRss(xml: string): RawEntry[] {
           text(field(block, 'published')) ||
           text(field(block, 'dc:date'))
       ),
-      summary: text(field(block, 'description') ?? field(block, 'summary') ?? field(block, 'content'))
+      summary: text(field(block, 'description') ?? field(block, 'summary') ?? field(block, 'content')),
+      ...source
     })
   }
   return out

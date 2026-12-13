@@ -230,4 +230,37 @@ describe('dictation HUD stays on one display (F11)', () => {
       expect(fakeScreen.listenerCount(e)).toBe(0)
     }
   })
+
+  it('pins on all macOS workspaces only once across repeated show calls', () => {
+    vi.stubEnv('METIS_PERF_IDLE_HUD_OFF', '1')
+    try {
+      const hud = make(undefined, 'darwin')
+      hud.show()
+      hud.hide()
+      hud.show()
+      expect(made).toHaveLength(1)
+      expect(made[0]!.setVisibleOnAllWorkspaces).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('converts physical-pixel Windows caret anchors via screenToDipRect before matching a display', () => {
+    // 1.5x primary display: physical x=1920 maps to DIP x=1280 (still on BUILT_IN, not FOLD at DIP x=1512).
+    const screenToDipRect = vi.fn((_win: unknown, r: DisplayRect) => ({
+      x: Math.round(r.x / 1.5),
+      y: Math.round(r.y / 1.5),
+      width: Math.max(1, Math.round(r.width / 1.5)),
+      height: Math.max(1, Math.round(r.height / 1.5))
+    }))
+    ;(fakeScreen as FakeScreen & { screenToDipRect?: typeof screenToDipRect }).screenToDipRect = screenToDipRect
+    fakeScreen.pointer = { x: 2000, y: 400 }
+    const hud = make(undefined, 'win32')
+    hud.setCaretAnchor?.({ x: 1920, y: 300, width: 3, height: 24, unit: 'px' })
+    hud.show()
+    expect(screenToDipRect).toHaveBeenCalledWith(null, { x: 1920, y: 300, width: 3, height: 24 })
+    const b = made[0]!.bounds
+    expect(b.x).toBeGreaterThanOrEqual(BUILT_IN.workArea.x)
+    expect(b.x + b.width).toBeLessThanOrEqual(BUILT_IN.workArea.x + BUILT_IN.workArea.width)
+  })
 })

@@ -40,6 +40,7 @@ import {
   trimQueue
 } from './listen-queue-policy'
 import { recognizerStatusFor, type RecognizerStatus } from './listen-recognizer-status'
+import { dispatchCohereSherpaWindow, hasCohereSherpaFeed } from './listen-cohere-sherpa'
 import {
   bootWhisperSherpaSession,
   dispatchWhisperSherpaWindow,
@@ -74,13 +75,14 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
   const requestedQualityRef = getHost().requestedQualityRef
   const asrLanguageRef = getHost().asrLanguageRef as { current: string }
   const cloudSttNovaLangRef = getHost().cloudSttNovaLangRef
-  const engineRef = getHost().engineRef as { current: 'whisper' | 'parakeet' | 'apple' | 'cloud' }
+  const engineRef = getHost().engineRef as { current: 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud' }
   const enterpriseLiveRef = getHost().enterpriseLiveRef
   const cloudCaptureIdRef = getHost().cloudCaptureIdRef
   const cloudSttPushesRef = getHost().cloudSttPushesRef
   const activeBrokerSpeechRef = getHost().activeBrokerSpeechRef
-  const startBrokerSessionRef = getHost().startBrokerSessionRef as
-    { current: ((input: BrokerStartInput) => Promise<boolean>) | null }
+  const startBrokerSessionRef = getHost().startBrokerSessionRef as {
+    current: ((input: BrokerStartInput) => Promise<boolean>) | null
+  }
   const getAsrBundled = (): Promise<boolean> => getHost().getAsrBundled()
   const sessionEpochRef = getHost().sessionEpochRef
   const retainedLabel = (
@@ -172,9 +174,7 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
       .parakeetFeed(audio, speaker, startedAt)
       .then((res) => {
         // Epoch, not liveness, rejects a stale probe (MQA-157).
-        if (
-          probeResultIsStale(epoch, sessionEpochRef.current, liveNow(), engineRef.current, asrLanguageRef.current)
-        )
+        if (probeResultIsStale(epoch, sessionEpochRef.current, liveNow(), engineRef.current, asrLanguageRef.current))
           return
         const text = typeof res === 'string' ? res : res.text
         // A near-empty window ("Hello") can only mislead — wait for a window with real substance. The bar
@@ -351,10 +351,11 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
       // sidecar — same batch-per-window IPC contract as Parakeet above, just a different engine and IPC
       // channel. Reuses the exact same race-against-timeout / failure-count / empty-run / fallback-to-
       // Whisper logic (the two engines are mutually exclusive per session, so sharing the counters is safe).
+      let appleTimer: ReturnType<typeof setTimeout> | undefined
       const feed = window.toto.appleSpeechFeed(job.audio, job.speaker, job.startedAt, job.partial)
-      const timeout = new Promise<string>((_, reject) =>
-        setTimeout(() => reject(new Error('apple speech feed timed out')), PARAKEET_FEED_TIMEOUT_MS)
-      )
+      const timeout = new Promise<string>((_, reject) => {
+        appleTimer = setTimeout(() => reject(new Error('apple speech feed timed out')), PARAKEET_FEED_TIMEOUT_MS)
+      })
       void Promise.race([feed, timeout])
         .then((res) => {
           if (sessionEpochRef.current !== jobEpoch) return
@@ -370,7 +371,7 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
             } else {
               parakeetEmptyRunRef.current += 1
               if (parakeetEmptyRunRef.current >= PARAKEET_EMPTY_RUN_MAX) {
-                console.warn('[listen] apple speech returning empty every window — falling back to Whisper')
+                console.warn('[listen] apple speech returning empty every window, falling back to Whisper')
                 fallBackToWhisper()
               }
             }
@@ -391,11 +392,39 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
           if (parakeetFailures.current >= PARAKEET_MAX_FAILURES) fallBackToWhisper()
         })
         .finally(() => {
+          if (appleTimer) clearTimeout(appleTimer)
           if (sessionEpochRef.current !== jobEpoch) return // a replacement session owns busy/placeholder/queue
           clearProvisional()
           busy.current = false
           pump()
         })
+      return
+    }
+    if (engineRef.current === 'cohere' && hasCohereSherpaFeed()) {
+      dispatchCohereSherpaWindow({
+        audio: job.audio,
+        speaker: job.speaker,
+        startedAt: job.startedAt,
+        partial: job.partial,
+        language: asrLanguageRef?.current ?? 'auto',
+        jobEpoch,
+        currentEpoch: () => sessionEpochRef.current,
+        clearProvisional,
+        dropProvisionalSpeaker,
+        commitLine,
+        settleWarming: (at, name, echoed, res) => settleWarming(job, jobEpoch, at, name, echoed, retainedLabel(res)),
+        onSuccess: () => {
+          parakeetFailures.current = 0
+        },
+        onFailure: () => {
+          parakeetFailures.current += 1
+          if (parakeetFailures.current >= PARAKEET_MAX_FAILURES) fallBackToWhisper()
+        },
+        setBusy: (next) => {
+          busy.current = next
+        },
+        pump
+      })
       return
     }
     if (engineRef.current === 'whisper' && hasWhisperSherpaFeed()) {
@@ -410,6 +439,7 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
         clearProvisional,
         dropProvisionalSpeaker,
         commitLine,
+        settleWarming: (at, name, echoed, res) => settleWarming(job, jobEpoch, at, name, echoed, retainedLabel(res)),
         setBusy: (next) => {
           busy.current = next
         },
@@ -468,22 +498,24 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
   const fallBackToWhisper = (): void => {
     if (engineRef.current === 'cloud') return
 
-    if (engineRef.current !== 'parakeet' && engineRef.current !== 'apple') return // already switched
+    if (engineRef.current !== 'parakeet' && engineRef.current !== 'apple' && engineRef.current !== 'cohere') return
     const epoch = sessionEpochRef.current
     const failedEngine = engineRef.current
     const gate = whisperFallbackGate(enterpriseLiveRef.current)
     if (!gate.ok) {
-      // CLOUD_ONLY: never silently swap to local Whisper — surface the honest refusal.
+      // CLOUD_ONLY: never silently swap to local Whisper, surface the honest refusal.
       console.warn('[listen] CLOUD_ONLY blocked local Whisper fallback')
       failAdmittedCapture(gate.error)
       return
     }
-    console.warn(`[listen] ${failedEngine} failing repeatedly — switching to Whisper for the rest of this session`)
+    console.warn(`[listen] ${failedEngine} failing repeatedly, switching to Whisper for the rest of this session`)
     if (!updateCaptureEngine(epoch, 'whisper')) return
     engineRef.current = 'whisper'
     setReadyNow(false)
     parakeetFailures.current = 0
-    onFallbackRef.current?.(`${failedEngine === 'apple' ? 'Apple Speech' : 'Parakeet'} failed repeatedly`)
+    const failedLabel =
+      failedEngine === 'apple' ? 'Apple Speech' : failedEngine === 'cohere' ? 'Cohere Transcribe 2' : 'Parakeet'
+    onFallbackRef.current?.(`${failedLabel} failed repeatedly`)
     // Keep fallback silent; onEngineFallback records its Settings footnote.
     setState((s) => ({ ...s, loading: true }))
     if (hasWhisperSherpaBoot()) {
@@ -521,74 +553,64 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
   }
 
   const pushAudio = (sp: Speaker, audio: Float32Array, partial = false, startedAt?: number): void => {
-      if (!liveNow() || pausedNow()) return
-      // Local windows already passed the worklet gate. Cloud frames also include silence, so only an
-      // audible mic frame clears the no-speech cue. Neither path runs per render quantum.
-      if (sp === 'you' && frameIsAudible(audio)) markMicSpeechAdmitted()
-      // Cloud STT: pump() does not locally decode, but sticky language still needs the same
-      // whisper/parakeet probe cadence so the Nova ref pins and follows mid-meeting switches
-      // before / when the live WS attaches.
-      // Cloud pump() does not decode locally. The companion gate still refuses this call: a cloud
-      // session's probe result is discarded unless the engine is Whisper, so it must not spawn Parakeet.
-      if (
-        engineRef.current === 'cloud' &&
-        !partial &&
-        asrLanguageRef.current === 'auto' &&
-        mayDispatchCompanionAsrHost({
-          profile: METIS_PACKAGE_PROFILE,
-          liveEngine: engineRef.current,
-          languagePinned: probePinnedRef.current
-        })
-      ) {
-        probeWindowCountRef.current += 1
-        if (
-          shouldProbeLanguageWindow(
-            probeWindowCountRef.current,
-            probePinnedRef.current,
-            !!probeSwitchRunRef.current
-          )
-        ) {
-          probeLanguageWindow(audio, sp, startedAt)
-        }
+    if (!liveNow() || pausedNow()) return
+    // Local windows already passed the worklet gate. Cloud frames also include silence, so only an
+    // audible mic frame clears the no-speech cue. Neither path runs per render quantum.
+    if (sp === 'you' && frameIsAudible(audio)) markMicSpeechAdmitted()
+    // Cloud STT: pump() does not locally decode, but sticky language still needs the same
+    // whisper/parakeet probe cadence so the Nova ref pins and follows mid-meeting switches
+    // before / when the live WS attaches.
+    // Cloud pump() does not decode locally. The companion gate still refuses this call: a cloud
+    // session's probe result is discarded unless the engine is Whisper, so it must not spawn Parakeet.
+    if (
+      engineRef.current === 'cloud' &&
+      !partial &&
+      asrLanguageRef.current === 'auto' &&
+      mayDispatchCompanionAsrHost({
+        profile: METIS_PACKAGE_PROFILE,
+        liveEngine: engineRef.current,
+        languagePinned: probePinnedRef.current
+      })
+    ) {
+      probeWindowCountRef.current += 1
+      if (shouldProbeLanguageWindow(probeWindowCountRef.current, probePinnedRef.current, !!probeSwitchRunRef.current)) {
+        probeLanguageWindow(audio, sp, startedAt)
       }
-      const speakerHeld = themDegradedRef ? cloudHold(themDegradedRef).has(sp) : false
-      const admitted = syncAdmittedEpoch(queue, sessionEpochRef.current)
-      noteAdmittedWindow(admitted, sp, Date.now(), audio)
-      const parked = admittedOverflow<LiveAudioWindow>(queue)
-      offerParkedWindow(
-        queue.current,
-        parked,
-        { audio, speaker: sp, partial, startedAt },
-        (engineRef.current === 'cloud' && !readyNow()) || speakerHeld,
-        MAX_QUEUE,
-        offerWindow
-      )
-      if (
-        busy.current &&
-        waitingBeyondInFlight(queue, queue.current.length) &&
-        admitted.newest
-      ) {
-        publishAdmittedPlaceholder(getHost().linesRef, getHost().setLines, getHost().provisionalRef, admitted.newest)
-      }
-      if (queue.current.length > MAX_QUEUE) {
-        const before = queue.current.length
-        // bound memory; drop oldest, but never the newest window of either speaker — see trimQueue.
-        queue.current = trimQueue(queue.current, MAX_QUEUE)
-        const dropped = before - queue.current.length
-        // Parking an admitted window is not a drop. The gap note is only true once trim actually
-        // shortens the live queue (silence and below-gate audio still take this path).
-        if (dropped > 0) {
-          // Backpressure: transcription is falling behind capture, so audio windows are being lost (corrupts
-          // the recap). Logged rather than silently swallowed so it's diagnosable instead of an invisible gap.
-          console.warn(`[listen] audio backpressure: dropped ${dropped} window(s) (queue > ${MAX_QUEUE})`)
-          // Surface it — a silent drop reads as "the transcript stopped" with no explanation. Never
-          // clobber a more specific note already showing (offline, device-lost, them-silent).
-          const note = readyNow() ? DROPPED_MSG : LOADING_DROPPED_MSG
-          setState((s) => (s.error == null ? { ...s, error: note } : s))
-        }
-      }
-      pump()
     }
+    const speakerHeld = themDegradedRef ? cloudHold(themDegradedRef).has(sp) : false
+    const admitted = syncAdmittedEpoch(queue, sessionEpochRef.current)
+    noteAdmittedWindow(admitted, sp, Date.now(), audio)
+    const parked = admittedOverflow<LiveAudioWindow>(queue)
+    offerParkedWindow(
+      queue.current,
+      parked,
+      { audio, speaker: sp, partial, startedAt },
+      (engineRef.current === 'cloud' && !readyNow()) || speakerHeld,
+      MAX_QUEUE,
+      offerWindow
+    )
+    if (busy.current && waitingBeyondInFlight(queue, queue.current.length) && admitted.newest) {
+      publishAdmittedPlaceholder(getHost().linesRef, getHost().setLines, getHost().provisionalRef, admitted.newest)
+    }
+    if (queue.current.length > MAX_QUEUE) {
+      const before = queue.current.length
+      // bound memory; drop oldest, but never the newest window of either speaker — see trimQueue.
+      queue.current = trimQueue(queue.current, MAX_QUEUE)
+      const dropped = before - queue.current.length
+      // Parking an admitted window is not a drop. The gap note is only true once trim actually
+      // shortens the live queue (silence and below-gate audio still take this path).
+      if (dropped > 0) {
+        // Backpressure: transcription is falling behind capture, so audio windows are being lost (corrupts
+        // the recap). Logged rather than silently swallowed so it's diagnosable instead of an invisible gap.
+        console.warn(`[listen] audio backpressure: dropped ${dropped} window(s) (queue > ${MAX_QUEUE})`)
+        // Surface it — a silent drop reads as "the transcript stopped" with no explanation. Never
+        // clobber a more specific note already showing (offline, device-lost, them-silent).
+        const note = readyNow() ? DROPPED_MSG : LOADING_DROPPED_MSG
+        setState((s) => (s.error == null ? { ...s, error: note } : s))
+      }
+    }
+    pump()
+  }
   const openAdmittedCapture = async (
     source: AudioSource,
     cloudConsent: CloudSpeechConsentAcknowledgement | undefined,
@@ -751,7 +773,6 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
       })
       if (!started && captureAdmissionIsOpen(myEpoch)) failAdmittedCapture('Cloud speech capture did not start.')
     }
-
   }
   return {
     pushAudio,
@@ -762,4 +783,3 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
     openAdmittedCapture
   }
 }
-

@@ -182,10 +182,7 @@ describe('dictation HUD stays unloaded while idle', () => {
       commandsWaitingForHud([{ type: 'arm' }, { type: 'open', turnId: 't', maxMs: 1, warmMs: 0 }], {
         type: 'disarm'
       })
-    ).toEqual([
-      { type: 'open', turnId: 't', maxMs: 1, warmMs: 0 },
-      { type: 'disarm' }
-    ])
+    ).toEqual([{ type: 'open', turnId: 't', maxMs: 1, warmMs: 0 }, { type: 'disarm' }])
   })
 
   it('hide with no window, and a cues command after destroy, does not throw', () => {
@@ -196,5 +193,44 @@ describe('dictation HUD stays unloaded while idle', () => {
     expect(made[0]!.destroyed).toBe(true)
     expect(() => hud.send({ type: 'cues', enabled: false })).not.toThrow()
     expect(made).toHaveLength(1)
+  })
+
+  it('toggles click-through off ONLY while whisper is active and restores click-through on dismiss', () => {
+    const hud = make()
+    hud.show()
+    const win = made[0]!
+    expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
+
+    hud.send({
+      type: 'whisper',
+      whisper: { heard: 'metis', written: 'Métis', undoId: 'u1' }
+    })
+    expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
+
+    hud.send({ type: 'whisper', whisper: null })
+    expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
+  })
+
+  it('configurePresentation stores live style without spawning an idle window', () => {
+    const hud = make()
+    hud.configurePresentation({
+      presentation: {
+        style: 'glass',
+        pillLayout: 'glass',
+        glassTint: 'mint',
+        glassSize: 'large',
+        glassIdleOpacity: 0.75
+      },
+      displayId: '2',
+      menuBarActivityGlyph: true
+    })
+    expect(made).toHaveLength(0)
+  })
+
+  it('wires preview and dismiss without spawning an idle window', () => {
+    const hud = make()
+    hud.send({ type: 'preview', text: 'partial words' })
+    hud.send({ type: 'dismiss', style: 'poof' })
+    expect(made).toHaveLength(0)
   })
 })

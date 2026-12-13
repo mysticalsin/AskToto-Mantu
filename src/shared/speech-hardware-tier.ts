@@ -24,7 +24,7 @@ import {
   type WhisperDeviceTierRecommendation
 } from './whisper-device-tier'
 
-export type SpeechEngineOption = 'parakeet' | 'whisper' | 'apple'
+export type SpeechEngineOption = 'parakeet' | 'whisper' | 'apple' | 'cohere'
 export type SpeechHardwareClass = 'very-low-end' | 'balanced' | 'high-end'
 export type SpeechCleanupModelId = 'superwhisper/s1-mini' | 'mistralai/voxtral-mini-4b-realtime-2602' | 'api'
 
@@ -257,10 +257,7 @@ export function classifySpeechHardware(specs: DeviceHardwareSpecs): SpeechHardwa
   return 'very-low-end'
 }
 
-function enginePreferenceOrder(
-  hardwareClass: SpeechHardwareClass,
-  platform: string
-): readonly SpeechEngineOption[] {
+function enginePreferenceOrder(hardwareClass: SpeechHardwareClass, platform: string): readonly SpeechEngineOption[] {
   const isMac = platform === 'darwin'
   if (hardwareClass === 'very-low-end') {
     // Low-end: prefer zero-RAM Apple Speech on macOS, then compact Whisper Base int8, then Parakeet int8.

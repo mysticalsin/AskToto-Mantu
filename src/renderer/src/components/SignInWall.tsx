@@ -38,7 +38,14 @@ export function SignInWall({
   // MQA-107 escape hatch. `idle` → show the subtle reset link; `confirm` → a one-line confirm; `busy` →
   // the reset is running. Kept separate from `busy` (sign-in) so a stuck sign-in and a reset never race.
   const [resetPhase, setResetPhase] = useState<'idle' | 'confirm' | 'busy'>('idle')
-  const domainLabel = status.domain ? `@${status.domain}` : 'organization'
+  const trimmedDomain = status.domain?.trim() || ''
+  const domainLabel = trimmedDomain ? `@${trimmedDomain}` : 'organization'
+  const lowerDomain = trimmedDomain.toLowerCase()
+  const footerAccountLabel = !trimmedDomain
+    ? 'your organization'
+    : lowerDomain.includes('mantu') || lowerDomain.includes('amaris')
+      ? 'your Mantu'
+      : `your @${trimmedDomain}`
   // The attempt that owns the wall. Cancel and the next click each start a new one, so a result that comes back for
   // an older attempt (the cancelled flow settling in main) is dropped instead of clearing busy or showing its error.
   const attempt = useRef(0)
@@ -234,7 +241,7 @@ export function SignInWall({
 
       <div className="relative flex items-center gap-1.5 text-[11px] text-[color:var(--cl-muted-foreground)]">
         <ShieldCheck size={12} className="text-[color:var(--color-accent-text)]" />
-        Only your Mantu Microsoft account can sign in. Transcription runs on your device.
+        Only {footerAccountLabel} Microsoft account can sign in. Transcription runs on your device.
       </div>
     </div>
   )

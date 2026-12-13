@@ -253,7 +253,8 @@ function makeHarness() {
     setInput: vi.fn(),
     setCaptureError: vi.fn(),
     setPastMeeting: vi.fn(),
-    setConsentObjectionStopped: vi.fn()
+    setConsentObjectionStopped: vi.fn(),
+    setDemoDismissed: vi.fn()
   }
   const lines = MEETING_A_LINES.map((line) => ({ ...line }))
   context = vm.createContext({

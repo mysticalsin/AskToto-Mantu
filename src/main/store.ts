@@ -1,7 +1,19 @@
 import { app, safeStorage } from 'electron'
 import {
-  readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, renameSync, statSync,
-  readdirSync, mkdtempSync, unlinkSync, openSync, writeSync, fsyncSync, closeSync
+  readFileSync,
+  writeFileSync,
+  existsSync,
+  mkdirSync,
+  rmSync,
+  renameSync,
+  statSync,
+  readdirSync,
+  mkdtempSync,
+  unlinkSync,
+  openSync,
+  writeSync,
+  fsyncSync,
+  closeSync
 } from 'node:fs'
 import { join } from 'node:path'
 import { totalmem as physicalTotalMemory } from 'node:os'
@@ -111,6 +123,7 @@ export const adminManagedContent = (): string | null => {
 }
 export function resetAdminManagedCache(): void {
   adminCache.reset()
+  clearPolicyParseCaches()
   managedPolicyAuthority.setAdminReadable(true)
   adminPolicyPathState = 'unknown'
 }
@@ -134,12 +147,54 @@ function encryptedProfileFiles(): string[] {
 }
 
 function ensureDir(): void {
-  const d = dir()
-  if (!existsSync(d)) mkdirSync(d, { recursive: true })
+  mkdirSync(dir(), { recursive: true })
+}
+
+function writeSealedBlobAtomic(p: string, blob: Buffer, errPrefix: string): void {
+  const tmp = `${p}.tmp`
+  try {
+    writeFileSync(tmp, blob, { mode: 0o600 })
+    renameSync(tmp, p)
+  } catch (e) {
+    try {
+      rmSync(tmp, { force: true })
+    } catch {
+      /* ignore */
+    }
+    const suffix = e instanceof Error && e.message ? ` (${e.message})` : ''
+    throw new Error(`${errPrefix}${suffix}.`)
+  }
 }
 
 type Shape = Record<string, { safeParse: (v: unknown) => { success: boolean; data?: unknown } }>
 const shape = (): Shape => BaseSettingsSchema.shape as unknown as Shape
+
+type UserManagedCache = { path: string; mtime: number; size: number; ino: number; raw: string | null; error?: unknown }
+let _userManagedCache: UserManagedCache | null = null
+
+function readUserManagedCached(path: string): { raw: string | null; error?: unknown } {
+  const st = safeStat(path)
+  if (st?.absent) {
+    _userManagedCache = { path, mtime: 0, size: 0, ino: 0, raw: null }
+    return _userManagedCache
+  }
+  const c = _userManagedCache
+  if (st && c && c.path === path && c.mtime === st.mtime && c.size === st.size && c.ino === st.ino) return c
+  try {
+    const raw = readFileSync(path, 'utf8')
+    if (st) {
+      _userManagedCache = { path, ...st, raw }
+      return _userManagedCache
+    }
+    return { raw }
+  } catch (error) {
+    if (st) {
+      _userManagedCache = { path, ...st, raw: null, error }
+      return _userManagedCache
+    }
+    return { raw: null, error }
+  }
+}
 
 function readPolicyFile<T>(path: string, source: 'user' | 'admin', fallback: T, parse: (raw: string) => T): T {
   if (source === 'user' && freshUserManagedRead) {
@@ -150,19 +205,17 @@ function readPolicyFile<T>(path: string, source: 'user' | 'admin', fallback: T, 
     }
     return parse(Buffer.from(freshUserManagedRead.bytes).toString('utf8'))
   }
-  try {
-    return parse(readFileSync(path, 'utf8'))
-  } catch (error) {
-    managedPolicyAuthority.noteReadFailure(source, error)
+  const res = readUserManagedCached(path)
+  if (res.error !== undefined) {
+    managedPolicyAuthority.noteReadFailure(source, res.error)
     return fallback
   }
+  return res.raw === null ? fallback : parse(res.raw)
 }
 
 /** Read raw managed-config policy keys that validatedManaged() drops because they are not settings. */
 const readManagedFrom = (path: string): Record<string, unknown> =>
   readPolicyFile(path, 'user', {}, (raw) => managedPolicyAuthority.parseManaged(raw, 'user', validSettingsKeysOnly))
-const readLockedFrom = (path: string): string[] =>
-  readPolicyFile(path, 'user', [], (raw) => managedPolicyAuthority.parseLocked(raw, 'user'))
 const readRawPolicyFrom = (path: string, source: 'user' | 'admin' = 'user'): string | null =>
   readPolicyFile(path, source, null, (raw) => raw)
 
@@ -176,42 +229,51 @@ export function validatedManaged(): Record<string, unknown> {
   }
 }
 
-/** Keys that IT has locked; user edits to these are silently dropped. */
-export function getLockedKeys(): string[] {
-  const user = readLockedFrom(join(dir(), 'managed-config.json'))
+const policyCaches = new Map<string, { admin: string | null; user: string | null; value: unknown }>()
+const clearPolicyParseCaches = (): void => policyCaches.clear()
+function cachedPolicyParse<T>(key: string, compute: (admin: string | null, user: string | null) => T): T {
   const admin = adminManagedContent()
-  const machine = admin ? managedPolicyAuthority.parseLocked(admin, 'admin') : []
-  return [...new Set([...user, ...machine])]
+  const user = readRawPolicyFrom(join(dir(), 'managed-config.json'))
+  const hit = policyCaches.get(key)
+  if (!freshAdminRead && !freshUserManagedRead && hit && hit.admin === admin && hit.user === user) {
+    return hit.value as T
+  }
+  const readableBefore = managedPolicyAuthority.readable
+  const value = compute(admin, user)
+  if (!freshAdminRead && !freshUserManagedRead && (!readableBefore || managedPolicyAuthority.readable)) {
+    policyCaches.set(key, { admin, user, value })
+  }
+  return value
 }
 
-/**
- * Optional org allowlist of network HOSTS (managed-config `egressAllowlist`, see docs/NETWORK-EGRESS.md).
- * Null = no restriction, which is every install's behavior unless IT sets the key. Same precedence as
- * `allowedProviders`: machine (admin) policy wins over the per-user managed file. Enforced at boot by
- * net/egress-guard.ts on both the main-process fetch and the Chromium session.
- */
+/** Keys that IT has locked; user edits to these are silently dropped. */
+export const getLockedKeys = (): string[] =>
+  cachedPolicyParse('locked', (admin, user) => [
+    ...new Set([
+      ...(user ? managedPolicyAuthority.parseLocked(user, 'user') : []),
+      ...(admin ? managedPolicyAuthority.parseLocked(admin, 'admin') : [])
+    ])
+  ])
+
+/** Optional org egress allowlist (managed-config `egressAllowlist`); admin wins over per-user file. */
 export function getEgressAllowlist(): string[] | null {
   const admin = adminManagedContent()
   const fromAdmin = admin ? parseEgressAllowlist(admin) : null
   if (fromAdmin) return fromAdmin
-  try {
-    return parseEgressAllowlist(readFileSync(join(dir(), 'managed-config.json'), 'utf8'))
-  } catch {
-    return null
-  }
+  const user = readUserManagedCached(join(dir(), 'managed-config.json')).raw
+  return user ? parseEgressAllowlist(user) : null
 }
 
 /** Raw managed provider allowlist. Machine (admin) policy wins over the per-user managed file, mirroring
  *  validatedManaged() precedence. Read from raw JSON because `allowedProviders` is a policy key, not a
  *  settings-schema key, and an explicit empty array is a deny-all policy. */
-export function getAllowedProviders(): string[] | null {
-  const admin = adminManagedContent()
-  const user = readRawPolicyFrom(join(dir(), 'managed-config.json'))
-  return (
-    (admin ? managedPolicyAuthority.parseAllowed(admin, 'admin') : null) ??
-    (user ? managedPolicyAuthority.parseAllowed(user, 'user') : null)
+export const getAllowedProviders = (): string[] | null =>
+  cachedPolicyParse(
+    'allowed',
+    (admin, user) =>
+      (admin ? managedPolicyAuthority.parseAllowed(admin, 'admin') : null) ??
+      (user ? managedPolicyAuthority.parseAllowed(user, 'user') : null)
   )
-}
 
 export function getAdminLocalSpeechPackPolicy(): LocalSpeechPackPolicy | null {
   const admin = adminManagedContent()
@@ -292,6 +354,21 @@ function preserveUnreadableSettings(buf: Buffer, reason: string): void {
   mainLog.warn(`[store] ${reason}; preserved the unreadable settings file to ${recoveredPath}`)
 }
 
+/** Keep a legacy V1 file aside once in `settings.json.v1-legacy` (never overwritten); true only if bytes match. */
+function keepLegacyV1Aside(buf: Buffer): boolean {
+  const keptPath = `${settingsPath()}.v1-legacy`
+  try {
+    writeFileSync(keptPath, buf, { mode: 0o600, flag: 'wx' })
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') return false
+  }
+  try {
+    return readFileSync(keptPath).equals(buf)
+  } catch {
+    return false
+  }
+}
+
 /**
  * Try a `.recovered` sibling left behind by a previous preserveUnreadableSettings() call. Only consulted
  * when the live settings.json is missing or unreadable — a readable live file always wins and this is
@@ -367,10 +444,17 @@ function readUserRawDecoded(): Record<string, unknown> | null {
   if (buf.length >= ENC_MARKER_V1.length && buf.subarray(0, ENC_MARKER_V1.length).equals(ENC_MARKER_V1)) {
     // Only touch safeStorage (the Keychain) when the file backend is NOT in force. On a keystore-forced
     // build, reading a legacy V1 blob would re-open the very Keychain prompt we route around at boot — so
-    // treat it as unreadable and serve conservative defaults without caching it as fresh, never prompting.
+    // treat it as unreadable, never prompting. No run under this backend can ever read it, so failing
+    // closed would refuse every save forever: once its bytes are safely kept aside, start a fresh profile.
     if (usesMasterKeyBackend()) {
       const recovered = tryRecoveredSettings()
       if (recovered) return recovered
+      if (keepLegacyV1Aside(buf)) {
+        mainLog.warn(
+          `[store] settings.json (legacy V1) is unreadable under the master-key backend; kept it in ${settingsPath()}.v1-legacy and starting fresh settings`
+        )
+        return {}
+      }
       preserveUnreadableSettings(
         buf,
         'settings.json (legacy V1) is unreadable: master-key backend is active, so safeStorage is not probed'
@@ -441,7 +525,11 @@ function serializeUserRaw(obj: Record<string, unknown>): Buffer {
 
 /** Boot step: index.ts awaits this first thing in whenReady, before any window or IPC handler can save. */
 export const migrateSettingsFileOnBoot = (tuning?: Partial<Parameters<typeof migrateSettingsFile>[0]>) => {
-  try { clearSonioxApiKey() } catch { /* a locked leftover speech-key file must not block migration */ }
+  try {
+    clearSonioxApiKey()
+  } catch {
+    /* a locked leftover speech-key file must not block migration */
+  }
   return migrateSettingsFile({
     path: settingsPath(),
     ...settingsCodec(tryParseSettingsBuffer, [ENC_MARKER_V1, ENC_MARKER_V2], serializeUserRaw),
@@ -450,21 +538,18 @@ export const migrateSettingsFileOnBoot = (tuning?: Partial<Parameters<typeof mig
     ...tuning
   })
 }
-// ─── Settings memoisation ────────────────────────────────────────────────────────
-// getSettings() is called on every IPC handler and every /ask. The full parse path includes an AES
-// decrypt of settings.json + JSON parse + Zod validation — expensive at conversation pace.
-// Strategy: cache the parsed result keyed on the mtimes of all three on-disk inputs so that:
-//   • user writes (setSettings) are picked up via a changed settings.json mtime, and
-//   • org-policy changes (IT edits managed-config) are picked up via changed managed-config mtimes
-//     without requiring an app restart.
-// Cache is also explicitly invalidated in setSettings / setApiKey / clearApiKey for safety.
-
-function safeMtime(p: string): number {
+// Settings memoisation keyed on mtimes of settings.json, user managed-config, and admin managed-config.
+function safeStat(p: string): { mtime: number; size: number; ino: number; absent?: false } | { absent: true } | null {
   try {
-    return statSync(p).mtimeMs
-  } catch {
-    return 0
+    const s = statSync(p)
+    return { mtime: s.mtimeMs, size: s.size, ino: s.ino }
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'ENOENT' ? { absent: true } : null
   }
+}
+const safeMtime = (p: string): number => {
+  const st = safeStat(p)
+  return st && !st.absent ? st.mtime : 0
 }
 
 interface SettingsCache {
@@ -497,12 +582,11 @@ export function resetAsrHardwarePreferenceForTests(): void {
   _freshAsrEngine = null
 }
 
-/** Test-only: drop the settings cache between cases that swap `app.getPath('userData')`. Redundant now
- *  that the cache key includes the settings path (see `userPath` below), but kept because existing suites
- *  call it in beforeEach and an explicit reset is a harmless belt-and-braces. Production never swaps
- *  userData. */
+/** Test-only: drop settings and user managed-config caches between isolated profile cases. */
 export function resetSettingsCacheForTests(): void {
   _settingsCache = null
+  _userManagedCache = null
+  clearPolicyParseCaches()
   releaseSettingsMtimeLease()
   freshLeanSpeechAuthority.reset()
   managedPolicyAuthority.reset()
@@ -529,6 +613,8 @@ export function readSettingsAtAuthorityBoundary(): Promise<SettingsPolicyAuthori
     },
     resetCaches: () => {
       _settingsCache = null
+      _userManagedCache = null
+      clearPolicyParseCaches()
       adminCache.reset()
     },
     readSettings: getSettings,
@@ -927,24 +1013,8 @@ export function setApiKey(provider: ProviderId, key: string): void {
     }
     blob = safeStorage.encryptString(trimmed)
   }
-  // Atomic write: a crash mid-write must not leave a truncated/corrupt key file (which would silently
-  // read back as "no key"). Mirrors the tmp-file + rename pattern already used in setSettings.
-  const tmp = `${p}.tmp`
-  try {
-    writeFileSync(tmp, blob, { mode: 0o600 })
-    renameSync(tmp, p)
-  } catch (e) {
-    try {
-      if (existsSync(tmp)) rmSync(tmp) // don't leave an orphaned .tmp behind
-    } catch {
-      /* ignore */
-    }
-    throw new Error(
-      `Couldn't save your API key — Métis can't write to its data folder${
-        e instanceof Error && e.message ? ` (${e.message})` : ''
-      }. Check that the disk isn't full and the folder is writable.`
-    )
-  }
+  // Atomic write: a crash mid-write must not leave a truncated/corrupt key file.
+  writeSealedBlobAtomic(p, blob, "Couldn't save your API key — Métis can't write to its data folder")
   _apiKeyCache.delete(provider)
   forgetRefusal('provider-api-key', provider)
   _settingsCache = null
@@ -1072,11 +1142,11 @@ async function fetchDustAgentList(apiKey: string, settings: Settings): Promise<D
       workspaceId: settings.dustWorkspaceId,
       apiKey
     })
+    const results = await Promise.all(DUST_AGENT_LIST_VIEWS.map((view) => api.getAgentConfigurations({ view })))
     const bySid = new Map<string, DustAgent>()
     let lastError: string | null = null
     let anyOk = false
-    for (const view of DUST_AGENT_LIST_VIEWS) {
-      const r = await api.getAgentConfigurations({ view })
+    for (const r of results) {
       if (r.isErr()) {
         lastError = scrubDustLogText(r.error.message, apiKey)
         continue
@@ -1177,22 +1247,7 @@ export function setDustRefreshToken(token: string): void {
     }
     blob = safeStorage.encryptString(trimmed)
   }
-  const tmp = `${p}.tmp`
-  try {
-    writeFileSync(tmp, blob, { mode: 0o600 })
-    renameSync(tmp, p)
-  } catch (e) {
-    try {
-      if (existsSync(tmp)) rmSync(tmp)
-    } catch {
-      /* ignore */
-    }
-    throw new Error(
-      `Couldn't save your Dust session — Métis can't write to its data folder${
-        e instanceof Error && e.message ? ` (${e.message})` : ''
-      }.`
-    )
-  }
+  writeSealedBlobAtomic(p, blob, "Couldn't save your Dust session — Métis can't write to its data folder")
   forgetRefusal('dust-oauth-refresh')
 }
 

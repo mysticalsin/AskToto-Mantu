@@ -17,7 +17,16 @@ const SHOTS = join(tmpdir(), 'metis-onboarding-setup-visual', 'screenshots')
 const EVIDENCE = join(tmpdir(), 'metis-onboarding-setup-visual', 'evidence')
 const VIEW = { width: 1280, height: 720 }
 const PLATES = [
-  'hero', 'problem', 'reveal', 'coach', 'appearance', 'setup', 'personalize', 'interview', 'license', 'ready'
+  'hero',
+  'problem',
+  'reveal',
+  'coach',
+  'appearance',
+  'setup',
+  'personalize',
+  'interview',
+  'license',
+  'ready'
 ] as const
 
 describe('onboarding setup visual at 1280x720', () => {
@@ -136,10 +145,7 @@ describe('onboarding setup visual at 1280x720', () => {
     const names = ['Ada', '', '   ', 'A'.repeat(80), 'Ada <note>']
     const problems: string[] = []
     for (const name of names) {
-      const page = await openVisual(
-        browser,
-        `${url}?kind=plate&scene=personalize&name=${encodeURIComponent(name)}`
-      )
+      const page = await openVisual(browser, `${url}?kind=plate&scene=personalize&name=${encodeURIComponent(name)}`)
       try {
         const found = await page.evaluate(personalizeLayoutProblems, name)
         problems.push(...found.map((item) => `name=${JSON.stringify(name)}: ${item}`))
@@ -164,11 +170,9 @@ async function openVisual(browser: Browser, target: string): Promise<Page> {
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 60_000 })
-  await page.waitForFunction(
-    () => document.body.dataset.sceneReady === '1' || document.body.dataset.sceneError,
-    null,
-    { timeout: 90_000 }
-  )
+  await page.waitForFunction(() => document.body.dataset.sceneReady === '1' || document.body.dataset.sceneError, null, {
+    timeout: 90_000
+  })
   const sceneError = await page.evaluate(() => document.body.dataset.sceneError || '')
   if (sceneError) throw new Error(sceneError)
   if (errors.length > 0) throw new Error(errors.join('\n'))
@@ -673,7 +677,7 @@ describe('personalize step is one plate in source', () => {
     expect(experience).toContain("scene === 'coach' ? ' onboard-root--coach'")
     expect(experience).toContain('onBack={() => setScene(sceneBeforeReveal())}')
     expect(experience).toContain('speech pack bridge missing')
-    expect(experience).toContain('Promise.resolve().then')
+    expect(experience).toMatch(/Promise\.resolve\(\)\s*\.then/)
     const readAt = experience.indexOf('window.toto?.speechPackState')
     const guardAt = experience.indexOf("typeof read !== 'function'")
     expect(readAt).toBeGreaterThan(-1)

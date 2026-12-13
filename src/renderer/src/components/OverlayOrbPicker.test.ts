@@ -14,14 +14,15 @@ const pill = readFileSync(join(__dirname, './ControlPill.tsx'), 'utf8')
 const design = readFileSync(join(__dirname, '../../../../docs/design/ORB-SELECTION.md'), 'utf8')
 
 describe('Settings Bar rest orb cards', () => {
-  it('renders Circle (default thinking-orb) and Jarvis (particles), never a Full Bar card', () => {
-    expect(OVERLAY_ORB_STYLES).toEqual(['bar', 'jakub', 'obsidian'])
-    expect(OVERLAY_ORB_PICKER_CARDS).toEqual(['jakub', 'obsidian'])
+  it('renders Circle (default thinking-orb), Sparkle (particles), and Glass (liquid glass), never a Full Bar card', () => {
+    expect(OVERLAY_ORB_STYLES).toEqual(['bar', 'jakub', 'obsidian', 'glass'])
+    expect(OVERLAY_ORB_PICKER_CARDS).toEqual(['jakub', 'obsidian', 'glass'])
     expect(picker).toMatch(/aria-label="Minimized bar look"/)
     expect(picker).toMatch(/data-orb-diagram=\{id\}/)
-    expect(picker).toMatch(/overlay-chrome-grid--two/)
+    expect(picker).toMatch(/overlay-chrome-grid--three/)
     expect(picker).toMatch(/<JarvisOrbButton/)
     expect(picker).toMatch(/<ObsidianOrb/)
+    expect(picker).toMatch(/<GlassOrb/)
     expect(picker).toMatch(/preview/)
     expect(picker).toMatch(/animate=\{on\}/)
     expect(picker).toMatch(/data-orb-diagram-animate/)

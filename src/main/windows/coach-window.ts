@@ -5,6 +5,8 @@
 import { BrowserWindow } from 'electron'
 import { windowPolicy } from '@shared/window-layering'
 import { devToolsEnabled } from '../dev-env'
+import { installLinkPolicy } from '../features/links/install-link-policy'
+import { pinWindowOnAllWorkspaces } from '../overlay-workspace-pinning'
 
 export interface CoachWindowOptions {
   bounds: { x: number; y: number; width: number; height: number }
@@ -31,6 +33,9 @@ export function createCoachWindow(opts: CoachWindowOptions): BrowserWindow {
     alwaysOnTop: true,
     hasShadow: false,
     focusable: true,
+    minWidth: 1,
+    minHeight: 1,
+    ...(process.platform === 'win32' ? { thickFrame: false } : {}),
     webPreferences: {
       preload: opts.preload,
       sandbox: true,
@@ -42,11 +47,11 @@ export function createCoachWindow(opts: CoachWindowOptions): BrowserWindow {
   })
   const level = windowPolicy('coach').alwaysOnTop
   if (level) coachWin.setAlwaysOnTop(true, level, windowPolicy('coach').relativeLevel ?? 0)
+  if (process.platform === 'darwin') pinWindowOnAllWorkspaces(coachWin, 'darwin')
   coachWin.setContentProtection(opts.contentProtection)
-  coachWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  coachWin.webContents.on('will-navigate', (event) => event.preventDefault())
-  if (opts.devUrl) void coachWin.loadURL(opts.devUrl)
-  else void coachWin.loadFile(opts.file)
+  installLinkPolicy(coachWin.webContents)
+  if (opts.devUrl) void Promise.resolve(coachWin.loadURL(opts.devUrl)).catch(() => undefined)
+  else void Promise.resolve(coachWin.loadFile(opts.file)).catch(() => undefined)
   return coachWin
 }
 

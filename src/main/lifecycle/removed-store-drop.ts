@@ -23,11 +23,11 @@ export async function dropRemovedConnectorStores(root: string): Promise<void> {
   if (typeof root !== 'string' || root.trim() === '') return
   const resolved = path.resolve(root)
   if (resolved === path.parse(resolved).root) return
-  for (const name of [...FILES, ...DIRS]) {
-    try {
-      await rm(path.join(resolved, name), { recursive: true, force: true })
-    } catch {
-      // A locked leftover must not stop launch.
-    }
-  }
+  await Promise.all(
+    [...FILES, ...DIRS].map((name) =>
+      rm(path.join(resolved, name), { recursive: true, force: true }).catch(() => {
+        // A locked leftover must not stop launch.
+      })
+    )
+  )
 }

@@ -165,6 +165,7 @@ describe('spoken replies and the wake-word gate are unreachable', () => {
       sourceFile('src/shared/spoken-replies-settings', 'ts'),
       sourceFile('src/shared/metis-wake', 'ts'),
       sourceFile('src/renderer/src/features/settings/SpokenRepliesSection', 'tsx'),
+      sourceFile('src/renderer/src/features/settings/VoiceActionsSection', 'tsx'),
       sourceFile('src/test-helpers/fake-tts-process', 'ts')
     ]
     const found = scanSources([
@@ -191,9 +192,6 @@ describe('spoken replies and the wake-word gate are unreachable', () => {
     expect(read('native/mac-helper/main.swift')).not.toMatch(/case "speak/)
     expect(read(sourceFile('src/preload/feature-apis', 'ts'))).not.toMatch(/spoken-replies/)
     expect(read(sourceFile('src/renderer/src/features/settings/AudioTab', 'tsx'))).not.toMatch(/SpokenReplies/)
-    expect(read(sourceFile('src/renderer/src/features/settings/VoiceActionsSection', 'tsx'))).not.toMatch(
-      /Hey Métis|wakeWord|wakeOpen/
-    )
     expect(read(sourceFile('src/shared/quiet-mode-settings', 'ts'))).not.toMatch(/spokenReply/)
     expect(read(sourceFile('src/main/features/conversation/conversation-runtime', 'ts'))).toMatch(/:done/)
     expect(found.get('spokenReplies:')).toEqual([])

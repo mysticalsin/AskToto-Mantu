@@ -106,6 +106,7 @@ export async function mountFeedbackInbox(doc: FeedbackHost, fetchImpl: FeedbackF
 
 export function initFeedback(): void {
   if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return
+  if (document.body?.dataset?.role === 'viewer') return
   const load = (input: string, init?: RequestInit) => fetch(input, init)
   void mountFeedbackInbox(document as unknown as FeedbackHost, load).catch(() => undefined)
 }
@@ -250,10 +251,10 @@ async function submitTicket(section: FeedbackEl): Promise<void> {
   section.setAttribute('data-ticket-busy', '1')
   try {
     await Promise.resolve()
-    const created = (await api(
-      `/v1/admin/feedback/${encodeURIComponent(id)}/ticket`,
-      feedbackTicketBody(section)
-    )) as { ok?: boolean; error?: unknown }
+    const created = (await api(`/v1/admin/feedback/${encodeURIComponent(id)}/ticket`, feedbackTicketBody(section))) as {
+      ok?: boolean
+      error?: unknown
+    }
     if (created?.ok !== true) {
       showDecisionError(section, created?.error)
       return

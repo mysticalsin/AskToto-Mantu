@@ -39,6 +39,7 @@ import { createAttentionLatch, useRightEdgePins } from '../../lib/right-edge/pin
 import { decideCircleRestMinimize, parseOverlayOrbStyle, type OverlayOrbStyle } from '@shared/overlay-orb'
 import {
   CIRCLE_REST_COLLAPSE_MS,
+  CIRCLE_REST_EXPAND_MS,
   OVERLAY_PARK_FALLBACK_MS,
   circleRestSpringAfterCollapse,
   circleRestSpringAfterExpand,
@@ -50,13 +51,14 @@ import {
   type CircleRestSpring,
   type OverlaySpring
 } from '../../lib/overlay-motion'
+import { preloadView } from '../../lib/lazy-views'
 import { toggleScreenShareVisibility } from '../../lib/screen-share-visibility'
 import { hiddenFromScreenShare } from '@shared/screen-share-visibility'
 
 /** A renderer can be retired while an auto-hide callback is already queued. Parking is best effort. */
 export function parkOverlayAfterHide(force = false): void {
   if (force) setPinned(false, false) // main drops the pin on a forced park
-  void window.toto.parkAfterHide(force).catch(() => {})
+  void Promise.resolve(window.toto.parkAfterHide(force)).catch(() => {})
 }
 
 export interface OverlayChromeInput {
@@ -201,18 +203,28 @@ export function useOverlayChrome(deps: OverlayChromeInput) {
       dispatchAutoHide({ type: 'reveal-now', native: !rightEdgePresentation })
     }
   }, [overlayIdle, rightEdgePresentation])
+  const minimizeSeqRef = useRef(0)
+  const settingsOpenSeqRef = useRef(0)
+  const rightEdgeReportSeqRef = useRef(0)
   useEffect(() => {
     if (!minimized || canMinimize) return
+    minimizeSeqRef.current += 1
     setMinimized(false)
-    void window.toto.minimize(false)
+    void Promise.resolve(window.toto.minimize(false)).catch(() => {})
   }, [minimized, canMinimize])
-  const prevOrbStyleRef = useRef<OverlayOrbStyle>(overlayOrbStyle)
+  const prevOrbStyleRef = useRef<OverlayOrbStyle | null>(settings ? overlayOrbStyle : null)
   useEffect(() => {
+    if (!settings) return
+    if (prevOrbStyleRef.current === null) {
+      prevOrbStyleRef.current = overlayOrbStyle
+      return
+    }
     if (!canMinimize) {
       prevOrbStyleRef.current = overlayOrbStyle
       if (!minimized) return
+      minimizeSeqRef.current += 1
       setMinimized(false)
-      void window.toto.minimize(false)
+      void Promise.resolve(window.toto.minimize(false)).catch(() => {})
       return
     }
     if (view === 'settings') return
@@ -225,15 +237,17 @@ export function useOverlayChrome(deps: OverlayChromeInput) {
       styleChanged
     })
     if (action === 'minimize') {
+      minimizeSeqRef.current += 1
       setMinimized(true)
-      void window.toto.minimize(true)
+      void Promise.resolve(window.toto.minimize(true)).catch(() => {})
       return
     }
     if (action === 'expand') {
+      minimizeSeqRef.current += 1
       setMinimized(false)
-      void window.toto.minimize(false)
+      void Promise.resolve(window.toto.minimize(false)).catch(() => {})
     }
-  }, [canMinimize, overlayLayout, overlayOrbStyle, minimized, view])
+  }, [settings, canMinimize, overlayLayout, overlayOrbStyle, minimized, view])
   useEffect(() => {
     dispatchAutoHide({ type: 'set-forced', forced: autoHideForced })
   }, [autoHideForced])
@@ -252,6 +266,10 @@ export function useOverlayChrome(deps: OverlayChromeInput) {
   const edgeDockParked = rightEdgePresentation && rightEdgeDockDismissed
   const [overlaySpring, setOverlaySpring] = useState<OverlaySpring>('rest')
   const [circleRestSpring, setCircleRestSpring] = useState<CircleRestSpring>('idle')
+  const [expandingWindow, setExpandingWindow] = useState(false)
+  const expandingWindowRef = useRef(false)
+  const openingSettingsRef = useRef(false)
+  const isMorphing = circleRestSpring !== 'idle' || expandingWindow
   const keepAskMounted = overlayKeepsAskMounted(rightEdgePresentation, overlayRestsHidden(overlayLayout))
   const overlayPeeked =
     (edgeDockParked && overlaySpring === 'rest') ||
@@ -271,7 +289,7 @@ export function useOverlayChrome(deps: OverlayChromeInput) {
         usesHover: overlayUsesHover(overlayLayout),
         surfaceRevealed: overlaySurfaceRevealed
       }
-      if (shouldRevealParkedOnLeftIdle(parked)) void window.toto.revealWidth()
+      if (shouldRevealParkedOnLeftIdle(parked)) void Promise.resolve(window.toto.revealWidth()).catch(() => {})
       setOverlaySpring('rest')
       springIdleRef.current = false
       wasRevealedRef.current = overlaySurfaceRevealed
@@ -284,7 +302,7 @@ export function useOverlayChrome(deps: OverlayChromeInput) {
     wasRevealedRef.current = overlaySurfaceRevealed
     if (becameIdle && keepRevealedOnIdleRef.current) {
       keepRevealedOnIdleRef.current = false
-      void window.toto.revealWidth()
+      void Promise.resolve(window.toto.revealWidth()).catch(() => {})
       setOverlaySpring(overlaySpringAfterReveal(reduced))
       wasRevealedRef.current = true
       return
@@ -304,10 +322,13 @@ export function useOverlayChrome(deps: OverlayChromeInput) {
     if (overlaySurfaceRevealed && !wasRevealed) {
       if (rightEdgePointerRevealRef.current && rightEdgeReaderKindRef.current !== null) {
         setRightEdgeReaderSuspended(true)
-        void window.toto.reportRightEdgeState?.({ surface: 'island', contentHeight: 0, pins: rightEdgePinsRef.current })
+        rightEdgeReportSeqRef.current += 1
+        void Promise.resolve(
+          window.toto.reportRightEdgeState?.({ surface: 'island', contentHeight: 0, pins: rightEdgePinsRef.current })
+        ).catch(() => {})
       }
       rightEdgePointerRevealRef.current = false
-      void window.toto.revealWidth()
+      void Promise.resolve(window.toto.revealWidth()).catch(() => {})
       setOverlaySpring(overlaySpringAfterReveal(reduced))
     } else if (!overlaySurfaceRevealed && wasRevealed) {
       const next = overlaySpringAfterHide(reduced)
@@ -426,11 +447,18 @@ export function useOverlayChrome(deps: OverlayChromeInput) {
   }, [])
   const rightEdgePinsKey = rightEdgePins.join(',')
   useEffect(() => {
+    const seq = ++rightEdgeReportSeqRef.current
     const pins = rightEdgePinsKey ? (rightEdgePinsKey.split(',') as typeof rightEdgePins) : []
     const contentHeight = rootElementRef.current?.scrollHeight ?? 0
-    void window.toto
-      .reportRightEdgeState?.({ surface: reportedSurface, contentHeight, pins })
-      .then(setRightEdgeSurface, () => undefined)
+    void Promise.resolve(window.toto.reportRightEdgeState?.({ surface: reportedSurface, contentHeight, pins })).then(
+      (next) => {
+        if (seq === rightEdgeReportSeqRef.current && next !== undefined) setRightEdgeSurface(next)
+      },
+      () => undefined
+    )
+    return () => {
+      rightEdgeReportSeqRef.current += 1
+    }
   }, [reportedSurface, rightEdgePinsKey, settings?.overlayPlacement, settings?.overlayLayout])
   const attentionDueRef = useRef(createAttentionLatch())
   useEffect(() => {
@@ -443,27 +471,61 @@ export function useOverlayChrome(deps: OverlayChromeInput) {
   }, [commandState.proposalId, rightEdgePresentation])
 
   const commitCircleRestMinimize = useCallback((): void => {
+    const seq = ++minimizeSeqRef.current
+    settingsOpenSeqRef.current += 1
+    openingSettingsRef.current = false
+    expandingWindowRef.current = false
+    setExpandingWindow(false)
     setView((v) => (v === 'settings' ? 'answer' : v))
-    void window.toto.minimize(true).then(() => {
-      setMinimized(true)
-      setCircleRestSpring('idle')
-    })
+    void window.toto.minimize(true).then(
+      () => {
+        if (minimizeSeqRef.current !== seq) return
+        setMinimized(true)
+        setCircleRestSpring('idle')
+      },
+      () => {
+        if (minimizeSeqRef.current !== seq) return
+        setCircleRestSpring('idle')
+      }
+    )
   }, [])
   const unminimize = useCallback((): void => {
+    if (expandingWindowRef.current) return
+    const seq = ++minimizeSeqRef.current
+    settingsOpenSeqRef.current += 1
+    openingSettingsRef.current = false
+    expandingWindowRef.current = true
+    setExpandingWindow(true)
     setView((v) => (v === 'settings' ? 'answer' : v))
-    setCircleRestSpring(circleRestSpringAfterExpand(prefersOverlayReducedMotion()))
-    void window.toto.minimize(false).then(() => {
-      setMinimized(false)
-    })
     if (autoHideSetting) {
       dispatchAutoHide({ type: 'collapse-now' })
       setOverlaySpring('rest')
     }
+    void window.toto.minimize(false).then(
+      () => {
+        if (minimizeSeqRef.current !== seq) return
+        expandingWindowRef.current = false
+        setExpandingWindow(false)
+        setMinimized(false)
+        setCircleRestSpring(circleRestSpringAfterExpand(prefersOverlayReducedMotion()))
+      },
+      () => {
+        if (minimizeSeqRef.current !== seq) return
+        expandingWindowRef.current = false
+        setExpandingWindow(false)
+      }
+    )
   }, [autoHideSetting])
   useEffect(() => {
-    if (circleRestSpring !== 'collapse') return
-    const t = window.setTimeout(() => commitCircleRestMinimize(), CIRCLE_REST_COLLAPSE_MS + 80)
-    return () => window.clearTimeout(t)
+    if (circleRestSpring === 'collapse') {
+      const t = window.setTimeout(() => commitCircleRestMinimize(), CIRCLE_REST_COLLAPSE_MS + 80)
+      return () => window.clearTimeout(t)
+    }
+    if (circleRestSpring === 'expand') {
+      const t = window.setTimeout(() => setCircleRestSpring('idle'), CIRCLE_REST_EXPAND_MS + 100)
+      return () => window.clearTimeout(t)
+    }
+    return undefined
   }, [circleRestSpring, commitCircleRestMinimize])
 
   const lastHistoryToggleRef = useRef(0)
@@ -479,9 +541,37 @@ export function useOverlayChrome(deps: OverlayChromeInput) {
   const openSettingsDefault = useCallback((): void => {
     setSettingsInitialTab(undefined)
     setSettingsNotice(undefined)
-    setView((v) => (v === 'settings' ? 'answer' : 'settings'))
-    setCollapsed(false)
+    if (viewRef.current === 'settings') {
+      settingsOpenSeqRef.current += 1
+      openingSettingsRef.current = false
+      setView('answer')
+      setCollapsed(false)
+      return
+    }
+    if (openingSettingsRef.current) return
+    const seq = ++settingsOpenSeqRef.current
+    openingSettingsRef.current = true
+    void Promise.all([
+      preloadView('settings').catch(() => undefined),
+      Promise.resolve(window.toto.windowMode('settings')).catch(() => undefined)
+    ]).finally(() => {
+      if (settingsOpenSeqRef.current !== seq) return
+      openingSettingsRef.current = false
+      if (viewRef.current === 'settings') return
+      setView('settings')
+      setCollapsed(false)
+    })
   }, [])
+  useEffect(
+    () => () => {
+      minimizeSeqRef.current += 1
+      settingsOpenSeqRef.current += 1
+      rightEdgeReportSeqRef.current += 1
+      openingSettingsRef.current = false
+      expandingWindowRef.current = false
+    },
+    []
+  )
   const lastSettingsToggleRef = useRef(0)
   const onBarSettings = useCallback(() => {
     const now = Date.now()
@@ -512,7 +602,7 @@ export function useOverlayChrome(deps: OverlayChromeInput) {
         return afterSurfaceExit(() => {
           setViewRaw('answer')
           setCollapsed(true)
-          void window.toto.windowMode('bar')
+          void Promise.resolve(window.toto.windowMode('bar')).catch(() => {})
         })
       }
       if (!collapsed) return afterSurfaceExit(() => setCollapsed(true))
@@ -521,16 +611,48 @@ export function useOverlayChrome(deps: OverlayChromeInput) {
     })()
   }, [collapsed, view, confirmReviewNavigation, afterSurfaceExit, autoHideSetting, revealOverlay])
   const snapshot = {
-    autoHide, rightEdge, rightEdgePresentation, rightEdgeDockDismissed,
-    rightEdgeDismissalLockRef, overlayLayout, rightEdgeReaderKind, rightEdgeReaderScroll,
-    rightEdgeCopy, overlayOrbStyle, canMinimize, showBarOrb,
-    overlayIdle, overlaySpring, setOverlaySpring, circleRestSpring,
-    setCircleRestSpring, overlayPeeked, overlaySurfaceRevealed, rightEdgeReaderShown,
-    overlayRevealedRef, revealOverlay, revealForVoiceAsk, onOverlayPointerEnter, onOverlayPointerLeave,
-    parkCurrentOverlayAfterHide, closeRightEdgeDock, hideRightEdgeReader, openRightEdgeReader,
-    leaveRightEdgeReader, dispatchAutoHide, setRightEdgeReaderRequest, setRightEdgeDockDismissed,
-    commitCircleRestMinimize, unminimize, onBarHistory, openSettingsDefault,
-    onBarSettings, onBarMinimize, onToggleStealth, onTogglePanel,
+    autoHide,
+    rightEdge,
+    rightEdgePresentation,
+    rightEdgeDockDismissed,
+    rightEdgeDismissalLockRef,
+    overlayLayout,
+    rightEdgeReaderKind,
+    rightEdgeReaderScroll,
+    rightEdgeCopy,
+    overlayOrbStyle,
+    canMinimize,
+    showBarOrb,
+    overlayIdle,
+    overlaySpring,
+    setOverlaySpring,
+    circleRestSpring,
+    setCircleRestSpring,
+    isMorphing,
+    overlayPeeked,
+    overlaySurfaceRevealed,
+    rightEdgeReaderShown,
+    overlayRevealedRef,
+    revealOverlay,
+    revealForVoiceAsk,
+    onOverlayPointerEnter,
+    onOverlayPointerLeave,
+    parkCurrentOverlayAfterHide,
+    closeRightEdgeDock,
+    hideRightEdgeReader,
+    openRightEdgeReader,
+    leaveRightEdgeReader,
+    dispatchAutoHide,
+    setRightEdgeReaderRequest,
+    setRightEdgeDockDismissed,
+    commitCircleRestMinimize,
+    unminimize,
+    onBarHistory,
+    openSettingsDefault,
+    onBarSettings,
+    onBarMinimize,
+    onToggleStealth,
+    onTogglePanel
   }
   const stable = useRef(snapshot)
   if (stable.current !== snapshot) Object.assign(stable.current, snapshot)

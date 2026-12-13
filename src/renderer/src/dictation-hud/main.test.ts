@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DictationHudCommand, DictationHudEvent, HudViewState } from '@shared/dictation-hud'
-import { METER_BARS } from './hud-model'
+import { CIRCLE_TICKS, METER_BARS, POOF_PARTICLES, SLIVER_DOTS } from './hud-model'
 
 /**
  * The HUD page runs in the node test environment, which has no DOM. This stands in for the few document and audio
@@ -21,13 +21,27 @@ class El {
     return this.attrs.get('class') ?? ''
   }
 
+  set className(value: string) {
+    this.attrs.set('class', value)
+  }
+
   get textContent(): string {
+    if (this.children.length > 0) {
+      return this.children.map((child) => child.textContent).join('')
+    }
     return this.#text
   }
 
   set textContent(value: string) {
     this.textWrites += 1
+    this.children.length = 0
     this.#text = String(value)
+  }
+
+  appendChild(child: El): El {
+    child.parent = this
+    this.children.push(child)
+    return child
   }
 
   getAttribute(name: string): string | null {
@@ -50,10 +64,12 @@ class El {
 
   matches(selector: string): boolean {
     const classes = this.className.split(/\s+/).filter(Boolean)
-    if (selector === '.hud-bars') return classes.includes('hud-bars')
-    if (selector === '.hud-label') return classes.includes('hud-label')
-    if (selector === '.hud-bars i') {
-      return this.tag === 'i' && (this.parent?.className.split(/\s+/).includes('hud-bars') ?? false)
+    if (selector.startsWith('.') && !selector.includes(' ')) {
+      return classes.includes(selector.slice(1))
+    }
+    if (selector.endsWith(' i') && selector.startsWith('.')) {
+      const parentClass = selector.slice(1, -2)
+      return this.tag === 'i' && (this.parent?.className.split(/\s+/).includes(parentClass) ?? false)
     }
     return false
   }
@@ -144,6 +160,14 @@ async function boot(): Promise<Hud> {
   vi.stubGlobal('document', {
     getElementById(id: string): El | null {
       return id === 'hud' ? host : null
+    },
+    createElement(tag: string): El {
+      return new El(tag.toLowerCase())
+    },
+    createTextNode(text: string): El {
+      const node = new El('#text')
+      node.textContent = text
+      return node
     }
   })
   vi.stubGlobal('AudioContext', FakeCueContext)
@@ -270,5 +294,99 @@ describe('dictation HUD status', () => {
     hud.send(view('failed', ''))
     expect(hud.label.textContent).toBe('Not typed')
     expect(hud.label.textWrites).toBe(2)
+  })
+
+  it('applies presentation, memory whisper, paste hint, audio warning, and explicit cues', async () => {
+    const hud = await boot()
+    hud.send({ type: 'cues', enabled: true })
+    hud.send({
+      type: 'presentation',
+      presentation: {
+        style: 'caret',
+        pillLayout: 'glass',
+        glassTint: 'mint',
+        glassSize: 'large',
+        glassIdleOpacity: 0.7,
+        handsFree: true,
+        engineLabel: 'Local',
+        languageLabel: 'FR'
+      }
+    })
+    expect(hud.host.dataset.style).toBe('caret')
+    expect(hud.host.dataset.glassTint).toBe('mint')
+    expect(hud.host.dataset.handsFree).toBe('true')
+    expect(hud.host.querySelector('.hud-meta')?.textContent).toBe('Local · FR')
+
+    hud.send({ type: 'cue', cue: 'lock' })
+    expect(cueOscillators).toBe(3)
+
+    hud.send({ type: 'whisper', whisper: { heard: 'metiss', written: 'Métis', undoId: 'u1' } })
+    expect(hud.host.dataset.whisper).toBe('true')
+    expect(hud.host.querySelector('.hud-whisper-text')?.textContent).toBe('metiss -> Métis')
+
+    hud.send({ type: 'pasteHint', hint: { shortcut: 'Cmd+V' } })
+    expect(hud.host.dataset.pasteHint).toBe('true')
+    expect(hud.host.querySelector('.hud-paste-hint')?.textContent).toBe('Copied. Press Cmd+V')
+
+    hud.send({ type: 'audioWarning', warning: { kind: 'clipping', message: 'Mic input too loud' } })
+    expect(hud.host.dataset.warning).toBe('clipping')
+    expect(hud.host.querySelector('.hud-warn')?.textContent).toBe('Mic input too loud')
+  })
+
+  it('renders V1 gooey drop menu, remaining V3/V4 presence shapes, and V6 particle poof dismiss', async () => {
+    const hud = await boot()
+    expect(hud.host.querySelector('.hud-goo-svg')).not.toBeNull()
+    expect(hud.host.querySelectorAll('.hud-drop-lang')).toHaveLength(5)
+    expect(hud.host.querySelectorAll('.hud-circle-ticks i')).toHaveLength(CIRCLE_TICKS)
+    expect(hud.host.querySelectorAll('.hud-sliver-dots i')).toHaveLength(SLIVER_DOTS)
+    expect(hud.host.querySelector('.hud-pip-core')).not.toBeNull()
+    expect(hud.host.querySelectorAll('.hud-poof i')).toHaveLength(POOF_PARTICLES)
+    expect(hud.host.querySelector('.hud-chamfer')).toBeNull()
+    expect(hud.host.querySelector('.hud-notch-drop')).toBeNull()
+    expect(hud.host.querySelector('.hud-notch-ears')).toBeNull()
+    expect(hud.host.querySelector('.hud-edge-strip')).toBeNull()
+    expect(hud.host.querySelector('.hud-dock')).toBeNull()
+
+    hud.send({ type: 'preview', text: 'Send the summary to legal' })
+    expect(hud.host.dataset.hasPreview).toBe('true')
+    expect(hud.host.querySelector('.hud-drop-preview')?.textContent).toBe('Send the summary to legal')
+
+    hud.send({ type: 'dismiss', style: 'poof' })
+    expect(hud.host.dataset.dismiss).toBe('poof')
+  })
+
+  it('animates entered and ITN-snapped preview tokens while preserving exact textContent', async () => {
+    const hud = await boot()
+    const preview = hud.host.querySelector('.hud-preview')
+    if (!preview) throw new Error('hud preview was not created')
+
+    hud.send({ type: 'preview', text: 'Budget is five hundred euros' })
+    expect(preview.textContent).toBe('Budget is five hundred euros')
+    expect(preview.querySelectorAll('.hud-tok-entered').map((el) => el.textContent)).toEqual([
+      'Budget',
+      'is',
+      'five',
+      'hundred',
+      'euros'
+    ])
+    expect(preview.querySelectorAll('.hud-tok-snapped')).toHaveLength(0)
+
+    hud.send({ type: 'preview', text: 'Budget is €500' })
+    expect(preview.textContent).toBe('Budget is €500')
+    expect(preview.querySelectorAll('.hud-tok-stable').map((el) => el.textContent)).toEqual(['Budget', 'is'])
+    expect(preview.querySelectorAll('.hud-tok-snapped').map((el) => el.textContent)).toEqual(['€500'])
+
+    hud.send({ type: 'preview', text: 'Budget is €500 tomorrow' })
+    expect(preview.textContent).toBe('Budget is €500 tomorrow')
+    expect(preview.querySelectorAll('.hud-tok-stable').map((el) => el.textContent)).toEqual(['Budget', 'is', '€500'])
+    expect(preview.querySelectorAll('.hud-tok-entered').map((el) => el.textContent)).toEqual(['tomorrow'])
+
+    hud.send({ type: 'preview', text: '' })
+    expect(preview.textContent).toBe('')
+    expect(hud.host.dataset.hasPreview).toBe('false')
+
+    hud.send({ type: 'preview', text: 'Budget is' })
+    expect(preview.textContent).toBe('Budget is')
+    expect(preview.querySelectorAll('.hud-tok-entered').map((el) => el.textContent)).toEqual(['Budget', 'is'])
   })
 })

@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { readSpeechPackProfile } from './profile'
+import { readSpeechPackProfile, resetSpeechPackProfileCacheForTests } from './profile'
 
 describe('speech-pack build profile', () => {
   let resources: string
@@ -58,5 +58,19 @@ describe('speech-pack build profile', () => {
     rmSync(path, { recursive: true })
     writeFileSync(path, ' '.repeat(129))
     await expect(readSpeechPackProfile(resources, true)).resolves.toEqual({ profile: null, error: 'invalid-profile' })
+  })
+
+  it('memoizes settled profile files and invalidates on modification or cache reset', async () => {
+    const path = join(resources, 'speech-pack-profile.json')
+    writeFileSync(path, JSON.stringify({ schema: 1, profile: 'lean' }))
+    const past = new Date(Date.now() - 10_000)
+    utimesSync(path, past, past)
+
+    await expect(readSpeechPackProfile(resources, true)).resolves.toEqual({ profile: 'lean' })
+    await expect(readSpeechPackProfile(resources, true)).resolves.toEqual({ profile: 'lean' })
+
+    resetSpeechPackProfileCacheForTests()
+    writeFileSync(path, JSON.stringify({ schema: 1, profile: 'full' }))
+    await expect(readSpeechPackProfile(resources, true)).resolves.toEqual({ profile: 'full' })
   })
 })

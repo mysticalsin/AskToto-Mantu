@@ -48,8 +48,21 @@ export interface QuickActionDeps {
 
 export function useQuickActions(deps: QuickActionDeps) {
   const {
-    ask, suggest, listen, settings, input, setInput, setView, setCollapsed, setCaptureError,
-    requireProvider, askScreen, tryAdoptSpeculative, historyRef, copilotHistoryRef, pendingUserRef
+    ask,
+    suggest,
+    listen,
+    settings,
+    input,
+    setInput,
+    setView,
+    setCollapsed,
+    setCaptureError,
+    requireProvider,
+    askScreen,
+    tryAdoptSpeculative,
+    historyRef,
+    copilotHistoryRef,
+    pendingUserRef
   } = deps
   const factCheck = useCallback(() => {
     if (!requireProvider()) return
@@ -342,6 +355,7 @@ export function useQuickActions(deps: QuickActionDeps) {
       settings?.visionAvailable,
       settings?.providerReady,
       settings?.localVisionReady,
+      settings?.localFallbackReady,
       settings?.hasKeys,
       settings?.dustWorkspaceId,
       settings?.providerModels,

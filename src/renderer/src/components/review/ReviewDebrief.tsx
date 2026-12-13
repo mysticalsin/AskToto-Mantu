@@ -18,7 +18,7 @@ export function ReviewDebrief({ savedPath }: { savedPath: string }): JSX.Element
     setState('saving')
     setError(null)
     try {
-      const file = savedPath.split('/').pop() ?? savedPath
+      const file = savedPath.split(/[/\\]/).pop() ?? savedPath
       const r = await window.toto.debriefSave(file, debrief)
       if (!r.ok) setError(r.error || null)
       setState(r.ok ? 'saved' : 'error')

@@ -24,7 +24,7 @@ import {
 } from '../cloud-stt/broker-client'
 import { RelaySpeechSession, type RelaySpeechSessionOptions, type RelayTrackClosure } from '../cloud-stt/relay-session'
 import { CLOUD_SPEECH_CAPTURE_MAX_MS, MainSpeechCaptureSession } from '../cloud-stt/capture-session'
-import { scheduleCaptureDeadline } from '../infra/scheduler/capture-deadline'
+import { scheduleTimeout } from '../infra/scheduler/timers'
 import {
   CLOUD_SPEECH_ALLOCATION_SETTLE_MS,
   IPC_CHANNELS,
@@ -215,7 +215,7 @@ export function registerCloudSpeechIpc(options: CloudSpeechIpcOptions): CloudSpe
     state,
     now,
     monotonicNow,
-    schedule: options.scheduleCaptureDeadline ?? scheduleCaptureDeadline,
+    schedule: options.scheduleCaptureDeadline ?? scheduleTimeout,
     ...(options.prepareAuthority ? { prepareAuthority: options.prepareAuthority } : {}),
     ...(options.onSegmentDelivered ? { onDelivered: options.onSegmentDelivered } : {}),
     currentAuthority,

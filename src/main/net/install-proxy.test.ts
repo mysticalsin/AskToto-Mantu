@@ -135,6 +135,29 @@ describe('MQA-190 — the OS proxy probe must never hold boot open', () => {
       'http://fast-proxy.corp:3128'
     )
   })
+
+  it('does not wait for a timer when resolveProxy is pending: installs direct right away and hot-swaps when it resolves', async () => {
+    let land: (v: string) => void = () => {}
+    resolveProxy.mockReturnValue(
+      new Promise<string>((r) => {
+        land = r
+      })
+    )
+
+    // Resolves on microtasks alone with zero timer advance so createWindow() is never blocked.
+    await installProxyAwareFetch()
+    expect(setGlobalDispatcher).toHaveBeenCalledTimes(1)
+    expect(setGlobalDispatcher.mock.calls[0][0]).toBeInstanceOf(FakeAgent)
+
+    land('PROXY bg-proxy.corp:8080')
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(setGlobalDispatcher).toHaveBeenCalledTimes(2)
+    const swapped = setGlobalDispatcher.mock.calls[1][0] as InstanceType<typeof FakeProxyAgent>
+    expect(swapped).toBeInstanceOf(FakeProxyAgent)
+    expect(swapped.uri).toBe('http://bg-proxy.corp:8080')
+  })
 })
 
 describe('D9-13 — a SOCKS-only OS proxy is reported, not called "no proxy configured"', () => {

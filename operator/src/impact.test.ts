@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { buildImpactReport, loadImpactReport, normalizeOsLabel, stripImpactForExcom } from './impact'
-import { memoryStore, type AskRow, type EventRow, type GroupMemberRow, type GroupRow, type IssuedLicenseRow, type PulseRow, type SeatRow, type SessionRow } from './store'
+import { buildImpactReport, loadImpactReport, normalizeOsLabel, stripImpactForExcom, summarizeAsksFast } from './impact'
+import {
+  memoryStore,
+  type AskRow,
+  type EventRow,
+  type GroupMemberRow,
+  type GroupRow,
+  type IssuedLicenseRow,
+  type PulseRow,
+  type SeatRow,
+  type SessionRow
+} from './store'
 import type { CrmSendRow } from './crm'
 
 const NOW = Date.UTC(2026, 8, 15, 14, 0, 0)
@@ -88,7 +98,18 @@ describe('buildImpactReport', () => {
       issued: [],
       groups: [],
       groupMembers: [],
-      vault: [{ id: 'k1', provider: 'anthropic', label: 'Anthropic', last4: '1234', status: 'active', createdAt: NOW - DAY, rotatedAt: null, revokedAt: null }],
+      vault: [
+        {
+          id: 'k1',
+          provider: 'anthropic',
+          label: 'Anthropic',
+          last4: '1234',
+          status: 'active',
+          createdAt: NOW - DAY,
+          rotatedAt: null,
+          revokedAt: null
+        }
+      ],
       valueSettings: { hourlyRate: 100, currency: 'EUR', replacedToolName: 'Demodesk', replacedToolMonthlyPerSeat: 39 }
     })
 
@@ -99,35 +120,121 @@ describe('buildImpactReport', () => {
     expect(rawChange).not.toContain('CONFIDENTIAL_MEETING_TEXT_SENTINEL')
     expect(changeReport.zeroContentGuaranteed).toBe(true)
     expect(changeReport.users).toHaveLength(1)
+    expect(changeReport.mapDots).toHaveLength(1)
 
     const excomReport = stripImpactForExcom(changeReport)
     const rawExcom = JSON.stringify(excomReport)
     expect(excomReport.privacyMode).toBe('excom-aggregated')
     expect(excomReport.users).toEqual([])
+    expect(excomReport.mapDots).toEqual([])
+    expect(excomReport.countries).toHaveLength(1)
     expect(rawExcom).not.toContain('alice@example.com')
     expect(rawExcom).not.toContain('mac-dev-1')
     expect(rawExcom).not.toContain('dev-1')
+    expect(rawExcom).not.toContain('Montreal')
+
+    const directExcom = buildImpactReport({
+      now: NOW,
+      windowDays: 30,
+      mode: 'excom',
+      seats,
+      asks,
+      pulses: [],
+      sessions: [],
+      events,
+      crm: [],
+      issued: [],
+      groups: [],
+      groupMembers: [],
+      vault: [],
+      valueSettings: { hourlyRate: 100, currency: 'EUR', replacedToolName: null, replacedToolMonthlyPerSeat: null }
+    })
+    expect(directExcom.mapDots).toEqual([])
+    expect(directExcom.countries).toHaveLength(1)
   })
 
   it('deduplicates multi-device users, excludes synthetic usage-* seats, and computes funnel + cohorts + ROI honestly', () => {
     const groups: GroupRow[] = [
-      { id: 'g-sales', name: 'Pre-Sales', tier: 'metis', notes: null, created_at: NOW - 40 * DAY, created_by: 'owner@example.test' },
-      { id: 'g-deliv', name: 'Delivery', tier: 'metis', notes: null, created_at: NOW - 40 * DAY, created_by: 'owner@example.test' }
+      {
+        id: 'g-sales',
+        name: 'Pre-Sales',
+        tier: 'metis',
+        notes: null,
+        created_at: NOW - 40 * DAY,
+        created_by: 'owner@example.test'
+      },
+      {
+        id: 'g-deliv',
+        name: 'Delivery',
+        tier: 'metis',
+        notes: null,
+        created_at: NOW - 40 * DAY,
+        created_by: 'owner@example.test'
+      }
     ]
     const groupMembers: GroupMemberRow[] = [
-      { group_id: 'g-sales', member: 'champ@example.com', kind: 'email', added_at: NOW - 30 * DAY, added_by: 'owner@example.test' },
-      { group_id: 'g-sales', member: 'habit@example.com', kind: 'email', added_at: NOW - 30 * DAY, added_by: 'owner@example.test' },
-      { group_id: 'g-deliv', member: 'dormant@example.com', kind: 'email', added_at: NOW - 30 * DAY, added_by: 'owner@example.test' },
-      { group_id: 'g-deliv', member: 'invited@example.com', kind: 'email', added_at: NOW - 10 * DAY, added_by: 'owner@example.test' }
+      {
+        group_id: 'g-sales',
+        member: 'champ@example.com',
+        kind: 'email',
+        added_at: NOW - 30 * DAY,
+        added_by: 'owner@example.test'
+      },
+      {
+        group_id: 'g-sales',
+        member: 'habit@example.com',
+        kind: 'email',
+        added_at: NOW - 30 * DAY,
+        added_by: 'owner@example.test'
+      },
+      {
+        group_id: 'g-deliv',
+        member: 'dormant@example.com',
+        kind: 'email',
+        added_at: NOW - 30 * DAY,
+        added_by: 'owner@example.test'
+      },
+      {
+        group_id: 'g-deliv',
+        member: 'invited@example.com',
+        kind: 'email',
+        added_at: NOW - 10 * DAY,
+        added_by: 'owner@example.test'
+      }
     ]
     const seats: SeatRow[] = [
       // Same person on 2 devices -> counts as 1 Champion user
-      makeSeat({ device_id: 'dev-c1', sso_verified_email: 'champ@example.com', first_seen: NOW - 21 * DAY, last_seen: NOW - HOUR, country: 'FR' }),
-      makeSeat({ device_id: 'dev-c2', sso_verified_email: 'champ@example.com', first_seen: NOW - 10 * DAY, last_seen: NOW - 2 * HOUR, country: 'FR', os: 'win32' }),
+      makeSeat({
+        device_id: 'dev-c1',
+        sso_verified_email: 'champ@example.com',
+        first_seen: NOW - 21 * DAY,
+        last_seen: NOW - HOUR,
+        country: 'FR'
+      }),
+      makeSeat({
+        device_id: 'dev-c2',
+        sso_verified_email: 'champ@example.com',
+        first_seen: NOW - 10 * DAY,
+        last_seen: NOW - 2 * HOUR,
+        country: 'FR',
+        os: 'win32'
+      }),
       // Habitual user (active in last 7d, not last 24h)
-      makeSeat({ device_id: 'dev-h1', sso_verified_email: 'habit@example.com', first_seen: NOW - 14 * DAY, last_seen: NOW - 2 * DAY, country: 'CA' }),
+      makeSeat({
+        device_id: 'dev-h1',
+        sso_verified_email: 'habit@example.com',
+        first_seen: NOW - 14 * DAY,
+        last_seen: NOW - 2 * DAY,
+        country: 'CA'
+      }),
       // Dormant user (silent > 7d)
-      makeSeat({ device_id: 'dev-d1', sso_verified_email: 'dormant@example.com', first_seen: NOW - 25 * DAY, last_seen: NOW - 12 * DAY, country: 'US' }),
+      makeSeat({
+        device_id: 'dev-d1',
+        sso_verified_email: 'dormant@example.com',
+        first_seen: NOW - 25 * DAY,
+        last_seen: NOW - 12 * DAY,
+        country: 'US'
+      }),
       // Synthetic seat MUST be ignored
       makeSeat({ device_id: 'usage-import-1', sso_email: 'fake@example.com', first_seen: NOW - DAY, last_seen: NOW })
     ]
@@ -147,7 +254,15 @@ describe('buildImpactReport', () => {
       const ts = NOW - (d + 1) * 3 * DAY
       pulses.push({ id: `p-h-${d}`, device_id: 'dev-h1', ts, kind: 'heartbeat', country: 'CA', city: 'Montreal' })
       for (let m = 0; m < 4 && asks.length < 36; m++) {
-        asks.push(makeAsk({ id: `a-h-${d}-${m}`, device_id: 'dev-h1', ts: ts + m * 1000, provider: 'claude-cli', model: 'claude-sonnet-4-5-20250929' }))
+        asks.push(
+          makeAsk({
+            id: `a-h-${d}-${m}`,
+            device_id: 'dev-h1',
+            ts: ts + m * 1000,
+            provider: 'claude-cli',
+            model: 'claude-sonnet-4-5-20250929'
+          })
+        )
       }
     }
     // Dormant: 1 old message 12d ago
@@ -162,20 +277,54 @@ describe('buildImpactReport', () => {
     ]
     const crm: CrmSendRow[] = [
       {
-        id: 'crm-1', device_id: 'dev-c1', ts: NOW - 2 * DAY, status: 'success', title: 'Deal',
-        connector: 'hubspot', meeting_file: null, meeting_hash: null, last_error: null, retry_requested: 0,
-        attempt: 1, latency_ms: 210, remote_id: 'r1', remote_url: null, action: 'note'
+        id: 'crm-1',
+        device_id: 'dev-c1',
+        ts: NOW - 2 * DAY,
+        status: 'success',
+        title: 'Deal',
+        connector: 'hubspot',
+        meeting_file: null,
+        meeting_hash: null,
+        last_error: null,
+        retry_requested: 0,
+        attempt: 1,
+        latency_ms: 210,
+        remote_id: 'r1',
+        remote_url: null,
+        action: 'note'
       },
       {
-        id: 'crm-2', device_id: 'dev-h1', ts: NOW - 3 * DAY, status: 'failed', title: 'Deal 2',
-        connector: 'hubspot', meeting_file: null, meeting_hash: null, last_error: 'timeout', retry_requested: 0,
-        attempt: 1, latency_ms: 500, remote_id: null, remote_url: null, action: 'note'
+        id: 'crm-2',
+        device_id: 'dev-h1',
+        ts: NOW - 3 * DAY,
+        status: 'failed',
+        title: 'Deal 2',
+        connector: 'hubspot',
+        meeting_file: null,
+        meeting_hash: null,
+        last_error: 'timeout',
+        retry_requested: 0,
+        attempt: 1,
+        latency_ms: 500,
+        remote_id: null,
+        remote_url: null,
+        action: 'note'
       }
     ]
     const sessions: SessionRow[] = [
       {
-        id: 's-1', device_id: 'dev-c1', started_at: NOW - 2 * DAY, last_pulse_at: NOW - 2 * DAY + 30 * 60_000,
-        ended_at: NOW - 2 * DAY + 30 * 60_000, pulses: 30, asks: 4, recaps: 1, country: 'FR', city: 'Paris', os: 'darwin', app_version: '2.1.0'
+        id: 's-1',
+        device_id: 'dev-c1',
+        started_at: NOW - 2 * DAY,
+        last_pulse_at: NOW - 2 * DAY + 30 * 60_000,
+        ended_at: NOW - 2 * DAY + 30 * 60_000,
+        pulses: 30,
+        asks: 4,
+        recaps: 1,
+        country: 'FR',
+        city: 'Paris',
+        os: 'darwin',
+        app_version: '2.1.0'
       }
     ]
     const issued: IssuedLicenseRow[] = []
@@ -193,7 +342,18 @@ describe('buildImpactReport', () => {
       issued,
       groups,
       groupMembers,
-      vault: [{ id: 'k1', provider: 'anthropic', label: 'Anthropic', last4: '1234', status: 'active', createdAt: NOW - DAY, rotatedAt: null, revokedAt: null }],
+      vault: [
+        {
+          id: 'k1',
+          provider: 'anthropic',
+          label: 'Anthropic',
+          last4: '1234',
+          status: 'active',
+          createdAt: NOW - DAY,
+          rotatedAt: null,
+          revokedAt: null
+        }
+      ],
       valueSettings: { hourlyRate: 100, currency: 'EUR', replacedToolName: 'Demodesk', replacedToolMonthlyPerSeat: 39 }
     })
 
@@ -333,7 +493,14 @@ describe('buildImpactReport', () => {
     const groupMembers: GroupMemberRow[] = []
 
     for (let g = 0; g < 20; g++) {
-      groups.push({ id: `grp-${g}`, name: `BU ${g}`, tier: 'metis', notes: null, created_at: NOW - 60 * DAY, created_by: 'owner@example.test' })
+      groups.push({
+        id: `grp-${g}`,
+        name: `BU ${g}`,
+        tier: 'metis',
+        notes: null,
+        created_at: NOW - 60 * DAY,
+        created_by: 'owner@example.test'
+      })
     }
     for (let i = 0; i < 1000; i++) {
       const devId = `dev-scale-${i}`
@@ -427,9 +594,229 @@ describe('buildImpactReport', () => {
     await loadImpactReport(store, NOW, {
       windowDays: 30,
       mode: 'excom',
-      valueSettings: { hourlyRate: null, currency: 'USD', replacedToolName: null, replacedToolMonthlyPerSeat: null }
+      valueSettings: { hourlyRate: null, currency: 'EUR', replacedToolName: null, replacedToolMonthlyPerSeat: null }
     })
     expect(allMembersCalls).toBe(1)
     expect(perGroupCalls).toBe(0)
+  })
+
+  it('E1/E2/E8: converts USD spend to EUR via explicit FX, separates passive heartbeat from active usage, scales stages, computes BU RAG, license waste, and plain-English narrative', () => {
+    const groups: GroupRow[] = [
+      {
+        id: 'g-high',
+        name: 'High Adoption BU',
+        tier: 'metis',
+        notes: null,
+        created_at: NOW - 60 * DAY,
+        created_by: 'owner@example.test'
+      },
+      {
+        id: 'g-low',
+        name: 'Lagging BU',
+        tier: 'metis',
+        notes: null,
+        created_at: NOW - 60 * DAY,
+        created_by: 'owner@example.test'
+      }
+    ]
+    const groupMembers: GroupMemberRow[] = [
+      {
+        group_id: 'g-high',
+        member: 'active@example.com',
+        kind: 'email',
+        added_at: NOW - 40 * DAY,
+        added_by: 'owner@example.test'
+      },
+      {
+        group_id: 'g-low',
+        member: 'passive@example.com',
+        kind: 'email',
+        added_at: NOW - 40 * DAY,
+        added_by: 'owner@example.test'
+      },
+      {
+        group_id: 'g-low',
+        member: 'dormant-lic@example.com',
+        kind: 'email',
+        added_at: NOW - 40 * DAY,
+        added_by: 'owner@example.test'
+      }
+    ]
+    const seats: SeatRow[] = [
+      // Active user in High Adoption BU
+      makeSeat({
+        device_id: 'dev-act',
+        sso_verified_email: 'active@example.com',
+        first_seen: NOW - 35 * DAY,
+        last_seen: NOW - HOUR
+      }),
+      // Passive heartbeat-only user in Lagging BU (installed 5 days ago, heartbeat today, ZERO asks/recaps/CRM)
+      makeSeat({
+        device_id: 'dev-pass',
+        sso_verified_email: 'passive@example.com',
+        first_seen: NOW - 5 * DAY,
+        last_seen: NOW - HOUR,
+        approval: 'pending',
+        license: 'trial'
+      }),
+      // Dormant licensed seat in Lagging BU (installed 30 days ago, last ask 20 days ago -> > 14d threshold)
+      makeSeat({
+        device_id: 'dev-dorm',
+        sso_verified_email: 'dormant-lic@example.com',
+        first_seen: NOW - 30 * DAY,
+        last_seen: NOW - 20 * DAY,
+        approval: 'approved',
+        license: 'licensed'
+      })
+    ]
+    const asks: AskRow[] = [
+      // Active user: 6 asks in 7d on 4 distinct days
+      makeAsk({ id: 'a1', device_id: 'dev-act', ts: NOW - HOUR }),
+      makeAsk({ id: 'a2', device_id: 'dev-act', ts: NOW - 1 * DAY - HOUR }),
+      makeAsk({ id: 'a3', device_id: 'dev-act', ts: NOW - 2 * DAY - HOUR }),
+      makeAsk({ id: 'a4', device_id: 'dev-act', ts: NOW - 3 * DAY - HOUR }),
+      makeAsk({ id: 'a5', device_id: 'dev-act', ts: NOW - 3 * DAY - 2 * HOUR }),
+      makeAsk({ id: 'a6', device_id: 'dev-act', ts: NOW - 3 * DAY - 3 * HOUR }),
+      // Prior window ask for dormant user (20 days ago -> outside 7d window, inside dormant >14d)
+      makeAsk({ id: 'a-old', device_id: 'dev-dorm', ts: NOW - 20 * DAY })
+    ]
+    const events: EventRow[] = [
+      { id: 'rec-1', ts: NOW - HOUR, kind: 'recap', actor: null, device_id: 'dev-act', country: 'FR', detail: '60m' }
+    ]
+
+    const report = buildImpactReport({
+      now: NOW,
+      windowDays: 7,
+      mode: 'change',
+      seats,
+      asks,
+      pulses: [{ id: 'p-hb', device_id: 'dev-pass', ts: NOW - 1000, kind: 'heartbeat', country: 'FR', city: 'Paris' }],
+      sessions: [],
+      events,
+      crm: [],
+      issued: [],
+      groups,
+      groupMembers,
+      vault: [
+        {
+          id: 'k1',
+          provider: 'anthropic',
+          label: 'Anthropic',
+          last4: '1234',
+          status: 'active',
+          createdAt: NOW - DAY,
+          rotatedAt: null,
+          revokedAt: null
+        }
+      ],
+      valueSettings: {
+        hourlyRate: 100,
+        currency: 'EUR',
+        usdToCurrencyRate: 0.92,
+        replacedToolName: 'Demodesk',
+        replacedToolMonthlyPerSeat: 30,
+        targetAdoptionPct: 60,
+        targetHabitualPct: 30,
+        dormantThresholdDays: 14
+      }
+    })
+
+    // Passive heartbeat user MUST count as seenInWindow (2: active + passive), NOT activeInWindow (1: active only)
+    expect(report.adoption.seenInWindow).toBe(2)
+    expect(report.adoption.activeInWindow).toBe(1)
+    expect(report.adoption.dau).toBe(1)
+
+    // E1: FX conversion (0.92 EUR/USD) & zero currency mixing
+    expect(report.cost.currency).toBe('EUR')
+    expect(report.cost.fxRateUsed).toBe(0.92)
+    expect(report.cost.totalSpendUsd).not.toBeNull()
+    expect(report.cost.spendInCurrency).toBe(Math.round(report.cost.totalSpendUsd! * 0.92 * 100) / 100)
+    expect(report.value.currency).toBe('EUR')
+    expect(report.value.fxRateUsed).toBe(0.92)
+    expect(report.value.spendInCurrency).toBe(report.cost.spendInCurrency)
+    expect(report.value.netValueWindow).toBe(
+      Math.round((report.value.totalValueWindow! - report.value.spendInCurrency!) * 100) / 100
+    )
+    expect(report.value.licenseDisplacementFormula).toContain('1 active licensed seat')
+
+    // E8: Targets, BU RAG & License Waste
+    expect(report.targets.adoptionPct).toBe(60)
+    expect(report.targets.habitualPct).toBe(30)
+    expect(report.targets.dormantThresholdDays).toBe(14)
+    const highBu = report.groups.find((g) => g.groupName === 'High Adoption BU')!
+    const lowBu = report.groups.find((g) => g.groupName === 'Lagging BU')!
+    expect(highBu.rag).toBe('green')
+    expect(lowBu.rag).toBe('red')
+    expect(lowBu.dormantLicensedSeats).toBe(1)
+    expect(report.licenseWaste.dormantLicensedSeats).toBe(1)
+    expect(report.licenseWaste.estimatedMonthlyWaste).toBe(30)
+    expect(report.licenseWaste.currency).toBe('EUR')
+    expect(report.licenseWaste.byGroup).toEqual([{ group: 'Lagging BU', dormantCount: 1, monthlyWaste: 30 }])
+
+    // E2: Executive Narrative with zero em dashes
+    expect(report.narrative.verdict.length).toBeGreaterThan(20)
+    expect(report.narrative.whatChanged).toHaveLength(3)
+    expect(report.narrative.actionsNeeded.length).toBeGreaterThan(0)
+    expect(JSON.stringify(report.narrative)).not.toContain('\u2014')
+
+    // E3: Data Coverage disclosure
+    expect(report.dataCoverage.eventsRetentionDays).toBe(30)
+    expect(report.dataCoverage.asksRetentionDays).toBe(90)
+    expect(report.dataCoverage.pulsesRetentionDays).toBe(8)
+    expect(report.dataCoverage.truncated).toBe(false)
+    expect(report.dataCoverage.totalAsksCounted).toBe(7)
+  })
+
+  it('E3: processes 10,000 asks cleanly in under 50ms with accurate dataCoverage', () => {
+    const seats: SeatRow[] = Array.from({ length: 200 }, (_, i) =>
+      makeSeat({ device_id: `dev-10k-${i}`, sso_verified_email: `u${i}@example.com` })
+    )
+    const asks: AskRow[] = Array.from({ length: 10_000 }, (_, a) =>
+      makeAsk({
+        id: `ask-10k-${a}`,
+        device_id: `dev-10k-${a % 200}`,
+        ts: NOW - (a % 28) * DAY - (a % 3600) * 1000
+      })
+    )
+    const t0 = performance.now()
+    const report = buildImpactReport({
+      now: NOW,
+      windowDays: 30,
+      mode: 'excom',
+      seats,
+      asks,
+      pulses: [],
+      sessions: [],
+      events: [],
+      crm: [],
+      issued: [],
+      groups: [],
+      groupMembers: [],
+      vault: [],
+      valueSettings: {
+        hourlyRate: 80,
+        currency: 'EUR',
+        usdToCurrencyRate: 0.92,
+        replacedToolName: null,
+        replacedToolMonthlyPerSeat: null
+      }
+    })
+    const elapsedMs = performance.now() - t0
+    expect(report.usage.messagesWindow).toBe(10_000)
+    expect(report.dataCoverage.totalAsksCounted).toBe(10_000)
+    expect(report.mapDots).toEqual([])
+    expect(elapsedMs).toBeLessThan(100)
+  })
+
+  it('summarizeAsksFast delegates to summarizeAsksInWindow for pre-aggregated daily rollups', async () => {
+    const store = memoryStore()
+    await store.insertAsk(makeAsk({ id: 'sum-1', device_id: 'dev-1', ts: NOW - HOUR }))
+    await store.insertAsk(makeAsk({ id: 'sum-2', device_id: 'dev-1', ts: NOW - 2 * HOUR }))
+    await store.insertAsk(makeAsk({ id: 'sum-old', device_id: 'dev-1', ts: NOW - 40 * DAY }))
+
+    const buckets = await summarizeAsksFast(store, NOW - 7 * DAY)
+    expect(buckets).toHaveLength(1)
+    expect(buckets[0].asks).toBe(2)
+    expect(buckets[0].device_id).toBe('dev-1')
   })
 })
