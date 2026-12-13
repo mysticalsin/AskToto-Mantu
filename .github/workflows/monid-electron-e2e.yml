@@ -28,10 +28,14 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - name: Run 13-step real Windows Electron CDP E2E
+      - name: Run 13-step real Windows Electron Monid 360 E2E
         env:
           MONID_E2E_OUT: ${{ runner.temp }}/monid-e2e-windows
         run: node scripts/qa/monid-electron-e2e.mjs
+      - name: Run 16-workflow Full-App + Mantu Intelligence E2E (Windows)
+        env:
+          FULL_E2E_OUT: ${{ runner.temp }}/monid-e2e-windows/full-app
+        run: node scripts/qa/full-app-e2e.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
