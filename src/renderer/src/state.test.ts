@@ -5,6 +5,7 @@ import {
   AUTH_POLL_MS,
   BOOT_IPC_TIMEOUT_MS,
   PERMISSIONS_POLL_MS,
+  shouldPushAutoResize,
   startAuthRefreshLoop,
   startPermissionRefreshLoop,
   withBootIpcTimeout
@@ -199,5 +200,21 @@ describe('FITO-185-G-TIMEOUT withBootIpcTimeout', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('shouldPushAutoResize clip-healing', () => {
+  it('re-pushes once when a visible viewport clips the measured bar, ignores parked Hide, and avoids OS-clamp loops', () => {
+    // Normal dedup when viewport already fits content
+    expect(shouldPushAutoResize(120, undefined, 120, 0, 120, 0)).toEqual({ push: false, clipped: false })
+    // Parked Hide (8x2): do NOT treat 2px height as a visible clipped bar
+    expect(shouldPushAutoResize(120, undefined, 120, 0, 2, 0)).toEqual({ push: false, clipped: false })
+    // Restored to 84px bar after main dropped the parked 120px resize: MUST bypass stale dedup and heal
+    expect(shouldPushAutoResize(120, undefined, 120, 0, 84, 0)).toEqual({ push: true, clipped: true })
+    // Already healed once at 84px (e.g. OS-clamped screen): do NOT loop
+    expect(shouldPushAutoResize(120, undefined, 120, 0, 84, 84)).toEqual({ push: false, clipped: false })
+    // Height or width change still pushes normally
+    expect(shouldPushAutoResize(144, undefined, 120, 0, 144, 0)).toEqual({ push: true, clipped: false })
+    expect(shouldPushAutoResize(54, 240, 54, 180, 54, 0)).toEqual({ push: true, clipped: false })
   })
 })

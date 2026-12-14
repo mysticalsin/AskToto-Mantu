@@ -76,7 +76,7 @@ describe('MQA-286 — Settings open path sets min bounds', () => {
     expect(index).toMatch(/function applySettingsSurface\(\): void/)
     expect(index).toMatch(/function leaveSettingsSurface\(\): void/)
     expect(index).toMatch(/if \(action === 'settings'\) applySettingsSurface\(\)/)
-    expect(index).toMatch(/tray\.on\('click', \(\) => sendHotkey\('settings'\)\)/)
+    expect(index).toMatch(/tray\.on\('click', \(\) =>[\s\S]{0,160}sendHotkey\('settings'\)/)
     expect(index).toMatch(/if \(mode === 'settings'\) applySettingsSurface\(\)/)
     expect(index).toMatch(/openOverlaySettingsSurface\(win, rect, applyOverlaySurfaceChrome/)
     expect(index).toMatch(/settingsOpenRect/)

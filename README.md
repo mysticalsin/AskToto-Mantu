@@ -32,6 +32,16 @@ Plus one-click **Fact-check**, **Hide from screen capture**, a visible recording
 **knowledge graph** of your notes (graphify + the `brain` subsystem, surfaced in-app and in the
 separate Mantu Intelligence dashboard), and **transcripts encrypted at rest by default**.
 
+### Visual tour
+
+| Surface | Preview |
+|---|---|
+| **Overlay Bar & Sparkle Orb** | <img src="docs/media/metis-bar-sparkle.png" alt="Métis floating overlay bar with Deep Thinking ring and Sparkle particle orb" width="560"> |
+| **Live Coach Edge & Floating Scratchpad** | <img src="docs/media/metis-coach-edge.png" alt="Right-edge Live Coach drawer with objection cues and pinned scratchpad" width="320"> |
+| **Full-Screen Onboarding (Minimizable on macOS & Windows)** | <img src="docs/media/metis-onboarding.jpg" alt="Métis full-screen onboarding with minimize and quit controls" width="560"> |
+| **On-Device Speech & Audio (Parakeet v3, Whisper Turbo, Cohere Transcribe 2 Nano)** | <img src="docs/media/metis-settings-speech.png" alt="Settings Speech and Audio panel showing Parakeet v3, Whisper Large v3 Turbo, and Cohere Transcribe 2 Nano" width="480"> |
+| **Mantu Intelligence Dashboard** | <img src="docs/media/metis-intelligence.png" alt="Mantu Intelligence dashboard with Today, Coaching, Deals, Accounts, People, and Relationships views" width="560"> |
+
 ### Naming: Métis vs. `asktoto`
 
 The product is branded **Métis** everywhere a user sees it (window title, installers, docs). The

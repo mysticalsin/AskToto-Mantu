@@ -5326,7 +5326,7 @@ function createTray(): void {
         if (process.platform === 'darwin') tray.setTitle(' ◉ Métis')
         tray.setToolTip('Métis')
         // Menu-bar / tray logo click is the Settings entry Tony uses. applySettingsSurface runs inside sendHotkey.
-        tray.on('click', () => sendHotkey('settings'))
+        tray.on('click', () => (exclusiveStageLive() ? reveal('tray', { focus: true }) : sendHotkey('settings')))
         auditLog('tray.created', { emptyIcon })
       },
       buildMenu: buildTrayMenu,
@@ -8419,7 +8419,7 @@ function registerIpc(): void {
     win?.hide()
     noteOverlay('renderer')
   })
-  registerWindowControlsIpc({ ipcMain, assertMainWindow, getWindow: () => win })
+  registerWindowControlsIpc({ ipcMain, assertMainWindow, getWindow: () => win, onRestore: applyOverlayAlwaysOnTop })
   // Quit, Relaunch and the quit-flush ack (Q02); see quit-ipc.ts.
   registerQuitIpc({
     ipcMain,

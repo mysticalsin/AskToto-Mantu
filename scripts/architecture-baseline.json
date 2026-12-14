@@ -54,7 +54,7 @@
     "src/preload/index.ts": 807,
     "src/renderer/src/App.tsx": 2576,
     "src/renderer/src/coach/CoachEdge.tsx": 811,
-    "src/renderer/src/components/Bar.tsx": 944,
+    "src/renderer/src/components/Bar.tsx": 942,
     "src/renderer/src/components/BrainRecordPage.tsx": 807,
     "src/renderer/src/components/BrainView.tsx": 1105,
     "src/renderer/src/components/OnboardingExperience.tsx": 1498,
@@ -65,7 +65,7 @@
     "src/renderer/src/features/settings/DustSetup.tsx": 885,
     "src/renderer/src/features/settings/SettingsRoot.tsx": 870,
     "src/renderer/src/lib/bar-speak-to-write.ts": 813,
-    "src/renderer/src/state.ts": 862,
+    "src/renderer/src/state.ts": 859,
     "src/shared/brain.ts": 809,
     "src/shared/data-store-inventory.ts": 864,
     "src/shared/ipc.ts": 2130
