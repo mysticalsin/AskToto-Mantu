@@ -28,6 +28,7 @@ import { heardLiveChipTitle } from '../lib/heard-live-chip-title'
 import { CaptureRightFix } from './CaptureRightRow'
 import { ObsidianOrb } from './ObsidianOrb'
 import { GlassOrb } from './GlassOrb'
+import { ChristmasGarland } from './ChristmasGarland'
 import { JarvisOrbButton } from './JarvisOrbButton'
 import { MarkMomentButton } from './MarkMomentButton'
 import { BAR_MARK_SIZE_PX, type OrbMood } from '../lib/bar-pill-orb'
@@ -875,14 +876,12 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
   )
 
   return (
-    // The flex-col lets additional in-flow elements grow the window as needed.
     <div className="relative flex w-full flex-col items-stretch gap-1.5">
+      <ChristmasGarland active={props.stealth} />
       <div
-        className={[
-          'aw-widget w-full',
-          // Working -> fast rainbow ring; hide-from-share on -> calm slow rainbow contour as the indicator.
-          props.busy ? 'rainbow-ring' : props.stealth ? 'aw-hidden-rainbow' : ''
-        ].join(' ')}
+        className={['aw-widget w-full', props.busy ? 'rainbow-ring' : props.stealth ? 'aw-hidden-rainbow' : ''].join(
+          ' '
+        )}
       >
         <div className="aw-widget__content">
           {inputRow}

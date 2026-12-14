@@ -24,6 +24,7 @@ import {
   PointsMaterial,
   RGBAFormat,
   Scene,
+  ShaderMaterial,
   WebGLRenderer
 } from 'three'
 
@@ -70,6 +71,7 @@ export {
   stepJarvisParticles,
   updateJarvisParticleColors
 }
+import { JARVIS_CORE_FRAG, JARVIS_CORE_VERT, JARVIS_PARTICLE_FRAG, JARVIS_PARTICLE_VERT } from './jarvis-orb-shaders'
 import { createFrameLoop, isUltraLowSpecOrbHardware, jarvisLoopFps } from './decorative-frame-loop'
 import { subscribeDevicePixelRatio } from './orb-backing'
 import { createOrbLoopController } from './orb-motion'
@@ -298,10 +300,14 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
     return null
   }
 
+  let activeRenderDpr = jarvisPixelRatio()
   const fit = (): number => {
     const measured = hostCssSize(canvas)
     const css = opts.hostPx && opts.hostPx > 0 ? Math.max(1, Math.round(opts.hostPx)) : measured
-    renderer.setPixelRatio(jarvisPixelRatio())
+    // Supersample the 41px pill orb to 4x backing (164x164) on standard/Retina hardware for silky subpixel anti-aliasing.
+    const superSample = !isUltraLowSpecOrbHardware() && css <= JARVIS_PILL_HOST_PX ? 2 : 1
+    activeRenderDpr = Math.min(4, jarvisPixelRatio() * superSample)
+    renderer.setPixelRatio(activeRenderDpr)
     renderer.setSize(css, css, false)
     renderer.setViewport(0, 0, css, css)
     canvas.style.setProperty('width', `${css}px`, 'important')
@@ -320,22 +326,46 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
   const N = jarvisParticleCountForHost(hostPx)
   const { pos, phase } = seedJarvisCloud(N, JARVIS_CLOUD_SEED_RADIUS)
   const homeRatios = buildJarvisHomeRatios(pos, JARVIS_CLOUD_SEED_RADIUS)
-  const { colors, paletteIndex, twinklePhase } = buildJarvisParticleColors(N, phase)
+  const { colors, sizes, paletteIndex, twinklePhase } = buildJarvisParticleColors(N, phase)
   const vel = new Float32Array(N * 3)
   const attenuate = jarvisSizeAttenuationForHost(hostPx)
   const pointSprite = createJarvisPointSprite()
 
+  // Breathing sentient volumetric plasma nucleus behind the particle constellation
+  const coreGeo = new BufferGeometry()
+  coreGeo.setAttribute('position', new BufferAttribute(new Float32Array([0, 0, 0]), 3))
+  const coreMat = new ShaderMaterial({
+    uniforms: {
+      uCoreSize: { value: hostPx * 0.92 },
+      uPixelRatio: { value: activeRenderDpr },
+      uTime: { value: 0 },
+      uPulse: { value: 1.0 },
+      uPrimary: { value: new Color(0x2884f5) },
+      uSecondary: { value: new Color(0x8b46ff) }
+    },
+    vertexShader: JARVIS_CORE_VERT,
+    fragmentShader: JARVIS_CORE_FRAG,
+    transparent: true,
+    blending: AdditiveBlending,
+    depthWrite: false
+  })
+  const coreOrb = new Points(coreGeo, coreMat)
+  scene.add(coreOrb)
+
   const geo = new BufferGeometry()
   geo.setAttribute('position', new BufferAttribute(pos, 3))
   geo.setAttribute('color', new BufferAttribute(colors, 3))
-  const mat = new PointsMaterial({
-    color: 0xffffff,
-    vertexColors: true,
-    size: jarvisPointSizeForHost(0.38, hostPx),
-    map: pointSprite,
+  geo.setAttribute('aSize', new BufferAttribute(sizes, 1))
+  const mat = new ShaderMaterial({
+    uniforms: {
+      uSizeScale: { value: jarvisPointSizeForHost(0.42, hostPx) },
+      uPixelRatio: { value: activeRenderDpr },
+      uAttenuate: { value: attenuate ? 1 : 0 },
+      uOpacity: { value: hostPx <= JARVIS_PILL_HOST_PX ? 0.84 : 0.65 }
+    },
+    vertexShader: JARVIS_PARTICLE_VERT,
+    fragmentShader: JARVIS_PARTICLE_FRAG,
     transparent: true,
-    opacity: hostPx <= JARVIS_PILL_HOST_PX ? 0.76 : 0.58,
-    sizeAttenuation: attenuate,
     blending: AdditiveBlending,
     depthWrite: false
   })
@@ -609,8 +639,13 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
     electrons.rotation.z = spinZ
     electrons.position.z = cloudZ
 
-    mat.opacity = Math.min(0.86, currentBright * 0.94 + bass * 0.08)
-    mat.size = jarvisPointSizeForHost(currentSize * 1.06 + bass * 0.05, hostPx)
+    mat.uniforms.uOpacity.value = Math.min(0.9, currentBright * 0.96 + bass * 0.08)
+    mat.uniforms.uSizeScale.value = jarvisPointSizeForHost(currentSize * 1.08 + bass * 0.05, hostPx)
+    mat.uniforms.uPixelRatio.value = activeRenderDpr
+    coreMat.uniforms.uTime.value = t
+    coreMat.uniforms.uPixelRatio.value = activeRenderDpr
+    coreMat.uniforms.uCoreSize.value = hostPx * (state === 'thinking' ? 0.98 : 0.9)
+    coreMat.uniforms.uPulse.value = (state === 'thinking' ? 1.25 : state === 'listening' ? 1.12 : 1.0) + bass * 0.25
     electronMat.size = jarvisPointSizeForHost(1.05, hostPx)
 
     const colorAlpha = jarvisLerpAlpha(0.015, step)
@@ -640,7 +675,10 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
     camera.aspect = 1
     camera.position.z = jarvisCameraZForHost(hostPx)
     camera.updateProjectionMatrix()
-    mat.size = jarvisPointSizeForHost(currentSize, hostPx)
+    mat.uniforms.uSizeScale.value = jarvisPointSizeForHost(currentSize, hostPx)
+    mat.uniforms.uPixelRatio.value = activeRenderDpr
+    coreMat.uniforms.uPixelRatio.value = activeRenderDpr
+    coreMat.uniforms.uCoreSize.value = hostPx * 0.92
     electronMat.size = jarvisPointSizeForHost(0.8, hostPx)
     // setSize assigns canvas.width on every call and clears the bitmap. One frame, no loop.
     if (reduced) paint()
@@ -734,7 +772,9 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
       }
       canvas.removeEventListener?.('webglcontextlost', onContextLost)
       canvas.removeEventListener?.('webglcontextrestored', onContextRestored)
-      scene.remove(points, lines, electrons)
+      scene.remove(coreOrb, points, lines, electrons)
+      coreGeo.dispose()
+      coreMat.dispose()
       geo.dispose()
       lineGeo.dispose()
       electronGeo.dispose()
