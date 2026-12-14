@@ -35,10 +35,29 @@ describe('detectCommitment', () => {
     expect(detectCommitment(line('unknown', "I'll send it"))).toBeNull()
   })
 
-  it('returns the sentence that holds the promise, clipped to 120 characters', () => {
+  it('returns the sentence that holds the promise, clipped cleanly on a word boundary within 120 characters', () => {
     const long = `I'll send ${'the long attachment '.repeat(20)}`
     const found = detectCommitment(line('you', `Thanks for that. ${long}`))
-    expect(found?.text.length).toBe(120)
-    expect(found?.text.startsWith("I'll send")).toBe(true)
+    expect(found).not.toBeNull()
+    expect(found!.text.length).toBeLessThanOrEqual(120)
+    expect(found!.text.endsWith('…')).toBe(true)
+    expect(found!.text.startsWith("I'll send")).toBe(true)
+  })
+
+  it('filters bare non-actionable fragments and preserves real remote speaker names (MET-020)', () => {
+    expect(detectCommitment(line('you', 'Je vais voir.'))).toBeNull()
+    expect(detectCommitment(line('you', 'Let me check.'))).toBeNull()
+    expect(detectCommitment(line('them', 'On se voit.'))).toBeNull()
+    const named = detectCommitment({
+      speaker: 'them',
+      name: 'Sarah Poncet',
+      text: "Euh, du coup je t'envoie le budget détaillé vendredi matin.",
+      t: T
+    } as TranscriptLine)
+    expect(named).toMatchObject({
+      by: 'them',
+      ownerName: 'Sarah Poncet'
+    })
+    expect(named?.text).toMatch(/^Je t'envoie le budget/)
   })
 })

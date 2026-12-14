@@ -55,6 +55,13 @@ export function createNextWavePreloadApi(ipc: IpcRenderer) {
     getDetectionConfig: (): Promise<MeetingDetectionConfig> => ipc.invoke(MEETING_WORKFLOWS_IPC.getDetectionConfig),
     updateDetectionConfig: async (patch: Partial<MeetingDetectionConfig>): Promise<MeetingDetectionConfig> => {
       const res = await ipc.invoke(MEETING_WORKFLOWS_IPC.updateDetectionConfig, patch)
+      if (res && typeof res === 'object' && 'ok' in res) {
+        const wrapped = res as { ok: boolean; config?: MeetingDetectionConfig }
+        if (!wrapped.ok || !wrapped.config) {
+          throw new Error('Could not save call detection setting.')
+        }
+        return wrapped.config
+      }
       return res && typeof res === 'object' && 'config' in res ? (res as { config: MeetingDetectionConfig }).config : res
     },
     dismissDetectedCall: (callKey: string): Promise<{ ok: boolean }> =>

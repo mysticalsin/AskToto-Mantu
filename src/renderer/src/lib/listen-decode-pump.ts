@@ -362,7 +362,10 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
       // channel. Reuses the exact same race-against-timeout / failure-count / empty-run / fallback-to-
       // Whisper logic (the two engines are mutually exclusive per session, so sharing the counters is safe).
       let appleTimer: ReturnType<typeof setTimeout> | undefined
-      const feed = window.toto.appleSpeechFeed(job.audio, job.speaker, job.startedAt, job.partial)
+      const appleLang = effectiveSherpaLanguage(asrLanguageRef?.current, pinnedLangRef?.current ?? null)
+      const feed = appleLang && appleLang !== 'auto'
+        ? window.toto.appleSpeechFeed(job.audio, job.speaker, job.startedAt, job.partial, appleLang)
+        : window.toto.appleSpeechFeed(job.audio, job.speaker, job.startedAt, job.partial)
       const timeout = new Promise<string>((_, reject) => {
         appleTimer = setTimeout(() => reject(new Error('apple speech feed timed out')), PARAKEET_FEED_TIMEOUT_MS)
       })
@@ -389,6 +392,7 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
             parakeetEmptyRunRef.current = 0
             const echoed = typeof res !== 'string' && res.echo === true
             const committedAt = commitLine(text, job.speaker, speakerName, !!job.partial)
+            if (!echoed) observeDecodedLanguage(text, !!job.partial)
             settleWarming(job, jobEpoch, committedAt, speakerName, echoed, retainedLabel(res))
           }
         })
@@ -411,30 +415,18 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
       return
     }
     if (engineRef.current === 'cohere' && hasCohereSherpaFeed()) {
+      const cohereFallback = asrLanguageRef?.current === 'auto' && !pinnedLangRef?.current
+        ? (resolveFrenchLanguageHint({ session: asrLanguageRef?.current, osLocale: typeof navigator === 'undefined' ? '' : navigator.language }) ?? 'auto')
+        : null
       dispatchCohereSherpaWindow({
-        audio: job.audio,
-        speaker: job.speaker,
-        startedAt: job.startedAt,
-        partial: job.partial,
-        language: effectiveSherpaLanguage(asrLanguageRef?.current, pinnedLangRef?.current ?? null),
-        jobEpoch,
-        currentEpoch: () => sessionEpochRef.current,
-        clearProvisional,
-        dropProvisionalSpeaker,
-        commitLine,
+        audio: job.audio, speaker: job.speaker, startedAt: job.startedAt, partial: job.partial,
+        language: effectiveSherpaLanguage(asrLanguageRef?.current, pinnedLangRef?.current ?? cohereFallback),
+        jobEpoch, currentEpoch: () => sessionEpochRef.current, clearProvisional, dropProvisionalSpeaker, commitLine,
         onTranscript: observeDecodedLanguage,
         settleWarming: (at, name, echoed, res) => settleWarming(job, jobEpoch, at, name, echoed, retainedLabel(res)),
-        onSuccess: () => {
-          parakeetFailures.current = 0
-        },
-        onFailure: () => {
-          parakeetFailures.current += 1
-          if (parakeetFailures.current >= PARAKEET_MAX_FAILURES) fallBackToWhisper()
-        },
-        setBusy: (next) => {
-          busy.current = next
-        },
-        pump
+        onSuccess: () => { parakeetFailures.current = 0 },
+        onFailure: () => { parakeetFailures.current += 1; if (parakeetFailures.current >= PARAKEET_MAX_FAILURES) fallBackToWhisper() },
+        setBusy: (next) => { busy.current = next }, pump
       })
       return
     }

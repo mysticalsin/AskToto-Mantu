@@ -1,6 +1,8 @@
+import { isAnonymousSpeakerName } from '../speaker-screen-names'
 import type { TranscriptLine } from '../transcript-line'
 
 const MAX_TEXT_CHARS = 120
+const MIN_COMMITMENT_WORDS = 4
 
 const COMMITMENT_PATTERNS: readonly RegExp[] = [
   /\bi('| wi)ll (send|share|get back|set up|schedule|book|draft|prepare|forward|email|ping|ask|check|introduce|follow up)(?!\p{L})/iu,
@@ -10,10 +12,22 @@ const COMMITMENT_PATTERNS: readonly RegExp[] = [
   /\bon se (voit|revoit|reparle|rappelle|cale)(?!\p{L})/iu
 ]
 
+/** Leading conversational fillers stripped so commitments read cleanly without losing meaning. */
+const LEADING_FILLER_RE =
+  /^(?:(?:euh+|bah|ben|bon|du coup|en fait|alors|donc|ok(?:ay)?|ouais|oui|yeah|yes|well|so|um+|uh+|like|actually|basically)[,\s]+)+/iu
+
+/** Trailing dangling fragments that indicate an incomplete spoken thought, not a clean commitment. */
+const TRAILING_DANGLING_RE = /\b(?:de|du|des|le|la|les|un|une|que|qui|et|ou|pour|avec|à|a|to|for|with|and|or|the|of|that|a)\s*\.?$/iu
+
+/** Bare non-actionable social remarks or empty filler promises without an object. */
+const NON_ACTIONABLE_RE =
+  /^(?:on se (?:voit|revoit|reparle|rappelle)|je vais (?:voir|faire|regarder)|let me (?:check|see)|i(?:'ll| will) (?:check|see))\s*[.!]?$/iu
+
 export interface DetectedCommitment {
   by: 'you' | 'them'
   text: string
   t: number
+  ownerName?: string
 }
 
 export function splitSentences(text: string): string[] {
@@ -23,14 +37,44 @@ export function splitSentences(text: string): string[] {
     .filter((s) => s !== '')
 }
 
-/** The first sentence on the line where the speaker promises an action. Questions never count. */
+function clipOnWordBoundary(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text
+  const slice = text.slice(0, maxChars - 1)
+  const lastSpace = slice.lastIndexOf(' ')
+  const clean = (lastSpace >= Math.floor(maxChars * 0.6) ? slice.slice(0, lastSpace) : slice).replace(/[,;:\s]+$/, '')
+  return `${clean}…`
+}
+
+function cleanCommitmentText(sentence: string): string | null {
+  const stripped = sentence.replace(LEADING_FILLER_RE, '').replace(/\s+/g, ' ').trim()
+  if (!stripped) return null
+  const normalized = stripped.charAt(0).toUpperCase() + stripped.slice(1)
+  const plain = normalized.replace(/[‘’]/g, "'")
+  if (NON_ACTIONABLE_RE.test(plain)) return null
+  const words = plain.split(/\s+/).filter(Boolean)
+  if (words.length < MIN_COMMITMENT_WORDS) return null
+  if (TRAILING_DANGLING_RE.test(plain) && words.length < 7) return null
+  return clipOnWordBoundary(normalized, MAX_TEXT_CHARS)
+}
+
+/** The first clean sentence on the line where the speaker promises a concrete action. Questions never count. */
 export function detectCommitment(line: TranscriptLine): DetectedCommitment | null {
   if (line.provisional || (line.speaker !== 'you' && line.speaker !== 'them')) return null
+  const ownerName =
+    line.speaker === 'them' && line.name && !isAnonymousSpeakerName(line.name)
+      ? line.name.trim()
+      : undefined
   for (const sentence of splitSentences(line.text)) {
     if (sentence.endsWith('?')) continue
     const plain = sentence.replace(/[‘’]/g, "'")
-    if (COMMITMENT_PATTERNS.some((re) => re.test(plain))) {
-      return { by: line.speaker, text: sentence.slice(0, MAX_TEXT_CHARS), t: line.t }
+    if (!COMMITMENT_PATTERNS.some((re) => re.test(plain))) continue
+    const cleaned = cleanCommitmentText(sentence)
+    if (!cleaned) continue
+    return {
+      by: line.speaker,
+      text: cleaned,
+      t: line.t,
+      ...(ownerName ? { ownerName } : {})
     }
   }
   return null

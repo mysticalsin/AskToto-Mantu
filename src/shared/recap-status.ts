@@ -1,9 +1,28 @@
 /** Explicit generation outcome. Missing means legacy/unspecified, never verified completion. */
-export const RECAP_STATUSES = ['complete', 'incomplete'] as const
+export const RECAP_STATUSES = ['complete', 'incomplete', 'no_consent', 'too_short', 'failed', 'processing'] as const
 export type RecapStatus = typeof RECAP_STATUSES[number]
 
+const RECAP_STATUS_SET: ReadonlySet<string> = new Set(RECAP_STATUSES)
+
 export function readRecapStatus(value: unknown): RecapStatus | undefined {
-  return value === 'complete' || value === 'incomplete' ? value : undefined
+  return typeof value === 'string' && RECAP_STATUS_SET.has(value) ? (value as RecapStatus) : undefined
+}
+
+/** Short muted status label for History rows when a meeting did not produce a normal summary (MET-026). */
+export function meetingStatusBadgeLabel(status: RecapStatus | undefined, locale = ''): string | null {
+  const isFr = /^fr\b/i.test(locale.trim())
+  switch (status) {
+    case 'no_consent':
+      return isFr ? "Non enregistré · Un participant n'a pas consenti" : 'Not recorded · A participant did not consent'
+    case 'too_short':
+      return isFr ? 'Trop court pour résumer' : 'Too short to summarize'
+    case 'failed':
+      return isFr ? 'Échec du résumé' : 'Summary failed'
+    case 'processing':
+      return isFr ? 'Génération du résumé…' : 'Generating summary…'
+    default:
+      return null
+  }
 }
 
 /** Shared by IPC and direct storage callers; never serialize arbitrary provider error text. */

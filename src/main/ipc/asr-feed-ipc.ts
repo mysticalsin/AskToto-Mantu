@@ -196,7 +196,14 @@ export function registerAsrFeedIpc(deps: AsrFeedIpcDependencies): void {
     const speakerKey = captureLiveSpeakerKey(p.startedAt)
     const partial = p.partial === true
     const labeling = !partial && p.speaker === 'them'
-    const decode = appleSpeechTranscribe(p.samples, appleSpeechLocale(getSettings().asrLanguage))
+    const sessionLang = getSettings().asrLanguage
+    const effectiveLang =
+      sessionLang && sessionLang !== 'auto'
+        ? sessionLang
+        : typeof p.language === 'string' && p.language.trim() && p.language.trim() !== 'auto'
+          ? p.language.trim()
+          : sessionLang
+    const decode = appleSpeechTranscribe(p.samples, appleSpeechLocale(effectiveLang))
     const labelTask = (labeling ? labelThemAudio(p.samples, speakerKey, 'live') : Promise.resolve(null)).catch(
       () => null
     )

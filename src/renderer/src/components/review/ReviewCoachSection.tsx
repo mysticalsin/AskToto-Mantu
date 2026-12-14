@@ -159,7 +159,7 @@ export function ReviewCoachSection(p: ReviewCoachSectionProps): JSX.Element | nu
         ok,
         message: ok ? copy.actions.saved : copy.actions.failed
       }))
-    const who = c.by === 'you' ? p.youLabel : c.by === 'them' ? copy.actions.byThem : null
+    const who = c.by === 'you' ? p.youLabel : c.by === 'them' ? (c.ownerName || copy.actions.byThem) : null
     const shown = (['draft', 'email', 'teams', 'save', 'agenda'] as const).flatMap((kind) => {
       const result = results[at(kind)]
       return result && result.message ? [{ kind, ...result }] : []

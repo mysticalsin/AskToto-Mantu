@@ -1096,18 +1096,12 @@ export const Review = memo(function Review({
           // A past meeting's retroactive "Generate recap" (or a just-finished import) is in flight —
           // recap here is recapGen's live streaming answer, not the static (still-empty) saved recap.
           <AgentStatus kind="writing" size="hero" />
+        ) : recapStatus === 'no_consent' ? (
+          <p className={EMPTY_NOTE} data-review-empty="no_consent">Not recorded: a participant did not consent to recording. No audio or transcript was kept.</p>
         ) : recapStatus === 'incomplete' ? (
           <div className="flex flex-col gap-2">
-            <p className={EMPTY_NOTE} data-review-empty="">
-              No summary text was generated.
-            </p>
-            {onRetryRecap && (
-              <div className="flex items-center gap-1.5">
-                <TextButton icon={RotateCcw} onClick={onRetryRecap}>
-                  Retry summary
-                </TextButton>
-              </div>
-            )}
+            <p className={EMPTY_NOTE} data-review-empty="">No summary text was generated.</p>
+            {onRetryRecap && (<div className="flex items-center gap-1.5"><TextButton icon={RotateCcw} onClick={onRetryRecap}>Retry summary</TextButton></div>)}
           </div>
         ) : isPastMeeting ? (
           // A past meeting saved without a recap (e.g. a keyless summary failure) and nothing generating

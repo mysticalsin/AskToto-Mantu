@@ -31,6 +31,7 @@ import { classifyMeetingMode } from '@shared/meeting-mode'
 import { askSearchText, attachmentTopics, parseAskDocument } from './features/history-merge/ask-document'
 import { migrateAsksIfInstalled } from './features/history-merge/install'
 import { readMeetingFields as frontmatter, stripMeetingFrontmatter } from './features/meetings/meeting-document'
+import { readRecapStatus } from '@shared/recap-status'
 
 // `meeting-summary` is a first-class saved meeting under managed summary-only retention. Keep the accepted
 // document kinds in one place: History, search, recap editing, and erasure must never disagree about
@@ -400,7 +401,8 @@ async function readMeetingUncached(
           .filter(Boolean),
         ...(topics.length ? { topics } : {}),
         ...(fm.status === 'recovered' ? { recovered: true } : {}),
-        ...(fm.confidential === 'true' ? { confidential: true } : {})
+        ...(fm.confidential === 'true' ? { confidential: true } : {}),
+        ...(readRecapStatus(fm.recap_status) ? { recapStatus: readRecapStatus(fm.recap_status) } : {})
       }
     }
   } catch {

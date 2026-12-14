@@ -116,9 +116,10 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
   const autoStop = createMeetingAutoStopEvaluator()
 
   let detectConfigCache: MeetingDetectionConfig = { ...DEFAULT_MEETING_DETECTION_CONFIG }
-  void detectConfigStore.read().then((cfg) => {
+  const detectConfigReady = detectConfigStore.read().then((cfg) => {
     detectConfigCache = { ...DEFAULT_MEETING_DETECTION_CONFIG, ...cfg }
   })
+  let detectConfigWriteChain: Promise<unknown> = Promise.resolve()
 
   const buildDigestForDate = async (date?: string) => {
     const iso = date || new Date().toISOString().slice(0, 10)
@@ -271,13 +272,22 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
     authorizeSender: deps.authorizeSender,
     requireAuth: deps.requireAuth,
     getDetectionConfig: async () => {
+      await detectConfigReady
+      await detectConfigWriteChain.catch(() => undefined)
       detectConfigCache = { ...DEFAULT_MEETING_DETECTION_CONFIG, ...(await detectConfigStore.read()) }
       return detectConfigCache
     },
-    updateDetectionConfig: async (patch) => {
-      detectConfigCache = { ...detectConfigCache, ...patch }
-      await detectConfigStore.write(detectConfigCache)
-      return detectConfigCache
+    updateDetectionConfig: (patch) => {
+      const nextWrite = detectConfigWriteChain
+        .catch(() => undefined)
+        .then(async () => {
+          await detectConfigReady
+          detectConfigCache = { ...detectConfigCache, ...patch }
+          await detectConfigStore.write(detectConfigCache)
+          return detectConfigCache
+        })
+      detectConfigWriteChain = nextWrite
+      return nextWrite
     },
     detector,
     templates,

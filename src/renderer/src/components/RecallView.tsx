@@ -180,8 +180,7 @@ export const MeetingRow = memo(function MeetingRow({
               data-meeting-row={m.file}
               data-not-downloaded={m.notDownloaded ? 'true' : undefined}
               tabIndex={isTabStop ? 0 : -1}
-              onClick={() => onSelect(m.file)}
-              onDoubleClick={() => (m.notDownloaded ? onDownload : onOpen)(m.file)}
+              onClick={() => { onSelect(m.file); (m.notDownloaded ? onDownload : onOpen)(m.file) }}
               className="no-drag focus-ring flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-white/[0.06]"
             >
               <RowIcon meeting={m} />

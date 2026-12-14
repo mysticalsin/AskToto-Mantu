@@ -11,6 +11,7 @@ import { BUILTIN_MODE_LABELS, type BuiltinMode } from '@shared/ipc'
 import { canonicalizeModeId } from '@shared/meeting-mode'
 import {
   classifyRecapSection,
+  containsMarkdownTable,
   isEmptyRecapBody,
   parseActionItems,
   parseInlineBold,
@@ -20,6 +21,7 @@ import {
   type ParsedActionItem,
   type RecapQaEntry
 } from './recap-section-parser'
+import { Markdown } from './Markdown'
 
 function isInteractiveTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false
@@ -408,14 +410,19 @@ function DefaultSectionCard({ heading, body }: { heading: string; body: string }
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean)
-  const isBulletList = lines.length > 0 && lines.every((l) => /^[-*•]\s+/.test(l))
+  const hasTable = containsMarkdownTable(body)
+  const isBulletList = !hasTable && lines.length > 0 && lines.every((l) => /^[-*•]\s+/.test(l))
 
   return (
     <section className="glass-strong rounded-[14px] px-3.5 py-2.5">
       <p className="m-0 text-[11px] font-semibold uppercase tracking-[0.08em] text-[color:var(--color-accent-2)]">
         {heading}
       </p>
-      {isBulletList ? (
+      {hasTable ? (
+        <div className="mt-1.5 text-[13px] leading-snug text-[color:var(--color-ink)]">
+          <Markdown>{body}</Markdown>
+        </div>
+      ) : isBulletList ? (
         <ul className="m-0 mt-1.5 flex list-none flex-col gap-1.5 p-0">
           {lines.map((line, i) => (
             <li key={i} className="flex items-start gap-2 text-[13px] leading-snug text-[color:var(--color-ink)]">

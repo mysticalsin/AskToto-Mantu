@@ -61,6 +61,9 @@ export function microsoftSignInErrorLine(raw: string, domain: string | undefined
     return `That account isn't part of ${partOf}. Pick your ${pick} work account in the browser.`
   }
   if (/use your @/.test(e)) return text
+  if (/aadsts50105|not assigned|not authorized|unauthorized|not granted access/.test(e)) {
+    return "Your account isn't authorized for Métis yet. Ask your IT admin or the Mantu AI team to grant access, then try again."
+  }
   if (/consent_required|aadsts65001|revoked consent/.test(e)) {
     return 'Microsoft consent is missing or was revoked. Sign in again to grant it.'
   }

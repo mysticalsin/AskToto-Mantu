@@ -149,8 +149,71 @@ function splitSingleLineQa(line: string): ParsedQaItem | null {
   return null
 }
 
+const TABLE_SEPARATOR_CELL_RE = /^:?-{2,}:?$/
+
+function splitTableRowCells(line: string): string[] | null {
+  const trimmed = line.trim()
+  if (!trimmed.includes('|')) return null
+  const stripped = trimmed.replace(/^\|/, '').replace(/\|$/, '')
+  const cells = stripped.split('|').map((c) => c.trim())
+  return cells.length >= 2 ? cells : null
+}
+
+function isTableSeparatorRow(line: string): boolean {
+  const cells = splitTableRowCells(line)
+  return cells !== null && cells.every((c) => TABLE_SEPARATOR_CELL_RE.test(c))
+}
+
+/** True when a markdown section body contains a GFM pipe table (header + separator row). */
+export function containsMarkdownTable(body: string): boolean {
+  const lines = body
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+  for (let i = 0; i < lines.length - 1; i += 1) {
+    if (splitTableRowCells(lines[i]) && isTableSeparatorRow(lines[i + 1])) return true
+  }
+  return false
+}
+
+function parseMarkdownPipeTable(body: string): { headers: string[]; rows: string[][] } | null {
+  const lines = body
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+  for (let i = 0; i < lines.length - 1; i += 1) {
+    const headers = splitTableRowCells(lines[i])
+    if (!headers || !isTableSeparatorRow(lines[i + 1])) continue
+    const rows: string[][] = []
+    for (let j = i + 2; j < lines.length; j += 1) {
+      const cells = splitTableRowCells(lines[j])
+      if (!cells) break
+      if (isTableSeparatorRow(lines[j])) continue
+      rows.push(cells)
+    }
+    if (rows.length > 0) return { headers, rows }
+  }
+  return null
+}
+
 /** Parse a Key Q&A section body into structured Q&A cards, preserving unrecognized lines verbatim. */
 export function parseQaEntries(body: string): RecapQaEntry[] {
+  const table = parseMarkdownPipeTable(body)
+  if (table) {
+    const foldedHeaders = table.headers.map((h) => foldHeading(h))
+    let qCol = foldedHeaders.findIndex((h) => /question|sujet|topic|^q$/.test(h))
+    let aCol = foldedHeaders.findIndex((h) => /answer|reponse|decision|synthese|^a$|^r$/.test(h))
+    if (qCol === -1) qCol = 0
+    if (aCol === -1 || aCol === qCol) aCol = qCol === 0 ? 1 : 0
+    const parsedRows: RecapQaEntry[] = []
+    for (const row of table.rows) {
+      const q = cleanField((row[qCol] ?? '').replace(Q_LABEL_RE, ''))
+      const a = cleanField((row[aCol] ?? '').replace(A_LABEL_RE, ''))
+      if (q && a) parsedRows.push({ kind: 'qa', question: q, answer: a, unresolved: looksUnresolved(a) })
+      else if (q || a) parsedRows.push({ kind: 'plain', text: q || a })
+    }
+    if (parsedRows.length > 0) return parsedRows
+  }
   const lines = body
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -218,6 +281,38 @@ function splitTrailingDue(text: string): { task: string; due: string | null } {
  * legacy single-sentence notes never drop characters.
  */
 export function parseActionItems(body: string): ParsedActionItem[] {
+  const table = parseMarkdownPipeTable(body)
+  if (table) {
+    const folded = table.headers.map((h) => foldHeading(h))
+    const idxCol = folded.findIndex((h) => h === '#' || h === 'no' || h === 'num' || h === 'id')
+    const ownerCol = folded.findIndex((h) => /owner|responsable|proprietaire|assignee|qui|who/.test(h))
+    const dueCol = folded.findIndex((h) => /due|deadline|date|echeance|quand|when|by/.test(h))
+    const prioCol = folded.findIndex((h) => /priority|priorite|statut|status/.test(h))
+    let taskCol = folded.findIndex((h) => /task|tache|action|deliverable|livrable|item|description|quoi|what/.test(h))
+    if (taskCol === -1) {
+      taskCol = folded.findIndex((_, i) => i !== idxCol && i !== ownerCol && i !== dueCol && i !== prioCol)
+    }
+    if (taskCol !== -1) {
+      const parsed: ParsedActionItem[] = []
+      for (const row of table.rows) {
+        let task = cleanField(row[taskCol] ?? '')
+        if (!task) continue
+        const owner = ownerCol >= 0 ? normalizeMeta(row[ownerCol] ?? null) : null
+        let due = dueCol >= 0 ? normalizeMeta(row[dueCol] ?? null) : null
+        const prio = prioCol >= 0 ? normalizeMeta(row[prioCol] ?? null) : null
+        if (prio) task = `${task} (${prio})`
+        if (!due) {
+          const split = splitTrailingDue(task)
+          if (split.due) {
+            task = split.task
+            due = split.due
+          }
+        }
+        parsed.push({ task, owner, due, initialDone: false })
+      }
+      if (parsed.length > 0) return parsed
+    }
+  }
   const lines = body
     .split(/\r?\n/)
     .map((l) => l.trim())

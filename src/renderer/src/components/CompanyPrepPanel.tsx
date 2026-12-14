@@ -130,7 +130,7 @@ export function formatBriefForClipboard(company: string, brief: IntelBrief, open
       lines.push(`- No recent major-media headlines found for ${title}.`)
     }
 
-    lines.push('', 'Second Brain & past conversations:')
+    lines.push('', 'Mantu Intelligence & past conversations:')
     if (dossier.memoryContext.length > 0) {
       for (const mem of dossier.memoryContext) {
         const datePart = mem.date ? ` (${shortDate(mem.date)})` : ''
@@ -589,7 +589,7 @@ export function CompanyPrepPanel({
               </div>
 
               <div className={cardClass} data-prep-section="memory">
-                <h3 className={SECTION_HEADING}>Second Brain &amp; past conversations</h3>
+                <h3 className={SECTION_HEADING}>Mantu Intelligence &amp; past conversations</h3>
                 {dossier.memoryContext.length > 0 ? (
                   <ul className={`m-0 flex list-none flex-col p-0 ${compact ? 'gap-1.5' : 'gap-2'}`}>
                     {dossier.memoryContext.map((item, idx) => (
@@ -598,7 +598,7 @@ export function CompanyPrepPanel({
                           <span className="text-[12px] font-medium text-[color:var(--color-ink)]">{item.title}</span>
                           {item.date && <span className={CITATION_PILL}>{shortDate(item.date)}</span>}
                           <span className={CITATION_PILL}>
-                            {item.source === 'meeting' ? 'Meeting' : 'Second Brain'}
+                            {item.source === 'meeting' ? 'Meeting' : 'Mantu Intelligence'}
                           </span>
                         </div>
                         <p className="m-0 text-[12px] leading-snug text-[color:var(--color-ink-2)]">{item.summary}</p>
@@ -607,7 +607,7 @@ export function CompanyPrepPanel({
                   </ul>
                 ) : (
                   <p className="m-0 text-[12px] text-[color:var(--color-ink-2)]">
-                    {`No prior meetings or notes found for ${state.company} yet.`}
+                    {`No prior Mantu Intelligence history for ${state.company} yet. Past meetings and contacts are indexed automatically in Mantu Intelligence.`}
                   </p>
                 )}
               </div>

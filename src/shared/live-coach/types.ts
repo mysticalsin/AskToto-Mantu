@@ -117,6 +117,8 @@ export interface CaptureItem {
   t: number
   by: 'you' | 'them' | null
   source: 'local' | 'model'
+  /** Resolved real speaker name when known (e.g. "Sarah Poncet"), avoiding generic "Them". */
+  ownerName?: string
 }
 
 export const SCORE_DIMENSIONS = ['framing', 'discovery', 'impact', 'listening', 'stakeholders', 'nextSteps'] as const

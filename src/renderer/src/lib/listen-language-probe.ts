@@ -210,10 +210,15 @@ export function stepStickyDecodedLanguage(args: {
   if (!found.primary) {
     return { windowCount, pinned: args.pinned, pinnedLang: args.pinnedLang, switchRun: args.switchRun, changed: false }
   }
+  // MET-022: Keep MQA-235 two-window confirmation for initial pin (so a greeting never latches),
+  // and require 3 consecutive windows before flipping AWAY from a confirmed pin so a noisy English
+  // mic hallucination never breaks French capture on either channel.
+  const switchAfter = args.pinned ? 3 : SWITCH_AFTER
   const next = advanceLanguageProbe({
     detected: found.primary,
     pinnedLang: args.pinned ? args.pinnedLang : null,
     switchRun: args.switchRun,
+    switchAfter,
     mixed: false
   })
   if (next.shouldPin && next.pinnedLang) {
