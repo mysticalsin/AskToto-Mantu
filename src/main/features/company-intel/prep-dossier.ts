@@ -560,7 +560,7 @@ export function buildDeterministicDossier(input: {
   const watchOut = riskBullet
     ? `Watch-out: Stay sensitive to scrutiny or budget pressure around "${cleanTopic(riskBullet.text, 58)}" (${riskBullet.sourceName}); avoid generic pitches.`
     : memory.length === 0
-      ? `Watch-out: No prior Second Brain history on ${company}; confirm decision owners, budget timing, and incumbent vendors before pitching scope.`
+      ? `Watch-out: No prior Mantu Intelligence history on ${company}; confirm decision owners, budget timing, and incumbent vendors before pitching scope.`
       : `Watch-out: Re-verify open assumptions from ${formatMemoryRef(latestMemory!)} before jumping into pricing or delivery commitments.`
 
   const nextStep = latestMemory
@@ -590,7 +590,9 @@ function buildLlmUserPrompt(company: string, newsRecap: readonly string[], memor
   parts.push(newsRecap.length > 0 ? 'Verified news:' : 'Verified news: none found.')
   newsRecap.forEach((line, i) => parts.push(`[N${i + 1}] > ${line}`))
   parts.push(
-    memory.length > 0 ? 'Second Brain and past meetings:' : 'Second Brain and past meetings: none found (cold account).'
+    memory.length > 0
+      ? 'Mantu Intelligence and past meetings:'
+      : 'Mantu Intelligence and past meetings: none found (cold account).'
   )
   memory.forEach((item, i) =>
     parts.push(`[M${i + 1}] > [${item.source}] ${item.title}${item.date ? ` (${item.date})` : ''}: ${item.summary}`)

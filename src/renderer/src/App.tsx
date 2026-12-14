@@ -1266,9 +1266,8 @@ export function App(): JSX.Element {
     })
     const finalizeStopped = (): void => {
       advanceMeetingSession(meetingSessionRef, 'drained')
-      setView('answer')
-      setCollapsed(false)
-      setConsentObjectionStopped(true)
+      if (meetingStartRef.current > 0) void window.toto.discardDraftTranscript?.(meetingStartRef.current).catch(() => undefined)
+      setView('answer'); setCollapsed(false); setConsentObjectionStopped(true)
       void window.toto.notifyConsentRecordingStopped?.()
     }
     listen.stop(finalizeStopped)

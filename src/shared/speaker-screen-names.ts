@@ -28,7 +28,7 @@ export function isAnonymousSpeakerName(name: string | undefined | null): boolean
   )
 }
 
-const FORBIDDEN_NAME_SYMBOL_RE = /[#*|~^=+<>\/\\$%!?@:;_\[\]{}()•▪▸…©®™]/
+const FORBIDDEN_NAME_SYMBOL_RE = /[#*|~^=+<>\/\\$%!?@:;_\[\]{}()•▪▸…©®™¥£€¢]/
 const OCR_MULTI_UPPER_THEN_LOWER_RE = /\p{Lu}{2,}\p{Ll}/u
 const OCR_INTERNAL_UPPER_RE = /\p{Ll}\p{Lu}/u
 const KNOWN_CAMEL_SURNAME_RE =
@@ -77,6 +77,10 @@ const OCR_NON_NAME_WORDS = new Set([
   'this',
   'that',
   'par',
+  'part',
+  'descend',
+  'descendre',
+  'monter',
   'pour',
   'avec',
   'dans',

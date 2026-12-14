@@ -1,3 +1,4 @@
+import { isAnonymousSpeakerName } from '../speaker-screen-names'
 import { talkStats } from '../talkstats'
 import type { TranscriptLine } from '../transcript-line'
 import { findDatePhrase, localChecklist } from './checklist'
@@ -137,11 +138,52 @@ function stakeholdersRow(speech: readonly TranscriptLine[], coach: CoachSnapshot
   return row('stakeholders', people.length >= 2 ? 'strong' : 'ok', first && evidenceOf(first))
 }
 
+function uniqueRemoteSpeakerName(speech: readonly TranscriptLine[]): string | undefined {
+  const names = new Set<string>()
+  for (const line of speech) {
+    if (line.speaker !== 'them') continue
+    const candidate = line.name?.trim()
+    if (candidate && !isAnonymousSpeakerName(candidate)) names.add(candidate)
+  }
+  return names.size === 1 ? [...names][0] : undefined
+}
+
+function resolveCommitmentOwner(
+  speech: readonly TranscriptLine[],
+  by: CaptureItem['by'],
+  t: number,
+  explicit?: string
+): string | undefined {
+  if (explicit && !isAnonymousSpeakerName(explicit)) return explicit.trim()
+  if (by !== 'them') return undefined
+  const atTime = speech.find((l) => l.t === t && l.speaker === 'them')?.name?.trim()
+  if (atTime && !isAnonymousSpeakerName(atTime)) return atTime
+  return uniqueRemoteSpeakerName(speech)
+}
+
 function commitmentsOf(speech: readonly TranscriptLine[], coach: CoachSnapshot | undefined): CaptureItem[] {
-  if (coach) return coach.captures.filter((c) => c.kind === 'commitment')
+  if (coach) {
+    return coach.captures
+      .filter((c) => c.kind === 'commitment')
+      .map((c) => {
+        const ownerName = resolveCommitmentOwner(speech, c.by, c.t, c.ownerName)
+        return ownerName ? { ...c, ownerName } : c
+      })
+  }
   return speech.flatMap((l): CaptureItem[] => {
     const found = detectCommitment(l)
-    return found ? [{ kind: 'commitment', text: found.text, t: found.t, by: found.by, source: 'local' }] : []
+    if (!found) return []
+    const ownerName = resolveCommitmentOwner(speech, found.by, found.t, found.ownerName)
+    return [
+      {
+        kind: 'commitment',
+        text: found.text,
+        t: found.t,
+        by: found.by,
+        source: 'local',
+        ...(ownerName ? { ownerName } : {})
+      }
+    ]
   })
 }
 

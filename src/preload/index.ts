@@ -356,10 +356,10 @@ const api = {
   appleSpeechFeed: (
     samples: Float32Array,
     speaker: string,
-    startedAt?: number, partial?: boolean
+    startedAt?: number, partial?: boolean, language?: string
   ): Promise<string | { text: string; name?: string; echo?: boolean; separation?: 'warming' | 'unavailable' }> =>
     ipcRenderer
-      .invoke(IPC.appleSpeechFeed, { samples, speaker, startedAt, ...(partial ? { partial: true } : {}) })
+      .invoke(IPC.appleSpeechFeed, { samples, speaker, startedAt, ...(partial ? { partial: true } : {}), ...(language ? { language } : {}) })
       .then(retainFeedSpeakerLabel),
   // Cloud STT live WS (main-side Nova-3). Credentials never enter the renderer.
   cloudSttStart: (opts: {

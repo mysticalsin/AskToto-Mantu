@@ -69,6 +69,18 @@ function DashboardRoutes() {
   const { pathname } = useLocation()
   const generatedLabel = formatGeneratedAt(data?.meta.generated)
 
+  const hasPopulatedEntities = Boolean(
+    data &&
+      (data.people.length > 0 ||
+        data.accounts.length > 0 ||
+        data.deals.length > 0)
+  )
+  // MET-023: Never duplicate the exact same error already displayed in NavBar, and never claim
+  // "Showing the last successful read" when the dashboard has zero entities.
+  const showStaleBanner = Boolean(
+    data && stale && hasPopulatedEntities && (!status?.error || status.error.trim() !== stale.trim())
+  )
+
   return (
     <div className="min-h-screen">
       <NavBar status={status} refreshStatus={refreshStatus} />
@@ -82,7 +94,7 @@ function DashboardRoutes() {
       )}
       {/* The numbers below are the last good read, and the newest one failed. Say so rather than
           letting a dead bridge present frozen figures as current. */}
-      {data && stale && (
+      {showStaleBanner && (
         <div
           className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-[11px] text-amber-200"
           role="status"

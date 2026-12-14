@@ -36,6 +36,7 @@ function WorkflowSwitchRow({
 
 export interface MeetingsSmartSectionProps {
   config?: MeetingDetectionConfig
+  configError?: string | null
   templates?: RecapTemplate[]
   selectedTemplateId?: string
   rules?: AutoFilingRule[]
@@ -66,6 +67,7 @@ const FIELD_CLS =
  */
 export function MeetingsSmartSection({
   config = DEFAULT_MEETING_DETECTION_CONFIG,
+  configError = null,
   templates = [],
   selectedTemplateId = 'topics',
   rules = [],
@@ -175,6 +177,11 @@ export function MeetingsSmartSection({
                 </select>
               </label>
             </div>
+          )}
+          {configError && (
+            <p role="alert" className="mt-1 text-[11px] text-[color:var(--color-danger)]">
+              {configError}
+            </p>
           )}
         </div>
       </Section>
@@ -367,6 +374,11 @@ export function MeetingsSmartSection({
                 </button>
               </div>
             </div>
+          )}
+          {configError && (
+            <p role="alert" className="mt-1 text-[11px] text-[color:var(--color-danger)]">
+              {configError}
+            </p>
           )}
         </div>
       </Section>

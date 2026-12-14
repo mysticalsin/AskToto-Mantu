@@ -10,6 +10,7 @@
  */
 import type { MeetingSummary } from '@shared/ipc'
 import type { RecallHydration } from '@shared/recall-hydration'
+import { meetingStatusBadgeLabel } from '@shared/recap-status'
 
 export type RowHydration = { state: 'hydrating' } | { state: 'failed'; error: string }
 /** Keyed by meeting basename, the same key as the History row. */
@@ -32,7 +33,7 @@ export interface RowStatus {
 }
 
 /** The flags main sets on a History row that is not a plain local meeting. */
-export type RowFlags = Pick<MeetingSummary, 'locked' | 'notDownloaded' | 'unavailable'>
+export type RowFlags = Pick<MeetingSummary, 'locked' | 'notDownloaded' | 'unavailable' | 'recapStatus'>
 
 export const NOT_DOWNLOADED_TEXT = 'In OneDrive, not downloaded'
 export const UNAVAILABLE_TEXT = 'Unavailable'
@@ -52,6 +53,16 @@ export function rowStatus(meeting: RowFlags, hydration: RowHydration | undefined
   // A real encrypted meeting that couldn't be decrypted on this device: shown so it isn't silently
   // missing; opening it surfaces the existing "couldn't be decrypted" error.
   if (meeting.locked) return { label: 'Locked', title: "Encrypted, can't be opened on this device", tone: 'muted', live: false }
+  const locale = typeof navigator === 'undefined' ? '' : navigator.language
+  const statusBadge = meetingStatusBadgeLabel(meeting.recapStatus, locale)
+  if (statusBadge) {
+    return {
+      label: statusBadge,
+      title: statusBadge,
+      tone: meeting.recapStatus === 'failed' ? 'danger' : 'muted',
+      live: meeting.recapStatus === 'processing'
+    }
+  }
   return null
 }
 

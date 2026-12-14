@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
 function readChristmasThemeActive(): boolean {
-  return typeof document === 'undefined' || document.documentElement.dataset.stealthTheme !== 'aurora'
+  return typeof document !== 'undefined' && document.documentElement.dataset.stealthTheme === 'christmas'
 }
 
 /**

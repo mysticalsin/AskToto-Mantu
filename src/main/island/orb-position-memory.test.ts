@@ -1,0 +1,82 @@
+import { describe, expect, it } from 'vitest'
+import { createOrbPositionMemory, shouldParkHideLayoutOnBlur } from './orb-position-memory'
+
+describe('MET-006: createOrbPositionMemory', () => {
+  const displays = [
+    { id: 1, workArea: { x: 0, y: 25, width: 1512, height: 957 } },
+    { id: 2, workArea: { x: 1512, y: 0, width: 2560, height: 1415 } },
+    { id: 3, workArea: { x: -1920, y: 0, width: 1920, height: 1055 } }
+  ]
+
+  it('restores dragged orb coordinates on display 2 across expand -> collapse', () => {
+    const mem = createOrbPositionMemory()
+    mem.record(3980, 1200, 2)
+    expect(mem.restore(displays, 51, 51, 8)).toEqual({ x: 3980, y: 1200, displayId: 2 })
+  })
+
+  it('clamps restored orb coordinates inside the saved display workArea on negative-X display 3', () => {
+    const mem = createOrbPositionMemory()
+    mem.record(-1918, 1040, 3)
+    expect(mem.restore(displays, 51, 51, 8)).toEqual({
+      x: -1912,
+      y: 996,
+      displayId: 3
+    })
+  })
+
+  it('returns null after clear() or when the saved display disconnects', () => {
+    const mem = createOrbPositionMemory()
+    mem.record(3980, 1200, 2)
+    expect(mem.restore([displays[0]], 51, 51, 8)).toBeNull()
+    mem.clear()
+    expect(mem.restore(displays, 51, 51, 8)).toBeNull()
+  })
+})
+
+describe('MET-005: shouldParkHideLayoutOnBlur', () => {
+  it('parks a revealed hide-layout overlay on outside click when idle', () => {
+    expect(
+      shouldParkHideLayoutOnBlur({
+        layout: 'hide',
+        islandResting: false,
+        settingsOpen: false,
+        exclusiveStage: false,
+        listening: false,
+        minimized: false
+      })
+    ).toBe(true)
+  })
+
+  it('does not park while listening, in bar layout, or in settings', () => {
+    expect(
+      shouldParkHideLayoutOnBlur({
+        layout: 'hide',
+        islandResting: false,
+        settingsOpen: false,
+        exclusiveStage: false,
+        listening: true,
+        minimized: false
+      })
+    ).toBe(false)
+    expect(
+      shouldParkHideLayoutOnBlur({
+        layout: 'bar',
+        islandResting: false,
+        settingsOpen: false,
+        exclusiveStage: false,
+        listening: false,
+        minimized: false
+      })
+    ).toBe(false)
+    expect(
+      shouldParkHideLayoutOnBlur({
+        layout: 'hide',
+        islandResting: false,
+        settingsOpen: true,
+        exclusiveStage: false,
+        listening: false,
+        minimized: false
+      })
+    ).toBe(false)
+  })
+})

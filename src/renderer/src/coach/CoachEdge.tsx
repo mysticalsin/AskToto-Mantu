@@ -694,39 +694,16 @@ export function CoachEdgeSurface({
             }}
           >
             <header className="coach-edge__header">
-              <span className="coach-edge__visibility" data-coach-visibility={view.contentProtection ? 'private' : 'visible'}>
+              <span className="coach-edge__visibility" data-coach-visibility={view.contentProtection ? 'private' : 'visible'} title={view.contentProtection ? 'Hidden from screen sharing — toggle the eye icon in the Métis bar' : 'Visible during screen sharing — click the eye icon in the Métis bar to hide'}>
                 {view.contentProtection ? <EyeOff size={12} aria-hidden="true" /> : <Eye size={12} aria-hidden="true" />}
-                <span>{view.contentProtection ? 'Private' : 'Visible'}</span>
+                <span>{view.contentProtection ? 'Private' : 'Visible in share'}</span>
               </span>
               <div className="coach-edge__header-actions">
-                <button
-                  type="button"
-                  data-coach-lock
-                  data-locked={locked ? 'true' : 'false'}
-                  aria-pressed={locked}
-                  aria-label={locked ? 'Unlock panel' : 'Lock panel open'}
-                  title={locked ? 'Unlock Coach panel' : 'Lock Coach panel open'}
-                  className="coach-edge__lock no-drag focus-ring"
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    onToggleLock?.()
-                  }}
-                >
+                <button type="button" data-coach-lock data-locked={locked ? 'true' : 'false'} aria-pressed={locked} aria-label={locked ? 'Unlock panel' : 'Lock panel open'} title={locked ? 'Allow Coach to auto-hide when you click away' : 'Keep Coach open while you click away'} className="coach-edge__lock no-drag focus-ring" onMouseDown={(event) => event.preventDefault()} onClick={(event) => { event.stopPropagation(); onToggleLock?.() }}>
                   {locked ? <Lock size={12} aria-hidden="true" /> : <Unlock size={12} aria-hidden="true" />}
                   <span>{locked ? 'Locked' : 'Lock'}</span>
                 </button>
-                <button
-                  type="button"
-                  data-coach-fold
-                  aria-label="Fold"
-                  className="coach-edge__fold no-drag focus-ring"
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    const dock = event.currentTarget.closest('[data-coach-dock]')
-                    if (foldCoach) foldCoach(dock instanceof HTMLElement ? dock : document)
-                  }}
-                >
+                <button type="button" data-coach-fold aria-label="Fold" title="Hide Coach back to the screen edge" className="coach-edge__fold no-drag focus-ring" onClick={(event) => { event.stopPropagation(); const dock = event.currentTarget.closest('[data-coach-dock]'); if (foldCoach) foldCoach(dock instanceof HTMLElement ? dock : document) }}>
                   <PanelRightClose size={12} aria-hidden="true" />
                   <span>Fold</span>
                 </button>

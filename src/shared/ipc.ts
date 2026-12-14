@@ -1149,7 +1149,7 @@ export const BaseSettingsSchema = z.object({
   /** Bar rest look. Hide/Island ignore this. Default Circle is the Jakub thinking-orb. */
   overlayOrbStyle: z.enum(['bar', 'jakub', 'obsidian', 'glass']).default('jakub'),
   /** Hidden-mode ("Hide from screen sharing") overlay glow theme: default aurora or festive Christmas lights. */
-  stealthTheme: z.enum(['aurora', 'christmas']).default('christmas'),
+  stealthTheme: z.enum(['aurora', 'christmas']).default('aurora'),
   /** Physical location is separate from the overlay chrome. Legacy profiles stay top-center. */
   overlayPlacement: z.enum(['top-center', 'right-edge']).default('top-center'),
   showOnDisplay: showOnDisplaySchema, // "Show Métis on": null = where the pointer is, else the picked display
@@ -1613,7 +1613,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoHideOverlay: true,
   overlayLayout: 'hide',
   overlayOrbStyle: 'jakub',
-  stealthTheme: 'christmas',
+  stealthTheme: 'aurora',
   overlayPlacement: 'top-center',
   showOnDisplay: null,
   overlayRightEdgeYByDisplay: {},
@@ -1760,8 +1760,8 @@ export interface MeetingSummary {
   recovered?: boolean
   /** True for a real encrypted meeting this device can't decrypt: a locked stub (no preview), never silently dropped. */
   locked?: boolean
-  notDownloaded?: boolean // bytes not on this device: listed by name, never read; an explicit open downloads it
-  unavailable?: boolean // could not be read right now (a failed read or a non-regular entry): listed by name
+  notDownloaded?: boolean; unavailable?: boolean
+  recapStatus?: 'complete' | 'incomplete' | 'no_consent' | 'too_short' | 'failed' | 'processing'
 }
 export interface RecallHit extends MeetingSummary {
   snippet: string

@@ -24,12 +24,14 @@ export function teamsMessageFor(c: CaptureItem): string {
 }
 
 export function agendaLineFor(c: CaptureItem): string {
-  return c.by === null ? `Follow up: ${c.text}` : `Follow up: ${c.text} (${c.by})`
+  const label = c.by === 'them' && c.ownerName ? c.ownerName : c.by
+  return label === null ? `Follow up: ${c.text}` : `Follow up: ${c.text} (${label})`
 }
 
 export function actionItemFor(
   c: CaptureItem,
   youLabel: string
 ): { text: string; owner: string | null; dueText: string | null } {
-  return { text: c.text, owner: c.by === 'you' ? youLabel : null, dueText: findDatePhrase(c.text) }
+  const owner = c.by === 'you' ? youLabel : c.by === 'them' ? (c.ownerName ?? null) : null
+  return { text: c.text, owner, dueText: findDatePhrase(c.text) }
 }

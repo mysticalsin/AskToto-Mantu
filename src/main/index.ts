@@ -337,6 +337,7 @@ import { applyOverlayChrome, readOverlayChrome } from './features/overlay-state/
 import { getDisplayMetrics } from './island/metrics'
 import { clampToDisplayBounds, containOnOneDisplay, displayTarget, followDisplayTarget } from './display-target-runtime'
 import { createPointerDisplayFollower, shouldWatchForPointerDisplayFollow, syncOverlayToPointerDisplay } from './display-pointer-follow'
+import { createOrbPositionMemory, shouldParkHideLayoutOnBlur } from './island/orb-position-memory'
 import {
   ASK_REVEAL_MIN_HEIGHT_PX,
   BAR_IDLE_HEIGHT_PX,
@@ -1436,7 +1437,7 @@ let lastBarHeight = BAR_HEIGHT // remember the bar's content height to restore o
 // the raised y back as the new position, and shrinking never undid it. One long answer therefore walked a
 // bar parked near the bottom all the way to the top of the screen, 24px at a time, and it stayed there.
 // Keeping the anchor separate lets the slide be temporary — up to fit, back down when the content shrinks.
-const userAnchor = createUserAnchor(() => win, screen)
+const userAnchor = createUserAnchor(() => win, screen); const orbPositionMemory = createOrbPositionMemory()
 let currentWidth = BAR_WIDTH // window width; narrows to PILL_WIDTH while collapsed to the control mini-pill
 // Session chrome lives in overlay-state.ts. These read it; applyOverlayChrome is the only writer.
 // Mini-pill. Its short height must not replace lastBarHeight, or expanding flashes that tiny height.
@@ -3581,8 +3582,9 @@ function setMinimizedWidth(narrow: boolean): void {
     })
     if (circleRest) {
       currentWidth = circleRest.width
-      resizeTo(circleRest.height)
-      return
+      const r = orbPositionMemory.restore(screen.getAllDisplays(), circleRest.width, circleRest.height, RESIZE_EDGE_MARGIN)
+      if (r && win && !win.isDestroyed()) { userAnchor.set(r.y, r.displayId); win.setBounds({ x: r.x, y: r.y, width: circleRest.width, height: circleRest.height }, false); orbDrag.resized(); return }
+      resizeTo(circleRest.height); return
     }
     currentWidth = PILL_WIDTH
     resizeTo(rememberBarContentHeight(lastBarHeight, BAR_IDLE_HEIGHT_PX))
@@ -3839,7 +3841,7 @@ function tickOverlayCursorWatch(): void {
     windowDisplay: screen.getDisplayMatching(bounds), cursor, layout, islandResting: islandResting(), windowVisible,
     settingsSurfaceOpen: settingsSurfaceOpen(), windowMinimized: win.isMinimized(), bounds,
     moveParked: (d) => { const p = parkedOverlayBounds(layout, d); currentWidth = p.width; commitParkedOverlayBounds(p); bounds = win!.getBounds() },
-    moveBar: (d, b) => { const pos = overlayPositionForDisplay(b.width, b.height, layout, d, ISLAND_TOP_MARGIN); const r = { ...pos, width: b.width, height: b.height }; win!.setBounds(r, false); if (process.platform === 'win32') win!.setBounds(r, false); bounds = win!.getBounds() }
+    moveBar: (d, b) => { const pos = overlayPositionForDisplay(b.width, b.height, layout, d, ISLAND_TOP_MARGIN); const r = { ...pos, width: b.width, height: b.height }; win!.setBounds(r, false); win!.setBounds(r, false); bounds = win!.getBounds() }
   })
   if (!overlayUsesHover(layout)) return
   const placement = resolvedOverlayPlacementForDisplay(display); const rest = overlayHoverRestRect(layout, display)
@@ -4317,7 +4319,9 @@ function applyRightEdgeReaderBounds(reader: boolean): void {
 /** A window blur parks an open Reader, like an explicit Hide. A tray click blurs the window first, so the tray
  *  toggle that follows within RE_BLUR_TOGGLE_GRACE_MS is that Hide (toggleOverlayVisibility). */
 function parkRightEdgeReaderOnBlur(): void {
-  if (!win || win.isDestroyed() || islandResting() || !rightEdgeSession.readerPending()) return
+  if (!win || win.isDestroyed() || islandResting()) return
+  const hideBlur = shouldParkHideLayoutOnBlur({ layout: liveOverlayLayout(), islandResting: islandResting(), settingsOpen: settingsSurfaceOpen(), exclusiveStage: exclusiveStageLive(), listening: isMeetingListening(), minimized: isMinimized() })
+  if (!rightEdgeSession.readerPending() && !hideBlur) return
   if (!parkOverlayAfterHideSpring(true)) return
   rightEdgeSession.noteBlurPark(performance.now())
   startOverlayCursorWatch()
@@ -4892,7 +4896,10 @@ function moveBy(dx: number, dy: number, fromKeyboard = false): void {
     isReachable,
     refit: (r) => refitToDisplay(r, display.id)
   })
-  userAnchor.set(next.y, screen.getDisplayMatching(next).id)
+  const targetDisplayId = screen.getDisplayMatching(next).id
+  userAnchor.set(next.y, targetDisplayId)
+  if (orbDrag.enabled()) orbPositionMemory.record(next.x, next.y, targetDisplayId)
+  else if (!settingsSurfaceOpen()) orbPositionMemory.clear()
   if (settingsSurfaceOpen()) w.setMinimumSize(Math.min(880, next.width), Math.min(800, next.height))
   if (next.x !== b.x || next.y !== b.y || next.width !== b.width || next.height !== b.height) w.setBounds(next, false)
   if (!fromKeyboard && orbDrag.enabled()) orbDrag.moved()
@@ -5269,27 +5276,17 @@ function buildTrayMenu(): Menu {
     { label: label('New', 'reset'), click: () => sendHotkey('reset') },
     { label: label('History', 'home'), click: () => sendHotkey('home') },
     { type: 'separator' },
-    {
-      label: 'Copy diagnostics summary',
-      click: () =>
-        void copyDiagnosticsSummary({
-          auditTrailPath: auditLogPath(),
-          identity: diagnosticsIdentity(),
-          writeText: (text) => clipboard.writeText(text)
-        })
-    },
     { label: 'Report a problem…', click: () => openFeedbackReporter() },
     {
-      label: 'Restart Métis window',
-      enabled: !captureActiveForWindowRestart(),
-      click: restartMetisWindow
+      label: 'Troubleshooting',
+      submenu: [
+        { label: 'Copy diagnostics summary', click: () => void copyDiagnosticsSummary({ auditTrailPath: auditLogPath(), identity: diagnosticsIdentity(), writeText: (text) => clipboard.writeText(text) }) },
+        { label: 'Restart Métis window', enabled: !captureActiveForWindowRestart(), click: restartMetisWindow },
+        { type: 'separator' },
+        { label: 'Force Quit Métis', accelerator: process.platform === 'darwin' ? EMERGENCY_FORCE_QUIT_ACCELERATOR : undefined, click: forceQuitMétis }
+      ]
     },
     { type: 'separator' },
-    {
-      label: 'Force Quit Métis',
-      accelerator: process.platform === 'darwin' ? EMERGENCY_FORCE_QUIT_ACCELERATOR : undefined,
-      click: forceQuitMétis
-    },
     { label: 'Quit Métis', click: () => app.quit() }
   ])
 }

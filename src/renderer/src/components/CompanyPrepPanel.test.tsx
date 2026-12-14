@@ -354,7 +354,7 @@ describe('CompanyPrepPanel', () => {
 
     const text = mounted.text()
     expect(text).toContain('News recap')
-    expect(text).toContain('Second Brain & past conversations')
+    expect(text).toContain('Mantu Intelligence & past conversations')
     expect(text).toContain('How we can work with them')
     expect(text).toContain('How to tackle the call')
     expect(text).toContain('Airbus Q4 Architecture Review')
@@ -376,7 +376,7 @@ describe('CompanyPrepPanel', () => {
     expect(writeText).toHaveBeenCalledTimes(1)
     const copiedText = (writeText.mock.calls as unknown as string[][])[0]![0]!
     expect(copiedText).toContain('News recap:')
-    expect(copiedText).toContain('Second Brain & past conversations:')
+    expect(copiedText).toContain('Mantu Intelligence & past conversations:')
     expect(copiedText).toContain('How we can work with them:')
     expect(copiedText).toContain('How to tackle the call:')
     expect(copiedText).not.toContain('\u2014')
@@ -423,7 +423,7 @@ describe('CompanyPrepPanel', () => {
 
     mounted = mountComponent(CompanyPrepPanel, { initialCompany: 'Airbus', lookupCompany })
     await mounted.settle()
-    expect(mounted.text()).toContain('No prior meetings or notes found for Airbus yet.')
+    expect(mounted.text()).toContain('No prior Mantu Intelligence history for Airbus yet.')
 
     mounted.one((e) => e.type === 'input', 'company input').props.onChange({ target: { value: 'Northwind Private' } })
     await mounted.settle()

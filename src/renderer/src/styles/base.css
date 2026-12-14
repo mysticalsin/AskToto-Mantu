@@ -118,6 +118,50 @@ body {
   box-shadow: var(--shadow-panel), inset 0 1px 0 0 rgba(255, 255, 255, 0.09), inset 0 -1px 0 0 rgba(0, 0, 0, 0.22);
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
 }
+/* MET-009: Dense reading panels (History, Summary, Commitments, Agenda, Brain) enforce a high
+   readability floor so bright spreadsheets or documents never bleed through long text even when
+   the user turns the floating bar opacity slider down. */
+.panel-surface {
+  background:
+    linear-gradient(var(--glass-tint-white), var(--glass-tint-white)),
+    linear-gradient(
+      rgb(22 9 42 / clamp(0.88, calc(0.92 * var(--overlay-opacity-scale)), 0.98)),
+      rgb(22 9 42 / clamp(0.88, calc(0.92 * var(--overlay-opacity-scale)), 0.98))
+    ),
+    rgb(12 4 24 / clamp(0.86, calc(0.9 * var(--overlay-opacity-scale)), 0.98));
+  -webkit-backdrop-filter: blur(var(--blur-panel)) saturate(var(--blur-saturate));
+  backdrop-filter: blur(var(--blur-panel)) saturate(var(--blur-saturate));
+  border: 1px solid var(--color-hair);
+  box-shadow: var(--shadow-panel), inset 0 1px 0 0 rgba(255, 255, 255, 0.09), inset 0 -1px 0 0 rgba(0, 0, 0, 0.24);
+}
+/* MET-018: Clean styling for GFM Markdown tables inside summaries, History, and Q&A. */
+.markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.5rem 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--color-hair);
+}
+.markdown thead th {
+  text-align: left;
+  font-weight: 600;
+  padding: 6px 10px;
+  background: rgba(255, 255, 255, 0.07);
+  border-bottom: 1px solid var(--color-hair);
+  color: var(--color-ink);
+}
+.markdown tbody td {
+  padding: 6px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  vertical-align: top;
+  color: var(--color-ink);
+}
+.markdown tbody tr:last-child td {
+  border-bottom: none;
+}
 .glass-chip {
   background:
     linear-gradient(var(--glass-fill), var(--glass-fill)),

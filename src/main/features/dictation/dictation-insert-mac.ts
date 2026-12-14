@@ -25,6 +25,7 @@ import {
 } from '../../mac-ax-helper'
 import { macHelperPresent } from '../../mac-helper'
 import { createDeliveryStrategyMemory, type DeliveryStrategyMemory } from './delivery-memory'
+import { createSelfDictationPorts, isSelfDictationTarget, type SelfDictationTargetPorts } from './dictation-self-target'
 import type {
   DictationHostPorts,
   DictationInsertionPort,
@@ -72,6 +73,8 @@ export interface MacDictationPortsDeps {
   pasteApps?: () => readonly string[]
   /** Optional per-app delivery strategy LRU cache (V7). Defaults to a fresh instance per ports adapter. */
   deliveryMemory?: DeliveryStrategyMemory
+  /** Optional in-app self-target adapter (MET-017) so dictating into Métis never needs Accessibility. */
+  selfTarget?: SelfDictationTargetPorts | null
 }
 
 const fnv32 = (text: string): number => {
@@ -215,6 +218,10 @@ export function createMacDictationPorts(deps: MacDictationPortsDeps = {}): Dicta
   const now = deps.now ?? Date.now
   const present = deps.helperPresent ?? (() => macHelperPresent(platform))
   const deliveryMemory = deps.deliveryMemory ?? createDeliveryStrategyMemory()
+  // MET-017: When using the real macOS helper (not a mocked client), check if Métis's own
+  // BrowserWindow is focused first so in-app dictation never requires macOS Accessibility.
+  const selfTarget =
+    deps.selfTarget !== undefined ? deps.selfTarget : deps.client === undefined ? createSelfDictationPorts() : null
   const usable = (): boolean => platform === (deps.expectedPlatform ?? 'darwin') && present()
   const audit = (detail: MacInsertAudit): void => {
     try {
@@ -240,6 +247,10 @@ export function createMacDictationPorts(deps: MacDictationPortsDeps = {}): Dicta
 
   const target: DictationTargetSource = {
     async captureTarget(): Promise<DictationTargetObservation> {
+      if (selfTarget) {
+        const selfObs = await selfTarget.captureTarget(now())
+        if (selfObs !== null) return selfObs
+      }
       if (!usable()) return { kind: 'unavailable', reason: 'unsupported' }
       let snapshot: AxFocusSnapshot | null
       try {
@@ -254,6 +265,10 @@ export function createMacDictationPorts(deps: MacDictationPortsDeps = {}): Dicta
 
   const insertion: DictationInsertionPort = {
     async insert(request: DictationInsertRequest): Promise<DictationInsertionResult> {
+      if (selfTarget && isSelfDictationTarget(request.args.target)) {
+        const selfResult = await selfTarget.insert(request)
+        if (selfResult !== null) return selfResult
+      }
       if (!usable()) return { outcome: 'unsupported' }
       const allowPaste = deps.allowPaste?.() ?? true
       const targetKey = { appId: request.args.target.appId }

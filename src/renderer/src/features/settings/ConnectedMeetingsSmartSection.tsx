@@ -36,6 +36,7 @@ function writeSavedRecapTemplateId(templateId: string): void {
 
 export function ConnectedMeetingsSmartSection(): JSX.Element {
   const [config, setConfig] = useState<MeetingDetectionConfig>(DEFAULT_MEETING_DETECTION_CONFIG)
+  const [configError, setConfigError] = useState<string | null>(null)
   const [templates, setTemplates] = useState<RecapTemplate[]>([])
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>(() => readSavedRecapTemplateId())
   const [rules, setRules] = useState<AutoFilingRule[]>([])
@@ -85,18 +86,37 @@ export function ConnectedMeetingsSmartSection(): JSX.Element {
   return (
     <MeetingsSmartSection
       config={config}
+      configError={configError}
       templates={templates}
       selectedTemplateId={selectedTemplateId}
       rules={rules}
       onUpdateConfig={async (patch) => {
-        setConfig((prev) => ({ ...prev, ...patch }))
-        const raw = await window.toto?.meetingWorkflows?.updateDetectionConfig(patch).catch(() => null)
-        const next =
-          raw && typeof raw === 'object' && 'config' in raw
-            ? (raw as unknown as { config: MeetingDetectionConfig }).config
-            : raw
-        if (next && typeof next.autoDetectCalls === 'boolean' && typeof next.smartAutoStop === 'boolean') {
-          setConfig(next)
+        setConfigError(null)
+        let previous: MeetingDetectionConfig | null = null
+        setConfig((prev) => {
+          previous = prev
+          return { ...prev, ...patch }
+        })
+        try {
+          const raw = await window.toto?.meetingWorkflows?.updateDetectionConfig(patch)
+          const next =
+            raw && typeof raw === 'object' && 'config' in raw
+              ? (raw as unknown as { ok?: boolean; config: MeetingDetectionConfig })
+              : null
+          if (next && next.ok === false) {
+            throw new Error('Could not save call detection setting.')
+          }
+          const resolved = next ? next.config : raw
+          if (
+            resolved &&
+            typeof resolved.autoDetectCalls === 'boolean' &&
+            typeof resolved.smartAutoStop === 'boolean'
+          ) {
+            setConfig(resolved)
+          }
+        } catch {
+          if (previous) setConfig(previous)
+          setConfigError('Could not save that change. Try again.')
         }
       }}
       onSelectTemplate={persistTemplateId}

@@ -424,10 +424,10 @@ export function Settings({
                           ].join(' ')}
                         />
                       </label>
-                      <div className="mt-1 flex items-center gap-2 rounded-[12px] border border-[var(--color-hair)] bg-[var(--color-chip-wash-quiet)] px-3 py-2.5">
+                      <div className="glass mt-1 flex items-center gap-2 rounded-[12px] px-3 py-2.5">
                         <MetisMark size={16} />
                         <span className="text-[12px] text-[color:var(--color-ink)]">
-                          This is how the overlay bar will look.
+                          Live bar backdrop preview. Reading panels (History, Summary, Commitments) keep a high-contrast backing.
                         </span>
                       </div>
                       <div className="settings-appearance-body mt-3 px-1">
