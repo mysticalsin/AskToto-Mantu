@@ -23,6 +23,8 @@ import { buildAskStart } from './lib/ask-start'
 import { getActiveMode } from './lib/active-mode'
 import { screenFlagsFromMeta, type AnswerState, type AskRequest } from './lib/ask-types'
 import { notifyCoachPartition, subscribeCoachPartition } from './lib/coach-partition'
+import { shouldPushAutoResize } from './lib/auto-resize-guard'
+export { shouldPushAutoResize }
 export { useQuietRelease } from './lib/quiet-release'
 export { applyCoachSignOut } from './coach/apply-sign-out'
 
@@ -47,21 +49,23 @@ const SHRINK_HUG_MS = 200
 export function useAutoResize(): (el: HTMLElement | null) => void {
   const roRef = useRef<ResizeObserver | null>(null)
   const moRef = useRef<MutationObserver | null>(null)
+  const winResizeRef = useRef<(() => void) | null>(null)
   const rafRef = useRef(0)
-  // Microtask fallback paired with rafRef. A transparent, always-on-top overlay can be backgrounded by
-  // macOS page-visibility handling: requestAnimationFrame AND setTimeout then stop firing, while a queued
-  // microtask can still drain. Crucially, a microtask always runs before the next visible animation frame,
-  // so using it while visible would defeat rAF batching and force one layout/IPC resize per observer burst.
-  // Restrict the fallback to the explicit hidden signal instead.
+  // Microtask fallback paired with rafRef for hidden-tab macOS overlays where rAF pauses.
   const microRef = useRef(false)
   const shrinkRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastSentRef = useRef(0) // last height pushed to main — dedups so a stream can't pump setBounds
   const lastSentWidthRef = useRef(0) // last reported width — 0 until a [data-hug-width] view reports one
+  const lastHealViewportRef = useRef(0) // guards clip-heal against repeating at the same OS-clamped viewport height
   return useCallback((el: HTMLElement | null) => {
     roRef.current?.disconnect()
     roRef.current = null
     moRef.current?.disconnect()
     moRef.current = null
+    if (winResizeRef.current && typeof window !== 'undefined') {
+      window.removeEventListener('resize', winResizeRef.current)
+      winResizeRef.current = null
+    }
     cancelAnimationFrame(rafRef.current)
     rafRef.current = 0
     microRef.current = false
@@ -70,39 +74,32 @@ export function useAutoResize(): (el: HTMLElement | null) => void {
       shrinkRef.current = null
     }
     if (!el) return
-    // A genuine view swap (Bar<->Settings/onboarding/sign-in) attaches a brand-new, unrelated element.
-    // Reset the dedup baseline so this view's first send() is judged against a fresh 0, not the PREVIOUS
-    // view's last-sent height — otherwise a shorter new view wrongly reads as a SHRINK (line 108) and gets
-    // held back by the 140ms settle debounce meant only for a streaming answer settling in place.
     lastSentRef.current = 0
     lastSentWidthRef.current = 0
+    lastHealViewportRef.current = 0
     const readSurfaceView = (): string =>
       typeof el.getAttribute === 'function' ? (el.getAttribute('data-surface-view') ?? '') : ''
     let lastSurfaceView = readSurfaceView()
     const push = (h: number, w?: number): void => {
-      // Idempotent on height alone unless a width report is present AND changed — a view with no
-      // [data-hug-width] element (the common case) never has anything new to say about width.
-      if (h === lastSentRef.current && (w === undefined || w === lastSentWidthRef.current)) return
+      const vh = typeof window !== 'undefined' ? window.innerHeight : 0
+      const decision = shouldPushAutoResize(
+        h,
+        w,
+        lastSentRef.current,
+        lastSentWidthRef.current,
+        vh,
+        lastHealViewportRef.current
+      )
+      if (!decision.push) return
       lastSentRef.current = h
       if (w !== undefined) lastSentWidthRef.current = w
+      lastHealViewportRef.current = decision.clipped ? vh : 0
       window.toto.resize(h, w)
     }
-    // el.getBoundingClientRect().height reflects only el's own normal-flow box — a position:absolute
-    // descendant (a popover/dropdown, e.g. Bar's mode picker) never affects an ancestor's measured
-    // height, by CSS layout definition, even though it renders correctly and visibly in the DOM. Without
-    // accounting for it here, the window never grows to fit it: the dropdown is real, on-screen for
-    // Electron's purposes, and invisibly clipped by a window frame that stopped at the bar's own height.
-    // Any element needing to extend past el's box marks itself with data-overlay to opt into this.
+    // Account for position:absolute [data-overlay] popovers (e.g. mode picker) extending past el's box.
     const measure = (): { height: number; width?: number } => {
       const rect = el.getBoundingClientRect()
       let bottom = rect.bottom
-      // data-overlay is only ever mounted by the (usually-closed) mode popover — querySelectorAll always
-      // walks the full subtree even when nothing matches, and this runs on every MutationObserver firing,
-      // which during a streaming answer is roughly every animation frame (Streamdown/CodeBlock mutate the
-      // DOM continuously as tokens arrive). querySelector (singular) short-circuits at the first match, so
-      // the overwhelmingly common "no overlay mounted" case skips straight past instead of enumerating —
-      // only fall back to querySelectorAll (to correctly max() over more than one) once we know there's at
-      // least one to look at.
       if (el.querySelector('[data-overlay]')) {
         el.querySelectorAll<HTMLElement>('[data-overlay]').forEach((node) => {
           const r = node.getBoundingClientRect()
@@ -191,15 +188,11 @@ export function useAutoResize(): (el: HTMLElement | null) => void {
       }
     }
     const send = (): void => {
-      // rAF is the frame-coalesced fast path. Never queue a visible-state microtask: it always drains before
-      // the next animation frame and would cancel that batch. Page Visibility is the explicit condition for
-      // the frozen-safe fallback; timers are no help there because they are frozen alongside rAF.
       if (!rafRef.current) rafRef.current = requestAnimationFrame(measureAndPush)
       if (!microRef.current && typeof document !== 'undefined' && document.visibilityState === 'hidden') {
         microRef.current = true
         void Promise.resolve().then(() => {
           microRef.current = false
-          // If the renderer became visible before this drains, preserve its pending frame instead.
           if (rafRef.current && document.visibilityState === 'hidden') measureAndPush()
         })
       }
@@ -207,10 +200,14 @@ export function useAutoResize(): (el: HTMLElement | null) => void {
     const ro = new ResizeObserver(send)
     ro.observe(el)
     roRef.current = ro
-    // A data-overlay or data-hug-width element mounting/unmounting (e.g. opening the mode picker) doesn't
-    // change el's own box size, so ResizeObserver alone never fires for it. Filter mutations so ordinary
-    // streaming markdown text/element insertions (already covered by ResizeObserver when height changes)
-    // do not force synchronous getBoundingClientRect() + querySelector() scans on every token frame.
+    if (typeof window !== 'undefined') {
+      const onWinResize = (): void => {
+        if (window.innerHeight > 20 && (lastSentRef.current === 0 || window.innerHeight < lastSentRef.current)) send()
+      }
+      window.addEventListener('resize', onWinResize)
+      winResizeRef.current = onWinResize
+    }
+    // Filter mutations to data-overlay / data-hug-width nodes so streaming tokens stay on ResizeObserver.
     const isOverlayOrHugNode = (node: Node): boolean => {
       if (node.nodeType !== 1) return false
       const element = node as Element
