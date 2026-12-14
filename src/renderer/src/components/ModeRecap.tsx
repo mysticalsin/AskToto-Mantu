@@ -4,8 +4,8 @@
  * with Q/A hierarchy, interactive completion checkboxes, and owner/deadline pills.
  * A retired id uses the kept mode it folded into. Used by Review and Act 2.
  */
-import { useState } from 'react'
-import { Check, Clock, ListChecks, MessageSquareText, User } from 'lucide-react'
+import { useState, type MouseEvent } from 'react'
+import { Check, Clock, ListChecks, MessageSquareText, Plus, User, X } from 'lucide-react'
 import { recapLayoutFor, type RecapSectionDef } from '@shared/mode-recap'
 import { BUILTIN_MODE_LABELS, type BuiltinMode } from '@shared/ipc'
 import { canonicalizeModeId } from '@shared/meeting-mode'
@@ -16,9 +16,15 @@ import {
   parseInlineBold,
   parseQaEntries,
   parseTagsList,
+  normalizeTagList,
   type ParsedActionItem,
   type RecapQaEntry
 } from './recap-section-parser'
+
+function isInteractiveTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+  return Boolean(target.closest('button, input, textarea, select, a, [data-no-dblclick-edit]'))
+}
 
 export interface ModeRecapSectionView {
   heading: string
@@ -287,22 +293,111 @@ function ActionItemsSectionCard({ heading, body }: { heading: string; body: stri
   )
 }
 
-function TagsSectionCard({ heading, body }: { heading: string; body: string }): JSX.Element {
+function TagsSectionCard({
+  heading,
+  body,
+  onTagsChange
+}: {
+  heading: string
+  body: string
+  onTagsChange?: (nextTags: string[]) => void
+}): JSX.Element {
   const tags = parseTagsList(body)
+  const [adding, setAdding] = useState(false)
+  const [draft, setDraft] = useState('')
+
+  const commitDraft = (): void => {
+    const pieces = draft
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+    if (pieces.length > 0 && onTagsChange) {
+      const next = normalizeTagList([...tags, ...pieces])
+      if (next.length !== tags.length) onTagsChange(next)
+    }
+    setDraft('')
+    setAdding(false)
+  }
+
+  const removeTag = (target: string): void => {
+    if (!onTagsChange) return
+    onTagsChange(tags.filter((t) => t.toLowerCase() !== target.toLowerCase()))
+  }
+
   return (
-    <section className="glass-strong rounded-[14px] px-3.5 py-2.5" data-recap-section="tags">
+    <section
+      className="glass-strong rounded-[14px] px-3.5 py-2.5"
+      data-recap-section="tags"
+      data-no-dblclick-edit=""
+    >
       <p className="m-0 text-[11px] font-semibold uppercase tracking-[0.08em] text-[color:var(--color-accent-2)]">
         {heading}
       </p>
-      <div className="mt-1.5 flex flex-wrap gap-1.5">
+      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
         {tags.map((tag) => (
           <span
             key={tag}
-            className="rounded-full border border-[var(--color-hair)] bg-white/[0.05] px-2.5 py-0.5 text-[11.5px] font-medium text-[color:var(--color-ink-2)]"
+            data-tag-chip={tag}
+            className="inline-flex items-center gap-1 rounded-full border border-[var(--color-hair)] bg-white/[0.05] px-2.5 py-0.5 text-[11.5px] font-medium text-[color:var(--color-ink-2)]"
           >
-            {tag}
+            <span>{tag}</span>
+            {onTagsChange && (
+              <button
+                type="button"
+                data-tag-remove={tag}
+                aria-label={`Remove tag ${tag}`}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  removeTag(tag)
+                }}
+                className="no-drag focus-ring -mr-1 inline-flex h-4 w-4 items-center justify-center rounded-full text-[color:var(--color-ink-3)] transition-colors hover:bg-white/[0.12] hover:text-[color:var(--color-ink)]"
+              >
+                <X size={10} strokeWidth={2.4} />
+              </button>
+            )}
           </span>
         ))}
+        {onTagsChange &&
+          (adding ? (
+            <input
+              type="text"
+              data-tag-input=""
+              value={draft}
+              autoFocus
+              maxLength={40}
+              placeholder="New tag…"
+              aria-label="Add a tag"
+              onChange={(e) => setDraft(e.target.value)}
+              onBlur={commitDraft}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ',') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  commitDraft()
+                } else if (e.key === 'Escape') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  setDraft('')
+                  setAdding(false)
+                }
+              }}
+              className="no-drag focus-ring h-[24px] w-[112px] rounded-full border border-[var(--color-accent-2)]/50 bg-white/[0.07] px-2.5 text-[11.5px] text-[color:var(--color-ink)] placeholder:text-[color:var(--color-ink-3)]"
+            />
+          ) : (
+            <button
+              type="button"
+              data-tag-add=""
+              aria-label="Add tag"
+              onClick={(e) => {
+                e.stopPropagation()
+                setAdding(true)
+              }}
+              className="no-drag focus-ring inline-flex items-center gap-1 rounded-full border border-dashed border-[var(--color-accent-2)]/40 bg-[var(--color-accent-soft)]/50 px-2.5 py-0.5 text-[11px] font-medium text-[color:var(--color-accent-text)] transition-colors hover:border-[var(--color-accent-2)] hover:bg-[var(--color-accent-soft)]"
+            >
+              <Plus size={10} strokeWidth={2.5} />
+              <span>Add tag</span>
+            </button>
+          ))}
       </div>
     </section>
   )
@@ -346,11 +441,17 @@ function DefaultSectionCard({ heading, body }: { heading: string; body: string }
 export function ModeRecapView({
   mode,
   sections,
-  title
+  title,
+  editable,
+  onDoubleClickEdit,
+  onTagsChange
 }: {
   mode: string
   sections: ModeRecapSectionView[]
   title?: string
+  editable?: boolean
+  onDoubleClickEdit?: () => void
+  onTagsChange?: (nextTags: string[]) => void
 }): JSX.Element {
   const shown = canonicalizeModeId(mode) || 'general'
   const label = Object.prototype.hasOwnProperty.call(BUILTIN_MODE_LABELS, shown)
@@ -364,10 +465,31 @@ export function ModeRecapView({
     .map((section, index) => ({ ...section, index, rank: ranks.get(section.heading.toLowerCase()) ?? layout.length }))
     .sort((a, b) => a.rank - b.rank || a.index - b.index)
 
+  const hasTagsSection = ordered.some((s) => Boolean(s.body) && classifyRecapSection(s.heading) === 'tags')
+
+  const handleDoubleClick = (e: MouseEvent<HTMLDivElement>): void => {
+    if (!onDoubleClickEdit || isInteractiveTarget(e.target)) return
+    onDoubleClickEdit()
+  }
+
   return (
-    <div className="mode-recap flex w-full flex-col gap-2.5 text-left" data-mode={shown}>
-      <div className="text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
-        {title ?? `${label} summary`}
+    <div
+      className={[
+        'mode-recap flex w-full flex-col gap-2.5 text-left',
+        editable && onDoubleClickEdit ? 'cursor-text' : ''
+      ].join(' ')}
+      data-mode={shown}
+      data-recap-editable={editable ? 'true' : undefined}
+      onDoubleClick={onDoubleClickEdit ? handleDoubleClick : undefined}
+      title={editable && onDoubleClickEdit ? 'Double-click to edit summary' : undefined}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-[11px] font-semibold uppercase tracking-wide text-[color:var(--color-ink-3)]">
+          {title ?? `${label} summary`}
+        </div>
+        {editable && onDoubleClickEdit && (
+          <span className="text-[10.5px] text-[color:var(--color-ink-3)]/80">Double-click to edit</span>
+        )}
       </div>
       {ordered.map((s) => {
         if (!s.body) return null
@@ -375,9 +497,11 @@ export function ModeRecapView({
         const key = `${s.heading}-${s.index}`
         if (kind === 'qa') return <KeyQaSectionCard key={key} heading={s.heading} body={s.body} />
         if (kind === 'action') return <ActionItemsSectionCard key={key} heading={s.heading} body={s.body} />
-        if (kind === 'tags') return <TagsSectionCard key={key} heading={s.heading} body={s.body} />
+        if (kind === 'tags')
+          return <TagsSectionCard key={key} heading={s.heading} body={s.body} onTagsChange={onTagsChange} />
         return <DefaultSectionCard key={key} heading={s.heading} body={s.body} />
       })}
+      {!hasTagsSection && onTagsChange && <TagsSectionCard heading="Tags" body="" onTagsChange={onTagsChange} />}
     </div>
   )
 }

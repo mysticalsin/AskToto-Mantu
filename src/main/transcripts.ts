@@ -966,4 +966,4 @@ export async function recoverOrphanDrafts(
   return { recovered }
 }
 
-export { recapMarkdownToHtml, recapSectionKey, parseRecapMarkdown } from './transcripts-recap'
+export { recapMarkdownToHtml, recapSectionKey, parseRecapMarkdown, frontmatterTopicsFromRecap } from './transcripts-recap'

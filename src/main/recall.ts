@@ -14,8 +14,7 @@ import {
   resolveMeetingsFolder,
   decodeSavedMeetingAsync,
   isEncryptedBytes,
-  writeSaved,
-  DEBRIEF_HEADING
+  writeSaved, DEBRIEF_HEADING, frontmatterTopicsFromRecap
 } from './transcripts'
 import {
   decodeStoredMeetingSpeechAsync,
@@ -589,10 +588,10 @@ async function updateMeetingRecapUnlocked(
     return { ok: false, error: 'Could not save the summary status: missing meeting frontmatter.' }
   }
   if (doc) {
-    // Q07 (D4-3): the durable "a person wrote these notes" marker. Absent = never hand-edited, the same
-    // canonical no-flag shape as `confidential`.
     let next = setMeetingField(doc, 'recap_edited', recapEditedAfterWrite(text, body, recapStatus) ? 'true' : null)
     if (recapStatus !== undefined) next = setMeetingField(next, 'recap_status', recapStatus)
+    const nextTopics = frontmatterTopicsFromRecap(body, Boolean(frontmatter(text).topics))
+    if (nextTopics !== undefined) next = setMeetingField(next, 'topics', nextTopics)
     updated = serialize(next)
   }
 

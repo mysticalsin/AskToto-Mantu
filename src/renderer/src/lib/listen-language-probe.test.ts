@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   advanceLanguageProbe,
   confidenceForLanguageProbe,
+  effectiveSherpaLanguage,
   shouldProbeLanguageWindow,
   shouldReplaceTentativeLanguage,
+  stepStickyDecodedLanguage,
   tentativeLanguageMessage,
   TENTATIVE_CONFIDENCE_MARGIN,
   type SwitchRun
@@ -152,5 +154,66 @@ describe('advanceLanguageProbe — a held pin needs two consecutive probes', () 
     })
     expect(first.shouldPin).toBe(false)
     expect(first.pinnedLang).toBeNull()
+  })
+})
+
+describe('stepStickyDecodedLanguage — Sherpa Whisper/Cohere French meeting stability', () => {
+  it('pins to French after two confirming windows and stays locked across short utterances and Franglais', () => {
+    let state = {
+      windowCount: 0,
+      pinned: false,
+      pinnedLang: null as string | null,
+      switchRun: null as SwitchRun | null
+    }
+    expect(effectiveSherpaLanguage('auto', state.pinnedLang)).toBe('auto')
+
+    const w1 = stepStickyDecodedLanguage({
+      ...state,
+      text: 'Bonjour à tous, on va voir si il est en réunion demain matin.',
+      partial: false,
+      asrLanguage: 'auto'
+    })
+    expect(w1.changed).toBe(false)
+    expect(w1.pinned).toBe(false)
+    state = w1
+
+    const w2 = stepStickyDecodedLanguage({
+      ...state,
+      text: 'On a dit qu on lançait le projet lundi et on envoie le devis.',
+      partial: false,
+      asrLanguage: 'auto'
+    })
+    expect(w2.changed).toBe(true)
+    expect(w2.pinned).toBe(true)
+    expect(w2.pinnedLang).toBe('French')
+    expect(effectiveSherpaLanguage('auto', w2.pinnedLang)).toBe('French')
+    state = w2
+
+    for (const line of [
+      'Oui, parfait.',
+      'Okay thanks pour le suivi, on se parle demain matin.',
+      'On partage la roadmap et le pricing sur Teams vendredi.',
+      'Il faut qu il vienne en réunion demain, non, bien sûr.'
+    ]) {
+      const next = stepStickyDecodedLanguage({ ...state, text: line, partial: false, asrLanguage: 'auto' })
+      expect(next.pinnedLang, line).toBe('French')
+      expect(next.changed, line).toBe(false)
+      state = next
+    }
+  })
+
+  it('never overrides an explicit Settings language', () => {
+    expect(effectiveSherpaLanguage('French', 'English')).toBe('French')
+    const out = stepStickyDecodedLanguage({
+      text: 'So we are going to review the proposal before Monday morning.',
+      partial: false,
+      asrLanguage: 'French',
+      pinned: false,
+      pinnedLang: null,
+      windowCount: 0,
+      switchRun: null
+    })
+    expect(out.changed).toBe(false)
+    expect(out.pinnedLang).toBeNull()
   })
 })

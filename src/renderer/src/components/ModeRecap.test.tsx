@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { modeRecapSections, ModeRecapView } from './ModeRecap'
+import { updateRecapTagsInMarkdown } from './recap-section-parser'
 
 const render = (markdown: string, mode = 'meeting') =>
   renderToStaticMarkup(<ModeRecapView mode={mode} sections={modeRecapSections(markdown, mode)} />)
@@ -124,5 +125,34 @@ describe('Structured Key Q&A and Action items cards', () => {
     expect(html).toContain('45 000 EUR HT validés pour le T3.')
     expect(html).toContain('data-action-owner="Camille"')
     expect(html).toContain('data-action-due="Jeudi"')
+  })
+
+  it('renders editable double-click hint and add/remove tag controls, and updates ## Tags markdown cleanly', () => {
+    const md = '## Title: Q3 Pilot\n## Tags: Pilot, Pricing\n## Overview\nReady to launch.'
+    const html = renderToStaticMarkup(
+      <ModeRecapView
+        mode="general"
+        sections={modeRecapSections(md, 'general')}
+        editable
+        onDoubleClickEdit={() => undefined}
+        onTagsChange={() => undefined}
+      />
+    )
+    expect(html).toContain('data-recap-editable="true"')
+    expect(html).toContain('Double-click to edit')
+    expect(html).toContain('data-tag-remove="Pilot"')
+    expect(html).toContain('data-tag-remove="Pricing"')
+    expect(html).toContain('data-tag-add=""')
+
+    const added = updateRecapTagsInMarkdown(md, ['Pilot', 'Pricing', 'Security'])
+    expect(added).toContain('## Tags\nPilot, Pricing, Security')
+    expect(added).toContain('## Overview\nReady to launch.')
+
+    const removedAll = updateRecapTagsInMarkdown(md, [])
+    expect(removedAll).not.toContain('## Tags')
+    expect(removedAll).toContain('## Overview\nReady to launch.')
+
+    const inserted = updateRecapTagsInMarkdown('## Overview\nOnly overview.', ['Urgent', 'Client'])
+    expect(inserted).toBe('## Tags\nUrgent, Client\n\n## Overview\nOnly overview.')
   })
 })
