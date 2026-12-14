@@ -70,3 +70,20 @@ describe('check-release-secrets Operator enrolment token gate', () => {
     expect(run('win-store', {}).code).toBe(0)
   })
 })
+
+describe('check-release-secrets mac-developer-id (lean --developer-id build)', () => {
+  const { GH_TOKEN: _unused, ...signing } = MAC_BASE
+
+  it('passes with the five Apple signing secrets and no GitHub token', () => {
+    expect(run('mac-developer-id', signing).code).toBe(0)
+  })
+
+  it('fails closed and names each missing secret', () => {
+    for (const name of Object.keys(signing)) {
+      const { [name]: _gone, ...rest } = signing as Record<string, string>
+      const r = run('mac-developer-id', rest)
+      expect(r.code).toBe(1)
+      expect(r.out).toContain(name)
+    }
+  })
+})

@@ -442,6 +442,7 @@ describe('per-user NSIS install directory', () => {
     expect(win.get('executableName')).toMatch(/^[-_+0-9a-zA-Z .]+$/)
     expect(nsis.get('shortcutName'), 'shortcutName').toBe('Métis')
     expect(win.get('artifactName'), 'setup artifact').toBe('Metis-Setup-${version}.${ext}')
+    expect(nsis.get('artifactName'), 'nsis setup artifact').toBe('Metis-Setup-${version}.${ext}')
     expect(block(parent, 'portable').get('artifactName'), 'portable artifact').toBe(
       'Metis-Portable-${version}.${ext}'
     )

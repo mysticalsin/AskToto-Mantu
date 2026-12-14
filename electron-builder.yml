@@ -403,6 +403,9 @@ win:
   # Authenticode signing: set WIN_CSC_LINK + WIN_CSC_KEY_PASSWORD env (or use Azure Trusted Signing).
   # rfc3161TimeStampServer left at electron-builder default.
 nsis:
+  # Pinned here, not only via win.artifactName: with the msi target in the same build the NSIS .exe came out as
+  # Metis-<v>.exe, and the pipeline, updater and measure step all expect Metis-Setup-<v>.exe.
+  artifactName: Metis-Setup-${version}.${ext}
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true
@@ -410,6 +413,16 @@ nsis:
   include: nsis-per-user-install-dir.nsh
   createDesktopShortcut: true
   shortcutName: Métis
+# Enterprise deployment (Intune, SCCM, GPO): msiexec /i Metis-<version>.msi /qn. Per-machine into Program Files,
+# silent, upgrades in place (the UpgradeCode is derived from appId, so it never changes). electron-updater cannot
+# update an MSI install: IT ships each new version. Unsigned until Mantu has an Authenticode certificate.
+msi:
+  oneClick: true
+  perMachine: true
+  runAfterFinish: false
+  createDesktopShortcut: true
+  shortcutName: Métis
+  artifactName: Metis-${version}.${ext}
 portable:
   # electron-updater has no portable-EXE support: this build never auto-updates (see docs/INSTALL.md).
   artifactName: Metis-Portable-${version}.${ext}

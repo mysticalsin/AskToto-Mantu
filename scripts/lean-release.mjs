@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // lean-release.mjs — build one lean release installer set (G11).
 //
-//   node scripts/lean-release.mjs <mac|win> <arm64|x64> [--qa-identity] [--dry-run]
+//   node scripts/lean-release.mjs <mac|win> <arm64|x64> [--qa-identity | --developer-id] [--dry-run]
 //   npm run dist:lean -- mac arm64
 //
 // Runs the plan in scripts/lib/lean-release-plan.mjs: embed, provision, compile with the lean profile, package
 // unsigned, check the embedded blobs in the package, measure, then move the installers to release/ for
-// scripts/qa/provenance.mjs. It never signs with a Developer ID, publishes or tags. Only a --qa-identity build can
+// scripts/qa/provenance.mjs. It never publishes or tags. It signs with a Developer ID and notarizes only with
+// --developer-id (mac; secrets in docs/SIGNING.md, checked first). Only a --qa-identity build can
 // opt in to a local keychain identity (METIS_QA_SIGN_IDENTITY, the name of a keychain identity); the default is
 // ad-hoc. The lean profile and exact
 // architecture are pinned per step, so an exported METIS_PACKAGE_PROFILE cannot change what is built.

@@ -22,6 +22,7 @@ certificates, App Store Connect account access, or Microsoft Partner Center acce
 |---|---|---|
 | macOS direct | `npm run release` | `GH_TOKEN` or `GITHUB_TOKEN`, `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` |
 | Windows direct | `npm run release:win` | `GH_TOKEN` or `GITHUB_TOKEN`, `WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD`, `WIN_CSC_EXPECTED_SUBJECT` |
+| macOS lean, Azure DevOps | `pipelines/mac-installer.yml` (runs `lean-release.mjs mac <arch> --developer-id`; never publishes) | Secure file `metis-developer-id-application.p12` → `CSC_LINK`; secret variables `MAC_CSC_KEY_PASSWORD` → `CSC_KEY_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` from Library variable group `Métis-apple-certification`; then `verify-signing.mjs --require-notarized` |
 | Mac App Store | `MAS_PROVISIONING_PROFILE=/path/profile.provisionprofile npm run release:mas` | `CSC_LINK`, `CSC_KEY_PASSWORD`, existing `MAS_PROVISIONING_PROFILE` file |
 | Microsoft Store | `npm run release:win:store` | AppX package builds locally; Microsoft signs Store-submitted packages after upload |
 
