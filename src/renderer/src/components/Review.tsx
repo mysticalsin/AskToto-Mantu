@@ -1,23 +1,8 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { SIGN_IN_TO_ENABLE } from '@shared/sso-onboarding'
 import {
-  Copy,
-  Check,
-  ListTree,
-  FolderOpen,
-  RotateCcw,
-  Play,
-  Clock,
-  Mail,
-  Send,
-  AlertCircle,
-  ArrowLeft,
-  Pencil,
-  X,
-  Sparkles,
-  Trash2,
-  Lock,
-  PhoneCall
+  Copy, Check, ListTree, FolderOpen, RotateCcw, Play, Clock, Mail, Send,
+  AlertCircle, ArrowLeft, Pencil, X, Sparkles, Trash2, Lock, PhoneCall
 } from 'lucide-react'
 import type { TranscriptLine, MeetingSummary, McpConnection, RecapExport } from '@shared/ipc'
 import type { RecapStatus } from '@shared/recap-status'
@@ -80,11 +65,8 @@ export {
 } from '../lib/review-push-memory'
 
 import {
-  INCOMPLETE_RECAP_COPY,
-  RecapBody,
-  coldCallHasPeopleToFollowUp,
-  displayedRecapText,
-  saveStatusLine
+  INCOMPLETE_RECAP_COPY, RecapBody, applyInlineRecapTags,
+  coldCallHasPeopleToFollowUp, displayedRecapText, saveStatusLine
 } from './review/review-recap'
 import type { EditedRecap } from './review/review-recap'
 export {
@@ -336,8 +318,12 @@ export const Review = memo(function Review({
     !coldCall.coaching?.streaming
   const announcement = useRecapAnnouncement(!!recap?.streaming, recapText, !!recap?.error)
 
-  // True while the recap edit panel is open AND the draft differs from the displayed text, so a navigation
-  // would silently throw edits away. Gated on editingRecap: recapDraft keeps its value after Cancel/Save.
+  const canEditRecap = Boolean(savedPath) && !recap?.streaming && !recap?.error && !recapSaving
+  const handleTagsChange = (nextTags: string[]): void =>
+    applyInlineRecapTags({
+      savedPath, savedPathRef, recapSaving, recapText, recapBase: recap?.text ?? '',
+      prevEdited: editedRecap, nextTags, setEditedRecap, setRecapEditError, onUpdateRecap, onRecapSaved
+    })
   const recapDirty = editingRecap && recapDraft !== recapText
   const startEditRecap = (): void => {
     recapEditIdentityRef.current.session += 1
@@ -1109,7 +1095,10 @@ export const Review = memo(function Review({
             )}
           </div>
         ) : hasSummary ? (
-          <RecapBody text={recapText} mode={mode} />
+          <div className="flex flex-col gap-1.5">
+            <RecapBody text={recapText} mode={mode} editable={canEditRecap} onDoubleClickEdit={canEditRecap ? startEditRecap : undefined} onTagsChange={canEditRecap ? handleTagsChange : undefined} />
+            {recapEditError && <div className="text-[11px] text-[var(--color-danger)]">{recapEditError}</div>}
+          </div>
         ) : recap?.streaming ? (
           // A past meeting's retroactive "Generate recap" (or a just-finished import) is in flight —
           // recap here is recapGen's live streaming answer, not the static (still-empty) saved recap.
@@ -1226,7 +1215,7 @@ export const Review = memo(function Review({
                 {recap?.streaming ? null : 'Generate recap'}
               </Chip>
             )}
-            {isPastMeeting && !recap?.error && (
+            {(isPastMeeting || canEditRecap) && !recap?.error && (
               <TextButton onClick={startEditRecap} title="Edit these notes">
                 <Pencil size={11} /> Edit
               </TextButton>

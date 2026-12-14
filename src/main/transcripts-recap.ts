@@ -292,3 +292,16 @@ export function parseRecapMarkdown(markdown: string): RecapExport {
     markdown: md
   }
 }
+
+const TAG_HEADING_RE = /^##[ \t]+(?:tags|[eé]tiquettes|mots[- ]cl[eé]s)\b/im
+
+/**
+ * Derive updated YAML `topics` frontmatter value when an edited recap explicitly contains a `## Tags` section
+ * (or when tags were cleared from an existing meeting that had `topics`). Returns `undefined` to leave untouched.
+ */
+export function frontmatterTopicsFromRecap(body: string, hadTopics: boolean): string | null | undefined {
+  const hasTagHeading = TAG_HEADING_RE.test(body)
+  if (!hasTagHeading) return hadTopics ? null : undefined
+  const tags = parseRecapMarkdown(body).tags.map((t) => t.replace(/[\r\n,[\]\\"'`:]+/g, ' ').trim()).filter(Boolean)
+  return tags.length > 0 ? `[${tags.join(', ')}]` : null
+}

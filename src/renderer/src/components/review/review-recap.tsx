@@ -1,5 +1,7 @@
 import { Markdown } from '../Markdown'
 import { ModeRecapView, modeRecapSections } from '../ModeRecap'
+import { updateRecapTagsInMarkdown } from '../recap-section-parser'
+export { updateRecapTagsInMarkdown }
 
 export const INCOMPLETE_RECAP_COPY = 'This summary may be incomplete. Review it before using it, or retry.'
 
@@ -18,10 +20,82 @@ export function displayedRecapText(edited: EditedRecap | null, incoming: string 
   return edited && edited.base === text ? edited.text : text
 }
 
-export function RecapBody({ text, mode }: { text: string; mode: string }): JSX.Element {
+export function RecapBody({
+  text,
+  mode,
+  editable,
+  onDoubleClickEdit,
+  onTagsChange
+}: {
+  text: string
+  mode: string
+  editable?: boolean
+  onDoubleClickEdit?: () => void
+  onTagsChange?: (nextTags: string[]) => void
+}): JSX.Element {
   const sections = modeRecapSections(text, mode)
-  if (sections.length >= 2) return <ModeRecapView mode={mode} sections={sections} />
-  return <Markdown>{text}</Markdown>
+  if (sections.length >= 2) {
+    return (
+      <ModeRecapView
+        mode={mode}
+        sections={sections}
+        editable={editable}
+        onDoubleClickEdit={onDoubleClickEdit}
+        onTagsChange={onTagsChange}
+      />
+    )
+  }
+  return (
+    <div
+      data-recap-editable={editable ? 'true' : undefined}
+      onDoubleClick={onDoubleClickEdit}
+      title={editable && onDoubleClickEdit ? 'Double-click to edit summary' : undefined}
+      className={editable && onDoubleClickEdit ? 'cursor-text' : undefined}
+    >
+      <Markdown>{text}</Markdown>
+    </div>
+  )
+}
+
+/** Persist an inline recap mutation (such as adding/removing tags) to disk via the same path as Save. */
+export function applyInlineRecapTags(args: {
+  savedPath: string | null | undefined
+  savedPathRef: { current: string | null | undefined }
+  recapSaving: boolean
+  recapText: string
+  recapBase: string
+  prevEdited: EditedRecap | null
+  nextTags: string[]
+  setEditedRecap: (next: EditedRecap | null) => void
+  setRecapEditError: (err: string | null) => void
+  onUpdateRecap?: (file: string, text: string) => Promise<{ ok: boolean; error?: string }>
+  onRecapSaved?: (text: string) => void
+}): void {
+  if (!args.savedPath || args.recapSaving || args.savedPathRef.current !== args.savedPath) return
+  const updated = updateRecapTagsInMarkdown(args.recapText, args.nextTags)
+  if (updated === args.recapText) return
+  const targetPath = args.savedPath
+  args.setEditedRecap({ base: args.recapBase, text: updated })
+  args.setRecapEditError(null)
+  const file = targetPath.split(/[/\\]/).pop() ?? targetPath
+  const save = args.onUpdateRecap
+    ? args.onUpdateRecap(file, updated)
+    : window.toto.recallUpdateRecap(file, updated)
+  void save.then(
+    (r) => {
+      if (args.savedPathRef.current !== targetPath) return
+      if (r.ok) args.onRecapSaved?.(updated)
+      else {
+        args.setEditedRecap(args.prevEdited)
+        args.setRecapEditError(r.error || 'Could not save tag changes.')
+      }
+    },
+    (e) => {
+      if (args.savedPathRef.current !== targetPath) return
+      args.setEditedRecap(args.prevEdited)
+      args.setRecapEditError(`Could not save tag changes: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  )
 }
 
 /** The line under a save-failure banner. It used to be an unconditional present-tense "Retrying… attempt

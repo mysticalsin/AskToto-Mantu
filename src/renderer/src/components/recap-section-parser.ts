@@ -351,6 +351,76 @@ export function parseTagsList(body: string): string[] {
   return out
 }
 
+const MAX_EDITABLE_TAGS = 12
+
+/** Sanitize and deduplicate a tag list for saving back to `## Tags`. */
+export function normalizeTagList(tags: readonly string[]): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const raw of tags) {
+    const clean = raw
+      .replace(/[\r\n,[\]\\"'`]+/g, ' ')
+      .replace(/^#+/, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 40)
+    if (!clean) continue
+    const key = clean.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(clean)
+    if (out.length >= MAX_EDITABLE_TAGS) break
+  }
+  return out
+}
+
+/**
+ * Rewrite only the `## Tags` section of a recap markdown document, leaving every other section untouched.
+ * If no `## Tags` section exists yet and `nextTags` is non-empty, inserts one right after `## Title` (or at the top).
+ */
+export function updateRecapTagsInMarkdown(markdown: string, nextTags: readonly string[]): string {
+  const tags = normalizeTagList(nextTags)
+  const tagLine = tags.join(', ')
+  const headingMatches = [...markdown.matchAll(/^##[ \t]+([^\n]+)$/gm)]
+
+  for (let i = 0; i < headingMatches.length; i += 1) {
+    const match = headingMatches[i]!
+    const raw = match[1]!.trim()
+    const colon = raw.search(/[:：]/)
+    const headingName = (colon > 0 ? raw.slice(0, colon) : raw).trim()
+    if (classifyRecapSection(headingName) !== 'tags') continue
+
+    const start = match.index!
+    const end = headingMatches[i + 1]?.index ?? markdown.length
+    const before = markdown.slice(0, start)
+    const after = markdown.slice(end)
+    if (!tagLine) {
+      const joined = `${before.replace(/\n+$/, '')}${before.trim() && after.trim() ? '\n\n' : ''}${after.replace(/^\n+/, '')}`
+      return joined.trim()
+    }
+    const replacement = `## ${headingName}\n${tagLine}${after ? '\n\n' : ''}`
+    return `${before}${replacement}${after.replace(/^\n+/, '')}`.trim()
+  }
+
+  if (!tagLine) return markdown.trim()
+
+  // Insert after ## Title if present, otherwise prepend cleanly.
+  if (headingMatches.length > 0) {
+    const first = headingMatches[0]!
+    const rawFirst = first[1]!.trim()
+    const colon = rawFirst.search(/[:：]/)
+    const firstName = foldHeading((colon > 0 ? rawFirst.slice(0, colon) : rawFirst).trim())
+    if (firstName === 'title' || firstName === 'titre') {
+      const insertAt = headingMatches[1]?.index ?? markdown.length
+      const before = markdown.slice(0, insertAt).replace(/\n+$/, '')
+      const after = markdown.slice(insertAt).replace(/^\n+/, '')
+      return `${before}\n\n## Tags\n${tagLine}${after ? `\n\n${after}` : ''}`.trim()
+    }
+  }
+  const trimmed = markdown.trim()
+  return trimmed ? `## Tags\n${tagLine}\n\n${trimmed}` : `## Tags\n${tagLine}`
+}
+
 export interface InlineSegment {
   text: string
   bold: boolean

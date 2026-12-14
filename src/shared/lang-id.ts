@@ -155,17 +155,23 @@ const SCRIPTS: Array<{ lang: LanguageName; re: RegExp }> = [
 // belong to — they inflate all their languages equally, and the distinctive words break the tie.
 const STOPWORDS: Record<string, readonly string[]> = {
   English: ['the', 'and', 'is', 'of', 'to', 'that', 'it', 'you', 'for', 'we', 'this', 'have', 'are',
-    'what', 'not', 'with', 'be', 'on', 'so', 'but', 'yes', 'okay', 'thanks', 'about', 'going',
+    'what', 'not', 'with', 'be', 'on', 'so', 'but', 'yes', 'thanks', 'about', 'going',
     'from', 'by', 'will', 'would', 'there', 'their', 'they', 'were', 'was', 'has', 'had', 'our',
     'your', 'into', 'before', 'after', 'which', 'over', 'just', 'should', 'could', 'been', 'when',
     'where', 'also', 'more', 'than', 'other', 'some', 'very', 'only', 'its', 'at', 'through',
     'between', 'during', 'because', 'while', 'however', 'both', 'each', 'these', 'those', 'most'],
   French: ['le', 'la', 'les', 'de', 'des', 'et', 'est', 'que', 'qui', 'pas', 'vous', 'nous', 'dans',
-    'pour', 'ce', 'je', 'sur', 'avec', 'une', 'un', 'mais', 'oui', 'alors', 'donc', 'très', 'merci',
-    'être', 'fait', 'ça', 'du', 'au', 'aux', 'elle', 'ils', 'elles', 'notre', 'votre', 'leur',
-    'leurs', 'tout', 'tous', 'toute', 'toutes', 'plus', 'aussi', 'avant', 'après', 'chez', 'sous',
-    'comme', 'son', 'sont', 'ont', 'avait', 'avoir', 'peut', 'faut', 'cette', 'ces', 'cet', 'sans', 'où',
-    'même', 'encore', 'depuis', 'pendant', 'vers', 'peux', 'doit', 'devons'],
+    'pour', 'ce', 'je', 'sur', 'avec', 'une', 'un', 'mais', 'oui', 'non', 'alors', 'donc', 'très', 'merci',
+    'être', 'fait', 'ça', 'du', 'au', 'aux', 'on', 'il', 'tu', 'en', 'se', 'ne', 'me', 'te', 'par', 'si',
+    'bien', 'bon', 'moi', 'toi', 'lui', 'eux', 'elle', 'ils', 'elles', 'notre', 'votre', 'leur', 'leurs',
+    'mon', 'ma', 'mes', 'ton', 'ta', 'tes', 'son', 'sa', 'ses', 'nos', 'vos', 'tout', 'tous', 'toute',
+    'toutes', 'plus', 'aussi', 'avant', 'après', 'chez', 'sous', 'comme', 'sont', 'ont', 'avait', 'avoir',
+    'peut', 'faut', 'cette', 'ces', 'cet', 'sans', 'où', 'même', 'encore', 'depuis', 'pendant', 'vers',
+    'peux', 'pouvons', 'pouvez', 'doit', 'devons', 'devez', 'va', 'vais', 'vont', 'allons', 'allez',
+    'suis', 'sommes', 'êtes', 'ai', 'avons', 'avez', 'faire', 'dit', 'dire', 'voir', 'vois', 'sais', 'sait',
+    'veut', 'veux', 'voulons', 'ici', 'là', 'voilà', 'quoi', 'comment', 'pourquoi', 'quand', 'parce',
+    'maintenant', 'toujours', 'jamais', 'beaucoup', 'déjà', 'vraiment', 'exactement', 'effectivement',
+    'dont', 'quel', 'quelle', 'quels', 'quelles'],
   Spanish: ['el', 'los', 'las', 'de', 'es', 'que', 'en', 'un', 'una', 'por', 'para', 'con', 'no', 'se',
     'lo', 'pero', 'como', 'muy', 'esto', 'está', 'gracias', 'entonces', 'también', 'hay', 'sí', 'la', 'y',
     'del', 'al', 'más', 'ya', 'nos', 'su', 'todo', 'bien', 'son', 'fue', 'fueron', 'están', 'estos',
@@ -354,11 +360,11 @@ export function detectLanguages(text: string, options?: LangIdOptions): Detected
     if (s.lang === 'Chinese' && hasJapanese) continue
     add(s.lang)
   }
-  // A runner-up that only scores on words it shares with the winner (que, de, para) is shared vocabulary, not
-  // a second language, so it does not make the window "mixed".
+  // A runner-up that only scores on shared vocabulary (que, de, para, on) or a single borrowed loanword
+  // ("okay", "thanks" in a French call) is not a real code-switch; require at least 2 exclusive words.
   const exclusiveCounts = exclusiveLanguageCounts(text)
   ranked.forEach((row, i) => {
-    if (i === 0 || (exclusiveCounts.get(row.lang) ?? 0) > 0) add(row.lang)
+    if (i === 0 || (exclusiveCounts.get(row.lang) ?? 0) >= 2) add(row.lang)
   })
   // Weaker script presence still counts toward mixed when paired with Latin stopwords.
   // Japanese mixes kanji + kana — Han hits are not a second language.

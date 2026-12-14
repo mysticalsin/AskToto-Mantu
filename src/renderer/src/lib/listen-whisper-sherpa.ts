@@ -187,6 +187,7 @@ export function dispatchWhisperSherpaWindow(opts: {
   dropProvisionalSpeaker: (speaker: Speaker) => void
   commitLine: (text: string, speaker: Speaker, name?: string, partial?: boolean) => number | null
   settleWarming?: (committedAt: number | null, speakerName: string | undefined, echoed: boolean, res: unknown) => void
+  onTranscript?: (text: string, partial: boolean) => void
   onSuccess?: () => void
   onFailure?: (error: unknown, consecutiveFailures: number) => void
   onPersistentError?: (message: string, consecutiveFailures: number) => void
@@ -216,6 +217,7 @@ export function dispatchWhisperSherpaWindow(opts: {
       const echoed = typeof res !== 'string' && res.echo === true
       if (echoed) opts.dropProvisionalSpeaker(opts.speaker)
       const committedAt = text !== '' ? opts.commitLine(text, opts.speaker, speakerName, !!opts.partial) : null
+      if (text !== '' && !echoed) opts.onTranscript?.(text, !!opts.partial)
       opts.settleWarming?.(committedAt, speakerName, echoed, res)
     })
     .catch((err) => {

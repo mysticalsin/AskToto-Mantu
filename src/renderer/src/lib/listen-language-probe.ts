@@ -1,3 +1,5 @@
+import { detectLanguages } from '@shared/lang-id'
+
 // ── Whisper 'auto' language probe (PROVEN FACT 2026-08-05, direct probe): transformers.js's whisper NEVER
 // auto-detects on an un-pinned decode — it logs "No language specified - defaulting to English" and
 // decodes ENGLISH regardless of what was actually spoken. So asrLanguage:'auto' needs a language-agnostic
@@ -150,4 +152,78 @@ export function probeResultIsStale(
   language: string
 ): boolean {
   return dispatchEpoch !== currentEpoch || !live || engine !== 'whisper' || language !== 'auto'
+}
+
+/** Resolve the effective decode language for Sherpa engines: stick to the confirmed session pin when Settings is auto. */
+export function effectiveSherpaLanguage(asrLanguage: string | undefined | null, pinnedLang: string | null): string {
+  const requested = asrLanguage ?? 'auto'
+  return requested === 'auto' ? (pinnedLang ?? 'auto') : requested
+}
+
+/** Update the live recognizer status badge when an auto-mode session confirms a pinned language. */
+export function recognizerStatusWithPin<S extends { engine: string; languageMode: string; language: string | null; requestedLanguage: string | null }>(
+  current: S | null,
+  engine: string,
+  pin: string,
+  fallback: () => S
+): S {
+  if (current?.engine !== engine) return fallback()
+  if (engine === 'parakeet') return { ...current, languageMode: 'engine-auto', language: null, requestedLanguage: null }
+  return { ...current, languageMode: 'pinned', language: pin, requestedLanguage: null }
+}
+
+/**
+ * Pure sticky-pin update from a decoded Sherpa / Parakeet window in `auto` mode.
+ * Ignores partial windows, short utterances below `probeMinWords`, and mixed-window single-shot flips so
+ * a French call with occasional English business terms stays locked on French.
+ */
+export function stepStickyDecodedLanguage(args: {
+  text: string
+  partial: boolean
+  asrLanguage: string | undefined | null
+  pinned: boolean
+  pinnedLang: string | null
+  windowCount: number
+  switchRun: SwitchRun | null
+}): {
+  windowCount: number
+  pinned: boolean
+  pinnedLang: string | null
+  switchRun: SwitchRun | null
+  changed: boolean
+} {
+  if (args.partial || (args.asrLanguage ?? 'auto') !== 'auto') {
+    return {
+      windowCount: args.windowCount,
+      pinned: args.pinned,
+      pinnedLang: args.pinnedLang,
+      switchRun: args.switchRun,
+      changed: false
+    }
+  }
+  const windowCount = args.windowCount + 1
+  const words = args.text.trim().split(/\s+/).filter(Boolean).length
+  if (words < probeMinWords(args.pinned, windowCount)) {
+    return { windowCount, pinned: args.pinned, pinnedLang: args.pinnedLang, switchRun: args.switchRun, changed: false }
+  }
+  const found = detectLanguages(args.text)
+  if (!found.primary) {
+    return { windowCount, pinned: args.pinned, pinnedLang: args.pinnedLang, switchRun: args.switchRun, changed: false }
+  }
+  const next = advanceLanguageProbe({
+    detected: found.primary,
+    pinnedLang: args.pinned ? args.pinnedLang : null,
+    switchRun: args.switchRun,
+    mixed: false
+  })
+  if (next.shouldPin && next.pinnedLang) {
+    return { windowCount, pinned: true, pinnedLang: next.pinnedLang, switchRun: next.switchRun, changed: true }
+  }
+  return {
+    windowCount,
+    pinned: args.pinned,
+    pinnedLang: args.pinnedLang,
+    switchRun: next.switchRun,
+    changed: false
+  }
 }

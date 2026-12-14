@@ -16,9 +16,12 @@ import { frameIsAudible, type ListenMicCapture } from './listen-audio-channels'
 import { acquireLoopback } from './listen-audio-recovery'
 import {
   advanceLanguageProbe,
+  effectiveSherpaLanguage,
   probeMinWords,
   probeResultIsStale,
+  recognizerStatusWithPin,
   shouldProbeLanguageWindow,
+  stepStickyDecodedLanguage,
   tentativeLanguageMessage
 } from './listen-language-probe'
 import { DROPPED_MSG, LOADING_DROPPED_MSG, captureStartFailureMessage, missingSideCapture } from './listen-notes'
@@ -167,6 +170,25 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
   const ensureWorker = (...args: any[]): any => getHost().ensureWorker(...args)
   const failAdmittedCapture = (...args: any[]): any => getHost().failAdmittedCapture(...args)
   const stop = (...args: any[]): any => getHost().stop(...args)
+  const observeDecodedLanguage = (text: string, partial: boolean): void => {
+    const step = stepStickyDecodedLanguage({
+      text, partial, asrLanguage: asrLanguageRef?.current, pinned: probePinnedRef.current,
+      pinnedLang: pinnedLangRef.current, windowCount: probeWindowCountRef.current, switchRun: probeSwitchRunRef.current
+    })
+    probeWindowCountRef.current = step.windowCount
+    probeSwitchRunRef.current = step.switchRun
+    if (!step.changed || !step.pinnedLang) return
+    probePinnedRef.current = true
+    pinnedLangRef.current = step.pinnedLang
+    const pin = step.pinnedLang
+    setState((state) => ({
+      ...state,
+      recognizerStatus: recognizerStatusWithPin(state.recognizerStatus, engineRef.current, pin, () =>
+        recognizerStatusFor(engineRef.current, null, asrLanguageRef.current, pin)
+      )
+    }))
+  }
+
   // One Parakeet probe pins the live Whisper language. A probe failure must not disturb transcription.
   const probeLanguageWindow = (audio: Float32Array, speaker: Speaker, startedAt?: number): void => {
     const epoch = sessionEpochRef.current
@@ -212,22 +234,9 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
           pinnedLangRef.current = next.pinnedLang
           setState((state) => ({
             ...state,
-            recognizerStatus:
-              state.recognizerStatus?.engine === engineRef.current
-                ? engineRef.current === 'parakeet'
-                  ? {
-                      ...state.recognizerStatus,
-                      languageMode: 'engine-auto',
-                      language: null,
-                      requestedLanguage: asrLanguageRef.current === 'auto' ? null : asrLanguageRef.current
-                    }
-                  : {
-                      ...state.recognizerStatus,
-                      languageMode: 'pinned',
-                      language: next.pinnedLang,
-                      requestedLanguage: null
-                    }
-                : recognizerStatusFor(engineRef.current, null, asrLanguageRef.current, next.pinnedLang)
+            recognizerStatus: recognizerStatusWithPin(state.recognizerStatus, engineRef.current, next.pinnedLang!, () =>
+              recognizerStatusFor(engineRef.current, null, asrLanguageRef.current, next.pinnedLang!)
+            )
           }))
           // Sticky + mid-meeting switch for the cloud Nova path (applies when the socket attaches).
           cloudSttNovaLangRef.current = resolveNova3LanguageQueryPinned(asrLanguageRef.current, next.pinnedLang)
@@ -336,6 +345,7 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
           const echoed = typeof res !== 'string' && res.echo === true
           if (echoed) dropProvisionalSpeaker(job.speaker)
           const committedAt = text !== '' ? commitLine(text, job.speaker, speakerName, !!job.partial) : null
+          if (text !== '' && !echoed) observeDecodedLanguage(text, !!job.partial)
           settleWarming(job, jobEpoch, committedAt, speakerName, echoed, retainedLabel(res))
         })
         .finally(() => {
@@ -406,12 +416,13 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
         speaker: job.speaker,
         startedAt: job.startedAt,
         partial: job.partial,
-        language: asrLanguageRef?.current ?? 'auto',
+        language: effectiveSherpaLanguage(asrLanguageRef?.current, pinnedLangRef?.current ?? null),
         jobEpoch,
         currentEpoch: () => sessionEpochRef.current,
         clearProvisional,
         dropProvisionalSpeaker,
         commitLine,
+        onTranscript: observeDecodedLanguage,
         settleWarming: (at, name, echoed, res) => settleWarming(job, jobEpoch, at, name, echoed, retainedLabel(res)),
         onSuccess: () => {
           parakeetFailures.current = 0
@@ -433,12 +444,13 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
         speaker: job.speaker,
         startedAt: job.startedAt,
         partial: job.partial,
-        language: asrLanguageRef?.current ?? 'auto',
+        language: effectiveSherpaLanguage(asrLanguageRef?.current, pinnedLangRef?.current ?? null),
         jobEpoch,
         currentEpoch: () => sessionEpochRef.current,
         clearProvisional,
         dropProvisionalSpeaker,
         commitLine,
+        onTranscript: observeDecodedLanguage,
         settleWarming: (at, name, echoed, res) => settleWarming(job, jobEpoch, at, name, echoed, retainedLabel(res)),
         setBusy: (next) => {
           busy.current = next

@@ -169,4 +169,20 @@ describe('detectLanguages: expanded EN/FR/PT/ES coverage and strong switch confi
     expect(french.primary).toBe('French')
     expect(french.mixed).toBe(false)
   })
+
+  it('keeps everyday spoken French with "on", "il", "non", "en", "bien", and Franglais loanwords strictly French', () => {
+    const frenchMeetingLines = [
+      'On va voir le client et on fait la démo demain matin.',
+      'On a dit qu on lançait le projet lundi et on envoie le devis.',
+      'Il faut qu il vienne en réunion demain, non, bien sûr.',
+      'Non, non, on ne peut pas faire ça en deux jours.',
+      'On partage la roadmap et le pricing sur Teams vendredi.',
+      'Okay thanks pour le suivi, on se parle demain matin.'
+    ]
+    for (const line of frenchMeetingLines) {
+      const detected = detectLanguages(line)
+      expect(detected.primary, line).toBe('French')
+      expect(detected.mixed, line).toBe(false)
+    }
+  })
 })
