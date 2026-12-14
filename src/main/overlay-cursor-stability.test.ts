@@ -50,6 +50,8 @@ import {
   parseOverlayOrbStyle
 } from '@shared/overlay-orb'
 import { createRightEdgeAnchors } from './island/right-edge-anchor'
+import { createOrbPositionMemory, shouldParkHideLayoutOnBlur } from './island/orb-position-memory'
+import { createPointerDisplayFollower, syncOverlayToPointerDisplay } from './display-pointer-follow'
 import { createRightEdgeSession } from './island/right-edge-session'
 import { RIGHT_EDGE_PINS, type RightEdgePin } from '@shared/right-edge-state'
 import { readerRect } from '@shared/right-edge-geometry'
@@ -210,6 +212,13 @@ function nativeHover(
     onboardingExclusiveLive: () => false,
     ssoGateExclusiveLive: () => false,
     exclusiveStageLive: () => false,
+    isMeetingListening: () => false,
+    orbPositionMemory: createOrbPositionMemory(),
+    shouldParkHideLayoutOnBlur,
+    syncOverlayToPointerDisplay,
+    pointerDisplayFollower: createPointerDisplayFollower(),
+    displayTarget: { pinned: () => null },
+    overlayPositionForDisplay: () => ({ x: 0, y: 8 }),
     setCoachOverlayVisible: () => {},
     pointerInIslandOrBar: () => false,
     overlayUsesHover,

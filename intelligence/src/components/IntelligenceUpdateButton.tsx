@@ -129,7 +129,12 @@ export function IntelligenceUpdateButton({
       </div>
       {(view.error || okfError) && (
         <div className="text-right text-[11px] text-rose-300" role="alert">
-          {view.error || okfError}
+          <div>{view.error || okfError}</div>
+          {/encrypted with a key this device doesn't have/i.test(view.error || '') && (
+            <div className="mt-0.5 text-[10px] text-white/70">
+              Open Mantu Intelligence in the Métis bar and select Preserve &amp; Rebuild Index to rebuild safely from your saved meetings.
+            </div>
+          )}
         </div>
       )}
       {!view.error && !okfError && okfNotice && (

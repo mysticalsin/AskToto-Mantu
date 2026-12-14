@@ -3840,8 +3840,8 @@ function tickOverlayCursorWatch(): void {
     follower: pointerDisplayFollower, now: performance.now(), screen, pinnedDisplay: displayTarget.pinned(),
     windowDisplay: screen.getDisplayMatching(bounds), cursor, layout, islandResting: islandResting(), windowVisible,
     settingsSurfaceOpen: settingsSurfaceOpen(), windowMinimized: win.isMinimized(), bounds,
-    moveParked: (d) => { const p = parkedOverlayBounds(layout, d); currentWidth = p.width; commitParkedOverlayBounds(p); bounds = win!.getBounds() },
-    moveBar: (d, b) => { const pos = overlayPositionForDisplay(b.width, b.height, layout, d, ISLAND_TOP_MARGIN); const r = { ...pos, width: b.width, height: b.height }; win!.setBounds(r, false); win!.setBounds(r, false); bounds = win!.getBounds() }
+    moveParked: (d) => { const p = parkedOverlayBounds(layout, d); currentWidth = p.width; commitParkedOverlayBounds(p); if (win) bounds = win.getBounds() },
+    moveBar: (d, b) => { const pos = overlayPositionForDisplay(b.width, b.height, layout, d, ISLAND_TOP_MARGIN); const r = { ...pos, width: b.width, height: b.height }; if (win) { win.setBounds(r, false); win.setBounds(r, false); bounds = win.getBounds() } }
   })
   if (!overlayUsesHover(layout)) return
   const placement = resolvedOverlayPlacementForDisplay(display); const rest = overlayHoverRestRect(layout, display)
@@ -4320,8 +4320,8 @@ function applyRightEdgeReaderBounds(reader: boolean): void {
  *  toggle that follows within RE_BLUR_TOGGLE_GRACE_MS is that Hide (toggleOverlayVisibility). */
 function parkRightEdgeReaderOnBlur(): void {
   if (!win || win.isDestroyed() || islandResting()) return
-  const hideBlur = shouldParkHideLayoutOnBlur({ layout: liveOverlayLayout(), islandResting: islandResting(), settingsOpen: settingsSurfaceOpen(), exclusiveStage: exclusiveStageLive(), listening: isMeetingListening(), minimized: isMinimized() })
-  if (!rightEdgeSession.readerPending() && !hideBlur) return
+  const topCenterHide = resolvedOverlayPlacementForDisplay(screen.getDisplayMatching(win.getBounds())) !== 'right-edge' && shouldParkHideLayoutOnBlur({ layout: liveOverlayLayout(), islandResting: islandResting(), settingsOpen: settingsSurfaceOpen(), exclusiveStage: exclusiveStageLive(), listening: isMeetingListening(), minimized: isMinimized() })
+  if (!rightEdgeSession.readerPending() && !topCenterHide) return
   if (!parkOverlayAfterHideSpring(true)) return
   rightEdgeSession.noteBlurPark(performance.now())
   startOverlayCursorWatch()
@@ -6180,7 +6180,7 @@ function registerIpc(): void {
     })
     return { ok: true }
   })
-  registerDustLoginCancelIpc({ ipcMain, assertMainWindow, cancel: cancelDustDeviceLogin })
+  registerDustLoginCancelIpc({ ipcMain, assertMainWindow, cancel: () => { cancelDustDeviceLogin(); onboardingWindowMode.restoreFromBrowserHandoff() } })
 
   // --- CLI providers (Claude Code / Codex / Gemini) ---
   ipcMain.handle(IPC.cliTest, async (e, provider: unknown) => {

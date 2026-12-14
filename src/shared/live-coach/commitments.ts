@@ -17,7 +17,11 @@ const LEADING_FILLER_RE =
   /^(?:(?:euh+|bah|ben|bon|du coup|en fait|alors|donc|ok(?:ay)?|ouais|oui|yeah|yes|well|so|um+|uh+|like|actually|basically)[,\s]+)+/iu
 
 /** Trailing dangling fragments that indicate an incomplete spoken thought, not a clean commitment. */
-const TRAILING_DANGLING_RE = /\b(?:de|du|des|le|la|les|un|une|que|qui|et|ou|pour|avec|à|a|to|for|with|and|or|the|of|that|a)\s*\.?$/iu
+const TRAILING_DANGLING_RE =
+  /(?:\b(?:de|du|des|le|la|les|un|une|que|qui|et|ou|pour|avec|à|a|to|for|with|and|or|the|of|that|a|etc)|c['’]est)\s*\.?$/iu
+
+/** Relative-clause descriptions ("Ce que je vous partage.") are not future commitments. */
+const RELATIVE_CLAUSE_NON_COMMITMENT_RE = /^(?:ce que|what)\s+/iu
 
 /** Bare non-actionable social remarks or empty filler promises without an object. */
 const NON_ACTIONABLE_RE =
@@ -50,10 +54,10 @@ function cleanCommitmentText(sentence: string): string | null {
   if (!stripped) return null
   const normalized = stripped.charAt(0).toUpperCase() + stripped.slice(1)
   const plain = normalized.replace(/[‘’]/g, "'")
-  if (NON_ACTIONABLE_RE.test(plain)) return null
+  if (NON_ACTIONABLE_RE.test(plain) || RELATIVE_CLAUSE_NON_COMMITMENT_RE.test(plain)) return null
   const words = plain.split(/\s+/).filter(Boolean)
   if (words.length < MIN_COMMITMENT_WORDS) return null
-  if (TRAILING_DANGLING_RE.test(plain) && words.length < 7) return null
+  if (TRAILING_DANGLING_RE.test(plain)) return null
   return clipOnWordBoundary(normalized, MAX_TEXT_CHARS)
 }
 

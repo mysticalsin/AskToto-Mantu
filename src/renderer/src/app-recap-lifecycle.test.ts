@@ -2255,6 +2255,9 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
     setScreenCapturedAt: vi.fn(),
     setCapturing: vi.fn(),
     setDemoDismissed: vi.fn(),
+    setShowSpec: vi.fn(),
+    setPinned: vi.fn(),
+    manualSuggestIdRef: ref(null),
     cancelSpeakToWriteRef: ref(null),
     // What the view state commits, once the exit animation and the transition let it.
     setViewNow: vi.fn((next: string | ((v: string) => string)) => {

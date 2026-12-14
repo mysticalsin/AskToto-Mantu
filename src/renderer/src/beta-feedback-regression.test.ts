@@ -5,6 +5,8 @@ import { rowStatus } from './components/history/hydration'
 import { isPlausibleOcrPersonName } from '@shared/speaker-screen-names'
 import { meetingStatusBadgeLabel, readRecapStatus } from '@shared/recap-status'
 import { stepStickyDecodedLanguage } from './lib/listen-language-probe'
+import { detectCommitment } from '@shared/live-coach/commitments'
+import type { TranscriptLine } from '@shared/transcript-line'
 
 describe('Beta feedback regressions (MET-001..MET-027)', () => {
   it('MET-001: explains unauthorized Entra / AADSTS50105 errors with a clear next step', () => {
@@ -79,5 +81,27 @@ describe('Beta feedback regressions (MET-001..MET-027)', () => {
     const chip = rowStatus({ recapStatus: 'no_consent' }, undefined)
     expect(chip).not.toBeNull()
     expect(chip?.tone).toBe('muted')
+  })
+
+  it('MET-020: filters Benjamin real French fragments while keeping genuine actionable commitments with named owners', () => {
+    const mk = (speaker: 'you' | 'them', text: string, name?: string) =>
+      ({ speaker, text, t: 1_700_000_000_000, ...(name ? { name } : {}) }) as TranscriptLine
+    expect(detectCommitment(mk('them', 'Ce que je vous partage.', 'Sarah Poncet'))).toBeNull()
+    expect(
+      detectCommitment(
+        mk('you', "Juste pour ça, je vais leur dire que j'avais fait des accès à moi, mais je vais leur envoyer un message en leur disant c'est")
+      )
+    ).toBeNull()
+    expect(detectCommitment(mk('you', 'Je vais faire la licence, etc.'))).toBeNull()
+    expect(detectCommitment(mk('you', 'Je vais leur envoyer un message for.'))).toBeNull()
+
+    const real = detectCommitment(
+      mk('them', 'Je vais faire un point avec Eliana au niveau de toutes les factures qui sont encore en cours.', 'Sarah Poncet')
+    )
+    expect(real).toMatchObject({
+      by: 'them',
+      ownerName: 'Sarah Poncet'
+    })
+    expect(real?.text).toContain('point avec Eliana')
   })
 })

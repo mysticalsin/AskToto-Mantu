@@ -24,6 +24,7 @@ import { winAxHelperClient, winAxHelperPresent } from '../../win-ax-helper'
 import type { AxHelperClient, AxInsertResult } from '../../mac-ax-helper'
 import type { DeliveryStrategyMemory } from './delivery-memory'
 import { createMacDictationPorts, type MacInsertAudit } from './dictation-insert-mac'
+import { createSelfDictationPorts, type SelfDictationTargetPorts } from './dictation-self-target'
 
 export type WinInsertAudit = MacInsertAudit
 
@@ -82,6 +83,8 @@ export interface WinDictationPortsDeps {
   pasteApps?: () => readonly string[]
   /** Optional per-app delivery strategy memory (V7). */
   deliveryMemory?: DeliveryStrategyMemory
+  /** Optional in-app self-target adapter (MET-017 Windows parity). */
+  selfTarget?: SelfDictationTargetPorts | null
 }
 
 /**
@@ -113,7 +116,8 @@ export function createWinDictationPorts(deps: WinDictationPortsDeps = {}): Dicta
     audit: deps.audit,
     allowPaste: deps.allowPaste,
     pasteApps: deps.pasteApps,
-    deliveryMemory: deps.deliveryMemory
+    deliveryMemory: deps.deliveryMemory,
+    selfTarget: deps.selfTarget !== undefined ? deps.selfTarget : deps.client === undefined ? createSelfDictationPorts() : null
   })
 }
 

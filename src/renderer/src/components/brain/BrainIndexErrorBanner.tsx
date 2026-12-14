@@ -10,16 +10,19 @@ export function BrainIndexErrorBanner({
   error,
   busy,
   onRebuilt,
-  onError
+  onError,
+  actionOnly = false
 }: {
   error: string | null
   busy: boolean
   onRebuilt: () => void
   onError: (msg: string | null) => void
+  actionOnly?: boolean
 }): JSX.Element | null {
   const [rebuilding, setRebuilding] = useState(false)
   if (!error) return null
   const canPreserveRebuild = isUndecryptableIndexError(error)
+  if (actionOnly && !canPreserveRebuild) return null
 
   const handleRebuild = async (): Promise<void> => {
     if (rebuilding || busy) return
@@ -43,6 +46,25 @@ export function BrainIndexErrorBanner({
     } finally {
       setRebuilding(false)
     }
+  }
+
+  if (actionOnly) {
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          disabled={rebuilding || busy}
+          onClick={() => void handleRebuild()}
+          className="no-drag focus-ring inline-flex items-center gap-1.5 rounded-full border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/15 px-2.5 py-1 text-[11px] font-semibold text-[color:var(--color-ink)] hover:bg-[var(--color-danger)]/25 disabled:opacity-50"
+        >
+          <RotateCcw size={11} />
+          {rebuilding ? 'Rebuilding…' : 'Preserve & Rebuild Index'}
+        </button>
+        <span className="text-[10px] text-[color:var(--color-ink-3)]">
+          Keeps a backup copy in .brain-preserved/ and rebuilds from your saved meetings.
+        </span>
+      </div>
+    )
   }
 
   return (

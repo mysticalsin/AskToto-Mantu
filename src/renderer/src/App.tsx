@@ -106,10 +106,9 @@ type View = RendererView
 // Character budget for the default meeting title below.
 const TITLE_BUDGET = 50
 // Default meeting title: first substantive quote (skipping 1-char ASR glitches like "W"), trimmed to a whole word.
-const isSubstantiveTitleQuote = (text: string): boolean => (text.match(/\p{L}/gu) ?? []).length >= 4 && text.split(/\s+/).filter(Boolean).length >= 2
 const defaultMeetingTitle = (lines: TranscriptLine[], mode: ConversationMode): string => {
   const fallback = `${mode} meeting`
-  const pick = (pred: (l: TranscriptLine) => boolean): string | undefined => lines.find((l) => pred(l) && isSubstantiveTitleQuote(l.text?.trim() ?? ''))?.text?.trim()
+  const pick = (pred: (l: TranscriptLine) => boolean): string | undefined => lines.find((l) => { const t = l.text?.trim() ?? ''; return pred(l) && (t.match(/\p{L}/gu) ?? []).length >= 4 && t.split(/\s+/).filter(Boolean).length >= 2 })?.text?.trim()
   const quote = pick((l) => l.speaker === 'them') ?? pick(() => true)
   if (!quote) return fallback
   if (quote.length <= TITLE_BUDGET) return quote

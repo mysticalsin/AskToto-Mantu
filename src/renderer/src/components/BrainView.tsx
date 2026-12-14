@@ -514,7 +514,7 @@ export function BrainView({
         />
       </div>
 
-      <BrainIndexErrorBanner error={visibleError} busy={backfilling} onRebuilt={() => void refresh()} onError={setError} />
+      {visibleError && (<div role="alert" className="flex flex-col gap-2 rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-2 text-[11px] text-[var(--color-danger)]"><span>{visibleError}</span><BrainIndexErrorBanner error={visibleError} busy={backfilling} onRebuilt={() => void refresh()} onError={setError} actionOnly /></div>)}
 
       {durableFailed > 0 && !bf?.running && (
         <div

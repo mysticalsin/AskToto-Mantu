@@ -94,7 +94,7 @@ function DashboardRoutes() {
       )}
       {/* The numbers below are the last good read, and the newest one failed. Say so rather than
           letting a dead bridge present frozen figures as current. */}
-      {showStaleBanner && (
+      {data && stale && showStaleBanner && (
         <div
           className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-[11px] text-amber-200"
           role="status"

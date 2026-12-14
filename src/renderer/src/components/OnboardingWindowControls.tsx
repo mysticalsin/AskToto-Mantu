@@ -28,12 +28,13 @@ export function OnboardingWindowControls({
       active = false
       window.removeEventListener('resize', sync)
       window.removeEventListener('focus', sync)
-      document.documentElement.classList.remove('onboard-windowed')
+      document.documentElement.classList?.remove?.('onboard-windowed')
     }
   }, [])
 
   useEffect(() => {
-    document.documentElement.classList.toggle('onboard-windowed', windowed)
+    if (windowed) document.documentElement.classList?.add?.('onboard-windowed')
+    else document.documentElement.classList?.remove?.('onboard-windowed')
   }, [windowed])
 
   const onToggleWindowed = (): void => {
