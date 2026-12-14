@@ -26,6 +26,7 @@ import { CHAT_PLACEMENT } from '@shared/overlay-placement'
 import { resolveOverlayPresentation } from '@shared/overlay-presentation'
 import { OverlayChromePicker } from '../../components/OverlayChromePicker'
 import { OverlayOrbPicker } from '../../components/OverlayOrbPicker'
+import { StealthThemePicker } from '../../components/StealthThemePicker'
 import { overlayOpacityStatus, reportingPatch } from '../../lib/report-settings-patch'
 import type { PublicSettings, TestKeyResponse, ProfileRecoveryResult } from '@shared/ipc'
 import type { ProviderId } from '@shared/providers'
@@ -88,14 +89,10 @@ export {
 export { parseAsrCorrections, sameAsrCorrections, serializeAsrCorrections } from '../../lib/asr-corrections'
 export { METIS_FEEDBACK_EMAIL } from './feedback-email'
 
-/** Settings tabpanel scroll classes. Vertical scroll only; overflow-x must stay hidden/clip. */
 export const SETTINGS_CONTENT_SCROLL_CLASS = 'cl-content scroll-thin min-h-0 flex-1 overflow-y-auto overflow-x-hidden'
-
 const OVERFLOW_X_CLIP = new Set(['overflow-x-hidden', 'overflow-x-clip'])
 const OVERFLOW_X_ALLOW = new Set(['overflow-x-auto', 'overflow-x-scroll', 'overflow-x-visible'])
 const OVERFLOW_Y_SCROLL = new Set(['overflow-y-auto', 'overflow-y-scroll'])
-
-/** True when a Settings scroll-root class allows Y scroll and clips X (no sideways bar/pan). */
 export function settingsScrollClipsOverflowX(className: string): boolean {
   const tokens = className.trim().split(/\s+/)
   return (
@@ -189,22 +186,17 @@ export function Settings({
     setLocalNotice(nextNotice ? { tab: id, text: nextNotice } : null)
   }
   const openQuickReporter = (): void => {
-    // Always open the inline SettingsReportModal overlay from every tab (including About) so the
-    // user stays in place instead of jumping/scrolling to an embedded form in the main About flow.
     preloadSettingsReportModal()
     setQuickReportKind('bug')
   }
   const replayOnboarding = async (): Promise<void> => {
     if (replayState.busy || listeningRef.current) return
-    // A deliberately chosen, reversible action: two buttons (Cancel, Replay), Replay is the default.
     const replay = await confirmAction(navigationGuard, REPLAY_ONBOARDING_CONFIRMATION)
     if (!replay || !mountedRef.current || listeningRef.current) return
     setReplayState({ busy: true, error: null })
     try {
       const saved = await patch({ onboardingDone: false })
       if (!mountedRef.current) return
-      // Auth/managed policy can return a valid snapshot while refusing this mutation. Never replace the
-      // current Settings window unless the reply proves the gate is actually re-armed.
       if (saved.onboardingDone !== false) throw new Error('onboarding replay was not saved')
       haltAllOnboardingAudio()
       unlockOnboardingAudio()
@@ -483,6 +475,11 @@ export function Settings({
                             />
                           </>
                         ) : null}
+                        <StealthThemePicker
+                          value={settings.stealthTheme}
+                          locked={settings.managedKeys.includes('stealthTheme')}
+                          onChange={(id) => reportedPatch({ stealthTheme: id })}
+                        />
                         {isWindows ? (
                           <ToggleRow
                             label="Keep Métis above other windows"

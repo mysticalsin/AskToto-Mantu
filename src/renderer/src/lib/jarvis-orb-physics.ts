@@ -3,6 +3,19 @@ import type { JarvisOrbState } from './jarvis-orb-state'
 export const JARVIS_INNER_FLOOR_RATIO = 0.24
 export const JARVIS_HOME_MIN_RATIO = 0.28
 
+/**
+ * Calibrated additive-safe cosmic palette (electric sapphire + aurora cyan + Mantu royal violet
+ * + soft orchid + rare diamond starlight) so 800 additive points shimmer like jewels without
+ * blowing out the sphere center into a solid white smudge.
+ */
+export const JARVIS_COSMIC_PALETTE: ReadonlyArray<readonly [number, number, number]> = [
+  [0.2, 0.62, 1.0], // electric sapphire (signature Jarvis blue)
+  [0.26, 0.9, 1.0], // aurora ice cyan
+  [0.64, 0.32, 1.0], // Mantu royal violet
+  [0.94, 0.38, 0.98], // luminous orchid magenta
+  [0.95, 0.98, 1.0] // crisp diamond starlight glint
+]
+
 /** Per-particle normalized shell radii so the cloud drifts organically instead of collapsing to (0,0,0). */
 export function buildJarvisHomeRatios(pos: Float32Array, seedRadius: number): Float32Array {
   const n = Math.floor(pos.length / 3)
@@ -14,6 +27,64 @@ export function buildJarvisHomeRatios(pos: Float32Array, seedRadius: number): Fl
     ratios[i] = Math.min(1, Math.max(JARVIS_HOME_MIN_RATIO, r))
   }
   return ratios
+}
+
+/** Assigns deterministic cosmic palette indices and twinkle phases for every particle. */
+export function buildJarvisParticleColors(
+  count: number,
+  phase: Float32Array
+): { colors: Float32Array; paletteIndex: Uint8Array; twinklePhase: Float32Array } {
+  const colors = new Float32Array(count * 3)
+  const paletteIndex = new Uint8Array(count)
+  const twinklePhase = new Float32Array(count)
+  for (let i = 0; i < count; i++) {
+    const bucket = i % 20
+    // 40% sapphire, 25% cyan, 20% violet, 10% orchid, 5% diamond starlight
+    const pick = bucket < 8 ? 0 : bucket < 13 ? 1 : bucket < 17 ? 2 : bucket < 19 ? 3 : 4
+    paletteIndex[i] = pick
+    twinklePhase[i] = (phase[i] * 1.73 + i * 0.618) % (Math.PI * 2)
+    const rgb = JARVIS_COSMIC_PALETTE[pick]
+    colors[i * 3] = rgb[0] * 0.72
+    colors[i * 3 + 1] = rgb[1] * 0.72
+    colors[i * 3 + 2] = rgb[2] * 0.72
+  }
+  return { colors, paletteIndex, twinklePhase }
+}
+
+/** Updates per-vertex RGB colors with 3D front/back hemisphere depth shading and crisp diamond twinkles. */
+export function updateJarvisParticleColors(input: {
+  pos: Float32Array
+  colors: Float32Array
+  paletteIndex: Uint8Array
+  twinklePhase: Float32Array
+  count: number
+  t: number
+  currentRadius: number
+  spinY: number
+  state: JarvisOrbState
+}): void {
+  const { pos, colors, paletteIndex, twinklePhase, count, t, currentRadius, spinY, state } = input
+  const invR = 1 / Math.max(1, currentRadius)
+  const cosY = Math.cos(spinY)
+  const sinY = Math.sin(spinY)
+  const stateBoost = state === 'thinking' ? 1.16 : state === 'speaking' ? 1.1 : state === 'listening' ? 1.06 : 1.0
+
+  for (let i = 0; i < count; i++) {
+    const i3 = i * 3
+    // Approximate camera-facing depth after orbital spinY so front stars pop and back stars recede into 3D space.
+    const zRot = -pos[i3] * sinY + pos[i3 + 2] * cosY
+    const depth01 = Math.min(1, Math.max(0, zRot * invR * 0.5 + 0.5))
+    const depthShade = (0.34 + 0.56 * depth01) * stateBoost
+
+    // ~8% of stars catch a crisp brief diamond glint at any moment.
+    const wave = 0.5 + 0.5 * Math.sin(t * (2.6 + (i % 7) * 0.45) + twinklePhase[i])
+    const glint = wave > 0.91 ? ((wave - 0.91) / 0.09) * 0.55 : 0
+    const rgb = JARVIS_COSMIC_PALETTE[paletteIndex[i]]
+
+    colors[i3] = Math.min(1, rgb[0] * depthShade + glint * 0.52)
+    colors[i3 + 1] = Math.min(1, rgb[1] * depthShade + glint * 0.6)
+    colors[i3 + 2] = Math.min(1, rgb[2] * depthShade + glint * 0.68)
+  }
 }
 
 /** Advances particle positions by one dt-scaled step while preventing long-uptime singularity collapse. */
@@ -36,6 +107,7 @@ export function stepJarvisParticles(input: {
   const speedStep = currentSpeed * step
   const innerFloor = currentRadius * JARVIS_INNER_FLOOR_RATIO
   const maxRadius = currentRadius * 1.18
+  const swirl = (state === 'thinking' ? 0.00055 : state === 'listening' ? 0.00038 : 0.00024) * step
 
   for (let i = 0; i < count; i++) {
     const i3 = i * 3
@@ -55,9 +127,10 @@ export function stepJarvisParticles(input: {
       vel[i3 + 2] = 0
     }
 
-    vel[i3] += Math.sin(t * 0.05 + px) * 0.001 * speedStep
+    // Gentle 3D harmonic drift + subtle tangential equatorial galaxy swirl (zero radial collapse)
+    vel[i3] += Math.sin(t * 0.05 + px) * 0.001 * speedStep - z * swirl * 0.03
     vel[i3 + 1] += Math.cos(t * 0.06 + px * 1.3) * 0.001 * speedStep
-    vel[i3 + 2] += Math.sin(t * 0.055 + px * 0.7) * 0.001 * speedStep
+    vel[i3 + 2] += Math.sin(t * 0.055 + px * 0.7) * 0.001 * speedStep + x * swirl * 0.03
     vel[i3] += Math.sin(t * 0.02 + px * 2.1 + y * 0.1) * 0.0008 * speedStep
     vel[i3 + 1] += Math.cos(t * 0.025 + px * 1.7 + z * 0.1) * 0.0008 * speedStep
     vel[i3 + 2] += Math.sin(t * 0.022 + px * 0.9 + x * 0.1) * 0.0008 * speedStep

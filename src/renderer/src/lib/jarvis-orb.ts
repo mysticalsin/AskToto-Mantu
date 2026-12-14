@@ -17,6 +17,7 @@ import {
   Color,
   DataTexture,
   LineBasicMaterial,
+  LinearFilter,
   LineSegments,
   PerspectiveCamera,
   Points,
@@ -52,12 +53,23 @@ export function jarvisDampFactor(factor: number, step: number): number {
 }
 import { JARVIS_ORB_STATES, isJarvisOrbState, resolveJarvisOrbState, type JarvisOrbState } from './jarvis-orb-state'
 import {
+  JARVIS_COSMIC_PALETTE,
   JARVIS_HOME_MIN_RATIO,
   JARVIS_INNER_FLOOR_RATIO,
   buildJarvisHomeRatios,
-  stepJarvisParticles
+  buildJarvisParticleColors,
+  stepJarvisParticles,
+  updateJarvisParticleColors
 } from './jarvis-orb-physics'
-export { JARVIS_HOME_MIN_RATIO, JARVIS_INNER_FLOOR_RATIO, buildJarvisHomeRatios, stepJarvisParticles }
+export {
+  JARVIS_COSMIC_PALETTE,
+  JARVIS_HOME_MIN_RATIO,
+  JARVIS_INNER_FLOOR_RATIO,
+  buildJarvisHomeRatios,
+  buildJarvisParticleColors,
+  stepJarvisParticles,
+  updateJarvisParticleColors
+}
 import { createFrameLoop, isUltraLowSpecOrbHardware, jarvisLoopFps } from './decorative-frame-loop'
 import { subscribeDevicePixelRatio } from './orb-backing'
 import { createOrbLoopController } from './orb-motion'
@@ -199,7 +211,7 @@ export function hostCssSize(canvas: HTMLCanvasElement): number {
   return JARVIS_HOST_PX
 }
 
-/** Soft disc so Points are not square pixels. DataTexture, not a canvas-backed three texture. */
+/** Crisp pinpoint starlight sprite (hot jewel core + tight cosmic aura + faint 4-point glint). */
 export function createJarvisPointSprite(): DataTexture {
   const s = 64
   const data = new Uint8Array(s * s * 4)
@@ -207,17 +219,32 @@ export function createJarvisPointSprite(): DataTexture {
   const r = s / 2
   for (let y = 0; y < s; y++) {
     for (let x = 0; x < s; x++) {
-      const d = Math.hypot(x - cx, y - cx) / r
-      const t = Math.max(0, 1 - d)
+      const dx = (x - cx) / r
+      const dy = (y - cx) / r
+      const d = Math.hypot(dx, dy)
       const i = (y * s + x) * 4
-      const a = Math.round(t * t * 255)
+      if (d >= 1) {
+        data[i] = 255
+        data[i + 1] = 255
+        data[i + 2] = 255
+        data[i + 3] = 0
+        continue
+      }
+      const edge = 1 - d
+      const core = Math.exp(-d * d * 10.5)
+      const aura = Math.exp(-d * 3.5) * edge * edge * 0.46
+      const intensity = Math.min(1, core + aura)
       data[i] = 255
       data[i + 1] = 255
       data[i + 2] = 255
-      data[i + 3] = a
+      data[i + 3] = Math.round(intensity * 255)
     }
   }
   const tex = new DataTexture(data, s, s, RGBAFormat)
+  // DataTexture defaults to NearestFilter (blocky square pixels); LinearFilter makes every star silky subpixel-smooth.
+  tex.minFilter = LinearFilter
+  tex.magFilter = LinearFilter
+  tex.generateMipmaps = false
   tex.needsUpdate = true
   return tex
 }
@@ -293,18 +320,21 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
   const N = jarvisParticleCountForHost(hostPx)
   const { pos, phase } = seedJarvisCloud(N, JARVIS_CLOUD_SEED_RADIUS)
   const homeRatios = buildJarvisHomeRatios(pos, JARVIS_CLOUD_SEED_RADIUS)
+  const { colors, paletteIndex, twinklePhase } = buildJarvisParticleColors(N, phase)
   const vel = new Float32Array(N * 3)
   const attenuate = jarvisSizeAttenuationForHost(hostPx)
   const pointSprite = createJarvisPointSprite()
 
   const geo = new BufferGeometry()
   geo.setAttribute('position', new BufferAttribute(pos, 3))
+  geo.setAttribute('color', new BufferAttribute(colors, 3))
   const mat = new PointsMaterial({
-    color: JARVIS_ORB_COLOR,
-    size: jarvisPointSizeForHost(0.4, hostPx),
+    color: 0xffffff,
+    vertexColors: true,
+    size: jarvisPointSizeForHost(0.38, hostPx),
     map: pointSprite,
     transparent: true,
-    opacity: hostPx <= JARVIS_PILL_HOST_PX ? 0.82 : 0.6,
+    opacity: hostPx <= JARVIS_PILL_HOST_PX ? 0.76 : 0.58,
     sizeAttenuation: attenuate,
     blending: AdditiveBlending,
     depthWrite: false
@@ -467,6 +497,8 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
 
     const p = geo.getAttribute('position')
     const a = p.array as Float32Array
+    const cAttr = geo.getAttribute('color')
+    const ca = cAttr.array as Float32Array
     stepJarvisParticles({
       pos: a,
       vel,
@@ -482,12 +514,25 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
       bass,
       mid
     })
+    updateJarvisParticleColors({
+      pos: a,
+      colors: ca,
+      paletteIndex,
+      twinklePhase,
+      count: N,
+      t,
+      currentRadius,
+      spinY,
+      state
+    })
     p.needsUpdate = true
+    cAttr.needsUpdate = true
 
     const lp = lineGeo.getAttribute('position')
     const la = lp.array
     let connectionCount = 0
-    if (lineAmount > 0.01) {
+    const effectiveLineAmount = Math.max(lineAmount, 0.16)
+    if (effectiveLineAmount > 0.01) {
       let lineCount = 0
       const maxDist = lineDistance * (1 + bass * 0.5)
       const maxDistSq = maxDist * maxDist
@@ -517,14 +562,14 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
       }
       lineGeo.setDrawRange(0, lineCount * 2)
       lp.needsUpdate = true
-      lineMat.opacity = lineAmount * (hostPx <= JARVIS_PILL_HOST_PX ? 0.2 : 0.12)
+      lineMat.opacity = effectiveLineAmount * (hostPx <= JARVIS_PILL_HOST_PX ? 0.22 : 0.13)
       connectionCount = Math.min(lineCount, 500)
     } else {
       lineGeo.setDrawRange(0, 0)
     }
 
     if (connectionCount > 0 && (electronSpawnRate > 0.005 || state === 'idle' || state === 'listening')) {
-      const cooldown = state === 'thinking' ? 0.55 : 1.15
+      const cooldown = state === 'thinking' ? 0.5 : 1.05
       if (activeElectrons.length < JARVIS_ELECTRON_COUNT && t - lastElectronSpawn > cooldown) {
         const ci = Math.floor(Math.random() * connectionCount) * 6
         activeElectrons.push({
@@ -564,13 +609,12 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
     electrons.rotation.z = spinZ
     electrons.position.z = cloudZ
 
-    mat.opacity = currentBright + bass * 0.08
-    mat.size = jarvisPointSizeForHost(currentSize + bass * 0.05, hostPx)
-    electronMat.size = jarvisPointSizeForHost(0.8, hostPx)
+    mat.opacity = Math.min(0.86, currentBright * 0.94 + bass * 0.08)
+    mat.size = jarvisPointSizeForHost(currentSize * 1.06 + bass * 0.05, hostPx)
+    electronMat.size = jarvisPointSizeForHost(1.05, hostPx)
 
     const colorAlpha = jarvisLerpAlpha(0.015, step)
     const targetColor = state === 'thinking' ? COLOR_THINKING : state === 'speaking' ? COLOR_SPEAKING : COLOR_IDLE
-    mat.color.lerp(targetColor, colorAlpha)
     lineMat.color.lerp(targetColor, colorAlpha)
 
     const drift = hostPx <= JARVIS_PILL_HOST_PX ? 0.35 : 1

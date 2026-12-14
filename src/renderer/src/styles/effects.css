@@ -3,7 +3,7 @@
    only the outline is colored; the input/buttons inside stay untouched. pointer-events:none so it
    never intercepts clicks. */
 @property --rainbow-angle {
-  syntax: '<angle>';
+  syntax: "<angle>";
   initial-value: 0deg;
   inherits: false;
 }
@@ -16,7 +16,7 @@
   position: relative;
 }
 .rainbow-ring::before {
-  content: '';
+  content: "";
   position: absolute;
   inset: 0;
   border-radius: inherit;
@@ -61,17 +61,7 @@
   background-image:
     linear-gradient(var(--glass-fill), var(--glass-fill)),
     linear-gradient(var(--glass-scrim-bar), var(--glass-scrim-bar)),
-    conic-gradient(
-      from var(--rainbow-angle),
-      #ff3b30,
-      #ff9500,
-      #34c759,
-      #32ade6,
-      #007aff,
-      #af52de,
-      #ff2d55,
-      #ff3b30
-    );
+    conic-gradient(from var(--rainbow-angle), #ff3b30, #ff9500, #34c759, #32ade6, #007aff, #af52de, #ff2d55, #ff3b30);
   background-origin: padding-box, padding-box, border-box;
   background-clip: padding-box, padding-box, border-box;
   animation: cl-rainbow-spin 2.6s linear infinite;
@@ -104,7 +94,7 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 .aw-hidden-rainbow::before {
-  content: '';
+  content: "";
   position: absolute;
   inset: 0;
   border-radius: inherit;
@@ -139,6 +129,104 @@
      between visibly different values are gone. Pinned by stealth-glow.mqa272.test.ts. */
   animation: aw-hidden-breathe 4.2s step-end infinite;
 }
+/* Festive Christmas hidden-mode glow: crimson holly red, emerald pine green, warm champagne gold,
+   and frost-white fairy-lights rim + warm holiday outer halo (same GPU-cheap step-end breathe). */
+:root[data-stealth-theme="christmas"] .aw-hidden-rainbow {
+  box-shadow:
+    0 0 0 1.5px rgba(250, 204, 21, 0.72),
+    0 0 12px 0 rgba(220, 38, 38, 0.85),
+    0 0 20px 2px rgba(22, 163, 74, 0.65),
+    0 0 26px 4px rgba(250, 204, 21, 0.48),
+    0 0 30px 6px rgba(239, 68, 68, 0.36),
+    inset 0 1px 0 rgba(254, 249, 195, 0.14);
+}
+:root[data-stealth-theme="christmas"] .aw-hidden-rainbow::before {
+  background: conic-gradient(
+    from var(--rainbow-angle),
+    var(--color-xmas-red) 0deg,
+    var(--color-xmas-gold) 30deg,
+    var(--color-xmas-green) 60deg,
+    var(--color-xmas-frost) 90deg,
+    var(--color-xmas-ruby) 120deg,
+    var(--color-xmas-pine) 150deg,
+    var(--color-xmas-amber) 180deg,
+    var(--color-xmas-red) 210deg,
+    var(--color-xmas-emerald) 240deg,
+    var(--color-xmas-warm) 270deg,
+    var(--color-xmas-crimson) 300deg,
+    var(--color-xmas-green) 330deg,
+    var(--color-xmas-red) 360deg
+  );
+  filter: saturate(1.3);
+}
+:root[data-stealth-theme="christmas"] .overlay-peek--stealth .overlay-peek__grip > span {
+  background: linear-gradient(
+    90deg,
+    var(--color-xmas-red),
+    var(--color-xmas-gold),
+    var(--color-xmas-green),
+    var(--color-xmas-ruby)
+  );
+}
+.stealth-theme-diagram {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 52px;
+  width: 100%;
+  border-radius: 10px;
+  background: radial-gradient(circle at 50% 25%, rgba(127, 0, 218, 0.16), rgba(8, 6, 18, 0.9));
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  overflow: hidden;
+}
+.stealth-theme-diagram--christmas {
+  background: radial-gradient(circle at 50% 25%, rgba(220, 38, 38, 0.16), rgba(10, 20, 14, 0.92));
+}
+.stealth-theme-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 74%;
+  height: 18px;
+  border-radius: 999px;
+  background: rgba(17, 11, 31, 0.92);
+}
+.stealth-theme-bar--aurora {
+  border: 1.5px solid rgba(175, 82, 222, 0.85);
+  box-shadow:
+    0 0 10px rgba(175, 82, 222, 0.72),
+    0 0 16px rgba(50, 173, 230, 0.45);
+}
+.stealth-theme-bar--christmas {
+  border: 1.5px solid rgba(250, 204, 21, 0.85);
+  box-shadow:
+    0 0 10px rgba(220, 38, 38, 0.78),
+    0 0 16px rgba(22, 163, 74, 0.62);
+}
+.stealth-theme-lights {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.stealth-theme-bulb {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+.stealth-theme-bulb--red {
+  background: var(--color-xmas-ruby);
+  box-shadow: 0 0 6px var(--color-xmas-ruby);
+}
+.stealth-theme-bulb--gold {
+  background: var(--color-xmas-gold);
+  box-shadow: 0 0 6px var(--color-xmas-gold);
+}
+.stealth-theme-bulb--green {
+  background: var(--color-xmas-emerald);
+  box-shadow: 0 0 6px var(--color-xmas-emerald);
+}
 @keyframes aw-hidden-breathe {
   0% {
     opacity: 0.82;
@@ -156,7 +244,7 @@
     opacity: 0.8301;
   }
   10.4167% {
-    opacity: 0.8360;
+    opacity: 0.836;
   }
   12.5% {
     opacity: 0.8432;
@@ -177,7 +265,7 @@
     opacity: 0.8971;
   }
   25% {
-    opacity: 0.9100;
+    opacity: 0.91;
   }
   27.0833% {
     opacity: 0.9229;
@@ -198,7 +286,7 @@
     opacity: 0.9768;
   }
   39.5833% {
-    opacity: 0.9840;
+    opacity: 0.984;
   }
   41.6667% {
     opacity: 0.9899;
@@ -228,7 +316,7 @@
     opacity: 0.9899;
   }
   60.4167% {
-    opacity: 0.9840;
+    opacity: 0.984;
   }
   62.5% {
     opacity: 0.9768;
@@ -249,7 +337,7 @@
     opacity: 0.9229;
   }
   75% {
-    opacity: 0.9100;
+    opacity: 0.91;
   }
   77.0833% {
     opacity: 0.8971;
@@ -270,7 +358,7 @@
     opacity: 0.8432;
   }
   89.5833% {
-    opacity: 0.8360;
+    opacity: 0.836;
   }
   91.6667% {
     opacity: 0.8301;
@@ -342,7 +430,7 @@ html.metis-onboarding-settled .onboard-kinetic-grid {
   }
 }
 .demo-cursor-press::after {
-  content: '';
+  content: "";
   position: absolute;
   inset: -6px;
   border-radius: 50%;
