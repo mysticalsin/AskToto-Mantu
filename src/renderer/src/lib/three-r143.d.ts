@@ -5,6 +5,7 @@
 
 declare module 'three' {
   export const AdditiveBlending: number
+  export const LinearFilter: number
   export const VSMShadowMap: number
   export const RGBAFormat: number
 
@@ -139,6 +140,9 @@ declare module 'three' {
 
   export class DataTexture {
     needsUpdate: boolean
+    minFilter: number
+    magFilter: number
+    generateMipmaps: boolean
     constructor(data: ArrayLike<number>, width: number, height: number, format?: number)
     dispose(): void
   }

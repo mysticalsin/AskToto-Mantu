@@ -1138,10 +1138,7 @@ export const BaseSettingsSchema = z.object({
    *  instead of a cold capture round trip. On-device only: nothing extra is sent to the cloud; Private View,
    *  screen-recording permission, lock/sleep, battery-saver, CPU guards, and the Settings toggle gate it. */
   backgroundScreenContext: z.boolean().default(true),
-  // How see-through the overlay's glass background is. A multiplier on the default glass alpha values
-  // (see --glass-fill etc. in styles.css) — 1 = today's default look, lower = more transparent (see more
-  // of what's behind), higher = more opaque/solid (easier to read over a busy desktop). Values above 1
-  // simply saturate at fully opaque for the most solid backgrounds; nothing errors or clips oddly.
+  // Glass alpha multiplier (1 = default, lower = more see-through, higher = more opaque).
   overlayOpacity: z.number().min(0.3).max(1.5).default(1),
   // Auto-hide: on (default), the top-center overlay collapses to a slim peek strip at the top edge until hover or a
   // forced event (recording, live suggestion, error toast). Reveal/collapse only resize the always-on-top window
@@ -1151,6 +1148,8 @@ export const BaseSettingsSchema = z.object({
   overlayLayout: z.enum(['hide', 'island', 'bar']).default('hide'),
   /** Bar rest look. Hide/Island ignore this. Default Circle is the Jakub thinking-orb. */
   overlayOrbStyle: z.enum(['bar', 'jakub', 'obsidian', 'glass']).default('jakub'),
+  /** Hidden-mode ("Hide from screen sharing") overlay glow theme: default aurora or festive Christmas lights. */
+  stealthTheme: z.enum(['aurora', 'christmas']).default('aurora'),
   /** Physical location is separate from the overlay chrome. Legacy profiles stay top-center. */
   overlayPlacement: z.enum(['top-center', 'right-edge']).default('top-center'),
   showOnDisplay: showOnDisplaySchema, // "Show Métis on": null = where the pointer is, else the picked display
@@ -1614,6 +1613,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoHideOverlay: true,
   overlayLayout: 'hide',
   overlayOrbStyle: 'jakub',
+  stealthTheme: 'aurora',
   overlayPlacement: 'top-center',
   showOnDisplay: null,
   overlayRightEdgeYByDisplay: {},

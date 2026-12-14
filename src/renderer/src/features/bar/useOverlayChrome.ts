@@ -145,6 +145,10 @@ export function useOverlayChrome(deps: OverlayChromeInput) {
   const rightEdgeReaderScroll: RightEdgeReaderScrollMemory = useRef({})
   const rightEdgeCopy = rightEdgeStrings()
   const overlayOrbStyle = parseOverlayOrbStyle(settings?.overlayOrbStyle)
+  const stealthTheme = settings?.stealthTheme === 'christmas' ? 'christmas' : 'aurora'
+  useEffect(() => {
+    if (typeof document !== 'undefined') document.documentElement.dataset.stealthTheme = stealthTheme
+  }, [stealthTheme])
   const canMinimize = overlayAllowsMinimize(overlayLayout)
   const showBarOrb = overlayShowsBarOrb(overlayLayout, minimized)
   const autoHideSetting = overlayUsesHover(overlayLayout)

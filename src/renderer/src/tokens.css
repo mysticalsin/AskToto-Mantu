@@ -4,8 +4,8 @@
    .metis-pass) and the widget-local colour variables live here too so no other file defines one. */
 
 @theme {
-  --font-ui: 'Geist', -apple-system, system-ui, sans-serif;
-  --font-body: 'InterVar', -apple-system, system-ui, sans-serif;
+  --font-ui: "Geist", -apple-system, system-ui, sans-serif;
+  --font-body: "InterVar", -apple-system, system-ui, sans-serif;
   /* Mantu brand purple (Bright Purple #7F00DA / Primary Purple #6600AE). No yellow. */
   --color-accent: #7f00da;
   --color-accent-2: #a64dff; /* brighter purple — active toolbar icons, input cursor, chevron */
@@ -14,13 +14,13 @@
      (same hue family as --color-focus, which the codebase already documents as AA-clear). */
   --color-accent-text: #b388f0;
   --color-accent-soft: rgba(127, 0, 218, 0.18);
-  --color-accent-glow: rgba(127, 0, 218, 0.30);
+  --color-accent-glow: rgba(127, 0, 218, 0.3);
   --color-cyan: #22d3ee; /* Start-listening idle state — a distinct, inviting color from the muted toolbar default */
   /* Bright text — pops on the more-transparent glass (Tony: "text can be very bright"). */
   --color-ink: rgba(255, 255, 255, 1);
   --color-ink-2: rgba(255, 255, 255, 0.86);
   --color-ink-3: rgba(255, 255, 255, 0.74); /* ≥4.5:1 on the frosted glass (WCAG AA) */
-  --color-hair: rgba(255, 255, 255, 0.10);
+  --color-hair: rgba(255, 255, 255, 0.1);
   --color-hair-soft: rgba(255, 255, 255, 0.06);
   --color-hair-strong: rgba(255, 255, 255, 0.16);
   --color-rim-light: rgba(255, 255, 255, 0.08);
@@ -37,6 +37,20 @@
      so light ink reads over any desktop. */
   --color-coach-surface-top: #15052b;
   --color-coach-surface-bottom: #0c0319;
+  /* Festive Christmas hidden-mode lights palette + deep obsidian space orb stops. */
+  --color-xmas-red: #dc2626;
+  --color-xmas-ruby: #ef4444;
+  --color-xmas-crimson: #b91c1c;
+  --color-xmas-green: #16a34a;
+  --color-xmas-pine: #15803d;
+  --color-xmas-emerald: #22c55e;
+  --color-xmas-gold: #facc15;
+  --color-xmas-amber: #f59e0b;
+  --color-xmas-frost: #fef9c3;
+  --color-xmas-warm: #fef08a;
+  --color-orb-space-1: #0d1226;
+  --color-orb-space-2: #060711;
+  --color-orb-space-3: #030306;
 
   /* Glass surfaces — neutral dark gray with a faint Mantu-purple undertone (desaturated so the bar reads
      clearly over any desktop), still translucent but opaque enough to stay legible. Accents stay purple.
@@ -73,10 +87,10 @@
   --space-6: 24px;
 
   /* Radius — concentric ladder: outer > card > control > pill */
-  --radius-outer: 16px;   /* floating widget / window chrome */
+  --radius-outer: 16px; /* floating widget / window chrome */
   --radius-sm: 8px;
   --radius-md: 10px;
-  --radius-lg: 14px;      /* cards — always inner to radius-outer */
+  --radius-lg: 14px; /* cards — always inner to radius-outer */
   --radius-xl: 18px;
   --radius-pill: 9999px;
   --radius-control: 10px; /* inputs, chips */
@@ -365,7 +379,7 @@
      budget Windows/Mac laptops stay fast and cool without sacrificing legibility.
    - [data-quality-tier="luxury"] (8+ cores / high-DPI 4K & Retina): crisp subpixel specular top-edge highlight,
      richer 185% glass refraction, and optical 4K legibility. */
-:root[data-quality-tier='low'] {
+:root[data-quality-tier="low"] {
   --blur-bar: 12px;
   --blur-panel: 14px;
   --blur-bar-listening: 10px;
@@ -376,13 +390,15 @@
   --glass-fill-strong: rgb(24 9 46 / calc(0.92 * var(--overlay-opacity-scale)));
 }
 
-:root[data-quality-tier='luxury'] {
+:root[data-quality-tier="luxury"] {
   --blur-bar: 38px;
   --blur-panel: 46px;
   --blur-saturate: 185%;
   --color-rim-light: rgba(255, 255, 255, 0.24);
-  --shadow-bar: 0 2px 4px rgba(0, 0, 0, 0.42), inset 0 0.5px 0 var(--color-rim-light), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  --shadow-panel: 0 2px 4px rgba(0, 0, 0, 0.46), inset 0 0.5px 0 var(--color-rim-light), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --shadow-bar:
+    0 2px 4px rgba(0, 0, 0, 0.42), inset 0 0.5px 0 var(--color-rim-light), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --shadow-panel:
+    0 2px 4px rgba(0, 0, 0, 0.46), inset 0 0.5px 0 var(--color-rim-light), inset 0 1px 0 rgba(255, 255, 255, 0.07);
   --shadow-sheet: 0 2px 4px rgba(0, 0, 0, 0.48), inset 0 0.5px 0 var(--color-rim-light);
   text-rendering: optimizeLegibility;
   font-optical-sizing: auto;
