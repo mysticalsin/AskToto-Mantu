@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { readAppCss } from '../../../../scripts/lib/read-app-css.mjs'
 import { describe, expect, it } from 'vitest'
 import {
+  buildJarvisHomeRatios,
   hostCssSize,
   JARVIS_CAMERA_Z,
   JARVIS_ELECTRON_COUNT,
@@ -16,6 +17,7 @@ import {
   JARVIS_STATE_TARGET,
   jarvisCameraZForHost,
   jarvisCloudFillsHost,
+  jarvisFrameDt,
   jarvisLineStepForCount,
   jarvisParticleCountForHost,
   jarvisPixelRatio,
@@ -24,7 +26,8 @@ import {
   jarvisStateRadiusForHost,
   jarvisVisibleHalfHeight,
   resolveJarvisOrbState,
-  seedJarvisCloud
+  seedJarvisCloud,
+  stepJarvisParticles
 } from './jarvis-orb'
 
 const engine = readFileSync(join(__dirname, './jarvis-orb.ts'), 'utf8')
@@ -201,5 +204,56 @@ describe('Jarvis animates in every state (round-7 QA) and pauses while the overl
 
   it('re-fits the renderer pixel ratio when the window moves between displays', () => {
     expect(engine).toMatch(/subscribeDevicePixelRatio\(\(\) => onHostResize\(\)\)/)
+  })
+
+  it('never collapses into a center singularity over 20,000 frames or overnight sleep jumps and remounts on WebGL restore', () => {
+    const N = 200
+    const R = 28
+    const { pos, phase } = seedJarvisCloud(N, 25)
+    const homeRatios = buildJarvisHomeRatios(pos, 25)
+    const vel = new Float32Array(N * 3)
+
+    // Inject a corrupted coordinate to prove NaN self-healing too
+    pos[0] = Number.NaN
+
+    // Simulate 20,000 frames (~5.5 min at 60fps; old gravity sink collapsed in ~12s) plus a 10h sleep dt clamp
+    expect(jarvisFrameDt(36_000, 10)).toBeLessThanOrEqual(0.05)
+    let t = 0
+    for (let f = 0; f < 20_000; f++) {
+      t += 1 / 60
+      stepJarvisParticles({
+        pos,
+        vel,
+        phase,
+        homeRatios,
+        count: N,
+        t,
+        step: 1,
+        velDamp: 0.99,
+        currentRadius: R,
+        currentSpeed: 1,
+        state: 'idle',
+        bass: 0,
+        mid: 0
+      })
+    }
+
+    let sumR = 0
+    let coreClumped = 0
+    for (let i = 0; i < N; i++) {
+      const i3 = i * 3
+      expect(Number.isFinite(pos[i3])).toBe(true)
+      expect(Number.isFinite(pos[i3 + 1])).toBe(true)
+      expect(Number.isFinite(pos[i3 + 2])).toBe(true)
+      const r = Math.hypot(pos[i3], pos[i3 + 1], pos[i3 + 2])
+      sumR += r
+      if (r < R * 0.22) coreClumped++
+    }
+    const meanR = sumR / N
+    expect(meanR).toBeGreaterThan(R * 0.55)
+    expect(meanR).toBeLessThan(R * 0.95)
+    expect(coreClumped / N).toBeLessThan(0.05)
+    expect(orb).toMatch(/onContextRestored/)
+    expect(engine).toMatch(/pointSprite\.needsUpdate = true/)
   })
 })

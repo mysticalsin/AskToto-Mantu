@@ -51,6 +51,13 @@ export function jarvisDampFactor(factor: number, step: number): number {
   return Math.pow(factor, step)
 }
 import { JARVIS_ORB_STATES, isJarvisOrbState, resolveJarvisOrbState, type JarvisOrbState } from './jarvis-orb-state'
+import {
+  JARVIS_HOME_MIN_RATIO,
+  JARVIS_INNER_FLOOR_RATIO,
+  buildJarvisHomeRatios,
+  stepJarvisParticles
+} from './jarvis-orb-physics'
+export { JARVIS_HOME_MIN_RATIO, JARVIS_INNER_FLOOR_RATIO, buildJarvisHomeRatios, stepJarvisParticles }
 import { createFrameLoop, isUltraLowSpecOrbHardware, jarvisLoopFps } from './decorative-frame-loop'
 import { subscribeDevicePixelRatio } from './orb-backing'
 import { createOrbLoopController } from './orb-motion'
@@ -231,6 +238,8 @@ export interface JarvisOrbOptions {
   state?: JarvisOrbState
   /** Visible CSS host. The 41 pill passes this so a 0×0 first layout cannot mis-fit. */
   hostPx?: number
+  /** Invoked when a lost WebGL context is restored (e.g. after macOS sleep/wake) so the host can remount cleanly. */
+  onContextRestored?: () => void
 }
 
 interface Electron {
@@ -283,6 +292,7 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
 
   const N = jarvisParticleCountForHost(hostPx)
   const { pos, phase } = seedJarvisCloud(N, JARVIS_CLOUD_SEED_RADIUS)
+  const homeRatios = buildJarvisHomeRatios(pos, JARVIS_CLOUD_SEED_RADIUS)
   const vel = new Float32Array(N * 3)
   const attenuate = jarvisSizeAttenuationForHost(hostPx)
   const pointSprite = createJarvisPointSprite()
@@ -387,8 +397,14 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
   }
   applyTargets()
 
+  const TAU = Math.PI * 2
   const paint = (): void => {
     if (disposed || contextLost) return
+    if (renderer.getContext()?.isContextLost?.()) {
+      contextLost = true
+      loop.stop()
+      return
+    }
     const clockAt = clock.getElapsedTime()
     const rawDt = jarvisFrameDt(clockAt, lastClockAt)
     lastClockAt = clockAt
@@ -410,15 +426,14 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
       lastState = state
     }
     transitionEnergy *= jarvisDampFactor(0.985, step)
-    // Continuous graceful orbital rotation + state-reactive burst
     const idleSpin = (state === 'thinking' ? 0.0085 : state === 'listening' ? 0.0055 : 0.0032) * step
-    spinY += idleSpin
-    spinX += Math.sin(t * 0.45) * 0.0012 * step
-    spinZ += Math.cos(t * 0.32) * 0.0008 * step
+    spinY = (spinY + idleSpin) % TAU
+    spinX = (spinX + Math.sin(t * 0.45) * 0.0012 * step) % TAU
+    spinZ = (spinZ + Math.cos(t * 0.32) * 0.0008 * step) % TAU
     if (transitionEnergy > 0.05) {
-      spinX += transitionEnergy * 0.012 * Math.sin(t * 1.7) * step
-      spinY += transitionEnergy * 0.015 * step
-      spinZ += transitionEnergy * 0.008 * Math.cos(t * 1.3) * step
+      spinX = (spinX + transitionEnergy * 0.012 * Math.sin(t * 1.7) * step) % TAU
+      spinY = (spinY + transitionEnergy * 0.015 * step) % TAU
+      spinZ = (spinZ + transitionEnergy * 0.008 * Math.cos(t * 1.3) * step) % TAU
     }
 
     bass = 0
@@ -451,49 +466,22 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
     lines.position.z = cloudZ
 
     const p = geo.getAttribute('position')
-    const a = p.array
-    const velDamp = jarvisDampFactor(0.992, step)
-    const speedStep = currentSpeed * step
-
-    for (let i = 0; i < N; i++) {
-      const i3 = i * 3
-      const x = a[i3]
-      const y = a[i3 + 1]
-      const z = a[i3 + 2]
-      const px = phase[i]
-
-      vel[i3] += Math.sin(t * 0.05 + px) * 0.001 * speedStep
-      vel[i3 + 1] += Math.cos(t * 0.06 + px * 1.3) * 0.001 * speedStep
-      vel[i3 + 2] += Math.sin(t * 0.055 + px * 0.7) * 0.001 * speedStep
-      vel[i3] += Math.sin(t * 0.02 + px * 2.1 + y * 0.1) * 0.0008 * speedStep
-      vel[i3 + 1] += Math.cos(t * 0.025 + px * 1.7 + z * 0.1) * 0.0008 * speedStep
-      vel[i3 + 2] += Math.sin(t * 0.022 + px * 0.9 + x * 0.1) * 0.0008 * speedStep
-
-      const dist = Math.sqrt(x * x + y * y + z * z) || 0.01
-      const pull = (Math.max(0, dist - currentRadius) * 0.002 + 0.0003) * step
-      vel[i3] -= (x / dist) * pull
-      vel[i3 + 1] -= (y / dist) * pull
-      vel[i3 + 2] -= (z / dist) * pull
-
-      if (bass > 0.05) {
-        const bassPush = bass * 0.02 * step
-        vel[i3] += (x / dist) * bassPush
-        vel[i3 + 1] += (y / dist) * bassPush
-        vel[i3 + 2] += (z / dist) * bassPush
-      }
-      if (state === 'speaking' && mid > 0.1) {
-        const pulse = Math.sin(t * 8 + px) * mid * 0.012 * step
-        vel[i3] += (x / dist) * pulse
-        vel[i3 + 1] += (y / dist) * pulse
-      }
-
-      vel[i3] *= velDamp
-      vel[i3 + 1] *= velDamp
-      vel[i3 + 2] *= velDamp
-      a[i3] += vel[i3] * step
-      a[i3 + 1] += vel[i3 + 1] * step
-      a[i3 + 2] += vel[i3 + 2] * step
-    }
+    const a = p.array as Float32Array
+    stepJarvisParticles({
+      pos: a,
+      vel,
+      phase,
+      homeRatios,
+      count: N,
+      t,
+      step,
+      velDamp: jarvisDampFactor(0.99, step),
+      currentRadius,
+      currentSpeed,
+      state,
+      bass,
+      mid
+    })
     p.needsUpdate = true
 
     const lp = lineGeo.getAttribute('position')
@@ -650,6 +638,14 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
     if (disposed) return
     contextLost = false
     lastClockAt = null
+    pointSprite.needsUpdate = true
+    geo.getAttribute('position').needsUpdate = true
+    lineGeo.getAttribute('position').needsUpdate = true
+    electronGeo.getAttribute('position').needsUpdate = true
+    if (opts.onContextRestored) {
+      opts.onContextRestored()
+      return
+    }
     hostPx = fit()
     paint()
     syncMotion()

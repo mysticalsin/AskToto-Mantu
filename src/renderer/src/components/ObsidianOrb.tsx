@@ -68,7 +68,12 @@ export function ObsidianOrb({
       const handle = createOrb(target, {
         reducedMotion: still,
         state: latestStateRef.current,
-        hostPx: BAR_PILL_VISIBLE_PX
+        hostPx: BAR_PILL_VISIBLE_PX,
+        onContextRestored: () => {
+          if (cancelled) return
+          held = null
+          mountOrb(prefersReducedMotion())
+        }
       })
       handleRef.current = handle
       held = still
