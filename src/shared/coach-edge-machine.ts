@@ -36,6 +36,7 @@ export interface CoachEdgeMachineState {
 export type CoachEdgeMachineEvent =
   | { type: 'view'; view: CoachEdgeView | null }
   | { type: 'pointer-enter' }
+  | { type: 'explicit-open' }
   | { type: 'pointer-leave' }
   | { type: 'focus-in' }
   | { type: 'focus-out' }
@@ -188,6 +189,10 @@ export function coachEdgeMachineStep(state: CoachEdgeMachineState, event: CoachE
       const effects: CoachEdgeEffect[] = state.graceActive ? [{ type: 'cancel-grace' }] : []
       return applyPhase({ ...state, hovered: true, graceActive: false, folded: false }, effects)
     }
+    case 'explicit-open': {
+      const effects: CoachEdgeEffect[] = state.graceActive ? [{ type: 'cancel-grace' }] : []
+      return applyPhase({ ...state, hovered: true, locked: true, graceActive: false, folded: false }, effects)
+    }
     case 'fold': {
       const effects: CoachEdgeEffect[] = []
       if (state.graceActive) effects.push({ type: 'cancel-grace' })
@@ -262,7 +267,8 @@ export function coachEdgeMachineStep(state: CoachEdgeMachineState, event: CoachE
         ...state,
         view: event.view,
         ...(event.view.listening ? { localToolActive: false } : {}),
-        ...(explicitToolRequest || explicitOpenRequest ? { folded: false } : {})
+        ...(explicitToolRequest || explicitOpenRequest ? { folded: false } : {}),
+        ...(explicitOpenRequest ? { locked: true } : {})
       }
       if ((!next.folded && coachRevealTrigger(state.view, event.view)) || explicitOpenRequest) {
         next = { ...next, firstOpenActive: true }

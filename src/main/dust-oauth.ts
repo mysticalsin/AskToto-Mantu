@@ -135,7 +135,7 @@ export function cancelDustDeviceLogin(): void {
 }
 
 /** Step 1: ask WorkOS for a device code and open the consent page in the user's default browser. */
-export async function beginDustDeviceLogin(): Promise<DustDeviceLoginStart> {
+export async function beginDustDeviceLogin(opts?: { beforeOpenExternal?: () => void }): Promise<DustDeviceLoginStart> {
   try {
     const attempt = ++beginEpoch
     const res = await fetch(`https://${WORKOS_DOMAIN}/user_management/authorize/device`, {
@@ -155,7 +155,8 @@ export async function beginDustDeviceLogin(): Promise<DustDeviceLoginStart> {
     }
     // The only side effect of this step. A begin the renderer dropped, or one a newer begin replaced, stops here.
     if (attempt !== beginEpoch) return { ok: false, error: 'Dust sign-in was canceled.' }
-    await shell.openExternal(data.verification_uri_complete)
+    opts?.beforeOpenExternal?.()
+    await shell.openExternal(data.verification_uri_complete, { activate: true })
     return {
       ok: true,
       deviceCode: data.device_code,

@@ -297,7 +297,7 @@ async function withClient<T>(
   // MCP SDK statically imported (NOT `await import()`): the main process is bytecode-compiled and dynamic
   // import throws "A dynamic import callback was not specified" under bytecode, which broke every BidStack
   // action. The SDK ships a CJS build (dist/cjs), so the static import is bytecode-safe.
-  const client = new Client({ name: 'asktoto', version: '1.0.0' }, { capabilities: {} })
+  const client = new Client({ name: 'metis', version: '1.0.0' }, { capabilities: {} })
   // One dispatcher for this one MCP session: sessionLookup() resolves this session's
   // endpoint host ONCE and pins the answer for every connection the session opens, closing the
   // DNS-rebinding window between validateEndpointUrl's literal-host check and the real connect.

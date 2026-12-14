@@ -9,7 +9,7 @@ import type { SidecarReaderTarget } from '../../components/RightEdgeSidecar'
 import type { RightEdgeReaderKind, RightEdgeReaderScrollMemory } from '../../components/right-edge/RightEdgeReader'
 import { readerKindForView } from '../../components/right-edge/RightEdgeReader'
 import { rightEdgeStrings } from '../../lib/right-edge/strings'
-import { setPinned } from '../../lib/overlay-pin'
+import { setPinned, unpinOnEscape, usePinned } from '../../lib/overlay-pin'
 import {
   AUTO_HIDE_GRACE_MS,
   REVEAL_DWELL_MS,
@@ -145,7 +145,7 @@ export function useOverlayChrome(deps: OverlayChromeInput) {
   const rightEdgeReaderScroll: RightEdgeReaderScrollMemory = useRef({})
   const rightEdgeCopy = rightEdgeStrings()
   const overlayOrbStyle = parseOverlayOrbStyle(settings?.overlayOrbStyle)
-  const stealthTheme = settings?.stealthTheme === 'christmas' ? 'christmas' : 'aurora'
+  const stealthTheme = settings?.stealthTheme === 'aurora' ? 'aurora' : 'christmas'
   useEffect(() => {
     if (typeof document !== 'undefined') document.documentElement.dataset.stealthTheme = stealthTheme
   }, [stealthTheme])
@@ -159,12 +159,15 @@ export function useOverlayChrome(deps: OverlayChromeInput) {
     view,
     capturing
   })
+  const pinnedOpen = usePinned()
+  useEffect(() => unpinOnEscape(), [])
   const autoHideForced =
     overlayHoverForced({
       updateReady: updateReady.open,
       toast: newMeetingToast || consentReminderOpen || !!visibilityToast || !!openMeetingError || !!operatorGateNotice,
       typedInput: input.trim().length > 0
     }) ||
+    pinnedOpen ||
     rightEdgePins.length > 0 ||
     rightEdgeReaderWanted
   const [autoHide, dispatchAutoHide] = useReducer(reduceAutoHide, autoHideSetting, initialAutoHideState)

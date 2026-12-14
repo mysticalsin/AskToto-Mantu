@@ -12,7 +12,10 @@ import { getPlatformPermissions } from '../platform-perms'
 
 type AssertMainWindow = (event: Electron.IpcMainInvokeEvent) => void
 
-export function registerCaptureRightsIpc(assertMainWindow: AssertMainWindow): void {
+export function registerCaptureRightsIpc(
+  assertMainWindow: AssertMainWindow,
+  opts?: { beforeOpenExternal?: () => void }
+): void {
   const rights = createCaptureRights({
     platform: process.platform,
     systemVersion: process.getSystemVersion(),
@@ -21,7 +24,12 @@ export function registerCaptureRightsIpc(assertMainWindow: AssertMainWindow): vo
       askForMediaAccess: (kind) => systemPreferences.askForMediaAccess(kind)
     },
     desktopCapturer,
-    shell,
+    shell: {
+      openExternal: async (url: string) => {
+        opts?.beforeOpenExternal?.()
+        return await shell.openExternal(url, { activate: true })
+      }
+    },
     probeScreen: probeScreenWithHistory,
     readPerms: getPlatformPermissions,
     audit: (event, data) => auditLog(event, data)

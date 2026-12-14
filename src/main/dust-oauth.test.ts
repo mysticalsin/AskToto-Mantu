@@ -74,7 +74,11 @@ describe('dust-oauth', () => {
           })
         )
       )
-      const r = await beginDustDeviceLogin()
+      const order: string[] = []
+      mockOpenExternal.mockImplementationOnce(async () => {
+        order.push('openExternal')
+      })
+      const r = await beginDustDeviceLogin({ beforeOpenExternal: () => order.push('yield') })
       expect(r).toEqual({
         ok: true,
         deviceCode: 'dc-1',
@@ -83,7 +87,10 @@ describe('dust-oauth', () => {
         expiresInSec: 300,
         intervalSec: 5
       })
-      expect(mockOpenExternal).toHaveBeenCalledWith('https://signin.dust.tt/device?user_code=ABCD-EFGH')
+      expect(order).toEqual(['yield', 'openExternal'])
+      expect(mockOpenExternal).toHaveBeenCalledWith('https://signin.dust.tt/device?user_code=ABCD-EFGH', {
+        activate: true
+      })
     })
 
     it('reports a clean error on a non-ok HTTP response, never throws', async () => {
@@ -163,7 +170,9 @@ describe('dust-oauth', () => {
       expect(second.ok).toBe(true)
       expect(r.ok).toBe(false)
       expect(mockOpenExternal).toHaveBeenCalledTimes(1)
-      expect(mockOpenExternal).toHaveBeenCalledWith('https://signin.dust.tt/device?user_code=WXYZ-1234')
+      expect(mockOpenExternal).toHaveBeenCalledWith('https://signin.dust.tt/device?user_code=WXYZ-1234', {
+        activate: true
+      })
     })
 
     // Guard (passes at the seam): a cancel with nothing in flight does not touch the next begin.
@@ -569,7 +578,7 @@ describe('MQA-253 — the verification URL is scheme- and host-locked before it 
     expect(guard).toMatch(/returned an unexpected verification link, so it was not opened/)
     // The guard must run BEFORE the shell call, not as a log after it.
     const guardAt = guard.indexOf('isHttpsUrl(data.verification_uri_complete)')
-    const openAt = guard.indexOf('shell.openExternal(data.verification_uri_complete)')
+    const openAt = guard.indexOf('shell.openExternal(data.verification_uri_complete')
     expect(guardAt).toBeGreaterThan(-1)
     expect(openAt).toBeGreaterThan(guardAt)
   })

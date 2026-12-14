@@ -8,6 +8,7 @@ import { createStartDenialTracker, type MeetingStartDenial } from './meeting-sta
 import { BRAIN_CONNECTOR_IPC } from '../shared/brain-connectors'
 import { PERMISSION_HELPER_IPC, type HelperKind } from '../shared/permission-helper'
 import { OVERLAY_ASK_TYPING } from '../shared/overlay-ask-typing'
+import { ONBOARDING_WINDOW_STATE_IPC, ONBOARDING_WINDOW_TOGGLE_IPC, type OnboardingWindowState } from '../shared/onboarding-window'
 import type { CloudSttStartResult } from '../shared/cloud-stt-start'
 import { OWNER_SESSION_IPC, type OwnerSessionStatus } from '../shared/contracts/owner-session'
 import {
@@ -670,11 +671,7 @@ const api = {
   reportRightEdgeState: (state: RightEdgeState): Promise<RightEdgeSurfaceState> =>
     ipcRenderer.invoke(IPC.rightEdgeState, state),
   onRightEdgeSurface: (cb: (surface: RightEdgeSurfaceState) => void): Unsub => sub(IPC.rightEdgeSurface, cb),
-  // `force` is limited to a user-initiated edge-dock dismissal. It only bypasses the main process's
-  // cursor-in-drawer deferment after the renderer has completed its exit spring.
   parkAfterHide: (force = false): Promise<void> => ipcRenderer.invoke(IPC.overlayParkAfterHide, force === true),
-  // A caught render-throw (ErrorBoundary) — fire-and-forget, best-effort. Main persists it to disk (same
-  // sink as a main-process crash) so a field report survives without ASKTOTO_DEBUG_RENDERER devtools.
   reportHistorySettled: (settled: HistorySettled): Promise<void> => ipcRenderer.invoke(IPC.historySettled, settled),
   reportHistoryTransition: (transition: HistoryTransition): Promise<void> =>
     ipcRenderer.invoke(IPC.historyTransition, transition),
@@ -683,6 +680,8 @@ const api = {
   toggle: (): Promise<void> => ipcRenderer.invoke(IPC.windowToggle),
   quit: (): Promise<void> => ipcRenderer.invoke(IPC.windowQuit),
   minimizeWindow: (): Promise<void> => ipcRenderer.invoke(IPC.windowMinimizeOs),
+  toggleOnboardingWindowed: (): Promise<OnboardingWindowState> => ipcRenderer.invoke(ONBOARDING_WINDOW_TOGGLE_IPC),
+  getOnboardingWindowed: (): Promise<OnboardingWindowState> => ipcRenderer.invoke(ONBOARDING_WINDOW_STATE_IPC),
   relaunch: (): Promise<void> => ipcRenderer.invoke(IPC.windowRelaunch),
   quitFlushDone: (): void => ipcRenderer.send(IPC.quitFlushDone),
 

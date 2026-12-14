@@ -163,7 +163,7 @@ function dustContext(): Record<string, unknown> {
   }
   const me = authStatus()
   const email = me.email || null
-  const username = email ? email.split('@')[0] : 'asktoto'
+  const username = email ? email.split('@')[0] : 'metis'
   return {
     username,
     fullName: me.name || username,

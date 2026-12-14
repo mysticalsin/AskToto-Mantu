@@ -198,4 +198,24 @@ describe('questions-only answer cards read trigger.kind', () => {
       expect(reserve, text).not.toHaveBeenCalled()
     }
   })
+
+  it('boundary: an ambient question never overwrites an active manually typed answer', async () => {
+    const run = vi.fn(() => 'suggest-run')
+    const handler = useQuestionIntervention({
+      gate: new InterventionGate({ meetingStartMs: 1_000 }),
+      lines: [],
+      listening: true,
+      settings: settingsFor('questions', 0),
+      suggest: { answer: { streaming: false }, run, cancel: () => undefined },
+      focusCopilot: () => undefined,
+      readySpeculative: () => null,
+      showSpeculative: () => undefined,
+      hasManualAnswer: () => true
+    })
+    const text = 'What is the price for this'
+    handler(line(text, 10), classifyTurn(text))
+    await drain()
+    expect(run).not.toHaveBeenCalled()
+    expect(reserve).not.toHaveBeenCalled()
+  })
 })

@@ -6,7 +6,14 @@ import { setPinned } from '../../lib/overlay-pin'
 vi.mock('react', async (original) =>
   (await import('../../test-helpers/hook-runtime')).installHookRuntime(await original<typeof import('react')>())
 )
-vi.mock('../../lib/overlay-pin', () => ({ setPinned: vi.fn() }))
+const pinMock = vi.hoisted(() => ({ pinned: false }))
+vi.mock('../../lib/overlay-pin', () => ({
+  setPinned: vi.fn((next: boolean) => {
+    pinMock.pinned = next
+  }),
+  usePinned: () => pinMock.pinned,
+  unpinOnEscape: () => () => {}
+}))
 
 type Chrome = ReturnType<typeof useOverlayChrome>
 type ChromeInput = Parameters<typeof useOverlayChrome>[0]
@@ -121,6 +128,7 @@ describe('parkOverlayAfterHide', () => {
 
 describe('useOverlayChrome', () => {
   beforeEach(() => {
+    pinMock.pinned = false
     installWindow()
     toto.parkAfterHide.mockClear()
     toto.minimize.mockClear()
@@ -472,5 +480,28 @@ describe('useOverlayChrome', () => {
     resolveMinTrue()
     await flush()
     expect(setMinimized).not.toHaveBeenCalledWith(true)
+  })
+
+  it('holds the overlay open when pinned even after input clears and pointer leaves', async () => {
+    vi.useFakeTimers()
+    try {
+      pinMock.pinned = true
+      installWindow()
+      const chrome = mount({ input: '' })
+      await flush()
+      expect(chrome.autoHide.forced).toBe(true)
+      chrome.onOverlayPointerEnter()
+      await vi.advanceTimersByTimeAsync(150)
+      await flush()
+      toto.parkAfterHide.mockClear()
+      chrome.onOverlayPointerLeave()
+      await vi.advanceTimersByTimeAsync(600)
+      await flush()
+      expect(api.current?.autoHide.forced).toBe(true)
+      expect(api.current?.autoHide.graceArmed).toBe(false)
+      expect(toto.parkAfterHide).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

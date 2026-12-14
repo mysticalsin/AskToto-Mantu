@@ -135,7 +135,16 @@ describe('meeting-workflows-ipc', () => {
     })
     expect(updated).toMatchObject({
       ok: true,
-      config: { autoDetectCalls: true, silenceStopMinutes: 20 }
+      config: { autoDetectCalls: true, smartAutoStop: true, silenceStopMinutes: 20 }
+    })
+
+    // Regression: patching a single toggle must never overwrite sibling fields with Zod defaults.
+    const toggledStop = await h.call(MEETING_WORKFLOWS_IPC.updateDetectionConfig, {
+      smartAutoStop: false
+    })
+    expect(toggledStop).toMatchObject({
+      ok: true,
+      config: { autoDetectCalls: true, smartAutoStop: false, silenceStopMinutes: 20 }
     })
 
     const digest = await h.call(MEETING_WORKFLOWS_IPC.getDailyDigest, { date: '2026-12-08' })

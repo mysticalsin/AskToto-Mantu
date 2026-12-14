@@ -1,9 +1,14 @@
 /**
- * window-controls-ipc.ts — Minimize for the first-run window (owner, 2026-11-19: setup had no way out). Quit uses
- * the existing quit channel. Sender-checked; minimizing never touches settings or capture.
+ * window-controls-ipc.ts — Minimize and windowed-mode toggle for the first-run window (owner,
+ * 2026-11-19 / 2026-12-14). Quit uses the existing quit channel. Sender-checked; never touches settings.
  */
 import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron'
 import { IPC } from '@shared/ipc'
+import {
+  ONBOARDING_WINDOW_STATE_IPC,
+  ONBOARDING_WINDOW_TOGGLE_IPC,
+  type OnboardingWindowState
+} from '@shared/onboarding-window'
 
 export interface WindowControlsIpcDependencies {
   ipcMain: Pick<IpcMain, 'handle'>
@@ -14,6 +19,8 @@ export interface WindowControlsIpcDependencies {
     | null
   platform?: NodeJS.Platform
   onRestore?: (w: BrowserWindow) => void
+  toggleOnboardingWindowed?: () => OnboardingWindowState
+  getOnboardingWindowed?: () => OnboardingWindowState
 }
 
 export function registerWindowControlsIpc(deps: WindowControlsIpcDependencies): void {
@@ -31,5 +38,15 @@ export function registerWindowControlsIpc(deps: WindowControlsIpcDependencies): 
       }
     }
     w.minimize()
+  })
+
+  deps.ipcMain.handle(ONBOARDING_WINDOW_TOGGLE_IPC, (event): OnboardingWindowState => {
+    deps.assertMainWindow(event)
+    return deps.toggleOnboardingWindowed?.() ?? { windowed: false }
+  })
+
+  deps.ipcMain.handle(ONBOARDING_WINDOW_STATE_IPC, (event): OnboardingWindowState => {
+    deps.assertMainWindow(event)
+    return deps.getOnboardingWindowed?.() ?? { windowed: false }
   })
 }

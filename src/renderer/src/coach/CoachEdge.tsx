@@ -540,7 +540,7 @@ export function CoachEdge(): JSX.Element | null {
       onEnter={(explicit) => {
         if (!explicit && Date.now() < suppressHoverUntilRef.current) return
         ignoreRejection(window.toto.coachEdge.hit?.(true))
-        dispatch({ type: 'pointer-enter' })
+        dispatch({ type: explicit ? 'explicit-open' : 'pointer-enter' })
       }}
       onLeave={() => {
         ignoreRejection(window.toto.coachEdge.hit?.(false))
@@ -686,23 +686,17 @@ export function CoachEdgeSurface({
             onAnimationEnd?.(event.animationName)
           }}
         >
-          <div className="coach-edge__surface live-coach-surface" ref={surfaceRef}>
+          <div
+            className="coach-edge__surface live-coach-surface"
+            ref={surfaceRef}
+            onMouseDown={(e) => {
+              if (!locked && !(e.target instanceof Element && e.target.closest('[data-coach-lock],[data-coach-fold]'))) onEnter(true)
+            }}
+          >
             <header className="coach-edge__header">
-              <span
-                className="coach-edge__visibility"
-                data-coach-visibility={view.contentProtection ? 'private' : 'visible'}
-              >
-                {view.contentProtection ? (
-                  <>
-                    <EyeOff size={12} aria-hidden="true" />
-                    <span>Private</span>
-                  </>
-                ) : (
-                  <>
-                    <Eye size={12} aria-hidden="true" />
-                    <span>Visible</span>
-                  </>
-                )}
+              <span className="coach-edge__visibility" data-coach-visibility={view.contentProtection ? 'private' : 'visible'}>
+                {view.contentProtection ? <EyeOff size={12} aria-hidden="true" /> : <Eye size={12} aria-hidden="true" />}
+                <span>{view.contentProtection ? 'Private' : 'Visible'}</span>
               </span>
               <div className="coach-edge__header-actions">
                 <button

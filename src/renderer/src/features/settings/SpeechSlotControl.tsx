@@ -21,7 +21,7 @@ function localEngineOptionLabel(engine: PublicSettings['asrEngine']): string {
     case 'apple':
       return 'Local · Apple Speech'
     default:
-      return 'Local · Parakeet v3'
+      return 'Local · Parakeet Ultra'
   }
 }
 

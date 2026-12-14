@@ -11,6 +11,15 @@ type FatalDialogOptions = {
   cancelId: number
 }
 
+const BENIGN_TEARDOWN_RE =
+  /Object has been destroyed|Render frame was disposed|ERR_IPC_CHANNEL_CLOSED|\bEPIPE\b|SenderRefusal|IPC refused:/i
+
+/** True for expected Electron window-close, pipe-close, or sign-out IPC refusals that are not app crashes. */
+export function isBenignElectronTeardownError(error: unknown): boolean {
+  const text = error instanceof Error ? `${error.name}: ${error.message}` : String(error ?? '')
+  return BENIGN_TEARDOWN_RE.test(text)
+}
+
 /** Own the existing first-fatal decision and dialog behavior while exposing only fixed quit observations. */
 export function createFatalHandler(deps: {
   quitTrace: QuitTrace
@@ -18,6 +27,7 @@ export function createFatalHandler(deps: {
   isOrphanScreenSourcesRejection(error: unknown, platform: string): boolean
   persistCrash(kind: FatalKind, detail: string, shortMessage: string): void
   warnCaptureRefusal(): void
+  warnBenignTeardown?(detail: string): void
   showMessageBox(options: FatalDialogOptions): Promise<{ response: number }>
   exitAndRelaunch(): void
 }): { onFatal(kind: FatalKind, error: unknown): void } {
@@ -50,6 +60,12 @@ export function createFatalHandler(deps: {
     // A refused macOS capture, already audited by its caller, is not a crash.
     if (kind === 'unhandledRejection' && deps.isOrphanScreenSourcesRejection(error, deps.platform)) {
       deps.warnCaptureRefusal()
+      return
+    }
+    // Window-close races ("Object has been destroyed"), closed child pipes, and expected sign-out IPC
+    // refusals must never alarm users with a crash report modal or spam crash-*.log files.
+    if (isBenignElectronTeardownError(error)) {
+      deps.warnBenignTeardown?.(error instanceof Error ? error.message : String(error))
       return
     }
     const duringQuit = deps.quitTrace.quitRequested

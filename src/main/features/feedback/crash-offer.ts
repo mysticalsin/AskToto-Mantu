@@ -9,6 +9,8 @@ import { FEEDBACK_DUMPS_MAX, FEEDBACK_FILE_NAME } from '@shared/feedback-contrac
 
 export const FEEDBACK_CRASH_ACK = 'feedback-crash-ack.json'
 export const FEEDBACK_CRASH_OFFER_WINDOW_MS = 24 * 60 * 60 * 1000
+/** Ignore stale crash artefacts older than 1 hour so a routine OS reboot/update never replays ancient logs. */
+export const FEEDBACK_CRASH_EVIDENCE_MAX_AGE_MS = 60 * 60 * 1000
 
 export interface CrashIo {
   readdir(path: string): Promise<string[]>
@@ -34,6 +36,7 @@ export function decideCrashOffer(input: CrashOfferDecision): boolean {
   if (input.ackAtMs !== null && input.nowMs - input.ackAtMs < FEEDBACK_CRASH_OFFER_WINDOW_MS) return false
   if (input.earlyDeath) return true
   if (input.evidenceMtimeMs === null) return false
+  if (input.nowMs - input.evidenceMtimeMs > FEEDBACK_CRASH_EVIDENCE_MAX_AGE_MS) return false
   if (input.ackAtMs === null) return true
   return input.evidenceMtimeMs > input.ackAtMs
 }

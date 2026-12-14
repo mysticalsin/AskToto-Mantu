@@ -217,6 +217,34 @@ export function parseRecapMarkdown(markdown: string): RecapExport {
     sections['commitment'] ||
     ''
   const actionItems = bullets(actionBody).map((raw) => {
+    // Structured pipe format: "Deliver proposal | Owner: Alice | Due: Friday"
+    if (raw.includes('|')) {
+      const parts = raw
+        .split('|')
+        .map((p) => p.trim())
+        .filter(Boolean)
+      let task = parts[0] ?? ''
+      let owner: string | null = null
+      let dueDateText: string | null = null
+      for (const part of parts.slice(1)) {
+        const om = part.match(/^(?:Owner|Responsable|Propri[eé]taire)\s*[:：]\s*(.+)$/i)
+        if (om) {
+          owner = om[1].trim() || null
+          continue
+        }
+        const dm = part.match(/^(?:Due|Deadline|By|[EÉ]ch[eé]ance|Pour|Avant)\s*[:：]\s*(.+)$/i)
+        if (dm) {
+          dueDateText = dm[1].trim() || null
+          continue
+        }
+      }
+      if (!dueDateText) {
+        const split = splitDueDate(task)
+        task = split.text
+        dueDateText = split.dueDateText
+      }
+      return { text: task, owner, dueDateText }
+    }
     // "Do the thing (Alice)". Non-greedy text + a paren-free owner anchored to the end, so a stray inner
     // paren (e.g. "(Alice (boss))") degrades gracefully to owner:null rather than a wrong split.
     const paren = raw.match(/^(.*?\S)\s*\(([^()]+)\)\s*$/)

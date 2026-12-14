@@ -57,7 +57,14 @@ export const DEFAULT_MEETING_DETECTION_CONFIG: MeetingDetectionConfig = {
   rejoinGraceSeconds: 90
 }
 
-export const MeetingDetectionConfigPatchSchema = MeetingDetectionConfigSchema.partial().strict()
+export const MeetingDetectionConfigPatchSchema = z
+  .object({
+    autoDetectCalls: z.boolean().optional(),
+    smartAutoStop: z.boolean().optional(),
+    silenceStopMinutes: z.number().int().min(1).max(120).optional(),
+    rejoinGraceSeconds: z.number().int().min(10).max(600).optional()
+  })
+  .strict()
 export type MeetingDetectionConfigPatch = z.infer<typeof MeetingDetectionConfigPatchSchema>
 
 export const DetectedMeetingPromptSchema = z

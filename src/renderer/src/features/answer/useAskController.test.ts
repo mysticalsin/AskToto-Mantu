@@ -201,7 +201,8 @@ beforeEach(() => {
     localPrewarm: vi.fn(),
     capture: vi.fn(async () => ({ image: 'img', capturedAt: 5 })),
     screenContext: vi.fn(async () => null),
-    minimize: vi.fn(async () => undefined)
+    minimize: vi.fn(async () => undefined),
+    setOverlayPinned: vi.fn(async () => undefined)
   }
   Object.defineProperty(globalThis, 'window', {
     configurable: true,
@@ -524,7 +525,7 @@ describe('submit, speculative adopt, and answer controls', () => {
     expect(window.toto.capture).not.toHaveBeenCalled()
   })
 
-  it('blank enter looks at the screen, and a typed question during listen stays on the copilot', () => {
+  it('blank enter looks at the screen, and a typed question during listen stays on the copilot and pins open', () => {
     const blank = render({ input: '   ' })
     blank.api.submit()
     expect(window.toto.capture).toHaveBeenCalled()
@@ -536,6 +537,9 @@ describe('submit, speculative adopt, and answer controls', () => {
     expect(live.suggest.run).toHaveBeenCalled()
     expect(live.ask.run).not.toHaveBeenCalled()
     expect(window.toto.capture).not.toHaveBeenCalled()
+    expect(window.toto.setOverlayPinned).toHaveBeenCalledWith(true)
+    live.api.clearAnswer()
+    expect(window.toto.setOverlayPinned).toHaveBeenCalledWith(false)
   })
 
   it('adopts a fresh speculative card and rejects a stale or gated one', () => {

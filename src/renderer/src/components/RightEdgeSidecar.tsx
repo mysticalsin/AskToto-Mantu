@@ -22,6 +22,7 @@ import { AttachButton, AttachmentChips, composerDropProps, onComposerPaste } fro
 import { MantuMark } from './MantuMark'
 import { TaskCardsHost } from './TaskCardsHost'
 import { CoachShowcase } from './CoachShowcase'
+import { ChristmasGarland } from './ChristmasGarland'
 
 /** Starter prompts in the empty dock: they fill the composer, never send on their own. */
 export const SIDECAR_SUGGESTIONS = ['What should I say next?', 'Summarize the last few minutes'] as const
@@ -304,6 +305,8 @@ export interface RightEdgeDockActions {
   detailsAvailable?: boolean
   /** The ↗ controls' copy (lib/right-edge/strings.ts). */
   readerStrings?: RightEdgeStrings
+  /** Hidden from screen share (eye toggle): renders the hidden-mode glow and Christmas garland when active. */
+  stealth?: boolean
 }
 
 export function RightEdgeSidecar({
@@ -340,6 +343,7 @@ export function RightEdgeSidecar({
   onOpenReader,
   detailsAvailable = false,
   readerStrings = RIGHT_EDGE_STRINGS.en,
+  stealth = false,
   onComposerActivity,
   onComposingChange
 }: {
@@ -424,7 +428,7 @@ export function RightEdgeSidecar({
         role="complementary"
         aria-label="Métis"
         aria-hidden={!open || undefined}
-        className="right-edge-sidecar__drawer"
+        className={'right-edge-sidecar__drawer' + (stealth ? ' aw-hidden-rainbow' : '')}
         style={{ maxWidth: RIGHT_EDGE_DRAWER_WIDTH }}
         onKeyDown={(event) => {
           // D11: Escape during an IME composition cancels the composition; the IME keeps it.
@@ -437,6 +441,7 @@ export function RightEdgeSidecar({
         }}
       >
         <div className="right-edge-sidecar__drawer-scroll">
+          <ChristmasGarland active={stealth && open} />
           <header className="right-edge-sidecar__header">
             <span className="right-edge-sidecar__header-leading">
               {canClose ? (

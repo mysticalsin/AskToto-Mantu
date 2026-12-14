@@ -20,13 +20,11 @@ import {
 } from './update/update-lifecycle'
 import { clearInstallReceipt, readInstallReceipt, writeInstallReceipt } from './update/update-receipt'
 import { isNewerVersion } from './update/version-compare'
-// Via logger.ts, never `electron-log` directly: logger.ts is where the app's logging policy lives,
-// including the redirect that keeps a non-app process (a vitest worker) out of the installed app's
-// %APPDATA%/asktoto/logs/main.log. That redirect is a module-load side effect, so a module that reaches
-// the electron-log singleton without loading logger.ts silently writes into the real user's log.
+import { brandedAppName } from '@shared/brand-name'
+import { IPC, type UpdateCheckResult } from '@shared/ipc'
+// Via logger.ts, never electron-log directly: redirects non-app processes out of the user's log.
 import { mainLog as log } from './logger'
 import { subscribeWillQuit } from './lifecycle/quit-listeners'
-import { IPC, type UpdateCheckResult } from '@shared/ipc'
 import { showQuietNotification } from './quiet-output'
 import { readTrustedAdminManaged } from './win-security'
 
@@ -378,7 +376,7 @@ function idleTick(): void {
   if (before === 'install-deferred') {
     showQuietNotification({
       title: 'Update ready to install',
-      body: `${app.name} can restart into version ${lifecycle.version ?? 'the new version'} now. Nothing was closed.`,
+      body: `${brandedAppName(app.name)} can restart into version ${lifecycle.version ?? 'the new version'} now. Nothing was closed.`,
       systemNotice: true
     })
   } else if (before === 'available-deferred' && updaterRef) {
@@ -647,7 +645,7 @@ async function onUpdateDownloaded(
   if (!watched && Notification.isSupported())
     showQuietNotification({
       title: 'A new update is ready to install',
-      body: `${app.name} version ${i?.version} is downloaded and verified. It installs when you choose Install and relaunch, or when you quit.`,
+      body: `${brandedAppName(app.name)} version ${i?.version} is downloaded and verified. It installs when you choose Install and relaunch, or when you quit.`,
       systemNotice: true
     })
 }

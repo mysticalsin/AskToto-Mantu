@@ -7,7 +7,7 @@ import { access } from 'node:fs/promises'
 import { ipcMain } from 'electron'
 import { AI_CLIS_IPC } from '@shared/ai-clis'
 import { requireAuth } from '../auth'
-import { checkCliSession, cliEnv, resolveBin, resolveSpawnTarget } from '../cli'
+import { checkCliSession, clearBinCache, cliEnv, resolveBin, resolveSpawnTarget } from '../cli'
 import { connectAiClis, detectAiClis } from '../ai-cli-detect'
 import { dustDetectSignedIn, scrubCliStatusText } from '../cli-connect'
 import { dustCliSignedIn } from '../dust-secret-store'
@@ -55,11 +55,13 @@ export function registerAiClisIpc(assertMainWindow: AssertMainWindow): void {
   ipcMain.handle(AI_CLIS_IPC.detect, async (e) => {
     assertMainWindow(e)
     if (!requireAuth()) return [] // like every other CLI handler: nothing is spawned for a signed-out seat
+    clearBinCache()
     return await detect()
   })
   ipcMain.handle(AI_CLIS_IPC.connect, async (e) => {
     assertMainWindow(e)
     if (!requireAuth()) return { found: [], selected: null }
+    clearBinCache()
     return await connectAiClis({
       detect,
       read: () => {

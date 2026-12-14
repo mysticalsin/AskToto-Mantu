@@ -40,6 +40,15 @@ function describeReason(reason: unknown): Error {
   return new Error(typeof reason === 'string' && reason ? reason : 'Unhandled promise rejection')
 }
 
+const BENIGN_RENDERER_NOISE_RE =
+  /SenderRefusal|IPC refused:|ResizeObserver loop|play\(\) request was interrupted|The user aborted a request/i
+
+/** True for expected sign-out/window-swap IPC refusals and benign Chromium observer/media aborts. */
+export function isBenignRendererNoise(error: Error): boolean {
+  if (error.name === 'AbortError') return true
+  return BENIGN_RENDERER_NOISE_RE.test(`${error.name}: ${error.message}`)
+}
+
 /**
  * Reports window `error` and `unhandledrejection` events (event handlers, timers and promises, which an
  * error boundary cannot see) through `report`. Reports only: it shows no crash card, so a failed IPC
@@ -51,6 +60,7 @@ export function installGlobalCrashHandlers(
   allow: () => boolean
 ): () => void {
   const send = (error: Error): void => {
+    if (isBenignRendererNoise(error)) return
     try {
       if (allow()) report(crashReport(error, null))
     } catch {

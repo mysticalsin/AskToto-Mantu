@@ -406,6 +406,20 @@ describe('onFatal — async relaunch dialog', () => {
     expect(mainLog.warn).toHaveBeenCalledOnce()
   })
 
+  it('benign teardown errors (Object has been destroyed, EPIPE, SenderRefusal) never write crash logs or pop crash dialogs', () => {
+    const warnBenignTeardown = vi.fn()
+    const { globals, showMessageBox, persistCrash } = pendingDialogGlobals({ warnBenignTeardown })
+    const onFatal = actualOnFatal(globals)
+
+    onFatal('uncaughtException', new TypeError('Object has been destroyed'))
+    onFatal('uncaughtException', new Error('write EPIPE'))
+    onFatal('unhandledRejection', new Error('SenderRefusal: IPC refused: signed-out'))
+
+    expect(persistCrash).not.toHaveBeenCalled()
+    expect(showMessageBox).not.toHaveBeenCalled()
+    expect(warnBenignTeardown).toHaveBeenCalledTimes(3)
+  })
+
   it('returns while the relaunch dialog is still pending, parented to win', () => {
     const { globals, showMessageBox, persistCrash, win } = pendingDialogGlobals()
     const onFatal = actualOnFatal(globals)

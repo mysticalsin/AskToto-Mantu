@@ -17,7 +17,7 @@ export function isPinned(): boolean {
 export function setPinned(on: boolean, tell = true): void {
   if (pinned === on) return
   pinned = on
-  if (tell) void window.toto.setOverlayPinned(on).catch(() => undefined)
+  if (tell) void window.toto?.setOverlayPinned?.(on)?.catch?.(() => undefined)
   listeners.forEach((l) => l())
 }
 

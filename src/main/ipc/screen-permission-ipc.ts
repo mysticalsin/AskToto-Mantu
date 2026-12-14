@@ -49,8 +49,11 @@ function relaunch(): void {
   app.quit()
 }
 
-export function registerScreenPermissionIpc(assertMainWindow: AssertMainWindow): void {
-  registerCaptureRightsIpc(assertMainWindow)
+export function registerScreenPermissionIpc(
+  assertMainWindow: AssertMainWindow,
+  opts?: { beforeOpenExternal?: () => void }
+): void {
+  registerCaptureRightsIpc(assertMainWindow, opts)
   registerAiClisIpc(assertMainWindow) // same sender-checked registration point; no extra line in index.ts
   // Deep-link to the exact privacy pane once a permission has been denied: getUserMedia never re-prompts after
   // a Deny, so without this a denied user has no in-app path back to granting it. Only the allowlisted
@@ -58,13 +61,17 @@ export function registerScreenPermissionIpc(assertMainWindow: AssertMainWindow):
   ipcMain.handle(IPC.permissionsOpenSettings, (e, kind: unknown) => {
     assertMainWindow(e)
     const url = permissionSettingsUrl(process.platform, kind)
-    if (url) void shell.openExternal(url).catch(() => undefined)
+    if (url) {
+      opts?.beforeOpenExternal?.()
+      void shell.openExternal(url, { activate: true }).catch(() => undefined)
+    }
   })
   // C32 Part D: the guided grant helper beside the pane (drag Métis into the list, then turn it on).
   registerPermissionHelperIpc({
     assertMainWindow,
     paneUrl: (kind) => permissionSettingsUrl(process.platform, kind),
-    relaunch
+    relaunch,
+    beforeOpenExternal: opts?.beforeOpenExternal
   })
   ipcMain.handle(IPC.permissionsRepairScreen, async (e) => {
     assertMainWindow(e)

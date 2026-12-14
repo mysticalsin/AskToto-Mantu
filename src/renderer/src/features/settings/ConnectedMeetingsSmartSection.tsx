@@ -89,8 +89,15 @@ export function ConnectedMeetingsSmartSection(): JSX.Element {
       selectedTemplateId={selectedTemplateId}
       rules={rules}
       onUpdateConfig={async (patch) => {
-        const next = await window.toto?.meetingWorkflows?.updateDetectionConfig(patch).catch(() => null)
-        if (next) setConfig(next)
+        setConfig((prev) => ({ ...prev, ...patch }))
+        const raw = await window.toto?.meetingWorkflows?.updateDetectionConfig(patch).catch(() => null)
+        const next =
+          raw && typeof raw === 'object' && 'config' in raw
+            ? (raw as unknown as { config: MeetingDetectionConfig }).config
+            : raw
+        if (next && typeof next.autoDetectCalls === 'boolean' && typeof next.smartAutoStop === 'boolean') {
+          setConfig(next)
+        }
       }}
       onSelectTemplate={persistTemplateId}
       onSaveTemplate={async (input: SaveRecapTemplateInput) => {

@@ -42,4 +42,20 @@ describe('overlayAppWindow', () => {
       })
     }
   })
+
+  it('macOS windowed onboarding drops always-on-top pinning so users can switch apps freely', () => {
+    expect(
+      overlayAppWindow({
+        platform: 'darwin',
+        onboardingLive: true,
+        transparent: false,
+        keepOnTop: true,
+        onboardingWindowed: true
+      })
+    ).toEqual({
+      skipTaskbar: true,
+      minimizable: true,
+      pinnedOnTop: false
+    })
+  })
 })
