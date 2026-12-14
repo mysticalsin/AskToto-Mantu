@@ -31,12 +31,13 @@ describe('overlayAppWindow', () => {
   })
 
   // macOS full-screen stage (tour, lady screen, post-SSO return) stays pinned at screen-saver level so it covers
-  // the macOS menu bar and Dock edge-to-edge on Electron 43+; auth-browser-focus yields before launching the SSO browser.
-  it('macOS full-screen stage stays pinned above menu bar and Dock (SSO handoff yields during browser login)', () => {
+  // the macOS menu bar and Dock edge-to-edge on Electron 43+, while allowing OS minimize so users can step away
+  // to another app and restore from the Dock or menu-bar tray; auth-browser-focus yields before launching SSO.
+  it('macOS full-screen stage stays pinned above menu bar and Dock while remaining minimizable', () => {
     for (const keepOnTop of [false, true]) {
       expect(overlayAppWindow({ platform: 'darwin', onboardingLive: true, transparent: false, keepOnTop })).toEqual({
         skipTaskbar: true,
-        minimizable: false,
+        minimizable: true,
         pinnedOnTop: true
       })
     }

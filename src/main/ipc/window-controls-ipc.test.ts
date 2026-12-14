@@ -41,4 +41,35 @@ describe('registerWindowControlsIpc', () => {
     expect(() => handler({})).toThrow('not the main window')
     expect(minimize).not.toHaveBeenCalled()
   })
+
+  it('on macOS lowers alwaysOnTop before minimizing and re-applies onRestore on restore', () => {
+    const order: string[] = []
+    let restoreCb: (() => void) | null = null
+    const win = {
+      isDestroyed: () => false,
+      isMinimizable: () => true,
+      setAlwaysOnTop: vi.fn((flag: boolean) => order.push(`top:${flag}`)),
+      once: vi.fn((ev: string, cb: () => void) => {
+        if (ev === 'restore') restoreCb = cb
+      }),
+      minimize: vi.fn(() => order.push('minimize'))
+    }
+    const onRestore = vi.fn(() => order.push('restored'))
+    let handler: ((e: unknown) => void) | undefined
+    registerWindowControlsIpc({
+      ipcMain: {
+        handle: vi.fn((ch: string, fn: typeof handler) => ch === IPC.windowMinimizeOs && (handler = fn))
+      } as never,
+      assertMainWindow: (() => {}) as never,
+      getWindow: () => win as never,
+      platform: 'darwin',
+      onRestore
+    })
+    handler!({})
+    expect(order).toEqual(['top:false', 'minimize'])
+    expect(restoreCb).not.toBeNull()
+    restoreCb!()
+    expect(onRestore).toHaveBeenCalledWith(win)
+    expect(order).toEqual(['top:false', 'minimize', 'restored'])
+  })
 })

@@ -1,16 +1,8 @@
 import type { OverlayLayout } from '@shared/overlay-chrome'
 
-export type RevealReason =
-  | 'activate'
-  | 'second-instance'
-  | 'tray'
-  | 'hotkey'
-  | 'notification-click'
+export type RevealReason = 'activate' | 'second-instance' | 'tray' | 'hotkey' | 'notification-click'
 
-export type PresenterState =
-  | { kind: 'PARKED'; layout: OverlayLayout }
-  | { kind: 'REVEALED' }
-  | { kind: 'HIDDEN' }
+export type PresenterState = { kind: 'PARKED'; layout: OverlayLayout } | { kind: 'REVEALED' } | { kind: 'HIDDEN' }
 
 export interface RevealOptions {
   focus?: boolean
@@ -48,10 +40,7 @@ export interface RevealController {
   hasPendingReveal(): boolean
 }
 
-export function revealLegacyEnabled(
-  env: { METIS_REVEAL?: string },
-  argv: readonly string[]
-): boolean {
+export function revealLegacyEnabled(env: { METIS_REVEAL?: string }, argv: readonly string[]): boolean {
   return (
     env.METIS_REVEAL === 'legacy' ||
     argv.includes('--reveal.legacy') ||
@@ -111,6 +100,11 @@ export function createRevealController(deps: RevealControllerDeps): RevealContro
     deps.restoreInteractiveLayout()
     deps.repairOffscreenBounds()
     deps.disableClickThrough()
+
+    if (typeof (w as { isMinimized?: () => boolean }).isMinimized === 'function') {
+      const mw = w as unknown as { isMinimized(): boolean; restore?(): void }
+      if (mw.isMinimized() && typeof mw.restore === 'function') mw.restore()
+    }
 
     if (options.focus) {
       w.show()
