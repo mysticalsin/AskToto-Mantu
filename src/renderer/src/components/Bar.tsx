@@ -386,22 +386,21 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
     }
   }, [modeOpen])
 
-  // Move focus into the popover the moment it opens, so Tab order and screen-reader focus start
-  // inside the menu instead of staying stranded on the trigger.
+  // Move focus into the popover on open so Tab order and screen-reader focus start inside the menu.
   useEffect(() => {
     if (!modeOpen) return
     modePopoverRef.current?.querySelector('button')?.focus()
   }, [modeOpen])
+  const closeModeThen = (fn: () => void) => (): void => {
+    setModeOpen(false)
+    fn()
+  }
 
   // When a body is present the bar EXPANDS into one surface (big input → body → toolbar at the bottom).
   const expanded = !!props.body
   const hasAnswer = props.hasAnswer ?? expanded
 
-  // Row 1 and the toolbar row are memoized ELEMENTS: `body` gets a fresh reference on every RAF-batched
-  // stream flush (up to 60/sec while an answer streams), which defeats Bar's outer memo — without these,
-  // every flush rebuilt and reconciled ~50 chrome elements (9 IconTools, input, pills) whose state never
-  // changes mid-stream. Stable element identity here makes React bail out of both subtrees, so a flush
-  // only reconciles the body slot. Same isolation philosophy as ScreenFreshnessChip/ElapsedClock above.
+  // Memoize Row 1 and toolbar elements so 60fps streaming body flushes skip reconciling static chrome.
   const inputRow = useMemo(
     () => (
       <div
@@ -627,14 +626,13 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
         data-bar-toolbar
         data-bar-listening={props.listening ? 'true' : 'false'}
       >
-        {/* The Mantu mark IS the logo → opens Settings. Locked circle: Listen chrome
-              may expand the Bar, but this M must not flatten, stretch, or clip into a bar. */}
+        {/* Mantu mark → Settings. Locked circle so Listen chrome never flattens or clips it. */}
         <button
           type="button"
           title="Settings"
           aria-label="Settings"
           data-bar-mark
-          onClick={props.onSettings}
+          onClick={closeModeThen(props.onSettings)}
           className="aw-bar-mark no-drag focus-ring"
         >
           <span className="aw-bar-mark__disk aw-mark-glow">
@@ -807,7 +805,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
             <button
               type="button"
               data-bar-history
-              onClick={props.onHistory}
+              onClick={closeModeThen(props.onHistory)}
               className="no-drag focus-ring flex items-center gap-1.5 rounded-full bg-white/[0.05] px-3 py-1.5 text-[13px] font-semibold text-[color:var(--color-ink-2)] transition-colors duration-[var(--duration-hover)] hover:bg-white/[0.1] hover:text-[color:var(--color-ink)]"
             >
               {HISTORY_LABEL}
@@ -821,7 +819,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
                 listening={props.listening}
                 title="Minimize to the orb"
                 ariaLabel="Minimize to the orb"
-                onActivate={props.onMinimize}
+                onActivate={closeModeThen(props.onMinimize)}
               />
             ) : overlayUsesJarvisOrb('bar', props.orbStyle) ? (
               <ObsidianOrb
@@ -829,7 +827,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
                 listening={props.listening}
                 title="Minimize to the orb"
                 ariaLabel="Minimize to the orb"
-                onActivate={props.onMinimize}
+                onActivate={closeModeThen(props.onMinimize)}
               />
             ) : (
               <JarvisOrbButton
@@ -837,7 +835,7 @@ export const Bar = memo(function Bar(props: BarProps): JSX.Element {
                 listening={props.listening}
                 title="Minimize to the orb"
                 ariaLabel="Minimize to the orb"
-                onActivate={props.onMinimize}
+                onActivate={closeModeThen(props.onMinimize)}
               />
             )
           ) : null}

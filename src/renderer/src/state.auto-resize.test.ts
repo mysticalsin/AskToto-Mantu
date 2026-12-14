@@ -250,4 +250,52 @@ describe('useAutoResize frame scheduling', () => {
       vi.useRealTimers()
     }
   })
+
+  it('heals a clipped top bar when window resizes from parked Hide (2px) to an 84px bar without looping', () => {
+    const listeners = new Map<string, () => void>()
+    const win = {
+      innerHeight: 2,
+      toto: { resize },
+      addEventListener: vi.fn((type: string, fn: () => void) => listeners.set(type, fn)),
+      removeEventListener: vi.fn((type: string, fn: () => void) => {
+        if (listeners.get(type) === fn) listeners.delete(type)
+      })
+    }
+    vi.stubGlobal('window', win)
+
+    const el = {
+      getBoundingClientRect: () => ({ top: 0, bottom: 110 }),
+      querySelector: () => null,
+      querySelectorAll: () => []
+    } as unknown as HTMLElement
+
+    const flushFrame = (): void => {
+      const entries = Array.from(frameCallbacks.entries())
+      frameCallbacks.clear()
+      for (const [, cb] of entries) cb(0)
+    }
+
+    const setRoot = useAutoResize()
+    setRoot(el)
+    flushFrame()
+    // Initial push while parked in Hide (110 -> quantized 120)
+    expect(resize).toHaveBeenCalledTimes(1)
+    expect(resize).toHaveBeenLastCalledWith(120, undefined)
+
+    // Main restores window to 84px (BAR_HEIGHT), clipping the 110px bar
+    win.innerHeight = 84
+    listeners.get('resize')?.()
+    flushFrame()
+    expect(resize).toHaveBeenCalledTimes(2)
+    expect(resize).toHaveBeenLastCalledWith(120, undefined)
+
+    // Repeated resize at the same clamped 84px viewport does NOT loop
+    listeners.get('resize')?.()
+    flushFrame()
+    expect(resize).toHaveBeenCalledTimes(2)
+
+    // Detaching removes the window resize listener cleanly
+    setRoot(null)
+    expect(listeners.size).toBe(0)
+  })
 })

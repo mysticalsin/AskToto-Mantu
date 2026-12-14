@@ -264,6 +264,123 @@ async function main() {
     assert.equal(topBar.clipped.length, 0, `Clipped top-bar controls: ${JSON.stringify(topBar.clipped)}`)
     report.push({ check: '02-TopBarWithCoach', ok: true, ...topBar })
 
+    // 2b. Top Bar Modes Popover ([data-overlay]) grows window and does NOT clip
+    await main.evaluate(() => {
+      const btn = document.querySelector(
+        '.aw-widget button[aria-label*="Mode"], .aw-widget button[aria-label="General"], .aw-widget button[title*="Mode"]'
+      )
+      if (btn instanceof HTMLElement) btn.click()
+    })
+    await sleep(550)
+    const modesPop = await main.evaluate(() => {
+      const ov = document.querySelector('[data-overlay]')
+      const r = ov?.getBoundingClientRect()
+      return {
+        innerW: window.innerWidth,
+        innerH: window.innerHeight,
+        found: Boolean(r && r.height > 40),
+        bottom: r ? Math.round(r.bottom) : 0,
+        right: r ? Math.round(r.right) : 0
+      }
+    })
+    if (modesPop.found) {
+      await snap(main, join(OUT_DIR, '02b-topbar-modes-popover.png'))
+      console.log('[visual-val] 02b-topbar-modes-popover captured', JSON.stringify(modesPop))
+      assert(
+        modesPop.innerH >= modesPop.bottom - 1 && modesPop.innerW >= modesPop.right - 1,
+        `Modes popover clipped! ${JSON.stringify(modesPop)}`
+      )
+      report.push({ check: '02b-ModesPopover', ok: true, ...modesPop })
+    }
+
+    // 2c. Clicking History while Modes is open MUST dismiss the Modes popover (zero overlap!) and open History cleanly
+    await main.evaluate(() => {
+      const btn = document.querySelector('[data-bar-history]')
+      if (btn instanceof HTMLElement) btn.click()
+    })
+    await sleep(600)
+    const histPop = await main.evaluate(() => {
+      const modesStillOpen = Boolean(document.querySelector('[data-overlay]'))
+      const widget = document.querySelector('.aw-widget')
+      const r = widget?.getBoundingClientRect()
+      return {
+        innerW: window.innerWidth,
+        innerH: window.innerHeight,
+        modesStillOpen,
+        historyVisible: Boolean(document.querySelector('input[placeholder*="Search meetings"]')),
+        bottom: r ? Math.round(r.bottom) : 0
+      }
+    })
+    await snap(main, join(OUT_DIR, '02c-topbar-history-popover.png'))
+    console.log('[visual-val] 02c-topbar-history-popover captured', JSON.stringify(histPop))
+    assert(!histPop.modesStillOpen, `Modes popover overlapped History panel! ${JSON.stringify(histPop)}`)
+    assert(histPop.historyVisible, `History panel did not open: ${JSON.stringify(histPop)}`)
+    assert(histPop.innerH >= histPop.bottom - 1, `History panel clipped! ${JSON.stringify(histPop)}`)
+    report.push({ check: '02c-HistoryNoOverlap', ok: true, ...histPop })
+    // Close History back to Bar
+    await main.evaluate(() => {
+      const btn = document.querySelector('[data-bar-history]')
+      if (btn instanceof HTMLElement) btn.click()
+    })
+    await sleep(450)
+
+    // 2d. Collapse to Mini-Pill via the Orb -> verify zero clipped controls -> expand back to Bar -> verify Bar unclipped!
+    await main.evaluate(() => {
+      const orb = document.querySelector('button[aria-label="Minimize to the orb"]')
+      if (orb instanceof HTMLElement) orb.click()
+    })
+    await sleep(750)
+    const pillDiag = await main.evaluate(() => {
+      const hug = document.querySelector('[data-hug-width]')
+      const r = hug?.getBoundingClientRect()
+      const btns = [...document.querySelectorAll('button')]
+        .map((b) => {
+          const br = b.getBoundingClientRect()
+          return {
+            label: (b.getAttribute('aria-label') || b.textContent || '').trim().slice(0, 24),
+            right: Math.round(br.right),
+            bottom: Math.round(br.bottom),
+            w: Math.round(br.width),
+            h: Math.round(br.height)
+          }
+        })
+        .filter((x) => x.w > 0 && x.h > 0)
+      const clipped = btns.filter((x) => x.right > window.innerWidth + 2 || x.bottom > window.innerHeight + 2)
+      return {
+        innerW: window.innerWidth,
+        innerH: window.innerHeight,
+        hugW: r ? Math.round(r.width) : 0,
+        hugH: r ? Math.round(r.height) : 0,
+        buttonCount: btns.length,
+        clipped
+      }
+    })
+    await snap(main, join(OUT_DIR, '02d-mini-pill.png'))
+    console.log('[visual-val] 02d-mini-pill captured', JSON.stringify(pillDiag))
+    assert(pillDiag.innerW < 600, `Mini-pill did not collapse width: ${JSON.stringify(pillDiag)}`)
+    assert.equal(pillDiag.clipped.length, 0, `Mini-pill clipped controls: ${JSON.stringify(pillDiag)}`)
+    report.push({ check: '02d-MiniPill', ok: true, ...pillDiag })
+
+    // Restore back to full Bar from Mini-Pill and assert ZERO clipping!
+    await main.evaluate(() => {
+      const expand = document.querySelector(
+        'button[aria-label*="Expand"], button[aria-label*="Open"], [data-hug-width] button'
+      )
+      if (expand instanceof HTMLElement) expand.click()
+    })
+    await sleep(800)
+    const postPillBar = await main.evaluate(() => {
+      const w = document.querySelector('.aw-widget')
+      const r = w?.getBoundingClientRect()
+      return { innerW: window.innerWidth, innerH: window.innerHeight, widgetBottom: r ? Math.round(r.bottom) : 0 }
+    })
+    console.log('[visual-val] 02e-post-pill-bar', JSON.stringify(postPillBar))
+    assert(
+      postPillBar.innerW >= 800 && postPillBar.innerH >= postPillBar.widgetBottom,
+      `Top bar clipped after pill -> bar restore! ${JSON.stringify(postPillBar)}`
+    )
+    report.push({ check: '02e-TopBarPostPill', ok: true, ...postPillBar })
+
     // 3. Verify Floating Coach Edge Window has ZERO clipping and all CueCard actions visible
     const coach = await findPage(browser, () => location.href.includes('coach.html'), 'Coach Edge Window')
     coach.on('pageerror', (e) => pageErrors.push(`coach:${e.message}`))
@@ -303,20 +420,32 @@ async function main() {
     assert.equal(coachCheck.clipped.length, 0, `Coach Edge clipped buttons: ${JSON.stringify(coachCheck.clipped)}`)
     report.push({ check: '03-CoachEdge', ok: true, ...coachCheck })
 
-    // 4. Settings visual validation (Modes & Coach + Speech & Audio + Connections)
+    // 4. Settings visual validation across ALL 11 tabs
     await main.evaluate(() => {
       const btn = document.querySelector('button[aria-label="Settings"]')
       if (btn instanceof HTMLElement) btn.click()
     })
     await sleep(900)
-    const settingsTabs = ['Modes & Coach', 'Speech & Audio', 'Connections', 'Meetings']
+    const settingsTabs = [
+      'General',
+      'Account',
+      'Modes & Coach',
+      'AI Models',
+      'Connections',
+      'Intelligence',
+      'Speech & Audio',
+      'Meetings',
+      'Shortcuts',
+      'Privacy',
+      'About'
+    ]
     const settingsResults = []
     for (const tabName of settingsTabs) {
       await main.evaluate((name) => {
         const btn = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === name)
         if (btn instanceof HTMLElement) btn.click()
       }, tabName)
-      await sleep(350)
+      await sleep(300)
       const sDiag = await main.evaluate(() => ({
         innerW: window.innerWidth,
         innerH: window.innerHeight,
@@ -326,11 +455,13 @@ async function main() {
       assert(!sDiag.horizOverflow, `Settings tab "${tabName}" has horizontal overflow: ${JSON.stringify(sDiag)}`)
       assert(sDiag.textLen > 100, `Settings tab "${tabName}" rendered empty`)
       settingsResults.push({ tab: tabName, ...sDiag })
+      if (tabName === 'General') await snap(main, join(OUT_DIR, '04-settings-general.png'))
       if (tabName === 'Speech & Audio') await snap(main, join(OUT_DIR, '04-settings-speech.png'))
       if (tabName === 'Modes & Coach') await snap(main, join(OUT_DIR, '04-settings-coach.png'))
+      if (tabName === 'Connections') await snap(main, join(OUT_DIR, '04-settings-connections.png'))
     }
-    console.log('[visual-val] 04-settings captured')
-    report.push({ check: '04-Settings', ok: true, tabs: settingsResults })
+    console.log('[visual-val] 04-settings all 11 tabs captured')
+    report.push({ check: '04-SettingsAll11Tabs', ok: true, tabs: settingsResults })
 
     // Close Settings back to Overlay Bar and verify Bar is STILL unclipped after Settings exit!
     await main.evaluate(() => {
@@ -356,22 +487,43 @@ async function main() {
     )
     report.push({ check: '05-TopBarPostSettings', ok: true, ...postSettingsBar })
 
-    // 5. Mantu Intelligence Window visual validation (/ and /relationships)
+    // 5. Mantu Intelligence Window visual validation across ALL 9 nav views
     await main.evaluate(() => window.toto.brainOpenDashboard())
     const intel = await findPage(browser, () => typeof window.intelligence !== 'undefined', 'Mantu Intelligence')
     intel.on('pageerror', (e) => pageErrors.push(`intel:${e.message}`))
     await sleep(900)
-    const intelDiag = await intel.evaluate(() => ({
-      innerW: window.innerWidth,
-      innerH: window.innerHeight,
-      horizOverflow: document.documentElement.scrollWidth > window.innerWidth + 4,
-      textLen: (document.body.textContent || '').trim().length
-    }))
-    await snap(intel, join(OUT_DIR, '05-intelligence.png'))
-    console.log('[visual-val] 05-intelligence captured', JSON.stringify(intelDiag))
-    assert(!intelDiag.horizOverflow, `Mantu Intelligence horizontal overflow: ${JSON.stringify(intelDiag)}`)
-    assert(intelDiag.textLen > 100, `Mantu Intelligence rendered empty`)
-    report.push({ check: '06-MantuIntelligence', ok: true, ...intelDiag })
+    const intelTabs = [
+      'Today',
+      'Coaching',
+      'Deals',
+      'Accounts',
+      'People',
+      'Stats',
+      'Relationships',
+      'Connections',
+      'Meetings'
+    ]
+    const intelResults = []
+    for (const tab of intelTabs) {
+      await intel.evaluate((name) => {
+        const link = [...document.querySelectorAll('a, button')].find((el) => el.textContent?.trim() === name)
+        if (link instanceof HTMLElement) link.click()
+      }, tab)
+      await sleep(350)
+      const diag = await intel.evaluate(() => ({
+        innerW: window.innerWidth,
+        innerH: window.innerHeight,
+        horizOverflow: document.documentElement.scrollWidth > window.innerWidth + 4,
+        textLen: (document.body.textContent || '').trim().length
+      }))
+      assert(!diag.horizOverflow, `Mantu Intelligence "${tab}" horizontal overflow: ${JSON.stringify(diag)}`)
+      assert(diag.textLen > 80, `Mantu Intelligence "${tab}" rendered empty`)
+      intelResults.push({ tab, ...diag })
+      if (tab === 'Today') await snap(intel, join(OUT_DIR, '05-intelligence.png'))
+      if (tab === 'Relationships') await snap(intel, join(OUT_DIR, '05b-intelligence-relationships.png'))
+    }
+    console.log('[visual-val] 05-intelligence all 9 views captured')
+    report.push({ check: '06-MantuIntelligenceAll9Views', ok: true, views: intelResults })
 
     assert.equal(pageErrors.length, 0, `Uncaught page errors: ${JSON.stringify(pageErrors)}`)
     console.log(

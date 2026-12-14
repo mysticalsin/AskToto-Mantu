@@ -62,7 +62,7 @@ export function useAutoResize(): (el: HTMLElement | null) => void {
     roRef.current = null
     moRef.current?.disconnect()
     moRef.current = null
-    if (winResizeRef.current && typeof window !== 'undefined') {
+    if (winResizeRef.current && typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
       window.removeEventListener('resize', winResizeRef.current)
       winResizeRef.current = null
     }
@@ -200,7 +200,7 @@ export function useAutoResize(): (el: HTMLElement | null) => void {
     const ro = new ResizeObserver(send)
     ro.observe(el)
     roRef.current = ro
-    if (typeof window !== 'undefined') {
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       const onWinResize = (): void => {
         if (window.innerHeight > 20 && (lastSentRef.current === 0 || window.innerHeight < lastSentRef.current)) send()
       }

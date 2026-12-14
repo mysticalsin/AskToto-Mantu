@@ -54,7 +54,7 @@
     "src/preload/index.ts": 807,
     "src/renderer/src/App.tsx": 2576,
     "src/renderer/src/coach/CoachEdge.tsx": 811,
-    "src/renderer/src/components/Bar.tsx": 944,
+    "src/renderer/src/components/Bar.tsx": 942,
     "src/renderer/src/components/BrainRecordPage.tsx": 807,
     "src/renderer/src/components/BrainView.tsx": 1105,
     "src/renderer/src/components/OnboardingExperience.tsx": 1498,
