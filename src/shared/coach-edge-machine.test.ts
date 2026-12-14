@@ -493,4 +493,30 @@ describe('coach edge machine', () => {
     expect(afterFirstOpen.phase).toBe('open')
     expect(afterFirstOpen.locked).toBe(true)
   })
+
+  it('keeps Coach open across pointer-leave and focus-out after explicit-open click or top-bar openRequestSeq', () => {
+    const initial = step(initialCoachEdgeMachine(), { type: 'view', view: view({ listening: false }) }).state
+    const entered = step(initial, { type: 'enter-done' }).state
+    const clicked = step(entered, { type: 'explicit-open' })
+    expect(clicked.state.locked).toBe(true)
+    expect(clicked.state.phase).toBe('open')
+
+    const afterLeave = step(step(clicked.state, { type: 'pointer-leave' }).state, { type: 'focus-out' })
+    expect(afterLeave.state.phase).toBe('open')
+    expect(names(afterLeave.effects)).not.toContain('start-grace')
+    expect(names(afterLeave.effects)).not.toContain('start-close-fallback')
+
+    const folded = step(afterLeave.state, { type: 'fold' })
+    expect(folded.state.locked).toBe(false)
+    expect(folded.state.phase).toBe('closing')
+
+    const topBarOpened = step(step(folded.state, { type: 'exit-done' }).state, {
+      type: 'view',
+      view: view({ listening: false, openRequestSeq: 2 })
+    })
+    expect(topBarOpened.state.locked).toBe(true)
+    expect(topBarOpened.state.phase).toBe('opening')
+    const afterTimer = step(step(topBarOpened.state, { type: 'enter-done' }).state, { type: 'first-open-elapsed' })
+    expect(afterTimer.state.phase).toBe('open')
+  })
 })

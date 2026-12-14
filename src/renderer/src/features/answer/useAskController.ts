@@ -18,6 +18,7 @@ import { useConversationBridge, useVoiceAsk } from '../../lib/use-conversation-b
 import { voiceAskBlocked } from '../../lib/voice-ask-intake'
 import { useConversationMemory } from '../../lib/conversation-memory'
 import { useQuestionIntervention, useShadowPregeneration } from '../../lib/use-intervention-wiring'
+import { setPinned } from '../../lib/overlay-pin'
 import type { InterventionGate } from '../../lib/intervention-gate'
 import { captureGate, noticeIfBlocked } from '../../lib/action-outcome'
 import {
@@ -172,13 +173,18 @@ export function useAskController(deps: AskControllerDeps) {
   }, [ask.answer, suggest.answer, view])
   // No-Decision Honk (innovation #5): once per meeting, when the conversation sounds like it's wrapping
   const honkedRef = useRef(false)
+  const manualSuggestIdRef = useRef<string | null>(null)
+  const hasManualSuggest = (): boolean =>
+    manualSuggestIdRef.current !== null &&
+    (suggest.answer?.id === manualSuggestIdRef.current || suggest.currentId?.() === manualSuggestIdRef.current)
   useEffect(() => {
     if (listen.listening) honkedRef.current = false // new session re-arms the honk
+    else manualSuggestIdRef.current = null
   }, [listen.listening])
   useEffect(() => {
     if (!listen.listening || honkedRef.current || coach.state.status !== 'off') return
     if (!(settings?.autoSuggest ?? true) || !settings?.providerReady) return
-    if (suggest.answer?.streaming) return
+    if (suggest.answer?.streaming || hasManualSuggest()) return
     const verdict = detectNoDecisionEnding(listen.lines, meetingStartRef.current, Date.now())
     if (!verdict.honk) return
     honkedRef.current = true
@@ -413,9 +419,11 @@ export function useAskController(deps: AskControllerDeps) {
         void assist()
         return
       }
+      setShowSpec(false)
       setView('copilot')
       setCollapsed(false)
-      suggest.run({
+      setPinned(true)
+      manualSuggestIdRef.current = suggest.run({
         mode: 'answer',
         inputOrigin: 'user-typed',
         ...typedCallAsk(q),
@@ -502,7 +510,8 @@ export function useAskController(deps: AskControllerDeps) {
       }
     },
     readySpeculative,
-    showSpeculative: () => setShowSpec(true)
+    showSpeculative: () => setShowSpec(true),
+    hasManualAnswer: hasManualSuggest
   })
   // Instant-suggestion machinery (settings.instantSuggestions, default on):
   useShadowPregeneration({
@@ -597,6 +606,8 @@ export function useAskController(deps: AskControllerDeps) {
     if (id) pendingUserRef.current = { id, q: ask.answer?.label ?? p }
   }, [ask.answer, ask.deeper])
   const clearAnswer = useCallback(() => {
+    manualSuggestIdRef.current = null
+    setPinned(false)
     ask.clear()
     suggest.clear()
     if (!listen.listening) setView('answer')

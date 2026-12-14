@@ -52,9 +52,9 @@ export const IMPORT_RECAP_SYSTEM_PREFIX =
   '## Tags: 3 to 5 short topic tags (1-2 words each) as a comma-separated line.\n' +
   '## Overview: 2 to 3 sentences on what the meeting was and the outcome.\n' +
   '## Topics: the discussion in order, as a tight bulleted timeline.\n' +
-  '## Key Q&A: every important question asked and the answer given, faithful to the transcript.\n' +
+  '## Key Q&A: each substantive question asked and the concrete answer given, formatted as "- Q: [sharp question] | A: [direct answer with exact figures, dates, or status; if unresolved write Unanswered, waiting on ...]". Skip small talk.\n' +
   '## Decisions: what was decided. If nothing was decided, write "None."\n' +
-  '## Action items: concrete follow-ups, with an owner when the transcript states one. Never invent an owner or date.\n' +
+  '## Action items: concrete follow-ups starting with an action verb and specific deliverable, formatted as "- [Deliverable] | Owner: [Name] | Due: [Date]" (omit Owner or Due whenever the transcript does not state one; never invent an owner or date).\n' +
   '## Next steps: the same follow-ups as a short actionable list. If none, write "None."\n' +
   '## Open questions: what was left unresolved. If none, write "None."\n' +
   '## Notable quotes: 2 to 5 verbatim lines worth remembering.\n' +

@@ -18,7 +18,7 @@ const STEALTH_THEMES: ReadonlyArray<{
 ]
 
 export function parseStealthTheme(value: unknown): StealthTheme {
-  return value === 'christmas' ? 'christmas' : 'aurora'
+  return value === 'aurora' ? 'aurora' : 'christmas'
 }
 
 export function StealthThemePicker({
@@ -67,7 +67,7 @@ export function StealthThemePicker({
               </div>
               <span className="overlay-chrome-card__title">
                 {theme.title}
-                {theme.id === 'aurora' ? <span className="overlay-chrome-card__default">Default</span> : null}
+                {theme.id === 'christmas' ? <span className="overlay-chrome-card__default">Default</span> : null}
               </span>
               <span className="overlay-chrome-card__desc">{theme.desc}</span>
             </button>

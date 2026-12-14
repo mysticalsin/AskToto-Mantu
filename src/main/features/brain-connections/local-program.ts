@@ -123,7 +123,7 @@ export async function openLocalProgram(
     },
     killTree: () => stopChild()
   })
-  const client = new Client({ name: 'asktoto', version: '1.0.0' }, { capabilities: {} })
+  const client = new Client({ name: 'metis', version: '1.0.0' }, { capabilities: {} })
   const work = (async () => {
     await client.connect(transport, { timeout: CALL_TIMEOUT_MS })
     const listed = await client.listTools(undefined, { timeout: CALL_TIMEOUT_MS })

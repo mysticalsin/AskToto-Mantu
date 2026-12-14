@@ -38,14 +38,14 @@ describe('speech-pack manifest pins', () => {
     }
   })
 
-  it('parakeet is encoder, decoder, joiner and tokens, 670,478,772 bytes, matching the runtime assets manifest exactly', () => {
+  it('parakeet ultra is encoder, decoder, joiner and tokens, 670,576,835 bytes, matching the runtime assets manifest exactly', () => {
     expect(PARAKEET_TDT_V3_INT8.files.map((f) => f.path).sort()).toEqual([
       'decoder.int8.onnx',
       'encoder.int8.onnx',
       'joiner.int8.onnx',
       'tokens.txt'
     ])
-    expect(componentBytes(PARAKEET_TDT_V3_INT8)).toBe(670_478_772)
+    expect(componentBytes(PARAKEET_TDT_V3_INT8)).toBe(670_576_835)
     for (const file of PARAKEET_TDT_V3_INT8.files) {
       expect(runtime.assets[PARAKEET_PREFIX + file.path], file.path).toEqual({ bytes: file.bytes, sha256: file.sha256 })
     }

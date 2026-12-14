@@ -135,10 +135,10 @@ describe('backup controls', () => {
 describe('engine selector label', () => {
   it('says the backup is not ready yet on lean until it is ready, and is unchanged elsewhere', () => {
     for (const state of STATES.filter((s) => s !== 'ready'))
-      expect(parakeetOptionLabel(true, backup(state))).toBe('Parakeet · on-device backup (not ready yet)')
-    expect(parakeetOptionLabel(true, undefined)).toBe('Parakeet · on-device backup (not ready yet)')
-    expect(parakeetOptionLabel(true, backup('ready'))).toBe('Parakeet · European languages')
-    expect(parakeetOptionLabel(false, undefined)).toBe('Parakeet · European languages')
+      expect(parakeetOptionLabel(true, backup(state))).toBe('Parakeet Ultra · on-device backup (not ready yet)')
+    expect(parakeetOptionLabel(true, undefined)).toBe('Parakeet Ultra · on-device backup (not ready yet)')
+    expect(parakeetOptionLabel(true, backup('ready'))).toBe('Parakeet Ultra · European languages')
+    expect(parakeetOptionLabel(false, undefined)).toBe('Parakeet Ultra · European languages')
   })
 })
 

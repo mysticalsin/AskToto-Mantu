@@ -34,6 +34,8 @@ import { createPermissionHelper, type PermissionHelper } from '../permission-hel
 import { getPlatformPermissions, probeScreenCapture } from '../platform-perms'
 import { getSettings } from '../store'
 import { createPermissionHelperWindow } from '../windows/permission-helper-window'
+import { brandedAppName } from '@shared/brand-name'
+import { QA_IDENTITY_BUILD } from '../qa-identity'
 import { isHelperTopFrame, type HelperIpcEvent } from './permission-helper-sender'
 
 type AssertMainWindow = (event: Electron.IpcMainInvokeEvent) => void
@@ -60,6 +62,7 @@ export function registerPermissionHelperIpc(deps: {
   assertMainWindow: AssertMainWindow
   paneUrl: (kind: unknown) => string | null
   relaunch: () => void
+  beforeOpenExternal?: () => void
 }): PermissionHelper {
   const platform = process.platform
   const bundle = platform === 'darwin' ? appBundlePathFromExecPath(process.execPath) : null
@@ -69,24 +72,38 @@ export function registerPermissionHelperIpc(deps: {
   // The app's own icon, for the drag image and the helper's app item. Read on first use, never at boot.
   let iconRead: Promise<void> | null = null
   const ensureIcon = (): Promise<void> =>
-    (iconRead ??= app
-      .getFileIcon(bundle ?? process.execPath, { size: 'normal' })
-      .then((icon) => {
-        dragIcon = icon
-        iconUrl = icon.isEmpty() ? null : icon.toDataURL()
-      })
-      .catch(() => undefined))
+    (iconRead ??= new Promise<void>((resolve) => {
+      let settled = false
+      const done = (): void => {
+        if (settled) return
+        settled = true
+        stopTimeout()
+        resolve()
+      }
+      const stopTimeout = scheduleReferencedTimeout(done, 1_200)
+      void app
+        .getFileIcon(bundle ?? process.execPath, { size: 'normal' })
+        .then((icon) => {
+          dragIcon = icon
+          iconUrl = icon.isEmpty() ? null : icon.toDataURL()
+        })
+        .catch(() => undefined)
+        .finally(done)
+    }))
   const view = (state: HelperState): HelperView => ({
     ...state,
     drag: state.drag && !!bundle,
-    appName: app.getName(),
+    appName: brandedAppName(app.getName(), QA_IDENTITY_BUILD),
     icon: iconUrl
   })
 
   const helper = createPermissionHelper({
     platform,
     paneUrl: deps.paneUrl,
-    openPane: (url) => void shell.openExternal(url).catch(() => undefined),
+    openPane: (url) => {
+      deps.beforeOpenExternal?.()
+      void shell.openExternal(url, { activate: true }).catch(() => undefined)
+    },
     readStatus: (kind) => readHelperStatus(kind, platform),
     poll: startInterval,
     delay: scheduleReferencedTimeout,
@@ -102,17 +119,31 @@ export function registerPermissionHelperIpc(deps: {
         file: join(__dirname, '../renderer/permission-helper.html'),
         contentProtection: !devEnv('ASKTOTO_DISABLE_CP') && getSettings().contentProtection
       })
-      helperContents = win.webContents
+      const contents = win.webContents
+      helperContents = contents
+      contents.once?.('did-finish-load', () => {
+        const current = helper.state()
+        if (current && !win.isDestroyed()) contents.send(PERMISSION_HELPER_IPC.state, view(current))
+      })
       return {
         send: (next) => {
-          if (!win.isDestroyed()) win.webContents.send(PERMISSION_HELPER_IPC.state, view(next))
+          if (!win.isDestroyed()) contents.send(PERMISSION_HELPER_IPC.state, view(next))
         },
         close: () => {
-          if (!win.isDestroyed()) win.close()
+          // Defer closing past the current ipcMain.handle turn so the Cancel invoke reply settles
+          // before Electron destroys the sender's webContents.
+          setImmediate(() => {
+            try {
+              if (!win.isDestroyed()) win.close()
+            } catch {
+              /* already destroyed */
+            }
+          })
         },
         onClosed: (listener) =>
           win.on('closed', () => {
-            if (helperContents === win.webContents) helperContents = null
+            // Never read win.webContents inside 'closed': the BrowserWindow is already destroyed.
+            if (helperContents === contents) helperContents = null
             listener()
           })
       }

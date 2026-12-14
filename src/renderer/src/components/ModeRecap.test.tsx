@@ -80,3 +80,49 @@ describe('MQA-324 lossless recap display', () => {
     expect(render('## Overview\nCUSTOM_MODE_BODY', 'my-mode')).toContain('CUSTOM_MODE_BODY')
   })
 })
+
+describe('Structured Key Q&A and Action items cards', () => {
+  it('renders pipe-formatted and legacy Key Q&A pairs as Q/A cards and highlights unresolved answers', () => {
+    const md = [
+      '## Key Q&A',
+      '- Q: Can we launch the LATAM pilot before July? | A: Yes, 30 seats go live on June 15 at 18k EUR.',
+      '- **What about SSO provisioning?** Unanswered, waiting on IT security sign-off.',
+      '## Action items',
+      '- Send the redlined MSA to legal | Owner: Sarah Chen | Due: Friday',
+      '- Confirm 30 pilot user emails (Marc) by Tuesday',
+      '- [x] Share the pricing deck | Owner: Tony'
+    ].join('\n')
+    const html = render(md, 'general')
+    expect(html).toContain('data-recap-section="qa"')
+    expect(html).toContain('data-qa-count="2"')
+    expect(html).toContain('Can we launch the LATAM pilot before July?')
+    expect(html).toContain('30 seats go live on June 15 at 18k EUR.')
+    expect(html).toContain('data-qa-unresolved="true"')
+    expect(html).toContain('Open')
+    expect(html).toContain('data-recap-section="action"')
+    expect(html).toContain('data-action-count="3"')
+    expect(html).toContain('data-action-owner="Sarah Chen"')
+    expect(html).toContain('data-action-due="Friday"')
+    expect(html).toContain('data-action-owner="Marc"')
+    expect(html).toContain('data-action-due="Tuesday"')
+    expect(html).toContain('data-action-done="true"')
+    expect(html).toContain('1/3 done')
+    expect(html).not.toContain('**What about SSO provisioning?**')
+  })
+
+  it('supports French headings and multi-line Q/R pairs cleanly', () => {
+    const md = [
+      '## Questions-réponses clés',
+      '- Q : Quel est le budget validé ?',
+      '  R : 45 000 EUR HT validés pour le T3.',
+      '## Actions à mener',
+      '- Envoyer le contrat signé | Responsable : Camille | Échéance : Jeudi'
+    ].join('\n')
+    const html = render(md, 'general')
+    expect(html).toContain('data-qa-count="1"')
+    expect(html).toContain('Quel est le budget validé ?')
+    expect(html).toContain('45 000 EUR HT validés pour le T3.')
+    expect(html).toContain('data-action-owner="Camille"')
+    expect(html).toContain('data-action-due="Jeudi"')
+  })
+})

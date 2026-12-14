@@ -179,9 +179,9 @@ export function SpeechModelCatalog({
   const engineCards: EngineCardDef[] = [
     {
       id: 'parakeet',
-      title: 'Parakeet TDT v3',
-      meta: '25 European languages · Fast',
-      desc: 'Ultra-fast local speech engine that follows mid-sentence language switches.'
+      title: 'Parakeet Ultra',
+      meta: '25 European languages · Enhanced French · Fast',
+      desc: 'Moondream Parakeet Ultra (0.6B) local speech engine with superior French accuracy and mid-sentence language switching.'
     },
     {
       id: 'whisper',

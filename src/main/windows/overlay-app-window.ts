@@ -24,8 +24,13 @@ export function overlayAppWindow(input: {
   onboardingLive: boolean
   transparent: boolean
   keepOnTop: boolean
+  onboardingWindowed?: boolean
 }): OverlayAppWindow {
-  if (input.platform !== 'win32') return { skipTaskbar: true, minimizable: input.onboardingLive, pinnedOnTop: true }
+  if (input.platform !== 'win32') {
+    const unpinnedWindowed = input.onboardingLive && input.onboardingWindowed === true
+    return { skipTaskbar: true, minimizable: input.onboardingLive, pinnedOnTop: !unpinnedWindowed }
+  }
   const fullScreenTour = input.onboardingLive && !input.transparent
-  return { skipTaskbar: false, minimizable: true, pinnedOnTop: input.keepOnTop && !fullScreenTour }
+  const unpinnedOnboarding = fullScreenTour || (input.onboardingLive && input.onboardingWindowed === true)
+  return { skipTaskbar: false, minimizable: true, pinnedOnTop: input.keepOnTop && !unpinnedOnboarding }
 }

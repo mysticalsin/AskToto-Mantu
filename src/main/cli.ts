@@ -28,6 +28,7 @@
 
 import { spawn, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { extraPosixNodeBinCandidates, extraWindowsNodeBinCandidates } from './cli-bin-candidates'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { join, posix } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -251,11 +252,10 @@ export async function resolveBin(bin: string): Promise<string | null> {
     } catch {
       // `where` exits non-zero when nothing on PATH matches — fall through to the APPDATA probe.
     }
-    for (const candidate of npmGlobalBinCandidates(bin)) {
+    for (const candidate of [...npmGlobalBinCandidates(bin), ...(await extraWindowsNodeBinCandidates(bin))]) {
       if (pathLooksLikeCliBin(candidate)) return cacheResolved(bin, candidate)
     }
-    // Not caching the miss mirrors the mac/Linux branch below — a subsequent in-app install must be
-    // picked up immediately without requiring an app restart.
+    // Never cache misses: a subsequent npm/in-app install must be picked up immediately.
     return managedBinFallback(bin)
   }
 
@@ -273,7 +273,7 @@ export async function resolveBin(bin: string): Promise<string | null> {
       if ((err as NodeJS.ErrnoException | null)?.code !== 'ENOENT') break
     }
   }
-  for (const candidate of posixUserBinCandidates(bin)) {
+  for (const candidate of [...posixUserBinCandidates(bin), ...(await extraPosixNodeBinCandidates(bin))]) {
     if (pathLooksLikeCliBin(candidate)) return cacheResolved(bin, candidate)
   }
   return managedBinFallback(bin)

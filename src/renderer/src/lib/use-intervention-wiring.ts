@@ -73,6 +73,8 @@ export interface QuestionInterventionArgs {
   focusCopilot: () => void
   readySpeculative: () => { snapshot: InterventionSnapshot } | null
   showSpeculative: () => void
+  /** True while the user's own manually typed/requested question is streaming or displayed; ambient logic must never cancel or overwrite it. */
+  hasManualAnswer?: () => boolean
 }
 
 /**
@@ -114,6 +116,10 @@ export function useQuestionIntervention(
   }, [args.gate, controls, fingerprint])
 
   useEffect(() => {
+    if (latest.current.hasManualAnswer?.()) {
+      liveSnapshotRef.current = null
+      return
+    }
     cancelStaleLive({
       gate: args.gate,
       snapshotRef: liveSnapshotRef,
@@ -125,6 +131,7 @@ export function useQuestionIntervention(
   return useCallback(
     (line: TranscriptLine, trigger?: TurnTrigger | null): void => {
       const a = latest.current
+      if (a.hasManualAnswer?.()) return
       if (trigger?.kind) noteDeferredAnswerKind(trigger.kind)
       if (!questionTriggerEntersAnswerCard(trigger, a.settings?.interruptionMode)) return
       void runQuestionFlow(

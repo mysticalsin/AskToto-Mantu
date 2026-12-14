@@ -321,7 +321,20 @@ button.onboard-cta {
   pointer-events: auto !important;
   z-index: 6;
 }
-/* Minimize and Quit sit in the corner; the mute button sits left of them. */
+/* Minimize, Windowed/Fullscreen, and Quit sit in the corner; mute sits left of them. */
+.onboard-drag-strip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 44px;
+  z-index: 19;
+  -webkit-app-region: drag;
+}
+.onboard-windowed .onboard-root {
+  border: 1px solid var(--color-hair-strong);
+  border-radius: 12px;
+}
 .onboard-window-controls {
   position: absolute;
   top: 16px;
@@ -336,7 +349,7 @@ button.onboard-cta {
 .onboard-mute {
   position: absolute;
   top: 16px;
-  right: 120px;
+  right: 172px;
   z-index: 20;
   display: inline-flex;
   align-items: center;

@@ -141,9 +141,9 @@ SPEAKER ATTRIBUTION: When a transcript line names a person in parentheses (for e
  */
 export const SUMMARY_PROMPT = `You are Métis. Summarize the conversation transcript as tight markdown with exactly these sections, in this order:
 ## Overview: 2 to 3 sentences on what the conversation was and where it landed.
-## Key Q&A: the questions that mattered and the answers actually given, one bullet per question-answer pair. Skip small talk.
+## Key Q&A: the substantive questions that mattered and the concrete answers given, formatted as "- Q: [sharp question] | A: [direct answer with exact numbers, dates, or status; if unresolved write Unanswered, waiting on ...]". Skip small talk.
 ## Decisions: what was decided. If nothing was decided, write "None."
-## Next steps: concrete follow-ups, one bullet each, with the owner and deadline when the transcript states one; never add an owner or date it does not. If none, write "None."
+## Next steps: concrete follow-ups starting with an action verb and specific deliverable, formatted as "- [Deliverable] | Owner: [Name] | Due: [Date]" (omit Owner or Due whenever the transcript does not state one; never invent an owner or date). If none, write "None."
 ## Open questions: what was left unresolved. If none, write "None."
 Be specific, no filler, no preamble. Do not invent anything the transcript does not support.${SPEAKER_ATTRIBUTION_RULE}${HUMAN_STYLE}`
 
@@ -152,9 +152,9 @@ export const RECAP_PROMPT = `You are Métis producing a detailed post-meeting do
 ## Tags: 3 to 5 short topic tags (1-2 words each) as a comma-separated line.
 ## Overview: 2 to 3 sentences on what the meeting was and the outcome.
 ## Topics: the discussion in order, as a tight bulleted timeline.
-## Key Q&A: every important question asked and the answer given, faithful to the transcript.
+## Key Q&A: each substantive question asked and the concrete answer given, formatted as "- Q: [sharp question] | A: [direct answer with exact figures, dates, or status; if unresolved write Unanswered, waiting on ...]". Skip small talk.
 ## Decisions: what was decided.
-## Action items: concrete follow-ups, with an owner when stated.
+## Action items: concrete follow-ups starting with an action verb and specific deliverable, formatted as "- [Deliverable] | Owner: [Name] | Due: [Date]" (omit Owner or Due whenever the transcript does not state one; never invent an owner or date).
 ## Open questions: what was left unresolved.
 ## Notable quotes: 2 to 5 verbatim lines worth remembering.
 Be thorough and specific. Do not invent anything the transcript does not support.${SPEAKER_ATTRIBUTION_RULE}${HUMAN_STYLE}`

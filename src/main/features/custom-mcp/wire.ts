@@ -101,7 +101,7 @@ async function withStdioClient<T>(
     maxLineBytes,
     ...(deps.graceMs === undefined ? {} : { graceMs: deps.graceMs })
   })
-  const client = new Client({ name: 'asktoto', version: '1.0.0' }, { capabilities: {} })
+  const client = new Client({ name: 'metis', version: '1.0.0' }, { capabilities: {} })
   const opts: RequestOptions = { timeout: timeoutMs, ...signalOption(target) }
   const onAbort = (): void => void transport.close()
   target.signal?.addEventListener('abort', onAbort, { once: true })

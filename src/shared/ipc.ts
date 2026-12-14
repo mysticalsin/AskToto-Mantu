@@ -1149,7 +1149,7 @@ export const BaseSettingsSchema = z.object({
   /** Bar rest look. Hide/Island ignore this. Default Circle is the Jakub thinking-orb. */
   overlayOrbStyle: z.enum(['bar', 'jakub', 'obsidian', 'glass']).default('jakub'),
   /** Hidden-mode ("Hide from screen sharing") overlay glow theme: default aurora or festive Christmas lights. */
-  stealthTheme: z.enum(['aurora', 'christmas']).default('aurora'),
+  stealthTheme: z.enum(['aurora', 'christmas']).default('christmas'),
   /** Physical location is separate from the overlay chrome. Legacy profiles stay top-center. */
   overlayPlacement: z.enum(['top-center', 'right-edge']).default('top-center'),
   showOnDisplay: showOnDisplaySchema, // "Show Métis on": null = where the pointer is, else the picked display
@@ -1613,7 +1613,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoHideOverlay: true,
   overlayLayout: 'hide',
   overlayOrbStyle: 'jakub',
-  stealthTheme: 'aurora',
+  stealthTheme: 'christmas',
   overlayPlacement: 'top-center',
   showOnDisplay: null,
   overlayRightEdgeYByDisplay: {},

@@ -336,6 +336,7 @@ import { createOverlayReconciler } from './features/overlay-state'
 import { applyOverlayChrome, readOverlayChrome } from './features/overlay-state/overlay-state'
 import { getDisplayMetrics } from './island/metrics'
 import { clampToDisplayBounds, containOnOneDisplay, displayTarget, followDisplayTarget } from './display-target-runtime'
+import { createPointerDisplayFollower, shouldWatchForPointerDisplayFollow, syncOverlayToPointerDisplay } from './display-pointer-follow'
 import {
   ASK_REVEAL_MIN_HEIGHT_PX,
   BAR_IDLE_HEIGHT_PX,
@@ -1017,6 +1018,8 @@ import {
 } from './recall'
 import * as updater from './updater'
 import { registerUpdateIpc } from './ipc/update-ipc'
+import { brandedAppName } from '@shared/brand-name'
+import { createOnboardingWindowModeController } from './windows/onboarding-window-mode'
 import { registerOverlayAirIpc, registerWindowControlsIpc } from './ipc/overlay-air-ipc'
 import { createReconcileDeps, createUpdaterDeps } from './update/update-composition'
 import { runSelfTest, redirectSelfTestUserData } from './selftest'
@@ -1165,53 +1168,30 @@ if (!app.isPackaged && !process.env.ASKTOTO_USERDATA) {
 }
 applyResolvedChromiumProfile(app, process.env.ASKTOTO_USERDATA)
 
-// Unpackaged Electron.app still ships CFBundleName "Electron". setName changes
-// app.getName() / About / some menus to Métis. The macOS menu-bar process name
-// stays Electron unless a wrapper .app overrides Info.plist — do not invent
-// a second product name for unpackaged builds. Packaged Metis.app already
-// uses CFBundleDisplayName Métis.
 if (!app.isPackaged) {
-  try {
-    app.setName('Métis')
-  } catch {
-    /* headless */
-  }
+  try { const ud = app.getPath('userData'); app.setName('Métis'); app.setPath('userData', ud) } catch { /* headless */ }
 }
-
-// Profile-dir migration across product-name changes. userData follows CFBundleName, so each rename
-// moved the packaged dir: "AskToto" → "Métis" (rebrand) → "Metis" (ASCII bundle name — the accented
-// "Métis Helper" child-process bundles crashed Chromium at launch on macOS 26+/Tahoe; see the
-// productName note in electron-builder.yml). Adopt the newest existing prior profile once so settings,
-// transcripts, and secret-key.bin survive the rename. Must run before anything opens userData.
+// Profile-dir migration across product-name changes; runs before anything opens userData.
 if (app.isPackaged && !process.env.ASKTOTO_USERDATA) {
   try {
     const ud = app.getPath('userData')
     if (!existsSync(join(ud, 'settings.json'))) {
-      // Newest-first: adopt the most recent prior name that actually holds a profile.
-      const legacy = ['Métis', 'AskToto']
-        .map((n) => join(dirname(ud), n))
-        .find((p) => existsSync(join(p, 'settings.json')))
-      if (legacy) {
-        // Electron may have pre-created the new dir empty; clear it so rename can land.
-        if (existsSync(ud)) rmdirSync(ud)
-        renameSync(legacy, ud)
-      }
+      const legacy = ['Métis', 'AskToto'].map((n) => join(dirname(ud), n)).find((p) => existsSync(join(p, 'settings.json')))
+      if (legacy) { if (existsSync(ud)) rmdirSync(ud); renameSync(legacy, ud) }
     }
-  } catch {
-    // Non-fatal: worst case is a fresh profile; never block launch on a migration.
-  }
+  } catch { /* non-fatal */ }
+}
+if (app.isPackaged && /^asktoto/i.test(app.getName())) {
+  try {
+    const ud = app.getPath('userData')
+    app.setName(brandedAppName(app.getName(), QA_IDENTITY_BUILD))
+    app.setPath('userData', ud)
+  } catch { /* headless */ }
 }
 
-// LOCAL-ONLY native crash capture (zero telemetry — uploadToServer:false means minidumps land in
-// app.getPath('crashDumps') under userData and are NEVER transmitted anywhere; consistent with the
-// no-crashReporter-upload design note near the uncaught-exception dialog below). Without this, a native
-// Chromium CHECK crash (observed once: Electron 39.8.10 startup thread-pool SIGTRAP on the macOS 27
-// beta, no app frames in the stack) dies invisibly — the OS crash log is the only trace and nothing in
-// the app's own diagnostics can even count it. Must run before app ready.
+// Local-only native crash capture (zero telemetry; minidumps stay in userData/crashDumps). Must run before ready.
 crashReporter.start({ uploadToServer: false })
-
-// Belt-and-braces with the per-meeting powerSaveBlocker below: keep Chromium itself from ever
-// deprioritizing the (hidden) renderer that hosts the transcription worker. Must run before app ready.
+// Keep Chromium from deprioritizing the hidden transcription worker renderer. Must run before ready.
 app.commandLine.appendSwitch('disable-renderer-backgrounding')
 applyLowSpecChromiumSwitches(app.commandLine)
 // QA-identity builds only (compiled out of shipping bytes): a profile WAV may feed Chromium's fake mic. Before ready.
@@ -2815,7 +2795,7 @@ function commitParkedOverlayBounds(park: { x: number; y: number; width: number; 
     applyRightEdgeBounds('rest', display)
     return
   }
-  win.setBounds(park, false)
+  win.setBounds(park, false); if (process.platform === 'win32') win.setBounds(park, false)
   try {
     const after = win.getBounds()
     if (after.x !== park.x || after.y !== park.y) win.setPosition(park.x, park.y, false)
@@ -2845,7 +2825,8 @@ function ensureExclusiveBoundsEventGuard(w: BrowserWindow, displayId: number): v
         screen.getAllDisplays().find((candidate) => candidate.id === displayId) ?? screen.getPrimaryDisplay()
       return exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
     },
-    ownsDisplay: () => exclusiveStageLive() && !overlayWindowTransparent && win === w && !w.isMinimized()
+    ownsDisplay: () =>
+      exclusiveStageLive() && !overlayWindowTransparent && win === w && !w.isMinimized() && !onboardingWindowMode.isWindowed()
   })
   exclusiveBoundsEventGuard = { window: w, displayId, stop }
 }
@@ -2864,6 +2845,7 @@ function coversExclusiveOnboardingDisplay(w: BrowserWindow, expectedDisplay?: El
 
 /** Reapply the exact display rect when Electron/macOS has clamped the first onboarding setBounds. */
 function reconcileExclusiveOnboardingBounds(w: BrowserWindow, display: Electron.Display): void {
+  if (onboardingWindowMode.isWindowed()) return
   const stage = exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
   try {
     if (sameRect(w.getBounds(), stage)) return
@@ -2886,7 +2868,7 @@ function armExclusiveBoundsWatch(w: BrowserWindow, displayId: number): void {
       stopExclusiveBoundsWatch()
       return
     }
-    if (w.isMinimized()) return // a minimized tour is the person's choice, not a clamp to repair
+    if (w.isMinimized() || onboardingWindowMode.isWindowed()) return // user minimized or windowed onboarding
     const display =
       screen.getAllDisplays().find((candidate) => candidate.id === displayId) ?? screen.getPrimaryDisplay()
     const stage = exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
@@ -2918,6 +2900,7 @@ function applyExclusiveOnboardingStage(w: BrowserWindow, display = screen.getDis
     if (w === win) replaceTransparentOverlayWithExclusiveOnboarding()
     return false
   }
+  if (onboardingWindowMode.isWindowed()) return true
   stopOverlayCursorWatch()
   const stage = exclusiveOnboardingBounds(display.bounds, display.workArea, process.platform)
   currentWidth = stage.width
@@ -2966,6 +2949,7 @@ function applyExclusiveOnboardingStage(w: BrowserWindow, display = screen.getDis
 
 /** After onboardingDone only: leave exclusive fullscreen and park hide/island peek (never 880×816). */
 function exitExclusiveOnboardingStage(): void {
+  onboardingWindowMode.reset()
   stopExclusiveBoundsWatch()
   stopExclusiveBoundsEventGuard()
   if (!win || win.isDestroyed()) return
@@ -3033,10 +3017,23 @@ const { arm: armCompletedOnboardingExitFallback, clear: clearCompletedOnboarding
     }
   })
 
-/** Windows: an ordinary app window unless Settings keeps it on top; macOS: overlay chrome (windows/overlay-app-window). */
+const onboardingWindowMode = createOnboardingWindowModeController({
+  getWindow: () => win,
+  isOnboardingLive: exclusiveStageLive,
+  getDisplayForWindow: (w) => screen.getDisplayMatching(w.getBounds()),
+  stopExclusiveLocks: () => { stopExclusiveBoundsWatch(); stopExclusiveBoundsEventGuard() },
+  restoreExclusiveStage: (w) => { applyExclusiveOnboardingStage(w as BrowserWindow, screen.getDisplayMatching(w.getBounds())) },
+  applyAlwaysOnTop: (w) => applyOverlayAlwaysOnTop(w as BrowserWindow),
+  onBoundsChange: (rect) => { currentWidth = rect.width; lastBarHeight = rect.height }
+})
 function currentOverlayAppWindow(transparent = overlayWindowTransparent): ReturnType<typeof overlayAppWindow> {
-  const keepOnTop = getSettings().keepOnTop === true
-  return overlayAppWindow({ platform: process.platform, onboardingLive: exclusiveStageLive(), transparent, keepOnTop })
+  return overlayAppWindow({
+    platform: process.platform,
+    onboardingLive: exclusiveStageLive(),
+    transparent,
+    keepOnTop: getSettings().keepOnTop === true,
+    onboardingWindowed: onboardingWindowMode.isWindowed()
+  })
 }
 
 function applyOverlayAlwaysOnTop(w: BrowserWindow): void {
@@ -3143,11 +3140,8 @@ function createWindow(targetDisplay?: Electron.Display): void {
     minHeight: 1,
     ...(process.platform === 'win32' && chrome.transparent ? { thickFrame: false } : {}),
     enableLargerThanScreen: true,
-    // FITO-185-Z: exclusive MUST show immediately with the no-JS Act1 shell in index.html.
-    // 185-Y hid exclusive until paint (ctor show gated off while onboarding live) and left
-    // the window off-screen ~5s (WINDOW_AT≈5s) — Ultron stamp bar FAIL: Act1 ≤300ms from
-    // PROCESS START. Shell (CSS poster + Métis + Next) is in first HTML parse; never wait.
-    show: !deferFirstShow, // M2-0031: the boot window is built hidden and shown next task, never gated on 'ready-to-show'
+    // FITO-185-Z: show immediately with the no-JS Act1 shell in index.html.
+    show: !deferFirstShow, // M2-0031: boot window built hidden and shown next task, never gated on 'ready-to-show'
     paintWhenInitiallyHidden: false, // M2-0031: its first frame is painted in the show task, not the constructor's
     backgroundColor: chrome.backgroundColor,
     acceptFirstMouse: true, // macOS: first click activates + hits the target without needing a second click
@@ -3187,6 +3181,7 @@ function createWindow(targetDisplay?: Electron.Display): void {
     } catch {
       /* headless */
     }
+    onboardingWindowMode.reset()
     if (onboardingLive) applyExclusiveOnboardingStage(win, placementDisplay)
     applyOverlayAlwaysOnTop(win)
     overlayReconciler.bindWindow(win)
@@ -3518,12 +3513,8 @@ function resizeTopFor(display: Electron.Display, layout: OverlayLayout, resting:
 function resizeTo(height: number): void {
   if (!win) return
   // Exclusive onboarding or SSO SignInWall owns the display. Auto-resize must not shrink to a small card.
-  if (onboardingExclusiveLive()) {
-    applyExclusiveOnboardingStage(win)
-    return
-  }
-  if (ssoGateExclusiveLive()) {
-    applyExclusiveOnboardingStage(win)
+  if (exclusiveStageLive()) {
+    if (!onboardingWindowMode.isWindowed()) applyExclusiveOnboardingStage(win)
     return
   }
   // Settings bounds are owned exclusively by applySettingsSurface(); skip renderer auto-resize churn.
@@ -3750,13 +3741,10 @@ function applyRightEdgeBounds(
   return rect
 }
 
+const pointerDisplayFollower = createPointerDisplayFollower<Electron.Display>()
 function overlayCursorWatchWanted(): boolean {
   if (exclusiveStageLive()) return false
-  try {
-    return shouldWatchOverlayCursor(process.platform, getSettings().onboardingDone, liveOverlayLayout())
-  } catch {
-    return false
-  }
+  try { const d = getSettings().onboardingDone; return shouldWatchOverlayCursor(process.platform, d, liveOverlayLayout()) || shouldWatchForPointerDisplayFollow({ platform: process.platform, onboardingDone: d, pinnedDisplay: displayTarget.pinned(), displayCount: screen.getAllDisplays().length }) } catch { return false }
 }
 
 function stopOverlayCursorWatch(): void {
@@ -3767,10 +3755,8 @@ function stopOverlayCursorWatch(): void {
   overlayCursorWatchHovering = false
   overlayCursorWatchHeldCursor = null
   overlayCursorWatchEnteredAt = null
-  overlayCursorWatchLastPoint = null
-  overlayCursorWatchLastGeometryAt = 0
-  releaseSettingsMtimeLease()
-  cancelOverlayLeavePark()
+  overlayCursorWatchLastPoint = null; overlayCursorWatchLastGeometryAt = 0; pointerDisplayFollower.reset()
+  releaseSettingsMtimeLease(); cancelOverlayLeavePark()
 }
 
 /** One cursor sample. A still pointer returns the next delay without getBounds or getSettings. */
@@ -3846,13 +3832,17 @@ function tickOverlayCursorWatch(): void {
     overlayCursorWatchEnteredAt = null
     return
   }
-  const display = screen.getDisplayMatching(win.getBounds())
-  const layout = liveOverlayLayout()
-  const placement = resolvedOverlayPlacementForDisplay(display)
-  const rest = overlayHoverRestRect(layout, display)
-  const windowVisible = win.isVisible()
-  const bounds = win.getBounds()
-  const cursor = screen.getCursorScreenPoint()
+  const layout = liveOverlayLayout(); const windowVisible = win.isVisible(); const cursor = screen.getCursorScreenPoint()
+  let bounds = win.getBounds()
+  const display = syncOverlayToPointerDisplay({
+    follower: pointerDisplayFollower, now: performance.now(), screen, pinnedDisplay: displayTarget.pinned(),
+    windowDisplay: screen.getDisplayMatching(bounds), cursor, layout, islandResting: islandResting(), windowVisible,
+    settingsSurfaceOpen: settingsSurfaceOpen(), windowMinimized: win.isMinimized(), bounds,
+    moveParked: (d) => { const p = parkedOverlayBounds(layout, d); currentWidth = p.width; commitParkedOverlayBounds(p); bounds = win!.getBounds() },
+    moveBar: (d, b) => { const pos = overlayPositionForDisplay(b.width, b.height, layout, d, ISLAND_TOP_MARGIN); const r = { ...pos, width: b.width, height: b.height }; win!.setBounds(r, false); if (process.platform === 'win32') win!.setBounds(r, false); bounds = win!.getBounds() }
+  })
+  if (!overlayUsesHover(layout)) return
+  const placement = resolvedOverlayPlacementForDisplay(display); const rest = overlayHoverRestRect(layout, display)
   // An explicit Hide parks under the pointer. Reopening from the zone it is still in would undo the Hide.
   if (overlayParkLatched() && islandResting() && pointInRect(cursor, rest)) return
   applyOverlayChrome({ type: 'clear-latch' })
@@ -4206,11 +4196,9 @@ function repairOverlayBoundsForReveal(): void {
 function applySettingsSurface(): void {
   if (!win || win.isDestroyed() || exclusiveStageLive()) return
   applyOverlayChrome({ type: 'open-settings' })
-  const display = screen.getDisplayMatching(win.getBounds())
+  const display = displayTarget.current()
   const base = fitSettingsSurface(
-    settingsOpenRect(getDisplayMetrics(display), ISLAND_TOP_MARGIN),
-    display.workArea.height,
-    BAR_MIN_HEIGHT
+    settingsOpenRect(getDisplayMetrics(display), ISLAND_TOP_MARGIN), display.workArea.height, BAR_MIN_HEIGHT
   )
   const rect = {
     ...base,
@@ -4411,6 +4399,7 @@ function showForConfirm(w: BrowserWindow): void {
 // biome-ignore format: index.ts is at its line ceiling
 function showForExclusiveOnboarding(w: BrowserWindow): void {
   applyOverlayAlwaysOnTop(w)
+  if (onboardingWindowMode.isWindowed()) { try { w.show(); w.focus() } catch {} return }
   try { w.moveTop() } catch { /* headless */ }
   presentExclusiveOnboarding(w, () => { w.show(); w.focus() }, () => {
     const display = screen.getDisplayMatching(w.getBounds())
@@ -5097,9 +5086,9 @@ const { onFatal } = createFatalHandler({
   platform: process.platform,
   isOrphanScreenSourcesRejection,
   persistCrash,
-  warnCaptureRefusal: () =>
-    mainLog.warn('[capture] desktopCapturer rejected a screen-source request (Screen Recording not in effect)'),
-  showMessageBox: (options) => (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options)),
+  warnCaptureRefusal: () => mainLog.warn('[capture] desktopCapturer rejected a screen-source request (Screen Recording not in effect)'),
+  warnBenignTeardown: (msg) => mainLog.warn('[fatal-ignored] benign teardown error:', msg),
+  showMessageBox: (options) => (win && !win.isDestroyed() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options)),
   exitAndRelaunch
 })
 
@@ -5620,7 +5609,7 @@ function registerIpc(): void {
     return commandControl.cancel({ ...parsed.data, webContentsId: e.sender.id })
   })
   // Open the Privacy pane, and the M2-0429 Screen Recording Repair / "It's already on" / Show in Finder.
-  registerScreenPermissionIpc(assertMainWindow)
+  registerScreenPermissionIpc(assertMainWindow, { beforeOpenExternal: () => onboardingWindowMode.yieldForExternalApp() })
   registerSettingsSystemIpc({
     assertMainWindow,
     requireAuth,
@@ -5948,7 +5937,7 @@ function registerIpc(): void {
     // The cache is re-read from the OS after the write, so a refused login item never shows as on (HIG).
     if ('launchAtLogin' in p) applyLoginItem(next.launchAtLogin, refreshLoginItemOpenAtLoginCache)
     if ('keepOnTop' in p && win && !win.isDestroyed()) applyOverlayAlwaysOnTop(win)
-    if ('showOnDisplay' in p) displayTarget.refresh()
+    if ('showOnDisplay' in p) { displayTarget.refresh(); startOverlayCursorWatch() }
     // Only re-register global shortcuts when shortcuts changed; unregisterAll drops active dictation Escape.
     if ('shortcuts' in p) registerShortcuts()
     rebuildTrayMenu()
@@ -6159,21 +6148,20 @@ function registerIpc(): void {
     if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
     pendingDustLogin = null
     pendingDustDeviceCode = null
-    const r = await beginDustDeviceLogin()
+    const r = await beginDustDeviceLogin({ beforeOpenExternal: () => onboardingWindowMode.yieldSettingsForBrowser() })
     if (r.ok && r.deviceCode) pendingDustDeviceCode = r.deviceCode
     const { deviceCode: _withheld, ...safe } = r
     return safe
   })
   ipcMain.handle(IPC.dustLoginPoll, async (e) => {
     assertMainWindow(e)
-    // Gated like begin: this pair is what writes the credential, and pendingDustLogin is set here, not by begin.
     if (!requireAuth()) return { status: 'error', error: 'Sign in with your Mantu account first.' }
-    // Main's own code, never one supplied by the caller (see pendingDustDeviceCode above).
     const deviceCode = pendingDustDeviceCode
     if (!deviceCode) return { status: 'error', error: 'Start the Dust sign-in again.' }
     const r = await pollDustDeviceLoginOnce(deviceCode)
     if (r.status !== 'ok') return { status: r.status, error: 'error' in r ? r.error : undefined }
     pendingDustLogin = { accessToken: r.accessToken, refreshToken: r.refreshToken, region: r.region }
+    onboardingWindowMode.restoreFromBrowserHandoff()
     const ws = await listDustWorkspacesForToken(r.accessToken, r.region)
     if (!ws.ok) return { status: 'error', error: ws.error }
     return { status: 'ok', workspaces: ws.workspaces }
@@ -8419,7 +8407,10 @@ function registerIpc(): void {
     win?.hide()
     noteOverlay('renderer')
   })
-  registerWindowControlsIpc({ ipcMain, assertMainWindow, getWindow: () => win, onRestore: applyOverlayAlwaysOnTop })
+  registerWindowControlsIpc({
+    ipcMain, assertMainWindow, getWindow: () => win, onRestore: applyOverlayAlwaysOnTop,
+    toggleOnboardingWindowed: () => onboardingWindowMode.toggle(), getOnboardingWindowed: () => onboardingWindowMode.getState()
+  })
   // Quit, Relaunch and the quit-flush ack (Q02); see quit-ipc.ts.
   registerQuitIpc({
     ipcMain,

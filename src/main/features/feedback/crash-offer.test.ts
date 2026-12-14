@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readModuleSource } from '../../../test-helpers/module-source'
 import {
   FEEDBACK_CRASH_ACK,
+  FEEDBACK_CRASH_EVIDENCE_MAX_AGE_MS,
   FEEDBACK_CRASH_OFFER_WINDOW_MS,
   crashMeta,
   crashOffer,
@@ -75,6 +76,16 @@ describe('crash offer rule', () => {
         evidenceMtimeMs: 5,
         ackAtMs: 9,
         nowMs: 20
+      })
+    ).toBe(false)
+    // Stale crash logs (> 1 hour old) must never pop up "Métis closed unexpectedly" after an OS reboot.
+    expect(
+      decideCrashOffer({
+        prevShutdown: 'unclean',
+        earlyDeath: false,
+        evidenceMtimeMs: 1_000,
+        ackAtMs: null,
+        nowMs: 1_000 + FEEDBACK_CRASH_EVIDENCE_MAX_AGE_MS + 1
       })
     ).toBe(false)
   })

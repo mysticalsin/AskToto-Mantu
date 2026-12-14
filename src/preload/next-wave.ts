@@ -53,20 +53,34 @@ export function createNextWavePreloadApi(ipc: IpcRenderer) {
 
   const meetingWorkflows = {
     getDetectionConfig: (): Promise<MeetingDetectionConfig> => ipc.invoke(MEETING_WORKFLOWS_IPC.getDetectionConfig),
-    updateDetectionConfig: (patch: Partial<MeetingDetectionConfig>): Promise<MeetingDetectionConfig> =>
-      ipc.invoke(MEETING_WORKFLOWS_IPC.updateDetectionConfig, patch),
+    updateDetectionConfig: async (patch: Partial<MeetingDetectionConfig>): Promise<MeetingDetectionConfig> => {
+      const res = await ipc.invoke(MEETING_WORKFLOWS_IPC.updateDetectionConfig, patch)
+      return res && typeof res === 'object' && 'config' in res ? (res as { config: MeetingDetectionConfig }).config : res
+    },
     dismissDetectedCall: (callKey: string): Promise<{ ok: boolean }> =>
       ipc.invoke(MEETING_WORKFLOWS_IPC.dismissDetectedCall, { callKey }),
     listRecapTemplates: (): Promise<RecapTemplate[]> => ipc.invoke(MEETING_WORKFLOWS_IPC.listRecapTemplates),
-    saveRecapTemplate: (input: SaveRecapTemplateInput): Promise<RecapTemplate | null> =>
-      ipc.invoke(MEETING_WORKFLOWS_IPC.saveRecapTemplate, input),
+    saveRecapTemplate: async (input: SaveRecapTemplateInput): Promise<RecapTemplate | null> => {
+      const res = await ipc.invoke(MEETING_WORKFLOWS_IPC.saveRecapTemplate, input)
+      if (res && typeof res === 'object' && 'ok' in res) {
+        const wrapped = res as { ok: boolean; template?: RecapTemplate }
+        return wrapped.ok ? (wrapped.template ?? null) : null
+      }
+      return (res as RecapTemplate | null) ?? null
+    },
     deleteRecapTemplate: (id: string): Promise<{ ok: boolean }> =>
       ipc.invoke(MEETING_WORKFLOWS_IPC.deleteRecapTemplate, { id }),
     matchRecapTemplate: (title: string): Promise<RecapTemplate | null> =>
       ipc.invoke(MEETING_WORKFLOWS_IPC.matchRecapTemplate, { title }),
     listAutoFilingRules: (): Promise<AutoFilingRule[]> => ipc.invoke(MEETING_WORKFLOWS_IPC.listAutoFilingRules),
-    saveAutoFilingRule: (input: SaveAutoFilingRuleInput): Promise<AutoFilingRule | null> =>
-      ipc.invoke(MEETING_WORKFLOWS_IPC.saveAutoFilingRule, input),
+    saveAutoFilingRule: async (input: SaveAutoFilingRuleInput): Promise<AutoFilingRule | null> => {
+      const res = await ipc.invoke(MEETING_WORKFLOWS_IPC.saveAutoFilingRule, input)
+      if (res && typeof res === 'object' && 'ok' in res) {
+        const wrapped = res as { ok: boolean; rule?: AutoFilingRule }
+        return wrapped.ok ? (wrapped.rule ?? null) : null
+      }
+      return (res as AutoFilingRule | null) ?? null
+    },
     deleteAutoFilingRule: (id: string): Promise<{ ok: boolean }> =>
       ipc.invoke(MEETING_WORKFLOWS_IPC.deleteAutoFilingRule, { id }),
     resolveAutoFiling: (context: AutoFilingContext): Promise<AutoFilingResolution | null> =>
@@ -83,8 +97,14 @@ export function createNextWavePreloadApi(ipc: IpcRenderer) {
       notes: string[]
       timestamp?: string
     }): Promise<{ ok: boolean; error?: string }> => ipc.invoke(MEETING_WORKFLOWS_IPC.saveScratchpadNotes, input),
-    createVoiceMemo: (input: CreateVoiceMemoInput): Promise<VoiceMemoRecord | null> =>
-      ipc.invoke(MEETING_WORKFLOWS_IPC.createVoiceMemo, input),
+    createVoiceMemo: async (input: CreateVoiceMemoInput): Promise<VoiceMemoRecord | null> => {
+      const res = await ipc.invoke(MEETING_WORKFLOWS_IPC.createVoiceMemo, input)
+      if (res && typeof res === 'object' && 'ok' in res) {
+        const wrapped = res as { ok: boolean; memo?: VoiceMemoRecord }
+        return wrapped.ok ? (wrapped.memo ?? null) : null
+      }
+      return (res as VoiceMemoRecord | null) ?? null
+    },
     listVoiceMemos: (): Promise<VoiceMemoRecord[]> => ipc.invoke(MEETING_WORKFLOWS_IPC.listVoiceMemos),
     deleteVoiceMemo: (id: string): Promise<{ ok: boolean }> =>
       ipc.invoke(MEETING_WORKFLOWS_IPC.deleteVoiceMemo, { id }),

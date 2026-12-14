@@ -72,4 +72,29 @@ describe('registerWindowControlsIpc', () => {
     expect(onRestore).toHaveBeenCalledWith(win)
     expect(order).toEqual(['top:false', 'minimize', 'restored'])
   })
+
+  it('toggles and reads onboarding windowed state behind assertMainWindow', () => {
+    const handlers = new Map<string, (e: unknown) => unknown>()
+    let state = false
+    registerWindowControlsIpc({
+      ipcMain: {
+        handle: vi.fn((ch: string, fn: (e: unknown) => unknown) => {
+          handlers.set(ch, fn)
+        })
+      } as never,
+      assertMainWindow: (() => {}) as never,
+      getWindow: () => null,
+      toggleOnboardingWindowed: () => {
+        state = !state
+        return { windowed: state }
+      },
+      getOnboardingWindowed: () => ({ windowed: state })
+    })
+    const get = handlers.get('window:getOnboardingWindowed')!
+    const toggle = handlers.get('window:toggleOnboardingWindowed')!
+    expect(get({})).toEqual({ windowed: false })
+    expect(toggle({})).toEqual({ windowed: true })
+    expect(get({})).toEqual({ windowed: true })
+    expect(toggle({})).toEqual({ windowed: false })
+  })
 })

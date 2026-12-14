@@ -1,0 +1,372 @@
+/**
+ * Structured parser for call-summary sections (Key Q&A, Action items / Next steps, Tags, and bullets).
+ * Tolerates both the structured pipe format emitted by Métis prompts ("- Q: ... | A: ...",
+ * "- Deliverable | Owner: Name | Due: Date") and legacy/imported markdown ("(Owner)", "- Owner",
+ * multi-line Q/A, French labels, and bare prose) without ever dropping text.
+ */
+
+export type RecapSectionKind = 'qa' | 'action' | 'tags' | 'default'
+
+export interface ParsedQaItem {
+  kind: 'qa'
+  question: string
+  answer: string
+  unresolved: boolean
+}
+
+export interface ParsedPlainItem {
+  kind: 'plain'
+  text: string
+}
+
+export type RecapQaEntry = ParsedQaItem | ParsedPlainItem
+
+export interface ParsedActionItem {
+  task: string
+  owner: string | null
+  due: string | null
+  initialDone: boolean
+}
+
+function foldHeading(heading: string): string {
+  return heading
+    .trim()
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .replace(/[’‘]/g, "'")
+    .toLowerCase()
+}
+
+const QA_HEADINGS = new Set([
+  'key q&a',
+  'key qa',
+  'q&a',
+  'questions and answers',
+  'audience questions',
+  'questions-reponses',
+  'questions-reponses cles',
+  'questions et reponses',
+  'questions et reponses cles'
+])
+
+const ACTION_HEADINGS = new Set([
+  'action items',
+  'action item',
+  'next steps',
+  'follow-ups',
+  'follow ups',
+  'follow-ups promised',
+  'actions',
+  'actions a mener',
+  "points d'action",
+  "elements d'action",
+  'prochaines etapes',
+  'etapes suivantes',
+  'commitment',
+  'commitments'
+])
+
+const TAG_HEADINGS = new Set(['tags', 'etiquettes', 'mots-cles', 'mots cles'])
+
+export function classifyRecapSection(heading: string): RecapSectionKind {
+  const key = foldHeading(heading)
+  if (QA_HEADINGS.has(key)) return 'qa'
+  if (ACTION_HEADINGS.has(key)) return 'action'
+  if (TAG_HEADINGS.has(key)) return 'tags'
+  return 'default'
+}
+
+export function isEmptyRecapBody(body: string): boolean {
+  const cleaned = body
+    .trim()
+    .replace(/^[-*•]\s+/, '')
+    .replace(/\.$/, '')
+    .trim()
+  return /^(?:none|n\/a|aucun(?:e|s|es)?|neant|rien)$/i.test(foldHeading(cleaned))
+}
+
+/** Strip outer markdown emphasis markers while preserving inner text cleanly. */
+export function stripOuterBold(text: string): string {
+  const t = text.trim()
+  if (/^\*\*[^*]+\*\*$/.test(t)) return t.slice(2, -2).trim()
+  return t
+}
+
+const UNRESOLVED_RE =
+  /^(?:unanswered|unresolved|pending|tbd|open|not answered|no answer|still open|waiting on|to be confirmed|non repondu|en suspens|a confirmer)\b/i
+
+function looksUnresolved(answer: string): boolean {
+  return UNRESOLVED_RE.test(foldHeading(answer.replace(/^\*\*|\*\*$/g, '').trim()))
+}
+
+const BULLET_PREFIX_RE = /^\s*(?:[-*•]|\d+[.)])\s+/
+const Q_LABEL_RE = /^(?:\*\*)?(?:Q|Question)(?:\*\*)?\s*[:：]\s*(?:\*\*)?/i
+const A_LABEL_RE = /^(?:\*\*)?(?:A|R|Answer|Reponse|Réponse)(?:\*\*)?\s*[:：]\s*(?:\*\*)?/i
+
+function cleanField(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^\*\*|\*\*$/g, '')
+    .trim()
+}
+
+function splitSingleLineQa(line: string): ParsedQaItem | null {
+  const stripped = line.replace(BULLET_PREFIX_RE, '').trim()
+  if (!stripped) return null
+
+  // 1) Structured pipe format: "Q: ... | A: ..." or "... | A: ..."
+  const pipeMatch = stripped.match(/^(.*?)\s*\|\s*(?:\*\*)?(?:A|R|Answer|Reponse|Réponse)(?:\*\*)?\s*[:：]\s*(.+)$/i)
+  if (pipeMatch) {
+    const question = cleanField(pipeMatch[1].replace(Q_LABEL_RE, ''))
+    const answer = cleanField(pipeMatch[2])
+    if (question && answer) {
+      return { kind: 'qa', question, answer, unresolved: looksUnresolved(answer) }
+    }
+  }
+
+  // 2) Explicit Q: ... (separator) A: ... on one line
+  const inlineQa = stripped.match(
+    /^(?:\*\*)?(?:Q|Question)(?:\*\*)?\s*[:：]\s*(.+?)\s*(?:[—–-]\s*|\s+)(?:\*\*)?(?:A|R|Answer|Reponse|Réponse)(?:\*\*)?\s*[:：]\s*(.+)$/i
+  )
+  if (inlineQa) {
+    const question = cleanField(inlineQa[1])
+    const answer = cleanField(inlineQa[2])
+    if (question && answer) {
+      return { kind: 'qa', question, answer, unresolved: looksUnresolved(answer) }
+    }
+  }
+
+  // 3) Question ending with "?" followed by answer text (e.g. "**What is the SLA?** 99.9% uptime." or "What is the SLA? -> 99.9%.")
+  const qMark = stripped.match(/^(.+?\?)\*{0,2}\s*(?:(?:->|=>|→|[—–-])\s*)?(.+)$/)
+  if (qMark) {
+    const question = cleanField(qMark[1].replace(Q_LABEL_RE, ''))
+    const answer = cleanField(qMark[2].replace(A_LABEL_RE, ''))
+    if (question.length >= 4 && answer.length >= 2) {
+      return { kind: 'qa', question, answer, unresolved: looksUnresolved(answer) }
+    }
+  }
+
+  return null
+}
+
+/** Parse a Key Q&A section body into structured Q&A cards, preserving unrecognized lines verbatim. */
+export function parseQaEntries(body: string): RecapQaEntry[] {
+  const lines = body
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+  const out: RecapQaEntry[] = []
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const current = lines[i]
+    const single = splitSingleLineQa(current)
+    if (single) {
+      out.push(single)
+      continue
+    }
+
+    const stripped = current.replace(BULLET_PREFIX_RE, '').trim()
+    const next = lines[i + 1]?.replace(BULLET_PREFIX_RE, '').trim() ?? ''
+
+    // Multi-line Q followed by A on the next line
+    if (next && (Q_LABEL_RE.test(stripped) || stripped.endsWith('?')) && A_LABEL_RE.test(next)) {
+      const question = cleanField(stripped.replace(Q_LABEL_RE, ''))
+      const answer = cleanField(next.replace(A_LABEL_RE, ''))
+      if (question && answer) {
+        out.push({ kind: 'qa', question, answer, unresolved: looksUnresolved(answer) })
+        i += 1
+        continue
+      }
+    }
+
+    // Continuation line attached to previous Q&A answer (when indented/unbulleted plain text follows a Q&A)
+    if (!BULLET_PREFIX_RE.test(current) && !Q_LABEL_RE.test(stripped) && out.length > 0 && out[out.length - 1].kind === 'qa') {
+      const prev = out[out.length - 1] as ParsedQaItem
+      prev.answer = `${prev.answer} ${cleanField(stripped.replace(A_LABEL_RE, ''))}`.trim()
+      prev.unresolved = looksUnresolved(prev.answer)
+      continue
+    }
+
+    out.push({ kind: 'plain', text: stripped })
+  }
+
+  return out
+}
+
+const OWNER_TAG_RE = /^(?:\*\*)?(?:Owner|Responsable|Proprietaire|Propriétaire|Assigned|Assignee)(?:\*\*)?\s*[:：]\s*(.+)$/i
+const DUE_TAG_RE = /^(?:\*\*)?(?:Due|Deadline|By|Date|Echeance|Échéance|Pour|Avant)(?:\*\*)?\s*[:：]\s*(.+)$/i
+const EMPTY_META_RE = /^(?:none|n\/a|tbd|unassigned|non defini|non défini|aucun(?:e)?|-|—)$/i
+
+function normalizeMeta(value: string | null): string | null {
+  if (!value) return null
+  const clean = cleanField(value).replace(/[.,;]+$/, '').trim()
+  if (!clean || EMPTY_META_RE.test(foldHeading(clean))) return null
+  return clean
+}
+
+function splitTrailingDue(text: string): { task: string; due: string | null } {
+  const match = text.match(/^(.*\S)\s+(?:by|before|due|d'ici|avant(?:\s+le)?)\s+([A-Z0-9][^.,;]{1,36})\.?$/i)
+  if (!match) return { task: text, due: null }
+  const due = normalizeMeta(match[2])
+  if (!due) return { task: text, due: null }
+  return { task: match[1].trim(), due }
+}
+
+/**
+ * Parse an Action items / Next steps section body into concrete task items with optional owner and due badges.
+ * Bare non-bulleted lines without explicit pipe metadata preserve their exact text so lossless tests and
+ * legacy single-sentence notes never drop characters.
+ */
+export function parseActionItems(body: string): ParsedActionItem[] {
+  const lines = body
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+  const items: ParsedActionItem[] = []
+
+  for (const rawLine of lines) {
+    const hasBullet = BULLET_PREFIX_RE.test(rawLine)
+    let line = rawLine.replace(BULLET_PREFIX_RE, '').trim()
+    let initialDone = false
+
+    const checkbox = line.match(/^\[([ xX✓])\]\s+(.+)$/)
+    if (checkbox) {
+      initialDone = checkbox[1] !== ' '
+      line = checkbox[2].trim()
+    }
+    if (!line) continue
+
+    // 1) Structured pipe format: "Task | Owner: Name | Due: Date"
+    if (line.includes('|')) {
+      const parts = line
+        .split('|')
+        .map((p) => p.trim())
+        .filter(Boolean)
+      let task = parts[0] ?? ''
+      let owner: string | null = null
+      let due: string | null = null
+      const extra: string[] = []
+      for (const part of parts.slice(1)) {
+        const om = part.match(OWNER_TAG_RE)
+        if (om) {
+          owner = normalizeMeta(om[1])
+          continue
+        }
+        const dm = part.match(DUE_TAG_RE)
+        if (dm) {
+          due = normalizeMeta(dm[1])
+          continue
+        }
+        extra.push(part)
+      }
+      if (extra.length > 0) task = `${task} (${extra.join(', ')})`
+      if (!due) {
+        const split = splitTrailingDue(task)
+        if (split.due) {
+          task = split.task
+          due = split.due
+        }
+      }
+      items.push({ task: cleanField(task), owner, due, initialDone })
+      continue
+    }
+
+    // Bare non-bulleted line without pipe metadata: keep text verbatim so lossless prose stays intact.
+    if (!hasBullet && !checkbox) {
+      items.push({ task: line, owner: null, due: null, initialDone })
+      continue
+    }
+
+    let task = line
+    let owner: string | null = null
+    let due: string | null = null
+
+    // 2) Leading bold owner: "**Sarah Chen**: Send the signed MSA by Friday"
+    const leadingOwner = task.match(/^\*\*([^*]{2,40})\*\*\s*[:：]\s*(.+)$/)
+    if (leadingOwner) {
+      owner = normalizeMeta(leadingOwner[1])
+      task = leadingOwner[2].trim()
+    }
+
+    // 3) Trailing due before/after owner ("Confirm emails (Marc) by Tuesday" OR "Confirm emails by Tuesday (Marc)")
+    const earlyDue = splitTrailingDue(task)
+    if (earlyDue.due) {
+      task = earlyDue.task
+      due = earlyDue.due
+    }
+
+    // 4) Trailing parenthetical owner/due: "Send MSA (Sarah Chen, by Friday)" or "Send MSA (Sarah Chen)"
+    if (!owner) {
+      const paren = task.match(/^(.*?\S)\s*\(([^()]{2,50})\)\.?$/)
+      if (paren) {
+        const inner = paren[2].trim()
+        const commaDue = inner.match(/^([^,]+),\s*(?:due|by|before|pour|avant)?\s*(.+)$/i)
+        if (commaDue) {
+          owner = normalizeMeta(commaDue[1].replace(/^owner\s*[:：]\s*/i, ''))
+          due = due ?? normalizeMeta(commaDue[2])
+        } else {
+          owner = normalizeMeta(inner.replace(/^owner\s*[:：]\s*/i, ''))
+        }
+        task = paren[1].trim()
+      }
+    }
+
+    // 5) Trailing dash owner on bulleted lines: "- Send MSA by Tuesday — Alex"
+    if (!owner) {
+      const dash = task.match(/^(.*\S)\s+[—–-]\s+([A-ZÀ-ÖØ-Ý][A-Za-zÀ-ÖØ-öø-ÿ0-9 .'-]{1,36})\.?$/)
+      if (dash) {
+        owner = normalizeMeta(dash[2])
+        task = dash[1].trim()
+      }
+    }
+
+    if (!due) {
+      const split = splitTrailingDue(task)
+      if (split.due) {
+        task = split.task
+        due = split.due
+      }
+    }
+
+    items.push({ task: cleanField(task), owner, due, initialDone })
+  }
+
+  return items
+}
+
+export function parseTagsList(body: string): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const token of body.split(/[,\n]/)) {
+    const clean = token
+      .replace(BULLET_PREFIX_RE, '')
+      .replace(/^["'“”#*\s]+|["'“”*\s]+$/g, '')
+      .trim()
+    if (!clean) continue
+    const key = clean.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(clean)
+  }
+  return out
+}
+
+export interface InlineSegment {
+  text: string
+  bold: boolean
+}
+
+/** Parse **bold** segments into safe React-renderable runs without innerHTML or leaking asterisks. */
+export function parseInlineBold(text: string): InlineSegment[] {
+  const parts: InlineSegment[] = []
+  const re = /\*\*([^*]+)\*\*/g
+  let last = 0
+  let match: RegExpExecArray | null
+  while ((match = re.exec(text)) !== null) {
+    if (match.index > last) parts.push({ text: text.slice(last, match.index), bold: false })
+    parts.push({ text: match[1], bold: true })
+    last = match.index + match[0].length
+  }
+  if (last < text.length) parts.push({ text: text.slice(last), bold: false })
+  return parts.length > 0 ? parts : [{ text, bold: false }]
+}

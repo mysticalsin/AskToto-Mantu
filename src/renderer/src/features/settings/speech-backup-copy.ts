@@ -78,8 +78,8 @@ export function backupControls(backup: SpeechBackupSnapshot): BackupControl[] {
 /** The engine selector's Parakeet label: on lean it says so until the backup is actually ready. */
 export function parakeetOptionLabel(lean: boolean, backup: SpeechBackupSnapshot | undefined): string {
   return lean && backup?.state !== 'ready'
-    ? 'Parakeet · on-device backup (not ready yet)'
-    : 'Parakeet · European languages'
+    ? 'Parakeet Ultra · on-device backup (not ready yet)'
+    : 'Parakeet Ultra · European languages'
 }
 
 /** The engine selector's Apple Speech entry: the macOS recognizer exists only on a Mac, so Windows cannot pick it. */

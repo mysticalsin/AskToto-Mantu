@@ -20,16 +20,31 @@ export const MODE_RECAP_LAYOUTS: Record<BuiltinMode, readonly RecapSectionDef[]>
     { id: 'tags', heading: 'Tags', instruction: '3 to 5 short topic tags (1-2 words each) as a comma-separated line.' },
     { id: 'overview', heading: 'Overview', instruction: '2 to 3 sentences on what the meeting was and the outcome.' },
     { id: 'topics', heading: 'Topics', instruction: 'the discussion in order, as a tight bulleted timeline.' },
-    { id: 'key-qa', heading: 'Key Q&A', instruction: 'every important question asked and the answer given, faithful to the transcript.' },
+    {
+      id: 'key-qa',
+      heading: 'Key Q&A',
+      instruction:
+        'each substantive question asked and the concrete answer given, formatted as "- Q: [sharp question] | A: [direct answer with exact figures, dates, or status; if unresolved write Unanswered, waiting on ...]". Skip small talk.'
+    },
     { id: 'decisions', heading: 'Decisions', instruction: 'what was decided.' },
-    { id: 'action-items', heading: 'Action items', instruction: 'concrete follow-ups, with an owner when stated.' },
+    {
+      id: 'action-items',
+      heading: 'Action items',
+      instruction:
+        'concrete follow-ups starting with an action verb and specific deliverable, formatted as "- [Deliverable] | Owner: [Name] | Due: [Date]" (omit Owner or Due whenever not stated; never invent an owner or date).'
+    },
     { id: 'open-questions', heading: 'Open questions', instruction: 'what was left unresolved.' },
     { id: 'notable-quotes', heading: 'Notable quotes', instruction: '2 to 5 verbatim lines worth remembering.' }
   ],
   meeting: [
     { id: 'outcome', heading: 'Outcome', instruction: '2 to 3 sentences on where the meeting landed.' },
     { id: 'decisions', heading: 'Decisions', instruction: 'each decision, who owns the follow-through, and the deadline when the transcript states one.' },
-    { id: 'action-items', heading: 'Action items', instruction: 'concrete follow-ups, owner and date only when said.' },
+    {
+      id: 'action-items',
+      heading: 'Action items',
+      instruction:
+        'concrete follow-ups starting with an action verb and specific deliverable, formatted as "- [Deliverable] | Owner: [Name] | Due: [Date]" (omit Owner or Due whenever not stated; never invent an owner or date).'
+    },
     { id: 'open-questions', heading: 'Open questions', instruction: 'what was left unresolved, and what it is waiting on if stated.' },
     { id: 'key-numbers', heading: 'Key numbers', instruction: 'every number, date, and commitment exactly as said.' }
   ],
@@ -38,12 +53,22 @@ export const MODE_RECAP_LAYOUTS: Record<BuiltinMode, readonly RecapSectionDef[]>
     { id: 'buying-signals', heading: 'Buying signals', instruction: 'interest, urgency, budget, or authority that was actually voiced.' },
     { id: 'objections', heading: 'Objections', instruction: 'each objection and how it was answered.' },
     { id: 'seller-must-know', heading: 'What the seller must know', instruction: 'the facts a seller has to walk away holding: pricing, timeline, competitors, blockers.' },
-    { id: 'next-steps', heading: 'Next steps', instruction: 'the moves that advance the deal, with owner and date when stated.' },
+    {
+      id: 'next-steps',
+      heading: 'Next steps',
+      instruction:
+        'the concrete moves that advance the deal, starting with an action verb, formatted as "- [Move] | Owner: [Name] | Due: [Date]" (omit Owner or Due when not stated).'
+    },
     { id: 'stakeholders', heading: 'Stakeholders', instruction: 'named people and their roles when given.' }
   ],
   interview: [
     { id: 'role', heading: 'Role', instruction: 'the role being discussed, in their words.' },
-    { id: 'qa', heading: 'Questions and answers', instruction: 'each question and the substance of the answer, including examples they offered.' },
+    {
+      id: 'qa',
+      heading: 'Questions and answers',
+      instruction:
+        'each substantive question and the concrete substance of the answer (including examples or metrics), formatted as "- Q: [question] | A: [direct answer]".'
+    },
     { id: 'examples', heading: 'Examples given', instruction: 'concrete stories or metrics the candidate used.' },
     { id: 'next-rounds', heading: 'Next rounds', instruction: 'commitments about next steps, timelines, or follow-ups, only if said.' }
   ],
