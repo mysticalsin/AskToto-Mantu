@@ -13,7 +13,7 @@ export interface SpeakerPostStopDeps {
   getSpeakerId: () => {
     diarizeAudio: (
       pcm: Float32Array,
-      opts?: { owner?: 'live' | 'import' }
+      opts?: { owner?: 'live' | 'import'; vbx?: { maxSpeakers?: number } }
     ) => Promise<{ segments: DiarizationSegment[]; speakerCount: number } | null>
   }
   recallRead: (file: string) => Promise<{ ok: boolean; lines?: TranscriptLine[] }>
@@ -47,7 +47,15 @@ export async function refineLiveSavedSpeakersWithPyAnnote(
   let helperReleased = false
   let shouldReingest = false
   try {
-    const diarized = await deps.getSpeakerId().diarizeAudio(spooled.pcm, { owner: 'live' })
+    const preCtx = deps.getActiveMeetingContext()
+    const attendeeCap =
+      preCtx.attendees && preCtx.attendees.length > 0
+        ? Math.min(10, Math.max(2, preCtx.attendees.length + 1))
+        : undefined
+    const diarized = await deps.getSpeakerId().diarizeAudio(spooled.pcm, {
+      owner: 'live',
+      ...(attendeeCap ? { vbx: { maxSpeakers: attendeeCap } } : {})
+    })
     // Release the 31-115 MB Float32 PCM buffer immediately once diarization completes,
     // before transcript read/write and brain re-ingest run.
     spooled.pcm = new Float32Array(0)

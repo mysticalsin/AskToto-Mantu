@@ -105,20 +105,17 @@ type View = RendererView
 
 // Character budget for the default meeting title below.
 const TITLE_BUDGET = 50
-// Default meeting title, derived from the first thing the other person said — used by History, Settings'
-// Mantu Intelligence list, and every autosave/exit-save payload whenever no explicit title exists yet (the
-// normal state before an AI key is wired up). A blind character slice landed mid-word ("Minute, boxe, fin
-// de projet.") and read as a bug on the flagship brain surfaces. This trims to the LAST WHOLE WORD inside
-// the budget and appends an ellipsis, and falls back to a clean `${mode} meeting` whenever the quote is
-// empty or too messy to trim cleanly (no word break within budget).
+// Default meeting title: first substantive quote (skipping 1-char ASR glitches like "W"), trimmed to a whole word.
+const isSubstantiveTitleQuote = (text: string): boolean => (text.match(/\p{L}/gu) ?? []).length >= 4 && text.split(/\s+/).filter(Boolean).length >= 2
 const defaultMeetingTitle = (lines: TranscriptLine[], mode: ConversationMode): string => {
   const fallback = `${mode} meeting`
-  const quote = lines.find((l) => l.speaker === 'them')?.text?.trim()
+  const pick = (pred: (l: TranscriptLine) => boolean): string | undefined => lines.find((l) => pred(l) && isSubstantiveTitleQuote(l.text?.trim() ?? ''))?.text?.trim()
+  const quote = pick((l) => l.speaker === 'them') ?? pick(() => true)
   if (!quote) return fallback
   if (quote.length <= TITLE_BUDGET) return quote
   const cut = quote.slice(0, TITLE_BUDGET)
   const lastSpace = cut.lastIndexOf(' ')
-  if (lastSpace < TITLE_BUDGET * 0.3) return fallback // no clean word break — too messy to trim
+  if (lastSpace < TITLE_BUDGET * 0.3) return fallback
   return `${cut.slice(0, lastSpace).trimEnd()}…`
 }
 
@@ -2128,7 +2125,7 @@ export function App(): JSX.Element {
     ),
     [openPastMeeting, openSettings, minimizeForIntelligence]
   )
-  const agendaBody = useMemo(() => <AgendaView />, [])
+  const agendaBody = useMemo(() => <AgendaView onClose={() => setView('answer')} />, [setView])
   const { copilotBody, answerBody, demoBody } = useAnswerContainer({
     listen,
     suggest,

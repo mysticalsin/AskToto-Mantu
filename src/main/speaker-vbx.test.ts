@@ -156,6 +156,37 @@ describe('SpeakerKit-inspired VBx clustering, channel whitening, and alignment',
     expect(aligned[1].text).toBe('Yes macOS and Windows are green')
   })
 
+  it('never inflates a 1-remote-speaker call with unembedded brief pauses into 16 phantom speakers', () => {
+    const sarah = makeVoice(515, 64)
+    const segs: VBxSegmentInput[] = []
+    // 14 embedded turns of Sarah with realistic VoIP jitter + 15 unembedded brief turns spaced 4s apart
+    for (let i = 0; i < 14; i++) {
+      const t = i * 8
+      segs.push({
+        startSec: t,
+        endSec: t + 2.5,
+        speaker: `Speaker ${i + 1}`,
+        overlap: false,
+        nonOverlappedRatio: 1,
+        embedding: perturb(sarah, 600 + i, 0.14)
+      })
+    }
+    for (let j = 0; j < 15; j++) {
+      const t = j * 8 + 4.5
+      segs.push({
+        startSec: t,
+        endSec: t + 0.6,
+        speaker: `RawSpeaker ${j + 20}`,
+        overlap: false,
+        nonOverlappedRatio: 1,
+        embedding: null
+      })
+    }
+    const refined = refineDiarizationWithVBx(segs)
+    expect(refined.speakerCount).toBe(1)
+    expect(new Set(refined.segments.map((s) => s.speaker))).toEqual(new Set(['Speaker 1']))
+  })
+
   it('protects live centroids from overlapped crosstalk turns in speaker-cluster.ts', () => {
     const clusterer = createSpeakerClusterer({ threshold: 0.5 })
     const alice = makeVoice(401, 64)

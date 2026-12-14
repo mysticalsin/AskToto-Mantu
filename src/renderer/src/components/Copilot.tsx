@@ -305,8 +305,17 @@ export const Copilot = memo(function Copilot({
       {/* Transcript — hidden during the call; shown only when the user opens it (bar → Transcript). */}
       {showTx && (
         <section>
-          <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-[color:var(--color-ink-3)]">
-            Transcript
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium uppercase tracking-wide text-[color:var(--color-ink-3)]">
+            <span>Transcript</span>
+            {meetingAttendees.length > 0 && (
+              <span
+                data-outlook-attendees=""
+                className="max-w-[75%] truncate rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] font-medium normal-case tracking-normal text-[color:var(--color-ink-2)]"
+                title={`Outlook invite: ${meetingAttendees.join(', ')}`}
+              >
+                In invite: {meetingAttendees.join(', ')}
+              </span>
+            )}
           </div>
           {truncated && (
             <div className="mb-1.5 text-[11px] text-[color:var(--color-ink-3)]">

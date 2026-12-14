@@ -49,4 +49,27 @@ describe('spoken names', () => {
     expect(next[1]).toEqual(lines[1])
     expect(rewriteSpeakerVoice(lines, 'Speaker 1', 'Mute')).toBe(lines)
   })
+
+  it('blocks garbled OCR prefixes like "# XYwp TSP Par of" and recovers clean names from the Outlook roster', () => {
+    // Without a roster match, garbled OCR tile noise must NEVER leak into the transcript.
+    expect(canonicalSpokenName('# XYwp TSP Par of Marie Laurent', [], [])).toBeNull()
+    expect(canonicalSpokenName('# XYwp TSP Par of', [], [])).toBeNull()
+    expect(canonicalSpokenName('XYwp TSP', [], [])).toBeNull()
+    expect(canonicalSpokenName('# Marie Laurent', [], [])).toBeNull()
+    expect(canonicalSpokenName('Par of Marie Laurent', [], [])).toBeNull()
+
+    // With an Outlook invite / roster match, the exact real person name is recovered cleanly.
+    expect(canonicalSpokenName('# XYwp TSP Par of Marie Laurent', ['Marie Laurent'], [])).toBe('Marie Laurent')
+    expect(canonicalSpokenName('# XYwp TSP Par of LAURENT Marie (External)', ['Marie Laurent'], [])).toBe(
+      'Marie Laurent'
+    )
+    expect(canonicalSpokenName('# XYwp TSP Par of Marie Laurent', [], ['Marie Laurent'])).toBe('Marie Laurent')
+
+    // Legitimate international/compound names still pass without a roster.
+    expect(canonicalSpokenName('Jean-Luc Picard', [], [])).toBe('Jean-Luc Picard')
+    expect(canonicalSpokenName('Marie de la Cruz', [], [])).toBe('Marie de la Cruz')
+    expect(canonicalSpokenName("Patrick O'Brien", [], [])).toBe("Patrick O'Brien")
+    expect(canonicalSpokenName('Sarah McDonald', [], [])).toBe('Sarah McDonald')
+    expect(canonicalSpokenName('Jean DUPONT', [], [])).toBe('Jean DUPONT')
+  })
 })

@@ -4,6 +4,7 @@
  * The bitmap stays in this process.
  */
 import { isReservedSpeakerName } from '@shared/speaker-names'
+import { hasPlausibleTrailingPersonName, isPlausibleOcrPersonName } from '@shared/speaker-screen-names'
 import { isTeamsSpeakingPixel } from './color'
 
 export interface AccentFrame {
@@ -95,7 +96,35 @@ const CHROME = new Set([
   'end meeting',
   'reduced motion',
   'prefers reduced motion',
-  'prefers-reduced-motion'
+  'prefers-reduced-motion',
+  'muet',
+  'activer le micro',
+  'désactiver le micro',
+  'quitter',
+  'quitter la réunion',
+  'partager',
+  "partager l'écran",
+  'personnes',
+  'réactions',
+  'plus',
+  'autres actions',
+  'caméra',
+  'micro',
+  'sous-titres',
+  'enregistrement',
+  'lever la main',
+  'baisser la main',
+  'paramètres',
+  'affichage',
+  'galerie',
+  'conversation',
+  'inviter',
+  'copier le lien',
+  "salle d'attente",
+  'intervenant',
+  'organisateur',
+  'présentateur',
+  'invité'
 ])
 
 type Rgb = readonly [number, number, number]
@@ -119,7 +148,7 @@ function digitCount(name: string): number {
   return (name.match(/\d/g) ?? []).length
 }
 
-/** A label safe to score. Chrome, captions, addresses, and the operator key are not people. */
+/** A label safe to score. Chrome, captions, addresses, OCR icon noise, and the operator key are not people. */
 export function acceptScreenLabel(raw: unknown): string | null {
   const name = cleanScreenLabel(raw)
   if (name.length < 2 || name.length > 80) return null
@@ -128,6 +157,10 @@ export function acceptScreenLabel(raw: unknown): string | null {
   if (digitCount(name) >= 6) return null
   if (isReservedSpeakerName(name)) return null
   if (CHROME.has(foldScreenLabel(name))) return null
+  // Allow clean 1-4 word names (including first-name-only tiles for roster matching) and noisy OCR
+  // lines that still end in a clean person name (so Outlook/roster matching can recover the real name),
+  // while rejecting pure OCR icon garbage like "# XYwp TSP Par of" before it ever enters tracking.
+  if (!isPlausibleOcrPersonName(name, 1) && !hasPlausibleTrailingPersonName(name)) return null
   return name
 }
 

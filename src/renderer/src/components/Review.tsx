@@ -32,19 +32,11 @@ import { useCarefulPass } from './review/useCarefulPass'
 import { disregardHandler, emptyMeeting, NOTHING_TO_SAVE_OR_GENERATE } from './review/empty-meeting'
 import { crmCopy, ReviewActionRow, ReviewExportMenu, useRecapAnnouncement } from './review/ReviewActions'
 import { TalkShareChip } from './review/TalkShareChip'
+import { ReviewParticipantsChip } from './review/ReviewParticipants'
 import {
-  crmPushDone,
-  crmPushKey,
-  markCrmPushed,
-  markNextStepPushed,
-  nextStepPushKey,
-  nextStepPushed,
-  seedCrmPushed,
-  seedNextStepsPushed,
-  type CrmPayload,
-  type CrmPushPhase,
-  type NextStepArgs,
-  type NextStepPhase
+  crmPushDone, crmPushKey, markCrmPushed, markNextStepPushed,
+  nextStepPushKey, nextStepPushed, seedCrmPushed, seedNextStepsPushed,
+  type CrmPayload, type CrmPushPhase, type NextStepArgs, type NextStepPhase
 } from '../lib/review-push-memory'
 import { PUSH_FAILED_COPY, REPLACE_EDITED_NOTES_CONFIRMATION } from './review/review-confirmations'
 import { isReadOnlyMcpKind } from '@shared/brain-connectors'
@@ -927,6 +919,7 @@ export const Review = memo(function Review({
           <span className="rounded-full bg-white/[0.06] px-2 py-0.5">Duration {formatDuration(durationSec)}</span>
         )}
         <span className="rounded-full bg-white/[0.06] px-2 py-0.5">{speakerCountLabel}</span>
+        <ReviewParticipantsChip lines={speechLines} isPastMeeting={isPastMeeting} />
         <TalkShareChip lines={lines.filter((l) => !isNonSpeechLine(l.text))} />
         {carefulNote && <span className="text-[color:var(--color-ink-3)]">{carefulNote}</span>}
       </div>

@@ -3,6 +3,7 @@ import { isAnonymousSpeakerName } from '@shared/speaker-screen-names'
 import { setLiveMeetingAttendees } from './speaker-voice-memory'
 
 const EMPTY_ATTENDEES: readonly string[] = []
+const REFRESH_INTERVAL_MS = 60_000
 
 function cleanAttendeeList(raw: readonly string[] | undefined): string[] {
   if (!Array.isArray(raw)) return []
@@ -42,16 +43,21 @@ export function useMeetingAttendeeNames(active: boolean): readonly string[] {
     if (typeof fetchAttendees !== 'function') return
 
     let cancelled = false
-    void fetchAttendees()
-      .then((res) => {
-        if (cancelled) return
-        const next = cleanAttendeeList(res?.attendees)
-        setLiveMeetingAttendees(next)
-        setAttendees((prev) => (sameList(prev, next) ? prev : next.length === 0 ? EMPTY_ATTENDEES : next))
-      })
-      .catch(() => undefined)
+    const pull = (): void => {
+      void fetchAttendees()
+        .then((res) => {
+          if (cancelled) return
+          const next = cleanAttendeeList(res?.attendees)
+          setLiveMeetingAttendees(next)
+          setAttendees((prev) => (sameList(prev, next) ? prev : next.length === 0 ? EMPTY_ATTENDEES : next))
+        })
+        .catch(() => undefined)
+    }
+    pull()
+    const timer = setInterval(pull, REFRESH_INTERVAL_MS)
     return () => {
       cancelled = true
+      clearInterval(timer)
     }
   }, [active])
 

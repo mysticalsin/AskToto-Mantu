@@ -4,6 +4,7 @@
  */
 import { acceptSpeakerCorrection, anonymousSpeakerLabel, isAnonymousSpeakerName } from '@shared/speaker-screen-names'
 import { bindClusters, type BindResult, type VoiceSegment } from './align'
+import { acceptScreenLabel } from './fusion'
 import { screenSpeakerGate, type GateInput } from './gate'
 import { createScoreTracker, type ScoreSample, type SpeakerEvent } from './track'
 
@@ -135,8 +136,8 @@ export function noteScreenScores(input: ScreenScoreInput): void {
   const scores: ScoreSample[] = []
   for (const sample of input.scores) {
     if (!sample || typeof sample.name !== 'string' || typeof sample.score !== 'number') continue
-    const name = sample.name.trim()
-    if (!name || name.length > 80 || !Number.isFinite(sample.score)) continue
+    const name = acceptScreenLabel(sample.name)
+    if (!name || !Number.isFinite(sample.score)) continue
     scores.push({ name, score: Math.max(0, Math.min(1, sample.score)) })
     if (scores.length >= 16) break
   }

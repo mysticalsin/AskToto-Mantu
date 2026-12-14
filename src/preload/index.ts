@@ -318,7 +318,7 @@ const api = {
   }> => ipcRenderer.invoke(IPC.brainIntelligencePass),
   brainOpenDashboard: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke(IPC.brainOpenDashboard),
   // MI-2.5 Fix F: `error` is set (queued: 0) when a purge failure aborts the rebuild before it starts.
-  brainRebuildAll: (): Promise<{ queued: number; error?: string }> => ipcRenderer.invoke(IPC.brainRebuildAll),
+  brainRebuildAll: (opts?: { preserveUnreadable?: boolean }): Promise<{ queued: number; error?: string }> => ipcRenderer.invoke(IPC.brainRebuildAll, opts),
   // MI-2.5 review round 3: user-invoked recovery from a durable correction-journal corruption lock —
   // clears the sentinel so corrections resume (the quarantined copy is left for inspection). `cleared`
   // is false when there was no lock to clear.

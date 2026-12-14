@@ -12,10 +12,42 @@ import { refuseReservedSpeechProse } from './speech-provenance'
 import { participantsFromLines } from './transcript-format'
 import { cleanTitle } from './transcript-document-format'
 
+function mergeInvitedParticipants(
+  lineParticipants: readonly string[],
+  invitedAttendees: readonly string[]
+): string[] {
+  if (lineParticipants.length === 0 || invitedAttendees.length === 0) return [...lineParticipants]
+  const out = [...lineParticipants]
+  const existingNames = new Set<string>()
+  for (const label of lineParticipants) {
+    existingNames.add(label.trim().toLowerCase())
+    const paren = /\(([^)]+)\)/.exec(label)
+    if (paren?.[1]) existingNames.add(paren[1].trim().toLowerCase())
+  }
+  for (const raw of invitedAttendees) {
+    const cleaned = raw.replace(/[,[\]\r\n\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80)
+    if (!cleaned) continue
+    const key = cleaned.toLowerCase()
+    if (existingNames.has(key)) continue
+    existingNames.add(key)
+    out.push(cleaned)
+  }
+  return out
+}
+
+function usableMeetingTitle(raw: string | null | undefined): string {
+  const cleaned = cleanTitle(raw || '')
+  if (!cleaned) return ''
+  // Reject 1-2 character ASR/stream glitches like "W" or "Ok" so they never replace a real meeting title.
+  return (cleaned.match(/\p{L}/gu) ?? []).length >= 3 ? cleaned : ''
+}
+
 /** Everything saveMeeting and rewriteSavedMeeting share: validate the payload, then build the document. */
 export async function composeSavedMeeting(
   settings: Settings,
-  m: SaveMeeting
+  m: SaveMeeting,
+  invitedAttendees: readonly string[] = [],
+  invitedSubject?: string | null
 ): Promise<{ started: number; title: string; durMin: number; document: string }> {
   const statusError = recapStatusValidationError(m.recap, m.recapStatus)
   if (statusError) throw new Error(statusError)
@@ -27,18 +59,19 @@ export async function composeSavedMeeting(
   // below with no surrounding try/catch, losing the whole meeting.
   const started =
     m.startedAt && Number.isFinite(m.startedAt) && Math.abs(m.startedAt) <= 8.64e15 ? m.startedAt : Date.now()
-  const heuristicTitle = cleanTitle(m.title) || `${m.mode} meeting`
+  const heuristicTitle = usableMeetingTitle(m.title)
+  const outlookTitle = usableMeetingTitle(invitedSubject)
 
-  // Main is the single source of truth for the final title: when a recap was generated, prefer its
-  // "## Title" (2-4 real words naming the topic) over the renderer's "first sentence of theirs" heuristic.
-  // Falls back to the renderer-provided title when there's no recap yet, or the model left Title empty.
+  // Main is the single source of truth for the final title: prefer a valid recap "## Title", then
+  // the active Outlook invitation subject, then a substantive transcript heuristic, then `${mode} meeting`.
   const recapParsed = m.recap ? parseRecapMarkdown(m.recap) : null
-  const title = cleanTitle(recapParsed?.title24 || '') || heuristicTitle
+  const title = usableMeetingTitle(recapParsed?.title24) || outlookTitle || heuristicTitle || `${m.mode} meeting`
   const tags = recapParsed?.tags || []
   refuseReservedSpeechProse(title, m.mode, ...tags)
 
   const durMin = meetingDurationMinutes(m)
-  const participants = participantsFromLines(m.lines)
+  const lineParticipants = participantsFromLines(m.lines)
+  const participants = mergeInvitedParticipants(lineParticipants, invitedAttendees)
 
   // Enterprise-live SUMMARY_ONLY: omit fresh Full transcript section. Never rewrite/delete older files.
   const summaryOnly = isSummaryOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive ?? settings))

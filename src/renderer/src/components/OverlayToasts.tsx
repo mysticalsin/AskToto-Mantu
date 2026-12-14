@@ -334,7 +334,7 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
           props.onAckConsentReminder()
         }}
         language={props.consentLanguage}
-        objectionStopped={props.consentObjectionStopped}
+        objectionStopped={Boolean(props.consentObjectionStopped) && !props.minimized}
         onDismissObjectionStopped={props.onDismissConsentObjectionStopped}
         onObjectionStop={props.onConsentObjectionStop}
       />

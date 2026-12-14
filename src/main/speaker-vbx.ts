@@ -360,7 +360,7 @@ export function nmeSpectralCluster(
   offVals.sort((a, b) => a - b)
   const p10 = offVals[Math.floor(offVals.length * 0.1)] ?? 1
   const median = offVals[Math.floor(offVals.length * 0.5)] ?? 1
-  if (p10 >= 0.65 && median >= 0.75) {
+  if (p10 >= 0.56 && median >= 0.68) {
     return { labels: new Array<number>(n).fill(0), speakerCount: 1, optimalP: 0 }
   }
 
@@ -930,7 +930,7 @@ export function refineDiarizationWithVBx(
   // Post-VBx consolidation: merge duplicate phantom centroids while never merging two distinct
   // same-gender voices (~0.54-0.65) when NME-SC already calibrated global speaker count K*.
   const effectivePostMerge =
-    options.postMergeCosine !== undefined ? options.postMergeCosine : useNmeSc ? 0.72 : postMergeCosine
+    options.postMergeCosine !== undefined ? options.postMergeCosine : useNmeSc ? 0.66 : postMergeCosine
   for (;;) {
     let bi = -1
     let bj = -1
@@ -969,34 +969,27 @@ export function refineDiarizationWithVBx(
     }
     assignedClusterIdx[idx] = best
   }
+  const cap = centroidList.length + 1
+  const snapWindowSec = centroidList.length === 1 ? 30.0 : 10.0
   const unembeddedClusterId = new Map<string, number>()
   let nextSyntheticCluster = centroidList.length
   for (let i = 0; i < sorted.length; i++) {
     if (assignedClusterIdx[i] >= 0) continue
-    // Fill segments without embeddings from nearest temporal embedded segment within 2.5s;
-    // beyond that cap preserve the diarizer's own label rather than stealing a distant talker.
     const mid = (sorted[i].startSec + sorted[i].endSec) * 0.5
     let nearestC = -1
     let bestGap = Infinity
     for (const idx of embeddedIndices) {
-      const oMid = (sorted[idx].startSec + sorted[idx].endSec) * 0.5
-      const gap = Math.abs(oMid - mid)
-      if (gap < bestGap) {
-        bestGap = gap
-        nearestC = assignedClusterIdx[idx]
-      }
+      const gap = Math.abs((sorted[idx].startSec + sorted[idx].endSec) * 0.5 - mid)
+      if (gap < bestGap) { bestGap = gap; nearestC = assignedClusterIdx[idx] }
     }
-    if (nearestC >= 0 && bestGap <= 2.5) {
-      assignedClusterIdx[i] = nearestC
-    } else {
-      const rawKey = sorted[i].speaker
-      let synth = unembeddedClusterId.get(rawKey)
-      if (synth === undefined) {
-        synth = nextSyntheticCluster++
-        unembeddedClusterId.set(rawKey, synth)
-      }
-      assignedClusterIdx[i] = synth
+    if (nearestC >= 0 && bestGap <= snapWindowSec) { assignedClusterIdx[i] = nearestC; continue }
+    const rawKey = sorted[i].speaker
+    let synth = unembeddedClusterId.get(rawKey)
+    if (synth === undefined) {
+      synth = nextSyntheticCluster < cap ? nextSyntheticCluster++ : centroidList.length
+      unembeddedClusterId.set(rawKey, synth)
     }
+    assignedClusterIdx[i] = synth
   }
 
   // Dense first-appearance labeling

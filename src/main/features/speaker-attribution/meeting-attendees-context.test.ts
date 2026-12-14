@@ -48,6 +48,8 @@ describe('attendee display name normalization and filtering', () => {
   it('flips Last, First names and strips external or company tags', () => {
     expect(normalizeAttendeeDisplayName('Voss, Sera')).toBe('Sera Voss')
     expect(normalizeAttendeeDisplayName('Pell, Orin (External)')).toBe('Orin Pell')
+    expect(normalizeAttendeeDisplayName('Voss, Sera (Partner) (External)')).toBe('Sera Voss')
+    expect(normalizeAttendeeDisplayName('Jean Dupont - External')).toBe('Jean Dupont')
     expect(normalizeAttendeeDisplayName('Nia Quill [Guest]')).toBe('Nia Quill')
     expect(normalizeAttendeeDisplayName('Conference Room North')).toBeNull()
     expect(normalizeAttendeeDisplayName('Meeting Bot')).toBeNull()
@@ -121,6 +123,36 @@ describe('active calendar meeting selection and attendee extraction', () => {
     expect(result).toEqual({
       operatorName: 'Quinn Host',
       attendees: ['Sera Voss', 'Orin Pell']
+    })
+  })
+
+  it('prefers an Outlook invite with real attendees over a running solo Focus Time block', () => {
+    const result = extractMeetingAttendees({
+      nowMs: NOW,
+      operatorEmail: 'quinn.host@acme.test',
+      operatorNames: ['Quinn Host'],
+      events: [
+        meeting({
+          subject: 'Focus Time',
+          startMs: NOW - 30 * MIN,
+          endMs: NOW + 60 * MIN,
+          attendees: [{ name: 'Quinn Host', email: 'quinn.host@acme.test', type: 'organizer' }]
+        }),
+        meeting({
+          subject: 'Client Sync',
+          startMs: NOW + 3 * MIN,
+          endMs: NOW + 33 * MIN,
+          online: true,
+          attendees: [
+            { name: 'Quinn Host', email: 'quinn.host@acme.test', type: 'organizer' },
+            { name: 'Marie Laurent', email: 'marie.laurent@client.test', type: 'required' }
+          ]
+        })
+      ]
+    })
+    expect(result).toEqual({
+      operatorName: 'Quinn Host',
+      attendees: ['Marie Laurent']
     })
   })
 })

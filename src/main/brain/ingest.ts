@@ -1886,11 +1886,7 @@ async function performRebuildReplay(s: Settings): Promise<void> {
  *     would re-ingest atop stale data.
  * Both return a typed `error` (queued: 0) the handler surfaces to the renderer.
  */
-type StartRebuildOptions = {
-  sourceRefresh?: boolean
-  onFinished?: () => void | Promise<void>
-  trigger?: WorkTrigger
-}
+type StartRebuildOptions = { sourceRefresh?: boolean; onFinished?: () => void | Promise<void>; trigger?: WorkTrigger; allowPreserveUnreadable?: boolean }
 
 /**
  * MQA-018: `hasUsableProvider` asks "is a provider CONFIGURED", which is the right question for queueing a
@@ -1989,7 +1985,8 @@ async function performStartRebuild(
       )
     }
   }
-  const localOnlyError = (await rebuildUnavailableError(s)) ?? (await localOnlyRebuildBlocked(s))
+  const rebuildGuard = { allowPreserveUnreadable: options.allowPreserveUnreadable }
+  const localOnlyError = (await rebuildUnavailableError(s, rebuildGuard)) ?? (await localOnlyRebuildBlocked(s))
   if (localOnlyError) return { queued: 0, error: localOnlyError }
   const before = await readIndexAsync(s)
   const preserveSourceRefresh = options.sourceRefresh || before.sourceRefreshRequested
@@ -2015,7 +2012,7 @@ async function performStartRebuild(
   // last writer; everything queued after this point is startRebuild's own work on the fresh store.
   await whenIndexWritesSettle()
   // The awaits above can outlast the first gate: the index may have become unavailable meanwhile.
-  const unavailableNow = await rebuildUnavailableError(s)
+  const unavailableNow = await rebuildUnavailableError(s, rebuildGuard)
   if (unavailableNow) return { queued: 0, error: unavailableNow }
   // Live work can arrive while integrity/journal checks await IO. Refuse before the destructive step;
   // no await sits between this check and the purge below.

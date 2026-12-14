@@ -417,6 +417,58 @@ describe('Grok 4.7 Adversarial Stress Suite — Transcript & Summary Clarity', (
     )
     expect(summaryOnlyDoc.document).toContain('participants: [You, Them (Sarah Chen), Them (Bob Lee)]')
     expect(summaryOnlyDoc.document).not.toContain('## Full transcript')
+
+    // Outlook invitation attendees merge into participants without duplicating spoken names,
+    // and never populate participants on a 0-line empty meeting.
+    const withInvite = await composeSavedMeeting(
+      mkSettings('/tmp'),
+      {
+        title: 'Security Review',
+        mode: 'meeting',
+        startedAt: 1_700_000_000_000,
+        lines: multiThemLines,
+        recap: '## Overview\nAligned on launch.'
+      },
+      ['Sarah Chen', 'Paul Martin']
+    )
+    expect(withInvite.document).toContain('participants: [You, Them (Sarah Chen), Them (Bob Lee), Paul Martin]')
+    const emptyWithInvite = await composeSavedMeeting(
+      mkSettings('/tmp'),
+      {
+        title: 'Empty Call',
+        mode: 'meeting',
+        startedAt: 1_700_000_000_000,
+        lines: [],
+        recap: ''
+      },
+      ['Paul Martin']
+    )
+    expect(emptyWithInvite.document).toContain('participants: []')
+
+    // Never accept 1-char ASR/stream glitches like "W" as a meeting title; prefer Outlook subject.
+    const withGlitchTitle = await composeSavedMeeting(
+      mkSettings('/tmp'),
+      {
+        title: 'W',
+        mode: 'call',
+        startedAt: 1_700_000_000_000,
+        lines: multiThemLines,
+        recap: '## Title\nW\n\n## Overview\nQuick check-in with Sarah.'
+      },
+      ['Sarah Chen'],
+      'Catchup Sarah'
+    )
+    expect(withGlitchTitle.title).toBe('Catchup Sarah')
+    expect(withGlitchTitle.document).toContain('title: "Catchup Sarah"')
+
+    const withGlitchNoInvite = await composeSavedMeeting(mkSettings('/tmp'), {
+      title: 'W',
+      mode: 'call',
+      startedAt: 1_700_000_000_000,
+      lines: multiThemLines,
+      recap: '## Title\nW'
+    })
+    expect(withGlitchNoInvite.title).toBe('call meeting')
   })
 
   it('post-stop updateMeetingTranscript syncs participants & Notes & follow-ups while keeping Notable quotes, Speaker 10, clocks, and Debrief untouched', async () => {

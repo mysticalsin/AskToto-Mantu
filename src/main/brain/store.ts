@@ -691,10 +691,9 @@ export async function indexUnavailableAsync(s: Settings): Promise<IndexUnavailab
 
 export { indexUnavailableMessage }
 
-/** Refusal copy for an explicit rebuild while the existing index is unavailable; null when it is usable. */
-export async function rebuildUnavailableError(s: Settings): Promise<string | null> {
+export async function rebuildUnavailableError(s: Settings, opts?: { allowPreserveUnreadable?: boolean }): Promise<string | null> {
   const cause = await indexUnavailableAsync(s)
-  if (!cause) return null
+  if (!cause || (cause === 'undecryptable' && opts?.allowPreserveUnreadable)) return null
   const kept = 'The index was kept, so no data was lost.'
   switch (cause) {
     case 'undecryptable':

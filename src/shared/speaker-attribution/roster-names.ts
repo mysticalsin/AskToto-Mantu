@@ -36,7 +36,24 @@ export function canonicalRosterName(observed: string, roster: readonly string[])
     if (right.length === 0) continue
     if (near(left, right)) hits.push(entry)
   }
-  return hits.length === 1 ? hits[0] : null
+  if (hits.length === 1) return hits[0]
+  if (hits.length > 1) return null
+
+  // Secondary recovery: when OCR merges adjacent icon/badge noise onto a real tile label
+  // (e.g. "# XYwp TSP Par of Sarah Chen" or "LAURENT Marie (External)"), match an exact
+  // contiguous 2+ token known roster name inside the cleaned word stream. Requires a single
+  // unambiguous roster match so multi-person lines never guess.
+  const words = wordTokens(observed)
+  if (words.length < 2) return null
+  const subHits: string[] = []
+  for (const entry of roster) {
+    const right = wordTokens(entry)
+    if (right.length < 2 || right.length > words.length) continue
+    if (containsContiguous(words, right) || (right.length === 2 && containsContiguous(words, [right[1], right[0]]))) {
+      subHits.push(entry)
+    }
+  }
+  return subHits.length === 1 ? subHits[0] : null
 }
 
 export function labelDiarizedTurn(
@@ -81,4 +98,31 @@ function tokens(raw: string): string[] {
     .toLowerCase()
     .split(' ')
     .filter((token) => token.length > 0)
+}
+
+function wordTokens(raw: string): string[] {
+  return raw
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}'-]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(' ')
+    .filter((token) => token.length > 0 && /\p{L}/u.test(token))
+}
+
+function containsContiguous(haystack: readonly string[], needle: readonly string[]): boolean {
+  const limit = haystack.length - needle.length
+  for (let start = 0; start <= limit; start += 1) {
+    let matched = true
+    for (let i = 0; i < needle.length; i += 1) {
+      if (haystack[start + i] !== needle[i]) {
+        matched = false
+        break
+      }
+    }
+    if (matched) return true
+  }
+  return false
 }

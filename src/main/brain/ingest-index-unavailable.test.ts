@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync, existsSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readdirSync, readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createHash, randomBytes } from 'node:crypto'
@@ -272,5 +272,20 @@ describe('brain ingest — gated behind an unreadable index.json', () => {
     expect(r.error).toContain('keychain')
     expect(sha256(readFileSync(primary))).toBe(beforeIndex)
     expect(createStreamMock).not.toHaveBeenCalled()
+  })
+
+  it('I9: explicit startRebuild with allowPreserveUnreadable preserves the undecryptable index intact and rebuilds', async () => {
+    const beforeIndex = sha256(readFileSync(primary))
+
+    const r = await startRebuild(s, { trigger: 'user', allowPreserveUnreadable: true })
+    await waitForIdle()
+
+    expect(r.error).toBeUndefined()
+    const preservedDir = join(meetingsFolder, '.brain-preserved')
+    expect(existsSync(preservedDir)).toBe(true)
+    const copies = readdirSync(preservedDir).filter((f) => f.startsWith('index.unreadable-'))
+    expect(copies).toHaveLength(1)
+    expect(sha256(readFileSync(join(preservedDir, copies[0])))).toBe(beforeIndex)
+    expect(indexUnavailable(s)).toBeNull()
   })
 })
