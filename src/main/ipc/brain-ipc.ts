@@ -71,6 +71,7 @@ import {
   slugify as brainSlugify
 } from '../brain/store'
 import { setScreenPeople } from '../features/speaker-from-screen'
+import { getActiveMeetingContext } from '../features/speaker-attribution/active-meeting-state'
 import { setDealDecision } from '../brain/deal-decision-store'
 import { SetDealDecisionPayloadSchema } from '@shared/brain-decision'
 import { isDismissedSuggestion } from '@shared/provenance-dismiss'
@@ -283,20 +284,24 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
   // Full rebuild: wipe the DERIVED store (entities/graph/extractions — never the source transcripts)
   // and re-extract everything with the current schema/prompt. This is the upgrade path for legacy
   // extractions (e.g. untagged feedback that rendered as a flat confidence wall in the dashboard).
-  ipcMain.handle(IPC.brainRebuildAll, async (e) => {
+  ipcMain.handle(IPC.brainRebuildAll, async (e, raw?: unknown) => {
     // Privileged write (purges the derived brain store) — main-window only, like brainCommitmentSettle,
     // never the Mantu Intelligence window's assertBrainReader (used by its read channels and narrow,
     // guarded backfill request only).
     assertMainWindow(e)
     if (!requireAuth()) throw new Error('Not signed in.')
+    const preserveUnreadable = Boolean(
+      raw && typeof raw === 'object' && (raw as { preserveUnreadable?: unknown }).preserveUnreadable === true
+    )
     // D8-10: a rebuild wipes the derived store, so ask first and say what it costs. Cancel is the default.
     const { response } = await showMessageBox({
       type: 'warning' as const,
-      title: 'Rebuild Mantu Intelligence',
-      message: 'Rebuild Mantu Intelligence?',
-      detail:
-        'Métis deletes the derived knowledge and extracts it again from your meetings. Your corrections are kept.',
-      buttons: ['Rebuild', 'Cancel'],
+      title: preserveUnreadable ? 'Preserve & Rebuild Mantu Intelligence' : 'Rebuild Mantu Intelligence',
+      message: preserveUnreadable ? 'Preserve unreadable index and rebuild?' : 'Rebuild Mantu Intelligence?',
+      detail: preserveUnreadable
+        ? 'Métis will save an intact copy of the unreadable index in .brain-preserved/ (nothing is deleted) and rebuild Mantu Intelligence from your readable saved meetings.'
+        : 'Métis deletes the derived knowledge and extracts it again from your meetings. Your corrections are kept.',
+      buttons: [preserveUnreadable ? 'Preserve & Rebuild' : 'Rebuild', 'Cancel'],
       defaultId: 1,
       cancelId: 1
     })
@@ -306,7 +311,9 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     //  - a corrupt/blocked-journal guard (MI-2.5 review Fix 2 — refuse rather than rebuild atop a store
     //    onto which zero corrections could be replayed, which would silently revert every human fix);
     //  - the replayPending flag (Fix E) + the onDrained replay that clears it only on a clean replay.
-    const r = await startRebuild(getSettings(), { trigger: 'user' })
+    const r = preserveUnreadable
+      ? await startRebuild(getSettings(), { trigger: 'user', allowPreserveUnreadable: true })
+      : await startRebuild(getSettings(), { trigger: 'user' })
     if (r.error) {
       auditLog('brain.rebuild.aborted', {})
       return r
@@ -403,7 +410,8 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     assertMainWindow(e)
     if (!requireAuth()) return { names: [] }
     return loadBrainEntityDisplayNames(getSettings()).then((result) => {
-      setScreenPeople(result.names)
+      const inviteAttendees = getActiveMeetingContext().attendees
+      setScreenPeople(inviteAttendees.length > 0 ? [...inviteAttendees, ...result.names] : result.names)
       return result
     })
   })

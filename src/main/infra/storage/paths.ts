@@ -110,6 +110,17 @@ export function resolveMeetingsFolder(settings: Settings): string {
   // isolated QA profile must never pull in the operator's real legacy meetings.
   const qaUserData = process.env.ASKTOTO_USERDATA?.trim()
   if (qaUserData) return meetingsIoPath(join(qaUserData, 'Métis Meetings'))
+  // Keep unpackaged dev runs (`<userData>-dev`, which hold a separate dev secret-key.bin) isolated from
+  // the user's real OneDrive meetings folder so dev never encrypts `.brain/index.json` with a key the
+  // packaged app's macOS Keychain profile cannot decrypt.
+  try {
+    const ud = app.getPath('userData')
+    if (!app.isPackaged && !process.env.VITEST && ud && ud.endsWith('-dev')) {
+      return meetingsIoPath(join(ud, 'Métis Meetings'))
+    }
+  } catch {
+    /* headless / test environment */
+  }
   const base = detectOneDrive() || app.getPath('documents')
   const folder = meetingsIoPath(join(base, 'Métis Meetings'))
   copyForwardLegacyMeetingsOnce(folder)

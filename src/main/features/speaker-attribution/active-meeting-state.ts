@@ -16,6 +16,7 @@ export const RESOURCE_NAME_RE =
   /\b(?:conf(?:erence)?\s*room|meeting\s*room|board\s*room|zoom\s*room|teams\s*room|notetaker|note\s*taker|recorder|meeting\s*bot|calendar\s*resource)\b/i
 
 let activeContext: ActiveMeetingAttendeesSnapshot = { operatorName: null, attendees: [] }
+let activeMeetingSubject: string | null = null
 
 /** Strip trailing qualifiers like "(External)", "(Company)", "[Guest]" and flip "Last, First" -> "First Last". */
 export function normalizeAttendeeDisplayName(raw: string): string | null {
@@ -24,7 +25,10 @@ export function normalizeAttendeeDisplayName(raw: string): string | null {
     .replace(/\s+/g, ' ')
     .trim()
   if (!text || text.includes('@')) return null
-  text = text.replace(/\s*(?:\([^)]*\)|\[[^\]]*\])\s*$/g, '').trim()
+  text = text
+    .replace(/(?:\s*(?:\([^)]*\)|\[[^\]]*\]))+\s*$/g, '')
+    .replace(/\s+-\s+(?:external|guest|externe|invit[ée])\s*$/i, '')
+    .trim()
   if (!text) return null
   if (RESOURCE_NAME_RE.test(text)) return null
   const commaParts = text
@@ -57,6 +61,21 @@ export function setActiveMeetingContext(context: ActiveMeetingAttendeesSnapshot)
   activeContext = { operatorName, attendees }
 }
 
+export function setActiveMeetingSubject(raw: string | null | undefined): void {
+  const cleaned =
+    typeof raw === 'string'
+      ? raw
+          .replace(/[\u0000-\u001f\u007f]/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim()
+      : ''
+  activeMeetingSubject = cleaned && !/^\(no subject\)$/i.test(cleaned) ? cleaned.slice(0, 120) : null
+}
+
+export function getActiveMeetingSubject(): string | null {
+  return activeMeetingSubject
+}
+
 export function getActiveMeetingContext(): ActiveMeetingAttendeesSnapshot {
   return {
     operatorName: activeContext.operatorName,
@@ -66,6 +85,7 @@ export function getActiveMeetingContext(): ActiveMeetingAttendeesSnapshot {
 
 export function clearActiveMeetingState(): void {
   activeContext = { operatorName: null, attendees: [] }
+  activeMeetingSubject = null
 }
 
 /** Non-null only when the active calendar meeting has exactly one other human attendee (a 1-on-1). */
@@ -82,4 +102,12 @@ export function resolveSingleAttendeeForLiveCluster(clusterLabel: string, cluste
   if (clusterCount > 1) return null
   if (clusterLabel.trim() !== 'Speaker 1') return null
   return activeSingleAttendeeName()
+}
+
+/** Merge live Teams roster names with active Outlook invitation attendees without duplicates. */
+export function mergeRosterWithActiveAttendees(roster: readonly string[]): string[] {
+  const attendees = activeContext.attendees
+  if (attendees.length === 0) return [...roster]
+  if (roster.length === 0) return [...attendees]
+  return [...new Set([...roster, ...attendees])]
 }

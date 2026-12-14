@@ -392,6 +392,62 @@ describe('keyed transient speaker sessions', () => {
     expect(imported?.displayName).toBeUndefined()
   })
 
+  it('uses Outlook invitation attendees to recover noisy OCR labels and never displays garbled OCR prefixes', async () => {
+    let clock = 5_000
+    const id = makeId({ now: () => clock })
+    const liveKey = 'live:1796051000000'
+    expect(id.createSession(liveKey)).toBe(true)
+
+    try {
+      replaceRosterCandidates([])
+      setActiveMeetingContext({ operatorName: 'Tony', attendees: ['Marie Laurent', 'Paul Martin'] })
+      for (let t = 2_000; t <= 10_000; t += 200) {
+        noteScreenScores({
+          platform: 'darwin',
+          bundleId: 'com.microsoft.teams2',
+          title: 'Microsoft Teams',
+          permission: 'granted',
+          screenContextOn: true,
+          excluded: false,
+          privateWindow: false,
+          scores: [{ name: '# XYwp TSP Par of Marie Laurent', score: 0.92 }],
+          at: t
+        })
+      }
+      await id.labelSessionWindow(liveKey, windowFor(0), 'live')
+      clock = 9_000
+      const resolved = await id.labelSessionWindow(liveKey, windowFor(0), 'live')
+      expect(resolved).toMatchObject({ name: 'Speaker 1', displayName: 'Marie Laurent', source: 'cluster' })
+
+      // Without an Outlook invite or roster match, the garbled OCR label must never surface.
+      clearActiveMeetingState()
+      resetScreenSpeakers()
+      const freshKey = 'live:1796052000000'
+      expect(id.createSession(freshKey)).toBe(true)
+      clock = 5_000
+      for (let t = 2_000; t <= 10_000; t += 200) {
+        noteScreenScores({
+          platform: 'darwin',
+          bundleId: 'com.microsoft.teams2',
+          title: 'Microsoft Teams',
+          permission: 'granted',
+          screenContextOn: true,
+          excluded: false,
+          privateWindow: false,
+          scores: [{ name: '# XYwp TSP Par of Marie Laurent', score: 0.92 }],
+          at: t
+        })
+      }
+      await id.labelSessionWindow(freshKey, windowFor(1), 'live')
+      clock = 9_000
+      const cleanFallback = await id.labelSessionWindow(freshKey, windowFor(1), 'live')
+      expect(cleanFallback?.name).toBe('Speaker 1')
+      expect(cleanFallback?.displayName).toBeUndefined()
+    } finally {
+      clearActiveMeetingState()
+    }
+  })
+
   it('attributes 1-on-1 calendar attendee to Speaker 1, stops when Speaker 2 joins, and works while extractor is unavailable', async () => {
     setActiveMeetingContext({ operatorName: 'Quinn Host', attendees: ['Sera Voss'] })
     const id = makeId()

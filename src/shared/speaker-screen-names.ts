@@ -28,9 +28,194 @@ export function isAnonymousSpeakerName(name: string | undefined | null): boolean
   )
 }
 
+const FORBIDDEN_NAME_SYMBOL_RE = /[#*|~^=+<>\/\\$%!?@:;_\[\]{}()•▪▸…©®™]/
+const OCR_MULTI_UPPER_THEN_LOWER_RE = /\p{Lu}{2,}\p{Ll}/u
+const OCR_INTERNAL_UPPER_RE = /\p{Ll}\p{Lu}/u
+const KNOWN_CAMEL_SURNAME_RE =
+  /^(?:Mc|Mac|De|Di|Du|Da|La|Le|Van|Von|Fitz|Al|El|Ben|St|O['’]|D['’]|L['’])\p{L}+$/u
+const ALL_CAPS_CONSONANT_NOISE_RE = /^[B-DF-HJ-NP-TV-XZ]{3,}$/
+const NAME_PARTICLES = new Set([
+  'de',
+  'la',
+  'le',
+  'du',
+  'des',
+  'van',
+  'von',
+  'da',
+  'del',
+  'della',
+  'di',
+  'dos',
+  'das',
+  'al',
+  'el',
+  'ben',
+  'bin',
+  'st',
+  'san',
+  'santa'
+])
+const OCR_NON_NAME_WORDS = new Set([
+  'of',
+  'for',
+  'with',
+  'from',
+  'the',
+  'and',
+  'or',
+  'in',
+  'on',
+  'at',
+  'to',
+  'by',
+  'is',
+  'are',
+  'was',
+  'has',
+  'have',
+  'this',
+  'that',
+  'par',
+  'pour',
+  'avec',
+  'dans',
+  'sur',
+  'sans',
+  'est',
+  'sont',
+  'les',
+  'une',
+  'mute',
+  'unmute',
+  'muted',
+  'unmuted',
+  'share',
+  'sharing',
+  'screen',
+  'partager',
+  'partage',
+  'ecran',
+  'participants',
+  'participant',
+  'captions',
+  'transcript',
+  'transcription',
+  'recording',
+  'enregistrement',
+  'enregistrer',
+  'microphone',
+  'camera',
+  'settings',
+  'parametres',
+  'reactions',
+  'quitter',
+  'rejoindre',
+  'organisateur',
+  'presentateur',
+  'externe',
+  'invite',
+  'muet',
+  'micro',
+  'video',
+  'audio',
+  'gallery',
+  'galerie',
+  'lobby',
+  'waiting',
+  'attente',
+  'conversation',
+  'affichage',
+  'appel',
+  'reunion',
+  'speaker',
+  'speakers',
+  'leave',
+  'chat',
+  'people',
+  'more',
+  'view',
+  'external',
+  'organizer',
+  'presenter',
+  'attendee',
+  'attendees',
+  'you',
+  'them',
+  'unknown'
+])
+
+function foldAsciiWord(token: string): string {
+  return token
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/^[.'’,-]+|[.'’,-]+$/g, '')
+}
+
+function isPlausibleNameToken(rawToken: string): boolean {
+  const token = rawToken.replace(/^[.,]+|[.,]+$/g, '')
+  if (!token || !/\p{L}/u.test(token)) return false
+  if (/\d/.test(token)) return false
+  if (FORBIDDEN_NAME_SYMBOL_RE.test(token)) return false
+  const parts = token.split(/[-'’]/).filter(Boolean)
+  if (parts.length === 0) return false
+  for (const part of parts) {
+    if (OCR_MULTI_UPPER_THEN_LOWER_RE.test(part)) return false
+    if (OCR_INTERNAL_UPPER_RE.test(part) && !KNOWN_CAMEL_SURNAME_RE.test(part)) return false
+    if (ALL_CAPS_CONSONANT_NOISE_RE.test(part)) return false
+  }
+  const folded = foldAsciiWord(token)
+  if (!folded || OCR_NON_NAME_WORDS.has(folded)) return false
+  return true
+}
+
+/**
+ * True when an unverified OCR string looks like a genuine human display name (not icon/UI noise
+ * such as "# XYwp TSP Par of <Name>"). Single-word checks allow roster/first-name matching when
+ * `minTokens = 1`; standalone unverified OCR names require `minTokens = 2`.
+ */
+export function isPlausibleOcrPersonName(raw: string, minTokens = 2): boolean {
+  const cleaned = cleanRosterDisplayName(raw)
+  if (!cleaned || cleaned.length > 60) return false
+  if (/\d/.test(cleaned) || FORBIDDEN_NAME_SYMBOL_RE.test(cleaned)) return false
+  if (isAnonymousSpeakerName(cleaned) || isReservedSpeakerName(cleaned)) return false
+  const parts = cleaned.split(' ').filter(Boolean)
+  const hasParticle = parts.some((part) => NAME_PARTICLES.has(foldAsciiWord(part)))
+  const maxTokens = hasParticle ? 5 : 4
+  if (parts.length < minTokens || parts.length > maxTokens) return false
+  let multiLetterCount = 0
+  for (const part of parts) {
+    if (!isPlausibleNameToken(part)) return false
+    const letters = (part.match(/\p{L}/gu) ?? []).length
+    if (letters >= 2) multiLetterCount += 1
+  }
+  if (multiLetterCount === 0) return false
+  return true
+}
+
+/**
+ * True when a noisy OCR line ends with a clean 2-3 token person name (e.g. "# XYwp TSP Par of Sarah Chen").
+ * Used by screen scoring so known Outlook/roster people can still be recovered by `canonicalSpokenName`,
+ * while pure icon garbage (e.g. "# XYwp TSP Par of") is dropped immediately before tracking.
+ */
+export function hasPlausibleTrailingPersonName(raw: string): boolean {
+  const cleaned = cleanRosterDisplayName(raw)
+  if (!cleaned) return false
+  const stripped = cleaned.replace(/(?:\s*(?:\([^)]*\)|\[[^\]]*\]))+\s*$/g, '').trim()
+  const parts = stripped.split(' ').filter(Boolean)
+  if (parts.length < 2) return false
+  for (const tailLen of [2, 3]) {
+    if (parts.length < tailLen) continue
+    const tail = parts.slice(-tailLen).join(' ')
+    if (isPlausibleOcrPersonName(tail, 2)) return true
+  }
+  return false
+}
+
 /**
  * Spelling to keep for an OCR label. Roster wins, then known people, then the cleaned
- * on-screen text when it is a full name. One ambiguous roster hit returns nothing.
+ * on-screen text when it is a full, plausible human name. One ambiguous roster hit returns nothing.
  */
 export function canonicalSpokenName(
   observed: string,
@@ -41,10 +226,11 @@ export function canonicalSpokenName(
   if (fromRoster && !isAnonymousSpeakerName(fromRoster)) return fromRoster
   const fromPeople = canonicalRosterName(observed, people)
   if (fromPeople && !isAnonymousSpeakerName(fromPeople)) return fromPeople
-  const cleaned = cleanRosterDisplayName(observed)
+  const stripped = observed.replace(/(?:\s*(?:\([^)]*\)|\[[^\]]*\]))+\s*$/g, '').trim()
+  const cleaned = cleanRosterDisplayName(stripped)
   if (!cleaned || isAnonymousSpeakerName(cleaned) || isReservedSpeakerName(cleaned)) return null
   if (canonicalRosterName(cleaned, [cleaned]) === null) return null
-  if (cleaned.split(' ').length < 2) return null
+  if (!isPlausibleOcrPersonName(cleaned, 2)) return null
   return cleaned
 }
 

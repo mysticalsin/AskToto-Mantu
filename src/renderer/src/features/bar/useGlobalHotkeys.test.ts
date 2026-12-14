@@ -457,6 +457,29 @@ describe('useGlobalHotkeys', () => {
     expect(setView).not.toHaveBeenCalled()
   })
 
+  it('closes Today’s agenda on Escape even with a focused input and toggles closed on a second tray click', async () => {
+    const setView = vi.fn()
+    const setCollapsed = vi.fn()
+    const blur = vi.fn()
+    const origDoc = globalThis.document
+    ;(globalThis as unknown as { document: { activeElement: { tagName: string; blur: () => void } } }).document = {
+      activeElement: { tagName: 'INPUT', blur }
+    }
+    try {
+      const open = mount({ view: 'agenda', viewRef: { current: 'agenda' }, collapsed: false, setView, setCollapsed })
+      open.escapeRef.current()
+      await flush()
+      expect(blur).toHaveBeenCalledOnce()
+      expect(setView).toHaveBeenCalledWith('answer')
+
+      setView.mockClear()
+      open.handlersRef.current('agenda')
+      expect(setView).toHaveBeenCalledWith('answer')
+    } finally {
+      ;(globalThis as unknown as { document: typeof origDoc }).document = origDoc
+    }
+  })
+
   it('acks quit-flush when the save rejects with a non-Error, and ignores an unknown action', async () => {
     const failing = vi.fn(async () => {
       throw 'disk full'

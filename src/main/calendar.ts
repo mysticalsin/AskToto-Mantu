@@ -241,14 +241,26 @@ export interface CalendarEventWithAttendees {
   attendees: CalendarAttendeeEntry[]
 }
 
+function parseGraphUtcMs(raw: unknown): number {
+  if (typeof raw !== 'string' || !raw.trim()) return Number.NaN
+  const s = raw.trim()
+  return Date.parse(/(?:Z|[+-]\d{2}:\d{2})$/i.test(s) ? s : `${s}Z`)
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function toEventWithAttendees(ev: any): CalendarEventWithAttendees {
   const attendees: CalendarAttendeeEntry[] = []
   const push = (
-    entry: { emailAddress?: { name?: unknown; address?: unknown }; type?: unknown } | null | undefined,
+    entry:
+      | { emailAddress?: { name?: unknown; address?: unknown }; type?: unknown; status?: { response?: unknown } }
+      | null
+      | undefined,
     forcedType?: string
   ) => {
     if (!entry?.emailAddress) return
+    if (!forcedType && typeof entry.status?.response === 'string' && entry.status.response.toLowerCase() === 'declined') {
+      return
+    }
     const name = typeof entry.emailAddress.name === 'string' ? entry.emailAddress.name : undefined
     const email = typeof entry.emailAddress.address === 'string' ? entry.emailAddress.address : undefined
     const type = forcedType ?? (typeof entry.type === 'string' ? entry.type.toLowerCase() : undefined)
@@ -264,8 +276,8 @@ function toEventWithAttendees(ev: any): CalendarEventWithAttendees {
       : undefined
   return {
     subject: typeof ev?.subject === 'string' && ev.subject ? ev.subject : '(no subject)',
-    startMs: Date.parse(`${ev?.start?.dateTime ?? ''}Z`),
-    endMs: Date.parse(`${ev?.end?.dateTime ?? ''}Z`),
+    startMs: parseGraphUtcMs(ev?.start?.dateTime),
+    endMs: parseGraphUtcMs(ev?.end?.dateTime),
     allDay: !!ev?.isAllDay,
     ...(ev?.isCancelled === true ? { isCancelled: true } : {}),
     ...(typeof ev?.responseStatus?.response === 'string' ? { response: ev.responseStatus.response.toLowerCase() } : {}),

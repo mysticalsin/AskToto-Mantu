@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Building2, Calendar, Video, RefreshCw, ExternalLink, Save, Sparkles, Users } from 'lucide-react'
+import { Building2, Calendar, Video, RefreshCw, ExternalLink, Save, Sparkles, Users, X } from 'lucide-react'
 import type { CalendarEvent, CalendarTodayResult } from '@shared/ipc'
 import type { MonidMeetingPrepResult, MonidSecondBrainSyncResult } from '@shared/monid-prep'
 import { SIGN_IN_TO_ENABLE } from '@shared/sso-onboarding'
@@ -244,12 +244,21 @@ function EventRow({ ev, monidConfigured }: { ev: CalendarEvent; monidConfigured:
 
 /** Today's Outlook / Microsoft 365 agenda. Pulls on mount; offers a one-click connect when not yet
  *  consented; degrades gracefully when SSO isn't configured or the calendar is unreachable. */
-export function AgendaView(): JSX.Element {
+export function AgendaView({ onClose }: { onClose?: () => void } = {}): JSX.Element {
   const [loading, setLoading] = useState(true)
   const [res, setRes] = useState<CalendarTodayResult | null>(null)
   const [connecting, setConnecting] = useState(false)
   const [notConfigured, setNotConfigured] = useState(false)
   const [monidConfigured, setMonidConfigured] = useState(false)
+
+  // Close the standalone Today's agenda popover when clicking outside its window (macOS menu-bar popover UX).
+  // Settings -> Calendar tab omits `onClose`, so this never runs inside Settings.
+  useEffect(() => {
+    if (!onClose || typeof window === 'undefined') return
+    const handleBlur = (): void => onClose()
+    window.addEventListener('blur', handleBlur)
+    return () => window.removeEventListener('blur', handleBlur)
+  }, [onClose])
 
   useEffect(() => {
     const monid = typeof window !== 'undefined' ? window.toto?.liveCoach?.monidPrep : undefined
@@ -315,15 +324,28 @@ export function AgendaView(): JSX.Element {
         <Calendar size={15} className="text-[color:var(--color-accent-text)]" />
         <span className="text-[13px] font-semibold">Today’s agenda</span>
       </div>
-      <button
-        type="button"
-        onClick={() => void load()}
-        aria-label="Refresh agenda"
-        title="Refresh"
-        className="no-drag focus-ring grid h-7 w-7 place-items-center rounded-full text-[color:var(--color-ink-2)] hover:bg-white/10 hover:text-[color:var(--color-ink)]"
-      >
-        <RefreshCw size={13} />
-      </button>
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => void load()}
+          aria-label="Refresh agenda"
+          title="Refresh"
+          className="no-drag focus-ring grid h-7 w-7 place-items-center rounded-full text-[color:var(--color-ink-2)] hover:bg-white/10 hover:text-[color:var(--color-ink)]"
+        >
+          <RefreshCw size={13} />
+        </button>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close agenda"
+            title="Close (Esc)"
+            className="no-drag focus-ring grid h-7 w-7 place-items-center rounded-full text-[color:var(--color-ink-2)] hover:bg-white/10 hover:text-[color:var(--color-ink)]"
+          >
+            <X size={14} />
+          </button>
+        )}
+      </div>
     </div>
   )
 

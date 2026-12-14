@@ -78,7 +78,7 @@ import {
   teamsRosterCandidates
 } from './features/speaker-attribution/roster-session'
 import { noteLiveCluster, resetScreenSpeakers, screenSpeakerName } from './features/speaker-from-screen'
-import { resolveSingleAttendeeForLiveCluster } from './features/speaker-attribution/active-meeting-state'
+import { mergeRosterWithActiveAttendees, resolveSingleAttendeeForLiveCluster } from './features/speaker-attribution/active-meeting-state'
 
 /** Minimum cosine similarity for an enrolled-profile match. Deliberately above the session-cluster
  *  threshold (0.5): claiming "this is Jane" needs more evidence than "same unnamed voice as before". */
@@ -553,7 +553,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     pushCapped(buf, embedding)
     const stable = assigned.label
     const live = isLiveRosterSessionId(session.id)
-    if (live) noteLiveCluster(stable, t, teamsRosterCandidates())
+    if (live) noteLiveCluster(stable, t, mergeRosterWithActiveAttendees(teamsRosterCandidates()))
     const screen = live ? screenSpeakerName(stable) : null
     const rosterDisplay = labelVoiceCluster(session.id, stable)
     const realScreen = screen && !isAnonymousSpeakerName(screen) ? screen : null

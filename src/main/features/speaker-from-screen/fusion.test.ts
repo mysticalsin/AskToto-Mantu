@@ -213,4 +213,32 @@ describe('Teams ring fusion accuracy', () => {
     const bare = { ...frame, lines: undefined as unknown as OcrLine[] }
     expect(scoreSpeakingTiles(bare)).toEqual([])
   })
+
+  it('drops pure OCR icon noise and recovers clean roster names from noisy Teams tile labels', () => {
+    for (const noise of ['# XYwp TSP Par of', 'XYwp TSP', 'Partager', 'Muet', 'Organisateur']) {
+      const frame = makeFrame(320, 160, [{ text: noise, x: 40, y: 110, w: 140, h: 14 }])
+      paintGuessedRing(frame, LIGHT)
+      expect(scoreSpeakingTiles(frame), noise).toEqual([])
+    }
+
+    const noisyLabel = tileLabel('# XYwp TSP Par of Alice Martin', 24, 40, 200)
+    const frame = makeFrame(640, 360, [noisyLabel], 'bgra')
+    drawTileRing(frame, 24, 40, 260, 200, INDIGO)
+    const scores = scoreSpeakingTiles(frame)
+    // When Alice Martin is on the Outlook/call roster, bindClusters recovers the clean name.
+    expect(boundVoice(scores, 'Alice Martin')).toBe('Alice Martin')
+    // When NOT on any roster/people list, the garbled OCR string must never be bound as a person.
+    const tracker = createScoreTracker()
+    const events = [0, 400, 800, 1_200, 1_600].flatMap((t) => tracker.push(scores, t))
+    const unbound = bindClusters({
+      roster: [],
+      people: [],
+      events,
+      segments: [
+        { cluster: 'voice-1', startMs: 800, endMs: 1_200, channel: 'loopback' },
+        { cluster: 'voice-1', startMs: 1_200, endMs: 1_700, channel: 'loopback' }
+      ]
+    })
+    expect(unbound.names['voice-1']).toBeUndefined()
+  })
 })

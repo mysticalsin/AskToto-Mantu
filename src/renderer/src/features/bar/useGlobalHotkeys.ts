@@ -197,10 +197,14 @@ export function useGlobalHotkeys(deps: GlobalHotkeyInput) {
         setCollapsed(false)
       })
     } else if (a === 'agenda') {
-      // Re-homed from the dropped Bar button to the tray → open the agenda panel.
+      // Re-homed from the dropped Bar button to the tray → toggle the agenda panel cleanly.
       guardReviewNav(() => {
-        setView('agenda')
-        setCollapsed(false)
+        if (viewRef.current === 'agenda' && !collapsed) {
+          setView('answer')
+        } else {
+          setView('agenda')
+          setCollapsed(false)
+        }
       })
     }
   }
@@ -225,8 +229,15 @@ export function useGlobalHotkeys(deps: GlobalHotkeyInput) {
         onStop()
         return
       }
-      // While typing, Escape just drops focus from the field — it should never collapse/hide the overlay.
+      // Today's agenda is a dismissible popover: Escape always closes it on first press even when
+      // the bar's idle search input still holds focus.
       const el = document.activeElement as HTMLElement | null
+      if (view === 'agenda') {
+        el?.blur()
+        setView('answer')
+        return
+      }
+      // While typing, Escape just drops focus from the field — it should never collapse/hide the overlay.
       if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) {
         el.blur()
         return

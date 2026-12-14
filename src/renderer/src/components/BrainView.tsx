@@ -39,15 +39,10 @@ import {
   type BrainRecordRef,
   type RecentMerge
 } from './BrainRecordPage'
+import { BrainIndexErrorBanner } from './brain/BrainIndexErrorBanner'
 import {
-  brainStatusError,
-  brainStatusIsWorking,
-  createBrainSnapshotRead,
-  applyStatusRead,
-  brainStatusPollInterval,
-  createStatusSequencer,
-  failStatusRead,
-  shouldRefreshAfterBrainStatus
+  brainStatusError, brainStatusIsWorking, createBrainSnapshotRead, applyStatusRead,
+  brainStatusPollInterval, createStatusSequencer, failStatusRead, shouldRefreshAfterBrainStatus
 } from './brain-status-refresh'
 import { createBrainRefresh } from './brain-refresh'
 import {
@@ -519,11 +514,7 @@ export function BrainView({
         />
       </div>
 
-      {visibleError && (
-        <div className="rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-1.5 text-[11px] text-[var(--color-danger)]">
-          {visibleError}
-        </div>
-      )}
+      <BrainIndexErrorBanner error={visibleError} busy={backfilling} onRebuilt={() => void refresh()} onError={setError} />
 
       {durableFailed > 0 && !bf?.running && (
         <div

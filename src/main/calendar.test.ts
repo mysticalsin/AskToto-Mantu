@@ -11,7 +11,13 @@ const getGraphTokenOutcome = vi.hoisted(() =>
 vi.mock('./auth', () => ({ getGraphToken: vi.fn(async () => 'graph-token'), getGraphTokenOutcome }))
 vi.mock('./logger', () => ({ auditLog: vi.fn() }))
 
-import { calendarToday, calendarTodayForConnector, calendarUpcomingForCoach, safeTimeZone } from './calendar'
+import {
+  calendarActiveAttendees,
+  calendarToday,
+  calendarTodayForConnector,
+  calendarUpcomingForCoach,
+  safeTimeZone
+} from './calendar'
 
 // MQA-026 — "today's agenda" must be the user's LOCAL day. Graph interprets calendarView's
 // startDateTime/endDateTime by the offset carried in the value and ignores Prefer: outlook.timezone for
@@ -343,5 +349,51 @@ describe('calendarToday — renderer-supplied zone never reaches the Prefer head
   it('a valid zone still goes through untouched', async () => {
     const { prefer } = await boundsAt('2026-08-08T19:15:00Z', 'Asia/Tokyo')
     expect(prefer).toBe('outlook.timezone="Asia/Tokyo"')
+  })
+})
+
+describe('calendarActiveAttendees — Outlook invite attendees', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.clearAllMocks()
+  })
+
+  it('includes organizer and active invitees, drops declined attendees, and handles Z-suffixed UTC timestamps', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          value: [
+            {
+              subject: 'Architecture Review',
+              start: { dateTime: '2026-12-14T14:00:00Z' },
+              end: { dateTime: '2026-12-14T14:45:00.0000000' },
+              isAllDay: false,
+              onlineMeeting: { joinUrl: 'https://teams.microsoft.com/l/meetup-join/xyz' },
+              organizer: { emailAddress: { name: 'Marie Laurent', address: 'marie.laurent@client.test' } },
+              attendees: [
+                {
+                  type: 'required',
+                  status: { response: 'accepted' },
+                  emailAddress: { name: 'Paul Martin', address: 'paul.martin@client.test' }
+                },
+                {
+                  type: 'optional',
+                  status: { response: 'declined' },
+                  emailAddress: { name: 'Absent Person', address: 'absent@client.test' }
+                }
+              ]
+            }
+          ]
+        })
+      }))
+    )
+    const events = await calendarActiveAttendees(Date.parse('2026-12-14T14:10:00Z'))
+    expect(events).toHaveLength(1)
+    expect(events?.[0]?.attendees.map((a) => a.name)).toEqual(['Marie Laurent', 'Paul Martin'])
+    expect(Number.isFinite(events?.[0]?.startMs)).toBe(true)
+    expect(Number.isFinite(events?.[0]?.endMs)).toBe(true)
   })
 })

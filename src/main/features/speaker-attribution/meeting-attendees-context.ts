@@ -19,6 +19,7 @@ import {
   getActiveMeetingContext,
   normalizeAttendeeDisplayName,
   setActiveMeetingContext,
+  setActiveMeetingSubject,
   type ActiveMeetingAttendeesSnapshot
 } from './active-meeting-state'
 
@@ -196,10 +197,33 @@ function samePersonName(left: string | null, right: string | null): boolean {
   return a.length >= 2 && b.length >= 2 && a[0] === b[0] && a[a.length - 1] === b[b.length - 1]
 }
 
+function resolveOtherAttendeesForEvent(
+  event: CalendarEventWithAttendees,
+  opEmail: string,
+  normalizedOpNames: readonly string[],
+  brainPeople: readonly string[]
+): string[] {
+  const attendees: string[] = []
+  const seen = new Set<string>()
+  for (const entry of event.attendees) {
+    const email = normalizeEmail(entry.email)
+    if (opEmail && email && email === opEmail) continue
+    const resolved = resolveAttendeeName(entry, brainPeople)
+    if (!resolved) continue
+    if (normalizedOpNames.some((opName) => samePersonName(resolved, opName))) continue
+    const key = resolved.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    attendees.push(resolved)
+  }
+  return attendees
+}
+
 /** Select the single best active/imminent calendar event overlapping [now - 15m, now + 20m]. */
 export function selectActiveCalendarMeeting(
   events: readonly CalendarEventWithAttendees[],
-  nowMs: number
+  nowMs: number,
+  hasOtherAttendees?: (ev: CalendarEventWithAttendees) => boolean
 ): CalendarEventWithAttendees | null {
   const windowStart = nowMs - ACTIVE_MEETING_PAST_WINDOW_MS
   const windowEnd = nowMs + ACTIVE_MEETING_FUTURE_WINDOW_MS
@@ -210,13 +234,22 @@ export function selectActiveCalendarMeeting(
   })
   if (candidates.length === 0) return null
 
+  const otherCheck =
+    hasOtherAttendees ??
+    ((ev: CalendarEventWithAttendees) =>
+      ev.attendees.some((entry) => entry.type !== 'organizer' && entry.type !== 'resource') || ev.attendees.length > 1)
+
   candidates.sort((a, b) => {
+    const aHasOthers = otherCheck(a) ? 1 : 0
+    const bHasOthers = otherCheck(b) ? 1 : 0
+    // A real invite with other people always beats a solo Focus Time / Busy block.
+    if (aHasOthers !== bHasOthers) return bHasOthers - aHasOthers
     const aLive = a.startMs <= nowMs && nowMs <= a.endMs ? 1 : 0
     const bLive = b.startMs <= nowMs && nowMs <= b.endMs ? 1 : 0
     if (aLive !== bLive) return bLive - aLive
-    const aHasOthers = a.attendees.length > 0 ? 1 : 0
-    const bHasOthers = b.attendees.length > 0 ? 1 : 0
-    if (aHasOthers !== bHasOthers) return bHasOthers - aHasOthers
+    const aOnline = a.online ? 1 : 0
+    const bOnline = b.online ? 1 : 0
+    if (aOnline !== bOnline) return bOnline - aOnline
     const aDist = Math.abs(a.startMs - nowMs)
     const bDist = Math.abs(b.startMs - nowMs)
     return aDist - bDist || a.startMs - b.startMs
@@ -238,23 +271,20 @@ export function extractMeetingAttendees(input: {
     .filter((name): name is string => Boolean(name))
   const operatorName = normalizedOpNames[0] ?? null
 
-  const active = selectActiveCalendarMeeting(input.events, input.nowMs)
+  const cache = new Map<CalendarEventWithAttendees, string[]>()
+  const othersOf = (ev: CalendarEventWithAttendees): string[] => {
+    let list = cache.get(ev)
+    if (!list) {
+      list = resolveOtherAttendeesForEvent(ev, opEmail, normalizedOpNames, brainPeople)
+      cache.set(ev, list)
+    }
+    return list
+  }
+
+  const active = selectActiveCalendarMeeting(input.events, input.nowMs, (ev) => othersOf(ev).length > 0)
   if (!active) return { operatorName, attendees: [] }
 
-  const attendees: string[] = []
-  const seen = new Set<string>()
-  for (const entry of active.attendees) {
-    const email = normalizeEmail(entry.email)
-    if (opEmail && email && email === opEmail) continue
-    const resolved = resolveAttendeeName(entry, brainPeople)
-    if (!resolved) continue
-    if (normalizedOpNames.some((opName) => samePersonName(resolved, opName))) continue
-    const key = resolved.toLowerCase()
-    if (seen.has(key)) continue
-    seen.add(key)
-    attendees.push(resolved)
-  }
-  return { operatorName, attendees }
+  return { operatorName, attendees: othersOf(active) }
 }
 
 function mergeScreenPeople(attendees: readonly string[], brainPeople: readonly string[]): string[] {
@@ -326,7 +356,9 @@ export async function refreshActiveMeetingAttendees(
     operatorNames: [profileName, auth.name],
     brainPeople
   })
+  const activeEvent = selectActiveCalendarMeeting(events ?? [], nowMs)
   setActiveMeetingContext(extracted)
+  setActiveMeetingSubject(activeEvent?.subject ?? null)
   if (useDefaultCache) lastFetchedAt = nowMs
 
   if (extracted.operatorName) applyUserName(extracted.operatorName)
