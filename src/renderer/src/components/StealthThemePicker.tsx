@@ -13,7 +13,7 @@ const STEALTH_THEMES: ReadonlyArray<{
   {
     id: 'christmas',
     title: 'Christmas',
-    desc: 'Festive red, pine green, and warm gold holiday glow when hidden from screen sharing.'
+    desc: 'Draped pine garland, twinkling Christmas lights, and festive glow when hidden from screen sharing.'
   }
 ]
 
