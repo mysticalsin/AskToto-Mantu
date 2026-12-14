@@ -82,6 +82,10 @@ switch (mode) {
     requireAll(['WIN_CSC_LINK', 'WIN_CSC_KEY_PASSWORD', 'WIN_CSC_EXPECTED_SUBJECT'], 'Windows Authenticode release')
     checkOperatorEnrollToken()
     break
+  case 'mac-developer-id':
+    // A lean --developer-id build (scripts/lean-release.mjs): signed and notarized, never published, so no GitHub token.
+    requireAll(APPLE_RELEASE_SECRETS, 'macOS Developer ID signing')
+    break
   case 'mas':
     requireAll(['CSC_LINK', 'CSC_KEY_PASSWORD'], 'Mac App Store app signing')
     requireFileEnv('MAS_PROVISIONING_PROFILE', 'Mac App Store provisioning profile')
@@ -91,7 +95,7 @@ switch (mode) {
     // This mode exists so the store script has an explicit preflight slot.
     break
   default:
-    console.error('Usage: node scripts/check-release-secrets.mjs <mac|win|mas|win-store>')
+    console.error('Usage: node scripts/check-release-secrets.mjs <mac|mac-developer-id|win|mas|win-store>')
     process.exit(2)
 }
 

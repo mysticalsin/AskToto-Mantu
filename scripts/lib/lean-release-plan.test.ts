@@ -143,6 +143,7 @@ describe('lean is the release profile (G11)', () => {
       const line = text(plan({ target: 'mac', arch }).steps)
       const builder = line[indexOf(line, 'electron-builder')]
       expect(builder).toContain('--mac dmg zip')
+      expect(builder).not.toContain('pkg')
       expect(builder).toContain(`--${arch}`)
       expect(builder).toContain('-c.mac.artifactName=Metis-${version}-${arch}.${ext}')
     }
@@ -165,13 +166,13 @@ describe('lean is the release profile (G11)', () => {
     expect(intel.appDir).toBe('release/lean-mac-x64/mac')
     for (const built of [arm, intel]) {
       const last = built.steps.at(-1)
-      expect(last?.collect).toEqual({ from: built.outputDir, to: 'release', pattern: '\\.(dmg|zip|exe)$' })
+      expect(last?.collect).toEqual({ from: built.outputDir, to: 'release', pattern: '\\.(dmg|zip|exe|msi)$' })
     }
     const win = plan({ target: 'win', arch: 'x64' })
     expect(win.outputDir).toBe('release/lean-win-x64')
     expect(win.appDir).toBe('release/lean-win-x64')
     const winBuilder = text(win.steps)[indexOf(text(win.steps), 'electron-builder')]
-    expect(winBuilder).toContain('--config electron-builder.win.yml --win nsis portable --x64')
+    expect(winBuilder).toContain('--config electron-builder.win.yml --win nsis msi portable --x64')
   })
 
   it('applies the same profile, inventory and enrolment gates to the unsigned release candidates', () => {
@@ -193,7 +194,32 @@ describe('lean is the release profile (G11)', () => {
       target: 'mac',
       arch: 'arm64',
       qaIdentity: true,
+      developerId: false,
       dryRun: true
     })
+    expect(() => parseLeanReleaseArgs(['win', 'x64', '--developer-id'])).toThrow(/macOS only/)
+    expect(() => parseLeanReleaseArgs(['mac', 'arm64', '--qa-identity', '--developer-id'])).toThrow(/never Developer ID/)
+    expect(parseLeanReleaseArgs(['mac', 'x64', '--developer-id'])).toMatchObject({ developerId: true, qaIdentity: false })
+  })
+
+  it('signs a --developer-id build with electron-builder and the CSC_LINK identity, never ad hoc', () => {
+    for (const arch of ['arm64', 'x64']) {
+      const built = plan({ target: 'mac', arch, developerId: true })
+      const lines = text(built.steps)
+      const pack = indexOf(lines, 'electron-builder')
+      expect(lines[pack]).not.toContain('-c.mac.identity=null')
+      expect(lines[pack]).not.toContain('ASKTOTO_ADHOC_SIGN')
+      expect(lines[pack]).toContain('CSC_IDENTITY_AUTO_DISCOVERY=true')
+      expect(built.steps[pack].env?.ASKTOTO_MAC_SIGN_IDENTITY).toBe('')
+      // Secrets first, before anything is embedded or built; notarization proven before the installers move.
+      expect(lines[0]).toContain('check-release-secrets.mjs mac-developer-id')
+      const verify = indexOf(lines, `verify-signing.mjs ${built.outputDir} --require-notarized`)
+      expect(verify).toBeGreaterThan(pack)
+      expect(verify).toBeLessThan(lines.length - 1)
+    }
+    const plain = text(plan({ target: 'mac', arch: 'arm64' }).steps).join('\n')
+    expect(plain).toContain('-c.mac.identity=null')
+    expect(plain).not.toContain('check-release-secrets')
+    expect(plain).not.toContain('verify-signing')
   })
 })

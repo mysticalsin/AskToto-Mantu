@@ -49,11 +49,11 @@ trigger:
   paths:
     include:
       - resources/metis
+      - pipelines/windows-installer.yml
     exclude:
       - resources/metis/docs
       - resources/metis/specs
       - resources/metis/**/*.md
-      - resources/metis/pipelines/mac-installer.yml
 pr: none
 
 variables:
@@ -190,3 +190,32 @@ jobs:
       - publish: $(Build.ArtifactStagingDirectory)/windows
         artifact: windows
         displayName: Publish the installer
+
+      # Intune package: the same setup .exe wrapped as Install.intunewin with the scripts from deploy/intune
+      # (install, uninstall, detection; settings in deploy/intune/README.md). IntuneWinAppUtil.exe is Microsoft's
+      # packaging tool, fetched from its public repository and refused unless its Authenticode signature is
+      # valid and Microsoft's. The Entra SSO config is already compiled into the installer: no config script.
+      - pwsh: |
+          $ErrorActionPreference = 'Stop'
+          $stage = Join-Path $env:AGENT_TEMPDIRECTORY 'intune-src'
+          $out = "$(Build.ArtifactStagingDirectory)/intune"
+          Remove-Item $stage, $out -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force $stage, $out | Out-Null
+          Copy-Item release/Metis-Setup-*.exe $stage
+          Copy-Item deploy/intune/Install.ps1, deploy/intune/Uninstall.ps1 $stage
+          $tool = Join-Path $env:AGENT_TEMPDIRECTORY 'IntuneWinAppUtil.exe'
+          Invoke-WebRequest -Uri 'https://github.com/microsoft/Microsoft-Win32-Content-Prep-Tool/raw/master/IntuneWinAppUtil.exe' -OutFile $tool -UseBasicParsing
+          $sig = Get-AuthenticodeSignature $tool
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+            throw "IntuneWinAppUtil.exe is not validly signed by Microsoft (status: $($sig.Status))."
+          }
+          & $tool -c $stage -s Install.ps1 -o $out -q
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$out/Install.intunewin")) { throw 'IntuneWinAppUtil did not produce Install.intunewin.' }
+          Copy-Item deploy/intune/Detect.ps1, deploy/intune/README.md $out
+          Get-ChildItem $out | Format-Table Name, Length
+        workingDirectory: $(APP)
+        displayName: Package for Intune (.intunewin)
+
+      - publish: $(Build.ArtifactStagingDirectory)/intune
+        artifact: intune
+        displayName: Publish the Intune package

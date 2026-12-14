@@ -87,11 +87,16 @@ live and how they are protected, what IT can enforce, and which network hosts th
 - **PLATFORM-FR-21**: Every visible window MUST be hidden from screen capture by default in packaged builds; an
   environment override cannot turn this off in a packaged build, only the user's setting can.
 - **PLATFORM-FR-22**: Installers per OS MUST be: (Windows) a per-user NSIS installer that lets the user choose the
-  folder and adds a desktop shortcut, a portable exe and an APPX package; (macOS) one universal dmg and zip with no
-  Dock icon.
+  folder and adds a desktop shortcut, a portable exe and an APPX package, plus a silent per-machine MSI for IT
+  deployment (Intune, SCCM, GPO) that IT updates; (macOS) one universal dmg and zip with no Dock icon, the dmg also serving
+  MDM deployment (Intune DMG app); no pkg until a Developer ID Installer certificate exists.
 - **PLATFORM-FR-23**: Dictated text MUST be inserted only into the exact target that was focused when dictation began
   (same process instance, window, element, selection and document revision), never into a secure or non-editable
   field, at most once per prepared insertion; a refused or superseded draft is kept for the user.
+- **PLATFORM-FR-24** (macOS): A lean build asked to sign with the Developer ID (`lean-release.mjs --developer-id`, the
+  Azure `pipelines/mac-installer.yml` default) MUST check its signing and notarization secrets before building, sign
+  through electron-builder (never ad hoc), and fail unless Gatekeeper accepts each app (`verify-signing.mjs
+  --require-notarized`). Every other lean mac build stays ad hoc.
 
 ## Acceptance criteria
 
@@ -121,6 +126,7 @@ live and how they are protected, what IT can enforce, and which network hosts th
 | PLATFORM-AC-20 | Dictation is running | Focus moves to another app before insertion | Insertion is refused and the draft is kept | test `src/main/features/desktop-contract/dictation-target-guard.test.ts` |
 | PLATFORM-AC-21 | A build set the `METIS_SSO_*` triple, no runtime SSO source | SSO config is resolved | The build-time triple is used; env or machine policy override it; Keychain and Settings do not | test `src/main/auth-config.embedded.test.ts` |
 | PLATFORM-AC-22 | A build set the `METIS_SSO_*` triple and the process has `ASKTOTO_ALLOW_NO_SSO=1` | SSO config is resolved | The triple is ignored only while the Node inspector is live (the release-harness copy); a shipped seat, inspector off, keeps it | test `src/main/auth-config.embedded.test.ts` |
+| PLATFORM-AC-24 | `lean-release.mjs mac <arch> --developer-id` | The plan is built | The secrets check runs first, electron-builder signs with the `CSC_LINK` identity (no ad-hoc, no `mac.identity=null`), and `verify-signing --require-notarized` runs before the installers move; a plain build keeps ad hoc; a missing secret fails the gate | tests `scripts/lib/lean-release-plan.test.ts`, `scripts/check-release-secrets.test.ts` |
 
 ## Out of scope
 
@@ -134,7 +140,7 @@ live and how they are protected, what IT can enforce, and which network hosts th
 - **Decided 2026-11-12**: intended: the per-user managed-config can only tighten sign-in (`requireAuth`); loosening (`allowNoSso`) is machine-wide only.
 - Windows 10 1809 is an assumed floor (`platform-support.ts`), not checked on older Windows 10 builds.
 - `docs/ENTERPRISE-DEPLOY-WINDOWS.md` asks to verify installer lifecycle, rollback and profile preservation on real
-  hardware; no automated check covers the installed NSIS/APPX/dmg behaviour (PLATFORM-FR-22).
+  hardware; no automated check covers the installed NSIS/MSI/APPX/dmg behaviour (PLATFORM-FR-22).
 
 ## Changes
 
@@ -143,3 +149,5 @@ live and how they are protected, what IT can enforce, and which network hosts th
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |
 | 2026-11-12 | Decisions recorded; comment/doc gaps fixed | — |
+| 2026-12-09 | PLATFORM-FR-24: Developer ID signing and notarization for the Azure mac-installer lean build | — |
+| 2026-12-09 | PLATFORM-FR-22: macOS pkg dropped until a Developer ID Installer certificate exists | — |

@@ -16,22 +16,24 @@ export const RELEASE_PACKAGE_PROFILE = 'lean'
 const TARGETS = ['mac', 'win']
 const ARCHES = ['arm64', 'x64']
 const RELEASE_DIR = 'release'
-const INSTALLER_PATTERN = '\\.(dmg|zip|exe)$'
+const INSTALLER_PATTERN = '\\.(dmg|zip|exe|msi)$'
 
 function node(name, script, args = [], env) {
   return { name, command: 'node', args: [script, ...args], ...(env ? { env } : {}) }
 }
 
-/** @returns {{ target: 'mac'|'win', arch: 'arm64'|'x64', qaIdentity: boolean, dryRun: boolean }} */
+/** @returns {{ target: 'mac'|'win', arch: 'arm64'|'x64', qaIdentity: boolean, developerId: boolean, dryRun: boolean }} */
 export function parseLeanReleaseArgs(argv) {
   const [target, arch, ...options] = argv
   if (!TARGETS.includes(target)) throw new Error(`The lean release target must be mac or win; got ${String(target)}`)
   if (!ARCHES.includes(arch)) throw new Error(`The lean release architecture must be arm64 or x64; got ${String(arch)}`)
   if (target === 'win' && arch !== 'x64') throw new Error('Lean Windows packages are x64 only')
   let qaIdentity = false
+  let developerId = false
   let dryRun = false
   for (const option of options) {
     if (option === '--qa-identity') qaIdentity = true
+    else if (option === '--developer-id') developerId = true
     else if (option === '--dry-run') dryRun = true
     else throw new Error(`Unknown option: ${option}`)
   }
@@ -40,7 +42,9 @@ export function parseLeanReleaseArgs(argv) {
     // Metis-QA-<version>.zip carries no architecture, so only one arch can ship under that name.
     throw new Error('The QA identity variant is built for arm64 only')
   }
-  return { target, arch, qaIdentity, dryRun }
+  if (developerId && target !== 'mac') throw new Error('The Developer ID variant exists for macOS only')
+  if (developerId && qaIdentity) throw new Error('A QA identity build is never Developer ID signed')
+  return { target, arch, qaIdentity, developerId, dryRun }
 }
 
 /** A keychain identity name for the QA build's local signature: plain words only, never a flag or a path. */
@@ -60,11 +64,27 @@ export function qaSignIdentityFor(name, { target, qaIdentity }) {
 }
 
 /**
- * @param {{ target: 'mac'|'win', arch: 'arm64'|'x64', qaIdentity?: boolean, hostArch?: string, qaSignIdentity?: string }} options
+ * --developer-id (macOS): electron-builder signs with the Developer ID Application identity in CSC_LINK, notarizes
+ * with APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID and staples, instead of the afterPack ad-hoc signature.
+ * The secrets are checked (check-release-secrets.mjs mac-developer-id) before anything is built, and
+ * verify-signing --require-notarized proves the result.
+ * @param {{ target: 'mac'|'win', arch: 'arm64'|'x64', qaIdentity?: boolean, developerId?: boolean, hostArch?: string, qaSignIdentity?: string }} options
  * @returns {{ outputDir: string, appDir: string, steps: object[] }}
  */
-export function leanReleasePlan({ target, arch, qaIdentity = false, hostArch = process.arch, qaSignIdentity }) {
-  parseLeanReleaseArgs([target, arch, ...(qaIdentity ? ['--qa-identity'] : [])])
+export function leanReleasePlan({
+  target,
+  arch,
+  qaIdentity = false,
+  developerId = false,
+  hostArch = process.arch,
+  qaSignIdentity
+}) {
+  parseLeanReleaseArgs([
+    target,
+    arch,
+    ...(qaIdentity ? ['--qa-identity'] : []),
+    ...(developerId ? ['--developer-id'] : [])
+  ])
   const mac = target === 'mac'
   const signIdentity = qaSignIdentityFor(qaSignIdentity, { target, qaIdentity })
   const outputDir = posix.join(RELEASE_DIR, `lean-${target}-${arch}`)
@@ -95,7 +115,8 @@ export function leanReleasePlan({ target, arch, qaIdentity = false, hostArch = p
         'never',
         '-c.npmRebuild=false',
         '-c.electronDist=resources/electron-dist',
-        '-c.mac.identity=null',
+        // Developer ID: electron-builder signs with the CSC_LINK identity. Otherwise it signs nothing (afterPack does).
+        ...(developerId ? [] : ['-c.mac.identity=null']),
         `-c.directories.output=${outputDir}`,
         ...(qaIdentity ? [] : ['-c.mac.artifactName=Metis-${version}-${arch}.${ext}'])
       ]
@@ -105,6 +126,7 @@ export function leanReleasePlan({ target, arch, qaIdentity = false, hostArch = p
         'electron-builder.win.yml',
         '--win',
         'nsis',
+        'msi',
         'portable',
         '--x64',
         '--publish',
@@ -114,6 +136,9 @@ export function leanReleasePlan({ target, arch, qaIdentity = false, hostArch = p
       ]
 
   const steps = [
+    ...(developerId
+      ? [node('Check the Developer ID signing secrets', 'scripts/check-release-secrets.mjs', ['mac-developer-id'])]
+      : []),
     node('Embed the Cloudflare key (when authorised)', 'scripts/embed-cloudflare-key.mjs'),
     node(
       'Embed the Operator enrolment blob (when a token is provided)',
@@ -141,7 +166,8 @@ export function leanReleasePlan({ target, arch, qaIdentity = false, hostArch = p
       args: builderArgs,
       env: {
         ...archPin,
-        ...(mac ? { ASKTOTO_ADHOC_SIGN: '1' } : {}),
+        ...(mac && !developerId ? { ASKTOTO_ADHOC_SIGN: '1' } : {}),
+        ...(developerId ? { CSC_IDENTITY_AUTO_DISCOVERY: 'true' } : {}),
         // A shell-exported identity must never sign a distributable bundle: blank it unless this is the QA opt-in.
         ...(signIdentity
           ? { ASKTOTO_MAC_SIGN_IDENTITY: signIdentity }
@@ -155,6 +181,9 @@ export function leanReleasePlan({ target, arch, qaIdentity = false, hostArch = p
     node('Check the Electron fuses in the package', 'scripts/check-electron-fuses.mjs', [appDir]),
     node('Check the embedded Cloudflare key in the package', 'scripts/check-embedded-cloudflare-key.mjs', [appDir]),
     node('Check the embedded enrolment blob in the package', 'scripts/check-embedded-operator-enroll.mjs', [appDir]),
+    ...(developerId
+      ? [node('Verify the Developer ID signature and notarization', 'scripts/verify-signing.mjs', [outputDir, '--require-notarized'])]
+      : []),
     // The QA identity build ships a zip only; the measurement reads the unsigned DMG or Setup it was written for.
     ...(qaIdentity
       ? []

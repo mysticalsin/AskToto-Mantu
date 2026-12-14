@@ -1,6 +1,8 @@
 # Métis for macOS: the lean .dmg and .zip per architecture (Apple silicon and Intel, ~200 MB each), built on a
-# Microsoft-hosted Mac and published as the pipeline's artifact `macos`. Azure DevOps translation of
-# .github/workflows/build.yml → build-macos, with the lessons from Novance Desktop's Mac pipeline.
+# Microsoft-hosted Mac and published as the pipeline's artifact `macos`. The .dmg serves both a user installing by
+# hand and IT deploying through Intune (macOS app (DMG) type). No .pkg until Mantu has a Developer ID Installer
+# certificate: an unsigned .pkg is refused by Gatekeeper and, as far as known, by Intune's PKG app type.
+# Azure DevOps translation of .github/workflows/build.yml → build-macos, with the lessons from Novance Desktop's Mac pipeline.
 # Windows: pipelines/windows-installer.yml.
 #
 # Runs on every merge into main that touches the app (not docs or specs alone), and on any branch by hand
@@ -11,9 +13,15 @@
 # The app for the agent's own architecture is then started on a clean profile (check-packaged-launch); the other
 # one is checked by the lean package gates, never executed (Novance's arm64 build broke exactly by executing it).
 #
-# Signed ad hoc, not with a Developer ID, and not notarized (like the GitHub build job): it is for internal
-# testing. On first open: right-click → Open. Customer releases need Mantu's Apple Developer ID and the
-# release path (npm run release), which this pipeline does not run.
+# Signing (parameter developerIdSign, default on): `lean-release.mjs --developer-id` has electron-builder sign with
+# Mantu's Developer ID Application certificate, notarize with Apple and staple, then verify-signing.mjs
+# --require-notarized fails the run unless Gatekeeper accepts each app. Inputs (Pipelines → Library / Edit → Variables):
+#   Secure file   metis-developer-id-application.p12 (parameter macSigningSecureFile): the Developer ID Application
+#                 certificate and its private key, exported as .p12. Authorise this pipeline on it.
+#   Secret vars   MAC_CSC_KEY_PASSWORD (the .p12 password), APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID,
+#                 in the Library variable group Métis-apple-certification (linked below; authorise this pipeline on it).
+# Any of them missing fails the run before the build. Unticking developerIdSign builds the ad-hoc signed packages
+# instead (internal testing only; on first open: right-click → Open). This pipeline never publishes: customer releases still go through the release path (npm run release).
 # Keyless: no Cloudflare key or Operator enrolment token is embedded.
 #
 # FFmpeg: the two reviewed macOS binaries are not in git (only resources/ffmpeg/manifest.json is). Each run
@@ -30,6 +38,14 @@
 # Version: package.json's version, unchanged (the release process bumps it).
 
 parameters:
+  - name: developerIdSign
+    displayName: Sign with the Developer ID and notarize (untick for an ad-hoc signed test build)
+    type: boolean
+    default: true
+  - name: macSigningSecureFile
+    displayName: Secure file holding the Developer ID Application .p12
+    type: string
+    default: 'metis-developer-id-application.p12'
   - name: ssoClientId
     displayName: Entra app (client) ID (blank = pipeline variable METIS_SSO_CLIENT_ID)
     type: string
@@ -57,18 +73,23 @@ trigger:
 pr: none
 
 variables:
-  APP: $(Build.SourcesDirectory)/resources/metis
+  # Library variable group holding the Developer ID secrets (MAC_CSC_KEY_PASSWORD, APPLE_ID,
+  # APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID). Authorise this pipeline on it (group → Pipeline permissions).
+  - group: Métis-apple-certification
+  - name: APP
+    value: $(Build.SourcesDirectory)/resources/metis
   # Azure Pipelines sets TF_BUILD, not CI. The repository's CI scripts (build-ocr-core-target.sh above all)
   # install their toolchain only when CI=true, as on GitHub.
-  CI: 'true'
+  - name: CI
+    value: 'true'
 
 jobs:
   - job: Mac
     displayName: macOS package
     pool:
       vmImage: macOS-15
-    # The GitHub job allows 90 minutes; the first run has no caches.
-    timeoutInMinutes: 150
+    # The GitHub job allows 90 minutes; the first run has no caches; notarization adds Apple's queue time per arch.
+    timeoutInMinutes: 180
     steps:
       - checkout: self
         fetchDepth: 1
@@ -96,6 +117,15 @@ jobs:
           P_CLIENT: ${{ parameters.ssoClientId }}
           P_TENANT: ${{ parameters.ssoTenantId }}
           P_DOMAIN: ${{ parameters.ssoAllowedDomain }}
+
+      # Downloaded to the agent's temp directory and deleted when the job ends. electron-builder imports it into a
+      # temporary keychain of its own (CSC_LINK), so the login keychain is never touched.
+      - ${{ if eq(parameters.developerIdSign, true) }}:
+          - task: DownloadSecureFile@1
+            name: macSigningCert
+            displayName: Developer ID certificate (secure file)
+            inputs:
+              secureFile: ${{ parameters.macSigningSecureFile }}
 
       - task: NodeTool@0
         displayName: Node 22.22.3 (package.json engines)
@@ -199,15 +229,40 @@ jobs:
         displayName: Clean checkout for the lean stage
 
       # Lean plan per architecture: embed (skipped, keyless), Electron distribution, Swift helper, managed Node, build,
-      # electron-builder with an ad-hoc signature into release/lean-mac-<arch>, fuse and embed checks, size
-      # measurement, then the installers move to release/. ASKTOTO_DISABLE_CP as in the GitHub build job.
-      - bash: |
-          set -euo pipefail
-          for arch in arm64 x64; do node scripts/lean-release.mjs mac "$arch"; done
-        workingDirectory: $(APP)
-        displayName: Build the lean .dmg (arm64 and x64)
-        env:
-          ASKTOTO_DISABLE_CP: '1'
+      # electron-builder into release/lean-mac-<arch> (Developer ID signed and notarized, or ad hoc), fuse and embed
+      # checks, signature check, size measurement, then the installers move to release/. ASKTOTO_DISABLE_CP as in the
+      # GitHub build job.
+      - ${{ if eq(parameters.developerIdSign, true) }}:
+          - bash: |
+              set -euo pipefail
+              # An undefined pipeline variable reaches the step as the literal text $(NAME): treat it as missing.
+              missing=()
+              for name in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+                value="${!name:-}"
+                if [ -z "$value" ] || [[ "$value" == '$('* ]]; then missing+=("$name"); fi
+              done
+              if [ "${#missing[@]}" -gt 0 ]; then
+                echo "##vso[task.logissue type=error]Developer ID signing inputs missing: ${missing[*]} (CSC_KEY_PASSWORD comes from the MAC_CSC_KEY_PASSWORD secret variable). Set them, or untick developerIdSign."
+                exit 1
+              fi
+              for arch in arm64 x64; do node scripts/lean-release.mjs mac "$arch" --developer-id; done
+            workingDirectory: $(APP)
+            displayName: Build, sign and notarize the lean .dmg (arm64 and x64)
+            env:
+              ASKTOTO_DISABLE_CP: '1'
+              CSC_LINK: $(macSigningCert.secureFilePath)
+              CSC_KEY_PASSWORD: $(MAC_CSC_KEY_PASSWORD)
+              APPLE_ID: $(APPLE_ID)
+              APPLE_APP_SPECIFIC_PASSWORD: $(APPLE_APP_SPECIFIC_PASSWORD)
+              APPLE_TEAM_ID: $(APPLE_TEAM_ID)
+      - ${{ else }}:
+          - bash: |
+              set -euo pipefail
+              for arch in arm64 x64; do node scripts/lean-release.mjs mac "$arch"; done
+            workingDirectory: $(APP)
+            displayName: Build the lean .dmg, ad-hoc signed (arm64 and x64)
+            env:
+              ASKTOTO_DISABLE_CP: '1'
 
       - bash: |
           set -euo pipefail
