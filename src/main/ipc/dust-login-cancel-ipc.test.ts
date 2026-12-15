@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { IPC } from '@shared/ipc'
+import { readModuleSource } from '../../test-helpers/module-source'
 import { registerDustLoginCancelIpc } from './dust-login-cancel-ipc'
 
 function setup(gate: () => void = () => undefined) {
@@ -32,5 +33,12 @@ describe('dust login cancel IPC', () => {
     })
     expect(() => handlers.get(IPC.dustLoginCancel)?.({})).toThrow('not main window')
     expect(cancel).not.toHaveBeenCalled()
+  })
+
+  it('main process cancels Dust login and restores the onboarding window from browser handoff', () => {
+    const main = readModuleSource(__dirname, '../index').text
+    const match = main.match(/registerDustLoginCancelIpc\(\{[\s\S]*?\}\)/)
+    expect(match?.[0]).toContain('cancelDustDeviceLogin()')
+    expect(match?.[0]).toContain('onboardingWindowMode.restoreFromBrowserHandoff()')
   })
 })

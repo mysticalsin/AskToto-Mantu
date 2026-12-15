@@ -35,7 +35,8 @@ import { startInterval } from '../infra/scheduler/timers'
 import { registerMeetingAudioIpc } from '../ipc/meeting-audio-ipc'
 import type { AuthorizeSender } from '../ipc/sender-auth'
 import { carefulFrenchRequest, majorityTranscriptLanguage } from '../french-decode-hint'
-import { parakeetModelReady, parakeetRelease, parakeetTranscribe } from '../parakeet'
+import { registerBeforeSidecarStartReclaimHook } from '../llm/local-runtime'
+import { parakeetModelReady, parakeetRelease, parakeetReleaseIfIdle, parakeetTranscribe } from '../parakeet'
 import type { SettingsObservation } from '../settings-observation'
 
 export interface MeetingAudioWiringDeps {
@@ -184,6 +185,8 @@ export function bootstrapMeetingAudio(deps: MeetingAudioWiringDeps): {
         })
     })
   )
+  // On <=8 GB hosts, reclaim any idle Parakeet ONNX arena (~1.3-2.0 GB RSS) before llama-server spawns.
+  registerBeforeSidecarStartReclaimHook(() => parakeetReleaseIfIdle())
   // Idle sessions after 10 minutes, spools after 24 hours.
   startInterval(() => void spool.sweep().catch(() => undefined), 10 * 60 * 1000)
   return { spool, service }

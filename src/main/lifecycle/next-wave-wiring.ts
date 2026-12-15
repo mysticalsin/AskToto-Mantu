@@ -10,7 +10,7 @@
  * - 500ms Main-Thread Stall Monitor, generation-fenced Power Transition Coordinator & Time Machine cache exclusion
  */
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { powerMonitor, type BrowserWindow, type IpcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import type { Settings } from '@shared/ipc'
@@ -76,24 +76,91 @@ export interface NextWaveRuntime {
   dispose: () => Promise<void>
 }
 
-interface PersistedJsonStore<T> {
+export interface PersistedJsonStore<T> {
   read: () => Promise<T>
   write: (value: T) => Promise<void>
 }
 
-function createJsonStore<T>(filePath: string, fallback: () => T): PersistedJsonStore<T> {
+export interface JsonStoreFs {
+  mkdir: typeof mkdir
+  open: typeof open
+  readFile: typeof readFile
+  rename: typeof rename
+  unlink: typeof unlink
+  sleep?: (ms: number) => Promise<void>
+}
+
+const DEFAULT_JSON_STORE_FS: JsonStoreFs = {
+  mkdir,
+  open,
+  readFile,
+  rename,
+  unlink,
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES'])
+const RENAME_MAX_ATTEMPTS = 4
+
+async function renameWithRetry(from: string, to: string, fsOps: JsonStoreFs): Promise<void> {
+  let lastErr: unknown
+  const wait = fsOps.sleep ?? DEFAULT_JSON_STORE_FS.sleep!
+  for (let attempt = 0; attempt < RENAME_MAX_ATTEMPTS; attempt += 1) {
+    try {
+      await fsOps.rename(from, to)
+      return
+    } catch (err) {
+      lastErr = err
+      const code = (err as NodeJS.ErrnoException | null)?.code
+      if (attempt === RENAME_MAX_ATTEMPTS - 1 || !code || !RETRYABLE_RENAME_CODES.has(code)) {
+        throw err
+      }
+      await wait(30 * (attempt + 1))
+    }
+  }
+  throw lastErr
+}
+
+export function createJsonStore<T>(
+  filePath: string,
+  fallback: () => T,
+  fsOps: JsonStoreFs = DEFAULT_JSON_STORE_FS
+): PersistedJsonStore<T> {
+  let writeSeq = 0
+  let writeQueue: Promise<void> = Promise.resolve()
   return {
     async read(): Promise<T> {
       try {
-        const raw = await readFile(filePath, 'utf8')
+        const raw = await fsOps.readFile(filePath, 'utf8')
         return JSON.parse(raw) as T
       } catch {
         return fallback()
       }
     },
-    async write(value: T): Promise<void> {
-      await mkdir(dirname(filePath), { recursive: true })
-      await writeFile(filePath, JSON.stringify(value, null, 2), 'utf8')
+    write(value: T): Promise<void> {
+      const task = writeQueue
+        .catch(() => undefined)
+        .then(async () => {
+          await fsOps.mkdir(dirname(filePath), { recursive: true })
+          const tmpPath = `${filePath}.${process.pid}.${++writeSeq}.${randomUUID().slice(0, 8)}.tmp`
+          const payload = JSON.stringify(value, null, 2)
+          let handle: Awaited<ReturnType<typeof open>> | null = null
+          let promoted = false
+          try {
+            handle = await fsOps.open(tmpPath, 'w', 0o600)
+            await handle.writeFile(payload, 'utf8')
+            await handle.sync()
+            await handle.close()
+            handle = null
+            await renameWithRetry(tmpPath, filePath, fsOps)
+            promoted = true
+          } finally {
+            if (handle) await handle.close().catch(() => undefined)
+            if (!promoted) await fsOps.unlink(tmpPath).catch(() => undefined)
+          }
+        })
+      writeQueue = task.catch(() => undefined)
+      return task
     }
   }
 }

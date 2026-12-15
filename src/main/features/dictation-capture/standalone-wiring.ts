@@ -13,8 +13,17 @@ import { startForegroundWatcher, type ForegroundWatcher } from '../../foreground
 import { devEnv } from '../../dev-env'
 import { mainLog } from '../../logger'
 import { bestInstalledCohereTier } from '../../cohere-device-provisioner'
-import { cohereSherpaTranscribe, ensureParakeetModel, parakeetModelReady, parakeetTranscribe } from '../../parakeet'
+import {
+  cohereSherpaTranscribe,
+  ensureParakeetModel,
+  parakeetModelReady,
+  parakeetTranscribe,
+  whisperSherpaTranscribe,
+  type CohereSherpaFiles,
+  type WhisperSherpaFiles
+} from '../../parakeet'
 import { getSettings } from '../../store'
+import { bestInstalledWhisperTier } from '../../whisper-device-provisioner'
 import { createMenuBarActivityController } from '../../tray/menu-bar-activity'
 import { createElectronTrayActivityTarget } from '../../tray/tray-registry'
 import { createDictationHudWindow } from '../../windows/dictation-hud-window'
@@ -36,10 +45,99 @@ async function micAccess(platform: NodeJS.Platform): Promise<'granted' | 'denied
   }
 }
 
+export interface StandaloneDictationSpeechDeps {
+  getSettings: () => { asrEngine?: string; asrLanguage?: string }
+  getOsLocale: () => string | null
+  bestInstalledCohereTier: () => Promise<{ files: CohereSherpaFiles } | null>
+  bestInstalledWhisperTier: () => Promise<{ files: WhisperSherpaFiles } | null>
+  parakeetModelReady: () => Promise<boolean>
+  cohereSherpaTranscribe: (
+    samples: Float32Array,
+    files: CohereSherpaFiles,
+    options?: { priority?: 'dictation' | 'live'; language?: string }
+  ) => Promise<string>
+  whisperSherpaTranscribe: (
+    samples: Float32Array,
+    files: WhisperSherpaFiles,
+    options?: { priority?: 'dictation' | 'live'; language?: string }
+  ) => Promise<string>
+  parakeetTranscribe: (
+    samples: Float32Array,
+    options?: { priority?: 'dictation' | 'live'; language?: string }
+  ) => Promise<string>
+}
+
+export async function shouldWarmParakeetForDictation(deps: StandaloneDictationSpeechDeps): Promise<boolean> {
+  const engine = deps.getSettings().asrEngine
+  if (engine === 'cohere') {
+    const installedCohere = await deps.bestInstalledCohereTier().catch(() => null)
+    if (installedCohere) return false
+  }
+  if (engine === 'whisper') {
+    const installedWhisper = await deps.bestInstalledWhisperTier().catch(() => null)
+    if (installedWhisper) return false
+  }
+  return deps.parakeetModelReady()
+}
+
+export async function transcribeStandaloneDictation(
+  samples: Float32Array,
+  deps: StandaloneDictationSpeechDeps
+): Promise<string> {
+  const settings = deps.getSettings()
+  const lang = settings.asrLanguage
+  const explicitLang = lang && lang !== 'auto' ? lang : undefined
+  if (settings.asrEngine === 'cohere') {
+    const installedCohere = await deps.bestInstalledCohereTier().catch(() => null)
+    if (installedCohere) {
+      return deps.cohereSherpaTranscribe(samples, installedCohere.files, {
+        priority: 'dictation',
+        ...(explicitLang ? { language: explicitLang } : {})
+      })
+    }
+  }
+  if (settings.asrEngine === 'whisper') {
+    const installedWhisper = await deps.bestInstalledWhisperTier().catch(() => null)
+    if (installedWhisper) {
+      return deps.whisperSherpaTranscribe(samples, installedWhisper.files, {
+        priority: 'dictation',
+        ...(explicitLang ? { language: explicitLang } : {})
+      })
+    }
+  }
+  let language: 'fr' | null = null
+  try {
+    language = resolveFrenchLanguageHint({
+      session: settings.asrLanguage,
+      osLocale: deps.getOsLocale()
+    })
+  } catch {
+    language = null
+  }
+  return deps.parakeetTranscribe(samples, { priority: 'dictation', ...(language ? { language } : {}) })
+}
+
 export function createStandaloneDictationCapture(
   platform: NodeJS.Platform = process.platform
 ): DictationCaptureHost | null {
   if (platform !== 'darwin' && platform !== 'win32') return null
+
+  const speechDeps: StandaloneDictationSpeechDeps = {
+    getSettings,
+    getOsLocale: () => {
+      try {
+        return app.getLocale()
+      } catch {
+        return null
+      }
+    },
+    bestInstalledCohereTier,
+    bestInstalledWhisperTier,
+    parakeetModelReady,
+    cohereSherpaTranscribe,
+    whisperSherpaTranscribe,
+    parakeetTranscribe
+  }
 
   const focusListeners = new Set<() => void>()
   let watcher: ForegroundWatcher | null = null
@@ -81,13 +179,7 @@ export function createStandaloneDictationCapture(
 
   // The recognizer loads its model on first use; the key going down starts that load (never a download).
   const recognizer = createModelWarmer({
-    ready: async () => {
-      if (getSettings().asrEngine === 'cohere') {
-        const installedCohere = await bestInstalledCohereTier().catch(() => null)
-        if (installedCohere) return false
-      }
-      return parakeetModelReady()
-    },
+    ready: () => shouldWarmParakeetForDictation(speechDeps),
     warmup: () => ensureParakeetModel(),
     now: Date.now
   })
@@ -123,29 +215,7 @@ export function createStandaloneDictationCapture(
         hudWindow.dispose()
       }
     },
-    transcribe: async (samples) => {
-      const settings = getSettings()
-      if (settings.asrEngine === 'cohere') {
-        const installedCohere = await bestInstalledCohereTier().catch(() => null)
-        if (installedCohere) {
-          const lang = settings.asrLanguage
-          return cohereSherpaTranscribe(samples, installedCohere.files, {
-            priority: 'dictation',
-            ...(lang && lang !== 'auto' ? { language: lang } : {})
-          })
-        }
-      }
-      let language: 'fr' | null = null
-      try {
-        language = resolveFrenchLanguageHint({
-          session: settings.asrLanguage,
-          osLocale: app.getLocale()
-        })
-      } catch {
-        language = null
-      }
-      return parakeetTranscribe(samples, { priority: 'dictation', ...(language ? { language } : {}) })
-    },
+    transcribe: (samples) => transcribeStandaloneDictation(samples, speechDeps),
     warm: () => recognizer.warm(),
     micAccess: () => micAccess(platform),
     micGranted: () => {

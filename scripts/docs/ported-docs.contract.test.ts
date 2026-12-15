@@ -24,6 +24,7 @@ const AREAS = [
 
 const SPEC_ROOT_ENTRIES = [
   '001-dismiss-field-suggestion',
+  '002-windows-intune-delivery',
   '003-friendly-app',
   'README.md',
   ...AREAS
@@ -48,6 +49,7 @@ describe('public specs keep the allowed set', () => {
     expect(existsSync(join(root, 'specs/001-dismiss-field-suggestion/spec.md'))).toBe(true)
     expect(existsSync(join(root, 'specs/001-dismiss-field-suggestion/plan.md'))).toBe(true)
     expect(existsSync(join(root, 'specs/001-dismiss-field-suggestion/tasks.md'))).toBe(true)
+    expect(existsSync(join(root, 'specs/002-windows-intune-delivery/spec.md'))).toBe(true)
     expect(existsSync(join(root, 'specs/003-friendly-app/spec.md'))).toBe(true)
     for (const area of AREAS) {
       expect(existsSync(join(root, 'specs', area, 'spec.md')), area).toBe(true)
@@ -55,7 +57,11 @@ describe('public specs keep the allowed set', () => {
     for (const skill of SKILLS) {
       expect(existsSync(join(root, '.specify/skills', skill, 'SKILL.md')), skill).toBe(true)
     }
-    expect(readdirSync(join(root, 'specs')).sort()).toEqual([...SPEC_ROOT_ENTRIES].sort())
+    expect(
+      readdirSync(join(root, 'specs'))
+        .filter((name) => name !== '.DS_Store')
+        .sort()
+    ).toEqual([...SPEC_ROOT_ENTRIES].sort())
     const allowedDirs = new Set(SPEC_ROOT_ENTRIES.filter((name) => name !== 'README.md'))
     expect(dirNames(join(root, 'specs')).filter((name) => !allowedDirs.has(name))).toEqual([])
   })
@@ -83,7 +89,7 @@ describe('public specs keep the allowed set', () => {
     expect(services).not.toMatch(/SERVICES-FR-24/)
     expect(services).not.toMatch(/SERVICES-FR-25/)
     expect(services).not.toMatch(/none ships, feature 002/)
-    expect(platform).not.toMatch(/PLATFORM-FR-24/)
+    expect(platform).toMatch(/PLATFORM-FR-24/)
     expect(platform).not.toMatch(/ship no third-party endpoint/)
     expect(overlay).toMatch(/TOP_CENTER_HOVER_HALF_WIDTH_PX/)
     expect(overlay).toMatch(/150 px/)

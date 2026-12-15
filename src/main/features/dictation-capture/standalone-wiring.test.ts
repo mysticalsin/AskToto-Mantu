@@ -1,0 +1,84 @@
+import { describe, expect, it, vi } from 'vitest'
+
+vi.mock('electron', () => ({
+  app: { getLocale: () => 'en-US', getPath: () => '/tmp', isPackaged: false },
+  globalShortcut: { register: vi.fn(), unregister: vi.fn() },
+  systemPreferences: { getMediaAccessStatus: vi.fn(() => 'granted'), askForMediaAccess: vi.fn(async () => true) }
+}))
+vi.mock('../../logger', () => ({
+  mainLog: { warn: vi.fn(), error: vi.fn(), info: vi.fn() },
+  auditLog: vi.fn(),
+  setAuditActor: vi.fn()
+}))
+
+import {
+  shouldWarmParakeetForDictation,
+  transcribeStandaloneDictation,
+  type StandaloneDictationSpeechDeps
+} from './standalone-wiring'
+
+function makeDeps(overrides: Partial<StandaloneDictationSpeechDeps> = {}): StandaloneDictationSpeechDeps {
+  return {
+    getSettings: () => ({ asrEngine: 'parakeet', asrLanguage: 'auto' }),
+    getOsLocale: () => 'en-US',
+    bestInstalledCohereTier: vi.fn(async () => null),
+    bestInstalledWhisperTier: vi.fn(async () => null),
+    parakeetModelReady: vi.fn(async () => true),
+    cohereSherpaTranscribe: vi.fn(async () => 'cohere text'),
+    whisperSherpaTranscribe: vi.fn(async () => 'whisper text'),
+    parakeetTranscribe: vi.fn(async () => 'parakeet text'),
+    ...overrides
+  }
+}
+
+describe('standalone dictation speech routing', () => {
+  it('routes to Cohere Transcribe 2 and skips Parakeet prewarm when Cohere is selected and installed', async () => {
+    const cohereFiles = { encoder: '/c/enc', decoder: '/c/dec', tokens: '/c/tok' }
+    const deps = makeDeps({
+      getSettings: () => ({ asrEngine: 'cohere', asrLanguage: 'fr' }),
+      bestInstalledCohereTier: vi.fn(async () => ({ files: cohereFiles }))
+    })
+    expect(await shouldWarmParakeetForDictation(deps)).toBe(false)
+    expect(deps.parakeetModelReady).not.toHaveBeenCalled()
+
+    const samples = new Float32Array(1600).fill(0.1)
+    expect(await transcribeStandaloneDictation(samples, deps)).toBe('cohere text')
+    expect(deps.cohereSherpaTranscribe).toHaveBeenCalledWith(samples, cohereFiles, {
+      priority: 'dictation',
+      language: 'fr'
+    })
+    expect(deps.parakeetTranscribe).not.toHaveBeenCalled()
+  })
+
+  it('routes to Whisper and skips Parakeet prewarm when Whisper is selected and installed (protects 4 GB Windows)', async () => {
+    const whisperFiles = { encoder: '/w/enc', decoder: '/w/dec', tokens: '/w/tok' }
+    const deps = makeDeps({
+      getSettings: () => ({ asrEngine: 'whisper', asrLanguage: 'auto' }),
+      bestInstalledWhisperTier: vi.fn(async () => ({ files: whisperFiles }))
+    })
+    expect(await shouldWarmParakeetForDictation(deps)).toBe(false)
+    expect(deps.parakeetModelReady).not.toHaveBeenCalled()
+
+    const samples = new Float32Array(1600).fill(0.1)
+    expect(await transcribeStandaloneDictation(samples, deps)).toBe('whisper text')
+    expect(deps.whisperSherpaTranscribe).toHaveBeenCalledWith(samples, whisperFiles, {
+      priority: 'dictation'
+    })
+    expect(deps.parakeetTranscribe).not.toHaveBeenCalled()
+  })
+
+  it('falls back to Parakeet with French OS locale hint when selected Whisper or Cohere tier is not installed', async () => {
+    const deps = makeDeps({
+      getSettings: () => ({ asrEngine: 'whisper', asrLanguage: 'auto' }),
+      getOsLocale: () => 'fr-FR'
+    })
+    expect(await shouldWarmParakeetForDictation(deps)).toBe(true)
+
+    const samples = new Float32Array(1600).fill(0.1)
+    expect(await transcribeStandaloneDictation(samples, deps)).toBe('parakeet text')
+    expect(deps.parakeetTranscribe).toHaveBeenCalledWith(samples, {
+      priority: 'dictation',
+      language: 'fr'
+    })
+  })
+})

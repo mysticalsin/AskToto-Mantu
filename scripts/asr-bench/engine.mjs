@@ -20,6 +20,7 @@ async function loadHost() {
     // The bundle lives in the sandbox temp dir. require() must start at the repo
     // package so sherpa-onnx-node resolves from this checkout, not from /tmp.
     const requireFrom = JSON.stringify(pathToFileURL(join(repoRoot, 'package.json')).href)
+    const runtimeDir = JSON.stringify(join(repoRoot, 'out', 'main'))
     await esbuild.build({
       absWorkingDir: repoRoot,
       entryPoints: [join(here, 'host-entry.ts')],
@@ -32,7 +33,8 @@ async function loadHost() {
       banner: {
         js:
           'import { createRequire as __createRequire } from "node:module";\n' +
-          `const require = __createRequire(${requireFrom});`
+          `const require = __createRequire(${requireFrom});\n` +
+          `const __dirname = ${runtimeDir};`
       },
       logLevel: 'silent'
     })

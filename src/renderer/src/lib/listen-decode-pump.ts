@@ -171,6 +171,7 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
   const failAdmittedCapture = (...args: any[]): any => getHost().failAdmittedCapture(...args)
   const stop = (...args: any[]): any => getHost().stop(...args)
   const observeDecodedLanguage = (text: string, partial: boolean): void => {
+    if (!probePinnedRef || !pinnedLangRef || !probeWindowCountRef || !probeSwitchRunRef) return
     const step = stepStickyDecodedLanguage({
       text, partial, asrLanguage: asrLanguageRef?.current, pinned: probePinnedRef.current,
       pinnedLang: pinnedLangRef.current, windowCount: probeWindowCountRef.current, switchRun: probeSwitchRunRef.current
@@ -415,9 +416,11 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
       return
     }
     if (engineRef.current === 'cohere' && hasCohereSherpaFeed()) {
-      const cohereFallback = asrLanguageRef?.current === 'auto' && !pinnedLangRef?.current
-        ? (resolveFrenchLanguageHint({ session: asrLanguageRef?.current, osLocale: typeof navigator === 'undefined' ? '' : navigator.language }) ?? 'auto')
-        : null
+      const osLocale = typeof navigator === 'undefined' ? '' : navigator.language
+      const cohereFallback =
+        asrLanguageRef?.current === 'auto' && !pinnedLangRef?.current
+          ? (resolveFrenchLanguageHint({ session: asrLanguageRef?.current, osLocale }) ?? 'auto')
+          : null
       dispatchCohereSherpaWindow({
         audio: job.audio, speaker: job.speaker, startedAt: job.startedAt, partial: job.partial,
         language: effectiveSherpaLanguage(asrLanguageRef?.current, pinnedLangRef?.current ?? cohereFallback),
@@ -425,7 +428,10 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
         onTranscript: observeDecodedLanguage,
         settleWarming: (at, name, echoed, res) => settleWarming(job, jobEpoch, at, name, echoed, retainedLabel(res)),
         onSuccess: () => { parakeetFailures.current = 0 },
-        onFailure: () => { parakeetFailures.current += 1; if (parakeetFailures.current >= PARAKEET_MAX_FAILURES) fallBackToWhisper() },
+        onFailure: () => {
+          parakeetFailures.current += 1
+          if (parakeetFailures.current >= PARAKEET_MAX_FAILURES) fallBackToWhisper()
+        },
         setBusy: (next) => { busy.current = next }, pump
       })
       return

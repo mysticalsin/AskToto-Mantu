@@ -102,6 +102,10 @@ export interface LowResourceRuntimeProfile {
   releaseHelperAfterPostStopDiarize: boolean
   /** Idle unload timer for the speaker utility process (ms). */
   speakerHelperIdleMs: number
+  /** Idle unload timer for the Parakeet/Sherpa ASR utility process (ms). */
+  parakeetHelperIdleMs: number
+  /** Idle unload timer for the local llama-server sidecar (ms). */
+  localRuntimeIdleStopMs: number
   /** Max minutes of in-RAM Int16 remote audio spooled per live meeting (1.92 MB/min). */
   liveSpoolMaxMinutes: number
   /** Max concurrent live sessions kept in the in-RAM remote audio spool. */
@@ -141,6 +145,8 @@ export function computeLowResourceProfile(
       useLightweightVadDiarization: true,
       releaseHelperAfterPostStopDiarize: true,
       speakerHelperIdleMs: 15_000,
+      parakeetHelperIdleMs: 15_000,
+      localRuntimeIdleStopMs: 2 * 60_000,
       liveSpoolMaxMinutes: 8,
       liveSpoolMaxSessions: 1,
       v8MaxOldSpaceMb: 384,
@@ -163,6 +169,8 @@ export function computeLowResourceProfile(
       useLightweightVadDiarization: false,
       releaseHelperAfterPostStopDiarize: true,
       speakerHelperIdleMs: 90_000,
+      parakeetHelperIdleMs: 90_000,
+      localRuntimeIdleStopMs: 5 * 60_000,
       liveSpoolMaxMinutes: 15,
       liveSpoolMaxSessions: 1,
       v8MaxOldSpaceMb: null,
@@ -183,6 +191,8 @@ export function computeLowResourceProfile(
     useLightweightVadDiarization: false,
     releaseHelperAfterPostStopDiarize: false,
     speakerHelperIdleMs: 90_000,
+    parakeetHelperIdleMs: 90_000,
+    localRuntimeIdleStopMs: 15 * 60_000,
     liveSpoolMaxMinutes: 30,
     liveSpoolMaxSessions: 2,
     v8MaxOldSpaceMb: null,

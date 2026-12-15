@@ -11,6 +11,8 @@ import {
 import { selectHardwareSpeechProfile } from '@shared/speech-hardware-tier'
 import { recommendWhisperDeviceTier } from '@shared/whisper-device-tier'
 import { LOCAL_MODELS, spawnProfileFor } from './llm/local-models'
+import { localRuntimeIdleStopMs } from './llm/local-runtime'
+import { parakeetIdleUnloadMs } from './parakeet'
 import { createLiveSpeakerSpool, realignSavedLinesWithDiarization } from './live-speaker-spool'
 import { attachSpeakerEmbeddingHost, type SpeakerEmbeddingHostPort } from './speaker-embedding-host'
 import { SPEAKER_EMBEDDING_DIMENSIONS, SPEAKER_SAMPLE_RATE } from './speaker-embedding-protocol'
@@ -72,6 +74,17 @@ describe('2-Core / 4 GB RAM Windows Readiness & Endurance Stress Suite', () => {
     expect(win2c4g.useLightweightVadDiarization).toBe(true)
     expect(win2c4g.releaseHelperAfterPostStopDiarize).toBe(true)
     expect(win2c4g.speakerHelperIdleMs).toBeLessThanOrEqual(15_000)
+    expect(win2c4g.parakeetHelperIdleMs).toBeLessThanOrEqual(15_000)
+    expect(win2c4g.localRuntimeIdleStopMs).toBe(2 * 60_000)
+    const win4c4g = computeLowResourceProfile(4, 4, 'win32')
+    expect(win4c4g.tier).toBe('ultra-low-end')
+    expect(win4c4g.parakeetHelperIdleMs).toBe(15_000)
+    expect(win4c4g.localRuntimeIdleStopMs).toBe(2 * 60_000)
+    expect(parakeetIdleUnloadMs(4, 4 * GIB, 'win32')).toBe(15_000)
+    expect(parakeetIdleUnloadMs(4, 8 * GIB, 'win32')).toBe(90_000)
+    expect(localRuntimeIdleStopMs(4, 4 * GIB, 'win32')).toBe(2 * 60_000)
+    expect(localRuntimeIdleStopMs(4, 8 * GIB, 'win32')).toBe(5 * 60_000)
+    expect(localRuntimeIdleStopMs(10, 32 * GIB, 'darwin')).toBe(15 * 60_000)
     expect(win2c4g.liveSpoolMaxMinutes).toBe(8)
     expect(win2c4g.liveSpoolMaxSessions).toBe(1)
     expect(win2c4g.v8MaxOldSpaceMb).toBe(384)

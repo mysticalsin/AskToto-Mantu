@@ -311,7 +311,13 @@ export function registerWhisperTierIpc(deps: WhisperTierIpcDependencies): void {
     const speakerKey = captureLiveSpeakerKey(p.startedAt)
     const partial = p.partial === true
     const labeling = !partial && p.speaker === 'them'
-    const language = typeof p.language === 'string' && p.language.trim() ? p.language : settings.asrLanguage
+    const sessionLang = settings.asrLanguage
+    const language =
+      sessionLang && sessionLang !== 'auto'
+        ? sessionLang
+        : typeof p.language === 'string' && p.language.trim() && p.language.trim() !== 'auto'
+          ? p.language.trim()
+          : sessionLang
     const decode =
       engine === 'cohere'
         ? cohereSherpaTranscribe

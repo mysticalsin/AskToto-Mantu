@@ -694,7 +694,7 @@ export function CoachEdgeSurface({
             }}
           >
             <header className="coach-edge__header">
-              <span className="coach-edge__visibility" data-coach-visibility={view.contentProtection ? 'private' : 'visible'} title={view.contentProtection ? 'Hidden from screen sharing — toggle the eye icon in the Métis bar' : 'Visible during screen sharing — click the eye icon in the Métis bar to hide'}>
+              <span className="coach-edge__visibility" data-coach-visibility={view.contentProtection ? 'private' : 'visible'} title={view.contentProtection ? 'Hidden from screen sharing. Toggle the eye icon in the Métis bar' : 'Visible during screen sharing. Click the eye icon in the Métis bar to hide'}>
                 {view.contentProtection ? <EyeOff size={12} aria-hidden="true" /> : <Eye size={12} aria-hidden="true" />}
                 <span>{view.contentProtection ? 'Private' : 'Visible in share'}</span>
               </span>

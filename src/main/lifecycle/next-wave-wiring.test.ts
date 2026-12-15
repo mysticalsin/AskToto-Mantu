@@ -1,0 +1,291 @@
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MEETING_WORKFLOWS_IPC } from '@shared/meeting-workflows'
+
+vi.mock('electron', () => ({
+  app: { getPath: () => '/tmp', isPackaged: false },
+  powerMonitor: { on: vi.fn(), removeListener: vi.fn() }
+}))
+vi.mock('../speech-cache-exclusion', () => ({ excludeSpeechCachesFromBackup: vi.fn(async () => undefined) }))
+vi.mock('../infra/scheduler/meeting-detect-poll', () => ({
+  startMeetingDetectPoll: vi.fn(() => ({ stop: vi.fn() }))
+}))
+vi.mock('../infra/scheduler/main-stall-monitor', () => ({
+  createMainStallMonitor: vi.fn(() => ({
+    start: vi.fn(),
+    stop: vi.fn(),
+    pause: vi.fn(),
+    resume: vi.fn(),
+    getDiagnostics: vi.fn(() => ({ stallCount: 0, maxStallMs: 0, recentStalls: [] }))
+  }))
+}))
+
+import { bootNextWaveRuntime, createJsonStore, type JsonStoreFs } from './next-wave-wiring'
+
+const tempDirs: string[] = []
+
+function makeTempDir(prefix = 'metis-next-wave-'): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+function bootWithTempDir(userDataDir: string) {
+  const handlers = new Map<string, (event: unknown, payload?: unknown) => Promise<unknown>>()
+  const runtime = bootNextWaveRuntime({
+    ipcMain: { handle: (channel, fn) => void handlers.set(channel, fn as never) },
+    authorizeSender: (() => ({ ownerKey: 'local', generation: 0 })) as never,
+    requireAuth: () => true,
+    userDataDir,
+    getMainWindow: () => null,
+    isListening: () => false,
+    listSavedMeetings: async () => [],
+    searchMeetings: async () => [],
+    getMeeting: async () => null,
+    searchBrain: async () => [],
+    getPersonBrief: async () => null,
+    listCommitments: async () => [],
+    listDictations: async () => []
+  })
+  return { runtime, handlers }
+}
+
+describe('createJsonStore atomic persistence', () => {
+  it('serializes overlapping writes so a slower earlier write cannot clobber a newer write out of order', async () => {
+    const dir = makeTempDir('metis-json-order-')
+    const filePath = join(dir, 'state.json')
+    const events: string[] = []
+    let releaseFirstRename!: () => void
+    const firstRenameHeld = new Promise<void>((resolve) => {
+      releaseFirstRename = resolve
+    })
+    let renameCalls = 0
+    const fsOps: JsonStoreFs = {
+      mkdir,
+      open,
+      readFile,
+      unlink,
+      sleep: async () => undefined,
+      rename: async (from, to) => {
+        const call = ++renameCalls
+        events.push(`rename-start-${call}`)
+        if (call === 1) await firstRenameHeld
+        await rename(from, to)
+        events.push(`rename-end-${call}`)
+      }
+    }
+
+    const store = createJsonStore<{ rev: number; label: string }>(filePath, () => ({ rev: 0, label: 'init' }), fsOps)
+    const first = store.write({ rev: 1, label: 'stale' })
+    const second = store.write({ rev: 2, label: 'fresh' })
+
+    // Second write must wait behind the held first rename instead of racing ahead.
+    await vi.waitFor(() => expect(events).toEqual(['rename-start-1']))
+    releaseFirstRename()
+    await Promise.all([first, second])
+
+    expect(events).toEqual(['rename-start-1', 'rename-end-1', 'rename-start-2', 'rename-end-2'])
+    expect(await store.read()).toEqual({ rev: 2, label: 'fresh' })
+    expect(readdirSync(dir).filter((f) => f.endsWith('.tmp'))).toEqual([])
+  })
+
+  it('preserves prior data, cleans up temp files, and keeps the queue healthy when rename fails', async () => {
+    const dir = makeTempDir('metis-json-fail-')
+    const filePath = join(dir, 'state.json')
+    let failNextRename = false
+    const fsOps: JsonStoreFs = {
+      mkdir,
+      open,
+      readFile,
+      unlink,
+      sleep: async () => undefined,
+      rename: async (from, to) => {
+        if (failNextRename) {
+          const err = Object.assign(new Error('cross-device rename failed'), { code: 'EXDEV' })
+          throw err
+        }
+        await rename(from, to)
+      }
+    }
+
+    const store = createJsonStore<{ version: number }>(filePath, () => ({ version: 0 }), fsOps)
+    await store.write({ version: 1 })
+
+    failNextRename = true
+    await expect(store.write({ version: 2 })).rejects.toThrow(/cross-device rename failed/)
+
+    // Prior valid data on disk must be preserved intact and no temp file may remain.
+    expect(JSON.parse(readFileSync(filePath, 'utf8'))).toEqual({ version: 1 })
+    expect(await store.read()).toEqual({ version: 1 })
+    expect(readdirSync(dir).filter((f) => f.endsWith('.tmp'))).toEqual([])
+
+    // Queue must recover cleanly for subsequent writes.
+    failNextRename = false
+    await store.write({ version: 3 })
+    expect(await store.read()).toEqual({ version: 3 })
+  })
+
+  it('retries transient Windows EPERM/EBUSY/EACCES rename locks and preserves prior data when retries exhaust', async () => {
+    const dir = makeTempDir('metis-json-winlock-')
+    const filePath = join(dir, 'state.json')
+    const sleeps: number[] = []
+    let transientCodes: string[] = []
+    let openHandles = 0
+    let handleOpenDuringRename = false
+    const fsOps: JsonStoreFs = {
+      mkdir,
+      readFile,
+      unlink,
+      sleep: async (ms) => {
+        sleeps.push(ms)
+      },
+      open: async (path, flags, mode) => {
+        const real = await open(path, flags, mode)
+        openHandles += 1
+        let closed = false
+        return new Proxy(real, {
+          get(target, prop, receiver) {
+            if (prop === 'close') {
+              return async () => {
+                if (!closed) {
+                  closed = true
+                  openHandles -= 1
+                }
+                return target.close()
+              }
+            }
+            const value = Reflect.get(target, prop, receiver)
+            return typeof value === 'function' ? value.bind(target) : value
+          }
+        })
+      },
+      rename: async (from, to) => {
+        if (openHandles > 0) handleOpenDuringRename = true
+        const nextCode = transientCodes.shift()
+        if (nextCode) {
+          throw Object.assign(new Error(`simulated Windows lock ${nextCode}`), { code: nextCode })
+        }
+        await rename(from, to)
+      }
+    }
+
+    const store = createJsonStore<{ status: string }>(filePath, () => ({ status: 'default' }), fsOps)
+    await store.write({ status: 'initial' })
+
+    // 2 transient Windows locks (EPERM, EBUSY) recover cleanly on attempt 3.
+    transientCodes = ['EPERM', 'EBUSY']
+    await store.write({ status: 'recovered' })
+    expect(sleeps).toEqual([30, 60])
+    expect(await store.read()).toEqual({ status: 'recovered' })
+    expect(handleOpenDuringRename).toBe(false)
+    expect(readdirSync(dir).filter((f) => f.endsWith('.tmp'))).toEqual([])
+
+    // Exhausted Windows locks (4x EACCES) reject, remove .tmp, and preserve prior file intact.
+    sleeps.length = 0
+    transientCodes = ['EACCES', 'EACCES', 'EACCES', 'EACCES']
+    await expect(store.write({ status: 'should-not-land' })).rejects.toThrow(/EACCES/)
+    expect(sleeps).toEqual([30, 60, 90])
+    expect(JSON.parse(readFileSync(filePath, 'utf8'))).toEqual({ status: 'recovered' })
+    expect(readdirSync(dir).filter((f) => f.endsWith('.tmp'))).toEqual([])
+  })
+
+  it('closes the file handle and removes the temp file when writing payload fails mid-write', async () => {
+    const dir = makeTempDir('metis-json-midwrite-')
+    const filePath = join(dir, 'state.json')
+    let failWrite = false
+    let closedAfterFailure = false
+    const fsOps: JsonStoreFs = {
+      mkdir,
+      readFile,
+      rename,
+      unlink,
+      sleep: async () => undefined,
+      open: async (path, flags, mode) => {
+        const real = await open(path, flags, mode)
+        if (!failWrite) return real
+        return {
+          ...real,
+          writeFile: async () => {
+            throw Object.assign(new Error('disk full'), { code: 'ENOSPC' })
+          },
+          sync: async () => undefined,
+          close: async () => {
+            closedAfterFailure = true
+            await real.close()
+          }
+        } as unknown as Awaited<ReturnType<typeof open>>
+      }
+    }
+
+    const store = createJsonStore<{ saved: string }>(filePath, () => ({ saved: 'none' }), fsOps)
+    await store.write({ saved: 'v1' })
+
+    failWrite = true
+    await expect(store.write({ saved: 'v2' })).rejects.toThrow(/disk full/)
+    expect(closedAfterFailure).toBe(true)
+    expect(JSON.parse(readFileSync(filePath, 'utf8'))).toEqual({ saved: 'v1' })
+    expect(readdirSync(dir).filter((f) => f.endsWith('.tmp'))).toEqual([])
+  })
+})
+
+describe('bootNextWaveRuntime meeting-detection persistence', () => {
+  it('atomically persists concurrent meeting-detection updates across a full runtime restart', async () => {
+    const dir = makeTempDir('metis-next-wave-')
+
+    const first = bootWithTempDir(dir)
+    try {
+      const update = first.handlers.get(MEETING_WORKFLOWS_IPC.updateDetectionConfig)!
+      const read = first.handlers.get(MEETING_WORKFLOWS_IPC.getDetectionConfig)!
+
+      const [r1, r2, r3] = await Promise.all([
+        update({}, { autoDetectCalls: false }),
+        update({}, { smartAutoStop: false }),
+        update({}, { silenceStopMinutes: 5 })
+      ])
+      expect(r1).toMatchObject({ ok: true })
+      expect(r2).toMatchObject({ ok: true })
+      expect(r3).toMatchObject({
+        ok: true,
+        config: { autoDetectCalls: false, smartAutoStop: false, silenceStopMinutes: 5 }
+      })
+
+      expect(await read({})).toMatchObject({
+        autoDetectCalls: false,
+        smartAutoStop: false,
+        silenceStopMinutes: 5
+      })
+
+      const workflowsDir = join(dir, 'metis-workflows')
+      const files = readdirSync(workflowsDir)
+      expect(files).toContain('meeting-detection.json')
+      expect(files.filter((f) => f.endsWith('.tmp'))).toEqual([])
+      expect(JSON.parse(readFileSync(join(workflowsDir, 'meeting-detection.json'), 'utf8'))).toMatchObject({
+        autoDetectCalls: false,
+        smartAutoStop: false,
+        silenceStopMinutes: 5
+      })
+    } finally {
+      await first.runtime.dispose()
+    }
+
+    // Fresh runtime instance must reload persisted settings from disk (no revert to defaults).
+    const second = bootWithTempDir(dir)
+    try {
+      const read = second.handlers.get(MEETING_WORKFLOWS_IPC.getDetectionConfig)!
+      expect(await read({})).toMatchObject({
+        autoDetectCalls: false,
+        smartAutoStop: false,
+        silenceStopMinutes: 5
+      })
+    } finally {
+      await second.runtime.dispose()
+    }
+  })
+})

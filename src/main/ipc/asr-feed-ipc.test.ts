@@ -502,6 +502,35 @@ describe('asr feed handlers', () => {
     expect(deps.appleSpeechTranscribe).toHaveBeenCalledWith(expect.any(Float32Array), 'en-US')
   })
 
+  it('uses detected payload language for Apple Speech only when session asrLanguage is auto', async () => {
+    const autoDetected = await loadFeeds({ getSettings: vi.fn(() => ({ asrLanguage: 'auto' })) })
+    await autoDetected.feed(IPC.appleSpeechFeed)(event(), {
+      samples: speech(),
+      speaker: 'them',
+      startedAt: 4,
+      language: 'fr'
+    })
+    expect(autoDetected.deps.appleSpeechLocale).toHaveBeenCalledWith('fr')
+
+    const pinnedSession = await loadFeeds({ getSettings: vi.fn(() => ({ asrLanguage: 'en' })) })
+    await pinnedSession.feed(IPC.appleSpeechFeed)(event(), {
+      samples: speech(),
+      speaker: 'them',
+      startedAt: 4,
+      language: 'fr'
+    })
+    expect(pinnedSession.deps.appleSpeechLocale).toHaveBeenCalledWith('en')
+
+    const blankPayload = await loadFeeds({ getSettings: vi.fn(() => ({ asrLanguage: 'auto' })) })
+    await blankPayload.feed(IPC.appleSpeechFeed)(event(), {
+      samples: speech(),
+      speaker: 'them',
+      startedAt: 4,
+      language: '  '
+    })
+    expect(blankPayload.deps.appleSpeechLocale).toHaveBeenCalledWith('auto')
+  })
+
   it('passes a French session or detection and drops a junk tag', async () => {
     const french = await loadFeeds({ getSettings: vi.fn(() => ({ asrLanguage: 'French' })) })
     await french.feed(IPC.parakeetFeed)(event(), { samples: speech(), speaker: 'them', startedAt: 1 })

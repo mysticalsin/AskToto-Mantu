@@ -771,4 +771,30 @@ describe('Parakeet utilityProcess client', () => {
     expect(child.kill).toHaveBeenCalledTimes(1)
     child.emit('exit', 0)
   })
+
+  it('shrinks idle unload to 15s on <=4 GB / <=2-core hosts and keeps 90s on >=8 GB hosts', () => {
+    const GIB = 1024 ** 3
+    expect(api.parakeetIdleUnloadMs(4, 4 * GIB, 'win32')).toBe(15_000)
+    expect(api.parakeetIdleUnloadMs(2, 8 * GIB, 'win32')).toBe(15_000)
+    expect(api.parakeetIdleUnloadMs(4, 8 * GIB, 'win32')).toBe(90_000)
+    expect(api.parakeetIdleUnloadMs(10, 32 * GIB, 'darwin')).toBe(90_000)
+  })
+
+  it('parakeetReleaseIfIdle reclaims an idle helper without interrupting an active transcription', async () => {
+    const active = api.parakeetTranscribe(speechChunk(16))
+    const req = await waitForRequest(child, 'transcribe')
+
+    // Must be a no-op while a request is in flight.
+    await api.parakeetReleaseIfIdle()
+    expect(child.kill).not.toHaveBeenCalled()
+
+    child.emit('message', { type: 'result', id: req.id, text: 'done' })
+    await expect(active).resolves.toBe('done')
+
+    // Once idle, parakeetReleaseIfIdle terminates the helper so ONNX arena RAM returns to the OS.
+    const releasing = api.parakeetReleaseIfIdle()
+    expect(child.kill).toHaveBeenCalledTimes(1)
+    child.emit('exit', 0)
+    await expect(releasing).resolves.toBeUndefined()
+  })
 })

@@ -152,4 +152,49 @@ describe('whisper-tier-ipc', () => {
     expect(cohereSherpaTranscribe).not.toHaveBeenCalled()
     expect(bestInstalledCohere).not.toHaveBeenCalled()
   })
+
+  it('keeps an explicit session asrLanguage pin over an auto payload on cohereSherpaFeed and whisperSherpaFeed', async () => {
+    const cohereSherpaTranscribe = vi.fn(async () => 'Bonjour')
+    const bestInstalledCohere = vi.fn(async () => ({
+      tier: { id: 'cohere-transcribe-2-nano' } as never,
+      files: { encoder: '/c/enc', decoder: '/c/dec', tokens: '/c/tok' }
+    }))
+    const pinned = setupIpc({
+      getSettings: () => ({ asrLanguage: 'fr', speakerId: { enabled: false } }),
+      bestInstalledCohere,
+      cohereSherpaTranscribe
+    })
+    const samples = new Float32Array(1600).fill(0.1)
+    await pinned.handlers.get(IPC.cohereSherpaFeed)!({}, { samples, speaker: 'you', language: 'auto' })
+    expect(cohereSherpaTranscribe).toHaveBeenCalledWith(
+      samples,
+      { encoder: '/c/enc', decoder: '/c/dec', tokens: '/c/tok' },
+      { language: 'fr' }
+    )
+    await pinned.handlers.get(IPC.whisperSherpaFeed)!({}, { samples, speaker: 'you', language: 'auto' })
+    expect(pinned.whisperSherpaTranscribe).toHaveBeenCalledWith(
+      samples,
+      { encoder: '/m/enc', decoder: '/m/dec', tokens: '/m/tok' },
+      { language: 'fr' }
+    )
+
+    const autoCohere = vi.fn(async () => 'Hallo')
+    const autoMode = setupIpc({
+      getSettings: () => ({ asrLanguage: 'auto', speakerId: { enabled: false } }),
+      bestInstalledCohere,
+      cohereSherpaTranscribe: autoCohere
+    })
+    await autoMode.handlers.get(IPC.cohereSherpaFeed)!({}, { samples, speaker: 'you', language: 'de' })
+    expect(autoCohere).toHaveBeenCalledWith(
+      samples,
+      { encoder: '/c/enc', decoder: '/c/dec', tokens: '/c/tok' },
+      { language: 'de' }
+    )
+    await autoMode.handlers.get(IPC.whisperSherpaFeed)!({}, { samples, speaker: 'you', language: 'de' })
+    expect(autoMode.whisperSherpaTranscribe).toHaveBeenCalledWith(
+      samples,
+      { encoder: '/m/enc', decoder: '/m/dec', tokens: '/m/tok' },
+      { language: 'de' }
+    )
+  })
 })

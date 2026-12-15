@@ -367,9 +367,22 @@ interface Harness {
 }
 
 async function loadIsolatedRuntime(
-  options: { spawnedRegistryWrite?: Promise<void>; supervisorMode?: 'real' | 'async-fallback' | 'supervised' } = {}
+  options: {
+    spawnedRegistryWrite?: Promise<void>
+    supervisorMode?: 'real' | 'async-fallback' | 'supervised'
+    totalMemBytes?: number
+  } = {}
 ): Promise<Harness> {
   vi.resetModules()
+  if (options.totalMemBytes !== undefined) {
+    const mockedTotalMem = options.totalMemBytes
+    vi.doMock('node:os', async (importOriginal) => ({
+      ...(await importOriginal<typeof import('node:os')>()),
+      totalmem: () => mockedTotalMem
+    }))
+  } else {
+    vi.doUnmock('node:os')
+  }
   const procs: FakeProc[] = []
   const calls: Array<{ path: string; args: string[] }> = []
   const spawnWaiters = new Map<number, Array<() => void>>()
@@ -713,5 +726,46 @@ describe('sticky CPU fallback — a Vulkan sidecar that crashes AFTER reaching r
     await emitListening(h, 1, 56002)
     await p2
     h.runtime.stop()
+  })
+
+  it('scales idle stop down on constrained RAM hosts and invokes reclaim hook before spawning only on <=8 GB hosts', async () => {
+    const GIB = 1024 ** 3
+    const low = await loadIsolatedRuntime({ totalMemBytes: 4 * GIB })
+    expect(low.runtime.localRuntimeIdleStopMs(4, 4 * GIB, 'win32')).toBe(2 * 60_000)
+    expect(low.runtime.localRuntimeIdleStopMs(4, 8 * GIB, 'win32')).toBe(5 * 60_000)
+    expect(low.runtime.localRuntimeIdleStopMs(10, 32 * GIB, 'darwin')).toBe(15 * 60_000)
+
+    const order: string[] = []
+    low.runtime.registerBeforeSidecarStartReclaimHook(async () => {
+      order.push('reclaim')
+      expect(low.calls.length).toBe(0)
+    })
+    try {
+      vi.stubGlobal('fetch', async () => ({ status: 200 }))
+      const paths = { gguf: '/m/a.gguf', mmproj: '/m/a.mmproj', ...SPAWN_PROFILE }
+      const p = low.runtime.start(paths, 'mac')
+      await emitListening(low, 0, 56003)
+      await p
+      expect(order).toEqual(['reclaim'])
+      expect(low.runtime.isRunning()).toBe(true)
+      low.runtime.stop()
+    } finally {
+      low.runtime.registerBeforeSidecarStartReclaimHook(null)
+    }
+
+    const roomy = await loadIsolatedRuntime({ totalMemBytes: 32 * GIB })
+    const roomyHook = vi.fn(async () => undefined)
+    roomy.runtime.registerBeforeSidecarStartReclaimHook(roomyHook)
+    try {
+      vi.stubGlobal('fetch', async () => ({ status: 200 }))
+      const paths = { gguf: '/m/a.gguf', mmproj: '/m/a.mmproj', ...SPAWN_PROFILE }
+      const p = roomy.runtime.start(paths, 'mac')
+      await emitListening(roomy, 0, 56004)
+      await p
+      expect(roomyHook).not.toHaveBeenCalled()
+      roomy.runtime.stop()
+    } finally {
+      roomy.runtime.registerBeforeSidecarStartReclaimHook(null)
+    }
   })
 })

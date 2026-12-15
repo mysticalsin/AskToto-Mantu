@@ -5,6 +5,7 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { stat } from 'node:fs/promises'
+import { cpus, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { app, utilityProcess, type UtilityProcess } from 'electron'
 import { mainLog } from './logger'
@@ -12,6 +13,7 @@ import { SILENCE_RMS_THRESHOLD } from './silence-gate'
 import { resolveFrenchLanguageHint } from '../shared/asr-decode-bias'
 import { currentAsrLanguagePin, peekAsrVocabulary, readAsrVocabularyForDecode } from './asr-vocabulary-snapshot'
 import { cohereIsoLanguageCode } from '../shared/cohere-device-tier'
+import { computeLowResourceProfile, marketedRamGB } from '../shared/device-budget'
 import { assertPackagedParakeetRuntime } from './features/components/speech-pack/package-runtime-state'
 import type { CohereSherpaModelFiles, WhisperSherpaModelFiles } from './parakeet-decode-config'
 import {
@@ -36,6 +38,16 @@ const MAX_PENDING_REQUESTS = 16
 const DEFAULT_REQUEST_TIMEOUT_MS = 120_000
 const DEFAULT_EXIT_TIMEOUT_MS = 5_000
 export const PARAKEET_IDLE_UNLOAD_MS = 90_000
+
+/** Adaptive idle unload for the Parakeet/Sherpa utility process: 15s on <=4 GB / <=2-core hosts, 90s otherwise. */
+export function parakeetIdleUnloadMs(
+  cpuCount = cpus().length,
+  totalRamBytes = totalmem(),
+  platform = process.platform
+): number {
+  const hw = computeLowResourceProfile(cpuCount, marketedRamGB(totalRamBytes), platform)
+  return Math.min(PARAKEET_IDLE_UNLOAD_MS, hw.parakeetHelperIdleMs)
+}
 
 interface ModelFiles {
   encoder: string
@@ -191,7 +203,7 @@ function armIdleTimer(generation: HostGeneration): void {
     void terminateGeneration(generation, new Error('Parakeet idle timeout.')).catch((error) => {
       mainLog.warn('[parakeet] idle helper did not exit:', asError(error).message)
     })
-  }, PARAKEET_IDLE_UNLOAD_MS)
+  }, parakeetIdleUnloadMs())
   timer.unref?.()
   generation.idleTimer = timer
 }
@@ -654,6 +666,13 @@ export async function parakeetRelease(): Promise<void> {
   if (releaseGate) return releaseGate
   if (!current) return
   return terminateGeneration(current, new Error('Parakeet processing was cancelled.'))
+}
+
+/** Release the Parakeet helper immediately if it is idle (no active/queued requests) to reclaim ONNX arena RAM. */
+export async function parakeetReleaseIfIdle(): Promise<void> {
+  if (blockedRelease || releaseGate) return
+  if (!current || current.state !== 'active' || current.pending.size > 0 || admittedRequests > 0) return
+  await terminateGeneration(current, new Error('Parakeet released while idle to reclaim memory.'))
 }
 
 /** Quit-time teardown only: kill the live helper outright, skipping parakeetRelease's exit-timer/

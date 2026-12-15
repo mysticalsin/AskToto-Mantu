@@ -13,9 +13,10 @@
 import type { ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { availableParallelism } from 'node:os'
+import { availableParallelism, cpus, totalmem } from 'node:os'
 import { dirname, join } from 'node:path'
 import { app } from 'electron'
+import { computeLowResourceProfile, marketedRamGB } from '@shared/device-budget'
 import { auditLog, mainLog } from '../logger'
 import { observeSidecar } from '../infra/observability/sidecar-events'
 import { errMsg } from './shared'
@@ -61,6 +62,23 @@ const HEALTH_BUDGET_MS: Record<LlamaPlatform, number> = { mac: 30_000, win: 60_0
 const PORT_LINE_BUDGET_MS: Record<LlamaPlatform, number> = { mac: 60_000, win: 120_000 }
 const HEALTH_POLL_INTERVAL_MS = 250
 const IDLE_STOP_MS = 15 * 60_000
+const CONSTRAINED_RECLAIM_MAX_RAM_GB = 8
+let beforeSidecarStartReclaimHook: (() => Promise<void>) | null = null
+
+/** Register a best-effort idle-memory reclaim hook (e.g. unloading idle Parakeet) before spawning llama-server on <=8 GB hosts. */
+export function registerBeforeSidecarStartReclaimHook(hook: (() => Promise<void>) | null): void {
+  beforeSidecarStartReclaimHook = hook
+}
+
+/** Adaptive idle stop for llama-server: 2 min on <=4 GB/<=2-core, 5 min on <=8 GB/<=4-core, 15 min otherwise. */
+export function localRuntimeIdleStopMs(
+  cpuCount = cpus().length,
+  totalRamBytes = totalmem(),
+  platform = process.platform
+): number {
+  const hw = computeLowResourceProfile(cpuCount, marketedRamGB(totalRamBytes), platform)
+  return Math.min(IDLE_STOP_MS, hw.localRuntimeIdleStopMs)
+}
 const RESTART_WINDOW_MS = 10 * 60_000
 const PREWARM_TIMEOUT_MS = 5_000
 const PORT_LINE_RE = /listening on http:\/\/127\.0\.0\.1:(\d+)/
@@ -315,7 +333,7 @@ function scheduleIdleStop(): void {
   idleTimer = setTimeout(() => {
     auditLog('local.runtime.stop', { reason: 'idle' })
     stop()
-  }, IDLE_STOP_MS)
+  }, localRuntimeIdleStopMs())
 }
 
 /** Reset the 15-minute idle-stop countdown. Call on every local request AND on a live prewarm — both
@@ -700,7 +718,13 @@ async function startRequest(
   lastModelPaths = modelPaths
   state = 'starting'
   const generation = ++startGeneration
-  const p = spawnCandidates(modelPaths, platform, generation)
+  const p = (async () => {
+    if (beforeSidecarStartReclaimHook && marketedRamGB(totalmem()) <= CONSTRAINED_RECLAIM_MAX_RAM_GB) {
+      await beforeSidecarStartReclaimHook().catch(() => undefined)
+      assertCurrentGeneration(generation)
+    }
+    await spawnCandidates(modelPaths, platform, generation)
+  })()
   startPromise = p
   try {
     await p
