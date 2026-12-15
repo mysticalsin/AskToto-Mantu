@@ -17,7 +17,7 @@ describe('lean package inference payload path gate', () => {
   it.each([
     'node_modules/@dust-tt/client/package.json',
     'out/renderer/assets/voice-meter-3r9.js',
-    'resources/ffmpeg/darwin-arm64/ffmpeg',
+    'resources/mac-helper/metis-mac-helper',
     'resources/skills/caveman/SKILL.md'
   ])('retains core package content %s', (path) => {
     expect(isForbiddenInferencePath(path)).toBe(false)

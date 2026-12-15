@@ -148,14 +148,12 @@ export function leanReleasePlan({
     node('Validate the embedded Cloudflare key', 'scripts/check-cloudflare-key-valid.mjs'),
     ...(mac
       ? [
-          node('Check the reviewed FFmpeg decoder', 'scripts/check-ffmpeg-sidecar.mjs', ['mac', arch]),
           node('Provision the Electron distribution', 'scripts/provision-electron-dist.mjs', [arch]),
           node('Build the capture helper', 'scripts/build-mac-helper.mjs'),
           node('Check the capture helper', 'scripts/check-mac-helper.mjs', ['mac']),
           node('Provision managed Node', 'scripts/fetch-managed-node.mjs', ['mac'])
         ]
       : [
-          node('Check the reviewed FFmpeg decoder', 'scripts/check-ffmpeg-sidecar.mjs', ['win', 'x64']),
           node('Provision managed Node and the VC++ runtime', 'scripts/fetch-managed-node.mjs', ['win'])
         ]),
     { name: 'Build the Intelligence bundle', command: 'npm', args: ['run', 'build:intelligence'] },

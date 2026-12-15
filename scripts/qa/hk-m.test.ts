@@ -99,7 +99,6 @@ describe('HK-M profile modes', () => {
 
 const modelSidecar ={ pid: 101, ppid: 100, startedMs: 1001, exe: '/tmp/llama-server', role: 'llama-server' }
 const renderer = { pid: 102, ppid: 100, startedMs: 1002, exe: '/tmp/Metis Helper', role: 'Metis Helper (Renderer)' }
-const ffmpeg = { pid: 103, ppid: 100, startedMs: 1003, exe: '/tmp/ffmpeg', role: 'ffmpeg' }
 
 describe('HK-M scenario evidence', () => {
   it('does not accept an ordinary Electron child as model-starting proof', () => {
@@ -140,7 +139,7 @@ describe('HK-M scenario evidence', () => {
     expect(proof).toMatchObject({ ok: true })
   })
 
-  it('requires active-inference, ffmpeg-import, and registry-write scenario markers', () => {
+  it('requires active-inference and registry-write scenario markers', () => {
     expect(
       scenarioEvidence('active-inference', {
         records: [{ event: 'local.runtime.start' }],
@@ -148,14 +147,6 @@ describe('HK-M scenario evidence', () => {
         sidecars: [modelSidecar]
       })
     ).toMatchObject({ ok: false, status: 'BLOCKED_EXTERNAL', failure: 'scenario_not_triggered' })
-
-    expect(
-      scenarioEvidence('ffmpeg-import', {
-        records: [{ event: 'hk-m.ffmpeg-import' }],
-        registry: [],
-        sidecars: [ffmpeg]
-      })
-    ).toMatchObject({ ok: true })
 
     expect(
       scenarioEvidence('registry-write', {
@@ -450,7 +441,7 @@ describe('HK-M scenario waiting', () => {
   it('keeps waiting for a missing marker or a sidecar that is not visible yet, but not for other failures', () => {
     expect(scenarioStillStarting({ ok: false, status: 'BLOCKED_EXTERNAL', failure: 'scenario_not_triggered' })).toBe(true)
     expect(scenarioStillStarting({ ok: false, status: 'FAIL', failure: 'expected_model_sidecar_absent' })).toBe(true)
-    expect(scenarioStillStarting({ ok: false, status: 'FAIL', failure: 'expected_ffmpeg_sidecar_absent' })).toBe(false)
+    expect(scenarioStillStarting({ ok: false, status: 'FAIL', failure: 'unexpected_failure' })).toBe(false)
     expect(scenarioStillStarting({ ok: true })).toBe(false)
   })
 })
@@ -543,7 +534,7 @@ describe('HK-M host memory evidence', () => {
       { scenario: 'idle', memoryAtStart: { prewarmFreeRamFloorPasses: true } },
       { scenario: 'model-starting', memoryAtStart: { prewarmFreeRamFloorPasses: false }, evidence: { audit: { hkRamFloorOverride: 1 } } },
       { scenario: 'active-inference', memoryAtStart: { prewarmFreeRamFloorPasses: false }, evidence: { audit: { hkRamFloorOverride: 1 } } },
-      { scenario: 'ffmpeg-import', status: 'NOT_RUN' }
+      { scenario: 'registry-write', status: 'NOT_RUN' }
     ]
     expect(runMemorySummary(host, rows)).toEqual({
       ramFloorOverride: { rows: 2, totalmemBytes: 7 * GIB, hwMemsizeBytes: 7 * GIB, advertisedRamGB: 7 },

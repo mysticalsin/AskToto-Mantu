@@ -127,11 +127,6 @@ if (!useFullProfile) {
   run('node', ['scripts/check-cloudflare-key-valid.mjs'])
   run('node', ['scripts/embed-operator-enroll-token.mjs'])
   if (requestedTargets.includes('mac')) run('node', ['scripts/check-xcode-tools.mjs'])
-  for (const target of requestedTargets) {
-    for (const arch of target === 'mac' ? ['arm64', 'x64'] : ['x64']) {
-      run('node', ['scripts/check-ffmpeg-sidecar.mjs', target, arch])
-    }
-  }
   if (requestedTargets.includes('mac')) run('node', ['scripts/provision-mac-natives.mjs'])
   for (const target of requestedTargets) {
     for (const arch of target === 'mac' ? ['arm64', 'x64'] : ['x64']) {

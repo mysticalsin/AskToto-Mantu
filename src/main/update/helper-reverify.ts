@@ -55,7 +55,6 @@ function macHelpers(deps: HelperReverifyDeps): Array<{ id: string; path: string 
   const arch = deps.arch === 'x64' ? 'x64' : 'arm64'
   return [
     { id: 'mac-helper', path: join(deps.resourcesPath, 'mac-helper', 'metis-mac-helper') },
-    { id: 'ffmpeg', path: join(deps.resourcesPath, 'ffmpeg', arch, 'ffmpeg') },
     { id: 'managed-node', path: join(deps.resourcesPath, 'managed-node', arch, 'bin', 'node') }
   ]
 }

@@ -17,7 +17,7 @@ const STILL_IMAGE_BRANDS = new Set([
   'jxl '
 ])
 
-/** True when the first bytes look like an audio or video container ffmpeg is allowed to decode. */
+/** True when the first bytes look like an audio or video container the import decoder is allowed to read. */
 export function isAudioOrVideoMagic(buf: Uint8Array): boolean {
   if (buf.length < 3) return false
   const ascii = (start: number, n: number): string => String.fromCharCode(...buf.subarray(start, start + n))

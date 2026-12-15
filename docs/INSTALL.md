@@ -13,8 +13,10 @@ Métis ships as normal desktop installers:
    is not a collaborator.
 2. Download the latest file for your OS.
 3. Install:
-   - macOS Electron: open the Developer ID-signed, notarized `.dmg` and drag Métis to Applications.
-   - Windows: run `Metis-Setup-*.exe`.
+   - macOS Electron: open the Developer ID-signed, notarized `.dmg` and drag Métis to Applications. Without admin
+     rights, drag it into your own `~/Applications` folder instead (create it in your home folder if missing).
+   - Windows: run `Metis-Setup-*.exe`. It installs for the current user only and needs no admin rights.
+     `Metis-*.msi` is the per-machine install for IT (Program Files, admin rights).
    - Windows Portable builds (`Metis-Portable-*.exe`) are QA-only artifacts. They never
      auto-update because electron-updater only supports the NSIS-installed app, so they are not
      promoted or published as customer release assets.

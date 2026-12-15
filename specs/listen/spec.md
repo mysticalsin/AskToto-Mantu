@@ -107,6 +107,10 @@ and dictation into other apps.
   whatever engine meetings use; actions run, ask for confirmation or are refused by reversibility.
 - **LISTEN-FR-26**: Spoken replies are removed. An answer stays on screen. The app does not speak it and
   does not use system voices or a Windows speech synthesizer for assistant answers.
+- **LISTEN-FR-27**: On a lean install the on-device speech model downloads at app launch, not at first use: once the
+  bar is up and the backup is only waiting for its first attempt, it is asked to start now. While it downloads or is
+  checked, the bar shows "Downloading AI models…" with the real percent (no percent until bytes are known), then
+  "Checking AI models…"; nothing once ready, off, blocked or not a lean install.
 
 ## Acceptance criteria
 
@@ -129,6 +133,8 @@ and dictation into other apps.
 | LISTEN-AC-15 | Windows | Dictation inserts text | Insertion never pastes or touches the clipboard | test `src/main/features/dictation/dictation-insert-win.test.ts` |
 | LISTEN-AC-17 | Auto-answer on, provider ready, listening | The other side asks a complete question | An answer card is drafted once within the cooldown | by hand |
 | LISTEN-AC-18 | Listening, Pause pressed for over 20 s | User resumes | No false "not hearing the other side" note appears during the pause | by hand |
+| LISTEN-AC-19 | Lean install, backup downloading 335 of 670 MB | The bar renders | It shows "Downloading AI models…" and 50% | test `src/renderer/src/lib/model-download-status.test.ts` |
+| LISTEN-AC-20 | Backup verifying, ready, off or not applicable | The bar renders | "Checking AI models…" while verifying, nothing otherwise | test `src/renderer/src/lib/model-download-status.test.ts` |
 
 ## Out of scope
 

@@ -31,15 +31,14 @@
  * process (electronApp.evaluate) to substitute the picker's return value directly — the same technique
  * smoke-import.mjs already relies on. This keeps the gate fast and deterministic while still exercising
  * every layer that actually matters for THIS gate's purpose: the real IPC handlers
- * (importAudioPick/importAudioStart), the real bundled ffmpeg decode, and both real ASR native
+ * (importAudioPick/importAudioStart), the real streaming import decoder (MEETINGS-FR-26), and both real ASR native
  * addon + model. What it does NOT cover: whether Explorer's Open-File dialog itself still wires up to
  * pickAudioFile() correctly (control ids, filters) — that native-dialog latency/reliability question is
  * reported to the orchestrator separately as its own finding, not silently dropped.
  *
  * The fixture is synthesized at gate-runtime via Windows SAPI (System.Speech), never bundled as repo
- * bytes: PowerShell speaks a fixed sentence to a WAV file in a temp dir. The app's own bundled ffmpeg
- * sidecar resamples whatever SAPI produces to 16kHz mono during import (see ffmpeg-decoder.ts's
- * FFMPEG_SAMPLE_RATE), so the fixture format does not need to match Parakeet's input format up front.
+ * bytes: PowerShell speaks a fixed sentence to a WAV file in a temp dir. The app's import decoder
+ * resamples whatever SAPI produces to 16kHz mono (renderer/src/lib/import-stream-decode.ts), so the fixture format does not need to match Parakeet's input format up front.
  *
  * Usage: node scripts/check-packaged-asr.mjs [path-to-exe] [--timeout-seconds 180]
  * Default target: release/win-unpacked/Metis.exe

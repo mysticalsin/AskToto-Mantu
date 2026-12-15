@@ -55,8 +55,6 @@ function releasePrerequisites(platform) {
     nodeScript('scripts/embed-operator-enroll-token.mjs', [], { name: 'Embed Operator enrolment token' }),
     ...(mac
       ? [
-          nodeScript('scripts/check-ffmpeg-sidecar.mjs', ['mac', 'arm64'], { name: 'Check mac arm64 ffmpeg sidecar' }),
-          nodeScript('scripts/check-ffmpeg-sidecar.mjs', ['mac', 'x64'], { name: 'Check mac x64 ffmpeg sidecar' }),
           nodeScript('scripts/provision-mac-natives.mjs', [], { name: 'Provision mac natives' }),
           nodeScript('scripts/check-sherpa-platform.mjs', ['mac', 'arm64'], { name: 'Check mac arm64 Sherpa' }),
           nodeScript('scripts/check-sherpa-platform.mjs', ['mac', 'x64'], { name: 'Check mac x64 Sherpa' }),
@@ -67,7 +65,6 @@ function releasePrerequisites(platform) {
           nodeScript('scripts/check-mac-helper.mjs', ['mac'], { name: 'Check mac helper' })
         ]
       : [
-          nodeScript('scripts/check-ffmpeg-sidecar.mjs', ['win'], { name: 'Check Windows ffmpeg sidecar' }),
           nodeScript('scripts/check-sherpa-platform.mjs', ['win'], { name: 'Check Windows Sherpa' }),
           nodeScript('scripts/fetch-llama-server.mjs', ['win'], { name: 'Fetch Windows llama sidecar' }),
           nodeScript('scripts/check-llama-sidecar.mjs', ['win'], { name: 'Check Windows llama sidecar' })
@@ -141,7 +138,6 @@ const releasePlans = {
     })
   ],
   mas: [
-    nodeScript('scripts/check-ffmpeg-sidecar.mjs', ['mac', 'arm64'], { name: 'Check MAS ffmpeg sidecar' }),
     nodeScript('scripts/check-sherpa-platform.mjs', ['mac', 'arm64'], { name: 'Check MAS Sherpa' }),
     nodeScript('scripts/provision-electron-dist.mjs', ['--platform=mas', 'arm64'], {
       name: 'Provision MAS Electron distribution'
@@ -177,7 +173,6 @@ const releasePlans = {
     )
   ],
   'win-store': [
-    nodeScript('scripts/check-ffmpeg-sidecar.mjs', ['win'], { name: 'Check Windows ffmpeg sidecar' }),
     nodeScript('scripts/check-sherpa-platform.mjs', ['win'], { name: 'Check Windows Sherpa' }),
     nodeScript('scripts/fetch-llama-server.mjs', ['win'], { name: 'Fetch Windows llama sidecar' }),
     nodeScript('scripts/check-llama-sidecar.mjs', ['win'], { name: 'Check Windows llama sidecar' }),

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import {
   AskStartSchema,
+  ImportDecoderChunkSchema,
   CaptureResultSchema,
   ScreenContextResultSchema,
   ScreenCaptureCheckPayloadSchema,
@@ -1122,5 +1123,18 @@ describe('StreamMetaSchema migration guard', () => {
   it('still requires a provider and valid provider tier', () => {
     expect(StreamMetaSchema.safeParse({ id: 'ask-1', tier: 'base' }).success).toBe(false)
     expect(StreamMetaSchema.safeParse({ id: 'ask-1', provider: 'anthropic', tier: 'fast' }).success).toBe(false)
+  })
+})
+
+// MEETINGS-AC-30: found by a local test of the packaged app (2026-12-15); every streamed chunk carried totalChunks 0
+// and the schema refused it, so no import got past its first chunk.
+describe('ImportDecoderChunkSchema', () => {
+  const chunk = (totalChunks: number) => ({ jobId: 'job-1', seq: 0, totalChunks, samples: new Float32Array(16) })
+  it('accepts a chunk whose count is not known yet', () => {
+    expect(ImportDecoderChunkSchema.safeParse(chunk(0)).success).toBe(true)
+    expect(ImportDecoderChunkSchema.safeParse(chunk(3)).success).toBe(true)
+  })
+  it('refuses a negative, fractional or oversized count', () => {
+    for (const n of [-1, 1.5, 20_001]) expect(ImportDecoderChunkSchema.safeParse(chunk(n)).success).toBe(false)
   })
 })

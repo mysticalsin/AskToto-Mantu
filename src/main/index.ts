@@ -990,7 +990,6 @@ import { createImportMeetingWriteAdapters } from './import-meeting-write-adapter
 import { overlayAppWindow } from './windows/overlay-app-window'
 import { createMoveSizeLatch, overlayMouseIgnore, resetOverlayAir } from './windows/overlay-pointer'
 import { allowsSpeculativeLocalWork } from './import-memory-pressure'
-import { bundledFfmpegPath, startFfmpegDecode, type FfmpegDecoder } from './ffmpeg-decoder'
 import { sameFileDocument } from './file-url'
 import {
   saveMeeting,
@@ -1482,7 +1481,6 @@ let closingDecoderJobId: string | null = null
 let sourceAck: { jobId: string; resolve: () => void; reject: (error: Error) => void; timer: NodeJS.Timeout } | null =
   null
 const decoderReadySlot: { current: DecoderReadyWait | null } = { current: null }
-const ffmpegDecoders = new Map<string, FfmpegDecoder>()
 
 /** Imports retain memory ahead of all unattended local starts; active user requests stay untouched. */
 function speculativeLocalWorkAllowed(): boolean {
@@ -1894,13 +1892,6 @@ function waitForDecoderReady(): Promise<void> {
 }
 
 async function closeImportDecoder(jobId: string): Promise<void> {
-  const ffmpeg = ffmpegDecoders.get(jobId)
-  if (ffmpeg) {
-    ffmpeg.cancel()
-    await ffmpeg.completed.catch(() => {})
-    ffmpegDecoders.delete(jobId)
-    return
-  }
   if (!decoderWin || decoderJobId !== jobId) return
   const win = decoderWin
   closingDecoderJobId = jobId
@@ -1931,11 +1922,6 @@ async function closeImportDecoder(jobId: string): Promise<void> {
   })
 }
 
-function bundledImportFfmpeg(): string | null {
-  const resourcesDir = app.isPackaged ? process.resourcesPath : join(__dirname, '..', '..', 'resources')
-  return bundledFfmpegPath(resourcesDir)
-}
-
 async function streamSourceToDecoder(job: ImportJob): Promise<void> {
   await streamSourceAudioToDecoder(job, {
     getDecoderWindow: () => decoderWin,
@@ -1943,47 +1929,15 @@ async function streamSourceToDecoder(job: ImportJob): Promise<void> {
     getSourceAck: () => sourceAck,
     setSourceAck: (slot) => {
       sourceAck = slot
-    }
+    },
+    reportProgress: (pct) => importJobs?.reportProgress(job.jobId, pct)
   })
 }
 
 async function startImportDecoder(job: ImportJob): Promise<void> {
   await verifyImportSourceFile(job)
   const skipThrough = decodeSkipThrough(job)
-  const ffmpeg = bundledImportFfmpeg()
-  if (ffmpeg) {
-    for (const [id, stale] of ffmpegDecoders) {
-      if (id === job.jobId) continue
-      const staleState = importJobs?.get(id)?.state
-      if (decoderSlotIsStale(staleState)) {
-        stale.cancel()
-        ffmpegDecoders.delete(id)
-      }
-    }
-    if (ffmpegDecoders.size >= MAX_CONCURRENT_DECODES) throw new Error('Another audio decoder is already active.')
-    const decoder = startFfmpegDecode(ffmpeg, job.sourcePath, skipThrough, {
-      onChunk: async (seq, samples) => {
-        await importJobs?.acceptDecodedChunk(job.jobId, seq, 0, samples)
-      },
-      onProgress: async (pct) => {
-        await importJobs?.reportProgress(job.jobId, pct)
-      },
-      onComplete: async (totalChunks) => {
-        ffmpegDecoders.delete(job.jobId)
-        await importJobs?.releaseDecodeSlot(job.jobId)
-        await importJobs?.finishDecoding(job.jobId, totalChunks)
-      },
-      onError: async (error) => {
-        ffmpegDecoders.get(job.jobId)?.cancel()
-        ffmpegDecoders.delete(job.jobId)
-        await importJobs?.failDecoder(job.jobId, error.message)
-      }
-    })
-    ffmpegDecoders.set(job.jobId, decoder)
-    return
-  }
-  // MQA-090: the ffmpeg branch above reaps a finished job's decoder for exactly this reason, and the
-  // hidden-window fallback needs the same reap. A transcription failure inside acceptDecodedChunk marks
+  // MQA-090: reap a finished job's decoder window. A transcription failure inside acceptDecodedChunk marks
   // its job terminal and pumps the next FIFO job synchronously (fail() -> pump() -> here) long before the
   // failing job's renderer learns of it and reports back through importDecoderFailed — which is the only
   // thing that would otherwise free this window. Without the reap the next queued job, and every job
@@ -5050,7 +5004,6 @@ const stopAllSidecars = createStopAll(
   [
     { name: 'screen-preprocess', stop: () => screenPreprocess.stop() },
     { name: 'ocr-frame-host', stop: () => stopAllOcrHelpers() },
-    { name: 'import-decoders', stop: () => ffmpegDecoders.forEach((decoder) => decoder.cancel()) },
     { name: 'whisper-import-host', stop: () => void stopWhisperHost().catch(() => undefined) },
     { name: 'parakeet-host', stop: () => killParakeetHostForQuit() },
     { name: 'speaker-embedding-host', stop: () => killSpeakerEmbeddingHostForQuit() },

@@ -42,9 +42,7 @@ describe('afterPack Windows runtime verification', () => {
     const appOutDir = mkdtempSync(join(realTmpdir(), 'metis-after-pack-'))
     temporaryDirectories.push(appOutDir)
     const resources = join(appOutDir, 'resources')
-    mkdirSync(join(resources, 'ffmpeg', 'win32-x64'), { recursive: true })
     mkdirSync(join(resources, 'app.asar.unpacked', 'node_modules'), { recursive: true })
-    writeFileSync(join(resources, 'ffmpeg', 'win32-x64', 'ffmpeg.exe'), 'test')
 
     await afterPack({
       arch: 1,
@@ -73,8 +71,7 @@ describe('afterPack Windows runtime verification', () => {
     const appOutDir = mkdtempSync(join(realTmpdir(), 'metis-after-pack-lean-'))
     temporaryDirectories.push(appOutDir)
     const resources = join(appOutDir, 'resources')
-    mkdirSync(join(resources, 'ffmpeg', 'win32-x64'), { recursive: true })
-    writeFileSync(join(resources, 'ffmpeg', 'win32-x64', 'ffmpeg.exe'), 'test')
+    mkdirSync(resources, { recursive: true })
     vi.stubEnv('METIS_PACKAGE_PROFILE', 'lean')
     const archive = Buffer.from(
       'UEsDBBQAAAAIAAAAIVD0kwwKIQAAAB8AAAAaAAAAcmVzb3VyY2VzL2RlZmF1bHRfYXBwLmFzYXLLL89LTVFwzUlNLinKz1NIS0wuyS+qVChJzS3ISSxJBQBQSwECFAMUAAAACAAAACFQ9JMMCiEAAAAfAAAAGgAAAAAAAAAAAAAAgAEAAAAAcmVzb3VyY2VzL2RlZmF1bHRfYXBwLmFzYXJQSwUGAAAAAAEAAQBIAAAAWQAAAAAA',
@@ -119,8 +116,7 @@ describe('afterPack Windows runtime verification', () => {
     const appOutDir = mkdtempSync(join(realTmpdir(), 'metis-after-pack-lean-signed-'))
     temporaryDirectories.push(appOutDir)
     const resources = join(appOutDir, 'resources')
-    mkdirSync(join(resources, 'ffmpeg', 'win32-x64'), { recursive: true })
-    writeFileSync(join(resources, 'ffmpeg', 'win32-x64', 'ffmpeg.exe'), 'test')
+    mkdirSync(resources, { recursive: true })
     vi.stubEnv('METIS_PACKAGE_PROFILE', 'lean')
     vi.stubEnv('WIN_CSC_LINK', 'fixture-cert.pfx')
     const archive = Buffer.from(
@@ -163,9 +159,7 @@ describe('afterPack Windows runtime verification', () => {
     const appOutDir = mkdtempSync(join(realTmpdir(), 'metis-after-pack-failure-'))
     temporaryDirectories.push(appOutDir)
     const resources = join(appOutDir, 'resources')
-    mkdirSync(join(resources, 'ffmpeg', 'win32-x64'), { recursive: true })
     mkdirSync(join(resources, 'app.asar.unpacked', 'node_modules'), { recursive: true })
-    writeFileSync(join(resources, 'ffmpeg', 'win32-x64', 'ffmpeg.exe'), 'test')
     childProcess.execFileSync.mockImplementation(() => {
       throw new Error('runtime payload mismatch')
     })
@@ -250,9 +244,7 @@ describe('afterPack macOS signature', () => {
     const appOutDir = mkdtempSync(join(realTmpdir(), 'metis-after-pack-mac-'))
     temporaryDirectories.push(appOutDir)
     const resources = join(appOutDir, 'Metis.app', 'Contents', 'Resources')
-    mkdirSync(join(resources, 'ffmpeg', 'darwin-arm64'), { recursive: true })
     mkdirSync(join(resources, 'app.asar.unpacked', 'node_modules'), { recursive: true })
-    writeFileSync(join(resources, 'ffmpeg', 'darwin-arm64', 'ffmpeg'), 'test')
     return appOutDir
   }
 
@@ -340,8 +332,6 @@ describe('afterPack macOS signature', () => {
     const appOutDir = macFixture()
     vi.stubEnv('ASKTOTO_ADHOC_SIGN', '1')
     vi.stubEnv('ASKTOTO_MAC_ARCHES', 'arm64,x64')
-    mkdirSync(join(appOutDir, 'Metis.app', 'Contents', 'Resources', 'ffmpeg', 'darwin-x64'), { recursive: true })
-    writeFileSync(join(appOutDir, 'Metis.app', 'Contents', 'Resources', 'ffmpeg', 'darwin-x64', 'ffmpeg'), 'test')
     const packager = {
       appInfo: { productFilename: 'Metis' },
       config: { electronFuses: { runAsNode: false } },

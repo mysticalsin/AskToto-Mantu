@@ -341,7 +341,7 @@ export class ImportJobManager {
     if (!Number.isInteger(seq) || seq < 0 || !Number.isInteger(totalChunks) || totalChunks < 0) {
       throw new Error('Invalid decoded audio chunk.')
     }
-    // A window should never exceed one decode chunk plus a few seconds of slack for FFmpeg/decoder jitter.
+    // A window should never exceed one decode chunk plus a few seconds of slack for decoder jitter.
     if (samples.length > 16_000 * (IMPORT_CHUNK_SECONDS + 5)) throw new Error('Decoded audio chunk is too large.')
     // vad-v2: cursor counts WINDOWS (phase 2), not slabs — order is enforced against the count of
     // slabs already buffered instead. Legacy keeps the original cursor-based replay/order contract.
@@ -533,7 +533,7 @@ export class ImportJobManager {
       this.retireAttempt(job.jobId, attempt)
       return
     }
-    // Decoder already exited (FFmpeg onComplete / hidden-window close). Legacy jobs can admit the next
+    // Decoder already exited (hidden-window complete or close). Legacy jobs can admit the next
     // decoder now; recap never retains the decoded-audio slot.
     const mayFinish = await this.releaseAdmissionSlot(jobId, attempt, true)
     if (!mayFinish || job.state !== 'decoding') {
@@ -647,7 +647,7 @@ export class ImportJobManager {
       this.takePcm(jobId) // leftover buffers from a prior attempt at THIS job must not mix with a resume
       // A vad-v2 job that failed mid-transcription already had `totalChunks` overwritten to the WINDOW
       // count by consumeVadPcm (phase 2). A resume always re-decodes from scratch (phase 1), whose
-      // real decoder (index.ts's ffmpeg onChunk) always reports totalChunks 0 per slab — left un-reset,
+      // streaming decoder (renderer import-decoder.ts) always reports totalChunks 0 per slab — left un-reset,
       // that stale window count would trip acceptDecodedChunk's "decoder changed the recording chunk
       // count" guard on the very first re-fed slab, permanently breaking resume for any job that failed
       // past segmentation. Legacy (non-vad-v2) jobs are untouched: their totalChunks IS the real slab

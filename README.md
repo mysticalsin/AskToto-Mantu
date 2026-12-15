@@ -102,10 +102,6 @@ Two things `npm install` at the repo root does **not** cover:
   `package.json`. `npm run dev` still works without it — `openIntelligenceWindow()` returns gracefully
   if `intelligence/dist` is missing — but to open the dashboard itself, run
   `npm run build:intelligence` first (this does `cd intelligence && npm ci && npm run build`).
-- **The LGPL ffmpeg sidecar binaries** under `resources/ffmpeg/<platform>-<arch>/` are deliberately
-  git-ignored and not fetched by `npm install`; the reviewed hash manifest and LGPL license in the
-  directory are tracked. Missing binaries don't break `npm run dev` — only "import audio file" cannot
-  decode. See `docs/ENTERPRISE_RELEASE.md`'s ffmpeg sidecar section for provisioning requirements.
 
 ## Script reference
 
@@ -115,7 +111,6 @@ Every script in `package.json`, one line each:
 |---|---|
 | `dev` | Launch the overlay in dev mode (electron-vite dev) |
 | `check:main-imports` | Fail if `src/main/**` uses a dynamic `import()` (breaks under bytecode compilation) |
-| `check:ffmpeg` | Verify the reviewed LGPL ffmpeg sidecar binary for the current platform |
 | `check:sherpa` | Verify/provision the native Parakeet (sherpa-onnx) addon for the current platform |
 | `prebuild` | Runs `check:main-imports` automatically before `build` |
 | `build` | Bundle main + preload + renderer (electron-vite build) → `out/` |
@@ -130,12 +125,12 @@ Every script in `package.json`, one line each:
 | `fetch-models` | Download bundled ASR model weights (Whisper + Parakeet, ~700MB) |
 | `build:intelligence` | `cd intelligence && npm ci && npm run build` — builds the Mantu Intelligence dashboard bundle |
 | `installers` / `installers:mac` / `installers:win` / `installers:all` | Build installers for the current OS / mac / win / all platforms |
-| `predist` | ffmpeg + sherpa checks (mac) + fetch models + build intelligence, before `dist` |
+| `predist` | sherpa checks (mac) + fetch models + build intelligence, before `dist` |
 | `dist` | Package an ad-hoc-signed local macOS app → `release/` (not notarized; no publish) |
 | `dist:local` | Local Mac rebuild with ad-hoc signing into an OneDrive-free output dir, then verify it |
-| `predist:win` | ffmpeg + sherpa checks (win) + fetch models, before a Windows dist |
+| `predist:win` | sherpa checks (win) + fetch models, before a Windows dist |
 | `dist:win` | Fetch models, build intelligence, then package an unsigned Windows build (no publish) |
-| `dist:win:appx` | ffmpeg + sherpa checks (win), then package a Windows APPX (no publish) |
+| `dist:win:appx` | sherpa checks (win), then package a Windows APPX (no publish) |
 | `prepack` | Fetch models (runs automatically before electron-builder packs) |
 | `release` | Build signed/notarized macOS Electron release artifacts (no independent publish; tag CI performs final verification) |
 | `release:win` | Build Windows release artifacts after credential/package gates (no independent publish; tag CI verifies the signer) |
@@ -163,7 +158,7 @@ AskToto/
 │   │   ├── recall.ts        list/search saved meetings (decrypt-aware)
 │   │   ├── graphify.ts      knowledge-graph bridge (spawns the runner)
 │   │   ├── dust-oauth.ts    native Dust sign-in (browser) and OAuth refresh
-│   │   └── ffmpeg-decoder.ts on-device decode of imported audio files (LGPL ffmpeg sidecar)
+│   │   └── import-demux.ts  reads the audio track of an imported recording (MP4/M4A/MOV, MP3, WAV)
 │   ├── preload/index.ts     contextBridge `window.toto` API (contextIsolation on)
 │   ├── renderer/src/        glass UI (React + Tailwind v4)
 │   │   ├── components/       Bar, Settings, RecallView, BrainView, Answer, CodeBlock, LicenseGate, …
@@ -205,7 +200,7 @@ this at build time). Audio (mic + system audio) is transcribed on-device via bun
 models; LLM calls stream through provider-specific strategies in `src/main/llm/`; meeting transcripts
 feed the `brain/` knowledge-extraction pipeline that backs both the in-app Brain view and the standalone
 Mantu Intelligence dashboard. Full reference, including the audio pipeline diagram, permission model,
-native-binary provisioning (sherpa-onnx, ffmpeg), and the roadmap: **[`docs/asktoto-architecture.md`](docs/asktoto-architecture.md)**.
+native-binary provisioning (sherpa-onnx), and the roadmap: **[`docs/asktoto-architecture.md`](docs/asktoto-architecture.md)**.
 
 ## Features
 

@@ -109,13 +109,12 @@ const source = {
   mtimeMs: 1_700_000_000_000
 }
 
-it('MQA-309 both decoder implementations replay PCM for VAD window checkpoints', () => {
+it('MQA-309 the decoder replays PCM for VAD window checkpoints', () => {
   expect(decodeSkipThrough({ pipeline: 'vad-v2', cursor: 3 })).toBe(0)
   expect(decodeSkipThrough({ pipeline: 'vad-v1', cursor: 3 })).toBe(0)
   expect(decodeSkipThrough({ cursor: 3 })).toBe(3)
   const index = readFileSync(join(__dirname, 'index.ts'), 'utf8')
   expect(index).toContain('const skipThrough = decodeSkipThrough(job)')
-  expect(index).toContain('startFfmpegDecode(ffmpeg, job.sourcePath, skipThrough,')
   expect(index).toContain("'import-decoder:source-start', { jobId: job.jobId, skipThrough }")
 })
 

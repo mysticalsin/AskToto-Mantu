@@ -2,7 +2,7 @@
  * Import audio file → single-use file picker / drop capability.
  *
  * The renderer only needs a picked source's identity (name/size/mtime) plus an opaque token —
- * decoding (ffmpeg-decoder), transcription, checkpointing, saving, and recap generation are all owned
+ * decoding (import-demux + the hidden WebCodecs decoder window), transcription, checkpointing, saving, and recap generation are all owned
  * by the main-process import job queue (see ./import-jobs.ts) once consumePickedAudio hands it a
  * verified ImportJobSource. This module's only remaining job is the native file picker, dropped-path
  * offer, and the single-use capability tokens that bridge those → import-jobs, plus the pure filename
@@ -18,7 +18,7 @@ import { windowPolicy, type NativeWindowId } from '@shared/window-layering'
 import type { ImportJobSource } from './import-jobs'
 import { IMPORT_NOT_MEDIA, sniffMediaFile } from './import-magic'
 
-// Chromium's AudioContext + bundled ffmpeg handle decoding. Keep the picker broad enough for every
+// Chromium's WebCodecs and AudioContext handle decoding (MEETINGS-FR-26). Keep the picker broad enough for every
 // common and niche audio or video-with-audio recording format (Voice Memos, QuickTime, OBS, Zoom,
 // Teams, dictation recorders, lossless archives) instead of silently greying them out on macOS.
 export const AUDIO_EXTENSIONS = [
@@ -97,7 +97,7 @@ export function audioPickerDialogOptions(): Electron.OpenDialogOptions {
     properties: ['openFile', 'multiSelections'],
     filters: [
       { name: 'All audio and video recordings', extensions: AUDIO_EXTENSIONS },
-      // FFmpeg performs the authoritative format check. Keep an all-files path for recorder exports
+      // The decoder performs the authoritative format check. Keep an all-files path for recorder exports
       // with uncommon extensions rather than forcing the user to rename a valid interview recording.
       { name: 'All files', extensions: ['*'] }
     ],

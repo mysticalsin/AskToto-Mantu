@@ -59,7 +59,7 @@ is the contract the `egressAllowlist` policy enforces. Update it in the same cha
 | ClickUp (tasks) | `mcp.clickup.com` | Connect + Book next steps | Do not connect |
 | Local model servers | `127.0.0.1`, `localhost` | Local AI, Apple FM bridge | Always allowed by policy |
 
-The CLI providers (`claude`, `codex`) and `ffmpeg` are child processes with their own network behavior;
+The CLI providers (`claude`, `codex`) are child processes with their own network behavior;
 the policy below does not see their sockets. A bank that needs a hard guarantee should not enable CLI
 providers, or should pin them at the proxy.
 

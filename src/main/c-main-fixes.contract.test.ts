@@ -63,20 +63,6 @@ describe('finding 5: cliPrimary is filtered by the org allowlist', () => {
   })
 })
 
-describe('finding 6: ffmpeg import decoder is killed on ASR/transcription failure', () => {
-  it('onError cancels the decoder (from the ffmpegDecoders map) before deleting the map entry', () => {
-    const start = sourceIndexOf(source, 'onError: async (error) => {')
-    expect(start).toBeGreaterThan(-1)
-    const end = source.indexOf('}', sourceIndexOf(source, 'failDecoder', start))
-    const body = source.slice(start, end)
-    const cancelIdx = body.indexOf('ffmpegDecoders.get(job.jobId)?.cancel()')
-    const deleteIdx = body.indexOf('ffmpegDecoders.delete(job.jobId)')
-    expect(cancelIdx).toBeGreaterThan(-1)
-    expect(deleteIdx).toBeGreaterThan(-1)
-    // Cancel (kill the still-alive ffmpeg child) must happen before the bookkeeping delete.
-    expect(cancelIdx).toBeLessThan(deleteIdx)
-  })
-})
 
 describe('finding 8: duplicate global-hotkey accelerators are surfaced, not silently dropped', () => {
   it('registerShortcuts tracks claimed accelerators and pushes a duplicate into shortcutFailures', () => {

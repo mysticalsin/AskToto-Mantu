@@ -12,7 +12,6 @@ export function signedPayloadPaths(platform, arch) {
   const archFolder = `${platform}-${arch}`
   const win = platform === 'win32'
   return [
-    `ffmpeg/${archFolder}/${win ? 'ffmpeg.exe' : 'ffmpeg'}`,
     `managed-node/${win ? 'win-x64' : archFolder}/${win ? 'node.exe' : 'bin/node'}`,
     win ? 'vcredist/vc_redist.x64.exe' : 'mac-helper/metis-mac-helper',
     `ocr-core/ocr-core.${archFolder}.node`

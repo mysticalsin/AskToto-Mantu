@@ -89,7 +89,9 @@ live and how they are protected, what IT can enforce, and which network hosts th
 - **PLATFORM-FR-22**: Installers per OS MUST be: (Windows) a per-user NSIS installer that lets the user choose the
   folder and adds a desktop shortcut, a portable exe and an APPX package, plus a silent per-machine MSI for IT
   deployment (Intune, SCCM, GPO) that IT updates; (macOS) one universal dmg and zip with no Dock icon, the dmg also serving
-  MDM deployment (Intune DMG app); no pkg until a Developer ID Installer certificate exists.
+  MDM deployment (Intune DMG app); no pkg until a Developer ID Installer certificate exists. The Windows pipeline
+  MUST publish the per-user installer next to the MSI, so a user without admin rights can install and update Métis;
+  on macOS the app MUST run from the user's own `~/Applications`, which needs no admin rights.
 - **PLATFORM-FR-23**: Dictated text MUST be inserted only into the exact target that was focused when dictation began
   (same process instance, window, element, selection and document revision), never into a secure or non-editable
   field, at most once per prepared insertion; a refused or superseded draft is kept for the user.
@@ -127,6 +129,8 @@ live and how they are protected, what IT can enforce, and which network hosts th
 | PLATFORM-AC-21 | A build set the `METIS_SSO_*` triple, no runtime SSO source | SSO config is resolved | The build-time triple is used; env or machine policy override it; Keychain and Settings do not | test `src/main/auth-config.embedded.test.ts` |
 | PLATFORM-AC-22 | A build set the `METIS_SSO_*` triple and the process has `ASKTOTO_ALLOW_NO_SSO=1` | SSO config is resolved | The triple is ignored only while the Node inspector is live (the release-harness copy); a shipped seat, inspector off, keeps it | test `src/main/auth-config.embedded.test.ts` |
 | PLATFORM-AC-24 | `lean-release.mjs mac <arch> --developer-id` | The plan is built | The secrets check runs first, electron-builder signs with the `CSC_LINK` identity (no ad-hoc, no `mac.identity=null`), and `verify-signing --require-notarized` runs before the installers move; a plain build keeps ad hoc; a missing secret fails the gate | tests `scripts/lib/lean-release-plan.test.ts`, `scripts/check-release-secrets.test.ts` |
+
+| PLATFORM-AC-25 | A Windows installer pipeline run succeeds | Its `windows` artifact is opened | It holds the signed per-user `Metis-Setup-<version>.exe` and the MSI | by hand |
 
 ## Out of scope
 

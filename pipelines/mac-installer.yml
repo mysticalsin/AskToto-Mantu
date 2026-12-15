@@ -24,9 +24,7 @@
 # instead (internal testing only; on first open: right-click → Open). This pipeline never publishes: customer releases still go through the release path (npm run release).
 # Keyless: no Cloudflare key or Operator enrolment token is embedded.
 #
-# FFmpeg: the two reviewed macOS binaries are not in git (only resources/ffmpeg/manifest.json is). Each run
-# downloads them from the public ffmpeg-sidecar-v1 release the manifest names (`source`), checks each against the
-# manifest's sha256 before anything else runs, and caches them keyed on the manifest.
+# Imports decode with Chromium's own decoders (MEETINGS-FR-26): no FFmpeg is downloaded or packaged.
 #
 # SSO (PLATFORM-FR-12): a packaged build with no Entra config is walled, so the run needs the build-time triple
 # METIS_SSO_CLIENT_ID / METIS_SSO_TENANT_ID / METIS_SSO_ALLOWED_DOMAIN (electron.vite.config.ts embeds it).
@@ -131,45 +129,6 @@ jobs:
         displayName: Node 22.22.3 (package.json engines)
         inputs:
           versionSpec: '22.22.3'
-
-      # Keyed on the manifest, so a cached copy outlives the upstream download and a new pin refetches.
-      - task: Cache@2
-        displayName: Cache the FFmpeg sidecars
-        inputs:
-          key: 'ffmpeg | darwin | resources/metis/resources/ffmpeg/manifest.json'
-          path: $(Pipeline.Workspace)/ffmpeg-darwin
-          cacheHitVar: FFMPEG_CACHED
-
-      - bash: |
-          set -euo pipefail
-          for arch in arm64 x64; do
-            url=$(node -p "require('./resources/ffmpeg/manifest.json').binaries['darwin-$arch/ffmpeg'].source")
-            mkdir -p "$FFMPEG_DIR"
-            curl -fsSL --retry 3 -o "$FFMPEG_DIR/ffmpeg-darwin-$arch" "$url" || { echo "##[error]FFmpeg download failed: $url. Re-pin darwin-$arch/ffmpeg in resources/ffmpeg/manifest.json."; exit 1; }
-          done
-        workingDirectory: $(APP)
-        displayName: FFmpeg sidecars (download the pinned release files)
-        condition: and(succeeded(), ne(variables.FFMPEG_CACHED, 'true'))
-        env:
-          FFMPEG_DIR: $(Pipeline.Workspace)/ffmpeg-darwin
-
-      - bash: |
-          set -euo pipefail
-          for arch in arm64 x64; do
-            mkdir -p "resources/ffmpeg/darwin-$arch"
-            cp "$FFMPEG_DIR/ffmpeg-darwin-$arch" "resources/ffmpeg/darwin-$arch/ffmpeg"
-            chmod +x "resources/ffmpeg/darwin-$arch/ffmpeg"
-            # A downloaded, unsigned Mach-O may be quarantined and then killed on exec. Trust comes from the
-            # reviewed sha256 that check-ffmpeg-sidecar.mjs checks before running it, not from Gatekeeper.
-            xattr -d com.apple.quarantine "resources/ffmpeg/darwin-$arch/ffmpeg" 2>/dev/null || true
-          done
-          # Fail here, in seconds, if a file is not the reviewed binary.
-          node scripts/check-ffmpeg-sidecar.mjs mac arm64
-          node scripts/check-ffmpeg-sidecar.mjs mac x64
-        workingDirectory: $(APP)
-        displayName: FFmpeg sidecars (reviewed, sha256-checked)
-        env:
-          FFMPEG_DIR: $(Pipeline.Workspace)/ffmpeg-darwin
 
       - bash: npm ci --no-audit --no-fund
         workingDirectory: $(APP)

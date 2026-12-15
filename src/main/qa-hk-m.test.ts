@@ -20,7 +20,6 @@ function fakeDeps(overrides: Partial<HkMDeps> = {}): HkMDeps & { order: string[]
     audit: vi.fn((event) => void order.push(`audit:${event}`)),
     startLocalModel: vi.fn(async () => void order.push('model-healthy')),
     beginInference: vi.fn(() => void order.push('inference-dispatched')),
-    holdFfmpegDecode: vi.fn(async () => void order.push('ffmpeg-producing')),
     writeRegistryUntilKilled: vi.fn(() => void order.push('registry-loop')),
     onError: vi.fn(),
     ...overrides
@@ -66,12 +65,6 @@ describe('runHkMScenario', () => {
     expect(deps.order).toEqual(['model-healthy', 'inference-dispatched', 'audit:hk-m.active-inference'])
   })
 
-  it('ffmpeg-import marks only once the decoder is producing', async () => {
-    const deps = fakeDeps()
-    await runHkMScenario('ffmpeg-import', deps)
-    expect(deps.order).toEqual(['ffmpeg-producing', 'audit:hk-m.ffmpeg-import'])
-  })
-
   it('registry-write marks, then keeps writing', async () => {
     const deps = fakeDeps()
     await runHkMScenario('registry-write', deps)
@@ -79,11 +72,11 @@ describe('runHkMScenario', () => {
   })
 
   it('reports a failed row instead of stamping its marker', async () => {
-    const failure = new Error('bundled ffmpeg missing')
-    const deps = fakeDeps({ holdFfmpegDecode: vi.fn(async () => Promise.reject(failure)) })
-    await runHkMScenario('ffmpeg-import', deps)
+    const failure = new Error('model failed to start')
+    const deps = fakeDeps({ startLocalModel: vi.fn(async () => Promise.reject(failure)) })
+    await runHkMScenario('active-inference', deps)
     expect(deps.audit).not.toHaveBeenCalled()
-    expect(deps.onError).toHaveBeenCalledWith('ffmpeg-import', failure)
+    expect(deps.onError).toHaveBeenCalledWith('active-inference', failure)
   })
 })
 
@@ -114,8 +107,6 @@ async function modelStartArgs(): Promise<unknown[]> {
   const modules = {
     ensureLocalRuntimeStarted,
     localRuntime: { markActivity: vi.fn(), baseURL: vi.fn(), sessionKey: vi.fn() },
-    bundledFfmpegPath: vi.fn(),
-    startFfmpegDecode: vi.fn(),
     recordSidecarIntent: vi.fn()
   } as unknown as HkMModules
   await productionHkMDeps(modules, vi.fn(), vi.fn(), '/qa-profile', '/resources').startLocalModel()

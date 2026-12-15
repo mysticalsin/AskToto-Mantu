@@ -12,8 +12,9 @@ macOS helper that ships inside the Electron app.
 ## 1. Métis for Windows — Electron `.exe`
 
 - **Build config:** `electron-builder.win.yml` (extends `electron-builder.yml`).
-- **Artifacts:** NSIS installer `Metis-Setup-<v>.exe`, `Metis-Portable-<v>.exe`, and APPX (Store, built
-  into `release-appx/`).
+- **Artifacts:** NSIS installer `Metis-Setup-<v>.exe`, per-machine `Metis-<v>.msi`, `Metis-Portable-<v>.exe`, and
+  APPX (Store, built into `release-appx/`). `pipelines/windows-installer.yml` publishes the MSI (artifact `windows`)
+  and the Intune `.intunewin` wrapping the setup `.exe` (artifact `intune`).
 - **Windows-only code / resources:** `src/main/win-security.ts` (managed-config ACL trust), DPAPI-backed
   keystore, the PowerShell foreground watcher, `resources/llama/win`, and the win `sharp`/sherpa native
   packages. Runtime branch points use `isWindows` / `process.platform === 'win32'`.

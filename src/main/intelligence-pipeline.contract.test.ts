@@ -20,13 +20,12 @@ describe('hidden-window decoder stays a live singleton', () => {
 
   it('releases the decode slot when the hidden window completes or fails', () => {
     expect(indexSrc).toMatch(/await importJobs\.releaseDecodeSlot\(parsed\.jobId\)/)
-    expect(indexSrc).toMatch(/ffmpegDecoders\.delete\(job\.jobId\)/)
   })
 
   it('nulls the hidden-window singleton before destroy so the next decode is not already-active', () => {
     const start = indexSrc.indexOf('async function closeImportDecoder')
     expect(start).toBeGreaterThan(-1)
-    const body = indexSrc.slice(start, indexSrc.indexOf('function bundledImportFfmpeg'))
+    const body = indexSrc.slice(start, indexSrc.indexOf('async function streamSourceToDecoder'))
     expect(body).toMatch(/decoderWin = null/)
     expect(body).toMatch(/decoderJobId = null/)
     expect(body.indexOf('decoderWin = null')).toBeLessThan(body.indexOf('win.destroy()'))

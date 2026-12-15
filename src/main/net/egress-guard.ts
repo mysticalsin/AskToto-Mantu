@@ -24,7 +24,7 @@ const BODY_HEADERS = ['content-encoding', 'content-language', 'content-location'
  * admin can see what a policy is stopping without the log filling up.
  *
  * Not covered, and documented in docs/NETWORK-EGRESS.md: libraries that open raw `https.request` sockets
- * (MSAL's token client) and child processes (the CLI providers, ffmpeg). Loopback is always allowed.
+ * (MSAL's token client) and child processes (the CLI providers). Loopback is always allowed.
  */
 
 export interface WebRequestLike {

@@ -193,7 +193,6 @@ export function packagerOwnedResources(platform: 'darwin' | 'win32', arch: strin
   return new Set([
     'app-update.yml',
     win ? 'elevate.exe' : 'icon.icns',
-    `ffmpeg/${archFolder}/${win ? 'ffmpeg.exe' : 'ffmpeg'}`,
     `managed-node/${win ? 'win-x64' : archFolder}/${win ? 'node.exe' : 'bin/node'}`,
     win ? 'vcredist/vc_redist.x64.exe' : 'mac-helper/metis-mac-helper',
     `ocr-core/ocr-core.${archFolder}.node`

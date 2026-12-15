@@ -5,7 +5,8 @@
 Download `intune` from the run's Artifacts tab.
 
 The Entra SSO values are compiled into the installer (`METIS_SSO_*`, see the pipeline header), so no config file or
-platform script is needed. The build is unsigned: Intune-delivered installs are not checked by SmartScreen.
+platform script is needed. The installer is signed with Mantu's internal code-signing certificate; devices trust it
+through APP-MANTU-ROOT-CA, pushed to SG_AZ_Mantu_Metis.
 
 ## Intune Win32 app
 
@@ -25,6 +26,6 @@ on the same app (Intune → app → Properties → Edit the package file).
 
 ## Not covered
 
-- Code signing: with no Mantu code-signing certificate, devices that enforce AppLocker, WDAC or Smart App Control
-  can block the unsigned installer. Sign it once a certificate exists.
+- Code signing outside SG_AZ_Mantu_Metis: a device without APP-MANTU-ROOT-CA does not trust the signature, so
+  SmartScreen, AppLocker, WDAC or Smart App Control may still block it.
 - The lean package carries no local model or speech model; the app offers them as optional components.

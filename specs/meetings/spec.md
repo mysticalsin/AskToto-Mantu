@@ -65,6 +65,12 @@ record of decisions and actions, imported recordings, exports, and the calendar 
   visible with Resume disabled.
 - **MEETINGS-FR-16**: The large Whisper model MUST be used for imports only on machines with at least 16 GiB RAM and
   5 GiB free at decode time.
+- **MEETINGS-FR-26**: Imports MUST decode with the decoders Electron already ships, never a bundled decoder binary.
+  MP4, M4A and MOV (AAC, MP3 or Opus track), MP3 and WAV MUST stream: main reads the audio track and sends encoded
+  packets in acknowledged batches, the hidden decoder window decodes them with WebCodecs, mixes to mono and resamples
+  to 16 kHz, so memory stays bounded by one batch and one chunk whatever the length. Any other container (fragmented
+  MP4, WebM, Ogg, FLAC) MUST use the whole-file Chromium decoder with its 500 MB decoded bound. A codec WebCodecs
+  refuses MUST fail the job with "This recording's audio format isn't supported."
 
 **Export, calendar, handoff**
 
@@ -116,6 +122,11 @@ record of decisions and actions, imported recordings, exports, and the calendar 
 | MEETINGS-AC-23 | Chat notice on, no current Teams meeting found | Listen starts | The log names the cause (`calendar:no_token`, `calendar:http_<status>`, `calendar:error`, `calendar:no_current` with row counts, `chat:unresolved`), counts only, no link or subject | test `src/main/teams-meeting-notice.test.ts` |
 | MEETINGS-AC-24 | Chat replies such as "Je ne consens pas", "I do not consent", "ok pour moi" | Each is checked | The refusals match; unrelated text does not; own replies, system events, deleted and older ones are ignored | test `src/main/teams-meeting-notice.test.ts` |
 | MEETINGS-AC-25 | Listen running, consent asked in the meeting chat | Another participant replies "Je ne consens pas" | Listen stops, the overlay says why, the chat is told; a second Listen in the same meeting still reads the chat; ChatMessage.Read is used when Chat.Read is missing; when the chat cannot be read (no token or 403) one line says objections cannot be read | test `src/main/teams-meeting-notice.test.ts` |
+| MEETINGS-AC-26 | An MP4 whose AAC track sits behind its media data (moov last) | Main opens it for import | It yields the AAC codec, its AudioSpecificConfig and every packet in order with its timestamp | test `src/main/import-demux.test.ts` |
+| MEETINGS-AC-27 | A WAV or MP3 file | Main opens it for import | WAV streams as PCM with its format; MP3 streams frame by frame with its duration | test `src/main/import-demux.test.ts` |
+| MEETINGS-AC-28 | A fragmented MP4, WebM or unknown file | Main opens it for import | No stream is returned, so the whole-file decoder is used | test `src/main/import-demux.test.ts` |
+| MEETINGS-AC-29 | 48 kHz stereo audio arriving in uneven pieces | The decoder window resamples and chunks it | Output is 16 kHz mono, matches a one-shot resample, chunks are 12 s, and chunks before the resume point are not sent | test `src/renderer/src/lib/import-stream-decode.test.ts` |
+| MEETINGS-AC-30 | The streaming decoder window sends a chunk before it knows the chunk count | Main validates it | The chunk is accepted with a count of 0, and a negative or oversized count is refused | test `src/shared/ipc.test.ts` |
 
 ## Out of scope
 

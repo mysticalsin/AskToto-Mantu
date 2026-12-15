@@ -509,11 +509,11 @@ export {
   type SaveDraftTranscriptResult
 } from './transcript-line'
 
-/** Single source of truth for the import pipeline's decode window. Both decoders that turn a recording
- *  into PCM windows — main's ffmpeg sidecar (main/ffmpeg-decoder.ts) and the renderer's Chromium
- *  AudioContext fallback (renderer/lib/import-audio.ts) — chunk at this size, and main/import-jobs.ts
- *  derives each line's display timestamp from it. A renderer lib may only import from shared (never from
- *  main), so this lives here rather than in ffmpeg-decoder.ts. Shorter windows give main/whisper-import.ts's
+/** Single source of truth for the import pipeline's decode window. Both paths of the hidden decoder window
+ *  — the streaming WebCodecs decoder (renderer/lib/import-stream-decode.ts) and the whole-file Chromium
+ *  fallback (renderer/lib/import-audio.ts) — chunk at this size, and main/import-jobs.ts derives each
+ *  line's display timestamp from it. A renderer lib may only import from shared (never from main), so
+ *  this lives here. Shorter windows give main/whisper-import.ts's
  *  ported language-follow machine more, smaller chances to notice a mixed-language recording switch than
  *  one slab spanning the whole switch. */
 export const IMPORT_CHUNK_SECONDS = 12
@@ -624,11 +624,11 @@ export interface ImportAudioChunkResult {
   lines?: TranscriptLine[]
 }
 
-/** Main validates every one of these payloads again and accepts them only from the dedicated decoder. */
+/** Validated in main from the dedicated decoder; totalChunks 0 means streaming count pending (MEETINGS-FR-26). */
 export const ImportDecoderChunkSchema = z.object({
   jobId: z.string().min(1).max(200),
   seq: z.number().int().nonnegative(),
-  totalChunks: z.number().int().positive().max(20_000),
+  totalChunks: z.number().int().nonnegative().max(20_000),
   samples: z
     .instanceof(Float32Array)
     .refine((s) => s.length <= IMPORT_AUDIO_MAX_CHUNK_SAMPLES, 'Audio chunk too large.')

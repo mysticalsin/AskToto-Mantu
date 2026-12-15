@@ -49,11 +49,11 @@ describe('G86 reverifyHelpers — helpers are re-checked after an update', () =>
 
   it('quarantines a helper whose team differs from the signed app', async () => {
     const getCodeIdentity = vi.fn(async (path: string) => ({
-      teamId: path.includes('ffmpeg') ? 'OTHER' : TEAM,
+      teamId: path.includes('managed-node') ? 'OTHER' : TEAM,
       adhoc: false
     }))
     const verdicts = await reverifyHelpers(deps({ getCodeIdentity }))
-    expect(verdicts.find((v) => v.id === 'ffmpeg')).toEqual({ id: 'ffmpeg', result: 'fail', reason: 'team-mismatch' })
+    expect(verdicts.find((v) => v.id === 'managed-node')).toEqual({ id: 'managed-node', result: 'fail', reason: 'team-mismatch' })
     expect(isHelperQuarantined()).toBe(true)
   })
 

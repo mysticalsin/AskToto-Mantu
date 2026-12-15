@@ -54,33 +54,7 @@ npm ci
 Métis bundles its ASR models, local-LLM weights, and native sidecars into the installer; none of them
 are downloaded at runtime. Provision them in this order — it mirrors `predist:win` in `package.json`:
 
-**1. ffmpeg sidecar — the one asset with no fetch script.** Every other sidecar below has a
-`fetch-*.mjs`; ffmpeg does not. Since 2026-12-07 the reviewed Windows binary is the FFmpeg-Builds win64 LGPL
-static build `n8.1.4-4-g49be4137df`, pinned by `sha256` in `resources/ffmpeg/manifest.json` (`win32-x64/ffmpeg.exe`).
-FFmpeg-Builds deletes dated builds and replaces `latest`, so the manifest's `source` may no longer serve these bytes:
-take the copy kept in the VibeApps Azure Artifacts feed `metis-sidecars` (Universal Package `ffmpeg-win32-x64`,
-file `ffmpeg-win32-x64.exe`; the macOS pair is package `ffmpeg-darwin`) and copy it to
-`resources/ffmpeg/win32-x64/ffmpeg.exe`. Publish a new version there (never overwrite one) when the manifest changes:
-
-```bash
-az artifacts universal publish --organization https://dev.azure.com/Mantu --project VibeApps --scope project \
-  --feed metis-sidecars --name ffmpeg-win32-x64 --version 1.0.0 --path <folder holding only ffmpeg-win32-x64.exe>
-```
-
-While `source` still matches `sourceSha256`, this also works:
-
-```bash
-curl -L -o ffmpeg-win64-lgpl.zip "$(node -p "require('./resources/ffmpeg/manifest.json').binaries['win32-x64/ffmpeg.exe'].source")"
-sha256sum ffmpeg-win64-lgpl.zip   # must equal the manifest's sourceSha256
-mkdir -p resources/ffmpeg/win32-x64
-unzip -j ffmpeg-win64-lgpl.zip '*/bin/ffmpeg.exe' -d resources/ffmpeg/win32-x64
-node scripts/check-ffmpeg-sidecar.mjs win
-```
-
-`check-ffmpeg-sidecar.mjs` hashes the restored binary against `resources/ffmpeg/manifest.json`'s
-`win32-x64/ffmpeg.exe` entry. A mismatch means the wrong binary was restored, not a broken gate.
-
-**2. Native ASR addon:**
+**1. Native ASR addon:**
 
 ```bash
 node scripts/check-sherpa-platform.mjs win
@@ -89,7 +63,7 @@ node scripts/check-sherpa-platform.mjs win
 Verifies the native Parakeet ASR addon for win-x64, attempting an auto-provision
 (`npm install --force sherpa-onnx-win-x64@<version>`) first if it's missing.
 
-**3. Local-LLM sidecar runtime:**
+**2. Local-LLM sidecar runtime:**
 
 ```bash
 node scripts/fetch-llama-server.mjs win
@@ -99,7 +73,7 @@ node scripts/check-llama-sidecar.mjs win
 Downloads both the Vulkan (GPU, preferred) and CPU (fallback) `llama-server.exe` builds. Windows
 packages need both — `local-runtime.ts` falls back to the CPU build once if Vulkan fails to spawn.
 
-**4. Local-LLM model weights:**
+**3. Local-LLM model weights:**
 
 ```bash
 node scripts/fetch-local-model.mjs
@@ -108,7 +82,7 @@ node scripts/check-local-model.mjs
 
 The bundled Qwen3.5 0.8b GGUF chat model plus its vision projector.
 
-**5. ASR models:**
+**4. ASR models:**
 
 ```bash
 node scripts/fetch-models.mjs
@@ -130,8 +104,8 @@ node scripts/check-packaged-runtime.mjs win --post-sign
 `npm run build` also runs the `prebuild`/`postbuild` gates (`check-no-dynamic-import`,
 `check-offline-package`, `check-built-offline`) automatically. The electron-builder command above is the
 **standard** build — it embeds no key of any kind. `check-packaged-runtime.mjs --post-sign` is the same
-post-build gate the release scripts use: exact reviewed inventories for the Qwen/ASR/ORT/llama/FFmpeg/
-Sherpa payloads, plus the PE x64 executable-architecture check. Installers land in `release/`.
+post-build gate the release scripts use: exact reviewed inventories for the Qwen/ASR/ORT/llama/Sherpa
+payloads, plus the PE x64 executable-architecture check. Installers land in `release/`.
 
 ## Signing
 

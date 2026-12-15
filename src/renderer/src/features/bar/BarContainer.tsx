@@ -23,6 +23,7 @@ import { ApiKeyPrompt } from '../../components/ApiKeyPrompt'
 import { Panel } from '../../components/Panel'
 import { VoiceActionsLayer } from '../../components/voice/VoiceActionsLayer'
 import { useCommandPalette } from './useCommandPalette'
+import { ModelDownloadStatus } from './ModelDownloadStatus'
 import { ConfirmSheet } from '../../ui/ConfirmSheet'
 import { LazyPanel, SettingsSheet } from '../../ui/PanelLoading'
 import { preloadView, surfaceLabel } from '../../lib/lazy-views'
@@ -736,9 +737,8 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                   {liveError}
                 </div>
               )}
-              {/* Opening a past meeting failed (recallRead ok:false) — shown regardless of view, since the
-                  click that triggered it can come from History, Settings' Mantu Intelligence list, or Review's
-                  own Recent-meetings/Related panel. Dismissible since it's a one-off, not a recurring status. */}
+              <ModelDownloadStatus />
+              {/* Opening a past meeting failed (recallRead ok:false), from any view; dismissible one-off. */}
               {openMeetingError && (
                 <div
                   className={

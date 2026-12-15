@@ -3,25 +3,22 @@
  *
  * The harness launches the installed app against a throwaway ASKTOTO_USERDATA profile with
  * METIS_HK_M_SCENARIO=<row>, waits for the row's content-free marker, then SIGKILLs main. This module holds
- * each row's owned work open (a starting model, a live completion, a blocked ffmpeg decode, a registry write
- * loop) and stamps the marker once the work is genuinely in flight. It reads no user data: the model prompt is
- * a fixed string, the decode source is generated silence inside the throwaway profile.
+ * each row's owned work open (a starting model, a live completion, a registry write loop) and stamps the marker
+ * once the work is genuinely in flight. It reads no user data: the model prompt is a fixed string.
  *
  * Inert unless the app is packaged AND running on an isolated QA profile AND the env names a known row.
  */
-import { access, mkdir, writeFile } from 'node:fs/promises'
 import { totalmem } from 'node:os'
-import { join, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import { availableMemoryGB } from './llm/available-memory'
 import type { AuditEvent } from './logger'
-import type { bundledFfmpegPath, startFfmpegDecode } from './ffmpeg-decoder'
 import type * as localRuntime from './llm/local-runtime'
 import type { recordSidecarIntent } from './infra/process/registry'
 
-export const HK_M_SCENARIOS = ['idle', 'model-starting', 'active-inference', 'ffmpeg-import', 'registry-write'] as const
+export const HK_M_SCENARIOS = ['idle', 'model-starting', 'active-inference', 'registry-write'] as const
 export type HkMScenario = (typeof HK_M_SCENARIOS)[number]
 
-export type HkMMarker = Extract<AuditEvent, 'hk-m.active-inference' | 'hk-m.ffmpeg-import' | 'hk-m.registry-write'>
+export type HkMMarker = Extract<AuditEvent, 'hk-m.active-inference' | 'hk-m.registry-write'>
 
 export function hkMScenarioFromEnv(env: NodeJS.ProcessEnv, packaged: boolean): HkMScenario | null {
   if (!packaged || !env.ASKTOTO_USERDATA?.trim()) return null
@@ -115,8 +112,6 @@ export interface HkMDeps {
   readonly startLocalModel: () => Promise<void>
   /** Dispatch a long streaming completion to the running local model without waiting for it. */
   readonly beginInference: () => void
-  /** Start a real ffmpeg decode that stays blocked mid-decode; resolves once the decoder is producing. */
-  readonly holdFfmpegDecode: () => Promise<void>
   /** Append sidecar-registry records continuously until the process dies. */
   readonly writeRegistryUntilKilled: () => void
   readonly onError: (scenario: HkMScenario, error: unknown) => void
@@ -136,10 +131,6 @@ export async function runHkMScenario(scenario: HkMScenario, deps: HkMDeps): Prom
         deps.beginInference()
         deps.audit('hk-m.active-inference')
         return
-      case 'ffmpeg-import':
-        await deps.holdFfmpegDecode()
-        deps.audit('hk-m.ffmpeg-import')
-        return
       case 'registry-write':
         deps.audit('hk-m.registry-write')
         deps.writeRegistryUntilKilled()
@@ -151,7 +142,6 @@ export async function runHkMScenario(scenario: HkMScenario, deps: HkMDeps): Prom
 }
 
 export const HK_M_MODEL_ID = 'superwhisper-s1-mini'
-const HK_M_DECODE_SECONDS = 600
 const REGISTRY_WRITE_INTERVAL_MS = 2
 
 /**
@@ -167,8 +157,6 @@ export interface HkMModules {
     ramFloorOverride?: HkMRamFloorOverride
   ) => Promise<void>
   readonly localRuntime: Pick<typeof localRuntime, 'markActivity' | 'baseURL' | 'sessionKey'>
-  readonly bundledFfmpegPath: typeof bundledFfmpegPath
-  readonly startFfmpegDecode: typeof startFfmpegDecode
   readonly recordSidecarIntent: typeof recordSidecarIntent
 }
 
@@ -208,32 +196,6 @@ export function productionHkMDeps(
         for await (const _chunk of response.body ?? []) await new Promise((resolve) => setTimeout(resolve, 50))
       })().catch((error) => onError('active-inference', error))
     },
-    holdFfmpegDecode: async () => {
-      const executable = modules.bundledFfmpegPath(resourcesDir)
-      if (!executable) throw new Error('bundled ffmpeg missing')
-      await mkdir(profileDir, { recursive: true })
-      const source = join(profileDir, 'hk-m-silence.wav')
-      await access(source).catch(() => writeFile(source, silentWav(HK_M_DECODE_SECONDS)))
-      await new Promise<void>((resolve, reject) => {
-        let running = false
-        const started = modules.startFfmpegDecode(executable, source, 0, {
-          // The first decoded window proves ffmpeg is producing; never resolving the chunk stops the reader,
-          // so ffmpeg blocks on its full output pipe and stays alive until main dies.
-          onChunk: () => {
-            if (!running) {
-              running = true
-              resolve()
-            }
-            return new Promise<void>(() => {})
-          },
-          onComplete: async () => {
-            if (!running) reject(new Error('ffmpeg decode finished before it could be held open'))
-          },
-          onError: async (error) => reject(error)
-        })
-        void started.completed
-      })
-    },
     writeRegistryUntilKilled: () => {
       void (async () => {
         for (;;) {
@@ -243,23 +205,4 @@ export function productionHkMDeps(
       })()
     }
   }
-}
-
-/** 16 kHz mono 16-bit PCM silence with a valid RIFF header. */
-function silentWav(seconds: number): Buffer {
-  const dataBytes = seconds * 16_000 * 2
-  const header = Buffer.alloc(44)
-  header.write('RIFF', 0)
-  header.writeUInt32LE(36 + dataBytes, 4)
-  header.write('WAVEfmt ', 8)
-  header.writeUInt32LE(16, 16)
-  header.writeUInt16LE(1, 20)
-  header.writeUInt16LE(1, 22)
-  header.writeUInt32LE(16_000, 24)
-  header.writeUInt32LE(32_000, 28)
-  header.writeUInt16LE(2, 32)
-  header.writeUInt16LE(16, 34)
-  header.write('data', 36)
-  header.writeUInt32LE(dataBytes, 40)
-  return Buffer.concat([header, Buffer.alloc(dataBytes)])
 }

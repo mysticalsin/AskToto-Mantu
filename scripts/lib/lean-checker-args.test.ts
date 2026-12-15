@@ -34,7 +34,7 @@ describe('unsigned lean package checker arguments', () => {
   })
 
   it('skips raw staged byte comparison only for signed Windows .exe payloads and keeps .node byte-verified', () => {
-    expect(shouldVerifyStagedPayloadBytes('ffmpeg/win32-x64/ffmpeg.exe', { platform: 'win32', postSign: true })).toBe(
+    expect(shouldVerifyStagedPayloadBytes('managed-node/win-x64/node.exe', { platform: 'win32', postSign: true })).toBe(
       false
     )
     expect(shouldVerifyStagedPayloadBytes('vcredist/vc_redist.x64.exe', { platform: 'win32', postSign: true })).toBe(
@@ -43,10 +43,10 @@ describe('unsigned lean package checker arguments', () => {
     expect(
       shouldVerifyStagedPayloadBytes('ocr-core/ocr-core.win32-x64.node', { platform: 'win32', postSign: true })
     ).toBe(true)
-    expect(shouldVerifyStagedPayloadBytes('ffmpeg/win32-x64/ffmpeg.exe', { platform: 'win32', postSign: false })).toBe(
+    expect(shouldVerifyStagedPayloadBytes('managed-node/win-x64/node.exe', { platform: 'win32', postSign: false })).toBe(
       true
     )
-    expect(shouldVerifyStagedPayloadBytes('ffmpeg/darwin-arm64/ffmpeg', { platform: 'darwin', postSign: false })).toBe(
+    expect(shouldVerifyStagedPayloadBytes('managed-node/darwin-arm64/bin/node', { platform: 'darwin', postSign: false })).toBe(
       true
     )
   })

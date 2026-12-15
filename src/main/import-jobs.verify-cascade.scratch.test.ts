@@ -74,14 +74,14 @@ describe('scratch: queued import cascade (vad-v1)', () => {
     // the ffmpeg onComplete handler releases the slot BEFORE finishDecoding runs the ASR phase
     // (index.ts: "Release the process slot before finishDecoding pumps the next FIFO job") — so an ASR
     // failure on A now pumps B into a WORKING decoder. That is the improved contract this pins.
-    const ffmpegDecoders = new Set<string>() // mirrors index.ts ffmpegDecoders map
+    const activeDecoders = new Set<string>() // mirrors index.ts single decoder slot
     const started: string[] = []
     const manager = new ImportJobManager({
       store,
       concurrency: 1,
       decode: (job: ImportJob) => {
-        if (ffmpegDecoders.size) throw new Error('Another audio decoder is already active.')
-        ffmpegDecoders.add(job.jobId)
+        if (activeDecoders.size) throw new Error('Another audio decoder is already active.')
+        activeDecoders.add(job.jobId)
         started.push(job.jobId)
       },
       transcribe: async () => {
@@ -99,7 +99,7 @@ describe('scratch: queued import cascade (vad-v1)', () => {
 
     await manager.acceptDecodedChunk(jobA.jobId, 0, 0, speechSlab())
     // ffmpeg onComplete: slot released FIRST, then finishDecoding runs phase 2 and the ASR crash lands.
-    ffmpegDecoders.delete(jobA.jobId)
+    activeDecoders.delete(jobA.jobId)
     await manager.finishDecoding(jobA.jobId)
 
     expect(manager.get(jobA.jobId)?.state).toBe('failed')

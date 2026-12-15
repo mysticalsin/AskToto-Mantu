@@ -281,7 +281,7 @@ async function flipConfiguredFusesBeforeSigning(context) {
 export default async function afterPack(context) {
   const arch = ARCH_NAMES[context.arch]
   // electron-builder reports 'mas' / 'mas-dev' (Mac App Store) as well as 'darwin' for mac targets —
-  // all three ship the same .app layout and the same darwin-* ffmpeg sidecar.
+  // all three ship the same .app layout and the same darwin-* native payloads.
   const isMac = context.electronPlatformName === 'darwin' || context.electronPlatformName.startsWith('mas')
   const isWin = context.electronPlatformName === 'win32'
   if (!isMac && !isWin) {
@@ -293,8 +293,7 @@ export default async function afterPack(context) {
   // A universal mac build is different, and the difference is not optional: @electron/universal aborts
   // the lipo merge if any Mach-O exists in one sub-build and not the other, with no opt-out for files
   // outside the asar. So each sub-build (and the merged result) must carry BOTH arches of the Sherpa
-  // addon and the FFmpeg sidecar. Pruning to context.arch there would delete exactly the files the
-  // merge is about to compare, which is what the "number of mach-o files is not the same" abort was.
+  // addon. Pruning to context.arch there would delete exactly the files the merge is about to compare, which is what the "number of mach-o files is not the same" abort was.
   // The mac chains in package.json set ASKTOTO_MAC_ARCHES=arm64,x64; without it nothing changes.
   const declaredArches = (process.env.ASKTOTO_MAC_ARCHES ?? '')
     .split(',')
@@ -302,30 +301,11 @@ export default async function afterPack(context) {
     .filter(Boolean)
   const packagedArches =
     isMac && declaredArches.length ? declaredArches : arch === 'universal' ? ['arm64', 'x64'] : [arch]
-  const targetDirs = packagedArches.map((a) => `${isMac ? 'darwin' : context.electronPlatformName}-${a}`)
   // Derive the bundle name from the packager instead of hardcoding it — survives productName changes.
   const resourceDir = isMac
     ? join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`, 'Contents', 'Resources')
     : join(context.appOutDir, 'resources')
-  const sidecarDir = join(resourceDir, 'ffmpeg')
-  const binary = context.electronPlatformName === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
   if (!arch) throw new Error('afterPack could not resolve the packaging architecture')
-  for (const targetDir of targetDirs) {
-    const targetBinary = join(sidecarDir, targetDir, binary)
-    if (!existsSync(targetBinary)) {
-      throw new Error(`Missing reviewed FFmpeg sidecar for ${targetDir}: ${targetBinary}`)
-    }
-  }
-  for (const entry of readdirSync(sidecarDir, { withFileTypes: true })) {
-    if (entry.isDirectory() && !targetDirs.includes(entry.name)) {
-      rmSync(join(sidecarDir, entry.name), { recursive: true, force: true })
-    }
-  }
-  for (const targetDir of targetDirs) {
-    for (const entry of readdirSync(join(sidecarDir, targetDir), { withFileTypes: true })) {
-      if (entry.name !== binary) rmSync(join(sidecarDir, targetDir, entry.name), { recursive: true, force: true })
-    }
-  }
 
   // npm can retain optional native packages for multiple platforms in a reused checkout. Keep only
   // the reviewed target addon so a cross-build cannot silently ship an unused foreign executable.
@@ -361,7 +341,7 @@ export default async function afterPack(context) {
   // reviewed native payload is compared byte-for-byte here.
   // Windows: electron-builder signs extraResources .exe INSIDE the copy that fills resources/
   // (app-builder-lib WinPackager.createTransformerForExtraFiles, consumed by PlatformPackager.doPack
-  // before emitAfterPack), so llama-server.exe, ffmpeg.exe, node.exe and vc_redist.x64.exe are already
+  // before emitAfterPack), so llama-server.exe, node.exe and vc_redist.x64.exe are already
   // signtool-rewritten by the time this runs. There is no hook between that copy and afterPack, so the
   // packaged-but-unsigned bytes are observable to nothing: run --post-sign. signtool signs .exe only
   // (WinPackager.shouldSignFile), so every DLL and .node addon stays byte-verified.
@@ -376,9 +356,8 @@ export default async function afterPack(context) {
   // verifier so afterPack checks the binary electron-builder actually produced.
   if (isWin) {
     runtimeCheckArgs.push(`--executable=${context.packager.appInfo.productFilename}.exe`)
-    // Unsigned lean candidates compare all staged executable bytes, including the reviewed FFmpeg
-    // sidecar, through the package boundary. Signed Windows builds (full or lean) have already run
-    // signtool on extraResources .exe files inside doPack before afterPack, so pass --post-sign.
+    // Unsigned lean candidates compare all staged executable bytes through the package boundary. Signed Windows
+    // builds (full or lean) have already run signtool on extraResources .exe files inside doPack, so pass --post-sign.
     if (!leanProfile || isWindowsSigningConfigured(process.env, context.packager?.config)) {
       runtimeCheckArgs.push('--post-sign')
     }

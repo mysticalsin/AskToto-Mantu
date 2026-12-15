@@ -47,10 +47,6 @@ const REASONS = [
     why: 'Spawns the real macOS speech subcommand end to end (spawn -> temp wav -> cleanup). No Windows equivalent exists.'
   },
   {
-    match: 'check-ffmpeg-sidecar.test.ts',
-    why: 'Reads the LGPL/GPL banner out of a real mac ffmpeg build. The licence check is the assertion, so a stubbed banner would assert nothing.'
-  },
-  {
     match: 'local-runtime.test.ts',
     why: 'Spawns a real mac llama-server against real weights. Its spawn-ARGUMENT contract is covered cross-platform by buildSpawnArgs tests in the same file, which is the part that regressed as `-c undefined`.'
   },
@@ -79,10 +75,6 @@ const REASONS = [
   {
     match: 'cli-win.test.ts',
     why: 'Drives cmd.exe argument quoting on Windows only. Empty-arg delivery through cmd.exe has no equivalent on posix shells.'
-  },
-  {
-    match: 'ffmpeg-decoder.test.ts',
-    why: "Needs the packaged ffmpeg sidecar binary for this OS. CI linux images without the sidecar skip the live decode; contract tests cover window sizing without spawning ffmpeg. The cancel test's SIGTERM-immune stand-in and (Q12, D9-9) the canned-stderr ffmpeg stand-in are POSIX shell scripts with no Windows shebang equivalent, so they run on linux and darwin only; the stderr-to-plain-copy mapping itself is unit-tested on every platform."
   },
   {
     match: 'win-security.test.ts',

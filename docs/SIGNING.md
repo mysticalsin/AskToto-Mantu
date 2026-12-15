@@ -54,11 +54,8 @@ installers allowed on `mysticalsin/Metis-Releases`, and they arrive only through
 - `release.yml` never publishes over an owner-channel prerelease: a tag whose version is already a prerelease on
   the feed fails each platform's first step.
 
-Every command above also runs two native-binary provisioning gates first: `scripts/check-ffmpeg-sidecar.mjs`
-(the LGPL decoder sidecar) and `scripts/check-sherpa-platform.mjs` (the Parakeet on-device ASR addon for
-the target platform). Both hard-fail the build if their binary is missing and can't be auto-provisioned. See
-`docs/ENTERPRISE_RELEASE.md`'s "ffmpeg Sidecar Provisioning" section for the canonical explanation and setup
-steps.
+Every command above first runs `scripts/check-sherpa-platform.mjs` (the Parakeet on-device ASR addon for the
+target platform), which hard-fails the build if the addon is missing and can't be auto-provisioned.
 
 ## macOS Direct Distribution
 

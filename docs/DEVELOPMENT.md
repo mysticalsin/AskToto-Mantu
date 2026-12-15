@@ -37,7 +37,7 @@ Build and launch scripts verify this runtime without downloading. After `npm ins
 run `node scripts/ensure-electron-runtime.mjs` explicitly; `--check-only` and `--offline` never install.
 Rebuild `out/` after changing Electron or architecture so old V8 bytecode cannot reach the new runtime.
 
-That's enough to run the overlay in dev. Three things are deliberately *not* required for `npm run dev`
+That's enough to run the overlay in dev. Two things are deliberately *not* required for `npm run dev`
 to work, each with a graceful fallback — know about them so you're not surprised later:
 
 1. **The `intelligence/` dashboard is a separate npm workspace**, not covered by the root
@@ -52,18 +52,7 @@ to work, each with a graceful fallback — know about them so you're not surpris
    in three candidate locations and returns `{ ok: false, error: 'Intelligence dashboard bundle not
    found — run npm run build:intelligence, then restart.' }` if none exist — it does not crash the app.
 
-2. **The FFmpeg sidecar binaries are untracked.** `.gitignore` excludes the platform binaries below
-   `resources/ffmpeg/` while preserving the tracked `manifest.json` trust anchor and LGPL license. A
-   fresh clone has no FFmpeg binary. `bundledFfmpegPath()` (`src/main/ffmpeg-decoder.ts`) returns
-   `null` when the platform/arch binary is missing — the app still runs; only the **import an audio
-   file** feature silently can't decode. To get a binary locally for testing, see
-   `docs/ENTERPRISE_RELEASE.md` → "ffmpeg Sidecar Provisioning", or copy one from a teammate's
-   `resources/ffmpeg/<platform>-<arch>/` if the reviewed binaries are already checked out elsewhere.
-   `scripts/check-ffmpeg-sidecar.mjs` (SHA-256-verified against `resources/ffmpeg/manifest.json`) is
-   **only** invoked from `predist`/`dist`/`release*` scripts, never from `npm run dev` — dev never hard-fails
-   on a missing sidecar.
-
-3. **Runtime models are not fetched by `npm install`.** `npm run fetch-models` (`scripts/fetch-models.mjs`)
+2. **Runtime models are not fetched by `npm install`.** `npm run fetch-models` (`scripts/fetch-models.mjs`)
    provisions the reviewed on-device transcription payload (Whisper base + Parakeet TDT + ONNX runtime WASM)
    into `resources/models/`, `resources/asr/`, `resources/ort/`. It's idempotent (skips files already
    present before the final hash gate) and wired as `predist`/`prepack` so packaging always has them. Without
@@ -165,12 +154,13 @@ platform-specific optional deps. Because native addons can't load from inside an
 '**/node_modules/sherpa-onnx-*/**']` — a dev debugging "works in `npm run dev`, fails once packaged" for
 Parakeet specifically should look here first.
 
-**ffmpeg sidecar.** Covered in §1 above for the dev-time behavior. At **build/package time**
-(`scripts/check-ffmpeg-sidecar.mjs`, run from `predist`/`dist:local`/`release*`), the gate is hard: it
-reads `resources/ffmpeg/manifest.json`, computes the target binary's SHA-256, and throws if the file is
-missing or the hash doesn't match the reviewed manifest entry — packaging cannot silently ship an
-unreviewed or tampered ffmpeg binary. Full provisioning steps (seeding the `ffmpeg-sidecar-v1` GitHub
-release CI restores from): `docs/ENTERPRISE_RELEASE.md` → "ffmpeg Sidecar Provisioning".
+**Audio import decoding has no native dependency** (MEETINGS-FR-26). Nothing to provision:
+
+| Input | Path |
+|---|---|
+| MP4/M4A/MOV (AAC, MP3 or Opus track), MP3, WAV | `src/main/import-demux.ts` reads the audio track; `src/main/lifecycle/import-decoder-stream.ts` streams packets in acknowledged batches to the hidden decoder window; WebCodecs `AudioDecoder` decodes, resamples to 16 kHz mono, 12 s chunks (`src/renderer/src/lib/import-stream-decode.ts`) |
+| Anything else (fragmented MP4, WebM, Ogg, FLAC) | Whole-file Chromium `decodeAudioData`, 500 MB decoded cap (`src/renderer/src/lib/import-audio.ts`) |
+| Codec WebCodecs refuses | Job fails: "This recording's audio format isn't supported." |
 
 **ONNX runtime / models.** `resources/ort/` (WASM runtime blobs, copied from `node_modules`, no network)
 and `resources/models/` + `resources/asr/` (Whisper + Parakeet weights, downloaded) are populated by
@@ -216,10 +206,10 @@ workspace.
 - **Heaviest coverage:** `src/shared/**` (pure logic — `routing`, `redact`, `prompts`, `providers`,
   `quick-actions`, `wrapup`, `talkstats`, `transcript-filter`, `mars`, `perception`, `silence`, `ipc`)
   and `src/main/**` (`store`, `auth`, `transcripts`, `recall`, `graphify`, `dust-oauth`,
-  `license`, `metrics`, `ffmpeg-decoder`, `import-jobs`, `import-audio`, `cli`/`cli-win`, `llm/*`,
+  `license`, `metrics`, `import-demux`, `import-jobs`, `import-audio`, `cli`/`cli-win`, `llm/*`,
   `brain/*`, `mcp/*`).
 - **Renderer coverage is thin:** only `state.test.ts`, `components/RecallView.test.ts`, and a handful of
-  `lib/` unit tests (`vad`, `keys`, `consent`, `transcript`, `import-audio`, `listen`, `entity-casing`)
+  `lib/` unit tests (`vad`, `keys`, `consent`, `transcript`, `import-audio`, `import-stream-decode`, `listen`, `entity-casing`)
   exist. Components like `Bar.tsx`, `Settings.tsx`, `Copilot.tsx`, and `App.tsx` have zero test coverage.
   `playwright` (a devDependency) is used only by `scripts/smoke-import.mjs`
   (`npm run test:smoke:import` — a single packaged-app import smoke test); there is no Playwright
@@ -255,8 +245,8 @@ Only the `v<package-version>` tag workflow publishes. It waits for both native s
 their final packaged runtime payloads, uploads them to one draft, and makes that release public only
 after the complete Mac + Windows asset set is present.
 
-Every `predist*`/`dist*`/`release*` script chains `check-ffmpeg-sidecar.mjs` and
-`check-sherpa-platform.mjs` before touching electron-builder — see §4 for what each checks.
+Every `predist*`/`dist*`/`release*` script chains `check-sherpa-platform.mjs` before touching
+electron-builder — see §4.
 
 `sherpa-onnx-node` and its per-platform packages are excluded from the `asar` via `asarUnpack` (§4);
 native addons cannot load from inside an asar.

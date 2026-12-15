@@ -14,7 +14,6 @@ import { packagerOwnedResources, readPackageRuntimeContract } from './package-co
 const METIS = join(fileURLToPath(new URL('.', import.meta.url)), '../../../../../')
 const REAL_FILES = [
   'resources/speech-pack-fixtures/en.wav',
-  'resources/ffmpeg/manifest.json',
   'resources/runtime-catalog.json',
   'resources/graphify_runner.py'
 ]

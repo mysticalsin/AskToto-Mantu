@@ -444,7 +444,6 @@ export type AuditEvent =
   // M2-0028: content-free markers from the packaged HK-M proof (main/qa-hk-m.ts), written only when
   // METIS_HK_M_SCENARIO selects a row on an isolated QA profile.
   | 'hk-m.active-inference'
-  | 'hk-m.ffmpeg-import'
   | 'hk-m.registry-write'
   // M2-0460: a row's setup threw ({ row, error: <Error class name> }, never the message), and the advertised-RAM
   // floor was lifted during an HK-M row ({ modelId, advertisedGB, requiredGB, totalmemBytes }).

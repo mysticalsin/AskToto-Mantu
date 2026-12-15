@@ -1,6 +1,7 @@
 import { AuditEventRecordSchema } from '@shared/contracts/audit-event'
 import type { AuditEventRecord } from '@shared/contracts/audit-event'
 import type { OwnerSessionRef } from '@shared/contracts/owner-session'
+import { sameFileDocument } from '../file-url'
 import type { OwnerSessionAuthority, OwnerSessionValidation } from '../lifecycle/owner-session-authority'
 
 export interface SenderAuthOptions {
@@ -180,7 +181,9 @@ export function brainReaderDenial(input: {
 
 export type DecoderSenderDenial = 'sender' | 'frame'
 
-/** The import decoder is its own top frame at the expected URL, or the invoke is refused. */
+/** The import decoder is its own top frame at the expected document, or the invoke is refused. The URL is compared
+ *  as a file path (sameFileDocument): Chromium keeps a `~` that Node writes as `%7E`, so a string compare refused every
+ *  decoded chunk from an install path with an 8.3 short name. */
 export function decoderSenderDenial(input: {
   decoderReady: boolean
   sameSender: boolean
@@ -189,6 +192,6 @@ export function decoderSenderDenial(input: {
 }): DecoderSenderDenial | null {
   if (!input.decoderReady || !input.sameSender) return 'sender'
   const frame = input.frame
-  if (!frame || frame.parent !== null || !input.expectedUrl || frame.url !== input.expectedUrl) return 'frame'
+  if (!frame || frame.parent !== null || !input.expectedUrl || !sameFileDocument(frame.url, input.expectedUrl)) return 'frame'
   return null
 }

@@ -603,16 +603,13 @@ describe('AUDIT-10 extra — XSS / import / webhook', () => {
     expect(agenda).toMatch(/safeHref\(ev\.joinUrl\)/)
   })
 
-  it('import never feeds ffmpeg until magic bytes say media, and never opens the source', () => {
+  it('import never feeds a decoder until magic bytes say media, and never opens the source', () => {
     const pick = readFileSync(join(__dirname, 'import-audio.ts'), 'utf8')
     expect(pick).toMatch(/sniffMediaFile\(pick\.path\)/)
-    const ff = readFileSync(join(__dirname, 'ffmpeg-decoder.ts'), 'utf8')
-    const startFn = ff.indexOf('export function startFfmpegDecode')
-    const endFn = ff.indexOf('\nexport ', startFn + 1)
-    const body = endFn === -1 ? ff.slice(startFn) : ff.slice(startFn, endFn)
-    expect(body).toContain('sniffMediaFile(sourcePath)')
-    expect(body).toContain('IMPORT_NOT_MEDIA')
-    expect(body.indexOf('sniffMediaFile(sourcePath)')).toBeLessThan(body.indexOf('child = spawn('))
+    const body = readFileSync(join(__dirname, 'lifecycle/import-decoder-stream.ts'), 'utf8')
+    expect(body).toContain('if (!sniffMediaFile(job.sourcePath)) throw new Error(IMPORT_NOT_MEDIA)')
+    expect(body.indexOf('sniffMediaFile(job.sourcePath)')).toBeLessThan(body.indexOf('openFileByteSource(job.sourcePath)'))
+    expect(body.indexOf('sniffMediaFile(job.sourcePath)')).toBeLessThan(body.indexOf('createReadStream(job.sourcePath'))
     const start = sliceBetween(
       'ipcMain.handle(IPC.importAudioStart',
       'ipcMain.handle(IPC.importJobsList',

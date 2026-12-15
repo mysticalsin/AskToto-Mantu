@@ -403,9 +403,9 @@ describe('MQA-081 — a wrong-monitor capture is flagged and keyed to the displa
 })
 
 describe('MQA-090 — the hidden-window decoder reaps a finished job before refusing the next one', () => {
-  it('mirrors the ffmpeg branch: a terminal job cannot block the next FIFO job with a false "already active"', () => {
+  it('a terminal job cannot block the next FIFO job with a false "already active"', () => {
     const beforeGuard = sliceBetween(
-      '  if (ffmpeg) {',
+      '  const skipThrough = decodeSkipThrough(job)',
       '  if (decoderWin && !decoderWin.isDestroyed()) throw new Error'
     )
     expect(beforeGuard).toMatch(

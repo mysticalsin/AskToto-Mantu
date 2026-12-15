@@ -2,22 +2,9 @@
 
 Public source-version reference; no release authorization, private account status or qualification claim. Preserve manifest hashes, architecture-specific native payloads, update compatibility, provenance and fail-closed gates. Missing evidence, unexplained skips or failed acceptance block qualification.
 
-## ffmpeg Sidecar Provisioning
+## Audio import decoder
 
-The tracked `resources/ffmpeg/manifest.json` and LGPL license define the reviewed binaries. CI restores binaries from the `ffmpeg-sidecar-v1` release and verifies them against the manifest; a cache hit is not a substitute for verification. All three platform assets are required. The following documents the complete seed operation for a separately authorized release operator; it is not a command to execute during development:
-
-```bash
-cp resources/ffmpeg/darwin-arm64/ffmpeg /tmp/ffmpeg-darwin-arm64
-cp resources/ffmpeg/darwin-x64/ffmpeg /tmp/ffmpeg-darwin-x64
-cp resources/ffmpeg/win32-x64/ffmpeg.exe /tmp/ffmpeg-win32-x64.exe
-gh release create ffmpeg-sidecar-v1 \
-  /tmp/ffmpeg-darwin-arm64 /tmp/ffmpeg-darwin-x64 /tmp/ffmpeg-win32-x64.exe \
-  resources/ffmpeg/manifest.json resources/ffmpeg/LICENSE.LGPL-2.1.txt \
-  --repo <owner>/<repo> --title "ffmpeg sidecar v1" \
-  --notes "Reviewed LGPL-only binaries; verify against manifest.json."
-```
-
-Do not replace missing assets with arbitrary downloaded binaries or delete the verification gate. Build macOS assets from the reviewed source using `scripts/build-ffmpeg-sidecar-mac.sh arm64` and `scripts/build-ffmpeg-sidecar-mac.sh x64` on an authorized build host. The x64 cross-build on Apple Silicon needs `nasm` and Rosetta 2 for the executable verification step. The build verifies the source hash, disables GPL/nonfree/autodetected dependencies and checks for non-system dylibs. Preserve that portability check and the packaged hash checks. See [macOS sidecar rebuild](MAC_SIDECAR_REBUILD.md).
+No decoder binary ships. Import decodes with Electron's own Chromium decoders (WebCodecs, `decodeAudioData`); see MEETINGS-FR-26 in `specs/meetings/spec.md`. Nothing to provision, pin or license-check for import.
 
 ## Managed configuration
 

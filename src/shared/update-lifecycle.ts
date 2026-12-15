@@ -38,7 +38,7 @@ export type UpdatePhase = (typeof UPDATE_PHASES)[number]
 
 export const HELPER_RESULTS = ['pass', 'integrity-only', 'fail', 'skipped', 'skipped-no-inventory'] as const
 export interface HelperVerdict {
-  /** A fixed label ('mac-helper', 'ffmpeg', 'managed-node', 'app', 'inventory'); never a path. */
+  /** A fixed label ('mac-helper', 'managed-node', 'app', 'inventory'); never a path. */
   id: string
   result: (typeof HELPER_RESULTS)[number]
   /** A reason code such as 'codesign', 'team-mismatch', 'sha-mismatch'; never a path or an identity. */

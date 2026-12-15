@@ -1,6 +1,7 @@
 import { pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { sameFileDocument } from './file-url'
+import { decoderSenderDenial } from './ipc/sender-auth'
 
 // Found by the packaged ASR gate on Windows (2026-11-12): Node's pathToFileURL encodes "~" as "%7E", Chromium keeps
 // "~". Any install or temp path with an 8.3 short name (C:\Users\LONGNA~1\...) then failed the decoder and
@@ -46,5 +47,24 @@ describe('stripQueryAndHash', () => {
     const routed = 'file:///C:/Users/DCIOAR~1/app/intelligence/index.html?x=1#/deals/acme'
     expect(sameFileDocument(stripQueryAndHash(routed), doc)).toBe(true)
     expect(stripQueryAndHash('not a url')).toBe('not a url')
+  })
+})
+
+// Found again by a local test of the packaged WebCodecs import (2026-12-15): the invoke-side decoder check
+// (decoderSenderDenial) still compared strings, so every decoded chunk was refused from a ~ install path.
+describe('decoderSenderDenial', () => {
+  const expectedUrl = pathToFileURL('C:\\Users\\DCIOAR~1\\app\\decoder.html').href
+  const top = (url: string) => ({ parent: null, url })
+
+  it('accepts the decoder frame whatever the percent-encoding of ~', () => {
+    const frame = top('file:///C:/Users/DCIOAR~1/app/decoder.html')
+    expect(decoderSenderDenial({ decoderReady: true, sameSender: true, frame, expectedUrl: 'file:///C:/Users/DCIOAR%7E1/app/decoder.html' })).toBeNull()
+    if (process.platform === 'win32') expect(decoderSenderDenial({ decoderReady: true, sameSender: true, frame, expectedUrl })).toBeNull()
+  })
+
+  it('still refuses another document or a subframe', () => {
+    const expected = 'file:///C:/Users/DCIOAR%7E1/app/decoder.html'
+    expect(decoderSenderDenial({ decoderReady: true, sameSender: true, frame: top('file:///C:/Users/DCIOAR~1/app/index.html'), expectedUrl: expected })).toBe('frame')
+    expect(decoderSenderDenial({ decoderReady: true, sameSender: true, frame: { parent: {}, url: 'file:///C:/Users/DCIOAR~1/app/decoder.html' }, expectedUrl: expected })).toBe('frame')
   })
 })

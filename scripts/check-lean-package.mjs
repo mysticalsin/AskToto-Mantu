@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { extractFile, listPackage } from '@electron/asar'
-import { access, lstat, readFile, readdir } from 'node:fs/promises'
+import { lstat, readFile, readdir } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assertMacHelperSpeechUsage } from './lib/mac-helper-privacy.mjs'
@@ -11,7 +11,6 @@ import { assertLeanSherpaRuntime } from './lib/lean-sherpa-runtime.mjs'
 import { assertMachOArchitectures } from './lib/macho-architecture.mjs'
 import { parseLeanCheckerArgs, shouldVerifyStagedPayloadBytes } from './lib/lean-checker-args.mjs'
 import { leanAppIdentity } from './lib/lean-app-identity.mjs'
-import { constants as fsConstants } from 'node:fs'
 import { packageInventoryIdentity, validatePackageInventory } from './lib/package-inventory.mjs'
 import { stageOcrAddon } from './lib/ocr-core-targets.mjs'
 import { assertRuntimeTrustPins } from './lib/runtime-trust-pins.mjs'
@@ -29,7 +28,6 @@ const {
 const resourcesRoot = resolve(resourcesArg)
 const appRoot = platform === 'darwin' ? dirname(dirname(resourcesRoot)) : dirname(resourcesRoot)
 const asarPath = join(resourcesRoot, 'app.asar')
-const HASH = /^[a-f0-9]{64}$/
 
 async function requireFile(path, label, { allowEmpty = false } = {}) {
   let stat
@@ -133,11 +131,6 @@ const managedNodeManifest = JSON.parse(await readFile(join(ROOT, 'src/shared/man
 const managedNodeSpec = managedNodeManifest.assets?.[platform === 'win32' ? 'win32-x64' : archFolder]
 if (!managedNodeSpec?.nodeRelPath) throw new Error(`No reviewed managed Node entry exists for ${platform}/${arch}`)
 const requiredResources = [
-  ['ffmpeg/manifest.json', 'FFmpeg manifest'],
-  ['ffmpeg/LICENSE.LGPL-2.1.txt', 'FFmpeg license'],
-  ['ffmpeg/LICENSE.LGPL-3.0.txt', 'FFmpeg Windows build license (LGPL-3.0)'],
-  ['ffmpeg/LICENSE.GPL-3.0.txt', 'FFmpeg Windows build license (GPL-3.0 text the LGPL-3.0 supplements)'],
-  [`ffmpeg/${archFolder}/${platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`, 'target FFmpeg decoder'],
   [`managed-node/${managedNodeFolder}/${managedNodeSpec.nodeRelPath}`, 'target managed Node runtime'],
   ['intelligence/index.html', 'Mantu Intelligence entry'],
   ['skills/caveman/SKILL.md', 'locked conversation skills'],
@@ -158,8 +151,9 @@ if (platform === 'win32') requiredResources.push(['win-ocr/metis-win-ocr.ps1', '
 for (const [relativePath, label] of requiredResources) {
   await requireFile(join(resourcesRoot, relativePath), label)
 }
-if (platform === 'darwin') {
-  await access(join(resourcesRoot, 'ffmpeg', archFolder, 'ffmpeg'), fsConstants.X_OK)
+// MEETINGS-FR-26: imports decode with Chromium's own decoders; no decoder binary ships.
+if (await lstat(join(resourcesRoot, 'ffmpeg')).then(() => true, () => false)) {
+  throw new Error('The lean package must not contain an ffmpeg directory')
 }
 for (const relativePath of [
   'operator',
@@ -184,7 +178,6 @@ for (const relativePath of [
 // not just a changed hash for files that happened to be listed.
 const inventoryPaths = new Set(inventory.coreFiles.map(({ path }) => path))
 const signedPayloads = new Set([
-  `ffmpeg/${archFolder}/${platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`,
   `managed-node/${managedNodeFolder}/${managedNodeBinary}`,
   ...(platform === 'darwin' ? ['mac-helper/metis-mac-helper'] : ['vcredist/vc_redist.x64.exe'])
 ])
@@ -331,15 +324,6 @@ if (packagedAppPackage.metisPackageProfile !== 'lean' || packagedAppPackage.vers
 }
 if (!asarEntries.includes('/node_modules/@dust-tt/client/package.json')) {
   throw new Error('The managed Dust client package is missing from app.asar')
-}
-const ffmpegManifest = await readJson(join(ROOT, 'resources/ffmpeg/manifest.json'), 'reviewed FFmpeg source manifest')
-const ffmpegRel = `${archFolder}/${platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`
-const ffmpegPin =
-  ffmpegManifest.binaries?.[`${platform}-${arch}/${platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`]?.sha256
-if (!HASH.test(ffmpegPin ?? '')) throw new Error(`No reviewed FFmpeg hash exists for ${platform}/${arch}`)
-const ffmpegBytes = await readFile(join(resourcesRoot, 'ffmpeg', ffmpegRel))
-if (createHash('sha256').update(ffmpegBytes).digest('hex') !== ffmpegPin) {
-  throw new Error(`Packaged FFmpeg bytes differ from the reviewed ${platform}/${arch} manifest entry`)
 }
 if (platform === 'darwin') {
   const infoPlistPath = join(dirname(resourcesRoot), 'Info.plist')

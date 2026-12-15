@@ -8,7 +8,6 @@
 import { join } from 'node:path'
 import { app } from 'electron'
 import { auditLog, mainLog } from './logger'
-import { bundledFfmpegPath, startFfmpegDecode } from './ffmpeg-decoder'
 import { ensureLocalRuntimeStarted } from './llm/local'
 import * as localRuntime from './llm/local-runtime'
 import { recordSidecarIntent } from './infra/process/registry'
@@ -41,7 +40,7 @@ if (QA_IDENTITY_BUILD) {
           void runHkMScenario(
             hkMScenario,
             productionHkMDeps(
-              { ensureLocalRuntimeStarted, localRuntime, bundledFfmpegPath, startFfmpegDecode, recordSidecarIntent },
+              { ensureLocalRuntimeStarted, localRuntime, recordSidecarIntent },
               (event) => auditLog(event),
               (row, error) => {
                 // The harness deletes the throwaway profile, so the audit marker is what carries the cause out.

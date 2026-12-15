@@ -38,7 +38,7 @@ export interface ImportJob {
   cursor: number
   /** 0 while a streaming decoder is still discovering the recording length. */
   totalChunks: number
-  /** Decoder-reported transcription progress. Kept separate from totalChunks because FFmpeg may learn the
+  /** Decoder-reported transcription progress. Kept separate from totalChunks because a streaming decoder may learn the
    * exact duration only after it has started streaming PCM. This value is monotonic and capped at 99 until
    * the import reaches its terminal done state. */
   progressPct?: number

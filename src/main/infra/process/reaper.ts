@@ -410,7 +410,7 @@ function psCandidateFilter(pids?: readonly number[]): (exe: string) => boolean {
 }
 
 /** Executable names of the sidecars Métis spawns; a full `ps` listing resolves realpaths only for these. */
-const OWNED_PROCESS_NAMES = new Set(['llama-server', 'fm-serve', 'ffmpeg', 'metis-mac-helper'])
+const OWNED_PROCESS_NAMES = new Set(['llama-server', 'fm-serve', 'metis-mac-helper'])
 /** Candidate lines resolved between yields, so a long listing never holds the main loop in one task. */
 const PS_YIELD_EVERY = 50
 
