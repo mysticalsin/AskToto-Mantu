@@ -1,12 +1,30 @@
 //! Windows.Media.Ocr. One language pack, the user's profile languages. No model download.
 
+use std::sync::Once;
+
 use crate::vision::Line;
+
+#[link(name = "runtimeobject")]
+extern "system" {
+    fn RoInitialize(init_type: i32) -> i32;
+}
+
+/// Ensure the dedicated `metis-ocr` worker thread has initialized the WinRT MTA before calling
+/// `Windows.Media.Ocr` APIs. `RO_INIT_MULTITHREADED = 1`; S_OK, S_FALSE, and RPC_E_CHANGED_MODE
+/// are all safe outcomes on a thread that already joined an apartment.
+fn ensure_winrt_mta() {
+    static INIT: Once = Once::new();
+    INIT.call_once(|| unsafe {
+        let _ = RoInitialize(1);
+    });
+}
 
 pub fn recognize(bgra: &[u8], width: u32, height: u32) -> Result<Vec<Line>, &'static str> {
     let need = (width as usize).saturating_mul(height as usize).saturating_mul(4);
     if bgra.len() < need || width == 0 || height == 0 {
         return Err("bad-buffer");
     }
+    ensure_winrt_mta();
     let engine = windows::Media::Ocr::OcrEngine::TryCreateFromUserProfileLanguages().map_err(|_| "vision-failed")?;
     let writer = windows::Storage::Streams::DataWriter::new().map_err(|_| "vision-failed")?;
     writer.WriteBytes(bgra).map_err(|_| "vision-failed")?;

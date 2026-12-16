@@ -138,9 +138,7 @@ export function streamOpenAI(opts: StreamOptions): StreamHandle {
     // A synchronous onError re-enters attempt()/failover in index.ts and its streams.set would be
     // clobbered by this dummy handle, leaving Cancel/quit unable to abort the real fallback stream.
     queueMicrotask(() =>
-      opts.handlers.onError(
-        `No endpoint URL set for ${PROVIDERS[opts.providerId].label}. Open Settings and add one.`
-      )
+      opts.handlers.onError(`No endpoint URL set for ${PROVIDERS[opts.providerId].label}. Open Settings and add one.`)
     )
     return { abort: () => {} }
   }
@@ -267,10 +265,12 @@ export function streamOpenAI(opts: StreamOptions): StreamHandle {
           finishReason = choice.finish_reason
         }
       }
-      const mapped = includePromptCache ? mapOpenAIUsage(usage) : unsupportedCacheUsage(
-        (usage as { prompt_tokens?: number } | undefined)?.prompt_tokens,
-        (usage as { completion_tokens?: number } | undefined)?.completion_tokens
-      )
+      const mapped = includePromptCache
+        ? mapOpenAIUsage(usage)
+        : unsupportedCacheUsage(
+            (usage as { prompt_tokens?: number } | undefined)?.prompt_tokens,
+            (usage as { completion_tokens?: number } | undefined)?.completion_tokens
+          )
       return {
         usage: mapped,
         sawReasoning,

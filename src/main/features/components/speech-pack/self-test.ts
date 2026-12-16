@@ -101,7 +101,8 @@ function parseFixturePcm(bytes: Buffer): ArrayBuffer {
   if (dataBytes === 0 || dataBytes % frameBytes !== 0)
     throw new Error('The pinned self-test fixture has invalid audio data.')
   const frames = dataBytes / frameBytes
-  if (frames > MAX_FIXTURE_SAMPLES * Math.max(1, sampleRate / HOST_SAMPLE_RATE)) throw new Error('The pinned self-test fixture exceeds the recognition bound.')
+  if (frames > MAX_FIXTURE_SAMPLES * Math.max(1, sampleRate / HOST_SAMPLE_RATE))
+    throw new Error('The pinned self-test fixture exceeds the recognition bound.')
   const samples = new Float32Array(frames)
   for (let frame = 0; frame < frames; frame++) {
     let sum = 0

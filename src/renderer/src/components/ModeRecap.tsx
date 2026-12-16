@@ -222,7 +222,9 @@ function ActionItemsSectionCard({ heading, body }: { heading: string; body: stri
                 : 'border-[var(--color-hair)] bg-white/[0.06] text-[color:var(--color-ink-2)]'
           ].join(' ')}
         >
-          {doneCount > 0 ? `${doneCount}/${items.length} done` : `${items.length} ${items.length === 1 ? 'action' : 'actions'}`}
+          {doneCount > 0
+            ? `${doneCount}/${items.length} done`
+            : `${items.length} ${items.length === 1 ? 'action' : 'actions'}`}
         </span>
       </div>
 
@@ -328,11 +330,7 @@ function TagsSectionCard({
   }
 
   return (
-    <section
-      className="glass-strong rounded-[14px] px-3.5 py-2.5"
-      data-recap-section="tags"
-      data-no-dblclick-edit=""
-    >
+    <section className="glass-strong rounded-[14px] px-3.5 py-2.5" data-recap-section="tags" data-no-dblclick-edit="">
       <p className="m-0 text-[11px] font-semibold uppercase tracking-[0.08em] text-[color:var(--color-accent-2)]">
         {heading}
       </p>

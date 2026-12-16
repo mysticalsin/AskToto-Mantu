@@ -3,7 +3,10 @@ import type { TranscriptLine } from './ipc'
 import { reviewSpeakerLabel } from './speaker-summary'
 
 const line = (speaker: TranscriptLine['speaker'], name?: string): TranscriptLine => ({
-  speaker, name, text: 'Synthetic speech.', t: 0
+  speaker,
+  name,
+  text: 'Synthetic speech.',
+  t: 0
 })
 
 describe('MQA-312 truthful Review speaker labels', () => {
@@ -16,9 +19,13 @@ describe('MQA-312 truthful Review speaker labels', () => {
   })
 
   it('normalizes display-name whitespace, case and Unicode without duplicating identities across channels', () => {
-    expect(reviewSpeakerLabel([
-      line('unknown', '  Cahê  Silva '), line('them', 'CAHE\u0302\tSILVA'), line('you', 'Cahê Silva')
-    ])).toBe('1 speaker')
+    expect(
+      reviewSpeakerLabel([
+        line('unknown', '  Cahê  Silva '),
+        line('them', 'CAHE\u0302\tSILVA'),
+        line('you', 'Cahê Silva')
+      ])
+    ).toBe('1 speaker')
   })
 
   it('does not invent an identified headcount for unnamed mixed imports', () => {
@@ -68,9 +75,9 @@ describe('MQA-312 truthful Review speaker labels', () => {
         line('them', 'Speaker separation unavailable')
       ])
     ).toBe('Speaker separation unavailable')
-    expect(
-      reviewSpeakerLabel([line('you', 'Tony'), line('them', 'Speaker separation is warming up')])
-    ).toBe('Speaker separation is warming up')
+    expect(reviewSpeakerLabel([line('you', 'Tony'), line('them', 'Speaker separation is warming up')])).toBe(
+      'Speaker separation is warming up'
+    )
     expect(
       reviewSpeakerLabel([
         line('them', 'Speaker separation is warming up'),
@@ -94,18 +101,41 @@ describe('MQA-312 truthful Review speaker labels', () => {
   })
 
   it('ignores empty and provisional transcript placeholders', () => {
-    expect(reviewSpeakerLabel([
-      { ...line('them', 'Alice'), provisional: true }, { ...line('you'), text: '   ' }
-    ])).toBe('Speakers not yet identified')
+    expect(
+      reviewSpeakerLabel([
+        { ...line('them', 'Alice'), provisional: true },
+        { ...line('you'), text: '   ' }
+      ])
+    ).toBe('Speakers not yet identified')
     expect(reviewSpeakerLabel([])).toBe('Speakers not yet identified')
   })
 
   it('filters phantom 1-word anonymous clusters on multi-turn meetings so 4 speakers never inflate to 16', () => {
     const turns: TranscriptLine[] = [
-      ...Array.from({ length: 6 }, () => ({ speaker: 'you' as const, name: 'Tony', text: 'Let us review the Mexico rollout plan.', t: 0 })),
-      ...Array.from({ length: 6 }, () => ({ speaker: 'them' as const, name: 'Speaker 1', text: 'Copel is ready for February production.', t: 0 })),
-      ...Array.from({ length: 5 }, () => ({ speaker: 'them' as const, name: 'Speaker 2', text: 'We should also size the Apple AI pilot.', t: 0 })),
-      ...Array.from({ length: 4 }, () => ({ speaker: 'them' as const, name: 'Speaker 3', text: 'Agreed on the hardware scope.', t: 0 })),
+      ...Array.from({ length: 6 }, () => ({
+        speaker: 'you' as const,
+        name: 'Tony',
+        text: 'Let us review the Mexico rollout plan.',
+        t: 0
+      })),
+      ...Array.from({ length: 6 }, () => ({
+        speaker: 'them' as const,
+        name: 'Speaker 1',
+        text: 'Copel is ready for February production.',
+        t: 0
+      })),
+      ...Array.from({ length: 5 }, () => ({
+        speaker: 'them' as const,
+        name: 'Speaker 2',
+        text: 'We should also size the Apple AI pilot.',
+        t: 0
+      })),
+      ...Array.from({ length: 4 }, () => ({
+        speaker: 'them' as const,
+        name: 'Speaker 3',
+        text: 'Agreed on the hardware scope.',
+        t: 0
+      })),
       // 12 phantom 1-word crosstalk hiccups from streaming diarization
       ...Array.from({ length: 12 }, (_, i) => ({
         speaker: 'them' as const,

@@ -1648,12 +1648,13 @@ describe('live audio transport identity', () => {
     await start(engine, 123)
     worklets.at(-1)!.emit({ audio: Float32Array.from([0.2]), partial: false })
     await settle()
-    expect(feed).toHaveBeenLastCalledWith(expect.any(Float32Array), 'them', 123, false)
+    const expectedTail = engine === 'apple' ? [false, 'English'] : [false]
+    expect(feed).toHaveBeenLastCalledWith(expect.any(Float32Array), 'them', 123, ...expectedTail)
     expect(render(engine).text()).toBe('THEM: Identity-bound speech.')
     await start(engine)
     worklets.at(-1)!.emit({ audio: Float32Array.from([0.3]), partial: false })
     await settle()
-    expect(feed).toHaveBeenLastCalledWith(expect.any(Float32Array), 'them', undefined, false)
+    expect(feed).toHaveBeenLastCalledWith(expect.any(Float32Array), 'them', undefined, ...expectedTail)
   })
 
   it('an old worklet callback cannot enqueue its audio under a newer owner', async () => {

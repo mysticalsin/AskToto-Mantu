@@ -12,13 +12,10 @@ import {
   CloudSpeechStartResultSchema,
   CloudSpeechStatusRequestSchema,
   CloudSpeechStatusResultSchema,
-  type CloudSpeechEngine} from '@shared/cloud-speech'
+  type CloudSpeechEngine
+} from '@shared/cloud-speech'
 import { sttResolvedIdentity } from '@shared/contracts/stt-provider'
-import {
-  SpeechBrokerClient,
-  type SpeechBrokerClientOptions,
-  type SpeechTrack
-} from '../cloud-stt/broker-client'
+import { SpeechBrokerClient, type SpeechBrokerClientOptions, type SpeechTrack } from '../cloud-stt/broker-client'
 import { RelaySpeechSession, type RelaySpeechSessionOptions, type RelayTrackClosure } from '../cloud-stt/relay-session'
 import { CLOUD_SPEECH_CAPTURE_MAX_MS, MainSpeechCaptureSession } from '../cloud-stt/capture-session'
 import { scheduleTimeout } from '../infra/scheduler/timers'

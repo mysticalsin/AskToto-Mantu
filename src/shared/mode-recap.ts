@@ -16,7 +16,11 @@ export interface RecapSectionDef {
 
 export const MODE_RECAP_LAYOUTS: Record<BuiltinMode, readonly RecapSectionDef[]> = {
   general: [
-    { id: 'title', heading: 'Title', instruction: '2 to 4 words naming what was actually discussed, no generic words like "meeting" or "call".' },
+    {
+      id: 'title',
+      heading: 'Title',
+      instruction: '2 to 4 words naming what was actually discussed, no generic words like "meeting" or "call".'
+    },
     { id: 'tags', heading: 'Tags', instruction: '3 to 5 short topic tags (1-2 words each) as a comma-separated line.' },
     { id: 'overview', heading: 'Overview', instruction: '2 to 3 sentences on what the meeting was and the outcome.' },
     { id: 'topics', heading: 'Topics', instruction: 'the discussion in order, as a tight bulleted timeline.' },
@@ -37,21 +41,41 @@ export const MODE_RECAP_LAYOUTS: Record<BuiltinMode, readonly RecapSectionDef[]>
   ],
   meeting: [
     { id: 'outcome', heading: 'Outcome', instruction: '2 to 3 sentences on where the meeting landed.' },
-    { id: 'decisions', heading: 'Decisions', instruction: 'each decision, who owns the follow-through, and the deadline when the transcript states one.' },
+    {
+      id: 'decisions',
+      heading: 'Decisions',
+      instruction: 'each decision, who owns the follow-through, and the deadline when the transcript states one.'
+    },
     {
       id: 'action-items',
       heading: 'Action items',
       instruction:
         'concrete follow-ups starting with an action verb and specific deliverable, formatted as "- [Deliverable] | Owner: [Name] | Due: [Date]" (omit Owner or Due whenever not stated; never invent an owner or date).'
     },
-    { id: 'open-questions', heading: 'Open questions', instruction: 'what was left unresolved, and what it is waiting on if stated.' },
+    {
+      id: 'open-questions',
+      heading: 'Open questions',
+      instruction: 'what was left unresolved, and what it is waiting on if stated.'
+    },
     { id: 'key-numbers', heading: 'Key numbers', instruction: 'every number, date, and commitment exactly as said.' }
   ],
   sales: [
-    { id: 'deal-snapshot', heading: 'Deal snapshot', instruction: 'account, stage, and where the deal stands after this call, from the transcript only.' },
-    { id: 'buying-signals', heading: 'Buying signals', instruction: 'interest, urgency, budget, or authority that was actually voiced.' },
+    {
+      id: 'deal-snapshot',
+      heading: 'Deal snapshot',
+      instruction: 'account, stage, and where the deal stands after this call, from the transcript only.'
+    },
+    {
+      id: 'buying-signals',
+      heading: 'Buying signals',
+      instruction: 'interest, urgency, budget, or authority that was actually voiced.'
+    },
     { id: 'objections', heading: 'Objections', instruction: 'each objection and how it was answered.' },
-    { id: 'seller-must-know', heading: 'What the seller must know', instruction: 'the facts a seller has to walk away holding: pricing, timeline, competitors, blockers.' },
+    {
+      id: 'seller-must-know',
+      heading: 'What the seller must know',
+      instruction: 'the facts a seller has to walk away holding: pricing, timeline, competitors, blockers.'
+    },
     {
       id: 'next-steps',
       heading: 'Next steps',
@@ -69,10 +93,18 @@ export const MODE_RECAP_LAYOUTS: Record<BuiltinMode, readonly RecapSectionDef[]>
         'each substantive question and the concrete substance of the answer (including examples or metrics), formatted as "- Q: [question] | A: [direct answer]".'
     },
     { id: 'examples', heading: 'Examples given', instruction: 'concrete stories or metrics the candidate used.' },
-    { id: 'next-rounds', heading: 'Next rounds', instruction: 'commitments about next steps, timelines, or follow-ups, only if said.' }
+    {
+      id: 'next-rounds',
+      heading: 'Next rounds',
+      instruction: 'commitments about next steps, timelines, or follow-ups, only if said.'
+    }
   ],
   'cold-call': [
-    { id: 'how-it-went', heading: 'How the call went', instruction: 'whether it reached the target, how the opener landed, interest versus polite brush-off.' },
+    {
+      id: 'how-it-went',
+      heading: 'How the call went',
+      instruction: 'whether it reached the target, how the opener landed, interest versus polite brush-off.'
+    },
     { id: 'objections', heading: 'Objections', instruction: 'every objection and how it was met.' },
     { id: 'qualifying', heading: 'Qualifying facts', instruction: 'facts learned about the prospect.' },
     { id: 'commitment', heading: 'Commitment', instruction: 'any commitment made, with a date when one was given.' }

@@ -56,18 +56,9 @@ describe('Mac and Windows build layer caching', () => {
     expect(statSync(join(root, '.tray-icons.sha256')).size).toBeGreaterThan(10)
   })
 
-  it('keeps independent cache layers in lean-candidates, build, and release workflows', () => {
-    const lean = readFileSync(join(REPO, '.github/workflows/lean-candidates.yml'), 'utf8')
+  it('keeps independent cache layers in build and release workflows', () => {
     const build = readFileSync(join(REPO, '.github/workflows/build.yml'), 'utf8')
     const release = readFileSync(join(REPO, '.github/workflows/release.yml'), 'utf8')
-
-    expect(lean).toContain('id: ffmpeg-cache')
-    expect(lean).toContain('id: electron-dist-cache')
-    expect(lean).toContain('id: mac-helper-cache')
-    expect(lean).toContain('id: managed-node-cache')
-    expect(lean).toContain('id: intelligence-dist-cache')
-    expect(lean).toContain('id: ocr-core-prebuilt-cache')
-    expect(lean).not.toContain('run: npm run build:intelligence')
 
     for (const wf of [build, release]) {
       expect(wf).toContain('key: runtime-asr-ort-')

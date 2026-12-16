@@ -59,11 +59,7 @@ import {
 } from './speaker-segmentation-ensure'
 import { registerVoiceprintCache } from './speaker-id-cache'
 import { SPEAKER_SAMPLE_RATE, type SpeakerEmbeddingOwner } from './speaker-embedding-protocol'
-import {
-  refineDiarizationWithVBx,
-  type VBxClusteringOptions,
-  type VBxRefinedResult
-} from './speaker-vbx'
+import { refineDiarizationWithVBx, type VBxClusteringOptions, type VBxRefinedResult } from './speaker-vbx'
 import { isReservedSpeakerName } from '@shared/speaker-names'
 import { isAnonymousSpeakerName } from '@shared/speaker-screen-names'
 import { createSpeakerClusterer, cosineSimilarity, meanEmbedding, type SpeakerClusterer } from './speaker-cluster'
@@ -77,7 +73,10 @@ import {
   teamsRosterCandidates
 } from './features/speaker-attribution/roster-session'
 import { noteLiveCluster, resetScreenSpeakers, screenSpeakerName } from './features/speaker-from-screen'
-import { mergeRosterWithActiveAttendees, resolveSingleAttendeeForLiveCluster } from './features/speaker-attribution/active-meeting-state'
+import {
+  mergeRosterWithActiveAttendees,
+  resolveSingleAttendeeForLiveCluster
+} from './features/speaker-attribution/active-meeting-state'
 
 /** Minimum cosine similarity for an enrolled-profile match. Deliberately above the session-cluster
  *  threshold (0.5): claiming "this is Jane" needs more evidence than "same unnamed voice as before". */
@@ -154,10 +153,7 @@ export interface SpeakerIdDeps {
   /** Injected extractor factory (tests). Default builds a lazy facade over the isolated native child. */
   createExtractor?: () => EmbeddingExtractor | null
   /** Injected offline PyAnnote diarizer (tests). Default runs inside the isolated native utility process. */
-  diarizeSegments?: (
-    samples: Float32Array,
-    owner: SpeakerEmbeddingOwner
-  ) => Promise<DiarizedSpeakerSegment[] | null>
+  diarizeSegments?: (samples: Float32Array, owner: SpeakerEmbeddingOwner) => Promise<DiarizedSpeakerSegment[] | null>
   /** Injected path of the LEGACY clear-JSON store (tests). The sealed store sits beside it as voiceprints.bin. */
   storePath?: () => string
   /** At-rest cipher for the voiceprint store (tests). Default: the app's file-key AES-GCM (secrets.ts), the same
@@ -483,10 +479,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
 
   const clearSessionState = (session: SpeakerSessionState): void => {
     clearTeamsRosterBindings(session.id)
-    if (
-      isLiveRosterSessionId(session.id) &&
-      (session.id === LIVE_ROSTER_SESSION || !hasOtherLiveSession(session.id))
-    ) {
+    if (isLiveRosterSessionId(session.id) && (session.id === LIVE_ROSTER_SESSION || !hasOtherLiveSession(session.id))) {
       resetScreenSpeakers()
     }
     session.operatorBuffer = []
@@ -536,10 +529,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     // Scale centroid mutation weight for realistic audio turns (short < 1s interjections dampen EMA drift;
     // tiny synthetic test buffers < 0.25s keep full weight for unit-test parity).
     const durSec = samples.length / SPEAKER_SAMPLE_RATE
-    const qualityWeight =
-      samples.length >= SPEAKER_SAMPLE_RATE * 0.25
-        ? Math.max(0.25, Math.min(1, durSec / 2.0))
-        : 1
+    const qualityWeight = samples.length >= SPEAKER_SAMPLE_RATE * 0.25 ? Math.max(0.25, Math.min(1, durSec / 2.0)) : 1
     const assigned = session.clusterer.assign(embedding, { weight: qualityWeight })
     if (assigned.uncertain) {
       return { name: assigned.label, source: 'cluster', similarity: assigned.similarity }
@@ -558,9 +548,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     const realScreen = screen && !isAnonymousSpeakerName(screen) ? screen : null
     const realRoster = rosterDisplay !== stable && !isAnonymousSpeakerName(rosterDisplay) ? rosterDisplay : null
     const oneOnOne =
-      live && !realScreen && !realRoster
-        ? resolveSingleAttendeeForLiveCluster(stable, session.clusterer.size())
-        : null
+      live && !realScreen && !realRoster ? resolveSingleAttendeeForLiveCluster(stable, session.clusterer.size()) : null
     const display = realScreen ?? realRoster ?? oneOnOne ?? screen ?? rosterDisplay
     return {
       name: stable,
@@ -671,7 +659,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
         if (!raw || epoch !== policyEpoch) return null
         const refined = refineDiarizationWithVBx(raw, opts?.vbx)
         // Filter any speaker cluster whose centroid matches the operator's own voiceprint (echo bleed).
-        const session = opts?.sessionKey ? sessions.get(opts.sessionKey) ?? legacySession : legacySession
+        const session = opts?.sessionKey ? (sessions.get(opts.sessionKey) ?? legacySession) : legacySession
         const opCentroid = operatorCentroid(session)
         if (!opCentroid) return refined
         const echoLabels = new Set<string>()

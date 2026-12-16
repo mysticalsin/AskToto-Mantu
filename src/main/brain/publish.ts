@@ -23,12 +23,7 @@ import {
   type LedgerCommitment
 } from '@shared/brain'
 import { hasMeetingFlag, parse, readMeetingFields } from '../features/meetings/meeting-document'
-import {
-  resolveMeetingsFolder,
-  decodeSavedMeetingAsync,
-  writeSaved,
-  parseRecapMarkdown
-} from '../transcripts'
+import { resolveMeetingsFolder, decodeSavedMeetingAsync, writeSaved, parseRecapMarkdown } from '../transcripts'
 import {
   listEntities,
   readPerson,

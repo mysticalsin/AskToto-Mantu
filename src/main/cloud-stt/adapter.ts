@@ -79,8 +79,7 @@ export type CloudSttNormalizeResult = {
   finished: boolean
 }
 
-export const CLOUD_STT_UNCONFIGURED =
-  'Cloud STT is not configured. Set Cloudflare Nova-3 for this managed profile.'
+export const CLOUD_STT_UNCONFIGURED = 'Cloud STT is not configured. Set Cloudflare Nova-3 for this managed profile.'
 
 export class CloudSttError extends Error {
   readonly code: string
@@ -116,9 +115,7 @@ function segmentId(scope: CloudSttScope, messageSequence: string | number, index
  * Start gate for Listen under a managed profile. Returns ok when cloud STT may proceed,
  * or an honest error (never silently boots Whisper/Parakeet).
  */
-export function planCloudSttSession(
-  config: CloudSttSessionConfig
-):
+export function planCloudSttSession(config: CloudSttSessionConfig):
   | {
       ok: true
       provider: CloudSttProviderId
@@ -161,7 +158,6 @@ export function allowLocalSttFallback(
   return { allowed: true }
 }
 
-
 /**
  * Gateway WebSocket URL builder for Nova-3 via Cloudflare AI Gateway.
  * Credentials are NOT embedded — caller supplies account/gateway ids from trusted config.
@@ -195,8 +191,7 @@ export function buildNova3GatewayWsUrl(opts: {
   const diarize = opts.diarize !== false
   const resolved = resolveNova3LanguageQueryPinned(opts.asrLanguage, opts.pinnedLang)
   const language = (opts.language ?? resolved.language).trim() || 'multi'
-  const detectLanguage =
-    opts.detectLanguage != null ? opts.detectLanguage : resolved.detect_language
+  const detectLanguage = opts.detectLanguage != null ? opts.detectLanguage : resolved.detect_language
   const q = new URLSearchParams({
     model: CLOUDFLARE_NOVA3_MODEL,
     encoding,
@@ -220,8 +215,7 @@ export function normalizeCloudSttTokens(
 ): CloudSttNormalizeResult {
   const finals: CloudSttFinalSegment[] = []
   const partial: string[] = []
-  let group: { cluster: string; language: string; startMs: number; endMs: number; text: string } | null =
-    null
+  let group: { cluster: string; language: string; startMs: number; endMs: number; text: string } | null = null
   const flush = (): void => {
     if (!group) return
     if (group.text.trim()) {
@@ -258,7 +252,6 @@ export function normalizeCloudSttTokens(
   return { finals, interimText: partial.join(''), finished: false }
 }
 
-
 type Nova3Word = {
   word?: unknown
   punctuated_word?: unknown
@@ -294,12 +287,7 @@ function smoothNova3WordClusters(tokens: CloudSttWord[]): CloudSttWord[] {
     const prev = runs[r - 1]
     const next = runs[r + 1]
     const len = cur.end - cur.start + 1
-    if (
-      len <= 2 &&
-      prev.cluster !== 'unknown' &&
-      prev.cluster === next.cluster &&
-      cur.cluster !== prev.cluster
-    ) {
+    if (len <= 2 && prev.cluster !== 'unknown' && prev.cluster === next.cluster && cur.cluster !== prev.cluster) {
       for (let i = cur.start; i <= cur.end; i++) out[i].cluster = prev.cluster
     }
   }
@@ -386,7 +374,10 @@ export function normalizeNova3ResultsMessage(
   if (!isFinal) {
     return {
       finals: [],
-      interimText: tokens.map((t) => t.text).join('').trimEnd(),
+      interimText: tokens
+        .map((t) => t.text)
+        .join('')
+        .trimEnd(),
       finished: false
     }
   }

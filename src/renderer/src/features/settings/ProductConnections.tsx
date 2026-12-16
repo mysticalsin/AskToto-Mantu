@@ -67,7 +67,11 @@ export function McpConnectionCard({
   const shownUrl = lockedEndpoint || conn?.endpointUrl || ''
 
   const extraHeaders = (): Record<string, string> =>
-    Object.fromEntries(Object.entries(extraValues).filter(([, v]) => v.trim()).map(([k, v]) => [k, v.trim()]))
+    Object.fromEntries(
+      Object.entries(extraValues)
+        .filter(([, v]) => v.trim())
+        .map(([k, v]) => [k, v.trim()])
+    )
 
   const testConnection = async (): Promise<void> => {
     if (held.current) return
@@ -159,7 +163,8 @@ export function McpConnectionCard({
         // Keep the panel open so the error strip below is on screen. The connection is off either way,
         // but the surviving key file needs a manual cleanup the user can only do if they are told.
         setTestState({
-          phase: 'error', error: r.error ? errorText(r.error, MCP_DISCONNECT_KEY) : MCP_DISCONNECT_KEY,
+          phase: 'error',
+          error: r.error ? errorText(r.error, MCP_DISCONNECT_KEY) : MCP_DISCONNECT_KEY,
           tools: null
         })
         setOpen(true)
@@ -176,7 +181,9 @@ export function McpConnectionCard({
       aria-busy={cardBusy}
       className={[
         'flex flex-col gap-2 rounded-[10px] border p-3',
-        connected ? 'border-[var(--cl-primary)] bg-[var(--cl-primary-soft)]/40' : 'border-[var(--cl-border)] bg-white/[0.02]'
+        connected
+          ? 'border-[var(--cl-primary)] bg-[var(--cl-primary-soft)]/40'
+          : 'border-[var(--cl-border)] bg-white/[0.02]'
       ].join(' ')}
     >
       <div className="flex items-center justify-between gap-2">
@@ -209,7 +216,9 @@ export function McpConnectionCard({
               // A same-tick click lands before disabled is painted. The lock is what ignores it.
               if (held.current) return
               setEndpointUrl(conn?.endpointUrl || '')
-              setExtraValues(Object.fromEntries((extraFields ?? []).map((f) => [f.key, conn?.extraHeaders?.[f.key] || ''])))
+              setExtraValues(
+                Object.fromEntries((extraFields ?? []).map((f) => [f.key, conn?.extraHeaders?.[f.key] || '']))
+              )
               setOpen(true)
             }}
             disabled={testState.phase === 'disconnecting'}
@@ -234,21 +243,21 @@ export function McpConnectionCard({
       ) : (
         <div className="flex flex-col gap-2">
           {lockedEndpoint ? null : (
-          <div className="flex flex-col gap-1">
-            <label htmlFor={endpointId} className="text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
-              MCP endpoint URL
-            </label>
-            <input
-              id={endpointId}
-              value={endpointUrl}
-              onChange={(e) => {
-                setEndpointUrl(e.target.value)
-                dropInFlightTest()
-              }}
-              placeholder={endpointPlaceholder}
-              className={'w-full ' + ctl}
-            />
-          </div>
+            <div className="flex flex-col gap-1">
+              <label htmlFor={endpointId} className="text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
+                MCP endpoint URL
+              </label>
+              <input
+                id={endpointId}
+                value={endpointUrl}
+                onChange={(e) => {
+                  setEndpointUrl(e.target.value)
+                  dropInFlightTest()
+                }}
+                placeholder={endpointPlaceholder}
+                className={'w-full ' + ctl}
+              />
+            </div>
           )}
           <div className="flex flex-col gap-1">
             <label htmlFor={keyId} className="text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
@@ -340,8 +349,8 @@ export function McpConnectionCard({
           </div>
           <span className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
             Request only the <code className="rounded bg-white/[0.08] px-1">mcp + write</code> scope. This is a
-            push-only integration. The endpoint depends on where your {defaultLabel} backend runs; there's no
-            default beyond the placeholder shown above.
+            push-only integration. The endpoint depends on where your {defaultLabel} backend runs; there's no default
+            beyond the placeholder shown above.
           </span>
         </div>
       )}
@@ -357,7 +366,6 @@ const secondaryBtnStyle =
   'no-drag cl-focus flex items-center gap-1.5 rounded-[8px] border border-[var(--cl-input)] bg-white/[0.04] px-3 py-1.5 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.08] disabled:opacity-50'
 export const activePillStyle =
   'flex shrink-0 items-center gap-1 rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)]'
-
 
 export const OPERATOR_ENTITLEMENT_LABELS: Record<string, string> = {
   ask: 'Ask',

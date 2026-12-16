@@ -154,22 +154,26 @@ describe('deriveIslandAnswer', () => {
   const live = answer({ text: 'Done', streaming: false, error: null })
 
   it('matches the inline island for demo, streaming, complete, error, and empty states', () => {
-    expect(deriveIslandAnswer({
-      demo: 'answer',
-      view: 'answer',
-      suggestAnswer: suggest,
-      capturing: false,
-      askAnswer: live,
-      captureError: null
-    })).toEqual({ text: DEMO_ANSWER, streaming: false, error: null })
-    expect(deriveIslandAnswer({
-      demo: 'copilot',
-      view: 'answer',
-      suggestAnswer: suggest,
-      capturing: false,
-      askAnswer: live,
-      captureError: null
-    })).toEqual({ text: DEMO_SUG, streaming: false, error: null })
+    expect(
+      deriveIslandAnswer({
+        demo: 'answer',
+        view: 'answer',
+        suggestAnswer: suggest,
+        capturing: false,
+        askAnswer: live,
+        captureError: null
+      })
+    ).toEqual({ text: DEMO_ANSWER, streaming: false, error: null })
+    expect(
+      deriveIslandAnswer({
+        demo: 'copilot',
+        view: 'answer',
+        suggestAnswer: suggest,
+        capturing: false,
+        askAnswer: live,
+        captureError: null
+      })
+    ).toEqual({ text: DEMO_SUG, streaming: false, error: null })
     const copilot = deriveIslandAnswer({
       demo: null,
       view: 'copilot',
@@ -179,45 +183,55 @@ describe('deriveIslandAnswer', () => {
       captureError: 'x'
     })
     expect(copilot).toBe(suggest)
-    expect(deriveIslandAnswer({
-      demo: null,
-      view: 'answer',
-      suggestAnswer: suggest,
-      capturing: true,
-      askAnswer: live,
-      captureError: 'busy'
-    })).toEqual({ text: '', streaming: true, error: null })
-    expect(deriveIslandAnswer({
-      demo: null,
-      view: 'answer',
-      suggestAnswer: null,
-      capturing: false,
-      askAnswer: live,
-      captureError: 'soft'
-    })).toEqual({ text: 'Done', streaming: false, error: 'soft' })
-    expect(deriveIslandAnswer({
-      demo: null,
-      view: 'answer',
-      suggestAnswer: null,
-      capturing: false,
-      askAnswer: answer({ error: 'hard' }),
-      captureError: 'soft'
-    })?.error).toBe('hard')
-    expect(deriveIslandAnswer({
-      demo: null,
-      view: 'answer',
-      suggestAnswer: null,
-      capturing: false,
-      askAnswer: null,
-      captureError: 'missed'
-    })).toEqual({ text: '', streaming: false, error: 'missed' })
-    expect(deriveIslandAnswer({
-      demo: null,
-      view: 'answer',
-      suggestAnswer: null,
-      capturing: false,
-      askAnswer: null,
-      captureError: null
-    })).toBeNull()
+    expect(
+      deriveIslandAnswer({
+        demo: null,
+        view: 'answer',
+        suggestAnswer: suggest,
+        capturing: true,
+        askAnswer: live,
+        captureError: 'busy'
+      })
+    ).toEqual({ text: '', streaming: true, error: null })
+    expect(
+      deriveIslandAnswer({
+        demo: null,
+        view: 'answer',
+        suggestAnswer: null,
+        capturing: false,
+        askAnswer: live,
+        captureError: 'soft'
+      })
+    ).toEqual({ text: 'Done', streaming: false, error: 'soft' })
+    expect(
+      deriveIslandAnswer({
+        demo: null,
+        view: 'answer',
+        suggestAnswer: null,
+        capturing: false,
+        askAnswer: answer({ error: 'hard' }),
+        captureError: 'soft'
+      })?.error
+    ).toBe('hard')
+    expect(
+      deriveIslandAnswer({
+        demo: null,
+        view: 'answer',
+        suggestAnswer: null,
+        capturing: false,
+        askAnswer: null,
+        captureError: 'missed'
+      })
+    ).toEqual({ text: '', streaming: false, error: 'missed' })
+    expect(
+      deriveIslandAnswer({
+        demo: null,
+        view: 'answer',
+        suggestAnswer: null,
+        capturing: false,
+        askAnswer: null,
+        captureError: null
+      })
+    ).toBeNull()
   })
 })

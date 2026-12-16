@@ -8,8 +8,15 @@ const render = (markdown: string, mode = 'meeting') =>
   renderToStaticMarkup(<ModeRecapView mode={mode} sections={modeRecapSections(markdown, mode)} />)
 
 describe('MQA-325 mode lookup rendering', () => {
-  it.each(['__proto__', 'constructor', 'toString'])('renders inherited property mode %s with the custom-mode fallback', (mode) => {
-    const html = render('## Overview\nThe pilot launches Friday.\n## Action items\nDeliver the proposal by Tuesday — Alex.', mode)
+  it.each([
+    '__proto__',
+    'constructor',
+    'toString'
+  ])('renders inherited property mode %s with the custom-mode fallback', (mode) => {
+    const html = render(
+      '## Overview\nThe pilot launches Friday.\n## Action items\nDeliver the proposal by Tuesday — Alex.',
+      mode
+    )
     expect(html).toContain('Métis summary')
     expect(html).toContain('The pilot launches Friday.')
     expect(html).toContain('Deliver the proposal by Tuesday — Alex.')
@@ -23,7 +30,17 @@ describe('MQA-325 mode lookup rendering', () => {
 
 describe('MQA-324 lossless recap display', () => {
   it('preserves every useful nonempty section of an imported recap while hiding Notable quotes', () => {
-    const kept = ['Title', 'Tags', 'Overview', 'Topics', 'Key Q&A', 'Decisions', 'Action items', 'Next steps', 'Open questions']
+    const kept = [
+      'Title',
+      'Tags',
+      'Overview',
+      'Topics',
+      'Key Q&A',
+      'Decisions',
+      'Action items',
+      'Next steps',
+      'Open questions'
+    ]
     const all = [...kept, 'Notable quotes']
     const html = render(all.map((heading, i) => `## ${heading}\nUNIQUE_CONTENT_${i}.`).join('\n'))
     for (let i = 0; i < kept.length; i++) expect(html).toContain(`UNIQUE_CONTENT_${i}.`)
@@ -32,7 +49,8 @@ describe('MQA-324 lossless recap display', () => {
   })
 
   it('renders inline heading content, including a final heading without a newline', () => {
-    const text = '## Decisions: Launch Friday.\n## Action items: Send the proposal by Tuesday — Alex.\n## Open questions: Weekend coverage.'
+    const text =
+      '## Decisions: Launch Friday.\n## Action items: Send the proposal by Tuesday — Alex.\n## Open questions: Weekend coverage.'
     expect(modeRecapSections(text, 'meeting')).toEqual([
       { heading: 'Decisions', body: 'Launch Friday.' },
       { heading: 'Action items', body: 'Send the proposal by Tuesday — Alex.' },
@@ -45,7 +63,8 @@ describe('MQA-324 lossless recap display', () => {
   })
 
   it('renders translated full-width inline colons without changing body delimiters (MQA-329)', () => {
-    const text = '## 概要： 合成の会議メモ。\n## 次の手順： 設定：保存: 続行。\n追記：確認する。\n## Open questions: Who covers the weekend?'
+    const text =
+      '## 概要： 合成の会議メモ。\n## 次の手順： 設定：保存: 続行。\n追記：確認する。\n## Open questions: Who covers the weekend?'
     expect(modeRecapSections(text, 'meeting')).toEqual([
       { heading: '概要', body: '合成の会議メモ。' },
       { heading: '次の手順', body: '設定：保存: 続行。\n追記：確認する。' },
@@ -59,19 +78,26 @@ describe('MQA-324 lossless recap display', () => {
   })
 
   it('keeps standard mode ordering and appends unrecognized nonempty sections in source order', () => {
-    const html = render('## Vendor note\nEXTRA_ONE\n## Open questions\nOPEN\n## Décisions\nEXTRA_TWO\n## Action items\nACTION\n## Outcome\nOUTCOME\n## Decisions\nDECISION')
+    const html = render(
+      '## Vendor note\nEXTRA_ONE\n## Open questions\nOPEN\n## Décisions\nEXTRA_TWO\n## Action items\nACTION\n## Outcome\nOUTCOME\n## Decisions\nDECISION'
+    )
     const bodies = ['OUTCOME', 'DECISION', 'ACTION', 'OPEN', 'EXTRA_ONE', 'EXTRA_TWO']
     for (let i = 1; i < bodies.length; i++) expect(html.indexOf(bodies[i - 1])).toBeLessThan(html.indexOf(bodies[i]))
     for (const body of bodies) expect(html).toContain(body)
   })
 
   it('does not overwrite earlier bodies when a heading repeats', () => {
-    const html = render('## Action items\nFIRST_ACTION\n## Action items\nSECOND_ACTION\n## Appendix\nFIRST_APPENDIX\n## Appendix\nSECOND_APPENDIX')
-    for (const body of ['FIRST_ACTION', 'SECOND_ACTION', 'FIRST_APPENDIX', 'SECOND_APPENDIX']) expect(html).toContain(body)
+    const html = render(
+      '## Action items\nFIRST_ACTION\n## Action items\nSECOND_ACTION\n## Appendix\nFIRST_APPENDIX\n## Appendix\nSECOND_APPENDIX'
+    )
+    for (const body of ['FIRST_ACTION', 'SECOND_ACTION', 'FIRST_APPENDIX', 'SECOND_APPENDIX'])
+      expect(html).toContain(body)
   })
 
   it('retains prose before headings and custom inline text without silently dropping it', () => {
-    const html = render('Important caveat before the recap.\n\n## Decisions\nNone.\n## Custom note: Reviewer caveat.\nAdditional detail.')
+    const html = render(
+      'Important caveat before the recap.\n\n## Decisions\nNone.\n## Custom note: Reviewer caveat.\nAdditional detail.'
+    )
     expect(html).toContain('Important caveat before the recap.')
     expect(html).toContain('Reviewer caveat.')
     expect(html).toContain('Additional detail.')

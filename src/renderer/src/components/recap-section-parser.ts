@@ -29,12 +29,7 @@ export interface ParsedActionItem {
 }
 
 function foldHeading(heading: string): string {
-  return heading
-    .trim()
-    .normalize('NFD')
-    .replace(/\p{M}/gu, '')
-    .replace(/[’‘]/g, "'")
-    .toLowerCase()
+  return heading.trim().normalize('NFD').replace(/\p{M}/gu, '').replace(/[’‘]/g, "'").toLowerCase()
 }
 
 const QA_HEADINGS = new Set([
@@ -68,11 +63,7 @@ const ACTION_HEADINGS = new Set([
 
 const TAG_HEADINGS = new Set(['tags', 'etiquettes', 'mots-cles', 'mots cles'])
 
-const HIDDEN_RECAP_HEADINGS = new Set([
-  'notable quotes',
-  'citations notables',
-  'citations marquantes'
-])
+const HIDDEN_RECAP_HEADINGS = new Set(['notable quotes', 'citations notables', 'citations marquantes'])
 
 /** True for deprecated/noisy recap sections that should never be rendered in the UI. */
 export function isHiddenRecapSection(heading: string): boolean {
@@ -108,7 +99,10 @@ export function stripHiddenRecapSections(markdown: string): string {
   }
   if (!changed) return markdown
   if (cursor < markdown.length) parts.push(markdown.slice(cursor))
-  return parts.join('').replace(/\n{3,}/g, '\n\n').trim()
+  return parts
+    .join('')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
 }
 
 export function classifyRecapSection(heading: string): RecapSectionKind {
@@ -279,7 +273,12 @@ export function parseQaEntries(body: string): RecapQaEntry[] {
     }
 
     // Continuation line attached to previous Q&A answer (when indented/unbulleted plain text follows a Q&A)
-    if (!BULLET_PREFIX_RE.test(current) && !Q_LABEL_RE.test(stripped) && out.length > 0 && out[out.length - 1].kind === 'qa') {
+    if (
+      !BULLET_PREFIX_RE.test(current) &&
+      !Q_LABEL_RE.test(stripped) &&
+      out.length > 0 &&
+      out[out.length - 1].kind === 'qa'
+    ) {
       const prev = out[out.length - 1] as ParsedQaItem
       prev.answer = `${prev.answer} ${cleanField(stripped.replace(A_LABEL_RE, ''))}`.trim()
       prev.unresolved = looksUnresolved(prev.answer)
@@ -292,13 +291,16 @@ export function parseQaEntries(body: string): RecapQaEntry[] {
   return out
 }
 
-const OWNER_TAG_RE = /^(?:\*\*)?(?:Owner|Responsable|Proprietaire|Propriétaire|Assigned|Assignee)(?:\*\*)?\s*[:：]\s*(.+)$/i
+const OWNER_TAG_RE =
+  /^(?:\*\*)?(?:Owner|Responsable|Proprietaire|Propriétaire|Assigned|Assignee)(?:\*\*)?\s*[:：]\s*(.+)$/i
 const DUE_TAG_RE = /^(?:\*\*)?(?:Due|Deadline|By|Date|Echeance|Échéance|Pour|Avant)(?:\*\*)?\s*[:：]\s*(.+)$/i
 const EMPTY_META_RE = /^(?:none|n\/a|tbd|unassigned|non defini|non défini|aucun(?:e)?|-|—)$/i
 
 function normalizeMeta(value: string | null): string | null {
   if (!value) return null
-  const clean = cleanField(value).replace(/[.,;]+$/, '').trim()
+  const clean = cleanField(value)
+    .replace(/[.,;]+$/, '')
+    .trim()
   if (!clean || EMPTY_META_RE.test(foldHeading(clean))) return null
   return clean
 }

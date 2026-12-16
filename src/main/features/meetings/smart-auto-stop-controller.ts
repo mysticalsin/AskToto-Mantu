@@ -99,10 +99,7 @@ function isStrongTeamsCallTitle(lower: string, linkedTitleLower: string): boolea
  * (Teams meeting/call window, Zoom Meeting/Webinar, Google Meet, Webex, Slack Huddle).
  * Deliberately excludes idle Teams/Zoom home & chat windows to avoid false triggers.
  */
-export function hasActiveCallWindow(
-  titles: readonly string[],
-  linkedCalendarTitle?: string | null
-): boolean {
+export function hasActiveCallWindow(titles: readonly string[], linkedCalendarTitle?: string | null): boolean {
   const linkedLower = normalizeTitle(linkedCalendarTitle ?? '')
   let teamsWindowCount = 0
   let hasNonIdleTeamsWindow = false

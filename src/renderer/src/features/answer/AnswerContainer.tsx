@@ -62,9 +62,28 @@ export interface AnswerContainerProps {
 
 export function useAnswerContainer(deps: AnswerContainerProps) {
   const {
-    listen, suggest, speculative, ask, showSpec, specWatermarkRef, meetingStartRef, mode, liveError,
-    captureError, setCaptureError, autosaveWarn, transcriptShown, settings, endReview, capturing,
-    retryAnswer, goDeeper, captureAccel, rightEdgePresentation, openSettings, liveRecapRunId
+    listen,
+    suggest,
+    speculative,
+    ask,
+    showSpec,
+    specWatermarkRef,
+    meetingStartRef,
+    mode,
+    liveError,
+    captureError,
+    setCaptureError,
+    autosaveWarn,
+    transcriptShown,
+    settings,
+    endReview,
+    capturing,
+    retryAnswer,
+    goDeeper,
+    captureAccel,
+    rightEdgePresentation,
+    openSettings,
+    liveRecapRunId
   } = deps
 
   const copilotBody = useMemo(
@@ -115,8 +134,7 @@ export function useAnswerContainer(deps: AnswerContainerProps) {
       transcriptShown
     ]
   )
-  const visibleAskAnswer =
-    ask.answer && liveRecapRunId && ask.answer.id === liveRecapRunId ? null : ask.answer
+  const visibleAskAnswer = ask.answer && liveRecapRunId && ask.answer.id === liveRecapRunId ? null : ask.answer
   const answerBody = useMemo(() => {
     if (!(capturing || captureError || visibleAskAnswer)) return null
     // While a new screen capture is in flight (capturing), force the streaming/empty display even when

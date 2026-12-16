@@ -126,13 +126,7 @@ export function scoreRecallBatchNative(
     return out
   }
   if (!addon.scoreRecallBatch) return null
-  return addon.scoreRecallBatch(
-    candidates,
-    tokens,
-    temporalWindow?.start ?? null,
-    temporalWindow?.end ?? null,
-    nowMs
-  )
+  return addon.scoreRecallBatch(candidates, tokens, temporalWindow?.start ?? null, temporalWindow?.end ?? null, nowMs)
 }
 
 export function analyzePcm16Native(pcm: Buffer): NativePcm16Stats | null {

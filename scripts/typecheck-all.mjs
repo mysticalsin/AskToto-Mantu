@@ -13,10 +13,7 @@ import { fileURLToPath } from 'node:url'
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const tscBin = join(repoRoot, 'node_modules', 'typescript', 'bin', 'tsc')
 
-const TSC_PROJECTS = [
-  'tsconfig.node.json',
-  'tsconfig.web.json'
-]
+const TSC_PROJECTS = ['tsconfig.node.json', 'tsconfig.web.json']
 
 function parseWithScripts(argv) {
   const scripts = []

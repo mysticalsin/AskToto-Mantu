@@ -141,7 +141,10 @@ export function demoFrameAt(elapsedMs: number): DemoFrame {
   const suggestion: DemoStreamState | null =
     elapsedMs >= t.suggestionTextStart
       ? {
-          text: sliceByProgress(DEMO_SUGGESTION_TEXT, progressBetween(elapsedMs, t.suggestionTextStart, t.suggestionTextEnd)),
+          text: sliceByProgress(
+            DEMO_SUGGESTION_TEXT,
+            progressBetween(elapsedMs, t.suggestionTextStart, t.suggestionTextEnd)
+          ),
           streaming: elapsedMs < t.suggestionTextEnd
         }
       : null
@@ -149,7 +152,10 @@ export function demoFrameAt(elapsedMs: number): DemoFrame {
   const factcheck: DemoStreamState | null =
     elapsedMs >= t.factcheckTextStart
       ? {
-          text: sliceByProgress(DEMO_FACTCHECK_TEXT, progressBetween(elapsedMs, t.factcheckTextStart, t.factcheckTextEnd)),
+          text: sliceByProgress(
+            DEMO_FACTCHECK_TEXT,
+            progressBetween(elapsedMs, t.factcheckTextStart, t.factcheckTextEnd)
+          ),
           streaming: elapsedMs < t.factcheckTextEnd
         }
       : null

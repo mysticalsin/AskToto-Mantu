@@ -54,9 +54,7 @@ describe('planCloudSttSession', () => {
 
 describe('allowLocalSttFallback', () => {
   it('refuses local fallback when CLOUD_ONLY', () => {
-    const r = allowLocalSttFallback(
-      resolveEnterpriseLiveProfile({ managed: true, inferenceMode: 'cloud-only' })
-    )
+    const r = allowLocalSttFallback(resolveEnterpriseLiveProfile({ managed: true, inferenceMode: 'cloud-only' }))
     expect(r).toEqual({ allowed: false, error: CLOUD_ONLY_LOCAL_FALLBACK_BLOCKED })
   })
 
@@ -130,10 +128,7 @@ describe('normalizeNova3ResultsMessage', () => {
   })
 
   it('ignores non-Results control messages', () => {
-    const out = normalizeNova3ResultsMessage(
-      { type: 'SpeechStarted' },
-      { scope, messageSequence: 3 }
-    )
+    const out = normalizeNova3ResultsMessage({ type: 'SpeechStarted' }, { scope, messageSequence: 3 })
     expect(out).toEqual({ finals: [], interimText: '', finished: false })
   })
 
@@ -332,4 +327,3 @@ describe('buildNova3GatewayWsUrl', () => {
     expect(url).toContain('language=fr-CA')
   })
 })
-

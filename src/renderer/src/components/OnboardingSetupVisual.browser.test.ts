@@ -691,6 +691,6 @@ describe('personalize step is one plate in source', () => {
     expect(css).toContain('.onboard-window-controls {')
     expect(css).toContain('.onboard-mute.onboard-window-btn {')
     const mute = css.slice(css.indexOf('.onboard-mute {'), css.indexOf('.onboard-mute:hover'))
-    expect(mute).toContain('right: 120px;')
+    expect(mute).toContain('right: 172px;')
   })
 })

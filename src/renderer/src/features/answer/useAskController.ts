@@ -1,10 +1,5 @@
 import { useCallback, useEffect, useRef, useState, startTransition, type Dispatch, type SetStateAction } from 'react'
-import {
-  type AuthStatus,
-  type ChatTurn,
-  type ConversationMode,
-  type PublicSettings
-} from '@shared/ipc'
+import { type AuthStatus, type ChatTurn, type ConversationMode, type PublicSettings } from '@shared/ipc'
 import type { InterventionSnapshot } from '@shared/intervention-contract'
 import type { RendererView } from '@shared/renderer-view'
 import type { OpenTab } from '../../lib/app-launch'
@@ -177,7 +172,8 @@ export function useAskController(deps: AskControllerDeps) {
     manualSuggestIdRef.current !== null &&
     (suggest.answer?.id === manualSuggestIdRef.current || suggest.currentId?.() === manualSuggestIdRef.current)
   useEffect(() => {
-    if (listen.listening) honkedRef.current = false // new session re-arms the honk
+    if (listen.listening)
+      honkedRef.current = false // new session re-arms the honk
     else manualSuggestIdRef.current = null
   }, [listen.listening])
   useEffect(() => {

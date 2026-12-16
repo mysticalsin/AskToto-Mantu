@@ -23,7 +23,11 @@ import {
 } from 'electron'
 import type { Settings } from '@shared/ipc'
 import type { LocalMcpStatus, MeetingWebhookConfig, MeetingWebhookEvent, VoiceCommandRoute } from '@shared/local-tools'
-import { DEFAULT_MEETING_DETECTION_CONFIG, type AutoStopReason, type MeetingDetectionConfig } from '@shared/meeting-workflows'
+import {
+  DEFAULT_MEETING_DETECTION_CONFIG,
+  type AutoStopReason,
+  type MeetingDetectionConfig
+} from '@shared/meeting-workflows'
 import { loadDeal, loadEntitySlugs, loadPerson } from '../brain/store'
 import type { ExternalPreBriefEnrichment } from '../calendar/external-prebrief'
 import { getLatestMeetingAlertCalendar, parseCalendarStartMs } from '../calendar/meeting-alert'

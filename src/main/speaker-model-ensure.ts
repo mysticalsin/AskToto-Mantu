@@ -193,9 +193,14 @@ async function runEnsure(deps: EnsureSpeakerModelDeps): Promise<EnsureSpeakerMod
     return { ok: true, path: bundled, source: 'bundled' }
   }
   const cloudOnly =
-    deps.isCloudOnly ?? (() => isCloudOnlyProfile(resolveEnterpriseLiveProfile(storeMod.getSettings?.().enterpriseLive ?? {})))
+    deps.isCloudOnly ??
+    (() => isCloudOnlyProfile(resolveEnterpriseLiveProfile(storeMod.getSettings?.().enterpriseLive ?? {})))
   if (cloudOnly()) {
-    return { ok: false, reason: 'cloud-only', error: 'On-device speaker model downloads are disabled under cloud-only policy.' }
+    return {
+      ok: false,
+      reason: 'cloud-only',
+      error: 'On-device speaker model downloads are disabled under cloud-only policy.'
+    }
   }
   if (await fileMatchesPinned(dest, expectedBytes, expectedSha256)) {
     return { ok: true, path: dest, source: 'cached' }

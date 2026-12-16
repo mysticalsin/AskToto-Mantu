@@ -88,9 +88,7 @@ export function SpeechPackSection({
           if (!current || epoch !== selectionEpoch.current || fresh.selectedEngine !== selectedEngine) return
           sawSnapshot = true
           setSnapshot(fresh)
-          setMessage((currentMessage) =>
-            currentMessage === SPEECH_PACK_STATUS_UNAVAILABLE ? null : currentMessage
-          )
+          setMessage((currentMessage) => (currentMessage === SPEECH_PACK_STATUS_UNAVAILABLE ? null : currentMessage))
         })
         .catch(() => undefined)
     })
@@ -369,8 +367,8 @@ export function SpeechPackSection({
                 <ul className="my-1 list-disc pl-4 text-[color:var(--cl-muted-foreground)]">
                   {plan.value.missingComponents.map((item) => (
                     <li key={`${item.componentId}:${item.manifestIdentity}`}>
-                      {item.componentId} · {sizeLabel(item.downloadBytes)} download ·{' '}
-                      {sizeLabel(item.storageBytes)} storage
+                      {item.componentId} · {sizeLabel(item.downloadBytes)} download · {sizeLabel(item.storageBytes)}{' '}
+                      storage
                       {item.sourceHost ? ` · ${item.sourceHost}` : ''}
                       {item.license ? ` · ${item.license}` : ''}
                     </li>

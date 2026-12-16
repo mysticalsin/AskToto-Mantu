@@ -91,9 +91,49 @@ async function mainReadScreen(image: string): Promise<ScreenReading | null> {
 }
 
 const COMMON_TWO_LETTER_WORDS = new Set([
-  'am', 'an', 'as', 'at', 'au', 'be', 'by', 'ce', 'de', 'do', 'du', 'en', 'et', 'go', 'he', 'if', 'il', 'in',
-  'is', 'it', 'je', 'la', 'le', 'ma', 'me', 'my', 'ne', 'no', 'of', 'on', 'or', 'ou', 'sa', 'se', 'si', 'so',
-  'ta', 'to', 'tu', 'un', 'up', 'us', 'we'
+  'am',
+  'an',
+  'as',
+  'at',
+  'au',
+  'be',
+  'by',
+  'ce',
+  'de',
+  'do',
+  'du',
+  'en',
+  'et',
+  'go',
+  'he',
+  'if',
+  'il',
+  'in',
+  'is',
+  'it',
+  'je',
+  'la',
+  'le',
+  'ma',
+  'me',
+  'my',
+  'ne',
+  'no',
+  'of',
+  'on',
+  'or',
+  'ou',
+  'sa',
+  'se',
+  'si',
+  'so',
+  'ta',
+  'to',
+  'tu',
+  'un',
+  'up',
+  'us',
+  'we'
 ])
 
 function isOcrCjkOrKanaCode(code: number): boolean {
@@ -143,10 +183,7 @@ function ocrGarbleStats(text: string): { total: number; garbled: number; clean: 
   let cleanWords = 0
   let garbledWords = 0
   for (const w of words) {
-    const core = w.replace(
-      /^[("'[{<`.,;:!?#*>|+=/·•—–→←…-]+|[)"'\]}>`.,;:!?#*>|+=/·•—–→←…-]+$/g,
-      ''
-    )
+    const core = w.replace(/^[("'[{<`.,;:!?#*>|+=/·•—–→←…-]+|[)"'\]}>`.,;:!?#*>|+=/·•—–→←…-]+$/g, '')
     if (!core) continue
     total += 1
     const hasReplacement = core.includes('\uFFFD')
@@ -227,9 +264,11 @@ function readingNeedsAccurateOcr(reading: ScreenReading | null | undefined): boo
   return isGarbledOcrText(rawText)
 }
 
-/** True on Windows when the utility host is serving PowerShell WinRT OCR (JPEG-only, single-pass). */
+/** True on Windows when the utility host is serving (or cold-starting into) PowerShell WinRT OCR (JPEG-only, single-pass). */
 function isWinSystemOcrOnly(): boolean {
-  return process.platform === 'win32' && frames().engineReport().active === 'system'
+  if (process.platform !== 'win32') return false
+  const active = frames().engineReport().active
+  return active === 'system' || (active === 'unset' && winOcrHelperPresent())
 }
 
 async function readTextWithFallback(image: string): Promise<string | null> {

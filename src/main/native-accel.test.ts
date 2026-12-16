@@ -34,9 +34,7 @@ describe('Rust native-accel parity with JS reference', () => {
     const rawTokens = ['de', 'le', 'securite', 'conformite', 'renouvellement', 'deliverabl']
 
     const batch = scoreRecallBatch(candidates, rawTokens, { temporalWindow, nowMs })
-    const expected = candidates.map((c) =>
-      scoreRecallCandidate({ ...c, rawTokens, temporalWindow, nowMs })
-    )
+    const expected = candidates.map((c) => scoreRecallCandidate({ ...c, rawTokens, temporalWindow, nowMs }))
     expect(batch).toEqual(expected)
   })
 

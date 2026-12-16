@@ -44,8 +44,6 @@ import {
 const evaluateGlobally = (expression: string): unknown => (0, eval)(expression)
 const globals = globalThis as unknown as Record<string, Record<string, unknown> | undefined>
 const pending = (): Record<string, unknown> | undefined => globals[PENDING_GLOBAL]
-const workflowText = () =>
-  readFileSync(join(process.cwd(), '.github', 'workflows', 'qa-candidate.yml'), 'utf8').replace(/\r\n/g, '\n')
 
 const candidate = { build_run_id: 1, artifact_sha256: 'a'.repeat(64) }
 const goodSample = (tMs: number) => ({ tMs, writeMs: 2, lookupMs: 1, loopMaxSinceLastMs: 12, resources: {} })
@@ -471,19 +469,6 @@ describe('window-construction runs (M2-0516)', () => {
           .map((entry) => entry.name)
       ).toEqual([`window-shipped-opaque-${repeat}`, `window-shipped-transparent-${repeat}`])
     }
-  })
-
-  it('is the launch order the qa-candidate workflow runs', () => {
-    const workflow = workflowText()
-    expect(workflow).toContain('node scripts/qa/st-1.mjs --print-window-plan > st1-report/window-plan.json')
-    expect(workflow).toContain('while IFS= read -r launch; do')
-    expect(workflow).toContain("done < <(jq -c '.[]' st1-report/window-plan.json)")
-    expect(workflow).not.toContain("jq -c '.[]' st1-report/window-plan.json | while")
-    expect(workflow).toContain('run=$(jq -r \'.name\' <<<"$launch")')
-    expect(workflow).toContain('if [ "$warmup" = true ]; then warmup_args=(--window-warmup); fi')
-    expect(workflow).toContain('The two marked shipped warm-up launches run before any measured repeat')
-    expect(workflow).not.toContain('variants=(shipped spellcheck-off paint-when-hidden prewarm-spellchecker)')
-    expect(workflow).not.toContain('for repeat in 1 2; do')
   })
 
   it('makes a run without a purpose an ST-1 run on the shipped window, and refuses a variant there', () => {

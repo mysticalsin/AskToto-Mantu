@@ -182,7 +182,9 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
   let nextId = 1
   let engine: 'rust' | 'system' | 'unset' = 'unset'
   let reason: string | null = null
-  let childCanEncode = true
+  // Electron utilityProcess never exposes electron.nativeImage, so real forks default to main-side encoding
+  // from frame 0 (avoiding a 9 MB toBitmap() + IPC round-trip on cold start and after idle restarts).
+  let childCanEncode = Boolean(options.fork)
   let crashes = 0
   let retryAt = 0
   let stopping = false

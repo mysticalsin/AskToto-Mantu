@@ -6,11 +6,7 @@ import { CONNECTOR_CONFIRM_MAX_DETAILS } from '@shared/connector-confirm'
 import type { McpEffectInput } from '@shared/mcp-effects'
 import type { CustomMcpDraftPayload, CustomMcpRefusal, CustomMcpResponse, CustomMcpView } from '@shared/custom-mcp'
 import { actionDigest } from '../../action-guard'
-import {
-  auditOutcome,
-  projectCustomMcpAudit,
-  type CustomMcpAuditEvent,
-  type CustomMcpAuditFields} from './audit'
+import { auditOutcome, projectCustomMcpAudit, type CustomMcpAuditEvent, type CustomMcpAuditFields } from './audit'
 import { isAddressRefusal, isResponseTooLarge } from '../../mcp/mcpClient'
 import {
   createActionGuardWriteGate,

@@ -121,9 +121,9 @@ describe('cloudflareConnectHref', () => {
   })
 
   it('treats a whitespace Settings URL as empty and uses the env https address', () => {
-    expect(
-      cloudflareConnectHref({ operatorUrl: '   ' }, { METIS_OPERATOR_URL: 'https://env.example.test/' })
-    ).toBe('https://env.example.test/cloudflare/connect')
+    expect(cloudflareConnectHref({ operatorUrl: '   ' }, { METIS_OPERATOR_URL: 'https://env.example.test/' })).toBe(
+      'https://env.example.test/cloudflare/connect'
+    )
   })
 })
 

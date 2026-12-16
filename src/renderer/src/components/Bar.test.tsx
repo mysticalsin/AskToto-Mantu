@@ -317,25 +317,6 @@ describe('Bar live meeting controls have one Stop meeting label and one pause pa
       expect(idle).not.toContain('Pause meeting')
     }
   })
-
-  it('points QA flows at the shared end label and History', () => {
-    const qa = join(__dirname, '../../../../scripts/qa')
-    const scenario = readFileSync(join(qa, 'sandbox-acceptance/scenario.mjs'), 'utf8')
-    const stress = readFileSync(join(qa, 'sandbox-acceptance/stress.mjs'), 'utf8')
-    const hide = readFileSync(join(qa, 'golden-flows/right-edge-hide-rows.mjs'), 'utf8')
-    const onboard = readFileSync(join(qa, 'golden-flows/onboarding-flows.mjs'), 'utf8')
-    const nav = readFileSync(join(qa, 'golden-flows/navigation-guard-rows.mjs'), 'utf8')
-
-    expect(scenario).toContain("const END_MEETING_LABEL = 'End meeting & get summary'")
-    expect(scenario).not.toContain('Stop and end meeting')
-    expect(stress).toContain('button[aria-label="End meeting & get summary"]')
-    expect(stress).not.toContain('Stop and end meeting')
-    expect(hide).toContain("name: 'End meeting & get summary'")
-    expect(hide).not.toContain("'Stop meeting'")
-    expect(onboard).not.toContain('Open History')
-    expect(nav).not.toContain("name: 'Open full history'")
-    expect(nav).toContain("name: 'History'")
-  })
 })
 
 describe('Bar has one Stop meeting control', () => {

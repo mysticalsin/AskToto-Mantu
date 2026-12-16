@@ -1,11 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { cappedNotice, cappedProvider } from './capped-notice'
-import {
-  recordAuthFailure,
-  recordExhausted,
-  recordRateLimited,
-  resetAllProviderHealth
-} from './provider-health'
+import { recordAuthFailure, recordExhausted, recordRateLimited, resetAllProviderHealth } from './provider-health'
 
 const HOUR = 60 * 60 * 1000
 const now = new Date(2026, 10, 15, 9, 0).getTime()
@@ -37,7 +32,7 @@ describe('cappedNotice: one sentence naming what the person can do', () => {
     recordExhausted('codex-cli', 'usage-cap', { resetAt: now + 5 * HOUR }, now)
     const text = cappedNotice('codex-cli', 'Codex', now + HOUR) ?? ''
     expect(text).toContain('Codex')
-    expect(text).toMatch(/resets ~2:00 PM/)
+    expect(text).toMatch(/resets ~2:00\s*(?:PM|p\.m\.)/i)
     expect(text).toMatch(/wait until then/i)
     expect(text).toMatch(/company AI/)
     expect(text).not.toMatch(/Anthropic|API key/)

@@ -14,8 +14,7 @@ import { mainLog } from './logger'
  *  commitments), so it must be excluded from screen capture/share whenever the overlay is.
  *  The env escape hatch is dev/screenshot-only — gated to unpackaged builds so a packaged process can
  *  never have capture protection stripped by `setx ASKTOTO_DISABLE_CP 1` + relaunch. */
-const intelCpOn = (): boolean =>
-  !devEnv('ASKTOTO_DISABLE_CP') && getSettings().contentProtection
+const intelCpOn = (): boolean => !devEnv('ASKTOTO_DISABLE_CP') && getSettings().contentProtection
 
 /** Re-apply Private View to the (open) dashboard window — called from settingsSet when the toggle flips,
  *  same as the overlay's win.setContentProtection() re-apply. */
@@ -108,12 +107,10 @@ export function placeAvoiding(
   return { x, y, width, height }
 }
 
-export function openIntelligenceWindow(avoid?: {
-  x: number
-  y: number
-  width: number
-  height: number
-}): { ok: boolean; error?: string } {
+export function openIntelligenceWindow(avoid?: { x: number; y: number; width: number; height: number }): {
+  ok: boolean
+  error?: string
+} {
   if (intelWin && !intelWin.isDestroyed()) {
     if (typeof intelWin.isMinimized === 'function' && intelWin.isMinimized()) intelWin.restore()
     intelWin.show()
@@ -159,7 +156,7 @@ export function openIntelligenceWindow(avoid?: {
   // Private View covers the dashboard too — without this the most sensitive aggregated view stayed
   // screen-capturable even with Private View on everywhere else.
   intelWin.setContentProtection(intelCpOn())
-  if (process.platform === 'win32') {
+  if (process.platform === 'win32' && typeof intelWin.setSkipTaskbar === 'function') {
     const winRef = intelWin
     const keepOffTaskbar = (): void => winRef.setSkipTaskbar(true)
     keepOffTaskbar()

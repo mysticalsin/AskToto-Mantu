@@ -2,12 +2,7 @@ import { basename, resolve } from 'node:path'
 import { withoutVerbatimPrefix } from '../lifecycle/profile-path'
 import type { Settings, AskStart } from '@shared/ipc'
 import { PROVIDERS, providerBaseUrl, requiresUserBaseUrl, resolveModelTier, type ProviderId } from '@shared/providers'
-import {
-  classifyMeetingSourceUse,
-  type MeetingExtraction,
-  type MeetingRef,
-  type BrainIndex
-} from '@shared/brain'
+import { classifyMeetingSourceUse, type MeetingExtraction, type MeetingRef, type BrainIndex } from '@shared/brain'
 import { fnv1a } from '@shared/hash'
 import { getSettings, getApiKey, getAllowedProviders } from '../store'
 import { createStream } from '../llm'
@@ -1880,7 +1875,12 @@ async function performRebuildReplay(s: Settings): Promise<void> {
  *     would re-ingest atop stale data.
  * Both return a typed `error` (queued: 0) the handler surfaces to the renderer.
  */
-type StartRebuildOptions = { sourceRefresh?: boolean; onFinished?: () => void | Promise<void>; trigger?: WorkTrigger; allowPreserveUnreadable?: boolean }
+type StartRebuildOptions = {
+  sourceRefresh?: boolean
+  onFinished?: () => void | Promise<void>
+  trigger?: WorkTrigger
+  allowPreserveUnreadable?: boolean
+}
 
 /**
  * MQA-018: `hasUsableProvider` asks "is a provider CONFIGURED", which is the right question for queueing a

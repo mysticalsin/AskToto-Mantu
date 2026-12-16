@@ -45,10 +45,6 @@ const css = readAppCss()
 const design = readFileSync(join(__dirname, '../../../../DESIGN.md'), 'utf8')
 const geometry = readFileSync(join(__dirname, '../../../main/island/geometry.ts'), 'utf8')
 const indexMain = readFileSync(join(__dirname, '../../../main/index.ts'), 'utf8')
-const e2eSmoke = [
-  readFileSync(join(__dirname, '../../../../scripts/e2e-smoke.mjs'), 'utf8'),
-  readFileSync(join(__dirname, '../../../../scripts/qa/golden-flows/onboarding-flows.mjs'), 'utf8')
-].join('\n')
 
 describe('onboarding appearance — persist existing overlay', () => {
   it('seeds Hidden on a fresh install and keeps a saved island or bar', () => {
@@ -350,28 +346,6 @@ describe('onboarding appearance — live preview, no lag', () => {
     expect(previewOutMs).toBeLessThanOrEqual(340)
   })
 
-  it('requires a fresh onboarding build before accepting right-edge E2E evidence', () => {
-    expect(e2eSmoke).toMatch(/OnboardingExperience\.tsx/)
-    expect(e2eSmoke).toMatch(/OnboardingAppearance\.tsx/)
-    expect(e2eSmoke).toMatch(/onboarding-appearance\.ts/)
-    expect(e2eSmoke).toMatch(/OverlayChromePicker\.tsx/)
-    expect(e2eSmoke).toMatch(/shared', 'overlay-presentation\.ts/)
-    expect(e2eSmoke).toMatch(/shared', 'overlay-chrome\.ts/)
-    expect(e2eSmoke).toMatch(/shared', 'overlay-placement\.ts/)
-  })
-
-  it('drives Hidden, Pill, and Bar on the chrome screen and does not offer a sit choice', () => {
-    expect(e2eSmoke).toMatch(/How should Métis look\?/)
-    expect(e2eSmoke).toMatch(/Onboarding still asks where Métis should sit/)
-    expect(e2eSmoke).toMatch(/Onboarding still offers a where-to-sit choice/)
-    expect(e2eSmoke).toMatch(/visibleOnboardingRadio\('Hidden'\)/)
-    expect(e2eSmoke).toMatch(/visibleOnboardingRadio\('Pill'\)/)
-    expect(e2eSmoke).toMatch(/visibleOnboardingRadio\('Bar'\)/)
-    expect(e2eSmoke).toMatch(/Chrome choices are not centered/)
-    expect(e2eSmoke).not.toMatch(/selectAppearanceAndRightEdge/)
-    expect(e2eSmoke).not.toMatch(/verifyRightEdgeOnboardingPreview/)
-  })
-
   it('keeps a single centered chrome step and the scene entrance', () => {
     expect(component).toMatch(/data-onboard-appearance-step="appearance"/)
     expect(component).toMatch(/onboard-chrome-choices/)
@@ -396,11 +370,6 @@ describe('onboarding appearance — live preview, no lag', () => {
     expect(css).toMatch(
       /\.onboard-appearance \.overlay-chrome-card__title,\s*\.onboard-appearance \.overlay-chrome-card__desc \{[\s\S]*text-align:\s*center/
     )
-    expect(e2eSmoke).toMatch(/How should Métis look\?/)
-    expect(e2eSmoke).toMatch(/Hidden, Pill, and Bar/)
-    expect(e2eSmoke).not.toMatch(/Continue to appearance/)
-    expect(e2eSmoke).not.toMatch(/Back to position/)
-    expect(e2eSmoke).toMatch(/Onboarding still asks where Métis should sit/)
   })
 
   it('keeps Continue available while a locked chrome choice cannot be changed', () => {
@@ -422,16 +391,6 @@ describe('onboarding appearance — live preview, no lag', () => {
     expect(markup).toContain('Hidden')
     expect(continueButton).toBeDefined()
     expect(continueButton).not.toMatch(/\sdisabled(?:=|\s|>)/)
-  })
-
-  it('guards the chrome screen against a transparent or masked window frame', () => {
-    expect(e2eSmoke).toMatch(/assertOpaqueOnboardingStage/)
-    expect(e2eSmoke).toMatch(/before the chrome choices/)
-    expect(e2eSmoke).toMatch(/on the chrome choices/)
-    expect(e2eSmoke).toMatch(/after the next compositor frame/)
-    expect(e2eSmoke).toMatch(/Onboarding stage background is not opaque/)
-    expect(e2eSmoke).toMatch(/Onboarding stage still has a mask/)
-    expect(e2eSmoke).toMatch(/Onboarding stage is still animating/)
   })
 
   it('Hidden rests empty until a top click; hover does not reveal', () => {

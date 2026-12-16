@@ -54,6 +54,7 @@ describe('intelligence.ts window lifecycle, restore, mixed-DPI placement & load-
         destroyed = true
       }),
       setContentProtection: vi.fn(),
+      setSkipTaskbar: vi.fn(),
       show: vi.fn(),
       focus: vi.fn(),
       on: vi.fn((event: string, fn: () => void) => {
@@ -90,6 +91,7 @@ describe('intelligence.ts window lifecycle, restore, mixed-DPI placement & load-
     const { intel, mockWin, createdOpts } = await setupWindowMock()
     expect(intel.openIntelligenceWindow()).toEqual({ ok: true })
     expect(mockWin.setBounds).toHaveBeenCalledTimes(2)
+    expect(mockWin.setSkipTaskbar).toHaveBeenCalledWith(true)
     expect((createdOpts[0]?.webPreferences as Record<string, unknown>)?.backgroundThrottling).toBe(true)
   })
 

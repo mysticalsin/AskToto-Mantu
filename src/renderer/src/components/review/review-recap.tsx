@@ -78,9 +78,7 @@ export function applyInlineRecapTags(args: {
   args.setEditedRecap({ base: args.recapBase, text: updated })
   args.setRecapEditError(null)
   const file = targetPath.split(/[/\\]/).pop() ?? targetPath
-  const save = args.onUpdateRecap
-    ? args.onUpdateRecap(file, updated)
-    : window.toto.recallUpdateRecap(file, updated)
+  const save = args.onUpdateRecap ? args.onUpdateRecap(file, updated) : window.toto.recallUpdateRecap(file, updated)
   void save.then(
     (r) => {
       if (args.savedPathRef.current !== targetPath) return

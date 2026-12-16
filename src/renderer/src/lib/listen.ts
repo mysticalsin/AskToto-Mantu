@@ -32,11 +32,7 @@ import {
   themRecoveryFailureIsNoop
 } from './listen-capture-state'
 import type { CaptureDegraded, CaptureHealth } from './listen-capture-state'
-import {
-  createListenAudioChannels,
-  type ListenAudioChannel,
-  type ListenMicCapture
-} from './listen-audio-channels'
+import { createListenAudioChannels, type ListenAudioChannel, type ListenMicCapture } from './listen-audio-channels'
 export { playListenChime } from './listen-audio-channels'
 import { acquireLoopback, acquireMic, createListenAudioRecovery } from './listen-audio-recovery'
 export { acquireLoopback } from './listen-audio-recovery'

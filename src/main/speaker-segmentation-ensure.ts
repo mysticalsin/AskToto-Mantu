@@ -32,11 +32,9 @@ export const SEGMENTATION_MODEL_URL =
   'https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/model.onnx'
 export const SEGMENTATION_ARCHIVE_URL = SEGMENTATION_MODEL_URL
 export const SEGMENTATION_ARCHIVE_BYTES = 6958444
-export const SEGMENTATION_ARCHIVE_SHA256 =
-  '24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488'
+export const SEGMENTATION_ARCHIVE_SHA256 = '24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488'
 export const SEGMENTATION_MODEL_BYTES = 5992913
-export const SEGMENTATION_MODEL_SHA256 =
-  '220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079'
+export const SEGMENTATION_MODEL_SHA256 = '220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079'
 export const SEGMENTATION_DISK_HEADROOM_BYTES = 64 * 1024 * 1024
 
 const REQUEST_TIMEOUT_MS = 60_000
@@ -304,7 +302,9 @@ async function ensureOnce(deps: EnsureSegmentationModelDeps): Promise<EnsureSegm
   }
 }
 
-export function ensureSegmentationModel(deps: EnsureSegmentationModelDeps = {}): Promise<EnsureSegmentationModelResult> {
+export function ensureSegmentationModel(
+  deps: EnsureSegmentationModelDeps = {}
+): Promise<EnsureSegmentationModelResult> {
   if (Object.keys(deps).length > 0) return ensureOnce(deps)
   if (!inFlight) {
     inFlight = ensureOnce({}).finally(() => {

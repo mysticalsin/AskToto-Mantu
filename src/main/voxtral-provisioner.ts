@@ -20,7 +20,8 @@ import {
   promises as fsp,
   renameSync,
   rmSync,
-  statSync} from 'node:fs'
+  statSync
+} from 'node:fs'
 import { cpus, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { app, net } from 'electron'

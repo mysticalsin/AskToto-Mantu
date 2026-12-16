@@ -846,10 +846,7 @@ describe('meeting record prompt when Auto record meetings is OFF', () => {
     const h = harness({ autoStartEnabled: () => false, onMeetingRecordPrompt })
     h.fetchToday.mockResolvedValue({
       ok: true,
-      events: [
-        event('Q4 Review', h.at(-120_000)),
-        event('All Day Offsite', h.at(-10_000), { allDay: true })
-      ]
+      events: [event('Q4 Review', h.at(-120_000)), event('All Day Offsite', h.at(-10_000), { allDay: true })]
     })
     await h.tick()
     await h.tick()

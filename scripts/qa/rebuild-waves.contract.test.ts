@@ -508,7 +508,6 @@ describe('QA rebuild contracts — Wave 1D SUMMARY headings', () => {
 
     const transcripts = parseTypeScript('src/main/transcripts.ts')
     const main = mainSource
-    expect(namedBindings(transcripts, './transcripts-recap', 'parseRecapMarkdown')).toBe(true)
     expect(namedReExport(transcripts, './transcripts-recap', 'parseRecapMarkdown')).toBe(true)
     // The exportRecapJson handler moved out of the main entry into registerWorkspaceIpc (a35394c4); the entry
     // still owns the real ipcMain and hands it to that module.

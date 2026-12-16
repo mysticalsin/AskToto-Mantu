@@ -74,12 +74,7 @@ export interface FallbackHindsightResult {
   contextBlock: string
 }
 
-import {
-  buildTwoTierRecallBlock,
-  fuseTwoPassRrf,
-  scoreRecallBatch,
-  type TwoTierRecallEntry
-} from './recall-ranking'
+import { buildTwoTierRecallBlock, fuseTwoPassRrf, scoreRecallBatch, type TwoTierRecallEntry } from './recall-ranking'
 
 function extractTemporalWindowJs(queryText: string): { label: string; start: string; end: string } | null {
   const qMatch = /\bQ([1-4])\s+(20\d{2})\b/i.exec(queryText)

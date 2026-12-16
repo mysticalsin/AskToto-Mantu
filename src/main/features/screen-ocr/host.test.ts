@@ -21,7 +21,8 @@ const mocks = vi.hoisted(() => ({
   winStop: vi.fn(),
   createFromBuffer: vi.fn(),
   encode: vi.fn(async () => null),
-  canEncode: vi.fn(() => true)
+  canEncode: vi.fn(() => true),
+  engineReport: vi.fn(() => ({ active: 'system' as 'rust' | 'system' | 'unset', reason: 'load' as string | null }))
 }))
 
 vi.mock('electron', () => ({
@@ -49,8 +50,8 @@ vi.mock('../../infra/process/ocr-frame-parent', () => ({
     readText: mocks.readText,
     readLines: mocks.readLines,
     readAccurate: mocks.readAccurate,
-    lastEngine: () => 'system' as const,
-    engineReport: () => ({ active: 'system' as const, reason: 'load' }),
+    lastEngine: () => mocks.engineReport().active,
+    engineReport: () => mocks.engineReport(),
     canEncode: () => mocks.canEncode(),
     stop: vi.fn()
   })
@@ -100,6 +101,7 @@ describe('screen-ocr host stability and async-only fallback', () => {
     mocks.winStop.mockReset()
     mocks.encode.mockReset().mockResolvedValue(null)
     mocks.canEncode.mockReset().mockReturnValue(true)
+    mocks.engineReport.mockReset().mockReturnValue({ active: 'system', reason: 'load' })
     mocks.createFromBuffer.mockReset().mockReturnValue({
       isEmpty: () => true,
       getSize: () => ({ width: 0, height: 0 }),
@@ -324,6 +326,15 @@ describe('screen-ocr host stability and async-only fallback', () => {
       // Must NOT run a redundant second readAccurate pass or spawn a duplicate main PowerShell helper
       expect(mocks.readAccurate).not.toHaveBeenCalled()
       expect(mocks.winReadLines).not.toHaveBeenCalled()
+
+      // Cold-start frame 0 (engine active === 'unset' while win-ocr helper is present) also skips 9 MB decode
+      mocks.engineReport.mockReturnValue({ active: 'unset', reason: null })
+      mocks.winOcrHelperPresent.mockReturnValue(true)
+      mocks.readLines.mockResolvedValueOnce(blankFrame)
+      const coldReading = await readScreen({ image: SAMPLE_IMAGE })
+      expect(coldReading).toEqual(blankFrame)
+      expect(mocks.createFromBuffer).not.toHaveBeenCalled()
+      expect(mocks.readAccurate).not.toHaveBeenCalled()
     } finally {
       Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
     }

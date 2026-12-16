@@ -75,7 +75,15 @@ export function parseCalendarStartMs(raw: string, tz: string): number {
   const m = NAIVE_ISO_RE.exec(trimmed)
   if (!m) return Date.parse(trimmed)
   const ms = m[7] ? Number(m[7].slice(0, 3).padEnd(3, '0')) : 0
-  const wallUtc = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6] ?? 0), ms)
+  const wallUtc = Date.UTC(
+    Number(m[1]),
+    Number(m[2]) - 1,
+    Number(m[3]),
+    Number(m[4]),
+    Number(m[5]),
+    Number(m[6] ?? 0),
+    ms
+  )
   if (!tz || tz.toUpperCase() === 'UTC') return wallUtc
   try {
     const approx = wallUtc - zoneOffsetMs(tz, new Date(wallUtc))

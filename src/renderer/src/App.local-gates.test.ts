@@ -360,7 +360,9 @@ describe('Speculative (showSpec) suggestion stays until click or a new question 
 
 describe('Retry button hidden when nothing is retryable (finding 1)', () => {
   it('onRetry is withheld whenever ask.answer has no replayable prompt (e.g. after ask.fail())', () => {
-    expect(source).toMatch(/onRetry=\{capturing \|\| !ask\.answer\?\.prompt \? undefined : retryAnswer\}/)
+    expect(source).toMatch(
+      /onRetry=\{capturing \|\| !(?:ask\.answer|visibleAskAnswer)\?\.prompt \? undefined : retryAnswer\}/
+    )
   })
 })
 

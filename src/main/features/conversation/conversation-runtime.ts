@@ -13,7 +13,8 @@ import {
   ConversationSnapshotSchema,
   ConversationStartResultSchema,
   ConversationStopResultSchema,
-  type ConversationCaptureBinding} from '@shared/conversation/conversation-session'
+  type ConversationCaptureBinding
+} from '@shared/conversation/conversation-session'
 import { resolveConversationEnabled } from '@shared/conversation/conversation-options'
 import { type AskStart } from '@shared/ipc'
 import { resolveVoiceActionsEnabled, type VoiceActionsSettings } from '@shared/voice-actions-settings'
@@ -27,7 +28,8 @@ import type { CommandMicAvailabilityResult } from '@shared/command-speech'
 import {
   CommandSpeechCapture,
   COMMAND_SPEECH_FINALIZATION_GRACE_MS,
-  COMMAND_SPEECH_SAMPLE_RATE} from '../../command-speech-capture'
+  COMMAND_SPEECH_SAMPLE_RATE
+} from '../../command-speech-capture'
 import {
   CommandMicActivationAuthority,
   commandMicOwner,

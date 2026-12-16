@@ -47,7 +47,12 @@ export function reviewSpeakerLabel(lines: readonly TranscriptLine[]): string {
       unnamed.add(line.speaker)
       continue
     }
-    const raw = line.name?.normalize('NFC').replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim() ?? ''
+    const raw =
+      line.name
+        ?.normalize('NFC')
+        .replace(/[\x00-\x1f\x7f]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim() ?? ''
     const lower = raw.toLowerCase()
     if (!lower || UNKNOWN_PLACEHOLDERS.has(lower)) {
       unnamed.add(line.speaker)

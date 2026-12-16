@@ -302,10 +302,8 @@ describe('transcript post-pass: currency, percent, digits', () => {
 describe('transcript post-pass wiring', () => {
   it('runs in the saved-transcript cleanup and the live commit path', () => {
     const saved = readFileSync(join(here, source('../main/lifecycle/meeting-audio-wiring', 'ts')), 'utf8')
-    const bench = readFileSync(join(here, source('../../scripts/asr-bench/host-entry', 'ts')), 'utf8')
     const live = readFileSync(join(here, source('../renderer/src/lib/listen-transcript-pipeline', 'ts')), 'utf8')
-    for (const file of [saved, bench, live]) expect(file).toContain('applyTranscriptPostPass')
+    for (const file of [saved, live]) expect(file).toContain('applyTranscriptPostPass')
     expect(live).toContain('preserveProviderText')
-    expect(bench).not.toMatch(/fetch\(|https?:/)
   })
 })

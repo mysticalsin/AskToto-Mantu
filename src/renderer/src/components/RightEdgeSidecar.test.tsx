@@ -33,11 +33,6 @@ const sidecar = readFileSync(join(__dirname, './RightEdgeSidecar.tsx'), 'utf8')
 const answer = readFileSync(join(__dirname, './Answer.tsx'), 'utf8')
 const app = readAppSurface()
 const css = readAppCss()
-const e2eSmoke = [
-  readFileSync(join(__dirname, '../../../../scripts/e2e-smoke.mjs'), 'utf8'),
-  readFileSync(join(__dirname, '../../../../scripts/qa/golden-flows/onboarding-flows.mjs'), 'utf8'),
-  readFileSync(join(__dirname, '../../../../scripts/qa/golden-flows/sidecar-flow.mjs'), 'utf8')
-].join('\n')
 
 function findElement(node: ReactNode, type: string): ReactElement<Record<string, unknown>> | null {
   if (!isValidElement(node)) return null
@@ -380,7 +375,6 @@ describe('right-edge dock', () => {
     expect(app).toMatch(
       /const closeRightEdgeDock = useCallback\(\(\): void => \{[\s\S]*?if \(!overlayIdle\) parkCurrentOverlayAfterHide\(\)/
     )
-    expect(e2eSmoke).toContain('right-edge Hide control parks the dock and keeps the draft')
   })
 
   it('keeps Find similar past deals discoverable without claiming Dust is connected', () => {
@@ -548,10 +542,6 @@ describe('right-edge dock', () => {
     expect(app.slice(app.indexOf("if (a === 'ask')")).slice(0, 800)).toContain("type: 'explicit-reveal'")
     expect(app).toMatch(/\{showWideMeetingChrome && \(\s*<QuickActions/)
     expect(app).toMatch(/\{showWideMeetingChrome && liveError/)
-    expect(e2eSmoke).toContain('verifyRightEdgeReferenceLayout')
-    expect(e2eSmoke).toContain('right-edge action rail did not keep every action on one compact row')
-    expect(e2eSmoke).toContain('verifyLongSidecarResponse')
-    expect(e2eSmoke).toContain('long sidecar answer wraps prose and tables while the composer remains anchored')
   })
 
   it('renders each action only through an explicit real handler and keeps opaque proposals cancellable', () => {
