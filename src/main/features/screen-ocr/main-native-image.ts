@@ -13,7 +13,7 @@ export function hasMainNativeImage(): boolean {
 
 export const mainNativeOps: FrameImageOps<NativeImage> = {
   size: (img) => img.getSize(),
-  resize: (img, width, height) => img.resize({ width, height, quality: 'best' }),
+  resize: (img, width, height) => img.resize({ width, height, quality: 'good' }),
   jpeg: (img, quality) => img.toJPEG(quality),
   printOf: (img) => {
     const small = img.resize({ width: 32, height: 32, quality: 'good' })
@@ -49,7 +49,7 @@ export function decodeMainFrame(image: string): { data: Uint8Array; width: numbe
     if (width < 1 || height < 1) return null
     const raw = img.toBitmap()
     if (!raw || raw.length < width * height * 4) return null
-    return { data: Uint8Array.from(raw), width, height }
+    return { data: new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength), width, height }
   } catch {
     return null
   }

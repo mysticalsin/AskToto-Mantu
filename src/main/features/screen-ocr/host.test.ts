@@ -19,7 +19,9 @@ const mocks = vi.hoisted(() => ({
   winOcrHelperPresent: vi.fn<() => boolean>(() => false),
   winReadLines: vi.fn(),
   winStop: vi.fn(),
-  createFromBuffer: vi.fn()
+  createFromBuffer: vi.fn(),
+  encode: vi.fn(async () => null),
+  canEncode: vi.fn(() => true)
 }))
 
 vi.mock('electron', () => ({
@@ -43,12 +45,13 @@ vi.mock('../../logger', () => ({
 vi.mock('../../infra/process/ocr-frame-parent', () => ({
   ocrFrames: () => ({
     fingerprint: vi.fn(async () => null),
-    encode: vi.fn(async () => null),
+    encode: mocks.encode,
     readText: mocks.readText,
     readLines: mocks.readLines,
     readAccurate: mocks.readAccurate,
     lastEngine: () => 'system' as const,
     engineReport: () => ({ active: 'system' as const, reason: 'load' }),
+    canEncode: () => mocks.canEncode(),
     stop: vi.fn()
   })
 }))
@@ -71,7 +74,7 @@ vi.mock('./win-ocr', () => ({
   })
 }))
 
-import { isGarbledOcrText, readScreen, resetMainOcrReaderForTests, screenOcr } from './host'
+import { isGarbledOcrText, ocrCapture, readScreen, resetMainOcrReaderForTests, screenOcr } from './host'
 
 const SAMPLE_LINES: ScreenText = {
   width: 1280,
@@ -95,6 +98,8 @@ describe('screen-ocr host stability and async-only fallback', () => {
     mocks.winOcrHelperPresent.mockReset().mockReturnValue(false)
     mocks.winReadLines.mockReset().mockResolvedValue(null)
     mocks.winStop.mockReset()
+    mocks.encode.mockReset().mockResolvedValue(null)
+    mocks.canEncode.mockReset().mockReturnValue(true)
     mocks.createFromBuffer.mockReset().mockReturnValue({
       isEmpty: () => true,
       getSize: () => ({ width: 0, height: 0 }),
@@ -294,5 +299,33 @@ describe('screen-ocr host stability and async-only fallback', () => {
     expect(isGarbledOcrText(codeSnippet)).toBe(false)
     const tableSnippet = '| Q1 · Q2 • Q3 — Q4 | +14.2% | $42,000 | 0xFF |'
     expect(isGarbledOcrText(tableSnippet)).toBe(false)
+  })
+
+  it('on win32 system OCR (MFB-8735419E), skips main-thread 9MB bitmap decode/IPC and duplicate readAccurate pass', async () => {
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    try {
+      const blankFrame: ScreenReading = {
+        text: { width: 960, height: 600, lines: [] },
+        pictures: []
+      }
+      mocks.readLines.mockResolvedValue(blankFrame)
+      mocks.canEncode.mockReturnValue(false)
+
+      expect(ocrCapture.prefersMainEncode()).toBe(true)
+      const encoded = await ocrCapture.encodeFrame(new Uint8Array(0), 960, 600, 960)
+      expect(encoded).toBeNull()
+      expect(mocks.encode).not.toHaveBeenCalled()
+
+      const reading = await readScreen({ image: SAMPLE_IMAGE })
+      expect(reading).toEqual(blankFrame)
+      // Must NOT decode JPEG to BGRA on main when Windows PowerShell OCR only consumes JPEG
+      expect(mocks.createFromBuffer).not.toHaveBeenCalled()
+      expect(mocks.readLines).toHaveBeenCalledWith(SAMPLE_IMAGE, null)
+      // Must NOT run a redundant second readAccurate pass or spawn a duplicate main PowerShell helper
+      expect(mocks.readAccurate).not.toHaveBeenCalled()
+      expect(mocks.winReadLines).not.toHaveBeenCalled()
+    } finally {
+      Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+    }
   })
 })

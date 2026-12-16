@@ -227,62 +227,76 @@ function readingNeedsAccurateOcr(reading: ScreenReading | null | undefined): boo
   return isGarbledOcrText(rawText)
 }
 
+/** True on Windows when the utility host is serving PowerShell WinRT OCR (JPEG-only, single-pass). */
+function isWinSystemOcrOnly(): boolean {
+  return process.platform === 'win32' && frames().engineReport().active === 'system'
+}
+
 async function readTextWithFallback(image: string): Promise<string | null> {
-  // Pixels are decoded here. Rust ocr-core runs only in the utility process, never on this thread.
-  // Interactive user screen reads (Capture screen / Summarize screen) run 1920px `accurate` neural OCR
-  // FIRST (~65-85 ms warm on Apple Silicon), avoiding fast-mode gibberish on dark Retina IDEs, Excel,
-  // and Slack, with automatic fallback to fast mode and the out-of-process system helper.
-  const pixels = decodeMainFrame(image)
+  // Pixels are decoded here only when the utility process can actually use them (never for
+  // JPEG-only Windows PowerShell WinRT OCR, avoiding ~9 MB main-thread decode + IPC clone stalls).
+  // Rust ocr-core runs only in the utility process, never on this thread.
+  const winSystemOnly = isWinSystemOcrOnly()
+  const pixels = winSystemOnly ? null : decodeMainFrame(image)
   let accurateCandidate: string | null = null
   try {
     const accurateText = await frames().readText(image, pixels)
     if (typeof accurateText === 'string' && accurateText.trim().length > 0) {
-      if (!isGarbledOcrText(accurateText)) return accurateText
+      if (winSystemOnly || !isGarbledOcrText(accurateText)) return accurateText
       accurateCandidate = accurateText
     }
   } catch {
     // Accurate read failed or timed out. Fast mode and system helper still get a turn.
   }
-  try {
-    const primary = await frames().readLines(image, pixels)
-    const flat = readableFlat(primary)
-    if (flat) {
-      if (!accurateCandidate) return flat
-      // Never downgrade an accurate read to a worse fast read: prefer whichever has lower garble rate.
-      const acc = ocrGarbleStats(accurateCandidate)
-      const fst = ocrGarbleStats(flat)
-      const accRate = acc.total > 0 ? acc.garbled / acc.total : 0
-      const fstRate = fst.total > 0 ? fst.garbled / fst.total : 1
-      return fstRate < accRate && !isGarbledOcrText(flat) ? flat : accurateCandidate
+  if (!winSystemOnly) {
+    try {
+      const primary = await frames().readLines(image, pixels)
+      const flat = readableFlat(primary)
+      if (flat) {
+        if (!accurateCandidate) return flat
+        // Never downgrade an accurate read to a worse fast read: prefer whichever has lower garble rate.
+        const acc = ocrGarbleStats(accurateCandidate)
+        const fst = ocrGarbleStats(flat)
+        const accRate = acc.total > 0 ? acc.garbled / acc.total : 0
+        const fstRate = fst.total > 0 ? fst.garbled / fst.total : 1
+        return fstRate < accRate && !isGarbledOcrText(flat) ? flat : accurateCandidate
+      }
+    } catch {
+      // Fast read failed. The system helper still gets a turn.
     }
-  } catch {
-    // Fast read failed. The system helper still gets a turn.
   }
   if (accurateCandidate) return accurateCandidate
   return readableFlat(await mainReadScreen(image))
 }
 
 async function readLinesWithFallback(image: string): Promise<ScreenReading | null> {
-  const pixels = decodeMainFrame(image)
+  const winSystemOnly = isWinSystemOcrOnly()
+  const pixels = winSystemOnly ? null : decodeMainFrame(image)
   let fastPrimary: ScreenReading | null = null
   try {
     const primary = await frames().readLines(image, pixels)
     if (readableFlat(primary)) {
-      if (!readingNeedsAccurateOcr(primary)) return primary
+      if (winSystemOnly || !readingNeedsAccurateOcr(primary)) return primary
       fastPrimary = primary
+    } else if (winSystemOnly && isValidScreenReading(primary)) {
+      // Windows WinRT OCR has one recognition pass: a valid blank frame does not need a second
+      // identical readAccurate pass or a duplicate main-process PowerShell helper.
+      return primary
     }
   } catch {
     // Fast read failed. Accurate lines and the system helper still get a turn.
   }
-  try {
-    const accurate = await frames().readAccurate(image, pixels)
-    if (readableFlat(accurate)) return accurate
-    if (fastPrimary) return fastPrimary
-    // Utility-process OCR succeeded and confirmed a blank/text-free frame: return it directly
-    // instead of falling through to the 8-17s macOS helper fallback on wallpapers/empty screens.
-    if (isValidScreenReading(accurate)) return accurate
-  } catch {
-    // Accurate read failed. The system helper still gets a turn.
+  if (!winSystemOnly) {
+    try {
+      const accurate = await frames().readAccurate(image, pixels)
+      if (readableFlat(accurate)) return accurate
+      if (fastPrimary) return fastPrimary
+      // Utility-process OCR succeeded and confirmed a blank/text-free frame: return it directly
+      // instead of falling through to the 8-17s macOS helper fallback on wallpapers/empty screens.
+      if (isValidScreenReading(accurate)) return accurate
+    } catch {
+      // Accurate read failed. The system helper still gets a turn.
+    }
   }
   if (fastPrimary) return fastPrimary
   return mainReadScreen(image)
@@ -394,6 +408,8 @@ function askDeps(redact: boolean): {
 export const ocrCapture = {
   maxEdge: captureMaxEdge,
   strip: withoutOcrImage,
+  /** True once the utility process reports it lacks Electron `nativeImage`, avoiding throwaway 9 MB toBitmap() copies. */
+  prefersMainEncode: (): boolean => frames().canEncode?.() === false,
   /** Resize and fingerprint off the main thread when available, with main NativeImage fallback when utility lacks Skia. */
   encodeFrame: async (
     bitmap: Uint8Array,
@@ -408,9 +424,12 @@ export const ocrCapture = {
     ocrImage?: string
     print: FramePrint | null
   } | null> => {
-    const encoded = await frames().encode(bitmap, width, height, visionMaxEdge)
-    if (encoded && encoded.width >= 1 && encoded.height >= 1 && encoded.image) return encoded
-    if (!fallbackImage) return encoded
+    const utilityCanEncode = frames().canEncode?.() !== false
+    if (utilityCanEncode && bitmap.length > 0) {
+      const encoded = await frames().encode(bitmap, width, height, visionMaxEdge)
+      if (encoded && encoded.width >= 1 && encoded.height >= 1 && encoded.image) return encoded
+    }
+    if (!fallbackImage) return null
     const copies = encodeFrameCopies(mainNativeOps, fallbackImage, {
       visionMaxEdge,
       ocrMaxEdge: OCR_MAX_EDGE,

@@ -293,7 +293,8 @@ if (port) {
   port.postMessage({
     type: 'engine',
     engine: reported.engine === 'rust' || reported.engine === 'system' ? reported.engine : 'unset',
-    reason: reported.reason
+    reason: reported.reason,
+    canEncode: hasNativeImage
   })
   let queue: Promise<void> = Promise.resolve()
   port.on('message', (event) => {

@@ -106,7 +106,8 @@ export async function captureAndEncodeDisplayFrame(
     let thumb = source.thumbnail
     if (region) thumb = cropNormalizedRegion(thumb, region)
     const sz = thumb.getSize()
-    return ocrCapture.encodeFrame(thumb.toBitmap(), sz.width, sz.height, VISION_MAX_EDGE, thumb)
+    const bitmap = ocrCapture.prefersMainEncode?.() ? new Uint8Array(0) : thumb.toBitmap()
+    return ocrCapture.encodeFrame(bitmap, sz.width, sz.height, VISION_MAX_EDGE, thumb)
   }
 
   let encoded: Awaited<ReturnType<typeof encodeThumbnail>>

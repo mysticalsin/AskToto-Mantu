@@ -74,6 +74,7 @@ interface FrameReply {
   flat?: string | null
   engine?: string
   reason?: unknown
+  canEncode?: boolean
   speakers?: unknown
 }
 
@@ -94,6 +95,8 @@ export interface OcrFrameParent {
   lastEngine(): 'rust' | 'system' | 'unset'
   /** Content-free: the engine and why it is the one in use. `reason` is null until a report arrives. */
   engineReport(): { active: 'rust' | 'system' | 'unset'; reason: string | null }
+  /** False once the utility child reports it lacks Electron `nativeImage` so main skips wasted bitmap IPC. */
+  canEncode?(): boolean
   stop(): void
 }
 
@@ -162,7 +165,8 @@ function defaultFork(): FrameChild {
   const { utilityProcess } = require('electron') as typeof import('electron')
   return utilityProcess.fork(join(__dirname, 'ocr-frame-host.js'), [], {
     serviceName: 'metis-ocr-frame',
-    stdio: 'pipe'
+    // All IPC travels over parentPort; unconsumed 'pipe' buffers (4 KB on Windows) can deadlock the child.
+    stdio: 'ignore'
   })
 }
 
@@ -178,12 +182,14 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
   let nextId = 1
   let engine: 'rust' | 'system' | 'unset' = 'unset'
   let reason: string | null = null
+  let childCanEncode = true
   let crashes = 0
   let retryAt = 0
   let stopping = false
   const pending = new Map<string, (reply: FrameReply | null) => void>()
 
   const noteEngine = (reply: FrameReply | null): void => {
+    if (typeof reply?.canEncode === 'boolean') childCanEncode = reply.canEncode
     if (reply?.engine !== 'rust' && reply?.engine !== 'system') return
     engine = reply.engine
     reason = storeOcrEngineReason(reply.engine, reply.reason)
@@ -352,6 +358,9 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
     },
     engineReport() {
       return { active: engine, reason }
+    },
+    canEncode() {
+      return childCanEncode
     },
     stop() {
       clearIdle()
