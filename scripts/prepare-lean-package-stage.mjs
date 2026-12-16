@@ -52,6 +52,8 @@ const resourcesRoot = join(stageRoot, 'resources')
 await rm(stageRoot, { recursive: true, force: true })
 await mkdir(resourcesRoot, { recursive: true })
 
+const SCRAP_BASENAME_RE = /^(?:\.DS_Store|Thumbs\.db|__tests__|__fixtures__|__mocks__)$|\.(?:test|spec)\.[^.]+$/i
+
 async function copyTree(sourceRelative, destinationRelative = sourceRelative) {
   const source = join(ROOT, sourceRelative)
   const destination = join(resourcesRoot, destinationRelative)
@@ -65,6 +67,8 @@ async function copyTree(sourceRelative, destinationRelative = sourceRelative) {
   if (stat.isDirectory()) {
     await mkdir(destination, { recursive: true })
     for (const name of await readdir(source)) {
+      if (SCRAP_BASENAME_RE.test(name)) continue
+      if (sourceRelative === 'resources/vcredist' && name.toLowerCase() === 'readme.md') continue
       await copyTree(join(sourceRelative, name), join(destinationRelative, name))
     }
     return

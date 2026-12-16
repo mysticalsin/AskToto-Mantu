@@ -58,7 +58,20 @@ files:
   # check-packaged-runtime pins. The dev branch uses the HF CDN. Neither path can reach this file, yet it
   # rode inside app.asar anyway. resources/ort/ is the live copy — never exclude that one.
   - '!out/renderer/assets/ort-wasm-*.wasm'
+  # Keep test files, fixtures, source maps, type declarations, and OS scrap out of app.asar on every OS.
+  - '!**/*.map'
   - '!**/*.d.ts'
+  - '!**/*.d.mts'
+  - '!**/*.d.cts'
+  - '!**/*.tsbuildinfo'
+  - '!**/.DS_Store'
+  - '!**/Thumbs.db'
+  - '!**/*.test.*'
+  - '!**/*.spec.*'
+  - '!**/__tests__/**'
+  - '!**/__fixtures__/**'
+  - '!**/__mocks__/**'
+  - '!node_modules/**/{test,tests,__tests__,example,examples}/**'
 asar: true
 # Electron fuses (SEC-T H3), flipped by electron-builder at pack time right before signing. Local malware must not be
 # able to launch the signed binary with its own code (NODE_OPTIONS, --inspect) or swap app.asar and inherit Métis's

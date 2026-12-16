@@ -36,6 +36,19 @@ files:
   # MQA-270: extends merges the parent files list and then this one. The out glob above
   # re-includes a file the parent exclusion dropped. Repeat the exclusion after it.
   - '!out/renderer/assets/ort-wasm-*.wasm'
+  # Keep test files, fixtures, source maps, type declarations, and OS scrap out of the Windows app.asar.
+  - '!**/*.map'
   - '!**/*.d.ts'
+  - '!**/*.d.mts'
+  - '!**/*.d.cts'
+  - '!**/*.tsbuildinfo'
+  - '!**/.DS_Store'
+  - '!**/Thumbs.db'
+  - '!**/*.test.*'
+  - '!**/*.spec.*'
+  - '!**/__tests__/**'
+  - '!**/__fixtures__/**'
+  - '!**/__mocks__/**'
+  - '!node_modules/**/{test,tests,__tests__,example,examples}/**'
 win:
   executableName: Metis
