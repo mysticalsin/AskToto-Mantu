@@ -15,6 +15,7 @@
  */
 
 import { IDLE_ORB_OFF_ENV, idleOrbCadenceOff, type IdleOrbSources } from '@shared/perf-idle-orb'
+import { isLowDeviceTier, readBridgedDeviceTier, type DeviceTier } from '@shared/perf-onboarding-compositor'
 
 /** Resting orb cadence while the overlay has the user's focus or pointer (native 120 Hz ProMotion). */
 export const REST_ORB_FPS_ENGAGED = 120
@@ -26,6 +27,10 @@ export const REST_ORB_FPS_IDLE = 120
 export const REST_ORB_FPS_ULTRA_LOW = 15
 /** Resting orb cadence on <= 4 GB laptops when focused: smooth idle without burning 35% CPU on integrated GPUs. */
 export const REST_ORB_FPS_LOW_FOCUSED = 30
+/** Resting orb cadence on low-end and ultra-low-end devices when focused (004 FR-001). */
+export const REST_ORB_FPS_LOW_TIER = 30
+/** Active orb cadence ceiling on low-end and ultra-low-end devices (004 FR-001). */
+export const ORB_FPS_LOW_TIER_ACTIVE = 60
 /** Ceiling for every orb state (native 120 Hz ProMotion vsync). */
 export const ORB_FPS_MAX = 120
 
@@ -70,15 +75,23 @@ export function readIdleOrbSources(): IdleOrbSources {
 
 /** Frames per second for a visible orb. Hidden and reduced-motion orbs stop via createOrbLoopController. */
 export function orbFrameBudget(
-  input: { resting: boolean; engaged: boolean; lowSpecHardware?: boolean },
+  input: { resting: boolean; engaged: boolean; lowSpecHardware?: boolean; deviceTier?: DeviceTier },
   sources?: IdleOrbSources
 ): number {
-  if (!input.resting) return ORB_FPS_MAX
+  const lowTier = isLowDeviceTier(input.deviceTier ?? readBridgedDeviceTier())
+  if (!input.resting) return lowTier ? ORB_FPS_LOW_TIER_ACTIVE : ORB_FPS_MAX
   const live = sources ?? readIdleOrbSources()
   if (idleOrbCadenceOff(live)) return input.engaged ? REST_ORB_FPS_ENGAGED : REST_ORB_FPS_AMBIENT
-  const lowSpec = input.lowSpecHardware ?? isUltraLowSpecOrbHardware()
+  const lowSpec = input.lowSpecHardware ?? isUltraLowOrb(input.deviceTier)
   if (lowSpec) return input.engaged ? REST_ORB_FPS_LOW_FOCUSED : REST_ORB_FPS_ULTRA_LOW
+  if (lowTier) return REST_ORB_FPS_LOW_TIER
   return REST_ORB_FPS_IDLE
+}
+
+/** Ultra-low when main says so or the `navigator` heuristic does: no machine runs faster than before 004. */
+function isUltraLowOrb(deviceTier?: DeviceTier): boolean {
+  const tier = deviceTier ?? readBridgedDeviceTier()
+  return tier === 'ultra-low-end' || isUltraLowSpecOrbHardware()
 }
 
 /**
@@ -86,11 +99,18 @@ export function orbFrameBudget(
  * 2-core / <= 4 GB laptops throttle idle to 15 fps to avoid integrated-GPU churn; hidden, off-screen,
  * reduced-motion, and unselected preview orbs are stopped at 0 fps by createOrbLoopController.
  */
-export function jarvisLoopFps(state: string, sources?: IdleOrbSources, lowSpecHardware?: boolean): number {
-  if (state !== 'idle') return ORB_FPS_MAX
+export function jarvisLoopFps(
+  state: string,
+  sources?: IdleOrbSources,
+  lowSpecHardware?: boolean,
+  deviceTier?: DeviceTier
+): number {
+  const lowTier = isLowDeviceTier(deviceTier ?? readBridgedDeviceTier())
+  if (state !== 'idle') return lowTier ? ORB_FPS_LOW_TIER_ACTIVE : ORB_FPS_MAX
   const live = sources ?? readIdleOrbSources()
   if (idleOrbCadenceOff(live)) return ORB_FPS_MAX
-  if (lowSpecHardware ?? isUltraLowSpecOrbHardware()) return REST_ORB_FPS_ULTRA_LOW
+  if (lowSpecHardware ?? isUltraLowOrb(deviceTier)) return REST_ORB_FPS_ULTRA_LOW
+  if (lowTier) return REST_ORB_FPS_LOW_TIER
   return REST_ORB_FPS_IDLE
 }
 
