@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 vi.mock('electron')
 
 import { IDLE_ORB_OFF_ARG } from '@shared/perf-idle-orb'
-import { bootWindowOptions, bootWindowVariant, bootWindowYield, rendererDeviceTier } from './boot-window-rendering'
+import { bootWindowOptions, bootWindowVariant, bootWindowYield } from './boot-window-rendering'
 import { projectEvent } from './infra/observability/projection'
 
 /** BOOT_WINDOW_VARIANT as a fresh import resolves it, under the given build identity and QA variable value. */
@@ -117,14 +117,6 @@ describe('bootWindowOptions (M2-0516)', () => {
       window: {},
       webPreferences: {}
     })
-  })
-
-  it('004-US2-AS1: the renderer is told the tier on win32 only, so other platforms keep the navigator heuristic', () => {
-    for (const tier of ['ultra-low-end', 'low-end', 'mid-range', 'high-end'] as const) {
-      expect(rendererDeviceTier('win32', tier)).toBe(tier)
-      expect(rendererDeviceTier('darwin', tier)).toBeUndefined()
-      expect(rendererDeviceTier('linux', tier)).toBeUndefined()
-    }
   })
 
   it('adds the idle-orb kill switch argument only for the exact value 1', () => {

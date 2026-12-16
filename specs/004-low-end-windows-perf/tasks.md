@@ -21,8 +21,12 @@ acceptance scenario 1). Tests run in CI only (D-28); locally only `tsc --noEmit`
       already bridges whatever `metisPerfFlags` returns; only its type in `src/preload/index.d.ts` changed)
 - [x] T009 Overlay window passes `--metis-device-tier`. Moved from `src/main/index.ts` to `bootWindowOptions` in
       `src/main/boot-window-rendering.ts`: index.ts is over 800 lines and the architecture ratchet (FF-04) fails CI
-      when such a file grows. Other windows (coach, permission helper, island, dictation HUD) do not get the
-      argument yet and keep the `navigator` fallback (follow-up).
+      when such a file grows. The island lives in the overlay window, so it gets the tier too.
+- [x] T009a Coach window and dictation HUD (the other windows that call `installQualityTier`) get the argument from
+      `rendererDeviceTierArgs()` in the new `src/main/renderer-device-tier.ts` (Windows only, computed once). Their
+      sandboxed preloads parse it inline and bridge `metisPerf.deviceTier`: a value import shared between preload
+      entries would split a chunk a sandboxed preload cannot load; a test pins the literals to the shared ones.
+      The permission helper and connector confirm windows have no animation loop and are left as they are.
 - [x] T010 `decorative-frame-loop.ts`, `quality-tier.ts`: read the tier, keep the `navigator` fallback.
       `lazy-views.ts`, `liquid-island-morph.ts` and the jarvis-orb pixel-ratio helpers still use the `navigator`
       heuristic directly (follow-up).
@@ -67,6 +71,7 @@ acceptance scenario 1). Tests run in CI only (D-28); locally only `tsc --noEmit`
       reached 8 GB Macs (now Windows-only, see spec Clarifications); a bridged tier overrode a stricter navigator
       verdict (now either one makes the orb ultra-low); the engine hash skipped nested module folders. Kept: the
       identity memo keys on the serial only (an empty model is display-only).
-- [ ] T025 CI run green on Windows, macOS, Ubuntu (blocked on Actions budget)
+- [ ] T025 CI run green on Windows, macOS, Ubuntu (jobs run since the repo went public; the dependency audit
+      needed vite 7.3.8 for a critical advisory that failed every branch from main)
 - [x] T026 Fold requirements into `specs/overlay`, `specs/listen`, `specs/platform`, `specs/computer` and list the
       feature in `specs/README.md`

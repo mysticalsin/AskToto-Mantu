@@ -10,7 +10,7 @@
  * - METIS_PERF_IDLE_ORB_OFF and METIS_PERF_ONBOARDING_COMPOSITOR_OFF are read in every build.
  *   Only the exact value `1` adds that flag's launch argument.
  * - The device tier launch argument (004 FR-002) is appended in every variant and build on Windows only (none on
- *   other platforms, see rendererDeviceTier); it is read by the preload only and changes no window or
+ *   other platforms, see renderer-device-tier.ts); it is read by the preload only and changes no window or
  *   web-preferences behaviour.
  * - 'shipped' sets no other constructor option, so the shipped window is exactly createWindow's inline options, and it
  *   prewarms one bare web contents once, in a task of its own ahead of the constructor's (M2-0519: the measured
@@ -28,6 +28,7 @@ import { yieldToEventLoop } from './boot-tray'
 import { BOOT_WINDOW_VARIANTS, type BootWindowVariant } from './infra/observability/projection'
 import { mainLog } from './logger'
 import { QA_IDENTITY_BUILD } from './qa-identity'
+import { rendererDeviceTier } from './renderer-device-tier'
 
 /** The variant a QA variable value names; anything else, unset included, is 'shipped'. */
 export function bootWindowVariant(value: string | undefined): BootWindowVariant {
@@ -38,11 +39,6 @@ export function bootWindowVariant(value: string | undefined): BootWindowVariant 
 export const BOOT_WINDOW_VARIANT: BootWindowVariant = QA_IDENTITY_BUILD
   ? bootWindowVariant(process.env.METIS_QA_WINDOW_VARIANT)
   : 'shipped'
-
-/** The tier the renderer is told about: Windows only, so other platforms keep the navigator heuristic (004 scope). */
-export function rendererDeviceTier(platform: NodeJS.Platform, tier: DeviceTier): DeviceTier | undefined {
-  return platform === 'win32' ? tier : undefined
-}
 
 /** The option values a variant sets over createWindow's inline constructor options (spread after them). */
 export interface BootWindowOptions {
