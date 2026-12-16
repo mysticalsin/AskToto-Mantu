@@ -33,8 +33,7 @@ export const MODE_RECAP_LAYOUTS: Record<BuiltinMode, readonly RecapSectionDef[]>
       instruction:
         'concrete follow-ups starting with an action verb and specific deliverable, formatted as "- [Deliverable] | Owner: [Name] | Due: [Date]" (omit Owner or Due whenever not stated; never invent an owner or date).'
     },
-    { id: 'open-questions', heading: 'Open questions', instruction: 'what was left unresolved.' },
-    { id: 'notable-quotes', heading: 'Notable quotes', instruction: '2 to 5 verbatim lines worth remembering.' }
+    { id: 'open-questions', heading: 'Open questions', instruction: 'what was left unresolved.' }
   ],
   meeting: [
     { id: 'outcome', heading: 'Outcome', instruction: '2 to 3 sentences on where the meeting landed.' },

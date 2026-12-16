@@ -402,9 +402,6 @@ Keep the 15th.
 - Send the date in writing today
 
 ## Open questions
-None.
-
-## Notable quotes
-"Wasn't the security review supposed to take three weeks?"`
+None.`
   }
 }

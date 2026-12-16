@@ -1,6 +1,6 @@
 import { Markdown } from '../Markdown'
 import { ModeRecapView, modeRecapSections } from '../ModeRecap'
-import { updateRecapTagsInMarkdown } from '../recap-section-parser'
+import { stripHiddenRecapSections, updateRecapTagsInMarkdown } from '../recap-section-parser'
 export { updateRecapTagsInMarkdown }
 
 export const INCOMPLETE_RECAP_COPY = 'This summary may be incomplete. Review it before using it, or retry.'
@@ -52,7 +52,7 @@ export function RecapBody({
       title={editable && onDoubleClickEdit ? 'Double-click to edit summary' : undefined}
       className={editable && onDoubleClickEdit ? 'cursor-text' : undefined}
     >
-      <Markdown>{text}</Markdown>
+      <Markdown>{stripHiddenRecapSections(text)}</Markdown>
     </div>
   )
 }

@@ -13,6 +13,7 @@ import {
   classifyRecapSection,
   containsMarkdownTable,
   isEmptyRecapBody,
+  isHiddenRecapSection,
   parseActionItems,
   parseInlineBold,
   parseQaEntries,
@@ -46,6 +47,7 @@ export function modeRecapSections(markdown: string, mode: string): ModeRecapSect
     const heading = (colon > 0 ? raw.slice(0, colon) : raw).trim()
     const inline = colon > 0 ? raw.slice(colon + 1).trim() : ''
     const body = markdown.slice(match.index + match[0].length, headings[index + 1]?.index ?? markdown.length).trim()
+    if (isHiddenRecapSection(heading)) return
     sections.push({ heading, body: [inline, body].filter(Boolean).join('\n') })
   })
   if (sections.length > 0) return sections
@@ -499,7 +501,7 @@ export function ModeRecapView({
         )}
       </div>
       {ordered.map((s) => {
-        if (!s.body) return null
+        if (!s.body || isHiddenRecapSection(s.heading)) return null
         const kind = classifyRecapSection(s.heading)
         const key = `${s.heading}-${s.index}`
         if (kind === 'qa') return <KeyQaSectionCard key={key} heading={s.heading} body={s.body} />

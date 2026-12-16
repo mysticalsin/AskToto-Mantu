@@ -1,7 +1,8 @@
+import { readFileSync } from 'node:fs'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { modeRecapSections, ModeRecapView } from './ModeRecap'
-import { updateRecapTagsInMarkdown } from './recap-section-parser'
+import { stripHiddenRecapSections, updateRecapTagsInMarkdown } from './recap-section-parser'
 
 const render = (markdown: string, mode = 'meeting') =>
   renderToStaticMarkup(<ModeRecapView mode={mode} sections={modeRecapSections(markdown, mode)} />)
@@ -21,10 +22,13 @@ describe('MQA-325 mode lookup rendering', () => {
 })
 
 describe('MQA-324 lossless recap display', () => {
-  it('preserves every nonempty section of an imported recap in the meeting view', () => {
-    const sections = ['Title', 'Tags', 'Overview', 'Topics', 'Key Q&A', 'Decisions', 'Action items', 'Next steps', 'Open questions', 'Notable quotes']
-    const html = render(sections.map((heading, i) => `## ${heading}\nUNIQUE_CONTENT_${i}.`).join('\n'))
-    for (let i = 0; i < sections.length; i++) expect(html).toContain(`UNIQUE_CONTENT_${i}.`)
+  it('preserves every useful nonempty section of an imported recap while hiding Notable quotes', () => {
+    const kept = ['Title', 'Tags', 'Overview', 'Topics', 'Key Q&A', 'Decisions', 'Action items', 'Next steps', 'Open questions']
+    const all = [...kept, 'Notable quotes']
+    const html = render(all.map((heading, i) => `## ${heading}\nUNIQUE_CONTENT_${i}.`).join('\n'))
+    for (let i = 0; i < kept.length; i++) expect(html).toContain(`UNIQUE_CONTENT_${i}.`)
+    expect(html).not.toContain('Notable quotes')
+    expect(html).not.toContain(`UNIQUE_CONTENT_${kept.length}.`)
   })
 
   it('renders inline heading content, including a final heading without a newline', () => {
@@ -154,5 +158,42 @@ describe('Structured Key Q&A and Action items cards', () => {
 
     const inserted = updateRecapTagsInMarkdown('## Overview\nOnly overview.', ['Urgent', 'Client'])
     expect(inserted).toBe('## Tags\nUrgent, Client\n\n## Overview\nOnly overview.')
+  })
+
+  it('strips Notable quotes and Citations marquantes from raw markdown while preserving other sections', () => {
+    const md = [
+      '## Key Q&A',
+      '| Question | Answer |',
+      '| --- | --- |',
+      '| Launch date? | Friday |',
+      '',
+      '## Notable quotes',
+      '> "Some noisy quote."',
+      '',
+      '## Action items',
+      '- Ship the update',
+      '',
+      '## Citations marquantes',
+      '> "Autre citation."'
+    ].join('\n')
+    const stripped = stripHiddenRecapSections(md)
+    expect(stripped).toContain('## Key Q&A')
+    expect(stripped).toContain('| Launch date? | Friday |')
+    expect(stripped).toContain('## Action items')
+    expect(stripped).not.toContain('Notable quotes')
+    expect(stripped).not.toContain('Some noisy quote')
+    expect(stripped).not.toContain('Citations marquantes')
+    expect(stripped).not.toContain('Autre citation')
+  })
+
+  it('defines opaque Streamdown table tokens, dropdown popovers, and fullscreen expand modal backdrop', () => {
+    const tokens = readFileSync(new URL('../tokens.css', import.meta.url), 'utf8')
+    const base = readFileSync(new URL('../styles/base.css', import.meta.url), 'utf8')
+    expect(tokens).toMatch(/--color-background:\s*#[0-9a-f]{6}/i)
+    expect(tokens).toMatch(/--color-popover:\s*#[0-9a-f]{6}/i)
+    expect(tokens).toContain('--color-border:')
+    expect(base).toContain("[data-streamdown='table-fullscreen']")
+    expect(base).toContain('z-index: 9999')
+    expect(base).toContain('background: var(--color-popover)')
   })
 })

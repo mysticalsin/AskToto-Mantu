@@ -37,6 +37,14 @@
      so light ink reads over any desktop. */
   --color-coach-surface-top: #15052b;
   --color-coach-surface-bottom: #0c0319;
+  /* Streamdown markdown table controls, popovers (CSV/Markdown/TSV), and fullscreen expand modal. */
+  --color-background: #140826;
+  --color-popover: #1c0c36;
+  --color-sidebar: rgba(255, 255, 255, 0.035);
+  --color-foreground: rgba(255, 255, 255, 0.96);
+  --color-muted: rgba(255, 255, 255, 0.09);
+  --color-muted-foreground: rgba(255, 255, 255, 0.74);
+  --color-border: rgba(255, 255, 255, 0.14);
   /* Festive Christmas hidden-mode lights palette + deep obsidian space orb stops. */
   --color-xmas-red: #dc2626;
   --color-xmas-ruby: #ef4444;

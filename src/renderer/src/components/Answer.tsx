@@ -17,6 +17,7 @@ import { PROVIDERS, type ProviderId } from '@shared/providers'
 import { isScreenCapturePermissionError, needsAppRelaunchForScreenCapture } from '@shared/screen-capture'
 import { isSetupPrompt } from '@shared/quick-actions'
 import { Markdown } from './Markdown'
+import { stripHiddenRecapSections } from './recap-section-parser'
 import { TextButton } from './ui'
 import { AgentStatus } from './AgentStatus'
 import { ArtifactChips, saveNoteForTurn } from './ArtifactChips'
@@ -234,7 +235,7 @@ function AnswerBody({
         // Hide the raw "VERDICT:" scaffold until the verdict word streams in and parses.
         <AgentStatus kind="working" size="inline" caption />
       ) : (
-        <Markdown>{text}</Markdown>
+        <Markdown>{stripHiddenRecapSections(text)}</Markdown>
       )}
       {streaming && (
         <span
@@ -620,7 +621,7 @@ export const Answer = memo(function Answer({
         {text && (
           <>
             <div className="text-[13px]" data-answer-reply="" aria-live="polite" aria-atomic="false">
-              <Markdown>{text}</Markdown>
+              <Markdown>{stripHiddenRecapSections(text)}</Markdown>
             </div>
             {buildFooter(false)}
           </>

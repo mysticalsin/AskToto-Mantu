@@ -56,7 +56,6 @@ export const IMPORT_RECAP_SYSTEM_PREFIX =
   '## Action items: concrete follow-ups starting with an action verb and specific deliverable, formatted as "- [Deliverable] | Owner: [Name] | Due: [Date]" (omit Owner or Due whenever the transcript does not state one; never invent an owner or date).\n' +
   '## Next steps: the same follow-ups as a short actionable list. If none, write "None."\n' +
   '## Open questions: what was left unresolved. If none, write "None."\n' +
-  '## Notable quotes: 2 to 5 verbatim lines worth remembering.\n' +
   'Be thorough and specific. Do not invent anything the transcript does not support.' +
   HUMAN_STYLE
 

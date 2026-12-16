@@ -162,6 +162,102 @@ body {
 .markdown tbody tr:last-child td {
   border-bottom: none;
 }
+/* Streamdown markdown tables: refined card borders, opaque Copy/Download dropdown menus,
+   and a fully opaque fullscreen expand modal above the overlay chrome. */
+[data-streamdown='table-wrapper'] {
+  background: var(--color-sidebar);
+  border: 1px solid var(--color-hair);
+  border-radius: var(--radius-lg);
+  padding: var(--space-2);
+  gap: var(--space-2);
+}
+[data-streamdown='table-wrapper'] > div:last-child {
+  background: var(--color-glass-table-inner, rgba(16, 6, 34, 0.55));
+  border: 1px solid var(--color-hair-soft);
+  border-radius: var(--radius-md);
+}
+[data-streamdown='table-wrapper'] [data-streamdown='table'],
+[data-streamdown='table-fullscreen'] [data-streamdown='table'] {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: none;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--color-ink);
+}
+[data-streamdown='table-wrapper'] [data-streamdown='table'] thead th,
+[data-streamdown='table-fullscreen'] [data-streamdown='table'] thead th {
+  background: var(--color-popover);
+  color: var(--color-ink-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-align: left;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--color-hair-strong);
+}
+[data-streamdown='table-wrapper'] [data-streamdown='table'] tbody td,
+[data-streamdown='table-fullscreen'] [data-streamdown='table'] tbody td {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--color-hair-soft);
+  vertical-align: top;
+  color: var(--color-ink);
+}
+[data-streamdown='table-wrapper'] [data-streamdown='table'] tbody tr:last-child td,
+[data-streamdown='table-fullscreen'] [data-streamdown='table'] tbody tr:last-child td {
+  border-bottom: none;
+}
+[data-streamdown='table-wrapper'] [data-streamdown='table'] tbody tr:hover td,
+[data-streamdown='table-fullscreen'] [data-streamdown='table'] tbody tr:hover td {
+  background: var(--color-muted);
+}
+[data-streamdown='table-wrapper'] .relative > div.absolute,
+[data-streamdown='table-fullscreen'] .relative > div.absolute {
+  background: var(--color-popover);
+  border: 1px solid var(--color-hair-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-float);
+  color: var(--color-ink);
+  z-index: 60;
+  padding: var(--space-1);
+}
+[data-streamdown='table-wrapper'] .relative > div.absolute button,
+[data-streamdown='table-fullscreen'] .relative > div.absolute button {
+  color: var(--color-ink);
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 7px 10px;
+}
+[data-streamdown='table-wrapper'] .relative > div.absolute button:hover,
+[data-streamdown='table-fullscreen'] .relative > div.absolute button:hover {
+  background: var(--color-accent-soft);
+  color: var(--color-ink);
+}
+[data-streamdown='table-fullscreen'] {
+  z-index: 9999;
+  background: linear-gradient(180deg, var(--color-coach-surface-top), var(--color-coach-surface-bottom));
+  border-radius: var(--radius-outer);
+  border: 1px solid var(--color-hair-strong);
+  box-shadow: var(--shadow-float);
+  overflow: hidden;
+  -webkit-app-region: no-drag;
+}
+[data-streamdown='table-fullscreen'] > div > div:first-child {
+  border-bottom: 1px solid var(--color-hair);
+  padding: 12px 16px;
+  gap: 8px;
+}
+[data-streamdown='table-fullscreen'] > div > div:last-child {
+  padding: 16px;
+}
+[data-streamdown='table-fullscreen'] [data-streamdown='table'] {
+  font-size: 13px;
+  border: 1px solid var(--color-hair);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
 .glass-chip {
   background:
     linear-gradient(var(--glass-fill), var(--glass-fill)),

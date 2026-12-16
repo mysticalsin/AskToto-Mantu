@@ -156,7 +156,6 @@ export const RECAP_PROMPT = `You are Métis producing a detailed post-meeting do
 ## Decisions: what was decided.
 ## Action items: concrete follow-ups starting with an action verb and specific deliverable, formatted as "- [Deliverable] | Owner: [Name] | Due: [Date]" (omit Owner or Due whenever the transcript does not state one; never invent an owner or date).
 ## Open questions: what was left unresolved.
-## Notable quotes: 2 to 5 verbatim lines worth remembering.
 Be thorough and specific. Do not invent anything the transcript does not support.${SPEAKER_ATTRIBUTION_RULE}${HUMAN_STYLE}`
 
 /**

@@ -68,6 +68,49 @@ const ACTION_HEADINGS = new Set([
 
 const TAG_HEADINGS = new Set(['tags', 'etiquettes', 'mots-cles', 'mots cles'])
 
+const HIDDEN_RECAP_HEADINGS = new Set([
+  'notable quotes',
+  'citations notables',
+  'citations marquantes'
+])
+
+/** True for deprecated/noisy recap sections that should never be rendered in the UI. */
+export function isHiddenRecapSection(heading: string): boolean {
+  return HIDDEN_RECAP_HEADINGS.has(foldHeading(heading))
+}
+
+/** Remove deprecated markdown sections (e.g. "## Notable quotes") while keeping all other sections untouched. */
+export function stripHiddenRecapSections(markdown: string): string {
+  if (!markdown || !/^#{1,3}[ \t]+/m.test(markdown)) return markdown
+  const matches = [...markdown.matchAll(/^(#{1,3})[ \t]+([^\n]+)$/gm)]
+  if (matches.length === 0) return markdown
+  let changed = false
+  const parts: string[] = []
+  let cursor = 0
+  for (let i = 0; i < matches.length; i += 1) {
+    const match = matches[i]
+    const start = match.index ?? 0
+    const rawTitle = match[2].trim()
+    const colon = rawTitle.search(/[:：]/)
+    const title = (colon > 0 ? rawTitle.slice(0, colon) : rawTitle).trim()
+    if (!isHiddenRecapSection(title)) continue
+    changed = true
+    const level = match[1].length
+    let end = markdown.length
+    for (let j = i + 1; j < matches.length; j += 1) {
+      if (matches[j][1].length <= level) {
+        end = matches[j].index ?? markdown.length
+        break
+      }
+    }
+    if (start > cursor) parts.push(markdown.slice(cursor, start))
+    cursor = end
+  }
+  if (!changed) return markdown
+  if (cursor < markdown.length) parts.push(markdown.slice(cursor))
+  return parts.join('').replace(/\n{3,}/g, '\n\n').trim()
+}
+
 export function classifyRecapSection(heading: string): RecapSectionKind {
   const key = foldHeading(heading)
   if (QA_HEADINGS.has(key)) return 'qa'
