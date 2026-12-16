@@ -25,13 +25,14 @@ import { mainLog } from './logger'
 import * as storeMod from './store'
 
 export const SPEAKER_MODEL_URL =
-  'https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx'
+  'https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/7829dca2f727a909e19d85983779c16db91a8f98/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx'
 export const SPEAKER_MODEL_BYTES = 29596979
 export const SPEAKER_MODEL_SHA256 = '98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5'
 export const SPEAKER_MODEL_DISK_HEADROOM_BYTES = 128 * 1024 * 1024
 
 const REQUEST_TIMEOUT_MS = 60_000
 const IDLE_TIMEOUT_MS = 120_000
+const MAX_REDIRECTS = 8
 
 export type EnsureSpeakerModelResult =
   | { ok: true; path: string; source: 'bundled' | 'cached' | 'downloaded' }
@@ -160,6 +161,24 @@ function readChunkWithSignal(
   })
 }
 
+async function fetchFollowingRedirects(
+  url: string,
+  signal: AbortSignal,
+  fetchImpl: typeof net.fetch
+): Promise<Response> {
+  let current = url
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const res = await fetchImpl(current, { signal })
+    if (res.status < 300 || res.status >= 400) return res
+    const loc = res.headers.get('location')
+    if (!loc) return res
+    const next = new URL(loc, current)
+    if (next.protocol !== 'https:') throw new Error('Refusing non-HTTPS redirect for speaker model download.')
+    current = next.toString()
+  }
+  throw new Error('Too many redirects while downloading speaker model.')
+}
+
 async function runEnsure(deps: EnsureSpeakerModelDeps): Promise<EnsureSpeakerModelResult> {
   const bundled = deps.bundledPath ?? bundledSpeakerModelPath()
   const dest = deps.destPath ?? userDataSpeakerModelPath()
@@ -211,7 +230,7 @@ async function runEnsure(deps: EnsureSpeakerModelDeps): Promise<EnsureSpeakerMod
   let writer: ReturnType<typeof createWriteStream> | undefined
   let writerClosed: Promise<void> | undefined
   try {
-    const res = await fetchImpl(url, { signal: ctrl.signal })
+    const res = await fetchFollowingRedirects(url, ctrl.signal, fetchImpl)
     if (!res.ok) {
       return { ok: false, reason: 'network', error: `Speaker model download failed (HTTP ${res.status}).` }
     }

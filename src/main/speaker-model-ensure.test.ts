@@ -62,9 +62,9 @@ describe('resolveSpeakerModelPath', () => {
 })
 
 describe('ensureSpeakerEmbeddingModel', () => {
-  it('pins the exact reviewed CAM++ URL, byte count, and SHA-256', () => {
+  it('pins the exact reviewed Hugging Face CAM++ URL, byte count, and SHA-256', () => {
     expect(SPEAKER_MODEL_URL).toBe(
-      'https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx'
+      'https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/7829dca2f727a909e19d85983779c16db91a8f98/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx'
     )
     expect(SPEAKER_MODEL_BYTES).toBe(29596979)
     expect(SPEAKER_MODEL_SHA256).toBe('98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5')

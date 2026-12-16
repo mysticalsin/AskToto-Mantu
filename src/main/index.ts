@@ -84,6 +84,7 @@ import {
 } from './lifecycle/overlay-window-lifecycle'
 import { streamSourceAudioToDecoder } from './lifecycle/import-decoder-stream'
 import { scheduleBootTempSweepsAndDraftRecovery, startPostWindowBootServices } from './lifecycle/boot-post-window'
+import { triggerDefaultPostInstallModels } from './lifecycle/post-install-models'
 import { confirmProfileRecoveryDialog, formatRecapPdfExportResult } from './lifecycle/ask-eligibility-format'
 import {
   installAsrVocabularySnapshot,
@@ -8466,11 +8467,9 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           /* best-effort — never block startup */
         }
       })
-      bootWork.run('maybeAutoInstallWhisperTier', () => {
-        const eng = getSettings().asrEngine
-        if (eng === 'whisper') void maybeAutoInstallBestWhisperForDevice()
-        else if (eng === 'cohere') void maybeAutoInstallCohereForDevice()
-      })
+      bootWork.run('maybeAutoInstallWhisperTier', () =>
+        triggerDefaultPostInstallModels(getSettings, getAllowedProviders)
+      )
       // Keep Métis out of the macOS Dock and Cmd+Tab switcher in both packaged and dev runs.
       if (process.platform === 'darwin') {
         try {

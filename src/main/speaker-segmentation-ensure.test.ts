@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   SEGMENTATION_ARCHIVE_SHA256,
   SEGMENTATION_MODEL_SHA256,
+  SEGMENTATION_MODEL_URL,
   ensureSegmentationModel
 } from './speaker-segmentation-ensure'
 
@@ -21,9 +22,56 @@ function sha256(buf: Buffer): string {
 }
 
 describe('ensureSegmentationModel (PyAnnote 3.0 ONNX provisioner)', () => {
-  it('pins non-empty 64-hex SHA-256 digests for archive and model', () => {
+  it('pins the immutable Hugging Face URL and non-empty 64-hex SHA-256 digests', () => {
+    expect(SEGMENTATION_MODEL_URL).toBe(
+      'https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/model.onnx'
+    )
     expect(SEGMENTATION_ARCHIVE_SHA256).toMatch(/^[0-9a-f]{64}$/)
     expect(SEGMENTATION_MODEL_SHA256).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  it('downloads direct Hugging Face ONNX (following 302 CDN redirect) once and reuses cache on subsequent calls', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'metis-seg-hf-'))
+    temps.push(dir)
+    const dest = join(dir, 'models', 'speaker', 'segmentation.onnx')
+    const fakeModel = Buffer.from('verified-hf-pyannote-onnx-model')
+    let calls = 0
+    const fetchImpl = (async (u: string) => {
+      calls += 1
+      if (calls === 1) {
+        return new Response('redirect', {
+          status: 302,
+          headers: { location: 'https://cdn-lfs.hf.co/model.onnx' }
+        })
+      }
+      expect(u).toBe('https://cdn-lfs.hf.co/model.onnx')
+      return new Response(fakeModel, { status: 200 })
+    }) as unknown as typeof import('electron').net.fetch
+
+    const first = await ensureSegmentationModel({
+      bundledPath: join(dir, 'missing-bundled.onnx'),
+      destPath: dest,
+      expectedModelBytes: fakeModel.length,
+      expectedModelSha256: sha256(fakeModel),
+      headroomBytes: 0,
+      isCloudOnly: () => false,
+      statfsImpl: () => ({ bavail: 1024 * 1024, bsize: 4096 }),
+      fetchImpl
+    })
+    expect(first).toEqual({ ok: true, path: dest, source: 'downloaded' })
+    expect(calls).toBe(2)
+
+    const second = await ensureSegmentationModel({
+      bundledPath: join(dir, 'missing-bundled.onnx'),
+      destPath: dest,
+      expectedModelBytes: fakeModel.length,
+      expectedModelSha256: sha256(fakeModel),
+      headroomBytes: 0,
+      isCloudOnly: () => false,
+      fetchImpl
+    })
+    expect(second).toEqual({ ok: true, path: dest, source: 'cached' })
+    expect(calls).toBe(2)
   })
 
   it('returns cached when destination file matches pinned bytes and SHA-256', async () => {

@@ -18,6 +18,7 @@ import {
   statSync,
   statfsSync
 } from 'node:fs'
+import { rename } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -27,8 +28,9 @@ import { extractTarBz2Windows } from '../../scripts/tar-bz2-extract.mjs'
 import { mainLog } from './logger'
 import * as storeMod from './store'
 
-export const SEGMENTATION_ARCHIVE_URL =
-  'https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2'
+export const SEGMENTATION_MODEL_URL =
+  'https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/model.onnx'
+export const SEGMENTATION_ARCHIVE_URL = SEGMENTATION_MODEL_URL
 export const SEGMENTATION_ARCHIVE_BYTES = 6958444
 export const SEGMENTATION_ARCHIVE_SHA256 =
   '24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488'
@@ -39,6 +41,7 @@ export const SEGMENTATION_DISK_HEADROOM_BYTES = 64 * 1024 * 1024
 
 const REQUEST_TIMEOUT_MS = 60_000
 const IDLE_TIMEOUT_MS = 120_000
+const MAX_REDIRECTS = 8
 
 export type EnsureSegmentationModelResult =
   | { ok: true; path: string; source: 'bundled' | 'cached' | 'downloaded' }
@@ -143,6 +146,24 @@ function safeUnlink(target: string): void {
   }
 }
 
+async function fetchFollowingRedirects(
+  url: string,
+  signal: AbortSignal,
+  fetchImpl: typeof net.fetch
+): Promise<Response> {
+  let current = url
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const res = await fetchImpl(current, { signal })
+    if (res.status < 300 || res.status >= 400) return res
+    const loc = res.headers.get('location')
+    if (!loc) return res
+    const next = new URL(loc, current)
+    if (next.protocol !== 'https:') throw new Error('Refusing non-HTTPS redirect for speaker segmentation model.')
+    current = next.toString()
+  }
+  throw new Error('Too many redirects while downloading speaker segmentation model.')
+}
+
 async function downloadToFile(url: string, dest: string, fetchImpl: typeof net.fetch): Promise<void> {
   const controller = new AbortController()
   let timer: NodeJS.Timeout | null = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
@@ -151,7 +172,7 @@ async function downloadToFile(url: string, dest: string, fetchImpl: typeof net.f
     timer = setTimeout(() => controller.abort(), ms)
   }
   try {
-    const response = await fetchImpl(url, { signal: controller.signal })
+    const response = await fetchFollowingRedirects(url, controller.signal, fetchImpl)
     if (!response.ok || !response.body) {
       throw new Error(`HTTP ${response.status} downloading speaker segmentation model`)
     }
@@ -179,7 +200,8 @@ async function downloadToFile(url: string, dest: string, fetchImpl: typeof net.f
 async function ensureOnce(deps: EnsureSegmentationModelDeps): Promise<EnsureSegmentationModelResult> {
   const bundled = deps.bundledPath ?? bundledSegmentationModelPath()
   const dest = deps.destPath ?? userDataSegmentationModelPath()
-  const url = deps.url ?? SEGMENTATION_ARCHIVE_URL
+  const url = deps.url ?? SEGMENTATION_MODEL_URL
+  const isTarBz2 = /\.tar\.bz2(?:$|\?)/i.test(url)
   const expectedArchiveBytes = deps.expectedArchiveBytes ?? SEGMENTATION_ARCHIVE_BYTES
   const expectedArchiveSha256 = deps.expectedArchiveSha256 ?? SEGMENTATION_ARCHIVE_SHA256
   const expectedModelBytes = deps.expectedModelBytes ?? SEGMENTATION_MODEL_BYTES
@@ -205,7 +227,8 @@ async function ensureOnce(deps: EnsureSegmentationModelDeps): Promise<EnsureSegm
     return { ok: false, reason: 'io', error: err instanceof Error ? err.message : String(err) }
   }
 
-  if (!hasEnoughDiskSpace(destDir, expectedArchiveBytes + expectedModelBytes + headroomBytes, deps.statfsImpl)) {
+  const neededBytes = (isTarBz2 ? expectedArchiveBytes : 0) + expectedModelBytes + headroomBytes
+  if (!hasEnoughDiskSpace(destDir, neededBytes, deps.statfsImpl)) {
     return { ok: false, reason: 'disk-space', error: 'Not enough free disk space for speaker segmentation model.' }
   }
 
@@ -216,8 +239,30 @@ async function ensureOnce(deps: EnsureSegmentationModelDeps): Promise<EnsureSegm
   safeUnlink(extractDir)
   safeUnlink(modelPartial)
 
+  const fetchImpl = deps.fetchImpl ?? (net && typeof net.fetch === 'function' ? net.fetch.bind(net) : fetch)
+  if (!isTarBz2) {
+    try {
+      await downloadToFile(url, modelPartial, fetchImpl)
+    } catch (err) {
+      safeUnlink(modelPartial)
+      return { ok: false, reason: 'network', error: err instanceof Error ? err.message : String(err) }
+    }
+    try {
+      const modelOk = await fileMatchesPinned(modelPartial, expectedModelBytes, expectedModelSha256)
+      if (!modelOk) {
+        safeUnlink(modelPartial)
+        return { ok: false, reason: 'verify', error: 'PyAnnote model.onnx failed SHA-256 verification.' }
+      }
+      await rename(modelPartial, dest)
+      mainLog.info('[speaker-segmentation] PyAnnote 3.0 segmentation model ready at', dest)
+      return { ok: true, path: dest, source: 'downloaded' }
+    } catch (err) {
+      safeUnlink(modelPartial)
+      return { ok: false, reason: 'io', error: err instanceof Error ? err.message : String(err) }
+    }
+  }
+
   try {
-    const fetchImpl = deps.fetchImpl ?? (net && typeof net.fetch === 'function' ? net.fetch.bind(net) : fetch)
     await downloadToFile(url, archivePartial, fetchImpl)
   } catch (err) {
     safeUnlink(archivePartial)
