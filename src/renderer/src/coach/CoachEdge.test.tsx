@@ -62,9 +62,19 @@ describe('the right-edge coach window', () => {
     expect(html).toContain(LIVE_COACH_COPY.edgeWaiting)
   })
 
-  it('says it is waiting when the coach has nothing to show yet during a call', () => {
+  it('never tells the user it is waiting for a call while listening is active, and offers a turn-on button after refusal', () => {
     const off = { ...initialCoachState(), status: 'off' as const }
-    expect(draw(view({ listening: true, state: off }), true)).toContain(LIVE_COACH_COPY.edgeWaiting)
+    const startingHtml = draw(view({ listening: true, state: off }), true)
+    expect(startingHtml).toContain('data-coach-live-off')
+    expect(startingHtml).toContain(LIVE_COACH_COPY.edgeStarting)
+    expect(startingHtml).not.toContain(LIVE_COACH_COPY.edgeWaiting)
+
+    const refusedHtml = draw(view({ listening: true, state: off, consentRefused: true }), true)
+    expect(refusedHtml).toContain('data-coach-live-off')
+    expect(refusedHtml).toContain('data-coach-turn-on')
+    expect(refusedHtml).toContain(LIVE_COACH_COPY.edgeRefused)
+    expect(refusedHtml).toContain(LIVE_COACH_COPY.edgeTurnOn)
+    expect(refusedHtml).not.toContain(LIVE_COACH_COPY.edgeWaiting)
   })
 
   it('shows no waiting line over the consent gate or a live panel', () => {

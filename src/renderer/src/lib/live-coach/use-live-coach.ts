@@ -43,6 +43,7 @@ import { recognizerFailed, transcriptHealth } from './transcript-health'
 const TICK_MS = 1000
 export const URGENT_GAP_FLOOR_MS = 1_500
 const REFLEX_TTL_MS = 6_000
+const CONSENT_LOAD_FALLBACK_MS = 5_000
 const UNAVAILABLE_PAUSE_MS = 60_000
 const FAILED_BACKOFF_BASE_MS = 15_000
 const FAILED_BACKOFF_MAX_MS = 60_000
@@ -104,6 +105,8 @@ export interface LiveCoachApi {
   userPaused: boolean
   /** The coach is on and this meeting has no recorded yes or no yet: the consent gate shows and nothing else does. */
   consentNeeded: boolean
+  /** True while listening and this meeting explicitly declined live coach, so the panel can offer a turn-on action. */
+  consentRefused?: boolean
   answerConsent(accepted: boolean): void
   /** A QA harness meeting is standing in for the recording: the mount shows the coach although nothing is listening. */
   harness?: boolean
@@ -477,16 +480,27 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
     meetingStart.current = resyncedRecordingStart(meetingStart.current, i.meetingStartMs, consentRef.current)
     const mine = meeting.current
     let live = true
-    void window.toto.liveCoach.consentGet(meetingKeyOf(meetingStart.current)).then(
+    const getConsent = window.toto?.liveCoach?.consentGet
+    if (typeof getConsent !== 'function') {
+      setConsent('unset')
+      return
+    }
+    const fallbackTimer = setTimeout(() => {
+      if (live && meeting.current === mine && consentRef.current === 'loading') setConsent('unset')
+    }, CONSENT_LOAD_FALLBACK_MS)
+    void getConsent(meetingKeyOf(meetingStart.current)).then(
       (answer) => {
+        clearTimeout(fallbackTimer)
         if (live && meeting.current === mine) setConsent(answer)
       },
       () => {
+        clearTimeout(fallbackTimer)
         if (live && meeting.current === mine) setConsent('unset')
       }
     )
     return () => {
       live = false
+      clearTimeout(fallbackTimer)
     }
   }, [i.listening, enabled, i.meetingStartMs])
 
@@ -696,6 +710,7 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
   }, [i.lines, i.listening, accepted, enabled, state.status, userPaused, aiReady, check, showReflex, clearReflex])
 
   const consentNeeded = i.listening && enabled && consent === 'unset'
+  const consentRefused = i.listening && enabled && consent === 'refused'
   // Without a recorded yes the coach is off to every reader, whatever the engine last held.
   const exposed = accepted ? state : NOT_ASKED
   const exposedReflex = accepted && state.status === 'on' && !userPaused && aiReady === true ? reflex : null
@@ -707,6 +722,7 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       togglePause,
       userPaused,
       consentNeeded,
+      consentRefused,
       answerConsent,
       harness: harnessOn,
       enabled,
@@ -724,6 +740,7 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       togglePause,
       userPaused,
       consentNeeded,
+      consentRefused,
       answerConsent,
       harnessOn,
       enabled,

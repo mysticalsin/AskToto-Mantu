@@ -101,6 +101,8 @@ export interface CoachEdgeView {
   state: CoachState
   userPaused: boolean
   consentNeeded: boolean
+  /** True while a call is live and the person declined live coach for this call (so Coach can offer a turn-on action). */
+  consentRefused?: boolean
   aiReady: boolean | null
   harness: boolean
   /** Set while a suggested action is waiting on confirm, or after that confirm failed. Anything else is absent. */

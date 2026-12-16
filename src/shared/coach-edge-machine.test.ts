@@ -519,4 +519,21 @@ describe('coach edge machine', () => {
     const afterTimer = step(step(topBarOpened.state, { type: 'enter-done' }).state, { type: 'first-open-elapsed' })
     expect(afterTimer.state.phase).toBe('open')
   })
+
+  it('unfolds automatically when a new live call starts manually after being folded while idle', () => {
+    let state = step(initialCoachEdgeMachine(), { type: 'view', view: view({ listening: false }) }).state
+    state = step(state, { type: 'enter-done' }).state
+    state = step(state, { type: 'fold' }).state
+    state = step(state, { type: 'exit-done' }).state
+    expect(state.phase).toBe('shut')
+    expect(state.folded).toBe(true)
+
+    const liveConsent = step(state, {
+      type: 'view',
+      view: view({ listening: true, consentNeeded: true })
+    })
+    expect(liveConsent.state.folded).toBe(false)
+    expect(liveConsent.state.phase).toBe('opening')
+    expect(names(liveConsent.effects)).toContain('open-window')
+  })
 })

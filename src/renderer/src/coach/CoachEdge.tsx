@@ -638,11 +638,13 @@ export function CoachEdgeSurface({
 }): JSX.Element {
   const open = phase !== 'shut'
   const shownTool = view.listening || view.consentNeeded ? null : activeTool
-  const waiting = !view.consentNeeded && !view.brief.shown && (!view.listening || view.state.status === 'off')
+  const idleWaiting = !view.consentNeeded && !view.brief.shown && !view.listening
+  const liveOff = !view.consentNeeded && !view.brief.shown && view.listening && view.state.status === 'off'
+  const liveRefused = liveOff && view.consentRefused === true
   const showScratchpad =
     !view.consentNeeded &&
     scratchpad !== undefined &&
-    ((view.listening && !waiting) || scratchpad.open || scratchpad.notes.length > 0)
+    ((view.listening && !liveOff) || scratchpad.open || scratchpad.notes.length > 0)
   return (
     <div
       ref={rootRef}
@@ -734,10 +736,20 @@ export function CoachEdgeSurface({
                 />
               </div>
             )}
-            {waiting && !shownTool && (
+            {idleWaiting && !shownTool && (
               <p data-coach-waiting className="coach-edge__waiting">
                 {LIVE_COACH_COPY.edgeWaiting}
               </p>
+            )}
+            {liveOff && !shownTool && (
+              <div data-coach-live-off className="coach-edge__waiting flex flex-col gap-2">
+                <p>{liveRefused ? LIVE_COACH_COPY.edgeRefused : LIVE_COACH_COPY.edgeStarting}</p>
+                {liveRefused && (
+                  <button type="button" data-coach-turn-on onClick={() => coach.answerConsent(true)} className="no-drag cl-focus self-start rounded-full bg-white/10 px-3 py-1 text-[12px] font-medium text-[color:var(--color-ink)] hover:bg-white/15">
+                    {LIVE_COACH_COPY.edgeTurnOn}
+                  </button>
+                )}
+              </div>
             )}
             {!shownTool && (
               <LiveCoachMount

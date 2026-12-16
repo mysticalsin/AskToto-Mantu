@@ -154,8 +154,10 @@ export function CoachEdgeLivePublisher({
     if (serialized !== null && serialized === lastPublishedRef.current) return
     lastPublishedRef.current = serialized
     // Main refuses coach-edge publishes with `owner-session-refused` when signed out or in unsigned preview;
-    // swallow rejection so it never leaks as an unhandledrejection renderer crash report.
-    void Promise.resolve(window.toto?.coachEdge?.publish(view)).catch(() => {})
+    // swallow rejection and clear the dedupe cache so a later render retries instead of staying stuck on a stale view.
+    void Promise.resolve(window.toto?.coachEdge?.publish(view)).catch(() => {
+      if (lastPublishedRef.current === serialized) lastPublishedRef.current = null
+    })
     // The hook hands back a new object each render; only what it holds decides whether the view changed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [

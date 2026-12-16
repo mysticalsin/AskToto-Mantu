@@ -142,6 +142,11 @@ export const LIVE_COACH_COPY = {
   },
   /** The right-edge window while no call is live: never an empty panel. */
   edgeWaiting: 'Waiting for a call. It fills in once you start listening.',
+  /** Shown while listening is active and Coach is checking per-call consent. */
+  edgeStarting: 'Starting live coach for this call...',
+  /** Shown while listening is active after Coach was declined for this call. */
+  edgeRefused: 'Live coach is off for this call.',
+  edgeTurnOn: 'Turn on for this call',
   /** The short name of each state's icon, for people who cannot see it. The words beside the icon say the rest. */
   statusIcon: {
     on: 'Listening',

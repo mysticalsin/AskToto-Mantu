@@ -261,6 +261,35 @@ describe('CoachEdgePublisher', () => {
       process.off('unhandledRejection', onUnhandled)
     }
   })
+
+  it('clears the dedupe cache after a failed publish so a retry sends the live view again', async () => {
+    let failNext = true
+    const publish = vi.fn(() => (failNext ? Promise.reject(new Error('owner-session-refused')) : Promise.resolve()))
+    vi.stubGlobal('window', {
+      toto: {
+        coachEdge: { publish, onAct: () => () => undefined },
+        liveCoach: {}
+      }
+    })
+    const Harness = ({ listening }: { listening: boolean }): null => {
+      CoachEdgeLivePublisher({
+        coach: { ...coach, consentNeeded: listening },
+        listening,
+        stopping: false,
+        contentProtection: true,
+        onHideIt: vi.fn()
+      })
+      return null
+    }
+    mounted = mountComponent(Harness, { listening: true })
+    await mounted.settle()
+    await new Promise((r) => setTimeout(r, 5))
+    expect(publish).toHaveBeenCalledTimes(1)
+    failNext = false
+    mounted.update({ listening: true })
+    await mounted.settle()
+    expect(publish).toHaveBeenCalledTimes(2)
+  })
 })
 
 const TSX = String.fromCharCode(46, 116, 115, 120)

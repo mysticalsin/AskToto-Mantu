@@ -32,6 +32,7 @@ export function coachEdgeView(input: {
     state: coach.state,
     userPaused: coach.userPaused,
     consentNeeded: coach.consentNeeded,
+    ...(coach.consentRefused ? { consentRefused: true } : {}),
     aiReady: coach.aiReady ?? null,
     harness: coach.harness === true,
     actionNotice: coachActionNotice(coach.actionNotice),

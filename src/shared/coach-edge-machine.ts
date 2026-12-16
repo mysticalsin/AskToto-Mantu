@@ -257,6 +257,7 @@ export function coachEdgeMachineStep(state: CoachEdgeMachineState, event: CoachE
         )
       }
       const prev = state.view
+      const callStarted = !callLive(prev) && callLive(event.view)
       const callEnded = callLive(prev) && !callLive(event.view)
       const consentAnswered = prev !== null && prev.enabled && prev.consentNeeded && !event.view.consentNeeded
       const explicitToolRequest =
@@ -267,7 +268,7 @@ export function coachEdgeMachineStep(state: CoachEdgeMachineState, event: CoachE
         ...state,
         view: event.view,
         ...(event.view.listening ? { localToolActive: false } : {}),
-        ...(explicitToolRequest || explicitOpenRequest ? { folded: false } : {}),
+        ...(callStarted || explicitToolRequest || explicitOpenRequest ? { folded: false } : {}),
         ...(explicitOpenRequest ? { locked: true } : {})
       }
       if ((!next.folded && coachRevealTrigger(state.view, event.view)) || explicitOpenRequest) {
