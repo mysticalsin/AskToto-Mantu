@@ -1,6 +1,7 @@
 import { app, webContents, webFrameMain, type IpcMain, type IpcMainInvokeEvent } from 'electron'
 import { coachSwitchedOn } from '../features/live-coach/coach-gate'
 import { createMainTranscriptRevision } from '../features/meetings/main-transcript-revision'
+import { recordMeetingSpeechActivity } from '../features/meetings/smart-auto-stop-controller'
 import { bindLiveTranslation } from '../features/translation/wiring'
 import type { TranslationCallDeps } from '../features/translation/translation-call'
 import { bindMeetingContexts, type MeetingContexts } from '../features/session-context/wiring'
@@ -158,7 +159,10 @@ export function createOwnerSessionWiring(deps: OwnerSessionWiringDeps): OwnerSes
   // CAP-06: the journal is built after the registry, so the on-device hook resolves it on every use.
   let liveJournal: LiveMeetingJournal | null = null
   const meetingContexts = bindMeetingContexts({
-    onUtterance: translation.onUtterance,
+    onUtterance: (frame, meetingStartedAt, utterance) => {
+      if (utterance.state === 'final' && utterance.text.trim().length > 0) recordMeetingSpeechActivity()
+      translation.onUtterance(frame, meetingStartedAt, utterance)
+    },
     onLocalFinal: localFinalJournalSink(() => liveJournal),
     onLocalRetract: localRetractJournalSink(() => liveJournal),
     ipcMain,

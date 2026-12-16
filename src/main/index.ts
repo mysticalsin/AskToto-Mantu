@@ -1359,7 +1359,7 @@ const meetingAutoStart = bindMeetingAutoStartHost(
 )
 function setListeningActive(on: boolean): void {
   const listeningActive = isMeetingListening()
-  meetingAutoStart.noteListening(on)
+  meetingAutoStart.noteListening(on); nextWaveRuntime?.noteListening(on)
   if (listeningActive === on) return
   if (!on) screenObservation.revoke('session-ended') // a stopped session cannot publish a late screen answer
   speechPackCaptureRevision += 1
@@ -6470,15 +6470,14 @@ function registerIpc(): void {
     captureActive: () => captureActiveForWindowRestart() || voiceActions?.dictationActive() === true
   }).openReporter
   nextWaveRuntime = createProductionNextWaveWiring({
-    ipcMain,
-    assertMainWindow,
-    requireAuth,
+    ipcMain, assertMainWindow, requireAuth, getSettings,
     userDataDir: app.getPath('userData'),
     getMainWindow: () => win,
-    isListening: () => captureActiveForWindowRestart(),
-    getSettings,
-    logWarn: (m, d) => mainLog.warn(m, d),
-    logError: (m, d) => mainLog.error(m, d)
+    isListening: isMeetingListening,
+    stopListening: (reason) => { if (isMeetingListening()) { mainLog.info('[smart-auto-stop] stopping:', reason); sendHotkey('toggle-listen') } },
+    notify: (title, body) => { try { showQuietNotification({ title, body, onClick: () => reveal('notification-click', { focus: false }) }) } catch {} },
+    getForegroundTitle: () => screenPreprocess.foreground()?.title ?? null,
+    logWarn: (m, d) => mainLog.warn(m, d), logError: (m, d) => mainLog.error(m, d)
   })
 
   registerDiscardSavedTranscriptIpc({

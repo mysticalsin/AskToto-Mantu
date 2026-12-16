@@ -11,7 +11,7 @@ vi.mock('electron', () => ({
 }))
 vi.mock('../speech-cache-exclusion', () => ({ excludeSpeechCachesFromBackup: vi.fn(async () => undefined) }))
 vi.mock('../infra/scheduler/meeting-detect-poll', () => ({
-  startMeetingDetectPoll: vi.fn(() => ({ stop: vi.fn() }))
+  startMeetingDetectPoll: vi.fn(() => ({ sync: vi.fn(), wake: vi.fn(), stop: vi.fn(), isArmed: vi.fn(() => false) }))
 }))
 vi.mock('../infra/scheduler/main-stall-monitor', () => ({
   createMainStallMonitor: vi.fn(() => ({
@@ -286,6 +286,71 @@ describe('bootNextWaveRuntime meeting-detection persistence', () => {
       })
     } finally {
       await second.runtime.dispose()
+    }
+  })
+
+  it('runs Smart Auto-Stop while listening (even with autoDetectCalls off) and stops on silence failsafe', async () => {
+    vi.useFakeTimers()
+    const dir = makeTempDir('metis-smart-autostop-')
+    let listening = false
+    let now = 10_000_000
+    const stopListening = vi.fn(() => {
+      listening = false
+    })
+    const notify = vi.fn()
+    const handlers = new Map<string, (event: unknown, raw?: unknown) => Promise<unknown>>()
+    const runtime = bootNextWaveRuntime({
+      ipcMain: {
+        handle: (channel: string, handler: (event: unknown, raw?: unknown) => Promise<unknown>) => {
+          handlers.set(channel, handler)
+        }
+      } as never,
+      authorizeSender: (() => ({ ownerKey: 'local', generation: 0 })) as never,
+      requireAuth: () => true,
+      userDataDir: dir,
+      getMainWindow: () => null,
+      isListening: () => listening,
+      listSavedMeetings: async () => [],
+      searchMeetings: async () => [],
+      getMeeting: async () => null,
+      searchBrain: async () => [],
+      getPersonBrief: async () => null,
+      listCommitments: async () => [],
+      listDictations: async () => [],
+      probeOpenWindowTitles: () => null,
+      stopListening,
+      notify,
+      smartAutoStopIntervalMs: 1_000,
+      now: () => now
+    })
+    try {
+      const update = handlers.get(MEETING_WORKFLOWS_IPC.updateDetectionConfig)!
+      await update({}, { autoDetectCalls: false, smartAutoStop: true, silenceStopMinutes: 5 })
+
+      // Start listening -> Smart Auto-Stop poll arms
+      listening = true
+      runtime.noteListening(true)
+
+      // 4 minutes in, speech arrives -> resets silence timer
+      now += 4 * 60_000
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(stopListening).not.toHaveBeenCalled()
+      runtime.noteSpeechActivity(now)
+
+      // 4 more minutes -> still listening
+      now += 4 * 60_000
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(stopListening).not.toHaveBeenCalled()
+
+      // Full 5 minutes after last speech -> triggers clean stop + notification once
+      now += 60_000
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(stopListening).toHaveBeenCalledTimes(1)
+      expect(stopListening).toHaveBeenCalledWith('continuous_silence_failsafe')
+      expect(notify).toHaveBeenCalledWith('Métis stopped recording', 'No speech detected for 5 min.')
+    } finally {
+      await runtime.dispose()
+      vi.useRealTimers()
     }
   })
 })

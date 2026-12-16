@@ -12,21 +12,35 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { powerMonitor, type BrowserWindow, type IpcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import {
+  desktopCapturer,
+  powerMonitor,
+  systemPreferences,
+  type BrowserWindow,
+  type IpcMain,
+  type IpcMainEvent,
+  type IpcMainInvokeEvent
+} from 'electron'
 import type { Settings } from '@shared/ipc'
 import type { LocalMcpStatus, MeetingWebhookConfig, MeetingWebhookEvent, VoiceCommandRoute } from '@shared/local-tools'
-import { DEFAULT_MEETING_DETECTION_CONFIG, type MeetingDetectionConfig } from '@shared/meeting-workflows'
+import { DEFAULT_MEETING_DETECTION_CONFIG, type AutoStopReason, type MeetingDetectionConfig } from '@shared/meeting-workflows'
 import { loadDeal, loadEntitySlugs, loadPerson } from '../brain/store'
 import type { ExternalPreBriefEnrichment } from '../calendar/external-prebrief'
+import { getLatestMeetingAlertCalendar, parseCalendarStartMs } from '../calendar/meeting-alert'
 import { listMeetings } from '../history-read'
 import { presentOpenDialogOverOverlay } from '../import-audio'
 import { detectMcpClients, installMcpClient, uninstallMcpClient } from '../features/local-mcp/mcp-client-installer'
 import { LocalMcpServer } from '../features/local-mcp/mcp-server'
 import { createAutoFilingRuleStore } from '../features/meetings/meeting-auto-filer'
-import { createMeetingAutoStopEvaluator } from '../features/meetings/meeting-auto-stop'
 import { continueMeetingFile, saveScratchpadToMeetingFile } from '../features/meetings/meeting-continuation'
 import { createMeetingDetector } from '../features/meetings/meeting-detector'
 import { createRecapTemplateStore } from '../features/meetings/recap-templates'
+import {
+  createSmartAutoStopController,
+  resolveLinkedCalendarWindow,
+  subscribeMeetingSpeechActivity,
+  type LinkedCalendarWindow
+} from '../features/meetings/smart-auto-stop-controller'
 import { buildDailyDigest, type DigestDictationItem, type DigestMeetingItem } from '../features/memos/daily-digest'
 import { createVoiceMemoStore } from '../features/memos/voice-memo-store'
 import { PhoneCompanionLanServer } from '../features/phone-companion/lan-server'
@@ -40,6 +54,7 @@ import { MeetingWebhookOutbox } from '../features/webhooks/meeting-webhooks'
 import { dispatchVoiceCommand, matchVoiceCommandRoute } from '../features/webhooks/voice-command-router'
 import { createMainStallMonitor } from '../infra/scheduler/main-stall-monitor'
 import { startMeetingDetectPoll } from '../infra/scheduler/meeting-detect-poll'
+import { startSmartAutoStopPoll } from '../infra/scheduler/smart-auto-stop-poll'
 import { registerExternalImportIpc } from '../ipc/external-import-ipc'
 import { registerLocalToolsIpc } from '../ipc/local-tools-ipc'
 import { registerMeetingWorkflowsIpc } from '../ipc/meeting-workflows-ipc'
@@ -62,6 +77,13 @@ export interface NextWaveWiringDeps {
   listCommitments: (status?: string, limit?: number) => Promise<unknown>
   listDictations: (limit?: number) => Promise<DigestDictationItem[]>
   onResumeRecovery?: () => Promise<void> | void
+  stopListening?: (reason: AutoStopReason) => void | Promise<void>
+  notify?: (title: string, body: string) => void
+  getForegroundTitle?: () => string | null
+  probeOpenWindowTitles?: () => Promise<readonly string[] | null> | readonly string[] | null
+  getLinkedCalendar?: (sessionStartedAt: number) => LinkedCalendarWindow | null
+  smartAutoStopIntervalMs?: number
+  now?: () => number
   logWarn?: (msg: string, detail?: unknown) => void
   logError?: (msg: string, detail?: unknown) => void
 }
@@ -73,6 +95,8 @@ export interface NextWaveRuntime {
   fuseMeetingSpeakers: (input: FuseSpeakerIdentityInput) => FuseSpeakerIdentityResult
   extractAxSpeakers: typeof extractActiveSpeakersFromAxTree
   getStallDiagnostics: () => ReturnType<ReturnType<typeof createMainStallMonitor>['getDiagnostics']>
+  noteListening: (listening: boolean) => void
+  noteSpeechActivity: (atMs?: number) => void
   dispose: () => Promise<void>
 }
 
@@ -180,13 +204,48 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
   const autoFiler = createAutoFilingRuleStore(join(dataRoot, 'auto-filing-rules.json'))
   const voiceMemos = createVoiceMemoStore(join(dataRoot, 'voice-memos.json'))
   const detector = createMeetingDetector()
-  const autoStop = createMeetingAutoStopEvaluator()
 
   let detectConfigCache: MeetingDetectionConfig = { ...DEFAULT_MEETING_DETECTION_CONFIG }
   const detectConfigReady = detectConfigStore.read().then((cfg) => {
     detectConfigCache = { ...DEFAULT_MEETING_DETECTION_CONFIG, ...cfg }
   })
   let detectConfigWriteChain: Promise<unknown> = Promise.resolve()
+
+  const defaultProbeOpenWindowTitles = async (): Promise<readonly string[] | null> => {
+    if (!desktopCapturer || typeof desktopCapturer.getSources !== 'function') return null
+    if (process.platform === 'darwin') {
+      if (typeof systemPreferences?.getMediaAccessStatus !== 'function') return null
+      if (systemPreferences.getMediaAccessStatus('screen') !== 'granted') return null
+    }
+    try {
+      const sources = await desktopCapturer.getSources({
+        types: ['window'],
+        thumbnailSize: { width: 0, height: 0 }
+      })
+      return sources.map((s) => s.name)
+    } catch {
+      return null
+    }
+  }
+
+  const defaultGetLinkedCalendar = (sessionStartedAt: number): LinkedCalendarWindow | null => {
+    const snap = getLatestMeetingAlertCalendar()
+    if (!snap || snap.events.length === 0) return null
+    return resolveLinkedCalendarWindow(snap.events, sessionStartedAt, (raw) => parseCalendarStartMs(raw, snap.timeZone))
+  }
+
+  const smartAutoStop = createSmartAutoStopController({
+    getConfig: () => detectConfigCache,
+    isListening: () => deps.isListening(),
+    probeOpenWindowTitles: deps.probeOpenWindowTitles ?? defaultProbeOpenWindowTitles,
+    getForegroundTitle: deps.getForegroundTitle,
+    getLinkedCalendar: deps.getLinkedCalendar ?? defaultGetLinkedCalendar,
+    stopListening: (reason) => deps.stopListening?.(reason),
+    notify: deps.notify,
+    logWarn: deps.logWarn,
+    now: deps.now
+  })
+  const unsubscribeSpeech = subscribeMeetingSpeechActivity((atMs) => smartAutoStop.noteSpeechActivity(atMs))
 
   const buildDigestForDate = async (date?: string) => {
     const iso = date || new Date().toISOString().slice(0, 10)
@@ -351,6 +410,8 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
           await detectConfigReady
           detectConfigCache = { ...detectConfigCache, ...patch }
           await detectConfigStore.write(detectConfigCache)
+          detectPoll.sync()
+          smartAutoStopPoll.sync()
           return detectConfigCache
         })
       detectConfigWriteChain = nextWrite
@@ -448,22 +509,22 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
   const detectPoll = startMeetingDetectPoll({
     isEnabled: () => detectConfigCache.autoDetectCalls,
     isListening: () => deps.isListening(),
+    poll: async () => undefined
+  })
+
+  const smartAutoStopPoll = startSmartAutoStopPoll({
+    intervalMs: deps.smartAutoStopIntervalMs,
+    isEnabled: () => detectConfigCache.smartAutoStop,
+    isListening: () => deps.isListening(),
     poll: async () => {
-      if (deps.isListening() && detectConfigCache.smartAutoStop) {
-        const now = Date.now()
-        autoStop.step(
-          {
-            now,
-            hadCallWindow: true,
-            callWindowOpen: true,
-            hadTrackedAudio: true,
-            trackedAudioActive: true,
-            lastSpeechAt: now
-          },
-          detectConfigCache
-        )
-      }
-    }
+      await smartAutoStop.poll()
+    },
+    onError: (err) => deps.logWarn?.('[smart-auto-stop] poll failed', err instanceof Error ? err.message : String(err))
+  })
+
+  void detectConfigReady.then(() => {
+    detectPoll.sync()
+    smartAutoStopPoll.sync()
   })
 
   const stallMonitor = createMainStallMonitor({
@@ -521,8 +582,18 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
     fuseMeetingSpeakers: (input) => fuseSpeakerIdentity(input),
     extractAxSpeakers: extractActiveSpeakersFromAxTree,
     getStallDiagnostics: () => stallMonitor.getDiagnostics(),
+    noteListening(listening: boolean): void {
+      smartAutoStop.noteListeningChange(listening)
+      detectPoll.sync()
+      smartAutoStopPoll.sync()
+    },
+    noteSpeechActivity(atMs?: number): void {
+      smartAutoStop.noteSpeechActivity(atMs)
+    },
     async dispose(): Promise<void> {
+      unsubscribeSpeech()
       detectPoll.stop()
+      smartAutoStopPoll.stop()
       stallMonitor.stop()
       detachPower()
       await Promise.all([
@@ -541,6 +612,9 @@ export function createProductionNextWaveWiring(host: {
   getMainWindow: () => BrowserWindow | null
   isListening: () => boolean
   getSettings: () => Settings
+  stopListening?: (reason: AutoStopReason) => void | Promise<void>
+  notify?: (title: string, body: string) => void
+  getForegroundTitle?: () => string | null
   logWarn?: (msg: string, detail?: unknown) => void
   logError?: (msg: string, detail?: unknown) => void
 }): NextWaveRuntime {
@@ -633,6 +707,9 @@ export function createProductionNextWaveWiring(host: {
       return out.slice(0, limit)
     },
     listDictations: async () => [],
+    stopListening: host.stopListening,
+    notify: host.notify,
+    getForegroundTitle: host.getForegroundTitle,
     logWarn: host.logWarn,
     logError: host.logError
   })

@@ -20,6 +20,13 @@ export const EXTERNAL_PREBRIEF_FLOOR_MS = 60_000
 
 const START_ALERT_TITLE = 'Meeting starting now'
 
+let latestCalendarSnapshot: { events: readonly CalendarEvent[]; timeZone: string } | null = null
+
+/** Read-only snapshot of today's cached calendar events for Smart Auto-Stop (zero extra Graph calls). */
+export function getLatestMeetingAlertCalendar(): { events: readonly CalendarEvent[]; timeZone: string } | null {
+  return latestCalendarSnapshot
+}
+
 /** The notification body from the real time left (D2-9, D9-5): says starting now at T = 0. */
 export function meetingAlertBody(subject: string, msUntil: number): string {
   return msUntil <= START_ALERT_WINDOW_MS ? `${subject} is starting now` : `${subject} starts in less than a minute`
@@ -157,6 +164,7 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
     if (gen === ownerGen) return
     ownerGen = gen
     cache = null
+    latestCalendarSnapshot = null
     backoffUntil = 0
     prevPollMs = 0
     notifiedKeys.clear()
@@ -171,10 +179,12 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
     if (now < backoffUntil || deps.denyIfLimited()) return []
     // The owner may change while the fetch is out; a result from the previous owner is neither kept nor announced.
     try {
-      const res = await deps.fetchToday(deps.timeZone())
+      const tz = deps.timeZone()
+      const res = await deps.fetchToday(tz)
       if (deps.authGeneration() !== gen) return []
       if (res.ok && res.events) {
         cache = { events: res.events, ts: now }
+        latestCalendarSnapshot = { events: res.events, timeZone: tz }
         return res.events
       }
       backoffUntil = now + NEGATIVE_TTL_MS
