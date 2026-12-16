@@ -49,6 +49,10 @@ parameters:
     displayName: Allowed sign-in domains, comma-separated (blank = pipeline variable METIS_SSO_ALLOWED_DOMAIN, else mantu.com,amaris.com)
     type: string
     default: 'mantu.com,amaris.com'
+  - name: operatorUrl
+    displayName: ExCom / Operator Cloudflare dashboard URL (https://..., blank = pipeline variable METIS_OPERATOR_URL)
+    type: string
+    default: ''
 
 trigger:
   branches:
@@ -105,11 +109,24 @@ jobs:
           Write-Host "##vso[task.setvariable variable=METIS_SSO_TENANT_ID]$tenant"
           Write-Host "##vso[task.setvariable variable=METIS_SSO_ALLOWED_DOMAIN]$domain"
           Write-Host "SSO triple set (allowed domain: $domain)."
-        displayName: SSO build-time config
+          $opUrl = Pick $env:P_OP_URL $env:METIS_OPERATOR_URL
+          if (-not $opUrl -or $opUrl.StartsWith('$(')) { $opUrl = Pick '' $env:METIS_OPERATOR_ENROLL_URL }
+          if ($opUrl.StartsWith('$(')) { $opUrl = '' }
+          if ($opUrl) {
+            if ($opUrl -notmatch '^https://') { Write-Host '##vso[task.logissue type=error]operatorUrl / METIS_OPERATOR_URL must start with https://'; exit 1 }
+            $opUrl = $opUrl.TrimEnd('/')
+            Write-Host "##vso[task.setvariable variable=METIS_OPERATOR_URL]$opUrl"
+            Write-Host "##vso[task.setvariable variable=METIS_OPERATOR_ENROLL_URL]$opUrl"
+            Write-Host "Operator / ExCom reporting URL set: $opUrl"
+          } else {
+            Write-Host "Operator / ExCom reporting URL not set (build relies on Settings or managed config)."
+          }
+        displayName: SSO and ExCom Operator build-time config
         env:
           P_CLIENT: ${{ parameters.ssoClientId }}
           P_TENANT: ${{ parameters.ssoTenantId }}
           P_DOMAIN: ${{ parameters.ssoAllowedDomain }}
+          P_OP_URL: ${{ parameters.operatorUrl }}
 
       - task: NodeTool@0
         displayName: Node 22.22.3 (package.json engines)
@@ -168,12 +185,19 @@ jobs:
         env:
           PASS: $(WIN_CSC_KEY_PASSWORD)
 
-      - script: node scripts/lean-release.mjs win x64
+      - pwsh: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:METIS_OPERATOR_ENROLL_TOKEN -and $env:METIS_OPERATOR_ENROLL_TOKEN.StartsWith('$(')) {
+            Remove-Item Env:METIS_OPERATOR_ENROLL_TOKEN -ErrorAction SilentlyContinue
+          }
+          node scripts/lean-release.mjs win x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         workingDirectory: $(APP)
         displayName: Build and sign the lean installer
         env:
           WIN_CSC_LINK: $(codesign.secureFilePath)
           WIN_CSC_KEY_PASSWORD: $(WIN_CSC_KEY_PASSWORD)
+          METIS_OPERATOR_ENROLL_TOKEN: $(METIS_OPERATOR_ENROLL_TOKEN)
 
       # Valid, or UnknownError when the only fault is the Mantu root CA the agent does not trust. NotSigned,
       # HashMismatch or a missing timestamp fail.

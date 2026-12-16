@@ -596,4 +596,21 @@ describe('explicitly empty Operator address', () => {
       'https://op.example.test'
     )
   })
+
+  it('uses the build-embedded Operator URL when Settings and runtime env are unset, while still honoring explicit clear', () => {
+    const g = globalThis as Record<string, unknown>
+    const prev = g.__METIS_EMBEDDED_OPERATOR_URL__
+    g.__METIS_EMBEDDED_OPERATOR_URL__ = 'https://excom-operator.example.workers.dev/'
+    try {
+      expect(resolveOperatorBaseUrl({}, {})).toBe('https://excom-operator.example.workers.dev')
+      expect(operatorUrlConfigured({}, {})).toBe(true)
+      expect(resolveOperatorBaseUrl({ operatorUrl: 'https://override.example.test' }, {})).toBe(
+        'https://override.example.test'
+      )
+      expect(resolveOperatorBaseUrl({}, { METIS_OPERATOR_URL: '' })).toBe('')
+    } finally {
+      if (prev === undefined) delete g.__METIS_EMBEDDED_OPERATOR_URL__
+      else g.__METIS_EMBEDDED_OPERATOR_URL__ = prev
+    }
+  })
 })

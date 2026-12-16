@@ -20,8 +20,19 @@ export interface StreamCacheUsage {
   cacheTtl?: CacheTtl
 }
 
-/** No Operator host is compiled in. Settings, METIS_OPERATOR_URL, or managed `operatorUrl` set one. */
+/** No Operator host is hardcoded in source. Build-time METIS_OPERATOR_URL, Settings, env, or managed config set one. */
 export const DEFAULT_OPERATOR_URL = ''
+
+declare const __METIS_EMBEDDED_OPERATOR_URL__: string | undefined
+
+/** Build-time Operator / ExCom dashboard URL injected via electron.vite.config.ts from METIS_OPERATOR_URL. */
+export function embeddedOperatorUrl(): string {
+  const raw =
+    typeof __METIS_EMBEDDED_OPERATOR_URL__ === 'string'
+      ? __METIS_EMBEDDED_OPERATOR_URL__.trim().replace(/\/+$/, '')
+      : ''
+  return /^https:\/\//i.test(raw) ? raw : ''
+}
 
 export const CF_CONNECT_PATH = '/cloudflare/connect'
 
@@ -146,7 +157,7 @@ export function resolveOperatorBaseUrl(
   if (operatorAddressCleared(settings, env)) return ''
   const fromSettings = settings?.operatorUrl?.trim() ?? ''
   const fromEnv = env.METIS_OPERATOR_URL?.trim() ?? ''
-  const raw = (fromSettings || fromEnv || DEFAULT_OPERATOR_URL).replace(/\/$/, '')
+  const raw = (fromSettings || fromEnv || DEFAULT_OPERATOR_URL || embeddedOperatorUrl()).replace(/\/$/, '')
   return /^https:\/\//i.test(raw) ? raw : ''
 }
 

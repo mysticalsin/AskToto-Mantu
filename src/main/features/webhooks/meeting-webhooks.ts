@@ -14,6 +14,39 @@ export const WEBHOOK_BACKOFF_MS: readonly number[] = [2_000, 15_000, 120_000, 60
 const MAX_RETAINED_RECORDS = 200
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 
+function isPrivateOrMetadataHost(rawHost: string): boolean {
+  const host = rawHost.toLowerCase().replace(/^\[|\]$/g, '')
+  if (host === '0.0.0.0' || host === '::' || host.endsWith('.internal') || host.endsWith('.local')) return true
+  // IPv4-mapped IPv6 (e.g. ::ffff:169.254.169.254 or ::ffff:a9fe:a9fe normalized by WHATWG URL)
+  const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host)
+  if (mappedHex) {
+    const hi = parseInt(mappedHex[1], 16)
+    const lo = parseInt(mappedHex[2], 16)
+    return isPrivateOrMetadataHost(`${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`)
+  }
+  const mappedV4 = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(host)
+  if (mappedV4) return isPrivateOrMetadataHost(mappedV4[1])
+  // IPv4 dotted-quad (Node WHATWG URL normalizes decimal/octal/hex IPv4 literals to dotted-quad)
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host)
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])]
+    if (a === 0 || a === 10 || a === 127) return true
+    if (a === 169 && b === 254) return true
+    if (a === 172 && b >= 16 && b <= 31) return true
+    if (a === 192 && b === 168) return true
+    if (a === 100 && b >= 64 && b <= 127) return true
+    if (a >= 224) return true
+    return false
+  }
+  // IPv6 ULA (fc00::/7) and link-local (fe80::/10)
+  if (host.includes(':')) {
+    const firstHextet = parseInt(host.split(':')[0] || '0', 16)
+    if ((firstHextet & 0xfe00) === 0xfc00) return true
+    if ((firstHextet & 0xffc0) === 0xfe80) return true
+  }
+  return false
+}
+
 export type WebhookFetch = (
   url: string,
   init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal }
@@ -51,10 +84,14 @@ export function validateWebhookUrl(rawUrl: string): UrlValidationResult {
   if (parsed.username || parsed.password) {
     return { ok: false, reason: 'Embedded URL credentials are not allowed' }
   }
-  if (parsed.protocol === 'https:') {
+  const host = parsed.hostname.toLowerCase()
+  if (LOOPBACK_HOSTS.has(host) && (parsed.protocol === 'http:' || parsed.protocol === 'https:')) {
     return { ok: true }
   }
-  if (parsed.protocol === 'http:' && LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())) {
+  if (parsed.protocol === 'https:') {
+    if (isPrivateOrMetadataHost(host)) {
+      return { ok: false, reason: 'Private network and metadata IP webhook targets are not allowed' }
+    }
     return { ok: true }
   }
   return { ok: false, reason: 'Only https:// or localhost http:// URLs are allowed' }

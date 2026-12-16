@@ -61,7 +61,7 @@ export function embedOperatorEnrollToken(options = {}) {
       `[embed:operator-enroll] ${tokenVar} is not a METIS-ENR-1.<kid>.<secret> token; refusing to embed it`
     )
   }
-  const operatorUrl = normalizeOperatorUrl(env[urlVar]) || defaultOperatorUrl()
+  const operatorUrl = normalizeOperatorUrl(env[urlVar] || env.METIS_OPERATOR_URL) || defaultOperatorUrl()
   if (!/^https:\/\//i.test(operatorUrl)) {
     throw new Error(`[embed:operator-enroll] ${urlVar} must be an https:// URL`)
   }

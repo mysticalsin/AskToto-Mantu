@@ -7,7 +7,7 @@
  * the field (or pressing Return) checks it, and a valid address saves at once.
  */
 import { useEffect, useId, useState } from 'react'
-import { DEFAULT_OPERATOR_URL } from '@shared/operator'
+import { DEFAULT_OPERATOR_URL, embeddedOperatorUrl } from '@shared/operator'
 import type { PublicSettings } from '@shared/ipc'
 import { patchSettingsChecked } from '../../lib/settings-patch-result'
 import { ctl } from '../../ui/ctl'
@@ -18,10 +18,14 @@ export const OPERATOR_URL_INVALID = 'Enter an https:// address, or leave it empt
  * What to say before the licence warning. A saved address is not described as empty.
  * The empty-address sentence is only for a blank value that was not explicitly cleared.
  */
+function effectiveDefaultOperatorUrl(): string {
+  return DEFAULT_OPERATOR_URL || embeddedOperatorUrl()
+}
+
 function operatorUrlHelpKind(value: string, notConfigured: boolean): 'saved' | 'cleared' | 'default' | 'empty' {
   if (value.trim() !== '') return 'saved'
   if (notConfigured) return 'cleared'
-  if (DEFAULT_OPERATOR_URL) return 'default'
+  if (effectiveDefaultOperatorUrl()) return 'default'
   return 'empty'
 }
 
@@ -82,7 +86,7 @@ export function OperatorUrlField({
         value={draft}
         spellCheck={false}
         autoComplete="off"
-        placeholder={DEFAULT_OPERATOR_URL || 'https://operator.example'}
+        placeholder={effectiveDefaultOperatorUrl() || 'https://operator.example'}
         disabled={disabled}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? errorId : helpId}
@@ -108,7 +112,7 @@ export function OperatorUrlField({
       )}
       <span id={helpId} className="text-[11px] text-[color:var(--cl-muted-foreground)]">
         {helpKind === 'cleared' && 'Cleared by IT: no Operator is used. '}
-        {helpKind === 'default' && <>Leave empty to use {DEFAULT_OPERATOR_URL}. </>}
+        {helpKind === 'default' && <>Leave empty to use {effectiveDefaultOperatorUrl()}. </>}
         {helpKind === 'empty' && 'Empty until an administrator sets an https:// Operator address. '}
         Changing this address disconnects your licence; activate it again for the new service. Only change it when
         instructed by your administrator.

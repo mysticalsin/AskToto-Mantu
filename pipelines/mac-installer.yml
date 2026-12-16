@@ -56,6 +56,10 @@ parameters:
     displayName: Allowed sign-in domains, comma-separated (blank = pipeline variable METIS_SSO_ALLOWED_DOMAIN, else mantu.com,amaris.com)
     type: string
     default: 'mantu.com,amaris.com'
+  - name: operatorUrl
+    displayName: ExCom / Operator Cloudflare dashboard URL (https://..., blank = pipeline variable METIS_OPERATOR_URL)
+    type: string
+    default: ''
 
 trigger:
   branches:
@@ -110,11 +114,24 @@ jobs:
           echo "##vso[task.setvariable variable=METIS_SSO_TENANT_ID]$tenant"
           echo "##vso[task.setvariable variable=METIS_SSO_ALLOWED_DOMAIN]$domain"
           echo "SSO triple set (allowed domain: $domain)."
-        displayName: SSO build-time config
+          op_url=$(pick "${P_OP_URL:-}" "${METIS_OPERATOR_URL:-}")
+          if [ -z "$op_url" ] || [[ "$op_url" == '$('* ]]; then op_url=$(trim "${METIS_OPERATOR_ENROLL_URL:-}"); fi
+          if [[ "$op_url" == '$('* ]]; then op_url=''; fi
+          if [ -n "$op_url" ]; then
+            [[ "$op_url" =~ ^https:// ]] || { echo '##vso[task.logissue type=error]operatorUrl / METIS_OPERATOR_URL must start with https://'; exit 1; }
+            op_url="${op_url%/}"
+            echo "##vso[task.setvariable variable=METIS_OPERATOR_URL]$op_url"
+            echo "##vso[task.setvariable variable=METIS_OPERATOR_ENROLL_URL]$op_url"
+            echo "Operator / ExCom reporting URL set: $op_url"
+          else
+            echo "Operator / ExCom reporting URL not set (build relies on Settings or managed config)."
+          fi
+        displayName: SSO and ExCom Operator build-time config
         env:
           P_CLIENT: ${{ parameters.ssoClientId }}
           P_TENANT: ${{ parameters.ssoTenantId }}
           P_DOMAIN: ${{ parameters.ssoAllowedDomain }}
+          P_OP_URL: ${{ parameters.operatorUrl }}
 
       # Downloaded to the agent's temp directory and deleted when the job ends. electron-builder imports it into a
       # temporary keychain of its own (CSC_LINK), so the login keychain is never touched.
@@ -204,6 +221,7 @@ jobs:
                 echo "##vso[task.logissue type=error]Developer ID signing inputs missing: ${missing[*]} (CSC_KEY_PASSWORD comes from the MAC_CSC_KEY_PASSWORD secret variable). Set them, or untick developerIdSign."
                 exit 1
               fi
+              if [[ "${METIS_OPERATOR_ENROLL_TOKEN:-}" == '$('* ]]; then unset METIS_OPERATOR_ENROLL_TOKEN; fi
               for arch in arm64 x64; do node scripts/lean-release.mjs mac "$arch" --developer-id; done
             workingDirectory: $(APP)
             displayName: Build, sign and notarize the lean .dmg (arm64 and x64)
@@ -214,14 +232,17 @@ jobs:
               APPLE_ID: $(APPLE_ID)
               APPLE_APP_SPECIFIC_PASSWORD: $(APPLE_APP_SPECIFIC_PASSWORD)
               APPLE_TEAM_ID: $(APPLE_TEAM_ID)
+              METIS_OPERATOR_ENROLL_TOKEN: $(METIS_OPERATOR_ENROLL_TOKEN)
       - ${{ else }}:
           - bash: |
               set -euo pipefail
+              if [[ "${METIS_OPERATOR_ENROLL_TOKEN:-}" == '$('* ]]; then unset METIS_OPERATOR_ENROLL_TOKEN; fi
               for arch in arm64 x64; do node scripts/lean-release.mjs mac "$arch"; done
             workingDirectory: $(APP)
             displayName: Build the lean .dmg, ad-hoc signed (arm64 and x64)
             env:
               ASKTOTO_DISABLE_CP: '1'
+              METIS_OPERATOR_ENROLL_TOKEN: $(METIS_OPERATOR_ENROLL_TOKEN)
 
       - bash: |
           set -euo pipefail

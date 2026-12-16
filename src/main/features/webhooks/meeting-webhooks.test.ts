@@ -34,6 +34,15 @@ describe('meeting-webhooks', () => {
     expect(validateWebhookUrl('file:///etc/passwd').ok).toBe(false)
     expect(validateWebhookUrl('javascript:alert(1)').ok).toBe(false)
     expect(validateWebhookUrl('https://user:pass@hooks.example.com/metis').ok).toBe(false)
+    // SSRF guard: reject private RFC1918, cloud metadata, IPv6 ULA/link-local, and .internal hosts
+    expect(validateWebhookUrl('https://169.254.169.254/latest/meta-data/').ok).toBe(false)
+    expect(validateWebhookUrl('https://10.0.0.5/hook').ok).toBe(false)
+    expect(validateWebhookUrl('https://172.16.1.2/hook').ok).toBe(false)
+    expect(validateWebhookUrl('https://192.168.1.10/hook').ok).toBe(false)
+    expect(validateWebhookUrl('https://[::ffff:169.254.169.254]/hook').ok).toBe(false)
+    expect(validateWebhookUrl('https://[fd00::1]/hook').ok).toBe(false)
+    expect(validateWebhookUrl('https://[fe80::1]/hook').ok).toBe(false)
+    expect(validateWebhookUrl('https://metadata.google.internal/computeMetadata/v1/').ok).toBe(false)
   })
 
   it('creates and verifies HMAC-SHA256 webhook signatures', () => {

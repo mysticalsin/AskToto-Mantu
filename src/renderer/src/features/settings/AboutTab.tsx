@@ -163,6 +163,15 @@ export function AboutTab({ onOpenReport }: { onOpenReport?: () => void } = {}): 
           </a>
           <span aria-hidden>·</span>
           <a
+            href="https://www.mantu.com/legal/terms-of-use"
+            target="_blank"
+            rel="noopener noreferrer"
+            className={FOOTER_LINK_CLASS}
+          >
+            Terms
+          </a>
+          <span aria-hidden>·</span>
+          <a
             href="https://www.mantu.com/legal/data-handling"
             target="_blank"
             rel="noopener noreferrer"

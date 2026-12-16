@@ -66,6 +66,13 @@ const EMBEDDED_AZURE = {
   tenantId: process.env.METIS_SSO_TENANT_ID?.trim() || '',
   allowedDomain: (process.env.METIS_SSO_ALLOWED_DOMAIN?.trim() || '').replace(/^@/, '')
 }
+// Build-time default Operator / ExCom dashboard URL (https://... only; values come from build env only).
+const EMBEDDED_OPERATOR_URL = (() => {
+  const raw = (process.env.METIS_OPERATOR_URL || process.env.METIS_OPERATOR_ENROLL_URL || '')
+    .trim()
+    .replace(/\/+$/, '')
+  return /^https:\/\//i.test(raw) ? raw : ''
+})()
 const PACKAGE_PROFILE = process.env.METIS_PACKAGE_PROFILE ?? 'full'
 if (PACKAGE_PROFILE !== 'full' && PACKAGE_PROFILE !== 'lean') {
   throw new Error(`METIS_PACKAGE_PROFILE must be exactly "full" or "lean"; received ${JSON.stringify(PACKAGE_PROFILE)}`)
@@ -83,7 +90,8 @@ const fullConfig: UserConfig = {
     define: {
       __METIS_QA_IDENTITY__: JSON.stringify(QA_IDENTITY),
       __METIS_PACKAGE_PROFILE__: JSON.stringify(PACKAGE_PROFILE),
-      __METIS_EMBEDDED_AZURE__: JSON.stringify(EMBEDDED_AZURE)
+      __METIS_EMBEDDED_AZURE__: JSON.stringify(EMBEDDED_AZURE),
+      __METIS_EMBEDDED_OPERATOR_URL__: JSON.stringify(EMBEDDED_OPERATOR_URL)
     },
     plugins: [stripStaleMainBytecode()],
     // Renderer/preload stay minified JS (a sandboxed preload and a Chromium renderer can't load bytecode).
@@ -157,7 +165,8 @@ const fullConfig: UserConfig = {
     root: 'src/renderer',
     define: {
       __METIS_FEEDBACK_EMAIL__: JSON.stringify(FEEDBACK_EMAIL),
-      __METIS_PACKAGE_PROFILE__: JSON.stringify(PACKAGE_PROFILE)
+      __METIS_PACKAGE_PROFILE__: JSON.stringify(PACKAGE_PROFILE),
+      __METIS_EMBEDDED_OPERATOR_URL__: JSON.stringify(EMBEDDED_OPERATOR_URL)
     },
     assetsInclude: ['**/*.mp4'],
     resolve: {
