@@ -3,47 +3,70 @@
 Plan: [plan.md](plan.md). Tests first; each test names the spec scenario it covers (`004-US1-AS1` = user story 1,
 acceptance scenario 1). Tests run in CI only (D-28); locally only `tsc --noEmit`.
 
-## Phase 1: US1, no PowerShell freezes (P1) — wave 1A
+## Phase 1: US1, no PowerShell freezes (P1), wave 1A
 
-- [ ] T001 Test (004-US1-AS1): two `resolveDeviceIdentity` calls in one process spawn the identity commands once
-- [ ] T002 `src/main/license/device.ts`: memoize `readHardwareIdentity` per platform; test-only reset export
-- [ ] T003 Test (004-US1-AS2, AS3): boot reaper with no llama runtime or no records makes no process-identity call;
+- [x] T001 Test (004-US1-AS1): two `resolveDeviceIdentity` calls in one process spawn the identity commands once
+- [x] T002 `src/main/license/device.ts`: memoize `readHardwareIdentity` per platform; test-only reset export. Only a
+      usable serial is memoized: a failed or timed-out read is retried on the next call, as before (tested).
+- [x] T003 Test (004-US1-AS2, AS3): boot reaper with no llama runtime or no records makes no process-identity call;
       with both present it reaps as today
-- [ ] T004 `src/main/infra/process/reaper.ts`: check runtime path and records before `getProductionProcessInfo`
+- [x] T004 `src/main/infra/process/reaper.ts`: check runtime path and records before `getProductionProcessInfo`
 
-## Phase 2: US2, light overlay on low tiers (P1) — waves 1B and 1C
+## Phase 2: US2, light overlay on low tiers (P1), waves 1B and 1C
 
-- [ ] T005 [P] Test (004-US2-AS1): orb cadence on low-end tier: rest <= 30 fps, active <= 60 fps; mid tier unchanged
-- [ ] T006 [P] Test (004-US2-AS6): `resolveVisualQualityTier` returns `low` for tier `low-end` and `ultra-low-end`
-- [ ] T007 [P] Test: `metisPerfFlags` parses `--metis-device-tier=<tier>`, ignores unknown values
-- [ ] T008 `src/shared/perf-onboarding-compositor.ts`, `src/preload/index.ts`: expose `deviceTier` on `metisPerf`
-- [ ] T009 `src/main/index.ts`: overlay window passes `--metis-device-tier` from the low resource profile
-- [ ] T010 `decorative-frame-loop.ts`, `quality-tier.ts`: read the tier, keep the `navigator` fallback
-- [ ] T011 [P] Test (004-US2-AS2): low-end profile has disk/media cache caps and no V8 cap; switches applied per field
-- [ ] T012 [P] Test (004-US2-AS3): reader gates report battery saver on battery for low tiers, not for mid/high
-- [ ] T013 [P] Test (004-US2-AS4): OCR helper idle timeout 20 s on low tiers, 120 s otherwise
-- [ ] T014 [P] Test (004-US2-AS5): ontology engine child stops after 5 min idle and restarts on next request
-- [ ] T015 `device-budget.ts`, `low-spec-switches.ts`, `reader-gates.ts`, `ocr-frame-parent.ts`, `ontology-engine.ts`
+- [x] T005 [P] Test (004-US2-AS1): orb cadence on low-end tier: rest <= 30 fps, active <= 60 fps; mid tier unchanged
+- [x] T006 [P] Test (004-US2-AS6): `resolveVisualQualityTier` returns `low` for tier `low-end` and `ultra-low-end`
+- [x] T007 [P] Test: `metisPerfFlags` parses `--metis-device-tier=<tier>`, ignores unknown values
+- [x] T008 `src/shared/perf-onboarding-compositor.ts`: expose `deviceTier` on `metisPerf` (`src/preload/index.ts`
+      already bridges whatever `metisPerfFlags` returns; only its type in `src/preload/index.d.ts` changed)
+- [x] T009 Overlay window passes `--metis-device-tier`. Moved from `src/main/index.ts` to `bootWindowOptions` in
+      `src/main/boot-window-rendering.ts`: index.ts is over 800 lines and the architecture ratchet (FF-04) fails CI
+      when such a file grows. Other windows (coach, permission helper, island, dictation HUD) do not get the
+      argument yet and keep the `navigator` fallback (follow-up).
+- [x] T010 `decorative-frame-loop.ts`, `quality-tier.ts`: read the tier, keep the `navigator` fallback.
+      `lazy-views.ts`, `liquid-island-morph.ts` and the jarvis-orb pixel-ratio helpers still use the `navigator`
+      heuristic directly (follow-up).
+- [x] T011 [P] Test (004-US2-AS2): low-end profile has disk/media cache caps and no V8 cap; switches applied per field
+- [x] T012 [P] Test (004-US2-AS3): reader gates report battery saver on battery for low tiers, not for mid/high
+- [x] T013 [P] Test (004-US2-AS4): OCR helper idle timeout 20 s on low tiers, 120 s otherwise
+- [ ] T014 [P] Test (004-US2-AS5): ontology engine child stops after 5 min idle and restarts on next request.
+      **Deferred with FR-006**: the Rust engine is not packaged in any release (FR-010 builds it in CI only), so no
+      shipped app runs this child and the idle stop saves nothing yet. `ontology-engine.ts` is also over 800 lines
+      (FF-04). Do it with the change that packages the engine, after extracting the daemon class to its own file.
+- [x] T015 `device-budget.ts`, `low-spec-switches.ts`, `reader-gates.ts` (tier read once per process),
+      `ocr-frame-parent.ts`; `ontology-engine.ts` deferred (T014)
 
-## Phase 3: US3, faithful 16 kHz audio (P1) — wave 1D
+## Phase 3: US3, faithful 16 kHz audio (P1), wave 1D
 
-- [ ] T016 Test (004-US3-AS1): 48 and 44.1 kHz: tones <= 6 kHz within 1 dB; tones >= 9 kHz down >= 40 dB
-- [ ] T017 Test (004-US3-AS2): 8 kHz upsampling: images above 4 kHz down >= 30 dB
-- [ ] T018 Test (004-US3-AS3): exact duration for 8 to 192 kHz in 128-sample quanta; invalid input writes nothing;
+- [x] T016 Test (004-US3-AS1): 48 and 44.1 kHz: tones <= 6 kHz within 1 dB; tones >= 9 kHz down >= 40 dB
+- [x] T017 Test (004-US3-AS2): 8 kHz upsampling: images above 4 kHz down >= 30 dB
+- [x] T018 Test (004-US3-AS3): exact duration for 8 to 192 kHz in 128-sample quanta; invalid input writes nothing;
       class source stays self-contained (replaces the box-filter value pins)
-- [ ] T019 `pcm-format.ts`: band-limited resampler
-- [ ] T020 [P] Test (004-US3-AS4) + code: PCM16 round and clamp in `whisper-worklet-src.ts`, `listen-audio-channels.ts`
+- [x] T019 `pcm-format.ts`: band-limited resampler (Kaiser-windowed sinc, 12 zero crossings, beta 7)
+- [x] T019a `pcm-format.ts`: precomputed polyphase bank for rates with few phases (48 kHz has one, 44.1 kHz 160;
+      cap 16384 coefficients, about 95 KB at most), bit-identical to the interpolated path at 13 rates from 8 to
+      192 kHz (standalone check). About 2x faster than the interpolated filter; still more CPU than the old box
+      filter, which did no anti-aliasing (roughly 1 to 4 ms per second of audio on an M-series Mac, noisy)
+- [x] T020 [P] Test (004-US3-AS4) + code: PCM16 round and clamp in `whisper-worklet-src.ts`, `listen-audio-channels.ts`
 
-## Phase 4: US4 and US5 (P2) — wave 2
+## Phase 4: US4 and US5 (P2), wave 2
 
-- [ ] T021 Test + code (004-US4-AS1, AS2): worklet `skipPartials` option, set from the tier on ultra-low-end
-- [ ] T022 CI job `native-ontology` (004-US5-AS1): build and `cargo test` on windows-latest and macos-latest, parity
-      check vs JS fallback, upload artifacts; packaging unchanged (004-US5-AS2)
+- [x] T021 Test + code (004-US4-AS1, AS2): worklet `skipPartials` option, set from the tier on ultra-low-end
+      (`listen-audio-channels.ts` is the only place that builds the whisper worklet; the cloud capture worklet has
+      no partials and ignores the option)
+- [x] T022 (004-US5-AS1) Build step in the existing `quality` matrix (ubuntu, windows, macos) instead of a new job:
+      `ontology-engine.test.ts` and `hindsight-memory.test.ts` switch to the native engine when the binary exists
+      and check parity with the JS fallback. The build cache hash now covers every `src/*.rs` (it missed
+      `hindsight.rs`). Packaging unchanged (004-US5-AS2). First CI run is the first time parity is ever checked.
 
 ## Phase 5: Close
 
-- [ ] T023 Typecheck node, web, tests (local)
-- [ ] T024 Independent review of the diff; fix blocking findings
+- [x] T023 Typecheck node, web, tests (local)
+- [x] T024 Independent review of the diff; fix blocking findings. Fixed: the boot reaper's empty-registry skip had
+      also dropped the legacy ppid-1 orphan scan (now Windows-only, where that scan cannot match); low-end effects
+      reached 8 GB Macs (now Windows-only, see spec Clarifications); a bridged tier overrode a stricter navigator
+      verdict (now either one makes the orb ultra-low); the engine hash skipped nested module folders. Kept: the
+      identity memo keys on the serial only (an empty model is display-only).
 - [ ] T025 CI run green on Windows, macOS, Ubuntu (blocked on Actions budget)
-- [ ] T026 Fold requirements into `specs/overlay`, `specs/listen`, `specs/platform`, `specs/computer` and list the
+- [x] T026 Fold requirements into `specs/overlay`, `specs/listen`, `specs/platform`, `specs/computer` and list the
       feature in `specs/README.md`

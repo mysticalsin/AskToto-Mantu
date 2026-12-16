@@ -62,19 +62,19 @@ launch; unplug the charger and confirm background screen reading pauses.
 
 **Acceptance Scenarios**:
 
-1. **Given** a low-end or ultra-low-end device, **When** the overlay is idle and visible, **Then** the decorative orb
-   redraws at no more than 30 fps (15 fps when unfocused on ultra-low-end, as today), and at no more than 60 fps
-   while the user engages it.
-2. **Given** a low-end device, **When** Métis starts, **Then** the Chromium disk cache and media cache are capped, as
-   they already are on ultra-low-end; the V8 heap cap stays ultra-low-end only.
-3. **Given** a low-end or ultra-low-end device on battery power (any OS), **When** background screen reading would
-   run, **Then** it pauses until the charger is back, the same way macOS low-power mode pauses it today.
-4. **Given** a low-end or ultra-low-end device, **When** no screen frame has been read for 20 s, **Then** the OCR
-   helper process exits (120 s today, kept on mid and high-end devices).
+1. **Given** a low-end (Windows) or ultra-low-end (any OS) device, **When** the overlay is idle and visible, **Then**
+   the decorative orb redraws at no more than 30 fps (15 fps when unfocused on ultra-low-end, as today, and also when
+   the `navigator` check says ultra-low), and at no more than 60 fps while the user engages it.
+2. **Given** a low-end Windows device, **When** Métis starts, **Then** the Chromium disk cache and media cache are
+   capped, as they already are on ultra-low-end; the V8 heap cap stays ultra-low-end only. A low-end Mac gets no cap.
+3. **Given** a low-end (Windows) or ultra-low-end (any OS) device on battery power, **When** background screen reading
+   would run, **Then** it pauses until the charger is back, the same way macOS low-power mode pauses it today.
+4. **Given** a low-end (Windows) or ultra-low-end (any OS) device, **When** no screen frame has been read for 20 s,
+   **Then** the OCR helper process exits (120 s today, kept on mid and high-end devices and on low-end Macs).
 5. **Given** the Rust ontology engine was started, **When** it has had no request for 5 minutes, **Then** it exits
    and restarts on the next request.
-6. **Given** a low-end or ultra-low-end device, **When** the overlay renders, **Then** it uses the `low` visual
-   quality tier (small blur radius, orb canvas DPR <= 1.25), whatever `navigator` reports.
+6. **Given** a low-end (Windows) or ultra-low-end (any OS) device, **When** the overlay renders, **Then** it uses the
+   `low` visual quality tier (small blur radius, orb canvas DPR <= 1.25), whatever `navigator` reports.
 
 ---
 
@@ -152,16 +152,21 @@ uploads the binaries as artifacts.
 
 ### Functional Requirements
 
-- **FR-001**: The decorative orb MUST cap its resting cadence at 30 fps and its active cadence at 60 fps on low-end and
-  ultra-low-end devices; mid and high-end keep today's cadence.
-- **FR-002**: The renderer MUST receive the main process device tier and use it for every low-end decision instead of
-  its own `navigator` heuristic (the heuristic stays only as a fallback when the tier is unavailable).
-- **FR-003**: Low-end devices MUST get the Chromium disk-cache (64 MB) and media-cache (32 MB) caps; the V8 heap cap and
-  renderer-process limit stay ultra-low-end only.
-- **FR-004**: Background screen reading MUST pause on battery power on low-end and ultra-low-end devices, on Windows
-  and macOS.
-- **FR-005**: The OCR helper MUST exit after 20 s idle on low-end and ultra-low-end devices (120 s otherwise).
+- **FR-001**: The decorative orb MUST cap its resting cadence at 30 fps and its active cadence at 60 fps on low-end
+  (Windows) and ultra-low-end (all platforms) devices; mid and high-end keep today's cadence. No machine may rest at a
+  higher cadence than before this feature.
+- **FR-002**: On Windows the renderer MUST receive the main process device tier and use it for every low-end decision
+  (Windows); it is never lower than the `navigator` ultra-low verdict, which still applies (ultra-low if either says
+  so). Other platforms get no tier and keep the `navigator` heuristic unchanged.
+- **FR-003**: Low-end devices (Windows) MUST get the Chromium disk-cache (64 MB) and media-cache (32 MB) caps; the V8
+  heap cap and renderer-process limit stay ultra-low-end only. Ultra-low-end keeps its caps on all platforms.
+- **FR-004**: Background screen reading MUST pause on battery power on low-end (Windows) and ultra-low-end (all
+  platforms) devices. macOS already pauses it in low-power mode.
+- **FR-005**: The OCR helper MUST exit after 20 s idle on low-end (Windows) and ultra-low-end (all platforms) devices
+  (120 s otherwise).
 - **FR-006**: The ontology engine child process MUST exit after 5 minutes without a request and restart on demand.
+  *Deferred (tasks T014)*: no release packages the engine yet, so no shipped app runs this child; it lands with the
+  change that packages it.
 - **FR-007**: The realtime resampler MUST band-limit with a windowed-sinc filter for every supported rate while keeping
   its exact-duration, allocation-free, self-contained (stringified into worklets) contract.
 - **FR-008**: PCM16 conversion in the capture worklet MUST round to nearest and clamp.
@@ -172,7 +177,8 @@ uploads the binaries as artifacts.
 - **FR-012**: The hardware identity (serial, model) MUST be read at most once per process; later calls reuse it.
 - **FR-013**: The boot sidecar reaper MUST check for the local-model runtime and for sidecar records before it asks
   the OS for any process identity.
-- **FR-014**: The renderer's visual quality tier MUST be `low` on low-end and ultra-low-end devices (from FR-002).
+- **FR-014**: The renderer's visual quality tier MUST be `low` on low-end (Windows) and ultra-low-end (all platforms)
+  devices (from FR-002).
 
 ### Key Entities
 
@@ -209,6 +215,9 @@ uploads the binaries as artifacts.
   or child binary) or Node workers; it would add a third toolchain to build, sign and notarize on both platforms.
   Revisit only if profiling on a low-end Windows laptop shows a concurrent I/O daemon is the bottleneck. (`ASSUMED`
   default; owner can overrule.)
+- Q: Do the low-end (<= 4 cores or <= 8 GB) effects apply on macOS? → A: No (2026-12-16). Low-end effects are Windows
+  only; ultra-low-end (<= 2 cores or <= 4 GB) effects stay on all platforms. 8 GB Macs are not the target, and macOS
+  already pauses OCR in low-power mode. `profile.tier` itself is unchanged.
 - Q: Phantom-word filter ("Okay.", "Thanks." dropped as hallucinations) → A: Out of this feature. Changing it touches
   the live path, saved meetings and Review's legacy cleanup, and needs the audio level at the filter. Tracked as an
   open question below.
