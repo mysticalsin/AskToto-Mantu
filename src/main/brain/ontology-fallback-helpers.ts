@@ -77,7 +77,7 @@ export interface FallbackHindsightResult {
 import {
   buildTwoTierRecallBlock,
   fuseTwoPassRrf,
-  scoreRecallCandidate,
+  scoreRecallBatch,
   type TwoTierRecallEntry
 } from './recall-ranking'
 
@@ -192,15 +192,23 @@ export function runHindsightRecallJsFallback(
   const scoredItems: ScoredCandidate[] = []
   const scoredModels: ScoredCandidate[] = []
 
-  for (const r of payload.readings) {
-    const text = `${r.subjectLabel} [${r.attributeKey}]: ${r.value}${r.date ? ` (${r.date})` : ''}`
-    const ranked = scoreRecallCandidate({
-      textNorm: normNameJs(`${text} ${r.quote}`),
+  const nowMs = Date.now()
+  const readingTexts = payload.readings.map(
+    (r) => `${r.subjectLabel} [${r.attributeKey}]: ${r.value}${r.date ? ` (${r.date})` : ''}`
+  )
+  const readingScores = scoreRecallBatch(
+    payload.readings.map((r, i) => ({
+      textNorm: normNameJs(`${readingTexts[i]} ${r.quote}`),
       subjectNorm: normNameJs(r.subjectLabel),
-      rawTokens,
-      date: r.date,
-      temporalWindow: temporal
-    })
+      date: r.date
+    })),
+    rawTokens,
+    { temporalWindow: temporal, nowMs }
+  )
+  for (let i = 0; i < payload.readings.length; i++) {
+    const r = payload.readings[i]!
+    const text = readingTexts[i]!
+    const ranked = readingScores[i]!
     if (ranked.score <= 0) continue
     const arms = ['bm25:#1']
     if (ranked.subjectHit) arms.push('subject:boost')
@@ -225,15 +233,19 @@ export function runHindsightRecallJsFallback(
       subjectHit: ranked.subjectHit
     })
   }
-  for (const n of payload.nodes) {
-    const text = `Mental Model (${n.label}, ${n.kind}): ${n.description || n.label}`
-    const ranked = scoreRecallCandidate({
+  const nodeScores = scoreRecallBatch(
+    payload.nodes.map((n) => ({
       textNorm: normNameJs(`${n.label} ${n.aliases.join(' ')} ${n.description}`),
       subjectNorm: normNameJs(`${n.label} ${n.aliases.join(' ')}`),
-      rawTokens,
-      date: n.occurredOn ?? '',
-      temporalWindow: temporal
-    })
+      date: n.occurredOn ?? ''
+    })),
+    rawTokens,
+    { temporalWindow: temporal, nowMs }
+  )
+  for (let i = 0; i < payload.nodes.length; i++) {
+    const n = payload.nodes[i]!
+    const text = `Mental Model (${n.label}, ${n.kind}): ${n.description || n.label}`
+    const ranked = nodeScores[i]!
     if (ranked.score <= 0) continue
     const item: ScoredCandidate = {
       id: `u:mm:${n.id}`,

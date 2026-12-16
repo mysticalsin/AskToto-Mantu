@@ -85,13 +85,6 @@ export function isEmptyRecapBody(body: string): boolean {
   return /^(?:none|n\/a|aucun(?:e|s|es)?|neant|rien)$/i.test(foldHeading(cleaned))
 }
 
-/** Strip outer markdown emphasis markers while preserving inner text cleanly. */
-export function stripOuterBold(text: string): string {
-  const t = text.trim()
-  if (/^\*\*[^*]+\*\*$/.test(t)) return t.slice(2, -2).trim()
-  return t
-}
-
 const UNRESOLVED_RE =
   /^(?:unanswered|unresolved|pending|tbd|open|not answered|no answer|still open|waiting on|to be confirmed|non repondu|en suspens|a confirmer)\b/i
 

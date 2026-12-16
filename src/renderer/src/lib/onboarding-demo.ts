@@ -47,14 +47,6 @@ export const DEMO_FACTCHECK_TEXT =
   "- Last call's notes scoped the review to five business days, not three weeks.\n" +
   '- Worth correcting now, before it becomes the story everyone repeats.'
 
-export const DEMO_RECAP_HEADLINE = 'Renewal on track for the 15th.'
-
-export const DEMO_RECAP_ITEMS: readonly string[] = [
-  'Security review closes this week (confirmed live, on the call).',
-  'Corrected the "three weeks" claim before it became the record.',
-  'Send the renewal date in writing today.'
-]
-
 /** Named milestones (elapsed ms since the demo mounted). Kept as one object, in play order, so the
  *  timeline reads top-to-bottom like a shot list and every downstream consumer (the projector below,
  *  the reduced-motion stepper in the component) shares the exact same numbers. */

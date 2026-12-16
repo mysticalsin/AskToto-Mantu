@@ -338,7 +338,3 @@ export function renderAppGate(props: AppGateProps): JSX.Element | null {
   }
   return null
 }
-
-export function AppGateView(props: AppGateProps): JSX.Element | null {
-  return renderAppGate(props)
-}

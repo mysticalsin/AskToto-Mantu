@@ -7,9 +7,11 @@ use std::thread;
 use napi::bindgen_prelude::Buffer;
 use napi_derive::napi;
 
+mod audio;
 mod cache;
 mod engine;
 mod preprocess;
+mod recall;
 mod tile;
 mod vision;
 #[cfg(target_os = "macos")]
@@ -162,8 +164,9 @@ fn submit(pixels: &[u8], width: u32, height: u32, accurate: bool) -> ReadOut {
         });
         shared.wake.notify_one();
     }
-    // The caller is the process main thread. Accurate recognition hops to that thread, so the wait
-    // has to turn the run loop or the hop never lands.
+    // On macOS, accurate Vision recognition hops to the process main thread, so wait must pump CFRunLoop.
+    // On Windows/other platforms, wait directly on the Condvar with zero polling latency.
+    #[cfg(target_os = "macos")]
     loop {
         {
             let mut mail = shared.mail.lock().unwrap_or_else(|poison| poison.into_inner());
@@ -172,6 +175,16 @@ fn submit(pixels: &[u8], width: u32, height: u32, accurate: bool) -> ReadOut {
             }
         }
         pump_main();
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let mut mail = shared.mail.lock().unwrap_or_else(|poison| poison.into_inner());
+        loop {
+            if let Some(result) = mail.result.take() {
+                return result;
+            }
+            mail = shared.wake.wait(mail).unwrap_or_else(|poison| poison.into_inner());
+        }
     }
 }
 
@@ -189,11 +202,6 @@ fn pump_main() {
     unsafe {
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, 1);
     }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn pump_main() {
-    std::thread::sleep(std::time::Duration::from_millis(2));
 }
 
 #[napi(js_name = "ocrRead")]
@@ -269,4 +277,100 @@ pub fn buffer_bytes() -> u32 {
 #[napi(js_name = "engineKind")]
 pub fn engine_kind() -> String {
     vision::engine_kind().to_string()
+}
+
+#[napi(object)]
+pub struct JsRecallCandidate {
+    pub text_norm: String,
+    pub subject_norm: String,
+    pub date: String,
+}
+
+#[napi(object)]
+pub struct JsRecallScore {
+    pub score: f64,
+    pub distinct_coverage: f64,
+    pub coverage_bucket: u32,
+    pub subject_hit: bool,
+    pub temporal_hit: bool,
+}
+
+#[napi(object)]
+pub struct JsPcm16Stats {
+    pub rms: f64,
+    pub peak: f64,
+    pub zero_crossings: u32,
+    pub sample_count: u32,
+}
+
+#[napi(js_name = "scoreRecallBatch")]
+pub fn score_recall_batch_napi(
+    candidates: Vec<JsRecallCandidate>,
+    raw_tokens: Vec<String>,
+    temporal_start: Option<String>,
+    temporal_end: Option<String>,
+    now_ms: f64,
+) -> Vec<JsRecallScore> {
+    let inputs: Vec<recall::RecallCandidateIn> = candidates
+        .into_iter()
+        .map(|c| recall::RecallCandidateIn {
+            text_norm: c.text_norm,
+            subject_norm: c.subject_norm,
+            date: c.date,
+        })
+        .collect();
+    recall::score_recall_batch(
+        &inputs,
+        &raw_tokens,
+        temporal_start.as_deref(),
+        temporal_end.as_deref(),
+        now_ms,
+    )
+    .into_iter()
+    .map(|r| JsRecallScore {
+        score: r.score,
+        distinct_coverage: r.distinct_coverage,
+        coverage_bucket: r.coverage_bucket,
+        subject_hit: r.subject_hit,
+        temporal_hit: r.temporal_hit,
+    })
+    .collect()
+}
+
+#[napi(js_name = "scoreRecallBatchPacked")]
+pub fn score_recall_batch_packed_napi(
+    packed_candidates: String,
+    raw_tokens: Vec<String>,
+    temporal_start: Option<String>,
+    temporal_end: Option<String>,
+    now_ms: f64,
+) -> Buffer {
+    Buffer::from(recall::score_recall_packed(
+        &packed_candidates,
+        &raw_tokens,
+        temporal_start.as_deref(),
+        temporal_end.as_deref(),
+        now_ms,
+    ))
+}
+
+#[napi(js_name = "editDistanceAtMost")]
+pub fn edit_distance_at_most_napi(a: String, b: String, max_dist: u32) -> bool {
+    recall::edit_distance_at_most(&a, &b, max_dist as usize)
+}
+
+#[napi(js_name = "analyzePcm16")]
+pub fn analyze_pcm16_napi(pcm: Buffer) -> JsPcm16Stats {
+    let st = audio::analyze_pcm16(pcm.as_ref());
+    JsPcm16Stats {
+        rms: st.rms,
+        peak: st.peak,
+        zero_crossings: st.zero_crossings,
+        sample_count: st.sample_count,
+    }
+}
+
+#[napi(js_name = "pcm16ToFloat32")]
+pub fn pcm16_to_float32_napi(pcm: Buffer) -> Buffer {
+    Buffer::from(audio::pcm16_to_f32_bytes(pcm.as_ref()))
 }

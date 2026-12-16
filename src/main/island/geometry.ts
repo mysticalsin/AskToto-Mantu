@@ -183,7 +183,6 @@ export const OVERLAY_HIDE_PARK = { width: 8, height: 2 } as const
 /** Always-visible liquid-morph island peek — keep in lockstep with `.overlay-peek` in ask-widget.css. */
 export const OVERLAY_ISLAND_PEEK = { width: 216, height: 34 } as const
 /** Camera / Dynamic Island square — typical Mac notch width, not a 560 menu-bar slab. */
-export const HOVER_ISLAND_WIDTH_MIN_PX = 180
 export const HOVER_ISLAND_WIDTH_MAX_PX = 250
 /**
  * Typical Teams in-call chrome Y on a notch Mac: just under the menu bar,
@@ -266,8 +265,6 @@ export {
 }
 /** Legacy normalized Y default (`overlayRightEdgeYByDisplay`); the anchor default is RIGHT_EDGE_DEFAULT_ANCHOR. */
 export const RIGHT_EDGE_DEFAULT_NORMALIZED_Y = 0.2
-/** The compact side target is intentionally small; cursor-watch supplies dwell and leave hysteresis. */
-export const RIGHT_EDGE_HOVER_TARGET = { width: 24, height: HOVER_ISLAND_HEIGHT_MAX_PX } as const
 
 /**
  * The right edge needs a work area at least RIGHT_EDGE_MIN_WORK_AREA (384x432, RE-G09): the island card and
@@ -638,11 +635,6 @@ export function isTransparentOverlayBackground(color?: string): boolean {
 
 export function isOpaqueMantuPurple(color?: string): boolean {
   return (color ?? '').trim().toLowerCase() === MANTU_BRAND_PURPLE.toLowerCase()
-}
-
-/** Exclusive first paint must never be brand purple, even for one frame. */
-export function isExclusivePurpleFlash(color?: string): boolean {
-  return isOpaqueMantuPurple(color)
 }
 
 /**

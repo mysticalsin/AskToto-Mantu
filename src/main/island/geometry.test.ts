@@ -833,7 +833,7 @@ describe('exclusive onboarding stage (never a mid-flow card)', () => {
     expect(finish.indexOf('closeOnboardingPortal')).toBeLessThan(
       finish.indexOf('onDone({ mode: modeTouchedRef.current ? mode : undefined, recordingConsent: true, destination })')
     )
-    expect(index).toMatch(/if \(onboardingExclusiveLive\(\)\) \{\s*applyExclusiveOnboardingStage\(win\)/)
+    expect(index).toMatch(/if \((?:onboardingExclusiveLive|exclusiveStageLive)\(\)\) \{\s*applyExclusiveOnboardingStage\(win\)/)
     expect(index).not.toMatch(/Math\.min\(680/)
     const exit = index.slice(
       index.indexOf('function exitExclusiveOnboardingStage'),

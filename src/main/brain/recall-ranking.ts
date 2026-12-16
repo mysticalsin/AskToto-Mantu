@@ -12,6 +12,8 @@
  *    budget trimming so verbatim quotes/commitments are never starved by standing entity recaps.
  */
 
+import { scoreRecallBatchNative } from '../native-accel'
+
 export const RECALL_SYNONYMS: Readonly<Record<string, readonly string[]>> = {
   // Risk & blockers
   risque: ['risk', 'risks', 'blocker'],
@@ -248,6 +250,46 @@ export function scoreRecallCandidate(input: RecallScoreInput): RecallScoreOutput
     subjectHit,
     temporalHit
   }
+}
+
+export interface RecallBatchCandidate {
+  textNorm: string
+  subjectNorm: string
+  date?: string
+}
+
+/**
+ * Batch-score recall candidates via the Rust N-API accelerator when available, with exact-parity JS fallback.
+ */
+export function scoreRecallBatch(
+  candidates: readonly RecallBatchCandidate[],
+  rawTokens: readonly string[],
+  opts?: { temporalWindow?: { start: string; end: string } | null; nowMs?: number }
+): RecallScoreOutput[] {
+  if (candidates.length === 0) return []
+  const temporalWindow = opts?.temporalWindow ?? null
+  const nowMs = opts?.nowMs ?? Date.now()
+  const nativeOut = scoreRecallBatchNative(
+    candidates.map((c) => ({
+      textNorm: c.textNorm,
+      subjectNorm: c.subjectNorm,
+      date: c.date ?? ''
+    })),
+    rawTokens,
+    temporalWindow,
+    nowMs
+  )
+  if (nativeOut && nativeOut.length === candidates.length) return nativeOut
+  return candidates.map((c) =>
+    scoreRecallCandidate({
+      textNorm: c.textNorm,
+      subjectNorm: c.subjectNorm,
+      rawTokens,
+      date: c.date,
+      temporalWindow,
+      nowMs
+    })
+  )
 }
 
 export interface RrfRankable {

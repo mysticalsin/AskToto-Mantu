@@ -714,7 +714,6 @@ export const installCohereModel = (options?: { explicit?: boolean }): Promise<In
   getSingleton().install(options)
 export const removeCohereModel = (): Promise<void> => getSingleton().remove()
 export const bestInstalledCohereTier = (): Promise<InstalledCohereTier | null> => getSingleton().bestInstalledTier()
-export const triggerCohereAutoProvisionIfSelected = (): void => getSingleton().triggerAutoProvisionIfSelected()
 export const maybeAutoInstallCohereForDevice = (options?: {
   resetUserRemoved?: boolean
 }): Promise<InstalledCohereTier | null> =>

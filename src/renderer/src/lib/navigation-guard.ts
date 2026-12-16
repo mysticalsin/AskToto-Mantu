@@ -98,13 +98,6 @@ export class NavigationGuardService {
   }
 }
 
-export async function confirmNavigation(
-  service: NavigationGuardService,
-  input: Omit<NavigationGuardRequest, 'id'>
-): Promise<NavigationGuardChoice> {
-  return service.request(input)
-}
-
 /** Ask a two-button confirmation through the shared sheet; true only when the person chose the action. */
 export async function confirmAction(service: NavigationGuardService, input: ConfirmActionInput): Promise<boolean> {
   const choice = await service.request({
