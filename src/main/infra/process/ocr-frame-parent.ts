@@ -118,7 +118,7 @@ const RESTART_BASE_MS = 250
 const RESTART_MAX_MS = 8_000
 export const OCR_FRAME_IDLE_MS = 120_000
 
-/** Idle release for this machine's tier: 20 s on low-end and ultra-low-end, 120 s otherwise. */
+/** Idle release from this machine's profile: 20 s on low-end Windows and ultra-low-end, 120 s otherwise. */
 function tierIdleMs(): number {
   try {
     return computeLowResourceProfile(cpus().length, marketedRamGB(totalmem()), process.platform).ocrHelperIdleMs
