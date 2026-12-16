@@ -27,9 +27,6 @@ import {
   refineLiveSavedSpeakersWithPyAnnote as refineLiveSavedSpeakersWithPyAnnoteWithDeps
 } from './speaker-post-stop-refine'
 import { existsSync, writeFileSync, renameSync, rmdirSync } from 'node:fs'
-
-// DevTools stay reachable only where dev-env permits them; packaged builds ignore ASKTOTO_DEVTOOLS.
-const DEVTOOLS_ENABLED = devToolsEnabled()
 import { pathToFileURL } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import { bindReadinessThenNavigate } from './renderer-readiness'
@@ -1107,6 +1104,9 @@ import {
   getEmbeddedCloudflareCredential,
   restoreEmbeddedCloudflareKey
 } from './embedded-cloudflare-key'
+
+// DevTools stay reachable only where dev-env permits them; packaged builds ignore ASKTOTO_DEVTOOLS.
+const DEVTOOLS_ENABLED = devToolsEnabled()
 
 /**
  * Builds the `refreshDustAuth` callback a Dust-routed stream hands to createStream. Only a native OAuth

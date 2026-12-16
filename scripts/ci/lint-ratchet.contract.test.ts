@@ -99,7 +99,7 @@ describe('wiring', () => {
     const workflow = read('.github', 'workflows', 'build.yml')
     const start = workflow.indexOf('\n  lint:\n')
     expect(start).toBeGreaterThan(-1)
-    const block = workflow.slice(start + 1, workflow.indexOf('\n  operator:\n'))
+    const block = workflow.slice(start + 1, workflow.indexOf('\n  security:\n'))
     expect(block).toContain('fetch-depth: 0')
     expect(block).toContain('persist-credentials: false')
     expect(block).toMatch(/- name: Lint ratchet \(changed files\)\n {8}run: npm run lint:changed\n/)
@@ -109,7 +109,7 @@ describe('wiring', () => {
 
   it('emits a repair patch only after the original blocking format check fails', () => {
     const workflow = read('.github', 'workflows', 'build.yml')
-    const block = workflow.slice(workflow.indexOf('\n  lint:\n'), workflow.indexOf('\n  operator:\n'))
+    const block = workflow.slice(workflow.indexOf('\n  lint:\n'), workflow.indexOf('\n  security:\n'))
     expect(block).toContain('        run: npm run format:changed\n        id: format_check')
     expect(block).toContain("        if: ${{ failure() && steps.format_check.outcome == 'failure' }}")
     expect(block).toContain('        run: node scripts/ci/lint-ratchet.mjs format-patch')
@@ -170,7 +170,7 @@ const DIRTY = 'export function demo() {\n  return 1\n  return 2\n}\n'
 const FIXTURE_BIOME = `{
   "vcs": { "enabled": false },
   "files": {
-    "includes": ["src/**", "operator/**", "cloudflare-proxy/**", "scripts/**", "!**/*.generated.*"]
+    "includes": ["src/**", "scripts/**", "!**/*.generated.*"]
   },
   "linter": { "enabled": true, "rules": { "recommended": false, "correctness": { "noUnreachable": "error" } } }
 }

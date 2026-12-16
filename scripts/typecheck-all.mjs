@@ -15,11 +15,7 @@ const tscBin = join(repoRoot, 'node_modules', 'typescript', 'bin', 'tsc')
 
 const TSC_PROJECTS = [
   'tsconfig.node.json',
-  'tsconfig.web.json',
-  'operator/tsconfig.json',
-  'operator/client/tsconfig.json',
-  'meeting-bot/tsconfig.json',
-  'teams-presence/tsconfig.json'
+  'tsconfig.web.json'
 ]
 
 function parseWithScripts(argv) {

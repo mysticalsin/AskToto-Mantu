@@ -3,8 +3,6 @@
   "files": {
     "includes": [
       "src/**",
-      "operator/**",
-      "cloudflare-proxy/**",
       "scripts/**",
       "!**/*.generated.*",
       "!**/node_modules",
