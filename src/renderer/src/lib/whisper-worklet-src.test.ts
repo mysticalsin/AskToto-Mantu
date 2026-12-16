@@ -80,10 +80,11 @@ function speechAt(seconds: number, rms: number, gaps: Array<[number, number]> = 
   const out = signal(seconds, gaps)
   let e = 0
   let n = 0
-  for (const v of out) if (v !== 0) {
-    e += v * v
-    n++
-  }
+  for (const v of out)
+    if (v !== 0) {
+      e += v * v
+      n++
+    }
   const scale = rms / Math.sqrt(e / Math.max(1, n))
   return out.map((v) => v * scale)
 }
@@ -124,7 +125,10 @@ describe('live capture worklet automatic gain', () => {
     const proc = instantiate()
     const quiet = speechAt(14, 0.002, [[4, 10]])
     const room = lcg(14, 0.0004)
-    feed(proc, quiet.map((v, i) => v + room[i]))
+    feed(
+      proc,
+      quiet.map((v, i) => v + room[i])
+    )
     proc.port.onmessage?.({ data: 'flush' })
     const total = emitted(proc).reduce((n, c) => n + c.length, 0)
     expect(total).toBeLessThan(11 * SR) // the 6 s pause is not carried into windows (14 s in, 8 s of speech)
@@ -154,6 +158,16 @@ describe('live capture worklet audio spool feed', () => {
     expect(spools(proc)).toHaveLength(0)
   })
 
+  it('004-US3-AS4: rounds int16 spool samples to nearest and clamps out-of-range input', () => {
+    const proc = instantiate({ spool: true })
+    const input = Float32Array.from([0.99999, -0.99999, 2, -2, 0, 0.5])
+    proc.process([[input]])
+    proc.port.onmessage?.({ data: { type: 'seal-and-flush', requestId: 'r-round' } })
+    const [chunk] = spools(proc)
+    // 0.99999 * 32767 = 32766.67: truncation gave 32766, rounding gives 32767.
+    expect(Array.from(chunk!)).toEqual([32767, -32767, 32767, -32767, 0, 16384])
+  })
+
   it('posts the continuous audio, silence included, in two-second int16 chunks with the tail flushed at stop', () => {
     const proc = instantiate({ spool: true })
     feed(proc, signal(5.3, [[1, 3]]))
@@ -173,7 +187,13 @@ describe('live capture worklet pre-roll and post-cut continuity', () => {
     const proc = instantiate()
     // 4 s of quiet pause, then a 4.5 s utterance, then 1 s of silence.
     // Without pre-roll compaction, 4 s of silence eats the 6 s cap and slices the utterance in half at 2 s.
-    feed(proc, signal(9.5, [[0, 4.0], [8.5, 9.5]]))
+    feed(
+      proc,
+      signal(9.5, [
+        [0, 4.0],
+        [8.5, 9.5]
+      ])
+    )
     proc.port.onmessage?.({ data: 'flush' })
     const chunks = emitted(proc)
     expect(chunks).toHaveLength(1)
@@ -185,7 +205,13 @@ describe('live capture worklet pre-roll and post-cut continuity', () => {
     const proc = instantiate()
     // 6.2 s continuous speech (hits hard cap at 6 s with a ~1.1 s carried tail), then 1.0 s silence.
     // Carried tail plus 0.2 s more speech must endpoint ~0.6 s after speech stops without waiting for flush.
-    feed(proc, signal(7.2, [[4.7, 4.9], [6.2, 7.2]]))
+    feed(
+      proc,
+      signal(7.2, [
+        [4.7, 4.9],
+        [6.2, 7.2]
+      ])
+    )
     const chunks = emitted(proc)
     expect(chunks).toHaveLength(2)
   })
@@ -257,6 +283,34 @@ describe('live capture worklet pre-roll and post-cut continuity', () => {
     let peak = 0
     for (const chunk of chunks) for (const sample of chunk) peak = Math.max(peak, Math.abs(sample))
     expect(peak).toBeGreaterThanOrEqual(0.1)
+  })
+})
+
+describe('004-US4 skipPartials option', () => {
+  const posts = (proc: Proc): Array<{ audio?: Float32Array; partial?: boolean }> =>
+    proc.port.postMessage.mock.calls.map(([message]) => message as { audio?: Float32Array; partial?: boolean })
+  const partials = (proc: Proc) => posts(proc).filter((message) => message.partial === true)
+
+  it('004-US4-AS1: posts no partial with skipPartials: true and still delivers the full final audio', () => {
+    const proc = instantiate({ skipPartials: true })
+    const speech = signal(3, [[1.8, 3]])
+    feed(proc, speech)
+    proc.port.onmessage?.({ data: 'flush' })
+    expect(partials(proc)).toHaveLength(0)
+    const finals = emitted(proc)
+    expect(finals).toHaveLength(1)
+    expect(finals[0].length).toBeGreaterThanOrEqual(Math.round(1.7 * SR))
+    expect(finals[0][100]).toBeCloseTo(speech[100], 5)
+  })
+
+  it('004-US4-AS2: still posts the partial when the option is absent, false or not a boolean', () => {
+    for (const options of [{}, { skipPartials: false }, { skipPartials: 'true' }, { skipPartials: 1 }]) {
+      const proc = instantiate(options)
+      feed(proc, signal(0.7, []))
+      const found = partials(proc)
+      expect(found, JSON.stringify(options)).toHaveLength(1)
+      expect(found[0].audio?.length).toBe(FIRST_PARTIAL_SAMPLES)
+    }
   })
 })
 
