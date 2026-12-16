@@ -160,12 +160,14 @@ describe('live capture worklet audio spool feed', () => {
 
   it('004-US3-AS4: rounds int16 spool samples to nearest and clamps out-of-range input', () => {
     const proc = instantiate({ spool: true })
-    const input = Float32Array.from([0.99999, -0.99999, 2, -2, 0, 0.5])
+    // The spool sees the AGC output. The +/-2 peaks hold its gain at 1 (it never lifts a peak past 0.8) and its
+    // soft limiter only bends samples above 0.9, so the values that check rounding stay below that knee.
+    const input = Float32Array.from([0.25, -0.25, 2, -2, 0, 0.5])
     proc.process([[input]])
     proc.port.onmessage?.({ data: { type: 'seal-and-flush', requestId: 'r-round' } })
     const [chunk] = spools(proc)
-    // 0.99999 * 32767 = 32766.67: truncation gave 32766, rounding gives 32767.
-    expect(Array.from(chunk!)).toEqual([32767, -32767, 32767, -32767, 0, 16384])
+    // 0.25 * 32767 = 8191.75 and 0.5 * 32767 = 16383.5: truncation gave 8191, -8191 and 16383.
+    expect(Array.from(chunk!)).toEqual([8192, -8192, 32767, -32767, 0, 16384])
   })
 
   it('posts the continuous audio, silence included, in two-second int16 chunks with the tail flushed at stop', () => {
