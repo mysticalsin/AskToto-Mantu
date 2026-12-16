@@ -5,6 +5,7 @@ import {
   EXTERNAL_PREBRIEF_FLOOR_MS,
   EXTERNAL_PREBRIEF_LEAD_MS,
   meetingAlertBody,
+  parseCalendarStartMs,
   START_ALERT_WINDOW_MS,
   type MeetingAlertDeps
 } from './meeting-alert'
@@ -824,5 +825,45 @@ describe('meeting alert poll overlap (MF-23)', () => {
     h.advance(10_000)
     await h.tick()
     expect(h.notify).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('meeting record prompt when Auto record meetings is OFF', () => {
+  it('parses naive Graph calendar timestamps accurately in the requested IANA timezone', () => {
+    expect(parseCalendarStartMs('2026-12-16T15:00:00.0000000', 'Europe/Paris')).toBe(
+      Date.parse('2026-12-16T14:00:00.000Z')
+    )
+    expect(parseCalendarStartMs('2026-12-16T10:00:00.0000000', 'America/Toronto')).toBe(
+      Date.parse('2026-12-16T15:00:00.000Z')
+    )
+    expect(parseCalendarStartMs('2026-12-16T14:00:00.000Z', 'Europe/Paris')).toBe(
+      Date.parse('2026-12-16T14:00:00.000Z')
+    )
+  })
+
+  it('fires onMeetingRecordPrompt once when auto record is off, including 2-minute late-join, and skips duplicate plain notify', async () => {
+    const onMeetingRecordPrompt = vi.fn()
+    const h = harness({ autoStartEnabled: () => false, onMeetingRecordPrompt })
+    h.fetchToday.mockResolvedValue({
+      ok: true,
+      events: [
+        event('Q4 Review', h.at(-120_000)),
+        event('All Day Offsite', h.at(-10_000), { allDay: true })
+      ]
+    })
+    await h.tick()
+    await h.tick()
+    expect(onMeetingRecordPrompt).toHaveBeenCalledTimes(1)
+    expect(onMeetingRecordPrompt.mock.calls[0]?.[0]).toMatchObject({ subject: 'Q4 Review' })
+    expect(h.notify).not.toHaveBeenCalled()
+  })
+
+  it('does not fire onMeetingRecordPrompt when Auto record meetings is ON', async () => {
+    const onMeetingRecordPrompt = vi.fn()
+    const h = harness({ autoStartEnabled: () => true, onMeetingRecordPrompt })
+    h.fetchToday.mockResolvedValue({ ok: true, events: [event('Standup', h.at(5_000))] })
+    await h.tick()
+    expect(h.onEventStart).toHaveBeenCalledTimes(1)
+    expect(onMeetingRecordPrompt).not.toHaveBeenCalled()
   })
 })

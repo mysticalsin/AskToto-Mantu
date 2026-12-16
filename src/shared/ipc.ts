@@ -162,12 +162,12 @@ export const IPC = {
   calendarToday: 'calendar:today',
   teamsPullTranscripts: 'teams:pullTranscripts',
   externalPreBrief: 'calendar:external-pre-brief',
+  meetingRecordPrompt: 'calendar:meeting-record-prompt',
   parakeetStatus: 'parakeet:status',
   parakeetEnsure: 'parakeet:ensure',
   parakeetFeed: 'parakeet:feed',
   parakeetProgress: 'parakeet:progress',
-  // Apple Speech (SFSpeechRecognizer, on-device via the mac-helper sidecar) — opt-in third ASR engine.
-  // No status/progress channels: nothing to download; the helper transcribes or resolves '' (main/apple-speech.ts).
+  // Apple Speech (SFSpeechRecognizer, on-device via mac-helper): opt-in third ASR engine, no download progress.
   appleSpeechFeed: 'apple-speech:feed',
   whisperTierState: 'whisper-tier:state',
   whisperTierInstall: 'whisper-tier:install',

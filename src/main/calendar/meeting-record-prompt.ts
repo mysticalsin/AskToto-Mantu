@@ -1,0 +1,51 @@
+import type { BrowserWindow } from 'electron'
+import { IPC, type CalendarEvent } from '@shared/ipc'
+import type { MeetingRecordPromptPayload } from '@shared/meeting-record-prompt'
+import { showQuietNotification } from '../quiet-output'
+
+export interface MeetingRecordPromptHost {
+  isRecording: () => boolean
+  getWindow: () => BrowserWindow | null
+  onboardingDone: () => boolean
+  startRecording: () => void
+  reveal: () => void
+}
+
+/**
+ * Ask the user whether to record a meeting that just started while Auto record meetings is OFF.
+ * Sends both an interactive OS notification (with Record / Not now actions on macOS and click-to-reveal
+ * on Windows) and an in-app overlay prompt so OS Focus / Do Not Disturb never hides the prompt.
+ */
+export function sendMeetingRecordPrompt(ev: CalendarEvent, host: MeetingRecordPromptHost, nowMs = Date.now()): boolean {
+  if (host.isRecording()) return false
+  const subject = (ev.subject || 'Meeting').trim() || 'Meeting'
+  const payload: MeetingRecordPromptPayload = {
+    meetingKey: `${subject}@${ev.start}`,
+    subject,
+    startIso: ev.start,
+    promptedAtMs: nowMs
+  }
+  const targetWin = host.getWindow()
+  if (targetWin && !targetWin.isDestroyed() && host.onboardingDone()) {
+    try {
+      targetWin.webContents.send(IPC.meetingRecordPrompt, payload)
+      if (!targetWin.isVisible()) host.reveal()
+    } catch {
+      /* renderer may be reloading */
+    }
+  }
+  try {
+    showQuietNotification({
+      title: 'Meeting starting now',
+      body: `${subject}. Start recording?`,
+      onClick: () => host.reveal(),
+      actions: [{ text: 'Record' }, { text: 'Not now' }],
+      onAction: (index) => {
+        if (index === 0 && !host.isRecording()) host.startRecording()
+      }
+    })
+  } catch {
+    /* notifications may be blocked by the OS; the in-app prompt still covers the user */
+  }
+  return true
+}

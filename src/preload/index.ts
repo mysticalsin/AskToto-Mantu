@@ -335,9 +335,9 @@ const api = {
   teamsPullTranscripts: (days?: number): Promise<import('@shared/ipc').TeamsTranscriptPullResult> =>
     ipcRenderer.invoke(IPC.teamsPullTranscripts, days),
   onExternalPreBrief: (cb: (payload: ExternalPreBriefPayload) => void): Unsub => sub(IPC.externalPreBrief, cb),
+  onMeetingRecordPrompt: (cb: (payload: import('@shared/meeting-record-prompt').MeetingRecordPromptPayload) => void): Unsub => sub(IPC.meetingRecordPrompt, cb),
   parakeetStatus: (): Promise<{ ready: boolean; addonError: string | null }> => ipcRenderer.invoke(IPC.parakeetStatus),
   parakeetEnsure: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke(IPC.parakeetEnsure),
-  // {text, name?, echo?, separation?}. echo:true is operator bleed and must not count as an ASR stall.
   parakeetFeed: (
     samples: Float32Array,
     speaker: string,

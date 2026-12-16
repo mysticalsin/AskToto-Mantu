@@ -879,6 +879,7 @@ import {
   loadExternalPreBriefContext
 } from './calendar/external-prebrief'
 import { bindMeetingAutoStartHost, createMeetingAlert } from './calendar/meeting-alert'
+import { sendMeetingRecordPrompt } from './calendar/meeting-record-prompt'
 import { createRendererCrashThrottle, pruneCrashLogs } from './crash-log-prune'
 import * as importJobsSnapshotIpc from './import-jobs-snapshot-ipc'
 import { fetchTeamsTranscriptForMeeting } from './graph-transcript'
@@ -5047,11 +5048,7 @@ const trackTimer = <T extends ReturnType<typeof setInterval> | ReturnType<typeof
   return t
 }
 
-/**
- * Native notification scheduler: dual-stage alerts — a 5-minute external pre-meeting recap popup for
- * external meetings and a T = 0 start alert for all meetings. Polls every 30 s; calendar/meeting-alert.ts
- * owns the cache, edge trigger, dedupe and back-off, all bound to the auth generation.
- */
+/** Native notification scheduler: 10-min external pre-brief, T=0 interactive Record prompt, and auto-record. */
 function startMeetingNotifier(): void {
   if (notifTimer) return
   const ownDomains = (): string[] => brainBootSync.currentOwnDomains()
@@ -5059,7 +5056,15 @@ function startMeetingNotifier(): void {
     now: Date.now,
     autoStartEnabled: meetingAutoStart.enabled,
     onEventStart: meetingAutoStart.onEventStart,
-    enabled: () => !!getSettings().meetingNotifications && Notification.isSupported(),
+    onMeetingRecordPrompt: (ev) =>
+      void sendMeetingRecordPrompt(ev, {
+        isRecording: isMeetingListening,
+        getWindow: () => win,
+        onboardingDone: () => getSettings().onboardingDone === true,
+        startRecording: () => sendHotkey('toggle-listen'),
+        reveal: () => reveal('notification-click', { focus: false })
+      }),
+    enabled: () => !!getSettings().meetingNotifications,
     requireAuth,
     authGeneration: authSessionGeneration,
     denyIfLimited: () => denyIfLimited('graph-calendar'),
@@ -5068,17 +5073,9 @@ function startMeetingNotifier(): void {
     ownDomains,
     onExternalPreBrief: async (ev, info) => {
       const enrichment = await nextWaveRuntime?.getPreBriefEnrichment().catch(() => undefined)
-      const payload = await buildExternalPreBrief(
-        ev,
-        info,
-        (meeting, ext) => loadExternalPreBriefContext(meeting, ext, ownDomains()),
-        Date.now(),
-        enrichment
-      )
+      const payload = await buildExternalPreBrief(ev, info, (meeting, ext) => loadExternalPreBriefContext(meeting, ext, ownDomains()), Date.now(), enrichment)
       const targetWin = win && !win.isDestroyed() && getSettings().onboardingDone === true ? win : null
-      if (targetWin) {
-        targetWin.webContents.send(IPC.externalPreBrief, payload)
-      }
+      if (targetWin) targetWin.webContents.send(IPC.externalPreBrief, payload)
       if (!targetWin || !targetWin.isVisible() || islandResting()) {
         try {
           showQuietNotification({
@@ -5086,23 +5083,17 @@ function startMeetingNotifier(): void {
             body: externalPreBriefNotificationText(payload),
             onClick: () => reveal('notification-click', { focus: false })
           })
-        } catch {
-          /* notifications may be blocked by the OS */
-        }
+        } catch { /* OS notifications blocked */ }
       }
     },
     notify: (title, body) => {
-      try {
-        showQuietNotification({ title, body, onClick: () => reveal('notification-click', { focus: false }) })
-      } catch {
-        /* notifications may be blocked by the OS */
-      }
+      try { showQuietNotification({ title, body, onClick: () => reveal('notification-click', { focus: false }) }) } catch { /* OS notifications blocked */ }
     },
     warn: (message, error) => mainLog.warn(message, error)
   })
-  notifTimer = setInterval(() => {
-    tick().catch((e) => mainLog.warn('[meeting-notifier] tick failed:', e instanceof Error ? e.message : String(e)))
-  }, 30_000)
+  const runTick = (): void => void tick().catch((e) => mainLog.warn('[meeting-notifier] tick failed:', e instanceof Error ? e.message : String(e)))
+  runTick()
+  notifTimer = setInterval(runTick, 15_000)
   if (typeof notifTimer.unref === 'function') notifTimer.unref()
 }
 

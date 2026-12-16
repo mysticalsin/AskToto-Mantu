@@ -12,6 +12,8 @@ export const START_ALERT_WINDOW_MS = 10_000
 const TOO_LATE_MS = -30_000
 // A landing past the 30 s grace still reminds until this far past the start, matching late-join recovery.
 const LATE_JOIN_MS = 60_000
+/** Late-join grace for the interactive "Record this meeting?" prompt when Auto record is off. */
+export const RECORD_PROMPT_GRACE_MS = AUTOSTART_GRACE_MS
 /** 10-minute external pre-meeting recap lead window (T - 10 min down to T - 1 min), aligned with Coach T-10 brief. */
 export const EXTERNAL_PREBRIEF_LEAD_MS = 10 * 60_000
 export const EXTERNAL_PREBRIEF_FLOOR_MS = 60_000
@@ -39,6 +41,43 @@ function attendeesForClassification(ev: CalendarEvent): readonly { name?: string
   return undefined
 }
 
+const ISO_ZONE_RE = /(?:Z|[+-]\d{2}:\d{2})$/i
+const NAIVE_ISO_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,7}))?)?$/
+
+function zoneOffsetMs(tz: string, at: Date): number {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: tz,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit'
+  }).formatToParts(at)
+  const num = (type: string): number => Number(parts.find((p) => p.type === type)?.value)
+  const wall = Date.UTC(num('year'), num('month') - 1, num('day'), num('hour'), num('minute'), num('second'))
+  return Math.round((wall - at.getTime()) / 60_000) * 60_000
+}
+
+/** Parse a calendar ISO timestamp in the requested IANA timezone when Graph omits a UTC offset. */
+export function parseCalendarStartMs(raw: string, tz: string): number {
+  const trimmed = raw.trim()
+  if (!trimmed) return Number.NaN
+  if (ISO_ZONE_RE.test(trimmed)) return Date.parse(trimmed)
+  const m = NAIVE_ISO_RE.exec(trimmed)
+  if (!m) return Date.parse(trimmed)
+  const ms = m[7] ? Number(m[7].slice(0, 3).padEnd(3, '0')) : 0
+  const wallUtc = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6] ?? 0), ms)
+  if (!tz || tz.toUpperCase() === 'UTC') return wallUtc
+  try {
+    const approx = wallUtc - zoneOffsetMs(tz, new Date(wallUtc))
+    return wallUtc - zoneOffsetMs(tz, new Date(approx))
+  } catch {
+    return Date.parse(trimmed)
+  }
+}
+
 export interface MeetingAlertDeps {
   now: () => number
   /** The meetingNotifications setting and OS support for notifications. */
@@ -60,6 +99,8 @@ export interface MeetingAlertDeps {
   autoStartEnabled?: () => boolean
   /** Called once per event, on the first poll where its start (within the late-join grace) has been reached. */
   onEventStart?: (ev: CalendarEvent) => void
+  /** Called once per non-all-day event when Auto record is OFF and Meeting alerts is ON, asking whether to record. */
+  onMeetingRecordPrompt?: (ev: CalendarEvent) => void
   warn: (message: string, error?: unknown) => void
 }
 
@@ -67,13 +108,14 @@ function remindLateJoin(
   events: CalendarEvent[],
   flightStart: number,
   landed: number,
+  tz: string,
   notifiedKeys: BoundedSet<string>,
   notify: MeetingAlertDeps['notify']
 ): void {
   if (!Number.isFinite(flightStart) || !Number.isFinite(landed) || landed <= flightStart) return
   for (const ev of events) {
     if (!ev.start) continue
-    const startMs = Date.parse(ev.start)
+    const startMs = parseCalendarStartMs(ev.start, tz)
     if (!Number.isFinite(startMs)) continue
     const lateBy = landed - startMs
     const pastGrace = -TOO_LATE_MS
@@ -103,6 +145,7 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
   const notifiedKeys = new BoundedSet<string>(1_000)
   const startedKeys = new BoundedSet<string>(1_000)
   const preBriefKeys = new BoundedSet<string>(1_000)
+  const promptedKeys = new BoundedSet<string>(1_000)
   // One fetch at a time per owner. 0 means idle. A newer owner may run beside an older fetch.
   let activeFlight = 0
   let nextFlight = 0
@@ -119,6 +162,7 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
     notifiedKeys.clear()
     startedKeys.clear()
     preBriefKeys.clear()
+    promptedKeys.clear()
   }
 
   async function todaysEvents(now: number, gen: number): Promise<CalendarEvent[]> {
@@ -157,13 +201,13 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
     return taken
   }
 
-  function announce(events: CalendarEvent[], now: number, prev: number): void {
+  function announce(events: CalendarEvent[], now: number, prev: number, tz: string): void {
     if (!Number.isFinite(now)) return
     const alertOn = deps.enabled()
     const autoStartOn = deps.autoStartEnabled?.() === true
     for (const ev of events) {
       if (!ev.start) continue
-      const startMs = Date.parse(ev.start)
+      const startMs = parseCalendarStartMs(ev.start, tz)
       if (!Number.isFinite(startMs)) continue
       const msUntil = startMs - now
       const prevMsUntil = prev > 0 ? startMs - prev : Number.POSITIVE_INFINITY
@@ -208,8 +252,28 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
         }
       }
 
+      // Interactive "Record this meeting?" prompt when Auto record is OFF and Meeting alerts is ON.
+      if (
+        alertOn &&
+        !autoStartOn &&
+        deps.onMeetingRecordPrompt &&
+        !ev.allDay &&
+        msUntil <= START_ALERT_WINDOW_MS &&
+        msUntil >= -RECORD_PROMPT_GRACE_MS &&
+        !promptedKeys.has(key)
+      ) {
+        promptedKeys.add(key)
+        notifiedKeys.add(key)
+        try {
+          deps.onMeetingRecordPrompt(ev)
+        } catch (e) {
+          deps.warn('[meeting-notifier] record prompt failed:', e instanceof Error ? e.message : String(e))
+        }
+        continue
+      }
+
       // Stage 2: T = 0 start alert (edge trigger on first poll crossing START_ALERT_WINDOW_MS).
-      if (!alertOn || msUntil < TOO_LATE_MS || msUntil > START_ALERT_WINDOW_MS) continue
+      if (!alertOn || ev.allDay || msUntil < TOO_LATE_MS || msUntil > START_ALERT_WINDOW_MS) continue
       if (prevMsUntil <= START_ALERT_WINDOW_MS) continue
       if (notifiedKeys.has(key)) continue
       notifiedKeys.add(key)
@@ -237,6 +301,7 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
       activeFlight = flight
       queuedFlight = flight
       queuedNows = []
+      const tz = deps.timeZone()
       const events = await todaysEvents(now, gen)
       const sameOwner = (): boolean => activeFlight === flight && deps.authGeneration() === gen
       if (!sameOwner()) return
@@ -253,11 +318,11 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
         const edgePrev = prev
         prev = Math.max(prev, pollNow)
         prevPollMs = Math.max(prevPollMs, pollNow)
-        announce(events, pollNow, edgePrev)
+        announce(events, pollNow, edgePrev, tz)
         if (!sameOwner()) return
       }
       if (!sameOwner()) return
-      if (deps.enabled()) remindLateJoin(events, now, landed, notifiedKeys, deps.notify)
+      if (deps.enabled()) remindLateJoin(events, now, landed, tz, notifiedKeys, deps.notify)
     } finally {
       if (activeFlight === flight) {
         activeFlight = 0

@@ -25,7 +25,8 @@ import { isOnboardingBoot } from './lib/onboarding-boot'
 import { settleCompletedOnboardingCompositor } from './lib/idle-compositor'
 import { useSurfaceExitView } from './lib/surface-exit'
 import type { VisibilityToastState } from './components/VisibilityToast'
-import { ExternalPreBriefPopup, isExternalPreBriefOverlayHidden } from './components/ExternalPreBriefPopup'
+import { isExternalPreBriefOverlayHidden } from './components/ExternalPreBriefPopup'
+import { MeetingOverlayPrompts } from './components/MeetingOverlayPrompts'
 import type { ExternalPreBriefPayload } from '@shared/external-prebrief'
 import { hiddenFromScreenShare } from '@shared/screen-share-visibility'
 import { detectConsentObjection } from '@shared/recording-consent-notice'
@@ -2427,18 +2428,15 @@ export function App(): JSX.Element {
   return (
     <BarContainer
       externalPreBrief={
-        <ExternalPreBriefPopup
+        <MeetingOverlayPrompts
           payload={externalPreBrief}
+          listening={listen.listening}
+          onRecordFromPrompt={startExternalPreBriefListen}
           onDismiss={dismissExternalPreBrief}
           onOpenCoach={openExternalPreBriefCoach}
           onStartListen={startExternalPreBriefListen}
           stealth={hiddenFromScreenShare(settings?.contentProtection)}
-          overlayHidden={isExternalPreBriefOverlayHidden({
-            overlayPeeked: Boolean(overlayPeeked),
-            overlayLayout,
-            overlaySurfaceRevealed: Boolean(overlaySurfaceRevealed),
-            overlaySpring
-          })}
+          overlayHidden={isExternalPreBriefOverlayHidden({ overlayPeeked: Boolean(overlayPeeked), overlayLayout, overlaySurfaceRevealed: Boolean(overlaySurfaceRevealed), overlaySpring })}
         />
       }
       setRoot={setRoot}

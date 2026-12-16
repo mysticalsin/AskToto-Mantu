@@ -210,7 +210,7 @@ export function CalendarTab({
         {alerts.hint && <OsSettingsHint id={alertsHintId} text={alerts.hint} pane="notifications" />}
         <ToggleRow
           label="Auto record meetings"
-          desc="Start recording when a calendar meeting begins. Needs Microsoft sign-in."
+          desc="Automatically start recording when a calendar meeting begins. When off, Meeting alerts asks if you want to record."
           on={settings.meetingAutoRecord ?? false}
           onChange={(v) => void patch({ meetingAutoRecord: v })}
           disabled={settings.managedKeys.includes('meetingAutoRecord')}
