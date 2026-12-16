@@ -27,15 +27,13 @@ import {
   micRecoveredState,
   micSelectionOutcome,
   sameCaptureHealth,
-  speakerEmbedResultIsStale,
   shouldShowNoSpeechWarning,
   systemAudioWanted,
   themRecoveryFailureIsNoop
 } from './listen-capture-state'
-import type { CaptureDegraded, CaptureHealth, CaptureSelectionOutcome } from './listen-capture-state'
+import type { CaptureDegraded, CaptureHealth } from './listen-capture-state'
 import {
   createListenAudioChannels,
-  playListenChime,
   type ListenAudioChannel,
   type ListenMicCapture
 } from './listen-audio-channels'
@@ -57,18 +55,10 @@ export type { CaptureDegraded, CaptureHealth, CaptureSelectionOutcome } from './
 export { sysRetryDelayMs }
 export { cloudSttLanguageForListen } from './listen-cloud-language'
 import {
-  advanceLanguageProbe,
-  probeMinWords,
-  probeResultIsStale,
-  shouldProbeLanguageWindow
-} from './listen-language-probe'
-import {
   MIC_LOST_MSG,
   MIC_RECOVERY_FAILED_MSG,
   THEM_LOST_MSG,
   THEM_SILENT_MSG,
-  looksLikeNetworkError,
-  noteAfterDecodedWindow,
   revokedCaptureMessage
 } from './listen-notes'
 
@@ -85,7 +75,7 @@ import {
 } from './listen-phase-reducer'
 export type { AudioSource, ListenApi } from './listen-api-types'
 import type { TurnTrigger } from './listen-question'
-import { recognizerStatusFor, type RecognizerStatus } from './listen-recognizer-status'
+import { type RecognizerStatus } from './listen-recognizer-status'
 export {
   advanceLanguageProbe,
   probeMinWords,
@@ -97,7 +87,6 @@ export { feedEmptyIsEcho, trimQueue } from './listen-queue-policy'
 export { isQuestion } from './listen-question'
 export { recognizerStatusFor, type RecognizerStatus } from './listen-recognizer-status'
 
-const SR = 16000
 const NO_SPEECH_WARNING_MS = 30_000
 const THEM_WATCHDOG_MS = 20_000 // 20 s with the 'them' channel open but no window emitted → surface soft note
 type Speaker = 'them' | 'you'

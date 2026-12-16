@@ -60,7 +60,6 @@ import {
 import { registerVoiceprintCache } from './speaker-id-cache'
 import { SPEAKER_SAMPLE_RATE, type SpeakerEmbeddingOwner } from './speaker-embedding-protocol'
 import {
-  alignTranscriptWithDiarization,
   refineDiarizationWithVBx,
   type VBxClusteringOptions,
   type VBxRefinedResult

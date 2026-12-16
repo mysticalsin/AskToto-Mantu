@@ -345,7 +345,6 @@ describe('M2-0412 — every createStream( call site in src/main resolves through
   it('finds the known call sites (a scan that finds nothing must not pass vacuously)', () => {
     const found = new Set(sites.flatMap((s) => [s.fn, ...s.fn.ancestors].map((fn) => `${s.file}#${fn.name}`)))
     for (const expected of [
-      `${MAIN_INDEX}#runImportPolish`,
       'src/main/index.ts#registerIpc',
       'src/main/import-recap.ts#runTranscriptCompletion',
       'src/main/brain/ingest.ts#runCompletionOnce'

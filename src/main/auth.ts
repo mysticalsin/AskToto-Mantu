@@ -1,7 +1,7 @@
 import { app, shell, safeStorage } from 'electron'
 import { readFileSync, writeFileSync, existsSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import type { AccountInfo, ICachePlugin, PublicClientApplication, TokenCacheContext } from '@azure/msal-node'
+import type { ICachePlugin, PublicClientApplication, TokenCacheContext } from '@azure/msal-node'
 import type { AuthStatus, SignInResult } from '@shared/ipc'
 import { setSettings } from './store'
 import { auditSubjectId, redactedSignInDenial } from './auth-audit-id'

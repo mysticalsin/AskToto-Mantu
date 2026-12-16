@@ -13,7 +13,6 @@ import {
   type MemoryServerAdapter,
   type MemoryServerDeleteTarget,
   type MemoryServerResult,
-  type MemoryServerRetain,
   type MemoryServerTombstone
 } from './contract'
 import { createTombstoneGuardedMemoryServerAdapter } from './tombstone-guard'

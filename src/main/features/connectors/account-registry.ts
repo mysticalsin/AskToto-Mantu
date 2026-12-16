@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { CONNECTOR_KINDS, type AccountRef, type ConnectorEffect, type ConnectorKind } from '@shared/connector-catalog'
+import { CONNECTOR_KINDS, type AccountRef, type ConnectorKind } from '@shared/connector-catalog'
 import {
   ConnectorAccountHealthSchema,
   ConnectorAccountHealthSignalSchema,
@@ -17,7 +17,6 @@ import {
   initialConnectorAccountHealth,
   isConnectorAccountReady
 } from './account-health'
-import type { ConnectorAccountHealthRecord } from './account-health'
 import { connectorAccountScopeKey, deriveConnectorAccountRef, maskedAccountHint } from './account-ref'
 import type { AccountResolver, ConnectorAccountScope } from './account-ref'
 import type { ConnectorAccountStore } from './account-store'

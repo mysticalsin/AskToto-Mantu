@@ -18,7 +18,7 @@ import {
 import type { BuiltinMode, ConversationMode, CustomMode, PublicSettings } from '@shared/ipc'
 import { BUILTIN_MODE_LABELS, CONVERSATION_MODES, MODE_GROUPS, modeLabel } from '@shared/ipc'
 import { DEFAULT_MODE_PROMPTS } from '@shared/prompts'
-import { LazyInput, LazyTextarea } from '../../ui/LazyText'
+import { LazyTextarea } from '../../ui/LazyText'
 import { ManagedChip } from '../../ui/ManagedChip'
 import { Section } from '../../ui/Section'
 import { ctl } from '../../ui/ctl'

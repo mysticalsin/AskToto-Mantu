@@ -148,14 +148,11 @@ export function createListenBrokerTransport(getHost: () => Record<string, any>) 
     }
   }
   const commitLine = (...args: any[]): any => getHost().commitLine(...args)
-  const clear = (...args: any[]): any => getHost().clear(...args)
-  const text = (...args: any[]): any => getHost().text(...args)
   const pump = (...args: any[]): any => getHost().pump(...args)
   const openAdmittedCapture = (...args: any[]): any => getHost().openAdmittedCapture(...args)
   const disarmNetworkRetry = (...args: any[]): any => getHost().disarmNetworkRetry(...args)
   const bootSessionEngines = (...args: any[]): any => getHost().bootSessionEngines(...args)
   const failAdmittedCapture = (...args: any[]): any => getHost().failAdmittedCapture(...args)
-  const resume = (...args: any[]): any => getHost().resume(...args)
   const releaseMeetingAdmission = (startedAt: number | undefined): void => {
     void window.toto.setListeningState(false, startedAt).catch(() => {})
   }

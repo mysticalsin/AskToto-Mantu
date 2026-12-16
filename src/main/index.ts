@@ -82,11 +82,6 @@ import {
   createMeetingPhaseLifecycleCallbacks,
   formatApprovedProviderBlockedMessage
 } from './lifecycle/overlay-window-lifecycle'
-import {
-  loadPolishEntityNames,
-  resolveImportPolishCandidates,
-  runSplitBatchPolish
-} from './lifecycle/import-polish-helpers'
 import { streamSourceAudioToDecoder } from './lifecycle/import-decoder-stream'
 import { scheduleBootTempSweepsAndDraftRecovery, startPostWindowBootServices } from './lifecycle/boot-post-window'
 import { confirmProfileRecoveryDialog, formatRecapPdfExportResult } from './lifecycle/ask-eligibility-format'
@@ -161,7 +156,6 @@ import {
   recordMeetingSummarized,
   getAdminLocalSpeechPackPolicy,
   getLocalModelProvisioningIdentity,
-  readSettingsAtAuthorityBoundary,
   migrateSettingsFileOnBoot
 } from './store'
 import { keyTailMap } from './api-key-tails'
@@ -307,7 +301,7 @@ import {
   skipUnchangedChrome
 } from './island/overlay-surface'
 import { createOverlayRevealLog, type OverlayTransitionCause } from './island/overlay-reveal-log'
-import { OVERLAY_REST_BACKGROUND, SETTINGS_WINDOW_MIN, settingsOpenedHeight } from '@shared/settings-bounds'
+import { OVERLAY_REST_BACKGROUND, settingsOpenedHeight } from '@shared/settings-bounds'
 import { COACH_EDGE_SYNC_CP_EVENT } from '@shared/coach-edge'
 import { windowPolicy } from '@shared/window-layering'
 import { ONBOARDING_AUDIO_LOCK_EVENT } from '@shared/onboarding-audio'
@@ -937,7 +931,6 @@ import {
   whisperImportTranscribe,
   stopWhisperHost
 } from './whisper-import'
-import { buildPolishPrompt, parsePolishResponse, type PolishLine } from './polish'
 import { detectLanguage as detectTextLanguage } from '@shared/lang-id'
 import { assertBrokerSpeechSettingsPatch } from '@shared/broker-speech-settings'
 import { SpeechCaptureGrantRegistry } from './capture-permissions/speech-capture-grant'
@@ -1078,7 +1071,7 @@ import {
 } from './license'
 import { setMcpApiKey, hasMcpApiKey, clearMcpRefreshToken } from './mcp/mcpSecrets'
 import { scheduleRebuild, purgeGraphArtifacts, acquireGraphBuildFence } from './graphify'
-import { SaveMeetingSchema, stripProvisionalLines, type TranscriptLine } from '@shared/ipc'
+import { SaveMeetingSchema, stripProvisionalLines } from '@shared/ipc'
 import {
   PROVIDERS,
   PROVIDER_IDS,
@@ -2021,84 +2014,6 @@ async function startImportDecoder(job: ImportJob): Promise<void> {
 /** Text-side language name for one probe window's Parakeet decode, or null when inconclusive. */
 function detectImportLanguage(text: string): string | null {
   return detectTextLanguage(text).lang ?? null
-}
-
-/**
- * MQA-235: the Plaud-style polish pass over a finished import's lines — stutter/punctuation cleanup,
- * never a paraphrase, per-line, order-preserving (src/main/polish.ts owns the prompt + strict parsing).
- *
- * Redaction rule, decided not defaulted: with `redactSensitive` ON, a cloud polish would ship the raw
- * transcript off-device, and redacting first would write REDACTED text into the saved transcript (the
- * polish output replaces the lines — unlike the recap, which only derives from them). So under
- * redaction the pass runs on-device or not at all. Fail-open everywhere: any fault keeps the raw lines.
- */
-async function runImportPolish(lines: TranscriptLine[]): Promise<TranscriptLine[]> {
-  const settings = getSettings()
-  const allowed = narrowAllowedForCapability(settings, getAllowedProviders(), 'recap', [...CLI_PROVIDER_IDS, 'local'])
-  const candidates = resolveImportPolishCandidates({ settings, allowed, getApiKey })
-  if (!candidates.length) return lines
-  const entityNames = loadPolishEntityNames(getSettings)
-  const polishOne = async (batch: PolishLine[]): Promise<string[] | null> => {
-    const prompt = buildPolishPrompt(batch, entityNames)
-    for (const provider of candidates) {
-      const def = PROVIDERS[provider]
-      const local = provider === 'local'
-      const preManagedModel = local
-        ? settings.localLlm.modelId
-        : applyInteractiveGuardrail(
-            provider,
-            'base',
-            resolveModelTier(
-              provider,
-              settings.providerModels,
-              settings.providerModelsThinking,
-              'base',
-              settings.providerModelsDeep
-            ) || def.defaultModel
-          )
-      const model =
-        !local && def.kind !== 'cli'
-          ? resolveManagedModel(settings, 'recap', provider, preManagedModel)
-          : preManagedModel
-      try {
-        const raw = await new Promise<string>((resolvePolish, rejectPolish) => {
-          let text = ''
-          createStream({
-            providerId: provider,
-            kind: def.kind,
-            apiKey: local ? '' : getApiKey(provider),
-            baseURL: local ? undefined : providerBaseUrl(provider, settings),
-            workspaceId: settings.dustWorkspaceId,
-            model,
-            temperature: 0,
-            idleMs: 120_000,
-            freshConversation: true,
-            system:
-              'You clean up raw speech-to-text transcript lines. Follow the instructions in the user message exactly and output only the JSON array.',
-            req: { id: `import-polish-${Date.now()}`, mode: 'answer', prompt, history: [] },
-            handlers: {
-              onDelta: (delta) => {
-                text += delta
-              },
-              onDone: () => resolvePolish(text),
-              onError: (error) => rejectPolish(new Error(String(error)))
-            }
-          })
-        })
-        const cleaned = parsePolishResponse(raw, batch.length)
-        if (cleaned) return cleaned
-        mainLog.warn(
-          `[polish] ${provider} answered but the response did not parse (len ${raw.length}): ${raw.slice(0, 160)}`
-        )
-      } catch (e) {
-        mainLog.warn(`[polish] ${provider} failed: ${e instanceof Error ? e.message : String(e)}`)
-      }
-    }
-    return null
-  }
-  const out = await runSplitBatchPolish({ lines, polishOne, logWarn: (message) => mainLog.warn(message) })
-  auditLog('transcript.imported', { polished: true, lines: out.length })
-  return out
 }
 
 const transcriptProviderDeps = () => ({
@@ -3156,11 +3071,11 @@ function createWindow(targetDisplay?: Electron.Display): void {
     // Island/bar overlay stays out of Mission Control; exclusive Act 1 must remain findable.
     win.setHiddenInMissionControl?.(!onboardingLive)
     // Windows: skipTaskbar is not durable (Electron/Windows re-evaluate it on show/restore/focus), so re-assert
-    // the policy on every such transition. Since 2026-11-18 the policy keeps a taskbar button (an ordinary app the
-    // owner can minimize and find); restoring a parked overlay from the taskbar reveals the bar.
+    // the policy on every such transition to keep Métis out of the Windows Taskbar at all times.
     if (process.platform === 'win32') {
       const overlay = win // capture THIS instance — the module-level `win` binding is reassignable
       const reassertSkipTaskbar = (): void => overlay.setSkipTaskbar(currentOverlayAppWindow().skipTaskbar)
+      reassertSkipTaskbar()
       overlay.on('restore', () => islandResting() && overlay === win && reveal('activate', { focus: true }))
       overlay.on('show', reassertSkipTaskbar)
       overlay.on('restore', reassertSkipTaskbar)
@@ -3570,10 +3485,6 @@ function setMinimizedWidth(narrow: boolean): void {
  */
 // Top margin (px) for BAR chrome. Hide/island ignore this and park at bounds.y (hover rest).
 const ISLAND_TOP_MARGIN = 8
-// Top margin (px) for the ONE-TIME initial window placement in createWindow — deliberately larger than
-// ISLAND_TOP_MARGIN so a freshly-launched window doesn't appear jammed against the very top edge before
-// the user has ever triggered the auto-hide anchor.
-const TOP_CENTER_MARGIN_PX = 24
 // Edge margin (px) resizeTo keeps clear on every side while sliding/recentering a growing or narrowing
 // bar — small breathing room from the raw screen edge, distinct from ISLAND_TOP_MARGIN (the auto-hide
 // anchor's OWN resting position, which intentionally sits closer to y=0).
@@ -8100,6 +8011,7 @@ function registerIpc(): void {
     const html = recapMarkdownToHtml(md, input?.title)
     const pdfWin = new BrowserWindow({
       title: 'Métis',
+      skipTaskbar: true,
       show: false,
       webPreferences: {
         sandbox: true,
@@ -8559,12 +8471,13 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         if (eng === 'whisper') void maybeAutoInstallBestWhisperForDevice()
         else if (eng === 'cohere') void maybeAutoInstallCohereForDevice()
       })
-      // Unpackaged (dev/QA) runs show Electron's default icon in the Dock — brand them with the Mantu M.
-      if (process.platform === 'darwin' && !app.isPackaged) {
+      // Keep Métis out of the macOS Dock and Cmd+Tab switcher in both packaged and dev runs.
+      if (process.platform === 'darwin') {
         try {
-          app.dock?.setIcon(join(__dirname, '../../build/icon.png'))
+          app.setActivationPolicy?.('accessory')
+          app.dock?.hide()
         } catch {
-          /* cosmetic only */
+          /* best-effort — never block startup */
         }
       }
       void pruneCrashLogs(app.getPath('userData')) // stale crash logs: keep the newest 5 (best-effort)
@@ -8646,10 +8559,10 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           })
       bootWork.run('runRetentionSweep', runRetentionSweep)
       trackTimer(setInterval(() => void runRetentionSweep(), 6 * 60 * 60 * 1000))
-      // Guarded like the neighboring dock.setIcon / crash-log pruning below — a throw here must never abort
-      // createTray/registerShortcuts/createWindow further down the boot sequence.
+      // Re-assert accessory policy / hidden Dock before creating tray and windows on macOS.
       if (process.platform === 'darwin') {
         try {
+          app.setActivationPolicy?.('accessory')
           app.dock?.hide()
         } catch {
           /* best-effort — never block startup */

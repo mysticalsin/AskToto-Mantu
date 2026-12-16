@@ -3,7 +3,7 @@
  * Real checks, the guarded demo, and Ready as the only finish. See docs/design/ONBOARDING-FLOW.md.
  */
 import { useCallback, useEffect, useRef, useState, Suspense, useLayoutEffect } from 'react'
-import { Check, Cloud, KeyRound, Volume2, VolumeX } from 'lucide-react'
+import { Check, KeyRound, Volume2, VolumeX } from 'lucide-react'
 import type {
   AsrAssetsStatus,
   AuthStatus,
@@ -12,7 +12,6 @@ import type {
   PublicSettings,
   SignInResult
 } from '@shared/ipc'
-import type { CloudSpeechCapability } from '@shared/cloud-speech'
 import { clearOnboardingResumeSetup, resumeSetupAtLoad, useResumeSetupMarker } from './OnboardingScreenSetup'
 import { OnboardingCaptureRight, type SetupRowReport } from './OnboardingCaptureRight'
 import { MicSetupActions, requestSetupMic } from './OnboardingMicSetup'
@@ -110,14 +109,12 @@ import { useCloudSpeechCapability } from '../lib/use-cloud-speech-capability'
 import {
   IDLE_ASR_STATUS,
   ASR_SETUP_FAIL_OPEN_MS,
-  ASR_SETUP_RETRY_TIMEOUT_MS,
   asrAssetsRowStatus,
   asrEnsureFailureStatus,
   accessRowStatus,
   asrRowNeedsRetry,
   asrStatusIsReady,
   asrStatusWhileStillDownloading,
-  firstRunCanFinish,
   micRowStatus,
   setupContinueLabel,
   setupRowLoadingPercent,
@@ -128,9 +125,7 @@ import {
   setupRowsForSpeechPackPolicy,
   summarizeSetupRows,
   type SetupRow,
-  type SetupRowState,
-  type SetupScanSummary
-} from '../lib/onboarding-setup-rows'
+  type SetupRowState} from '../lib/onboarding-setup-rows'
 export {
   ASR_SETUP_FAIL_OPEN_MS,
   ASR_SETUP_RETRY_TIMEOUT_MS,
@@ -1027,13 +1022,6 @@ export function OnboardingExperience({
   const setAccess = (perms: Parameters<typeof accessRowStatus>[0]): void =>
     setRows((rs) => rs.map((r) => (r.key === 'access' ? { ...r, ...accessRowStatus(perms) } : r)))
 
-  // Ready is the finish. The promise lets ActReady retry the durable save and the window swap together.
-  const silenceOnboarding = (): void => {
-    lockOnboardingAudio()
-    haltAllOnboardingAudio()
-    music.stop()
-    disposePortalAudio()
-  }
   const rememberOperatorName = async (): Promise<void> => {
     const name = operatorName.trim()
     if (!patch || !settings?.profile || settings.profile.name.trim() === name) return

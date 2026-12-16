@@ -1,4 +1,4 @@
-import { app, safeStorage } from 'electron'
+import { app } from 'electron'
 import {
   readdirSync,
   readFileSync,
@@ -11,16 +11,13 @@ import {
 } from 'node:fs'
 import { unlink } from 'node:fs/promises'
 import { performance } from 'node:perf_hooks'
-import { join, basename, dirname } from 'node:path'
+import { join, basename } from 'node:path'
 import { randomBytes, createCipheriv, createDecipheriv, publicEncrypt, constants } from 'node:crypto'
 import type {
   SaveDraftTranscriptResult,
   SaveMeeting,
   SaveNote,
-  Settings,
-  RecapExport,
-  TranscriptLine
-} from '@shared/ipc'
+  Settings} from '@shared/ipc'
 import { LiveMeetingStartedAtSchema } from '@shared/ipc'
 import { isSummaryOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { localKeystoreEnabled, useFileBackend } from './secrets'
@@ -95,7 +92,6 @@ import {
   README
 } from './transcript-markdown-documents'
 import { draftCleanupCandidates } from './transcript-draft-cleanup'
-import { parseRecapMarkdown } from './transcripts-recap'
 import { readEnvelopeLocalKey } from './transcript-envelope-reader'
 
 // Optional at-rest encryption for transcripts/notes. Two on-disk formats share one fixed-length

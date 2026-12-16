@@ -276,7 +276,6 @@ export function createListenAudioChannels(
     close(speaker, undefined, {}, false)
     let ctx: AudioContext | undefined
     let src: MediaStreamAudioSourceNode | undefined
-    let worklet: AudioWorkletNode | undefined
     let gain: GainNode | null = null
     let limiter: DynamicsCompressorNode | null = null
     let channel: ListenAudioChannel | undefined
@@ -306,7 +305,6 @@ export function createListenAudioChannels(
         channelInterpretation: 'speakers',
         processorOptions: { sourceSampleRate: context.sampleRate, ...(spool ? { spool: true } : {}) }
       })
-      worklet = processor
       pending.worklet = processor
       gain = speaker === 'them' ? context.createGain() : null
       pending.gain = gain

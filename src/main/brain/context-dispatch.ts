@@ -9,7 +9,6 @@
  */
 import type { Settings } from '@shared/ipc'
 import { contextRecord, quoteAsData } from '@shared/context-authority'
-import { redactSecrets } from '@shared/redact'
 import type { ContextManifestEntry } from '@shared/context-manifest'
 import { areBrainContextRecordsCurrent, areBrainContextSourcesCurrent } from './context'
 import { brainContextForProvider, isBrainContextEnvelopeCurrent, staleBrainContextEnvelope } from './context-envelope'

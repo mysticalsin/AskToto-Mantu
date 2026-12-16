@@ -38,8 +38,6 @@ import {
   createStorageStreamReader,
   openRegularRead,
   type StorageOpenedRead,
-  type StorageReadHandle,
-  type StorageReadStats,
   type StorageStreamResult,
   type StreamOptions
 } from './gateway-stream'

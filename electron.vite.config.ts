@@ -49,6 +49,83 @@ function stripStaleMainBytecode(): { name: string; apply: 'build'; buildStart: (
   }
 }
 
+/**
+ * Defer heavy main-process SDK requires until first use in production bundles.
+ *
+ * Source files keep standard ESM `import` statements so Vitest's `vi.mock(...)` continues to intercept
+ * them seamlessly. At build time (production Electron only), this rewrites those few leaf SDK imports
+ * into bytecode-safe CJS `require()` accessors so Windows cold start never loads ~1,000 ms (4-10s under
+ * NTFS/Defender) of unused LLM/MCP SDKs before the first window paints.
+ */
+function lazyHeavyMainSdks(): { name: string; apply: 'build'; enforce: 'pre'; transform: (code: string, id: string) => string | null } {
+  const norm = (id: string): string => id.replace(/\\/g, '/')
+  return {
+    name: 'metis-lazy-heavy-main-sdks',
+    apply: 'build',
+    enforce: 'pre',
+    transform(code: string, id: string): string | null {
+      const p = norm(id)
+      if (p.endsWith('/src/main/llm/openai.ts')) {
+        return code
+          .replace(
+            "import OpenAI from 'openai'",
+            "import type OpenAI from 'openai'\nconst __lazyOpenAI = (): typeof OpenAI => { const m = require('openai'); return (m.default ?? m) as typeof OpenAI }"
+          )
+          .replace("'mock' in OpenAI", "'mock' in __lazyOpenAI()")
+          .replaceAll('new OpenAI(', 'new (__lazyOpenAI())(')
+      }
+      if (p.endsWith('/src/main/llm/anthropic.ts')) {
+        return code
+          .replace(
+            "import Anthropic from '@anthropic-ai/sdk'",
+            "import type Anthropic from '@anthropic-ai/sdk'\nconst __lazyAnthropic = (): typeof Anthropic => { const m = require('@anthropic-ai/sdk'); return (m.default ?? m) as typeof Anthropic }"
+          )
+          .replace("'mock' in Anthropic", "'mock' in __lazyAnthropic()")
+          .replaceAll('new Anthropic(', 'new (__lazyAnthropic())(')
+      }
+      if (p.endsWith('/src/main/llm/dust-client.ts')) {
+        return code
+          .replace(
+            "import { DustAPI, type LoggerInterface } from '@dust-tt/client'",
+            "import type { DustAPI, LoggerInterface } from '@dust-tt/client'\nconst __lazyDustAPI = () => (require('@dust-tt/client') as typeof import('@dust-tt/client')).DustAPI"
+          )
+          .replaceAll('new DustAPI(', 'new (__lazyDustAPI())(')
+      }
+      if (p.endsWith('/src/main/mcp/mcpClient.ts')) {
+        return code
+          .replace(
+            "import { Client } from '@modelcontextprotocol/sdk/client/index.js'",
+            "import type { Client } from '@modelcontextprotocol/sdk/client/index.js'\nconst __lazyMcpClient = () => (require('@modelcontextprotocol/sdk/client/index.js') as typeof import('@modelcontextprotocol/sdk/client/index.js')).Client"
+          )
+          .replace(
+            "import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'",
+            "const __lazyMcpHttpTransport = () => (require('@modelcontextprotocol/sdk/client/streamableHttp.js') as typeof import('@modelcontextprotocol/sdk/client/streamableHttp.js')).StreamableHTTPClientTransport"
+          )
+          .replaceAll('new Client(', 'new (__lazyMcpClient())(')
+          .replaceAll('new StreamableHTTPClientTransport(', 'new (__lazyMcpHttpTransport())(')
+      }
+      if (p.endsWith('/src/main/features/brain-connections/local-program.ts') || p.endsWith('/src/main/features/custom-mcp/wire.ts')) {
+        return code
+          .replace(
+            "import { Client } from '@modelcontextprotocol/sdk/client/index.js'",
+            "import type { Client } from '@modelcontextprotocol/sdk/client/index.js'\nconst __lazyMcpClient = () => (require('@modelcontextprotocol/sdk/client/index.js') as typeof import('@modelcontextprotocol/sdk/client/index.js')).Client"
+          )
+          .replaceAll('new Client(', 'new (__lazyMcpClient())(')
+      }
+      if (p.endsWith('/src/main/features/custom-mcp/stdio-transport.ts')) {
+        return code
+          .replace(
+            "import { ReadBuffer, serializeMessage } from '@modelcontextprotocol/sdk/shared/stdio.js'",
+            "import type { ReadBuffer as __McpReadBuffer } from '@modelcontextprotocol/sdk/shared/stdio.js'\nconst __lazyMcpStdio = () => require('@modelcontextprotocol/sdk/shared/stdio.js') as typeof import('@modelcontextprotocol/sdk/shared/stdio.js')"
+          )
+          .replace('private readonly readBuffer = new ReadBuffer()', 'private readonly readBuffer: __McpReadBuffer = new (__lazyMcpStdio().ReadBuffer)()')
+          .replace('serializeMessage(message)', '__lazyMcpStdio().serializeMessage(message)')
+      }
+      return null
+    }
+  }
+}
+
 // The QA-identity build and no other (package.json dist:qa-identity sets METIS_QA_IDENTITY=1). Compiled in as
 // a literal, so every branch guarded by QA_IDENTITY_BUILD (src/main/qa-identity.ts) is dropped from shipping
 // bytes; scripts/check-packaged-runtime.mjs verifies that on every package.
@@ -93,12 +170,14 @@ const fullConfig: UserConfig = {
       __METIS_EMBEDDED_AZURE__: JSON.stringify(EMBEDDED_AZURE),
       __METIS_EMBEDDED_OPERATOR_URL__: JSON.stringify(EMBEDDED_OPERATOR_URL)
     },
-    plugins: [stripStaleMainBytecode()],
+    plugins: [stripStaleMainBytecode(), lazyHeavyMainSdks()],
     // Renderer/preload stay minified JS (a sandboxed preload and a Chromium renderer can't load bytecode).
     // Main bytecode is on only when scripts/lib/bytecode-snapshot-policy.mjs says the cache matches this
     // Electron. Electron 43 does not: shipping it wedges startup inside snapshot_deserialize_main.
+    esbuild: { keepNames: true },
     build: {
       bytecode: MAIN_BYTECODE,
+      minify: 'esbuild',
       reportCompressedSize: false,
       // A readable Windows CI diagnostic maps startup stacks to their original source without changing
       // packaged builds. The diagnostic workflow never packages or releases this output.

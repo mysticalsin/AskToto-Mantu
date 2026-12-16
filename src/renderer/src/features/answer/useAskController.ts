@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState, startTransition, type Dispatch, type SetStateAction } from 'react'
 import {
-  ASK_MEMORY_IDLE_MS,
   type AuthStatus,
   type ChatTurn,
   type ConversationMode,
@@ -430,9 +429,6 @@ export function useAskController(deps: AskControllerDeps) {
         history: copilotHistoryRef.current
       })
     } else if (canUseScreen) {
-      const memoryLive =
-        (settings?.askFollowUpMemory ?? false) && Date.now() - lastTurnAtRef.current <= ASK_MEMORY_IDLE_MS
-      const priorAnswerOk = !!ask.answer?.text && !ask.answer.error && memoryLive
       if (!q) {
         void askScreen('Help me with what is on my screen.', {
           history: historyRef.current,

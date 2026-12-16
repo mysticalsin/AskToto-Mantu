@@ -1,4 +1,4 @@
-import { basename, join, resolve } from 'node:path'
+import { basename, resolve } from 'node:path'
 import { withoutVerbatimPrefix } from '../lifecycle/profile-path'
 import type { Settings, AskStart } from '@shared/ipc'
 import { PROVIDERS, providerBaseUrl, requiresUserBaseUrl, resolveModelTier, type ProviderId } from '@shared/providers'
@@ -6,11 +6,10 @@ import {
   classifyMeetingSourceUse,
   type MeetingExtraction,
   type MeetingRef,
-  type BrainGraph,
   type BrainIndex
 } from '@shared/brain'
 import { fnv1a } from '@shared/hash'
-import { getSettings, getApiKey, getAllowedProviders, setApiKey, setSettings } from '../store'
+import { getSettings, getApiKey, getAllowedProviders } from '../store'
 import { createStream } from '../llm'
 import { cappedNotice } from '../llm/capped-notice'
 import { operatorAskTransport, operatorFundedProviders } from '../operator-ingest'
@@ -40,9 +39,7 @@ import {
   hasSavedReconciliationCandidate,
   readSourceText,
   sourceFileObservation,
-  formatSourceVersion,
   brainInputsLocal,
-  isMeetingTranscriptFile,
   type SourceScan
 } from './inputs'
 // Static (eager) import — NOT `await import()`: the main process is bytecode-compiled and dynamic import
@@ -76,7 +73,6 @@ import {
   indexUnavailable,
   indexUnavailableAsync,
   writeMeetingExtraction,
-  listMeetingExtractions,
   loadMeetingExtractionSlugs,
   removeMeetingExtraction,
   loadMeetingExtraction,
@@ -109,8 +105,6 @@ import {
   buildExtractionSystem,
   combineWindowExtractions,
   extractionWindowSize as resolveExtractionWindowSize,
-  extractJsonObject,
-  localExtractionWindowChars,
   parseExtractionPayload,
   prepareMeetingWindows,
   recruitingRulesFor,

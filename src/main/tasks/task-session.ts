@@ -1,4 +1,4 @@
-import type { TaskOwner, TaskRecord, TaskRuntimeState, TransitionResult } from './task-contract'
+import type { TaskOwner, TaskRuntimeState, TransitionResult } from './task-contract'
 import {
   allow,
   cancelDescendants,

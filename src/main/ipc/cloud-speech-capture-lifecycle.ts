@@ -5,11 +5,7 @@ import {
 } from '../cloud-stt/capture-session'
 import { failure, mapClosureReason, sameBinding, ROUTES, type Owner } from './cloud-speech-ipc-support'
 import {
-  CLOUD_SPEECH_FULL_FRAME_BYTES,
   CLOUD_SPEECH_IPC,
-  CLOUD_SPEECH_MAX_PENDING_AUDIO_MS,
-  CLOUD_SPEECH_MAX_PENDING_BYTES,
-  CLOUD_SPEECH_MAX_PENDING_FRAMES,
   CloudSpeechEventSchema,
   CloudSpeechFrameResultSchema,
   type CloudSpeechEpochTransitionEvent,
@@ -17,7 +13,7 @@ import {
   type CloudSpeechFrame
 } from '../../shared/cloud-speech'
 import type { SpeechBrokerOperation, SpeechTrack } from '../cloud-stt/broker-client'
-import type { RelaySpeechSessionOptions, RelayTrackClosure } from '../cloud-stt/relay-session'
+import type { RelaySpeechSessionOptions } from '../cloud-stt/relay-session'
 import type { CaptureLifecycle, CaptureLifecycleContext, LanguageChangeResult } from './cloud-speech-ipc-context'
 import { identityOf } from './cloud-speech-ipc-support'
 

@@ -38,7 +38,6 @@ import {
 } from '../lib/onboarding-demo'
 import { cursorPositionAt, type Point } from '../lib/synthetic-cursor'
 import { setOnboardingDemoActive } from '../lib/onboarding-demo-guard'
-import { ModeRecapView, modeRecapSections } from './ModeRecap'
 import { OnboardingDemoFooter } from './OnboardingDemoFooter'
 import { OnboardingDemoPreviewBoundary } from './OnboardingDemoPreviewBoundary'
 import { demoPartIndex } from '../lib/onboarding-demo-footer'
@@ -255,11 +254,21 @@ function useDemoPlayback(wrapRef: RefObject<HTMLDivElement>, initialPart = 0) {
   }
 }
 
+const LazyDemoRecapView = lazy(() =>
+  import('./ModeRecap').then((m) => ({
+    default: function DemoModeRecap({ mode }: { mode: string }): JSX.Element {
+      const md = demoRecapMarkdown(mode)
+      return <m.ModeRecapView mode={mode} title="Mantu Intelligence" sections={m.modeRecapSections(md, mode)} />
+    }
+  }))
+)
+
 function DemoRecapCard({ mode }: { mode: string }): JSX.Element {
-  const md = demoRecapMarkdown(mode)
   return (
     <div className="scene-enter w-full max-w-[880px]">
-      <ModeRecapView mode={mode} title="Mantu Intelligence" sections={modeRecapSections(md, mode)} />
+      <Suspense fallback={null}>
+        <LazyDemoRecapView mode={mode} />
+      </Suspense>
     </div>
   )
 }

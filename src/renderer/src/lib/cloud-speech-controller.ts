@@ -15,7 +15,6 @@ import {
   type CloudSpeechCaptureCeilingEvent,
   type CloudSpeechEvent,
   type CloudSpeechEpochTransitionAck,
-  type CloudSpeechEpochTransitionEvent,
   type CloudSpeechFailure,
   type CloudSpeechFinishResult,
   type CloudSpeechFinishRequest

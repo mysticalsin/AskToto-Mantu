@@ -169,7 +169,6 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
   const commitLine = (...args: any[]): any => getHost().commitLine(...args)
   const ensureWorker = (...args: any[]): any => getHost().ensureWorker(...args)
   const failAdmittedCapture = (...args: any[]): any => getHost().failAdmittedCapture(...args)
-  const stop = (...args: any[]): any => getHost().stop(...args)
   const observeDecodedLanguage = (text: string, partial: boolean): void => {
     if (!probePinnedRef || !pinnedLangRef || !probeWindowCountRef || !probeSwitchRunRef) return
     const step = stepStickyDecodedLanguage({

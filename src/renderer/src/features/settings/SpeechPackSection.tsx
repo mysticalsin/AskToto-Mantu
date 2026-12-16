@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import type {
   SpeechPackActionRequest,
   SpeechPackActionResult,
-  SpeechPackComponentSnapshot,
   SpeechPackInstallWithPlanRequest,
   SpeechPackPlanPreviewRequest,
   SpeechPackPlanPreviewResult,

@@ -18,7 +18,6 @@ import {
   identityHash,
   manifestBytes,
   ownedBytes,
-  plainObject,
   safeCurrent,
   setManifestStoredBytes,
   snapshotFrom,
@@ -27,9 +26,8 @@ import {
   verifyIndex,
   verifyManifest
 } from './incremental-meeting-journal-format'
-import type { IndexCore, JournalState, ManifestCore, RecordMetadata } from './incremental-meeting-journal-format'
+import type { JournalState, ManifestCore, RecordMetadata } from './incremental-meeting-journal-format'
 import {
-  type IncrementalAppendCommit,
   type IncrementalAppendCommitResult,
   type IncrementalIdentityLookup,
   type IncrementalJournalSnapshot,

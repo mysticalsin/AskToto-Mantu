@@ -102,8 +102,6 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
   const attachSpeakerName = (...args: any[]): any => getHost().attachSpeakerName(...args)
   const dropCommittedLine = (...args: any[]): any => getHost().dropCommittedLine(...args)
   const commitLine = (...args: any[]): any => getHost().commitLine(...args)
-  const clear = (...args: any[]): any => getHost().clear(...args)
-  const text = (...args: any[]): any => getHost().text(...args)
   const pump = (...args: any[]): any => getHost().pump(...args)
   const failAdmittedCapture = (...args: any[]): any => getHost().failAdmittedCapture(...args)
   const notifyMeetingPhase = (...args: any[]): any => getHost().notifyMeetingPhase(...args)

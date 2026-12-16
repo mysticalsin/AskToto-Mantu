@@ -154,7 +154,7 @@ describe('window onboarding bounds and overlay geometry invariants (fast-check)'
           if (platform === 'darwin') {
             expect(appWin).toEqual({ skipTaskbar: true, minimizable: onboardingLive, pinnedOnTop: true })
           } else if (platform === 'win32') {
-            expect(appWin.skipTaskbar).toBe(false)
+            expect(appWin.skipTaskbar).toBe(true)
             expect(appWin.minimizable).toBe(true)
             if (onboardingLive && !transparent) {
               expect(appWin.pinnedOnTop).toBe(false)

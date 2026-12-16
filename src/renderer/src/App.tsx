@@ -466,10 +466,8 @@ export function App(): JSX.Element {
     [confirmReviewNavigation]
   )
   const {
-    autoHide,
     rightEdge,
     rightEdgePresentation,
-    rightEdgeDockDismissed,
     rightEdgeDismissalLockRef,
     overlayLayout,
     rightEdgeReaderKind,
@@ -826,7 +824,6 @@ export function App(): JSX.Element {
     pendingUserRef,
     requireProvider,
     askScreen,
-    assist,
     submit,
     capture,
     tryAdoptSpeculative,
@@ -892,7 +889,7 @@ export function App(): JSX.Element {
     setDemoDismissed(true)
     clearLiveAnswer()
   }, [clearLiveAnswer])
-  const { factCheck, answerNow, whatNext, spotlightRef, onQuickAction } = useQuickActions({
+  const { factCheck, whatNext, spotlightRef, onQuickAction } = useQuickActions({
     ask,
     suggest,
     listen,

@@ -13,13 +13,8 @@ import type {
 } from '@shared/brain'
 import { RENDERABLE_PROVENANCE_STATES } from '@shared/brain'
 import {
-  listEntities,
-  readPerson,
-  readAccount,
-  readDeal,
   readBrainEntitySnapshot,
   readBrainEntityFingerprint,
-  slugify,
   brainDir,
   brainWriteGeneration,
   readIndex,

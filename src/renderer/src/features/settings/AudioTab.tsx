@@ -33,7 +33,6 @@ import { VoiceInsightsStrip } from './VoiceInsightsStrip'
 import { LiveTranslationRow } from './LiveTranslationRow'
 import { VocabCorrectionsTextarea, VocabSuggestions } from './AudioVocab'
 import { ProactiveControlsSection } from './ProactiveControlsSection'
-import { parseAsrCorrections, sameAsrCorrections, serializeAsrCorrections } from '../../lib/asr-corrections'
 import { acquireInteractiveMic } from '../../lib/input-mic-admission'
 import { createLatestTicket } from '../../lib/latest-ticket'
 export { parseAsrCorrections, sameAsrCorrections, serializeAsrCorrections } from '../../lib/asr-corrections'
@@ -41,7 +40,6 @@ export { parseAsrCorrections, sameAsrCorrections, serializeAsrCorrections } from
 export { LazyTextarea } from '../../ui/LazyText'
 // Local extension until PublicSettings exposes the WebGPU-to-WASM ASR downgrade marker.
 type SettingsWithAsrWebgpuFallback = PublicSettings & { asrWebgpuFallbackAt?: number | null }
-type AsrCorrection = PublicSettings['asrCorrections'][number]
 
 function getAudioChoices(): {
   id: PublicSettings['audioSource']

@@ -10,9 +10,7 @@ import {
   auditOutcome,
   projectCustomMcpAudit,
   type CustomMcpAuditEvent,
-  type CustomMcpAuditFields,
-  type CustomMcpAuditSink
-} from './audit'
+  type CustomMcpAuditFields} from './audit'
 import { isAddressRefusal, isResponseTooLarge } from '../../mcp/mcpClient'
 import {
   createActionGuardWriteGate,
@@ -20,9 +18,7 @@ import {
   createConnectorExecutor,
   deriveConnectorAccountRef,
   writeArgsHash,
-  type ConfirmOutcome,
   type ConnectorAccountScope,
-  type ConnectorConfirmRequest,
   type ConnectorGrantSeam,
   type ConnectorHandlers,
   type ExecutorAccountResolver
@@ -33,7 +29,7 @@ import { checkHttpsEndpoint, customAddressGuard } from './endpoint-guard'
 import { entraScopeRule } from './entra-auth'
 import { listedHttpsServer, policyDigest, toolListed, urlShapeRefusal, type CustomMcpPolicy } from './policy'
 import { REFUSAL_FOR, toolLine, type EntraFailure, type FailResponse } from './service-helpers'
-import type { CustomMcpRegistry, Registration } from './registry'
+import type { Registration } from './registry'
 import { toView as registrationView } from './view'
 import {
   createSessionGate,
@@ -43,11 +39,11 @@ import {
   ToolListTooLargeError,
   ToolsCapabilityMissingError
 } from './session'
-import { StdioRefusedError, stdioTarget, targetLabel, type StdioLauncher, type StdioPrepare } from './stdio-launch'
+import { StdioRefusedError, stdioTarget, targetLabel } from './stdio-launch'
 import { boundedArgsSchema, toolsFingerprint, validateToolList } from './tool-schema'
 
 export type { CustomMcpSecrets, CustomMcpServiceDeps, CustomMcpWire, WireTarget } from './service-types'
-import type { CustomMcpSecrets, CustomMcpServiceDeps, CustomMcpWire, WireTarget } from './service-types'
+import type { CustomMcpServiceDeps, CustomMcpWire, WireTarget } from './service-types'
 
 export const CUSTOM_MCP_REVIEW_TTL_MS = 10 * 60_000
 const OUTPUT_TEXT_MAX = 64 * 1024

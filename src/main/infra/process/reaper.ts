@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { realpath, unlink } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { basename, join, posix, resolve, win32 } from 'node:path'
+import { basename, join, posix, win32 } from 'node:path'
 import type * as childProcess from 'node:child_process'
 import type { ExecFileOptions } from 'node:child_process'
 import { promisify } from 'node:util'

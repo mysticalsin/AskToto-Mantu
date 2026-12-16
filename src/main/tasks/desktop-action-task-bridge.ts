@@ -3,7 +3,6 @@ import type { DesktopActionRequest, DesktopActionResult } from '@shared/desktop-
 import type { MetisCommandRecoveryNotice } from '@shared/metis-command-contract'
 import { checkGestureTarget, type GestureBinding, type GestureTarget } from '@shared/gesture-binding'
 import { recipientFieldsIn, recipientsMatchResolution, type ResolvedRecipient } from '@shared/recipient-resolution'
-import { DESKTOP_ADAPTER_IDS } from '@shared/desktop-actions'
 import {
   ACTION_DEPENDENCY_LIMIT,
   actionArgsHash,
@@ -15,8 +14,6 @@ import type { CommandExecutionContext, CommandExecutor } from '../command-contro
 import type {
   EffectOutcome,
   TaskOwner,
-  TaskPolicy,
-  TaskRecord,
   TaskRecoveryOwner,
   TaskRuntimeState,
   TaskStatus
@@ -49,7 +46,7 @@ import {
 } from './desktop-action-task-policy'
 import { archiveHasRoom, pruneState } from './desktop-action-task-archive'
 import { TaskCards, type CardRecord } from './desktop-action-task-cards'
-import { TaskScheduler, type SchedulerJob, type SchedulerLimits, type SchedulerResult } from './task-scheduler'
+import { TaskScheduler, type SchedulerJob, type SchedulerResult } from './task-scheduler'
 import { TaskSteeringInbox, type PendingSteer } from './task-steering'
 import { enterForeground } from './desktop-action-foreground'
 import { TaskStepLeases, type StepLease } from './task-step-lease'

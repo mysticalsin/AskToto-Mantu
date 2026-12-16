@@ -109,7 +109,6 @@ export function createListenStopController(getHost: () => Record<string, any>) {
     }
   })
   const clearProvisional = (...args: any[]): any => getHost().clearProvisional(...args)
-  const clear = (...args: any[]): any => getHost().clear(...args)
   const disarmNetworkRetry = (...args: any[]): any => getHost().disarmNetworkRetry(...args)
   const releaseMeetingAdmission = (...args: any[]): any => getHost().releaseMeetingAdmission(...args)
   const flushBrokerStopCallbacks = (...args: any[]): any => getHost().flushBrokerStopCallbacks(...args)

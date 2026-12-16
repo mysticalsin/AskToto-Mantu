@@ -1,5 +1,5 @@
 import type { SpeechProvenanceLimits } from '@shared/meeting-speech-contract'
-import { IncrementalMeetingIdentitySchema, type CanonicalIncrementalRecord } from '@shared/incremental-meeting'
+import { IncrementalMeetingIdentitySchema } from '@shared/incremental-meeting'
 import {
   discardIncrementalRecordReceipt,
   inspectIncrementalRecordReceipt,
@@ -113,35 +113,6 @@ function validLimits(limits: IncrementalJournalLimits | undefined): limits is In
 
 function validCounter(value: number): boolean {
   return Number.isSafeInteger(value) && value >= 0
-}
-
-function exactOwnedByteLength(value: unknown): number | null {
-  if (!(value instanceof Uint8Array)) return null
-  const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype) as object
-  const byteLengthGetter = Object.getOwnPropertyDescriptor(typedArrayPrototype, 'byteLength')?.get
-  const byteOffsetGetter = Object.getOwnPropertyDescriptor(typedArrayPrototype, 'byteOffset')?.get
-  const bufferGetter = Object.getOwnPropertyDescriptor(typedArrayPrototype, 'buffer')?.get
-  const arrayBufferLengthGetter = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get
-  if (!byteLengthGetter || !byteOffsetGetter || !bufferGetter || !arrayBufferLengthGetter) return null
-  try {
-    const byteLength = byteLengthGetter.call(value) as number
-    const byteOffset = byteOffsetGetter.call(value) as number
-    const buffer = bufferGetter.call(value) as unknown
-    if (!(buffer instanceof ArrayBuffer)) return null
-    const bufferLength = arrayBufferLengthGetter.call(buffer) as number
-    const resizableGetter = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'resizable')?.get
-    if (
-      byteOffset !== 0 ||
-      byteLength !== bufferLength ||
-      !Number.isSafeInteger(byteLength) ||
-      byteLength <= 0 ||
-      resizableGetter?.call(buffer) === true
-    )
-      return null
-    return byteLength
-  } catch {
-    return null
-  }
 }
 
 function validSnapshot(snapshot: IncrementalJournalSnapshot, limits: IncrementalJournalLimits): boolean {

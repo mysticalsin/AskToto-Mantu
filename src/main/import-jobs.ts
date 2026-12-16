@@ -1,6 +1,6 @@
 import { freemem, totalmem } from 'node:os'
 import { hasVadV2MemoryHeadroom } from '@shared/asr-hardware-preference'
-import { IMPORT_CHUNK_SECONDS, type TranscriptLine } from '@shared/ipc'
+import { IMPORT_CHUNK_SECONDS } from '@shared/ipc'
 import { ImportRetentionBlockedError } from './import-retention-policy'
 import {
   consumeVadPcm,
@@ -21,13 +21,10 @@ import type {
   ImportJobState,
   ImportJobSource,
   ImportJob,
-  ImportJobStore,
   ImportSpeakerAttempt,
   ImportDecodeMemoryAdmission,
   ImportJobsSnapshot,
-  ImportJobManagerDeps,
-  ImportHoldInventory
-} from './import-job-types'
+  ImportJobManagerDeps} from './import-job-types'
 export type {
   ImportJobState,
   ImportJobSource,

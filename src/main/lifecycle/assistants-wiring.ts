@@ -12,7 +12,7 @@ import type { InterviewAuditPhase } from '../features/onboarding'
 import { atomicSavedWrite } from '../infra/storage/atomic-saved-write'
 import { registerAssistantsIpc } from '../ipc/assistants-ipc'
 import type { AuthorizeSender } from '../ipc/sender-auth'
-import { memoryAccess, memoryPartitionsConfigured, onMemoryPartitionChange } from '../memory-partition/memory-access'
+import { onMemoryPartitionChange } from '../memory-partition/memory-access'
 import { bootstrapOnboardingInterview } from './onboarding-interview-wiring'
 import { ownerPartitionScope } from './owner-partition-scope'
 

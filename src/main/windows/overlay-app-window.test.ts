@@ -1,23 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import { overlayAppWindow } from './overlay-app-window'
 
-// Owner report (2026-11-18, Windows): Métis covered everything, could not be minimized and had no taskbar button
-// (only the tray icon by the clock). On Windows it is now an ordinary app window; staying above other windows is an
-// explicit setting. macOS keeps the overlay chrome it had.
+// Métis stays out of both the Windows Taskbar and the macOS Dock/app switcher while open.
 describe('overlayAppWindow', () => {
   const win = (onboardingLive: boolean, transparent: boolean, keepOnTop = false) =>
     overlayAppWindow({ platform: 'win32', onboardingLive, transparent, keepOnTop })
 
-  it('Windows overlay by default: taskbar button, minimizable, not pinned above other apps', () => {
-    expect(win(false, true)).toEqual({ skipTaskbar: false, minimizable: true, pinnedOnTop: false })
+  it('Windows overlay by default: hidden from taskbar, minimizable, not pinned above other apps', () => {
+    expect(win(false, true)).toEqual({ skipTaskbar: true, minimizable: true, pinnedOnTop: false })
   })
 
-  it('Windows overlay with "Keep Métis above other windows": pinned, still in the taskbar and minimizable', () => {
-    expect(win(false, true, true)).toEqual({ skipTaskbar: false, minimizable: true, pinnedOnTop: true })
+  it('Windows overlay with "Keep Métis above other windows": pinned, hidden from taskbar, minimizable', () => {
+    expect(win(false, true, true)).toEqual({ skipTaskbar: true, minimizable: true, pinnedOnTop: true })
   })
 
-  it('Windows full-screen first-run tour is never pinned, even with keepOnTop', () => {
-    expect(win(true, false, true)).toEqual({ skipTaskbar: false, minimizable: true, pinnedOnTop: false })
+  it('Windows full-screen first-run tour is never pinned and stays hidden from taskbar', () => {
+    expect(win(true, false, true)).toEqual({ skipTaskbar: true, minimizable: true, pinnedOnTop: false })
   })
 
   it('macOS overlay keeps the overlay chrome: out of the Dock switcher, not minimizable, pinned', () => {

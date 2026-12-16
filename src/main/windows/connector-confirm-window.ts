@@ -44,6 +44,7 @@ export function createConnectorConfirmWindow(opts: ConnectorConfirmWindowOptions
     ...CONNECTOR_CONFIRM_WINDOW_SIZE,
     // A literal so the window-title audit can read it.
     title: 'Métis confirm',
+    skipTaskbar: true,
     show: false,
     center: true,
     resizable: false,
@@ -63,6 +64,12 @@ export function createConnectorConfirmWindow(opts: ConnectorConfirmWindowOptions
       devTools: devToolsEnabled()
     }
   })
+  if (process.platform === 'win32') {
+    const keepOffTaskbar = (): void => win.setSkipTaskbar(true)
+    keepOffTaskbar()
+    win.on('show', keepOffTaskbar)
+    win.on('focus', keepOffTaskbar)
+  }
   // Above the coach. Same screen-saver level, higher relativeLevel (layering matrix, R038, T1131-024).
   win.setAlwaysOnTop(true, 'screen-saver', windowPolicy('connector-confirm').relativeLevel ?? 0)
   if (process.platform === 'darwin') pinWindowOnAllWorkspaces(win, 'darwin')

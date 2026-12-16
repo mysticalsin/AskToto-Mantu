@@ -14,6 +14,7 @@ export function openArtifactPreviewWindow(doc: { title: string; html: string }):
     width: 720,
     height: 600,
     title: 'Métis preview',
+    skipTaskbar: true,
     show: false, // shown on ready-to-show (or its fallback), so no unpainted frame is ever on screen
     webPreferences: {
       sandbox: true,
@@ -27,6 +28,12 @@ export function openArtifactPreviewWindow(doc: { title: string; html: string }):
     }
   })
   current = win
+  if (process.platform === 'win32') {
+    const keepOffTaskbar = (): void => win.setSkipTaskbar(true)
+    keepOffTaskbar()
+    win.on('show', keepOffTaskbar)
+    win.on('focus', keepOffTaskbar)
+  }
   win.setContentProtection(true)
   scheduleFirstShow(win, () => win.show())
   win.setTitle(doc.title)

@@ -159,6 +159,14 @@ export function openIntelligenceWindow(avoid?: {
   // Private View covers the dashboard too — without this the most sensitive aggregated view stayed
   // screen-capturable even with Private View on everywhere else.
   intelWin.setContentProtection(intelCpOn())
+  if (process.platform === 'win32') {
+    const winRef = intelWin
+    const keepOffTaskbar = (): void => winRef.setSkipTaskbar(true)
+    keepOffTaskbar()
+    winRef.on('show', keepOffTaskbar)
+    winRef.on('restore', keepOffTaskbar)
+    winRef.on('focus', keepOffTaskbar)
+  }
   intelWin.on('closed', () => {
     intelWin = null
     intelUrl = ''

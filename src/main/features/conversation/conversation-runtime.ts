@@ -3,7 +3,6 @@ import type { IpcMainInvokeEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
 import {
   CONVERSATION_IPC,
-  ConversationAskSchema,
   ConversationCaptureBeginSchema,
   ConversationCaptureCancelSchema,
   ConversationCaptureFailureSchema,
@@ -14,12 +13,9 @@ import {
   ConversationSnapshotSchema,
   ConversationStartResultSchema,
   ConversationStopResultSchema,
-  type ConversationCaptureBinding,
-  type ConversationReason,
-  type ConversationSnapshot
-} from '@shared/conversation/conversation-session'
+  type ConversationCaptureBinding} from '@shared/conversation/conversation-session'
 import { resolveConversationEnabled } from '@shared/conversation/conversation-options'
-import { AskStartSchema, type AskStart } from '@shared/ipc'
+import { type AskStart } from '@shared/ipc'
 import { resolveVoiceActionsEnabled, type VoiceActionsSettings } from '@shared/voice-actions-settings'
 import type {
   InputSessionContext,
@@ -31,9 +27,7 @@ import type { CommandMicAvailabilityResult } from '@shared/command-speech'
 import {
   CommandSpeechCapture,
   COMMAND_SPEECH_FINALIZATION_GRACE_MS,
-  COMMAND_SPEECH_SAMPLE_RATE,
-  type CommandSpeechResult
-} from '../../command-speech-capture'
+  COMMAND_SPEECH_SAMPLE_RATE} from '../../command-speech-capture'
 import {
   CommandMicActivationAuthority,
   commandMicOwner,
@@ -442,7 +436,7 @@ export function createConversationRuntime(deps: ConversationRuntimeDeps) {
     now: Date.now,
     audit: deps.audit,
     onEnded(sessionId) {
-      for (const [token, record] of windows) {
+      for (const [, record] of windows) {
         if (record.dispatch.sessionId === sessionId) {
           closeWindow(record, undefined, true, true)
         }

@@ -5,7 +5,6 @@ import type { ScreenDiagnosisAction } from '@shared/screen-permission'
 import { nextScreenCheckPass } from '@shared/screen-capture-check'
 import { PermissionDot } from '../../components/ScreenPermissionRow'
 import { usePermissions } from '../../state'
-import { isWindows } from '../../lib/keys'
 import { RELAUNCH_TITLE, openSettingsTitle, osSettingsWhere } from '../../lib/os-settings-copy'
 import { CaptureRightsPanel } from '../../components/CaptureRightRow'
 

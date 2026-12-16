@@ -12,14 +12,11 @@ import {
   CloudSpeechStartResultSchema,
   CloudSpeechStatusRequestSchema,
   CloudSpeechStatusResultSchema,
-  type CloudSpeechEngine,
-  type CloudSpeechStartRequest
-} from '@shared/cloud-speech'
+  type CloudSpeechEngine} from '@shared/cloud-speech'
 import { sttResolvedIdentity } from '@shared/contracts/stt-provider'
 import {
   SpeechBrokerClient,
   type SpeechBrokerClientOptions,
-  type SpeechBrokerOperation,
   type SpeechTrack
 } from '../cloud-stt/broker-client'
 import { RelaySpeechSession, type RelaySpeechSessionOptions, type RelayTrackClosure } from '../cloud-stt/relay-session'
@@ -29,7 +26,6 @@ import {
   CLOUD_SPEECH_ALLOCATION_SETTLE_MS,
   IPC_CHANNELS,
   ROUTES,
-  TRACKS,
   authorityRevision,
   bindCreateToCapability,
   capabilityBinding,
@@ -345,7 +341,7 @@ export function registerCloudSpeechIpc(options: CloudSpeechIpcOptions): CloudSpe
       owner.captureContext = authority.captureContext ?? null
       if (authority.selectedEngine !== engine || !authority.allowedEngines.includes(engine))
         return failure('POLICY', identity)
-      const selected = routeFor(engine)
+      routeFor(engine)
       if (request.language !== 'auto' && !authority.allowedLanguages.includes(request.language))
         return failure('POLICY', identity)
       if (!authority.credentials) return failure('NOT_CONFIGURED', identity)

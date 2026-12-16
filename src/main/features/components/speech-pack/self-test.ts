@@ -2,11 +2,7 @@ import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { lstat, open } from 'node:fs/promises'
 import { join } from 'node:path'
-import {
-  acquireManagedUtilityHost,
-  type UtilityHostFork,
-  type UtilityHostPort
-} from '../../../infra/process/speech-pack-host'
+import { acquireManagedUtilityHost, type UtilityHostFork } from '../../../infra/process/speech-pack-host'
 import { PARAKEET_TDT_V3_INT8, SELF_TEST_FIXTURE, WHISPER_BASE_Q8, type SpeechPackComponentId } from './manifest'
 
 const START_TIMEOUT_MS = 30_000
@@ -35,7 +31,6 @@ export function recognitionMatchesFixture(value: string): boolean {
   return previous[expected.length] === expected.length
 }
 
-type HostPort = UtilityHostPort
 export type SpeechPackHostFork = UtilityHostFork
 
 /**
@@ -257,11 +252,9 @@ export async function runSpeechPackHostProtocol(input: {
   host.stderr?.on('data', () => undefined)
   host.stdout?.on('data', () => undefined)
   let exitError: Error | null = null
-  let didExit = false
   let rejectResult: ((reason?: unknown) => void) | null = null
   let startupTimer: ReturnType<typeof setTimeout> | undefined
   host.on('exit', (code) => {
-    didExit = true
     if (code !== 0) exitError = new Error('Speech-pack utility host exited before the self-test completed.')
     rejectResult?.(exitError ?? new Error('Speech-pack utility host exited before the self-test completed.'))
   })

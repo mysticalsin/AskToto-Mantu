@@ -371,11 +371,6 @@ function sameOwner(a: TaskOwner, b: TaskOwner): boolean {
   )
 }
 
-function sameResources(a: Readonly<Record<string, number>>, b: Readonly<Record<string, number>>): boolean {
-  const keys = Object.keys(a)
-  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key])
-}
-
 function sameAttemptSnapshotDetails(task: TaskRecord, attempt: TaskAttempt): boolean {
   return (
     task.taskId === attempt.taskId &&

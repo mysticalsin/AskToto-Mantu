@@ -8,7 +8,6 @@ import type { AskStart, Settings } from '@shared/ipc'
 import {
   PROVIDERS,
   applyInteractiveGuardrail,
-  providerBaseUrl,
   reasoningEffortFor,
   requiresUserBaseUrl,
   resolveModelTier,

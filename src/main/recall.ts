@@ -1,6 +1,6 @@
 import { sweepExpired, type SweepDeps } from './meeting-retention'
 import { access } from 'node:fs/promises'
-import { join, basename, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { safeMeetingBasename } from './meeting-path'
 import {
   parse,
@@ -39,7 +39,7 @@ import { withMeetingMutation } from './infra/storage/meeting-mutation-lane'
 import { writeWithAdmission } from './infra/storage/write-with-admission'
 import type { HydrationProgress, ReadOptions } from './infra/storage/gateway'
 import { UNREADABLE, askRecallRead, isMeetingDocumentType, meetingFiles, readMeetings } from './history-read'
-import { isMeetingConfidentialOnDisk, isOwnedMeetingFile } from './meeting-privacy'
+import { isOwnedMeetingFile } from './meeting-privacy'
 import { editMeetingIndex, removeMeetingFile } from './meeting-files'
 import { getSettings } from './store'
 import { mainLog } from './logger'
