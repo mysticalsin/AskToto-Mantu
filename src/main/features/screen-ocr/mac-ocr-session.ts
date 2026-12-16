@@ -12,6 +12,8 @@ import {
 export const MAC_OCR_SERVE_ARGS = ['ocr', '--serve'] as const
 export const MAC_OCR_IDLE_MS = 60_000
 export const MAC_OCR_TIMEOUT_MS = 8_000
+export const MAC_OCR_BACKOFF_FAILURES = 3
+export const MAC_OCR_BACKOFF_MS = 60_000
 
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/
 
@@ -31,6 +33,8 @@ export interface MacOcrSessionOptions {
   host?: JsonLineHelperHost
   spec?: () => JsonLineHelperSpec | null
   idleStopMs?: number
+  backoffMs?: number
+  now?: () => number
   log?: (message: string) => void
 }
 
@@ -70,11 +74,15 @@ export function createMacOcrSession(options: MacOcrSessionOptions = {}): {
   const host = options.host ?? createJsonLineHelperHost({ spec: options.spec ?? (() => null) })
   const log = options.log ?? (() => undefined)
   const idleStopMs = options.idleStopMs ?? MAC_OCR_IDLE_MS
+  const backoffMs = options.backoffMs ?? MAC_OCR_BACKOFF_MS
+  const now = options.now ?? Date.now
   let nextId = 1
   let busy = false
   const waiters: Array<() => void> = []
   let idleTimer: ReturnType<typeof setTimeout> | null = null
   let lastCode = ''
+  let consecutiveFailures = 0
+  let backoffUntilMs = 0
 
   const stop = (): void => {
     if (idleTimer) clearTimeout(idleTimer)
@@ -97,6 +105,7 @@ export function createMacOcrSession(options: MacOcrSessionOptions = {}): {
   const readOnce = async (imageB64: string): Promise<MacOcrPayload | null> => {
     const image = imageB64.replace(/\s+/g, '')
     if (!image || !BASE64.test(image)) return null
+    if (backoffUntilMs > now()) return null
     const id = nextId++
     const result = await host.send(`${id}\t${image}`, MAC_OCR_TIMEOUT_MS)
     armIdle()
@@ -104,6 +113,10 @@ export function createMacOcrSession(options: MacOcrSessionOptions = {}): {
       // The helper may still be on the previous id. Kill it so the next request starts at 1.
       stop()
       nextId = 1
+      consecutiveFailures += 1
+      if (consecutiveFailures >= MAC_OCR_BACKOFF_FAILURES && backoffMs > 0) {
+        backoffUntilMs = now() + backoffMs
+      }
       note(result.kind)
       return null
     }
@@ -111,9 +124,15 @@ export function createMacOcrSession(options: MacOcrSessionOptions = {}): {
     if (!parsed) {
       stop()
       nextId = 1
+      consecutiveFailures += 1
+      if (consecutiveFailures >= MAC_OCR_BACKOFF_FAILURES && backoffMs > 0) {
+        backoffUntilMs = now() + backoffMs
+      }
       note('malformed-reply')
       return null
     }
+    consecutiveFailures = 0
+    backoffUntilMs = 0
     lastCode = ''
     return parsed
   }

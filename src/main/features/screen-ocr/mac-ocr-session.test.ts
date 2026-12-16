@@ -113,6 +113,29 @@ describe('mac OCR session', () => {
     session.stop()
   })
 
+  it('backs off after 3 consecutive timeouts instead of respawning in a tight loop', async () => {
+    let clock = 1_000
+    const host = {
+      generation: 0,
+      stop: vi.fn(),
+      send: vi.fn(async () => ({ kind: 'timeout' as const }))
+    }
+    const session = createMacOcrSession({ host, backoffMs: 60_000, now: () => clock })
+    expect(await session.read(IMAGE)).toBeNull()
+    expect(await session.read(IMAGE)).toBeNull()
+    expect(await session.read(IMAGE)).toBeNull()
+    expect(host.send).toHaveBeenCalledTimes(3)
+    // Inside cooldown: no spawn/send
+    clock += 10_000
+    expect(await session.read(IMAGE)).toBeNull()
+    expect(host.send).toHaveBeenCalledTimes(3)
+    // After cooldown expires: resumes probing
+    clock += 60_000
+    expect(await session.read(IMAGE)).toBeNull()
+    expect(host.send).toHaveBeenCalledTimes(4)
+    session.stop()
+  })
+
   it('restarts after a reply id that does not match the request', async () => {
     const sent: string[] = []
     const host = {

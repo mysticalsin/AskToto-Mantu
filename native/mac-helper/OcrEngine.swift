@@ -1,5 +1,7 @@
 import Foundation
 import CoreGraphics
+import CoreImage
+import CoreML
 import ImageIO
 import Vision
 import Darwin
@@ -27,10 +29,10 @@ private struct OcrServeReply: Codable {
 }
 
 private func applyBackgroundQos() {
-    // Background QoS deadlocks the fast recognizer before the serve loop reads a request.
-    // Utility stays below the audio thread and still lets that recognizer finish.
+    // Background QoS deadlocks the fast recognizer before the serve loop reads a request,
+    // and nice(19) throttles Vision OCR by ~20x (4.7s vs ~0.2s) causing 8s helper timeouts.
+    // Utility QoS stays below the audio thread while keeping OCR fast (~150-250ms).
     pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0)
-    setpriority(PRIO_PROCESS, 0, 19)
 }
 
 private let firstPassEdge = 1280
@@ -156,12 +158,30 @@ private func traceOcr(_ message: String) {
     fflush(stderr)
 }
 
+// Software CIContext + CPU compute device avoid VisionCoreCIContextManager -> Metal binary-archive
+// LMDB lock deadlocks (MTLVersionedDB::openDB -> mdb_txn_renew0) on macOS, keeping OCR ~140 ms.
+private let softwareOcrContext = CIContext(options: [.useSoftwareRenderer: true])
+
+private func configureCpuCompute(_ request: VNRecognizeTextRequest) {
+    if #available(macOS 14.0, *) {
+        if let cpu = MLComputeDevice.allComputeDevices.first(where: {
+            if case .cpu = $0 { return true }
+            return false
+        }) {
+            request.setComputeDevice(cpu, for: .main)
+        }
+    } else {
+        request.usesCPUOnly = true
+    }
+}
+
 private func recognizeFast(_ image: CGImage) throws -> [OcrLine] {
     try autoreleasepool {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .fast
         request.usesLanguageCorrection = false
-        let handler = VNImageRequestHandler(cgImage: image, options: [:])
+        configureCpuCompute(request)
+        let handler = VNImageRequestHandler(cgImage: image, options: [.ciContext: softwareOcrContext])
         traceOcr("ocr vision level=fast w=\(image.width) h=\(image.height)")
         try handler.perform([request])
         var lines: [OcrLine] = []
@@ -186,7 +206,8 @@ private func recognizeAccurate(_ image: CGImage) throws -> [OcrLine] {
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
         request.recognitionLanguages = ["en-US", "fr-FR"]
-        let handler = VNImageRequestHandler(cgImage: image, options: [:])
+        configureCpuCompute(request)
+        let handler = VNImageRequestHandler(cgImage: image, options: [.ciContext: softwareOcrContext])
         traceOcr("ocr vision level=accurate w=\(image.width) h=\(image.height)")
         try handler.perform([request])
         var lines: [OcrLine] = []
