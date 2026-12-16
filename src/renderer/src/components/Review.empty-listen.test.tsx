@@ -7,7 +7,7 @@
  */
 import { act, createElement, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TranscriptLine } from '@shared/transcript-line'
 import type { AnswerState } from '../lib/ask-types'
 import { NavigationGuardService } from '../lib/navigation-guard'
@@ -315,7 +315,8 @@ function installDocument(): MiniDoc {
       recallRead: () => Promise.resolve({ ok: true, lines: [] }),
       brainStatus: () => Promise.resolve(null),
       brainMeetingExtraction: () => Promise.resolve(null),
-      brainRead: () => Promise.resolve(null)
+      brainRead: () => Promise.resolve(null),
+      openMailDraft: (email: { subject: string; body: string }) => openMailDraft(email)
     }
   }
   Object.assign(doc, { defaultView: windowLike })
@@ -385,6 +386,27 @@ const answer = (text: string, streaming = false, error: string | null = null): A
 
 let root: Root | null = null
 
+const openMailDraft =
+  vi.fn<
+    (email: { subject: string; body: string }) => Promise<{ opened: boolean; truncated: boolean; copied: boolean }>
+  >()
+
+/** Text of the Email recap outcome line under the action row (the first live region of that kind). */
+function statusText(host: MiniNode): string {
+  let found: MiniNode | undefined
+  const walk = (node: MiniNode): void => {
+    if (!found && node.nodeType === 1 && node.hasAttribute('data-email-recap-status')) found = node
+    for (const child of node.childNodes) walk(child)
+  }
+  walk(host)
+  return found?.textContent ?? ''
+}
+
+beforeEach(() => {
+  openMailDraft.mockReset()
+  openMailDraft.mockResolvedValue({ opened: true, truncated: false, copied: false })
+})
+
 afterEach(() => {
   act(() => {
     root?.unmount()
@@ -420,6 +442,7 @@ function review(props: {
     onBookMeetings: () => void
   }
   isPastMeeting?: boolean
+  startedAt?: number
   mode?: string
 }): ReactElement {
   return (
@@ -437,6 +460,7 @@ function review(props: {
       followupDraft={props.followupDraft}
       coldCall={props.coldCall}
       isPastMeeting={props.isPastMeeting}
+      startedAt={props.startedAt}
       meetingMeta={props.isPastMeeting ? { title: 'Older note', date: '2026-01-02' } : undefined}
     />
   )
@@ -697,18 +721,20 @@ describe('Review Generate and Save when the listen has speech', () => {
         onGenerateFollowup
       })
     )
-    expect(host.textContent).not.toContain('Email recap')
+    expect(shown(enabledNamed(host, 'Email recap'))).toBe(false)
+    expect(named(host, 'Email recap')?.disabled).toBe(true)
     expect(shown(enabledNamed(host, 'Generate'))).toBe(false)
     expect(onGenerateFollowup).not.toHaveBeenCalled()
   })
 
-  it('still offers the follow-up action when the recap has text', async () => {
+  it('005-US1-AS1: one click on Email recap opens a ready email and never starts the AI follow-up', async () => {
     const onGenerateFollowup = vi.fn()
     const host = await mount(
       review({
         lines: [SPEECH],
-        recap: answer('Ship the pilot on Friday.'),
-        onGenerateFollowup
+        recap: answer('## Summary\nShip the pilot on **Friday**.\n\n## Action items\n- Send the deck | Owner: Ana'),
+        onGenerateFollowup,
+        isPastMeeting: true
       })
     )
     const email = enabledNamed(host, 'Email recap')
@@ -716,7 +742,146 @@ describe('Review Generate and Save when the listen has speech', () => {
     await act(async () => {
       email?.click()
     })
+    expect(openMailDraft).toHaveBeenCalledTimes(1)
+    const sent = openMailDraft.mock.calls[0][0]
+    expect(sent.subject).toBe('Recap: Older note (2026-01-02)')
+    expect(sent.body).toBe(
+      [
+        'Older note (2026-01-02)',
+        '',
+        'Action items',
+        '- Send the deck | Owner: Ana',
+        '',
+        'Summary',
+        'Ship the pilot on Friday.'
+      ].join('\r\n')
+    )
+    expect(onGenerateFollowup).not.toHaveBeenCalled()
+    expect(statusText(host)).toBe('Opened in your mail app.')
+  })
+
+  it('005-US1-AS1: dates the subject by the start time when the meeting is not saved yet', async () => {
+    const host = await mount(review({ lines: [SPEECH], recap: answer('Ship it.'), startedAt: 1_735_689_600_000 }))
+    await act(async () => {
+      enabledNamed(host, 'Email recap')?.click()
+    })
+    expect(openMailDraft.mock.calls[0][0].subject).toBe(
+      `Recap: Meeting (${new Date(1_735_689_600_000).toLocaleDateString()})`
+    )
+  })
+
+  it('005-US2-AS3: the plain success line clears after a few seconds', async () => {
+    vi.useFakeTimers()
+    try {
+      const host = await mount(review({ lines: [SPEECH], recap: answer('Ship it.') }))
+      await act(async () => {
+        enabledNamed(host, 'Email recap')?.click()
+      })
+      expect(statusText(host)).toBe('Opened in your mail app.')
+      await act(async () => {
+        vi.advanceTimersByTime(3900)
+      })
+      expect(statusText(host)).toBe('Opened in your mail app.')
+      await act(async () => {
+        vi.advanceTimersByTime(200)
+      })
+      expect(statusText(host)).toBe('')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('005-US2-AS1: says the full recap is on the clipboard when the body was cut, and keeps saying it', async () => {
+    vi.useFakeTimers()
+    try {
+      openMailDraft.mockResolvedValue({ opened: true, truncated: true, copied: true })
+      const host = await mount(review({ lines: [SPEECH], recap: answer('Ship it.') }))
+      await act(async () => {
+        enabledNamed(host, 'Email recap')?.click()
+      })
+      const note = 'Opened in your mail app. The full recap is on your clipboard: paste it into the email.'
+      expect(statusText(host)).toBe(note)
+      await act(async () => {
+        vi.advanceTimersByTime(60_000)
+      })
+      expect(statusText(host)).toBe(note)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('005-US2-AS2: says the recap is copied when no mail app opened', async () => {
+    openMailDraft.mockResolvedValue({ opened: false, truncated: false, copied: true })
+    const host = await mount(review({ lines: [SPEECH], recap: answer('Ship it.') }))
+    await act(async () => {
+      enabledNamed(host, 'Email recap')?.click()
+    })
+    expect(statusText(host)).toBe("Couldn't open your mail app. The recap is copied: paste it into a new email.")
+  })
+
+  it('005-US2-AS2: never claims a copy when the main process did not answer', async () => {
+    openMailDraft.mockRejectedValue(new Error('Not signed in.'))
+    const host = await mount(review({ lines: [SPEECH], recap: answer('Ship it.') }))
+    await act(async () => {
+      enabledNamed(host, 'Email recap')?.click()
+    })
+    expect(statusText(host)).toContain("Couldn't open your mail app.")
+    expect(statusText(host)).not.toContain('copied')
+  })
+
+  it('005-SC-003: a new click replaces the previous outcome', async () => {
+    openMailDraft.mockResolvedValueOnce({ opened: false, truncated: false, copied: true })
+    const host = await mount(review({ lines: [SPEECH], recap: answer('Ship it.') }))
+    await act(async () => {
+      enabledNamed(host, 'Email recap')?.click()
+    })
+    expect(statusText(host)).toContain("Couldn't open")
+    await act(async () => {
+      enabledNamed(host, 'Email recap')?.click()
+    })
+    expect(statusText(host)).toBe('Opened in your mail app.')
+    expect(openMailDraft).toHaveBeenCalledTimes(2)
+  })
+
+  it('005-US3-AS1: offers Draft with AI before a follow-up draft exists, and it starts the AI follow-up', async () => {
+    const onGenerateFollowup = vi.fn()
+    const host = await mount(review({ lines: [SPEECH], recap: answer('Ship it.'), onGenerateFollowup }))
+    const draft = enabledNamed(host, 'Draft with AI')
+    expect(shown(draft)).toBe(true)
+    await act(async () => {
+      draft?.click()
+    })
     expect(onGenerateFollowup).toHaveBeenCalledTimes(1)
+    expect(openMailDraft).not.toHaveBeenCalled()
+  })
+
+  it('005-US3-AS1: drops Draft with AI once a follow-up draft exists', async () => {
+    const host = await mount(
+      review({
+        lines: [SPEECH],
+        recap: answer('Ship it.'),
+        onGenerateFollowup: () => undefined,
+        followupDraft: answer('Hello team,')
+      })
+    )
+    expect(shown(named(host, 'Draft with AI'))).toBe(false)
+  })
+
+  it('005-FR-008: Open in Mail on the AI follow-up uses the fixed handler and shows the same outcomes', async () => {
+    openMailDraft.mockResolvedValue({ opened: true, truncated: true, copied: true })
+    const host = await mount(
+      review({
+        lines: [SPEECH],
+        recap: answer('Ship it.'),
+        onGenerateFollowup: () => undefined,
+        followupDraft: answer('Hello team,')
+      })
+    )
+    await act(async () => {
+      enabledNamed(host, 'Open in Mail')?.click()
+    })
+    expect(openMailDraft).toHaveBeenCalledWith({ subject: 'Follow-up', body: 'Hello team,' })
+    expect(host.textContent).toContain('The full recap is on your clipboard')
   })
 
   it('disables Save with a reason while the summary is still streaming', async () => {
@@ -784,7 +949,7 @@ describe('Review Generate and Save when the listen has speech', () => {
         followupDraft: answer('', false, 'The draft could not be written.')
       })
     )
-    expect(host.textContent).not.toContain('Email recap')
+    expect(shown(enabledNamed(host, 'Email recap'))).toBe(false)
     expect(host.textContent).not.toContain('The draft could not be written.')
     expect(onGenerateFollowup).not.toHaveBeenCalled()
   })

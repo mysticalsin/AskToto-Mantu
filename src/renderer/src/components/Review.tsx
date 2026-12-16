@@ -46,6 +46,7 @@ import { useCarefulPass } from './review/useCarefulPass'
 import { disregardHandler, emptyMeeting, NOTHING_TO_SAVE_OR_GENERATE } from './review/empty-meeting'
 import { crmCopy, ReviewActionRow, ReviewExportMenu, useRecapAnnouncement } from './review/ReviewActions'
 import { ReviewHeader } from './review/ReviewHeader'
+import { EmailRecapButton, EmailRecapStatus, useEmailRecap, useMailDraft } from './review/EmailRecap'
 import {
   crmPushDone,
   crmPushKey,
@@ -574,7 +575,8 @@ export const Review = memo(function Review({
     }
   }, [followupDraft?.text, followupEdited, outlookDraftMeeting, outlookDraftSubject, outlookDraftLifecycle])
 
-  const [mailError, setMailError] = useState<string | null>(null)
+  const emailRecap = useEmailRecap(recapText, meetingMeta, startedAt, !!recap?.streaming)
+  const followupMail = useMailDraft()
   const [outlook, setOutlook] = useState<{ signedIn: boolean; canDraft: boolean } | null>(null)
   const [outlookNeedsSignIn, setOutlookNeedsSignIn] = useState(false)
   const recordedEmailIds = useRef(new Set<string>())
@@ -866,16 +868,6 @@ export const Review = memo(function Review({
         flashFollowupCopied()
       })
       .catch(() => {})
-  }
-
-  // Opens the whole follow-up as a mail draft (Outlook .eml on macOS, else mailto). Sending stays manual.
-  const openFollowupInMail = (): void => {
-    setMailError(null)
-    const subject = meetingMeta?.title ? `Follow-up: ${meetingMeta.title}` : 'Follow-up'
-    window.toto
-      .openMailDraft({ subject, body: followupText })
-      .then((r) => void (r.copied && flashFollowupCopied()))
-      .catch((e) => setMailError(`Couldn't open your mail app: ${e instanceof Error ? e.message : String(e)}`))
   }
 
   useEffect(() => {
@@ -1185,7 +1177,7 @@ export const Review = memo(function Review({
               onExportJson={exportJson}
               pdfMarkdown={recapText}
               pdfTitle={meetingMeta?.title}
-              onEmail={hasSummary && onGenerateFollowup ? onGenerateFollowup : undefined}
+              onEmail={emailRecap.canSend ? emailRecap.send : undefined}
             />
           )
         }
@@ -1199,6 +1191,7 @@ export const Review = memo(function Review({
             streaming={!!recap?.streaming}
           />
         )}
+        {!editingRecap && <EmailRecapButton enabled={emailRecap.canSend} onClick={emailRecap.send} />}
         {onDiscard && (
           <TextButton icon={Trash2} onClick={disregard} title="Discard this meeting without keeping it">
             Disregard
@@ -1281,6 +1274,7 @@ export const Review = memo(function Review({
           </>
         )}
       </ReviewActionRow>
+      <EmailRecapStatus status={emailRecap.status} />
       <ReviewCoachMount
         lines={lines}
         startedAt={startedAt ?? 0}
@@ -1410,7 +1404,10 @@ export const Review = memo(function Review({
                   {followupCopied ? <Check size={11} className="text-[var(--color-success)]" /> : <Copy size={11} />}
                   {followupCopied ? 'Copied' : 'Copy'}
                 </TextButton>
-                <TextButton onClick={openFollowupInMail} disabled={!followupText}>
+                <TextButton
+                  onClick={() => void followupMail.open({ subject: outlookDraftSubject, body: followupText })}
+                  disabled={!followupText}
+                >
                   <Mail size={11} /> Open in Mail
                 </TextButton>
                 {outlookNeedsSignIn ? (
@@ -1442,7 +1439,7 @@ export const Review = memo(function Review({
                   Regenerate
                 </TextButton>
               </div>
-              {mailError && <div className="text-[11px] text-[var(--color-danger)]">{mailError}</div>}
+              <EmailRecapStatus status={followupMail.status} />
               {(outlookDraftLocalError || outlookDraftSession.error) && (
                 <div className="text-[11px] text-[var(--color-danger)]">
                   {outlookDraftLocalError || outlookDraftSession.error}
@@ -1450,7 +1447,11 @@ export const Review = memo(function Review({
               )}
               <FollowupFooter title={meetingMeta?.title} />
             </div>
-          ) : null}
+          ) : (
+            <TextButton icon={Sparkles} onClick={onGenerateFollowup}>
+              Draft with AI
+            </TextButton>
+          )}
         </section>
       )}
 

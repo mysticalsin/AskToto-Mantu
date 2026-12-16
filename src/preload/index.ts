@@ -741,8 +741,6 @@ const api = {
     sub(IPC.consentObjection, cb),
   notifyConsentRecordingStopped: (): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.consentNotifyStopped),
 
-  openMailDraft: (input: { subject: string; body: string }): Promise<{ via: 'outlook' | 'mail'; copied: boolean }> =>
-    ipcRenderer.invoke(IPC.openMailDraft, input),
   recapPdf: (input: { markdown: string; title?: string }): Promise<RecapPdfResult> =>
     ipcRenderer.invoke(IPC.recapPdf, input),
   mcpTestConnection: (payload: McpTestConnectionPayload): Promise<McpConnectResult> =>

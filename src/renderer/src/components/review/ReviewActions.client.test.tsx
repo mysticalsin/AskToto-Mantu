@@ -4,7 +4,7 @@
  */
 import { act, createElement, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { McpConnection, TranscriptLine } from '@shared/ipc'
 import type { AnswerState } from '../../lib/ask-types'
 import { NavigationGuardService } from '../../lib/navigation-guard'
@@ -328,7 +328,8 @@ function installDocument(): MiniDoc {
       recallRead: () => Promise.resolve({ ok: true, lines: [] }),
       brainStatus: () => Promise.resolve(null),
       brainMeetingExtraction: () => Promise.resolve(null),
-      brainRead: () => Promise.resolve(null)
+      brainRead: () => Promise.resolve(null),
+      openMailDraft: (email: { subject: string; body: string }) => openMailDraft(email)
     }
   }
   Object.assign(doc, { defaultView: windowLike })
@@ -362,6 +363,18 @@ function enabledNamed(node: MiniNode, label: string): MiniNode | undefined {
   return buttons(node).find((button) => buttonText(button) === label && !button.disabled)
 }
 
+/** The Export menu entry (role menuitem), which shares its label with the visible row button. */
+function menuItem(node: MiniNode, label: string): MiniNode | undefined {
+  return buttons(node).find((button) => buttonText(button) === label && button.getAttribute('role') === 'menuitem')
+}
+
+/** The visible Email recap button in the action row, never the menu entry. */
+function rowEmailButton(node: MiniNode): MiniNode | undefined {
+  return buttons(node).find(
+    (button) => buttonText(button) === 'Email recap' && button.getAttribute('role') !== 'menuitem'
+  )
+}
+
 function hasAttr(node: MiniNode, name: string, value?: string): boolean {
   if (node.nodeType === 1 && node.hasAttribute(name) && (value === undefined || node.getAttribute(name) === value)) {
     return true
@@ -378,6 +391,16 @@ const answer = (text: string, streaming = false, error: string | null = null): A
 })
 
 let root: Root | null = null
+
+const openMailDraft =
+  vi.fn<
+    (email: { subject: string; body: string }) => Promise<{ opened: boolean; truncated: boolean; copied: boolean }>
+  >()
+
+beforeEach(() => {
+  openMailDraft.mockReset()
+  openMailDraft.mockResolvedValue({ opened: true, truncated: false, copied: false })
+})
 
 afterEach(() => {
   act(() => {
@@ -434,9 +457,7 @@ function review(props: {
       isPastMeeting={props.isPastMeeting}
       mcpConnections={props.mcpConnections}
       confidential={props.confidential}
-      meetingMeta={
-        props.meetingMeta ?? (props.isPastMeeting ? { title: 'Older note', date: '2026-01-02' } : undefined)
-      }
+      meetingMeta={props.meetingMeta ?? (props.isPastMeeting ? { title: 'Older note', date: '2026-01-02' } : undefined)}
     />
   )
 }
@@ -561,24 +582,68 @@ describe('Review notes focus and quiet streaming', () => {
     expect(countAttr(host, 'data-recap-announcement')).toBe(1)
   })
 
-  it('closes the export menu on Escape and on a click outside it', async () => {
+  it('005-US1-AS3: the Email recap menu item opens the same email and closes the menu', async () => {
     const onGenerateFollowup = vi.fn()
     const host = await mount(
       review({
         lines: [SPEECH],
         recap: answer('Ship the pilot on Friday.'),
-        onGenerateFollowup
+        onGenerateFollowup,
+        isPastMeeting: true
       })
     )
-    expect(insideHidden(enabledNamed(host, 'Email recap'))).toBe(true)
+    expect(insideHidden(menuItem(host, 'Email recap'))).toBe(true)
     await act(async () => {
       enabledNamed(host, 'Export')?.click()
     })
-    expect(insideHidden(enabledNamed(host, 'Email recap'))).toBe(false)
+    expect(insideHidden(menuItem(host, 'Email recap'))).toBe(false)
     await act(async () => {
-      enabledNamed(host, 'Email recap')?.click()
+      menuItem(host, 'Email recap')?.click()
     })
-    expect(onGenerateFollowup).toHaveBeenCalledTimes(1)
+    expect(openMailDraft).toHaveBeenCalledTimes(1)
+    expect(openMailDraft.mock.calls[0][0].subject).toBe('Recap: Older note (2026-01-02)')
+    expect(openMailDraft.mock.calls[0][0].body).toContain('Ship the pilot on Friday.')
+    expect(onGenerateFollowup).not.toHaveBeenCalled()
+    expect(insideHidden(menuItem(host, 'Email recap'))).toBe(true)
+    expect(host.textContent).toContain('Opened in your mail app.')
+  })
+
+  it('005-FR-001: the visible Email recap button sits right after Save, outside the menu', async () => {
+    const host = await mount(
+      review({ lines: [SPEECH], recap: answer('Ship the pilot on Friday.'), onSave: () => undefined })
+    )
+    const row = nodeWithAttr(host, 'data-review-actions')
+    const labels = buttons(row ?? host)
+      .filter((button) => button.getAttribute('role') !== 'menuitem')
+      .map(buttonText)
+    expect(labels.indexOf('Email recap')).toBe(labels.indexOf('Save') + 1)
+    expect(labels.indexOf('Save')).toBeGreaterThan(-1)
+  })
+
+  it('005-US1-AS2: the Email recap button is disabled while the summary streams or is empty', async () => {
+    const streaming = await mount(review({ lines: [SPEECH], recap: answer('Partial', true) }))
+    expect(rowEmailButton(streaming)?.disabled).toBe(true)
+    const empty = await mount(review({ lines: [SPEECH], recap: answer('  ') }))
+    expect(rowEmailButton(empty)?.disabled).toBe(true)
+    const ready = await mount(review({ lines: [SPEECH], recap: answer('Done.') }))
+    expect(rowEmailButton(ready)?.disabled).toBe(false)
+  })
+
+  it('005-US1-AS2: the Email recap button and menu are hidden while the summary is being edited', async () => {
+    const host = await mount(review({ isPastMeeting: true, lines: [SPEECH], recap: answer('Notes to edit.') }))
+    expect(rowEmailButton(host)).toBeDefined()
+    await act(async () => {
+      enabledNamed(host, 'Edit')?.click()
+    })
+    expect(rowEmailButton(host)).toBeUndefined()
+    expect(menuItem(host, 'Email recap')).toBeUndefined()
+  })
+
+  it('closes the export menu on Escape and on a click outside it', async () => {
+    const host = await mount(review({ lines: [SPEECH], recap: answer('Ship the pilot on Friday.') }))
+    await act(async () => {
+      enabledNamed(host, 'Export')?.click()
+    })
     expect(insideHidden(enabledNamed(host, 'Export JSON'))).toBe(false)
     await act(async () => {
       host.ownerDocument.dispatch('keydown', { key: 'Escape' })
