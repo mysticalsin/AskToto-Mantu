@@ -21,7 +21,6 @@ import { OutlookDraftLifecycle, outlookDraftIntent } from './outlook-draft-lifec
 import {
   clock,
   speakerDisplay,
-  formatDuration,
   meetingLengthLabel,
   groupByDate,
   friendlyDate,
@@ -31,8 +30,7 @@ import { ReviewTranscript } from './review/ReviewTranscript'
 import { useCarefulPass } from './review/useCarefulPass'
 import { disregardHandler, emptyMeeting, NOTHING_TO_SAVE_OR_GENERATE } from './review/empty-meeting'
 import { crmCopy, ReviewActionRow, ReviewExportMenu, useRecapAnnouncement } from './review/ReviewActions'
-import { TalkShareChip } from './review/TalkShareChip'
-import { ReviewParticipantsChip } from './review/ReviewParticipants'
+import { ReviewHeader } from './review/ReviewHeader'
 import {
   crmPushDone, crmPushKey, markCrmPushed, markNextStepPushed,
   nextStepPushKey, nextStepPushed, seedCrmPushed, seedNextStepsPushed,
@@ -903,26 +901,24 @@ export const Review = memo(function Review({
           This meeting was recovered after an interruption. Review the transcript and notes.
         </div>
       )}
-      {meetingMeta && (
-        <div className="mb-0.5">
-          <div
-            className="font-ui text-[15px] font-semibold text-[color:var(--color-ink)]"
-            aria-label="Review meeting title"
-          >
-            {meetingMeta.title}
-          </div>
-          <div className="mt-0.5 text-[12px] text-[color:var(--color-ink-3)]">{meetingMeta.date}</div>
-        </div>
-      )}
-      <div className="flex flex-wrap items-center gap-2 text-[11px] text-[color:var(--color-ink-2)]">
-        {durationSec > 0 && (
-          <span className="rounded-full bg-white/[0.06] px-2 py-0.5">Duration {formatDuration(durationSec)}</span>
-        )}
-        <span className="rounded-full bg-white/[0.06] px-2 py-0.5">{speakerCountLabel}</span>
-        <ReviewParticipantsChip lines={speechLines} isPastMeeting={isPastMeeting} />
-        <TalkShareChip lines={lines.filter((l) => !isNonSpeechLine(l.text))} />
-        {carefulNote && <span className="text-[color:var(--color-ink-3)]">{carefulNote}</span>}
-      </div>
+      <ReviewHeader
+        meetingMeta={meetingMeta}
+        durationSec={durationSec}
+        speakerCountLabel={speakerCountLabel}
+        speechLines={speechLines}
+        talkLines={lines.filter((l) => !isNonSpeechLine(l.text))}
+        isPastMeeting={!!isPastMeeting}
+        carefulNote={carefulNote}
+        onClose={
+          onDone
+            ? () => {
+                void (async () => {
+                  if (await guardRecapEditNavigation()) onDone()
+                })()
+              }
+            : undefined
+        }
+      />
 
       {saveError && !savedPath && (
         <div className="rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-2 text-[12px] text-[var(--color-danger)]">

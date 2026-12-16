@@ -11,7 +11,6 @@ import { BUILTIN_MODE_LABELS, type BuiltinMode } from '@shared/ipc'
 import { canonicalizeModeId } from '@shared/meeting-mode'
 import {
   classifyRecapSection,
-  containsMarkdownTable,
   isEmptyRecapBody,
   isHiddenRecapSection,
   parseActionItems,
@@ -407,42 +406,21 @@ function TagsSectionCard({
   )
 }
 
-function DefaultSectionCard({ heading, body }: { heading: string; body: string }): JSX.Element {
-  const lines = body
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean)
-  const hasTable = containsMarkdownTable(body)
-  const isBulletList = !hasTable && lines.length > 0 && lines.every((l) => /^[-*•]\s+/.test(l))
+function escapeRawHtmlTags(md: string): string {
+  return md.replace(/<(\/?[a-zA-Z][^\n>]*>)/g, (match, inner: string) =>
+    /^https?:\/\//i.test(inner) ? match : `&lt;${inner.slice(0, -1)}&gt;`
+  )
+}
 
+function DefaultSectionCard({ heading, body }: { heading: string; body: string }): JSX.Element {
   return (
     <section className="glass-strong rounded-[14px] px-3.5 py-2.5">
       <p className="m-0 text-[11px] font-semibold uppercase tracking-[0.08em] text-[color:var(--color-accent-2)]">
         {heading}
       </p>
-      {hasTable ? (
-        <div className="mt-1.5 text-[13px] leading-snug text-[color:var(--color-ink)]">
-          <Markdown>{body}</Markdown>
-        </div>
-      ) : isBulletList ? (
-        <ul className="m-0 mt-1.5 flex list-none flex-col gap-1.5 p-0">
-          {lines.map((line, i) => (
-            <li key={i} className="flex items-start gap-2 text-[13px] leading-snug text-[color:var(--color-ink)]">
-              <span
-                aria-hidden="true"
-                className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-accent-2)]/70"
-              />
-              <span className="min-w-0 flex-1">
-                <RichText text={line.replace(/^[-*•]\s+/, '').trim()} />
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <div className="mt-1 whitespace-pre-wrap text-[13px] leading-snug text-[color:var(--color-ink)]">
-          <RichText text={body} />
-        </div>
-      )}
+      <div className="mt-1.5 text-[13px] leading-snug text-[color:var(--color-ink)]">
+        <Markdown>{escapeRawHtmlTags(body)}</Markdown>
+      </div>
     </section>
   )
 }

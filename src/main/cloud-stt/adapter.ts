@@ -273,6 +273,39 @@ type Nova3Word = {
  * Expects seconds on word start/end (Deepgram wire); converts to ms + optional stream offset.
  * Diarization speaker numbers become clusters — never person names.
  */
+/**
+ * Absorb 1-2 word mid-utterance diarization glitches flanked on both sides by the same
+ * speaker (e.g. [0, 0, 12, 0, 0] -> [0, 0, 0, 0, 0]) so Deepgram Nova-3 crosstalk spikes
+ * do not spawn phantom Speaker N clusters inside a single speaker's sentence.
+ */
+function smoothNova3WordClusters(tokens: CloudSttWord[]): CloudSttWord[] {
+  if (tokens.length < 3) return tokens
+  const runs: Array<{ cluster: string; start: number; end: number }> = []
+  for (let i = 0; i < tokens.length; i++) {
+    const cluster = tokens[i].cluster ?? 'unknown'
+    const prev = runs[runs.length - 1]
+    if (prev && prev.cluster === cluster) prev.end = i
+    else runs.push({ cluster, start: i, end: i })
+  }
+  if (runs.length < 3) return tokens
+  const out = tokens.map((t) => ({ ...t }))
+  for (let r = 1; r < runs.length - 1; r++) {
+    const cur = runs[r]
+    const prev = runs[r - 1]
+    const next = runs[r + 1]
+    const len = cur.end - cur.start + 1
+    if (
+      len <= 2 &&
+      prev.cluster !== 'unknown' &&
+      prev.cluster === next.cluster &&
+      cur.cluster !== prev.cluster
+    ) {
+      for (let i = cur.start; i <= cur.end; i++) out[i].cluster = prev.cluster
+    }
+  }
+  return out
+}
+
 export function normalizeNova3ResultsMessage(
   message: {
     type?: unknown
@@ -358,7 +391,7 @@ export function normalizeNova3ResultsMessage(
     }
   }
 
-  const normalized = normalizeCloudSttTokens(tokens, {
+  const normalized = normalizeCloudSttTokens(smoothNova3WordClusters(tokens), {
     scope: opts.scope,
     messageSequence: opts.messageSequence
   })

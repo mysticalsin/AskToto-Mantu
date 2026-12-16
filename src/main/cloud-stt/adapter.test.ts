@@ -160,6 +160,32 @@ describe('normalizeNova3ResultsMessage', () => {
     expect(out.finals[1].cluster).toBe('1')
   })
 
+  it('smooths 1-2 word mid-utterance speaker glitches flanked by the same speaker', () => {
+    const out = normalizeNova3ResultsMessage(
+      {
+        type: 'Results',
+        is_final: true,
+        channel: {
+          alternatives: [
+            {
+              words: [
+                { punctuated_word: 'We', start: 0, end: 0.2, speaker: 0 },
+                { punctuated_word: 'expect', start: 0.2, end: 0.5, speaker: 0 },
+                { punctuated_word: 'two', start: 0.5, end: 0.7, speaker: 12 },
+                { punctuated_word: 'thousand', start: 0.7, end: 1.0, speaker: 0 },
+                { punctuated_word: 'devices.', start: 1.0, end: 1.4, speaker: 0 }
+              ]
+            }
+          ]
+        }
+      },
+      { scope, messageSequence: 41 }
+    )
+    expect(out.finals).toHaveLength(1)
+    expect(out.finals[0].cluster).toBe('0')
+    expect(out.finals[0].text).toBe('We expect two thousand devices.')
+  })
+
   it('keeps the final transcript text when words[] is empty', () => {
     const out = normalizeNova3ResultsMessage(
       {

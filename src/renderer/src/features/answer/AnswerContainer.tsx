@@ -56,13 +56,15 @@ export interface AnswerContainerProps {
   captureAccel: string
   rightEdgePresentation: boolean
   openSettings: (tab?: OpenTab, notice?: string) => void
+  /** Run id of the active live post-meeting recap so it stays in Review instead of leaking into Ask/Answer. */
+  liveRecapRunId?: string | null
 }
 
 export function useAnswerContainer(deps: AnswerContainerProps) {
   const {
     listen, suggest, speculative, ask, showSpec, specWatermarkRef, meetingStartRef, mode, liveError,
     captureError, setCaptureError, autosaveWarn, transcriptShown, settings, endReview, capturing,
-    retryAnswer, goDeeper, captureAccel, rightEdgePresentation, openSettings
+    retryAnswer, goDeeper, captureAccel, rightEdgePresentation, openSettings, liveRecapRunId
   } = deps
 
   const copilotBody = useMemo(
@@ -113,8 +115,10 @@ export function useAnswerContainer(deps: AnswerContainerProps) {
       transcriptShown
     ]
   )
+  const visibleAskAnswer =
+    ask.answer && liveRecapRunId && ask.answer.id === liveRecapRunId ? null : ask.answer
   const answerBody = useMemo(() => {
-    if (!(capturing || captureError || ask.answer)) return null
+    if (!(capturing || captureError || visibleAskAnswer)) return null
     // While a new screen capture is in flight (capturing), force the streaming/empty display even when
     // ask.answer still holds the PREVIOUS turn's finished answer — otherwise a repeat screen-ask (blank
     // Enter, or any screen-ask after the first) silently paints that stale answer as static text with no
@@ -125,35 +129,35 @@ export function useAnswerContainer(deps: AnswerContainerProps) {
         // Key on the answer id so a NEW turn remounts <Answer> — otherwise React reuses the instance and
         // the prior turn's thumbs-up/down (`rated`) + copy/save flash state bleed onto the new answer,
         // corrupting feedback telemetry. (capturing has no id yet → stable 'pending' until the run lands.)
-        key={ask.answer?.id ?? 'pending'}
-        text={capturing ? '' : (ask.answer?.text ?? '')}
-        streaming={capturing || (ask.answer?.streaming ?? false)}
-        error={ask.answer?.error ?? null}
+        key={visibleAskAnswer?.id ?? 'pending'}
+        text={capturing ? '' : (visibleAskAnswer?.text ?? '')}
+        streaming={capturing || (visibleAskAnswer?.streaming ?? false)}
+        error={visibleAskAnswer?.error ?? null}
         captureNotice={captureError}
         onDismissNotice={() => setCaptureError(null)}
-        prompt={ask.answer?.prompt ?? ''}
-        label={ask.answer?.label}
-        kind={ask.answer?.kind}
-        usedScreen={ask.answer?.usedScreen}
-        modeId={ask.answer?.modeId}
-        provider={ask.answer?.provider}
-        instant={ask.answer?.instant}
-        cached={ask.answer?.cached}
-        savedTokens={ask.answer?.savedTokens}
-        awaitingFirst={ask.answer?.awaitingFirst}
-        completion={capturing ? undefined : answerEnding(ask.answer)}
+        prompt={visibleAskAnswer?.prompt ?? ''}
+        label={visibleAskAnswer?.label}
+        kind={visibleAskAnswer?.kind}
+        usedScreen={visibleAskAnswer?.usedScreen}
+        modeId={visibleAskAnswer?.modeId}
+        provider={visibleAskAnswer?.provider}
+        instant={visibleAskAnswer?.instant}
+        cached={visibleAskAnswer?.cached}
+        savedTokens={visibleAskAnswer?.savedTokens}
+        awaitingFirst={visibleAskAnswer?.awaitingFirst}
+        completion={capturing ? undefined : answerEnding(visibleAskAnswer)}
         // ask.fail() (the quick-action "unavailable" paths) always sets prompt:''.
         // There is nothing for retryAnswer to replay, so the button must not render at all
         // instead of looking clickable and silently doing nothing.
-        onRetry={capturing || !ask.answer?.prompt ? undefined : retryAnswer}
+        onRetry={capturing || !visibleAskAnswer?.prompt ? undefined : retryAnswer}
         onOpenSettings={() => openSettings('ai')}
         onGoDeeper={capturing ? undefined : goDeeper}
         captureAccel={captureAccel}
-        askId={capturing ? undefined : ask.answer?.id}
+        askId={capturing ? undefined : visibleAskAnswer?.id}
         variant={rightEdgePresentation ? 'sidecar' : 'default'}
       />
     )
-  }, [capturing, captureError, ask.answer, retryAnswer, goDeeper, captureAccel, rightEdgePresentation])
+  }, [capturing, captureError, visibleAskAnswer, retryAnswer, goDeeper, captureAccel, rightEdgePresentation])
   // Demo overrides (DEMO is a build/query-time constant, so these memos are inert in real sessions).
   const demoBody = useMemo(() => {
     if (DEMO === 'answer')

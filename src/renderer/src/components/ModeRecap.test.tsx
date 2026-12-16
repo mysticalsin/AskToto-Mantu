@@ -196,4 +196,25 @@ describe('Structured Key Q&A and Action items cards', () => {
     expect(base).toContain('z-index: 9999')
     expect(base).toContain('background: var(--color-popover)')
   })
+
+  it('renders bold labels and nested bullet lists cleanly via Markdown inside section cards (no raw **)', () => {
+    const md = [
+      '## Deal snapshot',
+      '**Account:** Copel, Mexico',
+      '**Stage:** Existing account with **two thousand more devices**.',
+      '',
+      '## Buying signals',
+      '- Copel was described as **very happy**.',
+      '- Hybrid AI demand:',
+      '  - Run on device.',
+      '  - Reduce cloud token costs.'
+    ].join('\n')
+    const html = render(md, 'sales')
+    expect(html).not.toContain('**Account:**')
+    expect(html).not.toContain('**very happy**')
+    expect(html).toContain('Account:')
+    expect(html).toContain('Copel, Mexico')
+    expect(html).toContain('Run on device.')
+    expect(html).toContain('Reduce cloud token costs.')
+  })
 })

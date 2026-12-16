@@ -99,4 +99,32 @@ describe('MQA-312 truthful Review speaker labels', () => {
     ])).toBe('Speakers not yet identified')
     expect(reviewSpeakerLabel([])).toBe('Speakers not yet identified')
   })
+
+  it('filters phantom 1-word anonymous clusters on multi-turn meetings so 4 speakers never inflate to 16', () => {
+    const turns: TranscriptLine[] = [
+      ...Array.from({ length: 6 }, () => ({ speaker: 'you' as const, name: 'Tony', text: 'Let us review the Mexico rollout plan.', t: 0 })),
+      ...Array.from({ length: 6 }, () => ({ speaker: 'them' as const, name: 'Speaker 1', text: 'Copel is ready for February production.', t: 0 })),
+      ...Array.from({ length: 5 }, () => ({ speaker: 'them' as const, name: 'Speaker 2', text: 'We should also size the Apple AI pilot.', t: 0 })),
+      ...Array.from({ length: 4 }, () => ({ speaker: 'them' as const, name: 'Speaker 3', text: 'Agreed on the hardware scope.', t: 0 })),
+      // 12 phantom 1-word crosstalk hiccups from streaming diarization
+      ...Array.from({ length: 12 }, (_, i) => ({
+        speaker: 'them' as const,
+        name: `Speaker ${i + 4}`,
+        text: 'Yeah.',
+        t: 0
+      }))
+    ]
+    expect(reviewSpeakerLabel(turns)).toBe('4 speakers')
+  })
+
+  it('deduplicates Speaker A / Speaker 1 aliases and never counts Unknown speaker as a person', () => {
+    expect(
+      reviewSpeakerLabel([
+        line('you', 'Tony'),
+        line('them', 'Speaker 1'),
+        line('them', 'Speaker A'),
+        line('them', 'Unknown speaker')
+      ])
+    ).toBe('At least 2 speakers')
+  })
 })

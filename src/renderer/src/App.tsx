@@ -2142,8 +2142,7 @@ export function App(): JSX.Element {
     retryAnswer,
     goDeeper,
     captureAccel,
-    rightEdgePresentation,
-    openSettings
+    rightEdgePresentation, openSettings, liveRecapRunId: liveRecapTargetRef.current?.runId
   })
   const reviewBody = useMemo(() => {
     // Live summary is this meeting's recap run; History shows the saved past-meeting recap.
@@ -2358,7 +2357,7 @@ export function App(): JSX.Element {
     view,
     suggestAnswer: suggest.answer,
     capturing,
-    askAnswer: ask.answer,
+    askAnswer: ask.answer?.id && ask.answer.id === liveRecapTargetRef.current?.runId ? null : ask.answer,
     captureError
   })
   const barBody =
