@@ -74,7 +74,9 @@ const CLI_CONTEXT_WAIT_MS = 1_500
  *  running in the background (its late result is dropped). */
 export function contextWaitCapMs(providerKind: string, mode: string): number | undefined {
   // A live suggestion has its own hard cap on every provider (ASK-FR-26); the CLI rule covers typed answers.
-  return askBrainPolicy(mode).waitCapMs ?? (providerKind === 'cli' && mode === 'answer' ? CLI_CONTEXT_WAIT_MS : undefined)
+  return (
+    askBrainPolicy(mode).waitCapMs ?? (providerKind === 'cli' && mode === 'answer' ? CLI_CONTEXT_WAIT_MS : undefined)
+  )
 }
 
 /**
@@ -106,7 +108,14 @@ export interface BrainContextDispatchDeps {
   getSettings: () => Settings
   currentOwner: (settings: Settings) => BrainContextOwner
   /** The provider request whose main-only `brainContext` is refreshed. */
-  req: { id: string; mode?: string; prompt?: string; transcript?: string; brainContext?: string; researchContext?: string }
+  req: {
+    id: string
+    mode?: string
+    prompt?: string
+    transcript?: string
+    brainContext?: string
+    researchContext?: string
+  }
   streams: CancelRegistry
   onError: (err: unknown) => void
   /** The ask's conversation-context gate (G13): checked at every provider dispatch, before anything is sent. */
