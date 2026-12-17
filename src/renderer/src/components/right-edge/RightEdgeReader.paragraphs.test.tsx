@@ -16,8 +16,19 @@ describe('LISTEN-AC-21 reader transcript paragraphs', () => {
       { speaker: 'you', text: '…', t: 4_000, provisional: true }
     ])
     expect(html.split('re-reader__line"').length - 1).toBe(2)
-    expect(html).toContain('first part second part <span class="re-reader__pending">still say</span>')
+    expect(html).toContain(
+      '<span>first part</span><span> second part</span> <span class="re-reader__pending" aria-hidden="true">still say</span>'
+    )
     // Only the pending-only paragraph is marked provisional.
     expect(html.split('data-provisional').length - 1).toBe(1)
+  })
+
+  it('stays one item when a name attaches late and labels it with that name', () => {
+    const html = render([
+      { speaker: 'them', text: 'one', t: 1_000 },
+      { speaker: 'them', text: 'two', t: 2_000, name: 'Ana Test' }
+    ])
+    expect(html.split('re-reader__line"').length - 1).toBe(1)
+    expect(html).toContain('>Ana Test<')
   })
 })

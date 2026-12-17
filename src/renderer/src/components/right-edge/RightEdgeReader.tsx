@@ -303,8 +303,11 @@ export function RightEdgeReaderTranscript({
   const slice = lines.slice(-150)
   return (
     <ol className="re-reader__transcript" aria-live="polite">
-      {groupTranscriptParagraphs(slice, lines.length - slice.length).map((paragraph) => {
-        const first = paragraph.lines[0] ?? paragraph.pending
+      {groupTranscriptParagraphs(slice).map((paragraph) => {
+        // The label comes from the first line that carries a name (a name attaches after the line commits).
+        const first =
+          paragraph.lines.find((l) => l.name) ??
+          (paragraph.pending?.name ? paragraph.pending : (paragraph.lines[0] ?? paragraph.pending))
         return (
           <li
             key={paragraph.key}
@@ -314,11 +317,18 @@ export function RightEdgeReaderTranscript({
           >
             {first && <span className="re-reader__speaker">{transcriptDisplayName(first, { youLabel })}</span>}
             <span className="re-reader__text">
-              {paragraph.lines.map((line) => line.text).join(' ')}
+              {paragraph.lines.map((line, i) => (
+                <span key={line.t}>
+                  {i > 0 ? ' ' : ''}
+                  {line.text}
+                </span>
+              ))}
               {paragraph.pending && (
                 <>
                   {paragraph.lines.length > 0 ? ' ' : ''}
-                  <span className="re-reader__pending">{paragraph.pending.text}</span>
+                  <span className="re-reader__pending" aria-hidden="true">
+                    {paragraph.pending.text}
+                  </span>
                 </>
               )}
             </span>

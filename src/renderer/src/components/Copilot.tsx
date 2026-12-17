@@ -40,7 +40,8 @@ const TranscriptParagraphRow = memo(
     translations: readonly (TranslationEntry | null)[]
     choiceLabels?: readonly string[]
   }): JSX.Element {
-    const first = lines[0] ?? pending
+    // The label comes from the first line that carries a name (a name attaches to a line after it commits).
+    const first = lines.find((l) => l.name) ?? (pending?.name ? pending : (lines[0] ?? pending))
     const speaker = first?.speaker ?? 'them'
     const label = first ? transcriptDisplayName(first, { youLabel }) : ''
     const translated = translations.filter((entry): entry is TranslationEntry => entry !== null)
@@ -62,7 +63,14 @@ const TranscriptParagraphRow = memo(
             {label}
             <SpeakerNameChoices labels={choiceLabels ?? []} current={label} />
           </span>
-          {lines.map((line) => transcriptDisplayText(line)).join(' ')}
+          {/* One span per committed line, like the Reader. No live region wraps this list, so the dimmed partial
+              stays readable to assistive tech; the Reader, which is a live region, hides its partial instead. */}
+          {lines.map((line, i) => (
+            <span key={line.t}>
+              {i > 0 ? ' ' : ''}
+              {transcriptDisplayText(line)}
+            </span>
+          ))}
           {pending && (
             <>
               {lines.length > 0 ? ' ' : ''}
@@ -149,13 +157,11 @@ export const Copilot = memo(function Copilot({
   const meetingAttendees = useMeetingAttendeeNames(listening)
   const choiceLabels = useStableSpeakerChoices(lines, meetingAttendees)
   const transcriptRows = useMemo(() => {
-    const start = Math.max(0, lines.length - TRANSCRIPT_RENDER_LIMIT)
-    const visible = lines.slice(start)
-    // Each row is a memoized TranscriptParagraphRow keyed by its first line's `t` plus that line's ABSOLUTE
-    // position in `lines` (see groupTranscriptParagraphs). Keying by the slice-relative index instead would
-    // reshuffle every key as the render-limit window slides forward and remount the whole visible slice on
-    // every new line. A key never changes when a line is appended to its paragraph.
-    return groupTranscriptParagraphs(visible, start).map((paragraph) => (
+    const visible = lines.slice(-TRANSCRIPT_RENDER_LIMIT)
+    // Each row is a memoized TranscriptParagraphRow keyed by its first committed line's `t` (or by voice for a
+    // pending-only paragraph), see groupTranscriptParagraphs. Array positions are not used: `lines` is trimmed
+    // at the front, so an index would shift every key and remount every row on each new line.
+    return groupTranscriptParagraphs(visible).map((paragraph) => (
       <TranscriptParagraphRow
         key={paragraph.key}
         lines={paragraph.lines}
@@ -176,7 +182,7 @@ export const Copilot = memo(function Copilot({
   useEffect(() => {
     const el = scroller.current
     if (el && followRef.current) el.scrollTop = el.scrollHeight
-  }, [lines])
+  }, [lines, translations])
 
   // The scroller section only mounts while showTx is true, so opening it mid-call (no new line arriving)
   // must jump to the latest line and follow from there.

@@ -23,7 +23,7 @@ describe('LISTEN-AC-21 transcript paragraphs', () => {
     expect(out.map((p) => p.speaker)).toEqual(['them', 'you', 'them'])
   })
 
-  it('splits on a name change and treats undefined as equal', () => {
+  it('splits on a name change and treats an unknown name as compatible', () => {
     const out = groupTranscriptParagraphs([
       line(1000, 'a', 'them'),
       line(2000, 'b', 'them'),
@@ -31,7 +31,7 @@ describe('LISTEN-AC-21 transcript paragraphs', () => {
       line(4000, 'd', 'them', { name: 'Ana' }),
       line(5000, 'e', 'them', { name: 'Bo' })
     ])
-    expect(out.map((p) => p.lines.length)).toEqual([2, 2, 1])
+    expect(out.map((p) => p.lines.length)).toEqual([4, 1])
   })
 
   it('splits when the gap is over 8 s and keeps exactly 8 s together', () => {
@@ -65,27 +65,59 @@ describe('LISTEN-AC-21 transcript paragraphs', () => {
     expect(out[1]?.speaker).toBe('you')
   })
 
-  it('starts a new paragraph for a committed line after a pending one', () => {
+  it('renders partials after committed text, whatever their position in the array', () => {
     const out = groupTranscriptParagraphs([
       line(1000, 'done'),
       line(2000, 'half', 'them', { provisional: true }),
       line(3000, 'next')
     ])
-    expect(out).toHaveLength(2)
-    expect(out[1]?.lines.map((l) => l.text)).toEqual(['next'])
+    expect(out).toHaveLength(1)
+    expect(out[0]?.lines.map((l) => l.text)).toEqual(['done', 'next'])
+    expect(out[0]?.pending?.text).toBe('half')
   })
 
-  it('keeps the key stable when a line is appended', () => {
-    const base = [line(1000, 'a'), line(2000, 'b')]
-    const before = groupTranscriptParagraphs(base)[0]?.key
-    const after = groupTranscriptParagraphs([...base, line(3000, 'c')])[0]?.key
-    expect(after).toBe(before)
-    expect(before).toBe('1000-0')
+  it('keeps an interleaved partial attached to its own speaker', () => {
+    const out = groupTranscriptParagraphs([
+      line(1000, 'A', 'them'),
+      line(2000, 'Q', 'you', { provisional: true }),
+      line(3000, "P'", 'them', { provisional: true })
+    ])
+    expect(out.map((p) => [p.speaker, p.lines.length, p.pending?.text ?? null])).toEqual([
+      ['them', 1, "P'"],
+      ['you', 0, 'Q']
+    ])
   })
 
-  it('uses the absolute start index in keys', () => {
-    const out = groupTranscriptParagraphs([line(1000, 'a', 'them'), line(2000, 'b', 'you')], 40)
-    expect(out.map((p) => p.key)).toEqual(['1000-40', '2000-41'])
+  it('keeps one paragraph when a name attaches late and splits on two different names', () => {
+    const late = groupTranscriptParagraphs([
+      line(1000, 'a', 'them'),
+      line(2000, 'b', 'them', { name: 'Ana' }),
+      line(3000, 'c', 'them')
+    ])
+    expect(late).toHaveLength(1)
+    expect(late[0]?.name).toBe('Ana')
+    const split = groupTranscriptParagraphs([
+      line(1000, 'a', 'them', { name: 'Ana' }),
+      line(2000, 'b', 'them', { name: 'Bo' })
+    ])
+    expect(split).toHaveLength(2)
+    const pendingNamed = groupTranscriptParagraphs([
+      line(1000, 'a', 'them', { name: 'Ana' }),
+      line(2000, 'p', 'them', { provisional: true })
+    ])
+    expect(pendingNamed).toHaveLength(1)
+  })
+
+  it('keeps keys stable on append, on trimming the first line, and on a partial update', () => {
+    const base = [line(1000, 'a', 'them'), line(2000, 'b', 'you'), line(3000, 'c', 'them')]
+    const keys = (ls: TranscriptLine[]) => groupTranscriptParagraphs(ls).map((p) => p.key)
+    expect(keys(base)).toEqual(['c-1000', 'c-2000', 'c-3000'])
+    expect(keys([...base, line(4000, 'd', 'them')])).toEqual(['c-1000', 'c-2000', 'c-3000'])
+    expect(keys([...base, line(20_000, 'd', 'you')])).toEqual(['c-1000', 'c-2000', 'c-3000', 'c-20000'])
+    expect(keys(base.slice(1))).toEqual(['c-2000', 'c-3000'])
+    const withPartial = (text: string) => [...base, line(9000, text, 'you', { provisional: true })]
+    expect(keys(withPartial('x'))).toEqual(keys(withPartial('x y')))
+    expect(keys(withPartial('x'))[3]).toBe('p-you-')
   })
 })
 
