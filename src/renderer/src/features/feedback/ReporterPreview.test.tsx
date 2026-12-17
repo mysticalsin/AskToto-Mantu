@@ -58,7 +58,7 @@ describe('ReporterPreview', () => {
     expect(html).toContain('alt="Métis window"')
   })
 
-  it('PLATFORM-AC-29: lists the diagnostics zip with each entry, its size and its redaction count', () => {
+  it('PLATFORM-AC-36: lists the diagnostics zip with each entry, its size and its redaction count', () => {
     const html = renderToStaticMarkup(
       createElement(ReporterPreview, {
         preview: preview({
@@ -84,7 +84,7 @@ describe('ReporterPreview', () => {
     expect(html).toContain('newest part')
   })
 
-  it('PLATFORM-AC-29: shows no zip block when none will be attached', () => {
+  it('PLATFORM-AC-36: shows no zip block when none will be attached', () => {
     expect(renderToStaticMarkup(createElement(ReporterPreview, { preview: preview() }))).not.toContain(
       'data-preview="zip"'
     )

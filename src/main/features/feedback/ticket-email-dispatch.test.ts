@@ -205,7 +205,7 @@ describe('dispatchFeedbackTicketAndEmail', () => {
       return (match?.[1] ?? '').replace(/\s+/g, '')
     }
 
-    it('PLATFORM-AC-28: saves the zip in the ticket folder and attaches it to the .eml as application/zip base64', async () => {
+    it('PLATFORM-AC-35: saves the zip in the ticket folder and attaches it to the .eml as application/zip base64', async () => {
       const root = await mkdtemp(join(tmpdir(), 'metis-ticket-zip-'))
       dirs.push(root)
       const report = sampleReport()
@@ -234,7 +234,7 @@ describe('dispatchFeedbackTicketAndEmail', () => {
       expect(body).toContain(ZIP_NAME)
     })
 
-    it('PLATFORM-AC-28: adds no zip, no zip line and no zip file when logs are off', async () => {
+    it('PLATFORM-AC-35: adds no zip, no zip line and no zip file when logs are off', async () => {
       const root = await mkdtemp(join(tmpdir(), 'metis-ticket-nozip-'))
       dirs.push(root)
       const report = sampleReport({ diagnostics: null })
@@ -253,7 +253,7 @@ describe('dispatchFeedbackTicketAndEmail', () => {
       expect(decodeURIComponent(result.outlookWebUrl)).not.toContain(ZIP_NAME)
     })
 
-    it('PLATFORM-AC-28: the Outlook Web and mailto fallbacks name the zip to attach and reveal it in the folder', async () => {
+    it('PLATFORM-AC-35: the Outlook Web and mailto fallbacks name the zip to attach and reveal it in the folder', async () => {
       const root = await mkdtemp(join(tmpdir(), 'metis-ticket-webzip-'))
       dirs.push(root)
       const openExternal = vi.fn(async (_url: string) => undefined)
@@ -278,7 +278,7 @@ describe('dispatchFeedbackTicketAndEmail', () => {
       expect(revealLogFile).toHaveBeenCalledWith(join(result.bundleDir, ZIP_NAME))
     })
 
-    it('PLATFORM-AC-28: a long report still names the zip inside the URL length limits', async () => {
+    it('PLATFORM-AC-35: a long report still names the zip inside the URL length limits', async () => {
       const root = await mkdtemp(join(tmpdir(), 'metis-ticket-longzip-'))
       dirs.push(root)
       const report = sampleReport({ text: 'Crash while recording. ' + 'x'.repeat(3500) })

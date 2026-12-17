@@ -330,7 +330,7 @@ describe('feedback IPC', () => {
         ...(zip ? { attachedZipName: 'diagnostics-MFB-22222222.zip', attachedZipBytes: zip.length } : {})
       }))
 
-    it('PLATFORM-AC-29: previews the zip entries and hands the same zip to the email dispatch', async () => {
+    it('PLATFORM-AC-36: previews the zip entries and hands the same zip to the email dispatch', async () => {
       const dispatch = zipDispatch()
       const h = await harness({ enroll: 'unenrolled', transport: false, localTicketDispatch: dispatch })
       const began = await h.call(FEEDBACK_IPC.begin)
@@ -358,7 +358,7 @@ describe('feedback IPC', () => {
       expect(handed?.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))).toBe(true)
     })
 
-    it('PLATFORM-AC-29: with logs off there is no zip in the preview and none is handed to the dispatch', async () => {
+    it('PLATFORM-AC-36: with logs off there is no zip in the preview and none is handed to the dispatch', async () => {
       const dispatch = zipDispatch()
       const h = await harness({ enroll: 'unenrolled', transport: false, localTicketDispatch: dispatch })
       const began = await h.call(FEEDBACK_IPC.begin)
@@ -370,7 +370,7 @@ describe('feedback IPC', () => {
       expect(dispatch.mock.calls[0]?.[2] ?? null).toBeNull()
     })
 
-    it('PLATFORM-AC-29: the Operator path is unchanged: no zip in the preview, none to the local ticket', async () => {
+    it('PLATFORM-AC-36: the Operator path is unchanged: no zip in the preview, none to the local ticket', async () => {
       const dispatch = zipDispatch()
       const h = await harness({ enroll: 'enrolled', transport: true, localTicketDispatch: dispatch })
       const began = await h.call(FEEDBACK_IPC.begin)
@@ -384,7 +384,7 @@ describe('feedback IPC', () => {
       expect(body).not.toContain('application/zip')
     })
 
-    it('PLATFORM-AC-29: save without logs writes no zip', async () => {
+    it('PLATFORM-AC-36: save without logs writes no zip', async () => {
       const h = await harness({ enroll: 'unenrolled', transport: false })
       const began = await h.call(FEEDBACK_IPC.begin)
       const input = { ...noShot, draftId: began.draftId, includeLogs: false }

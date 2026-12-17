@@ -518,7 +518,7 @@ describe('ReporterForm', () => {
     view.unmount()
   })
 
-  it('PLATFORM-AC-30: a crash report sends with logs on, previews the zip entries and names the zip in the receipt', async () => {
+  it('PLATFORM-AC-37: a crash report sends with logs on, previews the zip entries and names the zip in the receipt', async () => {
     preview.mockResolvedValue({
       ok: true,
       ...previewOf(),
