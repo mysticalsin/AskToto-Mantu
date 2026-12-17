@@ -14,8 +14,9 @@ describe('UsageCharterSection (Data handling)', () => {
     const html = raw.replaceAll('&#x27;', "'")
     expect(html).toContain('data-usage-charter="true"')
     expect(html).toContain(USAGE_CHARTER_TITLE)
-    expect(html).toContain('Manuel Hierry')
-    expect(html).toContain('Tony Walteur')
+    // Roles only: the charter shows on a shared screen and ships in a public repo.
+    expect(html).toContain('Juridique Mantu')
+    expect(html).toContain('propriétaire de la solution')
     expect(USAGE_CHARTER_BLOCKS).toHaveLength(8)
     for (const block of USAGE_CHARTER_BLOCKS) {
       expect(html).toContain(block.title)
