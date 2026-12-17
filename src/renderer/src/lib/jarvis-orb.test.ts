@@ -8,6 +8,7 @@ import {
   JARVIS_CAMERA_Z,
   JARVIS_ELECTRON_COUNT,
   JARVIS_HOST_PX,
+  JARVIS_LOW_SPEC_MAX_DPR,
   JARVIS_MIN_DPR,
   JARVIS_ORB_COLOR,
   JARVIS_ORB_STATES,
@@ -255,5 +256,26 @@ describe('Jarvis animates in every state (round-7 QA) and pauses while the overl
     expect(coreClumped / N).toBeLessThan(0.05)
     expect(orb).toMatch(/onContextRestored/)
     expect(engine).toMatch(/pointSprite\.needsUpdate = true/)
+  })
+})
+
+describe('Jarvis backing resolution by device tier (004-US2-AS7)', () => {
+  it('004-US2-AS7: a low-end tier from main caps the backing DPR at 1.25 and widens the line step', () => {
+    const host = globalThis as { metisPerf?: unknown }
+    const before = host.metisPerf
+    host.metisPerf = { deviceTier: 'low-end' }
+    try {
+      expect(jarvisPixelRatio(2)).toBe(JARVIS_LOW_SPEC_MAX_DPR)
+      expect(jarvisPixelRatio(1)).toBe(1)
+      expect(jarvisLineStepForCount(100)).toBe(4)
+    } finally {
+      if (before === undefined) delete host.metisPerf
+      else host.metisPerf = before
+    }
+  })
+
+  it('004-US2-AS7: an explicit full-quality call keeps the 2x floor', () => {
+    expect(jarvisPixelRatio(1, false)).toBe(JARVIS_MIN_DPR)
+    expect(jarvisLineStepForCount(100, false)).toBe(2)
   })
 })

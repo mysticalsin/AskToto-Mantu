@@ -1,4 +1,7 @@
-export type FreshAsrEngine = 'parakeet' | 'whisper'
+import { COHERE_MIN_CORES, COHERE_MIN_RAM_GB } from './cohere-device-tier'
+import { adaptiveDeviceBudget, isUltraLowSpec, marketedRamGB } from './device-budget'
+
+export type FreshAsrEngine = 'parakeet' | 'whisper' | 'cohere'
 
 const GIB_BYTES = 1024 ** 3
 
@@ -42,10 +45,20 @@ export function hasHighMemoryWhisperImportHeadroom(totalMemoryBytes: unknown, fr
 }
 
 /**
- * Fresh-setup default. Parakeet is the live default at every RAM size: it is faster, more accurate and follows
- * language switches that Whisper cannot. Whisper is chosen only by the user, or by language coverage at start.
- * The memory argument is kept so callers and tests keep one signature.
+ * Fresh-setup default by hardware tier (LISTEN-FR-11). Parakeet is the default, but its recognizer alone
+ * measured 1.2-1.5 GB RSS on one thread, which is about all the free RAM on a 4 GB laptop. So:
+ * - ultra-low-end (2 cores or fewer, or 4 GB or less): Whisper, which runs as Whisper Base there;
+ * - low-end that Cohere's own floor admits (8 GB and 4 cores): Cohere Transcribe 2 Nano;
+ * - other low-end (for example 6 GB, or 3 cores): Whisper;
+ * - mid-range and high-end: Parakeet.
+ * An unknown reading never selects an engine by itself: a valid RAM or core reading that is already
+ * ultra-low is enough for Whisper, but Cohere needs both readings, and otherwise Parakeet stays.
  */
-export function preferredFreshAsrEngine(_totalMemoryBytes: unknown): FreshAsrEngine {
-  return 'parakeet'
+export function preferredFreshAsrEngine(totalMemoryBytes: unknown, cpuCount?: unknown): FreshAsrEngine {
+  const ramGB = typeof totalMemoryBytes === 'number' ? marketedRamGB(totalMemoryBytes) : 0
+  const cores = typeof cpuCount === 'number' && Number.isFinite(cpuCount) && cpuCount > 0 ? Math.floor(cpuCount) : 0
+  if (isUltraLowSpec(cores || NaN, ramGB)) return 'whisper'
+  if (!ramGB || !cores) return 'parakeet'
+  if (adaptiveDeviceBudget(cores, ramGB).tier !== 'low-end') return 'parakeet'
+  return ramGB >= COHERE_MIN_RAM_GB && cores >= COHERE_MIN_CORES ? 'cohere' : 'whisper'
 }

@@ -79,6 +79,16 @@ how it is moved, summoned by hotkey or tray, and kept out of screen captures, on
   re-enable a protection the user turned off.
 - **OVERLAY-FR-23**: The History shortcut and the tray History item MUST open History inside the overlay. They
   MUST NOT open a second window. History does not open before onboarding is done.
+- **OVERLAY-FR-24** (Windows): Main MUST pass the device tier (`ultra-low-end`, `low-end`, `mid-range`, `high-end`) to
+  the overlay renderer as `--metis-device-tier`, read as `window.metisPerf.deviceTier`. On other platforms it passes
+  none. A window that does not get it (coach, permission helper, island, dictation HUD, any non-Windows window) MUST
+  fall back to the `navigator` heuristic.
+- **OVERLAY-FR-25**: On low-end (Windows) and ultra-low-end (all platforms) devices the decorative orb MUST rest at no
+  more than 30 fps and run at no more than 60 fps while active; an unfocused orb rests at 15 fps when the tier is
+  ultra-low-end or the `navigator` heuristic says ultra-low (the bridged tier never lifts that verdict). Mid-range and
+  high-end cadence is unchanged, and the idle-orb kill switch still wins.
+- **OVERLAY-FR-26**: The visual quality tier MUST be `low` on low-end (Windows) and ultra-low-end (all platforms)
+  devices, whatever `navigator` reports.
 
 ## Acceptance criteria
 
@@ -103,6 +113,11 @@ how it is moved, summoned by hotkey or tray, and kept out of screen captures, on
 | OVERLAY-AC-17 | Overlay visible, layout Bar | User presses the show/hide shortcut twice | It hides, then reveals with the ask input focused | by hand |
 | OVERLAY-AC-18 | Top-center Hide or Island | User presses a move shortcut | The overlay does not move | by hand |
 | OVERLAY-AC-19 | Onboarding not done | History shortcut is pressed | History does not open | useGlobalHotkeys.test.ts |
+| OVERLAY-AC-20 | The overlay window is created | Main builds its web preferences | `--metis-device-tier=<tier>` is passed, and an unknown tier value is ignored by the renderer | test `src/main/boot-window-rendering.test.ts`, `src/shared/perf-onboarding-compositor.test.ts` |
+| OVERLAY-AC-21 | Low-end device, overlay idle | The orb redraws | At most 30 fps at rest and 60 fps while active; mid-range is unchanged | test `src/renderer/src/lib/decorative-frame-loop.test.ts` |
+| OVERLAY-AC-22 | Ultra-low-end device, overlay unfocused | The orb rests | It redraws at 15 fps | test `src/renderer/src/lib/decorative-frame-loop.test.ts` |
+| OVERLAY-AC-23 | Low-end or ultra-low-end device | The visual quality tier is resolved | It is `low` | test `src/renderer/src/lib/quality-tier.test.ts` |
+| OVERLAY-AC-24 | No device tier is bridged to the window | The orb or quality tier is resolved | The `navigator` heuristic decides | test `src/renderer/src/lib/quality-tier.test.ts` |
 
 ## Out of scope
 
@@ -112,6 +127,8 @@ how it is moved, summoned by hotkey or tray, and kept out of screen captures, on
 
 ## Open questions
 
+- The coach, permission helper, island and dictation HUD windows do not get the device tier yet, and `lazy-views`,
+  `liquid-island-morph` and the jarvis-orb pixel ratio still read the `navigator` heuristic directly (OVERLAY-FR-24).
 
 ## Changes
 
@@ -120,3 +137,4 @@ how it is moved, summoned by hotkey or tray, and kept out of screen captures, on
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |
 | 2026-11-12 | Decisions recorded; comment/doc gaps fixed | — |
+| 2026-12-16 | OVERLAY-FR-24..26: device tier reaches the renderer; orb cadence and `low` quality tier on low-end (Windows) and ultra-low-end (all platforms) | `004-low-end-windows-perf` |

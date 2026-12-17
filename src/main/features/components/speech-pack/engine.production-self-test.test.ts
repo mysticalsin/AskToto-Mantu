@@ -107,7 +107,11 @@ describe('speech-pack engine with the production self-test and the real fixture'
         res.end()
         return
       }
-      rangeHandler(body, key === 'encoder.int8.onnx' ? { cutFirstAt: 40_000, dropFirstAfter: cutDone } : {})(req, res, index)
+      rangeHandler(body, key === 'encoder.int8.onnx' ? { cutFirstAt: 40_000, dropFirstAfter: cutDone } : {})(
+        req,
+        res,
+        index
+      )
     })
     const c = component(server.base)
     const host = new AnsweringHost()
@@ -126,7 +130,9 @@ describe('speech-pack engine with the production self-test and the real fixture'
     server = await serve((req, res, index) => {
       const key = decodeURIComponent((req.url ?? '').replace(/^\/pin\//, ''))
       const body = contents[key]
-      const altered = key === 'joiner.int8.onnx' ? Buffer.concat([Buffer.from([1]), body.subarray(1)]) : body
+      // Flip the first byte: writing a fixed byte left the file unchanged whenever randomBytes had drawn that byte.
+      const altered =
+        key === 'joiner.int8.onnx' ? Buffer.concat([Buffer.from([(body[0] ?? 0) ^ 0xff]), body.subarray(1)]) : body
       rangeHandler(altered)(req, res, index)
     })
     const engine = engineFor(component(server.base), new AnsweringHost())

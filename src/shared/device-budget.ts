@@ -120,6 +120,10 @@ export interface LowResourceRuntimeProfile {
   chromiumRendererProcessLimit: number | null
   /** Disable GPU shader disk cache on constrained Windows laptops to avoid I/O & working-set spikes. */
   disableGpuShaderDiskCache: boolean
+  /** Idle release timer for the screen OCR utility process (ms). */
+  ocrHelperIdleMs: number
+  /** Pause background screen reading while the machine runs on battery power. */
+  pauseBackgroundOcrOnBattery: boolean
 }
 
 /**
@@ -154,7 +158,9 @@ export function computeLowResourceProfile(
       chromiumMediaCacheBytes: 16 * 1024 * 1024,
       chromiumRendererProcessLimit: isWin ? 2 : 3,
       // Keep GPU shader disk cache enabled on Windows so 2-core Intel UHD iGPUs never recompile shaders on every boot.
-      disableGpuShaderDiskCache: false
+      disableGpuShaderDiskCache: false,
+      ocrHelperIdleMs: 20_000,
+      pauseBackgroundOcrOnBattery: true
     }
   }
 
@@ -174,10 +180,13 @@ export function computeLowResourceProfile(
       liveSpoolMaxMinutes: 15,
       liveSpoolMaxSessions: 1,
       v8MaxOldSpaceMb: null,
-      chromiumDiskCacheBytes: null,
-      chromiumMediaCacheBytes: null,
+      // 004 scope: the low-end extras target weak Windows laptops only; other platforms match mid-range.
+      chromiumDiskCacheBytes: isWin ? 64 * 1024 * 1024 : null,
+      chromiumMediaCacheBytes: isWin ? 32 * 1024 * 1024 : null,
       chromiumRendererProcessLimit: null,
-      disableGpuShaderDiskCache: false
+      disableGpuShaderDiskCache: false,
+      ocrHelperIdleMs: isWin ? 20_000 : 120_000,
+      pauseBackgroundOcrOnBattery: isWin
     }
   }
 
@@ -199,7 +208,9 @@ export function computeLowResourceProfile(
     chromiumDiskCacheBytes: null,
     chromiumMediaCacheBytes: null,
     chromiumRendererProcessLimit: null,
-    disableGpuShaderDiskCache: false
+    disableGpuShaderDiskCache: false,
+    ocrHelperIdleMs: 120_000,
+    pauseBackgroundOcrOnBattery: false
   }
 }
 

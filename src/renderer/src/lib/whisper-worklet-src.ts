@@ -56,6 +56,9 @@ class WhisperWorklet extends AudioWorkletProcessor {
     this.agc = makeAgc() // lifts quiet speech before the floors and the VAD see it
     this.spool = options?.processorOptions?.spool === true ? new Float32Array(SPOOL_SAMPLES) : null
     this.spoolFill = 0
+    // Ultra-low-end devices skip the mid-utterance preview chunk: the final emit re-sends the whole turn,
+    // so the partial would double Whisper work on a 2-core machine (spec 004 FR-009).
+    this.skipPartials = options?.processorOptions?.skipPartials === true
     // The requested AudioContext rate is not guaranteed. Use the context's actual worklet rate and
     // reject a mismatched option rather than passing malformed PCM into the fixed 16 kHz pipeline.
     const requestedRate = options?.processorOptions?.sourceSampleRate
@@ -85,7 +88,7 @@ class WhisperWorklet extends AudioWorkletProcessor {
     if (!this.spool || n === 0) return
     this.spoolFill = 0
     const pcm = new Int16Array(n)
-    for (let i = 0; i < n; i++) { const v = this.spool[i]; pcm[i] = (v > 1 ? 1 : v < -1 ? -1 : v) * 32767 }
+    for (let i = 0; i < n; i++) { const v = this.spool[i]; pcm[i] = Math.max(-32768, Math.min(32767, Math.round((v > 1 ? 1 : v < -1 ? -1 : v) * 32767))) }
     this.port.postMessage({ type: 'spool', pcm, sampleRate: SAMPLE_RATE }, [pcm.buffer])
   }
   keepable(n) {
@@ -112,6 +115,7 @@ class WhisperWorklet extends AudioWorkletProcessor {
     return true
   }
   emitPartial() {
+    if (this.skipPartials) return
     if (this.partialSent || this.fill < PARTIAL_SAMPLES || this.fill < this.partialHold) return
     if (!this.keepable(this.fill)) {
       this.partialHold = this.fill + PARTIAL_RECHECK_SAMPLES

@@ -106,10 +106,29 @@ function linuxModel(): string {
   return readTextFile('/sys/class/dmi/id/product_name') || readTextFile('/sys/class/dmi/id/board_name')
 }
 
+/** Hardware serial and model cannot change while the process lives, and each read spawns PowerShell (Windows) or
+ *  ioreg/sysctl (macOS) synchronously on the main thread, so the facts are read once per platform (FR-012). */
+const hardwareIdentityCache = new Map<NodeJS.Platform, { serial: string; model: string }>()
+
+/** Test-only: forget the memoized hardware facts so a test can supply fresh mocks. */
+export function __resetHardwareIdentityCacheForTests(): void {
+  hardwareIdentityCache.clear()
+}
+
 export function readHardwareIdentity(platform: NodeJS.Platform = process.platform): {
   serial: string
   model: string
 } {
+  const cached = hardwareIdentityCache.get(platform)
+  if (cached) return { ...cached }
+  const identity = readHardwareIdentityUncached(platform)
+  // Only a usable serial is final. A failed or timed-out read (busy boot on a weak laptop) is retried on the next
+  // call, as before, so one slow spawn cannot pin the install-id fallback for the whole session.
+  if (isUsableSerial(identity.serial)) hardwareIdentityCache.set(platform, identity)
+  return { ...identity }
+}
+
+function readHardwareIdentityUncached(platform: NodeJS.Platform): { serial: string; model: string } {
   try {
     if (platform === 'darwin') return { serial: macSerial(), model: macModel() }
     if (platform === 'win32') return { serial: winSerial(), model: winModel() }

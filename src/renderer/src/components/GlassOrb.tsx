@@ -9,7 +9,7 @@ import {
   shouldAnimateOrb,
   type OrbMood
 } from '../lib/bar-pill-orb'
-import { createFrameLoop, isUltraLowSpecOrbHardware, orbFrameBudget } from '../lib/decorative-frame-loop'
+import { createFrameLoop, isUltraLowVisuals, orbFrameBudget } from '../lib/decorative-frame-loop'
 import { createGlassOrbWebGL2, parseCssColorToRgb, type GlassOrbShaderPalette } from '../lib/glass-orb-shader'
 import { currentDevicePixelRatio, orbBackingDpr, sizeOrbCanvas, subscribeDevicePixelRatio } from '../lib/orb-backing'
 import { PACKAGE_REDUCED_POSE_T } from '../lib/orb-first-frame'
@@ -247,7 +247,7 @@ export function GlassOrb({
     const minDpr = BAR_PILL_BACKING_DPR
     let dpr = orbBackingDpr(currentDevicePixelRatio(), minDpr)
     sizeOrbCanvas(canvas, sizePx, dpr)
-    let webgl = use2dFallback || isUltraLowSpecOrbHardware() ? null : createGlassOrbWebGL2(canvas)
+    let webgl = use2dFallback || isUltraLowVisuals() ? null : createGlassOrbWebGL2(canvas)
     let ctx = webgl ? null : canvas.getContext('2d')
     if (!webgl && !ctx) {
       // Canvas locked to WebGL2 after shader compile/link failure: remount a fresh 2D canvas.

@@ -2,7 +2,14 @@ import { describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { reapBootSidecars, readRegistryRecords, testOnly, type ProcessIdentity, type ReaperAdapters } from './reaper'
+import {
+  reapBootSidecars,
+  readRegistryRecords,
+  runBootSidecarReaper,
+  testOnly,
+  type ProcessIdentity,
+  type ReaperAdapters
+} from './reaper'
 import { argsFingerprint, type SidecarRecord } from './registry'
 
 const USER_DATA = '/profile'
@@ -510,5 +517,57 @@ describe('QA-2121 registry growth', () => {
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+  })
+})
+
+describe('boot reaper entry point orders cheap checks before process identity (FR-013)', () => {
+  function deps(opts: { llama: string | null; records: SidecarRecord[]; platform?: NodeJS.Platform }) {
+    return {
+      llamaRealpath: vi.fn(() => opts.llama),
+      readRegistryRecords: vi.fn(() => opts.records),
+      processInfo: vi.fn(async () => MAIN as ProcessIdentity | null),
+      reap: vi.fn(async () => {}),
+      platform: opts.platform ?? ('win32' as NodeJS.Platform)
+    }
+  }
+
+  it('004-US1-AS2: no llama runtime -> the process-identity function is never called', async () => {
+    const d = deps({ llama: null, records: [spawned()] })
+    await runBootSidecarReaper(USER_DATA, d)
+    expect(d.processInfo).not.toHaveBeenCalled()
+    expect(d.reap).not.toHaveBeenCalled()
+  })
+
+  it('004-US1-AS2: Windows, runtime but no registry records -> the process-identity function is never called', async () => {
+    const d = deps({ llama: LLAMA, records: [] })
+    await runBootSidecarReaper(USER_DATA, d)
+    expect(d.processInfo).not.toHaveBeenCalled()
+    expect(d.reap).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    'darwin',
+    'linux'
+  ] as const)('004-US1-AS3: %s, runtime but no registry records -> still reaps, so legacy ppid-1 orphans are found', async (platform) => {
+    const d = deps({ llama: LLAMA, records: [], platform })
+    await runBootSidecarReaper(USER_DATA, d)
+    expect(d.processInfo).toHaveBeenCalledWith(process.pid)
+    expect(d.reap).toHaveBeenCalledWith(expect.objectContaining({ currentMain: MAIN, llamaServerRealpath: LLAMA }))
+  })
+
+  it('004-US1-AS3: runtime and records -> identity is read and reaping proceeds as before', async () => {
+    const d = deps({ llama: LLAMA, records: [spawned()] })
+    await runBootSidecarReaper(USER_DATA, d)
+    expect(d.processInfo).toHaveBeenCalledWith(process.pid)
+    expect(d.reap).toHaveBeenCalledWith(
+      expect.objectContaining({ userData: USER_DATA, currentMain: MAIN, llamaServerRealpath: LLAMA })
+    )
+  })
+
+  it('keeps the warning path: a failing identity lookup does not throw and nothing is reaped', async () => {
+    const d = deps({ llama: LLAMA, records: [spawned()] })
+    d.processInfo.mockRejectedValueOnce(new Error('boom'))
+    await expect(runBootSidecarReaper(USER_DATA, d)).resolves.toBeUndefined()
+    expect(d.reap).not.toHaveBeenCalled()
   })
 })
