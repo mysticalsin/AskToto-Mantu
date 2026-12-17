@@ -55,9 +55,14 @@ and dictation into other apps.
 
 **Speech recognition**
 
-- **LISTEN-FR-11**: On-device engines MUST be Parakeet (sherpa-onnx), Whisper, and Apple Speech (macOS only, opt-in). A
-  fresh profile MUST default to Parakeet at 8 GiB RAM or less (or unknown RAM) and Whisper above; an existing choice is
-  kept.
+- **LISTEN-FR-11**: On-device engines MUST be Parakeet (sherpa-onnx), Whisper, Cohere Transcribe 2 (sherpa-onnx), and
+  Apple Speech (macOS only, opt-in). A fresh profile MUST default by hardware tier: ultra-low-end (2 cores or fewer, or
+  4 GB RAM or less) Whisper, which runs as Whisper Base there; low-end (4 cores or fewer, or 8 GB or less) Cohere when
+  the device meets Cohere's own floor (8 GB and 4 cores), otherwise Whisper; mid-range and high-end Parakeet. A single
+  unknown reading never selects an engine by itself: a valid RAM or core reading that is already ultra-low selects
+  Whisper, Cohere needs both readings, and otherwise Parakeet stays. An existing, explicit, managed or locked choice is
+  kept. The hardware default's model is downloaded at first launch by post-install provisioning; a meeting started
+  before it finishes waits for it with visible progress, as for a user who picked Cohere.
 - **LISTEN-FR-12**: The packaged live Whisper model MUST be named accurately (Whisper base); the larger Whisper model
   applies to imports only and MUST never be presented as the live model.
 - **LISTEN-FR-13**: Language MUST be auto-detected unless pinned; a first pin and a later switch each need the same
@@ -112,6 +117,16 @@ and dictation into other apps.
   checked, the bar shows "Downloading AI models…" with the real percent (no percent until bytes are known), then
   "Checking AI models…"; nothing once ready, off, blocked or not a lean install.
 
+**Audio fidelity on weak hardware**
+
+- **LISTEN-FR-28**: The realtime resampler MUST band-limit with a windowed-sinc filter for every supported rate (8 to
+  192 kHz), keep exact duration (one second in, one second out), allocate nothing per write and stay self-contained
+  (its source is stringified into worklets).
+- **LISTEN-FR-29**: Float32 to PCM16 conversion (capture worklet and spooling) MUST round to the nearest integer and
+  clamp to the Int16 range.
+- **LISTEN-FR-30**: On ultra-low-end devices the capture worklet MUST skip partial windows, so only the end-of-turn
+  chunk is transcribed. Other tiers keep partial captions.
+
 **Live transcript view**
 
 - **LISTEN-FR-31**: The live transcript (Copilot panel and right-edge Reader) MUST show one paragraph per speaker turn:
@@ -127,7 +142,7 @@ and dictation into other apps.
 |---|---|---|---|---|
 | LISTEN-AC-1 | User is signed out | A Start request reaches main | Nothing changes state and a `not-authenticated` start audit is recorded | test `src/main/listening-state-ipc.test.ts` |
 | LISTEN-AC-2 | A Stop is draining | User clicks Start | The app says to wait; no new start and no second Stop | test `src/renderer/src/lib/listen-toggle.test.ts` |
-| LISTEN-AC-3 | Fresh profile, 8 GiB RAM or unknown RAM | Settings are created | Engine is Parakeet; above 8 GiB it is Whisper | test `src/shared/asr-hardware-preference.test.ts` |
+| LISTEN-AC-3 | Fresh profile | Settings are created | Engine follows the hardware tier: ultra-low-end (2 cores or fewer, or 4 GB or less) Whisper; low-end meeting Cohere's floor (8 GB and 4 cores) Cohere; other low-end Whisper; mid, high or unknown Parakeet | test `src/shared/asr-hardware-preference.test.ts` |
 | LISTEN-AC-4 | Source "both", system audio fails | Listen starts | Listening continues on the microphone with a note naming the missing side | by hand |
 | LISTEN-AC-5 | macOS, Screen Recording denied, source "system" | Listen starts | Message says to grant Screen Recording; on Windows it names the default output device instead | test `src/renderer/src/lib/listen-notes.test.ts` |
 | LISTEN-AC-6 | Broker cloud speech healthy, online | User starts Listen | Consent dialog shows service and tracks; nothing captured until "Allow and start" | test `src/renderer/src/lib/cloud-speech-consent.test.ts` |
@@ -144,6 +159,12 @@ and dictation into other apps.
 | LISTEN-AC-18 | Listening, Pause pressed for over 20 s | User resumes | No false "not hearing the other side" note appears during the pause | by hand |
 | LISTEN-AC-19 | Lean install, backup downloading 335 of 670 MB | The bar renders | It shows "Downloading AI models…" and 50% | test `src/renderer/src/lib/model-download-status.test.ts` |
 | LISTEN-AC-20 | Backup verifying, ready, off or not applicable | The bar renders | "Checking AI models…" while verifying, nothing otherwise | test `src/renderer/src/lib/model-download-status.test.ts` |
+| LISTEN-AC-21 | A 44.1 or 48 kHz capture | It is resampled to 16 kHz | Tones up to 6 kHz pass within 1 dB; tones at 9 kHz and above are down at least 40 dB | test `src/renderer/src/lib/pcm-format.test.ts` |
+| LISTEN-AC-22 | An 8 kHz capture | It is upsampled to 16 kHz | Images above 4 kHz are down at least 30 dB | test `src/renderer/src/lib/pcm-format.test.ts` |
+| LISTEN-AC-23 | Any rate from 8 to 192 kHz, 128-sample writes | One second of audio streams in | Exactly one second comes out; invalid input writes nothing; the class source is self-contained | test `src/renderer/src/lib/pcm-format.test.ts` |
+| LISTEN-AC-24 | A Float32 sample | It is converted to PCM16 | It is rounded to nearest and clamped | test `src/renderer/src/lib/pcm-format.test.ts`, `src/renderer/src/lib/whisper-worklet-src.test.ts` |
+| LISTEN-AC-25 | Ultra-low-end device, meeting running | The capture worklet fills windows | No partial window is posted; the final audio is delivered whole | test `src/renderer/src/lib/whisper-worklet-src.test.ts` |
+| LISTEN-AC-26 | Any other tier | The capture worklet fills windows | Partial windows are posted as before | test `src/renderer/src/lib/whisper-worklet-src.test.ts` |
 | LISTEN-AC-27 | Same speaker finishes three lines within 8 s, then a partial starts | The live transcript renders | One paragraph with the three lines joined by spaces and the partial dimmed at its end; a speaker or name change, a pause over 8 s or text over 360 characters starts a new paragraph | test `src/renderer/src/lib/transcript-paragraphs.test.ts`, `src/renderer/src/components/right-edge/RightEdgeReader.paragraphs.test.tsx` |
 | LISTEN-AC-28 | A line is added to an existing paragraph | The Copilot transcript re-renders | The paragraph keeps one row and its key; unchanged paragraphs keep their props | test `src/renderer/src/components/SpeakerNameChoices.memo.test.tsx` |
 | LISTEN-AC-29 | The Copilot transcript is scrolled more than 24 px above the end | New text arrives | The scroll position is left alone; within 24 px of the end it follows | test `src/renderer/src/lib/transcript-paragraphs.test.ts` (end check) |
@@ -168,3 +189,4 @@ and dictation into other apps.
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Decisions recorded; comment/doc gaps fixed | — |
 | 2026-11-28 | Spoken replies are removed; an answer stays on screen | — |
+| 2026-12-16 | LISTEN-FR-28..30: band-limited resampler, PCM16 rounding, no partial windows on ultra-low-end | `004-low-end-windows-perf` |

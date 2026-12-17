@@ -104,6 +104,21 @@ describe('bootWindowOptions (M2-0516)', () => {
     }
   })
 
+  it('004-US2-AS1: appends the device tier argument after any kill switch, in every variant', () => {
+    const shipped = { isPackaged: true, flag: undefined }
+    expect(bootWindowOptions('shipped', shipped, undefined, undefined, 'low-end').webPreferences).toEqual({
+      additionalArguments: ['--metis-device-tier=low-end']
+    })
+    expect(bootWindowOptions('spellcheck-off', shipped, '1', undefined, 'ultra-low-end').webPreferences).toEqual({
+      spellcheck: false,
+      additionalArguments: [IDLE_ORB_OFF_ARG, '--metis-device-tier=ultra-low-end']
+    })
+    expect(bootWindowOptions('shipped', shipped, undefined, undefined, undefined)).toEqual({
+      window: {},
+      webPreferences: {}
+    })
+  })
+
   it('adds the idle-orb kill switch argument only for the exact value 1', () => {
     const shipped = { isPackaged: true, flag: undefined }
     expect(bootWindowOptions('shipped', shipped, '1').webPreferences).toEqual({

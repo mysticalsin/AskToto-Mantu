@@ -83,6 +83,10 @@
     inset 0 -1px 0 rgba(255, 255, 255, 0.06),
     0 8px 28px rgba(58, 11, 107, 0.22);
 }
+/* The low tier has no backdrop blur (004 FR-016): a dense fill keeps light text legible over a bright video frame. */
+:root[data-quality-tier="low"] .onboard-glass {
+  background: var(--glass-fill);
+}
 .onboard-glass-chip {
   display: inline-flex;
   align-items: center;
@@ -673,10 +677,10 @@ button.onboard-cta {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
-.onboard-tour-slot input:not([type='checkbox']) {
+.onboard-tour-slot input:not([type="checkbox"]) {
   background-color: transparent;
 }
-.onboard-coach [data-testid='coach-edge-preview'] {
+.onboard-coach [data-testid="coach-edge-preview"] {
   position: relative;
   z-index: 1;
   height: 96px;

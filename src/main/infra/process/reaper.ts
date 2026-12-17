@@ -345,12 +345,38 @@ export function readRegistryRecords(runDir: string): SidecarRecord[] {
   return records
 }
 
-export async function runBootSidecarReaper(userData = app.getPath('userData')): Promise<void> {
+/** Dependencies of the boot reaper entry point; production defaults, injectable for tests. */
+export interface BootReaperDeps {
+  readonly llamaRealpath: () => string | null
+  readonly readRegistryRecords: (runDir: string) => SidecarRecord[]
+  readonly processInfo: (pid: number) => Promise<ProcessIdentity | null>
+  readonly reap: (options: ReaperOptions) => Promise<void>
+  readonly platform: NodeJS.Platform
+}
+
+export async function runBootSidecarReaper(
+  userData = app.getPath('userData'),
+  deps: Partial<BootReaperDeps> = {}
+): Promise<void> {
+  const d: BootReaperDeps = {
+    llamaRealpath: productionLlamaRealpath,
+    readRegistryRecords,
+    processInfo: getProductionProcessInfo,
+    reap: reapBootSidecars,
+    platform: process.platform,
+    ...deps
+  }
   try {
-    const currentMain = await getProductionProcessInfo(process.pid)
-    const llama = productionLlamaRealpath()
-    if (!currentMain || !llama) return
-    await reapBootSidecars({
+    // Cheap checks first: the process-identity query is a PowerShell spawn with a C# compile on Windows (FR-013).
+    const llama = d.llamaRealpath()
+    if (!llama) return
+    // An empty registry leaves only the legacy-orphan scan, which matches llama-server processes reparented to
+    // ppid 1. Windows never reparents and never issues pid 1 (pids are multiples of 4), so there it finds nothing;
+    // macOS and Linux still need it after an upgrade from a build without the registry.
+    if (d.platform === 'win32' && d.readRegistryRecords(join(userData, 'run')).length === 0) return
+    const currentMain = await d.processInfo(process.pid)
+    if (!currentMain) return
+    await d.reap({
       userData,
       currentMain,
       llamaServerRealpath: llama,

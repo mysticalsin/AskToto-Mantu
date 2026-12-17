@@ -1,3 +1,5 @@
+import { isLowDeviceTier, readBridgedDeviceTier, type DeviceTier } from '@shared/perf-onboarding-compositor'
+
 /**
  * Hardware-adaptive visual quality tier for renderer surfaces.
  *
@@ -13,9 +15,12 @@ export interface QualityTierInput {
   hardwareConcurrency?: number
   deviceMemory?: number
   devicePixelRatio?: number
+  /** Main's device tier (FR-002). Defaults to `window.metisPerf.deviceTier`; low-end and ultra-low-end are `low`. */
+  deviceTier?: DeviceTier
 }
 
 export function resolveVisualQualityTier(input?: QualityTierInput): VisualQualityTier {
+  if (isLowDeviceTier(input?.deviceTier ?? readBridgedDeviceTier())) return 'low'
   const nav =
     input ??
     (typeof navigator !== 'undefined'
