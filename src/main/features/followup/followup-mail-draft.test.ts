@@ -9,6 +9,8 @@ import {
 const HOUR = 3_600_000
 const NOW = 1_800_000_000_000
 const DIR = '/ud/mail-drafts'
+// The code joins paths with node:path, which uses backslashes on Windows; the fake disk keys are always POSIX.
+const posix = (p: string): string => p.replace(/\\/g, '/')
 
 function decodeEml(eml: string): { headers: Record<string, string>; subject: string; body: string } {
   const [head, ...rest] = eml.split('\r\n\r\n')
@@ -36,7 +38,7 @@ function makeDeps(over: Partial<FollowupMailDeps> = {}) {
     draftsDir: DIR,
     now: () => NOW,
     openEml: async (p) => {
-      opened.push(p)
+      opened.push(posix(p))
       return true
     },
     openExternal: async (u) => {
@@ -50,12 +52,12 @@ function makeDeps(over: Partial<FollowupMailDeps> = {}) {
         dirModes.push(o?.mode)
       },
       writeFile: async (p, data, o) => {
-        files.set(p, { data, mode: o?.mode, mtimeMs: NOW })
+        files.set(posix(p), { data, mode: o?.mode, mtimeMs: NOW })
       },
       readdir: async () => [...files.keys()].map((p) => p.slice(DIR.length + 1)),
-      stat: async (p) => ({ mtimeMs: files.get(p)?.mtimeMs ?? NOW }),
+      stat: async (p) => ({ mtimeMs: files.get(posix(p))?.mtimeMs ?? NOW }),
       rm: async (p) => {
-        files.delete(p)
+        files.delete(posix(p))
       }
     },
     ...over
@@ -134,17 +136,29 @@ describe('openFollowupMailDraft', () => {
   })
 
   it('never says Truncated and never cuts the text', async () => {
-    const text = 'word '.repeat(2000)
     const outputs: string[] = []
+    // Past the 32000-char darwin mailto limit (and the win32 one): the whole text goes to the clipboard.
+    const huge = 'word '.repeat(7000)
     for (const platform of ['darwin', 'win32'] as const) {
       const t = makeDeps({ platform, openEml: async () => false })
-      await openFollowupMailDraft({ subject: 'S', body: text }, t.deps)
+      await openFollowupMailDraft({ subject: 'S', body: huge }, t.deps)
       outputs.push(...t.urls.map((u) => decodeURIComponent(u)), ...t.clip)
-      expect(t.clip[0]).toBe(text)
+      expect(t.clip).toEqual([huge])
     }
-    const t = makeDeps()
-    await openFollowupMailDraft({ subject: 'S', body: text }, t.deps)
-    outputs.push(...[...t.files.values()].map((f) => f.data))
+    // Fits the darwin mailto when Outlook does not open it: the whole text is in the URL.
+    const text = 'word '.repeat(2000)
+    const mail = makeDeps({ openEml: async () => false })
+    await openFollowupMailDraft({ subject: 'S', body: text }, mail.deps)
+    expect(mail.urls[0]).toContain(encodeURIComponent(text))
+    expect(mail.clip).toEqual([])
+    outputs.push(...mail.urls.map((u) => decodeURIComponent(u)))
+    // Outlook path: the .eml carries the whole text.
+    const outlook = makeDeps()
+    await openFollowupMailDraft({ subject: 'S', body: text }, outlook.deps)
+    const drafts = [...outlook.files.values()].map((f) => f.data)
+    expect(drafts).toHaveLength(1)
+    expect(decodeEml(drafts[0]).body).toBe(text.replace(/\n/g, '\r\n'))
+    outputs.push(...drafts)
     for (const o of outputs) expect(o).not.toContain('Truncated')
   })
 })
