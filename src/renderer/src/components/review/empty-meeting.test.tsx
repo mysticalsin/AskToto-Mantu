@@ -82,7 +82,8 @@ describe('Empty meeting (PE-8)', () => {
     expect(saved).not.toContain('<button')
     expect(saved).toContain('role="status"')
     expect(saved).toContain(`title="${SAVED_TITLE}"`)
-    expect(saved).toContain('Saved')
+    // The visible label, not the title attribute (which also contains the word).
+    expect(saved).toContain('Saved</span>')
     expect(SAVED_TITLE).toBe('Saved automatically to your meetings folder.')
   })
 
