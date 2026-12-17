@@ -4,9 +4,10 @@ Cloudflare is the one provider Métis reaches through infrastructure **you** dep
 calling a vendor directly. This document explains why, what an operator has to stand up, and what a user
 then types into Settings.
 
-The deploy runbook itself — commands, secrets, rotation, revocation — is
-[`cloudflare-proxy/README.md`](../cloudflare-proxy/README.md). This is the picture that runbook sits
-inside.
+The deploy runbook itself (commands, secrets, rotation, revocation) is `cloudflare-proxy/README.md`.
+That folder is no longer in this repository; it lives in the Azure DevOps repo `metis` under
+`resources/metis/cloudflare-proxy/` (the Operator side is in [operator setup](runbooks/operator-setup.md#0-where-the-source-lives)).
+This is the picture that runbook sits inside.
 
 Portal-hosted keys (licensed seat → `metis-operator` vault → Workers AI / AI Gateway, no seat-local
 key) are a different plane: [`docs/design/METIS-CF-LLM-GATEWAY.md`](design/METIS-CF-LLM-GATEWAY.md).
@@ -53,7 +54,7 @@ The two credentials are independent, which is the property that makes this worth
 
 ## What the operator stands up
 
-Four steps, in full in [`cloudflare-proxy/README.md`](../cloudflare-proxy/README.md):
+Four steps, in full in `cloudflare-proxy/README.md` (Azure DevOps repo `metis`, `resources/metis/cloudflare-proxy/`):
 
 1. Create a Cloudflare API token scoped to one account, permitted to run AI models and nothing else.
 2. `wrangler secret put` three values into the Worker: `CLOUDFLARE_API_TOKEN`, `CF_ACCOUNT_ID`, and a
@@ -253,7 +254,7 @@ status chosen for what the reader can act on:
 ## Rotation and revocation
 
 Both are one command and are covered step by step in
-[`cloudflare-proxy/README.md`](../cloudflare-proxy/README.md):
+`cloudflare-proxy/README.md` (same Azure DevOps location):
 
 - **Rotating the Cloudflare token** changes nothing on any user's machine. Create the new token, put it,
   verify, *then* delete the old one.
