@@ -99,6 +99,14 @@ live and how they are protected, what IT can enforce, and which network hosts th
   Azure `pipelines/mac-installer.yml` default) MUST check its signing and notarization secrets before building, sign
   through electron-builder (never ad hoc), and fail unless Gatekeeper accepts each app (`verify-signing.mjs
   --require-notarized`). Every other lean mac build stays ad hoc.
+- **PLATFORM-FR-25**: The hardware identity (serial, model) MUST be read once per process and a usable serial reused. A
+  failed or empty read MUST be retried on the next call. (Windows: no repeat PowerShell spawns.)
+- **PLATFORM-FR-26**: The boot sidecar reaper MUST check the llama runtime path and the run registry before it queries
+  process identity, and MUST skip the query when either is missing.
+- **PLATFORM-FR-27** (Windows): Low-end devices MUST get the Chromium disk-cache (64 MB) and media-cache (32 MB) caps
+  with no V8 heap cap; low-end on other platforms gets no cap. Ultra-low-end settings are unchanged on all platforms.
+- **PLATFORM-FR-28**: CI MUST build the Rust ontology engine on Linux, Windows and macOS, and the existing ontology and
+  hindsight tests MUST check it against the JS fallback when the binary exists. Releases still ship the JS fallback.
 
 ## Acceptance criteria
 
@@ -131,6 +139,13 @@ live and how they are protected, what IT can enforce, and which network hosts th
 | PLATFORM-AC-24 | `lean-release.mjs mac <arch> --developer-id` | The plan is built | The secrets check runs first, electron-builder signs with the `CSC_LINK` identity (no ad-hoc, no `mac.identity=null`), and `verify-signing --require-notarized` runs before the installers move; a plain build keeps ad hoc; a missing secret fails the gate | tests `scripts/lib/lean-release-plan.test.ts`, `scripts/check-release-secrets.test.ts` |
 
 | PLATFORM-AC-25 | A Windows installer pipeline run succeeds | Its `windows` artifact is opened | It holds the signed per-user `Metis-Setup-<version>.exe` and the MSI | by hand |
+| PLATFORM-AC-26 | Hardware identity was read once in this process | Licence status, activation or Operator ingest asks again | No new process is spawned and the same identity returns | test `src/main/license/device.test.ts` |
+| PLATFORM-AC-27 | The first identity read failed or timed out | The identity is asked for again | The read is retried | test `src/main/license/device.test.ts` |
+| PLATFORM-AC-28 | No llama runtime is installed, or no sidecar record exists | The app boots | The reaper returns without a process-identity query | test `src/main/infra/process/reaper.test.ts` |
+| PLATFORM-AC-29 | The runtime and a sidecar record both exist | The app boots | The reaper reaps as before | test `src/main/infra/process/reaper.test.ts` |
+| PLATFORM-AC-30 | A low-end device | Chromium switches are built | Disk cache is 64 MB, media cache 32 MB, and no V8 heap cap is set | test `src/shared/device-budget.test.ts`, `src/main/low-spec-switches.test.ts` |
+| PLATFORM-AC-31 | The ontology engine binary exists in CI | The ontology and hindsight tests run | Their results match the JS fallback on the shared fixtures | test `src/main/brain/ontology-engine.test.ts`, `src/main/brain/hindsight-memory.test.ts` |
+| PLATFORM-AC-32 | The engine was built once | Any Rust source file under the engine's `src/` changes | The build cache misses and the engine is rebuilt | test `scripts/build-ontology-engine.test.ts` |
 
 ## Out of scope
 
@@ -145,6 +160,8 @@ live and how they are protected, what IT can enforce, and which network hosts th
 - Windows 10 1809 is an assumed floor (`platform-support.ts`), not checked on older Windows 10 builds.
 - `docs/ENTERPRISE-DEPLOY-WINDOWS.md` asks to verify installer lifecycle, rollback and profile preservation on real
   hardware; no automated check covers the installed NSIS/MSI/APPX/dmg behaviour (PLATFORM-FR-22).
+- The ontology engine child process should exit after 5 minutes without a request and restart on demand (004 FR-006).
+  Deferred until a release packages the engine; today no shipped app runs it (PLATFORM-FR-28).
 
 ## Changes
 
@@ -155,3 +172,4 @@ live and how they are protected, what IT can enforce, and which network hosts th
 | 2026-11-12 | Decisions recorded; comment/doc gaps fixed | — |
 | 2026-12-09 | PLATFORM-FR-24: Developer ID signing and notarization for the Azure mac-installer lean build | — |
 | 2026-12-09 | PLATFORM-FR-22: macOS pkg dropped until a Developer ID Installer certificate exists | — |
+| 2026-12-16 | PLATFORM-FR-25..28: identity read once, cheaper boot reaper, low-end cache caps (Windows), CI builds the Rust ontology engine | `004-low-end-windows-perf` |

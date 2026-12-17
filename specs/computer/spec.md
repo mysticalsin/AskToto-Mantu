@@ -64,6 +64,11 @@ voice and typed commands, desktop tasks and assistants.
   captures, and a frame from before that MUST NOT be sent.
 - **COMPUTER-FR-22**: Screen text recognition MUST use macOS Vision via the helper (macOS); on Windows it is unavailable
   and treated as "no OCR", never empty text.
+- **COMPUTER-FR-23**: Background screen reading MUST pause on battery power on low-end (Windows) and ultra-low-end
+  (all platforms) devices. An unknown battery state counts as mains power. Mid-range and high-end, and low-end
+  macOS, are not paused by this rule.
+- **COMPUTER-FR-24**: The OCR helper process MUST exit after 20 s idle on low-end (Windows) and ultra-low-end (all
+  platforms) devices, and after 120 s otherwise.
 
 ## Acceptance criteria
 
@@ -83,6 +88,10 @@ voice and typed commands, desktop tasks and assistants.
 | COMPUTER-AC-17 | Background reader off | A background capture is requested | Refused, no frame | test `resources/metis/src/main/features/screen-observation/screen-observation.test.ts` |
 | COMPUTER-AC-18 | A captured frame | A revocation (e.g. lock) happens before send | Frame is refused | test `resources/metis/src/main/features/screen-observation/screen-observation.test.ts` |
 | COMPUTER-AC-19 | Windows host | OCR is requested | Unavailable, extract never called | test `resources/metis/src/main/features/screen-ocr/engine.win32.test.ts` |
+| COMPUTER-AC-20 | Low-end or ultra-low-end device on battery | The background reader's gates are checked | It reports battery saver and pauses | test `src/main/features/screen-ocr/reader-gates.test.ts` |
+| COMPUTER-AC-21 | Mid-range or high-end device on battery, or battery state unknown | The gates are checked | Reading is not paused | test `src/main/features/screen-ocr/reader-gates.test.ts` |
+| COMPUTER-AC-22 | Low-end or ultra-low-end device | No screen frame has been read for 20 s | The OCR helper process exits | test `src/main/infra/process/ocr-frame-idle-tier.test.ts` |
+| COMPUTER-AC-23 | Mid-range or high-end device | No screen frame has been read for 20 s | The helper stays; it exits at 120 s | test `src/main/infra/process/ocr-frame-idle-tier.test.ts` |
 
 ## Out of scope
 
@@ -103,3 +112,4 @@ voice and typed commands, desktop tasks and assistants.
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Decisions recorded; comment/doc gaps fixed | — |
 | 2026-11-28 | Removed computer control, the task browser and screen marks | — |
+| 2026-12-16 | COMPUTER-FR-23..24: battery pause and 20 s OCR helper idle exit on low-end (Windows) and ultra-low-end (all platforms) devices | `004-low-end-windows-perf` |

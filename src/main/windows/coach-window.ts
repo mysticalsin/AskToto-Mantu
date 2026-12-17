@@ -7,6 +7,7 @@ import { windowPolicy } from '@shared/window-layering'
 import { devToolsEnabled } from '../dev-env'
 import { installLinkPolicy } from '../features/links/install-link-policy'
 import { pinWindowOnAllWorkspaces } from '../overlay-workspace-pinning'
+import { rendererDeviceTierArgs } from '../renderer-device-tier'
 
 export interface CoachWindowOptions {
   bounds: { x: number; y: number; width: number; height: number }
@@ -17,6 +18,7 @@ export interface CoachWindowOptions {
 }
 
 export function createCoachWindow(opts: CoachWindowOptions): BrowserWindow {
+  const deviceTierArgs = rendererDeviceTierArgs()
   const coachWin = new BrowserWindow({
     ...opts.bounds,
     title: 'Métis Coach',
@@ -42,7 +44,9 @@ export function createCoachWindow(opts: CoachWindowOptions): BrowserWindow {
       contextIsolation: true,
       nodeIntegration: false,
       devTools: devToolsEnabled(),
-      webSecurity: true
+      webSecurity: true,
+      // 004 FR-002: the coach renderer reads the tier main computed (Windows only; no key elsewhere).
+      ...(deviceTierArgs.length > 0 ? { additionalArguments: deviceTierArgs } : {})
     }
   })
   const level = windowPolicy('coach').alwaysOnTop

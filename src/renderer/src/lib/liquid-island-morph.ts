@@ -12,7 +12,8 @@
  */
 
 import type { PeekView } from '../components/peek/peek-model'
-import { isUltraLowSpecOrbHardware } from './decorative-frame-loop'
+import type { DeviceTier } from '@shared/perf-onboarding-compositor'
+import { isLowVisuals, isUltraLowVisuals } from './decorative-frame-loop'
 import { subscribeOverlayHidden } from './orb-motion'
 
 export type LiquidIslandTone = 'brand' | 'live' | 'working' | 'warn' | 'quiet'
@@ -76,6 +77,14 @@ export function evalLiquidSplit(phase: number): number {
   return 0
 }
 
+/** Resting-idle repaint gap (004 FR-015): ~15 fps on ultra-low, ~30 fps on low-end, uncapped (0) otherwise. */
+export function liquidRestingIdleFrameMs(
+  deviceTier?: DeviceTier,
+  nav?: { hardwareConcurrency?: number; deviceMemory?: number }
+): number {
+  if (isUltraLowVisuals(deviceTier, nav)) return 66
+  return isLowVisuals(deviceTier, nav) ? 33 : 0
+}
 /** Map live Métis PeekView state onto label, Métis colour tone, equalizer energy, and satellite badge. */
 export function resolveLiquidIslandState(view: PeekView, stealth: boolean): LiquidIslandVisualState {
   const badge = view.pendingConfirms > 0 ? (view.pendingConfirms > 9 ? '9+' : String(view.pendingConfirms)) : null
@@ -389,8 +398,7 @@ export function createLiquidIslandRenderer(
   let curSplit = evalLiquidSplit(phase)
   let lastMs = typeof performance !== 'undefined' ? performance.now() : Date.now()
   let lastPaintMs = Number.NEGATIVE_INFINITY
-  const lowSpecHardware = isUltraLowSpecOrbHardware()
-  const LOW_SPEC_IDLE_FRAME_MS = 66 // ~15 fps throttle when resting idle on <= 2 cores or <= 4 GB RAM
+  const restingIdleFrameMs = liquidRestingIdleFrameMs()
   let width = 432
   let height = 68
   let lastDpr = Math.min(window.devicePixelRatio || 1, 2)
@@ -659,7 +667,7 @@ export function createLiquidIslandRenderer(
   function tick(now: number): void {
     rafId = 0
     if (destroyed || paused || reducedMotion || isHidden()) return
-    if (lowSpecHardware && isRestingIdle() && now - lastPaintMs < LOW_SPEC_IDLE_FRAME_MS) {
+    if (restingIdleFrameMs > 0 && isRestingIdle() && now - lastPaintMs < restingIdleFrameMs) {
       rafId = window.requestAnimationFrame(tick)
       return
     }

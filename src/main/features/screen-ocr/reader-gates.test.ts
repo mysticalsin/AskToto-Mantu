@@ -3,13 +3,17 @@ import { createReaderGates } from './reader-gates'
 
 type Event = 'lock-screen' | 'unlock-screen' | 'suspend' | 'resume'
 
-function fakePower(over: {
-  thermal?: string
-  idle?: string
-  lowPower?: boolean
-  onThrows?: boolean
-  thermalThrows?: boolean
-} = {}) {
+function fakePower(
+  over: {
+    thermal?: string
+    idle?: string
+    lowPower?: boolean
+    onBattery?: boolean
+    batteryThrows?: boolean
+    onThrows?: boolean
+    thermalThrows?: boolean
+  } = {}
+) {
   const listeners = new Map<Event, () => void>()
   return {
     on(event: Event, listener: () => void) {
@@ -24,6 +28,13 @@ function fakePower(over: {
       return over.idle ?? 'active'
     },
     isLowPowerModeEnabled: over.lowPower === undefined ? undefined : () => over.lowPower === true,
+    isOnBatteryPower:
+      over.onBattery === undefined && !over.batteryThrows
+        ? undefined
+        : () => {
+            if (over.batteryThrows) throw new Error('no battery api')
+            return over.onBattery === true
+          },
     fire(event: Event) {
       listeners.get(event)?.()
     }
@@ -46,6 +57,23 @@ describe('createReaderGates', () => {
     expect(createReaderGates(fakePower({ thermal: 'critical' }))().batterySaver).toBe(true)
     expect(createReaderGates(fakePower({ lowPower: true }))().batterySaver).toBe(true)
     expect(createReaderGates(fakePower({ thermal: 'fair' }))().batterySaver).toBe(false)
+  })
+
+  it('004-US2-AS3: on battery a low tier pauses, with no thermal or low-power signal (Windows)', () => {
+    const lowTier = () => true
+    expect(createReaderGates(fakePower({ onBattery: true }), () => [], lowTier)().batterySaver).toBe(true)
+    expect(createReaderGates(fakePower({ onBattery: false }), () => [], lowTier)().batterySaver).toBe(false)
+  })
+
+  it('004-US2-AS3: on battery a mid or high tier does not pause', () => {
+    const roomyTier = () => false
+    expect(createReaderGates(fakePower({ onBattery: true }), () => [], roomyTier)().batterySaver).toBe(false)
+  })
+
+  it('004-US2-AS3: a battery read that throws, or a missing API, counts as mains power', () => {
+    const lowTier = () => true
+    expect(createReaderGates(fakePower({ batteryThrows: true }), () => [], lowTier)().batterySaver).toBe(false)
+    expect(createReaderGates(fakePower(), () => [], lowTier)().batterySaver).toBe(false)
   })
 
   it('pauses while the screen is locked or the display is asleep, then resumes', () => {

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PERMISSION_HELPER_IPC } from '@shared/permission-helper'
 
 const mocks = vi.hoisted(() => {
@@ -66,8 +66,17 @@ vi.mock('../store', () => ({ getSettings: () => ({ contentProtection: true }) })
 
 import { registerPermissionHelperIpc } from './permission-helper-ipc'
 
+// The helper is the macOS System Settings (and Windows) companion; registerPermissionHelperIpc reads the platform when
+// it is called. Pin darwin so the Linux and Windows CI runners exercise the same path a Mac does.
+const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform') as PropertyDescriptor
+
 describe('registerPermissionHelperIpc', () => {
+  beforeEach(() => {
+    Object.defineProperty(process, 'platform', { ...realPlatform, value: 'darwin' })
+  })
+
   afterEach(() => {
+    Object.defineProperty(process, 'platform', realPlatform)
     mocks.ipcHandlers.clear()
     mocks.openExternal.mockClear()
     mocks.fakeClose.mockClear()

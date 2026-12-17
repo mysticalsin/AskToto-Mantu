@@ -129,7 +129,9 @@ CGEvent tap required. Do not animate window y every frame.
 **Motion (Apple-grade).** Live Dynamic Island feel. Transform and opacity only. `--ease-spring: cubic-bezier(0.22, 1, 0.36, 1)`. The bar is **one surface** (no peek/bar React unmount pop).
 - **Reveal:** 320–380ms, `transform-origin: top center`, from `scale(0.92) translateY(-8px)` opacity 0.85 → full. One `setBounds` to the below-notch full bar (`islandSafeTop`) **before** the spring plays.
 - **Hide:** 280–340ms reverse spring, **then** park the rest rect. `overlayParkAfterHide` from the renderer on `transitionend` / `animationend`, with a **400ms** timeout fallback so a missed event cannot leave a stuck full bar. Do not `setBounds(park)` on the same tick as hide.
-- **Blur:** `backdrop-filter` only when the bar is **settled**, not during the spring.
+- **Blur:** `backdrop-filter` only when the bar is **settled**, not during the spring. On the `low` quality tier
+  (low-end Windows, ultra-low-end anywhere) there is **no** `backdrop-filter` at all: the denser low-tier glass fills
+  carry legibility instead (004 FR-016).
 - **Reduced-motion:** skip the spring, instant size change, still no 24ms fight.
 - Leave grace stays ~500ms (`AUTO_HIDE_GRACE_MS`). Island hover may skip dwell (`pointer-enter` + `dwell-elapsed`).
 
