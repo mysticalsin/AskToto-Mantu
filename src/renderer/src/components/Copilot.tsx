@@ -40,8 +40,9 @@ const TranscriptParagraphRow = memo(
     translations: readonly (TranslationEntry | null)[]
     choiceLabels?: readonly string[]
   }): JSX.Element {
-    // The label comes from the first line that carries a name (a name attaches to a line after it commits).
-    const first = lines.find((l) => l.name) ?? (pending?.name ? pending : (lines[0] ?? pending))
+    // The label comes from the first committed line that carries a name (a name attaches after the line
+    // commits), else the first committed line; the pending line only labels a pending-only paragraph.
+    const first = lines.find((l) => l.name) ?? lines[0] ?? pending
     const speaker = first?.speaker ?? 'them'
     const label = first ? transcriptDisplayName(first, { youLabel }) : ''
     const translated = translations.filter((entry): entry is TranslationEntry => entry !== null)
@@ -143,12 +144,11 @@ export const Copilot = memo(function Copilot({
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const translations = useLiveTranslation()
 
-  // The transcript only ever grows — remapping the WHOLE array to JSX on every render (a array-index key,
-  // no memoization) meant every parent re-render (e.g. the old 1Hz `seconds` tick) re-diffed the entire
-  // history instead of just the newest line. `l.t` (a Date.now() timestamp, set once per line — see
-  // shared/ipc.ts TranscriptLine) is a stable identity for an existing line; `-${i}` guards the
-  // theoretical case of two lines sharing the same millisecond without weakening the stability for the
-  // common case (t never changes for an already-committed line).
+  // Rendering the WHOLE array on every parent render would re-diff the entire history instead of just the
+  // newest paragraph. Rows are therefore memoized paragraphs keyed by their first committed line's `t`
+  // (a committed `t` is unique and never changes; see groupTranscriptParagraphs), or by speaker for a
+  // pending-only paragraph. When the pipeline trims the front of `lines` at its cap, only the top
+  // same-speaker run can re-chunk, so at most that one row changes key; every later row keeps its key.
   //
   // A long call can accumulate thousands of lines — rendering/diffing all of them live is dead weight
   // once the panel can only ever show a scrollable tail of it. Cap the LIVE render to the most recent

@@ -8,12 +8,14 @@ export const PARAGRAPH_MAX_CHARS = 360
 export interface TranscriptParagraph {
   /**
    * Committed paragraph: `c-${firstLine.t}` (a committed `t` is unique and never changes, so the key survives
-   * appends and the front of `lines` being trimmed). Pending-only paragraph: `p-${speaker}-${name}`, so a
-   * partial updating does not remount its bubble.
+   * appends). Pending-only paragraph: `p-${speaker}`. A partial update commits a new provisional line with a
+   * new `t`, so a pending key never uses `t`; keying by speaker keeps the bubble mounted while it updates.
+   * When the pipeline trims the front of `lines` at its cap, only the top same-speaker run can re-chunk, so
+   * only that one paragraph can change key; every later key is unchanged.
    */
   key: string
   speaker: TranscriptLine['speaker']
-  /** The first name any line (or the pending line) carries; a late-attached name shows up here later. */
+  /** The first name any committed line carries; a late-attached name shows up here later. Never taken from pending. */
   name: string | undefined
   /** Committed (non-provisional) lines, in order. */
   lines: TranscriptLine[]
@@ -25,15 +27,19 @@ export interface TranscriptParagraph {
 const compatible = (a: string | undefined, b: string | undefined): boolean =>
   a === undefined || b === undefined || a === b
 
+const joinedLength = (lines: readonly TranscriptLine[]): number =>
+  lines.reduce((sum, line, i) => sum + line.text.length + (i > 0 ? 1 : 0), 0)
+
 /**
  * Display-only grouping: one paragraph per speaker turn. The saved transcript and the `lines` state are never
- * changed. Committed lines group first, in array order. Each provisional line then attaches to the last
- * committed paragraph when it is the same voice and has no pending yet, else it stands alone, so partials
- * always render after committed text even when the pipeline keeps them at the end of `lines`.
+ * changed. Committed lines group first, in array order. Then each speaker's latest provisional line (in array
+ * order) attaches to the last committed paragraph under the same rules as a committed line (same voice, gap
+ * and length limits), else it stands alone. Partials therefore always render after committed text even when
+ * the pipeline keeps them at the end of `lines`.
  */
 export function groupTranscriptParagraphs(lines: readonly TranscriptLine[]): TranscriptParagraph[] {
   const out: TranscriptParagraph[] = []
-  let joinedLength = 0
+  let length = 0
   for (const line of lines) {
     if (line.provisional) continue
     const last = out[out.length - 1]
@@ -44,30 +50,35 @@ export function groupTranscriptParagraphs(lines: readonly TranscriptLine[]): Tra
       last.speaker === line.speaker &&
       compatible(last.name, line.name) &&
       line.t - lastCommitted.t <= PARAGRAPH_GAP_MS &&
-      joinedLength + 1 + line.text.length <= PARAGRAPH_MAX_CHARS
+      length + 1 + line.text.length <= PARAGRAPH_MAX_CHARS
     ) {
       last.lines.push(line)
       last.name ??= line.name
-      joinedLength += 1 + line.text.length
+      length += 1 + line.text.length
     } else {
       out.push({ key: `c-${line.t}`, speaker: line.speaker, name: line.name, lines: [line], pending: null })
-      joinedLength = line.text.length
+      length = line.text.length
     }
   }
+  // Only the latest provisional line per speaker is shown (the "…" placeholder and an older partial are dropped).
+  const latest = new Map<TranscriptLine['speaker'], TranscriptLine>()
+  for (const line of lines) if (line.provisional) latest.set(line.speaker, line)
   const tail = out[out.length - 1]
-  const used = new Set<string>()
-  for (const line of lines) {
-    if (!line.provisional) continue
-    if (tail && !tail.pending && tail.speaker === line.speaker && compatible(tail.name, line.name)) {
+  const tailCommitted = tail?.lines[tail.lines.length - 1]
+  for (const line of latest.values()) {
+    if (
+      tail &&
+      tailCommitted &&
+      !tail.pending &&
+      tail.speaker === line.speaker &&
+      compatible(tail.name, line.name) &&
+      line.t - tailCommitted.t <= PARAGRAPH_GAP_MS &&
+      joinedLength(tail.lines) + 1 + line.text.length <= PARAGRAPH_MAX_CHARS
+    ) {
       tail.pending = line
-      tail.name ??= line.name
-      continue
+    } else {
+      out.push({ key: `p-${line.speaker}`, speaker: line.speaker, name: undefined, lines: [], pending: line })
     }
-    const base = `p-${line.speaker}-${line.name ?? ''}`
-    let key = base
-    for (let n = 2; used.has(key); n++) key = `${base}-${n}`
-    used.add(key)
-    out.push({ key, speaker: line.speaker, name: line.name, lines: [], pending: line })
   }
   return out
 }

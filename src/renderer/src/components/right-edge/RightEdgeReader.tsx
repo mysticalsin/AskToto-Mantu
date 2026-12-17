@@ -304,16 +304,18 @@ export function RightEdgeReaderTranscript({
   return (
     <ol className="re-reader__transcript" aria-live="polite">
       {groupTranscriptParagraphs(slice).map((paragraph) => {
-        // The label comes from the first line that carries a name (a name attaches after the line commits).
-        const first =
-          paragraph.lines.find((l) => l.name) ??
-          (paragraph.pending?.name ? paragraph.pending : (paragraph.lines[0] ?? paragraph.pending))
+        // The label comes from the first committed line that carries a name (a name attaches after the line
+        // commits), else the first committed line; the pending line only labels a pending-only paragraph.
+        const first = paragraph.lines.find((l) => l.name) ?? paragraph.lines[0] ?? paragraph.pending
+        const pendingOnly = paragraph.lines.length === 0
         return (
           <li
             key={paragraph.key}
             className="re-reader__line"
             data-speaker={paragraph.speaker}
-            data-provisional={paragraph.lines.length === 0 || undefined}
+            data-provisional={pendingOnly || undefined}
+            // The list is aria-live: a label with no committed text must never be announced.
+            aria-hidden={pendingOnly || undefined}
           >
             {first && <span className="re-reader__speaker">{transcriptDisplayName(first, { youLabel })}</span>}
             <span className="re-reader__text">

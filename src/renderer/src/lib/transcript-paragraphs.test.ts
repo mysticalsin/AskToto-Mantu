@@ -106,6 +106,67 @@ describe('LISTEN-AC-27 transcript paragraphs', () => {
       line(2000, 'p', 'them', { provisional: true })
     ])
     expect(pendingNamed).toHaveLength(1)
+    expect(pendingNamed[0]?.pending?.text).toBe('p')
+    expect(pendingNamed[0]?.name).toBe('Ana')
+  })
+
+  it('applies the gap and length rules to a partial', () => {
+    const late = groupTranscriptParagraphs([
+      line(1000, 'a', 'them'),
+      line(1000 + PARAGRAPH_GAP_MS + 1, 'p', 'them', { provisional: true })
+    ])
+    expect(late.map((p) => [p.lines.length, p.pending?.text ?? null, p.key])).toEqual([
+      [1, null, 'c-1000'],
+      [0, 'p', 'p-them']
+    ])
+    const onTime = groupTranscriptParagraphs([
+      line(1000, 'a', 'them'),
+      line(1000 + PARAGRAPH_GAP_MS, 'p', 'them', { provisional: true })
+    ])
+    expect(onTime).toHaveLength(1)
+    const fits = 'x'.repeat(PARAGRAPH_MAX_CHARS - 2)
+    expect(groupTranscriptParagraphs([line(0, fits), line(1000, 'y', 'them', { provisional: true })])).toHaveLength(1)
+    const long = groupTranscriptParagraphs([line(0, fits), line(1000, 'yy', 'them', { provisional: true })])
+    expect(long.map((p) => [p.lines.length, p.pending?.text ?? null])).toEqual([
+      [1, null],
+      [0, 'yy']
+    ])
+  })
+
+  it('shows only the latest provisional line per speaker under the key p-<speaker>', () => {
+    const out = groupTranscriptParagraphs([
+      line(1000, '…', 'them', { provisional: true }),
+      line(1500, 'partial text', 'them', { provisional: true })
+    ])
+    expect(out).toHaveLength(1)
+    expect(out[0]?.pending?.text).toBe('partial text')
+    expect(out[0]?.key).toBe('p-them')
+    const named = groupTranscriptParagraphs([line(1500, 'partial text', 'them', { provisional: true, name: 'Ana' })])
+    expect(named[0]?.key).toBe('p-them')
+  })
+
+  it('renders a partial whose speaker differs from the tail after the committed text', () => {
+    const out = groupTranscriptParagraphs([line(1000, 'x', 'you', { provisional: true }), line(2000, 'y', 'them')])
+    expect(out.map((p) => [p.speaker, p.lines.length, p.pending?.text ?? null])).toEqual([
+      ['them', 1, null],
+      ['you', 0, 'x']
+    ])
+  })
+
+  it('does not rename a committed paragraph from a named pending line', () => {
+    const [p] = groupTranscriptParagraphs([
+      line(1000, 'a', 'them'),
+      line(2000, 'p', 'them', { provisional: true, name: 'Ana' })
+    ])
+    expect(p?.name).toBeUndefined()
+    expect(p?.lines[0]?.name).toBeUndefined()
+  })
+
+  it('leaves later keys unchanged when the first line is trimmed and the top run is another speaker', () => {
+    const base = [line(1000, 'a', 'you'), line(2000, 'b', 'them'), line(3000, 'c', 'them'), line(4000, 'd', 'you')]
+    const keys = (ls: TranscriptLine[]) => groupTranscriptParagraphs(ls).map((p) => p.key)
+    expect(keys(base)).toEqual(['c-1000', 'c-2000', 'c-4000'])
+    expect(keys(base.slice(1))).toEqual(['c-2000', 'c-4000'])
   })
 
   it('keeps keys stable on append, on trimming the first line, and on a partial update', () => {
@@ -117,7 +178,7 @@ describe('LISTEN-AC-27 transcript paragraphs', () => {
     expect(keys(base.slice(1))).toEqual(['c-2000', 'c-3000'])
     const withPartial = (text: string) => [...base, line(9000, text, 'you', { provisional: true })]
     expect(keys(withPartial('x'))).toEqual(keys(withPartial('x y')))
-    expect(keys(withPartial('x'))[3]).toBe('p-you-')
+    expect(keys(withPartial('x'))[3]).toBe('p-you')
   })
 })
 

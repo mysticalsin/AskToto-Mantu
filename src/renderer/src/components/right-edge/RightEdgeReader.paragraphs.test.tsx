@@ -21,6 +21,9 @@ describe('LISTEN-AC-27 reader transcript paragraphs', () => {
     )
     // Only the pending-only paragraph is marked provisional.
     expect(html.split('data-provisional').length - 1).toBe(1)
+    // The list is aria-live, so the pending-only item (a label with no committed text) is hidden from it.
+    expect(html.split('aria-hidden="true"').length - 1).toBe(2)
+    expect(html).toMatch(/<li class="re-reader__line"[^>]*data-speaker="you"[^>]*aria-hidden="true"/)
   })
 
   it('stays one item when a name attaches late and labels it with that name', () => {
