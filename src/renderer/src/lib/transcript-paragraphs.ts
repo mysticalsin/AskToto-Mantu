@@ -60,9 +60,16 @@ export function groupTranscriptParagraphs(lines: readonly TranscriptLine[]): Tra
       length = line.text.length
     }
   }
-  // Only the latest provisional line per speaker is shown (the "…" placeholder and an older partial are dropped).
+  // One provisional line per speaker: a real partial beats the "…" placeholder (it can arrive after a live partial), then larger t wins.
+  const isPlaceholder = (l: TranscriptLine) => l.text === '…'
   const latest = new Map<TranscriptLine['speaker'], TranscriptLine>()
-  for (const line of lines) if (line.provisional) latest.set(line.speaker, line)
+  for (const line of lines) {
+    if (!line.provisional) continue
+    const cur = latest.get(line.speaker)
+    if (cur && (isPlaceholder(line) !== isPlaceholder(cur) ? isPlaceholder(line) : line.t < cur.t)) continue
+    latest.delete(line.speaker)
+    latest.set(line.speaker, line)
+  }
   const tail = out[out.length - 1]
   const tailCommitted = tail?.lines[tail.lines.length - 1]
   for (const line of latest.values()) {

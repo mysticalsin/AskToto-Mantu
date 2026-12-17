@@ -145,6 +145,36 @@ describe('LISTEN-AC-27 transcript paragraphs', () => {
     expect(named[0]?.key).toBe('p-them')
   })
 
+  it('keeps a live partial when a later placeholder follows it', () => {
+    const out = groupTranscriptParagraphs([
+      line(1000, 'live partial', 'them', { provisional: true }),
+      line(1500, '…', 'them', { provisional: true })
+    ])
+    expect(out).toHaveLength(1)
+    expect(out[0]?.pending?.text).toBe('live partial')
+  })
+
+  it('shows the newer provisional by t even when it comes first in the array', () => {
+    const out = groupTranscriptParagraphs([
+      line(2000, 'newer', 'them', { provisional: true }),
+      line(1000, 'older', 'them', { provisional: true })
+    ])
+    expect(out).toHaveLength(1)
+    expect(out[0]?.pending?.text).toBe('newer')
+  })
+
+  it('orders pending-only paragraphs by the latest update of each speaker', () => {
+    const out = groupTranscriptParagraphs([
+      line(1000, 'a1', 'them', { provisional: true }),
+      line(2000, 'b1', 'you', { provisional: true }),
+      line(3000, 'a2', 'them', { provisional: true })
+    ])
+    expect(out.map((p) => [p.speaker, p.pending?.text])).toEqual([
+      ['you', 'b1'],
+      ['them', 'a2']
+    ])
+  })
+
   it('renders a partial whose speaker differs from the tail after the committed text', () => {
     const out = groupTranscriptParagraphs([line(1000, 'x', 'you', { provisional: true }), line(2000, 'y', 'them')])
     expect(out.map((p) => [p.speaker, p.lines.length, p.pending?.text ?? null])).toEqual([
