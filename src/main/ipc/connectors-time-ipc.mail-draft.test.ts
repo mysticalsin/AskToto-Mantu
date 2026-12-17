@@ -59,7 +59,8 @@ describe('mail:openDraft handler (the follow-up draft shared with the one-click 
   })
 
   it('005-US2-AS1: a long recap is never cut: the full text is copied and the email holds a paste line', async () => {
-    const body = Array.from({ length: 400 }, (_, i) => `- Ligne ${i}: réunion à Montréal`).join('\r\n')
+    // About 96k encoded chars: past the macOS link limit (32000) as well, so the test holds on every platform.
+    const body = Array.from({ length: 1500 }, (_, i) => `- Ligne ${i}: réunion à Montréal`).join('\r\n')
     const result = await call({ subject: 'Récap', body })
     expect(result).toEqual({ via: 'mail', opened: true, copied: true })
     expect(writeClipboardText).toHaveBeenCalledWith(body)

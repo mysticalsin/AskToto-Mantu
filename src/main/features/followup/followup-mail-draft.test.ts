@@ -193,6 +193,26 @@ describe('openFollowupMailDraft', () => {
     expect(t.clip).toEqual(['word '.repeat(2000)])
   })
 
+  it('a body that fits keeps its link and only the subject is shortened, never the clipboard', async () => {
+    const t = makeDeps({ platform: 'win32' })
+    const subject = 'Récap 😀 '.repeat(300)
+    const r = await openFollowupMailDraft({ subject, body: 'Short body' }, t.deps)
+    expect(r).toEqual({ via: 'mail', opened: true, copied: false })
+    expect(t.clip).toEqual([])
+    expect(t.urls[0].length).toBeLessThanOrEqual(MAX_MAILTO_URL_CHARS)
+    expect(t.urls[0].endsWith(`&body=${encodeURIComponent('Short body')}`)).toBe(true)
+    const shown = decodeURIComponent(/subject=([^&]*)&/.exec(t.urls[0])![1])
+    expect(shown.length).toBeGreaterThan(0)
+    expect(subject.startsWith(shown)).toBe(true)
+  })
+
+  it('shortens a 200k-char subject in one pass', async () => {
+    const t = makeDeps({ platform: 'win32' })
+    const r = await openFollowupMailDraft({ subject: 'é'.repeat(200_000), body: 'Short body' }, t.deps)
+    expect(r).toEqual({ via: 'mail', opened: true, copied: false })
+    expect(t.urls[0].length).toBeLessThanOrEqual(MAX_MAILTO_URL_CHARS)
+  })
+
   it('prunes only followup-*.eml older than 24 h', async () => {
     const t = makeDeps()
     t.files.set(`${DIR}/followup-1.eml`, { data: 'x', mode: 0o600, mtimeMs: NOW - 25 * HOUR })

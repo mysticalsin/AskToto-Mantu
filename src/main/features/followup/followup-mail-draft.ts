@@ -117,11 +117,20 @@ const wellFormed = (text: string): string => text.replace(LONE_SURROGATE, '\uFFF
 const mailto = (subject: string, body: string): string =>
   `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
 
-/** Shortens the subject by whole code points until the URL fits; the body is never touched. */
+/**
+ * Keeps the longest whole-code-point prefix of the subject that lets the URL fit; the body is never touched.
+ * One pass: a well-formed string encodes code point by code point, so each one's cost is known up front.
+ */
 function fitSubject(subject: string, body: string, cap: number): string {
-  const chars = Array.from(subject)
-  while (chars.length > 0 && mailto(chars.join(''), body).length > cap) chars.pop()
-  return chars.join('')
+  let room = cap - mailto('', body).length
+  let kept = ''
+  for (const ch of subject) {
+    const cost = encodeURIComponent(ch).length
+    if (cost > room) break
+    room -= cost
+    kept += ch
+  }
+  return kept
 }
 
 function tryCopy(text: string, deps: FollowupMailDeps): boolean {
@@ -143,10 +152,11 @@ export async function openFollowupMailDraft(
 
   const cap = darwin ? DARWIN_MAILTO_URL_CHARS : MAX_MAILTO_URL_CHARS
   const subject = wellFormed(input.subject).replace(/[\r\n]+/g, ' ')
-  const full = mailto(subject, wellFormed(input.body))
-  if (full.length <= cap) {
+  const body = wellFormed(input.body)
+  // The body goes in whole whenever it fits a link; only the subject is shortened to make room.
+  if (mailto('', body).length <= cap) {
     try {
-      await deps.openExternal(full)
+      await deps.openExternal(mailto(fitSubject(subject, body, cap), body))
       return { via: 'mail', opened: true, copied: false }
     } catch {
       return { via: 'mail', opened: false, copied: tryCopy(input.body, deps) }

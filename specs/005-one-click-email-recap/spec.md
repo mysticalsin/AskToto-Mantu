@@ -60,8 +60,10 @@ current path is too hidden and does not work:
   its order.
 - **FR-004** `mail:openDraft` is the follow-up handler of CONNECTORS-FR-26 and never cuts the text. It returns
   `{ via: 'outlook' | 'mail'; opened: boolean; copied: boolean }` (`src/shared/mail-draft.ts`): `opened` is false
-  when no mail app answered, `copied` is true only when the full text reached the clipboard. A subject too long
-  for the paste URL is shortened on code points; lone surrogates become U+FFFD before encoding.
+  when no mail app answered, `copied` is true only when the full text reached the clipboard. A body that fits the
+  link goes in whole even when the subject does not: only the subject is shortened, on whole code points, in one
+  pass. The clipboard and paste line are used only for a body too long for any link. Lone surrogates become U+FFFD
+  before encoding.
 - **FR-005** The renderer shows the outcome (US2) in a polite live region under the action row.
 - **FR-006** The Export menu item runs the same action and closes the menu.
 - **FR-007** "Draft with AI" in the Follow-up section before a draft exists.
