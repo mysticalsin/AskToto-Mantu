@@ -68,6 +68,8 @@ export interface TicketEmailDispatchResult {
   attachedLogName: string
   attachedLogFiles: number
   attachedLogBytes: number
+  attachedZipName?: string
+  attachedZipBytes?: number
   delivery: 'outlook-desktop-eml' | 'outlook-web'
   mailtoUrl: string
   outlookWebUrl: string
@@ -76,7 +78,10 @@ export interface TicketEmailDispatchResult {
 }
 
 export function ticketIdFromReportId(reportId: string): string {
-  const clean = reportId.replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toUpperCase()
+  const clean = reportId
+    .replace(/[^A-Za-z0-9]/g, '')
+    .slice(0, 8)
+    .toUpperCase()
   return `MFB-${clean.padEnd(8, '0')}`
 }
 
@@ -146,7 +151,11 @@ function crashSummaryLine(crash: FeedbackReport['crash']): string {
 }
 
 function sanitizeHeaderValue(value: string): string {
-  return value.replace(/[\r\n]+/g, ' ').replace(/[^\x20-\x7E]/g, ' ').replace(/\s+/g, ' ').trim()
+  return value
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/[^\x20-\x7E]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
 }
 
 function ticketSubject(ticket: FeedbackTicketV1): string {
@@ -298,19 +307,17 @@ export function buildFeedbackEml(
     )
   }
 
-  return (
-    [
-      `To: ${to}`,
-      `Subject: ${subject}`,
-      'X-Unsent: 1',
-      'MIME-Version: 1.0',
-      `Content-Type: multipart/mixed; boundary="${boundary}"`,
-      '',
-      ...parts,
-      `--${boundary}--`,
-      ''
-    ].join('\r\n')
-  )
+  return [
+    `To: ${to}`,
+    `Subject: ${subject}`,
+    'X-Unsent: 1',
+    'MIME-Version: 1.0',
+    `Content-Type: multipart/mixed; boundary="${boundary}"`,
+    '',
+    ...parts,
+    `--${boundary}--`,
+    ''
+  ].join('\r\n')
 }
 
 /**
@@ -321,7 +328,8 @@ export function buildFeedbackEml(
 export async function dispatchFeedbackTicketAndEmail(
   report: FeedbackReport,
   rawReportJson: string,
-  deps: TicketEmailDispatchDeps
+  deps: TicketEmailDispatchDeps,
+  _zip?: Buffer | null
 ): Promise<TicketEmailDispatchResult> {
   const ticketId = ticketIdFromReportId(report.reportId)
   const recipients = resolveRecipients(deps.recipients)
@@ -354,8 +362,7 @@ export async function dispatchFeedbackTicketAndEmail(
   }
 
   const ticketJson = JSON.stringify(ticket, null, 2) + '\n'
-  const emlTicketJson =
-    JSON.stringify({ ...ticket, bundleDir: `Downloads/Metis-Ticket-${ticketId}` }, null, 2) + '\n'
+  const emlTicketJson = JSON.stringify({ ...ticket, bundleDir: `Downloads/Metis-Ticket-${ticketId}` }, null, 2) + '\n'
   const diagnosticsLog = formatDiagnosticsLog(ticket, report)
   const attachedLogBytes = Buffer.byteLength(diagnosticsLog, 'utf8')
   const attachedLogFiles = report.diagnostics?.files.length ?? 0

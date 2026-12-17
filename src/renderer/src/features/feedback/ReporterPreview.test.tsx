@@ -12,9 +12,7 @@ function preview(over: Partial<FeedbackPreview> = {}): FeedbackPreview {
     bytes: 12,
     kind: 'bug',
     text: 'line [redacted key]',
-    files: [
-      { name: 'app.log', bytes: 24, sha256: 'cd', redactions: 2, text: 'boot [redacted key]' }
-    ],
+    files: [{ name: 'app.log', bytes: 24, sha256: 'cd', redactions: 2, text: 'boot [redacted key]' }],
     screenshot: null,
     totalBytes: 36,
     limitNote: null,
@@ -58,5 +56,40 @@ describe('ReporterPreview', () => {
     expect(html).toContain('&lt;b&gt;kept&lt;/b&gt;')
     expect(html).toContain('data:image/jpeg;base64,QUFB')
     expect(html).toContain('alt="Métis window"')
+  })
+
+  it('PLATFORM-AC-29: lists the diagnostics zip with each entry, its size and its redaction count', () => {
+    const html = renderToStaticMarkup(
+      createElement(ReporterPreview, {
+        preview: preview({
+          zip: {
+            name: 'diagnostics-MFB-1.zip',
+            bytes: 2048,
+            entries: [
+              { name: 'main.log', bytes: 900, redactions: 3, truncated: true },
+              { name: 'README.txt', bytes: 300, redactions: 0, truncated: false }
+            ],
+            note: 'Long logs were cut to their newest part.'
+          }
+        })
+      })
+    )
+    expect(html).toContain('data-preview="zip"')
+    expect(html).toContain('diagnostics-MFB-1.zip')
+    expect(html).toContain('2048 bytes')
+    expect(html).toContain('main.log')
+    expect(html).toContain('900 bytes')
+    expect(html).toContain('3 redacted')
+    expect(html).toContain('README.txt')
+    expect(html).toContain('newest part')
+  })
+
+  it('PLATFORM-AC-29: shows no zip block when none will be attached', () => {
+    expect(renderToStaticMarkup(createElement(ReporterPreview, { preview: preview() }))).not.toContain(
+      'data-preview="zip"'
+    )
+    expect(renderToStaticMarkup(createElement(ReporterPreview, { preview: preview({ zip: null }) }))).not.toContain(
+      'data-preview="zip"'
+    )
   })
 })

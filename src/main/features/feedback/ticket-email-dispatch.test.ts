@@ -193,4 +193,109 @@ describe('dispatchFeedbackTicketAndEmail', () => {
     expect(openExternal).not.toHaveBeenCalled()
     expect(revealLogFile).not.toHaveBeenCalled()
   })
+
+  describe('diagnostics zip', () => {
+    const ZIP_NAME = 'diagnostics-MFB-A1B2C3D4.zip'
+    const zipBytes = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from('zip-body-'.repeat(60))])
+
+    function partAfter(eml: string, header: string): string {
+      const at = eml.indexOf(header)
+      expect(at).toBeGreaterThan(-1)
+      const match = eml.slice(at).match(/\r?\n\r?\n([A-Za-z0-9+/=\r\n]+)/)
+      return (match?.[1] ?? '').replace(/\s+/g, '')
+    }
+
+    it('PLATFORM-AC-28: saves the zip in the ticket folder and attaches it to the .eml as application/zip base64', async () => {
+      const root = await mkdtemp(join(tmpdir(), 'metis-ticket-zip-'))
+      dirs.push(root)
+      const report = sampleReport()
+      const result = await dispatchFeedbackTicketAndEmail(
+        report,
+        JSON.stringify(report),
+        {
+          userDataPath: join(root, 'userData'),
+          downloadsPath: join(root, 'Downloads'),
+          openExternal: vi.fn(async () => undefined)
+        },
+        zipBytes
+      )
+      expect(result.attachedZipName).toBe(ZIP_NAME)
+      expect(result.attachedZipBytes).toBe(zipBytes.length)
+      expect((await readFile(join(result.bundleDir, ZIP_NAME))).equals(zipBytes)).toBe(true)
+      expect(await readFile(join(result.bundleDir, 'diagnostics.log'), 'utf8')).toContain('=== main.log')
+      const eml = await readFile(result.emlPath, 'utf8')
+      expect(eml).toContain(`Content-Type: application/zip; name="${ZIP_NAME}"`)
+      expect(eml).toContain(`Content-Disposition: attachment; filename="${ZIP_NAME}"`)
+      expect(eml).toContain('filename="Metis-Diagnostics-MFB-A1B2C3D4.log"')
+      expect(eml).toContain('filename="ticket.json"')
+      const attached = Buffer.from(partAfter(eml, `filename="${ZIP_NAME}"`), 'base64')
+      expect(attached.equals(zipBytes)).toBe(true)
+      const body = Buffer.from(partAfter(eml, 'Content-Type: text/plain; charset="utf-8"'), 'base64').toString('utf8')
+      expect(body).toContain(ZIP_NAME)
+    })
+
+    it('PLATFORM-AC-28: adds no zip, no zip line and no zip file when logs are off', async () => {
+      const root = await mkdtemp(join(tmpdir(), 'metis-ticket-nozip-'))
+      dirs.push(root)
+      const report = sampleReport({ diagnostics: null })
+      const result = await dispatchFeedbackTicketAndEmail(report, JSON.stringify(report), {
+        userDataPath: join(root, 'userData'),
+        downloadsPath: join(root, 'Downloads'),
+        openExternal: vi.fn(async () => undefined)
+      })
+      expect(result.attachedZipName).toBeUndefined()
+      expect(result.attachedZipBytes).toBeUndefined()
+      await expect(stat(join(result.bundleDir, ZIP_NAME))).rejects.toThrow()
+      const eml = await readFile(result.emlPath, 'utf8')
+      expect(eml).not.toContain('application/zip')
+      expect(eml).not.toContain(ZIP_NAME)
+      expect(result.mailtoUrl).not.toContain('zip')
+      expect(decodeURIComponent(result.outlookWebUrl)).not.toContain(ZIP_NAME)
+    })
+
+    it('PLATFORM-AC-28: the Outlook Web and mailto fallbacks name the zip to attach and reveal it in the folder', async () => {
+      const root = await mkdtemp(join(tmpdir(), 'metis-ticket-webzip-'))
+      dirs.push(root)
+      const openExternal = vi.fn(async (_url: string) => undefined)
+      const revealLogFile = vi.fn()
+      const report = sampleReport()
+      const result = await dispatchFeedbackTicketAndEmail(
+        report,
+        JSON.stringify(report),
+        {
+          userDataPath: join(root, 'userData'),
+          downloadsPath: join(root, 'Downloads'),
+          openExternal,
+          openEmlDraft: async () => false,
+          revealLogFile
+        },
+        zipBytes
+      )
+      expect(result.delivery).toBe('outlook-web')
+      expect(decodeURIComponent(result.outlookWebUrl)).toContain(ZIP_NAME)
+      expect(decodeURIComponent(result.mailtoUrl)).toContain(ZIP_NAME)
+      expect(result.copyText).toContain(ZIP_NAME)
+      expect(revealLogFile).toHaveBeenCalledWith(join(result.bundleDir, ZIP_NAME))
+    })
+
+    it('PLATFORM-AC-28: a long report still names the zip inside the URL length limits', async () => {
+      const root = await mkdtemp(join(tmpdir(), 'metis-ticket-longzip-'))
+      dirs.push(root)
+      const report = sampleReport({ text: 'Crash while recording. ' + 'x'.repeat(3500) })
+      const result = await dispatchFeedbackTicketAndEmail(
+        report,
+        JSON.stringify(report),
+        {
+          userDataPath: join(root, 'userData'),
+          downloadsPath: join(root, 'Downloads'),
+          openExternal: vi.fn(async () => undefined)
+        },
+        zipBytes
+      )
+      expect(result.mailtoUrl.length).toBeLessThanOrEqual(MAX_MAILTO_URL_CHARS)
+      expect(result.outlookWebUrl.length).toBeLessThanOrEqual(MAX_OUTLOOK_WEB_URL_CHARS)
+      expect(decodeURIComponent(result.mailtoUrl)).toContain(ZIP_NAME)
+      expect(decodeURIComponent(result.outlookWebUrl)).toContain(ZIP_NAME)
+    })
+  })
 })

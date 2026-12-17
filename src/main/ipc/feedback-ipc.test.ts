@@ -44,7 +44,11 @@ async function harness(
     transport?: boolean
     ids?: string[]
     captureActive?: () => boolean
-    localTicketDispatch?: (report: unknown, rawBody: string) => Promise<{ ok: boolean; ticketId: string }>
+    localTicketDispatch?: (
+      report: unknown,
+      rawBody: string,
+      zip?: Buffer | null
+    ) => Promise<{ ok: boolean; ticketId: string; attachedZipName?: string; attachedZipBytes?: number }>
   } = {}
 ) {
   const userData = await mkdtemp(join(tmpdir(), 'feedback-ipc-'))
@@ -173,7 +177,13 @@ describe('feedback IPC', () => {
     ][]
     const request = savedCall[0][0]
     expect(request.kind).toBe('feedback-report')
-    expect(request.entries.map((entry) => entry.name).sort()).toEqual(['report.json', 'screenshot.jpg'])
+    expect(request.entries.map((entry) => entry.name).sort()).toEqual([
+      'diagnostics-MFB-22222222.zip',
+      'report.json',
+      'screenshot.jpg'
+    ])
+    const savedZip = request.entries.find((entry) => entry.name.endsWith('.zip'))
+    expect(savedZip?.bytes.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))).toBe(true)
     expect(again.audit).toHaveBeenCalledWith('feedback.save', expect.any(Object))
     expect(preview.ok).toBe(true)
   })
@@ -309,5 +319,79 @@ describe('feedback IPC', () => {
     })
     expect(h.fetchImpl).toHaveBeenCalledOnce()
     expect(dispatch).toHaveBeenCalledOnce()
+  })
+
+  describe('diagnostics zip', () => {
+    const noShot = { ...draft, includeScreenshot: false }
+    const zipDispatch = () =>
+      vi.fn(async (_report: unknown, _rawBody: string, zip?: Buffer | null) => ({
+        ok: true,
+        ticketId: 'MFB-22222222',
+        ...(zip ? { attachedZipName: 'diagnostics-MFB-22222222.zip', attachedZipBytes: zip.length } : {})
+      }))
+
+    it('PLATFORM-AC-29: previews the zip entries and hands the same zip to the email dispatch', async () => {
+      const dispatch = zipDispatch()
+      const h = await harness({ enroll: 'unenrolled', transport: false, localTicketDispatch: dispatch })
+      const began = await h.call(FEEDBACK_IPC.begin)
+      const input = { ...noShot, draftId: began.draftId }
+      const preview = await h.call(FEEDBACK_IPC.preview, input)
+      const zip = preview.zip as {
+        name: string
+        bytes: number
+        entries: { name: string; bytes: number; redactions: number; truncated: boolean }[]
+      }
+      expect(zip.name).toBe('diagnostics-MFB-22222222.zip')
+      expect(zip.entries.map((entry) => entry.name)).toEqual(
+        expect.arrayContaining(['main.log', 'MANIFEST.txt', 'README.txt'])
+      )
+      expect(zip.entries.find((entry) => entry.name === 'main.log')?.redactions).toBeGreaterThanOrEqual(2)
+      const sent = await h.call(FEEDBACK_IPC.send, input)
+      expect(sent).toMatchObject({
+        ok: true,
+        status: 'sent',
+        attachedZipName: 'diagnostics-MFB-22222222.zip',
+        attachedZipBytes: zip.bytes
+      })
+      const handed = dispatch.mock.calls[0]?.[2]
+      expect(handed?.length).toBe(zip.bytes)
+      expect(handed?.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04]))).toBe(true)
+    })
+
+    it('PLATFORM-AC-29: with logs off there is no zip in the preview and none is handed to the dispatch', async () => {
+      const dispatch = zipDispatch()
+      const h = await harness({ enroll: 'unenrolled', transport: false, localTicketDispatch: dispatch })
+      const began = await h.call(FEEDBACK_IPC.begin)
+      const input = { ...noShot, draftId: began.draftId, includeLogs: false }
+      const preview = await h.call(FEEDBACK_IPC.preview, input)
+      expect(preview.ok).toBe(true)
+      expect(preview.zip ?? null).toBeNull()
+      await h.call(FEEDBACK_IPC.send, input)
+      expect(dispatch.mock.calls[0]?.[2] ?? null).toBeNull()
+    })
+
+    it('PLATFORM-AC-29: the Operator path is unchanged: no zip in the preview, none to the local ticket', async () => {
+      const dispatch = zipDispatch()
+      const h = await harness({ enroll: 'enrolled', transport: true, localTicketDispatch: dispatch })
+      const began = await h.call(FEEDBACK_IPC.begin)
+      const input = { ...noShot, draftId: began.draftId }
+      const preview = await h.call(FEEDBACK_IPC.preview, input)
+      expect(preview.zip ?? null).toBeNull()
+      await h.call(FEEDBACK_IPC.send, input)
+      expect(dispatch).toHaveBeenCalledOnce()
+      expect(dispatch.mock.calls[0]?.[2] ?? null).toBeNull()
+      const body = String((h.fetchImpl.mock.calls as unknown as [string, RequestInit][])[0][1].body)
+      expect(body).not.toContain('application/zip')
+    })
+
+    it('PLATFORM-AC-29: save without logs writes no zip', async () => {
+      const h = await harness({ enroll: 'unenrolled', transport: false })
+      const began = await h.call(FEEDBACK_IPC.begin)
+      const input = { ...noShot, draftId: began.draftId, includeLogs: false }
+      await h.call(FEEDBACK_IPC.preview, input)
+      await h.call(FEEDBACK_IPC.save, input)
+      const call = h.exportDirectory.mock.calls as unknown as [{ entries: { name: string }[] }][]
+      expect(call[0][0].entries.map((entry) => entry.name)).toEqual(['report.json'])
+    })
   })
 })
