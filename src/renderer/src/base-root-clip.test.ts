@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 // The overlay window is sized to its content and must never scroll. `overflow: hidden` still leaves #root a
 // scroll container, so focusing a menu item that sits below the 140 px bar scrolled #root and made the whole
 // bar jump for a frame. `overflow: clip` is not a scroll container, so focus() cannot scroll it.
-const base = readFileSync(new URL('./base.css', import.meta.url), 'utf8')
+const base = readFileSync(new URL('./styles/base.css', import.meta.url), 'utf8')
 
 // Last rule matching the selector, since the later rule wins the cascade.
 function rule(selector: RegExp): string {
