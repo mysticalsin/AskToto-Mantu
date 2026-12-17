@@ -146,4 +146,4 @@ grounded markdown answer from the provider they chose, with honest failover when
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |
 | 2026-11-12 | Decisions recorded; comment/doc gaps fixed | — |
-| 2026-12-17 | ASK-FR-26: every ask mode consults the second brain; live suggest capped at 200 ms / 4000 chars | — |
+| 2026-12-17 | ASK-FR-26: every ask mode consults the second brain; live suggest capped at 200 ms / 4000 chars | none |

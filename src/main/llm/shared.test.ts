@@ -78,7 +78,7 @@ describe('userText — research results (CAP-30, REVIEW-S1419-P2-1)', () => {
 })
 
 // ASK-FR-26 / ASK-AC-25: suggest and fact-check carry the owner's brain slice as quoted data.
-describe('userText — second brain in suggest and fact-check (ASK-FR-26, ASK-AC-25)', () => {
+describe('userText: second brain in suggest and fact-check (ASK-FR-26, ASK-AC-25)', () => {
   const SUGGEST_BASE =
     'Live transcript of the conversation I am in right now (THEM = the other person, YOU = me):\n\n"""\nTHEM: hello\n"""\n\nGive me what to say next, per your instructions.'
 
