@@ -80,7 +80,7 @@ export function bootWindowOptions(
  * The option values this launch's boot window is built with. A shipping build adds nothing unless
  * METIS_PERF_IDLE_ORB_OFF or METIS_PERF_ONBOARDING_COMPOSITOR_OFF is exactly `1`, which appends that
  * kill-switch argument. An unpackaged run with METIS_COACH_HARNESS exactly `1` also appends the live
- * coach QA argument, which the preload reads first. Every Windows build appends the device tier argument (004 FR-002).
+ * coach QA argument, which the preload reads first. Main sends the device tier on Windows (all tiers), else ultra-low only.
  */
 export const BOOT_WINDOW_OPTIONS: BootWindowOptions = bootWindowOptions(
   BOOT_WINDOW_VARIANT,
