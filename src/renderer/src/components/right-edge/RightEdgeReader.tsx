@@ -27,6 +27,8 @@ import type { MetisCommandState, TranscriptLine } from '@shared/ipc'
 import { transcriptDisplayName } from '@shared/speaker-names'
 import { RE_READER_CROSSFADE_MS } from '@shared/right-edge-timing'
 import type { RightEdgeStrings } from '../../lib/right-edge/strings'
+import { isScrolledToEnd } from '../../lib/scroll-at-end'
+import { groupTranscriptParagraphs } from '../../lib/transcript-paragraphs'
 import { ElapsedClock } from '../Bar'
 import { usePendingCommandCancel } from '../RightEdgeSidecar'
 import './right-edge-reader.css'
@@ -80,9 +82,6 @@ export type RightEdgeReaderScrollMemory = MutableRefObject<
   Partial<Record<RightEdgeReaderKind, { top: number; atEnd: boolean }>>
 >
 
-/** Within this many px of the end the reader is "at live". */
-const AT_END_PX = 24
-
 const TITLE: Record<RightEdgeReaderKind, keyof RightEdgeStrings> = {
   answer: 'titleAnswer',
   transcript: 'titleTranscript',
@@ -98,10 +97,6 @@ const STATUS: Record<Exclude<RightEdgeReaderTone, 'attention'>, keyof RightEdgeS
   thinking: 'statusThinking',
   listening: 'statusListening',
   paused: 'statusPaused'
-}
-
-function atEnd(el: HTMLElement): boolean {
-  return el.scrollHeight - el.scrollTop - el.clientHeight <= AT_END_PX
 }
 
 export function RightEdgeReader({
@@ -189,7 +184,7 @@ export function RightEdgeReader({
   const onScroll = (): void => {
     const el = scrollRef.current
     if (!el) return
-    const end = atEnd(el)
+    const end = isScrolledToEnd(el)
     if (kind === 'transcript') {
       followRef.current = end
       if (end) setBehindLive(false)
@@ -305,19 +300,43 @@ export function RightEdgeReaderTranscript({
   youLabel?: string | null
 }): JSX.Element {
   if (lines.length === 0) return <p className="re-reader__empty">{strings.transcriptEmpty}</p>
+  const slice = lines.slice(-150)
   return (
     <ol className="re-reader__transcript" aria-live="polite">
-      {lines.slice(-150).map((line, index) => (
-        <li
-          key={`${line.t}-${index}`}
-          className="re-reader__line"
-          data-speaker={line.speaker}
-          data-provisional={line.provisional || undefined}
-        >
-          <span className="re-reader__speaker">{transcriptDisplayName(line, { youLabel })}</span>
-          <span className="re-reader__text">{line.text}</span>
-        </li>
-      ))}
+      {groupTranscriptParagraphs(slice).map((paragraph) => {
+        // The label comes from the first committed line that carries a name (a name attaches after the line
+        // commits), else the first committed line; the pending line only labels a pending-only paragraph.
+        const first = paragraph.lines.find((l) => l.name) ?? paragraph.lines[0] ?? paragraph.pending
+        const pendingOnly = paragraph.lines.length === 0
+        return (
+          <li
+            key={paragraph.key}
+            className="re-reader__line"
+            data-speaker={paragraph.speaker}
+            data-provisional={pendingOnly || undefined}
+            // The list is aria-live: a label with no committed text must never be announced.
+            aria-hidden={pendingOnly || undefined}
+          >
+            {first && <span className="re-reader__speaker">{transcriptDisplayName(first, { youLabel })}</span>}
+            <span className="re-reader__text">
+              {paragraph.lines.map((line, i) => (
+                <span key={line.t}>
+                  {i > 0 ? ' ' : ''}
+                  {line.text}
+                </span>
+              ))}
+              {paragraph.pending && (
+                <>
+                  {paragraph.lines.length > 0 ? ' ' : ''}
+                  <span className="re-reader__pending" aria-hidden="true">
+                    {paragraph.pending.text}
+                  </span>
+                </>
+              )}
+            </span>
+          </li>
+        )
+      })}
     </ol>
   )
 }
