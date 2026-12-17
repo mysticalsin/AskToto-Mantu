@@ -10,7 +10,7 @@ const line = (
   extra: Partial<TranscriptLine> = {}
 ): TranscriptLine => ({ speaker, text, t, ...extra })
 
-describe('LISTEN-AC-21 transcript paragraphs', () => {
+describe('LISTEN-AC-27 transcript paragraphs', () => {
   it('groups consecutive same-speaker lines', () => {
     const [p, ...rest] = groupTranscriptParagraphs([line(1000, 'so the plan'), line(2000, 'is to ship')])
     expect(rest).toEqual([])
@@ -121,7 +121,7 @@ describe('LISTEN-AC-21 transcript paragraphs', () => {
   })
 })
 
-describe('LISTEN-AC-23 isScrolledToEnd', () => {
+describe('LISTEN-AC-29 isScrolledToEnd', () => {
   const el = (scrollTop: number) => ({ scrollHeight: 1000, clientHeight: 240, scrollTop })
   it('is true within AT_END_PX of the end and false beyond it', () => {
     expect(isScrolledToEnd(el(760))).toBe(true)

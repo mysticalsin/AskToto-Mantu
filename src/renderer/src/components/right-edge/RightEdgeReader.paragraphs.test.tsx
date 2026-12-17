@@ -7,7 +7,7 @@ import type { RightEdgeStrings } from '../../lib/right-edge/strings'
 const render = (lines: TranscriptLine[]): string =>
   renderToStaticMarkup(<RightEdgeReaderTranscript lines={lines} strings={{} as RightEdgeStrings} youLabel="Me" />)
 
-describe('LISTEN-AC-21 reader transcript paragraphs', () => {
+describe('LISTEN-AC-27 reader transcript paragraphs', () => {
   it('renders one item per speaker turn with the pending text dimmed inline', () => {
     const html = render([
       { speaker: 'them', text: 'first part', t: 1_000 },

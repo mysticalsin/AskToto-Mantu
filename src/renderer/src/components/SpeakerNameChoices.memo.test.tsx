@@ -59,7 +59,7 @@ describe('useStableSpeakerChoices and TranscriptParagraphRow memo stability', ()
     expect(observed.at(-1)).toBe(thirdRef)
   })
 
-  it('LISTEN-AC-22 preserves choiceLabels reference on Copilot TranscriptParagraphRow elements and updates youLabel', () => {
+  it('LISTEN-AC-28 preserves choiceLabels reference on Copilot TranscriptParagraphRow elements and updates youLabel', () => {
     const CopilotFn = (Copilot as unknown as { type: (p: Record<string, unknown>) => unknown }).type
     const initial: TranscriptLine[] = [
       { speaker: 'you', text: 'Opening check.', t: 1_000 },

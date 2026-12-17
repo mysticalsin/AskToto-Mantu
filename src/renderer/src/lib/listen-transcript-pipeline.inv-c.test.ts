@@ -195,7 +195,7 @@ describe('transcript bug classes', () => {
     expect(lines.map((line) => line.text)).toEqual(['he said (loudly) hi there'])
   })
 
-  it('LISTEN-AC-24 a rejected final clears that speaker partial and leaves the other speaker', () => {
+  it('LISTEN-AC-30 a rejected final clears that speaker partial and leaves the other speaker', () => {
     for (const rejected of ['[BELL RINGS]', 'alpha plan budget stays']) {
       const { pipeline, lines } = pipelineHost(true)
       pipeline.commitLine('bravo plan budget other', 'you', undefined, true)
