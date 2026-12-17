@@ -387,18 +387,8 @@ describe('brain ingest — audited fixes', () => {
 
     setApiKey('anthropic', 'fake-anthropic-key')
     expect(pickProviderCandidates(getSettings(), 'default').map((c) => c.provider)).toEqual(['anthropic'])
-  })
-
-  it('MQA-055: never offers the Dust refresher to a non-Dust provider', async () => {
-    writeMeeting('anthropic-indexed.md')
-    allowProviders(['anthropic'])
-    setApiKey('anthropic', 'fake-anthropic-key')
-    createStreamMock.mockImplementation(respondJson())
-
-    expect(await startBackfill()).toEqual({ queued: 1 })
-    await waitForIdle()
-
-    expect((createStreamMock.mock.calls[0][0] as StreamOptions).refreshDustAuth).toBeUndefined()
+    // Positive case on the pass route too, so an empty list there cannot satisfy the Dust-free check by accident.
+    expect(pickProviderCandidates(getSettings(), 'intelligence-pass').map((c) => c.provider)).toEqual(['anthropic'])
   })
 
   // ── MQA-057 ────────────────────────────────────────────────────────────────

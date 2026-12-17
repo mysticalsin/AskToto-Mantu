@@ -339,12 +339,12 @@ describe('createCoachAnalyzeFn', () => {
   })
 
   it('never offers the on-device model, even when the provider pick lists it', async () => {
-    vi.mocked(pickImportRecapCandidates).mockReturnValueOnce(['local', 'dust'] as ProviderId[])
+    vi.mocked(pickImportRecapCandidates).mockReturnValueOnce(['local', 'dust', 'anthropic'] as ProviderId[])
     const t = build(REPLY, { dustWorkspaceId: 'workspace' })
     await t.analyze(request, signal)
     const asked = t.createStream.mock.calls.map((c) => (c[0] as StreamOpts).providerId)
-    // Local is dropped by the coach and Dust is dropped as a background job, so nothing is asked.
-    expect(asked).toEqual([])
+    // Local is dropped by the coach and Dust is dropped as a background job; only anthropic is asked.
+    expect(asked).toEqual(['anthropic'])
   })
 
   it('caches the static prompt for an hour, quotes brain and intel, and returns their sources', async () => {

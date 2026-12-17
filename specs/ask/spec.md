@@ -96,7 +96,9 @@ grounded markdown answer from the provider they chose, with honest failover when
   Only the meeting's own asks and the user-started imported-recording recap may use Dust. When Dust is the only
   configured provider, each background feature MUST report itself unavailable up front (coach `unavailable`,
   translation `unavailable`, company intel shows plain headlines, prep skips model refinement, memory extraction
-  reports no configured provider) instead of failing at call time.
+  reports no configured provider) instead of failing at call time. An organisation whose only allowed provider is
+  Dust therefore gets no memory extraction. Starting a meeting MUST NOT create a Dust conversation: the first Dust
+  ask of the meeting creates it.
 
 ## Acceptance criteria
 
@@ -123,6 +125,7 @@ grounded markdown answer from the provider they chose, with honest failover when
 | ASK-AC-19 | An ask failed with a key error | the error card shows | one sentence and only "Open Settings", raw text behind Details | test `resources/metis/src/renderer/src/components/Answer.test.tsx` |
 | ASK-AC-20 | A failover happened this session | the user taps the chip | it reads "Switched from X to Y" and is dismissed for good | by hand |
 | ASK-AC-21 | Dust is configured, with a key | a meeting ends and memory extraction, translation, coach, company intel or prep run | no Dust call is made and no new Dust conversation appears; an imported recording's recap still uses Dust | `src/main/import-recap-transcript-completion.test.ts`, `src/main/brain/ingest-audit-fixes.test.ts` |
+| ASK-AC-23 | Dust is configured | a meeting starts and nobody asks anything | no Dust conversation is created; the first Dust ask creates it, and concurrent first asks in one mode share it | `src/main/llm/dust.cancel-gate.test.ts` |
 | ASK-AC-22 | Dust is the only configured provider | the live coach or live translation is asked to run | each reports `unavailable` and sends nothing | `src/main/features/live-coach/coach-call.test.ts`, `src/main/features/translation/translation-call.test.ts` |
 
 ## Out of scope

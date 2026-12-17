@@ -299,7 +299,7 @@ function runCompletionOnce(
       // rather than merely unlikely. Local only: cloud providers already return well-formed JSON, and
       // sending them a param some proxies reject would risk a working path to fix one that isn't.
       responseFormat: isLocal ? { type: 'json_object' } : undefined,
-      freshConversation: true, // Dust: never join/replace the live meeting's cached conversation
+      freshConversation: true, // Isolates non-Dust providers from the live meeting; ingest never reaches Dust.
       system,
       req,
       handlers: {

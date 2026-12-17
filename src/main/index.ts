@@ -706,7 +706,7 @@ import { createMainVoiceTurns, createOwnerReveal } from './voice/voice-turns-mai
 import { registerVoiceActionsIpc } from './ipc/voice-actions-ipc'
 import { createMainInputSessionWiring } from './lifecycle/input-session-wiring'
 import { installQaCaptureSource } from './qa-capture-source'
-import { resetDustConversation, prewarmDustConversation, isDustAuthError } from './llm/dust'
+import { resetDustConversation, isDustAuthError } from './llm/dust'
 import { postTeamsRecordingStoppedNotice, tellTeamsMeetingChat } from './teams-meeting-notice'
 import { teamsMeetingPresence } from './teams-meeting-presence'
 import { installScreenObservationSignals } from './features/screen-observation/lifecycle'
@@ -8117,14 +8117,6 @@ function registerIpc(): void {
       resetDustConversation()
       const s = getSettings()
       void tellTeamsMeetingChat(s.teamsChatNotice)
-      const dustKey = getApiKey('dust')
-      const baseAgent = (s.providerModels['dust'] || '').trim()
-      if (dustKey && s.dustWorkspaceId && baseAgent) {
-        void prewarmDustConversation(
-          { apiKey: dustKey, workspaceId: s.dustWorkspaceId, baseURL: s.dustBaseUrl },
-          baseAgent
-        )
-      }
     }
   })
   // --- Window management ---
