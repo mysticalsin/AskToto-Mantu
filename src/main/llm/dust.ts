@@ -68,7 +68,7 @@ const mapDustError = (e: unknown, spotlight: boolean): string =>
 type DustConversationRef = { conversationId: string; workspaceId: string; agentId: string; createdAt: number }
 const DUST_CONVERSATION_TTL_MS = 2 * 60 * 60 * 1000 // 2h — covers a meeting plus an immediate follow-up draft
 // The mode is part of the key: a mode switch starts a new conversation, so nothing the old mode's prompt shaped
-// is replayed to the new one. A prewarmed conversation carries no mode (it is empty): the first ask adopts it.
+// is replayed to the new one. Nothing pre-creates a conversation: the first ask in a mode creates its own.
 const conversationKey = (workspaceId: string, agentId: string, mode?: string): string =>
   mode ? `${workspaceId}::${agentId}::${mode}` : `${workspaceId}::${agentId}`
 const activeConversations = new Map<string, DustConversationRef>()
@@ -93,64 +93,6 @@ registerDustConversationState(() => ({
 export function resetDustConversation(): void {
   activeConversations.clear()
   conversationEpoch++
-}
-
-/**
- * Pre-create the meeting's Dust conversation BEFORE the first ask so that ask doesn't pay the
- * createConversation round trip on top of the agent's own time-to-first-token. Called fire-and-forget
- * from the listeningState handler right after resetDustConversation() — a failure here just means the
- * first ask creates the conversation itself, exactly as before. Keyed to the INTERACTIVE (base) agent:
- * quick actions and chat during the meeting are what need the warm start.
- *
- * Uses the same creationInFlight gate as streamDust so a prewarm can never race a real ask into forking
- * the meeting across two conversations, and the same epoch guard so a prewarm that straddles the next
- * meeting boundary can't cache a stale conversation.
- */
-export async function prewarmDustConversation(
-  creds: { apiKey: string; workspaceId: string; baseURL?: string },
-  agentId: string
-): Promise<void> {
-  if (!creds.apiKey || !creds.workspaceId || !agentId) return
-  const key = conversationKey(creds.workspaceId, agentId)
-  const cached = activeConversations.get(key)
-  const fresh = !!cached && Date.now() - cached.createdAt < DUST_CONVERSATION_TTL_MS
-  if (fresh || creationInFlight.has(key)) return // warm already, or a real ask is creating one — don't race it
-  const epochAtStart = conversationEpoch
-  let release: (() => void) | null = null
-  creationInFlight.set(
-    key,
-    new Promise((resolve) => {
-      release = resolve
-    })
-  )
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const api: any = createDustApi({
-      baseURL: creds.baseURL,
-      workspaceId: creds.workspaceId,
-      apiKey: creds.apiKey
-    })
-    // No message: an empty unlisted conversation. The first real ask lands in it through the normal
-    // reused-conversation path (postUserMessage + stream) instead of paying createConversation.
-    const created = await api.createConversation({ title: null, visibility: 'unlisted' })
-    if (created?.isErr?.()) return
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const sId = (created?.value?.conversation as any)?.sId
-    if (sId && epochAtStart === conversationEpoch) {
-      activeConversations.set(key, {
-        conversationId: sId,
-        workspaceId: creds.workspaceId,
-        agentId,
-        createdAt: Date.now()
-      })
-      auditLog('dust.conversation', { action: 'prewarmed' })
-    }
-  } catch {
-    /* best-effort — the first ask simply creates the conversation itself */
-  } finally {
-    ;(release as unknown as () => void)?.()
-    creationInFlight.delete(key)
-  }
 }
 
 /** Dust message context tied to the signed-in user, so usage is attributable in the Dust workspace. */
@@ -229,19 +171,11 @@ export function streamDust(opts: StreamOptions): StreamHandle {
     }
     const workspaceId = creds.workspaceId || ''
     const cacheKey = conversationKey(workspaceId, opts.model, opts.systemParts?.mode)
-    const unclaimedKey = conversationKey(workspaceId, opts.model)
-    // freshConversation (background jobs like brain ingest): never join OR become the cached meeting
-    // conversation — an extraction must not see meeting context, and the meeting must not see it.
+    // freshConversation (a one-off such as the imported recap): never join OR become the cached meeting
+    // conversation, so the meeting's context and the one-off never see each other.
     const cachedConversation = (): DustConversationRef | null => {
       if (opts.freshConversation) return null
-      let c = activeConversations.get(cacheKey)
-      if (!c && cacheKey !== unclaimedKey) {
-        c = activeConversations.get(unclaimedKey) // the empty prewarmed conversation: this ask claims it
-        if (c && Date.now() - c.createdAt < DUST_CONVERSATION_TTL_MS) {
-          activeConversations.delete(unclaimedKey)
-          activeConversations.set(cacheKey, c)
-        }
-      }
+      const c = activeConversations.get(cacheKey)
       return c && Date.now() - c.createdAt < DUST_CONVERSATION_TTL_MS ? c : null
     }
 
@@ -250,7 +184,7 @@ export function streamDust(opts: StreamOptions): StreamHandle {
     // requests skip the gate entirely: they never touch the shared cache.
     let releaseCreationGate: (() => void) | null = null
     while (!opts.freshConversation && !cachedConversation()) {
-      const pending = creationInFlight.get(cacheKey) ?? creationInFlight.get(unclaimedKey)
+      const pending = creationInFlight.get(cacheKey)
       if (!pending) {
         creationInFlight.set(
           cacheKey,
@@ -315,7 +249,7 @@ export function streamDust(opts: StreamOptions): StreamHandle {
       }
       const reusable = cachedConversation()
       if (reusable) {
-        // This ask claimed a conversation created elsewhere (e.g. the prewarm), so nobody must wait on it.
+        // A concurrent ask already created this conversation, so nobody must wait on this attempt's gate.
         releaseGate()
         if (visualFragment && typeof api.postContentFragment === 'function') {
           try {

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AskStart } from '@shared/ipc'
-import { prewarmDustConversation, resetDustConversation, streamDust } from './dust'
+import { resetDustConversation, streamDust } from './dust'
 
 vi.mock('electron', () => ({ app: { getPath: () => '/tmp' } }))
 vi.mock('../auth', () => ({ authStatus: () => ({ email: null, name: null }) }))
@@ -127,22 +127,23 @@ describe('Dust cancel and creation gate', () => {
     expect(posted.at(-1)).toBe('conv-1')
   })
 
-  it('a gate holder that adopts a prewarmed conversation releases the gate for the next ask', async () => {
+  it('concurrent first asks in one mode share one conversation, and the gate is released afterwards', async () => {
     const gate = deferred<void>()
     const first = ask('general', { beforeProviderAttempt: () => gate.promise })
     await drain(5)
     expect(created).toBe(0)
-
-    await prewarmDustConversation({ apiKey: 'k', workspaceId: 'ws' }, 'agent')
-    expect(created).toBe(1)
+    const second = ask('general')
+    await drain(5)
+    expect(created).toBe(0)
 
     gate.resolve()
-    await settle(first.handlers)
-    expect(posted).toEqual(['conv-1'])
+    expect(await settle(first.handlers)).toBe('done')
+    expect(await settle(second.handlers)).toBe('done')
+    expect(created).toBe(1)
 
     resetDustConversation()
-    const second = ask('general')
-    const outcome = await settle(second.handlers)
+    const third = ask('general')
+    const outcome = await settle(third.handlers)
     expect(created).toBe(2)
     expect(outcome).toBe('done')
   })

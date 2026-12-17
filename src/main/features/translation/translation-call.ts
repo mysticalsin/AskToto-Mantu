@@ -21,6 +21,7 @@ import {
   IMPORT_RECAP_TIER,
   pickImportRecapCandidates,
   runTranscriptCompletion,
+  withoutDust,
   type RunImportedRecapDeps
 } from '../../import-recap'
 import { localAnswerFloorEligibleFor, localFallbackEligibleFor, localPrimaryEligibleFor } from '../../llm/local-routing'
@@ -153,14 +154,13 @@ function prepareTranslation(deps: TranslationCallDeps) {
     localOnly: isLocalOnlyOrg(orgAllowed),
     localFirstAt: (tier) => localPrimaryEligibleFor(probe, settings, tier, allowed),
     localLastResortAt: (tier) =>
-      localFallbackEligibleFor(probe, settings, tier, allowed) ||
-      localAnswerFloorEligibleFor(probe, settings, allowed),
+      localFallbackEligibleFor(probe, settings, tier, allowed) || localAnswerFloorEligibleFor(probe, settings, allowed),
     policy: deps.getPolicy(),
     orgAllowed,
     cliReady: CLI_PROVIDER_IDS.some((id) => settings.cliConnected[id] === true)
   })
   if (decision.kind === 'unavailable') return { kind: 'unavailable' as const, message: decision.message }
-  const candidates = pickImportRecapCandidates(settings, deps)
+  const candidates = withoutDust(pickImportRecapCandidates(settings, deps))
   if (!candidates.length) return { kind: 'unavailable' as const, message: NO_PROVIDER_COPY }
   return { kind: 'ready' as const, settings, candidates, deadlineMs: decision.deadlineMs }
 }
