@@ -5,6 +5,7 @@ import {
   buildWhatNextPrompt,
   chooseQuickActionRoute,
   dustAgentUnavailableMessage,
+  FACT_CHECK_SCREEN_PROMPT,
   isSetupPrompt,
   quickActionUnavailableMessage,
   spotlightRefUnavailableMessage,
@@ -73,6 +74,13 @@ describe('quick action request planning', () => {
     expect(prompt).toContain('VERDICT: <TRUE|FALSE|MISLEADING|UNVERIFIABLE>')
     expect(prompt).toContain('Claim: "Revenue grew 30%"')
     expect(prompt).not.toContain('undefined')
+  })
+
+  it('ASK-AC-27: fact-check prompts say past-meeting knowledge may confirm or contradict a claim but is not proof alone', () => {
+    for (const prompt of [buildFactCheckClaimPrompt('Revenue grew 30%'), FACT_CHECK_SCREEN_PROMPT]) {
+      expect(prompt).toContain('past-meeting knowledge')
+      expect(prompt).toContain('not proof unless you can quote')
+    }
   })
 
   it('does not pretend whitespace transcript is usable context', () => {

@@ -76,7 +76,7 @@ describe('contextWaitCapMs', () => {
   })
 
   // Deliberately replaces the old pin "a live suggest is never capped here": ASK-FR-26 caps it at 200 ms on every provider.
-  it('ASK-AC-24: caps a live suggestion at 200 ms on every provider kind, CLI included', () => {
+  it('ASK-AC-26: caps a live suggestion at 200 ms on every provider kind, CLI included', () => {
     expect(contextWaitCapMs('openai', 'suggest')).toBe(SUGGEST_CAP)
     expect(contextWaitCapMs('cli', 'suggest')).toBe(SUGGEST_CAP)
     expect(contextWaitCapMs('', 'suggest')).toBe(200)
@@ -87,7 +87,7 @@ describe('brain context dispatch with a wait cap', () => {
   beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }))
   afterEach(() => vi.useRealTimers())
 
-  it('ASK-AC-24: a slow brain lookup never delays a live suggestion past 200 ms, and it sends without brain context', async () => {
+  it('ASK-AC-26: a slow brain lookup never delays a live suggestion past 200 ms, and it sends without brain context', async () => {
     const t = setup(() => new Promise<Gathered>(() => {}), { ready: true })
     t.req.brainContext = undefined
     t.brain.dispatch(undefined, t.dispatch, contextWaitCapMs('openai', 'suggest'))
@@ -101,7 +101,7 @@ describe('brain context dispatch with a wait cap', () => {
     expect(t.onError).not.toHaveBeenCalled()
   })
 
-  it('ASK-AC-24: the raced lookup for a suggestion resolves undefined at the cap while the slow work is still pending', async () => {
+  it('ASK-AC-26: the raced lookup for a suggestion resolves undefined at the cap while the slow work is still pending', async () => {
     let finished = false
     const slow = new Promise<string>((resolve) =>
       setTimeout(() => {
