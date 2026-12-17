@@ -147,7 +147,70 @@ describe('export and email share one menu', () => {
     const rest = html.slice(0, start) + html.slice(end)
     expect(rest).not.toContain('Export JSON')
     expect(rest).not.toContain('Export PDF')
-    expect(rest).not.toContain('Email recap')
+    // 005-FR-001: the one visible Email recap button lives in the row, after Save, not in the menu.
+    expect(rest.match(/Email recap/g)).toHaveLength(1)
+  })
+
+  it('005-FR-001: puts the visible Email recap button in the action row right after Save', () => {
+    const html = renderReview({
+      lines: [SPEECH],
+      recap: { id: 'recap', prompt: '', text: SUMMARY, streaming: false, error: null },
+      onSave: () => undefined,
+      onDiscard: () => undefined,
+      onDone: () => undefined
+    })
+    const rowAt = html.indexOf('data-review-actions')
+    const saveAt = html.indexOf('>Save</span>', rowAt)
+    const emailAt = html.indexOf('>Email recap</span>', rowAt)
+    const disregardAt = html.indexOf('>Disregard</span>', rowAt)
+    expect(saveAt).toBeGreaterThan(rowAt)
+    expect(emailAt).toBeGreaterThan(saveAt)
+    expect(emailAt).toBeLessThan(disregardAt)
+    const buttonStart = html.lastIndexOf('<button', emailAt)
+    expect(html.slice(buttonStart, emailAt)).toContain('title="Open a ready email with this summary in your mail app"')
+    // The class list always carries "disabled:opacity-40", so look for the attribute on the open tag.
+    expect(html.slice(buttonStart, html.indexOf('>', buttonStart))).not.toMatch(/\sdisabled=""/)
+  })
+
+  it('005-FR-006: the Export menu still offers Email recap without an AI follow-up handler', () => {
+    const html = renderReview({
+      lines: [SPEECH],
+      recap: { id: 'recap', prompt: '', text: SUMMARY, streaming: false, error: null },
+      onSave: () => undefined
+    })
+    const start = html.indexOf('data-review-export-menu')
+    const menu = html.slice(start, html.indexOf('data-review-export-menu-end', start))
+    expect(menu).toContain('Email recap')
+  })
+
+  it('005-US1-AS2: disables the Email recap button while the summary streams or when there is none', () => {
+    for (const recap of [
+      { id: 'r', prompt: '', text: 'Partial', streaming: true, error: null },
+      { id: 'r', prompt: '', text: '', streaming: false, error: null }
+    ]) {
+      const html = renderReview({ lines: [SPEECH], recap, onSave: () => undefined })
+      const emailAt = html.indexOf('>Email recap</span>', html.indexOf('data-review-actions'))
+      expect(emailAt).toBeGreaterThan(-1)
+      const buttonStart = html.lastIndexOf('<button', emailAt)
+      expect(html.slice(buttonStart, html.indexOf('>', buttonStart))).toMatch(/\sdisabled=""/)
+    }
+  })
+
+  it('005-US3-AS1: shows Draft with AI in the Follow-up section before a draft exists, and not after', () => {
+    const base = {
+      lines: [SPEECH],
+      recap: { id: 'recap', prompt: '', text: SUMMARY, streaming: false, error: null },
+      onGenerateFollowup: () => undefined
+    }
+    const before = renderReview(base)
+    expect(before.indexOf('>Draft with AI</span>')).toBeGreaterThan(before.indexOf('Follow-up'))
+    const after = renderReview({
+      ...base,
+      followupDraft: { id: 'mail', prompt: '', text: 'Hello team,', streaming: false, error: null }
+    })
+    expect(after).not.toContain('Draft with AI')
+    const none = renderReview({ ...base, onGenerateFollowup: undefined })
+    expect(none).not.toContain('Draft with AI')
   })
 })
 

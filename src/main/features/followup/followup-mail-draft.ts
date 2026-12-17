@@ -1,7 +1,8 @@
 import { join } from 'node:path'
+import type { MailDraftResult } from '../../../shared/mail-draft'
 
 /**
- * Review "Email" for the meeting follow-up. The whole text always reaches the mail draft: as an
+ * Review "Email" for the meeting follow-up and the one-click recap (specs 005). The whole text always reaches the mail draft: as an
  * unsent .eml in desktop Outlook on macOS, else a mailto: with the full body when the URL fits,
  * else the text on the clipboard with a one-line paste prompt. Nothing is ever cut.
  */
@@ -18,11 +19,6 @@ const MAX_WORD_BYTES = 45
 export interface FollowupMailInput {
   subject: string
   body: string
-}
-
-export interface FollowupMailResult {
-  via: 'outlook' | 'mail'
-  copied: boolean
 }
 
 export interface FollowupMailFs {
@@ -114,24 +110,65 @@ async function tryOutlook(input: FollowupMailInput, deps: FollowupMailDeps): Pro
   return opened
 }
 
+/** encodeURIComponent throws a URIError on a lone surrogate: swap each for U+FFFD first. */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g
+const wellFormed = (text: string): string => text.replace(LONE_SURROGATE, '\uFFFD')
+
 const mailto = (subject: string, body: string): string =>
   `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
+
+/**
+ * Keeps the longest whole-code-point prefix of the subject that lets the URL fit; the body is never touched.
+ * One pass: a well-formed string encodes code point by code point, so each one's cost is known up front.
+ */
+function fitSubject(subject: string, body: string, cap: number): string {
+  let room = cap - mailto('', body).length
+  let kept = ''
+  for (const ch of subject) {
+    const cost = encodeURIComponent(ch).length
+    if (cost > room) break
+    room -= cost
+    kept += ch
+  }
+  return kept
+}
+
+function tryCopy(text: string, deps: FollowupMailDeps): boolean {
+  try {
+    deps.writeClipboard(text)
+    return true
+  } catch {
+    // The clipboard refused. Say so, so the screen never claims a copy that did not happen.
+    return false
+  }
+}
 
 export async function openFollowupMailDraft(
   input: FollowupMailInput,
   deps: FollowupMailDeps
-): Promise<FollowupMailResult> {
+): Promise<MailDraftResult> {
   const darwin = deps.platform === 'darwin'
-  if (darwin && (await tryOutlook(input, deps))) return { via: 'outlook', copied: false }
+  if (darwin && (await tryOutlook(input, deps))) return { via: 'outlook', opened: true, copied: false }
 
   const cap = darwin ? DARWIN_MAILTO_URL_CHARS : MAX_MAILTO_URL_CHARS
-  const full = mailto(input.subject, input.body)
-  if (full.length <= cap) {
-    await deps.openExternal(full).catch(() => undefined)
-    return { via: 'mail', copied: false }
+  const subject = wellFormed(input.subject).replace(/[\r\n]+/g, ' ')
+  const body = wellFormed(input.body)
+  // The body goes in whole whenever it fits a link; only the subject is shortened to make room.
+  if (mailto('', body).length <= cap) {
+    try {
+      await deps.openExternal(mailto(fitSubject(subject, body, cap), body))
+      return { via: 'mail', opened: true, copied: false }
+    } catch {
+      return { via: 'mail', opened: false, copied: tryCopy(input.body, deps) }
+    }
   }
-  deps.writeClipboard(input.body)
-  const paste = `Métis copied your full follow-up. Paste it here (${darwin ? 'Cmd' : 'Ctrl'}+V).`
-  await deps.openExternal(mailto(input.subject, paste)).catch(() => undefined)
-  return { via: 'mail', copied: true }
+  // Too long for a link: the full text goes to the clipboard and the email carries a one-line paste prompt.
+  if (!tryCopy(input.body, deps)) return { via: 'mail', opened: false, copied: false }
+  const paste = `Métis copied the full text. Paste it here (${darwin ? 'Cmd' : 'Ctrl'}+V).`
+  try {
+    await deps.openExternal(mailto(fitSubject(subject, paste, cap), paste))
+    return { via: 'mail', opened: true, copied: true }
+  } catch {
+    return { via: 'mail', opened: false, copied: true }
+  }
 }

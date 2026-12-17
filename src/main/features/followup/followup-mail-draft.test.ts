@@ -71,7 +71,7 @@ describe('openFollowupMailDraft', () => {
   it('darwin with Outlook: opens a 0o600 .eml carrying the whole body, clipboard untouched', async () => {
     const t = makeDeps()
     const r = await openFollowupMailDraft({ subject: 'Suivi: réunion équipe', body: BODY }, t.deps)
-    expect(r).toEqual({ via: 'outlook', copied: false })
+    expect(r).toEqual({ via: 'outlook', opened: true, copied: false })
     expect(t.opened).toHaveLength(1)
     const file = t.files.get(t.opened[0])!
     expect(t.opened[0]).toMatch(/\/ud\/mail-drafts\/followup-\d+\.eml$/)
@@ -88,7 +88,7 @@ describe('openFollowupMailDraft', () => {
   it('falls back to mailto with the full body when Outlook cannot open it', async () => {
     const t = makeDeps({ openEml: async () => false })
     const r = await openFollowupMailDraft({ subject: 'S', body: BODY }, t.deps)
-    expect(r).toEqual({ via: 'mail', copied: false })
+    expect(r).toEqual({ via: 'mail', opened: true, copied: false })
     expect(t.urls).toHaveLength(1)
     expect(t.urls[0]).toContain(encodeURIComponent(BODY))
     expect(t.clip).toEqual([])
@@ -100,17 +100,17 @@ describe('openFollowupMailDraft', () => {
     const t = makeDeps({ platform: 'win32' })
     const long = 'Une phrase assez longue pour dépasser la limite. '.repeat(120)
     const r = await openFollowupMailDraft({ subject: 'Follow-up', body: long }, t.deps)
-    expect(r).toEqual({ via: 'mail', copied: true })
+    expect(r).toEqual({ via: 'mail', opened: true, copied: true })
     expect(t.clip).toEqual([long])
     expect(t.urls[0].length).toBeLessThanOrEqual(MAX_MAILTO_URL_CHARS)
-    expect(t.urls[0]).toContain(encodeURIComponent('Métis copied your full follow-up. Paste it here (Ctrl+V).'))
+    expect(t.urls[0]).toContain(encodeURIComponent('Métis copied the full text. Paste it here (Ctrl+V).'))
     expect(t.files.size).toBe(0)
   })
 
   it('win32 short body: whole body in the URL, no clipboard', async () => {
     const t = makeDeps({ platform: 'win32' })
     const r = await openFollowupMailDraft({ subject: 'Follow-up', body: 'Short note.' }, t.deps)
-    expect(r).toEqual({ via: 'mail', copied: false })
+    expect(r).toEqual({ via: 'mail', opened: true, copied: false })
     expect(t.urls[0]).toBe(`mailto:?subject=Follow-up&body=${encodeURIComponent('Short note.')}`)
     expect(t.clip).toEqual([])
   })
@@ -119,7 +119,98 @@ describe('openFollowupMailDraft', () => {
     const t = makeDeps({ openEml: async () => false })
     const r = await openFollowupMailDraft({ subject: 'S', body: 'é'.repeat(20_000) }, t.deps)
     expect(r.copied).toBe(true)
-    expect(t.urls[0]).toContain(encodeURIComponent('Métis copied your full follow-up. Paste it here (Cmd+V).'))
+    expect(t.urls[0]).toContain(encodeURIComponent('Métis copied the full text. Paste it here (Cmd+V).'))
+  })
+
+  it('openExternal rejects: the full text goes to the clipboard and opened is false', async () => {
+    const t = makeDeps({
+      platform: 'win32',
+      openExternal: async () => {
+        throw new Error('No handler for mailto')
+      }
+    })
+    const r = await openFollowupMailDraft({ subject: 'S', body: BODY }, t.deps)
+    expect(r).toEqual({ via: 'mail', opened: false, copied: true })
+    expect(t.clip).toEqual([BODY])
+  })
+
+  it('openExternal rejects and the clipboard throws: copied is false, nothing claims a copy', async () => {
+    const t = makeDeps({
+      platform: 'win32',
+      openExternal: async () => {
+        throw new Error('boom')
+      },
+      writeClipboard: () => {
+        throw new Error('clipboard busy')
+      }
+    })
+    expect(await openFollowupMailDraft({ subject: 'S', body: BODY }, t.deps)).toEqual({
+      via: 'mail',
+      opened: false,
+      copied: false
+    })
+  })
+
+  it('a long body with a clipboard that refuses opens no paste prompt and reports copied false', async () => {
+    const t = makeDeps({
+      platform: 'win32',
+      writeClipboard: () => {
+        throw new Error('clipboard busy')
+      }
+    })
+    const r = await openFollowupMailDraft({ subject: 'S', body: 'word '.repeat(2000) }, t.deps)
+    expect(r).toEqual({ via: 'mail', opened: false, copied: false })
+    expect(t.urls).toEqual([])
+  })
+
+  it('a long body whose paste prompt cannot open still reports the full text copied', async () => {
+    const t = makeDeps({
+      platform: 'win32',
+      openExternal: async () => {
+        throw new Error('boom')
+      }
+    })
+    const r = await openFollowupMailDraft({ subject: 'S', body: 'word '.repeat(2000) }, t.deps)
+    expect(r).toEqual({ via: 'mail', opened: false, copied: true })
+  })
+
+  it('a lone surrogate in the subject or body does not throw and becomes U+FFFD in the link', async () => {
+    const t = makeDeps({ platform: 'win32' })
+    const r = await openFollowupMailDraft({ subject: 'Hi \uD83D', body: 'bad \uDE00 tail' }, t.deps)
+    expect(r).toEqual({ via: 'mail', opened: true, copied: false })
+    expect(decodeURIComponent(t.urls[0])).toBe('mailto:?subject=Hi \uFFFD&body=bad \uFFFD tail')
+  })
+
+  it('a very long subject is shortened on whole code points so the paste URL stays within the cap', async () => {
+    const t = makeDeps({ platform: 'win32' })
+    const subject = 'Récap 😀 '.repeat(300)
+    const r = await openFollowupMailDraft({ subject, body: 'word '.repeat(2000) }, t.deps)
+    expect(r).toEqual({ via: 'mail', opened: true, copied: true })
+    expect(t.urls[0].length).toBeLessThanOrEqual(MAX_MAILTO_URL_CHARS)
+    expect(t.urls[0]).toContain(encodeURIComponent('Métis copied the full text. Paste it here (Ctrl+V).'))
+    const shown = decodeURIComponent(/subject=([^&]*)&/.exec(t.urls[0])![1])
+    expect(subject.startsWith(shown)).toBe(true)
+    expect(t.clip).toEqual(['word '.repeat(2000)])
+  })
+
+  it('a body that fits keeps its link and only the subject is shortened, never the clipboard', async () => {
+    const t = makeDeps({ platform: 'win32' })
+    const subject = 'Récap 😀 '.repeat(300)
+    const r = await openFollowupMailDraft({ subject, body: 'Short body' }, t.deps)
+    expect(r).toEqual({ via: 'mail', opened: true, copied: false })
+    expect(t.clip).toEqual([])
+    expect(t.urls[0].length).toBeLessThanOrEqual(MAX_MAILTO_URL_CHARS)
+    expect(t.urls[0].endsWith(`&body=${encodeURIComponent('Short body')}`)).toBe(true)
+    const shown = decodeURIComponent(/subject=([^&]*)&/.exec(t.urls[0])![1])
+    expect(shown.length).toBeGreaterThan(0)
+    expect(subject.startsWith(shown)).toBe(true)
+  })
+
+  it('shortens a 200k-char subject in one pass', async () => {
+    const t = makeDeps({ platform: 'win32' })
+    const r = await openFollowupMailDraft({ subject: 'é'.repeat(200_000), body: 'Short body' }, t.deps)
+    expect(r).toEqual({ via: 'mail', opened: true, copied: false })
+    expect(t.urls[0].length).toBeLessThanOrEqual(MAX_MAILTO_URL_CHARS)
   })
 
   it('prunes only followup-*.eml older than 24 h', async () => {
@@ -135,7 +226,7 @@ describe('openFollowupMailDraft', () => {
     expect(t.files.has(`${DIR}/notes.txt`)).toBe(true)
   })
 
-  it('never says Truncated and never cuts the text', async () => {
+  it('never marks the text as cut and never cuts the text', async () => {
     const outputs: string[] = []
     // Past the 32000-char darwin mailto limit (and the win32 one): the whole text goes to the clipboard.
     const huge = 'word '.repeat(7000)
@@ -159,7 +250,7 @@ describe('openFollowupMailDraft', () => {
     expect(drafts).toHaveLength(1)
     expect(decodeEml(drafts[0]).body).toBe(text.replace(/\n/g, '\r\n'))
     outputs.push(...drafts)
-    for (const o of outputs) expect(o).not.toContain('Truncated')
+    for (const o of outputs) expect(o).not.toMatch(/truncat|cut to fit/i)
   })
 })
 
