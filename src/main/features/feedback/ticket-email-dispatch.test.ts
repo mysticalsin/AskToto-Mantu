@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -296,6 +296,37 @@ describe('dispatchFeedbackTicketAndEmail', () => {
       expect(result.outlookWebUrl.length).toBeLessThanOrEqual(MAX_OUTLOOK_WEB_URL_CHARS)
       expect(decodeURIComponent(result.mailtoUrl)).toContain(ZIP_NAME)
       expect(decodeURIComponent(result.outlookWebUrl)).toContain(ZIP_NAME)
+    })
+
+    it('PLATFORM-AC-35: a zip that cannot be written to the folder still produces the .eml with the zip embedded', async () => {
+      const root = await mkdtemp(join(tmpdir(), 'metis-ticket-zipfail-'))
+      dirs.push(root)
+      const downloadsPath = join(root, 'Downloads')
+      // A directory where the zip file belongs makes the write fail.
+      await mkdir(join(downloadsPath, 'Metis-Ticket-MFB-A1B2C3D4', ZIP_NAME), { recursive: true })
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      const revealLogFile = vi.fn()
+      const report = sampleReport()
+      const result = await dispatchFeedbackTicketAndEmail(
+        report,
+        JSON.stringify(report),
+        {
+          userDataPath: join(root, 'userData'),
+          downloadsPath,
+          openExternal: vi.fn(async () => undefined),
+          openEmlDraft: async () => false,
+          revealLogFile
+        },
+        zipBytes
+      )
+      warn.mockRestore()
+      expect(result.ok).toBe(true)
+      const eml = await readFile(result.emlPath, 'utf8')
+      expect(Buffer.from(partAfter(eml, `filename="${ZIP_NAME}"`), 'base64').equals(zipBytes)).toBe(true)
+      await expect(stat(join(result.bundleDir, 'ticket.json'))).resolves.toBeTruthy()
+      expect(await readFile(join(result.bundleDir, 'diagnostics.log'), 'utf8')).toContain('=== main.log')
+      expect(decodeURIComponent(result.mailtoUrl)).not.toContain(ZIP_NAME)
+      expect(revealLogFile).toHaveBeenCalledWith(result.diagnosticsLogPath)
     })
   })
 })

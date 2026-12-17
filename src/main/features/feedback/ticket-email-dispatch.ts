@@ -396,6 +396,20 @@ export async function dispatchFeedbackTicketAndEmail(
   await chmod(ticketPath, 0o600).catch(() => undefined)
 
   await mkdir(bundleDir, { recursive: true, mode: 0o700 })
+  // The zip goes first and its failure is not fatal: the .eml embeds the same bytes, so the ticket is never left
+  // half written because of it. One line, no content.
+  const zipPath = zip ? join(bundleDir, zip.name) : null
+  let zipOnDisk: string | null = null
+  if (zip && zipPath) {
+    try {
+      await writeFile(zipPath, zip.bytes, { mode: 0o600 })
+      zipOnDisk = zipPath
+    } catch (error) {
+      console.warn(
+        `[feedback] diagnostics zip not written to the ticket folder (${(error as NodeJS.ErrnoException).code ?? 'error'})`
+      )
+    }
+  }
   await writeFile(join(bundleDir, 'ticket.json'), ticketJson, { encoding: 'utf8', mode: 0o600 })
   await writeFile(join(bundleDir, 'report.json'), rawReportJson, { encoding: 'utf8', mode: 0o600 })
   await writeFile(join(bundleDir, 'diagnostics.log'), diagnosticsLog, {
@@ -407,17 +421,16 @@ export async function dispatchFeedbackTicketAndEmail(
     mode: 0o600
   })
   await writeFile(emlPath, emlContent, { encoding: 'utf8', mode: 0o600 })
-  const zipPath = zip ? join(bundleDir, zip.name) : null
-  if (zip && zipPath) await writeFile(zipPath, zip.bytes, { mode: 0o600 })
   if (report.screenshot) {
     await writeFile(join(bundleDir, 'screenshot.jpg'), Buffer.from(report.screenshot.base64, 'base64'), {
       mode: 0o600
     })
   }
 
-  const mailtoUrl = buildFeedbackMailtoUrl(ticket, report, zip?.name)
-  const outlookWebUrl = buildOutlookWebComposeUrl(ticket, report, zip?.name)
-  const copyText = buildFeedbackCopyText(ticket, report, zip?.name)
+  // The compose fallbacks tell the user to attach the file, so they name it only when it is on disk.
+  const mailtoUrl = buildFeedbackMailtoUrl(ticket, report, zipOnDisk ? zip?.name : undefined)
+  const outlookWebUrl = buildOutlookWebComposeUrl(ticket, report, zipOnDisk ? zip?.name : undefined)
+  const copyText = buildFeedbackCopyText(ticket, report, zipOnDisk ? zip?.name : undefined)
 
   let delivery: 'outlook-desktop-eml' | 'outlook-web' = 'outlook-web'
   const openedEml = deps.openEmlDraft ? await Promise.resolve(deps.openEmlDraft(emlPath)).catch(() => false) : false
@@ -426,7 +439,7 @@ export async function dispatchFeedbackTicketAndEmail(
   } else {
     await Promise.resolve(deps.openExternal(outlookWebUrl)).catch(() => undefined)
     try {
-      deps.revealLogFile?.(zipPath ?? diagnosticsLogPath)
+      deps.revealLogFile?.(zipOnDisk ?? diagnosticsLogPath)
     } catch {
       /* best-effort reveal */
     }

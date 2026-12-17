@@ -48,6 +48,10 @@ interface HeldDraft {
   at: number
   screenshot: { jpeg: Buffer; width: number; height: number } | null
   built: { key: string; result: Built } | null
+  /** The transport as it was when the draft began, so preview and send agree on the zip whatever happens after. */
+  transport: FeedbackAvailability['transport']
+  /** A build in flight, so a second prepare with the same input waits for it instead of building again. */
+  pending: { key: string; promise: Promise<Built | { ok: false; error: string }> } | null
 }
 
 export interface FeedbackIpcDependencies {
@@ -153,9 +157,27 @@ export function registerFeedbackIpc(deps: FeedbackIpcDependencies): { drain: () 
     const draft = held(parsed.data.draftId, at)
     if (!draft) return { ok: false, error: 'That draft expired. Start again.' }
     // The Operator carries the tail-cut logs only; the zip goes by email and by save.
-    const wantsZip = parsed.data.includeLogs && availability().transport !== 'operator'
+    const wantsZip = parsed.data.includeLogs && draft.transport !== 'operator'
     const key = `${inputKey(parsed.data)}|zip:${wantsZip}`
     if (draft.built?.key === key) return draft.built.result
+    if (draft.pending?.key === key) return draft.pending.promise
+    const promise = buildPrepared(parsed.data, draft, at, wantsZip)
+    draft.pending = { key, promise }
+    try {
+      const result = await promise
+      if (result.ok) draft.built = { key, result }
+      return result
+    } finally {
+      if (draft.pending?.promise === promise) draft.pending = null
+    }
+  }
+
+  async function buildPrepared(
+    input: FeedbackDraftInput,
+    draft: HeldDraft,
+    at: number,
+    wantsZip: boolean
+  ): Promise<Built | { ok: false; error: string }> {
     const userData = deps.userDataPath()
     const info = deps.appInfo()
     const bundle = await collectDiagnosticsBundle({ userData, ...info })
@@ -163,7 +185,7 @@ export function registerFeedbackIpc(deps: FeedbackIpcDependencies): { drain: () 
     const meta = await crashMeta(userData)
     const built = buildFeedbackReport(
       {
-        input: { ...parsed.data, reportId: newId(), createdAt: new Date(at).toISOString() },
+        input: { ...input, reportId: newId(), createdAt: new Date(at).toISOString() },
         bundle,
         mtimes: await mtimes(
           userData,
@@ -182,9 +204,7 @@ export function registerFeedbackIpc(deps: FeedbackIpcDependencies): { drain: () 
       redact
     )
     if (!built.ok) return built
-    const result: Built = { ...built, zip: wantsZip ? await zipFor(built, bundle, info) : null }
-    draft.built = { key, result }
-    return result
+    return { ...built, zip: wantsZip ? await zipFor(built, bundle, info) : null }
   }
 
   async function zipFor(
@@ -221,7 +241,7 @@ export function registerFeedbackIpc(deps: FeedbackIpcDependencies): { drain: () 
     const overlay = deps.overlay()
     const screenshot = overlay ? await captureOverlay(overlay) : null
     const draftId = newId()
-    drafts.set(draftId, { at, screenshot, built: null })
+    drafts.set(draftId, { at, screenshot, built: null, transport: availability().transport, pending: null })
     const timer = setTimeout(() => {
       const current = drafts.get(draftId)
       if (current && current.at === at && now() - current.at >= DRAFT_TTL_MS) drafts.delete(draftId)

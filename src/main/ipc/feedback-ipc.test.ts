@@ -74,6 +74,7 @@ async function harness(
   const audit = vi.fn()
   const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ ok: true, status: 'received' }), { status: 200 }))
   let now = 1_700_000_000_000
+  let enroll = overrides.enroll ?? 'enrolled'
   registerFeedbackIpc({
     ipcMain: { handle: (channel: string, handler: unknown) => handlers.set(channel, handler as Handler) },
     assertMainWindow,
@@ -91,7 +92,7 @@ async function harness(
     transport: () =>
       overrides.transport === false ? null : { url: 'https://operator.example', secret: 'fleet-secret' },
     deviceId: () => 'device-hash',
-    enrollState: () => overrides.enroll ?? 'enrolled',
+    enrollState: () => enroll,
     encrypt: (plain) => {
       const body = Buffer.from(plain, 'utf8')
       const out = Buffer.alloc(body.length)
@@ -118,6 +119,9 @@ async function harness(
     exportDirectory,
     audit,
     fetchImpl,
+    setEnroll: (value: 'unenrolled' | 'enrolled' | 'revoked') => {
+      enroll = value
+    },
     setNow: (value: number) => {
       now = value
     },
@@ -392,6 +396,49 @@ describe('feedback IPC', () => {
       await h.call(FEEDBACK_IPC.save, input)
       const call = h.exportDirectory.mock.calls as unknown as [{ entries: { name: string }[] }][]
       expect(call[0][0].entries.map((entry) => entry.name)).toEqual(['report.json'])
+    })
+
+    it('PLATFORM-AC-36: two concurrent previews build once and send reuses the exact previewed report and zip', async () => {
+      const first = '33333333-3333-4333-8333-333333333333'
+      const second = '44444444-4444-4444-8444-444444444444'
+      const dispatch = zipDispatch()
+      const h = await harness({
+        enroll: 'unenrolled',
+        transport: false,
+        localTicketDispatch: dispatch,
+        ids: ['11111111-1111-4111-8111-111111111111', first, second]
+      })
+      const began = await h.call(FEEDBACK_IPC.begin)
+      const input = { ...noShot, draftId: began.draftId }
+      const [a, b] = await Promise.all([h.call(FEEDBACK_IPC.preview, input), h.call(FEEDBACK_IPC.preview, input)])
+      expect(a.zip).toEqual(b.zip)
+      expect((a.zip as { name: string }).name).toBe('diagnostics-MFB-33333333.zip')
+      await h.call(FEEDBACK_IPC.send, input)
+      const report = dispatch.mock.calls[0]?.[0] as { reportId: string }
+      expect(report.reportId).toBe(first)
+      expect(dispatch.mock.calls[0]?.[2]?.length).toBe((a.zip as { bytes: number }).bytes)
+    })
+
+    it('PLATFORM-AC-36: the transport is pinned at begin, so a later enrolment change keeps the previewed report and zip', async () => {
+      const first = '33333333-3333-4333-8333-333333333333'
+      const dispatch = zipDispatch()
+      const h = await harness({
+        enroll: 'unenrolled',
+        transport: true,
+        localTicketDispatch: dispatch,
+        ids: ['11111111-1111-4111-8111-111111111111', first, '44444444-4444-4444-8444-444444444444']
+      })
+      const began = await h.call(FEEDBACK_IPC.begin)
+      expect(began).toMatchObject({ availability: { transport: 'email' } })
+      const input = { ...noShot, draftId: began.draftId }
+      const preview = await h.call(FEEDBACK_IPC.preview, input)
+      expect((preview.zip as { name: string }).name).toBe('diagnostics-MFB-33333333.zip')
+      h.setEnroll('enrolled')
+      const sent = await h.call(FEEDBACK_IPC.send, input)
+      expect(sent).toMatchObject({ ok: true })
+      const body = String((h.fetchImpl.mock.calls as unknown as [string, RequestInit][])[0][1].body)
+      expect(body).toContain(first)
+      expect((dispatch.mock.calls[0]?.[0] as { reportId: string }).reportId).toBe(first)
     })
   })
 })
