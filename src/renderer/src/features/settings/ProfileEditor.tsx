@@ -1,9 +1,17 @@
 import { useId } from 'react'
-import { Sparkles } from 'lucide-react'
 import type { Profile } from '@shared/ipc'
 import { LazyInput, LazyTextarea } from '../../ui/LazyText'
 import { ctl } from '../../ui/ctl'
 
+const LABEL = 'text-[11px] font-medium text-[color:var(--cl-muted-foreground)]'
+const HELP = 'm-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]'
+
+/**
+ * Your name, then the profile the Sales, Cold call, Interview and custom meeting types read (specs/006-settings-focus,
+ * D-4).
+ * The prompt builder adds the profile only for those types and never to recaps or summaries
+ * (src/main/personas.ts, `profileTail`); the name also labels you in transcripts. Keys and values are unchanged.
+ */
 export function ProfileEditor({
   profile,
   onChange,
@@ -25,51 +33,89 @@ export function ProfileEditor({
   const resumeId = useId()
   const notesId = useId()
   return (
-    <div className={['flex flex-col gap-2', disabled ? 'opacity-80' : ''].join(' ')}>
-      <div className="grid grid-cols-3 gap-2">
-        <div className="flex flex-col gap-0.5">
-          <label htmlFor={nameId} className="sr-only">Name</label>
-          <LazyInput id={nameId} disabled={disabled} className={inputCls} placeholder="Name" value={profile.name} onCommit={(v) => set('name', v)} />
-        </div>
-        <div className="flex flex-col gap-0.5">
-          <label htmlFor={roleId} className="sr-only">Role</label>
-          <LazyInput id={roleId} disabled={disabled} className={inputCls} placeholder="Role" value={profile.role} onCommit={(v) => set('role', v)} />
-        </div>
-        <div className="flex flex-col gap-0.5">
-          <label htmlFor={companyId} className="sr-only">Company</label>
-          <LazyInput id={companyId} disabled={disabled} className={inputCls} placeholder="Company" value={profile.company} onCommit={(v) => set('company', v)} />
-        </div>
+    <div className={['flex flex-col gap-3', disabled ? 'opacity-80' : ''].join(' ')}>
+      <div className="flex flex-col gap-1">
+        <label htmlFor={nameId} className={LABEL}>
+          Your name
+        </label>
+        <LazyInput
+          id={nameId}
+          disabled={disabled}
+          className={inputCls}
+          value={profile.name}
+          onCommit={(v) => set('name', v)}
+        />
+        <p className={HELP}>Shown instead of “You” in transcripts, and used to recognise you among attendees.</p>
       </div>
-      <label htmlFor={jdId} className="sr-only">Job description</label>
-      <LazyTextarea
-        id={jdId}
-        disabled={disabled}
-        className={inputCls + ' h-16 w-full resize-none'}
-        placeholder="Job description (paste the posting)…"
-        value={profile.jobDescription}
-        onCommit={(v) => set('jobDescription', v)}
-      />
-      <label htmlFor={resumeId} className="sr-only">Background / résumé</label>
-      <LazyTextarea
-        id={resumeId}
-        disabled={disabled}
-        className={inputCls + ' h-20 w-full resize-none'}
-        placeholder="Your background / résumé…"
-        value={profile.resume}
-        onCommit={(v) => set('resume', v)}
-      />
-      <label htmlFor={notesId} className="sr-only">Notes</label>
-      <LazyTextarea
-        id={notesId}
-        disabled={disabled}
-        className={inputCls + ' h-12 w-full resize-none'}
-        placeholder="Anything else Métis should know…"
-        value={profile.notes}
-        onCommit={(v) => set('notes', v)}
-      />
-      <div className="flex items-center gap-1.5 px-1 text-[11px] text-[color:var(--cl-muted-foreground)]">
-        <Sparkles size={11} className="text-[color:var(--cl-primary)]" />
-        Paste your résumé and the job post for better interview answers.
+      <div className="flex flex-col gap-1">
+        <details className="group">
+          <summary className="cl-focus cursor-pointer text-[12px] font-medium text-[color:var(--cl-foreground)]">
+            Sales and interview profile
+          </summary>
+          <div className="mt-2 flex flex-col gap-2">
+            <div className="grid grid-cols-2 gap-2">
+              <div className="flex flex-col gap-1">
+                <label htmlFor={roleId} className={LABEL}>
+                  Your role
+                </label>
+                <LazyInput
+                  id={roleId}
+                  disabled={disabled}
+                  className={inputCls}
+                  value={profile.role}
+                  onCommit={(v) => set('role', v)}
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label htmlFor={companyId} className={LABEL}>
+                  Your company
+                </label>
+                <LazyInput
+                  id={companyId}
+                  disabled={disabled}
+                  className={inputCls}
+                  value={profile.company}
+                  onCommit={(v) => set('company', v)}
+                />
+              </div>
+            </div>
+            <label htmlFor={jdId} className={LABEL}>
+              Job you are interviewing for
+            </label>
+            <LazyTextarea
+              id={jdId}
+              disabled={disabled}
+              className={inputCls + ' h-16 w-full resize-none'}
+              placeholder="Paste the job posting"
+              value={profile.jobDescription}
+              onCommit={(v) => set('jobDescription', v)}
+            />
+            <label htmlFor={resumeId} className={LABEL}>
+              Your background or CV
+            </label>
+            <LazyTextarea
+              id={resumeId}
+              disabled={disabled}
+              className={inputCls + ' h-20 w-full resize-none'}
+              value={profile.resume}
+              onCommit={(v) => set('resume', v)}
+            />
+            <label htmlFor={notesId} className={LABEL}>
+              Anything else Métis should know
+            </label>
+            <LazyTextarea
+              id={notesId}
+              disabled={disabled}
+              className={inputCls + ' h-12 w-full resize-none'}
+              value={profile.notes}
+              onCommit={(v) => set('notes', v)}
+            />
+          </div>
+        </details>
+        <p className={HELP}>
+          Only the Sales, Cold call, Interview and custom meeting types read this, to tailor live suggestions. Meeting
+          summaries never use it.
+        </p>
       </div>
     </div>
   )

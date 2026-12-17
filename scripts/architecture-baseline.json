@@ -61,7 +61,7 @@
     "src/renderer/src/features/bar/BarContainer.tsx": 894,
     "src/renderer/src/features/settings/ApiKeyOne.tsx": 846,
     "src/renderer/src/features/settings/DustSetup.tsx": 885,
-    "src/renderer/src/features/settings/SettingsRoot.tsx": 867,
+    "src/renderer/src/features/settings/SettingsRoot.tsx": 846,
     "src/renderer/src/lib/bar-speak-to-write.ts": 813,
     "src/renderer/src/state.ts": 859,
     "src/shared/brain.ts": 809,

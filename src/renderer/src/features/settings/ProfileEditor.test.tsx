@@ -14,7 +14,8 @@ describe('Settings focus: "About you" says what it is for (DESIGN.md D-4)', () =
   it('keeps the rest in a closed Sales and interview profile fold that names who reads it', () => {
     expect(html).toContain('Sales and interview profile')
     expect(html).toMatch(/<details(?![^>]*\bopen\b)[^>]*>/)
-    expect(html).toContain('Only the Sales, Cold call and Interview meeting types read this')
+    // Custom types read it too: the prompt builder skips the profile only for General and Meeting.
+    expect(html).toContain('Only the Sales, Cold call, Interview and custom meeting types read this')
     expect(html).toContain('Meeting summaries never use it.')
   })
 

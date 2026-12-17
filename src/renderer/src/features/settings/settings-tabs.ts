@@ -4,6 +4,7 @@ import {
   Cpu,
   Info,
   Keyboard,
+  Languages,
   Link2,
   Mic,
   Network,
@@ -13,9 +14,10 @@ import {
   Wand2,
   type LucideIcon
 } from 'lucide-react'
-import { AUDIO_TAB_KEYWORDS } from './audio-tab-keywords'
+import { AUDIO_CAPTURE_KEYWORDS, AUDIO_EFFECTS_KEYWORDS, AUDIO_ENGINE_KEYWORDS } from './audio-tab-keywords'
 
 export type ActiveTabId =
+  | 'language'
   | 'personalize'
   | 'profile'
   | 'modes'
@@ -31,9 +33,13 @@ export type ActiveTabId =
 /** Includes moved tab ids so legacy deep links and saved panes still typecheck and route via resolveSettingsTab. */
 export type TabId = ActiveTabId | 'calendar' | 'coach'
 
+/** Basics are always listed; Advanced sits in a group that is closed until opened (specs/006-settings-focus). */
+export type SettingsTabGroup = 'basics' | 'advanced'
+
 export interface SettingsTab {
   id: ActiveTabId
   label: string
+  group: SettingsTabGroup
   icon: LucideIcon | ComponentType<{ size?: number }>
   keywords: string[]
 }
@@ -45,34 +51,89 @@ export interface SettingsTab {
 // substring, so a Section's exact title is only findable if some keyword in its tab's list contains
 // it verbatim. Whenever a `<Section title="...">` is added or renamed under a tab, add that exact
 // title text to this tab's `keywords` too.
+//
+// Basics come first and are always listed; the Advanced group follows (specs/006-settings-focus/DESIGN.md).
 export const TABS: SettingsTab[] = [
   {
-    id: 'personalize',
-    label: 'General',
-    icon: Settings2,
+    id: 'meetings',
+    label: 'Meetings',
+    group: 'basics',
+    icon: Calendar,
     keywords: [
-      'general',
-      'appearance',
-      'show métis on',
-      'display',
-      'monitor',
-      'screen',
-      'transparency',
-      'opacity',
-      'glass',
-      'how métis rests',
-      'minimized bar look',
-      'always keep answers open',
+      'meetings',
+      'notifications',
+      'microsoft',
+      'outlook',
+      'microsoft / outlook',
+      "today's agenda",
+      'calendar',
+      'sign in',
+      'auto record',
+      'meetings & transcripts',
+      'folder',
+      'team transcripts',
+      'encrypt transcripts',
+      'launch at login',
+      'retention',
+      'danger zone',
+      'export or erase',
+      'export',
+      'erase',
+      'delete',
+      'ingest',
+      ...AUDIO_CAPTURE_KEYWORDS
+    ]
+  },
+  {
+    id: 'language',
+    label: 'Language',
+    group: 'basics',
+    icon: Languages,
+    keywords: [
       'language',
-      'live answers',
+      'spoken language',
+      'language spoken in your meetings',
+      'write answers in',
+      'write meeting summaries in',
+      'summary language',
       'saved summary',
-      'custom instructions',
-      'prompt'
+      'live answers',
+      'live translation',
+      'translate',
+      'translation'
+    ]
+  },
+  {
+    id: 'privacy',
+    label: 'Privacy',
+    group: 'basics',
+    icon: ShieldCheck,
+    keywords: [
+      'screen capture',
+      'screen access',
+      'background observation',
+      'meeting audio',
+      'conversation memory',
+      'follow-up',
+      'memory',
+      'recording consent',
+      'sensitive data',
+      'redact',
+      'permissions',
+      'usage',
+      'diagnostics',
+      'organisation reporting',
+      'Organisation reporting',
+      'operator',
+      'Operator',
+      'operator url',
+      'ingest secret'
     ]
   },
   {
     id: 'profile',
     label: 'Account',
+    group: 'basics',
     icon: User,
     keywords: [
       'account',
@@ -87,16 +148,44 @@ export const TABS: SettingsTab[] = [
       'license',
       'replay onboarding',
       'sign out',
-      'quit'
+      'quit',
+      'your name and profile',
+      'your name',
+      'sales and interview profile',
+      'licence',
+      'seat'
+    ]
+  },
+  {
+    id: 'personalize',
+    label: 'Appearance',
+    group: 'advanced',
+    icon: Settings2,
+    keywords: [
+      'general',
+      'appearance',
+      'show métis on',
+      'display',
+      'monitor',
+      'screen',
+      'transparency',
+      'opacity',
+      'glass',
+      'how métis rests',
+      'minimized bar look',
+      'always keep answers open',
+      ...AUDIO_EFFECTS_KEYWORDS
     ]
   },
   {
     id: 'modes',
-    label: 'Modes & Coach',
+    label: 'Live assistance',
+    group: 'advanced',
     icon: Wand2,
     keywords: [
       'modes',
       'modes & coach',
+      'live assistance',
       'context documents',
       'live coach',
       'métis coach',
@@ -119,6 +208,7 @@ export const TABS: SettingsTab[] = [
   {
     id: 'ai',
     label: 'AI Models',
+    group: 'advanced',
     icon: Cpu,
     keywords: [
       'ai',
@@ -155,12 +245,23 @@ export const TABS: SettingsTab[] = [
       'cf ai gateway id',
       'speaker identification',
       'your coding level',
-      'api'
+      'api',
+      'company ai',
+      'custom instructions',
+      'prompt'
     ]
+  },
+  {
+    id: 'audio',
+    label: 'Speech & dictation',
+    group: 'advanced',
+    icon: Mic,
+    keywords: [...AUDIO_ENGINE_KEYWORDS]
   },
   {
     id: 'connections',
     label: 'Connections',
+    group: 'advanced',
     icon: Link2,
     keywords: [
       'connections',
@@ -197,6 +298,7 @@ export const TABS: SettingsTab[] = [
   {
     id: 'intelligence',
     label: 'Intelligence',
+    group: 'advanced',
     icon: Network,
     keywords: [
       'mantu intelligence',
@@ -223,42 +325,9 @@ export const TABS: SettingsTab[] = [
     ]
   },
   {
-    id: 'audio',
-    label: 'Speech & Audio',
-    icon: Mic,
-    keywords: [...AUDIO_TAB_KEYWORDS]
-  },
-  {
-    id: 'meetings',
-    label: 'Meetings',
-    icon: Calendar,
-    keywords: [
-      'meetings',
-      'notifications',
-      'microsoft',
-      'outlook',
-      'microsoft / outlook',
-      "today's agenda",
-      'calendar',
-      'sign in',
-      'auto record',
-      'meetings & transcripts',
-      'folder',
-      'team transcripts',
-      'encrypt transcripts',
-      'launch at login',
-      'retention',
-      'danger zone',
-      'export or erase',
-      'export',
-      'erase',
-      'delete',
-      'ingest'
-    ]
-  },
-  {
     id: 'shortcuts',
     label: 'Shortcuts',
+    group: 'advanced',
     icon: Keyboard,
     keywords: [
       'shortcuts',
@@ -271,36 +340,23 @@ export const TABS: SettingsTab[] = [
     ]
   },
   {
-    id: 'privacy',
-    label: 'Privacy',
-    icon: ShieldCheck,
-    keywords: [
-      'screen capture',
-      'screen access',
-      'background observation',
-      'meeting audio',
-      'conversation memory',
-      'follow-up',
-      'memory',
-      'recording consent',
-      'sensitive data',
-      'redact',
-      'permissions',
-      'usage',
-      'diagnostics',
-      'organisation reporting',
-      'Organisation reporting',
-      'operator',
-      'Operator',
-      'operator url',
-      'ingest secret'
-    ]
-  },
-  {
     id: 'about',
     label: 'About',
+    group: 'advanced',
     icon: Info,
-    keywords: ['why métis', 'why “métis”', 'thanks', 'version', 'credits', 'updates', 'ratings', 'feedback', 'support']
+    keywords: [
+      'why métis',
+      'why “métis”',
+      'thanks',
+      'version',
+      'credits',
+      'updates',
+      'ratings',
+      'feedback',
+      'support',
+      'administrator settings',
+      'show administrator settings'
+    ]
   }
 ]
 
@@ -309,6 +365,9 @@ const MOVED_TABS: Record<string, ActiveTabId> = {
   calendar: 'meetings',
   coach: 'modes'
 }
+
+/** Settings opens here when no pane was saved: what Métis records comes first. */
+export const DEFAULT_SETTINGS_TAB: ActiveTabId = 'meetings'
 
 /** Every id a saved pane may hold: the active tabs plus the moved ones (see resolveSettingsTab). */
 export const SAVED_PANE_IDS: readonly string[] = [...TABS.map((t) => t.id), ...Object.keys(MOVED_TABS)]
@@ -340,4 +399,20 @@ export function searchSettingsTabs(query: string): (SettingsTab & { matchedKeywo
     ...t,
     matchedKeyword: t.keywords.find((k) => fuzzyIncludes(k, q))
   }))
+}
+
+/**
+ * The sections the sidebar lists. Basics always; Advanced when the group is open. With the group closed, the open
+ * section and any search match from Advanced stay listed, so a selected or found section never disappears.
+ */
+export function visibleSettingsTabs({
+  advancedOpen,
+  activeTab,
+  matchIds
+}: {
+  advancedOpen: boolean
+  activeTab: string
+  matchIds: readonly string[]
+}): SettingsTab[] {
+  return TABS.filter((t) => t.group === 'basics' || advancedOpen || t.id === activeTab || matchIds.includes(t.id))
 }

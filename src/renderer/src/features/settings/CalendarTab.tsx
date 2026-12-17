@@ -15,6 +15,7 @@ import { OUTLOOK_SIGN_OUT_CONFIRMATION } from './settings-confirmations'
 import { SIGN_IN_TO_ENABLE, accountSurfaceForMicrosoftAuth } from '@shared/sso-onboarding'
 import { microsoftAccountFromStatus } from '../../lib/microsoft-account'
 import { TEAMS_NOTICE_TEXT } from '@shared/teams-chat-notice'
+import { useAdminSettings } from './settings-visibility'
 
 // ---------------------------------------------------------------------------
 // Calendar tab
@@ -33,6 +34,8 @@ export function CalendarTab({
   /** The app's full log-out (flushes a live meeting, then refreshes the sign-in gate). Without it, the bare IPC. */
   onSignOut?: () => void | Promise<void>
 }): JSX.Element {
+  // The Microsoft app ids (Entra client, tenant, domains) are set once by IT (specs/006-settings-focus, D-5).
+  const admin = useAdminSettings()
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null)
   const [outlookBusy, setOutlookBusy] = useState(false)
   const [outlookErr, setOutlookErr] = useState<string | null>(null)
@@ -272,19 +275,28 @@ export function CalendarTab({
                 <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
                   Restricted to @{authStatus.domain}.
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setShowOutlookSetup(true)}
-                  className="no-drag cl-focus text-[11px] text-[color:var(--cl-muted-foreground)] underline underline-offset-2 hover:text-[color:var(--cl-foreground)]"
-                >
-                  Change IDs
-                </button>
+                {admin && (
+                  <button
+                    type="button"
+                    onClick={() => setShowOutlookSetup(true)}
+                    className="no-drag cl-focus text-[11px] text-[color:var(--cl-muted-foreground)] underline underline-offset-2 hover:text-[color:var(--cl-foreground)]"
+                  >
+                    Change IDs
+                  </button>
+                )}
               </div>
             </div>
           ) : null}
 
+          {/* Without administrator settings, an unconfigured copy says who sets it up instead of asking for ids. */}
+          {!admin && authStatus !== null && !authStatus.configured && (
+            <p className="m-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+              Microsoft sign-in is not set up on this copy of Métis yet. Your IT team sets it up.
+            </p>
+          )}
+
           {/* Paste-in setup — shown when not configured, or when user clicks "Change IDs" */}
-          {authStatus !== null && (!authStatus.configured || showOutlookSetup) && (
+          {admin && authStatus !== null && (!authStatus.configured || showOutlookSetup) && (
             <div className="flex flex-col gap-2.5 rounded-[10px] border border-[var(--cl-input)] bg-white/[0.02] p-3">
               <div className="flex items-start gap-2">
                 <ShieldCheck size={14} className="mt-0.5 shrink-0 text-[color:var(--cl-primary)]" />

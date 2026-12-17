@@ -5,10 +5,10 @@ import { describe, expect, it, vi } from 'vitest'
 import { readModuleSource } from '../../../test-helpers/module-source'
 import { ShortcutFailureToast } from './ShortcutFailureToast'
 
-const OPEN = 'Open General → Keyboard shortcuts'
+const OPEN = 'Open Shortcuts → Keyboard shortcuts'
 const MESSAGE =
   'Show / hide shortcut Ctrl+Shift+H is used by another app. ' +
-  'Choose a different one in General → Keyboard shortcuts.'
+  'Choose a different one in Shortcuts → Keyboard shortcuts.'
 
 function buttonTexts(html: string): string[] {
   return [...html.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)].map((match) => {

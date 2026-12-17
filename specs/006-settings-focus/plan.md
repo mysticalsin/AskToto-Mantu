@@ -14,7 +14,7 @@ whole cards, not one control at a time; the per-control moves and merges stay fo
 
 | # | Change | Files |
 |---|---|---|
-| 1 | Sidebar in two groups. **Basics**, always shown: Meetings, Language, Privacy, Account. **Advanced**, collapsed by default, remembers its state, opens by itself when the open section or a search match is in it: Appearance, Live assistance, AI Models, Speech & dictation, Connections, Intelligence, Shortcuts, About. Settings opens on Meetings when no pane was saved. Every old tab id still resolves. | `settings-tabs.ts`, new `SettingsSidebar.tsx`, `SettingsRoot.tsx` |
+| 1 | Sidebar in two groups. **Basics**, always shown: Meetings, Language, Privacy, Account. **Advanced**, collapsed by default, remembers its state; while collapsed it still lists the open section and any search match from it: Appearance, Live assistance, AI Models, Speech & dictation, Connections, Intelligence, Shortcuts, About. Settings opens on Meetings when no pane was saved. Every old tab id still resolves. | `settings-tabs.ts`, new `SettingsSidebar.tsx`, `SettingsRoot.tsx` |
 | 2 | New **Language** section: language spoken in meetings, language for answers, language for summaries with a visible line saying which language the summary will use, and live translation. Moved from General and Speech & Audio. | new `LanguageSettings.tsx`, new `language-copy.ts`, `AudioTab.tsx`, `SettingsRoot.tsx` |
 | 3 | **Meetings** shows what is recorded first ("Listen to", microphone, "In meetings"), then the calendar and meeting cards. **Speech & dictation** keeps the engine, dictation and vocabulary. Sounds and the rainbow ring move to **Appearance**. | `AudioTab.tsx` (`part` prop), `SettingsRoot.tsx` |
 | 4 | One switch, "Show administrator settings", in About. On in development builds. When off, these are hidden: the licence key field and the duplicate licence card, the Operator address, legacy secret and "Open Operator", the Cloudflare gateway card and its account and gateway ids, Microsoft app ids, "Power & integrations" (local AI tools and webhooks), and Custom instructions (still shown when one is set). | new `settings-visibility.ts`, `AdminSettingsToggle.tsx`, call sites |
@@ -33,6 +33,12 @@ whole cards, not one control at a time; the per-control moves and merges stay fo
   pull request; the Language section shows which language summaries use.
 - **Custom instructions** move from General to AI Models and are administrator-only unless one is already set, so
   an existing instruction never becomes invisible.
+- **Advanced lists, it does not open.** With the group collapsed, the open section and search matches from it are
+  still listed, so the group keeps the state the person chose and nothing selected disappears.
+- **Shortcut toast copy.** Renaming General to Appearance broke the toast's "General → Keyboard shortcuts". Its
+  button already opens the Shortcuts tab, so the copy now says "Shortcuts → Keyboard shortcuts".
+- **Microsoft sign-in without administrator settings.** When sign-in is not set up, Meetings shows one line saying
+  IT sets it up, instead of the app id form.
 
 ## Station evidence (AGENTS.md section 7)
 
@@ -50,7 +56,8 @@ whole cards, not one control at a time; the per-control moves and merges stay fo
 
 - AC-1 (adapted): with no saved pane, a release build opens on Meetings; the sidebar lists Meetings, Language,
   Privacy, Account and a closed Advanced group.
-- AC-2: a search that matches only an Advanced section opens the group and selects it.
+- AC-2 (adapted): a search that matches an Advanced section lists it in the sidebar with the group closed, and
+  selects it when it is the only match.
 - AC-4 (adapted): with the switch off in a release build, no licence key field, Operator address, Cloudflare id or
   Microsoft app id field is rendered.
 - AC-5: every old tab id resolves to a section.
