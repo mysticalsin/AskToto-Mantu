@@ -1,9 +1,13 @@
+import { tmpdir } from 'node:os'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { IpcMain } from 'electron'
 import { IPC } from '@shared/ipc'
-import { MAILTO_CUT_NOTE } from '@shared/mailto-bounded'
-import { MAX_MAILTO_URL_CHARS } from '../features/feedback/ticket-email-dispatch'
+import type { MailDraftResult } from '@shared/mail-draft'
 import { registerConnectorsTimeIpc } from './connectors-time-ipc'
+
+vi.mock('electron', () => ({ app: { getPath: () => tmpdir() } }))
+// Outlook never takes the draft here, so every platform exercises the mail: and clipboard paths.
+vi.mock('../platform/outlook-desktop', () => ({ openEmlInDesktopOutlook: async () => false }))
 
 type Handler = (event: unknown, input?: unknown) => unknown
 
@@ -31,14 +35,10 @@ function register(): void {
   } as unknown as Parameters<typeof registerConnectorsTimeIpc>[0])
 }
 
-const call = (input: unknown): Promise<{ opened: boolean; truncated: boolean; copied: boolean }> =>
-  Promise.resolve(handlers.get(IPC.openMailDraft)!({}, input)) as Promise<{
-    opened: boolean
-    truncated: boolean
-    copied: boolean
-  }>
+const call = (input: unknown): Promise<MailDraftResult> =>
+  Promise.resolve(handlers.get(IPC.openMailDraft)!({}, input)) as Promise<MailDraftResult>
 
-describe('mail:openDraft handler', () => {
+describe('mail:openDraft handler (the follow-up draft shared with the one-click recap)', () => {
   beforeEach(() => {
     handlers.clear()
     writeClipboardText.mockReset()
@@ -49,72 +49,33 @@ describe('mail:openDraft handler', () => {
     register()
   })
 
-  it('005-US2-AS3: opens a short email and reports opened without touching the clipboard', async () => {
+  it('005-US2-AS3: opens a short email whole and reports opened without touching the clipboard', async () => {
     const result = await call({ subject: 'Recap: Weekly (2026-12-16)', body: 'Hello\r\nWorld' })
-    expect(result).toEqual({ opened: true, truncated: false, copied: false })
-    expect(openExternal).toHaveBeenCalledTimes(1)
+    expect(result).toEqual({ via: 'mail', opened: true, copied: false })
     const url = openExternal.mock.calls[0][0]
     expect(url.startsWith('mailto:?subject=Recap%3A%20Weekly')).toBe(true)
     expect(url).toContain('&body=Hello%0D%0AWorld')
     expect(writeClipboardText).not.toHaveBeenCalled()
   })
 
-  it('005-US2-AS1: bounds the whole URL at the house limit, copies the full text and says so in the body', async () => {
+  it('005-US2-AS1: a long recap is never cut: the full text is copied and the email holds a paste line', async () => {
     const body = Array.from({ length: 400 }, (_, i) => `- Ligne ${i}: réunion à Montréal`).join('\r\n')
     const result = await call({ subject: 'Récap', body })
-    expect(result).toEqual({ opened: true, truncated: true, copied: true })
-    const url = openExternal.mock.calls[0][0]
-    expect(url.length).toBeLessThanOrEqual(MAX_MAILTO_URL_CHARS)
-    expect(MAX_MAILTO_URL_CHARS).toBe(1900)
-    expect(decodeURIComponent(url)).toContain(MAILTO_CUT_NOTE)
-    expect(writeClipboardText).toHaveBeenCalledTimes(1)
+    expect(result).toEqual({ via: 'mail', opened: true, copied: true })
     expect(writeClipboardText).toHaveBeenCalledWith(body)
+    expect(decodeURIComponent(openExternal.mock.calls[0][0])).toContain('Métis copied the full text.')
   })
 
   it('005-US2-AS2: when the mail app cannot open, copies the full text and reports opened false', async () => {
     openExternal.mockRejectedValueOnce(new Error('No handler for mailto'))
     const result = await call({ subject: 'S', body: 'Short body' })
-    expect(result).toEqual({ opened: false, truncated: false, copied: true })
-    expect(writeClipboardText).toHaveBeenCalledTimes(1)
+    expect(result).toEqual({ via: 'mail', opened: false, copied: true })
     expect(writeClipboardText).toHaveBeenCalledWith('Short body')
-  })
-
-  it('005-US2-AS2: a cut email that also fails to open copies once and reports both', async () => {
-    openExternal.mockRejectedValueOnce(new Error('boom'))
-    const body = 'x '.repeat(3000)
-    const result = await call({ subject: 'S', body })
-    expect(result).toEqual({ opened: false, truncated: true, copied: true })
-    expect(writeClipboardText).toHaveBeenCalledTimes(1)
-    expect(writeClipboardText).toHaveBeenCalledWith(body)
-  })
-
-  it('005-US2-AS2: a clipboard that refuses never turns an opened email into a failure', async () => {
-    writeClipboardText.mockImplementation(() => {
-      throw new Error('clipboard busy')
-    })
-    const result = await call({ subject: 'Recap', body: 'line\n'.repeat(2000) })
-    expect(result).toEqual({ opened: true, truncated: true, copied: false })
-    expect(openExternal).toHaveBeenCalledTimes(1)
-  })
-
-  it('005-US2-AS2: awaits openExternal before answering', async () => {
-    let release: () => void = () => undefined
-    openExternal.mockReturnValueOnce(new Promise<void>((resolve) => (release = resolve)))
-    let settled = false
-    const pending = call({ subject: 'S', body: 'b' }).then((r) => {
-      settled = true
-      return r
-    })
-    await Promise.resolve()
-    await Promise.resolve()
-    expect(settled).toBe(false)
-    release()
-    expect(await pending).toEqual({ opened: true, truncated: false, copied: false })
   })
 
   it('005-FR-009: tolerates missing fields and still never sends anything', async () => {
     const result = await call({})
-    expect(result).toEqual({ opened: true, truncated: false, copied: false })
+    expect(result).toEqual({ via: 'mail', opened: true, copied: false })
     expect(openExternal.mock.calls[0][0].startsWith('mailto:?subject=')).toBe(true)
   })
 

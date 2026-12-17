@@ -1,29 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Mail } from 'lucide-react'
 import { TextButton } from '../ui'
-import type { MailDraftResult } from '@shared/mailto-bounded'
+import type { MailDraftResult } from '@shared/mail-draft'
 import { buildRecapEmail, type RecapEmailMeta } from './recap-email'
 
 export const MAIL_COPY = {
   button: 'Email recap',
   buttonTitle: 'Open a ready email with this summary in your mail app',
   opened: 'Opened in your mail app.',
-  cut: 'Opened in your mail app. The full recap is on your clipboard: paste it into the email.',
+  // Too long for a link: the email holds a paste line, the full text is on the clipboard.
+  paste: 'Opened in your mail app. The full recap is on your clipboard: paste it into the email.',
   failed: "Couldn't open your mail app. The recap is copied: paste it into a new email.",
-  // The email opened cut, but the clipboard refused the full text. Do not claim it holds it.
-  cutNotCopied: 'Opened in your mail app, cut to fit. Copy the full summary from this screen.',
   // Nothing was copied (no answer from the app, or the clipboard refused). Do not claim it was.
   noAnswer: "Couldn't open your mail app. Copy the summary and paste it into a new email."
 } as const
 
-export type MailStatus = { kind: 'opened' | 'cut' | 'failed'; text: string }
+export type MailStatus = { kind: 'opened' | 'paste' | 'failed'; text: string }
 
 /** How long the plain success line stays. The clipboard note and the failure stay until the next click. */
 const SUCCESS_MS = 4000
 
 export function mailOutcomeStatus(result: MailDraftResult): MailStatus {
   if (!result.opened) return { kind: 'failed', text: result.copied ? MAIL_COPY.failed : MAIL_COPY.noAnswer }
-  if (result.truncated) return { kind: 'cut', text: result.copied ? MAIL_COPY.cut : MAIL_COPY.cutNotCopied }
+  if (result.copied) return { kind: 'paste', text: MAIL_COPY.paste }
   return { kind: 'opened', text: MAIL_COPY.opened }
 }
 

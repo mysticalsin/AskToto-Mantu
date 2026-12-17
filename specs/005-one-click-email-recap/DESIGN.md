@@ -16,7 +16,7 @@ Opened in your mail app.                        <- status line, only after a cli
 - **States**: enabled when a summary exists and is not streaming; disabled otherwise; hidden while the summary
   is being edited (same rule as the Export menu).
 - **Status line**: one line under the row, `aria-live="polite"`, 12 px, `--color-ink-2` for success and the
-  clipboard note, `--color-danger` for the failure. Success clears after 4 s; the clipboard note and the failure
+  paste note, `--color-danger` for the failure. Success clears after 4 s; the paste note and the failure
   stay until the next click or until the user leaves the screen.
 
 ## Export menu
@@ -34,9 +34,8 @@ it, else `Mail`) next to the "Include our wins" toggle. Everything after generat
 |---|---|
 | Button | Email recap |
 | Success | Opened in your mail app. |
-| Cut to fit | Opened in your mail app. The full recap is on your clipboard: paste it into the email. |
+| Too long for a link | Opened in your mail app. The full recap is on your clipboard: paste it into the email. |
 | Failure | Couldn't open your mail app. The recap is copied: paste it into a new email. |
-| Cut, clipboard refused | Opened in your mail app, cut to fit. Copy the full summary from this screen. |
 | Failure, nothing copied | Couldn't open your mail app. Copy the summary and paste it into a new email. |
 | AI trigger | Draft with AI |
 

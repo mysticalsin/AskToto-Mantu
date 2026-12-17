@@ -394,12 +394,12 @@ let root: Root | null = null
 
 const openMailDraft =
   vi.fn<
-    (email: { subject: string; body: string }) => Promise<{ opened: boolean; truncated: boolean; copied: boolean }>
+    (email: { subject: string; body: string }) => Promise<{ via: 'outlook' | 'mail'; opened: boolean; copied: boolean }>
   >()
 
 beforeEach(() => {
   openMailDraft.mockReset()
-  openMailDraft.mockResolvedValue({ opened: true, truncated: false, copied: false })
+  openMailDraft.mockResolvedValue({ via: 'mail', opened: true, copied: false })
 })
 
 afterEach(() => {

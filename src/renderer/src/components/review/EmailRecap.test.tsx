@@ -4,36 +4,43 @@ import { EmailRecapButton, EmailRecapStatus, mailOutcomeStatus, MAIL_COPY, recap
 
 describe('mailOutcomeStatus', () => {
   it('005-US2-AS3: says "Opened in your mail app." on a clean open', () => {
-    expect(mailOutcomeStatus({ opened: true, truncated: false, copied: false })).toEqual({
+    expect(mailOutcomeStatus({ via: 'mail', opened: true, copied: false })).toEqual({
       kind: 'opened',
       text: 'Opened in your mail app.'
     })
   })
 
-  it('005-US2-AS1: says the full recap is on the clipboard when the body was cut', () => {
-    expect(mailOutcomeStatus({ opened: true, truncated: true, copied: true })).toEqual({
-      kind: 'cut',
+  it('005-US2-AS1: says the full recap is on the clipboard when the text was too long for a link', () => {
+    expect(mailOutcomeStatus({ via: 'mail', opened: true, copied: true })).toEqual({
+      kind: 'paste',
       text: 'Opened in your mail app. The full recap is on your clipboard: paste it into the email.'
     })
   })
 
-  it('005-US2-AS2: says the recap is copied when no mail app opened, cut or not', () => {
-    const failed = {
+  it('005-US2-AS3: an Outlook draft is a clean open', () => {
+    expect(mailOutcomeStatus({ via: 'outlook', opened: true, copied: false })).toEqual({
+      kind: 'opened',
+      text: 'Opened in your mail app.'
+    })
+  })
+
+  it('005-US2-AS2: says the recap is copied when no mail app opened', () => {
+    expect(mailOutcomeStatus({ via: 'mail', opened: false, copied: true })).toEqual({
       kind: 'failed',
       text: "Couldn't open your mail app. The recap is copied: paste it into a new email."
-    }
-    expect(mailOutcomeStatus({ opened: false, truncated: false, copied: true })).toEqual(failed)
-    expect(mailOutcomeStatus({ opened: false, truncated: true, copied: true })).toEqual(failed)
+    })
   })
 
   it('005-US2-AS2: never claims a clipboard copy the clipboard refused', () => {
-    expect(mailOutcomeStatus({ opened: false, truncated: false, copied: false })).toEqual({
+    expect(mailOutcomeStatus({ via: 'mail', opened: false, copied: false })).toEqual({
       kind: 'failed',
       text: MAIL_COPY.noAnswer
     })
-    const cut = mailOutcomeStatus({ opened: true, truncated: true, copied: false })
-    expect(cut).toEqual({ kind: 'cut', text: MAIL_COPY.cutNotCopied })
-    expect(cut.text).not.toContain('clipboard')
+    expect(MAIL_COPY.noAnswer).not.toContain('is copied')
+  })
+
+  it('005-FR-004: never says the recap was cut, in any copy', () => {
+    for (const text of Object.values(MAIL_COPY)) expect(text.toLowerCase()).not.toContain('cut')
   })
 
   it('005-SC-003: never uses an em dash in any copy', () => {
@@ -91,8 +98,8 @@ describe('EmailRecapStatus', () => {
     expect(ok).toContain('Opened in your mail app.')
     expect(ok).toContain('--color-ink-2')
     expect(ok).not.toContain('--color-danger')
-    const cut = renderToStaticMarkup(<EmailRecapStatus status={{ kind: 'cut', text: 'cut text' }} />)
-    expect(cut).toContain('--color-ink-2')
+    const paste = renderToStaticMarkup(<EmailRecapStatus status={{ kind: 'paste', text: 'paste text' }} />)
+    expect(paste).toContain('--color-ink-2')
     const failed = renderToStaticMarkup(<EmailRecapStatus status={{ kind: 'failed', text: 'failed text' }} />)
     expect(failed).toContain('--color-danger')
     expect(failed).toContain('failed text')

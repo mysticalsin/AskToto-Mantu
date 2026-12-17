@@ -388,7 +388,7 @@ let root: Root | null = null
 
 const openMailDraft =
   vi.fn<
-    (email: { subject: string; body: string }) => Promise<{ opened: boolean; truncated: boolean; copied: boolean }>
+    (email: { subject: string; body: string }) => Promise<{ via: 'outlook' | 'mail'; opened: boolean; copied: boolean }>
   >()
 
 /** Text of the Email recap outcome line under the action row (the first live region of that kind). */
@@ -404,7 +404,7 @@ function statusText(host: MiniNode): string {
 
 beforeEach(() => {
   openMailDraft.mockReset()
-  openMailDraft.mockResolvedValue({ opened: true, truncated: false, copied: false })
+  openMailDraft.mockResolvedValue({ via: 'mail', opened: true, copied: false })
 })
 
 afterEach(() => {
@@ -791,10 +791,10 @@ describe('Review Generate and Save when the listen has speech', () => {
     }
   })
 
-  it('005-US2-AS1: says the full recap is on the clipboard when the body was cut, and keeps saying it', async () => {
+  it('005-US2-AS1: says the full recap is on the clipboard when the text is too long for a link, and keeps saying it', async () => {
     vi.useFakeTimers()
     try {
-      openMailDraft.mockResolvedValue({ opened: true, truncated: true, copied: true })
+      openMailDraft.mockResolvedValue({ via: 'mail', opened: true, copied: true })
       const host = await mount(review({ lines: [SPEECH], recap: answer('Ship it.') }))
       await act(async () => {
         enabledNamed(host, 'Email recap')?.click()
@@ -811,7 +811,7 @@ describe('Review Generate and Save when the listen has speech', () => {
   })
 
   it('005-US2-AS2: says the recap is copied when no mail app opened', async () => {
-    openMailDraft.mockResolvedValue({ opened: false, truncated: false, copied: true })
+    openMailDraft.mockResolvedValue({ via: 'mail', opened: false, copied: true })
     const host = await mount(review({ lines: [SPEECH], recap: answer('Ship it.') }))
     await act(async () => {
       enabledNamed(host, 'Email recap')?.click()
@@ -830,7 +830,7 @@ describe('Review Generate and Save when the listen has speech', () => {
   })
 
   it('005-SC-003: a new click replaces the previous outcome', async () => {
-    openMailDraft.mockResolvedValueOnce({ opened: false, truncated: false, copied: true })
+    openMailDraft.mockResolvedValueOnce({ via: 'mail', opened: false, copied: true })
     const host = await mount(review({ lines: [SPEECH], recap: answer('Ship it.') }))
     await act(async () => {
       enabledNamed(host, 'Email recap')?.click()
@@ -868,7 +868,7 @@ describe('Review Generate and Save when the listen has speech', () => {
   })
 
   it('005-FR-008: Open in Mail on the AI follow-up uses the fixed handler and shows the same outcomes', async () => {
-    openMailDraft.mockResolvedValue({ opened: true, truncated: true, copied: true })
+    openMailDraft.mockResolvedValue({ via: 'mail', opened: true, copied: true })
     const host = await mount(
       review({
         lines: [SPEECH],

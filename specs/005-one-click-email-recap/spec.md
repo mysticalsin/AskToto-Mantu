@@ -11,9 +11,9 @@ current path is too hidden and does not work:
 1. "Email recap" sits inside the Export menu, and it does not open any mail app. It starts an AI follow-up
    draft (`generateFollowup`, `App.tsx`) whose result appears further down the page, in the Follow-up section,
    with no scroll or focus. The real "Open in Mail" button only exists there, after generation.
-2. `mail:openDraft` (`connectors-time-ipc.ts`) cuts the body at 1500 characters before URL-encoding, so the
-   encoded `mailto:` URL can pass the roughly 2,000-character limit of Windows ShellExecute; `openExternal`
-   errors are swallowed and the renderer ignores the result, so a failed open is silent.
+2. `mail:openDraft` (`connectors-time-ipc.ts`) cut the body at 1500 characters before URL-encoding, and
+   `openExternal` errors were swallowed and ignored by the renderer, so a failed open was silent. The product
+   owner rejected any cut text. The handler is now the follow-up draft of CONNECTORS-FR-26, which never cuts.
 
 ## User Scenarios and Testing
 
@@ -31,14 +31,16 @@ current path is too hidden and does not work:
    opens and the menu closes.
 4. **AS4**: The body reflects the summary as displayed, including the user's own edits.
 
-### US2: Long recaps and failures are never silent (P1)
+### US2: Long recaps and failures are never silent, and never cut (P1)
 
-1. **AS1**: The whole `mailto:` URL is at most 1900 characters. When the body must be cut, it is cut at a line
-   boundary (never inside a `%XX` escape), the full plain-text recap is copied to the clipboard, the body ends
-   with a line saying so, and the Review screen says "The full recap is on your clipboard: paste it into the
-   email."
+1. **AS1**: The recap is never cut. In desktop Outlook on macOS it opens as an unsent draft with the full text.
+   Otherwise, when the whole `mailto:` URL fits (32000 characters on macOS, 1900 elsewhere), the body is the full
+   recap. When it does not fit, the full plain-text recap is copied to the clipboard, the email body is one line
+   (`Métis copied the full text. Paste it here (Cmd+V).`, Ctrl+V off macOS), and the Review screen says "The full
+   recap is on your clipboard: paste it into the email." (CONNECTORS-FR-26.)
 2. **AS2**: When no mail app opens (`openExternal` rejects), the full recap is copied to the clipboard and the
-   Review screen says "Couldn't open your mail app. The recap is copied: paste it into a new email."
+   Review screen says "Couldn't open your mail app. The recap is copied: paste it into a new email." If the
+   clipboard also refuses, the screen does not claim a copy.
 3. **AS3**: On success the Review screen says "Opened in your mail app." for a few seconds.
 4. **AS4**: The body uses CRLF line endings (Outlook on Windows keeps them).
 
@@ -56,9 +58,10 @@ current path is too hidden and does not work:
   meeting language is kept), then the other sections in their original order. Markdown is turned into readable
   plain text (no `#`, `**`, link syntax; list items keep `- `). Without an action items section the recap keeps
   its order.
-- **FR-004** `mail:openDraft` bounds the full URL at 1900 characters (house limit `MAX_MAILTO_URL_CHARS`), cuts
-  at a line boundary, awaits `openExternal`, copies the full text to the clipboard when cut or when the open
-  fails, and returns `{ opened: boolean; truncated: boolean }`.
+- **FR-004** `mail:openDraft` is the follow-up handler of CONNECTORS-FR-26 and never cuts the text. It returns
+  `{ via: 'outlook' | 'mail'; opened: boolean; copied: boolean }` (`src/shared/mail-draft.ts`): `opened` is false
+  when no mail app answered, `copied` is true only when the full text reached the clipboard. A subject too long
+  for the paste URL is shortened on code points; lone surrogates become U+FFFD before encoding.
 - **FR-005** The renderer shows the outcome (US2) in a polite live region under the action row.
 - **FR-006** The Export menu item runs the same action and closes the menu.
 - **FR-007** "Draft with AI" in the Follow-up section before a draft exists.
@@ -80,5 +83,5 @@ Graph draft path in the Follow-up section.
 
 - **SC-001** From a finished summary, one click opens a ready email (was: open Export, click, scroll, find the
   Follow-up section, wait for AI, click Open in Mail).
-- **SC-002** No `mailto:` URL over 1900 characters leaves the app.
-- **SC-003** Every click ends in a visible outcome: opened, opened with clipboard note, or failed with clipboard.
+- **SC-002** No `mailto:` URL over the platform cap leaves the app, and no recap text is ever cut.
+- **SC-003** Every click ends in a visible outcome: opened, opened with a paste note (full text on the clipboard), or failed with clipboard.
