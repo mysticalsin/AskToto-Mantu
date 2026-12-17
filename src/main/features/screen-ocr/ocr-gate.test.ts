@@ -11,10 +11,11 @@ import { RUST_READER_ENABLED } from './ocr-read'
 const ROOT = join(__dirname, '..', '..', '..', '..')
 const FIXTURES = join(ROOT, 'native', 'ocr-core', 'fixtures')
 const MEASURED_HERE = process.platform === 'darwin' && process.arch === 'arm64'
-// A shared CI Mac cannot time the speed gate: across runs on one commit the Rust and Swift P95 land within
-// 10 percent of each other in either order. There the flag is locked on the deterministic gates (accuracy,
-// freshness) and the speed numbers are recorded; a developer Mac (no CI env) still locks all three.
-const SPEED_GATE_TIMED = !process.env.CI
+// A shared CI Mac cannot time the strict speed gate: across runs on one commit the Rust and Swift P95 land
+// within 10 percent of each other in either order. On CI the speed check is only a loose regression bound
+// (Rust P95 at most 1.5x Swift P95); a developer Mac still requires Rust P95 at most 0.7x Swift P95.
+const SPEED_GATE_STRICT = process.env.CI !== 'true'
+const SPEED_P95_RATIO = SPEED_GATE_STRICT ? 0.7 : 1.5
 
 interface Truth {
   name: string
@@ -71,7 +72,10 @@ async function bgraOf(png: Buffer): Promise<{ data: Buffer; width: number; heigh
 
 function joined(lines: Array<{ text: string; x: number; y: number }>): string {
   return normalize(
-    [...lines].sort((a, b) => a.y - b.y || a.x - b.x).map((line) => line.text).join(' ')
+    [...lines]
+      .sort((a, b) => a.y - b.y || a.x - b.x)
+      .map((line) => line.text)
+      .join(' ')
   )
 }
 
@@ -144,131 +148,130 @@ describe('on-device OCR gates', () => {
     ).toBe('full')
   })
 
-  it(
-    'keeps the rust reader only when it is more accurate and at least 30 percent faster',
-    async () => {
-      if (!MEASURED_HERE) {
-        expect(loadOcrNative()).toBeNull()
-        return
-      }
-      const native = loadOcrNative()
-      expect(native, 'the on-device OCR addon is not loaded').not.toBeNull()
-      const reader = native as OcrNativeModule
-      const truth = JSON.parse(readFileSync(join(FIXTURES, 'truth.json'), 'utf8')) as Truth[]
-      const binDir = join(ROOT, 'native', 'ocr-core', 'target')
-      mkdirSync(binDir, { recursive: true })
-      const bin = join(binDir, 'current-engine')
-      execFileSync(
-        'swiftc',
-        ['-O', '-o', bin, join(ROOT, 'native', 'mac-helper', 'OcrEngine.swift'), join(FIXTURES, 'driver.swift')],
-        { stdio: 'pipe' }
-      )
-      swift = new SwiftEngine(bin)
-      const byCategory = new Map<string, { rust: number; swift: number; rustEdits: number; swiftEdits: number }>()
-      let rustEdits = 0
-      let swiftEdits = 0
-      let reference = 0
-      for (const card of truth) {
-        const png = readFileSync(join(FIXTURES, `${card.name}.png`))
-        const pixels = await bgraOf(png)
-        const rawRead = reader.ocrRead(pixels.data, pixels.width, pixels.height, 'fast')
-        const rustLines = rawRead instanceof Promise ? await rawRead : rawRead
-        const swiftLines = await swift.ask(png)
-        const expected = normalize(card.text)
-        const rustText = joined(
-          (rustLines.lines ?? []).filter((line) => line.confidence >= 0.3).map((line) => ({
+  it('keeps the rust reader only when it is more accurate and at least 30 percent faster', async () => {
+    if (!MEASURED_HERE) {
+      expect(loadOcrNative()).toBeNull()
+      return
+    }
+    const native = loadOcrNative()
+    expect(native, 'the on-device OCR addon is not loaded').not.toBeNull()
+    const reader = native as OcrNativeModule
+    const truth = JSON.parse(readFileSync(join(FIXTURES, 'truth.json'), 'utf8')) as Truth[]
+    const binDir = join(ROOT, 'native', 'ocr-core', 'target')
+    mkdirSync(binDir, { recursive: true })
+    const bin = join(binDir, 'current-engine')
+    execFileSync(
+      'swiftc',
+      ['-O', '-o', bin, join(ROOT, 'native', 'mac-helper', 'OcrEngine.swift'), join(FIXTURES, 'driver.swift')],
+      { stdio: 'pipe' }
+    )
+    swift = new SwiftEngine(bin)
+    const byCategory = new Map<string, { rust: number; swift: number; rustEdits: number; swiftEdits: number }>()
+    let rustEdits = 0
+    let swiftEdits = 0
+    let reference = 0
+    for (const card of truth) {
+      const png = readFileSync(join(FIXTURES, `${card.name}.png`))
+      const pixels = await bgraOf(png)
+      const rawRead = reader.ocrRead(pixels.data, pixels.width, pixels.height, 'fast')
+      const rustLines = rawRead instanceof Promise ? await rawRead : rawRead
+      const swiftLines = await swift.ask(png)
+      const expected = normalize(card.text)
+      const rustText = joined(
+        (rustLines.lines ?? [])
+          .filter((line) => line.confidence >= 0.3)
+          .map((line) => ({
             text: line.text,
             x: line.x,
             y: line.y
           }))
-        )
-        const swiftText = normalize(
-          [...swiftLines]
-            .sort((a, b) => b.box[1] - a.box[1] || a.box[0] - b.box[0])
-            .map((line) => line.text)
-            .join(' ')
-        )
-        const rustCost = edits(rustText, expected)
-        const swiftCost = edits(swiftText, expected)
-        rustEdits += rustCost
-        swiftEdits += swiftCost
-        reference += expected.length
-        const bucket = byCategory.get(card.category) ?? { rust: 0, swift: 0, rustEdits: 0, swiftEdits: 0 }
-        bucket.rustEdits += rustCost
-        bucket.swiftEdits += swiftCost
-        bucket.rust += expected.length
-        bucket.swift += expected.length
-        byCategory.set(card.category, bucket)
-      }
-      const categoryOk = [...byCategory.entries()].every(([, bucket]) => {
-        const rustCer = bucket.rust === 0 ? 0 : bucket.rustEdits / bucket.rust
-        const swiftCer = bucket.swift === 0 ? 0 : bucket.swiftEdits / bucket.swift
-        return rustCer <= swiftCer
-      })
-      const rustOverall = reference === 0 ? 1 : rustEdits / reference
-      const swiftOverall = reference === 0 ? 1 : swiftEdits / reference
-      const accuracyOk = categoryOk && rustOverall < swiftOverall
+      )
+      const swiftText = normalize(
+        [...swiftLines]
+          .sort((a, b) => b.box[1] - a.box[1] || a.box[0] - b.box[0])
+          .map((line) => line.text)
+          .join(' ')
+      )
+      const rustCost = edits(rustText, expected)
+      const swiftCost = edits(swiftText, expected)
+      rustEdits += rustCost
+      swiftEdits += swiftCost
+      reference += expected.length
+      const bucket = byCategory.get(card.category) ?? { rust: 0, swift: 0, rustEdits: 0, swiftEdits: 0 }
+      bucket.rustEdits += rustCost
+      bucket.swiftEdits += swiftCost
+      bucket.rust += expected.length
+      bucket.swift += expected.length
+      byCategory.set(card.category, bucket)
+    }
+    const categoryOk = [...byCategory.entries()].every(([, bucket]) => {
+      const rustCer = bucket.rust === 0 ? 0 : bucket.rustEdits / bucket.rust
+      const swiftCer = bucket.swift === 0 ? 0 : bucket.swiftEdits / bucket.swift
+      return rustCer <= swiftCer
+    })
+    const rustOverall = reference === 0 ? 1 : rustEdits / reference
+    const swiftOverall = reference === 0 ? 1 : swiftEdits / reference
+    const accuracyOk = categoryOk && rustOverall < swiftOverall
 
-      const basePng = readFileSync(join(FIXTURES, 'speed-base.png'))
-      const nextPng = readFileSync(join(FIXTURES, 'speed-next.png'))
-      const base = await bgraOf(basePng)
-      const next = await bgraOf(nextPng)
-      reader.ocrRead(base.data, base.width, base.height, 'fast')
-      await swift.ask(basePng)
-      const rustChanged: number[] = []
-      const swiftChanged: number[] = []
-      for (let sample = 0; sample < 8; sample++) {
-        const png = sample % 2 === 0 ? nextPng : basePng
-        const frame = sample % 2 === 0 ? next : base
-        const rustStart = performance.now()
-        const rawChanged = reader.ocrRead(frame.data, frame.width, frame.height, 'fast')
-        const changedRead = rawChanged instanceof Promise ? await rawChanged : rawChanged
-        rustChanged.push(performance.now() - rustStart)
-        expect(['tiles', 'hit']).toContain(changedRead.cache)
-        const swiftStart = performance.now()
-        await swift.ask(png)
-        swiftChanged.push(performance.now() - swiftStart)
-      }
-      const rustP95 = p95(rustChanged)
-      const swiftP95 = p95(swiftChanged)
-      const speedOk = rustP95 <= swiftP95 * 0.7
-      const fullSamples: number[] = []
-      for (let sample = 0; sample < 4; sample++) {
-        const frame = Buffer.from(base.data)
-        paintFullFrameSample(frame, base.width, base.height, sample + 1)
-        const started = performance.now()
-        const rawFull = reader.ocrRead(frame, base.width, base.height, 'fast')
-        const fullRead = rawFull instanceof Promise ? await rawFull : rawFull
-        fullSamples.push(performance.now() - started)
-        expect(fullRead.cache).toBe('full')
-      }
-      const fullP95 = p95(fullSamples)
-      const rustFresh = [...rustChanged, ...fullSamples].every((sample) => sample < 3000)
-      const swiftFresh = swiftChanged.every((sample) => sample < 3000)
-      const cpuStart = process.cpuUsage()
-      const wallStart = performance.now()
-      reader.ocrRead(next.data, next.width, next.height, 'fast')
-      const cpu = process.cpuUsage(cpuStart)
-      const wall = Math.max(1, performance.now() - wallStart)
-      const cpuPercent = ((cpu.user + cpu.system) / 1000 / wall) * 100
-      const rss = process.memoryUsage().rss
-      const gatesPass = accuracyOk && (speedOk || !SPEED_GATE_TIMED) && rustFresh
-      const detail = JSON.stringify({
-        speedOk,
-        speedGateTimed: SPEED_GATE_TIMED,
-        rustOverall,
-        swiftOverall,
-        rustP95,
-        swiftP95,
-        fullP95,
-        cpuPercent,
-        rss,
-        categories: [...byCategory.entries()]
-      })
-      writeFileSync(join(binDir, 'gate-numbers.json'), detail)
-      expect(swiftFresh, detail).toBe(true)
-      expect(RUST_READER_ENABLED, detail).toBe(gatesPass)
-    },
-    300_000
-  )
+    const basePng = readFileSync(join(FIXTURES, 'speed-base.png'))
+    const nextPng = readFileSync(join(FIXTURES, 'speed-next.png'))
+    const base = await bgraOf(basePng)
+    const next = await bgraOf(nextPng)
+    reader.ocrRead(base.data, base.width, base.height, 'fast')
+    await swift.ask(basePng)
+    const rustChanged: number[] = []
+    const swiftChanged: number[] = []
+    for (let sample = 0; sample < 8; sample++) {
+      const png = sample % 2 === 0 ? nextPng : basePng
+      const frame = sample % 2 === 0 ? next : base
+      const rustStart = performance.now()
+      const rawChanged = reader.ocrRead(frame.data, frame.width, frame.height, 'fast')
+      const changedRead = rawChanged instanceof Promise ? await rawChanged : rawChanged
+      rustChanged.push(performance.now() - rustStart)
+      expect(['tiles', 'hit']).toContain(changedRead.cache)
+      const swiftStart = performance.now()
+      await swift.ask(png)
+      swiftChanged.push(performance.now() - swiftStart)
+    }
+    const rustP95 = p95(rustChanged)
+    const swiftP95 = p95(swiftChanged)
+    const speedOk = rustP95 <= swiftP95 * SPEED_P95_RATIO
+    const fullSamples: number[] = []
+    for (let sample = 0; sample < 4; sample++) {
+      const frame = Buffer.from(base.data)
+      paintFullFrameSample(frame, base.width, base.height, sample + 1)
+      const started = performance.now()
+      const rawFull = reader.ocrRead(frame, base.width, base.height, 'fast')
+      const fullRead = rawFull instanceof Promise ? await rawFull : rawFull
+      fullSamples.push(performance.now() - started)
+      expect(fullRead.cache).toBe('full')
+    }
+    const fullP95 = p95(fullSamples)
+    const rustFresh = [...rustChanged, ...fullSamples].every((sample) => sample < 3000)
+    const swiftFresh = swiftChanged.every((sample) => sample < 3000)
+    const cpuStart = process.cpuUsage()
+    const wallStart = performance.now()
+    reader.ocrRead(next.data, next.width, next.height, 'fast')
+    const cpu = process.cpuUsage(cpuStart)
+    const wall = Math.max(1, performance.now() - wallStart)
+    const cpuPercent = ((cpu.user + cpu.system) / 1000 / wall) * 100
+    const rss = process.memoryUsage().rss
+    const gatesPass = accuracyOk && speedOk && rustFresh
+    const detail = JSON.stringify({
+      speedOk,
+      speedGateStrict: SPEED_GATE_STRICT,
+      speedP95Ratio: SPEED_P95_RATIO,
+      rustOverall,
+      swiftOverall,
+      rustP95,
+      swiftP95,
+      fullP95,
+      cpuPercent,
+      rss,
+      categories: [...byCategory.entries()]
+    })
+    writeFileSync(join(binDir, 'gate-numbers.json'), detail)
+    expect(swiftFresh, detail).toBe(true)
+    expect(RUST_READER_ENABLED, detail).toBe(gatesPass)
+  }, 300_000)
 })
