@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { MAX_MAILTO_URL_CHARS } from '../feedback/ticket-email-dispatch'
-import { buildFollowupEml, openFollowupMailDraft, type FollowupMailDeps } from './followup-mail-draft'
+import {
+  MAX_MAILTO_URL_CHARS,
+  buildFollowupEml,
+  openFollowupMailDraft,
+  type FollowupMailDeps
+} from './followup-mail-draft'
 
 const HOUR = 3_600_000
 const NOW = 1_800_000_000_000

@@ -831,14 +831,13 @@ export const Review = memo(function Review({
       .catch(() => {})
   }
 
-  // mailto: fallback (Phase 1) — opens the user's own default mail client with a prefilled draft.
-  // No attachments possible via mailto; sending stays entirely manual. Real Outlook drafts with
-  // attachments are a separate, later phase gated on Microsoft Graph scope consent.
+  // Opens the whole follow-up as a mail draft (Outlook .eml on macOS, else mailto). Sending stays manual.
   const openFollowupInMail = (): void => {
     setMailError(null)
     const subject = meetingMeta?.title ? `Follow-up: ${meetingMeta.title}` : 'Follow-up'
     window.toto
       .openMailDraft({ subject, body: followupText })
+      .then((r) => void (r.copied && flashFollowupCopied()))
       .catch((e) => setMailError(`Couldn't open your mail app: ${e instanceof Error ? e.message : String(e)}`))
   }
 
