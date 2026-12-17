@@ -55,9 +55,14 @@ and dictation into other apps.
 
 **Speech recognition**
 
-- **LISTEN-FR-11**: On-device engines MUST be Parakeet (sherpa-onnx), Whisper, and Apple Speech (macOS only, opt-in). A
-  fresh profile MUST default to Parakeet at 8 GiB RAM or less (or unknown RAM) and Whisper above; an existing choice is
-  kept.
+- **LISTEN-FR-11**: On-device engines MUST be Parakeet (sherpa-onnx), Whisper, Cohere Transcribe 2 (sherpa-onnx), and
+  Apple Speech (macOS only, opt-in). A fresh profile MUST default by hardware tier: ultra-low-end (2 cores or fewer, or
+  4 GB RAM or less) Whisper, which runs as Whisper Base there; low-end (4 cores or fewer, or 8 GB or less) Cohere when
+  the device meets Cohere's own floor (8 GB and 4 cores), otherwise Whisper; mid-range and high-end Parakeet. A single
+  unknown reading never selects an engine by itself: a valid RAM or core reading that is already ultra-low selects
+  Whisper, Cohere needs both readings, and otherwise Parakeet stays. An existing, explicit, managed or locked choice is
+  kept. The hardware default's model is downloaded at first launch by post-install provisioning; a meeting started
+  before it finishes waits for it with visible progress, as for a user who picked Cohere.
 - **LISTEN-FR-12**: The packaged live Whisper model MUST be named accurately (Whisper base); the larger Whisper model
   applies to imports only and MUST never be presented as the live model.
 - **LISTEN-FR-13**: Language MUST be auto-detected unless pinned; a first pin and a later switch each need the same
@@ -128,7 +133,7 @@ and dictation into other apps.
 |---|---|---|---|---|
 | LISTEN-AC-1 | User is signed out | A Start request reaches main | Nothing changes state and a `not-authenticated` start audit is recorded | test `src/main/listening-state-ipc.test.ts` |
 | LISTEN-AC-2 | A Stop is draining | User clicks Start | The app says to wait; no new start and no second Stop | test `src/renderer/src/lib/listen-toggle.test.ts` |
-| LISTEN-AC-3 | Fresh profile, 8 GiB RAM or unknown RAM | Settings are created | Engine is Parakeet; above 8 GiB it is Whisper | test `src/shared/asr-hardware-preference.test.ts` |
+| LISTEN-AC-3 | Fresh profile | Settings are created | Engine follows the hardware tier: ultra-low-end (2 cores or fewer, or 4 GB or less) Whisper; low-end meeting Cohere's floor (8 GB and 4 cores) Cohere; other low-end Whisper; mid, high or unknown Parakeet | test `src/shared/asr-hardware-preference.test.ts` |
 | LISTEN-AC-4 | Source "both", system audio fails | Listen starts | Listening continues on the microphone with a note naming the missing side | by hand |
 | LISTEN-AC-5 | macOS, Screen Recording denied, source "system" | Listen starts | Message says to grant Screen Recording; on Windows it names the default output device instead | test `src/renderer/src/lib/listen-notes.test.ts` |
 | LISTEN-AC-6 | Broker cloud speech healthy, online | User starts Listen | Consent dialog shows service and tracks; nothing captured until "Allow and start" | test `src/renderer/src/lib/cloud-speech-consent.test.ts` |

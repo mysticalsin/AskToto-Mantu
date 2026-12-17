@@ -74,6 +74,12 @@ acceptance scenario 1). Tests run in CI only (D-28); locally only `tsc --noEmit`
       onboarding glass, which relied on blur alone, gets the dense `--glass-fill` on that tier; `DESIGN.md` blur rule updated
 - [x] T031 Test (004-US2-AS9) + `renderer-device-tier.ts`: the ultra-low-end tier reaches the renderer on every OS
       (FR-002 amended); a 2-core / 4 GB Mac now skips partial decodes like Windows (FR-009)
+- [x] T032 Test (004-US2-AS10) + `asr-hardware-preference.ts`, `store.ts`: the fresh default engine follows the device
+      tier (Whisper ultra-low and non-Cohere low-end, Cohere where its floor is met, Parakeet otherwise); Cohere and
+      Whisper are persisted when setup completes (FR-017, LISTEN-FR-11)
+- [x] T033 Test (004-US2-AS11) + `src/main/lifecycle/post-install-models.ts`: the hardware default's model (Cohere or
+      Whisper) is downloaded at first launch; a meeting started earlier waits with progress (FR-018; covered by
+      `post-install-models.test.ts`)
 
 ## Phase 5: Close
 

@@ -84,6 +84,14 @@ launch; unplug the charger and confirm background screen reading pauses.
 9. **Given** an ultra-low-end Mac or Linux machine (for example 2 cores or 4 GB), **When** a window opens, **Then** its
    renderer is told `ultra-low-end`, so partial decodes are skipped there too (FR-009); higher tiers off Windows are
    not told and keep the `navigator` heuristic.
+10. **Given** a fresh profile, **When** the live speech engine default is chosen, **Then** an ultra-low-end device (2
+    cores or fewer, or 4 GB or less) gets Whisper (Whisper Base there), a low-end device that meets Cohere's floor (8 GB
+    and 4 cores) gets Cohere Transcribe 2, any other low-end device gets Whisper, and mid-range and high-end devices
+    keep Parakeet; invalid readings keep Parakeet unless one valid reading is already ultra-low. Existing, explicit,
+    managed and locked choices are unchanged.
+11. **Given** the hardware default (or the user) selected Cohere but its model is not yet downloaded, **When** a
+    meeting starts, **Then** it waits for the download, which post-install provisioning started at first launch, with
+    visible progress, as for a user who picked Cohere.
 
 ---
 
@@ -193,6 +201,11 @@ uploads the binaries as artifacts.
   supersampling, liquid island resting cadence, Settings warm-up) MUST read main's device tier, keeping the
   `navigator` heuristic only as a stricter fallback.
 - **FR-016**: The `low` visual quality tier MUST draw glass without any `backdrop-filter`.
+- **FR-017**: A fresh profile's default live speech engine MUST follow the device tier (US2 AS10, LISTEN-FR-11), because
+  Parakeet's recognizer measured 1.2-1.5 GB RSS on one thread, about all the free RAM on a 4 GB laptop. The thresholds
+  reuse `isUltraLowSpec`, `adaptiveDeviceBudget`, `COHERE_MIN_RAM_GB` and `COHERE_MIN_CORES`; no new constants.
+- **FR-018**: The hardware default's model MUST be downloaded at first launch by post-install provisioning; a meeting
+  started before it finishes MUST wait for it with visible progress, as for a user who picked Cohere (US2 AS11).
 
 ### Key Entities
 
@@ -243,8 +256,7 @@ uploads the binaries as artifacts.
 
 - Phantom-word filter: drop "Okay." / "Thanks." only when the window is faint or short? Needs the owner's call and an
   audio-level signal at `listen-transcript-pipeline.ts`.
-- Default engine drift: `preferredFreshAsrEngine` returns Parakeet at every RAM size while LISTEN-FR-11 says Whisper
-  above 8 GB. Which one is right?
+- Resolved: default engine drift. The fresh default now follows the device tier (FR-017, amended LISTEN-FR-11).
 - Smaller ASR tier for 4 GB / 2-core machines (decode real-time factor of Parakeet 0.6B int8 on 1-2 threads is
   unmeasured).
 - Window overlap (0.3-0.5 s) with text dedupe at 6 s cuts.
