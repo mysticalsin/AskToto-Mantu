@@ -220,7 +220,7 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
   // attachSpeakerName above) so a caller can attach a name once it resolves later — null on every path that
   // did NOT commit a line (phantom text, a suppressed dupe run, a dead/stopped session), so a caller can
   // skip that follow-up work instead of resolving a name for a line that was never shown.
-  const commitLine = (
+  const commitLineInner = (
     text: string,
     speaker: Speaker,
     name?: string,
@@ -330,6 +330,16 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
       themRunRef.current = ''
     }
     return line.t
+  }
+
+  // A rejected FINAL (non-speech caption, empty after cleanup, suppressed repeat) must not leave that
+  // speaker's streaming partial on screen until their next accepted final.
+  const commitLine: typeof commitLineInner = (text, speaker, name, provisional, options) => {
+    const committed = commitLineInner(text, speaker, name, provisional, options)
+    if (committed === null && !provisional && !options?.segmentId && (liveNow() || cloudSttFinalizingRef.current)) {
+      dropProvisionalSpeaker(speaker || 'you')
+    }
+    return committed
   }
 
   const clear = (): void => {

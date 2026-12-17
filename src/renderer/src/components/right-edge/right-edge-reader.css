@@ -206,6 +206,10 @@
   text-transform: uppercase;
 }
 
+.re-reader__pending {
+  opacity: 0.5;
+}
+
 .re-reader__details {
   display: flex;
   flex-direction: column;

@@ -112,6 +112,17 @@ and dictation into other apps.
   checked, the bar shows "Downloading AI models…" with the real percent (no percent until bytes are known), then
   "Checking AI models…"; nothing once ready, off, blocked or not a lean install.
 
+**Live transcript view**
+
+- **LISTEN-FR-28**: The live transcript (Copilot panel and right-edge Reader) MUST show one paragraph per speaker turn:
+  lines join while the speaker and name match, the pause is at most 8 s and the text is at most 360 characters, and
+  a streaming partial MUST appear dimmed at the end of its speaker's paragraph, not as its own bubble. This is display
+  only; the saved transcript is unchanged.
+- **LISTEN-FR-29**: The Copilot transcript MUST follow new text only while scrolled to the end; scrolling up stops it
+  and returning to the end resumes it. Opening the transcript jumps to the latest text.
+- **LISTEN-FR-30**: A final line that is rejected (non-speech caption, empty after cleanup, suppressed repeat) MUST
+  clear that speaker's streaming partial instead of leaving it on screen.
+
 ## Acceptance criteria
 
 | Id | Given | When | Then | Checked by |
@@ -135,6 +146,10 @@ and dictation into other apps.
 | LISTEN-AC-18 | Listening, Pause pressed for over 20 s | User resumes | No false "not hearing the other side" note appears during the pause | by hand |
 | LISTEN-AC-19 | Lean install, backup downloading 335 of 670 MB | The bar renders | It shows "Downloading AI models…" and 50% | test `src/renderer/src/lib/model-download-status.test.ts` |
 | LISTEN-AC-20 | Backup verifying, ready, off or not applicable | The bar renders | "Checking AI models…" while verifying, nothing otherwise | test `src/renderer/src/lib/model-download-status.test.ts` |
+| LISTEN-AC-21 | Same speaker finishes three lines within 8 s, then a partial starts | The live transcript renders | One paragraph with the three lines joined by spaces and the partial dimmed at its end; a speaker or name change, a pause over 8 s or text over 360 characters starts a new paragraph | test `src/renderer/src/lib/transcript-paragraphs.test.ts`, `src/renderer/src/components/right-edge/RightEdgeReader.paragraphs.test.tsx` |
+| LISTEN-AC-22 | A line is added to an existing paragraph | The Copilot transcript re-renders | The paragraph keeps one row and its key; unchanged paragraphs keep their props | test `src/renderer/src/components/SpeakerNameChoices.memo.test.tsx` |
+| LISTEN-AC-23 | The Copilot transcript is scrolled more than 24 px above the end | New text arrives | The scroll position is left alone; within 24 px of the end it follows | test `src/renderer/src/lib/transcript-paragraphs.test.ts` (end check) |
+| LISTEN-AC-24 | A speaker's partial is on screen | That speaker's final is rejected as a non-speech caption or a third repeat | No provisional line for that speaker remains and the other speaker's stays | test `src/renderer/src/lib/listen-transcript-pipeline.inv-c.test.ts` |
 
 ## Out of scope
 
