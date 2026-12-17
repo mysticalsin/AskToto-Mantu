@@ -2,7 +2,9 @@
  * Off-main screen frames. Decode, resize, fingerprint and OCR run in one long-lived utility process.
  * Main receives text and a luma print, not pixels to keep.
  */
+import { cpus, totalmem } from 'node:os'
 import { join } from 'node:path'
+import { computeLowResourceProfile, marketedRamGB } from '../../../shared/device-budget'
 import { storeOcrEngineReason } from '../../../shared/ocr-engine'
 
 /** Local copies of the screen-ocr shapes. Infrastructure does not import a feature. */
@@ -116,6 +118,15 @@ const RESTART_BASE_MS = 250
 const RESTART_MAX_MS = 8_000
 export const OCR_FRAME_IDLE_MS = 120_000
 
+/** Idle release from this machine's profile: 20 s on low-end Windows and ultra-low-end, 120 s otherwise. */
+function tierIdleMs(): number {
+  try {
+    return computeLowResourceProfile(cpus().length, marketedRamGB(totalmem()), process.platform).ocrHelperIdleMs
+  } catch {
+    return OCR_FRAME_IDLE_MS
+  }
+}
+
 /** A missing reply or an error is a failed read. An empty result is a blank frame, not a crash. */
 function speakerScoresOf(raw: unknown): { name: string; score: number }[] {
   if (!Array.isArray(raw)) return []
@@ -174,7 +185,7 @@ export function createOcrFrameParent(options: OcrFrameParentOptions = {}): OcrFr
   const fork = options.fork ?? defaultFork
   const hangMs = options.hangMs ?? 15_000
   const coldAccurateHangMs = Math.max(hangMs, 35_000)
-  const idleMs = options.idleMs ?? OCR_FRAME_IDLE_MS
+  const idleMs = options.idleMs ?? tierIdleMs()
   let idleTimer: ReturnType<typeof setTimeout> | null = null
   const now = options.now ?? (() => Date.now())
   let child: FrameChild | null = null

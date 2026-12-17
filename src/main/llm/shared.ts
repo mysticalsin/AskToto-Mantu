@@ -208,7 +208,10 @@ function baseUserText(req: AskStart): string {
       return (
         'Live transcript of the conversation I am in right now (THEM = the other person, YOU = me):\n\n"""\n' +
         fenced(stableTranscriptTail(req.transcript || '')) +
-        '\n"""\n\nGive me what to say next, per your instructions.'
+        '\n"""\n\n' +
+        // ASK-FR-26: the owner's brain slice, quoted as data after the transcript; '' when there is none.
+        (req.brainContext ? brainContextBlock(req.brainContext) : '') +
+        'Give me what to say next, per your instructions.'
       )
     case 'vision':
     default:

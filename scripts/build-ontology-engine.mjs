@@ -5,7 +5,16 @@
  */
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -19,12 +28,20 @@ const STAMP_PATH = join(ROOT, 'build', `.ontology-engine-${process.platform}-${p
 export function computeOntologyEngineInputHash(engineDir = ENGINE_DIR, rootDir = ROOT) {
   const hash = createHash('sha256')
   hash.update(`${process.platform}:${process.arch}\0`)
+  // Every Rust source under src/, nested module folders included (sorted), not a hand-kept list: a list once
+  // missed hindsight.rs, so edits to it never rebuilt the cached binary.
+  const srcDir = join(engineDir, 'src')
+  const rustSources = existsSync(srcDir)
+    ? readdirSync(srcDir, { recursive: true })
+        .map(String)
+        .filter((name) => name.endsWith('.rs'))
+        .sort()
+        .map((name) => join(srcDir, name))
+    : []
   const files = [
     join(engineDir, 'Cargo.toml'),
     join(engineDir, 'Cargo.lock'),
-    join(engineDir, 'src', 'main.rs'),
-    join(engineDir, 'src', 'json.rs'),
-    join(engineDir, 'src', 'ontology.rs'),
+    ...rustSources,
     fileURLToPath(import.meta.url)
   ]
   for (const file of files) {

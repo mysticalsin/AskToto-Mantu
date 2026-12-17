@@ -45,7 +45,8 @@ describe('deterministic packaging toolchain', () => {
     expect(pkg.devDependencies.electron).toBe('43.8.3')
     expect(pkg.devDependencies['electron-builder']).toBe('26.15.3')
     expect(pkg.devDependencies['electron-vite']).toBe('5.0.0')
-    expect(pkg.devDependencies.vite).toBe('7.3.7')
+    // 7.3.8 patches GHSA-p4f5-76q4-ffq7 (critical: dev server remote code execution), which fails the CI audit.
+    expect(pkg.devDependencies.vite).toBe('7.3.8')
   })
 
   it('uses the maintained Electron extractor rather than the vulnerable legacy package', () => {

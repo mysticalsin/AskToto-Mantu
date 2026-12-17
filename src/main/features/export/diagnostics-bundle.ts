@@ -16,6 +16,9 @@ import {
 } from './diagnostics-redaction'
 import { UPGRADE_RECEIPTS_FILE } from '../../infra/observability/upgrade-receipts'
 
+/** The generated manifest entry. Consumers that re-package the collected files (the zip) drop it and write their own. */
+export const DIAGNOSTICS_MANIFEST_NAME = 'MANIFEST.txt'
+
 export interface DiagnosticsBundleInfo {
   userData: string
   version: string
@@ -99,7 +102,7 @@ export async function collectDiagnosticsBundle(info: DiagnosticsBundleInfo): Pro
     `Deliberately NOT included: meeting transcripts, the .brain/ knowledge store, the wiki mirror,`,
     `and settings.json — this bundle is for diagnosing the app, never for moving content.`
   ].join('\n')
-  entries.push({ name: 'MANIFEST.txt', bytes: Buffer.from(manifest, 'utf8') })
+  entries.push({ name: DIAGNOSTICS_MANIFEST_NAME, bytes: Buffer.from(manifest, 'utf8') })
   return { entries, files: copied.length, redactions }
 }
 

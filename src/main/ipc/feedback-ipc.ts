@@ -15,10 +15,13 @@ import {
   type FeedbackCrashOffer,
   type FeedbackDraftInput,
   type FeedbackPreviewResult,
-  type FeedbackSendResult
+  type FeedbackSendResult,
+  type FeedbackZipPreview
 } from '@shared/feedback-ipc'
 import { collectDiagnosticsBundle } from '../features/export/diagnostics-bundle'
+import { DIAGNOSTICS_MANIFEST_NAME } from '../features/export/diagnostics-bundle'
 import { redactDiagnosticsText } from '../features/export/diagnostics-redaction'
+import { buildDiagnosticsZip, type DiagnosticsZip } from '../features/export/diagnostics-zip'
 import { crashMeta, crashOffer, writeCrashAck } from '../features/feedback/crash-offer'
 import { createFeedbackOutbox } from '../features/feedback/outbox'
 import {
@@ -27,6 +30,7 @@ import {
   type FeedbackRedactor
 } from '../features/feedback/report-builder'
 import { captureOverlay, type OverlayCapture } from '../features/feedback/screenshot'
+import { ticketIdFromReportId } from '../features/feedback/ticket-email-dispatch'
 import { sendFeedback } from '../features/feedback/transport'
 import type { ExportService } from '../features/export/export-service'
 
@@ -35,12 +39,19 @@ const BUILD_ERROR = 'The report could not be built.'
 const SAVE_INSTEAD = 'Save the report instead.'
 const DRAFT_TTL_MS = 10 * 60 * 1000
 
-type Built = Extract<FeedbackBuildResult, { ok: true }>
+type Built = Extract<FeedbackBuildResult, { ok: true }> & {
+  /** The redacted diagnostics zip that email and save attach. Null for logs off and for the Operator path. */
+  zip: DiagnosticsZip | null
+}
 
 interface HeldDraft {
   at: number
   screenshot: { jpeg: Buffer; width: number; height: number } | null
   built: { key: string; result: Built } | null
+  /** The transport as it was when the draft began, so preview and send agree on the zip whatever happens after. */
+  transport: FeedbackAvailability['transport']
+  /** A build in flight, so a second prepare with the same input waits for it instead of building again. */
+  pending: { key: string; promise: Promise<Built | { ok: false; error: string }> } | null
 }
 
 export interface FeedbackIpcDependencies {
@@ -66,7 +77,8 @@ export interface FeedbackIpcDependencies {
   encryptionAvailable?: () => boolean
   localTicketDispatch?: (
     report: FeedbackReport,
-    rawBody: string
+    rawBody: string,
+    zip?: Buffer | null
   ) => Promise<{
     ok: boolean
     ticketId: string
@@ -74,6 +86,8 @@ export interface FeedbackIpcDependencies {
     attachedLogName?: string
     attachedLogFiles?: number
     attachedLogBytes?: number
+    attachedZipName?: string
+    attachedZipBytes?: number
     outlookWebUrl?: string
     mailtoUrl?: string
     copyText?: string
@@ -142,8 +156,28 @@ export function registerFeedbackIpc(deps: FeedbackIpcDependencies): { drain: () 
     if (!parsed.success) return { ok: false, error: BUILD_ERROR }
     const draft = held(parsed.data.draftId, at)
     if (!draft) return { ok: false, error: 'That draft expired. Start again.' }
-    const key = inputKey(parsed.data)
+    // The Operator carries the tail-cut logs only; the zip goes by email and by save.
+    const wantsZip = parsed.data.includeLogs && draft.transport !== 'operator'
+    const key = `${inputKey(parsed.data)}|zip:${wantsZip}`
     if (draft.built?.key === key) return draft.built.result
+    if (draft.pending?.key === key) return draft.pending.promise
+    const promise = buildPrepared(parsed.data, draft, at, wantsZip)
+    draft.pending = { key, promise }
+    try {
+      const result = await promise
+      if (result.ok) draft.built = { key, result }
+      return result
+    } finally {
+      if (draft.pending?.promise === promise) draft.pending = null
+    }
+  }
+
+  async function buildPrepared(
+    input: FeedbackDraftInput,
+    draft: HeldDraft,
+    at: number,
+    wantsZip: boolean
+  ): Promise<Built | { ok: false; error: string }> {
     const userData = deps.userDataPath()
     const info = deps.appInfo()
     const bundle = await collectDiagnosticsBundle({ userData, ...info })
@@ -151,9 +185,12 @@ export function registerFeedbackIpc(deps: FeedbackIpcDependencies): { drain: () 
     const meta = await crashMeta(userData)
     const built = buildFeedbackReport(
       {
-        input: { ...parsed.data, reportId: newId(), createdAt: new Date(at).toISOString() },
+        input: { ...input, reportId: newId(), createdAt: new Date(at).toISOString() },
         bundle,
-        mtimes: await mtimes(userData, bundle.entries.map((entry) => entry.name)),
+        mtimes: await mtimes(
+          userData,
+          bundle.entries.map((entry) => entry.name)
+        ),
         appInfo: info,
         osVersion: deps.osVersion(),
         crash: {
@@ -167,8 +204,26 @@ export function registerFeedbackIpc(deps: FeedbackIpcDependencies): { drain: () 
       redact
     )
     if (!built.ok) return built
-    draft.built = { key, result: built }
-    return built
+    return { ...built, zip: wantsZip ? await zipFor(built, bundle, info) : null }
+  }
+
+  async function zipFor(
+    built: Extract<FeedbackBuildResult, { ok: true }>,
+    bundle: Awaited<ReturnType<typeof collectDiagnosticsBundle>>,
+    info: ReturnType<FeedbackIpcDependencies['appInfo']>
+  ): Promise<DiagnosticsZip | null> {
+    try {
+      const { reportId, kind, createdAt, crash } = built.payload
+      return await buildDiagnosticsZip({
+        files: bundle.entries.filter((entry) => entry.name !== DIAGNOSTICS_MANIFEST_NAME),
+        redactions: bundle.redactions,
+        app: info,
+        report: { reportId, ticketId: ticketIdFromReportId(reportId), kind, createdAt, crash },
+        now: () => new Date(now())
+      })
+    } catch {
+      return null // a zip that cannot be built never blocks the report
+    }
   }
 
   const queue = createFeedbackOutbox({
@@ -186,7 +241,7 @@ export function registerFeedbackIpc(deps: FeedbackIpcDependencies): { drain: () 
     const overlay = deps.overlay()
     const screenshot = overlay ? await captureOverlay(overlay) : null
     const draftId = newId()
-    drafts.set(draftId, { at, screenshot, built: null })
+    drafts.set(draftId, { at, screenshot, built: null, transport: availability().transport, pending: null })
     const timer = setTimeout(() => {
       const current = drafts.get(draftId)
       if (current && current.at === at && now() - current.at >= DRAFT_TTL_MS) drafts.delete(draftId)
@@ -201,7 +256,7 @@ export function registerFeedbackIpc(deps: FeedbackIpcDependencies): { drain: () 
     try {
       const built = await prepare(raw, now())
       if (!built.ok) return built
-      return { ok: true, ...built.preview }
+      return { ok: true, ...built.preview, ...(built.zip ? { zip: zipPreview(built.zip) } : {}) }
     } catch {
       return { ok: false, error: BUILD_ERROR }
     }
@@ -226,8 +281,7 @@ export function registerFeedbackIpc(deps: FeedbackIpcDependencies): { drain: () 
         await queue.enqueue(built.payload, at)
         const fetchImpl = deps.fetchImpl ?? globalThis.fetch.bind(globalThis)
         const report = await queue.drain(
-          (payload) =>
-            sendFeedback(payload, { url: transport.url, secret: transport.secret, deviceId }, fetchImpl),
+          (payload) => sendFeedback(payload, { url: transport.url, secret: transport.secret, deviceId }, fetchImpl),
           at
         )
         const localReceipt = deps.localTicketDispatch
@@ -255,7 +309,7 @@ export function registerFeedbackIpc(deps: FeedbackIpcDependencies): { drain: () 
         return result
       }
       if (deps.localTicketDispatch) {
-        const dispatched = await deps.localTicketDispatch(built.payload, built.body)
+        const dispatched = await deps.localTicketDispatch(built.payload, built.body, built.zip?.bytes ?? null)
         if (!dispatched.ok) return { ok: false, status: 'cancelled', error: SAVE_INSTEAD }
         drafts.delete(draftId)
         deps.audit('feedback.send', sendMeta(built, false))
@@ -265,12 +319,10 @@ export function registerFeedbackIpc(deps: FeedbackIpcDependencies): { drain: () 
           ticketId: dispatched.ticketId,
           delivery: dispatched.delivery ?? (dispatched.outlookWebUrl ? 'outlook-web' : 'mailto'),
           ...(dispatched.attachedLogName ? { attachedLogName: dispatched.attachedLogName } : {}),
-          ...(typeof dispatched.attachedLogFiles === 'number'
-            ? { attachedLogFiles: dispatched.attachedLogFiles }
-            : {}),
-          ...(typeof dispatched.attachedLogBytes === 'number'
-            ? { attachedLogBytes: dispatched.attachedLogBytes }
-            : {}),
+          ...(typeof dispatched.attachedLogFiles === 'number' ? { attachedLogFiles: dispatched.attachedLogFiles } : {}),
+          ...(typeof dispatched.attachedLogBytes === 'number' ? { attachedLogBytes: dispatched.attachedLogBytes } : {}),
+          ...(dispatched.attachedZipName ? { attachedZipName: dispatched.attachedZipName } : {}),
+          ...(typeof dispatched.attachedZipBytes === 'number' ? { attachedZipBytes: dispatched.attachedZipBytes } : {}),
           ...(dispatched.outlookWebUrl ? { outlookWebUrl: dispatched.outlookWebUrl } : {}),
           ...(dispatched.mailtoUrl ? { mailtoUrl: dispatched.mailtoUrl } : {}),
           ...(dispatched.copyText ? { copyText: dispatched.copyText } : {})
@@ -296,10 +348,13 @@ export function registerFeedbackIpc(deps: FeedbackIpcDependencies): { drain: () 
       const at = now()
       const built = await prepare(raw, at)
       if (!built.ok) return { ok: false, status: 'cancelled', error: built.error }
-      const entries = [{ name: 'report.json', bytes: Buffer.from(built.body, 'utf8') }]
+      const entries: { name: string; bytes: Buffer }[] = [
+        { name: 'report.json', bytes: Buffer.from(built.body, 'utf8') }
+      ]
       if (built.payload.screenshot) {
         entries.push({ name: 'screenshot.jpg', bytes: Buffer.from(built.payload.screenshot.base64, 'base64') })
       }
+      if (built.zip) entries.push({ name: built.zip.name, bytes: built.zip.bytes })
       const stamp = new Date(at).toISOString().slice(0, 16).replace(/[:T]/g, '-')
       const result = await deps.exporter.exportDirectory({
         kind: 'feedback-report',
@@ -369,8 +424,7 @@ export function registerFeedbackIpc(deps: FeedbackIpcDependencies): { drain: () 
     if (state !== 'enrolled' || !transport || !deviceId) return
     const fetchImpl = deps.fetchImpl ?? globalThis.fetch.bind(globalThis)
     await queue.drain(
-      (payload) =>
-        sendFeedback(payload, { url: transport.url, secret: transport.secret, deviceId }, fetchImpl),
+      (payload) => sendFeedback(payload, { url: transport.url, secret: transport.secret, deviceId }, fetchImpl),
       at
     )
   }
@@ -378,6 +432,10 @@ export function registerFeedbackIpc(deps: FeedbackIpcDependencies): { drain: () 
   return {
     drain: () => drainQueued(now())
   }
+}
+
+function zipPreview(zip: DiagnosticsZip): FeedbackZipPreview {
+  return { name: zip.name, bytes: zip.bytes.length, entries: zip.entries, note: zip.note }
 }
 
 function captureIsActive(read: () => boolean): boolean {

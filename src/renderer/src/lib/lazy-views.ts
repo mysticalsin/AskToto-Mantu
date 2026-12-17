@@ -9,7 +9,7 @@
  */
 import { useEffect } from 'react'
 import { afterFirstPaint } from './after-first-paint'
-import { isUltraLowSpecOrbHardware } from './decorative-frame-loop'
+import { isLowVisuals } from './decorative-frame-loop'
 import { preloadableLazy, type PreloadableView } from './preloadable-lazy'
 
 export { preloadableLazy, type PreloadableView }
@@ -74,6 +74,13 @@ export function useViewIntentPreload(
 
 const SETTINGS_IDLE_WARM_MS = 1500
 
+/** Low and ultra-low tiers skip the background Settings parse: it competes with startup (004 FR-015). */
+export function settingsWarmupAllowed(
+  deviceTier?: Parameters<typeof isLowVisuals>[0],
+  nav?: Parameters<typeof isLowVisuals>[1]
+): boolean {
+  return !isLowVisuals(deviceTier, nav)
+}
 /**
  * Idle warm-ups. Answer and Copilot are reachable from the very first keystroke, and their first mount runs in a
  * transition (React #426, see App), so they load once the boot settles. Review loads while a meeting is live:
@@ -86,7 +93,7 @@ export function useLazyViewWarmup(listening: boolean): void {
       void preloadView('answer')
       void preloadView('copilot')
     }, 120)
-    if (isUltraLowSpecOrbHardware()) return
+    if (!settingsWarmupAllowed()) return
     let timer: ReturnType<typeof setTimeout> | null = null
     let idleHandle: number | null = null
     const cancelPaint = afterFirstPaint(() => {
