@@ -112,10 +112,10 @@ function pseudoRandom(length: number, seed = 7): Buffer {
 }
 
 describe('buildZip', () => {
-  it('PLATFORM-AC-26: round-trips every entry byte for byte, with CRC and sizes in both headers', () => {
+  it('PLATFORM-AC-26: round-trips every entry byte for byte, with CRC and sizes in both headers', async () => {
     const text = 'line of a log\n'.repeat(500)
     const noise = pseudoRandom(3000)
-    const zip = buildZip([
+    const zip = await buildZip([
       { name: 'main.log', data: text },
       { name: 'noise.bin', data: noise },
       { name: 'dir/nested.txt', data: Buffer.from('nested') }
@@ -128,15 +128,15 @@ describe('buildZip', () => {
     expect(parsed[2].data.toString('utf8')).toBe('nested')
   })
 
-  it('PLATFORM-AC-26: writes UTF-8 names with the language-encoding flag', () => {
-    const parsed = parseZip(buildZip([{ name: 'Métis.log', data: 'ok' }]))
+  it('PLATFORM-AC-26: writes UTF-8 names with the language-encoding flag', async () => {
+    const parsed = parseZip(await buildZip([{ name: 'Métis.log', data: 'ok' }]))
     expect(parsed[0].name).toBe('Métis.log')
     expect(parsed[0].flags & 0x0800).toBe(0x0800)
   })
 
-  it('PLATFORM-AC-26: keeps an empty file as a zero-length entry with CRC 0', () => {
+  it('PLATFORM-AC-26: keeps an empty file as a zero-length entry with CRC 0', async () => {
     const parsed = parseZip(
-      buildZip([
+      await buildZip([
         { name: 'empty.log', data: '' },
         { name: 'after.log', data: 'x' }
       ])
@@ -145,8 +145,8 @@ describe('buildZip', () => {
     expect(parsed[1].data.toString('utf8')).toBe('x')
   })
 
-  it('PLATFORM-AC-26: stores the modified time as a DOS date and time', () => {
-    const parsed = parseZip(buildZip([{ name: 'a.log', data: 'x', mtime: new Date(2026, 11, 17, 10, 30, 12) }]))
+  it('PLATFORM-AC-26: stores the modified time as a DOS date and time', async () => {
+    const parsed = parseZip(await buildZip([{ name: 'a.log', data: 'x', mtime: new Date(2026, 11, 17, 10, 30, 12) }]))
     const { dosDate, dosTime } = parsed[0]
     expect((dosDate >> 9) + 1980).toBe(2026)
     expect((dosDate >> 5) & 0x0f).toBe(12)
@@ -156,7 +156,7 @@ describe('buildZip', () => {
     expect((dosTime & 0x1f) * 2).toBe(12)
   })
 
-  it('PLATFORM-AC-26: refuses path traversal, absolute paths, odd separators and duplicate names', () => {
+  it('PLATFORM-AC-26: refuses path traversal, absolute paths, odd separators and duplicate names', async () => {
     for (const name of [
       '../x.log',
       'a/../b.log',
@@ -170,22 +170,24 @@ describe('buildZip', () => {
       'bad\0name'
     ]) {
       expect(isSafeZipName(name), JSON.stringify(name)).toBe(false)
-      expect(() => buildZip([{ name, data: 'x' }]), JSON.stringify(name)).toThrow(/unsafe/i)
+      await expect(buildZip([{ name, data: 'x' }]), JSON.stringify(name)).rejects.toThrow(/unsafe/i)
     }
     expect(isSafeZipName('Métis.log')).toBe(true)
     expect(isSafeZipName('dir/ok.log')).toBe(true)
-    expect(() =>
+    await expect(
       buildZip([
         { name: 'a.log', data: '1' },
         { name: 'a.log', data: '2' }
       ])
-    ).toThrow(/duplicate/i)
+    ).rejects.toThrow(/duplicate/i)
   })
 
-  it('PLATFORM-AC-26: refuses more than 65535 entries and anything past the 32-bit zip limit', () => {
+  it('PLATFORM-AC-26: refuses more than 65535 entries and anything past the 32-bit zip limit', async () => {
     const many = Array.from({ length: 65_536 }, (_, i) => ({ name: `f${i}.log`, data: '' }))
-    expect(() => buildZip(many)).toThrow(/entries/i)
-    expect(() => buildZip([{ name: 'a.log', data: 'x'.repeat(1000) }], { maxTotalBytes: 100 })).toThrow(/too large/i)
+    await expect(buildZip(many)).rejects.toThrow(/entries/i)
+    await expect(buildZip([{ name: 'a.log', data: 'x'.repeat(1000) }], { maxTotalBytes: 100 })).rejects.toThrow(
+      /too large/i
+    )
   })
 })
 
@@ -214,13 +216,13 @@ function logLines(count: number): Buffer {
 }
 
 describe('buildDiagnosticsZip', () => {
-  it('PLATFORM-AC-26: names the zip after the ticket and returns null when there is nothing to attach', () => {
+  it('PLATFORM-AC-26: names the zip after the ticket and returns null when there is nothing to attach', async () => {
     expect(diagnosticsZipName('MFB-A1B2C3D4')).toBe('diagnostics-MFB-A1B2C3D4.zip')
-    expect(buildDiagnosticsZip(INPUT)).toBeNull()
+    expect(await buildDiagnosticsZip(INPUT)).toBeNull()
   })
 
-  it('PLATFORM-AC-26: holds the files plus a MANIFEST and a developer README with version, platform, ids and crash state', () => {
-    const zip = buildDiagnosticsZip({
+  it('PLATFORM-AC-26: holds the files plus a MANIFEST and a developer README with version, platform, ids and crash state', async () => {
+    const zip = await buildDiagnosticsZip({
       ...INPUT,
       files: [
         { name: 'main.log', bytes: Buffer.from('booted\n') },
@@ -256,9 +258,12 @@ describe('buildDiagnosticsZip', () => {
     expect(parsed.some((entry) => /\.dmp$/.test(entry.name))).toBe(false)
   })
 
-  it('PLATFORM-AC-26: keeps only the newest part of a long log and says so in the MANIFEST', () => {
+  it('PLATFORM-AC-26: keeps only the newest part of a long log and says so in the MANIFEST', async () => {
     const big = logLines(2000)
-    const zip = buildDiagnosticsZip({ ...INPUT, files: [{ name: 'main.log', bytes: big }] }, { fileTailBytes: 500 })
+    const zip = await buildDiagnosticsZip(
+      { ...INPUT, files: [{ name: 'main.log', bytes: big }] },
+      { fileTailBytes: 500 }
+    )
     const parsed = parseZip(zip?.bytes ?? Buffer.alloc(0))
     const kept = textOf(parsed, 'main.log')
     expect(kept.startsWith('[metis: truncated')).toBe(true)
@@ -270,8 +275,8 @@ describe('buildDiagnosticsZip', () => {
     expect(zip?.note).toMatch(/cut|newest/i)
   })
 
-  it('PLATFORM-AC-26: lists a file left out by the total cap instead of dropping it silently', () => {
-    const zip = buildDiagnosticsZip(
+  it('PLATFORM-AC-26: lists a file left out by the total cap instead of dropping it silently', async () => {
+    const zip = await buildDiagnosticsZip(
       {
         ...INPUT,
         files: [
@@ -287,8 +292,8 @@ describe('buildDiagnosticsZip', () => {
     expect(textOf(parsed, 'MANIFEST.txt')).toMatch(/omitted[^]*zzz\.log/)
   })
 
-  it('PLATFORM-AC-26: shrinks the logs until the zip fits the size limit', () => {
-    const zip = buildDiagnosticsZip(
+  it('PLATFORM-AC-26: shrinks the logs until the zip fits the size limit', async () => {
+    const zip = await buildDiagnosticsZip(
       { ...INPUT, files: [{ name: 'main.log', bytes: pseudoRandom(40_000) }] },
       { fileTailBytes: 40_000, maxZipBytes: 20_000 }
     )
@@ -297,8 +302,8 @@ describe('buildDiagnosticsZip', () => {
     expect(zip?.entries.find((entry) => entry.name === 'main.log')?.truncated).toBe(true)
   })
 
-  it('PLATFORM-AC-26: skips a file with an unsafe name instead of failing the whole report', () => {
-    const zip = buildDiagnosticsZip({
+  it('PLATFORM-AC-26: skips a file with an unsafe name instead of failing the whole report', async () => {
+    const zip = await buildDiagnosticsZip({
       ...INPUT,
       files: [
         { name: '../evil.log', bytes: Buffer.from('x') },
@@ -345,7 +350,7 @@ describe('diagnostics zip privacy', () => {
       arch: 'x64',
       packaged: true
     })
-    const zip = buildDiagnosticsZip({
+    const zip = await buildDiagnosticsZip({
       ...INPUT,
       files: bundle.entries.filter((entry) => entry.name !== DIAGNOSTICS_MANIFEST_NAME),
       redactions: bundle.redactions

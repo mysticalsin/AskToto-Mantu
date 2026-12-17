@@ -41,7 +41,7 @@ redaction count before anything leaves.
 Inside: the same redacted files as the bundle above (logs, `crash-*.log`, `audit.log`, state and sentinel files, two stall
 samples, upgrade receipts), each long log cut to its newest 8 MB with a `[metis: truncated` line first, plus `MANIFEST.txt`
 (files, sizes, redaction counts, cuts) and `README.txt` (version, platform, report id, crash state, where to start). The
-zip stays under about 10 MB. Excluded: meeting transcripts, `.brain`, the wiki mirror, `settings.json` and minidumps (they
+zip stays under about 5 MB (so the base64 .eml stays near 7 MB); it is built off the main thread. Excluded: meeting transcripts, `.brain`, the wiki mirror, `settings.json` and minidumps (they
 hold process memory; the README lists their names and sizes only).
 
 Reports sent through the Operator carry the tail-cut logs only (at most 256 KB); the zip goes by email or save.

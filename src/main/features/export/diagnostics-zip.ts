@@ -4,11 +4,12 @@
  * deflate, CRC-32, UTF-8 names, no zip64). `buildDiagnosticsZip` turns the files the diagnostics bundle already
  * collected and redacted into that zip, cutting long logs to their newest part and adding a MANIFEST and a README.
  *
- * Nothing here reads the disk. The input is the already-redacted file list, so the zip can never hold more than the
+ * Deflate runs on the libuv thread pool, so building the zip never blocks the main process. Nothing here reads the disk. The input is the already-redacted file list, so the zip can never hold more than the
  * folder export does: no meeting transcripts, no .brain, no wiki mirror, no settings.json and no minidumps (they hold
  * process memory; the README lists their names and sizes only).
  */
-import { crc32, deflateRawSync } from 'node:zlib'
+import { promisify } from 'node:util'
+import { crc32, deflateRaw } from 'node:zlib'
 import type { FeedbackReport } from '@shared/feedback-contract'
 import { diagnosticsZipName } from '@shared/feedback-ipc'
 import { DIAGNOSTICS_MANIFEST_NAME } from './diagnostics-bundle'
@@ -23,8 +24,10 @@ export interface ZipEntry {
 export const DIAGNOSTICS_ZIP_FILE_TAIL_BYTES = 8 * 1024 * 1024
 /** Uncompressed bytes of log text across the zip. Text deflates roughly tenfold, so this keeps the zip small. */
 export const DIAGNOSTICS_ZIP_TOTAL_BYTES = 24 * 1024 * 1024
-export const DIAGNOSTICS_ZIP_MAX_BYTES = 10 * 1024 * 1024
+export const DIAGNOSTICS_ZIP_MAX_BYTES = 5 * 1024 * 1024
 export const DIAGNOSTICS_README_NAME = 'README.txt'
+
+const deflateAsync = promisify(deflateRaw)
 
 const ZIP32_MAX = 0xffffffff
 const ZIP_MAX_ENTRIES = 0xffff
@@ -56,7 +59,7 @@ function dosStamp(mtime: Date | undefined): { time: number; date: number } {
 }
 
 /** A standard ZIP archive. Throws on an unsafe or duplicate name and when the archive would need zip64. */
-export function buildZip(entries: ZipEntry[], opts: { maxTotalBytes?: number } = {}): Buffer {
+export async function buildZip(entries: ZipEntry[], opts: { maxTotalBytes?: number } = {}): Promise<Buffer> {
   const limit = opts.maxTotalBytes ?? ZIP32_MAX
   if (entries.length > ZIP_MAX_ENTRIES)
     throw new Error(`zip: too many entries (${entries.length}, max ${ZIP_MAX_ENTRIES})`)
@@ -70,7 +73,7 @@ export function buildZip(entries: ZipEntry[], opts: { maxTotalBytes?: number } =
     seen.add(entry.name)
     const raw = typeof entry.data === 'string' ? Buffer.from(entry.data, 'utf8') : entry.data
     if (raw.length > ZIP32_MAX) throw new Error('zip: entry too large for a non-zip64 archive')
-    const deflated = raw.length > 0 ? deflateRawSync(raw) : raw
+    const deflated = raw.length > 0 ? await deflateAsync(raw) : raw
     const stored = deflated.length >= raw.length
     const body = stored ? raw : deflated
     const method = stored ? 0 : 8
@@ -287,10 +290,10 @@ function readmeText(input: DiagnosticsZipInput): string {
  * The zip for one report. Null when there is no file to attach, or when even the shortest cut does not fit the size
  * limit (the report then goes without it and the plain log attachment still carries the tail).
  */
-export function buildDiagnosticsZip(
+export async function buildDiagnosticsZip(
   input: DiagnosticsZipInput,
   limits: DiagnosticsZipLimits = {}
-): DiagnosticsZip | null {
+): Promise<DiagnosticsZip | null> {
   const files = input.files
     .filter(
       (file) =>
@@ -308,7 +311,7 @@ export function buildDiagnosticsZip(
     const { kept, omitted } = plan(files, input.redactions, shrink(baseFile), shrink(baseTotal))
     const manifest = manifestText(input, kept, omitted, input.redactions)
     const readme = readmeText(input)
-    const bytes = buildZip([
+    const bytes = await buildZip([
       ...kept.map((file) => ({ name: file.name, data: file.data, mtime })),
       { name: DIAGNOSTICS_MANIFEST_NAME, data: manifest, mtime },
       { name: DIAGNOSTICS_README_NAME, data: readme, mtime }

@@ -182,19 +182,19 @@ export function registerFeedbackIpc(deps: FeedbackIpcDependencies): { drain: () 
       redact
     )
     if (!built.ok) return built
-    const result: Built = { ...built, zip: wantsZip ? zipFor(built, bundle, info) : null }
+    const result: Built = { ...built, zip: wantsZip ? await zipFor(built, bundle, info) : null }
     draft.built = { key, result }
     return result
   }
 
-  function zipFor(
+  async function zipFor(
     built: Extract<FeedbackBuildResult, { ok: true }>,
     bundle: Awaited<ReturnType<typeof collectDiagnosticsBundle>>,
     info: ReturnType<FeedbackIpcDependencies['appInfo']>
-  ): DiagnosticsZip | null {
+  ): Promise<DiagnosticsZip | null> {
     try {
       const { reportId, kind, createdAt, crash } = built.payload
-      return buildDiagnosticsZip({
+      return await buildDiagnosticsZip({
         files: bundle.entries.filter((entry) => entry.name !== DIAGNOSTICS_MANIFEST_NAME),
         redactions: bundle.redactions,
         app: info,

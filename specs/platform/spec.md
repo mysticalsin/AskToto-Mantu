@@ -101,7 +101,7 @@ live and how they are protected, what IT can enforce, and which network hosts th
   --require-notarized`). Every other lean mac build stays ad hoc.
 - **PLATFORM-FR-25**: A report sent by email or saved to disk with "Include logs" on (the default for every kind,
   crash included) MUST also carry one redacted diagnostics zip, `diagnostics-<ticket id>.zip`: the files of the
-  diagnostics bundle after the redaction gate, long logs cut to their newest part (8 MB each, about 10 MB for the zip),
+  diagnostics bundle after the redaction gate, long logs cut to their newest part (8 MB each, about 5 MB for the zip, built off the main thread),
   a MANIFEST and a developer README. It MUST NOT hold meeting transcripts, the brain store, the wiki mirror,
   `settings.json` or crash minidumps. The preview MUST list the zip and each entry with its size and redaction count
   before anything leaves; the save path uses the existing save dialog (MEETINGS-FR-17). The Operator path and its
