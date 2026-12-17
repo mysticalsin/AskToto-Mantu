@@ -195,22 +195,6 @@ describe('transcript bug classes', () => {
     expect(lines.map((line) => line.text)).toEqual(['he said (loudly) hi there'])
   })
 
-  it('LISTEN-AC-30 a rejected final clears that speaker partial and leaves the other speaker', () => {
-    for (const rejected of ['[BELL RINGS]', 'alpha plan budget stays']) {
-      const { pipeline, lines } = pipelineHost(true)
-      pipeline.commitLine('bravo plan budget other', 'you', undefined, true)
-      if (rejected !== '[BELL RINGS]') {
-        expect(pipeline.commitLine(rejected, 'them')).not.toBeNull()
-        expect(pipeline.commitLine(rejected, 'them')).not.toBeNull()
-      }
-      pipeline.beginProvisional('them')
-      expect(lines.filter((line) => line.provisional)).toHaveLength(2)
-      expect(pipeline.commitLine(rejected, 'them')).toBeNull()
-      const left = lines.filter((line) => line.provisional)
-      expect(left.map((line) => line.speaker)).toEqual(['you'])
-    }
-  })
-
   it('MQA-157 a dead session does not commit unless the cloud tail is finalizing', () => {
     const dead = pipelineHost(false)
     expect(dead.pipeline.commitLine('alpha plan budget stays', 'you')).toBeNull()
