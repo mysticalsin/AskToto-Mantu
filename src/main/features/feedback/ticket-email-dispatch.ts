@@ -11,6 +11,7 @@ import {
   DEFAULT_FEEDBACK_RECIPIENTS,
   parseFeedbackRecipients
 } from '@shared/feedback-recipients'
+import { diagnosticsZipName } from '@shared/feedback-ipc'
 
 export const FEEDBACK_TICKET_SCHEMA = 'metis.feedback.ticket.v1'
 export const FEEDBACK_TICKETS_DIR = 'feedback-tickets'
@@ -163,13 +164,16 @@ function ticketSubject(ticket: FeedbackTicketV1): string {
   return raw.length > 140 ? `${raw.slice(0, 137)}...` : raw
 }
 
-function ticketHeaderLines(ticket: FeedbackTicketV1): string[] {
+function ticketHeaderLines(ticket: FeedbackTicketV1, zipName?: string): string[] {
   return [
     `Ticket: ${ticket.ticketId} (${kindLabel(ticket.kind)})`,
     `App: Metis ${ticket.app.version} (${ticket.app.platform}/${ticket.app.arch}, OS ${ticket.app.osVersion}, packaged=${ticket.app.packaged})`,
     crashSummaryLine(ticket.crash),
     `Diagnostics files: ${ticket.diagnosticsCount}`,
     `Bundle folder: Downloads/Metis-Ticket-${ticket.ticketId}`,
+    ...(zipName
+      ? [`Diagnostics zip: ${zipName} (attach it from the bundle folder if it is not already attached)`]
+      : []),
     `Approve for agent: ${ticket.agentSpec.approveHint} --by twalteur@amaris.com`
   ]
 }
@@ -179,13 +183,14 @@ function formatTicketBody(
   report: FeedbackReport,
   descLimit: number,
   logLimit: number,
-  lineEnding: '\n' | '\r\n'
+  lineEnding: '\n' | '\r\n',
+  zipName?: string
 ): string {
   const desc =
     ticket.description.length > descLimit
       ? `${ticket.description.slice(0, Math.max(0, descLimit - 3))}...`
       : ticket.description
-  const sections = [...ticketHeaderLines(ticket), '', 'Description:', desc]
+  const sections = [...ticketHeaderLines(ticket, zipName), '', 'Description:', desc]
   if (logLimit > 0) {
     const excerpt = tailLogExcerpt(report, logLimit)
     if (excerpt) sections.push('', 'Redacted log tail:', excerpt)
@@ -198,24 +203,27 @@ function buildBoundedComposeUrl(
   ticket: FeedbackTicketV1,
   report: FeedbackReport,
   maxChars: number,
-  lineEnding: '\n' | '\r\n'
+  lineEnding: '\n' | '\r\n',
+  zipName?: string
 ): string {
   let logLimit = LOG_EXCERPT_MAX_CHARS
   let descLimit = 700
-  let candidate = prefix + encodeURIComponent(formatTicketBody(ticket, report, descLimit, logLimit, lineEnding))
+  let candidate =
+    prefix + encodeURIComponent(formatTicketBody(ticket, report, descLimit, logLimit, lineEnding, zipName))
   while (candidate.length > maxChars && logLimit > 0) {
     logLimit = Math.max(0, logLimit - 100)
-    candidate = prefix + encodeURIComponent(formatTicketBody(ticket, report, descLimit, logLimit, lineEnding))
+    candidate = prefix + encodeURIComponent(formatTicketBody(ticket, report, descLimit, logLimit, lineEnding, zipName))
   }
   while (candidate.length > maxChars && descLimit > 40) {
     descLimit = Math.max(40, descLimit - 80)
-    candidate = prefix + encodeURIComponent(formatTicketBody(ticket, report, descLimit, 0, lineEnding))
+    candidate = prefix + encodeURIComponent(formatTicketBody(ticket, report, descLimit, 0, lineEnding, zipName))
   }
   if (candidate.length > maxChars) {
     const compactBody = [
       `Ticket: ${ticket.ticketId} (${kindLabel(ticket.kind)})`,
       `App: Metis ${ticket.app.version} (${ticket.app.platform}/${ticket.app.arch})`,
       `Bundle folder: Downloads/Metis-Ticket-${ticket.ticketId}`,
+      ...(zipName ? [`Attach: ${zipName}`] : []),
       `Approve: ${ticket.agentSpec.approveHint}`
     ].join(lineEnding)
     candidate = prefix + encodeURIComponent(compactBody)
@@ -226,24 +234,24 @@ function buildBoundedComposeUrl(
   return candidate
 }
 
-export function buildFeedbackMailtoUrl(ticket: FeedbackTicketV1, report: FeedbackReport): string {
+export function buildFeedbackMailtoUrl(ticket: FeedbackTicketV1, report: FeedbackReport, zipName?: string): string {
   const to = ticket.recipients.length > 0 ? ticket.recipients.join(',') : DEFAULT_FEEDBACK_EMAIL_CSV
   const subject = ticketSubject(ticket)
   const prefix = `mailto:${to}?subject=${encodeURIComponent(subject)}&body=`
-  return buildBoundedComposeUrl(prefix, ticket, report, MAX_MAILTO_URL_CHARS, '\r\n')
+  return buildBoundedComposeUrl(prefix, ticket, report, MAX_MAILTO_URL_CHARS, '\r\n', zipName)
 }
 
-export function buildOutlookWebComposeUrl(ticket: FeedbackTicketV1, report: FeedbackReport): string {
+export function buildOutlookWebComposeUrl(ticket: FeedbackTicketV1, report: FeedbackReport, zipName?: string): string {
   const to = ticket.recipients.length > 0 ? ticket.recipients.join(',') : DEFAULT_FEEDBACK_EMAIL_CSV
   const subject = ticketSubject(ticket)
   const prefix = `${OUTLOOK_WEB_COMPOSE_BASE}?to=${encodeURIComponent(to)}&subject=${encodeURIComponent(subject)}&body=`
-  return buildBoundedComposeUrl(prefix, ticket, report, MAX_OUTLOOK_WEB_URL_CHARS, '\r\n')
+  return buildBoundedComposeUrl(prefix, ticket, report, MAX_OUTLOOK_WEB_URL_CHARS, '\r\n', zipName)
 }
 
-export function buildFeedbackCopyText(ticket: FeedbackTicketV1, report: FeedbackReport): string {
+export function buildFeedbackCopyText(ticket: FeedbackTicketV1, report: FeedbackReport, zipName?: string): string {
   const to = ticket.recipients.length > 0 ? ticket.recipients.join(', ') : DEFAULT_FEEDBACK_RECIPIENTS.join(', ')
   const subject = ticketSubject(ticket)
-  const body = formatTicketBody(ticket, report, 4000, 1200, '\n')
+  const body = formatTicketBody(ticket, report, 4000, 1200, '\n', zipName)
   return [`To: ${to}`, `Subject: ${subject}`, '', body].join('\n')
 }
 
@@ -261,12 +269,13 @@ export function buildFeedbackEml(
   report: FeedbackReport,
   ticketJson: string,
   diagnosticsLog: string,
-  attachedLogName: string
+  attachedLogName: string,
+  zip?: { name: string; bytes: Buffer } | null
 ): string {
   const to = ticket.recipients.length > 0 ? ticket.recipients.join(', ') : DEFAULT_FEEDBACK_RECIPIENTS.join(', ')
   const subject = ticketSubject(ticket)
   const boundary = `----=_MetisTicket_${ticket.ticketId}`
-  const bodyText = formatTicketBody(ticket, report, 4000, 1200, '\r\n')
+  const bodyText = formatTicketBody(ticket, report, 4000, 1200, '\r\n', zip?.name)
 
   const parts: string[] = [
     [
@@ -293,6 +302,19 @@ export function buildFeedbackEml(
       wrapBase64(Buffer.from(ticketJson, 'utf8'))
     ].join('\r\n')
   ]
+
+  if (zip) {
+    parts.push(
+      [
+        `--${boundary}`,
+        `Content-Type: application/zip; name="${zip.name}"`,
+        `Content-Disposition: attachment; filename="${zip.name}"`,
+        'Content-Transfer-Encoding: base64',
+        '',
+        wrapBase64(zip.bytes)
+      ].join('\r\n')
+    )
+  }
 
   if (report.screenshot) {
     parts.push(
@@ -329,7 +351,7 @@ export async function dispatchFeedbackTicketAndEmail(
   report: FeedbackReport,
   rawReportJson: string,
   deps: TicketEmailDispatchDeps,
-  _zip?: Buffer | null
+  zipBytes?: Buffer | null
 ): Promise<TicketEmailDispatchResult> {
   const ticketId = ticketIdFromReportId(report.reportId)
   const recipients = resolveRecipients(deps.recipients)
@@ -366,7 +388,8 @@ export async function dispatchFeedbackTicketAndEmail(
   const diagnosticsLog = formatDiagnosticsLog(ticket, report)
   const attachedLogBytes = Buffer.byteLength(diagnosticsLog, 'utf8')
   const attachedLogFiles = report.diagnostics?.files.length ?? 0
-  const emlContent = buildFeedbackEml(ticket, report, emlTicketJson, diagnosticsLog, attachedLogName)
+  const zip = zipBytes && zipBytes.length > 0 ? { name: diagnosticsZipName(ticketId), bytes: zipBytes } : null
+  const emlContent = buildFeedbackEml(ticket, report, emlTicketJson, diagnosticsLog, attachedLogName, zip)
 
   await mkdir(ticketsDir, { recursive: true, mode: 0o700 })
   await writeFile(ticketPath, ticketJson, { encoding: 'utf8', mode: 0o600 })
@@ -384,15 +407,17 @@ export async function dispatchFeedbackTicketAndEmail(
     mode: 0o600
   })
   await writeFile(emlPath, emlContent, { encoding: 'utf8', mode: 0o600 })
+  const zipPath = zip ? join(bundleDir, zip.name) : null
+  if (zip && zipPath) await writeFile(zipPath, zip.bytes, { mode: 0o600 })
   if (report.screenshot) {
     await writeFile(join(bundleDir, 'screenshot.jpg'), Buffer.from(report.screenshot.base64, 'base64'), {
       mode: 0o600
     })
   }
 
-  const mailtoUrl = buildFeedbackMailtoUrl(ticket, report)
-  const outlookWebUrl = buildOutlookWebComposeUrl(ticket, report)
-  const copyText = buildFeedbackCopyText(ticket, report)
+  const mailtoUrl = buildFeedbackMailtoUrl(ticket, report, zip?.name)
+  const outlookWebUrl = buildOutlookWebComposeUrl(ticket, report, zip?.name)
+  const copyText = buildFeedbackCopyText(ticket, report, zip?.name)
 
   let delivery: 'outlook-desktop-eml' | 'outlook-web' = 'outlook-web'
   const openedEml = deps.openEmlDraft ? await Promise.resolve(deps.openEmlDraft(emlPath)).catch(() => false) : false
@@ -401,7 +426,7 @@ export async function dispatchFeedbackTicketAndEmail(
   } else {
     await Promise.resolve(deps.openExternal(outlookWebUrl)).catch(() => undefined)
     try {
-      deps.revealLogFile?.(diagnosticsLogPath)
+      deps.revealLogFile?.(zipPath ?? diagnosticsLogPath)
     } catch {
       /* best-effort reveal */
     }
@@ -417,6 +442,7 @@ export async function dispatchFeedbackTicketAndEmail(
     attachedLogName,
     attachedLogFiles,
     attachedLogBytes,
+    ...(zip ? { attachedZipName: zip.name, attachedZipBytes: zip.bytes.length } : {}),
     delivery,
     mailtoUrl,
     outlookWebUrl,

@@ -99,6 +99,13 @@ live and how they are protected, what IT can enforce, and which network hosts th
   Azure `pipelines/mac-installer.yml` default) MUST check its signing and notarization secrets before building, sign
   through electron-builder (never ad hoc), and fail unless Gatekeeper accepts each app (`verify-signing.mjs
   --require-notarized`). Every other lean mac build stays ad hoc.
+- **PLATFORM-FR-25**: A report sent by email or saved to disk with "Include logs" on (the default for every kind,
+  crash included) MUST also carry one redacted diagnostics zip, `diagnostics-<ticket id>.zip`: the files of the
+  diagnostics bundle after the redaction gate, long logs cut to their newest part (8 MB each, about 10 MB for the zip),
+  a MANIFEST and a developer README. It MUST NOT hold meeting transcripts, the brain store, the wiki mirror,
+  `settings.json` or crash minidumps. The preview MUST list the zip and each entry with its size and redaction count
+  before anything leaves; the save path uses the existing save dialog (MEETINGS-FR-17). The Operator path and its
+  payload contract are unchanged and carry the tail-cut logs only.
 
 ## Acceptance criteria
 
@@ -131,6 +138,11 @@ live and how they are protected, what IT can enforce, and which network hosts th
 | PLATFORM-AC-24 | `lean-release.mjs mac <arch> --developer-id` | The plan is built | The secrets check runs first, electron-builder signs with the `CSC_LINK` identity (no ad-hoc, no `mac.identity=null`), and `verify-signing --require-notarized` runs before the installers move; a plain build keeps ad hoc; a missing secret fails the gate | tests `scripts/lib/lean-release-plan.test.ts`, `scripts/check-release-secrets.test.ts` |
 
 | PLATFORM-AC-25 | A Windows installer pipeline run succeeds | Its `windows` artifact is opened | It holds the signed per-user `Metis-Setup-<version>.exe` and the MSI | by hand |
+| PLATFORM-AC-26 | Redacted files, one over the per-file cap | The diagnostics zip is built | It parses as a standard ZIP (CRC, sizes, UTF-8 names, empty files), refuses unsafe or duplicate names and more than 65535 entries, keeps the newest part of a long log with a truncation note, and fits the size limit | test `src/main/features/export/diagnostics-zip.test.ts` |
+| PLATFORM-AC-27 | Logs holding an email, an API-key-shaped string and a transcript JSON key, plus settings.json, a minidump, meetings and .brain files | The zip is built from the bundle | No entry holds any of them and no entry is settings.json, a minidump or a content file | test `src/main/features/export/diagnostics-zip.test.ts` |
+| PLATFORM-AC-28 | Email delivery, logs on or off | The ticket is dispatched | The .eml carries `diagnostics-<id>.zip` as base64 `application/zip` and the ticket folder holds it when logs are on, neither when off; the Outlook Web, mailto and copy text name the zip | test `src/main/features/feedback/ticket-email-dispatch.test.ts` |
+| PLATFORM-AC-29 | Email or save transport, logs on | The user previews, then sends or saves | The preview lists the zip entries with size and redaction count; send hands the same zip to the dispatch and save writes it; logs off or the Operator path add no zip | tests `src/main/ipc/feedback-ipc.test.ts`, `src/renderer/src/features/feedback/ReporterPreview.test.tsx` |
+| PLATFORM-AC-30 | A crash report is opened | The form shows | "Include logs" is on, the preview shows the zip and the receipt names it | test `src/renderer/src/features/feedback/ReporterForm.test.tsx` |
 
 ## Out of scope
 
@@ -155,3 +167,4 @@ live and how they are protected, what IT can enforce, and which network hosts th
 | 2026-11-12 | Decisions recorded; comment/doc gaps fixed | — |
 | 2026-12-09 | PLATFORM-FR-24: Developer ID signing and notarization for the Azure mac-installer lean build | — |
 | 2026-12-09 | PLATFORM-FR-22: macOS pkg dropped until a Developer ID Installer certificate exists | — |
+| 2026-12-17 | PLATFORM-FR-25: reports by email or save carry a redacted diagnostics zip | none |

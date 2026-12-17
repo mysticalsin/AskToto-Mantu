@@ -87,14 +87,19 @@ export function registerSupportIpc(deps: SupportIpcDependencies): { openReporter
     encrypt: (plain) => encryptSecret(plain),
     decrypt: (buf) => decryptSecret(buf),
     encryptionAvailable,
-    localTicketDispatch: (report, rawBody) =>
-      dispatchFeedbackTicketAndEmail(report, rawBody, {
-        userDataPath: exportDeps.userDataPath(),
-        downloadsPath: exportDeps.downloadsPath(),
-        openEmlDraft: openFeedbackEmlInDesktopOutlook,
-        revealLogFile: (logPath) => shell.showItemInFolder(withoutVerbatimPrefix(logPath)),
-        openExternal: (url) => shell.openExternal(url).catch(() => undefined)
-      }),
+    localTicketDispatch: (report, rawBody, zip) =>
+      dispatchFeedbackTicketAndEmail(
+        report,
+        rawBody,
+        {
+          userDataPath: exportDeps.userDataPath(),
+          downloadsPath: exportDeps.downloadsPath(),
+          openEmlDraft: openFeedbackEmlInDesktopOutlook,
+          revealLogFile: (logPath) => shell.showItemInFolder(withoutVerbatimPrefix(logPath)),
+          openExternal: (url) => shell.openExternal(url).catch(() => undefined)
+        },
+        zip
+      ),
     fetchImpl: globalThis.fetch.bind(globalThis)
   })
   heartbeatDrain = feedback ? () => feedback.drain() : null

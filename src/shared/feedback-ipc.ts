@@ -38,6 +38,11 @@ export interface FeedbackPreviewFile {
   text?: string
 }
 
+/** The one name of the diagnostics zip for a ticket, shared by the zip builder and the email dispatch. */
+export function diagnosticsZipName(ticketId: string): string {
+  return `diagnostics-${ticketId}.zip`
+}
+
 /** One file inside the diagnostics zip that email and save attach. Sizes are the bytes after redaction and cuts. */
 export interface FeedbackZipEntry {
   name: string
