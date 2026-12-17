@@ -11,6 +11,25 @@ Rules for this page:
 - `<operator-url>`, `<staging-url>`, `<team>` and `<admin-email-1>` are placeholders. Use your own values.
 - Each step ends with "Done when". Do not move on until it is true.
 
+## At a glance
+
+Where things stand today: no installer reports to the dashboard yet. No pipeline or release workflow has the Operator URL or
+an enrolment token set, and the Azure DevOps copy of the app predates the build-time URL embed.
+
+| Order | What | Who needs access | Section |
+|---|---|---|---|
+| 1 | Get the Operator source from the Azure DevOps repo | Azure DevOps repo read | 0, 1 |
+| 2 | Create the D1 databases, set the secrets, migrate and deploy staging | Cloudflare account admin | 2 to 6 |
+| 3 | Put Cloudflare Access in front of the console, then smoke test | Cloudflare Zero Trust admin | 7, 8 |
+| 4 | Deploy production, then create an enrolment token in the console | Cloudflare admin, an owner email | 9, 10 |
+| 5 | Bring the Azure DevOps app tree up to GitHub `main`, set the pipeline variables, build | Azure DevOps pipeline admin | 11a |
+| 6 | Set the `release` environment secret and variables on GitHub | GitHub repository admin | 11b |
+| 7 | Point already-installed seats at the Operator | Intune or a seat's Settings | 11c |
+| 8 | Check a test seat shows "Connected" and appears on the dashboard | Any admin | 12 |
+
+Steps 1 to 4 make the dashboard exist. Steps 5 and 6 make new installers report to it. Step 7 covers machines already out
+there.
+
 ## 0. Where the source lives
 
 The Operator source is not in this repository any more. It was removed from the public GitHub repo (commit `30d2bf11a`,
