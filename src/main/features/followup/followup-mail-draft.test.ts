@@ -1,0 +1,159 @@
+import { describe, expect, it } from 'vitest'
+import { MAX_MAILTO_URL_CHARS } from '../feedback/ticket-email-dispatch'
+import { buildFollowupEml, openFollowupMailDraft, type FollowupMailDeps } from './followup-mail-draft'
+
+const HOUR = 3_600_000
+const NOW = 1_800_000_000_000
+const DIR = '/ud/mail-drafts'
+
+function decodeEml(eml: string): { headers: Record<string, string>; subject: string; body: string } {
+  const [head, ...rest] = eml.split('\r\n\r\n')
+  const unfolded = head.replace(/\r\n[ \t]+/g, ' ')
+  const headers: Record<string, string> = {}
+  for (const line of unfolded.split('\r\n')) {
+    const i = line.indexOf(':')
+    headers[line.slice(0, i)] = line.slice(i + 1).trim()
+  }
+  const subject = headers['Subject'].replace(/=\?UTF-8\?B\?([^?]*)\?=\s*/g, (_m, b64: string) =>
+    Buffer.from(b64, 'base64').toString('utf8')
+  )
+  const body = Buffer.from(rest.join('\r\n\r\n').replace(/\r\n/g, ''), 'base64').toString('utf8')
+  return { headers, subject, body }
+}
+
+function makeDeps(over: Partial<FollowupMailDeps> = {}) {
+  const files = new Map<string, { data: string; mode: number | undefined; mtimeMs: number }>()
+  const dirModes: Array<number | undefined> = []
+  const opened: string[] = []
+  const urls: string[] = []
+  const clip: string[] = []
+  const deps: FollowupMailDeps = {
+    platform: 'darwin',
+    draftsDir: DIR,
+    now: () => NOW,
+    openEml: async (p) => {
+      opened.push(p)
+      return true
+    },
+    openExternal: async (u) => {
+      urls.push(u)
+    },
+    writeClipboard: (t) => {
+      clip.push(t)
+    },
+    fs: {
+      mkdir: async (_p, o) => {
+        dirModes.push(o?.mode)
+      },
+      writeFile: async (p, data, o) => {
+        files.set(p, { data, mode: o?.mode, mtimeMs: NOW })
+      },
+      readdir: async () => [...files.keys()].map((p) => p.slice(DIR.length + 1)),
+      stat: async (p) => ({ mtimeMs: files.get(p)?.mtimeMs ?? NOW }),
+      rm: async (p) => {
+        files.delete(p)
+      }
+    },
+    ...over
+  }
+  return { deps, files, dirModes, opened, urls, clip }
+}
+
+const BODY = 'Hello team,\n\nDecisions: ship Friday.\n- Use the new flow\nThanks, Zoë'
+
+describe('openFollowupMailDraft', () => {
+  it('darwin with Outlook: opens a 0o600 .eml carrying the whole body, clipboard untouched', async () => {
+    const t = makeDeps()
+    const r = await openFollowupMailDraft({ subject: 'Suivi: réunion équipe', body: BODY }, t.deps)
+    expect(r).toEqual({ via: 'outlook', copied: false })
+    expect(t.opened).toHaveLength(1)
+    const file = t.files.get(t.opened[0])!
+    expect(t.opened[0]).toMatch(/\/ud\/mail-drafts\/followup-\d+\.eml$/)
+    expect(file.mode).toBe(0o600)
+    expect(t.dirModes).toContain(0o700)
+    const eml = decodeEml(file.data)
+    expect(eml.body).toBe(BODY.replace(/\n/g, '\r\n'))
+    expect(eml.subject).toBe('Suivi: réunion équipe')
+    expect(eml.headers['X-Unsent']).toBe('1')
+    expect(t.clip).toEqual([])
+    expect(t.urls).toEqual([])
+  })
+
+  it('falls back to mailto with the full body when Outlook cannot open it', async () => {
+    const t = makeDeps({ openEml: async () => false })
+    const r = await openFollowupMailDraft({ subject: 'S', body: BODY }, t.deps)
+    expect(r).toEqual({ via: 'mail', copied: false })
+    expect(t.urls).toHaveLength(1)
+    expect(t.urls[0]).toContain(encodeURIComponent(BODY))
+    expect(t.clip).toEqual([])
+  })
+
+  it('win32 long body: full text on the clipboard, short URL with a paste line', async () => {
+    const t = makeDeps({ platform: 'win32' })
+    const long = 'Une phrase assez longue pour dépasser la limite. '.repeat(120)
+    const r = await openFollowupMailDraft({ subject: 'Follow-up', body: long }, t.deps)
+    expect(r).toEqual({ via: 'mail', copied: true })
+    expect(t.clip).toEqual([long])
+    expect(t.urls[0].length).toBeLessThanOrEqual(MAX_MAILTO_URL_CHARS)
+    expect(t.urls[0]).toContain(encodeURIComponent('Métis copied your full follow-up. Paste it here (Ctrl+V).'))
+    expect(t.files.size).toBe(0)
+  })
+
+  it('win32 short body: whole body in the URL, no clipboard', async () => {
+    const t = makeDeps({ platform: 'win32' })
+    const r = await openFollowupMailDraft({ subject: 'Follow-up', body: 'Short note.' }, t.deps)
+    expect(r).toEqual({ via: 'mail', copied: false })
+    expect(t.urls[0]).toBe(`mailto:?subject=Follow-up&body=${encodeURIComponent('Short note.')}`)
+    expect(t.clip).toEqual([])
+  })
+
+  it('darwin mailto fallback uses Cmd+V when even 32000 chars do not fit', async () => {
+    const t = makeDeps({ openEml: async () => false })
+    const r = await openFollowupMailDraft({ subject: 'S', body: 'é'.repeat(20_000) }, t.deps)
+    expect(r.copied).toBe(true)
+    expect(t.urls[0]).toContain(encodeURIComponent('Métis copied your full follow-up. Paste it here (Cmd+V).'))
+  })
+
+  it('prunes only followup-*.eml older than 24 h', async () => {
+    const t = makeDeps()
+    t.files.set(`${DIR}/followup-1.eml`, { data: 'x', mode: 0o600, mtimeMs: NOW - 25 * HOUR })
+    t.files.set(`${DIR}/followup-2.eml`, { data: 'x', mode: 0o600, mtimeMs: NOW - 1 * HOUR })
+    t.files.set(`${DIR}/other.eml`, { data: 'x', mode: 0o600, mtimeMs: NOW - 99 * HOUR })
+    t.files.set(`${DIR}/notes.txt`, { data: 'x', mode: 0o600, mtimeMs: NOW - 99 * HOUR })
+    await openFollowupMailDraft({ subject: 'S', body: 'b' }, t.deps)
+    expect(t.files.has(`${DIR}/followup-1.eml`)).toBe(false)
+    expect(t.files.has(`${DIR}/followup-2.eml`)).toBe(true)
+    expect(t.files.has(`${DIR}/other.eml`)).toBe(true)
+    expect(t.files.has(`${DIR}/notes.txt`)).toBe(true)
+  })
+
+  it('never says Truncated and never cuts the text', async () => {
+    const text = 'word '.repeat(2000)
+    const outputs: string[] = []
+    for (const platform of ['darwin', 'win32'] as const) {
+      const t = makeDeps({ platform, openEml: async () => false })
+      await openFollowupMailDraft({ subject: 'S', body: text }, t.deps)
+      outputs.push(...t.urls.map((u) => decodeURIComponent(u)), ...t.clip)
+      expect(t.clip[0]).toBe(text)
+    }
+    const t = makeDeps()
+    await openFollowupMailDraft({ subject: 'S', body: text }, t.deps)
+    outputs.push(...[...t.files.values()].map((f) => f.data))
+    for (const o of outputs) expect(o).not.toContain('Truncated')
+  })
+})
+
+describe('buildFollowupEml', () => {
+  it('keeps an ASCII subject plain and encoded words within 75 chars', () => {
+    const plain = decodeEml(buildFollowupEml({ subject: 'Follow-up', body: 'x' }))
+    expect(plain.headers['Subject']).toBe('Follow-up')
+    expect(plain.headers['To']).toBeUndefined()
+    expect(plain.headers['MIME-Version']).toBe('1.0')
+    const subject = 'Suivi très détaillé '.repeat(8)
+    const eml = buildFollowupEml({ subject, body: 'x' })
+    const words = eml.match(/=\?UTF-8\?B\?[^?]*\?=/g) ?? []
+    expect(words.length).toBeGreaterThan(1)
+    for (const w of words) expect(w.length).toBeLessThanOrEqual(75)
+    expect(decodeEml(eml).subject).toBe(subject)
+  })
+})
