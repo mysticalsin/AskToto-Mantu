@@ -32,7 +32,7 @@
     "src/main/auth.ts": 924,
     "src/main/brain/agenda-memory.ts": 1058,
     "src/main/brain/corrections.ts": 1609,
-    "src/main/brain/ingest.ts": 2812,
+    "src/main/brain/ingest.ts": 2789,
     "src/main/brain/ontology-engine.ts": 1697,
     "src/main/brain/publish.ts": 957,
     "src/main/brain/store.ts": 1226,

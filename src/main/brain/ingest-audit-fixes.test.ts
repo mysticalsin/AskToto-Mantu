@@ -6,7 +6,7 @@ import { app } from 'electron'
 import { PROVIDER_IDS } from '@shared/providers'
 import { DealEntitySchema, type BrainIndex } from '@shared/brain'
 import type { StreamHandlers, StreamOptions, StreamHandle } from '../llm/shared'
-import { clearApiKey, getApiKey, getSettings, setApiKey, setSettings } from '../store'
+import { clearApiKey, getSettings, setApiKey, setSettings } from '../store'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import {
   brainBackfillProgress,
@@ -14,6 +14,7 @@ import {
   ingestFailureCounts,
   ingestFailureDetails,
   isPendingIngestRecord,
+  pickProviderCandidates,
   reconcileMeetingsInBackground,
   requestBackfill,
   settleCommitment,
@@ -374,40 +375,18 @@ describe('brain ingest — audited fixes', () => {
 
   // ── MQA-055 ────────────────────────────────────────────────────────────────
 
-  it('MQA-055: hands Dust a token refresher, and it re-mints and persists the session', async () => {
-    writeMeeting('dust-indexed.md')
-    allowProviders(['dust'])
-    setApiKey('dust', 'stale-token')
-    setSettings({ dustWorkspaceId: 'ws-old', dustBaseUrl: 'https://dust.tt' })
-    createStreamMock.mockImplementation(respondJson())
+  it('background ingest never picks Dust on any route, and keeps the other providers in order', () => {
+    allowProviders(['dust', 'anthropic'])
+    setApiKey('dust', 'dust-token')
+    setSettings({ provider: 'dust', dustWorkspaceId: 'ws-1', dustBaseUrl: 'https://dust.tt' })
+    // Dust is the selected provider with a key and a workspace, yet no route may return it.
+    for (const route of ['default', 'intelligence-pass'] as const) {
+      expect(pickProviderCandidates(getSettings(), route).map((c) => c.provider)).not.toContain('dust')
+    }
+    expect(pickProviderCandidates(getSettings(), 'default')).toEqual([])
 
-    expect(await startBackfill()).toEqual({ queued: 1 })
-    await waitForIdle()
-
-    const opts = createStreamMock.mock.calls[0][0] as StreamOptions
-    expect(opts.providerId).toBe('dust')
-    expect(typeof opts.refreshDustAuth).toBe('function')
-
-    // The ~1h OAuth token lapsed mid-backfill. The refresher returns the new access token and leaves
-    // the workspace and region alone. Persistence of the key lives in refreshDustOAuthSession.
-    refreshDustOAuthSessionMock.mockResolvedValue({ ok: true, token: 'fresh-token' })
-    await expect(opts.refreshDustAuth?.()).resolves.toEqual({
-      apiKey: 'fresh-token',
-      workspaceId: 'ws-old',
-      baseURL: 'https://dust.tt'
-    })
-    expect(refreshDustOAuthSessionMock).toHaveBeenCalledTimes(1)
-    expect(getSettings().dustWorkspaceId).toBe('ws-old')
-    expect(getSettings().dustBaseUrl).toBe('https://dust.tt')
-
-    refreshDustOAuthSessionMock.mockResolvedValue({ ok: false, error: 'no session' })
-    await expect(opts.refreshDustAuth?.()).resolves.toBeNull()
-    expect(getApiKey('dust')).toBe('stale-token')
-
-    setSettings({ dustSessionOrigin: 'cli' })
-    refreshDustOAuthSessionMock.mockClear()
-    await expect(opts.refreshDustAuth?.()).resolves.toBeNull()
-    expect(refreshDustOAuthSessionMock).not.toHaveBeenCalled()
+    setApiKey('anthropic', 'fake-anthropic-key')
+    expect(pickProviderCandidates(getSettings(), 'default').map((c) => c.provider)).toEqual(['anthropic'])
   })
 
   it('MQA-055: never offers the Dust refresher to a non-Dust provider', async () => {

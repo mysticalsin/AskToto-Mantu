@@ -273,6 +273,21 @@ describe('speed-4 translation batch call', () => {
     expect(t.createStream).not.toHaveBeenCalled()
   })
 
+  it('is unavailable, and sends nothing, when Dust is the only provider', async () => {
+    const t = build(
+      '1. one',
+      {
+        provider: 'dust',
+        dustWorkspaceId: 'workspace',
+        providerModels: { ...DEFAULT_SETTINGS.providerModels, dust: 'synthetic-company-model' }
+      },
+      ['dust']
+    )
+    const outcome = await t.translate(batchRequest([{ utteranceId: 'c1', revision: 1, text: 'one' }]), signal)
+    expect(outcome.kind).toBe('unavailable')
+    expect(t.createStream).not.toHaveBeenCalled()
+  })
+
   it('a local-only batch still sends nothing', async () => {
     const t = build('1. one\n2. two', {}, ['local'])
     const outcome = await t.translate(

@@ -91,6 +91,12 @@ grounded markdown answer from the provider they chose, with honest failover when
   linked successor and keep the old thread readable.
 - **ASK-FR-24**: An artifact (file an answer produced) MUST open, reveal, preview, copy or drag only while its bytes
   still match the recorded digest, and only for the owner that registered it.
+- **ASK-FR-25**: Background jobs (memory extraction, live translation, live coach, company intel, prep dossier) MUST
+  never call Dust, because every Dust call creates a conversation the user sees and the API cannot hide or delete it.
+  Only the meeting's own asks and the user-started imported-recording recap may use Dust. When Dust is the only
+  configured provider, each background feature MUST report itself unavailable up front (coach `unavailable`,
+  translation `unavailable`, company intel shows plain headlines, prep skips model refinement, memory extraction
+  reports no configured provider) instead of failing at call time.
 
 ## Acceptance criteria
 
@@ -116,6 +122,8 @@ grounded markdown answer from the provider they chose, with honest failover when
 | ASK-AC-18 | Two images dropped on the composer | they are attached | one is kept, the other refused `too-many-images` | test `resources/metis/src/main/features/attachments/service.test.ts` |
 | ASK-AC-19 | An ask failed with a key error | the error card shows | one sentence and only "Open Settings", raw text behind Details | test `resources/metis/src/renderer/src/components/Answer.test.tsx` |
 | ASK-AC-20 | A failover happened this session | the user taps the chip | it reads "Switched from X to Y" and is dismissed for good | by hand |
+| ASK-AC-21 | Dust is configured, with a key | a meeting ends and memory extraction, translation, coach, company intel or prep run | no Dust call is made and no new Dust conversation appears; an imported recording's recap still uses Dust | `src/main/import-recap-transcript-completion.test.ts`, `src/main/brain/ingest-audit-fixes.test.ts` |
+| ASK-AC-22 | Dust is the only configured provider | the live coach or live translation is asked to run | each reports `unavailable` and sends nothing | `src/main/features/live-coach/coach-call.test.ts`, `src/main/features/translation/translation-call.test.ts` |
 
 ## Out of scope
 

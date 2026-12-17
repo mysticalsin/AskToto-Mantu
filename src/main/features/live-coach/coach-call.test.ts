@@ -271,14 +271,16 @@ describe('createCoachAnalyzeFn', () => {
     it('tries direct HTTP API providers before a connected command line tool', async () => {
       const t = build(REPLY, connected)
       await expect(t.analyze(request, signal)).resolves.toMatchObject({ kind: 'ok' })
-      expect(asked(t)[0]).toBe('dust')
+      // Dust is configured but background coach calls never use it (each call would open a visible conversation).
+      expect(asked(t)[0]).toBe('anthropic')
+      expect(asked(t)).not.toContain('dust')
       expect((t.createStream.mock.calls[0][0] as StreamOpts).idleMs).toBe(8_000)
     })
 
     it('falls through to a connected command line tool when direct API providers fail', async () => {
       const t = build(REPLY, connected, ['dust', 'anthropic', 'claude-cli'], ['dust', 'anthropic'])
       await expect(t.analyze(request, signal)).resolves.toMatchObject({ kind: 'ok' })
-      expect(asked(t)).toEqual(['dust', 'anthropic', 'claude-cli'])
+      expect(asked(t)).toEqual(['anthropic', 'claude-cli'])
     })
 
     it('uses a 12s deadline when only CLI candidates are available', async () => {
@@ -302,10 +304,11 @@ describe('createCoachAnalyzeFn', () => {
       expect(call.idleMs).toBe(12_000)
     })
 
-    it('starts with the company assistant provider when no tool is connected', async () => {
+    it('never asks the company assistant provider (Dust) for a background coach call', async () => {
       const t = build(REPLY, company)
       await t.analyze(request, signal)
-      expect(asked(t)[0]).toBe('dust')
+      expect(asked(t)).not.toContain('dust')
+      expect(asked(t)[0]).toBe('anthropic')
     })
   })
 
@@ -324,12 +327,24 @@ describe('createCoachAnalyzeFn', () => {
     await expect(analyze(request, signal)).resolves.toEqual({ kind: 'failed' })
   })
 
+  it('is unavailable, and sends nothing, when Dust is the only provider', async () => {
+    const dustOnly: Partial<Settings> = {
+      provider: 'dust',
+      dustWorkspaceId: 'workspace',
+      providerModels: { ...settings().providerModels, dust: 'synthetic-company-model' }
+    }
+    const t = build(REPLY, dustOnly, ['dust'])
+    await expect(t.analyze(request, signal)).resolves.toEqual({ kind: 'unavailable' })
+    expect(t.createStream).not.toHaveBeenCalled()
+  })
+
   it('never offers the on-device model, even when the provider pick lists it', async () => {
     vi.mocked(pickImportRecapCandidates).mockReturnValueOnce(['local', 'dust'] as ProviderId[])
     const t = build(REPLY, { dustWorkspaceId: 'workspace' })
     await t.analyze(request, signal)
     const asked = t.createStream.mock.calls.map((c) => (c[0] as StreamOpts).providerId)
-    expect(asked).toEqual(['dust'])
+    // Local is dropped by the coach and Dust is dropped as a background job, so nothing is asked.
+    expect(asked).toEqual([])
   })
 
   it('caches the static prompt for an hour, quotes brain and intel, and returns their sources', async () => {

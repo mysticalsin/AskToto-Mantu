@@ -51,7 +51,8 @@ function pickConfiguredApiCandidate(
     const operatorTransport = !key && def.kind !== 'cli' && funded.includes(p) ? transport : null
     const connected = def.kind === 'cli' ? !!s.cliConnected[p] : key.length > 0 || !!operatorTransport
     if (!connected) continue
-    if (p === 'dust' && !s.dustWorkspaceId) continue
+    // Each Dust call makes a user-visible conversation the API cannot hide or delete; background jobs never use Dust.
+    if (p === 'dust') continue
     if (!operatorTransport && requiresUserBaseUrl(p) && !providerBaseUrl(p, s)) continue
     let model = resolveModelTier(p, s.providerModels, s.providerModelsThinking, 'deep', s.providerModelsDeep)
     if (operatorTransport && p === 'cloudflare') model = resolvePortalCloudflareModel(model, 'deep')
