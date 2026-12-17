@@ -4,6 +4,8 @@
  * Lock and sleep come from power events. This module does not spawn a process.
  */
 import { powerMonitor } from 'electron'
+import { cpus, totalmem } from 'node:os'
+import { computeLowResourceProfile, marketedRamGB } from '../../../shared/device-budget'
 import { defaultListenSamples, listenPartialIsSlow } from './listen-headroom'
 import type { ReaderGateSnapshot } from './read-cadence'
 
@@ -12,11 +14,34 @@ type PowerEvents = {
   getCurrentThermalState(): string
   getSystemIdleState(idleThreshold: number): string
   isLowPowerModeEnabled?: () => boolean
+  isOnBatteryPower?: () => boolean
+}
+
+let machinePausesOnBattery: boolean | undefined
+
+/**
+ * Low-end Windows and ultra-low-end machines pause background reads on battery (the thermal signal is macOS-only).
+ * Hardware does not change while the app runs, so the tier is read once: `os.cpus()` is not free on Windows.
+ */
+function thisMachinePausesOnBattery(): boolean {
+  if (machinePausesOnBattery === undefined) {
+    try {
+      machinePausesOnBattery = computeLowResourceProfile(
+        cpus().length,
+        marketedRamGB(totalmem()),
+        process.platform
+      ).pauseBackgroundOcrOnBattery
+    } catch {
+      machinePausesOnBattery = false
+    }
+  }
+  return machinePausesOnBattery
 }
 
 export function createReaderGates(
   power: PowerEvents = powerMonitor,
-  listen: () => readonly number[] = defaultListenSamples
+  listen: () => readonly number[] = defaultListenSamples,
+  pauseOnBattery: () => boolean = thisMachinePausesOnBattery
 ): () => ReaderGateSnapshot {
   let locked = false
   let asleep = false
@@ -52,6 +77,11 @@ export function createReaderGates(
       if (power.getSystemIdleState(30) === 'locked') lockedNow = true
     } catch {
       batterySaver = false
+    }
+    try {
+      if (!batterySaver && power.isOnBatteryPower?.() === true && pauseOnBattery()) batterySaver = true
+    } catch {
+      // An unreadable power source is treated as mains power.
     }
     let listenHeadroomLow = false
     try {

@@ -10,23 +10,53 @@ import {
 
 const GIB = 1024 ** 3
 
-describe('preferredFreshAsrEngine', () => {
+describe('preferredFreshAsrEngine (LISTEN-FR-11, 004 FR-017)', () => {
   it.each([
-    ['below 8 GiB', 4 * GIB, 'parakeet'],
-    ['exactly 8 GiB', 8 * GIB, 'parakeet'],
-    ['one byte above 8 GiB', 8 * GIB + 1, 'parakeet'],
-    ['16 GiB', 16 * GIB, 'parakeet'],
-    ['32 GiB', 32 * GIB, 'parakeet']
-  ] as const)('selects Parakeet as the fresh default for %s: Whisper is never a default', (_label, totalMemoryBytes, expected) => {
-    expect(preferredFreshAsrEngine(totalMemoryBytes)).toBe(expected)
+    ['2 cores with 16 GiB', 16 * GIB, 2, 'whisper'],
+    ['1 core with 16 GiB', 16 * GIB, 1, 'whisper'],
+    ['exactly 4 GiB with 4 cores', 4 * GIB, 4, 'whisper'],
+    ['3.8 GiB (a marketed 4 GB laptop) with 4 cores', 3.8 * GIB, 4, 'whisper'],
+    ['4 cores with 8 GiB', 8 * GIB, 4, 'cohere'],
+    ['8 cores with 8 GiB', 8 * GIB, 8, 'cohere'],
+    ['4 cores with 16 GiB', 16 * GIB, 4, 'cohere'],
+    ['6 GiB with 4 cores (below the Cohere RAM floor)', 6 * GIB, 4, 'whisper'],
+    ['3 cores with 16 GiB (below the Cohere core floor)', 16 * GIB, 3, 'whisper'],
+    ['6 cores with 16 GiB', 16 * GIB, 6, 'parakeet'],
+    ['12 cores with 32 GiB', 32 * GIB, 12, 'parakeet']
+  ] as const)('picks the fresh default for %s', (_label, totalMemoryBytes, cpuCount, expected) => {
+    expect(preferredFreshAsrEngine(totalMemoryBytes, cpuCount)).toBe(expected)
   })
 
-  it.each([undefined, null, NaN, Infinity, -Infinity, -1, 0, '16 GiB']) (
-    'uses conservative Parakeet for invalid or unknown physical memory %s',
-    (totalMemoryBytes) => {
-      expect(preferredFreshAsrEngine(totalMemoryBytes)).toBe('parakeet')
-    }
-  )
+  it.each([
+    undefined,
+    null,
+    NaN,
+    Infinity,
+    -Infinity,
+    -1,
+    0,
+    '16 GiB'
+  ])('keeps Parakeet for invalid memory %s when the core count is unknown', (totalMemoryBytes) => {
+    expect(preferredFreshAsrEngine(totalMemoryBytes)).toBe('parakeet')
+    expect(preferredFreshAsrEngine(totalMemoryBytes, undefined)).toBe('parakeet')
+  })
+
+  it('lets a valid 2-core reading alone select Whisper when memory is invalid', () => {
+    expect(preferredFreshAsrEngine(undefined, 2)).toBe('whisper')
+    expect(preferredFreshAsrEngine(NaN, 2)).toBe('whisper')
+  })
+
+  it('lets a valid 4 GiB reading alone select Whisper when cores are unknown', () => {
+    expect(preferredFreshAsrEngine(4 * GIB)).toBe('whisper')
+    expect(preferredFreshAsrEngine(4 * GIB, NaN)).toBe('whisper')
+  })
+
+  it('never selects Cohere from a single reading, and keeps Parakeet above the ultra-low floor', () => {
+    expect(preferredFreshAsrEngine(8 * GIB)).toBe('parakeet')
+    expect(preferredFreshAsrEngine(8 * GIB, undefined)).toBe('parakeet')
+    expect(preferredFreshAsrEngine(undefined, 4)).toBe('parakeet')
+    expect(preferredFreshAsrEngine(16 * GIB, 'many')).toBe('parakeet')
+  })
 })
 
 describe('hasVadV2MemoryHeadroom', () => {
@@ -35,35 +65,59 @@ describe('hasVadV2MemoryHeadroom', () => {
     expect(hasVadV2MemoryHeadroom(VAD_V2_MIN_FREE_MEMORY_BYTES)).toBe(true)
   })
 
-  it.each([undefined, null, NaN, Infinity, -Infinity, -1, 0, '3 GiB'])(
-    'fails closed for invalid free-memory readings: %s',
-    (freeMemoryBytes) => {
-      expect(hasVadV2MemoryHeadroom(freeMemoryBytes)).toBe(false)
-    }
-  )
+  it.each([
+    undefined,
+    null,
+    NaN,
+    Infinity,
+    -Infinity,
+    -1,
+    0,
+    '3 GiB'
+  ])('fails closed for invalid free-memory readings: %s', (freeMemoryBytes) => {
+    expect(hasVadV2MemoryHeadroom(freeMemoryBytes)).toBe(false)
+  })
 })
 
 describe('hasHighMemoryWhisperImportHeadroom', () => {
   it.each([
     ['8 GiB device', 8 * GIB, HIGH_MEMORY_WHISPER_IMPORT_MIN_FREE_MEMORY_BYTES, false],
     ['12 GiB device', 12 * GIB, HIGH_MEMORY_WHISPER_IMPORT_MIN_FREE_MEMORY_BYTES, false],
-    ['16 GiB device below the free-memory floor', 16 * GIB, HIGH_MEMORY_WHISPER_IMPORT_MIN_FREE_MEMORY_BYTES - 1, false],
+    [
+      '16 GiB device below the free-memory floor',
+      16 * GIB,
+      HIGH_MEMORY_WHISPER_IMPORT_MIN_FREE_MEMORY_BYTES - 1,
+      false
+    ],
     ['16 GiB device at both floors', 16 * GIB, HIGH_MEMORY_WHISPER_IMPORT_MIN_FREE_MEMORY_BYTES, true],
     ['more than 16 GiB at both floors', 32 * GIB, HIGH_MEMORY_WHISPER_IMPORT_MIN_FREE_MEMORY_BYTES, true]
-  ] as const)('admits the optional high-memory Whisper import tier for %s only when both floors are met', (
-    _label,
-    totalMemoryBytes,
-    freeMemoryBytes,
-    expected
-  ) => {
+  ] as const)('admits the optional high-memory Whisper import tier for %s only when both floors are met', (_label, totalMemoryBytes, freeMemoryBytes, expected) => {
     expect(hasHighMemoryWhisperImportHeadroom(totalMemoryBytes, freeMemoryBytes)).toBe(expected)
   })
 
-  it.each([undefined, null, NaN, Infinity, -1, '16 GiB'])('fails closed for invalid total memory: %s', (totalMemoryBytes) => {
-    expect(hasHighMemoryWhisperImportHeadroom(totalMemoryBytes, HIGH_MEMORY_WHISPER_IMPORT_MIN_FREE_MEMORY_BYTES)).toBe(false)
+  it.each([
+    undefined,
+    null,
+    NaN,
+    Infinity,
+    -1,
+    '16 GiB'
+  ])('fails closed for invalid total memory: %s', (totalMemoryBytes) => {
+    expect(hasHighMemoryWhisperImportHeadroom(totalMemoryBytes, HIGH_MEMORY_WHISPER_IMPORT_MIN_FREE_MEMORY_BYTES)).toBe(
+      false
+    )
   })
 
-  it.each([undefined, null, NaN, Infinity, -1, '5 GiB'])('fails closed for invalid free memory: %s', (freeMemoryBytes) => {
-    expect(hasHighMemoryWhisperImportHeadroom(HIGH_MEMORY_WHISPER_IMPORT_MIN_TOTAL_MEMORY_BYTES, freeMemoryBytes)).toBe(false)
+  it.each([
+    undefined,
+    null,
+    NaN,
+    Infinity,
+    -1,
+    '5 GiB'
+  ])('fails closed for invalid free memory: %s', (freeMemoryBytes) => {
+    expect(hasHighMemoryWhisperImportHeadroom(HIGH_MEMORY_WHISPER_IMPORT_MIN_TOTAL_MEMORY_BYTES, freeMemoryBytes)).toBe(
+      false
+    )
   })
 })

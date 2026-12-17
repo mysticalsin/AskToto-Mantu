@@ -60,6 +60,7 @@ hand. Where docs and code disagreed, the spec follows the code and lists the gap
 |---|---|---|
 | Dismiss a field suggestion (Intelligence dashboard) | [`001-dismiss-field-suggestion/`](001-dismiss-field-suggestion/spec.md) | Built 2026-11-12 (spec, plan, tasks); folded into `brain/` |
 | Friendlier app, public subset | [`003-friendly-app/`](003-friendly-app/spec.md) | Scan kept the area specs; excluded parts are named in that spec |
+| Low-end Windows performance | [`004-low-end-windows-perf/`](004-low-end-windows-perf/spec.md) | Built 2026-12-16 on fix/low-end-windows-perf (spec, plan, tasks); folded into overlay, listen, platform, computer; CI pending |
 
 ## Branches
 

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   FRAME_SLACK_MS,
   ORB_FPS_MAX,
@@ -9,6 +9,8 @@ import {
   createFrameLoop,
   frameDue,
   frameWaitMs,
+  isLowVisuals,
+  isUltraLowVisuals,
   jarvisLoopFps,
   orbFrameBudget,
   readIdleOrbSources,
@@ -350,5 +352,133 @@ describe('smooth 120 fps visible orb cadence across 60 Hz and 120 Hz displays', 
     expect(jarvisLoopFps('idle', { bridged: true })).toBe(ORB_FPS_MAX)
     expect(jarvisLoopFps('idle', { argv: ['--metis-perf-idle-orb-off'] })).toBe(ORB_FPS_MAX)
     expect(jarvisLoopFps('idle', { envValue: 'true' })).toBe(REST_ORB_FPS_IDLE)
+  })
+})
+
+describe('device tier cadence (004-US2-AS1)', () => {
+  const off = {} // no kill switch
+  const lowHw = { lowSpecHardware: false } // tier alone decides, not the navigator
+
+  it('004-US2-AS1: low-end rests at <= 30 fps focused or not, and caps active at 60 fps', () => {
+    for (const engaged of [true, false]) {
+      expect(orbFrameBudget({ resting: true, engaged, deviceTier: 'low-end', ...lowHw }, off)).toBe(30)
+    }
+    expect(orbFrameBudget({ resting: false, engaged: true, deviceTier: 'low-end' }, off)).toBe(60)
+    expect(orbFrameBudget({ resting: false, engaged: false, deviceTier: 'low-end' }, off)).toBe(60)
+  })
+
+  it('004-US2-AS1: ultra-low-end keeps 15 fps unfocused, rests at 30 focused, caps active at 60 fps', () => {
+    expect(orbFrameBudget({ resting: true, engaged: false, deviceTier: 'ultra-low-end' }, off)).toBe(15)
+    expect(orbFrameBudget({ resting: true, engaged: true, deviceTier: 'ultra-low-end' }, off)).toBe(30)
+    expect(orbFrameBudget({ resting: false, engaged: true, deviceTier: 'ultra-low-end' }, off)).toBe(60)
+  })
+
+  it('004-US2-AS1: mid-range and high-end cadence is unchanged', () => {
+    for (const deviceTier of ['mid-range', 'high-end'] as const) {
+      expect(orbFrameBudget({ resting: true, engaged: true, deviceTier, ...lowHw }, off)).toBe(REST_ORB_FPS_IDLE)
+      expect(orbFrameBudget({ resting: true, engaged: false, deviceTier, ...lowHw }, off)).toBe(REST_ORB_FPS_IDLE)
+      expect(orbFrameBudget({ resting: false, engaged: true, deviceTier }, off)).toBe(ORB_FPS_MAX)
+    }
+  })
+
+  it('004-US2-AS1: the idle-orb kill switch still wins on resting cadence for a low tier', () => {
+    expect(orbFrameBudget({ resting: true, engaged: true, deviceTier: 'low-end' }, { bridged: true })).toBe(
+      REST_ORB_FPS_ENGAGED
+    )
+    expect(orbFrameBudget({ resting: true, engaged: false, deviceTier: 'low-end' }, { bridged: true })).toBe(
+      REST_ORB_FPS_AMBIENT
+    )
+    expect(jarvisLoopFps('idle', { bridged: true }, undefined, 'low-end')).toBe(ORB_FPS_MAX)
+  })
+
+  it('004-US2-AS1: the tier bridged on window.metisPerf is used when none is passed (navigator verdict pinned roomy)', () => {
+    const host = globalThis as typeof globalThis & { metisPerf?: { deviceTier?: string } }
+    try {
+      host.metisPerf = { deviceTier: 'low-end' }
+      expect(orbFrameBudget({ resting: true, engaged: false, ...lowHw }, off)).toBe(30)
+      expect(orbFrameBudget({ resting: false, engaged: false }, off)).toBe(60)
+      host.metisPerf = { deviceTier: 'mid-range' }
+      expect(orbFrameBudget({ resting: true, engaged: false, ...lowHw }, off)).toBe(REST_ORB_FPS_IDLE)
+      host.metisPerf = { deviceTier: 'not-a-tier' }
+      expect(orbFrameBudget({ resting: true, engaged: false, ...lowHw }, off)).toBe(REST_ORB_FPS_IDLE)
+    } finally {
+      delete host.metisPerf
+    }
+  })
+
+  it('004-US2-AS1: jarvis idles at 30 fps on low-end, 15 on ultra-low-end, 60 when active; mid unchanged', () => {
+    // lowSpecHardware false pins the navigator verdict so the host machine cannot change the result.
+    expect(jarvisLoopFps('idle', off, false, 'low-end')).toBe(30)
+    expect(jarvisLoopFps('idle', off, undefined, 'ultra-low-end')).toBe(15)
+    expect(jarvisLoopFps('listening', off, false, 'low-end')).toBe(60)
+    expect(jarvisLoopFps('listening', off, undefined, 'ultra-low-end')).toBe(60)
+    expect(jarvisLoopFps('idle', off, false, 'mid-range')).toBe(REST_ORB_FPS_IDLE)
+    expect(jarvisLoopFps('listening', off, false, 'high-end')).toBe(ORB_FPS_MAX)
+  })
+
+  describe('a bridged tier never lifts the navigator ultra-low verdict', () => {
+    /** A fresh module read under a stubbed navigator (the ultra-low verdict is cached per module). */
+    async function withNavigator(nav: { hardwareConcurrency: number; deviceMemory: number }) {
+      vi.resetModules()
+      vi.stubGlobal('navigator', nav)
+      return import('./decorative-frame-loop')
+    }
+    const ultraNav = { hardwareConcurrency: 4, deviceMemory: 4 } // e.g. a 6 GB laptop: deviceMemory rounds down to 4
+    const roomyNav = { hardwareConcurrency: 8, deviceMemory: 8 }
+
+    afterEach(() => {
+      vi.unstubAllGlobals()
+      vi.resetModules()
+    })
+
+    it('004-US2-AS1: bridged low-end with a navigator-ultra machine gets the ultra cadence', async () => {
+      const loop = await withNavigator(ultraNav)
+      expect(loop.orbFrameBudget({ resting: true, engaged: false, deviceTier: 'low-end' }, off)).toBe(15)
+      expect(loop.orbFrameBudget({ resting: true, engaged: true, deviceTier: 'low-end' }, off)).toBe(30)
+      expect(loop.jarvisLoopFps('idle', off, undefined, 'low-end')).toBe(15)
+    })
+
+    it('004-US2-AS1: bridged mid-range with a navigator-ultra machine gets the ultra cadence', async () => {
+      const loop = await withNavigator(ultraNav)
+      expect(loop.orbFrameBudget({ resting: true, engaged: false, deviceTier: 'mid-range' }, off)).toBe(15)
+      expect(loop.jarvisLoopFps('idle', off, undefined, 'mid-range')).toBe(15)
+    })
+
+    it('004-US2-AS1: bridged ultra-low-end is ultra even when the navigator looks roomy', async () => {
+      const loop = await withNavigator(roomyNav)
+      expect(loop.orbFrameBudget({ resting: true, engaged: false, deviceTier: 'ultra-low-end' }, off)).toBe(15)
+      expect(loop.jarvisLoopFps('idle', off, undefined, 'ultra-low-end')).toBe(15)
+    })
+
+    it('004-US2-AS1: bridged low-end with a roomy navigator keeps the low-end 30 fps cap', async () => {
+      const loop = await withNavigator(roomyNav)
+      expect(loop.orbFrameBudget({ resting: true, engaged: false, deviceTier: 'low-end' }, off)).toBe(30)
+      expect(loop.jarvisLoopFps('idle', off, undefined, 'low-end')).toBe(30)
+    })
+  })
+})
+
+describe('tier-aware visuals (004-US2-AS7)', () => {
+  // A 4-core / 8 GB Windows laptop passes the navigator check, so main's tier has to decide.
+  const fastNav = { hardwareConcurrency: 8, deviceMemory: 16 }
+
+  it('004-US2-AS7: a low tier from main marks visuals low even when navigator reports a fast machine', () => {
+    expect(isLowVisuals('low-end', fastNav)).toBe(true)
+    expect(isLowVisuals('ultra-low-end', fastNav)).toBe(true)
+    expect(isUltraLowVisuals('low-end', fastNav)).toBe(false)
+    expect(isUltraLowVisuals('ultra-low-end', fastNav)).toBe(true)
+  })
+
+  it('004-US2-AS7: mid-range and high-end stay full quality', () => {
+    for (const tier of ['mid-range', 'high-end'] as const) {
+      expect(isLowVisuals(tier, fastNav)).toBe(false)
+      expect(isUltraLowVisuals(tier, fastNav)).toBe(false)
+    }
+  })
+
+  it('004-US2-AS7: the navigator heuristic still marks a 2-core / 4 GB machine ultra-low, whatever the tier', () => {
+    const slowNav = { hardwareConcurrency: 2, deviceMemory: 4 }
+    expect(isUltraLowVisuals('mid-range', slowNav)).toBe(true)
+    expect(isLowVisuals('mid-range', slowNav)).toBe(true)
   })
 })

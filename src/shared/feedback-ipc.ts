@@ -38,6 +38,28 @@ export interface FeedbackPreviewFile {
   text?: string
 }
 
+/** The one name of the diagnostics zip for a ticket, shared by the zip builder and the email dispatch. */
+export function diagnosticsZipName(ticketId: string): string {
+  return `diagnostics-${ticketId}.zip`
+}
+
+/** One file inside the diagnostics zip that email and save attach. Sizes are the bytes after redaction and cuts. */
+export interface FeedbackZipEntry {
+  name: string
+  bytes: number
+  redactions: number
+  /** True when only the newest part of a long log is in the zip. */
+  truncated: boolean
+}
+
+export interface FeedbackZipPreview {
+  name: string
+  bytes: number
+  entries: FeedbackZipEntry[]
+  /** Why the zip is smaller than the logs on disk. Null when nothing was cut. */
+  note: string | null
+}
+
 export interface FeedbackPreview {
   sha256: string
   bytes: number
@@ -48,6 +70,8 @@ export interface FeedbackPreview {
   totalBytes: number
   /** Why the report is smaller than requested. Null when the send limit cut nothing. */
   limitNote: string | null
+  /** Present when Send (email) or Save will also carry a redacted diagnostics zip. Absent on the Operator path. */
+  zip?: FeedbackZipPreview | null
 }
 
 export type FeedbackPreviewResult = ({ ok: true } & FeedbackPreview) | { ok: false; error: string }
@@ -61,6 +85,8 @@ export interface FeedbackSendResult {
   attachedLogName?: string
   attachedLogFiles?: number
   attachedLogBytes?: number
+  attachedZipName?: string
+  attachedZipBytes?: number
   outlookWebUrl?: string
   mailtoUrl?: string
   copyText?: string

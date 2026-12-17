@@ -1,6 +1,7 @@
 import type { CaptureHealth } from './listen-capture-state'
 import { watchTrackMute } from './track-mute-watch'
 import { meetingAudioClient } from './meeting-audio-client'
+import { readBridgedDeviceTier } from '@shared/perf-onboarding-compositor'
 
 export type ListenSpeaker = 'them' | 'you'
 
@@ -100,7 +101,7 @@ function appendFrameSpool(spool: FrameSpool, audio: Float32Array, emit: (pcm: In
   for (let i = 0; i < audio.length; i++) {
     const sample = audio[i]
     const clamped = sample > 1 ? 1 : sample < -1 ? -1 : sample
-    spool.buf[spool.at++] = clamped * 32767
+    spool.buf[spool.at++] = Math.max(-32768, Math.min(32767, Math.round(clamped * 32767)))
     if (spool.at < FRAME_SPOOL_SAMPLES) continue
     emit(spool.buf)
     spool.buf = new Int16Array(FRAME_SPOOL_SAMPLES)
@@ -303,7 +304,11 @@ export function createListenAudioChannels(
         channelCount: 1,
         channelCountMode: 'explicit',
         channelInterpretation: 'speakers',
-        processorOptions: { sourceSampleRate: context.sampleRate, ...(spool ? { spool: true } : {}) }
+        processorOptions: {
+          sourceSampleRate: context.sampleRate,
+          ...(spool ? { spool: true } : {}),
+          ...(readBridgedDeviceTier() === 'ultra-low-end' ? { skipPartials: true } : {})
+        }
       })
       pending.worklet = processor
       gain = speaker === 'them' ? context.createGain() : null

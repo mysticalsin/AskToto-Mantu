@@ -147,3 +147,11 @@ const api = {
 }
 
 contextBridge.exposeInMainWorld('metisDictationHud', api)
+
+// 004 FR-002: hand the page the device tier main passed as a launch argument (equals DEVICE_TIER_ARG_PREFIX and
+// DEVICE_TIERS in @shared/perf-onboarding-compositor, pinned by a test). Inline, not imported: see the note above.
+const TIER_ARG = '--metis-device-tier='
+const TIERS = ['ultra-low-end', 'low-end', 'mid-range', 'high-end']
+const tierRaw = process.argv.find((a) => a.startsWith(TIER_ARG))?.slice(TIER_ARG.length)
+const deviceTier = TIERS.find((t) => t === tierRaw)
+if (deviceTier) contextBridge.exposeInMainWorld('metisPerf', { deviceTier })

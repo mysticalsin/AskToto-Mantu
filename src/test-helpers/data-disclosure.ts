@@ -320,6 +320,20 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     evidence: ['src/main/features/data-rights/receipt-log']
   },
   {
+    id: 'followup-mail-drafts',
+    kind: 'personal',
+    title: 'Follow-up email drafts',
+    reads: 'The unsent email of a meeting follow-up or recap, so desktop Outlook can open it.',
+    storedAt: 'Métis app data on this Mac, only on macOS with Outlook, readable only by your account.',
+    privacyClass: 'P2',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Removed at once if Outlook does not open it, and any left over are removed after 24 hours.',
+    howToDelete: 'Métis removes these drafts by itself within 24 hours. Métis has no control to remove them sooner.',
+    userDataEntries: ['mail-drafts'],
+    evidence: ['src/main/features/followup/followup-mail-draft']
+  },
+  {
     id: 'connected-tools',
     kind: 'personal',
     title: 'Connected tools',

@@ -11,6 +11,7 @@ interface FakeWindow {
   show: ReturnType<typeof vi.fn>
   setContentProtection: ReturnType<typeof vi.fn>
   setTitle: ReturnType<typeof vi.fn>
+  setSkipTaskbar: ReturnType<typeof vi.fn>
   webContents: {
     setWindowOpenHandler: ReturnType<typeof vi.fn>
     on: ReturnType<typeof vi.fn>
@@ -38,6 +39,8 @@ vi.mock('electron', () => ({
       show: vi.fn(),
       setContentProtection: vi.fn(),
       setTitle: vi.fn(),
+      // The artifact preview keeps itself off the Windows taskbar.
+      setSkipTaskbar: vi.fn(),
       webContents: { setWindowOpenHandler: vi.fn(), on: vi.fn(), loadURL: vi.fn(() => Promise.resolve()) }
     }
     built.windows.push(win)

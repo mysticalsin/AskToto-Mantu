@@ -145,17 +145,7 @@ let cloudRecovered: ((channel: 'you' | 'them') => void) | null = null
 
 function render(): ListenApi {
   host.beginRender()
-  return useListen(
-    undefined,
-    undefined,
-    undefined,
-    '',
-    undefined,
-    'cloud',
-    'fast',
-    cloudProfile,
-    'cloudflare-nova3'
-  )
+  return useListen(undefined, undefined, undefined, '', undefined, 'cloud', 'fast', cloudProfile, 'cloudflare-nova3')
 }
 
 function renderBroker(): ListenApi {
@@ -403,8 +393,10 @@ describe('direct cloud frames', () => {
     expect(pushedLength()).toBe(32_100)
     expect(spool.reduce((sum, pcm) => sum + pcm.length, 0)).toBe(32_100)
     expect(spool[0]).toBeInstanceOf(Int16Array)
-    expect(spool[0][0]).toBe(8_191)
-    expect(spool[spool.length - 1][0]).toBe(16_383)
+    // 004-US3-AS4: PCM16 rounds to nearest. 0.25 * 32767 = 8191.75 and 0.5 * 32767 = 16383.5; truncation gave
+    // 8191 and 16383.
+    expect(spool[0][0]).toBe(8_192)
+    expect(spool[spool.length - 1][0]).toBe(16_384)
   })
 
   it('keeps a silent cloud frame from counting as the other side, then clears on audible audio', async () => {

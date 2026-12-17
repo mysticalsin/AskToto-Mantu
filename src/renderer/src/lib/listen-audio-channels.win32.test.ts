@@ -146,6 +146,39 @@ describe('Windows capture AudioContext rate', () => {
     channels.close('you')
   })
 
+  it.each([
+    ['ultra-low-end', true],
+    ['low-end', false],
+    ['mid-range', false],
+    [undefined, false]
+  ])('004-US4-AS1: bridged tier %s sets skipPartials=%s on the capture worklet', async (tier, expected) => {
+    class TierContext {
+      readonly sampleRate = 16000
+      readonly destination = {}
+      readonly audioWorklet = { addModule: async () => undefined }
+      readonly state = 'running'
+      onstatechange: (() => void) | null = null
+      close = vi.fn(async () => undefined)
+      suspend = vi.fn(async () => undefined)
+      resume = vi.fn(async () => undefined)
+      createMediaStreamSource() {
+        return { connect: vi.fn(), disconnect: vi.fn() }
+      }
+    }
+    vi.stubGlobal('AudioContext', TierContext)
+    vi.stubGlobal('AudioWorkletNode', WorkletNode)
+    if (tier) vi.stubGlobal('metisPerf', { deviceTier: tier })
+    const channels = createListenAudioChannels(() => host())
+
+    await expect(channels.open('you', stream(), 1)).resolves.toBe(true)
+
+    const node = channels.current.you?.worklet as unknown as WorkletNode
+    expect(node.options.processorOptions).toEqual(
+      expected ? { sourceSampleRate: 16000, skipPartials: true } : { sourceSampleRate: 16000 }
+    )
+    channels.close('you')
+  })
+
   it('rethrows when the hardware context cannot be created either', () => {
     class Broken {
       constructor(_options?: AudioContextOptions) {

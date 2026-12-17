@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AskStart } from '@shared/ipc'
-import { prewarmDustConversation, resetDustConversation, streamDust } from './dust'
+import { resetDustConversation, streamDust } from './dust'
 
 vi.mock('electron', () => ({ app: { getPath: () => '/tmp' } }))
 vi.mock('../auth', () => ({ authStatus: () => ({ email: null, name: null }) }))
@@ -65,13 +65,5 @@ describe('Dust conversation follows the mode', () => {
     expect(created).toBe(2)
     // Asks 2 and 4 (sales) reuse the sales conversation; the interview ask never posted into it.
     expect(posted).toEqual(['conv-1', 'conv-1'])
-  })
-
-  it('the first ask after a prewarm claims the empty prewarmed conversation in any mode', async () => {
-    await prewarmDustConversation({ apiKey: 'k', workspaceId: 'ws' }, 'agent')
-    expect(created).toBe(1)
-    await ask('interview')
-    expect(created).toBe(1)
-    expect(posted).toEqual(['conv-1'])
   })
 })

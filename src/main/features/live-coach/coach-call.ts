@@ -27,6 +27,7 @@ import {
   IMPORT_RECAP_TIER,
   pickImportRecapCandidates,
   runTranscriptCompletion,
+  withoutDust,
   type RunImportedRecapDeps
 } from '../../import-recap'
 
@@ -226,7 +227,9 @@ export function coachRoute(deps: CoachCallDeps): { candidates: ProviderId[] } {
     cliReady: CLI_PROVIDER_IDS.some((id) => settings.cliConnected[id] === true)
   })
   if (decision.kind === 'unavailable') return { candidates: [] }
-  return { candidates: coachCandidates(pickImportRecapCandidates(settings, deps).filter((id) => id !== 'local')) }
+  return {
+    candidates: coachCandidates(withoutDust(pickImportRecapCandidates(settings, deps)).filter((id) => id !== 'local'))
+  }
 }
 
 /** True when the coach's model call could be sent somewhere the router and the organisation allow. */

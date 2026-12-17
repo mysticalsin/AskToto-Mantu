@@ -25,6 +25,8 @@ class FakeWin {
   show = () => void (this.shown += 1)
   setContentProtection = vi.fn()
   setTitle = vi.fn()
+  // The artifact preview keeps itself off the Windows taskbar.
+  setSkipTaskbar = vi.fn()
 }
 const made = hoisted.made as FakeWin[]
 vi.mock('electron', () => ({

@@ -706,7 +706,7 @@ import { createMainVoiceTurns, createOwnerReveal } from './voice/voice-turns-mai
 import { registerVoiceActionsIpc } from './ipc/voice-actions-ipc'
 import { createMainInputSessionWiring } from './lifecycle/input-session-wiring'
 import { installQaCaptureSource } from './qa-capture-source'
-import { resetDustConversation, prewarmDustConversation, isDustAuthError } from './llm/dust'
+import { resetDustConversation, isDustAuthError } from './llm/dust'
 import { postTeamsRecordingStoppedNotice, tellTeamsMeetingChat } from './teams-meeting-notice'
 import { teamsMeetingPresence } from './teams-meeting-presence'
 import { installScreenObservationSignals } from './features/screen-observation/lifecycle'
@@ -726,6 +726,7 @@ import { closeIntelligenceWindow, isIntelligenceSender, syncIntelContentProtecti
 import { syncCoachContentProtection } from './windows/coach-capture'
 import { buildBrainContextWithSources, prewarmBrainMatchKeys } from './brain/context'
 import { contextWaitCapMs, createBrainContextDispatch, raceContextWait } from './brain/context-dispatch'
+import { askBrainLookup, askBrainLookupText, askBrainPolicy } from './brain/ask-brain-policy'
 import { createBrainContextOwner } from './brain/context-owner'
 import { currentPartitionId, followUpMemoryContinues, reconcileMemoryAccess } from './memory-partition/memory-access'
 import {
@@ -6910,27 +6911,26 @@ function registerIpc(): void {
           mainLog.warn('[local] early ensure failed', err instanceof Error ? err.message : String(err))
         )
       }
-      // Receipt Mode: ground a typed answer in the user's own past meetings. Match the brain against the question
-      // (which already carries the live transcript tail) and inject the relevant, meeting-cited slice per-turn.
-      // Answer mode only, never the latency-critical suggest line or the vision turn. Best-effort: a CLI answer
-      // waits at most contextWaitCapMs. Excludes fact-check: personas.ts strips GROUNDING_RAIL for it (VERDICT-only).
+      // Receipt Mode (ASK-FR-26): every ask mode is grounded in the owner's .brain, best-effort; see ask-brain-policy.
       let brainMatchedForCache = false
-      if (req.mode === 'answer' && req.kind !== 'factcheck') {
+      const brainPolicy = askBrainPolicy(req.mode)
+      if (brainPolicy.lookup) {
         let held: BrainContextOwner | undefined
         // The brain proofs are async; a cancel arriving meanwhile must still stop this ask before dispatch.
         const hold = brain.hold()
         try {
           const owner = (held = currentBrainContextOwner(s))
           const cli = !req.providerOverride && pickWorkingCliPrimary({ ...s, allowed: getAllowedProviders() })
-          const proofs = (async () => {
-            // No source proof here: a ready envelope is re-proved (records and sources) at every provider dispatch,
-            // and a failed proof there omits the context exactly as an unavailable envelope does.
-            const hit = await buildBrainContextWithSources(s, `${req.prompt}\n${req.transcript ?? ''}`)
-            if (hit.matched) brainMatchedForCache = true
-            return createBrainContextEnvelope(owner, hit)
-          })()
           const wait = contextWaitCapMs(cli ? 'cli' : '', req.mode) // also when local outranks the CLI: see its doc
-          brain.set((await raceContextWait(proofs, wait)) ?? unavailableBrainContextEnvelope(owner))
+          const raced = await askBrainLookup(
+            { mode: req.mode, wait, race: raceContextWait, log: (m) => mainLog.debug(m) },
+            async (live) => {
+              const hit = await buildBrainContextWithSources(s, askBrainLookupText(req), brainPolicy.budgetChars)
+              if (hit.matched && live()) brainMatchedForCache = true
+              return createBrainContextEnvelope(owner, hit)
+            }
+          )
+          brain.set(raced ?? unavailableBrainContextEnvelope(owner))
         } catch (err) {
           if (held) brain.set(unavailableBrainContextEnvelope(held))
           console.warn('[brain] context assembly failed', err)
@@ -8117,14 +8117,6 @@ function registerIpc(): void {
       resetDustConversation()
       const s = getSettings()
       void tellTeamsMeetingChat(s.teamsChatNotice)
-      const dustKey = getApiKey('dust')
-      const baseAgent = (s.providerModels['dust'] || '').trim()
-      if (dustKey && s.dustWorkspaceId && baseAgent) {
-        void prewarmDustConversation(
-          { apiKey: dustKey, workspaceId: s.dustWorkspaceId, baseURL: s.dustBaseUrl },
-          baseAgent
-        )
-      }
     }
   })
   // --- Window management ---

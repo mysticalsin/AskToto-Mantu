@@ -37,9 +37,6 @@ import {
   brainInputsLocal,
   type SourceScan
 } from './inputs'
-// Static (eager) import — NOT `await import()`: the main process is bytecode-compiled and dynamic import
-// throws there (see llm/dust.ts's own note). dust-oauth.ts imports nothing from brain/, so no cycle.
-import { refreshDustOAuthSession } from '../dust-oauth'
 import { auditLog, mainLog } from '../logger'
 import { okLedgerRecord, recordRetentionSkip, retainExtraction, retentionGate } from './retention-stage'
 import { runGatedOpportunityPass } from './opportunity-gate'
@@ -200,7 +197,7 @@ export function pickProviderCandidates(s: Settings, route: IngestRoute = 'defaul
     const operatorTransport = !key && def.kind !== 'cli' && funded.includes(p) ? transport : null
     const connected = def.kind === 'cli' ? !!s.cliConnected[p] : key.length > 0 || !!operatorTransport
     if (!connected) continue
-    if (p === 'dust' && !s.dustWorkspaceId) continue
+    if (p === 'dust') continue // Each Dust call makes a user-visible conversation the API cannot delete.
     // Same rule as the ask path's pickFailover: a provider whose endpoint the USER supplies (Custom, or
     // Cloudflare's operator-deployed Worker) is not a candidate until it has one. Cloudflare ships a
     // default model, so a key alone would otherwise put it in this waterfall with no URL — and the OpenAI
@@ -264,25 +261,6 @@ function isIngestTransportFailure(err: unknown): boolean {
   return !/\babort(ed)?\b/i.test(message)
 }
 
-/**
- * MQA-055: re-mint an expired native OAuth Dust token so a background extraction self-heals instead of
- * dying on a 401. Tokens live ~1h. A pasted key cannot be re-minted. Not a shared helper with index.ts:
- * index.ts owns the interactive paths and this file must not import it (it is imported BY index.ts).
- * The OAuth refresh is single-flighted, so concurrent extractions cannot burn the rotating refresh token.
- */
-async function refreshDustAuthForIngest(): Promise<{ apiKey: string; workspaceId?: string; baseURL?: string } | null> {
-  const settings = getSettings()
-  if (settings.dustSessionOrigin !== 'oauth') return null
-  const fresh = await refreshDustOAuthSession()
-  if (!fresh.ok || !fresh.token) return null
-  auditLog('dust.token.refreshed', {})
-  return {
-    apiKey: fresh.token,
-    workspaceId: settings.dustWorkspaceId,
-    baseURL: settings.dustBaseUrl || 'https://dust.tt'
-  }
-}
-
 /** Run one accumulate-the-stream completion against a SPECIFIC candidate. Rejects on stream error. */
 function runCompletionOnce(
   s: Settings,
@@ -307,7 +285,6 @@ function runCompletionOnce(
       operatorTransport: picked.operatorTransport,
       baseURL: picked.operatorTransport ? undefined : providerBaseUrl(provider, s),
       workspaceId: s.dustWorkspaceId,
-      refreshDustAuth: provider === 'dust' ? refreshDustAuthForIngest : undefined,
       model,
       temperature: 0, // extraction wants determinism, not creativity
       idleMs: 120_000,
@@ -322,7 +299,7 @@ function runCompletionOnce(
       // rather than merely unlikely. Local only: cloud providers already return well-formed JSON, and
       // sending them a param some proxies reject would risk a working path to fix one that isn't.
       responseFormat: isLocal ? { type: 'json_object' } : undefined,
-      freshConversation: true, // Dust: never join/replace the live meeting's cached conversation
+      freshConversation: true, // Isolates non-Dust providers from the live meeting; ingest never reaches Dust.
       system,
       req,
       handlers: {

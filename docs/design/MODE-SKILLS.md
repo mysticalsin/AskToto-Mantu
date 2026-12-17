@@ -104,7 +104,7 @@ Kill-the-process empty cells outrank nice-to-have color: work permit, real avail
   First sentence answers the real question.
 - `interview`, interviewer half: YOU = interviewer. THEM = candidate. Best open-ended question. Short.
 - `cold-call`: live caller. 70 / 30 listen. One discovery question or one spoken line. Not a prep memo.
-- `sales` / `meeting` / `general`: live copilot. Next 15 to 40 seconds of speech, **or** the one best question.
+- `sales` / `meeting` / `general`: live copilot. Next 5 to 20 seconds of speech, **or** the one best question.
   Never a dump. Negotiation, presenting, and support are sections of those three skills.
 
 ## Lock

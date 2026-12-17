@@ -40,10 +40,14 @@ import {
   getSettingsObservationEpoch
 } from './settings-observation'
 
-const hardware = vi.hoisted(() => ({ totalmem: vi.fn(() => 16 * 1024 ** 3) }))
+const hardware = vi.hoisted(() => ({ totalmem: vi.fn(() => 16 * 1024 ** 3), cores: vi.fn(() => 12) }))
 vi.mock('node:os', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:os')>()
-  return { ...actual, totalmem: hardware.totalmem }
+  return {
+    ...actual,
+    totalmem: hardware.totalmem,
+    cpus: () => Array.from({ length: hardware.cores() }, () => ({}) as never)
+  }
 })
 
 vi.mock('electron')
@@ -350,6 +354,7 @@ describe('store', () => {
 
   beforeEach(() => {
     hardware.totalmem.mockReset().mockReturnValue(16 * 1024 ** 3)
+    hardware.cores.mockReset().mockReturnValue(12)
     resetAsrHardwarePreferenceForTests()
     resetSettingsCacheForTests()
     userData = mkdtempSync(join(tmpdir(), 'asktoto-store-test-'))
@@ -648,12 +653,34 @@ describe('store', () => {
       expect(existsSync(settingsFile)).toBe(false)
     })
 
-    it('selects Parakeet for a fresh 8 GiB profile', () => {
+    it('selects Cohere for a fresh 8 GiB, 8-core profile without writing settings (LISTEN-FR-11)', () => {
       hardware.totalmem.mockReturnValue(8 * 1024 ** 3)
+      hardware.cores.mockReturnValue(8)
+      resetSettingsCacheForTests()
+
+      expect(getSettings().asrEngine).toBe('cohere')
+      expect(existsSync(join(userData, 'settings.json'))).toBe(false)
+    })
+
+    it.each([
+      ['2 cores with 16 GiB', 16, 2],
+      ['4 GiB with 8 cores', 4, 8]
+    ] as const)('selects Whisper for a fresh ultra-low-end profile: %s (LISTEN-FR-11)', (_label, ramGiB, cores) => {
+      hardware.totalmem.mockReturnValue(ramGiB * 1024 ** 3)
+      hardware.cores.mockReturnValue(cores)
+      resetSettingsCacheForTests()
+
+      expect(getSettings().asrEngine).toBe('whisper')
+      expect(existsSync(join(userData, 'settings.json'))).toBe(false)
+    })
+
+    it('falls back to Parakeet when the hardware read throws', () => {
+      hardware.cores.mockImplementation(() => {
+        throw new Error('no cpu info')
+      })
       resetSettingsCacheForTests()
 
       expect(getSettings().asrEngine).toBe('parakeet')
-      expect(existsSync(join(userData, 'settings.json'))).toBe(false)
     })
 
     it.each(['parakeet', 'whisper', 'apple'] as const)('keeps an explicit %s choice', (asrEngine) => {
@@ -691,12 +718,21 @@ describe('store', () => {
       expect(readPersisted(join(userData, 'settings.json'))).toEqual({ onboardingDone: true, onboardingDoneAt: 123 })
     })
 
-    it('keeps a low-RAM completion sparse because Parakeet is already the completed-profile fallback', () => {
+    it('persists Cohere when a fresh 8 GiB, 4-core setup completes, so completion does not fall back to Parakeet', () => {
       hardware.totalmem.mockReturnValue(8 * 1024 ** 3)
+      hardware.cores.mockReturnValue(4)
       resetAsrHardwarePreferenceForTests()
 
-      expect(setSettings({ onboardingDone: true }).asrEngine).toBe('parakeet')
-      expect(readPersisted(join(userData, 'settings.json'))).toEqual({ onboardingDone: true })
+      expect(setSettings({ onboardingDone: true }).asrEngine).toBe('cohere')
+      expect(readPersisted(join(userData, 'settings.json'))).toEqual({ onboardingDone: true, asrEngine: 'cohere' })
+    })
+
+    it('persists Whisper when a fresh 2-core setup completes', () => {
+      hardware.cores.mockReturnValue(2)
+      resetAsrHardwarePreferenceForTests()
+
+      expect(setSettings({ onboardingDone: true }).asrEngine).toBe('whisper')
+      expect(readPersisted(join(userData, 'settings.json'))).toEqual({ onboardingDone: true, asrEngine: 'whisper' })
     })
 
     it('does not persist a derived engine on unrelated writes while setup is incomplete', () => {

@@ -16,7 +16,6 @@ export function applyLowSpecChromiumSwitches(
   platform = process.platform
 ): void {
   const hw = computeLowResourceProfile(cpuCount, marketedRamGB(totalRamBytes), platform)
-  if (!hw.ultraLowSpec) return
   if (hw.v8MaxOldSpaceMb) {
     commandLine.appendSwitch('js-flags', `--max-old-space-size=${hw.v8MaxOldSpaceMb}`)
   }
