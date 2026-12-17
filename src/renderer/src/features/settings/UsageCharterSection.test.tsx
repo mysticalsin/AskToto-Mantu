@@ -15,8 +15,11 @@ describe('UsageCharterSection (Data handling)', () => {
     expect(html).toContain('data-usage-charter="true"')
     expect(html).toContain(USAGE_CHARTER_TITLE)
     // Roles only: the charter shows on a shared screen and ships in a public repo.
-    expect(html).toContain('Juridique Mantu')
+    // The header is always visible; table rows render only once their section is opened, so they are read from the data.
+    expect(html).toContain('Le juridique Mantu a validé le principe')
     expect(html).toContain('propriétaire de la solution')
+    const roleCells = USAGE_CHARTER_BLOCKS.flatMap((block) => block.rows ?? []).map((row) => row.col2)
+    expect(roleCells).toContain('Juridique Mantu')
     expect(USAGE_CHARTER_BLOCKS).toHaveLength(8)
     for (const block of USAGE_CHARTER_BLOCKS) {
       expect(html).toContain(block.title)
