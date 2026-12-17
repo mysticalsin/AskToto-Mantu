@@ -4,6 +4,7 @@ import { contextRecord, quoteAsData } from '@shared/context-authority'
 import type { ContextManifestEntry } from '@shared/context-manifest'
 import { contextWaitCapMs, createBrainContextDispatch, raceContextWait } from './context-dispatch'
 import { areBrainContextRecordsCurrent } from './context'
+import { askBrainLookup } from './ask-brain-policy'
 import { createBrainContextEnvelope, unavailableBrainContextEnvelope, type BrainContextOwner } from './context-envelope'
 
 vi.mock('electron')
@@ -21,6 +22,7 @@ const owner: BrainContextOwner = {
 }
 
 const CAP = 1500
+const SUGGEST_CAP = 200
 const block = quoteAsData(contextRecord('connector', 'synthetic wiki hit'), 'Fake Wiki/search')
 type Gathered = { blocks: readonly string[]; sources: readonly ContextManifestEntry[] }
 const gathered: Gathered = {
@@ -39,12 +41,20 @@ const readyEnvelope = () =>
 
 function setup(
   gather: (prompt: string, signal?: AbortSignal) => Promise<Gathered>,
-  extra: { ready?: boolean; recall?: () => Promise<never> } = {}
+  extra: { ready?: boolean; recall?: () => Promise<never>; mode?: string } = {}
 ) {
-  const req: { id: string; prompt: string; transcript: string; brainContext?: string; researchContext?: string } = {
+  const req: {
+    id: string
+    mode?: string
+    prompt: string
+    transcript: string
+    brainContext?: string
+    researchContext?: string
+  } = {
     id: 'turn-cli-wait-1',
     prompt: 'Find the synthetic roadmap',
-    transcript: ''
+    transcript: '',
+    ...(extra.mode ? { mode: extra.mode } : {})
   }
   const applied: Array<ContextManifestEntry[]> = []
   const onError = vi.fn()
@@ -72,13 +82,139 @@ describe('contextWaitCapMs', () => {
     expect(contextWaitCapMs('openai', 'answer')).toBeUndefined()
     expect(contextWaitCapMs('anthropic', 'answer')).toBeUndefined()
     expect(contextWaitCapMs('cli', 'vision')).toBeUndefined()
-    expect(contextWaitCapMs('cli', 'suggest')).toBeUndefined()
+  })
+
+  // Deliberately replaces the old pin "a live suggest is never capped here": ASK-FR-26 caps it at 200 ms on every provider.
+  it('ASK-AC-26: caps a live suggestion at 200 ms on every provider kind, CLI included', () => {
+    expect(contextWaitCapMs('openai', 'suggest')).toBe(SUGGEST_CAP)
+    expect(contextWaitCapMs('cli', 'suggest')).toBe(SUGGEST_CAP)
+    expect(contextWaitCapMs('', 'suggest')).toBe(200)
   })
 })
 
 describe('brain context dispatch with a wait cap', () => {
   beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }))
   afterEach(() => vi.useRealTimers())
+
+  it('ASK-AC-26: a slow brain lookup never delays a live suggestion past 200 ms, and it sends without brain context', async () => {
+    const t = setup(() => new Promise<Gathered>(() => {}), { ready: true })
+    t.brain.dispatch(undefined, t.dispatch, contextWaitCapMs('openai', 'suggest'))
+
+    await vi.advanceTimersByTimeAsync(SUGGEST_CAP - 1)
+    expect(t.dispatch).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(t.dispatch).toHaveBeenCalledTimes(1)
+    expect(t.req.researchContext).toBeUndefined()
+    expect(t.onError).not.toHaveBeenCalled()
+  })
+
+  describe('send-time re-proof of a held slice (ASK-AC-26)', () => {
+    // These need Date too: the dispatch wait deducts the time the brain read already spent under hold().
+    beforeEach(() => {
+      vi.useRealTimers()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    })
+
+    const reproof = (ms: number) =>
+      vi
+        .mocked(areBrainContextRecordsCurrent)
+        .mockImplementationOnce(() => new Promise<boolean>((resolve) => setTimeout(() => resolve(true), ms)))
+
+    it('keeps a found slice when the lookup used the whole 200 ms and the re-proof lands within 50 ms', async () => {
+      const t = setup(async () => ({ blocks: [], sources: [] }), { ready: true, mode: 'suggest' })
+      const hold = t.brain.hold()
+      await vi.advanceTimersByTimeAsync(SUGGEST_CAP + 20)
+      hold.release()
+      reproof(30)
+      t.brain.dispatch(undefined, t.dispatch, contextWaitCapMs('openai', 'suggest'))
+
+      await vi.advanceTimersByTimeAsync(30)
+      expect(t.dispatch).toHaveBeenCalledTimes(1)
+      expect(t.req.brainContext).toContain('Maria promised pricing.')
+    })
+
+    it('drops the slice, for good, when the re-proof is slower than the 50 ms floor', async () => {
+      const t = setup(async () => ({ blocks: [], sources: [] }), { ready: true, mode: 'suggest' })
+      const hold = t.brain.hold()
+      await vi.advanceTimersByTimeAsync(SUGGEST_CAP + 20)
+      hold.release()
+      reproof(80)
+      t.brain.dispatch(undefined, t.dispatch, contextWaitCapMs('openai', 'suggest'))
+
+      await vi.advanceTimersByTimeAsync(50)
+      expect(t.dispatch).toHaveBeenCalledTimes(1)
+      expect(t.req.brainContext).toBeUndefined()
+
+      await vi.advanceTimersByTimeAsync(200)
+      expect(t.dispatch).toHaveBeenCalledTimes(1)
+      expect(t.req.brainContext).toBeUndefined()
+    })
+
+    it('bounds a provider-retry re-proof of a live suggestion by the same floor', async () => {
+      const t = setup(async () => ({ blocks: [], sources: [] }), { ready: true, mode: 'suggest' })
+      reproof(500)
+      let settled = false
+      void Promise.resolve(t.brain.refresh()).then(() => (settled = true))
+      await vi.advanceTimersByTimeAsync(50)
+      expect(settled).toBe(true)
+      expect(t.req.brainContext).toBeUndefined()
+    })
+  })
+
+  it('ASK-AC-26: a second live suggestion skips the lookup while the first is still running, then lookups resume', async () => {
+    const log = vi.fn()
+    let finishFirst: (v: string) => void = () => {}
+    const first = askBrainLookup(
+      { mode: 'suggest', wait: SUGGEST_CAP, race: raceContextWait, log },
+      () => new Promise<string>((resolve) => (finishFirst = resolve))
+    )
+    await vi.advanceTimersByTimeAsync(SUGGEST_CAP)
+    await expect(first).resolves.toBeUndefined()
+    expect(log).toHaveBeenCalledTimes(1)
+
+    const build = vi.fn(async () => 'second')
+    await expect(
+      askBrainLookup({ mode: 'suggest', wait: SUGGEST_CAP, race: raceContextWait, log }, build)
+    ).resolves.toBeUndefined()
+    expect(build).not.toHaveBeenCalled()
+    expect(log).toHaveBeenCalledTimes(1) // a skip logs nothing
+
+    finishFirst('late')
+    await vi.advanceTimersByTimeAsync(0)
+    await expect(
+      askBrainLookup({ mode: 'suggest', wait: SUGGEST_CAP, race: raceContextWait, log }, build)
+    ).resolves.toBe('second')
+    expect(build).toHaveBeenCalledTimes(1)
+  })
+
+  it('ASK-AC-26: a lookup that lands after the cap cannot mark the ask as brain-matched', async () => {
+    let live: () => boolean = () => true
+    let finish: (v: string) => void = () => {}
+    const p = askBrainLookup({ mode: 'answer', wait: SUGGEST_CAP, race: raceContextWait, log: vi.fn() }, (l) => {
+      live = l
+      return new Promise<string>((resolve) => (finish = resolve))
+    })
+    expect(live()).toBe(true)
+    await vi.advanceTimersByTimeAsync(SUGGEST_CAP)
+    await expect(p).resolves.toBeUndefined()
+    expect(live()).toBe(false)
+    finish('late')
+  })
+
+  it('ASK-AC-26: the raced lookup for a suggestion resolves undefined at the cap while the slow work is still pending', async () => {
+    let finished = false
+    const slow = new Promise<string>((resolve) =>
+      setTimeout(() => {
+        finished = true
+        resolve('late')
+      }, 5_000)
+    )
+    const raced = raceContextWait(slow, contextWaitCapMs('', 'suggest'))
+    await vi.advanceTimersByTimeAsync(SUGGEST_CAP)
+    await expect(raced).resolves.toBeUndefined()
+    expect(finished).toBe(false)
+  })
 
   it('dispatches without the context once the cap passes while research is still running', async () => {
     const t = setup(() => new Promise<Gathered>(() => {}))

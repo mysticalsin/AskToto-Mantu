@@ -30,6 +30,22 @@ its first `app.started` onward, with per-UTC-day buckets and the soak counts: st
 sidecars reaped (by reason, and after an unclean exit), reveal no-ops (`already-visible` or `failed`) and brain-index
 quarantines.
 
+### The diagnostics zip on an issue report
+
+A report sent by email, or saved to disk, with **Include logs** on (the default, crash reports too) also carries
+`diagnostics-<ticket id>.zip`. It sits in the ticket folder (`Downloads/Metis-Ticket-<ticket id>/`) and is attached to the
+.eml; with Outlook Web or mailto the message body names it and the folder is revealed, so attach it by hand. Saved
+reports write it next to `report.json` through the save dialog. The report preview lists every entry with its size and
+redaction count before anything leaves.
+
+Inside: the same redacted files as the bundle above (logs, `crash-*.log`, `audit.log`, state and sentinel files, two stall
+samples, upgrade receipts), each long log cut to its newest 8 MB with a `[metis: truncated` line first, plus `MANIFEST.txt`
+(files, sizes, redaction counts, cuts) and `README.txt` (version, platform, report id, crash state, where to start). The
+zip stays under about 5 MB (so the base64 .eml stays near 7 MB); it is built off the main thread. Excluded: meeting transcripts, `.brain`, the wiki mirror, `settings.json` and minidumps (they
+hold process memory; the README lists their names and sizes only).
+
+Reports sent through the Operator carry the tail-cut logs only (at most 256 KB); the zip goes by email or save.
+
 ## 3. Prove the audit trail is intact
 
 The audit log's chain is verified offline. Point the tool at a bundle's logs folder (or run it with no argument on the

@@ -6,15 +6,16 @@ The desktop app itself has no server to operate; its health is read from its own
 
 | Component | What it is | Runbook |
 |---|---|---|
-| Operator (`operator/`) | Cloudflare Worker + D1 fleet control plane behind Cloudflare Access | [`docs/operator/RUNBOOKS.md`](../operator/RUNBOOKS.md): deploy, migrate, backup and restore, secret rotation, Access policy, incident response |
-| Cloudflare proxy (`cloudflare-proxy/`) | Worker the operator's team deploys so provider account tokens never ship in the app | [`docs/CLOUDFLARE.md`](../CLOUDFLARE.md), [`cloudflare-proxy/README.md`](../../cloudflare-proxy/README.md) |
-| Server intelligence plane (`services/`) | Local compose profile only; nothing is deployed until the owner approves a host | [`services/README.md`](../../services/README.md) |
+| Operator | Cloudflare Worker + D1 fleet control plane behind Cloudflare Access. Source: Azure DevOps repo `metis`, `resources/metis/operator/` | [operator setup](operator-setup.md): deploy, migrate, backup and restore, secret rotation, Access policy, installer wiring |
+| Cloudflare proxy | Worker the operator's team deploys so provider account tokens never ship in the app. Source: Azure DevOps repo `metis`, `resources/metis/cloudflare-proxy/` | [`docs/CLOUDFLARE.md`](../CLOUDFLARE.md) |
+| Server intelligence plane | Local compose profile only; nothing is deployed until the owner approves a host. Source: Azure DevOps repo `metis`, `resources/metis/services/` | `resources/metis/services/README.md` in that repo |
 
 ## 1. Deploy, migrate, back up
 
-Every operator procedure has a dry-run or read-only form. Run the plan first:
+Every operator procedure has a dry-run or read-only form. Run the plan first, from the app folder of the Azure DevOps repo
+(the folder that holds `operator/`; the scripts are not in this repository):
 
-```bash verify-dry
+```bash
 node operator/scripts/deploy.mjs --dry-run --env production
 node operator/scripts/backup.mjs --dry-run --env staging
 node operator/scripts/migrate.mjs --remote --dry-run --env staging
@@ -27,7 +28,7 @@ D1 Time Travel is the preferred recovery for a bad write or migration; the SQL e
 
 Secrets are set with `wrangler secret put` and never with a shell argument. Rotating `OPERATOR_INGEST_SECRET` breaks every
 seat's HMAC until each seat has the new value, and rotating `OPERATOR_PROMPT_KEY` or `OPERATOR_VAULT_KEY` makes the data
-encrypted under the old key unreadable, so the table in the operator runbook is read before any rotation. The embedded provider
+encrypted under the old key unreadable, so the secrets table in the [operator setup](operator-setup.md#4-set-the-secrets-in-cloudflare) is read before any rotation. The embedded provider
 key has its own rotation procedure in [`docs/security/EMBEDDED-KEY-ROTATION.md`](../security/EMBEDDED-KEY-ROTATION.md).
 
 ## 3. Incidents
@@ -38,9 +39,9 @@ key has its own rotation procedure in [`docs/security/EMBEDDED-KEY-ROTATION.md`]
 3. To cut a seat off, revoke its approval and its license; they are separate states.
 4. Meeting content is private user data. It is never pasted into an issue, a log or a prompt while diagnosing.
 
-The read-only smoke is safe against production at any time:
+The read-only smoke is safe against production at any time (run from the same app folder):
 
-```bash verify-dry
+```bash
 node operator/scripts/smoke.mjs --url <operator-url>
 node scripts/verify-audit-log.mjs
 ```

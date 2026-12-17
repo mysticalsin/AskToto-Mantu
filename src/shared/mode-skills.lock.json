@@ -14,8 +14,8 @@
     },
     "general": {
       "path": "modes/general/SKILL.md",
-      "version": "1.2.0",
-      "sha256": "e5b3e526375699a0c2577f02794ec19f1968b2c13fca519a36f6f0c58725706b"
+      "version": "1.3.0",
+      "sha256": "b053e3365b7ad5d714814e270bc1c85519f5b90e52ce724529d6b15442a282b3"
     },
     "meeting": {
       "path": "modes/meeting/SKILL.md",
