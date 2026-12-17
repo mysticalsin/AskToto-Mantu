@@ -21,6 +21,7 @@ const owner: BrainContextOwner = {
 }
 
 const CAP = 1500
+const SUGGEST_CAP = 200
 const block = quoteAsData(contextRecord('connector', 'synthetic wiki hit'), 'Fake Wiki/search')
 type Gathered = { blocks: readonly string[]; sources: readonly ContextManifestEntry[] }
 const gathered: Gathered = {
@@ -72,13 +73,47 @@ describe('contextWaitCapMs', () => {
     expect(contextWaitCapMs('openai', 'answer')).toBeUndefined()
     expect(contextWaitCapMs('anthropic', 'answer')).toBeUndefined()
     expect(contextWaitCapMs('cli', 'vision')).toBeUndefined()
-    expect(contextWaitCapMs('cli', 'suggest')).toBeUndefined()
+  })
+
+  // Deliberately replaces the old pin "a live suggest is never capped here": ASK-FR-26 caps it at 200 ms on every provider.
+  it('ASK-AC-24: caps a live suggestion at 200 ms on every provider kind, CLI included', () => {
+    expect(contextWaitCapMs('openai', 'suggest')).toBe(SUGGEST_CAP)
+    expect(contextWaitCapMs('cli', 'suggest')).toBe(SUGGEST_CAP)
+    expect(contextWaitCapMs('', 'suggest')).toBe(200)
   })
 })
 
 describe('brain context dispatch with a wait cap', () => {
   beforeEach(() => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }))
   afterEach(() => vi.useRealTimers())
+
+  it('ASK-AC-24: a slow brain lookup never delays a live suggestion past 200 ms, and it sends without brain context', async () => {
+    const t = setup(() => new Promise<Gathered>(() => {}), { ready: true })
+    t.req.brainContext = undefined
+    t.brain.dispatch(undefined, t.dispatch, contextWaitCapMs('openai', 'suggest'))
+
+    await vi.advanceTimersByTimeAsync(SUGGEST_CAP - 1)
+    expect(t.dispatch).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(t.dispatch).toHaveBeenCalledTimes(1)
+    expect(t.req.researchContext).toBeUndefined()
+    expect(t.onError).not.toHaveBeenCalled()
+  })
+
+  it('ASK-AC-24: the raced lookup for a suggestion resolves undefined at the cap while the slow work is still pending', async () => {
+    let finished = false
+    const slow = new Promise<string>((resolve) =>
+      setTimeout(() => {
+        finished = true
+        resolve('late')
+      }, 5_000)
+    )
+    const raced = raceContextWait(slow, contextWaitCapMs('', 'suggest'))
+    await vi.advanceTimersByTimeAsync(SUGGEST_CAP)
+    await expect(raced).resolves.toBeUndefined()
+    expect(finished).toBe(false)
+  })
 
   it('dispatches without the context once the cap passes while research is still running', async () => {
     const t = setup(() => new Promise<Gathered>(() => {}))
