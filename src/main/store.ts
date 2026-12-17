@@ -1023,14 +1023,14 @@ export function setApiKey(provider: ProviderId, key: string): void {
 export function clearApiKey(provider: ProviderId): void {
   const p = keyPath(provider)
   forgetRefusal('provider-api-key', provider)
+  _apiKeyCache.delete(provider)
+  _settingsCache = null
   if (!existsSync(p)) return
   try {
     rmSync(p)
   } catch (e) {
     mainLog.warn('[store] clearApiKey: could not delete key file for', provider, e)
   }
-  _apiKeyCache.delete(provider)
-  _settingsCache = null
 }
 
 export interface TestKeyResult {

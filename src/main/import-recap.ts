@@ -213,6 +213,17 @@ export interface TranscriptCompletionRequest {
   /** Returns failure copy when an on-device result is unusable. Only the recap path sets it. */
   validateLocal?: (text: string, completion: StreamCompletion | undefined) => string | null
   signal?: AbortSignal
+  /** Only a user-started one-off (the imported recap) may open a Dust conversation. Default false. */
+  allowDust?: boolean
+}
+
+/**
+ * Background jobs (translation, coach, intel, prep, memory extraction) never use Dust: every Dust call creates a
+ * conversation the user sees, and the API cannot hide or delete it. Features filter with this so they report
+ * "unavailable" up front; `runTranscriptCompletion` filters again as the backstop.
+ */
+export function withoutDust<T extends ProviderId>(candidates: readonly T[]): T[] {
+  return candidates.filter((p) => p !== 'dust')
 }
 
 /**
@@ -229,11 +240,9 @@ export async function runTranscriptCompletion(
   // Advisory provider-health ordering: try healthy providers before cooling-down ones so an expired
   // or rate-limited provider does not burn 300-3,400 ms on every Coach/Intel/Translation call, while
   // keeping cooling providers as last-resort fallback (never a hard lockout).
-  const coolingSet = new Set(request.candidates.filter((p) => isCoolingDown(p)))
-  const prioritized = [
-    ...request.candidates.filter((p) => !coolingSet.has(p)),
-    ...request.candidates.filter((p) => coolingSet.has(p))
-  ]
+  const candidates = request.allowDust ? request.candidates : withoutDust(request.candidates)
+  const coolingSet = new Set(candidates.filter((p) => isCoolingDown(p)))
+  const prioritized = [...candidates.filter((p) => !coolingSet.has(p)), ...candidates.filter((p) => coolingSet.has(p))]
   const attempts = prioritized.slice(0, IMPORT_RECAP_MAX_ATTEMPTS)
 
   for (const provider of attempts) {
@@ -400,6 +409,7 @@ export async function runImportedRecap(
       idleMs: 120_000,
       policyCapability: 'recap',
       candidates,
+      allowDust: true,
       label: 'Summary',
       noneMessage: 'No configured AI provider could generate the imported summary.',
       promptCacheKey:
