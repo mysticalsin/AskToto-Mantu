@@ -284,7 +284,8 @@ describe('buildDiagnosticsZip', () => {
           { name: 'main.log', bytes: logLines(40) }
         ]
       },
-      { totalBytes: 300 }
+      // Exactly the first file's size: a smaller cap cuts it back to a line break and leaves spare bytes for the next.
+      { totalBytes: logLines(40).length }
     )
     const parsed = parseZip(zip?.bytes ?? Buffer.alloc(0))
     expect(parsed.some((entry) => entry.name === 'main.log')).toBe(true)
