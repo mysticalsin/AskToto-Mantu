@@ -72,6 +72,8 @@ acceptance scenario 1). Tests run in CI only (D-28); locally only `tsc --noEmit`
 - [x] T029 Test (004-US2-AS8): the low tier rule in `tokens.css` turns every `backdrop-filter` off, other tiers keep it
 - [x] T030 `tokens.css`: low tier sets `backdrop-filter: none` on every element and pseudo-element (FR-016);
       onboarding glass, which relied on blur alone, gets the dense `--glass-fill` on that tier; `DESIGN.md` blur rule updated
+- [x] T031 Test (004-US2-AS9) + `renderer-device-tier.ts`: the ultra-low-end tier reaches the renderer on every OS
+      (FR-002 amended); a 2-core / 4 GB Mac now skips partial decodes like Windows (FR-009)
 
 ## Phase 5: Close
 

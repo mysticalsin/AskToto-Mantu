@@ -81,6 +81,9 @@ launch; unplug the charger and confirm background screen reading pauses.
    not parsed in the background. On ultra-low-end the glass orb draws in 2D.
 8. **Given** the `low` visual quality tier, **When** any glass surface renders, **Then** it has no `backdrop-filter`;
    the denser low-tier fills keep text legible. Other tiers keep their blur.
+9. **Given** an ultra-low-end Mac or Linux machine (for example 2 cores or 4 GB), **When** a window opens, **Then** its
+   renderer is told `ultra-low-end`, so partial decodes are skipped there too (FR-009); higher tiers off Windows are
+   not told and keep the `navigator` heuristic.
 
 ---
 
@@ -163,7 +166,8 @@ uploads the binaries as artifacts.
   higher cadence than before this feature.
 - **FR-002**: On Windows the renderer MUST receive the main process device tier and use it for every low-end decision
   (Windows); it is never lower than the `navigator` ultra-low verdict, which still applies (ultra-low if either says
-  so). Other platforms get no tier and keep the `navigator` heuristic unchanged.
+  so). Other platforms receive the tier only when it is ultra-low-end (so FR-009 and FR-014 hold on every OS) and
+  otherwise keep the `navigator` heuristic unchanged.
 - **FR-003**: Low-end devices (Windows) MUST get the Chromium disk-cache (64 MB) and media-cache (32 MB) caps; the V8
   heap cap and renderer-process limit stay ultra-low-end only. Ultra-low-end keeps its caps on all platforms.
 - **FR-004**: Background screen reading MUST pause on battery power on low-end (Windows) and ultra-low-end (all

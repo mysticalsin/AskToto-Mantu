@@ -25,11 +25,18 @@ afterEach(() => {
 })
 
 describe('rendererDeviceTier', () => {
-  it('004-US2-AS1: the renderer is told the tier on win32 only, so other platforms keep the navigator heuristic', () => {
+  it('004-US2-AS1: the renderer is told every tier on win32', () => {
     for (const tier of ['ultra-low-end', 'low-end', 'mid-range', 'high-end'] as const) {
       expect(rendererDeviceTier('win32', tier)).toBe(tier)
-      expect(rendererDeviceTier('darwin', tier)).toBeUndefined()
-      expect(rendererDeviceTier('linux', tier)).toBeUndefined()
+    }
+  })
+
+  it('004-US2-AS9: other platforms are told ultra-low-end only, and keep the navigator heuristic otherwise', () => {
+    for (const platform of ['darwin', 'linux'] as const) {
+      expect(rendererDeviceTier(platform, 'ultra-low-end')).toBe('ultra-low-end')
+      for (const tier of ['low-end', 'mid-range', 'high-end'] as const) {
+        expect(rendererDeviceTier(platform, tier)).toBeUndefined()
+      }
     }
   })
 })
@@ -45,10 +52,17 @@ describe('rendererDeviceTierArgs', () => {
     expect(rendererDeviceTierArgs()).toEqual(['--metis-device-tier=ultra-low-end'])
   })
 
-  it('004-US2-AS6: macOS and Linux get no argument', async () => {
+  it('004-US2-AS6: macOS and Linux above ultra-low-end get no argument', async () => {
     for (const platform of ['darwin', 'linux'] as const) {
       const { rendererDeviceTierArgs } = await fresh(platform, 4, 8)
       expect(rendererDeviceTierArgs()).toEqual([])
+    }
+  })
+
+  it('004-US2-AS9: a 2-core 4 GB Mac or Linux machine gets the ultra-low-end tier argument', async () => {
+    for (const platform of ['darwin', 'linux'] as const) {
+      const { rendererDeviceTierArgs } = await fresh(platform, 2, 4)
+      expect(rendererDeviceTierArgs()).toEqual(['--metis-device-tier=ultra-low-end'])
     }
   })
 
