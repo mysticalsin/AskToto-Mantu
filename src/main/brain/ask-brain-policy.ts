@@ -10,6 +10,11 @@ export const ASK_BRAIN_BUDGET_CHARS = 8_000
 export const SUGGEST_BRAIN_BUDGET_CHARS = 4_000
 /** A live suggestion never waits longer than this for the brain, measured from the start of the lookup. */
 export const SUGGEST_BRAIN_WAIT_MS = 200
+/**
+ * Re-proving an already-found slice at send time (and on a provider retry) may add at most this much to a live
+ * suggestion beyond its 200 ms lookup wait, so a valid slice is not dropped because the lookup used the budget up.
+ */
+export const SUGGEST_BRAIN_REPROOF_MS = 50
 /** Same transcript window the suggest prompt itself carries (llm/shared.ts), so a long meeting stays cheap to scan. */
 const SUGGEST_LOOKUP_TAIL_CHARS = 6_000
 /** Long-standing cap on the entity-line body of the local block (brain/context.ts). */
@@ -46,8 +51,58 @@ export function askBrainLookupText(req: { mode: string; prompt: string; transcri
   return `${req.prompt}\n${used}`
 }
 
-/** Passes a race result through; when a live suggestion hit its cap (undefined) logs one content-free debug line. */
-export function noteBrainCapMiss<T>(mode: string, result: T | undefined, log: (line: string) => void): T | undefined {
-  if (result === undefined && mode === 'suggest') log('[brain] suggest lookup passed its wait cap; sent without it')
-  return result
+/** Delay for the dispatch-time wait: what is left of `maxWaitMs`, floored for a live suggestion (see above). */
+export function dispatchWaitMs(mode: string | undefined, maxWaitMs: number, elapsedMs = 0): number {
+  const left = maxWaitMs - elapsedMs
+  return mode === 'suggest' ? Math.max(left, SUGGEST_BRAIN_REPROOF_MS) : left
+}
+
+/** Cut `body` to at most `cap` chars at the last line break, so a fact is never left without its citation. */
+export function clipAtLine(body: string, cap: number): string {
+  if (body.length <= cap) return body
+  const cut = body.lastIndexOf('\n', cap)
+  return body.slice(0, cut > 0 ? cut : cap)
+}
+
+let suggestLookupRunning = false
+
+/**
+ * Runs one ask's brain lookup under its wait cap. No source proof happens here: a ready envelope is re-proved
+ * (records and sources) at every provider dispatch, and a failed proof there omits the context like an unavailable one.
+ * Live suggestions are single-flight: while a previous suggest lookup is still running (a late one keeps going after
+ * its cap) the next one is skipped and resolves undefined, so utterances never pile lookups up on a slow machine.
+ * `build` gets `live()`, false once the wait is over, so a late result cannot mark the ask as brain-matched.
+ * Resolves undefined on a skip or a cap; a cap on a suggest logs one content-free debug line.
+ */
+export async function askBrainLookup<T>(
+  o: {
+    mode: string
+    wait: number | undefined
+    race: <R>(work: Promise<R>, capMs: number | undefined) => Promise<R | undefined>
+    log: (line: string) => void
+  },
+  build: (live: () => boolean) => Promise<T>
+): Promise<T | undefined> {
+  const single = o.mode === 'suggest'
+  if (single && suggestLookupRunning) return undefined
+  let over = false
+  const work = build(() => !over)
+  if (single) {
+    suggestLookupRunning = true
+    const release = (): void => {
+      suggestLookupRunning = false
+    }
+    work.then(release, release)
+  }
+  try {
+    const result = await o.race(work, o.wait)
+    if (result === undefined) {
+      over = true
+      if (single) o.log('[brain] suggest lookup passed its wait cap; sent without it')
+    }
+    return result
+  } catch (err) {
+    over = true
+    throw err
+  }
 }

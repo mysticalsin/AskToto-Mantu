@@ -16,7 +16,7 @@ import type { BrainContextEnvelope, BrainContextOwner } from './context-envelope
 import { MemoryServerRecordSchema, type MemoryServerRecord, type MemoryServerResult } from '../memory-server/contract'
 import { memoryServerClientEnabled, recallMemoryForCurrentOwner } from '../memory-server/client'
 import { scheduleTimeout, type DelayScheduler } from '../infra/scheduler/timers'
-import { ASK_BRAIN_BUDGET_CHARS, askBrainPolicy } from './ask-brain-policy'
+import { SUGGEST_BRAIN_REPROOF_MS, askBrainPolicy, dispatchWaitMs } from './ask-brain-policy'
 
 /** Fresh proof that every entity record and meeting source behind a `ready` envelope still matches disk. */
 export async function brainContextFilesCurrent(
@@ -197,8 +197,7 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
   let envelope: BrainContextEnvelope | undefined
   let refused = false
   let readStartedAt: number | undefined
-  // Non-ask modes never get here with a lookup; fall back to the full budget rather than a zero one.
-  const budgetChars = askBrainPolicy(deps.req.mode ?? 'answer').budgetChars || ASK_BRAIN_BUDGET_CHARS
+  const budgetChars = askBrainPolicy(deps.req.mode ?? 'answer').budgetChars
   deps.req.researchContext = undefined // main-only: never trust a renderer-supplied value
   /** Aborted by the cancel hold, so an in-flight research fan-out stops with the ask. */
   let researchAbort: AbortController | undefined
@@ -456,7 +455,19 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
       }
       return cancelled
     },
-    refresh: (): void | Promise<void> => refresh(),
+    // A live suggestion re-proves under its own small cap (also on a provider retry); the rest wait as before.
+    refresh: (): void | Promise<void> => {
+      if (deps.req.mode !== 'suggest') return refresh()
+      const lookup: Lookup = { abandoned: false }
+      const proving = refresh(lookup)
+      if (!proving) return
+      return raceContextWait(
+        proving.then(() => true),
+        SUGGEST_BRAIN_REPROOF_MS
+      ).then((done) => {
+        if (!done) abandon(lookup)
+      })
+    },
     /**
      * Refresh, then run `dispatch`; skipped when the ask was cancelled while the proof was in flight. With
      * `maxWaitMs` (see contextWaitCapMs) the dispatch goes out without the context once that long has passed,
@@ -489,7 +500,7 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
                   deps.onError(err)
                 }
               },
-              readStartedAt === undefined ? maxWaitMs : maxWaitMs - (Date.now() - readStartedAt)
+              dispatchWaitMs(deps.req.mode, maxWaitMs, readStartedAt === undefined ? 0 : Date.now() - readStartedAt)
             )
       void refreshing
         .then(() => {

@@ -93,8 +93,10 @@ grounded markdown answer from the provider they chose, with honest failover when
   still match the recorded digest, and only for the owner that registered it.
 - **ASK-FR-26**: Every ask mode, including live suggestions, fact-check and screen asks, MUST consult the owner's second
   brain (`.brain`, including Mantu Intelligence people, account and deal records) and attach what matches as quoted
-  data. A live suggestion MUST cap the wait at 200 ms (measured from the start of the lookup, on every provider) and the
-  budget at 4000 chars, and goes out without brain context when the cap passes. Recap and summary are not asks and keep
+  data. A live suggestion MUST cap the lookup wait at 200 ms (measured from the start of the
+  lookup, on every provider) and the budget at 4000 chars; re-proving an already-found slice at send time or on a
+  provider retry adds at most 50 ms. On a cap the suggestion goes out without brain context, and only one suggest lookup
+  runs at a time (the next one is skipped while a late one is still running). Recap and summary are not asks and keep
   their own transcript path.
 
 ## Acceptance criteria
@@ -123,7 +125,7 @@ grounded markdown answer from the provider they chose, with honest failover when
 | ASK-AC-20 | A failover happened this session | the user taps the chip | it reads "Switched from X to Y" and is dismissed for good | by hand |
 | ASK-AC-24 | Any ask mode (answer, fact-check, vision, live suggest) | the ask starts | the brain is consulted; recap and summary do not consult it | test `resources/metis/src/main/brain/ask-brain-policy.test.ts` |
 | ASK-AC-25 | A live suggestion, fact-check or screen ask with brain context | the user text is built | the quoted brain block sits after the transcript (suggest) or before the question (others), before the instruction; with no context the text is byte-identical to before | test `resources/metis/src/main/llm/shared.test.ts` |
-| ASK-AC-26 | The brain lookup is slow | a live suggestion is dispatched | it waits at most 200 ms, then sends without brain context | test `resources/metis/src/main/brain/context-dispatch.cli-wait.test.ts` |
+| ASK-AC-26 | The brain lookup is slow | a live suggestion is dispatched | the lookup waits at most 200 ms (re-proving a found slice adds at most 50 ms), then it sends without brain context; a second suggest skips the lookup while the first still runs | test `resources/metis/src/main/brain/context-dispatch.cli-wait.test.ts` |
 | ASK-AC-27 | Any fact-check | its prompt is composed | it says past-meeting knowledge may confirm or contradict a claim but is not proof unless quoted | test `resources/metis/src/shared/quick-actions.test.ts` |
 
 ## Out of scope

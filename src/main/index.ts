@@ -726,7 +726,7 @@ import { closeIntelligenceWindow, isIntelligenceSender, syncIntelContentProtecti
 import { syncCoachContentProtection } from './windows/coach-capture'
 import { buildBrainContextWithSources, prewarmBrainMatchKeys } from './brain/context'
 import { contextWaitCapMs, createBrainContextDispatch, raceContextWait } from './brain/context-dispatch'
-import { askBrainLookupText, askBrainPolicy, noteBrainCapMiss } from './brain/ask-brain-policy'
+import { askBrainLookup, askBrainLookupText, askBrainPolicy } from './brain/ask-brain-policy'
 import { createBrainContextOwner } from './brain/context-owner'
 import { currentPartitionId, followUpMemoryContinues, reconcileMemoryAccess } from './memory-partition/memory-access'
 import {
@@ -6921,15 +6921,15 @@ function registerIpc(): void {
         try {
           const owner = (held = currentBrainContextOwner(s))
           const cli = !req.providerOverride && pickWorkingCliPrimary({ ...s, allowed: getAllowedProviders() })
-          const proofs = (async () => {
-            // No source proof here: a ready envelope is re-proved (records and sources) at every provider dispatch,
-            // and a failed proof there omits the context exactly as an unavailable envelope does.
-            const hit = await buildBrainContextWithSources(s, askBrainLookupText(req), { maxChars: brainPolicy.budgetChars })
-            if (hit.matched) brainMatchedForCache = true
-            return createBrainContextEnvelope(owner, hit)
-          })()
           const wait = contextWaitCapMs(cli ? 'cli' : '', req.mode) // also when local outranks the CLI: see its doc
-          const raced = noteBrainCapMiss(req.mode, await raceContextWait(proofs, wait), (m) => mainLog.debug(m))
+          const raced = await askBrainLookup(
+            { mode: req.mode, wait, race: raceContextWait, log: (m) => mainLog.debug(m) },
+            async (live) => {
+              const hit = await buildBrainContextWithSources(s, askBrainLookupText(req), brainPolicy.budgetChars)
+              if (hit.matched && live()) brainMatchedForCache = true
+              return createBrainContextEnvelope(owner, hit)
+            }
+          )
           brain.set(raced ?? unavailableBrainContextEnvelope(owner))
         } catch (err) {
           if (held) brain.set(unavailableBrainContextEnvelope(held))

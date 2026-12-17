@@ -4,6 +4,9 @@ import {
   SUGGEST_BRAIN_BUDGET_CHARS,
   SUGGEST_BRAIN_WAIT_MS,
   askBrainLookupText,
+  clipAtLine,
+  dispatchWaitMs,
+  SUGGEST_BRAIN_REPROOF_MS,
   askBrainPolicy,
   brainBodyCap
 } from './ask-brain-policy'
@@ -65,5 +68,32 @@ describe('askBrainLookupText', () => {
     const text = askBrainLookupText({ mode: 'suggest', prompt: '', transcript })
     expect(text.endsWith('TAIL')).toBe(true)
     expect(text.length).toBeLessThan(7_000)
+  })
+})
+
+describe('clipAtLine', () => {
+  it('cuts at the last line break before the cap so no fact loses its citation', () => {
+    const body = 'fact one [m1]\nfact two [m2]\nfact three [m3]'
+    expect(clipAtLine(body, 30)).toBe('fact one [m1]\nfact two [m2]')
+    expect(clipAtLine(body, 1_000)).toBe(body)
+  })
+
+  it('falls back to a hard cut when there is no line break', () => {
+    expect(clipAtLine('abcdefghij', 4)).toBe('abcd')
+  })
+})
+
+describe('dispatchWaitMs (ASK-AC-26)', () => {
+  it('floors a live suggestion at 50 ms so a valid slice is not dropped by a spent budget', () => {
+    expect(SUGGEST_BRAIN_REPROOF_MS).toBe(50)
+    expect(dispatchWaitMs('suggest', 200, 220)).toBe(50)
+    expect(dispatchWaitMs('suggest', 200, 100)).toBe(100)
+    expect(dispatchWaitMs('suggest', 200)).toBe(200)
+  })
+
+  it('leaves every other mode as before, including the CLI answer rule', () => {
+    expect(dispatchWaitMs('answer', 1_500, 1_000)).toBe(500)
+    expect(dispatchWaitMs('answer', 1_500)).toBe(1_500)
+    expect(dispatchWaitMs('answer', 1_500, 2_000)).toBe(-500)
   })
 })

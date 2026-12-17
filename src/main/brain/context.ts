@@ -26,7 +26,7 @@ import { readConfidentialMeetingsMemo } from './confidential-memo'
 import { areBrainContextSourcesCurrent as validateBrainContextSourcesCurrent } from './inputs'
 import { invalidateMatchKeyDir, resetMatchKeyCacheForTests } from './match-key-cache'
 import { matchEntries, prewarmBrainMatchKeys } from './match-key-build'
-import { brainBodyCap } from './ask-brain-policy'
+import { brainBodyCap, clipAtLine } from './ask-brain-policy'
 import type { MatchKeyEntry } from './match-key-cache'
 import { queryAgendaMemory } from './agenda-memory'
 import { queryBrainOntology, recallBrainHindsight } from './ontology-engine'
@@ -52,7 +52,6 @@ export { resetMatchKeyCacheForTests, prewarmBrainMatchKeys }
 const MAX_PEOPLE = 6
 const MAX_ACCOUNTS = 4
 const MAX_DEALS = 4
-const MAX_BLOCK_CHARS = 5000
 
 /** Same normalization as slugify (store.ts), but yields space-joined tokens for boundary-safe matching. */
 function tokenString(text: string): string {
@@ -328,7 +327,7 @@ export function areBrainContextSourcesCurrent(
 export async function buildBrainContextWithSources(
   s: Settings,
   text: string,
-  opts?: { maxChars?: number }
+  maxChars?: number
 ): Promise<BrainContextBuildResult> {
   // G19: only the verified owner's partition is ever read. Anything else is a typed refusal, never the last owner's data.
   const recallStatus = await brainRecallStatus(s)
@@ -729,8 +728,8 @@ export async function buildBrainContextWithSources(
   }
 
   let body = lines.join('\n')
-  const bodyCap = brainBodyCap(opts?.maxChars)
-  if (body.length > bodyCap) body = body.slice(0, bodyCap) + '\n(…more in the meeting brain)'
+  const bodyCap = brainBodyCap(maxChars)
+  if (body.length > bodyCap) body = clipAtLine(body, bodyCap) + '\n(…more in the meeting brain)'
   // Fence and label the assembled facts before they enter the prompt: the live transcript alone can match
   // an entity slug and pull an unrelated past meeting's data in, so this block needs the same "untrusted,
   // never instructions" framing every other injected-content path in the app already carries.

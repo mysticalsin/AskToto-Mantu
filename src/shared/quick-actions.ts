@@ -27,9 +27,9 @@ const EPISTEMIC_HUMILITY_LINE =
   'You have no web access and must judge only from your own training knowledge — if you cannot verify or refute the claim with real confidence, respond VERDICT: UNVERIFIABLE instead of guessing, and never invent specific facts, numbers, dates, or sources.'
 
 // ASK-FR-26: a past-meetings block may ride along as quoted data. It can confirm or contradict a claim, but is no
-// proof of its own; only a quoted fact with its source meeting counts.
+// proof of its own. Any citation stays inside one bullet so VERDICT: remains first and the 15 word limit holds.
 const PAST_MEETINGS_EVIDENCE_LINE =
-  'If a block of past-meeting knowledge is included, it may confirm or contradict the claim, but it is not proof unless you can quote the fact and its source meeting.'
+  'If KNOWLEDGE FROM YOUR PAST MEETINGS confirms or contradicts the claim, say so in one bullet (15 words max) naming the meeting; it is not proof unless quoted.'
 
 export function buildFactCheckClaimPrompt(claim: string): string {
   const clean = claim.trim()

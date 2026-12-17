@@ -76,10 +76,12 @@ describe('quick action request planning', () => {
     expect(prompt).not.toContain('undefined')
   })
 
-  it('ASK-AC-27: fact-check prompts say past-meeting knowledge may confirm or contradict a claim but is not proof alone', () => {
+  it('ASK-AC-27: fact-check prompts keep any past-meeting citation inside one short bullet and say it is not proof alone', () => {
     for (const prompt of [buildFactCheckClaimPrompt('Revenue grew 30%'), FACT_CHECK_SCREEN_PROMPT]) {
-      expect(prompt).toContain('past-meeting knowledge')
-      expect(prompt).toContain('not proof unless you can quote')
+      expect(prompt).toContain('KNOWLEDGE FROM YOUR PAST MEETINGS')
+      expect(prompt).toContain('one bullet (15 words max)')
+      expect(prompt).toContain('not proof unless quoted')
+      expect(prompt.indexOf('VERDICT:')).toBeLessThan(prompt.indexOf('KNOWLEDGE FROM'))
     }
   })
 

@@ -121,5 +121,6 @@ describe('userText — second brain in suggest and fact-check (ASK-FR-26, ASK-AC
     const out = userText(req({ mode: 'vision', prompt: 'Q', brainContext: 'FACT C (from meeting Z)' }))
     expect(out).toContain('KNOWLEDGE FROM YOUR PAST MEETINGS')
     expect(out.indexOf('FACT C')).toBeLessThan(out.lastIndexOf('Q'))
+    expect(out.trimEnd().endsWith('Q')).toBe(true)
   })
 })
