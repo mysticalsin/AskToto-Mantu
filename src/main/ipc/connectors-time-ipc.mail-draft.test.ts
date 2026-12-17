@@ -35,8 +35,9 @@ function register(): void {
   } as unknown as Parameters<typeof registerConnectorsTimeIpc>[0])
 }
 
-const call = (input: unknown): Promise<MailDraftResult> =>
-  Promise.resolve(handlers.get(IPC.openMailDraft)!({}, input)) as Promise<MailDraftResult>
+// async, like ipcMain.handle: a synchronous throw in the handler becomes a rejected invoke.
+const call = async (input: unknown): Promise<MailDraftResult> =>
+  (await handlers.get(IPC.openMailDraft)!({}, input)) as MailDraftResult
 
 describe('mail:openDraft handler (the follow-up draft shared with the one-click recap)', () => {
   beforeEach(() => {
