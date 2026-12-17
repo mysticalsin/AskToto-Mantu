@@ -11,6 +11,7 @@ import {
   SettingsReportSidebarFooter
 } from '../settings/SettingsReportModal'
 import { Settings } from '../settings/SettingsRoot'
+import { SettingsSidebar } from '../settings/SettingsSidebar'
 import {
   FeedbackOpenBridge,
   ReporterForm,
@@ -319,8 +320,9 @@ describe('ReporterForm', () => {
       onClose: () => undefined
     })
     await view.settle()
-    const privacy = view.one((el) => el.props.id === 'settings-tab-privacy', 'privacy')
-    privacy.props.onClick?.({})
+    // The sidebar is its own component (specs/006-settings-focus); its props are the interface a click reaches.
+    const sidebar = view.one((el) => el.type === SettingsSidebar, 'sidebar')
+    sidebar.props.onSelect?.('privacy', 'click')
     await view.settle()
     expect(view.all().some((el) => el.type === AboutTab)).toBe(false)
     requestReporter('crash')
@@ -367,8 +369,9 @@ describe('ReporterForm', () => {
     })
     await view.settle()
     const headerBtn = view.one((el) => el.type === SettingsReportHeaderButton, 'header report button')
-    const sidebarBtn = view.one((el) => el.type === SettingsReportSidebarFooter, 'sidebar report button')
-    expect(sidebarBtn).toBeDefined()
+    // The sidebar's report button (SettingsReportSidebarFooter, checked above) reaches Settings through onReport.
+    const sidebar = view.one((el) => el.type === SettingsSidebar, 'sidebar')
+    expect(sidebar.props.onReport).toBeTypeOf('function')
 
     headerBtn.props.onClick?.()
     await view.settle()
@@ -380,12 +383,10 @@ describe('ReporterForm', () => {
     await view.settle()
     expect(view.all().filter((el) => el.type === SettingsReportModal)).toHaveLength(0)
 
-    const aboutTabBtn = view.one((el) => el.props.id === 'settings-tab-about', 'about tab')
-    aboutTabBtn.props.onClick?.({})
+    view.one((el) => el.type === SettingsSidebar, 'sidebar').props.onSelect?.('about', 'click')
     await view.settle()
 
-    const freshSidebarBtn = view.one((el) => el.type === SettingsReportSidebarFooter, 'sidebar report button on about')
-    freshSidebarBtn.props.onClick?.()
+    view.one((el) => el.type === SettingsSidebar, 'sidebar on about').props.onReport?.()
     await view.settle()
     expect(view.all().filter((el) => el.type === SettingsReportModal)).toHaveLength(1)
     expect(view.all().filter((el) => el.type === ReporterForm)).toHaveLength(0)

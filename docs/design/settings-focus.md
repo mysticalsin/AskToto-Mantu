@@ -55,6 +55,9 @@ address, legacy secret and "Open Operator", the Cloudflare gateway card with its
 Microsoft app ids ("Change IDs" and the Entra form, replaced by one line when sign-in is not set up), "Power &
 integrations", and an empty Custom instructions field.
 
+The Nova-3 card under Speech & dictation keeps its own account id and gateway id fields for everyone, because Nova
+cloud speech needs them where the engine is chosen; that section is already under Advanced.
+
 ### Copy
 
 - Member pass: "Not activated" instead of "Personal" when nothing is activated; the back reads "No organisation seat

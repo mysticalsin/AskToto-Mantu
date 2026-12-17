@@ -44,7 +44,8 @@ export function adminSettingsVisible({ devBuild, optIn }: { devBuild: boolean; o
 
 /**
  * True when administrator settings are shown. Settings sets it from the rule above; anything rendered outside
- * Settings (a card mounted on its own, a test) sees everything, so hiding is a decision Settings makes once.
+ * Settings (a card mounted on its own, a test) sees everything, so hiding is a decision Settings makes once. A new
+ * mount of these cards outside Settings that must hide them provides `false`.
  */
 export const AdminSettingsContext = createContext(true)
 

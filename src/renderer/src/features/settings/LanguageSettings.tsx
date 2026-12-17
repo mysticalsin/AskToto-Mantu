@@ -79,7 +79,7 @@ export function LanguageSettings({
         patch={patch}
         k="asrLanguage"
         title="Language spoken in your meetings"
-        help="Leave on Detect automatically if your meetings mix languages. The default speech engine always detects the language itself."
+        help="Leave on Detect automatically if your meetings mix languages. The default speech engine always detects the language itself. Changes apply at once, even during a meeting."
         autoLabel="Detect automatically"
       />
       <LanguageSelect
@@ -87,7 +87,7 @@ export function LanguageSettings({
         patch={patch}
         k="outputLanguage"
         title="Write answers in"
-        help="For answers to typed and screen questions. Live reply suggestions always use the language of the person speaking."
+        help="For answers to typed questions, screen questions and quick actions. Live reply suggestions always use the language of the person speaking."
         autoLabel="The language of the conversation"
       />
       <LanguageSelect

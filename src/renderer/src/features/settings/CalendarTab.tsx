@@ -291,7 +291,8 @@ export function CalendarTab({
           {/* Without administrator settings, an unconfigured copy says who sets it up instead of asking for ids. */}
           {!admin && authStatus !== null && !authStatus.configured && (
             <p className="m-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-              Microsoft sign-in is not set up on this copy of Métis yet. Your IT team sets it up.
+              Microsoft sign-in is not set up on this copy of Métis yet. Your IT team sets it up, or turn on Show
+              administrator settings in About to enter the app ids.
             </p>
           )}
 

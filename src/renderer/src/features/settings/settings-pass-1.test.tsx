@@ -9,6 +9,7 @@ import { ratingsPlacement } from './DiagnosticsSection'
 import { IntelligenceTab } from './IntelligenceTab'
 import { PersonalizeModes } from './PersonalizeModes'
 import { searchSettingsTabs } from './settings-tabs'
+import { ADVANCED_OPEN_KEY } from './settings-visibility'
 
 vi.mock('react', async (importOriginal) => {
   const react = await importOriginal<typeof import('react')>()
@@ -217,7 +218,11 @@ describe('dimmed search tabs', () => {
 
 describe('Settings left sidebar rail and focused sections', () => {
   it('renders a vertical sidebar tablist with all 12 sections and supports vertical + horizontal arrow keys', () => {
-    // An Advanced section is open, so the Advanced group lists every section.
+    // With the Advanced group open (as remembered from an earlier visit), the sidebar lists every section.
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => (key === ADVANCED_OPEN_KEY ? '1' : null),
+      setItem: () => undefined
+    })
     const html = renderTab('personalize')
     expect(html).toContain('role="tablist"')
     expect(html).toContain('aria-orientation="vertical"')

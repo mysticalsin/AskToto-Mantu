@@ -59,7 +59,7 @@ whole cards, not one control at a time; the per-control moves and merges stay fo
 - AC-2 (adapted): a search that matches an Advanced section lists it in the sidebar with the group closed, and
   selects it when it is the only match.
 - AC-4 (adapted): with the switch off in a release build, no licence key field, Operator address, Cloudflare id or
-  Microsoft app id field is rendered.
+  Microsoft app id field is rendered, except the Nova-3 ids on Speech & dictation, which Nova needs where it is chosen.
 - AC-5: every old tab id resolves to a section.
 - AC-7: no stored setting changes.
 - AC-8: with no licence, the pass says "Not activated" and Account shows no key field until asked.
