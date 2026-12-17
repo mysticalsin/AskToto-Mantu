@@ -23,6 +23,7 @@ vi.mock('react', async (importOriginal) => {
 
 type Tab =
   | 'personalize'
+  | 'language'
   | 'profile'
   | 'modes'
   | 'ai'
@@ -73,6 +74,7 @@ afterEach(() => vi.unstubAllGlobals())
 
 const TABS: Tab[] = [
   'personalize',
+  'language',
   'profile',
   'modes',
   'ai',
@@ -125,7 +127,7 @@ describe('Settings shell', () => {
   })
 })
 
-describe('Coach section in Modes & Coach', () => {
+describe('Coach section in Live assistance', () => {
   it('holds the live coach card, off until the owner turns it on', () => {
     const html = render('coach')
     expect(html).toMatch(/id="settings-tab-modes"[^>]*aria-selected="true"/)
@@ -187,11 +189,67 @@ describe('Modes', () => {
 })
 
 describe('Language and custom instructions', () => {
-  it('labels two selects instead of explaining them', () => {
-    const html = render('personalize')
-    expect(html).toContain('Live answers')
-    expect(html).toContain('Saved summary')
-    expect(html).toContain('Blank uses the defaults')
+  it('Language names each choice by what Métis writes, and says which language summaries use', () => {
+    const html = render('language')
+    expect(html).toContain('Write answers in')
+    expect(html).toContain('Write meeting summaries in')
+    expect(html).toContain('Summaries are written in the language spoken in the meeting.')
+    expect(render('personalize')).not.toContain('Write answers in')
+  })
+
+  it('custom instructions moved from General to AI Models', () => {
+    expect(render('ai')).toContain('Blank uses the defaults')
+    expect(render('personalize')).not.toContain('Blank uses the defaults')
+  })
+})
+
+describe('Settings focus: a release build shows the basics and hides administrator settings', () => {
+  beforeEach(() => {
+    vi.stubEnv('PROD', true)
+    vi.stubEnv('DEV', false)
+  })
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('opens on Meetings with the Advanced group closed (SETFOCUS AC-1)', () => {
+    const html = render(undefined)
+    expect(html).toMatch(/id="settings-tab-meetings"[^>]*aria-selected="true"/)
+    expect(html).toMatch(/aria-expanded="false"[^>]*data-settings-advanced-toggle|data-settings-advanced-toggle[^>]*aria-expanded="false"/)
+    expect(html).not.toContain('id="settings-tab-ai"')
+    // What Métis records comes first on Meetings.
+    expect(html).toContain('Listen to')
+  })
+
+  it('Account shows the seat status, not a licence key field (SETFOCUS AC-8)', () => {
+    const html = render('profile')
+    expect(html).not.toContain('aria-label="Métis licence key"')
+    expect(html).toContain('I have a licence key')
+    expect(html).not.toContain('About you')
+    expect(html).toContain('Your name and profile')
+  })
+
+  it('Privacy keeps the reporting disclosure but not the Operator address or the second licence card', () => {
+    const html = render('privacy')
+    expect(html).toContain('Organisation reporting')
+    expect(html).not.toContain('Operator URL')
+    expect(html).not.toContain('Open Operator')
+    expect(html).not.toContain('use a licence from IT')
+  })
+
+  it('AI Models shows Company AI, not the Cloudflare ids (SETFOCUS AC-9)', () => {
+    const html = render('ai')
+    expect(html).toContain('Company AI')
+    expect(html).not.toContain('Cloudflare account id')
+    expect(html).not.toContain('Blank uses the defaults')
+    // An instruction already set never becomes invisible.
+    expect(render('ai', { systemPrompt: 'Be brief.' })).toContain('Blank uses the defaults')
+  })
+
+  it('Connections hides local tools and webhooks', () => {
+    expect(render('connections')).not.toContain('Power &amp; integrations')
+  })
+
+  it('About offers the switch that brings them back', () => {
+    expect(render('about')).toContain('Show administrator settings')
   })
 })
 

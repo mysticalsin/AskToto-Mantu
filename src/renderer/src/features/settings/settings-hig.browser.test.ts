@@ -477,8 +477,8 @@ describe('Settings HIG behaviour (C25)', () => {
   })
 
   it('a rejected settings write shows an inline error and no unhandled rejection (Q10, D6-6)', async () => {
-    await mount({ section: 'root', tab: 'personalize', rejectPatch: true, settings: {} })
-    const language = page.getByLabel('Answers and live assist language')
+    await mount({ section: 'root', tab: 'language', rejectPatch: true, settings: {} })
+    const language = page.getByLabel('Write answers in')
     await language.selectOption({ index: 1 }) // `onChange={(e) => patch(...)}`: a call that nobody awaits
     const alert = page.getByRole('alert').filter({ hasText: "couldn't save this change" })
     await alert.waitFor()

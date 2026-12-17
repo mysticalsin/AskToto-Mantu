@@ -18,11 +18,20 @@ const SNAP: IdentitySnapshot = {
 describe('IdentityCard', () => {
   it('names the pass for VoiceOver with member, device, and license state', () => {
     expect(passAriaLabel(SNAP)).toBe(
-      'Métis member pass. Member pending. MacBook Pro. License Personal.'
+      'Métis member pass. Member pending. MacBook Pro. License Not activated.'
     )
     expect(passAriaLabel({ ...SNAP, memberNumber: 1284, memberNumberLabel: '1284' })).toBe(
-      'Métis member pass. Member 1284. MacBook Pro. License Personal.'
+      'Métis member pass. Member 1284. MacBook Pro. License Not activated.'
     )
+  })
+
+  it('SETFOCUS AC-8: says Personal only for an activated personal licence, never as the default', () => {
+    expect(passAriaLabel(SNAP)).not.toContain('Personal')
+    const personal: IdentitySnapshot = {
+      ...SNAP,
+      license: { ...emptyLicenseStatus(), state: 'licensed', edition: 'personal' }
+    }
+    expect(passAriaLabel(personal)).toBe('Métis member pass. Member pending. MacBook Pro. License Personal.')
   })
 
   it('renders identity on the front and the license face on the back', () => {
@@ -33,11 +42,14 @@ describe('IdentityCard', () => {
     expect(html).toContain('Installed 19 Mar 2026')
     expect(html).toContain('Serial')
     expect(html).toContain('License')
-    expect(html).toContain('Personal')
-    expect(html).toContain('Activate your Métis licence below')
+    expect(html).toContain('Not activated')
+    expect(html).not.toContain('Personal')
+    // The key field is no longer below the pass for most people, so the pass does not point at it.
+    expect(html).not.toContain('Activate your Métis licence below')
+    expect(html).toContain('No organisation seat is active on this device.')
     expect(html).not.toContain('Activation is not open yet')
     expect(html).toContain('metis-pass--static')
-    expect(html).toContain('aria-label="Métis member pass. Member pending. MacBook Pro. License Personal."')
+    expect(html).toContain('aria-label="Métis member pass. Member pending. MacBook Pro. License Not activated."')
   })
 
   it('labels an install-id fallback as Install ID, never Serial', () => {
@@ -63,7 +75,7 @@ describe('IdentityCard', () => {
       const html = renderToStaticMarkup(<IdentityCard snapshot={SNAP} managedTier={tier} reducedMotion />)
       expect(html).toContain(`License ${label}.`)
       expect(html).toContain('Managed licence verified')
-      expect(html).not.toContain('License Personal.')
+      expect(html).not.toContain('License Not activated.')
       expect(html).not.toContain('Activation is not open yet')
     }
   })
