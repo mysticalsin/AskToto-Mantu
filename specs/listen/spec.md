@@ -127,6 +127,15 @@ and dictation into other apps.
 - **LISTEN-FR-30**: On ultra-low-end devices the capture worklet MUST skip partial windows, so only the end-of-turn
   chunk is transcribed. Other tiers keep partial captions.
 
+**Live transcript view**
+
+- **LISTEN-FR-31**: The live transcript (Copilot panel and right-edge Reader) MUST show one paragraph per speaker turn:
+  lines join while the speaker and name match, the pause is at most 8 s and the text is at most 360 characters, and
+  a streaming partial MUST appear dimmed at the end of its speaker's paragraph, not as its own bubble. This is display
+  only; the saved transcript is unchanged.
+- **LISTEN-FR-32**: The Copilot transcript MUST follow new text only while scrolled to the end; scrolling up stops it
+  and returning to the end resumes it. Opening the transcript jumps to the latest text.
+
 ## Acceptance criteria
 
 | Id | Given | When | Then | Checked by |
@@ -156,6 +165,9 @@ and dictation into other apps.
 | LISTEN-AC-24 | A Float32 sample | It is converted to PCM16 | It is rounded to nearest and clamped | test `src/renderer/src/lib/pcm-format.test.ts`, `src/renderer/src/lib/whisper-worklet-src.test.ts` |
 | LISTEN-AC-25 | Ultra-low-end device, meeting running | The capture worklet fills windows | No partial window is posted; the final audio is delivered whole | test `src/renderer/src/lib/whisper-worklet-src.test.ts` |
 | LISTEN-AC-26 | Any other tier | The capture worklet fills windows | Partial windows are posted as before | test `src/renderer/src/lib/whisper-worklet-src.test.ts` |
+| LISTEN-AC-27 | Same speaker finishes three lines within 8 s, then a partial starts | The live transcript renders | One paragraph with the three lines joined by spaces and the partial dimmed at its end; a speaker or name change, a pause over 8 s or text over 360 characters starts a new paragraph | test `src/renderer/src/lib/transcript-paragraphs.test.ts`, `src/renderer/src/components/right-edge/RightEdgeReader.paragraphs.test.tsx` |
+| LISTEN-AC-28 | A line is added to an existing paragraph | The Copilot transcript re-renders | The paragraph keeps one row and its key; unchanged paragraphs keep their props | test `src/renderer/src/components/SpeakerNameChoices.memo.test.tsx` |
+| LISTEN-AC-29 | The Copilot transcript is scrolled more than 24 px above the end | New text arrives | The scroll position is left alone; within 24 px of the end it follows | test `src/renderer/src/lib/transcript-paragraphs.test.ts` (end check) |
 
 ## Out of scope
 

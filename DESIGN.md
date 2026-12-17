@@ -284,6 +284,15 @@ Artifacts and remembered preferences are brain notes. There is no separate Home 
 - **Honesty.** A saved conversation is copied into History and the sealed copy is kept. A file that cannot
   be read is left in place. Empty asks are still listed.
 
+## Live transcript
+
+The live transcript shows in the Copilot panel and in the right-edge Reader, and both read the same way.
+
+- **One paragraph per speaker turn.** Lines from the same speaker (and the same name) join into one bubble while the pause between them is at most 8 s and the joined text stays at most 360 characters. A new speaker, a longer pause or a full paragraph starts a new bubble. Continuation pieces are lowercase with no final period by design, so they read as one sentence when joined with a space.
+- **In-progress text stays inline.** A partial or the "…" placeholder is dimmed at the end of its speaker's paragraph instead of appearing as a separate bubble, so the screen does not jump when the final replaces it. A paragraph with nothing committed yet keeps the dimmed bubble.
+- **Follow only at the end.** The Copilot panel scrolls to the newest text only while it is already at the end. Scrolling up stops the follow; scrolling back to the bottom resumes it. Opening the transcript jumps to the latest text. The Reader keeps its own "Jump to live".
+- **Display only.** Grouping never changes the saved transcript or the lines the meeting keeps.
+
 ## Live coach
 
 Short private cues while the user records a call. The engine is pure and reads the transcript lines the overlay already holds; `src/shared/live-coach/copy.ts` is the single source of every string below.
