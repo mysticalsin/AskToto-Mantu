@@ -213,7 +213,9 @@ describe('Settings focus: a release build shows the basics and hides administrat
   it('opens on Meetings with the Advanced group closed (SETFOCUS AC-1)', () => {
     const html = render(undefined)
     expect(html).toMatch(/id="settings-tab-meetings"[^>]*aria-selected="true"/)
-    expect(html).toMatch(/aria-expanded="false"[^>]*data-settings-advanced-toggle|data-settings-advanced-toggle[^>]*aria-expanded="false"/)
+    expect(html).toMatch(
+      /aria-expanded="false"[^>]*data-settings-advanced-toggle|data-settings-advanced-toggle[^>]*aria-expanded="false"/
+    )
     expect(html).not.toContain('id="settings-tab-ai"')
     // What Métis records comes first on Meetings.
     expect(html).toContain('Listen to')

@@ -28,7 +28,9 @@ describe('Settings focus: sidebar with Basics and a collapsed Advanced group', (
     for (const id of ['personalize', 'modes', 'ai', 'audio', 'connections', 'intelligence', 'shortcuts', 'about']) {
       expect(html, id).not.toContain(`id="settings-tab-${id}"`)
     }
-    expect(html).toMatch(/data-settings-advanced-toggle[^>]*aria-expanded="false"|aria-expanded="false"[^>]*data-settings-advanced-toggle/)
+    expect(html).toMatch(
+      /data-settings-advanced-toggle[^>]*aria-expanded="false"|aria-expanded="false"[^>]*data-settings-advanced-toggle/
+    )
     expect(html).toContain('Advanced')
   })
 
@@ -37,7 +39,9 @@ describe('Settings focus: sidebar with Basics and a collapsed Advanced group', (
     for (const id of ['personalize', 'modes', 'ai', 'audio', 'connections', 'intelligence', 'shortcuts', 'about']) {
       expect(html, id).toContain(`id="settings-tab-${id}"`)
     }
-    expect(html).toMatch(/data-settings-advanced-toggle[^>]*aria-expanded="true"|aria-expanded="true"[^>]*data-settings-advanced-toggle/)
+    expect(html).toMatch(
+      /data-settings-advanced-toggle[^>]*aria-expanded="true"|aria-expanded="true"[^>]*data-settings-advanced-toggle/
+    )
   })
 
   it('keeps the open Advanced section listed and selected while the group is closed', () => {

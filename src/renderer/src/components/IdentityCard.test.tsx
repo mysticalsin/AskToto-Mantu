@@ -17,9 +17,7 @@ const SNAP: IdentitySnapshot = {
 
 describe('IdentityCard', () => {
   it('names the pass for VoiceOver with member, device, and license state', () => {
-    expect(passAriaLabel(SNAP)).toBe(
-      'Métis member pass. Member pending. MacBook Pro. License Not activated.'
-    )
+    expect(passAriaLabel(SNAP)).toBe('Métis member pass. Member pending. MacBook Pro. License Not activated.')
     expect(passAriaLabel({ ...SNAP, memberNumber: 1284, memberNumberLabel: '1284' })).toBe(
       'Métis member pass. Member 1284. MacBook Pro. License Not activated.'
     )
@@ -54,10 +52,7 @@ describe('IdentityCard', () => {
 
   it('labels an install-id fallback as Install ID, never Serial', () => {
     const html = renderToStaticMarkup(
-      <IdentityCard
-        snapshot={{ ...SNAP, serialKind: 'install', serialDisplay: '···7890' }}
-        reducedMotion
-      />
+      <IdentityCard snapshot={{ ...SNAP, serialKind: 'install', serialDisplay: '···7890' }} reducedMotion />
     )
     expect(html).toContain('Install ID')
     expect(html).not.toMatch(/>Serial</)
@@ -71,7 +66,10 @@ describe('IdentityCard', () => {
   })
 
   it('MQA-304 — shows a verified managed licence instead of the legacy Personal state', () => {
-    for (const [tier, label] of [['metis', 'Métis'], ['metis-light', 'Métis Light']] as const) {
+    for (const [tier, label] of [
+      ['metis', 'Métis'],
+      ['metis-light', 'Métis Light']
+    ] as const) {
       const html = renderToStaticMarkup(<IdentityCard snapshot={SNAP} managedTier={tier} reducedMotion />)
       expect(html).toContain(`License ${label}.`)
       expect(html).toContain('Managed licence verified')

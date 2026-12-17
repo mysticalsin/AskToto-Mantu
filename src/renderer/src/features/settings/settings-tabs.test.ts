@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_SETTINGS_TAB, TABS, resolveSettingsTab, searchSettingsTabs, visibleSettingsTabs } from './settings-tabs'
+import {
+  DEFAULT_SETTINGS_TAB,
+  TABS,
+  resolveSettingsTab,
+  searchSettingsTabs,
+  visibleSettingsTabs
+} from './settings-tabs'
 
 describe('Settings tabs', () => {
   it('puts the basics first, then the Advanced group, in order (SETFOCUS AC-1)', () => {
@@ -99,7 +105,15 @@ describe('Settings tabs', () => {
   })
 
   it('coach and mode search terms land on Live assistance', () => {
-    for (const term of ['coach', 'live tips', 'right edge', 'talk share', 'modes', 'company intel', 'live assistance']) {
+    for (const term of [
+      'coach',
+      'live tips',
+      'right edge',
+      'talk share',
+      'modes',
+      'company intel',
+      'live assistance'
+    ]) {
       expect(
         searchSettingsTabs(term).map((t) => t.id),
         term
