@@ -41,12 +41,20 @@ const readyEnvelope = () =>
 
 function setup(
   gather: (prompt: string, signal?: AbortSignal) => Promise<Gathered>,
-  extra: { ready?: boolean; recall?: () => Promise<never> } = {}
+  extra: { ready?: boolean; recall?: () => Promise<never>; mode?: string } = {}
 ) {
-  const req: { id: string; prompt: string; transcript: string; brainContext?: string; researchContext?: string } = {
+  const req: {
+    id: string
+    mode?: string
+    prompt: string
+    transcript: string
+    brainContext?: string
+    researchContext?: string
+  } = {
     id: 'turn-cli-wait-1',
     prompt: 'Find the synthetic roadmap',
-    transcript: ''
+    transcript: '',
+    ...(extra.mode ? { mode: extra.mode } : {})
   }
   const applied: Array<ContextManifestEntry[]> = []
   const onError = vi.fn()
@@ -114,7 +122,7 @@ describe('brain context dispatch with a wait cap', () => {
         .mockImplementationOnce(() => new Promise<boolean>((resolve) => setTimeout(() => resolve(true), ms)))
 
     it('keeps a found slice when the lookup used the whole 200 ms and the re-proof lands within 50 ms', async () => {
-      const t = setup(async () => ({ blocks: [], sources: [] }), { ready: true })
+      const t = setup(async () => ({ blocks: [], sources: [] }), { ready: true, mode: 'suggest' })
       const hold = t.brain.hold()
       await vi.advanceTimersByTimeAsync(SUGGEST_CAP + 20)
       hold.release()
@@ -127,7 +135,7 @@ describe('brain context dispatch with a wait cap', () => {
     })
 
     it('drops the slice, for good, when the re-proof is slower than the 50 ms floor', async () => {
-      const t = setup(async () => ({ blocks: [], sources: [] }), { ready: true })
+      const t = setup(async () => ({ blocks: [], sources: [] }), { ready: true, mode: 'suggest' })
       const hold = t.brain.hold()
       await vi.advanceTimersByTimeAsync(SUGGEST_CAP + 20)
       hold.release()
@@ -144,7 +152,7 @@ describe('brain context dispatch with a wait cap', () => {
     })
 
     it('bounds a provider-retry re-proof of a live suggestion by the same floor', async () => {
-      const t = setup(async () => ({ blocks: [], sources: [] }), { ready: true })
+      const t = setup(async () => ({ blocks: [], sources: [] }), { ready: true, mode: 'suggest' })
       reproof(500)
       let settled = false
       void Promise.resolve(t.brain.refresh()).then(() => (settled = true))
