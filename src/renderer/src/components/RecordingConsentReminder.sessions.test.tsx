@@ -1,6 +1,6 @@
 import { act, createElement, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RecordingConsentReminder } from './RecordingConsentReminder'
 
 class MiniNode {
@@ -441,5 +441,85 @@ describe('recording consent across two capture sessions', () => {
     expect(host.textContent).toContain('Recording')
     expect(host.textContent).not.toContain('Métis is listening')
     expect(doc.activeElement?.getAttribute('aria-label')).toBe('Recording')
+  })
+
+  it('hides the required indicator after 3 s, marks it seen once, and never re-arms on a new lastReminderAt', async () => {
+    vi.useFakeTimers()
+    try {
+      const doc = installDocument()
+      const host = doc.createElement('div')
+      doc.body.appendChild(host)
+      root = createRoot(host as unknown as Element)
+      let seen = 0
+      const ui = (lastReminderAt: number): ReturnType<typeof createElement> =>
+        createElement(RecordingConsentReminder, {
+          listening: true,
+          requested: false,
+          requireIndicator: true,
+          lastReminderAt,
+          ...handlers,
+          onReminderSeen: () => {
+            seen += 1
+          }
+        })
+      await act(async () => {
+        root?.render(ui(0))
+      })
+      expect(host.textContent).toContain('Métis is listening')
+      expect(seen).toBe(0)
+      await act(async () => {
+        vi.advanceTimersByTime(2999)
+      })
+      expect(host.textContent).toContain('Métis is listening')
+      expect(seen).toBe(0)
+      await act(async () => {
+        vi.advanceTimersByTime(1)
+      })
+      expect(host.textContent).not.toContain('Métis is listening')
+      expect(seen).toBe(1)
+      await act(async () => {
+        root?.render(ui(Date.now()))
+      })
+      await act(async () => {
+        vi.advanceTimersByTime(10_000)
+      })
+      expect(host.textContent).not.toContain('Métis is listening')
+      expect(seen).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps the pre-capture consent banner until the user answers, however long it waits', async () => {
+    vi.useFakeTimers()
+    try {
+      const doc = installDocument()
+      const host = doc.createElement('div')
+      doc.body.appendChild(host)
+      root = createRoot(host as unknown as Element)
+      let seen = 0
+      await act(async () => {
+        root?.render(
+          createElement(RecordingConsentReminder, {
+            listening: false,
+            requested: true,
+            requireIndicator: true,
+            lastReminderAt: 0,
+            ...handlers,
+            onReminderSeen: () => {
+              seen += 1
+            }
+          })
+        )
+      })
+      await act(async () => {
+        vi.advanceTimersByTime(10_000)
+      })
+      expect(host.textContent).toContain('Consent before recording')
+      expect(host.query('Cancel')).toBeTruthy()
+      expect(seen).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

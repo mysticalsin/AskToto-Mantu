@@ -25,13 +25,7 @@ describe('persona-vibe', () => {
   })
 
   it('keeps five cards, the Cold call label, and folds retired ids', () => {
-    expect(ONBOARDING_PERSONAS.map((p) => p.id)).toEqual([
-      'general',
-      'meeting',
-      'sales',
-      'cold-call',
-      'interview'
-    ])
+    expect(ONBOARDING_PERSONAS.map((p) => p.id)).toEqual(['general', 'meeting', 'sales', 'cold-call', 'interview'])
     expect(personaVibe('cold-call').label).toBe('Cold call')
     expect(personaVibe('recruiting')).toMatchObject({ id: 'interview', label: 'Interview' })
     expect(personaVibe('negotiation')).toMatchObject({ id: 'sales', label: 'Sales' })
@@ -57,8 +51,8 @@ describe('persona-vibe', () => {
     expect(interview.toLowerCase()).toContain('challenge')
     expect(interview.toLowerCase()).toContain('first person')
 
-    expect(DEFAULT_MODE_PROMPTS.general.toLowerCase()).toContain('always-on copilot')
-    expect(DEFAULT_MODE_PROMPTS.general.toLowerCase()).toContain('resolve the issue')
+    expect(DEFAULT_MODE_PROMPTS.general.toLowerCase()).toContain('live copilot')
+    expect(DEFAULT_MODE_PROMPTS.general.toLowerCase()).toContain('fix a problem')
     expect(DEFAULT_MODE_PROMPTS.meeting.toLowerCase()).toContain('decisions')
     expect(DEFAULT_MODE_PROMPTS.meeting.toLowerCase()).toContain('audience')
     expect(DEFAULT_MODE_PROMPTS['cold-call'].toLowerCase()).toContain('objection')

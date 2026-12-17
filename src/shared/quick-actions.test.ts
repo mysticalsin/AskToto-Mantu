@@ -5,6 +5,7 @@ import {
   buildWhatNextPrompt,
   chooseQuickActionRoute,
   dustAgentUnavailableMessage,
+  FACT_CHECK_SCREEN_PROMPT,
   isSetupPrompt,
   quickActionUnavailableMessage,
   spotlightRefUnavailableMessage,
@@ -73,6 +74,15 @@ describe('quick action request planning', () => {
     expect(prompt).toContain('VERDICT: <TRUE|FALSE|MISLEADING|UNVERIFIABLE>')
     expect(prompt).toContain('Claim: "Revenue grew 30%"')
     expect(prompt).not.toContain('undefined')
+  })
+
+  it('ASK-AC-27: fact-check prompts keep any past-meeting citation inside one short bullet and say it is not proof alone', () => {
+    for (const prompt of [buildFactCheckClaimPrompt('Revenue grew 30%'), FACT_CHECK_SCREEN_PROMPT]) {
+      expect(prompt).toContain('KNOWLEDGE FROM YOUR PAST MEETINGS')
+      expect(prompt).toContain('one bullet (15 words max)')
+      expect(prompt).toContain('not proof unless quoted')
+      expect(prompt.indexOf('VERDICT:')).toBeLessThan(prompt.indexOf('KNOWLEDGE FROM'))
+    }
   })
 
   it('does not pretend whitespace transcript is usable context', () => {
