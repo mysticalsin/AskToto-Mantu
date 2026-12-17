@@ -4,7 +4,6 @@ import { confirmAction, type NavigationGuardService } from '../../lib/navigation
 import { isWindows } from '../../lib/keys'
 import { ShowOnDisplay } from './ShowOnDisplay'
 import {
-  AlignLeft,
   Camera,
   Eye,
   FileSearch,
@@ -34,14 +33,13 @@ import type { QuickKind } from '../../components/QuickActions'
 import { MetisMark } from '../../components/MetisMark'
 import { Section, TabIconContext } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
-import { LazyTextarea } from '../../ui/LazyText'
 import { ManagedChip } from '../../ui/ManagedChip'
-import { ctl } from '../../ui/ctl'
 import { ReplayHint, SaveErrorLine } from './SettingsNotices'
 import { SettingsReportHeaderButton } from './SettingsReportModal'
 import { SettingsSidebar } from './SettingsSidebar'
 import { LanguageSettings } from './LanguageSettings'
 import { AdminSettingsToggle } from './AdminSettingsToggle'
+import { CustomInstructionsSection } from './CustomInstructionsSection'
 import {
   ADVANCED_OPEN_KEY,
   AdminSettingsContext,
@@ -547,19 +545,7 @@ export function Settings({
                           refresh={refreshSettings}
                           onSignOut={onLogout}
                         />
-                        {(showAdmin || settings.systemPrompt.trim() !== '') && (
-                          <Section title="Custom instructions" icon={AlignLeft}>
-                            <LazyTextarea
-                              value={settings.systemPrompt}
-                              onCommit={(v) => reportedPatch({ systemPrompt: v })}
-                              disabled={settings.managedKeys.includes('systemPrompt')}
-                              rows={3}
-                              spellCheck={false}
-                              placeholder="Blank uses the defaults"
-                              className={'w-full resize-y ' + ctl}
-                            />
-                          </Section>
-                        )}
+                        <CustomInstructionsSection settings={settings} patch={reportedPatch} />
                       </div>
                     )}
 

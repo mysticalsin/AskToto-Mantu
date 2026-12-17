@@ -31,8 +31,9 @@ whole cards, not one control at a time; the per-control moves and merges stay fo
   where they are.
 - **Summaries section deferred.** The meeting type and the transcript-in-review switch stay where they are in this
   pull request; the Language section shows which language summaries use.
-- **Custom instructions** move from General to AI Models and are administrator-only unless one is already set, so
-  an existing instruction never becomes invisible.
+- **Custom instructions** move from General to AI Models and are administrator-only unless one is already set (text
+  other than blank or the built-in default, as `hasCustomInstructions` decides), so an existing instruction never
+  becomes invisible.
 - **Advanced lists, it does not open.** With the group collapsed, the open section and search matches from it are
   still listed, so the group keeps the state the person chose and nothing selected disappears.
 - **Shortcut toast copy.** Renaming General to Appearance broke the toast's "General → Keyboard shortcuts". Its

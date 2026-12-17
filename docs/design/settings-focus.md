@@ -40,7 +40,7 @@ choices, and the language choices were split across two sections.
 | `profile` | Account | Member pass, Métis seat in one sentence with "I have a licence key", Microsoft account, "Your name and profile" |
 | `personalize` | Appearance | Appearance, then "Sounds & effects" (`AudioTab part="effects"`) |
 | `modes` | Live assistance | Modes and Coach (label only) |
-| `ai` | AI Models | Providers, then "Company AI" (`CompanyAiSection.tsx`), Custom instructions when administrator settings are on or one is set |
+| `ai` | AI Models | Providers, then "Company AI" (`CompanyAiSection.tsx`), Custom instructions (`CustomInstructionsSection.tsx`) when administrator settings are on or one is set |
 | `audio` | Speech & dictation | Speech engine, dictation, voice insights, vocabulary (`AudioTab part="engine"`) |
 | `connections`, `intelligence`, `shortcuts` | unchanged | "Power & integrations" needs administrator settings |
 | `about` | About | About, then "Administrator settings" with one switch |
@@ -53,7 +53,7 @@ One switch, "Show administrator settings" (About, `AdminSettingsToggle.tsx`), st
 content. With it off, these are hidden: the licence key field, the second licence card under Privacy, the Operator
 address, legacy secret and "Open Operator", the Cloudflare gateway card with its account and gateway ids, the
 Microsoft app ids ("Change IDs" and the Entra form, replaced by one line when sign-in is not set up), "Power &
-integrations", and an empty Custom instructions field.
+integrations", and Custom instructions while they are blank or the built-in default.
 
 The Nova-3 card under Speech & dictation keeps its own account id and gateway id fields for everyone, because Nova
 cloud speech needs them where the engine is chosen; that section is already under Advanced.

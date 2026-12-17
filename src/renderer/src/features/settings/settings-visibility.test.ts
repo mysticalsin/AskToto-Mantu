@@ -1,8 +1,10 @@
+import { DEFAULT_SETTINGS } from '@shared/ipc'
 import { describe, expect, it } from 'vitest'
 import {
   ADVANCED_OPEN_KEY,
   SHOW_ADMIN_SETTINGS_KEY,
   adminSettingsVisible,
+  hasCustomInstructions,
   readSettingsFlag,
   writeSettingsFlag
 } from './settings-visibility'
@@ -65,5 +67,19 @@ describe('Settings focus: per-device flags', () => {
     }
     expect(readSettingsFlag(ADVANCED_OPEN_KEY, throwing)).toBe(false)
     expect(() => writeSettingsFlag(ADVANCED_OPEN_KEY, true, throwing)).not.toThrow()
+  })
+})
+
+describe('Settings focus: Custom instructions count as set only when they differ from the built-in default', () => {
+  it('treats blank and the shipped default as not set, so a release build hides the field (SETFOCUS AC-9)', () => {
+    expect(hasCustomInstructions('')).toBe(false)
+    expect(hasCustomInstructions('   ')).toBe(false)
+    expect(hasCustomInstructions(DEFAULT_SETTINGS.systemPrompt)).toBe(false)
+    expect(hasCustomInstructions(`  ${DEFAULT_SETTINGS.systemPrompt}\n`)).toBe(false)
+  })
+
+  it('treats any other text as set, so an existing instruction never becomes invisible', () => {
+    expect(hasCustomInstructions('Be brief.')).toBe(true)
+    expect(hasCustomInstructions(`${DEFAULT_SETTINGS.systemPrompt} Answer in French.`)).toBe(true)
   })
 })

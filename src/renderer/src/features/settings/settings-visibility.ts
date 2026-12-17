@@ -5,6 +5,7 @@
  * hidden until the person switches them on in About, or the app runs from source. Two per-device flags live in this
  * renderer's localStorage, like the last viewed pane: every read and write tolerates storage being unavailable.
  */
+import { DEFAULT_SETTINGS } from '@shared/ipc'
 import { createContext, useContext } from 'react'
 
 export const SHOW_ADMIN_SETTINGS_KEY = 'metis.settings.showAdmin'
@@ -35,6 +36,15 @@ export function writeSettingsFlag(key: string, on: boolean, storage: FlagStorage
   } catch {
     // Storage full or blocked: the next open uses the default.
   }
+}
+
+/**
+ * True when someone wrote their own Custom instructions. Blank and the shipped default both mean "use the defaults",
+ * the same rule the answer cache uses (`answer-cache-ask.ts`), so a release build hides the field until one is set.
+ */
+export function hasCustomInstructions(systemPrompt: string): boolean {
+  const own = systemPrompt.trim()
+  return own !== '' && own !== DEFAULT_SETTINGS.systemPrompt.trim()
 }
 
 /** Administrator settings show in development builds, or once the person switches them on. */
