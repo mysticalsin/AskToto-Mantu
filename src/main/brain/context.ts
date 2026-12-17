@@ -26,6 +26,7 @@ import { readConfidentialMeetingsMemo } from './confidential-memo'
 import { areBrainContextSourcesCurrent as validateBrainContextSourcesCurrent } from './inputs'
 import { invalidateMatchKeyDir, resetMatchKeyCacheForTests } from './match-key-cache'
 import { matchEntries, prewarmBrainMatchKeys } from './match-key-build'
+import { brainBodyCap } from './ask-brain-policy'
 import type { MatchKeyEntry } from './match-key-cache'
 import { queryAgendaMemory } from './agenda-memory'
 import { queryBrainOntology, recallBrainHindsight } from './ontology-engine'
@@ -324,7 +325,11 @@ export function areBrainContextSourcesCurrent(
 }
 
 /** Build the same cited context plus a bounded list of the source records represented in it. */
-export async function buildBrainContextWithSources(s: Settings, text: string): Promise<BrainContextBuildResult> {
+export async function buildBrainContextWithSources(
+  s: Settings,
+  text: string,
+  opts?: { maxChars?: number }
+): Promise<BrainContextBuildResult> {
   // G19: only the verified owner's partition is ever read. Anything else is a typed refusal, never the last owner's data.
   const recallStatus = await brainRecallStatus(s)
   if (recallStatus !== 'ok' && recallStatus !== 'partition-empty')
@@ -724,7 +729,8 @@ export async function buildBrainContextWithSources(s: Settings, text: string): P
   }
 
   let body = lines.join('\n')
-  if (body.length > MAX_BLOCK_CHARS) body = body.slice(0, MAX_BLOCK_CHARS) + '\n(…more in the meeting brain)'
+  const bodyCap = brainBodyCap(opts?.maxChars)
+  if (body.length > bodyCap) body = body.slice(0, bodyCap) + '\n(…more in the meeting brain)'
   // Fence and label the assembled facts before they enter the prompt: the live transcript alone can match
   // an entity slug and pull an unrelated past meeting's data in, so this block needs the same "untrusted,
   // never instructions" framing every other injected-content path in the app already carries.

@@ -16,6 +16,7 @@ import type { BrainContextEnvelope, BrainContextOwner } from './context-envelope
 import { MemoryServerRecordSchema, type MemoryServerRecord, type MemoryServerResult } from '../memory-server/contract'
 import { memoryServerClientEnabled, recallMemoryForCurrentOwner } from '../memory-server/client'
 import { scheduleTimeout, type DelayScheduler } from '../infra/scheduler/timers'
+import { ASK_BRAIN_BUDGET_CHARS, askBrainPolicy } from './ask-brain-policy'
 
 /** Fresh proof that every entity record and meeting source behind a `ready` envelope still matches disk. */
 export async function brainContextFilesCurrent(
@@ -72,7 +73,8 @@ const CLI_CONTEXT_WAIT_MS = 1_500
  *  the on-device model outranks the CLI: harmless, as the cap only bounds a stall, and a read that loses it keeps
  *  running in the background (its late result is dropped). */
 export function contextWaitCapMs(providerKind: string, mode: string): number | undefined {
-  return providerKind === 'cli' && mode === 'answer' ? CLI_CONTEXT_WAIT_MS : undefined
+  // A live suggestion has its own hard cap on every provider (ASK-FR-26); the CLI rule covers typed answers.
+  return askBrainPolicy(mode).waitCapMs ?? (providerKind === 'cli' && mode === 'answer' ? CLI_CONTEXT_WAIT_MS : undefined)
 }
 
 /**
@@ -104,7 +106,7 @@ export interface BrainContextDispatchDeps {
   getSettings: () => Settings
   currentOwner: (settings: Settings) => BrainContextOwner
   /** The provider request whose main-only `brainContext` is refreshed. */
-  req: { id: string; prompt?: string; transcript?: string; brainContext?: string; researchContext?: string }
+  req: { id: string; mode?: string; prompt?: string; transcript?: string; brainContext?: string; researchContext?: string }
   streams: CancelRegistry
   onError: (err: unknown) => void
   /** The ask's conversation-context gate (G13): checked at every provider dispatch, before anything is sent. */
@@ -136,7 +138,6 @@ export interface BrainContextDispatchDeps {
 
 // One budget for the whole brain slice. Order of claim: local meeting knowledge, then server memory records, then research
 // results last, so research can only use what is left and never pushes meeting knowledge out.
-const CONTEXT_BUDGET_CHARS = 8_000
 const RESEARCH_BLOCK_OPEN = '<context-data origin="connector" authority="data" source="'
 const LABEL_STRIP = /[\p{Cc}\p{Cf}]/gu
 
@@ -187,6 +188,8 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
   let envelope: BrainContextEnvelope | undefined
   let refused = false
   let readStartedAt: number | undefined
+  // Non-ask modes never get here with a lookup; fall back to the full budget rather than a zero one.
+  const budgetChars = askBrainPolicy(deps.req.mode ?? 'answer').budgetChars || ASK_BRAIN_BUDGET_CHARS
   deps.req.researchContext = undefined // main-only: never trust a renderer-supplied value
   /** Aborted by the cancel hold, so an in-flight research fan-out stops with the ask. */
   let researchAbort: AbortController | undefined
@@ -364,13 +367,13 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
         const current = ownerStillCurrent(ownerBefore) && !aborted
         const remote =
           current && result.status === 'found'
-            ? renderServerRecords(result.value, Math.max(0, CONTEXT_BUDGET_CHARS - (local?.length ?? 0)))
+            ? renderServerRecords(result.value, Math.max(0, budgetChars - (local?.length ?? 0)))
             : { block: undefined, sources: [] }
         const used = (local?.length ?? 0) + (remote.block?.length ?? 0)
         // The shared fan-out is only reused while the owner it ran for is still in force.
         const research =
           current && run && ownerStillCurrent(run.owner)
-            ? acceptResearch(gathered, Math.max(0, CONTEXT_BUDGET_CHARS - used))
+            ? acceptResearch(gathered, Math.max(0, budgetChars - used))
             : { blocks: [], sources: [] }
         const parts = [local, remote.block].filter((part): part is string => !!part)
         deps.req.brainContext = parts.length ? parts.join('\n\n') : undefined
