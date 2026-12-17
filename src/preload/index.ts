@@ -8,7 +8,11 @@ import { createStartDenialTracker, type MeetingStartDenial } from './meeting-sta
 import { BRAIN_CONNECTOR_IPC } from '../shared/brain-connectors'
 import { PERMISSION_HELPER_IPC, type HelperKind } from '../shared/permission-helper'
 import { OVERLAY_ASK_TYPING } from '../shared/overlay-ask-typing'
-import { ONBOARDING_WINDOW_STATE_IPC, ONBOARDING_WINDOW_TOGGLE_IPC, type OnboardingWindowState } from '../shared/onboarding-window'
+import {
+  ONBOARDING_WINDOW_STATE_IPC,
+  ONBOARDING_WINDOW_TOGGLE_IPC,
+  type OnboardingWindowState
+} from '../shared/onboarding-window'
 import type { CloudSttStartResult } from '../shared/cloud-stt-start'
 import { OWNER_SESSION_IPC, type OwnerSessionStatus } from '../shared/contracts/owner-session'
 import {
@@ -318,7 +322,8 @@ const api = {
   }> => ipcRenderer.invoke(IPC.brainIntelligencePass),
   brainOpenDashboard: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke(IPC.brainOpenDashboard),
   // MI-2.5 Fix F: `error` is set (queued: 0) when a purge failure aborts the rebuild before it starts.
-  brainRebuildAll: (opts?: { preserveUnreadable?: boolean }): Promise<{ queued: number; error?: string }> => ipcRenderer.invoke(IPC.brainRebuildAll, opts),
+  brainRebuildAll: (opts?: { preserveUnreadable?: boolean }): Promise<{ queued: number; error?: string }> =>
+    ipcRenderer.invoke(IPC.brainRebuildAll, opts),
   // MI-2.5 review round 3: user-invoked recovery from a durable correction-journal corruption lock —
   // clears the sentinel so corrections resume (the quarantined copy is left for inspection). `cleared`
   // is false when there was no lock to clear.
@@ -335,17 +340,25 @@ const api = {
   teamsPullTranscripts: (days?: number): Promise<import('@shared/ipc').TeamsTranscriptPullResult> =>
     ipcRenderer.invoke(IPC.teamsPullTranscripts, days),
   onExternalPreBrief: (cb: (payload: ExternalPreBriefPayload) => void): Unsub => sub(IPC.externalPreBrief, cb),
-  onMeetingRecordPrompt: (cb: (payload: import('@shared/meeting-record-prompt').MeetingRecordPromptPayload) => void): Unsub => sub(IPC.meetingRecordPrompt, cb),
+  onMeetingRecordPrompt: (
+    cb: (payload: import('@shared/meeting-record-prompt').MeetingRecordPromptPayload) => void
+  ): Unsub => sub(IPC.meetingRecordPrompt, cb),
   parakeetStatus: (): Promise<{ ready: boolean; addonError: string | null }> => ipcRenderer.invoke(IPC.parakeetStatus),
   parakeetEnsure: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke(IPC.parakeetEnsure),
   parakeetFeed: (
     samples: Float32Array,
     speaker: string,
-    startedAt?: number, partial?: boolean, language?: string
+    startedAt?: number,
+    partial?: boolean,
+    language?: string
   ): Promise<string | { text: string; name?: string; echo?: boolean; separation?: 'warming' | 'unavailable' }> =>
     ipcRenderer
       .invoke(IPC.parakeetFeed, {
-        samples, speaker, startedAt, ...(partial ? { partial: true } : {}), ...(language ? { language } : {})
+        samples,
+        speaker,
+        startedAt,
+        ...(partial ? { partial: true } : {}),
+        ...(language ? { language } : {})
       })
       .then(retainFeedSpeakerLabel),
   onParakeetProgress: (cb: (pct: number) => void): (() => void) => {
@@ -356,10 +369,18 @@ const api = {
   appleSpeechFeed: (
     samples: Float32Array,
     speaker: string,
-    startedAt?: number, partial?: boolean, language?: string
+    startedAt?: number,
+    partial?: boolean,
+    language?: string
   ): Promise<string | { text: string; name?: string; echo?: boolean; separation?: 'warming' | 'unavailable' }> =>
     ipcRenderer
-      .invoke(IPC.appleSpeechFeed, { samples, speaker, startedAt, ...(partial ? { partial: true } : {}), ...(language ? { language } : {}) })
+      .invoke(IPC.appleSpeechFeed, {
+        samples,
+        speaker,
+        startedAt,
+        ...(partial ? { partial: true } : {}),
+        ...(language ? { language } : {})
+      })
       .then(retainFeedSpeakerLabel),
   // Cloud STT live WS (main-side Nova-3). Credentials never enter the renderer.
   cloudSttStart: (opts: {
@@ -640,8 +661,14 @@ const api = {
   // MQA-247: the high-accuracy transcription model, fetched on demand rather than shipped (1.61 GB would
   // put the installer over GitHub's 2 GiB per-asset limit). Paths never cross this boundary — the renderer
   // gets readiness, a status word, a fraction, and the byte count it must show before asking for consent.
-  asrModelState: (): Promise<{ status: string; progress: number; error?: string; ready: boolean; bytes: number; available?: boolean }> =>
-    ipcRenderer.invoke(IPC.asrModelState),
+  asrModelState: (): Promise<{
+    status: string
+    progress: number
+    error?: string
+    ready: boolean
+    bytes: number
+    available?: boolean
+  }> => ipcRenderer.invoke(IPC.asrModelState),
   asrModelFetch: (): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.asrModelFetch),
   asrModelRemove: (): Promise<{ ok: boolean }> => ipcRenderer.invoke(IPC.asrModelRemove),
   // Fire-and-forget KV-cache warm (PLAN.md §4.4). With no text, main warms from its own live transcript ledger.
@@ -725,12 +752,20 @@ const api = {
   mcpDisconnect: (payload: McpDisconnectPayload): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke(IPC.mcpDisconnect, payload),
   mcpPush: (payload: McpPushPayload): Promise<McpPushResult> => ipcRenderer.invoke(IPC.mcpPush, payload),
-  brainOdooConnect: (
-    payload: { baseUrl: string; database: string; login: string; apiKey: string }
-  ): Promise<McpConnectResult> => ipcRenderer.invoke(BRAIN_CONNECTOR_IPC.odooConnect, payload),
+  brainOdooConnect: (payload: {
+    baseUrl: string
+    database: string
+    login: string
+    apiKey: string
+  }): Promise<McpConnectResult> => ipcRenderer.invoke(BRAIN_CONNECTOR_IPC.odooConnect, payload),
   brainCustomConnect: (payload: {
-    label: string; endpointUrl: string; apiKey: string; authHeaderName: string
-    commandArgv: string[]; commandConfirmed: boolean; connectionId?: string
+    label: string
+    endpointUrl: string
+    apiKey: string
+    authHeaderName: string
+    commandArgv: string[]
+    commandConfirmed: boolean
+    connectionId?: string
   }): Promise<McpConnectResult & { connections?: import('@shared/mcp-connections').McpConnection[] }> =>
     ipcRenderer.invoke(BRAIN_CONNECTOR_IPC.customConnect, payload),
   timeSavedRead: (): Promise<{

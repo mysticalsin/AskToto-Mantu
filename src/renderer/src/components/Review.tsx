@@ -1,8 +1,23 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { SIGN_IN_TO_ENABLE } from '@shared/sso-onboarding'
 import {
-  Copy, Check, ListTree, FolderOpen, RotateCcw, Play, Clock, Mail, Send,
-  AlertCircle, ArrowLeft, Pencil, X, Sparkles, Trash2, Lock, PhoneCall
+  Copy,
+  Check,
+  ListTree,
+  FolderOpen,
+  RotateCcw,
+  Play,
+  Clock,
+  Mail,
+  Send,
+  AlertCircle,
+  ArrowLeft,
+  Pencil,
+  X,
+  Sparkles,
+  Trash2,
+  Lock,
+  PhoneCall
 } from 'lucide-react'
 import type { TranscriptLine, MeetingSummary, McpConnection, RecapExport } from '@shared/ipc'
 import type { RecapStatus } from '@shared/recap-status'
@@ -32,9 +47,18 @@ import { disregardHandler, emptyMeeting, NOTHING_TO_SAVE_OR_GENERATE } from './r
 import { crmCopy, ReviewActionRow, ReviewExportMenu, useRecapAnnouncement } from './review/ReviewActions'
 import { ReviewHeader } from './review/ReviewHeader'
 import {
-  crmPushDone, crmPushKey, markCrmPushed, markNextStepPushed,
-  nextStepPushKey, nextStepPushed, seedCrmPushed, seedNextStepsPushed,
-  type CrmPayload, type CrmPushPhase, type NextStepArgs, type NextStepPhase
+  crmPushDone,
+  crmPushKey,
+  markCrmPushed,
+  markNextStepPushed,
+  nextStepPushKey,
+  nextStepPushed,
+  seedCrmPushed,
+  seedNextStepsPushed,
+  type CrmPayload,
+  type CrmPushPhase,
+  type NextStepArgs,
+  type NextStepPhase
 } from '../lib/review-push-memory'
 import { PUSH_FAILED_COPY, REPLACE_EDITED_NOTES_CONFIRMATION } from './review/review-confirmations'
 import { isReadOnlyMcpKind } from '@shared/brain-connectors'
@@ -55,8 +79,12 @@ export {
 } from '../lib/review-push-memory'
 
 import {
-  INCOMPLETE_RECAP_COPY, RecapBody, applyInlineRecapTags,
-  coldCallHasPeopleToFollowUp, displayedRecapText, saveStatusLine
+  INCOMPLETE_RECAP_COPY,
+  RecapBody,
+  applyInlineRecapTags,
+  coldCallHasPeopleToFollowUp,
+  displayedRecapText,
+  saveStatusLine
 } from './review/review-recap'
 import type { EditedRecap } from './review/review-recap'
 export {
@@ -311,8 +339,17 @@ export const Review = memo(function Review({
   const canEditRecap = Boolean(savedPath) && !recap?.streaming && !recap?.error && !recapSaving
   const handleTagsChange = (nextTags: string[]): void =>
     applyInlineRecapTags({
-      savedPath, savedPathRef, recapSaving, recapText, recapBase: recap?.text ?? '',
-      prevEdited: editedRecap, nextTags, setEditedRecap, setRecapEditError, onUpdateRecap, onRecapSaved
+      savedPath,
+      savedPathRef,
+      recapSaving,
+      recapText,
+      recapBase: recap?.text ?? '',
+      prevEdited: editedRecap,
+      nextTags,
+      setEditedRecap,
+      setRecapEditError,
+      onUpdateRecap,
+      onRecapSaved
     })
   const recapDirty = editingRecap && recapDraft !== recapText
   const startEditRecap = (): void => {
@@ -1084,7 +1121,13 @@ export const Review = memo(function Review({
           </div>
         ) : hasSummary ? (
           <div className="flex flex-col gap-1.5">
-            <RecapBody text={recapText} mode={mode} editable={canEditRecap} onDoubleClickEdit={canEditRecap ? startEditRecap : undefined} onTagsChange={canEditRecap ? handleTagsChange : undefined} />
+            <RecapBody
+              text={recapText}
+              mode={mode}
+              editable={canEditRecap}
+              onDoubleClickEdit={canEditRecap ? startEditRecap : undefined}
+              onTagsChange={canEditRecap ? handleTagsChange : undefined}
+            />
             {recapEditError && <div className="text-[11px] text-[var(--color-danger)]">{recapEditError}</div>}
           </div>
         ) : recap?.streaming ? (
@@ -1092,11 +1135,21 @@ export const Review = memo(function Review({
           // recap here is recapGen's live streaming answer, not the static (still-empty) saved recap.
           <AgentStatus kind="writing" size="hero" />
         ) : recapStatus === 'no_consent' ? (
-          <p className={EMPTY_NOTE} data-review-empty="no_consent">Not recorded: a participant did not consent to recording. No audio or transcript was kept.</p>
+          <p className={EMPTY_NOTE} data-review-empty="no_consent">
+            Not recorded: a participant did not consent to recording. No audio or transcript was kept.
+          </p>
         ) : recapStatus === 'incomplete' ? (
           <div className="flex flex-col gap-2">
-            <p className={EMPTY_NOTE} data-review-empty="">No summary text was generated.</p>
-            {onRetryRecap && (<div className="flex items-center gap-1.5"><TextButton icon={RotateCcw} onClick={onRetryRecap}>Retry summary</TextButton></div>)}
+            <p className={EMPTY_NOTE} data-review-empty="">
+              No summary text was generated.
+            </p>
+            {onRetryRecap && (
+              <div className="flex items-center gap-1.5">
+                <TextButton icon={RotateCcw} onClick={onRetryRecap}>
+                  Retry summary
+                </TextButton>
+              </div>
+            )}
           </div>
         ) : isPastMeeting ? (
           // A past meeting saved without a recap (e.g. a keyless summary failure) and nothing generating
