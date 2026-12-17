@@ -53,7 +53,6 @@ function wrapBase64(buffer: Buffer): string {
 /** RFC 2047 encoded-words, each at most 75 chars, split on code point boundaries. */
 function encodeSubject(subject: string): string {
   const clean = subject.replace(/[\r\n]+/g, ' ')
-  // eslint-disable-next-line no-control-regex
   if (/^[\x20-\x7e]*$/.test(clean)) return clean
   const words: string[] = []
   let chunk = ''
@@ -100,15 +99,19 @@ async function pruneOldDrafts(deps: FollowupMailDeps): Promise<void> {
 }
 
 async function tryOutlook(input: FollowupMailInput, deps: FollowupMailDeps): Promise<boolean> {
+  const path = join(deps.draftsDir, `followup-${deps.now()}.eml`)
+  let opened = false
   try {
     await deps.fs.mkdir(deps.draftsDir, { recursive: true, mode: 0o700 })
     await pruneOldDrafts(deps).catch(() => undefined)
-    const path = join(deps.draftsDir, `followup-${deps.now()}.eml`)
     await deps.fs.writeFile(path, buildFollowupEml(input), { mode: 0o600 })
-    return await deps.openEml(path)
+    opened = await deps.openEml(path)
   } catch {
-    return false
+    opened = false
   }
+  // The draft holds meeting content: when Outlook did not take it, do not leave it on disk.
+  if (!opened) await deps.fs.rm(path).catch(() => undefined)
+  return opened
 }
 
 const mailto = (subject: string, body: string): string =>

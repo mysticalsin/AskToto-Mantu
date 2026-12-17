@@ -90,6 +90,8 @@ describe('openFollowupMailDraft', () => {
     expect(t.urls).toHaveLength(1)
     expect(t.urls[0]).toContain(encodeURIComponent(BODY))
     expect(t.clip).toEqual([])
+    // The unopened draft holds meeting content, so it is removed at once.
+    expect([...t.files.keys()]).toEqual([])
   })
 
   it('win32 long body: full text on the clipboard, short URL with a paste line', async () => {
