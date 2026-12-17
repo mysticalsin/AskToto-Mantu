@@ -174,7 +174,7 @@ This is a single-user desktop app. "RLS on every table" does not apply. Claiming
 
 | Handler | Why it matters |
 |---|---|
-| `listeningState` | Resets Dust conversation, can `prewarmDustConversation` with the Dust key, resets speaker session. No `requireAuth`. |
+| `listeningState` | Resets Dust conversation, resets speaker session. No `requireAuth`. |
 | `askResetContext` | Resets Dust conversation + idle clock. No `requireAuth`. |
 | `askCancel` | Aborts in-flight streams. Lower privilege; still ungated. |
 | `licenseActivate` / `licenseGate` | Intentional (license vs SSO deadlock). Acceptable. Must be rate-limited (item 1). |
@@ -286,7 +286,7 @@ This is below the 8/10 gate. Shipping 1.8.1 on this score would be a process fai
 1. **Unauthenticated `/deactivate` with no rate limit** — seat griefing with a stolen or guessed key + machine ids.
 2. **Cloudflare Worker has no request cap** — leaked proxy key equals unbounded spend.
 3. **Generic license webhooks emit full keys** — one mis-aimed Slack/Zapier URL dumps activatable credentials.
-4. **`listeningState` / `askResetContext` skip `requireAuth`** — SSO wall is not the real gate for Dust prewarm / conversation reset.
+4. **`listeningState` / `askResetContext` skip `requireAuth`**: the SSO wall is not the real gate for Dust conversation reset.
 5. **`askStart` and `/admin/restore` leak `Error.message`** — internals to UI / HTTP client.
 6. **Public `/health.licenseCount`** — free reconnaissance.
 7. **Rate-limit and IPC-deny events are not recorded** — you cannot investigate the attacks item 1 describes.

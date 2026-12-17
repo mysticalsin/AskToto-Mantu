@@ -4,13 +4,7 @@
  * refused (disk/RAM), locked out, or errors. See docs/design/INTELLIGENCE-UPDATE.md.
  */
 import type { Settings } from '@shared/ipc'
-import {
-  PROVIDERS,
-  providerBaseUrl,
-  requiresUserBaseUrl,
-  resolveModelTier,
-  type ProviderId
-} from '@shared/providers'
+import { PROVIDERS, providerBaseUrl, requiresUserBaseUrl, resolveModelTier, type ProviderId } from '@shared/providers'
 import { getApiKey, getAllowedProviders } from '../store'
 import { cappedNotice } from '../llm/capped-notice'
 import { localBaseReady } from '../llm/local-routing'
@@ -32,10 +26,7 @@ export {
   INTELLIGENCE_PASS_BOTH_FAILED
 } from '@shared/intelligence-pass'
 
-function pickConfiguredApiCandidate(
-  s: Settings,
-  allowed: string[] | null
-): IntelligencePassCandidate | null {
+function pickConfiguredApiCandidate(s: Settings, allowed: string[] | null): IntelligencePassCandidate | null {
   const order = [s.provider, ...(Object.keys(PROVIDERS) as ProviderId[])]
   const seen = new Set<ProviderId>()
   const funded = operatorFundedProviders()

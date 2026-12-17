@@ -154,8 +154,7 @@ function prepareTranslation(deps: TranslationCallDeps) {
     localOnly: isLocalOnlyOrg(orgAllowed),
     localFirstAt: (tier) => localPrimaryEligibleFor(probe, settings, tier, allowed),
     localLastResortAt: (tier) =>
-      localFallbackEligibleFor(probe, settings, tier, allowed) ||
-      localAnswerFloorEligibleFor(probe, settings, allowed),
+      localFallbackEligibleFor(probe, settings, tier, allowed) || localAnswerFloorEligibleFor(probe, settings, allowed),
     policy: deps.getPolicy(),
     orgAllowed,
     cliReady: CLI_PROVIDER_IDS.some((id) => settings.cliConnected[id] === true)
