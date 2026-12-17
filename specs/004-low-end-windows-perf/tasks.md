@@ -28,8 +28,8 @@ acceptance scenario 1). Tests run in CI only (D-28); locally only `tsc --noEmit`
       entries would split a chunk a sandboxed preload cannot load; a test pins the literals to the shared ones.
       The permission helper and connector confirm windows have no animation loop and are left as they are.
 - [x] T010 `decorative-frame-loop.ts`, `quality-tier.ts`: read the tier, keep the `navigator` fallback.
-      `lazy-views.ts`, `liquid-island-morph.ts` and the jarvis-orb pixel-ratio helpers still use the `navigator`
-      heuristic directly (follow-up).
+      `lazy-views.ts`, `liquid-island-morph.ts` and the jarvis-orb pixel-ratio helpers still used the `navigator`
+      heuristic directly: done in T027/T028.
 - [x] T011 [P] Test (004-US2-AS2): low-end profile has disk/media cache caps and no V8 cap; switches applied per field
 - [x] T012 [P] Test (004-US2-AS3): reader gates report battery saver on battery for low tiers, not for mid/high
 - [x] T013 [P] Test (004-US2-AS4): OCR helper idle timeout 20 s on low tiers, 120 s otherwise
@@ -62,6 +62,16 @@ acceptance scenario 1). Tests run in CI only (D-28); locally only `tsc --noEmit`
       `ontology-engine.test.ts` and `hindsight-memory.test.ts` switch to the native engine when the binary exists
       and check parity with the JS fallback. The build cache hash now covers every `src/*.rs` (it missed
       `hindsight.rs`). Packaging unchanged (004-US5-AS2). First CI run is the first time parity is ever checked.
+
+## Phase 4b: Follow-ups found after the first CI run (owner: "smooth on very low-end Windows")
+
+- [x] T027 Test (004-US2-AS7): `isLowVisuals` / `isUltraLowVisuals`, `liquidRestingIdleFrameMs`,
+      `settingsWarmupAllowed`, bridged-tier Jarvis DPR and line step, each with a fast `navigator` so main's tier decides
+- [x] T028 `decorative-frame-loop.ts` exports the two tier-aware gates; `liquid-island-morph.ts`, `jarvis-orb.ts`,
+      `lazy-views.ts` and `GlassOrb.tsx` use them instead of the bare `navigator` check (FR-015)
+- [x] T029 Test (004-US2-AS8): the low tier rule in `tokens.css` turns every `backdrop-filter` off, other tiers keep it
+- [x] T030 `tokens.css`: low tier sets `backdrop-filter: none` on every element and pseudo-element (FR-016);
+      onboarding glass, which relied on blur alone, gets the dense `--glass-fill` on that tier; `DESIGN.md` blur rule updated
 
 ## Phase 5: Close
 

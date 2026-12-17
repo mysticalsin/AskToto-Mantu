@@ -9,6 +9,8 @@ import {
   createFrameLoop,
   frameDue,
   frameWaitMs,
+  isLowVisuals,
+  isUltraLowVisuals,
   jarvisLoopFps,
   orbFrameBudget,
   readIdleOrbSources,
@@ -453,5 +455,30 @@ describe('device tier cadence (004-US2-AS1)', () => {
       expect(loop.orbFrameBudget({ resting: true, engaged: false, deviceTier: 'low-end' }, off)).toBe(30)
       expect(loop.jarvisLoopFps('idle', off, undefined, 'low-end')).toBe(30)
     })
+  })
+})
+
+describe('tier-aware visuals (004-US2-AS7)', () => {
+  // A 4-core / 8 GB Windows laptop passes the navigator check, so main's tier has to decide.
+  const fastNav = { hardwareConcurrency: 8, deviceMemory: 16 }
+
+  it('004-US2-AS7: a low tier from main marks visuals low even when navigator reports a fast machine', () => {
+    expect(isLowVisuals('low-end', fastNav)).toBe(true)
+    expect(isLowVisuals('ultra-low-end', fastNav)).toBe(true)
+    expect(isUltraLowVisuals('low-end', fastNav)).toBe(false)
+    expect(isUltraLowVisuals('ultra-low-end', fastNav)).toBe(true)
+  })
+
+  it('004-US2-AS7: mid-range and high-end stay full quality', () => {
+    for (const tier of ['mid-range', 'high-end'] as const) {
+      expect(isLowVisuals(tier, fastNav)).toBe(false)
+      expect(isUltraLowVisuals(tier, fastNav)).toBe(false)
+    }
+  })
+
+  it('004-US2-AS7: the navigator heuristic still marks a 2-core / 4 GB machine ultra-low, whatever the tier', () => {
+    const slowNav = { hardwareConcurrency: 2, deviceMemory: 4 }
+    expect(isUltraLowVisuals('mid-range', slowNav)).toBe(true)
+    expect(isLowVisuals('mid-range', slowNav)).toBe(true)
   })
 })

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { orbCanvasDpr, resolveVisualQualityTier } from './quality-tier'
 
@@ -46,5 +48,33 @@ describe('resolveVisualQualityTier', () => {
     expect(orbCanvasDpr('balanced', 3)).toBe(2)
     expect(orbCanvasDpr('luxury', 3)).toBe(3)
     expect(orbCanvasDpr('luxury', 2)).toBe(2)
+  })
+})
+
+describe('low tier glass (004-US2-AS8)', () => {
+  const tokens = readFileSync(join(__dirname, '../tokens.css'), 'utf8').replace(/\r\n/g, '\n')
+
+  it('004-US2-AS8: the low tier turns every backdrop blur off, pseudo-elements included', () => {
+    const start = tokens.indexOf(':root[data-quality-tier="low"] *,')
+    expect(start).toBeGreaterThan(-1)
+    const rule = tokens.slice(start, tokens.indexOf('}', start) + 1)
+    expect(rule).toContain(':root[data-quality-tier="low"] *::before')
+    expect(rule).toContain(':root[data-quality-tier="low"] *::after')
+    expect(rule).toMatch(/-webkit-backdrop-filter: none !important;/)
+    expect(rule).toMatch(/\n {2}backdrop-filter: none !important;/)
+  })
+
+  it('004-US2-AS8: other tiers keep their blur', () => {
+    expect(tokens).not.toMatch(/:root\[data-quality-tier="(?:balanced|luxury)"\][^{]*\{[^}]*backdrop-filter: none/)
+    const base = readFileSync(join(__dirname, '../styles/base.css'), 'utf8').replace(/\r\n/g, '\n')
+    const glass = base.slice(base.indexOf('.glass {'), base.indexOf('}', base.indexOf('.glass {')) + 1)
+    expect(glass).toMatch(/\n {2}backdrop-filter: blur\(var\(--blur-bar\)\)/)
+  })
+
+  it('004-US2-AS8: onboarding glass, which relies on blur alone, gets a dense fill on the low tier', () => {
+    const scenes = readFileSync(join(__dirname, '../styles/onboarding-scenes.css'), 'utf8').replace(/\r\n/g, '\n')
+    const start = scenes.indexOf(':root[data-quality-tier="low"] .onboard-glass {')
+    expect(start).toBeGreaterThan(-1)
+    expect(scenes.slice(start, scenes.indexOf('}', start))).toMatch(/background: var\(--glass-fill\);/)
   })
 })

@@ -82,16 +82,28 @@ export function orbFrameBudget(
   if (!input.resting) return lowTier ? ORB_FPS_LOW_TIER_ACTIVE : ORB_FPS_MAX
   const live = sources ?? readIdleOrbSources()
   if (idleOrbCadenceOff(live)) return input.engaged ? REST_ORB_FPS_ENGAGED : REST_ORB_FPS_AMBIENT
-  const lowSpec = input.lowSpecHardware ?? isUltraLowOrb(input.deviceTier)
+  const lowSpec = input.lowSpecHardware ?? isUltraLowVisuals(input.deviceTier)
   if (lowSpec) return input.engaged ? REST_ORB_FPS_LOW_FOCUSED : REST_ORB_FPS_ULTRA_LOW
   if (lowTier) return REST_ORB_FPS_LOW_TIER
   return REST_ORB_FPS_IDLE
 }
 
-/** Ultra-low when main says so or the `navigator` heuristic does: no machine runs faster than before 004. */
-function isUltraLowOrb(deviceTier?: DeviceTier): boolean {
-  const tier = deviceTier ?? readBridgedDeviceTier()
-  return tier === 'ultra-low-end' || isUltraLowSpecOrbHardware()
+type NavHint = { hardwareConcurrency?: number; deviceMemory?: number }
+
+/**
+ * Ultra-low when main says so or the `navigator` heuristic does: no machine runs faster than before 004.
+ * `nav` replaces the host navigator in tests.
+ */
+export function isUltraLowVisuals(deviceTier?: DeviceTier, nav?: NavHint): boolean {
+  return (deviceTier ?? readBridgedDeviceTier()) === 'ultra-low-end' || isUltraLowSpecOrbHardware(nav)
+}
+
+/**
+ * Low-end or ultra-low by main's tier, or ultra-low by the `navigator` heuristic (004 FR-015). A 4-core / 8 GB
+ * Windows laptop passes the navigator check, so only the tier catches it.
+ */
+export function isLowVisuals(deviceTier?: DeviceTier, nav?: NavHint): boolean {
+  return isLowDeviceTier(deviceTier ?? readBridgedDeviceTier()) || isUltraLowSpecOrbHardware(nav)
 }
 
 /**
@@ -109,7 +121,7 @@ export function jarvisLoopFps(
   if (state !== 'idle') return lowTier ? ORB_FPS_LOW_TIER_ACTIVE : ORB_FPS_MAX
   const live = sources ?? readIdleOrbSources()
   if (idleOrbCadenceOff(live)) return ORB_FPS_MAX
-  if (lowSpecHardware ?? isUltraLowOrb(deviceTier)) return REST_ORB_FPS_ULTRA_LOW
+  if (lowSpecHardware ?? isUltraLowVisuals(deviceTier)) return REST_ORB_FPS_ULTRA_LOW
   if (lowTier) return REST_ORB_FPS_LOW_TIER
   return REST_ORB_FPS_IDLE
 }

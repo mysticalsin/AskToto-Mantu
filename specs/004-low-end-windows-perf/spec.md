@@ -75,6 +75,12 @@ launch; unplug the charger and confirm background screen reading pauses.
    and restarts on the next request.
 6. **Given** a low-end (Windows) or ultra-low-end (any OS) device, **When** the overlay renders, **Then** it uses the
    `low` visual quality tier (small blur radius, orb canvas DPR <= 1.25), whatever `navigator` reports.
+7. **Given** a low-end (Windows) or ultra-low-end (any OS) device whose `navigator` reports a fast machine, **When** the
+   Jarvis orb, the liquid island or the Settings warm-up runs, **Then** they follow main's tier: Jarvis backing DPR
+   <= 1.25 with no supersampling, the resting island repaints at <= 30 fps (15 fps on ultra-low-end), and Settings is
+   not parsed in the background. On ultra-low-end the glass orb draws in 2D.
+8. **Given** the `low` visual quality tier, **When** any glass surface renders, **Then** it has no `backdrop-filter`;
+   the denser low-tier fills keep text legible. Other tiers keep their blur.
 
 ---
 
@@ -179,6 +185,10 @@ uploads the binaries as artifacts.
   the OS for any process identity.
 - **FR-014**: The renderer's visual quality tier MUST be `low` on low-end (Windows) and ultra-low-end (all platforms)
   devices (from FR-002).
+- **FR-015**: Every renderer gate that sizes decorative work (glass orb renderer, Jarvis pixel ratio, line step and
+  supersampling, liquid island resting cadence, Settings warm-up) MUST read main's device tier, keeping the
+  `navigator` heuristic only as a stricter fallback.
+- **FR-016**: The `low` visual quality tier MUST draw glass without any `backdrop-filter`.
 
 ### Key Entities
 

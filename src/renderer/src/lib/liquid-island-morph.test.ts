@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { evalLiquidSplit, resolveLiquidIslandState } from './liquid-island-morph'
+import { evalLiquidSplit, liquidRestingIdleFrameMs, resolveLiquidIslandState } from './liquid-island-morph'
 import { peekView } from '../components/peek/peek-model'
 import { OverlayPeekBody } from '../components/OverlayPeek'
 import { RECORD_SATELLITE_HIT_RATIO } from '../components/peek/LiquidIslandCanvas'
@@ -41,7 +41,15 @@ describe('Liquid-Morph Métis Island state and choreography', () => {
     expect(idle.satelliteBadge).toBeNull()
 
     const live = resolveLiquidIslandState(
-      peekView({ activity: { now: NOW }, listening: true, degraded: false, voice: null, quietPolicy: null, calendar: null, now: NOW }),
+      peekView({
+        activity: { now: NOW },
+        listening: true,
+        degraded: false,
+        voice: null,
+        quietPolicy: null,
+        calendar: null,
+        now: NOW
+      }),
       true
     )
     expect(live.label).toBe('LIVE')
@@ -50,7 +58,15 @@ describe('Liquid-Morph Métis Island state and choreography', () => {
     expect(live.stealth).toBe(true)
 
     const degraded = resolveLiquidIslandState(
-      peekView({ activity: { now: NOW }, listening: true, degraded: true, voice: null, quietPolicy: null, calendar: null, now: NOW }),
+      peekView({
+        activity: { now: NOW },
+        listening: true,
+        degraded: true,
+        voice: null,
+        quietPolicy: null,
+        calendar: null,
+        now: NOW
+      }),
       false
     )
     expect(degraded.label).toBe('MIC')
@@ -139,5 +155,17 @@ describe('Liquid-Morph Métis Island state and choreography', () => {
       (c) => c?.props?.className === 'overlay-peek__record-hit'
     )
     expect(liveHit?.props['data-metis-meeting-start']).toBeUndefined()
+  })
+})
+
+describe('liquid island resting cadence (004-US2-AS7)', () => {
+  const fastNav = { hardwareConcurrency: 8, deviceMemory: 16 }
+
+  it('004-US2-AS7: rests at ~30 fps on low-end, ~15 fps on ultra-low-end, uncapped otherwise', () => {
+    expect(liquidRestingIdleFrameMs('low-end', fastNav)).toBe(33)
+    expect(liquidRestingIdleFrameMs('ultra-low-end', fastNav)).toBe(66)
+    expect(liquidRestingIdleFrameMs('mid-range', fastNav)).toBe(0)
+    expect(liquidRestingIdleFrameMs('high-end', fastNav)).toBe(0)
+    expect(liquidRestingIdleFrameMs('mid-range', { hardwareConcurrency: 2 })).toBe(66)
   })
 })
