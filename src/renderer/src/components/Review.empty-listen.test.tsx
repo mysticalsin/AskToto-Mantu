@@ -484,7 +484,7 @@ describe('Review after a listen with nothing to generate', () => {
     }
   })
 
-  it('keeps Save disabled with an already-saved reason when an empty listen has a saved copy', async () => {
+  it('MEETINGS-AC-31: shows Saved, not a Save button, when an empty listen has a saved copy', async () => {
     const host = await mount(
       review({
         lines: [],
@@ -494,9 +494,9 @@ describe('Review after a listen with nothing to generate', () => {
         coldCall: { coaching: null, onRetryCoaching: vi.fn(), booking: null, onBookMeetings: () => undefined }
       })
     )
-    const save = named(host, 'Save')
-    expect(save?.disabled).toBe(true)
-    expect(save?.getAttribute('title') ?? '').toContain('Already saved')
+    expect(named(host, 'Save')).toBeUndefined()
+    expect(hasAttr(host, 'title', 'Saved automatically to your meetings folder.')).toBe(true)
+    expect(host.textContent).toContain('Saved')
     expect(shown(enabledNamed(host, 'Generate'))).toBe(false)
     expect(shown(named(host, 'Disregard'))).toBe(true)
   })

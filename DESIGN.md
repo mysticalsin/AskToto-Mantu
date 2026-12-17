@@ -258,6 +258,11 @@ Custom modes stay.
 
 The Summary / recap body Tony reads after a session (Review inside `Panel`, plus History / Agenda / Brain in that same shell) must **fit or scroll**. Never clip under the overlay Bar, a fixed footer, window chrome, or a parent `overflow: hidden` with no scroller. `Panel` is the one overflow-y surface; its cap leaves room for Bar chrome (including the 64 thinking-orb), root padding, gap, resize quantization, and main's `workArea - 48` ceiling. Last paragraph, actions, and footer chips stay reachable. No "scroll here" hint.
 
+**Saved state (MEETINGS-FR-27).** A live meeting saves on its own at Stop. Once saved, the Review action row shows a
+quiet mark where Save was: a success-coloured check and "Saved" in ink-2, 11px, not a button, titled "Saved
+automatically to your meetings folder." Save shows only before the save lands, as a retry, and reads "Saving…" while a
+click runs. Never a greyed Save with the reason hidden in a tooltip.
+
 ## Transient pointers (D-04)
 
 Persistent UI stays at the **top edge** (bar, island, pill, confirm card, peek). A panel, an answer, a menu or a
