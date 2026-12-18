@@ -6,13 +6,13 @@ import { createShortcutFailureAnnouncer, shortcutFailureMessage } from './shortc
 const plain = (a: string): string => a
 const hide = { action: 'hide', accel: 'CommandOrControl+Shift+H' }
 const listen = { action: 'toggle-listen', accel: 'Control+Alt+L' }
-const DESTINATION = 'General → Keyboard shortcuts'
+const DESTINATION = 'Shortcuts → Keyboard shortcuts'
 const ONE =
   'Show / hide shortcut CommandOrControl+Shift+H is used by another app. ' +
-  'Choose a different one in General → Keyboard shortcuts.'
+  'Choose a different one in Shortcuts → Keyboard shortcuts.'
 const MANY =
   'Show / hide shortcut CommandOrControl+Shift+H and 1 more are used by another app. ' +
-  'Choose different ones in General → Keyboard shortcuts.'
+  'Choose different ones in Shortcuts → Keyboard shortcuts.'
 
 function expectIdentity(message: string | null): void {
   expect(message).toContain(DESTINATION)
@@ -68,14 +68,14 @@ describe('shortcutFailureMessage (D10-5)', () => {
 
   it('names General when the action id and accelerator are blank', () => {
     expect(shortcutFailureMessage([{ action: '   ', accel: '' }], plain)).toBe(
-      'A shortcut is used by another app. Choose a different one in General → Keyboard shortcuts.'
+      'A shortcut is used by another app. Choose a different one in Shortcuts → Keyboard shortcuts.'
     )
   })
 
   it('skips a hole and a row with no action, and does not print undefined', () => {
     const missingAccel = shortcutFailureMessage([{ action: 'hide' } as never], plain)
     expect(missingAccel).toBe(
-      'Show / hide shortcut is used by another app. Choose a different one in General → Keyboard shortcuts.'
+      'Show / hide shortcut is used by another app. Choose a different one in Shortcuts → Keyboard shortcuts.'
     )
     expect(shortcutFailureMessage([{} as never], plain)).toBeNull()
     const withHole = shortcutFailureMessage([null as never, hide], plain)
@@ -99,10 +99,10 @@ describe('shortcutFailureMessage (D10-5)', () => {
     expectIdentity(winMsg)
   })
 
-  it('uses the General tab label and the Keyboard shortcuts section title', () => {
+  it('uses the Shortcuts tab label and the Keyboard shortcuts section title', () => {
     const tabs = readModuleSource(__dirname, '../features/settings/settings-tabs').text
     const root = readModuleSource(__dirname, '../features/settings/SettingsRoot').text
-    expect(tabs).toMatch(/id: 'personalize'[\s\S]{0,120}label: 'General'/)
+    expect(tabs).toMatch(/id: 'shortcuts'[\s\S]{0,120}label: 'Shortcuts'/)
     expect(root).toContain('title="Keyboard shortcuts"')
     expectIdentity(shortcutFailureMessage([hide], plain))
   })
@@ -129,7 +129,7 @@ describe('shortcutFailureMessage (D10-5)', () => {
     many[0] = hide
     const msg = shortcutFailureMessage(many, plain)
     expect(msg).toContain('and 11 more')
-    expect(msg).toContain('General')
+    expect(msg).toContain('Shortcuts → Keyboard shortcuts')
     expect(msg).toContain('Keyboard shortcuts')
     expect(msg ?? '').not.toMatch(/Settings\s*→\s*Shortcuts/)
   })

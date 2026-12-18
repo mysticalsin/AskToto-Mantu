@@ -4,7 +4,8 @@
  *
  * Apple HIG (Settings, Privacy): one plain sentence says what is shared, a detail line names every field, and the
  * status line says what is happening now. Nothing here asks the user to configure anything. The licence card, the
- * Operator address and a legacy secret stay available to IT under a collapsed "Advanced" disclosure.
+ * Operator address and a legacy secret stay available to IT under a collapsed "Advanced" disclosure, shown only with
+ * administrator settings on (specs/006-settings-focus, D-5), as is "Open Operator".
  */
 import { useEffect, useState } from 'react'
 import { ExternalLink } from 'lucide-react'
@@ -14,6 +15,7 @@ import { ctl } from '../../ui/ctl'
 import { OperatorLicenseCard } from './OperatorLicenseCard'
 import { OperatorUrlField } from './OperatorUrlField'
 import { primaryBtnStyle } from './ProductConnections'
+import { useAdminSettings } from './settings-visibility'
 
 export type OperatorReportingState = NonNullable<PublicSettings['operatorReporting']>
 export type OperatorReportingOrigin = 'admin' | 'sso' | 'token' | null
@@ -85,6 +87,7 @@ export function OperatorReportingSection({
   reportedPatch: (p: Partial<PublicSettings>) => Promise<PublicSettings> | void
   refreshSettings: () => Promise<void>
 }): JSX.Element {
+  const admin = useAdminSettings()
   const [secretDraft, setSecretDraft] = useState('')
   const [secretSaving, setSecretSaving] = useState(false)
   const [secretError, setSecretError] = useState<string | null>(null)
@@ -120,7 +123,7 @@ export function OperatorReportingSection({
           {OPERATOR_REPORTING_DETAIL}
         </p>
       )}
-      {settings.operatorConfigured && (
+      {admin && settings.operatorConfigured && (
         <button
           type="button"
           onClick={() => void window.toto.operatorOpen()}
@@ -129,52 +132,54 @@ export function OperatorReportingSection({
           <ExternalLink size={12} /> Open Operator
         </button>
       )}
-      <details className="mt-1 px-1 py-1">
-        <summary className="cl-focus text-[11px] text-[color:var(--cl-muted-foreground)]">
-          Advanced: use a licence from IT
-        </summary>
-        <OperatorLicenseCard refreshSettings={refreshSettings} />
-        <div className="mt-2">
-          <OperatorUrlField
-            value={settings.operatorUrl || ''}
-            disabled={settings.managedKeys.includes('operatorUrl')}
-            notConfigured={settings.operatorAddressCleared === true}
-            patch={reportedPatch}
-          />
-        </div>
-        {settings.operatorLegacyCredentialConfigured && (
+      {admin && (
+        <details className="mt-1 px-1 py-1">
+          <summary className="cl-focus text-[11px] text-[color:var(--cl-muted-foreground)]">
+            Advanced: use a licence from IT
+          </summary>
+          <OperatorLicenseCard refreshSettings={refreshSettings} />
           <div className="mt-2">
-            <label className="flex flex-col gap-1">
-              <span className="text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
-                Legacy ingest secret
-              </span>
-              <input
-                type="password"
-                value={secretDraft}
-                spellCheck={false}
-                autoComplete="off"
-                placeholder="Connection saved. Enter a replacement to change it."
-                disabled={secretSaving || secretLocked}
-                onChange={(e) => setSecretDraft(e.target.value)}
-                className={`${ctl} w-full`}
-              />
-            </label>
-            <button
-              type="button"
-              className={`${primaryBtnStyle} mt-2`}
-              disabled={!secretDraft.trim() || secretSaving || secretLocked}
-              onClick={() => void saveOperatorSecret()}
-            >
-              {secretSaving ? 'Saving…' : 'Save connection'}
-            </button>
-            {secretError && (
-              <p role="alert" className="mt-1 text-[11px] text-[color:var(--cl-destructive)]">
-                {secretError}
-              </p>
-            )}
+            <OperatorUrlField
+              value={settings.operatorUrl || ''}
+              disabled={settings.managedKeys.includes('operatorUrl')}
+              notConfigured={settings.operatorAddressCleared === true}
+              patch={reportedPatch}
+            />
           </div>
-        )}
-      </details>
+          {settings.operatorLegacyCredentialConfigured && (
+            <div className="mt-2">
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
+                  Legacy ingest secret
+                </span>
+                <input
+                  type="password"
+                  value={secretDraft}
+                  spellCheck={false}
+                  autoComplete="off"
+                  placeholder="Connection saved. Enter a replacement to change it."
+                  disabled={secretSaving || secretLocked}
+                  onChange={(e) => setSecretDraft(e.target.value)}
+                  className={`${ctl} w-full`}
+                />
+              </label>
+              <button
+                type="button"
+                className={`${primaryBtnStyle} mt-2`}
+                disabled={!secretDraft.trim() || secretSaving || secretLocked}
+                onClick={() => void saveOperatorSecret()}
+              >
+                {secretSaving ? 'Saving…' : 'Save connection'}
+              </button>
+              {secretError && (
+                <p role="alert" className="mt-1 text-[11px] text-[color:var(--cl-destructive)]">
+                  {secretError}
+                </p>
+              )}
+            </div>
+          )}
+        </details>
+      )}
     </div>
   )
 }

@@ -487,7 +487,7 @@ export function Shortcuts({
           <div className="flex flex-1 items-center gap-2">
             <ChordChips tokens={dictationChord} platform={isMac ? 'darwin' : 'win32'} />
             <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-              Change it in Settings &gt; Speech &amp; Audio.
+              Change it in Settings &gt; Speech &amp; dictation.
             </span>
           </div>
         </div>
@@ -500,7 +500,7 @@ export function Shortcuts({
             <div className="flex flex-1 items-center gap-2">
               <ChordChips tokens={voiceChord} platform={isMac ? 'darwin' : 'win32'} />
               <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-                Change it in Settings &gt; Speech &amp; Audio.
+                Change it in Settings &gt; Speech &amp; dictation.
               </span>
             </div>
           </div>

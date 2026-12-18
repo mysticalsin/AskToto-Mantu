@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, ChevronUp, CircleCheck, Cpu, ExternalLink, Lightbulb, Link2, ShieldCheck, X } from 'lucide-react'
+import { ChevronDown, ChevronUp, CircleCheck, Cpu, Lightbulb, Link2, ShieldCheck, X } from 'lucide-react'
 import type { ProfileRecoveryResult, PublicSettings, TestKeyResponse } from '@shared/ipc'
 import {
   PROVIDERS,
@@ -8,15 +8,13 @@ import {
   resolveModelTier,
   type ProviderId
 } from '@shared/providers'
-import { ctl } from '../../ui/ctl'
-import { LazyInput } from '../../ui/LazyText'
-import { ManagedChip } from '../../ui/ManagedChip'
 import { ProviderLogoOrb } from '../../ui/ProviderLogo'
 import { Section } from '../../ui/Section'
 import { ToggleRow } from '../../ui/Toggle'
 import { CLI_PROVIDER_IDS, type CliProviderId } from '@shared/ask-routing'
 import { AiConnectCard } from '../../components/AiConnectCard'
-import { CloudflareConnectError, useCloudflareConnect } from './CloudflareConnect'
+import { useCloudflareConnect } from './CloudflareConnect'
+import { CompanyAiSection } from './CompanyAiSection'
 import { CodingLevelSetting } from './CodingLevelSetting'
 import { DustSetup } from './DustSetup'
 import { prettyModel, providerLimitLabel } from './ai-section-labels'
@@ -75,10 +73,8 @@ export function AiSection({
   const provider = settings.provider
   const [confirmRemove, setConfirmRemove] = useState(false)
   const [confirmId, setConfirmId] = useState<ProviderId | null>(null)
-  const [restoreMsg, setRestoreMsg] = useState<string | null>(null)
   useEffect(() => {
     setConfirmRemove(false)
-    setRestoreMsg(null)
   }, [provider])
   const baseModelName = resolveModelTier(provider, settings.providerModels, settings.providerModelsThinking, 'base')
   // Only used by the Auto caption below, to name the real middle tier (routeTier's 'think' bucket)
@@ -102,21 +98,6 @@ export function AiSection({
   const askChatPolicy = settings.modelPolicyCapabilities.askChat
   const modelPolicyLocked = !!askChatPolicy
   const providerLocked = locked || modelPolicyLocked
-
-  // MQA-261: the key this build shipped with, put back. Offered only when the bundle exists AND no key
-  // is stored, so restoring never overwrites a key the user chose.
-  const canRestoreEmbedded =
-    provider === 'cloudflare' && settings.embeddedCloudflareKeyAvailable && !settings.hasKeys.cloudflare
-  const onRestoreEmbedded = async (): Promise<void> => {
-    setRestoreMsg(null)
-    const res = await window.toto.restoreEmbeddedCloudflareKey()
-    if (!res.ok) {
-      setRestoreMsg(res.error || 'Could not restore the key that shipped with this build.')
-      return
-    }
-    setRestoreMsg('Restored. Cloudflare is ready again.')
-    await patch({ provider: 'cloudflare' })
-  }
 
   const [connectCloudflare, cloudflareError] = useCloudflareConnect(patch)
 
@@ -201,81 +182,15 @@ export function AiSection({
       {/* Backups & limits: the resilience layer when a provider runs out of tokens or credit. */}
       <ResilienceSection settings={settings} patch={patch} />
 
-      {/* Cloudflare login stays on its own section, reachable without a provider tile. */}
-      <Section title="Cloudflare · AI Gateway" icon={ExternalLink}>
-        <button
-          type="button"
-          data-cf-aig-connect
-          disabled={providerLocked}
-          onClick={() => connectCloudflare()}
-          className="no-drag cl-focus flex items-center gap-1.5 rounded-[8px] bg-[var(--cl-primary)] px-3 py-1.5 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-50"
-        >
-          <ExternalLink size={13} />
-          Log in to Cloudflare
-        </button>
-        <p className="mt-2 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-          Finish in your default browser. Métis then uses your organization&apos;s keys. Nothing to paste.
-        </p>
-        <CloudflareConnectError message={cloudflareError} />
-        {canRestoreEmbedded ? (
-          <>
-            <button
-              type="button"
-              onClick={() => void onRestoreEmbedded()}
-              title="Put back the Cloudflare key that shipped with Metis"
-              className="no-drag cl-focus mt-2 flex items-center rounded-[10px] border border-[var(--cl-input)] bg-white/[0.04] px-3 py-2.5 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.08]"
-            >
-              Restore shipped key
-            </button>
-            <div className="mt-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
-              Metis shipped with a Cloudflare key. Restore it to keep Cloudflare answering, or add another
-              provider&apos;s API key above.
-            </div>
-          </>
-        ) : settings.embeddedCloudflareKeyAvailable ? (
-          <div className="mt-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
-            This key came with Metis rather than from you, so you have no copy of it. You can put it back from this card
-            afterwards.
-          </div>
-        ) : null}
-        {restoreMsg && <div className="mt-2 text-[12px] text-[color:var(--cl-foreground)]">{restoreMsg}</div>}
-        <div className="mt-3 flex flex-col gap-2 border-t border-[var(--cl-input)] pt-3">
-          <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-            Live speech needs a Cloudflare account API token, an account id and an optional AI Gateway id. A blank
-            gateway id uses the default.
-          </p>
-          <label className="flex flex-col gap-1 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
-            Cloudflare account id
-            <ManagedChip keys={settings.managedKeys} k="cloudflareAccountId" />
-            <LazyInput
-              value={settings.cloudflareAccountId ?? ''}
-              disabled={settings.managedKeys.includes('cloudflareAccountId')}
-              onCommit={(v) => patch({ cloudflareAccountId: v.trim() })}
-              placeholder="32 hex characters"
-              aria-label="Cloudflare account id"
-              className={['w-full', ctl, settings.managedKeys.includes('cloudflareAccountId') ? 'opacity-60' : ''].join(
-                ' '
-              )}
-            />
-          </label>
-          <label className="flex flex-col gap-1 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
-            CF AI Gateway id
-            <ManagedChip keys={settings.managedKeys} k="cfAiGatewayId" />
-            <LazyInput
-              value={settings.cfAiGatewayId ?? ''}
-              disabled={settings.managedKeys.includes('cfAiGatewayId')}
-              onCommit={(v) => patch({ cfAiGatewayId: v.trim() })}
-              placeholder="default"
-              aria-label="CF AI Gateway id"
-              className={['w-full', ctl, settings.managedKeys.includes('cfAiGatewayId') ? 'opacity-60' : ''].join(' ')}
-            />
-          </label>
-          <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-            Account-scoped base URL (.../accounts/&lt;id&gt;/ai/v1) also works; when the Worker proxy URL has no account
-            path, set the account id here.
-          </p>
-        </div>
-      </Section>
+      {/* Company AI (Cloudflare) stays its own section, reachable without a provider tile. People see its status;
+          administrators also get the browser log-in and the gateway ids (specs/006-settings-focus, D-3). */}
+      <CompanyAiSection
+        settings={settings}
+        patch={patch}
+        locked={providerLocked}
+        onConnect={() => connectCloudflare()}
+        connectError={cloudflareError}
+      />
 
       {/* Thinking mode: applies to whatever is active (raw model tiers, or your two Dust agents) */}
       <Section title="Thinking mode" icon={Lightbulb}>

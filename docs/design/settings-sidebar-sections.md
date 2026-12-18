@@ -2,7 +2,7 @@
 
 Date: 2026-11-30
 
-Status: Implemented
+Status: Implemented. The section list and grouping below are updated by `settings-focus.md` (2026-12-17).
 
 ## Problem
 

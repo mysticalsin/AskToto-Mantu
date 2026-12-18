@@ -77,7 +77,10 @@ export const SettingsReportModal = settingsReportModal.Component
 /** Preload the lazy chunk(s) for a Settings tab on pointer hover or keyboard focus. */
 export function preloadSettingsTab(tab: ActiveTabId): void {
   switch (tab) {
+    case 'language':
+      return
     case 'personalize':
+      void audioTab.preload()
       return
     case 'profile':
       void operatorLicenseCard.preload()
@@ -100,6 +103,7 @@ export function preloadSettingsTab(tab: ActiveTabId): void {
       void audioTab.preload()
       return
     case 'meetings':
+      void audioTab.preload()
       void meetingsTab.preload()
       return
     case 'shortcuts':

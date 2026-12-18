@@ -7,10 +7,10 @@ import {
   MessageSquare,
   MessageSquareQuote,
   Mic,
+  Sparkles,
   Volume2
 } from 'lucide-react'
 import type { PublicSettings } from '@shared/ipc'
-import { LANGUAGE_OPTIONS } from '@shared/lang-id'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { effectiveCloudSttProvider, type CloudSttProviderId } from '@shared/cloud-stt-provider'
 import { MODEL_POLICY_CAPABILITY_LABELS } from '@shared/model-policy'
@@ -30,7 +30,6 @@ import { SpeechSlotControl } from './SpeechSlotControl'
 import { MicLevelMeter } from './MicLevelMeter'
 import { DictationSection } from './DictationSection'
 import { VoiceInsightsStrip } from './VoiceInsightsStrip'
-import { LiveTranslationRow } from './LiveTranslationRow'
 import { VocabCorrectionsTextarea, VocabSuggestions } from './AudioVocab'
 import { ProactiveControlsSection } from './ProactiveControlsSection'
 import { acquireInteractiveMic } from '../../lib/input-mic-admission'
@@ -266,14 +265,26 @@ function MicPicker({
   )
 }
 
+/**
+ * Which cards to render (specs/006-settings-focus): what is recorded shows under Meetings ("capture"), the speech
+ * engine, dictation and vocabulary under Speech & dictation ("engine"), sounds under Appearance ("effects").
+ * "all" renders every card, for hosts that show the whole tab.
+ */
+export type AudioTabPart = 'all' | 'capture' | 'engine' | 'effects'
+
 export function AudioTab({
   settings,
-  patch
+  patch,
+  part = 'all'
 }: {
   settings: PublicSettings
   patch: (p: Partial<PublicSettings>) => Promise<PublicSettings>
   refreshSettings: () => Promise<void>
+  part?: AudioTabPart
 }): JSX.Element {
+  const engine = part === 'all' || part === 'engine'
+  const capture = part === 'all' || part === 'capture'
+  const effects = part === 'all' || part === 'effects'
   // Root wires these methods through the validated preload API; keep the local feature contract narrow.
   const speechPackBridge: SpeechPackBridge & OptionalComponentsBridge = window.toto
   // Match the worker's fail-closed source selection. A failed/absent probe cannot expose a development
@@ -282,17 +293,19 @@ export function AudioTab({
   const quietTitleId = useId()
   const quietHelpId = useId()
   useEffect(() => {
+    if (!engine) return
     void window.toto
       .asrBundled()
       .then(setAsrBundled)
       .catch(() => setAsrBundled(true))
-  }, [])
+  }, [engine])
 
   // Parakeet native-addon health. addonError is set when the sherpa-onnx addon itself failed to load
   // (e.g. a wrong-platform build) — a different failure from missing bundled assets, so the Audio
   // tab can say "engine broken in this build" instead of letting the toggle silently do nothing.
   const [parakeetAddonError, setParakeetAddonError] = useState<string | null>(null)
   useEffect(() => {
+    if (!engine) return
     let cancelled = false
     void window.toto
       .parakeetStatus()
@@ -303,13 +316,13 @@ export function AudioTab({
     return () => {
       cancelled = true
     }
-  }, [settings.asrEngine])
+  }, [settings.asrEngine, engine])
 
   const sttPolicy = settings.modelPolicyCapabilities.stt
 
   return (
     <div className="flex min-w-0 max-w-full flex-col gap-6">
-      {sttPolicy && (
+      {engine && sttPolicy && (
         <div className="flex items-center gap-2 rounded-[10px] border border-[var(--cl-primary)]/30 bg-[var(--cl-primary-soft)] p-3 text-[12px] text-[color:var(--cl-foreground)]">
           <Info size={14} className="shrink-0 text-[color:var(--cl-primary)]" />
           <span>
@@ -318,359 +331,342 @@ export function AudioTab({
           </span>
         </div>
       )}
-      <Section
-        title="Speech engine"
-        desc="Choose the speech engine used for Speak to Text and live meeting transcription."
-        icon={AudioLines}
-      >
-        {!isCloudOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive)) && (
-          <>
-            <SpeechSlotControl settings={settings} patch={patch} />
-            <OnDeviceSpeechSettings settings={settings} patch={patch} bridge={speechPackBridge} bundled={asrBundled} />
-          </>
-        )}
-        <CloudSpeechSection settings={settings} patch={patch} />
-        {(() => {
-          const liveProfile = resolveEnterpriseLiveProfile(settings.enterpriseLive)
-          const cloudOnly = isCloudOnlyProfile(liveProfile)
-          const cloudProvider = effectiveCloudSttProvider(liveProfile, settings.cloudSttProvider)
-          if (cloudOnly) {
-            return (
-              <div className="flex flex-col gap-1.5 px-1 py-1">
-                <label className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
-                  Transcript source
-                  <FieldHint
-                    text={[
-                      'This organization profile sends meeting audio to approved cloud speech recognition.',
-                      'Cloudflare Nova-3 is the cloud engine. On-device Whisper, Parakeet, and Apple Speech',
-                      'stay off for this profile, including when cloud speech fails.'
-                    ].join(' ')}
-                  >
-                    <Info
-                      size={12}
-                      className="shrink-0 text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]"
-                    />
-                  </FieldHint>
-                  <ManagedChip keys={settings.managedKeys} k="cloudSttProvider" />
-                </label>
-                <select
-                  value={cloudProvider}
-                  onChange={(e) => patch({ cloudSttProvider: e.target.value as CloudSttProviderId })}
-                  disabled={settings.managedKeys.includes('cloudSttProvider')}
-                  aria-label="Transcript source"
-                  className={'w-full ' + ctl}
-                >
-                  <option value="cloudflare-nova3">Cloudflare Nova-3 · cloud speech</option>
-                </select>
-                <p className="pl-0.5 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                  Live captions use cloud speech. Audio capture stays on this device; transcripts are transient.
-                  Summaries and actions are what get saved.
-                </p>
-                {cloudProvider === 'cloudflare-nova3' && (
-                  <div className="mt-1 flex flex-col gap-2 rounded-[10px] border border-[var(--cl-input)] bg-white/[0.02] p-2.5">
-                    <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                      Nova needs a Cloudflare account token (Settings → AI / Keys), plus account id or an account-scoped
-                      base URL. Gateway id is optional (blank uses default).
-                      {settings.hasKeys?.cloudflare
-                        ? ' Cloudflare token is seated.'
-                        : ' Cloudflare token is not seated yet.'}
-                    </p>
-                    <label className="flex flex-col gap-1 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
-                      Cloudflare account id
-                      <LazyInput
-                        value={settings.cloudflareAccountId ?? ''}
-                        disabled={settings.managedKeys.includes('cloudflareAccountId')}
-                        onCommit={(v) => patch({ cloudflareAccountId: v.trim() })}
-                        placeholder="32 hex characters"
-                        aria-label="Cloudflare account id for Nova"
-                        className={'w-full ' + ctl}
-                      />
-                    </label>
-                    <label className="flex flex-col gap-1 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
-                      CF AI Gateway id
-                      <LazyInput
-                        value={settings.cfAiGatewayId ?? ''}
-                        disabled={settings.managedKeys.includes('cfAiGatewayId')}
-                        onCommit={(v) => patch({ cfAiGatewayId: v.trim() })}
-                        placeholder="default"
-                        aria-label="CF AI Gateway id for Nova"
-                        className={'w-full ' + ctl}
-                      />
-                    </label>
-                  </div>
-                )}
-              </div>
-            )
-          }
-          return null
-        })()}
-        <div className="flex flex-col gap-1.5 px-1 py-1">
-          <label className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
-            Spoken language
-            <FieldHint
-              text={[
-                'The language your meetings usually start in. Whisper decodes in this language and',
-                'follows automatically if the conversation switches mid-meeting; Cohere Transcribe 2',
-                'uses it across its 14 supported languages; Apple Speech uses it as its recognizer',
-                'language; Parakeet always auto-detects; cloud STT (Nova-3) maps Auto to multilingual',
-                'detect for French, English, Spanish, Portuguese, and Italian (and more), pins sticky',
-                'when speech settles, and follows mid-meeting switches. Explicit French still prefers',
-                'fr-CA. Applies immediately, even during a live meeting. Auto = detect from speech.'
-              ].join(' ')}
-            >
-              <Info
-                size={12}
-                className="shrink-0 text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]"
+      {engine && (
+        <Section
+          title="Speech engine"
+          desc="Choose the speech engine used for Speak to Text and live meeting transcription."
+          icon={AudioLines}
+        >
+          {!isCloudOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive)) && (
+            <>
+              <SpeechSlotControl settings={settings} patch={patch} />
+              <OnDeviceSpeechSettings
+                settings={settings}
+                patch={patch}
+                bridge={speechPackBridge}
+                bundled={asrBundled}
               />
-            </FieldHint>
-            <ManagedChip keys={settings.managedKeys} k="asrLanguage" />
-          </label>
-          <select
-            value={settings.asrLanguage}
-            onChange={(e) => patch({ asrLanguage: e.target.value })}
-            disabled={settings.managedKeys.includes('asrLanguage')}
-            aria-label="Spoken language"
-            className={'w-full ' + ctl}
-          >
-            <option value="auto">Auto · detect per phrase</option>
-            {LANGUAGE_OPTIONS.map((l) => (
-              <option key={l} value={l}>
-                {l}
-              </option>
-            ))}
-          </select>
-        </div>
-        {/* Engine broken in this build (native addon failed to load): distinct from missing
+            </>
+          )}
+          <CloudSpeechSection settings={settings} patch={patch} />
+          {(() => {
+            const liveProfile = resolveEnterpriseLiveProfile(settings.enterpriseLive)
+            const cloudOnly = isCloudOnlyProfile(liveProfile)
+            const cloudProvider = effectiveCloudSttProvider(liveProfile, settings.cloudSttProvider)
+            if (cloudOnly) {
+              return (
+                <div className="flex flex-col gap-1.5 px-1 py-1">
+                  <label className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
+                    Transcript source
+                    <FieldHint
+                      text={[
+                        'This organization profile sends meeting audio to approved cloud speech recognition.',
+                        'Cloudflare Nova-3 is the cloud engine. On-device Whisper, Parakeet, and Apple Speech',
+                        'stay off for this profile, including when cloud speech fails.'
+                      ].join(' ')}
+                    >
+                      <Info
+                        size={12}
+                        className="shrink-0 text-[color:var(--cl-muted-foreground)] hover:text-[color:var(--cl-foreground)]"
+                      />
+                    </FieldHint>
+                    <ManagedChip keys={settings.managedKeys} k="cloudSttProvider" />
+                  </label>
+                  <select
+                    value={cloudProvider}
+                    onChange={(e) => patch({ cloudSttProvider: e.target.value as CloudSttProviderId })}
+                    disabled={settings.managedKeys.includes('cloudSttProvider')}
+                    aria-label="Transcript source"
+                    className={'w-full ' + ctl}
+                  >
+                    <option value="cloudflare-nova3">Cloudflare Nova-3 · cloud speech</option>
+                  </select>
+                  <p className="pl-0.5 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                    Live captions use cloud speech. Audio capture stays on this device; transcripts are transient.
+                    Summaries and actions are what get saved.
+                  </p>
+                  {cloudProvider === 'cloudflare-nova3' && (
+                    <div className="mt-1 flex flex-col gap-2 rounded-[10px] border border-[var(--cl-input)] bg-white/[0.02] p-2.5">
+                      <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
+                        Nova needs a Cloudflare account token (Settings → AI / Keys), plus account id or an
+                        account-scoped base URL. Gateway id is optional (blank uses default).
+                        {settings.hasKeys?.cloudflare
+                          ? ' Cloudflare token is seated.'
+                          : ' Cloudflare token is not seated yet.'}
+                      </p>
+                      <label className="flex flex-col gap-1 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
+                        Cloudflare account id
+                        <LazyInput
+                          value={settings.cloudflareAccountId ?? ''}
+                          disabled={settings.managedKeys.includes('cloudflareAccountId')}
+                          onCommit={(v) => patch({ cloudflareAccountId: v.trim() })}
+                          placeholder="32 hex characters"
+                          aria-label="Cloudflare account id for Nova"
+                          className={'w-full ' + ctl}
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
+                        CF AI Gateway id
+                        <LazyInput
+                          value={settings.cfAiGatewayId ?? ''}
+                          disabled={settings.managedKeys.includes('cfAiGatewayId')}
+                          onCommit={(v) => patch({ cfAiGatewayId: v.trim() })}
+                          placeholder="default"
+                          aria-label="CF AI Gateway id for Nova"
+                          className={'w-full ' + ctl}
+                        />
+                      </label>
+                    </div>
+                  )}
+                </div>
+              )
+            }
+            return null
+          })()}
+          {/* The spoken language moved to Settings, Language (LanguageSettings). */}
+          {/* Engine broken in this build (native addon failed to load): distinct from missing
             packaged assets, which require a complete installer. */}
-        {parakeetAddonError != null && (
-          <div className="-mt-1 flex items-start gap-1.5 pl-1 text-[11px] leading-snug text-[color:var(--cl-destructive)]">
-            <AlertCircle size={12} className="mt-0.5 shrink-0" />
-            <span>
-              The Parakeet engine can&apos;t load in this build: {parakeetAddonError}. This is an engine problem, not a
-              missing model download. Meetings will use Whisper until a build with a working engine is installed.
-            </span>
+          {parakeetAddonError != null && (
+            <div className="-mt-1 flex items-start gap-1.5 pl-1 text-[11px] leading-snug text-[color:var(--cl-destructive)]">
+              <AlertCircle size={12} className="mt-0.5 shrink-0" />
+              <span>
+                The Parakeet engine can&apos;t load in this build: {parakeetAddonError}. This is an engine problem, not
+                a missing model download. Meetings will use Whisper until a build with a working engine is installed.
+              </span>
+            </div>
+          )}
+          {settings.asrLastFallbackAt != null && (
+            <div className="-mt-1 flex min-w-0 flex-wrap items-start justify-between gap-2 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
+              <span className="min-w-0 flex-1 break-words">
+                Parakeet failed and auto-switched to Whisper for the rest of a recent meeting.{' '}
+                {new Date(settings.asrLastFallbackAt).toLocaleString()}.
+              </span>
+              <TextButton onClick={() => patch({ asrLastFallbackAt: null })}>Dismiss</TextButton>
+            </div>
+          )}
+          {settings.speechLastCloudFallbackAt != null && (
+            <div className="-mt-1 flex min-w-0 flex-wrap items-start justify-between gap-2 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
+              <span className="min-w-0 flex-1 break-words">
+                Cloud speech wasn&apos;t available, so a recent meeting continued with on-device speech.{' '}
+                {new Date(settings.speechLastCloudFallbackAt).toLocaleString()}.
+              </span>
+              <TextButton onClick={() => patch({ speechLastCloudFallbackAt: null })}>Dismiss</TextButton>
+            </div>
+          )}
+          {!isCloudOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive)) && (
+            <AsrModelRow engine={settings.asrEngine} />
+          )}
+          {settings.asrImportTierFallbackAt != null && (
+            <div className="-mt-1 flex min-w-0 flex-wrap items-start justify-between gap-2 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
+              <span className="min-w-0 flex-1 break-words">
+                A recent imported recording used compact Whisper base because the larger import model was unavailable.{' '}
+                {new Date(settings.asrImportTierFallbackAt).toLocaleString()}.
+              </span>
+              <TextButton onClick={() => patch({ asrImportTierFallbackAt: null })}>Dismiss</TextButton>
+            </div>
+          )}
+          {(settings as SettingsWithAsrWebgpuFallback).asrWebgpuFallbackAt != null && (
+            <div className="-mt-1 flex min-w-0 flex-wrap items-start justify-between gap-2 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
+              <span className="min-w-0 flex-1 break-words">
+                A recent live session used Whisper base instead of the requested large model. Packaged builds use
+                Whisper base for live transcription. The optional larger download changes imported recordings only.
+              </span>
+              <TextButton
+                onClick={() => patch({ asrWebgpuFallbackAt: null } as Partial<SettingsWithAsrWebgpuFallback>)}
+              >
+                Dismiss
+              </TextButton>
+            </div>
+          )}
+        </Section>
+      )}
+      {engine && <DictationSection settings={settings} patch={patch} />}
+      {engine && <VoiceInsightsStrip settings={settings} />}
+      {capture && <ProactiveControlsSection settings={settings} patch={patch} />}
+      {capture && (
+        <Section title="Listen to" desc="Whose audio Métis transcribes during a meeting." notice="privacy" icon={Mic}>
+          <div className="mb-2">
+            <ManagedChip keys={settings.managedKeys} k="audioSource" />
           </div>
-        )}
-        {settings.asrLastFallbackAt != null && (
-          <div className="-mt-1 flex min-w-0 flex-wrap items-start justify-between gap-2 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
-            <span className="min-w-0 flex-1 break-words">
-              Parakeet failed and auto-switched to Whisper for the rest of a recent meeting.{' '}
-              {new Date(settings.asrLastFallbackAt).toLocaleString()}.
-            </span>
-            <TextButton onClick={() => patch({ asrLastFallbackAt: null })}>Dismiss</TextButton>
-          </div>
-        )}
-        {settings.speechLastCloudFallbackAt != null && (
-          <div className="-mt-1 flex min-w-0 flex-wrap items-start justify-between gap-2 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
-            <span className="min-w-0 flex-1 break-words">
-              Cloud speech wasn&apos;t available, so a recent meeting continued with on-device speech.{' '}
-              {new Date(settings.speechLastCloudFallbackAt).toLocaleString()}.
-            </span>
-            <TextButton onClick={() => patch({ speechLastCloudFallbackAt: null })}>Dismiss</TextButton>
-          </div>
-        )}
-        {!isCloudOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive)) && (
-          <AsrModelRow engine={settings.asrEngine} />
-        )}
-        {settings.asrImportTierFallbackAt != null && (
-          <div className="-mt-1 flex min-w-0 flex-wrap items-start justify-between gap-2 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
-            <span className="min-w-0 flex-1 break-words">
-              A recent imported recording used compact Whisper base because the larger import model was unavailable.{' '}
-              {new Date(settings.asrImportTierFallbackAt).toLocaleString()}.
-            </span>
-            <TextButton onClick={() => patch({ asrImportTierFallbackAt: null })}>Dismiss</TextButton>
-          </div>
-        )}
-        {(settings as SettingsWithAsrWebgpuFallback).asrWebgpuFallbackAt != null && (
-          <div className="-mt-1 flex min-w-0 flex-wrap items-start justify-between gap-2 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
-            <span className="min-w-0 flex-1 break-words">
-              A recent live session used Whisper base instead of the requested large model. Packaged builds use Whisper
-              base for live transcription. The optional larger download changes imported recordings only.
-            </span>
-            <TextButton onClick={() => patch({ asrWebgpuFallbackAt: null } as Partial<SettingsWithAsrWebgpuFallback>)}>
-              Dismiss
-            </TextButton>
-          </div>
-        )}
-      </Section>
-      <DictationSection settings={settings} patch={patch} />
-      <VoiceInsightsStrip settings={settings} />
-      <ProactiveControlsSection settings={settings} patch={patch} />
-      <Section title="Listen to" desc="Whose audio Métis transcribes during a meeting." notice="privacy" icon={Mic}>
-        <div className="mb-2">
-          <ManagedChip keys={settings.managedKeys} k="audioSource" />
-        </div>
-        <AudioChoices settings={settings} patch={patch} />
-        <MicPicker settings={settings} patch={patch} />
-        {/* Mic-only capture trace: same after-the-fact contract as asrLastFallbackAt in the
+          <AudioChoices settings={settings} patch={patch} />
+          <MicPicker settings={settings} patch={patch} />
+          {/* Mic-only capture trace: same after-the-fact contract as asrLastFallbackAt in the
                       Speech tab: a meeting that requested system audio ran with the microphone only, so
                       the other side's speech is missing from the transcript. Persists until dismissed. */}
-        {settings.micOnlyFallbackAt != null && (
-          <div className="mt-1 flex min-w-0 flex-wrap items-start justify-between gap-2 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
-            <span className="min-w-0 flex-1 break-words">
-              A recent meeting captured your microphone only. The other side&apos;s audio was not recorded
-              {isWindows
-                ? ' (check that the call plays through your default output device)'
-                : ' (usually the Screen Recording permission)'}
-              . {new Date(settings.micOnlyFallbackAt).toLocaleString()}.
+          {settings.micOnlyFallbackAt != null && (
+            <div className="mt-1 flex min-w-0 flex-wrap items-start justify-between gap-2 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
+              <span className="min-w-0 flex-1 break-words">
+                A recent meeting captured your microphone only. The other side&apos;s audio was not recorded
+                {isWindows
+                  ? ' (check that the call plays through your default output device)'
+                  : ' (usually the Screen Recording permission)'}
+                . {new Date(settings.micOnlyFallbackAt).toLocaleString()}.
+              </span>
+              <span className="flex shrink-0 items-center gap-2">
+                {!isWindows && (
+                  <TextButton onClick={() => void window.toto.openPermissionSettings('screenRecording')}>
+                    Open System Settings
+                  </TextButton>
+                )}
+                <TextButton onClick={() => patch({ micOnlyFallbackAt: null })}>Dismiss</TextButton>
+              </span>
+            </div>
+          )}
+        </Section>
+      )}
+      {capture && (
+        <Section title="In meetings" icon={Headphones}>
+          <label className="flex flex-col gap-1 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
+            <span className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
+              <span id={quietTitleId}>Quiet mode</span> <ManagedChip keys={settings.managedKeys} k="quietMode" />
             </span>
-            <span className="flex shrink-0 items-center gap-2">
-              {!isWindows && (
-                <TextButton onClick={() => void window.toto.openPermissionSettings('screenRecording')}>
-                  Open System Settings
-                </TextButton>
-              )}
-              <TextButton onClick={() => patch({ micOnlyFallbackAt: null })}>Dismiss</TextButton>
+            <span id={quietHelpId}>Stay quiet during calls and screen sharing</span>
+            <select
+              aria-labelledby={quietTitleId}
+              aria-describedby={quietHelpId}
+              value={settings.quietMode}
+              onChange={(e) => patch({ quietMode: e.target.value as PublicSettings['quietMode'] })}
+              disabled={settings.managedKeys.includes('quietMode')}
+              className={'w-full ' + ctl}
+            >
+              <option value="off">Off</option>
+              <option value="calls-and-screen-sharing">During calls and screen sharing</option>
+              <option value="always">Always</option>
+            </select>
+          </label>
+          <ToggleRow
+            label="Auto-answer"
+            desc="Draft a reply the moment they ask a question."
+            on={settings.autoSuggest}
+            onChange={(v) => patch({ autoSuggest: v })}
+            disabled={settings.managedKeys.includes('autoSuggest')}
+            icon={MessageSquare}
+          />
+          <label className="flex items-center justify-between gap-3 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
+            <span className="flex items-center gap-2">
+              Auto-answer cooldown · {settings.suggestEverySec}s
+              <ManagedChip keys={settings.managedKeys} k="suggestEverySec" />
             </span>
-          </div>
-        )}
-      </Section>
-      <Section title="In meetings" icon={Headphones}>
-        <label className="flex flex-col gap-1 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
-          <span className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
-            <span id={quietTitleId}>Quiet mode</span> <ManagedChip keys={settings.managedKeys} k="quietMode" />
-          </span>
-          <span id={quietHelpId}>Stay quiet during calls and screen sharing</span>
-          <select
-            aria-labelledby={quietTitleId}
-            aria-describedby={quietHelpId}
-            value={settings.quietMode}
-            onChange={(e) => patch({ quietMode: e.target.value as PublicSettings['quietMode'] })}
-            disabled={settings.managedKeys.includes('quietMode')}
-            className={'w-full ' + ctl}
-          >
-            <option value="off">Off</option>
-            <option value="calls-and-screen-sharing">During calls and screen sharing</option>
-            <option value="always">Always</option>
-          </select>
-        </label>
-        <LiveTranslationRow settings={settings} patch={patch} />
-        <ToggleRow
-          label="Auto-answer"
-          desc="Draft a reply the moment they ask a question."
-          on={settings.autoSuggest}
-          onChange={(v) => patch({ autoSuggest: v })}
-          disabled={settings.managedKeys.includes('autoSuggest')}
-          icon={MessageSquare}
-        />
-        <label className="flex items-center justify-between gap-3 px-1 py-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
-          <span className="flex items-center gap-2">
-            Auto-answer cooldown · {settings.suggestEverySec}s
-            <ManagedChip keys={settings.managedKeys} k="suggestEverySec" />
-          </span>
-          <input
-            type="range"
-            min={5}
-            max={120}
-            step={5}
-            value={settings.suggestEverySec}
-            disabled={settings.managedKeys.includes('suggestEverySec')}
-            onChange={(e) => patch({ suggestEverySec: Number(e.target.value) })}
+            <input
+              type="range"
+              min={5}
+              max={120}
+              step={5}
+              value={settings.suggestEverySec}
+              disabled={settings.managedKeys.includes('suggestEverySec')}
+              onChange={(e) => patch({ suggestEverySec: Number(e.target.value) })}
+              className={[
+                'no-drag accent-[var(--cl-primary)]',
+                settings.managedKeys.includes('suggestEverySec') ? 'opacity-60' : ''
+              ].join(' ')}
+            />
+          </label>
+          <ToggleRow
+            label="Show live transcript"
+            desc="On shows the rolling transcript alongside suggested replies; off shows replies only."
+            on={settings.showLiveTranscript}
+            onChange={(v) => patch({ showLiveTranscript: v })}
+            disabled={settings.managedKeys.includes('showLiveTranscript')}
+          />
+          <ToggleRow
+            label="Show full transcript in review"
+            desc="Off = the end-of-meeting screen shows just the summary; the transcript stays one click away."
+            on={settings.showFullTranscriptInReview}
+            onChange={(v) => patch({ showFullTranscriptInReview: v })}
+            disabled={settings.managedKeys.includes('showFullTranscriptInReview')}
+          />
+          <ToggleRow
+            label="Start-of-recording chime"
+            desc="Plays a short tone so everyone knows the moment Métis starts listening."
+            on={settings.playListenChime}
+            onChange={(v) => patch({ playListenChime: v })}
+            disabled={settings.managedKeys.includes('playListenChime')}
+          />
+          <ToggleRow
+            label="Instant suggestions"
+            desc="Pre-generate 'What to say next' while a meeting is live so it appears instantly. Uses more credits during meetings."
+            on={settings.instantSuggestions}
+            onChange={(v) => patch({ instantSuggestions: v })}
+            disabled={settings.managedKeys.includes('instantSuggestions')}
+          />
+          <ToggleRow
+            label="Preload screen context (on-device)"
+            desc={
+              settings.backgroundScreenReady || !settings.backgroundScreenContext
+                ? // Deliberately does not name the local model as the reader: on macOS the
+                  // reader can be the Vision OCR helper, with no model involved at all.
+                  "When you switch windows, Métis quietly reads your screen on this device so 'What's on my screen' answers instantly. Stays on your device, nothing extra is sent to the cloud, and Private View turns it off."
+                : isWindows
+                  ? // Windows reads with its built-in OCR (no Screen Recording grant exists there), so the reason is the
+                    // window-switch signal or a missing helper; the renderer can't tell which, so it names neither.
+                    "Not running on this machine right now: Métis can't tell when you switch windows. Screen asks capture live instead."
+                  : // On macOS there is a second way to be off: the reader is gated on Screen
+                    // Recording already being granted, because its own capture would otherwise be
+                    // what raises the system prompt (MQA-209). The renderer can't tell the two
+                    // apart, so name the actionable one first rather than guess wrong.
+                    'Not running on this machine. Check Screen Recording under Permissions below (a new grant needs a restart). Screen asks capture live instead.'
+            }
+            on={settings.backgroundScreenContext}
+            onChange={(v) => patch({ backgroundScreenContext: v })}
+            disabled={settings.managedKeys.includes('backgroundScreenContext')}
+          />
+        </Section>
+      )}
+      {effects && (
+        <Section title="Sounds & effects" icon={Sparkles}>
+          <ToggleRow
+            label="Sound cues"
+            desc="A subtle tone when an answer is ready, and a gentle one if it fails."
+            on={settings.soundCues}
+            onChange={(v) => patch({ soundCues: v })}
+            disabled={settings.managedKeys.includes('soundCues')}
+          />
+          <ToggleRow
+            label="Interface sounds"
+            desc="A soft click when you tap buttons. Turn off for fully silent interaction."
+            on={settings.uiSounds}
+            onChange={(v) => patch({ uiSounds: v })}
+            disabled={settings.managedKeys.includes('uiSounds')}
+          />
+          <ToggleRow
+            label="Rainbow ring on quick actions"
+            desc="Show the spinning rainbow border on the quick-action chips."
+            on={settings.quickActionsRainbow}
+            onChange={(v) => patch({ quickActionsRainbow: v })}
+            disabled={settings.managedKeys.includes('quickActionsRainbow')}
+          />
+        </Section>
+      )}
+      {engine && (
+        <Section
+          title="Vocabulary corrections"
+          desc="Words the transcriber keeps getting wrong. Fix them once, applied to every meeting."
+          icon={MessageSquareQuote}
+        >
+          <ToggleRow
+            label="Spell known names correctly"
+            desc="Spell names from your meeting history correctly in transcripts (people and accounts your brain already knows)."
+            on={settings.asrEntityBias}
+            onChange={(v) => patch({ asrEntityBias: v })}
+            disabled={settings.managedKeys.includes('asrEntityBias')}
+          />
+          <VocabCorrectionsTextarea
+            corrections={settings.asrCorrections}
+            onCommit={(next) => patch({ asrCorrections: next })}
+            placeholder={'Metis => Métis\nMantu => Mantu\nparakeet => Parakeet'}
+            disabled={settings.managedKeys.includes('asrCorrections')}
             className={[
-              'no-drag accent-[var(--cl-primary)]',
-              settings.managedKeys.includes('suggestEverySec') ? 'opacity-60' : ''
+              ctl,
+              'h-20 resize-none text-[12px]',
+              settings.managedKeys.includes('asrCorrections') ? 'opacity-60 cursor-not-allowed' : ''
             ].join(' ')}
           />
-        </label>
-        <ToggleRow
-          label="Show live transcript"
-          desc="On shows the rolling transcript alongside suggested replies; off shows replies only."
-          on={settings.showLiveTranscript}
-          onChange={(v) => patch({ showLiveTranscript: v })}
-          disabled={settings.managedKeys.includes('showLiveTranscript')}
-        />
-        <ToggleRow
-          label="Show full transcript in review"
-          desc="Off = the end-of-meeting screen shows just the summary; the transcript stays one click away."
-          on={settings.showFullTranscriptInReview}
-          onChange={(v) => patch({ showFullTranscriptInReview: v })}
-          disabled={settings.managedKeys.includes('showFullTranscriptInReview')}
-        />
-        <ToggleRow
-          label="Start-of-recording chime"
-          desc="Plays a short tone so everyone knows the moment Métis starts listening."
-          on={settings.playListenChime}
-          onChange={(v) => patch({ playListenChime: v })}
-          disabled={settings.managedKeys.includes('playListenChime')}
-        />
-        <ToggleRow
-          label="Sound cues"
-          desc="A subtle tone when an answer is ready, and a gentle one if it fails."
-          on={settings.soundCues}
-          onChange={(v) => patch({ soundCues: v })}
-          disabled={settings.managedKeys.includes('soundCues')}
-        />
-        <ToggleRow
-          label="Interface sounds"
-          desc="A soft click when you tap buttons. Turn off for fully silent interaction."
-          on={settings.uiSounds}
-          onChange={(v) => patch({ uiSounds: v })}
-          disabled={settings.managedKeys.includes('uiSounds')}
-        />
-        <ToggleRow
-          label="Rainbow ring on quick actions"
-          desc="Show the spinning rainbow border on the quick-action chips."
-          on={settings.quickActionsRainbow}
-          onChange={(v) => patch({ quickActionsRainbow: v })}
-          disabled={settings.managedKeys.includes('quickActionsRainbow')}
-        />
-        <ToggleRow
-          label="Instant suggestions"
-          desc="Pre-generate 'What to say next' while a meeting is live so it appears instantly. Uses more credits during meetings."
-          on={settings.instantSuggestions}
-          onChange={(v) => patch({ instantSuggestions: v })}
-          disabled={settings.managedKeys.includes('instantSuggestions')}
-        />
-        <ToggleRow
-          label="Preload screen context (on-device)"
-          desc={
-            settings.backgroundScreenReady || !settings.backgroundScreenContext
-              ? // Deliberately does not name the local model as the reader: on macOS the
-                // reader can be the Vision OCR helper, with no model involved at all.
-                "When you switch windows, Métis quietly reads your screen on this device so 'What's on my screen' answers instantly. Stays on your device, nothing extra is sent to the cloud, and Private View turns it off."
-              : isWindows
-                ? // Windows reads with its built-in OCR (no Screen Recording grant exists there), so the reason is the
-                  // window-switch signal or a missing helper; the renderer can't tell which, so it names neither.
-                  "Not running on this machine right now: Métis can't tell when you switch windows. Screen asks capture live instead."
-                : // On macOS there is a second way to be off: the reader is gated on Screen
-                  // Recording already being granted, because its own capture would otherwise be
-                  // what raises the system prompt (MQA-209). The renderer can't tell the two
-                  // apart, so name the actionable one first rather than guess wrong.
-                  'Not running on this machine. Check Screen Recording under Permissions below (a new grant needs a restart). Screen asks capture live instead.'
-          }
-          on={settings.backgroundScreenContext}
-          onChange={(v) => patch({ backgroundScreenContext: v })}
-          disabled={settings.managedKeys.includes('backgroundScreenContext')}
-        />
-      </Section>
-      <Section
-        title="Vocabulary corrections"
-        desc="Words the transcriber keeps getting wrong. Fix them once, applied to every meeting."
-        icon={MessageSquareQuote}
-      >
-        <ToggleRow
-          label="Spell known names correctly"
-          desc="Spell names from your meeting history correctly in transcripts (people and accounts your brain already knows)."
-          on={settings.asrEntityBias}
-          onChange={(v) => patch({ asrEntityBias: v })}
-          disabled={settings.managedKeys.includes('asrEntityBias')}
-        />
-        <VocabCorrectionsTextarea
-          corrections={settings.asrCorrections}
-          onCommit={(next) => patch({ asrCorrections: next })}
-          placeholder={'Metis => Métis\nMantu => Mantu\nparakeet => Parakeet'}
-          disabled={settings.managedKeys.includes('asrCorrections')}
-          className={[
-            ctl,
-            'h-20 resize-none text-[12px]',
-            settings.managedKeys.includes('asrCorrections') ? 'opacity-60 cursor-not-allowed' : ''
-          ].join(' ')}
-        />
-        <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-          One per line, format: heard =&gt; correct.
-        </span>
-        <VocabSuggestions settings={settings} patch={patch} />
-      </Section>
+          <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
+            One per line, format: heard =&gt; correct.
+          </span>
+          <VocabSuggestions settings={settings} patch={patch} />
+        </Section>
+      )}
     </div>
   )
 }
