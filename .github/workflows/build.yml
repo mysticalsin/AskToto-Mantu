@@ -332,7 +332,7 @@ jobs:
         run: npm run check:scratch-paths
       # SBOM (CycloneDX) for the supply-chain evidence package.
       - name: Generate SBOM
-        run: npx --yes @cyclonedx/cyclonedx-npm --output-file sbom.json || echo "SBOM step skipped"
+        run: npx --yes @cyclonedx/cyclonedx-npm@7.0.1 --output-file sbom.json || echo "SBOM step skipped"
       # Best-effort, like the two SBOM steps above it (`|| true`, `|| echo skipped`, if-no-files-found:
       # ignore). Without continue-on-error a GitHub *billing* condition fails the whole security job:
       # "Artifact storage quota has been hit" took this job red on main for multiple releases even though
