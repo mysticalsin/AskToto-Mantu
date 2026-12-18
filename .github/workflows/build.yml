@@ -241,6 +241,15 @@ jobs:
       # EXCEPT findings confined to the pruned @dust-tt tree, so the gate is both strict and green.
       - name: Dependency audit (block on high, Dust-bundle carve-out)
         run: node scripts/check-audit.mjs
+      # The intelligence dashboard has its own lockfile, which the two steps above never read, yet its build
+      # ships inside the app (npm run build:intelligence). Same policy as the root: critical anywhere in its
+      # tree (the Vite dev server included), high in what ships. It reads the lockfile only, so no install.
+      - name: Dependency audit, intelligence dashboard (block on critical)
+        working-directory: intelligence
+        run: npm audit --package-lock-only --audit-level=critical
+      - name: Dependency audit, intelligence dashboard (block on high in shipped dependencies)
+        working-directory: intelligence
+        run: npm audit --package-lock-only --omit=dev --audit-level=high
       # Secret scan: fail if a key-shaped string is committed to source.
       #
       # The prefix list is not hand-picked: it is every prefix src/shared/providers.ts declares as a
