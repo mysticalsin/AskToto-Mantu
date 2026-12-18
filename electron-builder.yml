@@ -37,9 +37,9 @@ directories:
 electronDownload:
   force: false
   checksums:
-    electron-v43.8.3-darwin-arm64.zip: 08e693ae36cfd230105aabe70c626b1a243c13534a529c35a80c1b87cb8da7b4
-    electron-v43.8.3-darwin-x64.zip: 3e16ccaed7473a763e1a8cd16e8f17e796229d2a269b9c36bfbb6d93a6ba8443
-    electron-v43.8.3-win32-x64.zip: 98efbd2d1c7bd44150c0aa800cd9ac5fefcefd2d44fd94958a95d6744d86c6de
+    electron-v43.10.1-darwin-arm64.zip: 6f5c559b4ff713dbb87b38c28b128a2f26b824041bf1188ea8fa41f5188598ba
+    electron-v43.10.1-darwin-x64.zip: e858eedb493d9280a51c17bfb29c37416a22a702d61519adce85d3bd0ead6089
+    electron-v43.10.1-win32-x64.zip: ff9986831bf094c492caa2cfc34c0a8a769841f0973866f23f24388b8041c15a
 files:
   - out/**/*
   - package.json

@@ -13,7 +13,7 @@ import {
 // MQA-207. A V8 code cache is per-architecture, and electron-builder's --universal package merges both
 // slices into one app.asar, so a universal build cannot ship bytecode at all (ASKTOTO_MAC_UNIVERSAL=1).
 //
-// Electron 42+ (this repo pins 43.8.3) adds a second, worse failure on a single architecture too.
+// Electron 42+ (this repo pins 43.10.1) adds a second, worse failure on a single architecture too.
 // electron-vite 5 compiles the cache with ELECTRON_RUN_AS_NODE and loads it via vm.Script after patching
 // only the flag hash. The browser process boots from its own Node startup snapshot, whose checksum does
 // not match that cache. Deserializing it wedges node::PrincipalRealm::snapshot_deserialize_main: the
