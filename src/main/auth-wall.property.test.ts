@@ -11,6 +11,9 @@ vi.mock('./win-security', async (importOriginal) => {
     readTrustedAdminManaged: vi.fn((): string | null => null)
   }
 })
+// The allowNoSso cells use ASKTOTO_ALLOW_NO_SSO=1, which counts only for a scripted harness launch with the Node
+// inspector live (auth-enforcement.ts). Model that launch, so the cells keep meaning "the opt-out is in force".
+vi.mock('node:inspector', () => ({ url: (): string => 'ws://127.0.0.1:9229/harness' }))
 
 const GUID = '00000000-0000-4000-8000-00000000c0de'
 const ENV = [

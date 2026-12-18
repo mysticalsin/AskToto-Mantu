@@ -182,7 +182,8 @@ until one of these is deployed machine-wide:
 
 `allowNoSso` is read only from the machine-wide file above; the per-user `managed-config.json` is ignored for this
 key because the walled user can write it. `requireAuth: true` still wins over `allowNoSso`. `ASKTOTO_ALLOW_NO_SSO=1`
-does the same for scripted launches, but an app opened from Finder or the Start menu does not see shell variables.
+does the same only for a scripted harness launch with the Node inspector live (the release gate's throwaway copy).
+The shipped binary has the inspector fused off, so the variable never opens the wall on an installed seat.
 
 ## What Remains Owner-Side
 

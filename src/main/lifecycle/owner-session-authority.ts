@@ -287,7 +287,7 @@ export async function loadOwnerKeySalt(
 }
 
 /**
- * The documented no-SSO pass-through (unpackaged dev, managed-config allowNoSso, ASKTOTO_ALLOW_NO_SSO=1) has no
+ * The documented no-SSO pass-through (unpackaged dev, managed-config allowNoSso, ASKTOTO_ALLOW_NO_SSO=1 on a harness launch) has no
  * account to sign in with. It is a single-user install, so the one local owner stands in for the signed-in identity.
  * It never applies when SSO is configured or enforced: `enforced` already folds in a packaged build with no config
  * and no allowNoSso, an org requireAuth override and the sticky-configured flag, exactly as requireAuth() does.
