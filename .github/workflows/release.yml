@@ -129,6 +129,11 @@ jobs:
       # excused (see scripts/check-audit.mjs). Never a critical-only gate.
       - name: Dependency audit (block on high and critical)
         run: node scripts/check-audit.mjs
+      # The intelligence dashboard ships inside the app but has its own lockfile, which check-audit.mjs never
+      # reads. Same gate for what it ships: every high and critical advisory blocks.
+      - name: Dependency audit, intelligence dashboard (block on high and critical)
+        working-directory: intelligence
+        run: npm audit --package-lock-only --omit=dev --audit-level=high
 
   release-macos:
     name: macOS release
