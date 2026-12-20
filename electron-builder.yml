@@ -405,8 +405,9 @@ win:
   # globbing, and store-validation trouble. The installed app still displays as Métis (shortcutName).
   artifactName: Metis-Setup-${version}.${ext}
   # Must stay true: electron-updater checks the downloaded update's Authenticode signature before install.
-  # Inert today (no real publish.url is configured), but false would let a compromised release pipeline
-  # push an unsigned/mismatched .exe that installs with only a TLS+sha512 check. Flip only if you fully
+  # Live: the update feed is the public GitHub Releases repo in the `publish:` block below (provider
+  # github), so installed apps check this signature on every update. false would let a compromised release
+  # pipeline push an unsigned/mismatched .exe that installs with only a TLS+sha512 check. Flip only if you fully
   # understand the tradeoff — do not disable this to work around a signing setup problem.
   verifyUpdateCodeSignature: true
   # Authenticode signing: set WIN_CSC_LINK + WIN_CSC_KEY_PASSWORD env (or use Azure Trusted Signing).

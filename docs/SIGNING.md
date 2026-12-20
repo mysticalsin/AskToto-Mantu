@@ -38,13 +38,20 @@ unsigned bytes on it are owner-channel prereleases (next section).
 
 Owner decision D-13 (2026-09-27) publishes 1.9.7 and the owner-channel trains before public signing exists,
 under the same conditions as the 1.9.6 exception of 2026-09-23. These are the only unsigned or ad-hoc-signed
-installers allowed on `mysticalsin/Metis-Releases`, and they arrive only through this lane:
+installers allowed on `mysticalsin/Metis-Releases`, and they arrive only through this lane.
 
-- `.github/workflows/qa-candidate.yml` builds each candidate once from main's current commit, records its
+Note: the workflow files named `qa-candidate.yml` and `promote-candidate.yml` are not present in this
+repository. The only files in `.github/workflows/` are `build.yml`, `release.yml`, `ocr-core.yml` and
+`windows-signing-identity-preflight.yml` (plus the `codeql.yml` and `dependency-review.yml` checks); the
+Azure DevOps lanes live under `pipelines/` (`mac-installer.yml`, `windows-installer.yml`). The two
+bullets below are the contract that whichever job performs the owner-channel lane must meet, not a
+description of files you can open here:
+
+- The candidate job (`qa-candidate`) builds each candidate once from main's current commit, records its
   provenance (the sha256 of every installer), and installs and launches those exact bytes on hosted macOS and
   Windows runners. macOS candidates are ad-hoc signed or signed with a stable QA identity, never Developer ID,
   and are not notarized. Windows candidates are unsigned.
-- `.github/workflows/promote-candidate.yml` publishes the bytes of one fully successful candidate run, and only
+- The promotion job (`promote-candidate`) publishes the bytes of one fully successful candidate run, and only
   with a PASS evidence record for every promoted installer. The release is a prerelease, never Latest, carries
   no `latest*.yml` and no blockmaps, and attaches `SHA256SUMS.txt` and `provenance.json`. GitHub's sha256 digest
   of every uploaded asset is checked before publication. A version is never reused.

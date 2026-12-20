@@ -73,6 +73,17 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+### libvips (via sharp, in the `@img/sharp-libvips-*` packages)
+
+- **Publisher**: the libvips contributors; prebuilt binaries packaged by the sharp project.
+- **License**: GNU Lesser General Public License v3.0 or later (LGPL-3.0-or-later).
+- **Used for**: image decoding and resizing by `sharp`, a native dependency of
+  `@huggingface/transformers` (see the `asarUnpack` entries in `electron-builder.yml`).
+- **Bundled at**: `node_modules/@img/sharp-libvips-<platform>/`, unpacked from the asar as a
+  dynamically linked shared library loaded by the sharp native addon.
+- **Source and licence text**: <https://github.com/libvips/libvips> and
+  <https://github.com/lovell/sharp-libvips>.
+
 ## Packaged local text and vision model
 
 ### Qwen3.5 0.8B (UD-Q4_K_XL GGUF + mmproj-F16)

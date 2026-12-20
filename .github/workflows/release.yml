@@ -116,6 +116,19 @@ jobs:
       - name: Require every capability disposition to be settled
         run: node scripts/release/dispositions.mjs --gate
       - run: npm ci
+      # Release SBOM (CycloneDX), blocking: unlike the best-effort copy in build.yml, a tag with no
+      # SBOM fails here, before any signing or publish job starts. Same pinned version as build.yml.
+      # Generated once, on the Linux leg, after npm ci.
+      - name: Generate release SBOM
+        if: runner.os == 'Linux'
+        run: npx --yes @cyclonedx/cyclonedx-npm@7.0.1 --output-file sbom.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: runner.os == 'Linux'
+        with:
+          name: release-sbom
+          retention-days: 30
+          if-no-files-found: error
+          path: sbom.json
       - run: npm run typecheck
       # Same reason as build.yml quality: bar-toolbar.layout.test.ts needs Chromium on the runner.
       - name: Install Playwright Chromium
