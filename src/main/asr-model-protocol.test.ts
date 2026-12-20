@@ -57,7 +57,9 @@ describe('real ASR model protocol response boundary', () => {
     'https://evil.example',
     'http://evil.example:5173',
     'https://localhost:5173',
-    'http://localhost:5173/'
+    'http://localhost:5173/',
+    'app://metis/evil',
+    'app://user@metis'
   ])('rejects hostile origin %s with 403 and no ACAO header', async (origin) => {
     put(join(resources, 'models', 'Xenova', 'whisper-base', 'config.json'), '{"ok":true}')
     const result = await handler()({

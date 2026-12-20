@@ -23,8 +23,17 @@ function isTrustedAsrOrigin(origin: string): boolean {
   try {
     const parsed = new URL(origin)
     if (parsed.protocol === 'file:') return true
+    if (parsed.protocol === 'app:') {
+      return (
+        !parsed.username &&
+        !parsed.password &&
+        Boolean(parsed.hostname) &&
+        (parsed.pathname === '' || parsed.pathname === '/') &&
+        !parsed.search &&
+        !parsed.hash
+      )
+    }
     if (parsed.username || parsed.password || parsed.origin !== origin) return false
-    if (parsed.protocol === 'app:') return true
     return parsed.protocol === 'http:' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
   } catch {
     return false
