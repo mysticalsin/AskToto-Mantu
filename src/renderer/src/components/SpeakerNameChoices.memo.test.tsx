@@ -20,7 +20,7 @@ function Probe({ lines }: { lines: readonly Pick<TranscriptLine, 'name'>[] }): n
   return null
 }
 
-describe('useStableSpeakerChoices and TranscriptRow memo stability', () => {
+describe('useStableSpeakerChoices and TranscriptParagraphRow memo stability', () => {
   it('extracts deduplicated non-anonymous person names in appearance order', () => {
     const lines: Array<Pick<TranscriptLine, 'name'>> = [
       { name: 'Speaker 1' },
@@ -59,7 +59,7 @@ describe('useStableSpeakerChoices and TranscriptRow memo stability', () => {
     expect(observed.at(-1)).toBe(thirdRef)
   })
 
-  it('preserves choiceLabels reference on Copilot TranscriptRow elements and updates youLabel', () => {
+  it('LISTEN-AC-28 preserves choiceLabels reference on Copilot TranscriptParagraphRow elements and updates youLabel', () => {
     const CopilotFn = (Copilot as unknown as { type: (p: Record<string, unknown>) => unknown }).type
     const initial: TranscriptLine[] = [
       { speaker: 'you', text: 'Opening check.', t: 1_000 },
@@ -89,7 +89,12 @@ describe('useStableSpeakerChoices and TranscriptRow memo stability', () => {
     ]
     mounted.update({ lines: nextLines })
     const rowsAfter = mounted.all().filter((el) => 'choiceLabels' in el.props)
-    expect(rowsAfter).toHaveLength(3)
+    // The follow-up joins Alice's paragraph (same speaker and name, 1 s apart), so rows stay at two.
+    expect(rowsAfter).toHaveLength(2)
+    expect((rowsAfter[1].props.lines as TranscriptLine[]).map((l) => l.text)).toEqual([
+      'First remote line.',
+      'Follow up from same speaker.'
+    ])
     expect(rowsAfter[0].props.choiceLabels).toBe(firstChoiceRef)
     expect(rowsAfter[1].props.choiceLabels).toBe(firstChoiceRef)
 

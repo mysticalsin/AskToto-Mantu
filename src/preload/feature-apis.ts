@@ -16,6 +16,7 @@ import { createExportPreloadApi } from './export-reveal'
 import { createFeedbackPreloadApi } from './feedback'
 import { createArtifactsPreloadApi } from './artifacts'
 import { createLinksPreloadApi } from './links'
+import { createMailDraftPreloadApi } from './mail-draft'
 import { createAssistantsPreloadApi } from './assistants'
 import { createOnboardingInterviewPreloadApi } from './onboarding-interview'
 import { createConversationsPreloadApi } from './conversations'
@@ -118,6 +119,7 @@ export function createFeaturePreloadApis(ipc: IpcRenderer) {
     ...createSignInCancelPreloadApi(ipc),
     ...createCaptureRightsPreloadApi(ipc),
     ...createAiClisPreloadApi(ipc),
-    ...createNextWavePreloadApi(ipc)
+    ...createNextWavePreloadApi(ipc),
+    ...createMailDraftPreloadApi(ipc)
   }
 }

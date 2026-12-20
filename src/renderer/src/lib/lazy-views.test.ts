@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { intentViewFor, preloadableLazy, surfaceLabel, VIEW_INTENT_TARGETS } from './lazy-views'
+import { intentViewFor, preloadableLazy, settingsWarmupAllowed, surfaceLabel, VIEW_INTENT_TARGETS } from './lazy-views'
 
 /** C32: Settings and History load on intent (hover or focus of their Bar control); a preloaded chunk renders
  *  without suspending. */
@@ -36,5 +36,16 @@ describe('preloadableLazy', () => {
     await view.preload()
     await view.preload()
     expect(calls).toBe(2)
+  })
+})
+
+describe('Settings warm-up by device tier (004-US2-AS7)', () => {
+  const fastNav = { hardwareConcurrency: 8, deviceMemory: 16 }
+
+  it('004-US2-AS7: low and ultra-low tiers skip the background Settings parse; others keep it', () => {
+    expect(settingsWarmupAllowed('low-end', fastNav)).toBe(false)
+    expect(settingsWarmupAllowed('ultra-low-end', fastNav)).toBe(false)
+    expect(settingsWarmupAllowed('mid-range', fastNav)).toBe(true)
+    expect(settingsWarmupAllowed('high-end', fastNav)).toBe(true)
   })
 })

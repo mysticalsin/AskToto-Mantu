@@ -32,7 +32,12 @@ async function listVersionDirsDesc(root: string): Promise<string[]> {
   }
 }
 
-async function readNpmrcPrefix(npmrcPath: string, home: string): Promise<string | null> {
+/** `joinPath` expands `~/`: the posix list passes posix.join so the prefix matches the rest of its paths. */
+async function readNpmrcPrefix(
+  npmrcPath: string,
+  home: string,
+  joinPath: (...parts: string[]) => string = join
+): Promise<string | null> {
   try {
     const raw = await readFile(npmrcPath, 'utf8')
     for (const line of raw.split(/\r?\n/)) {
@@ -46,7 +51,7 @@ async function readNpmrcPrefix(npmrcPath: string, home: string): Promise<string 
       }
       if (!value) continue
       if (value === '~') return home || null
-      if (value.startsWith('~/') || value.startsWith('~\\')) return home ? join(home, value.slice(2)) : null
+      if (value.startsWith('~/') || value.startsWith('~\\')) return home ? joinPath(home, value.slice(2)) : null
       return value
     }
   } catch {
@@ -84,11 +89,13 @@ export async function extraPosixNodeBinCandidates(
     add(posix.join(home, 'Library', 'pnpm', bin))
     add(posix.join(home, '.local', 'share', 'pnpm', bin))
 
-    const npmrcPrefix = await readNpmrcPrefix(posix.join(home, '.npmrc'), home)
+    const npmrcPrefix = await readNpmrcPrefix(posix.join(home, '.npmrc'), home, posix.join)
     if (npmrcPrefix) add(posix.join(npmrcPrefix, 'bin', bin))
 
     // nvm: ~/.nvm/versions/node/<ver>/bin/<bin> (newest Node first)
-    const nvmRoot = env.NVM_DIR ? posix.join(env.NVM_DIR, 'versions', 'node') : posix.join(home, '.nvm', 'versions', 'node')
+    const nvmRoot = env.NVM_DIR
+      ? posix.join(env.NVM_DIR, 'versions', 'node')
+      : posix.join(home, '.nvm', 'versions', 'node')
     for (const ver of await listVersionDirsDesc(nvmRoot)) {
       add(posix.join(nvmRoot, ver, 'bin', bin))
     }

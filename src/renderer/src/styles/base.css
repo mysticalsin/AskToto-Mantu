@@ -65,6 +65,12 @@ body,
   cursor: default;
 }
 
+/* #root must not be a scroll container: with overflow:hidden, focus()/scrollIntoView() on a menu that overflows
+   the content-sized window still scrolls it and the whole bar jumps for a frame. clip cannot be scrolled. */
+#root {
+  overflow: clip;
+}
+
 body {
   font-family: var(--font-body);
   color: var(--color-ink);

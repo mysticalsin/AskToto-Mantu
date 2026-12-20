@@ -2,8 +2,6 @@
  * Support IPC: the diagnostics export and the feedback reporter, registered together so index.ts
  * does not grow. The tray calls openReporter(), which asks the overlay to show the form.
  */
-import { execFile } from 'node:child_process'
-import { existsSync } from 'node:fs'
 import { app, shell, type IpcMain, type IpcMainInvokeEvent } from 'electron'
 import { FEEDBACK_IPC } from '@shared/feedback-ipc'
 import { registerExportIpc, type ExportIpcDependencies } from '../ipc/export-ipc'
@@ -15,6 +13,7 @@ import { operatorAskTransport } from '../operator-ingest'
 import { hashOperatorId } from '../operator-hmac-sign'
 import { decryptSecret, encryptSecret } from '../secrets'
 import { encryptionAvailable, getSettings } from '../store'
+import { openEmlInDesktopOutlook } from '../platform/outlook-desktop'
 import { withoutVerbatimPrefix } from './profile-path'
 
 let bootEarlyDeath: { consecutive: number } | null = null
@@ -87,14 +86,19 @@ export function registerSupportIpc(deps: SupportIpcDependencies): { openReporter
     encrypt: (plain) => encryptSecret(plain),
     decrypt: (buf) => decryptSecret(buf),
     encryptionAvailable,
-    localTicketDispatch: (report, rawBody) =>
-      dispatchFeedbackTicketAndEmail(report, rawBody, {
-        userDataPath: exportDeps.userDataPath(),
-        downloadsPath: exportDeps.downloadsPath(),
-        openEmlDraft: openFeedbackEmlInDesktopOutlook,
-        revealLogFile: (logPath) => shell.showItemInFolder(withoutVerbatimPrefix(logPath)),
-        openExternal: (url) => shell.openExternal(url).catch(() => undefined)
-      }),
+    localTicketDispatch: (report, rawBody, zip) =>
+      dispatchFeedbackTicketAndEmail(
+        report,
+        rawBody,
+        {
+          userDataPath: exportDeps.userDataPath(),
+          downloadsPath: exportDeps.downloadsPath(),
+          openEmlDraft: openEmlInDesktopOutlook,
+          revealLogFile: (logPath) => shell.showItemInFolder(withoutVerbatimPrefix(logPath)),
+          openExternal: (url) => shell.openExternal(url).catch(() => undefined)
+        },
+        zip
+      ),
     fetchImpl: globalThis.fetch.bind(globalThis)
   })
   heartbeatDrain = feedback ? () => feedback.drain() : null
@@ -111,18 +115,6 @@ export function registerSupportIpc(deps: SupportIpcDependencies): { openReporter
       overlay.webContents.send?.(FEEDBACK_IPC.open, {})
     }
   }
-}
-
-function openFeedbackEmlInDesktopOutlook(emlPath: string): Promise<boolean> {
-  if (process.platform !== 'darwin' || !existsSync('/Applications/Microsoft Outlook.app')) {
-    return Promise.resolve(false)
-  }
-  const clean = withoutVerbatimPrefix(emlPath)
-  return new Promise((resolve) => {
-    execFile('open', ['-a', 'Microsoft Outlook', clean], { timeout: 5_000 }, (err) => {
-      resolve(!err)
-    })
-  })
 }
 
 function readOsVersion(): string {

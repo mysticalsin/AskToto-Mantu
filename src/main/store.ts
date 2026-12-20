@@ -16,7 +16,7 @@ import {
   closeSync
 } from 'node:fs'
 import { join } from 'node:path'
-import { totalmem as physicalTotalMemory } from 'node:os'
+import { cpus, totalmem as physicalTotalMemory } from 'node:os'
 import {
   DEFAULT_SETTINGS,
   DUST_BASE_AGENT_ID,
@@ -567,13 +567,13 @@ let _freshAsrEngine: FreshAsrEngine | null = null
  * hardware repeatedly; an unavailable/invalid value is conservatively mapped by the pure selector. */
 function freshAsrEngineForThisDevice(): FreshAsrEngine {
   if (_freshAsrEngine) return _freshAsrEngine
-  let totalMemoryBytes: unknown
+  let hardware: unknown[] = []
   try {
-    totalMemoryBytes = physicalTotalMemory()
+    hardware = [physicalTotalMemory(), cpus().length]
   } catch {
-    totalMemoryBytes = undefined
+    hardware = []
   }
-  _freshAsrEngine = preferredFreshAsrEngine(totalMemoryBytes)
+  _freshAsrEngine = preferredFreshAsrEngine(hardware[0], hardware[1])
   return _freshAsrEngine
 }
 
@@ -898,7 +898,7 @@ export function setSettings(patch: Partial<Settings>): Settings {
     !locked.includes('asrEngine')
   ) {
     const derived = freshAsrEngineForThisDevice()
-    if (derived === 'whisper') next.asrEngine = derived
+    if (derived !== 'parakeet') next.asrEngine = derived
   }
   // Atomic write: a crash mid-write must not corrupt settings.json and wipe every setting + context doc.
   // Encrypted at rest (context docs + profile PII never hit disk as plaintext).
@@ -1023,14 +1023,14 @@ export function setApiKey(provider: ProviderId, key: string): void {
 export function clearApiKey(provider: ProviderId): void {
   const p = keyPath(provider)
   forgetRefusal('provider-api-key', provider)
+  _apiKeyCache.delete(provider)
+  _settingsCache = null
   if (!existsSync(p)) return
   try {
     rmSync(p)
   } catch (e) {
     mainLog.warn('[store] clearApiKey: could not delete key file for', provider, e)
   }
-  _apiKeyCache.delete(provider)
-  _settingsCache = null
 }
 
 export interface TestKeyResult {

@@ -40,7 +40,7 @@ export interface RecordingConsentReminderProps {
   /** The start was refused. The banner must not say that Métis is listening. */
   startFailed?: boolean
   /** Reports whether the banner is currently on-screen, so the parent can size the window to fit it
-   *  only while it is actually visible (it auto-dismisses, or stays for the whole session). */
+   *  only while it is actually visible (it auto-dismisses after AUTO_DISMISS_MS). */
   onOpenChange?: (open: boolean) => void
   /** User's Métis language selection (English is always shown first, plus local FR/ES/PT if selected). */
   language?: string | null
@@ -73,14 +73,8 @@ export function RecordingConsentReminder({
 }: RecordingConsentReminderProps): JSX.Element | null {
   const [copiedNotice, setCopiedNotice] = useState(false)
   const systemLocale = typeof navigator !== 'undefined' ? navigator.language : null
-  const consentNotice = useMemo(
-    () => formatRecordingConsentNotice(language, systemLocale),
-    [language, systemLocale]
-  )
-  const stoppedNotice = useMemo(
-    () => formatRecordingStoppedNotice(language, systemLocale),
-    [language, systemLocale]
-  )
+  const consentNotice = useMemo(() => formatRecordingConsentNotice(language, systemLocale), [language, systemLocale])
+  const stoppedNotice = useMemo(() => formatRecordingStoppedNotice(language, systemLocale), [language, systemLocale])
   const admittedFlag = admitted ?? listening
   const capturingFlag = capturing ?? admittedFlag
   const failed = startFailed && !listening && !requested
@@ -160,10 +154,9 @@ export function RecordingConsentReminder({
       // Before capture the banner stays until Acknowledge, Decline, or Cancel. The timer must not
       // start recording, and it must not run at all while the start is still waiting.
       if (preCapture || failed) return
-      // In "require indicator" mode the banner is meant to stay up for the whole session. Do NOT arm the
-      // auto-dismiss timer: hiding it would patch lastReminderAt, which re-runs this effect and re-arms
-      // the timer, an unbounded settings-write loop (~every 6s) that also re-registers global shortcuts.
-      if (requireIndicator && activelyRecording) return
+      // Both modes auto-hide after AUTO_DISMISS_MS. No settings-write loop: the dismiss marks the session
+      // dismissed first, so the re-run caused by the lastReminderAt patch finds consentReminderOpen false
+      // and arms no timer. A new listen start clears the dismissal (beginCaptureSession).
       timer = setTimeout(dismissListeningReminder, AUTO_DISMISS_MS)
     }
     void run()
@@ -282,7 +275,10 @@ export function RecordingConsentReminder({
           <Mic size={14} className="text-[var(--color-danger)]" />
         </div>
         <div className="min-w-0 flex-1">
-          <div id="consent-acknowledge-title" className="truncate text-[13px] font-medium text-[color:var(--color-ink)]">
+          <div
+            id="consent-acknowledge-title"
+            className="truncate text-[13px] font-medium text-[color:var(--color-ink)]"
+          >
             {phase === 'awaiting-consent' ? PRE_CAPTURE_CONSENT_TITLE : consentBannerTitle(phase)}
           </div>
           <div className="text-[11px] leading-snug text-[color:var(--color-ink-2)]">

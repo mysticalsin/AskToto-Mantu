@@ -36,6 +36,7 @@ import { placeWindowOn } from '../display-target'
 import type { HudPort } from '../features/dictation-capture/capture-host'
 import { hudBackgroundThrottleAllowed, hudKeepsWarmRenderer } from '../lifecycle/idle-chromium'
 import { pinWindowOnAllWorkspaces } from '../overlay-workspace-pinning'
+import { rendererDeviceTierArgs } from '../renderer-device-tier'
 import { createMenuBarActivityController, type MenuBarActivityController } from '../tray/menu-bar-activity'
 
 export interface DictationHudWindowOptions {
@@ -247,6 +248,7 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
     } catch {
       /* screen not ready: show() places the window before anything can reveal it */
     }
+    const deviceTierArgs = rendererDeviceTierArgs()
     const created = new BrowserWindow({
       ...hudWindowSpec(platform),
       ...at,
@@ -260,7 +262,9 @@ export function createDictationHudWindow(opts: DictationHudWindowOptions): Dicta
         devTools: devToolsEnabled(),
         webSecurity: true,
         // The page must keep capturing and drawing the meter while it is hidden or behind another app.
-        backgroundThrottling: false
+        backgroundThrottling: false,
+        // 004 FR-002: the HUD renderer reads the tier main computed (Windows only; no key elsewhere).
+        ...(deviceTierArgs.length > 0 ? { additionalArguments: deviceTierArgs } : {})
       }
     })
     win = created

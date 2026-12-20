@@ -207,7 +207,10 @@ function runRatchet(pkg: string, base: string, extraEnv: Record<string, string> 
   })
 }
 
-describe('repo-root paths', () => {
+// Each test here builds a temporary repo and runs the real ratchet, which starts Biome through npx at the merge base and
+// at HEAD. On hosted Windows runners that start-up alone takes about 30 s (the global testTimeout), so these tests
+// timed out at random on every branch. They check behaviour, not speed: give them room.
+describe('repo-root paths', { timeout: 120_000 }, () => {
   const scriptSource = read('scripts', 'ci', 'lint-ratchet.mjs')
 
   it('fails a lint violation in a changed resources/metis file', () => {

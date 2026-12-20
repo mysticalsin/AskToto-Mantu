@@ -26,10 +26,10 @@ export const USAGE_CHARTER_ORAL_PHRASE =
   "Cette réunion sera transcrite par Métis, l'assistant de prise de notes d'Amaris, pour mon usage personnel. Vous pouvez refuser à tout moment, sans justification : l'enregistrement s'arrêtera."
 
 export const USAGE_CHARTER_SUMMARY =
-  'Métis peut être déployé si six prérequis sont en place avant tout enregistrement de réunion réelle : base légale documentée, information et droit de refus de chaque participant, AIPD et registre, durées de conservation, contrats fournisseurs, validation humaine avant toute écriture dans le CRM. Le juridique Mantu (Manuel Hierry) a validé le principe le 18/11 ; la France attend la consultation du CSE du 16/12.'
+  'Métis peut être déployé si six prérequis sont en place avant tout enregistrement de réunion réelle : base légale documentée, information et droit de refus de chaque participant, AIPD et registre, durées de conservation, contrats fournisseurs, validation humaine avant toute écriture dans le CRM. Le juridique Mantu a validé le principe le 18/11 ; la France attend la consultation du CSE du 16/12.'
 
 export const USAGE_CHARTER_STATUS =
-  "Statut : projet de charte rédigé à partir de l'avis juridique du 18/11, du plan de déploiement du 27/11 et des échanges RH du 03/12. À valider par Manuel Hierry (juridique / DPO), Saïda Kriem (CSE France), Claire Raynaud (RH groupe) et Tony Walteur (propriétaire de la solution)."
+  "Statut : projet de charte rédigé à partir de l'avis juridique du 18/11, du plan de déploiement du 27/11 et des échanges RH du 03/12. À valider par le juridique (DPO), la DRH France (CSE), les RH groupe et le propriétaire de la solution."
 
 export const USAGE_CHARTER_BLOCKS: readonly CharterBlock[] = [
   {
@@ -76,7 +76,7 @@ export const USAGE_CHARTER_BLOCKS: readonly CharterBlock[] = [
       },
       {
         col1: 'Pilotage déploiement',
-        col2: 'Sarah Martinage (Chief of Staff)',
+        col2: 'Chief of Staff',
         col3: "Charte, note d'information, coordination, pilotage"
       },
       {
@@ -86,17 +86,17 @@ export const USAGE_CHARTER_BLOCKS: readonly CharterBlock[] = [
       },
       {
         col1: 'Référent technique et sécurité',
-        col2: 'Thomas Berbessou (AI Officer)',
+        col2: 'AI Officer',
         col3: 'Revue cyber, accès, hébergement, accès du juridique au code, fonctions, paramétrage, fournisseurs, journalisation, support utilisateurs'
       },
       {
         col1: 'Juridique',
-        col2: 'Manuel Hierry (juridique Mantu)',
+        col2: 'Juridique Mantu',
         col3: 'Base légale, AIPD, registre, contrats fournisseurs (DPA), droits des personnes'
       },
       {
         col1: 'RH et relations sociales',
-        col2: 'Saïda Kriem (DRH, interlocuteur pour CSE France)',
+        col2: 'DRH, interlocuteur pour le CSE France',
         col3: 'Consultation du CSE, cohérence avec les règles RH, note aux salariés'
       },
       {
@@ -290,10 +290,10 @@ export const USAGE_CHARTER_BLOCKS: readonly CharterBlock[] = [
     intro:
       'La charte est revue à chaque nouvelle fonction ou nouveau fournisseur, et au plus tard trois mois après la dernière vague de déploiement.',
     bullets: [
-      "Incident (enregistrement sans information, refus ignoré, fuite de transcription) : l'utilisateur ou le témoin le signale sous 24 h à Tony Walteur et au DPO ; le DPO décide d'une notification à la CNIL, obligatoire sous 72 h en cas de violation de données à risque.",
+      "Incident (enregistrement sans information, refus ignoré, fuite de transcription) : l'utilisateur ou le témoin le signale sous 24 h au propriétaire de la solution et au DPO ; le DPO décide d'une notification à la CNIL, obligatoire sous 72 h en cas de violation de données à risque.",
       "Mesures immédiates : suppression des enregistrements concernés, suspension de l'accès de l'utilisateur si nécessaire.",
       "Sanctions : un manquement à la charte relève du règlement intérieur de l'entité employeur.",
-      'Évolutions : toute nouvelle fonction, connexion ou fournisseur passe par le juridique avant le développement, comme demandé par Manuel Hierry le 12/11.'
+      'Évolutions : toute nouvelle fonction, connexion ou fournisseur passe par le juridique avant le développement, comme demandé par le juridique le 12/11.'
     ]
   }
 ]
