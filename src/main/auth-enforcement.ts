@@ -1,5 +1,6 @@
 import { app } from 'electron'
 import { readFileSync } from 'node:fs'
+import { url as inspectorUrl } from 'node:inspector'
 import { join } from 'node:path'
 import { readTrustedAdminManaged } from './win-security'
 
@@ -27,15 +28,18 @@ export function authEnforced(): boolean {
 }
 
 /**
- * F-01: may this install run with NO SSO configuration at all? A packaged build fails closed — an install
+ * F-01: may this install run with NO SSO configuration at all? A packaged build fails closed: an install
  * that never received its Entra config must not quietly become an unauthenticated, unattributed seat.
  * Unpackaged dev builds keep the single-user pass-through. A deliberate single-user install opts out with
- * machine-wide managed-config `{ "allowNoSso": true }` (an app opened from Finder or the Start menu never
- * sees shell env vars), or ASKTOTO_ALLOW_NO_SSO=1 for scripted launches. Only the admin-trusted file
- * counts: the per-user managed-config is writable by the user it is meant to wall, and the renderer can
- * write neither.
+ * machine-wide managed-config `{ "allowNoSso": true }`. Only the admin-trusted file counts: the per-user
+ * managed-config is writable by the user it is meant to wall, and the renderer can write neither.
+ *
+ * ASKTOTO_ALLOW_NO_SSO=1 is for scripted harness launches only, so it counts only while the Node inspector is
+ * live, the same rule as harnessIgnoresEmbeddedSso (auth-config.ts, PLATFORM-AC-22). The shipped binary keeps
+ * EnableNodeCliInspectArguments off, so on an installed seat a user who sets the variable still meets the wall;
+ * the release gate's throwaway copy (check-packaged-asr) runs with the inspector live and keeps its opt-out.
  */
 export function noSsoAccessAllowed(): boolean {
-  if (/^(1|true|yes)$/i.test(process.env.ASKTOTO_ALLOW_NO_SSO || '')) return true
+  if (/^(1|true|yes)$/i.test(process.env.ASKTOTO_ALLOW_NO_SSO || '') && !!inspectorUrl()) return true
   return adminFlag('allowNoSso') || !app.isPackaged
 }
