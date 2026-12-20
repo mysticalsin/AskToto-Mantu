@@ -26,6 +26,8 @@ interface SentReceipt {
   attachedLogName?: string
   attachedLogFiles?: number
   attachedLogBytes?: number
+  attachedZipName?: string
+  attachedZipBytes?: number
   outlookWebUrl?: string
   mailtoUrl?: string
   copyText?: string
@@ -231,7 +233,8 @@ export function ReporterForm({
         files: result.files,
         screenshot: result.screenshot,
         totalBytes: result.totalBytes,
-        limitNote: result.limitNote
+        limitNote: result.limitNote,
+        zip: result.zip ?? null
       })
     } catch {
       if (alive.current && !sentRef.current) setLine(FAILED)
@@ -302,6 +305,8 @@ export function ReporterForm({
             attachedLogName: result.attachedLogName,
             attachedLogFiles: result.attachedLogFiles,
             attachedLogBytes: result.attachedLogBytes,
+            attachedZipName: result.attachedZipName,
+            attachedZipBytes: result.attachedZipBytes,
             outlookWebUrl: result.outlookWebUrl,
             mailtoUrl: result.mailtoUrl,
             copyText: result.copyText
@@ -477,6 +482,13 @@ export function ReporterForm({
                 : typeof receipt.attachedLogFiles === 'number'
                   ? ')'
                   : ''}
+            </p>
+          ) : null}
+          {receipt.attachedZipName ? (
+            <p className="m-0 text-[11px] font-medium text-[color:var(--cl-foreground)]" data-reporter="attached-zip">
+              {receipt.delivery === 'outlook-desktop-eml' ? 'Attached diagnostics zip' : 'Attach this diagnostics zip'}:{' '}
+              {receipt.attachedZipName}
+              {formatBytesKb(receipt.attachedZipBytes) ? ` (${formatBytesKb(receipt.attachedZipBytes)})` : ''}
             </p>
           ) : null}
           <div className="flex flex-wrap gap-2 pt-0.5">

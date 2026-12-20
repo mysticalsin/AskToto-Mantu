@@ -518,4 +518,46 @@ describe('ReporterForm', () => {
     expect(view.text()).toContain('Copied')
     view.unmount()
   })
+
+  it('PLATFORM-AC-37: a crash report sends with logs on, previews the zip entries and names the zip in the receipt', async () => {
+    preview.mockResolvedValue({
+      ok: true,
+      ...previewOf(),
+      kind: 'crash',
+      zip: {
+        name: 'diagnostics-MFB-1234ABCD.zip',
+        bytes: 4096,
+        entries: [
+          { name: 'main.log', bytes: 3000, redactions: 4, truncated: false },
+          { name: 'README.txt', bytes: 900, redactions: 0, truncated: false }
+        ],
+        note: null
+      }
+    })
+    const { view } = await form('crash')
+    expect(switched(view, 'Include logs').props['aria-checked']).toBe(true)
+    press(view, 'Preview')
+    await view.settle()
+    const shown = view.one((el) => el.props['data-preview'] === 'feedback', 'preview')
+    expect(textOf(shown)).toContain('diagnostics-MFB-1234ABCD.zip')
+    expect(textOf(shown)).toContain('main.log')
+    expect(textOf(shown)).toContain('4 redacted')
+
+    send.mockResolvedValueOnce({
+      ok: true,
+      status: 'sent',
+      ticketId: 'MFB-1234ABCD',
+      delivery: 'outlook-web',
+      attachedZipName: 'diagnostics-MFB-1234ABCD.zip',
+      attachedZipBytes: 4096,
+      outlookWebUrl: 'https://outlook.office.com/mail/deeplink/compose?to=twalteur%40amaris.com'
+    })
+    press(view, 'Send')
+    await view.settle()
+    expect(send.mock.calls[0]?.[0]).toMatchObject({ kind: 'crash', includeLogs: true })
+    const receiptEl = view.one((el) => el.props['data-reporter'] === 'sent-receipt', 'sent receipt')
+    expect(textOf(receiptEl)).toContain('diagnostics-MFB-1234ABCD.zip')
+    expect(textOf(receiptEl)).toContain('4 KB')
+    view.unmount()
+  })
 })

@@ -1,5 +1,12 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { formatSerialDisplay, hashDeviceId, isUsableSerial, readHardwareIdentity } from './device'
+import {
+  __resetHardwareIdentityCacheForTests,
+  formatSerialDisplay,
+  hashDeviceId,
+  isUsableSerial,
+  readHardwareIdentity,
+  resolveDeviceIdentity
+} from './device'
 import { DEVICE_HASH_PREFIX } from '@shared/license-types'
 import { createHash } from 'node:crypto'
 import { WINDOWS_POWERSHELL } from '../win-security'
@@ -17,6 +24,7 @@ vi.mock('node:child_process', async (importOriginal) => {
 
 describe('readHardwareIdentity(win32) — every PowerShell query is the pinned System32 binary (M2-0147)', () => {
   beforeEach(() => {
+    __resetHardwareIdentityCacheForTests()
     h.fake.mockReset()
     h.fake.mockImplementation((_cmd: string, args: string[]) => {
       const script = args[args.length - 1] as string
@@ -42,6 +50,60 @@ describe('readHardwareIdentity(win32) — every PowerShell query is the pinned S
     for (const call of h.fake.mock.calls) {
       expect(call[2]).toEqual(expect.objectContaining({ windowsHide: true }))
     }
+  })
+})
+
+describe('resolveDeviceIdentity memoizes the hardware facts (FR-012)', () => {
+  beforeEach(() => {
+    __resetHardwareIdentityCacheForTests()
+    h.fake.mockReset()
+    h.fake.mockImplementation((cmd: string, args: string[]) => {
+      if (cmd === 'ioreg') return '"IOPlatformSerialNumber" = "C02X1234KQ8L"'
+      if (cmd === 'sysctl') return 'MacBookPro18,3'
+      const script = args[args.length - 1] as string
+      if (/Win32_BIOS/.test(script)) return 'SN-12345'
+      if (/Win32_ComputerSystem/.test(script)) return 'Surface Laptop 5'
+      return ''
+    })
+  })
+
+  it('004-US1-AS1: a failed hardware read is not memoized, so the next call retries', () => {
+    h.fake.mockImplementation(() => '')
+    readHardwareIdentity('win32')
+    const afterFailed = h.fake.mock.calls.length
+    expect(afterFailed).toBeGreaterThan(0)
+    h.fake.mockImplementation((_cmd: string, args: string[]) => {
+      const script = args[args.length - 1] as string
+      if (/Win32_BIOS/.test(script)) return 'SN-12345'
+      if (/Win32_ComputerSystem/.test(script)) return 'Surface Laptop 5'
+      return ''
+    })
+    expect(readHardwareIdentity('win32').serial).toBe('SN-12345')
+    expect(h.fake.mock.calls.length).toBeGreaterThan(afterFailed)
+  })
+
+  it('004-US1-AS1: two resolveDeviceIdentity calls spawn the identity commands only for the first', () => {
+    const first = resolveDeviceIdentity('install-1', 'win32')
+    const spawnsAfterFirst = h.fake.mock.calls.length
+    expect(spawnsAfterFirst).toBe(2) // BIOS serial + computer model
+    const second = resolveDeviceIdentity('install-1', 'win32')
+    expect(h.fake).toHaveBeenCalledTimes(spawnsAfterFirst)
+    expect(second).toEqual(first)
+    expect(first).toEqual(
+      expect.objectContaining({ serialKind: 'hardware', stableId: 'SN-12345', model: 'Surface Laptop 5' })
+    )
+  })
+
+  it('004-US1-AS1: the memo is keyed per platform and the test reset clears it', () => {
+    readHardwareIdentity('win32')
+    readHardwareIdentity('darwin')
+    const afterBoth = h.fake.mock.calls.length
+    readHardwareIdentity('win32')
+    readHardwareIdentity('darwin')
+    expect(h.fake).toHaveBeenCalledTimes(afterBoth)
+    __resetHardwareIdentityCacheForTests()
+    readHardwareIdentity('win32')
+    expect(h.fake.mock.calls.length).toBeGreaterThan(afterBoth)
   })
 })
 

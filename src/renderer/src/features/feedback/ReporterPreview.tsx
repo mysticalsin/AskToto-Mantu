@@ -21,6 +21,27 @@ export function ReporterPreview({ preview }: { preview: FeedbackPreview }): JSX.
           ) : null}
         </div>
       ))}
+      {preview.zip ? (
+        <div data-preview="zip" className="rounded-[10px] bg-[var(--cl-card)] px-2 py-1.5">
+          <p className="m-0 text-[color:var(--cl-foreground)]">
+            A diagnostics zip will be attached: <span className="break-all">{preview.zip.name}</span>{' '}
+            <span data-bytes={preview.zip.bytes}>{preview.zip.bytes} bytes</span>. It holds more log history than the
+            text above, redacted the same way.
+          </p>
+          {preview.zip.entries.map((entry) => (
+            <div
+              key={entry.name}
+              className="flex flex-wrap items-baseline gap-x-2 text-[color:var(--cl-muted-foreground)]"
+            >
+              <span className="break-all text-[color:var(--cl-foreground)]">{entry.name}</span>
+              <span data-bytes={entry.bytes}>{entry.bytes} bytes</span>
+              <span data-redactions={entry.redactions}>{entry.redactions} redacted</span>
+              {entry.truncated ? <span>newest part only</span> : null}
+            </div>
+          ))}
+          {preview.zip.note ? <p className="m-0">{preview.zip.note}</p> : null}
+        </div>
+      ) : null}
       {shot ? (
         <img src={`data:image/jpeg;base64,${shot.base64}`} alt="Métis window" width={shot.width} height={shot.height} />
       ) : null}

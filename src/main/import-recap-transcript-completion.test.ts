@@ -7,7 +7,7 @@ vi.mock('./model-policy-client', async (importOriginal) => ({
   resolveManagedModel: pin
 }))
 
-import { runTranscriptCompletion, type RunImportedRecapDeps } from './import-recap'
+import { runImportedRecap, runTranscriptCompletion, withoutDust, type RunImportedRecapDeps } from './import-recap'
 import { resetProviderHealth } from './llm/provider-health'
 
 const settings = (): Settings => ({
@@ -98,6 +98,7 @@ describe('runTranscriptCompletion (G73)', () => {
     const req = {
       ...request,
       candidates: ['dust' as const, 'deepseek' as const],
+      allowDust: true,
       maxOutputTokens: 700
     }
     const d = {
@@ -118,5 +119,63 @@ describe('runTranscriptCompletion (G73)', () => {
     expect((createStream.mock.calls.at(-1)?.[0] as { maxOutputTokens?: number }).maxOutputTokens).toBe(700)
     resetProviderHealth('dust')
     resetProviderHealth('deepseek')
+  })
+})
+
+describe('runTranscriptCompletion never opens a Dust conversation for background jobs', () => {
+  const dustDeps = (createStream: unknown): RunImportedRecapDeps => ({
+    ...deps(createStream),
+    getSettings: () => ({
+      ...settings(),
+      dustWorkspaceId: 'ws-1',
+      providerModels: { ...DEFAULT_SETTINGS.providerModels, dust: 'agent-1', anthropic: 'synthetic-user-model' }
+    })
+  })
+  const okStream = (called: string[]) =>
+    vi.fn((opts: Opts & { providerId: string }) => {
+      called.push(opts.providerId)
+      opts.handlers.onDelta('served')
+      opts.handlers.onDone({})
+      return { abort: () => {} }
+    })
+
+  it('withoutDust removes only Dust and keeps the order', () => {
+    expect(withoutDust(['dust', 'anthropic', 'claude-cli'])).toEqual(['anthropic', 'claude-cli'])
+    expect(withoutDust(['dust'])).toEqual([])
+    expect(withoutDust(['openai', 'anthropic'])).toEqual(['openai', 'anthropic'])
+  })
+
+  it('skips Dust and lets the next candidate serve', async () => {
+    const called: string[] = []
+    const req = { ...request, candidates: ['dust' as const, 'anthropic' as const] }
+    await expect(runTranscriptCompletion(req, dustDeps(okStream(called)))).resolves.toBe('served')
+    expect(called).toEqual(['anthropic'])
+  })
+
+  it('follows the no-candidates path when Dust is the only candidate', async () => {
+    const called: string[] = []
+    const req = { ...request, candidates: ['dust' as const], noneMessage: 'none-left' }
+    await expect(runTranscriptCompletion(req, dustDeps(okStream(called)))).rejects.toThrow('none-left')
+    expect(called).toEqual([])
+  })
+
+  it('uses Dust when the caller opts in with allowDust', async () => {
+    const called: string[] = []
+    const req = { ...request, candidates: ['dust' as const, 'anthropic' as const], allowDust: true }
+    await expect(runTranscriptCompletion(req, dustDeps(okStream(called)))).resolves.toBe('served')
+    expect(called).toEqual(['dust'])
+  })
+
+  it('runImportedRecap opts in: a Dust-only user still gets the imported recap from Dust', async () => {
+    const called: string[] = []
+    const d: RunImportedRecapDeps = {
+      ...dustDeps(okStream(called)),
+      getApiKey: (p) => (p === 'dust' ? 'dust-key' : '')
+    }
+    await runImportedRecap(
+      { jobId: 'j-dust', lines: [{ name: 'Alex', speaker: 'unknown', text: 'we ship', t: 1 }], mode: 'meeting' },
+      d
+    ).catch(() => undefined)
+    expect(called[0]).toBe('dust')
   })
 })

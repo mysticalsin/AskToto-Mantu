@@ -37,8 +37,7 @@ export function useRecapAnnouncement(streaming: boolean, text: string, hasError:
 /** The four CRM sentences. The visible name is the connector's label, never a hardcoded product. */
 export function crmCopy(label: string): { connect: string; pushed: string; tool: string; noTools: string } {
   const noTools =
-    `${label} has no tools in this key's scope, so there's nothing to push to. ` +
-    "Check the key's scopes in Settings."
+    `${label} has no tools in this key's scope, so there's nothing to push to. ` + "Check the key's scopes in Settings."
   return {
     connect: `Connect ${label} in Settings → Mantu Intelligence to push this recap to your CRM.`,
     pushed: `Pushed to ${label}.`,
@@ -103,7 +102,9 @@ export function ReviewExportMenu({
         aria-expanded={open}
         aria-controls="review-export-menu"
         onClick={() => setOpen((value) => !value)}
-      >Export</button>
+      >
+        Export
+      </button>
       <div id="review-export-menu" role="menu" hidden={!open} className="mt-1 flex flex-col gap-0.5">
         <button type="button" role="menuitem" className={MENU_BUTTON} disabled={!canExport} onClick={onExportJson}>
           {jsonCopied ? 'Copied' : 'Export JSON'}
@@ -116,7 +117,15 @@ export function ReviewExportMenu({
           </button>
         )}
         {onEmail ? (
-          <button type="button" role="menuitem" className={MENU_BUTTON} onClick={onEmail}>
+          <button
+            type="button"
+            role="menuitem"
+            className={MENU_BUTTON}
+            onClick={() => {
+              setOpen(false)
+              onEmail()
+            }}
+          >
             Email recap
           </button>
         ) : null}

@@ -1,4 +1,6 @@
-import type { IpcMain, IpcMainInvokeEvent } from 'electron'
+import { mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { app, type IpcMain, type IpcMainInvokeEvent } from 'electron'
 import {
   IPC,
   OutlookDraftPayloadSchema,
@@ -6,6 +8,8 @@ import {
   TimeSavedRecordPayloadSchema,
   type Settings
 } from '@shared/ipc'
+import { openFollowupMailDraft } from '../features/followup/followup-mail-draft'
+import { openEmlInDesktopOutlook } from '../platform/outlook-desktop'
 
 export interface ConnectorsTimeIpcDeps {
   ipcMain: IpcMain
@@ -101,22 +105,25 @@ export function registerConnectorsTimeIpc(deps: ConnectorsTimeIpcDeps): void {
     })
   })
 
-  // mailto: fallback for the follow-up draft (Phase 1): opens the user's default mail client
-  // with a prefilled draft; sending stays manual. Long bodies truncate with full text on clipboard.
+  // Follow-up email: an unsent .eml in desktop Outlook on macOS, else mailto: with the full body,
+  // else the full text on the clipboard with a paste prompt. Sending stays manual; text is never cut.
   ipcMain.handle(IPC.openMailDraft, (e, input: { subject?: string; body?: string }) => {
     assertMainWindow(e)
     if (!requireAuth()) throw new Error('Not signed in.')
-    const subject = typeof input?.subject === 'string' ? input.subject : ''
-    const rawBody = typeof input?.body === 'string' ? input.body : ''
-    const MAX_BODY = 1500
-    const truncated = rawBody.length > MAX_BODY
-    const body = truncated
-      ? rawBody.slice(0, MAX_BODY) + '\n\n[Truncated - full text copied to your clipboard.]'
-      : rawBody
-    if (truncated) writeClipboardText(rawBody)
-    void openExternal(`mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`).catch(
-      () => undefined
+    return openFollowupMailDraft(
+      {
+        subject: typeof input?.subject === 'string' ? input.subject : '',
+        body: typeof input?.body === 'string' ? input.body : ''
+      },
+      {
+        platform: process.platform,
+        draftsDir: join(app.getPath('userData'), 'mail-drafts'),
+        now: Date.now,
+        openEml: openEmlInDesktopOutlook,
+        openExternal,
+        writeClipboard: writeClipboardText,
+        fs: { mkdir, writeFile, readdir, stat, rm }
+      }
     )
-    return { truncated }
   })
 }

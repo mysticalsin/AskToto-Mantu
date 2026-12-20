@@ -72,7 +72,7 @@ export {
   updateJarvisParticleColors
 }
 import { JARVIS_CORE_FRAG, JARVIS_CORE_VERT, JARVIS_PARTICLE_FRAG, JARVIS_PARTICLE_VERT } from './jarvis-orb-shaders'
-import { createFrameLoop, isUltraLowSpecOrbHardware, jarvisLoopFps } from './decorative-frame-loop'
+import { createFrameLoop, isLowVisuals, jarvisLoopFps } from './decorative-frame-loop'
 import { subscribeDevicePixelRatio } from './orb-backing'
 import { createOrbLoopController } from './orb-motion'
 export { JARVIS_ORB_STATES, isJarvisOrbState, resolveJarvisOrbState, type JarvisOrbState }
@@ -174,15 +174,15 @@ export function jarvisPointSizeForHost(baseSize: number, hostPx: number): number
 
 export const JARVIS_LOW_SPEC_MAX_DPR = 1.25
 
-/** Never muddy 1x on standard hardware; cap at 1.25 on ultra-low-spec machines. Retina stays 2-3. */
-export function jarvisPixelRatio(dpr?: number, lowSpec = isUltraLowSpecOrbHardware()): number {
+/** Never muddy 1x on standard hardware; cap at 1.25 on low and ultra-low tiers (004 FR-015). Retina stays 2-3. */
+export function jarvisPixelRatio(dpr?: number, lowSpec = isLowVisuals()): number {
   const n =
     dpr && dpr > 0 ? dpr : typeof window !== 'undefined' ? window.devicePixelRatio || JARVIS_MIN_DPR : JARVIS_MIN_DPR
   if (lowSpec) return Math.min(JARVIS_LOW_SPEC_MAX_DPR, Math.max(1, n))
   return Math.min(3, Math.max(JARVIS_MIN_DPR, n))
 }
 
-export function jarvisLineStepForCount(count: number, lowSpec = isUltraLowSpecOrbHardware()): number {
+export function jarvisLineStepForCount(count: number, lowSpec = isLowVisuals()): number {
   const base = count <= 320 ? Math.max(2, Math.floor(count / 90)) : Math.max(1, Math.floor(count / 600))
   return lowSpec ? Math.max(4, base) : base
 }
@@ -305,7 +305,7 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
     const measured = hostCssSize(canvas)
     const css = opts.hostPx && opts.hostPx > 0 ? Math.max(1, Math.round(opts.hostPx)) : measured
     // Supersample the 41px pill orb to 4x backing (164x164) on standard/Retina hardware for silky subpixel anti-aliasing.
-    const superSample = !isUltraLowSpecOrbHardware() && css <= JARVIS_PILL_HOST_PX ? 2 : 1
+    const superSample = !isLowVisuals() && css <= JARVIS_PILL_HOST_PX ? 2 : 1
     activeRenderDpr = Math.min(4, jarvisPixelRatio() * superSample)
     renderer.setPixelRatio(activeRenderDpr)
     renderer.setSize(css, css, false)

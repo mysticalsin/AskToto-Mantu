@@ -406,7 +406,6 @@ function actualListeningStateHandler(api: SessionApi): (...args: any[]) => Promi
     tellTeamsMeetingChat: vi.fn(),
     getSettings: () => ({ providerModels: {}, dustWorkspaceId: '', dustBaseUrl: '' }),
     getApiKey: () => '',
-    prewarmDustConversation: vi.fn(),
     speakerIdProcessingEnabled: () => true,
     speakerIdInstance: api.getSpeakerId()
   })

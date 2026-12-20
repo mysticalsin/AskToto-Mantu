@@ -103,6 +103,11 @@ Entra sign-in, the Outlook agenda, Outlook drafts and Teams transcript backfill 
 - **CONNECTORS-FR-25**: Links from answers or content MUST open only as `https` or `mailto` (a `mailto` loses `body`,
   `cc`, `bcc`); child windows and navigation away from the app page are refused, and a failed open is reported.
 
+- **CONNECTORS-FR-26**: The Review "Email" action for a meeting follow-up MUST put the whole text in a mail draft and
+  never cut it. On macOS with desktop Outlook it opens an unsent `.eml` (kept 24 h in `mail-drafts`, owner-only); else a
+  `mailto:` with the full body when the URL fits (32,000 chars on macOS, 1,900 elsewhere); else the full text goes to
+  the clipboard and the draft body is one line asking the user to paste. Sending stays manual.
+
 ## Acceptance criteria
 
 | Id | Given | When | Then | Checked by |
@@ -125,6 +130,8 @@ Entra sign-in, the Outlook agenda, Outlook drafts and Teams transcript backfill 
 | CONNECTORS-AC-18 | No grant | a send, type or delete action is requested | the confirm card is shown, never the grant lookup | test `resources/metis/src/main/features/grants/grant-service.test.ts` |
 | CONNECTORS-AC-19 | A whole-document grant in force | the user signs out | the document no longer reaches any turn | test `resources/metis/src/main/features/context-grants/runtime.test.ts` |
 | CONNECTORS-AC-20 | A model-written `mailto:` link with body and bcc | it is opened | the OS gets recipient and subject only | test `resources/metis/src/main/features/links/open-external-link.test.ts` |
+| CONNECTORS-AC-21 | macOS with desktop Outlook | the follow-up Email action runs | an unsent `.eml` with the full body opens; the clipboard is untouched | test `resources/metis/src/main/features/followup/followup-mail-draft.test.ts` |
+| CONNECTORS-AC-22 | Windows, follow-up whose `mailto:` URL exceeds 1,900 chars | the Email action runs | the full text is on the clipboard and the draft body is only the paste line; no text is cut | test `resources/metis/src/main/features/followup/followup-mail-draft.test.ts` |
 
 ## Out of scope
 
@@ -146,3 +153,4 @@ Entra sign-in, the Outlook agenda, Outlook drafts and Teams transcript backfill 
 | 2026-11-12 | First version (baseline from code) | — |
 | 2026-11-12 | Docs aligned with code; resolved doc gaps removed from open questions | — |
 | 2026-11-12 | Decisions recorded; comment/doc gaps fixed | — |
+| 2026-12-17 | Follow-up email opens the whole text in a draft instead of cutting it (FR-26, AC-21, AC-22) | none |
