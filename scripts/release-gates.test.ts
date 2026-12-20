@@ -42,7 +42,7 @@ describe('installer branding', () => {
 describe('deterministic packaging toolchain', () => {
   it('pins the audited Electron build stack exactly', () => {
     expect(pkg.devDependencies['@electron/asar']).toBe('3.4.1')
-    expect(pkg.devDependencies.electron).toBe('43.8.3')
+    expect(pkg.devDependencies.electron).toBe('43.10.1')
     expect(pkg.devDependencies['electron-builder']).toBe('26.15.3')
     expect(pkg.devDependencies['electron-vite']).toBe('5.0.0')
     // 7.3.8 patches GHSA-p4f5-76q4-ffq7 (critical: dev server remote code execution), which fails the CI audit.
