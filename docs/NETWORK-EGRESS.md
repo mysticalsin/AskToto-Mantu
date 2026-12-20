@@ -1,6 +1,6 @@
 # Network egress: every host Métis can reach, and how to restrict it
 
-The question a bank asks first. This page is generated from a code audit of `src/main/**` (2026-09-05) and
+The question a bank asks first. This page is generated from a code audit of `src/main/**` (2026-09-05, with targeted host updates verified 2026-12-20) and
 is the contract the `egressAllowlist` policy enforces. Update it in the same change that adds a host.
 
 ## What never leaves the device
@@ -57,6 +57,11 @@ is the contract the `egressAllowlist` policy enforces. Update it in the same cha
 | Sherpa ASR bundle | `github.com` (k2-fsa/sherpa-onnx), `huggingface.co` | Bundled ASR missing | Ship the bundle |
 | Plane (tasks) | `mcp.plane.so` or the IT-set URL | Connect + Book next steps | Do not connect |
 | ClickUp (tasks) | `mcp.clickup.com` | Connect + Book next steps | Do not connect |
+| HubSpot MCP (read-only connector) | `mcp.hubspot.com` (`src/shared/brain-connectors.ts:7`, `src/main/lifecycle/mcp-push-queue-runtime.ts:12`) | Connect HubSpot in Settings and refresh or invoke the connector | Disconnect HubSpot; `egressAllowlist` without `mcp.hubspot.com` |
+| Pipedream Remote MCP (third-party app connectors) | `mcp.pipedream.com` (OAuth 2.1 DCR, authorize, token refresh), `mcp.pipedream.net` (`/v2` OAuth MCP server), `remote.mcp.pipedream.net` (manual bearer MCP server), `pipedream.com` (browser connect link opened externally) (`src/shared/pipedream-apps.ts:6-9`, `src/main/mcp/pipedream-oauth.ts:30-33,174`) | User connects Pipedream in Settings, links an app, or runs a Pipedream MCP tool | Disconnect/remove Pipedream; `egressAllowlist` without the Pipedream hosts (OAuth calls use Electron `net.fetch`, covered by the guard) |
+| Monid (LinkedIn 360 meeting prep) | `api.monid.ai` (`src/shared/monid-prep.ts:8`, `src/main/features/monid/client.ts:73-85`) | Only after a user saves a Monid API key and turns `monidPrepEnabled` on (default `false`), or runs a manual lookup/test. Sends attendee identity data (name, optional email, company, domain, or LinkedIn URL) over HTTPS Bearer auth | Leave `monidPrepEnabled` off (default), clear the Monid key, or exclude `api.monid.ai` from `egressAllowlist` (checked explicitly before fetching) |
+| Remote ONNX Runtime WASM (development fallback only) | `cdn.jsdelivr.net` (`src/renderer/index.html:10,29`, `src/renderer/src/lib/whisper.worker.ts:21,283-295`) | Unpackaged development builds only, when bundled ASR assets are missing. Production bundled builds set `allowRemoteModels = false` and override `wasmPaths` to `asr-model://ort/` | Ship/use bundled ASR assets (`asr-model://`), or omit `cdn.jsdelivr.net` from `egressAllowlist` |
+| Onboarding hero video mirror (CSP allowlist only) | `d8j0ntlcm91z4.cloudfront.net` (`src/renderer/index.html:20-27`, `src/renderer/src/lib/onboarding-hero-video.ts:9-14`) | Pinned in renderer CSP `media-src` only; production runtime defaults to the bundled local `onboarding-hero-lady-planet.mp4` and does not contact this host | Keep the local video asset bundled; omit `d8j0ntlcm91z4.cloudfront.net` from `egressAllowlist` |
 | Local model servers | `127.0.0.1`, `localhost` | Local AI, Apple FM bridge | Always allowed by policy |
 
 The CLI providers (`claude`, `codex`) are child processes with their own network behavior;
@@ -150,7 +155,8 @@ Managed config (machine-wide `managed-config.json`, see `docs/ENTERPRISE_RELEASE
   error copy apply. Each refused host is written once per session to the audit log as `net.egress.blocked`
   (hostname only). The policy itself is recorded at boot as `net.egress.policy`.
 - Known gaps, stated rather than hidden: raw `https.request` sockets opened by libraries (MSAL's token client
-  for Microsoft sign-in) and child processes are not seen by the guard. Put those on the proxy allowlist.
+  for Microsoft sign-in), `ws` WebSocket clients (the speech relay and direct live speech sockets above), and
+  child processes (CLI providers, stdio MCP servers) are not seen by the guard. Put those on the proxy allowlist.
 - Precedence matches `allowedProviders`: the admin (machine) file wins over the per-user file.
 
 ## Proof

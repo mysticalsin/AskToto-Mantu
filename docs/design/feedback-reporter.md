@@ -17,7 +17,7 @@ Nothing is sent until the person clicks Send, Save report…, or Create ticket.
 From any non-About Settings section, clicking the header "Report issue" button or the sidebar footer "Report issue / idea" button opens an inline modal containing `ReporterForm`. On About, clicking either button opens the About tab's single `ReporterForm` instance so two forms never mount simultaneously.
 
 The closed About tab shows one button: "Report a problem or suggest a feature".
-The form sits under that button. It has a three-way type control (Problem, Idea, Feedback), concise helper text naming the canonical recipients (`twalteur@amaris.com` & `tberbessou@mantu.com`) and the agent-approval ticket workflow, a text box, two switches, Preview, and Send or Save report…, plus Cancel.
+The form sits under that button. It has a three-way type control (Problem, Idea, Feedback), concise helper text naming the canonical recipients (the primary and secondary product owners, loaded from `src/shared/feedback-recipients.ts`) and the agent-approval ticket workflow, a text box, two switches, Preview, and Send or Save report…, plus Cancel.
 
 Preview lists the scrubbed words, each attached file's name, size, and redaction count,
 and the scrubbed file text, then the total size. A screenshot, when included, is the Métis window only.
