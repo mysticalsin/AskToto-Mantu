@@ -166,28 +166,47 @@ async function launchChromium(): Promise<Browser> {
 }
 
 async function openVisual(browser: Browser, target: string): Promise<Page> {
-  const page = await browser.newPage({ viewport: VIEW, deviceScaleFactor: 1, reducedMotion: 'reduce' })
-  const errors: string[] = []
-  page.on('pageerror', (error) => errors.push(error.message))
-  await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 60_000 })
-  await page.waitForFunction(() => document.body.dataset.sceneReady === '1' || document.body.dataset.sceneError, null, {
-    timeout: 90_000
-  })
-  const sceneError = await page.evaluate(() => document.body.dataset.sceneError || '')
-  if (sceneError) throw new Error(sceneError)
-  if (errors.length > 0) throw new Error(errors.join('\n'))
-  await page.evaluate(() => document.fonts.ready)
-  if (target.includes('kind=plate')) {
-    await page.waitForFunction(
-      () => {
-        const canvas = document.querySelector('.onboard-kinetic-grid canvas')
-        return canvas instanceof HTMLCanvasElement && canvas.width > 10
-      },
-      null,
-      { timeout: 20_000 }
-    )
+  // Read sceneError inside waitForFunction and retry once if Vite triggers a reload between navigation and evaluate.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const page = await browser.newPage({ viewport: VIEW, deviceScaleFactor: 1, reducedMotion: 'reduce' })
+    const errors: string[] = []
+    page.on('pageerror', (error) => errors.push(error.message))
+    try {
+      await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 60_000 })
+      const readyHandle = await page.waitForFunction(
+        () => {
+          const ready = document.body?.dataset.sceneReady === '1'
+          const sceneError = document.body?.dataset.sceneError || ''
+          if (!ready && !sceneError) return false
+          return { sceneError }
+        },
+        null,
+        { timeout: 90_000 }
+      )
+      const { sceneError } = (await readyHandle.jsonValue()) as { sceneError: string }
+      await readyHandle.dispose()
+      if (sceneError) throw new Error(sceneError)
+      if (errors.length > 0) throw new Error(errors.join('\n'))
+      await page.evaluate(() => document.fonts.ready)
+      if (target.includes('kind=plate')) {
+        await page.waitForFunction(
+          () => {
+            const canvas = document.querySelector('.onboard-kinetic-grid canvas')
+            return canvas instanceof HTMLCanvasElement && canvas.width > 10
+          },
+          null,
+          { timeout: 20_000 }
+        )
+      }
+      return page
+    } catch (error) {
+      await page.close().catch(() => {})
+      const message = error instanceof Error ? error.message : String(error)
+      if (attempt === 0 && message.includes('Execution context was destroyed')) continue
+      throw error
+    }
   }
-  return page
+  throw new Error('openVisual exhausted retries')
 }
 
 async function plateStyleProblems(page: Page): Promise<string[]> {
