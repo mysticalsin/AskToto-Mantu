@@ -1,8 +1,14 @@
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { describe, expect, it, vi } from 'vitest'
-import { getActiveEgressAllowlist, installEgressGuard, isEgressHostAllowed, type WebRequestLike } from './egress-guard'
-import { notifyEgressBlocked } from './egress-policy'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  type EgressGuardHandle,
+  getActiveEgressAllowlist,
+  installEgressGuard,
+  isEgressHostAllowed,
+  type WebRequestLike
+} from './egress-guard'
+import { notifyEgressBlocked, setActiveEgressPolicy } from './egress-policy'
 
 vi.mock('electron', () => ({
   session: {
@@ -52,6 +58,15 @@ function fakeWebRequest(): { webRequest: WebRequestLike; fire: (url: string) => 
   }
 }
 
+const activeHandles: EgressGuardHandle[] = []
+
+afterEach(() => {
+  while (activeHandles.length > 0) {
+    activeHandles.pop()?.restore()
+  }
+  setActiveEgressPolicy(null, null)
+})
+
 function harness(allow: readonly string[] | null) {
   const baseFetch = vi.fn(async () => new Response('ok'))
   let installed: typeof fetch | null = null
@@ -67,17 +82,20 @@ function harness(allow: readonly string[] | null) {
     audit,
     log
   })
+  activeHandles.push(handle)
   return { baseFetch, installed: () => installed, audit, log, wr, handle }
 }
 
 function realFetchGuard(allow: readonly string[]) {
-  return installEgressGuard(allow, {
+  const handle = installEgressGuard(allow, {
     baseFetch: globalThis.fetch,
     setGlobalFetch: () => {},
     webRequest: null,
     audit: () => {},
     log: { info: () => {}, warn: () => {} }
   })
+  activeHandles.push(handle)
+  return handle
 }
 
 describe('installEgressGuard', () => {
