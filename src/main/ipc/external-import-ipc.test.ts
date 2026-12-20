@@ -93,6 +93,7 @@ describe('registerExternalImportIpc', () => {
     const { handlers } = setupIpc({
       defaultZoomDir: zoomRoot,
       defaultDictationArchivePaths: [archiveFile],
+      pickDirectory: async () => docsDir,
       getExistingHashes: async () => seenHashes,
       persistZoomMeetings: async (items) => {
         for (const item of items) seenHashes.add(item.contentHash)
@@ -121,11 +122,112 @@ describe('registerExternalImportIpc', () => {
     const zoomSecond = await handlers.get(EXTERNAL_IMPORT_IPC.runZoom)!({}, { path: zoomRoot })
     expect(zoomSecond).toMatchObject({ ok: true, imported: 0, skipped: 1, scanned: 1 })
 
-    const folderRes = await handlers.get(EXTERNAL_IMPORT_IPC.runFolder)!({}, { path: docsDir })
+    const folderRes = await handlers.get(EXTERNAL_IMPORT_IPC.runFolder)!({})
     expect(folderRes).toMatchObject({ ok: true, imported: 1, skipped: 0, scanned: 1 })
 
     const archiveRes = await handlers.get(EXTERNAL_IMPORT_IPC.runDictationArchive)!({}, { path: archiveFile })
     expect(archiveRes).toMatchObject({ ok: true, imported: 1, skipped: 0, scanned: 1 })
+  })
+
+  it('rejects arbitrary renderer-supplied filesystem paths across all import handlers', async () => {
+    const root = await makeTempDir()
+    const zoomRoot = join(root, 'Zoom')
+    const docsDir = join(root, 'Docs')
+    const archiveFile = join(root, 'flow.sqlite')
+    await mkdir(zoomRoot, { recursive: true })
+    await mkdir(docsDir, { recursive: true })
+    await writeFile(join(docsDir, 'notes.md'), '# Secret\nDo not import.\n')
+    await writeFile(archiveFile, 'sqlite-bytes')
+
+    const persistZoomMeetings = vi.fn()
+    const persistTranscripts = vi.fn()
+    const persistDictations = vi.fn()
+    const sqliteReader = vi.fn(async () => [{ formattedText: 'secret', timestamp: 1714554000 }])
+    const { handlers } = setupIpc({
+      defaultZoomDir: zoomRoot,
+      defaultDictationArchivePaths: [archiveFile],
+      pickDirectory: async () => docsDir,
+      persistZoomMeetings,
+      persistTranscripts,
+      persistDictations,
+      sqliteReader
+    })
+
+    const expectedError = 'Choose a folder/archive through the system dialog.'
+    const hostilePaths = ['/etc/passwd', '/Users/victim/secrets', join(zoomRoot, '..', 'Docs')]
+
+    for (const hostile of hostilePaths) {
+      await expect(handlers.get(EXTERNAL_IMPORT_IPC.runZoom)!({}, { path: hostile })).resolves.toEqual({
+        ok: false,
+        imported: 0,
+        skipped: 0,
+        scanned: 0,
+        error: expectedError
+      })
+      await expect(handlers.get(EXTERNAL_IMPORT_IPC.runFolder)!({}, { path: hostile })).resolves.toEqual({
+        ok: false,
+        imported: 0,
+        skipped: 0,
+        scanned: 0,
+        error: expectedError
+      })
+      await expect(handlers.get(EXTERNAL_IMPORT_IPC.runDictationArchive)!({}, { path: hostile })).resolves.toEqual({
+        ok: false,
+        imported: 0,
+        skipped: 0,
+        scanned: 0,
+        error: expectedError
+      })
+    }
+
+    // Even a valid directory is refused until returned by the system dialog.
+    await expect(handlers.get(EXTERNAL_IMPORT_IPC.runFolder)!({}, { path: docsDir })).resolves.toEqual({
+      ok: false,
+      imported: 0,
+      skipped: 0,
+      scanned: 0,
+      error: expectedError
+    })
+    // Paths containing NUL bytes are rejected by schema validation.
+    await expect(handlers.get(EXTERNAL_IMPORT_IPC.runZoom)!({}, { path: `${zoomRoot}\0` })).resolves.toMatchObject({
+      ok: false,
+      imported: 0,
+      skipped: 0,
+      scanned: 0
+    })
+
+    expect(persistZoomMeetings).not.toHaveBeenCalled()
+    expect(persistTranscripts).not.toHaveBeenCalled()
+    expect(persistDictations).not.toHaveBeenCalled()
+    expect(sqliteReader).not.toHaveBeenCalled()
+  })
+
+  it('allows paths selected through the system dialog pickers on subsequent runs', async () => {
+    const root = await makeTempDir()
+    const pickedZoom = join(root, 'PickedZoom')
+    const pickedArchive = join(root, 'picked-flow.sqlite')
+    await mkdir(pickedZoom, { recursive: true })
+    await writeFile(pickedArchive, 'sqlite-bytes')
+
+    const { handlers } = setupIpc({
+      defaultZoomDir: join(root, 'NonexistentZoom'),
+      defaultDictationArchivePaths: [],
+      pickDirectory: async () => pickedZoom,
+      pickArchiveFile: async () => pickedArchive,
+      sqliteReader: async () => [{ formattedText: 'Imported via dialog.', timestamp: 1714554000 }]
+    })
+
+    await expect(handlers.get(EXTERNAL_IMPORT_IPC.runZoom)!({})).resolves.toMatchObject({ ok: true })
+    await expect(handlers.get(EXTERNAL_IMPORT_IPC.runZoom)!({}, { path: pickedZoom })).resolves.toMatchObject({
+      ok: true
+    })
+    await expect(handlers.get(EXTERNAL_IMPORT_IPC.runDictationArchive)!({})).resolves.toMatchObject({
+      ok: true,
+      imported: 1
+    })
+    await expect(
+      handlers.get(EXTERNAL_IMPORT_IPC.runDictationArchive)!({}, { path: pickedArchive })
+    ).resolves.toMatchObject({ ok: true, imported: 1 })
   })
 
   it('returns cancelled cleanly when user dismisses the folder picker', async () => {

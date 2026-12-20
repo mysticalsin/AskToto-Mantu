@@ -26,14 +26,48 @@ describe('real ASR model protocol response boundary', () => {
   })
   afterEach(() => rmSync(root, { recursive: true, force: true }))
 
-  it('serves a bundled model with CORS, MIME and a real byte length', async () => {
+  it('serves a bundled model with MIME and byte length, omitting ACAO when Origin is absent', async () => {
     put(join(resources, 'models', 'Xenova', 'whisper-base', 'config.json'), '{"ok":true}')
     const result = await handler()({ url: 'asr-model://models/Xenova/whisper-base/config.json' })
     expect(result.status).toBe(200)
     expect(await result.json()).toEqual({ ok: true })
-    expect(result.headers.get('access-control-allow-origin')).toBe('*')
+    expect(result.headers.get('access-control-allow-origin')).toBeNull()
     expect(result.headers.get('content-type')).toBe('application/json')
     expect(result.headers.get('content-length')).toBe('11')
+  })
+
+  it.each([
+    'null',
+    'file://',
+    'app://metis',
+    'http://localhost:5173',
+    'http://127.0.0.1:5173'
+  ])('echoes trusted origin %s with Vary: Origin', async (origin) => {
+    put(join(resources, 'models', 'Xenova', 'whisper-base', 'config.json'), '{"ok":true}')
+    const result = await handler()({
+      url: 'asr-model://models/Xenova/whisper-base/config.json',
+      headers: new Headers({ origin })
+    })
+    expect(result.status).toBe(200)
+    expect(result.headers.get('access-control-allow-origin')).toBe(origin)
+    expect(result.headers.get('vary')).toBe('Origin')
+  })
+
+  it.each([
+    'https://evil.example',
+    'http://evil.example:5173',
+    'https://localhost:5173',
+    'http://localhost:5173/'
+  ])('rejects hostile origin %s with 403 and no ACAO header', async (origin) => {
+    put(join(resources, 'models', 'Xenova', 'whisper-base', 'config.json'), '{"ok":true}')
+    const result = await handler()({
+      url: 'asr-model://models/Xenova/whisper-base/config.json',
+      headers: new Headers({ origin })
+    })
+    expect(result.status).toBe(403)
+    expect(result.headers.get('access-control-allow-origin')).toBeNull()
+    expect(result.headers.get('vary')).toBe('Origin')
+    expect(readLocal).not.toHaveBeenCalled()
   })
 
   it('serves the downloaded model from its own root after setup', async () => {
@@ -182,35 +216,44 @@ describe('real ASR model protocol response boundary', () => {
     expect(readLocal).not.toHaveBeenCalled()
   })
 
-  it('returns CORS-enabled404 for a genuinely missing asset', async () => {
-    const result = await handler()({ url: 'asr-model://models/missing.json' })
+  it('returns CORS-enabled 404 for a trusted origin on a genuinely missing asset', async () => {
+    const result = await handler()({
+      url: 'asr-model://models/missing.json',
+      headers: new Headers({ origin: 'http://localhost:5173' })
+    })
     expect(result.status).toBe(404)
-    expect(result.headers.get('access-control-allow-origin')).toBe('*')
+    expect(result.headers.get('access-control-allow-origin')).toBe('http://localhost:5173')
     expect(readLocal).not.toHaveBeenCalled()
   })
 
-  it.each(['not a URL', 'asr-model://models/%zz'])('returns CORS-enabled400 for malformed URL %s', async (url) => {
-    const result = await handler()({ url })
+  it.each(['not a URL', 'asr-model://models/%zz'])('returns CORS-enabled 400 for malformed URL %s', async (url) => {
+    const result = await handler()({ url, headers: new Headers({ origin: 'null' }) })
     expect(result.status).toBe(400)
-    expect(result.headers.get('access-control-allow-origin')).toBe('*')
+    expect(result.headers.get('access-control-allow-origin')).toBe('null')
     expect(readLocal).not.toHaveBeenCalled()
   })
 
   it('rejects downloaded-root symlink escapes too', async () => {
     put(join(root, 'outside', 'secret.json'))
     symlinkSync(join(root, 'outside'), join(userModels, 'escape'), process.platform === 'win32' ? 'junction' : 'dir')
-    const result = await handler()({ url: 'asr-model://models/escape/secret.json' })
+    const result = await handler()({
+      url: 'asr-model://models/escape/secret.json',
+      headers: new Headers({ origin: 'file://' })
+    })
     expect(result.status).toBe(403)
-    expect(result.headers.get('access-control-allow-origin')).toBe('*')
+    expect(result.headers.get('access-control-allow-origin')).toBe('file://')
     expect(readLocal).not.toHaveBeenCalled()
   })
 
-  it('keeps failed local reads CORS-enabled without trying a remote resolver', async () => {
+  it('keeps failed local reads CORS-enabled for trusted origins without trying a remote resolver', async () => {
     put(join(resources, 'models', 'config.json'))
     readLocal.mockRejectedValueOnce(new Error('synthetic read failure'))
-    const result = await handler()({ url: 'asr-model://models/config.json' })
+    const result = await handler()({
+      url: 'asr-model://models/config.json',
+      headers: new Headers({ origin: 'http://localhost:5173' })
+    })
     expect(result.status).toBe(500)
-    expect(result.headers.get('access-control-allow-origin')).toBe('*')
+    expect(result.headers.get('access-control-allow-origin')).toBe('http://localhost:5173')
     expect(readLocal).toHaveBeenCalledTimes(1)
     expect(readLocal.mock.calls[0][0]).toMatch(/^file:/)
   })

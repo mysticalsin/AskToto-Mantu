@@ -338,7 +338,9 @@ export interface LicenseGraceResult {
  *  malformed shape) — never throws. */
 export function verifyLease(lease: string | null | undefined): LeasePayload | null {
   if (!lease) return null
-  return verifyLeaseToken(lease, getLicenseLeasePublicKeyRaw())
+  const publicKey = getLicenseLeasePublicKeyRaw()
+  if (!publicKey) return null
+  return verifyLeaseToken(lease, publicKey)
 }
 
 /** The settings' lease, only when it verifies AND was issued for this licence key on this device. A lease

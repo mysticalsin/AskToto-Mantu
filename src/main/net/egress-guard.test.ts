@@ -1,7 +1,8 @@
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, expect, it, vi } from 'vitest'
-import { installEgressGuard, type WebRequestLike } from './egress-guard'
+import { getActiveEgressAllowlist, installEgressGuard, isEgressHostAllowed, type WebRequestLike } from './egress-guard'
+import { notifyEgressBlocked } from './egress-policy'
 
 vi.mock('electron', () => ({
   session: {
@@ -390,5 +391,27 @@ describe('installEgressGuard', () => {
     expect(handle.enforcing).toBe(true)
     expect(log.warn.mock.calls.some((c) => String(c[0]).includes('only main-process fetch'))).toBe(true)
     expect(audit).toHaveBeenCalledWith('net.egress.policy', { hosts: 1, chromiumHook: false })
+    handle.restore()
+  })
+
+  it('exposes active allowlist state, audits websocket blocks, and restores on cleanup', () => {
+    expect(getActiveEgressAllowlist()).toBeNull()
+    expect(isEgressHostAllowed('operator.example')).toBe(true)
+
+    const h = harness(['allowed.example'])
+    try {
+      expect(getActiveEgressAllowlist()).toEqual(['allowed.example'])
+      expect(isEgressHostAllowed('allowed.example')).toBe(true)
+      expect(isEgressHostAllowed('operator.example')).toBe(false)
+
+      notifyEgressBlocked('operator.example', 'websocket')
+      expect(h.audit).toHaveBeenCalledWith('net.egress.blocked', { host: 'operator.example', via: 'websocket' })
+      expect([...h.handle.blocked]).toEqual(['operator.example'])
+    } finally {
+      h.handle.restore()
+    }
+
+    expect(getActiveEgressAllowlist()).toBeNull()
+    expect(isEgressHostAllowed('operator.example')).toBe(true)
   })
 })

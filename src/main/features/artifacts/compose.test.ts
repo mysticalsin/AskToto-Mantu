@@ -46,6 +46,12 @@ vi.mock('electron', () => ({
     built.windows.push(win)
     return win
   }),
+  session: {
+    fromPartition: () => ({
+      setPermissionRequestHandler: vi.fn(),
+      setPermissionCheckHandler: vi.fn()
+    })
+  },
   clipboard: { writeText: vi.fn(), writeImage: vi.fn() },
   nativeImage: { createFromDataURL: vi.fn(), createFromBuffer: vi.fn() },
   shell: { openPath: vi.fn(), showItemInFolder: vi.fn() }
