@@ -1,14 +1,39 @@
 /**
- * Settings search keywords for the Speech tab. Each Section title under the tab must appear here verbatim (the
- * INVARIANT above TABS in SettingsRoot.tsx), so a search for it is a real proof. Kept in its own module so the
- * Voice actions section adds its words without growing SettingsRoot.
+ * Settings search keywords for the cards AudioTab renders. Each Section title must appear verbatim in the keywords
+ * of the tab that shows it (the INVARIANT above TABS in settings-tabs.ts), so a search for it is a real proof.
+ * AudioTab renders in three places since the settings focus (specs/006-settings-focus): what is recorded under
+ * Meetings, the speech engine and dictation under Speech & dictation, and sounds under Appearance.
  */
-export const AUDIO_TAB_KEYWORDS: string[] = [
+
+/** Meetings: "When Métis speaks up", "Listen to" and "In meetings". */
+export const AUDIO_CAPTURE_KEYWORDS: string[] = [
+  'listen to',
+  'audio source',
+  'microphone',
+  'mic',
+  'in meetings',
+  'quiet mode',
+  'auto-answer',
+  'auto-answer cooldown',
+  'show live transcript',
+  'show full transcript in review',
+  'start-of-recording chime',
+  'instant suggestions',
+  'preload screen context',
+  // Proactive controls (G77)
+  'when métis speaks up',
+  'when metis speaks up',
+  'automatic cards',
+  'only when i ask',
+  'interruption',
+  'questions'
+]
+
+/** Speech & dictation: the speech engine, dictation, voice actions and vocabulary. */
+export const AUDIO_ENGINE_KEYWORDS: string[] = [
   'audio',
   'speech',
-  'microphone',
-  'listen to',
-  'in meetings',
+  'speech engine',
   'vocabulary corrections',
   'transcription',
   'asr',
@@ -39,13 +64,15 @@ export const AUDIO_TAB_KEYWORDS: string[] = [
   'dictation',
   'dictate',
   'voice typing',
-  'test dictation',
-  // Proactive controls (G77)
-  'when métis speaks up',
-  'when metis speaks up',
-  'automatic cards',
-  'only when i ask',
-  'interruption',
-  'auto-answer',
-  'questions'
+  'test dictation'
+]
+
+/** Appearance: "Sounds & effects". */
+export const AUDIO_EFFECTS_KEYWORDS: string[] = [
+  'sounds & effects',
+  'sounds',
+  'sound cues',
+  'interface sounds',
+  'rainbow ring',
+  'rainbow ring on quick actions'
 ]

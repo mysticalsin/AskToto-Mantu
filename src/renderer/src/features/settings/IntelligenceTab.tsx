@@ -26,6 +26,7 @@ import {
 import { wikiPublishDisclosure } from '@shared/wiki-publish-disclosure'
 import { MantuMark } from '../../components/MantuMark'
 import { LocalToolsSection } from './LocalToolsSection'
+import { useAdminSettings } from './settings-visibility'
 import { openGraphMessage } from '../../lib/open-outcome-copy'
 import { AgentStatus, InlineOrb } from '../../components/AgentStatus'
 import { TimeSavedSettings } from './TimeSavedSettings'
@@ -67,6 +68,8 @@ export function IntelligenceTab({
 }): JSX.Element {
   const showIntelligence = section === 'all' || section === 'intelligence'
   const showConnections = section === 'all' || section === 'connections'
+  // Local AI tools and webhooks are for administrators (specs/006-settings-focus, D-5).
+  const admin = useAdminSettings()
   const initialLayout = layoutSnapshot()
   const [meetings, setMeetings] = useState<MeetingSummary[] | null>(null)
   const [brainLine, setBrainLine] = useState(initialLayout.line)
@@ -420,9 +423,11 @@ export function IntelligenceTab({
         <>
           <BrainConnectionsSection settings={settings} patch={patch} />
           <OperatorMcpServersSection />
-          <ExpandableSection title="Power & integrations">
-            <LocalToolsSection />
-          </ExpandableSection>
+          {admin && (
+            <ExpandableSection title="Power & integrations">
+              <LocalToolsSection />
+            </ExpandableSection>
+          )}
         </>
       ) : null}
     </div>
