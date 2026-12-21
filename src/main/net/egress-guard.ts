@@ -1,11 +1,26 @@
 import { session as electronSession } from 'electron'
 import { auditLog, mainLog } from '../logger'
-import { hostAllowed, requestHostname } from './egress-policy'
+import {
+  getActiveEgressAllowlist,
+  hostAllowed,
+  isEgressHostAllowed,
+  requestHostname,
+  setActiveEgressPolicy,
+  type EgressBlockedVia
+} from './egress-policy'
+
+export { getActiveEgressAllowlist, isEgressHostAllowed }
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 const MAX_REDIRECTS = 20
 const CREDENTIAL_HEADERS = ['authorization', 'proxy-authorization', 'cookie', 'cookie2'] as const
-const BODY_HEADERS = ['content-encoding', 'content-language', 'content-location', 'content-type', 'content-length'] as const
+const BODY_HEADERS = [
+  'content-encoding',
+  'content-language',
+  'content-location',
+  'content-type',
+  'content-length'
+] as const
 
 /**
  * Enforce the managed `egressAllowlist` (see egress-policy.ts) in the main process. Two hooks, because
@@ -69,16 +84,18 @@ export function installEgressGuard(allow: readonly string[] | null, deps: Egress
   const blocked = new Set<string>()
 
   if (allow === null) {
+    const restorePolicy = setActiveEgressPolicy(null, null)
     log.info('[net] no egressAllowlist in managed config; outbound hosts are not restricted')
-    return { enforcing: false, fetch: baseFetch, blocked, restore: () => {} }
+    return { enforcing: false, fetch: baseFetch, blocked, restore: restorePolicy }
   }
 
-  const note = (host: string, via: 'fetch' | 'chromium'): void => {
+  const note = (host: string, via: EgressBlockedVia): void => {
     if (blocked.has(host)) return
     blocked.add(host)
     log.warn(`[net] egress blocked by policy: ${host} (${via})`)
     audit('net.egress.blocked', { host, via })
   }
+  const restorePolicy = setActiveEgressPolicy(allow, note)
 
   const guardedFetch: typeof fetch = async (input, init) => {
     let request = new Request(input, init)
@@ -136,7 +153,10 @@ export function installEgressGuard(allow: readonly string[] | null, deps: Egress
     enforcing: true,
     fetch: guardedFetch,
     blocked,
-    restore: () => setGlobalFetch(baseFetch)
+    restore: () => {
+      restorePolicy()
+      setGlobalFetch(baseFetch)
+    }
   }
 }
 

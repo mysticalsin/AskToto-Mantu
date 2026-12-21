@@ -34,6 +34,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { isPackagedBuild } from './dev-env'
 import { mainLog } from './logger'
 
 export const LICENSE_LEASE_ALGORITHM = 'ed25519'
@@ -60,25 +61,33 @@ function readProvisionedPubkey(): string | null {
     const data = JSON.parse(readFileSync(p, 'utf8')) as { publicKey?: unknown }
     return typeof data.publicKey === 'string' && data.publicKey ? data.publicKey : null
   } catch (e) {
-    mainLog.warn('[license-lease-key] could not read the provisioned lease public key; falling back to the dev key', e)
+    mainLog.warn('[license-lease-key] could not read the provisioned lease public key', e)
     return null
   }
 }
 
-/** The raw base64url Ed25519 public key to verify leases against — the real production key when this
- *  build was provisioned with one, otherwise the dev/test placeholder (see the file header). Always
- *  returns SOMETHING usable; there is no "licensing disabled" state for this function to represent —
- *  that's `licenseGateEnabled` (a setting) and `LICENSE_ENFORCEMENT` (a compile-time constant), not
- *  whether a key happens to be bundled. */
-export function getLicenseLeasePublicKeyRaw(): string {
-  return readProvisionedPubkey() ?? DEV_LEASE_PUBLIC_KEY
+/** The raw base64url Ed25519 public key to verify leases against: the real provisioned key when present,
+ *  the dev/test placeholder ONLY in unpackaged dev/test builds, or null (fail closed) in packaged builds
+ *  when no non-placeholder key is provisioned. */
+export function getLicenseLeasePublicKeyRaw(): string | null {
+  const provisioned = readProvisionedPubkey()
+  const packaged = isPackagedBuild()
+  if (provisioned !== null) {
+    if (packaged && provisioned === DEV_LEASE_PUBLIC_KEY) {
+      mainLog.warn('[license-lease-key] refusing bundled dev placeholder lease public key in a packaged build')
+      return null
+    }
+    return provisioned
+  }
+  return packaged ? null : DEV_LEASE_PUBLIC_KEY
 }
 
-/** True only when a REAL, build-provisioned key is present (not the dev placeholder) — the signal a
+/** True only when a REAL, build-provisioned key is present (not the dev placeholder) - the signal a
  *  release-readiness check (or a future `npm run check:release`) would use to confirm production
  *  licensing was actually wired up before shipping, distinct from "the code compiles and runs". */
 export function embeddedLicenseLeasePubkeyAvailable(): boolean {
-  return readProvisionedPubkey() !== null
+  const provisioned = readProvisionedPubkey()
+  return provisioned !== null && provisioned !== DEV_LEASE_PUBLIC_KEY
 }
 
 /** Exposed for tests only — lets license-lease-verify tests assert against the exact bundled dev key

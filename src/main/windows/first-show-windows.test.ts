@@ -33,7 +33,12 @@ vi.mock('electron', () => ({
   get BrowserWindow() {
     return FakeWin
   },
-  session: { fromPartition: () => ({}) }
+  session: {
+    fromPartition: () => ({
+      setPermissionRequestHandler: vi.fn(),
+      setPermissionCheckHandler: vi.fn()
+    })
+  }
 }))
 vi.mock('../dev-env', () => ({ devToolsEnabled: () => false }))
 

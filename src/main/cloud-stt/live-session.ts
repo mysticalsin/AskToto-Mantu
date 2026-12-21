@@ -9,11 +9,7 @@
  * honest error from start().
  */
 import WebSocket from 'ws'
-import {
-  buildNova3GatewayWsUrl,
-  normalizeNova3ResultsMessage,
-  type CloudSttScope
-} from './adapter'
+import { buildNova3GatewayWsUrl, normalizeNova3ResultsMessage, type CloudSttScope } from './adapter'
 import {
   CLOUD_STT_CREDENTIALS_MISSING,
   legacyDirectSttIdentity,
@@ -30,7 +26,7 @@ import {
 import type { CloudSttProviderId } from '../../shared/cloud-stt-provider'
 import type { SttResolvedIdentity } from '../../shared/contracts/stt-provider'
 import { auditLog, mainLog } from '../logger'
-import { hostAllowed, requestHostname } from '../net/egress-policy'
+import { getActiveEgressAllowlist, hostAllowed, requestHostname } from '../net/egress-policy'
 
 export type CloudSttLiveStartOpts = {
   provider: CloudSttProviderId
@@ -407,11 +403,12 @@ export class CloudSttLiveSession {
 
   private assertEgressAllowed(url: string): void {
     const host = requestHostname(url)
-    if (host !== null && hostAllowed(host, this.opts.egressAllowlist ?? null)) return
+    const allowlist = this.opts.egressAllowlist ?? getActiveEgressAllowlist()
+    if (host !== null && hostAllowed(host, allowlist)) return
     if (host !== null && !this.blockedHosts.has(host)) {
       this.blockedHosts.add(host)
-      mainLog.warn(`[cloud-stt] egress blocked by policy: ${host}`)
-      auditLog('net.egress.blocked', { host, via: 'cloud-stt-ws' })
+      mainLog.warn(`[cloud-stt] egress blocked by policy: ${host} (websocket)`)
+      auditLog('net.egress.blocked', { host, via: 'websocket' })
     }
     throw new CloudSttEgressError()
   }
@@ -451,7 +448,9 @@ export class CloudSttLiveSession {
 
       ws.once('open', () => {
         opened = true
-        try { beforeReady?.() } catch (error) {
+        try {
+          beforeReady?.()
+        } catch (error) {
           if (settled) return
           settled = true
           clearTimeout(timer)
@@ -662,7 +661,9 @@ export class CloudSttLiveSession {
     this.finishGracefulClose({ timedOut: true })
     try {
       this.handlers.onError?.(OUTBOUND_QUEUE_OVERFLOW_ERROR)
-    } finally { this.signalClosed() }
+    } finally {
+      this.signalClosed()
+    }
   }
 
   private finishGracefulClose(result: CloudSttLiveStopResult): void {

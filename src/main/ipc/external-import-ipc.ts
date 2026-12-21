@@ -5,7 +5,7 @@
  */
 import { access } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
 import {
@@ -63,10 +63,31 @@ export interface ExternalImportIpcDeps {
 
 const OptionalPathPayloadSchema = z
   .object({
-    path: z.string().trim().min(1).max(2048).optional()
+    path: z
+      .string()
+      .trim()
+      .min(1)
+      .max(2048)
+      .refine((value) => !value.includes('\0'), 'Invalid path.')
+      .optional()
   })
   .strict()
   .optional()
+
+const SYSTEM_DIALOG_REQUIRED_ERROR = 'Choose a folder/archive through the system dialog.'
+
+function normalizeAllowlistedPath(target: string): string {
+  return resolve(target)
+}
+
+function emptyImportFailure(error: string): ExternalImportSummary {
+  return { ok: false, imported: 0, skipped: 0, scanned: 0, error }
+}
+
+function resolveAllowlistedRequest(requested: string, allowed: ReadonlySet<string>): string | null {
+  const normalized = normalizeAllowlistedPath(requested)
+  return allowed.has(normalized) ? normalized : null
+}
 
 async function pathExists(target: string): Promise<boolean> {
   try {
@@ -81,6 +102,10 @@ export function registerExternalImportIpc(deps: ExternalImportIpcDeps): void {
   const { ipcMain } = deps
   const defaultZoomDir = deps.defaultZoomDir ?? join(homedir(), 'Documents', 'Zoom')
   const defaultArchivePaths = deps.defaultDictationArchivePaths ?? []
+  // Only paths minted by main-owned defaults, scanSources, or a native dialog picker may be imported.
+  const allowedZoomDirs = new Set<string>([normalizeAllowlistedPath(defaultZoomDir)])
+  const allowedFolderDirs = new Set<string>()
+  const allowedArchivePaths = new Set<string>(defaultArchivePaths.map(normalizeAllowlistedPath))
 
   const guard = (event: IpcMainInvokeEvent, surface: string): boolean => {
     try {
@@ -105,6 +130,7 @@ export function registerExternalImportIpc(deps: ExternalImportIpcDeps): void {
     let zoomCount = 0
     if (await pathExists(defaultZoomDir)) {
       zoomDir = defaultZoomDir
+      allowedZoomDirs.add(normalizeAllowlistedPath(defaultZoomDir))
       const existingHashes = deps.getExistingHashes ? await deps.getExistingHashes() : undefined
       const scanned = await scanZoomRecordings(defaultZoomDir, { existingHashes })
       zoomCount = scanned.items.length
@@ -114,6 +140,7 @@ export function registerExternalImportIpc(deps: ExternalImportIpcDeps): void {
     for (const candidate of defaultArchivePaths) {
       if (await pathExists(candidate)) {
         dictationArchivePath = candidate
+        allowedArchivePaths.add(normalizeAllowlistedPath(candidate))
         break
       }
     }
@@ -133,16 +160,19 @@ export function registerExternalImportIpc(deps: ExternalImportIpcDeps): void {
       return { ok: false, imported: 0, skipped: 0, scanned: 0, error: 'Invalid folder path.' }
     }
 
-    let targetDir = parsed.data?.path ?? null
-    if (!targetDir) {
-      if (deps.pickDirectory) {
-        targetDir = await deps.pickDirectory('Select Zoom recordings folder')
-        if (!targetDir) return { ok: true, cancelled: true, imported: 0, skipped: 0, scanned: 0 }
-      } else if (await pathExists(defaultZoomDir)) {
-        targetDir = defaultZoomDir
-      } else {
-        return { ok: false, imported: 0, skipped: 0, scanned: 0, error: 'No Zoom recordings folder found.' }
-      }
+    let targetDir: string | null = null
+    if (parsed.data?.path) {
+      targetDir = resolveAllowlistedRequest(parsed.data.path, allowedZoomDirs)
+      if (!targetDir) return emptyImportFailure(SYSTEM_DIALOG_REQUIRED_ERROR)
+    } else if (deps.pickDirectory) {
+      targetDir = await deps.pickDirectory('Select Zoom recordings folder')
+      if (!targetDir) return { ok: true, cancelled: true, imported: 0, skipped: 0, scanned: 0 }
+      allowedZoomDirs.add(normalizeAllowlistedPath(targetDir))
+    } else if (await pathExists(defaultZoomDir)) {
+      targetDir = defaultZoomDir
+      allowedZoomDirs.add(normalizeAllowlistedPath(defaultZoomDir))
+    } else {
+      return emptyImportFailure('No Zoom recordings folder found.')
     }
 
     const existingHashes = deps.getExistingHashes ? await deps.getExistingHashes() : undefined
@@ -168,13 +198,17 @@ export function registerExternalImportIpc(deps: ExternalImportIpcDeps): void {
       return { ok: false, imported: 0, skipped: 0, scanned: 0, error: 'Invalid folder path.' }
     }
 
-    let targetDir = parsed.data?.path ?? null
-    if (!targetDir) {
+    let targetDir: string | null = null
+    if (parsed.data?.path) {
+      targetDir = resolveAllowlistedRequest(parsed.data.path, allowedFolderDirs)
+      if (!targetDir) return emptyImportFailure(SYSTEM_DIALOG_REQUIRED_ERROR)
+    } else {
       if (!deps.pickDirectory) {
-        return { ok: false, imported: 0, skipped: 0, scanned: 0, error: 'Choose a folder to import.' }
+        return emptyImportFailure('Choose a folder to import.')
       }
       targetDir = await deps.pickDirectory('Select transcript or audio folder')
       if (!targetDir) return { ok: true, cancelled: true, imported: 0, skipped: 0, scanned: 0 }
+      allowedFolderDirs.add(normalizeAllowlistedPath(targetDir))
     }
 
     const existingHashes = deps.getExistingHashes ? await deps.getExistingHashes() : undefined
@@ -200,19 +234,17 @@ export function registerExternalImportIpc(deps: ExternalImportIpcDeps): void {
       return { ok: false, imported: 0, skipped: 0, scanned: 0, error: 'Invalid archive path.' }
     }
 
-    let targetFile = parsed.data?.path ?? null
-    if (!targetFile) {
+    let targetFile: string | null = null
+    if (parsed.data?.path) {
+      targetFile = resolveAllowlistedRequest(parsed.data.path, allowedArchivePaths)
+      if (!targetFile) return emptyImportFailure(SYSTEM_DIALOG_REQUIRED_ERROR)
+    } else {
       if (!deps.pickArchiveFile) {
-        return {
-          ok: false,
-          imported: 0,
-          skipped: 0,
-          scanned: 0,
-          error: 'Choose an external dictation database (flow.sqlite), JSON, or CSV archive.'
-        }
+        return emptyImportFailure('Choose an external dictation database (flow.sqlite), JSON, or CSV archive.')
       }
       targetFile = await deps.pickArchiveFile('Select external dictation database (flow.sqlite, JSON, or CSV)')
       if (!targetFile) return { ok: true, cancelled: true, imported: 0, skipped: 0, scanned: 0 }
+      allowedArchivePaths.add(normalizeAllowlistedPath(targetFile))
     }
 
     const existingHashes = deps.getExistingHashes ? await deps.getExistingHashes() : undefined
