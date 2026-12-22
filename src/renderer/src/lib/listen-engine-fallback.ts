@@ -10,6 +10,7 @@ import { ON_DEVICE_FALLBACK_NOTE, RUNTIME_FALLBACK_NOTE } from './listen-notes'
 import { ensureWhisperWorkerProfile } from './whisper-profile-admission'
 import { hasWhisperSherpaBoot } from './listen-whisper-sherpa'
 import { holdFeedsUntil } from './listen-parakeet-window'
+import { MODEL_FALLBACK_NOTE } from './listen-admitted-queue'
 
 /** Engines Listen can start with. */
 export type ListenStartEngine = 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud'
@@ -41,7 +42,7 @@ interface StartPreflightDeps {
   parakeetCovers?(): Promise<boolean>
 }
 
-export const MODEL_FALLBACK_NOTE = 'The selected speech model is not ready yet, so Listen is using on-device speech.'
+export { MODEL_FALLBACK_NOTE }
 
 type PreflightBridge = {
   parakeetStatus?: () => Promise<{ ready: boolean }>

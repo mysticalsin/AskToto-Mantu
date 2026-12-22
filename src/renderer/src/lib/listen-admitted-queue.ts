@@ -228,6 +228,9 @@ export function missingSpeechSamples(queueRef: object, live: readonly SpeechWind
   return slot.lost + (busy ? slot.inFlight : 0) + waitingSamples(queueRef, live)
 }
 
+/** Said once at Start; any later problem may take its place. Kept here so this module stays dependency free. */
+export const MODEL_FALLBACK_NOTE = 'The selected speech model is not ready yet, so Listen is using on-device speech.'
+
 export const BEHIND_MSG = 'Transcription is running behind. The text will catch up, nothing is being skipped.'
 const BEHIND_AFTER_SAMPLES = 30 * 16_000
 const CAUGHT_UP_SAMPLES = 6 * 16_000
@@ -239,6 +242,7 @@ export function noteBacklog<S extends { error: string | null }>(
   setState: (next: (state: S) => S) => void
 ): void {
   const waiting = waitingSamples(queueRef, queueRef.current)
-  if (ready && waiting > BEHIND_AFTER_SAMPLES) setState((s) => (s.error == null ? { ...s, error: BEHIND_MSG } : s))
+  if (ready && waiting > BEHIND_AFTER_SAMPLES)
+    setState((s) => (s.error == null || s.error === MODEL_FALLBACK_NOTE ? { ...s, error: BEHIND_MSG } : s))
   else if (waiting < CAUGHT_UP_SAMPLES) setState((s) => (s.error === BEHIND_MSG ? { ...s, error: null } : s))
 }
