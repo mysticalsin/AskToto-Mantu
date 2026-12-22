@@ -1,4 +1,4 @@
-import { app } from 'electron'
+import { app, net } from 'electron'
 import { METIS_PACKAGE_PROFILE } from '@shared/package-profile'
 import { effectiveLocalSpeechPackPolicy, type LocalSpeechPackPolicy } from '@shared/model-policy'
 import { assertCloudOnlyAllowsEngine, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
@@ -30,6 +30,8 @@ import { registerSpeechRouteIpc } from './ipc/speech-route-ipc'
 import { registerMeetingMarksIpc } from './ipc/meeting-marks-ipc'
 import { hostAllowed } from './net/egress-policy'
 import { auditLog } from './logger'
+import { createSpeechPackEngine } from './features/components/speech-pack/engine'
+import { createSystemProxyFetch } from './features/components/speech-pack/system-proxy-fetch'
 import {
   createAutoBackup,
   shouldArmAutoBackup,
@@ -361,8 +363,10 @@ export function startSpeechPackDesktop(options: {
   configurePackageRuntimeContractProvider(packageRuntimeContract)
   // Package facts are read once at this explicit startup boundary and reused by status and runtime consumers.
   void packageRuntimeContract().catch(() => undefined)
+  const downloadFetch = createSystemProxyFetch({ request: (requestOptions) => net.request(requestOptions) })
   const service = createSpeechPackService({
     ...options,
+    createEngine: (engineOptions) => createSpeechPackEngine({ ...engineOptions, fetch: downloadFetch }),
     packageRuntimeContract,
     policyAllowsTransfer: () => {
       try {
