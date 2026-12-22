@@ -1,4 +1,5 @@
 import { app, net } from 'electron'
+import { cpus, totalmem } from 'node:os'
 import { METIS_PACKAGE_PROFILE } from '@shared/package-profile'
 import { effectiveLocalSpeechPackPolicy, type LocalSpeechPackPolicy } from '@shared/model-policy'
 import { assertCloudOnlyAllowsEngine, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
@@ -35,6 +36,7 @@ import { createSystemProxyFetch } from './features/components/speech-pack/system
 import {
   createAutoBackup,
   shouldArmAutoBackup,
+  speechBackupIsSecondModel,
   type AutoBackup,
   type BackupAction,
   type BackupBlockReason
@@ -254,6 +256,7 @@ export function startSpeechPackDesktopFromMain(options: {
             random: Math.random,
             blockReason,
             captureActive: options.captureActive,
+            secondModel: () => speechBackupIsSecondModel(getSettings().asrEngine, totalmem(), cpus().length),
             admit: (request) => service.admitAutoBackup(request),
             engineState: () => service.autoBackupEngineState(),
             // Ready means the verified pack AND the package-carried sherpa runtime that loads it.
@@ -267,6 +270,7 @@ export function startSpeechPackDesktopFromMain(options: {
             },
             subscribe: (listener) => service.subscribe(listener),
             onStatus: publishSpeechBackupStatus,
+            onDeferred: () => publishSpeechBackupStatus(null),
             audit: (event, detail) => auditLog(event, detail)
           })
           publishSpeechBackupStatus(backup.status())

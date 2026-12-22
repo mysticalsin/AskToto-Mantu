@@ -1,3 +1,4 @@
+import { preferredFreshAsrEngine } from '@shared/asr-hardware-preference'
 import type { SpeechPackProgress } from '@shared/speech-pack'
 import { BACKUP_MIN_FIRST_ATTEMPT_MS, backupBackoff } from '../../../infra/scheduler/speech-backup-schedule'
 import type {
@@ -38,6 +39,16 @@ export function shouldArmAutoBackup(contract: PackageRuntimeContract): boolean {
   return contract.status === 'verified' && contract.profile === 'lean'
 }
 
+/**
+ * A PC too weak for the Parakeet default (the fresh-setup tier rules) takes one speech model. When it has Whisper or
+ * Cohere selected, that engine's own download is the one, and this backup would be a second.
+ */
+export function speechBackupIsSecondModel(engine: string, totalMemoryBytes: number, cpuCount: number): boolean {
+  return (
+    (engine === 'whisper' || engine === 'cohere') && preferredFreshAsrEngine(totalMemoryBytes, cpuCount) !== 'parakeet'
+  )
+}
+
 export function createAutoBackup(ports: AutoBackupPorts) {
   let state: SpeechBackupState | null = null
   let cancelTimer: (() => void) | null = null
@@ -47,6 +58,8 @@ export function createAutoBackup(ports: AutoBackupPorts) {
   let started = false
   let downloadEvents = 0
   let ready = false
+  /** Not downloading because it would be a second model. Published as "no backup", so no screen waits for it. */
+  let deferred = false
   let blocked: BackupBlockReason | null = null
   let diskWaitBytes: number | null = null
   let status: BackupStatus = { state: 'waiting', bytesDone: 0, bytesTotal: ports.bytesTotal, nextAttemptAt: null }
@@ -54,7 +67,8 @@ export function createAutoBackup(ports: AutoBackupPorts) {
   const setStatus = (next: Partial<BackupStatus> & { state: BackupState }): void => {
     status = { bytesDone: status.bytesDone, bytesTotal: ports.bytesTotal, nextAttemptAt: null, ...next }
     try {
-      ports.onStatus?.({ ...status })
+      if (deferred) ports.onDeferred?.()
+      else ports.onStatus?.({ ...status })
     } catch {
       // A broken observer must not change the schedule.
     }
@@ -108,12 +122,25 @@ export function createAutoBackup(ports: AutoBackupPorts) {
     return true
   }
 
+  /** Never touches bytes on disk: a ready pack stays in use and a partial one can resume later. */
+  const applyDeferral = (): boolean => {
+    const next = !ready && !inFlight && ports.secondModel?.() === true
+    if (next === deferred) return next
+    deferred = next
+    if (next) {
+      clearTimer()
+      setStatus({ state: 'off' })
+    } else if (state?.userDisabled) setStatus({ state: 'off' })
+    else soon()
+    return next
+  }
+
   async function attempt(): Promise<void> {
     cancelTimer = null
     if (stopped || !state || inFlight || ready) return
     if (state.userDisabled) return setStatus({ state: 'off' })
     if (await ports.isReady().catch(() => false)) return markReady(false)
-    if (applyBlock()) return
+    if (applyBlock() || applyDeferral()) return
     if (ports.captureActive()) {
       setStatus({ state: 'waiting' })
       return schedule(RECHECK_MS)
@@ -262,7 +289,7 @@ export function createAutoBackup(ports: AutoBackupPorts) {
       unsubscribe = ports.subscribe(onProgress)
       if (state.userDisabled) setStatus({ state: 'off' })
       if (await ports.isReady().catch(() => false)) await markReady(false)
-      if (stopped || ready || applyBlock() || state.userDisabled) return
+      if (stopped || ready || applyBlock() || state.userDisabled || applyDeferral()) return
       const wait = Math.max(BACKUP_MIN_FIRST_ATTEMPT_MS, (state.nextAttemptAt ?? 0) - ports.now())
       setStatus({ state: state.lastErrorKind ? 'retrying' : 'waiting', nextAttemptAt: state.nextAttemptAt })
       schedule(wait)
@@ -271,6 +298,12 @@ export function createAutoBackup(ports: AutoBackupPorts) {
     refresh(): void {
       if (stopped || !state) return
       if (applyBlock()) return
+      const wasDeferred = deferred
+      // Leaving the deferral schedules the attempt itself.
+      if (applyDeferral() || wasDeferred) {
+        blocked = null
+        return
+      }
       if (blocked === null) return
       blocked = null
       if (ready || state.userDisabled) readyStatus()

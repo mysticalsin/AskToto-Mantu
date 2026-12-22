@@ -45,6 +45,7 @@ function harness(options: { secondModel: () => boolean; ready?: boolean }) {
     discardPartial,
     subscribe: () => () => {},
     onStatus: (status) => published.push(status),
+    onDeferred: () => published.push(null),
     audit: () => {}
   })
   const fire = async (): Promise<void> => {
