@@ -334,7 +334,7 @@ export function useAsk(): {
     (completion: 'complete' | 'incomplete', error: string | null, stoppedByUser = false): AnswerState | null => {
       const id = idRef.current
       if (!id) return answerRef.current
-      batch.flush() // includes current tokens that have not been published yet
+      batch.end() // includes current tokens that have not been published yet
       idRef.current = '' // terminal ownership ends now; duplicate or late IPC events are inert
       if (completion === 'incomplete') cardsRef.current?.invalidate('incomplete')
       const noOutput = pendingReplaceRef.current
@@ -422,6 +422,7 @@ export function useAsk(): {
       idRef.current = '' // reject the old request even if cancel IPC synchronously emits callbacks
       if (previousId) void window.toto.cancel(previousId)
       resetBuffer()
+      batch.begin()
       const id = uid()
       idRef.current = id
       // Deliberately keep the PREVIOUS answer's text on screen (not blanked to '') until this request's
@@ -477,7 +478,7 @@ export function useAsk(): {
       })
       return id
     },
-    [resetBuffer, updateAnswer, finishCurrent, cards]
+    [resetBuffer, batch, updateAnswer, finishCurrent, cards]
   )
 
   const fail = useCallback(

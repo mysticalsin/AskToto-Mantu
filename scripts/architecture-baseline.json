@@ -63,7 +63,7 @@
     "src/renderer/src/features/settings/DustSetup.tsx": 885,
     "src/renderer/src/features/settings/SettingsRoot.tsx": 832,
     "src/renderer/src/lib/bar-speak-to-write.ts": 813,
-    "src/renderer/src/state.ts": 859,
+    "src/renderer/src/state.ts": 849,
     "src/shared/brain.ts": 809,
     "src/shared/data-store-inventory.ts": 864,
     "src/shared/ipc.ts": 2130

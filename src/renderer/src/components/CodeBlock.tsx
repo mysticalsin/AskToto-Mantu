@@ -1,95 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-// Curated, fine-grained shiki: only the languages below ship, instead of the full ~200-grammar bundle
-// that `codeToHtml` from 'shiki' pulls in (which code-split into wolfram/emacs-lisp/cpp megachunks).
-import { createHighlighterCore, type HighlighterCore } from 'shiki/core'
-import { createJavaScriptRegexEngine } from 'shiki/engine/javascript'
-import githubDark from 'shiki/themes/github-dark.mjs'
 import { Copy, Check, WrapText } from 'lucide-react'
 import { sanitizeShikiHtml } from '@shared/sanitize-html'
 import { useIsCodeFenceIncomplete } from 'streamdown'
-
-// Alias any incoming fence language → a loaded grammar, else 'text' (built-in, no grammar needed).
-// Curated to the languages a meeting/sales/interview copilot actually shows. Rarer/heavier grammars
-// (c/cpp/csharp/ruby/php/swift/kotlin/scala/toml) are dropped — they render as plain text, trimming the
-// shipped grammar chunks (incl. the ~637KB cpp chunk).
-const ALIAS: Record<string, string> = {
-  ts: 'typescript',
-  typescript: 'typescript',
-  tsx: 'tsx',
-  js: 'javascript',
-  javascript: 'javascript',
-  jsx: 'jsx',
-  json: 'json',
-  python: 'python',
-  py: 'python',
-  bash: 'bash',
-  sh: 'bash',
-  shell: 'bash',
-  shellscript: 'bash',
-  zsh: 'bash',
-  html: 'html',
-  xml: 'html',
-  css: 'css',
-  go: 'go',
-  golang: 'go',
-  rust: 'rust',
-  rs: 'rust',
-  java: 'java',
-  sql: 'sql',
-  yaml: 'yaml',
-  yml: 'yaml',
-  markdown: 'markdown',
-  md: 'markdown',
-  diff: 'diff',
-  patch: 'diff'
-}
-const norm = (l: string): string => ALIAS[(l || '').toLowerCase()] || 'text'
-
-let hlPromise: Promise<HighlighterCore> | null = null
-/** Singleton highlighter — created once with the curated grammar set, reused for every block. */
-function highlighter(): Promise<HighlighterCore> {
-  if (!hlPromise) {
-    hlPromise = createHighlighterCore({
-      themes: [githubDark],
-      // Lazy: each grammar is its own chunk, fetched only when the first code block actually renders,
-      // keeping ~2MB of TextMate grammars out of the cold-start bundle of an otherwise-idle overlay.
-      langs: [
-        import('shiki/langs/typescript.mjs'),
-        import('shiki/langs/tsx.mjs'),
-        import('shiki/langs/javascript.mjs'),
-        import('shiki/langs/jsx.mjs'),
-        import('shiki/langs/json.mjs'),
-        import('shiki/langs/python.mjs'),
-        import('shiki/langs/bash.mjs'),
-        import('shiki/langs/html.mjs'),
-        import('shiki/langs/css.mjs'),
-        import('shiki/langs/go.mjs'),
-        import('shiki/langs/rust.mjs'),
-        import('shiki/langs/java.mjs'),
-        import('shiki/langs/sql.mjs'),
-        import('shiki/langs/yaml.mjs'),
-        import('shiki/langs/markdown.mjs'),
-        import('shiki/langs/diff.mjs')
-      ],
-      engine: createJavaScriptRegexEngine({ forgiving: true })
-    })
-  }
-  return hlPromise
-}
-
-/** MQA-270 (B3): the warm is exported for Markdown.tsx to fire ON MOUNT, no longer a module-scope side
- *  effect. As a bare side effect it ran the moment this module loaded — and once B2's static-import
- *  chain existed, that was BOOT, pulling 622 kB of oniguruma wasm plus 1.11 MB of grammars into every
- *  launch and pinning the HighlighterCore forever via the hlPromise singleton, for a surface most
- *  sessions never render. Firing on Markdown mount keeps the original intent (the first code block must
- *  not burst-fetch grammars mid-answer) while a session that never renders markdown never pays it. */
-export function warmHighlighter(): void {
-  if (typeof window === 'undefined') return
-  const ric = (window as unknown as { requestIdleCallback?: (cb: () => void) => number }).requestIdleCallback
-  const warm = (): void => void highlighter().catch(() => {})
-  if (ric) ric(warm)
-  else setTimeout(warm, 2000)
-}
+import { highlightInWorker } from '../lib/shiki-client'
 
 /** The text a highlighted blob would show: tags dropped, the few entities shiki emits decoded. */
 export function visibleText(html: string): string {
@@ -129,21 +42,16 @@ function Block({ code, lang }: { code: string; lang: string }): JSX.Element {
 
   useEffect(() => {
     let alive = true
-    // Highlight when the block closes: redoing a growing block on each update is O(n^2). The long wait covers
-    // an answer stopped before its closing fence.
-    const t = setTimeout(
-      () => {
-        const settle = (html: string): void => {
-          if (alive) setDone({ code, lang, html })
-        }
-        highlighter()
-          .then((h) =>
-            settle(safeHighlight(() => h.codeToHtml(code, { lang: norm(lang), theme: 'github-dark' }), code))
-          )
-          .catch(() => settle(''))
-      },
-      open ? 1000 : 90
-    )
+    // Only a closed block: redoing a growing one on each update is O(n^2).
+    if (open) return
+    const settle = (html: string): void => {
+      if (alive) setDone({ code, lang, html })
+    }
+    const t = setTimeout(() => {
+      highlightInWorker(code, lang, 'github-dark')
+        .then((raw) => settle(safeHighlight(() => raw, code)))
+        .catch(() => settle(''))
+    }, 90)
     return () => {
       alive = false
       clearTimeout(t)

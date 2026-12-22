@@ -1,7 +1,8 @@
-import { isValidElement, cloneElement, memo, useEffect, useMemo, useRef, type ReactElement } from 'react'
+import { isValidElement, cloneElement, memo, useMemo, useSyncExternalStore, type ReactElement } from 'react'
 import { prepareAnswerMarkdown } from '@shared/answer-markdown'
 import { Streamdown } from 'streamdown'
-import { CodeBlock, warmHighlighter } from './CodeBlock'
+import { CodeBlock } from './CodeBlock'
+import { liveStreamCount, subscribeLiveStreams } from '../lib/stream-batch'
 import { safeHref } from '@shared/safe-url'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -31,14 +32,6 @@ const components: any = {
   }
 }
 
-// A fence can arrive before its closing delimiter while an answer streams, so detect its opener
-// rather than waiting for a fully parseable block. Up to three leading spaces is valid Markdown.
-const FENCED_CODE = /(?:^|\n) {0,3}(?:`{3,}|~{3,})/u
-
-export function shouldWarmHighlighter(warmed: boolean, markdown: string): boolean {
-  return !warmed && FENCED_CODE.test(markdown)
-}
-
 // One object for the life of the app: a new array each render re-renders every block that reads the theme.
 const SHIKI_THEME: ['catppuccin-mocha', 'catppuccin-mocha'] = ['catppuccin-mocha', 'catppuccin-mocha']
 
@@ -53,18 +46,15 @@ function hasOpenFence(markdown: string): boolean {
 }
 
 export const Markdown = memo(function Markdown({ children }: { children: string }): JSX.Element {
-  // Plain streamed answers should not schedule Shiki. When a real fence arrives, warm once before the
-  // block renderer's debounce fires so the first code block stays responsive.
-  const warmed = useRef(false)
-  useEffect(() => {
-    if (!shouldWarmHighlighter(warmed.current, children)) return
-    warmed.current = true
-    warmHighlighter()
-  }, [children])
   const prepared = useMemo(() => prepareAnswerMarkdown(children), [children])
+  // Once no answer is streaming (done, stopped or failed) an unclosed fence counts as closed: Streamdown then
+  // gives the table buttons back and the block is highlighted. Read as one boolean so nothing else re-renders.
+  const openFence = useMemo(() => hasOpenFence(prepared), [prepared])
+  const isOpen = (): boolean => openFence && liveStreamCount() > 0
+  const open = useSyncExternalStore(subscribeLiveStreams, isOpen, isOpen)
   return (
     <div className="md">
-      <Streamdown components={components} shikiTheme={SHIKI_THEME} isAnimating={hasOpenFence(prepared)}>
+      <Streamdown components={components} shikiTheme={SHIKI_THEME} isAnimating={open}>
         {prepared}
       </Streamdown>
     </div>

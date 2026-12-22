@@ -10,7 +10,26 @@ export function publishIntervalMs(tier: VisualQualityTier = resolveVisualQuality
   return tier === 'low' ? 80 : 33 // about 12 and 30 updates a second
 }
 
+// Batchers with an answer still coming, so Markdown can tell a growing answer from a finished one.
+const live = new Set<object>()
+const listeners = new Set<() => void>()
+function setLive(batcher: object, on: boolean): void {
+  if (live.has(batcher) === on) return
+  if (on) live.add(batcher)
+  else live.delete(batcher)
+  for (const listener of listeners) listener()
+}
+export const liveStreamCount = (): number => live.size
+export function subscribeLiveStreams(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => void listeners.delete(listener)
+}
+
 export interface TextBatcher {
+  /** A request was sent: its answer counts as streaming until `end`, `reset` or `cancel`. */
+  begin(): void
+  /** Done, stopped or failed: publishes what is left. */
+  end(): void
   /** Adds streamed text. True when it was the first chunk since `reset`, which is published at once. */
   push(text: string): boolean
   flush(): void
@@ -41,7 +60,12 @@ export function createTextBatcher(publish: (chunk: string) => void): TextBatcher
     publishedAt = Date.now()
     publish(chunk)
   }
-  return {
+  const batcher: TextBatcher = {
+    begin: () => setLive(batcher, true),
+    end() {
+      flush()
+      setLive(batcher, false)
+    },
     push(text) {
       pending += text
       if (!started) {
@@ -54,9 +78,13 @@ export function createTextBatcher(publish: (chunk: string) => void): TextBatcher
       return false
     },
     flush,
-    cancel,
+    cancel() {
+      cancel()
+      setLive(batcher, false)
+    },
     reset() {
       cancel()
+      setLive(batcher, false)
       pending = ''
       started = false
     },
@@ -66,4 +94,5 @@ export function createTextBatcher(publish: (chunk: string) => void): TextBatcher
       return () => document.removeEventListener('visibilitychange', flush)
     }
   }
+  return batcher
 }

@@ -1,0 +1,41 @@
+/** Asks the highlighter worker for html. The worker starts on the first request and ends when idle. */
+const IDLE_MS = 30_000
+
+type Pending = { resolve: (html: string) => void; reject: (error: Error) => void }
+const waiting = new Map<number, Pending>()
+let worker: Worker | null = null
+let idle: ReturnType<typeof setTimeout> | undefined
+let lastId = 0
+
+function stop(): void {
+  clearTimeout(idle)
+  worker?.terminate()
+  worker = null
+  for (const pending of waiting.values()) pending.reject(new Error('highlighter stopped'))
+  waiting.clear()
+}
+
+function start(): Worker {
+  const started = new Worker(new URL('./shiki.worker.ts', import.meta.url), { type: 'module' })
+  started.onmessage = (event: MessageEvent<{ id: number; html?: string; error?: string }>) => {
+    const { id, html, error } = event.data
+    const pending = waiting.get(id)
+    if (!pending) return
+    waiting.delete(id)
+    if (html === undefined) pending.reject(new Error(error))
+    else pending.resolve(html)
+    if (!waiting.size) idle = setTimeout(stop, IDLE_MS)
+  }
+  started.onerror = stop
+  return started
+}
+
+export function highlightInWorker(code: string, lang: string, theme: string): Promise<string> {
+  clearTimeout(idle)
+  return new Promise((resolve, reject) => {
+    worker ??= start()
+    const id = ++lastId
+    waiting.set(id, { resolve, reject })
+    worker.postMessage({ id, code, lang, theme })
+  })
+}
