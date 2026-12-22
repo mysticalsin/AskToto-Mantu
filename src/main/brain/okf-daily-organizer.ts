@@ -11,17 +11,27 @@
  * - Supports on-demand Force Run from the Mantu Intelligence dashboard button.
  */
 import { execFile } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdir, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { RENDERABLE_PROVENANCE_STATES, type BrainRead } from '@shared/brain'
 import { redactSecrets } from '@shared/redact'
+import {
+  okfGeneration,
+  OkfInterrupted,
+  openMirror,
+  OKF_DIR_NAME,
+  OKF_FOLDERS,
+  OKF_STATE_FILE,
+  trackOkfRun,
+  type MirrorFs
+} from './okf-mirror'
 import { exportBrainOntologyYaml } from './ontology-engine'
 
 const execFileAsync = promisify(execFile)
 
-export const OKF_STATE_FILE = 'okf-organizer-state.json'
-export const OKF_DIR_NAME = 'Second-Brain'
+export { OKF_DIR_NAME, OKF_STATE_FILE }
 
 export interface OkfOrganizerState {
   lastRunDate: string | null
@@ -356,10 +366,13 @@ export function buildOkfPayloadFromBrain(brain: BrainRead, nowMs = Date.now()): 
       .map((a) => (a.name && a.email ? `${cleanText(a.name)} <${cleanText(a.email)}>` : cleanText(a.name || a.email)))
       .filter(Boolean)
       .slice(0, 6)
+    // Covered notes come from a saved meeting. Its live copy was skipped above, so a linked record that reaches
+    // here points at a meeting that is gone or excluded, and its notes must not be published again.
+    const covered = rec.linkedMeetingFile ? undefined : rec
     const summaryParts = [
       `${rec.date}${rec.durationMin > 0 ? ` (${rec.durationMin}m)` : ''}`,
       attendeeLabels.length > 0 ? `Attendees: ${attendeeLabels.join(', ')}` : '',
-      rec.coveredSummary ? `Covered: ${cleanText(rec.coveredSummary)}` : ''
+      covered?.coveredSummary ? `Covered: ${cleanText(covered.coveredSummary)}` : ''
     ].filter(Boolean)
     meetings.push({
       title,
@@ -368,7 +381,7 @@ export function buildOkfPayloadFromBrain(brain: BrainRead, nowMs = Date.now()): 
       people: rec.attendees.map((a) => cleanText(a.name)).filter(Boolean),
       organizations: rec.orgs.map((o) => cleanText(o)).filter(Boolean),
       projects: [],
-      topics: (rec.coveredTopics ?? []).map((t) => cleanText(t)).filter(Boolean),
+      topics: (covered?.coveredTopics ?? []).map((t) => cleanText(t)).filter(Boolean),
       relatedMeetings: []
     })
   }
@@ -404,8 +417,8 @@ export function resolveOkfRustBinaryPath(extraRoots: readonly string[] = []): st
 async function runRustBinary(binaryPath: string, outDir: string, payload: OkfPayload): Promise<OkfOrganizeReceipt> {
   const jsonInput = JSON.stringify(payload)
   const tmpInput = join(outDir, '.okf-input.tmp.json')
-  mkdirSync(outDir, { recursive: true })
-  writeFileSync(tmpInput, jsonInput, { encoding: 'utf8', mode: 0o600 })
+  await mkdir(outDir, { recursive: true })
+  await writeFile(tmpInput, jsonInput, { encoding: 'utf8', mode: 0o600 })
   try {
     const { stdout } = await execFileAsync(binaryPath, ['--out', outDir, '--input', tmpInput], {
       timeout: 30_000,
@@ -418,35 +431,8 @@ async function runRustBinary(binaryPath: string, outDir: string, payload: OkfPay
       forced: false
     }
   } finally {
-    try {
-      unlinkSync(tmpInput)
-    } catch {
-      /* ignore cleanup */
-    }
+    await unlink(tmpInput).catch(() => undefined)
   }
-}
-
-function isSymlinkPath(p: string): boolean {
-  try {
-    return lstatSync(p).isSymbolicLink()
-  } catch {
-    return false
-  }
-}
-
-function writeFileSafeNoSymlink(filePath: string, content: string): boolean {
-  const parent = dirname(filePath)
-  if (isSymlinkPath(parent) || isSymlinkPath(filePath)) return false
-  mkdirSync(parent, { recursive: true })
-  if (existsSync(filePath)) {
-    try {
-      if (readFileSync(filePath, 'utf8') === content) return false
-    } catch {
-      /* overwrite */
-    }
-  }
-  writeFileSync(filePath, content, 'utf8')
-  return true
 }
 
 const RESERVED_OKF_SLUGS = new Set([
@@ -502,52 +488,20 @@ function uniqueJsMdFile(baseSlug: string, active: Set<string>): string {
   }
 }
 
-function isManagedFrontmatterJs(text: string): boolean {
-  const trimmed = text.trimStart()
-  if (!trimmed.startsWith('---')) return false
-  const rest = trimmed.slice(3)
-  const end = rest.indexOf('\n---')
-  if (end === -1) return false
-  return rest.slice(0, end).split(/\r?\n/).some((line) => line.trim() === 'managed_by: metis-okf')
-}
-
-function pruneStaleManagedJs(dir: string, activeFiles: Set<string>): number {
-  if (!existsSync(dir) || isSymlinkPath(dir)) return 0
-  let pruned = 0
-  for (const name of readdirSync(dir)) {
-    if (!name.endsWith('.md') || name === 'index.md' || activeFiles.has(name)) continue
-    const full = join(dir, name)
-    if (isSymlinkPath(full)) continue
-    try {
-      if (!lstatSync(full).isFile()) continue
-      const content = readFileSync(full, 'utf8')
-      if (isManagedFrontmatterJs(content)) {
-        unlinkSync(full)
-        pruned += 1
-      }
-    } catch {
-      /* ignore individual prune error */
-    }
-  }
-  return pruned
-}
-
-function runJsFallback(outDir: string, payload: OkfPayload, nowMs: number): OkfOrganizeReceipt {
+async function runJsFallback(
+  mirror: Awaited<ReturnType<typeof openMirror>>,
+  payload: OkfPayload,
+  nowMs: number
+): Promise<OkfOrganizeReceipt> {
   const t0 = Date.now()
   let filesWritten = 0
   let filesPruned = 0
-  const folders = ['people', 'organizations', 'projects', 'decisions', 'meetings', 'topics', 'sources'] as const
-  for (const f of folders) {
-    const dir = join(outDir, f)
-    if (!isSymlinkPath(dir)) mkdirSync(dir, { recursive: true })
-  }
-
-  const writeCategory = (
-    folder: string,
+  const writeCategory = async (
+    folder: (typeof OKF_FOLDERS)[number],
     title: string,
     items: Array<{ label: string; slugBase: string; collisionSlugBase?: string; body: string }>
   ) => {
-    const dir = join(outDir, folder)
+    const pages: Array<{ rel: string; body: string }> = []
     const active = new Set<string>()
     const indexRows: string[] = []
     for (const item of items) {
@@ -555,10 +509,9 @@ function runJsFallback(outDir: string, payload: OkfPayload, nowMs: number): OkfO
       const file = !active.has(primary)
         ? (active.add(primary), primary)
         : uniqueJsMdFile(item.collisionSlugBase || item.slugBase, active)
-      if (writeFileSafeNoSymlink(join(dir, file), item.body)) filesWritten += 1
+      pages.push({ rel: `${folder}/${file}`, body: item.body })
       indexRows.push(`- [${item.label}](./${file})`)
     }
-    filesPruned += pruneStaleManagedJs(dir, active)
     const idxBody = [
       '---',
       'type: index',
@@ -572,11 +525,13 @@ function runJsFallback(outDir: string, payload: OkfPayload, nowMs: number): OkfO
       ...(indexRows.length > 0 ? indexRows : ['_No entries yet._']),
       ''
     ].join('\n')
-    if (writeFileSafeNoSymlink(join(dir, 'index.md'), idxBody)) filesWritten += 1
+    pages.push({ rel: `${folder}/index.md`, body: idxBody })
+    filesWritten += await mirror.write(pages)
+    filesPruned += await mirror.prune(folder, active)
     return active.size
   }
 
-  const peopleCount = writeCategory(
+  const peopleCount = await writeCategory(
     'people',
     'People',
     payload.people.filter((p) => p.name).map((p) => {
@@ -593,7 +548,7 @@ function runJsFallback(outDir: string, payload: OkfPayload, nowMs: number): OkfO
       }
     })
   )
-  const orgsCount = writeCategory(
+  const orgsCount = await writeCategory(
     'organizations',
     'Organizations',
     payload.organizations.filter((o) => o.name).map((o) => ({
@@ -602,7 +557,7 @@ function runJsFallback(outDir: string, payload: OkfPayload, nowMs: number): OkfO
       body: `---\ntype: organization\ntitle: ${JSON.stringify(o.name)}\ntimestamp: "${payload.generatedAt}"\nmanaged_by: metis-okf\n---\n\n# ${o.name}\n`
     }))
   )
-  const projCount = writeCategory(
+  const projCount = await writeCategory(
     'projects',
     'Projects & Deals',
     payload.projects.filter((p) => p.name).map((p) => ({
@@ -611,7 +566,7 @@ function runJsFallback(outDir: string, payload: OkfPayload, nowMs: number): OkfO
       body: `---\ntype: project\ntitle: ${JSON.stringify(p.name)}\ntimestamp: "${payload.generatedAt}"\nmanaged_by: metis-okf\n---\n\n# ${p.name}\n`
     }))
   )
-  const decCount = writeCategory(
+  const decCount = await writeCategory(
     'decisions',
     'Decisions & Commitments',
     payload.decisions.filter((d) => d.title).map((d, i) => ({
@@ -620,7 +575,7 @@ function runJsFallback(outDir: string, payload: OkfPayload, nowMs: number): OkfO
       body: `---\ntype: decision\ntitle: ${JSON.stringify(d.title)}\ntimestamp: "${d.date || payload.generatedAt}"\nmanaged_by: metis-okf\n---\n\n# ${d.title}\n`
     }))
   )
-  const mtgCount = writeCategory(
+  const mtgCount = await writeCategory(
     'meetings',
     'Meetings',
     payload.meetings.filter((m) => m.title).map((m) => ({
@@ -631,7 +586,7 @@ function runJsFallback(outDir: string, payload: OkfPayload, nowMs: number): OkfO
     }))
   )
   const topicsList = [...new Set(payload.meetings.flatMap((m) => m.topics).filter(Boolean))]
-  const topicCount = writeCategory(
+  const topicCount = await writeCategory(
     'topics',
     'Topics',
     topicsList.map((t) => ({
@@ -640,7 +595,7 @@ function runJsFallback(outDir: string, payload: OkfPayload, nowMs: number): OkfO
       body: `---\ntype: topic\ntitle: ${JSON.stringify(t)}\ntimestamp: "${payload.generatedAt}"\nmanaged_by: metis-okf\n---\n\n# ${t}\n`
     }))
   )
-  writeCategory('sources', 'Sources', [
+  await writeCategory('sources', 'Sources', [
     {
       label: 'Métis Meetings & Mantu Intelligence',
       slugBase: 'metis-meetings',
@@ -667,17 +622,15 @@ function runJsFallback(outDir: string, payload: OkfPayload, nowMs: number): OkfO
     '- [Sources](./sources/index.md) (1)',
     ''
   ].join('\n')
-  if (writeFileSafeNoSymlink(join(outDir, 'index.md'), rootIndex)) filesWritten += 1
+  filesWritten += await mirror.write([{ rel: 'index.md', body: rootIndex }])
 
-  const logPath = join(outDir, 'log.md')
   const links = payload.meetings.reduce((n, m) => n + m.relatedMeetings.length, 0)
-  if (!isSymlinkPath(logPath)) {
-    const prev = existsSync(logPath)
-      ? readFileSync(logPath, 'utf8')
-      : '---\ntype: log\ntitle: "Second Brain Activity Log"\n---\n\n# Activity Log\n\n'
-    writeFileSafeNoSymlink(
-      logPath,
-      prev + `- \`${payload.generatedAt}\` · OKF organize (js-fallback): ${mtgCount} meetings, ${peopleCount} people, ${links} links (wrote ${filesWritten}, pruned ${filesPruned})\n`
+  // A run that changed nothing leaves the log alone too.
+  if (filesWritten + filesPruned > 0) {
+    await mirror.append(
+      'log.md',
+      '---\ntype: log\ntitle: "Second Brain Activity Log"\n---\n\n# Activity Log\n\n',
+      `- \`${payload.generatedAt}\` · OKF organize (js-fallback): ${mtgCount} meetings, ${peopleCount} people, ${links} links (wrote ${filesWritten}, pruned ${filesPruned})\n`
     )
   }
 
@@ -699,41 +652,61 @@ function runJsFallback(outDir: string, payload: OkfPayload, nowMs: number): OkfO
   }
 }
 
-export async function runOkfDailyOrganize(options: {
+interface OkfRunOptions {
   brainDir: string
   brain: BrainRead
   force?: boolean
   nowMs?: number
   binaryRoots?: readonly string[]
-}): Promise<{ ran: boolean; skipped?: 'already-ran-today'; receipt: OkfOrganizeReceipt | null }> {
+  /** True once the run must end: a meeting started or publishing was turned off. */
+  shouldStop?: () => boolean
+  /** `okfGeneration()` as it was before `brain` was read, so a retraction since then is noticed. */
+  since?: number
+  fs?: MirrorFs
+}
+
+type OkfRunResult = { ran: boolean; skipped?: 'already-ran-today'; receipt: OkfOrganizeReceipt | null }
+
+export function runOkfDailyOrganize(options: OkfRunOptions): Promise<OkfRunResult> {
+  return trackOkfRun(organize(options))
+}
+
+async function organize(options: OkfRunOptions): Promise<OkfRunResult> {
+  const since = options.since ?? okfGeneration()
+  const shouldStop = (): boolean => okfGeneration() !== since || !!options.shouldStop?.()
+  const assertCurrent = (): void => {
+    if (shouldStop()) throw new OkfInterrupted('organizer run interrupted')
+  }
   const nowMs = options.nowMs ?? Date.now()
   const state = readOkfState(options.brainDir)
   if (!options.force && !shouldRunDailyOkf(state, nowMs)) {
     return { ran: false, skipped: 'already-ran-today', receipt: state.lastSummary }
   }
+  assertCurrent()
   // Partition-scoped inside brainDir so multi-owner isolation (G19) always holds
   const outDir = join(options.brainDir, OKF_DIR_NAME)
   const payload = buildOkfPayloadFromBrain(options.brain, nowMs)
-  const binary = resolveOkfRustBinaryPath(options.binaryRoots)
+  const mirror = await openMirror(options.brainDir, { fs: options.fs, shouldStop, generatedAt: payload.generatedAt })
   let receipt: OkfOrganizeReceipt
-  if (binary) {
-    try {
-      receipt = await runRustBinary(binary, outDir, payload)
-    } catch {
-      receipt = runJsFallback(outDir, payload, nowMs)
-    }
-  } else {
-    receipt = runJsFallback(outDir, payload, nowMs)
-  }
-  // Export Apache Ossie-compatible semantic ontology YAML alongside the OKF Second Brain folders.
   try {
-    const yaml = await exportBrainOntologyYaml(options.brainDir, options.brain, options.binaryRoots)
-    if (yaml && writeFileSafeNoSymlink(join(outDir, 'ontology.yaml'), yaml)) {
-      receipt.filesWritten += 1
+    const binary = options.fs ? null : resolveOkfRustBinaryPath(options.binaryRoots)
+    receipt = binary
+      ? await runRustBinary(binary, outDir, payload).catch(() => runJsFallback(mirror, payload, nowMs))
+      : await runJsFallback(mirror, payload, nowMs)
+    // Export Apache Ossie-compatible semantic ontology YAML alongside the OKF Second Brain folders.
+    try {
+      const yaml = await exportBrainOntologyYaml(options.brainDir, options.brain, options.binaryRoots)
+      assertCurrent()
+      if (yaml) receipt.filesWritten += await mirror.write([{ rel: 'ontology.yaml', body: yaml }])
+    } catch (error) {
+      if (error instanceof OkfInterrupted) throw error
+      /* best-effort ontology export; never fail OKF organize */
     }
-  } catch {
-    /* best-effort ontology export; never fail OKF organize */
+  } finally {
+    // Kept even for an interrupted run: the purge recognises what was written without reading it.
+    await mirror.save()
   }
+  assertCurrent()
   receipt.date = localCalendarDay(nowMs)
   receipt.forced = Boolean(options.force)
   writeOkfState(options.brainDir, {

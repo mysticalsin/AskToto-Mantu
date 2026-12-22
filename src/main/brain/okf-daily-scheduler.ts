@@ -1,8 +1,9 @@
 /**
  * Daily device-open scheduler for Mantu Intelligence OKF Self-Cleaning Organizer.
  * Runs automatically ONCE PER LOCAL CALENDAR DAY whenever the device is open (NO fixed clock time):
- * triggers deferred after boot, on OS wake/resume or unlock-screen, and on a lightweight hourly check
- * for devices left open across midnight. Never blocks startup; single-flight guarded.
+ * triggers after the boot quiet period, on OS wake/resume or unlock-screen, and on a lightweight hourly check
+ * for devices left open across midnight. Never blocks startup; single-flight guarded. It runs only when the owner
+ * turned on publishing (the folder is plain text), and never while a meeting is being listened to.
  */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -10,6 +11,9 @@ import { powerMonitor } from 'electron'
 import type { BrainRead } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
 import { mainLog, auditLog } from '../logger'
+import { whenMaintenanceWindowOpens } from '../infra/scheduler/maintenance'
+import { BOOT_QUIET_PERIOD_MS } from '../infra/scheduler/policy'
+import { okfGeneration, OkfInterrupted } from './okf-mirror'
 import { OKF_DIR_NAME, readOkfState, runOkfDailyOrganize, shouldRunDailyOkf, type OkfOrganizeReceipt } from './okf-daily-organizer'
 
 export interface OkfDailySchedulerDeps {
@@ -17,8 +21,12 @@ export interface OkfDailySchedulerDeps {
   requireAuth: () => boolean
   brainDir: (s: Settings) => string
   readBrainDashboard: (s: Settings) => Promise<BrainRead>
+  isMeetingActive?: () => boolean
   now?: () => number
 }
+
+const NOT_ENABLED = 'Turn on "Publish meeting intelligence" in Settings to create the Second Brain folder.'
+const IN_MEETING = 'Métis is listening. Try again after the meeting.'
 
 let inFlight: Promise<{ ran: boolean; skipped?: 'already-ran-today'; receipt: OkfOrganizeReceipt | null }> | null = null
 let stopSchedulerFn: (() => void) | null = null
@@ -26,9 +34,15 @@ let stopSchedulerFn: (() => void) | null = null
 export async function triggerOkfOrganize(
   deps: OkfDailySchedulerDeps,
   options: { force: boolean; reason: 'boot' | 'resume' | 'unlock' | 'daily-tick' | 'force-click' }
-): Promise<{ ok: boolean; ran: boolean; skipped?: 'already-ran-today' | 'empty' | 'signed-out'; receipt: OkfOrganizeReceipt | null; error?: string }> {
+): Promise<{ ok: boolean; ran: boolean; skipped?: 'already-ran-today' | 'empty' | 'signed-out' | 'not-enabled' | 'meeting'; receipt: OkfOrganizeReceipt | null; error?: string }> {
   if (!deps.requireAuth()) {
     return { ok: false, ran: false, skipped: 'signed-out', receipt: null, error: 'Sign in with your Mantu account first.' }
+  }
+  if (!deps.getSettings().publishBrainPages) {
+    return { ok: false, ran: false, skipped: 'not-enabled', receipt: null, error: NOT_ENABLED }
+  }
+  if (deps.isMeetingActive?.()) {
+    return { ok: false, ran: false, skipped: 'meeting', receipt: null, error: IN_MEETING }
   }
   if (inFlight) {
     try {
@@ -49,6 +63,7 @@ export async function triggerOkfOrganize(
   }
 
   const run = (async () => {
+    const since = okfGeneration()
     const brain = await deps.readBrainDashboard(settings)
     const hasExistingOkf = existsSync(join(dir, OKF_DIR_NAME))
     // Only skip an empty brain when no OKF directory exists yet; if OKF pages were previously published,
@@ -56,7 +71,14 @@ export async function triggerOkfOrganize(
     if (!options.force && !hasExistingOkf && (brain.meetings?.length ?? 0) === 0 && (brain.people?.length ?? 0) === 0) {
       return { ran: false, receipt: readOkfState(dir).lastSummary }
     }
-    return runOkfDailyOrganize({ brainDir: dir, brain, force: options.force, nowMs })
+    return runOkfDailyOrganize({
+      brainDir: dir,
+      brain,
+      force: options.force,
+      nowMs,
+      since,
+      shouldStop: () => !!deps.isMeetingActive?.() || !deps.getSettings().publishBrainPages
+    })
   })()
 
   inFlight = run
@@ -77,6 +99,8 @@ export async function triggerOkfOrganize(
     }
     return { ok: true, ...result }
   } catch (err) {
+    // Not a failure: the day is not marked done, so the hourly check runs it again.
+    if (err instanceof OkfInterrupted) return { ok: false, ran: false, receipt: null }
     const msg = err instanceof Error ? err.message : 'Organizer failed.'
     mainLog.warn(`[okf] daily organize failed (${options.reason}): ${msg}`)
     return { ok: false, ran: false, receipt: null, error: 'Could not organize Second Brain. Try again.' }
@@ -88,12 +112,15 @@ export async function triggerOkfOrganize(
 export function startOkfDailyScheduler(deps: OkfDailySchedulerDeps): () => void {
   stopOkfDailyScheduler()
 
+  let stopped = false
   const kick = (reason: 'boot' | 'resume' | 'unlock' | 'daily-tick'): void => {
-    void triggerOkfOrganize(deps, { force: false, reason }).catch(() => undefined)
+    void whenMaintenanceWindowOpens()
+      .then(() => (stopped ? undefined : triggerOkfOrganize(deps, { force: false, reason })))
+      .catch(() => undefined)
   }
 
-  // Deferred 5s after boot so startup is never slowed down.
-  const bootTimer = setTimeout(() => kick('boot'), 5_000)
+  // Not while the app is still starting.
+  const bootTimer = setTimeout(() => kick('boot'), BOOT_QUIET_PERIOD_MS)
   bootTimer.unref?.()
 
   // Lightweight hourly check handles laptops left awake across local midnight (0 work if already ran today).
@@ -114,6 +141,7 @@ export function startOkfDailyScheduler(deps: OkfDailySchedulerDeps): () => void 
   }
 
   stopSchedulerFn = () => {
+    stopped = true
     clearTimeout(bootTimer)
     clearInterval(hourlyTimer)
     if (attachedPower) {

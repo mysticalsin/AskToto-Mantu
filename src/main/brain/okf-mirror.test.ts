@@ -87,7 +87,11 @@ function fakeDisk() {
     appendFile: (p: string, data: string) => op(void files.set(p, (files.get(p) ?? '') + data)),
     mkdir: () => op(undefined),
     readdir: (p: string) =>
-      op([...files.keys()].filter((f) => f.startsWith(`${p}/`) && !f.slice(p.length + 1).includes('/')).map((f) => f.slice(p.length + 1))),
+      op(
+        [...files.keys()]
+          .filter((f) => f.startsWith(`${p}/`) && !f.slice(p.length + 1).includes('/'))
+          .map((f) => f.slice(p.length + 1))
+      ),
     unlink: (p: string) => op(void files.delete(p))
   }
   return { fs, files, maxPerTick: () => Math.max(0, ...perTick.values()), stop: () => (running = false) }
