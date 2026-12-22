@@ -29,7 +29,7 @@ export interface ErasureHost {
   deleteMeetings(ownerCurrent: () => boolean): Promise<{ ok: boolean; deleted: number; failed: number }>
   /** How many saved meetings of Métis's own are in the meetings folder. */
   meetingCount(): Promise<number>
-  purgeBrain(): { ok: boolean }
+  purgeBrain(): { ok: boolean } | Promise<{ ok: boolean }>
   removeWiki(): { ok: boolean }
   purgeGraph(): void
   clearArtifacts(): void
@@ -239,7 +239,7 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
   const brain: StoreEraser = {
     async erase() {
       const root = host.brainRoot()
-      const purged = host.purgeBrain()
+      const purged = await host.purgeBrain()
       const swept = await removeAll(await brainSiblings(root))
       const left = await brainSiblings(root)
       return { outcome: !purged.ok || swept.failed || left.length > 0 ? 'failed' : 'erased', count: swept.removed }
