@@ -1,10 +1,9 @@
 /**
- * A meeting the model never read is not "indexed". The keyword fallback may fill a draft, but the ledger keeps
- * the meeting failed (so it is retried), the draft's facts stay out of the Ask context, and a later model read
- * replaces them. Invented companies only.
+ * A meeting no model read leaves only its state behind: no company, person, deal, promise or graph node. Records an
+ * older version stored from a keyword guess are taken out again. Invented companies only.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { app } from 'electron'
@@ -15,10 +14,10 @@ import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
 import { ensureDeterministicMeetingGraph } from './deterministic-extraction'
 import { brainBackfillProgress, ingestExtraction, startBackfill } from './ingest'
-import { requeueKeywordDrafts } from './brain-repairs'
-import { buildBrainContext } from './context'
-import { readAccount, readIndex } from './store'
+import { renameEntity } from './corrections'
+import { brainDir, listEntities, readAccount, readIndex, readMeetingExtraction, readPerson } from './store'
 import { extractMeetingDeterministically } from './deterministic-extraction'
+import { slugify } from './entity-values'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 
 vi.mock('electron')
@@ -92,44 +91,71 @@ describe('keyword draft of a meeting the model did not read', () => {
     rmSync(meetingsFolder, { recursive: true, force: true })
   })
 
-  it('leaves the meeting not ok, with an error and a receipt', async () => {
+  const repairs = async (): Promise<void> => {
+    const path = './brain-repairs'
+    const mod = (await import(path)) as { runBrainRepairs: (s: unknown, o?: { pauseMs: number }) => Promise<void> }
+    await mod.runBrainRepairs(getSettings(), { pauseMs: 0 })
+  }
+  const everyEntity = (): string[] =>
+    (['account', 'person', 'deal'] as const).flatMap((kind) => listEntities(getSettings(), kind))
+  /** What an older version did: the keyword guess was merged and the meeting recorded as read. */
+  const storeOldFallback = async (): Promise<void> => {
+    const path = join(meetingsFolder, FILE)
+    await ingestExtraction(getSettings(), extractMeetingDeterministically(MEETING, path), MEETING, path)
+  }
+  const modelRead = async (): Promise<void> => {
+    setApiKey('anthropic', 'sk-ant-test-key')
+    createStreamMock.mockImplementation(respondJson)
+    await startBackfill(undefined, { trigger: 'user' })
+    await idle()
+  }
+
+  it('stores only that the meeting is waiting to be read', async () => {
     const s = getSettings()
     await ensureDeterministicMeetingGraph(s, join(meetingsFolder, FILE))
     const record = readIndex(s).ingested[FILE]
-    expect(record?.ok).toBe(false)
-    expect(record?.error).toMatch(/keyword draft/)
-    expect(record?.sourceDigest).toMatch(/^[a-f0-9]{64}$/)
+    expect(record).toMatchObject({ ok: false, attempts: 0 })
+    expect(record?.error).toBeUndefined()
+    expect(everyEntity()).toEqual([])
+    expect(readMeetingExtraction(s, slugify(FILE))).toBeNull()
   })
 
-  it('keeps the draft out of the Ask context', async () => {
+  it('takes an old guess out, even after a rename, and lets the model read the meeting', async () => {
     const s = getSettings()
-    await ensureDeterministicMeetingGraph(s, join(meetingsFolder, FILE))
-    const { block } = await buildBrainContext(s, 'What happened with Northwindtrading?')
-    expect(block).not.toContain('Northwindtrading')
-  })
-
-  it('reads it with the model once a provider is ready, and drops the guessed account', async () => {
-    await ensureDeterministicMeetingGraph(getSettings(), join(meetingsFolder, FILE))
-    expect(readAccount(getSettings(), 'northwindtrading')).not.toBeNull()
-    setApiKey('anthropic', 'fake-anthropic-key')
-    createStreamMock.mockImplementation(respondJson)
-    expect((await startBackfill(undefined, { trigger: 'automatic' })).queued).toBe(1)
-    await idle()
-    const s = getSettings()
-    expect(createStreamMock).toHaveBeenCalled()
-    expect(readIndex(s).ingested[FILE]?.ok).toBe(true)
-    expect(readAccount(s, 'northwind')).not.toBeNull()
-    expect(readAccount(s, 'northwindtrading')).toBeNull()
-  })
-
-  it('queues an old store whose fallback was recorded as done, once', async () => {
-    const s = getSettings()
-    const draft = extractMeetingDeterministically(MEETING, join(meetingsFolder, FILE))
-    // What earlier builds stored: the fallback result, merged and marked ok.
-    await ingestExtraction(s, draft, MEETING, join(meetingsFolder, FILE), undefined, undefined, undefined, undefined)
-    expect(readIndex(s).ingested[FILE]?.ok).toBe(true)
-    expect((await requeueKeywordDrafts(s)).requeued).toBe(1)
+    await storeOldFallback()
+    expect((await renameEntity(s, { kind: 'account', id: 'northwindtrading', newName: 'Northwind Trading' })).ok).toBe(true)
+    await repairs()
     expect(readIndex(s).ingested[FILE]?.ok).toBe(false)
-    expect((await requeueKeywordDrafts(s)).requeued).toBe(0)
+    expect(readAccount(s, 'northwindtrading')).toBeNull()
+    expect(readPerson(s, 'robin-vale')).toBeNull()
+    await modelRead()
+    expect(readIndex(s).ingested[FILE]?.ok).toBe(true)
+    expect(listEntities(s, 'account').filter((id) => readAccount(s, id))).toEqual(['northwind'])
+    await repairs()
+    expect(readAccount(s, 'northwind')?.meetings.map((m) => m.file)).toEqual([FILE])
+  })
+
+  it('leaves the record as it is while the removal cannot finish', async () => {
+    const s = getSettings()
+    await storeOldFallback()
+    // A correction journal that cannot be read makes the removal report complete: false.
+    mkdirSync(join(brainDir(s), 'corrections.json'), { recursive: true })
+    await repairs()
+    expect(readIndex(s).ingested[FILE]?.ok).toBe(true)
+    expect(readMeetingExtraction(s, slugify(FILE))).not.toBeNull()
+    rmSync(join(brainDir(s), 'corrections.json'), { recursive: true, force: true })
+    await repairs()
+    expect(readIndex(s).ingested[FILE]?.ok).toBe(false)
+    expect(readMeetingExtraction(s, slugify(FILE))).toBeNull()
+  })
+
+  it('tries a meeting that failed only for lack of an AI again once one is ready', async () => {
+    const path = './ledger-state'
+    const mod = (await import(path)) as { reviveForAi: (ledger: Record<string, unknown>) => number }
+    const failed = (error: string) => ({ at: 1, ok: false, attempts: 6, exhausted: true, error })
+    const ledger = { a: failed('No configured AI provider.'), b: failed('fetch failed'), c: failed('Invalid JSON') }
+    expect(mod.reviveForAi(ledger)).toBe(2)
+    expect(ledger.a).toMatchObject({ attempts: 0 })
+    expect(ledger.c).toMatchObject({ attempts: 6, exhausted: true })
   })
 })

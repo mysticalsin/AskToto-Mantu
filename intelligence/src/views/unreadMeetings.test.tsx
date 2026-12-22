@@ -32,11 +32,29 @@ const data = {
   status: { meetings: 0, people: 0, accounts: 0, deals: 0, nodes: 0, edges: 0 }
 } as unknown as DashboardData
 
-describe('Today with meetings that could not be read', () => {
-  it('says how many and offers a retry instead of the empty text', () => {
-    const html = renderToStaticMarkup(<BriefingView data={data} />)
+const meeting = (state: 'waiting' | 'failed') => ({ file: `${state}.md`, title: 'Call', date: '2026-02-01', attendees: [], state })
+const today = (patch: Record<string, unknown>) =>
+  renderToStaticMarkup(<BriefingView data={{ ...data, ingest_errors: [], ...patch } as DashboardData} />)
+
+describe('Today with meetings that are not read', () => {
+  it('says how many could not be read and offers a retry instead of the empty text', () => {
+    const html = today({ unread_meetings: [meeting('failed'), meeting('failed')], ai_ready: true })
     expect(html).toContain('2 meetings could not be read')
     expect(html).toContain('Retry')
     expect(html).not.toContain('No people, deals, or accounts')
+    expect(html).not.toMatch(/role="status"[^>]*>(?:(?!<\/span>).)*<button/)
+  })
+
+  it('does not call a waiting meeting a failure', () => {
+    const html = today({ unread_meetings: [meeting('waiting')], ai_ready: true })
+    expect(html).toContain('1 meeting waiting to be read')
+    expect(html).not.toContain('could not be read')
+    expect(html).not.toContain('Retry')
+  })
+
+  it('says to connect an AI when none is set up', () => {
+    const html = today({ unread_meetings: [meeting('waiting')], ai_ready: false })
+    expect(html).toContain('Connect an AI to read them')
+    expect(html).not.toContain('Retry')
   })
 })

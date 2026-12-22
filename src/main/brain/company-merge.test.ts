@@ -1,14 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { app } from 'electron'
 import { MeetingExtractionSchema } from '@shared/brain'
 import { getSettings, setSettings } from '../store'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
-import { mergeDuplicateCompanies } from './brain-repairs'
 import { ingestExtraction } from './ingest'
-import { listEntities, readAccount, writeAccount } from './store'
+import { listEntities, readAccount, wikiDir } from './store'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 
 vi.mock('electron')
@@ -34,7 +33,7 @@ describe('one company, one account', () => {
     ;(app.getPath as ReturnType<typeof vi.fn>).mockImplementation((name: string) =>
       name === 'userData' ? userData : join(userData, name)
     )
-    setSettings({ meetingsFolder })
+    setSettings({ meetingsFolder, publishBrainPages: true })
   })
 
   afterEach(async () => {
@@ -43,31 +42,53 @@ describe('one company, one account', () => {
     rmSync(meetingsFolder, { recursive: true, force: true })
   })
 
-  it('puts a suffixed spelling on the existing account and shows the longest name', async () => {
-    await save('Northwind', 'a.md')
-    await save('Northwind Inc', 'b.md')
-    expect(accounts()).toEqual(['northwind'])
-    const account = readAccount(getSettings(), 'northwind')
-    expect(account?.name).toBe('Northwind Inc')
-    expect(account?.meetings.map((m) => m.file).sort()).toEqual(['a.md', 'b.md'])
+  interface Suggestions {
+    listSuggestions: (s: unknown) => Array<{ a: { id: string }; b: { id: string } }>
+    keepApart: (s: unknown, a: string, b: string) => Promise<{ ok: boolean }>
+    mergeSuggested: (s: unknown, a: string, b: string) => Promise<{ ok: boolean; seq?: number }>
+    undoMerge: (s: unknown, seq: number) => Promise<{ ok: boolean }>
+  }
+  const suggestions = async (): Promise<Suggestions> => {
+    const path = './company-suggestions'
+    return (await import(path)) as Suggestions
+  }
+  const page = (id: string) => existsSync(join(wikiDir(getSettings()), 'accounts', `${id}.md`))
+
+  it('puts another spelling of the same legal form on the same account', async () => {
+    await save('Northwind Inc', 'a.md')
+    await save('Northwind, Incorporated', 'b.md')
+    expect(accounts()).toEqual(['northwind-inc'])
+    expect(readAccount(getSettings(), 'northwind-inc')?.meetings.map((m) => m.file).sort()).toEqual(['a.md', 'b.md'])
   })
 
-  it('merges two existing records without losing a meeting, and a second run changes nothing', async () => {
+  it('keeps other scripts and other legal forms apart', async () => {
+    for (const [i, name] of ['Acme 中国', 'Acme 日本', 'Acme', 'Acme SA', 'Acme GmbH'].entries())
+      await save(name, `${i}.md`)
+    expect(accounts()).toHaveLength(5)
+    expect(accounts().map((id) => readAccount(getSettings(), id)!.meetings.length)).toEqual([1, 1, 1, 1, 1])
+  })
+
+  it('only suggests a missing legal form, merges on request with fresh pages, and can undo', async () => {
     await save('Northwind', 'a.md')
-    const first = readAccount(getSettings(), 'northwind')!
-    await writeAccount(getSettings(), 'northwind-ltd', {
-      ...first,
-      id: 'northwind-ltd',
-      name: 'Northwind Ltd',
-      meetings: [{ file: 'old.md', date: '2026-01-01', title: 'old' }]
-    })
-    expect((await mergeDuplicateCompanies(getSettings())).merged).toBe(1)
-    expect(accounts()).toEqual(['northwind-ltd'])
-    expect(
-      readAccount(getSettings(), 'northwind-ltd')
-        ?.meetings.map((m) => m.file)
-        .sort()
-    ).toEqual(['a.md', 'old.md'])
-    expect((await mergeDuplicateCompanies(getSettings())).merged).toBe(0)
+    await save('Northwind Inc', 'b.md')
+    expect(accounts().sort()).toEqual(['northwind', 'northwind-inc'])
+    const mod = await suggestions()
+    const [pair] = mod.listSuggestions(getSettings())
+    const merged = await mod.mergeSuggested(getSettings(), pair!.a.id, pair!.b.id)
+    expect(merged.ok).toBe(true)
+    expect(accounts()).toHaveLength(1)
+    expect([page('northwind'), page('northwind-inc')].filter(Boolean)).toHaveLength(1)
+    expect((await mod.undoMerge(getSettings(), merged.seq!)).ok).toBe(true)
+    expect(accounts()).toHaveLength(2)
+    expect([page('northwind'), page('northwind-inc')]).toEqual([true, true])
+  })
+
+  it('remembers Keep apart', async () => {
+    await save('Northwind', 'a.md')
+    await save('Northwind Inc', 'b.md')
+    const mod = await suggestions()
+    expect((await mod.keepApart(getSettings(), 'northwind', 'northwind-inc')).ok).toBe(true)
+    expect(mod.listSuggestions(getSettings())).toEqual([])
+    expect((await mod.mergeSuggested(getSettings(), 'northwind', 'northwind-inc')).ok).toBe(false)
   })
 })

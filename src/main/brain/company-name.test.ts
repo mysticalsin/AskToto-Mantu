@@ -1,44 +1,44 @@
-/** One company is one record; two companies never become one. Invented companies only. */
+/** The same company only when letters, digits and legal form all agree. Invented companies only. */
 import { describe, expect, it } from 'vitest'
-import { companyKey, sameCompany } from './company-name'
 
-describe('companyKey', () => {
-  it('ignores a legal suffix at the end of a name', () => {
-    for (const name of [
-      'Northwind Inc',
-      'Northwind, Inc.',
-      'Northwind Ltd',
-      'Northwind LLC',
-      'Northwind L.L.C.',
-      'Northwind SA',
-      'Northwind S.A.',
-      'Northwind SAS',
-      'Northwind SARL',
-      'Northwind GmbH',
-      'Northwind AG',
-      'Northwind BV',
-      'Northwind B.V.',
-      'Northwind NV',
-      'Northwind SpA',
-      'Northwind S.p.A.',
-      'Northwind SL',
-      'Northwind Pty Ltd',
-      'Northwind PLC',
-      'Northwind Corp.',
-      'Northwind Co.'
+interface Names {
+  companyKey: (name: string) => string
+  companyBase: (name: string) => string
+}
+const load = async (): Promise<Names> => {
+  const path = './company-name'
+  return (await import(path)) as Names
+}
+
+describe('company names', () => {
+  it('reads one legal form in any spelling as the same company', async () => {
+    const { companyKey } = await load()
+    for (const [a, b] of [
+      ['Northwind Inc', 'northwind, Inc.'],
+      ['Northwind Inc', 'Northwind Incorporated'],
+      ['Northwind Ltd', 'Northwind Limited'],
+      ['Northwind S.A.', 'Northwind SA'],
+      ['Société Ferro SARL', 'Societe Ferro S.A.R.L.']
     ])
-      expect(companyKey(name), name).toBe('northwind')
+      expect(companyKey(a!), a).toBe(companyKey(b!))
   })
 
-  it('keeps names that differ in any other word apart', () => {
-    expect(sameCompany('Northwind', 'Northwind Trading')).toBe(false)
-    expect(sameCompany('Blue Lagoon Spa', 'Blue Lagoon')).toBe(false)
-    expect(sameCompany('Inc Magazine', 'Magazine')).toBe(false)
-    expect(sameCompany('Ferro & Co', 'Ferro')).toBe(false)
+  it('keeps different or missing legal forms apart, but knows they share a name', async () => {
+    const { companyKey, companyBase } = await load()
+    for (const [a, b] of [
+      ['Northwind SA', 'Northwind GmbH'],
+      ['Delta', 'Delta Co'],
+      ['Northwind', 'Northwind Inc']
+    ]) {
+      expect(companyKey(a!), a).not.toBe(companyKey(b!))
+      expect(companyBase(a!), a).toBe(companyBase(b!))
+    }
   })
 
-  it('never drops the whole name', () => {
-    expect(companyKey('SA')).toBe('sa')
-    expect(companyKey('Inc.')).toBe('inc')
+  it('keeps names apart that differ in any script', async () => {
+    const { companyKey } = await load()
+    expect(companyKey('Acme 中国')).not.toBe(companyKey('Acme 日本'))
+    expect(companyKey('Acme 中国')).not.toBe(companyKey('Acme'))
+    expect(companyKey('Ромашка')).not.toBe(companyKey('Василёк'))
   })
 })

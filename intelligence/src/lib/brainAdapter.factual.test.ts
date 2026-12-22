@@ -56,17 +56,10 @@ describe('factual display', () => {
     expect(d.coaching_insights[0].sources.map((s) => s.quoted)).toEqual([true, false])
   })
 
-  it('marks what only a keyword draft supports', () => {
-    const d = brainToDashboard(read({ index: { warnings: [], ingested: {} }, unconfirmed: ['m1.md'] }))
-    expect(d.deals[0].unconfirmed).toBe(true)
-    expect(d.deals[0].claims[0].source.grounding).toBe('unknown')
-  })
-
-  it('keeps a drafted meeting in the feed, marked as unconfirmed', () => {
-    const meeting = { source_file: 'm1.md', date: '2026-02-01', title24: 'Call', sentiment: 'good' as const, topics: [], account: null }
-    const d = brainToDashboard(
-      read({ index: { warnings: [], ingested: { 'm1.md': { at: 1, ok: false } } }, meetings: [meeting], unconfirmed: ['m1.md'] })
-    )
-    expect(d.meetings_feed.map((m) => m.unconfirmed)).toEqual([true])
+  it('lists an unread meeting with what is certain and nothing guessed', () => {
+    const unread = [{ file: 'm9.md', title: 'Intro call', date: '2026-02-03', attendees: ['Robin Vale'], state: 'waiting' }]
+    const d = brainToDashboard({ ...read(), unread, ai_ready: false } as BrainRead) as unknown as Record<string, unknown>
+    expect(d.unread_meetings).toEqual(unread)
+    expect(d.ai_ready).toBe(false)
   })
 })
