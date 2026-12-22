@@ -52,6 +52,11 @@ const SURFACE_PROBE = `window.toto.getSettings().then((s) => ({
   layout: s.overlayLayout
 }))`
 
+/** A stream that stalled part way would make the rest of the window look smooth. */
+export function grewToTheEnd({ start, twoThirds, end }) {
+  return end > start && end > twoThirds
+}
+
 /** The GitHub job summary table. */
 export function summaryMarkdown({ platform, verdict, metrics }) {
   const cell = (value) =>
@@ -95,11 +100,18 @@ async function withPage(exe, profile, use) {
   }
 }
 
-export async function setLayout(page, layout) {
-  const applied = await page.evaluate(
-    `window.toto.setSettings({ onboardingDone: true, overlayLayout: '${layout}' })` +
-      '.then((s) => s.onboardingDone + " " + s.overlayLayout)'
-  )
+export async function setLayout(page, layout, wait = sleep) {
+  const save = () =>
+    page.evaluate(
+      `window.toto.setSettings({ onboardingDone: true, overlayLayout: '${layout}' })` +
+        '.then((s) => s.onboardingDone + " " + s.overlayLayout)'
+    )
+  let applied = await save()
+  if (applied !== `true ${layout}`) {
+    // The app's permission check of the machine config gives up after 8 s and remembers "no" for 5 s.
+    await wait(6000)
+    applied = await save()
+  }
   if (applied !== `true ${layout}`) {
     const walled = await page.evaluate('window.toto.authStatus().then((s) => s.enforced)')
     throw new Error(
@@ -108,7 +120,7 @@ export async function setLayout(page, layout) {
         : `the app did not apply the ${layout} layout`
     )
   }
-  await sleep(1000)
+  await wait(1000)
 }
 
 async function coldLaunch(exe, profile, timeoutMs = 90_000) {
@@ -200,16 +212,30 @@ async function streamedAnswer(page) {
   await page.send('Performance.enable')
   await page.evaluate(FRAME_PROBE)
   const from = Date.now()
-  const answerLength = () => page.evaluate('document.body.innerText.length')
-  const startLength = await answerLength()
+  // textContent, not innerText: reading it mid-window forces no layout.
+  const answerLength = () => page.evaluate('document.body.textContent.length')
+  const start = await answerLength()
   const before = await taskSeconds()
-  await sleep(10_000)
+  await sleep(6_700)
+  const twoThirds = await answerLength()
+  await sleep(3_300)
   const after = await taskSeconds()
-  const answerGrew = (await answerLength()) > startLength
+  const answerGrew = grewToTheEnd({ start, twoThirds, end: await answerLength() })
   const gaps = await page.evaluate('((window.__frames.on = false), window.__frames.gaps)')
   return {
     streamFirstTextMs: { value: firstText },
     ...summariseStream({ gaps, taskSeconds: after - before, seconds: (Date.now() - from) / 1000, answerGrew })
+  }
+}
+
+/** A file Windows still holds must not cost the numbers already taken, so a failed step is only logged. */
+export function cleanUp(steps) {
+  for (const step of steps) {
+    try {
+      step()
+    } catch (error) {
+      console.error(`[measure-windows] clean-up failed: ${error.message}`)
+    }
   }
 }
 
@@ -239,12 +265,13 @@ export async function measureWindows({ exe, settleMs, windowMs, env = process.en
   }
   let removeConfig = () => {}
   try {
-    removeConfig = allowNoSsoOnRunner(env)
-  } catch (error) {
-    console.error(`[measure-windows] no managed-config.json was written, the sign-in wall stays up: ${error.message}`)
-  }
-  try {
+    // Before the machine config exists: with it the app runs a synchronous PowerShell permission check while starting.
     await phase(['coldLaunchMs', 'windowVisibleMs'], () => coldLaunch(exe, profile))
+    try {
+      removeConfig = allowNoSsoOnRunner(env)
+    } catch (error) {
+      console.error(`[measure-windows] no managed-config.json was written, the sign-in wall stays up: ${error.message}`)
+    }
     await phase(['idleCpuPercent', 'residentMemoryBytes', 'helperProcessCount', 'mainStallMs'], async () => {
       await withPage(exe, profile, (page) => setLayout(page, 'bar'))
       return await withPage(exe, profile, async (page, app) => {
@@ -274,8 +301,7 @@ export async function measureWindows({ exe, settleMs, windowMs, env = process.en
       }
     })
   } finally {
-    removeConfig()
-    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
+    cleanUp([removeConfig, () => rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })])
   }
   return results
 }

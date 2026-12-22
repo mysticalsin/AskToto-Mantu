@@ -129,6 +129,30 @@ export function throwawayEnv(profile, env = process.env) {
   return next
 }
 
+/**
+ * Ask the app to quit, then end whatever is left. 'closed' means the whole tree was gone without a forced kill.
+ * `ask` sends the polite request, `remaining` lists processes under the install folder, `kill` forces one tree.
+ * @returns {Promise<'closed' | 'killed'>}
+ */
+export async function quitApp({ pid, exited, remaining, ask, kill, politeMs, wait, now }) {
+  if (politeMs && !exited()) {
+    ask()
+    const end = now() + politeMs
+    while (now() < end) {
+      if (exited() && !remaining().length) return 'closed'
+      await wait(250)
+    }
+  }
+  if (!exited()) kill(pid)
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const left = remaining()
+    if (!left.length) return 'killed'
+    for (const entry of left) kill(entry.pid)
+    await wait(500)
+  }
+  throw new Error('processes from the install folder are still running after 10 kill attempts')
+}
+
 /** Start the app. `stop` ends the whole tree and waits until nothing is left under the install root. */
 export function startApp(exe, { profile, args = [] }) {
   const child = spawn(exe, args, { stdio: 'ignore', env: throwawayEnv(profile) })
@@ -136,9 +160,9 @@ export function startApp(exe, { profile, args = [] }) {
   child.once('exit', () => (exited = true))
   child.once('error', () => (exited = true))
   const installRoot = path.dirname(exe)
-  const taskkill = (pid, force) => {
+  const taskkill = (args) => {
     try {
-      execFileSync('taskkill', ['/PID', String(pid), '/T', ...(force ? ['/F'] : [])], { stdio: 'ignore' })
+      execFileSync('taskkill', args, { stdio: 'ignore' })
     } catch {
       // Already gone, or it refused the polite request.
     }
@@ -150,22 +174,17 @@ export function startApp(exe, { profile, args = [] }) {
     pid: child.pid,
     exited: () => exited,
     /** @returns {Promise<'closed' | 'killed'>} */
-    async stop({ politeMs = 0 } = {}) {
-      let how = 'killed'
-      if (politeMs && !exited) {
-        taskkill(child.pid, false)
-        const end = Date.now() + politeMs
-        while (!exited && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 250))
-        if (exited) how = 'closed'
-      }
-      if (!exited) taskkill(child.pid, true)
-      for (let attempt = 0; attempt < 10; attempt++) {
-        const left = remaining()
-        if (!left.length) return how
-        for (const entry of left) taskkill(entry.pid, true)
-        await new Promise((resolve) => setTimeout(resolve, 500))
-      }
-      throw new Error('processes from the install folder are still running after 10 kill attempts')
-    }
+    stop: ({ politeMs = 0 } = {}) =>
+      quitApp({
+        pid: child.pid,
+        exited: () => exited,
+        remaining,
+        // No /T: a forced-only child would make taskkill refuse the whole request.
+        ask: () => taskkill(['/PID', String(child.pid)]),
+        kill: (pid) => taskkill(['/PID', String(pid), '/T', '/F']),
+        politeMs,
+        wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        now: () => Date.now()
+      })
   }
 }

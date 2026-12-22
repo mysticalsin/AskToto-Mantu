@@ -139,7 +139,13 @@ async function main([installer], env = process.env) {
     const installed = await waitFor(() => findInstall(programs), 60_000)
     if (!installed) throw new Error(`no Metis.exe with an uninstaller under ${programs}`)
     step = 'start the installed app'
-    report(`started, showed its window and stayed alive; then ${await launchInstalled(installed.exe, profile)}`)
+    const quit = await launchInstalled(installed.exe, profile)
+    report('started, showed its window and stayed alive')
+    report(
+      quit === 'closed'
+        ? 'quit: the app ended by itself when asked'
+        : 'quit: the app had to be killed (no clean quit is proven)'
+    )
     step = 'silent uninstall'
     if (!uninstallKeyPresent(installed.dir)) throw new Error('the install wrote no uninstall registry entry')
     for (const folder of userDataFolders(env.APPDATA, installed.dir)) {
