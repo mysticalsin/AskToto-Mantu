@@ -7,7 +7,7 @@
 
 import type { StreamCacheUsage } from '@shared/operator'
 import { PROVIDERS, CODEX_BASE_MODEL, CODEX_THINK_MODEL } from '@shared/providers'
-import { MODEL_LADDER, rememberModel, workingModel } from '@shared/model-ladder'
+import { MODEL_LADDER, namingModel, rememberModel, workingModel } from '@shared/model-ladder'
 
 /** Set by cli-warm-wiring so cli.ts's boot warm-up can start the warm session without importing it (a cycle). */
 export const cliWarmHooks: { onPrewarm?: () => void } = {}
@@ -143,7 +143,7 @@ interface FallbackOpts {
   model: string
   handlers: {
     onDelta: (text: string) => void
-    onDone: (u: StreamCacheUsage) => void
+    onDone: (u: StreamCacheUsage, completion?: { status: 'complete'; model?: string }) => void
     onError: (message: string) => void
   }
 }
@@ -168,7 +168,7 @@ export function withCodexModelFallback<T extends FallbackOpts>(
     ...opts,
     model,
     handlers: {
-      ...opts.handlers,
+      ...namingModel(opts.handlers, opts.model, model),
       onDelta: (text) => {
         if (retried && !streamed) rememberModel(opts.providerId, opts.model, sibling)
         streamed = true
@@ -179,7 +179,8 @@ export function withCodexModelFallback<T extends FallbackOpts>(
           return opts.handlers.onError(message)
         }
         retried = true
-        current = run({ ...attempt, model: sibling })
+        const { onDone } = namingModel(opts.handlers, opts.model, sibling)
+        current = run({ ...attempt, model: sibling, handlers: { ...attempt.handlers, onDone } })
       }
     }
   }

@@ -4,6 +4,7 @@ import {
   acceptsImages,
   claudeParams,
   isModelUnavailable,
+  namingModel,
   nextCandidate,
   resetModelMemory,
   wireParams,
@@ -193,7 +194,7 @@ describe('saved ids that are shut down', () => {
   })
 })
 
-describe('the app\'s old OpenAI defaults, saved by key detection', () => {
+describe("the app's old OpenAI defaults, saved by key detection", () => {
   it.each([
     ['openai', 'gpt-4o'],
     ['openai', 'gpt-4o-mini'],
@@ -298,6 +299,11 @@ describe('withModelFallback', () => {
       .then((c) => expect(c).toEqual({ status: 'complete' }))
       .then(() => answered(true))
       .then((c) => expect(c).toEqual({ status: 'complete', model: 'gpt-4o-mini' }))
+  })
+
+  it('does not rename an ask only because of the #effort suffix', () => {
+    const handlers = { onDone: vi.fn() }
+    expect(namingModel(handlers, 'gpt-6-luna#medium', 'gpt-6-luna#medium')).toBe(handlers)
   })
 
   it('never retries another kind of error, and never twice', async () => {

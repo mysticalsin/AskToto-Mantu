@@ -504,18 +504,16 @@ const RETIRED_MODEL_IDS: Partial<Record<ProviderId, Record<string, string>>> = {
     'claude-sonnet-4-5': 'claude-sonnet-5-6',
     'claude-sonnet-4-5-20250929': 'claude-sonnet-5-6'
   },
-  openai: { 'o4-mini': 'gpt-6-luna' },
+  // '' = no choice: these were the app's own default, saved by key detection, so the ladder decides.
+  openai: { 'o4-mini': 'gpt-6-luna', 'gpt-4o': '', 'gpt-4o-mini': '' },
   gemini: {
     'gemini-2.0-flash': 'gemini-3.5-flash-lite',
     'gemini-2.0-flash-001': 'gemini-3.5-flash-lite',
     'gemini-2.5-flash': 'gemini-3.5-flash-lite',
     'gemini-2.5-pro': 'gemini-3.8-flash'
   },
-  groq: {
-    'llama-3.1-8b-instant': 'openai/gpt-oss-20b',
-    'llama-3.3-70b-versatile': 'openai/gpt-oss-120b',
-    'moonshotai/kimi-k2-instruct': 'openai/gpt-oss-120b'
-  },
+  // The Groq Llama ids are not here: Enterprise accounts may still use them (model-ladder.ts SUCCESSORS).
+  groq: { 'moonshotai/kimi-k2-instruct': 'openai/gpt-oss-120b' },
   grok: { 'grok-3': 'grok-4.3', 'grok-4-0709': 'grok-4.3' },
   nvidia: {
     'meta/llama-3.1-8b-instruct': 'nvidia/nemotron-3.5-lightning-30b-a3b',
@@ -532,7 +530,8 @@ const RETIRED_MODEL_IDS: Partial<Record<ProviderId, Record<string, string>>> = {
   openrouter: {
     'deepseek/deepseek-chat': 'deepseek/deepseek-v4-flash',
     'deepseek/deepseek-reasoner': 'deepseek/deepseek-v4-flash',
-    'google/gemini-2.0-flash-001': 'openai/gpt-6-luna'
+    'google/gemini-2.0-flash-001': 'openai/gpt-6-luna',
+    'openai/gpt-4o-mini': ''
   }
 }
 
@@ -546,7 +545,7 @@ export function reasoningEffortFor(id: ProviderId, tier: ModelTier, thinkingAlwa
   return MODEL_LADDER[id]?.[tier].effort
 }
 
-/** Successor id for a retired model, or the input unchanged. Unknown/custom ids always pass through —
+/** Successor id for a retired model ('' for an old app default), or the input unchanged. Unknown/custom ids always pass through —
  *  a user pointing at their own fine-tune must never be rewritten. */
 export function migrateRetiredModelId(id: ProviderId, model: string): string {
   const trimmed = (model || '').trim()

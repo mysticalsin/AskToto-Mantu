@@ -1,6 +1,7 @@
 import { runCliStream, detectCli, type RunCliStreamOpts } from '../cli'
 import { warmCli } from '../cli-warm-wiring'
 import { cliAskIdleMs, codexStepModel } from '../cli-lean'
+import { namingModel } from '@shared/model-ladder'
 import { CODEX_THINK_MODEL } from '@shared/providers'
 import { type StreamOptions, type StreamHandle, userText } from './shared'
 
@@ -38,7 +39,9 @@ function runCodexStepUp(ask: RunCliStreamOpts): StreamHandle {
     () => undefined
   )
   void codexVersion.then((version) => {
-    if (!aborted) handle = runCliStream({ ...ask, model: codexStepModel(ask.model, version) })
+    if (aborted) return
+    const model = codexStepModel(ask.model, version)
+    handle = runCliStream({ ...ask, model, handlers: namingModel(ask.handlers, ask.model, model) })
   })
   return {
     abort: () => {

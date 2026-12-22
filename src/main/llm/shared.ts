@@ -12,6 +12,8 @@ export interface StreamCompletion {
   status: 'complete' | 'incomplete'
   /** Raw provider reason, or `unexpected_eof` when the transport ended without one. */
   reason?: string
+  /** The model that answered, set only when it is not the one asked for (a fallback or a CLI step-down). */
+  model?: string
 }
 
 /** Stream callbacks the orchestrator wires to the renderer IPC bridge. */

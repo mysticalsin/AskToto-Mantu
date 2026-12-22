@@ -3,6 +3,7 @@
  * Pure. Main and renderer agree on the same mapping so a missing provider field never becomes $0.
  */
 
+import { LADDER_PRICES, type ListPrice } from './model-prices'
 import { DESKTOP_ADAPTER_IDS } from './desktop-actions'
 import { encodeFilterEvent, parseFilterEventDetail } from './brain-filter-event'
 
@@ -479,13 +480,7 @@ export const CACHE_PRICE_MULT = {
 } as const
 
 /** Small published list-price table, USD per million tokens. Family prefixes only. */
-export const LIST_PRICE_TABLE: {
-  test: (model: string) => boolean
-  inputPerMTok: number
-  outputPerMTok: number
-  cachedInPerMTok?: number
-  family: string
-}[] = [
+export const LIST_PRICE_TABLE: ListPrice[] = [
   {
     test: (m) => /@cf\/deepseek-ai\/deepseek-v4-flash/i.test(m),
     inputPerMTok: 0.44,
@@ -500,6 +495,7 @@ export const LIST_PRICE_TABLE: {
     cachedInPerMTok: 0.044,
     family: 'Workers AI DeepSeek V4 Pro'
   },
+  ...LADDER_PRICES,
   { test: (m) => /deepseek-v4-flash/i.test(m), inputPerMTok: 0.14, outputPerMTok: 0.28, family: 'DeepSeek V4 Flash' },
   { test: (m) => /deepseek-v4-pro/i.test(m), inputPerMTok: 0.55, outputPerMTok: 2.19, family: 'DeepSeek V4 Pro' },
   { test: (m) => /claude-opus/i.test(m), inputPerMTok: 15, outputPerMTok: 75, family: 'Claude Opus' },

@@ -3,7 +3,7 @@ import OpenAI from 'openai'
 import type { AskStart } from '@shared/ipc'
 import { isOpenAICloudCacheEligible, mapOpenAIUsage, unsupportedCacheUsage } from '@shared/operator'
 import { PROVIDERS, requiresUserBaseUrl, type ProviderId } from '@shared/providers'
-import { acceptsImages, wireParams, withModelFallback } from '@shared/model-ladder'
+import { wireParams, withModelFallback } from '@shared/model-ladder'
 import { type StreamCompletion, type StreamOptions, type StreamHandle, errMsg, idleWatchdog, userText } from './shared'
 import { noteHeadroomFromHeaders, type HeaderBag } from './usage-headroom'
 import { modelSupportsVision } from '../features/screen-ocr/visual-escalation'
@@ -180,11 +180,7 @@ function streamOpenAIModel(opts: StreamOptions): StreamHandle {
     const wantCache =
       isOpenAICloudCacheEligible(opts.providerId, opts.kind, !!opts.llamaSlotOptions) &&
       !cacheUnsupported.has(cacheEndpointKey(opts))
-    const wantVisionImage = Boolean(
-      opts.req.visionImage &&
-        acceptsImages(opts.providerId, opts.model) !== false &&
-        modelSupportsVision(opts.providerId, opts.model)
-    )
+    const wantVisionImage = Boolean(opts.req.visionImage && modelSupportsVision(opts.providerId, opts.model))
     const doStream = async (
       includeUsage: boolean,
       includeEffort: boolean,

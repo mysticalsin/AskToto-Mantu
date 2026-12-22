@@ -62,7 +62,11 @@ describe('streamCli codex step-up', () => {
     expect(h.runCliStream.mock.calls[0][0].model).toBe('gpt-6-luna#medium')
     const done = vi.fn()
     h.runCliStream.mockClear()
-    streamCli({ ...opts('codex-cli'), model: 'gpt-6.1-terra', handlers: { ...opts('codex-cli').handlers, onDone: done } })
+    streamCli({
+      ...opts('codex-cli'),
+      model: 'gpt-6.1-terra',
+      handlers: { ...opts('codex-cli').handlers, onDone: done }
+    })
     await vi.waitFor(() => expect(h.runCliStream).toHaveBeenCalledTimes(1))
     h.runCliStream.mock.calls[0][0].handlers.onDone({ cacheStatus: 'n/a' })
     expect(done).toHaveBeenCalledWith({ cacheStatus: 'n/a' }, { status: 'complete', model: 'gpt-6-luna' })

@@ -117,10 +117,17 @@ export function acceptsImages(id: string, model: string): boolean | undefined {
   return stepFor(id, model)?.images
 }
 
+/** Ids some accounts can still use: replaced only after the provider has refused them. */
+const SUCCESSORS: Readonly<Record<string, Readonly<Record<string, string>> | undefined>> = {
+  groq: { 'llama-3.1-8b-instant': 'openai/gpt-oss-20b', 'llama-3.3-70b-versatile': 'openai/gpt-oss-120b' }
+}
+
 /** What to try after a provider refused `model` itself. A saved pick outside the ladder falls to the base model. */
 export function nextCandidate(id: string, model: string): string | undefined {
   const ladder = MODEL_LADDER[id]
   if (!ladder) return undefined
+  const successor = SUCCESSORS[id]?.[model]
+  if (successor) return successor
   const s = stepFor(id, model)
   const next = s ? s.ids[s.ids.indexOf(model) + 1] : ladder.base.ids[0]
   return next === model ? undefined : next
@@ -157,11 +164,29 @@ export function isModelUnavailable(message: string): boolean {
   )
 }
 
+interface DoneHandlers {
+  onDone?(usage: unknown, completion?: object): void
+}
+
+/**
+ * The handlers, with the model that really answers added to the completion when it is not the one asked for, so
+ * logs and usage name it. A CLI reports no completion, so one is made. `#effort` is not part of an id.
+ */
+export function namingModel<H extends DoneHandlers>(handlers: H, asked: string, answering: string): H {
+  const [model = answering] = answering.split('#')
+  if (model === asked.split('#')[0]) return handlers
+  return {
+    ...handlers,
+    onDone: (usage: unknown, completion?: object) =>
+      handlers.onDone?.(usage, { status: 'complete', model, ...completion })
+  }
+}
+
 interface FallbackOptions {
   providerId: string
   model: string
   beforeProviderAttempt?: () => void | Promise<void>
-  handlers: { onDelta: (text: string) => void; onError: (message: string) => void }
+  handlers: DoneHandlers & { onDelta: (text: string) => void; onError: (message: string) => void }
 }
 
 /**
@@ -174,7 +199,7 @@ export function withModelFallback<T extends FallbackOptions>(
 ): { abort: () => void } {
   const model = workingModel(opts.providerId, opts.model)
   const next = nextCandidate(opts.providerId, model)
-  if (!next) return run({ ...opts, model })
+  if (!next) return run({ ...opts, model, handlers: namingModel(opts.handlers, opts.model, model) })
   let aborted = false
   let streamed = false
   let retried = false
@@ -184,7 +209,7 @@ export function withModelFallback<T extends FallbackOptions>(
       ...opts,
       model: m,
       handlers: {
-        ...opts.handlers,
+        ...namingModel(opts.handlers, opts.model, m),
         onDelta: (text: string) => {
           if (retried && !streamed) rememberModel(opts.providerId, opts.model, m)
           streamed = true
