@@ -2,12 +2,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { app } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import {
-  getAllowedProviders,
-  getSettings,
-  resetAdminManagedCacheForTests,
-  resetSettingsCacheForTests
-} from './store'
+import { getAllowedProviders, getSettings, resetAdminManagedCacheForTests, resetSettingsCacheForTests } from './store'
 
 vi.mock('electron')
 

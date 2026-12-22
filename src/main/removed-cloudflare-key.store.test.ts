@@ -3,13 +3,7 @@ import { join } from 'node:path'
 import { app } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { retireCloudflareAiKey } from './removed-cloudflare-key'
-import {
-  getApiKey,
-  resetAdminManagedCacheForTests,
-  resetSettingsCacheForTests,
-  setApiKey,
-  setSettings
-} from './store'
+import { getApiKey, resetAdminManagedCacheForTests, resetSettingsCacheForTests, setApiKey, setSettings } from './store'
 
 vi.mock('electron')
 

@@ -9,11 +9,13 @@ import { parseCloudflareAccountId } from './cloud-stt/credentials'
 
 const REMOVED = 'cloudflare'
 
-export const withoutRemovedProvider = (ids: readonly unknown[]): unknown[] => ids.filter((id) => id !== REMOVED)
+export const withoutRemovedProvider = <T extends readonly unknown[] | null>(ids: T): T =>
+  (ids && ids.filter((id) => id !== REMOVED)) as unknown as T
 
 /** A copy of one raw settings layer (user file or managed policy) with the removed provider taken out. */
-export function withoutCloudflareAi(raw: Record<string, unknown>): Record<string, unknown> {
-  const out = { ...raw }
+export function withoutCloudflareAi<T extends Record<string, unknown> | null>(raw: T): T {
+  if (!raw) return raw
+  const out: Record<string, unknown> = { ...raw }
   if (out.provider === REMOVED) delete out.provider
   if (Array.isArray(out.providerFallbackOrder)) {
     out.providerFallbackOrder = withoutRemovedProvider(out.providerFallbackOrder)
@@ -23,5 +25,5 @@ export function withoutCloudflareAi(raw: Record<string, unknown>): Record<string
     if (account) out.cloudflareAccountId = account
   }
   delete out.cloudflareBaseUrl
-  return out
+  return out as T
 }

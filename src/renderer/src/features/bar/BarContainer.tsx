@@ -19,7 +19,7 @@ import { CommandProposalHost } from '../../components/CommandProposalHost'
 import { CloudSpeechConsentPrompt } from '../../components/CloudSpeechConsentPrompt'
 import { QuickActions } from '../../components/QuickActions'
 import { FailoverChip } from '../../components/FailoverChip'
-import { ApiKeyPrompt } from '../../components/ApiKeyPrompt'
+import { ApiKeyPrompt, CONNECT_AI_NOTICE } from '../../components/ApiKeyPrompt'
 import { Panel } from '../../components/Panel'
 import { VoiceActionsLayer } from '../../components/voice/VoiceActionsLayer'
 import { useCommandPalette } from './useCommandPalette'
@@ -36,7 +36,6 @@ import { overlayRestsHidden, overlayShowsSettingsSheet } from '@shared/overlay-c
 import { hiddenFromScreenShare } from '@shared/screen-share-visibility'
 import { circleRestSpringClassName, overlayHideParkedClassName, overlaySpringClassName } from '../../lib/overlay-motion'
 import { PROVIDERS, isSpotlightRefReady, providerBaseUrl, requiresUserBaseUrl } from '@shared/providers'
-import { CONNECT_AI_NOTICE, nothingConnected } from '@shared/ask-routing'
 export { commandSpeechPanelView } from '../../components/command-speech-panel-model'
 
 export interface BarContainerProps {
@@ -854,9 +853,8 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                       !!settings.allowedProviders && !settings.allowedProviders.includes(settings.provider)
                     const needsEndpoint =
                       requiresUserBaseUrl(settings.provider) && !providerBaseUrl(settings.provider, settings).trim()
-                    const cta = nothingConnected(settings)
-                      ? 'Connect an AI'
-                      : activeDef.kind === 'cli'
+                    const cta =
+                      activeDef.kind === 'cli'
                         ? `Connect ${activeDef.label} in Settings`
                         : blockedByOrg
                           ? 'Switch to an approved provider'
@@ -868,7 +866,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                       : needsEndpoint
                         ? `No endpoint URL set for ${activeDef.label}. Open Settings → Advanced and add it.`
                         : CONNECT_AI_NOTICE
-                    return <ApiKeyPrompt label={cta} onOpen={() => openSettings('ai', notice)} />
+                    return <ApiKeyPrompt label={cta} connections={settings} onOpen={() => openSettings('ai', notice)} />
                   })())}
               {isPanelBody &&
                 panelOpen &&

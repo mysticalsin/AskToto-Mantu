@@ -3,7 +3,13 @@ import { join } from 'node:path'
 import { app } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS } from '@shared/ipc'
-import { getSettings, resetAdminManagedCacheForTests, resetSettingsCacheForTests, setApiKey, setSettings } from './store'
+import {
+  getSettings,
+  resetAdminManagedCacheForTests,
+  resetSettingsCacheForTests,
+  setApiKey,
+  setSettings
+} from './store'
 import { decryptSecret } from './secrets'
 
 vi.mock('electron')

@@ -38,7 +38,7 @@ import {
 } from '@shared/providers'
 import { DUST_EMPTY_AGENTS_ERROR } from '@shared/dust-validate'
 import { mainLog } from './logger'
-import { firstReadyProvider } from '@shared/ask-routing'
+import { withFirstReadyProvider } from './first-ready-provider'
 import { withoutCloudflareAi, withoutRemovedProvider } from './removed-cloudflare-ai'
 import {
   KeychainKeyRecoveryError,
@@ -134,6 +134,7 @@ export function resetAdminManagedCache(): void {
 export const resetAdminManagedCacheForTests = resetAdminManagedCache
 const settingsPath = () => join(dir(), 'settings.json')
 const keyPath = (provider: KeyId) => join(dir(), `key-${provider}.bin`)
+const fileExists = (path: string): boolean => existsSync(path)
 
 /** Package facts and pre-initialization absence are bound once before the first settings read. */
 export const configureFreshLeanSpeechDefaults = (compiledProfile: 'full' | 'lean', contract: PackageRuntimeContract) =>
@@ -218,7 +219,6 @@ function readPolicyFile<T>(path: string, source: 'user' | 'admin', fallback: T, 
 }
 
 const validManagedKeys = (o: Record<string, unknown>) => validSettingsKeysOnly(withoutCloudflareAi(o))
-
 /** Read raw managed-config policy keys that validatedManaged() drops because they are not settings. */
 const readManagedFrom = (path: string): Record<string, unknown> =>
   readPolicyFile(path, 'user', {}, (raw) => managedPolicyAuthority.parseManaged(raw, 'user', validManagedKeys))
@@ -274,12 +274,12 @@ export function getEgressAllowlist(): string[] | null {
  *  validatedManaged() precedence. Read from raw JSON because `allowedProviders` is a policy key, not a
  *  settings-schema key, and an explicit empty array is a deny-all policy. */
 export const getAllowedProviders = (): string[] | null =>
-  cachedPolicyParse('allowed', (admin, user) => {
-    const allowed =
+  cachedPolicyParse('allowed', (admin, user) =>
+    withoutRemovedProvider(
       (admin ? managedPolicyAuthority.parseAllowed(admin, 'admin') : null) ??
-      (user ? managedPolicyAuthority.parseAllowed(user, 'user') : null)
-    return allowed && (withoutRemovedProvider(allowed) as string[])
-  })
+        (user ? managedPolicyAuthority.parseAllowed(user, 'user') : null)
+    )
+  )
 
 export function getAdminLocalSpeechPackPolicy(): LocalSpeechPackPolicy | null {
   const admin = adminManagedContent()
@@ -508,10 +508,8 @@ function readUserRawDecoded(): Record<string, unknown> | null {
 }
 
 /** A file from a newer build (or with a malformed version) reads as unreadable: defaults, no writes, original kept. */
-const readUserRaw = (): Record<string, unknown> | null => {
-  const raw = rejectUnsupportedSettingsVersion(readUserRawDecoded(), mainLog)
-  return raw && withoutCloudflareAi(raw)
-}
+const readUserRaw = (): Record<string, unknown> | null =>
+  withoutCloudflareAi(rejectUnsupportedSettingsVersion(readUserRawDecoded(), mainLog))
 
 /** Serialize user overrides, encrypted at rest. */
 function serializeUserRaw(obj: Record<string, unknown>): Buffer {
@@ -713,11 +711,8 @@ export function getSettings(): Settings {
   // a fresh-install-shaped profile until something happened to touch the file.
   const stored = readUserRaw()
   const raw = stored ?? {}
-  // Migration: 'together' and 'fireworks' were removed as LLM providers. A settings.json written before
-  // the removal may still name one as the active provider — coerce it back to the default so a stale
-  // value never resurfaces a provider the UI no longer offers. (managed-config is already filtered
-  // through validKeysOnly() above, via validatedManaged(), so it can't carry a stale provider through.)
-  // Any saved key file for that provider is left untouched on disk; it's simply never surfaced again.
+  // 'together' and 'fireworks' are gone: a saved one counts as never chosen. Managed values are already
+  // validated above. A saved key file for either stays on disk, unused.
   if (raw.provider === 'together' || raw.provider === 'fireworks') delete raw.provider
   if (raw.cloudSttProvider === 'soniox') raw.cloudSttProvider = 'unconfigured'
   // Migration: model ids the PROVIDER itself retired (see providers.ts RETIRED_MODEL_IDS — currently
@@ -809,9 +804,7 @@ export function getSettings(): Settings {
       : SettingsSchema.parse({ ...DEFAULT_SETTINGS, brokerSpeech: effectiveBrokerSpeech })
   }
 
-  // Never chosen (by the person or by policy): worked out on read and never saved, so a choice always wins.
-  if (!('provider' in raw) && !('provider' in managed)) value = withFirstReadyProvider(value)
-
+  value = withFirstReadyProvider(value, [raw, managed], getAllowedProviders, (id) => fileExists(keyPath(id)))
   const readable = stored !== null && managedPolicyAuthority.readable
   freshLeanSpeechAuthority.observeStorePolicy(
     value,
@@ -826,15 +819,6 @@ export function getSettings(): Settings {
   if (stored !== null) _settingsCache = { value, readable, ...m }
   publishSettingsSnapshot(value, readable)
   return value
-}
-
-/** Key presence only: decrypting here could prompt the OS keychain, or cache a miss before the app is ready. */
-const hasStoredKey = (id: ProviderId): boolean =>
-  !!process.env[providerEnvironmentVariable(id)] || existsSync(keyPath(id))
-
-function withFirstReadyProvider(value: Settings): Settings {
-  const first = firstReadyProvider({ ...value, allowed: getAllowedProviders(), hasKey: hasStoredKey })
-  return first ? { ...value, provider: first } : value
 }
 
 /**
@@ -1045,7 +1029,7 @@ export function clearApiKey(provider: KeyId): void {
   forgetRefusal('provider-api-key', provider)
   _apiKeyCache.delete(provider)
   _settingsCache = null
-  if (!existsSync(p)) return
+  if (!fileExists(p)) return
   try {
     rmSync(p)
   } catch (e) {
