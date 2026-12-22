@@ -20,6 +20,7 @@ import {
 } from './publish'
 import { pruneGraph } from './retract-graph'
 import { scrubCopies } from './retract-copies'
+import { holdingOkfRuns, okfLeftBehind } from './okf-mirror'
 import { readAliasMap, resolveEntitySlug } from './corrections'
 import {
   newTally,
@@ -467,6 +468,8 @@ async function retractLocked(
 
   const damaged = [file, ...tally.commitmentKeys, ...needles].map((n) => n.toLowerCase()).filter((n) => n.length >= 4)
   const copies = await scrubCopies(s, scope, damaged, `${slugify(file)}.json`)
+  // A second-brain page that could not be removed still holds the meeting: keep the record, so it is retried.
+  if (okfLeftBehind(brainDir(s)) > 0) complete = false
   counts.copies_scrubbed = copies.scrubbed
   counts.copies_deleted = copies.deleted
   counts.copies_unverifiable = copies.unverifiable
@@ -521,7 +524,10 @@ export function pruneWarnings(warnings: string[], needles: readonly string[]): s
   return warnings.filter((w) => !usable.some((n) => w.toLowerCase().includes(n)))
 }
 
-export async function retractMeeting(
+/** The organizer is held off for the whole retraction, so nothing is written back while it runs. */
+export const retractMeeting = holdingOkfRuns(retract)
+
+async function retract(
   s: Settings,
   rawFile: string,
   opts: { reason?: RetractReason } = {}

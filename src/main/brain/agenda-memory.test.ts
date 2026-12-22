@@ -250,7 +250,8 @@ describe('Past Agenda Memory for Mantu Intelligence & Live Coach', () => {
         people: [],
         accounts: [],
         deals: [],
-        meetings: [],
+        // The linked meeting still exists; a record whose meeting is gone produces no page.
+        meetings: [extraction],
         agendaHistory: readAgendaMemory(settings),
         agendaPeople
       },

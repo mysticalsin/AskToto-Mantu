@@ -5,7 +5,7 @@
  * for devices left open across midnight. Never blocks startup; single-flight guarded. It runs only when the owner
  * turned on publishing (the folder is plain text), and never while a meeting is being listened to.
  */
-import { existsSync } from 'node:fs'
+import { access } from 'node:fs/promises'
 import { join } from 'node:path'
 import { powerMonitor } from 'electron'
 import type { BrainRead } from '@shared/brain'
@@ -66,7 +66,10 @@ export async function triggerOkfOrganize(
   const run = (async () => {
     const since = okfGeneration()
     const brain = await deps.readBrainDashboard(settings)
-    const hasExistingOkf = existsSync(join(dir, OKF_DIR_NAME))
+    const hasExistingOkf = await access(join(dir, OKF_DIR_NAME)).then(
+      () => true,
+      () => false
+    )
     // Only skip an empty brain when no OKF directory exists yet; if OKF pages were previously published,
     // still run organize so emptying the brain prunes stale managed pages cleanly.
     if (!options.force && !hasExistingOkf && (brain.meetings?.length ?? 0) === 0 && (brain.people?.length ?? 0) === 0) {
@@ -95,6 +98,8 @@ export async function triggerOkfOrganize(
         connections: result.receipt.connections,
         filesWritten: result.receipt.filesWritten,
         filesPruned: result.receipt.filesPruned,
+        filesKept: result.receipt.filesKept ?? 0,
+        filesSkipped: result.receipt.filesSkipped ?? 0,
         durationMs: result.receipt.durationMs
       })
     }

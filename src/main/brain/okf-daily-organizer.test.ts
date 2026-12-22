@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BrainRead } from '@shared/brain'
+import { useStorageForTests } from '../infra/storage/meetings-storage'
 import {
   buildOkfPayloadFromBrain,
   localCalendarDay,
   readOkfState,
-  resolveOkfRustBinaryPath,
   runOkfDailyOrganize,
   shouldRunDailyOkf
 } from './okf-daily-organizer'
@@ -157,6 +157,7 @@ describe('OKF Daily Self-Cleaning Rust Organizer', () => {
     const dir = mkdtempSync(join(tmpdir(), 'metis-okf-test-'))
     const brainDir = join(dir, '.brain')
     mkdirSync(brainDir, { recursive: true })
+    useStorageForTests() // every file counts as on this device; the real probe needs the platform helper
     try {
       const brain = makeSampleBrain()
       const payload = buildOkfPayloadFromBrain(brain)
@@ -176,17 +177,12 @@ describe('OKF Daily Self-Cleaning Rust Organizer', () => {
       const r1 = await runOkfDailyOrganize({ brainDir, brain, nowMs: day1 })
       expect(r1.ran).toBe(true)
       expect(r1.receipt?.ok).toBe(true)
-      if (resolveOkfRustBinaryPath()) {
-        expect(r1.receipt?.engine).toBe('rust-okf-organizer')
-        expect(r1.receipt?.filesPruned).toBeGreaterThanOrEqual(1)
-        expect(existsSync(staleManaged)).toBe(false)
-        expect(existsSync(humanNote)).toBe(true)
-        expect(existsSync(join(brainDir, 'Second-Brain', 'index.md'))).toBe(true)
-        expect(existsSync(join(brainDir, 'Second-Brain', 'meetings', 'acme-kickoff.md'))).toBe(true)
-        expect(readFileSync(join(brainDir, 'Second-Brain', 'meetings', 'acme-kickoff.md'), 'utf8')).toContain(
-          'Acme Architecture Review'
-        )
-      }
+      expect(r1.receipt?.engine).toBe('js-fallback')
+      expect(r1.receipt?.filesPruned).toBeGreaterThanOrEqual(1)
+      expect(existsSync(staleManaged)).toBe(false)
+      expect(existsSync(humanNote)).toBe(true)
+      expect(existsSync(join(brainDir, 'Second-Brain', 'index.md'))).toBe(true)
+      expect(existsSync(join(brainDir, 'Second-Brain', 'meetings', 'acme-kickoff.md'))).toBe(true)
 
       // Same calendar day later -> skipped automatically (once per calendar day when device is open)
       const sameDayLater = new Date('2026-11-30T17:45:00').getTime()

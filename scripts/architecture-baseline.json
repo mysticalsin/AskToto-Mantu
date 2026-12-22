@@ -81,8 +81,7 @@
     "src/main/brain/agenda-memory.ts": 4,
     "src/main/brain/corrections.ts": 10,
     "src/main/brain/match-key-cache.ts": 4,
-    "src/main/brain/okf-daily-organizer.ts": 4,
-    "src/main/brain/okf-daily-scheduler.ts": 1,
+    "src/main/brain/okf-daily-organizer.ts": 1,
     "src/main/brain/ontology-engine.ts": 1,
     "src/main/brain/publish.ts": 20,
     "src/main/brain/store.ts": 59,
@@ -294,7 +293,6 @@
   },
   "FF-10": {
     "src/main/apple-speech.ts": 1,
-    "src/main/brain/okf-daily-organizer.ts": 1,
     "src/main/brain/ontology-engine.ts": 1,
     "src/main/cli-installer.ts": 1,
     "src/main/cli.ts": 1,
