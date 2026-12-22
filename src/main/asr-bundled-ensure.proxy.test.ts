@@ -56,12 +56,14 @@ vi.mock('./features/components/speech-pack/manifest', async (importOriginal) => 
 })
 
 let resources: string
+// One function for every case: the provider can only be configured once per process.
+const developmentContract = async () => ({ status: 'development', profile: 'development', inventory: null }) as const
 beforeEach(() => {
   for (const key of ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy']) vi.stubEnv(key, '')
   resources = mkdtempSync(join(tmpdir(), 'metis-asr-proxy-res-'))
   mocks.userData = mkdtempSync(join(tmpdir(), 'metis-asr-proxy-ud-'))
   mocks.requested.length = 0
-  configurePackageRuntimeContractProvider(async () => ({ status: 'development', profile: 'development', inventory: null }))
+  configurePackageRuntimeContractProvider(developmentContract)
   setAsrEnsureTestHooks({ bundledResourceRoot: () => resources })
   resetAsrEnsureStateForTests()
 })
