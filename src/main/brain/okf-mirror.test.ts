@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -16,11 +17,15 @@ import type { BrainRead } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { brainDir } from './brain-root'
+import { forgetPersonWithReceipt } from '../ipc/brain-governance-live'
 import { exciseDeletedMeeting } from './ingest'
 import * as mirrorModule from './okf-mirror'
 import { buildOkfPayloadFromBrain, readOkfState, runOkfDailyOrganize } from './okf-daily-organizer'
 import { startOkfDailyScheduler, stopOkfDailyScheduler, triggerOkfOrganize } from './okf-daily-scheduler'
+import { MeetingExtractionSchema } from '@shared/brain'
+import { runRetentionSweep } from './retention-sweep'
 import { pendingRetractions, retractMeeting } from './retract-meeting'
+import { purgeBrain, slugify, writeMeetingExtraction } from './store'
 
 vi.mock('electron')
 
@@ -248,6 +253,7 @@ describe('organizer stays out of the way', () => {
   })
 })
 
+const NOTICE = 'Written by Métis. Changes here are replaced. Put your own notes in a page of your own.'
 const person = (name: string, role = 'lead') => ({ id: name, name, role, meetings: [] })
 const withPeople = (...people: unknown[]): BrainRead => ({ ...brainWith(1), people }) as unknown as BrainRead
 const organize = (brain: BrainRead, nowMs = DAY1) =>
@@ -282,54 +288,163 @@ describe('hand-written files are never lost', () => {
     expect(read('people/Jane-Doe.md')).toBe('my notes on Jane\n')
   })
 
-  it('keeps a generated page a person added notes to, on rewrite and on prune', async () => {
+  it('says on each page that it is replaced, and replaces it even after someone typed in it', async () => {
     await organize(withPeople(person('Jane Doe')))
-    const edited = `${read('people/jane-doe.md')}\nmet her at the fair\n`
-    put('people/jane-doe.md', edited)
-    const changed = await organize(withPeople(person('Jane Doe', 'director')), DAY2)
-    expect(read('people/jane-doe.md')).toBe(edited)
-    expect(changed.receipt?.filesKept).toBe(1)
+    expect(read('people/jane-doe.md')).toContain(NOTICE)
+    put('people/jane-doe.md', `${read('people/jane-doe.md')}\ntyped here\n`)
+    await organize(withPeople(person('Jane Doe', 'director')), DAY2)
+    expect(read('people/jane-doe.md')).toContain('director')
+    expect(read('people/jane-doe.md')).not.toContain('typed here')
+  })
+
+  it('removes a page with our marker whatever the manifest recorded about it', async () => {
+    await organize(brainWith(1))
+    put('meetings/zephyr-kickoff.md', `${read('meetings/zephyr-kickoff.md')}\nmore\n`)
+    const receipt = await retractMeeting(s, MEETING, { reason: 'delete' })
+    expect(receipt.complete).toBe(true)
+    expect(mentioning('zephyr')).toEqual([])
+  })
+
+  it('leaves a page whose marker line was removed: never rewritten, pruned or purged', async () => {
+    await organize(withPeople(person('Jane Doe')))
+    const mine = read('people/jane-doe.md').replace('managed_by: metis-okf\n', '')
+    put('people/jane-doe.md', mine)
+    await organize(withPeople(person('Jane Doe', 'director')), DAY2)
     await organize(brainWith(1), DAY2)
-    expect(read('people/jane-doe.md')).toBe(edited)
+    await retractMeeting(s, MEETING, { reason: 'delete' })
+    expect(read('people/jane-doe.md')).toBe(mine)
   })
 })
 
-describe('a purge that leaves something behind is not complete', () => {
-  const expectIncomplete = async (): Promise<void> => {
-    const receipt = await retractMeeting(s, MEETING, { reason: 'confidential' })
-    expect(receipt.complete).toBe(false)
-    expect(pendingRetractions(s).map((p) => p.file)).toEqual([MEETING])
+describe('only what a retry can fix keeps a removal open', () => {
+  const retract = () => retractMeeting(s, MEETING, { reason: 'confidential' })
+  const untouched = (receipt: { counts: unknown }): number =>
+    (receipt.counts as { second_brain_untouched?: number }).second_brain_untouched ?? 0
+  const expectClosed = async (): Promise<void> => {
+    const receipt = await retract()
+    expect(receipt.complete).toBe(true)
+    expect(untouched(receipt)).toBeGreaterThan(0)
+    expect(pendingRetractions(s)).toEqual([])
   }
 
-  it('reports a generated page edited by hand', async () => {
-    await organize(brainWith(1))
-    put('meetings/zephyr-kickoff.md', `${read('meetings/zephyr-kickoff.md')}\nmy note\n`)
-    await expectIncomplete()
-    expect(existsSync(page('meetings/zephyr-kickoff.md'))).toBe(true)
+  it("reports a person's page without blocking", async () => {
+    put('people/mine.md', 'my notes\n')
+    await expectClosed()
+    expect(read('people/mine.md')).toBe('my notes\n')
   })
 
-  it('reports a cloud-only page it cannot check', async () => {
+  it('reports a cloud-only page the manifest does not list without blocking', async () => {
     put('meetings/old.md', 'placeholder\n')
     cloudOnly()
-    await expectIncomplete()
+    await expectClosed()
+    expect(existsSync(page('meetings/old.md'))).toBe(true)
   })
 
-  it('reports a linked folder, and nothing is written through a linked folder or root', async () => {
+  it('removes a cloud-only page the manifest lists', async () => {
+    await organize(brainWith(1))
+    cloudOnly()
+    expect((await retract()).complete).toBe(true)
+    expect(existsSync(page('meetings/zephyr-kickoff.md'))).toBe(false)
+  })
+
+  it('reports a linked folder without blocking, writes nothing through it and still counts the day', async () => {
     const outside = join(folder, 'outside')
     mkdirSync(outside)
     mkdirSync(mirror())
     symlinkSync(outside, page('people'), 'junction')
     await organize(withPeople(person('Jane Doe')))
     expect(readdirSync(outside)).toEqual([])
-    await expectIncomplete()
+    expect(readOkfState(brainDir(s)).lastRunDate).toBe('2026-11-30')
+    await expectClosed()
     rmSync(mirror(), { recursive: true })
     symlinkSync(outside, mirror(), 'junction')
     await organize(withPeople(person('Jane Doe')))
     expect(readdirSync(outside)).toEqual([])
   })
+
+  // Windows ignores a read-only folder when deleting, so the lock is only staged elsewhere.
+  it('stays open while one of our own pages cannot be removed', async () => {
+    if (process.platform === 'win32') return
+    await organize(brainWith(1))
+    chmodSync(page('meetings'), 0o500)
+    try {
+      expect((await retract()).complete).toBe(false)
+      expect(pendingRetractions(s).map((p) => p.file)).toEqual([MEETING])
+    } finally {
+      chmodSync(page('meetings'), 0o700)
+    }
+  })
+
+  it("lets retention finish past a person's page, and keeps a locked page of ours for the next sweep", async () => {
+    const expired = () =>
+      writeMeetingExtraction(
+        s,
+        slugify(MEETING),
+        MeetingExtractionSchema.parse({ title24: 'Zephyr', date: '2000-01-01', source_file: MEETING })
+      )
+    const sweep = () => runRetentionSweep(s, { updateIndex: async () => {} } as never)
+    put('people/mine.md', 'my notes\n')
+    await expired()
+    expect((await sweep()).incomplete).toBe(0)
+    if (process.platform === 'win32') return
+    await organize(brainWith(1))
+    await expired()
+    chmodSync(page('meetings'), 0o500)
+    try {
+      expect((await sweep()).incomplete).toBe(1)
+    } finally {
+      chmodSync(page('meetings'), 0o700)
+    }
+  })
+})
+
+describe('rebuild, delete all and forget', () => {
+  it('a rebuild keeps the Second-Brain folder and its manifest; delete all removes them', async () => {
+    await organize(brainWith(1))
+    put('people/mine.md', 'my notes\n')
+    writeFileSync(join(brainDir(s), 'index.json'), '{}')
+    expect(purgeBrain(s, { mode: 'rebuild', preserveCorrections: true }).ok).toBe(true)
+    expect(readdirSync(brainDir(s)).sort()).toEqual(['Second-Brain', 'okf-manifest.json'])
+    expect(read('people/mine.md')).toBe('my notes\n')
+    expect(purgeBrain(s, { mode: 'erase' }).ok).toBe(true)
+    expect(existsSync(brainDir(s))).toBe(false)
+  })
+
+  it('a rebuild still removes an empty store', () => {
+    writeFileSync(join(brainDir(s), 'index.json'), '{}')
+    expect(purgeBrain(s, { mode: 'rebuild', preserveCorrections: true }).ok).toBe(true)
+    expect(existsSync(brainDir(s))).toBe(false)
+  })
+
+  it('forgetting a person who is already gone still removes our pages', async () => {
+    await organize(withPeople(person('Jane Doe')))
+    put('people/mine.md', 'my notes\n')
+    const r = await forgetPersonWithReceipt(s, 'Jane Doe')
+    expect(r).toMatchObject({ ok: true, found: false })
+    expect(existsSync(page('people/jane-doe.md'))).toBe(false)
+    expect(read('people/mine.md')).toBe('my notes\n')
+  })
 })
 
 describe('no run writes back what is being removed', () => {
+  it('gives up waiting for a run that does not stop, and says so', async () => {
+    const lib = mirrorModule as unknown as {
+      trackOkfRun: (work: Promise<unknown>) => Promise<unknown>
+      holdOkfRuns: (limitMs: number) => Promise<(() => void) & { timedOut?: boolean }>
+    }
+    let finish: () => void = () => {}
+    void lib.trackOkfRun(new Promise<void>((resolve) => (finish = resolve)))
+    const keepAlive = setTimeout(() => finish(), 2_000)
+    const release = await lib.holdOkfRuns(20)
+    try {
+      expect(release.timedOut).toBe(true)
+    } finally {
+      release()
+      finish()
+      clearTimeout(keepAlive)
+    }
+  })
+
   it('a full erase waits for the running organizer and nothing returns', async () => {
     const run = organize(brainWith(500)).catch(() => undefined)
     const release = await mirrorModule.holdOkfRuns()
