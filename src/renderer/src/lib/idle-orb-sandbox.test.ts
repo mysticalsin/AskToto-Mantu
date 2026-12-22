@@ -5,6 +5,7 @@ import {
   REST_ORB_FPS_AMBIENT,
   REST_ORB_FPS_ENGAGED,
   REST_ORB_FPS_IDLE,
+  CALM_ORB_FPS,
   jarvisLoopFps,
   orbFrameBudget,
   readIdleOrbSources
@@ -29,21 +30,21 @@ describe('sandboxed idle-orb bridge and 120 fps visible cadence', () => {
     vi.unstubAllEnvs()
   })
 
-  it('reads window.metisPerf when process is absent and keeps visible resting orbs at 120 fps', () => {
+  it('reads window.metisPerf when process is absent and rests slowly unless the kill switch is on', () => {
     vi.stubEnv('METIS_PERF_IDLE_ORB_OFF', '1')
     host.process = undefined
     delete host.metisPerf
     expect(readIdleOrbSources()).toEqual({ envValue: undefined, argv: undefined, bridged: false })
     expect(idleOrbCadenceOff(readIdleOrbSources())).toBe(false)
-    expect(orbFrameBudget({ resting: true, engaged: true })).toBe(120)
-    expect(orbFrameBudget({ resting: true, engaged: false })).toBe(120)
+    expect(orbFrameBudget({ resting: true, engaged: true })).toBe(REST_ORB_FPS_IDLE)
+    expect(orbFrameBudget({ resting: true, engaged: false })).toBe(REST_ORB_FPS_IDLE)
 
     host.metisPerf = { idleOrbOff: true }
     expect(readIdleOrbSources()).toEqual({ envValue: undefined, argv: undefined, bridged: true })
     expect(idleOrbCadenceOff(readIdleOrbSources())).toBe(true)
     expect(orbFrameBudget({ resting: true, engaged: true })).toBe(REST_ORB_FPS_ENGAGED)
     expect(orbFrameBudget({ resting: true, engaged: false })).toBe(REST_ORB_FPS_AMBIENT)
-    expect(REST_ORB_FPS_IDLE).toBe(120)
+    expect(REST_ORB_FPS_IDLE).toBe(15)
     expect(REST_ORB_FPS_ENGAGED).toBe(120)
     expect(REST_ORB_FPS_AMBIENT).toBe(120)
   })
@@ -68,12 +69,12 @@ describe('sandboxed idle-orb bridge and 120 fps visible cadence', () => {
     expect(orbFrameBudget({ resting: false, engaged: false })).toBe(ORB_FPS_MAX)
   })
 
-  it('keeps the idle Jarvis cloud at 120 fps with and without the bridge when process is absent', () => {
+  it('paces the Jarvis cloud by state with and without the bridge when process is absent', () => {
     host.process = undefined
     delete host.metisPerf
-    expect(jarvisLoopFps('idle')).toBe(120)
+    expect(jarvisLoopFps('idle')).toBe(15)
     expect(jarvisLoopFps('idle')).toBe(REST_ORB_FPS_IDLE)
-    expect(jarvisLoopFps('listening')).toBe(ORB_FPS_MAX)
+    expect(jarvisLoopFps('listening')).toBe(CALM_ORB_FPS)
     expect(jarvisLoopFps('thinking')).toBe(ORB_FPS_MAX)
     expect(jarvisLoopFps('speaking')).toBe(ORB_FPS_MAX)
     host.metisPerf = { idleOrbOff: true }
