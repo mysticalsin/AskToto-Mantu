@@ -258,7 +258,7 @@ import {
   type SpeakerLabel
 } from './speaker-id'
 import { createLiveSpeakerSpool, type SpooledChunkMeta } from './live-speaker-spool'
-import { getActiveMeetingContext } from './features/speaker-attribution/active-meeting-state'
+import { latestRecordingContext as getActiveMeetingContext } from './features/speaker-attribution/active-meeting-state'
 import { releaseSpeakerEmbedding, killSpeakerEmbeddingHostForQuit } from './speaker-embedding-client'
 import {
   clampAxis,
@@ -5058,7 +5058,7 @@ function startMeetingNotifier(): void {
     autoStartEnabled: meetingAutoStart.enabled,
     onEventStart: meetingAutoStart.onEventStart,
     onMeetingRecordPrompt: (ev) =>
-      void sendMeetingRecordPrompt(ev, {
+      sendMeetingRecordPrompt(ev, {
         isRecording: isMeetingListening,
         getWindow: () => win,
         onboardingDone: () => getSettings().onboardingDone === true,
@@ -5088,7 +5088,7 @@ function startMeetingNotifier(): void {
       }
     },
     notify: (title, body) => {
-      try { showQuietNotification({ title, body, onClick: () => reveal('notification-click', { focus: false }) }) } catch { /* OS notifications blocked */ }
+      try { showQuietNotification({ title, body, heldForMs: 600_000, onClick: () => reveal('notification-click', { focus: false }) }) } catch { /* OS notifications blocked */ }
     },
     warn: (message, error) => mainLog.warn(message, error)
   })

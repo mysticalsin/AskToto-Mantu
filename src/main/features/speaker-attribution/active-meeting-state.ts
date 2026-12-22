@@ -6,6 +6,7 @@
 import { cleanRosterDisplayName } from '@shared/speaker-attribution/roster-names'
 import { isReservedSpeakerName } from '@shared/speaker-names'
 import { isAnonymousSpeakerName } from '@shared/speaker-screen-names'
+import { latestRecordingInvite } from '../../recording-invite'
 
 export interface ActiveMeetingAttendeesSnapshot {
   operatorName: string | null
@@ -16,7 +17,6 @@ export const RESOURCE_NAME_RE =
   /\b(?:conf(?:erence)?\s*room|meeting\s*room|board\s*room|zoom\s*room|teams\s*room|notetaker|note\s*taker|recorder|meeting\s*bot|calendar\s*resource)\b/i
 
 let activeContext: ActiveMeetingAttendeesSnapshot = { operatorName: null, attendees: [] }
-let activeMeetingSubject: string | null = null
 
 /** Strip trailing qualifiers like "(External)", "(Company)", "[Guest]" and flip "Last, First" -> "First Last". */
 export function normalizeAttendeeDisplayName(raw: string): string | null {
@@ -61,19 +61,11 @@ export function setActiveMeetingContext(context: ActiveMeetingAttendeesSnapshot)
   activeContext = { operatorName, attendees }
 }
 
-export function setActiveMeetingSubject(raw: string | null | undefined): void {
-  const cleaned =
-    typeof raw === 'string'
-      ? raw
-          .replace(/[\u0000-\u001f\u007f]/g, ' ')
-          .replace(/\s+/g, ' ')
-          .trim()
-      : ''
-  activeMeetingSubject = cleaned && !/^\(no subject\)$/i.test(cleaned) ? cleaned.slice(0, 120) : null
-}
-
-export function getActiveMeetingSubject(): string | null {
-  return activeMeetingSubject
+/** Attendees for work that follows a recording (speaker naming), after the live context was cleared. */
+export function latestRecordingContext(): ActiveMeetingAttendeesSnapshot {
+  const invite = latestRecordingInvite()
+  if (invite === undefined) return getActiveMeetingContext()
+  return { operatorName: invite?.operatorName ?? null, attendees: [...(invite?.attendees ?? [])] }
 }
 
 export function getActiveMeetingContext(): ActiveMeetingAttendeesSnapshot {
@@ -85,7 +77,6 @@ export function getActiveMeetingContext(): ActiveMeetingAttendeesSnapshot {
 
 export function clearActiveMeetingState(): void {
   activeContext = { operatorName: null, attendees: [] }
-  activeMeetingSubject = null
 }
 
 /** Non-null only when the active calendar meeting has exactly one other human attendee (a 1-on-1). */

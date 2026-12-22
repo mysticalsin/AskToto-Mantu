@@ -2,11 +2,17 @@ import type { CalendarEvent, CalendarTodayResult } from '@shared/ipc'
 import { classifyExternalMeeting, type ExternalMeetingInfo } from '@shared/mantu-domains'
 import { BoundedSet } from '../bounded-set'
 import { AUTOSTART_EARLY_MS, AUTOSTART_GRACE_MS } from './meeting-autostart'
+import { isPrivateOrConfidential, noticeSubject } from './notice-subject'
 
 export { bindMeetingAutoStartHost } from './meeting-autostart-host'
 
 const CACHE_TTL_MS = 30_000
 const NEGATIVE_TTL_MS = 5 * 60_000
+/** After a failed read with a meeting this close, try again after a minute instead of five. */
+const NEAR_MEETING_MS = 10 * 60_000
+const NEAR_RETRY_MS = 60_000
+/** How long the last good read still drives reminders and auto record while Graph cannot be read. */
+const STALE_LIMIT_MS = 4 * 60 * 60_000
 /** Fires when the meeting actually starts (T = 0, with a 10 s lead for poll alignment). */
 export const START_ALERT_WINDOW_MS = 10_000
 const TOO_LATE_MS = -30_000
@@ -30,16 +36,6 @@ export function getLatestMeetingAlertCalendar(): { events: readonly CalendarEven
 /** The notification body from the real time left (D2-9, D9-5): says starting now at T = 0. */
 export function meetingAlertBody(subject: string, msUntil: number): string {
   return msUntil <= START_ALERT_WINDOW_MS ? `${subject} is starting now` : `${subject} starts in less than a minute`
-}
-
-function isPrivateOrConfidential(ev: CalendarEvent): boolean {
-  if (ev.isPrivate === true) return true
-  const sensitivity = (ev as { sensitivity?: unknown }).sensitivity
-  if (typeof sensitivity === 'string') {
-    const normalized = sensitivity.trim().toLowerCase()
-    if (normalized === 'private' || normalized === 'confidential') return true
-  }
-  return false
 }
 
 function attendeesForClassification(ev: CalendarEvent): readonly { name?: string; email?: string }[] | undefined {
@@ -114,8 +110,11 @@ export interface MeetingAlertDeps {
   autoStartEnabled?: () => boolean
   /** Called once per event, on the first poll where its start (within the late-join grace) has been reached. */
   onEventStart?: (ev: CalendarEvent) => void
-  /** Called once per non-all-day event when Auto record is OFF and Meeting alerts is ON, asking whether to record. */
-  onMeetingRecordPrompt?: (ev: CalendarEvent) => void
+  /**
+   * Called per non-all-day event when Auto record is OFF and Meeting alerts is ON, asking whether to record. `false`
+   * means nothing was shown (already recording): the event is not marked, and the plain reminder still goes out.
+   */
+  onMeetingRecordPrompt?: (ev: CalendarEvent) => boolean | void
   warn: (message: string, error?: unknown) => void
 }
 
@@ -140,7 +139,7 @@ function remindLateJoin(
     const key = `${ev.subject}@${ev.start}`
     if (notifiedKeys.has(key)) continue
     notifiedKeys.add(key)
-    notify(START_ALERT_TITLE, meetingAlertBody(ev.subject, startMs - landed))
+    notify(START_ALERT_TITLE, meetingAlertBody(noticeSubject(ev), startMs - landed))
   }
 }
 
@@ -153,7 +152,7 @@ function remindLateJoin(
  */
 export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> {
   let cache: { events: CalendarEvent[]; ts: number } | null = null
-  let backoffUntil = 0
+  let failedAt: number | null = null
   let prevPollMs = 0
   let ownerGen: number | null = null
   // Bounded: the notifier polls for the life of the process.
@@ -173,7 +172,7 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
     ownerGen = gen
     cache = null
     latestCalendarSnapshot = null
-    backoffUntil = 0
+    failedAt = null
     prevPollMs = 0
     notifiedKeys.clear()
     startedKeys.clear()
@@ -181,27 +180,45 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
     promptedKeys.clear()
   }
 
+  function lastGood(now: number): CalendarEvent[] {
+    return cache && now - cache.ts <= STALE_LIMIT_MS ? cache.events : []
+  }
+
+  function meetingNear(events: CalendarEvent[], now: number, tz: string): boolean {
+    return events.some((ev) => {
+      const msUntil = parseCalendarStartMs(ev.start ?? '', tz) - now
+      return msUntil <= NEAR_MEETING_MS && msUntil >= -AUTOSTART_GRACE_MS
+    })
+  }
+
   async function todaysEvents(now: number, gen: number): Promise<CalendarEvent[]> {
     if (!deps.requireAuth()) return []
     if (cache && now - cache.ts <= CACHE_TTL_MS) return cache.events
-    if (now < backoffUntil || deps.denyIfLimited()) return []
+    // A failed or skipped read keeps the last good one: a reminder must not vanish with one dropped request.
+    const kept = lastGood(now)
+    if (failedAt !== null) {
+      const wait = meetingNear(kept, now, deps.timeZone()) ? NEAR_RETRY_MS : NEGATIVE_TTL_MS
+      if (now - failedAt < wait) return kept
+    }
+    if (deps.denyIfLimited()) return kept
     // The owner may change while the fetch is out; a result from the previous owner is neither kept nor announced.
     try {
       const tz = deps.timeZone()
       const res = await deps.fetchToday(tz)
       if (deps.authGeneration() !== gen) return []
       if (res.ok && res.events) {
+        failedAt = null
         cache = { events: res.events, ts: now }
         latestCalendarSnapshot = { events: res.events, timeZone: tz }
         return res.events
       }
-      backoffUntil = now + NEGATIVE_TTL_MS
+      failedAt = now
     } catch (e) {
       if (deps.authGeneration() !== gen) return []
-      backoffUntil = now + NEGATIVE_TTL_MS
+      failedAt = now
       deps.warn('[meeting-notifier] tick failed:', e instanceof Error ? e.message : String(e))
     }
-    return []
+    return lastGood(now)
   }
 
   function rememberPoll(flight: number, at: number): void {
@@ -280,14 +297,17 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
         msUntil >= -RECORD_PROMPT_GRACE_MS &&
         !promptedKeys.has(key)
       ) {
-        promptedKeys.add(key)
-        notifiedKeys.add(key)
+        let shown = false
         try {
-          deps.onMeetingRecordPrompt(ev)
+          shown = deps.onMeetingRecordPrompt(ev) !== false
         } catch (e) {
           deps.warn('[meeting-notifier] record prompt failed:', e instanceof Error ? e.message : String(e))
         }
-        continue
+        if (shown) {
+          promptedKeys.add(key)
+          notifiedKeys.add(key)
+          continue
+        }
       }
 
       // Stage 2: T = 0 start alert (edge trigger on first poll crossing START_ALERT_WINDOW_MS).
@@ -295,7 +315,7 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
       if (prevMsUntil <= START_ALERT_WINDOW_MS) continue
       if (notifiedKeys.has(key)) continue
       notifiedKeys.add(key)
-      deps.notify(START_ALERT_TITLE, meetingAlertBody(ev.subject, msUntil))
+      deps.notify(START_ALERT_TITLE, meetingAlertBody(noticeSubject(ev), msUntil))
     }
   }
 

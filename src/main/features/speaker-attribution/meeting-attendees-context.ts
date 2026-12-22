@@ -12,6 +12,13 @@ import { isAnonymousSpeakerName } from '@shared/speaker-screen-names'
 import { authStatus } from '../../auth'
 import { loadEntityDisplayNames } from '../../brain/store'
 import { calendarActiveAttendees, type CalendarAttendeeEntry, type CalendarEventWithAttendees } from '../../calendar'
+import {
+  noteRecordingInvite,
+  onRecordingEnded,
+  pinRecordingInvite,
+  recordingInvite,
+  recordingMeetingStart
+} from '../../recording-invite'
 import { getSettings } from '../../store'
 import { setScreenPeople, setScreenUserName } from '../speaker-from-screen'
 import {
@@ -19,7 +26,6 @@ import {
   getActiveMeetingContext,
   normalizeAttendeeDisplayName,
   setActiveMeetingContext,
-  setActiveMeetingSubject,
   type ActiveMeetingAttendeesSnapshot
 } from './active-meeting-state'
 
@@ -35,6 +41,8 @@ export {
 export const ACTIVE_MEETING_PAST_WINDOW_MS = 15 * 60_000
 export const ACTIVE_MEETING_FUTURE_WINDOW_MS = 20 * 60_000
 const CACHE_TTL_MS = 30_000
+/** People join a little early: a meeting about to start counts as running, so it beats the one just ending. */
+const ACTIVE_MEETING_JOIN_LEAD_MS = 2 * 60_000
 
 export interface RefreshActiveMeetingAttendeesDeps {
   now?: () => number
@@ -89,6 +97,11 @@ export function clearActiveMeetingContext(): void {
   clearActiveMeetingState()
   lastFetchedAt = 0
 }
+
+// Nothing later (the next recording's first seconds, an import) may inherit the finished meeting.
+onRecordingEnded((meeting) => {
+  if (meeting !== null) clearActiveMeetingContext()
+})
 
 function normalizeEmail(raw: string | undefined): string {
   return typeof raw === 'string' ? raw.trim().toLowerCase() : ''
@@ -244,8 +257,8 @@ export function selectActiveCalendarMeeting(
     const bHasOthers = otherCheck(b) ? 1 : 0
     // A real invite with other people always beats a solo Focus Time / Busy block.
     if (aHasOthers !== bHasOthers) return bHasOthers - aHasOthers
-    const aLive = a.startMs <= nowMs && nowMs <= a.endMs ? 1 : 0
-    const bLive = b.startMs <= nowMs && nowMs <= b.endMs ? 1 : 0
+    const aLive = a.startMs - ACTIVE_MEETING_JOIN_LEAD_MS <= nowMs && nowMs <= a.endMs ? 1 : 0
+    const bLive = b.startMs - ACTIVE_MEETING_JOIN_LEAD_MS <= nowMs && nowMs <= b.endMs ? 1 : 0
     if (aLive !== bLive) return bLive - aLive
     const aOnline = a.online ? 1 : 0
     const bOnline = b.online ? 1 : 0
@@ -305,9 +318,20 @@ export async function refreshActiveMeetingAttendees(
   deps: RefreshActiveMeetingAttendeesDeps = {}
 ): Promise<ActiveMeetingAttendeesSnapshot> {
   const now = deps.now ?? Date.now
-  const nowMs = now()
+  // While recording, the calendar is read as of the start and the answer is kept: a late or repeated read
+  // must not move the recording to the next meeting.
+  const meeting = recordingMeetingStart()
+  if (meeting !== null) {
+    noteRecordingInvite(meeting)
+    const pinned = recordingInvite(meeting)
+    if (pinned) {
+      setActiveMeetingContext(pinned)
+      return getActiveMeetingContext()
+    }
+  }
+  const nowMs = meeting ?? now()
   const useDefaultCache = !deps.fetchCalendarEvents && !deps.readAuth && !deps.readProfileName && !deps.readBrainNames
-  if (useDefaultCache && !deps.force && lastFetchedAt > 0 && nowMs - lastFetchedAt < CACHE_TTL_MS) {
+  if (useDefaultCache && meeting === null && !deps.force && lastFetchedAt > 0 && nowMs - lastFetchedAt < CACHE_TTL_MS) {
     return getActiveMeetingContext()
   }
 
@@ -357,8 +381,10 @@ export async function refreshActiveMeetingAttendees(
     brainPeople
   })
   const activeEvent = selectActiveCalendarMeeting(events ?? [], nowMs)
+  if (meeting !== null && events) pinRecordingInvite(meeting, { ...extracted, subject: activeEvent?.subject ?? null })
+  // A recording that started or ended while this read was out owns the live context now.
+  if (recordingMeetingStart() !== meeting) return getActiveMeetingContext()
   setActiveMeetingContext(extracted)
-  setActiveMeetingSubject(activeEvent?.subject ?? null)
   if (useDefaultCache) lastFetchedAt = nowMs
 
   if (extracted.operatorName) applyUserName(extracted.operatorName)

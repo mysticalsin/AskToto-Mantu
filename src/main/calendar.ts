@@ -18,6 +18,8 @@ const GRAPH = 'https://graph.microsoft.com/v1.0'
 // 300 s default, leaving the tray panel on "Loading agenda…" for five minutes. Same bound as every other
 // outbound call in main (license.ts's ACTIVATE_TIMEOUT_MS); Graph answers a 25-event calendarView in ~1 s.
 const GRAPH_TIMEOUT_MS = 10_000
+/** A day is read page by page; this bounds a runaway calendar at a few hundred events. */
+const MAX_DAY_PAGES = 8
 
 /** Wall-clock offset of `tz` at instant `at`, in ms east of UTC. Node exposes no offset accessor, so we
  *  format the instant in the zone and diff against UTC — that keeps half-hour zones and DST honest. */
@@ -125,7 +127,13 @@ export async function calendarToday(tz: string): Promise<CalendarTodayResult> {
 export async function calendarTodayForAlert(tz: string): Promise<CalendarTodayResult> {
   const token = await getGraphToken(['Calendars.Read'])
   if (!token) return { ok: false, needsConsent: true }
-  const { healthSignal: _healthSignal, ...result } = await fetchCalendarToday(token, tz, toAlertEvent)
+  // Reminders and auto record must never act on a cancelled or declined meeting.
+  const { healthSignal: _healthSignal, ...result } = await fetchCalendarToday(
+    token,
+    tz,
+    toAlertEvent,
+    COACH_EVENT_SELECT
+  )
   return result
 }
 
@@ -394,31 +402,40 @@ async function fetchCalendarToday(
   token: string,
   tz: string,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  mapper: (ev: any) => CalendarEvent = toEvent
+  mapper: (ev: any) => CalendarEvent = toEvent,
+  select: string = EVENT_SELECT
 ): Promise<CalendarConnectorResult> {
   const zone = safeTimeZone(tz)
 
   try {
     const { start, end } = todayBounds(zone)
-    const url =
+    let url: string | null =
       `${GRAPH}/me/calendarView?startDateTime=${encodeURIComponent(start)}&endDateTime=${encodeURIComponent(end)}` +
-      `&$select=${EVENT_SELECT}&$orderby=start/dateTime&$top=25`
-    const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${token}`, Prefer: `outlook.timezone="${zone}"` },
-      signal: AbortSignal.timeout(GRAPH_TIMEOUT_MS)
-    })
-    if (res.status === 401 || res.status === 403) {
-      return { ok: false, needsConsent: true, healthSignal: 'consent_required' }
-    }
-    if (!res.ok) {
-      return {
-        ok: false,
-        error: 'Calendar unavailable — try again.',
-        ...(res.status >= 500 ? { healthSignal: 'transient_failure' as const } : {})
+      `&$select=${select}&$orderby=start/dateTime&$top=25`
+    const rows: unknown[] = []
+    for (let page = 0; url && page < MAX_DAY_PAGES; page++) {
+      const res: Response = await fetch(url, {
+        headers: { Authorization: `Bearer ${token}`, Prefer: `outlook.timezone="${zone}"` },
+        signal: AbortSignal.timeout(GRAPH_TIMEOUT_MS)
+      })
+      if (res.status === 401 || res.status === 403) {
+        return { ok: false, needsConsent: true, healthSignal: 'consent_required' }
       }
+      if (!res.ok) {
+        return {
+          ok: false,
+          error: 'Calendar unavailable \u2014 try again.',
+          ...(res.status >= 500 ? { healthSignal: 'transient_failure' as const } : {})
+        }
+      }
+      const data = (await res.json()) as { value?: unknown[]; '@odata.nextLink'?: unknown }
+      if (Array.isArray(data.value)) rows.push(...data.value)
+      const next = data['@odata.nextLink']
+      // The token goes to Graph only, whatever the page says.
+      url = typeof next === 'string' && next.startsWith(`${GRAPH}/`) ? next : null
     }
-    const data = (await res.json()) as { value?: unknown[] }
-    const events = Array.isArray(data.value) ? data.value.map(mapper) : []
+    // Only the read that asked for the two flags can act on them.
+    const events = (select === EVENT_SELECT ? rows : rows.filter((ev) => !isOffCalendar(ev))).map(mapper)
     auditLog('calendar.read', { count: events.length }) // metadata only — never the event bodies
     return { ok: true, events, healthSignal: 'operation_succeeded' }
   } catch {
