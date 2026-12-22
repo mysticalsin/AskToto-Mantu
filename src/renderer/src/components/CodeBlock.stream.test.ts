@@ -12,6 +12,7 @@ const host = vi.hoisted(() => {
   return {
     incomplete: false,
     highlighted: [] as string[],
+    broken: false,
     render<T>(fn: () => T): T {
       at = 0
       return fn()
@@ -20,6 +21,7 @@ const host = vi.hoisted(() => {
       slots.length = 0
       this.highlighted.length = 0
       this.incomplete = false
+      this.broken = false
     },
     useState<T>(initial: T): [T, (next: T) => void] {
       const i = at++
@@ -43,13 +45,12 @@ const host = vi.hoisted(() => {
 
 vi.mock('react', () => ({ useState: host.useState, useRef: host.useRef, useEffect: host.useEffect }))
 vi.mock('streamdown', () => ({ useIsCodeFenceIncomplete: () => host.incomplete }))
-vi.mock('shiki/core', () => ({
-  createHighlighterCore: async () => ({
-    codeToHtml: (code: string) => {
-      host.highlighted.push(code)
-      return `<pre class="shiki"><code>${code}</code></pre>`
-    }
-  })
+vi.mock('../lib/shiki-client', () => ({
+  highlightInWorker: async (code: string) => {
+    host.highlighted.push(code)
+    if (host.broken) throw new Error('worker gone')
+    return `<pre class="shiki"><code>${code}</code></pre>`
+  }
 }))
 
 import { CodeBlock } from './CodeBlock'
@@ -94,7 +95,7 @@ describe('CodeBlock while streaming', () => {
   it('does not highlight a block that is still open', async () => {
     host.incomplete = true
     shown('const a = 1')
-    await vi.advanceTimersByTimeAsync(300)
+    await vi.advanceTimersByTimeAsync(5000)
     expect(host.highlighted).toEqual([])
     expect(shown('const a = 1')).toBe('const a = 1')
   })
@@ -108,10 +109,11 @@ describe('CodeBlock while streaming', () => {
     expect(shown('const a = 1')).toContain('class="shiki"')
   })
 
-  it('still highlights a block that was stopped before it closed', async () => {
-    host.incomplete = true
+  it('shows the plain code when the highlighter fails', async () => {
+    host.broken = true
     shown('const a = 1')
-    await vi.advanceTimersByTimeAsync(2000)
-    expect(shown('const a = 1')).toContain('class="shiki"')
+    await vi.advanceTimersByTimeAsync(100)
+    expect(host.highlighted).toEqual(['const a = 1'])
+    expect(shown('const a = 1')).toBe('const a = 1')
   })
 })

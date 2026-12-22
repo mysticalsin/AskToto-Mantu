@@ -141,6 +141,7 @@ vi.mock('react', () => ({
 // 'react' host above instead of a real dispatcher-less call.
 import { useAsk } from './state'
 import { composerAttachments } from './lib/composer-attachments'
+import { liveStreamCount } from './lib/stream-batch'
 
 type TotoStub = {
   ask: ReturnType<typeof vi.fn>
@@ -1060,6 +1061,17 @@ describe('streamed text batching', () => {
     }
     await vi.advanceTimersByTimeAsync(0)
     expect(view.result.answer?.text).toBe('One two three')
+  })
+
+  it.each(['done', 'stop', 'error', 'clear'])('counts the answer as streaming until %s', async (end) => {
+    const before = liveStreamCount()
+    const { view, id } = await start('low-end')
+    expect(liveStreamCount()).toBe(before + 1)
+    if (end === 'done') toto.__fireDone({ id })
+    else if (end === 'error') toto.__fireError({ id, message: 'Interrupted' })
+    else if (end === 'stop') view.result.cancel('user')
+    else view.result.clear()
+    expect(liveStreamCount()).toBe(before)
   })
 
   it('never loses or reorders a character, however the text is cut and timed', async () => {

@@ -13,6 +13,7 @@ vi.mock('streamdown', async (original) => ({
 
 import { parseMarkdownIntoBlocks } from 'streamdown'
 import { prepareAnswerMarkdown } from '@shared/answer-markdown'
+import { createTextBatcher } from '../lib/stream-batch'
 import { Markdown } from './Markdown'
 
 const render = (text: string): Record<string, unknown> => {
@@ -30,11 +31,16 @@ describe('Markdown while streaming', () => {
     expect(second.components).toBe(first.components)
   })
 
-  it('marks the answer as open only while its last code fence is unclosed', () => {
+  it('marks the answer as open only while its last code fence is unclosed and a stream runs', () => {
+    const stream = createTextBatcher(() => {})
+    stream.begin()
     expect(render('Text\n\n```ts\nconst a').isAnimating).toBe(true)
     expect(render('Text\n\n```ts\nconst a = 1\n```').isAnimating).toBe(false)
     expect(render('Text ~~~ inline, no fence').isAnimating).toBe(false)
     expect(render('~~~\nraw').isAnimating).toBe(true)
+    // Done, stopped or failed: the fence counts as closed, so table buttons work and the block is highlighted.
+    stream.end()
+    expect(render('Text\n\n```ts\nconst a').isAnimating).toBe(false)
   })
 
   it('keeps every finished block identical as the answer grows', () => {
