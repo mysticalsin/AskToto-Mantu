@@ -34,6 +34,8 @@ const mocks = vi.hoisted(() => {
     getPackageRuntimeContract: vi.fn(),
     readSettingsAtAuthorityBoundary: vi.fn(),
     getSpeechPolicyAuthorityStatus: vi.fn(),
+    netRequest: vi.fn((_options: unknown) => ({ on: vi.fn(), end: vi.fn(), abort: vi.fn() })),
+    createSpeechPackEngine: vi.fn((_options: unknown) => ({})),
     asrModelPath: vi.fn<(_name: string) => string>(() => {
       throw new Error('Refused ASR request reached model-path I/O')
     }),
@@ -77,8 +79,9 @@ vi.mock('./model-policy-client', () => ({
 vi.mock('@shared/package-profile', () => ({ METIS_PACKAGE_PROFILE: 'full' }))
 vi.mock('electron', () => ({
   app: { getVersion: () => '2.1.0', getPath: mocks.asrModelPath },
-  net: { fetch: mocks.asrFetch }
+  net: { fetch: mocks.asrFetch, request: mocks.netRequest }
 }))
+vi.mock('./features/components/speech-pack/engine', () => ({ createSpeechPackEngine: mocks.createSpeechPackEngine }))
 vi.mock('./logger', () => ({ mainLog: { warn: vi.fn(), info: vi.fn() } }))
 
 afterEach(() => {
@@ -111,6 +114,28 @@ function refusedAsrFetch(refusal: string): { ok: false; error: string } {
 }
 
 describe('speech-pack desktop lifecycle', () => {
+  it('builds the download engine on a fetch that follows the system proxy of the host it contacts', async () => {
+    for (const key of ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy']) vi.stubEnv(key, '')
+    try {
+      const desktop = startSpeechPackDesktop(options())
+      const passed = mocks.createSpeechPackService.mock.calls.at(-1)?.[0] as unknown as {
+        createEngine: (engineOptions: unknown) => unknown
+      }
+      passed.createEngine({ rootDir: '/packs' })
+      const built = mocks.createSpeechPackEngine.mock.calls.at(-1)?.[0] as unknown as { fetch: typeof fetch }
+      const ctrl = new AbortController()
+      const pending = built.fetch('https://huggingface.co/acme/model', { redirect: 'manual', signal: ctrl.signal })
+      ctrl.abort(new Error('done'))
+      await expect(pending).rejects.toThrow('done')
+      expect(mocks.netRequest).toHaveBeenCalledWith(
+        expect.objectContaining({ url: 'https://huggingface.co/acme/model', redirect: 'manual' })
+      )
+      await desktop.shutdown()
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
   it.each([
     'sender',
     'authentication',
