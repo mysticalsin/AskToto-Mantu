@@ -149,7 +149,6 @@ export const IPC = {
   brainOkfStatus: 'brain:okfStatus',
   brainRead: 'brain:read',
   brainEntityNames: 'brain:entityNames',
-  restoreEmbeddedCloudflareKey: 'settings:restoreEmbeddedCloudflareKey',
   brainOpenDashboard: 'brain:openDashboard',
   brainRebuildAll: 'brain:rebuildAll',
   brainPreservedIndexesList: 'brain:preservedIndexes:list',
@@ -408,7 +407,6 @@ export const IPC = {
   licenseActivate: 'license:activate',
   licenseStatus: 'license:status',
   licenseGate: 'license:gate',
-  cloudflareConnect: 'cloudflare:connect',
   identitySnapshot: 'identity:snapshot',
   memberLicenseActivate: 'license:memberActivate',
   memberLicenseDeactivate: 'license:memberDeactivate',
@@ -1402,12 +1400,6 @@ export const PublicSettingsSchema = BaseSettingsSchema.extend({
   operatorReporting: z.enum(['off-by-policy', 'not-configured', 'pending', 'enrolled', 'revoked']).optional(),
   operatorAddressCleared: z.boolean().default(false),
   /** Active provider is usable when its key and any extra setup are both present. */
-  /** MQA-261: this build shipped a Cloudflare key, so a user who removed theirs can get it back.
-   *  Reads the packaged bundle only — it says nothing about whether a key is stored right now, which is
-   *  `hasKeys.cloudflare`. Both are needed: the restore affordance shows only when a key IS available and
-   *  is NOT currently stored. False on every ordinary keyless build, so the affordance never appears
-   *  where there is nothing to restore. */
-  embeddedCloudflareKeyAvailable: z.boolean().default(false),
   providerReady: z.boolean(),
   /** A reachable provider can answer a screen ask from on-device OCR text. No provider receives pixels. */
   visionReady: z.boolean(),

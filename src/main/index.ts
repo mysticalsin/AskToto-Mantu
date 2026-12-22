@@ -741,7 +741,6 @@ import {
   promptCacheKey as makePromptCacheKey,
   resolveOperatorBaseUrl
 } from '@shared/operator'
-import { cloudflareConnectTarget } from './cloudflare-connect'
 import { skillLockHashForMode } from './mode-skills'
 import {
   operatorAskTransport,
@@ -1091,12 +1090,6 @@ import { adaptAcceleratorForPlatform, isSafeAccelerator } from '@shared/accelera
 import { formatResetPhrase } from '@shared/reset-time'
 import { applySpeakerNames, clusterNamePairsFromAlignment } from '@shared/transcript-align'
 import { freezeAsciiUserAgent } from './app-user-agent'
-import {
-  importEmbeddedCloudflareKey,
-  embeddedCloudflareKeyAvailable,
-  getEmbeddedCloudflareCredential,
-  restoreEmbeddedCloudflareKey
-} from './embedded-cloudflare-key'
 
 // DevTools stay reachable only where dev-env permits them; packaged builds ignore ASKTOTO_DEVTOOLS.
 const DEVTOOLS_ENABLED = devToolsEnabled()
@@ -2374,9 +2367,6 @@ function publicSettings(): PublicSettings {
     contentProtection: contentProtectionOn(),
     // Same rule for the stronger switch: the Privacy toggle must show what capture actually obeys.
     privateView: privateViewOn(),
-    // MQA-261: does a shipped key exist to fall back on? The renderer pairs this with
-    // hasKeys.cloudflare to decide whether to offer a restore — available AND not currently stored.
-    embeddedCloudflareKeyAvailable: embeddedCloudflareKeyAvailable(),
     providerReady,
     // Screen ask is OCR text sent to a reachable provider. No provider is vision-capable. A missing
     // endpoint still hides the control, so the app does not capture a screen it cannot send.
@@ -5872,13 +5862,6 @@ function registerIpc(): void {
     const serverUrl = urlLocked ? getSettings().licenseServerUrl || parsed.data.serverUrl : parsed.data.serverUrl
     return activateLicenseForRenderer(serverUrl, parsed.data.licenseKey)
   })
-  ipcMain.handle(IPC.cloudflareConnect, (e) => {
-    assertMainWindow(e)
-    const target = cloudflareConnectTarget(getSettings())
-    if (!target.ok) return target
-    void shell.openExternal(target.href).catch(() => undefined)
-    return target
-  })
   // Read-only, local settings only — never touches the network. Mirrors metricsRead's pattern of
   // returning a safe empty/default shape (rather than throwing) when signed out.
   ipcMain.handle(IPC.licenseStatus, (e) => {
@@ -5944,23 +5927,6 @@ function registerIpc(): void {
     // actual effect, not just the channel name, so a credential removal is never mislabeled as a set.
     auditLog(parsed.key.trim() ? 'key.set' : 'key.removed', { provider: parsed.provider })
     return { hasKeys: hasKeysMap() }
-  })
-
-  // MQA-261: put the shipped Cloudflare key back. Main-window-gated like every other credential write —
-  // the Intelligence window's reader preload must never reach a key mutation.
-  //
-  // resetProviderHealth is not incidental: the reason a user reaches for this is usually that asks started
-  // failing, and a recorded auth verdict against 'cloudflare' would otherwise keep the restored key
-  // demoted until it happened to succeed. Same pairing setApiKey and clearApiKey already use.
-  ipcMain.handle(IPC.restoreEmbeddedCloudflareKey, (e) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return { ok: false, error: 'Unlock Metis first.', hasKeys: hasKeysMap() }
-    const result = restoreEmbeddedCloudflareKey()
-    if (result.ok) {
-      resetProviderHealth('cloudflare')
-      resetHeadroom('cloudflare')
-    }
-    return { ...result, hasKeys: hasKeysMap() }
   })
 
   ipcMain.handle(IPC.clearApiKey, async (e, payload: unknown) => {
@@ -8398,15 +8364,6 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           await restoreCliLimits(join(app.getPath('userData'), 'cli-limits.json'))
           void verifyCliSessions()
         }
-      })
-      // Seed an optional installer-embedded Cloudflare proxy key, once per profile, so a fresh install of
-      // the default provider can answer with zero paste-a-key setup when the operator chose to embed one.
-      // See embedded-cloudflare-key.ts — a no-op when no bundle was packaged.
-      // M2-0518: the first-launch seed decrypts the bundle and writes the keystore, so it starts behind the first show;
-      // the renderer then re-reads settings, so a seeded provider shows as ready without a relaunch.
-      bootWork.run('importEmbeddedCloudflareKey', () => {
-        importEmbeddedCloudflareKey()
-        notifySettingsChanged()
       })
       applyBootOperatorEnvOverrides(app.getPath('userData'), getSettings, setSettings)
       // Local AI boot is readiness-only. We may warm an already-downloaded selected model after policy and

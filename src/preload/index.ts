@@ -266,9 +266,6 @@ const api = {
     ipcRenderer.invoke(IPC.setApiKey, { provider, key }),
   clearApiKey: (provider: ProviderId): Promise<{ hasKeys: Record<string, boolean> }> =>
     ipcRenderer.invoke(IPC.clearApiKey, { provider }),
-  /** MQA-261: put back the Cloudflare key this build shipped with, after the user removed it. */
-  restoreEmbeddedCloudflareKey: (): Promise<{ ok: boolean; error?: string; hasKeys: Record<string, boolean> }> =>
-    ipcRenderer.invoke(IPC.restoreEmbeddedCloudflareKey),
   testApiKey: (provider: ProviderId, key: string): Promise<TestKeyResponse> =>
     ipcRenderer.invoke(IPC.testApiKey, { provider, key }),
   detectApiKey: (key: string): Promise<DetectApiKeyResponse> => ipcRenderer.invoke(IPC.detectApiKey, { key }),
@@ -818,8 +815,6 @@ const api = {
     ipcRenderer.invoke(IPC.licenseActivate, payload),
   licenseStatus: (): Promise<LicenseStatusResult> => ipcRenderer.invoke(IPC.licenseStatus),
   licenseGate: (): Promise<LicenseGateVerdict> => ipcRenderer.invoke(IPC.licenseGate),
-  cloudflareConnect: (): Promise<{ ok: boolean; href?: string; error?: string }> =>
-    ipcRenderer.invoke(IPC.cloudflareConnect),
   identitySnapshot: (): Promise<IdentitySnapshot> => ipcRenderer.invoke(IPC.identitySnapshot),
   memberLicenseActivate: (payload: MemberActivatePayload): Promise<MemberActivateResult> =>
     ipcRenderer.invoke(IPC.memberLicenseActivate, payload),

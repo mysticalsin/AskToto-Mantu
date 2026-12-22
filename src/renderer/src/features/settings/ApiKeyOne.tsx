@@ -314,7 +314,7 @@ export function ApiKeyOne({
   confirmRemove: ProviderId | null
   onArmRemove: (id: ProviderId) => void
   onCancelRemove: () => void
-  /** When set, Use asks the parent. Cloudflare login stays on that path. */
+  /** When set, Use asks the parent. */
   onActivate?: (id: ProviderId) => void
 }): JSX.Element {
   const provider = settings.provider
