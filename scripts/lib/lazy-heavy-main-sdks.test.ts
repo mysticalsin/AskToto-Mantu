@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { transformSync } from 'esbuild'
 import { describe, expect, it } from 'vitest'
-import config from '../../electron.vite.config'
+import config, { LAZY_SDK_IMPORTS } from '../../electron.vite.config'
 
 type Transform = (code: string, id: string) => string | null
 
@@ -14,15 +14,10 @@ const root = resolve(__dirname, '../..')
 const plugins = (config as unknown as { main: { plugins: Array<{ name: string; transform: Transform }> } }).main.plugins
 const plugin = plugins.find((p) => p.name === 'metis-lazy-heavy-main-sdks')!
 
-const handled: Array<[string, string[]]> = [
-  ['src/main/llm/openai.ts', ['OpenAI']],
-  ['src/main/llm/anthropic.ts', ['Anthropic']],
-  ['src/main/llm/dust-client.ts', ['DustAPI']],
-  ['src/main/mcp/mcpClient.ts', ['Client', 'StreamableHTTPClientTransport']],
-  ['src/main/features/brain-connections/local-program.ts', ['Client']],
-  ['src/main/features/custom-mcp/wire.ts', ['Client']],
-  ['src/main/features/custom-mcp/stdio-transport.ts', ['ReadBuffer', 'serializeMessage']]
-]
+// The file list comes from the config, so a file that moves breaks the build and this test in one place.
+const handled = Object.entries(LAZY_SDK_IMPORTS).map(
+  ([suffix, imports]) => [suffix.slice(1), imports.flatMap((sdk) => Object.keys(sdk.values))] as const
+)
 
 /** Names used as values with nothing to bind them: esbuild's `define` replaces exactly those references. */
 function unboundNames(code: string, names: string[]): string[] {
@@ -31,14 +26,20 @@ function unboundNames(code: string, names: string[]): string[] {
   return names.filter((name) => new RegExp(`__unbound__${name}\\b`).test(out))
 }
 
-const openaiId = resolve(root, 'src/main/llm/openai.ts')
+const openaiId = resolve(root, handled.find(([, names]) => names.includes('OpenAI'))![0])
 
 describe('lazy heavy main SDKs build transform', () => {
+  it('handles every file that lazy loads an SDK', () => {
+    expect(handled.length).toBe(7)
+  })
+
   it.each(handled)('%s keeps no undeclared SDK name and no eager SDK import', (file, names) => {
     const out = plugin.transform(readFileSync(resolve(root, file), 'utf8'), resolve(root, file))!
     expect(unboundNames(out, names)).toEqual([])
     const js = transformSync(out, { loader: 'ts' }).code
-    expect(js).not.toMatch(/^import [^\n]*from ["'](openai|@anthropic-ai\/sdk|@dust-tt\/client|@modelcontextprotocol\/)/m)
+    expect(js).not.toMatch(
+      /^import [^\n]*from ["'](openai|@anthropic-ai\/sdk|@dust-tt\/client|@modelcontextprotocol\/)/m
+    )
   })
 
   it('keeps `instanceof OpenAI.APIError` working, loading the SDK only when the check runs', () => {

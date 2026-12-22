@@ -75,7 +75,8 @@ const lazyMcpClient: LazySdkImport = {
   values: { Client: '__lazyMcpClient()' }
 }
 
-const LAZY_SDK_IMPORTS: Record<string, LazySdkImport[]> = {
+/** Exported for scripts/lib/lazy-heavy-main-sdks.test.ts, which runs the transform on each of these files. */
+export const LAZY_SDK_IMPORTS: Record<string, LazySdkImport[]> = {
   '/src/main/llm/openai.ts': [lazyDefaultImport('OpenAI', 'openai')],
   '/src/main/llm/anthropic.ts': [lazyDefaultImport('Anthropic', '@anthropic-ai/sdk')],
   '/src/main/llm/dust-client.ts': [
