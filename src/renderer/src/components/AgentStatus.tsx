@@ -2,6 +2,8 @@ import { useLayoutEffect, useRef } from 'react'
 import { ThinkingOrb, type OrbTheme } from 'thinking-orbs'
 import { AGENT_STATUS, type AgentStatusKind } from '../lib/agent-status'
 import { paintOrbFirstFrame } from '../lib/orb-first-frame'
+import { isLowVisuals } from '../lib/decorative-frame-loop'
+import { BrandThinkingOrb } from './BrandThinkingOrb'
 
 export type { AgentStatusKind }
 
@@ -66,7 +68,19 @@ export function AgentStatus({
       {showCaption && <span className="agent-status__word">{captionText}</span>}
       {percentLabel && <span className="agent-status__word tabular-nums">{percentLabel}</span>}
       <span className="agent-status__orb" aria-hidden="true">
-        <ThinkingOrb state={spec.state} size={orbSize} theme={theme} speed={1} aria-label={captionText} />
+        {/* The package's own loop repaints every vsync; on low-end hardware ours follows the orb frame budget. */}
+        {isLowVisuals() ? (
+          <BrandThinkingOrb
+            state={spec.state}
+            size={orbSize}
+            theme={theme}
+            idle={false}
+            calm={kind === 'listening' || kind === 'loading' || kind === 'loading-model'}
+            aria-label={captionText}
+          />
+        ) : (
+          <ThinkingOrb state={spec.state} size={orbSize} theme={theme} speed={1} aria-label={captionText} />
+        )}
       </span>
     </div>
   )

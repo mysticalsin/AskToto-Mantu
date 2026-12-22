@@ -302,7 +302,9 @@ export function GlassOrb({
     const resting = orbState === ORB_STATE.idle
     let engaged = typeof document.hasFocus === 'function' ? document.hasFocus() : true
     let pointerInside = false
-    const loop = createFrameLoop(paintNow, () => orbFrameBudget({ resting, engaged: engaged || pointerInside }))
+    const loop = createFrameLoop(paintNow, () =>
+      orbFrameBudget({ resting, calm: orbState === 'listening', engaged: engaged || pointerInside })
+    )
     let syncLoop = (): void => {}
     const onFocus = (): void => {
       engaged = true

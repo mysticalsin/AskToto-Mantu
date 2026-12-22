@@ -33,6 +33,8 @@ export function BrandThinkingOrb({
   theme = 'dark',
   speed = 1,
   animate = true,
+  calm = state === 'listening',
+  idle,
   minDpr = 1,
   className,
   ...rest
@@ -43,6 +45,10 @@ export function BrandThinkingOrb({
   speed?: number
   /** Settings picker: only the selected card keeps a live rAF. */
   animate?: boolean
+  /** Waiting, not producing: the calm frame rate instead of the full one. */
+  calm?: boolean
+  /** Defaults to the resting `solving` state. AgentStatus draws `solving` while an answer is in flight. */
+  idle?: boolean
   /** Backing-store floor. The Bar Circle passes BAR_PILL_BACKING_DPR, as its first frame does. */
   minDpr?: number
   className?: string
@@ -73,12 +79,11 @@ export function BrandThinkingOrb({
     }
     const surfaceHidden = (): boolean => document.visibilityState === 'hidden' || overlayHidden()
     const deferred = createDeferredPaint(paintNow, surfaceHidden)
-    // Resting paints at the idle budget (under 1% CPU). The kill switch restores 60/30 from focus
-    // and pointer. Every other state runs at the 60 fps cap. Reduced motion never reaches this budget.
-    const resting = state === ORB_STATE.idle
+    // Resting and waiting paint slowly, answering at full rate. Reduced motion never reaches this budget.
+    const resting = idle ?? state === ORB_STATE.idle
     let engaged = typeof document.hasFocus === 'function' ? document.hasFocus() : true
     let pointerInside = false
-    const loop = createFrameLoop(paintNow, () => orbFrameBudget({ resting, engaged: engaged || pointerInside }))
+    const loop = createFrameLoop(paintNow, () => orbFrameBudget({ resting, calm, engaged: engaged || pointerInside }))
     // Assigned once the loop controller exists.
     let syncLoop = (): void => {}
     const onFocus = (): void => {
@@ -159,7 +164,7 @@ export function BrandThinkingOrb({
       document.removeEventListener('pointerover', onPointerOver)
       document.removeEventListener('pointerout', onPointerOut)
     }
-  }, [state, size, dark, speed, animate, minDpr])
+  }, [state, size, dark, speed, animate, calm, idle, minDpr])
 
   return (
     <canvas
