@@ -116,7 +116,7 @@ import {
 } from '@shared/ipc'
 import type { ScreenRepairResult } from '@shared/screen-permission'
 import type { RightEdgeState, RightEdgeSurfaceState } from '@shared/right-edge-state'
-import type { ProviderId } from '@shared/providers'
+import type { KeyId, ProviderId } from '@shared/providers'
 import type { RecapStatus } from '@shared/recap-status'
 import type { RecallHydration } from '@shared/recall-hydration'
 import type { RecallSearchResult } from '@shared/recall-search'
@@ -262,9 +262,9 @@ const api = {
   /** Sent only after `setSettings({ onboardingDone: true })` resolves. Never use this as a settings write. */
   onboardingExit: (destination: 'answer' | 'settings'): void => ipcRenderer.send(IPC.onboardingExit, destination),
   recoverEncryptedProfile: (): Promise<ProfileRecoveryResult> => ipcRenderer.invoke(IPC.settingsRecoverProfile),
-  setApiKey: (provider: ProviderId, key: string): Promise<{ hasKeys: Record<string, boolean> }> =>
+  setApiKey: (provider: KeyId, key: string): Promise<{ hasKeys: Record<string, boolean> }> =>
     ipcRenderer.invoke(IPC.setApiKey, { provider, key }),
-  clearApiKey: (provider: ProviderId): Promise<{ hasKeys: Record<string, boolean> }> =>
+  clearApiKey: (provider: KeyId): Promise<{ hasKeys: Record<string, boolean> }> =>
     ipcRenderer.invoke(IPC.clearApiKey, { provider }),
   testApiKey: (provider: ProviderId, key: string): Promise<TestKeyResponse> =>
     ipcRenderer.invoke(IPC.testApiKey, { provider, key }),

@@ -509,7 +509,7 @@ describe('OnboardingExperience does not finish itself', () => {
           setTimeout(() => {
             resolve({
               providerReady: true,
-              provider: 'cloudflare',
+              provider: 'anthropic',
               cliConnected: {},
               lastClickedCli: null
             })
@@ -535,9 +535,9 @@ describe('OnboardingExperience does not finish itself', () => {
     await advance(2_000)
     expect(verify).toHaveBeenCalledTimes(2)
     expect(host.textContent).not.toContain('settings did not load')
-    expect(host.textContent).not.toContain('Ready: Cloudflare AI connected')
+    expect(host.textContent).not.toContain('Ready: Claude · Anthropic configured')
     await advance(7_000)
-    expect(host.textContent).toContain('Ready: Cloudflare AI connected')
+    expect(host.textContent).toContain('Ready: Claude · Anthropic configured')
     expect(host.textContent).not.toContain('settings did not load')
   })
 

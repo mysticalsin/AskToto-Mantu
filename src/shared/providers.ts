@@ -16,7 +16,6 @@ export type ProviderId =
   | 'codex-cli'
   | 'gemini-cli'
   | 'gemini'
-  | 'cloudflare'
   | 'local'
   | 'custom'
 export type ProviderKind = 'anthropic' | 'openai' | 'dust' | 'cli' | 'local' // wire protocol
@@ -304,54 +303,6 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     vision: false,
     keyUrl: 'https://aistudio.google.com/apikey'
   },
-  cloudflare: {
-    id: 'cloudflare',
-    label: 'Cloudflare · AI Gateway',
-    blurb: "Your company's own Cloudflare Worker: one endpoint reaching Workers AI, OpenAI, Anthropic and Google.",
-    kind: 'openai',
-    // 'featured', and the default provider (ipc.ts DEFAULT_SETTINGS). It was 'more' while it was an
-    // expert option; it is now the route this product is configured around, so burying it behind the
-    // collapsed "Experience: more models" drawer would hide the one card most installs need to touch.
-    tier: 'featured',
-    // Deliberately EMPTY. Cloudflare's REST endpoint is account-scoped
-    // (POST /client/v4/accounts/{ACCOUNT_ID}/ai/v1/chat/completions) and authenticates with a
-    // Cloudflare ACCOUNT token — a secret that must never ship inside the app, because
-    // `npx asar extract` recovers any embedded string. So the account token lives as a Wrangler secret
-    // on an operator-deployed Worker, and this provider points at that Worker's URL, held per install
-    // in settings.cloudflareBaseUrl. See requiresUserBaseUrl().
-    baseUrl: '',
-    // MQA-226: Workers AI ids are BARE `@cf/...` at this endpoint. The `workers-ai/` prefix these used to
-    // carry is rejected outright — "No such model" — so every ask on the shipped default 404'd. The
-    // `{provider}/{model}` form IS real, but only for the third-party labs behind Unified Billing
-    // (`openai/gpt-5.5` answers "Insufficient balance; add money to your gateway or use BYOK"), so it
-    // needs a funded gateway and cannot be a default. Every id below was run against a live account
-    // before being listed; models the Workers Free plan refuses were dropped rather than guessed at.
-    models: [
-      '@cf/meta/llama-4-scout-17b-16e-instruct',
-      '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
-      '@cf/openai/gpt-oss-120b'
-    ],
-    defaultModel: '@cf/meta/llama-4-scout-17b-16e-instruct',
-    fastModel: '@cf/meta/llama-4-scout-17b-16e-instruct',
-    // MQA-229: the think tier must still FEEL instant. gpt-oss-120b is a reasoning model that spends its
-    // first seconds on hidden reasoning — measured live through the deployed Worker: first VISIBLE token
-    // at 3.6-14.2s, against a 2-3s answer budget — and routing.ts sends every "why/how/explain/compare"
-    // question to this tier, so most real asks sat behind that dead air. llama-3.3-70b-fp8-fast reaches
-    // its first visible token in ~0.4s (same prompt, same Worker) and is the strongest non-reasoning
-    // model this plan serves. gpt-oss-120b keeps the DEEP tier below: coding/math/explicit "think deeply"
-    // asks are rare and genuinely want the reasoning pass.
-    thinkModel: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
-    // gpt-oss-120b returns a real `reasoning` field alongside its answer and runs on the free plan.
-    // Verified live; the previous `anthropic/claude-sonnet-4-5` was wrong twice over — not a valid id at
-    // this endpoint, and a third-party route that needs Unified Billing credit.
-    deepModel: '@cf/openai/gpt-oss-120b',
-    keyHint: 'Key from your operator',
-    keyPattern: '', // operator-chosen shared secret — no fixed prefix to auto-detect
-    // The UI still shows that this route can discuss a screen. The pixels stay on device: OCR text is
-    // what a screen ask sends, and only when the user asks.
-    vision: false,
-    keyUrl: '' // issued by whoever deployed the Worker, not by a signup page
-  },
   local: {
     id: 'local',
     label: 'Métis Local · on-device',
@@ -374,7 +325,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     label: 'Custom · OpenAI-compatible',
     blurb: 'Point at any OpenAI-compatible endpoint you already run, to add more LLMs via API.',
     kind: 'openai',
-    // Featured alongside Cloudflare so adding another API endpoint is one click, not buried in "more".
+    // Featured so adding another API endpoint is one click, not buried in "more".
     tier: 'featured',
     baseUrl: '',
     models: [],
@@ -389,6 +340,10 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
 
 export const PROVIDER_IDS = Object.keys(PROVIDERS) as ProviderId[]
 
+/** The keystore slot of the cloud speech token. Not an answer provider: the name is the file older builds wrote. */
+export const SPEECH_TOKEN_ID = 'cloudflare'
+export type KeyId = ProviderId | typeof SPEECH_TOKEN_ID
+
 /** Filter provider ids to an org data-residency allowlist. A null/undefined allowlist = unrestricted
  *  (ids returned unchanged); otherwise only ids present in the allowlist survive. Used by the onboarding
  *  picker + Settings grid so the UI offers only what the main process will actually let answer. */
@@ -402,23 +357,15 @@ export function filterAllowedProviders(ids: ProviderId[], allowed: string[] | nu
 export interface ProviderEndpointSettings {
   customBaseUrl: string
   dustBaseUrl: string
-  cloudflareBaseUrl: string
 }
 
 /**
- * True when the registry ships NO endpoint for this provider, so the app cannot send a request until the
- * user supplies one.
- *  - 'custom'     — any OpenAI-compatible endpoint the user already runs.
- *  - 'cloudflare' — the operator's own Cloudflare Worker. Cloudflare's REST endpoint authenticates with
- *    a Cloudflare ACCOUNT token, which a packaged Electron app is not a safe place for
- *    (`npx asar extract` recovers any embedded string). The account token therefore stays a Wrangler
- *    secret on the Worker, and each install holds only the per-user METIS_PROXY_KEY plus that
- *    Worker's URL.
- * Callers use this to fail LOUDLY on a missing endpoint instead of letting the OpenAI SDK fall through to
- * its own default base URL — which would send the user's key and prompt to api.openai.com.
+ * True when the registry ships NO endpoint for this provider ('custom': any OpenAI-compatible endpoint the user
+ * already runs), so the app cannot send a request until the user supplies one. Callers fail loudly on a missing
+ * endpoint instead of letting the OpenAI SDK fall through to api.openai.com with the user's key and prompt.
  */
 export function requiresUserBaseUrl(id: ProviderId): boolean {
-  return id === 'custom' || id === 'cloudflare'
+  return id === 'custom'
 }
 
 /**
@@ -429,7 +376,6 @@ export function requiresUserBaseUrl(id: ProviderId): boolean {
  */
 export function providerBaseUrl(id: ProviderId, s: ProviderEndpointSettings): string {
   if (id === 'custom') return s.customBaseUrl
-  if (id === 'cloudflare') return s.cloudflareBaseUrl
   if (id === 'dust') return s.dustBaseUrl
   return PROVIDERS[id].baseUrl
 }

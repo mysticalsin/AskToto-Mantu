@@ -41,7 +41,7 @@ describe('provisionalOnboardingSettings', () => {
   it('parses as PublicSettings with onboardingDone false', () => {
     const s = provisionalOnboardingSettings()
     expect(s.onboardingDone).toBe(false)
-    expect(s.provider).toBe('cloudflare')
+    expect(s.provider).toBe('anthropic')
     expect(s.hasApiKey).toBe(false)
   })
 })

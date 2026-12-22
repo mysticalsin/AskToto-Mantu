@@ -32,7 +32,9 @@ import {
   migrateRetiredModelMap,
   providerBaseUrl,
   requiresUserBaseUrl,
-  type ProviderId
+  type ProviderId,
+  type KeyId,
+  SPEECH_TOKEN_ID
 } from '@shared/providers'
 import { DUST_EMPTY_AGENTS_ERROR } from '@shared/dust-validate'
 import { mainLog } from './logger'
@@ -131,7 +133,7 @@ export function resetAdminManagedCache(): void {
 }
 export const resetAdminManagedCacheForTests = resetAdminManagedCache
 const settingsPath = () => join(dir(), 'settings.json')
-const keyPath = (provider: ProviderId) => join(dir(), `key-${provider}.bin`)
+const keyPath = (provider: KeyId) => join(dir(), `key-${provider}.bin`)
 
 /** Package facts and pre-initialization absence are bound once before the first settings read. */
 export const configureFreshLeanSpeechDefaults = (compiledProfile: 'full' | 'lean', contract: PackageRuntimeContract) =>
@@ -942,7 +944,7 @@ const AES_KEY_MARKER = Buffer.from('ATKAES1\n')
 // getApiKey() is called inside every IPC handler that needs the key (ask, test, dust agents…).
 // Each call hits the filesystem + runs AES-GCM decryption. Cache per provider; invalidated on
 // setApiKey / clearApiKey so a rotation is always reflected immediately.
-const _apiKeyCache = new Map<ProviderId, string>()
+const _apiKeyCache = new Map<KeyId, string>()
 
 export interface EncryptedProfileArchive {
   backupDir: string
@@ -1002,7 +1004,7 @@ export function archiveEncryptedProfile(): EncryptedProfileArchive {
   return { backupDir, files: moved }
 }
 
-export function setApiKey(provider: ProviderId, key: string): void {
+export function setApiKey(provider: KeyId, key: string): void {
   ensureDir()
   const trimmed = key.trim()
   const p = keyPath(provider)
@@ -1038,7 +1040,7 @@ export function setApiKey(provider: ProviderId, key: string): void {
   _settingsCache = null
 }
 
-export function clearApiKey(provider: ProviderId): void {
+export function clearApiKey(provider: KeyId): void {
   const p = keyPath(provider)
   forgetRefusal('provider-api-key', provider)
   _apiKeyCache.delete(provider)
@@ -1095,11 +1097,7 @@ export async function testApiKey(provider: ProviderId, key: string): Promise<Tes
     } else {
       const baseURL = providerBaseUrl(provider, settings)
       if (requiresUserBaseUrl(provider) && !baseURL) {
-        const missing =
-          provider === 'cloudflare'
-            ? 'Cloudflare needs your Worker URL in Advanced settings first.'
-            : 'Custom provider requires a base URL in Advanced settings.'
-        return { ok: false, error: missing }
+        return { ok: false, error: 'Custom provider requires a base URL in Advanced settings.' }
       }
       // No prompt leaves this machine. The probe picks the call that actually reads the key.
       const probed = await probeApiKey({ provider, key: trimmed, baseUrl: baseURL })
@@ -1188,7 +1186,7 @@ export async function listDustAgents(): Promise<DustAgentsResponse> {
   return fetchDustAgentList(getApiKey('dust'), getSettings())
 }
 
-export function getApiKey(provider: ProviderId): string {
+export function getApiKey(provider: KeyId): string {
   // Env-var keys bypass the cache — they're already an O(1) lookup and must stay live.
   const env = process.env[providerEnvironmentVariable(provider)]
   if (env) return env
@@ -1234,7 +1232,7 @@ export function getApiKey(provider: ProviderId): string {
   return key
 }
 
-export function hasApiKey(provider: ProviderId): boolean {
+export function hasApiKey(provider: KeyId): boolean {
   return getApiKey(provider).length > 0
 }
 
@@ -1298,7 +1296,7 @@ export function clearDustRefreshToken(): boolean {
 
 export function hasKeysMap(): Record<string, boolean> {
   const m: Record<string, boolean> = {}
-  for (const p of PROVIDER_IDS) m[p] = hasApiKey(p)
+  for (const p of [...PROVIDER_IDS, SPEECH_TOKEN_ID] as const) m[p] = hasApiKey(p)
   return m
 }
 

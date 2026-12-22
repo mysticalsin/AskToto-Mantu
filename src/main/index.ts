@@ -211,7 +211,6 @@ import {
   CONNECT_AI_NOTICE,
   nextLastClickedCli,
   pickWorkingCliPrimary,
-  portalFundedCloudflareModel,
   workingCliOrder
 } from '@shared/ask-routing'
 import {
@@ -1074,6 +1073,7 @@ import { SaveMeetingSchema, stripProvisionalLines } from '@shared/ipc'
 import {
   PROVIDERS,
   PROVIDER_IDS,
+  SPEECH_TOKEN_ID,
   providerBaseUrl,
   requiresUserBaseUrl,
   resolveModelTier,
@@ -2325,12 +2325,7 @@ function publicSettings(): PublicSettings {
             ? !!s.dustWorkspaceId.trim() && !!s.providerModels.dust
             : s.provider === 'custom'
               ? /^https:\/\//i.test(s.customBaseUrl) && !!s.providerModels.custom
-              : // Cloudflare ships a default model but NO endpoint (the operator's own Worker), so the
-                // https URL is the whole extra setup step. Unlike Custom it needs no model check —
-                // resolveModelTier always yields the registry default.
-                s.provider === 'cloudflare'
-                ? /^https:\/\//i.test(s.cloudflareBaseUrl)
-                : true))) ||
+              : true))) ||
     nextAskRoute({
       cliConnected: s.cliConnected,
       lastClickedCli: s.lastClickedCli,
@@ -5922,8 +5917,10 @@ function registerIpc(): void {
     // MQA-003/MQA-004: the recorded "this key is broken" verdict was about the OLD credential. Clearing
     // it here is what makes pasting a working key feel like it fixed the problem immediately, instead of
     // the provider staying demoted and flagged until the cooldown happened to expire.
-    resetProviderHealth(parsed.provider)
-    resetHeadroom(parsed.provider) // the old key's remaining-budget snapshot is meaningless for a new key
+    if (parsed.provider !== SPEECH_TOKEN_ID) {
+      resetProviderHealth(parsed.provider)
+      resetHeadroom(parsed.provider) // the old key's remaining-budget snapshot is meaningless for a new key
+    }
     // setApiKey() silently treats an empty/whitespace key as "clear the saved key" (store.ts) — audit the
     // actual effect, not just the channel name, so a credential removal is never mislabeled as a set.
     auditLog(parsed.key.trim() ? 'key.set' : 'key.removed', { provider: parsed.provider })
@@ -6558,7 +6555,6 @@ function registerIpc(): void {
           captureId,
           managedProfile: legacyDirectTokenGated(settings),
           cloudflareToken: readLegacyCloudflareToken(legacyDirectTokenGated(settings), () => getApiKey('cloudflare')),
-          cloudflareBaseUrl: settings.cloudflareBaseUrl,
           cloudflareAccountId: settings.cloudflareAccountId,
           gatewayId: resolveCloudSttGatewayId(settings.cfAiGatewayId),
           egressAllowlist: getEgressAllowlist()
@@ -7077,8 +7073,8 @@ function registerIpc(): void {
             (PROVIDERS[p].kind === 'cli'
               ? !!s.cliConnected[p]
               : getApiKey(p).length > 0 || operatorFundedProviders().includes(p)) &&
-            // A provider whose endpoint the USER supplies (Custom, Cloudflare's operator Worker) is only a
-            // candidate once it actually has one. Cloudflare ships a default model, so without this check a
+            // A provider whose endpoint the USER supplies (Custom) is only a
+            // candidate once it actually has one. Without this check a
             // key alone would make it eligible and the walk would hand the request to streamOpenAI with no
             // baseURL — where the SDK's own default is api.openai.com. Failing the candidate here keeps the
             // walk moving to a provider that CAN answer instead of burning the attempt on a guard error.
@@ -7205,9 +7201,6 @@ function registerIpc(): void {
             : req.agentOverride && provider === 'dust'
               ? req.agentOverride
               : resolveModelTier(provider, s.providerModels, s.providerModelsThinking, tier, s.providerModelsDeep)
-        if (viaOperator && provider === 'cloudflare') {
-          model = portalFundedCloudflareModel(tier)
-        }
         // Guardrail (per Tony): base is the fastest model, think and deep one tier up, never Opus here. The fleet
         // policy picks the model but the tier class holds (holdTierClass); Operator-funded asks keep the policy pick.
         model = applyInteractiveGuardrail(provider, tier, model)
@@ -7222,7 +7215,7 @@ function registerIpc(): void {
           model = (s.providerModels['dust'] || '').trim() || model
         }
         // Where this attempt will actually send the request: the user's endpoint for the providers that
-        // require one (Custom, Cloudflare's operator Worker), the user's Dust region, else the registry's
+        // require one (Custom), the user's Dust region, else the registry's
         // built-in. Resolved BEFORE the eligibility chain because a missing user endpoint is an eligibility
         // failure, not a stream failure.
         const baseURL = providerBaseUrl(provider, s)

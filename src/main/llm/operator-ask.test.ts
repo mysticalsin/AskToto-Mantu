@@ -31,7 +31,7 @@ describe('streamOperatorAsk', () => {
     const fetcher = vi.fn()
     vi.stubGlobal('fetch', fetcher)
     streamOperatorAsk({
-      providerId: 'cloudflare', kind: 'openai', apiKey: '', viaOperator: true,
+      providerId: 'deepseek', kind: 'openai', apiKey: '', viaOperator: true,
       operatorTransport: { url: 'https://operator.test', secret: 'METIS-OP-1.fixture' },
       model: '@cf/deepseek-ai/deepseek-v4-flash-0731', temperature: 0.2, system: 'sys',
       req: { ...req, mode: 'vision', image: SCREENSHOT_PNG }, handlers: h
@@ -48,7 +48,7 @@ describe('streamOperatorAsk', () => {
     }))
     vi.stubGlobal('fetch', fetcher)
     streamOperatorAsk({
-      providerId: 'cloudflare', kind: 'openai', apiKey: '', viaOperator: true,
+      providerId: 'deepseek', kind: 'openai', apiKey: '', viaOperator: true,
       operatorTransport: { url: 'https://operator.test', secret: 'METIS-OP-1.fixture' },
       model: '@cf/deepseek-ai/deepseek-v4-flash-0731', temperature: 0.2, system: 'sys',
       req: { ...req, mode: 'vision', image: SCREENSHOT_PNG }, handlers: h
@@ -329,7 +329,7 @@ describe('enterprise-live F10 usage propagation', () => {
     }))
     vi.stubGlobal('fetch', fetcher)
     streamOperatorAsk({
-      providerId: 'cloudflare',
+      providerId: 'deepseek',
       kind: 'openai',
       apiKey: '',
       viaOperator: true,

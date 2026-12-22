@@ -686,7 +686,7 @@ describe('streamLocal', () => {
   it.each(['routing', 'summary toggle'] as const)('MQA-322 a rejected local-only %s import never falls through to funded cloud', async (choice) => {
     const settings: Settings = {
       ...DEFAULT_SETTINGS,
-      provider: 'cloudflare',
+      provider: 'deepseek',
       routingMode: choice === 'routing' ? 'local' : 'auto',
       localLlm: {
         ...DEFAULT_SETTINGS.localLlm,
@@ -712,7 +712,7 @@ describe('streamLocal', () => {
       getApiKey: () => '',
       getAllowedProviders: () => null,
       providerBaseUrl: () => '',
-      operatorFundedProviders: () => ['cloudflare'],
+      operatorFundedProviders: () => ['deepseek'],
       operatorAskTransport: () => ({ url: 'https://operator.test', secret: 'synthetic-license' }),
       redactSecrets: (text) => text,
       createStream

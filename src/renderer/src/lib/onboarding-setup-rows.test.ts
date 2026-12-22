@@ -60,7 +60,7 @@ describe('bounded Métis AI probe', () => {
     let reads = 0
     const pending = settleAiRowStatus(() => {
       reads += 1
-      return reads > 4 ? { providerReady: false, provider: 'cloudflare' as const } : null
+      return reads > 4 ? { providerReady: false, provider: 'anthropic' as const } : null
     }, aiRowStatus)
     await vi.advanceTimersByTimeAsync(2_000)
     const out = await pending

@@ -31,7 +31,7 @@ describe('answer source (Settings > AI and onboarding)', () => {
 describe('the usage-limit chain: own CLI, then the other CLI, then company AI, never a personal key', () => {
   const both = { 'claude-cli': true, 'codex-cli': true }
   it('walks Claude Code, Codex, then the company broker', () => {
-    const funded = ['cloudflare']
+    const funded = ['anthropic']
     expect(nextAskRoute({ cliConnected: both, lastClickedCli: 'claude-cli', fundedProviders: funded })).toEqual({
       provider: 'claude-cli',
       tier: 'cli'
@@ -46,7 +46,7 @@ describe('the usage-limit chain: own CLI, then the other CLI, then company AI, n
         exhausted: ['claude-cli', 'codex-cli'],
         fundedProviders: funded
       })
-    ).toEqual({ provider: 'cloudflare', tier: 'operator' })
+    ).toEqual({ provider: 'anthropic', tier: 'operator' })
   })
 
   it('says it in one plain sentence', () => {

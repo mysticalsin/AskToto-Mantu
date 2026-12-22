@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { SPEECH_TOKEN_ID } from './providers'
 import { dropRetiredCommandShortcut } from './retired-command-shortcut'
 import {
   coerceBuiltinMode,
@@ -102,7 +103,6 @@ export const ProviderIdSchema = z.enum([
   'codex-cli',
   'gemini-cli',
   'gemini',
-  'cloudflare',
   'local',
   'custom'
 ])
@@ -934,17 +934,6 @@ const BundledLocalModelIdSchema = z.preprocess(
   z.string().refine((value) => (LOCAL_MODEL_IDS as readonly string[]).includes(value), 'Unknown bundled local model.')
 )
 
-/**
- * Cloudflare Worker base for Ask. Empty until Settings, managed config, or an embedded account
- * sets cloudflareBaseUrl. A URL is not a credential: the account token stays a Wrangler secret
- * on the Worker and never ships. No account host is compiled in. An org sets the endpoint
- * per install through managed config (`cloudflareBaseUrl`) or Settings.
- *
- * An empty value sends nothing. publicSettings().providerReady requires an https endpoint
- * before Cloudflare can answer, so an unconfigured install never places that request.
- */
-export const METIS_WORKER_URL = ''
-
 export const BaseSettingsSchema = z.object({
   // A placeholder for a profile with nothing set up. A profile that never chose a provider gets the first ready one
   // when settings are read (store.ts, firstReadyProvider).
@@ -964,20 +953,6 @@ export const BaseSettingsSchema = z.object({
     .string()
     .refine((v) => v === '' || /^https:\/\//i.test(v), 'Custom endpoint must be an https:// URL')
     .default(''),
-  // The operator-deployed Cloudflare Worker that fronts Cloudflare's AI REST API. Métis never holds the
-  // Cloudflare ACCOUNT token — that stays a Wrangler secret on the Worker — so this URL plus the per-user
-  // METIS_PROXY_KEY (stored through the same encrypted setApiKey/getApiKey path as every other provider
-  // key, never here) is the whole client-side configuration.
-  //
-  // Deliberately NOT added to SettingsSchema's cross-field refine below, unlike customBaseUrl: that refine
-  // makes a bare {provider:'custom'} patch fail the full-object re-parse, which is why Settings.tsx has to
-  // seed a placeholder URL when the user picks Custom. Readiness is enforced where it belongs instead —
-  // publicSettings().providerReady, the ask-time eligibility chain and pickFailover all require an https
-  // endpoint before Cloudflare can answer, so an unconfigured Cloudflare simply never gets a request.
-  cloudflareBaseUrl: z
-    .string()
-    .refine((v) => v === '' || /^https:\/\//i.test(v), 'Cloudflare Worker endpoint must be an https:// URL')
-    .default(METIS_WORKER_URL),
   // Per-provider THINKING-tier model override (parallel to providerModels). For Dust this is the
   // thinking agent sId. Empty → fall back to the provider's built-in think model. See shared/routing.ts.
   providerModelsThinking: z.record(z.string(), z.string()).default({}),
@@ -1161,7 +1136,7 @@ export const BaseSettingsSchema = z.object({
   /** Cloudflare AI Gateway id for Nova-3 live WS (verifyDefaultGatewayPrivacy uses `default`); blank falls through env then `default`. Not a secret. */
   cfAiGatewayId: z.string().max(128).default(''),
   /**
-   * Cloudflare account id (32 hex) when cloudflareBaseUrl is a Worker proxy without /accounts/<id>/.
+   * Cloudflare account id (32 hex) for direct-token cloud speech.
    * Same honesty as Operator / Portal Keys paste (token + accountId). Not a secret.
    */
   cloudflareAccountId: z
@@ -1538,7 +1513,6 @@ export const DEFAULT_SETTINGS: Settings = {
   codingLevel: 'intermediate',
   keepAnswersOpen: false,
   customBaseUrl: '',
-  cloudflareBaseUrl: METIS_WORKER_URL,
   dustWorkspaceId: '',
   dustBaseUrl: 'https://dust.tt',
   dustSessionOrigin: 'oauth',
@@ -1753,13 +1727,16 @@ export interface RecallHit extends MeetingSummary {
   score: number
 }
 
+/** A provider's key, or the cloud speech token (SPEECH_TOKEN_ID). */
+const KeyIdSchema = z.union([ProviderIdSchema, z.literal(SPEECH_TOKEN_ID)])
+
 export const SetApiKeyPayloadSchema = z.object({
-  provider: ProviderIdSchema,
+  provider: KeyIdSchema,
   key: z.string()
 })
 
 export const ClearApiKeyPayloadSchema = z.object({
-  provider: ProviderIdSchema
+  provider: KeyIdSchema
 })
 
 export const TestApiKeyPayloadSchema = z.object({

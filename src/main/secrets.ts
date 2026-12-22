@@ -52,7 +52,7 @@ import { QA_IDENTITY_BUILD } from './qa-identity'
 import { isPackagedBuild } from './dev-env'
 import { mainLog } from './logger'
 import { ENCRYPTED_PROFILE_RECOVERY_ERROR_PREFIX } from '@shared/encrypted-profile-recovery'
-import type { ProviderId } from '@shared/providers'
+import type { KeyId } from '@shared/providers'
 
 const KEY_FILE = 'secret-key.bin'
 const ALG = 'aes-256-gcm' as const
@@ -61,7 +61,7 @@ const ALG = 'aes-256-gcm' as const
 const IV_LEN = 12
 const TAG_LEN = 16
 
-const PROVIDER_ENV_VARIABLE: Record<ProviderId, string> = {
+const PROVIDER_ENV_VARIABLE: Record<KeyId, string> = {
   anthropic: 'ANTHROPIC_API_KEY',
   openai: 'OPENAI_API_KEY',
   nvidia: 'NVIDIA_API_KEY',
@@ -77,14 +77,14 @@ const PROVIDER_ENV_VARIABLE: Record<ProviderId, string> = {
   'codex-cli': '',
   'gemini-cli': '',
   gemini: 'GEMINI_API_KEY',
-  // The Worker secret is not a Cloudflare account token; that credential never leaves operator infrastructure.
+  // The cloud speech token (SPEECH_TOKEN_ID), under the variable older builds read.
   cloudflare: 'METIS_PROXY_KEY',
   local: '',
   custom: 'ASKTOTO_CUSTOM_API_KEY'
 }
 
 /** Environment-backed provider credentials are part of the secret source, not settings persistence. */
-export function providerEnvironmentVariable(provider: ProviderId): string {
+export function providerEnvironmentVariable(provider: KeyId): string {
   return PROVIDER_ENV_VARIABLE[provider]
 }
 

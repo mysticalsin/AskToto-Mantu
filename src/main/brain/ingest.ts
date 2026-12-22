@@ -8,7 +8,7 @@ import { getSettings, getApiKey, getAllowedProviders } from '../store'
 import { createStream } from '../llm'
 import { cappedNotice } from '../llm/capped-notice'
 import { operatorAskTransport, operatorFundedProviders } from '../operator-ingest'
-import { CLI_PROVIDER_IDS, resolvePortalCloudflareModel } from '@shared/ask-routing'
+import { CLI_PROVIDER_IDS } from '@shared/ask-routing'
 import { narrowAllowedForCapability, resolveManagedModel } from '../model-policy-client'
 import { localBaseReady } from '../llm/local-routing'
 import { intelligenceNoProviderMessage, intelligenceRequiresLocal } from '@shared/intelligence-pass'
@@ -198,13 +198,10 @@ export function pickProviderCandidates(s: Settings, route: IngestRoute = 'defaul
     const connected = def.kind === 'cli' ? !!s.cliConnected[p] : key.length > 0 || !!operatorTransport
     if (!connected) continue
     if (p === 'dust') continue // Each Dust call makes a user-visible conversation the API cannot delete.
-    // Same rule as the ask path's pickFailover: a provider whose endpoint the USER supplies (Custom, or
-    // Cloudflare's operator-deployed Worker) is not a candidate until it has one. Cloudflare ships a
-    // default model, so a key alone would otherwise put it in this waterfall with no URL — and the OpenAI
-    // SDK's own default base URL is api.openai.com, which is exactly where a transcript must not go.
+    // Same rule as the ask path's pickFailover: a provider whose endpoint the USER supplies (Custom) is not a
+    // candidate until it has one, or the SDK would send the transcript to its own default, api.openai.com.
     if (!operatorTransport && requiresUserBaseUrl(p) && !providerBaseUrl(p, s)) continue
     let model = resolveModelTier(p, s.providerModels, s.providerModelsThinking, 'deep', s.providerModelsDeep)
-    if (operatorTransport && p === 'cloudflare') model = resolvePortalCloudflareModel(model, 'deep')
     // MQA-029: a CLI provider may have no configured model at all (codex-cli ships none and takes its
     // own default) — requiring one here dropped a connected Codex subscription out of the waterfall
     // entirely. The ask path exempts kind === 'cli' at both of its seams (index.ts's attempt() ineligible

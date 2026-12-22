@@ -234,7 +234,7 @@ describe('requireProvider', () => {
       'ai',
       'Your organization restricts which providers you can use. Switch to an approved provider here.'
     )
-    const endpoint = render({ settings: { provider: 'cloudflare', cloudflareBaseUrl: '  ' } })
+    const endpoint = render({ settings: { provider: 'custom', customBaseUrl: '  ' } })
     expect(endpoint.api.requireProvider()).toBe(false)
     expect(endpoint.openSettings.mock.calls[0][1]).toMatch(/No endpoint URL set/)
     const signedOut = render({ settings: { provider: 'openai' } })

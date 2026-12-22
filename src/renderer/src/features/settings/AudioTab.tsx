@@ -14,6 +14,7 @@ import type { PublicSettings } from '@shared/ipc'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { effectiveCloudSttProvider, type CloudSttProviderId } from '@shared/cloud-stt-provider'
 import { MODEL_POLICY_CAPABILITY_LABELS } from '@shared/model-policy'
+import { SPEECH_TOKEN_ID } from '@shared/providers'
 import { isWindows } from '../../lib/keys'
 import { FieldHint, TextButton } from '../../components/ui'
 import { LazyInput } from '../../ui/LazyText'
@@ -388,12 +389,27 @@ export function AudioTab({
                   {cloudProvider === 'cloudflare-nova3' && (
                     <div className="mt-1 flex flex-col gap-2 rounded-[10px] border border-[var(--cl-input)] bg-white/[0.02] p-2.5">
                       <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                        Nova needs a Cloudflare account token (Settings → AI / Keys), plus account id or an
-                        account-scoped base URL. Gateway id is optional (blank uses default).
+                        Nova needs a Cloudflare account token and your account id. Gateway id is optional (blank uses
+                        default).
                         {settings.hasKeys?.cloudflare
                           ? ' Cloudflare token is seated.'
                           : ' Cloudflare token is not seated yet.'}
                       </p>
+                      <label className="flex flex-col gap-1 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
+                        Cloudflare account token
+                        <input
+                          type="password"
+                          autoComplete="off"
+                          placeholder="Paste to save"
+                          aria-label="Cloudflare account token for Nova"
+                          className={'w-full ' + ctl}
+                          onBlur={(e) => {
+                            const token = e.target.value.trim()
+                            e.target.value = ''
+                            if (token) void window.toto.setApiKey(SPEECH_TOKEN_ID, token).then(() => patch({}))
+                          }}
+                        />
+                      </label>
                       <label className="flex flex-col gap-1 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
                         Cloudflare account id
                         <LazyInput

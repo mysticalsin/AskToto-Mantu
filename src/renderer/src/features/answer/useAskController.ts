@@ -225,8 +225,7 @@ export function useAskController(deps: AskControllerDeps) {
       settings?.localVisionReady,
       settings?.localFallbackReady, // read in the body (803/805/807); without it the gate acts on a stale flag
       settings?.allowedProviders,
-      settings?.customBaseUrl,
-      settings?.cloudflareBaseUrl, // both read by providerBaseUrl for the needsEndpoint branch
+      settings?.customBaseUrl, // read by providerBaseUrl for the needsEndpoint branch
       settings?.provider,
       openSettings
     ]

@@ -86,9 +86,9 @@ describe('P0 #2: "Your setup" shows the detected CLI as ready', () => {
   })
 
   it('without a CLI the old company row is unchanged', () => {
-    expect(aiRowStatus({ providerReady: true, provider: 'cloudflare', cliConnected: {} })).toEqual({
+    expect(aiRowStatus({ providerReady: true, provider: 'anthropic', cliConnected: {} })).toEqual({
       state: 'ready',
-      detail: 'Ready: Cloudflare AI connected'
+      detail: 'Ready: Claude · Anthropic configured'
     })
     expect(PROVIDERS['claude-cli'].kind).toBe('cli')
   })
