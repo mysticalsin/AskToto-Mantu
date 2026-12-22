@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // The async probe must never touch the synchronous PowerShell path (it would freeze the Electron main process).
 const calls = vi.hoisted(() => ({
@@ -9,7 +9,11 @@ const calls = vi.hoisted(() => ({
   syncCalls: [] as Array<{ command: string; args: string[]; options: Record<string, unknown> }>,
   syncReply: null as string | null,
   async: [] as Array<{ command: string; options: Record<string, unknown>; stdin: unknown[] }>,
-  reply: null as null | { err?: Error; stdout?: string }
+  reply: null as null | { err?: Error; stdout?: string },
+  // A slow probe: while hold is set, async callbacks wait here until the test releases them.
+  hold: false,
+  pending: [] as Array<() => void>,
+  warnings: [] as string[]
 }))
 
 vi.mock('node:child_process', async (importOriginal) => {
@@ -30,18 +34,24 @@ vi.mock('node:child_process', async (importOriginal) => {
     ) => {
       const record = { command, options, stdin: [] as unknown[] }
       calls.async.push(record)
-      setImmediate(() => cb(calls.reply?.err ?? null, calls.reply?.stdout ?? ''))
+      const answer = (): void => cb(calls.reply?.err ?? null, calls.reply?.stdout ?? '')
+      if (calls.hold) calls.pending.push(answer)
+      else setImmediate(answer)
       return { stdin: { on: () => undefined, end: (b: unknown) => record.stdin.push(b) } }
     }
   }
 })
 vi.mock('electron')
+vi.mock('./logger', () => ({ mainLog: { warn: (message: string) => calls.warnings.push(message) } }))
 
 import {
+  isAdminManagedTrusted,
   isPathAdminOnlyWritableAsync,
   lockPathToCurrentUserWin32,
   readAclForTest,
   readManagedPolicyAuthorityFile,
+  resetAclMemoForTests,
+  settleAclRefreshForTests,
   WINDOWS_POWERSHELL
 } from './win-security'
 
@@ -55,6 +65,9 @@ afterEach(() => {
   calls.syncReply = null
   calls.async = []
   calls.reply = null
+  calls.hold = false
+  calls.pending = []
+  calls.warnings = []
 })
 
 const SYSTEM = 'S-1-5-18'
@@ -138,5 +151,145 @@ describe('isPathAdminOnlyWritableAsync', () => {
     lockPathToCurrentUserWin32('C:\\Users\\alice\\AppData\\Local\\Temp\\secret.tmp')
     expect(calls.syncCalls).toHaveLength(1)
     expect(calls.syncCalls[0]?.options.windowsHide).toBe(true)
+  })
+})
+
+describe('ACL verdict past its TTL: served at once, refreshed in the background', () => {
+  const base = 1_800_000_000_000
+  let dir = ''
+  let file = ''
+  const at = (ms: number): void => void vi.setSystemTime(base + ms)
+  const release = async (): Promise<void> => {
+    calls.pending.splice(0).forEach((answer) => answer())
+    await settleAclRefreshForTests()
+  }
+  const read = (): boolean => isAdminManagedTrusted(file)
+  /** Swap a different file into the same path, as a delete-and-replace would. */
+  const replaceFile = (): void => {
+    writeFileSync(`${file}.next`, '{}')
+    renameSync(`${file}.next`, file)
+  }
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'wsec-refresh-'))
+    file = join(dir, 'managed-config.json')
+    writeFileSync(file, '{}')
+    resetAclMemoForTests()
+    setPlatform('win32')
+    // Only the clock is faked, so promise and setImmediate delivery stay real.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    at(0)
+    calls.syncReply = admin
+    expect(read()).toBe(true)
+    calls.hold = true
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('does not wait for a slow probe on a read past the TTL', () => {
+    at(6_000)
+    expect(read()).toBe(true)
+    expect(calls.sync).toBe(1)
+    expect(calls.async).toHaveLength(1)
+  })
+
+  it('keeps one refresh in flight, then allows the next one', async () => {
+    at(6_000)
+    read()
+    read()
+    at(12_000)
+    read()
+    expect(calls.async).toHaveLength(1)
+    calls.reply = { stdout: admin }
+    await release()
+    at(18_000)
+    expect(read()).toBe(true)
+    expect(calls.async).toHaveLength(2)
+    expect(calls.sync).toBe(1)
+  })
+
+  it.each([
+    ['untrusted ACL', { stdout: userWritable }],
+    ['failed probe', { err: new Error('timed out') }]
+  ])('applies a refresh that ends in %s to the next read', async (_name, reply) => {
+    at(6_000)
+    expect(read()).toBe(true)
+    calls.reply = reply
+    await release()
+    expect(read()).toBe(false)
+    expect(calls.sync).toBe(1)
+  })
+
+  it('probes a changed file synchronously and drops the older refresh', async () => {
+    at(6_000)
+    read()
+    replaceFile()
+    calls.syncReply = userWritable
+    expect(read()).toBe(false)
+    expect(calls.sync).toBe(2)
+    calls.reply = { stdout: admin }
+    await release()
+    expect(read()).toBe(false)
+    expect(calls.sync).toBe(2)
+  })
+
+  it('drops a refresh whose file changed while it ran', async () => {
+    at(6_000)
+    read()
+    replaceFile()
+    calls.reply = { stdout: admin }
+    await release()
+    calls.syncReply = userWritable
+    expect(read()).toBe(false)
+    expect(calls.sync).toBe(2)
+  })
+
+  it('serves a verdict just under 60 s old, and never one that old or older', () => {
+    at(59_999)
+    calls.syncReply = userWritable
+    expect(read()).toBe(true)
+    expect(calls.sync).toBe(1)
+    at(60_000)
+    expect(read()).toBe(false)
+    expect(calls.sync).toBe(2)
+  })
+
+  it('does not let a late refresh overwrite a newer synchronous verdict', async () => {
+    at(6_000)
+    read()
+    at(70_000)
+    calls.syncReply = userWritable
+    expect(read()).toBe(false)
+    calls.reply = { stdout: admin }
+    await release()
+    expect(read()).toBe(false)
+  })
+
+  it('probes synchronously when the clock was set back', () => {
+    at(-1)
+    calls.syncReply = userWritable
+    expect(read()).toBe(false)
+    expect(calls.sync).toBe(2)
+    expect(calls.async).toHaveLength(0)
+  })
+})
+
+describe('ACL probe under PowerShell Constrained Language Mode', () => {
+  it('fails closed and logs one warning that names the cause', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'wsec-clm-'))
+    const file = join(dir, 'managed-config.json')
+    writeFileSync(file, '{}')
+    try {
+      resetAclMemoForTests()
+      setPlatform('win32')
+      calls.syncReply = 'METIS_ACL_CONSTRAINED_LANGUAGE\r\n'
+      expect(isAdminManagedTrusted(file)).toBe(false)
+      expect(calls.warnings).toHaveLength(1)
+      expect(calls.warnings[0]).toContain('Constrained Language Mode')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
