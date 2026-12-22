@@ -3,6 +3,7 @@ import { cloudSpeechRowStatus, type CloudSpeechRowStatus } from './cloud-speech-
 import type { ProductPackageMode } from './package-profile-readiness'
 import { speechPackAllowsEnsure, type LocalSpeechPackSetting } from './local-speech-pack-policy'
 import type { SpeechBackupSnapshot } from '@shared/speech-pack'
+import type { WhisperDeviceTierState } from '@shared/whisper-device-tier'
 import { downloadingSentence, onDeviceStartPlan } from './on-device-speech-wait'
 
 export type OnboardingPackageMode = ProductPackageMode | 'pending'
@@ -25,6 +26,39 @@ export function leanCloudRow(
   return speechPackAllowsEnsure(policy) ? { ...status, detail: `${status.detail} ${LEAN_BACKUP_NOTE}` } : status
 }
 
+/** The engine's own model told in the backup's terms; marked because the backup's buttons do not apply to it. */
+export type EngineModelSnapshot = SpeechBackupSnapshot & { engineModel?: true }
+
+/**
+ * A weak PC downloads no Parakeet backup when Whisper or Cohere is selected, so the setup row follows that model.
+ * Undefined means nothing is known yet. A signed-out answer has no size, and must not read as a refusal.
+ */
+export function engineModelAsBackup(
+  engine: string | undefined,
+  tier: WhisperDeviceTierState | null
+): EngineModelSnapshot | undefined {
+  const model = engine === 'whisper' ? tier : engine === 'cohere' ? tier?.cohere : undefined
+  if (!model || (!model.available && model.bytesTotal === 0)) return undefined
+  const state = model.ready
+    ? 'ready'
+    : !model.available
+      ? 'blocked-by-policy'
+      : model.userRemoved
+        ? 'off'
+        : model.status === 'error'
+          ? 'failed'
+          : model.status === 'downloading'
+            ? 'downloading'
+            : 'waiting'
+  return {
+    state,
+    bytesDone: Math.min(model.bytesDone, model.bytesTotal),
+    bytesTotal: model.bytesTotal,
+    nextAttemptAt: null,
+    engineModel: true
+  }
+}
+
 export type LeanSpeechRow = CloudSpeechRowStatus & { label: string; progress?: number; retry?: boolean }
 
 /**
@@ -36,7 +70,7 @@ export function leanSpeechRow(
   capability: CloudSpeechCapability | null,
   checkFailed: boolean,
   policy: LocalSpeechPackSetting,
-  backup: SpeechBackupSnapshot | undefined
+  backup: EngineModelSnapshot | undefined
 ): LeanSpeechRow {
   if (settings?.brokerSpeech?.transport === 'broker-v1')
     return { label: 'Cloud speech', ...leanCloudRow(capability, checkFailed, policy) }
@@ -46,7 +80,8 @@ export function leanSpeechRow(
   const plan = onDeviceStartPlan({ packageProfile: { profile: 'lean' }, backup })
   if (plan.action === 'start') return { label, state: 'ready', detail: 'Ready. Listening works on this computer, offline too.' }
   // The person can ask for another attempt whenever the download is waiting for its turn or has stopped.
-  const retry = backup.state === 'waiting' || backup.state === 'retrying' || backup.state === 'failed'
+  const retry =
+    !backup.engineModel && (backup.state === 'waiting' || backup.state === 'retrying' || backup.state === 'failed')
   if (plan.action === 'stop') return { label, state: 'action', detail: plan.message, ...(retry ? { retry } : {}) }
   const pending = backup.state === 'downloading' || backup.state === 'waiting'
   return {
