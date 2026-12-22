@@ -3,6 +3,7 @@ import { resolve } from 'path'
 import { defineConfig, type UserConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { transformSync } from 'esbuild'
 import { rendererInputs } from './scripts/design/renderer-inputs'
 import {
   ELECTRON_VITE_5_RUN_AS_NODE,
@@ -49,6 +50,70 @@ function stripStaleMainBytecode(): { name: string; apply: 'build'; buildStart: (
   }
 }
 
+/** One static SDK import and what replaces it: the text, plus how each value name it bound is loaded. */
+type LazySdkImport = { line: string; replacement: string; values: Record<string, string> }
+
+/** `require` accessor for one export of a module; `pick` is applied to the module object. */
+function lazyRequire(accessor: string, specifier: string, pick: string): string {
+  return `const ${accessor} = () => { const m = require('${specifier}') as typeof import('${specifier}'); return ${pick} }`
+}
+
+function lazyDefaultImport(name: string, specifier: string): LazySdkImport {
+  return {
+    line: `import ${name} from '${specifier}'`,
+    replacement: `import type ${name} from '${specifier}'\n${lazyRequire(`__lazy${name}`, specifier, 'm.default ?? m')}`,
+    values: { [name]: `__lazy${name}()` }
+  }
+}
+
+const MCP_CLIENT = '@modelcontextprotocol/sdk/client/index.js'
+const MCP_HTTP = '@modelcontextprotocol/sdk/client/streamableHttp.js'
+const MCP_STDIO = '@modelcontextprotocol/sdk/shared/stdio.js'
+const lazyMcpClient: LazySdkImport = {
+  line: `import { Client } from '${MCP_CLIENT}'`,
+  replacement: `import type { Client } from '${MCP_CLIENT}'\n${lazyRequire('__lazyMcpClient', MCP_CLIENT, 'm.Client')}`,
+  values: { Client: '__lazyMcpClient()' }
+}
+
+const LAZY_SDK_IMPORTS: Record<string, LazySdkImport[]> = {
+  '/src/main/llm/openai.ts': [lazyDefaultImport('OpenAI', 'openai')],
+  '/src/main/llm/anthropic.ts': [lazyDefaultImport('Anthropic', '@anthropic-ai/sdk')],
+  '/src/main/llm/dust-client.ts': [
+    {
+      line: "import { DustAPI, type LoggerInterface } from '@dust-tt/client'",
+      replacement: `import type { DustAPI, LoggerInterface } from '@dust-tt/client'\n${lazyRequire('__lazyDustAPI', '@dust-tt/client', 'm.DustAPI')}`,
+      values: { DustAPI: '__lazyDustAPI()' }
+    }
+  ],
+  '/src/main/mcp/mcpClient.ts': [
+    lazyMcpClient,
+    {
+      line: `import { StreamableHTTPClientTransport } from '${MCP_HTTP}'`,
+      replacement: lazyRequire('__lazyMcpHttpTransport', MCP_HTTP, 'm.StreamableHTTPClientTransport'),
+      values: { StreamableHTTPClientTransport: '__lazyMcpHttpTransport()' }
+    }
+  ],
+  '/src/main/features/brain-connections/local-program.ts': [lazyMcpClient],
+  '/src/main/features/custom-mcp/wire.ts': [lazyMcpClient],
+  '/src/main/features/custom-mcp/stdio-transport.ts': [
+    {
+      line: `import { ReadBuffer, serializeMessage } from '${MCP_STDIO}'`,
+      replacement: `import type { ReadBuffer } from '${MCP_STDIO}'\n${lazyRequire('__lazyMcpStdio', MCP_STDIO, 'm')}`,
+      values: { ReadBuffer: '__lazyMcpStdio().ReadBuffer', serializeMessage: '__lazyMcpStdio().serializeMessage' }
+    }
+  ]
+}
+
+/**
+ * The names still used as values. Every rewritten import leaves them unbound, so any hit would be a
+ * ReferenceError at run time. esbuild's `define` replaces exactly the unbound, non-type references.
+ */
+function unboundValueNames(code: string, names: string[]): string[] {
+  const define = Object.fromEntries(names.map((name) => [name, `__metisUnbound__${name}`]))
+  const js = transformSync(code, { loader: 'ts', define }).code
+  return names.filter((name) => new RegExp(`__metisUnbound__${name}\\b`).test(js))
+}
+
 /**
  * Defer heavy main-process SDK requires until first use in production bundles.
  *
@@ -56,72 +121,37 @@ function stripStaleMainBytecode(): { name: string; apply: 'build'; buildStart: (
  * them seamlessly. At build time (production Electron only), this rewrites those few leaf SDK imports
  * into bytecode-safe CJS `require()` accessors so Windows cold start never loads ~1,000 ms (4-10s under
  * NTFS/Defender) of unused LLM/MCP SDKs before the first window paints.
+ *
+ * Unit tests and tsc never see this rewrite, so the build itself fails when it is incomplete.
  */
 function lazyHeavyMainSdks(): { name: string; apply: 'build'; enforce: 'pre'; transform: (code: string, id: string) => string | null } {
-  const norm = (id: string): string => id.replace(/\\/g, '/')
   return {
     name: 'metis-lazy-heavy-main-sdks',
     apply: 'build',
     enforce: 'pre',
     transform(code: string, id: string): string | null {
-      const p = norm(id)
-      if (p.endsWith('/src/main/llm/openai.ts')) {
-        return code
-          .replace(
-            "import OpenAI from 'openai'",
-            "import type OpenAI from 'openai'\nconst __lazyOpenAI = (): typeof OpenAI => { const m = require('openai'); return (m.default ?? m) as typeof OpenAI }"
-          )
-          .replace("'mock' in OpenAI", "'mock' in __lazyOpenAI()")
-          .replaceAll('new OpenAI(', 'new (__lazyOpenAI())(')
+      const path = id.replace(/\\/g, '/')
+      const file = Object.keys(LAZY_SDK_IMPORTS).find((suffix) => path.endsWith(suffix))
+      if (!file) return null
+      const imports = LAZY_SDK_IMPORTS[file]
+      let out = code
+      for (const { line, replacement } of imports) {
+        if (!out.includes(line)) throw new Error(`lazy SDK rewrite: ${file} no longer has the line "${line}"`)
+        out = out.replace(line, replacement)
       }
-      if (p.endsWith('/src/main/llm/anthropic.ts')) {
-        return code
-          .replace(
-            "import Anthropic from '@anthropic-ai/sdk'",
-            "import type Anthropic from '@anthropic-ai/sdk'\nconst __lazyAnthropic = (): typeof Anthropic => { const m = require('@anthropic-ai/sdk'); return (m.default ?? m) as typeof Anthropic }"
-          )
-          .replace("'mock' in Anthropic", "'mock' in __lazyAnthropic()")
-          .replaceAll('new Anthropic(', 'new (__lazyAnthropic())(')
+      const values = imports.flatMap((sdk) => Object.entries(sdk.values))
+      for (const [name, load] of values) {
+        out = out
+          .replace(new RegExp(`\\bnew ${name}\\(`, 'g'), `new (${load})(`)
+          .replace(new RegExp(`\\binstanceof ${name}\\b`, 'g'), `instanceof ${load}`)
+          .replace(new RegExp(`'mock' in ${name}\\b`, 'g'), `'mock' in ${load}`)
+          .replace(new RegExp(`(?<![.\\w])${name}\\(`, 'g'), `${load}(`)
       }
-      if (p.endsWith('/src/main/llm/dust-client.ts')) {
-        return code
-          .replace(
-            "import { DustAPI, type LoggerInterface } from '@dust-tt/client'",
-            "import type { DustAPI, LoggerInterface } from '@dust-tt/client'\nconst __lazyDustAPI = () => (require('@dust-tt/client') as typeof import('@dust-tt/client')).DustAPI"
-          )
-          .replaceAll('new DustAPI(', 'new (__lazyDustAPI())(')
+      const left = unboundValueNames(out, values.map(([name]) => name))
+      if (left.length) {
+        throw new Error(`lazy SDK rewrite: ${file} still uses ${left.join(', ')} as a value; teach the rewrite this use`)
       }
-      if (p.endsWith('/src/main/mcp/mcpClient.ts')) {
-        return code
-          .replace(
-            "import { Client } from '@modelcontextprotocol/sdk/client/index.js'",
-            "import type { Client } from '@modelcontextprotocol/sdk/client/index.js'\nconst __lazyMcpClient = () => (require('@modelcontextprotocol/sdk/client/index.js') as typeof import('@modelcontextprotocol/sdk/client/index.js')).Client"
-          )
-          .replace(
-            "import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'",
-            "const __lazyMcpHttpTransport = () => (require('@modelcontextprotocol/sdk/client/streamableHttp.js') as typeof import('@modelcontextprotocol/sdk/client/streamableHttp.js')).StreamableHTTPClientTransport"
-          )
-          .replaceAll('new Client(', 'new (__lazyMcpClient())(')
-          .replaceAll('new StreamableHTTPClientTransport(', 'new (__lazyMcpHttpTransport())(')
-      }
-      if (p.endsWith('/src/main/features/brain-connections/local-program.ts') || p.endsWith('/src/main/features/custom-mcp/wire.ts')) {
-        return code
-          .replace(
-            "import { Client } from '@modelcontextprotocol/sdk/client/index.js'",
-            "import type { Client } from '@modelcontextprotocol/sdk/client/index.js'\nconst __lazyMcpClient = () => (require('@modelcontextprotocol/sdk/client/index.js') as typeof import('@modelcontextprotocol/sdk/client/index.js')).Client"
-          )
-          .replaceAll('new Client(', 'new (__lazyMcpClient())(')
-      }
-      if (p.endsWith('/src/main/features/custom-mcp/stdio-transport.ts')) {
-        return code
-          .replace(
-            "import { ReadBuffer, serializeMessage } from '@modelcontextprotocol/sdk/shared/stdio.js'",
-            "import type { ReadBuffer as __McpReadBuffer } from '@modelcontextprotocol/sdk/shared/stdio.js'\nconst __lazyMcpStdio = () => require('@modelcontextprotocol/sdk/shared/stdio.js') as typeof import('@modelcontextprotocol/sdk/shared/stdio.js')"
-          )
-          .replace('private readonly readBuffer = new ReadBuffer()', 'private readonly readBuffer: __McpReadBuffer = new (__lazyMcpStdio().ReadBuffer)()')
-          .replace('serializeMessage(message)', '__lazyMcpStdio().serializeMessage(message)')
-      }
-      return null
+      return out
     }
   }
 }
