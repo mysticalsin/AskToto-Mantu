@@ -36,6 +36,7 @@ import {
 } from '@shared/providers'
 import { DUST_EMPTY_AGENTS_ERROR } from '@shared/dust-validate'
 import { mainLog } from './logger'
+import { withoutCloudflareAi, withoutRemovedProvider } from './removed-cloudflare-ai'
 import {
   KeychainKeyRecoveryError,
   decryptSecret,
@@ -213,9 +214,11 @@ function readPolicyFile<T>(path: string, source: 'user' | 'admin', fallback: T, 
   return res.raw === null ? fallback : parse(res.raw)
 }
 
+const validManagedKeys = (o: Record<string, unknown>) => validSettingsKeysOnly(withoutCloudflareAi(o))
+
 /** Read raw managed-config policy keys that validatedManaged() drops because they are not settings. */
 const readManagedFrom = (path: string): Record<string, unknown> =>
-  readPolicyFile(path, 'user', {}, (raw) => managedPolicyAuthority.parseManaged(raw, 'user', validSettingsKeysOnly))
+  readPolicyFile(path, 'user', {}, (raw) => managedPolicyAuthority.parseManaged(raw, 'user', validManagedKeys))
 const readRawPolicyFrom = (path: string, source: 'user' | 'admin' = 'user'): string | null =>
   readPolicyFile(path, source, null, (raw) => raw)
 
@@ -225,7 +228,7 @@ export function validatedManaged(): Record<string, unknown> {
   const admin = adminManagedContent()
   return {
     ...readManagedFrom(join(dir(), 'managed-config.json')),
-    ...(admin ? managedPolicyAuthority.parseManaged(admin, 'admin', validSettingsKeysOnly) : {}) // machine policy wins over the per-user file (win32: only if admin-trusted)
+    ...(admin ? managedPolicyAuthority.parseManaged(admin, 'admin', validManagedKeys) : {}) // machine policy wins over the per-user file (win32: only if admin-trusted)
   }
 }
 
@@ -268,12 +271,12 @@ export function getEgressAllowlist(): string[] | null {
  *  validatedManaged() precedence. Read from raw JSON because `allowedProviders` is a policy key, not a
  *  settings-schema key, and an explicit empty array is a deny-all policy. */
 export const getAllowedProviders = (): string[] | null =>
-  cachedPolicyParse(
-    'allowed',
-    (admin, user) =>
+  cachedPolicyParse('allowed', (admin, user) => {
+    const allowed =
       (admin ? managedPolicyAuthority.parseAllowed(admin, 'admin') : null) ??
       (user ? managedPolicyAuthority.parseAllowed(user, 'user') : null)
-  )
+    return allowed && (withoutRemovedProvider(allowed) as string[])
+  })
 
 export function getAdminLocalSpeechPackPolicy(): LocalSpeechPackPolicy | null {
   const admin = adminManagedContent()
@@ -502,8 +505,10 @@ function readUserRawDecoded(): Record<string, unknown> | null {
 }
 
 /** A file from a newer build (or with a malformed version) reads as unreadable: defaults, no writes, original kept. */
-const readUserRaw = (): Record<string, unknown> | null =>
-  rejectUnsupportedSettingsVersion(readUserRawDecoded(), mainLog)
+const readUserRaw = (): Record<string, unknown> | null => {
+  const raw = rejectUnsupportedSettingsVersion(readUserRawDecoded(), mainLog)
+  return raw && withoutCloudflareAi(raw)
+}
 
 /** Serialize user overrides, encrypted at rest. */
 function serializeUserRaw(obj: Record<string, unknown>): Buffer {
