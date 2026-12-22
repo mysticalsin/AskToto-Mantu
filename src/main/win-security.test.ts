@@ -516,6 +516,26 @@ describe.runIf(process.platform === 'win32')('isAdminManagedTrusted — real Pro
     expect(probe?.aces.length).toBeGreaterThan(0)
   }, 45_000) // four 8s probes plus their backoff, worst case
 
+  // The file identity includes ctime so that a permission edit in place is probed at once. That rests on
+  // NTFS moving its change time on a DACL write, so it is asserted here against the real filesystem.
+  it('moves ctime on an icacls permission change, and the next read probes again', async () => {
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(file, '{"requireAuth":true}')
+    const before = statSync(file)
+    isAdminManagedTrusted(file)
+    probes.count = 0
+    isAdminManagedTrusted(file)
+    expect(probes.count).toBe(0) // memoized while nothing changed
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    grantUsersWriteToFixture()
+    const after = statSync(file)
+    expect([after.ino, after.size, after.mtimeMs]).toEqual([before.ino, before.size, before.mtimeMs])
+    expect(after.ctimeMs).not.toBe(before.ctimeMs)
+    probes.count = 0
+    expect(isAdminManagedTrusted(file)).toBe(false)
+    expect(probes.count).toBe(1)
+  }, 30_000)
+
   it('readTrustedAdminManaged never returns content for that same untrusted file', () => {
     mkdirSync(dir, { recursive: true })
     writeFileSync(file, JSON.stringify({ escrowPubKey: 'ATTACKER', requireAuth: true }))
@@ -610,21 +630,20 @@ describe('ACL verdict memo — one probe per burst, never across a swap (MQA-028
     expect(probes.count).toBe(2)
   }, 20_000)
 
-  it('probes again within seconds so an in-place DACL edit cannot be trusted forever', () => {
-    // icacls/Set-Acl changes a DACL without touching content, so no file-identity key can see it. Only
-    // the wall-clock bound catches IT hardening (or loosening) a deployed policy mid-session. The probe
-    // past the TTL runs in the background (see win-security-async.test.ts); this counts that it starts.
+  it('probes again after a minute so a permission change the identity missed cannot be trusted forever', () => {
+    // A DACL edit moves ctime, which the identity includes. The wall-clock bound is the backstop, and its
+    // probe runs in the background (see win-security-async.test.ts); this counts that it starts.
     const base = Date.now()
     vi.useFakeTimers()
     vi.setSystemTime(base)
     readTrustedAdminManaged(file)
     expect(probes.count).toBe(1)
 
-    vi.setSystemTime(base + 4_000)
+    vi.setSystemTime(base + 59_000)
     readTrustedAdminManaged(file)
     expect(probes.count).toBe(1)
 
-    vi.setSystemTime(base + 6_000)
+    vi.setSystemTime(base + 61_000)
     readTrustedAdminManaged(file)
     expect(probes.count).toBe(2)
   }, 20_000)

@@ -1,4 +1,14 @@
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+  type Stats
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -13,8 +23,18 @@ const calls = vi.hoisted(() => ({
   // A slow probe: while hold is set, async callbacks wait here until the test releases them.
   hold: false,
   pending: [] as Array<() => void>,
-  warnings: [] as string[]
+  warnings: [] as string[],
+  // Stands in for a swap-back the file identity cannot see.
+  pinnedStat: null as null | { path: string; stats: unknown }
 }))
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>()
+  return {
+    ...actual,
+    lstatSync: (path: string) => (calls.pinnedStat?.path === path ? calls.pinnedStat.stats : actual.lstatSync(path))
+  }
+})
 
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>()
@@ -44,12 +64,14 @@ vi.mock('node:child_process', async (importOriginal) => {
 vi.mock('electron')
 vi.mock('./logger', () => ({ mainLog: { warn: (message: string) => calls.warnings.push(message) } }))
 
+import { AdminManagedCache } from './admin-managed-cache'
 import {
   isAdminManagedTrusted,
   isPathAdminOnlyWritableAsync,
   lockPathToCurrentUserWin32,
   readAclForTest,
   readManagedPolicyAuthorityFile,
+  readTrustedAdminManaged,
   resetAclMemoForTests,
   settleAclRefreshForTests,
   WINDOWS_POWERSHELL
@@ -68,6 +90,7 @@ afterEach(() => {
   calls.hold = false
   calls.pending = []
   calls.warnings = []
+  calls.pinnedStat = null
 })
 
 const SYSTEM = 'S-1-5-18'
@@ -154,8 +177,10 @@ describe('isPathAdminOnlyWritableAsync', () => {
   })
 })
 
-describe('ACL verdict past its TTL: served at once, refreshed in the background', () => {
+describe('an older ACL verdict: served at once, refreshed in the background', () => {
   const base = 1_800_000_000_000
+  const REFRESH = 60_000
+  const MAX_AGE = 180_000
   let dir = ''
   let file = ''
   const at = (ms: number): void => void vi.setSystemTime(base + ms)
@@ -168,6 +193,12 @@ describe('ACL verdict past its TTL: served at once, refreshed in the background'
   const replaceFile = (): void => {
     writeFileSync(`${file}.next`, '{}')
     renameSync(`${file}.next`, file)
+  }
+  /** Change attributes only, as a permission edit does: ctime moves, content and mtime stay. */
+  const changeAttributes = (): void => {
+    const before = statSync(file).ctimeMs
+    for (let i = 0; i < 100_000 && statSync(file).ctimeMs === before; i++) chmodSync(file, i % 2 ? 0o600 : 0o400)
+    expect(statSync(file).ctimeMs).not.toBe(before)
   }
 
   beforeEach(() => {
@@ -188,42 +219,63 @@ describe('ACL verdict past its TTL: served at once, refreshed in the background'
     rmSync(dir, { recursive: true, force: true })
   })
 
-  it('does not wait for a slow probe on a read past the TTL', () => {
-    at(6_000)
+  it('starts no probe before the refresh age, then answers at once while one runs', () => {
+    at(REFRESH - 1)
+    expect(read()).toBe(true)
+    expect(calls.async).toHaveLength(0)
+    at(REFRESH)
     expect(read()).toBe(true)
     expect(calls.sync).toBe(1)
     expect(calls.async).toHaveLength(1)
   })
 
   it('keeps one refresh in flight, then allows the next one', async () => {
-    at(6_000)
+    at(REFRESH)
     read()
     read()
-    at(12_000)
+    at(2 * REFRESH)
     read()
     expect(calls.async).toHaveLength(1)
     calls.reply = { stdout: admin }
     await release()
-    at(18_000)
     expect(read()).toBe(true)
     expect(calls.async).toHaveLength(2)
     expect(calls.sync).toBe(1)
   })
 
-  it.each([
-    ['untrusted ACL', { stdout: userWritable }],
-    ['failed probe', { err: new Error('timed out') }]
-  ])('applies a refresh that ends in %s to the next read', async (_name, reply) => {
-    at(6_000)
+  it('applies an untrusted refresh to the next read', async () => {
+    at(REFRESH)
     expect(read()).toBe(true)
-    calls.reply = reply
+    calls.reply = { stdout: userWritable }
     await release()
     expect(read()).toBe(false)
     expect(calls.sync).toBe(1)
+  })
+
+  it('keeps a valid policy after a failed refresh: the next read probes synchronously', async () => {
+    at(REFRESH)
+    read()
+    calls.reply = { err: new Error('timed out') }
+    await release()
+    expect(read()).toBe(true)
+    expect(calls.sync).toBe(2)
+  })
+
+  it('never turns untrusted into trusted from the background: the next read decides', async () => {
+    resetAclMemoForTests()
+    calls.syncReply = userWritable
+    expect(read()).toBe(false)
+    at(REFRESH)
+    expect(read()).toBe(false)
+    calls.reply = { stdout: admin }
+    await release()
+    const before = calls.sync
+    expect(read()).toBe(false)
+    expect(calls.sync).toBe(before + 1)
   })
 
   it('probes a changed file synchronously and drops the older refresh', async () => {
-    at(6_000)
+    at(REFRESH)
     read()
     replaceFile()
     calls.syncReply = userWritable
@@ -235,31 +287,42 @@ describe('ACL verdict past its TTL: served at once, refreshed in the background'
     expect(calls.sync).toBe(2)
   })
 
-  it('drops a refresh whose file changed while it ran', async () => {
-    at(6_000)
-    read()
-    replaceFile()
-    calls.reply = { stdout: admin }
-    await release()
+  it('probes synchronously at once after a permission change in place', () => {
+    changeAttributes()
     calls.syncReply = userWritable
     expect(read()).toBe(false)
     expect(calls.sync).toBe(2)
+    expect(calls.async).toHaveLength(0)
   })
 
-  it('serves a verdict just under 60 s old, and never one that old or older', () => {
-    at(59_999)
+  it('drops an answer probed while another file was at the path, even once the original is back', async () => {
+    const original: Stats = statSync(file)
+    at(REFRESH)
+    read()
+    renameSync(file, `${file}.aside`)
+    writeFileSync(file, '{}')
+    calls.reply = { stdout: userWritable } // the other file's ACL
+    await release()
+    renameSync(`${file}.aside`, file)
+    calls.pinnedStat = { path: file, stats: original }
+    expect(read()).toBe(true)
+    expect(calls.sync).toBe(1)
+  })
+
+  it('serves a verdict just under the age limit, and never one that old or older', () => {
+    at(MAX_AGE - 1)
     calls.syncReply = userWritable
     expect(read()).toBe(true)
     expect(calls.sync).toBe(1)
-    at(60_000)
+    at(MAX_AGE)
     expect(read()).toBe(false)
     expect(calls.sync).toBe(2)
   })
 
   it('does not let a late refresh overwrite a newer synchronous verdict', async () => {
-    at(6_000)
+    at(REFRESH)
     read()
-    at(70_000)
+    at(MAX_AGE + REFRESH)
     calls.syncReply = userWritable
     expect(read()).toBe(false)
     calls.reply = { stdout: admin }
@@ -273,6 +336,28 @@ describe('ACL verdict past its TTL: served at once, refreshed in the background'
     expect(read()).toBe(false)
     expect(calls.sync).toBe(2)
     expect(calls.async).toHaveLength(0)
+  })
+
+  it('under the 60 s content cache: no synchronous probe for an unchanged file, one after a change', () => {
+    // The identity the settings store gives the content cache: it does not include ctime.
+    const cache = new AdminManagedCache({
+      readIdentity: () => {
+        const st = statSync(file)
+        return { path: file, mtime: st.mtimeMs, dev: st.dev, ino: st.ino }
+      },
+      readTrusted: () => readTrustedAdminManaged(file)
+    })
+    expect(cache.read()).toBe('{}')
+    at(61_000)
+    expect(cache.read()).toBe('{}')
+    expect(calls.sync).toBe(1)
+    expect(calls.async).toHaveLength(1)
+    changeAttributes()
+    calls.syncReply = userWritable
+    expect(cache.read()).toBe('{}') // still the content snapshot
+    at(122_000)
+    expect(cache.read()).toBeNull()
+    expect(calls.sync).toBe(2)
   })
 })
 
