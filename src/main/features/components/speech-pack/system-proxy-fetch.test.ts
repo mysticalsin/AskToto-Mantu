@@ -101,17 +101,18 @@ describe('system proxy fetch for speech model downloads', () => {
   })
 
   it('resumes with Range after the connection is cut', async () => {
-    const net = transport((_url, headers) =>
-      headers.range
-        ? {
-            status: 206,
-            headers: { etag: '"v1"', 'content-range': `bytes 6-${BODY.length - 1}/${BODY.length}` },
-            chunks: [BODY.subarray(6)]
-          }
-        : { headers: { etag: '"v1"' }, chunks: [BODY.subarray(0, 6)], cutWith: 'net::ERR_CONNECTION_RESET' }
+    const net = transport(
+      (_url, headers): Reply =>
+        headers.Range
+          ? {
+              status: 206,
+              headers: { etag: '"v1"', 'content-range': `bytes 6-${BODY.length - 1}/${BODY.length}` },
+              chunks: [BODY.subarray(6)]
+            }
+          : { headers: { etag: '"v1"' }, chunks: [BODY.subarray(0, 6)], cutWith: 'net::ERR_CONNECTION_RESET' }
     )
     await download(createSystemProxyFetch({ request: net.request, env: {} }))
-    expect(net.calls.map((call) => call.headers.range)).toEqual([undefined, 'bytes=6-'])
+    expect(net.calls.map((call) => call.headers.Range)).toEqual([undefined, 'bytes=6-'])
     expect(await readFile(join(dir, 'weights.bin'))).toEqual(BODY)
   })
 
