@@ -215,7 +215,7 @@ describe('MQA-279 — Act 3 (Config) AI-readiness row must never claim ready bef
     })
   })
 
-  it('never reports ready from the provider id alone — providerReady must be true too', () => {
+  it('never reports ready from the provider id alone: providerReady must be true too', () => {
     // The bug this pins: a naive `provider === 'x' ? ready : ...` would show competence for a
     // keyless profile (providerReady false).
     expect(aiRowStatus({ providerReady: false, provider: 'anthropic' }).state).not.toBe('ready')
