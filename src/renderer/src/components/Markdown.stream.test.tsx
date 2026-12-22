@@ -13,11 +13,10 @@ vi.mock('streamdown', async (original) => ({
 
 import { parseMarkdownIntoBlocks } from 'streamdown'
 import { prepareAnswerMarkdown } from '@shared/answer-markdown'
-import { createTextBatcher } from '../lib/stream-batch'
 import { Markdown } from './Markdown'
 
-const render = (text: string): Record<string, unknown> => {
-  renderToStaticMarkup(<Markdown>{text}</Markdown>)
+const render = (text: string, streaming = true): Record<string, unknown> => {
+  renderToStaticMarkup(<Markdown streaming={streaming}>{text}</Markdown>)
   return seen[seen.length - 1]
 }
 
@@ -31,16 +30,13 @@ describe('Markdown while streaming', () => {
     expect(second.components).toBe(first.components)
   })
 
-  it('marks the answer as open only while its last code fence is unclosed and a stream runs', () => {
-    const stream = createTextBatcher(() => {})
-    stream.begin()
+  it('marks the answer as open only while it streams and its last code fence is unclosed', () => {
     expect(render('Text\n\n```ts\nconst a').isAnimating).toBe(true)
     expect(render('Text\n\n```ts\nconst a = 1\n```').isAnimating).toBe(false)
     expect(render('Text ~~~ inline, no fence').isAnimating).toBe(false)
     expect(render('~~~\nraw').isAnimating).toBe(true)
     // Done, stopped or failed: the fence counts as closed, so table buttons work and the block is highlighted.
-    stream.end()
-    expect(render('Text\n\n```ts\nconst a').isAnimating).toBe(false)
+    expect(render('Text\n\n```ts\nconst a', false).isAnimating).toBe(false)
   })
 
   it('keeps every finished block identical as the answer grows', () => {

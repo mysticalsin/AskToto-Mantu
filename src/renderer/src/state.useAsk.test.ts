@@ -141,7 +141,6 @@ vi.mock('react', () => ({
 // 'react' host above instead of a real dispatcher-less call.
 import { useAsk } from './state'
 import { composerAttachments } from './lib/composer-attachments'
-import { liveStreamCount } from './lib/stream-batch'
 
 type TotoStub = {
   ask: ReturnType<typeof vi.fn>
@@ -986,28 +985,23 @@ describe('G54 composer attachments ride only the owner typed send', () => {
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────
 describe('streamed text batching', () => {
   let toto: TotoStub
-  let tabListeners: Array<() => void>
   const frame = globalThis.requestAnimationFrame
-  const globals = globalThis as unknown as { metisPerf?: unknown; document?: unknown }
+  const globals = globalThis as unknown as { metisPerf?: unknown }
 
   beforeEach(() => {
     vi.useFakeTimers()
     // A real 60 Hz frame, so the publish rate measured here is the one a screen would see.
     globalThis.requestAnimationFrame = (cb) => setTimeout(cb, 16) as unknown as number
-    tabListeners = []
-    globals.document = {
-      visibilityState: 'visible',
-      addEventListener: (type: string, fn: () => void) => type === 'visibilitychange' && tabListeners.push(fn),
-      removeEventListener: () => {}
-    }
+    // The rate off the low tiers must not depend on the runner's core count.
+    vi.stubGlobal('navigator', { hardwareConcurrency: 8, deviceMemory: 8 })
     host.__reset()
     toto = installTotoStub()
   })
   afterEach(() => {
     vi.useRealTimers()
     globalThis.requestAnimationFrame = frame
+    vi.unstubAllGlobals()
     delete globals.metisPerf
-    delete globals.document
   })
 
   async function start(tier: string): Promise<{ view: { result: ReturnType<typeof useAsk> }; id: string }> {
@@ -1049,29 +1043,14 @@ describe('streamed text batching', () => {
     expect(view.result.answer?.text).toBe('First')
   })
 
-  it.each(['done', 'stop', 'error', 'tab hidden'])('shows the exact full text at once on %s', async (end) => {
+  it.each(['done', 'stop', 'error'])('shows the exact full text at once on %s', async (end) => {
     const { view, id } = await start('low-end')
     for (const text of ['One ', 'two ', 'three']) toto.__fireDelta({ id, text })
     if (end === 'done') toto.__fireDone({ id })
     else if (end === 'error') toto.__fireError({ id, message: 'Interrupted' })
-    else if (end === 'stop') view.result.cancel('user')
-    else {
-      ;(globals.document as { visibilityState: string }).visibilityState = 'hidden'
-      for (const fn of tabListeners) fn()
-    }
+    else view.result.cancel('user')
     await vi.advanceTimersByTimeAsync(0)
     expect(view.result.answer?.text).toBe('One two three')
-  })
-
-  it.each(['done', 'stop', 'error', 'clear'])('counts the answer as streaming until %s', async (end) => {
-    const before = liveStreamCount()
-    const { view, id } = await start('low-end')
-    expect(liveStreamCount()).toBe(before + 1)
-    if (end === 'done') toto.__fireDone({ id })
-    else if (end === 'error') toto.__fireError({ id, message: 'Interrupted' })
-    else if (end === 'stop') view.result.cancel('user')
-    else view.result.clear()
-    expect(liveStreamCount()).toBe(before)
   })
 
   it('never loses or reorders a character, however the text is cut and timed', async () => {
