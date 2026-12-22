@@ -833,12 +833,15 @@ describe('recall — updateMeetingRecap', () => {
     expect(r.error).toMatch(/not found/i)
   })
 
-  it('caps an oversized recap at 20000 chars', async () => {
+  it('saves a long recap whole and caps only past the shared limit', async () => {
     const file = await saveMeeting(testSettings, meeting)
-    const r = await updateMeetingRecap(testSettings, file, 'A'.repeat(25000))
+    await updateMeetingRecap(testSettings, file, 'A'.repeat(45_000))
+    const long = await recallRead(file)
+    expect(long.ok && long.recap).toBe('A'.repeat(45_000))
+    const r = await updateMeetingRecap(testSettings, file, 'A'.repeat(125_000))
     expect(r.ok).toBe(true)
     const read = await recallRead(file)
-    if (read.ok) expect(read.recap).toBe('A'.repeat(20000))
+    expect(read.ok && read.recap).toBe('A'.repeat(100_000))
   })
 
   it("preserves the file's own encryption state — encrypted stays encrypted, and follows the file, not the live setting", async () => {

@@ -230,3 +230,59 @@ describe('mergeCarefulWindows', () => {
     expect(out.lines.map((l) => l.text)).toEqual(['We should ship the fix today.'])
   })
 })
+
+describe('mergeCarefulWindows when live lines were written late', () => {
+  const sentences = [
+    'we will ship the report on friday morning',
+    'the budget is forty thousand dollars this quarter',
+    'please send the contract to the legal team',
+    'the migration starts after the audit is closed',
+    'our next review is planned for early april'
+  ]
+  const windows: CarefulWindow[] = sentences.map((text, i) => ({
+    startMs: 100_000 + i * 20_000,
+    endMs: 110_000 + i * 20_000,
+    text: `${text}.`
+  }))
+
+  it.each([10_000, 12_000, 30_000])('replaces instead of adding a second copy when lines are %i ms late', (lag) => {
+    const lines = sentences.map((text, i) => line(windows[i].endMs + lag, text))
+    const out = mergeCarefulWindows(lines, windows, { speaker: 'them' })
+    expect(out.inserted).toBe(0)
+    expect(out.lines.map((l) => l.text)).toEqual(windows.map((w) => w.text))
+    expect(out.lines.map((l) => l.t)).toEqual(lines.map((l) => l.t))
+  })
+
+  it('handles a backlog that grows to minutes', () => {
+    const lines = sentences.map((text, i) => line(windows[i].endMs + i * 120_000, text))
+    const out = mergeCarefulWindows(lines, windows, { speaker: 'them' })
+    expect(out.inserted).toBe(0)
+    expect(out.lines.map((l) => l.text)).toEqual(windows.map((w) => w.text))
+  })
+
+  it('does not repeat words when live lines and careful windows are cut at different places', () => {
+    const lines = [
+      line(130_000, 'we will ship the report'),
+      line(131_000, 'on friday morning the budget is'),
+      line(132_000, 'forty thousand dollars this quarter')
+    ]
+    const out = mergeCarefulWindows(lines, windows.slice(0, 2), { speaker: 'them' })
+    const words = out.lines.map((l) => l.text).join(' ').toLowerCase().replace(/\./g, '').split(' ')
+    expect(words).toEqual(`${sentences[0]} ${sentences[1]}`.split(' '))
+  })
+
+  it('still adds a sentence the live pass lost, in its place, with times that never go back', () => {
+    const lines = [0, 2].map((i) => line(windows[i].endMs + 30_000, sentences[i]))
+    const out = mergeCarefulWindows(lines, windows.slice(0, 3), { speaker: 'them' })
+    expect(out.inserted).toBe(1)
+    expect(out.lines.map((l) => l.text)).toEqual(windows.slice(0, 3).map((w) => w.text))
+    const times = out.lines.map((l) => l.t)
+    expect([...times].sort((a, b) => a - b)).toEqual(times)
+  })
+
+  it('does not add a late copy of the other side of the call', () => {
+    const you = line(windows[0].endMs + 30_000, sentences[0], { speaker: 'you' })
+    const out = mergeCarefulWindows([you], [windows[0]], { speaker: 'them' })
+    expect(out.lines).toEqual([you])
+  })
+})
