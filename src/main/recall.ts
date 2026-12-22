@@ -62,7 +62,7 @@ import { defaultRecordEditsDeps } from './features/meeting-record/default-deps'
 import { measuredDurationMs } from '@shared/meeting-duration'
 import { classifyMeetingMode } from '@shared/meeting-mode'
 import { speechRouteField } from '@shared/speech-route'
-import { readRecapStatus, recapStatusValidationError, type RecapStatus } from '@shared/recap-status'
+import { readRecapStatus, RECAP_MAX_CHARS as RECAP_MAX, recapStatusValidationError, type RecapStatus } from '@shared/recap-status'
 import {
   PUSH_MARKER_FIELDS,
   type PushMarkerField,
@@ -484,7 +484,6 @@ async function renameMeetingUnlocked(
 
 // Sane cap on an edited recap so a runaway paste can't bloat the saved file. Kept in lockstep with the
 // UpdateRecapPayloadSchema max in shared/ipc.ts (defense-in-depth: the renderer's textarea already caps too).
-const RECAP_MAX = 20000
 // Normalize an edited recap for storage: CRLF→LF (a textarea on Windows yields \r\n, which would drift the
 // markdown vs. the always-\n files saveMeeting writes), strip a leading BOM, and cap length. Deliberately
 // does NOT collapse newlines or strip headings — unlike a title, the recap IS multi-line markdown with its

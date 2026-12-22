@@ -11,6 +11,8 @@ import type { ImportJob, ImportJobManagerDeps, ImportSpeakerAttempt } from './im
 
 const SAMPLE_RATE = 16_000
 const LANGUAGE_VOTE_PROBES = 5
+/** The longest span a VAD window can cover (shared/vad.ts default). */
+const MAX_WINDOW_SEC = 15
 
 export interface ImportJobPipelineAttempt {
   identity: ImportSpeakerAttempt
@@ -220,8 +222,8 @@ export async function consumeVadPcm(
             job.lines.map((line, idx) => {
               const startSec = Math.max(0, (line.t - job.sourceMtimeMs) / 1000)
               const nextLine = job.lines[idx + 1]
-              const nextStartSec = nextLine ? Math.max(startSec + 0.5, (nextLine.t - job.sourceMtimeMs) / 1000) : startSec + 6.0
-              const endSec = Math.min(pcm.length / SAMPLE_RATE, Math.max(startSec + 0.5, Math.min(nextStartSec, startSec + 6.0)))
+              const nextStartSec = nextLine ? Math.max(startSec + 0.5, (nextLine.t - job.sourceMtimeMs) / 1000) : startSec + MAX_WINDOW_SEC
+              const endSec = Math.min(pcm.length / SAMPLE_RATE, Math.max(startSec + 0.5, Math.min(nextStartSec, startSec + MAX_WINDOW_SEC)))
               return { startSec, endSec, text: line.text, speaker: line.name }
             }),
             segments,

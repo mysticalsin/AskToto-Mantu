@@ -19,6 +19,7 @@ import { computeLowResourceProfile, marketedRamGB } from '@shared/device-budget'
 const MIN_REDIARIZE_SAMPLES = SPEAKER_SAMPLE_RATE * 4 // Need >= 4s of remote speech to benefit
 const CHUNK_GAP_SEC = 0.25 // Short silence separator inserted between distinct captured remote chunks
 const CHUNK_GAP_SAMPLES = Math.floor(CHUNK_GAP_SEC * SPEAKER_SAMPLE_RATE)
+const UNCOVERED_CLUSTER_BASE = 100
 
 export interface LiveSpeakerSpoolOptions {
   /** Override max spooled remote audio minutes per session (defaults from hardware tier: 8m on <=4GB, 15m on 8GB, 30m on >8GB). */
@@ -36,11 +37,14 @@ export interface SpooledChunkMeta {
   capturedAtMs: number
   /** Duration of this audio chunk (ms). */
   durationMs: number
+  /** Set on the last chunk when the session reached its recording limit: later speech was not captured. */
+  cut?: boolean
 }
 
 interface SessionSpool {
   chunks: Array<{ pcm16: Int16Array; capturedAtMs: number }>
   totalSamples: number
+  cut?: boolean
 }
 
 export interface LiveSpeakerSpool {
@@ -77,8 +81,9 @@ export function createLiveSpeakerSpool(options: LiveSpeakerSpoolOptions = {}): L
         spools.set(sessionKey, spool)
       }
       const remaining = maxSpoolSamples - spool.totalSamples
-      if (remaining < SPEAKER_SAMPLE_RATE * 0.25) return
       const takeLen = Math.min(samples.length, remaining)
+      if (remaining < SPEAKER_SAMPLE_RATE * 0.25 || takeLen < samples.length) spool.cut = true
+      if (remaining < SPEAKER_SAMPLE_RATE * 0.25) return
       const pcm16 = new Int16Array(takeLen)
       for (let i = 0; i < takeLen; i++) {
         const clamped = samples[i] < -1 ? -1 : samples[i] > 1 ? 1 : samples[i]
@@ -120,6 +125,7 @@ export function createLiveSpeakerSpool(options: LiveSpeakerSpoolOptions = {}): L
         if (i + 1 < chunks.length) cursor += CHUNK_GAP_SAMPLES
       }
       chunks.length = 0
+      if (spool.cut && timeline.length > 0) timeline[timeline.length - 1].cut = true
       return { pcm, timeline }
     },
 
@@ -147,6 +153,8 @@ export interface RealignableLine {
  * by matching each line's wall-clock timestamp `t` to its corresponding spooled remote chunk.
  * - Preserves user-corrected lines (`nameState === 'corrected-by-user'`).
  * - Preserves 'you' lines untouched.
+ * - Never overwrites a real name (screen, roster or person); it only links that name to the neural cluster.
+ * - A line the recording does not cover keeps its own live cluster in a separate number range.
  * - Carries forward any already-resolved real display name (e.g. from live screen OCR / Teams roster)
  *   as a cluster binding candidate for downstream `resolveClusterDisplayNames`.
  */
@@ -182,6 +190,9 @@ export function realignSavedLinesWithDiarization<T extends RealignableLine>(
   // observed live via screen OCR or Teams roster on those exact timestamps.
   const bindingVotes = new Map<string, Map<string, number>>()
   let updatedCount = 0
+  const covered = new Set<T>()
+  const last = timeline[timeline.length - 1]
+  const cutAtMs = last.cut ? last.capturedAtMs + 3_000 : Infinity
 
   // Check if timeline is monotonic by capturedAtMs so we can binary-search [t - 12s, t + 12s] in O(log C).
   let isMonotonic = true
@@ -202,7 +213,7 @@ export function realignSavedLinesWithDiarization<T extends RealignableLine>(
   }
 
   const nextLines = lines.map((line) => {
-    if (line.speaker !== 'them' || line.nameState === 'corrected-by-user') return line
+    if (line.speaker !== 'them' || line.nameState === 'corrected-by-user' || line.t > cutAtMs) return line
     // Prefer chunks whose capture window [capturedAtMs - durationMs - 500, capturedAtMs + 3000]
     // encloses line.t; fall back to closest capturedAtMs within 12s.
     let bestChunkIdx = -1
@@ -240,11 +251,26 @@ export function realignSavedLinesWithDiarization<T extends RealignableLine>(
         bindingVotes.set(neuralSpeaker, byName)
       }
       byName.set(existingName, (byName.get(existingName) ?? 0) + 1)
+      covered.add(line)
+      return line
     }
 
     if (line.name !== neuralSpeaker) updatedCount++
-    return { ...line, name: neuralSpeaker }
+    const renamed = { ...line, name: neuralSpeaker }
+    covered.add(renamed)
+    return renamed
   })
+
+  // Live and offline clusters are numbered independently: "Speaker 1" left on an uncovered line is not the
+  // "Speaker 1" of the recording, and must never pick up that person's name.
+  if (covered.size > 0) {
+    nextLines.forEach((line, index) => {
+      const live = line.speaker === 'them' && !covered.has(line) ? /^Speaker (\d+)$/.exec(line.name?.trim() ?? '') : null
+      if (!live || line.nameState === 'corrected-by-user') return
+      nextLines[index] = { ...line, name: `Speaker ${UNCOVERED_CLUSTER_BASE + Number(live[1])}` }
+      updatedCount++
+    })
+  }
 
   const preservedBindings = new Map<string, string>()
   for (const [cluster, counts] of bindingVotes) {

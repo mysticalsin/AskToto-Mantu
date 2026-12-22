@@ -1523,11 +1523,11 @@ export function App(): JSX.Element {
     await auth.signOut()
   }, [flushLiveMeeting, auth.signOut])
 
-  const retryLiveRecap = useCallback(() => {
+  const retryLiveRecap = useCallback((better?: TranscriptLine[]) => {
     const p = ask.answer?.prompt
     if (!p) return
     const priorText = ask.answer?.text ?? ''
-    const runId = ask.retry()
+    const runId = ask.retry(better && transcriptToText(better))
     if (!runId) return
     liveRecapTargetRef.current = {
       ownerId: String(meetingStartRef.current),
@@ -2187,15 +2187,15 @@ export function App(): JSX.Element {
         onGenerateFollowup={generateFollowup}
         onGenerateRecap={
           pm && pm.lines.length > 0 // nothing to summarize without transcript lines: no button, not a silent no-op
-            ? () => {
-                if (requireProvider('summary')) generateSavedRecap(pm.file, pm.lines, pm.recap, pm.mode)
+            ? (better) => {
+                if (requireProvider('summary')) generateSavedRecap(pm.file, better ?? pm.lines, pm.recap, pm.mode)
               }
             : undefined
         }
         onRetryRecap={
           pm
-            ? () => {
-                if (requireProvider('summary')) generateSavedRecap(pm.file, pm.lines, pm.recap, pm.mode)
+            ? (better) => {
+                if (requireProvider('summary')) generateSavedRecap(pm.file, better ?? pm.lines, pm.recap, pm.mode)
               }
             : retryLiveRecap
         }

@@ -76,21 +76,31 @@ export function extractSavedTranscriptClocks(text: string): string[] {
  * Only emits a rename when an anonymous `Speaker N` maps cleanly to a single non-cluster name.
  */
 export function deriveClusterRenames(
-  oldLines: readonly Pick<TranscriptLine, 'name' | 't'>[],
-  newLines: readonly Pick<TranscriptLine, 'name' | 't'>[]
+  oldLines: readonly (Pick<TranscriptLine, 'name' | 't'> & { speaker?: TranscriptLine['speaker'] })[],
+  newLines: readonly (Pick<TranscriptLine, 'name' | 't'> & { speaker?: TranscriptLine['speaker'] })[]
 ): Map<string, string> {
+  // Lines are paired by channel and time: a rewrite can add or merge lines, so positions do not line up.
+  const key = (line: { speaker?: string; t: number }): string => `${line.speaker ?? ''}|${line.t}`
+  const namesAt = (lines: typeof oldLines): Map<string, Set<string>> => {
+    const map = new Map<string, Set<string>>()
+    for (const line of lines) {
+      const names = map.get(key(line)) ?? new Set<string>()
+      names.add(sanitizeSpeakerName(line.name))
+      map.set(key(line), names)
+    }
+    return map
+  }
+  const after = namesAt(newLines)
   const votes = new Map<string, Set<string>>()
-  const pairCount = Math.min(oldLines.length, newLines.length)
-  for (let i = 0; i < pairCount; i++) {
-    const oldName = sanitizeSpeakerName(oldLines[i]?.name)
-    const newName = sanitizeSpeakerName(newLines[i]?.name)
-    if (!isClusterLabel(oldName) || !newName || isClusterLabel(newName) || oldName === newName) continue
-    let targets = votes.get(oldName)
-    if (!targets) {
-      targets = new Set()
+  for (const [at, names] of namesAt(oldLines)) {
+    const [oldName] = names
+    if (names.size !== 1 || !oldName || !isClusterLabel(oldName)) continue
+    for (const newName of after.get(at) ?? []) {
+      if (!newName || isClusterLabel(newName)) continue
+      const targets = votes.get(oldName) ?? new Set<string>()
+      targets.add(newName)
       votes.set(oldName, targets)
     }
-    targets.add(newName)
   }
   const renames = new Map<string, string>()
   for (const [cluster, targets] of votes) {

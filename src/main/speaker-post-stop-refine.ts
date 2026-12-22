@@ -73,6 +73,9 @@ export async function refineLiveSavedSpeakersWithPyAnnote(
       knownBindings: realigned.preservedBindings
     })
 
+    // One person keeps one name: the offline pass may split a voice in two, and the resolver gives a name once.
+    for (const [cluster, name] of realigned.preservedBindings) resolved.mapping.set(cluster, name)
+
     let changed = realigned.updatedCount
     const finalLines = realigned.lines.map((line) => {
       if (line.nameState === 'corrected-by-user') return line

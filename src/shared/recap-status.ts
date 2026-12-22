@@ -2,6 +2,10 @@
 export const RECAP_STATUSES = ['complete', 'incomplete', 'no_consent', 'too_short', 'failed', 'processing'] as const
 export type RecapStatus = typeof RECAP_STATUSES[number]
 
+/** One length limit for a saved summary: more than the model's output ceiling can produce. Storage, IPC and the
+ *  editor share it, so nothing is shown that cannot be saved. */
+export const RECAP_MAX_CHARS = 100_000
+
 const RECAP_STATUS_SET: ReadonlySet<string> = new Set(RECAP_STATUSES)
 
 export function readRecapStatus(value: unknown): RecapStatus | undefined {

@@ -257,7 +257,7 @@ export function useAsk(): {
   run: (req: AskRequest) => string
   currentId: () => string | null
   fail: (error: string, label?: string) => string
-  retry: () => string
+  retry: (transcript?: string) => string
   deeper: () => string
   cancel: (by?: 'user') => AnswerState | null
   clear: () => void
@@ -555,7 +555,7 @@ export function useAsk(): {
   // replay time, so a replay outside a meeting with follow-up memory off (the default) — or past the idle
   // window — answers fresh, same as any other plain ask. Contamination-free beats replay-continuity.
   const retry = useCallback(
-    (): string => (lastReqRef.current ? run({ ...lastReqRef.current, bypassCache: true }, 'retry') : ''),
+    (transcript?: string): string => (lastReqRef.current ? run({ ...lastReqRef.current, ...(typeof transcript === 'string' && transcript ? { transcript } : {}), bypassCache: true }, 'retry') : ''),
     [run]
   )
 
