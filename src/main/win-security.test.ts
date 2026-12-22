@@ -610,9 +610,10 @@ describe('ACL verdict memo — one probe per burst, never across a swap (MQA-028
     expect(probes.count).toBe(2)
   }, 20_000)
 
-  it('expires the verdict within seconds so an in-place DACL edit cannot be trusted forever', () => {
+  it('probes again within seconds so an in-place DACL edit cannot be trusted forever', () => {
     // icacls/Set-Acl changes a DACL without touching content, so no file-identity key can see it. Only
-    // the wall-clock bound catches IT hardening (or loosening) a deployed policy mid-session.
+    // the wall-clock bound catches IT hardening (or loosening) a deployed policy mid-session. The probe
+    // past the TTL runs in the background (see win-security-async.test.ts); this counts that it starts.
     const base = Date.now()
     vi.useFakeTimers()
     vi.setSystemTime(base)

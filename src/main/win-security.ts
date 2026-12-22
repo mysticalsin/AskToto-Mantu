@@ -98,8 +98,13 @@ export function readAclForTest(path: string): AclProbe | null {
   return readAcl(path)
 }
 
-/** Path bytes enter through stdin so no Windows path can become PowerShell source text. */
+/** What the probe prints instead of an ACL when AppLocker or WDAC restricts PowerShell. */
+const CONSTRAINED_LANGUAGE_MARKER = 'METIS_ACL_CONSTRAINED_LANGUAGE'
+
+/** Path bytes enter through stdin so no Windows path can become PowerShell source text. The first line
+ *  names a restricted shell before the .NET calls below fail there without saying why. */
 const ACL_PROBE_SCRIPT = `
+if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { '${CONSTRAINED_LANGUAGE_MARKER}'; exit }
 $ErrorActionPreference='Stop'
 $env:PSModulePath=$PSHOME+'\\Modules'
 Import-Module ($PSHOME+'\\Modules\\Microsoft.PowerShell.Security\\Microsoft.PowerShell.Security.psd1') -ErrorAction Stop
@@ -170,6 +175,22 @@ export function parseAclOutput(output: string): AclProbe | null {
   }
 }
 
+let warnedUntrusted = false
+
+/** Still fails closed. Reading SIDs needs .NET calls that this mode refuses, and matching account names
+ *  instead would change the trust decision, so the cause is logged once and the file stays untrusted. */
+function parseProbeOutput(output: string): AclProbe | null {
+  if (output.trim() !== CONSTRAINED_LANGUAGE_MARKER) return parseAclOutput(output)
+  if (!warnedUntrusted) {
+    warnedUntrusted = true // replaces the ownership warning, which would blame the wrong thing
+    log.warn(
+      '[win-security] cannot read file permissions: Windows PowerShell runs in Constrained Language Mode ' +
+        '(AppLocker or WDAC). The machine managed-config is ignored and permission-checked files are untrusted.'
+    )
+  }
+  return null
+}
+
 function readAcl(path: string): AclProbe | null {
   const spec = aclProbeCommand(path)
   try {
@@ -180,7 +201,7 @@ function readAcl(path: string): AclProbe | null {
       timeout: 8000,
       windowsHide: true
     })
-    return parseAclOutput(output)
+    return parseProbeOutput(output)
   } catch {
     return null
   }
@@ -198,7 +219,7 @@ function readAclAsync(path: string): Promise<AclProbe | null> {
         spec.command,
         spec.args,
         { encoding: 'utf8', timeout: ACL_ASYNC_TIMEOUT_MS, windowsHide: true, maxBuffer: 1024 * 1024 },
-        (err, stdout) => resolve(err ? null : parseAclOutput(String(stdout)))
+        (err, stdout) => resolve(err ? null : parseProbeOutput(String(stdout)))
       )
       child.stdin?.on('error', () => undefined)
       child.stdin?.end(spec.input)
@@ -236,39 +257,78 @@ export async function isPathAdminOnlyWritableAsync(path: string): Promise<boolea
 // background tick — seconds of frozen main process per user action, on every IT-managed Windows install.
 //
 // So the memo is keyed on the file's KERNEL-assigned identity (dev + inode) as well as its content
-// metadata, and expires after ACL_VERDICT_TTL_MS:
-//   • dev+ino are handed out by the filesystem, never chosen by the file's creator — a delete-and-replace
+// metadata, and its age is bounded:
+//   • dev+ino are handed out by the filesystem, never chosen by the file's creator: a delete-and-replace
 //     (the only swap a non-elevated user can perform, since editing a DACL in place needs WRITE_DAC on a
-//     file they do not own) lands a different inode and re-probes at once, forged mtime/size or not.
-//   • the TTL bounds the one case that key can't see — a PRIVILEGED in-place DACL edit, i.e. IT running
-//     icacls to harden or loosen the policy — to a few seconds of staleness instead of forever.
+//     file they do not own) lands a different inode and re-probes at once, synchronously, forged
+//     mtime/size or not. So does the first read of any file.
+//   • the one case that key can't see is a PRIVILEGED in-place DACL edit, i.e. IT running icacls to harden
+//     or loosen the policy. A short TTL alone did not bound its cost: background ticks run further apart
+//     than the TTL, so each one froze the main process again. Past ACL_VERDICT_TTL_MS an unchanged file
+//     is answered from the last verdict at once and re-probed in the background, one probe at a time, so
+//     the edit shows on the read after that probe ends (a failed probe counts as untrusted). A verdict
+//     ACL_VERDICT_MAX_AGE_MS old is never served: that read probes synchronously.
 const ACL_VERDICT_TTL_MS = 5_000
+const ACL_VERDICT_MAX_AGE_MS = 60_000
 
 type AclMemo = { path: string; dev: number; ino: number; mtimeMs: number; size: number; trusted: boolean; at: number }
 // One slot: production probes exactly one path (adminManagedConfigPath()); a second path just evicts it.
 let aclMemo: AclMemo | null = null
+// Background probes by file identity, so a burst of reads starts only one.
+const aclRefreshing = new Map<string, Promise<void>>()
 
 /** Test-only: drop the ACL verdict memo between cases that recreate the policy file or fake the clock. */
 export function resetAclMemoForTests(): void {
   aclMemo = null
+  aclRefreshing.clear()
+  warnedUntrusted = false
+}
+
+/** Test-only: resolves once every background refresh has finished. */
+export async function settleAclRefreshForTests(): Promise<void> {
+  await Promise.all(aclRefreshing.values())
+}
+
+function memoDescribes(memo: AclMemo, path: string, st: Stats): boolean {
+  return (
+    memo.path === path &&
+    memo.dev === st.dev &&
+    memo.ino === st.ino &&
+    memo.mtimeMs === st.mtimeMs &&
+    memo.size === st.size
+  )
+}
+
+function refreshAclVerdict(stale: AclMemo): void {
+  const identity = [stale.path, stale.dev, stale.ino, stale.mtimeMs, stale.size].join('|')
+  if (aclRefreshing.has(identity)) return
+  const at = Date.now() // age counts from the start: the ACL may change while the probe runs
+  const refresh = async (): Promise<void> => {
+    const acl = await readAclAsync(stale.path)
+    // The probe went by path. If another file is there now, the answer may be about that one.
+    const now = await lstat(stale.path).catch(() => null)
+    // Checked after the last await: a newer synchronous probe owns the slot and must not be overwritten.
+    if (aclMemo !== stale || !now || !memoDescribes(stale, stale.path, now)) return
+    aclMemo = { ...stale, trusted: acl !== null && evaluateAclTrust(acl), at }
+  }
+  aclRefreshing.set(
+    identity,
+    refresh().finally(() => void aclRefreshing.delete(identity))
+  )
 }
 
 /** Trust verdict for the file `st` describes. `st` must be the caller's OWN stat/fstat of the file it is
  *  about to act on, so a memo can never be applied to a different file than the one that was probed. */
 function aclTrusted(path: string, st: Stats): boolean {
   const now = Date.now()
-  if (
-    aclMemo &&
-    aclMemo.path === path &&
-    aclMemo.dev === st.dev &&
-    aclMemo.ino === st.ino &&
-    aclMemo.mtimeMs === st.mtimeMs &&
-    aclMemo.size === st.size &&
-    // A clock set backwards must not extend a memo indefinitely — treat any negative age as expired.
-    now - aclMemo.at >= 0 &&
-    now - aclMemo.at < ACL_VERDICT_TTL_MS
-  ) {
-    return aclMemo.trusted
+  if (aclMemo && memoDescribes(aclMemo, path, st)) {
+    const age = now - aclMemo.at
+    // A clock set backwards must not extend a memo indefinitely: treat any negative age as expired.
+    if (age >= 0 && age < ACL_VERDICT_MAX_AGE_MS) {
+      const { trusted } = aclMemo
+      if (age >= ACL_VERDICT_TTL_MS) refreshAclVerdict(aclMemo)
+      return trusted
+    }
   }
   const acl = readAcl(path)
   // A failed probe memoizes its fail-closed `false` too: otherwise a machine where powershell is missing
@@ -277,8 +337,6 @@ function aclTrusted(path: string, st: Stats): boolean {
   aclMemo = { path, dev: st.dev, ino: st.ino, mtimeMs: st.mtimeMs, size: st.size, trusted, at: now }
   return trusted
 }
-
-let warnedUntrusted = false
 
 function warnUntrusted(path: string): void {
   if (warnedUntrusted) return
