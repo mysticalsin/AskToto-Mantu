@@ -1087,10 +1087,9 @@ export const BaseSettingsSchema = z.object({
   // arrival ("Couldn't capture your screen") with nothing in the UI explaining why.
   privateView: z.boolean(),
   audioSource: z.enum(['mic', 'system', 'both']).default('both'),
-  // Preferred microphone (MediaDevices deviceId). '' = follow the system default input. A specific id
-  // (device mic, AirPods, iPhone, a Windows input) is used when present; if it has gone away, capture
-  // falls back to the default so a meeting never loses its mic over a disconnected device.
+  // Preferred microphone id ('' or gone: system default). The label names it for the dictation window (other ids).
   micDeviceId: z.string().default(''),
+  micDeviceLabel: z.string().max(200).default(''),
   suggestEverySec: z.number().min(5).max(120),
   mode: z.string().min(1).max(60).default('general').transform(settingsMode),
   profile: ProfileSchema.prefault({}), // not .default(): zod 4 returns a default unparsed, skipping the profile's own defaults
@@ -1588,6 +1587,7 @@ export const DEFAULT_SETTINGS: Settings = {
   privateView: false,
   audioSource: 'both',
   micDeviceId: '',
+  micDeviceLabel: '',
   suggestEverySec: 8,
   mode: 'general',
   profile: { name: '', role: '', company: '', resume: '', jobDescription: '', notes: '' },

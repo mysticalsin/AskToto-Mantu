@@ -213,7 +213,7 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['logger.ts::audit.log', store('logs')],
   ['logger.ts::main.log', store('logs')],
   ['metrics.ts::audit.log', store('logs')],
-  ['mcp/pushQueue.ts::mcp-push-queue.json', store('mcp-push-queue.json')],
+  ['lifecycle/mcp-push-queue-runtime.ts::mcp-push-queue.json', store('mcp-push-queue.json')],
   ['memory-partition/erasure-fence.ts::erasures.v1.json', store('identity')],
   ['memory-partition/partition-ledger.ts::memory-partitions.v1.json', store('identity')],
   ['mode-skills.ts::lock.json', skip(MANIFEST)],

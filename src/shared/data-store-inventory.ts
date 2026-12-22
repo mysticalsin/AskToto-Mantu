@@ -558,7 +558,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
   }),
   row({
     id: 'mcp-push-queue',
-    label: 'Queued tool pushes',
+    label: 'Tool push queue from older versions',
     dataClass: 'outbox',
     location: 'user-data',
     encryptedAtRest: 'never',
@@ -566,7 +566,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     phase: 1,
     recreatedBy: ['tool push'],
     names: ['mcp-push-queue.json'],
-    owner: 'mcp/pushQueue.ts',
+    owner: 'lifecycle/mcp-push-queue-runtime.ts',
     paths: ['mcp-push-queue.json']
   }),
   row({

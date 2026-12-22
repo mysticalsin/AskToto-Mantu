@@ -62,9 +62,10 @@ import { applyPostOcrScreenEnrichment } from './lifecycle/ask-screen-grounding'
 import { finalizeSuccessfulAskStream, recordOperatorCacheHitAsk } from './lifecycle/ask-completion-telemetry'
 import { captureAndEncodeDisplayFrame } from './lifecycle/capture-screenshot-pipeline'
 import {
-  createMcpPushQueueHandlers,
-  inferMcpPushActionKind,
-  resolveMcpEndpoint
+  createOperatorCrmRetry,
+  removeLegacyPushQueue,
+  resolveMcpEndpoint,
+  runMcpPush
 } from './lifecycle/mcp-push-queue-runtime'
 import { verifyImportSourceFile } from './lifecycle/import-jobs-callbacks'
 import {
@@ -685,6 +686,7 @@ import { ensureLocalModel, localModelDownloadState } from './llm/local-model-dow
 import { createScreenPreprocess, type ScreenPreprocess } from './screen-preprocess'
 import { getLiveScreenIntelligence, isSensitiveScreenTarget } from './features/screen-intelligence'
 import { startForegroundWatcher } from './foreground-watcher'
+import { stopTrackedChildren } from './infra/process/tracked-child-process'
 import { createStopAll } from './infra/process/stop-all'
 import { installExitPaths, runQuitCleanups } from './lifecycle/exit-paths'
 import { createQuitTrace, observeClosedCleanup, observeQuitWindow } from './lifecycle/quit-trace'
@@ -746,14 +748,12 @@ import { skillLockHashForMode } from './mode-skills'
 import {
   operatorAskTransport,
   operatorFundedProviders,
-  recordOperatorCrmSend,
   recordOperatorRating,
   startOperatorRuntime
 } from './operator-ingest'
 import { classifyQuestionType } from '@shared/question-type'
 import { BoundedSet } from './bounded-set'
 import { installEgressGuard } from './net/egress-guard'
-import { buildCrmIngestEvent, shouldIngestCrm } from './operator-crm'
 import { startOperatorOverlayPoll } from './operator-overlay'
 import { activateOperatorLicenseFromIpc } from './operator-license-service'
 import { enrollmentAfterHeartbeat, enrollmentTick } from './operator-enrollment'
@@ -1040,22 +1040,14 @@ import { createAsrModelProtocolHandler } from './asr-model-protocol'
 import { detectCli, setupCli, installCli, loginCli, prewarmCli, checkCliSession, connectCliSession } from './cli'
 import { autoSelectCliSessions } from './cli-autoselect-wiring'
 import { connectMcp } from './mcp/mcpClient'
-import { mcpCallRuntime, mcpTargetFor, type McpCallResult } from './features/connectors/mcp-call-runtime'
-import { createMcpPushTransport } from './features/connectors/mcp-refresh-transport'
 import { resolveWriteTargets } from './mcp/write-tools'
 import { isReadOnlyMcpKind, redactConnectorToken } from '@shared/brain-connectors'
 import { registerBrainConnectorIpc, releaseBrainConnection } from './ipc/brain-connectors'
 import { registerPipedreamConnectIpc } from './ipc/pipedream-connect-ipc'
 import { cancelActivePipedreamOAuth } from './mcp/pipedream-oauth'
 import { appendTimeSavedEvent, summarizeTimeSaved } from './time-saved-log'
-import {
-  estimateEmailSummaryMinutes,
-  estimateMcpPushMinutes,
-  estimateNoteTakingMinutes,
-  wordsFromTexts
-} from '@shared/time-saved-events'
+import { estimateEmailSummaryMinutes, estimateNoteTakingMinutes, wordsFromTexts } from '@shared/time-saved-events'
 import { outlookWriteStatus, runConnectorWrite } from './features/connectors/connector-runtime'
-import { outboundActionId, pushQueue } from './mcp/pushQueue'
 import {
   activateLicenseForRenderer,
   activateMemberLicense,
@@ -4921,7 +4913,8 @@ const stopAllSidecars = createStopAll(
     { name: 'voice-chord', stop: () => voiceActions?.dispose() },
     { name: 'command-confirm', stop: () => commandConfirm.dispose() },
     { name: 'local-runtime', stop: () => localRuntime.stop() },
-    { name: 'fm-runtime', stop: () => fmRuntime.stop() }
+    { name: 'fm-runtime', stop: () => fmRuntime.stop() },
+    { name: 'one-shot-cli', stop: stopTrackedChildren }
   ],
   (name, error) => mainLog.warn(`[stop-all] ${name} failed to stop`, error)
 )
@@ -6101,28 +6094,8 @@ function registerIpc(): void {
   }
 
   const endpointFor = resolveMcpEndpoint
-  const inferPushActionKind = inferMcpPushActionKind
-  const mcpPushHandlers = createMcpPushQueueHandlers({
-    getSettings,
-    mcpLabelFor,
-    auditLog: (event, data) => auditLog(event as Parameters<typeof auditLog>[0], data)
-  })
-  const retryOutboundAction = mcpPushHandlers.retryOutboundAction
-  applyOperatorCrmRetries = mcpPushHandlers.applyOperatorCrmRetries
-
-  // Same minute-ish cadence as the brain reconcile tick (BRAIN_RECONCILE_MS, set up below in
-  // app.whenReady) — cheap enough to poll often, and pushQueue.processDue itself no-ops instantly when
-  // the queue is empty or every due action is still cooling down on backoff. Lives here (registerIpc),
-  // not next to that tick, because retryOutboundAction and mcpLabelFor above are this function's own
-  // locals — pulling the timer out to whenReady's scope would mean hoisting both to module scope for no
-  // real benefit.
-  trackTimer(
-    setInterval(() => {
-      void pushQueue
-        .processDue(retryOutboundAction)
-        .catch((e) => mainLog.warn('[mcp-push-queue] processDue tick failed:', e))
-    }, 60 * 1000)
-  )
+  applyOperatorCrmRetries = createOperatorCrmRetry(getSettings)
+  void removeLegacyPushQueue(app.getPath('userData'))
   // Test connection: connects + authenticates + lists tools, persists NOTHING (mirrors BidStack's own
   // "Test endpoint" button). Lets the user verify before committing an endpoint/key to disk.
   ipcMain.handle(IPC.mcpTestConnection, async (e, payload: unknown) => {
@@ -6266,62 +6239,17 @@ function registerIpc(): void {
     if (!conn.tools.includes(toolName)) {
       return { ok: false, error: `Unknown ${conn.label} tool.` }
     }
-    const started = Date.now()
     // G64: classified, confirmed on the owner's card and ActionGuard-approved before anything leaves.
-    const meetingBase = meetingFile ? meetingFile.split(/[/\\]/).pop() || meetingFile : undefined
-    const crmId = outboundActionId({ kind: conn.kind, toolName, meetingFile: meetingBase, payload: args })
-    // The queue's per-action sending mark: the retry tick cannot send this action while the live attempt does.
-    let r: McpCallResult | null = await pushQueue.withSend(crmId, () =>
-      mcpCallRuntime().write({
-        target: mcpTargetFor(conn),
-        toolName,
-        args,
-        ownerWebContentsId: e.sender.id,
-        recheck: confidentialHold,
-        transport: createMcpPushTransport(conn)
-      })
-    )
-    if (!r) return { ok: false, error: 'This push is already being sent.' }
-    auditLog('mcp.push', { connectionId, tool: toolName, ok: r.ok })
-    const crmTitle = typeof args.title === 'string' ? args.title : undefined
-    const actionKind = inferPushActionKind(toolName)
-    if (shouldIngestCrm(false)) {
-      void recordOperatorCrmSend(
-        getSettings(),
-        buildCrmIngestEvent({
-          id: crmId,
-          ok: r.ok,
-          title: crmTitle,
-          connector: connectionId,
-          meetingFile: meetingBase,
-          action: actionKind,
-          attempt: 1,
-          latencyMs: Date.now() - started,
-          result: r.result,
-          error: r.error
-        })
-      )
-    }
-    if (r.ok) {
-      appendTimeSavedEvent({
-        kind: 'mcp-push',
-        estimatedMinutes: estimateMcpPushMinutes(),
-        connector: connectionId === 'bidstack' ? 'bidstack' : 'none',
-        ids: { tool: toolName }
-      })
-    }
-    // Wave 4: a FAILURE also goes into the durable retry queue. Idempotent enqueue.
-    if (!r.ok && r.refusal !== 'owner_state_changed') {
-      pushQueue.enqueue({
-        id: crmId,
-        kind: conn.kind,
-        action: actionKind,
-        toolName,
-        payload: args,
-        ...(meetingBase ? { meetingFile: meetingBase } : {})
-      })
-    }
-    return r
+    return runMcpPush({
+      conn,
+      connectionId,
+      toolName,
+      args,
+      meetingFile: meetingFile ? meetingFile.split(/[/\\]/).pop() || meetingFile : undefined,
+      ownerWebContentsId: e.sender.id,
+      recheck: confidentialHold,
+      getSettings
+    })
   })
 
   registerBrainConnectorIpc({

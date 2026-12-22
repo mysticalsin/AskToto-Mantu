@@ -98,6 +98,21 @@ const NEGATION_TAIL = rx(
     ')\\s*[.!]*$'
 )
 
+/** After a pause, these take the request back even when it ends in free text. */
+const CLEAR_RETRACTION = rx(
+  '[,.;:!?…\u2014\u2013]\\s*(?:actually\\b.*|never ?mind|scratch that|cancel that|laisse tomber|annule ça|oublie ça|deixa pra lá|esquece isso|olvídalo|cancela eso)\\s*[.!]*$'
+)
+/** A bare "do not" or "forget it" takes it back only as its own sentence; after a comma it is still the content. */
+const OWN_SENTENCE = rx("[.;!?…]\\s*(?:don['’]t|do not|forget it)\\s*[.!]*$")
+
+/** A closing negative phrase cancels. In a search or a dictated note those words may be the content itself. */
+function retracts(text: string): boolean {
+  if (!NEGATION_TAIL.test(text)) return false
+  const note = NOTE_RULE.exec(text)?.[1]
+  const freeText = note !== undefined ? NOTE_WITH_TITLE.test(note) || NOTE_BODY_ONLY.test(note) : SEARCH_RULE.test(text)
+  return !freeText || CLEAR_RETRACTION.test(text) || OWN_SENTENCE.test(text)
+}
+
 const DET = `(?:(?:the|my|le|la|les|mon|ma|mes|el|los|las|mi|o|a|os|as|meu|minha)\\s+|l['’])`
 const APP_NOUN = `(?:(?:app|application|aplicativo|aplicaci[oó]n)\\s+(?:de\\s+|d['’])?)`
 const OPEN_VERBS =
@@ -314,7 +329,7 @@ export function parseVoiceUtterance(raw: string): VoiceUtterance {
   if (typeof raw !== 'string' || raw.length > MAX_UTTERANCE_CHARS) return { kind: 'none' }
   const { text, question } = prepare(raw)
   if (!text) return { kind: 'none' }
-  if (NEGATION_LEAD.test(text) || NEGATION_TAIL.test(text)) return { kind: 'cancelled' }
+  if (NEGATION_LEAD.test(text) || retracts(text)) return { kind: 'cancelled' }
 
   const open = OPEN_RULE.exec(text)
   if (open) return parseOpen(open)

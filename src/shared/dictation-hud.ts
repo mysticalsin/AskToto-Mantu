@@ -109,6 +109,8 @@ export interface DictationHudView {
 }
 
 export type DictationHudCommand =
+  /** The microphone chosen in Settings, by label ('' for the system default). Sent before the microphone opens. */
+  | { readonly type: 'mic'; readonly label: string }
   /** Start opening the microphone now (the dictation key went down); a later `open` finds it live. No turn yet. */
   | { readonly type: 'arm' }
   /** The key came up before it became a hold: close what `arm` opened (unless the warm hold keeps it). */

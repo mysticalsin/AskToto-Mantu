@@ -51,7 +51,8 @@ function memo(extra: Record<string, unknown> = {}) {
     ...extra
   } as unknown as BarSpeakToWriteDeps)
   const speak = (seconds: number): void => {
-    for (let i = 0; i < seconds; i += 1) processor?.onaudioprocess?.({ inputBuffer: { getChannelData: () => new Float32Array(RATE).fill(0.1) } })
+    for (let i = 0; i < seconds; i += 1)
+      processor?.onaudioprocess?.({ inputBuffer: { getChannelData: () => new Float32Array(RATE).fill(0.1) } })
   }
   return { controller, speak, sizes, texts, revoke: () => revoke() }
 }

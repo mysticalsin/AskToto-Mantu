@@ -27,7 +27,7 @@ type Result = { ok: boolean; error?: string; refusal?: string }
 const api = runtime as unknown as {
   runMcpPush(input: Record<string, unknown>): Promise<Result>
   createOperatorCrmRetry(getSettings: () => unknown): (ids: string[]) => Promise<void>
-  removeLegacyPushQueue(userData: string): void
+  removeLegacyPushQueue(userData: string): Promise<void>
 }
 
 const push = () =>
@@ -82,15 +82,15 @@ describe('mcp push is sent once or reported', () => {
     expect(write).not.toHaveBeenCalled()
   })
 
-  it('removes the queue file an older version left, with its text', () => {
+  it('removes the queue file an older version left, with its text', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'push-queue-'))
     const file = join(dir, 'mcp-push-queue.json')
     writeFileSync(file, '{"actions":[{"payload":{"title":"Northwind"}}]}')
     writeFileSync(`${file}.tmp`, '{}')
-    api.removeLegacyPushQueue(dir)
+    await api.removeLegacyPushQueue(dir)
     expect(existsSync(file)).toBe(false)
     expect(existsSync(`${file}.tmp`)).toBe(false)
-    expect(() => api.removeLegacyPushQueue(dir)).not.toThrow()
+    await api.removeLegacyPushQueue(dir)
     rmSync(dir, { recursive: true, force: true })
   })
 })

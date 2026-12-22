@@ -210,8 +210,8 @@ describe('voice grammar: a negative phrase inside a search or a note is content'
     'google why cats purr but dogs do not',
     'search google for the song forget it',
     'search for how to say never mind',
-    'create a note saying the client said no, do not',
-    "create a note saying if the build fails, don't"
+    'create a note called Northwind saying the client said no, do not',
+    "create a note called Northwind saying if the build fails, don't"
   ])('%s', (text) => {
     expect(parseVoiceUtterance(text).kind).toBe('action')
   })

@@ -26,7 +26,7 @@
  *     script text (see resolveBin).
  */
 
-import { spawn, execFile } from 'node:child_process'
+import { execFile, spawn } from './infra/process/tracked-child-process'
 import { promisify } from 'node:util'
 import { extraPosixNodeBinCandidates, extraWindowsNodeBinCandidates } from './cli-bin-candidates'
 import { mkdtemp, rm } from 'node:fs/promises'

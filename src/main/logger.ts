@@ -426,14 +426,8 @@ export type AuditEvent =
   | 'brain.consolidation'
   | 'brain.intelligence_index'
   | 'brain.intelligencePass.start'
-  // Wave 4 (main/mcp/pushQueue.ts): an outbound CRM/task-manager action was queued, retried, sent, or
-  // dead-lettered — the audit trail for the push queue's own lifecycle, separate from 'mcp.push' (one
-  // live attempt).
-  | 'mcp.push.queued'
-  | 'mcp.push.retried'
-  | 'mcp.push.dead_letter'
+  // A push held because its meeting is confidential, apart from 'mcp.push' (one attempt).
   | 'mcp.push.skipped_confidential'
-  | 'mcp.push.operator_requeue'
   | 'local.runtime.start'
   | 'local.runtime.stop'
   | 'local.runtime.crash'

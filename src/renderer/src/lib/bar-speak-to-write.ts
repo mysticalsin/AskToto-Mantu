@@ -4,7 +4,29 @@
  * InputMicAdmission lease, and AudioContext the moment capture stops, downsamples to
  * 16 kHz mono (max 30s), and feeds the active speech engine via window.toto.
  */
+import {
+  BAR_SPEAK_MAX_SECONDS,
+  BAR_SPEAK_TARGET_SAMPLE_RATE,
+  closeAudioContext,
+  disconnectNode,
+  downsampleTo16kMono,
+  extractSpeakFeedText,
+  mergeChunks,
+  quietestCut,
+  stopMediaTracks,
+  type SpeakFeedReply
+} from './bar-speak-audio'
 import { acquireInteractiveMic, isTransientAdmissionFailure, type InputMicAdmission } from './input-mic-admission'
+
+export {
+  BAR_SPEAK_MAX_SAMPLES,
+  BAR_SPEAK_MAX_SECONDS,
+  BAR_SPEAK_TARGET_SAMPLE_RATE,
+  appendSpokenText,
+  downsampleTo16kMono,
+  extractSpeakFeedText,
+  type SpeakFeedReply
+} from './bar-speak-audio'
 
 export type BarSpeakToWriteState = 'idle' | 'listening' | 'transcribing' | 'error'
 
@@ -16,19 +38,10 @@ export type SpeakPhase =
   | { kind: 'error'; message: string }
   | { kind: 'disposed' }
 
-export const BAR_SPEAK_TARGET_SAMPLE_RATE = 16_000
-export const BAR_SPEAK_MAX_SECONDS = 30
-export const BAR_SPEAK_MAX_SAMPLES = BAR_SPEAK_TARGET_SAMPLE_RATE * BAR_SPEAK_MAX_SECONDS
 export const BAR_SPEAK_MAX_DURATION_MS = BAR_SPEAK_MAX_SECONDS * 1000
 const DEFAULT_ERROR_RESET_MS = 2500
 const PARTIAL_DECODE_TIMEOUT_MS = 8_000
 const FINAL_DECODE_TIMEOUT_MS = 15_000
-
-export type SpeakFeedReply =
-  | string
-  | { text?: string; name?: string; echo?: boolean; separation?: 'warming' | 'unavailable' }
-  | null
-  | undefined
 
 export interface BarSpeakAudioTrack {
   stop: () => void
@@ -115,6 +128,13 @@ export interface BarSpeakToWriteDeps {
   /** Interval between non-overlapping live streaming decode passes (default 450 ms). */
   partialIntervalMs?: number
   maxDurationMs?: number
+  /**
+   * Long captures: decode in pieces of this length while recording and keep only the text, so memory does not grow
+   * with the recording. A revoked microphone then saves what was said instead of dropping it.
+   */
+  segmentMs?: number
+  /** A piece of a long capture could not be transcribed; the rest was still delivered. */
+  onIncomplete?: () => void
   errorResetMs?: number
   setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>
   clearTimer?: (id: ReturnType<typeof setTimeout>) => void
@@ -128,97 +148,6 @@ export interface BarSpeakToWriteController {
   toggle: () => Promise<void>
   cancel: () => void
   dispose: () => void
-}
-
-/** Joins trimmed spoken text onto an existing input string with a single space when needed. */
-export function appendSpokenText(existing: string, transcript: string): string {
-  const spoken = transcript.trim()
-  if (!spoken) return existing
-  if (!existing) return spoken
-  return /\s$/.test(existing) ? `${existing}${spoken}` : `${existing} ${spoken}`
-}
-
-/** Resamples mono PCM to 16,000 Hz using linear interpolation, capped at 30 seconds. */
-export function downsampleTo16kMono(input: Float32Array, inputSampleRate: number): Float32Array {
-  if (input.length === 0 || !Number.isFinite(inputSampleRate) || inputSampleRate <= 0) {
-    return new Float32Array(0)
-  }
-  if (inputSampleRate === BAR_SPEAK_TARGET_SAMPLE_RATE) {
-    return input.slice(0, BAR_SPEAK_MAX_SAMPLES)
-  }
-  const ratio = inputSampleRate / BAR_SPEAK_TARGET_SAMPLE_RATE
-  const outLength = Math.min(BAR_SPEAK_MAX_SAMPLES, Math.max(1, Math.floor(input.length / ratio)))
-  const out = new Float32Array(outLength)
-  for (let i = 0; i < outLength; i += 1) {
-    const srcPos = i * ratio
-    const lo = Math.floor(srcPos)
-    const hi = Math.min(lo + 1, input.length - 1)
-    const frac = srcPos - lo
-    out[i] = input[lo] + (input[hi] - input[lo]) * frac
-  }
-  return out
-}
-
-/** Extracts clean text from a parakeetFeed or appleSpeechFeed response. */
-export function extractSpeakFeedText(reply: SpeakFeedReply): string {
-  if (typeof reply === 'string') return reply.trim()
-  if (reply && typeof reply === 'object' && typeof reply.text === 'string') {
-    return reply.text.trim()
-  }
-  return ''
-}
-
-function mergeChunks(chunks: Float32Array[], maxRawSamples: number): Float32Array {
-  let total = 0
-  for (const chunk of chunks) {
-    total += chunk.length
-    if (total >= maxRawSamples) {
-      total = maxRawSamples
-      break
-    }
-  }
-  if (total === 0) return new Float32Array(0)
-  const out = new Float32Array(total)
-  let offset = 0
-  for (const chunk of chunks) {
-    if (offset >= total) break
-    const take = Math.min(chunk.length, total - offset)
-    out.set(chunk.subarray(0, take), offset)
-    offset += take
-  }
-  return out
-}
-
-function stopMediaTracks(stream: BarSpeakMediaStream | null): void {
-  if (!stream) return
-  try {
-    for (const track of stream.getTracks()) {
-      try {
-        track.stop()
-      } catch {
-        /* track already stopped */
-      }
-    }
-  } catch {
-    /* ignore stream teardown failure */
-  }
-}
-
-function disconnectNode(node: BarSpeakAudioNode | null): void {
-  if (!node) return
-  try {
-    node.disconnect?.()
-  } catch {
-    /* ignore */
-  }
-}
-
-function closeAudioContext(ctx: BarSpeakAudioContext): void {
-  try {
-    void Promise.resolve(ctx.close()).catch(() => undefined)
-  } catch {
-    /* ignore close errors */
-  }
 }
 
 function defaultGetUserMedia(constraints: MediaStreamConstraints): Promise<BarSpeakMediaStream> {
@@ -281,6 +210,11 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
   let abortDecode: (() => void) | null = null
   let lastPartialDecodedSamples = 0
   let lastPartialText = ''
+  /** Long captures: samples not yet handed to the engine, the text so far, and the decode queue (one at a time). */
+  let pendingSamples = 0
+  let segmentTexts: string[] = []
+  let segmentFailed = false
+  let segmentQueue: Promise<void> = Promise.resolve()
 
   const publicState = (): BarSpeakToWriteState =>
     phase.kind === 'starting' || phase.kind === 'disposed' ? 'idle' : phase.kind
@@ -419,6 +353,10 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
     capturedRawSamples = 0
     lastPartialDecodedSamples = 0
     lastPartialText = ''
+    pendingSamples = 0
+    segmentTexts = []
+    segmentFailed = false
+    segmentQueue = Promise.resolve()
 
     const micDeviceId = deps.getMicDeviceId?.()
     const audioConstraint: MediaTrackConstraints | boolean = micDeviceId
@@ -519,7 +457,9 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
       admission = acquiredAdmission
       if (acquiredAdmission && typeof acquiredAdmission.onRevoke === 'function') {
         unsubRevoke = acquiredAdmission.onRevoke(() => {
-          if (!isDisposed() && currentRun === runId) cancel()
+          if (isDisposed() || currentRun !== runId) return
+          if (deps.segmentMs && phase.kind === 'listening') void stop()
+          else cancel()
         })
       }
       audioCtx = ctx
@@ -548,8 +488,11 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
           const slice = channel.length > remaining ? channel.subarray(0, remaining) : channel
           chunks.push(new Float32Array(slice))
           capturedRawSamples += slice.length
+          pendingSamples += slice.length
           if (capturedRawSamples >= maxRawSamples) {
             void stop()
+          } else if (deps.segmentMs && pendingSamples >= (rate * deps.segmentMs) / 1000) {
+            cutSegment(currentRun)
           }
         } catch {
           /* Bluetooth hands-free 0-channel or detached AudioBuffer frame: skip without crashing */
@@ -673,6 +616,38 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
     return { text, hadError, unavailable: false }
   }
 
+  const queueSegment = (samples: Float32Array, currentRun: number): void => {
+    segmentQueue = segmentQueue.then(async () => {
+      if (isDisposed() || currentRun !== runId) return
+      const { text, hadError, unavailable } = await decodeSamples(samples, false, currentRun)
+      if (currentRun !== runId) return
+      if (text) segmentTexts.push(text)
+      else if (hadError || unavailable) segmentFailed = true
+    })
+  }
+
+  const cutSegment = (currentRun: number): void => {
+    const raw = mergeChunks(chunks, pendingSamples)
+    const cut = quietestCut(raw, sampleRate)
+    chunks = [raw.slice(cut)]
+    pendingSamples = raw.length - cut
+    queueSegment(downsampleTo16kMono(raw.subarray(0, cut), sampleRate), currentRun)
+  }
+
+  const finishSegmented = async (currentRun: number, tail: Float32Array): Promise<string> => {
+    if (tail.length > 0) queueSegment(tail, currentRun)
+    transition({ kind: 'transcribing', runId: currentRun }, null)
+    await segmentQueue
+    if (!isTranscribingRun(currentRun)) return ''
+    const text = segmentTexts.join(' ')
+    if (!text) {
+      emitTemporaryError(segmentFailed ? 'Could not transcribe speech. Try again.' : 'No speech detected. Try again.')
+      return ''
+    }
+    if (segmentFailed) deps.onIncomplete?.()
+    return commitTranscript(text)
+  }
+
   const schedulePartialPass = (currentRun: number): void => {
     if (!deps.onPartialTranscript || phase.kind !== 'listening' || phase.runId !== currentRun) return
     if (partialTimer !== null) {
@@ -738,9 +713,10 @@ export function createBarSpeakToWriteController(deps: BarSpeakToWriteDeps): BarS
     lastPartialDecodedSamples = 0
     lastPartialText = ''
     // Cancel any in-flight partial decode and release microphone/AudioContext immediately.
-    abortDecode?.()
+    if (!deps.segmentMs) abortDecode?.()
     releaseCaptureResources()
     const samples = downsampleTo16kMono(raw, capturedRate)
+    if (deps.segmentMs) return finishSegmented(currentRun, samples)
     if (samples.length === 0) {
       if (liveText) return commitTranscript(liveText)
       emitTemporaryError('No speech captured. Try again.')

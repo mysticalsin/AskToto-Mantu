@@ -38,6 +38,22 @@ export function dictationMicTrackConstraints(windows: boolean): MediaTrackConstr
   return { autoGainControl: true, channelCount: 1, echoCancellation: true, noiseSuppression: true }
 }
 
+/**
+ * The constraints for the microphone chosen in Settings. It is found by label because this window has its own
+ * device ids. Not chosen, not connected or not listable leaves the system default.
+ */
+async function chosenMicConstraints(windows: boolean, label: string): Promise<MediaTrackConstraints> {
+  const base = dictationMicTrackConstraints(windows)
+  if (!label) return base
+  try {
+    const inputs = await navigator.mediaDevices.enumerateDevices()
+    const mine = inputs.find((d) => d.kind === 'audioinput' && d.label === label)
+    return mine ? { ...base, deviceId: { ideal: mine.deviceId } } : base
+  } catch {
+    return base
+  }
+}
+
 function captureUsesWindows(): boolean {
   const platform = typeof navigator === 'undefined' ? undefined : navigator.platform
   return typeof platform === 'string' && platform.toLowerCase().includes('win')
@@ -116,6 +132,7 @@ export class HudCapture {
   #ring = new PreRollRing()
   #warmTimer: ReturnType<typeof setTimeout> | null = null
   #warmMs = 0
+  #micLabel = ''
   #flushWaiter: (() => void) | null = null
   #generation = 0
   /**
@@ -136,6 +153,13 @@ export class HudCapture {
   #deviceDirty = false
 
   constructor(private readonly options: HudCaptureOptions) {}
+
+  /** The microphone chosen in Settings, '' for the system default. A parked microphone of another choice is closed. */
+  preferMic(label: string): void {
+    if (label === this.#micLabel) return
+    this.#micLabel = label
+    if (this.#graph && !this.#deviceBusy() && !this.#armed) this.#teardown()
+  }
 
   /**
    * The dictation key went down: start opening the microphone now, so the quarter second the key watcher
@@ -323,7 +347,7 @@ export class HudCapture {
 
   async #build(): Promise<Graph> {
     const stream = await navigator.mediaDevices.getUserMedia({
-      audio: dictationMicTrackConstraints(captureUsesWindows())
+      audio: await chosenMicConstraints(captureUsesWindows(), this.#micLabel)
     })
     let context: AudioContext | null = null
     try {

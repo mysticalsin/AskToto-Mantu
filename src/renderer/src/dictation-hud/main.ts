@@ -414,6 +414,9 @@ if (bridge && host) {
       case 'arm':
         capture.arm()
         return
+      case 'mic':
+        capture.preferMic(command.label)
+        return
       case 'disarm':
         capture.disarm()
         return

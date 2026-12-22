@@ -10,6 +10,8 @@ export interface QuickVoiceMemoButtonProps {
   onStopAndSave?: (durationSec: number) => boolean | Promise<boolean>
   /** Optional error hint surfaced when capture or save fails. */
   errorMessage?: string | null
+  /** What happened to a memo that ended on its own or was saved incomplete. */
+  notice?: string | null
   disabled?: boolean
 }
 
@@ -28,6 +30,7 @@ export function QuickVoiceMemoButton({
   onStartRecording,
   onStopAndSave,
   errorMessage = null,
+  notice = null,
   disabled = false
 }: QuickVoiceMemoButtonProps): JSX.Element {
   const [internalRecording, setInternalRecording] = useState(false)
@@ -93,15 +96,18 @@ export function QuickVoiceMemoButton({
     }
   }
 
-  const showError = !isRecording && !justSaved && (saveFailed || Boolean(errorMessage))
+  const showNotice = !isRecording && Boolean(notice)
+  const showError = !isRecording && !justSaved && !showNotice && (saveFailed || Boolean(errorMessage))
   const errorLabel = errorMessage || 'No speech heard'
   const label = isRecording
     ? `Stop voice memo (${formatDuration(elapsedSec)})`
-    : justSaved
-      ? 'Voice memo saved'
-      : showError
-        ? errorLabel
-        : 'Quick voice memo'
+    : showNotice
+      ? (notice as string)
+      : justSaved
+        ? 'Voice memo saved'
+        : showError
+          ? errorLabel
+          : 'Quick voice memo'
 
   return (
     <button
@@ -111,14 +117,16 @@ export function QuickVoiceMemoButton({
       aria-pressed={isRecording}
       disabled={disabled}
       data-quick-voice-memo
-      data-quick-voice-memo-state={isRecording ? 'recording' : justSaved ? 'saved' : showError ? 'error' : 'idle'}
+      data-quick-voice-memo-state={
+        isRecording ? 'recording' : justSaved || showNotice ? 'saved' : showError ? 'error' : 'idle'
+      }
       onClick={() => void handleClick()}
       className={[
         'no-drag focus-ring inline-flex items-center gap-1.5 rounded-[10px] px-1.5 py-1',
         'transition-colors duration-[var(--duration-hover)] disabled:opacity-50',
         isRecording || showError
           ? 'bg-[var(--color-danger-soft)] text-[color:var(--color-danger)]'
-          : justSaved
+          : justSaved || showNotice
             ? 'bg-[var(--color-success-soft)] text-[color:var(--color-success)]'
             : 'text-[color:var(--color-ink-3)] hover:text-[color:var(--color-ink)]'
       ].join(' ')}
@@ -128,6 +136,13 @@ export function QuickVoiceMemoButton({
           <span aria-hidden="true" className="size-2 animate-pulse rounded-full bg-[var(--color-danger)]" />
           <Square size={12} fill="currentColor" aria-hidden="true" />
           <span className="text-[11px] font-semibold tabular-nums">{formatDuration(elapsedSec)}</span>
+        </>
+      ) : showNotice ? (
+        <>
+          <Check size={13} strokeWidth={2} aria-hidden="true" />
+          <span role="status" className="text-[11px] font-medium">
+            {notice}
+          </span>
         </>
       ) : justSaved ? (
         <Check size={15} strokeWidth={2} aria-hidden="true" />

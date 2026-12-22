@@ -261,7 +261,9 @@ describe('dust-oauth', () => {
     })
 
     it('gives the poll request a time limit', async () => {
-      const fetchSpy = vi.fn(async (_url: string, _init?: RequestInit) => jsonResponse({ error: 'authorization_pending' }))
+      const fetchSpy = vi.fn(async (_url: string, _init?: RequestInit) =>
+        jsonResponse({ error: 'authorization_pending' })
+      )
       vi.stubGlobal('fetch', fetchSpy)
       await pollDustDeviceLoginOnce('dc-1')
       expect(fetchSpy.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal)

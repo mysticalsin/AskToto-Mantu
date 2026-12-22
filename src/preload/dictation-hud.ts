@@ -11,6 +11,7 @@ const COMMAND_CHANNEL = 'dictation-hud:command'
 const EVENT_CHANNEL = 'dictation-hud:event'
 
 const COMMANDS = new Set([
+  'mic',
   'arm',
   'disarm',
   'open',
@@ -55,6 +56,8 @@ function wellFormedCommand(payload: unknown): boolean {
   switch (c.type) {
     case 'open':
       return text(c.turnId, 64) && count(c.maxMs, 60_000) && count(c.warmMs, 60_000)
+    case 'mic':
+      return typeof c.label === 'string' && c.label.length <= 200
     case 'seal':
     case 'cancel':
       return text(c.turnId, 64)
