@@ -780,6 +780,25 @@ describe('Parakeet utilityProcess client', () => {
     expect(api.parakeetIdleUnloadMs(10, 32 * GIB, 'darwin')).toBe(90_000)
   })
 
+  it('keeps the helper loaded past the idle timer while a meeting is recording', async () => {
+    const { holdParakeetWhile } = await import('./parakeet-hold')
+    let recording = true
+    holdParakeetWhile(() => recording)
+    const first = api.parakeetTranscribe(speechChunk(16))
+    const req = await waitForRequest(child, 'transcribe')
+    vi.useFakeTimers()
+    child.emit('message', { type: 'result', id: req.id, text: 'one' })
+    await expect(first).resolves.toBe('one')
+
+    await vi.advanceTimersByTimeAsync(10 * 90_000)
+    expect(child.kill).not.toHaveBeenCalled()
+
+    recording = false
+    await vi.advanceTimersByTimeAsync(90_001)
+    expect(child.kill).toHaveBeenCalledTimes(1)
+    child.emit('exit', 0)
+  })
+
   it('parakeetReleaseIfIdle reclaims an idle helper without interrupting an active transcription', async () => {
     const active = api.parakeetTranscribe(speechChunk(16))
     const req = await waitForRequest(child, 'transcribe')
