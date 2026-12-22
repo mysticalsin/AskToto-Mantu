@@ -1,8 +1,7 @@
-import { isValidElement, cloneElement, memo, useMemo, useSyncExternalStore, type ReactElement } from 'react'
+import { isValidElement, cloneElement, memo, useMemo, type ReactElement } from 'react'
 import { prepareAnswerMarkdown } from '@shared/answer-markdown'
 import { Streamdown } from 'streamdown'
 import { CodeBlock } from './CodeBlock'
-import { liveStreamCount, subscribeLiveStreams } from '../lib/stream-batch'
 import { safeHref } from '@shared/safe-url'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -45,16 +44,21 @@ function hasOpenFence(markdown: string): boolean {
   return open !== ''
 }
 
-export const Markdown = memo(function Markdown({ children }: { children: string }): JSX.Element {
+export const Markdown = memo(function Markdown({
+  children,
+  streaming = false
+}: {
+  children: string
+  /** The answer is still growing. Without it an unclosed fence counts as closed. */
+  streaming?: boolean
+}): JSX.Element {
   const prepared = useMemo(() => prepareAnswerMarkdown(children), [children])
-  // Once no answer is streaming (done, stopped or failed) an unclosed fence counts as closed: Streamdown then
-  // gives the table buttons back and the block is highlighted. Read as one boolean so nothing else re-renders.
+  // Once the answer ends (done, stopped or failed) an unclosed fence counts as closed: Streamdown then
+  // gives the table buttons back and the block is highlighted.
   const openFence = useMemo(() => hasOpenFence(prepared), [prepared])
-  const isOpen = (): boolean => openFence && liveStreamCount() > 0
-  const open = useSyncExternalStore(subscribeLiveStreams, isOpen, isOpen)
   return (
     <div className="md">
-      <Streamdown components={components} shikiTheme={SHIKI_THEME} isAnimating={open}>
+      <Streamdown components={components} shikiTheme={SHIKI_THEME} isAnimating={streaming && openFence}>
         {prepared}
       </Streamdown>
     </div>

@@ -334,7 +334,7 @@ export function useAsk(): {
     (completion: 'complete' | 'incomplete', error: string | null, stoppedByUser = false): AnswerState | null => {
       const id = idRef.current
       if (!id) return answerRef.current
-      batch.end() // includes current tokens that have not been published yet
+      batch.flush() // includes current tokens that have not been published yet
       idRef.current = '' // terminal ownership ends now; duplicate or late IPC events are inert
       if (completion === 'incomplete') cardsRef.current?.invalidate('incomplete')
       const noOutput = pendingReplaceRef.current
@@ -399,9 +399,7 @@ export function useAsk(): {
       // Cancellation detaches before IPC. A still-owned error is real even if it says "abort" or "cancel"; keep partial text, never swallow it.
       finishCurrent('incomplete', e.message || 'The request failed. Try again.')
     })
-    const offVisibility = batch.watchVisibility()
     return () => {
-      offVisibility()
       offDelta()
       offDone()
       offMeta()
@@ -422,7 +420,6 @@ export function useAsk(): {
       idRef.current = '' // reject the old request even if cancel IPC synchronously emits callbacks
       if (previousId) void window.toto.cancel(previousId)
       resetBuffer()
-      batch.begin()
       const id = uid()
       idRef.current = id
       // Deliberately keep the PREVIOUS answer's text on screen (not blanked to '') until this request's
@@ -478,7 +475,7 @@ export function useAsk(): {
       })
       return id
     },
-    [resetBuffer, batch, updateAnswer, finishCurrent, cards]
+    [resetBuffer, updateAnswer, finishCurrent, cards]
   )
 
   const fail = useCallback(
