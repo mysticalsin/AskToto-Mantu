@@ -2,7 +2,13 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { clearInstallReceipt, readInstallReceipt, writeInstallReceipt } from './update-receipt'
+import {
+  clearInstallReceipt,
+  readFailedVersion,
+  readInstallReceipt,
+  writeFailedVersion,
+  writeInstallReceipt
+} from './update-receipt'
 
 describe('G86 install receipt', () => {
   let dir: string
@@ -28,6 +34,14 @@ describe('G86 install receipt', () => {
     const full = { ...receipt, started: true, quarantinedFrom: '1.9.0' }
     await writeInstallReceipt(dir, full)
     expect(await readInstallReceipt(dir)).toEqual(full)
+  })
+
+  it('remembers the version that failed its check until told to forget it', async () => {
+    expect(await readFailedVersion(dir)).toBeNull()
+    await writeFailedVersion(dir, '2.1.0')
+    expect(await readFailedVersion(dir)).toBe('2.1.0')
+    await writeFailedVersion(dir, null)
+    expect(await readFailedVersion(dir)).toBeNull()
   })
 
   it('treats a missing, malformed, extra-field or oversized file as absent', async () => {

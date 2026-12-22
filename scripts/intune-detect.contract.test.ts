@@ -122,6 +122,15 @@ describe('Intune install and packaging', () => {
     expect([...install].every((c) => c.charCodeAt(0) < 128)).toBe(true)
   })
 
+  it('starts a new wait after a failed install, sees every user from session 0, and uninstall clears the wait', () => {
+    expect(install.indexOf('Remove-Item -LiteralPath $marker')).toBeGreaterThan(install.indexOf('exit 1618'))
+    expect(install.indexOf('Remove-Item -LiteralPath $marker')).toBeLessThan(install.indexOf('Start-Process'))
+    expect(install).toContain('$session -eq 0 -or $_.SessionId -eq $session')
+    const uninstall = readFileSync(join(DIR, 'Uninstall.ps1'), 'utf8')
+    expect(uninstall.indexOf('Metis-Setup-*.waiting')).toBeGreaterThan(-1)
+    expect(uninstall.indexOf('Metis-Setup-*.waiting')).toBeLessThan(uninstall.indexOf('exit 0'))
+  })
+
   it('stamps the version being built into the published Detect.ps1 and fails if it did not take', () => {
     expect(pipeline).toMatch(/package\.json[^\n]*ConvertFrom-Json/)
     // Ported: the two PowerShell strings of -replace, unescaped the way PowerShell does it, applied to Detect.ps1.
@@ -144,8 +153,14 @@ describe('Intune policy that turns self-update off (README platform script)', ()
     expect(script).toContain('ReparsePoint')
     expect(script).toContain('.GetOwner(')
     expect(script).not.toContain('/setowner') // never take over what a user made
-    expect(at('/reset')).toBeGreaterThan(-1)
-    expect(at('/reset')).toBeLessThan(at('/inheritance:r'))
+    // The two commands themselves, not a comment that mentions them.
+    expect(at('icacls.exe $path /reset')).toBeGreaterThan(-1)
+    expect(at('icacls.exe $path /reset')).toBeLessThan(at('icacls.exe $path /inheritance:r'))
+    // Another policy is looked for before the folder's permissions change, and again once it is locked.
+    const lock = at('\nProtect-Path $dir')
+    expect(at('\nAssert-NoOtherPolicy')).toBeGreaterThan(-1)
+    expect(at('\nAssert-NoOtherPolicy')).toBeLessThan(lock)
+    expect(script.lastIndexOf('\nAssert-NoOtherPolicy')).toBeGreaterThan(lock)
     expect(at('Protect-Path $dir')).toBeGreaterThan(at('Assert-Ours $dir'))
     expect(at('Protect-Path $dir')).toBeLessThan(at('Set-Content'))
     expect(script).toContain('0x500D0116') // the write mask the app itself rejects (win-security.ts)

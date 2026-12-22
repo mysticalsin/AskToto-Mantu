@@ -10,13 +10,22 @@ vi.mock('node:fs', () => ({ readFileSync: vi.fn(() => 'provider: github\nowner: 
 vi.mock('./update/update-receipt', () => ({
   readInstallReceipt: vi.fn(async () => null),
   writeInstallReceipt: vi.fn(async () => {}),
-  clearInstallReceipt: vi.fn(async () => {})
+  clearInstallReceipt: vi.fn(async () => {}),
+  readFailedVersion: vi.fn(async () => null),
+  writeFailedVersion: vi.fn(async () => {})
 }))
 
 import { app, Notification, type BrowserWindow } from 'electron'
 import { IPC } from '@shared/ipc'
-import { isHelperQuarantined } from './update/helper-quarantine'
-import { clearInstallReceipt, readInstallReceipt, writeInstallReceipt } from './update/update-receipt'
+import { isHelperQuarantined, setHelperTrust } from './update/helper-quarantine'
+import {
+  clearInstallReceipt,
+  readFailedVersion,
+  readInstallReceipt,
+  writeFailedVersion,
+  writeInstallReceipt
+} from './update/update-receipt'
+import { readTrustedAdminManaged } from './win-security'
 import {
   getUpdateState,
   initAutoUpdate,
@@ -565,6 +574,75 @@ describe('G86 — update lifecycle', () => {
     expect(fake.checkForUpdates).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(1_000)
     expect(fake.checkForUpdates).toHaveBeenCalledTimes(1)
+  })
+
+  it('a helper check that never ends counts as failed, and its late end cannot touch the newer download', async () => {
+    // setImmediate stays real: flushAsync runs on it.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    vi.mocked(readInstallReceipt).mockResolvedValue(installed)
+    let release = (): void => {}
+    await boot(
+      () =>
+        new Promise((resolve) => {
+          release = () => {
+            setHelperTrust('trusted') // what the real check does when it ends
+            resolve([{ id: 'app', result: 'pass' }])
+          }
+        })
+    )
+    offer() // while the helpers are still being checked nothing is accepted
+    expect(fake.downloadUpdate).not.toHaveBeenCalled()
+    expect(await startUpdateDownload()).toMatchObject({ started: false })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(getUpdateState().phase).toBe('helpers-quarantined')
+    offer()
+    await download()
+    release()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(writeInstallReceipt).toHaveBeenLastCalledWith(
+      'userdata',
+      expect.objectContaining({ toVersion: '99.0.0', quarantinedFrom: '0.0.9' })
+    )
+    expect(clearInstallReceipt).not.toHaveBeenCalled()
+    expect(isHelperQuarantined()).toBe(true)
+  })
+
+  it('a failed or unverified newer download puts the rollback link back', async () => {
+    await quarantine()
+    const link = expect.stringContaining('/v0.0.9')
+    offer()
+    fake.emit('error', new Error('network'))
+    expect(getUpdateState()).toMatchObject({ phase: 'helpers-quarantined', rollbackUrl: link })
+    offer()
+    fake.emit('update-downloaded', { version: '99.0.0', downloadedFile: '/cache/x.zip', files: [] })
+    await flushAsync()
+    expect(getUpdateState()).toMatchObject({ phase: 'helpers-quarantined', rollbackUrl: link })
+  })
+
+  it('the version that failed is remembered across the rollback and not taken again; a higher one is', async () => {
+    await quarantine()
+    expect(writeFailedVersion).toHaveBeenCalledWith('userdata', '0.1.0-test')
+    // Back on the previous version by hand: the feed still offers the one that failed.
+    resetUpdateLifecycleForTests()
+    fake.downloadUpdate.mockClear()
+    vi.mocked(readInstallReceipt).mockResolvedValue(null)
+    vi.mocked(readFailedVersion).mockResolvedValueOnce('99.0.0')
+    await boot(async () => [])
+    offer('99.0.0')
+    expect(fake.downloadUpdate).not.toHaveBeenCalled()
+    offer('99.0.1')
+    expect(fake.downloadUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it('a company-managed install gets no reinstall link', async () => {
+    vi.mocked(readTrustedAdminManaged).mockReturnValue('{"disableAutoUpdate": true}')
+    try {
+      await quarantine()
+      expect(getUpdateState().phase).toBe('helpers-quarantined')
+      expect(getUpdateState().rollbackUrl).toBeUndefined()
+    } finally {
+      vi.mocked(readTrustedAdminManaged).mockReturnValue(null)
+    }
   })
 })
 
