@@ -140,7 +140,10 @@ export function mergeCarefulWindows(
     const line = lines[index]
     if (home.has(index) || line.speech) return
     const delay =
-      delays.slice(0, position).reverse().find((d) => d !== undefined) ?? delays.slice(position).find((d) => d !== undefined)
+      delays
+        .slice(0, position)
+        .reverse()
+        .find((d) => d !== undefined) ?? delays.slice(position).find((d) => d !== undefined)
     const spokenBy = line.t - (delay ?? 0)
     let best = -1
     let bestGap = Infinity

@@ -13,6 +13,7 @@ import type {
   SignInResult
 } from '@shared/ipc'
 import type { ProviderId } from '@shared/providers'
+import { replayAsk } from './lib/ask-replay'
 import { composerAttachments } from './lib/composer-attachments'
 import { runPermissionRefresh, type PermissionRefreshEnv } from './lib/permission-refresh'
 import { signInUntilSessionVisible } from './lib/post-auth-load'
@@ -554,10 +555,7 @@ export function useAsk(): {
   // One deliberate exception to "exactly": main's fresh-question boundary (IPC.askStart) re-evaluates at
   // replay time, so a replay outside a meeting with follow-up memory off (the default) — or past the idle
   // window — answers fresh, same as any other plain ask. Contamination-free beats replay-continuity.
-  const retry = useCallback(
-    (transcript?: string): string => (lastReqRef.current ? run({ ...lastReqRef.current, ...(typeof transcript === 'string' && transcript ? { transcript } : {}), bypassCache: true }, 'retry') : ''),
-    [run]
-  )
+  const retry = useCallback((transcript?: string): string => replayAsk(run, lastReqRef.current, transcript), [run])
 
   // "Go deeper": replay the last request (mode + image + history — subject to the same fresh-question boundary
   // as retry above) with the depth flag set, so the model expands its answer. It is a follow-up output: main

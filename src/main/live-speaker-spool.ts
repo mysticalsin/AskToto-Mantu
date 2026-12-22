@@ -265,7 +265,8 @@ export function realignSavedLinesWithDiarization<T extends RealignableLine>(
   // "Speaker 1" of the recording, and must never pick up that person's name.
   if (covered.size > 0) {
     nextLines.forEach((line, index) => {
-      const live = line.speaker === 'them' && !covered.has(line) ? /^Speaker (\d+)$/.exec(line.name?.trim() ?? '') : null
+      const live =
+        line.speaker === 'them' && !covered.has(line) ? /^Speaker (\d+)$/.exec(line.name?.trim() ?? '') : null
       if (!live || line.nameState === 'corrected-by-user') return
       nextLines[index] = { ...line, name: `Speaker ${UNCOVERED_CLUSTER_BASE + Number(live[1])}` }
       updatedCount++
