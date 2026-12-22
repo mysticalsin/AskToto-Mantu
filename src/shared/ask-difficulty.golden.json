@@ -1,0 +1,638 @@
+[
+ {
+  "label": "simple",
+  "q": "How do I migrate my contacts to a new phone?"
+ },
+ {
+  "label": "simple",
+  "q": "What is a derivative in finance?"
+ },
+ {
+  "label": "simple",
+  "q": "Can you help me debug my sleep schedule?"
+ },
+ {
+  "label": "simple",
+  "q": "What's the forecast for tomorrow?"
+ },
+ {
+  "label": "simple",
+  "q": "Is this performance normal for a laptop?"
+ },
+ {
+  "label": "simple",
+  "q": "Is 2+2 equal to 4?"
+ },
+ {
+  "label": "simple",
+  "q": "So this morning was a bit of a mess. I missed the first train and then the second one was packed. I finally got to the office around ten. The coffee machine was broken again, which did not help. A colleague brought croissants so things improved a little. Then I had three calls back to back and barely had time to breathe. Lunch was a sandwich at my desk. I am thinking about leaving early on Friday to make up for it. Anyway, how are you supposed to stay cheerful on days like that? Any little tip would be welcome, nothing serious."
+ },
+ {
+  "label": "simple",
+  "q": "what is the capital of France"
+ },
+ {
+  "label": "simple",
+  "q": "what time is it in Tokyo?"
+ },
+ {
+  "label": "simple",
+  "q": "Give me a recipe for a quick tomato soup."
+ },
+ {
+  "label": "simple",
+  "q": "How do I mute myself in a Teams call?"
+ },
+ {
+  "label": "simple",
+  "q": "What does ROI mean?"
+ },
+ {
+  "label": "simple",
+  "q": "What is an RFP?"
+ },
+ {
+  "label": "simple",
+  "q": "who is the author of Don Quixote"
+ },
+ {
+  "label": "simple",
+  "q": "define churn"
+ },
+ {
+  "label": "simple",
+  "q": "list five team building ideas"
+ },
+ {
+  "label": "simple",
+  "q": "Make it shorter."
+ },
+ {
+  "label": "simple",
+  "q": "3 bullet points on preparing for a client call."
+ },
+ {
+  "label": "simple",
+  "q": "summarize this in one line"
+ },
+ {
+  "label": "simple",
+  "q": "rewrite this sentence to sound friendlier: thanks for waiting"
+ },
+ {
+  "label": "simple",
+  "q": "why is the sky blue"
+ },
+ {
+  "label": "simple",
+  "q": "Write a 2-line email declining a meeting politely."
+ },
+ {
+  "label": "simple",
+  "q": "draft a thank-you note to the team"
+ },
+ {
+  "label": "simple",
+  "q": "Draft a short message asking Globex to move our meeting to Thursday."
+ },
+ {
+  "label": "simple",
+  "q": "Translate 'see you tomorrow' into French and Portuguese."
+ },
+ {
+  "label": "simple",
+  "q": "Fix the grammar: me and him was at the meeting yesterday"
+ },
+ {
+  "label": "simple",
+  "q": "What did the client just ask?"
+ },
+ {
+  "label": "simple",
+  "q": "Can you list the action items from this call?"
+ },
+ {
+  "label": "simple",
+  "q": "WHEN IS THE NEXT PUBLIC HOLIDAY IN CANADA?"
+ },
+ {
+  "label": "simple",
+  "q": "whats a good synonim for important"
+ },
+ {
+  "label": "simple",
+  "q": "How long should a discovery meeting be?"
+ },
+ {
+  "label": "simple",
+  "q": "Suggest a subject line for the Northwind proposal follow-up."
+ },
+ {
+  "label": "simple",
+  "q": "What is the forecast for Friday in Montreal?"
+ },
+ {
+  "label": "simple",
+  "q": "My laptop performance feels slow, should I restart it?"
+ },
+ {
+  "label": "simple",
+  "q": "How do I migrate my bookmarks to another browser?"
+ },
+ {
+  "label": "simple",
+  "q": "ok thanks"
+ },
+ {
+  "label": "simple",
+  "q": "yes"
+ },
+ {
+  "label": "simple",
+  "q": "Show a Python function that reverses a string."
+ },
+ {
+  "label": "simple",
+  "q": "write a function to reverse a linked list"
+ },
+ {
+  "label": "simple",
+  "q": "implement quicksort in rust"
+ },
+ {
+  "label": "simple",
+  "q": "How do I center a div in CSS?"
+ },
+ {
+  "label": "simple",
+  "q": "What is the git command to undo the last commit?"
+ },
+ {
+  "label": "simple",
+  "q": "What is an API?"
+ },
+ {
+  "label": "simple",
+  "q": "What is a race condition?"
+ },
+ {
+  "label": "simple",
+  "q": "What does a 404 error mean?"
+ },
+ {
+  "label": "simple",
+  "q": "Make a 2x3 markdown table of fruits and colors."
+ },
+ {
+  "label": "simple",
+  "q": "What is 15% of 240?"
+ },
+ {
+  "label": "simple",
+  "q": "Convert 10 miles to kilometres."
+ },
+ {
+  "label": "simple",
+  "q": "Define the term penalty clause."
+ },
+ {
+  "label": "simple",
+  "q": "Who is responsible for signing the statement of work, usually?"
+ },
+ {
+  "label": "simple",
+  "q": "What is a fixed price contract?"
+ },
+ {
+  "label": "simple",
+  "q": "Summarise this contract clause in plain words: The supplier shall maintain the service at all times and shall bear all costs arising from any interruption, including penalties."
+ },
+ {
+  "label": "simple",
+  "q": "Translate into French: The steering committee of Northwind met and reviewed the architecture of the reporting platform. Latency was discussed. The migration plan was noted. The steering committee of Northwind met and reviewed the architecture of the reporting platform. Latency was discussed. The migration plan was noted. The steering committee of Northwind met and reviewed the architecture of the reporting platform. Latency was discussed. The migration plan was noted. The steering committee of Northwind met and reviewed the architecture of the reporting platform. Latency was discussed. The migration plan was noted. The steering committee of Northwind met and reviewed the architecture of the reporting platform. Latency was discussed. The migration plan was noted."
+ },
+ {
+  "label": "simple",
+  "q": "Summarise the following notes in three bullets:\nThe steering committee of Northwind met and reviewed the architecture of the reporting platform. Latency was discussed. The migration plan was noted. The steering committee of Northwind met and reviewed the architecture of the reporting platform. Latency was discussed. The migration plan was noted. The steering committee of Northwind met and reviewed the architecture of the reporting platform. Latency was discussed. The migration plan was noted. The steering committee of Northwind met and reviewed the architecture of the reporting platform. Latency was discussed. The migration plan was noted. The steering committee of Northwind met and reviewed the architecture of the reporting platform. Latency was discussed. The migration plan was noted. The steering committee of Northwind met and reviewed the architecture of the reporting platform. Latency was discussed. The migration plan was noted."
+ },
+ {
+  "label": "simple",
+  "q": "The steering committee of Northwind met and reviewed the architecture of the reporting platform. Latency was discussed. The migration plan was noted. The steering committee of Northwind met and reviewed the architecture of the reporting platform. Latency was discussed. The migration plan was noted. The steering committee of Northwind met and reviewed the architecture of the reporting platform. Latency was discussed. The migration plan was noted. The steering committee of Northwind met and reviewed the architecture of the reporting platform. Latency was discussed. The migration plan was noted. The steering committee of Northwind met and reviewed the architecture of the reporting platform. Latency was discussed. The migration plan was noted.\nCan you summarise that?"
+ },
+ {
+  "label": "simple",
+  "q": "Rewrite this to be more formal:\nWe looked at the database design and we think the risk is fine and the budget is fine too. We looked at the database design and we think the risk is fine and the budget is fine too. We looked at the database design and we think the risk is fine and the budget is fine too. We looked at the database design and we think the risk is fine and the budget is fine too. We looked at the database design and we think the risk is fine and the budget is fine too. We looked at the database design and we think the risk is fine and the budget is fine too."
+ },
+ {
+  "label": "simple",
+  "q": "Explain what this code does:\n```js\nfunction total(rows) {\n  let sum = 0\n  for (const row of rows) {\n    sum += row.amount\n  }\n  return sum\n}\nfunction label(row) {\n  return row.name + \" (\" + row.amount + \")\"\n}\nexport const rows = [{ name: \"a\", amount: 1 }]\n```"
+ },
+ {
+  "label": "simple",
+  "q": "Add comments to this code.\n```js\nfunction total(rows) {\n  let sum = 0\n  for (const row of rows) {\n    sum += row.amount\n  }\n  return sum\n}\nfunction label(row) {\n  return row.name + \" (\" + row.amount + \")\"\n}\nexport const rows = [{ name: \"a\", amount: 1 }]\n```"
+ },
+ {
+  "label": "simple",
+  "q": "Answer briefly.\n\"\"\"\nwe need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs. we need to debug the architecture and analyze the trade-offs.\n\"\"\"\nwhat is the budget?"
+ },
+ {
+  "label": "simple",
+  "q": "quelle est la capitale de l'Italie ?"
+ },
+ {
+  "label": "simple",
+  "q": "Quelle heure est-il à Bogota ?"
+ },
+ {
+  "label": "simple",
+  "q": "Traduis « à demain » en anglais."
+ },
+ {
+  "label": "simple",
+  "q": "Traduis ce paragraphe en anglais :\nLe comité de pilotage de Globex s'est réuni pour revoir l'architecture de la plateforme. La latence a été évoquée. Le plan de migration a été noté. Le comité de pilotage de Globex s'est réuni pour revoir l'architecture de la plateforme. La latence a été évoquée. Le plan de migration a été noté. Le comité de pilotage de Globex s'est réuni pour revoir l'architecture de la plateforme. La latence a été évoquée. Le plan de migration a été noté. Le comité de pilotage de Globex s'est réuni pour revoir l'architecture de la plateforme. La latence a été évoquée. Le plan de migration a été noté. Le comité de pilotage de Globex s'est réuni pour revoir l'architecture de la plateforme. La latence a été évoquée. Le plan de migration a été noté."
+ },
+ {
+  "label": "simple",
+  "q": "Résume en trois points :\nLe comité de pilotage de Globex s'est réuni pour revoir l'architecture de la plateforme. La latence a été évoquée. Le plan de migration a été noté. Le comité de pilotage de Globex s'est réuni pour revoir l'architecture de la plateforme. La latence a été évoquée. Le plan de migration a été noté. Le comité de pilotage de Globex s'est réuni pour revoir l'architecture de la plateforme. La latence a été évoquée. Le plan de migration a été noté. Le comité de pilotage de Globex s'est réuni pour revoir l'architecture de la plateforme. La latence a été évoquée. Le plan de migration a été noté. Le comité de pilotage de Globex s'est réuni pour revoir l'architecture de la plateforme. La latence a été évoquée. Le plan de migration a été noté. Le comité de pilotage de Globex s'est réuni pour revoir l'architecture de la plateforme. La latence a été évoquée. Le plan de migration a été noté."
+ },
+ {
+  "label": "simple",
+  "q": "Corrige les fautes : nous avont bien recu votre mail"
+ },
+ {
+  "label": "simple",
+  "q": "Reformule cette phrase pour être plus poli : envoyez le document"
+ },
+ {
+  "label": "simple",
+  "q": "Rédige un court mail pour décaler la réunion de vendredi."
+ },
+ {
+  "label": "simple",
+  "q": "C'est quoi un appel d'offres ?"
+ },
+ {
+  "label": "simple",
+  "q": "Qu'est-ce qu'une dérivée en finance ?"
+ },
+ {
+  "label": "simple",
+  "q": "Que signifie ROI ?"
+ },
+ {
+  "label": "simple",
+  "q": "Comment migrer mes contacts vers un nouveau téléphone ?"
+ },
+ {
+  "label": "simple",
+  "q": "Quelle est la météo prévue demain ?"
+ },
+ {
+  "label": "simple",
+  "q": "Peux-tu m'aider à régler mon rythme de sommeil ?"
+ },
+ {
+  "label": "simple",
+  "q": "Est-ce que ces performances sont normales pour un portable ?"
+ },
+ {
+  "label": "simple",
+  "q": "Donne-moi une recette de soupe rapide."
+ },
+ {
+  "label": "simple",
+  "q": "liste cinq idees de cadeaux pour un collegue"
+ },
+ {
+  "label": "simple",
+  "q": "QUEL EST LE PROCHAIN JOUR FERIE AU QUEBEC ?"
+ },
+ {
+  "label": "simple",
+  "q": "Comment couper mon micro dans Teams ?"
+ },
+ {
+  "label": "simple",
+  "q": "Écris un petit mot pour remercier mon équipe."
+ },
+ {
+  "label": "simple",
+  "q": "Montre une fonction Python qui inverse une chaîne."
+ },
+ {
+  "label": "simple",
+  "q": "Qu'est-ce qu'une base de données ?"
+ },
+ {
+  "label": "simple",
+  "q": "merci beaucoup"
+ },
+ {
+  "label": "simple",
+  "q": "c quoi le délai de réponse habituel pour un appel d'offres"
+ },
+ {
+  "label": "simple",
+  "q": "Propose un objet pour le mail de relance à Globex."
+ },
+ {
+  "label": "simple",
+  "q": "Combien de temps dure une réunion de cadrage en général ?"
+ },
+ {
+  "label": "simple",
+  "q": "Résume cette clause en mots simples : Le prestataire prend à sa charge tous les coûts liés à une interruption, pénalités comprises."
+ },
+ {
+  "label": "simple",
+  "q": "Bonjour, je voulais juste te raconter ma journée. Le train avait du retard ce matin. Ensuite la machine à café était en panne, ce qui n'a rien arrangé. J'ai enchaîné trois appels sans pause. À midi j'ai mangé un sandwich devant mon écran. Bref, une journée ordinaire. Tu aurais une petite astuce pour garder le moral ?"
+ },
+ {
+  "label": "hard",
+  "q": "Should I accept this job offer or stay where I am?"
+ },
+ {
+  "label": "hard",
+  "q": "Which is better for a small team, Postgres or MySQL?"
+ },
+ {
+  "label": "hard",
+  "q": "Quels sont les avantages et les inconvénients de ces deux options ?"
+ },
+ {
+  "label": "hard",
+  "q": "Write a thread-safe cache in Go"
+ },
+ {
+  "label": "hard",
+  "q": "Refactor this function to use async/await across all callers"
+ },
+ {
+  "label": "hard",
+  "q": "Why does my Python script throw KeyError on line 12?"
+ },
+ {
+  "label": "hard",
+  "q": "think step by step about this"
+ },
+ {
+  "label": "hard",
+  "q": "Give me an in-depth view of how we should position this bid."
+ },
+ {
+  "label": "hard",
+  "q": "Think carefully before answering: how should we sequence the rollout?"
+ },
+ {
+  "label": "hard",
+  "q": "prove this theorem by induction"
+ },
+ {
+  "label": "hard",
+  "q": "Prove that the square root of 2 is irrational."
+ },
+ {
+  "label": "hard",
+  "q": "Derive the closed form of the sum of the first n squares."
+ },
+ {
+  "label": "hard",
+  "q": "help me debug this stack trace"
+ },
+ {
+  "label": "hard",
+  "q": "what is the root cause of this memory leak"
+ },
+ {
+  "label": "hard",
+  "q": "Fix this:\n```js\nTraceback (most recent call last):\n  File \"job.py\", line 42, in <module>\n    run(batch)\n  File \"job.py\", line 17, in run\n    total = batch[\"total\"]\nKeyError: 'total'\n```"
+ },
+ {
+  "label": "hard",
+  "q": "We get a NullPointerException in the billing service after every deploy, what is going on?"
+ },
+ {
+  "label": "hard",
+  "q": "review this code for bugs\n```js\nfunction total(rows) {\n  let sum = 0\n  for (const row of rows) {\n    sum += row.amount\n  }\n  return sum\n}\nfunction label(row) {\n  return row.name + \" (\" + row.amount + \")\"\n}\nexport const rows = [{ name: \"a\", amount: 1 }]\n```"
+ },
+ {
+  "label": "hard",
+  "q": "This sometimes prints the wrong total, why?\n```js\nlet balance = 0\nasync function deposit(amount) {\n  const current = balance\n  await save(current + amount)\n  balance = current + amount\n}\nawait Promise.all([deposit(10), deposit(20), deposit(30)])\nconsole.log(balance)\n```"
+ },
+ {
+  "label": "hard",
+  "q": "My app crashes with \"TypeError: cannot read properties of undefined\" when the list is empty."
+ },
+ {
+  "label": "hard",
+  "q": "design the database schema for multi-tenant"
+ },
+ {
+  "label": "hard",
+  "q": "Design a system that sends a million notifications an hour without duplicates."
+ },
+ {
+  "label": "hard",
+  "q": "How should we architect the service that syncs calendars across three regions?"
+ },
+ {
+  "label": "hard",
+  "q": "Write Go code for a distributed token bucket rate limiter that is free of races"
+ },
+ {
+  "label": "hard",
+  "q": "How do I avoid a deadlock between these two transactions?"
+ },
+ {
+  "label": "hard",
+  "q": "optimize the SQL query performance"
+ },
+ {
+  "label": "hard",
+  "q": "refactor this module to remove the circular dependency"
+ },
+ {
+  "label": "hard",
+  "q": "explain the tradeoffs between microservices and monoliths"
+ },
+ {
+  "label": "hard",
+  "q": "Analyse why our API latency doubled after the last release."
+ },
+ {
+  "label": "hard",
+  "q": "Plan the migration of our database to the cloud with no downtime and no data loss."
+ },
+ {
+  "label": "hard",
+  "q": "HELP ME FIX THE RACE CONDITION IN OUR CHECKOUT SERVICE"
+ },
+ {
+  "label": "hard",
+  "q": "analize the performence of our backend and tell me what to optimise"
+ },
+ {
+  "label": "hard",
+  "q": "compare these two vendors and recommend one"
+ },
+ {
+  "label": "hard",
+  "q": "analyze why our churn went up last quarter"
+ },
+ {
+  "label": "hard",
+  "q": "Should we build this in house or buy it, given cost, time to market and the skills we have?"
+ },
+ {
+  "label": "hard",
+  "q": "Assess the risks in this liability clause and recommend what to push back on."
+ },
+ {
+  "label": "hard",
+  "q": "Evaluate our pricing strategy for the Northwind bid against a cheaper competitor."
+ },
+ {
+  "label": "hard",
+  "q": "Which of the two offers should we submit, considering margin, delivery risk and the deadline?"
+ },
+ {
+  "label": "hard",
+  "q": "Forecast our revenue for next year under three scenarios and explain the assumptions."
+ },
+ {
+  "label": "hard",
+  "q": "Summarise the Globex contract and then assess which clauses expose us to unlimited liability."
+ },
+ {
+  "label": "hard",
+  "q": "Why did our win rate drop this year, and what should we change?"
+ },
+ {
+  "label": "hard",
+  "q": "Help me prepare a negotiation strategy: they want a 20% discount, we must keep a 30% margin, and delivery cannot slip."
+ },
+ {
+  "label": "hard",
+  "q": "Weigh the pros and cons of a fixed price against time and materials for this contract."
+ },
+ {
+  "label": "hard",
+  "q": "Build me a plan with these constraints: 1) two engineers only 2) launch before June 3) no new budget."
+ },
+ {
+  "label": "hard",
+  "q": "Critique this proposal structure and tell me where the client will push back."
+ },
+ {
+  "label": "hard",
+  "q": "Here is the brief. Our customer wants a phased rollout across four regions with different compliance rules. Our customer wants a phased rollout across four regions with different compliance rules. Our customer wants a phased rollout across four regions with different compliance rules. Our customer wants a phased rollout across four regions with different compliance rules. Our customer wants a phased rollout across four regions with different compliance rules. Our customer wants a phased rollout across four regions with different compliance rules. What should we do first?"
+ },
+ {
+  "label": "hard",
+  "q": "Réfléchis étape par étape à notre stratégie de réponse."
+ },
+ {
+  "label": "hard",
+  "q": "Fais une analyse approfondie de ce cahier des charges."
+ },
+ {
+  "label": "hard",
+  "q": "Démontre que la somme de deux nombres pairs est paire."
+ },
+ {
+  "label": "hard",
+  "q": "Prouve que racine de 2 est irrationnelle."
+ },
+ {
+  "label": "hard",
+  "q": "Pourquoi ce script plante avec une KeyError à la ligne 12 ?"
+ },
+ {
+  "label": "hard",
+  "q": "Corrige ce bogue :\n```js\nTraceback (most recent call last):\n  File \"job.py\", line 42, in <module>\n    run(batch)\n  File \"job.py\", line 17, in run\n    total = batch[\"total\"]\nKeyError: 'total'\n```"
+ },
+ {
+  "label": "hard",
+  "q": "Conçois le schéma de base de données d'une application multi-clients."
+ },
+ {
+  "label": "hard",
+  "q": "Comment concevoir une architecture capable de traiter un million de messages par heure ?"
+ },
+ {
+  "label": "hard",
+  "q": "Comment éviter un interblocage entre ces deux transactions ?"
+ },
+ {
+  "label": "hard",
+  "q": "Écris un cache thread-safe en Go."
+ },
+ {
+  "label": "hard",
+  "q": "Optimise les performances de cette requête SQL."
+ },
+ {
+  "label": "hard",
+  "q": "Compare ces deux prestataires et recommande-en un."
+ },
+ {
+  "label": "hard",
+  "q": "Analysez pourquoi notre taux de départ a augmenté le trimestre dernier."
+ },
+ {
+  "label": "hard",
+  "q": "Faut-il développer en interne ou acheter, sachant le coût, le délai et les compétences disponibles ?"
+ },
+ {
+  "label": "hard",
+  "q": "Évalue les risques de cette clause de responsabilité et recommande ce qu'il faut négocier."
+ },
+ {
+  "label": "hard",
+  "q": "Quelle offre devons-nous déposer, compte tenu de la marge, du risque et du calendrier ?"
+ },
+ {
+  "label": "hard",
+  "q": "Pourquoi notre taux de réussite a-t-il baissé cette année, et que faut-il changer ?"
+ },
+ {
+  "label": "hard",
+  "q": "Avantages et inconvénients du forfait face à la régie pour ce contrat, et lequel recommandes-tu ?"
+ },
+ {
+  "label": "hard",
+  "q": "Etablis une strategie de negociation: ils veulent 20% de remise, nous devons garder 30% de marge et le delai ne doit pas glisser."
+ },
+ {
+  "label": "hard",
+  "q": "ANALYSE LES RISQUES DE CE CONTRAT ET DIS-MOI QUOI NEGOCIER"
+ },
+ {
+  "label": "hard",
+  "q": "analyse pourquoi la latence de notre serveur a doublé et propose une solution"
+ },
+ {
+  "label": "hard",
+  "q": "Prépare un plan avec ces contraintes : 1) deux ingénieurs seulement 2) lancement avant juin 3) aucun budget supplémentaire."
+ },
+ {
+  "label": "hard",
+  "q": "Critique la structure de cette proposition et dis-moi où le client va contester."
+ },
+ {
+  "label": "hard",
+  "q": "Refactorise ce module pour supprimer la dépendance circulaire."
+ },
+ {
+  "label": "hard",
+  "q": "Dois-je accepter cette offre d'emploi ou rester, sachant le salaire, le trajet et l'évolution possible ?"
+ },
+ {
+  "label": "hard",
+  "q": "Voici le contexte. Notre client veut un déploiement progressif dans quatre régions avec des règles de conformité différentes. Notre client veut un déploiement progressif dans quatre régions avec des règles de conformité différentes. Notre client veut un déploiement progressif dans quatre régions avec des règles de conformité différentes. Notre client veut un déploiement progressif dans quatre régions avec des règles de conformité différentes. Notre client veut un déploiement progressif dans quatre régions avec des règles de conformité différentes. Que devons-nous faire en premier ?"
+ },
+ {
+  "label": "hard",
+  "q": "Explique en profondeur les compromis entre microservices et monolithe."
+ }
+]

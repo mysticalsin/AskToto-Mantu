@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ANSWER_FIRST_RAIL } from './answer-first'
-import { codingLevelLine, inferCodingLevel, isCodingLevel, needsDeepCodingTier, DEFAULT_CODING_LEVEL } from './coding-level'
+import { codingLevelLine, inferCodingLevel, isCodingLevel, DEFAULT_CODING_LEVEL } from './coding-level'
 import { routeTier } from './routing'
 
 describe('coding level line', () => {
@@ -38,7 +38,6 @@ describe('code quality and format rules in the rail', () => {
 describe('tier for coding asks', () => {
   it('keeps a simple snippet on the quick tier and sends a genuinely complex one to think', () => {
     expect(routeTier({ mode: 'answer', prompt: 'Show a Python function that reverses a string.' }, 'auto')).toBe('base')
-    expect(needsDeepCodingTier('Write Go code for a distributed token bucket rate limiter that is free of races')).toBe(true)
     expect(routeTier({ mode: 'answer', prompt: 'Write Go code for a distributed token bucket rate limiter that is free of races' }, 'auto')).toBe('think')
     expect(routeTier({ mode: 'answer', prompt: 'Write Go code for a distributed token bucket rate limiter that is free of races' }, 'never')).toBe('base')
   })
