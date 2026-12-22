@@ -9,7 +9,7 @@ import type { MeetingExtraction } from '@shared/brain'
 import { mainLog } from '../logger'
 import { currentPartitionId } from '../memory-partition/memory-access'
 import { resolveMeetingsFolder } from '../infra/storage/paths'
-import { readCorrectionsJournal } from './corrections'
+import { readCorrectionsJournal, readCorrectionsJournalSafe } from './corrections'
 import { extractMeetingDeterministically } from './deterministic-extraction'
 import { APP_NOTE_FILE, extractionSlug, readSourceText } from './inputs'
 import { updateIndex } from './ingest'
@@ -123,7 +123,8 @@ async function findFallbackRecords(s: Settings): Promise<{ found: string[]; unch
 
 async function removeFallbackRecords(s: Settings, pauseMs: number): Promise<void> {
   const state = readJson<State>(s, STATE, (v) => v as State) ?? { done: false, batch: [] }
-  if (state.done) return
+  // Without the correction journal it is not known which names a person typed: nothing is removed yet.
+  if (state.done || !(await readCorrectionsJournalSafe(s)).ok) return
   const { found, unchecked } = await findFallbackRecords(s)
   const left = await inBatches(s, [...new Set([...state.batch, ...found])], pauseMs, {
     reason: 'reclassify',

@@ -4,7 +4,7 @@ Scope: the Intelligence window. It reuses the existing tokens and components; no
 
 ## Rule
 
-A meeting no model has read is stored as its state only. Nothing is guessed from its text: no company, person, deal, promise, signal or topic. What older versions stored that way is removed after start, in batches, and the meeting is queued again.
+A meeting no model has read is stored as its state only. Nothing is guessed from its text: no company, person, deal, promise, signal or topic. What older versions stored that way is removed after start, in batches, and the meeting is queued again. A name a person typed stays, with none of the guessed items. A name a person typed stays, with none of the guessed items.
 
 ## Unread meetings
 

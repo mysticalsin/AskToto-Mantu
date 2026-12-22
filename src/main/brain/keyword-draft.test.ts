@@ -141,12 +141,12 @@ describe('keyword draft of a meeting the model did not read', () => {
   it('leaves the record as it is while the removal cannot finish', async () => {
     const s = getSettings()
     await storeOldFallback()
-    // A correction journal that cannot be read makes the removal report complete: false.
-    mkdirSync(join(brainDir(s), 'corrections.json'), { recursive: true })
+    // Human marks that cannot be read make the removal report complete: false.
+    mkdirSync(join(brainDir(s), 'human-marks.json'), { recursive: true })
     await repairs()
     expect(readIndex(s).ingested[FILE]?.ok).toBe(true)
     expect(readMeetingExtraction(s, slugify(FILE))).not.toBeNull()
-    rmSync(join(brainDir(s), 'corrections.json'), { recursive: true, force: true })
+    rmSync(join(brainDir(s), 'human-marks.json'), { recursive: true, force: true })
     await repairs()
     expect(readIndex(s).ingested[FILE]?.ok).toBe(false)
     expect(readMeetingExtraction(s, slugify(FILE))).toBeNull()
