@@ -242,15 +242,29 @@ describe('dust-oauth', () => {
       expect((r as { region: string }).region).toBe('us-central1')
     })
 
-    it('never throws on a network failure', async () => {
+    it('keeps waiting through a network failure', async () => {
       vi.stubGlobal(
         'fetch',
         vi.fn(async () => {
           throw new Error('offline')
         })
       )
-      const r = await pollDustDeviceLoginOnce('dc-1')
-      expect(r.status).toBe('error')
+      expect(await pollDustDeviceLoginOnce('dc-1')).toEqual({ status: 'pending' })
+    })
+
+    it.each([502, 503])('keeps waiting through a %i page and never shows parser text', async (status) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => new Response('<html>bad gateway</html>', { status }))
+      )
+      expect(await pollDustDeviceLoginOnce('dc-1')).toEqual({ status: 'pending' })
+    })
+
+    it('gives the poll request a time limit', async () => {
+      const fetchSpy = vi.fn(async (_url: string, _init?: RequestInit) => jsonResponse({ error: 'authorization_pending' }))
+      vi.stubGlobal('fetch', fetchSpy)
+      await pollDustDeviceLoginOnce('dc-1')
+      expect(fetchSpy.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal)
     })
   })
 
@@ -354,6 +368,22 @@ describe('dust-oauth', () => {
       expect(r).toEqual({ ok: true, token: 'new-at' })
       expect(getApiKey('dust')).toBe('new-at')
       expect(getDustRefreshToken()).toBe('new-rt')
+    })
+
+    // One refresh is shared by every ask that waits on it, so a silent server must not hold them all.
+    it('gives the refresh request a time limit', async () => {
+      completeDustOAuthLogin({
+        accessToken: 'old-at',
+        refreshToken: 'old-rt',
+        region: 'us-central1',
+        workspaceId: 'ws-1'
+      })
+      const fetchSpy = vi.fn(async (_url: string, _init?: RequestInit) =>
+        jsonResponse({ access_token: 'new-at', refresh_token: 'new-rt' })
+      )
+      vi.stubGlobal('fetch', fetchSpy)
+      await refreshDustOAuthSession()
+      expect(fetchSpy.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal)
     })
 
     // refresh_token is OPTIONAL in a refresh response (RFC 6749 §5.1) — a server that is not rotating it

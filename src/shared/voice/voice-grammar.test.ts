@@ -205,6 +205,29 @@ describe('voice grammar: negation and cancellation', () => {
   })
 })
 
+describe('voice grammar: a negative phrase inside a search or a note is content', () => {
+  it.each([
+    'google why cats purr but dogs do not',
+    'search google for the song forget it',
+    'search for how to say never mind',
+    'create a note saying the client said no, do not',
+    "create a note saying if the build fails, don't"
+  ])('%s', (text) => {
+    expect(parseVoiceUtterance(text).kind).toBe('action')
+  })
+
+  it.each([
+    'search for northwind pricing, never mind',
+    'search for northwind pricing. Forget it.',
+    'create a note saying call Northwind, scratch that',
+    'create a note saying call Northwind, actually do not',
+    'create a note, never mind',
+    'create a note never mind'
+  ])('a retraction after a pause still cancels: %s', (text) => {
+    expect(parseVoiceUtterance(text)).toEqual({ kind: 'cancelled' })
+  })
+})
+
 describe('voice grammar: questions and the rest', () => {
   it.each([
     'what is the capital of Portugal',
