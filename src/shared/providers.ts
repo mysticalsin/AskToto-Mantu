@@ -543,7 +543,7 @@ export function reasoningEffortFor(id: ProviderId, tier: ModelTier, thinkingAlwa
   return MODEL_LADDER[id]?.[tier].effort
 }
 
-/** Successor id for a retired model ('' for an old app default), or the input unchanged. Unknown/custom ids always pass through —
+/** Successor id for a retired model ('' for an old app default), or the input unchanged. Unknown/custom ids always pass through,
  *  a user pointing at their own fine-tune must never be rewritten. */
 export function migrateRetiredModelId(id: ProviderId, model: string): string {
   const trimmed = (model || '').trim()
