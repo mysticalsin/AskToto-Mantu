@@ -343,7 +343,12 @@ describe('pullTeamsTranscripts: right meeting, right time', () => {
   it('continues past one refused meeting and names it, without blaming IT consent', async () => {
     const { deps, saved } = makeDeps({
       fetch: graphFetchFor({
-        pages: [[{ series: 'locked', day: '2026-12-07' }, { series: 'open', day: '2026-12-01' }]],
+        pages: [
+          [
+            { series: 'locked', day: '2026-12-07' },
+            { series: 'open', day: '2026-12-01' }
+          ]
+        ],
         transcripts: { open: [{ id: 'tr-o', createdDateTime: '2026-12-01T10:00:00Z' }] },
         respond: (url) =>
           url.includes('meeting-locked/transcripts') ? new Response('Forbidden', { status: 403 }) : undefined

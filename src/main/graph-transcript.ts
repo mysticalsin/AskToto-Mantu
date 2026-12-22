@@ -1,5 +1,17 @@
 import { getGraphToken } from './auth'
 import { mainLog } from './logger'
+import {
+  cueAnchorMs,
+  GRAPH,
+  graphFetch,
+  graphList,
+  type GraphRequest,
+  graphUtcMs,
+  matchTranscripts,
+  overlapMs,
+  type Span,
+  type TranscriptRef
+} from './teams-transcript-graph'
 import { parseTeamsVtt, type VttEntry } from '@shared/transcript-align'
 
 /**
@@ -21,7 +33,6 @@ import { parseTeamsVtt, type VttEntry } from '@shared/transcript-align'
  *      exactly the same as "not available".
  */
 
-const GRAPH = 'https://graph.microsoft.com/v1.0'
 const TRANSCRIPT_SCOPES = ['OnlineMeetings.Read', 'OnlineMeetingTranscript.Read.All']
 
 // Listen may start a little before, or run past, the calendar invite's own start/end (started manually,
@@ -38,6 +49,9 @@ const CALENDAR_LOOKUP_PAD_MS = 15 * 60_000
 const CHAIN_TIMEOUT_MS = 15_000
 
 interface GraphCalendarEventLite {
+  isCancelled?: boolean
+  start?: { dateTime?: string }
+  end?: { dateTime?: string }
   onlineMeeting?: { joinUrl?: string }
 }
 
@@ -47,69 +61,66 @@ function odataQuote(value: string): string {
   return value.replace(/'/g, "''")
 }
 
-/** Find the join link of a calendar event overlapping [startedAt, endedAt] (+ padding) that has an online
- *  meeting attached. Mirrors calendarToday's own calendarView + fetch pattern (see main/calendar.ts). */
-async function findJoinUrlFromCalendar(
-  token: string,
-  startedAt: number,
-  endedAt: number,
-  signal: AbortSignal
-): Promise<string | null> {
-  const start = new Date(startedAt - CALENDAR_LOOKUP_PAD_MS).toISOString()
-  const end = new Date(endedAt + CALENDAR_LOOKUP_PAD_MS).toISOString()
+/**
+ * The online meeting that was recorded: the event sharing the most time with the recording, not the first one in
+ * the padded window (that is the previous meeting when two are back to back). Also returns that series'
+ * occurrences in the window, so each transcript can be given to its own.
+ */
+async function findRecordedMeeting(
+  request: GraphRequest,
+  recording: Span
+): Promise<{ joinUrl: string; occurrences: Span[]; index: number } | null> {
+  const start = new Date(recording.startMs - CALENDAR_LOOKUP_PAD_MS).toISOString()
+  const end = new Date(recording.endMs + CALENDAR_LOOKUP_PAD_MS).toISOString()
   const url =
     `${GRAPH}/me/calendarView?startDateTime=${encodeURIComponent(start)}&endDateTime=${encodeURIComponent(end)}` +
-    `&$select=subject,start,end,onlineMeeting&$orderby=start/dateTime&$top=25`
-  const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal })
-  if (!res.ok) return null
-  const data = (await res.json()) as { value?: GraphCalendarEventLite[] }
-  const withJoin = (data.value || []).find(
-    (ev) => typeof ev?.onlineMeeting?.joinUrl === 'string' && ev.onlineMeeting.joinUrl
-  )
-  return withJoin?.onlineMeeting?.joinUrl ?? null
+    `&$select=subject,start,end,isCancelled,onlineMeeting&$orderby=start/dateTime&$top=25`
+  const listed = await graphList<GraphCalendarEventLite>(request, url)
+  if (!listed.ok) return null
+  const rows = listed.value.flatMap((ev) => {
+    const joinUrl = ev?.onlineMeeting?.joinUrl
+    if (ev?.isCancelled || typeof joinUrl !== 'string' || !joinUrl) return []
+    const startMs = graphUtcMs(ev.start?.dateTime)
+    const endMs = graphUtcMs(ev.end?.dateTime)
+    return [{ joinUrl, span: Number.isFinite(startMs) && Number.isFinite(endMs) ? { startMs, endMs } : recording }]
+  })
+  const shared = (span: Span): number => overlapMs(span, recording)
+  const distance = (span: Span): number => Math.abs(span.startMs - recording.startMs)
+  const best = [...rows].sort((a, b) => shared(b.span) - shared(a.span) || distance(a.span) - distance(b.span))[0]
+  if (!best) return null
+  const series = rows.filter((row) => row.joinUrl === best.joinUrl)
+  return { joinUrl: best.joinUrl, occurrences: series.map((row) => row.span), index: series.indexOf(best) }
 }
 
 /** Resolve a joinWebUrl to its onlineMeeting id. */
-async function resolveOnlineMeetingId(token: string, joinUrl: string, signal: AbortSignal): Promise<string | null> {
+async function resolveOnlineMeetingId(request: GraphRequest, joinUrl: string): Promise<string | null> {
   const filter = `JoinWebUrl eq '${odataQuote(joinUrl)}'`
-  const url = `${GRAPH}/me/onlineMeetings?$filter=${encodeURIComponent(filter)}`
-  const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal })
-  if (!res.ok) return null
-  const data = (await res.json()) as { value?: Array<{ id?: string }> }
-  const id = data.value?.[0]?.id
+  const listed = await graphList<{ id?: string }>(
+    request,
+    `${GRAPH}/me/onlineMeetings?$filter=${encodeURIComponent(filter)}`
+  )
+  const id = listed.ok ? listed.value[0]?.id : null
   return typeof id === 'string' && id ? id : null
 }
 
-/** List a meeting's transcripts and return the newest one's id (by createdDateTime), or null when none
- *  exist yet (transcription was never started/finished for this meeting). */
-async function newestTranscriptId(token: string, meetingId: string, signal: AbortSignal): Promise<string | null> {
-  const url = `${GRAPH}/me/onlineMeetings/${encodeURIComponent(meetingId)}/transcripts`
-  const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal })
-  if (!res.ok) return null
-  const data = (await res.json()) as { value?: Array<{ id?: string; createdDateTime?: string }> }
-  const list = (data.value || []).filter(
-    (t): t is { id: string; createdDateTime?: string } => typeof t?.id === 'string' && !!t.id
+async function listTranscripts(request: GraphRequest, meetingId: string): Promise<TranscriptRef[]> {
+  const listed = await graphList<TranscriptRef>(
+    request,
+    `${GRAPH}/me/onlineMeetings/${encodeURIComponent(meetingId)}/transcripts`
   )
-  if (!list.length) return null
-  list.sort((a, b) => {
-    const ta = a.createdDateTime ? Date.parse(a.createdDateTime) : 0
-    const tb = b.createdDateTime ? Date.parse(b.createdDateTime) : 0
-    return tb - ta
-  })
-  return list[0].id
+  return listed.ok ? listed.value.filter((t) => typeof t?.id === 'string' && !!t.id) : []
 }
 
 /** Fetch one transcript's content as raw VTT text. */
 async function fetchTranscriptVtt(
-  token: string,
+  request: GraphRequest,
   meetingId: string,
-  transcriptId: string,
-  signal: AbortSignal
+  transcriptId: string
 ): Promise<string | null> {
   const url =
     `${GRAPH}/me/onlineMeetings/${encodeURIComponent(meetingId)}/transcripts/${encodeURIComponent(transcriptId)}` +
     `/content?$format=text/vtt`
-  const res = await fetch(url, { headers: { Authorization: `Bearer ${token}`, Accept: 'text/vtt' }, signal })
+  const res = await graphFetch({ ...request, headers: { ...request.headers, Accept: 'text/vtt' } }, url)
   if (!res.ok) return null
   return res.text()
 }
@@ -143,30 +154,43 @@ export async function fetchTeamsTranscriptForMeeting(opts: {
 
   try {
     const signal = AbortSignal.timeout(CHAIN_TIMEOUT_MS)
-    const joinUrl = opts.joinUrl || (await findJoinUrlFromCalendar(token, opts.startedAt, opts.endedAt, signal))
-    if (!joinUrl) {
+    const request: GraphRequest = {
+      send: (input, init) => fetch(input, init),
+      headers: { Authorization: `Bearer ${token}` },
+      signal: () => signal
+    }
+    const recording = { startMs: opts.startedAt, endMs: Math.max(opts.endedAt, opts.startedAt) }
+    const found = opts.joinUrl
+      ? { joinUrl: opts.joinUrl, occurrences: [recording], index: 0 }
+      : await findRecordedMeeting(request, recording)
+    if (!found) {
       mainLog.warn('[graph-transcript] no calendar event with an online-meeting join link found for this window')
       return null
     }
-    const meetingId = await resolveOnlineMeetingId(token, joinUrl, signal)
+    const meetingId = await resolveOnlineMeetingId(request, found.joinUrl)
     if (!meetingId) {
       mainLog.warn('[graph-transcript] could not resolve an onlineMeeting id for the join link')
       return null
     }
-    const transcriptId = await newestTranscriptId(token, meetingId, signal)
-    if (!transcriptId) {
+    const occurrence = found.occurrences[found.index]!
+    const transcripts = matchTranscripts(found.occurrences, await listTranscripts(request, meetingId))[found.index]!
+    // Only an older occurrence's transcript is there yet: the caller keeps this meeting pending and retries.
+    if (transcripts.length === 0) {
       mainLog.warn('[graph-transcript] no transcripts available yet for this meeting')
       return null
     }
-    const vtt = await fetchTranscriptVtt(token, meetingId, transcriptId, signal)
-    if (!vtt) {
-      mainLog.warn('[graph-transcript] transcript content fetch failed')
-      return null
+    const entries: VttEntry[] = []
+    for (const transcript of transcripts) {
+      const vtt = await fetchTranscriptVtt(request, meetingId, transcript.id)
+      if (!vtt) {
+        mainLog.warn('[graph-transcript] transcript content fetch failed')
+        return null
+      }
+      // Cue times are relative to the transcript's own start: shift them onto the epoch-seconds base that
+      // applySpeakerNames compares with TranscriptLine.t.
+      const baseSec = cueAnchorMs(transcript, occurrence) / 1000
+      for (const e of parseTeamsVtt(vtt)) entries.push({ ...e, tSec: e.tSec + baseSec })
     }
-    // parseTeamsVtt's cues are relative to the transcript's own start — shift them onto the same absolute
-    // epoch-seconds base as TranscriptLine.t so applySpeakerNames can compare them directly.
-    const baseSec = opts.startedAt / 1000
-    const entries = parseTeamsVtt(vtt).map((e) => ({ ...e, tSec: e.tSec + baseSec }))
     return { entries }
   } catch (e) {
     mainLog.warn('[graph-transcript] unexpected failure', e instanceof Error ? e.message : String(e))

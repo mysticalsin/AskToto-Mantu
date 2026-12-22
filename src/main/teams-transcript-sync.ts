@@ -1,22 +1,38 @@
 import { createHash } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import type { SaveMeeting, Settings, TeamsTranscriptPullItem, TeamsTranscriptPullResult, TranscriptLine } from '@shared/ipc'
-import { parseTeamsVtt } from '@shared/transcript-align'
+import type {
+  SaveMeeting,
+  Settings,
+  TeamsTranscriptPullItem,
+  TeamsTranscriptPullResult,
+  TranscriptLine
+} from '@shared/ipc'
+import { parseTeamsVtt, type VttEntry } from '@shared/transcript-align'
 import { authStatus, getGraphTokenOutcome } from './auth'
 import type { GraphTokenOutcome } from './auth-graph-token-outcome'
 import { enqueueIngest } from './brain/ingest'
 import { writeJsonAtomic } from './features/connectors/account-store'
 import { auditLog, mainLog } from './logger'
 import { getSettings } from './store'
+import {
+  cueAnchorMs,
+  GRAPH,
+  graphFetch,
+  graphList,
+  type GraphRequest,
+  graphUtcMs,
+  matchTranscripts,
+  type Span,
+  type TranscriptRef
+} from './teams-transcript-graph'
 import { saveMeeting } from './transcripts'
 
-const GRAPH = 'https://graph.microsoft.com/v1.0'
 const CALENDAR_SCOPES = ['Calendars.Read']
 const TRANSCRIPT_SCOPES = ['OnlineMeetings.Read', 'OnlineMeetingTranscript.Read.All']
 const DEFAULT_DAYS = 30
 const MAX_DAYS = 90
-const MAX_EVENTS = 50
+const PAGE_SIZE = 100
 const REQUEST_TIMEOUT_MS = 20_000
 const SYNC_STORE_FILE = 'teams-transcripts-synced.json'
 const SYNC_STORE_CAP = 1000
@@ -78,12 +94,6 @@ function odataQuote(value: string): string {
   return value.replace(/'/g, "''")
 }
 
-function parseUtcMs(dateTime: string | undefined, fallback: number): number {
-  if (!dateTime) return fallback
-  const parsed = Date.parse(/(?:Z|[+-]\d{2}:\d{2})$/.test(dateTime) ? dateTime : `${dateTime}Z`)
-  return Number.isFinite(parsed) ? parsed : fallback
-}
-
 function normalizeName(value: string | undefined): string {
   return (value || '')
     .normalize('NFD')
@@ -130,6 +140,12 @@ async function saveSynced(dir: string, rows: SyncedRow[]): Promise<void> {
   await writeJsonAtomic(join(dir, SYNC_STORE_FILE), trimmed)
 }
 
+const graphRequest = (deps: TeamsTranscriptSyncDeps, headers: Record<string, string>): GraphRequest => ({
+  send: deps.fetch,
+  headers,
+  signal: () => AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+})
+
 async function fetchCalendarTeamsEvents(
   deps: TeamsTranscriptSyncDeps,
   token: string,
@@ -140,69 +156,93 @@ async function fetchCalendarTeamsEvents(
   const end = new Date(now + 15 * 60_000).toISOString()
   const url =
     `${GRAPH}/me/calendarView?startDateTime=${encodeURIComponent(start)}&endDateTime=${encodeURIComponent(end)}` +
-    `&$select=subject,start,end,isCancelled,onlineMeeting&$orderby=start/dateTime desc&$top=${MAX_EVENTS}`
-  const res = await deps.fetch(url, {
-    headers: { Authorization: `Bearer ${token}`, Prefer: 'outlook.timezone="UTC"' },
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-  })
-  if (!res.ok) return { ok: false, status: res.status }
-  const data = (await res.json()) as { value?: CalendarEventRow[] }
-  const events = (data.value || []).filter(
-    (ev) => !ev?.isCancelled && typeof ev?.onlineMeeting?.joinUrl === 'string' && !!ev.onlineMeeting.joinUrl
+    `&$select=subject,start,end,isCancelled,onlineMeeting&$orderby=start/dateTime desc&$top=${PAGE_SIZE}`
+  const listed = await graphList<CalendarEventRow>(
+    graphRequest(deps, { Authorization: `Bearer ${token}`, Prefer: 'outlook.timezone="UTC"' }),
+    url
   )
-  return { ok: true, events }
+  return listed.ok ? { ok: true, events: listed.value } : listed
 }
 
-async function resolveOnlineMeetingId(
-  deps: TeamsTranscriptSyncDeps,
-  token: string,
-  joinUrl: string
-): Promise<{ id: string | null; forbidden?: boolean }> {
-  const filter = `JoinWebUrl eq '${odataQuote(joinUrl)}'`
-  const res = await deps.fetch(`${GRAPH}/me/onlineMeetings?$filter=${encodeURIComponent(filter)}`, {
-    headers: { Authorization: `Bearer ${token}` },
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-  })
-  if (res.status === 401 || res.status === 403) return { id: null, forbidden: true }
-  if (!res.ok) return { id: null }
-  const data = (await res.json()) as { value?: Array<{ id?: string }> }
-  const id = data.value?.[0]?.id
-  return { id: typeof id === 'string' && id ? id : null }
+interface Occurrence extends Span {
+  subject?: string
 }
+
+/** The finished occurrences of each online meeting. A series has one join link for all its dates. */
+function occurrencesByMeeting(events: CalendarEventRow[], now: number): Map<string, Occurrence[]> {
+  const series = new Map<string, Occurrence[]>()
+  for (const ev of events) {
+    const joinUrl = ev?.onlineMeeting?.joinUrl
+    if (ev?.isCancelled || typeof joinUrl !== 'string' || !joinUrl) continue
+    const startMs = graphUtcMs(ev.start?.dateTime)
+    const endMs = graphUtcMs(ev.end?.dateTime)
+    // An occurrence still running would be saved half done and then count as already pulled.
+    if (!Number.isFinite(startMs) || !(endMs <= now)) continue
+    const list = series.get(joinUrl) ?? []
+    list.push({ startMs, endMs, subject: ev.subject })
+    series.set(joinUrl, list)
+  }
+  return series
+}
+
+/** Why one meeting was not read: refused to this person, Graph still throttling, or anything else. */
+type Refusal = 'no-access' | 'busy' | 'failed'
+const refusal = (status: number): Refusal =>
+  status === 401 || status === 403 ? 'no-access' : status === 429 || status === 503 ? 'busy' : 'failed'
 
 async function listMeetingTranscripts(
-  deps: TeamsTranscriptSyncDeps,
-  token: string,
-  meetingId: string
-): Promise<{ transcripts: Array<{ id: string; createdDateTime?: string }>; forbidden?: boolean }> {
-  const res = await deps.fetch(`${GRAPH}/me/onlineMeetings/${encodeURIComponent(meetingId)}/transcripts`, {
-    headers: { Authorization: `Bearer ${token}` },
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-  })
-  if (res.status === 401 || res.status === 403) return { transcripts: [], forbidden: true }
-  if (!res.ok) return { transcripts: [] }
-  const data = (await res.json()) as { value?: Array<{ id?: string; createdDateTime?: string }> }
-  const transcripts = (data.value || []).filter(
-    (item): item is { id: string; createdDateTime?: string } => typeof item?.id === 'string' && !!item.id
+  request: GraphRequest,
+  joinUrl: string
+): Promise<{ meetingId: string; transcripts: TranscriptRef[] } | Refusal> {
+  const filter = `JoinWebUrl eq '${odataQuote(joinUrl)}'`
+  const meetings = await graphList<{ id?: string }>(
+    request,
+    `${GRAPH}/me/onlineMeetings?$filter=${encodeURIComponent(filter)}`
   )
-  return { transcripts }
+  if (!meetings.ok) return refusal(meetings.status)
+  const meetingId = meetings.value[0]?.id
+  if (!meetingId) return { meetingId: '', transcripts: [] }
+  const listed = await graphList<TranscriptRef>(
+    request,
+    `${GRAPH}/me/onlineMeetings/${encodeURIComponent(meetingId)}/transcripts`
+  )
+  if (!listed.ok) return refusal(listed.status)
+  return { meetingId, transcripts: listed.value.filter((t) => typeof t?.id === 'string' && !!t.id) }
 }
 
-async function fetchTranscriptVtt(
-  deps: TeamsTranscriptSyncDeps,
-  token: string,
+/** The cues of one occurrence's transcripts, `tSec` as seconds since the epoch. */
+async function readCues(
+  request: GraphRequest,
   meetingId: string,
-  transcriptId: string
-): Promise<string | null> {
-  const url =
-    `${GRAPH}/me/onlineMeetings/${encodeURIComponent(meetingId)}/transcripts/${encodeURIComponent(transcriptId)}` +
-    `/content?$format=text/vtt`
-  const res = await deps.fetch(url, {
-    headers: { Authorization: `Bearer ${token}`, Accept: 'text/vtt' },
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-  })
-  if (!res.ok) return null
-  return res.text()
+  transcripts: TranscriptRef[],
+  occurrence: Span
+): Promise<VttEntry[] | Refusal> {
+  const cues: VttEntry[] = []
+  for (const transcript of transcripts) {
+    const res = await graphFetch(
+      { ...request, headers: { ...request.headers, Accept: 'text/vtt' } },
+      `${GRAPH}/me/onlineMeetings/${encodeURIComponent(meetingId)}` +
+        `/transcripts/${encodeURIComponent(transcript.id)}/content?$format=text/vtt`
+    )
+    if (res.status === 404) continue
+    if (!res.ok) return refusal(res.status)
+    const anchorSec = cueAnchorMs(transcript, occurrence) / 1000
+    for (const cue of parseTeamsVtt(await res.text())) cues.push({ ...cue, tSec: anchorSec + cue.tSec })
+  }
+  return cues.sort((a, b) => a.tSec - b.tSec)
+}
+
+function problemNotice(counts: Record<Refusal, number>): string {
+  const meetings = (n: number): string => `${n} meeting${n === 1 ? '' : 's'}`
+  return [
+    counts['no-access']
+      ? `No access to the transcript of ${meetings(counts['no-access'])}. Usually only the organizer or invited people can read it.`
+      : '',
+    counts.busy ? 'Microsoft Graph is busy, so the pull stopped early. Try again in a few minutes.' : '',
+    counts.failed ? `${meetings(counts.failed)} could not be read. Pull again to retry.` : ''
+  ]
+    .filter(Boolean)
+    .join(' ')
 }
 
 /**
@@ -306,90 +346,78 @@ export async function pullTeamsTranscripts(
     const syncedSet = new Set(syncedRows.map((row) => row.id))
     const identity = deps.getUserIdentity()
     const settings = deps.getSettings()
-    const seenJoinUrls = new Set<string>()
     const importedMeetings: TeamsTranscriptPullItem[] = []
     let skipped = 0
     let checked = 0
-    let forbiddenSeen = false
     let dirty = false
+    const problems: Record<Refusal, number> = { 'no-access': 0, busy: 0, failed: 0 }
+    const request = graphRequest(deps, { Authorization: `Bearer ${transcriptAuth.token}` })
 
-    for (const ev of cal.events) {
-      const joinUrl = ev.onlineMeeting?.joinUrl
-      if (!joinUrl || seenJoinUrls.has(joinUrl)) continue
-      seenJoinUrls.add(joinUrl)
+    for (const [joinUrl, occurrences] of occurrencesByMeeting(cal.events, deps.now())) {
       checked += 1
-
-      const resolved = await resolveOnlineMeetingId(deps, transcriptAuth.token, joinUrl)
-      if (resolved.forbidden) {
-        forbiddenSeen = true
-        break
-      }
-      if (!resolved.id) continue
-
-      const listed = await listMeetingTranscripts(deps, transcriptAuth.token, resolved.id)
-      if (listed.forbidden) {
-        forbiddenSeen = true
-        break
-      }
-      if (listed.transcripts.length === 0) continue
-
-      // Import the newest transcript per meeting to avoid creating multiple files for one call.
-      const sorted = [...listed.transcripts].sort((a, b) => {
-        const ta = a.createdDateTime ? Date.parse(a.createdDateTime) : 0
-        const tb = b.createdDateTime ? Date.parse(b.createdDateTime) : 0
-        return tb - ta
-      })
-      const newest = sorted[0]
-      const key = hashKey(resolved.id, newest.id)
-      if (syncedSet.has(key)) {
-        skipped += 1
-        continue
-      }
-
-      const vtt = await fetchTranscriptVtt(deps, transcriptAuth.token, resolved.id, newest.id)
-      if (!vtt) continue
-      const entries = parseTeamsVtt(vtt)
-      if (entries.length === 0) continue
-
-      const now = deps.now()
-      const startedAt = parseUtcMs(ev.start?.dateTime, newest.createdDateTime ? Date.parse(newest.createdDateTime) : now)
-      const endedAt = parseUtcMs(ev.end?.dateTime, startedAt)
-      const lastCueSec = entries[entries.length - 1]?.tSec ?? 0
-      const durationMs = Math.max(0, endedAt > startedAt ? endedAt - startedAt : Math.round(lastCueSec * 1000))
-      const baseSec = Math.floor(startedAt / 1000)
-
-      const lines: TranscriptLine[] = entries.map((entry) => {
-        const isSelf = isCurrentUserSpeaker(entry.name, identity)
-        return {
-          speaker: isSelf ? 'you' : 'them',
-          text: entry.text,
-          t: Math.floor(baseSec + entry.tSec),
-          ...(entry.name ? { name: entry.name, nameState: 'confirmed' as const } : {})
+      try {
+        const listed = await listMeetingTranscripts(request, joinUrl)
+        if (typeof listed === 'string') {
+          problems[listed] += 1
+          if (listed === 'busy') break
+          continue
         }
-      })
+        const matched = matchTranscripts(occurrences, listed.transcripts)
+        for (const [index, occurrence] of occurrences.entries()) {
+          const transcripts = matched[index]!
+          if (transcripts.length === 0) continue
+          const keys = transcripts.map((t) => hashKey(listed.meetingId, t.id))
+          if (keys.some((key) => syncedSet.has(key))) {
+            skipped += 1
+            continue
+          }
+          const cues = await readCues(request, listed.meetingId, transcripts, occurrence)
+          if (typeof cues === 'string') {
+            problems[cues] += 1
+            break
+          }
+          if (cues.length === 0) continue
 
-      const title = (ev.subject || '').trim() || 'Teams meeting'
-      const savedPath = await deps.saveMeeting(settings, {
-        title,
-        mode: 'general',
-        startedAt,
-        durationMs,
-        lines,
-        recap: ''
-      })
-      deps.enqueueIngest(savedPath)
+          const startedAt = Math.min(...transcripts.map((t) => cueAnchorMs(t, occurrence)))
+          const lastCueMs = Math.round(cues[cues.length - 1]!.tSec * 1000) - startedAt
+          const lines: TranscriptLine[] = cues.map((cue) => ({
+            speaker: isCurrentUserSpeaker(cue.name, identity) ? 'you' : 'them',
+            text: cue.text,
+            t: Math.round(cue.tSec * 1000),
+            ...(cue.name ? { name: cue.name, nameState: 'confirmed' as const } : {})
+          }))
 
-      syncedSet.add(key)
-      syncedRows.push({ id: key, at: now })
-      dirty = true
-      importedMeetings.push({ title, file: basename(savedPath), startedAt })
+          const title = (occurrence.subject || '').trim() || 'Teams meeting'
+          const savedPath = await deps.saveMeeting(settings, {
+            title,
+            mode: 'general',
+            startedAt,
+            durationMs: Math.max(occurrence.endMs - occurrence.startMs, lastCueMs),
+            lines,
+            recap: ''
+          })
+          deps.enqueueIngest(savedPath)
+
+          for (const key of keys) {
+            syncedSet.add(key)
+            syncedRows.push({ id: key, at: deps.now() })
+          }
+          dirty = true
+          importedMeetings.push({ title, file: basename(savedPath), startedAt })
+        }
+      } catch (error) {
+        // One meeting that times out or cannot be saved must not lose the others already pulled.
+        problems.failed += 1
+        deps.log(`[teams-transcript-sync] meeting failed: ${error instanceof Error ? error.message : String(error)}`)
+      }
+      if (problems.busy) break
     }
 
     if (dirty) {
       await saveSynced(storeDir, syncedRows)
     }
 
-    if (forbiddenSeen && importedMeetings.length === 0) {
+    if (checked > 0 && problems['no-access'] === checked && importedMeetings.length === 0) {
       return {
         ok: false,
         imported: 0,
@@ -401,9 +429,12 @@ export async function pullTeamsTranscripts(
       }
     }
 
-    deps.log(
-      `[teams-transcript-sync] checked=${checked} imported=${importedMeetings.length} skipped=${skipped}`
-    )
+    const notice = problemNotice(problems)
+    if ((problems.busy || problems.failed) && importedMeetings.length === 0 && skipped === 0) {
+      return { ok: false, imported: 0, skipped, checked, error: notice }
+    }
+
+    deps.log(`[teams-transcript-sync] checked=${checked} imported=${importedMeetings.length} skipped=${skipped}`)
     auditLog('teams.transcripts.pulled', {
       checked,
       imported: importedMeetings.length,
@@ -415,7 +446,8 @@ export async function pullTeamsTranscripts(
       imported: importedMeetings.length,
       skipped,
       checked,
-      meetings: importedMeetings
+      meetings: importedMeetings,
+      ...(notice ? { error: notice } : {})
     }
   } catch (error) {
     deps.log(`[teams-transcript-sync] failed: ${error instanceof Error ? error.message : String(error)}`)

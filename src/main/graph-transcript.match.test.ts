@@ -44,9 +44,7 @@ describe('fetchTeamsTranscriptForMeeting: the meeting that was recorded', () => 
     stubGraph([event('weekly', '10:00', '10:30')], {
       weekly: [{ id: 'tr-last-week', createdDateTime: '2026-11-30T10:00:00Z' }]
     })
-    await expect(
-      fetchTeamsTranscriptForMeeting({ startedAt: at('10:00'), endedAt: at('10:30') })
-    ).resolves.toBeNull()
+    await expect(fetchTeamsTranscriptForMeeting({ startedAt: at('10:00'), endedAt: at('10:30') })).resolves.toBeNull()
   })
 
   it('times cues from the start of the transcription, not from when Métis was started', async () => {
