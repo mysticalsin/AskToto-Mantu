@@ -4,6 +4,7 @@ import { defineConfig, type UserConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { transformSync } from 'esbuild'
+import { parseAst } from 'vite'
 import { rendererInputs } from './scripts/design/renderer-inputs'
 import {
   ELECTRON_VITE_5_RUN_AS_NODE,
@@ -115,6 +116,24 @@ function unboundValueNames(code: string, names: string[]): string[] {
   return names.filter((name) => new RegExp(`__metisUnbound__${name}\\b`).test(js))
 }
 
+/** The SDKs that must not load at start, and a cheap pre-test for a source file that names one. */
+const HEAVY_SDK = /^(openai|@anthropic-ai\/sdk|@dust-tt\/client)(\/|$)|^@modelcontextprotocol\//
+const NAMES_HEAVY_SDK = /openai|@anthropic-ai\/sdk|@dust-tt\/client|@modelcontextprotocol\//
+const LAZY_SDK_HELP = 'see LAZY_SDK_IMPORTS in electron.vite.config.ts'
+
+/**
+ * The heavy SDKs a module still imports or re-exports as values, which would load them at start. esbuild
+ * drops type-only imports first, so every `import` and `export ... from` left in its output is a real one.
+ */
+function eagerSdkImports(code: string, id: string): string[] {
+  if (!NAMES_HEAVY_SDK.test(code)) return []
+  const js = transformSync(code, { loader: id.endsWith('x') ? 'tsx' : 'ts' }).code
+  return parseAst(js).body.flatMap((node) => {
+    const from = 'source' in node ? node.source?.value : undefined
+    return typeof from === 'string' && HEAVY_SDK.test(from) ? [from] : []
+  })
+}
+
 /**
  * Defer heavy main-process SDK requires until first use in production bundles.
  *
@@ -132,13 +151,18 @@ function lazyHeavyMainSdks(): { name: string; apply: 'build'; enforce: 'pre'; tr
     enforce: 'pre',
     transform(code: string, id: string): string | null {
       const path = id.replace(/\\/g, '/')
-      const file = Object.keys(LAZY_SDK_IMPORTS).find((suffix) => path.endsWith(suffix))
-      if (!file) return null
-      const imports = LAZY_SDK_IMPORTS[file]
+      const inMain = path.lastIndexOf('/src/main/')
+      if (inMain < 0 || !/\.[cm]?[jt]sx?$/.test(path)) return null
+      const file = path.slice(inMain)
+      const imports = LAZY_SDK_IMPORTS[file] ?? []
       let out = code
       for (const { line, replacement } of imports) {
-        if (!out.includes(line)) throw new Error(`lazy SDK rewrite: ${file} no longer has the line "${line}"`)
-        out = out.replace(line, replacement)
+        // Anchored to the start of a line, so a comment quoting the import cannot take the replacement.
+        const at = new RegExp(`^${line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'm')
+        if (!at.test(out)) {
+          throw new Error(`lazy SDK rewrite: ${file} no longer has the line "${line}"; update its entry, ${LAZY_SDK_HELP}`)
+        }
+        out = out.replace(at, () => replacement)
       }
       const values = imports.flatMap((sdk) => Object.entries(sdk.values))
       for (const [name, load] of values) {
@@ -148,11 +172,19 @@ function lazyHeavyMainSdks(): { name: string; apply: 'build'; enforce: 'pre'; tr
           .replace(new RegExp(`'mock' in ${name}\\b`, 'g'), `'mock' in ${load}`)
           .replace(new RegExp(`(?<![.\\w])${name}\\(`, 'g'), `${load}(`)
       }
-      const left = unboundValueNames(out, values.map(([name]) => name))
+      const left = values.length ? unboundValueNames(out, values.map(([name]) => name)) : []
       if (left.length) {
-        throw new Error(`lazy SDK rewrite: ${file} still uses ${left.join(', ')} as a value; teach the rewrite this use`)
+        throw new Error(
+          `lazy SDK rewrite: ${file} still uses ${left.join(', ')} as a value, ${LAZY_SDK_HELP}. Handled forms are \`new X(\`, \`instanceof X\`, \`'mock' in X\` and \`X(\`: use one, or teach the rewrite this one`
+        )
       }
-      return out
+      const eager = eagerSdkImports(out, path)
+      if (eager.length) {
+        throw new Error(
+          `lazy SDK rewrite: ${file} imports ${eager.join(', ')} as a value, which loads it at start. Use \`import type\`, or add the exact import line, ${LAZY_SDK_HELP}`
+        )
+      }
+      return imports.length ? out : null
     }
   }
 }
