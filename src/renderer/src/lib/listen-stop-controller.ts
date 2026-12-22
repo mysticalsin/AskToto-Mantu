@@ -2,6 +2,7 @@
 import type { CloudSpeechController } from './cloud-speech-controller'
 import type { CaptureDegraded, CaptureHealth } from './listen-capture-state'
 import {
+  FINISHING_MSG,
   missingSpeechMessage,
   settleStopCallbacks,
   stopBannerError,
@@ -22,6 +23,7 @@ import type { RecognizerStatus } from './listen-recognizer-status'
 import { unheldLength } from './listen-queue-policy'
 import { admittedOverflowCount, BEHIND_MSG, missingSpeechSamples, releaseAdmittedQueue } from './listen-admitted-queue'
 import { parakeetWarming } from './listen-parakeet-window'
+import { loadModelForStop } from './listen-stop-model-load'
 import {
   beginListenPauseEffects,
   createListenPauseController,
@@ -29,6 +31,8 @@ import {
   type ListenPauseController
 } from './listen-pause-effects'
 const STOP_FLUSH_ACK_TIMEOUT_MS = 4000
+// A slow first load is waited for. This only keeps Stop finite when a load never settles.
+const STOP_MODEL_LOAD_LIMIT_MS = 600_000
 type Speaker = 'them' | 'you'
 export function createListenStopController(getHost: () => Record<string, any>) {
   const sessionRef = getHost().sessionRef
@@ -430,6 +434,28 @@ export function createListenStopController(getHost: () => Record<string, any>) {
       let leastOutstanding = outstandingWork()
       let lastProgressAt = Date.now()
       let noProgressMs = noProgressFor()
+      const drainStartedAt = Date.now()
+      // 'loading' while the model Stop asked for is on its way; then whether it arrived.
+      let model: 'none' | 'loading' | 'ready' | 'failed' = 'none'
+      const load =
+        !readyNow() && leastOutstanding > 0 && !loadFailedRef.current
+          ? loadModelForStop(engineRef.current, {
+              language: getHost().asrLanguageRef?.current ?? 'auto',
+              isOpen: () => sessionEpochRef.current === myEpoch && stopDrainRef.current === operation,
+              setReadyNow,
+              pump: () => getHost().pump?.()
+            })
+          : null
+      if (load) {
+        model = 'loading'
+        void load.then(
+          (ok) => void (model = ok ? 'ready' : 'failed'),
+          () => void (model = 'failed')
+        )
+      }
+      if (load || missingSpeechSamples(queue, queue.current, busy.current) > 30 * 16_000) {
+        setState((s) => ({ ...s, error: s.error == null || s.error === BEHIND_MSG ? FINISHING_MSG : s.error }))
+      }
       const finishTeardown = (): void => {
         // A new start() ran while we were draining — it already owns the session; do not clobber it.
         if (sessionEpochRef.current !== myEpoch || stopDrainRef.current !== operation || operation.phase !== 'draining')
@@ -467,7 +493,7 @@ export function createListenStopController(getHost: () => Record<string, any>) {
           if (ownedSession) releaseMeetingAdmission(startedAt)
           // A speech failure ends with its meeting.
           const shown = sessionRef.current.error
-          const priorError = loadFailedRef.current || shown === BEHIND_MSG ? null : shown
+          const priorError = loadFailedRef.current || shown === BEHIND_MSG || shown === FINISHING_MSG ? null : shown
           const error = stopBannerError(priorError, operation, finalizeIncomplete)
           commitSession({ type: 'STOP_DRAINED', epoch: myEpoch, error })
           if (sessionRef.current.phase === 'drained') {
@@ -510,7 +536,16 @@ export function createListenStopController(getHost: () => Record<string, any>) {
           finishTeardown()
           return
         }
-        if (engineRef.current === 'whisper' && !readyNow() && loadFailedRef.current) {
+        if (model === 'loading' && Date.now() - drainStartedAt < STOP_MODEL_LOAD_LIMIT_MS) lastProgressAt = Date.now()
+        // The start path's abort can land after the reload: the model is there, so keep decoding.
+        if (model === 'ready' && !readyNow()) {
+          setReadyNow(true)
+          getHost().pump?.()
+        }
+        const lost = model === 'failed' || (engineRef.current === 'whisper' && !readyNow() && loadFailedRef.current)
+        if (lost) {
+          operation.modelFailed =
+            missingSpeechMessage(missingSpeechSamples(queue, queue.current, busy.current)) !== null
           finishTeardown() // nothing will ever decode the queue: do not wait out the no-progress bound
           return
         }

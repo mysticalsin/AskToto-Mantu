@@ -34,6 +34,9 @@ interface AdmittedSlot {
 
 const slots = new WeakMap<object, AdmittedSlot>()
 
+/** Waiting speech past the live cap: 30 minutes of 16 kHz Float32, about 115 MB. The start is what is kept. */
+export const MAX_PARKED_SPEECH_SAMPLES = 30 * 60 * 16_000
+
 export function windowIsAdmitted(audio: Float32Array | null | undefined): boolean {
   if (!audio || audio.length === 0) return false
   let sum = 0
@@ -98,9 +101,16 @@ export function offerParkedWindow<T extends { audio: Float32Array }>(
   job: T,
   coalesce: boolean,
   cap: number,
-  offer: (queue: T[], job: T, coalesce: boolean) => void
+  offer: (queue: T[], job: T, coalesce: boolean) => void,
+  slot?: { lost: number }
 ): void {
   if (overflow.length > 0 && !windowIsAdmitted(job.audio)) return
+  const parked = overflow.reduce((sum, window) => sum + window.audio.length, 0)
+  if (overflow.length > 0 && parked + job.audio.length > MAX_PARKED_SPEECH_SAMPLES) {
+    // Refused, and counted: Stop says how much is missing.
+    if (slot && (job as { partial?: boolean }).partial !== true) slot.lost += job.audio.length
+    return
+  }
   if (overflow.length > 0) offer(overflow, job, coalesce)
   else offer(live, job, coalesce)
   if (live.length + overflow.length > cap) pruneStalePreviews(live, overflow)

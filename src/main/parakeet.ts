@@ -201,7 +201,8 @@ function armIdleTimer(generation: HostGeneration): void {
     ) {
       return
     }
-    if (parakeetHeld()) return armIdleTimer(generation)
+    // Held: stay loaded. Listen stop releases the helper, and the next request arms this timer again.
+    if (parakeetHeld()) return
     void terminateGeneration(generation, new Error('Parakeet idle timeout.')).catch((error) => {
       mainLog.warn('[parakeet] idle helper did not exit:', asError(error).message)
     })

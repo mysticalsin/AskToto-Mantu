@@ -41,16 +41,22 @@ export function missingSpeechMessage(samples: number): string | null {
   return `About ${seconds} second${seconds === 1 ? '' : 's'} of speech could not be transcribed.`
 }
 
+export const FINISHING_MSG =
+  'Finishing the transcript. This can take a minute, and your meeting will be saved when it is done.'
+export const MODEL_FAILED_STOP_MSG =
+  'The speech model could not load. Check your internet connection and free disk space, then start Listen again.'
+
 /** The banner after Stop: what was already shown, plus a line for each part of the stop that did not finish. */
 export function stopBannerError(
   shown: string | null,
-  operation: { flushIncomplete: boolean; drainIncomplete: boolean; missingSamples?: number },
+  operation: { flushIncomplete: boolean; drainIncomplete: boolean; missingSamples?: number; modelFailed?: boolean },
   finalizeIncomplete: boolean
 ): string | null {
   const warnings = [
     operation.flushIncomplete ? STOP_FLUSH_INCOMPLETE_MSG : null,
     operation.drainIncomplete ? STOP_DRAIN_INCOMPLETE_MSG : null,
     finalizeIncomplete ? CLOUD_STT_FINALIZE_INCOMPLETE_MSG : null,
+    operation.modelFailed ? MODEL_FAILED_STOP_MSG : null,
     missingSpeechMessage(operation.missingSamples ?? 0)
   ].filter((warning): warning is string => warning !== null)
   let error = shown
@@ -71,5 +77,6 @@ export interface StopDrainOperation {
   flushIncomplete: boolean
   drainIncomplete: boolean
   missingSamples?: number
+  modelFailed?: boolean
   beginDrain: () => void
 }

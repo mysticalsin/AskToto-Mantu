@@ -61,7 +61,8 @@ function session(install: () => Promise<{ ok: boolean; error?: string; state?: {
     pendingWhisperStartedAtRef: { current: undefined },
     commitSession: (action: { type: string; error?: string | null }) => {
       if (action.type === 'STOP_BEGIN') phase.current.phase = 'stopping'
-      if (action.type === 'STOP_DRAINED') phase.current = { ...phase.current, phase: 'drained', error: action.error ?? null }
+      if (action.type === 'STOP_DRAINED')
+        phase.current = { ...phase.current, phase: 'drained', error: action.error ?? null }
       return phase.current
     },
     setState: (value: unknown) => {
@@ -120,7 +121,8 @@ describe('captured speech is bounded without losing the start', () => {
     const minute = new Float32Array(16_000 * 60).fill(0.25)
     const live: Window[] = [{ speaker: 'them', audio: minute }]
     const overflow = admittedOverflow<Window>(queue)
-    for (let i = 0; i < 32; i += 1) offerParkedWindow(live, overflow, { speaker: 'them', audio: minute }, false, 1, offerWindow, slot)
+    for (let i = 0; i < 32; i += 1)
+      offerParkedWindow(live, overflow, { speaker: 'them', audio: minute }, false, 1, offerWindow, slot)
     expect(overflow.length * minute.length).toBe(MAX_PARKED_SPEECH_SAMPLES)
     expect(live).toHaveLength(1)
     expect(missingSpeechSamples(queue, live, false)).toBe(33 * minute.length)

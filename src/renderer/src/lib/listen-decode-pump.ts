@@ -601,7 +601,8 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
       { audio, speaker: sp, partial, startedAt },
       (engineRef.current === 'cloud' && !readyNow()) || speakerHeld,
       MAX_QUEUE,
-      offerWindow
+      offerWindow,
+      admitted
     )
     if (busy.current && waitingBeyondInFlight(queue, queue.current.length) && admitted.newest) {
       publishAdmittedPlaceholder(getHost().linesRef, getHost().setLines, getHost().provisionalRef, admitted.newest)

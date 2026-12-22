@@ -794,6 +794,11 @@ describe('Parakeet utilityProcess client', () => {
     expect(child.kill).not.toHaveBeenCalled()
 
     recording = false
+    const second = api.parakeetTranscribe(speechChunk(16))
+    await vi.waitFor(() => expect(child.postMessage).toHaveBeenCalledTimes(2))
+    const next = child.postMessage.mock.calls[1]![0] as { id: string }
+    child.emit('message', { type: 'result', id: next.id, text: 'two' })
+    await expect(second).resolves.toBe('two')
     await vi.advanceTimersByTimeAsync(90_001)
     expect(child.kill).toHaveBeenCalledTimes(1)
     child.emit('exit', 0)
