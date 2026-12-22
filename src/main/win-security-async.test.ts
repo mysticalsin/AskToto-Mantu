@@ -261,6 +261,21 @@ describe('an older ACL verdict: served at once, refreshed in the background', ()
     expect(calls.sync).toBe(2)
   })
 
+  it('pays one synchronous probe in ten minutes of steady reads when the probe always fails', async () => {
+    resetAclMemoForTests()
+    calls.sync = 0
+    calls.hold = false
+    calls.syncReply = ''
+    calls.reply = { err: new Error('timed out') }
+    for (let ms = 0; ms <= 600_000; ms += 6_000) {
+      at(ms)
+      expect(read()).toBe(false)
+      await settleAclRefreshForTests()
+    }
+    expect(calls.sync).toBe(1)
+    expect(calls.async).toHaveLength(10) // one background attempt per refresh period
+  })
+
   it('never turns untrusted into trusted from the background: the next read decides', async () => {
     resetAclMemoForTests()
     calls.syncReply = userWritable
