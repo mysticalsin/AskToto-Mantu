@@ -21,17 +21,9 @@ export type UpdateEvent =
   | { type: 'helpers'; ok: boolean; helpers: UpdateLifecycleState['helpers']; rollbackUrl?: string }
 
 const CHECKABLE = new Set(['idle', 'current', 'error', 'verify-failed', 'install-failed', 'unknown-version'])
-// 'post-verify' is offerable so that a helper check that hangs cannot shut the app out of the release that fixes it.
-const OFFERABLE = new Set([
-  'idle',
-  'checking',
-  'current',
-  'error',
-  'available',
-  'available-deferred',
-  'verify-failed',
-  'post-verify'
-])
+// 'post-verify' is in neither set: the boot check still owns the receipt. That check has a time limit
+// (boot-reconcile.ts), and its failure ends in 'helpers-quarantined', which takes a newer version.
+const OFFERABLE = new Set(['idle', 'checking', 'current', 'error', 'available', 'available-deferred', 'verify-failed'])
 const DOWNLOADABLE = new Set([
   'idle',
   'checking',
@@ -39,8 +31,7 @@ const DOWNLOADABLE = new Set([
   'available-deferred',
   'error',
   'verify-failed',
-  'current',
-  'post-verify'
+  'current'
 ])
 // The boot receipt can be read slower than the first check is willing to wait (updater.ts).
 const BOOTABLE = new Set(['idle', 'checking', 'error'])

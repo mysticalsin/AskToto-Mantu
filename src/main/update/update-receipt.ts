@@ -36,6 +36,29 @@ export async function writeInstallReceipt(userDataDir: string, receipt: InstallR
   await atomicSavedWrite(join(userDataDir, RECEIPT_FILE), Buffer.from(JSON.stringify(receipt)))
 }
 
+const FAILED_FILE = 'update-failed-version.json'
+const FailedSchema = z.object({ version: VERSION }).strict()
+
+/** The version whose helper check failed here. Kept apart from the receipt, which the rollback install consumes. */
+export async function readFailedVersion(userDataDir: string): Promise<string | null> {
+  try {
+    const parsed = FailedSchema.safeParse(JSON.parse(await readFile(join(userDataDir, FAILED_FILE), 'utf8')))
+    return parsed.success ? parsed.data.version : null
+  } catch {
+    return null
+  }
+}
+
+/** `null` forgets it. */
+export async function writeFailedVersion(userDataDir: string, version: string | null): Promise<void> {
+  const file = join(userDataDir, FAILED_FILE)
+  if (version) await atomicSavedWrite(file, Buffer.from(JSON.stringify({ version })))
+  else
+    await unlink(file).catch(() => {
+      /* already gone */
+    })
+}
+
 export async function clearInstallReceipt(userDataDir: string): Promise<void> {
   await unlink(join(userDataDir, RECEIPT_FILE)).catch(() => {
     /* already gone */

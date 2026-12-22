@@ -79,3 +79,5 @@ export type UpdateInstallResult =
 
 export const UPDATE_DEFERRED_COPY = 'Installs after your meeting or task ends. Nothing is closed now.'
 export const UPDATE_QUARANTINE_COPY = 'Helper check failed after update'
+/** Said instead of a reinstall link where the company manages versions: its deployment would undo the reinstall. */
+export const UPDATE_ASK_IT_COPY = 'Ask your IT team for the previous version.'

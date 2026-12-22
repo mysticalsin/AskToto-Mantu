@@ -34,8 +34,12 @@ copy is reported as not installed, so Intune installs over it; the same or a new
 
 A silent install closes a running Métis, and it may be in a meeting. While Métis runs for the signed-in user,
 `Install.ps1` therefore changes nothing and returns `1618`, which must stay mapped to **Retry** on the app's Program tab
-(the default). After 3 days of this for one version, the next attempt installs anyway and closes the app: a laptop where
-Métis is always open is still upgraded. The first such day is remembered in `%LOCALAPPDATA%\Metis-Setup-<version>.waiting`.
+(the default).
+
+**After three days of this for one version, the next attempt installs anyway. It closes Métis, also during a meeting, and
+does not start it again**: the user has to open it. That is how a laptop where Métis is always open still gets upgraded.
+The start of the wait is remembered in `%LOCALAPPDATA%\Metis-Setup-<version>.waiting`; an install attempt or an uninstall
+removes it, so a failed install waits three days again.
 
 ## Rolling back
 
@@ -48,8 +52,9 @@ same two files as any upgrade.
   one was deployed. This Intune package does not replace an MSI install, it adds a per-user copy beside an older one.
 - **PCs with neither** also pick up the higher version from the public feed, if it is published there.
 
-One PC on which the helper check failed after an update offers a reinstall link to the previous version in
-Settings → About. On a managed PC, fix it by deploying a higher version instead.
+A PC on which the helper check failed after an update does not take that version again. An unmanaged PC offers a
+reinstall link to the previous version in Settings → About. A PC under the policy or with the MSI says "Ask your IT team
+for the previous version." instead, because the next deployment would undo a manual reinstall: deploy a higher version.
 
 ## Turning self-update off (managed fleets)
 
@@ -91,16 +96,21 @@ function Protect-Path([string]$path, [string[]]$grants) {
   if ($LASTEXITCODE -ne 0) { Stop-Policy "icacls /grant failed on $path" }
 }
 
-if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
-Assert-Ours $dir
-# The folder is locked before the file is looked at or written, so nobody can swap it in between.
-Protect-Path $dir @('*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-32-545:(OI)(CI)RX')
-if (Test-Path -LiteralPath $file) {
+function Assert-NoOtherPolicy {
+  if (-not (Test-Path -LiteralPath $file)) { return }
   Assert-Ours $file
   if ("$(Get-Content -LiteralPath $file -Raw)".Trim() -ne $policy) {
     Stop-Policy "$file already holds another policy. Add disableAutoUpdate to it by hand."
   }
 }
+
+if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
+Assert-Ours $dir
+# Read only: with another policy there, the permissions are left as IT set them.
+Assert-NoOtherPolicy
+# Then the folder is locked, and the file looked at again, so nobody can swap it before it is written.
+Protect-Path $dir @('*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-32-545:(OI)(CI)RX')
+Assert-NoOtherPolicy
 Set-Content -LiteralPath $file -Value $policy -Encoding ASCII
 Protect-Path $file @('*S-1-5-18:F', '*S-1-5-32-544:F', '*S-1-5-32-545:R')
 

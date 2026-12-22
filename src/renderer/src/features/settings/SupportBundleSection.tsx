@@ -2,10 +2,15 @@ import { useCallback, useEffect, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import type { DiagnosticsPreviewResult } from '@shared/export-types'
 import type { DiagnosticsExportResult, UpdateCheckResult } from '@shared/ipc'
-import { UPDATE_DEFERRED_COPY, UPDATE_QUARANTINE_COPY, type UpdateLifecycleState } from '@shared/update-lifecycle'
+import {
+  UPDATE_ASK_IT_COPY,
+  UPDATE_DEFERRED_COPY,
+  UPDATE_QUARANTINE_COPY,
+  type UpdateLifecycleState
+} from '@shared/update-lifecycle'
 import { ExportReceiptNotice } from '../export/ExportReceiptNotice'
 import { EXPORT_FAILED, PREVIEW_FAILED, diagnosticsFailure, exportResult, previewResult } from './diagnostics-result'
-import { followLifecycle, updateRowView } from './update-row-view'
+import { followLifecycle, rollbackAdvice, updateRowView } from './update-row-view'
 import { TextButton } from '../../components/ui'
 import { Section } from '../../ui/Section'
 import { AgentStatus } from '../../components/AgentStatus'
@@ -234,12 +239,16 @@ export function UpdatesSection(): JSX.Element {
           <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">{UPDATE_DEFERRED_COPY}</span>
         )}
 
-        {lifecycle.phase === 'helpers-quarantined' && lifecycle.rollbackUrl && (
+        {rollbackAdvice(lifecycle) !== 'none' && (
           <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
             {UPDATE_QUARANTINE_COPY}.{' '}
-            <a href={lifecycle.rollbackUrl} target="_blank" rel="noopener noreferrer" className="underline">
-              Reinstall {lifecycle.fromVersion}
-            </a>
+            {rollbackAdvice(lifecycle) === 'link' ? (
+              <a href={lifecycle.rollbackUrl} target="_blank" rel="noopener noreferrer" className="underline">
+                Reinstall {lifecycle.fromVersion}
+              </a>
+            ) : (
+              UPDATE_ASK_IT_COPY
+            )}
           </span>
         )}
 

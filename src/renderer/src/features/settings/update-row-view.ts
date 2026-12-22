@@ -45,6 +45,12 @@ export function updateRowView(
   return { primary: 'none', version, link: 'none', upToDate: result?.ok === true }
 }
 
+/** What a quarantined install is told: main sends no link where the company manages versions. */
+export function rollbackAdvice(lifecycle: UpdateLifecycleState): 'none' | 'link' | 'ask-it' {
+  if (lifecycle.phase !== 'helpers-quarantined') return 'none'
+  return lifecycle.rollbackUrl ? 'link' : 'ask-it'
+}
+
 /** The two ways the renderer hears about the lifecycle: a one-off snapshot and main's pushes. */
 export interface LifecycleSource {
   getUpdateState(): Promise<UpdateLifecycleState>

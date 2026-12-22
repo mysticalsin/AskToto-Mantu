@@ -1,9 +1,15 @@
-import type { HelperVerdict } from '@shared/update-lifecycle'
+import { UPDATE_ASK_IT_COPY, type HelperVerdict, type UpdateLifecycleState } from '@shared/update-lifecycle'
 import { scheduleTimeout } from '../infra/scheduler/timers'
 import { showQuietNotification } from '../quiet-output'
 import { setHelperTrust } from './helper-quarantine'
 import { reconcileBootReceipt, type InstallReceipt, type UpdateEvent } from './update-lifecycle'
-import { clearInstallReceipt, readInstallReceipt, writeInstallReceipt } from './update-receipt'
+import {
+  clearInstallReceipt,
+  readFailedVersion,
+  readInstallReceipt,
+  writeFailedVersion,
+  writeInstallReceipt
+} from './update-receipt'
 
 /** The guided-reinstall link for the previous version (G86 rollback): a tag page on the public release feed. */
 const RELEASES_TAG_BASE = 'https://github.com/mysticalsin/Metis-Releases/releases/tag/'
@@ -17,8 +23,25 @@ export interface ReconcileDeps {
 /** The version a quarantined install rolls back to; every receipt written meanwhile has to remember it. */
 let quarantinedFrom: string | undefined
 
+/** The version whose helper check failed here: not offered or downloaded again. A higher one is. */
+let failedVersion: string | null = null
+export const isFailedVersion = (version: unknown): boolean => failedVersion !== null && version === failedVersion
+
+/** The quarantined state, so a newer download that fails puts its rollback link back. */
+let quarantineState: UpdateLifecycleState | null = null
+
+export function keepQuarantine(next: UpdateLifecycleState): UpdateLifecycleState {
+  if (next.phase === 'helpers-quarantined') {
+    const { deferred: _deferred, ...state } = next
+    quarantineState = state
+  }
+  return quarantineState && (next.phase === 'error' || next.phase === 'verify-failed') ? quarantineState : next
+}
+
 export function resetQuarantineForTests(): void {
   quarantinedFrom = undefined
+  failedVersion = null
+  quarantineState = null
 }
 
 export const newReceipt = (from: string, to: string, started: boolean): InstallReceipt => ({
@@ -40,15 +63,48 @@ export async function dropInstallReceipt(dir: string, from: string, to: string):
 
 const BOOT_WAIT_MS = 30_000
 
-/** Settles with the boot check, or after 30 s: a disk read that hangs must not stop update checks. */
-export function bootGate(run: Promise<unknown>): Promise<void> {
-  return new Promise<void>((resolve) => {
+/**
+ * Starts the boot check. `gate` settles with it, or after 30 s if the receipt has still not been read: a disk read
+ * that hangs must not stop update checks. Once it is read, the helper check has its own limit.
+ */
+export function startBootReconcile(
+  deps: ReconcileDeps,
+  dispatch: (event: UpdateEvent) => void,
+  isManaged: () => boolean
+): { run: Promise<void>; gate: Promise<void> } {
+  let receiptRead = (): void => {}
+  const read = new Promise<void>((resolve) => (receiptRead = resolve))
+  const run = runBootReconcile(deps, dispatch, isManaged, receiptRead)
+  const gate = new Promise<void>((resolve) => {
     const cancel = scheduleTimeout(resolve, BOOT_WAIT_MS)
+    void read.then(cancel)
     const done = (): void => {
       cancel()
       resolve()
     }
     void run.then(done, done)
+  })
+  return { run, gate }
+}
+
+const REVERIFY_LIMIT_MS = 60_000
+
+/** A helper check that does not end in time has not passed, and stays failed however it ends later. */
+function reverifyInTime(deps: ReconcileDeps): Promise<HelperVerdict[]> {
+  return new Promise((resolve, reject) => {
+    let late = false
+    const cancel = scheduleTimeout(() => {
+      late = true
+      resolve([{ id: 'reverify', result: 'fail', reason: 'timeout' }])
+    }, REVERIFY_LIMIT_MS)
+    void deps
+      .reverify()
+      .then(resolve, reject)
+      .finally(() => {
+        // The check sets helper trust itself when it ends; past the limit that must not release the helpers.
+        if (late) setHelperTrust('quarantined')
+        else cancel()
+      })
   })
 }
 
@@ -74,12 +130,19 @@ function tellNotInstalled(receipt: InstallReceipt): void {
  * Boot after an install. A receipt whose "from" is the running version means the installer did not replace the
  * app (the prior app is intact). "to" means it did: re-verify native helpers, and quarantine them on any failure.
  */
-export async function runBootReconcile(deps: ReconcileDeps, dispatch: (event: UpdateEvent) => void): Promise<void> {
+async function runBootReconcile(
+  deps: ReconcileDeps,
+  dispatch: (event: UpdateEvent) => void,
+  isManaged: () => boolean,
+  receiptRead: () => void
+): Promise<void> {
   const dir = deps.userDataDir()
   // Synchronous, before the first await: helpers are held back until the receipt says whether an update just
   // installed. Released again below the moment we know nothing needs re-checking.
   setHelperTrust('pending')
+  failedVersion = await readFailedVersion(dir)
   let receipt = await readInstallReceipt(dir)
+  receiptRead()
   // A fix staged over a quarantined version that never installed: that version still has to pass its check.
   if (receipt?.quarantinedFrom && receipt.fromVersion === deps.currentVersion) {
     tellNotInstalled(receipt)
@@ -97,22 +160,31 @@ export async function runBootReconcile(deps: ReconcileDeps, dispatch: (event: Up
     }
     return
   }
-  dispatch({ type: 'boot', outcome, fromVersion: receipt.fromVersion, toVersion: receipt.toVersion })
+  // The rollback link's label and target: the last version that passed, not one that was itself quarantined.
+  const rollbackTo = receipt.quarantinedFrom ?? receipt.fromVersion
+  dispatch({ type: 'boot', outcome, fromVersion: rollbackTo, toVersion: receipt.toVersion })
   let helpers: HelperVerdict[]
   try {
-    helpers = await deps.reverify()
+    helpers = await reverifyInTime(deps)
   } catch {
     helpers = [{ id: 'reverify', result: 'fail', reason: 'error' }]
   }
   const ok = !helpers.some((h) => h.result === 'fail')
   setHelperTrust(ok ? 'trusted' : 'quarantined')
   if (ok) {
+    if (failedVersion === deps.currentVersion) {
+      failedVersion = null
+      await writeFailedVersion(dir, null)
+    }
     dispatch({ type: 'helpers', ok, helpers })
     await clearInstallReceipt(dir)
     return
   }
-  const rollbackTo = receipt.quarantinedFrom ?? receipt.fromVersion
   quarantinedFrom = rollbackTo
+  failedVersion = deps.currentVersion
+  await writeFailedVersion(dir, failedVersion).catch(() => {
+    /* still refused for as long as this process runs */
+  })
   // Kept, so the next boot checks again. Unmarked as started: going back with the link is not a failed update.
   // Written before the state lets a new download in, so it cannot overwrite that download's receipt.
   await writeInstallReceipt(dir, {
@@ -124,9 +196,12 @@ export async function runBootReconcile(deps: ReconcileDeps, dispatch: (event: Up
   }).catch(() => {
     /* the receipt on disk still names both versions */
   })
-  dispatch({ type: 'helpers', ok, helpers, rollbackUrl: `${RELEASES_TAG_BASE}v${rollbackTo}` })
+  // Company-managed installs get no link: what it installs would be undone by the next deployment.
+  const managed = isManaged()
+  const rollbackUrl = managed ? undefined : `${RELEASES_TAG_BASE}v${rollbackTo}`
+  dispatch({ type: 'helpers', ok, helpers, ...(rollbackUrl ? { rollbackUrl } : {}) })
   notify(
     'Métis needs a closer look',
-    'Helper check failed after update. Open Settings to reinstall the previous version.'
+    `Helper check failed after update. ${managed ? UPDATE_ASK_IT_COPY : 'Open Settings to reinstall the previous version.'}`
   )
 }

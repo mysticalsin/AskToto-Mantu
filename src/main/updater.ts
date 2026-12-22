@@ -4,11 +4,12 @@ import { join } from 'node:path'
 import type { UpdateBusyReason, UpdateInstallResult, UpdateLifecycleState } from '@shared/update-lifecycle'
 import { startInterval } from './infra/scheduler/timers'
 import {
-  bootGate,
   dropInstallReceipt,
+  isFailedVersion,
+  keepQuarantine,
   newReceipt,
   resetQuarantineForTests,
-  runBootReconcile,
+  startBootReconcile,
   type ReconcileDeps
 } from './update/boot-reconcile'
 import { setHelperTrust } from './update/helper-quarantine'
@@ -125,6 +126,7 @@ const BLOCKED_MESSAGE: Record<BlockedUpdateChannel, string> = {
 }
 
 const ORG_FEED_MESSAGE = "Updates come from your organisation's update server."
+const FAILED_VERSION_MESSAGE = 'The newest version failed its check on this computer. A later one will be offered.'
 
 // ── Manual "Check for updates" (Settings → About) ────────────────────────────────────────────────
 // electron-updater's silent flow above covers signed builds; this explicit check exists so EVERY build
@@ -257,6 +259,7 @@ export async function checkForUpdateNow(): Promise<UpdateCheckResult> {
     }
     const payload = await resp.json()
     const parsed = parseLatestRelease(payload, current)
+    if (parsed.ok && isFailedVersion(parsed.latest)) return { ok: false, current, error: FAILED_VERSION_MESSAGE }
     if (parsed.ok && parsed.available && parsed.latest) {
       const rawBody = (payload as { body?: unknown } | null)?.body
       const notes = typeof rawBody === 'string' ? rawBody.trim() || undefined : undefined
@@ -350,7 +353,7 @@ export function onUpdateState(listener: (state: UpdateLifecycleState) => void): 
 }
 
 function dispatch(event: UpdateEvent): void {
-  const next = transition(lifecycle, event)
+  const next = keepQuarantine(transition(lifecycle, event))
   if (next === lifecycle) return
   lifecycle = next
   log.info('[updater] phase', next.phase) // phase names only
@@ -449,8 +452,8 @@ export type { ReconcileDeps }
 let bootReconcile: Promise<void> | null = null
 
 export function reconcileAfterUpdate(deps: ReconcileDeps): Promise<void> {
-  const run = runBootReconcile(deps, dispatch)
-  const gate: Promise<void> = bootGate(run).then(() => {
+  const { run, gate: settled } = startBootReconcile(deps, dispatch, () => blockedUpdateChannel() === 'policy')
+  const gate: Promise<void> = settled.then(() => {
     if (bootReconcile === gate) bootReconcile = null
   })
   bootReconcile = gate
@@ -508,6 +511,10 @@ export async function startUpdateDownload(): Promise<UpdateDownloadStart> {
   if (['verifying', 'ready', 'install-deferred', 'installing'].includes(lifecycle.phase)) {
     return { started: false, reason: 'The update is already downloaded. Choose Install and relaunch.' }
   }
+  // electron-updater would download anyway, and the boot check could then overwrite the new install receipt.
+  if (lifecycle.phase === 'post-verify') {
+    return { started: false, reason: 'Métis is still checking the last update. Try again in a minute.' }
+  }
   explicitDownloadRequested = true
   try {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -519,7 +526,10 @@ export async function startUpdateDownload(): Promise<UpdateDownloadStart> {
     const checked = (await autoUpdater.checkForUpdates()) as {
       downloadPromise?: Promise<unknown> | null
       isUpdateAvailable?: boolean
+      updateInfo?: { version?: string }
     } | null
+    // An org feed skips the public check above, so the failed version is refused here too.
+    if (isFailedVersion(checked?.updateInfo?.version)) return { started: false, reason: FAILED_VERSION_MESSAGE }
     const downloadPromise = checked?.downloadPromise ?? (checked?.isUpdateAvailable ? beginDownload(autoUpdater) : null)
     if (!downloadPromise) return { started: false, reason: 'No update is available to download right now.' }
     dispatch({ type: 'download-start' })
@@ -703,7 +713,7 @@ export function initAutoUpdate(getWin: () => BrowserWindow | null, deps?: Partia
       'update-available',
       (i: { version?: string; releaseNotes?: string | Array<{ note?: string | null }> | null }) => {
         log.info('[updater] update-available', i?.version)
-        if (typeof i?.version !== 'string' || !i.version) return
+        if (typeof i?.version !== 'string' || !i.version || isFailedVersion(i.version)) return
         // An explicit Download works at any time; a background offer waits while capture or a task is running.
         const before = lifecycle
         dispatch({
@@ -754,9 +764,9 @@ export function initAutoUpdate(getWin: () => BrowserWindow | null, deps?: Partia
       const was = lifecycle.phase
       dispatch({ type: 'check' })
       // Only a checkable phase, a check already in flight, a deferred offer (a newer release may replace it) or a
-      // quarantined or still-verifying install (a newer release is its way out) asks the feed again; a held
-      // download, verification or ready update keeps its own version.
-      const alsoAsks = ['available-deferred', 'helpers-quarantined', 'post-verify']
+      // quarantined install (a newer release is its way out) asks the feed again; a held download, verification or
+      // ready update keeps its own version.
+      const alsoAsks = ['available-deferred', 'helpers-quarantined']
       if (lifecycle.phase !== 'checking' && !alsoAsks.includes(was)) return
       void autoUpdater
         .checkForUpdates()
