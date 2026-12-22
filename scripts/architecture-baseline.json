@@ -81,7 +81,7 @@
     "src/main/brain/agenda-memory.ts": 4,
     "src/main/brain/corrections.ts": 10,
     "src/main/brain/match-key-cache.ts": 4,
-    "src/main/brain/okf-daily-organizer.ts": 20,
+    "src/main/brain/okf-daily-organizer.ts": 4,
     "src/main/brain/okf-daily-scheduler.ts": 1,
     "src/main/brain/ontology-engine.ts": 1,
     "src/main/brain/publish.ts": 20,
