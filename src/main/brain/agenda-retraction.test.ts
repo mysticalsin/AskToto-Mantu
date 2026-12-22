@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MeetingExtractionSchema } from '@shared/brain'
+import { MeetingExtractionSchema, type BrainRead } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import {
@@ -14,6 +14,7 @@ import {
   resetAgendaMemoryCacheForTests
 } from './agenda-memory'
 import { brainDir } from './brain-root'
+import { runOkfDailyOrganize } from './okf-daily-organizer'
 import { retractMeeting } from './retract-meeting'
 import { slugify, writeMeetingExtraction } from './store'
 
@@ -114,6 +115,29 @@ describe('agenda memory follows meeting retraction', () => {
     expect(record('Zephyr Review')?.linkedMeetingFile).toBe(later)
     expect(record('Zephyr Review')?.coveredTopics).toBeUndefined()
     expect(record('Zephyr Review')?.coveredSummary).toBeUndefined()
+  })
+
+  it('is not complete while a second brain page a person added to remains', async () => {
+    const brain = {
+      index: { schema_version: 2, ingested: {}, warnings: [], revision: 1 },
+      graph: { nodes: [], edges: [] },
+      people: [],
+      accounts: [],
+      deals: [],
+      meetings: [{ source_file: A, title24: 'Zephyr Review', date: '2026-06-01', people: [], topics: [] }].map((m) => ({
+        ...m,
+        signals: [],
+        commitments: []
+      }))
+    } as unknown as BrainRead
+    await runOkfDailyOrganize({ brainDir: brainDir(s), brain, nowMs: NOW })
+    const dir = join(brainDir(s), 'Second-Brain', 'meetings')
+    const page = join(dir, readdirSync(dir).filter((n) => n !== 'index.md')[0] as string)
+    appendFileSync(page, 'my own line\n')
+
+    const receipt = await retractMeeting(s, A, { reason: 'delete' })
+    expect(receipt.complete).toBe(false)
+    expect(existsSync(page)).toBe(true)
   })
 
   it('reports an agenda memory it cannot read, like any other copy', async () => {

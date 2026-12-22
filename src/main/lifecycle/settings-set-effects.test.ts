@@ -1,10 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { dialog } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { BrainRead } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
 import { brainDir } from '../brain/brain-root'
+import { runOkfDailyOrganize } from '../brain/okf-daily-organizer'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import {
   confirmEncryptWithPublishedWikiConsent,
@@ -83,6 +85,27 @@ describe('turning publishing off', () => {
     expect(existsSync(page)).toBe(false)
     expect(existsSync(note)).toBe(true)
     expect(warned).toBe(0)
+  })
+
+  it('keeps a generated page a person has added to, and says removal is not complete', async () => {
+    const brain = {
+      index: { schema_version: 2, ingested: {}, warnings: [], revision: 1 },
+      graph: { nodes: [], edges: [] },
+      people: [],
+      accounts: [],
+      deals: [],
+      meetings: [
+        { source_file: 'zephyr.md', title24: 'Zephyr Kickoff', date: '2026-06-01', people: [], topics: [], signals: [] }
+      ].map((m) => ({ ...m, commitments: [] }))
+    } as unknown as BrainRead
+    await runOkfDailyOrganize({ brainDir: brainDir(s), brain, nowMs: Date.parse('2026-06-02T12:00:00Z') })
+    const dir = join(brainDir(s), 'Second-Brain', 'meetings')
+    const page = join(dir, readdirSync(dir).filter((n) => n !== 'index.md')[0] as string)
+    appendFileSync(page, 'my own line\n')
+
+    expect(await removePublishedCopies(s)).toEqual({ ok: false })
+    expect(existsSync(page)).toBe(true)
+    expect(warned).toBe(1)
   })
 
   it('says so when a generated file cannot be removed', async () => {
