@@ -2,7 +2,7 @@
  * Warm claude-cli: keeps one `claude` child started (streaming-JSON input) so an ask does not pay the CLI's start.
  *
  * Rules (each pinned in cli-warm.test.ts):
- *  - One child, for one model. An ask for another model, an Opus model, or one that arrives while the child is
+ *  - One child, for one model, and an ask never replaces it with a step-up model. An ask for another model, an Opus model, or one that arrives while the child is
  *    busy runs the ordinary one-shot spawn (cli.ts), unchanged.
  *  - No conversation carries over: the child resets with `/clear` after every ask and must prove the reset
  *    before it takes another (see infra/process/warm-claude.ts).
@@ -129,6 +129,8 @@ export class WarmCli {
       return null
     }
     const s = this.session
+    // A step-up question runs one-shot beside the warm base child, which stays for the next ordinary one.
+    if (model !== PROVIDERS['claude-cli'].fastModel && s?.model !== model) return null
     if (!s || s.model !== model || this.sessionGen !== this.safeGeneration() || s.phase() === 'dead') {
       this.ensure(model)
       return null

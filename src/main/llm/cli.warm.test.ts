@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const h = vi.hoisted(() => ({ tryAsk: vi.fn(), runCliStream: vi.fn(), demand: vi.fn() }))
-vi.mock('../cli', () => ({ runCliStream: h.runCliStream }))
+const h = vi.hoisted(() => ({ tryAsk: vi.fn(), runCliStream: vi.fn(), demand: vi.fn(), detectCli: vi.fn() }))
+vi.mock('../cli', () => ({ runCliStream: h.runCliStream, detectCli: h.detectCli }))
 vi.mock('../cli-warm-wiring', () => ({ warmCli: { tryAsk: h.tryAsk }, demandWarmCli: h.demand }))
 
 import { streamCli } from './cli'
@@ -50,5 +50,15 @@ describe('streamCli warm routing', () => {
     streamCli(opts('codex-cli'))
     expect(h.demand).not.toHaveBeenCalled()
     expect(h.tryAsk).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('streamCli codex step-up', () => {
+  it('reads the CLI version before asking for the step-up model, and steps down on an old one', async () => {
+    h.runCliStream.mockReturnValue({ abort: vi.fn() })
+    h.detectCli.mockResolvedValue({ ok: true, version: 'codex-cli 0.158.0' })
+    streamCli({ ...opts('codex-cli'), model: 'gpt-6.1-terra' })
+    await vi.waitFor(() => expect(h.runCliStream).toHaveBeenCalledTimes(1))
+    expect(h.runCliStream.mock.calls[0][0].model).toBe('gpt-6-luna#medium')
   })
 })

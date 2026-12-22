@@ -25,6 +25,7 @@ vi.mock('node:child_process', async () => {
 
 import { CLI_CONFIGS, clearBinCache, cmdShimSpawn, runCliStream } from './cli'
 import { cliAskIdleMs, codexModelArgs, codexStepModel } from './cli-lean'
+import { resetModelMemory } from '@shared/model-ladder'
 
 let liveStream: { abort: () => void } | undefined
 afterEach(() => {
@@ -63,6 +64,7 @@ describe('claude-cli lean spawn', () => {
   beforeEach(() => {
     Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
     clearBinCache()
+    resetModelMemory()
     h.execFileImpl.mockReset()
     h.spawnImpl.mockReset()
     fsp.mkdtemp.mockReset()
@@ -245,6 +247,7 @@ describe('codex-cli retries once with the sibling approved model when the model 
   beforeEach(() => {
     Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
     clearBinCache()
+    resetModelMemory()
     h.execFileImpl.mockReset()
     h.spawnImpl.mockReset()
     fsp.mkdtemp.mockReset()
@@ -353,6 +356,7 @@ describe('codex-cli refused model: the exact lines the CLI printed', () => {
   beforeEach(() => {
     Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
     clearBinCache()
+    resetModelMemory()
     h.execFileImpl.mockReset()
     h.spawnImpl.mockReset()
     fsp.mkdtemp.mockReset()
@@ -421,6 +425,7 @@ describe('codex-cli delivers the answer as it arrives and never loses it', () =>
   beforeEach(() => {
     Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
     clearBinCache()
+    resetModelMemory()
     h.execFileImpl.mockReset()
     h.spawnImpl.mockReset()
     fsp.mkdtemp.mockReset()

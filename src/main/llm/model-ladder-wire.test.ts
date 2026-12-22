@@ -15,10 +15,14 @@ vi.mock('@anthropic-ai/sdk', () => ({
             anthro.bodies.push(body)
             const outcome = anthro.outcomes.shift()
             return {
-              on: () => {},
+              on: (event: string, cb: (t: string) => void) => {
+                if (event === 'text' && !outcome) queueMicrotask(() => cb('ok'))
+              },
               abort: () => {},
               finalMessage: () =>
-                outcome instanceof Error ? Promise.reject(outcome) : Promise.resolve(outcome ?? { stop_reason: 'end_turn' })
+                outcome instanceof Error
+                  ? Promise.reject(outcome)
+                  : Promise.resolve(outcome ?? { stop_reason: 'end_turn' })
             }
           }
         }
@@ -108,9 +112,12 @@ describe('Claude on the wire', () => {
   })
 
   it('moves to Haiku 4.5 when the account has no Haiku 5.5, without effort, and remembers it', async () => {
-    const refused = Object.assign(new Error('404 {"error":{"type":"not_found_error","message":"model: claude-haiku-5-5"}}'), {
-      status: 404
-    })
+    const refused = Object.assign(
+      new Error('404 {"error":{"type":"not_found_error","message":"model: claude-haiku-5-5"}}'),
+      {
+        status: 404
+      }
+    )
     anthro.outcomes.push(refused)
     const got = await run(streamAnthropic, { ...claude, model: 'claude-haiku-5-5', reasoningEffort: 'low' })
     expect(got.errors).toEqual([])
@@ -159,7 +166,7 @@ describe('OpenAI-compatible on the wire', () => {
   it('drops the setting when the server refuses it', async () => {
     oa.outcomes.push({ status: 400, message: "Unsupported parameter: 'thinking'" })
     const got = await run(streamOpenAI, { providerId: 'minimax', model: 'MiniMax-M3' })
-    expect(got.done).toBe(1)
+    expect(got.errors).toEqual([])
     expect(oa.bodies[1]).not.toHaveProperty('thinking')
   })
 

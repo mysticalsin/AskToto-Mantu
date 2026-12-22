@@ -26,7 +26,7 @@ import {
 // 'deepseek-reasoner' ids as its defaults after their 2026-07-24 discontinuation date. If these tests
 // fail, read that ledger entry before "fixing" them — the ids must stay on the V4 generation.
 describe('DeepSeek V4 registry (MQA-001)', () => {
-  it('offers only current ids — the retired chat/reasoner ids are never suggested', () => {
+  it('offers only current ids: the retired chat/reasoner ids are never suggested', () => {
     // DeepSeek announced 'deepseek-chat'/'deepseek-reasoner' for discontinuation on 2026-07-24. Shipping
     // them as suggestions hands users an id that stops answering with no change on our side.
     expect(PROVIDERS.deepseek.models).toEqual(['deepseek-flash', 'deepseek-v4-pro', 'deepseek-v4-flash'])
@@ -80,7 +80,7 @@ describe('reasoningEffortFor', () => {
   })
 
   it('is undefined for a provider with no ladder settings', () => {
-    for (const id of ['dust', 'local', 'claude-cli', 'codex-cli', 'custom'] as const) {
+    for (const id of ['dust', 'local', 'claude-cli', 'gemini-cli', 'custom'] as const) {
       expect(reasoningEffortFor(id, 'base', false)).toBeUndefined()
       expect(reasoningEffortFor(id, 'deep', true)).toBeUndefined()
     }

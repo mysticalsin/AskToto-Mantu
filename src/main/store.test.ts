@@ -475,8 +475,8 @@ describe('store', () => {
     })
 
     const healed = getSettings()
-    expect(healed.providerModels.deepseek).toBe('deepseek-v4-flash')
-    expect(healed.providerModelsThinking.deepseek).toBe('deepseek-v4-flash')
+    expect(healed.providerModels.deepseek).toBe('deepseek-flash')
+    expect(healed.providerModelsThinking.deepseek).toBe('deepseek-flash')
   })
 
   it('leaves a live model id and an unrelated provider override untouched', () => {

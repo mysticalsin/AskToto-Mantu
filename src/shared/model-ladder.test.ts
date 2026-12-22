@@ -31,8 +31,22 @@ const TABLE: Row[] = [
   ['gemini', 'think', 'gemini-3.8-flash', effort('low'), 'gemini-3.6-flash', true],
   ['gemini', 'deep', 'gemini-3.8-flash', effort('medium'), 'gemini-3.6-flash', true],
   ['deepseek', 'base', 'deepseek-flash', off, 'deepseek-v4-flash', true],
-  ['deepseek', 'think', 'deepseek-flash', { thinking: { type: 'enabled' }, reasoning_effort: 'low' }, 'deepseek-v4-flash', true],
-  ['deepseek', 'deep', 'deepseek-v4-pro', { thinking: { type: 'enabled' }, reasoning_effort: 'high' }, 'deepseek-flash', false],
+  [
+    'deepseek',
+    'think',
+    'deepseek-flash',
+    { thinking: { type: 'enabled' }, reasoning_effort: 'low' },
+    'deepseek-v4-flash',
+    true
+  ],
+  [
+    'deepseek',
+    'deep',
+    'deepseek-v4-pro',
+    { thinking: { type: 'enabled' }, reasoning_effort: 'high' },
+    'deepseek-flash',
+    false
+  ],
   ['grok', 'base', 'grok-4.3', effort('none'), 'grok-4.3-latest', true],
   ['grok', 'think', 'grok-4.3', effort('medium'), 'grok-4.3-latest', true],
   ['grok', 'deep', 'grok-4.7', effort('medium'), 'grok-4.3', true],
@@ -42,9 +56,30 @@ const TABLE: Row[] = [
   ['mistral', 'base', 'mistral-small-latest', effort('none'), 'mistral-small-2603', true],
   ['mistral', 'think', 'mistral-small-latest', effort('high'), 'mistral-small-2603', true],
   ['mistral', 'deep', 'mistral-large-4-0', effort('high'), 'mistral-large-latest', true],
-  ['nvidia', 'base', 'nvidia/nemotron-3.5-lightning-30b-a3b', { chat_template_kwargs: { enable_thinking: false } }, 'qwen/qwen4-35b-a3b', false],
-  ['nvidia', 'think', 'nvidia/nemotron-3-ultra-550b-a55b', { chat_template_kwargs: { enable_thinking: false } }, 'qwen/qwen4-35b-a3b', false],
-  ['nvidia', 'deep', 'nvidia/nemotron-3-ultra-550b-a55b', { chat_template_kwargs: { enable_thinking: true } }, 'qwen/qwen4-35b-a3b', false],
+  [
+    'nvidia',
+    'base',
+    'nvidia/nemotron-3.5-lightning-30b-a3b',
+    { chat_template_kwargs: { enable_thinking: false } },
+    'qwen/qwen4-35b-a3b',
+    false
+  ],
+  [
+    'nvidia',
+    'think',
+    'nvidia/nemotron-3-ultra-550b-a55b',
+    { chat_template_kwargs: { enable_thinking: false } },
+    'qwen/qwen4-35b-a3b',
+    false
+  ],
+  [
+    'nvidia',
+    'deep',
+    'nvidia/nemotron-3-ultra-550b-a55b',
+    { chat_template_kwargs: { enable_thinking: true } },
+    'qwen/qwen4-35b-a3b',
+    false
+  ],
   ['minimax', 'base', 'MiniMax-M3', off, 'MiniMax-M3.1-Flash', true],
   ['minimax', 'think', 'MiniMax-M3', {}, 'MiniMax-M3.1-Flash', true],
   ['minimax', 'deep', 'MiniMax-M4', {}, 'MiniMax-M3', true],
@@ -183,12 +218,16 @@ describe('isModelUnavailable', () => {
 })
 
 describe('withModelFallback', () => {
-  function run(errors: (string | null)[]): { models: string[]; error: ReturnType<typeof vi.fn>; go: () => Promise<void> } {
+  function run(errors: (string | null)[]): {
+    models: string[]
+    error: ReturnType<typeof vi.fn>
+    go: () => Promise<void>
+  } {
     const models: string[] = []
     const error = vi.fn()
     const go = async (): Promise<void> => {
       withModelFallback(
-        { providerId: 'openai' as ProviderId, model: 'gpt-6-luna', handlers: { onDelta: () => {}, onError: error } },
+        { providerId: 'openai' as ProviderId, model: 'gpt-6-luna', handlers: { onDelta: vi.fn(), onError: error } },
         (o) => {
           const e = errors[models.length]
           models.push(o.model)

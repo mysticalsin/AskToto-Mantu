@@ -2,6 +2,7 @@ import { contextRecord, neutralizeDelimiters, quoteAsData } from '@shared/contex
 import type { AskStart } from '@shared/ipc'
 import type { ProviderKind, ProviderId } from '@shared/providers'
 import type { StreamCacheUsage } from '@shared/operator'
+import type { Effort } from '@shared/model-ladder'
 import { AUTO_CLARITY_DIRECTIVE, autoClarityDropCaveman } from '@shared/caveman-ask'
 
 export type { StreamCacheUsage }
@@ -54,11 +55,10 @@ export interface StreamOptions {
   idleMs?: number
   /** Provider-strategy completion ceiling. Métis Local sets a small per-task bound; cloud defaults remain unchanged. */
   maxOutputTokens?: number
-  /** OpenAI-compatible reasoning control (`reasoning_effort`). Set to 'low' by default for Kimi so
-   *  kimi-for-coding stops burning tokens on hidden reasoning, and to 'high' when the user turns Métis
-   *  thinking on (thinkingMode 'always'). Only ever set for Kimi — undefined for every other provider, so
-   *  their request bodies stay byte-identical; dropped on the same param-rejection retry as stream_options. */
-  reasoningEffort?: 'none' | 'low' | 'medium' | 'high'
+  /** How hard to think (providers.ts reasoningEffortFor, from the model ladder). Each strategy turns it into the
+   *  provider's own field and drops it where the model takes none. Dropped on the same param-rejection retry as
+   *  stream_options. */
+  reasoningEffort?: Effort
   /**
    * Dust only: force a brand-new, uncached conversation for this request. Background jobs (brain
    * ingest) must NOT join the live meeting's cached conversation — they'd contaminate the meeting's
