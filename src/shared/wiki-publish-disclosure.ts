@@ -14,11 +14,11 @@ export function wikiPublishDisclosure(encryptTranscripts = true): WikiPublishDis
   if (encryptTranscripts) {
     return {
       mode: 'encrypted',
-      copy: 'You are in encrypted mode. Publishing creates a plaintext wiki copy under your meetings folder for Dust and other agents to read, even though saved transcripts stay encrypted. Meetings marked confidential are excluded.'
+      copy: 'You are in encrypted mode. Publishing creates a plaintext wiki copy and a plaintext Second-Brain folder under your meetings folder for Dust and other agents to read, even though saved transcripts stay encrypted. Pages about people can include email addresses. Meetings marked confidential are excluded.'
     }
   }
   return {
     mode: 'plaintext',
-    copy: 'You are in plaintext mode. Publishing creates a readable wiki copy under your meetings folder for Dust and other agents to read. Meetings marked confidential are excluded.'
+    copy: 'You are in plaintext mode. Publishing creates a readable wiki copy and a readable Second-Brain folder under your meetings folder for Dust and other agents to read. Pages about people can include email addresses. Meetings marked confidential are excluded.'
   }
 }
