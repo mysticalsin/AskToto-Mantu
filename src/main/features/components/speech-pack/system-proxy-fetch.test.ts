@@ -146,3 +146,23 @@ describe('system proxy fetch for speech model downloads', () => {
     expect(net.calls).toEqual([])
   })
 })
+
+describe('a reply that cannot become a Response', () => {
+  const hung = Symbol('still pending')
+  const settle = (fetch: typeof globalThis.fetch): Promise<unknown> =>
+    Promise.race([fetch(MODEL, { redirect: 'manual' }).catch((error: unknown) => error), delay(200).then(() => hung)])
+
+  it.each([204, 304, 999])('rejects status %i at once instead of waiting for the request timeout', async (status) => {
+    const net = transport(() => ({ status, chunks: [BODY] }))
+    const outcome = await settle(createSystemProxyFetch({ request: net.request, env: {} }))
+    expect(outcome).not.toBe(hung)
+    expect(outcome instanceof Error).toBe(true)
+  })
+
+  it('rejects a redirect whose target cannot be a header', async () => {
+    const net = transport(() => ({ redirect: 'https://cdn.example.test/a\nb' }))
+    const outcome = await settle(createSystemProxyFetch({ request: net.request, env: {} }))
+    expect(outcome).not.toBe(hung)
+    expect(outcome instanceof Error).toBe(true)
+  })
+})

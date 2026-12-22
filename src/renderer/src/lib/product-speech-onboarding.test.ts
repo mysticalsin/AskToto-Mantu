@@ -2,12 +2,17 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import {
   allowsAutomaticAsrSetup,
-  engineModelAsBackup,
   LEAN_BACKUP_NOTE,
   leanCloudRow,
   leanSpeechRow,
   setupSpeechNote
 } from './product-speech-onboarding'
+import * as onboarding from './product-speech-onboarding'
+
+// Read through a cast so this file also compiles against the code these cases were written to change.
+const { engineModelAsBackup } = onboarding as unknown as {
+  engineModelAsBackup: (engine: string, tier: unknown) => Parameters<typeof leanSpeechRow>[4]
+}
 
 describe('product package onboarding speech setup', () => {
   it('keeps automatic ASR ensure in the legacy full flow only', () => {
@@ -138,5 +143,42 @@ describe('a weak PC has no Parakeet backup, so the setup row follows the engine 
     expect(engineModelAsBackup('whisper', null)).toBeUndefined()
     expect(engineModelAsBackup('whisper', tier('unavailable', { bytesTotal: 0 }))).toBeUndefined()
     expect(engineModelAsBackup('parakeet', tier('ready'))).toBeUndefined()
+  })
+})
+
+describe('the row says why the engine model cannot be had', () => {
+  const unmanaged = { brokerSpeech: { transport: 'legacy' } }
+  const cloudOnly = { ...unmanaged, enterpriseLive: { managed: true, inferenceMode: 'cloud-only' } }
+  const tier = (extra: Record<string, unknown>) => ({
+    status: 'unavailable',
+    ready: false,
+    available: false,
+    userRemoved: false,
+    bytesDone: 0,
+    bytesTotal: 100_000_000,
+    ...extra
+  })
+  const detail = (settings: object, engine: string, state: object) =>
+    leanSpeechRow(settings, null, false, 'offered', engineModelAsBackup(engine, state)).detail
+
+  it('blames the organization only under a cloud-only policy', () => {
+    expect(detail(cloudOnly, 'whisper', tier({}))).toMatch(/organization turned off/)
+    expect(detail(unmanaged, 'whisper', tier({}))).toBe('On-device speech is not supported on this computer.')
+  })
+
+  it('tells a too-small PC from one that is short of memory or disk right now', () => {
+    const cohere = (ramGB: number, cpuCores: number) => ({ cohere: tier({ eligible: false, ramGB, cpuCores }) })
+    expect(detail(unmanaged, 'cohere', cohere(4, 2))).toBe('On-device speech is not supported on this computer.')
+    expect(detail(unmanaged, 'cohere', cohere(8, 4))).toMatch(/not enough free memory or disk/)
+  })
+
+  it('says a failed download needs space or was blocked', () => {
+    const failed = (error: string) => tier({ status: 'error', available: true, error })
+    expect(detail(unmanaged, 'whisper', failed('Not enough free disk space for the Whisper model.'))).toMatch(
+      /needs more free disk space/
+    )
+    expect(
+      detail(unmanaged, 'whisper', failed('Model downloads from huggingface.co are blocked by network egress policy.'))
+    ).toBe('Your organization blocked the speech model download. Ask your administrator.')
   })
 })

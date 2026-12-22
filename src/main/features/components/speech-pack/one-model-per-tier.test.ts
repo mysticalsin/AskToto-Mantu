@@ -1,32 +1,57 @@
 import { describe, expect, it, vi } from 'vitest'
-import { preferredFreshAsrEngine } from '@shared/asr-hardware-preference'
-import { triggerPostInstallModelProvisioning } from '../../../lifecycle/post-install-models'
-import { createAutoBackup, speechBackupIsSecondModel, type BackupStatus } from './auto-backup'
+import * as autoBackup from './auto-backup'
+import { createAutoBackup, type BackupStatus } from './auto-backup'
+
+// Read through a cast so this file also compiles against the code these cases were written to change.
+const rules = autoBackup as unknown as {
+  speechBackupIsSecondModel: (settings: object, hardware: object, qaIdentity: boolean) => boolean
+  engineModelSettled: (state: object) => boolean
+}
 
 const GIB = 1024 ** 3
+const hardware = (gb: number, cores: number, freeGb = gb / 2) => ({
+  totalMemoryBytes: gb * GIB,
+  availableMemoryBytes: freeGb * GIB,
+  cpuCount: cores
+})
+/** Whisper on this PC, on-device route, no voice commands and no dictation: nothing needs Parakeet. */
+const onlyWhisper = {
+  asrEngine: 'whisper',
+  brokerSpeech: { transport: 'legacy' },
+  enterpriseLive: { managed: false, inferenceMode: 'legacy' },
+  cloudSttProvider: 'unconfigured',
+  voiceActions: { enabled: false, dictation: { enabled: false } }
+}
 
-function harness(options: { secondModel: () => boolean; ready?: boolean }) {
+function harness(options: {
+  secondModel: () => boolean
+  engineModelPending?: () => Promise<boolean>
+  nextAttemptAt?: number
+  ready?: boolean
+}) {
   const published: Array<BackupStatus | null> = []
   const timers: Array<() => void> = []
+  const delays: number[] = []
   const admit = vi.fn(async () => ({ ok: true }) as const)
   const discardPartial = vi.fn(async () => {})
-  const backup = createAutoBackup({
+  const ports = {
     componentId: 'asr.parakeet-tdt-0.6b-v3-int8',
     manifestIdentity: 'a'.repeat(64),
     bytesTotal: 100,
     store: {
       load: async () => ({
-        manifestIdentity: null,
+        manifestIdentity: 'a'.repeat(64),
         resumeScope: 'scope',
         attempts: 0,
         consecutiveTamper: 0,
         lastErrorKind: null,
-        nextAttemptAt: null,
+        nextAttemptAt: options.nextAttemptAt ?? null,
         userDisabled: false
       }),
       save: async () => {}
     } as never,
-    arm: (_ms, fn) => {
+    arm: (ms: number, fn: () => void) => {
+      delays.push(ms)
       timers.push(fn)
       return () => {
         const at = timers.indexOf(fn)
@@ -38,73 +63,106 @@ function harness(options: { secondModel: () => boolean; ready?: boolean }) {
     blockReason: () => null,
     captureActive: () => false,
     secondModel: options.secondModel,
+    engineModelPending: options.engineModelPending,
     admit,
     engineState: () => ({ status: 'not-installed' }),
     isReady: async () => options.ready === true,
     freeBytes: async () => 1e12,
     discardPartial,
     subscribe: () => () => {},
-    onStatus: (status) => published.push(status),
+    onStatus: (status: BackupStatus) => published.push(status),
     onDeferred: () => published.push(null),
     audit: () => {}
-  })
+  }
+  const backup = createAutoBackup(ports as unknown as Parameters<typeof createAutoBackup>[0])
   const fire = async (): Promise<void> => {
     for (const timer of timers.splice(0)) timer()
     await new Promise((resolve) => setTimeout(resolve, 0))
   }
-  return { backup, admit, discardPartial, published, fire }
+  return { backup, admit, discardPartial, published, delays, fire }
 }
 
-describe('one speech model per tier', () => {
-  it('asks for one model only on an ultra-low PC', async () => {
-    const engine = preferredFreshAsrEngine(4 * GIB, 2)
-    const installWhisper = vi.fn(async () => null)
-    const installCohere = vi.fn(async () => null)
-    triggerPostInstallModelProvisioning({
-      getSettings: () => ({ asrEngine: engine, localLlm: { enabled: false } }) as never,
-      getAllowedProviders: () => null,
-      installWhisper,
-      installCohere,
-      ensureLocalModel: async () => true,
-      ensureSpeakerEmbedding: async () => null,
-      ensureSpeakerSegmentation: async () => null
-    })
-    const h = harness({ secondModel: () => speechBackupIsSecondModel(engine, 4 * GIB, 2) })
-    await h.backup.start()
-    await h.fire()
-    expect(installWhisper).toHaveBeenCalledTimes(1)
-    expect(installCohere).not.toHaveBeenCalled()
-    expect(h.admit).not.toHaveBeenCalled()
-    expect(h.discardPartial).not.toHaveBeenCalled()
-    // No backup is published, so no screen offers or waits for a download that will not happen.
-    expect(h.published.at(-1)).toBeNull()
+describe('when the Parakeet backup is not downloaded at all', () => {
+  const skip = (settings: object, pc = hardware(4, 2)) => rules.speechBackupIsSecondModel(settings, pc, false)
+
+  it('skips it on a weak PC where nothing needs it', () => {
+    expect(skip(onlyWhisper)).toBe(true)
+    expect(skip({ ...onlyWhisper, asrEngine: 'cohere' }, hardware(8, 4, 4))).toBe(true)
   })
 
   it.each([
-    ['whisper', 4, 2, true],
-    ['cohere', 8, 4, true],
-    ['parakeet', 4, 2, false],
-    ['apple', 4, 2, false],
-    ['whisper', 32, 12, false]
-  ])('selected %s with %i GB and %i cores: Parakeet is a second model = %s', (engine, gb, cores, expected) => {
-    expect(speechBackupIsSecondModel(engine, gb * GIB, cores)).toBe(expected)
+    ['voice commands on by default', { voiceActions: { enabled: null, dictation: { enabled: false } } }],
+    ['dictation on', { voiceActions: { enabled: false, dictation: { enabled: true } } }],
+    ['the broker cloud route', { brokerSpeech: { transport: 'broker-v1' } }],
+    [
+      'the legacy cloud provider',
+      { enterpriseLive: { managed: true, inferenceMode: 'cloud-only' }, cloudSttProvider: 'cloudflare-nova3' }
+    ],
+    ['Parakeet selected', { asrEngine: 'parakeet' }],
+    ['Apple Speech selected', { asrEngine: 'apple' }]
+  ])('downloads it with %s', (_name, change) => {
+    expect(skip({ ...onlyWhisper, ...change })).toBe(false)
   })
 
+  it('downloads it when Cohere cannot run on this PC, or the PC is not weak', () => {
+    expect(skip({ ...onlyWhisper, asrEngine: 'cohere' }, hardware(8, 4, 1))).toBe(false)
+    expect(skip({ ...onlyWhisper, asrEngine: 'cohere' }, hardware(4, 2))).toBe(false)
+    expect(skip(onlyWhisper, hardware(32, 12))).toBe(false)
+  })
+})
+
+describe('the second model waits for the engine model on a weak PC', () => {
+  it.each([
+    [{ ready: false, status: 'idle', userRemoved: false }, false],
+    [{ ready: false, status: 'downloading', userRemoved: false }, false],
+    [{ ready: true, status: 'ready', userRemoved: false }, true],
+    [{ ready: false, status: 'error', userRemoved: false }, true],
+    [{ ready: false, status: 'unavailable', userRemoved: false }, true],
+    [{ ready: false, status: 'idle', userRemoved: true }, true]
+  ])('engine model %j is settled: %s', (state, expected) => {
+    expect(rules.engineModelSettled(state)).toBe(expected)
+  })
+
+  it('asks for Parakeet only once the engine model has settled', async () => {
+    let pending = true
+    const h = harness({ secondModel: () => false, engineModelPending: async () => pending })
+    await h.backup.start()
+    await h.fire()
+    await h.fire()
+    expect(h.admit).not.toHaveBeenCalled()
+    expect(h.published.at(-1)?.state).toBe('waiting')
+    pending = false
+    await h.fire()
+    expect(h.admit).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('leaving the deferral', () => {
   it('keeps a model that is already ready and reports it', async () => {
     const h = harness({ secondModel: () => true, ready: true })
     await h.backup.start()
-    expect(h.backup.status().state).toBe('ready')
     expect(h.published.at(-1)?.state).toBe('ready')
     expect(h.discardPartial).not.toHaveBeenCalled()
   })
 
-  it('downloads Parakeet once the person on a weak PC selects it', async () => {
+  it('downloads Parakeet once something on the PC needs it', async () => {
     let second = true
     const h = harness({ secondModel: () => second })
     await h.backup.start()
+    await h.fire()
+    expect(h.admit).not.toHaveBeenCalled()
     second = false
     h.backup.refresh()
     await h.fire()
     expect(h.admit).toHaveBeenCalledTimes(1)
+  })
+
+  it('respects the saved next attempt time', async () => {
+    let second = true
+    const h = harness({ secondModel: () => second, nextAttemptAt: 3_600_000 })
+    await h.backup.start()
+    second = false
+    h.backup.refresh()
+    expect(h.delays.at(-1)).toBe(3_600_000)
   })
 })
