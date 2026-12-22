@@ -38,7 +38,7 @@ import {
   type SourceScan
 } from './inputs'
 import { auditLog, mainLog } from '../logger'
-import { okLedgerRecord, recordRetentionSkip, retainExtraction, retentionGate } from './retention-stage'
+import { lateGate, okLedgerRecord, recordRetentionSkip, retainExtraction, retentionGate } from './retention-stage'
 import { runGatedOpportunityPass } from './opportunity-gate'
 import { redactPathsInError } from './ingest-error-redact'
 import { appendTimeSavedEvent } from '../time-saved-log'
@@ -958,6 +958,7 @@ export async function ingestExtraction(
   // A persisted checkpoint can predate verification and retention plumbing: re-verify, then apply the filter.
   x = preparedText === undefined ? x : retainExtraction(s, verifyExtraction(x, preparedText), preparedText, md)
   const key = indexKey ?? basename(file)
+  x = lateGate(x, await readSourceText(file))
   if (x.retention_skipped) {
     const v = sourceVersion ?? (await meetingSourceVersion(file))
     return recordRetentionSkip(x, key, v, [sourceDigest, sourceRootId], (m) => updateIndex(s, m))
@@ -1039,8 +1040,7 @@ export async function ingestExtraction(
   // Recruiting and delivery calls are tagged and stored, never merged into the sales entities or the wiki mirror.
   const sales = x.call_type?.category !== 'recruiting' && x.call_type?.category !== 'delivery'
   if (sales) await mergeExtraction(s, x, ref, aliasMap, preparedText)
-  // Task MI-5: regenerate the touched entity pages + note card after every merge (live and backfill; the
-  // index regeneration is throttled separately). No-ops when publishBrainPages is off.
+  // Task MI-5: republish the touched pages and note card after every merge; a no-op when publishing is off.
   if (sales) await trackedPublication(() => publishForExtraction(s, x, ref, aliasMap))
   const version = sourceVersion ?? (await meetingSourceVersion(file))
   await updateIndex(s, (idx) => {

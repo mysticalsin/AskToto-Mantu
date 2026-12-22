@@ -132,6 +132,12 @@ export function policySkipMarker(reason: RetentionSkipReason, callType?: CallTyp
   return MeetingExtractionSchema.parse({ retention_skipped: reason, ...(callType ? { call_type: callType } : {}) })
 }
 
+/** A meeting flagged while its extraction was running: asked again right before anything is stored. */
+export function lateGate(x: MeetingExtraction, source: { status: string; text?: string }): MeetingExtraction {
+  const flagged = source.status === 'ok' && hasMeetingFlag(source.text ?? '', 'confidential')
+  return flagged ? policySkipMarker('confidential') : x
+}
+
 /** Before the model is called: a meeting that must never be extracted yields its skip marker. */
 export function retentionGate(s: Settings, md: string): MeetingExtraction | null {
   // An admin pause, or a managed seat with no verified policy yet (fail closed): nothing new enters the brain. The
