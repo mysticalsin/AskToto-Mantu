@@ -3,6 +3,7 @@ import { basename, dirname, join } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import { CorrectionEntrySchema } from '@shared/brain'
 import { decodeSavedResult, resolveMeetingsFolder, writeSaved } from '../transcripts'
+import { retractFromAgendaMemory } from './agenda-memory'
 import { brainDir, brainPreservedRelDir } from './brain-root'
 import { purgeOkfMirror } from './okf-mirror'
 import type { HumanMarks } from './human-marks'
@@ -201,6 +202,12 @@ export async function scrubCopies(
     } catch {
       out.unverifiable += 1
     }
+  }
+  // Before the Second-Brain purge, so a rebuild that follows cannot read the meeting's text back.
+  try {
+    out.scrubbed += await retractFromAgendaMemory(s, scope.file)
+  } catch {
+    out.unverifiable += 1
   }
   try {
     const mirror = await purgeOkfMirror(brainDir(s))
