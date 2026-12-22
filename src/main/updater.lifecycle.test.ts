@@ -404,6 +404,61 @@ describe('G86 — update lifecycle', () => {
       expect(isHelperQuarantined()).toBe(false)
     })
   })
+
+  // Boot order (lifecycle/boot-post-window.ts): reconcile is started, not awaited, then the updater.
+  const boot = async (reverify: () => Promise<Array<{ id: string; result: 'pass' | 'fail' }>>): Promise<void> => {
+    void reconcileAfterUpdate({ userDataDir: () => 'userdata', currentVersion: '0.1.0-test', reverify })
+    initAutoUpdate(() => win, deps())
+    await flushAsync()
+  }
+  const notices = (): string[] => vi.mocked(Notification).mock.calls.map((c) => (c[0] as { title: string }).title)
+  const installed = { schema: 1 as const, fromVersion: '0.0.9', toVersion: '0.1.0-test', at: 1 }
+
+  it('boot order: a failed helper check keeps its rollback link after the updater starts', async () => {
+    vi.mocked(readInstallReceipt).mockResolvedValue(installed)
+    await boot(async () => [{ id: 'app', result: 'fail' }])
+    expect(getUpdateState()).toMatchObject({
+      phase: 'helpers-quarantined',
+      fromVersion: '0.0.9',
+      rollbackUrl: 'https://github.com/mysticalsin/Metis-Releases/releases/tag/v0.0.9'
+    })
+    expect(clearInstallReceipt).not.toHaveBeenCalled()
+  })
+
+  it('boot order: an update that did not install is shown once, then the next launch says nothing', async () => {
+    vi.mocked(readInstallReceipt).mockResolvedValueOnce({
+      schema: 1,
+      fromVersion: '0.1.0-test',
+      toVersion: '99.0.0',
+      at: 1
+    })
+    await boot(async () => [])
+    expect(notices()).toEqual([expect.stringContaining('not updated')])
+    expect(clearInstallReceipt).toHaveBeenCalledTimes(1)
+    expect(fake.checkForUpdates).toHaveBeenCalledTimes(1)
+    offer()
+    expect(fake.downloadUpdate).toHaveBeenCalledTimes(1) // the same release is offered again
+
+    resetUpdateLifecycleForTests()
+    vi.mocked(Notification).mockClear()
+    await boot(async () => [])
+    expect(notices()).toEqual([])
+  })
+
+  it('boot order: the first feed check waits for the helper check', async () => {
+    vi.mocked(readInstallReceipt).mockResolvedValue(installed)
+    let release = (): void => {}
+    await boot(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve([{ id: 'app', result: 'pass' }])
+        })
+    )
+    expect(fake.checkForUpdates).not.toHaveBeenCalled()
+    release()
+    await flushAsync()
+    expect(fake.checkForUpdates).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('G86 — an explicit Download works at any time', () => {
