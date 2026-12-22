@@ -36,6 +36,7 @@ import {
 } from '@shared/providers'
 import { DUST_EMPTY_AGENTS_ERROR } from '@shared/dust-validate'
 import { mainLog } from './logger'
+import { firstReadyProvider } from '@shared/ask-routing'
 import { withoutCloudflareAi, withoutRemovedProvider } from './removed-cloudflare-ai'
 import {
   KeychainKeyRecoveryError,
@@ -715,7 +716,7 @@ export function getSettings(): Settings {
   // value never resurfaces a provider the UI no longer offers. (managed-config is already filtered
   // through validKeysOnly() above, via validatedManaged(), so it can't carry a stale provider through.)
   // Any saved key file for that provider is left untouched on disk; it's simply never surfaced again.
-  if (raw.provider === 'together' || raw.provider === 'fireworks') raw.provider = DEFAULT_SETTINGS.provider
+  if (raw.provider === 'together' || raw.provider === 'fireworks') delete raw.provider
   if (raw.cloudSttProvider === 'soniox') raw.cloudSttProvider = 'unconfigured'
   // Migration: model ids the PROVIDER itself retired (see providers.ts RETIRED_MODEL_IDS — currently
   // DeepSeek's 'deepseek-chat'/'deepseek-reasoner', discontinued 2026-07-24). A persisted per-provider
@@ -806,6 +807,9 @@ export function getSettings(): Settings {
       : SettingsSchema.parse({ ...DEFAULT_SETTINGS, brokerSpeech: effectiveBrokerSpeech })
   }
 
+  // Never chosen (by the person or by policy): worked out on read and never saved, so a choice always wins.
+  if (!('provider' in raw) && !('provider' in managed)) value = withFirstReadyProvider(value)
+
   const readable = stored !== null && managedPolicyAuthority.readable
   freshLeanSpeechAuthority.observeStorePolicy(
     value,
@@ -820,6 +824,15 @@ export function getSettings(): Settings {
   if (stored !== null) _settingsCache = { value, readable, ...m }
   publishSettingsSnapshot(value, readable)
   return value
+}
+
+/** Key presence only: decrypting here could prompt the OS keychain, or cache a miss before the app is ready. */
+const hasStoredKey = (id: ProviderId): boolean =>
+  !!process.env[providerEnvironmentVariable(id)] || existsSync(keyPath(id))
+
+function withFirstReadyProvider(value: Settings): Settings {
+  const first = firstReadyProvider({ ...value, allowed: getAllowedProviders(), hasKey: hasStoredKey })
+  return first ? { ...value, provider: first } : value
 }
 
 /**

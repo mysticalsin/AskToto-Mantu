@@ -36,6 +36,7 @@ import { overlayRestsHidden, overlayShowsSettingsSheet } from '@shared/overlay-c
 import { hiddenFromScreenShare } from '@shared/screen-share-visibility'
 import { circleRestSpringClassName, overlayHideParkedClassName, overlaySpringClassName } from '../../lib/overlay-motion'
 import { PROVIDERS, isSpotlightRefReady, providerBaseUrl, requiresUserBaseUrl } from '@shared/providers'
+import { CONNECT_AI_NOTICE, nothingConnected } from '@shared/ask-routing'
 export { commandSpeechPanelView } from '../../components/command-speech-panel-model'
 
 export interface BarContainerProps {
@@ -853,8 +854,9 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                       !!settings.allowedProviders && !settings.allowedProviders.includes(settings.provider)
                     const needsEndpoint =
                       requiresUserBaseUrl(settings.provider) && !providerBaseUrl(settings.provider, settings).trim()
-                    const cta =
-                      activeDef.kind === 'cli'
+                    const cta = nothingConnected(settings)
+                      ? 'Connect an AI'
+                      : activeDef.kind === 'cli'
                         ? `Connect ${activeDef.label} in Settings`
                         : blockedByOrg
                           ? 'Switch to an approved provider'
@@ -865,7 +867,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                       ? 'Your organization restricts which providers you can use. Switch to an approved provider here.'
                       : needsEndpoint
                         ? `No endpoint URL set for ${activeDef.label}. Open Settings → Advanced and add it.`
-                        : 'Sign in to use your company AI, or connect your AI CLI in Settings.'
+                        : CONNECT_AI_NOTICE
                     return <ApiKeyPrompt label={cta} onOpen={() => openSettings('ai', notice)} />
                   })())}
               {isPanelBody &&

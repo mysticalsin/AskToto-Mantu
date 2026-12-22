@@ -8,6 +8,8 @@
  * 5. CLI kind stays `cli`. Tokens stay on the seat. Not vault rows.
  * 6. Seats never store raw LLM keys. Heartbeat fundedProviders are IDs only.
  */
+import { PROVIDERS, PROVIDER_IDS, isDustReady, type ProviderId } from './providers'
+
 
 /**
  * The CLIs Ask can run, in pick order: Claude Code, Codex, Gemini CLI. (Cursor agent has no reliable stdin one-shot,
@@ -150,6 +152,42 @@ export function nextAskRoute(input: {
       : allowedFunded
   if (everyday[0]) return { provider: everyday[0], tier: 'operator' }
   return { provider: '', tier: 'fail' }
+}
+
+/**
+ * The provider of a profile that never chose one: a connected CLI, then a stored API key, then Dust. Undefined
+ * when nothing is ready. The on-device model is not named here: Ask already floors to it after every other route.
+ */
+export function firstReadyProvider(input: {
+  cliConnected: Record<string, boolean | undefined>
+  lastClickedCli?: string | null
+  allowed?: string[] | null
+  hasKey: (id: ProviderId) => boolean
+  customBaseUrl: string
+  dustWorkspaceId: string
+  providerModels: Partial<Record<string, string>>
+}): ProviderId | undefined {
+  const cli = nextAskRoute(input)
+  if (cli.tier === 'cli') return cli.provider as ProviderId
+  const usable = (id: ProviderId): boolean => (!input.allowed || input.allowed.includes(id)) && input.hasKey(id)
+  const keyed = PROVIDER_IDS.find((id) => {
+    const { kind } = PROVIDERS[id]
+    if (kind === 'cli' || kind === 'local' || kind === 'dust' || !usable(id)) return false
+    return id !== 'custom' || (/^https:\/\//i.test(input.customBaseUrl) && !!input.providerModels.custom)
+  })
+  if (keyed) return keyed
+  return usable('dust') && isDustReady({ dust: true }, input.dustWorkspaceId, input.providerModels) ? 'dust' : undefined
+}
+
+/** Shown instead of a provider-specific error when the person has connected nothing at all. */
+export const CONNECT_AI_NOTICE = 'Connect an AI: sign in to an AI CLI, add an API key, or set up Dust in Settings → AI.'
+
+/** No saved provider key and no connected CLI. The cloud speech token is not an answer provider. */
+export function nothingConnected(s: {
+  hasKeys?: Partial<Record<string, boolean>>
+  cliConnected?: Partial<Record<string, boolean>>
+}): boolean {
+  return !PROVIDER_IDS.some((id) => s.hasKeys?.[id] || s.cliConnected?.[id])
 }
 
 export function dustIsGeneralChat(): false {

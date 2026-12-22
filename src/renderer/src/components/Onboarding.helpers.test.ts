@@ -218,7 +218,7 @@ describe('MQA-279 — Act 3 (Config) AI-readiness row must never claim ready bef
   it('is an honest, actionable "action" — not a fabricated ready — when nothing answers yet', () => {
     expect(aiRowStatus({ providerReady: false, provider: 'cloudflare' })).toEqual({
       state: 'action',
-      detail: 'not configured yet'
+      detail: 'Connect an AI'
     })
   })
 

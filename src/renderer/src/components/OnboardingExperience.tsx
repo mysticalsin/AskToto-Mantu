@@ -261,7 +261,7 @@ export function aiRowStatus(
       ? { state: 'ready', detail: 'Ready: Cloudflare AI connected' }
       : { state: 'ready', detail: `Ready: ${PROVIDERS[settings.provider].label} configured` }
   }
-  return { state: 'action', detail: 'not configured yet' }
+  return { state: 'action', detail: 'Connect an AI' }
 }
 export function setupAsrBlocksContinue(
   rows: SetupRow[],

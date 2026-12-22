@@ -482,9 +482,9 @@ describe('OnboardingExperience does not finish itself', () => {
     })
     for (let second = 0; second < 8; second += 1) await advance(1_000)
     expect(host.textContent).toContain(AI_DETECT_TIMEOUT_COPY)
-    expect(host.textContent).not.toMatch(/not configured yet/i)
+    expect(host.textContent).not.toMatch(/Connect an AI/)
     for (let second = 0; second < 6; second += 1) await advance(1_000)
-    expect(host.textContent).toMatch(/not configured yet/i)
+    expect(host.textContent).toMatch(/Connect an AI/)
   })
 
   it('gives the CLI probe a full 8s after a 6s setup stagger', async () => {

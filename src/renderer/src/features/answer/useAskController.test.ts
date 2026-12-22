@@ -241,7 +241,7 @@ describe('requireProvider', () => {
     expect(signedOut.api.requireProvider('suggest')).toBe(false)
     expect(signedOut.openSettings).toHaveBeenCalledWith(
       'ai',
-      'Sign in to use your company AI, or connect your AI CLI in Settings.'
+      'Connect an AI: sign in to an AI CLI, add an API key, or set up Dust in Settings → AI.'
     )
   })
 })

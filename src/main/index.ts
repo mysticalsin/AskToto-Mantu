@@ -207,6 +207,8 @@ import {
   CLI_PROVIDER_IDS,
   isDustChatForbidden,
   nextAskRoute,
+  nothingConnected,
+  CONNECT_AI_NOTICE,
   nextLastClickedCli,
   pickWorkingCliPrimary,
   portalFundedCloudflareModel,
@@ -7275,7 +7277,9 @@ function registerIpc(): void {
               : viaOperator && !operatorTransport
                 ? 'Operator is not reachable. Check Operator URL in Settings.'
                 : def.kind !== 'cli' && !key && !viaOperator
-                  ? `No API key for ${def.label}. Open Settings (gear) and add it.`
+                  ? nothingConnected({ hasKeys: hasKeysMap(), cliConnected: s.cliConnected })
+                    ? CONNECT_AI_NOTICE
+                    : `No API key for ${def.label}. Open Settings (gear) and add it.`
                   : def.kind !== 'cli' && !model
                     ? provider === 'dust'
                       ? `No ${tier === 'think' ? 'thinking' : 'base'} Dust agent set. Open Settings → Connect Dust and pick your agents.`

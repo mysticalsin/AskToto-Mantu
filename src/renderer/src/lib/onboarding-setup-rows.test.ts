@@ -64,7 +64,7 @@ describe('bounded Métis AI probe', () => {
     }, aiRowStatus)
     await vi.advanceTimersByTimeAsync(2_000)
     const out = await pending
-    expect(out).toEqual({ state: 'action', detail: 'not configured yet' })
+    expect(out).toEqual({ state: 'action', detail: 'Connect an AI' })
     expect(reads).toBeGreaterThan(4)
   })
 
