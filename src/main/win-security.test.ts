@@ -633,6 +633,8 @@ describe('ACL verdict memo — one probe per burst, never across a swap (MQA-028
   it('probes again after a minute so a permission change the identity missed cannot be trusted forever', () => {
     // A DACL edit moves ctime, which the identity includes. The wall-clock bound is the backstop, and its
     // probe runs in the background (see win-security-async.test.ts); this counts that it starts.
+    // The probe must answer: where PowerShell is missing it fails, and a failed probe is repeated after 5 s.
+    managedBytesRace.aclOutput = JSON.stringify({ owner: SYSTEM, aces: [{ sid: SYSTEM, rights: FULL, type: 'Allow' }] })
     const base = Date.now()
     vi.useFakeTimers()
     vi.setSystemTime(base)
