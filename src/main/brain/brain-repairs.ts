@@ -9,6 +9,7 @@ import type { MeetingExtraction } from '@shared/brain'
 import { mainLog } from '../logger'
 import { currentPartitionId } from '../memory-partition/memory-access'
 import { resolveMeetingsFolder } from '../infra/storage/paths'
+import { readCorrectionsJournal } from './corrections'
 import { extractMeetingDeterministically } from './deterministic-extraction'
 import { APP_NOTE_FILE, extractionSlug, readSourceText } from './inputs'
 import { updateIndex } from './ingest'
@@ -40,6 +41,7 @@ async function inBatches(
   pauseMs: number,
   step: {
     reason: 'delete' | 'reclassify'
+    keep?: ReadonlySet<string>
     starting?: (batch: string[]) => Promise<void>
     rows: (done: ReadonlySet<string>) => Promise<void>
   }
@@ -50,10 +52,11 @@ async function inBatches(
     const batch = keys.slice(i, i + BATCH)
     await step.starting?.(batch)
     const done = new Set<string>()
-    await retractMeetings(s, batch, step.reason, (file) => {
+    const settle = (file: string): void => {
       removeMeetingExtraction(s, extractionSlug(file))
       done.add(file)
-    })
+    }
+    await retractMeetings(s, batch, step.reason, settle, step.keep)
     await step.rows(done)
     left += batch.length - done.size
   }
@@ -124,6 +127,10 @@ async function removeFallbackRecords(s: Settings, pauseMs: number): Promise<void
   const { found, unchecked } = await findFallbackRecords(s)
   const left = await inBatches(s, [...new Set([...state.batch, ...found])], pauseMs, {
     reason: 'reclassify',
+    // A name a person typed is theirs, even on a company or person only a guess had found.
+    keep: new Set(
+      readCorrectionsJournal(s).flatMap((e) => (e.kind === 'entity_rename' ? [`${e.payload.kind}:${e.payload.id}`] : []))
+    ),
     starting: (batch) => writeJson(s, STATE, { done: false, batch }),
     rows: (done) =>
       updateIndex(s, (idx) => {

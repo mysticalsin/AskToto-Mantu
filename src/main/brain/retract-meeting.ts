@@ -301,7 +301,8 @@ async function retractLocked(
   file: string,
   reason: RetractReason,
   counts: RetractionCounts,
-  shared?: Store
+  shared?: Store,
+  keep?: ReadonlySet<string>
 ): Promise<{
   complete: boolean
   store: Store
@@ -345,7 +346,7 @@ async function retractLocked(
       if (r.supported) {
         store[kind].set(slug, r.entity)
         changed.add(`${kind}:${slug}`)
-      } else if (r.humanKept) {
+      } else if (r.humanKept || keep?.has(`${kind}:${slug}`)) {
         store[kind].set(slug, reduce(kind, r.entity))
         changed.add(`${kind}:${slug}`)
         counts.entities_reduced += 1
@@ -558,7 +559,9 @@ export async function retractMeetings(
   s: Settings,
   files: readonly string[],
   reason: RetractReason,
-  settled: (file: string) => void
+  settled: (file: string) => void,
+  /** `kind:id` of entities to keep with their human fields only, even when no meeting supports them any more. */
+  keep?: ReadonlySet<string>
 ): Promise<void> {
   if (!(await exists(brainDir(s)))) return files.forEach(settled)
   const counts = emptyCounts()
@@ -569,7 +572,7 @@ export async function retractMeetings(
     for (const file of files) {
       let complete = false
       try {
-        const run = await retractLocked(s, file, reason, counts, shared)
+        const run = await retractLocked(s, file, reason, counts, shared, keep)
         for (const key of run.changed) changed.add(key)
         deleted.push(...run.deleted)
         complete = run.complete
