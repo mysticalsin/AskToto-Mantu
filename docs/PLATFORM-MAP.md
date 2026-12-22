@@ -80,6 +80,8 @@ flowchart LR
   owns canonicalization regression cases.
 - Incremental record receipt custody → `src/main/infra/storage/incremental-record-receipt.ts`
   owns the shared receipt authority used by the speech host and meeting persistence.
+- Damaged or newer settings.json → `src/main/damaged-settings.ts` keeps damaged bytes aside, restores the app's own
+  backup, and shows the one-time notice; `src/main/store.ts` owns reads and writes of the file.
 - Recording imports → `src/main/import-retention-policy.ts` resolves trusted retention policy;
   `src/main/import-job-retention-coordinator.ts` owns bounded checkpoint inventory, explicit Resume, and
   owner-bound checkpoint writes; `src/main/import-job-store.ts` owns encrypted checkpoints and content-free

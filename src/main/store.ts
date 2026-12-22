@@ -71,7 +71,8 @@ import { fetchProviderModels } from './api-key-detect'
 import { stripProxyFaultMarker } from './llm/retry'
 import { applyOverlayMigrations } from '@shared/overlay-chrome'
 import { migrateLegacyBidstackConnection, stampSettingsVersion } from '@shared/settings-migrations'
-import { migrateSettingsFile, rejectUnsupportedSettingsVersion, settingsCodec } from './settings-migration-runner'
+import { migrateSettingsFile, settingsCodec } from './settings-migration-runner'
+import { guardSettingsVersion, isSettingsObject, refusedSaveMessage, replaceDamagedSettings } from './damaged-settings'
 import { preferredFreshAsrEngine, type FreshAsrEngine } from '@shared/asr-hardware-preference'
 import type { LocalSpeechPackPolicy } from '@shared/model-policy'
 import { assertBrokerSpeechSettingsPatch, BrokerSpeechSettingsLoadSchema } from '@shared/broker-speech-settings'
@@ -494,16 +495,11 @@ function readUserRawDecoded(): Record<string, unknown> | null {
 
   // ── Legacy plaintext ─────────────────────────────────────────────────────────
   const parsed = tryParseSettingsBuffer(buf)
-  if (parsed) return parsed
-  const recoveredPlain = tryRecoveredSettings()
-  if (recoveredPlain) return recoveredPlain
-  preserveUnreadableSettings(buf, 'settings.json is present but not valid JSON')
-  return null
+  return isSettingsObject(parsed) ? parsed : replaceDamagedSettings(settingsPath(), tryParseSettingsBuffer)
 }
 
 /** A file from a newer build (or with a malformed version) reads as unreadable: defaults, no writes, original kept. */
-const readUserRaw = (): Record<string, unknown> | null =>
-  rejectUnsupportedSettingsVersion(readUserRawDecoded(), mainLog)
+const readUserRaw = (): Record<string, unknown> | null => guardSettingsVersion(readUserRawDecoded(), mainLog)
 
 /** Serialize user overrides, encrypted at rest. */
 function serializeUserRaw(obj: Record<string, unknown>): Buffer {
@@ -876,9 +872,7 @@ export function setSettings(patch: Partial<Settings>): Settings {
   // the only copy, and there is no `.recovered` backup because nothing was read to preserve.
   const prev = readUserRaw()
   if (prev === null) {
-    throw new Error(
-      `Couldn't save settings — Métis can't read its existing settings file at ${settingsPath()}, and saving now would erase everything already saved there. This is usually antivirus, a backup tool, or a synced profile folder holding the file open. Try again in a moment.`
-    )
+    throw new Error(refusedSaveMessage(settingsPath()))
   }
   if (Object.hasOwn(prev, 'brokerSpeech')) prev.brokerSpeech = BrokerSpeechSettingsLoadSchema.parse(prev.brokerSpeech)
   const next = stampSettingsVersion(prev, mergeCliConnectedWrite(prev, allowed))
@@ -1208,11 +1202,11 @@ export function getApiKey(provider: ProviderId): string {
         }
       }
     }
-  } catch {
-    /* file missing or unreadable */
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return '' // a locked file is read again next time
   }
 
-  _apiKeyCache.set(provider, key)
+  if (!lastCredentialReadRefusal('provider-api-key', provider)) _apiKeyCache.set(provider, key)
   return key
 }
 

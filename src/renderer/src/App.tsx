@@ -1478,7 +1478,7 @@ export function App(): JSX.Element {
   )
   persistLiveMeetingOnExitRef.current = persistAndRetireLiveMeeting
   const liveError = useRevokedMeetingSave(
-    listen,
+    { ...listen, auth: auth.status },
     { meetingStartRef, discardedMeetingRef, discardPendingOwnerRef, claimedSavesRef, savedRef },
     () => persistAndRetireLiveMeeting(ask.cancel(), 0)
   )

@@ -67,7 +67,11 @@ describe('damaged settings.json', () => {
     resetSettingsCacheForTests()
     getSettings()
 
-    expect(damagedCopies().map((n) => readFileSync(file(n), 'utf8')).sort()).toEqual(['first damage', 'second damage'])
+    expect(
+      damagedCopies()
+        .map((n) => readFileSync(file(n), 'utf8'))
+        .sort()
+    ).toEqual(['first damage', 'second damage'])
   })
 
   it('tells the person what happened and where the old file is', async () => {
