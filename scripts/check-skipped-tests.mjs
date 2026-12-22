@@ -240,7 +240,8 @@ const hostedCi = process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'tr
 // G2 adds one opt-in live Parakeet case (asr-fixture-wer.contract.test.ts): +1 on every platform.
 // Lowered to the hosted counts measured on PR 698 (run 49891027192): win32 39, darwin 45, linux 49. Every test
 // passed; the old values carried slack that would have hidden new skips.
-const BASELINE = { win32: 39, darwin: hostedCi ? 45 : 35, linux: hostedCi ? 49 : 60 }
+// One win32-only live icacls case (win-security.test.ts, ctime after a permission change): +1 on darwin and linux.
+const BASELINE = { win32: 39, darwin: hostedCi ? 46 : 36, linux: hostedCi ? 50 : 61 }
 // windows/baseline.contract.test.ts skips its four pwsh-driven cases only off hosted CI on a host with no
 // `pwsh`; on hosted CI they must run, so the allowance never applies there.
 const PWSH_BASELINE_SKIPS = 4

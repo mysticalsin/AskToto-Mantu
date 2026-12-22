@@ -25,7 +25,9 @@ const calls = vi.hoisted(() => ({
   pending: [] as Array<() => void>,
   warnings: [] as string[],
   // Stands in for a swap-back the file identity cannot see.
-  pinnedStat: null as null | { path: string; stats: unknown }
+  pinnedStat: null as null | { path: string; stats: unknown },
+  // Runs while a synchronous probe is "executing", to let time pass during it.
+  onSync: null as null | (() => void)
 }))
 
 vi.mock('node:fs', async (importOriginal) => {
@@ -43,6 +45,7 @@ vi.mock('node:child_process', async (importOriginal) => {
     execFileSync: (command: string, args: string[], options: Record<string, unknown>) => {
       calls.sync++
       calls.syncCalls.push({ command, args, options })
+      calls.onSync?.()
       if (calls.syncReply !== null) return calls.syncReply
       throw new Error('sync probe must not be used')
     },
@@ -91,6 +94,7 @@ afterEach(() => {
   calls.pending = []
   calls.warnings = []
   calls.pinnedStat = null
+  calls.onSync = null
 })
 
 const SYSTEM = 'S-1-5-18'
@@ -261,7 +265,9 @@ describe('an older ACL verdict: served at once, refreshed in the background', ()
     expect(calls.sync).toBe(2)
   })
 
-  it('pays one synchronous probe in ten minutes of steady reads when the probe always fails', async () => {
+  // Two, not one: the first failure gets one synchronous retry, because an untrusted verdict switches the
+  // company restrictions off and a passing hiccup must not do that for a whole refresh period.
+  it('pays two synchronous probes in ten minutes of steady reads when the probe always fails', async () => {
     resetAclMemoForTests()
     calls.sync = 0
     calls.hold = false
@@ -272,8 +278,62 @@ describe('an older ACL verdict: served at once, refreshed in the background', ()
       expect(read()).toBe(false)
       await settleAclRefreshForTests()
     }
+    expect(calls.sync).toBe(2)
+    expect(calls.async).toHaveLength(9) // one background attempt per refresh period
+  })
+
+  it('retries a failed first probe after 5 s, so a direct reader gets trust back then', () => {
+    resetAclMemoForTests()
+    calls.sync = 0
+    calls.syncReply = ''
+    expect(read()).toBe(false)
+    calls.syncReply = admin
+    at(4_999)
+    expect(read()).toBe(false)
     expect(calls.sync).toBe(1)
-    expect(calls.async).toHaveLength(10) // one background attempt per refresh period
+    at(5_000)
+    expect(read()).toBe(true)
+    expect(calls.sync).toBe(2)
+  })
+
+  it('gives trust back through the content cache when its 60 s snapshot expires, not a period later', () => {
+    resetAclMemoForTests()
+    calls.sync = 0
+    calls.syncReply = ''
+    const cache = new AdminManagedCache({
+      readIdentity: () => {
+        const st = statSync(file)
+        return { path: file, mtime: st.mtimeMs, dev: st.dev, ino: st.ino }
+      },
+      readTrusted: () => readTrustedAdminManaged(file)
+    })
+    expect(cache.read()).toBeNull()
+    calls.syncReply = admin
+    at(59_999)
+    expect(cache.read()).toBeNull()
+    at(60_000)
+    expect(cache.read()).toBe('{}')
+    expect(calls.sync).toBe(2)
+  })
+
+  it('counts the age of a synchronous verdict from the start of its probe', () => {
+    resetAclMemoForTests()
+    calls.onSync = () => at(8_000)
+    expect(read()).toBe(true)
+    at(REFRESH)
+    read()
+    expect(calls.async).toHaveLength(1)
+  })
+
+  it('counts the age of a background verdict from the start of its probe', async () => {
+    at(REFRESH)
+    read()
+    at(REFRESH + 8_000)
+    calls.reply = { stdout: admin }
+    await release()
+    at(2 * REFRESH)
+    read()
+    expect(calls.async).toHaveLength(2)
   })
 
   it('never turns untrusted into trusted from the background: the next read decides', async () => {
