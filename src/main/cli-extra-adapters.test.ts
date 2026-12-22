@@ -155,10 +155,10 @@ describe('Cursor agent is detect-only', () => {
 })
 
 describe('model tiers: quick is small and fast, deep is stronger, never the most expensive', () => {
-  it('Gemini CLI: flash for quick, pro for think and deep', () => {
+  it('Gemini CLI: flash-lite for quick, flash for think and deep', () => {
     expect(applyInteractiveGuardrail('gemini-cli', 'base', 'anything')).toBe(GEMINI_CLI_BASE_MODEL)
-    expect(applyInteractiveGuardrail('gemini-cli', 'think', 'anything')).toBe('gemini-2.5-pro')
-    expect(applyInteractiveGuardrail('gemini-cli', 'deep', 'anything')).toBe('gemini-2.5-pro')
+    expect(applyInteractiveGuardrail('gemini-cli', 'think', 'anything')).toBe('flash')
+    expect(applyInteractiveGuardrail('gemini-cli', 'deep', 'anything')).toBe('flash')
   })
 })
 
@@ -175,7 +175,7 @@ describe('MF-43 and MF-56', () => {
     const baseAt = text.indexOf('export const GEMINI_CLI_BASE_MODEL')
     expect(baseAt).toBeGreaterThan(0)
     const around = text.slice(Math.max(0, baseAt - 200), baseAt)
-    expect(around).toContain('2026-11-25')
+    expect(around).toContain('2026-12-22')
     expect(around).toContain('Gemini CLI docs')
     expect(text).toContain('GEMINI_CLI_LOCKDOWN_RECORDED: boolean = false')
     expect(text).toContain("export const GEMINI_CLI_UNAVAILABLE = 'Not available yet'")
@@ -183,8 +183,7 @@ describe('MF-43 and MF-56', () => {
     expect(GEMINI_CLI_LOCKDOWN_RECORDED).toBe(false)
     expect(geminiCliHeld()).toBe(true)
     expect(geminiCliAskState()).toEqual({ state: 'unavailable', message: 'Not available yet' })
-    const flash = text.match(/gemini-2\.5-flash/g) ?? []
-    expect(flash).toEqual(['gemini-2.5-flash'])
+    expect(text).not.toMatch(/gemini-2\.5/)
   })
 
   it('names Sonnet in the Claude empty-model comment and does not change Claude or Codex args', () => {

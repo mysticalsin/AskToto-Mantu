@@ -272,8 +272,13 @@ describe('warm claude-cli session', () => {
     expect(r.cli.hasSession()).toBe(false) // an Opus ask also ends the warm child: nothing user-waiting may use it
     const r2 = rig()
     await warmed(r2, 'haiku')
-    expect(ask(r2.cli, 'x', 'sonnet').handle).toBeNull() // different model: one-shot, child follows the new model
-    await until(() => r2.launches.includes('sonnet'))
+    expect(ask(r2.cli, 'x', 'sonnet').handle).toBeNull() // step-up: one-shot, beside the warm Haiku child
+    await new Promise((x) => setTimeout(x, 100))
+    expect(r2.launches).toEqual(['haiku'])
+    expect(r2.cli.hasSession()).toBe(true)
+    const base = ask(r2.cli, 'next ordinary question')
+    expect(base.handle).not.toBeNull() // still warm
+    await until(() => base.out.done)
     const r3 = rig()
     await warmed(r3)
     const busy = ask(r3.cli, 'HANG', 'haiku', 60_000)
