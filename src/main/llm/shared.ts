@@ -38,6 +38,8 @@ export interface StreamOptions {
    * The seat must leave apiKey empty and never persist a leased secret.
    */
   viaOperator?: boolean
+  /** A company policy pins this model for the provider: a refusal goes to the person, no other model is tried. */
+  modelPinned?: boolean
   /** HMAC target for viaOperator. URL + ingest secret only — never an LLM key. */
   operatorTransport?: { url: string; secret: string }
   baseURL?: string

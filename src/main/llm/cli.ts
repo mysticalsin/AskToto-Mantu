@@ -30,6 +30,9 @@ export function streamCli(opts: StreamOptions): StreamHandle {
 /** One `codex --version` per app run: an upgrade takes effect at the next start, which costs no ask anything. */
 let codexVersion: Promise<string | undefined> | undefined
 
+/** A version check that has not answered by now counts as an old CLI. */
+const CODEX_VERSION_MS = 3000
+
 /** The step-up model needs a recent codex-cli, so the version is read before the spawn. */
 function runCodexStepUp(ask: RunCliStreamOpts): StreamHandle {
   let aborted = false
@@ -38,7 +41,8 @@ function runCodexStepUp(ask: RunCliStreamOpts): StreamHandle {
     (r) => r.version,
     () => undefined
   )
-  void codexVersion.then((version) => {
+  const noAnswer = new Promise<undefined>((done) => setTimeout(done, CODEX_VERSION_MS, undefined))
+  void Promise.race([codexVersion, noAnswer]).then((version) => {
     if (aborted) return
     const model = codexStepModel(ask.model, version)
     handle = runCliStream({ ...ask, model, handlers: namingModel(ask.handlers, ask.model, model) })

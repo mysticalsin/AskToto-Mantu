@@ -59,11 +59,8 @@ export function codexStepModel(model: string, version: string | undefined): stri
 /** The one retry after a refusal. A normal question stays on a cheap model; a step-up goes to the cheap model with
  *  more effort. None for a model outside the ladder. */
 export function codexSiblingModel(model: string): string {
-  const [id = '', effort] = model.split('#')
-  const [cheap, spare = ''] = MODEL_LADDER['codex-cli']!.base.ids
-  if (id === CODEX_THINK_MODEL) return `${cheap}#medium`
-  if (id === cheap) return effort ? `${spare}#${effort}` : spare
-  return ''
+  const [id] = model.split('#')
+  return id === CODEX_THINK_MODEL ? `${MODEL_LADDER['codex-cli']!.base.ids[0]}#medium` : ''
 }
 
 /** A normal question to a CLI provider (its fast model) that has printed nothing for this long fails over. */

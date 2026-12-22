@@ -99,7 +99,7 @@ export class WarmCli {
 
   /** Start (or keep) the child for `model`; ends it when warming is not allowed now. Fire and forget. */
   prewarm(model: string): void {
-    this.ensure(model || 'sonnet')
+    this.ensure(model || PROVIDERS['claude-cli'].fastModel)
   }
 
   /** End the child and stop any start in flight. */
@@ -123,7 +123,7 @@ export class WarmCli {
    */
   tryAsk(opts: RunCliStreamOpts): { abort: () => void } | null {
     if (opts.providerId !== 'claude-cli') return null
-    const model = opts.model || 'sonnet'
+    const model = opts.model || PROVIDERS['claude-cli'].fastModel
     if (!this.allowed(model)) {
       this.stop()
       return null

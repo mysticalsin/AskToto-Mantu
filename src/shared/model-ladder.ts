@@ -12,41 +12,42 @@ export interface LadderStep {
   ids: readonly [string, ...string[]]
   /** How hard to think on this step. Unset: the provider's own default. */
   effort?: Effort
-  /** Whether temperature may be sent. */
-  sampling: boolean
+  /** Whether temperature may be sent. Only rows that wireParams reads set it. */
+  sampling?: boolean
   /** Whether the first candidate reads pictures. */
   images: boolean
 }
 
 type Ladder = Record<Tier, LadderStep>
 
-const step = (ids: LadderStep['ids'], effort: Effort | undefined, sampling: boolean, images: boolean): LadderStep => ({
+const step = (ids: LadderStep['ids'], effort: Effort | undefined, images: boolean, sampling?: boolean): LadderStep => ({
   ids,
   effort,
-  sampling,
-  images
+  images,
+  sampling
 })
 
 export const MODEL_LADDER: Readonly<Record<string, Ladder | undefined>> = {
   // Claude: the settings come from claudeParams (by model id); these efforts are what reasoningEffortFor asks for.
   anthropic: {
-    base: step(['claude-haiku-5-5', 'claude-haiku-4-5'], 'low', false, true),
-    think: step(['claude-sonnet-5-6', 'claude-sonnet-4-6'], 'medium', false, true),
-    deep: step(['claude-sonnet-5-6', 'claude-sonnet-4-6'], 'high', false, true)
+    base: step(['claude-haiku-5-5', 'claude-haiku-4-5'], 'low', true),
+    think: step(['claude-sonnet-5-6', 'claude-sonnet-4-6'], 'medium', true),
+    deep: step(['claude-sonnet-5-6', 'claude-sonnet-4-6'], 'high', true)
   },
   openai: {
-    base: step(['gpt-6-luna', 'gpt-4o-mini'], 'none', false, true),
-    think: step(['gpt-6.1-terra', 'gpt-6-luna'], 'low', false, true),
-    deep: step(['gpt-6.1-terra', 'gpt-6-luna'], 'medium', false, true)
+    base: step(['gpt-6-luna', 'gpt-4o-mini'], 'none', true, false),
+    think: step(['gpt-6.1-terra', 'gpt-6-luna'], 'low', true, false),
+    deep: step(['gpt-6.1-terra', 'gpt-6-luna'], 'medium', true, false)
   },
   gemini: {
-    base: step(['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'], 'minimal', false, true),
-    think: step(['gemini-3.8-flash', 'gemini-3.6-flash'], 'low', false, true),
-    deep: step(['gemini-3.8-flash', 'gemini-3.6-flash'], 'medium', false, true)
+    // 3.1-flash-lite is cheaper, but Google shuts it down on 2027-05-07, so it is only the second candidate.
+    base: step(['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'], 'minimal', true, false),
+    think: step(['gemini-3.8-flash', 'gemini-3.6-flash'], 'low', true, false),
+    deep: step(['gemini-3.8-flash', 'gemini-3.6-flash'], 'medium', true, false)
   },
   deepseek: {
     base: step(['deepseek-flash', 'deepseek-v4-flash'], 'none', true, true),
-    think: step(['deepseek-flash', 'deepseek-v4-flash'], 'low', false, true),
+    think: step(['deepseek-flash', 'deepseek-v4-flash'], 'low', true, false),
     deep: step(['deepseek-v4-pro', 'deepseek-flash'], 'high', false, false)
   },
   grok: {
@@ -55,9 +56,9 @@ export const MODEL_LADDER: Readonly<Record<string, Ladder | undefined>> = {
     deep: step(['grok-4.7', 'grok-4.3'], 'medium', true, true)
   },
   groq: {
-    base: step(['openai/gpt-oss-20b', 'llama-3.1-8b-instant'], 'low', true, false),
-    think: step(['openai/gpt-oss-120b', 'openai/gpt-oss-20b'], 'medium', true, false),
-    deep: step(['openai/gpt-oss-120b', 'openai/gpt-oss-20b'], 'high', true, false)
+    base: step(['openai/gpt-oss-20b'], 'low', false, true),
+    think: step(['openai/gpt-oss-120b', 'openai/gpt-oss-20b'], 'medium', false, true),
+    deep: step(['openai/gpt-oss-120b', 'openai/gpt-oss-20b'], 'high', false, true)
   },
   mistral: {
     base: step(['mistral-small-latest', 'mistral-small-2603'], 'none', true, true),
@@ -65,40 +66,41 @@ export const MODEL_LADDER: Readonly<Record<string, Ladder | undefined>> = {
     deep: step(['mistral-large-4-0', 'mistral-large-latest'], 'high', true, true)
   },
   nvidia: {
-    base: step(['nvidia/nemotron-3.5-lightning-30b-a3b', 'qwen/qwen4-35b-a3b'], 'none', true, false),
-    think: step(['nvidia/nemotron-3-ultra-550b-a55b', 'qwen/qwen4-35b-a3b'], 'none', true, false),
-    deep: step(['nvidia/nemotron-3-ultra-550b-a55b', 'qwen/qwen4-35b-a3b'], 'high', true, false)
+    base: step(['nvidia/nemotron-3.5-lightning-30b-a3b', 'qwen/qwen4-35b-a3b'], 'none', false, true),
+    think: step(['nvidia/nemotron-3-ultra-550b-a55b', 'qwen/qwen4-35b-a3b'], 'none', false, true),
+    deep: step(['nvidia/nemotron-3-ultra-550b-a55b', 'qwen/qwen4-35b-a3b'], 'high', false, true)
   },
   minimax: {
-    base: step(['MiniMax-M3', 'MiniMax-M3.1-Flash'], 'none', false, true),
-    think: step(['MiniMax-M3', 'MiniMax-M3.1-Flash'], 'medium', false, true),
-    deep: step(['MiniMax-M4', 'MiniMax-M3'], 'high', false, true)
+    // M3.1-Flash is cheaper but cannot turn thinking off, so it cannot answer at once; M3 can.
+    base: step(['MiniMax-M3', 'MiniMax-M3.1-Flash'], 'none', true, false),
+    think: step(['MiniMax-M3', 'MiniMax-M3.1-Flash'], 'medium', true, false),
+    deep: step(['MiniMax-M4', 'MiniMax-M3'], 'high', true, false)
   },
   kimi: {
-    base: step(['kimi-for-coding'], 'low', false, true),
-    think: step(['k3.2-flash', 'kimi-for-coding'], 'low', false, true),
-    deep: step(['k3.1-pro', 'kimi-for-coding'], 'low', false, true)
+    base: step(['kimi-for-coding'], 'low', true, false),
+    think: step(['k3.2-flash', 'kimi-for-coding'], 'low', true, false),
+    deep: step(['k3.1-pro', 'kimi-for-coding'], 'low', true, false)
   },
   openrouter: {
-    base: step(['openai/gpt-6-luna', 'openai/gpt-4o-mini'], 'none', false, true),
-    think: step(['openai/gpt-6.1-terra', 'openai/gpt-6-luna'], 'low', false, true),
-    deep: step(['openai/gpt-6.1-terra', 'openai/gpt-6-luna'], 'medium', false, true)
+    base: step(['openai/gpt-6-luna', 'openai/gpt-4o-mini'], 'none', true, false),
+    think: step(['openai/gpt-6.1-terra', 'openai/gpt-6-luna'], 'low', true, false),
+    deep: step(['openai/gpt-6.1-terra', 'openai/gpt-6-luna'], 'medium', true, false)
   },
   // CLIs: the user's own login resolves these; only the ids matter, the settings travel as CLI flags.
   'claude-cli': {
-    base: step(['haiku'], undefined, false, false),
-    think: step(['sonnet'], undefined, false, false),
-    deep: step(['sonnet'], undefined, false, false)
+    base: step(['haiku'], undefined, false),
+    think: step(['sonnet'], undefined, false),
+    deep: step(['sonnet'], undefined, false)
   },
   'codex-cli': {
-    base: step(['gpt-6-luna', 'gpt-5.6-luna'], 'low', false, false),
-    think: step(['gpt-6.1-terra', 'gpt-6-luna'], 'medium', false, false),
-    deep: step(['gpt-6.1-terra', 'gpt-6-luna'], 'medium', false, false)
+    base: step(['gpt-6-luna'], 'low', false),
+    think: step(['gpt-6.1-terra', 'gpt-6-luna'], 'medium', false),
+    deep: step(['gpt-6.1-terra', 'gpt-6-luna'], 'medium', false)
   },
   'gemini-cli': {
-    base: step(['flash-lite'], undefined, false, false),
-    think: step(['flash'], undefined, false, false),
-    deep: step(['flash'], undefined, false, false)
+    base: step(['flash-lite'], undefined, false),
+    think: step(['flash'], undefined, false),
+    deep: step(['flash'], undefined, false)
   }
 }
 
@@ -135,30 +137,43 @@ export function nextCandidate(id: string, model: string): string | undefined {
 
 // ─── Session memory ──────────────────────────────────────────────────────────────
 
-/** Refused id -> the one that answered, for this run of the app only. */
-const working = new Map<string, string>()
+/** Refused id -> the one that answered. Kept 10 minutes, and per key: a new key may be allowed the first one. */
+const working = new Map<string, { model: string; until: number }>()
+const MEMORY_MS = 10 * 60_000
 
-export const workingModel = (id: string, model: string): string => working.get(`${id}\0${model}`) ?? model
-export const rememberModel = (id: string, refused: string, answered: string): void =>
-  void working.set(`${id}\0${refused}`, answered)
+/** A short fingerprint, so the key itself is not copied into the map. */
+function memoryKey(id: string, model: string, key = ''): string {
+  let h = 0
+  for (let i = 0; i < key.length; i++) h = (Math.imul(h, 31) + key.charCodeAt(i)) | 0
+  return `${id}\0${model}\0${h}`
+}
+
+export function workingModel(id: string, model: string, key?: string): string {
+  const known = working.get(memoryKey(id, model, key))
+  return known && Date.now() < known.until ? known.model : model
+}
+export const rememberModel = (id: string, refused: string, answered: string, key?: string): void =>
+  void working.set(memoryKey(id, refused, key), { model: answered, until: Date.now() + MEMORY_MS })
 export const resetModelMemory = (): void => working.clear()
 
 /**
- * True only when the provider says the model itself does not exist, is retired or is not allowed for this account.
- * A rate limit, a bad key, a server fault, a network error or a refused parameter is never one.
+ * True only when the provider says the model itself does not exist, is retired or is not allowed for this account:
+ * a 404, 410 or 403 that names a model. A CLI reports no status, so its text must name the model and say it is
+ * gone. Groq answers 400 for a retired model, so its own word for that also counts.
  */
 export function isModelUnavailable(message: string): boolean {
-  const status = Number(/^(\d{3})\b/.exec(message)?.[1] ?? 0)
-  if (status && ![400, 403, 404, 410].includes(status)) return false
-  if (/reasoning_effort|thinking|temperature|parameter|max_tokens|image|response_format|prompt_cache/i.test(message)) {
+  if (
+    /<!doctype|<html|policy|deployment|reasoning_effort|thinking|temperature|parameter|max_tokens|image/i.test(message)
+  ) {
     return false
   }
-  if (status === 404 || status === 410) return true
+  const status = Number(/^(\d{3})\b/.exec(message)?.[1] ?? 0)
+  if (status === 400) return /\bmodel\b[^\n]{0,100}decommissioned/i.test(message)
+  if (status && ![403, 404, 410].includes(status)) return false
+  if (!/\bmodels?\b|models\/|model_not_found|no endpoints found/i.test(message)) return false
   return (
-    /model_not_found|model_decommissioned|model[ _]not[ _]exist|invalid[ _]model|unknown model|not a valid model|decommissioned|no endpoints found|not found for account|does not have access to (the )?model/i.test(
-      message
-    ) ||
-    /(\bmodels?\b|models\/)[^\n]{0,100}?\b(not found|does not exist|not supported|not available|not allowed|no longer available|retired|deprecated|shut ?down|no access)/i.test(
+    status > 0 ||
+    /not found|does not exist|not supported|not available|not allowed|no longer available|retired|deprecated|decommissioned|shut ?down/i.test(
       message
     )
   )
@@ -186,6 +201,11 @@ interface FallbackOptions {
   providerId: string
   model: string
   beforeProviderAttempt?: () => void | Promise<void>
+  apiKey?: string
+  /** A company policy pins this model for the provider: no other model may be tried. */
+  modelPinned?: boolean
+  /** The operator pays for the ask and allows exactly this model. */
+  viaOperator?: boolean
   handlers: DoneHandlers & { onDelta: (text: string) => void; onError: (message: string) => void }
 }
 
@@ -197,7 +217,8 @@ export function withModelFallback<T extends FallbackOptions>(
   opts: T,
   run: (o: T) => { abort: () => void }
 ): { abort: () => void } {
-  const model = workingModel(opts.providerId, opts.model)
+  if (opts.modelPinned || opts.viaOperator) return run(opts)
+  const model = workingModel(opts.providerId, opts.model, opts.apiKey)
   const next = nextCandidate(opts.providerId, model)
   if (!next) return run({ ...opts, model, handlers: namingModel(opts.handlers, opts.model, model) })
   let aborted = false
@@ -211,12 +232,13 @@ export function withModelFallback<T extends FallbackOptions>(
       handlers: {
         ...namingModel(opts.handlers, opts.model, m),
         onDelta: (text: string) => {
-          if (retried && !streamed) rememberModel(opts.providerId, opts.model, m)
+          if (retried && !streamed) rememberModel(opts.providerId, opts.model, m, opts.apiKey)
           streamed = true
           opts.handlers.onDelta(text)
         },
         onError: (message: string) => {
-          if (retried || streamed || aborted || !isModelUnavailable(message)) return opts.handlers.onError(message)
+          if (aborted) return
+          if (retried || streamed || !isModelUnavailable(message)) return opts.handlers.onError(message)
           retried = true
           // The request context is revalidated before any replay; a refusal there ends the ask.
           void Promise.resolve()
@@ -224,7 +246,9 @@ export function withModelFallback<T extends FallbackOptions>(
             .then(() => {
               if (!aborted) attempt(next)
             })
-            .catch((e: unknown) => opts.handlers.onError(e instanceof Error ? e.message : String(e)))
+            .catch((e: unknown) => {
+              if (!aborted) opts.handlers.onError(e instanceof Error ? e.message : String(e))
+            })
         }
       }
     })
@@ -252,16 +276,21 @@ export interface WireParams {
 /** The "how hard to think" fields of an OpenAI-compatible provider, in that provider's own shape. */
 export function wireParams(id: string, model: string, effort?: Effort): WireParams {
   const known = stepFor(id, model)
+  // The older mini model takes temperature and no effort setting.
+  if (/(^|\/)gpt-4o-mini$/.test(model)) return { fields: {}, sampling: true, thinks: false }
   // No ladder (custom, local, ...): the caller's value goes through as it always did.
   if (!MODEL_LADDER[id]) return { fields: effort ? { reasoning_effort: effort } : {}, thinks: false }
   // A model the ladder does not name gets nothing it might refuse; Kimi and DeepSeek think unless told.
   if (!known && id !== 'kimi' && id !== 'deepseek') return { fields: {}, thinks: false }
   const e = effort ?? known?.effort
-  const thinks = !!e && e !== 'none' && e !== 'minimal'
+  // MiniMax M3.1-Flash and M4 always think: only the depth can be set, and unset means the maximum.
+  const alwaysThinks = id === 'minimax' && /M3\.1|M4/.test(model)
+  const thinks = alwaysThinks || (!!e && e !== 'none' && e !== 'minimal')
   let fields: Record<string, unknown> = {}
   if (e) {
     if (id === 'openrouter') fields = { reasoning: { effort: e } }
     else if (id === 'nvidia') fields = { chat_template_kwargs: { enable_thinking: e !== 'none' } }
+    else if (alwaysThinks) fields = { reasoning_effort: e === 'none' || e === 'minimal' ? 'low' : e }
     else if (id === 'minimax') fields = e === 'none' ? { thinking: { type: 'disabled' } } : {}
     else if (id === 'deepseek') {
       fields =
