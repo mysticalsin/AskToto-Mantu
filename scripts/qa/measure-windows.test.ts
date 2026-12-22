@@ -6,8 +6,15 @@ import { describe, expect, it } from 'vitest'
 import { evaluate, loadBudgets, platformMetrics, sampleIdleWindow } from './measure-packaged.mjs'
 import { allowNoSsoOnRunner } from './lib/managed-config.mjs'
 import { trustOnRunner } from './lib/stream-mock.mjs'
-import { isHostedRunner, parseWindowWatch, parseWindowsSample } from './lib/windows-host.mjs'
-import { refuseWrongScreen, setLayout, summariseStream, summaryMarkdown } from './measure-windows.mjs'
+import { isHostedRunner, parseWindowWatch, parseWindowsSample, quitApp } from './lib/windows-host.mjs'
+import {
+  cleanUp,
+  grewToTheEnd,
+  refuseWrongScreen,
+  setLayout,
+  summariseStream,
+  summaryMarkdown
+} from './measure-windows.mjs'
 import { parseProcessTable } from './owned-processes.mjs'
 
 const ROOT = 'C:\\build\\win-unpacked'
@@ -133,6 +140,14 @@ describe('Windows verdict: a metric that should be measured may not be missing',
     expect(residentMemoryBytes.label).toContain('summed working set')
   })
 
+  it('says which figures were taken with a machine policy present', () => {
+    const { win32 } = budgets.platforms
+    for (const key of ['mainStallMs', 'streamFirstTextMs', 'residentMemoryBytes', 'helperProcessCount']) {
+      expect(win32[key].label).toContain('with a machine policy present')
+    }
+    expect(win32.coldLaunchMs.label).toContain('no machine policy')
+  })
+
   it('prints every metric in the job summary', () => {
     const markdown = summaryMarkdown({
       platform: 'win32',
@@ -182,15 +197,24 @@ describe('idle figures are refused when the app is dead or on the wrong screen',
 })
 
 describe('settings that were not applied are a failure', () => {
+  const noWait = async () => {}
   const page = (applied: string, enforced: boolean) => ({
     evaluate: async (expression: string) => (expression.includes('authStatus') ? enforced : applied)
   })
 
   it('names the sign-in wall when the app did not accept the managed config', async () => {
-    await expect(setLayout(page('false hide', true), 'bar')).rejects.toThrow(/managed-config/)
+    await expect(setLayout(page('false hide', true), 'bar', noWait)).rejects.toThrow(/managed-config/)
   })
   it('fails when the layout was not saved for another reason', async () => {
-    await expect(setLayout(page('true hide', false), 'bar')).rejects.toThrow(/did not apply the bar layout/)
+    await expect(setLayout(page('true hide', false), 'bar', noWait)).rejects.toThrow(/did not apply the bar layout/)
+  })
+
+  it('tries once more after 6 s, past a timed-out permission check', async () => {
+    const answers = ['false hide', 'true bar']
+    const waits: number[] = []
+    await setLayout({ evaluate: async () => answers.shift() }, 'bar', async (ms: number) => void waits.push(ms))
+    expect(answers).toEqual([])
+    expect(waits[0]).toBe(6000)
   })
 })
 
@@ -223,5 +247,48 @@ describe('runner-only changes', () => {
     } finally {
       rmSync(programData, { recursive: true, force: true })
     }
+  })
+})
+
+describe('end of the streaming window', () => {
+  it('counts an answer only if it was still growing in the last third', () => {
+    expect(grewToTheEnd({ start: 10, twoThirds: 20, end: 30 })).toBe(true)
+    expect(grewToTheEnd({ start: 10, twoThirds: 30, end: 30 })).toBe(false)
+    expect(grewToTheEnd({ start: 30, twoThirds: 30, end: 30 })).toBe(false)
+  })
+})
+
+describe('clean-up', () => {
+  it('runs every step and never throws, so the report survives', () => {
+    const ran: string[] = []
+    const failing = () => {
+      throw new Error('locked')
+    }
+    expect(() => cleanUp([failing, () => ran.push('next')])).not.toThrow()
+    expect(ran).toEqual(['next'])
+  })
+})
+
+describe('quit', () => {
+  const run = (exitsAfterAsk: boolean, leftAfterAsk: number) => {
+    const killed: number[] = []
+    let asked = false
+    let clock = 0
+    return quitApp({
+      exited: () => asked && exitsAfterAsk,
+      remaining: () => (killed.length ? [] : Array.from({ length: leftAfterAsk }, (_, i) => ({ pid: i + 2 }))),
+      ask: () => (asked = true),
+      kill: (pid: number) => killed.push(pid),
+      pid: 1,
+      politeMs: 1000,
+      wait: async (ms: number) => void (clock += ms),
+      now: () => clock
+    })
+  }
+
+  it('is closed only when the whole tree ended by itself', async () => {
+    expect(await run(true, 0)).toBe('closed')
+    expect(await run(true, 2)).toBe('killed')
+    expect(await run(false, 0)).toBe('killed')
   })
 })
