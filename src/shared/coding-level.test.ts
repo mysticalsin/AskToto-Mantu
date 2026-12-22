@@ -36,9 +36,10 @@ describe('code quality and format rules in the rail', () => {
 })
 
 describe('tier for coding asks', () => {
-  it('keeps a simple snippet on the quick tier and sends a genuinely complex one to think', () => {
-    expect(routeTier({ mode: 'answer', prompt: 'Show a Python function that reverses a string.' }, 'auto')).toBe('base')
-    expect(routeTier({ mode: 'answer', prompt: 'Write Go code for a distributed token bucket rate limiter that is free of races' }, 'auto')).toBe('think')
-    expect(routeTier({ mode: 'answer', prompt: 'Write Go code for a distributed token bucket rate limiter that is free of races' }, 'never')).toBe('base')
+  it('starts every coding ask on the quick tier unless depth is asked for', () => {
+    const prompt = 'Write Go code for a distributed token bucket rate limiter that is free of races'
+    expect(routeTier({ mode: 'answer', prompt }, 'auto')).toBe('base')
+    expect(routeTier({ mode: 'answer', prompt: `Think hard. ${prompt}` }, 'auto')).toBe('think')
+    expect(routeTier({ mode: 'answer', prompt: `Think hard. ${prompt}` }, 'never')).toBe('base')
   })
 })
