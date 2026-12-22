@@ -10,9 +10,8 @@ import { mainLog } from '../logger'
 import { readSourceText, scanMeetingSources } from './inputs'
 import { retentionGate } from './retention-stage'
 import { indexUnavailable, readIndex } from './store'
-import { hasUsableProvider } from './ingest'
-import { isDraftRecord } from './ledger-state'
-import { storeKeywordDraft } from './draft-store'
+import { hasUsableProvider, updateIndex } from './ingest'
+import { waitingRecord } from './ledger-state'
 
 const FREE_MAIL_DOMAINS = new Set(
   'gmail.com googlemail.com outlook.com hotmail.com live.com msn.com yahoo.com yahoo.fr icloud.com me.com mac.com proton.me protonmail.com aol.com gmx.com zoho.com example.com example.org local.invalid'.split(
@@ -699,20 +698,18 @@ export function extractMeetingDeterministically(
 }
 
 export interface EnsureDeterministicOptions {
-  force?: boolean
   ownDomains?: readonly string[]
 }
 
 /**
- * Materialize deterministic on-device intelligence (entities + .brain/graph.json + wiki/) for one
- * saved meeting when no uncapped LLM provider is available or LLM extraction failed.
- * Safe and idempotent: never overwrites an up-to-date ok record unless `force` is set, respects
- * confidentiality/retention gates, and never runs on unreadable/corrupt/demo-tagged files.
+ * Records that a saved meeting is waiting to be read, when no model can read it now. Nothing guessed from its text is
+ * stored: no company, person, deal, promise, graph node or wiki page. Never touches a row that already exists for
+ * this version of the file, respects the retention gates, and never runs on unreadable or demo-tagged files.
  */
 export async function ensureDeterministicMeetingGraph(
   s: Settings,
   file: string,
-  options: EnsureDeterministicOptions = {}
+  _options: EnsureDeterministicOptions = {}
 ): Promise<{ ok: boolean; applied: boolean; reason?: string }> {
   const key = basename(file)
   refuseIfDemoTagged('ensureDeterministicMeetingGraph', key)
@@ -722,36 +719,28 @@ export async function ensureDeterministicMeetingGraph(
   if (source.status !== 'ok') {
     return { ok: false, applied: false, reason: source.status }
   }
-  const sourceVersion = source.observation.version
-  const sourceDigest = source.observation.sourceDigest
-  const sourceRootId = source.observation.sourceRootId
-  if (!sourceDigest || !sourceRootId) {
-    return { ok: false, applied: false, reason: 'missing-receipt' }
-  }
+  const { version } = source.observation
 
   const existing = readIndex(s).ingested[key]
-  if (!options.force && existing?.ok && (!sourceVersion || existing.sourceVersion === sourceVersion)) {
-    return { ok: true, applied: false, reason: 'already-indexed' }
-  }
+  if (existing) return { ok: true, applied: false, reason: existing.ok ? 'already-indexed' : 'already-waiting' }
 
-  const skip = retentionGate(s, source.text)
-  if (skip) {
+  if (retentionGate(s, source.text)) {
     return { ok: false, applied: false, reason: 'retention-skipped' }
   }
 
-  return storeKeywordDraft(s, {
-    file,
-    text: source.text,
-    existing,
-    source: { ...(sourceVersion ? { sourceVersion } : {}), sourceDigest, sourceRootId },
-    extract: () => extractMeetingDeterministically(source.text, file, { ownDomains: options.ownDomains })
+  await updateIndex(s, (idx) => {
+    if (idx.ingested[key]) return
+    idx.ingested[key] = waitingRecord(version)
+    idx.backfillRequested = true
+    idx.revision += 1
   })
+  return { ok: true, applied: true }
 }
 
 /**
- * Scan saved local meetings and deterministically index any unextracted ones when no uncapped
- * LLM provider is currently available. Keeps Mantu Intelligence and the graph populated on boot
- * or after batch imports even while CLI subscriptions are capped.
+ * Scan saved local meetings and record the unread ones when no uncapped
+ * LLM provider is currently available. Lists them as waiting to be read, on boot or after
+ * batch imports.
  */
 export async function syncDeterministicMeetingsIfNoProvider(
   s: Settings,
@@ -766,8 +755,7 @@ export async function syncDeterministicMeetingsIfNoProvider(
       if (folder.status !== 'ok' || folder.source !== 'meetings') continue
       for (const item of folder.sources) {
         if (!item.local) continue
-        const rec = idx.ingested[item.key]
-        if ((rec?.ok || isDraftRecord(rec)) && (!item.version || rec!.sourceVersion === item.version)) continue
+        if (idx.ingested[item.key]) continue
         const res = await ensureDeterministicMeetingGraph(s, item.file, { ownDomains: options.ownDomains })
         if (res.applied) indexed += 1
       }

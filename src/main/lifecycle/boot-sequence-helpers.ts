@@ -7,7 +7,12 @@ import {
 } from '../brain/deterministic-extraction'
 import { runConsolidationIfDue } from '../brain/consolidate'
 import { runBrainRepairs } from '../brain/brain-repairs'
-import { reconcileMeetingsInBackground, resumeBackfillIfPending, setIngestSettledHook } from '../brain/ingest'
+import {
+  reconcileMeetingsInBackground,
+  resumeBackfillIfPending,
+  reviveRowsForAi,
+  setIngestSettledHook
+} from '../brain/ingest'
 import { catchUpIntelligenceIndexIfNeeded } from '../brain/intelligence-index'
 import { deriveOwnDomains } from '../brain/own-domains'
 import { syncGraphFromBrain } from '../graphify'
@@ -93,11 +98,13 @@ export function createBrainBootSync(deps: BrainBootSyncDeps) {
 
   const runDeferredBrainBoot = (): void => {
     wireBrainPostIngestLifecycle()
-    // Repairs first, so what they queue is picked up by the same resume.
-    void runBrainRepairs(getSettings())
-      .catch((e) => logWarn('[boot] brain repairs failed:', e))
+    void reviveRowsForAi(getSettings())
       .then(() => resumeBackfillIfPending())
       .catch((e) => logWarn('[boot] resumeBackfillIfPending failed:', e))
+    // Cleanups wait and run in batches, off the start path; what they queue is resumed when they end.
+    void runBrainRepairs(getSettings())
+      .then(() => resumeBackfillIfPending())
+      .catch((e) => logWarn('[boot] brain repairs failed:', e))
     void reconcileMeetingsInBackground().catch((e) => logWarn('[boot] reconcileMeetingsInBackground failed:', e))
     void syncDeterministicBrainAndGraphOnBoot().catch((e) =>
       logWarn('[boot] syncDeterministicBrainAndGraphOnBoot failed:', e)

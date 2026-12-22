@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { UnconfirmedTag } from '../components/UnconfirmedTag'
+import { UnreadList } from '../components/UnreadList'
+import { UnreadMeetings } from '../components/UnreadMeetings'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import type { DashboardData, MeetingFeedRow } from '../types/data'
 import { bandColor, bandLabel } from '../lib/format'
@@ -86,6 +87,14 @@ export const MeetingsView = memo(function MeetingsView({ data }: Props) {
   const needing = useMemo(() => needingRows(callTypes), [callTypes])
 
   if (withContent.length === 0 && needing.length === 0) {
+    if (data.unread_meetings?.length)
+      return (
+        <div className="mx-auto max-w-7xl px-6 py-8">
+          <h1 className="mb-6 text-2xl font-semibold text-white/95">Meetings</h1>
+          <UnreadMeetings data={data} />
+          <UnreadList data={data} />
+        </div>
+      )
     return (
       <EmptyState
         title="Meetings"
@@ -99,6 +108,10 @@ export const MeetingsView = memo(function MeetingsView({ data }: Props) {
   return (
     <div className="mx-auto max-w-7xl px-6 py-8">
       <h1 className="text-2xl font-semibold text-white/95">Meetings</h1>
+      <div className="mt-4">
+        <UnreadMeetings data={data} />
+        <UnreadList data={data} />
+      </div>
       <p className="mt-1 text-xs text-white/40">
         {withContent.length > 0
           ? `Newest first: ${meetings.length} total${density.undated > 0 ? `, ${density.undated} undated (excluded from the cadence strip below)` : ''}.`
@@ -229,10 +242,7 @@ const MeetingRow = memo(function MeetingRow({
         title={hasSentiment ? bandLabel[meeting.sentiment] : 'No sentiment recorded'}
       />
       <span className="flex-shrink-0 whitespace-nowrap text-xs text-white/40">{humanizeDate(meeting.date)}</span>
-      <span className="min-w-[180px] flex-1 truncate text-sm text-white/85">
-        {meeting.title24}
-        {meeting.unconfirmed && <UnconfirmedTag />}
-      </span>
+      <span className="min-w-[180px] flex-1 truncate text-sm text-white/85">{meeting.title24}</span>
       {meeting.account && accountIsLinkable && (
         <Link
           to={`/graph?focus=${accountNodeId}`}

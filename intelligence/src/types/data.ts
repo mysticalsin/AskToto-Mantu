@@ -115,7 +115,6 @@ export interface Commitment {
   quote: string
   date: string
   meeting: string
-  unconfirmed?: boolean
 }
 
 /** A meeting ref an entity was mapped to — same 3-field shape as the brain's own MeetingRef schema
@@ -150,8 +149,6 @@ export interface Deal {
   win_likelihood_band: WinLikelihoodBand | null
   /** A band nobody reviewed yet: a suggestion, never a fact. */
   win_likelihood_band_pending?: WinLikelihoodBand | null
-  /** Only a keyword draft supports this record. */
-  unconfirmed?: boolean
   // MI-4 render-gate invariant (src/shared/brain.ts's RENDERABLE_PROVENANCE_STATES): a bare LLM
   // extraction must NEVER render as a real figure, no matter how confident. `amount`/`close_date` are
   // populated ONLY once a human has verified/pinned/edited the value (field_state.amount/close_date would
@@ -284,7 +281,6 @@ export interface Reason {
 
 /** The account entity itself (distinct from ScopeSummary, which is a per-scope rollup across deals). */
 export interface Account {
-  unconfirmed?: boolean
   slug: string
   name: string
   sector: string
@@ -306,7 +302,6 @@ export interface StanceTrailEntry {
 /** The person entity itself — role, which account they belong to, their own commitment ledger, and
  *  the trail of stances they've taken across meetings (for spotting a champion cooling off). */
 export interface Person {
-  unconfirmed?: boolean
   slug: string
   name: string
   role: string | null
@@ -329,7 +324,21 @@ export interface MeetingFeedRow {
   account: string | null
   sentiment: WinLikelihoodBand
   topics: string[]
-  unconfirmed?: boolean
+}
+
+/** A meeting no model has read: only what is certain about it. */
+export interface UnreadMeeting {
+  file: string
+  title: string
+  date: string
+  attendees: string[]
+  state: 'waiting' | 'failed'
+}
+
+/** Two account records whose names differ only by legal form. */
+export interface CompanySuggestion {
+  a: { id: string; name: string }
+  b: { id: string; name: string }
 }
 
 /** A transcript that failed extraction — surfaced honestly instead of silently vanishing from counts. */
@@ -374,6 +383,10 @@ export interface DashboardData {
   // Brain-wide health, surfaced honestly instead of dropped on the floor.
   warnings: string[]
   ingest_errors: IngestError[]
+  /** Absent only in older fixtures. */
+  unread_meetings?: UnreadMeeting[]
+  ai_ready?: boolean
+  company_suggestions?: CompanySuggestion[]
   status: StatusCounts
   /** True when the decisions sidecar could not be read on this device, so no deal carries a decision
    *  (different from "none recorded"). Absent in a standalone data.json. */

@@ -1,44 +1,85 @@
 /**
- * "Northwind" and "Northwind Inc." are one company. Only a legal form at the END of a name is ignored, and only
- * while a name remains: every other word keeps two names apart.
+ * When two written names are certainly one company: the same letters and digits, in any script, and the same legal
+ * form in any spelling. A different or missing form is only ever a suggestion for a person to decide.
  */
+import { createHash } from 'node:crypto'
+import type { EntityKind, MeetingExtraction } from '@shared/brain'
 import { slugify } from './entity-values'
-import type { EntityKind } from '@shared/brain'
 
-// Any casing. Dots are removed before the test, so "S.A.R.L." and "L.L.C." match too.
-const SUFFIXES = new Set(['inc', 'ltd', 'llc', 'sarl', 'gmbh', 'pty', 'plc', 'corp', 'co'])
-// These are ordinary words in other casings ("Spa", "Sa", "Ag"): only the written legal form counts.
-const EXACT_SUFFIXES = new Set(['SA', 'SAS', 'AG', 'BV', 'NV', 'SL', 'SpA', 'SPA'])
-
-function isLegalSuffix(token: string): boolean {
-  const bare = token.replace(/\./g, '')
-  if (SUFFIXES.has(bare.toLowerCase()) || EXACT_SUFFIXES.has(bare)) return true
-  return token.includes('.') && EXACT_SUFFIXES.has(bare.toUpperCase())
+const FORMS: Record<string, string> = {
+  inc: 'inc',
+  incorporated: 'inc',
+  ltd: 'ltd',
+  limited: 'ltd',
+  corp: 'corp',
+  corporation: 'corp',
+  co: 'co',
+  company: 'co'
 }
+for (const form of ['llc', 'sa', 'sas', 'sarl', 'gmbh', 'ag', 'bv', 'nv', 'spa', 'sl', 'pty', 'plc']) FORMS[form] = form
 
-export function withoutLegalSuffix(name: string): string {
-  const tokens = name.split(/[\s,]+/).filter(Boolean)
+function parse(name: string): { base: string; form: string } {
+  const tokens = name
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '') // Latin accents only: other scripts' marks are part of the letter.
+    .normalize('NFC')
+    .toLowerCase()
+    .split(/[\s,]+/)
+    .map((t) => t.replace(/\./g, ''))
+    .filter(Boolean)
+  const forms: string[] = []
   // "Ferro & Co" is a name, not "Ferro &" plus a legal form.
-  while (tokens.length > 1 && isLegalSuffix(tokens.at(-1)!) && !/^(&|and|et)$/i.test(tokens.at(-2)!)) tokens.pop()
-  return tokens.join(' ')
+  while (tokens.length > 1 && Object.hasOwn(FORMS, tokens.at(-1)!) && !/^(&|and|et)$/.test(tokens.at(-2)!))
+    forms.unshift(FORMS[tokens.pop()!]!)
+  const base = tokens.join('').replace(/[^\p{L}\p{N}\p{M}]+/gu, '')
+  return { base: base || name, form: forms.join(' ') }
 }
 
-export const companyKey = (name: string): string => slugify(withoutLegalSuffix(name))
-
+export const companyBase = (name: string): string => parse(name).base
+export function companyKey(name: string): string {
+  const { base, form } = parse(name)
+  return `${base}|${form}`
+}
 export const sameCompany = (a: string, b: string): boolean => companyKey(a) === companyKey(b)
 
-/** The account id a name belongs to. An exact alias (where a human correction lives) always wins. */
+/** True when the file-name slug drops letters of this name, so two companies could land on one slug. */
+const losesLetters = (name: string): boolean => /[^a-z0-9]/.test(companyBase(name))
+
+/** The alias rewrite matches on slugs, so a name whose slug loses letters is put back as it was heard. */
+export function keepScripts(x: MeetingExtraction, rewrite: () => void): void {
+  const said = x.account?.name
+  rewrite()
+  if (!said || !x.account || sameCompany(said, x.account.name)) return
+  if (losesLetters(said) || losesLetters(x.account.name)) x.account.name = said
+}
+
+interface Named {
+  name: string
+  aliases: string[]
+}
+
+/** The account id a name belongs to. A person's own rename or merge (an alias) always wins. */
 export function resolveAccountSlug(
   aliasMap: Map<string, { kind: EntityKind; id: string; displayName: string }> | undefined,
-  name: string
+  name: string,
+  store: { ids: () => string[]; read: (id: string) => Named | null }
 ): string {
+  const slug = slugify(name)
   const key = companyKey(name)
-  for (const slug of [slugify(name), key]) {
+  const owns = (id: string): boolean => {
+    const a = store.read(id)
+    return !!a && [a.name, ...a.aliases].some((n) => companyKey(n) === key)
+  }
+  if (!losesLetters(name)) {
     const hit = aliasMap?.get(slug)
-    if (hit?.kind === 'account') return hit.id
+    if (hit?.kind === 'account') {
+      const held = store.read(hit.id)
+      if (!held || !losesLetters(held.name) || owns(hit.id)) return hit.id
+    }
   }
-  for (const hit of aliasMap?.values() ?? []) {
-    if (hit.kind === 'account' && companyKey(hit.displayName) === key) return hit.id
-  }
-  return slugify(name)
+  const same = store.ids().find(owns)
+  if (same) return same
+  const held = store.read(slug)
+  if (!held || !(losesLetters(name) || losesLetters(held.name))) return slug
+  return `${slug}-${createHash('sha256').update(key).digest('hex').slice(0, 8)}`
 }

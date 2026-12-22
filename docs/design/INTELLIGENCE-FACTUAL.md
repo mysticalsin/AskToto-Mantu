@@ -2,15 +2,35 @@
 
 Scope: the Intelligence window. It reuses the existing tokens and components; no new colours.
 
-## States
+## Rule
 
-| State | Where | How it looks |
+A meeting no model has read is stored as its state only. Nothing is guessed from its text: no company, person, deal, promise, signal or topic. What older versions stored that way is removed after start, in batches, and the meeting is queued again.
+
+## Unread meetings
+
+| State | Meaning | Today and Meetings |
 |---|---|---|
-| Meetings could not be read | Today, above the content, or alone when nothing else exists | The existing amber notice: count, link to Stats, one Retry button (same call as Update Intelligence) |
-| Only a keyword draft supports a record or a promise | Deal, account and person headers, promise rows, the meetings list | Small amber "Unconfirmed" tag (`components/UnconfirmedTag.tsx`) |
-| Win likelihood nobody reviewed | Deal details | "Good (unconfirmed)" with the existing Accept control; no colour, no chart count |
-| Stage not stated | Deal details, account list | "Stage unknown" |
-| Paraphrase | Claims, coaching sources | Plain text, no quote marks. "Quoted evidence" only when every item has a quote |
+| Waiting to be read | Queued for a model. Not a failure | Count, and "newest first, when the computer is idle". Listed with title, date, attendees |
+| Could not be read | A read was tried and failed | Count, Stats link, Retry. Retry answers "Retry started." outside the status region |
+| Connect an AI to read them | No AI is set up | Count and where to connect one. No Retry |
+
+When an AI becomes ready (and at the first check after launch), rows that failed only for lack of an AI or network go back to waiting.
+
+## Reading pace
+
+Newest meeting first, up to three at once (one with a local model), paused while the computer is busy, with the existing retry back-off. Estimate, not measured: at 20 to 60 seconds a meeting, 300 meetings take about 35 to 100 minutes of idle time with three at once, or 2 to 5 hours one at a time.
+
+## One company
+
+The same letters and digits in any script, plus the same legal form in any spelling, is one record. A different or missing legal form is only suggested, in Accounts: "Same company? Acme / Acme Inc." with Merge and Keep apart. Merge is the journaled merge, with Undo while the app stays open (afterwards from the record page in Métis).
+
+## Facts
+
+| What | How it looks |
+|---|---|
+| Win likelihood nobody reviewed | "Good (unconfirmed)" with the existing Accept control; no colour, no chart count |
+| Stage not stated | "Stage unknown" |
+| Paraphrase | Plain text, no quote marks. "Quoted evidence" only when every item has a quote |
 
 ## Not covered yet
 

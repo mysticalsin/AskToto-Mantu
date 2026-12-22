@@ -124,7 +124,10 @@ const READER_CHANNELS = [
   'brain:okfForceOrganize',
   'brain:okfStatus',
   IPC.brainRead,
-  IPC.brainFieldDecision
+  IPC.brainFieldDecision,
+  'brain:companyMerge',
+  'brain:companyKeepApart',
+  'brain:companyUndo'
 ]
 const MAIN_WINDOW_CHANNELS = [
   IPC.brainOpenDashboard,

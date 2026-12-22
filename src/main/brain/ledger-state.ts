@@ -1,64 +1,42 @@
 /**
  * What an ingest ledger row means. Pure: no disk, no queue.
  *
- * A meeting is `ok` only when a model read it (or it was deliberately skipped). When the model failed or none was
- * configured, the keyword fallback may still fill a draft. That row stays `ok: false`, so it is retried like any
- * failure, and keeps the source receipt: a failed row WITH a receipt is one whose stored facts are unconfirmed.
+ * A meeting is `ok` only when a model read it (or it was deliberately skipped). Until then the row holds its state and
+ * nothing else about the meeting is stored: no keyword guess reaches an entity, the wiki, Ask or the dashboard.
  */
-import type { BrainIndex, MeetingExtraction } from '@shared/brain'
+import type { BrainIndex } from '@shared/brain'
 import { redactPathsInError } from './ingest-error-redact'
 
 export type LedgerRecord = BrainIndex['ingested'][string]
 
-export const DRAFT_ERROR = 'Not read by an AI model yet: only a keyword draft exists.'
+/** The row of a meeting waiting for a model to read it. Not a failure (see isPendingIngestRecord). */
+export const waitingRecord = (sourceVersion?: string): LedgerRecord => ({
+  at: Date.now(),
+  ok: false,
+  ...(sourceVersion ? { sourceVersion } : {}),
+  attempts: 0
+})
 
-export const isDraftRecord = (r: LedgerRecord | undefined): boolean => !!r && !r.ok && !!r.sourceDigest
+const NO_AI_OR_NETWORK =
+  /no configured ai|no .*provider|api key|sign(ed)?[ -]?in|unauthorized|authentication|\b40[13]\b|network|fetch failed|ENOTFOUND|ECONN|ETIMEDOUT|EAI_AGAIN|offline|timed? ?out/i
 
-/** The fields a later failure or a queued retry must carry over, so the draft stays marked. */
-export function draftReceipt(r: LedgerRecord | undefined): Pick<LedgerRecord, 'sourceDigest' | 'sourceRootId'> {
-  return isDraftRecord(r) ? { sourceDigest: r!.sourceDigest, sourceRootId: r!.sourceRootId } : {}
-}
-
-/** The row for a meeting that now holds a keyword draft. Retry pacing from earlier failures is kept. */
-export function draftRecord(
-  previous: LedgerRecord | undefined,
-  source: { sourceVersion?: string; sourceDigest: string; sourceRootId: string }
-): LedgerRecord {
-  return {
-    at: Date.now(),
-    ok: false,
-    error: previous?.error ?? DRAFT_ERROR,
-    ...source,
-    attempts: previous?.attempts ?? 0,
-    ...(previous?.retryAfter ? { retryAfter: previous.retryAfter } : {}),
-    ...(previous?.exhausted ? { exhausted: true } : {})
+/** Rows that failed only because no AI could be reached go back to waiting. Returns how many. */
+export function reviveForAi(ledger: BrainIndex['ingested']): number {
+  let revived = 0
+  for (const [key, record] of Object.entries(ledger)) {
+    if (record.ok || !record.error || !NO_AI_OR_NETWORK.test(record.error)) continue
+    ledger[key] = waitingRecord(record.sourceVersion)
+    revived += 1
   }
+  return revived
 }
-
-const drafts = new WeakSet<MeetingExtraction>()
-/** Tags an extraction as the keyword fallback's, so storing it never marks the meeting as read. */
-export function asKeywordDraft(x: MeetingExtraction): MeetingExtraction {
-  drafts.add(x)
-  return x
-}
-export const isKeywordDraft = (x: MeetingExtraction): boolean => drafts.has(x)
-
-/** At most this many drafts are re-read per unattended pass, so an old store does not call the model in a burst. */
-export const DRAFTS_PER_AUTOMATIC_PASS = 20
 
 let providerWasReady: boolean | null = null
-/** True once when a usable provider appears after there was none. */
+/** True when a usable provider appears after it was missing. */
 export function providerBecameReady(ready: boolean): boolean {
   const became = ready && providerWasReady === false
   providerWasReady = ready
   return became
-}
-
-/** Meetings whose facts must not be presented as settled: confidential ones and unconfirmed drafts. */
-export function withUnconfirmed(confidential: ReadonlySet<string>, ledger: BrainIndex['ingested']): Set<string> {
-  const out = new Set(confidential)
-  for (const [key, record] of Object.entries(ledger)) if (isDraftRecord(record)) out.add(key)
-  return out
 }
 
 /**
@@ -102,8 +80,7 @@ export function ingestFailureCounts(
     if (record.ok || isPendingIngestRecord(record)) continue
     if (record.exhausted) exhausted++
     else failed++
-    // A draft-only row is waiting for a model, not a provider fault to name in the failure banner.
-    if (record.error && record.error !== DRAFT_ERROR) byError.set(record.error, (byError.get(record.error) ?? 0) + 1)
+    if (record.error) byError.set(record.error, (byError.get(record.error) ?? 0) + 1)
   }
   let topError: string | undefined
   let topCount = 0

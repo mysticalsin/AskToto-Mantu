@@ -1,5 +1,4 @@
 import { memo, useEffect, useMemo, useState } from 'react'
-import { UnconfirmedTag } from '../components/UnconfirmedTag'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { DashboardData, MeetingRef } from '../types/data'
@@ -182,10 +181,7 @@ export const PeopleView = memo(function PeopleView({ data }: Props) {
         >
           <div className="lg:col-span-1 space-y-4">
             <div className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-5">
-              <h2 className="text-lg font-semibold text-white/90">
-                {person.name}
-                {person.unconfirmed && <UnconfirmedTag />}
-              </h2>
+              <h2 className="text-lg font-semibold text-white/90">{person.name}</h2>
               <dl className="mt-3 space-y-2 text-sm">
                 <Row
                   label="Role"
@@ -251,10 +247,7 @@ export const PeopleView = memo(function PeopleView({ data }: Props) {
                       </span>
                       <span className="text-[11px] text-white/40">{c.date}</span>
                     </div>
-                    <p className="mt-1.5 break-words text-xs text-white/80 [overflow-wrap:anywhere]">
-                      {c.text}
-                      {c.unconfirmed && <UnconfirmedTag />}
-                    </p>
+                    <p className="mt-1.5 break-words text-xs text-white/80 [overflow-wrap:anywhere]">{c.text}</p>
                     {c.due_hint && <div className="mt-1 text-[11px] text-white/40">Due {c.due_hint}</div>}
                   </div>
                 ))}

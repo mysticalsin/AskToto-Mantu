@@ -123,7 +123,9 @@ describe('keyword draft of a meeting the model did not read', () => {
   it('takes an old guess out, even after a rename, and lets the model read the meeting', async () => {
     const s = getSettings()
     await storeOldFallback()
-    expect((await renameEntity(s, { kind: 'account', id: 'northwindtrading', newName: 'Northwind Trading' })).ok).toBe(true)
+    expect((await renameEntity(s, { kind: 'account', id: 'northwindtrading', newName: 'Northwind Trading' })).ok).toBe(
+      true
+    )
     await repairs()
     expect(readIndex(s).ingested[FILE]?.ok).toBe(false)
     expect(readAccount(s, 'northwindtrading')).toBeNull()
@@ -157,5 +159,12 @@ describe('keyword draft of a meeting the model did not read', () => {
     expect(mod.reviveForAi(ledger)).toBe(2)
     expect(ledger.a).toMatchObject({ attempts: 0 })
     expect(ledger.c).toMatchObject({ attempts: 6, exhausted: true })
+  })
+
+  it('reads the newest meetings first', async () => {
+    const path = './inputs-order'
+    const mod = (await import(path)) as { newestFirst: (x: Array<{ key: string }>) => Array<{ key: string }> }
+    const keys = ['2026-01-05_090000-a.md', '2026-11-28_140000-b.md', '2026-03-01_100000-c.md']
+    expect(mod.newestFirst(keys.map((key) => ({ key }))).map((x) => x.key)).toEqual([keys[1], keys[2], keys[0]])
   })
 })

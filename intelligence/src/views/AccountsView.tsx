@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState } from 'react'
-import { UnconfirmedTag } from '../components/UnconfirmedTag'
+import { SameCompany } from '../components/SameCompany'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { DashboardData, MeetingRef } from '../types/data'
@@ -115,6 +115,7 @@ export const AccountsView = memo(function AccountsView({ data }: Props) {
       return (
         <div className="mx-auto max-w-7xl px-6 py-8">
           <h1 className="text-2xl font-semibold text-white/95">Accounts</h1>
+      <SameCompany data={data} />
           <div className="mt-6 rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-6 text-sm text-white/60">
             No account named &ldquo;{acctParam}&rdquo;. It may have been renamed or merged.{' '}
             <button
@@ -146,6 +147,7 @@ export const AccountsView = memo(function AccountsView({ data }: Props) {
   return (
     <div className="mx-auto max-w-7xl px-6 py-8">
       <h1 className="text-2xl font-semibold text-white/95">Accounts</h1>
+      <SameCompany data={data} />
       <p className="mt-1 text-sm text-white/50">Every mapped account: relationships, deals, and why you win or lose.</p>
 
       <div className="mt-6 flex flex-wrap gap-2">
@@ -192,10 +194,7 @@ export const AccountsView = memo(function AccountsView({ data }: Props) {
         >
           <div className="lg:col-span-1 space-y-4">
             <div className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-5">
-              <h2 className="text-lg font-semibold text-white/90">
-                {account.name}
-                {account.unconfirmed && <UnconfirmedTag />}
-              </h2>
+              <h2 className="text-lg font-semibold text-white/90">{account.name}</h2>
               <dl className="mt-3 space-y-2 text-sm">
                 <Row
                   label="Sector"

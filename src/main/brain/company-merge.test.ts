@@ -7,7 +7,8 @@ import { MeetingExtractionSchema } from '@shared/brain'
 import { getSettings, setSettings } from '../store'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { ingestExtraction } from './ingest'
-import { listEntities, readAccount, wikiDir } from './store'
+import { wikiDir } from './publish'
+import { listEntities, readAccount } from './store'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 
 vi.mock('electron')
@@ -58,7 +59,11 @@ describe('one company, one account', () => {
     await save('Northwind Inc', 'a.md')
     await save('Northwind, Incorporated', 'b.md')
     expect(accounts()).toEqual(['northwind-inc'])
-    expect(readAccount(getSettings(), 'northwind-inc')?.meetings.map((m) => m.file).sort()).toEqual(['a.md', 'b.md'])
+    expect(
+      readAccount(getSettings(), 'northwind-inc')
+        ?.meetings.map((m) => m.file)
+        .sort()
+    ).toEqual(['a.md', 'b.md'])
   })
 
   it('keeps other scripts and other legal forms apart', async () => {

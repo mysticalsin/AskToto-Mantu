@@ -28,7 +28,8 @@ import {
   writeAccount,
   readDeal,
   writeDeal,
-  cloneEntity
+  cloneEntity,
+  listEntities
 } from './store'
 import { readCorrectionsJournal, resolveEntitySlug } from './corrections'
 import { resolveAccountSlug, sameCompany } from './company-name'
@@ -196,7 +197,7 @@ export async function mergeExtraction(
   // 'EXTRACTED' default in that case, and amount/close_date simply never populate (their raw
   // extraction fields don't exist on any pre-MI-4 test fixture either).
   preparedText?: string
-): Promise<void> {
+): Promise<{ x: MeetingExtraction; aliasMap: typeof aliasMap }> {
   let x = extraction
   const fp = await dismissFingerprinter(s)
   const mergeProv = <T>(
@@ -220,7 +221,15 @@ export async function mergeExtraction(
   const meetingId = `meeting:${slugify(ref.file)}`
   addNode(meetingId, 'meeting', ref.title || ref.file)
 
-  const accountSlug = x.account && x.account.name.trim() ? resolveAccountSlug(aliasMap, x.account.name) : null
+  const accountSlug =
+    x.account && x.account.name.trim()
+      ? resolveAccountSlug(aliasMap, x.account.name, {
+          ids: () => listEntities(s, 'account'),
+          read: (id) => readAccount(s, id)
+        })
+      : null
+  // Publishing resolves names through this map, so the name chosen here leads to the account written here.
+  let published = aliasMap
   if (x.account && accountSlug) {
     const acc = cloneEntity(readAccount(s, accountSlug)) ?? {
       schema_version: BRAIN_SCHEMA_VERSION,
@@ -282,6 +291,7 @@ export async function mergeExtraction(
     addEdge(`account:${accountSlug}`, `sector:${acc.sector}`, 'in-sector', x.account!.sector_confidence)
     addEdge(`account:${accountSlug}`, meetingId, 'discussed-in', x.account!.confidence)
     await writeAccount(s, accountSlug, acc)
+    published = new Map(aliasMap).set(slugify(acc.name), { kind: 'account', id: accountSlug, displayName: acc.name })
   }
 
   // MQA-244: every commitment must reach a ledger that is actually rendered, or it is silently lost.
@@ -538,4 +548,5 @@ export async function mergeExtraction(
   }
 
   await writeGraph(s, graph)
+  return { x, aliasMap: published }
 }

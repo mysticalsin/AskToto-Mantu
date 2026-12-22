@@ -300,7 +300,8 @@ async function retractLocked(
   s: Settings,
   file: string,
   reason: RetractReason,
-  counts: RetractionCounts
+  counts: RetractionCounts,
+  shared?: Store
 ): Promise<{
   complete: boolean
   store: Store
@@ -313,7 +314,7 @@ async function retractLocked(
   const item: PendingItem = prior ?? { at: new Date().toISOString(), reason, dead: [], removed: [] }
   await writePending(s, { v: 1, items: { ...pending.items, [file]: item } })
 
-  const store = loadStore(s)
+  const store = shared ?? loadStore(s)
   const aliasMap = readAliasMap(s) // before any merge entry is tombstoned: decisions kept under a merged-away key
   const tally = newTally()
   const dead = new Set(item.dead)
@@ -486,7 +487,7 @@ async function retractLocked(
 /** Republish what the retraction touched: regenerate the affected entity pages and indexes, remove the rest. */
 async function refreshWiki(
   s: Settings,
-  file: string,
+  files: readonly string[],
   run: { store: Store; changed: Set<string>; deleted: Array<[EntityKind, string]> },
   counts: RetractionCounts
 ): Promise<void> {
@@ -501,7 +502,7 @@ async function refreshWiki(
       const i = key.indexOf(':')
       await removeFromWiki(s, key.slice(0, i) as EntityKind, key.slice(i + 1))
     }
-    await removeMeetingCard(s, file)
+    for (const file of files) await removeMeetingCard(s, file)
     return
   }
   const confidential = await readConfidentialMeetings(s)
@@ -511,7 +512,7 @@ async function refreshWiki(
     counts.wiki_pages += 1
   }
   // A deleted or confidential-flagged meeting gets no card: publishMeetingCard unlinks it in both cases.
-  await publishMeetingCard(s, file, confidential)
+  for (const file of files) await publishMeetingCard(s, file, confidential)
   await publishIndexes(s, confidential)
 }
 
@@ -537,7 +538,7 @@ export async function retractMeeting(
       const run = await withEntityLock(() => retractLocked(s, file, reason, counts))
       complete = run.complete
       needles = run.needles
-      await refreshWiki(s, file, run, counts)
+      await refreshWiki(s, [file], run, counts)
     } else complete = true
   } catch (error) {
     mainLog.warn(
@@ -547,4 +548,40 @@ export async function retractMeeting(
   // Content-free receipt: an opaque date stamp for the meeting and a count per store, never a name or a quote.
   auditLog('brain.meeting_retracted', { meetingRef: auditMeetingRef(file), reason, complete, ...counts })
   return { complete, counts, warningNeedles: needles }
+}
+
+/**
+ * Several meetings at once, for cleanup jobs: the entity files are read once and the wiki is refreshed once.
+ * `settled` runs under the entity lock for each meeting whose retraction is complete; the rest stay pending.
+ */
+export async function retractMeetings(
+  s: Settings,
+  files: readonly string[],
+  reason: RetractReason,
+  settled: (file: string) => void
+): Promise<void> {
+  if (!(await exists(brainDir(s)))) return files.forEach(settled)
+  const counts = emptyCounts()
+  const changed = new Set<string>()
+  const deleted: Array<[EntityKind, string]> = []
+  const store = await withEntityLock(async () => {
+    const shared = loadStore(s)
+    for (const file of files) {
+      let complete = false
+      try {
+        const run = await retractLocked(s, file, reason, counts, shared)
+        for (const key of run.changed) changed.add(key)
+        deleted.push(...run.deleted)
+        complete = run.complete
+        if (complete) settled(file)
+      } catch (error) {
+        mainLog.warn(`[brain] retraction of a meeting did not finish: ${String(error)}`)
+      }
+      auditLog('brain.meeting_retracted', { meetingRef: auditMeetingRef(file), reason, complete })
+    }
+    return shared
+  })
+  await refreshWiki(s, files, { store, changed, deleted }, counts).catch((error) =>
+    mainLog.warn(`[brain] wiki refresh after a retraction did not finish: ${String(error)}`)
+  )
 }

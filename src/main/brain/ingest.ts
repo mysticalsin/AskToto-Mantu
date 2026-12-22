@@ -40,14 +40,8 @@ import {
 import { auditLog, mainLog } from '../logger'
 import { okLedgerRecord, recordRetentionSkip, retainExtraction, retentionGate } from './retention-stage'
 import { runGatedOpportunityPass } from './opportunity-gate'
-import {
-  DRAFTS_PER_AUTOMATIC_PASS,
-  draftReceipt,
-  isDraftRecord,
-  isKeywordDraft,
-  providerBecameReady
-} from './ledger-state'
-import { upgradeDraft } from './draft-upgrade'
+import { providerBecameReady, reviveForAi } from './ledger-state'
+import { newestFirst } from './inputs-order'
 export { ingestFailureCounts, ingestFailureDetails, isPendingIngestRecord } from './ledger-state'
 import { appendTimeSavedEvent } from '../time-saved-log'
 import { estimateSecondBrainMinutes } from '@shared/time-saved-events'
@@ -85,6 +79,7 @@ import {
 } from './store'
 import { applyCorrections, readAliasMap, replayCorrections, readCorrectionsJournalSafe } from './corrections'
 import { mergeExtraction } from './merge-extraction'
+import { keepScripts } from './company-name'
 import { enrichAgendaWithMeetingExtraction } from './agenda-memory'
 import { applyHumanMarks } from './human-marks-apply'
 import { lintBrain } from './lint'
@@ -881,12 +876,10 @@ export async function ingestExtraction(
   sourceDigest?: string,
   sourceRootId?: string
 ): Promise<void> {
-  const draft = isKeywordDraft(x) // before the filter below returns a new object
   // A persisted checkpoint can predate verification and retention plumbing: re-verify, then apply the filter.
   x = preparedText === undefined ? x : retainExtraction(s, verifyExtraction(x, preparedText), preparedText, md)
   const key = indexKey ?? basename(file)
   if (x.retention_skipped) {
-    if (draft) return // a keyword guess never decides that a meeting is finished
     const v = sourceVersion ?? (await meetingSourceVersion(file))
     return recordRetentionSkip(x, key, v, [sourceDigest, sourceRootId], (m) => updateIndex(s, m))
   }
@@ -958,7 +951,7 @@ export async function ingestExtraction(
   // Persisting the (possibly rewritten) extraction rather than the raw one keeps the stored meeting
   // file and the merged entities in agreement.
   const aliasMap = readAliasMap(s)
-  applyCorrections(x, aliasMap)
+  keepScripts(x, () => applyCorrections(x, aliasMap))
   await writeMeetingExtraction(s, extractionSlug(key), x)
   // Cross-link non-recruiting recorded meeting topics/summary onto matching past agenda record (best-effort).
   if (x.call_type?.category !== 'recruiting') {
@@ -966,14 +959,13 @@ export async function ingestExtraction(
   }
   // Recruiting and delivery calls are tagged and stored, never merged into the sales entities or the wiki mirror.
   const sales = x.call_type?.category !== 'recruiting' && x.call_type?.category !== 'delivery'
-  if (sales) await mergeExtraction(s, x, ref, aliasMap, preparedText)
+  const merged = sales ? await mergeExtraction(s, x, ref, aliasMap, preparedText) : undefined
   // Task MI-5: regenerate the touched entity pages + note card after every merge (live and backfill; the
   // index regeneration is throttled separately). No-ops when publishBrainPages is off.
-  if (sales) await trackedPublication(() => publishForExtraction(s, x, ref, aliasMap))
+  if (merged) await trackedPublication(() => publishForExtraction(s, merged.x, ref, merged.aliasMap))
   const version = sourceVersion ?? (await meetingSourceVersion(file))
   await updateIndex(s, (idx) => {
-    // A draft's row was written by the fallback before this merge and stays as it is.
-    if (!draft) idx.ingested[key] = okLedgerRecord(x, version, validReceipt ? [sourceDigest, sourceRootId] : undefined)
+    idx.ingested[key] = okLedgerRecord(x, version, validReceipt ? [sourceDigest, sourceRootId] : undefined)
     idx.revision += 1
   })
 }
@@ -1085,7 +1077,6 @@ async function runExtractionStage(job: Job): Promise<JobResult> {
         aborted: true
       }
     }
-    await upgradeDraft(s, jobKey(job), extractionSlug(jobKey(job)), (m) => updateIndex(s, m))
     return { job, s, ok: true, x: extraction, md, preparedText, sourceDigest, sourceRootId }
   } catch (error) {
     return { job, s, ok: false, error, unreadable: false, aborted: !isJobAdmissionOpen(job) }
@@ -1174,7 +1165,6 @@ async function finishJob(result: JobResult): Promise<IngestSettledEvent | null> 
           at: now,
           ok: false,
           error: e instanceof Error ? e.message : String(e),
-          ...draftReceipt(previous),
           ...(version ? { sourceVersion: version } : {}),
           ...retryStateAfterFailure(
             previous,
@@ -1632,8 +1622,7 @@ export async function enqueueIngest(
       idx.backfillRequested = true
       // A retry must clear the previous error while leaving an honest durable pending record. The write
       // itself is tiny and local; extraction remains fully backgrounded after this point.
-      const version = sourceVersion ? { sourceVersion } : {}
-      idx.ingested[key] = { at: Date.now(), ok: false, ...version, ...draftReceipt(idx.ingested[key]), attempts: 0 }
+      idx.ingested[key] = { at: Date.now(), ok: false, ...(sourceVersion ? { sourceVersion } : {}), attempts: 0 }
     })
     checkAdmission()
   } catch (error) {
@@ -2473,8 +2462,7 @@ async function startBackfillAsync(
     const held: Record<HoldReason, number> = { exhausted: 0, 'backed-off': 0, unreadable: 0 }
     const toRevive: string[] = []
     if (scan.some((folder) => folder.status === 'failed')) throw new Error('a meetings folder could not be listed')
-    let draftsQueued = 0
-    for (const source of scan.flatMap((folder) => folder.sources)) {
+    for (const source of newestFirst(scan.flatMap((folder) => folder.sources))) {
       if (already.has(source.key) || inFlight.has(source.key)) continue
       if (!source.local) {
         notOnDevice += 1
@@ -2487,11 +2475,9 @@ async function startBackfillAsync(
         held[admission.reason] += 1
         continue
       }
-      const draft = isDraftRecord(record)
-      if (draft && trigger === 'automatic' && ++draftsQueued > DRAFTS_PER_AUTOMATIC_PASS) continue
       if (admission.action === 'revive') toRevive.push(source.key)
       const strategy =
-        !draft && !reingestKeys.has(source.key) && extractedSlugs.has(extractionSlug(source.key))
+        !reingestKeys.has(source.key) && extractedSlugs.has(extractionSlug(source.key))
           ? ('reconcile' as const)
           : undefined
       if (providerAvailable || strategy === 'reconcile') {
@@ -2671,6 +2657,15 @@ export function requestBackfill(options: BackfillStartOptions = {}): BackfillSta
   return backfillStartHandle(requestBackfillAsync(options))
 }
 
+/** Sends rows that failed only for lack of an AI or network back to waiting, once one is usable. */
+export async function reviveRowsForAi(s: Settings): Promise<number> {
+  if (!hasUsableProvider(s)) return 0
+  if (!Object.values((await readIndexAsync(s)).ingested).some((r) => !r.ok && r.error)) return 0
+  let revived = 0
+  await updateIndex(s, (i) => void (revived = reviveForAi(i.ingested)))
+  return revived
+}
+
 /**
  * Low-cost periodic reconciliation for folders synced by OneDrive or another device. Fires every 60 s
  * but scans at most DAILY_BACKFILL_RUN_BUDGET times a day; between scans it only re-pumps a stalled queue.
@@ -2689,11 +2684,8 @@ export async function reconcileMeetingsInBackground(): Promise<void> {
     }
     // MQA-023: revive stalled/parked queues (provider lost mid-batch); only bail while jobs are in flight.
     if (backfillPreparing || sourceRefreshRunning || (hasActiveBackfill() && hasJobsInFlight())) return
-    // A provider connected after meetings were left unread: read them now, not at the next budgeted scan.
-    if (providerBecameReady(hasUsableProvider(s))) {
-      await requestBackfill({ force: true })
-      return
-    }
+    // An AI became usable: what failed only for lack of one is read now, without a click.
+    if (providerBecameReady(hasUsableProvider(s)) && (await reviveRowsForAi(s))) return void (await requestBackfill())
     const idx = await readIndexAsync(s)
     const drift = await meetingSourceDrift(s, idx)
     // D8-1: missing source / refresh requires rebuild (daily budget); changed source re-extracts that meeting.

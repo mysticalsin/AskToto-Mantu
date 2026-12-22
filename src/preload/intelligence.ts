@@ -82,7 +82,13 @@ const api = {
     field: string
     decision: 'accept' | 'dismiss'
     expectedValue?: unknown
-  }): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('brain:field-decision', payload)
+  }): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('brain:field-decision', payload),
+  companyMerge: (fromId: string, intoId: string): Promise<{ ok: boolean; error?: string; seq?: number }> =>
+    ipcRenderer.invoke('brain:companyMerge', { fromId, intoId }),
+  companyKeepApart: (fromId: string, intoId: string): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke('brain:companyKeepApart', { fromId, intoId }),
+  companyUndo: (seq: number): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke('brain:companyUndo', { seq })
 }
 
 contextBridge.exposeInMainWorld('intelligence', api)

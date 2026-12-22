@@ -78,6 +78,8 @@ import { isDismissedSuggestion } from '@shared/provenance-dismiss'
 import { dismissEntityField } from '../brain/field-dismiss'
 import { brainStatusCounts, readBrainDashboard } from '../brain/dashboard-read'
 import { registerCallTypeIpc } from './call-type-ipc'
+import { registerCompanySuggestionIpc } from './company-suggestion-ipc'
+import { withDashboardExtras } from '../brain/dashboard-extras'
 import { startBrainGovernance } from '../brain/brain-governance'
 import { registerBrainGovernanceIpc } from './brain-governance-ipc'
 import { registerBrainStructureIpc } from './brain-structure-ipc'
@@ -122,6 +124,7 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
   const { ipcMain, assertMainWindow, assertBrainReader, requireAuth, showMessageBox } = deps
   const BAR_COLLAPSED_MAX_HEIGHT = deps.barCollapsedMaxHeight
   registerCallTypeIpc({ ipcMain, assertMainWindow, assertBrainReader, requireAuth })
+  registerCompanySuggestionIpc({ ipcMain, assertBrainReader, requireAuth })
   startBrainGovernance({ settings: getSettings, port: liveCallTypePort, requireAuth })
   const okfDeps = {
     getSettings,
@@ -400,7 +403,7 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     if (!requireAuth()) throw new Error('Not signed in.')
     const s = getSettings()
     void syncAgendaMemoryIfDue(s, () => calendarPastHistoryForBrain(Date.now())).catch(() => undefined)
-    return readBrainDashboard(s)
+    return withDashboardExtras(s, await readBrainDashboard(s))
   })
   // Canonical people/account NAMES ONLY (never quotes, roles, deals, or any other entity field) — feeds
   // the renderer's ASR entity-casing bias (lib/entity-casing.ts) so a live transcript can spell a known

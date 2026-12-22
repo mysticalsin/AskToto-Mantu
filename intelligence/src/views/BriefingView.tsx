@@ -261,11 +261,11 @@ export const BriefingView = memo(function BriefingView({ data }: Props) {
     (data.deals?.length ?? 0) === 0 &&
     (data.accounts?.length ?? 0) === 0
   if (brainLooksEmpty) {
-    if (data.ingest_errors.length > 0) {
+    if (data.ingest_errors.length > 0 || data.unread_meetings?.length) {
       return (
         <div className="mx-auto max-w-7xl px-6 py-8">
           <h1 className="mb-6 text-2xl font-semibold text-white/95">Today</h1>
-          <UnreadMeetings count={data.ingest_errors.length} />
+          <UnreadMeetings data={data} />
         </div>
       )
     }
@@ -286,7 +286,7 @@ export const BriefingView = memo(function BriefingView({ data }: Props) {
 
   return (
     <div className="mx-auto max-w-7xl px-6 py-8">
-      <UnreadMeetings count={data.ingest_errors.length} />
+      <UnreadMeetings data={data} />
 
       <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mb-6">
         <h1 className="text-2xl font-semibold text-white/95">Today</h1>
