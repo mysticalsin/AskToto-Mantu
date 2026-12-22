@@ -271,11 +271,15 @@ export async function isPathAdminOnlyWritableAsync(path: string): Promise<boolea
 //     synchronously, and so does a failed probe over a trusted verdict. A failed probe over an untrusted
 //     one keeps it for another period, so a PC where the probe never works does not stall on every
 //     retry. A verdict ACL_VERDICT_MAX_AGE_MS old is never served.
+//   • untrusted switches the machine restrictions off, so one failed probe is not believed for long: after
+//     ACL_FAILED_RETRY_MS the next read probes synchronously once more. A second failure in a row is kept
+//     like any other verdict.
 // Both ages are long because every probe starts a PowerShell process: refreshing every few seconds is
 // itself a constant load on a weak PC. The maximum leaves room for the refresh to land before a read would
 // have to wait for one.
 const ACL_REFRESH_AFTER_MS = 60_000
 const ACL_VERDICT_MAX_AGE_MS = 180_000
+const ACL_FAILED_RETRY_MS = 5_000
 
 type AclMemo = {
   path: string
@@ -286,6 +290,8 @@ type AclMemo = {
   size: number
   trusted: boolean
   at: number
+  /** Synchronous probes of this identity that failed in a row. */
+  failures: number
 }
 // One slot: production probes exactly one path (adminManagedConfigPath()); a second path just evicts it.
 let aclMemo: AclMemo | null = null
@@ -337,7 +343,7 @@ function refreshAclVerdict(stale: AclMemo): void {
       return
     }
     if (!now || !memoDescribes(stale, stale.path, now)) return
-    aclMemo = { ...stale, trusted, at }
+    aclMemo = { ...stale, trusted, at, failures: 0 }
   }
   aclRefreshing.set(
     identity,
@@ -349,21 +355,23 @@ function refreshAclVerdict(stale: AclMemo): void {
  *  about to act on, so a memo can never be applied to a different file than the one that was probed. */
 function aclTrusted(path: string, st: Stats): boolean {
   const now = Date.now()
-  if (aclMemo && memoDescribes(aclMemo, path, st)) {
-    const age = now - aclMemo.at
+  const known = aclMemo && memoDescribes(aclMemo, path, st) ? aclMemo : null
+  if (known) {
+    const age = now - known.at
+    const retryDue = known.failures === 1 && age >= ACL_FAILED_RETRY_MS
     // A clock set backwards must not extend a memo indefinitely: treat any negative age as expired.
-    if (age >= 0 && age < ACL_VERDICT_MAX_AGE_MS) {
-      const { trusted } = aclMemo
-      if (age >= ACL_REFRESH_AFTER_MS) refreshAclVerdict(aclMemo)
-      return trusted
+    if (age >= 0 && age < ACL_VERDICT_MAX_AGE_MS && !retryDue) {
+      if (age >= ACL_REFRESH_AFTER_MS) refreshAclVerdict(known)
+      return known.trusted
     }
   }
   const acl = readAcl(path)
   // A failed probe memoizes its fail-closed `false` too: otherwise a machine where powershell is missing
   // or wedged pays readAcl's full 8 s timeout on every privileged IPC call.
   const trusted = acl ? evaluateAclTrust(acl) : false
+  const failures = acl ? 0 : (known?.failures ?? 0) + 1
   const { dev, ino, mtimeMs, ctimeMs, size } = st
-  aclMemo = { path, dev, ino, mtimeMs, ctimeMs, size, trusted, at: now }
+  aclMemo = { path, dev, ino, mtimeMs, ctimeMs, size, trusted, at: now, failures }
   return trusted
 }
 
