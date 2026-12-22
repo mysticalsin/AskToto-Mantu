@@ -20,6 +20,7 @@ import { applyPermissionPoll } from './lib/same-platform-permissions'
 import { reportCardOutcomeAfterReceipt, reportDisplayReceiptWhenPainted } from './lib/display-receipt'
 import { lexicalDuplicateScore, SuggestionCardController } from './lib/duplicate-review'
 import { buildAskStart } from './lib/ask-start'
+import { createTextBatcher } from './lib/stream-batch'
 import { getActiveMode } from './lib/active-mode'
 import { screenFlagsFromMeta, type AnswerState, type AskRequest } from './lib/ask-types'
 import { notifyCoachPartition, subscribeCoachPartition } from './lib/coach-partition'
@@ -274,11 +275,6 @@ export function useAsk(): {
   // still needs startTransition to avoid React #426 (see run() below).
   const answerMountedRef = useRef(false)
   if (answer) answerMountedRef.current = true
-  // Batch streamed tokens to one flush per animation frame. Without this, every token re-renders the
-  // whole markdown answer and Streamdown re-lexes the entire growing string → O(n^2) on fast providers.
-  const pendingRef = useRef('')
-  const rafRef = useRef(0)
-  const firstTokenSentRef = useRef(false) // first delta flushes synchronously (min TTFT); rest batch per RAF
   // True from run() until the NEW request's first chunk of real output lands. The previous text is kept in state (the card shows Thinking meanwhile, awaitingFirst) and the first flush REPLACES rather than appends to it, so stale text never gets old content prefixed onto it. If the request ends with no real output at all (onDone/onError with zero deltas), the stale text is cleared then instead, so a copy/feedback action can never act on the wrong answer.
   const pendingReplaceRef = useRef(false)
   const updateAnswer = useCallback(
@@ -320,23 +316,25 @@ export function useAsk(): {
     []
   )
 
-  const flush = useCallback((): void => {
-    if (rafRef.current) cancelAnimationFrame(rafRef.current)
-    rafRef.current = 0
-    const chunk = pendingRef.current
-    if (!chunk) return
-    const id = idRef.current
-    const replace = pendingReplaceRef.current
-    pendingRef.current = ''
-    pendingReplaceRef.current = false
-    updateAnswer((a) => (a && a.id === id ? { ...a, text: replace ? chunk : a.text + chunk, awaitingFirst: false } : a))
-  }, [updateAnswer])
+  // Streamed text is grouped before it is published (see lib/stream-batch).
+  const batch = useMemo(
+    () =>
+      createTextBatcher((chunk) => {
+        const id = idRef.current
+        const replace = pendingReplaceRef.current
+        pendingReplaceRef.current = false
+        updateAnswer((a) =>
+          a && a.id === id ? { ...a, text: replace ? chunk : a.text + chunk, awaitingFirst: false } : a
+        )
+      }),
+    [updateAnswer]
+  )
 
   const finishCurrent = useCallback(
     (completion: 'complete' | 'incomplete', error: string | null, stoppedByUser = false): AnswerState | null => {
       const id = idRef.current
       if (!id) return answerRef.current
-      flush() // includes current tokens that have not reached their animation frame or first paint
+      batch.flush() // includes current tokens that have not been published yet
       idRef.current = '' // terminal ownership ends now; duplicate or late IPC events are inert
       if (completion === 'incomplete') cardsRef.current?.invalidate('incomplete')
       const noOutput = pendingReplaceRef.current
@@ -355,25 +353,19 @@ export function useAsk(): {
           : a
       )
     },
-    [flush, updateAnswer]
+    [batch, updateAnswer]
   )
 
   useEffect(() => {
     const offDelta = window.toto.onDelta((d: StreamDelta) => {
       if (!idRef.current || d.id !== idRef.current) return
-      pendingRef.current += d.text
-      // Flush the FIRST token synchronously — that's the moment perceived latency is set; a RAF here would
-      // add ~16ms to time-to-first-token. Everything after is batched per frame to avoid O(n^2) re-lexing.
-      if (!firstTokenSentRef.current) {
-        firstTokenSentRef.current = true
-        flush()
+      // The first chunk publishes synchronously: that moment sets perceived latency.
+      if (batch.push(d.text)) {
         // Painted-or-finished, not replaced: a newer request owning idRef means this card was swapped out.
         if (lastReqRef.current?.mode === 'suggest') {
           if (answerRef.current?.id === d.id) cards().painted(answerRef.current)
           reportDisplayReceiptWhenPainted(d.id, () => idRef.current === d.id || !idRef.current)
         }
-      } else if (!rafRef.current) {
-        rafRef.current = requestAnimationFrame(flush)
       }
     })
     const offDone = window.toto.onDone((d: StreamDone) => {
@@ -407,24 +399,21 @@ export function useAsk(): {
       // Cancellation detaches before IPC. A still-owned error is real even if it says "abort" or "cancel"; keep partial text, never swallow it.
       finishCurrent('incomplete', e.message || 'The request failed. Try again.')
     })
+    const offVisibility = batch.watchVisibility()
     return () => {
+      offVisibility()
       offDelta()
       offDone()
       offMeta()
       offErr()
-      if (rafRef.current) cancelAnimationFrame(rafRef.current)
+      batch.cancel()
     }
-  }, [cards, finishCurrent, flush, updateAnswer])
+  }, [batch, cards, finishCurrent, updateAnswer])
 
   const resetBuffer = useCallback((): void => {
-    pendingRef.current = ''
-    firstTokenSentRef.current = false // next request sync-flushes its own first token
+    batch.reset() // next request publishes its own first chunk at once
     pendingReplaceRef.current = true // next request's first chunk replaces (not appends to) old text
-    if (rafRef.current) {
-      cancelAnimationFrame(rafRef.current)
-      rafRef.current = 0
-    }
-  }, [])
+  }, [batch])
 
   const run = useCallback(
     (req: AskRequest, replay: false | 'retry' | 'deeper' = false): string => {

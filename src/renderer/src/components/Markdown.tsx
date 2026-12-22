@@ -39,6 +39,19 @@ export function shouldWarmHighlighter(warmed: boolean, markdown: string): boolea
   return !warmed && FENCED_CODE.test(markdown)
 }
 
+// One object for the life of the app: a new array each render re-renders every block that reads the theme.
+const SHIKI_THEME: ['catppuccin-mocha', 'catppuccin-mocha'] = ['catppuccin-mocha', 'catppuccin-mocha']
+
+/** True while the last code fence has no closing line yet. Tells Streamdown which block is still open. */
+function hasOpenFence(markdown: string): boolean {
+  let open = ''
+  for (const [, fence, rest] of markdown.matchAll(/^ {0,3}(`{3,}|~{3,})(.*)$/gmu)) {
+    if (!open) open = fence
+    else if (fence[0] === open[0] && fence.length >= open.length && !rest.trim()) open = ''
+  }
+  return open !== ''
+}
+
 export const Markdown = memo(function Markdown({ children }: { children: string }): JSX.Element {
   // Plain streamed answers should not schedule Shiki. When a real fence arrives, warm once before the
   // block renderer's debounce fires so the first code block stays responsive.
@@ -51,7 +64,7 @@ export const Markdown = memo(function Markdown({ children }: { children: string 
   const prepared = useMemo(() => prepareAnswerMarkdown(children), [children])
   return (
     <div className="md">
-      <Streamdown components={components} shikiTheme={['catppuccin-mocha', 'catppuccin-mocha']}>
+      <Streamdown components={components} shikiTheme={SHIKI_THEME} isAnimating={hasOpenFence(prepared)}>
         {prepared}
       </Streamdown>
     </div>

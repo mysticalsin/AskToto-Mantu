@@ -6,6 +6,7 @@ import { createJavaScriptRegexEngine } from 'shiki/engine/javascript'
 import githubDark from 'shiki/themes/github-dark.mjs'
 import { Copy, Check, WrapText } from 'lucide-react'
 import { sanitizeShikiHtml } from '@shared/sanitize-html'
+import { useIsCodeFenceIncomplete } from 'streamdown'
 
 // Alias any incoming fence language → a loaded grammar, else 'text' (built-in, no grammar needed).
 // Curated to the languages a meeting/sales/interview copilot actually shows. Rarer/heavier grammars
@@ -118,28 +119,36 @@ export function safeHighlight(highlight: () => string, code: string): string {
 
 /** Block code with real shiki colors (inline-styled spans → always render). */
 function Block({ code, lang }: { code: string; lang: string }): JSX.Element {
-  const [html, setHtml] = useState('')
+  // The html is stored with the code it was made from, so it is never shown for newer code.
+  const [done, setDone] = useState({ code: '', lang: '', html: '' })
+  const html = done.code === code && done.lang === lang ? done.html : ''
+  const open = useIsCodeFenceIncomplete()
   const [copied, setCopied] = useState(false)
   const [wrap, setWrap] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     let alive = true
-    // Debounce: while an answer streams, `code` grows every token — re-highlighting each one is
-    // O(n^2). Collapse rapid updates into one highlight ~90ms after the last change.
-    const t = setTimeout(() => {
-      highlighter()
-        .then(
-          (h) =>
-            alive && setHtml(safeHighlight(() => h.codeToHtml(code, { lang: norm(lang), theme: 'github-dark' }), code))
-        )
-        .catch(() => alive && setHtml(''))
-    }, 90)
+    // Highlight when the block closes: redoing a growing block on each update is O(n^2). The long wait covers
+    // an answer stopped before its closing fence.
+    const t = setTimeout(
+      () => {
+        const settle = (html: string): void => {
+          if (alive) setDone({ code, lang, html })
+        }
+        highlighter()
+          .then((h) =>
+            settle(safeHighlight(() => h.codeToHtml(code, { lang: norm(lang), theme: 'github-dark' }), code))
+          )
+          .catch(() => settle(''))
+      },
+      open ? 1000 : 90
+    )
     return () => {
       alive = false
       clearTimeout(t)
     }
-  }, [code, lang])
+  }, [code, lang, open])
 
   const copy = (): void => {
     navigator.clipboard
