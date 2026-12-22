@@ -1,8 +1,14 @@
 // R2: the Windows packaged app must be measured in CI. Parsing, process-tree maths and the verdict rule, on any host.
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { evaluate, loadBudgets, platformMetrics } from './measure-packaged.mjs'
-import { parseWindowWatch, parseWindowsSample } from './lib/windows-host.mjs'
-import { summariseStream, summaryMarkdown } from './measure-windows.mjs'
+import { evaluate, loadBudgets, platformMetrics, sampleIdleWindow } from './measure-packaged.mjs'
+import { allowNoSsoOnRunner } from './lib/managed-config.mjs'
+import { trustOnRunner } from './lib/stream-mock.mjs'
+import { isHostedRunner, parseWindowWatch, parseWindowsSample } from './lib/windows-host.mjs'
+import { refuseWrongScreen, setLayout, summariseStream, summaryMarkdown } from './measure-windows.mjs'
+import { parseProcessTable } from './owned-processes.mjs'
 
 const ROOT = 'C:\\build\\win-unpacked'
 const row = (pid: number, ppid: number, started: number, exe: string, cmd: string, ws: number, cpu100ns: number) => ({
@@ -37,6 +43,12 @@ describe('parseWindowsSample', () => {
     expect(sample.processes.find((p) => p.pid === 11)).toMatchObject({ kind: 'renderer', cpuSeconds: 0.5 })
   })
 
+  it('reads output that starts with a byte order mark', () => {
+    expect(parseWindowsSample(`\uFEFF${output}`, { mainPid: 10, installRoot: ROOT }).mainAlive).toBe(true)
+    const table = `\uFEFF${JSON.stringify([row(10, 1, 100, `${ROOT}\\Metis.exe`, '', 1, 1)])}`
+    expect(parseProcessTable('win32', table)).toHaveLength(1)
+  })
+
   it('throws on output that is not the expected JSON, so a broken query is never a zero', () => {
     expect(() => parseWindowsSample('Get-CimInstance : Access denied', { mainPid: 10, installRoot: ROOT })).toThrow()
   })
@@ -57,15 +69,19 @@ describe('parseWindowWatch', () => {
 
 describe('summariseStream', () => {
   it('turns frame gaps and renderer task time into worst frame, slow frames and busy percent', () => {
-    expect(summariseStream({ gaps: [16, 40, 250, 17], taskSeconds: 3, seconds: 10 })).toEqual({
+    expect(summariseStream({ gaps: [16, 40, 250, 17], taskSeconds: 3, seconds: 10, answerGrew: true })).toEqual({
       streamWorstFrameMs: { value: 250 },
       streamSlowFrames: { value: 2 },
       streamRendererBusyPercent: { value: 30 }
     })
   })
   it('is not a measurement when no frame was seen', () => {
-    const none = summariseStream({ gaps: [], taskSeconds: 0, seconds: 10 })
+    const none = summariseStream({ gaps: [], taskSeconds: 0, seconds: 10, answerGrew: true })
     expect(none.streamWorstFrameMs).toHaveProperty('notMeasured')
+  })
+  it('is not a measurement when the answer stopped growing', () => {
+    const still = summariseStream({ gaps: [16], taskSeconds: 1, seconds: 10, answerGrew: false })
+    expect(still.streamWorstFrameMs).toHaveProperty('notMeasured')
   })
 })
 
@@ -102,6 +118,21 @@ describe('Windows verdict: a metric that should be measured may not be missing',
     expect(evaluate(budgets, 'darwin', {}).verdict).toBe('PASS')
   })
 
+  it('keeps an error text inside its summary table cell', () => {
+    const markdown = summaryMarkdown({
+      platform: 'win32',
+      verdict: 'FAIL',
+      metrics: { mainStallMs: { value: null, reason: 'a | b\r\nc', status: 'NOT_MEASURED', budget: { max: 100 } } }
+    })
+    expect(markdown).toContain('| mainStallMs | a / b c | 100 | NOT_MEASURED |')
+  })
+
+  it('says what launch and memory figures are', () => {
+    const { coldLaunchMs, residentMemoryBytes } = budgets.platforms.win32
+    expect(coldLaunchMs.label).toContain('onboarding screen')
+    expect(residentMemoryBytes.label).toContain('summed working set')
+  })
+
   it('prints every metric in the job summary', () => {
     const markdown = summaryMarkdown({
       platform: 'win32',
@@ -109,5 +140,88 @@ describe('Windows verdict: a metric that should be measured may not be missing',
       metrics: { idleCpuPercent: { value: 3.5, status: 'PASS', budget: { max: 5 } } }
     })
     expect(markdown).toContain('| idleCpuPercent | 3.5 | 5 | PASS |')
+  })
+})
+
+describe('idle figures are refused when the app is dead or on the wrong screen', () => {
+  const measured = {
+    idleCpuPercent: { value: 2 },
+    residentMemoryBytes: { value: 1 },
+    helperProcessCount: { value: 3 }
+  }
+  const bar = { view: 'answer:bar:idle:notx', ask: true, layout: 'bar' }
+
+  it('needs main alive in every sample', async () => {
+    let clock = 0
+    const result = await sampleIdleWindow({
+      deps: {
+        now: () => clock,
+        sleep: async (ms: number) => void (clock += ms),
+        sample: () => ({ wallMs: clock, mainAlive: clock === 0, processes: [] })
+      },
+      child: { pid: 1, exited: () => false },
+      windowMs: 10,
+      intervalMs: 5
+    })
+    expect(result.idleCpuPercent).toHaveProperty('notMeasured')
+  })
+
+  it('accepts the idle bar and the hidden overlay', () => {
+    expect(refuseWrongScreen(measured, bar, 'bar')).toEqual(measured)
+    expect(refuseWrongScreen(measured, { ...bar, ask: false, layout: 'hide' }, 'hide')).toEqual(measured)
+  })
+
+  it.each([
+    ['the sign-in wall', { view: '', ask: false, layout: 'bar' }],
+    ['an open panel', { ...bar, view: 'settings:panel:idle:notx' }],
+    ['a bar without its input', { ...bar, ask: false }],
+    ['another layout', { ...bar, layout: 'hide' }]
+  ])('refuses %s', (_name, surface) => {
+    expect(refuseWrongScreen(measured, surface, 'bar').idleCpuPercent).toHaveProperty('notMeasured')
+  })
+})
+
+describe('settings that were not applied are a failure', () => {
+  const page = (applied: string, enforced: boolean) => ({
+    evaluate: async (expression: string) => (expression.includes('authStatus') ? enforced : applied)
+  })
+
+  it('names the sign-in wall when the app did not accept the managed config', async () => {
+    await expect(setLayout(page('false hide', true), 'bar')).rejects.toThrow(/managed-config/)
+  })
+  it('fails when the layout was not saved for another reason', async () => {
+    await expect(setLayout(page('true hide', false), 'bar')).rejects.toThrow(/did not apply the bar layout/)
+  })
+})
+
+describe('runner-only changes', () => {
+  const hosted = { GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted' }
+
+  it('treats only a GitHub-hosted runner as one', () => {
+    expect(isHostedRunner(hosted)).toBe(true)
+    expect(isHostedRunner({ GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'self-hosted' })).toBe(false)
+    expect(() => trustOnRunner({ certPath: 'x', cert: '' }, { GITHUB_ACTIONS: 'true' })).toThrow(/hosted/)
+  })
+
+  it('writes an admin-only machine config, never over an existing one, and removes it', () => {
+    const programData = mkdtempSync(join(tmpdir(), 'metis-programdata-'))
+    const env = { ...hosted, ProgramData: programData }
+    const file = join(programData, 'Métis', 'managed-config.json')
+    const calls: string[][] = []
+    try {
+      expect(() => allowNoSsoOnRunner({ ProgramData: programData }, () => {})).toThrow(/hosted/)
+      const remove = allowNoSsoOnRunner(env, (args: string[]) => calls.push(args))
+      expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ allowNoSso: true })
+      expect(calls).toEqual([
+        [file, '/inheritance:r', '/grant:r', '*S-1-5-18:(F)', '*S-1-5-32-544:(F)', '*S-1-5-32-545:(R)'],
+        [file, '/setowner', '*S-1-5-32-544']
+      ])
+      expect(() => allowNoSsoOnRunner(env, () => {})).toThrow(/already exists/)
+      expect(existsSync(file)).toBe(true)
+      remove()
+      expect(existsSync(file)).toBe(false)
+    } finally {
+      rmSync(programData, { recursive: true, force: true })
+    }
   })
 })
