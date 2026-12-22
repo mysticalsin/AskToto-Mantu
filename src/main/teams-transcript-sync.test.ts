@@ -208,3 +208,151 @@ describe('pullTeamsTranscripts', () => {
     expect(res.checked).toBe(1)
   })
 })
+
+interface FakeOccurrence {
+  series: string
+  day: string
+  from?: string
+  to?: string
+}
+
+const occurrenceRow = ({ series, day, from = '10:00', to = '10:30' }: FakeOccurrence) => ({
+  subject: `Sync ${series}`,
+  isCancelled: false,
+  start: { dateTime: `${day}T${from}:00.0000000` },
+  end: { dateTime: `${day}T${to}:00.0000000` },
+  onlineMeeting: { joinUrl: `https://teams.example/${series}` }
+})
+
+/** One Graph tenant: calendar pages, one online meeting per series, and each series' transcripts. */
+function graphFetchFor(options: {
+  pages: FakeOccurrence[][]
+  transcripts: Record<string, Array<{ id: string; createdDateTime: string }>>
+  respond?: (url: string) => Response | undefined
+}): typeof fetch {
+  return vi.fn(async (input) => {
+    const url = decodeURIComponent(String(input))
+    const early = options.respond?.(url)
+    if (early) return early
+    if (url.includes('/me/calendarView')) {
+      const page = Number(/skip=(\d+)/.exec(url)?.[1] ?? 0)
+      const next = options.pages[page + 1]
+        ? { '@odata.nextLink': `https://graph.microsoft.com/v1.0/me/calendarView?skip=${page + 1}` }
+        : {}
+      return jsonResponse({ value: options.pages[page]!.map(occurrenceRow), ...next })
+    }
+    const joined = /JoinWebUrl eq 'https:\/\/teams\.example\/([\w-]+)'/.exec(url)
+    if (joined) return jsonResponse({ value: [{ id: `meeting-${joined[1]}` }] })
+    const content = /transcripts\/([\w-]+)\/content/.exec(url)
+    if (content) {
+      return new Response(`WEBVTT\n\n00:00:05.000 --> 00:00:09.000\n<v Alice Martin>Notes from ${content[1]}.</v>\n`)
+    }
+    const listed = /onlineMeetings\/meeting-([\w-]+)\/transcripts/.exec(url)
+    if (listed) return jsonResponse({ value: options.transcripts[listed[1]!] ?? [] })
+    return new Response('not found', { status: 404 })
+  }) as unknown as typeof fetch
+}
+
+const starts = (saved: SaveMeeting[]): string[] => saved.map((m) => new Date(m.startedAt!).toISOString()).sort()
+
+describe('pullTeamsTranscripts: right meeting, right time', () => {
+  it('writes line times in milliseconds from the start of the transcription', async () => {
+    const { deps, saved } = makeDeps({
+      fetch: graphFetchFor({
+        pages: [[{ series: 'weekly', day: '2026-12-07' }]],
+        transcripts: { weekly: [{ id: 'tr-a', createdDateTime: '2026-12-07T10:02:00Z' }] }
+      })
+    })
+    await pullTeamsTranscripts({}, deps)
+    expect(saved[0]!.startedAt).toBe(Date.parse('2026-12-07T10:02:00Z'))
+    expect(saved[0]!.lines[0]!.t).toBe(Date.parse('2026-12-07T10:02:05Z'))
+  })
+
+  it('saves every occurrence of a series under its own date', async () => {
+    const { deps, saved } = makeDeps({
+      fetch: graphFetchFor({
+        pages: [
+          [
+            { series: 'weekly', day: '2026-12-07' },
+            { series: 'weekly', day: '2026-11-30' },
+            { series: 'weekly', day: '2026-11-23' }
+          ]
+        ],
+        transcripts: {
+          weekly: [
+            { id: 'tr-23', createdDateTime: '2026-11-23T10:01:00Z' },
+            { id: 'tr-30', createdDateTime: '2026-11-30T10:01:00Z' }
+          ]
+        }
+      })
+    })
+    await pullTeamsTranscripts({}, deps)
+    expect(starts(saved)).toEqual(['2026-11-23T10:01:00.000Z', '2026-11-30T10:01:00.000Z'])
+    expect(saved.map((m) => m.lines[0]!.text).sort()).toEqual(['Notes from tr-23.', 'Notes from tr-30.'])
+    const again = await pullTeamsTranscripts({}, deps)
+    expect(again.imported).toBe(0)
+    expect(again.skipped).toBe(2)
+  })
+
+  it('reads every calendar page', async () => {
+    const { deps, saved } = makeDeps({
+      fetch: graphFetchFor({
+        pages: [[{ series: 'first', day: '2026-12-07' }], [{ series: 'second', day: '2026-12-01' }]],
+        transcripts: {
+          first: [{ id: 'tr-1', createdDateTime: '2026-12-07T10:00:00Z' }],
+          second: [{ id: 'tr-2', createdDateTime: '2026-12-01T10:00:00Z' }]
+        }
+      })
+    })
+    await pullTeamsTranscripts({}, deps)
+    expect(saved).toHaveLength(2)
+  })
+
+  it('waits and retries after a 429 with Retry-After', async () => {
+    let throttled = 0
+    const { deps, saved } = makeDeps({
+      fetch: graphFetchFor({
+        pages: [[{ series: 'weekly', day: '2026-12-07' }]],
+        transcripts: { weekly: [{ id: 'tr-a', createdDateTime: '2026-12-07T10:00:00Z' }] },
+        respond: (url) =>
+          url.includes('JoinWebUrl') && throttled++ === 0
+            ? new Response('slow down', { status: 429, headers: { 'Retry-After': '0' } })
+            : undefined
+      })
+    })
+    await pullTeamsTranscripts({}, deps)
+    expect(saved).toHaveLength(1)
+  })
+
+  it('says so when Graph stays busy, instead of reporting a clean empty pull', async () => {
+    const { deps } = makeDeps({
+      fetch: graphFetchFor({
+        pages: [[{ series: 'weekly', day: '2026-12-07' }]],
+        transcripts: {},
+        respond: (url) =>
+          url.includes('JoinWebUrl')
+            ? new Response('busy', { status: 503, headers: { 'Retry-After': '0' } })
+            : undefined
+      })
+    })
+    const res = await pullTeamsTranscripts({}, deps)
+    expect(res.ok).toBe(false)
+    expect(res.error).toContain('busy')
+  })
+
+  it('continues past one refused meeting and names it, without blaming IT consent', async () => {
+    const { deps, saved } = makeDeps({
+      fetch: graphFetchFor({
+        pages: [[{ series: 'locked', day: '2026-12-07' }, { series: 'open', day: '2026-12-01' }]],
+        transcripts: { open: [{ id: 'tr-o', createdDateTime: '2026-12-01T10:00:00Z' }] },
+        respond: (url) =>
+          url.includes('meeting-locked/transcripts') ? new Response('Forbidden', { status: 403 }) : undefined
+      })
+    })
+    const res = await pullTeamsTranscripts({}, deps)
+    expect(saved).toHaveLength(1)
+    expect(res.ok).toBe(true)
+    expect(res.needsConsent).toBeUndefined()
+    expect(res.error).toContain('No access to the transcript of 1 meeting')
+  })
+})
