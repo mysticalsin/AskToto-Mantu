@@ -34,6 +34,18 @@ describe('assessDifficulty against the labelled questions', () => {
   })
 })
 
+// Written after the rules were finished and never tuned against. Only the cost side is pinned: how many of its hard
+// questions go up is a measurement (3 of 20 when written), not a target to fit the rules to.
+describe('assessDifficulty against the held-out questions', () => {
+  it.each(
+    load('./ask-difficulty.heldout.json')
+      .filter((r) => r.label === 'simple')
+      .map((r) => r.q)
+  )('simple stays on the cheapest model: %s', (q) => {
+    expect(assessDifficulty(q).tier).toBe('base')
+  })
+})
+
 describe('speed', () => {
   const units = ['design the system and compare ', '\n1. ', '"""a ', '``` ', 'why ', 'aaaaaaaa']
   const fill = (unit: string, size: number): string => unit.repeat(Math.ceil(size / unit.length)).slice(0, size)
