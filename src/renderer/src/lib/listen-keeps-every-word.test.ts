@@ -80,6 +80,12 @@ describe('backlog', () => {
     slot.overflow.length = 0
     noteBacklog(queue, true, setState)
     expect(state.error).toBeNull()
+    // The start-up model note must not hide that the transcript is now behind.
+    state = { error: MODEL_FALLBACK_NOTE }
+    slot.overflow.push(...Array.from({ length: 6 }, (_, i) => win(`v${i}`, 'them', false, 6)))
+    noteBacklog(queue, true, setState)
+    expect(state.error).toBe(BEHIND_MSG)
+    slot.overflow.length = 0
     state = { error: 'Microphone lost' }
     noteBacklog(queue, true, setState)
     expect(state.error).toBe('Microphone lost')
