@@ -267,8 +267,10 @@ export async function isPathAdminOnlyWritableAsync(path: string): Promise<boolea
 //     adds to the inode check above.
 //   • the age bound is the backstop for a change the identity misses. A verdict ACL_REFRESH_AFTER_MS old
 //     is still answered at once and re-probed in the background, one probe at a time. A background answer
-//     can only keep or withdraw trust: a failed probe, or one that would grant it, drops the memo so the
-//     next read decides synchronously. A verdict ACL_VERDICT_MAX_AGE_MS old is never served.
+//     can only keep or withdraw trust. A probe that would grant it drops the memo so the next read decides
+//     synchronously, and so does a failed probe over a trusted verdict. A failed probe over an untrusted
+//     one keeps it for another period, so a PC where the probe never works does not stall on every
+//     retry. A verdict ACL_VERDICT_MAX_AGE_MS old is never served.
 // Both ages are long because every probe starts a PowerShell process: refreshing every few seconds is
 // itself a constant load on a weak PC. The maximum leaves room for the refresh to land before a read would
 // have to wait for one.
@@ -324,6 +326,11 @@ function refreshAclVerdict(stale: AclMemo): void {
     // Checked after the last await: a newer synchronous probe owns the slot and must not be overwritten.
     if (aclMemo !== stale) return
     const trusted = acl !== null && evaluateAclTrust(acl)
+    // Nothing to lose by waiting: keep refusing and try again in the background one period later.
+    if (acl === null && !stale.trusted) {
+      aclMemo = { ...stale, at }
+      return
+    }
     // No answer must not withdraw a valid policy, and trust is never granted from the background.
     if (acl === null || (trusted && !stale.trusted)) {
       aclMemo = null
