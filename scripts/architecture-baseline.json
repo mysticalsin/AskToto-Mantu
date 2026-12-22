@@ -49,7 +49,6 @@
     "src/main/store.ts": 1360,
     "src/main/teams-meeting-notice.ts": 803,
     "src/main/transcripts.ts": 959,
-    "src/main/updater.ts": 814,
     "src/preload/index.ts": 839,
     "src/renderer/src/App.tsx": 2565,
     "src/renderer/src/components/Bar.tsx": 941,

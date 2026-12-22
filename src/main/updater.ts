@@ -1,24 +1,20 @@
 import { app, net, Notification, type BrowserWindow } from 'electron'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type {
-  HelperVerdict,
-  UpdateBusyReason,
-  UpdateInstallResult,
-  UpdateLifecycleState
-} from '@shared/update-lifecycle'
+import type { UpdateBusyReason, UpdateInstallResult, UpdateLifecycleState } from '@shared/update-lifecycle'
 import { startInterval } from './infra/scheduler/timers'
+import { runBootReconcile, type ReconcileDeps } from './update/boot-reconcile'
 import { setHelperTrust } from './update/helper-quarantine'
+import { isPerMachineInstall } from './update/machine-install'
 import { stagedFileSha512Base64, stagedFileSize } from './update/staged-file'
 import {
-  reconcileBootReceipt,
   transition,
   verifyStagedDownload,
   type StagedDownloadInfo,
   type StagedVerifyDeps,
   type UpdateEvent
 } from './update/update-lifecycle'
-import { clearInstallReceipt, readInstallReceipt, writeInstallReceipt } from './update/update-receipt'
+import { clearInstallReceipt, writeInstallReceipt } from './update/update-receipt'
 import { isNewerVersion } from './update/version-compare'
 import { brandedAppName } from '@shared/brand-name'
 import { IPC, type UpdateCheckResult } from '@shared/ipc'
@@ -101,16 +97,18 @@ export type BlockedUpdateChannel = 'store' | 'policy'
  *   download the 1.4 GB NSIS installer and either promise a restart that never installs, or lay down a
  *   second non-Store copy alongside itself.
  * - The IT kill-switch freezes the version fleet-wide (staged-rollout control).
+ * - A per-machine (MSI) install is versioned by IT too; this updater would add a second, per-user copy.
  */
 export function blockedUpdateChannel(): BlockedUpdateChannel | null {
   if ((process as NodeJS.Process & { windowsStore?: boolean }).windowsStore) return 'store'
-  if (autoUpdateDisabledByPolicy()) return 'policy'
+  // Packaged only: a developer's node can live under Program Files too.
+  if (autoUpdateDisabledByPolicy() || (app.isPackaged && isPerMachineInstall())) return 'policy'
   return null
 }
 
 const BLOCKED_LOG: Record<BlockedUpdateChannel, string> = {
   store: "Store package — updates are the Store's job, skipping",
-  policy: 'auto-update disabled by managed-config policy'
+  policy: 'managed install (policy or per-machine), skipping auto-update'
 }
 
 /** What the Settings → About row says instead of linking to a feed this install must not install from. */
@@ -128,8 +126,6 @@ const ORG_FEED_MESSAGE = "Updates come from your organisation's update server."
 // electron-builder.yml's `publish` block (the public Metis-Releases feed).
 const RELEASES_API = 'https://api.github.com/repos/mysticalsin/Metis-Releases/releases/latest'
 const RELEASES_PAGE = 'https://github.com/mysticalsin/Metis-Releases/releases/latest'
-/** The guided-reinstall link for the previous version (G86 rollback): a tag page on the same public feed. */
-const RELEASES_TAG_BASE = 'https://github.com/mysticalsin/Metis-Releases/releases/tag/'
 const CHECK_TIMEOUT_MS = 8000
 
 // Moved to update/version-compare.ts so the staged-download verifier can share it without an import cycle.
@@ -329,6 +325,7 @@ export function resetUpdateLifecycleForTests(): void {
   explicitDownloadRequested = false
   verifyRun = 0
   updaterRef = null
+  bootReconcile = null
   downloadInFlight = false
   activeDeps = defaultUpdaterDeps()
   setHelperTrust('trusted')
@@ -435,55 +432,19 @@ export async function requestInstall(
   }
 }
 
-export interface ReconcileDeps {
-  userDataDir(): string
-  currentVersion: string
-  reverify(): Promise<HelperVerdict[]>
-}
+export type { ReconcileDeps }
 
-/**
- * Boot after an install. A receipt whose "from" is the running version means the installer did not replace the
- * app (the prior app is intact). "to" means it did: re-verify native helpers, and quarantine them on any failure.
- */
-export async function reconcileAfterUpdate(deps: ReconcileDeps): Promise<void> {
-  const dir = deps.userDataDir()
-  // Synchronous, before the first await: helpers are held back until the receipt says whether an update just
-  // installed. Released again below the moment we know nothing needs re-checking.
-  setHelperTrust('pending')
-  const receipt = await readInstallReceipt(dir)
-  const outcome = reconcileBootReceipt(receipt, deps.currentVersion)
-  if (!receipt || outcome !== 'post-verify') {
-    setHelperTrust('trusted')
-    if (receipt && outcome !== 'none') {
-      dispatch({ type: 'boot', outcome, fromVersion: receipt.fromVersion, toVersion: receipt.toVersion })
-      await clearInstallReceipt(dir)
-    }
-    return
+/** Set while the boot result is still being read; the first feed check waits for it. */
+let bootReconcile: Promise<void> | null = null
+
+export function reconcileAfterUpdate(deps: ReconcileDeps): Promise<void> {
+  const run = runBootReconcile(deps, dispatch)
+  const settled = (): void => {
+    if (bootReconcile === gate) bootReconcile = null
   }
-  dispatch({ type: 'boot', outcome, fromVersion: receipt.fromVersion, toVersion: receipt.toVersion })
-  let helpers: HelperVerdict[]
-  try {
-    helpers = await deps.reverify()
-  } catch {
-    helpers = [{ id: 'reverify', result: 'fail', reason: 'error' }]
-  }
-  const ok = !helpers.some((h) => h.result === 'fail')
-  setHelperTrust(ok ? 'trusted' : 'quarantined')
-  dispatch({
-    type: 'helpers',
-    ok,
-    helpers,
-    ...(ok ? {} : { rollbackUrl: `${RELEASES_TAG_BASE}v${receipt.fromVersion}` })
-  })
-  if (ok) {
-    await clearInstallReceipt(dir)
-    return
-  }
-  showQuietNotification({
-    title: 'Métis needs a closer look',
-    body: 'Helper check failed after update. Open Settings to reinstall the previous version.',
-    systemNotice: true
-  })
+  const gate: Promise<void> = run.then(settled, settled)
+  bootReconcile = gate
+  return run
 }
 
 /** True only while a download THIS process started (Settings → "Download & install") is running.
@@ -800,12 +761,17 @@ export function initAutoUpdate(getWin: () => BrowserWindow | null, deps?: Partia
           /* already logged by the 'error' listener above */
         })
     }
-    check()
     // Re-check every 6h so a long-running app picks up a release the SAME day, not only at the next launch.
     // Cleared on will-quit: an update check resolving over the network mid-teardown is exactly the
     // shutdown-race that can SIGTRAP a killed/driven process (see backgroundTimers in index.ts).
     const recheck = setInterval(check, 6 * 60 * 60 * 1000)
     updaterRecheck = recheck
+    // The boot result must land while the phase is still idle, or the state machine drops it with its rollback link.
+    if (bootReconcile) {
+      void bootReconcile.then(() => {
+        if (updaterRecheck === recheck) check()
+      })
+    } else check()
     // One will-quit subscriber stops the idle poll and this interval.
     releaseUpdaterQuit = subscribeWillQuit(app, stopUpdaterForQuit)
   } catch (e) {
