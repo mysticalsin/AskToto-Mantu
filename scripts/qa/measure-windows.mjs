@@ -8,6 +8,7 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { connect, overlayTarget } from './lib/cdp.mjs'
+import { allowNoSsoOnRunner } from './lib/managed-config.mjs'
 import { makeCertificate, startMock, trustOnRunner } from './lib/stream-mock.mjs'
 import { sampleWindows, startApp, watchWindow } from './lib/windows-host.mjs'
 import { sampleIdleWindow, waitForRendererReady } from './measure-packaged.mjs'
@@ -15,9 +16,14 @@ import { sampleIdleWindow, waitForRendererReady } from './measure-packaged.mjs'
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const SLOW_FRAME_MS = 34
 
-export function summariseStream({ gaps, taskSeconds, seconds }) {
-  if (!gaps.length || !(seconds > 0)) {
-    const none = { notMeasured: 'no animation frame was seen while the answer streamed' }
+export function summariseStream({ gaps, taskSeconds, seconds, answerGrew }) {
+  const problem = !answerGrew
+    ? 'the answer text did not grow during the window'
+    : !gaps.length || !(seconds > 0)
+      ? 'no animation frame was seen while the answer streamed'
+      : null
+  if (problem) {
+    const none = { notMeasured: problem }
     return { streamWorstFrameMs: none, streamSlowFrames: none, streamRendererBusyPercent: none }
   }
   return {
@@ -27,10 +33,34 @@ export function summariseStream({ gaps, taskSeconds, seconds }) {
   }
 }
 
+/**
+ * Idle figures count only on the screen they claim: the collapsed bar, or the hidden overlay. The sign-in wall,
+ * onboarding and an open panel all cost something else.
+ * @param {Record<string, any>} measurements
+ */
+export function refuseWrongScreen(measurements, surface, layout) {
+  const expected =
+    surface.layout === layout && /:bar:idle:/.test(surface.view) && (layout !== 'bar' || surface.ask === true)
+  if (expected) return measurements
+  const notMeasured = `the ${layout} screen was not showing after the window (view "${surface.view}", layout ${surface.layout})`
+  return Object.fromEntries(Object.keys(measurements).map((key) => [key, { notMeasured }]))
+}
+
+const SURFACE_PROBE = `window.toto.getSettings().then((s) => ({
+  view: document.querySelector('[data-surface-view]')?.getAttribute('data-surface-view') ?? '',
+  ask: !!document.querySelector('[aria-label="Ask Métis anything"]'),
+  layout: s.overlayLayout
+}))`
+
 /** The GitHub job summary table. */
 export function summaryMarkdown({ platform, verdict, metrics }) {
+  const cell = (value) =>
+    String(value)
+      .replace(/[\r\n]+/g, ' ')
+      .replaceAll('|', '/')
   const rows = Object.entries(metrics).map(
-    ([key, m]) => `| ${key} | ${m.value ?? m.reason} | ${m.budget.max} | ${m.status} |`
+    ([key, m]) =>
+      `| ${key}${m.label ? ` (${cell(m.label)})` : ''} | ${cell(m.value ?? m.reason)} | ${m.budget.max} | ${m.status} |`
   )
   return [
     `### Packaged measurements (${platform}): ${verdict}`,
@@ -65,12 +95,19 @@ async function withPage(exe, profile, use) {
   }
 }
 
-async function setLayout(page, layout) {
+export async function setLayout(page, layout) {
   const applied = await page.evaluate(
     `window.toto.setSettings({ onboardingDone: true, overlayLayout: '${layout}' })` +
       '.then((s) => s.onboardingDone + " " + s.overlayLayout)'
   )
-  if (applied !== `true ${layout}`) throw new Error(`the app did not apply the ${layout} layout`)
+  if (applied !== `true ${layout}`) {
+    const walled = await page.evaluate('window.toto.authStatus().then((s) => s.enforced)')
+    throw new Error(
+      walled
+        ? "the app did not accept the runner's managed-config.json (sign-in wall still up), so no setting was saved"
+        : `the app did not apply the ${layout} layout`
+    )
+  }
   await sleep(1000)
 }
 
@@ -163,13 +200,16 @@ async function streamedAnswer(page) {
   await page.send('Performance.enable')
   await page.evaluate(FRAME_PROBE)
   const from = Date.now()
+  const answerLength = () => page.evaluate('document.body.innerText.length')
+  const startLength = await answerLength()
   const before = await taskSeconds()
   await sleep(10_000)
   const after = await taskSeconds()
+  const answerGrew = (await answerLength()) > startLength
   const gaps = await page.evaluate('((window.__frames.on = false), window.__frames.gaps)')
   return {
     streamFirstTextMs: { value: firstText },
-    ...summariseStream({ gaps, taskSeconds: after - before, seconds: (Date.now() - from) / 1000 })
+    ...summariseStream({ gaps, taskSeconds: after - before, seconds: (Date.now() - from) / 1000, answerGrew })
   }
 }
 
@@ -187,23 +227,35 @@ export async function measureWindows({ exe, settleMs, windowMs, env = process.en
       for (const key of keys) results[key] ??= { notMeasured }
     }
   }
-  const idle = (app) =>
-    sleep(settleMs).then(() =>
-      sampleIdleWindow({ deps: idleDeps(installRoot), child: app, windowMs, intervalMs: 5_000 })
-    )
+  const idle = async (page, app, layout) => {
+    await sleep(settleMs)
+    const sampled = await sampleIdleWindow({
+      deps: idleDeps(installRoot),
+      child: app,
+      windowMs,
+      intervalMs: 5_000
+    })
+    return refuseWrongScreen(sampled, await page.evaluate(SURFACE_PROBE), layout)
+  }
+  let removeConfig = () => {}
+  try {
+    removeConfig = allowNoSsoOnRunner(env)
+  } catch (error) {
+    console.error(`[measure-windows] no managed-config.json was written, the sign-in wall stays up: ${error.message}`)
+  }
   try {
     await phase(['coldLaunchMs', 'windowVisibleMs'], () => coldLaunch(exe, profile))
     await phase(['idleCpuPercent', 'residentMemoryBytes', 'helperProcessCount', 'mainStallMs'], async () => {
       await withPage(exe, profile, (page) => setLayout(page, 'bar'))
       return await withPage(exe, profile, async (page, app) => {
-        Object.assign(results, await idle(app))
+        Object.assign(results, await idle(page, app, 'bar'))
         return { mainStallMs: { value: await page.evaluate(stallProbe(15_000), 60_000) } }
       })
     })
     await phase(['hiddenIdleCpuPercent'], async () => {
       await withPage(exe, profile, (page) => setLayout(page, 'hide'))
-      return await withPage(exe, profile, async (_page, app) => {
-        const hidden = await idle(app)
+      return await withPage(exe, profile, async (page, app) => {
+        const hidden = await idle(page, app, 'hide')
         return { hiddenIdleCpuPercent: hidden.idleCpuPercent ?? hidden.residentMemoryBytes }
       })
     })
@@ -222,6 +274,7 @@ export async function measureWindows({ exe, settleMs, windowMs, env = process.en
       }
     })
   } finally {
+    removeConfig()
     rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 })
   }
   return results

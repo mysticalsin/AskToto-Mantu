@@ -143,6 +143,9 @@ export async function sampleIdleWindow({ deps, child, windowMs, intervalMs }) {
     if (deps.now() - windowStart >= windowMs) break
     await deps.sleep(intervalMs)
   }
+  // A dead app idles at zero percent, so every sample must have seen it.
+  const gone = samples.filter((sample) => sample.mainAlive === false).length
+  if (gone) return none(`the app process was gone in ${gone} of ${samples.length} samples`)
   const wallSeconds = (samples[samples.length - 1].wallMs - samples[0].wallMs) / 1000
   if (!(wallSeconds > 0)) return none('the idle window had no duration')
   let peakRss = null
@@ -273,8 +276,8 @@ export function buildReport({
   /** @type {Record<string, any>} */
   const metrics = {}
   for (const key of platformMetrics(budgets, platform)) {
-    const { max, basis, enforced = true } = platformBudgets[key]
-    metrics[key] = { ...evaluation.metrics[key], budget: { max, basis, enforced } }
+    const { max, basis, enforced = true, label } = platformBudgets[key]
+    metrics[key] = { ...evaluation.metrics[key], budget: { max, basis, enforced }, ...(label ? { label } : {}) }
   }
   return {
     schema: 1,
@@ -399,7 +402,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   for (const key of Object.keys(report.metrics)) {
     const m = report.metrics[key]
     console.log(
-      `[measure-packaged] ${key}: ${m.status}${m.value === null ? ` (${m.reason})` : ` ${m.value} (max ${m.budget.max}, ${m.budget.basis})`}`
+      `[measure-packaged] ${key}${m.label ? ` (${m.label})` : ''}: ${m.status}${m.value === null ? ` (${m.reason})` : ` ${m.value} (max ${m.budget.max}, ${m.budget.basis})`}`
     )
   }
   if (!binding.ok && args.flags.has('--require-binding')) {

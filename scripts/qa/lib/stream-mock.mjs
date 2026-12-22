@@ -6,6 +6,7 @@ import { X509Certificate } from 'node:crypto'
 import { readFileSync, writeFileSync } from 'node:fs'
 import https from 'node:https'
 import { join } from 'node:path'
+import { isHostedRunner } from './windows-host.mjs'
 
 const BODY =
   '## Answer\n\nHere is a **clear** plan with a table and code.\n\n| Step | Owner | Due |\n|---|---|---|\n' +
@@ -39,7 +40,7 @@ export function makeCertificate(directory) {
 
 /** Trust the certificate on a hosted Windows runner only. Returns the function that removes it again. */
 export function trustOnRunner({ certPath, cert }, env = process.env) {
-  if (env.GITHUB_ACTIONS !== 'true') throw new Error('the certificate is only ever trusted on a hosted CI runner')
+  if (!isHostedRunner(env)) throw new Error('the certificate is only ever trusted on a hosted CI runner')
   const certutil = (args) => execFileSync('certutil', args, { stdio: 'ignore', timeout: 60_000 })
   certutil(['-f', '-addstore', 'Root', certPath])
   const thumbprint = new X509Certificate(cert).fingerprint.replaceAll(':', '')

@@ -12,6 +12,11 @@ export function powershellPath(env = process.env) {
 
 const PS_ARGS = ['-NoProfile', '-NonInteractive', '-Command']
 
+/** Guard for everything that changes the machine: trust store, machine config, install. */
+export function isHostedRunner(env = process.env) {
+  return env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted'
+}
+
 // One query per sample. No double quotes: they do not survive every Windows command-line round trip.
 const SAMPLE_QUERY = `[Console]::OutputEncoding = [Text.Encoding]::UTF8;
 $at = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();
@@ -24,7 +29,8 @@ $rows = @(Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{
 
 /** One sample of the app's tree in the shape the macOS sampler returns. Command lines never leave this function. */
 export function parseWindowsSample(output, { mainPid, installRoot }) {
-  const { at, rows } = JSON.parse(output)
+  // PowerShell's UTF-8 console encoding can prefix a byte order mark, which JSON.parse refuses.
+  const { at, rows } = JSON.parse(output.replace(/^\uFEFF/, ''))
   if (!Number.isFinite(at) || !Array.isArray(rows)) throw new Error('the process query returned no table')
   const byPid = new Map(rows.map((row) => [row.pid, row]))
   const table = parseProcessTable('win32', JSON.stringify(rows))
@@ -137,7 +143,9 @@ export function startApp(exe, { profile, args = [] }) {
       // Already gone, or it refused the polite request.
     }
   }
-  const remaining = () => ownedProcesses(listProcesses('win32'), { mainPid: null, installRoot, platform: 'win32' })
+  const limits = { timeout: 30_000, maxBuffer: 64 * 1024 * 1024 }
+  const remaining = () =>
+    ownedProcesses(listProcesses('win32', limits), { mainPid: null, installRoot, platform: 'win32' })
   return {
     pid: child.pid,
     exited: () => exited,

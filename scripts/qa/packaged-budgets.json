@@ -60,6 +60,7 @@
         "reason": "no baseline measurement yet"
       },
       "coldLaunchMs": {
+        "label": "second or later start of the exe, fresh profile, onboarding screen",
         "required": true,
         "max": 5000,
         "basis": "PROVIDED",
@@ -76,6 +77,7 @@
         "reason": "C30 idle-CPU target PROPOSED; current ~35% known, tracked as a release gap"
       },
       "residentMemoryBytes": {
+        "label": "summed working set, shared pages counted once per process",
         "required": true,
         "max": 1258291200,
         "basis": "PROPOSED",
@@ -90,6 +92,7 @@
         "reason": "spec says no abandoned helpers; no number stated"
       },
       "windowVisibleMs": {
+        "label": "second or later start of the exe, fresh profile, onboarding screen",
         "required": true,
         "max": 5000,
         "basis": "PROPOSED",

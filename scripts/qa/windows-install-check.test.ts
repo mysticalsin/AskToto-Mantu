@@ -3,7 +3,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { filesUnder, findInstall, lostUserData, uninstallKeyPresent, userDataFolders } from './windows-install-check.mjs'
+import {
+  filesUnder,
+  findInstall,
+  lostUserData,
+  uninstallKeyPresent,
+  userDataFolders
+} from './windows-install-check.mjs'
 
 const root = mkdtempSync(join(tmpdir(), 'metis-install-test-'))
 afterAll(() => rmSync(root, { recursive: true, force: true }))
@@ -45,7 +51,11 @@ describe('uninstall', () => {
   })
 
   it('puts the user data markers only where an uninstaller that deletes app data would delete', () => {
-    expect(userDataFolders('A', join('P', 'Metis'))).toEqual([join('A', 'Metis'), join('A', 'Métis'), join('A', 'asktoto')])
+    expect(userDataFolders('A', join('P', 'Metis'))).toEqual([
+      join('A', 'Metis'),
+      join('A', 'Métis'),
+      join('A', 'asktoto')
+    ])
   })
 })
 
@@ -57,7 +67,9 @@ describe('build.yml Windows package job', () => {
   const stepWith = (text: string) => job.split(/\n(?= {6}- )/).find((step) => step.includes(text)) ?? ''
 
   it('uploads the installer even when measuring or the install check failed', () => {
-    expect(stepWith('name: metis-windows\n')).toContain("if: ${{ !cancelled() && steps.dist_win.outcome == 'success' }}")
+    expect(stepWith('name: metis-windows\n')).toContain(
+      "if: ${{ !cancelled() && steps.dist_win.outcome == 'success' }}"
+    )
   })
 
   it('installs, starts and uninstalls the installer it just built, in bounded time', () => {
@@ -68,6 +80,8 @@ describe('build.yml Windows package job', () => {
   })
 
   it('measures the installer, not the portable exe that sorts before it', () => {
-    expect(stepWith('- name: Measure packaged budgets')).toContain('--installer "$(ls release/Metis-Setup-*.exe | head -n 1)"')
+    expect(stepWith('- name: Measure packaged budgets')).toContain(
+      '--installer "$(ls release/Metis-Setup-*.exe | head -n 1)"'
+    )
   })
 })
