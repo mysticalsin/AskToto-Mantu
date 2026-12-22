@@ -471,7 +471,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
         purgeGraphArtifacts() // legacy userData/graph artifacts + the runner's graphify-out/ manifest
         const settings = getSettings()
         // A running organizer is stopped and waited for first, so it cannot write anything back.
-        const brainPurge = await holdingOkfRuns(async () => purgeBrain(settings, { mode: 'erase' }))() // the `.brain/` knowledge store — entities, quotes, graph
+        const brainPurge = await holdingOkfRuns(async () => purgeBrain(settings, { mode: 'erase' }))() // the `.brain/` knowledge store (entities, quotes, graph)
         // The wiki mirror is that same derived knowledge in CLEARTEXT (publish.ts writes it with
         // `encrypt: false` by design), so an erasure that skipped it would leave a readable copy of every
         // meeting, person and open commitment behind — and, with the brain gone, one nothing can ever prune.
