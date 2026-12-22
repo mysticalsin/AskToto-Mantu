@@ -70,4 +70,47 @@ describe('lazy heavy main SDKs build transform', () => {
     const source = "import OpenAI, { APIError } from 'openai'\nexport const a = [OpenAI, APIError]\n"
     expect(() => plugin.transform(source, openaiId)).toThrow(/llm\/openai\.ts.*import OpenAI from 'openai'/)
   })
+
+  // A made-up module beside the real one: it is never read, only named.
+  const newFileId = openaiId.replace('openai', 'another-provider')
+
+  it.each([
+    [
+      'a second import next to the handled line',
+      openaiId,
+      "import OpenAI from 'openai'\nimport { toFile } from 'openai'\nexport const a = [new OpenAI(), toFile]\n"
+    ],
+    [
+      'a multi-line import in a new file',
+      newFileId,
+      "import {\n  McpError,\n  ErrorCode\n} from '@modelcontextprotocol/sdk/types.js'\nexport const a = [McpError, ErrorCode]\n"
+    ],
+    ['a side-effect import', newFileId, "import '@dust-tt/client'\n"],
+    ['a star re-export', newFileId, "export * from '@anthropic-ai/sdk'\n"],
+    ['a named re-export of a subpath', newFileId, "export { toFile } from 'openai/uploads'\n"]
+  ])('fails the build on %s, saying what to change', (_case, id, source) => {
+    expect(() => plugin.transform(source, id)).toThrow(
+      /src\/main\/llm\/.*(openai|@anthropic-ai|@dust-tt|@modelcontextprotocol).*LAZY_SDK_IMPORTS in electron\.vite\.config\.ts/
+    )
+  })
+
+  it('says which forms it handles when a value use is left', () => {
+    const source = "import OpenAI from 'openai'\nexport const Err = OpenAI.APIError\n"
+    expect(() => plugin.transform(source, openaiId)).toThrow(
+      /LAZY_SDK_IMPORTS in electron\.vite\.config\.ts.*new X\(.*instanceof X.*'mock' in X.*X\(/
+    )
+  })
+
+  it('leaves type imports, comments and strings in other files alone', () => {
+    const source =
+      "// import OpenAI from 'openai'\nimport type OpenAI from 'openai'\nimport { type ClientOptions } from 'openai'\nexport type { APIError } from 'openai'\nexport const id: OpenAI | ClientOptions | string = 'openai'\n"
+    expect(plugin.transform(source, newFileId)).toBe(null)
+  })
+
+  it('rewrites the real import line, not a comment that quotes it', () => {
+    const source =
+      "// import OpenAI from 'openai'\nimport OpenAI from 'openai'\nexport const make = () => new OpenAI()\n"
+    const out = plugin.transform(source, openaiId)!
+    expect(out).toContain("// import OpenAI from 'openai'\nimport type OpenAI from 'openai'\n")
+  })
 })
