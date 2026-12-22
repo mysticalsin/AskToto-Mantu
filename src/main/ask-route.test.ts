@@ -99,14 +99,16 @@ describe('routeOn', () => {
   it('a fixed coach action routes base even though its scaffold text is long', () => {
     expect(run({ req: ask({ prompt: wrapped }) }).plan.tier).toBe('base')
     expect(run({ req: ask({ prompt: wrapped, routeOn: '' }) }).plan.tier).toBe('base')
-    expect(run({ req: ask({ prompt: wrapped, routeOn: 'debug this race condition' }) }).plan.tier).toBe('think')
+    expect(run({ req: ask({ prompt: wrapped, routeOn: 'think hard about this race condition' }) }).plan.tier).toBe(
+      'think'
+    )
   })
 
   it('the ask:start payload keeps routeOn and kind through the schema main parses with, so the router sees them', () => {
     const payload = { id: 'a', mode: 'answer', prompt: wrapped, history: [] }
     const plan = (extra: Record<string, unknown>) => run({ req: AskStartSchema.parse({ ...payload, ...extra }) }).plan
     expect(plan({}).tier).toBe('base')
-    expect(plan({ routeOn: 'debug this race condition' }).tier).toBe('think')
+    expect(plan({ routeOn: 'think hard about this race condition' }).tier).toBe('think')
     expect(plan({ routeOn: '' }).tier).toBe('base')
     expect(plan({ routeOn: 'What is the capital of France?' }).tier).toBe('base')
     expect(plan({ kind: 'factcheck' }).tier).toBe('think')
