@@ -256,22 +256,35 @@ export async function isPathAdminOnlyWritableAsync(path: string): Promise<boolea
 // them before any privileged IPC handler body runs, and store.ts's allowlist read hangs off a 6 s
 // background tick — seconds of frozen main process per user action, on every IT-managed Windows install.
 //
-// So the memo is keyed on the file's KERNEL-assigned identity (dev + inode) as well as its content
-// metadata, and its age is bounded:
+// So the memo is keyed on the file's KERNEL-assigned identity (dev + inode), its content metadata and its
+// change time, and its age is bounded:
 //   • dev+ino are handed out by the filesystem, never chosen by the file's creator: a delete-and-replace
 //     (the only swap a non-elevated user can perform, since editing a DACL in place needs WRITE_DAC on a
 //     file they do not own) lands a different inode and re-probes at once, synchronously, forged
 //     mtime/size or not. So does the first read of any file.
-//   • the one case that key can't see is a PRIVILEGED in-place DACL edit, i.e. IT running icacls to harden
-//     or loosen the policy. A short TTL alone did not bound its cost: background ticks run further apart
-//     than the TTL, so each one froze the main process again. Past ACL_VERDICT_TTL_MS an unchanged file
-//     is answered from the last verdict at once and re-probed in the background, one probe at a time, so
-//     the edit shows on the read after that probe ends (a failed probe counts as untrusted). A verdict
-//     ACL_VERDICT_MAX_AGE_MS old is never served: that read probes synchronously.
-const ACL_VERDICT_TTL_MS = 5_000
-const ACL_VERDICT_MAX_AGE_MS = 60_000
+//   • ctime moves when permissions are edited in place (IT running icacls to harden or loosen the policy),
+//     so that re-probes at once too. It can be set by whoever may write the file's attributes, so it only
+//     adds to the inode check above.
+//   • the age bound is the backstop for a change the identity misses. A verdict ACL_REFRESH_AFTER_MS old
+//     is still answered at once and re-probed in the background, one probe at a time. A background answer
+//     can only keep or withdraw trust: a failed probe, or one that would grant it, drops the memo so the
+//     next read decides synchronously. A verdict ACL_VERDICT_MAX_AGE_MS old is never served.
+// Both ages are long because every probe starts a PowerShell process: refreshing every few seconds is
+// itself a constant load on a weak PC. The maximum leaves room for the refresh to land before a read would
+// have to wait for one.
+const ACL_REFRESH_AFTER_MS = 60_000
+const ACL_VERDICT_MAX_AGE_MS = 180_000
 
-type AclMemo = { path: string; dev: number; ino: number; mtimeMs: number; size: number; trusted: boolean; at: number }
+type AclMemo = {
+  path: string
+  dev: number
+  ino: number
+  mtimeMs: number
+  ctimeMs: number
+  size: number
+  trusted: boolean
+  at: number
+}
 // One slot: production probes exactly one path (adminManagedConfigPath()); a second path just evicts it.
 let aclMemo: AclMemo | null = null
 // Background probes by file identity, so a burst of reads starts only one.
@@ -295,12 +308,13 @@ function memoDescribes(memo: AclMemo, path: string, st: Stats): boolean {
     memo.dev === st.dev &&
     memo.ino === st.ino &&
     memo.mtimeMs === st.mtimeMs &&
+    memo.ctimeMs === st.ctimeMs &&
     memo.size === st.size
   )
 }
 
 function refreshAclVerdict(stale: AclMemo): void {
-  const identity = [stale.path, stale.dev, stale.ino, stale.mtimeMs, stale.size].join('|')
+  const identity = [stale.path, stale.dev, stale.ino, stale.mtimeMs, stale.ctimeMs, stale.size].join('|')
   if (aclRefreshing.has(identity)) return
   const at = Date.now() // age counts from the start: the ACL may change while the probe runs
   const refresh = async (): Promise<void> => {
@@ -308,8 +322,15 @@ function refreshAclVerdict(stale: AclMemo): void {
     // The probe went by path. If another file is there now, the answer may be about that one.
     const now = await lstat(stale.path).catch(() => null)
     // Checked after the last await: a newer synchronous probe owns the slot and must not be overwritten.
-    if (aclMemo !== stale || !now || !memoDescribes(stale, stale.path, now)) return
-    aclMemo = { ...stale, trusted: acl !== null && evaluateAclTrust(acl), at }
+    if (aclMemo !== stale) return
+    const trusted = acl !== null && evaluateAclTrust(acl)
+    // No answer must not withdraw a valid policy, and trust is never granted from the background.
+    if (acl === null || (trusted && !stale.trusted)) {
+      aclMemo = null
+      return
+    }
+    if (!now || !memoDescribes(stale, stale.path, now)) return
+    aclMemo = { ...stale, trusted, at }
   }
   aclRefreshing.set(
     identity,
@@ -326,7 +347,7 @@ function aclTrusted(path: string, st: Stats): boolean {
     // A clock set backwards must not extend a memo indefinitely: treat any negative age as expired.
     if (age >= 0 && age < ACL_VERDICT_MAX_AGE_MS) {
       const { trusted } = aclMemo
-      if (age >= ACL_VERDICT_TTL_MS) refreshAclVerdict(aclMemo)
+      if (age >= ACL_REFRESH_AFTER_MS) refreshAclVerdict(aclMemo)
       return trusted
     }
   }
@@ -334,7 +355,8 @@ function aclTrusted(path: string, st: Stats): boolean {
   // A failed probe memoizes its fail-closed `false` too: otherwise a machine where powershell is missing
   // or wedged pays readAcl's full 8 s timeout on every privileged IPC call.
   const trusted = acl ? evaluateAclTrust(acl) : false
-  aclMemo = { path, dev: st.dev, ino: st.ino, mtimeMs: st.mtimeMs, size: st.size, trusted, at: now }
+  const { dev, ino, mtimeMs, ctimeMs, size } = st
+  aclMemo = { path, dev, ino, mtimeMs, ctimeMs, size, trusted, at: now }
   return trusted
 }
 
