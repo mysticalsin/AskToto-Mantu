@@ -1090,6 +1090,7 @@ import { adaptAcceleratorForPlatform, isSafeAccelerator } from '@shared/accelera
 import { formatResetPhrase } from '@shared/reset-time'
 import { applySpeakerNames, clusterNamePairsFromAlignment } from '@shared/transcript-align'
 import { freezeAsciiUserAgent } from './app-user-agent'
+import { retireCloudflareAiKey } from './removed-cloudflare-key'
 
 // DevTools stay reachable only where dev-env permits them; packaged builds ignore ASKTOTO_DEVTOOLS.
 const DEVTOOLS_ENABLED = devToolsEnabled()
@@ -8365,6 +8366,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           void verifyCliSessions()
         }
       })
+      bootWork.run('retireCloudflareAiKey', () => void retireCloudflareAiKey().then(notifySettingsChanged))
       applyBootOperatorEnvOverrides(app.getPath('userData'), getSettings, setSettings)
       // Local AI boot is readiness-only. We may warm an already-downloaded selected model after policy and
       // memory checks, but startup never provisions a model on the user's behalf.

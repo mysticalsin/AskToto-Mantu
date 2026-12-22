@@ -1,0 +1,41 @@
+/**
+ * Erases the stored Cloudflare AI key, once per profile, now that nothing answers with it.
+ *
+ * Direct-token cloud speech reads the same stored key (cloud-stt/credentials.ts, readLegacyCloudflareToken), so a
+ * profile whose speech route is that one keeps it.
+ */
+import { app } from 'electron'
+import { access, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { effectiveCloudSttProvider, legacyDirectTokenGated } from '@shared/cloud-stt-provider'
+import { auditLog, mainLog } from './logger'
+import { getPublishedSettingsObservation } from './settings-observation'
+import { clearApiKey, getSettings } from './store'
+
+const exists = (path: string): Promise<boolean> =>
+  access(path).then(
+    () => true,
+    () => false
+  )
+
+export async function retireCloudflareAiKey(): Promise<void> {
+  try {
+    const marker = join(app.getPath('userData'), '.cloudflare-key-retired')
+    if (await exists(marker)) return
+    const settings = getSettings()
+    // Unreadable settings or policy cannot say whether speech needs the key: decide on a later launch.
+    if (!getPublishedSettingsObservation()?.readable) return
+    const speechReadsIt =
+      !legacyDirectTokenGated(settings) &&
+      effectiveCloudSttProvider(settings.enterpriseLive, settings.cloudSttProvider) === 'cloudflare-nova3'
+    const keyFile = join(app.getPath('userData'), 'key-cloudflare.bin')
+    if (!speechReadsIt && (await exists(keyFile))) {
+      clearApiKey('cloudflare')
+      if (await exists(keyFile)) return // still on disk: try again next launch
+      auditLog('key.removed', { provider: 'cloudflare' })
+    }
+    await writeFile(marker, new Date().toISOString(), { mode: 0o600 })
+  } catch (e) {
+    mainLog.warn('[removed-cloudflare-key] could not retire the stored key', e)
+  }
+}

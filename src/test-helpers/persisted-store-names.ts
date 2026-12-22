@@ -181,6 +181,7 @@ export const PERSISTED_NAME_REVIEW: ReadonlyMap<string, NameReview> = new Map<st
   ['profile-recovery-files.ts::auth-configured.flag', store('auth-configured.flag')],
   ['profile-recovery-files.ts::auth-session.bin', store('auth-session.bin')],
   ['profile-recovery-files.ts::settings.json', store('settings.json')],
+  ['removed-cloudflare-key.ts::key-cloudflare.bin', skip(CREDENTIAL)],
   ['selftest.ts::managed-config.json', store('managed-config.json')],
   ['selftest.ts::settings.json', store('settings.json')],
   ['graphify.ts::graph.json', store('graph')],

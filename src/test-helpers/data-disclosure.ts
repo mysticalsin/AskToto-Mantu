@@ -465,6 +465,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
       'auth-configured.flag',
       'license-cache.bin',
       '.cloudflare-key-seeded',
+      '.cloudflare-key-retired',
       'machine-id.txt',
       'identity',
       'identity.json'
