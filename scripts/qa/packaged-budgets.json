@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "note": "G90 (CAP-39). basis: PROVIDED = a number the rebuild spec section 6 states (an initial engineering target, not a measured vendor result); PROPOSED = a number chosen here for the owner to confirm. enforced=false metrics are measured and reported, and an over-budget value is reported as OVER_BUDGET_REPORT_ONLY instead of failing the job. Hosted runners are not the declared baseline device, so reference-hardware numbers (Intel, Windows, 8 GB) stay with the owner.",
+  "note": "G90 (CAP-39). basis: PROVIDED = a number the rebuild spec section 6 states (an initial engineering target, not a measured vendor result); PROPOSED = a number chosen here for the owner to confirm. required=true fails the job when the value was not measured. enforced=false metrics are measured and reported, and an over-budget value is reported as OVER_BUDGET_REPORT_ONLY instead of failing the job. Hosted runners are not the declared baseline device, so reference-hardware numbers (Intel, Windows, 8 GB) stay with the owner.",
   "platforms": {
     "darwin": {
       "installerBytes": {
@@ -45,6 +45,7 @@
     },
     "win32": {
       "installerBytes": {
+        "required": true,
         "max": 314572800,
         "basis": "PROVIDED",
         "source": "spec 6: cloud core installer, 300 MiB per architecture target",
@@ -52,12 +53,14 @@
         "reason": "the hosted package is the full profile (bundled ASR models), not the cloud core"
       },
       "appAsarBytes": {
+        "required": true,
         "max": 157286400,
         "basis": "PROPOSED",
         "enforced": false,
         "reason": "no baseline measurement yet"
       },
       "coldLaunchMs": {
+        "required": true,
         "max": 5000,
         "basis": "PROVIDED",
         "source": "spec 6: first usable window p95 <= 5 s on the declared baseline device",
@@ -65,6 +68,7 @@
         "reason": "single hosted-runner sample, not p95 on the baseline device"
       },
       "idleCpuPercent": {
+        "required": true,
         "max": 5,
         "basis": "PROPOSED",
         "source": "proposed idle-CPU target: <= 5% of one core",
@@ -72,16 +76,70 @@
         "reason": "C30 idle-CPU target PROPOSED; current ~35% known, tracked as a release gap"
       },
       "residentMemoryBytes": {
+        "required": true,
         "max": 1258291200,
         "basis": "PROPOSED",
         "enforced": false,
         "reason": "spec says report RSS by process; no number stated"
       },
       "helperProcessCount": {
+        "required": true,
         "max": 8,
         "basis": "PROPOSED",
         "enforced": false,
         "reason": "spec says no abandoned helpers; no number stated"
+      },
+      "windowVisibleMs": {
+        "required": true,
+        "max": 5000,
+        "basis": "PROPOSED",
+        "source": "as coldLaunchMs: a usable window within 5 s",
+        "enforced": false,
+        "reason": "single hosted-runner sample"
+      },
+      "hiddenIdleCpuPercent": {
+        "required": true,
+        "max": 5,
+        "basis": "PROPOSED",
+        "source": "same idle target as the visible bar",
+        "enforced": false,
+        "reason": "no Windows baseline yet"
+      },
+      "mainStallMs": {
+        "required": true,
+        "max": 100,
+        "basis": "PROPOSED",
+        "source": "longest getSettings round trip from the renderer: no main stall over 100 ms",
+        "enforced": false,
+        "reason": "no Windows baseline yet"
+      },
+      "streamFirstTextMs": {
+        "max": 3000,
+        "basis": "PROPOSED",
+        "source": "Enter to first answer text against a local mock",
+        "enforced": false,
+        "reason": "hosted runner, no graphics card"
+      },
+      "streamWorstFrameMs": {
+        "max": 200,
+        "basis": "PROPOSED",
+        "source": "no frame over 200 ms after first text",
+        "enforced": false,
+        "reason": "hosted runner, no graphics card"
+      },
+      "streamSlowFrames": {
+        "max": 30,
+        "basis": "PROPOSED",
+        "source": "frames over 34 ms in the 10 s after first text",
+        "enforced": false,
+        "reason": "hosted runner, no graphics card"
+      },
+      "streamRendererBusyPercent": {
+        "max": 60,
+        "basis": "PROPOSED",
+        "source": "renderer busy share while streaming",
+        "enforced": false,
+        "reason": "hosted runner, no graphics card"
       }
     }
   }

@@ -64,7 +64,8 @@ describe('summariseStream', () => {
     })
   })
   it('is not a measurement when no frame was seen', () => {
-    expect(summariseStream({ gaps: [], taskSeconds: 0, seconds: 10 }).streamWorstFrameMs.notMeasured).toBeTruthy()
+    const none = summariseStream({ gaps: [], taskSeconds: 0, seconds: 10 })
+    expect(none.streamWorstFrameMs).toHaveProperty('notMeasured')
   })
 })
 

@@ -1,0 +1,163 @@
+// Windows side of the packaged measurements: process table with CPU and memory, window appearance, start and stop.
+// Ownership stays structural (main, its descendants, residents of the install root), never by process name.
+import { execFileSync, spawn } from 'node:child_process'
+import path from 'node:path'
+import { classifyProcess } from '../census/lib.mjs'
+import { launchVerdict } from '../../launch-window-verdict.mjs'
+import { listProcesses, ownedProcesses, parseProcessTable } from '../owned-processes.mjs'
+
+export function powershellPath(env = process.env) {
+  return path.win32.join(env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+}
+
+const PS_ARGS = ['-NoProfile', '-NonInteractive', '-Command']
+
+// One query per sample. No double quotes: they do not survive every Windows command-line round trip.
+const SAMPLE_QUERY = `[Console]::OutputEncoding = [Text.Encoding]::UTF8;
+$at = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();
+$rows = @(Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{
+  pid = $_.ProcessId; ppid = $_.ParentProcessId;
+  started = if ($_.CreationDate) { [DateTimeOffset]::new($_.CreationDate).ToUnixTimeMilliseconds() } else { 0 };
+  exe = $_.ExecutablePath; cmd = $_.CommandLine; ws = $_.WorkingSetSize;
+  cpu100ns = [double]($_.KernelModeTime + $_.UserModeTime) } });
+@{ at = $at; rows = $rows } | ConvertTo-Json -Compress -Depth 3`
+
+/** One sample of the app's tree in the shape the macOS sampler returns. Command lines never leave this function. */
+export function parseWindowsSample(output, { mainPid, installRoot }) {
+  const { at, rows } = JSON.parse(output)
+  if (!Number.isFinite(at) || !Array.isArray(rows)) throw new Error('the process query returned no table')
+  const byPid = new Map(rows.map((row) => [row.pid, row]))
+  const table = parseProcessTable('win32', JSON.stringify(rows))
+  const owned = ownedProcesses(table, { mainPid, installRoot, platform: 'win32' })
+  return {
+    wallMs: at,
+    mainAlive: owned.some((entry) => entry.pid === mainPid),
+    processes: owned.map((entry) => {
+      const row = byPid.get(entry.pid)
+      return {
+        pid: entry.pid,
+        startedMs: entry.startedMs,
+        kind: entry.pid === mainPid ? 'main' : classifyProcess({ ...entry, commandLine: row.cmd ?? '' }),
+        rssBytes: Number.isFinite(row.ws) ? row.ws : null,
+        cpuSeconds: Number.isFinite(row.cpu100ns) ? row.cpu100ns / 1e7 : null
+      }
+    })
+  }
+}
+
+export function sampleWindows({ mainPid, installRoot }) {
+  const output = execFileSync(powershellPath(), [...PS_ARGS, SAMPLE_QUERY], {
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+    timeout: 30_000
+  })
+  return parseWindowsSample(output, { mainPid, installRoot })
+}
+
+/** @returns {{ windowAt: number | null, verdict: string }} */
+export function parseWindowWatch(output) {
+  let windowAt = null
+  const titles = []
+  for (const line of String(output).split(/\r?\n/)) {
+    const shown = /^WINDOW (\d+)$/.exec(line)
+    if (shown) windowAt = Number(shown[1])
+    const titled = /^TITLE \d+ (.*)$/.exec(line)
+    if (titled) titles.push(titled[1])
+  }
+  return { windowAt, verdict: launchVerdict({ titles, exited: null, deadlinePassed: true }) }
+}
+
+// Armed before the app starts, so PowerShell's own start-up time is not counted as launch time. Processes are
+// matched by the full executable path.
+function watchScript(exe, timeoutSeconds) {
+  const quoted = exe.replaceAll("'", "''")
+  return `[Console]::OutputEncoding = [Text.Encoding]::UTF8;
+$exe = '${quoted}'; $leaf = [IO.Path]::GetFileNameWithoutExtension($exe);
+$end = (Get-Date).AddSeconds(${timeoutSeconds}); $seen = $false;
+[Console]::Out.WriteLine('ARMED'); [Console]::Out.Flush();
+while ((Get-Date) -lt $end) {
+  foreach ($p in @(Get-Process -Name $leaf -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe })) {
+    if ($p.MainWindowHandle -eq 0) { continue }
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    if (-not $seen) { $seen = $true; [Console]::Out.WriteLine('WINDOW ' + $now) }
+    $title = $p.MainWindowTitle
+    if ($title -match '^Error$' -or $title -match 'M.tis') {
+      [Console]::Out.WriteLine('TITLE ' + $now + ' ' + $title); exit 0 }
+  }
+  Start-Sleep -Milliseconds 100
+}`
+}
+
+/** Resolves once the watcher is polling. `result` settles with what it saw. */
+export async function watchWindow(exe, timeoutSeconds = 90) {
+  const child = spawn(powershellPath(), [...PS_ARGS, watchScript(exe, timeoutSeconds)], {
+    stdio: ['ignore', 'pipe', 'ignore']
+  })
+  let output = ''
+  let armed
+  const ready = new Promise((resolve) => (armed = resolve))
+  // A title split across two chunks must not break its accented letter.
+  child.stdout.setEncoding('utf8')
+  const result = new Promise((resolve) => {
+    const guard = setTimeout(() => child.kill(), (timeoutSeconds + 30) * 1000)
+    const done = () => {
+      clearTimeout(guard)
+      armed()
+      resolve(parseWindowWatch(output))
+    }
+    child.stdout.on('data', (data) => {
+      output += data
+      if (output.includes('ARMED')) armed()
+    })
+    child.once('error', done)
+    child.once('close', done)
+  })
+  await ready
+  return { result, stop: () => child.kill() }
+}
+
+/** The environment for a throwaway profile, with provider keys and tokens stripped. */
+export function throwawayEnv(profile, env = process.env) {
+  const next = { ...env, ASKTOTO_USERDATA: profile }
+  for (const key of Object.keys(next)) if (/_API_KEY$|TOKEN|SECRET/i.test(key)) delete next[key]
+  return next
+}
+
+/** Start the app. `stop` ends the whole tree and waits until nothing is left under the install root. */
+export function startApp(exe, { profile, args = [] }) {
+  const child = spawn(exe, args, { stdio: 'ignore', env: throwawayEnv(profile) })
+  let exited = false
+  child.once('exit', () => (exited = true))
+  child.once('error', () => (exited = true))
+  const installRoot = path.dirname(exe)
+  const taskkill = (pid, force) => {
+    try {
+      execFileSync('taskkill', ['/PID', String(pid), '/T', ...(force ? ['/F'] : [])], { stdio: 'ignore' })
+    } catch {
+      // Already gone, or it refused the polite request.
+    }
+  }
+  const remaining = () => ownedProcesses(listProcesses('win32'), { mainPid: null, installRoot, platform: 'win32' })
+  return {
+    pid: child.pid,
+    exited: () => exited,
+    /** @returns {Promise<'closed' | 'killed'>} */
+    async stop({ politeMs = 0 } = {}) {
+      let how = 'killed'
+      if (politeMs && !exited) {
+        taskkill(child.pid, false)
+        const end = Date.now() + politeMs
+        while (!exited && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 250))
+        if (exited) how = 'closed'
+      }
+      if (!exited) taskkill(child.pid, true)
+      for (let attempt = 0; attempt < 10; attempt++) {
+        const left = remaining()
+        if (!left.length) return how
+        for (const entry of left) taskkill(entry.pid, true)
+        await new Promise((resolve) => setTimeout(resolve, 500))
+      }
+      throw new Error('processes from the install folder are still running after 10 kill attempts')
+    }
+  }
+}
