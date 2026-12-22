@@ -27,6 +27,7 @@ export interface OkfDailySchedulerDeps {
 
 const NOT_ENABLED = 'Turn on "Publish meeting intelligence" in Settings to create the Second Brain folder.'
 const IN_MEETING = 'Métis is listening. Try again after the meeting.'
+const INTERRUPTED = 'Organizing stopped because Métis started listening or your meetings changed. Try again.'
 
 let inFlight: Promise<{ ran: boolean; skipped?: 'already-ran-today'; receipt: OkfOrganizeReceipt | null }> | null = null
 let stopSchedulerFn: (() => void) | null = null
@@ -100,7 +101,7 @@ export async function triggerOkfOrganize(
     return { ok: true, ...result }
   } catch (err) {
     // Not a failure: the day is not marked done, so the hourly check runs it again.
-    if (err instanceof OkfInterrupted) return { ok: false, ran: false, receipt: null }
+    if (err instanceof OkfInterrupted) return { ok: false, ran: false, receipt: null, error: INTERRUPTED }
     const msg = err instanceof Error ? err.message : 'Organizer failed.'
     mainLog.warn(`[okf] daily organize failed (${options.reason}): ${msg}`)
     return { ok: false, ran: false, receipt: null, error: 'Could not organize Second Brain. Try again.' }
