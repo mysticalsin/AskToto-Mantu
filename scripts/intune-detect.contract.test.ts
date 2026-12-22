@@ -109,8 +109,48 @@ describe('Intune detection (deploy/intune/Detect.ps1)', () => {
   )
 })
 
+describe('Intune install and packaging', () => {
+  const install = readFileSync(join(DIR, 'Install.ps1'), 'utf8')
+  const pipeline = readFileSync(join(__dirname, '..', 'pipelines', 'windows-installer.yml'), 'utf8')
+
+  it('asks Intune to retry while Metis runs for this user, for a bounded number of days', () => {
+    expect(install).toContain('exit 1618')
+    expect(install).toMatch(/SessionId -eq/)
+    expect(install).toMatch(/\$waitDays = \d+/)
+    expect(install).toContain('AddDays(-$waitDays)')
+    expect(install.indexOf('exit 1618')).toBeLessThan(install.indexOf('Start-Process'))
+    expect([...install].every((c) => c.charCodeAt(0) < 128)).toBe(true)
+  })
+
+  it('stamps the version being built into the published Detect.ps1 and fails if it did not take', () => {
+    expect(pipeline).toMatch(/package\.json[^\n]*ConvertFrom-Json/)
+    // Ported: the two PowerShell strings of -replace, unescaped the way PowerShell does it, applied to Detect.ps1.
+    const [, pattern = '', replacement = ''] = /-replace "([^"]*)", "([^"]*)"/.exec(pipeline) ?? []
+    const unescape = (s: string): string => s.replaceAll('`$', '$').replaceAll('$version', '9.8.7')
+    expect(pattern.startsWith('(?m)')).toBe(true)
+    const stamped = detect.replace(new RegExp(unescape(pattern).slice(4), 'm'), unescape(replacement))
+    expect(stamped).toContain("\n$required = '9.8.7'")
+    expect(pipeline).toMatch(/Contains\("`\$required = '\$version'"\)[^\n]*throw/)
+    expect(pipeline).not.toMatch(/Copy-Item[^\n]*deploy\/intune\/Detect\.ps1/)
+  })
+})
+
 describe('Intune policy that turns self-update off (README platform script)', () => {
-  const script = /```powershell\n([\s\S]*?)```/.exec(readme)?.[1] ?? ''
+  // Hosted Windows runners check out with CRLF.
+  const script = /```powershell\r?\n([\s\S]*?)```/.exec(readme)?.[1] ?? ''
+  const at = (text: string): number => script.indexOf(text)
+
+  it('refuses a link or a folder or file it cannot trust, and locks the folder before writing', () => {
+    expect(script).toContain('ReparsePoint')
+    expect(script).toContain('.GetOwner(')
+    expect(script).not.toContain('/setowner') // never take over what a user made
+    expect(at('/reset')).toBeGreaterThan(-1)
+    expect(at('/reset')).toBeLessThan(at('/inheritance:r'))
+    expect(at('Protect-Path $dir')).toBeGreaterThan(at('Assert-Ours $dir'))
+    expect(at('Protect-Path $dir')).toBeLessThan(at('Set-Content'))
+    expect(script).toContain('0x500D0116') // the write mask the app itself rejects (win-security.ts)
+    expect(script.lastIndexOf('Assert-Ours $file')).toBeGreaterThan(at('Set-Content'))
+  })
 
   it('writes JSON the updater reads as disabled, at the machine-wide path, locked to administrators', () => {
     const json = /\$policy = '([^']+)'/.exec(script)?.[1] ?? ''

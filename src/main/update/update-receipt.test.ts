@@ -24,6 +24,12 @@ describe('G86 install receipt', () => {
     ])
   })
 
+  it('keeps whether the installer was started and which version a quarantine would go back to', async () => {
+    const full = { ...receipt, started: true, quarantinedFrom: '1.9.0' }
+    await writeInstallReceipt(dir, full)
+    expect(await readInstallReceipt(dir)).toEqual(full)
+  })
+
   it('treats a missing, malformed, extra-field or oversized file as absent', async () => {
     expect(await readInstallReceipt(dir)).toBeNull()
     const file = join(dir, 'update-receipt.json')
