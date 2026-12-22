@@ -234,7 +234,7 @@ declare global {
         skipped?: string
         receipt: {
           ok: boolean
-          engine: 'rust-okf-organizer' | 'js-fallback'
+          engine: 'js-fallback'
           date: string
           forced: boolean
           filesWritten: number
@@ -255,7 +255,7 @@ declare global {
         lastRunDate: string | null
         lastRunAt: number | null
         lastSummary: {
-          engine: 'rust-okf-organizer' | 'js-fallback'
+          engine: 'js-fallback'
           date: string
           filesWritten: number
           filesPruned: number

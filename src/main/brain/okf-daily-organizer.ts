@@ -37,14 +37,14 @@ export interface OkfOrganizerState {
 
 export interface OkfOrganizeReceipt {
   ok: boolean
-  engine: 'rust-okf-organizer' | 'js-fallback'
+  engine: 'js-fallback'
   date: string
   forced: boolean
   filesWritten: number
   filesPruned: number
-  /** A person's own files, or pages they added to, left as they are. */
+  /** A person's own files and linked folders, left as they are. */
   filesKept?: number
-  /** Pages that could not be written this time (locked, linked). The day is then not marked done. */
+  /** Our own pages that could not be written this time (locked). The day is then not marked done. */
   filesSkipped?: number
   people: number
   organizations: number
@@ -548,6 +548,10 @@ async function runJsFallback(
       body: `---\ntype: decision\ntitle: ${JSON.stringify(d.title)}\ntimestamp: "${d.date || payload.generatedAt}"\nmanaged_by: metis-okf\n---\n\n# ${d.title}\n`
     }))
   )
+  const connected = (titles: string[]): string =>
+    titles.length === 0
+      ? ''
+      : `\n## Connected Meetings\n\n${titles.map((t) => `- [${t}](./${jsSlugify(t)}.md)`).join('\n')}\n`
   const mtgCount = await writeCategory(
     'meetings',
     'Meetings',
@@ -555,7 +559,7 @@ async function runJsFallback(
       label: m.title,
       slugBase: jsSlugify(m.title),
       collisionSlugBase: m.date ? jsSlugify(`${m.title}-${m.date}`) : undefined,
-      body: `---\ntype: meeting\ntitle: ${JSON.stringify(m.title)}\ntimestamp: "${m.date || payload.generatedAt}"\nmanaged_by: metis-okf\n---\n\n# ${m.title}\n\n${m.summary}\n`
+      body: `---\ntype: meeting\ntitle: ${JSON.stringify(m.title)}\ntimestamp: "${m.date || payload.generatedAt}"\nmanaged_by: metis-okf\n---\n\n# ${m.title}\n\n${m.summary}\n${connected(m.relatedMeetings)}`
     }))
   )
   const topicsList = [...new Set(payload.meetings.flatMap((m) => m.topics).filter(Boolean))]

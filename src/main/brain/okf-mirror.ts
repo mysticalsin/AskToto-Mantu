@@ -1,9 +1,13 @@
 /**
  * Disk side of the plain-text Second-Brain folder. Every call is asynchronous and batched so a large brain never
- * holds the main thread, a page is rewritten only when its content changed, and a cloud-only file is never read or
- * written (that would force a download). The manifest beside the folder records what Métis wrote, so an untouched
- * page is recognised from its size and date alone. A file a person wrote, or added to, is never replaced or deleted,
- * and nothing is written through a link or junction.
+ * holds the main thread, a page is rewritten only when its content changed, and a cloud-only file is never read
+ * (that would force a download).
+ *
+ * Ownership has two kinds only. A page is ours when it carries our marker, or when it cannot be read (cloud-only)
+ * and the manifest lists it: ours are rewritten, pruned and purged, typed additions included (each page says so).
+ * Everything else belongs to the person and is never written, pruned or purged; removing the marker line makes a
+ * page theirs. The manifest is otherwise only a hint to skip unchanged pages. Nothing is written through a link
+ * or junction.
  */
 import { createHash } from 'node:crypto'
 import { appendFile, lstat, mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
@@ -21,7 +25,10 @@ export const OKF_FOLDERS = [
   'topics',
   'sources'
 ] as const
-const MANIFEST_FILE = 'okf-manifest.json'
+export const OKF_MANIFEST_FILE = 'okf-manifest.json'
+const NOTICE = 'Written by Métis. Changes here are replaced. Put your own notes in a page of your own.'
+/** How long a removal waits for a running organizer before it goes on and reports itself unfinished. */
+const HOLD_LIMIT_MS = 15_000
 /** Files handled between two turns of the event loop. */
 const BATCH = 20
 
@@ -64,15 +71,26 @@ export function trackOkfRun<T>(work: Promise<T>): Promise<T> {
 }
 
 /** Stops the organizer and keeps it stopped until the returned function is called: nothing may be written back
- *  while data is being removed, and nothing read before or during the removal may be written after it. */
-export async function holdOkfRuns(): Promise<() => void> {
+ *  while data is being removed, and nothing read before or during the removal may be written after it.
+ *  `timedOut`: a run was still going after `limitMs`. */
+export async function holdOkfRuns(limitMs = HOLD_LIMIT_MS): Promise<(() => void) & { timedOut: boolean }> {
   holds += 1
   generation += 1
-  while (running.size > 0) await Promise.all(running)
-  return () => {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const limit = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => resolve(true), limitMs)
+  })
+  const idle = (async () => {
+    while (running.size > 0) await Promise.all(running)
+    return false
+  })()
+  const timedOut = await Promise.race([idle, limit])
+  clearTimeout(timer)
+  const release = () => {
     holds -= 1
     generation += 1
   }
+  return Object.assign(release, { timedOut })
 }
 
 export async function stopOkfRuns(): Promise<void> {
@@ -91,11 +109,20 @@ export function holdingOkfRuns<A extends unknown[], R>(work: (...args: A) => Pro
   }
 }
 
+/** A removal of everything, with the organizer held off: not `ok` when a run would not stop. */
+export async function eraseHoldingOkfRuns(erase: () => { ok: boolean }): Promise<{ ok: boolean }> {
+  const release = await holdOkfRuns()
+  try {
+    const out = erase()
+    return release.timedOut ? { ok: false } : out
+  } finally {
+    release()
+  }
+}
+
 interface Stamp {
   /** Of the page without the run's timestamp: decides whether it needs writing. */
   hash: string
-  /** Of the exact bytes written or about to be written: recognises our page after a crash. */
-  raw: string
   size: number
   mtimeMs: number
 }
@@ -106,11 +133,11 @@ function parseManifest(text: string): Record<string, Stamp> {
   const parsed: unknown = JSON.parse(text)
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
   return Object.fromEntries(
-    Object.entries(parsed as Record<string, Stamp>).filter(([, v]) => !!v && typeof v.raw === 'string')
+    Object.entries(parsed as Record<string, Stamp>).filter(([, v]) => !!v && typeof v.hash === 'string')
   )
 }
 
-/** Whether a file Métis has no record of carries its mark, as pages from earlier versions do. */
+/** Whether a file carries the mark of a page Métis generated. */
 function isMarked(rel: string, text: string): boolean {
   if (rel === 'ontology.yaml') return /^model: "mantu-intelligence-ontology"/m.test(text)
   const trimmed = text.trimStart()
@@ -124,6 +151,16 @@ function isMarked(rel: string, text: string): boolean {
     .some((line) => line.trim() === 'managed_by: metis-okf')
 }
 
+/** The page with the line that says who writes it, under the frontmatter. */
+function withNotice(rel: string, body: string): string {
+  if (!rel.endsWith('.md')) return `# ${NOTICE}\n${body}`
+  const close = '\n---\n'
+  const end = body.indexOf(close, 3)
+  if (end === -1) return body
+  const head = end + close.length
+  return `${body.slice(0, head)}\n${NOTICE}\n${body.slice(head)}`
+}
+
 const missingAsNull = (error: unknown): null => {
   if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
   throw error
@@ -135,12 +172,12 @@ export async function openMirror(
 ) {
   const io = opts.fs ?? NODE_FS
   const root = join(brainDir, OKF_DIR_NAME)
-  const manifestPath = join(brainDir, MANIFEST_FILE)
+  const manifestPath = join(brainDir, OKF_MANIFEST_FILE)
   let manifest: Record<string, Stamp> = {}
   try {
     manifest = parseManifest(await io.readFile(manifestPath, 'utf8'))
   } catch {
-    /* first run, or a damaged manifest: every page is then checked like a stranger's */
+    /* first run, or a damaged manifest: the pages' own marker still says whose they are */
   }
   let dirty = false
   const safeDirs = new Map<string, boolean>()
@@ -193,17 +230,21 @@ export async function openMirror(
   const safeFor = async (rel: string): Promise<boolean> =>
     (await safeDir(root)) && (await safeDir(dirname(join(root, rel))))
 
-  /** For a file that is on this device: whose is it now? */
-  async function ownerOf(rel: string, st: FileStat): Promise<'ours' | 'edited' | 'theirs' | 'unreadable'> {
-    const stamp = manifest[rel]
-    if (unchanged(stamp, st)) return 'ours'
+  /** Ours by the two-kind rule. `local`: the file is on this device and may be read. */
+  async function isOurs(rel: string, st: FileStat, local: boolean): Promise<boolean> {
+    const listed = !!manifest[rel]
+    if (!local) return listed
+    if (unchanged(manifest[rel], st)) return true
     const text = await io.readFile(join(root, rel), 'utf8').catch(() => null)
-    if (text === null) return 'unreadable'
-    if (stamp) return sha(text) === stamp.raw ? 'ours' : 'edited'
-    return isMarked(rel, text) ? 'ours' : 'theirs'
+    return text === null ? listed : isMarked(rel, text)
+  }
+  const forget = (rel: string): void => {
+    if (!manifest[rel]) return
+    delete manifest[rel]
+    dirty = true
   }
 
-  /** `kept`: a person's file left as it is. `skipped`: a page that could not be written this time. */
+  /** `kept`: left to the person (their file, or a linked folder). `skipped`: ours, not written this time. */
   async function write(
     pages: ReadonlyArray<{ rel: string; body: string }>
   ): Promise<{ written: number; kept: number; skipped: number }> {
@@ -215,10 +256,10 @@ export async function openMirror(
       st: FileStat | null
     }
     const pending: Pending[] = []
-    await eachInBatches(pages, async ({ rel, body }) => {
+    await eachInBatches(pages, async ({ rel, body: page }) => {
       try {
         if (!(await safeFor(rel))) {
-          out.skipped += 1
+          out.kept += 1
           return
         }
         const st = await statIfAny(join(root, rel))
@@ -226,6 +267,7 @@ export async function openMirror(
           out.kept += 1
           return
         }
+        const body = withNotice(rel, page)
         // The run's own timestamp is in every page; on its own it is not a change.
         const hash = sha(opts.generatedAt ? body.split(opts.generatedAt).join('') : body)
         if (st && manifest[rel]?.hash === hash && unchanged(manifest[rel], st)) return
@@ -235,28 +277,17 @@ export async function openMirror(
       }
     })
     const local = await onDevice(pending.filter((p) => p.st).map((p) => p.rel))
-    const approved: Pending[] = []
-    await eachInBatches(pending, async (p) => {
-      if (!p.st) approved.push(p)
-      else if (local.has(p.rel)) {
-        const owner = await ownerOf(p.rel, p.st)
-        if (owner === 'ours') approved.push(p)
-        else if (owner === 'unreadable') out.skipped += 1
-        else out.kept += 1
-      }
-    })
-    // Recorded before writing, so a crash cannot make a page we wrote look edited by hand.
-    for (const { rel, body } of approved) {
-      manifest[rel] = { ...(manifest[rel] ?? { hash: '', size: -1, mtimeMs: -1 }), raw: sha(body) }
-      dirty = true
-    }
-    await save()
-    await eachInBatches(approved, async ({ rel, body, hash }) => {
+    await eachInBatches(pending, async ({ rel, body, hash, st }) => {
       const target = join(root, rel)
       try {
+        if (st && !(await isOurs(rel, st, local.has(rel)))) {
+          forget(rel)
+          out.kept += 1
+          return
+        }
         await replace(target, body)
-        const st = await io.lstat(target)
-        manifest[rel] = { hash, raw: sha(body), size: st.size, mtimeMs: st.mtimeMs }
+        const now = await io.lstat(target)
+        manifest[rel] = { hash, size: now.size, mtimeMs: now.mtimeMs }
         dirty = true
         out.written += 1
       } catch {
@@ -278,23 +309,18 @@ export async function openMirror(
     }
   }
 
-  /** Deletes the pages Métis generated among `rels`. `edited` and `unreadable` count what had to stay. */
+  /** Deletes our pages among `rels`. `theirs` were left to the person; `failed` are ours and still there. */
   async function removeGenerated(
     rels: readonly string[]
-  ): Promise<{ deleted: number; edited: number; unreadable: number }> {
-    const out = { deleted: 0, edited: 0, unreadable: 0 }
-    const forget = (rel: string): void => {
-      if (!manifest[rel]) return
-      delete manifest[rel]
-      dirty = true
-    }
+  ): Promise<{ deleted: number; theirs: number; failed: number }> {
+    const out = { deleted: 0, theirs: 0, failed: 0 }
     const remove = async (rel: string): Promise<void> => {
       try {
         await io.unlink(join(root, rel))
         forget(rel)
         out.deleted += 1
       } catch {
-        out.unreadable += 1
+        out.failed += 1
       }
     }
     const doubtful: Array<{ rel: string; st: FileStat }> = []
@@ -302,32 +328,34 @@ export async function openMirror(
       try {
         const st = await statIfAny(join(root, rel))
         if (!st) forget(rel)
-        else if (!st.isFile()) out.unreadable += manifest[rel] ? 1 : 0
+        else if (!st.isFile()) out.theirs += 1
         else if (unchanged(manifest[rel], st)) await remove(rel)
         else doubtful.push({ rel, st })
       } catch {
-        out.unreadable += 1
+        if (manifest[rel]) out.failed += 1
+        else out.theirs += 1
       }
     })
     const local = await onDevice(doubtful.map((d) => d.rel))
     await eachInBatches(doubtful, async ({ rel, st }) => {
-      const owner = local.has(rel) ? await ownerOf(rel, st) : 'unreadable'
-      if (owner === 'ours') await remove(rel)
-      else if (owner === 'edited') out.edited += 1
-      else if (owner === 'unreadable') out.unreadable += 1
+      if (await isOurs(rel, st, local.has(rel))) await remove(rel)
+      else {
+        forget(rel)
+        out.theirs += 1
+      }
     })
     return out
   }
 
-  /** The file names of one folder ('' is the root). `blocked`: a link or an unreadable folder, left alone. */
-  async function list(folder: string): Promise<{ names: string[]; blocked: boolean }> {
+  /** The file names of one folder ('' is the root). A link is left alone; `failed` is a folder that cannot be read. */
+  async function list(folder: string): Promise<{ names: string[]; blocked?: 'linked' | 'failed' }> {
     try {
       for (const dir of new Set([root, join(root, folder)])) {
-        if ((await statIfAny(dir))?.isSymbolicLink()) return { names: [], blocked: true }
+        if ((await statIfAny(dir))?.isSymbolicLink()) return { names: [], blocked: 'linked' }
       }
-      return { names: (await io.readdir(join(root, folder)).catch(missingAsNull)) ?? [], blocked: false }
+      return { names: (await io.readdir(join(root, folder)).catch(missingAsNull)) ?? [] }
     } catch {
-      return { names: [], blocked: true }
+      return { names: [], blocked: 'failed' }
     }
   }
 
@@ -338,7 +366,7 @@ export async function openMirror(
     const wanted = new Set([...active, 'index.md'].map((n) => n.toLowerCase()))
     const stale = (await list(folder)).names.filter((n) => n.endsWith('.md') && !wanted.has(n.toLowerCase()))
     const r = await removeGenerated(stale.map((n) => `${folder}/${n}`))
-    return { deleted: r.deleted, kept: r.edited, skipped: r.unreadable }
+    return { deleted: r.deleted, kept: r.theirs, skipped: r.failed }
   }
 
   /** The activity log holds counts only. A log that cannot be written is not worth failing a run for. */
@@ -372,31 +400,34 @@ export async function openMirror(
 
 const leftBehind = new Map<string, number>()
 
-/** How many files the last purge of this brain could not remove. */
+/** How many of our own files the last purge of this brain could not remove. */
 export const okfLeftBehind = (brainDir: string): number => leftBehind.get(brainDir) ?? 0
 
 /**
  * Removes every generated page after a meeting was deleted, forgotten or marked confidential. The pages do not say
  * which meetings they came from, so the whole generated set goes; the next run rebuilds it without that meeting.
- * A run in progress is stopped first, so it cannot write the retracted meeting back.
+ * A run in progress is stopped first, so it cannot write the retracted meeting back. `unverifiable` counts only
+ * what a retry can fix; `untouched` counts what belongs to the person or is not ours to reach.
  */
 export const purgeOkfMirror = holdingOkfRuns(
-  async (brainDir: string): Promise<{ deleted: number; unverifiable: number }> => {
+  async (brainDir: string): Promise<{ deleted: number; unverifiable: number; untouched: number }> => {
     leftBehind.set(brainDir, 1) // until this run proves otherwise
-    const done = (deleted: number, left: number) => {
+    const done = (deleted: number, failed: number, untouched: number) => {
+      // A run that would not stop can still write, so the removal is not finished.
+      const left = failed + (running.size > 0 ? 1 : 0)
       leftBehind.set(brainDir, left)
-      return { deleted, unverifiable: left }
+      return { deleted, unverifiable: left, untouched }
     }
     const rootStat = await lstat(join(brainDir, OKF_DIR_NAME)).catch(missingAsNull)
-    if (!rootStat) return done(0, 0)
-    if (rootStat.isSymbolicLink()) return done(0, 1)
+    if (!rootStat) return done(0, 0, 0)
+    if (rootStat.isSymbolicLink()) return done(0, 0, 1)
     const mirror = await openMirror(brainDir)
     const pages: string[] = ['ontology.yaml']
     const temps: string[] = []
-    let blocked = 0
+    const blocked = { linked: 0, failed: 0 }
     for (const folder of ['', ...OKF_FOLDERS]) {
       const listed = await mirror.list(folder)
-      if (listed.blocked) blocked += 1
+      if (listed.blocked) blocked[listed.blocked] += 1
       for (const name of listed.names) {
         const rel = folder ? `${folder}/${name}` : name
         // log.md holds counts only.
@@ -411,12 +442,12 @@ export const purgeOkfMirror = holdingOkfRuns(
         await unlink(join(mirror.root, rel))
         out.deleted += 1
       } catch {
-        out.unreadable += 1
+        out.failed += 1
       }
     }
     await mirror.save()
     // The day no longer counts as done, so the folder is rebuilt at the next opportunity.
     if (out.deleted > 0) await unlink(join(brainDir, OKF_STATE_FILE)).catch(() => undefined)
-    return done(out.deleted, blocked + out.edited + out.unreadable)
+    return done(out.deleted, blocked.failed + out.failed, blocked.linked + out.theirs)
   }
 )

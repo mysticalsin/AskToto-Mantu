@@ -96,6 +96,7 @@ export interface RetractionCounts {
   copies_scrubbed: number
   copies_deleted: number
   copies_unverifiable: number
+  second_brain_untouched: number
   wiki_pages: number
   extractions: number
 }
@@ -143,6 +144,7 @@ const emptyCounts = (): RetractionCounts => ({
   copies_scrubbed: 0,
   copies_deleted: 0,
   copies_unverifiable: 0,
+  second_brain_untouched: 0,
   wiki_pages: 0,
   extractions: 0
 })
@@ -468,11 +470,12 @@ async function retractLocked(
 
   const damaged = [file, ...tally.commitmentKeys, ...needles].map((n) => n.toLowerCase()).filter((n) => n.length >= 4)
   const copies = await scrubCopies(s, scope, damaged, `${slugify(file)}.json`)
-  // A second-brain page that could not be removed still holds the meeting: keep the record, so it is retried.
+  // One of our second-brain pages that could not be removed still holds the meeting: keep the record, so it is retried.
   if (okfLeftBehind(brainDir(s)) > 0) complete = false
   counts.copies_scrubbed = copies.scrubbed
   counts.copies_deleted = copies.deleted
   counts.copies_unverifiable = copies.unverifiable
+  counts.second_brain_untouched = copies.untouched
 
   counts.items = tally.items
   counts.fields = tally.fields
