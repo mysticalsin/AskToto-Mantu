@@ -13,6 +13,7 @@ import {
   PROVIDERS,
   applyInteractiveGuardrail,
   migrateRetiredModelId,
+  migrateRetiredModelMap,
   reasoningEffortFor,
   resolveModelTier,
   type ModelTier,
@@ -178,8 +179,6 @@ describe('saved ids that are shut down', () => {
     ['gemini', 'gemini-2.0-flash', 'gemini-3.5-flash-lite'],
     ['gemini', 'gemini-2.5-flash', 'gemini-3.5-flash-lite'],
     ['gemini', 'gemini-2.5-pro', 'gemini-3.8-flash'],
-    ['groq', 'llama-3.1-8b-instant', 'openai/gpt-oss-20b'],
-    ['groq', 'llama-3.3-70b-versatile', 'openai/gpt-oss-120b'],
     ['groq', 'moonshotai/kimi-k2-instruct', 'openai/gpt-oss-120b'],
     ['grok', 'grok-3', 'grok-4.3'],
     ['nvidia', 'meta/llama-3.3-70b-instruct', 'nvidia/nemotron-3.5-lightning-30b-a3b'],
@@ -191,6 +190,33 @@ describe('saved ids that are shut down', () => {
     ['anthropic', 'claude-3-5-haiku-20241022', 'claude-haiku-5-5']
   ] as const)('%s %s is read as %s', (id, old, now) => {
     expect(migrateRetiredModelId(id, old)).toBe(now)
+  })
+})
+
+describe('the app\'s old OpenAI defaults, saved by key detection', () => {
+  it.each([
+    ['openai', 'gpt-4o'],
+    ['openai', 'gpt-4o-mini'],
+    ['openrouter', 'openai/gpt-4o-mini']
+  ] as const)('%s %s is read as no choice, so the ladder decides', (id, old) => {
+    const read = migrateRetiredModelMap({ [id]: old })
+    expect(read[id]).toBe('')
+    expect(resolveModelTier(id, read, {}, 'base')).toBe(MODEL_LADDER[id]!.base.ids[0])
+    expect(resolveModelTier(id, read, read, 'think')).toBe(MODEL_LADDER[id]!.think.ids[0])
+  })
+
+  it('keeps a value that was never an app default', () => {
+    expect(migrateRetiredModelId('openai', 'gpt-4.1')).toBe('gpt-4.1')
+  })
+})
+
+describe('Groq Llama ids, still served to Enterprise accounts', () => {
+  it.each([
+    ['llama-3.1-8b-instant', 'openai/gpt-oss-20b'],
+    ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b']
+  ] as const)('keeps %s until Groq refuses it, then asks %s', (old, now) => {
+    expect(migrateRetiredModelId('groq', old)).toBe(old)
+    expect(nextCandidate('groq', old)).toBe(now)
   })
 })
 
@@ -248,6 +274,30 @@ describe('withModelFallback', () => {
     const later = run([null])
     await later.go()
     expect(later.models).toEqual(['gpt-4o-mini'])
+  })
+
+  it('names the model that really answered, only when it is not the one asked for', () => {
+    const answered = (refuse: boolean): unknown => {
+      const done = vi.fn()
+      let calls = 0
+      withModelFallback(
+        {
+          providerId: 'openai',
+          model: 'gpt-6-luna',
+          handlers: { onDelta: vi.fn(), onDone: done, onError: vi.fn() }
+        },
+        (o) => {
+          if (refuse && calls++ === 0) o.handlers.onError('404 The model does not exist')
+          else o.handlers.onDone({}, { status: 'complete' })
+          return { abort: () => {} }
+        }
+      )
+      return new Promise((r) => setTimeout(() => r(done.mock.calls[0]?.[1]), 0))
+    }
+    return Promise.resolve(answered(false))
+      .then((c) => expect(c).toEqual({ status: 'complete' }))
+      .then(() => answered(true))
+      .then((c) => expect(c).toEqual({ status: 'complete', model: 'gpt-4o-mini' }))
   })
 
   it('never retries another kind of error, and never twice', async () => {

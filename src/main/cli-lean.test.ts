@@ -285,6 +285,7 @@ describe('codex-cli retries once with the sibling approved model when the model 
     second.child.emit('close', 0)
     await vi.waitFor(() => expect(handlers.onDone).toHaveBeenCalledTimes(1))
     expect(handlers.onDelta).toHaveBeenCalledWith('ok')
+    expect(handlers.onDone.mock.calls[0][1]).toEqual({ status: 'complete', model: 'gpt-5.6-luna' })
     expect(handlers.onError).not.toHaveBeenCalled()
   })
 

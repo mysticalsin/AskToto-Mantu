@@ -479,6 +479,12 @@ describe('store', () => {
     expect(healed.providerModelsThinking.deepseek).toBe('deepseek-flash')
   })
 
+  it('reads the old OpenAI default, saved by key detection, as no choice', () => {
+    setSettings({ providerModels: { openai: 'gpt-4o' } })
+
+    expect(getSettings().providerModels.openai).toBe('')
+  })
+
   it('leaves a live model id and an unrelated provider override untouched', () => {
     setSettings({ providerModels: { deepseek: 'deepseek-v4-pro', anthropic: 'claude-opus-4-8' } })
 
