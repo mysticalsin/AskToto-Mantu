@@ -5,6 +5,7 @@ import type { Commitment, DashboardData, GoingColdRow } from '../types/data'
 import { bandDistribution, ledgerTotals, agingBuckets, type AgeBucketLabel } from '../lib/ledgerstats'
 import { COOLING_DAYS } from '../lib/goingCold'
 import { StatTile } from '../components/charts'
+import { UnreadMeetings } from '../components/UnreadMeetings'
 import { EmptyState } from '../components/EmptyState'
 import { buildStandLayers, type StandAnswer, type StandFact } from '../lib/stand-snapshot'
 import { PreCallBrief } from '../components/opportunity/PreCallBrief'
@@ -260,6 +261,14 @@ export const BriefingView = memo(function BriefingView({ data }: Props) {
     (data.deals?.length ?? 0) === 0 &&
     (data.accounts?.length ?? 0) === 0
   if (brainLooksEmpty) {
+    if (data.ingest_errors.length > 0) {
+      return (
+        <div className="mx-auto max-w-7xl px-6 py-8">
+          <h1 className="mb-6 text-2xl font-semibold text-white/95">Today</h1>
+          <UnreadMeetings count={data.ingest_errors.length} />
+        </div>
+      )
+    }
     const meetingCount = data.meetings_feed?.length ?? data.status?.meetings ?? 0
     const meetingHint =
       meetingCount > 0
@@ -277,21 +286,7 @@ export const BriefingView = memo(function BriefingView({ data }: Props) {
 
   return (
     <div className="mx-auto max-w-7xl px-6 py-8">
-      {data.ingest_errors.length > 0 && (
-        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mb-6">
-          <Link
-            to="/stats"
-            role="status"
-            className="flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-300 transition-colors hover:bg-amber-500/15"
-          >
-            <span aria-hidden="true">⚠</span>
-            <span>
-              {data.ingest_errors.length} meeting{data.ingest_errors.length === 1 ? '' : 's'} failed to index,
-              see details
-            </span>
-          </Link>
-        </motion.div>
-      )}
+      <UnreadMeetings count={data.ingest_errors.length} />
 
       <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mb-6">
         <h1 className="text-2xl font-semibold text-white/95">Today</h1>

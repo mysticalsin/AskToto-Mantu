@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useState } from 'react'
+import { UnconfirmedTag } from '../components/UnconfirmedTag'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { DashboardData, MeetingRef } from '../types/data'
@@ -191,7 +192,10 @@ export const AccountsView = memo(function AccountsView({ data }: Props) {
         >
           <div className="lg:col-span-1 space-y-4">
             <div className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-5">
-              <h2 className="text-lg font-semibold text-white/90">{account.name}</h2>
+              <h2 className="text-lg font-semibold text-white/90">
+                {account.name}
+                {account.unconfirmed && <UnconfirmedTag />}
+              </h2>
               <dl className="mt-3 space-y-2 text-sm">
                 <Row
                   label="Sector"

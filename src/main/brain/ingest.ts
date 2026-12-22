@@ -40,7 +40,15 @@ import {
 import { auditLog, mainLog } from '../logger'
 import { okLedgerRecord, recordRetentionSkip, retainExtraction, retentionGate } from './retention-stage'
 import { runGatedOpportunityPass } from './opportunity-gate'
-import { redactPathsInError } from './ingest-error-redact'
+import {
+  DRAFTS_PER_AUTOMATIC_PASS,
+  draftReceipt,
+  isDraftRecord,
+  isKeywordDraft,
+  providerBecameReady
+} from './ledger-state'
+import { upgradeDraft } from './draft-upgrade'
+export { ingestFailureCounts, ingestFailureDetails, isPendingIngestRecord } from './ledger-state'
 import { appendTimeSavedEvent } from '../time-saved-log'
 import { estimateSecondBrainMinutes } from '@shared/time-saved-events'
 import {
@@ -812,88 +820,6 @@ export function brainBackfillProgress(): {
   }
 }
 
-/**
- * MQA-049: is this ok:false record a meeting that hasn't been TRIED yet, rather than one that failed?
- *
- * enqueueIngest deliberately writes a durable ok:false record before extraction starts, so a quit right
- * after Save replays the meeting instead of losing it in RAM. That record is pending, not failed, and it
- * is uniquely shaped: no error, not exhausted, zero attempts — finishJob's failure record always carries
- * an error string and bumps attempts to at least 1. Counting it as a failure put a red "needs attention"
- * banner and a "Failed to index: Unknown error" attention item in front of a meeting that was indexing
- * normally and succeeded seconds later — on the app's single most common workflow.
- *
- * Exported because every failure surface has to agree on the same discriminator: index.ts's brain:status
- * derives `failedFiles` straight from idx.ingested for RecallView's per-meeting dot, and a dot that says
- * "failed" while the banner says "indexing" is the same lie in a different place.
- */
-export function isPendingIngestRecord(record: BrainIndex['ingested'][string]): boolean {
-  return !record.ok && !record.error && !record.exhausted && (record.attempts ?? 0) === 0
-}
-
-/**
- * Durable failure counts computed fresh from idx.ingested — unlike brainBackfillProgress's `failed`
- * above (an EPHEMERAL per-run counter that resets to 0 the moment a new backfill starts), a record with
- * ok:false stays that way until it either succeeds or is deleted, so this never under-reports a failure
- * just because no batch happens to be running right now. No separate storage: every ok:false record that
- * is not still PENDING (isPendingIngestRecord above) IS a currently live, unresolved failure (a fixed
- * source overwrites its record with ok:true), so there is nothing stale to filter by a time window.
- * `failed` and `exhausted` are DISJOINT (a record is one or the other, never both) — `failed + exhausted`
- * is the total count of currently-failing sources. `topError` names the most common error string across
- * BOTH, but only once it is shared by at least `minTopErrorCount` records — a one-off error naming itself
- * as "the" provider problem would be misleading noise, not signal.
- */
-export function ingestFailureCounts(
-  idx: BrainIndex,
-  minTopErrorCount = 3
-): { failed: number; exhausted: number; topError?: string } {
-  let failed = 0
-  let exhausted = 0
-  const byError = new Map<string, number>()
-  for (const record of Object.values(idx.ingested)) {
-    if (record.ok || isPendingIngestRecord(record)) continue
-    if (record.exhausted) exhausted++
-    else failed++
-    if (record.error) byError.set(record.error, (byError.get(record.error) ?? 0) + 1)
-  }
-  let topError: string | undefined
-  let topCount = 0
-  for (const [error, count] of byError) {
-    if (count > topCount) {
-      topError = error
-      topCount = count
-    }
-  }
-  // MQA-108: topError flows straight into the dashboard's failure banner. record.error can be a raw fs
-  // message quoting a full absolute path (Windows username included) — the exact leak redactPathsInError
-  // (below) exists to prevent for the per-file detail list, silently skipped here. Redact before it ships.
-  return {
-    failed,
-    exhausted,
-    ...(topError && topCount >= minTopErrorCount ? { topError: redactPathsInError(topError) } : {})
-  }
-}
-
-/** Per-file failure detail for up to `limit` currently-failing sources — the file-and-reason counterpart
- *  to ingestFailureCounts' aggregate numbers above. Most-recently-failed first (record.at descending) so
- *  the newest, most actionable failures surface when the ledger holds more than `limit`. Deliberately
- *  bounded: brainStatus is polled every few seconds and must never ship the whole ledger over IPC.
- *  Skips still-pending records for the same reason the counts do (MQA-049) — this list is what the
- *  attention rail renders as "Failed to index: <reason>", and a pending record has no reason to give. */
-export function ingestFailureDetails(
-  idx: BrainIndex,
-  limit = 20
-): { file: string; error: string; exhausted: boolean }[] {
-  return Object.entries(idx.ingested)
-    .filter(([, record]) => !record.ok && !isPendingIngestRecord(record))
-    .sort(([, a], [, b]) => b.at - a.at)
-    .slice(0, limit)
-    .map(([file, record]) => ({
-      file,
-      error: redactPathsInError(record.error ?? 'Unknown error'),
-      exhausted: !!record.exhausted
-    }))
-}
-
 /** Reads the app-written meeting mode from the leading YAML frontmatter only. */
 export function readMeetingSourceMode(md: string): string {
   const doc = parse(md)
@@ -955,10 +881,12 @@ export async function ingestExtraction(
   sourceDigest?: string,
   sourceRootId?: string
 ): Promise<void> {
+  const draft = isKeywordDraft(x) // before the filter below returns a new object
   // A persisted checkpoint can predate verification and retention plumbing: re-verify, then apply the filter.
   x = preparedText === undefined ? x : retainExtraction(s, verifyExtraction(x, preparedText), preparedText, md)
   const key = indexKey ?? basename(file)
   if (x.retention_skipped) {
+    if (draft) return // a keyword guess never decides that a meeting is finished
     const v = sourceVersion ?? (await meetingSourceVersion(file))
     return recordRetentionSkip(x, key, v, [sourceDigest, sourceRootId], (m) => updateIndex(s, m))
   }
@@ -1044,7 +972,8 @@ export async function ingestExtraction(
   if (sales) await trackedPublication(() => publishForExtraction(s, x, ref, aliasMap))
   const version = sourceVersion ?? (await meetingSourceVersion(file))
   await updateIndex(s, (idx) => {
-    idx.ingested[key] = okLedgerRecord(x, version, validReceipt ? [sourceDigest, sourceRootId] : undefined)
+    // A draft's row was written by the fallback before this merge and stays as it is.
+    if (!draft) idx.ingested[key] = okLedgerRecord(x, version, validReceipt ? [sourceDigest, sourceRootId] : undefined)
     idx.revision += 1
   })
 }
@@ -1156,6 +1085,7 @@ async function runExtractionStage(job: Job): Promise<JobResult> {
         aborted: true
       }
     }
+    await upgradeDraft(s, jobKey(job), extractionSlug(jobKey(job)), (m) => updateIndex(s, m))
     return { job, s, ok: true, x: extraction, md, preparedText, sourceDigest, sourceRootId }
   } catch (error) {
     return { job, s, ok: false, error, unreadable: false, aborted: !isJobAdmissionOpen(job) }
@@ -1244,6 +1174,7 @@ async function finishJob(result: JobResult): Promise<IngestSettledEvent | null> 
           at: now,
           ok: false,
           error: e instanceof Error ? e.message : String(e),
+          ...draftReceipt(previous),
           ...(version ? { sourceVersion: version } : {}),
           ...retryStateAfterFailure(
             previous,
@@ -1701,7 +1632,8 @@ export async function enqueueIngest(
       idx.backfillRequested = true
       // A retry must clear the previous error while leaving an honest durable pending record. The write
       // itself is tiny and local; extraction remains fully backgrounded after this point.
-      idx.ingested[key] = { at: Date.now(), ok: false, ...(sourceVersion ? { sourceVersion } : {}), attempts: 0 }
+      const version = sourceVersion ? { sourceVersion } : {}
+      idx.ingested[key] = { at: Date.now(), ok: false, ...version, ...draftReceipt(idx.ingested[key]), attempts: 0 }
     })
     checkAdmission()
   } catch (error) {
@@ -2541,6 +2473,7 @@ async function startBackfillAsync(
     const held: Record<HoldReason, number> = { exhausted: 0, 'backed-off': 0, unreadable: 0 }
     const toRevive: string[] = []
     if (scan.some((folder) => folder.status === 'failed')) throw new Error('a meetings folder could not be listed')
+    let draftsQueued = 0
     for (const source of scan.flatMap((folder) => folder.sources)) {
       if (already.has(source.key) || inFlight.has(source.key)) continue
       if (!source.local) {
@@ -2554,9 +2487,11 @@ async function startBackfillAsync(
         held[admission.reason] += 1
         continue
       }
+      const draft = isDraftRecord(record)
+      if (draft && trigger === 'automatic' && ++draftsQueued > DRAFTS_PER_AUTOMATIC_PASS) continue
       if (admission.action === 'revive') toRevive.push(source.key)
       const strategy =
-        !reingestKeys.has(source.key) && extractedSlugs.has(extractionSlug(source.key))
+        !draft && !reingestKeys.has(source.key) && extractedSlugs.has(extractionSlug(source.key))
           ? ('reconcile' as const)
           : undefined
       if (providerAvailable || strategy === 'reconcile') {
@@ -2754,6 +2689,11 @@ export async function reconcileMeetingsInBackground(): Promise<void> {
     }
     // MQA-023: revive stalled/parked queues (provider lost mid-batch); only bail while jobs are in flight.
     if (backfillPreparing || sourceRefreshRunning || (hasActiveBackfill() && hasJobsInFlight())) return
+    // A provider connected after meetings were left unread: read them now, not at the next budgeted scan.
+    if (providerBecameReady(hasUsableProvider(s))) {
+      await requestBackfill({ force: true })
+      return
+    }
     const idx = await readIndexAsync(s)
     const drift = await meetingSourceDrift(s, idx)
     // D8-1: missing source / refresh requires rebuild (daily budget); changed source re-extracts that meeting.

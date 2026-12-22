@@ -9,10 +9,10 @@ import { parseRecapMarkdown } from '../transcripts-recap'
 import { mainLog } from '../logger'
 import { readSourceText, scanMeetingSources } from './inputs'
 import { retentionGate } from './retention-stage'
-import { indexUnavailable, readIndex, withEntityLock } from './store'
-import { retractMeeting } from './retract-meeting'
-import { publishIndexes } from './publish'
-import { hasUsableProvider, ingestExtraction } from './ingest'
+import { indexUnavailable, readIndex } from './store'
+import { hasUsableProvider } from './ingest'
+import { isDraftRecord } from './ledger-state'
+import { storeKeywordDraft } from './draft-store'
 
 const FREE_MAIL_DOMAINS = new Set(
   'gmail.com googlemail.com outlook.com hotmail.com live.com msn.com yahoo.com yahoo.fr icloud.com me.com mac.com proton.me protonmail.com aol.com gmx.com zoho.com example.com example.org local.invalid'.split(
@@ -739,34 +739,13 @@ export async function ensureDeterministicMeetingGraph(
     return { ok: false, applied: false, reason: 'retention-skipped' }
   }
 
-  const extraction = extractMeetingDeterministically(source.text, file, { ownDomains: options.ownDomains })
-
-  if (options.force && existing) {
-    await retractMeeting(s, key, { reason: 'reclassify' }).catch((err) => {
-      mainLog.warn('[brain] deterministic reingest retract failed:', err instanceof Error ? err.message : err)
-    })
-  }
-
-  await withEntityLock(async () => {
-    await ingestExtraction(
-      s,
-      extraction,
-      source.text,
-      file,
-      source.text,
-      sourceVersion,
-      undefined,
-      undefined,
-      sourceDigest,
-      sourceRootId
-    )
-    await publishIndexes(s).catch((err) => {
-      mainLog.warn('[brain] deterministic publishIndexes failed:', err instanceof Error ? err.message : err)
-    })
+  return storeKeywordDraft(s, {
+    file,
+    text: source.text,
+    existing,
+    source: { ...(sourceVersion ? { sourceVersion } : {}), sourceDigest, sourceRootId },
+    extract: () => extractMeetingDeterministically(source.text, file, { ownDomains: options.ownDomains })
   })
-  const afterRec = readIndex(s).ingested[key]
-  if (afterRec && !afterRec.ok) return { ok: false, applied: false, reason: 'retention-skipped' }
-  return { ok: true, applied: true }
 }
 
 /**
@@ -788,7 +767,7 @@ export async function syncDeterministicMeetingsIfNoProvider(
       for (const item of folder.sources) {
         if (!item.local) continue
         const rec = idx.ingested[item.key]
-        if (rec?.ok && (!item.version || rec.sourceVersion === item.version)) continue
+        if ((rec?.ok || isDraftRecord(rec)) && (!item.version || rec!.sourceVersion === item.version)) continue
         const res = await ensureDeterministicMeetingGraph(s, item.file, { ownDomains: options.ownDomains })
         if (res.applied) indexed += 1
       }

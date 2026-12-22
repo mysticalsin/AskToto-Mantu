@@ -24,6 +24,7 @@ import { mapWithConcurrency } from '../infra/concurrency'
 import { readConfidentialMeetingsMemo } from './confidential-memo'
 import { excludeConfidentialFromEntity } from './context-retention'
 import { readAgendaMemory, readAgendaPeopleSummary } from './agenda-memory'
+import { isDraftRecord, withUnconfirmed } from './ledger-state'
 
 /** D8-6: at most this many entity or extraction files are read at once, whatever the size of the brain. */
 const READ_CONCURRENCY = 16
@@ -172,12 +173,18 @@ async function computeBrainDashboard(
   const publicMeetings = meetings
     .filter(
       (meeting): meeting is NonNullable<typeof meeting> =>
-        !!meeting && !!index.ingested[meeting.source_file]?.ok && !confidential.has(meeting.source_file)
+        !!meeting &&
+        (!!index.ingested[meeting.source_file]?.ok || isDraftRecord(index.ingested[meeting.source_file])) &&
+        !confidential.has(meeting.source_file)
     )
     .map((meeting) => {
       const { sourceDigest: _sourceDigest, sourceRootId: _sourceRootId, ...visible } = meeting
       return coachingAllowed ? visible : withoutCoaching(visible)
     })
+  // Meetings holding only a keyword draft: the dashboard marks what they alone support.
+  const unconfirmed = Object.keys(index.ingested).filter(
+    (key) => isDraftRecord(index.ingested[key]) && !confidential.has(key)
+  )
   const agendaHistory = readAgendaMemory(s, { confidential })
   const agendaPeople = readAgendaPeopleSummary(s, { confidential })
 
@@ -276,6 +283,7 @@ async function computeBrainDashboard(
     meetings: publicMeetings,
     decisions: visibleDecisions,
     decisionsUnavailable: decisionsRead.decisionsUnavailable,
+    unconfirmed,
     ...(agendaHistory.length > 0 ? { agendaHistory } : {}),
     ...(Object.keys(agendaPeople).length > 0 ? { agendaPeople } : {})
   }
@@ -289,7 +297,8 @@ async function computeBrainDashboard(
     if (currentPartition === partitionKey) {
       const compiled = await compileBrainOntology(partitionKey, baseDashboard, {
         writeGen,
-        confidential,
+        // The index Ask recalls from leaves drafts out, and its fingerprint matches the Ask's own gate.
+        confidential: withUnconfirmed(confidential, index.ingested),
         excludedIds: excludedGraphIds
       })
       if (compiled.ok) {

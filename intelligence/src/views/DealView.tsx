@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useState } from 'react'
+import { UnconfirmedTag } from '../components/UnconfirmedTag'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { Commitment, DashboardData, GraphNode, Grounding, MeetingRef } from '../types/data'
@@ -290,7 +291,10 @@ export const DealView = memo(function DealView({ data }: Props) {
         >
           <div className="lg:col-span-1 space-y-4">
             <div className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-5">
-              <h2 className="text-lg font-semibold text-white/90">{deal.display_name}</h2>
+              <h2 className="text-lg font-semibold text-white/90">
+                {deal.display_name}
+                {deal.unconfirmed && <UnconfirmedTag />}
+              </h2>
               <dl className="mt-3 space-y-2 text-sm">
                 <Row
                   label="Account"
@@ -359,7 +363,13 @@ export const DealView = memo(function DealView({ data }: Props) {
                 )}
                 <Row
                   label="Win likelihood"
-                  value={deal.win_likelihood_band ? bandLabel[deal.win_likelihood_band] : 'Ungraded (no cited evidence)'}
+                  value={
+                    deal.win_likelihood_band
+                      ? bandLabel[deal.win_likelihood_band]
+                      : deal.win_likelihood_band_pending
+                        ? `${bandLabel[deal.win_likelihood_band_pending]} (unconfirmed)`
+                        : 'Ungraded (no cited evidence)'
+                  }
                   dot={deal.win_likelihood_band ? bandColor[deal.win_likelihood_band] : 'rgba(255,255,255,0.28)'}
                   extra={
                     deal.field_state?.win_likelihood_band === 'extracted' && (
@@ -437,7 +447,10 @@ export const DealView = memo(function DealView({ data }: Props) {
                         </span>
                         <span className="text-[11px] text-white/40">{c.date}</span>
                       </div>
-                      <p className="mt-1.5 break-words text-xs text-white/80 [overflow-wrap:anywhere]">{c.text}</p>
+                      <p className="mt-1.5 break-words text-xs text-white/80 [overflow-wrap:anywhere]">
+                        {c.text}
+                        {c.unconfirmed && <UnconfirmedTag />}
+                      </p>
                       <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[11px] text-white/40">
                         <span>
                           By{' '}
@@ -560,7 +573,13 @@ export const DealView = memo(function DealView({ data }: Props) {
                           </span>
                         )}
                       </div>
-                      <div className="break-words italic [overflow-wrap:anywhere]">&ldquo;{claim.source.quote_or_paraphrase}&rdquo;</div>
+                      {claim.source.quoted === false ? (
+                        <div className="break-words [overflow-wrap:anywhere]">{claim.source.quote_or_paraphrase}</div>
+                      ) : (
+                        <div className="break-words italic [overflow-wrap:anywhere]">
+                          &ldquo;{claim.source.quote_or_paraphrase}&rdquo;
+                        </div>
+                      )}
                     </div>
                   </motion.div>
                 )

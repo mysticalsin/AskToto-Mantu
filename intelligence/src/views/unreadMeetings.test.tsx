@@ -16,6 +16,12 @@ vi.mock('react-router-dom', () => ({
 const data = {
   meta: { is_placeholder: false, note: 'fixture', generated: '2026-01-01T00:00:00.000Z', n_deals: 0 },
   deals: [],
+  coaching_insights: [],
+  calls: [],
+  account_graph: { nodes: [], edges: [] },
+  account_summaries: [],
+  sector_summaries: [],
+  warnings: [],
   accounts: [],
   people: [],
   meetings_feed: [],

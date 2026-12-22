@@ -3,11 +3,8 @@ import type {
   Deal,
   DealAmount,
   Claim,
-  CoachingInsight,
   GraphNode,
   GraphEdge,
-  Category,
-  Grounding,
   ScopeSummary,
   WinLikelihoodBand,
   Commitment,
@@ -24,6 +21,7 @@ import type {
 import { buildGoingCold } from './goingCold.ts'
 import { slug } from './slug.ts'
 import { adaptCalls } from './opportunity/adapt.ts'
+import { categorize, groundingOf, toInsights } from './coachingInsights.ts'
 import { evidenceForMeetings, meetingSignal } from './meetingContent.ts'
 import type { BrainCallMetrics, BrainOpportunity } from './opportunity/types.ts'
 
@@ -45,14 +43,14 @@ import type { BrainCallMetrics, BrainOpportunity } from './opportunity/types.ts'
 //   GraphNodeSchema/GraphEdgeSchema/BrainGraphSchema brain.ts:202-217
 //   BrainIndexSchema              brain.ts:219-229 (ingested/warnings)
 //   BrainRead (assembled shape)   brain.ts:232-241
-type Conf = 'EXTRACTED' | 'INFERRED' | 'AMBIGUOUS'
+export type Conf = 'EXTRACTED' | 'INFERRED' | 'AMBIGUOUS'
 interface BrainSignal { kind: 'positive' | 'objection' | 'neutral'; statement: string; quote: string; confidence: Conf; meeting: string }
 interface BrainCommitment { text: string; by: string; status: string; due_hint?: string; quote?: string; confidence?: Conf; meeting?: string; date?: string }
 // MI-2.5 Fix C: the dashboard needs a ProvenantField sidecar's `.state` (does the Accept affordance show), and for a
 // pending one its raw `.value` (the value under review, sent back with a dismissal so the host can refuse a stale one)
 // and the host's derived `.suppressed` marker (a dismissed suggestion is neither pending nor shown). The quote,
 // source_file, superseded history and the dismissed fingerprints stay server-side.
-interface BrainProvenance { state?: string; value?: unknown; suppressed?: boolean }
+interface BrainProvenance { state?: string; value?: unknown; suppressed?: boolean; source_file?: string }
 // MI-4: amount/close_date have NO plain sibling field the way stage/velocity do — the provenant
 // sidecar IS the only place the value lives (DealEntitySchema — brain.ts:436-437), so these mirrors
 // need the full { value, quote, state } shape, not just BrainProvenance's bare .state.
@@ -78,7 +76,7 @@ interface BrainDecision {
   reason: string
   evidence?: string[]
 }
-interface BrainDeal {
+export interface BrainDeal {
   /** The entity's stable id (the file slug, and the key of BrainRead.decisions). Absent on older reads. */
   id?: string
   aliases?: string[]
@@ -174,6 +172,16 @@ function closeDateFrom(
   return RENDERABLE_STATES.has(f.state ?? '') ? { close_date: f.value, pending: null } : { close_date: null, pending: value }
 }
 
+/** The amount rule for win likelihood: a band nobody reviewed is a suggestion, never a fact. */
+function bandFrom(d: BrainDeal): { band: WinLikelihoodBand | null; pending: WinLikelihoodBand | null; evidence: string } {
+  const f = d.win_likelihood_band_provenance
+  const value = d.win_likelihood_band ?? null
+  if (!value || isDismissedSuggestion(f)) return { band: null, pending: null, evidence: '' }
+  return RENDERABLE_STATES.has(f?.state ?? '')
+    ? { band: value, pending: null, evidence: d.band_evidence ?? '' }
+    : { band: null, pending: value, evidence: '' }
+}
+
 type FieldEntry = [string, BrainProvenance | undefined]
 const dealFields = (d: BrainDeal): FieldEntry[] => [
   ['stage', d.stage_provenance],
@@ -219,7 +227,13 @@ export interface BrainRead {
   decisions?: Record<string, BrainDecision>
   /** The decisions sidecar could not be read on this device (decisions is then empty). */
   decisionsUnavailable?: boolean
+  /** Meetings holding only a keyword draft. What they support is shown as unconfirmed. */
+  unconfirmed?: string[]
 }
+
+/** True when every meeting behind an entity is an unconfirmed draft. */
+const onlyDrafts = (meetings: ReadonlyArray<{ file: string }> | undefined, drafts: ReadonlySet<string>): boolean =>
+  !!meetings?.length && meetings.every((m) => drafts.has(m.file))
 
 declare global {
   interface Window {
@@ -277,20 +291,7 @@ declare global {
   }
 }
 
-const groundingOf = (c: Conf): Grounding => (c === 'EXTRACTED' ? 'verified' : c === 'INFERRED' ? 'assumed' : 'unknown')
 const confidenceOf = (c: Conf): number => (c === 'EXTRACTED' ? 0.9 : c === 'INFERRED' ? 0.6 : 0.3)
-
-/** Display-taxonomy bucketing only (keyword heuristic) — a UI grouping aid, not an extracted fact. */
-function categorize(text: string): Category {
-  const t = text.toLowerCase()
-  if (/(price|pricing|cost|budget|expensive|rate|discount)/.test(t)) return 'pricing'
-  if (/(competitor|competing|rival|other (bid|offer|vendor))/.test(t)) return 'competitor'
-  if (/(deadline|timeline|date|schedule|delay|q[1-4]|quarter)/.test(t)) return 'timing'
-  if (/(integration|technical|architecture|api|platform|migration|security)/.test(t)) return 'technical-fit'
-  if (/(relationship|trust|team|stakeholder|sponsor|champion)/.test(t)) return 'relationship'
-  if (/(contract|terms|commercial|payment|sow|scope)/.test(t)) return 'commercial-model'
-  return 'process'
-}
 
 /** Normalizes a brain commitment (ledger entry, loose `status: string`) into the display shape's strict
  *  status union.
@@ -305,8 +306,9 @@ function categorize(text: string): Category {
  *
  *  With rejected rows excluded at both call sites, the fallback below only ever catches a genuinely
  *  legacy status with no value, mirroring LedgerCommitmentSchema's own default. */
-function toCommitment(c: BrainCommitment): Commitment {
+function toCommitment(c: BrainCommitment, drafts: ReadonlySet<string>): Commitment {
   return {
+    ...(c.meeting && drafts.has(c.meeting) ? { unconfirmed: true } : {}),
     text: c.text,
     by: c.by,
     status: c.status === 'kept' || c.status === 'broken' ? c.status : 'open',
@@ -362,7 +364,8 @@ function toDeal(
   d: BrainDeal,
   accountBySlug: Map<string, BrainAccount>,
   meetingsByFile: Map<string, BrainMeeting>,
-  decisions: Record<string, BrainDecision>
+  decisions: Record<string, BrainDecision>,
+  drafts: ReadonlySet<string>
 ): Deal {
   // raised_by and was_deciding_factor are deliberately absent: the signal extraction schema has no
   // "who raised this" or "was this the deciding factor" field to ground either in, and the previous
@@ -373,8 +376,13 @@ function toDeal(
     statement: sig.statement,
     category: categorize(sig.statement + ' ' + sig.quote),
     stance: sig.kind === 'positive' ? 'positive-signal' : sig.kind === 'objection' ? 'objection' : 'neutral-observation',
-    source: { file: sig.meeting, quote_or_paraphrase: sig.quote || sig.statement, grounding: sig.quote ? groundingOf(sig.confidence) : 'assumed' },
-    confidence: confidenceOf(sig.confidence)
+    source: {
+      file: sig.meeting,
+      quote_or_paraphrase: sig.quote || sig.statement,
+      quoted: !!sig.quote,
+      grounding: drafts.has(sig.meeting) ? 'unknown' : sig.quote ? groundingOf(sig.confidence) : 'assumed'
+    },
+    confidence: drafts.has(sig.meeting) ? confidenceOf('AMBIGUOUS') : confidenceOf(sig.confidence)
   }))
   // Per-call quality timeline: join the deal's meeting refs to their extractions' sentiment. The
   // sentiment IS the qualitative grade (same good/mixed/concerning vocabulary); meetings whose
@@ -409,6 +417,10 @@ function toDeal(
 
   const { amount, pending: amountPending } = amountFrom(d.amount)
   const { close_date, pending: closeDatePending } = closeDateFrom(d.close_date)
+  const likelihood = bandFrom(d)
+  // A stage guessed by the keyword draft is not a stage anyone stated.
+  const stageGuessed =
+    d.stage_provenance?.state === 'extracted' && drafts.has(d.stage_provenance.source_file ?? '')
 
   return {
     bid_id: dealId,
@@ -416,123 +428,25 @@ function toDeal(
     sector: safeSector((d.account ? accountBySlug.get(slug(d.account)) : undefined)?.sector),
     display_name: d.name,
     outcome: d.outcome,
-    win_likelihood_band: d.win_likelihood_band ?? null, // preserve "ungraded" — never fabricate a band
+    win_likelihood_band: likelihood.band, // null stays "ungraded": never fabricate a band
+    win_likelihood_band_pending: likelihood.pending,
+    ...(onlyDrafts(d.meetings, drafts) ? { unconfirmed: true } : {}),
     amount,
     amount_pending: amountPending,
     close_date,
     close_date_pending: closeDatePending,
-    stage: d.stage || (d.velocity?.signal === 'hard-calendar-gate' ? 'moving (hard date)' : 'open'),
-    band_evidence: d.band_evidence ?? '',
+    stage: (!stageGuessed && d.stage) || 'Stage unknown',
+    band_evidence: likelihood.evidence,
     velocity: d.velocity,
     claims,
     call_grades,
-    commitments: (d.commitments ?? []).filter((c) => c.status !== 'rejected').map(toCommitment),
+    commitments: (d.commitments ?? []).filter((c) => c.status !== 'rejected').map((c) => toCommitment(c, drafts)),
     meetings: dealMeetings,
     meetingDays,
     ...(record ? { decision: toDecision(record, meetingDays) } : {}),
     field_state: fieldState(dealFields(d)),
     field_value: fieldValue(dealFields(d))
   }
-}
-
-/**
- * Confidence engine for coaching insights. Three honest inputs, no flat defaults (the first version
- * hardcoded 0.6 everywhere and the whole Coaching view read as an identical wall of "60%"):
- *   1. Source tag from the extraction (EXTRACTED = the model could quote the moment, INFERRED = a
- *      judgement, AMBIGUOUS = a stretch) → base 0.85 / 0.55 / 0.35.
- *   2. Corroboration: the same pattern observed again (another meeting or deal) raises confidence
- *      +0.06 per extra observation, capped at +0.18 — repetition is evidence.
- *   3. Anchor quote: any verbatim transcript anchor adds +0.05 and flips grounding to 'verified'.
- * Cap 0.95. Grounding: quoted → verified; INFERRED → assumed; AMBIGUOUS → unknown.
- */
-function insightConfidence(base: Conf, observations: number, hasQuote: boolean): { confidence: number; grounding: Grounding } {
-  const baseScore = base === 'EXTRACTED' ? 0.85 : base === 'INFERRED' ? 0.55 : 0.35
-  const corroboration = Math.min(0.18, Math.max(0, observations - 1) * 0.06)
-  const quoteBoost = hasQuote ? 0.05 : 0
-  return {
-    confidence: Math.min(0.95, baseScore + corroboration + quoteBoost),
-    grounding: hasQuote ? 'verified' : groundingOf(base)
-  }
-}
-
-/** Grouping key: same category + the first significant words — repeated coaching themes cluster into
- *  ONE insight with a real n_observations instead of n copies each claiming a single observation. */
-function patternKey(category: Category, text: string): string {
-  const words = text
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, '')
-    .split(/\s+/)
-    .filter((w) => w.length > 3 && !['this', 'that', 'with', 'from', 'their', 'client', 'next', 'call'].includes(w))
-    .slice(0, 4)
-  return `${category}|${words.join('-')}`
-}
-
-interface RawObservation {
-  kind: 'feedback' | 'missed'
-  text: string
-  why: string
-  quote: string
-  confidence: Conf
-  meeting: string
-  dealSlug: string
-}
-
-function toInsights(deals: BrainDeal[]): CoachingInsight[] {
-  const observations: RawObservation[] = []
-  for (const d of deals) {
-    const dealId = d.id || slug(d.name)
-    for (const f of d.feedback ?? []) {
-      observations.push({ kind: 'feedback', text: f.note, why: '', quote: f.quote ?? '', confidence: f.confidence ?? 'INFERRED', meeting: f.meeting, dealSlug: dealId })
-    }
-    for (const ms of d.missed_signals ?? []) {
-      observations.push({ kind: 'missed', text: ms.statement, why: ms.why_it_matters, quote: ms.quote ?? '', confidence: ms.confidence ?? 'INFERRED', meeting: ms.meeting, dealSlug: dealId })
-    }
-  }
-
-  // Cluster repeated patterns across meetings/deals — corroboration is what earns confidence.
-  const groups = new Map<string, RawObservation[]>()
-  for (const o of observations) {
-    const key = patternKey(categorize(o.text), o.text)
-    if (!groups.has(key)) groups.set(key, [])
-    groups.get(key)!.push(o)
-  }
-
-  const out: CoachingInsight[] = []
-  let i = 0
-  for (const group of groups.values()) {
-    // Best-evidenced observation leads the card; the rest corroborate.
-    const rank = (c: Conf): number => (c === 'EXTRACTED' ? 2 : c === 'INFERRED' ? 1 : 0)
-    const lead = [...group].sort((a, b) => rank(b.confidence) - rank(a.confidence) || b.quote.length - a.quote.length)[0]
-    const dealsIn = [...new Set(group.map((o) => o.dealSlug))]
-    const meetingsIn = new Set(group.map((o) => o.meeting))
-    const hasQuote = group.some((o) => o.quote.length > 0)
-    const { confidence, grounding } = insightConfidence(lead.confidence, meetingsIn.size, hasQuote)
-    out.push({
-      insight_id: `insight-${i++}-${lead.dealSlug}`,
-      pattern: lead.text,
-      n_observations: group.length,
-      deals: dealsIn,
-      what_happened: lead.kind === 'missed' ? lead.text : `Observed during ${lead.meeting}`,
-      why_it_matters:
-        lead.why ||
-        (meetingsIn.size > 1
-          ? `Recurred across ${meetingsIn.size} meetings: a pattern, not a one-off.`
-          : lead.kind === 'missed'
-            ? 'An opening the seller did not pursue.'
-            : 'Coaching note grounded in this call.'),
-      // Both branches prefix lead.text rather than echo it bare, so the card never prints the same
-      // sentence twice under "pattern" and "coaching move" (it used to for every non-missed insight).
-      coaching_move:
-        lead.kind === 'missed'
-          ? `Next call, pursue this directly: ${lead.text}`
-          : `Bring this up directly next call and get their real read: ${lead.text}`,
-      category: categorize(lead.text),
-      confidence,
-      grounding,
-      sources: group.slice(0, 5).map((o) => ({ file: o.meeting, quote_or_paraphrase: o.quote || o.text }))
-    })
-  }
-  return out
 }
 
 /**
@@ -645,9 +559,10 @@ export function brainToDashboard(b: BrainRead): DashboardData {
 
   // Raw extraction files can survive a crash before their entity merge/index success. They are a local
   // checkpoint, not visible Intelligence until index.json says the source completed successfully.
-  const indexedMeetings = (b.meetings ?? []).filter((m) => rawIngested[m.source_file]?.ok)
+  const drafts = new Set(b.unconfirmed ?? [])
+  const indexedMeetings = (b.meetings ?? []).filter((m) => rawIngested[m.source_file]?.ok || drafts.has(m.source_file))
   const meetingsByFile = new Map(indexedMeetings.map((m) => [m.source_file, m]))
-  const deals = rawDeals.map((d) => toDeal(d, accountByKey, meetingsByFile, b.decisions ?? {}))
+  const deals = rawDeals.map((d) => toDeal(d, accountByKey, meetingsByFile, b.decisions ?? {}, drafts))
   const dealById = new Map(deals.map((d) => [d.bid_id, d]))
   const insights = toInsights(rawDeals)
   const dealByFile = new Map(
@@ -692,7 +607,8 @@ export function brainToDashboard(b: BrainRead): DashboardData {
           : n.type === 'sector' ? n.label
           : n.type === 'meeting' ? (owner ? safeSector(owner.sector) : undefined)
           : undefined,
-        win_likelihood_band: n.type === 'deal' ? (matchedDeal?.win_likelihood_band ?? undefined) : undefined,
+        win_likelihood_band:
+          n.type === 'deal' && matchedDeal ? (bandFrom(matchedDeal).band ?? undefined) : undefined,
         bid_id: n.type === 'deal' ? (matchedDeal?.id || bare) : undefined,
         degree: 0,
         community_id: 0,
@@ -779,6 +695,7 @@ export function brainToDashboard(b: BrainRead): DashboardData {
     win_reasons: a.win_reasons ?? [],
     loss_reasons: a.loss_reasons ?? [],
     meetings: a.meetings ?? [],
+    ...(onlyDrafts(a.meetings, drafts) ? { unconfirmed: true } : {}),
     field_state: fieldState([['sector', a.sector_provenance]]),
     field_value: fieldValue([['sector', a.sector_provenance]])
   }))
@@ -789,7 +706,8 @@ export function brainToDashboard(b: BrainRead): DashboardData {
     role: p.role,
     account: p.account,
     stance_trail: p.stance_trail ?? [],
-    commitments: (p.commitments ?? []).filter((c) => c.status !== 'rejected').map(toCommitment),
+    commitments: (p.commitments ?? []).filter((c) => c.status !== 'rejected').map((c) => toCommitment(c, drafts)),
+    ...(onlyDrafts(p.meetings, drafts) ? { unconfirmed: true } : {}),
     meetings: p.meetings ?? [],
     field_state: fieldState(personFields(p)),
     field_value: fieldValue(personFields(p))
@@ -802,6 +720,7 @@ export function brainToDashboard(b: BrainRead): DashboardData {
     .sort((a, b2) => (b2.date || '').localeCompare(a.date || ''))
     .map((m) => {
       const row: MeetingFeedRow = {
+        ...(drafts.has(m.source_file) ? { unconfirmed: true } : {}),
         slug: slug(m.source_file),
         file: m.source_file,
         title24: m.title24,

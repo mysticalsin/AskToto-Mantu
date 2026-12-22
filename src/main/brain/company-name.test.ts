@@ -5,10 +5,27 @@ import { companyKey, sameCompany } from './company-name'
 describe('companyKey', () => {
   it('ignores a legal suffix at the end of a name', () => {
     for (const name of [
-      'Northwind Inc', 'Northwind, Inc.', 'Northwind Ltd', 'Northwind LLC', 'Northwind L.L.C.', 'Northwind SA',
-      'Northwind S.A.', 'Northwind SAS', 'Northwind SARL', 'Northwind GmbH', 'Northwind AG', 'Northwind BV',
-      'Northwind B.V.', 'Northwind NV', 'Northwind SpA', 'Northwind S.p.A.', 'Northwind SL', 'Northwind Pty Ltd',
-      'Northwind PLC', 'Northwind Corp.', 'Northwind Co.'
+      'Northwind Inc',
+      'Northwind, Inc.',
+      'Northwind Ltd',
+      'Northwind LLC',
+      'Northwind L.L.C.',
+      'Northwind SA',
+      'Northwind S.A.',
+      'Northwind SAS',
+      'Northwind SARL',
+      'Northwind GmbH',
+      'Northwind AG',
+      'Northwind BV',
+      'Northwind B.V.',
+      'Northwind NV',
+      'Northwind SpA',
+      'Northwind S.p.A.',
+      'Northwind SL',
+      'Northwind Pty Ltd',
+      'Northwind PLC',
+      'Northwind Corp.',
+      'Northwind Co.'
     ])
       expect(companyKey(name), name).toBe('northwind')
   })

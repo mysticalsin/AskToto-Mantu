@@ -63,7 +63,11 @@ describe('one company, one account', () => {
     })
     expect((await mergeDuplicateCompanies(getSettings())).merged).toBe(1)
     expect(accounts()).toEqual(['northwind-ltd'])
-    expect(readAccount(getSettings(), 'northwind-ltd')?.meetings.map((m) => m.file).sort()).toEqual(['a.md', 'old.md'])
+    expect(
+      readAccount(getSettings(), 'northwind-ltd')
+        ?.meetings.map((m) => m.file)
+        .sort()
+    ).toEqual(['a.md', 'old.md'])
     expect((await mergeDuplicateCompanies(getSettings())).merged).toBe(0)
   })
 })

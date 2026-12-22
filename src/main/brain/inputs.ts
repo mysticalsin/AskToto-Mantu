@@ -19,6 +19,7 @@ import { mainLog } from '../logger'
 import { erasureFenceReady, isErasureFencedName } from '../memory-partition/erasure-fence'
 import { brainDir, brainRelDir } from './brain-root'
 import { readIndex, slugify } from './store'
+import { isDraftRecord } from './ledger-state'
 
 const MAX_BRAIN_CONTEXT_SOURCE_BYTES = 16 * 1024 * 1024
 const SOURCE_PROOF_CONCURRENCY = 4
@@ -57,7 +58,11 @@ export type SourceObservation = {
   sourceRootId?: string
 }
 
+/** Saved asks and memory notes Métis writes into the meetings folder. Its own words are never evidence. */
+export const APP_NOTE_FILE = /^(ask-c_|memory-)[0-9a-f]{32}\.md$/
+
 export function isMeetingTranscriptFile(name: string): boolean {
+  if (APP_NOTE_FILE.test(name)) return false
   return name.endsWith('.md') && !name.startsWith('.') && name !== 'index.md' && name !== 'README.md'
 }
 
@@ -154,9 +159,9 @@ export function hasSourceDrift(scan: SourceScan, idx: BrainIndex): boolean {
   const current = sourceVersions(scan)
   if (!current) return false
   for (const [file, record] of Object.entries(idx.ingested)) {
-    if (!record.ok) continue
+    if ((!record.ok && !isDraftRecord(record)) || APP_NOTE_FILE.test(file)) continue
     const version = current.get(file)
-    if (!version || !record.sourceVersion || record.sourceVersion !== version) return true
+    if (!version || (record.ok && record.sourceVersion !== version)) return true
   }
   return false
 }
@@ -172,10 +177,10 @@ export function classifySourceDrift(scan: SourceScan, idx: BrainIndex): { change
   const current = sourceVersions(scan)
   if (!current) return out
   for (const [file, record] of Object.entries(idx.ingested)) {
-    if (!record.ok) continue
+    if ((!record.ok && !isDraftRecord(record)) || APP_NOTE_FILE.test(file)) continue
     const version = current.get(file)
     if (!version) out.missing.push(file)
-    else if (!record.sourceVersion || record.sourceVersion !== version) out.changed.push(file)
+    else if (record.ok && record.sourceVersion !== version) out.changed.push(file)
   }
   return out
 }
@@ -442,7 +447,10 @@ export function hasSavedReconciliationCandidate(
   const own = scan.find((folder) => folder.source === 'meetings')
   return (
     (own?.status === 'ok' &&
-      own.sources.some((source) => !idx.ingested[source.key]?.ok && extracted.has(extractionSlug(source.key)))) ||
+      own.sources.some((source) => {
+        const record = idx.ingested[source.key]
+        return !record?.ok && !isDraftRecord(record) && extracted.has(extractionSlug(source.key))
+      })) ||
     false
   )
 }

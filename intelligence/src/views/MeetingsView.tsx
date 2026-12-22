@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { UnconfirmedTag } from '../components/UnconfirmedTag'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import type { DashboardData, MeetingFeedRow } from '../types/data'
 import { bandColor, bandLabel } from '../lib/format'
@@ -228,7 +229,10 @@ const MeetingRow = memo(function MeetingRow({
         title={hasSentiment ? bandLabel[meeting.sentiment] : 'No sentiment recorded'}
       />
       <span className="flex-shrink-0 whitespace-nowrap text-xs text-white/40">{humanizeDate(meeting.date)}</span>
-      <span className="min-w-[180px] flex-1 truncate text-sm text-white/85">{meeting.title24}</span>
+      <span className="min-w-[180px] flex-1 truncate text-sm text-white/85">
+        {meeting.title24}
+        {meeting.unconfirmed && <UnconfirmedTag />}
+      </span>
       {meeting.account && accountIsLinkable && (
         <Link
           to={`/graph?focus=${accountNodeId}`}

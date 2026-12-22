@@ -6,6 +6,7 @@ import {
   syncDeterministicMeetingsIfNoProvider
 } from '../brain/deterministic-extraction'
 import { runConsolidationIfDue } from '../brain/consolidate'
+import { runBrainRepairs } from '../brain/brain-repairs'
 import { reconcileMeetingsInBackground, resumeBackfillIfPending, setIngestSettledHook } from '../brain/ingest'
 import { catchUpIntelligenceIndexIfNeeded } from '../brain/intelligence-index'
 import { deriveOwnDomains } from '../brain/own-domains'
@@ -78,7 +79,6 @@ export function createBrainBootSync(deps: BrainBootSyncDeps) {
     setIngestSettledHook(async (event) => {
       if (!event.ok && !event.unreadable && event.source === 'meetings') {
         await ensureDeterministicMeetingGraph(event.settings, event.file, {
-          force: event.reingest,
           ownDomains: currentOwnDomains()
         }).catch((e) =>
           logWarn('[brain] deterministic fallback extraction failed:', e instanceof Error ? e.message : e)
@@ -93,7 +93,11 @@ export function createBrainBootSync(deps: BrainBootSyncDeps) {
 
   const runDeferredBrainBoot = (): void => {
     wireBrainPostIngestLifecycle()
-    void resumeBackfillIfPending().catch((e) => logWarn('[boot] resumeBackfillIfPending failed:', e))
+    // Repairs first, so what they queue is picked up by the same resume.
+    void runBrainRepairs(getSettings())
+      .catch((e) => logWarn('[boot] brain repairs failed:', e))
+      .then(() => resumeBackfillIfPending())
+      .catch((e) => logWarn('[boot] resumeBackfillIfPending failed:', e))
     void reconcileMeetingsInBackground().catch((e) => logWarn('[boot] reconcileMeetingsInBackground failed:', e))
     void syncDeterministicBrainAndGraphOnBoot().catch((e) =>
       logWarn('[boot] syncDeterministicBrainAndGraphOnBoot failed:', e)

@@ -22,6 +22,7 @@ import {
   type BrainEntityKind
 } from './store'
 import { excludeConfidentialFromEntity } from './context-retention'
+import { withUnconfirmed } from './ledger-state'
 import { readConfidentialMeetingsMemo } from './confidential-memo'
 import { areBrainContextSourcesCurrent as validateBrainContextSourcesCurrent } from './inputs'
 import { invalidateMatchKeyDir, resetMatchKeyCacheForTests } from './match-key-cache'
@@ -345,6 +346,9 @@ export async function buildBrainContextWithSources(
   // Set when an entity's sources do not fit under the cap: that entity is left out whole (see undoIfOverflow).
   let sourceOverflow = false
   const ingestionReceipts = readIndex(s).ingested
+  // Unconfirmed keyword drafts are withheld exactly like confidential meetings: never stated as fact.
+  const withheld = async (): Promise<Set<string>> =>
+    withUnconfirmed(await readConfidentialMeetingsMemo(s), ingestionReceipts)
   const sourceOwners = new Map<string, MeetingRef[]>()
   let confidentialSet: Set<string> | undefined
   const readStableRecord = async <K extends BrainContextRecordKind>(
@@ -363,7 +367,7 @@ export async function buildBrainContextWithSources(
     recordFingerprints.push({ kind, slug, digest: snapshot.digest })
     totalRecordBytes += snapshot.size
     // D3: derived data from confidential meetings never reaches ask context (read once, only when an entity matched).
-    confidentialSet ??= await readConfidentialMeetingsMemo(s)
+    confidentialSet ??= await withheld()
     return excludeConfidentialFromEntity(snapshot.value, confidentialSet)
   }
   const addSource = (kind: BrainContextSourceReference['kind'], source: string, date?: string): void => {
@@ -565,7 +569,7 @@ export async function buildBrainContextWithSources(
   // Fast O(1) lookup over encrypted past agenda memory (attendee names, emails, dates/times,
   // cross-linked covered topics). Runs for both Ask/Receipt Mode and Live Coach grounding.
   try {
-    confidentialSet ??= await readConfidentialMeetingsMemo(s)
+    confidentialSet ??= await withheld()
     const agendaHits = queryAgendaMemory(s, text, { confidential: confidentialSet, maxResults: 4 })
     for (const hit of agendaHits) lines.push(hit.line)
   } catch {
@@ -578,7 +582,7 @@ export async function buildBrainContextWithSources(
   // (Entity/Temporal/Causal) + Temporal Window RRF — even when exact slug matching missed!
   if (recallStatus === 'ok') {
     try {
-      confidentialSet ??= await readConfidentialMeetingsMemo(s)
+      confidentialSet ??= await withheld()
       const writeGenNow = brainWriteGeneration()
       const partition = brainDir(s)
       const [hindsight, ont] = await Promise.all([

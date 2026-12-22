@@ -74,6 +74,8 @@ export interface Claim {
   source: {
     file: string
     quote_or_paraphrase: string
+    /** False when the text is a paraphrase: it must not be shown in quote marks. */
+    quoted?: boolean
     grounding: Grounding
   }
   confidence: number
@@ -91,7 +93,7 @@ export interface CoachingInsight {
   category: Category
   confidence: number
   grounding: Grounding
-  sources: Array<{ file: string; quote_or_paraphrase: string }>
+  sources: Array<{ file: string; quote_or_paraphrase: string; quoted?: boolean }>
 }
 
 // Matches the real extraction pipeline's vocabulary exactly (good/mixed/concerning) — the same
@@ -113,6 +115,7 @@ export interface Commitment {
   quote: string
   date: string
   meeting: string
+  unconfirmed?: boolean
 }
 
 /** A meeting ref an entity was mapped to — same 3-field shape as the brain's own MeetingRef schema
@@ -145,6 +148,10 @@ export interface Deal {
   // band (previously '?? mixed') fabricates a qualitative sales signal and inflates the mixed count in
   // every chart/summary. Views render null as an explicit "ungraded" state.
   win_likelihood_band: WinLikelihoodBand | null
+  /** A band nobody reviewed yet: a suggestion, never a fact. */
+  win_likelihood_band_pending?: WinLikelihoodBand | null
+  /** Only a keyword draft supports this record. */
+  unconfirmed?: boolean
   // MI-4 render-gate invariant (src/shared/brain.ts's RENDERABLE_PROVENANCE_STATES): a bare LLM
   // extraction must NEVER render as a real figure, no matter how confident. `amount`/`close_date` are
   // populated ONLY once a human has verified/pinned/edited the value (field_state.amount/close_date would
@@ -277,6 +284,7 @@ export interface Reason {
 
 /** The account entity itself (distinct from ScopeSummary, which is a per-scope rollup across deals). */
 export interface Account {
+  unconfirmed?: boolean
   slug: string
   name: string
   sector: string
@@ -298,6 +306,7 @@ export interface StanceTrailEntry {
 /** The person entity itself — role, which account they belong to, their own commitment ledger, and
  *  the trail of stances they've taken across meetings (for spotting a champion cooling off). */
 export interface Person {
+  unconfirmed?: boolean
   slug: string
   name: string
   role: string | null
@@ -320,6 +329,7 @@ export interface MeetingFeedRow {
   account: string | null
   sentiment: WinLikelihoodBand
   topics: string[]
+  unconfirmed?: boolean
 }
 
 /** A transcript that failed extraction — surfaced honestly instead of silently vanishing from counts. */

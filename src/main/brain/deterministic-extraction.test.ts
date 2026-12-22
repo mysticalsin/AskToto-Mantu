@@ -255,7 +255,8 @@ describe('end-to-end deterministic intelligence build, incremental improvement, 
     expect(r1).toEqual({ ok: true, applied: true })
     expect(await syncGraphFromBrain(s)).toBe(true)
 
-    expect(readIndex(s).ingested[file1Name]?.ok).toBe(true)
+    // A keyword draft is visible but never recorded as a read meeting.
+    expect(readIndex(s).ingested[file1Name]?.ok).toBe(false)
     expect(listEntities(s, 'person')).toEqual(expect.arrayContaining(['claire-dupont', 'marc-leroy']))
     expect(readAccount(s, 'acmecorp')?.meetings.map((m) => m.file)).toEqual([file1Name])
     expect(listEntities(s, 'deal').length).toBe(1)

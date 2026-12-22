@@ -61,4 +61,12 @@ describe('factual display', () => {
     expect(d.deals[0].unconfirmed).toBe(true)
     expect(d.deals[0].claims[0].source.grounding).toBe('unknown')
   })
+
+  it('keeps a drafted meeting in the feed, marked as unconfirmed', () => {
+    const meeting = { source_file: 'm1.md', date: '2026-02-01', title24: 'Call', sentiment: 'good' as const, topics: [], account: null }
+    const d = brainToDashboard(
+      read({ index: { warnings: [], ingested: { 'm1.md': { at: 1, ok: false } } }, meetings: [meeting], unconfirmed: ['m1.md'] })
+    )
+    expect(d.meetings_feed.map((m) => m.unconfirmed)).toEqual([true])
+  })
 })
