@@ -28,6 +28,6 @@ The Operator is a separate Cloudflare Worker: see [operator setup](runbooks/oper
 
 ## Build scripts
 
-The release scripts still know how to pack an encrypted Cloudflare key (`METIS_EMBED_CLOUDFLARE_KEY=1`,
-`scripts/embed-cloudflare-key.mjs`). The app no longer reads it, so do not set that variable. With a key
-bundle present, `scripts/check-cloudflare-key-valid.mjs` now fails, because the constants it reads are gone.
+No build embeds a Cloudflare key. `scripts/check-no-cloudflare-key.mjs` runs in every release chain and stops
+it when a key bundle left by an older build is in `build/cloudflare-embed/` or in the packaged output. Delete
+the named files and build again.

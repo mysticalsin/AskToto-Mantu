@@ -159,7 +159,6 @@ for (const relativePath of [
   'operator',
   'operator-embed',
   'license-lease',
-  'cloudflare-embed',
   'skills',
   'intelligence'
 ]) {
