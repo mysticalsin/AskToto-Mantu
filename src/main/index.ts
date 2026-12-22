@@ -237,7 +237,6 @@ import {
   type OcrCopy
 } from './features/screen-ocr/host'
 import { screenCheckFromOcr } from './features/screen-ocr/screen-check-ocr'
-import { clearClairicCache } from './features/screen-ocr/clairic-ocr'
 import * as screenPerm from './capture-permissions/screen-permission-runtime'
 import { isOrphanScreenSourcesRejection } from './capture-permissions/loopback-grant'
 import { registerScreenPermissionIpc } from './ipc/screen-permission-ipc'
@@ -622,7 +621,6 @@ function setSettingsWithSpeakerPolicy(patch: Parameters<typeof setSettings>[0]):
   if (settings.privateView) {
     try {
       if (app.isReady()) liveScreenIntel().clear()
-      clearClairicCache()
     } catch {
       /* non-fatal during early boot */
     }
@@ -6981,7 +6979,7 @@ function registerIpc(): void {
       if (req.mode === 'vision' && req.image) {
         screenGrounded = (await ocrCapture.textOnlyAsk(req, s.redactSensitive)) || screenGrounded
       }
-      // Post-OCR privacy gate + Live Screen Intelligence + Clairic + Step-2 visual escalation.
+      // Post-OCR privacy gate + Live Screen Intelligence + Step-2 visual escalation.
       const postOcr = await applyPostOcrScreenEnrichment({
         req,
         settings: s,
@@ -6993,8 +6991,6 @@ function registerIpc(): void {
         privateViewOn,
         liveScreenIntel,
         ocrCapture,
-        getEmbeddedCloudflareCredential,
-        getApiKey,
         logInfo: (message, meta) => mainLog.info(message, meta)
       })
       if (postOcr.blocked) return askTurns.fail(req.id, NO_SCREEN_TEXT_MESSAGE)
