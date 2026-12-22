@@ -36,7 +36,6 @@ import {
   createEmbedRingBuffer,
   dropHeldCloudAudio,
   feedEmptyIsEcho,
-  nextJob,
   offerWindow,
   takeCloudJob,
   trackCloudPush,
@@ -54,16 +53,17 @@ import {
   admittedOverflow,
   drainAdmittedOverflow,
   noteAdmittedWindow,
+  noteBacklog,
+  noteLostWindow,
+  takeWindow,
   offerParkedWindow,
   publishAdmittedPlaceholder,
   refillAdmittedLive,
   syncAdmittedEpoch,
   waitingBeyondInFlight
 } from './listen-admitted-queue'
-// ASR quality (1B.2a) — ~3.2 min of audio; drop oldest under backpressure if the model is slow/failed to
-// load. Bumped from 24 (a small headroom increase, still bounded memory: ≤6s * 16kHz mono Float32Arrays,
-// worst case ~12 MB total) since trimQueue below can now spend a LITTLE more room protecting the newest
-// window of each speaker rather than trimming right up against the edge.
+// Live decode cap, ~3.2 min of audio (at most 6 s * 16 kHz mono per window, ~12 MB). Speech past it is
+// parked in capture order; trimQueue drops previews first.
 const MAX_QUEUE = 32
 const PROBE_HOLD_MS = 4000 // how long an un-pinned Whisper window waits for the Parakeet language probe
 const PARAKEET_FEED_TIMEOUT_MS = 5000 // a single Parakeet window shouldn't take longer than this to transcribe
@@ -298,8 +298,9 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
     if (themDegradedRef) dropHeldCloudAudio(queue.current, themDegradedRef)
     syncAdmittedEpoch(queue, sessionEpochRef.current)
     refillAdmittedLive(queue.current, admittedOverflow(queue), MAX_QUEUE)
+    noteBacklog(queue, readyNow(), setState)
     if (!readyNow() || busy.current || queue.current.length === 0) return
-    const job = nextJob(queue.current) as LiveAudioWindow
+    const job = takeWindow(queue, queue.current) as LiveAudioWindow
     if (!job) return
     busy.current = true
     // Epoch at dequeue stops a late decode from writing into the next meeting (MQA-157).
@@ -328,6 +329,7 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
           if (sessionEpochRef.current !== jobEpoch) return // meeting moved on — drop stale text
           clearProvisional() // settle the decode placeholder before a same-timestamp partial is committed
           if (!out.ok) {
+            noteLostWindow(queue)
             // a silent or echo-cancelled window lost no speech
             parakeetFailures.current += windowHadSpeech(job.audio) ? 1 : 0
             console.warn(`[listen] parakeet window lost (${parakeetFailures.current}):`, (out.error as Error)?.message)
@@ -399,6 +401,7 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
         .catch((err) => {
           if (sessionEpochRef.current !== jobEpoch) return
           parakeetFailures.current += 1
+          noteLostWindow(queue)
           console.warn(
             `[listen] apple speech window failed (${parakeetFailures.current}/${PARAKEET_MAX_FAILURES}):`,
             (err as Error)?.message
@@ -428,6 +431,7 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
         settleWarming: (at, name, echoed, res) => settleWarming(job, jobEpoch, at, name, echoed, retainedLabel(res)),
         onSuccess: () => { parakeetFailures.current = 0 },
         onFailure: () => {
+          noteLostWindow(queue)
           parakeetFailures.current += 1
           if (parakeetFailures.current >= PARAKEET_MAX_FAILURES) fallBackToWhisper()
         },
@@ -448,6 +452,7 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
         dropProvisionalSpeaker,
         commitLine,
         onTranscript: observeDecodedLanguage,
+        onFailure: () => noteLostWindow(queue),
         settleWarming: (at, name, echoed, res) => settleWarming(job, jobEpoch, at, name, echoed, retainedLabel(res)),
         setBusy: (next) => {
           busy.current = next

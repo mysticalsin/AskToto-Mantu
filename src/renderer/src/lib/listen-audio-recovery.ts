@@ -435,6 +435,37 @@ export const MIC_RECOVERY_MAX_ATTEMPTS = 4
 /** A burst of device-change events collapses into one recovery this long after the last event. */
 export const DEVICE_CHANGE_DEBOUNCE_MS = 250
 
+const RETIRE_FLUSH_TIMEOUT_MS = 150
+let retireRequest = 0
+
+/**
+ * Has the worklet hand over the audio it still buffers before its channel closes. Null when the port cannot
+ * be observed, so the caller closes at once as before.
+ */
+export function flushCaptureChannel(channel: { worklet: { port: MessagePort } }): Promise<void> | null {
+  const port = channel.worklet.port
+  if (typeof port.addEventListener !== 'function') return null
+  const requestId = `retire:${++retireRequest}`
+  return new Promise<void>((resolve) => {
+    const done = (): void => {
+      clearTimeout(timer)
+      port.removeEventListener('message', onMessage)
+      resolve()
+    }
+    const onMessage = (event: MessageEvent): void => {
+      const data = event.data as { type?: string; requestId?: string }
+      if (data?.type === 'flush-ack' && data.requestId === requestId) done()
+    }
+    const timer = setTimeout(done, RETIRE_FLUSH_TIMEOUT_MS)
+    port.addEventListener('message', onMessage)
+    try {
+      port.postMessage({ type: 'seal-and-flush', requestId })
+    } catch {
+      done()
+    }
+  })
+}
+
 /** Coordinates device recovery without owning capture policy or UI state. */
 export function createListenAudioRecovery(host: () => ListenAudioRecoveryHost): ListenAudioRecovery {
   let micRecovering = false

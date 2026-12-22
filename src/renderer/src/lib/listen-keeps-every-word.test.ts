@@ -12,7 +12,12 @@ import { flushCaptureChannel } from './listen-audio-recovery'
 import { gateStartEngine, loadParakeet, MODEL_FALLBACK_NOTE, noteAfterCapture } from './listen-engine-fallback'
 import { feedParakeetWindow, parakeetWarming } from './listen-parakeet-window'
 import { offerWindow, trimQueue } from './listen-queue-policy'
-import { missingSpeechMessage, stopBannerError, stopDrainNoProgressMs, STOP_DRAIN_INCOMPLETE_MSG } from './listen-stop-drain'
+import {
+  missingSpeechMessage,
+  stopBannerError,
+  stopDrainNoProgressMs,
+  STOP_DRAIN_INCOMPLETE_MSG
+} from './listen-stop-drain'
 
 const seconds = (n: number): Float32Array => new Float32Array(n * 16_000).fill(0.25)
 type Window = { id: string; speaker: string; partial?: boolean; audio: Float32Array }
@@ -41,7 +46,11 @@ describe('Stop waits for a decoder that is still working', () => {
     expect(missingSpeechSamples(queue, live, true)).toBe(12 * 16_000)
     expect(missingSpeechMessage(12 * 16_000)).toBe('About 12 seconds of speech could not be transcribed.')
     expect(missingSpeechMessage(0)).toBeNull()
-    const banner = stopBannerError(null, { flushIncomplete: false, drainIncomplete: true, missingSamples: 6 * 16_000 }, false)
+    const banner = stopBannerError(
+      null,
+      { flushIncomplete: false, drainIncomplete: true, missingSamples: 6 * 16_000 },
+      false
+    )
     expect(banner).toBe(`${STOP_DRAIN_INCOMPLETE_MSG} About 6 seconds of speech could not be transcribed.`)
   })
 })
@@ -88,7 +97,13 @@ describe('the first sentence survives a cold speech model', () => {
         parakeetEnsure: ensure,
         onParakeetProgress: () => () => {}
       }
-      await expect(loadParakeet(bridge, () => true, () => {})).resolves.toBe('ready')
+      await expect(
+        loadParakeet(
+          bridge,
+          () => true,
+          () => {}
+        )
+      ).resolves.toBe('ready')
       const feed = vi.fn(async () => 'first sentence')
       const result = feedParakeetWindow(feed, 5_000)
       await vi.advanceTimersByTimeAsync(20_000)

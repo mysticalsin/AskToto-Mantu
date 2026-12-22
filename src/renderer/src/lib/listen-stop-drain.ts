@@ -21,27 +21,37 @@ export const STOP_DRAIN_INCOMPLETE_MSG =
 export const CLOUD_STT_FINALIZE_INCOMPLETE_MSG =
   'Cloud speech did not confirm its final words before Stop completed. The transcript may be incomplete.'
 
-// Stop-only operational bound, aligned with main/whisper-import.ts's host request timeout. This is not a
-// decode-performance promise or proof that a worker is hung; it only keeps shutdown finite when sealed
-// outstanding work has made no progress for a prolonged period.
+// Stop-only bounds on time without progress, not on total time. Each is above the engine's worst single window
+// (timeout times attempts), so a slow decoder that is still working never loses its backlog.
 const WHISPER_STOP_DRAIN_NO_PROGRESS_MS = 180_000
+const NATIVE_STOP_DRAIN_NO_PROGRESS_MS: Record<string, number> = {
+  parakeet: 2 * 5_000 + 1_000,
+  apple: 5_000 + 1_000,
+  cohere: 15_000 + 1_000
+}
 
-export function stopDrainNoProgressMs(engine: string, nativeMs: number): number {
-  return engine === 'parakeet' || engine === 'apple' || engine === 'cohere'
-    ? nativeMs
-    : WHISPER_STOP_DRAIN_NO_PROGRESS_MS
+export function stopDrainNoProgressMs(engine: string): number {
+  return NATIVE_STOP_DRAIN_NO_PROGRESS_MS[engine] ?? WHISPER_STOP_DRAIN_NO_PROGRESS_MS
+}
+
+/** How much captured speech never became text, or null when it is too little to matter. */
+export function missingSpeechMessage(samples: number): string | null {
+  if (samples < 8_000) return null
+  const seconds = Math.max(1, Math.round(samples / 16_000))
+  return `About ${seconds} second${seconds === 1 ? '' : 's'} of speech could not be transcribed.`
 }
 
 /** The banner after Stop: what was already shown, plus a line for each part of the stop that did not finish. */
 export function stopBannerError(
   shown: string | null,
-  operation: { flushIncomplete: boolean; drainIncomplete: boolean },
+  operation: { flushIncomplete: boolean; drainIncomplete: boolean; missingSamples?: number },
   finalizeIncomplete: boolean
 ): string | null {
   const warnings = [
     operation.flushIncomplete ? STOP_FLUSH_INCOMPLETE_MSG : null,
     operation.drainIncomplete ? STOP_DRAIN_INCOMPLETE_MSG : null,
-    finalizeIncomplete ? CLOUD_STT_FINALIZE_INCOMPLETE_MSG : null
+    finalizeIncomplete ? CLOUD_STT_FINALIZE_INCOMPLETE_MSG : null,
+    missingSpeechMessage(operation.missingSamples ?? 0)
   ].filter((warning): warning is string => warning !== null)
   let error = shown
   for (const warning of warnings) {
@@ -60,5 +70,6 @@ export interface StopDrainOperation {
   ackTimer: ReturnType<typeof setTimeout> | null
   flushIncomplete: boolean
   drainIncomplete: boolean
+  missingSamples?: number
   beginDrain: () => void
 }

@@ -5,9 +5,11 @@ import {
   type EnterpriseLiveProfile
 } from '@shared/enterprise-live-profile'
 import { shouldUseCloudSttEngine } from '@shared/cloud-stt-provider'
+import { parakeetCoversLanguage } from '@shared/parakeet-languages'
 import { ON_DEVICE_FALLBACK_NOTE, RUNTIME_FALLBACK_NOTE } from './listen-notes'
 import { ensureWhisperWorkerProfile } from './whisper-profile-admission'
 import { hasWhisperSherpaBoot } from './listen-whisper-sherpa'
+import { holdFeedsUntil } from './listen-parakeet-window'
 
 /** Engines Listen can start with. */
 export type ListenStartEngine = 'whisper' | 'parakeet' | 'apple' | 'cohere' | 'cloud'
@@ -33,7 +35,21 @@ export function resolveStartEngine(
 interface StartPreflightDeps {
   whisperRuntimeAvailable(): boolean
   parakeetReady(): Promise<boolean>
+  /** False only when the preferred engine's model is known to be absent. */
+  modelReady?(engine: 'whisper' | 'cohere'): Promise<boolean>
+  /** Whether the on-device backup understands the pinned speech language. */
+  parakeetCovers?(): Promise<boolean>
 }
+
+export const MODEL_FALLBACK_NOTE = 'The selected speech model is not ready yet, so Listen is using on-device speech.'
+
+type PreflightBridge = {
+  parakeetStatus?: () => Promise<{ ready: boolean }>
+  whisperTierState?: () => Promise<{ ready?: boolean; cohere?: { ready?: boolean } }>
+  getSettings?: () => Promise<{ asrLanguage?: string }>
+}
+const preflightBridge = (): PreflightBridge | undefined =>
+  (globalThis as unknown as { window?: { toto?: PreflightBridge } }).window?.toto
 
 const defaultPreflightDeps: StartPreflightDeps = {
   whisperRuntimeAvailable: () => {
@@ -45,12 +61,14 @@ const defaultPreflightDeps: StartPreflightDeps = {
       return false
     }
   },
-  parakeetReady: async () => {
-    const win = (
-      globalThis as unknown as { window?: { toto?: { parakeetStatus?: () => Promise<{ ready: boolean }> } } }
-    ).window
-    return (await win?.toto?.parakeetStatus?.())?.ready ?? false
-  }
+  parakeetReady: async () => (await preflightBridge()?.parakeetStatus?.())?.ready ?? false,
+  modelReady: async (engine) => {
+    // Without the sherpa boot the web worker may run a bundled Whisper the tier state does not list.
+    if (engine === 'whisper' && !hasWhisperSherpaBoot()) return true
+    const state = await preflightBridge()?.whisperTierState?.()
+    return (engine === 'cohere' ? state?.cohere?.ready : state?.ready) !== false
+  },
+  parakeetCovers: async () => parakeetCoversLanguage((await preflightBridge()?.getSettings?.())?.asrLanguage ?? 'auto')
 }
 
 /**
@@ -65,9 +83,17 @@ export async function gateStartEngine(
   deps: StartPreflightDeps = defaultPreflightDeps
 ): Promise<StartEngineGate & { note: string | null }> {
   const gate = resolveStartEngine(requested, resolveEnterpriseLiveProfile(enterpriseLive ?? {}), cloudSttProvider)
-  if (!gate.ok || gate.engine !== 'whisper' || deps.whisperRuntimeAvailable()) return { ...gate, note: null }
+  const kept = { ...gate, note: null }
+  if (!gate.ok || (gate.engine !== 'whisper' && gate.engine !== 'cohere')) return kept
+  let note = RUNTIME_FALLBACK_NOTE
+  if (gate.engine === 'cohere' || deps.whisperRuntimeAvailable()) {
+    // Listen starts with a ready model rather than waiting for the preferred one to download.
+    const usable = (await deps.modelReady?.(gate.engine).catch(() => true)) ?? true
+    if (usable || !((await deps.parakeetCovers?.().catch(() => false)) ?? true)) return kept
+    note = MODEL_FALLBACK_NOTE
+  }
   const ready = await deps.parakeetReady().catch(() => false)
-  return ready ? { ok: true, engine: 'parakeet', note: RUNTIME_FALLBACK_NOTE } : { ...gate, note: null }
+  return ready ? { ok: true, engine: 'parakeet', note } : kept
 }
 
 /** Whether a failing local engine may switch to local Whisper for the rest of the session. */
@@ -98,7 +124,10 @@ export async function loadParakeet(
   try {
     const status = await bridge.parakeetStatus()
     if (!isOpen()) return 'closed'
-    if (!status.ready) {
+    if (status.ready) {
+      // Ready on disk is not loaded. Load it now, while the first sentence is still being spoken.
+      holdFeedsUntil(Promise.resolve().then(() => bridge.parakeetEnsure()))
+    } else {
       const off = bridge.onParakeetProgress(onProgress)
       try {
         const ensured = await bridge.parakeetEnsure()
@@ -125,6 +154,6 @@ export function noteAfterCapture(
   startedOnDevice = false
 ): string | null {
   if (startedOnDevice) return current ?? ON_DEVICE_FALLBACK_NOTE
-  const keep = current === ON_DEVICE_FALLBACK_NOTE || current === RUNTIME_FALLBACK_NOTE
+  const keep = [ON_DEVICE_FALLBACK_NOTE, RUNTIME_FALLBACK_NOTE, MODEL_FALLBACK_NOTE].includes(current ?? '')
   return engine === 'whisper' || keep ? (current ?? note) : note
 }

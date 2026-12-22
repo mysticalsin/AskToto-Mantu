@@ -9,6 +9,7 @@ import { cpus, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { app, utilityProcess, type UtilityProcess } from 'electron'
 import { mainLog } from './logger'
+import { parakeetHeld } from './parakeet-hold'
 import { SILENCE_RMS_THRESHOLD } from './silence-gate'
 import { resolveFrenchLanguageHint } from '../shared/asr-decode-bias'
 import { currentAsrLanguagePin, peekAsrVocabulary, readAsrVocabularyForDecode } from './asr-vocabulary-snapshot'
@@ -200,6 +201,7 @@ function armIdleTimer(generation: HostGeneration): void {
     ) {
       return
     }
+    if (parakeetHeld()) return armIdleTimer(generation)
     void terminateGeneration(generation, new Error('Parakeet idle timeout.')).catch((error) => {
       mainLog.warn('[parakeet] idle helper did not exit:', asError(error).message)
     })

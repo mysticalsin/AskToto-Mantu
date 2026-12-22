@@ -1,3 +1,5 @@
+import { dropSupersededPartials, nextJob } from './listen-queue-policy'
+
 /**
  * Admitted speech windows that do not fit the live decode cap.
  *
@@ -25,6 +27,9 @@ interface AdmittedSlot {
   overflow: AdmittedAudioWindow[]
   newest: AdmissionMark | null
   epoch: number
+  /** Speech samples in the window being decoded, and in windows whose decode failed. */
+  inFlight: number
+  lost: number
 }
 
 const slots = new WeakMap<object, AdmittedSlot>()
@@ -42,7 +47,7 @@ export function windowIsAdmitted(audio: Float32Array | null | undefined): boolea
 export function admittedSlot(queueRef: object): AdmittedSlot {
   let slot = slots.get(queueRef)
   if (!slot) {
-    slot = { overflow: [], newest: null, epoch: -1 }
+    slot = { overflow: [], newest: null, epoch: -1, inFlight: 0, lost: 0 }
     slots.set(queueRef, slot)
   }
   return slot
@@ -54,6 +59,8 @@ export function syncAdmittedEpoch(queueRef: object, epoch: number): AdmittedSlot
   if (slot.epoch !== epoch) {
     slot.overflow.length = 0
     slot.newest = null
+    slot.inFlight = 0
+    slot.lost = 0
     slot.epoch = epoch
   }
   return slot
@@ -96,6 +103,7 @@ export function offerParkedWindow<T extends { audio: Float32Array }>(
   if (overflow.length > 0 && !windowIsAdmitted(job.audio)) return
   if (overflow.length > 0) offer(overflow, job, coalesce)
   else offer(live, job, coalesce)
+  if (live.length + overflow.length > cap) pruneStalePreviews(live, overflow)
   relocateAdmittedOverflow(live, overflow, cap)
 }
 
@@ -173,4 +181,54 @@ export function publishAdmittedPlaceholder(
   if (!result.changed) return
   linesRef.current = result.lines
   setLines(result.lines)
+}
+
+type SpeechWindow = { audio: Float32Array; speaker: string; partial?: boolean }
+
+/** Under backlog a superseded preview is decode time and memory spent on audio a later window already holds. */
+function pruneStalePreviews<T>(live: T[], overflow: T[]): void {
+  const kept = new Set<unknown>(dropSupersededPartials([...live, ...overflow] as unknown as SpeechWindow[]))
+  for (const queue of [live, overflow]) queue.splice(0, queue.length, ...queue.filter((job) => kept.has(job)))
+}
+
+const speechSamples = (job: SpeechWindow): number =>
+  job.partial !== true && windowIsAdmitted(job.audio) ? job.audio.length : 0
+
+/** nextJob that remembers how much speech is in flight (read before a worker transfer detaches the buffer). */
+export function takeWindow<T extends SpeechWindow>(queueRef: object, live: T[]): T | undefined {
+  const job = nextJob(live)
+  admittedSlot(queueRef).inFlight = job ? speechSamples(job) : 0
+  return job
+}
+
+export function noteLostWindow(queueRef: object): void {
+  const slot = admittedSlot(queueRef)
+  slot.lost += slot.inFlight
+  slot.inFlight = 0
+}
+
+function waitingSamples(queueRef: object, live: readonly SpeechWindow[]): number {
+  const parked = admittedOverflow<SpeechWindow>(queueRef)
+  return [...live, ...parked].reduce((sum, job) => sum + speechSamples(job), 0)
+}
+
+/** Speech that will not reach the transcript if the session ends now. */
+export function missingSpeechSamples(queueRef: object, live: readonly SpeechWindow[], busy: boolean): number {
+  const slot = admittedSlot(queueRef)
+  return slot.lost + (busy ? slot.inFlight : 0) + waitingSamples(queueRef, live)
+}
+
+export const BEHIND_MSG = 'Transcription is running behind. The text will catch up, nothing is being skipped.'
+const BEHIND_AFTER_SAMPLES = 30 * 16_000
+const CAUGHT_UP_SAMPLES = 6 * 16_000
+
+/** One notice while decoding is clearly behind real time. It never replaces another note. */
+export function noteBacklog<S extends { error: string | null }>(
+  queueRef: { current: SpeechWindow[] },
+  ready: boolean,
+  setState: (next: (state: S) => S) => void
+): void {
+  const waiting = waitingSamples(queueRef, queueRef.current)
+  if (ready && waiting > BEHIND_AFTER_SAMPLES) setState((s) => (s.error == null ? { ...s, error: BEHIND_MSG } : s))
+  else if (waiting < CAUGHT_UP_SAMPLES) setState((s) => (s.error === BEHIND_MSG ? { ...s, error: null } : s))
 }

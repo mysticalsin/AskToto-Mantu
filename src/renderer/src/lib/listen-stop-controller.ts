@@ -2,6 +2,7 @@
 import type { CloudSpeechController } from './cloud-speech-controller'
 import type { CaptureDegraded, CaptureHealth } from './listen-capture-state'
 import {
+  missingSpeechMessage,
   settleStopCallbacks,
   stopBannerError,
   stopDrainNoProgressMs,
@@ -19,16 +20,15 @@ import { pausedMicNeedsRecovery } from './listen-audio-recovery'
 import type { MeetingPhase } from '@shared/meeting-phase'
 import type { RecognizerStatus } from './listen-recognizer-status'
 import { unheldLength } from './listen-queue-policy'
-import { admittedOverflowCount, releaseAdmittedQueue } from './listen-admitted-queue'
+import { admittedOverflowCount, BEHIND_MSG, missingSpeechSamples, releaseAdmittedQueue } from './listen-admitted-queue'
+import { parakeetWarming } from './listen-parakeet-window'
 import {
   beginListenPauseEffects,
   createListenPauseController,
   resumeListenChannels,
   type ListenPauseController
 } from './listen-pause-effects'
-const PARAKEET_FEED_TIMEOUT_MS = 5000
 const STOP_FLUSH_ACK_TIMEOUT_MS = 4000
-const NATIVE_STOP_DRAIN_NO_PROGRESS_MS = PARAKEET_FEED_TIMEOUT_MS + 1000
 type Speaker = 'them' | 'you'
 export function createListenStopController(getHost: () => Record<string, any>) {
   const sessionRef = getHost().sessionRef
@@ -147,6 +147,9 @@ export function createListenStopController(getHost: () => Record<string, any>) {
     micAcquisitionAbortRef.current = null
     const startedAt = sessionStartedAtRef.current
     const epoch = sessionEpochRef.current
+    // Read before the queue is emptied: audio that never became text is reported, not dropped quietly.
+    const missing = missingSpeechMessage(missingSpeechSamples(queue, queue.current, busy.current))
+    if (missing) error = `${error} ${missing}`
     if (options.force) {
       // A main-owned revoke is terminal even when the ordinary Stop path is sealing/draining.
       // Invalidate that drain so it cannot later publish or retain work for this revoked epoch.
@@ -423,7 +426,7 @@ export function createListenStopController(getHost: () => Record<string, any>) {
           (engineRef.current === 'cloud' ? (cloudSttPushesRef.current.get(myEpoch)?.size ?? 0) : 0)
         )
       }
-      const noProgressFor = (): number => stopDrainNoProgressMs(engineRef.current, NATIVE_STOP_DRAIN_NO_PROGRESS_MS)
+      const noProgressFor = (): number => stopDrainNoProgressMs(engineRef.current)
       let leastOutstanding = outstandingWork()
       let lastProgressAt = Date.now()
       let noProgressMs = noProgressFor()
@@ -431,6 +434,8 @@ export function createListenStopController(getHost: () => Record<string, any>) {
         // A new start() ran while we were draining — it already owns the session; do not clobber it.
         if (sessionEpochRef.current !== myEpoch || stopDrainRef.current !== operation || operation.phase !== 'draining')
           return
+        operation.missingSamples = missingSpeechSamples(queue, queue.current, busy.current)
+        busy.current = false
         activeMicTrackRef.current = null
         captureHealthRef.current = null
         clearNoSpeechWarning()
@@ -461,7 +466,8 @@ export function createListenStopController(getHost: () => Record<string, any>) {
           }
           if (ownedSession) releaseMeetingAdmission(startedAt)
           // A speech failure ends with its meeting.
-          const priorError = loadFailedRef.current ? null : sessionRef.current.error
+          const shown = sessionRef.current.error
+          const priorError = loadFailedRef.current || shown === BEHIND_MSG ? null : shown
           const error = stopBannerError(priorError, operation, finalizeIncomplete)
           commitSession({ type: 'STOP_DRAINED', epoch: myEpoch, error })
           if (sessionRef.current.phase === 'drained') {
@@ -508,15 +514,14 @@ export function createListenStopController(getHost: () => Record<string, any>) {
           finishTeardown() // nothing will ever decode the queue: do not wait out the no-progress bound
           return
         }
-        if (outstanding < leastOutstanding) {
+        // A loading model is progress. A run of failed windows is not: that decoder is stuck.
+        if (parakeetWarming()) lastProgressAt = Date.now()
+        if (outstanding < leastOutstanding && (getHost().parakeetFailures?.current ?? 0) < 3) {
           leastOutstanding = outstanding
           lastProgressAt = Date.now()
           noProgressMs = noProgressFor()
         } else if (Date.now() - lastProgressAt >= noProgressMs) {
           operation.drainIncomplete = true
-          queue.current = []
-          releaseAdmittedQueue(queue)
-          busy.current = false
           if (engineRef.current === 'whisper') {
             const stalledWorker = workerRef.current
             workerRef.current = null // invalidate late messages before terminating this exact generation
