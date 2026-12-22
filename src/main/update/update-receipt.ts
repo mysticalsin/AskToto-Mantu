@@ -8,10 +8,17 @@ const RECEIPT_FILE = 'update-receipt.json'
 const MAX_RECEIPT_BYTES = 4096
 const VERSION = z.string().regex(/^\d+(?:\.\d+){1,3}$/)
 const ReceiptSchema = z
-  .object({ schema: z.literal(1), fromVersion: VERSION, toVersion: VERSION, at: z.number().int().nonnegative() })
+  .object({
+    schema: z.literal(1),
+    fromVersion: VERSION,
+    toVersion: VERSION,
+    at: z.number().int().nonnegative(),
+    started: z.boolean().optional(),
+    quarantinedFrom: VERSION.optional()
+  })
   .strict()
 
-/** The install receipt: versions and a timestamp only. A missing, oversized or malformed file counts as absent. */
+/** The install receipt: versions, a timestamp and whether the installer was started. A missing, oversized or malformed file counts as absent. */
 export async function readInstallReceipt(userDataDir: string): Promise<InstallReceipt | null> {
   const file = join(userDataDir, RECEIPT_FILE)
   try {

@@ -3,7 +3,14 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { UpdateBusyReason, UpdateInstallResult, UpdateLifecycleState } from '@shared/update-lifecycle'
 import { startInterval } from './infra/scheduler/timers'
-import { runBootReconcile, type ReconcileDeps } from './update/boot-reconcile'
+import {
+  bootGate,
+  dropInstallReceipt,
+  newReceipt,
+  resetQuarantineForTests,
+  runBootReconcile,
+  type ReconcileDeps
+} from './update/boot-reconcile'
 import { setHelperTrust } from './update/helper-quarantine'
 import { isPerMachineInstall } from './update/machine-install'
 import { stagedFileSha512Base64, stagedFileSize } from './update/staged-file'
@@ -14,7 +21,7 @@ import {
   type StagedVerifyDeps,
   type UpdateEvent
 } from './update/update-lifecycle'
-import { clearInstallReceipt, writeInstallReceipt } from './update/update-receipt'
+import { writeInstallReceipt } from './update/update-receipt'
 import { isNewerVersion } from './update/version-compare'
 import { brandedAppName } from '@shared/brand-name'
 import { IPC, type UpdateCheckResult } from '@shared/ipc'
@@ -326,6 +333,7 @@ export function resetUpdateLifecycleForTests(): void {
   verifyRun = 0
   updaterRef = null
   bootReconcile = null
+  resetQuarantineForTests()
   downloadInFlight = false
   activeDeps = defaultUpdaterDeps()
   setHelperTrust('trusted')
@@ -357,7 +365,8 @@ function dispatch(event: UpdateEvent): void {
 }
 
 function syncIdlePoll(): void {
-  const deferred = lifecycle.phase === 'install-deferred' || lifecycle.phase === 'available-deferred'
+  // `deferred` is only ever set while something waits for the app to turn idle, quarantined installs included.
+  const deferred = lifecycle.deferred !== undefined
   if (deferred && !stopIdlePoll) stopIdlePoll = startInterval(idleTick, activeDeps.idlePollMs ?? 15_000)
   else if (!deferred && stopIdlePoll) {
     stopIdlePoll()
@@ -369,14 +378,16 @@ function syncIdlePoll(): void {
 function idleTick(): void {
   if (activeDeps.busyReasons().length > 0) return
   const before = lifecycle.phase
-  dispatch({ type: 'idle' })
+  if (before === 'helpers-quarantined' && offeredVersion) {
+    dispatch({ type: 'available', version: offeredVersion, busy: [] })
+  } else dispatch({ type: 'idle' })
   if (before === 'install-deferred') {
     showQuietNotification({
       title: 'Update ready to install',
       body: `${brandedAppName(app.name)} can restart into version ${lifecycle.version ?? 'the new version'} now. Nothing was closed.`,
       systemNotice: true
     })
-  } else if (before === 'available-deferred' && updaterRef) {
+  } else if (lifecycle.phase === 'available' && updaterRef) {
     void beginDownload(updaterRef).catch(() => {
       /* already logged by the 'error' listener */
     })
@@ -410,14 +421,14 @@ export async function requestInstall(
   }
   const dir = deps.userDataDir()
   try {
-    await writeInstallReceipt(dir, { schema: 1, fromVersion: app.getVersion(), toVersion: to, at: Date.now() })
+    await writeInstallReceipt(dir, newReceipt(app.getVersion(), to, true))
   } catch {
     return { installed: false, reason: 'receipt-failed' }
   }
   // Capture can start while the receipt is written; look again immediately before the relaunch.
   const again = deps.busyReasons()
   if (again.length > 0) {
-    await clearInstallReceipt(dir)
+    await dropInstallReceipt(dir, app.getVersion(), to)
     dispatch({ type: 'install', busy: again })
     return { installed: false, deferred: again }
   }
@@ -427,22 +438,21 @@ export async function requestInstall(
     require('electron-updater').autoUpdater.quitAndInstall()
     return { installed: true }
   } catch {
-    await clearInstallReceipt(dir)
+    await dropInstallReceipt(dir, app.getVersion(), to)
     return { installed: false, reason: 'install-failed' }
   }
 }
 
 export type { ReconcileDeps }
 
-/** Set while the boot result is still being read; the first feed check waits for it. */
+/** Set while the boot result is still being read; the first feed check waits for it, but not for ever. */
 let bootReconcile: Promise<void> | null = null
 
 export function reconcileAfterUpdate(deps: ReconcileDeps): Promise<void> {
   const run = runBootReconcile(deps, dispatch)
-  const settled = (): void => {
+  const gate: Promise<void> = bootGate(run).then(() => {
     if (bootReconcile === gate) bootReconcile = null
-  }
-  const gate: Promise<void> = run.then(settled, settled)
+  })
   bootReconcile = gate
   return run
 }
@@ -577,12 +587,8 @@ async function onUpdateDownloaded(
   // A verified update can now install on a quit the user chooses, a path that never reaches requestInstall. Leave
   // the receipt now so the next boot can tell a finished install from one that never happened.
   if (lifecycle.version) {
-    void writeInstallReceipt(activeDeps.userDataDir(), {
-      schema: 1,
-      fromVersion: app.getVersion(),
-      toVersion: lifecycle.version,
-      at: Date.now()
-    }).catch(() => {
+    const staged = newReceipt(app.getVersion(), lifecycle.version, false)
+    void writeInstallReceipt(activeDeps.userDataDir(), staged).catch(() => {
       /* without a receipt the next boot simply skips post-update helper verification */
     })
   }
@@ -747,9 +753,11 @@ export function initAutoUpdate(getWin: () => BrowserWindow | null, deps?: Partia
     const check = (): void => {
       const was = lifecycle.phase
       dispatch({ type: 'check' })
-      // Only a checkable phase, a check already in flight, or a deferred offer (a newer release may replace it)
-      // asks the feed again; a held download, verification or ready update keeps its own version.
-      if (lifecycle.phase !== 'checking' && was !== 'available-deferred') return
+      // Only a checkable phase, a check already in flight, a deferred offer (a newer release may replace it) or a
+      // quarantined or still-verifying install (a newer release is its way out) asks the feed again; a held
+      // download, verification or ready update keeps its own version.
+      const alsoAsks = ['available-deferred', 'helpers-quarantined', 'post-verify']
+      if (lifecycle.phase !== 'checking' && !alsoAsks.includes(was)) return
       void autoUpdater
         .checkForUpdates()
         .then((r: { downloadPromise?: Promise<unknown> | null } | null) => {

@@ -32,6 +32,25 @@ copy is reported as not installed, so Intune installs over it; the same or a new
 `Detect.ps1` also accepts a current per-machine MSI copy under Program Files, so no second per-user copy is added.
 `Uninstall.ps1` removes only the per-user copy; remove an MSI install with `msiexec /x`.
 
+A silent install closes a running Métis, and it may be in a meeting. While Métis runs for the signed-in user,
+`Install.ps1` therefore changes nothing and returns `1618`, which must stay mapped to **Retry** on the app's Program tab
+(the default). After 3 days of this for one version, the next attempt installs anyway and closes the app: a laptop where
+Métis is always open is still upgraded. The first such day is remembered in `%LOCALAPPDATA%\Metis-Setup-<version>.waiting`.
+
+## Rolling back
+
+Neither Intune detection nor the app goes down a version: `Detect.ps1` counts a newer copy as installed, and the updater
+refuses downgrades. To roll a fleet back, **ship a higher version** that contains the previous good code, through the
+same two files as any upgrade.
+
+- **PCs under the policy below** never update themselves: they get the higher version from Intune only.
+- **Per-machine (MSI) PCs** never update themselves either: deploy the higher `Metis-<version>.msi` the way the first
+  one was deployed. This Intune package does not replace an MSI install, it adds a per-user copy beside an older one.
+- **PCs with neither** also pick up the higher version from the public feed, if it is published there.
+
+One PC on which the helper check failed after an update offers a reinstall link to the previous version in
+Settings → About. On a managed PC, fix it by deploying a higher version instead.
+
 ## Turning self-update off (managed fleets)
 
 Without a policy the per-user app updates itself from the public release feed. To leave versions to Intune, save the
@@ -41,29 +60,58 @@ same devices. It writes `%ProgramData%\Métis\managed-config.json`, the only mac
 writable by administrators only (the app ignores it otherwise). The app then shows "Updates are managed by your
 organisation." A per-machine MSI install never self-updates, with or without this file.
 
-If a policy file with other content is already there, the script changes nothing and fails: add
-`"disableAutoUpdate": true` to that file instead.
+The script fails without writing anything when the folder or the file is a link, or is not owned by SYSTEM or
+Administrators (a user can create `%ProgramData%\Métis` first): look at it, remove it, run again. It also fails when a
+policy file with other content is already there: add `"disableAutoUpdate": true` to that file instead. It replaces the
+permissions on the folder and the file, so entries added by hand are removed.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
 $dir = Join-Path $env:ProgramData "M$([char]0x00E9)tis"
 $file = Join-Path $dir 'managed-config.json'
 $policy = '{"disableAutoUpdate": true}'
-if ((Test-Path -LiteralPath $file) -and ("$(Get-Content -LiteralPath $file -Raw)".Trim() -ne $policy)) {
-  Write-Error "$file already holds another policy. Add disableAutoUpdate to it by hand." -ErrorAction Continue
-  exit 1
+$trusted = 'S-1-5-18', 'S-1-5-32-544'
+
+function Stop-Policy([string]$why) { Write-Error $why -ErrorAction Continue; exit 1 }
+
+# A link, or a folder or file made by someone else, is never taken over.
+function Assert-Ours([string]$path) {
+  if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+    Stop-Policy "$path is a link. Remove it, then run again."
+  }
+  $owner = (Get-Acl -LiteralPath $path).GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+  if ($trusted -notcontains $owner) { Stop-Policy "$path is not owned by SYSTEM or Administrators." }
 }
-New-Item -ItemType Directory -Force -Path $dir | Out-Null
+
+# /reset first: it drops entries someone added by name, which /inheritance:r alone would keep.
+function Protect-Path([string]$path, [string[]]$grants) {
+  icacls.exe $path /reset | Out-Null
+  if ($LASTEXITCODE -ne 0) { Stop-Policy "icacls /reset failed on $path" }
+  icacls.exe $path /inheritance:r /grant:r $grants | Out-Null
+  if ($LASTEXITCODE -ne 0) { Stop-Policy "icacls /grant failed on $path" }
+}
+
+if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
+Assert-Ours $dir
+# The folder is locked before the file is looked at or written, so nobody can swap it in between.
+Protect-Path $dir @('*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-32-545:(OI)(CI)RX')
+if (Test-Path -LiteralPath $file) {
+  Assert-Ours $file
+  if ("$(Get-Content -LiteralPath $file -Raw)".Trim() -ne $policy) {
+    Stop-Policy "$file already holds another policy. Add disableAutoUpdate to it by hand."
+  }
+}
 Set-Content -LiteralPath $file -Value $policy -Encoding ASCII
-# SYSTEM and Administrators own and write; Users read only.
-foreach ($path in $dir, $file) {
-  icacls.exe $path /setowner '*S-1-5-32-544' | Out-Null
-  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-}
-icacls.exe $dir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-icacls.exe $file /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F' '*S-1-5-32-545:R' | Out-Null
-exit $LASTEXITCODE
+Protect-Path $file @('*S-1-5-18:F', '*S-1-5-32-544:F', '*S-1-5-32-545:R')
+
+# Check the result the way the app does: our content, a trusted owner, nobody else able to write.
+Assert-Ours $file
+$writers = (Get-Acl -LiteralPath $file).GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) |
+  Where-Object { $_.AccessControlType -eq 'Allow' -and ([int]$_.FileSystemRights -band 0x500D0116) -and
+    $trusted -notcontains $_.IdentityReference.Value }
+if ($writers) { Stop-Policy "$file is still writable by others." }
+if ("$(Get-Content -LiteralPath $file -Raw)".Trim() -ne $policy) { Stop-Policy "$file does not hold the policy." }
+exit 0
 ```
 
 ## Not covered

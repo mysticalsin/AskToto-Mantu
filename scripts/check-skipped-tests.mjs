@@ -217,6 +217,10 @@ const REASONS = [
   {
     match: 'main/store.durable-write.test.ts',
     why: 'Tests POSIX directory fsync error recovery after atomic rename; Windows does not support directory fsync semantics.'
+  },
+  {
+    match: 'intune-detect.contract.test.ts',
+    why: 'Runs the real Windows PowerShell against deploy/intune/Detect.ps1: the version table through its function, and the whole script against a per-user and a per-machine exe. Only a Windows host has PowerShell 5.1 and exe version resources; hosted windows-latest runs both cases, so the win32 baseline is unchanged and darwin and linux are raised by exactly two. The same table runs on every platform in the same file.'
   }
 ]
 
@@ -240,7 +244,9 @@ const hostedCi = process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'tr
 // G2 adds one opt-in live Parakeet case (asr-fixture-wer.contract.test.ts): +1 on every platform.
 // Lowered to the hosted counts measured on PR 698 (run 49891027192): win32 39, darwin 45, linux 49. Every test
 // passed; the old values carried slack that would have hidden new skips.
-const BASELINE = { win32: 39, darwin: hostedCi ? 45 : 35, linux: hostedCi ? 49 : 60 }
+// The Intune detection script added two win32-only powershell.exe cases (intune-detect.contract.test.ts): +2 on
+// darwin and linux.
+const BASELINE = { win32: 39, darwin: hostedCi ? 47 : 37, linux: hostedCi ? 51 : 62 }
 // windows/baseline.contract.test.ts skips its four pwsh-driven cases only off hosted CI on a host with no
 // `pwsh`; on hosted CI they must run, so the allowance never applies there.
 const PWSH_BASELINE_SKIPS = 4

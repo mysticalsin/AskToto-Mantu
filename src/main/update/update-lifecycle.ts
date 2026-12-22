@@ -21,7 +21,17 @@ export type UpdateEvent =
   | { type: 'helpers'; ok: boolean; helpers: UpdateLifecycleState['helpers']; rollbackUrl?: string }
 
 const CHECKABLE = new Set(['idle', 'current', 'error', 'verify-failed', 'install-failed', 'unknown-version'])
-const OFFERABLE = new Set(['idle', 'checking', 'current', 'error', 'available', 'available-deferred', 'verify-failed'])
+// 'post-verify' is offerable so that a helper check that hangs cannot shut the app out of the release that fixes it.
+const OFFERABLE = new Set([
+  'idle',
+  'checking',
+  'current',
+  'error',
+  'available',
+  'available-deferred',
+  'verify-failed',
+  'post-verify'
+])
 const DOWNLOADABLE = new Set([
   'idle',
   'checking',
@@ -29,8 +39,11 @@ const DOWNLOADABLE = new Set([
   'available-deferred',
   'error',
   'verify-failed',
-  'current'
+  'current',
+  'post-verify'
 ])
+// The boot receipt can be read slower than the first check is willing to wait (updater.ts).
+const BOOTABLE = new Set(['idle', 'checking', 'error'])
 const NOT_STAGEABLE = new Set(['installing', 'install-deferred', 'ready', 'verifying'])
 
 const withVersion = (state: UpdateLifecycleState): { version?: string } =>
@@ -43,6 +56,13 @@ export function transition(state: UpdateLifecycleState, event: UpdateEvent): Upd
     case 'check':
       return CHECKABLE.has(phase) ? { phase: 'checking' } : state
     case 'available':
+      // Quarantine is left only for a strictly newer release; while that waits, the rollback link stays.
+      if (phase === 'helpers-quarantined') {
+        if (!state.version || !isNewerVersion(event.version, state.version)) return state
+        return event.busy.length > 0
+          ? { ...state, deferred: [...event.busy] }
+          : { phase: 'available', version: event.version }
+      }
       if (!OFFERABLE.has(phase)) return state
       return event.busy.length > 0
         ? { phase: 'available-deferred', version: event.version, deferred: [...event.busy] }
@@ -66,7 +86,7 @@ export function transition(state: UpdateLifecycleState, event: UpdateEvent): Upd
     case 'error':
       return phase === 'checking' || phase === 'downloading' || phase === 'verifying' ? { phase: 'error' } : state
     case 'boot':
-      if (phase !== 'idle') return state
+      if (!BOOTABLE.has(phase)) return state
       return { phase: event.outcome, fromVersion: event.fromVersion, version: event.toVersion }
     case 'helpers': {
       if (phase !== 'post-verify') return state
@@ -137,6 +157,10 @@ export interface InstallReceipt {
   fromVersion: string
   toVersion: string
   at: number
+  /** True once "Install and relaunch" handed over to the installer; only then is a missing install worth telling. */
+  started?: boolean
+  /** Set when `fromVersion` was running with quarantined helpers: the version its rollback link goes back to. */
+  quarantinedFrom?: string
 }
 
 /** What the first boot after an install tells us. */
