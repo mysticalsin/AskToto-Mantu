@@ -4,12 +4,12 @@ import {
   acceptsImages,
   claudeParams,
   isModelUnavailable,
-  namingModel,
   nextCandidate,
   resetModelMemory,
   wireParams,
   withModelFallback
 } from './model-ladder'
+import * as ladderModule from './model-ladder'
 import {
   PROVIDERS,
   applyInteractiveGuardrail,
@@ -20,6 +20,10 @@ import {
   type ModelTier,
   type ProviderId
 } from './providers'
+
+const { namingModel } = ladderModule as unknown as {
+  namingModel: <H extends object>(handlers: H, asked: string, answering: string) => H
+}
 
 /** provider, step, first candidate, settings on the wire, next candidate, picture ability */
 type Row = [ProviderId, ModelTier, string, Record<string, unknown>, string | undefined, boolean]
@@ -52,7 +56,7 @@ const TABLE: Row[] = [
   ['grok', 'base', 'grok-4.3', effort('none'), 'grok-4.3-latest', true],
   ['grok', 'think', 'grok-4.3', effort('medium'), 'grok-4.3-latest', true],
   ['grok', 'deep', 'grok-4.7', effort('medium'), 'grok-4.3', true],
-  ['groq', 'base', 'openai/gpt-oss-20b', effort('low'), 'llama-3.1-8b-instant', false],
+  ['groq', 'base', 'openai/gpt-oss-20b', effort('low'), undefined, false],
   ['groq', 'think', 'openai/gpt-oss-120b', effort('medium'), 'openai/gpt-oss-20b', false],
   ['groq', 'deep', 'openai/gpt-oss-120b', effort('high'), 'openai/gpt-oss-20b', false],
   ['mistral', 'base', 'mistral-small-latest', effort('none'), 'mistral-small-2603', true],
@@ -84,7 +88,7 @@ const TABLE: Row[] = [
   ],
   ['minimax', 'base', 'MiniMax-M3', off, 'MiniMax-M3.1-Flash', true],
   ['minimax', 'think', 'MiniMax-M3', {}, 'MiniMax-M3.1-Flash', true],
-  ['minimax', 'deep', 'MiniMax-M4', {}, 'MiniMax-M3', true],
+  ['minimax', 'deep', 'MiniMax-M4', effort('high'), 'MiniMax-M3', true],
   ['kimi', 'base', 'kimi-for-coding', effort('low'), undefined, true],
   ['kimi', 'think', 'k3.2-flash', effort('low'), 'kimi-for-coding', true],
   ['kimi', 'deep', 'k3.1-pro', effort('low'), 'kimi-for-coding', true],
@@ -226,10 +230,11 @@ describe('isModelUnavailable', () => {
     '404 {"type":"error","error":{"type":"not_found_error","message":"model: claude-haiku-5-5"}}',
     '404 The model `gpt-6-luna` does not exist or you do not have access to it.',
     '403 Project does not have access to model gpt-6.1-terra',
+    // Groq answers 400 for a retired model, and says so
     '400 The model `llama-3.1-8b-instant` has been decommissioned and is no longer supported.',
-    '400 Model Not Exist',
-    '400 Invalid model: mistral-x',
-    '400 foo/bar is not a valid model ID'
+    '404 No endpoints found for openai/gpt-6-luna.',
+    '410 The model mistral-small-2603 has been retired.',
+    "The 'gpt-6.1-terra' model is not supported when using Codex with a ChatGPT account."
   ])('says yes to %s', (m) => expect(isModelUnavailable(m)).toBe(true))
 
   it.each([
@@ -240,8 +245,38 @@ describe('isModelUnavailable', () => {
     'Stream timed out',
     "400 Unsupported parameter: 'temperature' is not supported with this model.",
     '400 model "MiniMax-M4" requires adaptive thinking; thinking.type="disabled" is not allowed',
-    '403 User location is not supported for the API use.'
+    '403 User location is not supported for the API use.',
+    '404 page not found',
+    '404 <!DOCTYPE html><html><body>model not found</body></html>',
+    '404 The API deployment for this resource does not exist.',
+    '403 Model blocked by company policy',
+    '400 Model Not Exist',
+    '400 foo/bar is not a valid model ID'
   ])('says no to %s', (m) => expect(isModelUnavailable(m)).toBe(false))
+})
+
+describe('fallback ids get only fields they accept', () => {
+  it.each([
+    ['openai', 'gpt-4o-mini', 'none', {}],
+    ['openrouter', 'openai/gpt-4o-mini', 'none', {}],
+    ['minimax', 'MiniMax-M3.1-Flash', 'none', { reasoning_effort: 'low' }],
+    ['minimax', 'MiniMax-M3.1-Flash', 'medium', { reasoning_effort: 'medium' }],
+    ['groq', 'llama-3.1-8b-instant', 'low', {}]
+  ] as const)('%s %s at %s', (id, model, level, fields) => {
+    expect(wireParams(id, model, level).fields).toEqual(fields)
+  })
+
+  it('names no retired Groq id, and one Codex base model', () => {
+    const groq = Object.values(MODEL_LADDER.groq!).flatMap((s) => s.ids)
+    expect(groq.filter((m) => m.startsWith('llama-'))).toEqual([])
+    expect(MODEL_LADDER['codex-cli']!.base.ids).toEqual(['gpt-6-luna'])
+  })
+
+  it('gives the Codex row the ladder models, so background work never runs on the CLI default', () => {
+    expect(resolveModelTier('codex-cli', {}, {}, 'base')).toBe('gpt-6-luna')
+    expect(resolveModelTier('codex-cli', {}, {}, 'deep')).toBe('gpt-6.1-terra')
+    expect(PROVIDERS['codex-cli'].models).toEqual(['gpt-6-luna', 'gpt-6.1-terra'])
+  })
 })
 
 describe('withModelFallback', () => {
@@ -306,12 +341,60 @@ describe('withModelFallback', () => {
     expect(namingModel(handlers, 'gpt-6-luna#medium', 'gpt-6-luna#medium')).toBe(handlers)
   })
 
+  const ask = (extra: object, fail = true): { models: string[]; errors: string[]; abort: () => void } => {
+    const models: string[] = []
+    const errors: string[] = []
+    const opts = {
+      providerId: 'openai',
+      model: 'gpt-6-luna',
+      ...extra,
+      handlers: { onDelta: vi.fn(), onError: (m: string) => errors.push(m) }
+    }
+    const handle = withModelFallback(opts, (o) => {
+      models.push(o.model)
+      if (models.length > 1) o.handlers.onDelta('ok')
+      else if (fail) o.handlers.onError('404 The model does not exist')
+      return { abort: () => o.handlers.onError('404 The model does not exist') }
+    })
+    return { models, errors, abort: handle.abort }
+  }
+  const settled = (): Promise<unknown> => new Promise((r) => setTimeout(r, 0))
+
+  it.each([[{ modelPinned: true }], [{ viaOperator: true }]])('tries no other model when %o', async (extra) => {
+    const got = ask(extra)
+    await settled()
+    expect(got.models).toEqual(['gpt-6-luna'])
+    expect(got.errors).toHaveLength(1)
+  })
+
+  it('forgets a refused id after 10 minutes, and at once for another key', async () => {
+    const now = Date.now
+    try {
+      ask({ apiKey: 'first' })
+      await settled()
+      expect(ask({ apiKey: 'first' }, false).models).toEqual(['gpt-4o-mini'])
+      expect(ask({ apiKey: 'second' }, false).models).toEqual(['gpt-6-luna'])
+      Date.now = () => now() + 10 * 60_000 + 1
+      expect(ask({ apiKey: 'first' }, false).models).toEqual(['gpt-6-luna'])
+    } finally {
+      Date.now = now
+    }
+  })
+
+  it('says nothing after an abort', async () => {
+    const got = ask({}, false)
+    got.abort()
+    await settled()
+    expect(got.errors).toEqual([])
+    expect(got.models).toEqual(['gpt-6-luna'])
+  })
+
   it('never retries another kind of error, and never twice', async () => {
     const limited = run(['429 Rate limit reached'])
     await limited.go()
     expect(limited.models).toHaveLength(1)
     expect(limited.error).toHaveBeenCalledWith('429 Rate limit reached')
-    const gone = run(['404 nope', '404 nope'])
+    const gone = run(['404 The model does not exist', '404 The model does not exist'])
     await gone.go()
     expect(gone.models).toHaveLength(2)
     expect(gone.error).toHaveBeenCalledTimes(1)

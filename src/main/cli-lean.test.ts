@@ -268,16 +268,16 @@ describe('codex-cli retries once with the sibling approved model when the model 
   }
 
   it('retries on a turn.failed that names the model as not supported, keeping effort and MCP overrides', async () => {
-    const { first, second, handlers } = start()
+    const { first, second, handlers } = start(CODEX_THINK)
     await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(1))
-    expect(hasPair(h.spawnImpl.mock.calls[0][1] as string[], '-m', CODEX_BASE)).toBe(true)
+    expect(hasPair(h.spawnImpl.mock.calls[0][1] as string[], '-m', CODEX_THINK)).toBe(true)
 
     first.stdout.write(line({ type: 'turn.failed', error: { message: NOT_SUPPORTED } }))
     await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(2))
 
     const retryArgs = h.spawnImpl.mock.calls[1][1] as string[]
-    expect(hasPair(retryArgs, '-m', 'gpt-5.6-luna')).toBe(true) // the base step stays cheap
-    expect(hasPair(retryArgs, '-c', 'model_reasoning_effort=low')).toBe(true)
+    expect(hasPair(retryArgs, '-m', CODEX_BASE)).toBe(true) // a step-up retries on the cheap model
+    expect(hasPair(retryArgs, '-c', 'model_reasoning_effort=medium')).toBe(true)
     expect(hasPair(retryArgs, '-c', 'mcp_servers={}')).toBe(true)
     expect(handlers.onError).not.toHaveBeenCalled()
 
@@ -285,8 +285,18 @@ describe('codex-cli retries once with the sibling approved model when the model 
     second.child.emit('close', 0)
     await vi.waitFor(() => expect(handlers.onDone).toHaveBeenCalledTimes(1))
     expect(handlers.onDelta).toHaveBeenCalledWith('ok')
-    expect(handlers.onDone.mock.calls[0][1]).toEqual({ status: 'complete', model: 'gpt-5.6-luna' })
+    expect(handlers.onDone.mock.calls[0][1]).toEqual({ status: 'complete', model: CODEX_BASE })
     expect(handlers.onError).not.toHaveBeenCalled()
+  })
+
+  it('a refused base model has no second candidate: the refusal goes to the caller', async () => {
+    const { first, handlers } = start()
+    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(1))
+
+    first.stdout.write(line({ type: 'turn.failed', error: { message: NOT_SUPPORTED } }))
+    await vi.waitFor(() => expect(handlers.onError).toHaveBeenCalledTimes(1))
+
+    expect(h.spawnImpl).toHaveBeenCalledTimes(1)
   })
 
   it('retries on an error event that names the model as not supported', async () => {
@@ -326,7 +336,7 @@ describe('codex-cli retries once with the sibling approved model when the model 
   })
 
   it('retries only once: a second not-supported failure is reported', async () => {
-    const { first, second, handlers } = start()
+    const { first, second, handlers } = start(CODEX_THINK)
     await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(1))
     first.stdout.write(line({ type: 'turn.failed', error: { message: NOT_SUPPORTED } }))
     await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(2))

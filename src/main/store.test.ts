@@ -508,6 +508,16 @@ describe('store', () => {
     expect(s.contentProtection).toBe(false) // untouched default: visible in a screen share
   })
 
+  it('maps a retired model id pinned by a managed config on read', () => {
+    writeFileSync(
+      join(userData, 'managed-config.json'),
+      JSON.stringify({ providerModels: { anthropic: 'claude-sonnet-4-5' } }),
+      'utf8'
+    )
+
+    expect(getSettings().providerModels.anthropic).toBe('claude-sonnet-5-6')
+  })
+
   it('reads localSpeechPack as a raw MDM policy key, not a user setting', () => {
     writeFileSync(join(userData, 'managed-config.json'), JSON.stringify({ localSpeechPack: 'blocked' }), 'utf8')
     expect(getAdminLocalSpeechPackPolicy()).toBe('blocked')

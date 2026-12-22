@@ -289,6 +289,15 @@ describe('warm claude-cli session', () => {
     busy.handle?.abort()
   })
 
+  it('warms the base model when no model is named', async () => {
+    const r = rig()
+    r.cli.prewarm('')
+    await until(() => r.cli.hasSession())
+    expect(r.launches).toEqual(['haiku'])
+    const { out } = ask(r.cli, 'x', '')
+    await until(() => out.done)
+  })
+
   it('never warms when signed out, disconnected or parked (gate), or with the kill switch', async () => {
     const r = rig()
     await warmed(r)

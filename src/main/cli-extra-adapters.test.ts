@@ -186,12 +186,12 @@ describe('MF-43 and MF-56', () => {
     expect(text).not.toMatch(/gemini-2\.5/)
   })
 
-  it('names Sonnet in the Claude empty-model comment and does not change Claude or Codex args', () => {
+  it('names Haiku in the Claude empty-model comment and floors to it', () => {
     const { text } = readModuleSource(__dirname, './cli')
     expect(text).not.toContain('cheapest current model')
-    expect(text).toMatch(/floor to Sonnet/)
+    expect(text).toMatch(/floor to Haiku/)
     const claude = CLI_CONFIGS['claude-cli']!.buildArgs({ model: '' })
-    expect(claude.slice(-2)).toEqual(['--model', 'sonnet'])
+    expect(claude.slice(-2)).toEqual(['--model', 'haiku'])
     expect(claude).toEqual(expect.arrayContaining(['--allowedTools', '', '--disallowedTools', '*']))
     const codex = CLI_CONFIGS['codex-cli']!.buildArgs({ model: 'gpt-6-luna' })
     expect(codex).toContain('features.shell_tool=false')
