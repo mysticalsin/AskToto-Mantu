@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync, existsSync, statSync, utimesSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync, readdirSync, existsSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { app, safeStorage } from 'electron'
@@ -768,23 +768,18 @@ describe('store', () => {
       expect(existsSync(`${settingsFile}.tmp`)).toBe(false)
     })
 
-    it('does not treat an irrecoverably corrupt settings file as a fresh profile or overwrite it', () => {
+    it('keeps a corrupt settings file aside and reads a later repair', () => {
       const settingsFile = join(userData, 'settings.json')
       const corrupt = Buffer.from('{ definitely not valid settings JSON')
       writeFileSync(settingsFile, corrupt)
-      const originalMtime = statSync(settingsFile).mtime
 
-      expect(getSettings().asrEngine).toBe('parakeet')
-      expect(hardware.totalmem).not.toHaveBeenCalled()
-      expect(() => setSettings({ onboardingDone: true })).toThrow(/can't read its existing settings file/)
-      expect(readFileSync(settingsFile)).toEqual(corrupt)
-      expect(readFileSync(`${settingsFile}.recovered`)).toEqual(corrupt)
+      expect(getSettings().onboardingDone).toBe(false)
+      const aside = readdirSync(userData).filter((name) => name.startsWith('settings.json.damaged-'))
+      expect(aside).toHaveLength(1)
+      expect(readFileSync(join(userData, aside[0]))).toEqual(corrupt)
       expect(existsSync(`${settingsFile}.tmp`)).toBe(false)
 
-      // Preserve the cache key's mtime while repairing the live file. A fresh-shaped snapshot cached
-      // from the corrupt read would hide this repair; an uncached fail-closed read observes it.
       writeFileSync(settingsFile, JSON.stringify({ provider: 'openai', onboardingDone: true }), 'utf8')
-      utimesSync(settingsFile, originalMtime, originalMtime)
       expect(getSettings().provider).toBe('openai')
     })
   })
