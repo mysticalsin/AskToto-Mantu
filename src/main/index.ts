@@ -69,7 +69,8 @@ import {
 import { verifyImportSourceFile } from './lifecycle/import-jobs-callbacks'
 import {
   confirmEncryptWithPublishedWikiConsent,
-  confirmPublishBrainPagesConsent
+  confirmPublishBrainPagesConsent,
+  removePublishedCopies
 } from './lifecycle/settings-set-effects'
 import {
   applyBootOperatorEnvOverrides,
@@ -721,7 +722,7 @@ import {
   reconcileMeetingsInBackground
 } from './brain/ingest'
 import { runConsolidationIfDue } from './brain/consolidate'
-import { publishAll, publishMeetingCard, removeWiki } from './brain/publish'
+import { publishAll, publishMeetingCard } from './brain/publish'
 import { closeIntelligenceWindow, isIntelligenceSender, syncIntelContentProtection } from './intelligence'
 import { syncCoachContentProtection } from './windows/coach-capture'
 import { buildBrainContextWithSources, prewarmBrainMatchKeys } from './brain/context'
@@ -5769,9 +5770,8 @@ function registerIpc(): void {
     if (!wasEncrypted && next.encryptTranscripts && purgeGraphArtifacts()) {
       auditLog('graph.purged', { reason: 'encryption-enabled' })
     }
-    // publishBrainPages turned off → the wiki mirror is derived-never-canonical, so delete it outright.
     if (cur.publishBrainPages && !next.publishBrainPages) {
-      const r = removeWiki(next)
+      const r = await removePublishedCopies(next, win)
       auditLog('brain.publish.disabled', { ok: r.ok })
     } else if ('publishBrainPages' in p && next.publishBrainPages && !cur.publishBrainPages) {
       void publishAll(next).catch((error) =>
