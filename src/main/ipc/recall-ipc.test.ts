@@ -98,6 +98,7 @@ vi.mock('../graphify', () => ({
 vi.mock('../meeting-privacy', () => ({ isOwnedMeetingFile: mocks.isOwnedMeetingFile }))
 
 import { registerRecallIpc } from './recall-ipc'
+import { RENAME_SPEAKER_IPC } from '@shared/speaker-rename'
 
 type Handler = (event: IpcMainInvokeEvent, ...args: unknown[]) => Promise<unknown>
 
@@ -113,7 +114,8 @@ const CHANNELS = [
   IPC.recallBackfillSpeakers,
   IPC.debriefSave,
   IPC.recallDeleteAll,
-  RECALL_DELETE_ALL_IPC.status
+  RECALL_DELETE_ALL_IPC.status,
+  RENAME_SPEAKER_IPC
 ]
 
 function setup(overrides: { requireAuth?: () => boolean; response?: number } = {}) {

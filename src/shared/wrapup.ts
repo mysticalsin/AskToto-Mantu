@@ -37,7 +37,16 @@ const ENDING_CUES: RegExp[] = [
   /\bhave a (good|great|nice) (one|day|evening|weekend|week)\b/i,
   /\btalk (to you )?(soon|later|next week)\b/i,
   /\bsee you (next|then|soon|tomorrow)\b/i,
-  /\b(bye|goodbye|take care|cheers)\b[.!]?\s*$/i
+  /\b(bye|goodbye|take care|cheers)\b[.!]?\s*$/i,
+  // French. Look-arounds, not \b: it does not see accented letters.
+  /(?<!\p{L})on (?:va )?(?:s'arrête|s'arrêter|arrête|arrêter) là(?!\p{L})/iu,
+  /(?<!\p{L})(?:je dois|je vais devoir) (?:vous |te )?(?:filer|y aller|couper|raccrocher|laisser)(?!\p{L})/iu,
+  /(?<!\p{L})il faut que j'y aille(?!\p{L})/iu,
+  /(?<!\p{L})on n'a (?:plus|presque plus) (?:beaucoup )?(?:de )?temps(?!\p{L})/iu,
+  // "merci à tous d'être là" opens a meeting.
+  /(?<!\p{L})merci (?:à tous|à tout le monde)(?!\p{L})(?! d'| de | pour (?:votre|ta) présence)/iu,
+  /(?<!\p{L})merci (?:beaucoup )?pour (?:votre|ton|ce) temps(?!\p{L})/iu,
+  /(?<!\p{L})(?:bonne (?:journée|soirée|fin de journée)|bon week-?end|au revoir|à bientôt)(?!\p{L})/iu
 ]
 
 // Owned-next-step language: someone claimed an action, or a concrete gate was set. Any one of these
@@ -55,6 +64,13 @@ const OWNED_STEP_CUES: RegExp[] = [
   /\bi'?ll send (over|you|the|a)\b/i,
   /\b(calendar|invite) (invite|out|coming|on its way)\b/i,
   /\bpencil(ed)? in\b/i,
+  /(?<!\p{L})(?:je|on|nous) (?:vous |te |t'|lui |leur )?(?:envoie|enverrai|enverra|enverrons|transmets|transmet|transmettrai|partagerai|reviens vers|revient vers|reviendrai|rappelle|rappellerai|prépare|préparerai)(?!\p{L})/iu,
+  /(?<!\p{L})(?:je vais|on va|nous allons) (?:vous |te |lui |leur )?(?:envoyer|transmettre|préparer|planifier|organiser|revenir|rappeler|relancer)(?!\p{L})/iu,
+  /(?<!\p{L})je m'en (?:charge|occupe)(?!\p{L})/iu,
+  /(?<!\p{L})(?:c'est (?:décidé|validé|acté)|on (?:est|s'est mis) d'accord)(?!\p{L})/iu,
+  /(?<!\p{L})(?:on )?(?:se )?(?:cale|planifie|fixe) (?:un|une) (?:appel|réunion|rendez-vous|créneau|démo|atelier|point)(?!\p{L})/iu,
+  /(?<!\p{L})on se (?:revoit|reparle|rappelle) (?:lundi|mardi|mercredi|jeudi|vendredi|demain|la semaine prochaine|le \d)/iu,
+  /(?<!\p{L})d'ici (?:lundi|mardi|mercredi|jeudi|vendredi|demain|la semaine prochaine|la fin)(?!\p{L})/iu,
   // Named third-party ownership ("Sarah will handle the follow-up", "Marc is going to send the
   // numbers") — the cues above only recognize first-person (I/we) or second-person (you) commitments.
   // Case-SENSITIVE and deliberately conservative: a real name reads as capitalized wherever it sits in
@@ -62,6 +78,8 @@ const OWNED_STEP_CUES: RegExp[] = [
   // ("It will improve...") — the exclusion list below blocks the common ones from posing as a name.
   /\b(?!It\b|We\b|They\b|This\b|That\b|He\b|She\b|You\b|There\b|Here\b|The\b|Let\b|I\b|So\b|And\b|But\b|Ok\b|Okay\b|Well\b|Maybe\b|Also\b|Then\b|Now\b|Someone\b|Everyone\b|Something\b|Everything\b|Yes\b|No\b)[A-Z][a-z]+(?:'ll| will| is going to) (?:send|share|get|set up|schedule|book|draft|prepare|put together|circulate|follow up|circle back|intro|introduce|forward|email|ping|handle|take (?:that|this|it|the action)|own|work on|look into|reach out|call|review|update|finalize|close|sort out|deal with|get back)\b/
 ]
+
+const plain = (text: string): string => text.replace(/[‘’]/g, "'")
 
 export interface HonkVerdict {
   honk: boolean
@@ -74,14 +92,14 @@ function endingCue(lines: TranscriptLine[]): string | undefined {
   const recent = lines.slice(-ENDING_WINDOW_LINES)
   for (let i = recent.length - 1; i >= 0; i--) {
     const text = recent[i].text
-    if (ENDING_CUES.some((re) => re.test(text))) return text
+    if (ENDING_CUES.some((re) => re.test(plain(text)))) return text
   }
   return undefined
 }
 
 /** Did anyone, at any point, own a concrete next step or set a hard gate? */
 export function hasOwnedNextStep(lines: TranscriptLine[]): boolean {
-  return lines.some((l) => OWNED_STEP_CUES.some((re) => re.test(l.text)))
+  return lines.some((l) => OWNED_STEP_CUES.some((re) => re.test(plain(l.text))))
 }
 
 /**

@@ -236,7 +236,7 @@ export const PeopleView = memo(function PeopleView({ data }: Props) {
                       <Source file={c.meeting} date={c.date} quote={c.quote} said={c.text} showQuote />
                     </div>
                     <p className="mt-1.5 break-words text-xs text-white/80 [overflow-wrap:anywhere]">{c.text}</p>
-                    {c.due_hint && <div className="mt-1 text-xs text-white/60">{dueText(c.due_hint, c.date)}</div>}
+                    {c.due_hint && <div className="mt-1 text-xs text-white/60">{dueText(c.due_hint, c.date, undefined, c.text)}</div>}
                   </div>
                 ))}
                 {commitments.length === 0 && (
@@ -262,7 +262,7 @@ export const PeopleView = memo(function PeopleView({ data }: Props) {
               ))}
               {sortedStanceTrail.length === 0 && (
                 <p className="text-xs text-white/60">
-                  Nothing here yet. Only what the transcript names as theirs is listed.
+                  Nothing here yet. Only what the transcript names as theirs is listed; open a meeting to read the rest.
                 </p>
               )}
             </div>

@@ -106,6 +106,25 @@ describe('coach context wiring', () => {
     expect(ready.meetings.map((meeting) => meeting.date)).toEqual(['2026-11-10'])
   })
 
+  it('still knows who was invited before when many meetings are coming up', async () => {
+    const hit = (date: string, endMs: number, name: string) => ({
+      record: { date, endMs, attendees: [{ name, email: `${name.split(' ')[0]}@northwind.example` }] }
+    })
+    const coming = Array.from({ length: 8 }, (_, i) => hit('2026-12-01', Date.now() + (i + 1) * 3_600_000, 'Nia Cole'))
+    const ranked = [...coming, hit('2026-11-10', Date.now() - 3_600_000, 'Tom Baker')]
+    mocks.agenda.mockImplementation((...args: unknown[]) =>
+      ranked.slice(0, (args[2] as { maxResults: number }).maxResults)
+    )
+    const service = createProductionCoachContext({
+      harnessCalendar: () => [event('Northwind Example quarterly review', 'northwind.example')],
+      heldNews: () => null
+    })
+    const ready = await service.get()
+    expect(ready.kind).toBe('ready')
+    if (ready.kind === 'ready') expect(ready.people.map((person) => person.name)).toContain('Tom Baker')
+    mocks.agenda.mockReset()
+  })
+
   it('keeps the resolved account when a later calendar event is a different company', async () => {
     let events = [event('Northwind Example quarterly review', 'northwind.example')]
     const service = createProductionCoachContext({

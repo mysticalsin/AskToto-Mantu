@@ -34,13 +34,36 @@ export function speakerLines(transcript: string): SpeakerLine[] {
 export function isUser(name: string, userName: string, lines: readonly SpeakerLine[] = []): boolean {
   const who = fold(name)
   const user = fold(userName)
-  if (!who || !user || lines.some((l) => fold(l.name) === who)) return false
+  if (!who || !user) return false
+  // Another side speaker with this name, or this first name in a fuller one, may well be who is meant.
+  const namesake = (label: string): boolean => label === who || (oneWord(who) && label !== user && first(label) === who)
+  if (lines.some((l) => namesake(fold(l.name)))) return false
   return who === user || (oneWord(who) && who === first(user))
 }
 
 /** A stored entry that is the user's own: earlier versions filed the user as a contact. Hidden, never deleted. */
 export function isUsersEntry(person: { name: string; namesake?: boolean }, s: Settings): boolean {
   return !person.namesake && isUser(person.name, s.profile?.name ?? '')
+}
+
+/**
+ * The user's own stored entry as it may be read: its promises are real and stay, under no contact's name. Nothing
+ * else in it is shown. Null when it holds none.
+ */
+export function ownLedger(person: PersonEntity): (PersonEntity & { own: true }) | null {
+  if (!person.commitments.length) return null
+  return {
+    ...person,
+    own: true,
+    name: `Your own name: ${person.name}`,
+    aliases: [],
+    role: null,
+    account: null,
+    role_provenance: undefined,
+    org_provenance: undefined,
+    quotes: [],
+    stance_trail: []
+  }
 }
 
 /** A stored person to show or publish: null for a missing one and for the user's own entry. */

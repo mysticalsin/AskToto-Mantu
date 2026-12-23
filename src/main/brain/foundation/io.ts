@@ -6,12 +6,13 @@ import {
   lstat,
   mkdir,
   open,
-  readdir,
   readFile,
+  readdir,
   realpath,
   rename,
   rm,
   stat,
+  utimes,
   writeFile
 } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -25,6 +26,7 @@ import {
   VaultEscape
 } from './contain'
 import { renameWhenFree } from '../../infra/storage/durable-write'
+import { startInterval, type TimerDisposer } from '../../infra/scheduler/timers'
 
 const held = new AsyncLocalStorage<Set<string>>()
 const tails = new Map<string, Promise<void>>()
@@ -417,7 +419,26 @@ async function removeLockDir(dir: string): Promise<void> {
   await rm(dir, { recursive: true, force: true })
 }
 
-/** Cross-process brain lock. A live other pid blocks; a dead pid is reclaimed. */
+/** A holder touches its pid file while it works. Windows gives a dead process number to an unrelated program. */
+const LOCK_BEAT_MS = 30_000
+const LOCK_SILENT_MS = 10 * 60_000
+const beats = new Map<string, TimerDisposer>()
+
+function beat(root: string, dir: string): void {
+  const touch = (): void => {
+    const now = new Date()
+    void utimes(join(dir, 'pid'), now, now).catch(() => undefined)
+  }
+  beats.set(root, startInterval(touch, LOCK_BEAT_MS))
+}
+
+async function holderAlive(dir: string, pid: number): Promise<boolean> {
+  if (!pidAlive(pid)) return false
+  const info = await lstat(join(dir, 'pid')).catch(() => null)
+  return !info || Date.now() - info.mtimeMs < LOCK_SILENT_MS
+}
+
+/** Cross-process brain lock. A live holder blocks; a dead or long silent one is reclaimed. */
 export async function claimRootLock(root: string): Promise<boolean> {
   const depth = lockDepth.get(root) ?? 0
   if (depth > 0) {
@@ -436,6 +457,7 @@ export async function claimRootLock(root: string): Promise<boolean> {
   const owned = await takeLockDir(dir)
   if (!owned) return false
   lockDepth.set(root, 1)
+  beat(root, dir)
   return true
 }
 
@@ -464,7 +486,7 @@ async function reclaimableLock(dir: string, observed: number | null): Promise<bo
   const current = await lockPid(dir)
   if (observed === null) return !Number.isInteger(current) || current <= 0
   if (current !== observed) return false
-  return current === process.pid || !pidAlive(current)
+  return current === process.pid || !(await holderAlive(dir, current))
 }
 
 /**
@@ -497,7 +519,7 @@ async function replaceLockDir(dir: string, observed: number | null): Promise<boo
       return false
     }
     const moved = await lockPid(aside)
-    const liveOther = moved !== process.pid && pidAlive(moved)
+    const liveOther = moved !== process.pid && (await holderAlive(aside, moved))
     if (liveOther || !sameLockClaim(observed, moved)) {
       try {
         await rename(aside, dir)
@@ -568,7 +590,7 @@ async function takeLockDir(dir: string): Promise<boolean> {
       }
     }
     const pid = await lockPid(dir)
-    if (pid !== process.pid && pidAlive(pid)) return false
+    if (pid !== process.pid && (await holderAlive(dir, pid))) return false
     const stale = !Number.isInteger(pid) || pid <= 0
     if (stale && info && Date.now() - info.mtimeMs < 2000) return false
     return replaceLockDir(dir, stale ? null : pid)
@@ -584,6 +606,8 @@ export async function releaseRootLock(root: string): Promise<void> {
     return
   }
   lockDepth.delete(root)
+  beats.get(root)?.()
+  beats.delete(root)
   const dir = join(root, '.metis', 'root.lock')
   try {
     if ((await lockPid(dir)) !== process.pid) return

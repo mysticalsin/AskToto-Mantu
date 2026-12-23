@@ -558,6 +558,23 @@ describe('useLiveCoach model check', () => {
     expect(analyze).toHaveBeenCalledTimes(3)
   })
 
+  it('a Coach now pressed while a check runs is answered by one more check when it returns', async () => {
+    let answer: (value: unknown) => void = () => {}
+    analyze.mockReturnValueOnce(new Promise((r) => (answer = r)))
+    analyze.mockResolvedValue(OK_EMPTY)
+    const m = await start({ settings: READY, lines: [them(SAID, 2 * SECOND)] })
+    await run(2 * SECOND)
+    expect(analyze).toHaveBeenCalledTimes(1)
+    latest.nudgeNow?.()
+    await m.settle()
+    expect(analyze).toHaveBeenCalledTimes(1)
+    answer(OK_EMPTY)
+    await m.settle()
+    await run(2 * SECOND)
+    expect(analyze).toHaveBeenCalledTimes(2)
+    expect(latest.nothingNew).toBe(true)
+  })
+
   it('nudgeNow() does nothing without speech lines, when not listening, or when AI is not ready', async () => {
     analyze.mockResolvedValue(OK_EMPTY)
     const m = await start({ settings: READY, lines: [] })

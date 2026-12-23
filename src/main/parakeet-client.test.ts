@@ -770,6 +770,15 @@ describe('Parakeet utilityProcess client', () => {
     child.emit('exit', 0)
   })
 
+  it('loads the Whisper model for an empty window, ahead of the first words', async () => {
+    const files = { encoder: 'encoder.onnx', decoder: 'decoder.onnx', tokens: 'tokens.txt' }
+    const work = api.whisperSherpaTranscribe(new Float32Array(0), files, { language: 'fr' })
+    const req = await waitForRequest(child, 'warmup')
+    expect(req).toMatchObject({ files: { kind: 'whisper', ...files }, language: 'fr' })
+    child.emit('message', { type: 'result', id: req.id })
+    await expect(work).resolves.toBe('')
+  })
+
   it('shrinks idle unload to 15s on <=4 GB / <=2-core hosts and keeps 90s on >=8 GB hosts', () => {
     const GIB = 1024 ** 3
     expect(api.parakeetIdleUnloadMs(4, 4 * GIB, 'win32')).toBe(15_000)

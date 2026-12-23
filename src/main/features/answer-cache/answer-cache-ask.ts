@@ -40,7 +40,9 @@ export interface AnswerCacheContextFlags {
 function priorTurns(req: AskStart): number {
   const history = req.history ?? []
   const asked = canonicalizeGeneralPrompt(req.prompt)
-  const onlyRepeats = history.every((t) => t.role !== 'user' || canonicalizeGeneralPrompt(t.content) === asked)
+  const questions = history.filter((t) => t.role === 'user')
+  // With no question left in the history, what the answer in it was about is unknown.
+  const onlyRepeats = questions.length > 0 && questions.every((t) => canonicalizeGeneralPrompt(t.content) === asked)
   return onlyRepeats ? 0 : history.length
 }
 

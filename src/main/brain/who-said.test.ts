@@ -26,7 +26,7 @@ const TRANSCRIPT = [
 ].join('\n')
 
 const signal = (statement: string, quote: string) => ({ kind: 'neutral', statement, quote })
-const person = (name: string) => ({ name, confidence: 'EXTRACTED' })
+const person = (name: string) => ({ name, org: 'Northwind', confidence: 'EXTRACTED' })
 
 const extraction = () =>
   MeetingExtractionSchema.parse({

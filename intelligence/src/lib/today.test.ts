@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DashboardData } from '../types/data'
+import { dueText } from './dates'
 import { findTargets, newMeetings, olderPromises, openPromises, recentAccounts, todoRows } from './today'
 
 const TODAY = '2026-12-22'
@@ -52,6 +53,15 @@ const data = {
     { slug: '2026-09-01-md', file: '2026-09-01.md', title24: 'Old call', date: '2026-09-01', topics: [] }
   ]
 } as unknown as DashboardData
+
+describe('a promise a later statement disputes', () => {
+  it('keeps the words as said and gives no firm date', () => {
+    const disputed = promise('Send the plan (unconfirmed)', 'you', '2026-12-10', { due_hint: 'by Friday' })
+    const only = { ...data, deals: [deal('contoso', 'Contoso', [disputed], ['2026-12-10'])], people: [] }
+    expect(openPromises(only as unknown as DashboardData, TODAY).yours.map((row) => row.due)).toEqual([''])
+    expect(dueText('by Friday', '2026-12-10', TODAY, disputed.text)).toBe('said "by Friday"')
+  })
+})
 
 describe('Today', () => {
   it('orders one row per open deal by what can be acted on now', () => {

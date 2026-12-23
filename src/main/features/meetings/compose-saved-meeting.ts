@@ -9,6 +9,7 @@ import { buildMeetingSaveDocument } from './meeting-save-document'
 import { meetingMarksFor } from './meeting-marks-store'
 import { speechRouteFor } from './speech-route-store'
 import { renderMeetingTranscriptAsync } from './meeting-speech'
+import { titleTakenFromSpeech } from './recap-title'
 import { refuseReservedSpeechProse } from './speech-provenance'
 import { participantsFromLines } from './transcript-format'
 import { cleanTitle } from './transcript-document-format'
@@ -85,6 +86,7 @@ export async function composeSavedMeeting(
   const document = buildMeetingSaveDocument({
     meeting: m,
     title,
+    titleFromSpeech: !recapParsed?.title24 && !outlookTitle && titleTakenFromSpeech(title, m.mode, m.lines),
     mode: cleanTitle(m.mode),
     started,
     durationMin: durMin,

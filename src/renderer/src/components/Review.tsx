@@ -42,10 +42,11 @@ import {
   meetingTime
 } from './review/review-format'
 import { PassageNotFound, ReviewTranscript } from './review/ReviewTranscript'
-import { useCarefulPass } from './review/useCarefulPass'
+import { useReviewLines } from './review/useReviewLines'
 import { disregardHandler, emptyMeeting, useEmptyReason } from './review/empty-meeting'
 import { crmCopy, ReviewActionRow, ReviewExportMenu, useRecapAnnouncement } from './review/ReviewActions'
 import { ReviewHeader } from './review/ReviewHeader'
+import { SaveFailedNotice } from './review/save-failed'
 import { EmailRecapButton, EmailRecapStatus, useEmailRecap, useMailDraft } from './review/EmailRecap'
 import {
   crmPushDone,
@@ -238,7 +239,7 @@ export const Review = memo(function Review({
   coach?: ReviewCoachInput
 }): JSX.Element {
   const askToConfirm = useConfirm()
-  const { note: carefulNote, lines, better } = useCarefulPass(savedPath, liveLines) // quiet "Improving transcript..." and the better lines
+  const { note: carefulNote, lines, better } = useReviewLines(savedPath, liveLines) // quiet "Improving transcript..." and the better lines
   const [copied, flashCopied] = useFlash(1500)
   const [notesCopied, flashNotesCopied] = useFlash(1500)
   const [jsonCopied, flashJsonCopied] = useFlash(1500)
@@ -950,14 +951,11 @@ export const Review = memo(function Review({
       />
 
       {saveError && !savedPath && (
-        <div className="rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-2 text-[12px] text-[var(--color-danger)]">
-          <div>Couldn't save the transcript: {saveError}</div>
-          {(() => {
-            if (saveAttempts === undefined || maxSaveAttempts === undefined) return null
-            const status = saveStatusLine(saveAttempts, maxSaveAttempts, saveGaveUp ?? false)
-            return status ? <div className="mt-1 text-[11px] opacity-80">{status}</div> : null
-          })()}
-        </div>
+        <SaveFailedNotice
+          reason={saveError}
+          status={saveStatusLine(saveAttempts ?? 0, maxSaveAttempts ?? 0, saveGaveUp ?? false)}
+          onSave={onSave}
+        />
       )}
       {savedPath && !meetingMeta && (
         <button

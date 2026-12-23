@@ -7,9 +7,13 @@ export interface OwnPerson {
   company?: string | null
 }
 
+/** How many ranked calendar records to ask for: meetings still to come rank high and are dropped here. */
+export const INVITE_SEARCH = 60
+const INVITES_KEPT = 6
+
 /** An invite says who was asked to come, and only once the meeting is over does it belong to the past. */
 export const endedInvites = <T extends { endMs: number }>(records: readonly T[], nowMs: number): T[] =>
-  records.filter((record) => record.endMs <= nowMs)
+  records.filter((record) => record.endMs <= nowMs).slice(0, INVITES_KEPT)
 
 const words = (text: string): string[] =>
   text

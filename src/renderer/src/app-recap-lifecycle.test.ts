@@ -18,7 +18,6 @@ import { createSurfaceExit, createViewSetter, type ViewRequestListener } from '.
 import { openedMeetingStillWanted } from './lib/past-meeting'
 import { IDLE_SESSION, meetingSessionNext } from './lib/meeting-session'
 import { QUIT_DRAIN_CAP_MS, askBeforeDroppingSpeech, drainWithCap } from './lib/quit-flush'
-import { storedMeetingDurationMs } from '@shared/meeting-length'
 import { signInWallRequired } from '@shared/sso-onboarding'
 import {
   OwnedOperationGate,
@@ -29,6 +28,7 @@ import {
   retireRecapWriteKeys
 } from './lib/recap-write-coordinator'
 import { resolveReviewRecap } from './lib/review-recap'
+import { savedLengthMs } from './lib/meeting-clock'
 import { coldCallSummarySelected } from './lib/mode-summary-gate'
 import { classifiedLiveMode, savedRecapMode } from './lib/modes-used'
 
@@ -36,6 +36,7 @@ import { classifiedLiveMode, savedRecapMode } from './lib/modes-used'
 const rendererSources = (
   [
     ['./App', ts.ScriptKind.TSX],
+    ['./lib/save-failure', ts.ScriptKind.TS],
     ['./features/answer/useAskController', ts.ScriptKind.TS],
     ['./features/answer/useQuickActions', ts.ScriptKind.TS],
     ['./features/answer/AnswerContainer', ts.ScriptKind.TSX],
@@ -454,7 +455,8 @@ function lifecycleHost(save: (payload: SaveMeeting) => Promise<{ path: string }>
         return 10_000
       }
     },
-    storedMeetingDurationMs,
+    savedLengthMs,
+    meetingPauseRef: ref(null),
     MAX_SAVE_RETRIES: 0,
     TITLE_BUDGET: 50,
     IPC_INVOKE_WRAPPER: /^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/,
@@ -464,6 +466,7 @@ function lifecycleHost(save: (payload: SaveMeeting) => Promise<{ path: string }>
     meetingRunMode: () => context.mode,
     modesUsedFor: () => ['meeting'],
     savedPath: null,
+    saveError: null,
     saveAttempts: 0,
     ask: {
       answer: partial,

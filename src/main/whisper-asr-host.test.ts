@@ -205,7 +205,7 @@ describe('whisper-asr-host vocabulary initial prompt', () => {
     const model = Object.assign(
       vi.fn(async (_samples: Float32Array, opts: Record<string, unknown>) => {
         calls.push(opts)
-        return { text: 'Métis, Mantu, Azure DevOps Let us review Mantu.' }
+        return { text: 'Métis, Mantu, Azure Let us review Mantu.' }
       }),
       {
         tokenizer: {
@@ -237,7 +237,7 @@ describe('whisper-asr-host vocabulary initial prompt', () => {
     expect(out).toBe('Let us review Mantu.')
 
     const faintPcm = new Float32Array(1600).fill(0.004)
-    model.mockResolvedValueOnce({ text: 'Métis, Mantu, Azure DevOps Métis, Mantu.' })
+    model.mockResolvedValueOnce({ text: 'Métis, Mantu, Azure Métis, Mantu.' })
     const faintOut = await decodeWhisperWithVocabulary(model, faintPcm, {
       language: 'english',
       task: 'transcribe',
