@@ -61,6 +61,12 @@ vi.mock('../llm/local-models', async (importOriginal) => ({
   verifyIntegrity: verifyIntegrityMock
 }))
 
+const pinMock = vi.hoisted(() => vi.fn((_s: unknown, _cap: string, _provider: string, current: string) => current))
+vi.mock('../model-policy-client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../model-policy-client')>()),
+  resolveManagedModel: pinMock
+}))
+
 const createStreamMock = vi.hoisted(() => vi.fn())
 vi.mock('../llm', () => ({ createStream: createStreamMock }))
 
@@ -246,6 +252,21 @@ describe('brain ingest — provider-degradation paths', () => {
     expect(createStreamMock.mock.calls[0][0].providerId).toBe('codex-cli')
     // The ladder's model, never the CLI's own (possibly premium) default.
     expect(createStreamMock.mock.calls[0][0].model).toBe('gpt-6.1-terra')
+  })
+
+  it('tells the transport when a policy pinned the extraction model', async () => {
+    writeFileSync(join(meetingsFolder, 'pinned.md'), '---\ndate: 2026-02-04\n---\nAcme pricing call.', 'utf8')
+    allowProviders(['anthropic'])
+    setApiKey('anthropic', 'fake-anthropic-key')
+    createStreamMock.mockImplementation(respondJson())
+    pinMock.mockImplementation((_s, _cap, _provider, current) => current || 'synthetic-policy-model')
+    try {
+      expect(await startBackfill()).toEqual({ queued: 1 })
+      await waitForIdle()
+    } finally {
+      pinMock.mockImplementation((_s, _cap, _provider, current) => current)
+    }
+    expect(createStreamMock.mock.calls[0][0].modelPinned).toBe(true)
   })
 
   // ── MQA-018 ────────────────────────────────────────────────────────────────

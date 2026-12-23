@@ -163,3 +163,13 @@ describe('resolveModelTier', () => {
     expect(resolveModelTier('deepseek', {}, { deepseek: 'deepseek-chat' }, 'think')).toBe('deepseek-chat')
   })
 })
+
+describe('what goes up directly in auto', () => {
+  it('a short question starts on the cheapest step', () => {
+    expect(routeTier({ mode: 'answer', prompt: 'What is latency?' }, 'auto')).toBe('base')
+  })
+
+  it('the automatic recap after a meeting stays one step up', () => {
+    expect(routeTier({ mode: 'recap', prompt: '' }, 'auto')).toBe('think')
+  })
+})

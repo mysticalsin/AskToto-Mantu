@@ -75,6 +75,7 @@ function setup(
     streams?: Map<string, StreamHandle>
     failoverAvailable?: boolean
     retryCount?: number
+    pinned?: string
   } = {}
 ) {
   const send = vi.fn(),
@@ -109,6 +110,7 @@ function setup(
       })
     },
     model: 'synthetic-model',
+    resolveManagedModel: () => options.pinned ?? '',
     tier: 'base',
     attempted: [],
     retryCount: options.retryCount ?? 0,
@@ -224,6 +226,20 @@ afterEach(() => {
 })
 
 describe('actual live completion outcomes', () => {
+  it('tells the transport when a policy pinned the model, so no other model is substituted', () => {
+    expect(setup({ pinned: 'synthetic-model' }).createStream.mock.calls[0]![0].modelPinned).toBe(true)
+    expect(setup().createStream.mock.calls[0]![0].modelPinned).toBe(false)
+    const cli = setup({ provider: 'claude-cli', pinned: 'synthetic-model' })
+    expect(cli.createStream.mock.calls[0]![0].modelPinned).toBe(false)
+  })
+
+  it('records the model that really answered, not the one first asked', () => {
+    const f = setup()
+    f.handlers.onDelta('complete answer')
+    f.handlers.onDone(usage, { status: 'complete', reason: 'stop', model: 'synthetic-fallback-model' })
+    expect(f.record.mock.calls[0][1]).toMatchObject({ model: 'synthetic-fallback-model' })
+  })
+
   it('passes the outer freshness callback to the transport for provider retries', () => {
     const f = setup({ provider: 'dust' })
     expect(f.createStream).toHaveBeenCalledOnce()
@@ -411,6 +427,7 @@ function ask(over: Record<string, unknown> = {}, thinkingMode = 'auto') {
     const scope = {
       provider,
       model: route.tier === 'base' ? 'haiku' : 'sonnet',
+      resolveManagedModel: () => '',
       tier: route.tier,
       route,
       stepUp,
@@ -556,6 +573,14 @@ describe('the cheap model hands a question over', () => {
     q.finish(1)
     expect(q.calls.length).toBe(2)
     expect(q.errors().length).toBe(1)
+  })
+
+  it('a step-up answer is saved under the model that really answered', () => {
+    const q = ask()
+    q.say(0, MARKER)
+    q.say(1, 'Done.')
+    q.calls[1].opts.handlers.onDone({}, { status: 'complete', reason: 'stop', model: 'sonnet-fallback' })
+    expect(q.done.mock.calls[0][0].model).toBe('sonnet-fallback')
   })
 
   it('a second question starts cheap again, with the rule', () => {
