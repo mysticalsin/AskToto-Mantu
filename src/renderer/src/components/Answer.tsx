@@ -229,13 +229,13 @@ function AnswerBody({
           >
             {VERDICTS[verdict.key].label}
           </span>
-          <Markdown>{verdict.rest}</Markdown>
+          <Markdown streaming={streaming}>{verdict.rest}</Markdown>
         </div>
       ) : kind === 'factcheck' && streaming ? (
         // Hide the raw "VERDICT:" scaffold until the verdict word streams in and parses.
         <AgentStatus kind="working" size="inline" caption />
       ) : (
-        <Markdown>{stripHiddenRecapSections(text)}</Markdown>
+        <Markdown streaming={streaming}>{stripHiddenRecapSections(text)}</Markdown>
       )}
       {streaming && (
         <span
@@ -265,6 +265,7 @@ export const Answer = memo(function Answer({
   cached,
   savedTokens,
   awaitingFirst,
+  deeper,
   onRetry,
   onOpenSettings,
   onGoDeeper,
@@ -301,6 +302,8 @@ export const Answer = memo(function Answer({
   savedTokens?: number
   /** First output of this ask not in yet: show Thinking, never the previous answer's text. */
   awaitingFirst?: boolean
+  /** The cheap model handed this question over and the step-up model is on it. */
+  deeper?: boolean
   onRetry?: () => void
   /** Opens Settings where an error or setup prompt can be fixed. The card shows its action only when given. */
   onOpenSettings?: () => void
@@ -470,7 +473,7 @@ export const Answer = memo(function Answer({
         className="flex items-center gap-1.5 text-[11px] text-[color:var(--color-ink-3)]"
       >
         {streaming ? (
-          <AgentStatus kind="working" size="inline" caption />
+          <AgentStatus kind="working" size="inline" caption="Answering" />
         ) : stopped || partial ? (
           stopped ? (
             'Stopped. Partial answer.'
@@ -668,7 +671,7 @@ export const Answer = memo(function Answer({
       <div className={containerClass}>
         {header}
         {notice}
-        <AgentStatus kind="thinking" size="hero" />
+        <AgentStatus kind="thinking" size="hero" caption={deeper ? 'Thinking deeper' : undefined} />
       </div>
     )
   }

@@ -1,6 +1,7 @@
 import { MODE_DRAWS, resolvePreset, type OrbSize, type OrbState } from 'thinking-orbs'
+import { ORB_STATE } from './bar-pill-orb'
 import { currentDevicePixelRatio, orbBackingDpr, sizeOrbCanvas } from './orb-backing'
-import { orbClockSeconds, prefersReducedMotion } from './orb-motion'
+import { orbClockSeconds, prefersReducedMotion, restingOrbRate } from './orb-motion'
 
 /** thinking-orbs' own reduced-motion pose (its ThinkingOrb draws t = 0.6 and stops). */
 export const PACKAGE_REDUCED_POSE_T = 0.6
@@ -38,7 +39,8 @@ export function paintOrbFirstFrame(
   if (!draw) return
   const reduced = prefersReducedMotion()
   const packageStill = reduced
-  const t = packageStill ? PACKAGE_REDUCED_POSE_T : orbClockSeconds(performance.now(), speed, reduced)
+  const rate = restingOrbRate(speed, clock === 'brand' && state === ORB_STATE.idle)
+  const t = packageStill ? PACKAGE_REDUCED_POSE_T : orbClockSeconds(performance.now(), rate, reduced)
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.clearRect(0, 0, size, size)
   draw(ctx, size, t, dark, opts)

@@ -62,3 +62,15 @@ export function provisionalOnboardingSettings(): PublicSettings {
  * file:///onboarding-hero-poster.jpg and fails.
  */
 export const ONBOARDING_BOOT_POSTER_HREF = bootPosterUrl
+
+/** The setup window is replaced by the overlay within seconds of finishing; a later launch is not "first". */
+export const SETUP_REVEAL_WINDOW_MS = 60_000
+
+/** True on the overlay's first load after setup, so it starts visible instead of parked out of sight. */
+export function justFinishedSetup(
+  settings: { onboardingDone?: boolean; onboardingDoneAt?: number } | null | undefined,
+  now: number = Date.now()
+): boolean {
+  if (!settings?.onboardingDone || !settings.onboardingDoneAt) return false
+  return now - settings.onboardingDoneAt <= SETUP_REVEAL_WINDOW_MS
+}

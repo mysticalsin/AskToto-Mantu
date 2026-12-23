@@ -2,6 +2,9 @@
 
 const GIB = 1024 ** 3
 
+/** The longest a backed-off background reader waits between looks at an unchanged screen. */
+export const MAX_IDLE_INTERVAL_MS = 60_000
+
 /** Advertised RAM class. 7.6 GiB and an 8 GB (decimal) label both count as 8. */
 export function marketedRamGB(bytes: number): number {
   if (!Number.isFinite(bytes) || bytes <= 0) return 0
@@ -55,7 +58,8 @@ export function adaptiveDeviceBudget(cpuCount: number, ramGB: number): AdaptiveD
       asrThreads: 1,
       ocrCpuPausePercent: 35,
       ocrIdleIntervalMs: 20_000,
-      ocrInteractiveEdge: 1280
+      // Not lower: 11 and 12 px text on a 1920 px screen is lost at any smaller edge.
+      ocrInteractiveEdge: 1920
     }
   }
   if (cores <= 4 || ram <= 8) {
@@ -159,7 +163,7 @@ export function computeLowResourceProfile(
       chromiumRendererProcessLimit: isWin ? 2 : 3,
       // Keep GPU shader disk cache enabled on Windows so 2-core Intel UHD iGPUs never recompile shaders on every boot.
       disableGpuShaderDiskCache: false,
-      ocrHelperIdleMs: 20_000,
+      ocrHelperIdleMs: 2 * MAX_IDLE_INTERVAL_MS,
       pauseBackgroundOcrOnBattery: true
     }
   }
@@ -185,7 +189,7 @@ export function computeLowResourceProfile(
       chromiumMediaCacheBytes: isWin ? 32 * 1024 * 1024 : null,
       chromiumRendererProcessLimit: null,
       disableGpuShaderDiskCache: false,
-      ocrHelperIdleMs: isWin ? 20_000 : 120_000,
+      ocrHelperIdleMs: 2 * MAX_IDLE_INTERVAL_MS,
       pauseBackgroundOcrOnBattery: isWin
     }
   }

@@ -17,7 +17,7 @@ import { LISTEN_RIGHTS_MSG, rememberRights, runPendingStart, type RightsEntry } 
 import { createSurfaceExit, createViewSetter, type ViewRequestListener } from './lib/surface-exit'
 import { openedMeetingStillWanted } from './lib/past-meeting'
 import { IDLE_SESSION, meetingSessionNext } from './lib/meeting-session'
-import { QUIT_DRAIN_CAP_MS, drainWithCap } from './lib/quit-flush'
+import { QUIT_DRAIN_CAP_MS, askBeforeDroppingSpeech, drainWithCap } from './lib/quit-flush'
 import { storedMeetingDurationMs } from '@shared/meeting-length'
 import { signInWallRequired } from '@shared/sso-onboarding'
 import {
@@ -129,8 +129,6 @@ function namedExpression(source: ts.SourceFile, name: string): string {
 const compiledScripts = new Map<string, vm.Script>()
 
 function evaluate<T>(expression: string, context: vm.Context): T {
-  // New meeting and Resume start through the rights preflight (lib/listen-preflight.test.ts covers it); here the rights
-  // are on, so the start runs at once, which is what these lifecycle tests drive.
   context.startUnlessRightsOff ??= (_source: unknown, _notify: unknown, start: () => void) => start()
   if (!context.rightsStart) {
     const remembered = { current: null as RightsEntry | null }
@@ -138,6 +136,9 @@ function evaluate<T>(expression: string, context: vm.Context): T {
       rememberRights(remembered, entry, (m) => (context.setOperatorGateNotice as (m: string) => void)(m))
     context.rightsStart = {
       refuseTo: notifyFor,
+      sourceFor: (saved: unknown) => saved ?? 'both',
+      startSource: (saved: unknown) => saved ?? 'both',
+      spend: (source: unknown) => source,
       start: (entry: RightsEntry, source: unknown, run: () => void) =>
         (context.startUnlessRightsOff as (...a: unknown[]) => void)(source, notifyFor(entry), run),
       runPending: (handlers: Record<RightsEntry, () => void>, listening: boolean) =>
@@ -147,6 +148,12 @@ function evaluate<T>(expression: string, context: vm.Context): T {
   if (!('settings' in context)) context.settings = undefined
   context.signInWallRequired ??= signInWallRequired
   context.setOperatorGateNotice ??= () => undefined
+  // A join of the Stop drain asks before it drops waiting speech; a late yes calls the newest startListen.
+  context.askBeforeDroppingSpeech ??= askBeforeDroppingSpeech
+  context.navigationGuard ??= { request: async () => 'cancel' }
+  context.startListenRef ??= {
+    current: (...args: unknown[]) => (context.startListen as (...a: unknown[]) => void)(...args)
+  }
   let script = compiledScripts.get(expression)
   if (!script) {
     const code = ts.transpileModule(`globalThis.result = (${expression});`, {
@@ -570,7 +577,8 @@ describe('actual App live recap lifecycle', () => {
     const h = lifecycleHost(async () => ({ path: 'a.md' }))
     h.newMeeting()
     expect(h.events).toEqual(['cancel', 'persist:100', 'start:false'])
-    expect(h.startListen).toHaveBeenCalledExactlyOnceWith(false)
+    // The third argument confirms the new meeting once it has really started.
+    expect(h.startListen).toHaveBeenCalledExactlyOnceWith(false, undefined, expect.any(Function))
     await Promise.all(h.exitPromises)
     expect(h.saveTranscript).toHaveBeenCalledExactlyOnceWith({
       title: 'Synthetic meeting A speech.',
@@ -1987,7 +1995,9 @@ describe('meeting exit while the stop drain is in flight', () => {
       }),
       clear: vi.fn(() => {
         h.events.push('clear')
-      })
+      }),
+      stopWaiting: vi.fn(() => false),
+      endStopWait: vi.fn()
     }
     // Stop was clicked and armed the recap; the drain is what is still running.
     const meetingSessionRef = ref(meetingSessionNext(IDLE_SESSION, 'stop'))
@@ -2202,7 +2212,9 @@ function stopHost(settings: Record<string, unknown> = { providerReady: true, onb
     stop: vi.fn((onDrained?: (outcome: 'drained' | 'aborted' | 'revoked') => void) => {
       if (onDrained) stops.push(onDrained)
     }),
-    clear: vi.fn()
+    clear: vi.fn(),
+    stopWaiting: vi.fn(() => false),
+    endStopWait: vi.fn()
   }
   const ctx = h.context as Record<string, any>
   ctx.liveRecapTargetRef.current = null
@@ -2585,7 +2597,7 @@ describe('Review during the drain is not abandoned by another meeting', () => {
     s.resumePastMeeting()
     expect(s.listen.start).not.toHaveBeenCalled()
     expect(s.listen.stop).toHaveBeenCalledTimes(2) // the Stop, then the join of its drain
-    expect(s.ctx.setPastMeeting).toHaveBeenCalledWith(null)
+    expect(s.ctx.setPastMeeting).not.toHaveBeenCalled() // the Review stays until a meeting really starts
     expect(s.listen.clear).not.toHaveBeenCalled()
     expect(s.h.saveTranscript).not.toHaveBeenCalled()
     expect(s.ctx.meetingSessionRef.current).toMatchObject({ phase: 'stopping', recap: 'handed-off' })
@@ -2593,6 +2605,7 @@ describe('Review during the drain is not abandoned by another meeting', () => {
     s.live.push(drainTail)
     for (const onDrained of s.stops.splice(0)) onDrained('drained')
     expect(s.listen.start).toHaveBeenCalledTimes(1)
+    expect(s.ctx.setPastMeeting).toHaveBeenCalledWith(null)
     expect(s.listen.stop).toHaveBeenCalledTimes(2) // the deferred start did not wait again
     expect(s.ctx.meetingSessionRef.current.phase).toBe('live')
     expect(s.ctx.copilotHistoryRef.current[0].content).toContain('Earlier synthetic recap.')
@@ -2658,7 +2671,7 @@ describe('Review during the drain is not abandoned by another meeting', () => {
     s.newMeeting()
     expect(s.listen.start).not.toHaveBeenCalled()
     expect(s.h.saveTranscript).not.toHaveBeenCalled()
-    expect(s.h.ui.setNewMeetingToast).toHaveBeenCalledWith(true)
+    expect(s.h.ui.setNewMeetingToast).not.toHaveBeenCalled() // nothing is recording yet
     const tail: TranscriptLine = { speaker: 'you', text: 'Synthetic late tail from the drain.', t: 9 }
     s.live.push(tail)
     for (const onDrained of s.stops.splice(0)) onDrained('drained')
@@ -2667,6 +2680,33 @@ describe('Review during the drain is not abandoned by another meeting', () => {
     expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).lines).toEqual([...lines, tail])
     expect(s.h.events.indexOf('listen.start')).toBeGreaterThan(s.h.events.indexOf('persist:100'))
     expect(s.listen.start).toHaveBeenCalledTimes(1)
+    expect(s.h.ui.setNewMeetingToast).toHaveBeenCalledWith(true)
+  })
+
+  it('a yes given after the drain finished saves the drained meeting before the new one starts', async () => {
+    let answer!: (choice: 'save') => void
+    vi.stubGlobal('window', { __metisWaitingSpeechSeconds: 14 })
+    try {
+      const s = stopHost()
+      s.ctx.navigationGuard = { request: () => new Promise((resolve) => void (answer = resolve)) }
+      s.listen.stopWaiting.mockReturnValue(true)
+      s.listen.start.mockImplementation(async () => {
+        s.h.events.push('listen.start')
+      })
+      s.endReview()
+      s.newMeeting()
+      expect(s.listen.stop).toHaveBeenCalledTimes(1) // only the Stop: nothing is given up before the answer
+      s.finishDrain(drainTail)
+      answer('save')
+      await settle()
+      await Promise.all(s.h.exitPromises)
+      expect(s.listen.start).toHaveBeenCalledTimes(1)
+      expect(s.h.saveTranscript).toHaveBeenCalledTimes(1)
+      expect((s.h.saveTranscript.mock.calls[0]![0] as SaveMeeting).lines).toEqual([...lines, drainTail])
+      expect(s.h.events.indexOf('listen.start')).toBeGreaterThan(s.h.events.indexOf('persist:100'))
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('a second New meeting click during the same drain does not start two meetings', async () => {

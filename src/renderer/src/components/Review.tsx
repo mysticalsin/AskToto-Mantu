@@ -20,7 +20,7 @@ import {
   PhoneCall
 } from 'lucide-react'
 import type { TranscriptLine, MeetingSummary, McpConnection, RecapExport } from '@shared/ipc'
-import type { RecapStatus } from '@shared/recap-status'
+import { RECAP_MAX_CHARS, type RecapStatus } from '@shared/recap-status'
 import type { AnswerState } from '../state'
 import type { NavigationGuardService } from '../lib/navigation-guard'
 import { isNonSpeechLine } from '@shared/transcript-filter'
@@ -202,10 +202,10 @@ export const Review = memo(function Review({
   winsToggle?: { on: boolean; onToggle: (on: boolean) => void }
   /** Replay the recap generation after a failure (transient Dust/rate-limit blip) — without this the
    *  only recovery was "New meeting", which discards the whole saved session. */
-  onRetryRecap?: () => void
+  onRetryRecap?: (better?: TranscriptLine[]) => void
   /** Retroactively generate a recap for a past meeting that was saved/imported without one. Only
    *  rendered as a button when isPastMeeting && the recap is empty. */
-  onGenerateRecap?: () => void
+  onGenerateRecap?: (better?: TranscriptLine[]) => void
   /** Named MCP connections. Polo (kind bidstack) gates Push to CRM. Another writable
    *  connection gates Book next steps. Read-only connections are not push targets. */
   mcpConnections?: McpConnection[]
@@ -238,7 +238,7 @@ export const Review = memo(function Review({
   coach?: ReviewCoachInput
 }): JSX.Element {
   const askToConfirm = useConfirm()
-  const { note: carefulNote, lines } = useCarefulPass(savedPath, liveLines) // quiet "Improving transcript..." and the better lines
+  const { note: carefulNote, lines, better } = useCarefulPass(savedPath, liveLines) // quiet "Improving transcript..." and the better lines
   const [copied, flashCopied] = useFlash(1500)
   const [notesCopied, flashNotesCopied] = useFlash(1500)
   const [jsonCopied, flashJsonCopied] = useFlash(1500)
@@ -906,7 +906,7 @@ export const Review = memo(function Review({
       setOutlookDraftLocalError(
         outlook?.signedIn
           ? 'Outlook draft permission is not granted. Métis will not send mail. Use Open in Mail.'
-          : 'Connect Outlook in Settings → Calendar. Métis will not send mail.'
+          : 'Connect Outlook in Settings → Meetings. Métis will not send mail.'
       )
       return
     }
@@ -967,9 +967,7 @@ export const Review = memo(function Review({
           className="no-drag focus-ring flex items-center gap-2 rounded-xl border border-[var(--color-success)]/30 bg-[var(--color-success)]/10 px-3 py-2 text-left text-[12px] hover:bg-[var(--color-success)]/16"
         >
           <FolderOpen size={14} className="text-[var(--color-success)]" />
-          <span className="flex-1 text-[color:var(--color-ink-2)]">
-            Saved to your meetings folder for Dust follow-up.
-          </span>
+          <span className="flex-1 text-[color:var(--color-ink-2)]">Saved to your meetings folder.</span>
           <span className="font-medium text-[var(--color-success)]">Open</span>
         </button>
       )}
@@ -1028,7 +1026,7 @@ export const Review = memo(function Review({
       {/* Entities in this meeting (Task MI-3) — the moment-of-truth correction strip. Renders nothing
           until the meeting's extraction lands (and never when the brain is off), so it can't shift the
           layout for anyone else; dismissible; blocks no other Review interaction. */}
-      <ReviewEntityStrip file={savedPath} />
+      <ReviewEntityStrip file={savedPath} title={meetingMeta?.title} />
 
       {/* 90-SECOND DEBRIEF: live reviews only, never for a summary-only meeting (no transcript to attach it to). */}
       {savedPath && !meetingMeta && !summaryOnly && <ReviewDebrief key={savedPath} savedPath={savedPath} />}
@@ -1067,7 +1065,7 @@ export const Review = memo(function Review({
                 }
               }}
               rows={14}
-              maxLength={20000}
+              maxLength={RECAP_MAX_CHARS}
               spellCheck={false}
               aria-label="Edit meeting notes"
               className={NOTES_FIELD_CLASS}
@@ -1104,7 +1102,7 @@ export const Review = memo(function Review({
                   icon={RotateCcw}
                   onClick={() => {
                     summaryRef.current?.focus()
-                    onRetryRecap?.()
+                    onRetryRecap?.(better)
                   }}
                 >
                   Retry summary
@@ -1138,7 +1136,7 @@ export const Review = memo(function Review({
             </p>
             {onRetryRecap && (
               <div className="flex items-center gap-1.5">
-                <TextButton icon={RotateCcw} onClick={onRetryRecap}>
+                <TextButton icon={RotateCcw} onClick={() => onRetryRecap(better)}>
                   Retry summary
                 </TextButton>
               </div>
@@ -1237,7 +1235,7 @@ export const Review = memo(function Review({
         ) : (
           <>
             {isPastMeeting && !hasSummary && !recap?.error && onGenerateRecap && (
-              <Chip onClick={onGenerateRecap} variant="accent" disabled={recap?.streaming}>
+              <Chip onClick={() => onGenerateRecap(better)} variant="accent" disabled={recap?.streaming}>
                 {recap?.streaming ? <AgentStatus kind="writing" size="inline" caption /> : <Sparkles size={13} />}
                 {recap?.streaming ? null : 'Generate recap'}
               </Chip>
@@ -1261,7 +1259,7 @@ export const Review = memo(function Review({
                     if (!(await askToConfirm(REPLACE_EDITED_NOTES_CONFIRMATION))) return
                   }
                   summaryRef.current?.focus()
-                  onRetryRecap?.()
+                  onRetryRecap?.(better)
                 }}
                 disabled={recap?.streaming}
                 title="Regenerate this summary from the transcript"
@@ -1429,7 +1427,7 @@ export const Review = memo(function Review({
                 ) : (
                   <TextButton
                     onClick={() =>
-                      setOutlookDraftLocalError('Connect Outlook in Settings → Calendar. Métis will not send mail.')
+                      setOutlookDraftLocalError('Connect Outlook in Settings → Meetings. Métis will not send mail.')
                     }
                   >
                     <Mail size={11} /> Connect Outlook

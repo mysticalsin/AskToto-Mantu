@@ -323,9 +323,10 @@
     will-change: auto;
   }
   /* The recording dot is a liveness + consent signal — it must keep moving, not freeze. Opacity-only
-     pulse (no scale) respects reduced-motion while still clearly reading as "we are live". */
+     pulse (no scale) respects reduced-motion while still clearly reading as "we are live". Held steps, so it
+     costs a few frames a second over a whole meeting. */
   .rec-dot {
-    animation: asktoto-loading-pulse 1.4s ease-in-out infinite !important;
+    animation: asktoto-loading-pulse 1.4s steps(6) infinite !important;
     animation-duration: 1.4s !important;
   }
   .work-progress__value {

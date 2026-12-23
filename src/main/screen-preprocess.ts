@@ -3,24 +3,22 @@
  *
  * While the reader is enabled, a tick keeps a short in-memory ring of the latest OCR text. A screen ask is
  * answered from that text. No model is given pixels. An empty read is cached as a plain "nothing readable" line.
- *
  * Privacy and cost, enforced here:
  *  - Private View drops the cache and the ring. A capture while it is on is refused.
  *  - Change detection is the downscaled luma print, checked before any byte hash. An unchanged frame
  *    refreshes the stamp and is not read again. A held speaking score is replayed on that tick and on a tick
  *    still inside the hash gap.
- *    A hold, never longer than 30s, keeps that text fresh while now < holdUntil + TTL.
+ *    A hold, never longer than 30s, keeps that text fresh while now < holdUntil + TTL. A weak PC backs off.
  *  - A thrown read is not cached, so the next look tries the same frame again. No capture when nothing can read.
  *  - One read at a time. About once a second while the screen is changing, and a hash at least every 6s when
  *    idle. A held Teams score is still fed once a second, without a new capture. The timer pauses when the
- *    screen is locked, the display is asleep, the app is hidden, screen context is off, the front app is
- *    excluded, a private window is up, battery saver is on, or this process is busy.
+ *    screen is locked or asleep, the app is hidden, screen context is off, the front app is excluded, a private
+ *    window is up, battery saver is on, the machine is busy, or a meeting is decoded on this machine.
  *  - Failure backoff (M2-0429): a capture that keeps failing backs off and stops after 5 permission failures.
  *  - Gated: a signed-in session, the `backgroundScreenContext` setting, an on-device reader or a ready local
  *    runtime, Screen Recording already granted on macOS, and a live foreground-window signal.
  *  - A lost window signal stops the engine. A cached line is only trustworthy while focus changes can drop it.
  *  - Each entry records the monitor it describes and is dropped when the user looks at a different one.
- *
  * The tick stays on the main process and only hashes. Pixel OCR runs in the platform helper, off this thread.
  */
 import { cpus, totalmem } from 'node:os'
@@ -43,6 +41,7 @@ import {
   nextReadCadence,
   type ReaderGateSnapshot
 } from './features/screen-ocr/read-cadence'
+import { backoffHoldMs, createBusyFloor, idleWaitMs } from './features/screen-ocr/idle-backoff'
 import { formatScreenText, type ScreenReading } from './features/screen-ocr/screen-layout'
 import { noteScreenScores, screenSpeakerGate } from './features/speaker-from-screen'
 import {
@@ -113,7 +112,7 @@ export interface ScreenPreprocessDeps {
   fingerprint?: (image: string) => unknown | Promise<unknown>
   /** Lock, sleep, battery saver. Absent in tests: the reader is not paused. */
   readerGates?: () => ReaderGateSnapshot
-  /** Percent of one core. Absent in tests: 0. */
+  /** Busy share of the whole machine. Absent in tests: 0. */
   cpuSample?: () => number
   /** macOS: Screen Recording already granted. Undefined off darwin. */
   screenCaptureGranted?: () => boolean
@@ -287,6 +286,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       ? { cpuPausePercent: hwBudget.ocrCpuPausePercent, idleIntervalMs: hwBudget.ocrIdleIntervalMs }
       : null
 
+  const mayLook = createBusyFloor(now)
   const ocrAvailable = (): boolean => !!(deps.readScreen || deps.extractScreenText)
   const captureAllowed = (): boolean => !deps.screenCaptureGranted || deps.screenCaptureGranted()
   const eligible = (): boolean =>
@@ -451,8 +451,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       extraExcludedApps: deps.excludedAppIds?.()
     })
     if (isSelfMetisWindow(forWindowId)) {
-      // Clicking Métis itself focuses our overlay over the user's real app — do NOT wipe the warm
-      // cache of the underlying window on a background tick; simply defer until focus returns.
+      // Our overlay is in front: keep the cache of the app underneath and wait for focus to return.
       return 'deferred'
     }
     if (sensitive.excluded || appExcluded(forWindowId, deps.excludedAppIds?.() ?? [])) {
@@ -481,7 +480,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       screenChanging: lastChangeAt > 0 && now() - lastChangeAt < CHANGING_HOLD_MS,
       ...(adaptiveOcrOverrides ?? {})
     })
-    if (decision.paused) {
+    if (!mayLook(decision)) {
       held = true
       return
     }
@@ -492,7 +491,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     const generationNow = deps.observationGeneration?.()
     const cacheStale = cache !== null && generationNow !== undefined && cache.generation !== generationNow
     // The idle cadence can wait 8s. A change is still hashed within 6s, which is what the hold promises.
-    const hashGap = Math.min(decision.intervalMs, 6_000)
+    const hashGap = decision.paused ? 6_000 : Math.min(decision.intervalMs, 6_000)
     if (!force && !cacheStale && lastSuccessAt > 0 && now() - lastSuccessAt < hashGap) {
       replayHeldSpeakers(forWindowId)
       return 'deferred'
@@ -526,9 +525,8 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
         lastSuccessAt = now()
         return
       }
-      // Change detection is perceptual first. A capture carries the luma print made off the main thread with its
-      // encode, so a caret blink or a ticking clock is matched without hashing ~200 KB of JPEG base64 here.
-      // The exact byte hash is the fallback for a frame without a print, and is taken at most once per frame.
+      // Perceptual first: the capture's luma print matches a caret blink or a clock without hashing ~200 KB of
+      // JPEG base64 here. The exact byte hash is the fallback for a frame without a print, taken at most once.
       let exactHash: number | undefined
       const frameHash = (): number => (exactHash ??= fnv1a(shot.image))
       const entry = cache
@@ -577,7 +575,6 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
         replayHeldSpeakers(forWindowId)
         return 'unchanged'
       }
-      // The Rust reader re-recognises only the changed tiles. The whole frame is the input it diffs.
       const image = shot.ocrImage ?? shot.image
       const read = await readFrame(shot.image, image)
       if (revokedSince('ocr')) {
@@ -649,7 +646,6 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
         mode: 'ocr',
         ...(read.pictures ? { pictures: read.pictures } : {})
       })
-      // An empty read is recorded, and the tick does not count as a fresh description.
       return empty ? undefined : 'updated'
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
@@ -677,9 +673,8 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
 
   function handleWindowChange(info: ForegroundInfo): void {
     currentWindowId = info.windowId
-    // Clicking the Métis bar/overlay focuses Métis itself on top of the app the user is looking at.
-    // Preserve the fresh OCR cache + ring of that underlying window so pressing Capture Screen or
-    // Summarize Screen serves it in < 1 ms instead of wiping it and forcing a slow live recapture!
+    // Clicking the Métis overlay focuses Métis itself. Keep the cache of the app underneath, so a screen
+    // ask is served from it instead of forcing a slow live recapture.
     if (isSelfMetisWindow(info.windowId)) {
       if (debounceTimer) {
         clearTimeout(debounceTimer)
@@ -691,8 +686,10 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       lastNonMetisWindowId !== null && info.windowId === lastNonMetisWindowId && cache?.windowId === info.windowId
     lastNonMetisWindowId = info.windowId
     if (!returningToSameWindow) {
+      const stretched = adaptiveOcrOverrides !== null && unchangedPasses > 0
       unchangedPasses = 0
       holdUntil = 0
+      if (stretched && refreshTimer) arm() // the pending wait may be a minute: look at the base pace again
       forgetScreen()
       reader.clear()
       force = true
@@ -729,7 +726,8 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     })
     // The hash stays on the idle wait. The score tick does not, or a held ring never reaches three samples.
     if (interval === HASH_INTERVAL_MS && heldTeamsLive()) return CHANGING_INTERVAL_MS
-    return interval
+    const stretch = adaptiveOcrOverrides && interval !== CHANGING_INTERVAL_MS
+    return stretch ? idleWaitMs(interval, unchangedPasses) : interval
   }
 
   function arm(): void {
@@ -764,7 +762,8 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     const pass = await describeForWindow(wid)
     if (pass === 'unchanged') {
       unchangedPasses += 1
-      holdUntil = now() + staticScreenHoldMs(unchangedPasses)
+      const hold = staticScreenHoldMs(unchangedPasses)
+      holdUntil = now() + backoffHoldMs(hold, adaptiveOcrOverrides?.idleIntervalMs ?? Infinity, CONTEXT_TTL_MS)
     } else if (pass === 'updated') {
       unchangedPasses = 0
       holdUntil = now() + REFRESH_INTERVAL_MS
@@ -772,6 +771,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       // A failed or skipped capture must not keep serving text that is already past the 12s cache.
       // A tick that only waits out the hash gap is not a capture, so the hold stays.
       holdUntil = 0
+      unchangedPasses = 0
     }
   }
 
@@ -789,7 +789,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     reader.notePermissionRestored()
     reader.markRunning(true)
     arm()
-    // Warm the always-on OCR ring promptly after start instead of waiting 6-8s for the first idle tick.
+    // Warm the ring soon after start, not at the first idle tick.
     startupTimer = setTimeout(() => {
       startupTimer = null
       if (started && !cache) void onRefreshTick()

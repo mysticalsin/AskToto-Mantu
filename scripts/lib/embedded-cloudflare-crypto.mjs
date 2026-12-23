@@ -1,11 +1,11 @@
 // embedded-cloudflare-crypto.mjs — the ONE build-time implementation of the encrypt/decrypt used for the
-// optional installer-embedded Cloudflare proxy key (docs/CLOUDFLARE.md). Imported by:
-//   - scripts/embed-cloudflare-key.mjs        (build step: METIS_PROXY_KEY -> encrypted blob)
-//   - scripts/check-embedded-cloudflare-key.mjs (packaging gate: proves the blob is ciphertext + no plaintext leak)
-//   - scripts/check-cloudflare-key-valid.mjs   (pre-ship probe: decrypts, then asks the Worker if the key works)
-//   - the vitest suite                          (round-trip / tamper / no-plaintext against the SHIPPED decryptor)
+// build-embedded Operator enrolment blob. The name dates from the Cloudflare key it first protected, which is
+// no longer embedded. Imported by:
+//   - scripts/embed-operator-enroll-token.mjs   (build step: enrolment token -> encrypted blob)
+//   - scripts/check-embedded-operator-enroll.mjs (packaging gate: proves the blob is ciphertext + no plaintext leak)
+//   - the vitest suite                           (round-trip / tamper / no-plaintext against the SHIPPED decryptor)
 //
-// The RUNTIME decryptor lives in src/main/embedded-cloudflare-key.ts as a separate copy (it must be a
+// The RUNTIME decryptor lives in src/main/embedded-cloudflare-crypto.ts as a separate copy (it must be a
 // static-import, bytecode-safe TS module — see docs/DEVELOPMENT.md). Both copies read the SAME parameters
 // from src/main/embedded-key-material.json, and a cross-implementation round-trip test (embedded-cloudflare-
 // crypto.test.ts) encrypts here and decrypts there, so the two can never silently drift.

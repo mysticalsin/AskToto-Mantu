@@ -126,6 +126,11 @@ export const CAPTURE_DISPLAY_MISMATCH_NOTICE =
 // capture-failure copy above — the degrade is announced, never silent.
 export const SCREEN_CONTEXT_LOST_NOTICE =
   'Métis couldn’t see your screen for this answer. Answering from context only. Ask again to re-capture.'
+/** Asking again cannot help while the permission is off; this wording brings up the settings button. */
+export const screenMissedNotice = (screenRecording: string): string =>
+  screenRecording === 'granted'
+    ? SCREEN_CONTEXT_LOST_NOTICE
+    : 'Screen Recording permission is off for Métis, so this answer did not use your screen.'
 // Defensive read of an optional main-process signal: `displayMismatch` isn't declared on CaptureResult yet
 // (shared/ipc.ts), so this is typed as an optional field on a minimal shape rather than asserted directly —
 // reads as `undefined`/falsy with zero changes needed here once main starts sending it.

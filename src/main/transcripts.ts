@@ -39,7 +39,6 @@ import { atomicSavedWrite } from './infra/storage/atomic-saved-write'
 import { withMeetingMutation } from './infra/storage/meeting-mutation-lane'
 import { makeDisposableCopyReadOnly } from './infra/storage/readonly-copy'
 import { composeSavedMeeting } from './features/meetings/compose-saved-meeting'
-import { getActiveMeetingContext, getActiveMeetingSubject } from './features/speaker-attribution/active-meeting-state'
 import {
   draftFilename,
   finalizeDraftMeeting,
@@ -660,12 +659,8 @@ export function meetingDurationMin(m: { startedAt: number; durationMs?: number; 
 
 /** Write a meeting as Dust-readable markdown + frontmatter. Returns the file path. */
 export async function saveMeeting(settings: Settings, m: SaveMeeting, beforeReplace?: () => void): Promise<string> {
-  const { started, title, durMin, document } = await composeSavedMeeting(
-    settings,
-    m,
-    getActiveMeetingContext().attendees,
-    getActiveMeetingSubject()
-  )
+  // The calendar title and invitees come from this recording's own start, never from what is on now.
+  const { started, title, durMin, document } = await composeSavedMeeting(settings, m)
   const folder = ensureMeetingsFolder(settings)
   // Encrypted at rest → the filename must not leak the plaintext title either (see opaqueNamePart above).
   const namePart = settings.encryptTranscripts ? opaqueNamePart() : slug(title)

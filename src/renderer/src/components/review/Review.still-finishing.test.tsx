@@ -76,13 +76,13 @@ describe('Review with no transcript lines', () => {
     const guard = {
       request: async (input: { message: string }) => (asked.push(input.message), 'cancel')
     } as unknown as NavigationGuardService
-    const confirm = empty.confirmEmptyDisregard as unknown as (
+    const disregard = empty.confirmEmptyDisregard as unknown as (
       g: NavigationGuardService,
       lines: number,
       saved: string | null,
       why?: string
     ) => Promise<boolean>
-    await confirm(guard, 0, null, 'The speech model could not load.')
+    await disregard(guard, 0, null, 'The speech model could not load.')
     expect(asked.join(' ')).toContain('The speech model could not load.')
     expect(asked.join(' ')).not.toContain('No speech was heard')
   })

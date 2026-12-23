@@ -104,7 +104,7 @@ export function installAppQuitLifecycle(
     deps.quitTrace.requestQuit()
     deps.quitTrace.mark('BEFORE_QUIT_ENTER')
     // Asked before anything is torn down, so keeping Métis open leaves the meeting as it was.
-    if (holdQuitForWaitingSpeech(event, deps.window(), deps.meetingFlushPending(), () => app.quit())) return
+    if (holdQuitForWaitingSpeech(event, deps.window(), deps.meetingFlushPending, () => app.quit())) return
     if (!inputShutdownBegun) {
       inputShutdownBegun = true
       deps.beginInputShutdown()

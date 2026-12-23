@@ -258,11 +258,9 @@ export function aiRowStatus(
   const own = answerSourceSentence(settings)
   if (own) return { state: 'ready', detail: `Ready: ${own.charAt(0).toLowerCase()}${own.slice(1)}` }
   if (settings.providerReady) {
-    return settings.provider === 'cloudflare'
-      ? { state: 'ready', detail: 'Ready: Cloudflare AI connected' }
-      : { state: 'ready', detail: `Ready: ${PROVIDERS[settings.provider].label} configured` }
+    return { state: 'ready', detail: `Ready: ${PROVIDERS[settings.provider].label} configured` }
   }
-  return { state: 'action', detail: 'not configured yet' }
+  return { state: 'action', detail: 'Connect an AI' }
 }
 export function setupAsrBlocksContinue(
   rows: SetupRow[],
@@ -1265,7 +1263,7 @@ export function OnboardingExperience({
                           <AiConnectCard settings={settings} patch={patch} variant="onboarding" />
                           {r.state === 'action' && (
                             <p className="m-0 mt-1 text-[11px] leading-snug text-[color:var(--color-ink-3)]">
-                              Activate Métis Identity in Settings → Identity for automatic summaries and answers.
+                              Activate Métis Identity in Settings → Account for automatic summaries and answers.
                             </p>
                           )}
                         </div>

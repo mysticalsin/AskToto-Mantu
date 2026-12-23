@@ -75,7 +75,7 @@ export interface DictationHudWindow extends HudPort {
 }
 
 const LIVE_HUD_COMMANDS = new Set(['arm', 'open', 'seal', 'cancel', 'view', 'whisper', 'pasteHint', 'previewPulse'])
-const CACHED_IDLE_COMMANDS = new Set(['cues', 'presentation'])
+const CACHED_IDLE_COMMANDS = new Set(['cues', 'presentation', 'mic'])
 
 /**
  * Commands waiting for a page that has not loaded. A disarm before load drops an arm that never

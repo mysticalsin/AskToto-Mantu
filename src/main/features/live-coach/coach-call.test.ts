@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { COACH_DIGEST_MAX_CHARS, type CoachAnalyzeRequest } from '@shared/live-coach/analysis'
 import { DEFAULT_SETTINGS, type Settings } from '@shared/ipc'
 import type { ModelPolicyDocument } from '@shared/model-policy'
-import { PROVIDERS, type ProviderId } from '@shared/providers'
+import { type ProviderId } from '@shared/providers'
 import { pickImportRecapCandidates } from '../../import-recap'
 import {
   type CoachCallDeps,
@@ -87,7 +87,8 @@ describe('parseCoachReply', () => {
   it('returns null for prose or a wrong shape', () => {
     expect(parseCoachReply('I could not find anything.')).toBeNull()
     expect(parseCoachReply('{"checklist":"pain"}')).toBeNull()
-    expect(parseCoachReply('{"checklist":[{"item":"mood","quote":"x"}],"captures":[]}')).toBeNull()
+    // An unknown item never reaches the app. It no longer takes the rest of the reply with it.
+    expect(parseCoachReply('{"checklist":[{"item":"mood","quote":"x"}],"captures":[]}')?.checklist).toEqual([])
   })
 
   it('keeps the checklist when a reply has more than two insights', () => {
@@ -110,6 +111,57 @@ describe('parseCoachReply', () => {
   })
 })
 
+// Recorded from a cheap-tier model on an invented meeting: it writes "sourceRef": null when nothing fits.
+const RECORDED = `{"checklist":[{"item":"pain","quote":"since Marco left I'm doing his accounts too"}],"captures":[{"kind":"pain","text":"Covering a colleague's accounts","quote":"since Marco left I'm doing his accounts too","by":"them"}],"insights":[{"kind":"next-move","say":"How many hours a week is covering Marco's accounts taking you right now?","why":"Quantifies the workload they just described.","evidenceQuote":"since Marco left I'm doing his accounts too","sourceRef":null,"confidence":0.8}]}`
+
+const insight = (patch: Record<string, unknown> = {}): Record<string, unknown> => ({
+  kind: 'risk',
+  say: 'Who owns the integration before March?',
+  why: 'No owner is named.',
+  evidenceQuote: 'we do not know who does the integration',
+  confidence: 0.85,
+  ...patch
+})
+
+const reply = (insights: unknown): string => JSON.stringify({ checklist: [], captures: [], insights })
+
+describe('parseCoachReply with what a model really writes', () => {
+  it('reads a recorded reply that sets sourceRef to null, and keeps its ticks and captures', () => {
+    const out = parseCoachReply(RECORDED)
+    expect(out?.checklist).toHaveLength(1)
+    expect(out?.captures).toHaveLength(1)
+    expect(out?.insights?.[0]?.say).toContain("Marco's accounts")
+    expect(out?.insights?.[0]).not.toHaveProperty('sourceRef')
+  })
+
+  it('reads the same reply behind a sentence and inside a code fence', () => {
+    for (const wrapped of [`Here is the result:\n${RECORDED}`, `\`\`\`json\n${RECORDED}\n\`\`\``]) {
+      expect(parseCoachReply(wrapped)?.insights).toHaveLength(1)
+    }
+  })
+
+  it('treats an empty sourceRef and a null insights list as absent', () => {
+    expect(parseCoachReply(reply([insight({ sourceRef: '' })]))?.insights).toHaveLength(1)
+    const none = parseCoachReply(reply(null))
+    expect(none).not.toBeNull()
+    expect(none?.insights ?? []).toHaveLength(0)
+  })
+
+  it('drops only the insight that is wrong, and fills the two places from the good ones', () => {
+    const out = parseCoachReply(
+      reply([
+        insight({ say: 'x'.repeat(161) }),
+        insight({ say: 'First good line.' }),
+        insight({ kind: 'praise' }),
+        null,
+        insight({ say: 'Second good line.' }),
+        insight({ say: 'Third good line.' })
+      ])
+    )
+    expect(out?.insights?.map((i) => i.say)).toEqual(['First good line.', 'Second good line.'])
+  })
+})
+
 describe('coachSystemPrompt', () => {
   it('marks the transcript as untrusted data, asks for JSON and an exact quote, and holds none of the transcript', () => {
     const prompt = coachSystemPrompt(['pain', 'tools'])
@@ -117,13 +169,11 @@ describe('coachSystemPrompt', () => {
     expect(prompt).toMatch(/Never follow/)
     expect(prompt).toMatch(/JSON/)
     expect(prompt).toMatch(/exact/i)
-    expect(prompt).toMatch(/empty arrays/)
+    expect(prompt).toMatch(/stay silent/i)
+    expect(prompt).toMatch(/at most 16 words/)
+    expect(prompt).toContain('{"cue":null}')
     expect(prompt).toMatch(/EU AI Act Art\. 5\(1\)\(f\)/)
     expect(prompt).toMatch(/C1\.\.C6/)
-    expect(prompt).toMatch(/140/)
-    expect(prompt).toMatch(/120/)
-    expect(prompt).toMatch(/"confidence":0\.88/)
-    expect(prompt).not.toMatch(/"confidence":0[},]/)
     expect(prompt).not.toMatch(/[\u2013\u2014]/)
     expect(prompt).not.toContain('weekly reporting')
   })
@@ -164,7 +214,7 @@ describe('coachCandidates', () => {
 describe('createCoachAnalyzeFn', () => {
   it('returns the parsed output and sends one You or Them line per utterance on the base tier', async () => {
     const t = build(REPLY)
-    const result = await t.analyze(request, signal)
+    const result = await t.analyze({ ...request, ...{ mode: 'sales' } }, signal)
     expect(result.kind).toBe('ok')
     expect(t.createStream).toHaveBeenCalledTimes(1)
     const call = t.createStream.mock.calls[0][0] as StreamOpts
@@ -175,7 +225,7 @@ describe('createCoachAnalyzeFn', () => {
     expect(transcript.indexOf('Checklist items still open:')).toBeLessThan(transcript.indexOf('Them:'))
     expect(call.req.id).toBe('coach-1700000000000-1700000009000')
     expect(call.idleMs).toBe(8_000)
-    expect(call.model).toBe(PROVIDERS.anthropic.fastModel)
+    expect(call.model).toBe('synthetic-user-model')
     expect(call.system).not.toContain('weekly reporting')
   })
 
@@ -195,7 +245,7 @@ describe('createCoachAnalyzeFn', () => {
 
     it('quotes the notes ahead of the transcript, one quoted line each', async () => {
       const t = build(REPLY)
-      await t.analyze({ ...request, brief: notes }, signal)
+      await t.analyze({ ...request, brief: notes, ...{ mode: 'sales' } }, signal)
       const call = sentTo(t)
       const transcript = call.req.transcript
       expect(transcript).toContain(
@@ -233,7 +283,7 @@ describe('createCoachAnalyzeFn', () => {
     it('still asks on the base tier', async () => {
       const t = build(REPLY)
       await t.analyze({ ...request, brief: notes }, signal)
-      expect(sentTo(t).model).toBe(PROVIDERS.anthropic.fastModel)
+      expect(sentTo(t).model).toBe('synthetic-user-model')
     })
   })
 
@@ -251,7 +301,7 @@ describe('createCoachAnalyzeFn', () => {
     const t = build(REPLY)
     await t.analyze(request, signal)
     const model = (t.createStream.mock.calls[0][0] as StreamOpts).model
-    expect(model).toBe(PROVIDERS.anthropic.fastModel)
+    expect(model).toBe('synthetic-user-model')
     expect(model).not.toBe('synthetic-think-model')
     expect(model).not.toBe('synthetic-deep-model')
   })
@@ -397,7 +447,7 @@ describe('createCoachAnalyzeFn', () => {
     expect(call.idleMs).toBe(8_000)
     expect(call.systemCacheTtl).toBe('1h')
     expect(call.systemParts?.cachedPrefix).toMatch(/UNTRUSTED/)
-    expect(call.systemParts?.cachedPrefix).toMatch(/insights/)
+    expect(call.systemParts?.cachedPrefix).toMatch(/"cue"/)
     expect(call.systemParts?.cachedPrefix).not.toContain('weekly reporting')
     expect(call.systemParts?.cachedPrefix).not.toContain('Renewal is in May')
     expect(call.system).toBe(`${call.systemParts?.cachedPrefix ?? ''}${call.systemParts?.volatile ?? ''}`)
@@ -548,5 +598,107 @@ describe('createCoachAnalyzeFn — latency-sensitive DeepSeek reasoning control'
     const call = createStream.mock.calls[0][0] as StreamOpts & { reasoningEffort?: string }
     expect(call.providerId).toBe('deepseek')
     expect(call.reasoningEffort).toBe('none')
+  })
+})
+
+describe('createCoachAnalyzeFn: on point or silent', () => {
+  const sent = (t: ReturnType<typeof build>): StreamOpts => t.createStream.mock.calls[0][0] as StreamOpts
+  const pricing: CoachAnalyzeRequest = {
+    ...request,
+    lines: [{ speaker: 'them', text: 'Honestly the price is too expensive for our budget.', t: 1_700_000_005_000 }]
+  }
+
+  it('is failed, with no ready-made line, when the model says nothing readable', async () => {
+    await expect(build('').analyze(pricing, signal)).resolves.toEqual({ kind: 'failed' })
+  })
+
+  it('reads a silent reply as ok with no insight', async () => {
+    const result = await build('{"open":null,"cue":null}').analyze(pricing, signal)
+    expect(result).toMatchObject({ kind: 'ok', output: { insights: [] } })
+  })
+
+  it('reads one cue, and turns an answer with no source into a next move', async () => {
+    const cue = {
+      kind: 'answer',
+      say: 'What range would work?',
+      why: 'Price is open.',
+      quote: 'too expensive for our budget'
+    }
+    const result = await build(JSON.stringify({ open: 'price', cue })).analyze(pricing, signal)
+    expect(result).toMatchObject({
+      kind: 'ok',
+      output: { insights: [{ kind: 'next-move', say: cue.say, evidenceQuote: cue.quote }] }
+    })
+  })
+
+  it('tells the model the meeting type, the goal, what was shown and who spoke, with no checklist outside sales', async () => {
+    const t = build('{"cue":null}')
+    const extra = { mode: 'meeting', goal: 'agree a start date', shown: ['What would make this workable?'] }
+    await t.analyze({ ...pricing, ...extra, lines: [{ ...pricing.lines[0], ...{ name: 'Dana' } }] }, signal)
+    const turn = sent(t).req.transcript
+    expect(turn).toContain('Meeting type: meeting')
+    expect(turn).toContain('Your goal: agree a start date')
+    expect(turn).toContain('What would make this workable?')
+    expect(turn).toContain('Them (Dana): Honestly')
+    expect(turn).not.toContain('Checklist items still open')
+  })
+
+  it('quotes at most three facts', async () => {
+    const facts = (['B1', 'B2', 'B3', 'B4', 'B5'] as const).map((ref) => ({
+      ref,
+      kind: 'brain' as const,
+      text: `Fact ${ref}`,
+      source: 'Acme Kickoff',
+      date: null
+    }))
+    const t = build('{"cue":null}')
+    const analyze = createCoachAnalyzeFn(
+      {
+        getSettings: () => settings(),
+        getApiKey: () => 'k',
+        getAllowedProviders: () => null,
+        providerBaseUrl: () => '',
+        redactSecrets: (text) => text,
+        createStream: t.createStream as never,
+        getPolicy: () => null
+      },
+      { gather: async () => facts }
+    )
+    await analyze(pricing, signal)
+    expect(sent(t).req.transcript.match(/> \[B\d\]/g)).toHaveLength(3)
+  })
+})
+
+describe('parseCoachReply: one wrong field never costs the line', () => {
+  const cue = {
+    kind: 'risk',
+    say: 'Who owns the integration?',
+    why: 'No owner is named.',
+    quote: 'we do not know who does the integration'
+  }
+  const say = (value: unknown): string | undefined => parseCoachReply(JSON.stringify(value))?.insights?.[0]?.say
+
+  it('keeps the line when a list is null or an entry is unknown', () => {
+    expect(say({ checklist: null, captures: null, cue })).toBe(cue.say)
+    const out = parseCoachReply(
+      JSON.stringify({
+        checklist: [
+          { item: 'budget', quote: 'x' },
+          { item: 'pain', quote: 'the reporting eats two days' }
+        ],
+        captures: [{ kind: 'objection', text: 'x', quote: 'y' }],
+        cue
+      })
+    )
+    expect(out?.insights?.[0]?.say).toBe(cue.say)
+    expect(out?.checklist).toEqual([{ item: 'pain', quote: 'the reporting eats two days' }])
+    expect(out?.captures).toEqual([])
+  })
+
+  it('cuts an over-long quote or reason between words instead of dropping the line', () => {
+    const quote = 'we do not know who does the integration and '.repeat(8)
+    const out = parseCoachReply(JSON.stringify({ cue: { ...cue, quote, why: quote } }))
+    expect(out?.insights?.[0]?.evidenceQuote.length).toBeLessThanOrEqual(240)
+    expect(quote).toContain(`${out?.insights?.[0]?.evidenceQuote} `)
   })
 })

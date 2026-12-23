@@ -17,4 +17,11 @@ describe('wiki publish disclosure', () => {
     expect(disclosure.mode).toBe('plaintext')
     expect(disclosure.copy).toMatch(/plaintext/i)
   })
+
+  it.each([true, false])('names both folders and email addresses (encrypted: %s)', (encrypted) => {
+    const { copy } = wikiPublishDisclosure(encrypted)
+    expect(copy).toContain('Second-Brain')
+    expect(copy).toContain('wiki')
+    expect(copy).toContain('email addresses')
+  })
 })

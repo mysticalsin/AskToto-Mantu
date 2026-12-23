@@ -36,7 +36,7 @@ describe('fetchTeamsTranscriptForMeeting — bounded Graph chain (MQA-189)', () 
         })
       }
       if (url.includes('/transcripts')) {
-        return Promise.resolve(json({ value: [{ id: 'tr-1', createdDateTime: '2026-08-19T10:00:00Z' }] }))
+        return Promise.resolve(json({ value: [{ id: 'tr-1', createdDateTime: '2026-08-19T09:00:00Z' }] }))
       }
       if (url.includes('/onlineMeetings')) return Promise.resolve(json({ value: [{ id: 'mtg-1' }] }))
       return Promise.resolve(
@@ -49,9 +49,7 @@ describe('fetchTeamsTranscriptForMeeting — bounded Graph chain (MQA-189)', () 
     const pending = fetchTeamsTranscriptForMeeting({ startedAt, endedAt: startedAt + 30 * 60_000 })
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4))
 
-    const signals = fetchMock.mock.calls.map(
-      (c) => (c as unknown as [string, { signal?: AbortSignal }])[1].signal
-    )
+    const signals = fetchMock.mock.calls.map((c) => (c as unknown as [string, { signal?: AbortSignal }])[1].signal)
     for (const s of signals) expect(s).toBeInstanceOf(AbortSignal)
     // One deadline for the chain, not one per hop: every call carries the same signal instance.
     expect(new Set(signals).size).toBe(1)

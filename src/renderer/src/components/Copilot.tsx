@@ -290,7 +290,9 @@ export const Copilot = memo(function Copilot({
               </div>
             )}
             <div className="flex items-center gap-1.5">
-              {suggestion?.text && suggestion?.streaming && <AgentStatus kind="working" size="inline" caption />}
+              {suggestion?.text && suggestion?.streaming && (
+                <AgentStatus kind="working" size="inline" caption="Answering" />
+              )}
               {suggestion?.text && <CopilotCopyControl feedback={copyFeedback} onClick={copySuggestion} />}
             </div>
           </div>
@@ -298,7 +300,7 @@ export const Copilot = memo(function Copilot({
         {suggestion?.error ? (
           <div className="text-[13px] text-[var(--color-danger)] break-words">{suggestion.error}</div>
         ) : suggestion?.text ? (
-          <Markdown>{suggestion.text}</Markdown>
+          <Markdown streaming={suggestion.streaming}>{suggestion.text}</Markdown>
         ) : suggestion?.streaming ? (
           <AgentStatus kind="thinking" size="hero" />
         ) : (
@@ -307,8 +309,8 @@ export const Copilot = memo(function Copilot({
               'Pick an action below, or type a question.'
             ) : (
               <>
-                Press the <AudioLines size={12} className="inline-block align-middle" /> in the toolbar to start
-                listening to your call.
+                Press the <AudioLines size={12} aria-hidden="true" className="inline-block align-middle" />
+                <span className="sr-only">Start listening button</span> in the toolbar to start listening to your call.
               </>
             )}
           </div>

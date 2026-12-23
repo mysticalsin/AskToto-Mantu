@@ -38,6 +38,7 @@ export function useAppCoach(
     setContextActive(nextContextActive)
   }, [nextContextActive])
   const snapshotRef = useRef<Pick<CoachState, 'checklist' | 'captures'> | null>(null)
-  if (listen.listening) snapshotRef.current = coach.state
+  // A meeting where the coach did not run keeps none: Review then reads its commitments from the transcript.
+  if (listen.listening) snapshotRef.current = coach.state.status === 'off' ? null : coach.state
   return { coach, coachOn, snapshotRef }
 }
