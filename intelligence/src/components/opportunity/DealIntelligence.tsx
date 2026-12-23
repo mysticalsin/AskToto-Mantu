@@ -45,9 +45,9 @@ export function DealIntelligence({ deal, calls, now }: { deal: DealLike; calls: 
 
         {assessment.action && (
           <div className="mt-4 rounded-lg border border-mantu/30 bg-mantu/10 p-4">
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-mantu-light">Next best action</div>
+            <div className="text-xs font-semibold uppercase tracking-wide text-mantu-light">Next best action</div>
             <p className="mt-1 text-sm font-medium leading-snug text-white/90">{assessment.action.action}</p>
-            <p className="mt-2 text-xs leading-relaxed text-white/55">{assessment.action.rule}</p>
+            <p className="mt-2 text-xs leading-relaxed text-white/60">{assessment.action.rule}</p>
             <div className="mt-2 space-y-2">
               {assessment.action.evidence.slice(0, 2).map((e) => (
                 <EvidenceLine key={`${e.meeting}-${e.quote}`} evidence={e} />
@@ -84,7 +84,7 @@ function RiskFactors({ assessment }: { assessment: DealAssessment }) {
               <span className="text-sm text-white/85">{f.label}</span>
               <Pill tone="neutral">+{f.points}</Pill>
             </div>
-            <p className="mt-1 text-[11px] text-white/45">Why: {f.rule}</p>
+            <p className="mt-1 text-xs text-white/60">Why: {f.rule}</p>
             <div className="mt-2 space-y-2">
               {f.evidence.slice(0, 2).map((e) => (
                 <EvidenceLine key={`${e.meeting}-${e.quote}`} evidence={e} />
@@ -100,7 +100,7 @@ function RiskFactors({ assessment }: { assessment: DealAssessment }) {
 function Fact({ label, fact, attempted }: { label: string; fact: PictureFact | null; attempted: boolean }) {
   return (
     <div className="rounded-lg border border-white/5 bg-black/20 p-3">
-      <div className="text-[11px] font-semibold uppercase tracking-wide text-white/45">{label}</div>
+      <div className="text-xs font-semibold uppercase tracking-wide text-white/60">{label}</div>
       {fact ? (
         <>
           <p className="mt-1 text-sm leading-snug text-white/85">{fact.statement}</p>
@@ -109,7 +109,7 @@ function Fact({ label, fact, attempted }: { label: string; fact: PictureFact | n
           </div>
         </>
       ) : (
-        <p className="mt-1 text-xs text-white/40">{attempted ? 'Not stated in any analysed call.' : 'Not analysed (reduced on-device pass).'}</p>
+        <p className="mt-1 text-xs text-white/60">{attempted ? 'Not stated in any analysed call.' : 'Not analysed (reduced on-device pass).'}</p>
       )}
     </div>
   )
@@ -123,9 +123,9 @@ function PicturePanel({ picture }: { picture: ReturnType<typeof decisionPicture>
       <SectionTitle hint="Filled only from what was said on calls. Roles, never people: nobody is rated.">Decision process</SectionTitle>
       <div className="grid gap-3 md:grid-cols-2">
         <div className="rounded-lg border border-white/5 bg-black/20 p-3">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-white/45">Who decides, by role</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-white/60">Who decides, by role</div>
           {picture.roles.length === 0 ? (
-            <p className="mt-1 text-xs text-white/40">{picture.attempted ? 'No decision maker named in any analysed call.' : 'Not analysed (reduced on-device pass).'}</p>
+            <p className="mt-1 text-xs text-white/60">{picture.attempted ? 'No decision maker named in any analysed call.' : 'Not analysed (reduced on-device pass).'}</p>
           ) : (
             <ul className="mt-2 space-y-2">
               {[...buyers, ...others].map((r) => (
@@ -145,9 +145,9 @@ function PicturePanel({ picture }: { picture: ReturnType<typeof decisionPicture>
         <Fact label="Budget" fact={picture.budget} attempted={picture.attempted} />
         <Fact label="Timeline" fact={picture.timeline} attempted={picture.attempted} />
         <div className="rounded-lg border border-white/5 bg-black/20 p-3">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-white/45">Decision criteria</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-white/60">Decision criteria</div>
           {picture.criteria.length === 0 ? (
-            <p className="mt-1 text-xs text-white/40">{picture.attempted ? 'No criteria stated.' : 'Not analysed (reduced on-device pass).'}</p>
+            <p className="mt-1 text-xs text-white/60">{picture.attempted ? 'No criteria stated.' : 'Not analysed (reduced on-device pass).'}</p>
           ) : (
             <ul className="mt-2 space-y-2">
               {picture.criteria.map((c) => (
@@ -190,7 +190,7 @@ function Objections({ calls }: { calls: readonly CallInsight[] }) {
                       {o.response_quote && <EvidenceLine evidence={evidenceOf(c, o.response_quote)} label="You said" />}
                     </div>
                   ) : (
-                    <p className="text-xs text-white/40">Not answered on this call.</p>
+                    <p className="text-xs text-white/60">Not answered on this call.</p>
                   )}
                 </div>
               </li>
@@ -218,7 +218,7 @@ function Competitors({ calls }: { calls: readonly CallInsight[] }) {
                 <span className="text-sm font-medium text-white/85">{k.name}</span>
                 <Pill tone={k.position === 'preferred' ? 'bad' : k.position === 'incumbent' ? 'warn' : 'neutral'}>{POSITION[k.position]}</Pill>
               </div>
-              {k.context && <p className="mt-1 text-xs text-white/55">{k.context}</p>}
+              {k.context && <p className="mt-1 text-xs text-white/60">{k.context}</p>}
               <div className="mt-2">
                 <EvidenceLine evidence={evidenceOf(c, k.quote)} />
               </div>
@@ -233,7 +233,7 @@ function Competitors({ calls }: { calls: readonly CallInsight[] }) {
 function Col({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div>
-      <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-white/45">{title}</div>
+      <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-white/60">{title}</div>
       <div className="space-y-2">{children}</div>
     </div>
   )
@@ -251,7 +251,7 @@ function SignalsAndSteps({ calls }: { calls: readonly CallInsight[] }) {
       <SectionTitle>Signals and next steps</SectionTitle>
       <div className="grid gap-5 md:grid-cols-3">
         <Col title="Buying signals">
-          {buying.length === 0 && <p className="text-xs text-white/40">None recorded.</p>}
+          {buying.length === 0 && <p className="text-xs text-white/60">None recorded.</p>}
           {cut(buying).map(({ c, s }) => (
             <div key={`${c.file}-${s.quote}`}>
               <p className="text-sm text-white/80">{s.statement}</p>
@@ -260,7 +260,7 @@ function SignalsAndSteps({ calls }: { calls: readonly CallInsight[] }) {
           ))}
         </Col>
         <Col title="Risk signals">
-          {risk.length === 0 && <p className="text-xs text-white/40">None recorded.</p>}
+          {risk.length === 0 && <p className="text-xs text-white/60">None recorded.</p>}
           {cut(risk).map(({ c, s }) => (
             <div key={`${c.file}-${s.quote}`}>
               <p className="text-sm text-white/80">{s.statement}</p>
@@ -269,7 +269,7 @@ function SignalsAndSteps({ calls }: { calls: readonly CallInsight[] }) {
           ))}
         </Col>
         <Col title="Next steps">
-          {steps.length === 0 && <p className="text-xs text-white/40">None recorded.</p>}
+          {steps.length === 0 && <p className="text-xs text-white/60">None recorded.</p>}
           {(all ? steps : steps.slice(-3)).map(({ c, n }) => (
             <div key={`${c.file}-${n.quote}`}>
               <div className="flex flex-wrap items-center gap-2 text-sm text-white/80">

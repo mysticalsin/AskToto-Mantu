@@ -130,7 +130,7 @@ export const MeetingsView = memo(function MeetingsView({ data }: Props) {
         <UnreadMeetings data={data} />
         <UnreadList data={data} />
       </div>
-      <p className="mt-1 text-xs text-white/40">
+      <p className="mt-1 text-xs text-white/60">
         {withContent.length > 0
           ? `Newest first: ${meetings.length} total${density.undated > 0 ? `, ${density.undated} undated (excluded from the cadence strip below)` : ''}.`
           : `${needing.length} meeting${needing.length === 1 ? '' : 's'} waiting for a call type before entering Mantu Intelligence.`}
@@ -145,12 +145,12 @@ export const MeetingsView = memo(function MeetingsView({ data }: Props) {
 
       {withContent.length > 0 && (
       <div className="mt-6 rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-4">
-        <div className="mb-2 flex items-center justify-between text-[11px] uppercase tracking-wide text-white/40">
+        <div className="mb-2 flex items-center justify-between text-xs uppercase tracking-wide text-white/60">
           <span>Meeting cadence: last 12 weeks</span>
-          {maxCount > 0 && <span className="text-white/30">peak {maxCount}/wk</span>}
+          {maxCount > 0 && <span className="text-white/60">peak {maxCount}/wk</span>}
         </div>
         {meetings.length === 0 ? (
-          <p className="text-xs italic text-white/30">No meetings ingested yet.</p>
+          <p className="text-xs italic text-white/60">No meetings ingested yet.</p>
         ) : (
           <div className="overflow-x-auto">
             <svg viewBox="0 0 360 40" width="100%" height="40" preserveAspectRatio="none" className="min-w-[360px]">
@@ -172,7 +172,7 @@ export const MeetingsView = memo(function MeetingsView({ data }: Props) {
                 )
               })}
             </svg>
-            <div className="mt-1 flex justify-between text-[10px] text-white/25">
+            <div className="mt-1 flex justify-between text-xs text-white/60">
               <span>{shortDate(density.buckets[0].weekStartISO)}</span>
               <span>now</span>
             </div>
@@ -203,7 +203,7 @@ export const MeetingsView = memo(function MeetingsView({ data }: Props) {
       {withContent.length > 0 && (
       <div className="mt-3 space-y-2">
         {meetings.length === 0 ? (
-          <p className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-6 text-center text-sm text-white/30">
+          <p className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-6 text-center text-sm text-white/60">
             No meetings ingested yet.
           </p>
         ) : (
@@ -292,7 +292,7 @@ const MeetingRow = memo(function MeetingRow({
   const accountNodeId = accountKey ? (accountNodeByKey.get(accountKey) ?? `account:${accountKey}`) : null
   const accountIsLinkable = accountNodeId !== null && accountNodeIds.has(accountNodeId)
   const accountBadgeClass =
-    'max-w-[140px] flex-shrink-0 truncate rounded-full bg-white/5 px-2 py-0.5 text-[10px] font-medium text-white/60'
+    'max-w-[140px] flex-shrink-0 truncate rounded-full bg-white/5 px-2 py-0.5 text-xs font-medium text-white/60'
   return (
     <div
       ref={rowRef}
@@ -308,7 +308,8 @@ const MeetingRow = memo(function MeetingRow({
         style={{ background: hasSentiment ? bandColor[meeting.sentiment] : 'rgba(255,255,255,0.28)' }}
         title={hasSentiment ? bandLabel[meeting.sentiment] : 'No sentiment recorded'}
       />
-      <span className="flex-shrink-0 whitespace-nowrap text-xs text-white/40">{shortDate(meeting.date) || 'Undated'}</span>
+      {hasSentiment && <span className="sr-only">{bandLabel[meeting.sentiment]}</span>}
+      <span className="flex-shrink-0 whitespace-nowrap text-xs text-white/60">{shortDate(meeting.date) || 'Undated'}</span>
       <span className="min-w-[180px] flex-1 truncate text-sm text-white/85">{meeting.title24}</span>
       {meeting.account && accountIsLinkable && (
         <Link
@@ -328,11 +329,11 @@ const MeetingRow = memo(function MeetingRow({
       {topics.length > 0 && (
         <div className="flex flex-shrink-0 items-center gap-1">
           {shownTopics.map((t) => (
-            <span key={t} className="max-w-[100px] truncate rounded-full bg-white/[0.04] px-2 py-0.5 text-[10px] text-white/40">
+            <span key={t} className="max-w-[100px] truncate rounded-full bg-white/[0.04] px-2 py-0.5 text-xs text-white/60">
               {t}
             </span>
           ))}
-          {extraTopics > 0 && <span className="text-[10px] text-white/30">+{extraTopics}</span>}
+          {extraTopics > 0 && <span className="text-xs text-white/60">+{extraTopics}</span>}
         </div>
       )}
       <button type="button" aria-pressed={related} onClick={() => setRelated((v) => !v)} className="text-xs font-semibold text-mantu-light hover:underline">

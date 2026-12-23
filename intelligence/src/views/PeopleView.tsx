@@ -222,25 +222,25 @@ export const PeopleView = memo(function PeopleView({ data }: Props) {
             <div className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-5">
               <div className="mb-3 flex items-baseline justify-between">
                 <h3 className="text-sm font-semibold uppercase tracking-wide text-white/60">Commitments</h3>
-                <span className="text-[11px] text-white/40">
+                <span className="text-xs text-white/60">
                   {commitmentTotals.open} open · {commitmentTotals.kept} kept · {commitmentTotals.broken} broken
                 </span>
               </div>
               <div className="space-y-3">
                 {sortedCommitments.map((c, i) => (
-                  <div key={i} className="rounded-lg border border-white/5 bg-black/20 p-3" title={c.quote || undefined}>
+                  <div key={i} className="rounded-lg border border-white/5 bg-black/20 p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${commitmentStatusStyle[c.status] ?? ''}`}>
+                      <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${commitmentStatusStyle[c.status] ?? ''}`}>
                         {c.status}
                       </span>
-                      <Source file={c.meeting} date={c.date} />
+                      <Source file={c.meeting} date={c.date} quote={c.quote} showQuote />
                     </div>
                     <p className="mt-1.5 break-words text-xs text-white/80 [overflow-wrap:anywhere]">{c.text}</p>
-                    {c.due_hint && <div className="mt-1 text-[11px] text-white/40">Due {c.due_hint}</div>}
+                    {c.due_hint && <div className="mt-1 text-xs text-white/60">Due {c.due_hint}</div>}
                   </div>
                 ))}
                 {commitments.length === 0 && (
-                  <div className="text-xs text-white/30">No commitments captured for this person yet.</div>
+                  <div className="text-xs text-white/60">No commitments captured for this person yet.</div>
                 )}
               </div>
             </div>
@@ -253,7 +253,7 @@ export const PeopleView = memo(function PeopleView({ data }: Props) {
             <div className="space-y-3">
               {sortedStanceTrail.map((entry, i) => (
                 <div key={i} className="rounded-lg border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-4">
-                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${stanceStyle[entry.kind] ?? 'bg-white/10 text-white/60'}`}>
+                  <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${stanceStyle[entry.kind] ?? 'bg-white/10 text-white/60'}`}>
                     {stanceLabel(entry.kind)}
                   </span>
                   <p className="mt-2 break-words text-sm text-white/85 [overflow-wrap:anywhere]">{entry.statement}</p>
@@ -261,7 +261,7 @@ export const PeopleView = memo(function PeopleView({ data }: Props) {
                 </div>
               ))}
               {sortedStanceTrail.length === 0 && (
-                <div className="rounded-lg border border-dashed border-white/15 p-6 text-center text-xs text-white/30">
+                <div className="rounded-lg border border-dashed border-white/15 p-6 text-center text-xs text-white/60">
                   No stance trail recorded for this person yet.
                 </div>
               )}
@@ -293,7 +293,7 @@ function Row({
 }) {
   return (
     <div className="flex items-center justify-between border-b border-white/5 pb-1.5">
-      <dt className="text-white/40">{label}</dt>
+      <dt className="text-white/60">{label}</dt>
       <dd className="flex items-center gap-1.5 font-medium text-white/85" title={title}>
         {dot && <span className="h-2 w-2 rounded-full" style={{ background: dot }} />}
         {linkTo ? (

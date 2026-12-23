@@ -41,8 +41,8 @@ export function StatTile({
           value
         )}
       </div>
-      <div className="mt-1 text-xs text-white/50">{label}</div>
-      {hint && <div className="mt-0.5 text-[11px] text-white/50">{hint}</div>}
+      <div className="mt-1 text-xs text-white/60">{label}</div>
+      {hint && <div className="mt-0.5 text-xs text-white/60">{hint}</div>}
     </motion.div>
   )
 }
@@ -79,7 +79,7 @@ export function BarRow({
           style={{ background: color ?? MANTU_GRADIENT }}
         />
       </div>
-      <div className="min-w-[2.5rem] flex-shrink-0 whitespace-nowrap text-right text-xs text-white/50">
+      <div className="min-w-[2.5rem] flex-shrink-0 whitespace-nowrap text-right text-xs text-white/60">
         {valueLabel ?? value}
       </div>
     </div>
@@ -95,7 +95,7 @@ function shortWeekLabel(iso: string): string {
 /** A mini vertical bar chart of meeting counts per week (meetingsPerWeek's buckets). Fixed pixel width,
  *  meant to sit inside an `overflow-x-auto` wrapper rather than stretch/distort. */
 export function WeeklyBars({ buckets }: { buckets: { weekStartISO: string; count: number }[] }) {
-  if (buckets.length === 0) return <div className="text-xs text-white/50">No meetings recorded yet.</div>
+  if (buckets.length === 0) return <div className="text-xs text-white/60">No meetings recorded yet.</div>
 
   const max = Math.max(1, ...buckets.map((b) => b.count))
   const barW = 26
@@ -150,7 +150,7 @@ export function Sparkline({
   rolling?: { date: string; avg: number }[]
   height?: number
 }) {
-  if (series.length === 0) return <div className="text-xs text-white/50">No sentiment data yet.</div>
+  if (series.length === 0) return <div className="text-xs text-white/60">No sentiment data yet.</div>
 
   const viewW = 600
   const pad = 10

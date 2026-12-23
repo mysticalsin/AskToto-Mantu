@@ -26,18 +26,18 @@ export function InsightCard({ insight, index, onSelectDeal }: Props) {
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="rounded-full bg-mantu/20 px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-mantu-light">
+          <span className="rounded-full bg-mantu/20 px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wide text-mantu-light">
             {categoryLabel[insight.category]}
           </span>
           <span
-            className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide ${
-              isRecurring ? 'bg-emerald-500/15 text-emerald-300' : 'bg-white/5 text-white/50'
+            className={`rounded-full px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wide ${
+              isRecurring ? 'bg-emerald-500/15 text-emerald-300' : 'bg-white/5 text-white/60'
             }`}
           >
             {isRecurring ? `Recurring · n=${insight.n_observations}` : 'Single-deal observation'}
           </span>
         </div>
-        <div className="flex items-center gap-1 text-[11px] text-white/50" title="grounding">
+        <div className="flex items-center gap-1 text-xs text-white/60" title="grounding">
           <span
             className="h-2 w-2 rounded-full"
             style={{ background: groundingColor[insight.grounding] }}
@@ -50,7 +50,7 @@ export function InsightCard({ insight, index, onSelectDeal }: Props) {
 
       {insight.why_it_matters && <p className="mt-3 text-sm leading-snug text-white/60">{insight.why_it_matters}</p>}
 
-      <div className="mt-4 flex items-center justify-between text-[11px] text-white/40">
+      <div className="mt-4 flex items-center justify-between text-xs text-white/60">
         <div className="flex items-center gap-3">
           {/* Evidence stated as what it IS — grounding tier + recurrence. Never a percentage: the
               store's own rule (brain.ts) is that no % can be calibrated from this data, and the
@@ -81,7 +81,7 @@ export function InsightCard({ insight, index, onSelectDeal }: Props) {
           >
             {insight.what_happened && <p className="text-xs text-white/60">{insight.what_happened}</p>}
             {insight.sources.map((s, i) => (
-              <div key={i} className="rounded-md bg-black/20 p-2 text-xs text-white/50">
+              <div key={i} className="rounded-md bg-black/20 p-2 text-xs text-white/60">
                 <Source file={s.file} className="mb-1" />
                 {s.quoted === false ? (
                   <div>{s.quote_or_paraphrase}</div>
@@ -96,14 +96,14 @@ export function InsightCard({ insight, index, onSelectDeal }: Props) {
                   <button
                     key={d}
                     onClick={() => onSelectDeal(d)}
-                    className="rounded-full border border-mantu/40 px-2 py-0.5 text-[11px] text-mantu-light transition-colors hover:bg-mantu/20"
+                    className="rounded-full border border-mantu/40 px-2 py-0.5 text-xs text-mantu-light transition-colors hover:bg-mantu/20"
                   >
                     {d} →
                   </button>
                 ) : (
                   <span
                     key={d}
-                    className="rounded-full border border-white/10 px-2 py-0.5 text-[11px] text-white/40"
+                    className="rounded-full border border-white/10 px-2 py-0.5 text-xs text-white/60"
                   >
                     {d}
                   </span>

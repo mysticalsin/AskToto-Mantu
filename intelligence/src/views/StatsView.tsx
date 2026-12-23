@@ -205,7 +205,7 @@ export const StatsView = memo(function StatsView({ data }: Props) {
             <CardLabel>Meetings per week (last 12 weeks)</CardLabel>
             <WeeklyBars buckets={weekly.buckets} />
             {weekly.undated > 0 && (
-              <p className="mt-2 text-[11px] text-white/50">
+              <p className="mt-2 text-xs text-white/60">
                 +{weekly.undated} meeting{weekly.undated === 1 ? '' : 's'} with no date, not shown above.
               </p>
             )}
@@ -214,7 +214,7 @@ export const StatsView = memo(function StatsView({ data }: Props) {
             <CardLabel>Sentiment trend (with rolling average)</CardLabel>
             <Sparkline series={sentiment} rolling={sentimentRolling} />
             {sentiment.length > 1 && (
-              <div className="mt-1 flex justify-between text-[10px] text-white/50">
+              <div className="mt-1 flex justify-between text-xs text-white/60">
                 <span>{shortDate(sentiment[0].date)}</span>
                 <span>{shortDate(sentiment[sentiment.length - 1].date)}</span>
               </div>
@@ -257,7 +257,7 @@ export const StatsView = memo(function StatsView({ data }: Props) {
                       ) : (
                         bar
                       )}
-                      <div className="mt-1 pl-[9.5rem] text-[11px] text-white/50">
+                      <div className="mt-1 pl-[9.5rem] text-xs text-white/60">
                         last touch {c.daysSinceLast === 0 ? 'today' : `${c.daysSinceLast}d ago`}
                         {c.count < 3 && (
                           <span className="ml-2 text-amber-300/70">
@@ -270,7 +270,7 @@ export const StatsView = memo(function StatsView({ data }: Props) {
                 })}
               </div>
               {cadence.length > 6 && (
-                <p className="mt-2 text-[11px] text-white/50">
+                <p className="mt-2 text-xs text-white/60">
                   +{cadence.length - 6} more account{cadence.length - 6 === 1 ? '' : 's'}, not shown above.
                 </p>
               )}
@@ -295,7 +295,7 @@ export const StatsView = memo(function StatsView({ data }: Props) {
         {/* This dashboard is read-only for the ledger (see src/preload/intelligence.ts) — without this
             line, Kept/Broken sit at 0 forever and read as broken tracking rather than untouched tracking. */}
         {ledger.kept + ledger.broken === 0 && ledger.open > 0 && (
-          <p className="mt-3 text-[11px] text-white/50">
+          <p className="mt-3 text-xs text-white/60">
             Promises settle from the main Métis window: open a meeting there and mark each commitment kept
             or broken. The tiles above update from that.
           </p>
@@ -319,7 +319,7 @@ export const StatsView = memo(function StatsView({ data }: Props) {
                   ))}
                 </div>
                 {aging.undated.length > 0 && (
-                  <p className="mt-2 text-[11px] text-white/50">
+                  <p className="mt-2 text-xs text-white/60">
                     +{aging.undated.length} open commitment{aging.undated.length === 1 ? '' : 's'} with no date, not
                     aged above.
                   </p>
@@ -400,7 +400,7 @@ export const StatsView = memo(function StatsView({ data }: Props) {
         </div>
       </Section>
 
-      <p className="mt-6 text-xs text-white/50">{data.meta.note}</p>
+      <p className="mt-6 text-xs text-white/60">{data.meta.note}</p>
     </div>
   )
 })
@@ -430,9 +430,9 @@ function Card({ children }: { children: React.ReactNode }) {
 }
 
 function CardLabel({ children }: { children: React.ReactNode }) {
-  return <div className="mb-3 text-xs font-medium text-white/50">{children}</div>
+  return <div className="mb-3 text-xs font-medium text-white/60">{children}</div>
 }
 
 function Empty({ text }: { text: string }) {
-  return <div className="text-xs text-white/50">{text}</div>
+  return <div className="text-xs text-white/60">{text}</div>
 }

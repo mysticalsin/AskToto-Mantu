@@ -66,7 +66,7 @@ export function CoachingView({ data }: Props) {
     <div className="mx-auto max-w-7xl px-6 py-8">
       <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mb-6">
         <h1 className="text-2xl font-semibold text-white/95">Coaching</h1>
-        <p className="mt-1 max-w-3xl text-sm text-white/50">
+        <p className="mt-1 max-w-3xl text-sm text-white/60">
           What you could have said or done differently, from your own calls. It covers only your conduct: the line you said, the
           call it came from, and a better alternative. Nobody else is scored.
         </p>
@@ -114,23 +114,23 @@ export function CoachingView({ data }: Props) {
             </div>
             <div className={`${card} mt-3 grid gap-4 md:grid-cols-3`}>
               <div>
-                <div className="text-xs text-white/50">Talk ratio</div>
+                <div className="text-xs text-white/60">Talk ratio</div>
                 <div className="mt-1 text-sm text-white/80">{windowText(model.windows.talkRatio, pct)}</div>
               </div>
               <div>
-                <div className="text-xs text-white/50">Questions per call</div>
+                <div className="text-xs text-white/60">Questions per call</div>
                 <div className="mt-1 text-sm text-white/80">{windowText(model.windows.questions, (v) => v.toFixed(1))}</div>
               </div>
               <div>
-                <div className="text-xs text-white/50">Sales calls ending with a dated next step</div>
+                <div className="text-xs text-white/60">Sales calls ending with a dated next step</div>
                 <div className="mt-1 text-sm text-white/80">
                   {nextStepRate === null ? 'No measured sales call yet' : `${model.nextStep.filter((n) => n.dated).length} of ${model.nextStep.length} (${pct(nextStepRate)})`}
                 </div>
-                <div className="mt-1 text-[11px] text-white/40">{windowText(model.windows.nextStepRate, pct)}</div>
+                <div className="mt-1 text-xs text-white/60">{windowText(model.windows.nextStepRate, pct)}</div>
               </div>
             </div>
             {model.lowData && model.callsWithMetrics > 0 && (
-              <p className="mt-2 text-[11px] text-white/40">Only {model.callsWithMetrics} measured call{model.callsWithMetrics === 1 ? '' : 's'}: read these as anecdotes, not trends.</p>
+              <p className="mt-2 text-xs text-white/60">Only {model.callsWithMetrics} measured call{model.callsWithMetrics === 1 ? '' : 's'}: read these as anecdotes, not trends.</p>
             )}
           </section>
 
@@ -143,7 +143,7 @@ export function CoachingView({ data }: Props) {
                 <button onClick={() => setTheme(ALL)} className={pill(theme === ALL)}>All themes</button>
                 {model.themes.map((t) => (
                   <button key={t.theme} onClick={() => setTheme(t.theme)} className={pill(theme === t.theme)}>
-                    {t.label} <span className="ml-1 tabular-nums text-white/40">{t.calls} call{t.calls === 1 ? '' : 's'}</span>
+                    {t.label} <span className="ml-1 tabular-nums text-white/60">{t.calls} call{t.calls === 1 ? '' : 's'}</span>
                   </button>
                 ))}
               </div>
@@ -166,7 +166,7 @@ export function CoachingView({ data }: Props) {
                 Show {Math.min(CALLS_PAGE, callsNewestFirst.length - shown)} more
               </button>
             )}
-            {theme !== ALL && <p className="mt-2 text-[11px] text-white/40">Filtered to: {THEME_LABEL[theme] ?? theme}.</p>}
+            {theme !== ALL && <p className="mt-2 text-xs text-white/60">Filtered to: {THEME_LABEL[theme] ?? theme}.</p>}
           </section>
         </>
       )}
@@ -179,7 +179,7 @@ export function CoachingView({ data }: Props) {
           </button>
           {showLegacy && (
             <>
-              <p className="mt-2 max-w-3xl text-xs leading-relaxed text-white/45">
+              <p className="mt-2 max-w-3xl text-xs leading-relaxed text-white/60">
                 These come from the main extraction, not the focused coaching pass above. They are grouped by topic keywords, so treat the topic labels as
                 a filing aid. Each links to the deal it came from.
               </p>

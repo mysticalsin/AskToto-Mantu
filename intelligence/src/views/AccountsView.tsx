@@ -231,12 +231,12 @@ export const AccountsView = memo(function AccountsView({ data }: Props) {
                       className="flex items-center justify-between rounded-lg border border-white/5 bg-black/20 px-3 py-2 text-xs transition-colors hover:border-mantu/40 hover:bg-white/5"
                     >
                       <span className="text-white/80">{p.name}</span>
-                      {p.role && <span className="truncate text-white/40">{p.role}</span>}
+                      {p.role && <span className="truncate text-white/60">{p.role}</span>}
                     </Link>
                   )
                 })}
                 {peopleHere.length === 0 && (
-                  <div className="text-xs text-white/30">No people mapped at this account yet.</div>
+                  <div className="text-xs text-white/60">No people mapped at this account yet.</div>
                 )}
               </div>
             </div>
@@ -251,11 +251,11 @@ export const AccountsView = memo(function AccountsView({ data }: Props) {
                     className="flex items-center justify-between rounded-lg border border-white/5 bg-black/20 px-3 py-2 text-xs transition-colors hover:border-mantu/40 hover:bg-white/5"
                   >
                     <span className="text-white/80">{d.display_name}</span>
-                    <span className="text-white/40">{d.stage}</span>
+                    <span className="text-white/60">{d.stage}</span>
                   </Link>
                 ))}
                 {dealsHere.length === 0 && (
-                  <div className="text-xs text-white/30">No deals tracked for this account yet.</div>
+                  <div className="text-xs text-white/60">No deals tracked for this account yet.</div>
                 )}
               </div>
             </div>
@@ -274,7 +274,7 @@ export const AccountsView = memo(function AccountsView({ data }: Props) {
                 Positive signals heard ({account.win_reasons.length})
               </h3>
               {account.win_reasons.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-white/15 p-6 text-center text-xs text-white/30">
+                <div className="rounded-lg border border-dashed border-white/15 p-6 text-center text-xs text-white/60">
                   No positive signals heard on calls for this account yet.
                 </div>
               ) : (
@@ -291,7 +291,7 @@ export const AccountsView = memo(function AccountsView({ data }: Props) {
                 Objections heard ({account.loss_reasons.length})
               </h3>
               {account.loss_reasons.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-white/15 p-6 text-center text-xs text-white/30">
+                <div className="rounded-lg border border-dashed border-white/15 p-6 text-center text-xs text-white/60">
                   No objections heard on calls for this account yet.
                 </div>
               ) : (
@@ -325,7 +325,7 @@ function Row({
 }) {
   return (
     <div className="flex items-center justify-between border-b border-white/5 pb-1.5">
-      <dt className="text-white/40">{label}</dt>
+      <dt className="text-white/60">{label}</dt>
       <dd className="flex items-center gap-1.5 font-medium text-white/85" title={title}>
         {dot && <span className="h-2 w-2 rounded-full" style={{ background: dot }} />}
         {value}
@@ -350,7 +350,7 @@ const ReasonCard = memo(function ReasonCard({
     <div className="rounded-lg border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-4">
       <div className="flex items-center gap-2">
         <span
-          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+          className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
             tone === 'win' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'
           }`}
         >
@@ -358,7 +358,7 @@ const ReasonCard = memo(function ReasonCard({
         </span>
       </div>
       <p className="mt-2 break-words text-sm text-white/85 [overflow-wrap:anywhere]">{statement}</p>
-      <div className="mt-2 rounded-md bg-black/20 p-2 text-xs text-white/50">
+      <div className="mt-2 rounded-md bg-black/20 p-2 text-xs text-white/60">
         <Source file={meeting} className="mb-1" />
         <div className="break-words italic [overflow-wrap:anywhere]">{quote ? <q>{quote}</q> : 'No exact words kept'}</div>
       </div>

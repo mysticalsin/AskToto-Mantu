@@ -349,7 +349,7 @@ export const DealView = memo(function DealView({ data }: Props) {
                   }
                 />
                 {deal.band_evidence && (
-                  <div className="border-b border-white/5 pb-1.5 text-[11px] italic text-white/40">
+                  <div className="border-b border-white/5 pb-1.5 text-xs italic text-white/60">
                     Why this band: &ldquo;{deal.band_evidence}&rdquo;
                   </div>
                 )}
@@ -371,7 +371,7 @@ export const DealView = memo(function DealView({ data }: Props) {
                       }
                     />
                     {deal.velocity.evidence && (
-                      <div className="text-[11px] text-white/40">{deal.velocity.evidence}</div>
+                      <div className="text-xs text-white/60">{deal.velocity.evidence}</div>
                     )}
                   </>
                 )}
@@ -390,7 +390,7 @@ export const DealView = memo(function DealView({ data }: Props) {
                 <h3 className="text-sm font-semibold uppercase tracking-wide text-white/60">
                   Commitments
                 </h3>
-                <span className="text-[11px] text-white/40">
+                <span className="text-xs text-white/60">
                   {commitmentTotals.open} open · {commitmentTotals.kept} kept ·{' '}
                   {commitmentTotals.broken} broken
                 </span>
@@ -403,18 +403,17 @@ export const DealView = memo(function DealView({ data }: Props) {
                     <div
                       key={i}
                       className="rounded-lg border border-white/5 bg-black/20 p-3"
-                      title={c.quote || undefined}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${commitmentStatusStyle[c.status] ?? ''}`}
+                          className={`rounded-full px-2 py-0.5 text-xs font-semibold ${commitmentStatusStyle[c.status] ?? ''}`}
                         >
                           {c.status}
                         </span>
-                        <Source file={c.meeting} date={c.date} />
+                        <Source file={c.meeting} date={c.date} quote={c.quote} showQuote />
                       </div>
                       <p className="mt-1.5 break-words text-xs text-white/80 [overflow-wrap:anywhere]">{c.text}</p>
-                      <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[11px] text-white/40">
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-white/60">
                         <span>
                           By{' '}
                           {byIsLinkable ? (
@@ -435,7 +434,7 @@ export const DealView = memo(function DealView({ data }: Props) {
                   )
                 })}
                 {commitments.length === 0 && (
-                  <div className="text-xs text-white/30">
+                  <div className="text-xs text-white/60">
                     No commitments captured on this deal yet.
                   </div>
                 )}
@@ -462,18 +461,18 @@ export const DealView = memo(function DealView({ data }: Props) {
                         {/* `=== false` on purpose: undefined means the extraction never named an
                             account, which is missing attribution, not proof of an internal call. */}
                         {cg.is_client_facing === false && (
-                          <span className="rounded-full bg-white/10 px-1.5 py-0.5 text-[9px] font-normal uppercase tracking-wide text-white/40">
+                          <span className="rounded-full bg-white/10 px-1.5 py-0.5 text-xs font-normal uppercase tracking-wide text-white/60">
                             internal
                           </span>
                         )}
                       </div>
                       <div className="text-xs text-white/60">{shortDate(cg.date)}</div>
-                      <div className="mt-0.5 text-xs text-white/50">{cg.note}</div>
+                      <div className="mt-0.5 text-xs text-white/60">{cg.note}</div>
                     </div>
                   </div>
                 ))}
                 {deal.call_grades.length === 0 && (
-                  <div className="text-xs text-white/30">No call grades recorded.</div>
+                  <div className="text-xs text-white/60">No call grades recorded.</div>
                 )}
               </div>
             </div>
@@ -500,7 +499,7 @@ export const DealView = memo(function DealView({ data }: Props) {
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <span className="rounded-full bg-mantu/20 px-2 py-0.5 text-[10px] font-semibold uppercase text-mantu-light">
+                        <span className="rounded-full bg-mantu/20 px-2 py-0.5 text-xs font-semibold uppercase text-mantu-light">
                           {categoryLabel[claim.category]}
                         </span>
                         <StanceTag stance={claim.stance} />
@@ -508,11 +507,11 @@ export const DealView = memo(function DealView({ data }: Props) {
                       <GroundingBadge g={claim.source.grounding} />
                     </div>
                     <p className="mt-2 break-words text-sm text-white/85 [overflow-wrap:anywhere]">{claim.statement}</p>
-                    <div className="mt-2 rounded-md bg-black/20 p-2 text-xs text-white/50">
+                    <div className="mt-2 rounded-md bg-black/20 p-2 text-xs text-white/60">
                       <div className="mb-1 flex items-center justify-between">
                         <Source file={claim.source.file} />
                         {claim.raised_by && (
-                          <span className="text-[10px]">
+                          <span className="text-xs">
                             Raised by{' '}
                             {raisedByIsLinkable ? (
                               <Link
@@ -540,7 +539,7 @@ export const DealView = memo(function DealView({ data }: Props) {
                 )
               })}
               {deal.claims.length === 0 && (
-                <div className="rounded-lg border border-dashed border-white/15 p-6 text-center text-xs text-white/30">
+                <div className="rounded-lg border border-dashed border-white/15 p-6 text-center text-xs text-white/60">
                   No claims extracted for this deal yet.
                 </div>
               )}
@@ -576,7 +575,7 @@ function Row({
 }) {
   return (
     <div className="flex items-center justify-between border-b border-white/5 pb-1.5">
-      <dt className="text-white/40">{label}</dt>
+      <dt className="text-white/60">{label}</dt>
       <dd className="flex items-center gap-1.5 font-medium text-white/85" title={title}>
         {dot && <span className="h-2 w-2 rounded-full" style={{ background: dot }} />}
         {linkTo ? (
@@ -599,7 +598,7 @@ function StanceTag({ stance }: { stance: string }) {
     'neutral-observation': 'bg-white/10 text-white/60',
   }
   return (
-    <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${styles[stance] ?? ''}`}>
+    <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${styles[stance] ?? ''}`}>
       {stance.replace('-', ' ')}
     </span>
   )
@@ -607,7 +606,7 @@ function StanceTag({ stance }: { stance: string }) {
 
 function GroundingBadge({ g }: { g: Grounding }) {
   return (
-    <div className="flex items-center gap-1 text-[10px] text-white/50">
+    <div className="flex items-center gap-1 text-xs text-white/60">
       <span className="h-1.5 w-1.5 rounded-full" style={{ background: groundingColor[g] }} />
       {groundingLabel[g]}
     </div>

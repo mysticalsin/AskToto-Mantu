@@ -20,14 +20,14 @@ export function Timeline({ meetings, emptyText = 'No meetings recorded yet.' }: 
   )
 
   if (sorted.length === 0) {
-    return <div className="text-xs text-white/30">{emptyText}</div>
+    return <div className="text-xs text-white/60">{emptyText}</div>
   }
 
   return (
     <div className="space-y-2">
       {sorted.map((m, i) => (
         <div key={`${m.file}-${i}`} className="flex items-center gap-3 rounded-lg border border-white/5 bg-black/20 px-3 py-2">
-          <span className="flex-shrink-0 whitespace-nowrap text-[11px] text-white/40">
+          <span className="flex-shrink-0 whitespace-nowrap text-xs text-white/60">
             {shortDate(m.date) || 'Undated'}
           </span>
           <span className="min-w-0 flex-1 truncate text-xs text-white/80">

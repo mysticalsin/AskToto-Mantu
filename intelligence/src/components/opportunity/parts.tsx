@@ -8,7 +8,7 @@ export function SectionTitle({ children, hint }: { children: ReactNode; hint?: R
   return (
     <div className="mb-3">
       <h2 className="text-sm font-semibold uppercase tracking-wide text-white/60">{children}</h2>
-      {hint && <p className="mt-1 text-xs leading-relaxed text-white/40">{hint}</p>}
+      {hint && <p className="mt-1 text-xs leading-relaxed text-white/60">{hint}</p>}
     </div>
   )
 }
@@ -26,7 +26,7 @@ export function Pill({ tone = 'neutral', children, title }: { tone?: Tone; child
   return (
     <span
       title={title}
-      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide ${TONES[tone]}`}
+      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wide ${TONES[tone]}`}
     >
       {children}
     </span>
@@ -50,7 +50,7 @@ export function EvidenceLine({ evidence, label }: { evidence: Evidence; label?: 
 
 export function EmptyNote({ children }: { children: ReactNode }) {
   return (
-    <div className="rounded-lg border border-dashed border-white/15 px-4 py-5 text-center text-xs leading-relaxed text-white/45" role="status">
+    <div className="rounded-lg border border-dashed border-white/15 px-4 py-5 text-center text-xs leading-relaxed text-white/60" role="status">
       {children}
     </div>
   )
@@ -87,7 +87,7 @@ export function CoverageNote({ calls }: { calls: readonly CallInsight[] }) {
   const notRun = calls.filter((c) => c.status === 'not_run').length
   const other = calls.length - analysed.length - notRun
   return (
-    <p className="text-xs leading-relaxed text-white/45" role="status">
+    <p className="text-xs leading-relaxed text-white/60" role="status">
       {analysed.length} of {calls.length} call{calls.length === 1 ? '' : 's'} analysed
       {lean > 0 && ` · ${lean} with the reduced on-device analysis`}
       {notRun > 0 && ` · ${notRun} indexed before the analysis existed (analysed when re-indexed)`}

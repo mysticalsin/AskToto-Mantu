@@ -34,7 +34,7 @@ export function Trend({
         {last && <div className="text-sm font-semibold tabular-nums text-white/90">{format(last.value)}</div>}
       </div>
       {points.length < 2 ? (
-        <div className="mt-2 text-[11px] text-white/40">
+        <div className="mt-2 text-xs text-white/60">
           {points.length === 0 ? 'No measured calls yet.' : 'One measured call so far; a trend needs at least two.'}
         </div>
       ) : (
@@ -56,7 +56,7 @@ export function Trend({
           ))}
         </svg>
       )}
-      {reference !== undefined && referenceLabel && <div className="mt-1 text-[10px] text-white/35">Dashed: {referenceLabel}</div>}
+      {reference !== undefined && referenceLabel && <div className="mt-1 text-xs text-white/60">Dashed: {referenceLabel}</div>}
     </div>
   )
 }

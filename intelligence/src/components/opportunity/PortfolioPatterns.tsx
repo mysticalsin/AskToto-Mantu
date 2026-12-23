@@ -17,7 +17,7 @@ export function PortfolioPatterns({ deals, calls, accounts }: { deals: readonly 
           <h2 className="text-lg font-semibold text-white/90">Win and loss patterns</h2>
           <span className="text-xs font-medium text-mantu-light">{open ? 'Hide' : 'Show'}</span>
         </button>
-        <div className="flex items-center gap-2 text-xs text-white/50">
+        <div className="flex items-center gap-2 text-xs text-white/60">
           <Pill tone="good">{p.outcomes.won} won</Pill>
           <Pill tone="bad">{p.outcomes.lost} lost</Pill>
           <Pill>{p.outcomes.open} open</Pill>
@@ -45,11 +45,11 @@ export function PortfolioPatterns({ deals, calls, accounts }: { deals: readonly 
                       <Pill>{o.deals} deal{o.deals === 1 ? '' : 's'}</Pill>
                       <Pill tone="bad">{o.dealsLost} lost</Pill>
                       <Pill tone="good">{o.dealsWon} won</Pill>
-                      <span className="text-xs tabular-nums text-white/50">{o.lossRate === null ? 'No closed deal raised it yet' : `${pct(o.lossRate)} of closed deals that raised it were lost`}</span>
+                      <span className="text-xs tabular-nums text-white/60">{o.lossRate === null ? 'No closed deal raised it yet' : `${pct(o.lossRate)} of closed deals that raised it were lost`}</span>
                     </div>
                     {o.handledInWins.length > 0 && (
                       <div className="mt-2 space-y-2">
-                        <div className="text-[11px] font-semibold uppercase tracking-wide text-emerald-300">How it was handled in a won deal</div>
+                        <div className="text-xs font-semibold uppercase tracking-wide text-emerald-300">How it was handled in a won deal</div>
                         {o.handledInWins.map((h) => (
                           <div key={h.evidence.meeting + h.response}>
                             <p className="text-xs text-white/65">{h.response}</p>
@@ -60,7 +60,7 @@ export function PortfolioPatterns({ deals, calls, accounts }: { deals: readonly 
                     )}
                     {o.raisedInLosses.length > 0 && (
                       <div className="mt-2 space-y-2">
-                        <div className="text-[11px] font-semibold uppercase tracking-wide text-rose-300">As raised in a lost deal</div>
+                        <div className="text-xs font-semibold uppercase tracking-wide text-rose-300">As raised in a lost deal</div>
                         {o.raisedInLosses.slice(0, 2).map((e) => (
                           <EvidenceLine key={e.meeting + e.quote} evidence={e} />
                         ))}
@@ -80,7 +80,7 @@ export function PortfolioPatterns({ deals, calls, accounts }: { deals: readonly 
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <caption className="sr-only">Competitor frequency and deal outcomes</caption>
-                  <thead className="text-white/45">
+                  <thead className="text-white/60">
                     <tr>
                       <th scope="col" className="py-1.5 pr-3 font-medium">Competitor</th>
                       <th scope="col" className="px-3 font-medium">Calls</th>
@@ -100,7 +100,7 @@ export function PortfolioPatterns({ deals, calls, accounts }: { deals: readonly 
                         <td className="px-3">{c.dealsWon}</td>
                         <td className="px-3">{c.dealsLost}</td>
                         <td className="px-3">{c.dealsOpen}</td>
-                        <td className="pl-3 text-white/55">{Object.entries(c.positions).map(([k, n]) => `${k} ×${n}`).join(', ')}</td>
+                        <td className="pl-3 text-white/60">{Object.entries(c.positions).map(([k, n]) => `${k} ×${n}`).join(', ')}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -122,7 +122,7 @@ export function PortfolioPatterns({ deals, calls, accounts }: { deals: readonly 
 function ReasonList({ title, tone, reasons, empty }: { title: string; tone: string; reasons: ReturnType<typeof portfolioPatterns>['winReasons']; empty: string }) {
   return (
     <div>
-      <div className={`mb-2 text-[11px] font-semibold uppercase tracking-wide ${tone}`}>{title}</div>
+      <div className={`mb-2 text-xs font-semibold uppercase tracking-wide ${tone}`}>{title}</div>
       {reasons.length === 0 ? (
         <EmptyNote>{empty}</EmptyNote>
       ) : (
@@ -130,7 +130,7 @@ function ReasonList({ title, tone, reasons, empty }: { title: string; tone: stri
           {reasons.slice(0, 6).map((r) => (
             <li key={r.account + r.statement}>
               <p className="text-sm text-white/80">
-                {r.statement} <span className="text-xs text-white/40">· {r.account}</span>
+                {r.statement} <span className="text-xs text-white/60">· {r.account}</span>
               </p>
               <EvidenceLine evidence={r.evidence} />
             </li>

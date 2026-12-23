@@ -49,12 +49,12 @@ export const DeliveryHealthPanel = memo(function DeliveryHealthPanel({
       <div className="flex flex-wrap items-center gap-2">
         <Pill tone={s.tone}>{s.label}</Pill>
         {h.deliveryCalls > 0 && (
-          <span className="text-xs text-white/45">
+          <span className="text-xs text-white/60">
             {h.analysedCalls} of {h.deliveryCalls} delivery call{h.deliveryCalls === 1 ? '' : 's'} analysed
           </span>
         )}
       </div>
-      <p className="mt-2 text-xs leading-relaxed text-white/50">Rule: {h.rule}</p>
+      <p className="mt-2 text-xs leading-relaxed text-white/60">Rule: {h.rule}</p>
       {h.status === 'no_data' && mine.length === 0 && (
         <div className="mt-3">
           <EmptyNote>No kickoff, status, steering, support or retrospective call is recorded for this account.</EmptyNote>

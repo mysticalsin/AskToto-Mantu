@@ -18,7 +18,7 @@ function ReasonGroups({ title, groups, small = false }: { title: string; groups:
   const total = groups.reduce((n, g) => n + g.reasons.length, 0)
   return (
     <div className={small ? 'mt-4' : 'mt-5'}>
-      <h3 className={`mb-2 font-semibold uppercase tracking-wide ${small ? 'text-[11px] text-white/45' : 'text-xs text-white/60'}`}>
+      <h3 className={`mb-2 font-semibold uppercase tracking-wide ${small ? 'text-xs text-white/60' : 'text-xs text-white/60'}`}>
         {title} ({total})
       </h3>
       <div className="space-y-3">
@@ -26,13 +26,13 @@ function ReasonGroups({ title, groups, small = false }: { title: string; groups:
           <div key={g.category} className="rounded-lg border border-white/5 bg-black/20 p-3">
             <div className="flex items-center justify-between text-xs">
               <span className="font-medium text-white/80">{categoryLabel(g.category)}</span>
-              <span className="text-white/45">{g.reasons.length}</span>
+              <span className="text-white/60">{g.reasons.length}</span>
             </div>
             <ul className="mt-2 space-y-2">
               {g.reasons.map((r, i) => (
                 <li key={`${r.dealName}-${i}`} className="border-l-2 border-mantu/50 pl-3">
                   <p className="break-words text-xs text-white/85 [overflow-wrap:anywhere]">{r.reason}</p>
-                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-white/40">
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-white/60">
                     <span>{r.dealName}</span>
                     <span>{shortDate(r.decidedOn)}</span>
                     {r.evidence.map((ref) => (

@@ -1,4 +1,4 @@
-import { Suspense, lazy, useMemo } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
 import { Route, Routes, useLocation } from 'react-router-dom'
 import { NavBar } from './components/NavBar'
 import { ErrorBoundary } from './components/ErrorBoundary'
@@ -33,10 +33,17 @@ function LoadingOrError({
   error: string | null
   onRetry?: () => void
 }) {
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    if (!loading) return
+    const timer = setTimeout(() => setSlow(true), 3000)
+    return () => clearTimeout(timer)
+  }, [loading])
+
   if (loading) {
     return (
-      <div className="flex h-64 items-center justify-center text-sm text-white/40">
-        Loading dashboard data…
+      <div className="flex h-64 items-center justify-center text-sm text-white/80" role="status">
+        {slow ? 'Still reading. Many meetings take longer.' : 'Reading your meetings...'}
       </div>
     )
   }
@@ -84,12 +91,20 @@ function DashboardRoutes() {
 
   return (
     <div className="min-h-screen">
+      {/* A button, not a #link: the address bar belongs to the router. */}
+      <button
+        type="button"
+        onClick={() => document.getElementById('main')?.focus()}
+        className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-md focus:bg-mantu focus:px-3 focus:py-1.5 focus:text-sm focus:text-white"
+      >
+        Skip to content
+      </button>
       <NavBar status={status} refreshStatus={refreshStatus} />
       {data?.meta.is_placeholder && <PlaceholderBanner note={data.meta.note} />}
       {/* File-mode data (no live brain bridge) always shows its age — a data.json baked months ago
           must never read as current. Live-brain mode regenerates on read, so no banner needed. */}
       {data && !data.meta.is_placeholder && !window.intelligence && (
-        <div className="border-b border-white/10 bg-white/[0.03] px-4 py-1.5 text-[11px] text-white/50" role="status">
+        <div className="border-b border-white/10 bg-white/[0.03] px-4 py-1.5 text-xs text-white/60" role="status">
           Static data file{generatedLabel ? `, as of ${generatedLabel}` : ''}. Open inside Métis for live numbers.
         </div>
       )}
@@ -97,14 +112,14 @@ function DashboardRoutes() {
           letting a dead bridge present frozen figures as current. */}
       {data && stale && showStaleBanner && (
         <div
-          className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-[11px] text-amber-200"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-xs text-amber-200"
           role="status"
         >
           <span>Showing the last successful read. The latest refresh failed: {stale}</span>
           <button
             type="button"
             onClick={reload}
-            className="rounded border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-[10px] font-medium text-amber-100 transition-colors hover:bg-amber-400/20"
+            className="rounded border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-xs font-medium text-amber-100 transition-colors hover:bg-amber-400/20"
           >
             Retry
           </button>
@@ -114,6 +129,7 @@ function DashboardRoutes() {
         <LoadingOrError loading={loading} error={error} onRetry={reload} />
       ) : (
         <SourcesContext.Provider value={sources}>
+        <main id="main" tabIndex={-1} className="outline-none">
         <ErrorBoundary key={pathname}>
           <Routes>
             <Route path="/" element={<BriefingView data={data} />} />
@@ -127,7 +143,7 @@ function DashboardRoutes() {
               element={
                 <Suspense
                   fallback={
-                    <div className="flex h-64 items-center justify-center text-sm text-white/40">
+                    <div className="flex h-64 items-center justify-center text-sm text-white/60">
                       Loading the relationship graph…
                     </div>
                   }
@@ -140,6 +156,7 @@ function DashboardRoutes() {
             <Route path="*" element={<BriefingView data={data} />} />
           </Routes>
         </ErrorBoundary>
+        </main>
         </SourcesContext.Provider>
       )}
     </div>

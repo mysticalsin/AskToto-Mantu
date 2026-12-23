@@ -15,16 +15,16 @@ export function FocusCard({ area, rank }: { area: FocusArea; rank: number }) {
       className={`${card} flex flex-col gap-3 shadow-lg shadow-black/20`}
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-semibold uppercase tracking-wide text-mantu-light">Focus {rank + 1}</span>
+        <span className="text-xs font-semibold uppercase tracking-wide text-mantu-light">Focus {rank + 1}</span>
         <Pill tone="neutral" title={`Seen in ${area.callsAffected} of ${area.callsConsidered} calls considered by this rule`}>
           {area.callsAffected} of {area.callsConsidered} calls
         </Pill>
       </div>
       <h3 className="text-base font-semibold text-white/90">{area.title}</h3>
-      <p className="text-xs leading-relaxed text-white/50">{area.why}</p>
+      <p className="text-xs leading-relaxed text-white/60">{area.why}</p>
       {area.practice && (
         <div className="rounded-lg border border-mantu/30 bg-mantu/10 p-3">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-mantu-light">Try this</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-mantu-light">Try this</div>
           <p className="mt-1 text-sm leading-snug text-white/90">{area.practice}</p>
         </div>
       )}
@@ -46,12 +46,12 @@ export function MomentCard({ moment }: { moment: MomentRow }) {
         <div className="space-y-2">
           {moment.context && <EvidenceLine evidence={{ ...moment.evidence, quote: moment.context }} label="They said" />}
           <EvidenceLine evidence={moment.evidence} label="You said" />
-          <p className="text-xs leading-relaxed text-white/55">{moment.whatHappened}</p>
+          <p className="text-xs leading-relaxed text-white/60">{moment.whatHappened}</p>
         </div>
         <div className="rounded-lg border border-emerald-400/20 bg-emerald-400/5 p-3">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-emerald-300">Could have said or done</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-emerald-300">Could have said or done</div>
           <p className="mt-1 text-sm leading-snug text-white/90">{moment.betterAlternative}</p>
-          {moment.why && <p className="mt-2 text-xs leading-relaxed text-white/50">Why: {moment.why}</p>}
+          {moment.why && <p className="mt-2 text-xs leading-relaxed text-white/60">Why: {moment.why}</p>}
         </div>
       </div>
     </div>
@@ -60,10 +60,10 @@ export function MomentCard({ moment }: { moment: MomentRow }) {
 
 export function MetricChips({ call }: { call: CallInsight }) {
   const m = call.metrics
-  if (!m) return <span className="text-[11px] text-white/35">No metrics for this call.</span>
+  if (!m) return <span className="text-xs text-white/60">No metrics for this call.</span>
   const chip = (label: string, value: string, warn = false) => (
-    <span key={label} className={`rounded-md px-2 py-1 text-[11px] tabular-nums ${warn ? 'bg-amber-400/10 text-amber-200' : 'bg-white/5 text-white/60'}`}>
-      <span className="text-white/40">{label} </span>
+    <span key={label} className={`rounded-md px-2 py-1 text-xs tabular-nums ${warn ? 'bg-amber-400/10 text-amber-200' : 'bg-white/5 text-white/60'}`}>
+      <span className="text-white/60">{label} </span>
       {value}
     </span>
   )
@@ -89,7 +89,7 @@ export function CallCard({ call, moments }: { call: CallInsight; moments: Moment
             <RunBadge call={call} />
             <Pill>{call.category === 'delivery' ? 'Delivery' : 'Sales'}{call.subtype ? ` · ${call.subtype.replace(/_/g, ' ')}` : ''}</Pill>
           </div>
-          <div className="mt-1 flex flex-wrap items-center gap-x-3 text-[11px] text-white/40">
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 text-xs text-white/60">
             <span>{shortDate(call.date)}</span>
             {call.account && <span>{call.account}</span>}
             {call.dealBid && (
