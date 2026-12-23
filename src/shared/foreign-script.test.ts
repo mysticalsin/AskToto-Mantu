@@ -21,6 +21,7 @@ describe('text in a script the meeting does not use', () => {
       'Добрый день, коллеги, начинаем встречу.'
     )
     expect(dropForeignScript('Тихо.', [])).toBe('Тихо.')
+    expect(dropForeignScript('次の会議は来週の火曜日です', english)).toBe('次の会議は来週の火曜日です')
     expect(dropForeignScript('次の会議は Teams で行います', ['よろしくお願いします', '始めましょう'])).toBe(
       '次の会議は Teams で行います'
     )
