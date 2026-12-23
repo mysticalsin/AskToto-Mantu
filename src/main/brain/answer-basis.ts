@@ -2,8 +2,12 @@
 import type { Settings } from '@shared/ipc'
 import { memoryServerClientEnabled } from '../memory-server/client'
 import { meetingsCorpusStamp, readConfidentialMeetingsMemo } from './confidential-memo'
-import { areBrainContextRecordsCurrent, areBrainContextSourcesCurrent } from './context'
-import type { BrainContextOwner, BrainContextRecordFingerprint } from './context-envelope'
+import {
+  areBrainContextRecordsCurrent,
+  areBrainContextSourcesCurrent,
+  type BrainContextRecordFingerprint
+} from './context'
+import type { BrainContextOwner } from './context-envelope'
 
 export function createAnswerProofs(settings: Settings, currentOwner: (s: Settings) => BrainContextOwner) {
   return {
@@ -26,10 +30,7 @@ export function createAnswerProofs(settings: Settings, currentOwner: (s: Setting
       if (meetings.sources.some((ref) => confidential.has(ref.source))) return false
       return (
         (await areBrainContextRecordsCurrent(settings, meetings.records)) &&
-        (await areBrainContextSourcesCurrent(
-          settings,
-          meetings.sources as Parameters<typeof areBrainContextSourcesCurrent>[1]
-        ))
+        (await areBrainContextSourcesCurrent(settings, meetings.sources))
       )
     }
   }
