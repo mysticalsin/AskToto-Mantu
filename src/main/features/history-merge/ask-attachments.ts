@@ -33,6 +33,12 @@ export function bindAskAttachmentLedger(dir: string | null): void {
   for (const ledger of ledgers.values()) ledger.hydrated = false
 }
 
+/** The open account's waiting names were erased from disk: a later note must not write them back. */
+export function forgetAskAttachments(): void {
+  ledgers.delete(localMark())
+  generation += 1
+}
+
 export function resetAskAttachments(): void {
   ledgers.clear()
   generation = 0
