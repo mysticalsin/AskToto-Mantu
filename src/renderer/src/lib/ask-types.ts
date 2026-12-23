@@ -39,6 +39,8 @@ export interface AnswerState {
   // ("Asking your Dust agent…") instead of an anonymous spinner. Follows the latest retry/failover.
   provider?: ProviderId
   tier?: 'base' | 'think' | 'deep'
+  /** The cheap model handed this question to the step-up model: the wait says so. */
+  deeper?: boolean
   /** True when the answer was computed on this device: shown as "Instant answer", never as a provider's. */
   instant?: boolean
   /** True when served from the local general-question cache at 0 LLM tokens. */

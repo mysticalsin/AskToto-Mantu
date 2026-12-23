@@ -222,7 +222,7 @@ describe('universal 72-language speaker attribution & real-name fusion', () => {
     ]
 
     // 1. Offline / post-save 6-signal resolver
-    const offline = resolveClusterDisplayNames({ turns, attendees })
+    const offline = resolveClusterDisplayNames({ turns, attendees, callMatched: true })
     expect(offline.mapping.get('Speaker 1')).toBe(attendees[0])
     expect(offline.mapping.get('Speaker 2')).toBe(attendees[1])
     expect(offline.mapping.get('Speaker 3')).toBe(attendees[2])
@@ -231,7 +231,8 @@ describe('universal 72-language speaker attribution & real-name fusion', () => {
     const live = resolveLiveSpokenAttendeeBindings(turns, attendees)
     expect(live.get('Speaker 1')).toBe(attendees[0])
     expect(live.get('Speaker 2')).toBe(attendees[1])
-    expect(live.get('Speaker 3')).toBe(attendees[2])
+    // The third person is never named aloud, so the invite alone does not name them live.
+    expect(live.get('Speaker 3')).toBeUndefined()
   })
 
   it('resolves any of the 72 languages (Thai, Swahili, Catalan, Tagalog) via universal roster vocatives', () => {
@@ -242,7 +243,7 @@ describe('universal 72-language speaker attribution & real-name fusion', () => {
       { speaker: 'them' as const, name: 'Speaker 1', text: 'ได้เลยครับทุกอย่างพร้อมแล้ว', t: T0 + 3_000 },
       { speaker: 'them' as const, name: 'Speaker 2', text: 'ส่วนของฉันก็เรียบร้อยค่ะ', t: T0 + 7_000 }
     ]
-    const thaiRes = resolveClusterDisplayNames({ turns: thaiTurns, attendees: thaiAttendees })
+    const thaiRes = resolveClusterDisplayNames({ turns: thaiTurns, attendees: thaiAttendees, callMatched: true })
     expect(thaiRes.mapping.get('Speaker 1')).toBe('สมชาย ใจดี')
     expect(thaiRes.mapping.get('Speaker 2')).toBe('สุนิสา รักไทย')
 
@@ -255,7 +256,7 @@ describe('universal 72-language speaker attribution & real-name fusion', () => {
     ]
     const swLive = resolveLiveSpokenAttendeeBindings(swTurns, swAttendees)
     expect(swLive.get('Speaker 1')).toBe('Amina Hassan')
-    expect(swLive.get('Speaker 2')).toBe('Juma Bakari')
+    expect(swLive.get('Speaker 2')).toBeUndefined()
   })
 
   it('never hallucinates false names from multilingual stopwords and handles Unicode CJK/Arabic/Hindi sentence splitting', () => {

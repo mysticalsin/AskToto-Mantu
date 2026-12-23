@@ -35,6 +35,7 @@ import { listMeetings } from '../history-read'
 import { presentOpenDialogOverOverlay } from '../import-audio'
 import { detectMcpClients, installMcpClient, uninstallMcpClient } from '../features/local-mcp/mcp-client-installer'
 import { LocalMcpServer } from '../features/local-mcp/mcp-server'
+import { offerDetectedCall } from '../features/meetings/call-offer'
 import { createAutoFilingRuleStore } from '../features/meetings/meeting-auto-filer'
 import { continueMeetingFile, saveScratchpadToMeetingFile } from '../features/meetings/meeting-continuation'
 import { createMeetingDetector } from '../features/meetings/meeting-detector'
@@ -45,6 +46,7 @@ import {
   subscribeMeetingSpeechActivity,
   type LinkedCalendarWindow
 } from '../features/meetings/smart-auto-stop-controller'
+import { noteCallWindowTitles } from '../recording-invite'
 import { buildDailyDigest, type DigestDictationItem, type DigestMeetingItem } from '../features/memos/daily-digest'
 import { createVoiceMemoStore } from '../features/memos/voice-memo-store'
 import { PhoneCompanionLanServer } from '../features/phone-companion/lan-server'
@@ -241,7 +243,12 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
   const smartAutoStop = createSmartAutoStopController({
     getConfig: () => detectConfigCache,
     isListening: () => deps.isListening(),
-    probeOpenWindowTitles: deps.probeOpenWindowTitles ?? defaultProbeOpenWindowTitles,
+    // The same probe is the evidence of which meeting this recording is.
+    probeOpenWindowTitles: async () => {
+      const titles = await (deps.probeOpenWindowTitles ?? defaultProbeOpenWindowTitles)()
+      noteCallWindowTitles(titles)
+      return titles
+    },
     getForegroundTitle: deps.getForegroundTitle,
     getLinkedCalendar: deps.getLinkedCalendar ?? defaultGetLinkedCalendar,
     stopListening: (reason) => deps.stopListening?.(reason),
@@ -513,7 +520,17 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
   const detectPoll = startMeetingDetectPoll({
     isEnabled: () => detectConfigCache.autoDetectCalls,
     isListening: () => deps.isListening(),
-    poll: async () => undefined
+    poll: () =>
+      offerDetectedCall({
+        detector,
+        getConfig: () => detectConfigCache,
+        isSignedIn: deps.requireAuth,
+        isListening: () => deps.isListening(),
+        probeOpenWindowTitles: deps.probeOpenWindowTitles ?? defaultProbeOpenWindowTitles,
+        getLinkedCalendar: (now) => (deps.getLinkedCalendar ?? defaultGetLinkedCalendar)(now),
+        notify: deps.notify
+      }),
+    onError: (err) => deps.logWarn?.('[call-detect] poll failed', err instanceof Error ? err.message : String(err))
   })
 
   const smartAutoStopPoll = startSmartAutoStopPoll({

@@ -28,8 +28,8 @@ D1 Time Travel is the preferred recovery for a bad write or migration; the SQL e
 
 Secrets are set with `wrangler secret put` and never with a shell argument. Rotating `OPERATOR_INGEST_SECRET` breaks every
 seat's HMAC until each seat has the new value, and rotating `OPERATOR_PROMPT_KEY` or `OPERATOR_VAULT_KEY` makes the data
-encrypted under the old key unreadable, so the secrets table in the [operator setup](operator-setup.md#4-set-the-secrets-in-cloudflare) is read before any rotation. The embedded provider
-key has its own rotation procedure in [`docs/security/EMBEDDED-KEY-ROTATION.md`](../security/EMBEDDED-KEY-ROTATION.md).
+encrypted under the old key unreadable, so the secrets table in the [operator setup](operator-setup.md#4-set-the-secrets-in-cloudflare) is read before any rotation. The key embedded in
+older installers has its own revocation procedure in [`docs/security/EMBEDDED-KEY-ROTATION.md`](../security/EMBEDDED-KEY-ROTATION.md).
 
 ## 3. Incidents
 

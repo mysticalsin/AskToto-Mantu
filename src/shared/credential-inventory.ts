@@ -22,7 +22,7 @@
  *
  * Pure and Electron free: shared by main and the renderer's tests.
  */
-import { PROVIDER_IDS } from './providers'
+import { PROVIDER_IDS, SPEECH_TOKEN_ID } from './providers'
 
 export type CredentialId =
   | 'provider-api-key'
@@ -97,7 +97,7 @@ export interface CredentialEntry {
   readonly note: string
 }
 
-const matchProviderKey = new RegExp(`^key-(${PROVIDER_IDS.join('|')})\\.bin$`)
+const matchProviderKey = new RegExp(`^key-(${[...PROVIDER_IDS, SPEECH_TOKEN_ID].join('|')})\\.bin$`)
 
 const KEEP = 'keep' as const
 const CLEAR = 'clear' as const
@@ -106,7 +106,7 @@ const ARCHIVE = 'archive' as const
 export const CREDENTIAL_INVENTORY: readonly CredentialEntry[] = [
   {
     id: 'provider-api-key',
-    label: 'Provider API keys (including the Cloudflare Worker key and the Dust access token)',
+    label: 'Provider API keys (including the Dust access token and the cloud speech token)',
     holder: {
       kind: 'keystore-file',
       files: [{ name: 'key-<provider>.bin', match: matchProviderKey }]
@@ -127,7 +127,7 @@ export const CREDENTIAL_INVENTORY: readonly CredentialEntry[] = [
     cleanup: { signOut: KEEP, accountSwitch: CLEAR, reset: ARCHIVE },
     secretSettingsKeys: [],
     companionSettingsKeys: [],
-    note: 'STT only; not a provider id. The Cloudflare speech token is the Cloudflare provider key above.'
+    note: 'STT only; not a provider id. The Cloudflare speech token is held with the provider keys above.'
   },
   {
     id: 'msal-cache',

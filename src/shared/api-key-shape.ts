@@ -34,10 +34,10 @@ const UNIQUE: readonly UniquePrefix[] = [
 ]
 
 /** Bare `sk-` keys. Dust, DeepSeek, Mistral and legacy OpenAI keys share this shape. */
-const SHARED_SK: readonly ProviderId[] = ['openai', 'deepseek', 'mistral', 'dust', 'cloudflare', 'custom']
+const SHARED_SK: readonly ProviderId[] = ['openai', 'deepseek', 'mistral', 'dust', 'custom']
 
-/** No reliable prefix. The user picks. Cloudflare's operator secret is one of these. */
-const UNPREFIXED: readonly ProviderId[] = ['mistral', 'cloudflare', 'custom']
+/** No reliable prefix. The user picks. */
+const UNPREFIXED: readonly ProviderId[] = ['mistral', 'custom']
 
 function allowedOnly(ids: readonly ProviderId[], allowed: readonly string[] | null): ProviderId[] {
   return ids.filter((id) => PROVIDERS[id] && (!allowed || allowed.includes(id)))

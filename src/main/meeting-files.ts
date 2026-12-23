@@ -8,12 +8,14 @@
 import { unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { purgeDecryptedTemps } from './decrypted-temps'
+import { forgetCachedMeeting } from './history-cache'
 import { storageAt } from './infra/storage/meetings-storage'
 
 /** Removes one file from the meetings folder and any cleartext temp opened from it. */
 export async function removeMeetingFile(folder: string, name: string): Promise<void> {
   const path = join(folder, name)
   await unlink(path)
+  forgetCachedMeeting(path)
   await purgeDecryptedTemps(path).catch(() => undefined)
 }
 

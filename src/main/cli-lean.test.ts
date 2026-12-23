@@ -24,7 +24,8 @@ vi.mock('node:child_process', async () => {
 })
 
 import { CLI_CONFIGS, clearBinCache, cmdShimSpawn, runCliStream } from './cli'
-import { cliAskIdleMs } from './cli-lean'
+import { cliAskIdleMs, codexModelArgs, codexStepModel } from './cli-lean'
+import { resetModelMemory } from '@shared/model-ladder'
 
 let liveStream: { abort: () => void } | undefined
 afterEach(() => {
@@ -54,7 +55,7 @@ const hasPair = (args: string[], flag: string, value: string): boolean =>
   args.some((a, i) => a === flag && args[i + 1] === value)
 
 const CODEX_BASE = 'gpt-6-luna'
-const CODEX_THINK = 'gpt-5.6-terra'
+const CODEX_THINK = 'gpt-6.1-terra'
 const NEUTRAL_CWD = '/tmp/asktoto-cli-neutral'
 
 describe('claude-cli lean spawn', () => {
@@ -63,6 +64,7 @@ describe('claude-cli lean spawn', () => {
   beforeEach(() => {
     Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
     clearBinCache()
+    resetModelMemory()
     h.execFileImpl.mockReset()
     h.spawnImpl.mockReset()
     fsp.mkdtemp.mockReset()
@@ -185,6 +187,20 @@ describe('claude-cli lean spawn', () => {
   })
 })
 
+describe('codex-cli step-up needs CLI 0.159.0 or later', () => {
+  it('keeps Terra on a new CLI and uses Luna with medium effort on an old or unknown one', () => {
+    for (const v of ['codex-cli 0.159.0', 'codex-cli 0.167.0', 'codex-cli 1.2.0']) {
+      expect(codexStepModel(CODEX_THINK, v)).toBe(CODEX_THINK)
+    }
+    for (const v of ['codex-cli 0.158.9', 'installed', '', undefined]) {
+      const args = codexModelArgs(codexStepModel(CODEX_THINK, v))
+      expect(hasPair(args, '-m', CODEX_BASE)).toBe(true)
+      expect(hasPair(args, '-c', 'model_reasoning_effort=medium')).toBe(true)
+    }
+    expect(codexStepModel(CODEX_BASE, undefined)).toBe(CODEX_BASE)
+  })
+})
+
 describe('codex-cli args per tier', () => {
   it('base: the fast model with low reasoning effort and no MCP servers', () => {
     const args = CLI_CONFIGS['codex-cli']!.buildArgs({ model: CODEX_BASE })
@@ -231,6 +247,7 @@ describe('codex-cli retries once with the sibling approved model when the model 
   beforeEach(() => {
     Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
     clearBinCache()
+    resetModelMemory()
     h.execFileImpl.mockReset()
     h.spawnImpl.mockReset()
     fsp.mkdtemp.mockReset()
@@ -251,15 +268,15 @@ describe('codex-cli retries once with the sibling approved model when the model 
   }
 
   it('retries on a turn.failed that names the model as not supported, keeping effort and MCP overrides', async () => {
-    const { first, second, handlers } = start()
+    const { first, second, handlers } = start(CODEX_THINK)
     await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(1))
-    expect(hasPair(h.spawnImpl.mock.calls[0][1] as string[], '-m', CODEX_BASE)).toBe(true)
+    expect(hasPair(h.spawnImpl.mock.calls[0][1] as string[], '-m', CODEX_THINK)).toBe(true)
 
     first.stdout.write(line({ type: 'turn.failed', error: { message: NOT_SUPPORTED } }))
     await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(2))
 
     const retryArgs = h.spawnImpl.mock.calls[1][1] as string[]
-    expect(hasPair(retryArgs, '-m', CODEX_THINK)).toBe(true)
+    expect(hasPair(retryArgs, '-m', CODEX_BASE)).toBe(true) // a step-up retries on the cheap model
     expect(hasPair(retryArgs, '-c', 'model_reasoning_effort=medium')).toBe(true)
     expect(hasPair(retryArgs, '-c', 'mcp_servers={}')).toBe(true)
     expect(handlers.onError).not.toHaveBeenCalled()
@@ -268,7 +285,18 @@ describe('codex-cli retries once with the sibling approved model when the model 
     second.child.emit('close', 0)
     await vi.waitFor(() => expect(handlers.onDone).toHaveBeenCalledTimes(1))
     expect(handlers.onDelta).toHaveBeenCalledWith('ok')
+    expect(handlers.onDone.mock.calls[0][1]).toEqual({ status: 'complete', model: CODEX_BASE })
     expect(handlers.onError).not.toHaveBeenCalled()
+  })
+
+  it('a refused base model has no second candidate: the refusal goes to the caller', async () => {
+    const { first, handlers } = start()
+    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(1))
+
+    first.stdout.write(line({ type: 'turn.failed', error: { message: NOT_SUPPORTED } }))
+    await vi.waitFor(() => expect(handlers.onError).toHaveBeenCalledTimes(1))
+
+    expect(h.spawnImpl).toHaveBeenCalledTimes(1)
   })
 
   it('retries on an error event that names the model as not supported', async () => {
@@ -280,7 +308,7 @@ describe('codex-cli retries once with the sibling approved model when the model 
 
     const retryArgs = h.spawnImpl.mock.calls[1][1] as string[]
     expect(hasPair(retryArgs, '-m', CODEX_BASE)).toBe(true)
-    expect(hasPair(retryArgs, '-c', 'model_reasoning_effort=low')).toBe(true)
+    expect(hasPair(retryArgs, '-c', 'model_reasoning_effort=medium')).toBe(true) // still the step-up question
   })
 
   it('a model with no approved sibling is not retried: the refusal goes to the caller', async () => {
@@ -308,7 +336,7 @@ describe('codex-cli retries once with the sibling approved model when the model 
   })
 
   it('retries only once: a second not-supported failure is reported', async () => {
-    const { first, second, handlers } = start()
+    const { first, second, handlers } = start(CODEX_THINK)
     await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(1))
     first.stdout.write(line({ type: 'turn.failed', error: { message: NOT_SUPPORTED } }))
     await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalledTimes(2))
@@ -339,6 +367,7 @@ describe('codex-cli refused model: the exact lines the CLI printed', () => {
   beforeEach(() => {
     Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
     clearBinCache()
+    resetModelMemory()
     h.execFileImpl.mockReset()
     h.spawnImpl.mockReset()
     fsp.mkdtemp.mockReset()
@@ -407,6 +436,7 @@ describe('codex-cli delivers the answer as it arrives and never loses it', () =>
   beforeEach(() => {
     Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
     clearBinCache()
+    resetModelMemory()
     h.execFileImpl.mockReset()
     h.spawnImpl.mockReset()
     fsp.mkdtemp.mockReset()

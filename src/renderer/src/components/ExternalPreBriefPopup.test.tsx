@@ -186,4 +186,16 @@ describe('isExternalPreBriefOverlayHidden (parked Hide layout)', () => {
       })
     ).toBe(false)
   })
+
+  it('does not say a meeting will be filed or templated when nothing does either', () => {
+    const html = renderToStaticMarkup(
+      <ExternalPreBriefPopup
+        payload={{ ...FULL_PAYLOAD, filingTarget: 'Clients/Acme', suggestedTemplate: { id: 'topics', name: 'Topics' } }}
+        onDismiss={vi.fn()}
+        onOpenCoach={vi.fn()}
+      />
+    )
+    expect(html).not.toContain('Files to')
+    expect(html).not.toContain('Template:')
+  })
 })

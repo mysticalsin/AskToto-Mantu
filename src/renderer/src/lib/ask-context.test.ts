@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { buildWhatNextPrompt } from '@shared/quick-actions'
 import { routeTier } from '@shared/routing'
+import { mayAskForStepUp } from '@shared/step-up-signal'
 import { AskContextRequestSchema } from '@shared/session-context-request'
 import { buildAskStart } from './ask-start'
 import {
@@ -171,9 +172,11 @@ describe('post-call coaching asks stay on the base tier with the real prompt bui
     expect(routeTier(buildAskStart('a', ask), 'auto')).toBe('base')
   })
 
-  it('the scaffold text alone would raise the tier, so the empty routeOn is what holds it', () => {
-    const { routeOn: _routeOn, ...bare } = asks.coldCallCoaching
-    expect(routeTier(buildAskStart('a', bare), 'auto')).not.toBe('base')
+  it('the empty routeOn also keeps a fixed action from handing over to the step-up model', () => {
+    const rule = { mode: 'answer', tier: 'base', thinkingMode: 'auto', stepUpReady: true } as const
+    const may = (routeOn?: string): boolean => mayAskForStepUp({ ...rule, routeOn, localOnly: false, isStepUp: false })
+    for (const ask of Object.values(asks)) expect(may(ask.routeOn)).toBe(false)
+    expect(may(undefined)).toBe(true)
   })
 
   it('keeps the prompt content and the transcript redaction flag', () => {
