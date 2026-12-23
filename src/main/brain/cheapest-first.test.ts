@@ -7,7 +7,7 @@ vi.mock('electron')
 
 const PREPARED = [
   '**[14:00:00] Them:** I am Rosa Quill from Quillon Trading.',
-  '**[14:00:07] You:** The pilot is priced at 48,000 euros.',
+  '**[14:00:07] You:** The pilot has 48 users.',
   '**[14:00:14] You:** I will send the checklist by Thursday.',
   '**[14:00:21] Them:** I will send the site volumes next week.'
 ].join('\n')
@@ -20,17 +20,21 @@ const promise = (text: string, quote: string, by = 'you') => ({
   quote,
   confidence: 'EXTRACTED'
 })
-const amount = (value: number, quote: string) => ({
-  kind: 'amount',
+const amount = (value: number, quote: string, kind = 'amount', unit = 'EUR') => ({
+  kind,
   value,
-  unit: 'EUR',
+  unit,
   quote,
   confidence: 'EXTRACTED'
 })
 
 const CHECKLIST = promise('Send the checklist', 'I will send the checklist by Thursday.')
 const VOLUMES = promise('Send the site volumes', 'I will send the site volumes next week.', 'them')
-const GOOD = { commitments: [CHECKLIST], numeric_facts: [amount(48000, 'The pilot is priced at 48,000 euros.')] }
+const USERS = amount(48, 'The pilot has 48 users.', 'headcount', 'users')
+const GOOD = { commitments: [CHECKLIST], numeric_facts: [USERS] }
+const PRICED = `${PREPARED}
+**[14:00:28] You:** Wave one is two hundred and thirty thousand dollars.
+**[14:00:35] You:** Sorry, I misread my sheet, it is two hundred and ten thousand.`
 const INVENTED = {
   commitments: [promise('Fly to Lisbon', 'I will fly to Lisbon on Monday.')],
   numeric_facts: [amount(99000, 'The budget is 99,000 euros.')]
@@ -73,6 +77,26 @@ describe('when the step-up model is asked', () => {
     expect(stepUpReason(reading(INVENTED), PREPARED)).toBe('rejected-facts')
   })
 
+  it('is asked as soon as money is involved: only the step-up model states an amount', () => {
+    // The transcript states it, whether the cheap reading does or not.
+    expect(stepUpReason(reading(GOOD), PRICED)).toBe('amounts')
+    for (const said of ['cent vingt mille', '48,000', '150 euros', '$90', 'two thousand a month']) {
+      expect(stepUpReason(reading({}), `**[14:00:00] Them:** That is ${said}.`)).toBe('amounts')
+    }
+    // The cheap reading states it, in a language or a wording the transcript scan does not read.
+    const spoken = 'Son doscientos mil.'
+    expect(stepUpReason(reading({ numeric_facts: [amount(200000, spoken)] }), spoken)).not.toBeNull()
+    const deal = { name: 'Pilot', stage: 'proposal', band_evidence: '', win_likelihood_band: null }
+    const velocity = { signal: 'no-hard-date-found', evidence: '' }
+    const priced = { ...deal, velocity, amount: { value: 48, currency: 'EUR', quote: 'The pilot has 48 users.' } }
+    expect(stepUpReason(reading({ deal: priced }), PREPARED)).not.toBeNull()
+  })
+
+  it('is not asked for dates, years, percentages or small counts', () => {
+    const text = `---\ndate: 2026-12-15\n---\n${PREPARED}\n**[14:00:28] Them:** In 2027, 8 percent of 12 sites.`
+    expect(stepUpReason(reading(GOOD), text)).toBeNull()
+  })
+
   it('is asked when a long meeting gives nearly nothing, not when a short one does', () => {
     const long = `${PREPARED}\n${'**[14:01:00] Them:** we talked about the weather.\n'.repeat(700)}`
     expect(stepUpReason(reading({}), long)).toBe('nearly-nothing')
@@ -102,6 +126,12 @@ describe('the verified union', () => {
     expect(u.people.map((p) => p.name)).toEqual(['Rosa Quill'])
   })
 
+  it('does not add a promise that states an amount only the cheap model read', () => {
+    const line = 'I will send the quote at 230,000 dollars.'
+    const cheap = reading({ commitments: [promise('Send the quote at 230,000 dollars', line)] })
+    expect(verifiedUnion(reading({}), cheap, `${PRICED}\n**[14:00:42] You:** ${line}`).commitments).toEqual([])
+  })
+
   it('sees one promise in two long quotes of the same words', () => {
     const line = 'I will send the integration checklist and the two site volumes to the whole team by Thursday.'
     const text = `${PREPARED}\n**[14:00:28] You:** Understood. ${line}`
@@ -127,8 +157,7 @@ describe('the verified union', () => {
 })
 
 describe('reading one meeting', () => {
-  const md = PREPARED
-  const run = (cheap: string | Error | null, strong: string | Error = JSON.stringify(GOOD)) => {
+  const run = (cheap: string | Error | null, strong: string | Error = JSON.stringify(GOOD), md = PREPARED) => {
     const calls: string[] = []
     const reply = (who: string, value: string | Error): Promise<string> => {
       calls.push(who)
@@ -150,6 +179,24 @@ describe('reading one meeting', () => {
     const { calls, result } = run(JSON.stringify(GOOD))
     expect((await result).extraction.commitments).toHaveLength(1)
     expect(calls).toEqual(['cheap'])
+  })
+
+  it('never keeps a corrected price the cheap model repeated', async () => {
+    const stale = amount(230000, 'Wave one is two hundred and thirty thousand dollars.', 'amount', 'USD')
+    const right = amount(210000, 'it is two hundred and ten thousand.', 'amount', 'USD')
+    const { calls, result } = run(
+      JSON.stringify({ numeric_facts: [stale, right] }),
+      JSON.stringify({ numeric_facts: [right] }),
+      PRICED
+    )
+    expect((await result).extraction.numeric_facts.map((f) => f.value)).toEqual([210000])
+    expect(calls).toEqual(['cheap', 'strong'])
+  })
+
+  it('keeps today retry for the step-up model when the cheap reply was readable', async () => {
+    const { calls, result } = run(JSON.stringify(GOOD), 'not json', PRICED)
+    await expect(result).rejects.toThrow()
+    expect(calls).toEqual(['cheap', 'strong', 'strong'])
   })
 
   it('asks the step-up model once when the cheap reply is unreadable or cut', async () => {

@@ -80,6 +80,33 @@ describe('reading a saved meeting starts on the cheapest model', () => {
     expect(askedModels()).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-6'])
   })
 
+  it('asks the step-up model when the meeting talks money', async () => {
+    writeFileSync(join(meetingsFolder, 'a.md'), '---\ndate: 2026-01-01\n---\nIt costs 48,000 euros.', 'utf8')
+    await read()
+    expect(askedModels()).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-6'])
+  })
+
+  it('keeps today route when the cheap model does not answer', async () => {
+    createStreamMock.mockImplementationOnce((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
+      queueMicrotask(() => opts.handlers.onError('529 overloaded'))
+      return { abort: () => {} }
+    })
+    await read()
+    expect(askedModels()).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-6'])
+  })
+
+  it('still fails over to another provider on the default route', async () => {
+    setApiKey('openai', 'fake-openai-key')
+    const down = (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
+      queueMicrotask(() => opts.handlers.onError('503 unavailable'))
+      return { abort: () => {} }
+    }
+    createStreamMock.mockImplementationOnce(down).mockImplementationOnce(down)
+    await read()
+    const asked = createStreamMock.mock.calls.map((c) => (c[0] as StreamOptions).providerId)
+    expect(asked).toEqual(['anthropic', 'anthropic', 'openai'])
+  })
+
   it('uses the model the person picked', async () => {
     setSettings({ providerModels: { anthropic: 'claude-sonnet-4-6' } })
     await read()
