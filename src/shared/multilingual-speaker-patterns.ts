@@ -36,6 +36,7 @@ const KOREAN_NAME = `([\\uAC00-\\uD7AF]{2,4})`
 /** Cross-script name token for code-switching handoffs ("thanks 张伟", "谢谢 Sarah"). */
 const CROSS_SCRIPT_NAME = `(${CJK_ZH_NAME.slice(1, -1)}|${KOREAN_NAME.slice(1, -1)}|${NAME_WORD}(?:\\s+${NAME_WORD})?)`
 
+// biome-ignore format: compact table, one entry per line would pass the line ceiling
 const MULTILINGUAL_STOP_NAMES = new Set([
   // English
   'a', 'about', 'all', 'also', 'an', 'and', 'anybody', 'anyone', 'are', 'asking', 'at', 'back', 'bad',
@@ -54,6 +55,14 @@ const MULTILINGUAL_STOP_NAMES = new Set([
   // Spanish
   'hola', 'buenos', 'buenas', 'gracias', 'todos', 'todas', 'bienvenido', 'aqui', 'listo', 'lista',
   'bien', 'equipo', 'si', 'claro', 'bueno', 'perdona', 'disculpa', 'el', 'un', 'una', 'en', 'de',
+  // Words that open a sentence after a greeting (English, French, Spanish, Portuguese); none is a first name
+  'after', 'aujourd\'hui', 'alors', 'agora', 'ahora', 'antes', 'apres', 'avant', 'before', 'cette', 'ces',
+  'comment', 'como', 'cuando', 'depois', 'despues', 'donc', 'elle', 'elles', 'ellos', 'entao', 'entonces', 'eu',
+  'esta', 'este', 'estos', 'estas', 'first', 'hoje', 'hoy', 'how', 'item', 'its', 'je', 'last', 'let', 'leur',
+  'leurs', 'meu', 'minha', 'my', 'next', 'nos', 'nosso', 'nossa', 'nossos', 'nossas', 'notre', 'nous',
+  'nuestro', 'nuestra', 'nuestros', 'nuestras', 'our', 'ours', 'primeiro', 'primero', 'quand', 'quando',
+  'question', 'quick', 'soy', 'sou', 'suis', 'their', 'these', 'they', 'those', 'vamos', 'voces', 'voici',
+  'voila', 'votre', 'vous', 'what', 'when', 'where', 'which', 'who', 'why', 'c\'est',
   // German (essential because German capitalizes all nouns)
   'hallo', 'guten', 'danke', 'zusammen', 'alle', 'hier', 'bereit', 'fertig', 'gut', 'ja', 'nein',
   'bitte', 'gerne', 'team', 'leute', 'kurz', 'mal', 'noch', 'schon', 'wieder', 'dran', 'der', 'die',
@@ -106,6 +115,7 @@ const MULTILINGUAL_STOP_NAMES = new Set([
 ])
 
 /** English / multi-language common verbs/nouns that double as first names (only accept in vocative punctuation or capitalized, never mid-sentence lowercase). */
+// biome-ignore format: compact table, one entry per line would pass the line ceiling
 const AMBIGUOUS_COMMON_WORD_NAMES = new Set([
   'mark', 'bill', 'will', 'may', 'june', 'april', 'grace', 'hope', 'grant', 'chase', 'art', 'pat', 'rob', 'sue', 'drew', 'max', 'ray', 'joy', 'faith', 'jean', 'guy', 'lane'
 ])
@@ -271,7 +281,7 @@ function cleanExtractedName(raw: string): string | null {
   const maxTokens = isArabicOrCjk ? 3 : 2
   if (parts.length === 0 || parts.length > maxTokens) return null
 
-  const firstNorm = normalizeMultilingualToken(parts[0])
+  const firstNorm = normalizeMultilingualToken(parts[0]).replace(/’/g, "'")
   if (firstNorm.length < 2 || MULTILINGUAL_STOP_NAMES.has(firstNorm)) return null
 
   const firstStartsUpper = /^\p{Lu}/u.test(parts[0])
@@ -294,6 +304,7 @@ const PAST_THANKS_PRAISE_RE =
   /(?:^|[\s,])(?:that was|it was|for the|for sharing|for sending|for covering|for walking|earlier|so much for)\b/iu
 
 /** High-precision multilingual self-introduction patterns across 24+ languages (Unicode-native, handles Title Case, lowercase ASR & ALL CAPS). */
+// biome-ignore format: compact table, one entry per line would pass the line ceiling
 const SELF_INTRO_REGEXES: readonly RegExp[] = [
   // English (with greeting or bare self-intro)
   new RegExp(`(?:^|[\\s,!.?])(?:hi|hello|hey)[\\s,]+(?:everyone[\\s,]+|all[\\s,]+|folks[\\s,]+)?(?:i['’]m|i am|this is|my name is)\\s+${ANY_CASE_NAME}`, 'iu'),
@@ -366,6 +377,7 @@ const SELF_INTRO_REGEXES: readonly RegExp[] = [
 ]
 
 /** High-precision multilingual direct-address handoff patterns (names the NEXT speaker to reply). */
+// biome-ignore format: compact table, one entry per line would pass the line ceiling
 const ADDRESS_HANDOFF_REGEXES: readonly RegExp[] = [
   // Thanks-style cues (checked against PAST_THANKS_PRAISE_RE so "Thank you, Sarah, that was helpful" is not a handoff)
   new RegExp(
