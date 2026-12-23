@@ -1,7 +1,18 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { readModuleSource } from '../test-helpers/module-source'
 import type { ForegroundInfo } from './foreground-watcher'
 import { createScreenPreprocess, type ScreenPreprocessDeps } from './screen-preprocess'
+
+// A PC that does not back off, whatever the runner is: a weak one looks less often, so it holds text for less
+// (screen-preprocess.weak-pc.test.ts).
+vi.mock('node:os', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:os')>()
+  return {
+    ...actual,
+    cpus: () => Array.from({ length: 8 }, () => ({ model: 'test', speed: 2400, times: {} })),
+    totalmem: () => 16 * 1024 ** 3
+  }
+})
 
 function makeHarness(advertisedRamGB?: number, ocr = false, platform: NodeJS.Platform = 'darwin') {
   let clock = 1_000_000

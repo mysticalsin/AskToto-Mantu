@@ -41,6 +41,8 @@ describe('onboarding setup visual at 1280x720', () => {
     server = await createServer({
       root: rendererRoot,
       configFile: false,
+      // Test files run in parallel; a shared dependency cache lets one server delete another's chunks.
+      cacheDir: '../../node_modules/.vite-tests/setup-visual',
       logLevel: 'silent',
       server: { host: '127.0.0.1', port: 0 },
       plugins: [
