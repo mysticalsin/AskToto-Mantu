@@ -28,12 +28,16 @@ vi.mock('../logger', async (importOriginal) => ({
 }))
 
 const localRuntimeMock = vi.hoisted(() => ({
-  resolveBinaryPath: vi.fn(() => [{ path: `/resources/llama/mac/${process.arch}/llama-server`, variant: 'mac' as const }]),
+  resolveBinaryPath: vi.fn(() => [
+    { path: `/resources/llama/mac/${process.arch}/llama-server`, variant: 'mac' as const }
+  ]),
   detectPlatform: vi.fn(() => 'mac' as const),
   isRunning: vi.fn(() => false),
   getState: vi.fn((): import('./local-runtime').RuntimeState => 'stopped'),
   getActiveModelKey: vi.fn((): string | null => null),
-  start: vi.fn(async (_paths: import('./local-runtime').ModelPaths, _platform?: import('./local-runtime').LlamaPlatform) => {}),
+  start: vi.fn(
+    async (_paths: import('./local-runtime').ModelPaths, _platform?: import('./local-runtime').LlamaPlatform) => {}
+  ),
   markActivity: vi.fn((_opts?: unknown) => {}),
   beginStream: vi.fn((_opts?: unknown) => {}),
   endStream: vi.fn(),
@@ -72,7 +76,9 @@ const fmRuntimeMock = vi.hoisted(() => ({
   supported: vi.fn(() => false),
   getState: vi.fn((): import('./local-runtime').RuntimeState => 'stopped'),
   probeAvailability: vi.fn(async () => ({ available: false, reason: 'binary-missing' })),
-  start: vi.fn(async (_paths: import('./local-runtime').ModelPaths, _platform?: import('./local-runtime').LlamaPlatform) => {}),
+  start: vi.fn(
+    async (_paths: import('./local-runtime').ModelPaths, _platform?: import('./local-runtime').LlamaPlatform) => {}
+  ),
   baseURL: vi.fn(() => 'http://127.0.0.1:9999/v1'),
   markActivity: vi.fn((_opts?: unknown) => {}),
   beginStream: vi.fn((_opts?: unknown) => {}),
@@ -132,7 +138,9 @@ const routedSettings = (
 beforeEach(() => {
   vi.clearAllMocks()
   fsState.binaryExists = true
-  localRuntimeMock.resolveBinaryPath.mockReturnValue([{ path: `/resources/llama/mac/${process.arch}/llama-server`, variant: 'mac' }])
+  localRuntimeMock.resolveBinaryPath.mockReturnValue([
+    { path: `/resources/llama/mac/${process.arch}/llama-server`, variant: 'mac' }
+  ])
   localRuntimeMock.detectPlatform.mockReturnValue('mac')
   localRuntimeMock.isRunning.mockReturnValue(false)
   localRuntimeMock.getState.mockReturnValue('stopped')
@@ -148,28 +156,29 @@ beforeEach(() => {
 
 // ─── localEligibleFor — mode-scope matrix ───────────────────────────────────────────────────────────
 describe('localEligibleFor', () => {
-  it.each(['suggest', 'summary'] as const)(
-    'IS eligible for in-scope mode "%s" at base tier when enabled + ready',
-    (mode) => {
-      expect(localEligibleFor({ mode }, readySettings(), 'base', null)).toBe(true)
-    }
-  )
+  it.each([
+    'suggest',
+    'summary'
+  ] as const)('IS eligible for in-scope mode "%s" at base tier when enabled + ready', (mode) => {
+    expect(localEligibleFor({ mode }, readySettings(), 'base', null)).toBe(true)
+  })
 
-  it.each(['answer', 'recap', 'vision'] as const)(
-    'is NEVER eligible for out-of-scope mode "%s", even at base tier and fully ready',
-    (mode) => {
-      expect(localEligibleFor({ mode }, readySettings(), 'base', null)).toBe(false)
-    }
-  )
+  it.each([
+    'answer',
+    'recap',
+    'vision'
+  ] as const)('is NEVER eligible for out-of-scope mode "%s", even at base tier and fully ready', (mode) => {
+    expect(localEligibleFor({ mode }, readySettings(), 'base', null)).toBe(false)
+  })
 
-  it.each(['think', 'deep'] as const)(
-    'keeps text tasks off the small local model once the tier escalates (tier=%s)',
-    (tier) => {
-      expect(localEligibleFor({ mode: 'suggest' }, readySettings(), tier as ModelTier, null)).toBe(false)
-      expect(localEligibleFor({ mode: 'summary' }, readySettings(), tier as ModelTier, null)).toBe(false)
-      expect(localEligibleFor({ mode: 'vision' }, readySettings(), tier as ModelTier, null)).toBe(false)
-    }
-  )
+  it.each([
+    'think',
+    'deep'
+  ] as const)('keeps text tasks off the small local model once the tier escalates (tier=%s)', (tier) => {
+    expect(localEligibleFor({ mode: 'suggest' }, readySettings(), tier as ModelTier, null)).toBe(false)
+    expect(localEligibleFor({ mode: 'summary' }, readySettings(), tier as ModelTier, null)).toBe(false)
+    expect(localEligibleFor({ mode: 'vision' }, readySettings(), tier as ModelTier, null)).toBe(false)
+  })
 
   it('a providerOverride-forced out-of-scope mode is STILL rejected (the mode-scope gate has no override escape hatch)', () => {
     // Mirrors what index.ts's attempt() does when req.providerOverride === 'local' for an answer/recap ask:
@@ -232,34 +241,33 @@ describe('localFallbackEligibleFor', () => {
   // allow local as the LAST resort for in-scope modes — useFor means "local FIRST", fallback "local LAST".
   const fallbackOnly = () => readySettings({ useFor: { suggest: false, summary: false } })
 
-  it.each(['suggest', 'summary'] as const)(
-    'eligible for in-scope mode "%s" at base tier even with every useFor toggle off',
-    (mode) => {
-      expect(localEligibleFor({ mode }, fallbackOnly(), 'base', null)).toBe(false) // sanity: not local-FIRST
-      expect(localFallbackEligibleFor({ mode }, fallbackOnly(), 'base', null)).toBe(true)
-    }
-  )
+  it.each([
+    'suggest',
+    'summary'
+  ] as const)('eligible for in-scope mode "%s" at base tier even with every useFor toggle off', (mode) => {
+    expect(localEligibleFor({ mode }, fallbackOnly(), 'base', null)).toBe(false) // sanity: not local-FIRST
+    expect(localFallbackEligibleFor({ mode }, fallbackOnly(), 'base', null)).toBe(true)
+  })
 
-  it.each(['answer', 'recap', 'vision'] as const)(
-    'NEVER eligible for out-of-scope mode "%s" — cloud being down does not expand local\'s v1 scope',
-    (mode) => {
-      expect(localFallbackEligibleFor({ mode }, fallbackOnly(), 'base', null)).toBe(false)
-    }
-  )
+  it.each([
+    'answer',
+    'recap',
+    'vision'
+  ] as const)('NEVER eligible for out-of-scope mode "%s" — cloud being down does not expand local\'s v1 scope', (mode) => {
+    expect(localFallbackEligibleFor({ mode }, fallbackOnly(), 'base', null)).toBe(false)
+  })
 
-  it.each(['think', 'deep'] as const)(
-    'an escalated text ask (tier=%s) must not land on the small bundled model just because cloud is down',
-    (tier) => {
-      expect(localFallbackEligibleFor({ mode: 'suggest' }, fallbackOnly(), tier as ModelTier, null)).toBe(false)
-      expect(localFallbackEligibleFor({ mode: 'summary' }, fallbackOnly(), tier as ModelTier, null)).toBe(false)
-      expect(localFallbackEligibleFor({ mode: 'vision' }, fallbackOnly(), tier as ModelTier, null)).toBe(false)
-    }
-  )
+  it.each([
+    'think',
+    'deep'
+  ] as const)('an escalated text ask (tier=%s) must not land on the small bundled model just because cloud is down', (tier) => {
+    expect(localFallbackEligibleFor({ mode: 'suggest' }, fallbackOnly(), tier as ModelTier, null)).toBe(false)
+    expect(localFallbackEligibleFor({ mode: 'summary' }, fallbackOnly(), tier as ModelTier, null)).toBe(false)
+    expect(localFallbackEligibleFor({ mode: 'vision' }, fallbackOnly(), tier as ModelTier, null)).toBe(false)
+  })
 
   it('fallback=false kills it regardless of everything else being ready', () => {
-    expect(
-      localFallbackEligibleFor({ mode: 'suggest' }, readySettings({ fallback: false }), 'base', null)
-    ).toBe(false)
+    expect(localFallbackEligibleFor({ mode: 'suggest' }, readySettings({ fallback: false }), 'base', null)).toBe(false)
   })
 
   it('enabled=false kills it — the master Local AI switch always wins', () => {
@@ -603,7 +611,9 @@ describe('streamLocal', () => {
     return first + 'x'.repeat(length - first.length - last.length) + last
   }
 
-  it.each([79_999, 80_000])('MQA-322 passes all %i summary characters, including first and last facts', async (length) => {
+  it.each([
+    79_999, 80_000
+  ])('MQA-322 passes all %i summary characters, including first and last facts', async (length) => {
     const transcript = fullTranscript(length)
     const req = Object.freeze({ id: 'whole-summary', mode: 'summary', prompt: '', transcript, history: [] } as AskStart)
     const opts = baseOpts('summary', { req })
@@ -617,9 +627,17 @@ describe('streamLocal', () => {
     expect(opts.handlers.onError).not.toHaveBeenCalled()
   })
 
-  it.each([80_001, 111_722])('MQA-322 rejects a %i-character summary asynchronously before any engine work', async (length) => {
+  it.each([
+    80_001, 111_722
+  ])('MQA-322 rejects a %i-character summary asynchronously before any engine work', async (length) => {
     const transcript = fullTranscript(length)
-    const req = Object.freeze({ id: 'oversized-summary', mode: 'summary', prompt: '', transcript, history: [] } as AskStart)
+    const req = Object.freeze({
+      id: 'oversized-summary',
+      mode: 'summary',
+      prompt: '',
+      transcript,
+      history: []
+    } as AskStart)
     const opts = baseOpts('summary', { req })
 
     const handle = streamLocal(opts)
@@ -651,7 +669,13 @@ describe('streamLocal', () => {
 
   it('MQA-322 immediate abort suppresses the deferred oversized-summary error without starting an engine', async () => {
     const opts = baseOpts('summary', {
-      req: { id: 'aborted-oversized-summary', mode: 'summary', prompt: '', transcript: fullTranscript(80_001), history: [] }
+      req: {
+        id: 'aborted-oversized-summary',
+        mode: 'summary',
+        prompt: '',
+        transcript: fullTranscript(80_001),
+        history: []
+      }
     })
 
     const handle = streamLocal(opts)
@@ -669,7 +693,12 @@ describe('streamLocal', () => {
     expect(openaiMock.streamOpenAI).not.toHaveBeenCalled()
   })
 
-  it.each(['suggest', 'vision', 'answer', 'recap'] as const)('MQA-322 leaves non-summary %s strategy handling unchanged', async (mode) => {
+  it.each([
+    'suggest',
+    'vision',
+    'answer',
+    'recap'
+  ] as const)('MQA-322 leaves non-summary %s strategy handling unchanged', async (mode) => {
     const transcript = fullTranscript(80_001)
     const opts = baseOpts(mode, {
       req: { id: 'other-mode', mode, prompt: 'Existing request', transcript, history: [] }
@@ -683,7 +712,10 @@ describe('streamLocal', () => {
     expect(opts.handlers.onError).not.toHaveBeenCalled()
   })
 
-  it.each(['routing', 'summary toggle'] as const)('MQA-322 a rejected local-only %s import never falls through to funded cloud', async (choice) => {
+  it.each([
+    'routing',
+    'summary toggle'
+  ] as const)('MQA-322 a rejected local-only %s import never falls through to funded cloud', async (choice) => {
     const settings: Settings = {
       ...DEFAULT_SETTINGS,
       provider: 'cloudflare',
@@ -707,16 +739,21 @@ describe('streamLocal', () => {
       return { abort: vi.fn() }
     })
 
-    await expect(runImportedRecap({ jobId: 'oversized-private-import', mode: 'meeting', lines }, {
-      getSettings: () => settings,
-      getApiKey: () => '',
-      getAllowedProviders: () => null,
-      providerBaseUrl: () => '',
-      operatorFundedProviders: () => ['cloudflare'],
-      operatorAskTransport: () => ({ url: 'https://operator.test', secret: 'synthetic-license' }),
-      redactSecrets: (text) => text,
-      createStream
-    })).rejects.toThrow(/too long.*locally/i)
+    await expect(
+      runImportedRecap(
+        { jobId: 'oversized-private-import', mode: 'meeting', lines },
+        {
+          getSettings: () => settings,
+          getApiKey: () => '',
+          getAllowedProviders: () => null,
+          providerBaseUrl: () => '',
+          operatorFundedProviders: () => ['cloudflare'],
+          operatorAskTransport: () => ({ url: 'https://operator.test', secret: 'synthetic-license' }),
+          redactSecrets: (text) => text,
+          createStream
+        }
+      )
+    ).rejects.toThrow(/too long.*locally/i)
 
     expect(createStream.mock.calls.map(([opts]) => opts.providerId)).toEqual(['local'])
     expect(createStream.mock.calls[0][0].req.transcript).toBe(original)
@@ -958,7 +995,9 @@ describe('localPrewarmEligible under the QA host-floor gate', () => {
 
   it('gate on: localLlm.enabled, the org allowlist and the warm conditions still refuse, and nothing is audited', () => {
     armQaHostFloorOverride(QA_ENV, true, DEFAULT_USER_DATA)
-    expect(localPrewarmEligible({ ...warmable, localLlm: { ...warmable.localLlm, enabled: false } }, null, true, 3.9)).toBe(false)
+    expect(
+      localPrewarmEligible({ ...warmable, localLlm: { ...warmable.localLlm, enabled: false } }, null, true, 3.9)
+    ).toBe(false)
     expect(localPrewarmEligible(warmable, ['anthropic'], true, 3.9)).toBe(false)
     const unwanted = {
       ...warmable,
