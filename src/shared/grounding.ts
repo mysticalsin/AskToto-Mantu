@@ -10,6 +10,8 @@
  * below is resolved toward producing fewer/no hits rather than guessing a value into existence.
  */
 
+import { currencyAfter, currencyBefore } from './grounding-currency'
+
 // ── shared normalization ─────────────────────────────────────────────────────────────────────────
 
 /** NFKC compatibility-decomposes several characters into fabricated digit tokens that were never
@@ -170,7 +172,7 @@ export function alignQuote(quote: string, transcript: string, threshold = 0.85):
 
 // ── extractNumerals ──────────────────────────────────────────────────────────────────────────────
 
-export type NumeralHit = { value: number; unit: string | null; raw: string }
+export type NumeralHit = { value: number; unit: string | null; raw: string; unitInWords?: true }
 
 /** Parse a digit run (already isolated by NUM_TOKEN_RE) that may use '.', ',' or U+202F (narrow
  *  no-break space) as a thousands-group or decimal separator. Never mixes separator kinds — mixed forms are out of the
@@ -223,26 +225,11 @@ const MAG_WORD_FR: [string, number][] = [
   ['million', 1e6],
   ['mille', 1e3]
 ]
-const CUR_SYM: Record<string, string> = { '€': 'EUR', $: 'USD', '£': 'GBP' }
-const CUR_CODE: [string, string][] = [
-  ['eur', 'EUR'],
-  ['usd', 'USD'],
-  ['gbp', 'GBP']
-]
-
 /** True when `s[pos..]` starts with `word` as a whole word (not a prefix of a longer word). */
 function startsWithWord(s: string, pos: number, word: string): boolean {
   if (!s.startsWith(word, pos)) return false
   const after = s[pos + word.length]
   return after === undefined || !/[a-z]/.test(after)
-}
-
-/** True when `s[..pos)` ends with `word` as a whole word. */
-function endsWithWord(s: string, pos: number, word: string): boolean {
-  const start = pos - word.length
-  if (start < 0 || s.slice(start, pos) !== word) return false
-  const before = s[start - 1]
-  return before === undefined || !/[a-z]/.test(before)
 }
 
 /** Candidate positions for a suffix continuing at `pos`: directly adjacent, or after ONE space. */
@@ -252,10 +239,14 @@ function suffixSpots(s: string, pos: number): number[] {
 
 /** Consume an optional magnitude + currency + percent suffix starting at `pos` in folded string `s`.
  *  Returns the new end position and any multiplier/unit found (defaults: magnitude 1, unit null). */
-function consumeSuffix(s: string, pos: number): { end: number; magnitude: number; unit: string | null } {
+function consumeSuffix(
+  s: string,
+  pos: number
+): { end: number; magnitude: number; unit: string | null; inWords?: true } {
   let end = pos
   let magnitude = 1
   let unit: string | null = null
+  let inWords: true | undefined
 
   const spot = s[end] === ' ' ? end + 1 : end
   let magFound = false
@@ -277,20 +268,11 @@ function consumeSuffix(s: string, pos: number): { end: number; magnitude: number
     }
   }
 
-  currency: for (const spot2 of suffixSpots(s, end)) {
-    const sym = s[spot2]
-    if (sym && CUR_SYM[sym]) {
-      unit = CUR_SYM[sym]
-      end = spot2 + 1
-      break
-    }
-    for (const [code, iso] of CUR_CODE) {
-      if (startsWithWord(s, spot2, code)) {
-        unit = iso
-        end = spot2 + code.length
-        break currency
-      }
-    }
+  const currency = currencyAfter(s, end)
+  if (currency) {
+    unit = currency.unit
+    end = currency.end
+    inWords = currency.inWords
   }
 
   if (!unit) {
@@ -313,19 +295,21 @@ function consumeSuffix(s: string, pos: number): { end: number; magnitude: number
     }
   }
 
-  return { end, magnitude, unit }
+  return { end, magnitude, unit, inWords }
 }
 
-/** Consume an optional currency prefix ending exactly at `pos` (symbol adjacent, or a code with an
- *  optional single space before the number). Returns the new start position and any unit found. */
-function consumePrefix(s: string, pos: number): { start: number; unit: string | null } {
-  const sym = s[pos - 1]
-  if (sym && CUR_SYM[sym]) return { start: pos - 1, unit: CUR_SYM[sym] }
-  const spot = s[pos - 1] === ' ' ? pos - 1 : pos
-  for (const [code, iso] of CUR_CODE) {
-    if (endsWithWord(s, spot, code)) return { start: spot - code.length, unit: iso }
-  }
-  return { start: pos, unit: null }
+/** Consume an optional currency prefix ending exactly at `pos`. */
+function consumePrefix(s: string, pos: number): { start: number; unit: string | null; inWords?: true } {
+  return currencyBefore(s, pos) ?? { start: pos, unit: null }
+}
+
+/** "$48,000 CAD" is Canadian: a Canadian code after the number names which dollar the sign meant. */
+function currencyOf(
+  before: { unit: string | null; inWords?: true },
+  after: { unit: string | null; inWords?: true }
+): { unit: string | null; unitInWords?: true } {
+  const won = before.unit === null || (before.unit === 'USD' && after.unit === 'CAD') ? after : before
+  return { unit: won.unit, ...(won.inWords ? { unitInWords: true } : {}) }
 }
 
 // Matches a digit-and-separator run. Thousands grouping across a space is recognized ONLY for
@@ -333,16 +317,43 @@ function consumePrefix(s: string, pos: number): { start: number; unit: string | 
 // ASCII space between digit runs is two independent numerals ("20 200" states 20 and 200, never a
 // fabricated 20200 — fail closed). '.'/',' runs go to parseDigitGroup for semantic disambiguation.
 const NUM_TOKEN_RE = /\d+(?:\u202f\d{3})+|\d+(?:[.,]\d+)*/g
+// "48 000": thousands written with a space (a no-break space folds to one). Read as ONE number only when a
+// currency is written next to it; anywhere else the two runs stay two numbers (see above).
+const SPACED_AMOUNT_RE = /(?<![\d.,])\d{1,3}(?:[ \u202f]\d{3})+(?:[.,]\d{1,2})?(?![.,]?\d)/g
 
 const EN_UNITS: Record<string, number> = {
-  zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9
+  zero: 0,
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9
 }
 const EN_TEENS: Record<string, number> = {
-  ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15,
-  sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19
+  ten: 10,
+  eleven: 11,
+  twelve: 12,
+  thirteen: 13,
+  fourteen: 14,
+  fifteen: 15,
+  sixteen: 16,
+  seventeen: 17,
+  eighteen: 18,
+  nineteen: 19
 }
 const EN_TENS: Record<string, number> = {
-  twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90
+  twenty: 20,
+  thirty: 30,
+  forty: 40,
+  fifty: 50,
+  sixty: 60,
+  seventy: 70,
+  eighty: 80,
+  ninety: 90
 }
 
 function parseEnglishTensUnits(tokens: string[], i: number): { value: number; next: number } | null {
@@ -415,13 +426,33 @@ function parseEnglishNumber(tokens: string[], i: number): { value: number; next:
 }
 
 const FR_UNITS: Record<string, number> = {
-  zero: 0, un: 1, une: 1, deux: 2, trois: 3, quatre: 4, cinq: 5, six: 6, sept: 7, huit: 8, neuf: 9
+  zero: 0,
+  un: 1,
+  une: 1,
+  deux: 2,
+  trois: 3,
+  quatre: 4,
+  cinq: 5,
+  six: 6,
+  sept: 7,
+  huit: 8,
+  neuf: 9
 }
 const FR_TEENS: Record<string, number> = {
-  dix: 10, onze: 11, douze: 12, treize: 13, quatorze: 14, quinze: 15, seize: 16
+  dix: 10,
+  onze: 11,
+  douze: 12,
+  treize: 13,
+  quatorze: 14,
+  quinze: 15,
+  seize: 16
 }
 const FR_TENS: Record<string, number> = {
-  vingt: 20, trente: 30, quarante: 40, cinquante: 50, soixante: 60
+  vingt: 20,
+  trente: 30,
+  quarante: 40,
+  cinquante: 50,
+  soixante: 60
 }
 
 function parseFrenchTensUnits(tokens: string[], i: number): { value: number; next: number } | null {
@@ -593,7 +624,7 @@ function foldForNumerals(span: string): string {
 }
 
 /** Extract every numeric value expressible in the span, normalized to a plain number.
- *  unit is '%', an ISO-ish currency ('EUR','USD','GBP'), or null. */
+ *  unit is '%', an ISO currency ('EUR','USD','GBP','CAD','CHF'), or null. */
 export function extractNumerals(span: string): NumeralHit[] {
   const s = foldForNumerals(span)
   // Each hit keeps its own start offset: pass 2 appends after pass 1, and a hit's raw text can recur
@@ -609,6 +640,23 @@ export function extractNumerals(span: string): NumeralHit[] {
     return true
   }
 
+  // A minus written against an amount or its sign makes it another amount. A hyphen after a word or a number
+  // ("40-48", "covid-19") is not a minus.
+  const signAt = (at: number): 1 | -1 => (/(?<![\p{L}\p{N}])[-\u2212]$/u.test(s.slice(0, at)) ? -1 : 1)
+  const sign = (preStart: number, numberStart: number): 1 | -1 => (signAt(preStart) < 0 ? -1 : signAt(numberStart))
+
+  // Pass 0: space-grouped amounts of money.
+  for (const m of s.matchAll(SPACED_AMOUNT_RE)) {
+    const pre = consumePrefix(s, m.index!)
+    const post = consumeSuffix(s, m.index! + m[0].length)
+    const money = currencyOf(pre, post)
+    if (money.unit === null || money.unit === '%') continue
+    const magnitude = post.magnitude * sign(pre.start, m.index!)
+    const value = Number(m[0].replace(/[ \u202f]/g, '').replace(',', '.')) * magnitude
+    mark(pre.start, post.end)
+    located.push({ start: pre.start, hit: { value, ...money, raw: span.slice(pre.start, post.end) } })
+  }
+
   // Pass 1: digit-based numerals.
   for (const m of s.matchAll(NUM_TOKEN_RE)) {
     const rawStart = m.index!
@@ -621,7 +669,14 @@ export function extractNumerals(span: string): NumeralHit[] {
     const end = post.end
     if (!isFree(start, end)) continue
     mark(start, end)
-    located.push({ start, hit: { value: base * post.magnitude, unit: pre.unit ?? post.unit, raw: span.slice(start, end) } })
+    located.push({
+      start,
+      hit: {
+        value: base * post.magnitude * sign(start, rawStart),
+        ...currencyOf(pre, post),
+        raw: span.slice(start, end)
+      }
+    })
   }
 
   // Pass 2: word-based numerals (English then French), skipping ranges already consumed by pass 1.
@@ -657,7 +712,7 @@ export function extractNumerals(span: string): NumeralHit[] {
     mark(fullStart, fullEnd)
     located.push({
       start: fullStart,
-      hit: { value: parsed.value * post.magnitude, unit: pre.unit ?? post.unit, raw: span.slice(fullStart, fullEnd) }
+      hit: { value: parsed.value * post.magnitude, ...currencyOf(pre, post), raw: span.slice(fullStart, fullEnd) }
     })
     i = parsed.next
   }
@@ -676,12 +731,13 @@ function approxEqual(a: number, b: number): boolean {
 }
 
 /** True iff `value` (within 1e-9 relative epsilon) equals some NumeralHit.value in span,
- *  and, when `unit` is provided, that hit's unit matches (null hit unit matches only null/undefined expected unit). */
+ *  and, when `unit` is provided, that hit's unit matches (null hit unit matches only null/undefined expected unit).
+ *  A claim without a unit still matches a currency said in words: models omit it, and the number was said. */
 export function numeralDerivable(value: number, span: string, unit?: string): boolean {
   return extractNumerals(span).some((h) => {
     if (!approxEqual(h.value, value)) return false
     if (h.unit === null) return unit === undefined || unit === null
-    return h.unit === unit
+    return h.unit === unit || (!!h.unitInWords && (unit === undefined || unit === null))
   })
 }
 

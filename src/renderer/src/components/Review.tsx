@@ -43,7 +43,7 @@ import {
 } from './review/review-format'
 import { ReviewTranscript } from './review/ReviewTranscript'
 import { useCarefulPass } from './review/useCarefulPass'
-import { disregardHandler, emptyMeeting, NOTHING_TO_SAVE_OR_GENERATE } from './review/empty-meeting'
+import { disregardHandler, emptyMeeting, useEmptyReason } from './review/empty-meeting'
 import { crmCopy, ReviewActionRow, ReviewExportMenu, useRecapAnnouncement } from './review/ReviewActions'
 import { ReviewHeader } from './review/ReviewHeader'
 import { EmailRecapButton, EmailRecapStatus, useEmailRecap, useMailDraft } from './review/EmailRecap'
@@ -328,6 +328,7 @@ export const Review = memo(function Review({
   const recapText = displayedRecapText(editedRecap, recap?.text)
   const hasSummary = recapText.trim().length > 0
   const noSpeech = !emptyMeeting.canGenerate(lines)
+  const emptyWhy = useEmptyReason(finishingTranscript, isPastMeeting)
   const coldCallShowsEmpty =
     modeBlockSelected(mode, 'cold-call') &&
     !!coldCall &&
@@ -455,7 +456,7 @@ export const Review = memo(function Review({
     return true
   }
 
-  const disregard = disregardHandler(navigationGuard, lines.length, onDiscard, savedPath)
+  const disregard = disregardHandler(navigationGuard, lines.length, onDiscard, savedPath, emptyWhy)
   useEffect(() => {
     // Keyed on savedPath (not just mount): the meeting's own async save lands AFTER this screen mounts,
     // so a mount-only fetch never includes the meeting you just finished. Re-fetch when the save resolves.
@@ -1144,25 +1145,22 @@ export const Review = memo(function Review({
             )}
           </div>
         ) : isPastMeeting ? (
-          // A past meeting saved without a recap (e.g. a keyless summary failure) and nothing generating
-          // right now. Not a spinner — the work is long over; offer to add notes instead.
+          // A past meeting saved without a recap and nothing generating: not a spinner, offer to add notes.
           <p className={EMPTY_NOTE} data-review-empty="">
             No notes saved for this meeting. Select Edit to add some.
           </p>
+        ) : finishingTranscript && !recap ? (
+          <emptyMeeting.Finishing />
         ) : !recap && noSpeech ? (
           coldCallShowsEmpty ? null : (
             <p className={EMPTY_NOTE} data-review-empty="">
-              {NOTHING_TO_SAVE_OR_GENERATE}
+              {emptyWhy}
             </p>
           )
         ) : recap && !hasSummary ? (
           <p className={EMPTY_NOTE} data-review-empty="">
             No summary text was generated.
           </p>
-        ) : finishingTranscript ? (
-          <div className="flex items-center gap-2 py-1 text-[13px] text-[color:var(--color-ink-2)]">
-            <Spinner size={13} /> finishing transcript…
-          </div>
         ) : (
           <AgentStatus kind="writing" size="hero" />
         )}
@@ -1187,6 +1185,7 @@ export const Review = memo(function Review({
           <emptyMeeting.SaveButton
             onSave={onSave}
             lines={lines.length}
+            emptyWhy={emptyWhy}
             savedPath={savedPath}
             streaming={!!recap?.streaming}
           />
@@ -1344,6 +1343,7 @@ export const Review = memo(function Review({
             // Pending clears when coaching updates, or when the handler throws or rejects.
             // Paths and other private text never appear in that error.
             <emptyMeeting.ColdCall
+              emptyWhy={emptyWhy}
               canGenerate={emptyMeeting.canGenerate(lines)}
               onRetryCoaching={coldCall.onRetryCoaching}
               coaching={coldCall.coaching}

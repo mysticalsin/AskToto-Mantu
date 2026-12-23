@@ -160,14 +160,7 @@ if (
 ) {
   throw new Error('The lean package must not contain an ffmpeg directory')
 }
-for (const relativePath of [
-  'operator',
-  'operator-embed',
-  'license-lease',
-  'cloudflare-embed',
-  'skills',
-  'intelligence'
-]) {
+for (const relativePath of ['operator', 'operator-embed', 'license-lease', 'skills', 'intelligence']) {
   let stat
   try {
     stat = await lstat(join(resourcesRoot, relativePath))

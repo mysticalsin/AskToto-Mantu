@@ -105,9 +105,8 @@ hero -> problem -> reveal -> appearance -> setup -> personalize -> [license, onl
   > captured before that."
   CTA: **Get started** — this is what actually finishes onboarding now (marks `onboardingDone` /
   `onboardingDoneAt`). A second, visually secondary link — "Add your own AI provider — optional,
-  never required" — opens Settings' AI tab; it is OPTIONAL and never a gate, because the embedded-
-  Cloudflare-default install (`src/main/embedded-cloudflare-key.ts`, MQA-273) already makes a fresh
-  install `providerReady` with zero user action.
+  never required", opens Settings' AI tab; it is OPTIONAL and never a gate. With nothing connected yet,
+  the app says "Connect an AI" where an answer would need one.
 - **The tail re-point.** The experience used to hand off, after Scene 5, to the LEGACY
   `Onboarding.tsx` component entered at its provider/API-key step (`initialStep={5}`) — forcing a
   config screen for something already configured on every fresh install. That hop is gone: the

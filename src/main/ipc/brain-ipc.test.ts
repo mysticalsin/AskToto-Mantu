@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   startIntelligencePass: vi.fn(() => ({ started: true })),
   runIntelligenceIndex: vi.fn(async () => ({ ran: true, queued: 1, recapped: 0 })),
   readBrainDashboard: vi.fn(async () => ({ dashboard: true })),
+  withDashboardExtras: vi.fn(async (_s: unknown, brain: object) => ({ ...brain, extras: true })),
   loadBrainEntityDisplayNames: vi.fn(async () => ({ names: ['Ada'] })),
   openIntelligenceWindow: vi.fn(() => ({ ok: true }) as { ok: boolean; error?: string }),
   requestBackfill: vi.fn(async () => ({ queued: 0, deferred: 0 })),
@@ -100,6 +101,8 @@ vi.mock('../brain/intelligence-index', () => ({
   SIGN_IN_INDEX_COPY: 'Sign in to index.'
 }))
 vi.mock('../brain/brain-root', () => ({ brainDir: vi.fn(() => '/tmp/mock-brain') }))
+// Covered by its own tests; here only the wiring into brain:read matters.
+vi.mock('../brain/dashboard-extras', () => ({ withDashboardExtras: mocks.withDashboardExtras }))
 vi.mock('../brain/okf-daily-organizer', () => ({
   readOkfState: vi.fn(() => ({ lastRunDate: null, lastRunAt: null, lastSummary: null }))
 }))
@@ -124,7 +127,10 @@ const READER_CHANNELS = [
   'brain:okfForceOrganize',
   'brain:okfStatus',
   IPC.brainRead,
-  IPC.brainFieldDecision
+  IPC.brainFieldDecision,
+  'brain:companyMerge',
+  'brain:companyKeepApart',
+  'brain:companyUndo'
 ]
 const MAIN_WINDOW_CHANNELS = [
   IPC.brainOpenDashboard,
@@ -245,6 +251,12 @@ describe('brain IPC auth gates', () => {
 })
 
 describe('brain IPC behaviour kept from the entry point', () => {
+  it('adds the unread meetings and company suggestions to what brain:read returns', async () => {
+    const { handler } = setup()
+    expect(await handler(IPC.brainRead)(event)).toEqual({ dashboard: true, extras: true })
+    expect(mocks.withDashboardExtras).toHaveBeenCalledWith(settings, { dashboard: true })
+  })
+
   it('resolves the deal through the alias map and audits a recorded outcome', async () => {
     const { handler } = setup()
     const result = await handler(IPC.brainSetDealOutcome)(event, { dealSlug: 'Big Deal', outcome: 'won' })

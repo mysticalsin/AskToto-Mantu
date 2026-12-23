@@ -15,8 +15,8 @@ import { CLOUD_STT_UNCONFIGURED } from './adapter'
 export const DEFAULT_CLOUD_STT_GATEWAY_ID = 'default'
 
 export const CLOUD_STT_CREDENTIALS_MISSING =
-  'Cloud speech is not set up. For Nova-3, add a Cloudflare account API token in Settings → AI, ' +
-  'along with your account id or an account-scoped base URL (a gateway id is optional). ' +
+  'Cloud speech is not set up. For Nova-3, add a Cloudflare account API token and your account id ' +
+  'in Settings → Audio (a gateway id is optional). ' +
   'Managed profiles do not fall back to on-device speech.'
 
 /**

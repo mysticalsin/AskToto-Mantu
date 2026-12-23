@@ -131,7 +131,7 @@ export function outputTokenBudget(model: string, mode: AskStart['mode'], overrid
 export function streamOpenAI(opts: StreamOptions): StreamHandle {
   // Guard against silently falling through to the SDK's default baseURL (api.openai.com) when a
   // provider whose endpoint the USER supplies has none configured — without this, a misconfigured
-  // 'custom' (or 'cloudflare', whose endpoint is the operator's own Worker) entry would send its key
+  // 'custom' entry would send its key
   // and model to OpenAI's real backend instead of failing loudly.
   if (requiresUserBaseUrl(opts.providerId) && !opts.baseURL) {
     // Fire asynchronously so the caller has already stored the returned handle before onError runs.
