@@ -4,9 +4,27 @@
  */
 import { z } from 'zod'
 import type { Settings } from '@shared/ipc'
-import type { AccountEntity, DealEntity, EntityKind, PersonEntity } from '@shared/brain'
+import {
+  GraphEdgeSchema,
+  GraphNodeSchema,
+  type AccountEntity,
+  type BrainGraph,
+  type DealEntity,
+  type EntityKind,
+  type PersonEntity
+} from '@shared/brain'
 import { slugify } from './entity-values'
-import { listEntities, readAccount, readDeal, readPerson, writeAccount, writeDeal, writePerson } from './store'
+import {
+  listEntities,
+  readAccount,
+  readDeal,
+  readGraph,
+  readPerson,
+  writeAccount,
+  writeDeal,
+  writeGraph,
+  writePerson
+} from './store'
 
 type Entity = PersonEntity | AccountEntity | DealEntity
 
@@ -22,15 +40,81 @@ const RenamedSchema = z.object({
     })
   ),
   /** Companies that listed the merged-away person or deal. */
-  accounts: z.array(z.object({ id: z.string(), names: z.array(z.string()), had: z.boolean() }))
+  accounts: z.array(z.object({ id: z.string(), names: z.array(z.string()), had: z.boolean() })),
+  /** The merged-away graph node and its edges; `had`: the survivor already had the same edge. */
+  graph: z
+    .object({
+      from: z.string(),
+      into: z.string(),
+      node: GraphNodeSchema.optional(),
+      edges: z.array(z.object({ edge: GraphEdgeSchema, had: z.boolean() }))
+    })
+    .optional()
 })
 type Renamed = z.infer<typeof RenamedSchema>
 
-/** Read BEFORE the merge: the same names its repaint will match. */
-export function renamedByMerge(s: Settings, kind: EntityKind, from: Entity, intoName: string): Renamed {
+type Edge = BrainGraph['edges'][number]
+const edgeKey = (e: Edge): string => `${e.from}|${e.to}|${e.rel}`
+
+/** The edges the merge is about to move onto the survivor. */
+function graphMovedByMerge(s: Settings, from: string, into: string): Renamed['graph'] {
+  const graph = readGraph(s)
+  const existing = new Set(graph.edges.map(edgeKey))
+  const moved = (id: string): string => (id === from ? into : id)
+  return {
+    from,
+    into,
+    node: graph.nodes.find((n) => n.id === from),
+    edges: graph.edges
+      .filter((e) => e.from === from || e.to === from)
+      .map((edge) => ({ edge, had: existing.has(edgeKey({ ...edge, from: moved(edge.from), to: moved(edge.to) })) }))
+  }
+}
+
+/** The saved undo without the graph edges that end on a retracted node, so no trace of it stays in the journal. */
+export function withoutGraphEnds(
+  undo: unknown,
+  gone: (nodeId: string) => boolean
+): { undo: unknown; changed: boolean } {
+  const parsed = RenamedSchema.safeParse(undo)
+  const graph = parsed.data?.graph
+  const edges = graph?.edges.filter(({ edge }) => !gone(edge.from) && !gone(edge.to))
+  if (!parsed.success || !graph || !edges || edges.length === graph.edges.length) return { undo, changed: false }
+  return { undo: { ...parsed.data, graph: { ...graph, edges } }, changed: true }
+}
+
+/** Takes the moved edges off the survivor and puts the merged-away node and its edges back. */
+async function restoreGraph(s: Settings, saved: NonNullable<Renamed['graph']>): Promise<void> {
+  const { from, into, node, edges } = saved
+  const graph = readGraph(s)
+  const moved = (id: string): string => (id === from ? into : id)
+  const added = new Set(
+    edges.filter((x) => !x.had).map(({ edge }) => edgeKey({ ...edge, from: moved(edge.from), to: moved(edge.to) }))
+  )
+  const nodes = node && !graph.nodes.some((n) => n.id === node.id) ? [...graph.nodes, node] : graph.nodes
+  const known = new Set(nodes.map((n) => n.id))
+  const next = new Map(graph.edges.filter((e) => !added.has(edgeKey(e))).map((e) => [edgeKey(e), e]))
+  // An end that a later removal took away stays away.
+  for (const { edge } of edges) if (known.has(edge.from) && known.has(edge.to)) next.set(edgeKey(edge), edge)
+  await writeGraph(s, { nodes, edges: [...next.values()] })
+}
+
+/** Read BEFORE the merge: the same names its repaint will match, and the graph edges it will move. */
+export function renamedByMerge(
+  s: Settings,
+  merge: { kind: EntityKind; fromId: string; intoId: string },
+  from: Entity,
+  intoName: string
+): Renamed {
+  const { kind } = merge
   const forms = new Set([from.name, from.id, ...from.aliases].map(slugify).filter(Boolean))
   const hit = (name: string): boolean => forms.has(slugify(name))
-  const out: Renamed = { deals: [], people: [], accounts: [] }
+  const out: Renamed = {
+    deals: [],
+    people: [],
+    accounts: [],
+    graph: graphMovedByMerge(s, `${kind}:${merge.fromId}`, `${kind}:${merge.intoId}`)
+  }
   if (kind === 'account') {
     for (const id of listEntities(s, 'deal')) {
       const deal = readDeal(s, id)
@@ -58,6 +142,7 @@ export function renamedByMerge(s: Settings, kind: EntityKind, from: Entity, into
 export async function restoreRenamed(s: Settings, kind: EntityKind, intoName: string, undo: unknown): Promise<void> {
   const parsed = RenamedSchema.safeParse(undo)
   if (!parsed.success) return // a merge made before this was recorded
+  if (parsed.data.graph) await restoreGraph(s, parsed.data.graph)
   for (const { id, account } of parsed.data.deals) {
     const deal = readDeal(s, id)
     if (deal?.account === intoName) await writeDeal(s, id, { ...deal, account })

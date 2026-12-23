@@ -4,12 +4,11 @@
  */
 import { createHash } from 'node:crypto'
 import type { Settings } from '@shared/ipc'
+import { COMPANY_KEEP_APART_FILE as KEPT } from './brain-root'
 import { companyBase } from './company-name'
 import { mergeEntities, unmergeEntities } from './corrections'
 import { publishEntity, publishIndexes } from './publish'
 import { listEntities, readAccount, readJson, writeJson } from './store'
-
-const KEPT = 'company-keep-apart.json'
 
 export interface CompanySuggestion {
   a: { id: string; name: string }

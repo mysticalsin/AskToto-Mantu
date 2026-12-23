@@ -10,6 +10,7 @@ import {
 } from '@shared/brain'
 import { isRetractedTombstone, RETRACTED_KIND } from './conflict-copy-fence'
 import { commitmentKey, slugify } from './entity-values'
+import { withoutGraphEnds } from './merge-undo'
 import {
   newTally,
   reduceAccountToHuman,
@@ -180,11 +181,16 @@ export function scrubJournalEntry(entry: CorrectionEntry, scope: JournalScope): 
       }
       // What Undo would put back on other records is dropped when it cites the meeting.
       const citedByUndo = mentions(snap.undo, scope.file)
-      if (!from.touched && !into.touched && !citedByUndo) return keep(entry)
+      const saved = withoutGraphEnds(snap.undo, (node) => {
+        const [type, ...slug] = node.split(':')
+        if (type === 'meeting') return node === `meeting:${slugify(scope.file)}`
+        return (type === 'person' || type === 'account' || type === 'deal') && isDead(scope, type, slug.join(':'))
+      })
+      if (!from.touched && !into.touched && !citedByUndo && !saved.changed) return keep(entry)
       return {
         item: {
           ...entry,
-          snapshot: { fromEntity: from.side, intoEntity: into.side, ...(citedByUndo ? {} : { undo: snap.undo }) }
+          snapshot: { fromEntity: from.side, intoEntity: into.side, ...(citedByUndo ? {} : { undo: saved.undo }) }
         },
         tombstoned: false,
         redacted: true

@@ -1126,7 +1126,7 @@ function precheckMerge(
     snapshot: {
       fromEntity: JSON.parse(JSON.stringify(from)),
       intoEntity: JSON.parse(JSON.stringify(into)),
-      undo: renamedByMerge(s, payload.kind, from, into.name)
+      undo: renamedByMerge(s, payload, from, into.name)
     }
   }
 }
@@ -1220,7 +1220,7 @@ async function applyUnmerge(
 }
 
 /** Puts both records and what the merge renamed back. Refuses, never partially, when the merge entry is unusable or
- *  either side changed since (Q05 / D8-8): an edit, or a meeting read into the target. Graph edges are not reverted. */
+ *  either side changed since (Q05 / D8-8): an edit, or a meeting read into the target. */
 export async function unmergeEntities(
   s: Settings,
   payload: { targetSeq: number }
