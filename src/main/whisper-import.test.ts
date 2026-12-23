@@ -692,13 +692,15 @@ describe('whisper-import holds an un-pinned window on the probe instead of decod
   })
 
   it('terminates a hung whisper-asr-host child when transcription times out', async () => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       const pending = whisperImportTranscribe(speechChunk(), 'Portuguese')
       const assertion = expect(pending).rejects.toThrow(/timed out/i)
-      for (let i = 0; i < 30; i += 1) {
+      // Picking the installed size reads a file first, so real I/O has to be let through, not only microtasks.
+      for (let i = 0; i < 500; i += 1) {
         if (child.postMessage.mock.calls.some(([m]) => (m as { type?: string }).type === 'transcribe')) break
-        await Promise.resolve()
+        await vi.advanceTimersByTimeAsync(1)
+        await new Promise((resolve) => setImmediate(resolve))
       }
       expect(child.postMessage.mock.calls.some(([m]) => (m as { type?: string }).type === 'transcribe')).toBe(true)
       await vi.advanceTimersByTimeAsync(180_001)

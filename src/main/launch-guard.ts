@@ -1,6 +1,6 @@
 /**
  * What an installed app refuses to start with. The Electron fuses already ignore NODE_OPTIONS, --inspect and
- * ELECTRON_RUN_AS_NODE; no fuse covers the Chromium switches below, each of which lets another program on the
+ * the run-as-node variable; no fuse covers the Chromium switches below, each of which lets another program on the
  * machine read the app, run code inside it or turn a protection off. Kept open for development and QA-identity
  * builds, a test copy whose inspector fuse was switched on (that copy is already under the harness's control),
  * and a machine whose administrator writes `"allowDebugSwitches": true` in the machine-wide managed-config,

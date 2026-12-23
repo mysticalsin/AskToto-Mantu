@@ -103,7 +103,7 @@ import {
   extractionWindowSize as resolveExtractionWindowSize,
   prepareMeetingWindows,
   recruitingRulesFor,
-  verifyExtraction
+  verifyInTurns
 } from './extraction-normalization'
 
 export {
@@ -840,7 +840,7 @@ export async function ingestExtraction(
   sourceRootId?: string
 ): Promise<void> {
   // A persisted checkpoint can predate verification and retention plumbing: re-verify, then apply the filter.
-  x = preparedText === undefined ? x : retainExtraction(s, verifyExtraction(x, preparedText), preparedText, md)
+  x = preparedText === undefined ? x : retainExtraction(s, await verifyInTurns(x, preparedText), preparedText, md)
   const key = indexKey ?? basename(file)
   x = await lateGate(x, await readSourceText(file), file)
   if (x.retention_skipped) {

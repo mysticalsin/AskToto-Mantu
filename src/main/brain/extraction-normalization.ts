@@ -6,6 +6,7 @@ import { redactSecrets } from '@shared/redact'
 import { stripContactPii } from '@shared/brain-contact-pii'
 import { localSlotTokens } from '../llm/local'
 import { correctedLater, settleLater } from './later-statements'
+import { allAtOnce, inSteps, type Steps } from './in-steps'
 import { EXTRACTION_REMINDER, fitWindowChars } from './local-extraction-fit'
 import { commitmentKey, pushUnique, slugify } from './store'
 
@@ -248,22 +249,34 @@ function withoutGuessedOwners(x: MeetingExtraction, transcript: string): Meeting
 
 /** Verify numeric facts and commitment quotes against the exact prepared model input. */
 export function verifyExtraction(x: MeetingExtraction, preparedText: string): MeetingExtraction {
+  return allAtOnce(verifySteps(x, preparedText))
+}
+
+/** `verifyExtraction` in small pieces, for `inSteps`: a long meeting takes long enough to freeze the windows. */
+export function* verifySteps(x: MeetingExtraction, preparedText: string): Steps<MeetingExtraction> {
   const grounding = stripLanguageMarkers(preparedText)
   // First, what a later statement replaced or took back; what is left is then checked against the transcript.
-  const settled = settleLater(x, grounding)
-  const numeric_facts = settled.numeric_facts.map((f) => {
+  const settled = yield* settleLater(x, grounding)
+  const numeric_facts: MeetingExtraction['numeric_facts'] = []
+  for (const f of settled.numeric_facts) {
+    yield
     const outcome = verifyNumericFact({ value: f.value, quote: f.quote, unit: f.unit ?? undefined }, grounding)
-    return outcome === 'verified' ? f : { ...f, confidence: 'AMBIGUOUS' as const }
-  })
-  const commitments = withoutGuessedOwners(settled, grounding).map((c) => {
-    if (!c.quote) return c
-    return alignQuote(c.quote, grounding) ? c : { ...c, confidence: 'AMBIGUOUS' as const }
-  })
+    numeric_facts.push(outcome === 'verified' ? f : { ...f, confidence: 'AMBIGUOUS' as const })
+  }
+  const commitments: MeetingExtraction['commitments'] = []
+  for (const c of withoutGuessedOwners(settled, grounding)) {
+    yield
+    commitments.push(!c.quote || alignQuote(c.quote, grounding) ? c : { ...c, confidence: 'AMBIGUOUS' as const })
+  }
   return { ...settled, numeric_facts, commitments }
 }
 
+/** `verifyExtraction` with turns for the main process, which the windows need. */
+export const verifyInTurns = (x: MeetingExtraction, preparedText: string): Promise<MeetingExtraction> =>
+  inSteps(verifySteps(x, preparedText))
+
 export function verifyDealAmount(amount: Deal['amount'], transcript: string): boolean {
-  if (!amount || correctedLater(amount.value, amount.quote, transcript)) return false
+  if (!amount || correctedLater(amount.value, amount.quote, stripLanguageMarkers(transcript))) return false
   return (
     verifyNumericFact(
       { value: amount.value, quote: amount.quote, unit: amount.currency },
@@ -275,7 +288,7 @@ export function verifyDealAmount(amount: Deal['amount'], transcript: string): bo
 export function verifyDealCloseDate(closeDate: Deal['close_date'], transcript: string): boolean {
   if (!closeDate || !closeDate.quote) return false
   if (!alignQuote(closeDate.quote, stripLanguageMarkers(transcript))) return false
-  if (correctedLater(closeDate.value, closeDate.quote, transcript)) return false
+  if (correctedLater(closeDate.value, closeDate.quote, stripLanguageMarkers(transcript))) return false
   const nums = extractNumerals(closeDate.value)
   if (nums.length === 0) return false
   return nums.every((n) => numeralDerivable(n.value, closeDate.quote))

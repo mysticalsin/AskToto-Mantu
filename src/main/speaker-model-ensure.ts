@@ -14,7 +14,7 @@ import { app, net } from 'electron'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { mainLog } from './logger'
 import * as storeMod from './store'
-import { renameWhenFreeSync } from './infra/storage/durable-write'
+import { renameWhenFree } from './infra/storage/durable-write'
 
 export const SPEAKER_MODEL_URL =
   'https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/7829dca2f727a909e19d85983779c16db91a8f98/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx'
@@ -294,7 +294,7 @@ async function runEnsure(deps: EnsureSpeakerModelDeps): Promise<EnsureSpeakerMod
       return { ok: false, reason: 'verify', error: 'Speaker model SHA-256 verification failed.' }
     }
 
-    renameWhenFreeSync(partial, dest)
+    await renameWhenFree(partial, dest)
     mainLog.info('[speaker-model] provisioned embedding.onnx to userData')
     return { ok: true, path: dest, source: 'downloaded' }
   } catch (error) {

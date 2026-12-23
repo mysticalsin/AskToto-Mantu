@@ -56,6 +56,12 @@ vi.mock('./asr-model-manifest', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./asr-model-manifest')>()),
   HIGH_TIER_ASR_MODEL: mocks.asrFixture
 }))
+// The speech host reads vocabulary through the signed-in account; nothing in this suite decodes.
+vi.mock('./asr-vocabulary-snapshot', () => ({
+  currentAsrLanguagePin: vi.fn(),
+  peekAsrVocabulary: vi.fn(() => []),
+  readAsrVocabularyForDecode: vi.fn()
+}))
 vi.mock('./cohere-device-provisioner', () => ({ getCohereDeviceState: vi.fn() }))
 vi.mock('./whisper-device-provisioner', () => ({ getWhisperDeviceTierState: vi.fn() }))
 vi.mock('./features/components', () => ({

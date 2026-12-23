@@ -42,7 +42,7 @@ import {
   resolveSelectedSpeechPack,
   userDataSpeechPackRoot
 } from './asr-lean-pack'
-import { renameWhenFreeSync } from './infra/storage/durable-write'
+import { renameWhenFree } from './infra/storage/durable-write'
 
 // The Windows archive extractor is no longer used by the pinned per-file download; it stays reachable for a future
 // archive-pinned Parakeet mirror (see PARAKEET_ARCHIVE_PIN) until the owner decides to delete it.
@@ -446,7 +446,7 @@ async function fetchParakeetToUserData(onProgress?: AsrProgressReporter): Promis
     // Only replace the incomplete fallback after the complete verified staged model passes the same
     // readiness predicate as the live engine.
     rmSync(destDir, { recursive: true, force: true })
-    renameWhenFreeSync(stagingRoot, destDir)
+    await renameWhenFree(stagingRoot, destDir)
   } finally {
     rmSync(stagingRoot, { recursive: true, force: true })
   }

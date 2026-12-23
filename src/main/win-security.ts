@@ -191,18 +191,14 @@ function parseProbeOutput(output: string): AclProbe | null {
   return null
 }
 
-const ACL_SYNC_TIMEOUT_MS = 8000
-// A cold PowerShell behind an antivirus scan can need more, and two failures switch the policy off.
-const ACL_SYNC_RETRY_TIMEOUT_MS = 20_000
-
-function readAcl(path: string, timeout = ACL_SYNC_TIMEOUT_MS): AclProbe | null {
+function readAcl(path: string): AclProbe | null {
   const spec = aclProbeCommand(path)
   try {
     const output = execFileSync(spec.command, spec.args, {
       input: spec.input,
       encoding: 'utf8',
       stdio: ['pipe', 'pipe', 'ignore'],
-      timeout,
+      timeout: 8000,
       windowsHide: true
     })
     return parseProbeOutput(output)
@@ -214,15 +210,19 @@ function readAcl(path: string, timeout = ACL_SYNC_TIMEOUT_MS): AclProbe | null {
 /** Upper bound for one async ACL probe; a wedged PowerShell is killed and the path is untrusted. */
 const ACL_ASYNC_TIMEOUT_MS = 8000
 
+// A cold PowerShell behind an antivirus scan can need more than the synchronous probe waits. Nothing is frozen by
+// waiting longer in the background.
+const ACL_BACKGROUND_TIMEOUT_MS = 20_000
+
 /** Same probe as `readAcl`, but through the async `execFile`: the Electron main thread is never blocked. */
-function readAclAsync(path: string): Promise<AclProbe | null> {
+function readAclAsync(path: string, timeout = ACL_ASYNC_TIMEOUT_MS): Promise<AclProbe | null> {
   const spec = aclProbeCommand(path)
   return new Promise((resolve) => {
     try {
       const child = execFile(
         spec.command,
         spec.args,
-        { encoding: 'utf8', timeout: ACL_ASYNC_TIMEOUT_MS, windowsHide: true, maxBuffer: 1024 * 1024 },
+        { encoding: 'utf8', timeout, windowsHide: true, maxBuffer: 1024 * 1024 },
         (err, stdout) => resolve(err ? null : parseProbeOutput(String(stdout)))
       )
       child.stdin?.on('error', () => undefined)
@@ -277,7 +277,7 @@ export async function isPathAdminOnlyWritableAsync(path: string): Promise<boolea
 //     retry. A verdict ACL_VERDICT_MAX_AGE_MS old is never served.
 //   • untrusted switches the machine restrictions off, so one failed probe is not believed for long: after
 //     ACL_FAILED_RETRY_MS the next read probes synchronously once more. A second failure in a row is kept
-//     like any other verdict.
+//     like any other verdict, and a longer background probe starts, which may answer for a slow PC.
 // Both ages are long because every probe starts a PowerShell process: refreshing every few seconds is
 // itself a constant load on a weak PC. The maximum leaves room for the refresh to land before a read would
 // have to wait for one.
@@ -330,7 +330,7 @@ function refreshAclVerdict(stale: AclMemo): void {
   if (aclRefreshing.has(identity)) return
   const at = Date.now() // age counts from the start: the ACL may change while the probe runs
   const refresh = async (): Promise<void> => {
-    const acl = await readAclAsync(stale.path)
+    const acl = await readAclAsync(stale.path, ACL_BACKGROUND_TIMEOUT_MS)
     // The probe went by path. If another file is there now, the answer may be about that one.
     const now = await lstat(stale.path).catch(() => null)
     // Checked after the last await: a newer synchronous probe owns the slot and must not be overwritten.
@@ -341,8 +341,10 @@ function refreshAclVerdict(stale: AclMemo): void {
       aclMemo = { ...stale, at }
       return
     }
-    // No answer must not withdraw a valid policy, and trust is never granted from the background.
-    if (acl === null || (trusted && !stale.trusted)) {
+    // No answer must not withdraw a valid policy, and trust is never granted from the background. The exception is a
+    // file no synchronous probe could read: dropping the memo would only repeat those probes. The identity check
+    // below then stands for the one a synchronous read makes.
+    if (acl === null || (trusted && !stale.trusted && stale.failures < 2)) {
       aclMemo = null
       return
     }
@@ -369,14 +371,14 @@ function aclTrusted(path: string, st: Stats): boolean {
       return known.trusted
     }
   }
-  // The one repeat after a failed probe waits longer. Later ones do not, so a broken PowerShell stalls less.
-  const acl = readAcl(path, known?.failures === 1 ? ACL_SYNC_RETRY_TIMEOUT_MS : ACL_SYNC_TIMEOUT_MS)
+  const acl = readAcl(path)
   // A failed probe memoizes its fail-closed `false` too: otherwise a machine where powershell is missing
   // or wedged pays readAcl's full 8 s timeout on every privileged IPC call.
   const trusted = acl ? evaluateAclTrust(acl) : false
   const failures = acl ? 0 : (known?.failures ?? 0) + 1
   const { dev, ino, mtimeMs, ctimeMs, size } = st
   aclMemo = { path, dev, ino, mtimeMs, ctimeMs, size, trusted, at: now, failures }
+  if (failures >= 2) refreshAclVerdict(aclMemo)
   return trusted
 }
 

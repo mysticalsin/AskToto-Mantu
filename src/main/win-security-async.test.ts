@@ -279,7 +279,8 @@ describe('an older ACL verdict: served at once, refreshed in the background', ()
       await settleAclRefreshForTests()
     }
     expect(calls.sync).toBe(2)
-    expect(calls.async).toHaveLength(9) // one background attempt per refresh period
+    // One longer look right after the second failure, then one per refresh period.
+    expect(calls.async).toHaveLength(10)
   })
 
   it('retries a failed first probe after 5 s, so a direct reader gets trust back then', () => {
