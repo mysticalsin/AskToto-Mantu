@@ -35,13 +35,19 @@ import {
   type RollbackAuthority,
   type TransferAuthorityProbe
 } from './service-authority'
-import { AUTO_BACKUP_COMPONENT_ID, createAutoBackupAdmission, interruptTransfer, selectionBoundIds } from './service-auto-backup'
+import {
+  AUTO_BACKUP_COMPONENT_ID,
+  createAutoBackupAdmission,
+  interruptTransfer,
+  selectionBoundIds
+} from './service-auto-backup'
 import { resolveEngineReadinessState } from './service-engine-state'
 import { componentManifestIdentity, resolveSpeechPack } from './resolver'
 import { runSpeechPackSelfTest } from './self-test'
 import type { PriorReadyMarker } from './activation-authority'
 import type { PackageRuntimeContract } from './package-contract'
 import {
+  type OptionalComponentId,
   installedOptionalComponents,
   readLocalModelFacts,
   resolveOptionalComponents,
@@ -82,6 +88,8 @@ export interface SpeechPackServiceOptions {
   shutdownTimeoutMs?: number
   /** Local LLM registry and runtime facts for the optional-component status (G87); a throw reads as unknown. */
   localModelFacts?: () => LocalModelFacts | undefined
+  /** Optional components whose models are on disk outside the speech packs; a throw reads as none. */
+  modelsOnDisk?: () => Promise<ReadonlySet<OptionalComponentId>>
   /** Whether the egress policy admits a host; the lean auto-backup refuses when this is absent (fail closed). */
   hostAllowed?: (host: string) => boolean
   /** Download timing for this service's engine, for example the lean backup's byte-rate cap. */
@@ -373,6 +381,7 @@ export function createSpeechPackService(options: SpeechPackServiceOptions) {
       components: rows,
       optionalComponents: resolveOptionalComponents({
         contract: packageContract,
+        onDisk: await options.modelsOnDisk?.().catch(() => undefined),
         installed: installedOptionalComponents(rows),
         speechRows: rows,
         localModel: readLocalModelFacts(options.localModelFacts)

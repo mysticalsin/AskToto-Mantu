@@ -41,6 +41,8 @@ export interface OptionalComponentFacts {
   host?: OptionalRuntimeHostFacts
   /** Components whose verified weights are already on disk (for example a ready speech-pack row). */
   installed: ReadonlySet<OptionalComponentId>
+  /** Models found on disk outside the speech packs (the same checks that decode with them). */
+  onDisk?: ReadonlySet<OptionalComponentId>
   /** Speech-pack rows, for the distinct failure of a speech component (G87). */
   speechRows?: readonly SpeechRowFacts[]
   /** Local LLM registry and runtime facts; without them the local LLM is judged by `installed` alone. */
@@ -91,7 +93,10 @@ function failureFor(
   if (blocked) return BLOCKED_BY_FAILURE_MODE[blocked]
   // A bundled component has no download or repair path of its own; its package status is the only signal.
   if (presence === 'bundled') return null
-  const row = facts.speechRows?.find((item) => item.componentId === descriptor.modelComponentId)
+  // A model that is already on disk has nothing left to download or repair in its pack row.
+  const row = facts.onDisk?.has(descriptor.id)
+    ? undefined
+    : facts.speechRows?.find((item) => item.componentId === descriptor.modelComponentId)
   if (row) {
     if (
       row.state === 'error' &&
@@ -123,10 +128,12 @@ function statusFor(descriptor: OptionalComponentDescriptor, facts: OptionalCompo
   const blocked = blockedBy(facts.contract, readiness)
   const localModel = descriptor.localModelId !== null ? facts.localModel : undefined
   // local-llm has no speech-pack row; its weights are present when the registry says both files are.
-  const weightsInstalled = facts.installed.has(descriptor.id) || localModel?.downloaded === true
+  const ownedHere = facts.installed.has(descriptor.id) || localModel?.downloaded === true
+  const weightsInstalled = ownedHere || facts.onDisk?.has(descriptor.id) === true
   const presence = presenceFor(facts.contract, weightsInstalled, readiness === 'ready')
   const removable =
     (presence === 'installed' || presence === 'model-only') &&
+    ownedHere &&
     (localModel === undefined || localModel.source === 'download')
   return {
     id: descriptor.id,

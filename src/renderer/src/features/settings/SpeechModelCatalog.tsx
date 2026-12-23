@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
 import { preferredFreshAsrEngine } from '@shared/asr-hardware-preference'
 import { COHERE_DEVICE_TIERS, evaluateCohereHardware } from '@shared/cohere-device-tier'
@@ -131,6 +131,20 @@ export function SpeechModelCatalog({
     const followUp = setTimeout(() => void refreshSpeechTierState(), 250)
     return () => clearTimeout(followUp)
   }, [hasBridge, settings.asrEngine])
+
+  // Which on-device audio models are on this computer, from main's own disk check. Null until it answers.
+  const [localReady, setLocalReady] = useState<ReadonlySet<string> | null>(null)
+  useEffect(() => {
+    if (typeof window.toto?.localModelsList !== 'function') return
+    let open = true
+    void window.toto
+      .localModelsList()
+      .then((models) => open && setLocalReady(new Set(models.filter((m) => m.ready).map((m) => m.id))))
+      .catch(() => undefined)
+    return () => {
+      open = false
+    }
+  }, [])
 
   const hardwareUnverified = hasBridge && (!tierState || tierState.status === 'unavailable' || tierState.ramGB <= 0)
   const ramGB = hasBridge ? (tierState?.ramGB ?? 0) : 16
@@ -391,6 +405,7 @@ export function SpeechModelCatalog({
         <div className="flex flex-col gap-1.5">
           {audioModelCards.map((card) => {
             const active = currentLocalModelId === card.id
+            const present = localReady?.has(card.id) === true || (card.id === 'mistral-voxtral-4b' && voxtralReady)
             const disabled = localModelLocked || !card.eligible
             return (
               <button
@@ -423,7 +438,7 @@ export function SpeechModelCatalog({
                     )}
                     {active && (
                       <span className="rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)]">
-                        In use
+                        {present ? 'In use' : localReady ? 'Selected, not downloaded' : 'Selected'}
                       </span>
                     )}
                   </span>
