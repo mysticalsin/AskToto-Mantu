@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
@@ -36,6 +37,23 @@ const meeting: SaveMeeting = {
   recap: ''
 }
 
+/** Windows has no read-only folder in the POSIX sense: there everyone loses the right to add files and folders. */
+function icacls(...args: string[]): void {
+  const exe = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'icacls.exe')
+  execFileSync(exe, args, { stdio: 'pipe', windowsHide: true, timeout: 8000 })
+}
+const EVERYONE = '*S-1-1-0'
+
+function refuseFiles(dir: string): void {
+  if (process.platform === 'win32') icacls(dir, '/deny', `${EVERYONE}:(WD,AD)`)
+  else chmodSync(dir, 0o500)
+}
+
+function acceptFiles(dir: string): void {
+  if (process.platform === 'win32') icacls(dir, '/remove:d', EVERYONE)
+  else chmodSync(dir, 0o700)
+}
+
 let root: string
 let folder: string
 let settings: Settings
@@ -50,27 +68,27 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  if (existsSync(folder)) chmodSync(folder, 0o700)
-  rmSync(root, { recursive: true, force: true })
+  if (existsSync(folder)) acceptFiles(folder)
+  rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
 })
 
 const save = () =>
   writeMeetingOnce({ completed: new Set() }, settings, meeting, new TranscriptSaveReceiptStore(), undefined)
 
-// A read-only folder cannot be made this way on Windows or as root.
-const readOnlyWorks = process.platform !== 'win32' && process.getuid?.() !== 0
+// Root may write into a read-only folder, so there it proves nothing.
+const canRefuse = process.platform === 'win32' || process.getuid?.() !== 0
 
-describe.runIf(readOnlyWorks)('a meeting the folder refused is not lost', () => {
+describe.runIf(canRefuse)('a meeting the folder refused is not lost', () => {
   it('keeps a copy on this computer and puts it back once the folder can be written', async () => {
     mkdirSync(folder)
-    chmodSync(folder, 0o500)
+    refuseFiles(folder)
     await expect(save()).rejects.toThrow()
     expect(readdirSync(keptMeetingsDir())).toHaveLength(1)
 
     await restoreKeptMeetings(settings)
     expect(readdirSync(keptMeetingsDir())).toHaveLength(1) // still refused: the copy stays
 
-    chmodSync(folder, 0o700)
+    acceptFiles(folder)
     await restoreKeptMeetings(settings)
     expect(readdirSync(folder).filter((n) => n.startsWith('.autosave-draft-'))).toHaveLength(1)
     expect(readdirSync(keptMeetingsDir())).toHaveLength(0)
