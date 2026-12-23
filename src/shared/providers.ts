@@ -102,11 +102,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     kind: 'openai',
     tier: 'featured',
     baseUrl: 'https://integrate.api.nvidia.com/v1',
-    models: [
-      'nvidia/nemotron-3.5-lightning-30b-a3b',
-      'nvidia/nemotron-3-ultra-550b-a55b',
-      'qwen/qwen4-35b-a3b'
-    ],
+    models: ['nvidia/nemotron-3.5-lightning-30b-a3b', 'nvidia/nemotron-3-ultra-550b-a55b', 'qwen/qwen4-35b-a3b'],
     ...ladderModels('nvidia'),
     keyHint: 'nvapi-…',
     keyPattern: '^nvapi-',

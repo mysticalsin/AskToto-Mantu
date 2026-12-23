@@ -405,9 +405,17 @@ describe('an Operator-paid ask keeps the model ids the Operator already accepts'
     vi.stubGlobal('fetch', fetcher)
     const h = handlers()
     streamOperatorAsk({
-      providerId: 'openai', kind: 'openai', apiKey: '', viaOperator: true,
+      providerId: 'openai',
+      kind: 'openai',
+      apiKey: '',
+      viaOperator: true,
       operatorTransport: { url: 'https://operator.test', secret: 'METIS-OP-1.fixture' },
-      model: 'gpt-6-luna', temperature: 0.2, system: 'sys', req, handlers: h, ...over
+      model: 'gpt-6-luna',
+      temperature: 0.2,
+      system: 'sys',
+      req,
+      handlers: h,
+      ...over
     })
     await vi.waitFor(() => expect(h.onDone).toHaveBeenCalled())
     const body = JSON.parse(String((fetcher.mock.calls[0]?.[1] as RequestInit).body)) as { model: string }

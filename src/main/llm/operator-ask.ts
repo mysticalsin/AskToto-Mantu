@@ -35,9 +35,7 @@ export function streamOperatorAsk(opts: StreamOptions): StreamHandle {
   }
 
   // A company pin goes as it is. Anything the ladder chose goes under the id the Operator already accepts.
-  const model = opts.modelPinned
-    ? opts.model
-    : operatorPaidModel(opts.providerId, opts.model, opts.reasoningEffort)
+  const model = opts.modelPinned ? opts.model : operatorPaidModel(opts.providerId, opts.model, opts.reasoningEffort)
   const handlers = namingModel(opts.handlers, opts.model, model)
 
   // The Worker binds the licence to this ID. Never transmit conversation text or a screenshot
