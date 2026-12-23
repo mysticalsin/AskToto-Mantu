@@ -16,10 +16,4 @@ describe('readable without squinting', () => {
     expect(bad).toEqual([])
   })
 
-  it('says what it is doing while it reads, and lets the keyboard skip the header', () => {
-    const app = readFileSync(join(SRC, 'App.tsx'), 'utf8')
-    expect(app).toContain('Reading your meetings')
-    expect(app).toContain('Still reading')
-    expect(app).toContain('Skip to content')
-  })
 })

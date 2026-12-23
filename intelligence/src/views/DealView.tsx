@@ -126,7 +126,7 @@ export const DealView = memo(function DealView({ data }: Props) {
 
   // The list is risk-first: join each deal to its own account_graph node (by type + bid_id) for the
   // relationship-health signals, score it alongside its broken-commitment count, and put the deal that
-  // most needs attention at the top — no separate screen required to find it.
+  // most needs attention at the top, so no separate screen required to find it.
   const rankedDeals = useMemo(() => {
     const dealNodeByBidId = new Map<string, GraphNode>()
     for (const n of data.account_graph.nodes) {

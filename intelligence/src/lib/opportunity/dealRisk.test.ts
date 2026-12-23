@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { assessDeal, RISK_HIGH_AT } from './dealRisk'
 import { call, commitment, dealStub, moment, objection } from './testkit'
@@ -34,6 +32,7 @@ describe('assessDeal', () => {
     const r = assessDeal(dealStub({ meetings: meetings('2026-02-20') }), [c], NOW)
     expect(r.action).toMatchObject({ id: 'next-step' })
     expect(r.action?.rule).toContain('20 Feb')
+    expect(r.action?.rule).not.toMatch(/Rule \d|\d{4}-\d{2}-\d{2}/)
     expect(r.action?.evidence[0]).toMatchObject({ meeting: 'a.md', quote: 'maybe later' })
   })
 
@@ -81,13 +80,5 @@ describe('assessDeal', () => {
     const a = assessDeal(dealStub({ meetings: meetings('2026-02-27') }), [healthy('2026-02-27')], NOW)
     const b = assessDeal(dealStub({ meetings: meetings('2026-02-27') }), [{ ...healthy('2026-02-27'), moments: [moment('listening', 'q')] }], NOW)
     expect(b.level).toBe(a.level)
-  })
-})
-
-describe('the reason reads as words', () => {
-  it('carries no rule number and no raw date', () => {
-    const source = readFileSync(resolve(__dirname, 'dealRisk.ts'), 'utf8')
-    expect(source).not.toMatch(/['`]Rule \d/)
-    expect(source).not.toMatch(/\$\{latest\.date\}/)
   })
 })

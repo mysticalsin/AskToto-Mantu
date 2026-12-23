@@ -108,7 +108,7 @@ describe('MQA-222 — an empty view is still a page', () => {
   }
 })
 
-describe('MQA-225 — one promise written on a deal and on a person is counted once', () => {
+describe('MQA-225: one promise written on a deal and on a person is counted once', () => {
   const today = read('lib', 'today.ts')
 
   it('dedupes on the full identity, so two genuinely different promises both survive', () => {
@@ -117,6 +117,14 @@ describe('MQA-225 — one promise written on a deal and on a person is counted o
 
   it('has one ledger for every list on Today', () => {
     expect(today.match(/data\.people\) for \(const c of p\.commitments/g)).toHaveLength(1)
+  })
+})
+
+describe('the first read and the keyboard', () => {
+  it('says what it is doing while it reads, and lets the keyboard skip the header', () => {
+    expect(app).toContain('Reading your meetings')
+    expect(app).toContain('Still reading')
+    expect(app).toContain('Skip to content')
   })
 })
 
