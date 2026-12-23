@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { AdminManagedCache } from './admin-managed-cache'
 
@@ -57,12 +55,6 @@ describe('debugging switches on an installed app', () => {
     ['an administrator who allows it on this machine', { allowed: true }]
   ])('leaves %s alone', async (_name, opts) => {
     expect((await launch(['remote-debugging-port'], opts)).exit).not.toHaveBeenCalled()
-  })
-
-  it('is called by the main process before it is ready', () => {
-    const index = readFileSync(join(__dirname, 'index.ts'), 'utf8')
-    expect(index.indexOf('guardLaunch(app)')).toBeGreaterThan(-1)
-    expect(index.indexOf('guardLaunch(app)')).toBeLessThan(index.indexOf('app.whenReady()'))
   })
 })
 

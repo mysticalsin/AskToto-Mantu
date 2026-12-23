@@ -114,7 +114,7 @@ function adminPolicyIdentity(): AdminPolicyIdentity {
   try {
     const stat = statSync(path)
     adminPolicyPathState = 'present'
-    return { path, mtime: stat.mtimeMs, dev: stat.dev, ino: stat.ino }
+    return { path, mtime: stat.mtimeMs, ctime: stat.ctimeMs, dev: stat.dev, ino: stat.ino }
   } catch (error) {
     adminPolicyPathState = (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'absent' : 'unknown'
     return { path, mtime: 0, dev: 0, ino: 0 }
