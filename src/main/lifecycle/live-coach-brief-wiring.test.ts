@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   confidential: vi.fn(),
   loadPerson: vi.fn(),
   loadDeal: vi.fn(),
+  aliasMap: vi.fn(() => new Map<string, { kind: string; id: string; displayName: string }>()),
   portSpy: vi.fn(),
   entitySlugs: vi.fn(),
   peopleBatch: vi.fn()
@@ -30,6 +31,10 @@ vi.mock('../secrets', () => ({ encryptSecret: (plain: string) => Buffer.from(pla
 vi.mock('../auth', () => ({ authStatus: () => ({ signedIn: true, email: mocks.email() }) }))
 vi.mock('../brain/recall-status', () => ({ brainRecallStatus: mocks.recallStatus }))
 vi.mock('../brain/confidential-memo', () => ({ readConfidentialMeetingsMemo: mocks.confidential }))
+vi.mock('../brain/corrections', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../brain/corrections')>()),
+  readAliasMap: mocks.aliasMap
+}))
 vi.mock('../brain/people-batch', () => ({ loadPeopleBatch: mocks.peopleBatch }))
 vi.mock('../brain/store', () => ({
   loadAccount: vi.fn(),
@@ -197,8 +202,19 @@ describe('the production brief', () => {
     ])
     expect(io.recallStatus).toBe(mocks.recallStatus)
     expect(io.confidential).toBe(mocks.confidential)
-    expect(io.person).toBe(mocks.loadPerson)
-    expect(io.deal).toBe(mocks.loadDeal)
+  })
+
+  it('loads a person or a deal through the brain store, by the file a stored name points at', () => {
+    mocks.aliasMap.mockReturnValueOnce(
+      new Map([['jane-roe', { kind: 'person', id: 'jane-doe', displayName: 'Jane Roe' }]])
+    )
+    createProductionBrief(host())
+    const io = mocks.portSpy.mock.lastCall![0] as Record<'person' | 'deal', (s: unknown, name: string) => unknown>
+    const settings = { encryptTranscripts: false }
+    io.person(settings, 'Jane Roe')
+    io.deal(settings, 'Acme Renewal')
+    expect(mocks.loadPerson).toHaveBeenLastCalledWith(settings, 'jane-doe')
+    expect(mocks.loadDeal).toHaveBeenLastCalledWith(settings, 'acme-renewal')
   })
 
   it('finds people with no company through the brain store, and keeps only those', async () => {

@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { app } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -41,9 +42,9 @@ describe('the provider of a profile that never chose one', () => {
 
   beforeEach(() => {
     fleet.only = null
-    userData = app.getPath('userData')
-    rmSync(userData, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
-    mkdirSync(userData, { recursive: true })
+    // A profile of its own: the mocked userData is one folder for the whole run, written by other files meanwhile.
+    userData = mkdtempSync(join(tmpdir(), 'metis-first-ready-'))
+    vi.mocked(app.getPath).mockImplementation((name) => (name === 'userData' ? userData : join(userData, name)))
     reset()
   })
   afterEach(() => {

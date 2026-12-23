@@ -247,16 +247,18 @@ describe('M2-0430: the transcript is saved when the drain completes, never gated
     expect(summaryHeading(salesMode)).toBe('Sales summary')
   })
 
-  it('does not start cold-call coaching because a general meeting quotes those words', () => {
+  it.each([
+    'meeting',
+    'general'
+  ])('does not start cold-call coaching because a %s meeting quotes those words', (meetingMode) => {
     const ready = { localSummaryReady: true, providerReady: false, cloudCoachOn: true }
     const said: TranscriptLine[] = [{ speaker: 'them', text: 'Cold call with Ada', t: 1 }]
-    const generic = host(ready, said)
+    const generic = host({ ...ready, meetingMode }, said)
     generic.maybeFireRecap()
     expect(generic.context.generateColdCallCoaching).not.toHaveBeenCalled()
-    expect(generic.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'general' })
+    expect(generic.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: meetingMode })
     generic.context.pm = null
-    const mode = evaluate<string>(reviewModeExpression(), generic.context)
-    expect(mode).toBe('general')
+    expect(evaluate<string>(reviewModeExpression(), generic.context)).toBe(meetingMode)
   })
 
   it('the coaching callback itself never asks the model for another mode, an empty transcript, or a path', () => {

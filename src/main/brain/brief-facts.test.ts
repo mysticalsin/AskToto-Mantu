@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { MeetingExtractionSchema } from '@shared/brain'
 import { buildExternalPreBrief } from '../calendar/external-prebrief'
 import { resolveCompany } from '../features/company-intel/resolve'
@@ -9,6 +9,16 @@ import { retractField } from './retract-entity'
 import { retainExtraction } from './retention-stage'
 import { shownClaim } from './shown-claim'
 import { ownPromiseOwners } from './who-said'
+
+vi.mock('../logger', () => ({
+  auditLog: vi.fn(),
+  mainLog: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }
+}))
+// No erased people here; forget-suppress.test.ts covers the suppression list and its disk read.
+vi.mock('./forget-suppress', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./forget-suppress')>()),
+  suppressForgotten: (_s: unknown, extraction: unknown) => ({ extraction, changed: 0 })
+}))
 
 const EVENT = {
   subject: 'Quarterly planning',

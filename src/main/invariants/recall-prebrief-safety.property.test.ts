@@ -12,6 +12,7 @@ import {
 } from '../brain/recall-ranking'
 import {
   buildExternalPreBrief,
+  externalPreBriefNotice,
   externalPreBriefNotificationText,
   PUBLIC_EMAIL_DOMAINS
 } from '../calendar/external-prebrief'
@@ -24,7 +25,12 @@ const validExternalDomainArb = fc
 const companyDomainArb = validExternalDomainArb.filter((domain) => !PUBLIC_EMAIL_DOMAINS.has(domain))
 
 /** The company name the pre-brief shows for one external guest, with no subject and no Brain context. */
-async function companyForGuestAt(domain: string, subject = ''): Promise<string | null> {
+async function companyForGuestAt(domain: string): Promise<string | null> {
+  return (await briefForGuestAt(domain))?.company ?? null
+}
+
+/** The pre-brief for one external guest with no Brain context, or null when the address is not external. */
+async function briefForGuestAt(domain: string, subject = '') {
   const ev: CalendarEvent = {
     subject,
     start: '2026-12-01T15:00:00.000Z',
@@ -36,14 +42,13 @@ async function companyForGuestAt(domain: string, subject = ''): Promise<string |
   }
   const info = classifyExternalMeeting(ev.attendeeList)
   if (!info.isExternal) return null
-  const payload = await buildExternalPreBrief(
+  return buildExternalPreBrief(
     ev,
     info,
     async () => ({ kind: 'unavailable' }),
     Date.parse('2026-12-01T14:55:00.000Z'),
     null
   )
-  return payload.company
 }
 
 describe('recall ranking and external pre-brief safety invariants (fast-check)', () => {
@@ -136,7 +141,11 @@ describe('recall ranking and external pre-brief safety invariants (fast-check)',
 
   it.each([...PUBLIC_EMAIL_DOMAINS])('names no company after the consumer mail domain %s', async (domain) => {
     expect(await companyForGuestAt(domain)).toBe('External contact')
-    expect(await companyForGuestAt(domain, 'Northwind kickoff')).toBe('Northwind kickoff')
+    // The meeting subject is never passed off as the company, and the notice still names the meeting.
+    const brief = (await briefForGuestAt(domain, 'Northwind kickoff'))!
+    expect(brief.company).toBe('External contact')
+    expect(brief.subject).toBe('Northwind kickoff')
+    expect(externalPreBriefNotice(brief).title).toMatch(/^Northwind kickoff in \d+ min$/)
   })
 
   it('recencyNudge is always finite and strictly bounded to [0.9, 1.1]', () => {
