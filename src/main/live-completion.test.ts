@@ -96,6 +96,18 @@ function setup(
   const provider = options.provider ?? 'openai'
   const scope = {
     provider,
+    route: { tier: 'base' },
+    stepUp: {
+      taken: false,
+      leg: () => ({
+        rule: '',
+        handedOver: false,
+        push: (t: string) => t,
+        end: () => '',
+        attach: () => true,
+        escalate: () => false
+      })
+    },
     model: 'synthetic-model',
     tier: 'base',
     attempted: [],
