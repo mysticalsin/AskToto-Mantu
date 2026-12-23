@@ -28,7 +28,7 @@ import { legacyStartRefusal } from './listen-on-device-switch'
 import type { MeetingPhase } from '@shared/meeting-phase'
 import { recognizerStatusFor, statusAfterLanguageChange, type RecognizerStatus } from './listen-recognizer-status'
 import { bootCohereSherpaSession, hasCohereSherpaBoot } from './listen-cohere-sherpa'
-import { bootWhisperSherpaSession, hasWhisperSherpaBoot } from './listen-whisper-sherpa'
+import { bootWhisperSherpaSession, claimBundledWhisper, hasWhisperSherpaBoot } from './listen-whisper-sherpa'
 type Speaker = 'them' | 'you'
 export function createListenWorkerHost(getHost: () => Record<string, any>) {
   const workerRef = getHost().workerRef
@@ -541,6 +541,10 @@ export function createListenWorkerHost(getHost: () => Record<string, any>) {
     if (!captureAdmissionIsOpen(myEpoch)) return
 
     if (engineRef.current === 'whisper') {
+      if (asrLanguageRef.current !== 'auto') {
+        await claimBundledWhisper(asrLanguageRef.current)
+        if (!captureAdmissionIsOpen(myEpoch)) return
+      }
       if (hasWhisperSherpaBoot()) {
         if (workerRef.current) {
           workerRef.current.terminate()

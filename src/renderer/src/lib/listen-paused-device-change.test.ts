@@ -648,6 +648,7 @@ describe('microphone device changes while paused', () => {
     track.readyState = 'ended'
 
     api.resume()
+    await vi.advanceTimersByTimeAsync(0) // the old channel hands over its buffered audio before it closes
     await settle()
     expect(attempts).toBe(1)
     await vi.advanceTimersByTimeAsync(3_000)
@@ -668,10 +669,12 @@ describe('microphone device changes while paused', () => {
 
     api.resume()
     expect(render('parakeet').paused).toBe(false)
-    await vi.waitFor(() => expect(render('parakeet').capturing).toBe(true))
+    // The old channel stays open until its buffered audio is handed over, so wait for the reopen itself.
+    await vi.waitFor(() => expect(streams.filter((item) => item.kind === 'mic')).toHaveLength(2))
+    await settle()
+    expect(render('parakeet').capturing).toBe(true)
     expect(window.toto.meetingMicAdmission).toHaveBeenCalledTimes(2)
     expect(contexts[0]?.state).not.toBe('running')
-    expect(streams.filter((item) => item.kind === 'mic')).toHaveLength(2)
   })
 
   it('resumes system audio while recovering only the ended microphone', async () => {

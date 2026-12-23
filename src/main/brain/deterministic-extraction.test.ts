@@ -14,7 +14,7 @@ import {
   extractMeetingDeterministically,
   syncDeterministicMeetingsIfNoProvider
 } from './deterministic-extraction'
-import { pickProviderCandidates } from './ingest'
+import { ingestExtraction, pickProviderCandidates } from './ingest'
 import { pickIntelligencePassCandidates } from './intelligence-pass-route'
 import { listEntities, readAccount, readDeal, readGraph, readIndex, readPerson } from './store'
 import { relatedNotes, syncGraphFromBrain } from '../graphify'
@@ -253,9 +253,15 @@ describe('end-to-end deterministic intelligence build, incremental improvement, 
     // Meeting 1 builds Mantu Intelligence + .brain/graph.json + userData/graph/graph.json + graph.html
     const r1 = await ensureDeterministicMeetingGraph(s, file1, { ownDomains: ['mantu.com'] })
     expect(r1).toEqual({ ok: true, applied: true })
+    // With no model the meeting is only waiting: nothing about it is stored as a fact.
+    expect(listEntities(s, 'person')).toEqual([])
+    expect(readIndex(s).ingested[file1Name]?.ok).toBe(false)
+    // Stands in for the model's read, which is what may fill the entities and the graph.
+    const read = (file: string, md: string) =>
+      ingestExtraction(s, extractMeetingDeterministically(md, file, { ownDomains: ['mantu.com'] }), md, file)
+    await read(file1, SALES_MEETING_MD)
     expect(await syncGraphFromBrain(s)).toBe(true)
 
-    expect(readIndex(s).ingested[file1Name]?.ok).toBe(true)
     expect(listEntities(s, 'person')).toEqual(expect.arrayContaining(['claire-dupont', 'marc-leroy']))
     expect(readAccount(s, 'acmecorp')?.meetings.map((m) => m.file)).toEqual([file1Name])
     expect(listEntities(s, 'deal').length).toBe(1)
@@ -273,6 +279,7 @@ describe('end-to-end deterministic intelligence build, incremental improvement, 
     writeFileSync(file2, FOLLOWUP_MEETING_MD, 'utf8')
     const syncRes = await syncDeterministicMeetingsIfNoProvider(s, { ownDomains: ['mantu.com'] })
     expect(syncRes.indexed).toBe(1)
+    await read(file2, FOLLOWUP_MEETING_MD)
     expect(await syncGraphFromBrain(s)).toBe(true)
 
     expect(readPerson(s, 'claire-dupont')?.meetings.map((m) => m.file)).toEqual(

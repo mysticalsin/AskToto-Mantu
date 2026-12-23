@@ -10,14 +10,24 @@ vi.mock('node:fs', () => ({ readFileSync: vi.fn(() => 'provider: github\nowner: 
 vi.mock('./update/update-receipt', () => ({
   readInstallReceipt: vi.fn(async () => null),
   writeInstallReceipt: vi.fn(async () => {}),
-  clearInstallReceipt: vi.fn(async () => {})
+  clearInstallReceipt: vi.fn(async () => {}),
+  readFailedVersion: vi.fn(async () => null),
+  writeFailedVersion: vi.fn(async () => {})
 }))
 
 import { app, Notification, type BrowserWindow } from 'electron'
 import { IPC } from '@shared/ipc'
-import { isHelperQuarantined } from './update/helper-quarantine'
-import { clearInstallReceipt, readInstallReceipt, writeInstallReceipt } from './update/update-receipt'
+import { isHelperQuarantined, setHelperTrust } from './update/helper-quarantine'
 import {
+  clearInstallReceipt,
+  readFailedVersion,
+  readInstallReceipt,
+  writeFailedVersion,
+  writeInstallReceipt
+} from './update/update-receipt'
+import { readTrustedAdminManaged } from './win-security'
+import {
+  checkForUpdateNow,
   getUpdateState,
   initAutoUpdate,
   reconcileAfterUpdate,
@@ -79,6 +89,7 @@ describe('G86 — update lifecycle', () => {
     vi.mocked(readInstallReceipt).mockReset().mockResolvedValue(null)
     vi.mocked(writeInstallReceipt).mockClear()
     vi.mocked(clearInstallReceipt).mockClear()
+    vi.mocked(writeFailedVersion).mockClear()
     vi.mocked(app.on).mockClear()
     electronApp.isPackaged = true
     electronApp.name = 'Métis'
@@ -179,7 +190,8 @@ describe('G86 — update lifecycle', () => {
       schema: 1,
       fromVersion: '0.1.0-test',
       toVersion: '99.0.0',
-      at: expect.any(Number)
+      at: expect.any(Number),
+      started: true
     })
     expect(vi.mocked(writeInstallReceipt).mock.invocationCallOrder[0]).toBeLessThan(
       fake.quitAndInstall.mock.invocationCallOrder[0]
@@ -403,6 +415,263 @@ describe('G86 — update lifecycle', () => {
       expect(getUpdateState()).toEqual({ phase: 'idle' })
       expect(isHelperQuarantined()).toBe(false)
     })
+  })
+
+  // Boot order (lifecycle/boot-post-window.ts): reconcile is started, not awaited, then the updater.
+  const boot = async (reverify: () => Promise<Array<{ id: string; result: 'pass' | 'fail' }>>): Promise<void> => {
+    void reconcileAfterUpdate({ userDataDir: () => 'userdata', currentVersion: '0.1.0-test', reverify })
+    initAutoUpdate(() => win, deps())
+    await flushAsync()
+  }
+  const notices = (): string[] => vi.mocked(Notification).mock.calls.map((c) => (c[0] as { title: string }).title)
+  const installed = { schema: 1 as const, fromVersion: '0.0.9', toVersion: '0.1.0-test', at: 1 }
+
+  it('boot order: a failed helper check keeps its rollback link after the updater starts', async () => {
+    vi.mocked(readInstallReceipt).mockResolvedValue(installed)
+    await boot(async () => [{ id: 'app', result: 'fail' }])
+    expect(getUpdateState()).toMatchObject({
+      phase: 'helpers-quarantined',
+      fromVersion: '0.0.9',
+      rollbackUrl: 'https://github.com/mysticalsin/Metis-Releases/releases/tag/v0.0.9'
+    })
+    expect(clearInstallReceipt).not.toHaveBeenCalled()
+  })
+
+  it('boot order: an update that did not install is shown once, then the next launch says nothing', async () => {
+    vi.mocked(readInstallReceipt).mockResolvedValueOnce({
+      schema: 1,
+      fromVersion: '0.1.0-test',
+      toVersion: '99.0.0',
+      at: 1,
+      started: true
+    })
+    await boot(async () => [])
+    expect(notices()).toEqual([expect.stringContaining('not updated')])
+    expect(clearInstallReceipt).toHaveBeenCalledTimes(1)
+    expect(fake.checkForUpdates).toHaveBeenCalledTimes(1)
+    offer()
+    expect(fake.downloadUpdate).toHaveBeenCalledTimes(1) // the same release is offered again
+
+    resetUpdateLifecycleForTests()
+    vi.mocked(Notification).mockClear()
+    await boot(async () => [])
+    expect(notices()).toEqual([])
+  })
+
+  it('boot order: the first feed check waits for the helper check', async () => {
+    vi.mocked(readInstallReceipt).mockResolvedValue(installed)
+    let release = (): void => {}
+    await boot(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve([{ id: 'app', result: 'pass' }])
+        })
+    )
+    expect(fake.checkForUpdates).not.toHaveBeenCalled()
+    release()
+    await flushAsync()
+    expect(fake.checkForUpdates).toHaveBeenCalledTimes(1)
+  })
+
+  const quarantine = async (): Promise<void> => {
+    vi.mocked(readInstallReceipt).mockResolvedValue(installed)
+    await boot(async () => [{ id: 'app', result: 'fail' }])
+  }
+
+  it('a quarantined install still asks the feed and downloads a strictly newer version', async () => {
+    await quarantine()
+    expect(fake.checkForUpdates).toHaveBeenCalledTimes(1)
+    offer('0.0.9') // the previous version is not newer than the running one
+    expect(getUpdateState().phase).toBe('helpers-quarantined')
+    expect(fake.downloadUpdate).not.toHaveBeenCalled()
+    offer('99.0.0')
+    expect(fake.downloadUpdate).toHaveBeenCalledTimes(1)
+    expect(getUpdateState().phase).toBe('downloading')
+  })
+
+  it('a quarantined install keeps the rollback link while a meeting holds the download back', async () => {
+    await quarantine()
+    busy = ['meeting']
+    offer()
+    expect(getUpdateState()).toMatchObject({
+      phase: 'helpers-quarantined',
+      deferred: ['meeting'],
+      rollbackUrl: expect.stringContaining('/v0.0.9')
+    })
+    expect(fake.downloadUpdate).not.toHaveBeenCalled()
+    busy = []
+    vi.advanceTimersByTime(15_000)
+    expect(fake.downloadUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it('a staged fix that never installs does not forget the quarantine', async () => {
+    await quarantine()
+    offer()
+    vi.mocked(writeInstallReceipt).mockClear()
+    await download()
+    expect(writeInstallReceipt).toHaveBeenLastCalledWith(
+      'userdata',
+      expect.objectContaining({ fromVersion: '0.1.0-test', toVersion: '99.0.0', quarantinedFrom: '0.0.9' })
+    )
+    // Next launch, still on the quarantined version: helpers are checked again and the link points at the good one.
+    resetUpdateLifecycleForTests()
+    vi.mocked(readInstallReceipt).mockResolvedValue({
+      schema: 1,
+      fromVersion: '0.1.0-test',
+      toVersion: '99.0.0',
+      at: 2,
+      quarantinedFrom: '0.0.9'
+    })
+    await boot(async () => [{ id: 'app', result: 'fail' }])
+    expect(getUpdateState()).toMatchObject({ phase: 'helpers-quarantined', fromVersion: '0.0.9' })
+    expect(isHelperQuarantined()).toBe(true)
+  })
+
+  it('offering the rollback link marks the receipt, so going back on purpose raises no notice', async () => {
+    await quarantine()
+    expect(writeInstallReceipt).toHaveBeenCalledWith('userdata', { ...installed, started: false })
+    resetUpdateLifecycleForTests()
+    vi.mocked(Notification).mockClear()
+    vi.mocked(readInstallReceipt).mockResolvedValue({ ...installed, started: false })
+    void reconcileAfterUpdate({ userDataDir: () => 'userdata', currentVersion: '0.0.9', reverify: async () => [] })
+    await flushAsync()
+    expect(notices()).toEqual([])
+    expect(clearInstallReceipt).toHaveBeenCalled()
+  })
+
+  it('an update that was staged but never started raises no notice', async () => {
+    vi.mocked(readInstallReceipt).mockResolvedValueOnce({
+      schema: 1,
+      fromVersion: '0.1.0-test',
+      toVersion: '99.0.0',
+      at: 1,
+      started: false
+    })
+    await boot(async () => [])
+    expect(notices()).toEqual([])
+  })
+
+  it('a notice that throws does not stop the update check', async () => {
+    vi.mocked(Notification).mockImplementationOnce(() => {
+      throw new Error('no notification centre')
+    })
+    vi.mocked(readInstallReceipt).mockResolvedValueOnce({
+      schema: 1,
+      fromVersion: '0.1.0-test',
+      toVersion: '99.0.0',
+      at: 1,
+      started: true
+    })
+    await expect(
+      reconcileAfterUpdate({ userDataDir: () => 'userdata', currentVersion: '0.1.0-test', reverify: async () => [] })
+    ).resolves.toBeUndefined()
+  })
+
+  it('a receipt read that never returns holds the first check for 30 s at most', async () => {
+    vi.useFakeTimers()
+    vi.mocked(readInstallReceipt).mockImplementationOnce(() => new Promise(() => {}))
+    void reconcileAfterUpdate({ userDataDir: () => 'userdata', currentVersion: '0.1.0-test', reverify: async () => [] })
+    initAutoUpdate(() => win, deps())
+    await vi.advanceTimersByTimeAsync(29_000)
+    expect(fake.checkForUpdates).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(fake.checkForUpdates).toHaveBeenCalledTimes(1)
+  })
+
+  it('a helper check that only takes too long is not known: held until the next launch, nothing recorded as failed', async () => {
+    // setImmediate stays real: flushAsync runs on it.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    vi.mocked(readInstallReceipt).mockResolvedValue(installed)
+    let release = (): void => {}
+    await boot(
+      () =>
+        new Promise((resolve) => {
+          release = () => {
+            setHelperTrust('trusted') // what the real check does when it ends
+            resolve([{ id: 'app', result: 'pass' }])
+          }
+        })
+    )
+    offer() // while the helpers are still being checked nothing is accepted
+    expect(fake.downloadUpdate).not.toHaveBeenCalled()
+    expect(await startUpdateDownload()).toMatchObject({ started: false })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(getUpdateState().phase).toBe('helpers-quarantined')
+    expect(getUpdateState().rollbackUrl).toBeUndefined()
+    expect(getUpdateState().helpers).toEqual([{ id: 'reverify', result: 'skipped', reason: 'timeout' }])
+    expect(writeFailedVersion).not.toHaveBeenCalled()
+    expect(notices()).toEqual([])
+    expect(writeInstallReceipt).toHaveBeenLastCalledWith('userdata', { ...installed, started: false })
+    expect(isHelperQuarantined()).toBe(true)
+    offer() // a newer version is still taken
+    await download()
+    release()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(writeInstallReceipt).toHaveBeenLastCalledWith(
+      'userdata',
+      expect.objectContaining({ toVersion: '99.0.0', quarantinedFrom: '0.0.9' })
+    )
+    expect(clearInstallReceipt).not.toHaveBeenCalled()
+    expect(isHelperQuarantined()).toBe(true)
+  })
+
+  it('a failed or unverified newer download puts the rollback link back', async () => {
+    await quarantine()
+    const link = expect.stringContaining('/v0.0.9')
+    offer()
+    fake.emit('error', new Error('network'))
+    expect(getUpdateState()).toMatchObject({ phase: 'helpers-quarantined', rollbackUrl: link })
+    offer()
+    fake.emit('update-downloaded', { version: '99.0.0', downloadedFile: '/cache/x.zip', files: [] })
+    await flushAsync()
+    expect(getUpdateState()).toMatchObject({ phase: 'helpers-quarantined', rollbackUrl: link })
+  })
+
+  it('the version that failed is remembered across the rollback and not taken again; a higher one is', async () => {
+    await quarantine()
+    expect(writeFailedVersion).toHaveBeenCalledWith('userdata', '0.1.0-test')
+    // Back on the previous version by hand: the feed still offers the one that failed.
+    resetUpdateLifecycleForTests()
+    fake.downloadUpdate.mockClear()
+    vi.mocked(readInstallReceipt).mockResolvedValue(null)
+    vi.mocked(readFailedVersion).mockResolvedValueOnce('99.0.0')
+    await boot(async () => [])
+    offer('99.0.0')
+    expect(fake.downloadUpdate).not.toHaveBeenCalled()
+    offer('99.0.1')
+    expect(fake.downloadUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it('the failed-version answer is never given for the version that is running', async () => {
+    const { net } = await import('electron')
+    vi.mocked(net.fetch).mockResolvedValue({
+      ok: true,
+      json: async () => ({ tag_name: 'v0.1.0-test', assets: [] })
+    } as unknown as Response)
+    vi.mocked(readFailedVersion).mockResolvedValueOnce('0.1.0-test')
+    await boot(async () => [])
+    expect(await checkForUpdateNow()).toMatchObject({ ok: true, available: false })
+  })
+
+  it('a Store copy gets no reinstall link, and is told about the Store', async () => {
+    proc.windowsStore = true
+    await quarantine()
+    expect(getUpdateState()).toMatchObject({ phase: 'helpers-quarantined', channel: 'store' })
+    expect(getUpdateState().rollbackUrl).toBeUndefined()
+    expect(vi.mocked(Notification)).toHaveBeenCalledWith(
+      expect.objectContaining({ body: expect.stringContaining('Microsoft Store') })
+    )
+  })
+
+  it('a company-managed install gets no reinstall link', async () => {
+    vi.mocked(readTrustedAdminManaged).mockReturnValue('{"disableAutoUpdate": true}')
+    try {
+      await quarantine()
+      expect(getUpdateState().phase).toBe('helpers-quarantined')
+      expect(getUpdateState().rollbackUrl).toBeUndefined()
+    } finally {
+      vi.mocked(readTrustedAdminManaged).mockReturnValue(null)
+    }
   })
 })
 

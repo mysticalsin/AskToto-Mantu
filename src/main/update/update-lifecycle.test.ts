@@ -53,7 +53,7 @@ describe('G86 transition — the update state machine', () => {
   it('a boot receipt only applies to a fresh process', () => {
     const boot = { type: 'boot', outcome: 'post-verify', fromVersion: '2.0.0', toVersion: '2.1.0' } as const
     expect(transition(idle, boot)).toEqual({ phase: 'post-verify', fromVersion: '2.0.0', version: '2.1.0' })
-    const busy: UpdateLifecycleState = { phase: 'checking' }
+    const busy: UpdateLifecycleState = { phase: 'downloading' }
     expect(transition(busy, boot)).toBe(busy)
   })
 
@@ -69,6 +69,30 @@ describe('G86 transition — the update state machine', () => {
     expect(next.phase).toBe('helpers-quarantined')
     expect(next.rollbackUrl).toBe(url)
     expect(transition(post, { type: 'helpers', ok: true, helpers: [] }).phase).toBe('current')
+  })
+
+  it('quarantine accepts only a strictly newer offer, and keeps the link while that offer waits', () => {
+    const url = 'https://github.com/mysticalsin/Metis-Releases/releases/tag/v2.0.0'
+    const q: UpdateLifecycleState = {
+      phase: 'helpers-quarantined',
+      fromVersion: '2.0.0',
+      version: '2.1.0',
+      rollbackUrl: url
+    }
+    for (const version of ['2.0.0', '2.1.0']) expect(transition(q, { type: 'available', version, busy: [] })).toBe(q)
+    expect(transition(q, { type: 'available', version: '2.2.0', busy: ['meeting'] })).toEqual({
+      ...q,
+      deferred: ['meeting']
+    })
+    expect(transition(q, { type: 'available', version: '2.2.0', busy: [] })).toEqual({
+      phase: 'available',
+      version: '2.2.0'
+    })
+  })
+
+  it('a boot result that lands after the check already started is still kept', () => {
+    const boot = { type: 'boot', outcome: 'post-verify', fromVersion: '2.0.0', toVersion: '2.1.0' } as const
+    for (const phase of ['checking', 'error'] as const) expect(transition({ phase }, boot).phase).toBe('post-verify')
   })
 })
 

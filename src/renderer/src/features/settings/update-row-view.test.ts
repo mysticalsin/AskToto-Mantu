@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { UpdateCheckResult } from '@shared/ipc'
 import type { UpdateLifecycleState } from '@shared/update-lifecycle'
-import { followLifecycle, updateRowView, type LifecycleSource } from './update-row-view'
+import { followLifecycle, rollbackAdvice, updateRowView, type LifecycleSource } from './update-row-view'
 
 const available: UpdateCheckResult = {
   ok: true,
@@ -13,6 +13,25 @@ const available: UpdateCheckResult = {
 const upToDate: UpdateCheckResult = { ok: true, current: '1.2.0', latest: '1.2.0', available: false }
 const phase = (p: UpdateLifecycleState['phase'], version?: string): UpdateLifecycleState =>
   version ? { phase: p, version } : { phase: p }
+
+describe('rollbackAdvice: what a quarantined install is told', () => {
+  it('links the previous version, or sends a company-managed PC to IT when main gives no link', () => {
+    const rollbackUrl = 'https://github.com/mysticalsin/Metis-Releases/releases/tag/v1.0.0'
+    expect(rollbackAdvice({ phase: 'helpers-quarantined', rollbackUrl })).toBe('link')
+    expect(rollbackAdvice({ phase: 'helpers-quarantined' })).toBe('ask-it')
+    expect(rollbackAdvice({ phase: 'idle' })).toBe('none')
+  })
+
+  it('says nothing failed when the check only took too long', () => {
+    const helpers = [{ id: 'reverify', result: 'skipped' as const, reason: 'timeout' }]
+    expect(rollbackAdvice({ phase: 'helpers-quarantined', helpers })).toBe('none')
+  })
+
+  it('points a Store copy at the Store', () => {
+    const state = { phase: 'helpers-quarantined' as const, channel: 'store' as const }
+    expect(rollbackAdvice(state)).toBe('store')
+  })
+})
 
 // The row used to keep its own phase, so it disagreed with main's lifecycle after a remount or an event race.
 describe('updateRowView: the row is a function of main lifecycle', () => {

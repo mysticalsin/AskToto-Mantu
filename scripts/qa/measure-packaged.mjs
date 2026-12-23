@@ -6,16 +6,17 @@
 //        [--settle-seconds 20] [--window-seconds 30] [--commit <sha>] [--require-binding]
 //
 // Measured always: installer bytes (when --installer is given), app.asar bytes, app tree bytes, hashes.
-// Measured with --launch on darwin only: cold launch to app.renderer.ready (the audit signal check-packaged-launch.mjs reads),
+// Measured with --launch: cold launch to app.renderer.ready (the audit signal check-packaged-launch.mjs reads),
 // idle CPU as a percent of one core over a window after a settle period, resident memory and helper count of the owned process
-// tree. Windows has no headless process sampler in this repository, so launch values there are NOT_MEASURED.
+// tree. Windows adds the figures of measure-windows.mjs (window appearance, hidden-bar CPU, main stall, streaming).
 // The app runs on a throwaway profile (ASKTOTO_USERDATA) with provider keys stripped, never real user data.
 //
 // A value that cannot be measured is reported NOT_MEASURED with the reason; it is never a pass and never a fail. The run fails
-// only on a budget breach of a measured value whose budget is enforced.
+// on a budget breach of a measured value whose budget is enforced, or when a metric marked required was not measured.
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
+  appendFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -26,7 +27,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { oneCoreCpuPercent } from './census/lib.mjs'
 import { sampleTree } from './sandbox-acceptance/sampler.mjs'
@@ -45,6 +46,13 @@ const HEX64 = /^[0-9a-f]{64}$/
 
 export function loadBudgets(path = join(HERE, 'packaged-budgets.json')) {
   return JSON.parse(readFileSync(path, 'utf8'))
+}
+
+/** The metrics a platform declares: the shared ones first, then its own. */
+export function platformMetrics(budgets, platform) {
+  const platformBudgets = budgets.platforms[platform]
+  if (!platformBudgets) throw new Error(`no budgets declared for ${platform}`)
+  return [...new Set([...METRICS, ...Object.keys(platformBudgets)])]
 }
 
 const sha256OfFile = (path) => createHash('sha256').update(readFileSync(path)).digest('hex')
@@ -110,9 +118,58 @@ function allNotMeasured(reason) {
   )
 }
 
+/** Poll the audit trail for renderer-ready. Returns the time it was seen, or the reason it never was. */
+export async function waitForRendererReady({ deps, child, pollMs = 50, timeoutMs }) {
+  const deadline = deps.now() + timeoutMs
+  while (deps.now() < deadline) {
+    if (child.exited()) return 'the app exited before the renderer signalled ready'
+    if (/"event"\s*:\s*"app\.renderer\.ready"/.test(deps.readAudit())) return deps.now()
+    await deps.sleep(pollMs)
+  }
+  return `the renderer did not signal ready within ${timeoutMs} ms`
+}
+
+/** Sample the owned tree of a running app over an idle window: CPU, peak memory, peak helper count. */
+export async function sampleIdleWindow({ deps, child, windowMs, intervalMs }) {
+  const none = (notMeasured) =>
+    Object.fromEntries(
+      ['idleCpuPercent', 'residentMemoryBytes', 'helperProcessCount'].map((key) => [key, { notMeasured }])
+    )
+  const samples = []
+  const windowStart = deps.now()
+  while (true) {
+    if (child.exited()) return none('the app exited during the idle window')
+    samples.push(deps.sample(child.pid))
+    if (deps.now() - windowStart >= windowMs) break
+    await deps.sleep(intervalMs)
+  }
+  // A dead app idles at zero percent, so every sample must have seen it.
+  const gone = samples.filter((sample) => sample.mainAlive === false).length
+  if (gone) return none(`the app process was gone in ${gone} of ${samples.length} samples`)
+  const wallSeconds = (samples[samples.length - 1].wallMs - samples[0].wallMs) / 1000
+  if (!(wallSeconds > 0)) return none('the idle window had no duration')
+  let peakRss = null
+  for (const sample of samples) {
+    let total = 0
+    let complete = true
+    for (const process of sample.processes) {
+      if (Number.isFinite(process.rssBytes)) total += process.rssBytes
+      else complete = false
+    }
+    if (complete && (peakRss === null || total > peakRss)) peakRss = total
+  }
+  const peakHelpers = Math.max(...samples.map((sample) => sample.processes.filter((p) => p.kind !== 'main').length))
+  return {
+    idleCpuPercent: { value: oneCoreCpuPercent(samples, wallSeconds) },
+    residentMemoryBytes: peakRss === null ? { notMeasured: 'no complete RSS sample was read' } : { value: peakRss },
+    helperProcessCount: { value: peakHelpers }
+  }
+}
+
 /**
  * Launch the app on a throwaway profile, time it to renderer-ready, then sample the owned tree over an idle window.
  * `deps` is the seam: { now, sleep, spawnApp(appPath) -> { pid, exited(), kill() }, readAudit() -> string, sample(pid) -> sample }.
+ * Windows runs its own sequence over the same two steps (measure-windows.mjs).
  */
 /** @param {Record<string, any>} args @returns {Promise<Record<string, any>>} */
 export async function measureLaunch({
@@ -132,50 +189,12 @@ export async function measureLaunch({
   const child = deps.spawnApp(appPath)
   try {
     const spawnedAt = deps.now()
-    const deadline = spawnedAt + timeoutMs
-    let readyAt = null
-    while (deps.now() < deadline) {
-      if (child.exited()) return allNotMeasured('the app exited before the renderer signalled ready')
-      if (/"event"\s*:\s*"app\.renderer\.ready"/.test(deps.readAudit())) {
-        readyAt = deps.now()
-        break
-      }
-      await deps.sleep(pollMs)
-    }
-    if (readyAt === null) return allNotMeasured(`the renderer did not signal ready within ${timeoutMs} ms`)
-    const coldLaunchMs = readyAt - spawnedAt
-
+    const readyAt = await waitForRendererReady({ deps, child, pollMs, timeoutMs })
+    if (typeof readyAt === 'string') return allNotMeasured(readyAt)
     await deps.sleep(settleMs)
-    const samples = []
-    const windowStart = deps.now()
-    while (true) {
-      if (child.exited()) {
-        return { ...allNotMeasured('the app exited during the idle window'), coldLaunchMs: { value: coldLaunchMs } }
-      }
-      const sample = deps.sample(child.pid)
-      samples.push(sample)
-      if (deps.now() - windowStart >= windowMs) break
-      await deps.sleep(intervalMs)
-    }
-    const wallSeconds = (samples[samples.length - 1].wallMs - samples[0].wallMs) / 1000
-    if (!(wallSeconds > 0))
-      return { ...allNotMeasured('the idle window had no duration'), coldLaunchMs: { value: coldLaunchMs } }
-    let peakRss = null
-    for (const sample of samples) {
-      let total = 0
-      let complete = true
-      for (const process of sample.processes) {
-        if (Number.isFinite(process.rssBytes)) total += process.rssBytes
-        else complete = false
-      }
-      if (complete && (peakRss === null || total > peakRss)) peakRss = total
-    }
-    const peakHelpers = Math.max(...samples.map((sample) => sample.processes.filter((p) => p.kind !== 'main').length))
     return {
-      coldLaunchMs: { value: coldLaunchMs },
-      idleCpuPercent: { value: oneCoreCpuPercent(samples, wallSeconds) },
-      residentMemoryBytes: peakRss === null ? { notMeasured: 'no complete RSS sample was read' } : { value: peakRss },
-      helperProcessCount: { value: peakHelpers }
+      coldLaunchMs: { value: readyAt - spawnedAt },
+      ...(await sampleIdleWindow({ deps, child, windowMs, intervalMs }))
     }
   } finally {
     child.kill()
@@ -190,8 +209,10 @@ export function evaluate(budgets, platform, /** @type {Record<string, any>} */ m
   const metrics = {}
   /** @type {string[]} */
   const notMeasured = []
+  /** @type {string[]} */
+  const missing = []
   let verdict = 'PASS'
-  for (const key of METRICS) {
+  for (const key of platformMetrics(budgets, platform)) {
     const budget = platformBudgets[key]
     const measured = measurements[key]
     if (!measured || measured.value === undefined || measured.value === null) {
@@ -201,6 +222,10 @@ export function evaluate(budgets, platform, /** @type {Record<string, any>} */ m
         reason: measured?.notMeasured ?? 'the metric was not measured'
       }
       notMeasured.push(key)
+      if (budget.required) {
+        missing.push(key)
+        verdict = 'FAIL'
+      }
     } else if (measured.value <= budget.max) {
       metrics[key] = { value: measured.value, status: 'PASS' }
     } else if (budget.enforced === false) {
@@ -210,7 +235,7 @@ export function evaluate(budgets, platform, /** @type {Record<string, any>} */ m
       verdict = 'FAIL'
     }
   }
-  return { verdict, metrics, notMeasured }
+  return { verdict, metrics, notMeasured, missing }
 }
 
 /** Commit, run and artifact hashes. Hashes and ids only. */
@@ -250,9 +275,9 @@ export function buildReport({
   const platformBudgets = budgets.platforms[platform]
   /** @type {Record<string, any>} */
   const metrics = {}
-  for (const key of METRICS) {
-    const { max, basis, enforced = true } = platformBudgets[key]
-    metrics[key] = { ...evaluation.metrics[key], budget: { max, basis, enforced } }
+  for (const key of platformMetrics(budgets, platform)) {
+    const { max, basis, enforced = true, label } = platformBudgets[key]
+    metrics[key] = { ...evaluation.metrics[key], budget: { max, basis, enforced }, ...(label ? { label } : {}) }
   }
   return {
     schema: 1,
@@ -340,13 +365,20 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   const budgets = loadBudgets()
   const installerPath = args.values['--installer']
   const sizes = measureSizes({ platform, appPath, installerPath })
-  const launch = await measureLaunch({
-    platform,
-    appPath,
-    deps: args.flags.has('--launch') ? (platform === 'darwin' ? productionDeps(appPath) : {}) : undefined,
-    settleMs: Number(args.values['--settle-seconds'] ?? 20) * 1000,
-    windowMs: Number(args.values['--window-seconds'] ?? 30) * 1000
-  })
+  const settleMs = Number(args.values['--settle-seconds'] ?? 20) * 1000
+  const windowMs = Number(args.values['--window-seconds'] ?? 30) * 1000
+  const launched = args.flags.has('--launch')
+  // Loaded on demand: measure-windows.mjs imports the sampling steps from this file.
+  const launch =
+    launched && platform === 'win32'
+      ? await (await import('./measure-windows.mjs')).measureWindows({ exe: resolve(appPath), settleMs, windowMs, env })
+      : await measureLaunch({
+          platform,
+          appPath,
+          deps: launched && platform === 'darwin' ? productionDeps(appPath) : undefined,
+          settleMs,
+          windowMs
+        })
   const evaluation = evaluate(budgets, platform, { ...sizes, ...launch })
   const binding = resolveBinding({
     env,
@@ -367,14 +399,22 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   })
   mkdirSync(dirname(out), { recursive: true })
   writeFileSync(out, `${JSON.stringify(report, null, 2)}\n`)
-  for (const key of METRICS) {
+  for (const key of Object.keys(report.metrics)) {
     const m = report.metrics[key]
     console.log(
-      `[measure-packaged] ${key}: ${m.status}${m.value === null ? ` (${m.reason})` : ` ${m.value} (max ${m.budget.max}, ${m.budget.basis})`}`
+      `[measure-packaged] ${key}${m.label ? ` (${m.label})` : ''}: ${m.status}${m.value === null ? ` (${m.reason})` : ` ${m.value} (max ${m.budget.max}, ${m.budget.basis})`}`
     )
   }
   if (!binding.ok && args.flags.has('--require-binding')) {
     console.error(`[measure-packaged] FAIL: report is not bound to the artifact: ${binding.problems.join('; ')}`)
+    return 1
+  }
+  if (env.GITHUB_STEP_SUMMARY) {
+    const { summaryMarkdown } = await import('./measure-windows.mjs')
+    appendFileSync(env.GITHUB_STEP_SUMMARY, summaryMarkdown(report))
+  }
+  if (evaluation.missing.length) {
+    console.error(`[measure-packaged] FAIL: not measured, although it must be: ${evaluation.missing.join(', ')}`)
     return 1
   }
   if (report.verdict === 'FAIL') {

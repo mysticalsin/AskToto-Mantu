@@ -89,7 +89,11 @@ export function InsightCard({ insight, index, onSelectDeal }: Props) {
             {insight.sources.map((s, i) => (
               <div key={i} className="rounded-md bg-black/20 p-2 text-xs text-white/50">
                 <div className="mb-1 font-mono text-[10px] text-mantu-light/80">{s.file}</div>
-                <div className="italic">&ldquo;{s.quote_or_paraphrase}&rdquo;</div>
+                {s.quoted === false ? (
+                  <div>{s.quote_or_paraphrase}</div>
+                ) : (
+                  <div className="italic">&ldquo;{s.quote_or_paraphrase}&rdquo;</div>
+                )}
               </div>
             ))}
             <div className="flex flex-wrap gap-1.5 pt-1">
