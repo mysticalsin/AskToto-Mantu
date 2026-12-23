@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createPrivateKey, sign } from 'node:crypto'
@@ -183,6 +183,26 @@ describe('license.ts — phone-home activation', () => {
         expect(id).toBeTruthy()
         expect(readFileSync(join(ud, 'machine-id.txt'), 'utf8')).toBe(id)
         expect(existsSync(lockPath)).toBe(false)
+      } finally {
+        kill.mockRestore()
+      }
+    })
+
+    it('clears a recovery gate left behind by a process that stopped inside it', () => {
+      const lockPath = join(ud, 'machine-id.txt.lock')
+      const gate = `${lockPath}.recover`
+      writeFileSync(join(ud, 'machine-id.txt'), '')
+      writeFileSync(lockPath, JSON.stringify({ pid: 987654321, createdAt: Date.now() - 60_000 }))
+      writeFileSync(gate, '')
+      const old = new Date(Date.now() - 10 * 60_000)
+      utimesSync(gate, old, old)
+      const kill = vi.spyOn(process, 'kill').mockImplementation((pid) => {
+        if (pid === 987654321) throw Object.assign(new Error('process gone'), { code: 'ESRCH' })
+        return true
+      })
+      try {
+        expect(getDurableMachineId()).toBeTruthy()
+        expect(existsSync(gate)).toBe(false)
       } finally {
         kill.mockRestore()
       }

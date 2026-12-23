@@ -78,6 +78,8 @@ export function marksSection(marks: readonly MeetingMark[], summaryOnly: boolean
 export function buildMeetingSaveDocument(input: {
   meeting: SaveMeeting
   title: string
+  /** The title is the meeting's own first words: the summary may replace it. */
+  titleFromSpeech?: boolean
   mode: string
   started: number
   durationMin: number
@@ -89,6 +91,8 @@ export function buildMeetingSaveDocument(input: {
   speechRoute?: SpeechRoute
   /** Moments the owner marked during the meeting; the section is absent when there are none. */
   marks?: readonly MeetingMark[]
+  /** Opaque marks that let owners come back once the voices are named (recap-task-owners.ts). */
+  taskLines?: string | null
 }): string {
   const { meeting: m, title, mode, started, durationMin, participants, tags, summaryOnly, transcript } = input
   const minutes = yamlDuration(durationMin)
@@ -103,6 +107,7 @@ export function buildMeetingSaveDocument(input: {
     ...modesUsedFrontmatter(m.modesUsed),
     `date: ${new Date(started).toISOString()}`,
     `title: "${yamlSafe(title)}"`,
+    ...(input.titleFromSpeech ? ['title_from: speech'] : []),
     `participants: [${participants.map(yamlSafe).join(', ')}]`,
     `duration_min: ${minutes}`,
     ...(measuredMs !== undefined ? [`duration_ms: ${yamlDuration(measuredMs)}`] : []),
@@ -113,6 +118,7 @@ export function buildMeetingSaveDocument(input: {
     ...(summaryOnly ? ['retention: summary-only'] : []),
     ...(input.speechRoute ? [`speech_route: "${serializeSpeechRoute(input.speechRoute)}"`] : []),
     ...savedRevisionFrontmatter(started, summaryOnly),
+    ...(input.taskLines ? [`task_lines: ${input.taskLines}`] : []),
     'status: ready-for-followup',
     '---',
     ''

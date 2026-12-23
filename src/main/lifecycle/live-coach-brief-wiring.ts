@@ -4,6 +4,7 @@ import { BrowserWindow, type App } from 'electron'
 import { BRIEF_DUE_EVENT } from '@shared/live-coach/brief'
 import type { QaBrainFixture } from '@shared/live-coach/qa'
 import { readAliasMap } from '../brain/corrections'
+import { loadPeopleBatch } from '../brain/people-batch'
 import { deriveOwnDomains } from '../brain/own-domains'
 import { brainRecallStatus } from '../brain/recall-status'
 import { readConfidentialMeetingsMemo } from '../brain/confidential-memo'
@@ -24,6 +25,7 @@ import { calendarUpcomingForCoach, orgOfAddress, type CalendarEventWithSensitivi
 import { createBrainBriefPort } from '../features/live-coach/brief-brain-port'
 import { createBriefCache } from '../features/live-coach/brief-cache-store'
 import { createBriefService, type BriefService } from '../features/live-coach/brief-service'
+import { INVITE_SEARCH } from '../features/live-coach/past-invites'
 import { createCounterpartSource, type Counterpart, type CounterpartSource } from '../features/live-coach/counterpart'
 import { seedBrainFixture } from '../features/live-coach/qa-brain-seed'
 import { recordingStartedAt } from '../features/live-coach/recording-session'
@@ -59,6 +61,7 @@ const readableSettings = () => {
 }
 
 const MAX_ACCOUNTS_READ = 500
+const MAX_PEOPLE_SEARCHED = 2_000
 
 /**
  * The brief's production parts: the brain read, the calendar, the sealed cache and the T-10 timer. The caller builds it
@@ -74,8 +77,16 @@ export function createProductionBrief(host: ProductionBriefHost): { service: Bri
       return loadAccountsBatch(settings, slugs)
     },
     person: loadPerson,
+    async unplaced(settings) {
+      const slugs = (await loadEntitySlugs(settings, 'person')).slice(0, MAX_PEOPLE_SEARCHED)
+      return (await loadPeopleBatch(settings, slugs)).filter((person) => !person.account)
+    },
     deal: loadDeal,
     ownOrg: () => orgOfAddress(authStatus().email),
+    self: () => ({
+      email: authStatus().email ?? undefined,
+      names: [readableSettings()?.profile?.name, authStatus().name]
+    }),
     ownDomains: () => deriveOwnDomains({ email: authStatus().email ?? undefined, domain: authStatus().domain }),
     aliasToAccount() {
       const settings = readableSettings()
@@ -95,7 +106,7 @@ export function createProductionBrief(host: ProductionBriefHost): { service: Bri
       const ownEmail = authStatus().email?.toLowerCase()
       return queryAgendaMemory(settings, text, {
         confidential: query.confidential,
-        maxResults: 6,
+        maxResults: INVITE_SEARCH,
         ownEmails: ownEmail ? new Set([ownEmail]) : undefined
       }).map((hit) => hit.record)
     }

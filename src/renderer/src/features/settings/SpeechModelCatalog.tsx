@@ -1,5 +1,6 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { PublicSettings } from '@shared/ipc'
+import { preferredFreshAsrEngine } from '@shared/asr-hardware-preference'
 import { COHERE_DEVICE_TIERS, evaluateCohereHardware } from '@shared/cohere-device-tier'
 import {
   SUPERWHISPER_S1_MINI_SPEC,
@@ -59,6 +60,7 @@ export function buildSpeechHardwareDefaults(input: {
   arch?: string
   recommendedTierId?: WhisperDeviceTierId
   voxtralEligible?: boolean
+  locale?: string
 }): {
   recommendedEngine: SpeechEngineOption
   recommendedAudioModel: 'mistral-voxtral-4b' | 'superwhisper-s1-mini'
@@ -83,19 +85,26 @@ export function buildSpeechHardwareDefaults(input: {
   const whisperSize = formatWhisperTierSize(whisperSpec.totalBytes)
   const voxtralEligible = input.voxtralEligible ?? profile.voxtral.eligible
   const recommendedAudioModel = voxtralEligible ? 'mistral-voxtral-4b' : 'superwhisper-s1-mini'
+  // The same rule that picks the first engine: a different "default" here would fetch a second model.
+  const recommendedEngine = preferredFreshAsrEngine(safeRam * GIB, safeCores, input.locale)
+  const engineLabel = {
+    parakeet: 'Parakeet v3',
+    cohere: COHERE_NANO_SPEC.label,
+    whisper: whisperSpec.label
+  }[recommendedEngine]
   const coreLabel = safeCores === 1 ? '1 core' : `${safeCores} cores`
   const tierLabel =
     profile.hardwareClass === 'high-end' ? 'High-spec' : profile.hardwareClass === 'balanced' ? 'Balanced' : 'Compact'
   const defaultAudioLabel =
     recommendedAudioModel === 'mistral-voxtral-4b' ? 'Mistral Voxtral Realtime 4B' : 'Superwhisper S1-mini'
   return {
-    recommendedEngine: profile.recommendedEngine,
+    recommendedEngine,
     recommendedAudioModel,
     whisperLabel: whisperSpec.label,
     whisperSize,
     voxtralEligible,
     s1MiniDefault: profile.s1MiniDefaultActive,
-    summaryLine: `${tierLabel} device (${safeRam} GB RAM · ${coreLabel}) · Default: ${whisperSpec.label} + ${defaultAudioLabel}`
+    summaryLine: `${tierLabel} device (${safeRam} GB RAM · ${coreLabel}) · Default: ${engineLabel} + ${defaultAudioLabel}`
   }
 }
 
@@ -123,6 +132,20 @@ export function SpeechModelCatalog({
     return () => clearTimeout(followUp)
   }, [hasBridge, settings.asrEngine])
 
+  // Which on-device audio models are on this computer, from main's own disk check. Null until it answers.
+  const [localReady, setLocalReady] = useState<ReadonlySet<string> | null>(null)
+  useEffect(() => {
+    if (typeof window.toto?.localModelsList !== 'function') return
+    let open = true
+    void window.toto
+      .localModelsList()
+      .then((models) => open && setLocalReady(new Set(models.filter((m) => m.ready).map((m) => m.id))))
+      .catch(() => undefined)
+    return () => {
+      open = false
+    }
+  }, [])
+
   const hardwareUnverified = hasBridge && (!tierState || tierState.status === 'unavailable' || tierState.ramGB <= 0)
   const ramGB = hasBridge ? (tierState?.ramGB ?? 0) : 16
   const cpuCores = hasBridge ? (tierState?.cpuCores ?? 0) : 6
@@ -132,6 +155,7 @@ export function SpeechModelCatalog({
         ramGB,
         cpuCores,
         windows: platformWindows,
+        locale: typeof navigator === 'undefined' ? undefined : navigator.language,
         platform: tierState?.platform,
         arch: tierState?.arch,
         recommendedTierId: hardwareUnverified ? 'whisper-base' : tierState?.recommendedTierId,
@@ -179,9 +203,9 @@ export function SpeechModelCatalog({
   const engineCards: EngineCardDef[] = [
     {
       id: 'parakeet',
-      title: 'Parakeet Ultra',
+      title: 'Parakeet v3',
       meta: '25 European languages · Enhanced French · Fast',
-      desc: 'Moondream Parakeet Ultra (0.6B) local speech engine with superior French accuracy and mid-sentence language switching.'
+      desc: 'NVIDIA Parakeet v3 (0.6B) local speech engine with strong English and French and mid-sentence language switching.'
     },
     {
       id: 'whisper',
@@ -381,6 +405,7 @@ export function SpeechModelCatalog({
         <div className="flex flex-col gap-1.5">
           {audioModelCards.map((card) => {
             const active = currentLocalModelId === card.id
+            const present = localReady?.has(card.id) === true || (card.id === 'mistral-voxtral-4b' && voxtralReady)
             const disabled = localModelLocked || !card.eligible
             return (
               <button
@@ -413,7 +438,7 @@ export function SpeechModelCatalog({
                     )}
                     {active && (
                       <span className="rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)]">
-                        In use
+                        {present ? 'In use' : localReady ? 'Selected, not downloaded' : 'Selected'}
                       </span>
                     )}
                   </span>

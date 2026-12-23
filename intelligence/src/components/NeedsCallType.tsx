@@ -37,7 +37,7 @@ export function NeedsCallType({
           Needs a call type ({rows.length})
         </button>
       </div>
-      <p className="mt-1 text-xs text-white/55">
+      <p className="mt-1 text-xs text-white/60">
         Nothing is stored from these meetings until you choose what kind of call each one was.
       </p>
       <ul className="mt-3 space-y-1.5">
@@ -46,7 +46,7 @@ export function NeedsCallType({
             key={file}
             className="flex items-center gap-3 rounded-lg border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] px-3 py-2"
           >
-            <span className="w-20 flex-shrink-0 text-xs text-white/40">{item.date ?? ''}</span>
+            <span className="w-20 flex-shrink-0 text-xs text-white/60">{item.date ?? ''}</span>
             <span className="min-w-0 flex-1 truncate text-sm text-white/85">{item.title ?? 'Untitled meeting'}</span>
             <CallTypeMenu file={file} item={item} onChanged={onChanged} />
           </li>

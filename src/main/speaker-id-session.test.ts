@@ -11,12 +11,7 @@ vi.mock('./logger', () => ({
 
 import { createSpeakerId, type SpeakerEnrollmentSnapshot } from './speaker-id'
 import { noteScreenScores, resetScreenSpeakers } from './features/speaker-from-screen'
-import {
-  attributeWindowSpeaker,
-  keyedRosterSession,
-  resetTeamsRosterSession,
-  replaceRosterCandidates
-} from './features/speaker-attribution/roster-bindings'
+import { noteLiveRosterCorrectionForAll, resetTeamsRosterSession } from './features/speaker-attribution/roster-bindings'
 import { clearActiveMeetingState, setActiveMeetingContext } from './features/speaker-attribution/active-meeting-state'
 import { noteCallWindowTitles, pinRecordingInvite } from './recording-invite'
 import { noteRecording } from './features/live-coach/recording-session'
@@ -326,14 +321,14 @@ describe('keyed transient speaker sessions', () => {
     await expect(fresh.labelSessionWindow('live:b', windowFor(4), 'live')).resolves.toMatchObject({ echo: true })
   })
 
-  it('resolves screen and roster attendee names on real live:<startedAt> sessions without leaking to imports', async () => {
+  it('resolves screen attendee names and corrections on real live:<startedAt> sessions without leaking to imports', async () => {
     let clock = 5_000
     const id = makeId({ now: () => clock })
     const liveKey = 'live:1796050000000'
     expect(id.createSession(liveKey)).toBe(true)
     expect(id.createSession('import:job-check')).toBe(true)
 
-    replaceRosterCandidates(['Nia Quill', 'Orin Pell'])
+    setActiveMeetingContext({ operatorName: 'Tony', attendees: ['Nia Quill', 'Orin Pell'] })
     for (let t = 2_000; t <= 10_000; t += 200) {
       noteScreenScores({
         platform: 'darwin',
@@ -353,39 +348,13 @@ describe('keyed transient speaker sessions', () => {
     const second = await id.labelSessionWindow(liveKey, windowFor(0), 'live')
     expect(second).toMatchObject({ name: 'Speaker 1', displayName: 'Nia Quill', source: 'cluster' })
 
-    const liveSessionId = keyedRosterSession(liveKey)
-    expect(
-      attributeWindowSpeaker({
-        sessionId: liveSessionId,
-        clusterLabel: 'Speaker 2',
-        windowName: 'Orin',
-        activeAtMs: 11_000,
-        speechStartMs: 10_900,
-        speechEndMs: 11_100
-      })
-    ).toBe('Speaker 2')
-    expect(
-      attributeWindowSpeaker({
-        sessionId: liveSessionId,
-        clusterLabel: 'Speaker 2',
-        windowName: 'Orin',
-        activeAtMs: 12_000,
-        speechStartMs: 11_900,
-        speechEndMs: 12_100
-      })
-    ).toBe('Orin Pell')
-
+    // A correction by the person names the cluster on the live:<startedAt> session.
+    noteLiveRosterCorrectionForAll('Speaker 2', 'Orin Pell')
     clock = 13_000
     const orinLabel = await id.labelSessionWindow(liveKey, windowFor(2), 'live')
     expect(orinLabel).toMatchObject({ name: 'Speaker 2', displayName: 'Orin Pell', source: 'cluster' })
 
-    // Removing Orin Pell from the active roster clears the binding on the live:<startedAt> session.
-    replaceRosterCandidates(['Nia Quill'])
-    clock = 15_000
-    const afterLeave = await id.labelSessionWindow(liveKey, windowFor(2), 'live')
-    expect(afterLeave?.displayName).not.toBe('Orin Pell')
-
-    // Import sessions never receive screen or roster display names.
+    // Import sessions never receive screen names or live corrections.
     const imported = await id.labelSessionWindow('import:job-check', windowFor(0), 'import')
     expect(imported).toMatchObject({ name: 'Speaker 1', source: 'cluster' })
     expect(imported?.displayName).toBeUndefined()
@@ -398,7 +367,6 @@ describe('keyed transient speaker sessions', () => {
     expect(id.createSession(liveKey)).toBe(true)
 
     try {
-      replaceRosterCandidates([])
       setActiveMeetingContext({ operatorName: 'Tony', attendees: ['Marie Laurent', 'Paul Martin'] })
       for (let t = 2_000; t <= 10_000; t += 200) {
         noteScreenScores({
@@ -418,7 +386,7 @@ describe('keyed transient speaker sessions', () => {
       const resolved = await id.labelSessionWindow(liveKey, windowFor(0), 'live')
       expect(resolved).toMatchObject({ name: 'Speaker 1', displayName: 'Marie Laurent', source: 'cluster' })
 
-      // Without an Outlook invite or roster match, the garbled OCR label must never surface.
+      // Without an Outlook invite, the garbled OCR label must never surface.
       clearActiveMeetingState()
       resetScreenSpeakers()
       const freshKey = 'live:1796052000000'

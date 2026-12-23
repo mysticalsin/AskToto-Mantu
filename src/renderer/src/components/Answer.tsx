@@ -18,6 +18,7 @@ import { isScreenCapturePermissionError, needsAppRelaunchForScreenCapture } from
 import { isSetupPrompt } from '@shared/quick-actions'
 import { Markdown } from './Markdown'
 import { stripHiddenRecapSections } from './recap-section-parser'
+import { stripCitations } from '@shared/recap-owner-evidence'
 import { TextButton } from './ui'
 import { AgentStatus } from './AgentStatus'
 import { ArtifactChips, saveNoteForTurn } from './ArtifactChips'
@@ -263,7 +264,8 @@ export const Answer = memo(function Answer({
   provider,
   instant,
   cached,
-  savedTokens,
+  cachedAt,
+  brainSkipped,
   awaitingFirst,
   deeper,
   onRetry,
@@ -296,10 +298,12 @@ export const Answer = memo(function Answer({
   provider?: ProviderId
   /** Computed on this device. No byline: an instant answer is never credited to a provider. */
   instant?: boolean
-  /** Served from the local general-question cache at 0 LLM tokens. */
+  /** A saved answer, served without asking a model. */
   cached?: boolean
-  /** Estimated LLM tokens saved on this cache hit. */
-  savedTokens?: number
+  /** When that saved answer was written. */
+  cachedAt?: number
+  /** The meeting notes took too long, so this answer was written without them. */
+  brainSkipped?: boolean
   /** First output of this ask not in yet: show Thinking, never the previous answer's text. */
   awaitingFirst?: boolean
   /** The cheap model handed this question over and the step-up model is on it. */
@@ -473,7 +477,7 @@ export const Answer = memo(function Answer({
         className="flex items-center gap-1.5 text-[11px] text-[color:var(--color-ink-3)]"
       >
         {streaming ? (
-          <AgentStatus kind="working" size="inline" caption />
+          <AgentStatus kind="working" size="inline" caption="Answering" />
         ) : stopped || partial ? (
           stopped ? (
             'Stopped. Partial answer.'
@@ -483,14 +487,10 @@ export const Answer = memo(function Answer({
         ) : cached ? (
           <>
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-success)]" />
-            <span
-              title={
-                savedTokens && savedTokens > 0
-                  ? `Reused local general answer (~${savedTokens.toLocaleString()} LLM tokens saved)`
-                  : 'Reused local general answer (0 LLM tokens)'
-              }
-            >
-              Cached · 0 LLM tokens
+            <span>
+              {cachedAt
+                ? `Saved answer from ${new Date(cachedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`
+                : 'Saved answer'}
             </span>
             {onRetry && (
               <button
@@ -498,7 +498,7 @@ export const Answer = memo(function Answer({
                 onClick={onRetry}
                 className="no-drag focus-ring ml-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[color:var(--color-ink-2)] hover:bg-white/10 hover:text-[color:var(--color-ink)]"
               >
-                Ask fresh
+                Ask again
               </button>
             )}
           </>
@@ -506,6 +506,7 @@ export const Answer = memo(function Answer({
           <>
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent)]" />
             Answered by {who}
+            {brainSkipped && ' · without your meeting notes, which took too long'}
           </>
         )}
       </div>
@@ -513,7 +514,7 @@ export const Answer = memo(function Answer({
 
   const copy = (): void => {
     if (!text) return
-    void copyText(markdownToPlainText(text), navigator.clipboard).then((failure) => {
+    void copyText(markdownToPlainText(stripCitations(text)), navigator.clipboard).then((failure) => {
       if (failure) {
         setCopyError(failure)
         return

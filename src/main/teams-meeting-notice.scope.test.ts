@@ -26,6 +26,7 @@ const event = (start: string, end: string, joinUrl?: string, extra: Record<strin
   start: { dateTime: naive(start) },
   end: { dateTime: naive(end) },
   onlineMeeting: joinUrl ? { joinUrl } : null,
+  subject: 'Weekly review',
   ...extra
 })
 const NOW_EVENT = event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', CLASSIC)
@@ -44,6 +45,7 @@ function deps(events: unknown[], opts: { token?: (scopes: string[]) => string | 
   const d: TeamsNoticeDeps = {
     now: () => NOW,
     toldDir,
+    callTitles: async () => ['Weekly review | Microsoft Teams'],
     readLogo: async () => Buffer.from('iVBORw0KGgo=', 'base64'),
     getToken: vi.fn(async (scopes: string[]) => token(scopes)),
     log: vi.fn(),
@@ -89,12 +91,12 @@ afterEach(() => {
 })
 
 describe('Teams notice is not attempted without one current meeting [MF-109]', () => {
-  it('keeps the default on and the posted sentence, and stays silent when the calendar has no meeting', async () => {
+  it('keeps the default on and the posted sentence, and only says nobody was told when the calendar has no meeting', async () => {
     expect(DEFAULT_SETTINGS.teamsChatNotice).toBe(true)
     expect(TEAMS_NOTICE_TEXT).toBe('Métis is recording this call.')
     const { d, calls, lines } = deps([], { token: splitToken })
     expect(await tellTeamsMeetingChat(true, d)).toBe('no-teams-meeting')
-    expect(lines).toEqual([])
+    expect(lines).toEqual([TEAMS_NOTICE_LINES['no-teams-meeting']])
     expect(calls.filter((call) => call.url.includes('/messages'))).toEqual([])
     expect(askedToPost(d.getToken)).toBe(false)
     expect(JSON.stringify(vi.mocked(d.log).mock.calls)).not.toContain(THREAD)
@@ -103,7 +105,7 @@ describe('Teams notice is not attempted without one current meeting [MF-109]', (
   it('does not show the permission banner when no meeting can be read', async () => {
     const { d, calls, lines } = deps([], { token: () => null })
     expect(await tellTeamsMeetingChat(true, d)).toBe('no-teams-meeting')
-    expect(lines).toEqual([])
+    expect(lines).toEqual([TEAMS_NOTICE_LINES['no-teams-meeting']])
     expect(calls).toEqual([])
     expect(askedToPost(d.getToken)).toBe(false)
     expect(lines.join('')).not.toContain('no permission')
@@ -115,7 +117,7 @@ describe('Teams notice is not attempted without one current meeting [MF-109]', (
     expect(await tellTeamsMeetingChat(true, d)).toBe('no-teams-meeting')
     expect(d.getToken).not.toHaveBeenCalled()
     expect(calls).toEqual([])
-    expect(lines).toEqual([])
+    expect(lines).toEqual([TEAMS_NOTICE_LINES['no-teams-meeting']])
   })
 
   it('two known Teams meetings at once post nothing, ask for no token, and say so in one line', async () => {
@@ -145,7 +147,7 @@ describe('Teams notice is not attempted without one current meeting [MF-109]', (
     expect(await tellTeamsMeetingChat(true, d)).toBe('no-teams-meeting')
     expect(d.getToken).not.toHaveBeenCalled()
     expect(calls).toEqual([])
-    expect(lines).toEqual([])
+    expect(lines).toEqual([TEAMS_NOTICE_LINES['no-teams-meeting']])
   })
 
   it.each(['darwin', 'win32'] as const)('stays silent with no meeting on %s', async (platform) => {
@@ -154,7 +156,7 @@ describe('Teams notice is not attempted without one current meeting [MF-109]', (
     try {
       const { d, calls, lines } = deps([], { token: splitToken })
       expect(await tellTeamsMeetingChat(true, d)).toBe('no-teams-meeting')
-      expect(lines).toEqual([])
+      expect(lines).toEqual([TEAMS_NOTICE_LINES['no-teams-meeting']])
       expect(askedToPost(d.getToken)).toBe(false)
       expect(calls.some((call) => call.url.includes('/messages'))).toBe(false)
     } finally {
@@ -162,11 +164,11 @@ describe('Teams notice is not attempted without one current meeting [MF-109]', (
     }
   })
 
-  it('a calendar error, a bad body, or a thrown read does not banner or post', async () => {
+  it('a calendar error, a bad body, or a thrown read does not post', async () => {
     const denied = deps([])
     denied.d.fetch = vi.fn(async () => ({ ok: false, status: 403, json: async () => ({}) }) as Response)
     expect(await tellTeamsMeetingChat(true, denied.d)).toBe('no-teams-meeting')
-    expect(denied.lines).toEqual([])
+    expect(denied.lines).toEqual([TEAMS_NOTICE_LINES['no-teams-meeting']])
     expect(askedToPost(denied.d.getToken)).toBe(false)
 
     const broken = deps([])
@@ -175,18 +177,18 @@ describe('Teams notice is not attempted without one current meeting [MF-109]', (
     }
     broken.d.fetch = vi.fn(async () => ({ ok: true, status: 200, json: badJson }) as Response)
     expect(await tellTeamsMeetingChat(true, broken.d)).toBe('no-teams-meeting')
-    expect(broken.lines).toEqual([])
+    expect(broken.lines).toEqual([TEAMS_NOTICE_LINES['no-teams-meeting']])
 
     const thrown = deps([NOW_EVENT])
     thrown.d.fetch = vi.fn(async () => {
       throw new Error('timeout')
     }) as unknown as typeof fetch
     expect(await tellTeamsMeetingChat(true, thrown.d)).toBe('no-teams-meeting')
-    expect(thrown.lines).toEqual([])
+    expect(thrown.lines).toEqual([TEAMS_NOTICE_LINES['no-teams-meeting']])
     expect(thrown.lines.join('')).not.toContain(TEAMS_NOTICE_LINES.failed)
   })
 
-  it('a known calendar that throws or is not a list does not post or banner', async () => {
+  it('a known calendar that throws or is not a list does not post', async () => {
     const boom = deps([NOW_EVENT])
     know(boom.d, () => {
       throw new Error('calendar reader failed')
@@ -194,21 +196,21 @@ describe('Teams notice is not attempted without one current meeting [MF-109]', (
     await expect(tellTeamsMeetingChat(true, boom.d)).resolves.toBe('no-teams-meeting')
     expect(boom.d.getToken).not.toHaveBeenCalled()
     expect(boom.calls).toEqual([])
-    expect(boom.lines).toEqual([])
+    expect(boom.lines).toEqual([TEAMS_NOTICE_LINES['no-teams-meeting']])
 
     const odd = deps([NOW_EVENT])
     know(odd.d, () => 'nope')
     expect(await tellTeamsMeetingChat(true, odd.d)).toBe('no-teams-meeting')
     expect(odd.d.getToken).not.toHaveBeenCalled()
     expect(odd.calls.filter((call) => call.url.includes('/messages'))).toEqual([])
-    expect(odd.lines).toEqual([])
+    expect(odd.lines).toEqual([TEAMS_NOTICE_LINES['no-teams-meeting']])
   })
 
-  it('two Listens with no meeting neither banner nor post', async () => {
+  it('two Listens with no meeting post nothing', async () => {
     const { d, calls, lines } = deps([], { token: splitToken })
     const both = await Promise.all([tellTeamsMeetingChat(true, d), tellTeamsMeetingChat(true, d)])
     expect(both).toEqual(['no-teams-meeting', 'no-teams-meeting'])
-    expect(lines).toEqual([])
+    expect(lines).toEqual([TEAMS_NOTICE_LINES['no-teams-meeting'], TEAMS_NOTICE_LINES['no-teams-meeting']])
     expect(calls.filter((call) => call.url.includes('/messages'))).toEqual([])
     expect(askedToPost(d.getToken)).toBe(false)
   })
@@ -314,14 +316,14 @@ describe('Teams notice is not attempted without one current meeting [MF-109]', (
     expect(scopeLists(d.getToken)).toEqual([['Calendars.Read'], ['OnlineMeetings.Read'], ['ChatMessage.Send']])
   })
 
-  it('an empty calendar, a calendar error, or a missing calendar token stays silent', async () => {
+  it('an empty calendar, a calendar error, or a missing calendar token posts nothing', async () => {
     const granted = exactToken([['Calendars.Read'], ['ChatMessage.Send'], ['OnlineMeetings.Read']])
     const empty = deps([], { token: granted })
     expect(await tellTeamsMeetingChat(true, empty.d)).toBe('no-teams-meeting')
     expect(empty.calls.filter((call) => call.url.includes('/calendarView'))).toHaveLength(1)
     expect(askedToPost(empty.d.getToken)).toBe(false)
     expect(empty.calls.filter((call) => call.url.includes('/messages'))).toEqual([])
-    expect(empty.lines).toEqual([])
+    expect(empty.lines).toEqual([TEAMS_NOTICE_LINES['no-teams-meeting']])
 
     const seen: string[] = []
     const denied = deps([NOW_EVENT], { token: granted })
@@ -334,7 +336,7 @@ describe('Teams notice is not attempted without one current meeting [MF-109]', (
     expect(seen.some((url) => url.includes('/calendarView'))).toBe(true)
     expect(seen.some((url) => url.includes('/messages'))).toBe(false)
     expect(askedToPost(denied.d.getToken)).toBe(false)
-    expect(denied.lines).toEqual([])
+    expect(denied.lines).toEqual([TEAMS_NOTICE_LINES['no-teams-meeting']])
 
     const unsigned = deps([NOW_EVENT], {
       token: exactToken([['ChatMessage.Send'], ['OnlineMeetings.Read']])
@@ -343,7 +345,7 @@ describe('Teams notice is not attempted without one current meeting [MF-109]', (
     expect(unsigned.calls).toEqual([])
     expect(scopeLists(unsigned.d.getToken)).toEqual([['Calendars.Read']])
     expect(askedToPost(unsigned.d.getToken)).toBe(false)
-    expect(unsigned.lines).toEqual([])
+    expect(unsigned.lines).toEqual([TEAMS_NOTICE_LINES['no-teams-meeting']])
   })
 
   it('does not post a short link when OnlineMeetings.Read is refused', async () => {

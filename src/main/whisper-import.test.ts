@@ -575,6 +575,32 @@ describe('whisper-import utilityProcess RPC (MQA-234: transformers isolated into
     await expect(second).resolves.toBe('second')
   })
 
+  it('does not wait for ever for a stopped helper that never reports its exit', async () => {
+    const first = whisperImportTranscribe(speechChunk(), 'auto')
+    const firstReq = await waitForRequest(child, 'transcribe')
+    child.emit('message', { type: 'result', id: firstReq.id, text: 'first' })
+    await first
+
+    vi.useFakeTimers()
+    try {
+      child.kill.mockImplementation(() => true)
+      const stopping = stopWhisperHost()
+      await vi.advanceTimersByTimeAsync(5_001)
+      await stopping
+      // The next helper start reads files and waits on timers of its own, which fake time would never run.
+      vi.useRealTimers()
+      const replacement = new FakeChild()
+      electron.utilityProcess.fork.mockReturnValue(replacement)
+      await setWhisperImportTierAdmission(16 * 1024 ** 3, 5 * 1024 ** 3 - 1, false)
+      const second = whisperImportTranscribe(speechChunk(), 'auto')
+      const secondReq = await waitForRequest(replacement, 'transcribe')
+      replacement.emit('message', { type: 'result', id: secondReq.id, text: 'second' })
+      await expect(second).resolves.toBe('second')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('does not fork when import admission is revoked while the async model path is resolving', async () => {
     let releasePath!: (path: string) => void
     let reportPathStart!: () => void
@@ -692,13 +718,15 @@ describe('whisper-import holds an un-pinned window on the probe instead of decod
   })
 
   it('terminates a hung whisper-asr-host child when transcription times out', async () => {
-    vi.useFakeTimers()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       const pending = whisperImportTranscribe(speechChunk(), 'Portuguese')
       const assertion = expect(pending).rejects.toThrow(/timed out/i)
-      for (let i = 0; i < 30; i += 1) {
+      // Picking the installed size reads a file first, so real I/O has to be let through, not only microtasks.
+      for (let i = 0; i < 500; i += 1) {
         if (child.postMessage.mock.calls.some(([m]) => (m as { type?: string }).type === 'transcribe')) break
-        await Promise.resolve()
+        await vi.advanceTimersByTimeAsync(1)
+        await new Promise((resolve) => setImmediate(resolve))
       }
       expect(child.postMessage.mock.calls.some(([m]) => (m as { type?: string }).type === 'transcribe')).toBe(true)
       await vi.advanceTimersByTimeAsync(180_001)

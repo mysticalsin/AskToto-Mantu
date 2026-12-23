@@ -117,7 +117,8 @@ export interface MeetingAudioSpool {
   /**
    * Removes every spool older than the maximum age, every unreadable spool, and every spool still `recording` with no
    * session. At launch (`previousProcess`) a spool this owner can still recover (ready or recording, inside the age
-   * limit) is kept. A different owner's spool is deleted without being read.
+   * limit) is kept. A different owner's spool is
+   * kept, unread, until it expires.
    */
   sweep(options?: { previousProcess?: boolean }): Promise<number>
   /**
@@ -671,7 +672,9 @@ export function createMeetingAudioSpool(deps: MeetingAudioSpoolDeps): MeetingAud
         if (live && !expired && !idle) continue
         if (recoverable) continue
         // A spool still "recording" with no session belongs to a process that no longer exists (a crash or a quit).
-        const orphan = !!manifest && !live && (manifest.state === 'recording' || options?.previousProcess === true)
+        // Only its own owner can say it cannot be recovered: another owner's audio waits for them until it expires.
+        const own = manifest?.owner === ownerNow
+        const orphan = own && !live && (manifest?.state === 'recording' || options?.previousProcess === true)
         if (expired || orphan || idle) {
           await purge(startedAt, !manifest ? 'unreadable' : expired ? 'expired' : 'orphan')
           removed++

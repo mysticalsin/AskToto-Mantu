@@ -21,6 +21,7 @@ import {
 } from 'electron'
 import { join, dirname } from 'node:path'
 import { applyLowSpecChromiumSwitches } from './low-spec-switches'
+import { guardLaunch } from './launch-guard'
 import { registerAppTray } from './tray/tray-registry'
 import {
   applyLocalSpeakerNameResolution as applyLocalSpeakerNameResolutionWithDeps,
@@ -87,6 +88,7 @@ import {
 import { streamSourceAudioToDecoder } from './lifecycle/import-decoder-stream'
 import { scheduleBootTempSweepsAndDraftRecovery, startPostWindowBootServices } from './lifecycle/boot-post-window'
 import { triggerDefaultPostInstallModels } from './lifecycle/post-install-models'
+import * as commandSpeech from './lifecycle/command-speech-wiring'
 import { confirmProfileRecoveryDialog, formatRecapPdfExportResult } from './lifecycle/ask-eligibility-format'
 import {
   installAsrVocabularySnapshot,
@@ -261,7 +263,8 @@ import {
   type SpeakerId,
   type SpeakerLabel
 } from './speaker-id'
-import { createLiveSpeakerSpool, type SpooledChunkMeta } from './live-speaker-spool'
+import { voiceNamesAfterStop } from './speaker-after-stop'
+import { createLiveSpeakerSpool, type SpooledRemote } from './live-speaker-spool'
 import { recordingContext } from './features/speaker-attribution/active-meeting-state'
 import { releaseSpeakerEmbedding, killSpeakerEmbeddingHostForQuit } from './speaker-embedding-client'
 import {
@@ -408,9 +411,9 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
   const receipt = liveSpeakerReceipts.get(startedAt)
   if (!receipt || receipt.closedAt === undefined || !receipt.savedFile) return
 
-  // Delete before any fallible work: duplicate saves/stops cannot replay the capability or snapshot a replacement.
-  // snapshotSession flushes the qualified operator buffer only under the save-voiceprints opt-in (speaker-id.ts).
+  // Deleted before any fallible work (no replay). snapshotSession flushes the operator buffer only when opted in.
   liveSpeakerReceipts.delete(startedAt)
+  const spooledRemote = typeof liveThemSpool !== 'undefined' ? liveThemSpool.takeForDiarization(receipt.key) : null
   let snapshot: SpeakerEnrollmentSnapshot | null = null
   try {
     if (speakerIdProcessingEnabled()) snapshot = speakerIdInstance?.snapshotSession(receipt.key) ?? null
@@ -421,7 +424,6 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
   }
 
   const savedFile = receipt.savedFile
-  const spooledRemote = typeof liveThemSpool !== 'undefined' ? liveThemSpool.takeForDiarization(receipt.key) : null
   // Names heard in the call (introductions, direct address, evidenced invitees) are applied before any Teams VTT.
   void applyLocalSpeakerNameResolution(startedAt, savedFile)
     .then(() => {
@@ -456,11 +458,7 @@ const speakerPostStopDeps = (startedAt: number) => ({
   releaseSpeakerEmbedding
 })
 
-function refineLiveSavedSpeakersWithPyAnnote(
-  startedAt: number,
-  file: string,
-  spooled: { pcm: Float32Array; timeline: SpooledChunkMeta[] }
-): Promise<number> {
+function refineLiveSavedSpeakersWithPyAnnote(startedAt: number, file: string, spooled: SpooledRemote) {
   return refineLiveSavedSpeakersWithPyAnnoteWithDeps(speakerPostStopDeps(startedAt), file, spooled)
 }
 
@@ -476,8 +474,7 @@ function closeLiveSpeakerReceipt(startedAt: number): void {
   completeLiveSpeakerReceipt(startedAt)
 }
 
-/** Record only a path returned by saveMeeting. True means the save belongs to an admitted receipt, even
- *  when it is a duplicate; every matched active save must defer name backfill until the exact close. */
+/** A path saveMeeting returned. True: it belongs to an admitted receipt (duplicates too), so backfill waits. */
 function recordLiveSpeakerSave(startedAt: number, file: string): boolean {
   cleanupExpiredLiveSpeakerReceipts()
   const receipt = liveSpeakerReceipts.get(startedAt)
@@ -533,7 +530,6 @@ function acceptLiveSpeakerTransition(
   return acceptMeetingPhaseTransition(meetingPhaseTransitionDeps(), change, authorizeStart)
 }
 
-/** Validate and capture the exact currently-admitted live key before a feed handler's first ASR await. */
 function captureLiveSpeakerKey(rawStartedAt: unknown): string | null {
   const parsed = LiveMeetingStartedAtSchema.safeParse(rawStartedAt)
   if (!parsed.success || inputSessionAuthority.meetingStartedAt !== parsed.data) return null
@@ -604,9 +600,8 @@ function disposeImportSpeakers(attempt: ImportSpeakerAttempt): void {
   disposeSpeakerKey(owner.key)
 }
 
-/** Apply the Speaker Intelligence privacy policy without constructing the lazy identifier. Turning the
- *  feature off invalidates every token/continuation and drops transient buffers without persisting them.
- *  The active recording identity remains solely so its later keyed Stop can release capture resources. */
+/** The Speaker Intelligence privacy policy, without constructing the lazy identifier: off drops every token and
+ *  transient buffer, unsaved. The active recording identity stays so its keyed Stop releases capture. */
 function applySpeakerIdPolicy(enabled: boolean): boolean {
   if (!enabled) {
     liveSpeakerReceipts.clear()
@@ -621,7 +616,6 @@ function speakerIdProcessingEnabled(): boolean {
   return applySpeakerIdPolicy(getSettings().speakerId.enabled)
 }
 
-/** Settings wrappers keep both renderer writes and managed-config reads on the same revocation path. */
 function setSettingsWithSpeakerPolicy(patch: Parameters<typeof setSettings>[0]): ReturnType<typeof setSettings> {
   const settings = setSettings(patch)
   applySpeakerIdPolicy(settings.speakerId.enabled)
@@ -648,14 +642,17 @@ function publicSettingsWithSpeakerPolicy(): ReturnType<typeof publicSettings> {
   return settings
 }
 
-/** Keyed Speaker Intelligence label lookup. A null/unadmitted key returns before settings/profile/native
- *  work, and every failure degrades to no name so transcription remains authoritative. */
+/** Keyed speaker label. No admitted key: returns before any work; every failure is just no name. */
 async function labelThemAudio(
   samples: Float32Array,
   key: string | null,
   owner: 'live' | 'import'
 ): Promise<SpeakerLabel | null> {
   if (!key || !speakerIdProcessingEnabled()) return null
+  if (owner === 'live' && typeof voiceNamesAfterStop === 'function' && voiceNamesAfterStop()) {
+    liveThemSpool.append(key, samples) // lowest tier: named after Stop
+    return null
+  }
   if (owner === 'live') {
     if (typeof liveThemSpool !== 'undefined') liveThemSpool.append(key, samples)
     if (typeof liveSegmentationWarmed !== 'undefined' && !liveSegmentationWarmed) {
@@ -676,6 +673,7 @@ async function labelThemAudio(
 
 /** Keyed operator observation; capture callers pass only an admitted live key. */
 async function observeOperatorAudio(samples: Float32Array, key: string | null): Promise<void> {
+  if (typeof voiceNamesAfterStop === 'function' && voiceNamesAfterStop()) return
   if (!key || !speakerIdProcessingEnabled()) return
   try {
     await getSpeakerId().observeSessionOperatorWindow(key, samples, 'live')
@@ -733,6 +731,7 @@ import { publishAll, publishMeetingCard } from './brain/publish'
 import { closeIntelligenceWindow, isIntelligenceSender, syncIntelContentProtection } from './intelligence'
 import { syncCoachContentProtection } from './windows/coach-capture'
 import { buildBrainContextWithSources, prewarmBrainMatchKeys } from './brain/context'
+import { createAnswerProofs } from './brain/answer-basis'
 import { contextWaitCapMs, createBrainContextDispatch, raceContextWait } from './brain/context-dispatch'
 import { askBrainLookup, askBrainLookupText, askBrainPolicy } from './brain/ask-brain-policy'
 import { createBrainContextOwner } from './brain/context-owner'
@@ -756,7 +755,6 @@ import {
   recordOperatorRating,
   startOperatorRuntime
 } from './operator-ingest'
-import { classifyQuestionType } from '@shared/question-type'
 import { BoundedSet } from './bounded-set'
 import { installEgressGuard } from './net/egress-guard'
 import { startOperatorOverlayPoll } from './operator-overlay'
@@ -854,6 +852,7 @@ import { writeMeetingOnce } from './features/meetings/save-identity'
 import { transcriptAutoSaveAllowsWrite, transcriptSaveFingerprint } from './transcript-save-receipts'
 import { bindOverlayShownState } from './lifecycle/overlay-visibility'
 import { startRunObservability, timeBootStage, type RunObservability } from './infra/observability/run-observability'
+import { whenUnattendedMayRun } from './infra/scheduler/meeting-quiet'
 import { noteUserInput, runAsMaintenance, settlePriorExit, startMaintenanceGate } from './infra/scheduler/maintenance'
 import { createResponsivenessTracker } from './infra/observability/responsiveness-tracker'
 import { crashDetail, type CrashKind } from './infra/observability/crash-taxonomy'
@@ -881,7 +880,7 @@ import { handoffAfterSignIn } from './auth-sign-in-handoff'
 import { calendarToday, calendarTodayForAlert } from './calendar'
 import {
   buildExternalPreBrief,
-  externalPreBriefNotificationText,
+  externalPreBriefNotice,
   loadExternalPreBriefContext
 } from './calendar/external-prebrief'
 import { bindMeetingAutoStartHost, createMeetingAlert } from './calendar/meeting-alert'
@@ -909,11 +908,7 @@ import {
   maybeAutoInstallBestWhisperForDevice,
   removeWhisperDeviceModels
 } from './whisper-device-provisioner'
-import {
-  bestInstalledCohereTier,
-  cohereTierIpcDeps,
-  maybeAutoInstallCohereForDevice
-} from './cohere-device-provisioner'
+import { cohereTierIpcDeps, maybeAutoInstallCohereForDevice } from './cohere-device-provisioner'
 import { noteListening } from './listening-state-ipc'
 import { appleSpeechLocale, appleSpeechTranscribe } from './apple-speech'
 import {
@@ -980,7 +975,7 @@ import {
   asrModelProtocolSpeechPackOptions
 } from './asr-bundled-ensure'
 import { saveNoteWithEffects } from './note-save'
-import { EncryptedImportJobStore } from './import-job-store'
+import { AccountImportJobStore } from './import-job-account-store'
 import { createImportMeetingWriteAdapters } from './import-meeting-write-adapters'
 import { overlayAppWindow } from './windows/overlay-app-window'
 import { createMoveSizeLatch, overlayMouseIgnore, resetOverlayAir } from './windows/overlay-pointer'
@@ -1025,11 +1020,7 @@ import { redactCredentialSettings } from '@shared/credential-inventory'
 import { abortAllAskStreams, askTiming, boundedAnswerAskId } from './ask-stream-registry'
 import { answerInstantly } from './instant-answer-ask'
 import { createSsoOverlayHandoff } from './auth-browser-focus'
-import {
-  createGeneralAnswerCache,
-  resolveGeneralCacheCandidate,
-  tryAnswerFromGeneralCache
-} from './features/answer-cache'
+import { createAskMemory, createGeneralAnswerCache } from './features/answer-cache'
 import { GENERAL_CACHE_MAX_ANSWER_CHARS } from '@shared/general-answer-cache'
 import {
   beginDustDeviceLogin,
@@ -1133,6 +1124,7 @@ function makeRefreshDustAuth(current: {
 //
 // `??=` runs only when ASKTOTO_USERDATA is set, so an explicit override already in the environment
 // stays untouched — including forcing the file keystore on Windows for isolated QA.
+guardLaunch(app) // before the app is ready and before it appends switches of its own
 // ENT-029: Métis branding without non-ASCII Chromium headers; run before any display-name change or session.
 freezeAsciiUserAgent(app)
 if (process.platform === 'darwin' && !localKeystoreEnabled()) process.env.ASKTOTO_MAC_KEYCHAIN_KEY = '1'
@@ -1191,10 +1183,8 @@ if (app.isPackaged && /^asktoto/i.test(app.getName())) {
   }
 }
 
-// Local-only native crash capture (zero telemetry; minidumps stay in userData/crashDumps). Must run before ready.
-crashReporter.start({ uploadToServer: false })
-// Keep Chromium from deprioritizing the hidden transcription worker renderer. Must run before ready.
-app.commandLine.appendSwitch('disable-renderer-backgrounding')
+crashReporter.start({ uploadToServer: false }) // local minidumps only (zero telemetry); before ready
+app.commandLine.appendSwitch('disable-renderer-backgrounding') // the hidden transcription worker; before ready
 applyLowSpecChromiumSwitches(app.commandLine)
 // QA-identity builds only (compiled out of shipping bytes): a profile WAV may feed Chromium's fake mic. Before ready.
 if (QA_IDENTITY_BUILD) installQaCaptureSource(app, auditLog)
@@ -1534,7 +1524,7 @@ const micGate = createCommandMicAvailability({
   requireAuth,
   getSettings,
   modelReady: parakeetModelReady,
-  cohereReady: () => bestInstalledCohereTier().then(Boolean)
+  cohereReady: commandSpeech.liveSpeechModelReady
 })
 const { availability: commandMicAvailability, refreshPresence } = micGate
 const commandLeaseCurrentAndAllowed = commandLeaseGuard(commandMicAvailability, inputSessionAuthority)
@@ -1589,9 +1579,9 @@ commandSpeechCapture = new CommandSpeechCapture({
   transcribe: async (samples) => {
     const sessionId = commandMicActivationLeaseId
     if (!sessionId || !commandLeaseCurrentAndAllowed(sessionId)) throw new Error('command_policy_blocked')
-    await ensureParakeetModel()
+    await commandSpeech.ensureCommandSpeechModel()
     if (!commandLeaseCurrentAndAllowed(sessionId)) throw new Error('command_policy_blocked')
-    return parakeetTranscribe(samples, { priority: 'dictation' })
+    return commandSpeech.transcribeCommandSpeech(samples, { priority: 'dictation' })
   },
   ingestTranscript: (text) => {
     if (!voiceActions?.onTranscript(text)) getMetisCommandRuntime()?.ingestTranscript(text, 'command')
@@ -1614,8 +1604,8 @@ conversation.init({
   window: () => win,
   availability: commandMicAvailability,
   authority: inputSessionAuthority,
-  ensureParakeet: ensureParakeetModel,
-  transcribe: parakeetTranscribe
+  ensureParakeet: commandSpeech.ensureCommandSpeechModel,
+  transcribe: commandSpeech.transcribeCommandSpeech
 })
 installAsrVocabularySnapshot()
 voiceActions = createVoiceActionsRuntime({
@@ -2070,7 +2060,7 @@ function initializeImportJobs(): void {
   if (importJobs) return
   wireIntelligenceIndexWork()
   importJobs = new ImportJobManager({
-    store: new EncryptedImportJobStore(getSettings),
+    store: new AccountImportJobStore(getSettings),
     onDecodeAdmission: async (_job, memory) => {
       let highTierVerified = false
       const asrEngine = getSettings().asrEngine
@@ -5162,8 +5152,7 @@ function startMeetingNotifier(): void {
       if (!targetWin || !targetWin.isVisible() || islandResting()) {
         try {
           showQuietNotification({
-            title: `${payload.company} in ${payload.minutesUntil} min`,
-            body: externalPreBriefNotificationText(payload),
+            ...externalPreBriefNotice(payload),
             onClick: () => reveal('notification-click', { focus: false })
           })
         } catch {
@@ -6550,9 +6539,9 @@ function registerIpc(): void {
     ipcMain,
     assertMainWindow,
     requireAuth,
-    modelReady: parakeetModelReady,
+    modelReady: commandSpeech.meetingSpeechReady,
     addonError: () => peekParakeetHostFault(),
-    ensureModel: ensureParakeetModel,
+    ensureModel: commandSpeech.ensureMeetingSpeech,
     publishProgress: (progress) => win?.webContents.send(IPC.parakeetProgress, progress)
   })
   registerAsrFeedIpc({
@@ -6560,7 +6549,7 @@ function registerIpc(): void {
     assertMainWindow,
     requireAuth,
     takeHotPath,
-    parakeetTranscribe,
+    parakeetTranscribe: commandSpeech.transcribeMeetingSpeech,
     appleSpeechTranscribe,
     appleSpeechLocale,
     getSettings,
@@ -6932,6 +6921,22 @@ function registerIpc(): void {
       const turn = await askTurns.begin({ id: req.id, mode: req.mode, handle: contextGate.handle(), ask: req })
       if (!turn) return
       if (answerInstantly(req, turn, s)) return
+      // Nothing is asked twice: a saved answer that still holds is served before the brain and screen are read.
+      const askMemory = createAskMemory({
+        req,
+        settings: s,
+        turn,
+        listening: listeningActive,
+        cache: generalAnswerCache,
+        proofs: createAnswerProofs(s, currentBrainContextOwner),
+        holdsContext: () => contextGrants?.runtime.holdsContext(),
+        betterReady: () => Object.entries(publicSettings().providerReady).some(([p, ok]) => p !== 'local' && ok),
+        audit: (event, detail) => auditLog(event, detail),
+        firstVisible: (askId) => askTiming.firstVisible(askId),
+        operatorHit: (hit) => (noteQualifyingUse(hit.mode, req.prompt), recordOperatorCacheHitAsk(hit))
+      })
+      const saved = askMemory.serve()
+      if ((await brain.held(saved)) || (await saved)) return
       // screenContext and visionImage are MAIN-ONLY fields (like brainContext): never trust values the
       // renderer sent. Clear unconditionally after parse, then set strictly from main's own on-device
       // screen pipeline AFTER all privacy gates pass.
@@ -6952,7 +6957,6 @@ function registerIpc(): void {
         )
       }
       // Receipt Mode (ASK-FR-26): every ask mode is grounded in the owner's .brain, best-effort; see ask-brain-policy.
-      let brainMatchedForCache = false
       const brainPolicy = askBrainPolicy(req.mode)
       if (brainPolicy.lookup) {
         let held: BrainContextOwner | undefined
@@ -6961,16 +6965,15 @@ function registerIpc(): void {
         try {
           const owner = (held = currentBrainContextOwner(s))
           const cli = !req.providerOverride && pickWorkingCliPrimary({ ...s, allowed: getAllowedProviders() })
-          const wait = contextWaitCapMs(cli ? 'cli' : '', req.mode) // also when local outranks the CLI: see its doc
+          const wait = contextWaitCapMs(cli ? 'cli' : '', req.mode) // also when local outranks the CLI: harmless
           const raced = await askBrainLookup(
             { mode: req.mode, wait, race: raceContextWait, log: (m) => mainLog.debug(m) },
-            async (live) => {
+            async () => {
               const hit = await buildBrainContextWithSources(s, askBrainLookupText(req), brainPolicy.budgetChars)
-              if (hit.matched && live()) brainMatchedForCache = true
               return createBrainContextEnvelope(owner, hit)
             }
           )
-          brain.set(raced ?? unavailableBrainContextEnvelope(owner))
+          brain.set(askMemory.saw(raced) ?? unavailableBrainContextEnvelope(owner))
         } catch (err) {
           if (held) brain.set(unavailableBrainContextEnvelope(held))
           console.warn('[brain] context assembly failed', err)
@@ -7035,35 +7038,16 @@ function registerIpc(): void {
       })
       if (postOcr.blocked) return askTurns.fail(req.id, NO_SCREEN_TEXT_MESSAGE)
       if (settleScreenAsk(req) === 'empty') return askTurns.fail(req.id, NO_SCREEN_TEXT_MESSAGE)
-      // General-question answer cache (0 LLM tokens): runs only after screen/brain/meeting gates prove
-      // this is a standalone general question with zero private or live context attached.
-      const cacheFlags = {
-        listeningActive,
-        hasBrainContext: brainMatchedForCache || Boolean(req.brainContext),
+      // Second look at the saved answers, now that the brain and screen gates have spoken; then what may be saved.
+      const gates = {
         hasResearchContext: Boolean(req.researchContext),
         hasScreenContext: screenGrounded || Boolean(req.screenContext) || Boolean(req.visionImage)
       }
-      const cacheLookupKey = resolveGeneralCacheCandidate(req, s, cacheFlags)
-      const cacheWriteKey = resolveGeneralCacheCandidate(req, s, cacheFlags, { ignoreBypass: true })
-      if (
-        await tryAnswerFromGeneralCache(req, turn, s, cacheLookupKey, {
-          cache: generalAnswerCache,
-          audit: (event, detail) => auditLog(event, detail),
-          firstVisible: (askId) => askTiming.firstVisible(askId),
-          recordOperatorHit: ({ id: askId, ttftMs, totalMs, savedTokens, prompt: askPrompt }) =>
-            recordOperatorCacheHitAsk({
-              settings: s,
-              mode: req.mode,
-              askId,
-              ttftMs,
-              totalMs,
-              savedTokens,
-              questionType: classifyQuestionType(askPrompt, { vision: false })
-            })
-        })
-      ) {
-        return
-      }
+      const late = askMemory.serve(gates)
+      if ((await brain.held(late)) || (await late)) return
+      const keyed = askMemory.writeKey(gates)
+      if (await brain.held(keyed)) return
+      const cacheWriteKey = await keyed
       // M2-0412: the fleet model policy narrows the org allowlist for ask/chat; CLI providers and 'local'
       // are governed by their own connect/routing toggles and never narrowed.
       const allowed = narrowAllowedForCapability(s, getAllowedProviders(), 'askChat', [...CLI_PROVIDER_IDS, 'local'])
@@ -7366,7 +7350,14 @@ function registerIpc(): void {
         auditLog('provider.request', { provider, model, mode: req.mode, tier, retry: attempted.length > 0 })
         // Tell the waiting UI WHO is answering ("Asking your Dust agent…") — re-sent on retry/failover so
         // the display follows the live attempt. Metadata only (provider id + tier), never the model/agent id.
-        turn.send(IPC.streamMeta, { id: req.id, provider, tier, usedScreen: screenGrounded, deeper: stepUp.taken })
+        turn.send(IPC.streamMeta, {
+          id: req.id,
+          provider,
+          tier,
+          usedScreen: screenGrounded,
+          deeper: stepUp.taken,
+          brainSkipped: askMemory.skippedNotes() || brain.cut()
+        })
         // Per-tier idle budget: a live suggest gives up fast to stay real-time; recaps + deep answers get the
         // full headroom. Bounds time-to-first-token and triggers failover when a provider stalls before a token.
         const baseIdleMs =
@@ -7915,13 +7906,13 @@ function registerIpc(): void {
       .then((path) => ({ path }))
   })
   registerRecoveredDraftCountIpc({ ipcMain, assertMainWindow, requireAuth, counter: recoveredDraftCount })
-  // --- Mantu Intelligence brain (see src/main/brain/) ---
   registerBrainIpc({
     ipcMain,
     assertMainWindow,
     assertBrainReader,
     requireAuth,
     getWindow: () => win,
+    reveal: () => reveal('notification-click', { focus: true }),
     showMessageBox: showMessageBoxOnOverlay,
     barCollapsedMaxHeight: BAR_COLLAPSED_MAX_HEIGHT
   })
@@ -8345,8 +8336,11 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       bootWork.run('startAvailableMemorySampler', () => {
         startAvailableMemorySampler()
       }) // M2-0430: vm_stat reading for the local-model memory gate
-      // M2-0033: unattended model work waits for the maintenance gate.
-      startMaintenanceGate({ interactiveActive: () => localRuntime.activeStreams() + fmRuntime.activeStreams() > 0 })
+      startMaintenanceGate({
+        meetingListening: isMeetingListening,
+        meetingWindow: () => win?.webContents, // unattended work waits for a meeting only while this still answers
+        interactiveActive: () => localRuntime.activeStreams() + fmRuntime.activeStreams() > 0
+      })
       app.on('web-contents-created', (_event, contents) => {
         contents.on('input-event', (_inputEvent, input) => {
           noteUserInput(input.type)
@@ -8475,7 +8469,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         }
       })
       bootWork.run('maybeAutoInstallWhisperTier', () =>
-        triggerDefaultPostInstallModels(getSettings, getAllowedProviders)
+        triggerDefaultPostInstallModels(getSettings, getAllowedProviders, captureActiveForDownloads)
       )
       // Keep Métis out of the macOS Dock and Cmd+Tab switcher in both packaged and dev runs.
       if (process.platform === 'darwin') {
@@ -8486,7 +8480,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           /* best-effort — never block startup */
         }
       }
-      void pruneCrashLogs(app.getPath('userData')) // stale crash logs: keep the newest 5 (best-effort)
+      bootWork.run('pruneCrashLogs', () => pruneCrashLogs(app.getPath('userData'))) // keeps the newest 5
       // MQA-175: the JS-level handlers below cannot see every death. A native C++ exception — Chromium's
       // OSCrypt raising std::out_of_range on a sync-mangled encrypted file, the shape that killed six
       // consecutive launches of the shipped 1.5.4 Windows build — unwinds past V8 entirely, so nothing in
@@ -8540,18 +8534,16 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         auditLog: (event, data) => auditLog(event as Parameters<typeof auditLog>[0], data),
         publishRecoveredDraftCount
       })
-      // Auto-delete meetings past the configured retention window (off by default — see transcriptRetentionDays).
-      // Runs at launch AND every 6 hours after: this overlay realistically stays up for weeks, so a launch-only
-      // sweep silently stopped enforcing retention the day after boot (storage-limitation promise broken).
+      // Auto-delete meetings past transcriptRetentionDays (off by default), at launch AND every 6 hours: the app
+      // stays up for weeks, so a launch-only sweep stopped enforcing retention the day after boot.
       const runRetentionSweep = (): Promise<void> =>
-        sweepExpiredMeetings(getSettings().transcriptRetentionDays)
+        whenUnattendedMayRun('retention')
+          .then(() => sweepExpiredMeetings(getSettings().transcriptRetentionDays))
           .then((r) => {
             if (r.deleted > 0) {
               auditLog('transcript.deleted', { bulk: true, expired: true, deleted: r.deleted })
-              // Deliberately not awaited (the sweep must not hold the interval), but the rejection is observed:
-              // `void` attaches no handler, so a transient index.json write failure would escape as an
-              // unhandledRejection and write a crash-*.log + an app.crash audit line for something that never
-              // crashed — same shape as MQA-075. The refresh flag is re-requested by the 60s reconcile tick.
+              // Not awaited (the sweep must not hold the interval), but the rejection is observed: a transient
+              // index.json write failure must not write a crash log (MQA-075). The 60s reconcile asks again.
               void requestSourceRefresh(getSettings()).catch((e) =>
                 mainLog.warn(
                   '[brain] source refresh after retention sweep failed:',
@@ -8627,9 +8619,8 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       // throws (transparent / always-on-top windows can fail on some GPU/compositor configs), the user still
       // keeps a Show/Quit path instead of a hidden, unkillable process — the dock is already hidden and the
       // taskbar is skipped.
-      // Re-mint a native OAuth Dust session at launch (Tony: "always stay connected") rather than waiting for
-      // a request to 401. Only if Dust was connected before, and only while the token is older than 45 min of
-      // its ~1h life. A pasted key is left alone. Best-effort: the lazy on-401 refresh still covers a miss.
+      // Re-mint a native OAuth Dust session at launch (Tony: "always stay connected") rather than on a 401: only
+      // a connected OAuth session older than 45 min of its ~1h life. The on-401 refresh still covers a miss.
       // MQA-051/MQA-054: the freshness window is the ONLY gate, on every platform.
       const DUST_TOKEN_FRESH_MS = 45 * 60 * 1000
       const refreshAndPersistDust = (at: string): void => {
@@ -8645,10 +8636,9 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
             /* best-effort — the lazy on-401 refresh in dust.ts still covers this */
           })
       }
-      // Wrapped in runStep: refreshAndPersistDust does synchronous work (getSettings, hasApiKey) before its
-      // async refresh, so an unguarded throw here would abort createTray/registerShortcuts/createWindow
-      // below it — a startup Dust-refresh hiccup must never take down window creation.
-      runStep('refreshDustSession', () => refreshAndPersistDust('startup'))
+      // In runStep: refreshAndPersistDust does synchronous work first, and a throw here must never abort the
+      // tray, shortcuts and window creation below.
+      bootWork.run('refreshDust', () => runStep('refreshDustSession', () => refreshAndPersistDust('startup')))
       // Keep the session warm for the app's whole lifetime: re-mint whenever the token passes 45 min of
       // its ~1h life, so it never expires mid-meeting and the user never sees a Dust reconnect. The
       // OAuth refresh is single-flighted, so this is safe alongside the on-401 path.
@@ -8695,7 +8685,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       bootWork.run('ensureMeetingsFolder', () =>
         runStep('ensureMeetingsFolder', () => ensureMeetingsFolder(getSettings()))
       )
-      runStep('initializeImportJobs', initializeImportJobs)
+      bootWork.run('importJobs', () => runStep('initializeImportJobs', initializeImportJobs))
       const importRecoverRetry: { current: ReturnType<typeof setTimeout> | null } = { current: null }
       const recoverImports = (): Promise<unknown> | undefined =>
         scheduleImportRecovery({

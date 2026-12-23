@@ -9,8 +9,15 @@
  * what they were when it was read. A flag set on a meeting rewrites that file, so the very next ask re-reads it. The
  * publish paths keep calling `readConfidentialMeetings` directly: they stay fresh on every call.
  *
- * An unreadable file is excluded by the read itself (fail closed); the time limit below only bounds how long a
- * since-fixed one (a locked key, a cloud file now on disk) stays excluded without its stat changing.
+ * A change to the set re-reads only the files whose stamp changed: per own file, the stamp and one boolean, never any
+ * text. A file that could not be read is never remembered, so it stays excluded (fail closed) and is tried again. The
+ * whole set's time limit bounds how long a since-fixed one stays excluded without its stat changing. Everything here
+ * is dropped on sign-out, account change, another meetings folder and a store purge. At MAX_REMEMBERED files that is
+ * under 10 MB; files past it are simply read each time.
+ *
+ * A wrong "not confidential" would publish a private meeting, so that answer is only kept while the stamp can prove
+ * a change: a change time of its own (NTFS, APFS, ext4). Where the filesystem only repeats the modified time (FAT,
+ * some network shares), or reports none, it is believed for MEMO_TTL_MS and then read again.
  */
 import { createHash } from 'node:crypto'
 import { readdir, stat } from 'node:fs/promises'
@@ -19,9 +26,17 @@ import type { Settings } from '@shared/ipc'
 import { resolveMeetingsFolder } from '../transcripts'
 import { readIndex } from './store'
 import { readConfidentialMeetings } from './publish'
+import type { FileFlags } from './confidential-flags'
+import {
+  currentPartitionId,
+  memoryPartitionsConfigured,
+  onMemoryPartitionChange
+} from '../memory-partition/memory-access'
+import { onStorePurge } from '../memory-partition/store-purge'
 
 const MEMO_TTL_MS = 5 * 60_000
 const STAT_BATCH = 64
+const MAX_REMEMBERED = 20_000
 
 interface Entry {
   fingerprint: string
@@ -31,13 +46,46 @@ interface Entry {
 
 let current: Entry | undefined
 let inFlight: { fingerprint: string; promise: Promise<Set<string>> } | undefined
+interface Answer {
+  stamp: string
+  flagged: boolean
+  /** When the file was read. */
+  at: number
+}
+/** Own-folder file name to what the read found. */
+let remembered = new Map<string, Answer>()
+/** Whose meetings, in which folder, the above belongs to. A read that outlives a drop stores nothing. */
+let scope = ''
+let epoch = 0
+let watching = false
 
-export function resetConfidentialMemoForTests(): void {
+function drop(): void {
+  epoch += 1
+  scope = ''
   current = undefined
   inFlight = undefined
+  remembered = new Map()
 }
 
-async function folderStamp(folder: string, out: string[]): Promise<void> {
+onStorePurge(drop)
+
+export function resetConfidentialMemoForTests(): void {
+  drop()
+  watching = false
+}
+
+function enterScope(folder: string): void {
+  if (!watching && memoryPartitionsConfigured()) {
+    watching = true
+    onMemoryPartitionChange(drop)
+  }
+  const next = `${currentPartitionId()}\0${folder}`
+  if (next === scope) return
+  drop()
+  scope = next
+}
+
+async function folderStamp(folder: string, out: string[], stamps?: Map<string, string>): Promise<void> {
   let names: string[]
   try {
     names = (await readdir(folder)).sort()
@@ -48,44 +96,84 @@ async function folderStamp(folder: string, out: string[]): Promise<void> {
   out.push(`${folder}\0${names.length}`)
   for (let i = 0; i < names.length; i += STAT_BATCH) {
     const batch = names.slice(i, i + STAT_BATCH)
-    const stamps = await Promise.all(
+    const lines = await Promise.all(
       batch.map((name) =>
         stat(join(folder, name)).then(
-          (st) => `${name}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`,
+          (st) => {
+            const stamp = `${st.size}:${st.mtimeMs}:${st.ctimeMs}`
+            stamps?.set(name, stamp)
+            return `${name}:${stamp}`
+          },
           () => `${name}:x`
         )
       )
     )
-    out.push(...stamps)
+    out.push(...lines)
   }
 }
 
 /** One digest over everything the confidential set is derived from. */
-async function fingerprintOf(s: Settings): Promise<string> {
+export async function meetingsCorpusStamp(s: Settings, own: Map<string, string> = new Map()): Promise<string> {
   const parts: string[] = []
-  await folderStamp(resolveMeetingsFolder(s), parts)
+  await folderStamp(resolveMeetingsFolder(s), parts, own)
   for (const team of s.teamTranscriptFolders ?? []) if (team) await folderStamp(team, parts)
   for (const key of Object.keys(readIndex(s).ingested)) if (key.startsWith('team/')) parts.push(key)
   return createHash('sha256').update(parts.join('\n')).digest('hex')
 }
 
-/** Same result as `compute` (default `readConfidentialMeetings`), re-read only when the folders changed. */
+/** "Not confidential" from a stamp whose change time is missing or only repeats the modified time. */
+function unproven({ stamp, flagged }: Answer): boolean {
+  const [, modified, changed] = stamp.split(':')
+  return !flagged && !(Number(changed) > 0 && changed !== modified)
+}
+
+/** The answers kept for files whose stamp is unchanged; what is not asked about again is forgotten. */
+function fileFlags(stamps: Map<string, string>, next: typeof remembered): FileFlags {
+  const keep = (file: string, answer: Answer): void => {
+    if (next.size < MAX_REMEMBERED) next.set(file, answer)
+  }
+  return {
+    lookup(file) {
+      const entry = remembered.get(file)
+      if (!entry || entry.stamp !== stamps.get(file)) return undefined
+      if (unproven(entry) && Date.now() - entry.at >= MEMO_TTL_MS) return undefined
+      keep(file, entry)
+      return entry.flagged
+    },
+    record(file, flagged) {
+      const stamp = stamps.get(file)
+      if (stamp !== undefined) keep(file, { stamp, flagged, at: Date.now() })
+    }
+  }
+}
+
+/** Same result as `compute` (default `readConfidentialMeetings`), re-reading only what changed. */
 export async function readConfidentialMeetingsMemo(
   s: Settings,
-  compute: (s: Settings) => Promise<Set<string>> = readConfidentialMeetings
+  compute: (s: Settings, known?: FileFlags) => Promise<Set<string>> = readConfidentialMeetings
 ): Promise<Set<string>> {
-  const fingerprint = await fingerprintOf(s)
+  enterScope(resolveMeetingsFolder(s))
+  const started = epoch
+  const stamps = new Map<string, string>()
+  const fingerprint = await meetingsCorpusStamp(s, stamps)
   if (current && current.fingerprint === fingerprint && Date.now() - current.at < MEMO_TTL_MS) {
     return new Set(current.value)
   }
   if (inFlight && inFlight.fingerprint === fingerprint) return new Set(await inFlight.promise)
-  // The fingerprint was taken before the read: a file changed while it ran no longer matches next time.
-  const promise = compute(s)
+  // The stamps were taken before the read: a file changed while it ran no longer matches next time.
+  const next: typeof remembered = new Map()
+  const promise = compute(s, fileFlags(stamps, next))
   const flight = { fingerprint, promise }
   inFlight = flight
   try {
     const value = await promise
-    current = { fingerprint, at: Date.now(), value: new Set(value) }
+    if (started === epoch) {
+      // The set is no younger than the oldest unproven answer in it.
+      let at = Date.now()
+      for (const answer of next.values()) if (unproven(answer)) at = Math.min(at, answer.at)
+      current = { fingerprint, at, value: new Set(value) }
+      remembered = next
+    }
     return new Set(value)
   } finally {
     if (inFlight === flight) inFlight = undefined

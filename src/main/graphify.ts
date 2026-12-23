@@ -9,7 +9,9 @@ import { getSettings, getApiKey, hasApiKey, getAllowedProviders } from './store'
 import { cappedNotice } from './llm/capped-notice'
 import { resolveMeetingsFolder } from './transcripts'
 import { readConfidentialMeetings } from './brain/publish'
+import { meetingListening } from './infra/scheduler/meeting-quiet'
 import { brainDir } from './brain/brain-root'
+import { graphDirName, graphMarkArgs, graphifySourceDir } from './graph-scope'
 import { listMeetingExtractions, readGraph, readIndex, readMeetingExtraction, slugify } from './brain/store'
 import type { GraphStatus, GraphRelated, Settings } from '@shared/ipc'
 import { PROVIDERS } from '@shared/providers'
@@ -93,7 +95,7 @@ function runnerPath(): string {
 }
 
 function outDir(): string {
-  return join(app.getPath('userData'), 'graph')
+  return join(app.getPath('userData'), graphDirName())
 }
 function graphJsonPath(): string {
   return join(outDir(), 'graph.json')
@@ -277,24 +279,11 @@ export function graphifyRefusalReason(s: Settings): string | null {
   return null
 }
 
-/** Task MI-5 — the directory graphify should scan: the plaintext `wiki/` mirror when transcripts are
- *  encrypted AND the user has explicitly consented to publish it (`publishBrainPages`), otherwise the
- *  meetings folder directly (unchanged pre-MI-5 behavior). Pure, same testability rationale as
- *  graphifyRefusalReason above. */
-export function graphifySourceDir(s: Settings): string {
-  // Prefer the plaintext wiki/ mirror whenever publishing is on: it is readable even under at-rest
-  // encryption AND it excludes confidential meetings (the raw folder does neither). Fall back to the raw
-  // meetings folder only when nothing is published — and confidentialGraphRefusal() blocks that fallback
-  // whenever any meeting is confidential, so a confidential note is never fed into the graph. (QA #10)
-  return s.publishBrainPages ? join(resolveMeetingsFolder(s), 'wiki') : resolveMeetingsFolder(s)
-}
+export { graphifySourceDir }
 
-/** Non-pure companion to graphifyRefusalReason (it does file I/O, so it cannot live in that pure
- *  function): refuse to build when a confidential meeting would reach the graph. The published wiki/
- *  mirror excludes confidential meetings; the raw meetings folder does not. So whenever publishing is OFF
- *  (source = raw folder) and any meeting is flagged confidential, a build would extract that confidential
- *  content into the Dust-readable knowledge graph. Refuse until the user turns publishing on (which builds
- *  from the confidential-free mirror instead). (QA #10) */
+/** Non-pure companion to graphifyRefusalReason (it does file I/O): the published wiki/ mirror excludes
+ *  confidential meetings, the raw meetings folder does not. So with publishing OFF and any meeting flagged
+ *  confidential, a build would put it into the Dust-readable graph: refuse until publishing is on. (QA #10) */
 async function confidentialGraphRefusal(s: Settings): Promise<string | null> {
   if (s.publishBrainPages) return null // source is the wiki mirror, which already excludes confidential
   if ((await readConfidentialMeetings(s)).size === 0) return null
@@ -304,8 +293,7 @@ async function confidentialGraphRefusal(s: Settings): Promise<string | null> {
 /** Build (or incrementally update) the notes graph. Returns the final status. */
 export function buildGraph(incremental = false): Promise<GraphStatus> {
   if (buildFenceCount > 0) return (buildFenceWait || Promise.resolve()).then(() => buildGraph(incremental))
-  // Preserve the explicit Rebuild command's existing behavior while another build is active: return
-  // the current status immediately. The active promise remains available to deletion fences below.
+  // An explicit Rebuild during a build returns the current status; deletion fences still see the promise.
   if (activeGraphBuild) return graphifyStatus()
   const operation = runGraphBuild(incremental)
   activeGraphBuild = operation
@@ -400,6 +388,7 @@ async function runGraphBuild(incremental: boolean): Promise<GraphStatus> {
           ...(modelArg ? ['--model', modelArg] : [])
         ]
         if (incremental) args.push('--incremental')
+        args.push(...(await graphMarkArgs(getSettings())))
         const { stdout } = await exec(
           python,
           [runnerPath(), ...args],
@@ -451,10 +440,16 @@ function fireScheduledRebuild(): void {
   rebuildTimer = null
   const rebuilds = scheduledRebuilds.splice(0)
   if (!rebuilds.length) return
-  // A build is already running — keep every receipt joined to the next build or a closed admission
-  // check, rather than reporting settlement while an earlier build can still publish its graph.
-  if (building || buildFenceCount > 0) {
-    scheduledRebuilds.unshift(...rebuilds)
+  // A running build or a meeting (a build reads every meeting): come back. Receipts stay joined while a build can
+  // still publish; a meeting alone settles them now, so Disregard never waits for it, and one build stays owed.
+  const running = building || buildFenceCount > 0
+  const meeting = meetingListening()
+  if (running || meeting) {
+    if (running) scheduledRebuilds.unshift(...rebuilds)
+    else {
+      settleScheduledRebuilds(rebuilds)
+      scheduledRebuilds.push({ settle: () => undefined })
+    }
     rebuildTimer = setTimeout(fireScheduledRebuild, 5_000)
     return
   }
@@ -465,25 +460,22 @@ function fireScheduledRebuild(): void {
       rebuild.assertAdmission?.()
       hasAdmittedRequest = true
     } catch {
-      // A sealed/discarded receipt cannot start a new build. If another request remains admitted,
-      // however, join the shared build too because it still scans the same source folder.
+      // A sealed receipt starts no build; it still joins one that another admitted request starts.
     }
   }
   if (!hasAdmittedRequest) {
     settleScheduledRebuilds(rebuilds)
     return
   }
-  // buildGraph takes its lock synchronously before its first await, and this promise covers its full
-  // runner lifecycle. Disregard waits for this callback before deleting the source transcript.
+  // buildGraph locks before its first await; Disregard waits for this callback before deleting the transcript.
   void buildGraph(true).then(
     () => settleScheduledRebuilds(rebuilds),
     () => settleScheduledRebuilds(rebuilds)
   )
 }
 
-/** Called after a note/meeting is saved. Coalesces a burst of saves into one incremental rebuild.
- *  onSettled is receipt ownership: it fires after the shared build finishes or the request is safely
- *  refused, so Disregard can join all graph publication that could include its source transcript. */
+/** Called after a note/meeting is saved; a burst of saves makes one incremental rebuild. onSettled fires once no
+ *  build is publishing for this request, so Disregard can join all publication that could include its source. */
 export async function scheduleRebuild(assertAdmission?: () => void, onSettled?: () => void): Promise<void> {
   let settled = false
   const settle = (): void => {
@@ -504,7 +496,8 @@ export async function scheduleRebuild(assertAdmission?: () => void, onSettled?: 
       settle()
       return
     }
-    if (await confidentialGraphRefusal(s)) {
+    // Not in a meeting: a full folder read, which buildGraph repeats when the meeting is over.
+    if (!meetingListening() && (await confidentialGraphRefusal(s))) {
       settle()
       return // don't auto-build a graph that would include a confidential meeting (QA #10)
     }

@@ -150,6 +150,7 @@ export const IPC = {
   brainRead: 'brain:read',
   brainEntityNames: 'brain:entityNames',
   brainOpenDashboard: 'brain:openDashboard',
+  brainOpenSource: 'brain:openSource', // dashboard → main: open the meeting a fact comes from
   brainRebuildAll: 'brain:rebuildAll',
   brainPreservedIndexesList: 'brain:preservedIndexes:list',
   brainPreservedIndexRestore: 'brain:preservedIndex:restore',
@@ -240,14 +241,14 @@ export const IPC = {
   historyTransition: 'history:transition',
   recallOpen: 'recall:open',
   recallRead: 'recall:read',
+  recallOpenSource: 'recall:openSource', // main → renderer: show that meeting and passage
   recallHydration: 'recall:hydration', // main → renderer: an explicit open downloading one cloud-only meeting
   recallExportPlain: 'recall:export-plain', // user-initiated decrypted md copy of ONE meeting
   recallDelete: 'recall:delete',
   recallRename: 'recall:rename',
   recallUpdateRecap: 'recall:update-recap',
   recallSetConfidential: 'recall:set-confidential',
-  // MQA-092: durable "this recap already reached the CRM" marker, so a relaunch cannot re-arm the push
-  // and file a byte-identical duplicate record. See recall.ts's setMeetingCrmPushed.
+  // MQA-092: durable CRM-push marker (recall.ts setMeetingCrmPushed): a relaunch cannot file a duplicate record.
   recallSetCrmPushed: 'recall:set-crm-pushed',
   // Q07: the generalised durable push marker (crm, ClickUp, "Book next steps").
   recallSetPushMarker: 'recall:set-push-marker',
@@ -271,8 +272,7 @@ export const IPC = {
   // window (see assertBrainReader in main/index.ts), not just the main window — the one privileged
   // write that surface gets, narrowly scoped to promoting a single already-extracted field.
   brainFieldDecision: 'brain:field-decision',
-  // Task MI-3: read-only channels feeding the CRM record pages, the Review.tsx entity strip, and the
-  // needs-attention queue.
+  // Task MI-3: read-only channels for the CRM record pages, the Review.tsx entity strip and the attention queue.
   brainMeetingExtraction: 'brain:meetingExtraction',
   brainAttention: 'brain:attention',
   windowResize: 'window:resize',
@@ -891,9 +891,7 @@ export type StreamDone = z.infer<typeof StreamDoneSchema>
 export const StreamErrorSchema = z.object({ id: z.string(), message: z.string() })
 export type StreamError = z.infer<typeof StreamErrorSchema>
 
-/** Sent once per provider attempt, before any token, so the waiting UI can say WHO is answering
- *  ("Asking your Dust agent…") instead of an anonymous spinner. Re-sent on retry/failover — the display
- *  simply follows the latest attempt. */
+/** Sent once per provider attempt, before any token, so the UI can say WHO is answering. A retry or failover re-sends it. */
 export const StreamMetaSchema = z.object({
   id: z.string(),
   provider: ProviderIdSchema,
@@ -903,7 +901,9 @@ export const StreamMetaSchema = z.object({
   deeper: z.boolean().optional(), // the cheap model handed this question over
   instant: z.boolean().optional(), // computed on this device: no provider answered
   cached: z.boolean().optional(), // answered from the local general-question cache at 0 LLM tokens
-  savedTokens: z.number().optional() // estimated LLM tokens saved by this cache hit
+  savedTokens: z.number().optional(), // estimated LLM tokens saved by this cache hit
+  cachedAt: z.number().optional(), // when a cached answer was written
+  brainSkipped: z.boolean().optional() // the meeting notes took too long and this answer left without them
 })
 export type StreamMeta = z.infer<typeof StreamMetaSchema>
 

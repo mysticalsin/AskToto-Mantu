@@ -15,13 +15,18 @@ export interface ConnectionMeetingRef {
   date: string
 }
 
-export interface MeetingConnection {
-  /** Stable id for list keys — sorted meeting pair + kind + via slug. */
-  id: string
+export interface SharedLink {
   kind: ConnectionKind
   /** Display name of the shared entity (person/account/deal/topic). */
   via: string
   viaSlug: string
+}
+
+export interface MeetingConnection {
+  /** Stable id for list keys: the sorted meeting pair. */
+  id: string
+  /** Everything the two meetings share, people first. */
+  shared: SharedLink[]
   a: ConnectionMeetingRef
   b: ConnectionMeetingRef
 }
@@ -51,7 +56,7 @@ export interface ConnectionsInput {
 }
 
 function meetingKey(fileOrSlug: string): string {
-  // Entity meeting refs use source_file; feed rows use slug(source_file).
+  // Entity meeting refs use source_file; feed rows use slug(source_file). slug() of a slug is itself.
   return slug(fileOrSlug)
 }
 
@@ -74,13 +79,12 @@ function resolveMeeting(
 }
 
 /**
- * Build undirected meeting↔meeting connections. One row per (pair, kind, via).
- * Ranked: newer pair first (max date), then kind order person→account→deal→topic, then via label.
+ * One row per pair of meetings, with everything they share. Newest pair first.
+ * `only` (a meeting slug) keeps just that meeting's pairs, without building every other pair.
  */
-export function buildMeetingConnections(data: ConnectionsInput, limit = 100): MeetingConnection[] {
+export function buildMeetingConnections(data: ConnectionsInput, limit = 100, only?: string): MeetingConnection[] {
   const bySlug = new Map(data.meetings_feed.map((m) => [m.slug, m]))
-  const seen = new Set<string>()
-  const out: MeetingConnection[] = []
+  const pairs = new Map<string, MeetingConnection>()
 
   const addPair = (
     kind: ConnectionKind,
@@ -91,18 +95,19 @@ export function buildMeetingConnections(data: ConnectionsInput, limit = 100): Me
   ): void => {
     const aKey = meetingKey(left.file)
     const bKey = meetingKey(right.file)
-    if (aKey === bKey) return
-    const [lo, hi] = aKey < bKey ? [aKey, bKey] : [bKey, aKey]
-    const id = `${kind}:${viaSlug}:${lo}:${hi}`
-    if (seen.has(id)) return
-    const ma = resolveMeeting(left.file, bySlug, left.title, left.date)
-    const mb = resolveMeeting(right.file, bySlug, right.title, right.date)
-    if (!ma || !mb) return
-    // Chronological display when both dates exist; else keep discovery order.
-    const [first, second] =
-      ma.date && mb.date && mb.date < ma.date ? [mb, ma] : [ma, mb]
-    seen.add(id)
-    out.push({ id, kind, via, viaSlug, a: first, b: second })
+    if (aKey === bKey || (only && aKey !== only && bKey !== only)) return
+    const id = aKey < bKey ? `${aKey}:${bKey}` : `${bKey}:${aKey}`
+    let row = pairs.get(id)
+    if (!row) {
+      const ma = resolveMeeting(left.file, bySlug, left.title, left.date)
+      const mb = resolveMeeting(right.file, bySlug, right.title, right.date)
+      if (!ma || !mb) return
+      // Chronological display when both dates exist; else keep discovery order.
+      const [first, second] = ma.date && mb.date && mb.date < ma.date ? [mb, ma] : [ma, mb]
+      row = { id, shared: [], a: first, b: second }
+      pairs.set(id, row)
+    }
+    if (!row.shared.some((x) => x.kind === kind && x.viaSlug === viaSlug)) row.shared.push({ kind, via, viaSlug })
   }
 
   const expandEntity = (
@@ -112,6 +117,11 @@ export function buildMeetingConnections(data: ConnectionsInput, limit = 100): Me
     meetings: Array<{ file: string; date: string; title: string }>
   ): void => {
     const refs = (meetings ?? []).filter((m) => m.file)
+    const mine = only ? refs.find((m) => meetingKey(m.file) === only) : undefined
+    if (only) {
+      if (mine) for (const other of refs) addPair(kind, via, viaSlug, mine, other)
+      return
+    }
     for (let i = 0; i < refs.length; i++) {
       for (let j = i + 1; j < refs.length; j++) {
         addPair(kind, via, viaSlug, refs[i], refs[j])
@@ -147,38 +157,17 @@ export function buildMeetingConnections(data: ConnectionsInput, limit = 100): Me
     if (meetings.length < 2) continue
     const label =
       meetings[0].topics.find((t) => t.trim().toLowerCase() === topicKey)?.trim() || topicKey
-    const viaSlug = slug(label)
-    for (let i = 0; i < meetings.length; i++) {
-      for (let j = i + 1; j < meetings.length; j++) {
-        addPair(
-          'topic',
-          label,
-          viaSlug,
-          { file: meetings[i].slug, date: meetings[i].date, title: meetings[i].title24 },
-          { file: meetings[j].slug, date: meetings[j].date, title: meetings[j].title24 }
-        )
-      }
-    }
+    expandEntity(
+      'topic',
+      label,
+      slug(label),
+      meetings.map((m) => ({ file: m.slug, date: m.date, title: m.title24 }))
+    )
   }
 
-  const kindRank: Record<ConnectionKind, number> = {
-    person: 0,
-    account: 1,
-    deal: 2,
-    topic: 3
-  }
-  out.sort((x, y) => {
-    // ISO date strings — lexicographic max is chronological max.
-    const xd = x.a.date >= x.b.date ? x.a.date : x.b.date
-    const yd = y.a.date >= y.b.date ? y.a.date : y.b.date
-    if (xd !== yd) return yd < xd ? -1 : 1
-    if (kindRank[x.kind] !== kindRank[y.kind]) return kindRank[x.kind] - kindRank[y.kind]
-    return x.via.localeCompare(y.via) || x.id.localeCompare(y.id)
-  })
-
-  return out.slice(0, limit)
+  const newest = (r: MeetingConnection): string => (r.a.date >= r.b.date ? r.a.date : r.b.date)
+  return [...pairs.values()]
+    .sort((x, y) => newest(y).localeCompare(newest(x)) || x.id.localeCompare(y.id))
+    .slice(0, limit)
 }
 
-export function connectionKindLabel(kind: ConnectionKind): string {
-  return kind
-}

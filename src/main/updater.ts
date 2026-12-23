@@ -14,6 +14,7 @@ import {
 } from './update/boot-reconcile'
 import { setHelperTrust } from './update/helper-quarantine'
 import { isPerMachineInstall } from './update/machine-install'
+import { registerQuitInstaller } from './update/quit-install'
 import { stagedFileSha512Base64, stagedFileSize } from './update/staged-file'
 import {
   transition,
@@ -31,6 +32,7 @@ import { mainLog as log } from './logger'
 import { subscribeWillQuit } from './lifecycle/quit-listeners'
 import { showQuietNotification } from './quiet-output'
 import { readTrustedAdminManaged } from './win-security'
+import { meetingListening, whenMeetingOver } from './infra/scheduler/meeting-quiet'
 
 /** Enterprise governance: IT can freeze the version fleet-wide by deploying an admin managed-config with
  *  `{ "disableAutoUpdate": true }`. Only the ADMIN (machine) policy is honored — and on Windows only via
@@ -565,6 +567,8 @@ async function onUpdateDownloaded(
   const watched = downloadInFlight
   const run = ++verifyRun
   dispatch({ type: 'downloaded', version: typeof i?.version === 'string' ? i.version : '' })
+  // Hashing a whole installer waits for the meeting, unless the user is watching this download.
+  if (!watched && meetingListening()) await whenMeetingOver()
   let verdict: Awaited<ReturnType<typeof verifyStagedDownload>>
   try {
     verdict = await verifyStagedDownload(i ?? {}, {
@@ -622,7 +626,7 @@ async function onUpdateDownloaded(
   if (!watched && Notification.isSupported())
     showQuietNotification({
       title: 'A new update is ready to install',
-      body: `${brandedAppName(app.name)} version ${i?.version} is downloaded and verified. It installs when you choose Install and relaunch, or when you quit.`,
+      body: `${brandedAppName(app.name)} version ${i?.version} is downloaded and verified. It installs when you choose Install and relaunch${process.platform === 'darwin' ? '' : ', or when you quit'}.`,
       systemNotice: true
     })
 }
@@ -746,6 +750,7 @@ export function initAutoUpdate(getWin: () => BrowserWindow | null, deps?: Partia
       }
     )
     autoUpdater.on('update-downloaded', (i: DownloadedEvent) => {
+      registerQuitInstaller(autoUpdater) // before the check below turns the flag on or off for good
       void onUpdateDownloaded(i, autoUpdater, getWin)
     })
     stopUpdaterForQuit()
@@ -754,13 +759,11 @@ export function initAutoUpdate(getWin: () => BrowserWindow | null, deps?: Partia
     autoUpdater.on('download-progress', (p: { percent?: number }) => {
       getWin()?.webContents.send(IPC.updateProgress, { percent: Math.round(p?.percent ?? 0) })
     })
-    // NOT checkForUpdatesAndNotify: it fires its OS notification from `void it.downloadPromise.then(…)`,
-    // a derived promise it never handles and we cannot reach, so every failed background download became
-    // an unhandledRejection — i.e. a crash-*.log and an `app.crash` audit line for a failed download. Hold
-    // the download promise ourselves; the notification now comes from the update-downloaded listener above.
-    // The 'error' listener already logs any failure (short for 404, full otherwise), so swallow the
-    // duplicate rejection here.
+    // NOT checkForUpdatesAndNotify: its notification hangs off a promise we cannot reach, so every failed
+    // background download became an unhandledRejection and a crash log. We hold the download promise, the
+    // update-downloaded listener notifies, and the 'error' listener logs, so the duplicate is swallowed here.
     const check = (): void => {
+      if (meetingListening()) return void whenMeetingOver().then(() => updaterRecheck === recheck && check())
       const was = lifecycle.phase
       dispatch({ type: 'check' })
       // Only a checkable phase, a check already in flight, a deferred offer (a newer release may replace it) or a
@@ -779,9 +782,8 @@ export function initAutoUpdate(getWin: () => BrowserWindow | null, deps?: Partia
           /* already logged by the 'error' listener above */
         })
     }
-    // Re-check every 6h so a long-running app picks up a release the SAME day, not only at the next launch.
-    // Cleared on will-quit: an update check resolving over the network mid-teardown is exactly the
-    // shutdown-race that can SIGTRAP a killed/driven process (see backgroundTimers in index.ts).
+    // Every 6h, so a long-running app picks up a release the SAME day. Cleared on will-quit: a check resolving
+    // mid-teardown can SIGTRAP the process (see backgroundTimers in index.ts).
     const recheck = setInterval(check, 6 * 60 * 60 * 1000)
     updaterRecheck = recheck
     // The boot result must land while the phase is still idle, or the state machine drops it with its rollback link.

@@ -4,6 +4,7 @@
  * "- Deliverable | Owner: Name | Due: Date") and legacy/imported markdown ("(Owner)", "- Owner",
  * multi-line Q/A, French labels, and bare prose) without ever dropping text.
  */
+import { stripCitations } from '@shared/recap-owner-evidence'
 
 export type RecapSectionKind = 'qa' | 'action' | 'tags' | 'default'
 
@@ -71,7 +72,8 @@ export function isHiddenRecapSection(heading: string): boolean {
 }
 
 /** Remove deprecated markdown sections (e.g. "## Notable quotes") while keeping all other sections untouched. */
-export function stripHiddenRecapSections(markdown: string): string {
+export function stripHiddenRecapSections(text: string): string {
+  const markdown = stripCitations(text)
   if (!markdown || !/^#{1,3}[ \t]+/m.test(markdown)) return markdown
   const matches = [...markdown.matchAll(/^(#{1,3})[ \t]+([^\n]+)$/gm)]
   if (matches.length === 0) return markdown

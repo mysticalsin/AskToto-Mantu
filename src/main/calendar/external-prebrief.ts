@@ -1,3 +1,4 @@
+import { isConsumerMailDomain } from '@shared/consumer-mail'
 import type { AccountEntity, DealEntity, PersonEntity } from '@shared/brain'
 import { ExternalPreBriefPayloadSchema, type ExternalPreBriefPayload } from '@shared/external-prebrief'
 import type { CalendarEvent, Settings } from '@shared/ipc'
@@ -8,6 +9,7 @@ import { MONID_PREBRIEF_TIMEOUT_MS, type MonidMeetingPrepResult } from '@shared/
 import { readAliasMap } from '../brain/corrections'
 import { readConfidentialMeetingsMemo } from '../brain/confidential-memo'
 import { loadAccount, loadDeal, loadEntitySlugs, loadPerson } from '../brain/store'
+import { isUsersEntry } from '../brain/who-said'
 import { orgOfAddress } from '../calendar'
 import {
   assembleCoachContext,
@@ -109,7 +111,7 @@ function domainToLabel(domain: string): string {
 function inferCompanyName(ev: CalendarEvent, externalInfo: ExternalMeetingInfo): string {
   const nonPublicDomain = externalInfo.externalDomains.find((d) => {
     const cleanDomain = d.trim().toLowerCase()
-    return cleanDomain.length > 0 && !PUBLIC_EMAIL_DOMAINS.has(cleanDomain)
+    return cleanDomain.length > 0 && !PUBLIC_EMAIL_DOMAINS.has(cleanDomain) && !isConsumerMailDomain(cleanDomain)
   })
   if (nonPublicDomain) {
     const label = clip(domainToLabel(nonPublicDomain), 80)
@@ -181,7 +183,7 @@ export async function loadExternalPreBriefContext(
     const people = peopleRaw.filter((p): p is PersonEntity => p !== null)
     const deals = dealsRaw.filter((d): d is DealEntity => d !== null)
     library.peopleByAccount = {
-      [account.id]: people.map((p) => ({ name: p.name, role: p.role }))
+      [account.id]: people.filter((p) => !isUsersEntry(p, settings)).map((p) => ({ name: p.name, role: p.role }))
     }
     library.dealsByAccount = {
       [account.id]: deals.map((d) => ({ name: d.name, stage: d.stage, outcome: d.outcome }))
@@ -471,4 +473,17 @@ export function externalPreBriefNotificationText(payload: ExternalPreBriefPayloa
   }
 
   return line2 ? `${line1}\n${line2}` : line1
+}
+
+/** The OS notice. Held back by quiet mode, it is dropped once the meeting it counts down to has started. */
+export function externalPreBriefNotice(payload: ExternalPreBriefPayload): {
+  title: string
+  body: string
+  heldForMs: number
+} {
+  return {
+    title: `${payload.company} in ${payload.minutesUntil} min`,
+    body: externalPreBriefNotificationText(payload),
+    heldForMs: payload.minutesUntil * 60_000
+  }
 }

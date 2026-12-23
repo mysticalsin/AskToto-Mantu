@@ -89,7 +89,6 @@ export interface CoachingInsight {
   deals: string[]
   what_happened: string
   why_it_matters: string
-  coaching_move: string
   category: Category
   confidence: number
   grounding: Grounding
@@ -148,6 +147,8 @@ export interface Deal {
   // every chart/summary. Views render null as an explicit "ungraded" state.
   win_likelihood_band: WinLikelihoodBand | null
   /** A band nobody reviewed yet: a suggestion, never a fact. */
+  /** What the suggestion rests on, shown beside Accept. */
+  win_likelihood_band_pending_evidence?: string
   win_likelihood_band_pending?: WinLikelihoodBand | null
   // MI-4 render-gate invariant (src/shared/brain.ts's RENDERABLE_PROVENANCE_STATES): a bare LLM
   // extraction must NEVER render as a real figure, no matter how confident. `amount`/`close_date` are
@@ -157,6 +158,12 @@ export interface Deal {
   // At most one of the pair (amount, amount_pending) is non-null at a time — same for close_date.
   amount: DealAmount | null
   amount_pending: DealAmount | null
+  /** The meeting each value above or below was taken from ('' or absent when a person typed it). */
+  amount_meeting?: string
+  stage_meeting?: string
+  band_meeting?: string
+  close_date_meeting?: string
+  close_date_quote?: string
   close_date: string | null
   close_date_pending: { value: string; quote: string } | null
   stage: string
@@ -168,6 +175,7 @@ export interface Deal {
   }
   claims: Claim[]
   call_grades: Array<{
+    file?: string
     date: string
     label: string
     // 'not-applicable' is a real, expected value — internal-only calls (prep, dry-runs, debriefs) are

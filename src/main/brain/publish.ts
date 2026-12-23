@@ -7,6 +7,7 @@ import {
   formatNumber,
   type ChangeRow
 } from './publish-provenance'
+import { yamlSafeTitle } from '../features/meetings/transcript-document-format'
 import { getMeetingSpeechReadLimitBytes, publicMeetingTextAsync } from '../features/meetings/meeting-speech'
 import { app } from 'electron'
 import { isSalesReadable } from '@shared/call-type-visibility'
@@ -26,7 +27,6 @@ import { hasMeetingFlag, parse, readMeetingFields } from '../features/meetings/m
 import { resolveMeetingsFolder, decodeSavedMeetingAsync, writeSaved, parseRecapMarkdown } from '../transcripts'
 import {
   listEntities,
-  readPerson,
   readAccount,
   readDeal,
   readIndex,
@@ -35,6 +35,7 @@ import {
   slugify
 } from './store'
 import { readAliasMap, resolveEntitySlug, type AliasMap } from './corrections'
+import { isUser, readContact } from './who-said'
 import {
   AGENTS_MD,
   AI_NOTICE,
@@ -52,7 +53,7 @@ import {
 
 export { removeWiki, wikiDir } from './wiki-files'
 import { storageAt } from '../infra/storage/meetings-storage'
-import { mapWithConcurrency } from '../infra/concurrency'
+import { readFlaggedFiles, type FileFlags } from './confidential-flags'
 
 /**
  * Task MI-5 — the Dust-readable markdown mirror. Renders the CRM-corrected brain (entities +
@@ -120,9 +121,7 @@ function appVersion(): string {
 
 // ── YAML-safe scalars (mirrors transcripts.ts's yamlSafeTitle convention) ────────────────────────────
 
-function yamlStr(s: string): string {
-  return `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r?\n/g, ' ')}"`
-}
+const yamlStr = (s: string): string => `"${yamlSafeTitle(s)}"`
 function yamlList(items: string[]): string {
   return `[${items.map(yamlStr).join(', ')}]`
 }
@@ -252,29 +251,9 @@ function addConfidentialTeamMeetings(s: Settings, out: Set<string>): void {
  *  full readdir + synchronous read+decrypt of EVERY saved meeting, so letting publishAll/publishForExtraction
  *  re-scan per page turns one toggle into O(pages × meetings) blocking main-process reads. They read it once
  *  and thread the result through `knownConfidential`. */
-const CONFIDENTIAL_READ_CONCURRENCY = 16
-
-export async function readConfidentialMeetings(s: Settings): Promise<Set<string>> {
-  const folder = resolveMeetingsFolder(s)
-  const out = new Set<string>()
-  const maxBytes = getMeetingSpeechReadLimitBytes()
-  const readOpts = maxBytes ? { maxBytes } : {}
-  const storage = storageAt(folder)
-  const files = listSavedMeetingFiles(s)
-  const flags = await mapWithConcurrency(files, CONFIDENTIAL_READ_CONCURRENCY, async (f) => {
-    try {
-      const raw = await storage.read(f, readOpts)
-      if (raw.status !== 'ok') return true
-      const decoded = await decodeSavedMeetingAsync(raw.bytes, false, join(folder, f))
-      const md = decoded.ok ? decoded.text : ''
-      return !md || readFrontmatterFlag(md, 'confidential')
-    } catch {
-      return true
-    }
-  })
-  for (let i = 0; i < files.length; i++) {
-    if (flags[i]) out.add(files[i])
-  }
+/** `known` is the ask path's per-file memo (confidential-memo.ts). Publish paths pass none and read every file. */
+export async function readConfidentialMeetings(s: Settings, known?: FileFlags): Promise<Set<string>> {
+  const out = new Set(await readFlaggedFiles(resolveMeetingsFolder(s), listSavedMeetingFiles(s), known))
   addConfidentialTeamMeetings(s, out)
   return out
 }
@@ -484,7 +463,7 @@ export async function publishEntity(
   let md: string | null = null
   let meetings: MeetingRef[] = []
   if (kind === 'person') {
-    const p = readPerson(s, id)
+    const p = readContact(s, id)
     if (p) {
       meetings = p.meetings
       md = renderPersonPage(p, confidential)
@@ -603,7 +582,7 @@ export async function publishMeetingCard(
   const attendeeLinks: string[] = []
   if (extraction) {
     for (const p of extraction.people) {
-      if (!p.name.trim()) continue
+      if (!p.name.trim() || isUser(p.name, s.profile?.name ?? '')) continue
       const pid = resolveEntitySlug(aliasMap, 'person', p.name)
       attendeeLinks.push(mdLink(p.name, `../people/${pid}.md`))
     }
@@ -700,7 +679,7 @@ function readAllMeetingRefs(s: Settings): MeetingRef[] {
   const seen = new Map<string, MeetingRef>()
   for (const kind of ['person', 'account', 'deal'] as const) {
     for (const id of listEntities(s, kind)) {
-      const e = kind === 'person' ? readPerson(s, id) : kind === 'account' ? readAccount(s, id) : readDeal(s, id)
+      const e = kind === 'person' ? readContact(s, id) : kind === 'account' ? readAccount(s, id) : readDeal(s, id)
       for (const m of e?.meetings ?? []) if (!seen.has(m.file)) seen.set(m.file, m)
     }
   }
@@ -718,7 +697,7 @@ export async function publishIndexes(s: Settings, knownConfidential?: Set<string
     .map((id) => readAccount(s, id))
     .filter((a): a is AccountEntity => !!a)
   const people = listEntities(s, 'person')
-    .map((id) => readPerson(s, id))
+    .map((id) => readContact(s, id))
     .filter((p): p is PersonEntity => !!p)
   const deals = listEntities(s, 'deal')
     .map((id) => readDeal(s, id))

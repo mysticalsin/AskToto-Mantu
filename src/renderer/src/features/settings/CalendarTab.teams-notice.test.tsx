@@ -57,9 +57,10 @@ describe('Calendar Teams notice', () => {
     expect(hint).toContain(TEAMS_NOTICE_TEXT)
     expect(hint).not.toContain('Off by default')
     expect(hint).toBe(
-      'On by default. When you start Listen in a Teams meeting from your calendar, ' +
+      'On by default. When you start Listen and the call window shows a Teams meeting from your calendar, ' +
         `Métis posts the Mantu recording and consent notice ("${TEAMS_NOTICE_TEXT}") with your selected language in that meeting's chat, as you. ` +
-        'Once per meeting. Needs the ChatMessage.Send permission for the Métis app.'
+        'Once per meeting. Needs the ChatMessage.Send permission for the Métis app. ' +
+        'If the call cannot be matched, nothing is posted and Métis tells you.'
     )
     const open = switchOpen(html)
     expect(open).toContain('role="switch"')
@@ -87,5 +88,25 @@ describe('Calendar Teams notice', () => {
     expect(hintLabel(html)).toContain('On by default')
     expect(hintLabel(html)).toContain('Métis is recording this call.')
     expect(html).toContain('Managed by your organization')
+  })
+})
+
+describe('Join the call as Métis', () => {
+  const service = { teamsPresenceUrl: 'https://presence.acme.test', teamsPresenceScope: 'api://presence/.default' }
+
+  it('promises nothing while the service address or scope is empty', () => {
+    expect(renderTab(settingsFrom())).not.toContain('Join the call as Métis')
+    expect(renderTab(settingsFrom({ ...service, teamsPresenceUrl: ' ' }))).not.toContain('Join the call as Métis')
+    expect(renderTab(settingsFrom({ ...service, teamsPresenceScope: '' }))).not.toContain('Join the call as Métis')
+  })
+
+  it('shows the locked row once the service is set', () => {
+    expect(renderTab(settingsFrom(service))).toContain('Join the call as Métis')
+  })
+
+  it('promises a join only for Teams, the one kind of call the service can join', () => {
+    const html = renderTab(settingsFrom(service))
+    expect(html).toContain('Microsoft Teams')
+    expect(html).not.toContain('Zoom, Google Meet, and other meetings as a visible participant')
   })
 })

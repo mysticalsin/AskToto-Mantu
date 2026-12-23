@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ImportChunker, StreamResampler, mixToMono, pcmToMono } from './import-stream-decode'
+import { ImportChunker, StreamResampler, mixToMono, pcmToMono, splitAtPauses } from './import-stream-decode'
 
 function tone(hz: number, rate: number, seconds: number, amplitude = 0.5): Float32Array {
   const out = new Float32Array(Math.round(rate * seconds))
@@ -94,9 +94,63 @@ describe('ImportChunker', () => {
 
   it('still sends one chunk for an empty recording', async () => {
     const sent: number[] = []
-    const chunker = new ImportChunker({ outRate: 16_000, chunkLength: 100, skipThrough: 0, submit: async (seq) => void sent.push(seq) })
+    const chunker = new ImportChunker({
+      outRate: 16_000,
+      chunkLength: 100,
+      skipThrough: 0,
+      submit: async (seq) => void sent.push(seq)
+    })
     expect(await chunker.finish()).toBe(1)
     expect(sent).toEqual([0])
+  })
+})
+
+describe('a sentence is never cut between two import chunks', () => {
+  const RATE = 16_000
+  // 30 s of silence with three sentences; the second and third cross the 12 s and 24 s marks.
+  const spoken: Array<[number, number]> = [
+    [2, 7],
+    [10, 14],
+    [21, 26]
+  ]
+  const recording = new Float32Array(30 * RATE)
+  for (const [from, to] of spoken) recording.set(tone(300, RATE, to - from, 0.2), from * RATE)
+  const holds = (parts: Array<[number, number]>) =>
+    spoken.every(([from, to]) => parts.some(([start, end]) => start <= from * RATE && end >= to * RATE))
+
+  it('cuts at a pause, so every sentence reaches the recognizer whole', async () => {
+    const parts: Array<[number, number]> = []
+    let at = 0
+    const chunker = new ImportChunker({
+      outRate: RATE,
+      chunkLength: 12 * RATE,
+      skipThrough: 0,
+      submit: async (_seq, samples) => {
+        parts.push([at, at + samples.length])
+        at += samples.length
+      }
+    })
+    for (let from = 0; from < recording.length; from += RATE * 5) {
+      await chunker.push(recording.slice(from, from + RATE * 5), RATE)
+    }
+    await chunker.finish()
+    expect(at).toBe(recording.length)
+    expect(Math.max(...parts.map(([start, end]) => end - start))).toBeLessThanOrEqual(12 * RATE)
+    expect(holds(parts)).toBe(true)
+    // The whole-file decoder cuts at the same places, so a resume lines up with either one.
+    expect(splitAtPauses(recording, 12 * RATE)).toEqual(parts)
+  })
+})
+
+describe('a quiet recording is cut in its pause too', () => {
+  it('does not take faint speech for a pause', () => {
+    const RATE = 16_000
+    // Faint speech (under the live emit floor, above main's silence gate) with one real pause at 9.0 to 9.6 s.
+    const faint = tone(220, RATE, 12, 0.005)
+    faint.fill(0, 9 * RATE, 9.6 * RATE)
+    const [[, end]] = splitAtPauses(faint, 12 * RATE)
+    expect(end).toBeGreaterThanOrEqual(9 * RATE)
+    expect(end).toBeLessThanOrEqual(9.6 * RATE)
   })
 })
 

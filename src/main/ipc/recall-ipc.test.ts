@@ -51,6 +51,8 @@ vi.mock('electron', () => ({ app: { getPath: () => dirs.userData } }))
 vi.mock('../brain/brain-root', () => ({ brainDir: () => dirs.brain, FORGOTTEN_FILE: 'forgotten.json' }))
 vi.mock('../memory-partition/memory-access', () => ({
   memoryAccess: () => ({ status: 'ok', partitionId: 'legacy' }),
+  // Nobody is signed in: the journals and receipts of the person who holds the data are theirs without an owner key.
+  verifiedMemoryScope: () => null,
   onMemoryPartitionChange: mocks.onMemoryPartitionChange
 }))
 vi.mock('../store', () => ({ getSettings: () => settings }))
@@ -98,6 +100,7 @@ vi.mock('../graphify', () => ({
 vi.mock('../meeting-privacy', () => ({ isOwnedMeetingFile: mocks.isOwnedMeetingFile }))
 
 import { registerRecallIpc } from './recall-ipc'
+import { RENAME_SPEAKER_IPC } from '@shared/speaker-rename'
 
 type Handler = (event: IpcMainInvokeEvent, ...args: unknown[]) => Promise<unknown>
 
@@ -113,7 +116,8 @@ const CHANNELS = [
   IPC.recallBackfillSpeakers,
   IPC.debriefSave,
   IPC.recallDeleteAll,
-  RECALL_DELETE_ALL_IPC.status
+  RECALL_DELETE_ALL_IPC.status,
+  RENAME_SPEAKER_IPC
 ]
 
 function setup(overrides: { requireAuth?: () => boolean; response?: number } = {}) {

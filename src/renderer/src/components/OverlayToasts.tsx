@@ -15,11 +15,7 @@ import { isQuietPolicy, type QuietDeferredBatch, type QuietPolicy } from '@share
 import { startQuietPolicyPoll } from '../lib/quiet-policy-poll'
 
 /** Contract-tested inventory of the overlay toasts that can arrive without a current owner request. */
-export const QUIET_TOAST_COMPONENTS = [
-  'UpdateReadyToast',
-  'RecoveredDraftToast',
-  'ShortcutFailureToast'
-] as const
+export const QUIET_TOAST_COMPONENTS = ['UpdateReadyToast', 'RecoveredDraftToast', 'ShortcutFailureToast'] as const
 export const DIRECT_TOAST_COMPONENTS = [
   'NewMeetingToast',
   'VisibilityToast',
@@ -45,8 +41,9 @@ export interface OverlayToastsProps {
   onDismissOpenMeetingError: () => void
   operatorGateNotice: string | null
   onDismissOperatorGate: () => void
-  /** Meeting audio turned Ready from the Listen start toast: start Listen. */
-  onListenRightsReady?: () => void
+  /** Start Listen from its start toast: meeting audio turned Ready, or (`true`) microphone only. */
+  onListenRightsReady?: (micOnly?: boolean) => void
+  micOnlyBarred?: boolean
   /** Recording chrome is showing (the consent reminder only arms while it is). */
   listening: boolean
   /** Renderer phase is still admitting. */
@@ -311,6 +308,7 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
         message={props.operatorGateNotice}
         onDismiss={props.onDismissOperatorGate}
         onListenRightsReady={props.onListenRightsReady}
+        micOnlyBarred={props.micOnlyBarred}
       />
       <ShortcutFailureToast
         message={nextQuietToast === 'shortcut' ? shortcutToast.message : null}
@@ -350,11 +348,7 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
           </button>
         </div>
       )}
-      <CrashCard
-        captureActive={captureActive}
-        onVisible={setCrashVisible}
-        onOpen={() => props.onOpenReport?.()}
-      />
+      <CrashCard captureActive={captureActive} onVisible={setCrashVisible} onOpen={() => props.onOpenReport?.()} />
       {deferredBatch && !quiet && !hasUnsolicited && (
         <div role="status" aria-live="polite" className="fade-up glass-strong rounded-[14px] px-3.5 py-2.5">
           Métis held background updates while quiet. They are ready now.

@@ -56,7 +56,7 @@ export function AcceptSuggestion(props: Props) {
         title="Extracted from a meeting, not yet reviewed — accept to confirm it."
         className={[
           'rounded-full border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5',
-          'text-[9px] font-semibold uppercase tracking-wide text-emerald-300',
+          'text-xs font-semibold uppercase tracking-wide text-emerald-300',
           'transition-colors hover:bg-emerald-500/20 disabled:opacity-40'
         ].join(' ')}
       >
@@ -68,13 +68,13 @@ export function AcceptSuggestion(props: Props) {
         title="Not right? Dismiss it. It will not be suggested again for this field."
         className={[
           'rounded-full border border-white/15 bg-white/5 px-1.5 py-0.5',
-          'text-[9px] font-semibold uppercase tracking-wide text-slate-300',
+          'text-xs font-semibold uppercase tracking-wide text-slate-300',
           'transition-colors hover:bg-white/10 disabled:opacity-40'
         ].join(' ')}
       >
         Dismiss
       </button>
-      {status === 'error' && <span className="text-[9px] text-rose-300">failed</span>}
+      {status === 'error' && <span className="text-xs text-rose-300">failed</span>}
     </span>
   )
 }

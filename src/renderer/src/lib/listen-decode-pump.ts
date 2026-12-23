@@ -471,10 +471,12 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
         onTranscript: observeDecodedLanguage,
         onSuccess: () => {
           parakeetFailures.current = 0
+          setState((st) => withParakeetStallNote(st, 0))
         },
         onFailure: () => {
           noteLostWindow(queue)
           parakeetFailures.current += 1 // Stop reads this: a stuck decoder is not waited for
+          if (parakeetFailures.current >= PARAKEET_MAX_FAILURES && windowHadSpeech(job.audio)) parakeetStalled()
         },
         settleWarming: (at, name, echoed, res) => settleWarming(job, jobEpoch, at, name, echoed, retainedLabel(res)),
         setBusy: (next) => void (busy.current = next),
@@ -588,11 +590,8 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
     // Local windows already passed the worklet gate. Cloud frames also include silence, so only an
     // audible mic frame clears the no-speech cue. Neither path runs per render quantum.
     if (sp === 'you' && frameIsAudible(audio)) markMicSpeechAdmitted()
-    // Cloud STT: pump() does not locally decode, but sticky language still needs the same
-    // whisper/parakeet probe cadence so the Nova ref pins and follows mid-meeting switches
-    // before / when the live WS attaches.
-    // Cloud pump() does not decode locally. The companion gate still refuses this call: a cloud
-    // session's probe result is discarded unless the engine is Whisper, so it must not spawn Parakeet.
+    // Cloud pump() does not decode locally, yet the pin still needs the Whisper path's probe cadence so the Nova ref
+    // follows the language before the live WS attaches. The companion gate still refuses a probe nobody would read.
     if (
       engineRef.current === 'cloud' &&
       !partial &&

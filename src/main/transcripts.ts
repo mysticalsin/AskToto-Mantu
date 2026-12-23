@@ -93,6 +93,7 @@ import {
 } from './transcript-markdown-documents'
 import { draftCleanupCandidates } from './transcript-draft-cleanup'
 import { readEnvelopeLocalKey } from './transcript-envelope-reader'
+import { settledMark } from './memory-partition/item-owner'
 
 // Optional at-rest encryption for transcripts/notes. Two on-disk formats share one fixed-length
 // `ATKENC<n>\n` magic prefix so detection stays a simple prefix check:
@@ -634,7 +635,7 @@ export async function saveNote(settings: Settings, n: SaveNote): Promise<string>
   const started = Date.now()
   const title = cleanTitle(n.title || n.question || 'Note') || 'Note'
   // Encrypted at rest → the filename must not leak the plaintext title either (see opaqueNamePart above).
-  const namePart = settings.encryptTranscripts ? opaqueNamePart() : slug(title)
+  const namePart = (settings.encryptTranscripts ? opaqueNamePart() : slug(title)) + (await settledMark())
   let file = join(folder, `${stamp(started)}-note-${namePart}.md`)
   for (let i = 2; existsSync(file); i++) {
     file = join(folder, `${stamp(started)}-note-${namePart}-${i}.md`)
@@ -662,8 +663,7 @@ export async function saveMeeting(settings: Settings, m: SaveMeeting, beforeRepl
   // The calendar title and invitees come from this recording's own start, never from what is on now.
   const { started, title, durMin, document } = await composeSavedMeeting(settings, m)
   const folder = ensureMeetingsFolder(settings)
-  // Encrypted at rest → the filename must not leak the plaintext title either (see opaqueNamePart above).
-  const namePart = settings.encryptTranscripts ? opaqueNamePart() : slug(title)
+  const namePart = (settings.encryptTranscripts ? opaqueNamePart() : slug(title)) + (await settledMark())
   let file = join(folder, `${stamp(started)}-${namePart}.md`)
   for (let n = 2; existsSync(file); n++) {
     file = join(folder, `${stamp(started)}-${namePart}-${n}.md`)
@@ -948,7 +948,7 @@ export async function recoverOrphanDrafts(
         // just wrote, not the live toggle: index.md is always cleartext, so a preserved-encrypted
         // recovery would otherwise leak the meeting's title and date beside the ciphertext.
         if (!wasEncrypted) {
-          const { dateStr, title, mode } = recoveredDraftIndexFields(text)
+          const { dateStr, title, mode } = recoveredDraftIndexFields(promoted)
           appendIndexRow(folder, dateStr, title, mode, 0, basename(out))
         }
       } catch {

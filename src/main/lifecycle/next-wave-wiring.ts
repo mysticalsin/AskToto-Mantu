@@ -12,15 +12,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import {
-  desktopCapturer,
-  powerMonitor,
-  systemPreferences,
-  type BrowserWindow,
-  type IpcMain,
-  type IpcMainEvent,
-  type IpcMainInvokeEvent
-} from 'electron'
+import { powerMonitor, type BrowserWindow, type IpcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import type { Settings } from '@shared/ipc'
 import type { LocalMcpStatus, MeetingWebhookConfig, MeetingWebhookEvent, VoiceCommandRoute } from '@shared/local-tools'
 import {
@@ -29,6 +21,7 @@ import {
   type MeetingDetectionConfig
 } from '@shared/meeting-workflows'
 import { loadDeal, loadEntitySlugs, loadPerson } from '../brain/store'
+import { isUsersEntry } from '../brain/who-said'
 import type { ExternalPreBriefEnrichment } from '../calendar/external-prebrief'
 import { getLatestMeetingAlertCalendar, parseCalendarStartMs } from '../calendar/meeting-alert'
 import { listMeetings } from '../history-read'
@@ -46,6 +39,7 @@ import {
   subscribeMeetingSpeechActivity,
   type LinkedCalendarWindow
 } from '../features/meetings/smart-auto-stop-controller'
+import { openWindowTitles } from '../open-window-titles'
 import { noteCallWindowTitles } from '../recording-invite'
 import { buildDailyDigest, type DigestDictationItem, type DigestMeetingItem } from '../features/memos/daily-digest'
 import { createVoiceMemoStore } from '../features/memos/voice-memo-store'
@@ -217,23 +211,6 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
   })
   let detectConfigWriteChain: Promise<unknown> = Promise.resolve()
 
-  const defaultProbeOpenWindowTitles = async (): Promise<readonly string[] | null> => {
-    if (!desktopCapturer || typeof desktopCapturer.getSources !== 'function') return null
-    if (process.platform === 'darwin') {
-      if (typeof systemPreferences?.getMediaAccessStatus !== 'function') return null
-      if (systemPreferences.getMediaAccessStatus('screen') !== 'granted') return null
-    }
-    try {
-      const sources = await desktopCapturer.getSources({
-        types: ['window'],
-        thumbnailSize: { width: 0, height: 0 }
-      })
-      return sources.map((s) => s.name)
-    } catch {
-      return null
-    }
-  }
-
   const defaultGetLinkedCalendar = (sessionStartedAt: number): LinkedCalendarWindow | null => {
     const snap = getLatestMeetingAlertCalendar()
     if (!snap || snap.events.length === 0) return null
@@ -245,7 +222,7 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
     isListening: () => deps.isListening(),
     // The same probe is the evidence of which meeting this recording is.
     probeOpenWindowTitles: async () => {
-      const titles = await (deps.probeOpenWindowTitles ?? defaultProbeOpenWindowTitles)()
+      const titles = await (deps.probeOpenWindowTitles ?? openWindowTitles)()
       noteCallWindowTitles(titles)
       return titles
     },
@@ -526,7 +503,7 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
         getConfig: () => detectConfigCache,
         isSignedIn: deps.requireAuth,
         isListening: () => deps.isListening(),
-        probeOpenWindowTitles: deps.probeOpenWindowTitles ?? defaultProbeOpenWindowTitles,
+        probeOpenWindowTitles: deps.probeOpenWindowTitles ?? openWindowTitles,
         getLinkedCalendar: (now) => (deps.getLinkedCalendar ?? defaultGetLinkedCalendar)(now),
         notify: deps.notify
       }),
@@ -698,7 +675,8 @@ export function createProductionNextWaveWiring(host: {
       const slugs = await loadEntitySlugs(s, 'person').catch(() => [])
       for (const slug of slugs.slice(0, 80)) {
         const p = await loadPerson(s, slug).catch(() => null)
-        if (p && p.name.toLowerCase().includes(q)) return p
+        if (p && !isUsersEntry(p, s) && p.name.toLowerCase().includes(q))
+          return { ...p, stance_trail: p.stance_trail.filter((t) => t.said) }
       }
       return null
     },

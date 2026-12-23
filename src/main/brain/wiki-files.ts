@@ -9,6 +9,7 @@ import type { Settings } from '@shared/ipc'
 import type { EntityKind } from '@shared/brain'
 import { parse } from '../features/meetings/meeting-document'
 import { classifyAll, storageAt } from '../infra/storage/meetings-storage'
+import { currentMark } from '../memory-partition/item-owner'
 import { resolveMeetingsFolder } from '../transcripts'
 import { listEntities, slugify } from './store'
 
@@ -16,8 +17,9 @@ export const KIND_DIR: Record<EntityKind, string> = { person: 'people', account:
 export const WIKI_DIRS = [...Object.values(KIND_DIR), 'meetings']
 export const WIKI_ROOT_DOCS = ['index.md', 'AGENTS.md', 'README.md', 'CLAUDE.md'] as const
 
+/** `wiki/` for the owner of the existing data; every other account publishes into a folder of its own beside it. */
 export function wikiDir(s: Settings): string {
-  return join(resolveMeetingsFolder(s), 'wiki')
+  return join(resolveMeetingsFolder(s), `wiki${currentMark()}`)
 }
 
 let publishSetting: (() => boolean) | null = null

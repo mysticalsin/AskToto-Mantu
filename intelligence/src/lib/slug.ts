@@ -24,6 +24,19 @@ const WIN_RESERVED_NAMES = new Set([
  * same digest in pure TS (verified byte-for-byte against `node:crypto` in slug.test.ts).
  */
 export function slug(s: string): string {
+  let made = seen.get(s)
+  if (made === undefined) {
+    if (seen.size >= SEEN_MAX) seen.clear()
+    seen.set(s, (made = makeSlug(s)))
+  }
+  return made
+}
+
+/** The pages ask for the same few thousand names over and over: with 500 meetings this was the largest script cost. */
+const seen = new Map<string, string>()
+const SEEN_MAX = 20_000
+
+function makeSlug(s: string): string {
   const full = s
     .toLowerCase()
     .normalize('NFKD')

@@ -24,6 +24,8 @@ vi.mock('electron', () => ({
 }))
 
 import { DEFAULT_SETTINGS, type SaveMeeting } from '@shared/ipc'
+import { configureMemoryPartitions, resetMemoryAccessForTests } from './memory-partition/memory-access'
+import type { MemoryPartitions } from './memory-partition/memory-partitions'
 import { pullTeamsTranscripts, type TeamsTranscriptSyncDeps } from './teams-transcript-sync'
 
 const temps: string[] = []
@@ -42,7 +44,7 @@ const SAMPLE_VTT = [
   'WEBVTT',
   '',
   '00:00:02.000 --> 00:00:06.500',
-  '<v Tony K>Welcome everyone, let us review the Q3 AI roadmap.</v>',
+  '<v Alex Doe>Welcome everyone, let us review the Q3 AI roadmap.</v>',
   '',
   '00:00:07.000 --> 00:00:12.000',
   '<v Alice Martin>Sounds good. We need the compact installer ready by Friday.</v>',
@@ -68,7 +70,7 @@ function makeDeps(overrides: Partial<TeamsTranscriptSyncDeps> = {}): {
   const deps: TeamsTranscriptSyncDeps = {
     now: () => Date.parse('2026-12-07T15:00:00Z'),
     getTokenOutcome: vi.fn(async () => ({ ok: true as const, token: 'tok-graph' })),
-    getUserIdentity: () => ({ name: 'Tony K', email: 'tony.k@mantu.com' }),
+    getUserIdentity: () => ({ name: 'Alex Doe', email: 'alex.doe@example.com' }),
     getSettings: () => ({ ...DEFAULT_SETTINGS, meetingsFolder: storeDir }),
     saveMeeting: vi.fn(async (_settings, meeting) => {
       saved.push(meeting)
@@ -140,7 +142,7 @@ describe('pullTeamsTranscripts', () => {
     expect(saved[0].lines).toHaveLength(2)
     expect(saved[0].lines[0]).toMatchObject({
       speaker: 'you',
-      name: 'Tony K',
+      name: 'Alex Doe',
       nameState: 'confirmed',
       text: 'Welcome everyone, let us review the Q3 AI roadmap.'
     })
@@ -164,6 +166,24 @@ describe('pullTeamsTranscripts', () => {
     expect(second.imported).toBe(0)
     expect(second.skipped).toBe(1)
     expect(saved).toHaveLength(1)
+  })
+
+  it('does not count another account’s pull as this account’s', async () => {
+    const { deps, saved } = makeDeps()
+    await pullTeamsTranscripts({ days: 30 }, deps)
+    const other = 'b'.repeat(24)
+    configureMemoryPartitions({
+      access: () => ({ status: 'ok', partitionId: other, relRoot: `.brain-p-${other}`, legacy: false }),
+      activate: async () => ({ status: 'signed-out' }),
+      verifiedScope: () => null,
+      onChange: () => () => undefined
+    } as MemoryPartitions)
+    try {
+      await expect(pullTeamsTranscripts({ days: 30 }, deps)).resolves.toMatchObject({ imported: 1 })
+      expect(saved).toHaveLength(2)
+    } finally {
+      resetMemoryAccessForTests()
+    }
   })
 
   it('returns needsSignIn when no Microsoft account is connected', async () => {
@@ -556,7 +576,7 @@ describe('pullTeamsTranscripts: nothing lost, nothing misplaced', () => {
   it('stops waiting when the person signs out', async () => {
     let signedIn = true
     const { deps, saved } = makeDeps({
-      getUserIdentity: () => (signedIn ? { name: 'Tony K', email: 'tony.k@mantu.com' } : {}),
+      getUserIdentity: () => (signedIn ? { name: 'Alex Doe', email: 'alex.doe@example.com' } : {}),
       fetch: graphFetchFor({
         pages: [[today]],
         transcripts: {},
@@ -571,8 +591,23 @@ describe('pullTeamsTranscripts: nothing lost, nothing misplaced', () => {
     expect(saved).toHaveLength(0)
     expect(res.error).toContain('signed out')
   })
+})
 
-  // Last in the file: quitting is a one-way state for the process.
+describe('two pulls at once', () => {
+  it('imports each transcript once when the button is pressed again before the first pull ended', async () => {
+    const { deps, saved } = makeDeps()
+    const [first, second] = await Promise.all([
+      pullTeamsTranscripts({ days: 30 }, deps),
+      pullTeamsTranscripts({ days: 30 }, deps)
+    ])
+    expect(saved).toHaveLength(1)
+    expect(first.imported).toBe(1)
+    expect(second).toEqual(first)
+  })
+})
+
+// Last in the file: quitting is a one-way state for the process.
+describe('a pull while the app quits', () => {
   it('stops waiting when the app quits', async () => {
     const { deps } = makeDeps({
       fetch: graphFetchFor({

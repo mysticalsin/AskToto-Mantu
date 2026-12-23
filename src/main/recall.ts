@@ -1,3 +1,4 @@
+import { cleanTitle } from './features/meetings/transcript-document-format'
 import { sweepExpired, type SweepDeps } from './meeting-retention'
 import { access } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -42,7 +43,7 @@ import { writeWithAdmission } from './infra/storage/write-with-admission'
 import type { HydrationProgress, ReadOptions } from './infra/storage/gateway'
 import { UNREADABLE, askRecallRead, isMeetingDocumentType, meetingFiles, readMeetings } from './history-read'
 import { isOwnedMeetingFile } from './meeting-privacy'
-import { editMeetingIndex, removeMeetingFile } from './meeting-files'
+import { editMeetingIndex, removeMeetingFile, removeMeetingIndex } from './meeting-files'
 import { getSettings } from './store'
 import { mainLog } from './logger'
 import { brainDir } from './brain/brain-root'
@@ -59,6 +60,8 @@ import {
   transcriptClock
 } from './features/meetings/transcript-format'
 import { recapWithCurrentSpeakers, syncRecapAfterRename } from './features/meetings/recap-speaker-renames'
+import { retitledFromSummary, setPersonTitle } from './features/meetings/recap-title'
+import { ownersAfterNaming, settledSummary, storedSpeechLines } from './features/meetings/recap-task-owners'
 import { removeMeetingRecordEdits } from './features/meeting-record'
 import { defaultRecordEditsDeps } from './features/meeting-record/default-deps'
 import { measuredDurationMs } from '@shared/meeting-duration'
@@ -390,22 +393,8 @@ async function deleteMeetingInFolder(
   return result
 }
 
-// Sanitize a user-typed title for safe storage in YAML frontmatter and a markdown H1: strip
-// control/newline characters (a raw newline would break out of the frontmatter's single-line `title:`
-// value, or fork the H1 across lines), collapse whitespace, and cap length so an unbounded paste can't
-// bloat the file. Duplicated from transcripts.ts's own cleanTitle/yamlSafeTitle (not exported there,
-// and transcripts.ts is outside this feature's owned files) rather than imported.
+/** A user-typed title is stored as one bounded line, like the titles the app writes itself. */
 const RENAME_TITLE_MAX = 120
-function sanitizeRenameTitle(s: string): string {
-  return (s || '')
-    .replace(/[\r\n\x00-\x08\x0b\x0c\x0e-\x1f]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, RENAME_TITLE_MAX)
-}
-function yamlSafeRenameTitle(s: string): string {
-  return s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, ' ')
-}
 
 /**
  * Rename a saved meeting after the fact (the recap-generated title can be wrong or too terse). Updates
@@ -427,7 +416,7 @@ async function renameMeetingUnlocked(
   if (!safeName) {
     return { ok: false, error: 'Invalid meeting file name.' }
   }
-  const title = sanitizeRenameTitle(newTitle)
+  const title = cleanTitle(newTitle, RENAME_TITLE_MAX)
   if (!title) return { ok: false, error: 'Enter a title.' }
   try {
     refuseReservedSpeechProse(title)
@@ -448,9 +437,7 @@ async function renameMeetingUnlocked(
   if (!doc.lines.some((line) => /^title:\s*"(?:[^"\\]|\\.)*"\s*$/.test(line))) {
     return { ok: false, error: 'Could not find a title to rename in this file.' }
   }
-  // The codec writes the value verbatim: a title containing `$&`-style sequences (e.g. "Deal $&Co") is
-  // never interpreted as a String.replace pattern.
-  let updated = serialize(setMeetingField(doc, 'title', `"${yamlSafeRenameTitle(title)}"`))
+  let updated = serialize(setPersonTitle(doc, title))
 
   // Replace the body's first H1 heading (the only "# " line — recap sections use "## "). Best-effort:
   // an old/malformed file missing it still gets the frontmatter update above.
@@ -584,7 +571,9 @@ async function updateMeetingRecapUnlocked(
     }
   }
 
-  const doc = parse(updated)
+  // Generated text may predate the names on the lines. Stored notes written back keep their settled or typed owners.
+  if (recapStatus && recapBodyOf(text, type) !== body) updated = await settledSummary(updated)
+  const doc = retitledFromSummary(parse(updated), recapStatus ? body : '')
   if (recapStatus !== undefined && !doc) {
     return { ok: false, error: 'Could not save the summary status: missing meeting frontmatter.' }
   }
@@ -628,7 +617,7 @@ async function updateMeetingTranscriptUnlocked(
   const { text, encrypted: wasEncrypted } = read
 
   const syncParticipantsAndRecap = (docText: string, renames: ReadonlyMap<string, string>): string => {
-    let next = syncRecapAfterRename(safeName, docText, renames, lines)
+    let next = ownersAfterNaming(docText, lines, priorLines, (d) => syncRecapAfterRename(safeName, d, renames, lines))
     const parsed = parse(next)
     if (parsed) {
       const safeParticipants = participantsFromLines(lines).map((p) =>
@@ -644,15 +633,7 @@ async function updateMeetingTranscriptUnlocked(
 
   // Derive unambiguous Speaker N -> Real Name renames from the prior transcript so the saved summary
   // (`## Notes & follow-ups`) never stays stuck on "Speaker 1" after post-stop diarization/backfill.
-  let priorLines: TranscriptLine[] = []
-  try {
-    const priorSpeech = await decodeStoredMeetingSpeechAsync(text)
-    if (priorSpeech.ok) {
-      priorLines = priorSpeech.status === 'valid' ? priorSpeech.lines : readLegacyTranscript(priorSpeech.publicMarkdown)
-    }
-  } catch {
-    priorLines = []
-  }
+  const priorLines = await storedSpeechLines(text)
   const clusterRenames = deriveClusterRenames(priorLines, lines)
 
   try {
@@ -877,7 +858,7 @@ export async function deleteAllMeetings(ownerCurrent: () => boolean = () => true
   }
   // The index (header-only, recreated on the next save) goes with the files; a sweep the owner left keeps it for them.
   // Best-effort: a missing or unwritable index does not fail the wipe.
-  if (ownerCurrent()) await removeMeetingFile(folder, 'index.md').catch(() => undefined)
+  if (ownerCurrent()) await removeMeetingIndex(folder).catch(() => undefined)
   return { ok: failed.length === 0, deleted, failed, skipped }
 }
 export { countExpiredMeetings } from './meeting-retention'

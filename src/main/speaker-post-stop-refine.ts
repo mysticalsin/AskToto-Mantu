@@ -6,8 +6,10 @@ import { isReservedSpeakerName } from '@shared/speaker-names'
 import { computeLowResourceProfile, marketedRamGB } from '@shared/device-budget'
 import type { DiarizationSegment } from './speaker-diarization-offline'
 import { retiredSpeakerLabels } from './features/meetings/recap-speaker-renames'
+import { whenMeetingOver } from './infra/scheduler/meeting-quiet'
 import { resolveClusterDisplayNames } from './speaker-name-resolver'
-import { realignSavedLinesWithDiarization, type SpooledChunkMeta } from './live-speaker-spool'
+import { realignSavedLinesWithDiarization, type SpooledRemote } from './live-speaker-spool'
+import { screenNamesAfterStop } from './features/speaker-from-screen/session'
 
 export interface SpeakerPostStopDeps {
   speakerIdProcessingEnabled: () => boolean
@@ -44,10 +46,10 @@ export interface SpeakerPostStopDeps {
 export async function refineLiveSavedSpeakersWithPyAnnote(
   deps: SpeakerPostStopDeps,
   file: string,
-  spooled: { pcm: Float32Array; timeline: SpooledChunkMeta[] }
+  spooled: SpooledRemote
 ): Promise<number> {
   if (!deps.speakerIdProcessingEnabled()) return 0
-  const settings = deps.getSettings()
+  let settings = deps.getSettings()
   const safeName = deps.safeMeetingBasename(file)
   if (!safeName) return 0
   const hw =
@@ -55,6 +57,13 @@ export async function refineLiveSavedSpeakersWithPyAnnote(
   let helperReleased = false
   let shouldReingest = false
   try {
+    // Lowest tier: the whole naming happens here, so it must not run beside the next meeting either.
+    if (hw.ultraLowSpec) {
+      await whenMeetingOver()
+      // The wait can be a whole meeting long: a sign-out ends the pass, and changed settings apply.
+      if (!deps.speakerIdProcessingEnabled() || !deps.requireAuth()) return 0
+      settings = deps.getSettings()
+    }
     // No cap from the invite: guests and several people in one room would be merged. The diarizer's own bound holds.
     const diarized = await deps.getSpeakerId().diarizeAudio(spooled.pcm, { owner: 'live' })
     // Release the 31-115 MB Float32 PCM buffer immediately once diarization completes,
@@ -68,6 +77,12 @@ export async function refineLiveSavedSpeakersWithPyAnnote(
     const realigned = realignSavedLinesWithDiarization(read.lines, spooled.timeline, diarized.segments, retired)
     const ctx = deps.getActiveMeetingContext()
     const operatorName = ctx.operatorName ?? (deps.requireAuth() ? deps.authStatus().name : null)
+    // Lowest tier: no voice had a number during the meeting, so the names the screen showed are bound here.
+    if (hw.ultraLowSpec && spooled.screen) {
+      const seen = screenNamesAfterStop(spooled.screen, realigned.voices, ctx.attendees ?? [])
+      for (const [cluster, name] of seen)
+        if (!realigned.preservedBindings.has(cluster)) realigned.preservedBindings.set(cluster, name)
+    }
     const resolved = resolveClusterDisplayNames({
       turns: realigned.lines,
       attendees: ctx.attendees,

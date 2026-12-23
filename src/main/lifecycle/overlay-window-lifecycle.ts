@@ -5,6 +5,8 @@ import { PROVIDERS, type ProviderDef, type ProviderId } from '@shared/providers'
 import { refreshActiveMeetingAttendees } from '../features/speaker-attribution/meeting-attendees-context'
 import { parakeetSpeakerEmbeddingDelegate } from '../parakeet'
 import { setLeanSpeakerEmbeddingDelegate } from '../speaker-embedding-client'
+import { voiceNamesAfterStop } from '../speaker-after-stop'
+import { whenMeetingOver } from '../infra/scheduler/meeting-quiet'
 import { ensureSpeakerEmbeddingModel } from '../speaker-model-ensure'
 import { stopTeamsObjectionWatch } from '../teams-meeting-notice'
 
@@ -55,9 +57,15 @@ export function createMeetingPhaseLifecycleCallbacks(deps: {
         void refreshActiveMeetingAttendees({ force: true }).catch(() => undefined)
         if (speakerIdProcessingEnabled()) {
           setLeanSpeakerEmbeddingDelegate(parakeetSpeakerEmbeddingDelegate)
-          void ensureSpeakerEmbeddingModel()
-            .then(() => getSpeakerId().available('live'))
-            .catch(() => undefined)
+          // Lowest tier: nothing is fetched or loaded beside speech; the pass after Stop loads the model.
+          if (voiceNamesAfterStop())
+            void whenMeetingOver()
+              .then(() => ensureSpeakerEmbeddingModel())
+              .catch(() => undefined)
+          else
+            void ensureSpeakerEmbeddingModel()
+              .then(() => getSpeakerId().available('live'))
+              .catch(() => undefined)
         }
       } catch {
         /* Listen stays up when speaker warmup cannot start */

@@ -21,12 +21,35 @@ describe('Answer capture recovery', () => {
 
 describe('Answer instant answers are never credited to a provider', () => {
   it('drops the instant label and does not credit a provider', () => {
-    const html = renderToStaticMarkup(
-      <Answer text="4" streaming={false} error={null} provider="claude-cli" instant />
-    )
+    const html = renderToStaticMarkup(<Answer text="4" streaming={false} error={null} provider="claude-cli" instant />)
     expect(html).not.toContain('Instant answer')
     expect(html).not.toContain('Answered by')
     expect(html).not.toContain('Claude Code')
+  })
+})
+
+describe('Answer from memory and skipped notes', () => {
+  it('shows the date of a saved answer and an Ask again control', () => {
+    const html = renderToStaticMarkup(
+      <Answer
+        text="A saved answer."
+        streaming={false}
+        error={null}
+        cached
+        cachedAt={Date.UTC(2026, 10, 12, 12)}
+        onRetry={() => {}}
+      />
+    )
+    expect(html).toContain('Saved answer from')
+    expect(html).toContain('12')
+    expect(html).toContain('Ask again')
+  })
+
+  it('says when the answer was written without the meeting notes', () => {
+    const html = renderToStaticMarkup(
+      <Answer text="An answer." streaming={false} error={null} provider="nvidia" brainSkipped />
+    )
+    expect(html).toContain('without your meeting notes')
   })
 })
 
@@ -52,9 +75,12 @@ describe('Answer provider attribution', () => {
       <Answer text="The previous answer, still on screen." streaming={true} error={null} provider="dust" />
     )
 
-    expect(html).toContain('Thinking')
+    // Text is already on screen here, so the status says Answering (not Thinking). It still names nobody.
+    expect(html).toContain('Answering')
     expect(html).toContain('data-orb-state="working"')
     expect(html).not.toContain('Asking')
+    expect(html).not.toContain('Answered by')
+    expect(html).not.toContain('Dust')
   })
 
   it('uses Thinking + solving on the first-token wait, not a pulse or skeleton', () => {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { markdownToPlainText } from '../../lib/copy-text'
 import { RecapPdfExportButton } from '../../features/export/RecapPdfExportButton'
 
 const MENU_BUTTON = [
@@ -20,7 +21,7 @@ export function useRecapAnnouncement(streaming: boolean, text: string, hasError:
   }
   if (memory.current.sawStream && text.trim().length > 0) {
     memory.current = { sawStream: false, announced: text }
-    return text
+    return markdownToPlainText(text)
   }
   if (memory.current.sawStream) {
     memory.current = { sawStream: false, announced: null }
@@ -31,7 +32,8 @@ export function useRecapAnnouncement(streaming: boolean, text: string, hasError:
     memory.current = { sawStream: false, announced: null }
     return null
   }
-  return memory.current.announced
+  // Spoken aloud, so without the Markdown marks. The memory keeps the raw text it compares against.
+  return memory.current.announced && markdownToPlainText(memory.current.announced)
 }
 
 /** The four CRM sentences. The visible name is the connector's label, never a hardcoded product. */
@@ -105,7 +107,13 @@ export function ReviewExportMenu({
       >
         Export
       </button>
-      <div id="review-export-menu" role="menu" hidden={!open} className="mt-1 flex flex-col gap-0.5">
+      {/* Floats above the row (the summary is always there), so opening it moves no button. */}
+      <div
+        id="review-export-menu"
+        role="menu"
+        hidden={!open}
+        className="glass-strong absolute bottom-full right-0 z-20 mb-1 flex w-max flex-col gap-0.5 rounded-lg p-1"
+      >
         <button type="button" role="menuitem" className={MENU_BUTTON} disabled={!canExport} onClick={onExportJson}>
           {jsonCopied ? 'Copied' : 'Export JSON'}
         </button>

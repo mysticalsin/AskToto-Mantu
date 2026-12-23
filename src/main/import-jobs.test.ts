@@ -18,6 +18,7 @@ import {
   type ImportJobStore,
   type ImportSpeakerAttempt
 } from './import-jobs'
+import { prepareImportCheckpoint } from './import-job-pipelines'
 
 class MemoryStore implements ImportJobStore {
   readonly jobs = new Map<string, ImportJob>()
@@ -408,6 +409,26 @@ describe('ImportJobManager', () => {
     await manager.finishDecoding('job-1')
     expect(transcribe).toHaveBeenCalledTimes(vadWindowsFromPcm(pcm, SR).length)
     expect(manager.get('job-1')?.lines.some((line) => line.text === 'old hard-cut fragment')).toBe(false)
+  })
+
+  it('times each bounded-path line by the audio before it, because chunks end at pauses and differ in length', async () => {
+    const { manager } = createManager({ freeMemoryBytes: () => 0 })
+    await manager.start(source)
+    await manager.acceptDecodedChunk('job-1', 0, 0, sineBurst(10))
+    await manager.acceptDecodedChunk('job-1', 1, 0, sineBurst(5))
+    await manager.acceptDecodedChunk('job-1', 2, 0, sineBurst(2))
+    expect(manager.get('job-1')?.lines.map((line) => line.t - source.mtimeMs)).toEqual([0, 10_000, 15_000])
+    expect(manager.get('job-1')?.durationMs).toBe(17_000)
+  })
+
+  it('restarts a bounded-path checkpoint that was cut on the fixed 12 s clock', () => {
+    const old = { cursor: 2, totalChunks: 4, lines: [], durationMs: 24_000, chunkSec: IMPORT_CHUNK_SECONDS }
+    const job = { ...old } as unknown as ImportJob
+    prepareImportCheckpoint(job)
+    expect(job.cursor).toBe(0)
+    const current = { ...old, slabCut: 'pause' } as unknown as ImportJob
+    prepareImportCheckpoint(current)
+    expect(current.cursor).toBe(2)
   })
 
   it('MQA-310 saves full decoded duration including the final utterance and trailing silence', async () => {
@@ -1808,8 +1829,9 @@ describe('ImportJobManager', () => {
       chunkSec: IMPORT_CHUNK_SECONDS,
       lines: [{ speaker: 'unknown', text: 'kept window', t: source.mtimeMs }],
       createdAt: 1,
-      updatedAt: 1
-      // no `pipeline` field — a recovered pre-MQA-235 checkpoint.
+      updatedAt: 1,
+      // no `pipeline` field — the bounded path; its chunks end at pauses, so the cursor still lines up.
+      slabCut: 'pause'
     })
     const second = createManager()
     ;(second.store as MemoryStore).jobs.clear()
@@ -2373,7 +2395,7 @@ describe('import decoder wait and signed-out recovery (MF-24, MF-65, MF-66)', ()
     expect(goneAt).toBeGreaterThan(closedAt)
     expect(index.slice(closedAt, goneAt)).toContain('catchFailDecoder(')
     expect(index.slice(goneAt, goneAt + 800)).toContain('catchFailDecoder(')
-    const jobs = readModuleSource(__dirname, './import-jobs').text
+    const jobs = readModuleSource(__dirname, './import-job-scheduling').text
     expect(jobs).toContain("warn('[import] failDecoder failed:', error)")
     expect(jobs).toContain('if (slot.current === entry) slot.current = null')
   })

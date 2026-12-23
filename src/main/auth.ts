@@ -1,5 +1,6 @@
 import { app, shell, safeStorage } from 'electron'
-import { readFileSync, writeFileSync, existsSync, renameSync, rmSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs'
+import { forgetHeldWrite, heldBytes, saveKeepingNewest } from './infra/storage/held-writes'
 import { join } from 'node:path'
 import type { ICachePlugin, PublicClientApplication, TokenCacheContext } from '@azure/msal-node'
 import type { AuthStatus, SignInResult } from '@shared/ipc'
@@ -203,26 +204,20 @@ function msalCachePath(): string {
   return join(app.getPath('userData'), 'msal-cache.bin')
 }
 
-/** Write a secret file via tmp+rename so a crash or full disk never leaves a truncated session or token
- *  cache. `bestEffort` swallows the failure for the read-path migrations, which retry on the next launch. */
+/** Durable write; a held file is written later. `bestEffort` is for the read-path migrations, which retry next launch. */
 function writeSecretFileAtomically(path: string, blob: Buffer, bestEffort = false): void {
-  const tmp = `${path}.tmp`
   try {
-    writeFileSync(tmp, blob, { mode: 0o600 })
-    renameSync(tmp, path)
+    saveKeepingNewest(path, blob, 0o600)
   } catch (e) {
     if (!bestEffort) throw e
-  } finally {
-    rmSync(tmp, { force: true }) // gone already after a successful rename
   }
 }
 
 /**
- * An MSAL token cache persisted to disk, encrypted at rest (same discipline as saveSession + the
- * API-key vault). File backend is used in dev; safeStorage in prod. Migration: if the file was
- * written by safeStorage it is re-saved with the current backend on first read.
- * This is what lets a Graph access token survive past the interactive sign-in so getGraphToken()
- * can acquireTokenSilent later (e.g. to read the calendar). Never logged.
+ * An MSAL token cache persisted to disk, encrypted at rest (same discipline as saveSession + the API-key vault).
+ * File backend in dev, safeStorage in prod; a file written by safeStorage is re-saved with the current backend on
+ * first read. This is what lets a Graph access token survive past the interactive sign-in, so getGraphToken() can
+ * acquireTokenSilent later (e.g. to read the calendar). Never logged.
  */
 export function makeCachePlugin(): ICachePlugin {
   let cacheFileRead = false // set by beforeCacheAccess; afterCacheAccess never creates the file for an emptied store
@@ -230,7 +225,7 @@ export function makeCachePlugin(): ICachePlugin {
     beforeCacheAccess: async (ctx: TokenCacheContext): Promise<void> => {
       let json: string | null = null
       try {
-        const buf = readFileSync(msalCachePath())
+        const buf = heldBytes(msalCachePath()) ?? readFileSync(msalCachePath())
         cacheFileRead = true
         if (usesMasterKeyBackend()) {
           try {
@@ -410,6 +405,8 @@ function clearSession(): void {
   invalidateSpeechAuthLease()
   speechAuthSessionEpoch += 1
   session = null
+  forgetHeldWrite(sessionPath())
+  forgetHeldWrite(msalCachePath())
   try {
     if (existsSync(sessionPath())) rmSync(sessionPath())
   } catch {
@@ -546,7 +543,7 @@ function loadSession(): void {
   loaded = true
   loadedForUserData = currentUserData
   try {
-    const buf = readFileSync(sessionPath())
+    const buf = heldBytes(sessionPath()) ?? readFileSync(sessionPath())
     let json: string | null = null
 
     // Try the master-key backend first (dev/QA file keystore AND packaged macOS login-Keychain master key).
@@ -720,7 +717,10 @@ export function isSpeechAuthLeaseCurrent(lease: SpeechAuthLease | null): boolean
 
 const purgeDeps: PurgeDeps = {
   hasSession: () => (loadSession(), !!session),
-  wipeCache: () => rmSync(msalCachePath(), { force: true })
+  wipeCache: () => {
+    forgetHeldWrite(msalCachePath())
+    rmSync(msalCachePath(), { force: true })
+  }
 }
 
 export async function signIn(opts?: { beforeOpenBrowser?: () => void }): Promise<SignInResult> {

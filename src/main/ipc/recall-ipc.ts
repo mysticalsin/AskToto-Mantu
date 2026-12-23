@@ -40,6 +40,7 @@ import { liveCallTypePort } from '../brain/call-type-port'
 import { purgeBrain } from '../brain/store'
 import { eraseHoldingOkfRuns, OKF_DIR_NAME, okfLeftNote } from '../brain/okf-mirror'
 import { safeMeetingBasename } from '../meeting-path'
+import { RENAME_SPEAKER_IPC, RenameSpeakerPayloadSchema, renameSpeakerLines } from '@shared/speaker-rename'
 import { resolveMeetingsFolder, appendDebrief } from '../transcripts'
 import { exportFailureMessage, readSavedMeeting } from '../history-actions'
 import { forgetCachedMeeting } from '../history-cache'
@@ -51,11 +52,13 @@ import {
   deleteMeeting,
   renameMeeting,
   updateMeetingRecap,
+  updateMeetingTranscript,
   setMeetingConfidential,
   setMeetingCrmPushed,
   setMeetingPushMarker,
   deleteAllMeetings
 } from '../recall'
+import { meetingWithdrawn } from '../infra/meeting-withdrawn'
 import { pruneDeletedMeetingFromGraph, purgeGraphArtifacts, scheduleRebuild } from '../graphify'
 import type { ExportService } from '../features/export/export-service'
 import { eraseDeleteAllResidue } from '../features/data-rights/erasers'
@@ -111,6 +114,26 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
       (event) => e.sender.send(IPC.recallHydration, event),
       (options) => recallRead(String(file ?? ''), options)
     )
+  })
+
+  ipcMain.handle(RENAME_SPEAKER_IPC, async (e, raw: unknown): Promise<{ ok: boolean; error?: string }> => {
+    assertMainWindow(e)
+    if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
+    const parsed = RenameSpeakerPayloadSchema.safeParse(raw)
+    const file = parsed.success ? safeMeetingBasename(parsed.data.file) : null
+    if (!parsed.success || !file) return { ok: false, error: 'That name cannot be used.' }
+    const read = await recallRead(file)
+    if (!read.ok || !read.lines) return { ok: false, error: read.error || 'Meeting file not found.' }
+    const { lines, renamed } = renameSpeakerLines(read.lines, parsed.data.from, parsed.data.to)
+    if (!renamed) return { ok: false, error: 'No line has that speaker.' }
+    const settings = getSettings()
+    const result = await updateMeetingTranscript(settings, file, lines)
+    if (result.ok) {
+      auditLog('transcript.speakers_backfilled', { named: renamed, source: 'user' })
+      // Decisions and tasks are attributed by name, so the second brain reads the meeting again.
+      void enqueueIngest(join(resolveMeetingsFolder(settings), file), { force: true, reingest: true }).catch(() => {})
+    }
+    return result
   })
 
   // Recall export: a user-initiated DECRYPTED markdown copy of ONE saved meeting, so an external tool —
@@ -294,6 +317,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
       // transcript itself stays. The ledger row stays too, so a rescan does not ingest it again.
       let unfinished = false
       if (parsed.data.confidential) {
+        await meetingWithdrawn() // saved answers that quote it are removed, not only refused
         const receipt = await retractMeeting(s, parsed.data.file, { reason: 'confidential' }).catch((error) => {
           mainLog.warn(`[confidential] retraction failed: ${error instanceof Error ? error.message : String(error)}`)
           return null
@@ -485,6 +509,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
         // Unconditional, not gated on publishBrainPages: a mirror survives the publish OFF edge whenever that
         // removal failed, and this promise is "everything", not "everything currently enabled".
         const wiki = await removeWiki(getSettings(), { copies: true })
+        const answersRemoved = await meetingWithdrawn(true) // saved answers, also after meetings were deleted by hand
         // The Métis-owned brain backup (.backup-v1, in the synced meetings folder), voiceprints, import jobs, the
         // time-saved log and the live-meeting journal live outside the folders above and used to survive this wipe.
         let residue: { ok: boolean; failed: string[] }
@@ -498,6 +523,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
         } catch {
           residue = { ok: false, failed: ['unknown'] }
         }
+        if (!answersRemoved) residue = { ok: false, failed: [...residue.failed, 'general-answer-cache'] }
         auditLog('transcript.deleted', {
           bulk: true,
           deleted: result.deleted,

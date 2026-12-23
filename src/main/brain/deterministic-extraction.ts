@@ -1,3 +1,4 @@
+import { isConsumerMailDomain } from '@shared/consumer-mail'
 import { basename } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import { MeetingExtractionSchema, type MeetingExtraction } from '@shared/brain'
@@ -191,7 +192,7 @@ function normalizeOwnDomains(ownDomains?: readonly string[]): { domains: Set<str
 
 function isOwnOrFreeDomain(domain: string, ownDomains: Set<string>): boolean {
   const d = domain.toLowerCase()
-  if (FREE_MAIL_DOMAINS.has(d)) return true
+  if (FREE_MAIL_DOMAINS.has(d) || isConsumerMailDomain(d)) return true
   for (const own of ownDomains) {
     if (d === own || d.endsWith(`.${own}`)) return true
   }
@@ -268,7 +269,7 @@ function extractSection(body: string, headingRe: RegExp): string {
   return (next === -1 ? after : after.slice(0, next)).trim()
 }
 
-function extractRecapBody(md: string, docType?: string): string {
+export function extractRecapBody(md: string, docType?: string): string {
   const doc = parse(md)
   const body = doc ? doc.body : md
   const notesMatch = /^## Notes & follow-ups[\r\n]+/m.exec(body)

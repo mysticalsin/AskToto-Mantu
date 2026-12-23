@@ -3,7 +3,8 @@ import {
   createMemoryPartitions,
   type MemoryIdentity,
   type MemoryPartitionChange,
-  type MemoryPartitions
+  type MemoryPartitions,
+  type MemoryPartitionsDeps
 } from './memory-partitions'
 import type { LedgerIo } from './partition-ledger'
 
@@ -19,6 +20,7 @@ export interface MemoryPartitionBootDeps {
   /** True when no sign-in is required on this installation (authentication is not configured). */
   unsignedAllowed(): boolean
   ledger: LedgerIo
+  firstAccount?: MemoryPartitionsDeps['firstAccount']
   legacyOwnerHint(): Promise<string | null>
   audit(event: 'memory.partition_adopted', detail: Record<string, never>): void
   /** The conversation and cache carriers that must not outlive the partition they were built under. */
@@ -69,6 +71,7 @@ export function bootMemoryPartitions(deps: MemoryPartitionBootDeps): MemoryParti
   const partitions = createMemoryPartitions({
     source: { identity: memoryIdentitySource(deps), settle: deps.settleIdentity },
     ledger: deps.ledger,
+    firstAccount: deps.firstAccount,
     legacyOwnerHint: deps.legacyOwnerHint,
     audit: deps.audit
   })

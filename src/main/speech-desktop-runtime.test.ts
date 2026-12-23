@@ -86,6 +86,7 @@ function makeHarness(
       screenRecording: 'granted' | 'denied' | 'unknown' | 'not-required'
     }
     platform?: NodeJS.Platform | string
+    audioSourceLocked?: boolean
   } = {}
 ) {
   const grants = new SpeechCaptureGrantRegistry()
@@ -124,6 +125,9 @@ function makeHarness(
     enabled: () => true,
     readNativePermissions: nativeReader,
     readVerifiedPolicy: policyReader,
+    ...(overrides.audioSourceLocked === undefined
+      ? {}
+      : { audioSourceLocked: () => overrides.audioSourceLocked as boolean }),
     now: () => NOW
   })
   return { current, grants, handlers, ipcMain, stateReader, policyReader, nativeReader, runtime }
@@ -258,6 +262,18 @@ describe('speech desktop runtime authority composition', () => {
     const denied = makeHarness({ native: { microphone: 'denied', screenRecording: 'unknown' } })
     expect(denied.runtime.readAuthority(invokeEvent, startRequest()).captureAllowed).toBe(false)
     expect(denied.runtime.readAuthority(invokeEvent, startRequest()).policyReady).toBe(true)
+  })
+
+  it('admits the microphone for one meeting over a saved "them only", unless the company fixed that choice', () => {
+    const allowed = (locked: boolean | undefined, requested: Array<'microphone' | 'system'>) =>
+      makeHarness({ state: { settings: settings('system') }, audioSourceLocked: locked }).runtime.readAuthority(
+        invokeEvent,
+        startRequest(requested, ['microphone'])
+      ).captureAllowed
+    expect(allowed(false, ['microphone'])).toBe(true)
+    expect(allowed(false, ['microphone', 'system'])).toBe(false)
+    expect(allowed(true, ['microphone'])).toBe(false)
+    expect(allowed(undefined, ['microphone'])).toBe(false)
   })
 
   it('requires current accepted WebContents/frame ownership and an active Listen for admission', () => {

@@ -28,8 +28,8 @@ const dana = PersonEntitySchema.parse({
     { text: 'Already done', by: 'them', date: '2026-11-10', meeting: 'kickoff.md', status: 'kept' }
   ],
   stance_trail: [
-    { meeting: 'kickoff.md', kind: 'objection', statement: 'Worried about rollout speed' },
-    { meeting: 'secret.md', kind: 'objection', statement: 'Board doubts the budget' }
+    { meeting: 'kickoff.md', kind: 'objection', statement: 'Worried about rollout speed', said: true },
+    { meeting: 'secret.md', kind: 'objection', statement: 'Board doubts the budget', said: true }
   ]
 })
 const renewal = DealEntitySchema.parse({
@@ -79,6 +79,40 @@ describe('brain brief port', () => {
       'Board doubts the budget',
       'Price is too high'
     ])
+  })
+
+  it('never calls the meeting under way the last meeting, and does not list the user', async () => {
+    const invite = (subject: string, date: string, endMs: number) =>
+      ({
+        subject,
+        date,
+        endMs,
+        orgs: ['acme'],
+        attendees: [
+          { name: 'Alex Martin', email: 'alex.martin@fabrikam.example' },
+          { name: 'Tom Baker', email: 'tom@acme.example' }
+        ]
+      }) as never
+    const port = createBrainBriefPort(
+      io({
+        self: () => ({ names: ['Alex'] }),
+        agendaHistory: () => [invite('Acme today', '2026-12-01', Date.now() + 3_600_000)]
+      })
+    )
+    const read = await port.read(QUERY)
+    expect(read.kind).toBe('ready')
+    if (read.kind !== 'ready') return
+    expect(read.input.lastMeeting?.text).toBe('Acme board talk')
+    expect(read.input.people.map((p) => p.name)).toEqual(['Dana Reyes'])
+
+    const past = await createBrainBriefPort(
+      io({
+        self: () => ({ names: ['Alex'] }),
+        agendaHistory: () => [invite('Acme pricing', '2026-12-01', Date.now() - 3_600_000)]
+      })
+    ).read(QUERY)
+    expect(past.kind === 'ready' ? past.input.people.map((p) => p.name) : []).toEqual(['Dana Reyes', 'Tom Baker'])
+    expect(past.kind === 'ready' ? past.input.people[1]?.role : '').toBe('tom@acme.example · last invited 2026-12-01')
   })
 
   it('matches on an attendee organisation when the title does not name the company', async () => {
@@ -351,5 +385,33 @@ describe('brain brief port', () => {
       expect(await createBrainBriefPort(deps).read(QUERY)).toEqual({ kind: 'unavailable' })
       expect(deps.recallStatus).not.toHaveBeenCalled()
     })
+  })
+})
+
+describe('a promise of someone whose company was never said', () => {
+  const sam = PersonEntitySchema.parse({
+    id: 'sam',
+    name: 'Sam Field',
+    meetings: [KICKOFF],
+    commitments: [
+      { text: 'Book the workshop room', by: 'Sam Field', date: '2026-11-10', meeting: 'kickoff.md', status: 'open' },
+      { text: 'Call the other client', by: 'Sam Field', date: '2026-11-09', meeting: 'other.md', status: 'open' }
+    ]
+  })
+
+  it('stays in the brief of the account meeting it was made in, marked', async () => {
+    const unplaced = vi.fn(async () => [sam])
+    const read = await createBrainBriefPort(io({ unplaced })).read(QUERY)
+    expect(read.kind).toBe('ready')
+    if (read.kind !== 'ready') return
+    const others = read.input.commitments.filter((c) => c.by === 'other').map((c) => c.fact.text)
+    expect(others).toEqual(['Sam Field (company not stated): Book the workshop room'])
+  })
+
+  it('stays out when that meeting is confidential', async () => {
+    const read = await createBrainBriefPort(
+      io({ unplaced: async () => [sam], confidential: async () => new Set(['kickoff.md']) })
+    ).read(QUERY)
+    expect(JSON.stringify(read)).not.toContain('Book the workshop room')
   })
 })

@@ -1,11 +1,13 @@
 import { memo, useEffect, useMemo, useState } from 'react'
 import { SameCompany } from '../components/SameCompany'
-import { motion, AnimatePresence } from 'framer-motion'
 import { Link, useSearchParams } from 'react-router-dom'
 import type { DashboardData, MeetingRef } from '../types/data'
 import type { CallInsight } from '../lib/opportunity/types'
 import { freshnessColor, freshnessLabel } from '../lib/format'
+import { AccountsOrPeople, EntityList } from '../components/EntityList'
 import { slug } from '../lib/slug'
+import { shortDate } from '../lib/dates'
+import { repeats, Source } from '../components/Source'
 import { Timeline } from '../components/Timeline'
 import { AcceptSuggestion } from '../components/AcceptSuggestion'
 import { EmptyState } from '../components/EmptyState'
@@ -135,7 +137,7 @@ export const AccountsView = memo(function AccountsView({ data }: Props) {
         title="Accounts"
         standfirst="Every mapped account: relationships, deals, and why you win or lose."
         headline="No accounts mapped yet."
-        body="Accounts appear here as Métis extracts them from your meetings. Once a meeting names a company, it shows up with the people mapped to it, the deals in flight, and the quoted lines behind every win and loss."
+        body="Accounts appear here as Métis extracts them from your meetings. Once a meeting names a company, it shows up with its people, the deals in flight, and the quoted lines behind every win and loss."
       />
     )
   }
@@ -148,51 +150,36 @@ export const AccountsView = memo(function AccountsView({ data }: Props) {
     <div className="mx-auto max-w-7xl px-6 py-8">
       <h1 className="text-2xl font-semibold text-white/95">Accounts</h1>
       <SameCompany data={data} />
-      <p className="mt-1 text-sm text-white/50">Every mapped account: relationships, deals, and why you win or lose.</p>
-
-      <div className="mt-6 flex flex-wrap gap-2">
-        {data.accounts.map((a) => {
-          const n = nodeById.get(`account:${a.slug}`)
-          return (
-            <button
-              key={a.slug}
-              onClick={() => selectAccount(a.slug)}
-              className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
-                a.slug === account.slug
-                  ? 'border-mantu bg-mantu text-white'
-                  : 'border-white/10 bg-white/5 text-white/60 hover:border-mantu/40'
-              }`}
-            >
-              <span
-                className="mr-1.5 inline-block h-2 w-2 rounded-full align-middle"
-                style={{ background: freshnessColor(n?.freshness) }}
-                title={n?.freshness ? `${freshnessLabel(n.freshness)} · ${n.days_quiet}d quiet` : undefined}
-              />
-              {n?.unmapped && (
-                <span
-                  className="mr-1.5 inline-flex h-3.5 w-3.5 flex-shrink-0 items-center justify-center rounded-full align-middle text-[8px] font-bold text-black/80"
-                  style={{ background: 'var(--color-band-negative)' }}
-                  title="Unexplored: no people mapped at this account"
-                >
-                  !
-                </span>
-              )}
-              {a.name}
-            </button>
-          )
-        })}
-      </div>
-
-      <AnimatePresence mode="wait">
-        <motion.div
-          key={account.slug}
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -8 }}
-          transition={{ duration: 0.25 }}
-          className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-3"
-        >
-          <div className="lg:col-span-1 space-y-4">
+      <div className="mt-4 grid grid-cols-1 items-start gap-5 lg:grid-cols-[17rem_minmax(0,1fr)]">
+        <EntityList
+          label="accounts"
+          selected={account.slug}
+          onSelect={selectAccount}
+          header={<AccountsOrPeople
+            active="accounts"
+            link={(to, label, current) => (
+              <Link
+                key={to}
+                to={to}
+                aria-current={current ? 'page' : undefined}
+                className={`rounded-md px-3 py-1 text-xs font-semibold ${current ? 'bg-mantu text-white' : 'bg-white/5 text-white/80 hover:bg-white/10'}`}
+              >
+                {label}
+              </Link>
+            )}
+          />}
+          items={data.accounts.map((a) => {
+            const n = nodeById.get(`account:${a.slug}`)
+            return {
+              id: a.slug,
+              name: a.name,
+              meta: [a.sector, shortDate(n?.last_touch) && `last met ${shortDate(n?.last_touch)}`].filter(Boolean).join(' · '),
+              reason: n?.unmapped ? 'No people known yet' : undefined
+            }
+          })}
+        />
+        <div key={account.slug} className="grid min-w-0 grid-cols-1 gap-5 xl:grid-cols-3">
+          <div className="space-y-4">
             <div className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-5">
               <h2 className="text-lg font-semibold text-white/90">{account.name}</h2>
               <dl className="mt-3 space-y-2 text-sm">
@@ -212,11 +199,11 @@ export const AccountsView = memo(function AccountsView({ data }: Props) {
                 />
                 <Row label="Strategic account" value={account.strategic ? 'Yes' : 'No'} />
                 <Row label="Deals" value={String(dealsHere.length)} />
-                <Row label="People mapped" value={String(peopleHere.length)} />
+                <Row label="People" value={String(peopleHere.length)} />
                 {node?.freshness && (
                   <Row
-                    label="Last touched"
-                    value={node.days_quiet === 0 ? 'today' : `${node.days_quiet}d ago`}
+                    label="Last met"
+                    value={shortDate(node.last_touch) || 'Unknown'}
                     dot={freshnessColor(node.freshness)}
                     title={freshnessLabel(node.freshness)}
                   />
@@ -228,12 +215,12 @@ export const AccountsView = memo(function AccountsView({ data }: Props) {
               <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-white/60">
                 Meeting history
               </h3>
-              <Timeline meetings={account.meetings ?? EMPTY_MEETINGS} emptyText="No meetings mapped to this account yet." />
+              <Timeline meetings={account.meetings ?? EMPTY_MEETINGS} emptyText="No meetings with this account yet." />
             </div>
 
             <div className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-5">
               <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-white/60">
-                Mapped people
+                People
               </h3>
               <div className="space-y-2">
                 {peopleHere.map((p) => {
@@ -241,15 +228,15 @@ export const AccountsView = memo(function AccountsView({ data }: Props) {
                     <Link
                       key={p.slug}
                       to={`/people?person=${encodeURIComponent(p.slug)}`}
-                      className="flex items-center justify-between rounded-lg border border-white/5 bg-black/20 px-3 py-2 text-xs transition-colors hover:border-mantu/40 hover:bg-white/5"
+                      className="flex items-center justify-between gap-3 rounded-lg border border-white/5 bg-black/20 px-3 py-2 text-xs transition-colors hover:border-mantu/40 hover:bg-white/5"
                     >
                       <span className="text-white/80">{p.name}</span>
-                      {p.role && <span className="truncate text-white/40">{p.role}</span>}
+                      {p.role && <span className="text-right text-white/60">{p.role}</span>}
                     </Link>
                   )
                 })}
                 {peopleHere.length === 0 && (
-                  <div className="text-xs text-white/30">No people mapped at this account yet.</div>
+                  <div className="text-xs text-white/60">No people mapped at this account yet.</div>
                 )}
               </div>
             </div>
@@ -261,20 +248,20 @@ export const AccountsView = memo(function AccountsView({ data }: Props) {
                   <Link
                     key={d.bid_id || `${d.display_name}-${i}`}
                     to={`/deals?bid=${d.bid_id}`}
-                    className="flex items-center justify-between rounded-lg border border-white/5 bg-black/20 px-3 py-2 text-xs transition-colors hover:border-mantu/40 hover:bg-white/5"
+                    className="flex items-center justify-between gap-3 rounded-lg border border-white/5 bg-black/20 px-3 py-2 text-xs transition-colors hover:border-mantu/40 hover:bg-white/5"
                   >
                     <span className="text-white/80">{d.display_name}</span>
-                    <span className="text-white/40">{d.stage}</span>
+                    <span className="text-white/60">{d.stage}</span>
                   </Link>
                 ))}
                 {dealsHere.length === 0 && (
-                  <div className="text-xs text-white/30">No deals tracked for this account yet.</div>
+                  <div className="text-xs text-white/60">No deals tracked for this account yet.</div>
                 )}
               </div>
             </div>
           </div>
 
-          <div className="lg:col-span-2 space-y-6">
+          <div className="space-y-6 xl:col-span-2">
             <DeliveryHealthPanel
               accountSlug={account.slug}
               accountName={account.name}
@@ -287,13 +274,13 @@ export const AccountsView = memo(function AccountsView({ data }: Props) {
                 Positive signals heard ({account.win_reasons.length})
               </h3>
               {account.win_reasons.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-white/15 p-6 text-center text-xs text-white/30">
+                <p className="text-xs text-white/60">
                   No positive signals heard on calls for this account yet.
-                </div>
+                </p>
               ) : (
                 <div className="space-y-3">
                   {account.win_reasons.map((r, i) => (
-                    <ReasonCard key={i} statement={r.statement} quote={r.quote} meeting={r.meeting} tone="win" delay={i * 0.05} />
+                    <ReasonCard key={i} statement={r.statement} quote={r.quote} meeting={r.meeting} tone="win" />
                   ))}
                 </div>
               )}
@@ -304,20 +291,20 @@ export const AccountsView = memo(function AccountsView({ data }: Props) {
                 Objections heard ({account.loss_reasons.length})
               </h3>
               {account.loss_reasons.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-white/15 p-6 text-center text-xs text-white/30">
+                <p className="text-xs text-white/60">
                   No objections heard on calls for this account yet.
-                </div>
+                </p>
               ) : (
                 <div className="space-y-3">
                   {account.loss_reasons.map((r, i) => (
-                    <ReasonCard key={i} statement={r.statement} quote={r.quote} meeting={r.meeting} tone="loss" delay={i * 0.05} />
+                    <ReasonCard key={i} statement={r.statement} quote={r.quote} meeting={r.meeting} tone="loss" />
                   ))}
                 </div>
               )}
             </div>
           </div>
-        </motion.div>
-      </AnimatePresence>
+        </div>
+      </div>
     </div>
   )
 })
@@ -328,6 +315,7 @@ function Row({
   dot,
   title,
   extra,
+  quote,
 }: {
   label: string
   value: string
@@ -335,15 +323,22 @@ function Row({
   title?: string
   // Rendered after the value — the dashboard's Accept-suggestion affordance, when a caller has one.
   extra?: React.ReactNode
+  /** The words behind an unconfirmed value: read them before pressing Accept. */
+  quote?: string
 }) {
   return (
-    <div className="flex items-center justify-between border-b border-white/5 pb-1.5">
-      <dt className="text-white/40">{label}</dt>
-      <dd className="flex items-center gap-1.5 font-medium text-white/85" title={title}>
-        {dot && <span className="h-2 w-2 rounded-full" style={{ background: dot }} />}
-        {value}
-        {extra}
-      </dd>
+    <div className="border-b border-white/5 pb-1.5">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <dt className="text-white/60">{label}</dt>
+        <dd className="ml-auto flex min-w-0 items-center gap-1.5 text-right font-medium text-white/85 [overflow-wrap:anywhere]" title={title}>
+          {dot && <span className="h-2 w-2 flex-shrink-0 rounded-full" style={{ background: dot }} />}
+          {value}
+        </dd>
+      </div>
+      {quote !== undefined && (
+        <p className="mt-1 text-xs text-white/80 [overflow-wrap:anywhere]">{quote ? <q className="italic">{quote}</q> : 'No exact words kept'}</p>
+      )}
+      {extra && <div className="mt-1 flex justify-end">{extra}</div>}
     </div>
   )
 }
@@ -353,24 +348,17 @@ const ReasonCard = memo(function ReasonCard({
   quote,
   meeting,
   tone,
-  delay,
 }: {
   statement: string
   quote: string
   meeting: string
   tone: 'win' | 'loss'
-  delay: number
 }) {
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ delay }}
-      className="rounded-lg border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-4"
-    >
+    <div className="rounded-lg border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-4">
       <div className="flex items-center gap-2">
         <span
-          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+          className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
             tone === 'win' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'
           }`}
         >
@@ -378,10 +366,12 @@ const ReasonCard = memo(function ReasonCard({
         </span>
       </div>
       <p className="mt-2 break-words text-sm text-white/85 [overflow-wrap:anywhere]">{statement}</p>
-      <div className="mt-2 rounded-md bg-black/20 p-2 text-xs text-white/50">
-        <div className="mb-1 font-mono text-[10px] text-mantu-light/80">{meeting}</div>
-        {quote && <div className="break-words italic [overflow-wrap:anywhere]">&ldquo;{quote}&rdquo;</div>}
+      <div className="mt-2 rounded-md bg-black/20 p-2 text-xs text-white/60">
+        <Source file={meeting} quote={quote} said={statement} className="mb-1" />
+        {!repeats(quote, statement) && (
+          <div className="break-words italic [overflow-wrap:anywhere]">{quote ? <q>{quote}</q> : 'No exact words kept'}</div>
+        )}
       </div>
-    </motion.div>
+    </div>
   )
 })

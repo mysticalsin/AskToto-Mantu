@@ -412,8 +412,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
       ref={setRoot}
       {...(minimized ? {} : windowDrag)}
       // Auto-hide (MQA-274): enter reveals the bar from the peek strip, leave arms the grace collapse (reducer).
-      // Suppress immediate hover-expand while parked on the interactive top-center Liquid-Morph Pill so the user
-      // can calmly click the satellite record circle without the full bar snapping open.
+      // No hover-expand while parked on the top-center Pill, so its record circle can be clicked calmly.
       onMouseEnter={interactiveTopIslandPill ? undefined : onOverlayPointerEnter}
       onMouseLeave={onOverlayPointerLeave}
       data-morphing={isMorphing ? '' : undefined}
@@ -467,10 +466,12 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
           onDismissOpenMeetingError={() => setOpenMeetingError(null)}
           operatorGateNotice={operatorGateNotice}
           onDismissOperatorGate={() => setOperatorGateNotice(null)}
-          onListenRightsReady={() =>
+          micOnlyBarred={rightsStart.micBarred}
+          onListenRightsReady={(micOnly) =>
             rightsStart.runPending(
               { listen: toggleListen, 'new-meeting': newMeeting, resume: resumePastMeeting },
-              listen.listening
+              listen.listening,
+              micOnly
             )
           }
           {...consentListenProps(listen, showListeningChrome)}
@@ -555,8 +556,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
               overlayIdle && !rightEdgePresentation
                 ? overlayHideParkedClassName(overlaySpring, overlaySurfaceRevealed, overlayRestsHidden(overlayLayout))
                 : '',
-              // The drawer's own position is absolute. Keep this animation host full-height too so
-              // percentage heights resolve to the 360×560 native sidecar rather than its empty flow box.
+              // Full height, so the absolute drawer's percentages resolve to the 360×560 sidecar.
               rightEdgeDockVisible ? 'h-full' : ''
             ].join(' ')}
             onAnimationEnd={(e) => {

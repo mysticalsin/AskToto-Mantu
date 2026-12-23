@@ -123,7 +123,12 @@ export function SpeechPackSection({
   const displayedState = displayedPackState(state, selectedReadiness?.state)
   const diskLine = row ? packDiskLine(row) : null
   const downloadsOff = currentSnapshot
-    ? downloadsTurnedOffNote(currentSnapshot.featureEnabled, canReviewPlan, active)
+    ? downloadsTurnedOffNote(
+        currentSnapshot.featureEnabled,
+        canReviewPlan,
+        active,
+        selectedReadiness?.state === 'ready'
+      )
     : null
   const run = async (action: Extract<Action, 'pause' | 'cancel'>): Promise<void> => {
     if (!row) return
@@ -317,7 +322,7 @@ export function SpeechPackSection({
             <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">Files and model test passed.</p>
           )}
           <div className="flex flex-wrap gap-2">
-            {!active && state !== 'ready' && canReviewPlan && (
+            {!active && state !== 'ready' && displayedState !== 'Ready' && canReviewPlan && (
               <button
                 type="button"
                 disabled={busy || !currentSnapshot.featureEnabled}

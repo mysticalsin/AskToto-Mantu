@@ -53,6 +53,17 @@ export function hasCohereSherpaBoot(): boolean {
   )
 }
 
+/** An empty preview window asks main to load the model and decodes nothing. */
+async function warmCohereSherpa(language: string, isOpen: () => boolean): Promise<void> {
+  const load = getCohereBridge()?.cohereSherpaFeed?.(new Float32Array(0), 'you', undefined, true, language)
+  let poll: ReturnType<typeof setInterval> | undefined
+  const closed = new Promise<void>((resolve) => {
+    poll = setInterval(() => !isOpen() && resolve(), TIER_POLL_MS)
+  })
+  await Promise.race([Promise.resolve(load).catch(() => undefined), closed])
+  clearInterval(poll)
+}
+
 export async function bootCohereSherpaSession(opts: {
   language: string
   isOpen: () => boolean
@@ -124,6 +135,10 @@ export async function bootCohereSherpaSession(opts: {
     opts.onFail(cohere?.error ?? 'Cohere Transcribe 2 is not ready.')
     return
   }
+  // Load it into memory now, as for Whisper: the status stays "loading" and the words spoken are queued.
+  opts.onLoading(null)
+  await warmCohereSherpa(opts.language, opts.isOpen)
+  if (!opts.isOpen()) return
   opts.setReadyNow(true)
   opts.onReady(recognizerStatusFor('cohere', null, opts.language, null))
   opts.pump()

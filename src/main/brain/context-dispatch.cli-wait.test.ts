@@ -78,9 +78,11 @@ describe('contextWaitCapMs', () => {
     expect(contextWaitCapMs('cli', 'answer')).toBe(CAP)
   })
 
-  it('leaves every other provider kind and ask mode uncapped', () => {
-    expect(contextWaitCapMs('openai', 'answer')).toBeUndefined()
-    expect(contextWaitCapMs('anthropic', 'answer')).toBeUndefined()
+  // The read is slowest on the first ask after a launch or a changed meeting. An API answer is not slow by nature,
+  // so it waits longer for its meeting notes than a CLI answer, but never without end.
+  it('gives a typed answer on an API provider 10 seconds, and leaves vision uncapped', () => {
+    expect(contextWaitCapMs('openai', 'answer')).toBe(10_000)
+    expect(contextWaitCapMs('anthropic', 'answer')).toBe(10_000)
     expect(contextWaitCapMs('cli', 'vision')).toBeUndefined()
   })
 

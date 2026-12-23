@@ -5,6 +5,7 @@ import {
   EMAIL_RECAP_PROMPT,
   buildNoDecisionPrompt
 } from '@shared/prompts'
+import { stripCitations } from '@shared/recap-owner-evidence'
 import { buildExplainPrompt } from '@shared/quick-actions'
 import { askContext, TRANSCRIPT_SLOT, type AskContextRequest } from '@shared/session-context-request'
 import type { AskRequest } from './ask-types'
@@ -109,7 +110,7 @@ export const emailRecapAsk = (title: string | undefined, recapText: string, wins
       EMAIL_RECAP_PROMPT +
       '\n\nWrite the email in the SAME LANGUAGE as the summary below; do not translate it.' +
       (title ? `\n\nMeeting title: ${title}` : '') +
-      `\n\nMeeting summary:\n${recapText}` +
+      `\n\nMeeting summary:\n${stripCitations(recapText)}` +
       winsBlock
   })
 
@@ -126,6 +127,11 @@ export const CAPTURE_DISPLAY_MISMATCH_NOTICE =
 // capture-failure copy above — the degrade is announced, never silent.
 export const SCREEN_CONTEXT_LOST_NOTICE =
   'Métis couldn’t see your screen for this answer. Answering from context only. Ask again to re-capture.'
+/** Asking again cannot help while the permission is off; this wording brings up the settings button. */
+export const screenMissedNotice = (screenRecording: string): string =>
+  screenRecording === 'granted'
+    ? SCREEN_CONTEXT_LOST_NOTICE
+    : 'Screen Recording permission is off for Métis, so this answer did not use your screen.'
 // Defensive read of an optional main-process signal: `displayMismatch` isn't declared on CaptureResult yet
 // (shared/ipc.ts), so this is typed as an optional field on a minimal shape rather than asserted directly —
 // reads as `undefined`/falsy with zero changes needed here once main starts sending it.

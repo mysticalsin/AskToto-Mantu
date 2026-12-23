@@ -3,6 +3,8 @@
  * meeting is scored from, and the way back from a folded position to the saved text. No disk access.
  */
 
+import { plainSnippet } from './history-snippet'
+
 // Only the Latin combining marks: stripping every \p{M} would also remove the vowel signs of other scripts.
 const LATIN_MARKS = /[\u0300-\u036f]/g
 // Ligatures are typed as two letters. The punctuation keeps folded text in one byte per character in V8.
@@ -83,10 +85,7 @@ export function snippetOf(body: string, terms: readonly string[]): string {
   const anchor = terms.find((t) => folded.includes(t))
   const at = anchor === undefined ? 0 : originalOffset(body, folded.indexOf(anchor))
   const start = Math.max(0, at - 60)
-  return body
-    .slice(start, start + 200)
-    .replace(/\s+/g, ' ')
-    .trim()
+  return plainSnippet(body.slice(start, start + 200))
 }
 
 /** Longest stretch of History work between two turns of the main thread's event loop. */

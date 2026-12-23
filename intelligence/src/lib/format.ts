@@ -55,9 +55,9 @@ export const categoryLabel: Record<Category, string> = {
 }
 
 export const groundingLabel: Record<Grounding, string> = {
-  verified: 'Verified',
-  assumed: 'Assumed',
-  unknown: 'Unknown',
+  verified: 'Stated',
+  assumed: 'Inferred',
+  unknown: 'Unclear',
 }
 
 export const groundingColor: Record<Grounding, string> = {

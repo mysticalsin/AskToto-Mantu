@@ -8,6 +8,7 @@ import {
   GROUNDING_RAIL,
   effectiveModePrompt,
   recapPromptFor,
+  OWNER_EVIDENCE_RULE,
   retargetForTypedAsk
 } from '@shared/prompts'
 import { chosenRecapTemplate } from './features/meetings/recap-templates'
@@ -170,7 +171,8 @@ export function buildSystemParts(
   const template = req.mode === 'recap' || req.recapMode ? chosenRecapTemplate() : null
   if (template && (req.mode === 'recap' || req.mode === 'summary')) {
     const brief = req.mode === 'summary' ? '\nKeep every section brief: this runs on a small on-device model.' : ''
-    const cachedPrefix = lead + prefix + templateRecapPrompt(template.sections) + brief + ctx + lang
+    const cite = req.mode === 'recap' ? OWNER_EVIDENCE_RULE : ''
+    const cachedPrefix = lead + prefix + templateRecapPrompt(template.sections) + cite + brief + ctx + lang
     return { cachedPrefix, volatile: '', mode: layoutMode }
   }
 
@@ -178,7 +180,8 @@ export function buildSystemParts(
     return { cachedPrefix: lead + prefix + summaryPromptFor(layoutMode) + ctx + lang, volatile: '', mode: layoutMode }
   }
   if (req.mode === 'recap') {
-    return { cachedPrefix: lead + prefix + recapPromptFor(layoutMode) + ctx + lang, volatile: '', mode: layoutMode }
+    const cachedPrefix = lead + prefix + recapPromptFor(layoutMode) + OWNER_EVIDENCE_RULE + ctx + lang
+    return { cachedPrefix, volatile: '', mode: layoutMode }
   }
 
   // Fact-check (mode:'answer', kind:'factcheck') has a strict "Respond in EXACTLY this format … VERDICT: …"

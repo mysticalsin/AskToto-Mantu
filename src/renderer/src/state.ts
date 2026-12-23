@@ -23,7 +23,7 @@ import { lexicalDuplicateScore, SuggestionCardController } from './lib/duplicate
 import { buildAskStart } from './lib/ask-start'
 import { createTextBatcher } from './lib/stream-batch'
 import { getActiveMode } from './lib/active-mode'
-import { screenFlagsFromMeta, type AnswerState, type AskRequest } from './lib/ask-types'
+import { savedFlagsFromMeta, screenFlagsFromMeta, type AnswerState, type AskRequest } from './lib/ask-types'
 import { notifyCoachPartition, subscribeCoachPartition } from './lib/coach-partition'
 import { shouldPushAutoResize } from './lib/auto-resize-guard'
 export { shouldPushAutoResize }
@@ -386,8 +386,7 @@ export function useAsk(): {
               provider: m.provider,
               tier: m.tier,
               instant: m.instant,
-              cached: m.cached,
-              savedTokens: m.savedTokens,
+              ...savedFlagsFromMeta(m),
               deeper: m.deeper,
               // Screen grounding is MAIN's verdict (MQA-180): run() only knows the intent it sent. Absent = no verdict.
               ...(screenFlagsFromMeta(m.usedScreen, lastReqRef.current) ?? {})

@@ -23,7 +23,7 @@ export function ForgetPerson({
   /** The caller reports its own refresh failures and must not reject: erase() swallows a rejection. */
   onDone: () => Promise<void>
   onError: (msg: string | null) => void
-}): JSX.Element {
+}): JSX.Element | null {
   const [stage, setStage] = useState<Stage>('idle')
   const [summary, setSummary] = useState('')
 
@@ -44,11 +44,15 @@ export function ForgetPerson({
       return
     }
     const items = r.found ? r.counts.items + r.counts.entities : 0
+    const unread = r.found ? (r.counts.unverifiable ?? 0) : 0
+    const left = unread
+      ? ` ${unread} saved ${unread === 1 ? 'copy' : 'copies'} could not be read and may still mention them.`
+      : ''
     setSummary(
       !r.found
         ? 'Nothing to forget: this person is already gone.'
         : r.complete
-          ? `Forgotten. ${items} ${items === 1 ? 'item' : 'items'} removed from the brain.`
+          ? `Forgotten. ${items} ${items === 1 ? 'item' : 'items'} removed from the brain.${left}`
           : 'Part of the erasure could not finish. Nothing else was lost; try again.'
     )
     const partial = r.found && !r.complete
@@ -60,6 +64,7 @@ export function ForgetPerson({
     }
   }
 
+  if (id === 'you') return null // the user's own list of promises is not a contact
   if (stage === 'done')
     return (
       <p role="status" className="text-[12px] text-[color:var(--color-ink-3)]">

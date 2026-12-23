@@ -47,10 +47,13 @@ export function useStableSpeakerChoices(
 /** Other real names already on this transcript. One click renames the voice. */
 export function SpeakerNameChoices({
   labels,
-  current
+  current,
+  onChoose
 }: {
   labels: readonly string[]
   current: string
+  /** A saved meeting renames in its file; without this the click renames the live voice. */
+  onChoose?: (name: string) => void
 }): JSX.Element | null {
   const choices = speakerChoices(labels, current)
   if (choices.length === 0) return null
@@ -63,7 +66,8 @@ export function SpeakerNameChoices({
           className="focus-ring text-[11px] font-semibold"
           aria-label={`Name this voice ${choice}`}
           onClick={() => {
-            requestSpeakerCorrection(current, choice)
+            if (onChoose) onChoose(choice)
+            else requestSpeakerCorrection(current, choice)
           }}
         >
           {choice}

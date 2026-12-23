@@ -7,7 +7,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { cpus, freemem, totalmem } from 'node:os'
-import { dirname } from 'node:path'
 import { applyAsrNoiseFront } from '../shared/asr-noise-front'
 import { applyTermCorrector, compileTermCorrector, type TermCorrector } from '../shared/asr-term-corrector'
 import { isFaintAudioHallucination } from '../shared/faint-transcript-filter'
@@ -25,7 +24,6 @@ import {
   type WhisperSherpaModelFiles
 } from './parakeet-decode-config'
 import { parakeetDecodeConfig } from './parakeet-hotwords'
-import { createSileroVadGate, probeSileroVadModelPath, type SileroVadGate } from './silero-vad-gate'
 import { computeSherpaEmbeddingInProcess, warmupSherpaEmbeddingInProcess } from './speaker-embed-sherpa'
 
 const SAMPLE_RATE = 16_000
@@ -121,13 +119,8 @@ export interface ParakeetHostPort {
   start?(): void
 }
 
-const VAD_REPROBE_INTERVAL_MS = 30_000
-
 interface HostDependencies {
   loadSherpa?: () => any
-  vadGate?: SileroVadGate
-  probeVadModelPath?: (extraDirs?: readonly string[]) => Promise<string | null>
-  now?: () => number
   logError?: (...args: unknown[]) => void
 }
 
@@ -156,43 +149,16 @@ function validFiles(value: unknown): value is ModelFiles {
 export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDependencies = {}): void {
   const loadSherpa = dependencies.loadSherpa ?? defaultLoadSherpa
   const logError = dependencies.logError ?? console.error
-  const probeVadModelPath =
-    dependencies.probeVadModelPath ??
-    ((extraDirs?: readonly string[]) => probeSileroVadModelPath(undefined, undefined, extraDirs))
-  const now = dependencies.now ?? Date.now
   let sherpa: any | undefined
   let recognizer: any | null = null
   let recognizerKey: string | null = null
   let recognizerLanguage: string | null = null
   let correctorKey = ''
   let corrector: TermCorrector | null = null
-  let vadGate: SileroVadGate | null = dependencies.vadGate ?? null
-  let vadGateModelPath: string | null = dependencies.vadGate ? '<injected>' : null
-  let lastVadProbeAt = 0
-  let lastVadProbeDir: string | null = null
   const dictationQueue: unknown[] = []
   const liveQueue: unknown[] = []
   let pumping = false
   let chain: Promise<void> = Promise.resolve()
-
-  async function getVadGate(files: ModelFiles): Promise<SileroVadGate> {
-    if (vadGate && vadGateModelPath !== null) return vadGate
-    const encoderDir = dirname(files.encoder)
-    const currentNow = now()
-    if (vadGate && encoderDir === lastVadProbeDir && currentNow - lastVadProbeAt < VAD_REPROBE_INTERVAL_MS) {
-      return vadGate
-    }
-    lastVadProbeAt = currentNow
-    lastVadProbeDir = encoderDir
-    const modelPath = await probeVadModelPath([encoderDir])
-    vadGateModelPath = modelPath
-    vadGate = createSileroVadGate({
-      modelPath,
-      loadSherpa: addon,
-      log: (message) => logError('[parakeet-asr-host]', message)
-    })
-    return vadGate
-  }
 
   function getTermCorrector(vocabulary: readonly string[]): TermCorrector {
     const key = vocabulary.join('\u0000')
@@ -351,15 +317,6 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
       for (const sample of samples) {
         if (!Number.isFinite(sample)) throw new Error('Parakeet PCM samples must be finite.')
       }
-      const gate = await getVadGate(request.files)
-      const priority = (request as { priority?: unknown }).priority
-      const vadResult = gate.analyze(samples, { priority: typeof priority === 'string' ? priority : undefined })
-      if (!vadResult.hasSpeech) {
-        port.postMessage({ type: 'result', id: request.id, text: '' })
-        return
-      }
-      const activeSamples = vadResult.samples
-      // Always decode speech and bypassed windows (dictation and short windows never drop here).
       const rec = getRecognizer(request.files, decodingMethod, request.language)
       const decode = async (input: Float32Array): Promise<string> => {
         const stream = rec.createStream()
@@ -367,20 +324,20 @@ export function attachParakeetHost(port: ParakeetHostPort, dependencies: HostDep
         await rec.decodeAsync(stream)
         return String(rec.getResult(stream)?.text ?? '').trim()
       }
-      const level = rmsOf(activeSamples)
+      const level = rmsOf(samples)
       // Gate before the tail pad. A pad of zeros would look like a quiet bed and skip a loud one.
       // A quiet bed returns the same buffer, so clean windows stay byte-identical into the decoder.
-      const prepared = applyAsrNoiseFront(activeSamples)
+      const prepared = applyAsrNoiseFront(samples)
       const withTail = new Float32Array(prepared.length + TAIL_PAD_SAMPLES)
       withTail.set(prepared)
       let text = await decode(withTail)
-      if (text === '' && level >= AUDIBLE_RMS && activeSamples.length >= RETRY_MIN_SAMPLES) {
+      if (text === '' && level >= AUDIBLE_RMS && samples.length >= RETRY_MIN_SAMPLES) {
         // Audible but empty: the decoder can lose the last word at a hard edge. One padded retry, never a loop.
         const padded = new Float32Array(prepared.length + RETRY_PAD_SAMPLES)
         padded.set(prepared)
         text = await decode(padded)
       }
-      if (text === '' && level >= AUDIBLE_RMS && activeSamples.length >= HEAD_TRIM_MIN_SAMPLES) {
+      if (text === '' && level >= AUDIBLE_RMS && samples.length >= HEAD_TRIM_MIN_SAMPLES) {
         for (const seconds of HEAD_TRIMS_SEC) {
           const trimmed = prepared.subarray(Math.round(SAMPLE_RATE * seconds))
           const padded = new Float32Array(trimmed.length + TAIL_PAD_SAMPLES)

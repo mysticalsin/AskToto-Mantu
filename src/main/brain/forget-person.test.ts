@@ -3,18 +3,30 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { Settings } from '@shared/ipc'
-import { MeetingExtractionSchema, type MeetingExtraction, type MeetingRef } from '@shared/brain'
+import { MeetingExtractionSchema, PersonEntitySchema, type MeetingExtraction, type MeetingRef } from '@shared/brain'
 
 const audit = vi.hoisted(() => vi.fn())
 vi.mock('./../logger', async (orig) => ({ ...(await orig<typeof import('../logger')>()), auditLog: audit }))
 vi.mock('electron')
-const wiki = vi.hoisted(() => ({ fail: false }))
+const wiki = vi.hoisted(() => ({ fail: false, refuse: false }))
+const copies = vi.hoisted(() => ({ unreadable: 0 }))
+vi.mock('./retract-copies', async (orig) => {
+  const real = await orig<typeof import('./retract-copies')>()
+  return {
+    ...real,
+    scrubCopies: async (...args: Parameters<typeof real.scrubCopies>) => {
+      const out = await real.scrubCopies(...args)
+      return { ...out, unverifiable: out.unverifiable + copies.unreadable }
+    }
+  }
+})
 vi.mock('./publish', async (orig) => {
   const real = await orig<typeof import('./publish')>()
   return {
     ...real,
     removeFromWiki: (...args: Parameters<typeof real.removeFromWiki>) => {
       if (wiki.fail) throw new Error('synthetic wiki failure')
+      if (wiki.refuse) return Promise.resolve(false)
       return real.removeFromWiki(...args)
     }
   }
@@ -39,7 +51,8 @@ import {
   readPerson,
   slugify,
   writeIndex,
-  writeMeetingExtraction
+  writeMeetingExtraction,
+  writePerson
 } from './store'
 import { forgetPerson, personIdHash, scrubExtractionOf } from './forget-person'
 import { makeMatcher } from './forget-scrub'
@@ -269,6 +282,8 @@ function filesContaining(...needles: string[]): string[] {
 
 beforeEach(async () => {
   audit.mockClear()
+  wiki.refuse = false
+  copies.unreadable = 0
   wiki.fail = false
   useStorageForTests()
   folder = mkdtempSync(join(tmpdir(), 'synthetic-forget-'))
@@ -298,6 +313,20 @@ describe('forgetPerson', () => {
     expect(second.ok && second.found && second.complete).toBe(true)
     expect(readPerson(s, 'quentin-vale')).toBeNull()
     expect(filesContaining('quentin', 'vale')).toEqual([])
+  })
+
+  it('does not count a page it could not remove as removed', async () => {
+    // Publishing off: every page step is then a removal, so each one is refused. A rewritten page would be a real one.
+    s.publishBrainPages = false
+    wiki.refuse = true
+    const r = await forgetPerson(s, 'quentin-vale')
+    expect(r).toMatchObject({ complete: false, counts: { wiki_pages: 0 } })
+  })
+
+  it('reports how many saved copies it could not read', async () => {
+    copies.unreadable = 2
+    const r = await forgetPerson(s, 'quentin-vale')
+    expect(r).toMatchObject({ complete: true, counts: { unverifiable: 2 } })
   })
 
   it('leaves no trace of the person in any store, while everyone else survives', async () => {
@@ -525,5 +554,16 @@ describe('no resurrection after the erasure', () => {
     expect(out.call_metrics).toBeUndefined()
     const pair = solo.replace('**[10:00:40] You:**', '**[10:00:30] Them (Dana Roe):** Dana here.\n**[10:00:40] You:**')
     expect(retainExtraction(s, fresh, pair, pair).call_metrics).toBeDefined()
+  })
+})
+
+describe("the user's own ledger", () => {
+  it("cannot be forgotten: 'you' is a word every record holds", async () => {
+    await writePerson(s, 'you', PersonEntitySchema.parse({ id: 'you', name: 'You' }))
+    const before = filesContaining('you').length
+    const result = await forgetPerson(s, 'you')
+    expect(result.ok).toBe(false)
+    expect(readPerson(s, 'you')).not.toBeNull()
+    expect(filesContaining('you').length).toBe(before)
   })
 })

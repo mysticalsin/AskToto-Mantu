@@ -4,7 +4,7 @@ import { CALL_TYPE_SUBTYPES, callTypeChoices, callTypeText, canonicalCallTypeLab
 describe('call type catalog', () => {
   it('writes the label with its source', () => {
     expect(callTypeText({ category: 'sales', subtype: 'negotiation', source: 'calendar' })).toBe(
-      'Sales · Negotiation (from the calendar)'
+      'Sales · Negotiation (from the title or invite)'
     )
     expect(callTypeText({ category: 'recruiting', source: 'user' })).toBe('Recruiting (set by you)')
     expect(callTypeText({ category: 'delivery', subtype: 'status', source: 'model' })).toBe(

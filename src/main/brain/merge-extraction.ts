@@ -31,6 +31,7 @@ import {
   cloneEntity,
   listEntities
 } from './store'
+import { isUser, namesPerson, speakerLines, spokenBy } from './who-said'
 import { readCorrectionsJournal, resolveEntitySlug } from './corrections'
 import { resolveAccountSlug, sameCompany } from './company-name'
 import { groundedQuote, verifyBandEvidence, verifyDealAmount, verifyDealCloseDate } from './extraction-normalization'
@@ -299,6 +300,18 @@ export async function mergeExtraction(
   // takes all of them, and whatever neither claimed is routed to the user's own ledger below.
   const routedCommitments = new Set<string>()
 
+  // Who spoke is read from the transcript's labels. The user is not one of their own contacts.
+  const lines = speakerLines(preparedText ?? '')
+  const userName = s.profile?.name ?? ''
+  x = {
+    ...x,
+    people: x.people.filter((p) => !isUser(p.name, userName, lines)),
+    // A promise under the user's own name is theirs: never "Alex still owes you" to Alex.
+    commitments: x.commitments.map((c) => (isUser(c.by, userName, lines) ? { ...c, by: 'you' } : c))
+  }
+  const everyone = x.people.map((p) => p.name)
+  const quoted = x.signals.map((sig) => ({ sig, by: spokenBy(sig.quote, lines) })).filter((q) => q.by)
+
   for (const p of x.people) {
     if (!p.name.trim()) continue
     const pslug = resolveEntitySlug(aliasMap, 'person', p.name)
@@ -318,7 +331,8 @@ export async function mergeExtraction(
     // same as the deal fields), with the full history in org_provenance.superseded — this is what makes
     // lintBrain's multi-account detection below possible at all; the old "first-write-wins, never
     // overwrite" rule meant a person's account froze at whichever meeting mentioned them first.
-    const named = p.org || x.account?.name || null
+    // Only what the meeting says: whose meeting it was is not who someone works for.
+    const named = p.org || null
     // A spelling variant of the organisation already on file is not a move to another one.
     const held = person.org_provenance?.value
     const org = named && held && sameCompany(named, held) ? held : named
@@ -339,13 +353,13 @@ export async function mergeExtraction(
       person.role = mirrorProvenant<string | null>(person.role_provenance, null)
     }
     pushUnique(person.meetings, ref, (m) => m.file)
-    for (const sig of x.signals) {
-      if (sig.quote)
-        pushUnique(
-          person.stance_trail,
-          { meeting: ref.file, kind: sig.kind, statement: sig.statement },
-          (t) => t.meeting + t.statement
-        )
+    // A namesake of the user spoke on the other side: this entry is a real contact.
+    if (userName && isUser(p.name, userName)) person.namesake = true
+    for (const { sig, by } of quoted) {
+      if (!namesPerson(by, p.name, everyone) && resolveEntitySlug(aliasMap, 'person', by) !== pslug) continue
+      const row = person.stance_trail.find((t) => t.meeting === ref.file && t.statement === sig.statement)
+      if (row) row.said = true
+      else person.stance_trail.push({ meeting: ref.file, kind: sig.kind, statement: sig.statement, said: true })
     }
     // Commitments spoken BY this person (matched by name) join their personal ledger — over time this
     // yields a kept-promise read per counterpart, a signal no transcript-only tool can compute.
@@ -363,8 +377,8 @@ export async function mergeExtraction(
     }
     addNode(`person:${pslug}`, 'person', p.name)
     addEdge(`person:${pslug}`, meetingId, 'attends', p.confidence)
-    if (accountSlug) {
-      addEdge(`person:${pslug}`, `account:${accountSlug}`, 'works-at', p.org ? 'EXTRACTED' : 'INFERRED')
+    if (accountSlug && p.org && sameCompany(p.org, x.account!.name)) {
+      addEdge(`person:${pslug}`, `account:${accountSlug}`, 'works-at', 'EXTRACTED')
       const acc = cloneEntity(readAccount(s, accountSlug))
       if (acc) {
         pushUnique(acc.people, p.name, (n) => n)

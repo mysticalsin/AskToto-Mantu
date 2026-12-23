@@ -265,9 +265,8 @@ describe('an older ACL verdict: served at once, refreshed in the background', ()
     expect(calls.sync).toBe(2)
   })
 
-  // Two, not one: the first failure gets one synchronous retry, because an untrusted verdict switches the
-  // company restrictions off and a passing hiccup must not do that for a whole refresh period.
-  it('pays two synchronous probes in ten minutes of steady reads when the probe always fails', async () => {
+  // A repeat that held the window for another 8 s bought nothing a longer look off the main thread does not.
+  it('pays one synchronous probe in ten minutes of steady reads when the probe always fails', async () => {
     resetAclMemoForTests()
     calls.sync = 0
     calls.hold = false
@@ -278,25 +277,47 @@ describe('an older ACL verdict: served at once, refreshed in the background', ()
       expect(read()).toBe(false)
       await settleAclRefreshForTests()
     }
-    expect(calls.sync).toBe(2)
-    expect(calls.async).toHaveLength(9) // one background attempt per refresh period
+    expect(calls.sync).toBe(1)
+    // One longer look right after the failure, then one per refresh period.
+    expect(calls.async).toHaveLength(11)
   })
 
-  it('retries a failed first probe after 5 s, so a direct reader gets trust back then', () => {
+  it('after one failed probe the repeat runs off the main thread, and its answer gives trust back', async () => {
     resetAclMemoForTests()
     calls.sync = 0
     calls.syncReply = ''
     expect(read()).toBe(false)
-    calls.syncReply = admin
-    at(4_999)
-    expect(read()).toBe(false)
-    expect(calls.sync).toBe(1)
-    at(5_000)
+    expect(calls.async).toHaveLength(1)
+    expect(calls.async[0].options.timeout).toBeGreaterThanOrEqual(20_000)
+    at(6_000)
+    expect(read()).toBe(false) // no second synchronous probe while that one runs
+    calls.reply = { stdout: admin }
+    await release()
     expect(read()).toBe(true)
-    expect(calls.sync).toBe(2)
+    expect(calls.sync).toBe(1)
   })
 
-  it('gives trust back through the content cache when its 60 s snapshot expires, not a period later', () => {
+  it('says in the log that the policy is not applied yet, and again once it is', async () => {
+    resetAclMemoForTests()
+    calls.syncReply = ''
+    expect(read()).toBe(false)
+    expect(calls.warnings).toEqual([expect.stringContaining('not applied yet')])
+    calls.reply = { stdout: admin }
+    await release()
+    expect(calls.warnings).toEqual([expect.stringContaining('not applied yet'), expect.stringContaining('applied now')])
+  })
+
+  it('names a user-writable file as the reason when the background answer refuses it', async () => {
+    resetAclMemoForTests()
+    calls.syncReply = ''
+    expect(read()).toBe(false)
+    calls.reply = { stdout: userWritable }
+    await release()
+    expect(read()).toBe(false)
+    expect(calls.warnings[1]).toContain('not admin-owned')
+  })
+
+  it('gives trust back through the content cache when its 60 s snapshot expires, not a period later', async () => {
     resetAclMemoForTests()
     calls.sync = 0
     calls.syncReply = ''
@@ -308,12 +329,13 @@ describe('an older ACL verdict: served at once, refreshed in the background', ()
       readTrusted: () => readTrustedAdminManaged(file)
     })
     expect(cache.read()).toBeNull()
-    calls.syncReply = admin
+    calls.reply = { stdout: admin }
+    await release()
     at(59_999)
     expect(cache.read()).toBeNull()
     at(60_000)
     expect(cache.read()).toBe('{}')
-    expect(calls.sync).toBe(2)
+    expect(calls.sync).toBe(1)
   })
 
   it('counts the age of a synchronous verdict from the start of its probe', () => {

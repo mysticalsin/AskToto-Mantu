@@ -10,6 +10,8 @@ vi.mock('../../store', () => ({
 }))
 
 import { useStorageForTests } from '../../infra/storage/meetings-storage'
+import { configureMemoryPartitions } from '../../memory-partition/memory-access'
+import type { MemoryPartitions } from '../../memory-partition/memory-partitions'
 import { askHistoryVerified, type SavedAsk } from './ask-document'
 import { installAskHistorySource, migrateAsksIfInstalled } from './install'
 import {
@@ -17,6 +19,7 @@ import {
   attachmentsForAsk,
   bindAskAttachmentLedger,
   clearNotedAttachments,
+  forgetAskAttachments,
   hasPendingAskAttachments,
   noteAskAttachments,
   resetAskAttachments
@@ -132,5 +135,48 @@ describe('ask attachment names after a relaunch', () => {
     await pending
     const ledger = JSON.parse(readFileSync(join(dirs.meetings, 'conversations', 'ask-attachment-names.json'), 'utf8'))
     expect(ledger.dock).toEqual([{ name: 'notes, final.txt', bytes: 4 }])
+  })
+})
+
+describe('ask attachment names of two accounts on one computer', () => {
+  const second = 'b'.repeat(24)
+  const open = (partitionId: string): void =>
+    configureMemoryPartitions({
+      access: () => ({ status: 'ok', partitionId, relRoot: '.brain', legacy: partitionId === 'legacy' })
+    } as unknown as MemoryPartitions)
+
+  beforeEach(() => {
+    dirs.meetings = mkdtempSync(join(tmpdir(), 'metis-ask-two-'))
+    bindAskAttachmentLedger(dirs.meetings)
+    resetAskAttachments()
+  })
+
+  afterEach(() => {
+    configureMemoryPartitions(null)
+    bindAskAttachmentLedger(null)
+    rmSync(dirs.meetings, { recursive: true, force: true })
+  })
+
+  it('never puts one account waiting name on an ask of the other, and keeps both', async () => {
+    open('legacy')
+    await noteAskAttachments('dock', [{ name: 'first.txt', bytes: 1 }])
+    open(second)
+    expect(attachmentsForAsk(id, true)).toEqual([])
+    await noteAskAttachments('dock', [{ name: 'second.txt', bytes: 2 }])
+    expect(attachmentsForAsk(id, true).map((item) => item.name)).toEqual(['second.txt'])
+    open('legacy')
+    expect(attachmentsForAsk(id, true).map((item) => item.name)).toEqual(['first.txt'])
+  })
+
+  it('forgets the open account waiting names once its files are erased, so a later note cannot rewrite them', async () => {
+    open('legacy')
+    await noteAskAttachments('dock', [{ name: 'first.txt', bytes: 1 }])
+    open(second)
+    await noteAskAttachments('dock', [{ name: 'erased.txt', bytes: 2 }])
+    forgetAskAttachments()
+    await noteAskAttachments('dock', [{ name: 'after.txt', bytes: 3 }])
+    expect(attachmentsForAsk(id, true).map((item) => item.name)).toEqual(['after.txt'])
+    open('legacy')
+    expect(attachmentsForAsk(id, true).map((item) => item.name)).toEqual(['first.txt'])
   })
 })

@@ -22,6 +22,7 @@ import type {
 } from '../types/data'
 import { buildGoingCold } from './goingCold.ts'
 import { slug } from './slug.ts'
+import { localDay } from '../../../src/shared/brain-decision-labels'
 import { adaptCalls } from './opportunity/adapt.ts'
 import { categorize, groundingOf, toInsights } from './coachingInsights.ts'
 import { evidenceForMeetings, meetingSignal } from './meetingContent.ts'
@@ -59,10 +60,11 @@ interface BrainProvenance { state?: string; value?: unknown; suppressed?: boolea
 interface BrainAmountField {
   value: { value: number; currency: string }
   quote?: string
+  source_file?: string
   state?: string
   suppressed?: boolean
 }
-interface BrainCloseDateField { value: string; quote?: string; state?: string; suppressed?: boolean }
+interface BrainCloseDateField { value: string; quote?: string; source_file?: string; state?: string; suppressed?: boolean }
 
 /** Mirrors isDismissedSuggestion (src/shared/provenance-dismiss.ts): this bundle does not import @shared. An
  *  `extracted` value the host marked suppressed is neither a pending suggestion nor shown. */
@@ -132,6 +134,7 @@ interface BrainAccount {
 }
 interface BrainPerson {
   id?: string
+  own?: boolean // the user's own entry from an earlier version: promises only, not a person they met
   aliases?: string[]
   name: string
   role: string | null
@@ -289,6 +292,8 @@ declare global {
         decision: 'accept' | 'dismiss'
         expectedValue?: unknown
       }) => Promise<{ ok: boolean; error?: string }>
+      /** Open the meeting a line comes from in Métis, at those words when given. */
+      openSource?: (file: string, passage?: string) => Promise<{ ok: boolean; error?: string }>
       companyMerge?: (fromId: string, intoId: string) => Promise<{ ok: boolean; error?: string; seq?: number }>
       companyKeepApart?: (fromId: string, intoId: string) => Promise<{ ok: boolean; error?: string }>
       companyUndo?: (seq: number) => Promise<{ ok: boolean; error?: string }>
@@ -324,6 +329,12 @@ function toCommitment(c: BrainCommitment): Commitment {
 }
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/
+
+/** The local day of a meeting: due dates count from it, so a UTC day would be one off in the evening. */
+function meetingDay(value: string | undefined): string {
+  const text = value ?? ''
+  return text.length > 10 && Number.isFinite(Date.parse(text)) ? localDay(new Date(text)) : text.slice(0, 10)
+}
 const DAY_MS = 86_400_000
 
 /** Whole days from one YYYY-MM-DD to another (UTC arithmetic, so DST never shifts it). */
@@ -396,7 +407,8 @@ function toDeal(
       const m = meetingsByFile.get(ref.file)
       if (!m) return null
       return {
-        date: (m.date || ref.date || '').slice(0, 10),
+        file: ref.file,
+        date: meetingDay(m.date || ref.date),
         label: m.title24 || ref.title,
         grade: m.sentiment,
         note: (m.topics ?? []).slice(0, 3).join(' · '),
@@ -407,7 +419,7 @@ function toDeal(
     .sort((a, b) => a.date.localeCompare(b.date))
 
   const meetingDays = dealMeetings
-    .map((ref) => (ref.date || '').slice(0, 10))
+    .map((ref) => meetingDay(ref.date))
     .filter((day) => ISO_DAY.test(day))
     .sort()
   // The sidecar is keyed by the entity's stable id (the file slug); an older read without ids falls back to
@@ -430,8 +442,14 @@ function toDeal(
     outcome: d.outcome,
     win_likelihood_band: likelihood.band, // null stays "ungraded": never fabricate a band
     win_likelihood_band_pending: likelihood.pending,
+    win_likelihood_band_pending_evidence: likelihood.pending ? (d.band_evidence ?? '') : '',
     amount,
     amount_pending: amountPending,
+    amount_meeting: d.amount?.source_file,
+    close_date_meeting: d.close_date?.source_file,
+    close_date_quote: d.close_date?.quote,
+    stage_meeting: d.stage_provenance?.source_file,
+    band_meeting: d.win_likelihood_band_provenance?.source_file,
     close_date,
     close_date_pending: closeDatePending,
     stage: d.stage || 'Stage unknown',
@@ -719,7 +737,7 @@ export function brainToDashboard(b: BrainRead): DashboardData {
         slug: slug(m.source_file),
         file: m.source_file,
         title24: m.title24,
-        date: (m.date || '').slice(0, 10),
+        date: meetingDay(m.date),
         account: m.account?.name ?? null,
         sentiment: m.sentiment,
         topics: m.topics ?? []
@@ -737,7 +755,8 @@ export function brainToDashboard(b: BrainRead): DashboardData {
 
   const status: StatusCounts = {
     meetings: indexedMeetings.length,
-    people: rawPeople.length,
+    // 'you' is the user's own promise ledger, not a person they met.
+    people: rawPeople.filter((p) => p.id !== 'you' && !p.own).length,
     accounts: rawAccounts.length,
     deals: rawDeals.length,
     nodes: rawNodes.length,

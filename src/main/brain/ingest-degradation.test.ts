@@ -149,6 +149,8 @@ describe('brain ingest — provider-degradation paths', () => {
     }
     setSettings({
       meetingsFolder,
+      // A picked model keeps today's route: these cases are about failover and retry, not about which model reads first.
+      providerModels: { anthropic: 'claude-sonnet-4-6' },
       cliConnected: {},
       localLlm: {
         enabled: true,

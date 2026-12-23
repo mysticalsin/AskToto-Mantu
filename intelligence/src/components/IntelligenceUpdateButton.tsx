@@ -5,6 +5,7 @@ import {
   intelligenceUpdateViewState,
   type IntelligenceUpdateViewState
 } from '../lib/intelligence-update'
+import { shortDate } from '../lib/dates'
 import type { BrainStatusSnapshot } from '../lib/status-refresh'
 
 // MQA-290: return ReactElement. Totos-Mac tsc -b has no global JSX namespace.
@@ -46,8 +47,8 @@ export function IntelligenceUpdateButton({
         const s = st.lastSummary
         setOkfNotice(
           s
-            ? `OKF ${st.lastRunDate} · ${s.meetings} mtgs · ${s.connections} links`
-            : `OKF cleaned ${st.lastRunDate}`
+            ? `Tidied ${shortDate(st.lastRunDate)} · ${s.meetings} meetings · ${s.connections} links`
+            : `Tidied ${shortDate(st.lastRunDate)}`
         )
       })
       .catch(() => undefined)
@@ -88,10 +89,10 @@ export function IntelligenceUpdateButton({
         const r = res.receipt
         if (r) {
           setOkfNotice(
-            `OKF ${r.date} · ${r.meetings} mtgs · ${r.connections} links · ${r.filesPruned} pruned (${r.durationMs}ms)`
+            `Tidied ${shortDate(r.date)} · ${r.meetings} meetings · ${r.connections} links · ${r.filesPruned} files removed`
           )
         } else {
-          setOkfNotice('OKF Second Brain up to date')
+          setOkfNotice('Nothing to tidy')
         }
         await refreshStatus().catch(() => null)
       })
@@ -109,7 +110,7 @@ export function IntelligenceUpdateButton({
             onClick={onForceOrganize}
             disabled={okfBusy || view.busy}
             aria-busy={okfBusy || undefined}
-            title="Clean and organize the Second Brain folder now"
+            title="Tidy the meeting notes now"
             className="rounded-md border border-white/15 bg-white/10 px-2.5 py-1.5 text-xs font-medium text-white/90 hover:bg-white/15 disabled:opacity-50"
           >
             {okfBusy ? 'Organizing…' : 'Clean & Organize Now'}
@@ -128,17 +129,17 @@ export function IntelligenceUpdateButton({
         </button>
       </div>
       {(view.error || okfError) && (
-        <div className="text-right text-[11px] text-rose-300" role="alert">
+        <div className="text-right text-xs text-rose-300" role="alert">
           <div>{view.error || okfError}</div>
           {/encrypted with a key this device doesn't have/i.test(view.error || '') && (
-            <div className="mt-0.5 text-[10px] text-white/70">
+            <div className="mt-0.5 text-xs text-white/70">
               Open Mantu Intelligence in the Métis bar and select Preserve &amp; Rebuild Index to rebuild safely from your saved meetings.
             </div>
           )}
         </div>
       )}
       {!view.error && !okfError && okfNotice && (
-        <div className="text-right text-[10px] text-white/55" data-intelligence-okf-status="">
+        <div className="text-right text-xs text-white/60" data-intelligence-okf-status="">
           {okfNotice}
         </div>
       )}

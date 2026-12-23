@@ -18,7 +18,6 @@ import { createSurfaceExit, createViewSetter, type ViewRequestListener } from '.
 import { openedMeetingStillWanted } from './lib/past-meeting'
 import { IDLE_SESSION, meetingSessionNext } from './lib/meeting-session'
 import { QUIT_DRAIN_CAP_MS, askBeforeDroppingSpeech, drainWithCap } from './lib/quit-flush'
-import { storedMeetingDurationMs } from '@shared/meeting-length'
 import { signInWallRequired } from '@shared/sso-onboarding'
 import {
   OwnedOperationGate,
@@ -29,6 +28,7 @@ import {
   retireRecapWriteKeys
 } from './lib/recap-write-coordinator'
 import { resolveReviewRecap } from './lib/review-recap'
+import { savedLengthMs } from './lib/meeting-clock'
 import { coldCallSummarySelected } from './lib/mode-summary-gate'
 import { classifiedLiveMode, savedRecapMode } from './lib/modes-used'
 
@@ -36,6 +36,7 @@ import { classifiedLiveMode, savedRecapMode } from './lib/modes-used'
 const rendererSources = (
   [
     ['./App', ts.ScriptKind.TSX],
+    ['./lib/save-failure', ts.ScriptKind.TS],
     ['./features/answer/useAskController', ts.ScriptKind.TS],
     ['./features/answer/useQuickActions', ts.ScriptKind.TS],
     ['./features/answer/AnswerContainer', ts.ScriptKind.TSX],
@@ -129,8 +130,6 @@ function namedExpression(source: ts.SourceFile, name: string): string {
 const compiledScripts = new Map<string, vm.Script>()
 
 function evaluate<T>(expression: string, context: vm.Context): T {
-  // New meeting and Resume start through the rights preflight (lib/listen-preflight.test.ts covers it); here the rights
-  // are on, so the start runs at once, which is what these lifecycle tests drive.
   context.startUnlessRightsOff ??= (_source: unknown, _notify: unknown, start: () => void) => start()
   if (!context.rightsStart) {
     const remembered = { current: null as RightsEntry | null }
@@ -138,6 +137,9 @@ function evaluate<T>(expression: string, context: vm.Context): T {
       rememberRights(remembered, entry, (m) => (context.setOperatorGateNotice as (m: string) => void)(m))
     context.rightsStart = {
       refuseTo: notifyFor,
+      sourceFor: (saved: unknown) => saved ?? 'both',
+      forMeeting: (saved: unknown) => saved,
+      spend: (source: unknown) => source,
       start: (entry: RightsEntry, source: unknown, run: () => void) =>
         (context.startUnlessRightsOff as (...a: unknown[]) => void)(source, notifyFor(entry), run),
       runPending: (handlers: Record<RightsEntry, () => void>, listening: boolean) =>
@@ -453,7 +455,8 @@ function lifecycleHost(save: (payload: SaveMeeting) => Promise<{ path: string }>
         return 10_000
       }
     },
-    storedMeetingDurationMs,
+    savedLengthMs,
+    meetingPauseRef: ref(null),
     MAX_SAVE_RETRIES: 0,
     TITLE_BUDGET: 50,
     IPC_INVOKE_WRAPPER: /^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/,
@@ -463,6 +466,7 @@ function lifecycleHost(save: (payload: SaveMeeting) => Promise<{ path: string }>
     meetingRunMode: () => context.mode,
     modesUsedFor: () => ['meeting'],
     savedPath: null,
+    saveError: null,
     saveAttempts: 0,
     ask: {
       answer: partial,
@@ -1184,6 +1188,8 @@ function reviewRecapHost() {
   const onResume = vi.fn()
   const onOpenPastMeeting = vi.fn()
   const onRecapSaved = vi.fn()
+  // A written summary makes the screen read the file again, so an earlier read cannot put old owners back.
+  const savedLinesChanged = { notify: vi.fn() }
 
   const render = (options: { savedPath?: string; recapText?: string } = {}) => {
     const savedPath = options.savedPath ?? 'a.md'
@@ -1200,6 +1206,7 @@ function reviewRecapHost() {
       recap: { text: 'Saved recap.' },
       onUpdateRecap: updateRecap,
       onRecapSaved,
+      savedLinesChanged,
       setEditingRecap,
       setRecapDraft,
       setRecapSaving,
@@ -1238,6 +1245,7 @@ function reviewRecapHost() {
     onResume,
     onOpenPastMeeting,
     onRecapSaved,
+    savedLinesChanged,
     render,
     async cleanup() {
       navigationChoice.resolve('cancel')
@@ -1364,6 +1372,8 @@ describe('actual Review recap edit callbacks', () => {
       expect(host.state.editingRecap).toBe(true)
       expect(host.state.recapDraft).toBe('Retry me')
       expect(host.state.recapEditError).toContain(reject ? 'offline' : 'refused')
+      expect(host.onRecapSaved).not.toHaveBeenCalled()
+      expect(host.savedLinesChanged.notify).not.toHaveBeenCalled()
 
       retry = host.render().saveRecap()
       expect(host.updateRecap).toHaveBeenNthCalledWith(2, 'a.md', 'Retry me')
@@ -1387,6 +1397,8 @@ describe('actual Review recap edit callbacks', () => {
       await expect(save).resolves.toBe(true)
       expect(host.state.editingRecap).toBe(false)
       expect(host.state.editedRecap).toEqual({ base: 'Saved recap.', text: 'Unchanged' })
+      expect(host.state.recapEditError).toBeNull()
+      expect(host.savedLinesChanged.notify).toHaveBeenCalledTimes(1)
     } finally {
       await host.cleanup()
       await Promise.allSettled([save].filter((pending): pending is Promise<boolean> => pending !== undefined))
@@ -1664,6 +1676,7 @@ describe('actual App generated-write to Review manual-edit wiring', () => {
       setEditedRecap: vi.fn(),
       setEditingRecap: vi.fn(),
       onRecapSaved: vi.fn(),
+      savedLinesChanged: { notify: vi.fn() },
       window: {
         toto: {
           recallUpdateRecap: vi.fn(() => {
@@ -1689,6 +1702,7 @@ describe('actual App generated-write to Review manual-edit wiring', () => {
     ])
     expect(storedText).toBe('Human annotation.')
     expect(editor.onRecapSaved).toHaveBeenCalledExactlyOnceWith('Human annotation.')
+    expect(editor.savedLinesChanged.notify).toHaveBeenCalledTimes(1)
     expect(context.setPastMeeting).not.toHaveBeenCalled()
     expect(editor.window.toto.recallUpdateRecap).not.toHaveBeenCalled()
     expect(target).toBeNull()

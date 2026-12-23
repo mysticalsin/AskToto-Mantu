@@ -4,6 +4,7 @@ import type { RecallStatus } from './contracts/memory-partition'
 import { CallTypeSchema, RetentionSkipReasonSchema } from './call-type'
 import { lenientRecruiting } from './brain-recruiting'
 import { CallMetricsSchema, OpportunityBlockSchema } from './brain-opportunity'
+import { stanceTrailSchema } from './brain-stance'
 import type { DealDecision } from './brain-decision'
 
 export { BRAIN_EXTRACTION_PROMPT } from './brain-extraction-prompt'
@@ -500,12 +501,11 @@ export const PersonEntitySchema = z.object({
   role: z.string().nullable().default(null),
   account: z.string().nullable().default(null),
   role_provenance: provenantFieldSchema(z.string()).optional(),
-  // Provenance for `account` above — named "org" in the MI-1 plan (the person's organizational
-  // affiliation), kept as `org_provenance` so its meaning is clear without renaming the plain field.
   org_provenance: provenantFieldSchema(z.string()).optional(),
   meetings: z.array(MeetingRefSchema).default([]),
   quotes: z.array(z.object({ quote: z.string(), meeting: z.string() })).default([]),
-  stance_trail: z.array(z.object({ meeting: z.string(), kind: z.string(), statement: z.string() })).default([]),
+  stance_trail: stanceTrailSchema,
+  namesake: z.boolean().optional(), // shares the user's name, but spoke on the other side of a call
   commitments: z.array(LedgerCommitmentSchema).default([])
 })
 export type PersonEntity = z.infer<typeof PersonEntitySchema>

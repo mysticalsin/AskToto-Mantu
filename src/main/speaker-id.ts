@@ -57,9 +57,9 @@ import {
   ensureSegmentationModel,
   resolveSegmentationModelPath
 } from './speaker-segmentation-ensure'
-import { registerVoiceprintCache } from './speaker-id-cache'
+import { registerVoiceprintCache, voiceprintMark } from './speaker-id-cache'
 import { SPEAKER_SAMPLE_RATE, type SpeakerEmbeddingOwner } from './speaker-embedding-protocol'
-import { refineDiarizationWithVBx, type VBxClusteringOptions, type VBxRefinedResult } from './speaker-vbx'
+import { refineDiarizationWithVBxInTurns, type VBxClusteringOptions, type VBxRefinedResult } from './speaker-vbx'
 import { isReservedSpeakerName } from '@shared/speaker-names'
 import { isAnonymousSpeakerName } from '@shared/speaker-screen-names'
 import { createSpeakerClusterer, cosineSimilarity, meanEmbedding, type SpeakerClusterer } from './speaker-cluster'
@@ -69,9 +69,8 @@ import {
   keyedRosterSession,
   labelVoiceCluster,
   LIVE_ROSTER_SESSION,
-  remapRosterBindings,
-  teamsRosterCandidates
-} from './features/speaker-attribution/roster-session'
+  remapRosterBindings
+} from './features/speaker-attribution/roster-bindings'
 import { noteLiveCluster, resetScreenSpeakers, screenSpeakerName } from './features/speaker-from-screen'
 import {
   mergeRosterWithActiveAttendees,
@@ -267,7 +266,7 @@ export interface SpeakerId {
 
 export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
   const now = deps.now ?? (() => Date.now())
-  const storePath = deps.storePath ?? (() => join(app.getPath('userData'), 'voiceprints.json'))
+  const storePath = deps.storePath ?? (() => join(app.getPath('userData'), `voiceprints${voiceprintMark()}.json`))
   const canSaveVoiceprints = deps.canSaveVoiceprints ?? (() => false)
   const legacyClusterer = deps.clusterer ?? createSpeakerClusterer({ stickMargin: 0.08 })
   const createExtractor = deps.createExtractor ?? buildSherpaExtractor
@@ -300,7 +299,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
   let policyEpoch = 0
 
   const seal = deps.seal ?? { encrypt: encryptSecret, decrypt: decryptSecret }
-  const sealedPath = (): string => join(dirname(storePath()), 'voiceprints.bin')
+  const sealedPath = (): string => join(dirname(storePath()), `voiceprints${voiceprintMark()}.bin`)
 
   const parseProfiles = (text: string): VoiceProfile[] => {
     const parsed = JSON.parse(text) as { profiles?: VoiceProfile[] }
@@ -542,7 +541,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     pushCapped(buf, embedding)
     const stable = assigned.label
     const live = isLiveRosterSessionId(session.id)
-    if (live) noteLiveCluster(stable, t, mergeRosterWithActiveAttendees(teamsRosterCandidates()))
+    if (live) noteLiveCluster(stable, t, mergeRosterWithActiveAttendees([]))
     const screen = live ? screenSpeakerName(stable) : null
     const rosterDisplay = labelVoiceCluster(session.id, stable)
     const realScreen = screen && !isAnonymousSpeakerName(screen) ? screen : null
@@ -642,9 +641,8 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
 
   return {
     /**
-     * Neural PyAnnote 3.0 segmentation + overlap-masked CAM++ embeddings + SpeakerKit VBx clustering.
-     * Runs inside the isolated native utility process on both macOS and Windows; fails closed (null)
-     * when speaker ID is disabled or models are unavailable.
+     * PyAnnote segmentation and CAM++ embeddings in the isolated native utility process, then VBx clustering here
+     * in steps (macOS and Windows). Fails closed (null) when speaker ID is disabled or models are unavailable.
      */
     diarizeAudio: async (
       samples: Float32Array,
@@ -657,7 +655,8 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
       try {
         const raw = await runDiarize(samples, owner)
         if (!raw || epoch !== policyEpoch) return null
-        const refined = refineDiarizationWithVBx(raw, opts?.vbx)
+        const refined = await refineDiarizationWithVBxInTurns(raw, opts?.vbx)
+        if (epoch !== policyEpoch) return null // switched off while it clustered
         // Filter any speaker cluster whose centroid matches the operator's own voiceprint (echo bleed).
         const session = opts?.sessionKey ? (sessions.get(opts.sessionKey) ?? legacySession) : legacySession
         const opCentroid = operatorCentroid(session)

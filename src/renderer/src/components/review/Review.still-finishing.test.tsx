@@ -65,7 +65,7 @@ describe('Review with no transcript lines', () => {
   })
 
   it('keeps the plain empty text for an informational note, a model that heard nothing and a past meeting', () => {
-    publish('The selected speech model is not ready yet, so Listen is using on-device speech.')
+    publish('The selected speech model was not ready at Start, so this meeting uses on-device speech.')
     expect(render(false)).toContain('Nothing was transcribed')
     publish('The speech model could not load.')
     expect(render(false, true)).not.toContain('could not load')

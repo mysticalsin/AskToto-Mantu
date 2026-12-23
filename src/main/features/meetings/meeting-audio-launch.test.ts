@@ -301,7 +301,8 @@ describe('launch resumes crashed meeting audio before the sweep', () => {
     expect(h.written).toEqual([])
     expect(saves).toBe(0)
     expect(readdirSync(elsewhere)).toEqual([])
-    expect(folders()).toEqual([])
+    // Kept for its owner until it expires.
+    expect(folders()).toEqual([String(STARTED)])
     for (const name of readdirSync(dir)) {
       const path = join(dir, name)
       if (name === 'elsewhere' || !lstatSync(path).isFile()) continue

@@ -13,6 +13,8 @@
  */
 import { getMeetingSpeechReadLimitBytes, publicMeetingTextAsync } from './features/meetings/meeting-speech'
 import { join } from 'node:path'
+import { isOpenAccountName } from './memory-partition/item-owner'
+import { resolveMemoryAccess } from './memory-partition/memory-access'
 import { resolveMeetingsFolder, decodeSavedMeetingAsync, isEncryptedBytes } from './transcripts'
 import { classifyAll, storageAt } from './infra/storage/meetings-storage'
 import { mapWithConcurrency } from './infra/concurrency'
@@ -70,13 +72,19 @@ export function projectSavedMeetingText(text: string): Promise<string> {
 export async function meetingFiles(folder: string, signal?: AbortSignal): Promise<string[]> {
   const listing = await storageAt(folder).list('', { signal })
   if (listing.status !== 'ok') return []
-  return listing.names.filter((name) => name.endsWith('.md') && name !== 'README.md' && name !== 'index.md')
+  // The one place saved meetings are listed: History, search, recap backlog, export, retention and erase start here.
+  await resolveMemoryAccess()
+  return listing.names.filter(
+    (name) => name.endsWith('.md') && name !== 'README.md' && name !== 'index.md' && isOpenAccountName(name)
+  )
 }
+
+export const currentMeetingsFolder = (): string => resolveMeetingsFolder(getSettings())
 
 /** File names in the meetings folder. Does not migrate asks, read bodies, or run the speech projector.
  *  A failure to resolve the folder throws, so a chat open is refused instead of looking like an empty history. */
 export async function listMeetingFileNames(): Promise<string[]> {
-  return meetingFiles(resolveMeetingsFolder(getSettings()))
+  return meetingFiles(currentMeetingsFolder())
 }
 
 /** File names plus the classified mode. Does not migrate asks and does not run the speech projector.

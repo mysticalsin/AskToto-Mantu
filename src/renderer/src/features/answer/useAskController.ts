@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, startTransition, type Dispatch, type SetStateAction } from 'react'
+import { typedScreenUse } from '@shared/general-answer-cache'
 import { type AuthStatus, type ChatTurn, type ConversationMode, type PublicSettings } from '@shared/ipc'
 import type { InterventionSnapshot } from '@shared/intervention-contract'
 import type { RendererView } from '@shared/renderer-view'
@@ -19,6 +20,7 @@ import { captureGate, noticeIfBlocked } from '../../lib/action-outcome'
 import {
   CAPTURE_DISPLAY_MISMATCH_NOTICE,
   SCREEN_CONTEXT_LOST_NOTICE,
+  screenMissedNotice,
   assistAsk,
   fieldContext,
   hasDisplayMismatch,
@@ -142,8 +144,21 @@ export function useAskController(deps: AskControllerDeps) {
     })
   })
   useEffect(() => {
-    if (ask.answer?.screenMissed) setCaptureError(SCREEN_CONTEXT_LOST_NOTICE)
-    else setCaptureError((prev) => (prev === SCREEN_CONTEXT_LOST_NOTICE ? null : prev))
+    if (ask.answer?.screenMissed) {
+      setCaptureError(SCREEN_CONTEXT_LOST_NOTICE)
+      void window.toto
+        ?.getPermissions?.()
+        .then((p) =>
+          setCaptureError((prev) =>
+            prev === SCREEN_CONTEXT_LOST_NOTICE ? screenMissedNotice(p.screenRecording) : prev
+          )
+        )
+        .catch(() => undefined)
+    } else {
+      setCaptureError((prev) =>
+        prev === SCREEN_CONTEXT_LOST_NOTICE || prev === screenMissedNotice('denied') ? null : prev
+      )
+    }
   }, [ask.answer?.screenMissed, ask.answer?.id])
   const memory = useConversationMemory(
     ask.answer,
@@ -439,7 +454,8 @@ export function useAskController(deps: AskControllerDeps) {
         prompt: q,
         inputOrigin: 'user-typed',
         history: historyRef.current,
-        ...(settings?.backgroundScreenContext ? { wantsScreenContext: true } : {})
+        // A question that stands on its own goes without the screen, so its answer can be saved and reused.
+        ...(settings?.backgroundScreenContext && typedScreenUse(q) !== 'no' ? { wantsScreenContext: true } : {})
       })
       pendingUserRef.current = { id, q }
     } else {

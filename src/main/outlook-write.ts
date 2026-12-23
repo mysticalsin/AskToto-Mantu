@@ -97,7 +97,8 @@ async function graphPost(
     const unsure = readback ? { uncertain: true as const } : {}
     if (res.status >= 500) return { ok: false, error: uncertain, healthSignal: 'transient_failure', ...unsure }
     if (!res.ok) {
-      return { ok: false, error: `Outlook refused the draft (${res.status}). Nothing was sent.` }
+      const what = path === '/me/messages' ? 'draft' : 'event'
+      return { ok: false, error: `Outlook refused the ${what} (${res.status}). Nothing was sent.` }
     }
     const data = (await res.json()) as unknown
     const id =

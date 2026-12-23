@@ -194,9 +194,10 @@ export function CalendarTab({
   const alerts = notificationsView(settings.meetingNotifications ?? false, osState?.notifications)
   const alertsHintId = useId()
   const teamsNotice =
-    'On by default. When you start Listen in a Teams meeting from your calendar, ' +
+    'On by default. When you start Listen and the call window shows a Teams meeting from your calendar, ' +
     `Métis posts the Mantu recording and consent notice ("${TEAMS_NOTICE_TEXT}") with your selected language in that meeting's chat, as you. ` +
-    'Once per meeting. Needs the ChatMessage.Send permission for the Métis app.'
+    'Once per meeting. Needs the ChatMessage.Send permission for the Métis app. ' +
+    'If the call cannot be matched, nothing is posted and Métis tells you.'
 
   return (
     <div className="flex flex-col gap-6">
@@ -227,14 +228,17 @@ export function CalendarTab({
           disabled={settings.managedKeys.includes('teamsChatNotice')}
           icon={Calendar}
         />
-        <ToggleRow
-          label="Join the call as Métis"
-          desc="Always on (legal minimum). Métis joins Teams, Zoom, Google Meet, and other meetings as a visible participant and asks for recording consent."
-          on={true}
-          onChange={() => {}}
-          disabled={true}
-          icon={Video}
-        />
+        {/* No presence service, no join: promise nothing that cannot happen. */}
+        {!!settings.teamsPresenceUrl?.trim() && !!settings.teamsPresenceScope?.trim() && (
+          <ToggleRow
+            label="Join the call as Métis"
+            desc="Always on (legal minimum) for Microsoft Teams. Métis joins as a visible participant and asks for recording consent. On other calls, tell the others yourself."
+            on={true}
+            onChange={() => {}}
+            disabled={true}
+            icon={Video}
+          />
+        )}
       </Section>
 
       {/* Microsoft / Outlook */}

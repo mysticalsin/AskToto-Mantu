@@ -42,12 +42,12 @@ describe('the provider of a profile that never chose one', () => {
   beforeEach(() => {
     fleet.only = null
     userData = app.getPath('userData')
-    rmSync(userData, { recursive: true, force: true })
+    rmSync(userData, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
     mkdirSync(userData, { recursive: true })
     reset()
   })
   afterEach(() => {
-    rmSync(userData, { recursive: true, force: true })
+    rmSync(userData, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 })
     reset()
   })
 

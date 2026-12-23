@@ -1,4 +1,5 @@
 import type { DashboardData } from '../types/data'
+import { shortDate } from '../lib/dates'
 
 /** The meetings not read yet, with title, date and attendees only. */
 export function UnreadList({ data }: { data: DashboardData }) {
@@ -16,10 +17,10 @@ export function UnreadList({ data }: { data: DashboardData }) {
       <ul className="space-y-1">
         {unread.map((m) => (
           <li key={m.file} className="flex flex-wrap items-center gap-3 text-sm text-white/85">
-            <span className="whitespace-nowrap text-xs text-white/40">{m.date}</span>
+            <span className="whitespace-nowrap text-xs text-white/60">{shortDate(m.date)}</span>
             <span className="min-w-[180px] flex-1 truncate">{m.title}</span>
             <span className="truncate text-xs text-white/60">{m.attendees.join(', ')}</span>
-            <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-200">
+            <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-amber-200">
               {label(m.state)}
             </span>
           </li>

@@ -1,3 +1,5 @@
+import { certainOwners } from '@shared/recap-certain-owners'
+import type { TranscriptLine } from '@shared/transcript-line'
 import { Markdown } from '../Markdown'
 import { ModeRecapView, modeRecapSections } from '../ModeRecap'
 import { stripHiddenRecapSections, updateRecapTagsInMarkdown } from '../recap-section-parser'
@@ -15,9 +17,15 @@ export type EditedRecap = { base: string; text: string }
  *  every export and the CRM payload — while the file said something else, with no recovery short of
  *  leaving the screen and reopening. Comparing against `base` makes the override yield to the streaming
  *  regeneration and then to the regenerated recap the moment either arrives. */
-export function displayedRecapText(edited: EditedRecap | null, incoming: string | undefined): string {
+export function displayedRecapText(
+  edited: EditedRecap | null,
+  incoming: string | undefined,
+  generatedFrom?: readonly TranscriptLine[]
+): string {
   const text = incoming ?? ''
-  return edited && edited.base === text ? edited.text : text
+  if (edited && edited.base === text) return edited.text
+  // With no lines to check them, only the citations come off.
+  return certainOwners(text, generatedFrom ?? [])
 }
 
 export function RecapBody({

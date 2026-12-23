@@ -8,10 +8,7 @@ import { Section } from '../../ui/Section'
 let lastMetrics: EvalMetrics | null = null
 
 /** Hide until there are ratings. A failed read is an error block, not a floating sentence. */
-export function ratingsPlacement(
-  metrics: EvalMetrics | null,
-  loadErr: boolean
-): 'hide' | 'error' | 'show' {
+export function ratingsPlacement(metrics: EvalMetrics | null, loadErr: boolean): 'hide' | 'error' | 'show' {
   if (loadErr) return 'error'
   const ratings = metrics ? metrics.acceptance.up + metrics.acceptance.down : 0
   if (!metrics || (metrics.answers === 0 && ratings === 0)) return 'hide'
@@ -52,7 +49,7 @@ function UsageMetrics(): JSX.Element | null {
   const placement = ratingsPlacement(m, loadErr)
   if (placement === 'error') {
     return (
-      <Section title="Ratings">
+      <Section title="Usage">
         <div className="flex items-center gap-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
           <span>Couldn’t load usage metrics.</span>
           <button
@@ -72,7 +69,7 @@ function UsageMetrics(): JSX.Element | null {
   if (placement === 'hide' || !m) return null
 
   return (
-    <Section title="Ratings">
+    <Section title="Usage">
       <UsageMetricsView metrics={m} />
     </Section>
   )

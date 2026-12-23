@@ -169,8 +169,8 @@ async function collectIssues(root: string): Promise<HealthItem[]> {
   return items
 }
 
-async function addMissingFrontMatter(root: string): Promise<void> {
-  const { pages } = await loadPages(root)
+async function addMissingFrontMatter(root: string, pages: Page[]): Promise<boolean> {
+  let changed = false
   for (const page of pages) {
     if (page.rawType) continue
     const type = FOLDER_TYPE[page.folder]
@@ -180,10 +180,12 @@ async function addMissingFrontMatter(root: string): Promise<void> {
     const patch: Record<string, string> = { type }
     if (!existing.title && page.title) patch.title = page.title
     await replaceText(join(root, page.rel), assignFields(page.text, patch))
+    changed = true
   }
+  return changed
 }
 
-async function parkMerged(root: string, rel: string): Promise<void> {
+async function parkMerged(root: string, rel: string): Promise<string> {
   const slash = rel.lastIndexOf('/')
   const folder = slash >= 0 ? rel.slice(0, slash) : ''
   const name = slash >= 0 ? rel.slice(slash + 1) : rel
@@ -197,10 +199,19 @@ async function parkMerged(root: string, rel: string): Promise<void> {
     destRel = folder ? `${folder}/${next}` : next
   }
   await moveFile(join(root, rel), join(root, '.metis/merged', destRel))
+  return `.metis/merged/${destRel}`
 }
 
-async function mergeExactDuplicates(root: string): Promise<void> {
-  const { pages } = await loadPages(root)
+/** Two namesakes: pages that name a different company or address are not one person. */
+function differentPeople(a: string, b: string): boolean {
+  const [one, two] = [frontFields(a), frontFields(b)]
+  return ['company', 'organization', 'org', 'account', 'email'].some((key) => {
+    const [x, y] = [one[key]?.trim().toLowerCase(), two[key]?.trim().toLowerCase()]
+    return !!x && !!y && x !== y
+  })
+}
+
+async function mergeExactDuplicates(root: string, pages: Page[]): Promise<boolean> {
   const groups = new Map<string, Page[]>()
   for (const page of pages) {
     if (!BACKLINK.has(page.inferred) || !page.title) continue
@@ -217,20 +228,29 @@ async function mergeExactDuplicates(root: string): Promise<void> {
     for (const loser of group) {
       if (loser === keeper) continue
       if ((await losslessText(join(root, loser.rel))) == null) continue
+      // Both pages stay, and the health report keeps listing them as a possible duplicate.
+      if (loser.inferred === 'person' && differentPeople(keeper.text, loser.text)) continue
       if (hasMeetingFlag(loser.text, 'confidential') || looksConfidential(loser.text)) secret = true
       const extra = pageBody(loser.text).trim()
-      if (extra && !body.includes(extra)) body = `${body.trimEnd()}\n\n${extra}\n`
       moves.set(loser.rel, keeper.rel)
-      await parkMerged(root, loser.rel)
+      const parked = await parkMerged(root, loser.rel)
+      if (!extra || body.includes(extra)) continue
+      // The page itself says so: nobody else would notice two people had become one.
+      const note =
+        loser.inferred === 'person'
+          ? `> Joined with another page of the same name. The original is kept in ${parked}. If these are two people, move it back and give each page its company.\n\n`
+          : ''
+      body = `${body.trimEnd()}\n\n${note}${extra}\n`
     }
     const fields = frontFields(keeper.text)
     const patch: Record<string, string> = {}
     if (!fields.type && keeper.inferred) patch.type = keeper.inferred
     if (!fields.title && keeper.title) patch.title = keeper.title
     if (secret && !hasMeetingFlag(keeper.text, 'confidential')) patch.confidential = 'true'
-    await replaceText(join(root, keeper.rel), assignBody(keeper.text, body, patch))
+    if (group.some((page) => moves.has(page.rel)))
+      await replaceText(join(root, keeper.rel), assignBody(keeper.text, body, patch))
   }
-  if (moves.size === 0) return
+  if (moves.size === 0) return false
   for (const file of await listFiles(root)) {
     if (!file.rel.endsWith('.md') || file.rel.startsWith('.metis/')) continue
     const abs = join(root, file.rel)
@@ -239,10 +259,11 @@ async function mergeExactDuplicates(root: string): Promise<void> {
     const next = rewriteMarkdownLinks(text, file.rel, moves, file.rel)
     if (next !== text) await replaceText(abs, next)
   }
+  return true
 }
 
-async function addBacklinkHeadings(root: string): Promise<void> {
-  const { pages } = await loadPages(root)
+async function addBacklinkHeadings(root: string, pages: Page[]): Promise<boolean> {
+  let changed = false
   for (const page of pages) {
     if (!BACKLINK.has(page.inferred)) continue
     if (page.text.includes('## Meetings') && page.text.includes('## Decisions')) continue
@@ -255,7 +276,9 @@ async function addBacklinkHeadings(root: string): Promise<void> {
     if (!fields.type && page.inferred) patch.type = page.inferred
     if (!fields.title && page.title) patch.title = page.title
     await replaceText(join(root, page.rel), assignBody(page.text, body, patch))
+    changed = true
   }
+  return changed
 }
 
 async function freshTranscript(root: string, folder: string, stem: string, text: string): Promise<string> {
@@ -273,8 +296,7 @@ async function freshTranscript(root: string, folder: string, stem: string, text:
   throw new Error('transcript')
 }
 
-async function splitTranscripts(root: string, afterStep?: (step: string) => void): Promise<void> {
-  const { pages } = await loadPages(root)
+async function splitTranscripts(root: string, pages: Page[], afterStep?: (step: string) => void): Promise<void> {
   for (const page of pages) {
     const chunk = transcriptChunk(page.text)
     if (chunk.length <= TRANSCRIPT_LIMIT) continue
@@ -293,6 +315,23 @@ async function splitTranscripts(root: string, afterStep?: (step: string) => void
   }
 }
 
+/**
+ * The repairs, then the indexes. The pages are read once and again only after a step changed one, because every write
+ * runs this and each read of all pages costs on a slow disk. False when nothing may be moved or rewritten here.
+ */
+export async function repairBrain(root: string, afterStep?: (step: string) => void): Promise<boolean> {
+  return allowRoots([root], async () => {
+    if ((await vaultHasLink(root)) || (await cloudSyncActive(root))) return false
+    let { pages } = await loadPages(root)
+    for (const step of [addMissingFrontMatter, mergeExactDuplicates, addBacklinkHeadings]) {
+      if (await step(root, pages)) pages = (await loadPages(root)).pages
+    }
+    await splitTranscripts(root, pages, afterStep)
+    await rebuildIndexes(root)
+    return true
+  })
+}
+
 export async function checkBrainHealth(
   root: string,
   opts: { fix: boolean; afterStep?: (step: string) => void }
@@ -304,13 +343,7 @@ async function checkBrainHealthInside(
   root: string,
   opts: { fix: boolean; afterStep?: (step: string) => void }
 ): Promise<{ items: HealthItem[] }> {
-  if (opts.fix && !(await vaultHasLink(root)) && !(await cloudSyncActive(root))) {
-    await addMissingFrontMatter(root)
-    await mergeExactDuplicates(root)
-    await addBacklinkHeadings(root)
-    await splitTranscripts(root, opts.afterStep)
-    await rebuildIndexes(root)
-  }
+  if (opts.fix) await repairBrain(root, opts.afterStep)
   try {
     return { items: await collectIssues(root) }
   } catch (err) {

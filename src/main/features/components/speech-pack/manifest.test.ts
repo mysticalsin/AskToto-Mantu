@@ -45,7 +45,7 @@ describe('speech-pack manifest pins', () => {
       'joiner.int8.onnx',
       'tokens.txt'
     ])
-    expect(componentBytes(PARAKEET_TDT_V3_INT8)).toBe(670_576_835)
+    expect(componentBytes(PARAKEET_TDT_V3_INT8)).toBe(671_607_391)
     for (const file of PARAKEET_TDT_V3_INT8.files) {
       expect(runtime.assets[PARAKEET_PREFIX + file.path], file.path).toEqual({ bytes: file.bytes, sha256: file.sha256 })
     }

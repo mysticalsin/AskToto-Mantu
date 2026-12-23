@@ -1,0 +1,69 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { SpeechModelCard, SpeechModelCardState } from '@shared/speech-model-cards'
+import { mountComponent, type Mounted } from '../../test-helpers/hook-runtime'
+import { SpeechModelCardList, SpeechModelCards } from './SpeechModelCards'
+
+vi.mock('react', async (original) =>
+  (await import('../../test-helpers/hook-runtime')).installHookRuntime(await original<typeof import('react')>())
+)
+
+type ListProps = Parameters<typeof SpeechModelCardList>[0]
+
+let mounted: Mounted<Parameters<typeof SpeechModelCards>[0]> | null = null
+
+afterEach(() => {
+  mounted?.unmount()
+  mounted = null
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+const card = (state: SpeechModelCardState, progress = 0): SpeechModelCard => ({
+  id: 'whisper-small',
+  label: 'Whisper Small',
+  downloadBytes: 1,
+  languages: 'all',
+  state,
+  progress,
+  picked: false
+})
+
+const list = (): ListProps => mounted!.byType(SpeechModelCardList)[0]!.props as ListProps
+
+describe('the speech model cards while something moves', () => {
+  it('follows a download to its end, and tells the rest of Settings when it has finished', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    let now = card('not-downloaded')
+    const events: string[] = []
+    const speechModels = vi.fn(async (request?: { action: string }) => {
+      if (request?.action === 'download') now = card('downloading')
+      return { cards: [now], pace: { meeting: 0, behind: false } }
+    })
+    vi.stubGlobal('window', {
+      toto: { speechModels },
+      dispatchEvent: (event: Event) => events.push(event.type)
+    })
+    mounted = mountComponent(SpeechModelCards, { onUse: () => {} })
+    await mounted.settle()
+
+    list().onAction('download', now)
+    await mounted.settle()
+    now = card('downloading', 0.42)
+    vi.advanceTimersByTime(1000)
+    await mounted.settle()
+    expect(list().cards[0]!.progress).toBe(0.42)
+
+    events.length = 0
+    now = card('ready')
+    vi.advanceTimersByTime(1000)
+    await mounted.settle()
+    expect(events).toEqual(['metis:speech-tier-changed'])
+  })
+
+  it('draws nothing without the bridge', async () => {
+    vi.stubGlobal('window', {})
+    mounted = mountComponent(SpeechModelCards, { onUse: () => {} })
+    await mounted.settle()
+    expect(mounted.tree()).toBeNull()
+  })
+})

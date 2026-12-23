@@ -14,6 +14,8 @@ import type { GraphTokenOutcome } from './auth-graph-token-outcome'
 import { enqueueIngest } from './brain/ingest'
 import { writeJsonAtomic } from './features/connectors/account-store'
 import { auditLog, mainLog } from './logger'
+import { resolveMemoryAccess } from './memory-partition/memory-access'
+import { localMark } from './memory-partition/item-owner'
 import { getSettings } from './store'
 import {
   appQuitting,
@@ -36,7 +38,8 @@ const DEFAULT_DAYS = 30
 const MAX_DAYS = 90
 const PAGE_SIZE = 100
 const REQUEST_TIMEOUT_MS = 20_000
-const SYNC_STORE_FILE = 'teams-transcripts-synced.json'
+/** One list per account: what one account pulled is still news to another. */
+const syncStoreFile = (): string => `teams-transcripts-synced${localMark()}.json`
 const SYNC_STORE_CAP = 1000
 const SYNC_STORE_MAX_BYTES = 128 * 1024
 const HASH_RE = /^[a-f0-9]{64}$/
@@ -116,8 +119,7 @@ function isCurrentUserSpeaker(speaker: string, identity: { name?: string; email?
   return false
 }
 
-async function loadSynced(dir: string): Promise<SyncedRow[]> {
-  const path = join(dir, SYNC_STORE_FILE)
+async function loadSynced(path: string): Promise<SyncedRow[]> {
   try {
     const info = await stat(path)
     if (!info.isFile() || info.size > SYNC_STORE_MAX_BYTES) return []
@@ -137,9 +139,9 @@ async function loadSynced(dir: string): Promise<SyncedRow[]> {
   }
 }
 
-async function saveSynced(dir: string, rows: SyncedRow[]): Promise<void> {
+async function saveSynced(path: string, rows: SyncedRow[]): Promise<void> {
   const trimmed = rows.length > SYNC_STORE_CAP ? rows.slice(rows.length - SYNC_STORE_CAP) : rows
-  await writeJsonAtomic(join(dir, SYNC_STORE_FILE), trimmed)
+  await writeJsonAtomic(path, trimmed)
 }
 
 const graphRequest = (
@@ -311,9 +313,25 @@ function problemNotice({ problems, unclear, unmatched, truncated, stopped }: Pul
  * meetings folder + Mantu Intelligence index. Deduplicates by meeting+transcript hash so repeated clicks
  * only import new meetings.
  */
-export async function pullTeamsTranscripts(
+export function pullTeamsTranscripts(
   opts?: { days?: number },
   deps: TeamsTranscriptSyncDeps = defaultDeps
+): Promise<TeamsTranscriptPullResult> {
+  // The Settings button forgets it is busy when its tab is left: two pulls at once would import everything twice.
+  const who = deps.getUserIdentity().email ?? ''
+  let running = pulls.get(who)
+  if (!running) {
+    running = pullOnce(opts, deps).finally(() => pulls.delete(who))
+    pulls.set(who, running)
+  }
+  return running
+}
+
+const pulls = new Map<string, Promise<TeamsTranscriptPullResult>>()
+
+async function pullOnce(
+  opts: { days?: number } | undefined,
+  deps: TeamsTranscriptSyncDeps
 ): Promise<TeamsTranscriptPullResult> {
   const days = Math.min(MAX_DAYS, Math.max(1, Math.round(opts?.days ?? DEFAULT_DAYS)))
 
@@ -406,8 +424,9 @@ export async function pullTeamsTranscripts(
       }
     }
 
-    const storeDir = deps.storeDir()
-    const syncedRows = await loadSynced(storeDir)
+    await resolveMemoryAccess()
+    const syncStore = join(deps.storeDir(), syncStoreFile())
+    const syncedRows = await loadSynced(syncStore)
     const syncedSet = new Set(syncedRows.map((row) => row.id))
     const settings = deps.getSettings()
     const importedMeetings: TeamsTranscriptPullItem[] = []
@@ -490,7 +509,7 @@ export async function pullTeamsTranscripts(
             }
             importedMeetings.push({ title, file: basename(savedPath), startedAt })
             // Written after each file: quitting mid-pull must not import the same text twice.
-            await saveSynced(storeDir, syncedRows)
+            await saveSynced(syncStore, syncedRows)
             if (endsPull(read.refused)) break
           }
         }

@@ -111,12 +111,15 @@ function infersFeeling(written: string, known: string): boolean {
 /**
  * True when `written` names a value, date word, person or feeling that `known` never does. Digits are checked by the caller.
  * A French number or weekday answers an English one and the reverse, so a mixed call is not punished.
+ * `title` is the name of the source the line cites: the line may repeat it and use its names, but a date word or
+ * number in a title ("Friday sync") was promised by nobody.
  */
-export function addsUnsaidDetail(written: string, known: string): boolean {
+export function addsUnsaidDetail(written: string, known: string, title = ''): boolean {
   const values = valuesIn(known)
-  for (const value of valuesIn(written)) if (!values.has(value)) return true
+  const beyondTitle = title ? written.toLowerCase().split(title.toLowerCase()).join(' ') : written
+  for (const value of valuesIn(beyondTitle)) if (!values.has(value)) return true
   if (infersFeeling(written, known)) return true
-  const hay = new Set(wordsOf(known))
+  const hay = new Set(wordsOf(`${known}\n${title}`))
   return namesIn(written).some((name) => !wordsOf(name).every((part) => hay.has(part)))
 }
 
@@ -131,3 +134,5 @@ const DUE = new RegExp(
 
 /** Whether a promise already says when: then nobody needs to be asked for a date. */
 export const saysWhen = (text: string): boolean => DUE.test(text)
+
+export const duePhrase = (text: string): string | null => DUE.exec(text)?.[0] ?? null

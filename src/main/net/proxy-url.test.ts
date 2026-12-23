@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest'
-import { classifyElectronProxy, detectProxyFromEnv, parseElectronProxy, redactProxyUrl } from './proxy-url'
+import {
+  classifyElectronProxy,
+  detectProxyFromEnv,
+  parseElectronProxy,
+  redactProxyUrl,
+  redactUrlCredentials
+} from './proxy-url'
 
 describe('detectProxyFromEnv', () => {
   it('returns null when no proxy var is set (direct connection)', () => {
@@ -76,5 +82,14 @@ describe('classifyElectronProxy (D9-13)', () => {
   it('none for DIRECT and for an empty answer', () => {
     expect(classifyElectronProxy('DIRECT')).toBe('none')
     expect(classifyElectronProxy('')).toBe('none')
+  })
+})
+
+describe('redactUrlCredentials', () => {
+  it('removes a password that holds an unencoded @ and leaves a path alone', () => {
+    expect(redactUrlCredentials('via http://fabrikam:p@ss@gate.example:3128 failed')).toBe(
+      'via http://gate.example:3128 failed'
+    )
+    expect(redactUrlCredentials('https://registry.example/@scope/pkg')).toBe('https://registry.example/@scope/pkg')
   })
 })

@@ -119,6 +119,7 @@ import type { RightEdgeState, RightEdgeSurfaceState } from '@shared/right-edge-s
 import type { KeyId, ProviderId } from '@shared/providers'
 import type { RecapStatus } from '@shared/recap-status'
 import type { RecallHydration } from '@shared/recall-hydration'
+import type { OpenSourceRequest as Source } from '@shared/source-open'
 import type { RecallSearchResult } from '@shared/recall-search'
 import type { ExternalPreBriefPayload } from '@shared/external-prebrief'
 
@@ -499,8 +500,7 @@ const api = {
     ipcRenderer.invoke(IPC.addTeamTranscriptFolder),
   removeTeamTranscriptFolder: (folder: string): Promise<PublicSettings> =>
     ipcRenderer.invoke(IPC.removeTeamTranscriptFolder, folder),
-  // shell.openPath resolves to '' on success or a non-empty OS error string on failure — callers need the
-  // string to surface a failure (e.g. a deleted/unmounted meetings folder), not just fire-and-forget it.
+  // shell.openPath resolves '' or an OS error string: callers show the failure (e.g. a deleted meetings folder).
   openMeetingsFolder: (): Promise<string> => ipcRenderer.invoke(IPC.openPath),
   openBrainForClaude: (): Promise<{ ok: boolean; path: string }> => ipcRenderer.invoke(IPC.openBrainForClaude),
   recallList: (trace?: HistoryTrace): Promise<MeetingSummary[]> => ipcRenderer.invoke(IPC.recallList, trace),
@@ -511,9 +511,9 @@ const api = {
   // An explicit recallRead/recallOpen downloading one cloud-only meeting: hydrating, then done or failed.
   // LEAD_ACTION: M2-0032 consumes the hydration progress event and MeetingSummary.notDownloaded
   onRecallHydration: (cb: (d: RecallHydration) => void): Unsub => sub(IPC.recallHydration, cb),
-  // User-initiated decrypted markdown copy of ONE saved meeting (native save dialog in main). Exists so
-  // external tools (e.g. Claude local ingesting into the second brain) can read a meeting even when
-  // at-rest encryption is on.
+  onOpenSource: (cb: (d: Source) => void): Unsub => sub(IPC.recallOpenSource, cb),
+  // User-initiated decrypted markdown copy of ONE saved meeting (native save dialog in main), so external tools
+  // (e.g. Claude local ingesting into the second brain) can read a meeting even when at-rest encryption is on.
   recallExportPlain: (file: string): Promise<RecallExportPlainResult> =>
     ipcRenderer.invoke(IPC.recallExportPlain, file),
   diagnosticsExport: (): Promise<DiagnosticsExportResult> => ipcRenderer.invoke(IPC.diagnosticsExport),

@@ -30,9 +30,9 @@ On macOS unified memory devices, available RAM is sampled through `vm_stat` (`av
 
 ## Integration Boundaries
 
-- **Utility process**: `src/main/parakeet-asr-host.ts` accepts both legacy Parakeet transducer files and `{ kind: 'whisper', encoder, decoder, tokens, language? }`, preserving Silero VAD v5 gating, noise front, faint hallucination filtering, and term correction.
+- **Utility process**: `src/main/parakeet-asr-host.ts` accepts both legacy Parakeet transducer files and `{ kind: 'whisper', encoder, decoder, tokens, language? }`, preserving noise front, faint hallucination filtering, and term correction.
 - **IPC**: `src/main/ipc/whisper-tier-ipc.ts` registers `whisper-tier:state`, `whisper-tier:install`, `whisper-tier:remove`, and `whisper-sherpa:feed` behind `assertMainWindow`, `requireAuth`, and `takeHotPath('asr-feed')` (no `denyIfLimited` on capture).
 - **Preload**: `src/preload/speech-pack.ts` exposes `whisperTierState`, `whisperTierInstall`, `whisperTierRemove`, and `whisperSherpaFeed` without increasing `src/preload/index.ts`.
 - **Imports**: `src/main/whisper-import.ts` uses a verified Sherpa Whisper tier when installed or on lean builds (auto-provisioning if needed), preserving the legacy host path for development tests.
 - **Live Listen**: `src/renderer/src/lib/listen-whisper-sherpa.ts` integrates with `listen-worker-host.ts` and `listen-decode-pump.ts` whenever `window.toto.whisperSherpaFeed` is available.
-- **Settings UI**: `src/renderer/src/features/settings/WhisperDeviceModelCard.tsx` displays the recommended tier, detected hardware specs, live download progress, and install/remove controls using semantic CSS tokens (`var(--cl-*)`) and MF-48 typography sizes (`11px`, `12px`, `13px`).
+- **Settings UI**: `src/renderer/src/features/settings/SpeechModelCards.tsx` is the one list of speech models: state, download progress, use and remove (see `SPEECH-MODEL-CHOICE.md`).

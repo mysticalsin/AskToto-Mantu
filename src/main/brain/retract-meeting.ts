@@ -4,6 +4,7 @@ import type { Settings } from '@shared/ipc'
 import type { AccountEntity, DealEntity, EntityKind, PersonEntity } from '@shared/brain'
 import { auditLog, mainLog } from '../logger'
 import { auditMeetingRef } from '../audit-meeting-ref'
+import { meetingWithdrawn } from '../infra/meeting-withdrawn'
 import { readSavedFile } from '../transcripts'
 import { slugify } from './entity-values'
 import { readDealDecisionsFile, writeDealDecisionsFile } from './deal-decisions'
@@ -588,6 +589,8 @@ async function retract(
 ): Promise<RetractionReceipt> {
   const file = basename(rawFile)
   const reason = opts.reason ?? 'delete'
+  // Saved answers made from meetings go with it. A reclassified meeting is only read again.
+  if (reason !== 'reclassify') await meetingWithdrawn()
   const counts = emptyCounts()
   let complete = false
   let needles = [file.toLowerCase()]
@@ -628,6 +631,7 @@ async function retractBatch(
   /** Read under the entity lock, so nothing a person enters meanwhile is missed. null: remove nothing. */
   protection: () => Promise<CleanupProtection | null>
 ): Promise<void> {
+  if (reason !== 'reclassify' && files.length) await meetingWithdrawn()
   if (!(await exists(brainDir(s)))) return files.forEach(settled)
   const counts = emptyCounts()
   const changed = new Set<string>()
@@ -663,6 +667,7 @@ async function retractBatch(
   })
   // A deletion's record stays while a page of ours may still hold the meeting, so the next start retries it. A
   // reclassified meeting is read again, and a late retry would take the new reading back out: its record goes now.
+  // removePagesCiting is not run here: this cleanup holds some records back, and their pages must stay.
   if (reason === 'delete' && pagesLeft > 0) return
   await withEntityLock(async () => {
     for (const file of done) await clearPending(s, file)

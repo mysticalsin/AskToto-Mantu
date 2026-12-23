@@ -13,6 +13,9 @@ interface DraftAutosaveOptions {
 /** A snapshot still pending this long after it started counts as a failed save (the tick is 60 s). */
 export const DRAFT_SAVE_DEADLINE_MS = 45_000
 
+/** Snapshots inside the first minute, so a crash before the first 60 s tick does not lose the whole meeting. */
+const EARLY_SNAPSHOT_MS = [10_000, 20_000, 30_000, 45_000]
+
 /**
  * Own one listening effect's periodic folder snapshot, including warning and cleanup ownership.
  * Live accessors read the latest transcript without restarting the 60-second timer on every line.
@@ -32,10 +35,17 @@ export function startDraftAutosave(options: DraftAutosaveOptions): () => void {
     // Two consecutive failures (~2 min) warn without interrupting the meeting.
     if (options.failures.current >= 2) options.warn(true)
   }
-  const iv = setInterval(() => {
+  let earlyLineCount = 0
+  const tick = (early: boolean): void => {
+    if (!active) return
     const lines = options.getLines()
     if (!lines.length) return
     const startedAt = options.getStartedAt()
+    if (early) {
+      // Only a young meeting with something new, and never a failure count: the 60 s tick owns the warning.
+      if (Date.now() - startedAt >= 60_000 || lines.length === earlyLineCount || inFlightStartedAt === startedAt) return
+      earlyLineCount = lines.length
+    }
     if (inFlightStartedAt === startedAt) {
       // This meeting's previous snapshot has not even settled: this tick cannot start, and that is a failure to save.
       recordFailure()
@@ -46,7 +56,7 @@ export function startDraftAutosave(options: DraftAutosaveOptions): () => void {
     let timedOut = false
     const deadline = setTimeout(() => {
       timedOut = true
-      if (active && options.getStartedAt() === startedAt) recordFailure()
+      if (!early && active && options.getStartedAt() === startedAt) recordFailure()
     }, DRAFT_SAVE_DEADLINE_MS)
     void options
       .save({ title, mode: options.mode, startedAt, lines, recap: '' })
@@ -56,7 +66,7 @@ export function startDraftAutosave(options: DraftAutosaveOptions): () => void {
         if (result?.status === 'disabled') return
         if (result?.status !== 'saved') {
           // A timeout already counted this snapshot as failed; do not count it twice.
-          if (!timedOut) recordFailure()
+          if (!timedOut && !early) recordFailure()
           return
         }
         // A good save clears any prior warning after a transient failure.
@@ -65,15 +75,18 @@ export function startDraftAutosave(options: DraftAutosaveOptions): () => void {
       })
       .catch(() => {
         if (!active || options.getStartedAt() !== startedAt) return
-        if (!timedOut) recordFailure()
+        if (!timedOut && !early) recordFailure()
       })
       .finally(() => {
         clearTimeout(deadline)
         if (inFlightStartedAt === startedAt) inFlightStartedAt = null
       })
-  }, 60_000)
+  }
+  const iv = setInterval(() => tick(false), 60_000)
+  const early = EARLY_SNAPSHOT_MS.map((after) => setTimeout(() => tick(true), after))
   return () => {
     active = false
     clearInterval(iv)
+    for (const timer of early) clearTimeout(timer)
   }
 }

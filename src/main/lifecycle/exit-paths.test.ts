@@ -3,8 +3,11 @@ import { EventEmitter, once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushHeldWrites } from '../infra/storage/held-writes'
 import { createStopAll, type OwnedChildren } from '../infra/process/stop-all'
 import { installExitPaths, runQuitCleanups, type ExitApp } from './exit-paths'
+
+vi.mock('../infra/storage/held-writes', () => ({ flushHeldWrites: vi.fn(() => []) }))
 
 /** A real OS process that runs until it is killed, on every platform. Standing in for a sidecar so the
  *  exit paths are proven against something the OS actually has to tear down, not a spy. */
@@ -282,5 +285,26 @@ describe('installExitPaths', () => {
       const after = process.getActiveResourcesInfo().filter((r) => r === 'Timeout').length
       expect(after).toBe(before)
     })
+  })
+})
+
+describe('saves still waiting at quit', () => {
+  it.each(['will-quit', 'hard exit'] as const)('are written after the children are stopped, on %s', (how) => {
+    const order: string[] = []
+    vi.mocked(flushHeldWrites).mockImplementation(() => {
+      order.push('flush')
+      return []
+    })
+    const app = new FakeApp([])
+    const paths = installExitPaths(app, {
+      stopAll: () => order.push('stopAll'),
+      closeBootWatch: () => undefined,
+      warn: () => undefined
+    })
+
+    if (how === 'will-quit') app.emit('will-quit')
+    else paths.exitAndRelaunch()
+
+    expect(order).toEqual(['stopAll', 'flush'])
   })
 })

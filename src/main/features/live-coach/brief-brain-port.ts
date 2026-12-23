@@ -5,6 +5,8 @@ import type { Settings } from '@shared/ipc'
 import { ownedByUser } from '@shared/brain-retention-filter'
 import { citation, type BriefFact, type BriefInput } from '@shared/live-coach/brief'
 import { resolveCoachAccount } from './meeting-context'
+import { endedInvites, isOwnPerson } from './past-invites'
+import { isUsersEntry } from '../../brain/who-said'
 import { excludeConfidentialFromEntity } from '../../brain/context-retention'
 import { renderNonNumeric } from '../../brain/publish-provenance'
 import type { AgendaMemoryRecord } from '@shared/brain'
@@ -18,8 +20,12 @@ export interface BrainBriefIo {
   accounts(settings: Settings): Promise<AccountEntity[]>
   person(settings: Settings, slug: string): Promise<PersonEntity | null>
   deal(settings: Settings, slug: string): Promise<DealEntity | null>
+  /** People no company was ever said for. */
+  unplaced?(settings: Settings): Promise<PersonEntity[]>
   /** The organisation part of the signed-in user's own address; it is never the counterpart. */
   ownOrg?(): string | null
+  /** The user's own address and names, so they are never listed as a contact. */
+  self?(): { email?: string; names: readonly (string | undefined)[] }
   /** Domains that belong to the signed-in organisation. Never treated as the customer. */
   ownDomains?(): readonly string[]
   /** Former account names from the brain alias map, keyed by slug. */
@@ -123,13 +129,17 @@ export function createBrainBriefPort(io: BrainBriefIo): BrainBriefPort {
         )
         const account = matched ? excludeConfidentialFromEntity(matched, confidential) : null
         const ownDomains = (io.ownDomains?.() ?? []).map((d) => d.toLowerCase())
-        const agendaHits =
+        const agendaHits = endedInvites(
           io.agendaHistory?.(settings, {
             title,
             orgs: counterpartOrgs,
             domains,
             confidential
-          }) ?? []
+          }) ?? [],
+          Date.now()
+        )
+        const self = io.self?.() ?? { names: [] }
+        const me = { ...self, company: account?.name ?? counterpartOrgs[0] }
         const isOwnAttendee = (email?: string): boolean => {
           if (!email) return false
           const dom = email.split('@')[1]?.toLowerCase() ?? ''
@@ -139,7 +149,7 @@ export function createBrainBriefPort(io: BrainBriefIo): BrainBriefPort {
           const stats = new Map<string, { name: string; email?: string; count: number; lastDate: string }>()
           for (const rec of agendaHits) {
             for (const att of rec.attendees) {
-              if (isOwnAttendee(att.email)) continue
+              if (isOwnAttendee(att.email) || isOwnPerson({ name: att.name ?? '', email: att.email }, me)) continue
               const display = (att.name || att.email || '').trim()
               if (!display) continue
               const key = norm(display)
@@ -157,7 +167,7 @@ export function createBrainBriefPort(io: BrainBriefIo): BrainBriefPort {
           return [...stats.values()].slice(0, 6).map((p) => {
             const parts: string[] = []
             if (p.email && p.email !== p.name) parts.push(p.email)
-            parts.push(p.count > 1 ? `met ${p.count}x, last ${p.lastDate}` : `last met ${p.lastDate}`)
+            parts.push(p.count > 1 ? `invited ${p.count}x, last ${p.lastDate}` : `last invited ${p.lastDate}`)
             return { name: p.name, role: parts.join(' · ').slice(0, 140) }
           })
         }
@@ -194,13 +204,25 @@ export function createBrainBriefPort(io: BrainBriefIo): BrainBriefPort {
         // The exclusion clears a confidential role sidecar but leaves the plain `role` mirror, so roles are read
         // from the sidecar of the entity as stored.
         const stored = new Map<PersonEntity, PersonEntity>()
+        const ownPromises: PersonEntity['commitments'] = [] // promises an earlier version filed under the user's name
         for (const slug of account.people.slice(0, MAX_PEOPLE_READ)) {
           const person = await io.person(settings, slug)
           const kept = person ? excludeConfidentialFromEntity(person, confidential) : null
-          if (person && kept) {
+          if (person && kept && !isOwnPerson(kept, me)) {
             people.push(kept)
             stored.set(kept, person)
-          }
+          } else if (kept && isUsersEntry(kept, settings)) ownPromises.push(...kept.commitments)
+        }
+        // Promises made in this account's meetings by someone whose company was never said.
+        const unstated: PersonEntity['commitments'] = []
+        const here = new Set(account.meetings.map((m) => m.file))
+        for (const person of (await io.unplaced?.(settings)) ?? []) {
+          if (person.account || !person.meetings.some((m) => here.has(m.file))) continue
+          const kept = excludeConfidentialFromEntity(person, confidential)
+          if (!kept) continue
+          const made = kept.commitments.filter((c) => here.has(c.meeting))
+          if (isUsersEntry(kept, settings)) ownPromises.push(...made)
+          else if (!isOwnPerson(kept, me)) unstated.push(...made)
         }
         const deals: DealEntity[] = []
         for (const slug of account.deals.slice(0, MAX_DEALS_READ)) {
@@ -236,7 +258,12 @@ export function createBrainBriefPort(io: BrainBriefIo): BrainBriefPort {
         const seen = new Set<string>()
         const commitments: BriefInput['commitments'] = []
         const personNames = new Set(people.flatMap((p) => [p.name, ...p.aliases]).map((n) => norm(n)))
-        for (const c of [...people.flatMap((p) => p.commitments), ...deals.flatMap((d) => d.commitments)]) {
+        for (const c of [
+          ...ownPromises,
+          ...people.flatMap((p) => p.commitments),
+          ...unstated,
+          ...deals.flatMap((d) => d.commitments)
+        ]) {
           const key = c.text.trim().toLowerCase()
           if (c.status !== 'open' || !c.by.trim() || seen.has(key)) continue
           seen.add(key)
@@ -245,10 +272,14 @@ export function createBrainBriefPort(io: BrainBriefIo): BrainBriefPort {
           if (ownedByUser(c.by)) commitments.push({ by: 'you', fact: fact(c.text, c.meeting, c.date) })
           else if (c.by.trim().toLowerCase() === 'them' || personNames.has(norm(c.by)))
             commitments.push({ by: 'them', fact: fact(c.text, c.meeting, c.date) })
-          else commitments.push({ by: 'other', fact: fact(`${c.by.trim()}: ${c.text}`, c.meeting, c.date) })
+          else {
+            // The mark goes before the text: a long line is cut at its end.
+            const who = unstated.includes(c) ? `${c.by.trim()} (company not stated)` : c.by.trim()
+            commitments.push({ by: 'other', fact: fact(`${who}: ${c.text}`, c.meeting, c.date) })
+          }
         }
         const objections: BriefFact[] = [
-          ...people.flatMap((p) => p.stance_trail.filter((s) => s.kind === 'objection')),
+          ...people.flatMap((p) => p.stance_trail.filter((s) => s.said && s.kind === 'objection')),
           ...deals.flatMap((d) => d.signals.filter((s) => s.kind === 'objection'))
         ].map((s) => fact(s.statement, s.meeting))
 

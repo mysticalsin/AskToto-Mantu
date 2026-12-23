@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   loadPerson: vi.fn(),
   writeAccount: vi.fn(),
   confidential: vi.fn(async () => new Set<string>()),
+  agenda: vi.fn((): unknown[] => []),
   settings: vi.fn((): { readable: boolean; settings: Record<string, never> } | null => ({
     readable: true,
     settings: {}
@@ -24,6 +25,7 @@ vi.mock('../../auth', () => ({
   authStatus: () => ({ signedIn: true, email: 'owner@mantu.example', domain: 'mantu.example' }),
   authSessionGeneration: () => 1
 }))
+vi.mock('../../brain/agenda-memory', () => ({ queryAgendaMemory: mocks.agenda }))
 vi.mock('../../brain/corrections', () => ({ readAliasMap: () => new Map() }))
 vi.mock('../../brain/own-domains', () => ({ deriveOwnDomains: () => ['mantu.example'] }))
 vi.mock('../../brain/confidential-memo', () => ({ readConfidentialMeetingsMemo: mocks.confidential }))
@@ -70,6 +72,57 @@ describe('coach context wiring', () => {
       meetings = [...next.meetings]
     })
     mocks.settings.mockReturnValue({ readable: true, settings: {} })
+  })
+
+  it('lists the user nowhere, claims no meeting for an invite, and prints days', async () => {
+    const shaped = northwindEntities()
+    meetings = [{ file: 'old.md', date: '2026-11-10T15:30:00.000Z', title: 'Northwind Example kickoff' }]
+    mocks.settings.mockReturnValue({ readable: true, settings: { profile: { name: 'Alex' } } as never })
+    mocks.loadPerson.mockImplementation(async (_s: unknown, slug: string) =>
+      slug === Object.keys(shaped.people)[0] ? { ...shaped.people[slug]!, name: 'Alex' } : shaped.people[slug]
+    )
+    const attendees = [
+      { name: 'Alex Martin', email: 'alex.martin@fabrikam.example' },
+      { name: 'Tom Baker', email: 'tom@northwind.example' }
+    ]
+    const hit = (date: string, endMs: number, people = attendees) => ({
+      record: { date, endMs, attendees: people }
+    })
+    mocks.agenda.mockReturnValue([
+      hit('2026-12-01', Date.now() + 3_600_000, [{ name: 'Nia Cole', email: 'nia@northwind.example' }]),
+      hit('2026-11-10', Date.now() - 3_600_000)
+    ])
+    const service = createProductionCoachContext({
+      harnessCalendar: () => [event('Northwind Example quarterly review', 'northwind.example')],
+      heldNews: () => null
+    })
+    const ready = await service.get()
+    expect(ready.kind).toBe('ready')
+    if (ready.kind !== 'ready') return
+    const names = ready.people.map((person) => person.name)
+    expect(names.filter((name) => name.startsWith('Alex'))).toEqual([])
+    expect(names).not.toContain('Nia Cole')
+    expect(ready.people.find((person) => person.name === 'Tom Baker')?.role).toBe('invited 2026-11-10')
+    expect(ready.meetings.map((meeting) => meeting.date)).toEqual(['2026-11-10'])
+  })
+
+  it('still knows who was invited before when many meetings are coming up', async () => {
+    const hit = (date: string, endMs: number, name: string) => ({
+      record: { date, endMs, attendees: [{ name, email: `${name.split(' ')[0]}@northwind.example` }] }
+    })
+    const coming = Array.from({ length: 8 }, (_, i) => hit('2026-12-01', Date.now() + (i + 1) * 3_600_000, 'Nia Cole'))
+    const ranked = [...coming, hit('2026-11-10', Date.now() - 3_600_000, 'Tom Baker')]
+    mocks.agenda.mockImplementation((...args: unknown[]) =>
+      ranked.slice(0, (args[2] as { maxResults: number }).maxResults)
+    )
+    const service = createProductionCoachContext({
+      harnessCalendar: () => [event('Northwind Example quarterly review', 'northwind.example')],
+      heldNews: () => null
+    })
+    const ready = await service.get()
+    expect(ready.kind).toBe('ready')
+    if (ready.kind === 'ready') expect(ready.people.map((person) => person.name)).toContain('Tom Baker')
+    mocks.agenda.mockReset()
   })
 
   it('keeps the resolved account when a later calendar event is a different company', async () => {

@@ -70,6 +70,7 @@ function makeHarness(overrides: Partial<CohereProvisionerDeps> & { specs?: Devic
     runtimeAvailable: async () => true,
     isCloudOnly: () => false,
     egressAllowed: () => true,
+    downloadsBlocked: () => false,
     selectedEngine: () => 'cohere',
     fetchImpl,
     releaseHost,
@@ -126,6 +127,38 @@ describe('cohere-device-provisioner', () => {
     expect(state.status).toBe('unavailable')
     await expect(h.provisioner.install({ explicit: true })).rejects.toThrow(/requirements/i)
     expect(h.fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('downloads nothing while the company blocks on-device speech, and says why', async () => {
+    const h = makeHarness({ downloadsBlocked: () => true })
+    await expect(h.provisioner.install({ explicit: true })).rejects.toThrow(
+      'Your organization turned off on-device speech.'
+    )
+    h.provisioner.triggerAutoProvisionIfSelected()
+    expect(h.fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('asks only for the missing bytes after a cut download', async () => {
+    const asked: Array<string | undefined> = []
+    let cut = true
+    const h = makeHarness()
+    h.fetchImpl.mockImplementation(async (url: string, init?: { headers?: Record<string, string> }) => {
+      const whole = h.bodies[url.split('/').pop() ?? '']
+      const range = init?.headers?.Range
+      asked.push(range)
+      if (cut) {
+        cut = false
+        return new Response(new Uint8Array(whole.subarray(0, 3)), { status: 200 })
+      }
+      const from = Number(/bytes=(\d+)-/.exec(range ?? '')?.[1] ?? 0)
+      return new Response(new Uint8Array(whole.subarray(from)), {
+        status: from ? 206 : 200,
+        headers: from ? { 'content-range': `bytes ${from}-${whole.length - 1}/${whole.length}` } : {}
+      })
+    })
+    await expect(h.provisioner.install({ explicit: true })).rejects.toThrow()
+    expect(await h.provisioner.install({ explicit: true })).not.toBeNull()
+    expect(asked.slice(0, 2)).toEqual([undefined, 'bytes=3-'])
   })
 
   it('rejects corrupted SHA-256 bytes without activating', async () => {

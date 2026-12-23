@@ -73,7 +73,11 @@ export function normalizeAsrVocabulary(
   return out
 }
 
-/** Builds a bounded comma-separated Whisper initial prompt without cutting a term in half. */
+/**
+ * Builds a bounded comma-separated Whisper initial prompt without cutting a word in half. Each term gives its first
+ * word only: primed with "Given Surname", the model writes the surname when it hears the given name alone. A full
+ * name that is spoken and misspelled is still repaired after decoding (asr-term-corrector.ts).
+ */
 export function buildWhisperInitialPrompt(
   terms: readonly string[],
   maxChars: number = MAX_WHISPER_PROMPT_CHARS
@@ -81,9 +85,14 @@ export function buildWhisperInitialPrompt(
   const clean = normalizeAsrVocabulary(terms)
   if (clean.length === 0 || maxChars <= 0) return ''
   let out = ''
+  const primed = new Set<string>()
   for (const term of clean) {
-    const candidate = out ? `${out}, ${term}` : term
+    const words = term.split(/\s+/)
+    const word = words.find((w) => w.length >= 3) ?? words[0]
+    if (primed.has(word.toLowerCase())) continue
+    const candidate = out ? `${out}, ${word}` : word
     if (candidate.length > maxChars) break
+    primed.add(word.toLowerCase())
     out = candidate
   }
   return out

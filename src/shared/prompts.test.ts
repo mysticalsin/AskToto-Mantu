@@ -233,3 +233,10 @@ describe('typed asks get a written output format, not the spoken one', () => {
     expect(retargetForTypedAsk(custom)).toBe(custom)
   })
 })
+
+describe('GROUNDING_RAIL and missing history', () => {
+  it('never tells the model to state an absence it has not checked', () => {
+    expect(GROUNDING_RAIL).not.toContain('say plainly you have nothing on them')
+    expect(GROUNDING_RAIL).toContain('never say that nothing was agreed')
+  })
+})

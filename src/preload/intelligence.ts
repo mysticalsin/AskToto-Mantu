@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { BrainRead, BrainStatus, EntityKind } from '@shared/brain'
+import type { OpenSourceResult } from '@shared/source-open'
 import type { CallTypeListResult, SetCallTypeResult } from '@shared/call-type-ipc'
 import type { GovernanceStatusView, SecondPassStartView, SecondPassStatusView } from '@shared/brain-governance-ipc'
 
@@ -70,6 +71,8 @@ const api = {
       durationMs: number
     } | null
   } | null> => ipcRenderer.invoke('brain:okfStatus'),
+  openSource: (file: string, passage?: string): Promise<OpenSourceResult> =>
+    ipcRenderer.invoke('brain:openSource', { file, passage }),
   getCallTypes: (): Promise<CallTypeListResult> => ipcRenderer.invoke('brain:callTypes'),
   setCallType: (file: string, callType: string): Promise<SetCallTypeResult> =>
     ipcRenderer.invoke('brain:setCallType', { file, callType }),

@@ -54,7 +54,7 @@ describe('SpeechModelCatalog', () => {
       })
     )
     expect(html).toContain('Speech &amp; Audio models')
-    expect(html).toContain('Parakeet Ultra')
+    expect(html).toContain('Parakeet v3')
     expect(html).toContain('Whisper Large v3 Turbo')
     expect(html).toContain('Apple Speech')
     expect(html).toContain('Cohere Transcribe 2 Nano (450M)')
@@ -91,6 +91,29 @@ describe('SpeechModelCatalog', () => {
     expect(html).not.toMatch(/data-speech-engine-option="whisper"[^>]*disabled=""/)
     expect(html).toContain('Mistral Voxtral Realtime 4B')
     expect(html).toContain('Superwhisper S1-mini')
+  })
+
+  it('never says a chosen audio model is in use before it is known to be on this computer', () => {
+    const html = renderToStaticMarkup(
+      createElement(SpeechModelCatalog, {
+        settings: {
+          asrEngine: 'parakeet',
+          asrQuality: 'best',
+          managedKeys: [],
+          localLlm: {
+            enabled: false,
+            modelId: 'superwhisper-s1-mini',
+            useFor: { suggest: false, summary: false },
+            fallback: false
+          }
+        },
+        patch: () => undefined,
+        platformWindows: false
+      })
+    )
+    const card = html.slice(html.indexOf('data-audio-model-option="superwhisper-s1-mini"'))
+    expect(card).toContain('Selected')
+    expect(card).not.toContain('In use')
   })
 
   it('fails closed on 0 GB or unverified hardware when the preload bridge is present', () => {

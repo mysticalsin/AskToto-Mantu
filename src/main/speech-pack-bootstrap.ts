@@ -1,7 +1,6 @@
 import { app, net } from 'electron'
 import { cpus, totalmem } from 'node:os'
 import { METIS_PACKAGE_PROFILE } from '@shared/package-profile'
-import { effectiveLocalSpeechPackPolicy, type LocalSpeechPackPolicy } from '@shared/model-policy'
 import { assertCloudOnlyAllowsEngine, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { SpeechPackActionRequestSchema, type SpeechPackActionResult } from '@shared/speech-pack'
 import { getPublishedSettingsObservation, getSettingsObservationEpoch } from './settings-observation'
@@ -17,10 +16,11 @@ import {
   readSettingsAtAuthorityBoundary
 } from './store'
 import { getCohereDeviceState } from './cohere-device-provisioner'
-import { getWhisperDeviceTierState } from './whisper-device-provisioner'
+import { bestInstalledWhisperTier, getWhisperDeviceTierState } from './whisper-device-provisioner'
+import { parakeetModelReady } from './parakeet'
 import { asrModelMetadataReadyForEngine } from './asr-bundled-ensure'
 import { getSpeechPolicyAuthorityStatus } from './model-policy-client'
-import { speechPolicyIsConfigured } from './speech-policy-authority'
+import { resolveTrustedSpeechPackPolicy } from './speech-downloads-blocked'
 import { getPackageRuntimeContract } from './features/components/speech-pack/package-runtime-state'
 import { engineRuntimeClosureReady } from './features/components/speech-pack/runtime-components'
 import {
@@ -31,6 +31,8 @@ import {
 import { registerSpeechPackIpc } from './ipc/speech-pack-ipc'
 import { registerSpeechRouteIpc } from './ipc/speech-route-ipc'
 import { registerMeetingMarksIpc } from './ipc/meeting-marks-ipc'
+import { parakeetWanted, registerSpeechModels } from './lifecycle/speech-models-wiring'
+import { speechStandInReady } from './lifecycle/speech-stand-in'
 import { hostAllowed } from './net/egress-policy'
 import { auditLog } from './logger'
 import { createSpeechPackEngine } from './features/components/speech-pack/engine'
@@ -46,15 +48,14 @@ import {
   type BackupBlockReason
 } from './features/components/speech-pack/auto-backup'
 import { availableBytesAtPath, nearestExistingPath } from './features/components/speech-pack/download'
-import { PARAKEET_TDT_V3_INT8, componentBytes } from './features/components/speech-pack/manifest'
-import { componentManifestIdentity, resolveSpeechPack } from './features/components/speech-pack/resolver'
+import { PARAKEET_TDT_V3_INT8, PARAKEET_ULTRA_INT8, componentBytes } from './features/components/speech-pack/manifest'
+import { componentManifestIdentity, resolveInstalledSpeechPack } from './features/components/speech-pack/resolver'
 import { AUTO_BACKUP_HOST } from './features/components/speech-pack/service-auto-backup'
 import {
   createSpeechBackupStateStore,
   speechBackupStatePath
 } from './features/components/speech-pack/speech-backup-state'
 import { availableMemoryGB } from './llm/available-memory'
-import { QA_IDENTITY_BUILD } from './qa-identity'
 import { publishSpeechBackupStatus, speechBackupStatus, speechBackupUsable } from './speech-backup-status'
 import { armOnce } from './infra/scheduler/speech-backup-schedule'
 import { localModelFactsFromMain, startComponentOffload } from './component-offload-bootstrap'
@@ -278,15 +279,23 @@ export function startSpeechPackDesktopFromMain(options: {
             random: Math.random,
             blockReason,
             captureActive: options.captureActive,
-            secondModel: () => speechBackupIsSecondModel(getSettings(), speechHardware(), QA_IDENTITY_BUILD),
+            secondModel: () => !parakeetWanted() && speechBackupIsSecondModel(getSettings(), speechHardware()),
             engineModelPending,
             holdsForEngine,
+            standInReady: speechStandInReady,
             admit: (request) => service.admitAutoBackup(request),
             engineState: () => service.autoBackupEngineState(),
             // Ready means the verified pack AND the package-carried sherpa runtime that loads it.
+            // A person who asked for the update no longer counts the earlier build as done.
             isReady: async () =>
               engineRuntimeClosureReady('parakeet', options.verifiedPackageContract) &&
-              (await resolveSpeechPack(options.rootDir, component)).status === 'ready',
+              (
+                await resolveInstalledSpeechPack(
+                  options.rootDir,
+                  component,
+                  parakeetWanted() ? undefined : PARAKEET_ULTRA_INT8
+                )
+              ).readiness.status === 'ready',
             freeBytes: async () => availableBytesAtPath(await nearestExistingPath(options.rootDir)),
             discardPartial: async () => {
               await service.action({ componentId: component.id, action: 'cancel', manifestIdentity })
@@ -303,6 +312,12 @@ export function startSpeechPackDesktopFromMain(options: {
         }
       : undefined,
     localModelFacts: localModelFactsFromMain,
+    modelsOnDisk: async () => {
+      const found = new Set<'whisper' | 'parakeet'>()
+      if (await parakeetModelReady().catch(() => false)) found.add('parakeet')
+      if (await bestInstalledWhisperTier().catch(() => null)) found.add('whisper')
+      return found
+    },
     offload: { receiptsPath: join(app.getPath('userData'), 'component-offload-receipts.json') },
     selectedEngine: policyCache.selectedEngine,
     selectionIdentity: policyCache.selectionIdentity,
@@ -330,23 +345,6 @@ export function startSpeechPackDesktopFromMain(options: {
   })
 }
 
-function resolveTrustedSpeechPackPolicy(
-  settings: ReturnType<typeof getSettings>,
-  localSpeechPack: ReturnType<typeof getAdminLocalSpeechPackPolicy>
-): LocalSpeechPackPolicy {
-  const authority = getSpeechPolicyAuthorityStatus(settings)
-  if (authority.status === 'unverified') return 'blocked'
-  if (
-    authority.status === 'unconfigured' &&
-    (speechPolicyIsConfigured(settings) ||
-      settings.enterpriseLive?.managed !== false ||
-      settings.enterpriseLive.inferenceMode !== 'legacy' ||
-      settings.enterpriseLive.summaryOnly !== false)
-  )
-    return 'blocked'
-  return effectiveLocalSpeechPackPolicy(authority.status === 'managed' ? authority.policy : null, localSpeechPack)
-}
-
 export function startSpeechPackDesktop(options: {
   resourcesRoot: string
   packaged: boolean
@@ -367,6 +365,7 @@ export function startSpeechPackDesktop(options: {
   engineModelReady?: Parameters<typeof createSpeechPackService>[0]['engineModelReady']
   engineRuntimeReady?: Parameters<typeof createSpeechPackService>[0]['engineRuntimeReady']
   localModelFacts?: Parameters<typeof createSpeechPackService>[0]['localModelFacts']
+  modelsOnDisk?: Parameters<typeof createSpeechPackService>[0]['modelsOnDisk']
   engineTiming?: Parameters<typeof createSpeechPackService>[0]['engineTiming']
   backupStatus?: Parameters<typeof createSpeechPackService>[0]['backupStatus']
   hostAllowed?: Parameters<typeof createSpeechPackService>[0]['hostAllowed']
@@ -422,6 +421,8 @@ export function startSpeechPackDesktop(options: {
     }
   }
   const backup = options.autoBackup?.(service) ?? null
+  const requireAuth = options.requireAuth
+  if (requireAuth) registerSpeechModels({ ...options, requireAuth, backup })
   refresh()
   const unregisterSpeech = registerSpeechPackIpc({
     ...options,

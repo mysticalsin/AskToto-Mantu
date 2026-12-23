@@ -7,6 +7,7 @@
  * `cacheRead: savedTokens`, `cacheStatus: 'hit'`).
  */
 import {
+  canonicalizeGeneralPrompt,
   estimateTokensForText,
   evaluateGeneralCacheEligibility,
   isCacheableGeneralAnswer,
@@ -32,6 +33,19 @@ export interface AnswerCacheContextFlags {
   hasScreenContext: boolean
 }
 
+/**
+ * Turns that can change what this question means. A conversation that holds only this same question changes nothing,
+ * so a repeat is served instead of paid for again (follow-up memory is on by default).
+ */
+function priorTurns(req: AskStart): number {
+  const history = req.history ?? []
+  const asked = canonicalizeGeneralPrompt(req.prompt)
+  const questions = history.filter((t) => t.role === 'user')
+  // With no question left in the history, what the answer in it was about is unknown.
+  const onlyRepeats = questions.length > 0 && questions.every((t) => canonicalizeGeneralPrompt(t.content) === asked)
+  return onlyRepeats ? 0 : history.length
+}
+
 /** Build a reusable eligibility decision for BOTH lookup (before LLM) and store (after LLM). */
 export function resolveGeneralCacheCandidate(
   req: AskStart,
@@ -46,9 +60,11 @@ export function resolveGeneralCacheCandidate(
     | 'askFollowUpMemory'
     | 'outputLanguage'
     | 'askCaveman'
+    | 'profile'
+    | 'codingLevel'
   >,
   flags: AnswerCacheContextFlags,
-  opts: { ignoreBypass?: boolean } = {}
+  opts: { ignoreBypass?: boolean; fromMeetings?: boolean } = {}
 ): GeneralCacheKey | null {
   const modePrompt = (s.modePrompts?.[s.mode] ?? '').trim()
   const generalDocs = s.contextDocs?.general ?? []
@@ -62,7 +78,7 @@ export function resolveGeneralCacheCandidate(
     agentOverride: req.agentOverride,
     providerOverride: req.providerOverride,
     listeningActive: flags.listeningActive,
-    historyLength: req.history?.length ?? 0,
+    historyLength: priorTurns(req),
     hasAttachments: (req.attachmentIds?.length ?? 0) > 0,
     hasImage: Boolean(req.image || req.visionImage),
     hasVisionEvidence: Boolean(req.visionEvidence),
@@ -80,7 +96,9 @@ export function resolveGeneralCacheCandidate(
     provider: s.provider,
     askFollowUpMemory: s.askFollowUpMemory,
     outputLanguage: s.outputLanguage,
-    askCaveman: s.askCaveman
+    askCaveman: s.askCaveman,
+    persona: JSON.stringify([s.profile, s.codingLevel]),
+    fromMeetings: opts.fromMeetings
   })
   return verdict.eligible ? verdict.key : null
 }
@@ -94,14 +112,15 @@ export async function tryAnswerFromGeneralCache(
   turn: { send(channel: string, payload: unknown): boolean },
   settings: { provider: ProviderId },
   key: GeneralCacheKey | null,
-  deps: AnswerCacheAskDeps
+  deps: AnswerCacheAskDeps,
+  accept?: (entry: CachedGeneralAnswer) => Promise<boolean>
 ): Promise<boolean> {
   if (!key) return false
   const now = deps.now ?? Date.now
   const startedAt = now()
   let hit
   try {
-    hit = await deps.cache.lookup(key)
+    hit = await deps.cache.lookup(key, undefined, accept)
   } catch {
     return false
   }
@@ -114,6 +133,7 @@ export async function tryAnswerFromGeneralCache(
     provider: settings.provider,
     tier: 'base',
     cached: true,
+    cachedAt: hit.entry.createdAt,
     savedTokens
   })
   deps.firstVisible(req.id)

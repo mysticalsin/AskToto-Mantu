@@ -36,6 +36,7 @@ import {
   SPEECH_TOKEN_ID
 } from '@shared/providers'
 import { DUST_EMPTY_AGENTS_ERROR } from '@shared/dust-validate'
+import { profileScope, settingsForAccount, writeForAccount } from './account-settings'
 import { mainLog } from './logger'
 import { isPickStale, withFirstReadyProvider } from './first-ready-provider'
 import { allowedProvidersFrom, withoutCloudflareAi } from './removed-cloudflare-ai'
@@ -48,7 +49,8 @@ import {
   archiveMasterKeyForRecovery,
   usesMasterKeyBackend
 } from './secrets'
-import { writeFileDurableSync, type DurableWriteFs } from './infra/storage/durable-write'
+import { renameWhenFreeSync, writeFileDurableSync, type DurableWriteFs } from './infra/storage/durable-write'
+import { forgetHeldWrite, heldBytes, saveKeepingNewest } from './infra/storage/held-writes'
 import { clearCredentialReadRefusal as forgetRefusal, lastCredentialReadRefusal } from './credential-read-denial'
 import { openSealedCredential } from './sealed-credential'
 import {
@@ -114,7 +116,7 @@ function adminPolicyIdentity(): AdminPolicyIdentity {
   try {
     const stat = statSync(path)
     adminPolicyPathState = 'present'
-    return { path, mtime: stat.mtimeMs, dev: stat.dev, ino: stat.ino }
+    return { path, mtime: stat.mtimeMs, ctime: stat.ctimeMs, dev: stat.dev, ino: stat.ino }
   } catch (error) {
     adminPolicyPathState = (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'absent' : 'unknown'
     return { path, mtime: 0, dev: 0, ino: 0 }
@@ -171,17 +173,11 @@ function ensureDir(): void {
   mkdirSync(dir(), { recursive: true })
 }
 
+/** A key or token file; a held one is written later. */
 function writeSealedBlobAtomic(p: string, blob: Buffer, errPrefix: string): void {
-  const tmp = `${p}.tmp`
   try {
-    writeFileSync(tmp, blob, { mode: 0o600 })
-    renameSync(tmp, p)
+    saveKeepingNewest(p, blob, 0o600)
   } catch (e) {
-    try {
-      rmSync(tmp, { force: true })
-    } catch {
-      /* ignore */
-    }
     const suffix = e instanceof Error && e.message ? ` (${e.message})` : ''
     throw new Error(`${errPrefix}${suffix}.`)
   }
@@ -374,7 +370,7 @@ const settingsDurableIo: DurableWriteFs = {
   writeSync: (fd: number, buffer: Buffer, offset: number, length: number) => writeSync(fd, buffer, offset, length),
   fsyncSync: (fd: number) => fsyncSync(fd),
   closeSync: (fd: number) => closeSync(fd),
-  renameSync: (from: string, to: string) => renameSync(from, to),
+  renameSync: renameWhenFreeSync,
   unlinkSync: (path: string) => unlinkSync(path)
 }
 
@@ -394,7 +390,7 @@ function replaceDamaged(buf: Buffer, secondLook: boolean): Record<string, unknow
 function readUserRawDecoded(secondLook = false): Record<string, unknown> | null {
   let buf: Buffer
   try {
-    buf = readFileSync(settingsPath())
+    buf = heldBytes(settingsPath()) ?? readFileSync(settingsPath())
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return null
     // No live file — nothing to preserve, but a previous unreadable-settings event may have already left
@@ -537,6 +533,7 @@ interface SettingsCache {
   userMtime: number
   managedMtime: number
   adminMtime: number
+  scope: string | null
 }
 let _settingsCache: SettingsCache | null = null
 let _freshAsrEngine: FreshAsrEngine | null = null
@@ -551,7 +548,7 @@ function freshAsrEngineForThisDevice(): FreshAsrEngine {
   } catch {
     hardware = []
   }
-  _freshAsrEngine = preferredFreshAsrEngine(hardware[0], hardware[1])
+  _freshAsrEngine = preferredFreshAsrEngine(hardware[0], hardware[1], app.getLocale?.())
   return _freshAsrEngine
 }
 
@@ -661,8 +658,9 @@ function currentSettingsMtimes(): SettingsMtimes {
 
 export function getSettings(): Settings {
   const m = currentSettingsMtimes()
+  const scope = profileScope()
   if (
-    _settingsCache &&
+    _settingsCache?.scope === scope &&
     !isPickStale(_settingsCache.value) &&
     _settingsCache.userPath === m.userPath &&
     _settingsCache.userMtime === m.userMtime &&
@@ -683,17 +681,12 @@ export function getSettings(): Settings {
   // the live file's mtime is unchanged, so a cached "no overrides" would outlive the lock and keep showing
   // a fresh-install-shaped profile until something happened to touch the file.
   const stored = readUserRaw()
-  const raw = stored ?? withoutCloudflareAi(unsavedRecovery(settingsPath())) ?? {}
+  const raw = settingsForAccount(stored ?? withoutCloudflareAi(unsavedRecovery(settingsPath())) ?? {}, scope)
   // 'together' and 'fireworks' are gone: a saved one counts as never chosen. Its key file stays, unused.
   if (raw.provider === 'together' || raw.provider === 'fireworks') delete raw.provider
   if (raw.cloudSttProvider === 'soniox') raw.cloudSttProvider = 'unconfigured'
-  // NOTE: no contentProtection→privateView migration here. An earlier build briefly repointed the bar's
-  // eye button at the new privateView flag, which would have made a pre-split contentProtection=false
-  // ("window visible") silently mean something else — a migration guarded that. The eye now controls
-  // contentProtection again (its original meaning), so old values are correct as-is and NO remap is
-  // needed. The migration was also actively harmful: its `!('privateView' in raw)` guard re-fired on
-  // every legitimate contentProtection=false write (privateView is rarely in the sparse user layer),
-  // deleting the change and snapping the window back to hidden — the "visible toggle is broken" bug.
+  // NOTE: deliberately no contentProtection to privateView migration: it re-fired on every legitimate
+  // contentProtection=false write and snapped the window back to hidden.
   // Migration: bidstackEndpointUrl/bidstackConnected/bidstackTools → mcpConnections[{id:'bidstack',...}].
   // Guarded on mcpConnections being ABSENT/EMPTY, never on the legacy keys' presence — re-deriving from
   // stale legacy keys on every read would silently clobber a user who deliberately disconnected BidStack
@@ -776,7 +769,7 @@ export function getSettings(): Settings {
   )
 
   // Only memoise a result derived from a settings.json we could actually read — see `stored` above.
-  if (stored !== null) _settingsCache = { value, readable, ...m }
+  if (stored !== null) _settingsCache = { value, readable, scope, ...m }
   publishSettingsSnapshot(value, readable)
   return value
 }
@@ -843,7 +836,8 @@ export function setSettings(patch: Partial<Settings>): Settings {
     throw new Error(refusedSaveMessage(settingsPath()))
   }
   if (Object.hasOwn(prev, 'brokerSpeech')) prev.brokerSpeech = BrokerSpeechSettingsLoadSchema.parse(prev.brokerSpeech)
-  const next = stampSettingsVersion(prev, mergeCliConnectedWrite(prev, allowed))
+  const owned = writeForAccount(prev, allowed, profileScope())
+  const next = stampSettingsVersion(prev, mergeCliConnectedWrite(prev, owned))
   if (next.cloudSttProvider === 'soniox') next.cloudSttProvider = 'unconfigured'
   const managed = validatedManaged()
   const previousAsr = 'asrEngine' in prev && shape().asrEngine.safeParse(prev.asrEngine).success
@@ -864,8 +858,9 @@ export function setSettings(patch: Partial<Settings>): Settings {
   }
   // Atomic write: a crash mid-write must not corrupt settings.json and wipe every setting + context doc.
   // Encrypted at rest (context docs + profile PII never hit disk as plaintext).
+  let onDisk: boolean
   try {
-    writeFileDurableSync(settingsPath(), serializeUserRaw(next), 0o600, settingsDurableIo)
+    onDisk = saveKeepingNewest(settingsPath(), serializeUserRaw(next), 0o600, settingsDurableIo)
   } catch (e) {
     // Directory fsync can throw after rename has published the new file. Drop the cache so the next read matches disk.
     _settingsCache = null
@@ -875,7 +870,7 @@ export function setSettings(patch: Partial<Settings>): Settings {
       }. Check that the disk isn't full and the folder is writable.`
     )
   }
-  retireRecoveredCopy(settingsPath())
+  if (onDisk) retireRecoveredCopy(settingsPath()) // the backup stays while the new file is still waiting
   _settingsCache = null // invalidate so getSettings re-reads the just-written file
   return getSettings()
 }
@@ -911,6 +906,7 @@ export function archiveEncryptedProfile(): EncryptedProfileArchive {
     throw new Error('No encrypted profile files were found to archive.')
   }
 
+  forgetHeldWrite() // nothing of the archived profile may be written back
   const backupDir = mkdtempSync(join(d, '.metis-recovery-'))
   const moved: string[] = []
   try {
@@ -989,6 +985,7 @@ export function clearApiKey(provider: KeyId): void {
   forgetRefusal('provider-api-key', provider)
   _apiKeyCache.delete(provider)
   _settingsCache = null
+  forgetHeldWrite(p)
   if (!fileExists(p)) return
   try {
     rmSync(p)
@@ -1140,7 +1137,7 @@ export function getApiKey(provider: KeyId): string {
   // One `key` assignment so every disk branch can be cached.
   let key = ''
   try {
-    const buf = readFileSync(keyPath(provider))
+    const buf = heldBytes(keyPath(provider)) ?? readFileSync(keyPath(provider))
     if (buf.subarray(0, 6).toString('utf8') === 'plain:') {
       const legacy = buf.subarray(6).toString('utf8')
       const canSeal = !!legacy && (usesMasterKeyBackend() || safeStorage.isEncryptionAvailable())
@@ -1216,7 +1213,7 @@ export function setDustRefreshToken(token: string): void {
 
 export function getDustRefreshToken(): string {
   try {
-    return openSealedCredential(readFileSync(dustRefreshTokenPath()), {
+    return openSealedCredential(heldBytes(dustRefreshTokenPath()) ?? readFileSync(dustRefreshTokenPath()), {
       marker: AES_KEY_MARKER,
       credential: 'dust-oauth-refresh'
     }).value
@@ -1231,6 +1228,7 @@ export function getDustRefreshToken(): string {
 export function clearDustRefreshToken(): boolean {
   const p = dustRefreshTokenPath()
   forgetRefusal('dust-oauth-refresh')
+  forgetHeldWrite(p)
   if (!existsSync(p)) return true
   try {
     rmSync(p)
@@ -1271,15 +1269,14 @@ export function setSonioxApiKey(key: string): void {
     }
     blob = safeStorage.encryptString(trimmed)
   }
-  const tmp = `${path}.tmp`
-  writeFileSync(tmp, blob, { mode: 0o600 })
-  renameSync(tmp, path)
+  saveKeepingNewest(path, blob, 0o600)
   _sonioxKeyCache = trimmed
   forgetRefusal('soniox-api-key')
 }
 
 export function clearSonioxApiKey(): void {
   const path = sonioxKeyPath()
+  forgetHeldWrite(path)
   const unlinkIfPresent = (target: string): void => {
     try {
       unlinkSync(target)
@@ -1312,9 +1309,8 @@ export function getSonioxApiKeyStored(): string {
   let key = ''
   try {
     const path = sonioxKeyPath()
-    if (existsSync(path)) {
-      key = openSealedCredential(readFileSync(path), { marker: AES_KEY_MARKER, credential: 'soniox-api-key' }).value
-    }
+    const buf = heldBytes(path) ?? (existsSync(path) ? readFileSync(path) : null)
+    if (buf) key = openSealedCredential(buf, { marker: AES_KEY_MARKER, credential: 'soniox-api-key' }).value
   } catch (e) {
     mainLog.warn('[store] soniox key file unreadable', (e as NodeJS.ErrnoException | undefined)?.code)
   }
