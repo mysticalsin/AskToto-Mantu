@@ -16,9 +16,7 @@ import { SpeechModelCatalog } from './SpeechModelCatalog'
 import { VoxtralAudioModelCard } from './VoxtralAudioModelCard'
 
 type SpeechSettings = Pick<PublicSettings, 'asrEngine' | 'asrQuality' | 'managedKeys'> &
-  Partial<
-    Pick<PublicSettings, 'localLlm' | 'asrLanguage' | 'brokerSpeech' | 'enterpriseLive' | 'cloudSttProvider'>
-  >
+  Partial<Pick<PublicSettings, 'localLlm' | 'asrLanguage' | 'brokerSpeech' | 'enterpriseLive' | 'cloudSttProvider'>>
 
 /** The full set of local-engine controls, hidden by an organization cloud-only profile. */
 export function OnDeviceSpeechSettings({

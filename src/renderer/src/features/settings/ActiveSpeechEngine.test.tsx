@@ -6,7 +6,9 @@ import { readModuleSource } from '../../../../test-helpers/module-source'
 describe('Speech tab names the active engine', () => {
   it('is Parakeet by default', () => {
     expect(activeSpeechEngineName(undefined)).toBe('Parakeet')
-    expect(renderToStaticMarkup(<ActiveSpeechEngine settings={{ asrEngine: 'parakeet' }} />)).toContain('Speech engine: Parakeet')
+    expect(renderToStaticMarkup(<ActiveSpeechEngine settings={{ asrEngine: 'parakeet' }} />)).toContain(
+      'Speech engine: Parakeet'
+    )
   })
   it('names the other engines', () => {
     expect(activeSpeechEngineName('whisper')).toBe('Whisper')

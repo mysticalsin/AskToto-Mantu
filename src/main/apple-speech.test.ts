@@ -5,7 +5,13 @@ import { join } from 'node:path'
 vi.mock('electron', () => ({ app: { isPackaged: false, getPath: () => '/tmp' } }))
 vi.mock('./logger', () => ({ mainLog: { info: vi.fn(), warn: vi.fn(), error: vi.fn() }, auditLog: vi.fn() }))
 
-import { encodeWav16kMono, appleSpeechAvailable, appleSpeechFailure, appleSpeechLocale, appleSpeechTranscribe } from './apple-speech'
+import {
+  encodeWav16kMono,
+  appleSpeechAvailable,
+  appleSpeechFailure,
+  appleSpeechLocale,
+  appleSpeechTranscribe
+} from './apple-speech'
 import { LANGUAGE_NAMES } from '@shared/lang-id'
 
 const REPO_ROOT = process.cwd()
@@ -121,7 +127,8 @@ describe('a failed helper run', () => {
 })
 
 describe('real helper integration (soft-skip when not built/not darwin)', () => {
-  const helperBuilt = process.platform === 'darwin' && existsSync(join(REPO_ROOT, 'resources', 'mac-helper', 'metis-mac-helper'))
+  const helperBuilt =
+    process.platform === 'darwin' && existsSync(join(REPO_ROOT, 'resources', 'mac-helper', 'metis-mac-helper'))
   const run = helperBuilt ? it : it.skip
 
   run(

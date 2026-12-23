@@ -14,17 +14,7 @@ export const BRAIN_CONNECTOR_IPC = {
 export const READ_ONLY_MCP_KINDS = ['hubspot', 'spotlight-ref', 'custom'] as const
 export type ReadOnlyMcpKind = (typeof READ_ONLY_MCP_KINDS)[number]
 
-const SHELLS = new Set([
-  'sh',
-  'bash',
-  'zsh',
-  'cmd',
-  'cmd.exe',
-  'powershell',
-  'powershell.exe',
-  'pwsh',
-  'pwsh.exe'
-])
+const SHELLS = new Set(['sh', 'bash', 'zsh', 'cmd', 'cmd.exe', 'powershell', 'powershell.exe', 'pwsh', 'pwsh.exe'])
 
 /** BidStack may stay on a local http endpoint. Every other connection is https with no password in the URL. */
 export function mcpEndpointError(kind: string, raw: string): string | null {

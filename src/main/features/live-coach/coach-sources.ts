@@ -294,7 +294,8 @@ export function createCoachSources(deps: CoachSourcesDeps) {
         spotlight.note = pickReadTool(savedSpotlight.tools) ? 'ready' : 'no-read-tool'
       }
       for (const conn of s.mcpConnections) {
-        if (!conn.connected || (conn.kind !== 'odoo' && !isReadOnlyMcpKind(conn.kind)) || conn.id === SPOTLIGHT_REF_ID) continue
+        if (!conn.connected || (conn.kind !== 'odoo' && !isReadOnlyMcpKind(conn.kind)) || conn.id === SPOTLIGHT_REF_ID)
+          continue
         if (rows.some((row) => row.id === conn.id)) continue
         rows.push({
           id: conn.id,
@@ -374,8 +375,7 @@ export function createCoachSources(deps: CoachSourcesDeps) {
             if (cache.size >= CACHE_MAX) cache.clear()
             const read = deps.readBrain
             held = read(conn, query).then(
-              (texts) =>
-                tipsFrom(texts, conn.id === SPOTLIGHT_REF_ID ? 'reference' : 'context', conn.id, deps.redact),
+              (texts) => tipsFrom(texts, conn.id === SPOTLIGHT_REF_ID ? 'reference' : 'context', conn.id, deps.redact),
               () => []
             )
             cache.set(key, held)
