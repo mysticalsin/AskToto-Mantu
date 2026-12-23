@@ -1829,8 +1829,9 @@ describe('ImportJobManager', () => {
       chunkSec: IMPORT_CHUNK_SECONDS,
       lines: [{ speaker: 'unknown', text: 'kept window', t: source.mtimeMs }],
       createdAt: 1,
-      updatedAt: 1
-      // no `pipeline` field — a recovered pre-MQA-235 checkpoint.
+      updatedAt: 1,
+      // no `pipeline` field — the bounded path; its chunks end at pauses, so the cursor still lines up.
+      slabCut: 'pause'
     })
     const second = createManager()
     ;(second.store as MemoryStore).jobs.clear()
@@ -2394,7 +2395,7 @@ describe('import decoder wait and signed-out recovery (MF-24, MF-65, MF-66)', ()
     expect(goneAt).toBeGreaterThan(closedAt)
     expect(index.slice(closedAt, goneAt)).toContain('catchFailDecoder(')
     expect(index.slice(goneAt, goneAt + 800)).toContain('catchFailDecoder(')
-    const jobs = readModuleSource(__dirname, './import-jobs').text
+    const jobs = readModuleSource(__dirname, './import-job-scheduling').text
     expect(jobs).toContain("warn('[import] failDecoder failed:', error)")
     expect(jobs).toContain('if (slot.current === entry) slot.current = null')
   })

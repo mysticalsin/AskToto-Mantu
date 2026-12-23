@@ -97,6 +97,22 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     ]
   },
   {
+    id: 'unsaved-meetings',
+    kind: 'personal',
+    title: 'Meetings waiting to be saved',
+    reads: 'A meeting your meetings folder refused to save: its transcript, title and notes.',
+    storedAt:
+      'Métis app data on this computer, kept apart for each account. Encrypted when transcript encryption is on.',
+    privacyClass: 'P2',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention:
+      'Moved to your meetings folder at a later launch, once the folder accepts it. None under a summary-only policy.',
+    howToDelete: 'Erase in Settings › Meetings › Your data deletes the copies of the open account.',
+    userDataEntries: ['unsaved-meetings'],
+    evidence: ['src/main/features/meetings/unsaved-meeting-keep', 'src/main/features/meetings/kept-meeting-path']
+  },
+  {
     id: 'speech-audio',
     kind: 'personal',
     title: 'Meeting audio',
@@ -162,12 +178,12 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     kind: 'personal',
     title: 'Speaker voices',
     reads: 'Voice samples of speakers you name, kept as voice signatures to recognise them later.',
-    storedAt: ON_THIS_MAC,
+    storedAt: 'Métis app data on this Mac, sealed, in a separate file for each account.',
     privacyClass: 'P2',
     leavesDevice: 'never',
     leavesDeviceDetail: '',
     retention: NOT_YET_STATED,
-    howToDelete: 'Erase in Settings › Meetings › Your data deletes the voice signatures with the rest of your data.',
+    howToDelete: 'Erase in Settings › Meetings › Your data deletes the voice signatures of the open account.',
     userDataEntries: ['voiceprints.bin', 'voiceprints.json'],
     evidence: ['src/main/speaker-id']
   },
@@ -397,6 +413,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
       'logs',
       'time-saved.jsonl',
       'update-receipt.json',
+      'update-failed-version.json',
       'upgrade-receipts.jsonl',
       'diagnostics',
       'Crashpad',
@@ -545,12 +562,12 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     title: 'Teams transcript sync memory',
     reads:
       'One-way hashes of Teams meeting transcripts already imported, with sync timestamps, so they are not imported twice.',
-    storedAt: ON_THIS_MAC,
+    storedAt: 'Métis app data on this Mac, in a separate file for each account.',
     privacyClass: 'P1',
     leavesDevice: 'never',
     leavesDeviceDetail: '',
-    retention: 'Up to 1,000 recent sync hashes kept until overwritten or erased.',
-    howToDelete: 'Erase in Settings › Meetings › Your data.',
+    retention: 'Up to 1,000 recent sync hashes per account, kept until overwritten or erased.',
+    howToDelete: 'Erase in Settings › Meetings › Your data deletes the list of the open account.',
     userDataEntries: ['teams-transcripts-synced.json'],
     evidence: ['src/main/teams-transcript-sync']
   },
@@ -600,6 +617,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     howToDelete: 'Dragging Métis to the Trash does not remove them; delete Métis app data.',
     userDataEntries: [
       'asr-models',
+      'speech-speed.json',
       'local-llm',
       'models',
       'speech-packs',

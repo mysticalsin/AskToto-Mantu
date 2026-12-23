@@ -70,6 +70,7 @@ function makeHarness(overrides: Partial<CohereProvisionerDeps> & { specs?: Devic
     runtimeAvailable: async () => true,
     isCloudOnly: () => false,
     egressAllowed: () => true,
+    downloadsBlocked: () => false,
     selectedEngine: () => 'cohere',
     fetchImpl,
     releaseHost,
