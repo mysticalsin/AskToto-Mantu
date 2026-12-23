@@ -189,6 +189,14 @@ describe('whisper-device-provisioner', () => {
     expect((await h.provisioner.maybeAutoInstallBestWhisperForDevice())?.tier.id).toBe('whisper-base')
   })
 
+  it('downloads nothing by itself when a larger size is already installed', async () => {
+    const h = setupHarness()
+    await h.provisioner.installRecommendedWhisperTier({ explicit: true })
+    h.fetchImpl.mockClear()
+    expect((await h.provisioner.maybeAutoInstallBestWhisperForDevice())?.tier.id).toBe('whisper-turbo')
+    expect(h.fetchImpl).not.toHaveBeenCalled()
+  })
+
   it('respects cloud-only policy, egress block, and user removal', async () => {
     const cloudOnly = setupHarness({ isCloudOnly: () => true })
     expect(await cloudOnly.provisioner.maybeAutoInstallBestWhisperForDevice()).toBeNull()

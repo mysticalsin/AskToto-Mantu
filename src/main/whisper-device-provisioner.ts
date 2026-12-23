@@ -595,6 +595,9 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
     if (isUserRemoved() || (await readChosenTier(deps.rootDir()))) return null
     if (!(await deps.runtimeAvailable())) return null
     if (deps.isCloudOnly()) return null
+    // A size already here and usable is enough: an earlier version may have installed a larger one by itself.
+    const existing = await bestInstalledWhisperTier()
+    if (existing) return existing
     // A blocked host is left to installTier, which records why; a silent return read as "still downloading".
     try {
       return await installTier({ explicit: false })
