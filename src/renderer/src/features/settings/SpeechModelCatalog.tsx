@@ -4,16 +4,16 @@ import { preferredFreshAsrEngine } from '@shared/asr-hardware-preference'
 import { COHERE_DEVICE_TIERS, evaluateCohereHardware } from '@shared/cohere-device-tier'
 import {
   SUPERWHISPER_S1_MINI_SPEC,
-  VOXTRAL_REALTIME_4B_SPEC,
   selectHardwareSpeechProfile,
   type SpeechEngineOption
 } from '@shared/speech-hardware-tier'
 import { formatWhisperTierSize, WHISPER_DEVICE_TIERS, type WhisperDeviceTierId } from '@shared/whisper-device-tier'
+import { resolveSpeechSlot } from '@shared/speech-slot'
 import { isWindows } from '../../lib/keys'
 import { refreshSpeechTierState, useSpeechTierState } from './speech-tier-store'
 
 export type SpeechCatalogSettings = Pick<PublicSettings, 'asrEngine' | 'asrQuality' | 'managedKeys'> &
-  Partial<Pick<PublicSettings, 'localLlm'>>
+  Partial<Pick<PublicSettings, 'localLlm' | 'brokerSpeech' | 'enterpriseLive' | 'cloudSttProvider'>>
 
 interface EngineCardDef {
   id: SpeechEngineOption
@@ -84,7 +84,8 @@ export function buildSpeechHardwareDefaults(input: {
   const whisperSpec = input.recommendedTierId ? WHISPER_DEVICE_TIERS[input.recommendedTierId] : profile.whisperTier.spec
   const whisperSize = formatWhisperTierSize(whisperSpec.totalBytes)
   const voxtralEligible = input.voxtralEligible ?? profile.voxtral.eligible
-  const recommendedAudioModel = voxtralEligible ? 'mistral-voxtral-4b' : 'superwhisper-s1-mini'
+  // Voxtral is never the default or an offer: nothing transcribes with it.
+  const recommendedAudioModel: 'mistral-voxtral-4b' | 'superwhisper-s1-mini' = 'superwhisper-s1-mini'
   // The same rule that picks the first engine: a different "default" here would fetch a second model.
   const recommendedEngine = preferredFreshAsrEngine(safeRam * GIB, safeCores, input.locale)
   const engineLabel = {
@@ -95,8 +96,7 @@ export function buildSpeechHardwareDefaults(input: {
   const coreLabel = safeCores === 1 ? '1 core' : `${safeCores} cores`
   const tierLabel =
     profile.hardwareClass === 'high-end' ? 'High-spec' : profile.hardwareClass === 'balanced' ? 'Balanced' : 'Compact'
-  const defaultAudioLabel =
-    recommendedAudioModel === 'mistral-voxtral-4b' ? 'Mistral Voxtral Realtime 4B' : 'Superwhisper S1-mini'
+  const defaultAudioLabel = 'Superwhisper S1-mini'
   return {
     recommendedEngine,
     recommendedAudioModel,
@@ -176,7 +176,7 @@ export function SpeechModelCatalog({
   const whisperTierSpec = hardwareUnverified
     ? WHISPER_DEVICE_TIERS['whisper-base']
     : tierState
-      ? WHISPER_DEVICE_TIERS[tierState.recommendedTierId]
+      ? WHISPER_DEVICE_TIERS[tierState.activeTierId ?? 'whisper-base']
       : WHISPER_DEVICE_TIERS['whisper-turbo']
   const whisperSize = formatWhisperTierSize(whisperTierSpec.totalBytes)
 
@@ -245,28 +245,7 @@ export function SpeechModelCatalog({
     }
   ]
 
-  const voxtralState = tierState?.voxtral
-  const voxtralReady = voxtralState?.ready === true
-  const voxtralDownloading = voxtralState?.status === 'downloading'
-  const voxtralPct = voxtralState ? Math.max(0, Math.min(100, Math.round(voxtralState.progress * 100))) : 0
-  const voxtralEligible = hardwareUnverified ? false : voxtralState ? voxtralState.eligible : hw.voxtralEligible
   const audioModelCards: AudioModelCardDef[] = [
-    {
-      id: 'mistral-voxtral-4b',
-      title: VOXTRAL_REALTIME_4B_SPEC.label,
-      sizeLabel: formatWhisperTierSize(VOXTRAL_REALTIME_4B_SPEC.totalBytes),
-      desc: voxtralDownloading
-        ? `Downloading for your device (${voxtralPct}%)...`
-        : voxtralReady
-          ? 'Installed offline · 13 languages · real-time streaming voice-to-text.'
-          : 'Mistral real-time voice-to-text & audio model (13 languages, Apache-2.0).',
-      eligible: voxtralEligible,
-      recommended: hw.recommendedAudioModel === 'mistral-voxtral-4b',
-      ineligibleReason: hardwareUnverified
-        ? (voxtralState?.reason ?? 'Device hardware specs unavailable. Requires >= 16 GB RAM and >= 6 cores.')
-        : (voxtralState?.reason ?? 'Requires >= 16 GB RAM and >= 6 cores.'),
-      ...(voxtralDownloading ? { downloadingPct: voxtralPct } : {})
-    },
     {
       id: 'superwhisper-s1-mini',
       title: SUPERWHISPER_S1_MINI_SPEC.label,
@@ -338,6 +317,11 @@ export function SpeechModelCatalog({
             const active = settings.asrEngine === card.id
             const recommended = hw.recommendedEngine === card.id
             const disabled = engineLocked || card.disabled === true
+            // "In use" only for what a meeting would really run: not under cloud speech, nor before the model is here.
+            const running =
+              resolveSpeechSlot(settings) === 'local' &&
+              !(card.id === 'cohere' && !cohereReady) &&
+              !(card.id === 'whisper' && tierState && !tierState.ready)
             return (
               <button
                 key={card.id}
@@ -367,7 +351,7 @@ export function SpeechModelCatalog({
                     )}
                     {active && (
                       <span className="rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)]">
-                        In use
+                        {running ? 'In use' : 'Selected'}
                       </span>
                     )}
                   </span>
@@ -405,7 +389,7 @@ export function SpeechModelCatalog({
         <div className="flex flex-col gap-1.5">
           {audioModelCards.map((card) => {
             const active = currentLocalModelId === card.id
-            const present = localReady?.has(card.id) === true || (card.id === 'mistral-voxtral-4b' && voxtralReady)
+            const present = localReady?.has(card.id) === true
             const disabled = localModelLocked || !card.eligible
             return (
               <button
