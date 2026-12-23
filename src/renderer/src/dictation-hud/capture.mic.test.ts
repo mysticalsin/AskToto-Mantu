@@ -4,7 +4,7 @@ import { HudCapture } from './capture'
 
 type Prefers = HudCapture & { preferMic(label: string): void }
 
-async function constraintsFor(label: string): Promise<unknown> {
+async function constraintsFor(label: string, onMicMissing: () => void = () => undefined): Promise<unknown> {
   const asked: unknown[] = []
   vi.stubGlobal('navigator', {
     mediaDevices: {
@@ -18,7 +18,8 @@ async function constraintsFor(label: string): Promise<unknown> {
       }
     }
   })
-  const capture = new HudCapture({ send: () => undefined, onLevel: () => undefined }) as Prefers
+  const options = { send: () => undefined, onLevel: () => undefined, onMicMissing }
+  const capture = new HudCapture(options) as Prefers
   capture.preferMic(label)
   capture.arm()
   await vi.waitFor(() => expect(asked).toHaveLength(1))
@@ -36,5 +37,13 @@ describe('HudCapture microphone choice', () => {
   it('uses the system default when none is chosen or it is not connected', async () => {
     expect(await constraintsFor('')).not.toHaveProperty('deviceId')
     expect(await constraintsFor('Unplugged Mic')).not.toHaveProperty('deviceId')
+  })
+
+  it('says once that the chosen microphone is not connected', async () => {
+    const missing = vi.fn()
+    await constraintsFor('Unplugged Mic', missing)
+    expect(missing).toHaveBeenCalledTimes(1)
+    await constraintsFor('Desk Headset', missing)
+    expect(missing).toHaveBeenCalledTimes(1)
   })
 })

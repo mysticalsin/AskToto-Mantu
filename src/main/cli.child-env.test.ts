@@ -226,6 +226,7 @@ describe('MF-95 child environment for ask, detect, and npm', () => {
     const result = await detectCli('claude-cli')
     expect(result.ok).toBe(true)
     const versionCall = h.execFileImpl.mock.calls.find((call) => (call[1] as string[])?.[0] === '--version')
+    expect(versionCall?.[2]).toMatchObject({ timeout: 10_000 })
     expect(versionCall).toBeTruthy()
     const env = (versionCall?.[2] as { env: NodeJS.ProcessEnv }).env
     expect(env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC).toBe('1')

@@ -54,15 +54,27 @@ describe('mcp push is sent once or reported', () => {
     expect(write).toHaveBeenCalledTimes(1)
   })
 
-  it('a push that fails on the way says it was not sent', async () => {
-    write.mockResolvedValue({ ok: false, error: 'Could not reach Northwind CRM.' })
-    expect((await push()).error).toBe('Not sent. Could not reach Northwind CRM.')
+  const UNCONFIRMED = 'Not confirmed as sent. Check the tool before you push again.'
+
+  it.each([
+    'Could not reach Northwind CRM.',
+    'fetch failed',
+    'Northwind CRM responded with status 502.',
+    'Timed out connecting to Northwind CRM.'
+  ])('a push that fails on the way does not claim it was not sent: %s', async (error) => {
+    write.mockResolvedValue({ ok: false, error })
+    expect((await push()).error).toBe(`${UNCONFIRMED} ${error}`)
     expect(write).toHaveBeenCalledTimes(1)
   })
 
-  it('a timeout does not claim the push was not sent', async () => {
-    write.mockResolvedValue({ ok: false, error: 'Timed out connecting to Northwind CRM.' })
-    expect((await push()).error).toMatch(/^Not confirmed as sent\./)
+  it('a transport that throws is reported the same way', async () => {
+    write.mockRejectedValue(new Error('socket hang up'))
+    await expect(push()).resolves.toMatchObject({ ok: false, error: `${UNCONFIRMED} socket hang up` })
+  })
+
+  it('a refusal by the tool itself says it was not sent', async () => {
+    write.mockResolvedValue({ ok: false, error: 'Unknown project.', toolRefused: true })
+    expect((await push()).error).toBe('Not sent. Unknown project.')
   })
 
   it('the same push cannot be in flight twice', async () => {

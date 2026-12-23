@@ -228,6 +228,39 @@ describe('voice grammar: a negative phrase inside a search or a note is content'
   })
 })
 
+describe('voice grammar: a retracted search never runs at once', () => {
+  it.each([
+    "search for Northwind salaries, don't",
+    'google Northwind layoffs, forget it',
+    'google Northwind layoffs. No, forget it.',
+    "search for Northwind layoffs. No, don't.",
+    "search for Northwind layoffs, please don't",
+    'search for Northwind layoffs, ah never mind',
+    'search for Northwind layoffs wait never mind',
+    'search for Northwind layoffs, do not do that',
+    'google Northwind layoffs, cancel',
+    'cherche les salaires Northwind, non laisse tomber',
+    'cherche les salaires Northwind, ne le fais pas',
+    'cherche les salaires Northwind. Non, annule.'
+  ])('cancelled: %s', (text) => {
+    expect(parseVoiceUtterance(text)).toEqual({ kind: 'cancelled' })
+  })
+
+  it.each([
+    'search for songs like never mind',
+    'search for Northwind layoffs never mind',
+    'google why cats purr but dogs do not',
+    'search google for the song forget it',
+    'cherche la chanson laisse tomber'
+  ])('unclear, so it asks first: %s', (text) => {
+    expect(parseVoiceUtterance(text)).toMatchObject({ kind: 'action', confirm: true })
+  })
+
+  it('a search without a retraction runs as before', () => {
+    expect(parseVoiceUtterance('search for Northwind pricing')).not.toHaveProperty('confirm')
+  })
+})
+
 describe('voice grammar: questions and the rest', () => {
   it.each([
     'what is the capital of Portugal',
