@@ -2,6 +2,7 @@ import type { ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import { readModuleSource } from '../../../test-helpers/module-source'
+import * as prompts from './ApiKeyPrompt'
 import { ApiKeyPrompt } from './ApiKeyPrompt'
 
 function readAppSurface(): string {
@@ -42,5 +43,31 @@ describe('ApiKeyPrompt (P5): a quiet inline action, not a banner', () => {
     const app = readAppSurface()
     expect(app).toMatch(/<ApiKeyPrompt\b/)
     expect(app).not.toContain('bg-[var(--color-accent)] px-3 py-1.5 text-[11px] font-medium text-white')
+  })
+})
+
+type Removed = (
+  settings: { companyAiRemovedNotice?: boolean; allowedProviders?: string[] | null } | null,
+  open: (tab: 'ai', notice: string) => void,
+  patch: (p: object) => void
+) => ReactElement<{ label: string; onOpen: () => void }> | null
+
+describe('what the prompt says when there is no AI to use', () => {
+  it('says the organization allows none, ahead of "Connect an AI"', () => {
+    const connections = { hasKeys: {}, cliConnected: {}, allowedProviders: [] }
+    const html = renderToStaticMarkup(<ApiKeyPrompt label="x" connections={connections} onOpen={() => {}} />)
+    expect(html).toContain('Your organization allows no AI. Ask IT')
+  })
+
+  it('announces the Company AI removal once, with one click to the AI settings', () => {
+    const removed = (prompts as unknown as { companyAiRemovedPrompt: Removed }).companyAiRemovedPrompt
+    const open = vi.fn()
+    const patch = vi.fn()
+    expect(removed({ companyAiRemovedNotice: false }, open, patch)).toBeNull()
+    const el = removed({ companyAiRemovedNotice: true }, open, patch)!
+    expect(el.props.label).toBe('Company AI was removed. Connect an AI')
+    el.props.onOpen()
+    expect(open).toHaveBeenCalledWith('ai', expect.stringMatching(/^Connect an AI/))
+    expect(patch).toHaveBeenCalledWith({ companyAiRemovedNotice: false })
   })
 })

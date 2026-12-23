@@ -3,7 +3,14 @@ import { join } from 'node:path'
 import { app } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { retireCloudflareAiKey } from './removed-cloudflare-key'
-import { getApiKey, resetAdminManagedCacheForTests, resetSettingsCacheForTests, setApiKey, setSettings } from './store'
+import {
+  getApiKey,
+  getSettings,
+  resetAdminManagedCacheForTests,
+  resetSettingsCacheForTests,
+  setApiKey,
+  setSettings
+} from './store'
 
 vi.mock('electron')
 
@@ -40,6 +47,21 @@ describe('the stored Cloudflare AI key', () => {
     setApiKey('cloudflare', TOKEN)
     await retireCloudflareAiKey()
     expect(getApiKey('cloudflare')).toBe(TOKEN)
+  })
+
+  const notice = (): unknown => (getSettings() as unknown as Record<string, unknown>).companyAiRemovedNotice
+
+  it('tells a person who answered with it, and nobody who had chosen another provider', async () => {
+    setApiKey('cloudflare', TOKEN)
+    await retireCloudflareAiKey()
+    expect(notice()).toBe(true)
+    rmSync(userData, { recursive: true, force: true })
+    mkdirSync(userData, { recursive: true })
+    reset()
+    setApiKey('cloudflare', TOKEN)
+    setSettings({ provider: 'openai' })
+    await retireCloudflareAiKey()
+    expect(notice()).toBeFalsy()
   })
 
   it('is kept where cloud speech reads it', async () => {
