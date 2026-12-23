@@ -183,6 +183,12 @@ describe('whisper-device-provisioner', () => {
     expect((await h.provisioner.bestInstalledWhisperTier())?.tier.id).toBe('whisper-small')
   })
 
+  it('fetches Whisper Base by itself, whatever larger size the memory would allow', async () => {
+    const h = setupHarness()
+    h.setSpecs({ totalMemoryBytes: 12 * GIB, availableMemoryBytes: 5 * GIB, cpuCores: 6 })
+    expect((await h.provisioner.maybeAutoInstallBestWhisperForDevice())?.tier.id).toBe('whisper-base')
+  })
+
   it('respects cloud-only policy, egress block, and user removal', async () => {
     const cloudOnly = setupHarness({ isCloudOnly: () => true })
     expect(await cloudOnly.provisioner.maybeAutoInstallBestWhisperForDevice()).toBeNull()

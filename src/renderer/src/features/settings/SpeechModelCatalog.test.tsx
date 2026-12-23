@@ -61,7 +61,8 @@ describe('SpeechModelCatalog', () => {
     expect(html).toContain('14 languages')
     expect(html).toContain('Apache-2.0')
     expect(html).toContain('data-speech-engine-option="cohere"')
-    expect(html).toContain('Mistral Voxtral Realtime 4B')
+    // Nothing transcribes with it, so it is not offered.
+    expect(html).not.toContain('Voxtral')
     expect(html).toContain('Superwhisper S1-mini')
     expect(html).toContain('Speak to Text')
     expect(html).not.toContain('Speak to write')
@@ -89,7 +90,8 @@ describe('SpeechModelCatalog', () => {
     expect(html).toMatch(/data-speech-engine-option="apple"[^>]*disabled=""/)
     expect(html).not.toMatch(/data-speech-engine-option="parakeet"[^>]*disabled=""/)
     expect(html).not.toMatch(/data-speech-engine-option="whisper"[^>]*disabled=""/)
-    expect(html).toContain('Mistral Voxtral Realtime 4B')
+    // Nothing transcribes with it, so it is not offered.
+    expect(html).not.toContain('Voxtral')
     expect(html).toContain('Superwhisper S1-mini')
   })
 

@@ -82,3 +82,32 @@ describe('standalone dictation speech routing', () => {
     })
   })
 })
+
+describe('the selected engine and the dictation language', () => {
+  const samples = new Float32Array(1600).fill(0.1)
+
+  it('dictates with Apple Speech when it is selected and available, loading no Parakeet', async () => {
+    const appleSpeechTranscribe = vi.fn(async () => 'apple text')
+    const deps = makeDeps({
+      getSettings: () => ({ asrEngine: 'apple', asrLanguage: 'French' }),
+      appleSpeechAvailable: () => true,
+      appleSpeechTranscribe
+    })
+    expect(await shouldWarmParakeetForDictation(deps)).toBe(false)
+    expect(await transcribeStandaloneDictation(samples, deps)).toBe('apple text')
+    expect(appleSpeechTranscribe).toHaveBeenCalledWith(samples, 'fr-FR')
+    expect(deps.parakeetTranscribe).not.toHaveBeenCalled()
+  })
+
+  it.each(['whisper', 'cohere'] as const)('keeps the dictation language over the meeting one on %s', async (engine) => {
+    const files = { encoder: '/e', decoder: '/d', tokens: '/t' }
+    const deps = makeDeps({
+      getSettings: () => ({ asrEngine: engine, asrLanguage: 'French' }),
+      bestInstalledCohereTier: vi.fn(async () => ({ files })),
+      bestInstalledWhisperTier: vi.fn(async () => ({ files }))
+    })
+    await transcribeStandaloneDictation(samples, deps, 'es')
+    const decode = engine === 'cohere' ? deps.cohereSherpaTranscribe : deps.whisperSherpaTranscribe
+    expect(decode).toHaveBeenCalledWith(samples, files, { priority: 'dictation', language: 'es' })
+  })
+})

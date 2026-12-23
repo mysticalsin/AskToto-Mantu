@@ -477,8 +477,8 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
 
         const specs = await readSpecsFreshIfNeeded()
         if (controller.signal.aborted) return null
-        const rec = recommendWhisperDeviceTier(specs)
-        const spec = tiers[rec.tierId]
+        // By itself Métis fetches the one model Settings marks as picked: Base. A larger size is the person's own pick.
+        const spec = tiers[options.explicit ? recommendWhisperDeviceTier(specs).tierId : 'whisper-base']
 
         if (await isTierVerified(spec.id)) {
           if (controller.signal.aborted) return null
