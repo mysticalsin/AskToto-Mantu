@@ -39,6 +39,7 @@ import { DUST_EMPTY_AGENTS_ERROR } from '@shared/dust-validate'
 import { profileScope, settingsForAccount, writeForAccount } from './account-settings'
 import { mainLog } from './logger'
 import { isPickStale, withFirstReadyProvider } from './first-ready-provider'
+import { policyText } from './policy-text'
 import { allowedProvidersFrom, withoutCloudflareAi } from './removed-cloudflare-ai'
 import {
   KeychainKeyRecoveryError,
@@ -129,7 +130,7 @@ const adminCache = new AdminManagedCache({
   readIdentity: adminPolicyIdentity,
   readTrusted: () => {
     if (freshAdminRead)
-      return freshAdminRead.status === 'present' ? Buffer.from(freshAdminRead.bytes).toString('utf8') : null
+      return freshAdminRead.status === 'present' ? policyText(Buffer.from(freshAdminRead.bytes).toString('utf8')) : null
     return readTrustedAdminManaged()
   }
 })
@@ -198,7 +199,7 @@ function readUserManagedCached(path: string): { raw: string | null; error?: unkn
   const c = _userManagedCache
   if (st && c && c.path === path && c.mtime === st.mtime && c.size === st.size && c.ino === st.ino) return c
   try {
-    const raw = readFileSync(path, 'utf8')
+    const raw = policyText(readFileSync(path, 'utf8'))
     if (st) {
       _userManagedCache = { path, ...st, raw }
       return _userManagedCache
@@ -220,7 +221,7 @@ function readPolicyFile<T>(path: string, source: 'user' | 'admin', fallback: T, 
       managedPolicyAuthority.setUnreadable(source)
       return fallback
     }
-    return parse(Buffer.from(freshUserManagedRead.bytes).toString('utf8'))
+    return parse(policyText(Buffer.from(freshUserManagedRead.bytes).toString('utf8')))
   }
   const res = readUserManagedCached(path)
   if (res.error !== undefined) {

@@ -2,6 +2,7 @@ import { app } from 'electron'
 import { readFileSync } from 'node:fs'
 import { url as inspectorUrl } from 'node:inspector'
 import { join } from 'node:path'
+import { policyText } from './policy-text'
 import { readTrustedAdminManaged } from './win-security'
 
 /** True when the admin-trusted machine-wide managed-config (the held-fd win32 read) sets `key: true`. */
@@ -21,7 +22,8 @@ export function authEnforced(): boolean {
   // path since it carries no win32 trust boundary.
   if (adminFlag('requireAuth')) return true
   try {
-    return JSON.parse(readFileSync(join(app.getPath('userData'), 'managed-config.json'), 'utf8'))?.requireAuth === true
+    const user = readFileSync(join(app.getPath('userData'), 'managed-config.json'), 'utf8')
+    return JSON.parse(policyText(user))?.requireAuth === true
   } catch {
     return false // not present
   }
