@@ -191,7 +191,7 @@ export interface MeetingReading {
 
 /** What only the cheap model is told: it turned a dare into doubt about the product (measured). */
 const NOT_A_FINDING =
-  'A joke, a dare, a bet or a figure of speech is not a signal, a missed signal, feedback or a commitment: ' +
+  '\n\nA joke, a dare, a bet or a figure of speech is not a signal, a missed signal, feedback or a commitment: ' +
   'leave it out, and never read doubt, interest or a plan into it.\n'
 
 /** Cheap readings still waiting for the step-up model, so a meeting retried in this run is not billed on the cheap
