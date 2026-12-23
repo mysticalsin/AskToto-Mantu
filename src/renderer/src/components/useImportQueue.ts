@@ -8,6 +8,7 @@ import {
   skippedImportMessage,
   unstartedImportMessage
 } from './import-queue'
+import { onImportCommandError } from './import-command-error'
 
 const SUMMARY_ONLY_IMPORT_NOTICE =
   'Recording import currently requires retaining a full transcript. Your organization’s summary-only policy prevents import. Your original recording is unchanged.'
@@ -26,6 +27,8 @@ export function useImportQueue(refreshList: () => void) {
   const upsertJob = useCallback((job: ImportJobView): void => {
     setJobs((current) => [job, ...current.filter((existing) => existing.jobId !== job.jobId)])
   }, [])
+
+  useEffect(() => onImportCommandError(setError), [])
 
   useEffect(() => {
     let stale = false

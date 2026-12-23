@@ -906,7 +906,7 @@ export const Review = memo(function Review({
       setOutlookDraftLocalError(
         outlook?.signedIn
           ? 'Outlook draft permission is not granted. Métis will not send mail. Use Open in Mail.'
-          : 'Connect Outlook in Settings → Calendar. Métis will not send mail.'
+          : 'Connect Outlook in Settings → Meetings. Métis will not send mail.'
       )
       return
     }
@@ -1429,7 +1429,7 @@ export const Review = memo(function Review({
                 ) : (
                   <TextButton
                     onClick={() =>
-                      setOutlookDraftLocalError('Connect Outlook in Settings → Calendar. Métis will not send mail.')
+                      setOutlookDraftLocalError('Connect Outlook in Settings → Meetings. Métis will not send mail.')
                     }
                   >
                     <Mail size={11} /> Connect Outlook

@@ -68,7 +68,7 @@ export function IntelligenceTab({
 }): JSX.Element {
   const showIntelligence = section === 'all' || section === 'intelligence'
   const showConnections = section === 'all' || section === 'connections'
-  // Local AI tools and webhooks are for administrators (specs/006-settings-focus, D-5).
+  // Local AI tools are for administrators (specs/006-settings-focus, D-5).
   const admin = useAdminSettings()
   const initialLayout = layoutSnapshot()
   const [meetings, setMeetings] = useState<MeetingSummary[] | null>(null)

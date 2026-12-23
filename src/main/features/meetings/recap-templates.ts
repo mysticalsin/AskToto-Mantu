@@ -4,8 +4,8 @@
  * persistence for user custom templates.
  */
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { z } from 'zod'
 import {
   RecapTemplateSchema,
@@ -77,6 +77,16 @@ const CustomTemplatesFileSchema = z.object({
   templates: z.array(RecapTemplateSchema)
 })
 
+// Its own file, so a choice made before templates reached the prompt (kept only by the window) never applies.
+const ChoiceFileSchema = z.object({ version: z.literal(1), id: z.string().min(1).max(80) })
+
+let chosen: RecapTemplate | null = null
+
+/** The template the person picked for recaps. Null: each recap keeps its meeting mode's layout. */
+export function chosenRecapTemplate(): RecapTemplate | null {
+  return chosen
+}
+
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
@@ -140,6 +150,8 @@ export interface RecapTemplateStore {
   save(input: SaveRecapTemplateInput): Promise<RecapTemplate>
   remove(id: string): Promise<boolean>
   match(title: string): Promise<RecapTemplate>
+  choose(id: string | null): Promise<RecapTemplate | null>
+  chosen(): Promise<RecapTemplate | null>
 }
 
 /**
@@ -167,8 +179,28 @@ export function createRecapTemplateStore(filePath: string): RecapTemplateStore {
     return [...BUILT_IN_RECAP_TEMPLATES, ...custom]
   }
 
+  const choicePath = join(dirname(filePath), 'recap-template-choice.json')
+  const readChoice = async (): Promise<RecapTemplate | null> => {
+    try {
+      const { id } = ChoiceFileSchema.parse(JSON.parse(await readFile(choicePath, 'utf8')))
+      chosen = (await list()).find((t) => t.id === id) ?? null
+    } catch {
+      chosen = null
+    }
+    return chosen
+  }
+  // Prime at boot, so the first recap after a restart already follows the choice.
+  void readChoice()
+
   return {
     list,
+    chosen: readChoice,
+
+    async choose(id): Promise<RecapTemplate | null> {
+      if (id === null) await rm(choicePath, { force: true })
+      else if ((await list()).some((t) => t.id === id)) await atomicWriteJson(choicePath, { version: 1, id })
+      return readChoice()
+    },
 
     async save(rawInput): Promise<RecapTemplate> {
       const input = SaveRecapTemplateInputSchema.parse(rawInput)
@@ -190,6 +222,7 @@ export function createRecapTemplateStore(filePath: string): RecapTemplateStore {
       const idx = existing.findIndex((t) => t.id === id)
       const updated = idx >= 0 ? existing.map((t, i) => (i === idx ? nextTemplate : t)) : [...existing, nextTemplate]
       await writeCustom(updated)
+      await readChoice()
       return nextTemplate
     },
 
@@ -199,6 +232,7 @@ export function createRecapTemplateStore(filePath: string): RecapTemplateStore {
       const filtered = existing.filter((t) => t.id !== id)
       if (filtered.length === existing.length) return false
       await writeCustom(filtered)
+      await readChoice()
       return true
     },
 

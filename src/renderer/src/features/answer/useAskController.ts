@@ -213,7 +213,7 @@ export function useAskController(deps: AskControllerDeps) {
         blockedByOrg
           ? orgBlockedNotice(settings!.allowedProviders!)
           : needsEndpoint
-            ? `No endpoint URL set for ${PROVIDERS[settings!.provider].label}. Open Settings → Advanced and add it.`
+            ? `No endpoint URL set for ${PROVIDERS[settings!.provider].label}. Open Settings → AI Models and add it.`
             : CONNECT_AI_NOTICE
       )
       return false

@@ -26,6 +26,7 @@ import {
   SaveAutoFilingRuleInputSchema,
   SaveRecapTemplateInputSchema,
   SaveScratchpadNotesInputSchema,
+  SetDefaultRecapTemplateInputSchema,
   SearchVoiceMemosInputSchema,
   type AutoFilingResolution,
   type AutoFilingRule,
@@ -51,7 +52,7 @@ export interface MeetingWorkflowsIpcDependencies {
     patch: Partial<MeetingDetectionConfig>
   ): Promise<MeetingDetectionConfig> | MeetingDetectionConfig
   detector: Pick<MeetingDetector, 'dismiss'>
-  templates: Pick<RecapTemplateStore, 'list' | 'save' | 'remove' | 'match'>
+  templates: Pick<RecapTemplateStore, 'list' | 'save' | 'remove' | 'match' | 'chosen' | 'choose'>
   autoFiler: Pick<AutoFilingRuleStore, 'list' | 'save' | 'remove' | 'resolve'>
   continueMeeting(input: {
     filePath: string
@@ -175,6 +176,21 @@ export function registerMeetingWorkflowsIpc(deps: MeetingWorkflowsIpcDependencie
     MatchRecapTemplateInputSchema,
     (): RecapTemplate | null => null,
     ({ title }) => deps.templates.match(title)
+  )
+
+  handleRead<string | null>(
+    MEETING_WORKFLOWS_IPC.getDefaultRecapTemplate,
+    'getDefaultRecapTemplate',
+    () => null,
+    async () => (await deps.templates.chosen())?.id ?? null
+  )
+
+  handleValidated(
+    MEETING_WORKFLOWS_IPC.setDefaultRecapTemplate,
+    'setDefaultRecapTemplate',
+    SetDefaultRecapTemplateInputSchema,
+    failAck,
+    async ({ id }) => ({ ok: ((await deps.templates.choose(id))?.id ?? null) === id })
   )
 
   handleRead<AutoFilingRule[]>(

@@ -865,7 +865,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                     const notice = blockedByOrg
                       ? orgBlockedNotice(settings.allowedProviders!)
                       : needsEndpoint
-                        ? `No endpoint URL set for ${activeDef.label}. Open Settings → Advanced and add it.`
+                        ? `No endpoint URL set for ${activeDef.label}. Open Settings → AI Models and add it.`
                         : CONNECT_AI_NOTICE
                     return <ApiKeyPrompt label={cta} connections={settings} onOpen={() => openSettings('ai', notice)} />
                   })())}
