@@ -84,8 +84,8 @@ describe('DecisionsSection', () => {
     expect(html).toContain('Budget frozen')
     expect(html).toContain('Timing')
     expect(html).toContain('Beta')
-    expect(html).toContain('2026-03-01')
-    expect(html).toContain('2026-02-20-call.md')
+    expect(html).toContain('1 Mar')
+    expect(html).not.toContain('2026-02-20-call.md')
   })
 
   it('uses the shared category labels, and a readable fallback for an unknown category', () => {
