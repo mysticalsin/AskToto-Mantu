@@ -1976,12 +1976,11 @@ async function performStartRebuild(
     mainLog.warn(`[brain] could not preserve quarantined files before rebuild: ${String(error)}`)
     return { queued: 0, error: 'Could not keep the damaged correction files safe, so nothing was rebuilt. Try again.' }
   }
-  // MQA-046: an index.json write can still be mid tmp+rename right now: maybeFinishDrain fires a DETACHED one
-  // and calls maybeStartSourceRefresh on the very next statement, so purgeBrain's rmSync lands inside its window. Either the stray tmp file survives the wipe and fails purgeBrain's
-  // own "nothing but the preserved journal remains" check (a rebuild that refuses for no visible reason),
-  // or the rename completes into the directory purgeBrain re-creates for the journal and resurrects the
-  // PRE-purge ledger: the re-extraction scan then sees every meeting as already indexed, queues nothing,
-  // and a wiped brain reports itself fully indexed. Settle it, and remove our pages: the purge keeps their folder.
+  if (rebuildWorkBusy()) return { queued: 0, error: REBUILD_BUSY_ERROR } // refuse while our pages are still there
+  // MQA-046: maybeFinishDrain fires a DETACHED index.json write that can be mid tmp+rename when purgeBrain's rmSync
+  // lands. A stray tmp file then fails purgeBrain's "only the preserved journal remains" check, or the rename lands in
+  // the re-created directory and resurrects the PRE-purge ledger: the scan sees every meeting as indexed, queues
+  // nothing, and a wiped brain reports itself fully indexed. Settle it, and remove our pages: the purge keeps the folder.
   await Promise.all([whenIndexWritesSettle(), purgeOkfMirror(brainDir(s)).catch(() => null)])
   // The awaits above can outlast the first gate: the index may have become unavailable meanwhile.
   const unavailableNow = await rebuildUnavailableError(s, rebuildGuard)

@@ -38,7 +38,7 @@ import { pendingRetractions, retractMeeting } from '../brain/retract-meeting'
 import { reingestAfterUnflag } from '../brain/call-type-wiring'
 import { liveCallTypePort } from '../brain/call-type-port'
 import { purgeBrain } from '../brain/store'
-import { eraseHoldingOkfRuns, OKF_DIR_NAME } from '../brain/okf-mirror'
+import { eraseHoldingOkfRuns, OKF_DIR_NAME, okfLeftNote } from '../brain/okf-mirror'
 import { safeMeetingBasename } from '../meeting-path'
 import { resolveMeetingsFolder, appendDebrief } from '../transcripts'
 import { exportFailureMessage, readSavedMeeting } from '../history-actions'
@@ -86,7 +86,7 @@ async function acknowledgeEdit(s: Settings, file: string): Promise<void> {
 }
 
 const leftBehindDetail = (s: Settings): string =>
-  `Some copies could not be removed, usually because a file is locked. Métis tries again the next time it starts. The plain-text copies are in ${join(brainDir(s), OKF_DIR_NAME)}.`
+  `Some copies could not be removed, usually because a file is locked or not on this device. Métis tries again the next time it starts. The plain-text copies are in ${join(brainDir(s), OKF_DIR_NAME)}. ${okfLeftNote(brainDir(s))}`.trim()
 
 /** True while the retraction of `file` is still recorded as unfinished. */
 function retractionUnfinished(s: Parameters<typeof pendingRetractions>[0], file: string): boolean {

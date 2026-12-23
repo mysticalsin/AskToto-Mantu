@@ -253,7 +253,8 @@ describe('organizer stays out of the way', () => {
   })
 })
 
-const NOTICE = 'Written by Métis. Changes here are replaced. Put your own notes in a page of your own.'
+const NOTICE =
+  'Written by Métis. Changes here are replaced. To keep a page, delete its managed_by line. Put your own notes in a page of your own.'
 const person = (name: string, role = 'lead') => ({ id: name, name, role, meetings: [] })
 const withPeople = (...people: unknown[]): BrainRead => ({ ...brainWith(1), people }) as unknown as BrainRead
 const organize = (brain: BrainRead, nowMs = DAY1) =>
@@ -333,11 +334,11 @@ describe('only what a retry can fix keeps a removal open', () => {
     expect(read('people/mine.md')).toBe('my notes\n')
   })
 
-  it('reports a cloud-only page the manifest does not list without blocking', async () => {
-    put('meetings/old.md', 'placeholder\n')
+  it('reports a cloud-only file under a name we never generate without blocking', async () => {
+    put('meetings/old notes.md', 'placeholder\n')
     cloudOnly()
     await expectClosed()
-    expect(existsSync(page('meetings/old.md'))).toBe(true)
+    expect(existsSync(page('meetings/old notes.md'))).toBe(true)
   })
 
   it('removes a cloud-only page the manifest lists', async () => {
@@ -509,5 +510,159 @@ describe('one bad file does not spoil the run', () => {
     writeFileSync(join(brainDir(s), 'okf-manifest.json'), text)
     const r = await organize(brainWith(1))
     expect(r.ran).toBe(true)
+  })
+})
+
+type Verdict = 'local' | 'dataless' | 'unknown'
+/** A cloud check with one answer for every file; `delayMs(call, files)` makes it slower than the gateway waits. */
+const checkAnswers = (verdict: Verdict, delayMs: (call: number, files: number) => number = () => 0): number[] => {
+  const batches: number[] = []
+  useStorageForTests({
+    detector: {
+      classify: async (files) => {
+        const wait = delayMs(batches.push(files.length), files.length)
+        if (wait > 0) await new Promise((r) => setTimeout(r, wait))
+        return new Map(files.map((f) => [f.path, verdict]))
+      }
+    }
+  })
+  return batches
+}
+
+describe('a page that cannot be read or checked is never replaced or removed', () => {
+  const retract = () => retractMeeting(s, MEETING, { reason: 'delete' })
+  const jane = 'people/jane-doe.md'
+  const janeWithoutMarker = async (): Promise<string> => {
+    await organize(withPeople(person('Jane Doe')))
+    const mine = `${read(jane).replace('managed_by: metis-okf\n', '')}\nmy own words\n`
+    put(jane, mine)
+    return mine
+  }
+  const director = () => organize(withPeople(person('Jane Doe', 'director')), DAY2)
+
+  it.each([
+    'unknown',
+    'slow'
+  ] as const)('keeps a page whose marker was removed when the cloud check is %s', async (how) => {
+    const mine = await janeWithoutMarker()
+    if (how === 'unknown') checkAnswers('unknown')
+    else checkAnswers('local', () => 2_300)
+    await director()
+    expect(read(jane)).toBe(mine)
+    expect((await retract()).complete).toBe(false)
+    expect(read(jane)).toBe(mine)
+    expect(pendingRetractions(s).map((p) => p.file)).toEqual([MEETING])
+  }, 40_000)
+
+  it('asks again after a slow cloud check and then reads the page', async () => {
+    const contact = (role: string) => person('Contact One', role)
+    await organize(withPeople(person('Jane Doe'), contact('lead')))
+    const mine = read(jane).replace('managed_by: metis-okf\n', '')
+    put(jane, mine)
+    checkAnswers('local', (call) => (call === 1 ? 2_300 : 0))
+    await organize(withPeople(person('Jane Doe', 'director'), contact('director')), DAY2)
+    expect(read(jane)).toBe(mine)
+    expect(read('people/contact-one.md')).toContain('director')
+  }, 20_000)
+
+  it('checks a large folder in small batches', async () => {
+    const people = (role: string) => Array.from({ length: 250 }, (_, i) => person(`Contact ${i}`, role))
+    await organize(withPeople(...people('lead')))
+    const batches = checkAnswers('local')
+    const r = await organize(withPeople(...people('director')), DAY2)
+    expect((r.receipt?.filesWritten ?? 0) >= 250).toBe(true)
+    expect(Math.max(...batches) <= 100).toBe(true)
+  }, 20_000)
+
+  it('keeps a cloud-only listed page whose size changed, and keeps the removal open', async () => {
+    const mine = await janeWithoutMarker()
+    cloudOnly()
+    await director()
+    expect(read(jane)).toBe(mine)
+    expect((await retract()).complete).toBe(false)
+    expect(read(jane)).toBe(mine)
+  })
+
+  it('retries a removal once the cloud check answers again', async () => {
+    await organize(brainWith(1))
+    checkAnswers('unknown')
+    expect((await retract()).complete).toBe(false)
+    expect(existsSync(page('meetings/zephyr-kickoff.md'))).toBe(true)
+    useStorageForTests()
+    expect((await retract()).complete).toBe(true)
+    expect(mentioning('zephyr')).toEqual([])
+  })
+
+  it('counts an unchecked page of an earlier version and says how many were left', async () => {
+    put('meetings/old-sync.md', '---\nmanaged_by: metis-okf\n---\nzephyr\n')
+    cloudOnly()
+    await organize(brainWith(1))
+    expect(readOkfState(brainDir(s)).lastRunDate).toBe('2026-11-30')
+    const forgot = await forgetPersonWithReceipt(s, 'Jane Doe')
+    expect(forgot.ok).toBe(false)
+    expect(JSON.stringify(forgot)).toContain('1 page was left untouched')
+    expect((await retract()).complete).toBe(false)
+    expect(existsSync(page('meetings/old-sync.md'))).toBe(true)
+  })
+
+  // Windows ignores these permission bits.
+  it('counts a page of an earlier version that cannot be opened', async () => {
+    if (process.platform === 'win32') return
+    put('meetings/old-sync.md', '---\nmanaged_by: metis-okf\n---\nzephyr\n')
+    chmodSync(page('meetings/old-sync.md'), 0o000)
+    try {
+      expect((await retract()).complete).toBe(false)
+      expect(existsSync(page('meetings/old-sync.md'))).toBe(true)
+    } finally {
+      chmodSync(page('meetings/old-sync.md'), 0o600)
+    }
+  })
+})
+
+describe('copies of our pages', () => {
+  const copies = [
+    'people/jane-doe (my copy).md',
+    'people/jane-doe-LAPTOP.md',
+    'people/jane-doe (conflicted copy 2026-06-01).md',
+    'people/Jane.md'
+  ]
+
+  it('the daily clean-up leaves renamed and conflict copies, and a deleted meeting removes them', async () => {
+    await organize(withPeople(person('Jane Doe')))
+    const text = `${read('people/jane-doe.md')}\ntyped by hand\n`
+    for (const copy of copies) put(copy, text)
+    put('people/former-contact.md', text)
+    const r = await organize(brainWith(1), DAY2)
+    expect(existsSync(page('people/jane-doe.md'))).toBe(false)
+    expect(existsSync(page('people/former-contact.md'))).toBe(false)
+    for (const copy of copies) expect(read(copy)).toBe(text)
+    expect(r.receipt?.filesKept).toBe(copies.length)
+    expect((await retractMeeting(s, MEETING, { reason: 'confidential' })).complete).toBe(true)
+    for (const copy of copies) expect(existsSync(page(copy))).toBe(false)
+  })
+})
+
+describe('the daily run during a rebuild', () => {
+  const rebuilding = (pending: boolean) => async (): Promise<BrainRead> => {
+    const brain = brainWith(pending ? 0 : 1)
+    return { ...brain, index: { ...brain.index, replayPending: pending } }
+  }
+  const daily = (over: Record<string, unknown>) =>
+    triggerOkfOrganize(deps(over), { force: false, reason: 'daily-tick' })
+
+  it('does nothing and leaves the day open until the replay is over', async () => {
+    mkdirSync(mirror(), { recursive: true })
+    expect((await daily({ readBrainDashboard: rebuilding(true) })).ran).toBe(false)
+    expect(filesUnder(mirror())).toEqual([])
+    expect(readOkfState(brainDir(s)).lastRunDate).toBe(null)
+    expect((await daily({ readBrainDashboard: rebuilding(false) })).ran).toBe(true)
+    expect(mentioning('zephyr').length > 0).toBe(true)
+  })
+
+  it('reads the brain once for two ticks at the same moment', async () => {
+    const d = deps()
+    const tick = () => triggerOkfOrganize(d, { force: false, reason: 'daily-tick' })
+    await Promise.all([tick(), tick()])
+    expect(d.readBrainDashboard.mock.calls.length).toBe(1)
   })
 })

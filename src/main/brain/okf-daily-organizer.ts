@@ -10,7 +10,7 @@
  * - Supports on-demand Force Run from the Mantu Intelligence dashboard button.
  */
 import { readFileSync } from 'node:fs'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { RENDERABLE_PROVENANCE_STATES, type BrainRead } from '@shared/brain'
 import { redactSecrets } from '@shared/redact'
@@ -96,10 +96,9 @@ export function shouldRunDailyOkf(state: OkfOrganizerState | null, nowMs = Date.
   return !state || state.lastRunDate !== today
 }
 
-export function readOkfState(brainDir: string): OkfOrganizerState {
-  const file = join(brainDir, OKF_STATE_FILE)
+function parseOkfState(text: string): OkfOrganizerState {
   try {
-    const parsed = JSON.parse(readFileSync(file, 'utf8')) as Partial<OkfOrganizerState>
+    const parsed = JSON.parse(text) as Partial<OkfOrganizerState>
     return {
       lastRunDate: typeof parsed.lastRunDate === 'string' ? parsed.lastRunDate : null,
       lastRunAt: typeof parsed.lastRunAt === 'number' ? parsed.lastRunAt : null,
@@ -108,6 +107,19 @@ export function readOkfState(brainDir: string): OkfOrganizerState {
   } catch {
     return { lastRunDate: null, lastRunAt: null, lastSummary: null }
   }
+}
+
+export function readOkfState(brainDir: string): OkfOrganizerState {
+  try {
+    return parseOkfState(readFileSync(join(brainDir, OKF_STATE_FILE), 'utf8'))
+  } catch {
+    return parseOkfState('')
+  }
+}
+
+/** `readOkfState` without holding the main thread: the file is in the synced folder. */
+export async function loadOkfState(brainDir: string): Promise<OkfOrganizerState> {
+  return parseOkfState(await readFile(join(brainDir, OKF_STATE_FILE), 'utf8').catch(() => ''))
 }
 
 export async function writeOkfState(brainDir: string, state: OkfOrganizerState): Promise<void> {
@@ -657,7 +669,7 @@ async function organize(options: OkfRunOptions): Promise<OkfRunResult> {
     if (shouldStop()) throw new OkfInterrupted('organizer run interrupted')
   }
   const nowMs = options.nowMs ?? Date.now()
-  const state = readOkfState(options.brainDir)
+  const state = await loadOkfState(options.brainDir)
   if (!options.force && !shouldRunDailyOkf(state, nowMs)) {
     return { ran: false, skipped: 'already-ran-today', receipt: state.lastSummary }
   }
