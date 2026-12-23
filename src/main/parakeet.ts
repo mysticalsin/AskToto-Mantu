@@ -673,7 +673,8 @@ export async function parakeetRelease(): Promise<void> {
 
 /** Release the Parakeet helper immediately if it is idle (no active/queued requests) to reclaim ONNX arena RAM. */
 export async function parakeetReleaseIfIdle(): Promise<void> {
-  if (blockedRelease || releaseGate) return
+  // A meeting holds the helper: the next window would reload it straight away, inside its decode budget.
+  if (blockedRelease || releaseGate || parakeetHeld()) return
   if (!current || current.state !== 'active' || current.pending.size > 0 || admittedRequests > 0) return
   await terminateGeneration(current, new Error('Parakeet released while idle to reclaim memory.'))
 }

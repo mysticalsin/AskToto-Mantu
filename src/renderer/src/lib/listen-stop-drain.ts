@@ -1,4 +1,6 @@
 import type { ListenAudioChannel } from './listen-audio-channels'
+import { BEHIND_MSG, MODEL_FALLBACK_NOTE } from './listen-admitted-queue'
+import { CLOUD_LANGUAGE_NEXT_START_MSG, ON_DEVICE_FALLBACK_NOTE, RUNTIME_FALLBACK_NOTE } from './listen-notes'
 
 export type StopDrainOutcome = 'drained' | 'aborted' | 'revoked'
 export type StopDrainCallback = (outcome: StopDrainOutcome) => void
@@ -42,7 +44,7 @@ export function missingSpeechMessage(samples: number): string | null {
 }
 
 export const FINISHING_MSG =
-  'Finishing the transcript. This can take a minute, and your meeting will be saved when it is done.'
+  'Finishing the transcript. Keep Métis open: this can take a minute, and your meeting is saved when it is done.'
 export const MODEL_FAILED_STOP_MSG =
   'The speech model could not load. Check your internet connection and free disk space, then start Listen again.'
 
@@ -80,3 +82,32 @@ export interface StopDrainOperation {
   modelFailed?: boolean
   beginDrain: () => void
 }
+
+// Notes that say how Listen is running, not why a meeting has no words.
+const NOT_A_PROBLEM = new Set([
+  BEHIND_MSG,
+  FINISHING_MSG,
+  MODEL_FALLBACK_NOTE,
+  ON_DEVICE_FALLBACK_NOTE,
+  RUNTIME_FALLBACK_NOTE,
+  CLOUD_LANGUAGE_NEXT_START_MSG
+])
+
+// Listen's own reason, mirrored for Review, which is not handed Listen's state.
+let speechProblem: string | null = null
+const speechProblemListeners = new Set<() => void>()
+
+export function publishSpeechProblem(error: string | null, modelFailed: boolean): void {
+  const shown = error && !NOT_A_PROBLEM.has(error) ? error : null
+  const next = shown ?? (modelFailed ? MODEL_FAILED_STOP_MSG : null)
+  if (next === speechProblem) return
+  speechProblem = next
+  for (const listener of speechProblemListeners) listener()
+}
+
+export function subscribeSpeechProblem(listener: () => void): () => void {
+  speechProblemListeners.add(listener)
+  return () => void speechProblemListeners.delete(listener)
+}
+
+export const readSpeechProblem = (): string | null => speechProblem

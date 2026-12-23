@@ -205,7 +205,8 @@ export function createListenBrokerTransport(getHost: () => Record<string, any>) 
       }
       // Enterprise-live CLOUD_ONLY: refuse local Whisper/Parakeet/Apple before any host/worker boots.
       // Honest error — never silently fall through to another local engine.
-      const startGate = await gateStartEngine(engine, enterpriseLiveRef.current, cloudSttProviderRef.current)
+      const ent = enterpriseLiveRef.current
+      const startGate = await gateStartEngine(engine, ent, cloudSttProviderRef.current, undefined, language)
       engine = startGate.engine
       if (!startGate.ok) {
         setState((s) => ({
