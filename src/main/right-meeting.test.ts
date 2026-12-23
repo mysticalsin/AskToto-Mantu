@@ -38,6 +38,8 @@ import { createMeetingAutoStart } from './calendar/meeting-autostart'
 import { sendMeetingRecordPrompt } from './calendar/meeting-record-prompt'
 import { noteRecording } from './features/live-coach/recording-session'
 import { composeSavedMeeting } from './features/meetings/compose-saved-meeting'
+import { evaluateMeetingAutoStopStep, createInitialAutoStopState } from './features/meetings/meeting-auto-stop'
+import { mainLog } from './logger'
 import { createSmartAutoStopController } from './features/meetings/smart-auto-stop-controller'
 import {
   getActiveMeetingContext,
@@ -363,5 +365,151 @@ describe('N12: two Teams meetings at once', () => {
     expect(fetchMock).not.toHaveBeenCalled()
     expect(lines).toHaveLength(1)
     expect(lines[0]).toMatch(/two teams meetings/i)
+  })
+})
+
+describe('N1: only a meeting that is running, or about to, names a recording', () => {
+  const day = 24 * 60 * MIN
+  const acme = (start: number) => invite('Acme review', start, start + 60 * MIN, 'Sera Voss')
+  const north = (start: number) => invite('Northwind planning', start, start + 60 * MIN, 'Orin Pell')
+
+  /** Records at `at`, reads that calendar, stops, and saves. */
+  async function savedAt(at: number, events: CalendarEventWithAttendees[]) {
+    noteRecording(true, at, at)
+    const live = await refreshActiveMeetingAttendees({
+      now: () => at,
+      force: true,
+      readAuth: () => ({}),
+      readProfileName: () => 'Quinn Host',
+      readBrainNames: async () => [],
+      fetchCalendarEvents: async () => events,
+      applyScreenUserName: () => {},
+      applyScreenPeople: () => {}
+    })
+    noteRecording(false)
+    const saved = await composeSavedMeeting(DEFAULT_SETTINGS, {
+      title: 'Budget talk',
+      mode: 'meeting',
+      startedAt: at,
+      lines: [{ speaker: 'you', text: 'Hello.', t: at }],
+      recap: ''
+    })
+    return { live: live.attendees, title: saved.title, document: saved.document }
+  }
+
+  async function expectNoMeeting(at: number, events: CalendarEventWithAttendees[]) {
+    const got = await savedAt(at, events)
+    expect(got.title).toBe('Budget talk')
+    expect(got.document).not.toContain('Sera Voss')
+    expect(got.document).not.toContain('Orin Pell')
+    expect(got.live).toEqual([])
+  }
+
+  it('a call just after a meeting ended takes nothing from it', async () => {
+    const start = T0 + day
+    await expectNoMeeting(start + 65 * MIN, [acme(start)])
+  })
+
+  it('a call 15 minutes before a meeting takes nothing from it', async () => {
+    const start = T0 + 2 * day
+    await expectNoMeeting(start - 15 * MIN, [acme(start)])
+  })
+
+  it('an overrun with the next meeting 12 minutes away takes neither', async () => {
+    const start = T0 + 3 * day
+    await expectNoMeeting(start + 63 * MIN, [acme(start), north(start + 75 * MIN)])
+  })
+
+  it('two meetings with people at once give no name', async () => {
+    const start = T0 + 4 * day
+    await expectNoMeeting(start + 10 * MIN, [acme(start), north(start + 5 * MIN)])
+  })
+
+  it('a running block wins over a meeting that has not started', async () => {
+    const start = T0 + 5 * day
+    const block: CalendarEventWithAttendees = { ...acme(start), subject: 'Focus block', attendees: [] }
+    const got = await savedAt(start + 57 * MIN, [block, north(start + 60 * MIN)])
+    expect(got.title).toBe('Focus block')
+    expect(got.document).not.toContain('Orin Pell')
+  })
+})
+
+describe('N7: a calendar answer that may no longer be true', () => {
+  const at = T0 + 30 * MIN
+
+  it('is dropped at once when calendar access is refused', async () => {
+    const h = alertHarness({ autoStartEnabled: () => true })
+    h.fetchToday.mockResolvedValueOnce({ ok: true, events: [event('Sync', at)] })
+    h.fetchToday.mockResolvedValue({ ok: false, needsConsent: true })
+    await h.tickAt(at - 3 * MIN)
+    await h.tickAt(at - 2 * MIN)
+    await h.tickAt(at)
+    expect(h.onEventStart).not.toHaveBeenCalled()
+    expect(h.notify).not.toHaveBeenCalled()
+  })
+
+  it('reminds but does not start a recording once it is over 15 minutes old', async () => {
+    const h = alertHarness({ autoStartEnabled: () => true })
+    h.fetchToday.mockResolvedValueOnce({ ok: true, events: [event('Sync', at)] })
+    h.fetchToday.mockResolvedValue({ ok: false, error: 'offline' })
+    await h.tickAt(T0)
+    await h.tickAt(at - MIN)
+    await h.tickAt(at)
+    expect(h.notify).toHaveBeenCalledTimes(1)
+    expect(h.onEventStart).not.toHaveBeenCalled()
+  })
+
+  it('is dropped when the time zone changed', async () => {
+    let zone = 'UTC'
+    const h = alertHarness({ timeZone: () => zone })
+    h.fetchToday.mockResolvedValueOnce({ ok: true, events: [event('Sync', at)] })
+    h.fetchToday.mockResolvedValue({ ok: false, error: 'offline' })
+    await h.tickAt(at - 5 * MIN)
+    zone = 'Europe/Paris'
+    await h.tickAt(at - MIN)
+    await h.tickAt(at)
+    expect(h.notify).not.toHaveBeenCalled()
+  })
+})
+
+describe('N6: a window that looks closed', () => {
+  it('needs silence of the whole rejoin wait', () => {
+    const config = { ...DEFAULT_MEETING_DETECTION_CONFIG, smartAutoStop: true, rejoinGraceSeconds: 90 }
+    const snapshot = {
+      hadCallWindow: true,
+      callWindowOpen: false,
+      hadTrackedAudio: false,
+      trackedAudioActive: false
+    }
+    const first = evaluateMeetingAutoStopStep(
+      createInitialAutoStopState(),
+      { ...snapshot, now: T0, lastSpeechAt: T0 },
+      config
+    )
+    const paused = evaluateMeetingAutoStopStep(
+      first.state,
+      { ...snapshot, now: T0 + 100_000, lastSpeechAt: T0 + 60_000 },
+      config
+    )
+    expect(paused.evaluation.shouldStop).toBe(false)
+    const quiet = evaluateMeetingAutoStopStep(
+      paused.state,
+      { ...snapshot, now: T0 + 150_000, lastSpeechAt: T0 + 60_000 },
+      config
+    )
+    expect(quiet.evaluation.reason).toBe('call_window_closed')
+  })
+})
+
+describe('N13: a day with more pages than are read', () => {
+  it('logs the cut', async () => {
+    const next = 'https://graph.microsoft.com/v1.0/me/calendarView?$skip=25'
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ value: [], '@odata.nextLink': next }) }))
+    )
+    vi.mocked(mainLog.warn).mockClear()
+    await calendarTodayForAlert('UTC')
+    expect(mainLog.warn).toHaveBeenCalledWith(expect.stringMatching(/calendar.*cut/i))
   })
 })

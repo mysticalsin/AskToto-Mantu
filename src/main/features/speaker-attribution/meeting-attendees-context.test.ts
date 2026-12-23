@@ -74,7 +74,7 @@ describe('attendee display name normalization and filtering', () => {
 })
 
 describe('active calendar meeting selection and attendee extraction', () => {
-  it('selects an ongoing or starting meeting overlapping [now - 15m, now + 20m] and skips cancelled/all-day', () => {
+  it('selects an ongoing or starting meeting running or starting within 5 minutes, and skips cancelled/all-day', () => {
     const chosen = selectActiveCalendarMeeting(
       [
         meeting({ subject: 'All day', allDay: true, startMs: NOW - 60 * MIN, endMs: NOW + 600 * MIN }),
@@ -84,8 +84,8 @@ describe('active calendar meeting selection and attendee extraction', () => {
         meeting({ subject: 'Ended too long ago', startMs: NOW - 60 * MIN, endMs: NOW - 20 * MIN }),
         meeting({
           subject: 'Starting soon',
-          startMs: NOW + 10 * MIN,
-          endMs: NOW + 40 * MIN,
+          startMs: NOW + 4 * MIN,
+          endMs: NOW + 34 * MIN,
           attendees: [{ name: 'Nia Quill', email: 'nia.quill@acme.test' }]
         })
       ],
@@ -126,7 +126,7 @@ describe('active calendar meeting selection and attendee extraction', () => {
     })
   })
 
-  it('prefers an Outlook invite with real attendees over a running solo Focus Time block', () => {
+  it('keeps a running solo block ahead of an invite that has not started', () => {
     const result = extractMeetingAttendees({
       nowMs: NOW,
       operatorEmail: 'quinn.host@acme.test',
@@ -152,7 +152,7 @@ describe('active calendar meeting selection and attendee extraction', () => {
     })
     expect(result).toEqual({
       operatorName: 'Quinn Host',
-      attendees: ['Marie Laurent']
+      attendees: []
     })
   })
 })
