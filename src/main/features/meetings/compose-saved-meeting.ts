@@ -1,5 +1,6 @@
 import type { SaveMeeting, Settings } from '@shared/ipc'
 import { refuseIfDemoTagged } from '@shared/demo-guard'
+import { certainOwners } from '@shared/recap-certain-owners'
 import { isSummaryOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { meetingDurationMinutes } from '@shared/meeting-duration'
 import { recapStatusValidationError } from '@shared/recap-status'
@@ -84,7 +85,7 @@ export async function composeSavedMeeting(
   const transcript = summaryOnly ? '' : await renderMeetingTranscriptAsync(m.lines)
 
   const document = buildMeetingSaveDocument({
-    meeting: m,
+    meeting: m.recapStatus ? { ...m, recap: certainOwners(m.recap, m.lines) } : m,
     title,
     titleFromSpeech: !recapParsed?.title24 && !outlookTitle && titleTakenFromSpeech(title, m.mode, m.lines),
     mode: cleanTitle(m.mode),

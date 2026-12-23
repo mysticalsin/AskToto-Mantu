@@ -4,7 +4,10 @@ import type { MetisCommandNotice, MetisCommandPreview, MetisCommandState } from 
 import { AccountChoiceHost } from './AccountChoiceHost'
 import { CommandProposalCard } from './CommandProposalCard'
 
-type Line = { text: string } & Pick<MetisCommandNotice, 'settingsKind' | 'sticky' | 'offers'>
+type Line = { text: string; code?: MetisCommandNotice['code'] } & Pick<
+  MetisCommandNotice,
+  'settingsKind' | 'sticky' | 'offers'
+>
 
 /** How long an honest sentence stays up when nothing needs the person's attention. */
 const LINE_MS = 8_000
@@ -25,9 +28,11 @@ export function CommandProposalHost({ state }: { state: MetisCommandState }): JS
   }, [])
 
   useEffect(() => {
-    const off = window.toto.onMetisCommandNotice((notice) =>
-      show({ text: notice.copy, settingsKind: notice.settingsKind, sticky: notice.sticky, offers: notice.offers })
-    )
+    const off = window.toto.onMetisCommandNotice((notice) => {
+      const { code, copy: text, settingsKind, sticky, offers } = notice
+      if (notice.withdrawn) setLine((shown) => (shown?.code === code ? null : shown))
+      else show({ code, text, settingsKind, sticky, offers })
+    })
     void window.toto
       .takeMetisCommandRecoveryNotices()
       .then((notices) => {

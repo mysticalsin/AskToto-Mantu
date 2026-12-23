@@ -117,6 +117,12 @@ const OWN_RE = /\b(my|mine|our|ours|we|us|mon|ma|mes|notre|nos|nous|moi|je)\b/
 const NAME_RE =
   /(?<=\S\s)\p{Lu}\p{Ll}+[ '-]\p{Lu}\p{Ll}+|\b(Mr|Mrs|Ms|Mme|Dr|M\.)\s*\p{Lu}|\b([Ww]ho(?: is|['’]s)|[Qq]ui est) \p{Lu}/u
 
+/** "The capital of New Zealand" names a place, though it is spelled like a person's name. Nothing may follow it. */
+const CAPITAL_OF_PLACE_RE =
+  /^[Ww]hat(?: is|['’]s) the capital (?:city )?of (?:the )?\p{Lu}\p{Ll}+(?:[ -](?:and )?\p{Lu}\p{Ll}+){0,3}\s*\??$/u
+
+const namesPerson = (prompt: string): boolean => !CAPITAL_OF_PLACE_RE.test(prompt) && NAME_RE.test(prompt)
+
 /** Words that point at what is open on the screen right now. */
 const ON_SCREEN_RE =
   /\b(screen|screenshot|ecran|this|these|here|cet|cette|ces|ici)\b|\bce (?!qu)[a-z]|\b(the|my|la|le|l'|mon|ma) ?(slide|page|window|tab|chart|graph|diagram|table|spreadsheet|image|picture|document|email|message|code|error|deck|dashboard|form|paragraph|sentence|diapo|fenetre|onglet|tableau|graphique|courriel|erreur)s?\b/
@@ -190,7 +196,7 @@ export function typedScreenUse(prompt: string): 'asks' | 'may' | 'no' {
   const plain = plainText(prompt.trim())
   if (ON_SCREEN_RE.test(plain)) return 'asks'
   const own = [CLOCK_RE, DEICTIC_RE, WORLD_FACT_RE, OWN_RE].some((re) => re.test(plain))
-  return own || leavesItsSubjectOut(plain) || NAME_RE.test(prompt.trim()) || plain.includes('\n') ? 'may' : 'no'
+  return own || leavesItsSubjectOut(plain) || namesPerson(prompt.trim()) || plain.includes('\n') ? 'may' : 'no'
 }
 
 const PII_OR_SECRET_RE =
@@ -296,7 +302,7 @@ export function evaluateGeneralCacheEligibility(input: GeneralCacheEligibilityIn
   if (!input.fromMeetings) {
     if (WORLD_FACT_RE.test(plain)) return { eligible: false, reason: 'time-sensitive' }
     if (OWN_RE.test(plain)) return { eligible: false, reason: 'personal-or-deictic' }
-    if (NAME_RE.test(trimmed)) return { eligible: false, reason: 'named-person' }
+    if (namesPerson(trimmed)) return { eligible: false, reason: 'named-person' }
   }
   if (PII_OR_SECRET_RE.test(trimmed)) return { eligible: false, reason: 'pii-or-secret' }
 
@@ -307,10 +313,16 @@ export function evaluateGeneralCacheEligibility(input: GeneralCacheEligibilityIn
   return { eligible: true, key }
 }
 
+/** A whole answer can be one fact: "Canberra", "330 m". Anything else that short is a reply, not an answer. */
+const SHORT_FACT_RE = /^(\*\*)?(\p{Lu}\p{Ll}{2,}(?:[ -]\p{Lu}\p{Ll}+)?|\d+(?:[.,]\d+)? ?[\p{L}%°]{0,3})\1\.?$/u
+const NOT_A_FACT_RE =
+  /^\W*(yes|sure|okay|done|maybe|unknown|none|unsure|sorry|not|it|the|which|what|who|why|how|hmm|error|pardon|depends|oui|non|peut)\b/i
+
 /** Validate an LLM answer before caching it so errors, blanks, or refusals are never memorized. */
 export function isCacheableGeneralAnswer(text: string): boolean {
   const trimmed = text.trim()
-  if (trimmed.length < GENERAL_CACHE_MIN_ANSWER_CHARS) return false
+  if (trimmed.length < GENERAL_CACHE_MIN_ANSWER_CHARS)
+    return SHORT_FACT_RE.test(trimmed) && !NOT_A_FACT_RE.test(trimmed.replace(/\*/g, ''))
   if (trimmed.length > GENERAL_CACHE_MAX_ANSWER_CHARS) return false
   if (REFUSAL_OR_ERROR_RE.test(trimmed)) return false
   return true

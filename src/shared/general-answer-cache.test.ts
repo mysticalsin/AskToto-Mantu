@@ -213,6 +213,20 @@ describe('general-answer-cache matching precision (zero false collisions)', () =
     ).toBe(true)
     expect(estimateTokensForText('hello world!')).toBe(3)
   })
+
+  it('keeps an answer that is one short fact, and nothing short that is not one', () => {
+    for (const answer of ['Canberra', 'Canberra.', '**Canberra**', 'Buenos Aires', '330 m'])
+      expect(isCacheableGeneralAnswer(answer), answer).toBe(true)
+    for (const answer of ['Yes', 'No.', 'Sure', 'Not sure', 'Which one?', 'Unknown', 'It depends', 'The', 'canber'])
+      expect(isCacheableGeneralAnswer(answer), answer).toBe(false)
+  })
+
+  it('takes the capital of a place with a two-word name for a place, not a person', () => {
+    expect(typedScreenUse('What is the capital of New Zealand?')).toBe('no')
+    expect(typedScreenUse("What's the capital city of the United Kingdom?")).toBe('no')
+    expect(typedScreenUse('What is Priya Raman working on?')).toBe('may')
+    expect(typedScreenUse('What is the capital of the account Priya Raman runs?')).toBe('may')
+  })
 })
 
 describe('nothing wrong is served (v2 rules)', () => {

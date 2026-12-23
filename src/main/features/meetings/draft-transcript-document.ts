@@ -2,6 +2,8 @@ import type { SaveMeeting } from '@shared/ipc'
 import { classifyMeetingMode } from '@shared/meeting-mode'
 import type { TranscriptLine } from '@shared/transcript-line'
 import { serializeSpeechRoute, type SpeechRoute } from '@shared/speech-route'
+import { parse, readMeetingFields, serialize, setMeetingField } from './meeting-document'
+import { titleTakenFromSpeech } from './recap-title'
 import { speechRouteFor } from './speech-route-store'
 import { speakerLabel } from './transcript-format'
 import { cleanTitle, pad, yamlSafeTitle } from './transcript-document-format'
@@ -55,22 +57,40 @@ export function buildDraftTranscriptDocument(
   return frontmatter + body
 }
 
+const RECOVERED_SUFFIX = ' (recovered)'
+
 export function promoteDraftTranscript(text: string): string {
-  return text
-    .replace('type: meeting-transcript-draft', 'type: meeting-transcript')
-    .replace('status: interrupted', 'status: recovered')
-    .replace(/^## Transcript so far$/m, '## Full transcript')
-    .replace(IN_PROGRESS_SUFFIX, ' (recovered)')
+  return untitledRecovery(
+    text
+      .replace('type: meeting-transcript-draft', 'type: meeting-transcript')
+      .replace('status: interrupted', 'status: recovered')
+      .replace(/^## Transcript so far$/m, '## Full transcript')
+      .replace(IN_PROGRESS_SUFFIX, RECOVERED_SUFFIX)
+  )
+}
+
+/** A draft is named by the meeting's first words. That is no title: it is marked so a later summary names it. */
+function untitledRecovery(text: string): string {
+  const doc = parse(text)
+  const { title, mode } = readMeetingFields(text)
+  const transcript = text.split(/^## Full transcript$/m)[1]
+  if (!doc || !title || !transcript || !titleTakenFromSpeech(title, mode ?? 'meeting', [{ text: transcript }]))
+    return text
+  const named = setMeetingField(setMeetingField(doc, 'title', '"Recovered meeting"'), 'title_from', 'speech')
+  return serialize({ ...named, body: named.body.replace(/^#(?!#).*$/m, '# Recovered meeting') })
 }
 
 export function recoveredDraftIndexFields(text: string): { dateStr: string; title: string; mode: string } {
   const lines = text.split('\n')
   const dateLine = lines.find((l) => l.startsWith('date: '))
   const modeLine = lines.find((l) => l.startsWith('mode: '))
-  const h1Line = lines.find((l) => l.startsWith('# ') && l.endsWith(IN_PROGRESS_SUFFIX))
+  const suffix = [IN_PROGRESS_SUFFIX, RECOVERED_SUFFIX].find((s) =>
+    lines.some((l) => l.startsWith('# ') && l.endsWith(s))
+  )
+  const h1Line = suffix ? lines.find((l) => l.startsWith('# ') && l.endsWith(suffix)) : undefined
   const d = dateLine ? new Date(dateLine.slice('date: '.length)) : new Date()
   const dateStr = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
-  const title = h1Line ? h1Line.slice(2, -IN_PROGRESS_SUFFIX.length) : 'Recovered meeting'
+  const title = h1Line && suffix ? h1Line.slice(2, -suffix.length) : 'Recovered meeting'
   // mode is now written quoted (see saveDraftTranscript); strip the wrapping quotes so a
   // recovered meeting's index row shows the bare value, same as before that change.
   const mode = modeLine ? modeLine.slice('mode: '.length).replace(/^"|"$/g, '') : 'meeting'

@@ -948,7 +948,7 @@ export async function recoverOrphanDrafts(
         // just wrote, not the live toggle: index.md is always cleartext, so a preserved-encrypted
         // recovery would otherwise leak the meeting's title and date beside the ciphertext.
         if (!wasEncrypted) {
-          const { dateStr, title, mode } = recoveredDraftIndexFields(text)
+          const { dateStr, title, mode } = recoveredDraftIndexFields(promoted)
           appendIndexRow(folder, dateStr, title, mode, 0, basename(out))
         }
       } catch {

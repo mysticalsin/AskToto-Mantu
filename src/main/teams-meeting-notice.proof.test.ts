@@ -117,6 +117,17 @@ describe('the notice goes only into the chat of the call being recorded', () => 
     expect(t.posted).toHaveLength(1)
   })
 
+  it('Stop takes back a line that was waiting for the person, once', async () => {
+    const t = desk([REVIEW], [])
+    const withdraw = vi.fn()
+    t.d.withdraw = withdraw
+    expect(await tellTeamsMeetingChat(true, t.d)).toBe('unproven')
+    expect(withdraw).not.toHaveBeenCalled()
+    stopTeamsObjectionWatch()
+    stopTeamsObjectionWatch()
+    expect(withdraw).toHaveBeenCalledTimes(1)
+  })
+
   it('a button left from a recording that stopped posts nothing', async () => {
     const t = desk([REVIEW], [])
     await tellTeamsMeetingChat(true, t.d)
