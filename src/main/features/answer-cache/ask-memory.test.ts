@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AskStartSchema, DEFAULT_SETTINGS, IPC, type Settings } from '@shared/ipc'
+import { AskStartSchema, DEFAULT_SETTINGS, IPC, type AskStart, type Settings } from '@shared/ipc'
 import { createAskMemory, type AskMemoryHost, type BrainSaw } from './ask-memory'
 import { recordGeneralAnswerToCache } from './answer-cache-ask'
 import { createGeneralAnswerCacheStore } from './general-answer-cache-store'
@@ -24,9 +24,9 @@ function world() {
     scope: () => SCOPE
   })
   const sent: { channel: string; payload: Record<string, unknown> }[] = []
-  const ask = (prompt: string, settings: Partial<Settings> = {}, bypassCache = false) => {
+  const ask = (prompt: string, settings: Partial<Settings> = {}, bypassCache = false, req?: AskStart) => {
     const host: AskMemoryHost = {
-      req: AskStartSchema.parse({ id: 'q', mode: 'answer', prompt, bypassCache }),
+      req: req ?? AskStartSchema.parse({ id: 'q', mode: 'answer', prompt, bypassCache }),
       settings: { ...DEFAULT_SETTINGS, provider: 'anthropic', ...settings },
       turn: { send: (channel, payload) => sent.push({ channel, payload: payload as Record<string, unknown> }) > 0 },
       listening: false,
@@ -148,6 +148,42 @@ describe('ask-memory', () => {
     await w.answered(MEETING, FOUND)
     await w.cache.dropMeetingAnswers()
     expect((await w.cache.stats()).entries).toBe(1)
+  })
+
+  const after = (prompt: string) =>
+    AskStartSchema.parse({
+      id: 'q',
+      mode: 'answer',
+      prompt,
+      history: [
+        { role: 'user', content: 'Explain QUIC to me' },
+        { role: 'assistant', content: 'QUIC runs over UDP.' }
+      ]
+    })
+
+  it('sends a complete question without the conversation, so it is saved and served again', async () => {
+    const w = world()
+    const req = after(GENERAL)
+    const memory = w.ask(GENERAL, {}, false, req)
+    expect(req.history).toEqual([])
+    memory.saw(NOTHING)
+    expect(await memory.writeKey({})).not.toBeNull()
+    await w.answered(GENERAL, NOTHING)
+    expect(await w.ask(GENERAL, {}, false, after(GENERAL)).serve()).toBe(true)
+  })
+
+  it('keeps the conversation for a follow-up, for Dust memory, and with saved answers off', () => {
+    const w = world()
+    const kept: [string, Partial<Settings>][] = [
+      ['What are the main risks?', {}],
+      [GENERAL, { provider: 'dust', askFollowUpMemory: true }],
+      [GENERAL, { generalAnswerCache: false }]
+    ]
+    for (const [prompt, settings] of kept) {
+      const req = after(prompt)
+      w.ask(prompt, settings, false, req)
+      expect(req.history).toHaveLength(2)
+    }
   })
 
   it('a hit still being written cannot bring back a cleared answer', async () => {
