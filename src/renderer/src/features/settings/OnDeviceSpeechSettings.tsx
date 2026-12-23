@@ -16,7 +16,7 @@ import { SpeechModelCatalog } from './SpeechModelCatalog'
 import { VoxtralAudioModelCard } from './VoxtralAudioModelCard'
 
 type SpeechSettings = Pick<PublicSettings, 'asrEngine' | 'asrQuality' | 'managedKeys'> &
-  Partial<Pick<PublicSettings, 'localLlm'>>
+  Partial<Pick<PublicSettings, 'localLlm' | 'asrLanguage' | 'brokerSpeech' | 'enterpriseLive' | 'cloudSttProvider'>>
 
 /** The full set of local-engine controls, hidden by an organization cloud-only profile. */
 export function OnDeviceSpeechSettings({
@@ -33,7 +33,7 @@ export function OnDeviceSpeechSettings({
   const speech = useSpeechBackup(bridge)
   return (
     <>
-      <ActiveSpeechEngine engine={settings.asrEngine} />
+      <ActiveSpeechEngine settings={settings} />
       <SpeechModelCatalog settings={settings} patch={patch} />
       <CoreAsrAssetsRow backup={speech.backup} />
       {/* A lean package has no reviewed install: it downloads an on-device backup by itself and reports its real state. */}

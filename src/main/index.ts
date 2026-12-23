@@ -6563,7 +6563,7 @@ function registerIpc(): void {
     requireAuth,
     takeHotPath,
     getTierState: getWhisperDeviceTierState,
-    installRecommendedTier: () => installRecommendedWhisperTier({ explicit: true }),
+    installRecommendedTier: (automatic) => installRecommendedWhisperTier({ explicit: !automatic }),
     removeModels: removeWhisperDeviceModels,
     getVoxtralState: getVoxtralDeviceState,
     installVoxtral: installVoxtralModel,
@@ -6930,7 +6930,7 @@ function registerIpc(): void {
         cache: generalAnswerCache,
         proofs: createAnswerProofs(s, currentBrainContextOwner),
         holdsContext: () => contextGrants?.runtime.holdsContext(),
-        betterReady: () => Object.entries(publicSettings().providerReady).some(([p, ok]) => p !== 'local' && ok),
+        betterReady: () => s.routingMode !== 'local' && publicSettings().providerReady,
         audit: (event, detail) => auditLog(event, detail),
         firstVisible: (askId) => askTiming.firstVisible(askId),
         operatorHit: (hit) => (noteQualifyingUse(hit.mode, req.prompt), recordOperatorCacheHitAsk(hit))
@@ -7066,7 +7066,7 @@ function registerIpc(): void {
         const ocrText = ocrScreenFallbackText()
         if (!ocrText) return false
         const text = ocrCapture.formatFallback(ocrText, req.prompt)
-        turn.send(IPC.streamMeta, { id: req.id, provider: 'local', tier: 'base', usedScreen: true })
+        turn.send(IPC.streamMeta, { id: req.id, provider: 'local', tier: 'base', usedScreen: true, instant: true })
         askTiming.firstVisible(req.id)
         turn.send(IPC.streamDelta, { id: req.id, text })
         turn.send(IPC.streamDone, { id: req.id })
@@ -7369,7 +7369,7 @@ function registerIpc(): void {
                 ? 120_000
                 : tier === 'think'
                   ? 90_000
-                  : req.mode === 'vision'
+                  : wasVisionAsk
                     ? 60_000
                     : 45_000
         // Each failover attempt re-derives a fresh, full idle budget with no shared cross-provider deadline —

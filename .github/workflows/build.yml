@@ -1,4 +1,6 @@
 name: Build & Test
+# Empty for every other run: GitHub then shows its usual title.
+run-name: ${{ inputs.without_mac && format('Build & Test without the Mac, {0}', github.ref_name) || '' }}
 
 on:
   # branches: ['**'] is LOAD-BEARING, not decorative: GitHub's documented push-filter semantics say a
@@ -17,6 +19,11 @@ on:
   pull_request:
     branches: [main, master]
   workflow_dispatch:
+    inputs:
+      without_mac:
+        description: 'Leave the Mac out: test on Linux and Windows, then build, measure and walk the Windows package'
+        type: boolean
+        default: false
 
 # Least privilege: every job only checks out, tests and packages. The ffmpeg sidecar download uses the
 # built-in token read-only, so no job needs a write scope.
@@ -61,7 +68,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # A hosted Mac can be missing for hours. A run started by hand can leave it out; a push, a pull request and
+        # main always ask for all three, and the packages still wait for every platform of their run.
+        os: ${{ fromJSON(inputs.without_mac && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]') }}
     # Windows runners are consistently slower at npm ci + the Electron build than ubuntu.
     timeout-minutes: 30
     steps:
@@ -162,7 +171,7 @@ jobs:
 
   native:
     needs: changes
-    if: needs.changes.outputs.native == 'true'
+    if: needs.changes.outputs.native == 'true' && !inputs.without_mac
     # The shipped metis-mac-helper sidecar. The legacy SwiftUI app is removed.
     name: Native (mac-helper)
     runs-on: macos-latest
@@ -376,7 +385,7 @@ jobs:
     # work-in-progress branch. The cheap gates are untouched — quality (ubuntu + windows) and security
     # still run on every push, so branch feedback is unchanged.
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' && !inputs.without_mac) ||
       github.event_name == 'pull_request' ||
       (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'))
     runs-on: macos-latest
@@ -702,3 +711,19 @@ jobs:
           retention-days: 3
           if-no-files-found: warn
           path: measure-report/weak-pc.json
+      # Walk of the packaged app, on the same throwaway copy: what a person does from first start to delete, with one
+      # verdict and one picture per row. Started by hand only; it reports and never blocks the package.
+      - name: Walk the packaged app
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && steps.weak_pack.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 12
+        shell: bash
+        run: node scripts/qa/windows-walk.mjs release-weakpc/win-unpacked/Metis.exe --out walk-report
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
+        continue-on-error: true
+        with:
+          name: metis-windows-walk
+          retention-days: 3
+          if-no-files-found: warn
+          path: walk-report

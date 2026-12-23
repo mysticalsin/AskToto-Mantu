@@ -10,7 +10,8 @@ afterEach(() => {
 describe('SpeechModelCatalog', () => {
   it('picks hardware-matched defaults for high-spec and low-end devices', () => {
     const highMac = buildSpeechHardwareDefaults({ ramGB: 36, cpuCores: 14, windows: false })
-    expect(highMac.recommendedAudioModel).toBe('mistral-voxtral-4b')
+    // A strong computer can run Voxtral, but nothing transcribes with it, so it is never the recommendation.
+    expect(highMac.recommendedAudioModel).toBe('superwhisper-s1-mini')
     expect(highMac.voxtralEligible).toBe(true)
     expect(highMac.whisperLabel).toBe('Whisper Large v3 Turbo')
     expect(highMac.summaryLine).toContain('36 GB RAM')
@@ -61,7 +62,8 @@ describe('SpeechModelCatalog', () => {
     expect(html).toContain('14 languages')
     expect(html).toContain('Apache-2.0')
     expect(html).toContain('data-speech-engine-option="cohere"')
-    expect(html).toContain('Mistral Voxtral Realtime 4B')
+    // Nothing transcribes with it, so it is not offered.
+    expect(html).not.toContain('Voxtral')
     expect(html).toContain('Superwhisper S1-mini')
     expect(html).toContain('Speak to Text')
     expect(html).not.toContain('Speak to write')
@@ -89,7 +91,8 @@ describe('SpeechModelCatalog', () => {
     expect(html).toMatch(/data-speech-engine-option="apple"[^>]*disabled=""/)
     expect(html).not.toMatch(/data-speech-engine-option="parakeet"[^>]*disabled=""/)
     expect(html).not.toMatch(/data-speech-engine-option="whisper"[^>]*disabled=""/)
-    expect(html).toContain('Mistral Voxtral Realtime 4B')
+    // Nothing transcribes with it, so it is not offered.
+    expect(html).not.toContain('Voxtral')
     expect(html).toContain('Superwhisper S1-mini')
   })
 
@@ -143,7 +146,7 @@ describe('SpeechModelCatalog', () => {
       })
     )
     expect(html).toMatch(/data-speech-engine-option="cohere"[^>]*disabled=""/)
-    expect(html).toMatch(/data-audio-model-option="mistral-voxtral-4b"[^>]*disabled=""/)
+    expect(html).not.toContain('data-audio-model-option="mistral-voxtral-4b"')
     expect(html).not.toMatch(/data-speech-engine-option="parakeet"[^>]*disabled=""/)
     expect(html).not.toMatch(/data-audio-model-option="superwhisper-s1-mini"[^>]*disabled=""/)
   })

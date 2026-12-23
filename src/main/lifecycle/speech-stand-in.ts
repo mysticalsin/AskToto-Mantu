@@ -31,8 +31,8 @@ async function standIn(): Promise<Decode | null> {
   }
   const whisper = await bestInstalledWhisperTier().catch(() => null)
   if (!whisper) return null
-  return (samples, options) =>
-    whisperSherpaTranscribe(samples, whisper.files, { language: session ?? options?.language })
+  // Never the caller's hint: it can come from the computer's locale, and Whisper would force it on the meeting.
+  return (samples) => whisperSherpaTranscribe(samples, whisper.files, { language: session })
 }
 
 export const speechStandInReady = async (): Promise<boolean> => (await standIn()) !== null

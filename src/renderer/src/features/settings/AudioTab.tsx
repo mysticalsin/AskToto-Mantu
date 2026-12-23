@@ -447,7 +447,7 @@ export function AudioTab({
           {settings.asrLastFallbackAt != null && (
             <div className="-mt-1 flex min-w-0 flex-wrap items-start justify-between gap-2 pl-1 text-[12px] text-[color:var(--color-ink-3)]">
               <span className="min-w-0 flex-1 break-words">
-                Parakeet failed and auto-switched to Whisper for the rest of a recent meeting.{' '}
+                On-device speech failed and auto-switched to Whisper for the rest of a recent meeting.{' '}
                 {new Date(settings.asrLastFallbackAt).toLocaleString()}.
               </span>
               <TextButton onClick={() => patch({ asrLastFallbackAt: null })}>Dismiss</TextButton>

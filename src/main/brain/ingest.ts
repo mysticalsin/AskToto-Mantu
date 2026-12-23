@@ -273,8 +273,8 @@ function runCompletionOnce(
   const def = PROVIDERS[provider]
   const isLocal = provider === 'local'
   const req: AskStart = isLocal
-    ? ({ id, mode: 'summary', prompt: '', transcript: userText, history: [] } as AskStart)
-    : ({ id, mode: 'recap', prompt: userText, transcript: userText, history: [] } as AskStart)
+    ? ({ id, mode: 'summary', prompt: '', transcript: userText, history: [], job: true } as AskStart)
+    : ({ id, mode: 'recap', prompt: userText, transcript: userText, history: [], job: true } as AskStart)
   return new Promise<string>((resolve, reject) => {
     let out = ''
     createStream({
@@ -839,6 +839,8 @@ export async function ingestExtraction(
   sourceDigest?: string,
   sourceRootId?: string
 ): Promise<void> {
+  // Team attribution, stamped first: the retention stage must know whose file this is ('' for own meetings).
+  x.source_team = sourceTeam ?? ''
   // A persisted checkpoint can predate verification and retention plumbing: re-verify, then apply the filter.
   x = preparedText === undefined ? x : retainExtraction(s, await verifyInTurns(x, preparedText), preparedText, md)
   const key = indexKey ?? basename(file)
@@ -882,8 +884,6 @@ export async function ingestExtraction(
   // These are trusted provenance stamps, never model-authored extraction fields.
   x.source_mode = sourceMode
   x.source_use = classifyMeetingSourceUse(sourceMode)
-  // Team attribution: the shared folder's owner label ('' for own meetings); mode/use stay the transcript's own.
-  x.source_team = sourceTeam ?? ''
   // Correction-engine wiring: BOTH display rewrite (applyCorrections) and file routing
   // (mergeExtraction) share the SAME union alias map (readAliasMap — entity-file aliases ∪
   // journal-derived aliases: rename chains resolved transitively, merges mapped from → into).

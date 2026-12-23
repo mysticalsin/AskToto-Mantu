@@ -404,7 +404,11 @@ describe('brief service', () => {
       if (!info) throw new Error('inProgressInfo missing')
       await expect(info(running.meetingKey)).resolves.toEqual({ inProgress: true, plannedEndMs: endMs })
       await expect(info()).resolves.toEqual({ inProgress: true, plannedEndMs: endMs })
-      await expect(info('1699999999000')).resolves.toEqual({ inProgress: false, plannedEndMs: endMs })
+      // Listen starts around the calendar start, never on its millisecond; one started well away inherits no end.
+      const startedAt = (offsetMs: number): string => String(Number(running.meetingKey) + offsetMs)
+      await expect(info(startedAt(1000))).resolves.toEqual({ inProgress: true, plannedEndMs: endMs })
+      for (const away of [-11 * 60_000, 11 * 60_000])
+        await expect(info(startedAt(away))).resolves.toEqual({ inProgress: false, plannedEndMs: endMs })
       const restricted = service({ underWay: [{ ...running, restricted: true }] })
       const restrictedInfo = restricted.svc.inProgressInfo
       if (!restrictedInfo) throw new Error('inProgressInfo missing')
@@ -436,7 +440,12 @@ describe('brief service', () => {
     })
   })
   it('a slow brain read is cut off at the limit: the saved brief answers, whatever its age, and the build finishes behind it', async () => {
-    const saved: CoachBrief = { ...(await service().svc.get().then((r) => (r.kind === 'ready' ? r.brief : (undefined as never)))), refreshedAtMs: NOW - 3_600_000 }
+    const saved: CoachBrief = {
+      ...(await service()
+        .svc.get()
+        .then((r) => (r.kind === 'ready' ? r.brief : (undefined as never)))),
+      refreshedAtMs: NOW - 3_600_000
+    }
     const { svc, store } = service({ slowRead: true, buildLimitMs: 50, cached: saved })
     const t0 = Date.now()
     const result = await svc.refresh()

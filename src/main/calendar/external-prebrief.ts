@@ -1,6 +1,6 @@
 import { isConsumerMailDomain } from '@shared/consumer-mail'
 import type { AccountEntity, DealEntity, PersonEntity } from '@shared/brain'
-import { ExternalPreBriefPayloadSchema, type ExternalPreBriefPayload } from '@shared/external-prebrief'
+import { ExternalPreBriefPayloadSchema, UNKNOWN_COMPANY, type ExternalPreBriefPayload } from '@shared/external-prebrief'
 import type { CalendarEvent, Settings } from '@shared/ipc'
 import type { CoachMeetingContext } from '@shared/live-coach/meeting-context'
 import type { ExternalMeetingInfo } from '@shared/mantu-domains'
@@ -9,6 +9,8 @@ import { MONID_PREBRIEF_TIMEOUT_MS, type MonidMeetingPrepResult } from '@shared/
 import { readAliasMap } from '../brain/corrections'
 import { readConfidentialMeetingsMemo } from '../brain/confidential-memo'
 import { loadAccount, loadDeal, loadEntitySlugs, loadPerson } from '../brain/store'
+import { loadMembers } from '../brain/account-members'
+import { shownClaim } from '../brain/shown-claim'
 import { isUsersEntry } from '../brain/who-said'
 import { orgOfAddress } from '../calendar'
 import {
@@ -108,7 +110,7 @@ function domainToLabel(domain: string): string {
     .join(' ')
 }
 
-function inferCompanyName(ev: CalendarEvent, externalInfo: ExternalMeetingInfo): string {
+function inferCompanyName(externalInfo: ExternalMeetingInfo): string {
   const nonPublicDomain = externalInfo.externalDomains.find((d) => {
     const cleanDomain = d.trim().toLowerCase()
     return cleanDomain.length > 0 && !PUBLIC_EMAIL_DOMAINS.has(cleanDomain) && !isConsumerMailDomain(cleanDomain)
@@ -117,8 +119,8 @@ function inferCompanyName(ev: CalendarEvent, externalInfo: ExternalMeetingInfo):
     const label = clip(domainToLabel(nonPublicDomain), 80)
     if (label) return label
   }
-  const subject = ev.subject.trim()
-  return subject ? clip(subject, 80) : 'External contact'
+  // Unknown is said as unknown: a meeting subject is never a company name (it also goes to outside lookups).
+  return UNKNOWN_COMPANY
 }
 
 /**
@@ -176,14 +178,15 @@ export async function loadExternalPreBriefContext(
   const matched = resolveCoachAccount(library.accounts, query, library.aliasToAccount)
   const account = matched ? loaded.find((item) => item.id === matched.id) : undefined
   if (account) {
-    const [peopleRaw, dealsRaw] = await Promise.all([
-      Promise.all(account.people.slice(0, MAX_PEOPLE).map((slug) => loadPerson(settings, slug))),
-      Promise.all(account.deals.slice(0, MAX_DEALS).map((slug) => loadDeal(settings, slug)))
+    const names = readAliasMap(settings)
+    const [people, deals] = await Promise.all([
+      loadMembers(account.people.slice(0, MAX_PEOPLE), 'person', names, (slug) => loadPerson(settings, slug)),
+      loadMembers(account.deals.slice(0, MAX_DEALS), 'deal', names, (slug) => loadDeal(settings, slug))
     ])
-    const people = peopleRaw.filter((p): p is PersonEntity => p !== null)
-    const deals = dealsRaw.filter((d): d is DealEntity => d !== null)
     library.peopleByAccount = {
-      [account.id]: people.filter((p) => !isUsersEntry(p, settings)).map((p) => ({ name: p.name, role: p.role }))
+      [account.id]: people
+        .filter((p) => !isUsersEntry(p, settings))
+        .map((p) => ({ name: p.name, role: shownClaim(p.role, p.role_provenance) }))
     }
     library.dealsByAccount = {
       [account.id]: deals.map((d) => ({ name: d.name, stage: d.stage, outcome: d.outcome }))
@@ -267,12 +270,16 @@ function matchRelevantMemos(
   subject: string
 ): Array<{ id: string; title: string; snippet: string }> {
   if (!memos || memos.length === 0) return []
-  const needles = [company, ...attendeeNames, subject].map((s) => s.trim().toLowerCase()).filter((s) => s.length >= 3)
+  // Whole words only: the name "Ann" is not found inside "annual".
+  const needles = [company === UNKNOWN_COMPANY ? '' : company, ...attendeeNames, subject]
+    .map((s) => s.trim().toLowerCase())
+    .filter((s) => s.length >= 3)
+    .map((s) => new RegExp(`(?<![\\p{L}\\p{N}])${s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'u'))
   if (needles.length === 0) return []
   const hits: Array<{ id: string; title: string; snippet: string }> = []
   for (const memo of memos) {
     const hay = `${memo.title} ${memo.transcript} ${memo.tags.join(' ')}`.toLowerCase()
-    if (needles.some((needle) => hay.includes(needle))) {
+    if (needles.some((needle) => needle.test(hay))) {
       hits.push({
         id: clip(memo.id, 120),
         title: clip(memo.title || 'Voice note', 120),
@@ -319,7 +326,7 @@ export async function buildExternalPreBrief(
   }
 
   const ctxCompany = ctx.kind === 'ready' || ctx.kind === 'none' ? clip(ctx.company, 120) : ''
-  const baseCompany = ctxCompany || inferCompanyName(ev, externalInfo)
+  const baseCompany = ctxCompany || inferCompanyName(externalInfo)
 
   const monid =
     enricher && externalInfo.externalAttendees.length > 0
@@ -425,7 +432,9 @@ export async function buildExternalPreBrief(
     recentMemos.length > 0 ||
     companySnapshot !== null ||
     ctx.kind === 'ready'
-  const fallbackLine = hasHistory ? null : clip(`First tracked meeting with ${company}`, 180)
+  // History that could not be read is not "no history".
+  const unread = ctx.kind === 'unavailable' || company === UNKNOWN_COMPANY
+  const fallbackLine = hasHistory || unread ? null : clip(`First tracked meeting with ${company}`, 180)
 
   const fallbackDate = new Date(safeNowMs + 10 * 60_000)
   const fallbackIso = Number.isFinite(fallbackDate.getTime()) ? fallbackDate.toISOString() : new Date().toISOString()
@@ -482,7 +491,7 @@ export function externalPreBriefNotice(payload: ExternalPreBriefPayload): {
   heldForMs: number
 } {
   return {
-    title: `${payload.company} in ${payload.minutesUntil} min`,
+    title: `${payload.company === UNKNOWN_COMPANY ? payload.subject : payload.company} in ${payload.minutesUntil} min`,
     body: externalPreBriefNotificationText(payload),
     heldForMs: payload.minutesUntil * 60_000
   }

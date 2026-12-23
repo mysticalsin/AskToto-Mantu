@@ -82,3 +82,61 @@ describe('standalone dictation speech routing', () => {
     })
   })
 })
+
+describe('the selected engine and the dictation language', () => {
+  const samples = new Float32Array(1600).fill(0.1)
+
+  it('dictates with Apple Speech when it is selected and available, loading no Parakeet', async () => {
+    const appleSpeechTranscribe = vi.fn(async () => 'apple text')
+    const deps = makeDeps({
+      getSettings: () => ({ asrEngine: 'apple', asrLanguage: 'French' }),
+      appleSpeechAvailable: () => true,
+      appleSpeechTranscribe
+    })
+    expect(await shouldWarmParakeetForDictation(deps)).toBe(false)
+    expect(await transcribeStandaloneDictation(samples, deps)).toBe('apple text')
+    expect(appleSpeechTranscribe).toHaveBeenCalledWith(samples, 'fr-FR')
+    expect(deps.parakeetTranscribe).not.toHaveBeenCalled()
+  })
+
+  const failingApple = (over: Partial<StandaloneDictationSpeechDeps> = {}): StandaloneDictationSpeechDeps =>
+    makeDeps({
+      getSettings: () => ({ asrEngine: 'apple', asrLanguage: 'auto' }),
+      appleSpeechAvailable: () => true,
+      appleSpeechTranscribe: vi.fn(async () => {
+        throw new Error('not authorized')
+      }),
+      ...over
+    })
+
+  it('uses a ready model when Apple Speech fails', async () => {
+    expect(await transcribeStandaloneDictation(samples, failingApple())).toBe('parakeet text')
+    const files = { encoder: '/e', decoder: '/d', tokens: '/t' }
+    const whisperOnly = failingApple({
+      parakeetModelReady: vi.fn(async () => false),
+      bestInstalledWhisperTier: vi.fn(async () => ({ files }))
+    })
+    expect(await transcribeStandaloneDictation(samples, whisperOnly)).toBe('whisper text')
+  })
+
+  it('reports the Apple Speech failure when no model is ready, and keeps silence as silence', async () => {
+    const none = failingApple({ parakeetModelReady: vi.fn(async () => false) })
+    await expect(transcribeStandaloneDictation(samples, none)).rejects.toThrow('not authorized')
+    expect(none.parakeetTranscribe).not.toHaveBeenCalled()
+    const silent = failingApple({ appleSpeechTranscribe: vi.fn(async () => '') })
+    expect(await transcribeStandaloneDictation(samples, silent)).toBe('')
+    expect(silent.parakeetTranscribe).not.toHaveBeenCalled()
+  })
+
+  it.each(['whisper', 'cohere'] as const)('keeps the dictation language over the meeting one on %s', async (engine) => {
+    const files = { encoder: '/e', decoder: '/d', tokens: '/t' }
+    const deps = makeDeps({
+      getSettings: () => ({ asrEngine: engine, asrLanguage: 'French' }),
+      bestInstalledCohereTier: vi.fn(async () => ({ files })),
+      bestInstalledWhisperTier: vi.fn(async () => ({ files }))
+    })
+    await transcribeStandaloneDictation(samples, deps, 'es')
+    const decode = engine === 'cohere' ? deps.cohereSherpaTranscribe : deps.whisperSherpaTranscribe
+    expect(decode).toHaveBeenCalledWith(samples, files, { priority: 'dictation', language: 'es' })
+  })
+})

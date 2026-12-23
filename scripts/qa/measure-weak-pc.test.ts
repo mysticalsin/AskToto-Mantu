@@ -125,6 +125,94 @@ setTimeout(() => process.stdout.write('1'), 100)`
   })
 })
 
+describe('what keeps a process busy', () => {
+  const call = (id: number, functionName: string, children: number[] = [], url = '') => ({
+    id,
+    children,
+    callFrame: { functionName, url, lineNumber: 6 }
+  })
+  // One second: 100 ms idle, 600 ms blocked in one call, 300 ms idle with one short piece of work.
+  const recorded = {
+    nodes: [
+      call(1, '(root)', [2, 3]),
+      call(2, '(idle)'),
+      call(3, 'onStart', [4], 'file:///app/out/main/index.js'),
+      call(4, 'spawnSync')
+    ],
+    samples: [2, 4, 4, 2, 3, 2, 2],
+    timeDeltas: [0, 100_000, 300_000, 300_000, 100_000, 50_000, 150_000]
+  }
+
+  it('names the blocked call with its path, and leaves idle time out', async () => {
+    const { analyse } = (await load('weak-pc/profile.cjs')).default
+    const figures = analyse(recorded)
+    expect(figures).toMatchObject({ seconds: 1, busyPercent: 65 })
+    expect(figures.top[0]).toBe('60 % spawnSync')
+    expect(figures.stalls).toEqual([{ atMs: 100, ms: 600, stack: ['onStart index.js:7', 'spawnSync'] }])
+  })
+
+  it('ranks the processes of the tree and counts the ones that came later', async () => {
+    const { busiest } = await load('lib/windows-host.mjs')
+    const row = (pid: number, kind: string, cpuSeconds: number) => ({ pid, kind, cpuSeconds, rssBytes: 1024 ** 2 })
+    const samples = [
+      { wallMs: 0, processes: [row(1, 'main', 5), row(2, 'gpu', 1)] },
+      { wallMs: 10_000, processes: [row(1, 'main', 5.5), row(2, 'gpu', 7), row(3, 'other', 0.1)] }
+    ]
+    expect(busiest(samples)).toEqual({
+      startedDuringWindow: 1,
+      processes: [
+        { kind: 'gpu', percentOfOneCore: 60, memoryMb: 1 },
+        { kind: 'main', percentOfOneCore: 5, memoryMb: 1 },
+        { kind: 'other', percentOfOneCore: 1, memoryMb: 1 }
+      ]
+    })
+  })
+
+  it('keeps a process that ended, and tells two owners of one process id apart', async () => {
+    const { busiest } = await load('lib/windows-host.mjs')
+    const row = (pid: number, startedMs: number, kind: string, cpuSeconds: number) => ({
+      pid,
+      startedMs,
+      kind,
+      cpuSeconds,
+      rssBytes: 1024 ** 2
+    })
+    const samples = [
+      { wallMs: 0, processes: [row(1, 10, 'main', 5), row(2, 20, 'asr', 40)] },
+      { wallMs: 5_000, processes: [row(1, 10, 'main', 5), row(2, 20, 'asr', 44)] },
+      { wallMs: 10_000, processes: [row(1, 10, 'main', 5), row(2, 900, 'other', 1)] }
+    ]
+    expect(busiest(samples)).toEqual({
+      startedDuringWindow: 1,
+      processes: [
+        { kind: 'asr', percentOfOneCore: 40, memoryMb: 1 },
+        { kind: 'other', percentOfOneCore: 10, memoryMb: 1 },
+        { kind: 'main', percentOfOneCore: 0, memoryMb: 1 }
+      ]
+    })
+  })
+})
+
+describe('the walk', () => {
+  it('counts a row it never reached as failed', async () => {
+    const { ROWS, everyRow, summaryMarkdown } = await load('windows-walk.mjs')
+    const total = Object.keys(ROWS).length
+    const rows = everyRow([{ id: 'quit', name: ROWS.quit, pass: true, seconds: 1, detail: 'ended', pictures: [] }])
+    expect(rows).toHaveLength(total)
+    expect(summaryMarkdown(rows)).toContain(`${total - 1} of ${total} rows FAIL`)
+  })
+
+  it('takes a process list it cannot read for a failure, not for "nothing left"', async () => {
+    const { nothingLeft } = await load('windows-walk.mjs')
+    const unreadable = () => {
+      throw new Error('ETIMEDOUT')
+    }
+    await expect(nothingLeft(unreadable, 10)).rejects.toThrow('could not be listed')
+    await expect(nothingLeft(() => 3, 10)).rejects.toThrow('3 processes')
+    await expect(nothingLeft(() => 0, 10)).resolves.toBeUndefined()
+  })
+})
+
 describe('the job object', () => {
   it('starts the app inside 2 processors and 4 GB and reads what the launcher says', async () => {
     const { launcherScript, parseLauncher } = await load('weak-pc/job.mjs')
@@ -192,5 +280,16 @@ describe('the Windows package job', () => {
     expect(yml).toContain('node scripts/check-electron-fuses.mjs release-weakpc/win-unpacked')
     expect(yml).toContain('node scripts/qa/measure-weak-pc.mjs release-weakpc/win-unpacked/Metis.exe')
     expect(yml).not.toMatch(/^\s+release-weakpc\/\*/m)
+  })
+
+  it('waits for every platform of its run; only a run started by hand can leave the Mac out', () => {
+    const job = yml.slice(yml.indexOf('\n  build-windows:'))
+    expect(job.slice(0, job.indexOf('steps:'))).toContain('needs: [quality, security]')
+    expect(yml).toContain(
+      `inputs.without_mac && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]'`
+    )
+    // The two Mac jobs ask the same input, and only behind a start by hand.
+    expect(yml).toMatch(/workflow_dispatch' && !inputs\.without_mac\)/)
+    expect(yml.match(/!inputs\.without_mac/g)).toHaveLength(2)
   })
 })

@@ -40,7 +40,9 @@ interface WhisperSherpaTotoBridge {
     language?: string
   ) => Promise<string | WhisperSherpaFeedResult>
   whisperTierState?: () => Promise<WhisperDeviceTierState>
-  whisperTierInstall?: () => Promise<{ ok: boolean; state?: WhisperDeviceTierState; error?: string }>
+  whisperTierInstall?: (options?: {
+    automatic?: boolean
+  }) => Promise<{ ok: boolean; state?: WhisperDeviceTierState; error?: string }>
   asrBundled?: () => Promise<boolean>
 }
 
@@ -65,7 +67,7 @@ export async function claimBundledWhisper(language: string): Promise<boolean> {
   const tier = await toto.whisperTierState().catch(() => null)
   if (!tier || tier.ready || !(await toto.asrBundled().catch(() => false))) return false
   // The better model keeps downloading and is used from the next meeting.
-  void toto.whisperTierInstall?.().catch(() => undefined)
+  void toto.whisperTierInstall?.({ automatic: true }).catch(() => undefined)
   bundledSession = true
   return true
 }
@@ -173,7 +175,8 @@ export async function bootWhisperSherpaSession(opts: {
       }, TIER_POLL_MS)
     })
 
-    const installPromise = whisperTierInstall()
+    // A start is not the person asking for a larger model, or taking back a removal: main fetches Base.
+    const installPromise = whisperTierInstall({ automatic: true })
     // Prevent an unhandled rejection if Stop Meeting aborts the race before install settles.
     void installPromise.catch(() => undefined)
 

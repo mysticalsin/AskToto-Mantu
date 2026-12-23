@@ -3,7 +3,7 @@ import { LIVE_MAX_REAL_TIME_FACTOR } from '@shared/speech-model-choice'
 
 const RECENT = 6
 const SLOW_NEEDED = 4
-/** A longer silence than this between two decodes is another meeting. */
+/** Before any meeting has started (dictation), a longer silence than this between two decodes starts afresh. */
 const NEW_MEETING_GAP_MS = 2 * 60_000
 
 export function createFallBehindWatch(now: () => number = Date.now) {
@@ -12,15 +12,23 @@ export function createFallBehindWatch(now: () => number = Date.now) {
   let slow: boolean[] = []
   let seen = 0
   let behind = false
+  let startedAt: number | null = null
+  const fresh = (): void => {
+    meeting += 1
+    slow = []
+    seen = 0
+    behind = false
+  }
   return {
+    /** A quiet stretch inside one meeting is still that meeting. */
+    meetingStarted(at: number): void {
+      if (at === startedAt) return
+      startedAt = at
+      fresh()
+    },
     note(samples: number, tookMs: number): void {
       const at = now()
-      if (at - lastAt > NEW_MEETING_GAP_MS) {
-        meeting += 1
-        slow = []
-        seen = 0
-        behind = false
-      }
+      if (startedAt === null && at - lastAt > NEW_MEETING_GAP_MS) fresh()
       lastAt = at
       // The first decode of a meeting loads the model.
       if (seen++ === 0) return

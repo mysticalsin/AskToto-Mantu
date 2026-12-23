@@ -132,7 +132,7 @@ describe('buildExternalPreBrief', () => {
       NOW
     )
     expect(throwing.company).toBe('Acme')
-    expect(throwing.fallbackLine).toBe('First tracked meeting with Acme')
+    expect(throwing.fallbackLine).toBeNull()
 
     vi.useFakeTimers()
     try {
@@ -140,7 +140,7 @@ describe('buildExternalPreBrief', () => {
       await vi.advanceTimersByTimeAsync(EXTERNAL_PREBRIEF_TIMEOUT_MS + 10)
       const result = await stalled
       expect(result.company).toBe('Acme')
-      expect(result.fallbackLine).toBe('First tracked meeting with Acme')
+      expect(result.fallbackLine).toBeNull()
     } finally {
       vi.useRealTimers()
     }

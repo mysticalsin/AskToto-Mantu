@@ -76,6 +76,7 @@ describe('the model already on disk covers a meeting that starts before the down
     const { whisperTierInstall } = bridge(false)
     expect(await bundled.claimBundledWhisper?.('Japanese')).toBe(true)
     expect(whisperTierInstall).toHaveBeenCalledTimes(1)
+    expect(whisperTierInstall).toHaveBeenCalledWith({ automatic: true })
     // Both gates stay closed for the whole session, so it never changes model half way.
     expect(sherpa.hasWhisperSherpaBoot()).toBe(false)
     expect(sherpa.hasWhisperSherpaFeed()).toBe(false)

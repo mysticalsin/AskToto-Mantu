@@ -51,6 +51,32 @@ export function parseWindowsSample(output, { mainPid, installRoot }) {
   }
 }
 
+/** What each process of the tree used while it was seen, busiest first; one that ended counts too. No command lines. */
+export function busiest(samples, count = 8) {
+  const seconds = (samples[samples.length - 1].wallMs - samples[0].wallMs) / 1000
+  // A process id can be given out again: the start time tells the two apart.
+  const seen = new Map()
+  for (const [i, sample] of samples.entries()) {
+    for (const entry of sample.processes) {
+      const key = `${entry.pid} ${entry.startedMs}`
+      seen.set(key, { late: i > 0, from: i > 0 ? 0 : (entry.cpuSeconds ?? 0), ...seen.get(key), last: entry })
+    }
+  }
+  const all = [...seen.values()]
+  return {
+    // Seen only in the five-second samples, so helpers that live shorter are partly missed.
+    startedDuringWindow: all.filter((process) => process.late).length,
+    processes: all
+      .map(({ from, last }) => ({
+        kind: last.kind,
+        percentOfOneCore: seconds > 0 ? Math.round((((last.cpuSeconds ?? 0) - from) / seconds) * 1000) / 10 : null,
+        memoryMb: Math.round((last.rssBytes ?? 0) / 1024 ** 2)
+      }))
+      .sort((a, b) => b.percentOfOneCore - a.percentOfOneCore)
+      .slice(0, count)
+  }
+}
+
 export function sampleWindows({ mainPid, installRoot }) {
   const output = execFileSync(powershellPath(), [...PS_ARGS, SAMPLE_QUERY], {
     encoding: 'utf8',
@@ -154,8 +180,8 @@ export async function quitApp({ pid, exited, remaining, ask, kill, politeMs, wai
 }
 
 /** Start the app. `stop` ends the whole tree and waits until nothing is left under the install root. */
-export function startApp(exe, { profile, args = [] }) {
-  const child = spawn(exe, args, { stdio: 'ignore', env: throwawayEnv(profile) })
+export function startApp(exe, { profile, args = [], env = {} }) {
+  const child = spawn(exe, args, { stdio: 'ignore', env: { ...throwawayEnv(profile), ...env } })
   let exited = false
   child.once('exit', () => (exited = true))
   child.once('error', () => (exited = true))

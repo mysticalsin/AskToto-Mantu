@@ -14,17 +14,7 @@ export const BRAIN_CONNECTOR_IPC = {
 export const READ_ONLY_MCP_KINDS = ['hubspot', 'spotlight-ref', 'custom'] as const
 export type ReadOnlyMcpKind = (typeof READ_ONLY_MCP_KINDS)[number]
 
-const SHELLS = new Set([
-  'sh',
-  'bash',
-  'zsh',
-  'cmd',
-  'cmd.exe',
-  'powershell',
-  'powershell.exe',
-  'pwsh',
-  'pwsh.exe'
-])
+const SHELLS = new Set(['sh', 'bash', 'zsh', 'cmd', 'cmd.exe', 'powershell', 'powershell.exe', 'pwsh', 'pwsh.exe'])
 
 /** BidStack may stay on a local http endpoint. Every other connection is https with no password in the URL. */
 export function mcpEndpointError(kind: string, raw: string): string | null {
@@ -73,6 +63,13 @@ export function pickReadTool(tools: readonly string[]): string | null {
     if (READ_TOOL.test(tool)) return tool
   }
   return null
+}
+
+/** The tool an action proposal names: one that records something. A read or a removal is never proposed. */
+export function pickActionTool(tools: readonly string[]): string | null {
+  const records = /note|recap|meeting|log|comment|push|create/i
+  const never = /search|get|list|read|fetch|delete|remove/i
+  return tools.find((tool) => records.test(tool) && !never.test(tool)) ?? null
 }
 
 export function customConnectionId(hex: string): string | null {

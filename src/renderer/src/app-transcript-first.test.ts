@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import ts from 'typescript'
 import { describe, expect, it, vi } from 'vitest'
 import type { TranscriptLine, WriteupSpanPayload } from '@shared/ipc'
+import { UNKNOWN_COMPANY } from '@shared/external-prebrief'
 import { WriteupSpans } from './lib/writeup-spans'
 import * as meetingSession from './lib/meeting-session'
 import { coldCallSummarySelected, reviewModeFor } from './lib/mode-summary-gate'
@@ -159,7 +160,7 @@ function host(
     valueSource('defaultMeetingTitle'),
     context
   )
-  context.liveTitle = () => context.defaultMeetingTitle(context.listen.lines, context.meetingRunMode())
+  context.liveTitle = () => ''
   const maybeFireRecap = evaluate<() => void>(callbackSource('maybeFireRecap'), context)
   return {
     context,
@@ -226,16 +227,15 @@ describe('M2-0430: the transcript is saved when the drain completes, never gated
     expect(on.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'cold-call' })
   })
 
-  it('uses the title mode for a generic meeting and keeps an explicit sales mode', () => {
+  it('keeps the chosen mode whatever the first line says', () => {
     const ready = { localSummaryReady: true, providerReady: false }
     const said: TranscriptLine[] = [{ speaker: 'them', text: 'Candidate interview', t: 1 }]
     const generic = host({ ...ready, meetingMode: 'general' }, said)
     generic.maybeFireRecap()
-    expect(generic.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'interview' })
+    expect(generic.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'general' })
     generic.context.pm = null
     const interview = evaluate<string>(reviewModeExpression(), generic.context)
-    expect(interview).toBe('interview')
-    expect(summaryHeading(interview)).toBe('Interview summary')
+    expect(interview).toBe('general')
     generic.context.pm = { mode: 'general' }
     expect(evaluate<string>(reviewModeExpression(), generic.context)).toBe('general')
     const sales = host({ ...ready, meetingMode: 'sales' }, said)
@@ -248,17 +248,18 @@ describe('M2-0430: the transcript is saved when the drain completes, never gated
     expect(summaryHeading(salesMode)).toBe('Sales summary')
   })
 
-  it('coaches a general meeting whose title is a cold call', () => {
+  it.each([
+    'meeting',
+    'general'
+  ])('does not start cold-call coaching because a %s meeting quotes those words', (meetingMode) => {
     const ready = { localSummaryReady: true, providerReady: false, cloudCoachOn: true }
     const said: TranscriptLine[] = [{ speaker: 'them', text: 'Cold call with Ada', t: 1 }]
-    const generic = host(ready, said)
+    const generic = host({ ...ready, meetingMode }, said)
     generic.maybeFireRecap()
-    expect(generic.context.generateColdCallCoaching).toHaveBeenCalledTimes(1)
-    expect(generic.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'cold-call' })
+    expect(generic.context.generateColdCallCoaching).not.toHaveBeenCalled()
+    expect(generic.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: meetingMode })
     generic.context.pm = null
-    const mode = evaluate<string>(reviewModeExpression(), generic.context)
-    expect(mode).toBe('cold-call')
-    expect(summaryHeading(mode)).toBe('Cold call summary')
+    expect(evaluate<string>(reviewModeExpression(), generic.context)).toBe(meetingMode)
   })
 
   it('the coaching callback itself never asks the model for another mode, an empty transcript, or a path', () => {
@@ -519,5 +520,24 @@ describe('M2-0430: write-up spans are content-free and reported once per Stop', 
     spans.reset()
     spans.mark('stop_to_transcript_saved')
     expect(reports).toHaveLength(2)
+  })
+})
+
+describe('opening coach preparation from the external pre-brief', () => {
+  it.each([
+    [UNKNOWN_COMPANY, undefined],
+    ['Northwind', 'Northwind']
+  ])('company %s is looked up as %s', (company, expected) => {
+    const openCoachEdgeTool = vi.fn()
+    const context = vm.createContext({
+      UNKNOWN_COMPANY,
+      externalPreBrief: { company },
+      setExternalPreBrief: vi.fn(),
+      settings: {},
+      setView: vi.fn(),
+      openCoachEdgeTool
+    })
+    evaluate<() => void>(callbackSource('openExternalPreBriefCoach'), context)()
+    expect(openCoachEdgeTool).toHaveBeenCalledWith('prep', expected)
   })
 })

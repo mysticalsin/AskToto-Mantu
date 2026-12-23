@@ -201,6 +201,8 @@ export function formatAutoStopNotification(
 export interface SmartAutoStopControllerDeps {
   getConfig: () => MeetingDetectionConfig
   isListening: () => boolean
+  /** A paused meeting keeps its reservation; nothing said then is not silence. */
+  isPaused?: () => boolean
   /**
    * Enumerate currently open top-level window titles, or return `null` when window
    * enumeration is unavailable (e.g. macOS without Screen Recording permission).
@@ -298,6 +300,7 @@ export function createSmartAutoStopController(deps: SmartAutoStopControllerDeps)
       if (!listening || sessionStartedAt === null) {
         startSession(now)
       }
+      if (deps.isPaused?.()) lastSpeechAt = now
       const config = deps.getConfig()
       if (!config.smartAutoStop || stopTriggered) {
         return null

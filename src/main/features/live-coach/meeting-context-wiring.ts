@@ -1,3 +1,5 @@
+import { loadMembers } from '../../brain/account-members'
+import { shownClaim } from '../../brain/shown-claim'
 import type { AccountEntity, DealEntity, PersonEntity } from '@shared/brain'
 import { coachMeetingFileOk, type CoachMeetingContext } from '@shared/live-coach/meeting-context'
 import { authSessionGeneration, authStatus } from '../../auth'
@@ -88,14 +90,16 @@ async function pickMeeting(
   }
 }
 
-async function peopleOf(settings: Settings, account: AccountEntity): Promise<PersonEntity[]> {
-  const loaded = await Promise.all(account.people.slice(0, MAX_PEOPLE).map((slug) => loadPerson(settings, slug)))
-  return loaded.filter((person): person is PersonEntity => person !== null)
+function peopleOf(settings: Settings, account: AccountEntity): Promise<PersonEntity[]> {
+  return loadMembers(account.people.slice(0, MAX_PEOPLE), 'person', readAliasMap(settings), (slug) =>
+    loadPerson(settings, slug)
+  )
 }
 
-async function dealsOf(settings: Settings, account: AccountEntity): Promise<DealEntity[]> {
-  const loaded = await Promise.all(account.deals.slice(0, MAX_DEALS).map((slug) => loadDeal(settings, slug)))
-  return loaded.filter((deal): deal is DealEntity => deal !== null)
+function dealsOf(settings: Settings, account: AccountEntity): Promise<DealEntity[]> {
+  return loadMembers(account.deals.slice(0, MAX_DEALS), 'deal', readAliasMap(settings), (slug) =>
+    loadDeal(settings, slug)
+  )
 }
 
 /**
@@ -227,7 +231,7 @@ export function createProductionCoachContext(host: {
       }
       const combinedPeople: Array<{ name: string; role: string | null }> = people
         .filter((person) => !isOwnPerson(person, me))
-        .map((person) => ({ name: person.name, role: person.role }))
+        .map((person) => ({ name: person.name, role: shownClaim(person.role, person.role_provenance, 80) }))
       try {
         const ownDomainsLower = query.ownDomains.map((d) => d.toLowerCase())
         const seenNames = new Set(combinedPeople.map((p) => p.name.toLowerCase().trim()))

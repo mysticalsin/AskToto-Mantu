@@ -9,6 +9,7 @@
  * - GDPR-safe AX Active-Speaker + Hungarian speaker attribution helper
  * - 500ms Main-Thread Stall Monitor, generation-fenced Power Transition Coordinator & Time Machine cache exclusion
  */
+import { isMeetingPausedNow } from './meeting-phase-wiring'
 import { randomUUID } from 'node:crypto'
 import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -41,7 +42,12 @@ import {
 } from '../features/meetings/smart-auto-stop-controller'
 import { openWindowTitles } from '../open-window-titles'
 import { noteCallWindowTitles } from '../recording-invite'
-import { buildDailyDigest, type DigestDictationItem, type DigestMeetingItem } from '../features/memos/daily-digest'
+import {
+  buildDailyDigest,
+  localDay,
+  type DigestDictationItem,
+  type DigestMeetingItem
+} from '../features/memos/daily-digest'
 import { createVoiceMemoStore } from '../features/memos/voice-memo-store'
 import { PhoneCompanionLanServer } from '../features/phone-companion/lan-server'
 import {
@@ -220,6 +226,7 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
   const smartAutoStop = createSmartAutoStopController({
     getConfig: () => detectConfigCache,
     isListening: () => deps.isListening(),
+    isPaused: isMeetingPausedNow,
     // The same probe is the evidence of which meeting this recording is.
     probeOpenWindowTitles: async () => {
       const titles = await (deps.probeOpenWindowTitles ?? openWindowTitles)()
@@ -236,7 +243,7 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
   const unsubscribeSpeech = subscribeMeetingSpeechActivity((atMs) => smartAutoStop.noteSpeechActivity(atMs))
 
   const buildDigestForDate = async (date?: string) => {
-    const iso = date || new Date().toISOString().slice(0, 10)
+    const iso = date || localDay(new Date())
     const [meetings, memos, dictations] = await Promise.all([
       deps.listSavedMeetings().catch(() => []),
       voiceMemos.list().catch(() => []),

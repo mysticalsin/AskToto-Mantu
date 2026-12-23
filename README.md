@@ -24,7 +24,7 @@ including Dust for your own agents (used for asks pinned to it, or when chosen a
 
 Three core actions:
 - **Ask** — type a question, get a streamed answer (rich markdown, code, tables).
-- **Capture** — screenshot the screen, send to a vision model.
+- **Capture** — the text on your screen is read on the computer and only that text is sent.
 - **Listen** — live mic + system-audio transcription, fully on-device (Whisper / Parakeet), real-time
   suggestions. Listen is started manually (hotkey or button) — there is no OS-level meeting detection.
 

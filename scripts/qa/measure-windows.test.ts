@@ -292,3 +292,22 @@ describe('quit', () => {
     expect(await run(false, 0)).toBe('killed')
   })
 })
+
+describe('the key of the settings', () => {
+  it('is waited for before the app is stopped, and a missing key is reported', async () => {
+    const { keyIsSaved } = (await import(/* @vite-ignore */ `./${'measure-windows.mjs'}`)) as any
+    const answers = [null, '{}', '{"os_crypt":{"encrypted_key":"x"}}']
+    let waited = 0
+    const read = () => {
+      const answer = answers.shift()
+      if (answer == null) throw new Error('ENOENT')
+      return answer
+    }
+    const wait = async () => {
+      waited += 1
+    }
+    expect(await keyIsSaved('profile', { read, wait })).toBe(true)
+    expect(waited).toBe(2)
+    expect(await keyIsSaved('profile', { read: () => '{}', wait, timeoutMs: 1000 })).toBe(false)
+  })
+})

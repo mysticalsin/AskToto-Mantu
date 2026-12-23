@@ -183,6 +183,27 @@ describe('whisper-device-provisioner', () => {
     expect((await h.provisioner.bestInstalledWhisperTier())?.tier.id).toBe('whisper-small')
   })
 
+  it('fetches Whisper Base by itself, whatever larger size the memory would allow', async () => {
+    const h = setupHarness()
+    h.setSpecs({ totalMemoryBytes: 12 * GIB, availableMemoryBytes: 5 * GIB, cpuCores: 6 })
+    expect((await h.provisioner.maybeAutoInstallBestWhisperForDevice())?.tier.id).toBe('whisper-base')
+  })
+
+  it('downloads nothing by itself when a larger size is already installed', async () => {
+    const h = setupHarness()
+    await h.provisioner.installRecommendedWhisperTier({ explicit: true })
+    h.fetchImpl.mockClear()
+    expect((await h.provisioner.maybeAutoInstallBestWhisperForDevice())?.tier.id).toBe('whisper-turbo')
+    expect(h.fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('gives a meeting start Base after a removal, and keeps the removal for later automatic runs', async () => {
+    const h = setupHarness()
+    await h.provisioner.removeWhisperDeviceModels()
+    expect((await h.provisioner.installRecommendedWhisperTier({ explicit: false }))?.tier.id).toBe('whisper-base')
+    expect(await h.provisioner.maybeAutoInstallBestWhisperForDevice()).toBeNull()
+  })
+
   it('respects cloud-only policy, egress block, and user removal', async () => {
     const cloudOnly = setupHarness({ isCloudOnly: () => true })
     expect(await cloudOnly.provisioner.maybeAutoInstallBestWhisperForDevice()).toBeNull()

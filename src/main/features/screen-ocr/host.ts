@@ -13,7 +13,14 @@ import { decodeMainFrame, mainFingerprintBase64, mainNativeOps } from './main-na
 import { createCpuSample } from './read-cadence'
 import { createReaderGates } from './reader-gates'
 import { formatOcrScreenFallback } from './ocr-screen-summary'
-import { askedForScreen, createScreenTextMemory, followUpVerdict, groundScreenAsk, imageBytes } from './screen-ask'
+import {
+  askedForScreen,
+  createScreenTextMemory,
+  followUpVerdict,
+  groundScreenAsk,
+  PICTURE_UNSEEN_NOTE
+} from './screen-ask'
+import { NO_SCREEN_TEXT_MESSAGE } from './empty-screen'
 import { formatScreenText, type ScreenReading, type ScreenText } from './screen-layout'
 import { activeScreenRing } from './screen-ring'
 import { shouldEscalateScreenVisual, type VisualEscalationDecision } from './visual-escalation'
@@ -506,12 +513,12 @@ export const ocrCapture = {
     return ok
   },
   /**
-   * Step-2 visual escalation: called ONLY AFTER Step-1 on-device OCR AND all privacy gates pass.
-   * Attaches a compact base64 JPEG (`req.visionImage`) ONLY when charts, images, diagrams, visual
-   * prompts, or sparse/garbled OCR need deeper multimodal inspection on a vision-capable provider.
+   * Step-2 verdict: would a picture have helped (chart, photo, too little text)? The settings copy and
+   * `ProviderDef.vision` promise that no model gets pixels, so none are attached; for a chart or picture the
+   * model is told it has the words only.
    */
   escalateVisual: (
-    rawImage: string | undefined,
+    _rawImage: string | undefined,
     req: { prompt: string; screenContext?: string; visionImage?: string }
   ): VisualEscalationDecision => {
     const ocrText = typeof req.screenContext === 'string' ? req.screenContext : ''
@@ -520,9 +527,11 @@ export const ocrCapture = {
       prompt: req.prompt,
       garbled: isGarbledOcrText(ocrText)
     })
-    if (decision.escalate && rawImage) {
-      const clean = imageBytes(rawImage)
-      if (clean.length > 0) req.visionImage = clean
+    const unseen = decision.reason === 'visual-prompt' || decision.reason === 'chart-or-picture-regions'
+    const read = ocrText.trim() !== '' && ocrText !== NO_SCREEN_TEXT_MESSAGE
+    if (decision.escalate && unseen && read && !ocrText.includes(PICTURE_UNSEEN_NOTE)) {
+      req.screenContext = `${ocrText}\n\n${PICTURE_UNSEEN_NOTE}`
+      screenTextMemory.annotate(ocrText, PICTURE_UNSEEN_NOTE)
     }
     return decision
   },
@@ -556,7 +565,9 @@ export const ocrCapture = {
     releaseFrame()
     screenTextMemory.forget()
   },
-  formatFallback: formatOcrScreenFallback,
+  /** The words shown to the person when no model answers: the note above is for a model, not for them. */
+  formatFallback: (text: string, prompt: string): string =>
+    formatOcrScreenFallback(text.replace(PICTURE_UNSEEN_NOTE, '').trim(), prompt),
   /** Spread into screen-preprocess's dependencies next to `extractScreenText: screenOcr.read`. */
   preprocessDeps: (localSpeechMeeting: () => boolean) => ({
     readScreen: screenOcr.readLines ? readScreen : undefined,

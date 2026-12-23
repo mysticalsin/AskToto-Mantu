@@ -1,4 +1,5 @@
 import { isConsumerMailDomain } from '@shared/consumer-mail'
+import { UNKNOWN_COMPANY } from '@shared/external-prebrief'
 import { app, type IpcMain } from 'electron'
 import type { Settings } from '@shared/ipc'
 import { classifyExternalMeeting } from '@shared/mantu-domains'
@@ -144,7 +145,7 @@ export function bootstrapMonidPrep(deps: MonidPrepWiringDeps): MonidPrepHandle {
     if (isPrivateEvent(ev as { isPrivate?: boolean; sensitivity?: unknown })) return null
     const corpDomain = externalInfo.externalDomains.find((d) => !isConsumerMailDomain(d))
     const safeCompany =
-      corpDomain || (company && company !== 'External contact' && !isConsumerMailDomain(`${company}.com`))
+      corpDomain || (company && company !== UNKNOWN_COMPANY && !isConsumerMailDomain(`${company}.com`))
         ? clip(company, 120)
         : ''
     const result = await prep.enrichMeeting(

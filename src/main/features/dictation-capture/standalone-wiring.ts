@@ -9,6 +9,7 @@
 import { join } from 'node:path'
 import { app, globalShortcut, systemPreferences } from 'electron'
 import { resolveFrenchLanguageHint } from '@shared/asr-decode-bias'
+import { appleSpeechAvailable, appleSpeechLocale, appleSpeechTranscribe } from '../../apple-speech'
 import { startForegroundWatcher, type ForegroundWatcher } from '../../foreground-watcher'
 import { devEnv } from '../../dev-env'
 import { mainLog } from '../../logger'
@@ -65,10 +66,13 @@ export interface StandaloneDictationSpeechDeps {
     samples: Float32Array,
     options?: { priority?: 'dictation' | 'live'; language?: string }
   ) => Promise<string>
+  appleSpeechAvailable?: () => boolean
+  appleSpeechTranscribe?: (samples: Float32Array, locale?: string) => Promise<string>
 }
 
 export async function shouldWarmParakeetForDictation(deps: StandaloneDictationSpeechDeps): Promise<boolean> {
   const engine = deps.getSettings().asrEngine
+  if (engine === 'apple' && deps.appleSpeechAvailable?.()) return false
   if (engine === 'cohere') {
     const installedCohere = await deps.bestInstalledCohereTier().catch(() => null)
     if (installedCohere) return false
@@ -82,12 +86,23 @@ export async function shouldWarmParakeetForDictation(deps: StandaloneDictationSp
 
 export async function transcribeStandaloneDictation(
   samples: Float32Array,
-  deps: StandaloneDictationSpeechDeps
+  deps: StandaloneDictationSpeechDeps,
+  dictationLanguage?: string
 ): Promise<string> {
   const settings = deps.getSettings()
-  const lang = settings.asrLanguage
+  // The dictation language, when the person set one, wins over the meeting's.
+  const lang = dictationLanguage && dictationLanguage !== 'auto' ? dictationLanguage : settings.asrLanguage
   const explicitLang = lang && lang !== 'auto' ? lang : undefined
-  if (settings.asrEngine === 'cohere') {
+  // A failed Apple Speech run falls through to any model that is ready; it is reported only when none is.
+  let appleFailure: { error: unknown } | null = null
+  if (settings.asrEngine === 'apple' && deps.appleSpeechTranscribe && deps.appleSpeechAvailable?.()) {
+    try {
+      return await deps.appleSpeechTranscribe(samples, appleSpeechLocale(explicitLang) ?? explicitLang)
+    } catch (error) {
+      appleFailure = { error }
+    }
+  }
+  if (settings.asrEngine === 'cohere' || appleFailure) {
     const installedCohere = await deps.bestInstalledCohereTier().catch(() => null)
     if (installedCohere) {
       return deps.cohereSherpaTranscribe(samples, installedCohere.files, {
@@ -96,7 +111,7 @@ export async function transcribeStandaloneDictation(
       })
     }
   }
-  if (settings.asrEngine === 'whisper') {
+  if (settings.asrEngine === 'whisper' || appleFailure) {
     const installedWhisper = await deps.bestInstalledWhisperTier().catch(() => null)
     if (installedWhisper) {
       return deps.whisperSherpaTranscribe(samples, installedWhisper.files, {
@@ -105,10 +120,11 @@ export async function transcribeStandaloneDictation(
       })
     }
   }
+  if (appleFailure && !(await deps.parakeetModelReady().catch(() => false))) throw appleFailure.error
   let language: 'fr' | null = null
   try {
     language = resolveFrenchLanguageHint({
-      session: settings.asrLanguage,
+      session: lang,
       osLocale: deps.getOsLocale()
     })
   } catch {
@@ -136,7 +152,9 @@ export function createStandaloneDictationCapture(
     parakeetModelReady,
     cohereSherpaTranscribe,
     whisperSherpaTranscribe,
-    parakeetTranscribe
+    parakeetTranscribe,
+    appleSpeechAvailable,
+    appleSpeechTranscribe
   }
 
   const focusListeners = new Set<() => void>()
@@ -215,7 +233,8 @@ export function createStandaloneDictationCapture(
         hudWindow.dispose()
       }
     },
-    transcribe: (samples) => transcribeStandaloneDictation(samples, speechDeps),
+    transcribe: (samples) =>
+      transcribeStandaloneDictation(samples, speechDeps, getSettings().voiceActions?.dictation?.language),
     warm: () => recognizer.warm(),
     micAccess: () => micAccess(platform),
     micLabel: () => getSettings().micDeviceLabel,

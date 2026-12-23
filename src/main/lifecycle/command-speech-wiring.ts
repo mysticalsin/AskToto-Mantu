@@ -40,7 +40,7 @@ export async function transcribeCommandSpeech(
   options?: { priority?: 'dictation' | 'live'; language?: string }
 ): Promise<string> {
   if (!(await useLiveModel())) return parakeetTranscribe(samples, options)
-  return transcribeStandaloneDictation(samples, {
+  const speech = {
     getSettings,
     getOsLocale: () => app.getLocale?.() ?? null,
     bestInstalledCohereTier,
@@ -49,5 +49,6 @@ export async function transcribeCommandSpeech(
     cohereSherpaTranscribe,
     whisperSherpaTranscribe,
     parakeetTranscribe
-  })
+  }
+  return transcribeStandaloneDictation(samples, speech, options?.language)
 }

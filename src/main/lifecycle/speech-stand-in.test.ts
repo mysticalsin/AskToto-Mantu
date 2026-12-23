@@ -55,7 +55,8 @@ describe('the meeting that cloud speech dropped', () => {
     expect(await meetingSpeechReady()).toBe(true)
     await ensureMeetingSpeech()
     expect(await transcribeMeetingSpeech(audio, { language: 'fr' })).toBe('whisper')
-    expect(pc.decoded).toEqual([{ by: 'whisper', language: 'fr' }])
+    // 'fr' here may come from the computer's locale alone, so Whisper detects for itself.
+    expect(pc.decoded).toEqual([{ by: 'whisper', language: undefined }])
   })
 
   it('uses Cohere where it loads, and Whisper where it cannot', async () => {

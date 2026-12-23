@@ -1,21 +1,29 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { ActiveSpeechEngine, activeSpeechEngineName } from './ActiveSpeechEngine'
+import { ActiveSpeechEngine, activeSpeechEngineName, runningSpeechEngine } from './ActiveSpeechEngine'
 import { readModuleSource } from '../../../../test-helpers/module-source'
 
 describe('Speech tab names the active engine', () => {
   it('is Parakeet by default', () => {
     expect(activeSpeechEngineName(undefined)).toBe('Parakeet')
-    expect(renderToStaticMarkup(<ActiveSpeechEngine engine="parakeet" />)).toContain('Speech engine: Parakeet')
+    expect(renderToStaticMarkup(<ActiveSpeechEngine settings={{ asrEngine: 'parakeet' }} />)).toContain(
+      'Speech engine: Parakeet'
+    )
   })
   it('names the other engines', () => {
     expect(activeSpeechEngineName('whisper')).toBe('Whisper')
     expect(activeSpeechEngineName('apple')).toBe('Apple Speech')
   })
+  it('names what a meeting would run, not only what is selected', async () => {
+    const cloud = { transport: 'broker-v1', engine: 'deepgram-nova3' } as const
+    expect(await runningSpeechEngine({ asrEngine: 'parakeet', brokerSpeech: cloud })).toBe('cloud')
+    expect(await runningSpeechEngine({ asrEngine: 'parakeet', asrLanguage: 'Japanese' })).toBe('whisper')
+    expect(activeSpeechEngineName('cloud')).toBe('Cloud · Nova-3')
+  })
   it('is drawn at the top of the on-device speech settings', () => {
     const src = readModuleSource(__dirname, './OnDeviceSpeechSettings').text
     expect(src).toMatch(
-      /<ActiveSpeechEngine engine=\{settings\.asrEngine\} \/>\s*(?:<SpeechModelCatalog\b[^>]*\/>\s*)?<CoreAsrAssetsRow\b[^>]*\/>/
+      /<ActiveSpeechEngine settings=\{settings\} \/>\s*(?:<SpeechModelCatalog\b[^>]*\/>\s*)?<CoreAsrAssetsRow\b[^>]*\/>/
     )
   })
 })

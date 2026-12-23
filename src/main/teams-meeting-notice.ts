@@ -4,7 +4,11 @@ import { join } from 'node:path'
 import { BrowserWindow } from 'electron'
 import { IPC } from '@shared/ipc'
 import { COMMAND_CONFIRM_IPC } from '@shared/metis-command-contract'
-import { detectConsentObjection, type ConsentNoticeLocale } from '@shared/recording-consent-notice'
+import {
+  consentNoticeLanguage,
+  detectConsentObjection,
+  type ConsentNoticeLocale
+} from '@shared/recording-consent-notice'
 import {
   TEAMS_NOTICE_LINES,
   TEAMS_NOTICE_TEXT,
@@ -53,8 +57,8 @@ export { calendarRowsShape, calendarRowsSummary, threadIdFromJoinUrl }
  * Teams meeting is confirmed. Nothing confirmed means no post token, no chat request, and no error line. If the
  * chat rejects the logo message for a reason other than missing permission, the same sentence is posted once as
  * plain text. Without that proof nothing is posted, the person is told to ask for consent another way, and for a
- * current meeting a button posts the notice on their say. Once per meeting chat for 7 days; a restart inside that window posts nothing. The record is a hash
- * of the chat id and the time.
+ * current meeting a button posts the notice on their say. Once per occurrence of a meeting; a
+ * restart inside it posts nothing. The record is a hash of the chat id and the time.
  *
  * Sign-in grants Calendars.Read. The calendar read asks for that scope alone. A classic join URL carries the
  * thread id, and the post then asks for ChatMessage.Send alone. OnlineMeetings.Read is asked alone, and only
@@ -105,6 +109,8 @@ defaultDeps.withdraw = () => defaultDeps.notify?.(TEAMS_NOTICE_LINES.stopped, { 
 
 const TOLD_FILE = 'teams-notice-told.json'
 const TOLD_TTL_MS = 7 * 24 * 60 * 60 * 1000
+/** How long a post covers a meeting whose start is not known. */
+const UNKNOWN_START_WINDOW_MS = 12 * 60 * 60 * 1000
 const TOLD_CAP = 500
 const TOLD_MAX_BYTES = 64 * 1024
 const TOLD_HASH = /^[a-f0-9]{64}$/
@@ -366,6 +372,11 @@ function memoryFresh(id: string, now: number): boolean {
   return true
 }
 
+/** Whether a post at `at` told this occurrence: one chat serves every occurrence of a series. */
+function toldThisOccurrence(at: number, now: number, start: number | undefined): boolean {
+  return start === undefined ? now - at <= UNKNOWN_START_WINDOW_MS : at >= start - EARLY_START_MS
+}
+
 function compareTold(a: ToldRow, b: ToldRow): number {
   return a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 }
@@ -463,14 +474,17 @@ async function threadFromJoin(
   return typeof threadId === 'string' && threadId ? { threadId, joinWebUrl: joinUrl } : 'no-chat'
 }
 
-type Thread = { threadId: string; joinWebUrl: string }
+type Thread = { threadId: string; joinWebUrl: string; start?: number }
 type Found = 'no-teams-meeting' | 'no-chat' | Thread | { offers: TeamsMeeting[] }
 
 async function chatOf(deps: TeamsNoticeDeps, meeting: TeamsMeeting, signal: AbortSignal): Promise<'no-chat' | Thread> {
   try {
     const found = await threadFromJoin(deps, meeting.joinUrl, signal)
-    if (found === 'no-chat') deps.log('[teams-notice] chat:unresolved')
-    return found
+    if (found === 'no-chat') {
+      deps.log('[teams-notice] chat:unresolved')
+      return found
+    }
+    return { ...found, start: meeting.start }
   } catch (error) {
     deps.log(`[teams-notice] chat:error ${error instanceof Error ? error.name : 'unknown'}`)
     return 'no-chat'
@@ -653,7 +667,7 @@ function consentLocale(deps: TeamsNoticeDeps): { userLanguage: string | null; sy
   try {
     const { getSettings } = require('./store') as typeof import('./store')
     const s = getSettings()
-    userLanguage = (s.outputLanguage && s.outputLanguage !== 'auto' ? s.outputLanguage : s.asrLanguage) || null
+    userLanguage = consentNoticeLanguage(s.asrLanguage, s.outputLanguage)
   } catch {
     userLanguage = null
   }
@@ -702,7 +716,9 @@ async function tell(
     return 'already-told'
   }
   if (telling.has(hash)) return 'already-told'
-  if (memoryFresh(hash, now)) return watchTold(toldAt.get(hash) ?? now)
+  const start = found.start
+  const told = memoryFresh(hash, now) ? toldAt.get(hash) : undefined
+  if (told !== undefined && toldThisOccurrence(told, now, start)) return watchTold(told)
   let owned = ''
   let dir = ''
   let loaded: Awaited<ReturnType<typeof loadTold>> | null = null
@@ -716,7 +732,7 @@ async function tell(
     if (telling.has(hash)) return 'already-told'
     if (loaded.blocked) return 'failed'
     const known = loaded.rows.find((row) => row.id === hash)
-    if (known) {
+    if (known && toldThisOccurrence(known.at, now, start)) {
       if (loaded.dirty) await persistTold(dir, loaded.rows, deps.log)
       remember(hash, known.at)
       return watchTold(known.at)

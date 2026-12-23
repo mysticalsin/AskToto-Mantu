@@ -72,6 +72,13 @@ export const assistAsk = (): Pick<AskRequest, 'prompt' | 'redactPrompt' | 'route
   routeOn: ''
 })
 
+/** What follow-up memory holds for an ask: the person's words, never the instruction and slot built around them. */
+export const heldQuestion = (prompt: string): string => {
+  if (!prompt.includes(TRANSCRIPT_SLOT)) return prompt
+  if (prompt.startsWith(ASSIST_PROMPT)) return 'Assist me on the conversation.'
+  return prompt.split('\n\nUse this live conversation transcript')[0]!.split(TRANSCRIPT_SLOT).join('').trim()
+}
+
 /** A typed copilot question over the live transcript: routed on the typed words, not on the wrapper around them. */
 export const typedCallAsk = (q: string): Pick<AskRequest, 'prompt' | 'context' | 'routeOn'> => ({
   prompt: withContext(q),

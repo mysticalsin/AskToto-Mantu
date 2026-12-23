@@ -1,9 +1,10 @@
+import { memberSlug } from '../brain/account-members'
+import { readAliasMap } from '../brain/corrections'
 import { realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { BrowserWindow, type App } from 'electron'
 import { BRIEF_DUE_EVENT } from '@shared/live-coach/brief'
 import type { QaBrainFixture } from '@shared/live-coach/qa'
-import { readAliasMap } from '../brain/corrections'
 import { loadPeopleBatch } from '../brain/people-batch'
 import { deriveOwnDomains } from '../brain/own-domains'
 import { brainRecallStatus } from '../brain/recall-status'
@@ -76,12 +77,12 @@ export function createProductionBrief(host: ProductionBriefHost): { service: Bri
       const slugs = (await loadEntitySlugs(settings, 'account')).slice(0, MAX_ACCOUNTS_READ)
       return loadAccountsBatch(settings, slugs)
     },
-    person: loadPerson,
+    person: (s, name) => loadPerson(s, memberSlug(readAliasMap(s), 'person', name)),
     async unplaced(settings) {
       const slugs = (await loadEntitySlugs(settings, 'person')).slice(0, MAX_PEOPLE_SEARCHED)
       return (await loadPeopleBatch(settings, slugs)).filter((person) => !person.account)
     },
-    deal: loadDeal,
+    deal: (s, name) => loadDeal(s, memberSlug(readAliasMap(s), 'deal', name)),
     ownOrg: () => orgOfAddress(authStatus().email),
     self: () => ({
       email: authStatus().email ?? undefined,

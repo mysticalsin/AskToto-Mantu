@@ -230,6 +230,13 @@ describe('calendarUpcomingForCoach', () => {
     expect(await calendarUpcomingForCoach(NOW)).toBeNull()
   })
 
+  it('the agenda does not ask to reconnect when the token only could not be fetched', async () => {
+    getGraphTokenOutcome.mockResolvedValueOnce({ ok: false, reason: 'transient' })
+    const result = await calendarToday('UTC')
+    expect(result.ok).toBe(false)
+    expect(result.needsConsent).toBeUndefined()
+  })
+
   it('the agenda still answers with the same event shape, without the sensitivity', async () => {
     stubFetch({ value: [GRAPH_EVENT] })
     const result = await calendarToday('UTC')
