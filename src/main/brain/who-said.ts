@@ -4,6 +4,8 @@
  */
 import type { Settings } from '@shared/ipc'
 import { isAnonymousSpeakerName } from '@shared/speaker-screen-names'
+import type { PersonEntity } from '@shared/brain'
+import { readPerson } from './store'
 
 export interface SpeakerLine {
   mine: boolean
@@ -39,6 +41,12 @@ export function isUser(name: string, userName: string, lines: readonly SpeakerLi
 /** A stored entry that is the user's own: earlier versions filed the user as a contact. Hidden, never deleted. */
 export function isUsersEntry(person: { name: string; namesake?: boolean }, s: Settings): boolean {
   return !person.namesake && isUser(person.name, s.profile?.name ?? '')
+}
+
+/** A stored person to show or publish: null for a missing one and for the user's own entry. */
+export function readContact(s: Settings, id: string): PersonEntity | null {
+  const person = readPerson(s, id)
+  return person && !isUsersEntry(person, s) ? person : null
 }
 
 /** The one name on every line that holds the quote, or '' when the transcript does not settle it. */

@@ -23,7 +23,7 @@ export function ForgetPerson({
   /** The caller reports its own refresh failures and must not reject: erase() swallows a rejection. */
   onDone: () => Promise<void>
   onError: (msg: string | null) => void
-}): JSX.Element {
+}): JSX.Element | null {
   const [stage, setStage] = useState<Stage>('idle')
   const [summary, setSummary] = useState('')
 
@@ -64,6 +64,7 @@ export function ForgetPerson({
     }
   }
 
+  if (id === 'you') return null // the user's own list of promises is not a contact
   if (stage === 'done')
     return (
       <p role="status" className="text-[12px] text-[color:var(--color-ink-3)]">
