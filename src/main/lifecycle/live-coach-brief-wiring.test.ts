@@ -188,6 +188,7 @@ describe('the production brief', () => {
       'ownOrg',
       'person',
       'recallStatus',
+      'self',
       'settings'
     ])
     expect(io.recallStatus).toBe(mocks.recallStatus)
