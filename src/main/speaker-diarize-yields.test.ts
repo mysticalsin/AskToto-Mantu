@@ -3,11 +3,12 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('electron', () => ({ app: { isPackaged: false, getPath: () => '/tmp' } }))
 vi.mock('./logger', () => ({ mainLog: { info: vi.fn(), warn: vi.fn(), error: vi.fn() }, auditLog: vi.fn() }))
 
+import type { DiarizedSpeakerSegment } from './speaker-embedding-client'
 import { createSpeakerId } from './speaker-id'
-import { refineDiarizationWithVBx, type VBxSegmentInput } from './speaker-vbx'
+import { refineDiarizationWithVBx } from './speaker-vbx'
 
 /** Three invented voices with a little deterministic noise, one short turn each. */
-function turns(count: number): VBxSegmentInput[] {
+function turns(count: number): DiarizedSpeakerSegment[] {
   let seed = 1
   const noise = (): number => (seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5
   const voices = [0, 1, 2].map(() => Float32Array.from({ length: 64 }, noise))

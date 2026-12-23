@@ -12,7 +12,9 @@ export function titleTakenFromSpeech(title: string, mode: string, lines: readonl
  * The meeting is saved before its summary exists, so a meeting with no invite is first named by what was said.
  * Such a file is marked, and the generated summary's title replaces the placeholder once.
  */
-export function retitledFromSummary<T extends MeetingDocument | null>(doc: T, recap: string): T {
+export function retitledFromSummary(doc: MeetingDocument, recap: string): MeetingDocument
+export function retitledFromSummary(doc: MeetingDocument | null, recap: string): MeetingDocument | null
+export function retitledFromSummary(doc: MeetingDocument | null, recap: string): MeetingDocument | null {
   if (!doc?.lines.includes('title_from: speech')) return doc
   const title = cleanTitle(parseRecapMarkdown(recap).title24)
   if (!title) return doc
