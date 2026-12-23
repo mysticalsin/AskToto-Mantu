@@ -22,13 +22,13 @@ import { speechBackupStatus } from '../speech-backup-status'
 import { meetingPace } from '../speech-behind'
 import { createSpeechModelLibrary, type SpeechModelLibrary } from '../speech-model-library'
 import {
-  getAdminLocalSpeechPackPolicy,
   getEgressAllowlist,
   getLockedKeys,
   getSettings,
   setSettings,
   validatedManaged
 } from '../store'
+import { SPEECH_DOWNLOADS_BLOCKED, speechDownloadsBlocked } from '../speech-downloads-blocked'
 import {
   getWhisperDeviceTierState,
   readFreeDiskBytes,
@@ -76,8 +76,7 @@ const companyEngine = (): string | null =>
 
 function blockedReason(): string | null {
   const cloudOnly = isCloudOnlyProfile(resolveEnterpriseLiveProfile(getSettings().enterpriseLive ?? {}))
-  if (cloudOnly || getAdminLocalSpeechPackPolicy() === 'blocked')
-    return 'Your organization turned off on-device speech.'
+  if (cloudOnly || speechDownloadsBlocked()) return SPEECH_DOWNLOADS_BLOCKED
   return hostAllowed('huggingface.co', getEgressAllowlist()) ? null : 'Your organization blocked the model download.'
 }
 
