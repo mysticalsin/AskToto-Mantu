@@ -218,7 +218,8 @@ export const PrepMemoryItemSchema = z
     title: z.string().min(1).max(160),
     date: z.string().max(40).optional(),
     summary: z.string().min(1).max(320),
-    source: z.enum(['meeting', 'second-brain'])
+    // 'research' is looked up (Dust agent thread, Monid): shown, never spoken of as a past conversation.
+    source: z.enum(['meeting', 'second-brain', 'research'])
   })
   .strict()
 export type PrepMemoryItem = z.infer<typeof PrepMemoryItemSchema>

@@ -114,7 +114,7 @@ function compassEgressFetch(): typeof fetch {
  * `createOwnerSessionWiring`, so index.ts gains no lines. The provider seam is the one live translation uses. Nothing
  * live runs without a recorded yes, and the QA harness exists only in an unpackaged build started with its flag.
  */
-function monidResultToPrepMemory(company: string, res: MonidMeetingPrepResult | null): PrepMemoryItem[] {
+export function monidResultToPrepMemory(company: string, res: MonidMeetingPrepResult | null): PrepMemoryItem[] {
   if (!res?.company) return []
   const c = res.company
   const facts: string[] = []
@@ -127,7 +127,7 @@ function monidResultToPrepMemory(company: string, res: MonidMeetingPrepResult | 
     out.push({
       title: `Monid 360: ${c.name || company}`,
       summary: facts.join(' | ').slice(0, 260),
-      source: 'second-brain'
+      source: 'research'
     })
   }
   const latestPost = c.recentPosts[0]
@@ -135,7 +135,7 @@ function monidResultToPrepMemory(company: string, res: MonidMeetingPrepResult | 
     out.push({
       title: `${c.name || company} latest LinkedIn signal`,
       summary: latestPost.text.slice(0, 260),
-      source: 'second-brain'
+      source: 'research'
     })
   }
   return out

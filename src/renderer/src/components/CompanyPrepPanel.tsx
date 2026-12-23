@@ -130,11 +130,12 @@ export function formatBriefForClipboard(company: string, brief: IntelBrief, open
       lines.push(`- No recent major-media headlines found for ${title}.`)
     }
 
-    lines.push('', 'Mantu Intelligence & past conversations:')
+    lines.push('', `${memoryHeading(dossier.memoryContext)}:`)
     if (dossier.memoryContext.length > 0) {
       for (const mem of dossier.memoryContext) {
         const datePart = mem.date ? ` (${shortDate(mem.date)})` : ''
-        lines.push(`- ${mem.title}${datePart}: ${mem.summary}`)
+        const tag = mem.source === 'research' ? 'Research, ' : ''
+        lines.push(`- ${tag}${mem.title}${datePart}: ${mem.summary}`)
       }
     } else {
       lines.push(`- No prior meetings or notes found for ${title} yet.`)
@@ -182,6 +183,12 @@ function splitLabeledMove(text: string): { label: string | null; body: string } 
   const m = /^(Opening hook|Discovery angle|Watch-out|Next step):\s*(.+)$/i.exec(text)
   if (!m) return { label: null, body: text }
   return { label: m[1]!, body: m[2]! }
+}
+
+/** Research is named as such: it is not a past conversation with the company. */
+function memoryHeading(items: readonly { source: string }[]): string {
+  const research = items.some((item) => item.source === 'research')
+  return `Mantu Intelligence & past conversations${research ? ', and research' : ''}`
 }
 
 function escapeRegex(text: string): string {
@@ -589,7 +596,7 @@ export function CompanyPrepPanel({
               </div>
 
               <div className={cardClass} data-prep-section="memory">
-                <h3 className={SECTION_HEADING}>Mantu Intelligence &amp; past conversations</h3>
+                <h3 className={SECTION_HEADING}>{memoryHeading(dossier.memoryContext)}</h3>
                 {dossier.memoryContext.length > 0 ? (
                   <ul className={`m-0 flex list-none flex-col p-0 ${compact ? 'gap-1.5' : 'gap-2'}`}>
                     {dossier.memoryContext.map((item, idx) => (
@@ -598,7 +605,11 @@ export function CompanyPrepPanel({
                           <span className="text-[12px] font-medium text-[color:var(--color-ink)]">{item.title}</span>
                           {item.date && <span className={CITATION_PILL}>{shortDate(item.date)}</span>}
                           <span className={CITATION_PILL}>
-                            {item.source === 'meeting' ? 'Meeting' : 'Mantu Intelligence'}
+                            {item.source === 'meeting'
+                              ? 'Meeting'
+                              : item.source === 'research'
+                                ? 'Research'
+                                : 'Mantu Intelligence'}
                           </span>
                         </div>
                         <p className="m-0 text-[12px] leading-snug text-[color:var(--color-ink-2)]">{item.summary}</p>

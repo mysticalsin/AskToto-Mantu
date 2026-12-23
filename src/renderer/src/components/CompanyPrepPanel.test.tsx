@@ -339,6 +339,8 @@ describe('CompanyPrepPanel', () => {
       }
     }
 
+    dossierBrief.dossier!.memoryContext.push({ title: 'Agent thread', summary: 'Plant news.', source: 'research' })
+
     const lookupCompany = vi.fn(async (): Promise<IntelTestReply> => ({ kind: 'ready', brief: dossierBrief }))
     const onPinToScratchpad = vi.fn()
     const writeText = vi.fn(async () => undefined)
@@ -354,7 +356,8 @@ describe('CompanyPrepPanel', () => {
 
     const text = mounted.text()
     expect(text).toContain('News recap')
-    expect(text).toContain('Mantu Intelligence & past conversations')
+    expect(text).toContain('Mantu Intelligence & past conversations, and research')
+    expect(text).toContain('Research')
     expect(text).toContain('How we can work with them')
     expect(text).toContain('How to tackle the call')
     expect(text).toContain('Airbus Q4 Architecture Review')
@@ -376,7 +379,8 @@ describe('CompanyPrepPanel', () => {
     expect(writeText).toHaveBeenCalledTimes(1)
     const copiedText = (writeText.mock.calls as unknown as string[][])[0]![0]!
     expect(copiedText).toContain('News recap:')
-    expect(copiedText).toContain('Mantu Intelligence & past conversations:')
+    expect(copiedText).toContain('Mantu Intelligence & past conversations, and research:')
+    expect(copiedText).toContain('- Research, Agent thread: Plant news.')
     expect(copiedText).toContain('How we can work with them:')
     expect(copiedText).toContain('How to tackle the call:')
     expect(copiedText).not.toContain('\u2014')

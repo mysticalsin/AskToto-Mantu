@@ -178,7 +178,7 @@ export async function findExistingMantuCompassResearch(
           title: `MantuCompass (Dust): ${title}`,
           ...(date ? { date } : {}),
           summary: highlights[0],
-          source: 'second-brain'
+          source: 'research'
         },
         highlights
       }
