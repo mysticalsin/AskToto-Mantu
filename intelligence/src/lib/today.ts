@@ -1,6 +1,7 @@
 // What the first screen says. Every row carries the meeting it came from: a line without one is left out,
 // and no date, name or advice is added to what was said.
 import type { Commitment, DashboardData, Deal } from '../types/data'
+import { dueDate } from '../../../src/shared/spoken-due.ts'
 import { daysSince } from './dates.ts'
 import { chronological, isAnalysed } from './opportunity/types.ts'
 import { slug } from './slug.ts'
@@ -65,11 +66,8 @@ const newestFirst = (a: { date: string }, b: { date: string }): number => (b.dat
 const keyOf = (c: Commitment): string => `${c.text}||${c.by}||${c.meeting}||${c.date}`
 const addDays = (day: string, n: number): string => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10)
 
-/** Only a full calendar date counts as said: "by Friday" is quoted, never turned into one. */
-function statedDue(c: Commitment): string {
-  const said = c.due_hint.trim()
-  return /^\d{4}-\d{2}-\d{2}$/.test(said) && Number.isFinite(Date.parse(said)) ? said : ''
-}
+/** The day the words mean, counted from the meeting; '' when they hold no certain date. */
+const statedDue = (c: Commitment): string => dueDate(c.due_hint, c.date)
 const isOld = (c: Commitment, today: string): boolean => c.status === 'open' && !statedDue(c) && (daysSince(c.date, today) ?? 0) > OLD_DAYS
 
 /** Every sourced promise once: the same one is written on its deal and on the person who made it. */

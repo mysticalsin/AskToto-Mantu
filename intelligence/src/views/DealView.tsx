@@ -15,7 +15,7 @@ import {
 } from '../lib/format'
 import { ledgerTotals } from '../lib/ledgerstats'
 import { slug } from '../lib/slug'
-import { shortDate } from '../lib/dates'
+import { dueText, shortDate } from '../lib/dates'
 import { OpensMeeting, repeats, Source } from '../components/Source'
 import { EmptyState } from '../components/EmptyState'
 import { Timeline } from '../components/Timeline'
@@ -436,7 +436,7 @@ export const DealView = memo(function DealView({ data }: Props) {
                             c.by
                           )}
                         </span>
-                        {c.due_hint && <span>· Due {c.due_hint}</span>}
+                        {c.due_hint && <span>· {dueText(c.due_hint, c.date)}</span>}
                       </div>
                     </div>
                   )

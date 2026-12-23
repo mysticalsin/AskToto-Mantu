@@ -4,7 +4,7 @@ import type { DashboardData, MeetingRef } from '../types/data'
 import { freshnessColor, freshnessLabel } from '../lib/format'
 import { ledgerTotals } from '../lib/ledgerstats'
 import { slug } from '../lib/slug'
-import { shortDate } from '../lib/dates'
+import { dueText, shortDate } from '../lib/dates'
 import { Source } from '../components/Source'
 import { Timeline } from '../components/Timeline'
 import { AccountsOrPeople, EntityList } from '../components/EntityList'
@@ -236,7 +236,7 @@ export const PeopleView = memo(function PeopleView({ data }: Props) {
                       <Source file={c.meeting} date={c.date} quote={c.quote} said={c.text} showQuote />
                     </div>
                     <p className="mt-1.5 break-words text-xs text-white/80 [overflow-wrap:anywhere]">{c.text}</p>
-                    {c.due_hint && <div className="mt-1 text-xs text-white/60">Due {c.due_hint}</div>}
+                    {c.due_hint && <div className="mt-1 text-xs text-white/60">{dueText(c.due_hint, c.date)}</div>}
                   </div>
                 ))}
                 {commitments.length === 0 && (

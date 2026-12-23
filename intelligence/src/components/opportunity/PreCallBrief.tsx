@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import type { BriefInput } from '../../lib/briefTarget'
-import { shortDate } from '../../lib/dates'
+import { dueText, shortDate } from '../../lib/dates'
 import { buildBrief } from '../../lib/opportunity/briefing'
 import type { Commitment } from '../../types/data'
 import { Source } from '../Source'
@@ -23,7 +23,7 @@ function Promises({ title, items, named }: { title: string; items: Commitment[];
               {c.text}
               <span className="text-white/60">
                 {named && !/^them$/i.test(c.by) && ` · ${c.by}`}
-                {c.due_hint && ` · said "${c.due_hint}"`}
+                {c.due_hint && ` · ${dueText(c.due_hint, c.date)}`}
               </span>
               <Source file={c.meeting} date={c.date} quote={c.quote} said={c.text} />
             </li>

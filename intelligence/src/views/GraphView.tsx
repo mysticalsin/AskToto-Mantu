@@ -1,4 +1,4 @@
-import { shortDate } from '../lib/dates'
+import { dueText, shortDate } from '../lib/dates'
 import { Source } from '../components/Source'
 import { scopeGraph } from '../lib/graphScope'
 import { AccountPicker } from '../components/AccountPicker'
@@ -609,7 +609,7 @@ export function GraphView({ data }: Props) {
                         <p className="mt-1 break-words text-white/80 [overflow-wrap:anywhere]">{c.text}</p>
                         <div className="mt-0.5 text-white/60">
                           By {c.by}
-                          {c.due_hint && ` · Due ${c.due_hint}`}
+                          {c.due_hint && ` · ${dueText(c.due_hint, c.date)}`}
                         </div>
                       </div>
                     ))}
