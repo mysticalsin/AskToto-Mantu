@@ -76,7 +76,10 @@ describe('turning publishing off', () => {
   })
 
   it('removes the generated pages of both copies and keeps a note a person wrote', async () => {
-    const wiki = put(join(folder, 'wiki', 'people', 'zephyr.md'), '# Zephyr\n')
+    const wiki = put(
+      join(folder, 'wiki', 'people', 'zephyr.md'),
+      '---\ngenerated_by: "asktoto/1.0.0"\nresource: "../../.brain/entities/person/zephyr.json"\n---\n# Zephyr\n'
+    )
     const page = put(join(brainDir(s), 'Second-Brain', 'people', 'zephyr.md'), generated)
     const note = put(join(brainDir(s), 'Second-Brain', 'people', 'my-note.md'), '# mine\n')
 
@@ -87,7 +90,7 @@ describe('turning publishing off', () => {
     expect(warned).toBe(0)
   })
 
-  it('keeps a generated page a person has added to, and says removal is not complete', async () => {
+  it('removes a generated page a person has typed into, as each page says', async () => {
     const brain = {
       index: { schema_version: 2, ingested: {}, warnings: [], revision: 1 },
       graph: { nodes: [], edges: [] },
@@ -103,9 +106,9 @@ describe('turning publishing off', () => {
     const page = join(dir, readdirSync(dir).filter((n) => n !== 'index.md')[0] as string)
     appendFileSync(page, 'my own line\n')
 
-    expect(await removePublishedCopies(s)).toEqual({ ok: false })
-    expect(existsSync(page)).toBe(true)
-    expect(warned).toBe(1)
+    expect(await removePublishedCopies(s)).toEqual({ ok: true })
+    expect(existsSync(page)).toBe(false)
+    expect(warned).toBe(0)
   })
 
   it('says so when a generated file cannot be removed', async () => {

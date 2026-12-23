@@ -117,7 +117,7 @@ describe('agenda memory follows meeting retraction', () => {
     expect(record('Zephyr Review')?.coveredSummary).toBeUndefined()
   })
 
-  it('is not complete while a second brain page a person added to remains', async () => {
+  it('removes a generated second brain page a person typed into, and keeps a page of their own without blocking', async () => {
     const brain = {
       index: { schema_version: 2, ingested: {}, warnings: [], revision: 1 },
       graph: { nodes: [], edges: [] },
@@ -134,10 +134,13 @@ describe('agenda memory follows meeting retraction', () => {
     const dir = join(brainDir(s), 'Second-Brain', 'meetings')
     const page = join(dir, readdirSync(dir).filter((n) => n !== 'index.md')[0] as string)
     appendFileSync(page, 'my own line\n')
+    const mine = join(dir, 'my-note.md')
+    appendFileSync(mine, '# mine\n')
 
     const receipt = await retractMeeting(s, A, { reason: 'delete' })
-    expect(receipt.complete).toBe(false)
-    expect(existsSync(page)).toBe(true)
+    expect(receipt.complete).toBe(true)
+    expect(existsSync(page)).toBe(false)
+    expect(existsSync(mine)).toBe(true)
   })
 
   it('reports an agenda memory it cannot read, like any other copy', async () => {
