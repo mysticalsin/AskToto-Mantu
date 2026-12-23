@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { resolve } from 'node:path'
 import { chromium, type Browser } from 'playwright'
-import { createServer, type ViteDevServer } from 'vite'
+import type { ViteDevServer } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { loadTestPage, startTestServer } from '../../../test-helpers/vite-test-server'
 
 /**
  * "Your setup" must fit without scrolling: at 1280x720 and up Continue is fully inside the viewport, the rows
@@ -17,19 +18,19 @@ describe('onboarding setup scene layout', () => {
 
   beforeAll(async () => {
     const rendererRoot = resolve(__dirname, '../..')
-    server = await createServer({
-      root: rendererRoot,
-      configFile: false,
-      // Test files run in parallel; a shared dependency cache lets one server delete another's chunks.
-      cacheDir: '../../node_modules/.vite-tests/setup-frame',
-      logLevel: 'silent',
-      server: { host: '127.0.0.1', port: 0 },
-      plugins: [
-        {
-          name: 'setup-frame-test-entry',
-          configureServer(vite) {
-            vite.middlewares.use('/__setup_frame_test', async (_req, res) => {
-              const html = `<!doctype html><html><head><meta charset="utf-8"></head><body><div id="root"></div>
+    const started = await startTestServer(
+      {
+        root: rendererRoot,
+        configFile: false,
+        // Test files run in parallel; a shared dependency cache lets one server delete another's chunks.
+        cacheDir: '../../node_modules/.vite-tests/setup-frame',
+        logLevel: 'silent',
+        plugins: [
+          {
+            name: 'setup-frame-test-entry',
+            configureServer(vite) {
+              vite.middlewares.use('/__setup_frame_test', async (_req, res) => {
+                const html = `<!doctype html><html><head><meta charset="utf-8"></head><body><div id="root"></div>
                 <script type="module">
                 import React from 'react'
                 import { createRoot } from 'react-dom/client'
@@ -70,22 +71,30 @@ describe('onboarding setup scene layout', () => {
                   h(SetupFooter, null, h('button', { type: 'button', className: 'onboard-cta no-drag focus-ring' }, 'Continue')))
                 createRoot(document.getElementById('root')).render(app)
                 </script></body></html>`
-              res.setHeader('content-type', 'text/html; charset=utf-8')
-              res.end(await vite.transformIndexHtml('/__setup_frame_test', html))
-            })
-          }
-        },
-        react(),
-        tailwindcss()
-      ],
-      resolve: { alias: { '@shared': resolve(__dirname, '../../../shared') } }
-    })
-    await server.listen()
-    const address = server.httpServer?.address()
-    if (!address || typeof address === 'string') throw new Error('Vite layout test did not bind a port')
-    url = `http://127.0.0.1:${address.port}/__setup_frame_test`
+                res.setHeader('content-type', 'text/html; charset=utf-8')
+                res.end(await vite.transformIndexHtml('/__setup_frame_test', html))
+              })
+            }
+          },
+          react(),
+          tailwindcss()
+        ],
+        resolve: { alias: { '@shared': resolve(__dirname, '../../../shared') } }
+      },
+      ['/src/components/OnboardingSetupFrame', '/src/components/AiConnectCard', '/src/styles.css']
+    )
+    server = started.server
+    url = `${started.origin}/__setup_frame_test`
     browser = await chromium.launch({ headless: true })
-  }, 60_000)
+  }, 180_000)
+
+  const openFrame = (page: import('playwright').Page): Promise<void> =>
+    loadTestPage(page, url, async () => {
+      await page.waitForLoadState('load')
+      await page.waitForFunction(() => (document.getElementById('root')?.childElementCount ?? 0) > 0, null, {
+        timeout: 14_000
+      })
+    })
 
   afterAll(async () => {
     await browser?.close()
@@ -100,7 +109,7 @@ describe('onboarding setup scene layout', () => {
     it(`Continue is inside the ${width}x${height} viewport with no page scroll`, async () => {
       const page = await browser.newPage({ viewport: { width, height } })
       try {
-        await page.goto(url)
+        await openFrame(page)
         const cont = page.getByRole('button', { name: 'Continue', exact: true })
         await cont.waitFor({ state: 'visible' })
         await page.locator('[data-ai-cli]').first().waitFor()
@@ -124,7 +133,7 @@ describe('onboarding setup scene layout', () => {
   it('a window too short for every row keeps Continue on screen and scrolls the rows instead', async () => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 420 } })
     try {
-      await page.goto(url)
+      await openFrame(page)
       const cont = page.getByRole('button', { name: 'Continue', exact: true })
       await cont.waitFor({ state: 'visible' })
       const box = await cont.boundingBox()

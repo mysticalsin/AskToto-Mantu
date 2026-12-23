@@ -38,7 +38,12 @@ export function speechDownloadsBlocked(): string | false {
   const settings = getSettings()
   const admin = getAdminLocalSpeechPackPolicy()
   if (resolveLocalSpeechPackPolicy(settings, admin) === 'blocked') return SPEECH_DOWNLOADS_BLOCKED
-  return getSpeechPolicyAuthorityStatus(settings).status === 'unverified' ? SPEECH_POLICY_UNVERIFIED : false
+  const authority = getSpeechPolicyAuthorityStatus(settings)
+  if (authority.status === 'unverified') return SPEECH_POLICY_UNVERIFIED
+  // A replayed older policy can become the applied copy; the verified one still counts.
+  return authority.status === 'managed' && effectiveLocalSpeechPackPolicy(authority.policy, admin) === 'blocked'
+    ? SPEECH_DOWNLOADS_BLOCKED
+    : false
 }
 
 /** The same, after asking the company for its policy again when the last proof has lapsed. */

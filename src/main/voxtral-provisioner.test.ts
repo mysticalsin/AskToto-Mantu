@@ -137,9 +137,9 @@ describe('Mistral Voxtral-Mini-4B-Realtime-2602 (Voice-to-Text) hardware gating 
       }),
       llamaServerAvailable: () => true,
       isCloudOnly: () => false,
+      downloadsBlocked: () => false,
       egressAllowed: () => true,
-      fetchImpl: async (url) =>
-        url.includes('mmproj') ? streamResponse(mmprojBytes) : streamResponse(ggufBytes),
+      fetchImpl: async (url) => (url.includes('mmproj') ? streamResponse(mmprojBytes) : streamResponse(ggufBytes)),
       log: { info: () => undefined, warn: () => undefined }
     })
 
@@ -193,14 +193,43 @@ describe('Mistral Voxtral-Mini-4B-Realtime-2602 (Voice-to-Text) hardware gating 
       }),
       llamaServerAvailable: () => true,
       isCloudOnly: () => false,
+      downloadsBlocked: () => false,
       egressAllowed: () => true,
-      fetchImpl: async (url) =>
-        url.includes('mmproj') ? streamResponse(mmprojBytes) : streamResponse(corrupted),
+      fetchImpl: async (url) => (url.includes('mmproj') ? streamResponse(mmprojBytes) : streamResponse(corrupted)),
       log: { info: () => undefined, warn: () => undefined }
     })
 
     await expect(prov.install()).rejects.toThrow(/SHA-256|verify/i)
     expect(prov.installedFiles()).toBeNull()
+  })
+
+  it('downloads nothing when the company allows no speech download', async () => {
+    const { spec } = makeSyntheticSpec()
+    const fetched: string[] = []
+    const prov = createVoxtralProvisioner({
+      rootDir: () => root,
+      spec,
+      readSpecs: async () => ({
+        totalMemoryBytes: 32 * GIB,
+        availableMemoryBytes: 12 * GIB,
+        cpuCores: 10,
+        arch: 'arm64',
+        platform: 'darwin',
+        freeDiskBytes: 50 * GIB
+      }),
+      llamaServerAvailable: () => true,
+      isCloudOnly: () => false,
+      downloadsBlocked: () => 'Your organization turned off on-device speech.',
+      egressAllowed: () => true,
+      fetchImpl: async (url) => {
+        fetched.push(url)
+        return new Response(null, { status: 500 })
+      },
+      log: { info: () => undefined, warn: () => undefined }
+    })
+
+    await expect(prov.install()).rejects.toThrow(/turned off on-device speech/)
+    expect(fetched).toEqual([])
   })
 
   it('builds pure voice-to-text input_audio payload for llama-server and rejects empty chunks', () => {

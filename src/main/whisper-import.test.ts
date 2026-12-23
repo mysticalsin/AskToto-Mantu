@@ -587,6 +587,8 @@ describe('whisper-import utilityProcess RPC (MQA-234: transformers isolated into
       const stopping = stopWhisperHost()
       await vi.advanceTimersByTimeAsync(5_001)
       await stopping
+      // The next helper start reads files and waits on timers of its own, which fake time would never run.
+      vi.useRealTimers()
       const replacement = new FakeChild()
       electron.utilityProcess.fork.mockReturnValue(replacement)
       await setWhisperImportTierAdmission(16 * 1024 ** 3, 5 * 1024 ** 3 - 1, false)

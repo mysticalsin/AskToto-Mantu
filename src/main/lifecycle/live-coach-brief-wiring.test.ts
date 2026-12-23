@@ -19,7 +19,9 @@ const mocks = vi.hoisted(() => ({
   confidential: vi.fn(),
   loadPerson: vi.fn(),
   loadDeal: vi.fn(),
-  portSpy: vi.fn()
+  portSpy: vi.fn(),
+  entitySlugs: vi.fn(),
+  peopleBatch: vi.fn()
 }))
 
 vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => [{ webContents: { send: mocks.send } }] } }))
@@ -28,10 +30,11 @@ vi.mock('../secrets', () => ({ encryptSecret: (plain: string) => Buffer.from(pla
 vi.mock('../auth', () => ({ authStatus: () => ({ signedIn: true, email: mocks.email() }) }))
 vi.mock('../brain/recall-status', () => ({ brainRecallStatus: mocks.recallStatus }))
 vi.mock('../brain/confidential-memo', () => ({ readConfidentialMeetingsMemo: mocks.confidential }))
+vi.mock('../brain/people-batch', () => ({ loadPeopleBatch: mocks.peopleBatch }))
 vi.mock('../brain/store', () => ({
   loadAccount: vi.fn(),
   loadDeal: mocks.loadDeal,
-  loadEntitySlugs: vi.fn(),
+  loadEntitySlugs: mocks.entitySlugs,
   loadPerson: mocks.loadPerson,
   readIndexAsync: vi.fn(),
   writeAccount: vi.fn(),
@@ -189,12 +192,24 @@ describe('the production brief', () => {
       'person',
       'recallStatus',
       'self',
-      'settings'
+      'settings',
+      'unplaced'
     ])
     expect(io.recallStatus).toBe(mocks.recallStatus)
     expect(io.confidential).toBe(mocks.confidential)
     expect(io.person).toBe(mocks.loadPerson)
     expect(io.deal).toBe(mocks.loadDeal)
+  })
+
+  it('finds people with no company through the brain store, and keeps only those', async () => {
+    mocks.entitySlugs.mockResolvedValue(['sam', 'kim'])
+    mocks.peopleBatch.mockResolvedValue([{ name: 'Sam' }, { name: 'Kim', account: 'acme' }])
+    createProductionBrief(host())
+    const io = mocks.portSpy.mock.calls[0]![0] as { unplaced(settings: unknown): Promise<unknown[]> }
+    const settings = { encryptTranscripts: false }
+    await expect(io.unplaced(settings)).resolves.toEqual([{ name: 'Sam' }])
+    expect(mocks.entitySlugs).toHaveBeenCalledWith(settings, 'person')
+    expect(mocks.peopleBatch).toHaveBeenCalledWith(settings, ['sam', 'kim'])
   })
 
   it("names the signed-in user's own organisation, and none for a public mail address or when signed out", () => {

@@ -12,7 +12,7 @@ afterEach(() => {
 describe('Intelligence call type chip', () => {
   it('words: source on a classified meeting, a call to action on an unclassified one', () => {
     expect(chipText({ category: 'sales', subtype: 'negotiation', source: 'calendar' }).name).toBe(
-      'Call type: Sales · Negotiation (from the calendar). Change call type'
+      'Call type: Sales · Negotiation (from the title or invite). Change call type'
     )
     expect(chipText({ category: 'unknown', source: 'model', needsClassification: true }).label).toBe('Needs a call type')
     expect(chipText({ category: 'sales', source: 'user' }, 'oops').label).toBe('Not saved')

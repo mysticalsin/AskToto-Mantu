@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const facts = vi.hoisted(() => ({
   cached: 'offered',
-  status: 'unverified' as 'unverified' | 'unmanaged' | 'unconfigured',
+  status: 'unverified' as 'unverified' | 'unmanaged' | 'unconfigured' | 'managed',
+  verifiedSpeechPack: undefined as 'blocked' | undefined,
   managed: false,
   refresh: vi.fn(async () => ({ changed: false, ok: false }))
 }))
@@ -16,7 +17,11 @@ vi.mock('./store', () => ({
 }))
 vi.mock('./model-policy-client', () => ({
   resolveLocalSpeechPackPolicy: () => facts.cached,
-  getSpeechPolicyAuthorityStatus: () => ({ status: facts.status, identity: 'test' }),
+  getSpeechPolicyAuthorityStatus: () => ({
+    status: facts.status,
+    identity: 'test',
+    policy: { localSpeechPack: facts.verifiedSpeechPack }
+  }),
   refreshModelPolicyChecked: facts.refresh
 }))
 
@@ -31,6 +36,7 @@ describe('when a speech model may be downloaded', () => {
   beforeEach(() => {
     facts.cached = 'offered'
     facts.status = 'unverified'
+    facts.verifiedSpeechPack = undefined
     facts.managed = false
     facts.refresh.mockClear()
   })
@@ -60,6 +66,12 @@ describe('when a speech model may be downloaded', () => {
     facts.managed = true
     expect(speechDownloadsBlocked()).toBe(false)
     facts.cached = 'blocked'
+    expect(speechDownloadsBlocked()).toBe(SPEECH_DOWNLOADS_BLOCKED)
+  })
+
+  it('obeys the verified policy when the applied copy is an older one', () => {
+    facts.status = 'managed'
+    facts.verifiedSpeechPack = 'blocked'
     expect(speechDownloadsBlocked()).toBe(SPEECH_DOWNLOADS_BLOCKED)
   })
 
