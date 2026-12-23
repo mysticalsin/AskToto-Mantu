@@ -47,14 +47,7 @@ export function InsightCard({ insight, index, onSelectDeal }: Props) {
 
       <h3 className="mt-3 text-base font-semibold text-white/90">{insight.pattern}</h3>
 
-      <div className="mt-3 rounded-lg border border-mantu/30 bg-mantu/10 p-3">
-        <div className="text-[11px] font-semibold uppercase tracking-wide text-mantu-light">
-          Coaching move
-        </div>
-        <p className="mt-1 text-sm leading-snug text-white/90">{insight.coaching_move}</p>
-      </div>
-
-      <p className="mt-3 text-sm leading-snug text-white/60">{insight.why_it_matters}</p>
+      {insight.why_it_matters && <p className="mt-3 text-sm leading-snug text-white/60">{insight.why_it_matters}</p>}
 
       <div className="mt-4 flex items-center justify-between text-[11px] text-white/40">
         <div className="flex items-center gap-3">
@@ -85,7 +78,7 @@ export function InsightCard({ insight, index, onSelectDeal }: Props) {
             exit={{ opacity: 0, height: 0 }}
             className="mt-3 space-y-2 border-t border-white/10 pt-3"
           >
-            <p className="text-xs text-white/60">{insight.what_happened}</p>
+            {insight.what_happened && <p className="text-xs text-white/60">{insight.what_happened}</p>}
             {insight.sources.map((s, i) => (
               <div key={i} className="rounded-md bg-black/20 p-2 text-xs text-white/50">
                 <div className="mb-1 font-mono text-[10px] text-mantu-light/80">{s.file}</div>

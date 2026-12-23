@@ -89,7 +89,6 @@ export interface CoachingInsight {
   deals: string[]
   what_happened: string
   why_it_matters: string
-  coaching_move: string
   category: Category
   confidence: number
   grounding: Grounding

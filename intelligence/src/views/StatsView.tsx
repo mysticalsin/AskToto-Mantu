@@ -181,13 +181,9 @@ export const StatsView = memo(function StatsView({ data }: Props) {
           animate={{ opacity: 1 }}
           className="mt-4 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-300"
         >
-          <strong className="font-semibold">
-            {outcomeDist.won + outcomeDist.lost === 0
-              ? 'No closed deals yet.'
-              : `${outcomeDist.won + outcomeDist.lost} closed deal${outcomeDist.won + outcomeDist.lost === 1 ? '' : 's'}: illustrative until more close.`}
-          </strong>{' '}
-          Outcome-based numbers below describe a handful of closed deals, not a portfolio. Treat them as
-          single-point observations, not trends, until at least 5 deals have closed.
+          {outcomeDist.won + outcomeDist.lost === 0
+            ? 'No closed deal yet, so there is no closing rate.'
+            : `${outcomeDist.won + outcomeDist.lost} closed deal${outcomeDist.won + outcomeDist.lost === 1 ? '' : 's'}. Too few to show a trend before 5.`}
         </motion.div>
       )}
 

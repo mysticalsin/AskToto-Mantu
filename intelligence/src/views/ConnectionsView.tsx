@@ -6,7 +6,7 @@ import {
   buildMeetingConnections,
   connectionKindLabel,
   type ConnectionKind,
-  type MeetingConnection
+  type SharedLink
 } from '../lib/connections'
 
 interface Props {
@@ -27,7 +27,7 @@ function humanizeDate(dateStr: string): string {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
 }
 
-function viaHref(row: MeetingConnection): string | null {
+function viaHref(row: SharedLink): string | null {
   if (row.kind === 'person') return `/people?person=${encodeURIComponent(row.viaSlug)}`
   if (row.kind === 'account') return `/accounts?acct=${encodeURIComponent(row.viaSlug)}`
   if (row.kind === 'deal') return `/deals?bid=${encodeURIComponent(row.viaSlug)}`
@@ -86,17 +86,11 @@ export function ConnectionsView({ data }: Props) {
 
       <div className="mt-6 space-y-2">
         {rows.map((row) => {
-          const entityHref = viaHref(row)
           return (
             <div
               key={row.id}
               className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] px-4 py-3"
             >
-              <span
-                className={`rounded-full px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide ${KIND_CHIP[row.kind]}`}
-              >
-                {connectionKindLabel(row.kind)}
-              </span>
               <Link
                 to={`/meetings?highlight=${encodeURIComponent(row.a.slug)}`}
                 state={{ highlight: row.a.slug }}
@@ -117,16 +111,23 @@ export function ConnectionsView({ data }: Props) {
                 {row.b.title}
               </Link>
               <span className="text-white/35">via</span>
-              {entityHref ? (
-                <Link
-                  to={entityHref}
-                  className="min-w-0 max-w-[180px] truncate text-sm text-mantu-light hover:underline"
-                >
-                  {row.via}
-                </Link>
-              ) : (
-                <span className="min-w-0 max-w-[180px] truncate text-sm text-white/70">{row.via}</span>
-              )}
+              {row.shared.map((link) => {
+                const href = viaHref(link)
+                return (
+                  <span key={`${link.kind}:${link.viaSlug}`} className="flex items-center gap-1">
+                    <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide ${KIND_CHIP[link.kind]}`}>
+                      {connectionKindLabel(link.kind)}
+                    </span>
+                    {href ? (
+                      <Link to={href} className="max-w-[180px] truncate text-sm text-mantu-light hover:underline">
+                        {link.via}
+                      </Link>
+                    ) : (
+                      <span className="max-w-[180px] truncate text-sm text-white/70">{link.via}</span>
+                    )}
+                  </span>
+                )
+              })}
               <span className="ml-auto text-[11px] text-white/30">
                 {humanizeDate(row.a.date)} · {humanizeDate(row.b.date)}
               </span>

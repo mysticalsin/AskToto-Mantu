@@ -7,7 +7,6 @@ import { COOLING_DAYS } from '../lib/goingCold'
 import { StatTile } from '../components/charts'
 import { UnreadMeetings } from '../components/UnreadMeetings'
 import { EmptyState } from '../components/EmptyState'
-import { buildStandLayers, type StandAnswer, type StandFact } from '../lib/stand-snapshot'
 import { PreCallBrief } from '../components/opportunity/PreCallBrief'
 
 const EMPTY_GOING_COLD: GoingColdRow[] = []
@@ -137,7 +136,6 @@ export const BriefingView = memo(function BriefingView({ data }: Props) {
   const goingCold: GoingColdRow[] = data.going_cold ?? EMPTY_GOING_COLD
 
   const attention = useMemo(() => buildAttention(data, now), [data, now])
-  const stand = useMemo(() => buildStandLayers(data, now), [data, now])
 
   const nodeIds = useMemo(() => new Set(data.account_graph.nodes.map((n) => n.id)), [data.account_graph.nodes])
   const owned = useMemo(() => flattenCommitments(data, nodeIds), [data, nodeIds])
@@ -168,93 +166,6 @@ export const BriefingView = memo(function BriefingView({ data }: Props) {
     // "No open commitments 30+ days old" can't read as an all-clear while undated promises sit open.
     return { rows, undated: bucketed.undated.length }
   }, [owned, now])
-
-  // Keep the top "Where do we stand?" summary card 100% consistent with the lower tiles and sections
-  // (deduped broken/aging commitments across deals+people, and the full Needs attention signal set).
-  const standAnswers: StandAnswer[] = useMemo(() => {
-    const attentionLabels = attention.map((a) => a.label)
-    const unassignedCount = owned.filter(
-      (o) => o.commitment.status === 'open' && (!o.commitment.by || !o.commitment.by.trim()),
-    ).length
-    return stand.deterministic.answers.map((answer) => {
-      if (answer.question === 'Where do we stand overall?') {
-        const facts = answer.facts.map((f) =>
-          f.kind === 'count' && f.key === 'broken' ? { ...f, value: ledger.broken } : f,
-        )
-        const summary =
-          bands.concerning > 0 || ledger.broken > 0
-            ? 'Pressure on open work: concerning bands and/or broken commitments need a look.'
-            : openDeals.length === 0
-              ? 'No open deals in the connected brain right now.'
-              : 'Open book looks steady on deterministic signals.'
-        return { ...answer, facts, summary }
-      }
-      if (answer.question === 'What needs attention?') {
-        const facts: StandFact[] = [
-          { kind: 'count', key: 'attention', value: attention.length, label: 'Needs attention' },
-        ]
-        if (attentionLabels.length > 0) {
-          facts.push({
-            kind: 'list',
-            key: 'attentionList',
-            label: 'Top',
-            items: attentionLabels.slice(0, 5),
-            truncated: Math.max(0, attentionLabels.length - 5),
-          })
-        }
-        return {
-          ...answer,
-          facts,
-          summary:
-            attention.length > 0
-              ? `${attention.length} open deal(s) flagged on real signals.`
-              : 'Nothing needs attention right now. Every open deal looks healthy.',
-        }
-      }
-      if (answer.question === 'What needs me today?') {
-        const facts: StandFact[] = [
-          { kind: 'count', key: 'needsMe', value: attention.length, label: 'Needs me today' },
-        ]
-        if (attentionLabels.length > 0) {
-          facts.push({
-            kind: 'list',
-            key: 'needsMeList',
-            label: 'Focus',
-            items: attentionLabels.slice(0, 5),
-            truncated: Math.max(0, attentionLabels.length - 5),
-          })
-        }
-        return {
-          ...answer,
-          facts,
-          summary:
-            attention.length > 0
-              ? 'Start with the flagged open deals (same attention set).'
-              : 'No deterministic "needs me" flags this morning.',
-        }
-      }
-      if (answer.question === 'Overdue/unassigned?') {
-        const facts: StandFact[] = [
-          { kind: 'count', key: 'overdue', value: aging.rows.length, label: 'Overdue (30d+)' },
-          { kind: 'count', key: 'unassigned', value: unassignedCount, label: 'Unassigned open' },
-        ]
-        if (aging.undated > 0) {
-          facts.push({
-            kind: 'count',
-            key: 'undatedOpen',
-            value: aging.undated,
-            label: 'Open commitments with undated due (not aged into overdue)',
-          })
-        }
-        return {
-          ...answer,
-          facts,
-          summary: `Overdue ${aging.rows.length}; unassigned ${unassignedCount}.`,
-        }
-      }
-      return answer
-    })
-  }, [stand.deterministic.answers, attention, owned, ledger.broken, bands.concerning, openDeals.length, aging])
 
   const brainLooksEmpty =
     (data.people?.length ?? 0) === 0 &&
@@ -296,56 +207,6 @@ export const BriefingView = memo(function BriefingView({ data }: Props) {
       </motion.div>
 
       <PreCallBrief data={data} />
-
-      {/* Cap3 — Where do we stand? (deterministic first; Jev classify optional) */}
-      <section className="mb-8 rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-5" data-metis-stand="1">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-semibold text-white/95">Where do we stand?</h2>
-            <p className="mt-1 text-sm text-white/50">
-              Deterministic facts from your brain. Jev classifies only, never invents counts.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2 text-[11px] font-semibold uppercase tracking-wide">
-            <span className="rounded-full bg-white/10 px-2.5 py-1 text-white/70">Deterministic · {stand.deterministic.deterministicHint}</span>
-            <span className={`rounded-full px-2.5 py-1 ${stand.jev.available ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-200'}`}>
-              Jev · {stand.jev.available && stand.jev.label ? stand.jev.label : 'decision assist unavailable'}
-            </span>
-            <span className="rounded-full bg-white/5 px-2.5 py-1 text-white/50">
-              Explanation · {stand.explanation.source === 'approved_llm' ? 'approved LLM' : 'pending'}
-            </span>
-          </div>
-        </div>
-        <p className="mt-2 text-[11px] text-white/40">Suggested actions require preview before run.</p>
-        <div className="mt-4 grid gap-3 md:grid-cols-2">
-          {standAnswers.map((a) => (
-            <div key={a.question} className="rounded-lg border border-white/10 bg-black/20 p-3">
-              <div className="text-[11px] font-semibold uppercase tracking-wide text-mantu-light">{a.question}</div>
-              <p className="mt-1 text-sm text-white/85">{a.summary.replace(/\s*—\s*/g, ': ')}</p>
-              <ul className="mt-2 space-y-1 text-xs text-white/55">
-                {a.facts.map((f: StandFact) => (
-                  <li key={f.key + f.kind}>
-                    {f.kind === 'missing' ? (
-                      <span className="text-amber-200/90">{f.label}: insufficient ({f.reason}), not 0</span>
-                    ) : f.kind === 'count' ? (
-                      <span>{f.label.replace(/\s*—\s*/g, ', ')}: <strong className="text-white/80">{f.value}</strong></span>
-                    ) : (
-                      <span>{f.label}: {f.items.join(', ')}{f.truncated ? ` (+${f.truncated})` : ''}</span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {a.evidenceLinks.map((l) => (
-                  <Link key={l.href + l.label} to={l.href} className="text-[11px] text-mantu-light underline-offset-2 hover:underline">
-                    {l.label}
-                  </Link>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-      </section>
 
       <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-6">
         <StatTile label="Open deals" value={openDeals.length} />
