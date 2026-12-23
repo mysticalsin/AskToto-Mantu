@@ -23,7 +23,11 @@ describe('the copies kept while the meetings folder refused a save', () => {
     const other = `.autosave-draft-2026-10-21_160000-000~u-${'b'.repeat(24)}.md`
     writeFileSync(join(kept, mine), 'mine')
     writeFileSync(join(kept, other), 'theirs')
-    const host = { userData: () => user, partitionId: () => 'legacy', brainRoot: () => join(user, 'meetings', '.brain') }
+    const host = {
+      userData: () => user,
+      partitionId: () => 'legacy',
+      brainRoot: () => join(user, 'meetings', '.brain')
+    }
 
     expect(await eraseDeleteAllResidue(host as unknown as ErasureHost)).toEqual({ ok: true, failed: [] })
 

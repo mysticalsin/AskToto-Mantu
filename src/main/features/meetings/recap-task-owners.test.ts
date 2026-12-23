@@ -32,7 +32,7 @@ describe('task owners once the voices have names', () => {
 
   it('reads a French promise', () => {
     const out = correctTaskOwners(doc('- Envoyer le devis révisé'), [
-      said("Je vais envoyer le devis révisé demain", 'Camille Roux')
+      said('Je vais envoyer le devis révisé demain', 'Camille Roux')
     ])
     expect(out).toContain('- Envoyer le devis révisé | Owner: Camille Roux')
   })
