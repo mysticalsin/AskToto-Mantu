@@ -170,7 +170,6 @@ AskToto/
 │       ├── routing.ts        thinking-mode router (base / think / deep tiers)
 │       └── prompts.ts        default mode prompts
 ├── operator/                 Operator: Cloudflare Worker + D1 fleet control plane (docs/operator/RUNBOOKS.md)
-├── cloudflare-proxy/         Worker proxy for provider traffic (docs/CLOUDFLARE.md)
 ├── native/                   native macOS helper (docs/PLATFORM-MAP.md)
 ├── scripts/                  build, packaging, release, QA and gate scripts
 ├── intelligence/             Mantu Intelligence dashboard — separate Vite/React app (its own

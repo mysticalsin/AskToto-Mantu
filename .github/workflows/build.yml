@@ -266,7 +266,7 @@ jobs:
       # those declared prefixes, so the two lists cannot drift apart again.
       #
       # Roots cover where keys actually live, not just src/: scripts/ (the .mjs build and release chain,
-      # hence --include='*.mjs'), build/ (the installer-embedded Cloudflare key material), intelligence/src
+      # hence --include='*.mjs'), build/ (where build-embedded credential blobs are staged), intelligence/src
       # (a real source tree shipped as extraResources), and the packaging overlay. Excluded: *.test.ts and
       # scripts/qa, which plant deliberately dead key-shaped fixtures to exercise the redaction and
       # degrade paths — that is the harness working, not a leak.
