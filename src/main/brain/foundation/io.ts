@@ -422,6 +422,8 @@ async function removeLockDir(dir: string): Promise<void> {
 /** A holder touches its pid file while it works. Windows gives a dead process number to an unrelated program. */
 const LOCK_BEAT_MS = 30_000
 const LOCK_SILENT_MS = 10 * 60_000
+/** Silent stamps of live holders, with when this process first saw each. */
+const silentSince = new Map<string, number>()
 const beats = new Map<string, TimerDisposer>()
 
 function beat(root: string, dir: string): void {
@@ -435,7 +437,13 @@ function beat(root: string, dir: string): void {
 async function holderAlive(dir: string, pid: number): Promise<boolean> {
   if (!pidAlive(pid)) return false
   const info = await lstat(join(dir, 'pid')).catch(() => null)
-  return !info || Date.now() - info.mtimeMs < LOCK_SILENT_MS
+  if (!info || Date.now() - info.mtimeMs < LOCK_SILENT_MS) return true
+  // After a sleep a holder is silent until its next beat: take the lock only if it is still silent two beats on.
+  const stamp = `${pid}:${info.mtimeMs}`
+  const first = silentSince.get(stamp)
+  if (first !== undefined && Date.now() - first < LOCK_SILENT_MS) return Date.now() - first < 2 * LOCK_BEAT_MS
+  silentSince.set(stamp, Date.now())
+  return true
 }
 
 /** Cross-process brain lock. A live holder blocks; a dead or long silent one is reclaimed. */

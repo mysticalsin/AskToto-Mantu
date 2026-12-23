@@ -637,7 +637,8 @@ export async function tellTeamsMeetingChat(
       }
       return 'posted'
     }
-    if (presence.status === 'cancelled' || presence.status === 'pending-leave-blocked') return 'posted'
+    // 'pending-leave-blocked' goes on: the join was skipped, so the room has not been told yet.
+    if (presence.status === 'cancelled') return 'posted'
   }
   return report(await tell(enabled, deps, mine), deps, mine)
 }

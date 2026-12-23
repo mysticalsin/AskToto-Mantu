@@ -22,7 +22,11 @@ import { speechBackupStatus } from '../speech-backup-status'
 import { meetingPace } from '../speech-behind'
 import { createSpeechModelLibrary, type SpeechModelLibrary } from '../speech-model-library'
 import { getEgressAllowlist, getLockedKeys, getSettings, setSettings, validatedManaged } from '../store'
-import { SPEECH_DOWNLOADS_BLOCKED, speechDownloadsBlocked } from '../speech-downloads-blocked'
+import {
+  SPEECH_DOWNLOADS_BLOCKED,
+  speechDownloadsBlocked,
+  speechDownloadsBlockedNow
+} from '../speech-downloads-blocked'
 import {
   getWhisperDeviceTierState,
   readFreeDiskBytes,
@@ -70,7 +74,8 @@ const companyEngine = (): string | null =>
 
 function blockedReason(): string | null {
   const cloudOnly = isCloudOnlyProfile(resolveEnterpriseLiveProfile(getSettings().enterpriseLive ?? {}))
-  if (cloudOnly || speechDownloadsBlocked()) return SPEECH_DOWNLOADS_BLOCKED
+  const policy = cloudOnly ? SPEECH_DOWNLOADS_BLOCKED : speechDownloadsBlocked()
+  if (policy) return policy
   return hostAllowed('huggingface.co', getEgressAllowlist()) ? null : 'Your organization blocked the model download.'
 }
 
@@ -169,6 +174,8 @@ export function registerSpeechModels(deps: {
       if (action && action !== 'pace' && id) {
         // A person's own "Use" ends the automatic choice.
         if (action === 'use') await rm(userFile(AUTOMATIC_ENGINE), { force: true })
+        // The company's answer may have lapsed since the page was drawn.
+        if (action === 'download') await speechDownloadsBlockedNow()
         await speechModels().act(action, id)
       }
       return speechModels().list()

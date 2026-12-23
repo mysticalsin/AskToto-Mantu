@@ -1,7 +1,6 @@
 import { app, net } from 'electron'
 import { cpus, totalmem } from 'node:os'
 import { METIS_PACKAGE_PROFILE } from '@shared/package-profile'
-import { effectiveLocalSpeechPackPolicy, type LocalSpeechPackPolicy } from '@shared/model-policy'
 import { assertCloudOnlyAllowsEngine, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { SpeechPackActionRequestSchema, type SpeechPackActionResult } from '@shared/speech-pack'
 import { getPublishedSettingsObservation, getSettingsObservationEpoch } from './settings-observation'
@@ -20,7 +19,7 @@ import { getCohereDeviceState } from './cohere-device-provisioner'
 import { getWhisperDeviceTierState } from './whisper-device-provisioner'
 import { asrModelMetadataReadyForEngine } from './asr-bundled-ensure'
 import { getSpeechPolicyAuthorityStatus } from './model-policy-client'
-import { speechPolicyIsConfigured } from './speech-policy-authority'
+import { resolveTrustedSpeechPackPolicy } from './speech-downloads-blocked'
 import { getPackageRuntimeContract } from './features/components/speech-pack/package-runtime-state'
 import { engineRuntimeClosureReady } from './features/components/speech-pack/runtime-components'
 import {
@@ -337,23 +336,6 @@ export function startSpeechPackDesktopFromMain(options: {
     engineRuntimeReady: (engine) => engineRuntimeClosureReady(engine, options.verifiedPackageContract),
     engineModelReady: (engine) => asrModelMetadataReadyForEngine(engine, options.verifiedPackageContract.profile)
   })
-}
-
-function resolveTrustedSpeechPackPolicy(
-  settings: ReturnType<typeof getSettings>,
-  localSpeechPack: ReturnType<typeof getAdminLocalSpeechPackPolicy>
-): LocalSpeechPackPolicy {
-  const authority = getSpeechPolicyAuthorityStatus(settings)
-  if (authority.status === 'unverified') return 'blocked'
-  if (
-    authority.status === 'unconfigured' &&
-    (speechPolicyIsConfigured(settings) ||
-      settings.enterpriseLive?.managed !== false ||
-      settings.enterpriseLive.inferenceMode !== 'legacy' ||
-      settings.enterpriseLive.summaryOnly !== false)
-  )
-    return 'blocked'
-  return effectiveLocalSpeechPackPolicy(authority.status === 'managed' ? authority.policy : null, localSpeechPack)
 }
 
 export function startSpeechPackDesktop(options: {

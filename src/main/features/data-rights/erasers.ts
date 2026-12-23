@@ -81,7 +81,8 @@ const PER_ACCOUNT_STORES: ReadonlySet<DataStoreId> = new Set([
   'import-jobs',
   'graph',
   'teams-transcripts-synced',
-  'voiceprints'
+  'voiceprints',
+  'conversations' // its one plain path is the list of attachment names waiting
 ])
 
 /** Absolute paths one inventory row names under userData, for the partition in force. */

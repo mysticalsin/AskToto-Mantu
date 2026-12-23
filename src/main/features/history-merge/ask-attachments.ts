@@ -2,43 +2,51 @@
  * Display names noted when a send consumes composer files. Bytes of the file are not kept.
  * `dock` is the composer key the overlay uses when the send is not bound to one conversation id.
  * Names are also written beside the sealed conversation store so a relaunch can still copy them.
+ * Each account of this computer has its own list: its own names, and its own file.
  */
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { localMark } from '../../memory-partition/item-owner'
 import { isAskId, safeAttachmentName, type AskAttachment } from './ask-document'
 
-const pending = new Map<string, AskAttachment[]>()
+type Ledger = { names: Map<string, AskAttachment[]>; hydrated: boolean }
+/** By account mark. */
+const ledgers = new Map<string, Ledger>()
 const MAX_ATTACHMENTS = 10
 const LEDGER_NAME = 'ask-attachment-names.json'
 let generation = 0
 let ledgerDir: string | null = null
 let disk: Promise<void> = Promise.resolve()
-let hydrated = false
+
+function openLedger(): Ledger {
+  const mark = localMark()
+  let ledger = ledgers.get(mark)
+  if (!ledger) ledgers.set(mark, (ledger = { names: new Map(), hydrated: false }))
+  return ledger
+}
+
+const ledgerFile = (dir: string): string => join(dir, LEDGER_NAME.replace(/(?=\.)/, localMark()))
 
 /** Directory of the sealed conversation store. Null in tests that only exercise the process map. */
 export function bindAskAttachmentLedger(dir: string | null): void {
   ledgerDir = dir
-  hydrated = false
+  for (const ledger of ledgers.values()) ledger.hydrated = false
 }
 
 export function resetAskAttachments(): void {
-  pending.clear()
+  ledgers.clear()
   generation = 0
-  hydrated = false
-}
-
-function remembered(): Record<string, AskAttachment[]> {
-  return Object.fromEntries(pending)
 }
 
 function persist(): Promise<void> {
   const dir = ledgerDir
   if (!dir) return Promise.resolve()
-  const snapshot = remembered()
+  // Both are taken now: the account may change before the write runs.
+  const snapshot = Object.fromEntries(openLedger().names)
+  const target = ledgerFile(dir)
   const write = disk
     .then(async () => {
       await mkdir(dir, { recursive: true, mode: 0o700 })
-      const target = join(dir, LEDGER_NAME)
       await writeFile(target, JSON.stringify(snapshot), { mode: 0o600 })
     })
     .catch(() => undefined)
@@ -63,19 +71,20 @@ function accepted(items: unknown): AskAttachment[] {
 /** Load names noted by a previous process. A map that already has names wins over the file. */
 export async function hydrateAskAttachments(): Promise<void> {
   await disk
-  if (hydrated || pending.size > 0 || !ledgerDir) {
-    hydrated = true
+  const ledger = openLedger()
+  if (ledger.hydrated || ledger.names.size > 0 || !ledgerDir) {
+    ledger.hydrated = true
     return
   }
-  hydrated = true
+  ledger.hydrated = true
   try {
-    const raw = await readFile(join(ledgerDir, LEDGER_NAME), 'utf8')
+    const raw = await readFile(ledgerFile(ledgerDir), 'utf8')
     const parsed = JSON.parse(raw) as unknown
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return
     for (const [key, items] of Object.entries(parsed)) {
       if (!key) continue
       const next = accepted(items)
-      if (next.length) pending.set(key, next)
+      if (next.length) ledger.names.set(key, next)
     }
   } catch {
     // A missing or unreadable ledger leaves the map empty. The sealed store is untouched.
@@ -87,10 +96,7 @@ export function askAttachmentGeneration(): number {
   return generation
 }
 
-export function noteAskAttachments(
-  key: string,
-  items: readonly { name: string; bytes: number }[]
-): Promise<void> {
+export function noteAskAttachments(key: string, items: readonly { name: string; bytes: number }[]): Promise<void> {
   if (!key) return Promise.resolve()
   const next: AskAttachment[] = []
   for (const item of items) {
@@ -99,6 +105,7 @@ export function noteAskAttachments(
     next.push({ name, bytes: item.bytes })
   }
   if (!next.length) return Promise.resolve()
+  const pending = openLedger().names
   const prev = pending.get(key) ?? []
   pending.set(key, [...prev, ...next].slice(-MAX_ATTACHMENTS))
   generation += 1
@@ -106,11 +113,12 @@ export function noteAskAttachments(
 }
 
 export function hasPendingAskAttachments(): boolean {
-  return pending.size > 0
+  return openLedger().names.size > 0
 }
 
 /** Names for one ask. Composer keys that are not a conversation id ride on the single newest ask. */
 export function attachmentsForAsk(id: string, newest: boolean): AskAttachment[] {
+  const pending = openLedger().names
   const own = pending.get(id) ?? []
   if (!newest) return own.slice(-MAX_ATTACHMENTS)
   const extra: AskAttachment[] = []
@@ -121,6 +129,7 @@ export function attachmentsForAsk(id: string, newest: boolean): AskAttachment[] 
 }
 
 export function clearNotedAttachments(ids: readonly string[], clearComposer: boolean): void {
+  const pending = openLedger().names
   for (const id of ids) pending.delete(id)
   if (clearComposer) {
     for (const key of [...pending.keys()]) {

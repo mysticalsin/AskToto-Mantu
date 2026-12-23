@@ -68,7 +68,7 @@ import { continuesPart, openResumablePart, sha256Of } from './resumable-part'
 import { packagedParakeetRuntimeAvailable } from './features/components/speech-pack/package-runtime-state'
 import { hostAllowed } from './net/egress-policy'
 import { chosenTierFirst, readChosenTier } from './speech-chosen-tier'
-import { SPEECH_DOWNLOADS_BLOCKED, speechDownloadsBlocked } from './speech-downloads-blocked'
+import { SPEECH_DOWNLOADS_BLOCKED, speechDownloadsBlockedNow } from './speech-downloads-blocked'
 import * as storeMod from './store'
 import * as loggerMod from './logger'
 import { parakeetRelease, type WhisperSherpaFiles } from './parakeet'
@@ -103,8 +103,8 @@ export interface WhisperProvisionerDeps {
   readSpecs: (refreshMemory: boolean) => Promise<DeviceHardwareSpecs>
   runtimeAvailable: () => Promise<boolean>
   isCloudOnly: () => boolean
-  /** Company `localSpeechPack: blocked`. */
-  downloadsBlocked?: () => boolean
+  /** Why the company allows no download now: `localSpeechPack: blocked`, or a policy that cannot be verified. */
+  downloadsBlocked?: () => boolean | string | Promise<boolean | string>
   egressAllowed: (host: string) => boolean
   selectedEngine: () => string
   fetchImpl: (url: string, init?: { signal?: AbortSignal; headers?: Record<string, string> }) => Promise<Response>
@@ -490,9 +490,11 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
           return { tier: spec, files: filesForTier(spec) }
         }
         if (controller.signal.aborted) return null
-        if (deps.downloadsBlocked?.()) {
+        const blocked = await deps.downloadsBlocked?.()
+        if (controller.signal.aborted) return null
+        if (blocked) {
           status = 'error'
-          lastError = SPEECH_DOWNLOADS_BLOCKED
+          lastError = typeof blocked === 'string' ? blocked : SPEECH_DOWNLOADS_BLOCKED
           return null
         }
 
@@ -758,7 +760,7 @@ const defaultProvisioner = createWhisperDeviceProvisioner({
   readSpecs: readDefaultDeviceSpecs,
   runtimeAvailable: packagedParakeetRuntimeAvailable,
   isCloudOnly: () => isCloudOnlyProfile(resolveEnterpriseLiveProfile(storeMod.getSettings?.().enterpriseLive ?? {})),
-  downloadsBlocked: speechDownloadsBlocked,
+  downloadsBlocked: speechDownloadsBlockedNow,
   egressAllowed: (host) => hostAllowed(host, storeMod.getEgressAllowlist?.() ?? null),
   selectedEngine: () => storeMod.getSettings?.().asrEngine ?? 'parakeet',
   fetchImpl: (url, init) => net.fetch(url, init),

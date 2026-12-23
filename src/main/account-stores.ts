@@ -99,7 +99,8 @@ async function receipts(userData: string) {
   if (!(await stat(dir).catch(() => null))) return { dir, journal, own: [], whole: false }
   const loaded = await journal.load()
   const records = loaded.ok ? loaded.records : []
-  const own = records.filter((r) => isOpenAccountName(r.savedBasename ?? ''))
+  // A record with no file name says nothing of whose it is and no save resumes from it: any erasure takes it.
+  const own = records.filter((r) => r.savedBasename === undefined || isOpenAccountName(r.savedBasename))
   const { first } = eraser()
   // Nothing of anyone else's in it: the whole folder goes, with any half-written copy beside the file.
   const whole = own.length === records.length && (first || records.length > 0)

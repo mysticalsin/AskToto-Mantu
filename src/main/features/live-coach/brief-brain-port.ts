@@ -20,6 +20,8 @@ export interface BrainBriefIo {
   accounts(settings: Settings): Promise<AccountEntity[]>
   person(settings: Settings, slug: string): Promise<PersonEntity | null>
   deal(settings: Settings, slug: string): Promise<DealEntity | null>
+  /** People no company was ever said for. */
+  unplaced?(settings: Settings): Promise<PersonEntity[]>
   /** The organisation part of the signed-in user's own address; it is never the counterpart. */
   ownOrg?(): string | null
   /** The user's own address and names, so they are never listed as a contact. */
@@ -211,6 +213,17 @@ export function createBrainBriefPort(io: BrainBriefIo): BrainBriefPort {
             stored.set(kept, person)
           } else if (kept && isUsersEntry(kept, settings)) ownPromises.push(...kept.commitments)
         }
+        // Promises made in this account's meetings by someone whose company was never said.
+        const unstated: PersonEntity['commitments'] = []
+        const here = new Set(account.meetings.map((m) => m.file))
+        for (const person of (await io.unplaced?.(settings)) ?? []) {
+          if (person.account || !person.meetings.some((m) => here.has(m.file))) continue
+          const kept = excludeConfidentialFromEntity(person, confidential)
+          if (!kept) continue
+          const made = kept.commitments.filter((c) => here.has(c.meeting))
+          if (isUsersEntry(kept, settings)) ownPromises.push(...made)
+          else if (!isOwnPerson(kept, me)) unstated.push(...made)
+        }
         const deals: DealEntity[] = []
         for (const slug of account.deals.slice(0, MAX_DEALS_READ)) {
           const deal = await io.deal(settings, slug)
@@ -248,6 +261,7 @@ export function createBrainBriefPort(io: BrainBriefIo): BrainBriefPort {
         for (const c of [
           ...ownPromises,
           ...people.flatMap((p) => p.commitments),
+          ...unstated,
           ...deals.flatMap((d) => d.commitments)
         ]) {
           const key = c.text.trim().toLowerCase()
@@ -258,7 +272,11 @@ export function createBrainBriefPort(io: BrainBriefIo): BrainBriefPort {
           if (ownedByUser(c.by)) commitments.push({ by: 'you', fact: fact(c.text, c.meeting, c.date) })
           else if (c.by.trim().toLowerCase() === 'them' || personNames.has(norm(c.by)))
             commitments.push({ by: 'them', fact: fact(c.text, c.meeting, c.date) })
-          else commitments.push({ by: 'other', fact: fact(`${c.by.trim()}: ${c.text}`, c.meeting, c.date) })
+          else {
+            // The mark goes before the text: a long line is cut at its end.
+            const who = unstated.includes(c) ? `${c.by.trim()} (company not stated)` : c.by.trim()
+            commitments.push({ by: 'other', fact: fact(`${who}: ${c.text}`, c.meeting, c.date) })
+          }
         }
         const objections: BriefFact[] = [
           ...people.flatMap((p) => p.stance_trail.filter((s) => s.said && s.kind === 'objection')),

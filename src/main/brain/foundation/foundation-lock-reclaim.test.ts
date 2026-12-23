@@ -174,7 +174,10 @@ describe('brain root lock reclaim', () => {
         expect(entered, `round ${round} both waited before the rename`).toBe(2)
         expect(await readFile(join(dir, 'pid'), 'utf8'), `round ${round} still the dead pid`).toBe(`${dead}\n`)
         const parked = await readdir(join(root, '.metis'))
-        expect(parked.filter((name) => name.startsWith('.lock-retired-')), `round ${round} not renamed`).toEqual([])
+        expect(
+          parked.filter((name) => name.startsWith('.lock-retired-')),
+          `round ${round} not renamed`
+        ).toEqual([])
         release()
         const outcome = await Promise.race([
           Promise.all([first, second]),

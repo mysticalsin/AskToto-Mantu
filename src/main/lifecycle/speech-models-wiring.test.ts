@@ -34,7 +34,10 @@ vi.mock('../ipc/speech-models-ipc', () => ({
   }
 }))
 vi.mock('../store', () => ({}))
-vi.mock('../speech-downloads-blocked', () => ({ speechDownloadsBlocked: () => false }))
+vi.mock('../speech-downloads-blocked', () => ({
+  speechDownloadsBlocked: () => false,
+  speechDownloadsBlockedNow: async () => false
+}))
 vi.mock('../logger', () => ({ mainLog: { info: () => undefined, warn: () => undefined }, auditLog: () => undefined }))
 vi.mock('../parakeet', () => ({ parakeetModelReady: async () => false, parakeetRelease: async () => undefined }))
 vi.mock('../cohere-device-provisioner', () => ({}))

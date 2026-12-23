@@ -40,6 +40,7 @@ import { availableMemoryGB, refreshVmStatReading } from './llm/available-memory'
 import { resolveBinaryPath } from './llm/local-runtime'
 import { hostAllowed } from './net/egress-policy'
 import * as loggerMod from './logger'
+import { SPEECH_DOWNLOADS_BLOCKED, speechDownloadsBlockedNow } from './speech-downloads-blocked'
 import * as storeMod from './store'
 import { readFreeDiskBytes } from './whisper-device-provisioner'
 
@@ -63,6 +64,8 @@ export interface VoxtralProvisionerDeps {
   readSpecs: (refreshMemory: boolean) => Promise<DeviceHardwareSpecs>
   llamaServerAvailable: () => boolean
   isCloudOnly: () => boolean
+  /** Why the company allows no download now, as for the other speech models. */
+  downloadsBlocked?: () => boolean | string | Promise<boolean | string>
   egressAllowed: (host: string) => boolean
   fetchImpl: (url: string, init?: { signal?: AbortSignal }) => Promise<Response>
   log: { info: (...args: unknown[]) => void; warn: (...args: unknown[]) => void }
@@ -124,6 +127,7 @@ function defaultDeps(): VoxtralProvisionerDeps {
     readSpecs: (refreshMemory) => defaultReadSpecs(rootDir(), refreshMemory),
     llamaServerAvailable: defaultLlamaAvailable,
     isCloudOnly: () => isCloudOnlyProfile(resolveEnterpriseLiveProfile(storeMod.getSettings?.().enterpriseLive ?? {})),
+    downloadsBlocked: speechDownloadsBlockedNow,
     egressAllowed: (host) => hostAllowed(host, storeMod.getEgressAllowlist?.() ?? null),
     fetchImpl: (url, init) => net.fetch(url, init),
     log: {
@@ -489,6 +493,9 @@ export function createVoxtralProvisioner(overrides: Partial<VoxtralProvisionerDe
           return existingVerified
         }
 
+        const blocked = await deps.downloadsBlocked?.()
+        if (abort.signal.aborted || removeDepth > 0) return null
+        if (blocked) throw new Error(typeof blocked === 'string' ? blocked : SPEECH_DOWNLOADS_BLOCKED)
         if (!deps.egressAllowed(HUGGINGFACE_HOST)) {
           throw new Error('Model downloads from huggingface.co are blocked by network policy.')
         }

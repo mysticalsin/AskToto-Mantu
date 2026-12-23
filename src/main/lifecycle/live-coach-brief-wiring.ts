@@ -4,6 +4,7 @@ import { BrowserWindow, type App } from 'electron'
 import { BRIEF_DUE_EVENT } from '@shared/live-coach/brief'
 import type { QaBrainFixture } from '@shared/live-coach/qa'
 import { readAliasMap } from '../brain/corrections'
+import { loadPeopleBatch } from '../brain/people-batch'
 import { deriveOwnDomains } from '../brain/own-domains'
 import { brainRecallStatus } from '../brain/recall-status'
 import { readConfidentialMeetingsMemo } from '../brain/confidential-memo'
@@ -60,6 +61,7 @@ const readableSettings = () => {
 }
 
 const MAX_ACCOUNTS_READ = 500
+const MAX_PEOPLE_SEARCHED = 2_000
 
 /**
  * The brief's production parts: the brain read, the calendar, the sealed cache and the T-10 timer. The caller builds it
@@ -75,6 +77,10 @@ export function createProductionBrief(host: ProductionBriefHost): { service: Bri
       return loadAccountsBatch(settings, slugs)
     },
     person: loadPerson,
+    async unplaced(settings) {
+      const slugs = (await loadEntitySlugs(settings, 'person')).slice(0, MAX_PEOPLE_SEARCHED)
+      return (await loadPeopleBatch(settings, slugs)).filter((person) => !person.account)
+    },
     deal: loadDeal,
     ownOrg: () => orgOfAddress(authStatus().email),
     self: () => ({

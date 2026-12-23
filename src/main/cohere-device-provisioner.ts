@@ -31,7 +31,7 @@ import { availableMemoryGB, refreshVmStatReading } from './llm/available-memory'
 import * as loggerMod from './logger'
 import { hostAllowed } from './net/egress-policy'
 import { parakeetRelease, type CohereSherpaFiles } from './parakeet'
-import { SPEECH_DOWNLOADS_BLOCKED, speechDownloadsBlocked } from './speech-downloads-blocked'
+import { SPEECH_DOWNLOADS_BLOCKED, speechDownloadsBlockedNow } from './speech-downloads-blocked'
 import * as storeMod from './store'
 import { readFreeDiskBytes } from './whisper-device-provisioner'
 
@@ -53,8 +53,8 @@ export interface CohereProvisionerDeps {
   readSpecs: (refreshMemory: boolean) => Promise<CohereDeviceHardwareSpecs>
   runtimeAvailable: () => Promise<boolean>
   isCloudOnly: () => boolean
-  /** Company `localSpeechPack: blocked`. */
-  downloadsBlocked?: () => boolean
+  /** Why the company allows no download now: `localSpeechPack: blocked`, or a policy that cannot be verified. */
+  downloadsBlocked?: () => boolean | string | Promise<boolean | string>
   egressAllowed: (host: string) => boolean
   selectedEngine: () => string
   fetchImpl: (url: string, init?: { signal?: AbortSignal; headers?: Record<string, string> }) => Promise<Response>
@@ -373,7 +373,7 @@ function defaultDeps(): CohereProvisionerDeps {
     readSpecs: (refreshMemory) => defaultReadSpecs(rootDir(), refreshMemory),
     runtimeAvailable: () => packagedParakeetRuntimeAvailable(),
     isCloudOnly: () => isCloudOnlyProfile(resolveEnterpriseLiveProfile(storeMod.getSettings?.().enterpriseLive ?? {})),
-    downloadsBlocked: speechDownloadsBlocked,
+    downloadsBlocked: speechDownloadsBlockedNow,
     egressAllowed: (host) => hostAllowed(host, storeMod.getEgressAllowlist?.() ?? null),
     selectedEngine: () => storeMod.getSettings?.().asrEngine ?? 'parakeet',
     fetchImpl: (url, init) => net.fetch(url, init),
@@ -594,7 +594,9 @@ export function createCohereDeviceProvisioner(overrides: Partial<CohereProvision
         }
         if (abort.signal.aborted || removeDepth > 0) return null
 
-        if (deps.downloadsBlocked?.()) throw new Error(SPEECH_DOWNLOADS_BLOCKED)
+        const blocked = await deps.downloadsBlocked?.()
+        if (blocked) throw new Error(typeof blocked === 'string' ? blocked : SPEECH_DOWNLOADS_BLOCKED)
+        if (abort.signal.aborted || removeDepth > 0) return null
         if (!deps.egressAllowed(HUGGINGFACE_HOST)) {
           throw new Error('Model downloads from huggingface.co are blocked by network policy.')
         }
