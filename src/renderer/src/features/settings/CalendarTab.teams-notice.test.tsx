@@ -102,4 +102,10 @@ describe('Join the call as Métis', () => {
   it('shows the locked row once the service is set', () => {
     expect(renderTab(settingsFrom(service))).toContain('Join the call as Métis')
   })
+
+  it('promises a join only for Teams, the one kind of call the service can join', () => {
+    const html = renderTab(settingsFrom(service))
+    expect(html).toContain('Microsoft Teams')
+    expect(html).not.toContain('Zoom, Google Meet, and other meetings as a visible participant')
+  })
 })
