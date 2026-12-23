@@ -491,7 +491,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     const generationNow = deps.observationGeneration?.()
     const cacheStale = cache !== null && generationNow !== undefined && cache.generation !== generationNow
     // The idle cadence can wait 8s. A change is still hashed within 6s, which is what the hold promises.
-    const hashGap = Math.min(decision.intervalMs, 6_000)
+    const hashGap = decision.paused ? 6_000 : Math.min(decision.intervalMs, 6_000)
     if (!force && !cacheStale && lastSuccessAt > 0 && now() - lastSuccessAt < hashGap) {
       replayHeldSpeakers(forWindowId)
       return 'deferred'
