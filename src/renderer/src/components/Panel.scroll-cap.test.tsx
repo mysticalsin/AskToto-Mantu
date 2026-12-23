@@ -10,6 +10,7 @@ import {
   Panel,
   panelMaxHeight
 } from './Panel'
+import { TranscriptDisclosure } from './review/ReviewTranscript'
 import { readModuleSource } from '../../../test-helpers/module-source'
 
 function readAppSurface(): string {
@@ -100,7 +101,16 @@ describe('MQA-291 — summary / recap Panel fits or scrolls, never clips', () =>
     const app = readAppSurface()
     const review = read('Review.tsx')
     const panel = read('Panel.tsx')
-    const transcript = read('review/ReviewTranscript.tsx')
+    const transcript = renderToStaticMarkup(
+      <TranscriptDisclosure
+        speechLines={[{ t: 0, speaker: 'them', text: 'last line of the meeting' }]}
+        open
+        onOpenChange={() => undefined}
+        copied={false}
+        copyError=""
+        onCopy={() => undefined}
+      />
+    )
     // Review is the post-meeting Summary Tony opens. It must render inside <Panel>, not a second
     // overflow:hidden shell of its own.
     expect(app).toMatch(/<Panel>/)
@@ -110,7 +120,7 @@ describe('MQA-291 — summary / recap Panel fits or scrolls, never clips', () =>
     expect(panel).toMatch(/data-panel-scroll/)
     // Transcript is intentionally not a nested 300px box — one panel scroll for the whole recap.
     expect(review).toMatch(/<ReviewTranscript\b/)
-    expect(transcript).toMatch(/No inner scroll/)
+    expect(transcript).toContain('last line of the meeting')
     expect(transcript).not.toMatch(/overflow(-y)?-(auto|scroll)|max-h-/)
     expect(review).toMatch(/<ListTree[\s\S]*Summary/)
   })
