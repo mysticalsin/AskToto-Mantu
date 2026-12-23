@@ -70,9 +70,9 @@ describe('highlightInWorker', () => {
     expect(FakeWorker.made).toHaveLength(2)
   })
 
-  it('gives a request 5 seconds, then stops the worker so later blocks are not stuck behind it', async () => {
+  it('gives a request 20 seconds, then stops the worker so later blocks are not stuck behind it', async () => {
     const stuck = expect(highlightInWorker('a', 'ts', 'github-dark')).rejects.toThrow()
-    await vi.advanceTimersByTimeAsync(4_000)
+    await vi.advanceTimersByTimeAsync(19_000)
     const behind = expect(highlightInWorker('b', 'ts', 'github-dark')).rejects.toThrow()
     expect(FakeWorker.made[0].terminated).toBe(false)
     await vi.advanceTimersByTimeAsync(1_100)
@@ -86,7 +86,7 @@ describe('highlightInWorker', () => {
   it('ends the worker after 30 seconds without work, never while a request is in time', async () => {
     const asked = highlightInWorker('a', 'ts', 'github-dark')
     const [worker] = FakeWorker.made
-    await vi.advanceTimersByTimeAsync(4_000)
+    await vi.advanceTimersByTimeAsync(19_000)
     expect(worker.terminated).toBe(false)
     worker.reply(worker.sent[0].id, { html: 'A' })
     await asked
