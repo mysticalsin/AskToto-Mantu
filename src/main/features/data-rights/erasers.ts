@@ -18,7 +18,8 @@ import { DATA_STORES, type DataStoreEntry, type DataStoreId } from '@shared/data
 import type { EraserOutcome, StoreEraser } from './erasure-orchestrator'
 import { resetVoiceprintCaches } from '../../speaker-id-cache'
 import { meetingAudioBase } from '../meetings'
-import { isOpenAccountName } from '../../memory-partition/item-owner'
+import { isOpenAccountName, localMark } from '../../memory-partition/item-owner'
+import { accountScope } from '../../account-settings'
 
 export interface ErasureHost {
   userData(): string
@@ -74,9 +75,13 @@ const outcomeOf = (result: { removed: number; failed: boolean }): { outcome: Era
   count: result.removed
 })
 
+/** Stores on this computer that hold one file or folder per account, named with the partition's mark. */
+const PER_ACCOUNT_STORES: ReadonlySet<DataStoreId> = new Set(['import-jobs', 'graph', 'teams-transcripts-synced'])
+
 /** Absolute paths one inventory row names under userData, for the partition in force. */
 export function pathsOf(entry: DataStoreEntry, host: Pick<ErasureHost, 'userData' | 'partitionId'>): string[] | null {
-  const out = (entry.paths ?? []).map((p) => join(host.userData(), p))
+  const mark = PER_ACCOUNT_STORES.has(entry.id) && accountScope() !== null ? localMark() : ''
+  const out = (entry.paths ?? []).map((p) => join(host.userData(), p.replace(/(\.json)?$/, `${mark}$1`)))
   if (entry.id === 'meeting-audio') out.push(join(meetingAudioBase(host.userData()), 'meeting-audio')) // %LOCALAPPDATA% on Windows
   if (entry.partitionPaths?.length) {
     const pid = host.partitionId()
