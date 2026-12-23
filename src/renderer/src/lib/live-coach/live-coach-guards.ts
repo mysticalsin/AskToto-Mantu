@@ -128,11 +128,7 @@ export function calendarWrapUpEnd(recordingStartMs: number, detail: CalendarEndD
 }
 
 /** While consent is still open, a late recording start replaces the one pinned when Listen began. */
-export function resyncedRecordingStart(
-  current: number,
-  incoming: number,
-  consent: ConsentState | 'loading'
-): number {
+export function resyncedRecordingStart(current: number, incoming: number, consent: ConsentState | 'loading'): number {
   const waiting = consent === 'loading' || consent === 'unset'
   if (incoming > 0 && incoming !== current && waiting) return incoming
   return current
