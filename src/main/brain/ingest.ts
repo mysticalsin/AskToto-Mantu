@@ -38,7 +38,7 @@ import {
   type SourceScan
 } from './inputs'
 import { auditLog, mainLog } from '../logger'
-import { okLedgerRecord, recordRetentionSkip, retainExtraction, retentionGate } from './retention-stage'
+import { lateGate, okLedgerRecord, recordRetentionSkip, retainExtraction, retentionGate } from './retention-stage'
 import { runGatedOpportunityPass } from './opportunity-gate'
 import { redactPathsInError } from './ingest-error-redact'
 import { appendTimeSavedEvent } from '../time-saved-log'
@@ -78,6 +78,8 @@ import {
 import { applyCorrections, readAliasMap, replayCorrections, readCorrectionsJournalSafe } from './corrections'
 import { mergeExtraction } from './merge-extraction'
 import { enrichAgendaWithMeetingExtraction } from './agenda-memory'
+import { brainDir } from './brain-root'
+import { holdingOkfRuns, purgeOkfMirror } from './okf-mirror'
 import { applyHumanMarks } from './human-marks-apply'
 import { lintBrain } from './lint'
 import {
@@ -90,7 +92,8 @@ import {
 } from './ingest-job-hooks'
 import { preserveQuarantinedBeforeRebuild } from './rebuild-quarantine'
 import { publishForExtraction, publishIndexes, publishAll } from './publish'
-import { pruneWarnings, resumePendingRetractions, retractMeeting } from './retract-meeting'
+import { pruneWarnings, retractMeeting } from './retract-meeting'
+import { resumeRemovals } from './published-removal'
 import { refuseIfDemoTagged } from '@shared/demo-guard'
 import { pickIntelligencePassCandidates, type IntelligencePassCandidate } from './intelligence-pass-route'
 import {
@@ -955,6 +958,7 @@ export async function ingestExtraction(
   // A persisted checkpoint can predate verification and retention plumbing: re-verify, then apply the filter.
   x = preparedText === undefined ? x : retainExtraction(s, verifyExtraction(x, preparedText), preparedText, md)
   const key = indexKey ?? basename(file)
+  x = await lateGate(x, await readSourceText(file), file)
   if (x.retention_skipped) {
     const v = sourceVersion ?? (await meetingSourceVersion(file))
     return recordRetentionSkip(x, key, v, [sourceDigest, sourceRootId], (m) => updateIndex(s, m))
@@ -1036,8 +1040,7 @@ export async function ingestExtraction(
   // Recruiting and delivery calls are tagged and stored, never merged into the sales entities or the wiki mirror.
   const sales = x.call_type?.category !== 'recruiting' && x.call_type?.category !== 'delivery'
   if (sales) await mergeExtraction(s, x, ref, aliasMap, preparedText)
-  // Task MI-5: regenerate the touched entity pages + note card after every merge (live and backfill; the
-  // index regeneration is throttled separately). No-ops when publishBrainPages is off.
+  // Task MI-5: republish the touched pages and note card after every merge; a no-op when publishing is off.
   if (sales) await trackedPublication(() => publishForExtraction(s, x, ref, aliasMap))
   const version = sourceVersion ?? (await meetingSourceVersion(file))
   await updateIndex(s, (idx) => {
@@ -1931,7 +1934,7 @@ export async function startRebuild(
   if (rebuildStarting || rebuildWorkBusy()) return { queued: 0, error: REBUILD_BUSY_ERROR }
   rebuildStarting = true
   try {
-    return await performStartRebuild(s, options)
+    return await holdingOkfRuns(performStartRebuild)(s, options)
   } finally {
     rebuildStarting = false
     pendingSourceRefreshTrigger = 'automatic'
@@ -1970,15 +1973,12 @@ async function performStartRebuild(
     mainLog.warn(`[brain] could not preserve quarantined files before rebuild: ${String(error)}`)
     return { queued: 0, error: 'Could not keep the damaged correction files safe, so nothing was rebuilt. Try again.' }
   }
-  // MQA-046: an index.json write can still be mid tmp+rename right now — maybeFinishDrain fires a
-  // DETACHED one and calls maybeStartSourceRefresh on the very next statement, so purgeBrain's rmSync
-  // lands inside that write's window. Either the stray tmp file survives the wipe and fails purgeBrain's
-  // own "nothing but the preserved journal remains" check (a rebuild that refuses for no visible reason),
-  // or the rename completes into the directory purgeBrain re-creates for the journal and resurrects the
-  // PRE-purge ledger: the re-extraction scan then sees every meeting as already indexed, queues nothing,
-  // and a wiped brain reports itself fully indexed. Settling the lane first is what makes the purge the
-  // last writer; everything queued after this point is startRebuild's own work on the fresh store.
-  await whenIndexWritesSettle()
+  if (rebuildWorkBusy()) return { queued: 0, error: REBUILD_BUSY_ERROR } // refuse while our pages are still there
+  // MQA-046: maybeFinishDrain fires a DETACHED index.json write that can be mid tmp+rename when purgeBrain's rmSync
+  // lands. A stray tmp file then fails purgeBrain's "only the preserved journal remains" check, or the rename lands in
+  // the re-created directory and resurrects the PRE-purge ledger: the scan sees every meeting as indexed, queues
+  // nothing, and a wiped brain reports itself fully indexed. Settle it, and remove our pages: the purge keeps the folder.
+  await Promise.all([whenIndexWritesSettle(), purgeOkfMirror(brainDir(s)).catch(() => null)])
   // The awaits above can outlast the first gate: the index may have become unavailable meanwhile.
   const unavailableNow = await rebuildUnavailableError(s, rebuildGuard)
   if (unavailableNow) return { queued: 0, error: unavailableNow }
@@ -2019,9 +2019,9 @@ async function performStartRebuild(
   return { queued: r.queued }
 }
 
-/** The provider-free half of deleting ONE meeting (MQA-230, BRAIN-S1): close any job still queued or extracting for it,
- *  retract everything derived from it while its extraction still names it, then drop the extraction and the ledger row. */
-export async function exciseDeletedMeeting(s: Settings, file: string): Promise<{ gone: boolean }> {
+/** Deleting ONE meeting without a provider (MQA-230, BRAIN-S1): close its jobs, retract it, drop extraction and row. */
+export const exciseDeletedMeeting = holdingOkfRuns(excise)
+async function excise(s: Settings, file: string): Promise<{ gone: boolean }> {
   const key = basename(file)
   // Closed before the lock wait: a job past the lock lands its writes first, and the retraction below removes them.
   for (const job of [...queue, ...inFlightJobs]) if (jobKey(job) === key) closeJob(job)
@@ -2129,8 +2129,7 @@ function maybeStartSourceRefresh(): void {
  *
  * MI-2.5 Fix E: also resumes an interrupted brain:rebuildAll's journal replay. `replayPending` survives
  * independently of `backfillRequested` — the re-extraction backfill portion of a rebuild can finish (and
- * clear backfillRequested) BEFORE a crash interrupts the replay step itself, so checking backfillRequested
- * alone would miss that window entirely.
+ * clear backfillRequested) BEFORE a crash interrupts the replay, so backfillRequested alone would miss it.
  */
 export async function resumeBackfillIfPending(): Promise<void> {
   if (!currentPartitionId()) return
@@ -2140,7 +2139,7 @@ export async function resumeBackfillIfPending(): Promise<void> {
       reportDeferred('backfill', 'ledger_unavailable')
       return
     }
-    await resumePendingRetractions(s, exciseDeletedMeeting).catch(() => 0) // BRAIN-S1: finish a half-done retraction
+    await resumeRemovals(s, exciseDeletedMeeting) // BRAIN-S1: finish what an earlier removal left
     const idx = await readIndexAsync(s)
     if (idx.sourceRefreshRequested && !idx.replayPending) {
       maybeStartSourceRefresh()

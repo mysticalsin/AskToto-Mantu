@@ -11,6 +11,7 @@ import { createExportService, type ExportService } from '../features/export/expo
 import { eraseLegacyOwnedMeetings } from '../features/data-rights/legacy-meetings'
 import { legacyMeetingsFolderOf } from '../infra/storage/paths'
 import { whenDrainSettles, whenIndexWritesSettle } from '../brain/ingest'
+import { eraseHoldingOkfRuns } from '../brain/okf-mirror'
 import { brainDir } from '../brain/brain-root'
 import { removeWiki } from '../brain/publish'
 import { loadAccount, loadDeal, loadEntitySlugs, loadPerson, purgeBrain } from '../brain/store'
@@ -119,8 +120,8 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
       }
     },
     meetingCount: async () => (await ownedMeetings()).length,
-    purgeBrain: () => purgeBrain(getSettings(), { mode: 'erase' }),
-    removeWiki: () => removeWiki(getSettings()),
+    purgeBrain: () => eraseHoldingOkfRuns(() => purgeBrain(getSettings(), { mode: 'erase' })),
+    removeWiki: () => removeWiki(getSettings(), { copies: true }),
     purgeGraph: () => void purgeGraphArtifacts(),
     clearArtifacts: () => parts.artifacts.clear(),
     clearHistoryCache: () => clearHistoryReadCache(),

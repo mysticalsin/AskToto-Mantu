@@ -181,7 +181,10 @@ export async function reingestAfterUnflag(s: Settings, rawFile: string, port: Ca
   const key = safeMeetingBasename(rawFile)
   if (!key) return false
   const row = (await readIndexAsync(s)).ingested[key]
-  if (row?.skipped !== 'confidential') return false
+  // Flagging removes the stored extraction. A meeting ingested before the flag keeps its ledger row without a skip
+  // reason, so a row with no extraction behind it is stale too.
+  const stale = row?.skipped ? row.skipped === 'confidential' : row && !readMeetingExtraction(s, extractionSlug(key))
+  if (!stale) return false
   await port.enqueueIngest(join(resolveMeetingsFolder(s), key), { force: true, reingest: true })
   auditLog('brain.reingested_after_unflag', { meetingRef: auditMeetingRef(key) })
   return true

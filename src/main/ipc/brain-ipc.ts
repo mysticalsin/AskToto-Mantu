@@ -94,6 +94,7 @@ import {
 import { brainDir as resolveBrainDir } from '../brain/brain-root'
 import { readOkfState } from '../brain/okf-daily-organizer'
 import { startOkfDailyScheduler, triggerOkfOrganize } from '../brain/okf-daily-scheduler'
+import { recordingStartedAt } from '../features/live-coach/recording-session'
 import { syncDeterministicMeetingsIfNoProvider } from '../brain/deterministic-extraction'
 import { syncAgendaMemoryIfDue } from '../brain/agenda-memory'
 import { calendarPastHistoryForBrain } from '../calendar'
@@ -128,6 +129,7 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
     requireAuth,
     brainDir: resolveBrainDir,
     readBrainDashboard,
+    isMeetingActive: () => recordingStartedAt() !== null,
     now: deps.now ? () => deps.now!().getTime() : undefined
   }
   startOkfDailyScheduler(okfDeps)

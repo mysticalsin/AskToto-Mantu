@@ -40,6 +40,7 @@ import {
   pinnedMemoryOpen,
   runInPartition
 } from '../memory-partition/memory-access'
+import { hasMeetingFlag } from '../features/meetings/meeting-document'
 import { readSavedFile, resolveMeetingsFolder } from '../transcripts'
 import { emitBrainFilterEvent } from './brain-filter-sink'
 import { suppressForgotten } from './forget-suppress'
@@ -154,12 +155,18 @@ async function analyseOne(
   if (!policy.enabled || !policy.opportunityPass) return 'stop-policy'
   const x = readMeetingExtraction(s, slug)
   if (!x) return 'gone' // nothing to analyse and nothing to retry: the list is derived from the stored extractions
-  let md: string
-  try {
-    md = readSavedFile(join(resolveMeetingsFolder(s), file))
-  } catch {
-    return 'failed'
+  // Null when the transcript cannot be read: then nobody can say it is not confidential, and nothing is sent.
+  const transcript = (): string | null => {
+    try {
+      return readSavedFile(join(resolveMeetingsFolder(s), file)) || null
+    } catch {
+      return null
+    }
   }
+  const md = transcript()
+  if (md === null) return 'failed'
+  // 'gone', not 'not-applicable': the flag can be taken off again.
+  if (hasMeetingFlag(md, 'confidential')) return 'gone'
   const callType = resolveCallType(classifyMeetingDeterministic(md), x.call_type)
   const route = routeFor(callType)
   if (route !== 'sales' && route !== 'delivery') return 'not-applicable'
@@ -190,6 +197,8 @@ async function analyseOne(
     // nothing to remember, whatever the reply said.
     if (!current) return 'gone'
     if (!admitted()) return 'skipped'
+    const now = transcript()
+    if (now === null || hasMeetingFlag(now, 'confidential')) return 'gone' // flagged while the model was answering
     const cs = current.opportunity?.run.status
     if (current.opportunity && cs !== 'skipped_no_provider' && cs !== 'failed') return 'skipped' // someone else got there first
     const callMetrics =
