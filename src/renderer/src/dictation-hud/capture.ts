@@ -48,7 +48,6 @@ async function chosenMicConstraints(
   missing: () => void
 ): Promise<MediaTrackConstraints> {
   const base = dictationMicTrackConstraints(windows)
-  if (!label) return base
   try {
     const inputs = await navigator.mediaDevices.enumerateDevices()
     const mine = inputs.find((d) => d.kind === 'audioinput' && d.label === label)
@@ -357,7 +356,10 @@ export class HudCapture {
 
   async #build(): Promise<Graph> {
     const stream = await navigator.mediaDevices.getUserMedia({
-      audio: await chosenMicConstraints(captureUsesWindows(), this.#micLabel, () => this.#sayMissing())
+      // With no chosen microphone the request is made at once: the early arm counts on it.
+      audio: this.#micLabel
+        ? await chosenMicConstraints(captureUsesWindows(), this.#micLabel, () => this.#sayMissing())
+        : dictationMicTrackConstraints(captureUsesWindows())
     })
     let context: AudioContext | null = null
     try {

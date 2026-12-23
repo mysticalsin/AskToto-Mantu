@@ -321,8 +321,6 @@ export function useListen(
   onQRef.current = onQuestion
   const onFallbackRef = useRef(onEngineFallback)
   onFallbackRef.current = onEngineFallback
-  // At start-up: a choice made before names were saved gets its name here.
-  useEffect(() => void rememberMicLabel(), [])
   const micDeviceIdRef = useRef<string>('')
   micDeviceIdRef.current = micDeviceId ?? ''
   const linesRef = useRef<TranscriptLine[]>([])
@@ -709,6 +707,9 @@ export function useListen(
       commitSession({ type: 'MAIN_PHASE_SYNC', snapshot })
     })
   }, [])
+
+  // At start-up: a choice made before names were saved gets its name here.
+  useEffect(() => void rememberMicLabel(), [])
 
   // Memoized so consumers (App.tsx passes this whole object around as a dependency) only see a new
   // identity when a real piece of it changes — start/stop/pause/resume/clear/text are already

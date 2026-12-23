@@ -34,7 +34,9 @@ describe('tracked child processes', () => {
     const { execFile, stopTrackedChildren } = await load()
     const plain = execFile(process.execPath, forever, () => undefined)
     const promised = (promisify(execFile as never) as (...a: unknown[]) => Promise<unknown>)(process.execPath, forever)
-    const rejected = expect(promised).rejects.toMatchObject({ killed: true })
+    // Windows ends the whole tree with `taskkill /F` (exit code 1); elsewhere the child object is killed.
+    const signalled = process.platform === 'win32' ? { code: 1, killed: false } : { killed: true }
+    const rejected = expect(promised).rejects.toMatchObject(signalled)
     const ended = new Promise((resolve) => plain.once('exit', resolve))
     stopTrackedChildren()
     await ended
