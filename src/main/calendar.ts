@@ -187,12 +187,16 @@ const EVENT_SELECT = 'subject,start,end,location,isAllDay,onlineMeeting,attendee
 /** The coach also needs to know which events are off the calendar for the owner; the agenda read does not ask. */
 const COACH_EVENT_SELECT = `${EVENT_SELECT},isCancelled,responseStatus`
 
+/** Second-level endings under a country code (`acme.com.br`, `acme.co.uk`): the company is one label further left. */
+const SECOND_LEVEL = new Set(['co', 'com', 'net', 'org', 'gov', 'ac', 'edu'])
+
 /** The organisation part of an address: `ann@mail.acme.com` gives `acme`; a public mail provider gives nothing. */
 export function orgOfAddress(address: unknown): string | null {
   if (typeof address !== 'string') return null
   const domain = address.split('@')[1]?.toLowerCase()
   const labels = domain?.split('.') ?? []
-  const org = labels.length >= 2 ? labels[labels.length - 2] : null
+  const twoPart = labels.length >= 2 && labels[labels.length - 1].length === 2 && SECOND_LEVEL.has(labels.at(-2)!)
+  const org = labels.at(twoPart ? -3 : -2) ?? null
   return org && !isConsumerMailDomain(domain ?? '') && !PUBLIC_MAIL_ORGS.has(org) ? org : null
 }
 
