@@ -97,9 +97,11 @@ describe('when the Parakeet backup is not downloaded at all', () => {
     expect(skip({ ...onlyWhisper, asrEngine: 'cohere' }, hardware(8, 4, 4))).toBe(true)
   })
 
+  it('skips it with voice commands or dictation on: they use the model already on a weak PC', () => {
+    expect(skip({ ...onlyWhisper, voiceActions: { enabled: null, dictation: { enabled: true } } })).toBe(true)
+  })
+
   it.each([
-    ['voice commands on by default', { voiceActions: { enabled: null, dictation: { enabled: false } } }],
-    ['dictation on', { voiceActions: { enabled: false, dictation: { enabled: true } } }],
     ['the broker cloud route', { brokerSpeech: { transport: 'broker-v1' } }],
     [
       'the legacy cloud provider',
