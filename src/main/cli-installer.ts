@@ -47,6 +47,7 @@ import {
   humanizeNpmInstallError,
   npmInstallLooksLikeMissingBinary
 } from '@shared/managed-npm'
+import { renameWhenFreeSync } from './infra/storage/durable-write'
 
 // ─── Public types ──────────────────────────────────────────────────────────────────
 
@@ -372,7 +373,7 @@ export async function installManagedCli(
 
     throwIfAborted()
     rmSync(versionDir, { recursive: true, force: true }) // clear any stale prior extraction at this version
-    renameSync(tmpDir, versionDir)
+    renameWhenFreeSync(tmpDir, versionDir)
     tmpDir = null // ownership transferred to versionDir — nothing left for the catch block to clean up
 
     const entry = join(versionDir, 'package', spec.binRelPath)

@@ -338,7 +338,7 @@ export function App(): JSX.Element {
   // PLAN.md P2.2b #2: set when startListen refused because this seat's Operator entitlements don't
   // include Listen (or Operator hasn't confirmed the seat yet, or the grace window lapsed).
   const [operatorGateNotice, setOperatorGateNotice] = useState<string | null>(null)
-  const cloudConsentFlow = useCloudSpeechConsent(latestSettingsRef, setOperatorGateNotice)
+  const cloudConsentFlow = useCloudSpeechConsent(latestSettingsRef, setOperatorGateNotice, () => rightsStart.disarm())
   const rightsStart = useRightsStart(operatorGateNotice, setOperatorGateNotice, settings)
   // The saved-meeting file an in-flight recapGen run will persist its result to — set by
   // generateSavedRecap, cleared once the persist-on-settle effect below has written (or given up on) it.
