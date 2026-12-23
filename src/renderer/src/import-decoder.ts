@@ -1,5 +1,5 @@
 import { IMPORT_CHUNK_SEC, IMPORT_SAMPLE_RATE, decodeAndResampleToMono16k } from './lib/import-audio'
-import { ImportChunker, mixToMono, pcmToMono, type PcmSampleFormat } from './lib/import-stream-decode'
+import { ImportChunker, mixToMono, pcmToMono, splitAtPauses, type PcmSampleFormat } from './lib/import-stream-decode'
 
 type Start = { jobId: string; skipThrough: number }
 type SourceChunk = { jobId: string; bytes: Uint8Array; done: boolean }
@@ -12,7 +12,13 @@ type StreamConfig =
       description?: Uint8Array
       durationSec: number | null
     }
-  | { kind: 'pcm'; sampleFormat: PcmSampleFormat; sampleRate: number; numberOfChannels: number; durationSec: number | null }
+  | {
+      kind: 'pcm'
+      sampleFormat: PcmSampleFormat
+      sampleRate: number
+      numberOfChannels: number
+      durationSec: number | null
+    }
 type Packet = { data: Uint8Array; timestampUs: number; durationUs: number }
 
 interface ImportDecoderApi {
@@ -76,16 +82,15 @@ async function decode(): Promise<void> {
     parts = []
     byteLength = 0
     const samples = await decodeAndResampleToMono16k(source.buffer)
-    const totalChunks = Math.max(1, Math.ceil(samples.length / CHUNK_LENGTH))
-    for (let seq = active.skipThrough; seq < totalChunks; seq++) {
-      const start = seq * CHUNK_LENGTH
+    const windows = splitAtPauses(samples, CHUNK_LENGTH)
+    for (let seq = active.skipThrough; seq < windows.length; seq++) {
       await window.importDecoder.submitChunk({
         jobId: active.jobId,
         seq,
-        totalChunks,
+        totalChunks: windows.length,
         // Own only the one IPC window in flight. Keeping `chunkAudio(samples)` here would allocate a
         // second full-recording worth of PCM before main has transcribed the first window.
-        samples: samples.slice(start, Math.min(start + CHUNK_LENGTH, samples.length))
+        samples: samples.slice(...windows[seq])
       })
     }
     await window.importDecoder.complete(active.jobId)
@@ -163,7 +168,12 @@ async function decodeBatch(state: StreamState, packets: Packet[]): Promise<void>
   const decoder = state.decoder as AudioDecoder
   for (const packet of packets) {
     decoder.decode(
-      new EncodedAudioChunk({ type: 'key', timestamp: packet.timestampUs, duration: packet.durationUs, data: packet.data })
+      new EncodedAudioChunk({
+        type: 'key',
+        timestamp: packet.timestampUs,
+        duration: packet.durationUs,
+        data: packet.data
+      })
     )
   }
   await decoder.flush()

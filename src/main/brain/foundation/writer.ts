@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { isVaultEscape } from './contain'
-import { checkBrainHealth } from './health'
+import { repairBrain } from './health'
 import { appendLog, rebuildIndexes } from './indexes'
 import { exists, losslessText, replaceText, withRootLock, writeText } from './io'
 import { decisionFileName, meetingFileName, slugifyConcept } from './slug'
@@ -146,8 +146,8 @@ async function ensureEntity(
 
 async function finish(root: string, now: string, kind: string, rel: string): Promise<void> {
   await appendLog(root, `${now} ${kind} ${rel}`)
-  await rebuildIndexes(root)
-  await checkBrainHealth(root, { fix: true }).catch(() => undefined)
+  // The repairs end with the indexes. Where they may not run, the indexes are still brought up to date.
+  if (!(await repairBrain(root).catch(() => false))) await rebuildIndexes(root)
 }
 
 export async function writePerson(root: string, input: PersonInput): Promise<WriteResult> {

@@ -71,10 +71,7 @@ describe('detectNoDecisionEnding', () => {
   })
 
   it('a mid-meeting "wrap up" topic transition is not treated as the meeting ending', () => {
-    const lines = [
-      ...aimlessBody(),
-      line('them', "Ok let's wrap up the pricing section and move to timelines.")
-    ]
+    const lines = [...aimlessBody(), line('them', "Ok let's wrap up the pricing section and move to timelines.")]
     expect(detectNoDecisionEnding(lines, START, START + 20 * MIN).honk).toBe(false)
   })
 
@@ -105,18 +102,10 @@ describe('detectNoDecisionEnding', () => {
 
   it('"wrapping up here" and "wrap up now" still honk', () => {
     expect(
-      detectNoDecisionEnding(
-        [...aimlessBody(), line('them', "We're wrapping up here.")],
-        START,
-        START + 20 * MIN
-      ).honk
+      detectNoDecisionEnding([...aimlessBody(), line('them', "We're wrapping up here.")], START, START + 20 * MIN).honk
     ).toBe(true)
     expect(
-      detectNoDecisionEnding(
-        [...aimlessBody(), line('them', 'Let us wrap up now.')],
-        START,
-        START + 20 * MIN
-      ).honk
+      detectNoDecisionEnding([...aimlessBody(), line('them', 'Let us wrap up now.')], START, START + 20 * MIN).honk
     ).toBe(true)
   })
 })
@@ -127,7 +116,7 @@ describe('hasOwnedNextStep', () => {
     'let me set up a follow-up with the CFO',
     "you'll have the numbers by end of week",
     'next step is: legal review on both sides',
-    "we agreed on the phased rollout",
+    'we agreed on the phased rollout',
     "let's book a workshop with the data team"
   ])('recognizes ownership: %s', (text) => {
     expect(hasOwnedNextStep([line('you', text)])).toBe(true)
@@ -150,4 +139,36 @@ describe('hasOwnedNextStep', () => {
   ])('recognizes named third-party ownership: %s', (text) => {
     expect(hasOwnedNextStep([line('them', text)])).toBe(true)
   })
+})
+
+describe('an untimed call in French', () => {
+  const corps = (): TranscriptLine[] =>
+    Array.from({ length: 10 }, (_, i) => line(i % 2 ? 'you' : 'them', 'La question de l’intégration reste ouverte.'))
+  const honk = (...last: string[]): boolean =>
+    detectNoDecisionEnding([...corps(), ...last.map((t) => line('them', t))], START, START + 20 * MIN).honk
+
+  it.each([
+    'Bon, on va s’arrêter là.',
+    'Je dois vous laisser.',
+    'Il faut que j’y aille.',
+    'Merci à tous, bonne journée.',
+    'Merci beaucoup pour votre temps.',
+    'On n’a plus de temps.',
+    'À bientôt, au revoir.'
+  ])('honks: %s', (text) => expect(honk(text)).toBe(true))
+
+  it.each([
+    'Merci à tous d’être là.',
+    'On a plus de temps que prévu.',
+    'On reporte la question à plus tard.'
+  ])('stays silent mid meeting: %s', (text) => expect(honk(text)).toBe(false))
+
+  it.each([
+    'Je vous envoie la proposition.',
+    'On va vous transmettre le chiffrage.',
+    'Je m’en occupe.',
+    'On se revoit la semaine prochaine.',
+    'On cale un point mardi.',
+    'C’est validé de notre côté.'
+  ])('stays silent once a next step is owned: %s', (text) => expect(honk(text, 'Merci à tous.')).toBe(false))
 })

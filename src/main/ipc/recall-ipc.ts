@@ -40,6 +40,7 @@ import { liveCallTypePort } from '../brain/call-type-port'
 import { purgeBrain } from '../brain/store'
 import { eraseHoldingOkfRuns, OKF_DIR_NAME, okfLeftNote } from '../brain/okf-mirror'
 import { safeMeetingBasename } from '../meeting-path'
+import { RENAME_SPEAKER_IPC, RenameSpeakerPayloadSchema, renameSpeakerLines } from '@shared/speaker-rename'
 import { resolveMeetingsFolder, appendDebrief } from '../transcripts'
 import { exportFailureMessage, readSavedMeeting } from '../history-actions'
 import { forgetCachedMeeting } from '../history-cache'
@@ -51,6 +52,7 @@ import {
   deleteMeeting,
   renameMeeting,
   updateMeetingRecap,
+  updateMeetingTranscript,
   setMeetingConfidential,
   setMeetingCrmPushed,
   setMeetingPushMarker,
@@ -112,6 +114,26 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
       (event) => e.sender.send(IPC.recallHydration, event),
       (options) => recallRead(String(file ?? ''), options)
     )
+  })
+
+  ipcMain.handle(RENAME_SPEAKER_IPC, async (e, raw: unknown): Promise<{ ok: boolean; error?: string }> => {
+    assertMainWindow(e)
+    if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
+    const parsed = RenameSpeakerPayloadSchema.safeParse(raw)
+    const file = parsed.success ? safeMeetingBasename(parsed.data.file) : null
+    if (!parsed.success || !file) return { ok: false, error: 'That name cannot be used.' }
+    const read = await recallRead(file)
+    if (!read.ok || !read.lines) return { ok: false, error: read.error || 'Meeting file not found.' }
+    const { lines, renamed } = renameSpeakerLines(read.lines, parsed.data.from, parsed.data.to)
+    if (!renamed) return { ok: false, error: 'No line has that speaker.' }
+    const settings = getSettings()
+    const result = await updateMeetingTranscript(settings, file, lines)
+    if (result.ok) {
+      auditLog('transcript.speakers_backfilled', { named: renamed, source: 'user' })
+      // Decisions and tasks are attributed by name, so the second brain reads the meeting again.
+      void enqueueIngest(join(resolveMeetingsFolder(settings), file), { force: true, reingest: true }).catch(() => {})
+    }
+    return result
   })
 
   // Recall export: a user-initiated DECRYPTED markdown copy of ONE saved meeting, so an external tool —

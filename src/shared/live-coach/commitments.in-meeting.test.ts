@@ -23,3 +23,9 @@ describe('what is done on the spot is not a promise', () => {
     expect(said(text)).toBeDefined()
   })
 })
+
+describe('a screen recording is something to send, not something done on the spot', () => {
+  it('keeps the promise', () => {
+    expect(said('I will share the screen recording with your team.')).toBeDefined()
+  })
+})

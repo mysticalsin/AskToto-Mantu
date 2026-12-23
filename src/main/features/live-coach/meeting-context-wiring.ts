@@ -18,7 +18,7 @@ import {
   type CoachContextNews,
   type CoachContextQuery
 } from './meeting-context'
-import { endedInvites, isOwnPerson } from './past-invites'
+import { endedInvites, INVITE_SEARCH, isOwnPerson } from './past-invites'
 
 const MAX_ACCOUNTS = 200
 const MAX_PEOPLE = 8
@@ -235,7 +235,7 @@ export function createProductionCoachContext(host: {
         const ownEmail = me.email?.toLowerCase()
         const agendaHits = queryAgendaMemory(settings, agendaQuery, {
           confidential: hidden,
-          maxResults: 6,
+          maxResults: INVITE_SEARCH,
           ownEmails: ownEmail ? new Set([ownEmail]) : undefined
         })
         for (const record of endedInvites(

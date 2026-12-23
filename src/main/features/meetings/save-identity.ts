@@ -6,6 +6,7 @@ import type { TranscriptSaveReceipt, TranscriptSaveReceiptStore } from '../../tr
 import { isEncryptedBytes, saveMeeting, writeSaved } from '../../transcripts'
 import { composeSavedMeeting } from './compose-saved-meeting'
 import { getMeetingSpeechReadLimitBytes } from './meeting-speech'
+import { keepUnsavedMeeting } from './unsaved-meeting-keep'
 
 /** Receipt stages that credit the user's tiles: a rewritten save must never credit the same meeting twice. */
 const CREDIT_STAGES = ['summary-credit', 'time-saved-credit'] as const
@@ -38,6 +39,7 @@ export async function rewriteSavedMeeting(
  * (the renderer re-created it with a different fingerprint after a first save whose later stage failed) rewrites that
  * file instead of creating a `-2` copy, and the receipt inherits the credit stages the first save already recorded.
  * `owner` is absent for a legacy save with no live start instant: there is no identity to match, so it creates.
+ * A meeting the folder refuses is also kept on this computer: leaving or quitting must not lose it.
  */
 export async function writeMeetingOnce(
   receipt: TranscriptSaveReceipt,
@@ -51,5 +53,11 @@ export async function writeMeetingOnce(
     for (const stage of CREDIT_STAGES) if (prior.completed?.has(stage)) receipt.completed.add(stage)
     return prior.path
   }
-  return saveMeeting(settings, meeting)
+  try {
+    return await saveMeeting(settings, meeting)
+  } catch (error) {
+    // Only a filesystem refusal: a meeting refused by policy must not be written anywhere.
+    if (typeof (error as NodeJS.ErrnoException).code === 'string') await keepUnsavedMeeting(settings, meeting)
+    throw error
+  }
 }

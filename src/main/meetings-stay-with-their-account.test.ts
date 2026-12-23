@@ -87,7 +87,7 @@ describe('saved items stay with the account that made them', () => {
 
   it('records the open account on a new note', async () => {
     open = SECOND
-    const name = basename(await saveNote(testSettings, { question: 'q', answer: 'a', mode: 'meeting' }))
+    const name = basename(await saveNote(testSettings, { title: 'Note', question: 'q', answer: 'a', mode: 'meeting' }))
     expect(name).toContain(`~u-${otherId}`)
     await expect(listMeetingFileNames()).resolves.toContain(name)
     open = FIRST

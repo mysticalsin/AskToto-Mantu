@@ -54,8 +54,8 @@ beforeEach(() => {
   setSelectedAsrEngineOverride(() => selected)
   publishSpeechBackupStatus(null)
   resolve = vi
-    .spyOn(SpeechPackResolver, 'resolveSpeechPack')
-    .mockImplementation(async (_root, component) => ready(component as never))
+    .spyOn(SpeechPackResolver, 'resolveInstalledSpeechPack')
+    .mockImplementation(async (_root, component) => ({ component, readiness: ready(component as never) }))
 })
 afterEach(() => {
   resolve.mockRestore()

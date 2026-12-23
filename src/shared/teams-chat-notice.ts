@@ -121,12 +121,16 @@ export const TEAMS_NOTICE_LINES = {
   posted: `Told the Teams meeting chat that ${TEAMS_NOTICE_TEXT}`,
   'already-told': 'The Teams meeting chat was already told for this meeting.',
   'no-token':
-    'Could not tell the Teams meeting chat: Métis has no permission to post there. Ask your IT admin to allow it.',
-  'no-teams-meeting': 'Could not tell the Teams meeting chat: no single Teams meeting is on your calendar right now.',
+    'No notice posted: Métis has no permission to post in Teams. Tell the people on the call that you are recording.',
+  'no-teams-meeting':
+    'No recording notice was posted. Tell the people on the call that you are recording and ask if they agree.',
   'two-meetings':
     'Two Teams meetings match right now, so no Teams notice was posted. Tell the room yourself that you are recording.',
-  'no-chat': 'Could not find the Teams meeting chat, so nothing was posted.',
-  failed: 'Could not post to the Teams meeting chat. Nothing was sent.'
+  unproven:
+    'No notice posted: Métis cannot tell that this call is your calendar meeting. Tell the people you are recording.',
+  'no-chat': 'No notice posted: the meeting chat was not found. Tell the people on the call that you are recording.',
+  failed: 'No notice posted: Teams did not accept it. Tell the people on the call that you are recording.',
+  stopped: 'That recording has ended, so nothing was posted.'
 } as const
 
 export type TeamsNoticeReport = keyof typeof TEAMS_NOTICE_LINES

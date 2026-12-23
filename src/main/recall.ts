@@ -1,4 +1,4 @@
-import { cleanTitle, yamlSafeTitle } from './features/meetings/transcript-document-format'
+import { cleanTitle } from './features/meetings/transcript-document-format'
 import { sweepExpired, type SweepDeps } from './meeting-retention'
 import { access } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -60,6 +60,8 @@ import {
   transcriptClock
 } from './features/meetings/transcript-format'
 import { recapWithCurrentSpeakers, syncRecapAfterRename } from './features/meetings/recap-speaker-renames'
+import { retitledFromSummary, setPersonTitle } from './features/meetings/recap-title'
+import { correctTaskOwners, storedSpeechLines } from './features/meetings/recap-task-owners'
 import { removeMeetingRecordEdits } from './features/meeting-record'
 import { defaultRecordEditsDeps } from './features/meeting-record/default-deps'
 import { measuredDurationMs } from '@shared/meeting-duration'
@@ -435,9 +437,7 @@ async function renameMeetingUnlocked(
   if (!doc.lines.some((line) => /^title:\s*"(?:[^"\\]|\\.)*"\s*$/.test(line))) {
     return { ok: false, error: 'Could not find a title to rename in this file.' }
   }
-  // The codec writes the value verbatim: a title containing `$&`-style sequences (e.g. "Deal $&Co") is
-  // never interpreted as a String.replace pattern.
-  let updated = serialize(setMeetingField(doc, 'title', `"${yamlSafeTitle(title)}"`))
+  let updated = serialize(setPersonTitle(doc, title))
 
   // Replace the body's first H1 heading (the only "# " line — recap sections use "## "). Best-effort:
   // an old/malformed file missing it still gets the frontmatter update above.
@@ -571,7 +571,9 @@ async function updateMeetingRecapUnlocked(
     }
   }
 
-  const doc = parse(updated)
+  // A generated summary may be older than the names on the lines.
+  if (recapStatus) updated = correctTaskOwners(updated, await storedSpeechLines(updated))
+  const doc = retitledFromSummary(parse(updated), recapStatus ? body : '')
   if (recapStatus !== undefined && !doc) {
     return { ok: false, error: 'Could not save the summary status: missing meeting frontmatter.' }
   }
@@ -615,7 +617,7 @@ async function updateMeetingTranscriptUnlocked(
   const { text, encrypted: wasEncrypted } = read
 
   const syncParticipantsAndRecap = (docText: string, renames: ReadonlyMap<string, string>): string => {
-    let next = syncRecapAfterRename(safeName, docText, renames, lines)
+    let next = correctTaskOwners(syncRecapAfterRename(safeName, docText, renames, lines), lines, priorLines)
     const parsed = parse(next)
     if (parsed) {
       const safeParticipants = participantsFromLines(lines).map((p) =>
@@ -631,15 +633,7 @@ async function updateMeetingTranscriptUnlocked(
 
   // Derive unambiguous Speaker N -> Real Name renames from the prior transcript so the saved summary
   // (`## Notes & follow-ups`) never stays stuck on "Speaker 1" after post-stop diarization/backfill.
-  let priorLines: TranscriptLine[] = []
-  try {
-    const priorSpeech = await decodeStoredMeetingSpeechAsync(text)
-    if (priorSpeech.ok) {
-      priorLines = priorSpeech.status === 'valid' ? priorSpeech.lines : readLegacyTranscript(priorSpeech.publicMarkdown)
-    }
-  } catch {
-    priorLines = []
-  }
+  const priorLines = await storedSpeechLines(text)
   const clusterRenames = deriveClusterRenames(priorLines, lines)
 
   try {

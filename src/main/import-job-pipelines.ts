@@ -76,7 +76,8 @@ export async function reportImportProgress(host: ImportProgressHost, job: Import
 
 export function prepareImportCheckpoint(job: ImportJob): void {
   const oldVad = job.pipeline === 'vad-v1'
-  const oldSlabs = !job.pipeline && job.chunkSec !== IMPORT_CHUNK_SECONDS
+  const oldSlabs =
+    !job.pipeline && (job.chunkSec !== IMPORT_CHUNK_SECONDS || (job.cursor > 0 && job.slabCut !== 'pause'))
   if (!oldVad && !oldSlabs) return
   // MQA-309: pause-aware segmentation changes window indices, so never apply a vad-v1 cursor to v2.
   // Already-saved meetings are handled before this boundary and must not be imported twice.
@@ -87,6 +88,7 @@ export function prepareImportCheckpoint(job: ImportJob): void {
   job.progressPct = undefined
   job.durationMs = undefined
   job.chunkSec = IMPORT_CHUNK_SECONDS
+  job.slabCut = 'pause'
 }
 
 export function hasMemoryHeavyImportWork(

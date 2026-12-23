@@ -14,7 +14,6 @@ import {
   rightEdgeReaderTone
 } from './components/right-edge/RightEdgeReader'
 import { startDraftAutosave } from './lib/draft-autosave'
-import { storedMeetingDurationMs } from '@shared/meeting-length'
 import { installOnboardingAudioLockHooks, lockOnboardingAudio } from './lib/onboarding-music'
 // Code-split views, their intent preloads and idle warm-ups: lib/lazy-views.ts. Every lazy surface loads
 // through LazyPanel (ui/PanelLoading.tsx); a close plays its exit first (lib/surface-exit.ts).
@@ -39,7 +38,8 @@ import { useWindowDrag } from './lib/window-drag'
 import { noteCrashContext } from './lib/crash-context'
 import { useTransitionView } from './lib/history-transition'
 import { subscribeCoachPartition } from './lib/coach-partition'
-import { NavigationGuardService, askReviewGuard, type NavigationGuardRequest } from './lib/navigation-guard'
+import { NavigationGuardService, askReviewExit, type NavigationGuardRequest } from './lib/navigation-guard'
+import { saveFailureReason } from './lib/save-failure'
 import { createLatestGate } from './lib/latest-request'
 import { useBrainEntityNames } from './lib/entity-names'
 import { overlayShowsSettingsSheet } from '@shared/overlay-chrome'
@@ -47,7 +47,7 @@ import type { RendererView } from '@shared/renderer-view'
 import { useListen, playListenChime } from './lib/listen'
 import type { CloudSpeechConsentAcknowledgement, StartMeeting } from './lib/cloud-speech-listen'
 import { useCloudSpeechConsent } from './lib/cloud-speech-consent'
-import { freshMeetingPauseClock, setMeetingPaused } from './lib/meeting-clock'
+import { freshMeetingPauseClock, savedLengthMs, setMeetingPaused } from './lib/meeting-clock'
 import { listenOperatorGateNotice, resolveListenEngine } from './lib/listen-startup-policy'
 import { runListenToggle, useStartWatchdog } from './lib/listen-toggle'
 import { listenGate, noticeIfBlocked } from './lib/action-outcome'
@@ -140,26 +140,7 @@ export function meetingSaveIsRedundant(
   return lineCount === 0 || savedId === id || claimed.has(id)
 }
 
-// Errors cross the IPC boundary wrapped as "Error invoking remote method '<channel>': ..." — plumbing the
-// user must never be shown. Shared by the save path below. Screen capture uses the same wrapper.
-const IPC_INVOKE_WRAPPER = /^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/
-
-// A failed transcript save used to show the raw rejection: the channel name, then an fs errno, then the
-// .tmp path of the atomic write. Nothing in that names a cause the user can clear, and main's 'Not signed
-// in.' throw arrived wearing the identical wrapper, so a dropped session and a locked file read the same.
-// Translate the causes we can actually diagnose into the one action that fixes each; keep the OS's own
-// words (minus the plumbing) for everything else, because a vaguer line would be less true, not kinder.
-// Every branch ends at the Save chip, which is genuinely armed in this state (Review.tsx's disabled rule).
-export function saveFailureReason(err: unknown): string {
-  const raw = (err instanceof Error ? err.message : String(err)).replace(IPC_INVOKE_WRAPPER, '')
-  if (/not signed in/i.test(raw)) return "you're signed out. Sign in, then press Save."
-  if (/\bENOSPC\b/.test(raw)) return 'the disk is full. Free up some space, then press Save.'
-  if (/\bEPERM\b|\bEACCES\b/.test(raw))
-    return "Métis isn't allowed to write to your meetings folder. Fix its permissions or pick another folder in Settings, then press Save."
-  if (/\bEBUSY\b/.test(raw)) return 'another program is holding the file open. Close it, then press Save.'
-  if (/\bENOENT\b/.test(raw)) return 'your meetings folder is missing. Pick a folder in Settings, then press Save.'
-  return raw
-}
+export { saveFailureReason }
 
 export function App(): JSX.Element {
   const autoResizeRoot = useAutoResize() // callback ref — tracks the live root across view switches
@@ -446,14 +427,15 @@ export function App(): JSX.Element {
     [navigationGuard]
   )
 
+  const unsavedRef = useRef(false) // the meeting on Review is in no file: its save failed
   // Shared guard for every view-switch path that could silently discard an unsaved recap edit on Review
   // (see reviewDirtyRef). Only asks when Review is open AND dirty.
   // `startsMeeting`: the choice leads straight into a new meeting, so the sheet's Save and Discard buttons
   // mint the meeting-start activation (the click on the Bar's record button may be older than its 5 s grant).
   const confirmReviewNavigation = useCallback(
     async (startsMeeting = false): Promise<boolean> => {
-      if (viewRef.current !== 'review' || !reviewDirtyRef.current.dirty) return true
-      const outcome = await askReviewGuard(navigationGuard, startsMeeting, () => reviewDirtyRef.current.save)
+      if (viewRef.current !== 'review') return true
+      const outcome = await askReviewExit(navigationGuard, startsMeeting, reviewDirtyRef.current, unsavedRef.current)
       if (outcome.notice) setOperatorGateNotice(outcome.notice) // the Save outlived the start grant
       return outcome.proceed
     },
@@ -589,6 +571,10 @@ export function App(): JSX.Element {
     const action = recapPersistAction(a, liveRecapTargetRef.current, id)
     // Same redundancy + in-flight guards as the auto-save effect — without them a double-click (or a
     // Save tapped while autosave is mid-IPC) writes the meeting twice under two paths.
+    if (saveError && savedRef.current !== id && claimedSavesRef.current.has(id)) {
+      meetingSaveRetry.leaveMeeting() // Save means now: drop the backoff that holds the claim
+      if (await savingPromiseRef.current) return
+    }
     if (meetingSaveIsRedundant(listen.lines.length, id, savedRef.current, claimedSavesRef.current)) return
     if (meetingSaveGateRef.current.isActive(id)) return
     const title = defaultMeetingTitle(lines, meetingRunMode())
@@ -602,7 +588,7 @@ export function App(): JSX.Element {
           mode: meetingRunMode(),
           modesUsed: modesUsedFor(startedAt),
           startedAt,
-          durationMs: storedMeetingDurationMs(startedAt, lines, Date.now()),
+          durationMs: savedLengthMs(meetingPauseRef.current, startedAt, lines, Date.now()),
           lines,
           recap: action?.text ?? '',
           ...(action ? { recapStatus: action.recapStatus } : {})
@@ -637,7 +623,7 @@ export function App(): JSX.Element {
     setSaveError(null)
     setSaveAttempts(0)
     setSaveGaveUp(false)
-  }, [ask.answer, listen.lines, listen.getLines, meetingRunMode])
+  }, [ask.answer, listen.lines, listen.getLines, meetingRunMode, saveError, meetingSaveRetry])
 
   // auto-save the meeting to the OneDrive folder once the review notes finish.
   // Depend on primitives, not the answer object, so stream deltas don't re-trigger the effect.
@@ -724,7 +710,7 @@ export function App(): JSX.Element {
             mode: meetingRunMode(),
             modesUsed: modesUsedFor(startedAt),
             startedAt,
-            durationMs: storedMeetingDurationMs(startedAt, lines, Date.now()),
+            durationMs: savedLengthMs(meetingPauseRef.current, startedAt, lines, Date.now()),
             lines,
             recap: action.text,
             recapStatus: action.recapStatus
@@ -1236,6 +1222,7 @@ export function App(): JSX.Element {
     // M2-0430: warm the SUMMARY slot with the recap's own prefix (the meeting from its start), so the
     // recap after the drain reuses it; 80,000 chars is the local summary transcript cap.
     writeupSpansRef.current.stop()
+    meetingPauseRef.current = { ...meetingPauseRef.current, endedAt: Date.now() }
     void window.toto.localPrewarm(listen.text().trim().slice(0, 80_000) || 'warm', 'summary')
     listen.stop()
     setView('review')
@@ -1333,7 +1320,12 @@ export function App(): JSX.Element {
         mode: meetingRunMode(),
         modesUsed: modesUsedFor(started),
         startedAt: started,
-        durationMs: storedMeetingDurationMs(started, lines, Date.now()),
+        durationMs: savedLengthMs(
+          meetingStartRef.current === started ? meetingPauseRef.current : null,
+          started,
+          lines,
+          Date.now()
+        ),
         lines,
         recap: recapText,
         ...(recapStatus ? { recapStatus } : {})
@@ -1344,11 +1336,10 @@ export function App(): JSX.Element {
         const r = await window.toto.saveTranscript(payload)
         return r.path
       } catch (e) {
+        // Said at once, not after the last retry: the backoff takes half a minute and the person can leave.
+        if (meetingStartRef.current === started) setSaveError(saveFailureReason(e))
         if (attempt >= maxAttempts) {
           claimedSavesRef.current.delete(id)
-          if (meetingStartRef.current === started) {
-            setSaveError(saveFailureReason(e)) // same banner as the auto-save ladder — same plain words
-          }
           return null
         }
         const outcome = await retrySave(payload, {
@@ -2145,6 +2136,7 @@ export function App(): JSX.Element {
   const reviewBody = useMemo(() => {
     // Live summary is this meeting's recap run; History shows the saved past-meeting recap.
     const pm = pastMeeting
+    unsavedRef.current = !pm && !!saveError && !savedPath
     const { generatingThisPm, recapGenDisplay, displayedRecapStatus, liveRecap } = resolveReviewRecap({
       pastMeeting: pm,
       recapGenTargetFile: recapGenTarget?.file,
@@ -2235,7 +2227,7 @@ export function App(): JSX.Element {
                 setPastMeeting(null)
                 setView('history')
               }
-            : reset
+            : () => guardReviewNav(reset)
         }
         coldCall={
           !pm && cloudCoachOn && coldCallSummarySelected(classifiedLiveMode(meetingRunMode(), liveTitle()))

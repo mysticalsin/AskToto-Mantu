@@ -41,6 +41,7 @@ import {
   type JournalScope
 } from './retract-journal'
 import { pruneGraph } from './retract-graph'
+import { isUsersEntry } from './who-said'
 import { SELF_PERSON_SLUG } from './merge-extraction'
 import {
   brainDir,
@@ -177,7 +178,8 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
   }
   const id = person.id || slug
   // The user's own ledger is named "You": erasing that word would erase nearly every record.
-  if (id === SELF_PERSON_SLUG) return { ok: false, error: 'This is your own list of promises, not a contact.' }
+  if (id === SELF_PERSON_SLUG || isUsersEntry(person, s))
+    return { ok: false, error: 'This is your own list of promises, not a contact.' }
   const counts = emptyCounts()
   const tombIds = tombstonePointingAt(s, id)
   const forms = [person.name, id, slug, ...person.aliases, ...tombIds]

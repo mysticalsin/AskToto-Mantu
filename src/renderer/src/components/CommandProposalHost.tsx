@@ -21,12 +21,12 @@ export function CommandProposalHost({ state }: { state: MetisCommandState }): JS
   const show = useCallback((next: Line | null) => {
     if (timer.current) clearTimeout(timer.current)
     setLine(next)
-    if (next) timer.current = setTimeout(() => setLine(null), LINE_MS)
+    if (next && !next.sticky) timer.current = setTimeout(() => setLine(null), LINE_MS)
   }, [])
 
   useEffect(() => {
     const off = window.toto.onMetisCommandNotice((notice) =>
-      show({ text: notice.copy, settingsKind: notice.settingsKind })
+      show({ text: notice.copy, settingsKind: notice.settingsKind, sticky: notice.sticky, offers: notice.offers })
     )
     void window.toto
       .takeMetisCommandRecoveryNotices()
@@ -89,6 +89,24 @@ export function CommandProposalHost({ state }: { state: MetisCommandState }): JS
                 onClick={() => void window.toto.openPermissionSettings(settingsKind)}
               >
                 Open System Settings
+              </button>
+            ) : null}
+            {line.offers?.map((subject, index) => (
+              <button
+                key={index}
+                type="button"
+                className="no-drag focus-ring ml-2 underline"
+                onClick={() => {
+                  show(null)
+                  void window.toto.postOfferedTeamsNotice(index)
+                }}
+              >
+                Post in the chat of “{subject}”
+              </button>
+            ))}
+            {line.sticky ? (
+              <button type="button" className="no-drag focus-ring ml-2 underline" onClick={() => show(null)}>
+                Dismiss
               </button>
             ) : null}
           </p>
