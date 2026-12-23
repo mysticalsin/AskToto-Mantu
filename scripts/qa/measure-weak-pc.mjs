@@ -37,7 +37,7 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 const ROWS = [
   ['W1', 'Live speech: decode time / speech time', '<= 0.5'],
   ['W2', 'First right words after Start (s)', '<= 6'],
-  ['W3', 'Words lost', '0'],
+  ['W3', 'Words lost, in missing passages of 10 or more', '0'],
   ['W4', 'Memory of the whole app while listening, peak (GB)', '<= 1.5'],
   ['W5', 'CPU while idle, bar / hidden (% of one core)', '<= 6 / 1'],
   ['W6', 'Longest freeze of the screen (ms)', '<= 200'],
@@ -61,6 +61,10 @@ export function limitsProblem({ affinity, tiers }, mask) {
   if (!tiers.includes('ultra-low-end')) return `device tier seen by the windows: ${tiers.join(', ') || 'none'}`
   return null
 }
+
+/** A shorter miss does not fail the job, so the figure must still show it: 0 alone reads as every word kept. */
+export const wordsFigure = ({ wordsLost, longestMissedRun, wer }) =>
+  `${wordsLost} (longest miss: ${longestMissedRun} words, word error rate ${wer})`
 
 export function summaryMarkdown({ faults, metrics, notes = [] }) {
   const cell = (value) =>
@@ -302,7 +306,7 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
     facts.wordsLost = score.wordsLost
     details.score = score
     details.savedText = facts.savedText
-    metrics.W3 = facts.savedText?.trim() ? { value: score.wordsLost } : { notMeasured: 'no text was saved' }
+    metrics.W3 = facts.savedText?.trim() ? { value: wordsFigure(score) } : { notMeasured: 'no text was saved' }
 
     const audit = existsSync(auditLog) ? readFileSync(auditLog, 'utf8') : ''
     const fatal = audit.split('\n').find((line) => line.includes('"app.crash"') && /"fatal"\s*:\s*true/.test(line))

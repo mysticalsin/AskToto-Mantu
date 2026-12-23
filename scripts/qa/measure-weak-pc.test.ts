@@ -37,6 +37,14 @@ describe('scoring the saved text', () => {
     expect(score.wordsLost).toBe(15)
   })
 
+  it('shows a miss too short to fail the job next to the zero', async () => {
+    const { scoreTranscript } = await load('weak-pc/speech.mjs')
+    const { wordsFigure } = await load('measure-weak-pc.mjs')
+    const score = scoreTranscript(SENTENCE, SENTENCE.split(' ').slice(9).join(' '))
+    expect(score.wordsLost).toBe(0)
+    expect(wordsFigure(score)).toMatch(/^0 \(longest miss: 9 words, word error rate 0\.\d+\)$/)
+  })
+
   it('ignores case, accents and punctuation', async () => {
     const { scoreTranscript } = await load('weak-pc/speech.mjs')
     expect(scoreTranscript('Notre équipe, se réunit.', 'notre equipe se reunit').wer).toBe(0)
