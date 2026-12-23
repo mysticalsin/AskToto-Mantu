@@ -314,13 +314,14 @@ describe('typedScreenUse: which typed questions take the screen along', () => {
 })
 
 describe('a typed question that leaves out what it is about', () => {
-  it.each(["What's the total?", 'Translate to French', 'Who is the author?', 'Summarize the key risks'])(
-    'takes the screen along for %s',
-    (prompt) => expect(typedScreenUse(prompt)).toBe('may')
-  )
+  it.each([
+    "What's the total?",
+    'Translate to French',
+    'Who is the author?',
+    'Summarize the key risks'
+  ])('takes the screen along for %s', (prompt) => expect(typedScreenUse(prompt)).toBe('may'))
   it.each(['Why is the sky blue?', 'What is Kubernetes?'])('leaves the screen out of %s', (prompt) =>
-    expect(typedScreenUse(prompt)).toBe('no')
-  )
+    expect(typedScreenUse(prompt)).toBe('no'))
 })
 
 describe('standsAlone: which questions mean the same whatever was said before', () => {
