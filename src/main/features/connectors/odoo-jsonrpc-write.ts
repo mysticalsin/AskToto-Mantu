@@ -29,7 +29,15 @@ function safe(message: string, key: string): string {
 async function rpcCall(
   url: string,
   fetchImpl: OdooAuthenticateDeps['fetch'],
-  args: { database: string; uid: number; key: string; model: string; method: string; params: unknown[]; kwargs?: Record<string, unknown> }
+  args: {
+    database: string
+    uid: number
+    key: string
+    model: string
+    method: string
+    params: unknown[]
+    kwargs?: Record<string, unknown>
+  }
 ): Promise<{ ok: true; result: unknown } | { ok: false; error: string; toolRefused?: true }> {
   const callArgs: unknown[] = [args.database, args.uid, args.key, args.model, args.method, args.params]
   if (args.kwargs) callArgs.push(args.kwargs)
@@ -106,10 +114,15 @@ export async function writeOdooMeeting(
   if (!rpcUrl || !database || !login || !key) {
     return { ok: false, error: 'Odoo is missing its server URL, database, login, or API key.' }
   }
-  const title = String(rawArgs.title ?? 'Meeting recap').trim().slice(0, 240) || 'Meeting recap'
+  const title =
+    String(rawArgs.title ?? 'Meeting recap')
+      .trim()
+      .slice(0, 240) || 'Meeting recap'
   const date = String(rawArgs.date ?? '').trim()
   const summary = String(rawArgs.summary ?? rawArgs.description ?? '').trim()
-  const bodyText = [title, date ? `Date: ${date}` : '', '', summary].filter((line, i) => i === 2 || Boolean(line)).join('\n')
+  const bodyText = [title, date ? `Date: ${date}` : '', '', summary]
+    .filter((line, i) => i === 2 || Boolean(line))
+    .join('\n')
 
   const pinned = createOdooPinnedFetch(deps.fetch)
   try {
@@ -120,7 +133,11 @@ export async function writeOdooMeeting(
     if (!auth.ok) return { ok: false, error: safe(auth.error.message, key) }
 
     if (toolName === 'odoo_log_meeting_note') {
-      const searchTerm = title.replace(/[%_\\]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80)
+      const searchTerm = title
+        .replace(/[%_\\]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 80)
       if (searchTerm) {
         const found = await rpcCall(rpcUrl.toString(), pinned.fetch, {
           database,

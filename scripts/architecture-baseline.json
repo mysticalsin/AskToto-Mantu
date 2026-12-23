@@ -36,7 +36,7 @@
     "src/main/brain/ontology-engine.ts": 1697,
     "src/main/brain/publish.ts": 957,
     "src/main/brain/store.ts": 1226,
-    "src/main/cli.ts": 1649,
+    "src/main/cli.ts": 1648,
     "src/main/features/dictation/dictation-runtime.ts": 821,
     "src/main/features/dictation/dictation-session.ts": 831,
     "src/main/graphify.ts": 1203,

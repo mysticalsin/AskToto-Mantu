@@ -1,9 +1,31 @@
 /** Which speech engines to try for one decode, the selected one first. */
-import type { BarSpeakToWriteDeps } from './bar-speak-to-write'
 import type { SpeakFeedReply } from './bar-speak-audio'
 
+type Feed = (
+  samples: Float32Array,
+  speaker: string,
+  startedAt?: number,
+  partial?: boolean,
+  language?: string
+) => Promise<SpeakFeedReply>
+
+/** What the choice needs from the controller's dependencies, named here so the two files do not import each other. */
+export interface SpeechEngineDeps {
+  getAsrBackend?: () => string | undefined
+  getLanguage?: () => string | undefined
+  parakeetFeed?: Feed
+  appleSpeechFeed?: (
+    samples: Float32Array,
+    speaker: string,
+    startedAt?: number,
+    partial?: boolean
+  ) => Promise<SpeakFeedReply>
+  whisperSherpaFeed?: Feed
+  cohereSherpaFeed?: Feed
+}
+
 export function speechEngines(
-  deps: BarSpeakToWriteDeps,
+  deps: SpeechEngineDeps,
   samples: Float32Array,
   startedAt: number,
   partial: boolean
