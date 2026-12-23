@@ -75,6 +75,13 @@ export function pickReadTool(tools: readonly string[]): string | null {
   return null
 }
 
+/** The tool an action proposal names: one that records something. A read or a removal is never proposed. */
+export function pickActionTool(tools: readonly string[]): string | null {
+  const records = /note|recap|meeting|log|comment|push|create/i
+  const never = /search|get|list|read|fetch|delete|remove/i
+  return tools.find((tool) => records.test(tool) && !never.test(tool)) ?? null
+}
+
 export function customConnectionId(hex: string): string | null {
   const id = `c-${hex.trim().toLowerCase()}`
   return /^c-[a-f0-9]{16}$/.test(id) ? id : null

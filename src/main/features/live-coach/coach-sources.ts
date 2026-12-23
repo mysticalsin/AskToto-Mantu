@@ -23,7 +23,7 @@ import {
   type CoachSourceTip,
   type CoachSourcesQueryRequest
 } from '@shared/live-coach/sources'
-import { connectionFeedsCoach, isReadOnlyMcpKind, pickReadTool } from '@shared/brain-connectors'
+import { connectionFeedsCoach, pickActionTool, isReadOnlyMcpKind, pickReadTool } from '@shared/brain-connectors'
 import type { McpConnection } from '@shared/mcp-connections'
 import { redactSecrets } from '@shared/redact'
 import {
@@ -308,7 +308,7 @@ export function createCoachSources(deps: CoachSourcesDeps) {
       }
       for (const conn of s.mcpConnections) {
         if (!conn.connected || !(ACTION_CONNECTION_IDS as readonly string[]).includes(conn.id)) continue
-        const pushTool = conn.tools[0]
+        const pushTool = pickActionTool(conn.tools)
         if (!pushTool) continue
         rows.push({
           id: conn.id,
