@@ -78,10 +78,14 @@ export async function refineLiveSavedSpeakersWithPyAnnote(
 
     // One person keeps one name: the offline pass may split a voice in two, and the resolver gives a name once.
     // A name the resolver refuses (reserved, or the person using the app) stays on its line and spreads no further.
+    // A full name whose namesake is invited is not refused: it is still the name that was said.
+    const usable = (name: string): boolean =>
+      !!(
+        matchCandidateToRoster(name, ctx.attendees ?? [], operatorName ?? null) ??
+        matchCandidateToRoster(name, [], operatorName ?? null)
+      )
     for (const [cluster, name] of realigned.preservedBindings) {
-      if (isReservedSpeakerName(name) || !matchCandidateToRoster(name, ctx.attendees ?? [], operatorName ?? null))
-        continue
-      resolved.mapping.set(cluster, name)
+      if (!isReservedSpeakerName(name) && usable(name)) resolved.mapping.set(cluster, name)
     }
 
     let changed = realigned.updatedCount
