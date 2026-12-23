@@ -675,3 +675,30 @@ jobs:
             release/*.blockmap
             release/latest*.yml
             release-appx/*.appx
+      # Weak PC proof: 2 processors, 4 GB, real speech into the microphone. A second, throwaway package of the same
+      # build with a test-only hardware shim, made after the installers are uploaded and never uploaded itself.
+      # Same builder configuration, so the fuses are the shipped ones (checked). About 15 minutes at most.
+      - name: Package the weak-PC proof copy
+        id: weak_pack
+        if: ${{ !cancelled() && steps.dist_win.outcome == 'success' }}
+        timeout-minutes: 6
+        shell: bash
+        run: |
+          # Already uploaded and checked above; the runner disk needs the room.
+          rm -rf release-appx release/win-unpacked
+          node scripts/qa/weak-pc/inject.mjs out/main
+          npx --no-install electron-builder --config electron-builder.win.yml --win dir --x64 --publish never -c.directories.output=release-weakpc
+          node scripts/check-electron-fuses.mjs release-weakpc/win-unpacked
+      - name: Listen on a weak PC
+        if: ${{ !cancelled() && steps.weak_pack.outcome == 'success' }}
+        timeout-minutes: 9
+        shell: bash
+        run: node scripts/qa/measure-weak-pc.mjs release-weakpc/win-unpacked/Metis.exe --out measure-report/weak-pc.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        with:
+          name: metis-windows-weak-pc
+          retention-days: 3
+          if-no-files-found: warn
+          path: measure-report/weak-pc.json

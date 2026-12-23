@@ -46,7 +46,7 @@ export function refuseWrongScreen(measurements, surface, layout) {
   return Object.fromEntries(Object.keys(measurements).map((key) => [key, { notMeasured }]))
 }
 
-const SURFACE_PROBE = `window.toto.getSettings().then((s) => ({
+export const SURFACE_PROBE = `window.toto.getSettings().then((s) => ({
   view: document.querySelector('[data-surface-view]')?.getAttribute('data-surface-view') ?? '',
   ask: !!document.querySelector('[aria-label="Ask Métis anything"]'),
   layout: s.overlayLayout
