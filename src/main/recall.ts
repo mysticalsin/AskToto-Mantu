@@ -489,12 +489,9 @@ async function renameMeetingUnlocked(
   return { ok: true }
 }
 
-// Sane cap on an edited recap so a runaway paste can't bloat the saved file. Kept in lockstep with the
-// UpdateRecapPayloadSchema max in shared/ipc.ts (defense-in-depth: the renderer's textarea already caps too).
-// Normalize an edited recap for storage: CRLF→LF (a textarea on Windows yields \r\n, which would drift the
-// markdown vs. the always-\n files saveMeeting writes), strip a leading BOM, and cap length. Deliberately
-// does NOT collapse newlines or strip headings — unlike a title, the recap IS multi-line markdown with its
-// own "## " sub-headings (Overview / Decisions / Action items …), so that structure must survive editing.
+// The cap stops a runaway paste; the schema in shared/ipc.ts uses the same one. Normalize an edited recap: CRLF to LF
+// (a Windows textarea yields \r\n), strip a leading BOM, cap length. Newlines and "## " sub-headings stay: unlike a
+// title, the recap is multi-line markdown.
 function sanitizeRecap(s: string): string {
   return (s || '')
     .replace(/\r\n/g, '\n')
@@ -564,10 +561,8 @@ async function updateMeetingRecapUnlocked(
   else {
     const startMatch = text.match(/^## Notes & follow-ups[\r\n]+/m)
     if (startMatch) {
-      // Existing section: replace its body only. `head` runs up to and including the heading + the newlines
-      // saveMeeting wrote after it; `tail` is the untouched transcript/retention sibling remainder (or
-      // '' when, defensively, no such section exists). The rebuilt "\n\n" restores the single blank line
-      // before the next section so the markdown — and recallRead's slice — stay well-formed.
+      // Existing section: replace its body only. `tail` is the untouched sibling remainder (or empty); the rebuilt
+      // "\n\n" restores the single blank line before it, so the markdown and recallRead's slice stay well-formed.
       const bodyStart = startMatch.index! + startMatch[0].length
       const afterStart = text.slice(bodyStart)
       const endIdx = recapSectionEndIndex(afterStart, type)
