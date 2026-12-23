@@ -6,7 +6,6 @@
  * handing over the account id that speech used to read out of it.
  */
 import { parseCloudflareAccountId } from './cloud-stt/credentials'
-import type { ManagedPolicyAuthority } from './fresh-lean-speech-defaults'
 
 const REMOVED = 'cloudflare'
 
@@ -18,16 +17,13 @@ export const withoutRemovedProvider = <T extends readonly unknown[] | null>(ids:
  * and no other, so it allows none. The machine file wins over the per-user one.
  */
 export function allowedProvidersFrom(
-  authority: Pick<ManagedPolicyAuthority, 'parseAllowed'>,
-  admin: string | null,
-  user: string | null,
-  locked: () => string[]
+  files: readonly (string | null)[],
+  locked: () => string[],
+  listed: string[] | null
 ): string[] | null {
-  const named = [admin, user].map(providerOf).find((provider) => provider !== undefined)
+  const named = files.map(providerOf).find((provider) => provider !== undefined)
   if (named === REMOVED && locked().includes('provider')) return []
-  return withoutRemovedProvider(
-    (admin ? authority.parseAllowed(admin, 'admin') : null) ?? (user ? authority.parseAllowed(user, 'user') : null)
-  )
+  return withoutRemovedProvider(listed)
 }
 
 function providerOf(raw: string | null): unknown {

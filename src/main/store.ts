@@ -270,13 +270,14 @@ export function getEgressAllowlist(): string[] | null {
   return user ? parseEgressAllowlist(user) : null
 }
 
-/** Raw managed provider allowlist. Machine (admin) policy wins over the per-user managed file, mirroring
- *  validatedManaged() precedence. Read from raw JSON because `allowedProviders` is a policy key, not a
- *  settings-schema key, and an explicit empty array is a deny-all policy. */
+/** Managed provider allowlist, from raw JSON (a policy key, not a setting). Machine policy wins; [] denies all. */
 export const getAllowedProviders = (): string[] | null =>
-  cachedPolicyParse('allowed', (admin, user) =>
-    allowedProvidersFrom(managedPolicyAuthority, admin, user, getLockedKeys)
-  )
+  cachedPolicyParse('allowed', (admin, user) => {
+    const listed =
+      (admin ? managedPolicyAuthority.parseAllowed(admin, 'admin') : null) ??
+      (user ? managedPolicyAuthority.parseAllowed(user, 'user') : null)
+    return allowedProvidersFrom([admin, user], getLockedKeys, listed)
+  })
 
 export function getAdminLocalSpeechPackPolicy(): LocalSpeechPackPolicy | null {
   const admin = adminManagedContent()
@@ -709,8 +710,7 @@ export function getSettings(): Settings {
   // a fresh-install-shaped profile until something happened to touch the file.
   const stored = readUserRaw()
   const raw = stored ?? {}
-  // 'together' and 'fireworks' are gone: a saved one counts as never chosen. Managed values are already
-  // validated above. A saved key file for either stays on disk, unused.
+  // 'together' and 'fireworks' are gone: a saved one counts as never chosen. Its key file stays, unused.
   if (raw.provider === 'together' || raw.provider === 'fireworks') delete raw.provider
   if (raw.cloudSttProvider === 'soniox') raw.cloudSttProvider = 'unconfigured'
   // Migration: model ids the PROVIDER itself retired (see providers.ts RETIRED_MODEL_IDS — currently

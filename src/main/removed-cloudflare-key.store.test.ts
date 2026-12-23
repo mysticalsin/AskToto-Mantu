@@ -64,6 +64,23 @@ describe('the stored Cloudflare AI key', () => {
     expect(notice()).toBeFalsy()
   })
 
+  it('tells a person whose key came from the environment', async () => {
+    vi.stubEnv('METIS_PROXY_KEY', TOKEN)
+    setApiKey('openai', 'sk-acme-000000000000000000000000')
+    await retireCloudflareAiKey()
+    vi.unstubAllEnvs()
+    expect(notice()).toBe(true)
+  })
+
+  it('tells a person whose only connected CLI the organization does not allow', async () => {
+    setApiKey('cloudflare', TOKEN)
+    setSettings({ cliConnected: { 'claude-cli': true } })
+    writeFileSync(join(userData, 'managed-config.json'), JSON.stringify({ allowedProviders: ['openai'] }))
+    reset()
+    await retireCloudflareAiKey()
+    expect(notice()).toBe(true)
+  })
+
   it('is kept where cloud speech reads it', async () => {
     setApiKey('cloudflare', TOKEN)
     setSettings({ cloudSttProvider: 'cloudflare-nova3' })
