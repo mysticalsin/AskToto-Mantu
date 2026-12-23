@@ -90,11 +90,7 @@ export function orbAspectRatio(width = BAR_PILL_WIDTH_PX, height = BAR_PILL_HEIG
   return height === 0 ? 0 : width / height
 }
 
-export function resolveOrbMood(input: {
-  connecting?: boolean
-  factcheck?: boolean
-  thinking?: boolean
-}): OrbMood {
+export function resolveOrbMood(input: { connecting?: boolean; factcheck?: boolean; thinking?: boolean }): OrbMood {
   if (input.connecting) return 'connecting'
   if (input.factcheck) return 'factcheck'
   if (input.thinking) return 'thinking'
