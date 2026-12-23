@@ -27,10 +27,7 @@ function bundleFiles(dir, inside = basename(dir) === BUNDLE_DIR) {
 
 /** @param {{ root?: string, outputDir?: string }} [options] @returns {{ ok: boolean, message: string }} */
 export function checkNoCloudflareKey({ root = REPO_ROOT, outputDir } = {}) {
-  const found = [
-    ...bundleFiles(join(root, 'build', BUNDLE_DIR)),
-    ...(outputDir ? bundleFiles(resolve(outputDir)) : [])
-  ]
+  const found = [...bundleFiles(join(root, 'build', BUNDLE_DIR)), ...(outputDir ? bundleFiles(resolve(outputDir)) : [])]
   return found.length
     ? {
         ok: false,
