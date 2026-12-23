@@ -78,7 +78,8 @@ import {
 import { applyCorrections, readAliasMap, replayCorrections, readCorrectionsJournalSafe } from './corrections'
 import { mergeExtraction } from './merge-extraction'
 import { enrichAgendaWithMeetingExtraction } from './agenda-memory'
-import { holdingOkfRuns, stopOkfRuns } from './okf-mirror'
+import { brainDir } from './brain-root'
+import { holdingOkfRuns, purgeOkfMirror } from './okf-mirror'
 import { applyHumanMarks } from './human-marks-apply'
 import { lintBrain } from './lint'
 import {
@@ -1935,7 +1936,7 @@ export async function startRebuild(
   if (rebuildStarting || rebuildWorkBusy()) return { queued: 0, error: REBUILD_BUSY_ERROR }
   rebuildStarting = true
   try {
-    return await performStartRebuild(s, options)
+    return await holdingOkfRuns(performStartRebuild)(s, options)
   } finally {
     rebuildStarting = false
     pendingSourceRefreshTrigger = 'automatic'
@@ -1974,14 +1975,13 @@ async function performStartRebuild(
     mainLog.warn(`[brain] could not preserve quarantined files before rebuild: ${String(error)}`)
     return { queued: 0, error: 'Could not keep the damaged correction files safe, so nothing was rebuilt. Try again.' }
   }
-  // MQA-046: an index.json write can still be mid tmp+rename right now — maybeFinishDrain fires a
-  // DETACHED one and calls maybeStartSourceRefresh on the very next statement, so purgeBrain's rmSync
-  // lands inside that write's window. Either the stray tmp file survives the wipe and fails purgeBrain's
+  // MQA-046: an index.json write can still be mid tmp+rename right now: maybeFinishDrain fires a DETACHED one
+  // and calls maybeStartSourceRefresh on the very next statement, so purgeBrain's rmSync lands inside its window. Either the stray tmp file survives the wipe and fails purgeBrain's
   // own "nothing but the preserved journal remains" check (a rebuild that refuses for no visible reason),
   // or the rename completes into the directory purgeBrain re-creates for the journal and resurrects the
   // PRE-purge ledger: the re-extraction scan then sees every meeting as already indexed, queues nothing,
-  // and a wiped brain reports itself fully indexed. Settling the lane makes the purge the last writer.
-  await Promise.all([whenIndexWritesSettle(), stopOkfRuns()])
+  // and a wiped brain reports itself fully indexed. Settle it, and remove our pages: the purge keeps their folder.
+  await Promise.all([whenIndexWritesSettle(), purgeOkfMirror(brainDir(s)).catch(() => null)])
   // The awaits above can outlast the first gate: the index may have become unavailable meanwhile.
   const unavailableNow = await rebuildUnavailableError(s, rebuildGuard)
   if (unavailableNow) return { queued: 0, error: unavailableNow }

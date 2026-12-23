@@ -39,6 +39,8 @@ export interface CopiesOutcome {
   deleted: number
   /** Copies this device cannot read, left untouched. */
   unverifiable: number
+  /** Second-Brain files left to the person (their own, linked, unknown cloud-only). Never blocks. */
+  untouched: number
   /** The v1 backup directory was removed. */
   backupDeleted: boolean
 }
@@ -195,7 +197,7 @@ export async function scrubCopies(
   needles: string[],
   extractionFile: string
 ): Promise<CopiesOutcome> {
-  const out: CopiesOutcome = { scrubbed: 0, deleted: 0, unverifiable: 0, backupDeleted: false }
+  const out: CopiesOutcome = { scrubbed: 0, deleted: 0, unverifiable: 0, untouched: 0, backupDeleted: false }
   for (const path of await listCopies(s)) {
     try {
       await scrubOne(s, path, scope, needles, out)
@@ -213,6 +215,7 @@ export async function scrubCopies(
     const mirror = await purgeOkfMirror(brainDir(s))
     out.deleted += mirror.deleted
     out.unverifiable += mirror.unverifiable
+    out.untouched += mirror.untouched
   } catch {
     out.unverifiable += 1
   }

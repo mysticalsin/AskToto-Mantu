@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BrainRead } from '@shared/brain'
@@ -119,7 +119,15 @@ function makeSampleBrain(): BrainRead {
         topics: ['Kubernetes', 'Security'],
         signals: [{ kind: 'positive', statement: 'Agreed on Q1 kickoff timeline', quote: '', confidence: 'EXTRACTED' }],
         missed_signals: [],
-        commitments: [{ text: 'Send security checklist', by: 'Alice Martin', due_hint: 'Friday', quote: '', confidence: 'EXTRACTED' }],
+        commitments: [
+          {
+            text: 'Send security checklist',
+            by: 'Alice Martin',
+            due_hint: 'Friday',
+            quote: '',
+            confidence: 'EXTRACTED'
+          }
+        ],
         numeric_facts: [],
         feedback: []
       },
@@ -183,6 +191,9 @@ describe('OKF Daily Self-Cleaning Rust Organizer', () => {
       expect(existsSync(humanNote)).toBe(true)
       expect(existsSync(join(brainDir, 'Second-Brain', 'index.md'))).toBe(true)
       expect(existsSync(join(brainDir, 'Second-Brain', 'meetings', 'acme-kickoff.md'))).toBe(true)
+      expect(readFileSync(join(brainDir, 'Second-Brain', 'meetings', 'acme-kickoff.md'), 'utf8')).toContain(
+        '## Connected Meetings\n\n- [Acme Architecture Review](./acme-architecture-review.md)'
+      )
 
       // Same calendar day later -> skipped automatically (once per calendar day when device is open)
       const sameDayLater = new Date('2026-11-30T17:45:00').getTime()

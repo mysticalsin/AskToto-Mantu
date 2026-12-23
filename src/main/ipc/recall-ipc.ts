@@ -38,7 +38,7 @@ import { pendingRetractions, retractMeeting } from '../brain/retract-meeting'
 import { reingestAfterUnflag } from '../brain/call-type-wiring'
 import { liveCallTypePort } from '../brain/call-type-port'
 import { purgeBrain } from '../brain/store'
-import { holdingOkfRuns } from '../brain/okf-mirror'
+import { eraseHoldingOkfRuns, OKF_DIR_NAME } from '../brain/okf-mirror'
 import { safeMeetingBasename } from '../meeting-path'
 import { resolveMeetingsFolder, appendDebrief } from '../transcripts'
 import { exportFailureMessage, readSavedMeeting } from '../history-actions'
@@ -85,8 +85,8 @@ async function acknowledgeEdit(s: Settings, file: string): Promise<void> {
   }
 }
 
-const LEFT_BEHIND_DETAIL =
-  'A file is locked, stored only in the cloud, linked elsewhere or edited by hand. Check the Second-Brain folder in your meetings folder; Métis tries again later.'
+const leftBehindDetail = (s: Settings): string =>
+  `Some copies could not be removed, usually because a file is locked. Métis tries again the next time it starts. The plain-text copies are in ${join(brainDir(s), OKF_DIR_NAME)}.`
 
 /** True while the retraction of `file` is still recorded as unfinished. */
 function retractionUnfinished(s: Parameters<typeof pendingRetractions>[0], file: string): boolean {
@@ -208,7 +208,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
           type: 'warning' as const,
           title: 'Delete meeting',
           message: 'The meeting was deleted, but some Mantu Intelligence copies of it remain.',
-          detail: LEFT_BEHIND_DETAIL,
+          detail: leftBehindDetail(getSettings()),
           buttons: ['OK']
         })
       }
@@ -323,7 +323,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
         }
       }
       if (unfinished) {
-        return { ok: false, error: `Flag saved, but some copies remain. ${LEFT_BEHIND_DETAIL}`, flagSaved: true }
+        return { ok: false, error: `Flag saved, but some copies remain. ${leftBehindDetail(s)}`, flagSaved: true }
       }
     }
     return result
@@ -471,7 +471,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
         purgeGraphArtifacts() // legacy userData/graph artifacts + the runner's graphify-out/ manifest
         const settings = getSettings()
         // A running organizer is stopped and waited for first, so it cannot write anything back.
-        const brainPurge = await holdingOkfRuns(async () => purgeBrain(settings, { mode: 'erase' }))() // the `.brain/` knowledge store (entities, quotes, graph)
+        const brainPurge = await eraseHoldingOkfRuns(() => purgeBrain(settings, { mode: 'erase' })) // the `.brain/` knowledge store (entities, quotes, graph)
         // The wiki mirror is that same derived knowledge in CLEARTEXT (publish.ts writes it with
         // `encrypt: false` by design), so an erasure that skipped it would leave a readable copy of every
         // meeting, person and open commitment behind — and, with the brain gone, one nothing can ever prune.
