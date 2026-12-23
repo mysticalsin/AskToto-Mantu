@@ -47,7 +47,7 @@ import type { RendererView } from '@shared/renderer-view'
 import { useListen, playListenChime } from './lib/listen'
 import type { CloudSpeechConsentAcknowledgement, StartMeeting } from './lib/cloud-speech-listen'
 import { useCloudSpeechConsent } from './lib/cloud-speech-consent'
-import { freshMeetingPauseClock, savedLengthMs, setMeetingPaused } from './lib/meeting-clock'
+import { freshMeetingPauseClock, savedLengthMs, setMeetingPaused, stoppedLengthMs } from './lib/meeting-clock'
 import { listenOperatorGateNotice, resolveListenEngine } from './lib/listen-startup-policy'
 import { runListenToggle, useStartWatchdog } from './lib/listen-toggle'
 import { listenGate, noticeIfBlocked } from './lib/action-outcome'
@@ -2165,7 +2165,7 @@ export function App(): JSX.Element {
         maxSaveAttempts={MAX_SAVE_RETRIES}
         saveGaveUp={pm ? false : saveGaveUp}
         startedAt={pm ? pm.startedAt : meetingStartRef.current}
-        durationMs={pm?.durationMs}
+        durationMs={pm ? pm.durationMs : stoppedLengthMs(meetingPauseRef.current, meetingStartRef.current)}
         showTranscript={settings?.showFullTranscriptInReview ?? false}
         meetingMeta={pm ? { title: pm.title, date: pm.date } : undefined}
         recovered={pm?.recovered === true}

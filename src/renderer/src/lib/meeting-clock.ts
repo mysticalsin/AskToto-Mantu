@@ -34,3 +34,8 @@ export function savedLengthMs(
   const paused = clock.pausedMs + (clock.pausedAt ? Math.max(0, end - clock.pausedAt) : 0)
   return Math.max(0, end - startedAt - paused)
 }
+
+/** The length Review shows between Stop and reopening the meeting from disk; undefined before a Stop. */
+export function stoppedLengthMs(clock: MeetingPauseClock, startedAt: number): number | undefined {
+  return clock.endedAt && startedAt ? savedLengthMs(clock, startedAt, [], clock.endedAt) : undefined
+}
