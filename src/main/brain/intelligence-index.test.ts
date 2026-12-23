@@ -31,6 +31,7 @@ import {
   type IntelligenceIndexResult,
   type IntelligenceIndexCompletion
 } from './intelligence-index'
+import { configureMeetingQuiet, resetMeetingQuietForTests } from '../infra/scheduler/meeting-quiet'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 
@@ -296,6 +297,29 @@ describe('click with meetings and an empty brain queues work', () => {
 })
 
 describe('runIntelligenceIndex coalesce and catch-up', () => {
+  it('an automatic pass starts after the meeting, not during it', async () => {
+    let listening = true
+    const polls: Array<() => void> = []
+    configureMeetingQuiet({
+      listening: () => listening,
+      strong: false,
+      schedule: (run) => {
+        polls.push(run)
+      }
+    })
+    const work = vi.fn(async () => completedRun({ ran: true, queued: 0 }))
+    setIntelligenceIndexWork(work)
+    const s = { ...DEFAULT_SETTINGS, meetingsFolder: join(userData, 'meetings'), encryptTranscripts: false }
+    const run = runIntelligenceIndex('schedule', s)
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(work).not.toHaveBeenCalled()
+    listening = false
+    for (const poll of polls.splice(0)) poll()
+    await run
+    expect(work).toHaveBeenCalledTimes(1)
+    resetMeetingQuietForTests()
+  })
+
   it('coalesces a second pass while one is running', async () => {
     const folder = mkdtempSync(join(tmpdir(), 'intel-idx-'))
     const s = { ...DEFAULT_SETTINGS, meetingsFolder: folder, encryptTranscripts: false }

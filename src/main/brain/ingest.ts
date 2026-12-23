@@ -17,13 +17,12 @@ import { getState as localRuntimeState, activeStreams as localActiveStreams } fr
 import { parse, readMeetingFields } from '../features/meetings/meeting-document'
 import { isLocalPreemption, whenLocalBackgroundReady } from '../llm/local'
 import {
-  EXTRACTION_REMINDER,
   ExtractionDoesNotFitError,
   LOCAL_EXTRACTION_OUTPUT_TOKENS,
-  MIN_LOCAL_WINDOW_CHARS,
-  isContextOverflow
+  MIN_LOCAL_WINDOW_CHARS
 } from './local-extraction-fit'
-import { ableToRead, CUT_REPLY, readMeeting, replyWasCut } from './long-read'
+import { cheapReadCandidate, readExtraction } from './cheapest-first'
+import { ableToRead, CUT_REPLY, replyWasCut } from './long-read'
 import {
   scanMeetingSources,
   sourceVersions,
@@ -58,6 +57,7 @@ import {
   onMaintenanceMayBegin,
   reportDeferred
 } from '../infra/scheduler/maintenance'
+import { holdJobForMeeting, takeUnattendedStep, whenUnattendedMayRun } from '../infra/scheduler/meeting-quiet'
 import {
   slugify,
   commitmentKey,
@@ -100,10 +100,7 @@ import { resumeRemovals } from './published-removal'
 import { refuseIfDemoTagged } from '@shared/demo-guard'
 import { pickIntelligencePassCandidates, type IntelligencePassCandidate } from './intelligence-pass-route'
 import {
-  buildExtractionSystem,
-  combineWindowExtractions,
   extractionWindowSize as resolveExtractionWindowSize,
-  parseExtractionPayload,
   prepareMeetingWindows,
   recruitingRulesFor,
   verifyExtraction
@@ -383,53 +380,29 @@ async function extractMeeting(
   // Same redaction discipline as the live ask path (askStart): the saved transcript keeps the verbatim original on
   // disk; only the copy sent for extraction is stripped of high-confidence secrets, when redaction is enabled.
   const rules = recruitingRulesFor(transcriptMd) // extra instructions for a recruiting call only
-  const fit = resolveExtractionWindowSize(pickProviderCandidates(s, route)[0], rules.length)
+  const first = pickProviderCandidates(s, route)[0]
+  const fit = resolveExtractionWindowSize(first, rules.length)
   if (fit.local && fit.size < MIN_LOCAL_WINDOW_CHARS) throw new ExtractionDoesNotFitError()
 
-  const runWindow = async (window: string): Promise<MeetingExtraction> => {
-    const user = `Meeting transcript (file: ${basename(sourceFile)}):\n\n"""\n${window}\n"""`
-    // Set by attempt() the moment runCompletion returns text, independent of whether that text then
-    // parses — so a parse failure's reinforcement retry (below) can pin itself to the SAME provider that
-    // produced the bad output. Stays undefined only when runCompletion itself never got any text back
-    // (every eligible candidate failed on transport), in which case the retry falls through to a fresh
-    // failover walk instead — same as a first attempt.
-    let servedBy: ProviderId | undefined
-    const attempt = async (extra: string, pin?: ProviderId): Promise<MeetingExtraction> => {
-      const { text, provider } = await runCompletion(
-        s,
-        buildExtractionSystem(extra + rules),
-        user,
-        `brain-${Date.now()}`,
-        pin,
-        route
-      )
-      servedBy = provider
-      return parseExtractionPayload(text)
-    }
-    try {
-      return await attempt('')
-    } catch (e) {
-      // A request the model's context cannot hold fails identically with a reminder appended.
-      if (isContextOverflow(e)) throw e
-      // One reinforcement retry — malformed JSON is the dominant failure mode, not content. Cross-
-      // provider failover for TRANSPORT failures already happened inside runCompletion; this retry is
-      // deliberately same-provider (servedBy) so a parse-failure reminder never turns into an accidental
-      // provider switch — that's the failover walk's job, not this one's.
-      mainLog.warn('[brain] first extraction attempt failed, retrying once:', e instanceof Error ? e.message : e)
-      return attempt(EXTRACTION_REMINDER, servedBy)
-    }
-  }
-
   const prepare = (size: number): string[] => prepareMeetingWindows(s.redactSensitive, transcriptMd, size)
-  const { windows, results } = await readMeeting(fit, transcriptMd.length, prepare, runWindow)
-
-  const combined = combineWindowExtractions(results)
-  // For a single window this is `windows[0]` unchanged (Array.prototype.join on a 1-element array
-  // returns that element verbatim, no separator inserted) — the exact text the (sole) completion call
-  // saw, preserving byte-identical single-window verification behavior.
-  const preparedText = windows.join('\n')
+  // A company policy pins a model for API providers only (see pickProviderCandidates).
+  const managed =
+    first && PROVIDERS[first.provider].kind !== 'cli' ? resolveManagedModel(s, 'recap', first.provider, '') : ''
+  const cheap = cheapReadCandidate(s, first, managed)
+  const {
+    windows,
+    preparedText,
+    extraction: verified
+  } = await readExtraction({
+    fit,
+    transcriptMd,
+    sourceFile,
+    rules,
+    prepare,
+    cheap: cheap && ((system, user) => runCompletionYielding(s, cheap, system, user, `brain-${Date.now()}`)),
+    complete: (system, user, pin) => runCompletion(s, system, user, `brain-${Date.now()}`, pin, route)
+  })
   const complete = (sys: string, user: string, id: string) => runCompletion(s, sys, user, id, undefined, route)
-  const verified = verifyExtraction(combined, preparedText)
   const extraction = await runGatedOpportunityPass(s, { local: fit.local, complete }, verified, transcriptMd, windows)
   return { extraction, preparedText }
 }
@@ -1430,6 +1403,7 @@ function pump(): void {
     let s: Settings | null = null
     const deferral = maintenanceDeferral()
     const idx = queue.findIndex((j) => {
+      if (holdJobForMeeting(j, pump)) return false
       if (j.origin !== 'backfill' || j.strategy === 'reconcile') return true
       s ??= getSettings()
       return (
@@ -1439,10 +1413,8 @@ function pump(): void {
       )
     })
     if (idx === -1) {
-      // Every queued backfill job is blocked. Two different reasons land here and they need different
-      // handling: no configured provider is something only the user can fix (say so, once per stall),
-      // while MQA-048's yield to a live local stream clears itself within one meeting — logging that
-      // would be noise, and claiming "no configured AI provider" for it would be wrong.
+      // Every queued backfill job is blocked. No configured provider is the user's to fix (say so once per
+      // stall); a meeting or MQA-048's local stream clears by itself, so neither is logged as that.
       if (
         queue.length > 0 &&
         !loggedNoProviderStall &&
@@ -1455,19 +1427,19 @@ function pump(): void {
       }
       break
     }
-    // MQA-048: the sidecar cannot run two extractions at once, so starting a second only steals the live
-    // meeting's slot. Checked after the search, not in the while condition, so the single-job path never
-    // pays for a Settings read it cannot act on.
+    // MQA-048: the sidecar cannot run two extractions at once, so a second only steals the live meeting's
+    // slot. Checked after the search so the single-job path never pays for a Settings read.
     if (extracting.size > 0 && extractConcurrency(s ?? getSettings()) <= extracting.size) break
     loggedNoProviderStall = false
     const [job] = queue.splice(idx, 1)
+    if (job.origin === 'backfill' && job.trigger === 'automatic') takeUnattendedStep('job')
     const endMaintenance = isUnattendedModelWork(job) ? beginMaintenance() : undefined
     extracting.add(job)
     inFlightJobs.add(job)
     void runExtractionStage(job).then((result) => {
       extracting.delete(job)
       endMaintenance?.()
-      pump() // a slot just freed — start the next eligible extraction now, without waiting on this job's ingest
+      pump() // a slot just freed: start the next eligible extraction without waiting on this job's ingest
       void withEntityLock(() => runJobInPartition(result.job, () => finishJob(result)))
         .then(async (settled) => {
           if (ingestSettledHook && settled && isJobAdmissionOpen(job)) {
@@ -1476,12 +1448,8 @@ function pump(): void {
             })
           }
         })
-        // Defensive: finishJob catches its own extraction/ingest errors internally and should never
-        // reject, but if it somehow did, letting the rejection propagate unhandled would permanently wedge
-        // the lane — every later caller's `.then()` chained onto a rejected promise skips straight to
-        // re-rejecting, so no further job would ever ingest. Swallowing it here (like indexLock does
-        // above) keeps the lane alive for the next job — withEntityLock itself also guards against this,
-        // this is belt-and-suspenders.
+        // Defensive: finishJob catches its own errors. Were it to reject anyway, an unhandled rejection
+        // would wedge the lane for every later job, so it is swallowed here (withEntityLock guards too).
         .catch((e) => mainLog.error('[brain] unexpected error finishing a brain ingest job:', e))
         .finally(() => {
           inFlightJobs.delete(job)
@@ -2043,6 +2011,7 @@ function maybeStartSourceRefresh(): void {
  * clear backfillRequested) BEFORE a crash interrupts the replay, so backfillRequested alone would miss it.
  */
 export async function resumeBackfillIfPending(): Promise<void> {
+  await whenUnattendedMayRun('resume')
   if (!currentPartitionId()) return
   try {
     const s = getSettings()
@@ -2661,7 +2630,7 @@ export async function reviveRowsForAi(s: Settings): Promise<number> {
  * content away.
  */
 export async function reconcileMeetingsInBackground(): Promise<void> {
-  if (!currentPartitionId()) return
+  if (!currentPartitionId() || !takeUnattendedStep('reconcile')) return
   try {
     const s = getSettings()
     if (await indexUnavailableAsync(s)) {

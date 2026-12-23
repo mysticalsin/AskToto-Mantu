@@ -29,6 +29,12 @@ export function listeningAsrThreads(cpuCount: number, ramGB: number): number {
   return byCpu
 }
 
+/**
+ * Lowest tier only: how much of the others' speech is kept to name voices after Stop. 38 MB of Int16 in memory,
+ * and short enough that the pass with its gaps stays under the diarizer's 30 minute limit.
+ */
+export const AFTER_STOP_SPOOL_MINUTES = 20
+
 /** True on entry-level 2-core or <= 4 GB RAM laptops (including Windows 10/11 thin clients & budget laptops). */
 export function isUltraLowSpec(cpuCount: number, ramGB: number): boolean {
   const cores = Number.isFinite(cpuCount) && cpuCount > 0 ? Math.floor(cpuCount) : 4

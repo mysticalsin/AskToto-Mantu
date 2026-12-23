@@ -35,6 +35,7 @@ import {
   resetUpdateLifecycleForTests,
   startUpdateDownload
 } from './updater'
+import { configureMeetingQuiet, resetMeetingQuietForTests } from './infra/scheduler/meeting-quiet'
 
 class FakeAutoUpdater extends EventEmitter {
   logger: unknown = null
@@ -131,6 +132,32 @@ describe('G86 — update lifecycle', () => {
     expect(fake.autoInstallOnAppQuit).toBe(true)
     expect(getUpdateState()).toEqual({ phase: 'ready', version: '99.0.0' })
     expect(send).toHaveBeenCalledWith(IPC.updateDownloaded, { version: '99.0.0', notes: undefined })
+  })
+
+  it('during a meeting neither the feed check nor the installer hashing runs; both run after it', async () => {
+    let listening = true
+    const polls: Array<() => void> = []
+    configureMeetingQuiet({
+      listening: () => listening,
+      strong: false,
+      schedule: (run) => {
+        polls.push(run)
+      }
+    })
+    initAutoUpdate(() => win, deps())
+    await flushAsync()
+    expect(fake.checkForUpdates).not.toHaveBeenCalled()
+    offer()
+    await download()
+    expect(getUpdateState().phase).not.toBe('ready')
+    expect(fake.autoInstallOnAppQuit).toBe(false)
+    listening = false
+    for (const run of polls.splice(0)) run()
+    await flushAsync()
+    await flushAsync()
+    expect(getUpdateState().phase).toBe('ready')
+    expect(fake.checkForUpdates).toHaveBeenCalled()
+    resetMeetingQuietForTests()
   })
 
   it('a background offer during a meeting waits, then downloads once the app is idle', () => {

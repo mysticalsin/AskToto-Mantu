@@ -18,6 +18,7 @@ import { deriveOwnDomains } from '../brain/own-domains'
 import { syncGraphFromBrain } from '../graphify'
 import { currentPartitionId } from '../memory-partition/memory-access'
 import type { RunObservability } from '../infra/observability/run-observability'
+import { whenUnattendedMayRun } from '../infra/scheduler/meeting-quiet'
 
 export function createBootStepRunner(deps: {
   getObservability: () => RunObservability | null
@@ -73,6 +74,7 @@ export function createBrainBootSync(deps: BrainBootSyncDeps) {
   }
 
   const syncDeterministicBrainAndGraphOnBoot = async (): Promise<void> => {
+    await whenUnattendedMayRun('brain-sync')
     if (!currentPartitionId()) return
     const s = getSettings()
     const { indexed } = await syncDeterministicMeetingsIfNoProvider(s, { ownDomains: currentOwnDomains() })

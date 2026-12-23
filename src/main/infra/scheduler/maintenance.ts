@@ -5,8 +5,8 @@
  * strategy), an automatic Intelligence recap, and the boot-time local warm. Once started, such work
  * starts only after the boot quiet period, after the prior exit has been read and any unclean exit has
  * seen deliberate input, while no other maintenance holder runs, and while no interactive local-model
- * stream is active. Live jobs, user-triggered jobs and interactive asks never consult the gate. Before
- * startMaintenanceGate, the gate admits everything and counts nothing.
+ * stream is active and no meeting is listening (meeting-quiet.ts). Live jobs, user-triggered jobs and interactive
+ * asks never consult the gate. Before startMaintenanceGate, the gate admits everything and counts nothing.
  */
 import type { PriorShutdown } from '../../boot-sentinel'
 import { auditLog } from '../../logger'
@@ -17,6 +17,7 @@ import {
   type DeferredReason,
   type MaintenanceDeferral
 } from './policy'
+import { configureMeetingQuiet, takeUnattendedStep, unattendedHeld } from './meeting-quiet'
 
 export type SchedulerJobKind = 'backfill' | 'ingest' | 'intelligence-index' | 'model-work'
 
@@ -30,7 +31,9 @@ type Waiter = {
 }
 
 const processUptimeMs = () => process.uptime() * 1000
-const DEFAULT_SCHEDULE: Scheduler = (run, ms) => { setTimeout(run, ms).unref() }
+const DEFAULT_SCHEDULE: Scheduler = (run, ms) => {
+  setTimeout(run, ms).unref()
+}
 
 let started = false
 let uptimeMs: () => number = processUptimeMs
@@ -58,13 +61,15 @@ function windowDeferral(): MaintenanceDeferral | null {
 
 export function startMaintenanceGate(opts: {
   interactiveActive: () => boolean
+  meetingListening?: () => boolean
   uptimeMs?: () => number
   schedule?: Scheduler
 }): void {
   started = true
   uptimeMs = opts.uptimeMs ?? processUptimeMs
   schedule = opts.schedule ?? DEFAULT_SCHEDULE
-  interactiveActive = opts.interactiveActive
+  if (opts.meetingListening) configureMeetingQuiet({ listening: opts.meetingListening })
+  interactiveActive = () => opts.interactiveActive() || unattendedHeld('model')
   schedule(wake, Math.max(0, BOOT_QUIET_PERIOD_MS - uptimeMs()))
   wake()
 }
@@ -96,6 +101,7 @@ export function beginMaintenance(): () => void {
   const reason = maintenanceDeferral()
   if (reason) throw new Error(`maintenance is deferred (${reason})`)
   holding = true
+  takeUnattendedStep('model')
   let released = false
   return () => {
     if (released) return
@@ -170,9 +176,7 @@ function wake(): void {
   while (waiters.length > 0 && maintenanceDeferral() === null) {
     const waiter = waiters.shift()!
     const release = beginMaintenance()
-    void waiter.run()
-      .then(waiter.resolve, waiter.reject)
-      .finally(release)
+    void waiter.run().then(waiter.resolve, waiter.reject).finally(release)
   }
   if (waiters.length > 0 && maintenanceDeferral() === 'interactive_active' && !interactiveRecheckArmed) {
     interactiveRecheckArmed = true
@@ -181,8 +185,9 @@ function wake(): void {
       wake()
     }, INTERACTIVE_RECHECK_MS)
   }
-  if (maintenanceDeferral() === null) queueMicrotask(() => {
-    if (maintenanceDeferral() !== null) return
-    for (const listener of listeners) listener()
-  })
+  if (maintenanceDeferral() === null)
+    queueMicrotask(() => {
+      if (maintenanceDeferral() !== null) return
+      for (const listener of listeners) listener()
+    })
 }
