@@ -67,4 +67,33 @@ describe('triggerPostInstallModelProvisioning', () => {
     expect(ensureSpeakerEmbedding).toHaveBeenCalledTimes(1)
     expect(ensureSpeakerSegmentation).toHaveBeenCalledTimes(1)
   })
+
+  it('checks the speed only after the selected model has finished installing', async () => {
+    let finishInstall: () => void = () => undefined
+    const checkSpeed = vi.fn(async () => undefined)
+    triggerPostInstallModelProvisioning({
+      getSettings: () => ({
+        asrEngine: 'whisper',
+        localLlm: {
+          enabled: false,
+          modelId: 'superwhisper-s1-mini',
+          useFor: { suggest: true, summary: true, vision: false },
+          fallback: true
+        }
+      }),
+      getAllowedProviders: () => null,
+      installWhisper: () => new Promise<void>((resolve) => (finishInstall = resolve)),
+      installCohere: vi.fn(async () => null),
+      ensureLocalModel: vi.fn(async () => true),
+      ensureSpeakerEmbedding: vi.fn(async () => ({ ok: true })),
+      ensureSpeakerSegmentation: vi.fn(async () => ({ ok: true })),
+      checkSpeed
+    })
+
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(checkSpeed).not.toHaveBeenCalled()
+    finishInstall()
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(checkSpeed).toHaveBeenCalledTimes(1)
+  })
 })
