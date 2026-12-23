@@ -41,7 +41,7 @@ import {
   nextReadCadence,
   type ReaderGateSnapshot
 } from './features/screen-ocr/read-cadence'
-import { backoffHoldMs, idleWaitMs } from './features/screen-ocr/idle-backoff'
+import { backoffHoldMs, createBusyFloor, idleWaitMs } from './features/screen-ocr/idle-backoff'
 import { formatScreenText, type ScreenReading } from './features/screen-ocr/screen-layout'
 import { noteScreenScores, screenSpeakerGate } from './features/speaker-from-screen'
 import {
@@ -286,6 +286,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       ? { cpuPausePercent: hwBudget.ocrCpuPausePercent, idleIntervalMs: hwBudget.ocrIdleIntervalMs }
       : null
 
+  const mayLook = createBusyFloor(now)
   const ocrAvailable = (): boolean => !!(deps.readScreen || deps.extractScreenText)
   const captureAllowed = (): boolean => !deps.screenCaptureGranted || deps.screenCaptureGranted()
   const eligible = (): boolean =>
@@ -479,7 +480,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
       screenChanging: lastChangeAt > 0 && now() - lastChangeAt < CHANGING_HOLD_MS,
       ...(adaptiveOcrOverrides ?? {})
     })
-    if (decision.paused) {
+    if (!mayLook(decision)) {
       held = true
       return
     }
@@ -762,8 +763,7 @@ export function createScreenPreprocess(deps: ScreenPreprocessDeps): ScreenPrepro
     if (pass === 'unchanged') {
       unchangedPasses += 1
       const hold = staticScreenHoldMs(unchangedPasses)
-      const base = adaptiveOcrOverrides?.idleIntervalMs ?? Infinity
-      holdUntil = now() + backoffHoldMs(hold, base, unchangedPasses, CONTEXT_TTL_MS)
+      holdUntil = now() + backoffHoldMs(hold, adaptiveOcrOverrides?.idleIntervalMs ?? Infinity, CONTEXT_TTL_MS)
     } else if (pass === 'updated') {
       unchangedPasses = 0
       holdUntil = now() + REFRESH_INTERVAL_MS

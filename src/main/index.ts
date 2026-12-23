@@ -4717,7 +4717,7 @@ const screenPreprocess: ScreenPreprocess = createScreenPreprocess({
     startForegroundWatcher(onChange, {
       onError: (message) => mainLog.warn(`[screen-preprocess] watcher: ${message}`)
     }),
-  ...ocrCapture.preprocessDeps(() => isMeetingListening() && !cloudSttIpcOwner), // on-device OCR; no local meeting
+  ...ocrCapture.preprocessDeps(() => isMeetingListening() && !cloudSttIpcOwner && !speechDesktop?.runtime?.live()),
   extractScreenText: screenOcr.read,
   // macOS: never let this background loop be the thing that asks for Screen Recording at boot.
   // Undefined off darwin: Windows has no queryable screen grant and its capture prompts nothing.
