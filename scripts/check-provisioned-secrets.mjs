@@ -11,10 +11,8 @@
 //   1. operator skill-pack public key  — <resources>/operator/pubkey.json       (src/main/operator-skill-key.ts)
 //   2. license-lease public key        — <resources>/license-lease/pubkey.json  (src/main/license-lease-key.ts)
 //
-// The embedded Cloudflare proxy key is DELIBERATELY out of this gate: it is an opt-in credential with
-// no committed DEV placeholder to fall back to, so a keyless build is already a valid release for it.
-// Its own invariant is enforced post-pack, against the packaged app, by
-// scripts/check-embedded-cloudflare-key.mjs.
+// The build-embedded Operator enrolment blob is not in this gate: it is optional, with no committed DEV
+// placeholder, and scripts/check-embedded-operator-enroll.mjs checks it against the packaged app.
 //
 // Usage:
 //   node scripts/check-provisioned-secrets.mjs --profile <dev|release> [--dry-run]

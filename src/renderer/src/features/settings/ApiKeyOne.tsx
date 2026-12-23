@@ -23,7 +23,7 @@ type Phase =
 
 const ENV_KEY = 'This provider’s key is set in the environment. Remove it there before pasting one here.'
 const CUSTOM_ENDPOINT_PLACEHOLDER = 'https://your-endpoint/v1'
-const NON_API_PROVIDERS = new Set<ProviderId>(['dust', 'claude-cli', 'codex-cli', 'gemini-cli', 'cloudflare', 'local'])
+const NON_API_PROVIDERS = new Set<ProviderId>(['dust', 'claude-cli', 'codex-cli', 'gemini-cli', 'local'])
 
 /** Custom is rejected unless customBaseUrl is already https. Seed the placeholder in that case only. */
 function activationPatch(provider: ProviderId, customBaseUrl: string): Partial<PublicSettings> {
@@ -314,7 +314,7 @@ export function ApiKeyOne({
   confirmRemove: ProviderId | null
   onArmRemove: (id: ProviderId) => void
   onCancelRemove: () => void
-  /** When set, Use asks the parent. Cloudflare login stays on that path. */
+  /** When set, Use asks the parent. */
   onActivate?: (id: ProviderId) => void
 }): JSX.Element {
   const provider = settings.provider

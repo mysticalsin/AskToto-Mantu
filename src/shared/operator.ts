@@ -34,8 +34,6 @@ export function embeddedOperatorUrl(): string {
   return /^https:\/\//i.test(raw) ? raw : ''
 }
 
-export const CF_CONNECT_PATH = '/cloudflare/connect'
-
 /** Owner-approved disclosure (2026-10-21), shown verbatim in onboarding and Settings › Privacy. Reporting has no
  *  user opt-out; IT turns it off with the machine-wide `operatorReporting: false` policy key. */
 export const OPERATOR_REPORTING_DISCLOSURE =
@@ -133,15 +131,6 @@ export function operatorAddressCleared(
   env: Record<string, string | undefined> = nodeEnv()
 ): boolean {
   return !settings?.operatorUrl?.trim() && env.METIS_OPERATOR_URL === ''
-}
-
-/** HTTPS Operator `/cloudflare/connect`. Null when no https base resolves. */
-export function cloudflareConnectHref(
-  settings: { operatorUrl?: string } | null | undefined = {},
-  env: Record<string, string | undefined> = nodeEnv()
-): string | null {
-  const base = resolveOperatorBaseUrl(settings, env)
-  return base ? `${base}${CF_CONNECT_PATH}` : null
 }
 
 /**

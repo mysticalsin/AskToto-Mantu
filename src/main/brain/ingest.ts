@@ -8,7 +8,7 @@ import { getSettings, getApiKey, getAllowedProviders } from '../store'
 import { createStream } from '../llm'
 import { cappedNotice } from '../llm/capped-notice'
 import { operatorAskTransport, operatorFundedProviders } from '../operator-ingest'
-import { CLI_PROVIDER_IDS, resolvePortalCloudflareModel } from '@shared/ask-routing'
+import { CLI_PROVIDER_IDS } from '@shared/ask-routing'
 import { narrowAllowedForCapability, resolveManagedModel } from '../model-policy-client'
 import { localBaseReady } from '../llm/local-routing'
 import { intelligenceNoProviderMessage, intelligenceRequiresLocal } from '@shared/intelligence-pass'
@@ -38,9 +38,11 @@ import {
   type SourceScan
 } from './inputs'
 import { auditLog, mainLog } from '../logger'
-import { okLedgerRecord, recordRetentionSkip, retainExtraction, retentionGate } from './retention-stage'
+import { lateGate, okLedgerRecord, recordRetentionSkip, retainExtraction, retentionGate } from './retention-stage'
 import { runGatedOpportunityPass } from './opportunity-gate'
-import { redactPathsInError } from './ingest-error-redact'
+import { providerBecameReady, reviveForAi } from './ledger-state'
+import { newestFirst } from './inputs-order'
+export { ingestFailureCounts, ingestFailureDetails, isPendingIngestRecord } from './ledger-state'
 import { appendTimeSavedEvent } from '../time-saved-log'
 import { estimateSecondBrainMinutes } from '@shared/time-saved-events'
 import {
@@ -77,7 +79,10 @@ import {
 } from './store'
 import { applyCorrections, readAliasMap, replayCorrections, readCorrectionsJournalSafe } from './corrections'
 import { mergeExtraction } from './merge-extraction'
+import { keepScripts } from './company-name'
 import { enrichAgendaWithMeetingExtraction } from './agenda-memory'
+import { brainDir } from './brain-root'
+import { holdingOkfRuns, purgeOkfMirror } from './okf-mirror'
 import { applyHumanMarks } from './human-marks-apply'
 import { lintBrain } from './lint'
 import {
@@ -90,7 +95,8 @@ import {
 } from './ingest-job-hooks'
 import { preserveQuarantinedBeforeRebuild } from './rebuild-quarantine'
 import { publishForExtraction, publishIndexes, publishAll } from './publish'
-import { pruneWarnings, resumePendingRetractions, retractMeeting } from './retract-meeting'
+import { pruneWarnings, retractMeeting } from './retract-meeting'
+import { resumeRemovals } from './published-removal'
 import { refuseIfDemoTagged } from '@shared/demo-guard'
 import { pickIntelligencePassCandidates, type IntelligencePassCandidate } from './intelligence-pass-route'
 import {
@@ -198,13 +204,10 @@ export function pickProviderCandidates(s: Settings, route: IngestRoute = 'defaul
     const connected = def.kind === 'cli' ? !!s.cliConnected[p] : key.length > 0 || !!operatorTransport
     if (!connected) continue
     if (p === 'dust') continue // Each Dust call makes a user-visible conversation the API cannot delete.
-    // Same rule as the ask path's pickFailover: a provider whose endpoint the USER supplies (Custom, or
-    // Cloudflare's operator-deployed Worker) is not a candidate until it has one. Cloudflare ships a
-    // default model, so a key alone would otherwise put it in this waterfall with no URL — and the OpenAI
-    // SDK's own default base URL is api.openai.com, which is exactly where a transcript must not go.
+    // Same rule as the ask path's pickFailover: a provider whose endpoint the USER supplies (Custom) is not a
+    // candidate until it has one, or the SDK would send the transcript to its own default, api.openai.com.
     if (!operatorTransport && requiresUserBaseUrl(p) && !providerBaseUrl(p, s)) continue
     let model = resolveModelTier(p, s.providerModels, s.providerModelsThinking, 'deep', s.providerModelsDeep)
-    if (operatorTransport && p === 'cloudflare') model = resolvePortalCloudflareModel(model, 'deep')
     // MQA-029: a CLI provider may have no configured model at all (codex-cli ships none and takes its
     // own default) — requiring one here dropped a connected Codex subscription out of the waterfall
     // entirely. The ask path exempts kind === 'cli' at both of its seams (index.ts's attempt() ineligible
@@ -802,88 +805,6 @@ export function brainBackfillProgress(): {
   }
 }
 
-/**
- * MQA-049: is this ok:false record a meeting that hasn't been TRIED yet, rather than one that failed?
- *
- * enqueueIngest deliberately writes a durable ok:false record before extraction starts, so a quit right
- * after Save replays the meeting instead of losing it in RAM. That record is pending, not failed, and it
- * is uniquely shaped: no error, not exhausted, zero attempts — finishJob's failure record always carries
- * an error string and bumps attempts to at least 1. Counting it as a failure put a red "needs attention"
- * banner and a "Failed to index: Unknown error" attention item in front of a meeting that was indexing
- * normally and succeeded seconds later — on the app's single most common workflow.
- *
- * Exported because every failure surface has to agree on the same discriminator: index.ts's brain:status
- * derives `failedFiles` straight from idx.ingested for RecallView's per-meeting dot, and a dot that says
- * "failed" while the banner says "indexing" is the same lie in a different place.
- */
-export function isPendingIngestRecord(record: BrainIndex['ingested'][string]): boolean {
-  return !record.ok && !record.error && !record.exhausted && (record.attempts ?? 0) === 0
-}
-
-/**
- * Durable failure counts computed fresh from idx.ingested — unlike brainBackfillProgress's `failed`
- * above (an EPHEMERAL per-run counter that resets to 0 the moment a new backfill starts), a record with
- * ok:false stays that way until it either succeeds or is deleted, so this never under-reports a failure
- * just because no batch happens to be running right now. No separate storage: every ok:false record that
- * is not still PENDING (isPendingIngestRecord above) IS a currently live, unresolved failure (a fixed
- * source overwrites its record with ok:true), so there is nothing stale to filter by a time window.
- * `failed` and `exhausted` are DISJOINT (a record is one or the other, never both) — `failed + exhausted`
- * is the total count of currently-failing sources. `topError` names the most common error string across
- * BOTH, but only once it is shared by at least `minTopErrorCount` records — a one-off error naming itself
- * as "the" provider problem would be misleading noise, not signal.
- */
-export function ingestFailureCounts(
-  idx: BrainIndex,
-  minTopErrorCount = 3
-): { failed: number; exhausted: number; topError?: string } {
-  let failed = 0
-  let exhausted = 0
-  const byError = new Map<string, number>()
-  for (const record of Object.values(idx.ingested)) {
-    if (record.ok || isPendingIngestRecord(record)) continue
-    if (record.exhausted) exhausted++
-    else failed++
-    if (record.error) byError.set(record.error, (byError.get(record.error) ?? 0) + 1)
-  }
-  let topError: string | undefined
-  let topCount = 0
-  for (const [error, count] of byError) {
-    if (count > topCount) {
-      topError = error
-      topCount = count
-    }
-  }
-  // MQA-108: topError flows straight into the dashboard's failure banner. record.error can be a raw fs
-  // message quoting a full absolute path (Windows username included) — the exact leak redactPathsInError
-  // (below) exists to prevent for the per-file detail list, silently skipped here. Redact before it ships.
-  return {
-    failed,
-    exhausted,
-    ...(topError && topCount >= minTopErrorCount ? { topError: redactPathsInError(topError) } : {})
-  }
-}
-
-/** Per-file failure detail for up to `limit` currently-failing sources — the file-and-reason counterpart
- *  to ingestFailureCounts' aggregate numbers above. Most-recently-failed first (record.at descending) so
- *  the newest, most actionable failures surface when the ledger holds more than `limit`. Deliberately
- *  bounded: brainStatus is polled every few seconds and must never ship the whole ledger over IPC.
- *  Skips still-pending records for the same reason the counts do (MQA-049) — this list is what the
- *  attention rail renders as "Failed to index: <reason>", and a pending record has no reason to give. */
-export function ingestFailureDetails(
-  idx: BrainIndex,
-  limit = 20
-): { file: string; error: string; exhausted: boolean }[] {
-  return Object.entries(idx.ingested)
-    .filter(([, record]) => !record.ok && !isPendingIngestRecord(record))
-    .sort(([, a], [, b]) => b.at - a.at)
-    .slice(0, limit)
-    .map(([file, record]) => ({
-      file,
-      error: redactPathsInError(record.error ?? 'Unknown error'),
-      exhausted: !!record.exhausted
-    }))
-}
-
 /** Reads the app-written meeting mode from the leading YAML frontmatter only. */
 export function readMeetingSourceMode(md: string): string {
   const doc = parse(md)
@@ -948,6 +869,7 @@ export async function ingestExtraction(
   // A persisted checkpoint can predate verification and retention plumbing: re-verify, then apply the filter.
   x = preparedText === undefined ? x : retainExtraction(s, verifyExtraction(x, preparedText), preparedText, md)
   const key = indexKey ?? basename(file)
+  x = await lateGate(x, await readSourceText(file), file)
   if (x.retention_skipped) {
     const v = sourceVersion ?? (await meetingSourceVersion(file))
     return recordRetentionSkip(x, key, v, [sourceDigest, sourceRootId], (m) => updateIndex(s, m))
@@ -1020,7 +942,7 @@ export async function ingestExtraction(
   // Persisting the (possibly rewritten) extraction rather than the raw one keeps the stored meeting
   // file and the merged entities in agreement.
   const aliasMap = readAliasMap(s)
-  applyCorrections(x, aliasMap)
+  keepScripts(x, () => applyCorrections(x, aliasMap))
   await writeMeetingExtraction(s, extractionSlug(key), x)
   // Cross-link non-recruiting recorded meeting topics/summary onto matching past agenda record (best-effort).
   if (x.call_type?.category !== 'recruiting') {
@@ -1028,10 +950,9 @@ export async function ingestExtraction(
   }
   // Recruiting and delivery calls are tagged and stored, never merged into the sales entities or the wiki mirror.
   const sales = x.call_type?.category !== 'recruiting' && x.call_type?.category !== 'delivery'
-  if (sales) await mergeExtraction(s, x, ref, aliasMap, preparedText)
-  // Task MI-5: regenerate the touched entity pages + note card after every merge (live and backfill; the
-  // index regeneration is throttled separately). No-ops when publishBrainPages is off.
-  if (sales) await trackedPublication(() => publishForExtraction(s, x, ref, aliasMap))
+  const merged = sales ? await mergeExtraction(s, x, ref, aliasMap, preparedText) : undefined
+  // Task MI-5: republish the touched pages and note card after every merge; a no-op when publishing is off.
+  if (merged) await trackedPublication(() => publishForExtraction(s, merged.x, ref, merged.aliasMap))
   const version = sourceVersion ?? (await meetingSourceVersion(file))
   await updateIndex(s, (idx) => {
     idx.ingested[key] = okLedgerRecord(x, version, validReceipt ? [sourceDigest, sourceRootId] : undefined)
@@ -1924,7 +1845,7 @@ export async function startRebuild(
   if (rebuildStarting || rebuildWorkBusy()) return { queued: 0, error: REBUILD_BUSY_ERROR }
   rebuildStarting = true
   try {
-    return await performStartRebuild(s, options)
+    return await holdingOkfRuns(performStartRebuild)(s, options)
   } finally {
     rebuildStarting = false
     pendingSourceRefreshTrigger = 'automatic'
@@ -1963,15 +1884,12 @@ async function performStartRebuild(
     mainLog.warn(`[brain] could not preserve quarantined files before rebuild: ${String(error)}`)
     return { queued: 0, error: 'Could not keep the damaged correction files safe, so nothing was rebuilt. Try again.' }
   }
-  // MQA-046: an index.json write can still be mid tmp+rename right now — maybeFinishDrain fires a
-  // DETACHED one and calls maybeStartSourceRefresh on the very next statement, so purgeBrain's rmSync
-  // lands inside that write's window. Either the stray tmp file survives the wipe and fails purgeBrain's
-  // own "nothing but the preserved journal remains" check (a rebuild that refuses for no visible reason),
-  // or the rename completes into the directory purgeBrain re-creates for the journal and resurrects the
-  // PRE-purge ledger: the re-extraction scan then sees every meeting as already indexed, queues nothing,
-  // and a wiped brain reports itself fully indexed. Settling the lane first is what makes the purge the
-  // last writer; everything queued after this point is startRebuild's own work on the fresh store.
-  await whenIndexWritesSettle()
+  if (rebuildWorkBusy()) return { queued: 0, error: REBUILD_BUSY_ERROR } // refuse while our pages are still there
+  // MQA-046: maybeFinishDrain fires a DETACHED index.json write that can be mid tmp+rename when purgeBrain's rmSync
+  // lands. A stray tmp file then fails purgeBrain's "only the preserved journal remains" check, or the rename lands in
+  // the re-created directory and resurrects the PRE-purge ledger: the scan sees every meeting as indexed, queues
+  // nothing, and a wiped brain reports itself fully indexed. Settle it, and remove our pages: the purge keeps the folder.
+  await Promise.all([whenIndexWritesSettle(), purgeOkfMirror(brainDir(s)).catch(() => null)])
   // The awaits above can outlast the first gate: the index may have become unavailable meanwhile.
   const unavailableNow = await rebuildUnavailableError(s, rebuildGuard)
   if (unavailableNow) return { queued: 0, error: unavailableNow }
@@ -2012,9 +1930,9 @@ async function performStartRebuild(
   return { queued: r.queued }
 }
 
-/** The provider-free half of deleting ONE meeting (MQA-230, BRAIN-S1): close any job still queued or extracting for it,
- *  retract everything derived from it while its extraction still names it, then drop the extraction and the ledger row. */
-export async function exciseDeletedMeeting(s: Settings, file: string): Promise<{ gone: boolean }> {
+/** Deleting ONE meeting without a provider (MQA-230, BRAIN-S1): close its jobs, retract it, drop extraction and row. */
+export const exciseDeletedMeeting = holdingOkfRuns(excise)
+async function excise(s: Settings, file: string): Promise<{ gone: boolean }> {
   const key = basename(file)
   // Closed before the lock wait: a job past the lock lands its writes first, and the retraction below removes them.
   for (const job of [...queue, ...inFlightJobs]) if (jobKey(job) === key) closeJob(job)
@@ -2122,8 +2040,7 @@ function maybeStartSourceRefresh(): void {
  *
  * MI-2.5 Fix E: also resumes an interrupted brain:rebuildAll's journal replay. `replayPending` survives
  * independently of `backfillRequested` — the re-extraction backfill portion of a rebuild can finish (and
- * clear backfillRequested) BEFORE a crash interrupts the replay step itself, so checking backfillRequested
- * alone would miss that window entirely.
+ * clear backfillRequested) BEFORE a crash interrupts the replay, so backfillRequested alone would miss it.
  */
 export async function resumeBackfillIfPending(): Promise<void> {
   if (!currentPartitionId()) return
@@ -2133,7 +2050,7 @@ export async function resumeBackfillIfPending(): Promise<void> {
       reportDeferred('backfill', 'ledger_unavailable')
       return
     }
-    await resumePendingRetractions(s, exciseDeletedMeeting).catch(() => 0) // BRAIN-S1: finish a half-done retraction
+    await resumeRemovals(s, exciseDeletedMeeting) // BRAIN-S1: finish what an earlier removal left
     const idx = await readIndexAsync(s)
     if (idx.sourceRefreshRequested && !idx.replayPending) {
       maybeStartSourceRefresh()
@@ -2531,7 +2448,7 @@ async function startBackfillAsync(
     const held: Record<HoldReason, number> = { exhausted: 0, 'backed-off': 0, unreadable: 0 }
     const toRevive: string[] = []
     if (scan.some((folder) => folder.status === 'failed')) throw new Error('a meetings folder could not be listed')
-    for (const source of scan.flatMap((folder) => folder.sources)) {
+    for (const source of newestFirst(scan.flatMap((folder) => folder.sources))) {
       if (already.has(source.key) || inFlight.has(source.key)) continue
       if (!source.local) {
         notOnDevice += 1
@@ -2726,6 +2643,15 @@ export function requestBackfill(options: BackfillStartOptions = {}): BackfillSta
   return backfillStartHandle(requestBackfillAsync(options))
 }
 
+/** Sends rows that failed only for lack of an AI or network back to waiting, once one is usable. */
+export async function reviveRowsForAi(s: Settings): Promise<number> {
+  if (!hasUsableProvider(s)) return 0
+  if (!Object.values((await readIndexAsync(s)).ingested).some((r) => !r.ok && r.error)) return 0
+  let revived = 0
+  await updateIndex(s, (i) => void (revived = reviveForAi(i.ingested)))
+  return revived
+}
+
 /**
  * Low-cost periodic reconciliation for folders synced by OneDrive or another device. Fires every 60 s
  * but scans at most DAILY_BACKFILL_RUN_BUDGET times a day; between scans it only re-pumps a stalled queue.
@@ -2744,6 +2670,8 @@ export async function reconcileMeetingsInBackground(): Promise<void> {
     }
     // MQA-023: revive stalled/parked queues (provider lost mid-batch); only bail while jobs are in flight.
     if (backfillPreparing || sourceRefreshRunning || (hasActiveBackfill() && hasJobsInFlight())) return
+    // An AI became usable: what failed only for lack of one is read now, without a click.
+    if (providerBecameReady(hasUsableProvider(s)) && (await reviveRowsForAi(s))) return void (await requestBackfill())
     const idx = await readIndexAsync(s)
     const drift = await meetingSourceDrift(s, idx)
     // D8-1: missing source / refresh requires rebuild (daily budget); changed source re-extracts that meeting.

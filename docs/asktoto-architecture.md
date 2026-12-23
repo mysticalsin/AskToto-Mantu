@@ -1338,8 +1338,7 @@ Stay current on Electron (now 39 — Chromium 142, Node 22; minimum macOS 12). K
 **Verdict: TypeScript in the Electron main process. No additional server language.**
 
 Métis's "backend" is already the main process (`src/main/`). It handles: streaming to every configured
-provider in `shared/providers.ts`'s `PROVIDERS` registry (direct HTTP/SSE for most, including `cloudflare`
-against the operator Worker URL held in `settings.cloudflareBaseUrl`, plus `dust` over REST, plus `local`
+provider in `shared/providers.ts`'s `PROVIDERS` registry (direct HTTP/SSE for most, plus `dust` over REST, plus `local`
 over the bundled llama.cpp sidecar on an ephemeral loopback port, plus `claude-cli`/`codex-cli` as local
 subprocess spawns via `main/cli.ts`, distinct from the small strategy shim at `main/llm/cli.ts`), OS
 keychain reads/writes, filesystem I/O (transcripts, settings, audit log), calendar OAuth, CLI subprocess

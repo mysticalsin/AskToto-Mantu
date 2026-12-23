@@ -48,8 +48,6 @@ describe('AiSection without Other providers or Model provider grid', () => {
     expect(text).not.toContain('Experience: more models')
     expect(text).not.toContain('Model provider')
     expect(text).not.toContain('Use this')
-    // Company AI (Cloudflare) is its own component now; its title depends on administrator settings.
-    expect(m.all().some((el) => (el.type as { name?: string }).name === 'CompanyAiSection')).toBe(true)
     expect(m.all().some((el) => (el.type as { name?: string }).name === 'ApiKeyOne')).toBe(true)
     expect(m.all().some((el) => (el.type as { name?: string }).name === 'ResilienceSection')).toBe(true)
     expect(m.all().some((el) => el.type && (el.type as { name?: string }).name === 'AccountSection')).toBe(true)

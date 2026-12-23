@@ -687,9 +687,7 @@ export function pathTagForSeatProvider(
   viaOperator: boolean
 ): 'portal-cf' | 'portal-direct' | 'cli' | 'seat-local' | undefined {
   if (!provider) return undefined
-  if (viaOperator) {
-    return provider === 'cloudflare' ? 'portal-cf' : 'portal-direct'
-  }
+  if (viaOperator) return 'portal-direct'
   if (isCliProviderId(provider)) return 'cli'
   return 'seat-local'
 }

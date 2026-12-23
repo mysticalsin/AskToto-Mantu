@@ -281,6 +281,11 @@ export function verifyBandEvidence(bandEvidence: string, transcript: string): bo
   return !!bandEvidence && !!alignQuote(bandEvidence, stripLanguageMarkers(transcript))
 }
 
+/** The quote when the transcript contains it, else none. With no transcript to check (older callers) it stands. */
+export function groundedQuote(quote: string, preparedText: string | undefined): string {
+  return preparedText === undefined || verifyBandEvidence(quote, preparedText) ? quote : ''
+}
+
 /** Parse model output, discard malformed optional facts and exclude speaker-role pseudo-people. */
 export function parseExtractionPayload(raw: string): MeetingExtraction {
   const payload: unknown = JSON.parse(extractJsonObject(raw))
