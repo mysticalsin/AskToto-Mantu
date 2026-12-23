@@ -10,7 +10,10 @@ describe('a citation written in another shape is still never shown or saved', ()
   it.each([
     [`1. Send the contract | Owner: Marie | Said: ${SAID}`, '1. Send the contract | Owner: Marie'],
     [`1. Send the contract | Owner: Paul | Said: ${SAID}`, '1. Send the contract'],
-    ['2) Send the contract | Owner: Marie | Said: Je vous envoie le contrat vendredi', '2) Send the contract | Owner: Marie'],
+    [
+      '2) Send the contract | Owner: Marie | Said: Je vous envoie le contrat vendredi',
+      '2) Send the contract | Owner: Marie'
+    ],
     [`- Send the contract | Said: ${SAID} | Owner: Marie | Said: ${SAID}`, '- Send the contract | Owner: Marie'],
     [`They agreed on the contract. | Said: ${SAID}`, 'They agreed on the contract.'],
     [`- Send the contract | Owner: Marie\n  Said: ${SAID}`, '- Send the contract'],

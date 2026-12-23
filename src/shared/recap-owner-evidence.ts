@@ -9,17 +9,23 @@ import { commitments, folded, realName } from './task-speakers'
 const FIELD = /[ \t]*\|[ \t]*\**(?:Said|Dit)\**[ \t]*:\**[ \t]*/.source
 const END = /(?=[ \t]*\|[ \t]*\**(?:owner|responsable|due|echeance|échéance)\b|[\r\n]|$)/.source
 const QUOTED = new RegExp(`${FIELD}(?=["“«]|$).*?${END}`, 'gim')
-const ANY = new RegExp(`${FIELD}(.*?)${END}`, 'i')
+const ANY = new RegExp(`${FIELD}(.*?)${END}`, 'gi')
 
 /** For text on its way to the screen or the clipboard. Also takes off a citation that is still streaming in. */
 export const stripCitations = (text: string): string => text.replace(QUOTED, '')
 
-/** A task row without its citation, and the cited words. */
+/** A row without its citations, and the first cited words. */
 export function splitCitation(row: string): { row: string; said: string } {
-  const found = ANY.exec(row)
-  if (!found) return { row, said: '' }
-  return { row: row.slice(0, found.index) + row.slice(found.index + found[0].length), said: found[1] }
+  let said = ''
+  const rest = row.replace(ANY, (_, cited: string) => {
+    said ||= cited
+    return ''
+  })
+  return { row: rest, said }
 }
+
+/** A citation a model put on a line of its own, under the task. */
+export const CITATION_ROW = /^\s*(?:[-*] )?\**(?:Said|Dit)\**\s*:\**\s*["“«]/i
 
 const plain = (text: string): string => folded(text).replace(/[’‘]/g, "'")
 const flat = (text: string): string =>

@@ -7,7 +7,7 @@
  */
 import type { TranscriptLine } from './transcript-line'
 import { commitments, folded, realName, words } from './task-speakers'
-import { citedLineShows, splitCitation, stripCitations } from './recap-owner-evidence'
+import { CITATION_ROW, citedLineShows, splitCitation, stripCitations } from './recap-owner-evidence'
 
 type Promised = { you: boolean; name: string; said: Set<string>; act: string }
 
@@ -53,6 +53,8 @@ function otherSide(lines: readonly TranscriptLine[]): Set<string> {
   return new Set(names.map((name) => name.split(/\s+/)[0]).filter((name) => name.length > 1))
 }
 
+/** A list marker, numbered too, with its box. */
+const LISTED = /^\s*(?:[-*]|\d+[.)]) (?:\[[ x]\] )?/
 const SELF = new Set(['you', 'me', 'moi', 'vous'])
 const OWNER = /\s*\|\s*\**(?:owner|responsable)\**\s*:\**\s*([^|\r\n]*)/i
 
@@ -110,7 +112,6 @@ function renamed(text: string, name: string, promises: readonly Promised[]): str
 
 /** `text` is a summary, or a whole saved meeting: nothing from the transcript section on is read or changed. */
 export function certainOwners(text: string, lines: readonly TranscriptLine[]): string {
-  if (!lines.length) return stripCitations(text)
   const promises = lines.flatMap((line) =>
     commitments(line.text).map((what) => ({
       you: line.speaker === 'you',
@@ -124,13 +125,21 @@ export function certainOwners(text: string, lines: readonly TranscriptLine[]): s
   // In a saved meeting only the notes are the model's: the title and the heading may be the person's own.
   const notes = out.findIndex((row) => row.startsWith('## Notes & follow-ups'))
   if (notes < 0 && text.startsWith('---')) return stripCitations(text)
+  let underTask = false
   for (let i = Math.max(0, notes); i < out.length; i++) {
     if (/^## (?:Full transcript|Marked moments|Retention)\b/.test(out[i])) break
-    const cited = /^\s*[-*] /.test(out[i]) ? splitCitation(out[i]) : { row: out[i], said: '' }
+    if (underTask && CITATION_ROW.test(out[i])) {
+      out.splice(i--, 1)
+      continue
+    }
+    const cited = splitCitation(out[i])
     let next = cited.row
-    const owner = /^\s*[-*] /.test(next) ? OWNER.exec(next) : null
-    if (owner) {
-      const task = next.slice(0, owner.index).replace(/^\s*[-*] (?:\[[ x]\] )?/, '')
+    const bullet = LISTED.exec(next)
+    underTask = !!bullet && OWNER.test(next)
+    // With no lines there is nothing to check an owner against.
+    const owner = bullet && lines.length ? OWNER.exec(next) : null
+    if (bullet && owner) {
+      const task = next.slice(bullet[0].length, owner.index)
       const shown =
         ownerIsShown(owner[1], task, lines, promises, others) ||
         citedLineShows(cited.said, firstName(owner[1]), task, lines, others)
