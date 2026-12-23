@@ -58,7 +58,7 @@ describe('chooseSpeechModel', () => {
   })
 
   it('steps down when the measured speed says the model falls behind', () => {
-    const speed = { modelId: 'parakeet-v3' as const, realTimeFactor: 0.9 }
+    const speed = { modelId: 'parakeet-v3' as const, realTimeFactor: 0.6 }
     // Turbo is the bigger model, so it cannot be faster than the one that falls behind.
     expect(pick(pc(16, 8), 'auto', { speed })).toBe('cohere-transcribe-2-nano')
     expect(speechModelProblems(row('parakeet-v3'), { pc: pc(16, 8), language: 'auto', speed })).toContain('slow')

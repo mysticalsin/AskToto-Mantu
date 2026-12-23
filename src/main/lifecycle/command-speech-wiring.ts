@@ -1,10 +1,15 @@
 /** The voice-command and dictation-assist decode: the live model where Parakeet would be a second one. */
 import { cpus, totalmem } from 'node:os'
 import { app } from 'electron'
-import { ensureParakeetModel } from '../asr-bundled-ensure'
 import { bestInstalledCohereTier } from '../cohere-device-provisioner'
 import { transcribeStandaloneDictation } from '../features/dictation-capture/standalone-wiring'
-import { cohereSherpaTranscribe, parakeetModelReady, parakeetTranscribe, whisperSherpaTranscribe } from '../parakeet'
+import {
+  cohereSherpaTranscribe,
+  ensureParakeetModel,
+  parakeetModelReady,
+  parakeetTranscribe,
+  whisperSherpaTranscribe
+} from '../parakeet'
 import { commandsUseLiveModel } from '../speech-command-model'
 import { getSettings } from '../store'
 import { bestInstalledWhisperTier } from '../whisper-device-provisioner'
