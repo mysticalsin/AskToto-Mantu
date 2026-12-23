@@ -713,11 +713,9 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
           sys.getTracks().forEach((t) => t.stop())
           return
         }
-        // Verify a live (non-ended) audio track is present.  If Screen Recording permission is
-        // missing, main's handler returns callback({}) which makes getDisplayMedia throw AbortError
-        // (caught below as isSysPermDenied).  If permission is granted but the track is already
-        // ended (rare SCKit version mismatch), surface that explicitly rather than passing a
-        // silent stream to the worklet.
+        // A live audio track must be present. Without Screen Recording permission getDisplayMedia throws AbortError
+        // (below); with it, a track that already ended is reported rather than passing a silent stream to the
+        // worklet.
         const liveAudio = sys.getAudioTracks().filter((t) => t.readyState !== 'ended')
         if (!liveAudio.length) {
           sys.getTracks().forEach((t) => t.stop())
@@ -732,11 +730,8 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
       }
     }
 
-    // AbortError or NotAllowedError from getDisplayMedia almost always means Screen Recording
-    // permission was denied.  main's setDisplayMediaRequestHandler uses { useSystemPicker: false }
-    // so there is NO user-facing picker to cancel — callback({}) from the main guard (fired when
-    // desktopCapturer.getSources() returns empty due to missing permission) is what throws AbortError
-    // in the renderer.  Surface the real cause rather than blaming a sleeping display.
+    // AbortError or NotAllowedError almost always means Screen Recording permission was denied: there is no picker to
+    // cancel (useSystemPicker: false), and main answers callback({}) when it finds no sources. Name that cause.
     const isSysPermDenied =
       sysErr !== null &&
       (sysErr.name === 'AbortError' || sysErr.name === 'NotAllowedError' || /abort/i.test(sysErr.message ?? ''))
