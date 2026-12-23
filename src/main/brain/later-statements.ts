@@ -106,7 +106,7 @@ function settleFact(r: Reading, fact: Fact): Fact {
     const at = lineOf(r, out.quote)
     for (const t of r.takeovers) {
       if (at < 0 || at > t.line || t.line - at > 2 || !r.isFirstPerson(r.lines[at])) continue
-      const owner = fold(out.by)
+      const owner = fold(out.by ?? '')
       if (owner.split(' ').includes(fold(t.name).split(' ')[0])) continue
       if (t.object.length && !t.object.some((w) => r.content(`${out.text} ${out.quote}`).includes(w))) continue
       const known = r.names.filter((n) => fold(n).split(' ').includes(fold(t.name).split(' ')[0]))
