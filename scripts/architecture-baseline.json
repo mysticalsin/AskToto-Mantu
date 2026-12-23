@@ -50,7 +50,7 @@
     "src/main/teams-meeting-notice.ts": 803,
     "src/main/transcripts.ts": 969,
     "src/preload/index.ts": 834,
-    "src/renderer/src/App.tsx": 2580,
+    "src/renderer/src/App.tsx": 2568,
     "src/renderer/src/coach/CoachEdge.tsx": 838,
     "src/renderer/src/components/Bar.tsx": 941,
     "src/renderer/src/components/BrainRecordPage.tsx": 807,

@@ -39,6 +39,7 @@ export function coachEdgeView(input: {
     brief: { shown: brief.shown, loading: brief.loading, result: brief.result, intel: brief.intel },
     context: input.context ?? null,
     reflex: coach.reflex ?? null,
+    ...(coach.nothingNew ? { nothingNew: true } : {}),
     ...(input.prep ? { prep: input.prep } : {}),
     ...(input.openTool ? { openTool: input.openTool } : {}),
     ...(input.openToolSeq !== undefined ? { openToolSeq: input.openToolSeq } : {}),
@@ -59,7 +60,7 @@ export interface CoachEdgeDeeperPayload {
 export interface CoachEdgeHandlers {
   coach: Pick<
     LiveCoachApi,
-    'done' | 'notUseful' | 'togglePause' | 'answerConsent' | 'confirmAction' | 'setHold' | 'nudgeNow'
+    'done' | 'notUseful' | 'togglePause' | 'answerConsent' | 'confirmAction' | 'setHold' | 'nudgeNow' | 'setGoal'
   >
   brief: Pick<CoachBriefApi, 'open' | 'close' | 'refresh'>
   hideIt(): void
@@ -86,6 +87,7 @@ export function applyCoachEdgeAction(action: unknown, h: CoachEdgeHandlers): voi
       })
       return
     }
+    if (action.type === 'goal') h.coach.setGoal?.(action.goal)
     return
   }
   const run: Record<CoachEdgeActionToken, () => void> = {

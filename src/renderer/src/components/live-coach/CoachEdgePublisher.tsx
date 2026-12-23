@@ -163,6 +163,7 @@ export function CoachEdgeLivePublisher({
   }, [
     coach,
     coach.reflex,
+    coach.nothingNew,
     brief.shown,
     brief.loading,
     brief.result,
