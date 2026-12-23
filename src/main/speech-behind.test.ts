@@ -31,3 +31,18 @@ describe('a meeting whose transcript falls behind', () => {
     expect(watch.read()).toEqual({ meeting: first + 1, behind: false })
   })
 })
+
+describe('a quiet stretch inside one meeting', () => {
+  it('does not start the meeting again', () => {
+    let now = 0
+    const watch = createFallBehindWatch(() => now)
+    watch.meetingStarted(1)
+    for (let i = 0; i < 6; i++) watch.note(16_000, 900)
+    const before = watch.read()
+    now += 10 * 60_000
+    watch.note(16_000, 900)
+    expect(watch.read()).toEqual(before)
+    watch.meetingStarted(2)
+    expect(watch.read()).toEqual({ meeting: before.meeting + 1, behind: false })
+  })
+})

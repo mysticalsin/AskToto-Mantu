@@ -1,3 +1,4 @@
+import type { ObjectionChoice } from '../lib/use-consent-objection'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { Check, Copy, Mic, ShieldOff, X } from 'lucide-react'
 import { bannerClaimsListening, consentBannerTitle, deriveListenPhase } from '@shared/listen-phase'
@@ -49,6 +50,8 @@ export interface RecordingConsentReminderProps {
   onDismissObjectionStopped?: () => void
   /** Immediate stop trigger when a participant objects to recording. */
   onObjectionStop?: () => void
+  /** Set while a recording stopped by a spoken objection waits to be deleted or kept. */
+  objectionChoice?: ObjectionChoice
 }
 
 export function RecordingConsentReminder({
@@ -69,7 +72,8 @@ export function RecordingConsentReminder({
   language,
   objectionStopped = false,
   onDismissObjectionStopped,
-  onObjectionStop
+  onObjectionStop,
+  objectionChoice
 }: RecordingConsentReminderProps): JSX.Element | null {
   const [copiedNotice, setCopiedNotice] = useState(false)
   const systemLocale = typeof navigator !== 'undefined' ? navigator.language : null
@@ -226,8 +230,27 @@ export function RecordingConsentReminder({
                 {line.text}
               </div>
             ))}
+            {objectionChoice ? (
+              <div className="flex flex-wrap gap-2 pt-1.5">
+                <button
+                  type="button"
+                  autoFocus
+                  onClick={objectionChoice.onDelete}
+                  className="no-drag focus-ring min-h-[30px] rounded-full bg-[var(--color-danger-soft)] px-3 text-[12px] font-medium text-[color:var(--color-ink)]"
+                >
+                  Delete recording
+                </button>
+                <button
+                  type="button"
+                  onClick={objectionChoice.onKeep}
+                  className="no-drag focus-ring min-h-[30px] rounded-full border border-[var(--color-hair-soft)] px-3 text-[12px] text-[color:var(--color-ink-2)] hover:bg-white/10"
+                >
+                  Keep, it was not about the recording
+                </button>
+              </div>
+            ) : null}
           </div>
-          {onDismissObjectionStopped ? (
+          {onDismissObjectionStopped && !objectionChoice ? (
             <button
               type="button"
               aria-label="Dismiss"

@@ -1,0 +1,84 @@
+import { useCallback, useEffect, useState, type MutableRefObject } from 'react'
+import { detectSpokenConsentObjection } from '@shared/recording-consent-notice'
+
+/** What the person may do with a recording that a spoken objection stopped. */
+export interface ObjectionChoice {
+  onDelete: () => void
+  onKeep: () => void
+}
+
+interface ConsentObjectionDeps {
+  listening: boolean
+  lines: readonly { text: string }[]
+  stopListening: (done: () => void) => void
+  meetingStartRef: MutableRefObject<number>
+  firedRef: MutableRefObject<boolean>
+  stopped: boolean
+  setStopped: (stopped: boolean) => void
+  /** Cancels work in flight and withdraws the consent, before Listen is stopped. */
+  onStopping: () => void
+  /** The drain has settled: recording is over. */
+  onStopped: () => void
+  /** Saves the stopped meeting and opens it. */
+  onKeep: () => void
+}
+
+/**
+ * Stops Listen on a recording objection. A reply in the meeting chat or the button deletes the draft. Words
+ * heard in the call may have been about something else, so the draft then stays until the person chooses.
+ */
+export function useConsentObjection(deps: ConsentObjectionDeps): {
+  stopForObjection: () => void
+  objectionChoice: ObjectionChoice | undefined
+} {
+  const { listening, lines, stopListening, meetingStartRef, firedRef, stopped, setStopped } = deps
+  const { onStopping, onStopped, onKeep } = deps
+  const [held, setHeld] = useState(0)
+
+  const discard = (startedAt: number): void => {
+    void window.toto.discardDraftTranscript?.(startedAt).catch(() => undefined)
+  }
+
+  const stop = useCallback(
+    (heard: boolean) => {
+      if (!listening || firedRef.current) return
+      firedRef.current = true
+      setHeld(0)
+      onStopping()
+      stopListening(() => {
+        onStopped()
+        const startedAt = meetingStartRef.current
+        if (heard) setHeld(startedAt)
+        else if (startedAt > 0) discard(startedAt)
+        setStopped(true)
+        void window.toto.notifyConsentRecordingStopped?.()
+      })
+    },
+    [listening, stopListening, onStopping, onStopped, meetingStartRef, firedRef, setStopped]
+  )
+  const stopForObjection = useCallback(() => stop(false), [stop])
+
+  useEffect(() => window.toto.onConsentObjection?.(stopForObjection), [stopForObjection])
+
+  useEffect(() => {
+    if (!listening || firedRef.current || lines.length === 0) return
+    if (detectSpokenConsentObjection(lines.slice(-4).map((line) => line.text)).objected) stop(true)
+  }, [listening, lines, stop, firedRef])
+
+  const objectionChoice =
+    stopped && held > 0 && held === meetingStartRef.current
+      ? {
+          onDelete: () => {
+            setHeld(0)
+            discard(held)
+          },
+          onKeep: () => {
+            setHeld(0)
+            setStopped(false)
+            onKeep()
+          }
+        }
+      : undefined
+
+  return { stopForObjection, objectionChoice }
+}

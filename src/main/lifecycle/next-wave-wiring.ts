@@ -9,6 +9,7 @@
  * - GDPR-safe AX Active-Speaker + Hungarian speaker attribution helper
  * - 500ms Main-Thread Stall Monitor, generation-fenced Power Transition Coordinator & Time Machine cache exclusion
  */
+import { isMeetingPausedNow } from './meeting-phase-wiring'
 import { randomUUID } from 'node:crypto'
 import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -220,6 +221,7 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
   const smartAutoStop = createSmartAutoStopController({
     getConfig: () => detectConfigCache,
     isListening: () => deps.isListening(),
+    isPaused: isMeetingPausedNow,
     // The same probe is the evidence of which meeting this recording is.
     probeOpenWindowTitles: async () => {
       const titles = await (deps.probeOpenWindowTitles ?? openWindowTitles)()

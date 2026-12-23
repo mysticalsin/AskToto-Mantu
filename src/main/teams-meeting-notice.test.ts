@@ -374,32 +374,24 @@ describe('told chats survive a restart for 7 days [MF-42]', () => {
     return next
   }
 
-  it('does not post again after a restart while the same chat is inside the 7-day window', async () => {
-    const first = deps([NOW_EVENT])
-    expect(await tellTeamsMeetingChat(true, first.d)).toBe('posted')
-    expect(posts(first.calls)).toBe(1)
-    const next = await freshModule()
-    const later = NOW + 6 * DAY_MS
-    const second = deps([meetingCovering(later)], { toldDir: first.toldDir, now: () => later })
-    expect(await next.tellTeamsMeetingChat(true, second.d)).toBe('already-told')
-    expect(posts(second.calls)).toBe(0)
-  })
+  const HOUR_MS = 60 * 60 * 1000
 
-  it('still counts the chat as told at exactly 7 days, including after a restart', async () => {
-    const first = deps([NOW_EVENT])
+  it('posts nothing twice in the same occurrence, including after a restart', async () => {
+    const long = event('2026-11-24T10:00:00Z', '2026-11-24T23:30:00Z', CLASSIC_JOIN)
+    const first = deps([long])
     expect(await tellTeamsMeetingChat(true, first.d)).toBe('posted')
-    const later = NOW + TOLD_TTL_MS
-    const same = deps([meetingCovering(later)], { toldDir: first.toldDir, now: () => later })
+    const later = NOW + 13 * HOUR_MS
+    const same = deps([long], { toldDir: first.toldDir, now: () => later })
     expect(await tellTeamsMeetingChat(true, same.d)).toBe('already-told')
     const next = await freshModule()
-    const second = deps([meetingCovering(later)], { toldDir: first.toldDir, now: () => later })
+    const second = deps([long], { toldDir: first.toldDir, now: () => later })
     expect(await next.tellTeamsMeetingChat(true, second.d)).toBe('already-told')
     expect(posts(second.calls)).toBe(0)
   })
 
-  it('posts once more in this process after the 7-day window', async () => {
+  it('tells the next occurrence of a daily series', async () => {
     let now = NOW
-    const later = NOW + TOLD_TTL_MS + 1
+    const later = NOW + DAY_MS
     const { d, calls } = deps([NOW_EVENT, meetingCovering(later)], { now: () => now })
     expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
     now = later
@@ -407,11 +399,11 @@ describe('told chats survive a restart for 7 days [MF-42]', () => {
     expect(posts(calls)).toBe(2)
   })
 
-  it('posts once after a restart once the 7-day window has passed', async () => {
+  it('tells the next occurrence after a restart and keeps one row for the chat', async () => {
     const first = deps([NOW_EVENT])
     expect(await tellTeamsMeetingChat(true, first.d)).toBe('posted')
     const next = await freshModule()
-    const later = NOW + TOLD_TTL_MS + 1
+    const later = NOW + 7 * DAY_MS
     const second = deps([meetingCovering(later)], { toldDir: first.toldDir, now: () => later })
     expect(await next.tellTeamsMeetingChat(true, second.d)).toBe('posted')
     expect(posts(second.calls)).toBe(1)
@@ -537,12 +529,12 @@ describe('told chats survive a restart for 7 days [MF-42]', () => {
       JSON.stringify([
         { id: threadHash('old-chat'), at: NOW - TOLD_TTL_MS - 1 },
         { id, at: NOW + DAY_MS },
-        { id, at: NOW - DAY_MS }
+        { id, at: NOW - 60_000 }
       ])
     )
     expect(await tellTeamsMeetingChat(true, d)).toBe('already-told')
     expect(posts(calls)).toBe(0)
-    expect(JSON.parse(toldText(toldDir))).toEqual([{ id, at: NOW - DAY_MS }])
+    expect(JSON.parse(toldText(toldDir))).toEqual([{ id, at: NOW - 60_000 }])
     expect(toldText(toldDir)).not.toContain(THREAD)
   })
 

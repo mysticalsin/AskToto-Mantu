@@ -159,7 +159,7 @@ function host(
     valueSource('defaultMeetingTitle'),
     context
   )
-  context.liveTitle = () => context.defaultMeetingTitle(context.listen.lines, context.meetingRunMode())
+  context.liveTitle = () => ''
   const maybeFireRecap = evaluate<() => void>(callbackSource('maybeFireRecap'), context)
   return {
     context,
@@ -226,16 +226,15 @@ describe('M2-0430: the transcript is saved when the drain completes, never gated
     expect(on.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'cold-call' })
   })
 
-  it('uses the title mode for a generic meeting and keeps an explicit sales mode', () => {
+  it('keeps the chosen mode whatever the first line says', () => {
     const ready = { localSummaryReady: true, providerReady: false }
     const said: TranscriptLine[] = [{ speaker: 'them', text: 'Candidate interview', t: 1 }]
     const generic = host({ ...ready, meetingMode: 'general' }, said)
     generic.maybeFireRecap()
-    expect(generic.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'interview' })
+    expect(generic.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'general' })
     generic.context.pm = null
     const interview = evaluate<string>(reviewModeExpression(), generic.context)
-    expect(interview).toBe('interview')
-    expect(summaryHeading(interview)).toBe('Interview summary')
+    expect(interview).toBe('general')
     generic.context.pm = { mode: 'general' }
     expect(evaluate<string>(reviewModeExpression(), generic.context)).toBe('general')
     const sales = host({ ...ready, meetingMode: 'sales' }, said)
@@ -248,17 +247,16 @@ describe('M2-0430: the transcript is saved when the drain completes, never gated
     expect(summaryHeading(salesMode)).toBe('Sales summary')
   })
 
-  it('coaches a general meeting whose title is a cold call', () => {
+  it('does not start cold-call coaching because a general meeting quotes those words', () => {
     const ready = { localSummaryReady: true, providerReady: false, cloudCoachOn: true }
     const said: TranscriptLine[] = [{ speaker: 'them', text: 'Cold call with Ada', t: 1 }]
     const generic = host(ready, said)
     generic.maybeFireRecap()
-    expect(generic.context.generateColdCallCoaching).toHaveBeenCalledTimes(1)
-    expect(generic.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'cold-call' })
+    expect(generic.context.generateColdCallCoaching).not.toHaveBeenCalled()
+    expect(generic.context.ask.run.mock.calls[0]?.[0]).toMatchObject({ recapMode: 'general' })
     generic.context.pm = null
     const mode = evaluate<string>(reviewModeExpression(), generic.context)
-    expect(mode).toBe('cold-call')
-    expect(summaryHeading(mode)).toBe('Cold call summary')
+    expect(mode).toBe('general')
   })
 
   it('the coaching callback itself never asks the model for another mode, an empty transcript, or a path', () => {

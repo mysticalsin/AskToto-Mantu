@@ -29,7 +29,7 @@ import { isExternalPreBriefOverlayHidden } from './components/ExternalPreBriefPo
 import { MeetingOverlayPrompts } from './components/MeetingOverlayPrompts'
 import type { ExternalPreBriefPayload } from '@shared/external-prebrief'
 import { hiddenFromScreenShare } from '@shared/screen-share-visibility'
-import { detectConsentObjection } from '@shared/recording-consent-notice'
+import { useConsentObjection } from './lib/use-consent-objection'
 import { useAppCoach } from './lib/live-coach/use-app-coach'
 import { useAsk, useAutoResize, useSettings, useAuth, useQuietRelease, type AnswerState } from './state'
 import { useLimitRecheckOnFocus } from './lib/limit-recheck'
@@ -1109,7 +1109,8 @@ export function App(): JSX.Element {
   startListenRef.current = startListen
 
   // Recap fires after the drain. A worker crash is that Stop. Coaching is a second ask.
-  const liveTitle = (): string => defaultMeetingTitle(listen.lines, meetingRunMode())
+  // A quoted first line is a display excerpt, never a calendar subject: it must not choose the mode.
+  const liveTitle = (): string => ''
   const cloudCoachOn = afterMeetingCoachEnabled(settings)
   const generateColdCallCoaching = useCallback(() => {
     if (!coldCallSummarySelected(classifiedLiveMode(meetingRunMode(), liveTitle()))) return undefined
@@ -1172,7 +1173,7 @@ export function App(): JSX.Element {
     const runId = ask.run({
       mode: preferLocalSummary ? 'summary' : 'recap',
       transcript: tx,
-      recapMode: savedRecapMode(meetingRunMode(), defaultMeetingTitle(listen.lines, meetingRunMode())),
+      recapMode: savedRecapMode(meetingRunMode()),
       // Inert server-side for mode:'recap'/'summary' (the transcript alone builds the request) — but keeps
       // retryAnswer's replay-gate (ask.answer?.prompt) truthy so "Retry summary" works after a failure,
       // same reasoning as the Summarize quick action above.
@@ -1230,9 +1231,7 @@ export function App(): JSX.Element {
     maybeFireRecap() // covers the rare case where listen.listening is already false (no drain pending)
   }, [listen.stop, listen.text, maybeFireRecap])
 
-  const handleConsentObjection = useCallback(() => {
-    if (!listen.listening || objectionStopFiredRef.current) return
-    objectionStopFiredRef.current = true
+  const stoppingForObjection = useCallback(() => {
     ask.cancel()
     suggest.clear()
     advanceMeetingSession(meetingSessionRef, 'hand-off')
@@ -1242,34 +1241,27 @@ export function App(): JSX.Element {
       lastConsentReminderAt: 0,
       ...(managedConsent ? {} : { recordingConsent: false })
     })
-    const finalizeStopped = (): void => {
+  }, [ask.cancel, suggest.clear, patch])
+
+  const { stopForObjection, objectionChoice } = useConsentObjection({
+    listening: listen.listening,
+    lines: listen.lines,
+    stopListening: listen.stop,
+    meetingStartRef,
+    firedRef: objectionStopFiredRef,
+    stopped: consentObjectionStopped,
+    setStopped: setConsentObjectionStopped,
+    onStopping: stoppingForObjection,
+    onStopped: useCallback(() => {
       advanceMeetingSession(meetingSessionRef, 'drained')
-      if (meetingStartRef.current > 0)
-        void window.toto.discardDraftTranscript?.(meetingStartRef.current).catch(() => undefined)
       setView('answer')
       setCollapsed(false)
-      setConsentObjectionStopped(true)
-      void window.toto.notifyConsentRecordingStopped?.()
+    }, [setView]),
+    onKeep: () => {
+      void saveLiveMeetingNowRef.current?.(listen.getLines(), meetingStartRef.current, '')
+      setView('review')
     }
-    listen.stop(finalizeStopped)
-  }, [listen.listening, listen.stop, ask.cancel, suggest.clear, patch, setView])
-
-  useEffect(() => {
-    return window.toto.onConsentObjection?.(() => {
-      handleConsentObjection()
-    })
-  }, [handleConsentObjection])
-
-  useEffect(() => {
-    if (!listen.listening || objectionStopFiredRef.current || listen.lines.length === 0) return
-    const tail = listen.lines.slice(-4)
-    for (const line of tail) {
-      if (detectConsentObjection(line.text).objected) {
-        handleConsentObjection()
-        return
-      }
-    }
-  }, [listen.listening, listen.lines, handleConsentObjection])
+  })
   const startWatchdog = useStartWatchdog(
     listen.listening,
     !!(operatorGateNotice || listen.error || cloudConsentFlow.request || navigationGuardRequest),
@@ -2468,9 +2460,9 @@ export function App(): JSX.Element {
       listen={listen}
       consentReminderOpen={consentReminderOpen}
       setConsentReminderOpen={setConsentReminderOpen}
-      consentObjectionStopped={consentObjectionStopped}
+      consentObjectionStopped={objectionChoice ?? consentObjectionStopped}
       onDismissConsentObjectionStopped={() => setConsentObjectionStopped(false)}
-      onConsentObjectionStop={handleConsentObjection}
+      onConsentObjectionStop={stopForObjection}
       patch={patch}
       openSettings={openSettings}
       coach={coach}

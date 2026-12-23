@@ -1,4 +1,5 @@
 import { briefIsEmpty, composeBrief, type BriefResult, type CoachBrief } from '@shared/live-coach/brief'
+import { recordingIsThatMeeting } from '@shared/live-coach/consent'
 import type { SealedScope } from '../../infra/storage/sealed-scoped-store'
 import type { BrainBriefPort } from './brief-brain-port'
 import type { Counterpart, CounterpartSource } from './counterpart'
@@ -158,7 +159,7 @@ export function createBriefService(deps: BriefServiceDeps): BriefService {
     async inProgressInfo(meetingKey) {
       const pick = await underWay()
       if (!pick) return { inProgress: false, plannedEndMs: null }
-      const inProgress = meetingKey === undefined || pick.meetingKey === meetingKey
+      const inProgress = meetingKey === undefined || recordingIsThatMeeting(meetingKey, pick.meetingKey)
       return { inProgress, plannedEndMs: pick.endMs ?? null }
     }
   }
