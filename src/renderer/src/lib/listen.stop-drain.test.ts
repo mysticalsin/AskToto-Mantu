@@ -1123,6 +1123,7 @@ describe('live audio transport identity', () => {
     const originalTrack = streams[0].track
     originalTrack.readyState = 'ended'
     originalTrack.onended?.()
+    await vi.advanceTimersByTimeAsync(0) // the old channel hands over its buffered audio before it closes
     await settle()
     expect(render('parakeet').capturing).toBe(false)
     expect(micAcquisitions).toBe(2)
@@ -2842,6 +2843,7 @@ describe('useListen Stop flush ownership', () => {
 
     addModuleImpl = () => new Promise((resolve) => void (resolveModule = resolve))
     initialTrack.onended?.()
+    await vi.advanceTimersByTimeAsync(0) // the old channel hands over its buffered audio before it closes
     await settle()
     const recovery = streams.at(-1)
     expect(contexts).toHaveLength(2)
@@ -3407,6 +3409,7 @@ describe('on-device fallback after cloud speech fails (LS-2)', () => {
 
     await failFrame(new Error('synthetic frame transport failure'))
     await vi.waitFor(() => expect(renderBroker()).toMatchObject({ ready: true, error: ON_DEVICE_FALLBACK_NOTE }))
+    await settle() // a queued window waits for the model load before it is decoded
 
     const after = renderBroker()
     expect(after).toMatchObject({ listening: true, capturing: true, loading: false })

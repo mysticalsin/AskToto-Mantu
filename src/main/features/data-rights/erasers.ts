@@ -13,6 +13,7 @@
  */
 import { readdir, rm, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
+import { DAMAGED_SETTINGS_PREFIX } from '@shared/data-store-settings-rows'
 import { DATA_STORES, type DataStoreEntry, type DataStoreId } from '@shared/data-store-inventory'
 import type { EraserOutcome, StoreEraser } from './erasure-orchestrator'
 import { resetVoiceprintCaches } from '../../speaker-id-cache'
@@ -29,8 +30,8 @@ export interface ErasureHost {
   deleteMeetings(ownerCurrent: () => boolean): Promise<{ ok: boolean; deleted: number; failed: number }>
   /** How many saved meetings of Métis's own are in the meetings folder. */
   meetingCount(): Promise<number>
-  purgeBrain(): { ok: boolean }
-  removeWiki(): { ok: boolean }
+  purgeBrain(): { ok: boolean } | Promise<{ ok: boolean }>
+  removeWiki(): { ok: boolean } | Promise<{ ok: boolean }>
   purgeGraph(): void
   clearArtifacts(): void
   clearHistoryCache(): void
@@ -149,6 +150,11 @@ async function crashLogs(host: ErasureHost): Promise<string[]> {
   }
 }
 
+async function damagedSettings(host: ErasureHost): Promise<string[]> {
+  const names = await readdir(host.userData()).catch((): string[] => [])
+  return names.filter((n) => n.startsWith(DAMAGED_SETTINGS_PREFIX)).map((n) => join(host.userData(), n))
+}
+
 /** Folders inside Crashpad that hold the minidumps (macOS/Linux and Windows layouts); its settings and metadata files are not dumps. */
 const CRASHPAD_DUMP_FOLDERS = ['completed', 'pending', 'new', 'attachments', 'reports'] as const
 
@@ -192,6 +198,25 @@ const DELETE_ALL_RESIDUE_PATH_STORES = [
   'save-receipts'
 ] as const satisfies readonly DataStoreId[]
 
+/** What the person typed and what Métis remembers about them: the same one-button flow removes these too. */
+const DELETE_ALL_PERSONAL_STORES = [
+  'conversations',
+  'conversation-workspace',
+  'assistants',
+  'user-memory'
+] as const satisfies readonly DataStoreId[]
+
+/** The notes Métis itself writes into the meetings folder, one per remembered item. No other name matches. */
+const MEMORY_NOTE = /^memory-[0-9a-f]{32}\.md$/
+
+async function memoryNotes(root: string): Promise<string[]> {
+  try {
+    return (await readdir(dirname(root))).filter((n) => MEMORY_NOTE.test(n)).map((n) => join(dirname(root), n))
+  } catch {
+    return []
+  }
+}
+
 /**
  * Erases those stores and probes them again. Never reports success while anything remains: `failed` names the stores
  * (ids only, never a path) that could not be fully removed. Only Métis-owned names are touched in the meetings folder:
@@ -204,10 +229,25 @@ export async function eraseDeleteAllResidue(
   const root = host.brainRoot()
   const brainSwept = await removeAll(await brainSiblings(root))
   if (brainSwept.failed || (await brainSiblings(root)).length > 0) failed.push('brain-backup')
-  for (const id of DELETE_ALL_RESIDUE_PATH_STORES) {
+  if ((await removeAll(await memoryNotes(root))).failed) failed.push('user-memory')
+  for (const id of [...DELETE_ALL_RESIDUE_PATH_STORES, ...DELETE_ALL_PERSONAL_STORES]) {
     const found = DATA_STORES.find((e) => e.id === id)
     if (!found) {
       failed.push(id)
+      continue
+    }
+    // With no verified partition these files cannot be named: that only matters if any are on disk.
+    if (!pathsOf(found, host)) {
+      const folders = (found.partitionPaths ?? []).map((p) => join(host.userData(), p.split('/')[0]))
+      const kept = await Promise.all(
+        folders.map((folder) =>
+          readdir(folder).then(
+            (names) => names.length,
+            () => 0
+          )
+        )
+      )
+      if (kept.some((count) => count > 0)) failed.push(id)
       continue
     }
     const eraser = id === 'voiceprints' ? voiceprintEraser(found, host) : pathEraser(found, host)
@@ -219,7 +259,7 @@ export async function eraseDeleteAllResidue(
     }
     if (bad) failed.push(id)
   }
-  return { ok: failed.length === 0, failed }
+  return { ok: failed.length === 0, failed: [...new Set(failed)] }
 }
 
 /** The erasers keyed by inventory id. A `delete` row with no entry here is reported `failed` by the orchestrator. */
@@ -239,7 +279,7 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
   const brain: StoreEraser = {
     async erase() {
       const root = host.brainRoot()
-      const purged = host.purgeBrain()
+      const purged = await host.purgeBrain()
       const swept = await removeAll(await brainSiblings(root))
       const left = await brainSiblings(root)
       return { outcome: !purged.ok || swept.failed || left.length > 0 ? 'failed' : 'erased', count: swept.removed }
@@ -276,7 +316,7 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
     'brain-preserved': brain,
     wiki: {
       async erase() {
-        return { outcome: host.removeWiki().ok ? 'erased' : 'failed' }
+        return { outcome: (await host.removeWiki()).ok ? 'erased' : 'failed' }
       }
     },
     graph: pathEraser(entry('graph'), host, () => host.purgeGraph()),
@@ -300,6 +340,10 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
     'feedback-tickets': pathEraser(entry('feedback-tickets'), host),
     'mcp-push-queue': pathEraser(entry('mcp-push-queue'), host),
     'history-cache': hook(() => host.clearHistoryCache()),
+    'settings-damaged': {
+      erase: async () => outcomeOf(await removeAll(await damagedSettings(host))),
+      present: async () => (await damagedSettings(host)).length > 0
+    },
     'crash-logs': {
       async erase() {
         return outcomeOf(await removeAll(await crashLogs(host)))

@@ -97,4 +97,16 @@ describe('general-answer-cache-store', () => {
     nowMs += 120_000
     expect(await store.lookup(k1)).toBeNull()
   })
+
+  it('keeps which model and step answered, across a cold reload', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'metis-ans-cache-'))
+    dirs.push(dir)
+    const ownerSession = { currentOwnerKey: () => OWNER, currentTenantKey: () => TENANT }
+    const key = buildGeneralCacheKey('What is the difference between CAPEX and OPEX?', 'auto', 'off')
+    const answeredBy = { provider: 'claude-cli', model: 'sonnet', tier: 'think', steppedUp: true }
+    const tokens = { inputTokens: 3, outputTokens: 2, answeredBy }
+    await createGeneralAnswerCache(dir, ownerSession, codec, () => PID).put(key, 'CAPEX is spend on assets.', tokens)
+    const hit = await createGeneralAnswerCache(dir, ownerSession, codec, () => PID).lookup(key)
+    expect(hit?.entry).toMatchObject({ answeredBy })
+  })
 })

@@ -57,9 +57,8 @@ export function apiPickerFallbackProvider(allowed: string[] | null | undefined):
  *  path never asks for. */
 export function providerReadyCopy(
   provider: ProviderId,
-  /** MQA-263: true when this install already holds a working key it never asked the user for — the
-   *  installer-embedded Cloudflare key. Without it the generic branch below tells someone to "add your
-   *  key" for a key that shipped with the app and that they were never given a copy of. */
+  /** MQA-263: true when this install already holds a working key it never asked the user for, so the
+   *  generic branch below must not tell them to "add your key". */
   opts?: { alreadyConnected?: boolean }
 ): { label: string; hint: string } {
   const p = PROVIDERS[provider]

@@ -252,7 +252,12 @@ jobs:
           }
           & $tool -c $stage -s Install.ps1 -o $out -q
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$out/Install.intunewin")) { throw 'IntuneWinAppUtil did not produce Install.intunewin.' }
-          Copy-Item deploy/intune/Detect.ps1, deploy/intune/README.md $out
+          Copy-Item deploy/intune/README.md $out
+          # Detect.ps1 must require exactly the version this run builds: an old value would skip the upgrade.
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $detect = (Get-Content deploy/intune/Detect.ps1 -Raw) -replace "(?m)^\`$required = '[^']*'", "`$`$required = '$version'"
+          if (-not $detect.Contains("`$required = '$version'")) { throw "Detect.ps1 was not stamped with $version." }
+          Set-Content -Path "$out/Detect.ps1" -Value $detect -Encoding ascii -NoNewline
           Get-ChildItem $out | Format-Table Name, Length
         workingDirectory: $(APP)
         displayName: Package for Intune (.intunewin)

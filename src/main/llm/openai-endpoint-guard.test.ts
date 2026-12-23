@@ -1,11 +1,9 @@
 /**
  * openai-endpoint-guard.test.ts — the bring-your-own-endpoint providers must fail LOUDLY, never quietly.
  *
- * `new OpenAI({ apiKey })` with no baseURL defaults to api.openai.com. Two providers ship no endpoint of
- * their own — 'custom' (any OpenAI-compatible server the user runs) and 'cloudflare' (the operator's own
- * Worker, because Métis must never embed a Cloudflare account token) — so for those two a missing base URL
- * would mean sending the user's key, prompt and transcript to OpenAI's real backend. streamOpenAI refuses
- * instead, and this pins that refusal.
+ * `new OpenAI({ apiKey })` with no baseURL defaults to api.openai.com. 'custom' (any OpenAI-compatible server the
+ * user runs) ships no endpoint of its own, so a missing base URL would mean sending the user's key, prompt and
+ * transcript to OpenAI's real backend. streamOpenAI refuses instead, and this pins that refusal.
  */
 import { describe, it, expect, vi } from 'vitest'
 import type { AskStart } from '@shared/ipc'
@@ -33,22 +31,6 @@ function optsFor(providerId: ProviderId, baseURL?: string): StreamOptions {
 const drain = (): Promise<void> => new Promise((resolve) => queueMicrotask(() => resolve()))
 
 describe('streamOpenAI missing-endpoint guard', () => {
-  it('refuses a Cloudflare request with no Worker URL instead of falling back to api.openai.com', async () => {
-    const opts = optsFor('cloudflare')
-    const handle = streamOpenAI(opts)
-    await drain()
-
-    expect(opts.handlers.onError).toHaveBeenCalledTimes(1)
-    const message = vi.mocked(opts.handlers.onError).mock.calls[0][0]
-    // Names the provider the user actually picked, so the fix is obvious from the message alone.
-    expect(message).toContain('Cloudflare')
-    expect(message).toMatch(/no endpoint url set/i)
-    // Nothing was streamed and nothing was sent.
-    expect(opts.handlers.onDelta).not.toHaveBeenCalled()
-    expect(opts.handlers.onDone).not.toHaveBeenCalled()
-    expect(() => handle.abort()).not.toThrow()
-  })
-
   it('still refuses the Custom provider the same way (the original case, unchanged)', async () => {
     const opts = optsFor('custom')
     streamOpenAI(opts)
@@ -61,7 +43,7 @@ describe('streamOpenAI missing-endpoint guard', () => {
   it('reports the error asynchronously so the caller has already stored the handle', () => {
     // A synchronous onError re-enters attempt()/failover in index.ts, whose streams.set would then be
     // clobbered by this dummy handle — leaving Cancel and quit unable to abort the real fallback stream.
-    const opts = optsFor('cloudflare')
+    const opts = optsFor('custom')
     streamOpenAI(opts)
     expect(opts.handlers.onError).not.toHaveBeenCalled()
   })

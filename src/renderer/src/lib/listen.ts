@@ -4,6 +4,7 @@ import { createListenWorkerHost } from './listen-worker-host'
 import { createListenDecodePump } from './listen-decode-pump'
 import { createListenBrokerTransport } from './listen-broker-transport'
 import { createListenStopController } from './listen-stop-controller'
+import { publishSpeechProblem } from './listen-stop-drain'
 import type { ListenPauseController } from './listen-pause-effects'
 import type { TranscriptLine } from '@shared/ipc'
 
@@ -34,7 +35,8 @@ import {
 import type { CaptureDegraded, CaptureHealth } from './listen-capture-state'
 import { createListenAudioChannels, type ListenAudioChannel, type ListenMicCapture } from './listen-audio-channels'
 export { playListenChime } from './listen-audio-channels'
-import { acquireLoopback, acquireMic, createListenAudioRecovery } from './listen-audio-recovery'
+import { acquireLoopback, acquireMic, createListenAudioRecovery, flushCaptureChannel } from './listen-audio-recovery'
+import { rememberMicLabel } from './mic-label'
 export { acquireLoopback } from './listen-audio-recovery'
 import { failBrokerCaptureRecovery, themDeviceChangeAction } from './listen-audio-recovery'
 export { themDeviceChangeAction, themTracksLookDead } from './listen-audio-recovery'
@@ -401,6 +403,7 @@ export function useListen(
   const { pushAudio } = parts.decode
   const { disarmNetworkRetry, installPrewarm, setLanguage } = parts.worker
   const { onFlushAck, failAdmittedCapture, pause, pauseCtl, resume, stop, unmountTeardown } = parts.stop
+  const { stopWaiting, endStopWait } = parts.stop
   pauseCtlRef.current = pauseCtl
   const { clear, text, getLines } = parts.pipeline
   const { runListenStart } = parts.broker
@@ -483,7 +486,12 @@ export function useListen(
               return
             }
             console.warn(`[listen] ${speaker} audio track ended unexpectedly (device change / sleep)`)
-            audioChannels.close(speaker, channel)
+            // The worklet still holds speech from before the device went away: collect it, then close.
+            const close = (): void => audioChannels.close(speaker, channel)
+            const flushing = flushCaptureChannel(channel)
+            const closed = flushing
+              ? flushing.then(() => (stoppingNow() ? undefined : close()))
+              : Promise.resolve(close())
             if (speaker === 'you') {
               micSpeechAdmittedRef.current = false
               clearNoSpeechWarning()
@@ -496,13 +504,14 @@ export function useListen(
               }
               setState((current) => micLostState(current, MIC_LOST_MSG))
               void (async () => {
+                await closed
                 await channel.micCapture?.release?.()
                 if (captureAdmissionIsOpen(channel.admissionEpoch)) await recoverMicRef.current?.()
               })()
             } else {
               themDegradedRef.current = { side: 'them', note: THEM_LOST_MSG, permission: false }
               setState((current) => ({ ...current, error: THEM_LOST_MSG, captureDegraded: themDegradedRef.current }))
-              void recoverSystemAudioRef.current?.()
+              void closed.then(() => recoverSystemAudioRef.current?.())
             }
           },
           onContextState: (_speaker, channel) => {
@@ -633,6 +642,8 @@ export function useListen(
           if (!channel || channel.admissionEpoch !== epoch || !captureAdmissionIsOpen(epoch)) return false
           // Release this exact meeting capture before asking main for its replacement lease.
           // This is channel retirement only; it does not end or recap the meeting.
+          await flushCaptureChannel(channel)
+          if (stoppingNow()) return false // Stop seals and closes this channel itself
           audioChannels.close('you', channel)
           await channel.micCapture?.release?.()
           return channels.current.you !== channel && captureAdmissionIsOpen(epoch)
@@ -707,6 +718,14 @@ export function useListen(
     })
   }, [])
 
+  // Review shows why a meeting has no words. A failed model counts even once its banner is cleared.
+  useEffect(() => {
+    publishSpeechProblem(state.error, host.loadFailedRef?.current === true)
+  }, [state.error, state.listening, host])
+
+  // At start-up: a choice made before names were saved gets its name here.
+  useEffect(() => void rememberMicLabel(), [])
+
   // Memoized so consumers (App.tsx passes this whole object around as a dependency) only see a new
   // identity when a real piece of it changes — start/stop/pause/resume/clear/text are already
   // useCallback-stable, so without this the returned object was a fresh literal on every render.
@@ -716,6 +735,8 @@ export function useListen(
       lines,
       start,
       stop,
+      stopWaiting,
+      endStopWait,
       pause,
       resume,
       clear,
@@ -724,6 +745,20 @@ export function useListen(
       setLanguage,
       recoverSystem: audioRecovery.recoverSystemAudio
     }),
-    [state, lines, start, stop, pause, resume, clear, text, getLines, setLanguage, audioRecovery]
+    [
+      state,
+      lines,
+      start,
+      stop,
+      stopWaiting,
+      endStopWait,
+      pause,
+      resume,
+      clear,
+      text,
+      getLines,
+      setLanguage,
+      audioRecovery
+    ]
   )
 }

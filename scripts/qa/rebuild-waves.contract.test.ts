@@ -468,10 +468,10 @@ describe('QA rebuild contracts — Wave 4 confidential MCP', () => {
     expect(review).toMatch(/!confidentialFlag/)
   })
 
-  it('pushQueue skips confidential outbound actions', () => {
-    const q = read('src/main/mcp/pushQueue.ts')
-    expect(q).toMatch(/confidential/)
-    expect(q).toMatch(/skipped_confidential|skip.*confidential/i)
+  it('a confidential meeting is held before and after the confirm card', () => {
+    const main = read('src/main/index.ts')
+    expect(main).toMatch(/mcp\.push\.skipped_confidential/)
+    expect(main).toMatch(/recheck: confidentialHold/)
   })
 })
 

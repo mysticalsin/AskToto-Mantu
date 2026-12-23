@@ -9,6 +9,7 @@ import { cpus, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { app, utilityProcess, type UtilityProcess } from 'electron'
 import { mainLog } from './logger'
+import { parakeetHeld } from './parakeet-hold'
 import { SILENCE_RMS_THRESHOLD } from './silence-gate'
 import { resolveFrenchLanguageHint } from '../shared/asr-decode-bias'
 import { currentAsrLanguagePin, peekAsrVocabulary, readAsrVocabularyForDecode } from './asr-vocabulary-snapshot'
@@ -200,6 +201,8 @@ function armIdleTimer(generation: HostGeneration): void {
     ) {
       return
     }
+    // Held: stay loaded. Listen stop releases the helper, and the next request arms this timer again.
+    if (parakeetHeld()) return
     void terminateGeneration(generation, new Error('Parakeet idle timeout.')).catch((error) => {
       mainLog.warn('[parakeet] idle helper did not exit:', asError(error).message)
     })
@@ -670,7 +673,8 @@ export async function parakeetRelease(): Promise<void> {
 
 /** Release the Parakeet helper immediately if it is idle (no active/queued requests) to reclaim ONNX arena RAM. */
 export async function parakeetReleaseIfIdle(): Promise<void> {
-  if (blockedRelease || releaseGate) return
+  // A meeting holds the helper: the next window would reload it straight away, inside its decode budget.
+  if (blockedRelease || releaseGate || parakeetHeld()) return
   if (!current || current.state !== 'active' || current.pending.size > 0 || admittedRequests > 0) return
   await terminateGeneration(current, new Error('Parakeet released while idle to reclaim memory.'))
 }

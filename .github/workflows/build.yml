@@ -261,7 +261,7 @@ jobs:
       # those declared prefixes, so the two lists cannot drift apart again.
       #
       # Roots cover where keys actually live, not just src/: scripts/ (the .mjs build and release chain,
-      # hence --include='*.mjs'), build/ (the installer-embedded Cloudflare key material), intelligence/src
+      # hence --include='*.mjs'), build/ (where build-embedded credential blobs are staged), intelligence/src
       # (a real source tree shipped as extraResources), and the packaging overlay. Excluded: *.test.ts and
       # scripts/qa, which plant deliberately dead key-shaped fixtures to exercise the redaction and
       # degrade paths — that is the harness working, not a leak.
@@ -622,14 +622,16 @@ jobs:
         shell: bash
         run: bash scripts/ci/build-ocr-core-target.sh win32-x64
       - run: npm run dist:win
+        id: dist_win
       # AppX packaging only works on Windows runners (needs the Windows SDK). This verification job sets
       # no Windows certificate, so its EXE/AppX artifacts are unsigned and are not customer releases.
       - run: npm run dist:win:appx
-      # G90: size budgets and the exact-artifact binding. Launch, idle CPU and memory are reported
-      # NOT_MEASURED on Windows (no headless process sampler in this repository), never as a pass.
+      # G90: budgets and the exact-artifact binding. Budgets are report-only; a metric marked required in
+      # packaged-budgets.json that could not be measured fails the step. Numbers land in the job summary.
       - name: Measure packaged budgets
+        timeout-minutes: 15
         shell: bash
-        run: node scripts/qa/measure-packaged.mjs release/win-unpacked/Metis.exe --installer "$(ls release/*.exe | head -n 1)" --out measure-report/packaged-measurements.json --launch --require-binding
+        run: node scripts/qa/measure-packaged.mjs release/win-unpacked/Metis.exe --installer "$(ls release/Metis-Setup-*.exe | head -n 1)" --out measure-report/packaged-measurements.json --launch --require-binding
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         continue-on-error: true
@@ -638,6 +640,13 @@ jobs:
           retention-days: 3
           if-no-files-found: warn
           path: measure-report/packaged-measurements.json
+      # F10: silent per-user install, start the installed app, silent uninstall. Runs even when the measurement
+      # failed, so one run reports both.
+      - name: Install, start and uninstall the Windows installer
+        if: ${{ !cancelled() && steps.dist_win.outcome == 'success' }}
+        timeout-minutes: 20
+        shell: bash
+        run: node scripts/qa/windows-install-check.mjs "$(ls release/Metis-Setup-*.exe | head -n 1)"
       # Installers only, same rationale as the macOS job (win-unpacked/ was ~7.5 GB per run).
       # continue-on-error is about WHAT THIS JOB PROVES. Everything that verifies the package — the
       # predist asset gates, the build, electron-builder, check-packaged-runtime and
@@ -647,6 +656,8 @@ jobs:
       # and every future PR, for a reason that has nothing to do with the code. if-no-files-found: error
       # is deliberately KEPT, so a build that genuinely produced no installer still fails the job.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        # A failed measurement or install check must not cost the reviewer the installer that shows why.
+        if: ${{ !cancelled() && steps.dist_win.outcome == 'success' }}
         continue-on-error: true
         with:
           name: metis-windows

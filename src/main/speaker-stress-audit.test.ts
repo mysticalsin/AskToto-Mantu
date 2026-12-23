@@ -302,7 +302,8 @@ describe('Grok 4.7 Adversarial Stress Suite — 72-Language Name Resolution', ()
         { speaker: 'them', name: 'Speaker 1', text: 'Aniu, twoja kolej.', t: 4000 },
         { speaker: 'them', name: 'Speaker 2', text: 'Jasne, zaczynam.', t: 7000 }
       ],
-      attendees: ['Marek Kowalski', 'Anna Nowak']
+      attendees: ['Marek Kowalski', 'Anna Nowak'],
+      callMatched: true
     })
     expect(polishRes.mapping.get('Speaker 1')).toBe('Marek Kowalski')
     expect(polishRes.mapping.get('Speaker 2')).toBe('Anna Nowak')

@@ -22,13 +22,13 @@ const QUICK_PROMPTS = [
   'why is the sky blue'
 ]
 
+// Hard, but nobody asked for depth: these start cheap and the cheap model hands them over (step-up-signal.ts).
 const HARD_PROMPTS = [
   'help me debug this stack trace',
   'design the database schema for multi-tenant',
   'optimize the SQL query performance',
   'refactor this module to remove the circular dependency',
   'prove this theorem by induction',
-  'think step by step about this',
   'explain the tradeoffs between microservices and monoliths',
   'compare these two vendors and recommend one',
   'analyze why our churn went up last quarter',
@@ -37,12 +37,18 @@ const HARD_PROMPTS = [
   '```ts\nfunction add(a: number, b: number) {\n  return a + b\n}\n```\n'.repeat(4) + 'review this code for bugs'
 ]
 
-describe('isHardQuestion: short ordinary asks stay quick, genuinely hard ones escalate', () => {
+const DEPTH_PROMPTS = ['think step by step about this', 'réfléchis bien à notre réponse', 'go deep on this']
+
+describe('isHardQuestion: every ask starts cheap unless the person asks for depth', () => {
   it.each(QUICK_PROMPTS)('quick: %s', (prompt) => {
     expect(isHardQuestion(prompt)).toBe(false)
   })
 
-  it.each(HARD_PROMPTS)('hard: %s', (prompt) => {
+  it.each(HARD_PROMPTS)('hard starts quick too: %s', (prompt) => {
+    expect(isHardQuestion(prompt)).toBe(false)
+  })
+
+  it.each(DEPTH_PROMPTS)('asks for depth: %s', (prompt) => {
     expect(isHardQuestion(prompt)).toBe(true)
   })
 
@@ -72,12 +78,12 @@ describe('routeTier', () => {
     expect(routeTier({ mode: 'vision', prompt }, 'auto')).toBe('base')
   })
 
-  it.each(HARD_PROMPTS)('auto: a genuinely hard ask goes to think (Sonnet-class), never deep: %s', (prompt) => {
+  it.each(DEPTH_PROMPTS)('auto: a wish for depth goes to think (Sonnet-class), never deep: %s', (prompt) => {
     expect(routeTier({ mode: 'answer', prompt }, 'auto')).toBe('think')
   })
 
   it('auto never reaches the deep tier, only Deep thinking (always) does', () => {
-    for (const prompt of [...QUICK_PROMPTS, ...HARD_PROMPTS]) {
+    for (const prompt of [...QUICK_PROMPTS, ...HARD_PROMPTS, ...DEPTH_PROMPTS]) {
       expect(routeTier({ mode: 'answer', prompt }, 'auto')).not.toBe('deep')
       expect(routeTier({ mode: 'answer', prompt }, 'always')).toBe('deep')
       expect(routeTier({ mode: 'answer', prompt }, 'never')).toBe('base')
@@ -114,11 +120,11 @@ describe('routeTier routeOn: route on the user own words, not the fixed scaffold
 
   it('a plain typed question routes on its own words even inside a long wrapped prompt', () => {
     expect(routeTier({ mode: 'answer', prompt: wrapped, routeOn: 'what time is it' }, 'auto')).toBe('base')
-    expect(routeTier({ mode: 'answer', prompt: wrapped, routeOn: 'refactor this function' }, 'auto')).toBe('think')
+    expect(routeTier({ mode: 'answer', prompt: wrapped, routeOn: 'think hard about this' }, 'auto')).toBe('think')
   })
 
   it('without routeOn the prompt is judged as before', () => {
-    expect(routeTier({ mode: 'answer', prompt: 'refactor this function' }, 'auto')).toBe('think')
+    expect(routeTier({ mode: 'answer', prompt: 'think hard about this function' }, 'auto')).toBe('think')
     expect(routeTier({ mode: 'answer', prompt: 'what is the capital of France' }, 'auto')).toBe('base')
   })
 
@@ -131,10 +137,10 @@ describe('routeTier routeOn: route on the user own words, not the fixed scaffold
 })
 
 describe('resolveModelTier', () => {
-  it('Anthropic defaults: base=Haiku, think=Sonnet, deep=Opus', () => {
+  it('Anthropic defaults: base=Haiku, think and deep=Sonnet', () => {
     expect(resolveModelTier('anthropic', {}, {}, 'base')).toMatch(/haiku/i)
-    expect(resolveModelTier('anthropic', {}, {}, 'think')).toBe('claude-sonnet-4-6')
-    expect(resolveModelTier('anthropic', {}, {}, 'deep')).toBe('claude-opus-4-8')
+    expect(resolveModelTier('anthropic', {}, {}, 'think')).toBe('claude-sonnet-5-6')
+    expect(resolveModelTier('anthropic', {}, {}, 'deep')).toBe('claude-sonnet-5-6')
   })
 
   it('deep falls back to think when a provider has no distinct deep model', () => {
@@ -155,5 +161,15 @@ describe('resolveModelTier', () => {
   it('user overrides win over provider defaults', () => {
     expect(resolveModelTier('anthropic', { anthropic: 'claude-opus-4-8' }, {}, 'base')).toBe('claude-opus-4-8')
     expect(resolveModelTier('deepseek', {}, { deepseek: 'deepseek-chat' }, 'think')).toBe('deepseek-chat')
+  })
+})
+
+describe('what goes up directly in auto', () => {
+  it('a short question starts on the cheapest step', () => {
+    expect(routeTier({ mode: 'answer', prompt: 'What is latency?' }, 'auto')).toBe('base')
+  })
+
+  it('the automatic recap after a meeting stays one step up', () => {
+    expect(routeTier({ mode: 'recap', prompt: '' }, 'auto')).toBe('think')
   })
 })

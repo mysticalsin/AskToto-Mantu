@@ -35,7 +35,10 @@ const COLOR_SPEAKING = new Color(0x5ab8f0)
 
 export const JARVIS_DT_DEFAULT_S = 1 / 60
 export const JARVIS_DT_MIN_S = 0.001
-export const JARVIS_DT_MAX_S = 0.05
+/** Wide enough for the 6 fps resting cadence; a longer gap is a pause, not motion to catch up on. */
+export const JARVIS_DT_MAX_S = 0.2
+/** Largest 60 Hz step the spring integration takes at once (50 ms). Slow frames are cut into these. */
+const JARVIS_SUBSTEP_MAX = 3
 
 /** Clamp elapsed frame delta to prevent integration spikes after pauses or hidden tabs. */
 export function jarvisFrameDt(clockAt: number, lastClockAt: number | null): number {
@@ -252,7 +255,8 @@ export function createJarvisPointSprite(): DataTexture {
 }
 
 export interface JarvisOrbHandle {
-  setState: (state: JarvisOrbState) => void
+  /** `producing`: an answer is being written, whatever state is drawn, so paint at the full rate. */
+  setState: (state: JarvisOrbState, producing?: boolean) => void
   /** OS reduced motion: below 1 slows the cloud (gentle, never frozen). */
   setMotionScale: (scale: number) => void
   setAnalyser: (a: AnalyserNode | null) => void
@@ -445,6 +449,7 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
   // Scaled clock that stays continuous when motionScale changes mid-session.
   let motionTime = 0
   let lastClockAt: number | null = null
+  let producing = false
 
   const applyTargets = (): void => {
     const next = JARVIS_STATE_TARGET[state]
@@ -512,9 +517,13 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
     let zTarget = Math.sin(t * 0.12) * 8 * zAmp
     if (state === 'thinking') zTarget = (Math.sin(t * 0.3) * 15 + Math.sin(t * 0.9) * 6) * zAmp
     else if (state === 'speaking') zTarget = (Math.sin(t * 0.15) * 6 - bass * 10) * zAmp
-    cloudZVel += (zTarget - cloudZ) * 0.008 * step
-    cloudZVel *= jarvisDampFactor(0.94, step)
-    cloudZ += cloudZVel * step
+    const substeps = Math.max(1, Math.ceil(step / JARVIS_SUBSTEP_MAX))
+    const subStep = step / substeps
+    for (let i = 0; i < substeps; i++) {
+      cloudZVel += (zTarget - cloudZ) * 0.008 * subStep
+      cloudZVel *= jarvisDampFactor(0.94, subStep)
+      cloudZ += cloudZVel * subStep
+    }
 
     points.rotation.x = spinX
     points.rotation.y = spinY
@@ -529,21 +538,23 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
     const a = p.array as Float32Array
     const cAttr = geo.getAttribute('color')
     const ca = cAttr.array as Float32Array
-    stepJarvisParticles({
-      pos: a,
-      vel,
-      phase,
-      homeRatios,
-      count: N,
-      t,
-      step,
-      velDamp: jarvisDampFactor(0.99, step),
-      currentRadius,
-      currentSpeed,
-      state,
-      bass,
-      mid
-    })
+    for (let i = 0; i < substeps; i++) {
+      stepJarvisParticles({
+        pos: a,
+        vel,
+        phase,
+        homeRatios,
+        count: N,
+        t,
+        step: subStep,
+        velDamp: jarvisDampFactor(0.99, subStep),
+        currentRadius,
+        currentSpeed,
+        state,
+        bass,
+        mid
+      })
+    }
     updateJarvisParticleColors({
       pos: a,
       colors: ca,
@@ -666,7 +677,7 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
     () => {
       if (!disposed) paint()
     },
-    () => jarvisLoopFps(state)
+    () => jarvisLoopFps(producing ? 'thinking' : state)
   )
 
   const onHostResize = (): void => {
@@ -749,9 +760,10 @@ export function createJarvisOrb(canvas: HTMLCanvasElement, opts: JarvisOrbOption
   }
 
   return {
-    setState(next) {
+    setState(next, answering = false) {
       if (!isJarvisOrbState(next)) return
       state = next
+      producing = answering
       syncMotion()
     },
     setMotionScale(scale) {
