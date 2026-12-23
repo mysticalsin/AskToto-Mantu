@@ -450,17 +450,21 @@ const ADDRESS_HANDOFF_REGEXES: readonly RegExp[] = [
   new RegExp(`(?:^|[,.\\s])${KOREAN_NAME}(?:님|씨)[,.\\s]*(?:어떻게 생각|부탁|말씀해|차례)`, 'gu')
 ]
 
-/** Written text gives a name its capital, so "Hello, our team" and "Hola, soy nuevo" name nobody. A text without
+/** Written text gives a name its capital, so "Hello, our team" and "Hola, soy nuevo" name nobody. A sentence without
  *  any capital cannot tell, and scripts without capitals are not affected. */
-function writtenAsName(word: string, text: string): boolean {
-  return !/^\p{Ll}/u.test(word) || !/\p{Lu}/u.test(text)
+function writtenAsName(match: RegExpExecArray, text: string): boolean {
+  if (!/^\p{Ll}/u.test(match[1])) return true
+  const at = match.index + match[0].indexOf(match[1])
+  const before = text.slice(0, at).replace(/^[\s\S]*[.!?…\n]/, '')
+  const after = text.slice(at).replace(/[.!?…\n][\s\S]*$/, '')
+  return !/\p{Lu}/u.test(before + after)
 }
 
 /** Extract a self-introduced speaker name from an utterance in any supported language. */
 export function extractMultilingualSelfIntro(text: string): string | null {
   for (const re of SELF_INTRO_REGEXES) {
     const m = re.exec(text)
-    if (m?.[1] && writtenAsName(m[1], text)) {
+    if (m?.[1] && writtenAsName(m, text)) {
       const cleaned = cleanExtractedName(m[1])
       if (cleaned) return cleaned
     }
@@ -482,7 +486,7 @@ export function extractMultilingualAddressHandoffs(text: string): string[] {
         const afterMatch = text.slice(m.index + m[0].length)
         if (PAST_THANKS_PRAISE_RE.test(afterMatch)) continue
       }
-      const cleaned = m[1] && writtenAsName(m[1], text) ? cleanExtractedName(m[1]) : null
+      const cleaned = m[1] && writtenAsName(m, text) ? cleanExtractedName(m[1]) : null
       if (!cleaned) continue
       const key = normalizeMultilingualToken(cleaned)
       if (!seen.has(key)) {

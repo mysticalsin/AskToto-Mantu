@@ -37,7 +37,14 @@ const data: DashboardData = brainToDashboard({
     }
   ],
   meetings: [
-    { source_file: 'call.md', date: '2026-01-10', title24: 'Call', sentiment: 'good', topics: [], account: null }
+    {
+      source_file: 'call.md',
+      date: '2026-01-10',
+      title24: 'Call',
+      sentiment: 'good',
+      topics: ['Renewal date'],
+      account: null
+    }
   ]
 })
 

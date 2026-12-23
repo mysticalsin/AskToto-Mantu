@@ -280,6 +280,11 @@ describe('universal 72-language speaker attribution & real-name fusion', () => {
     expect(extractMultilingualAddressHandoffs('Gracias Sofía, te paso la palabra sobre los datos.')).toEqual(['Sofía'])
     expect(extractMultilingualSelfIntro("hi i'm sarah")).toBe('Sarah')
     expect(extractMultilingualAddressHandoffs('hey sarah what do you think')).toEqual(['Sarah'])
+    // Speech engines leave the capitals out of single sentences: each sentence is judged by itself.
+    expect(extractMultilingualSelfIntro("hi everyone i'm sarah chen, let's start. Thanks David, over to you.")).toBe(
+      'Sarah Chen'
+    )
+    expect(extractMultilingualSelfIntro('Gracias, David. Hola, soy nuevo en el equipo.')).toBeNull()
   })
 
   it('never hallucinates false names from multilingual stopwords and handles Unicode CJK/Arabic/Hindi sentence splitting', () => {
