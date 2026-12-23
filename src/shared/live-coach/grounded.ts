@@ -134,3 +134,5 @@ const DUE = new RegExp(
 
 /** Whether a promise already says when: then nobody needs to be asked for a date. */
 export const saysWhen = (text: string): boolean => DUE.test(text)
+
+export const duePhrase = (text: string): string | null => DUE.exec(text)?.[0] ?? null

@@ -41,7 +41,7 @@ const data = {
   account_graph: { nodes: [], edges: [] },
   account_summaries: [],
   sector_summaries: [],
-  meetings_feed: many(120, (i) => ({ slug: `m${i}-md`, title24: `Meeting ${i}`, date: day(i), account: 'Contoso', topics: ['budget'], sentiment: 'good', hasTranscript: true })),
+  meetings_feed: many(120, (i) => ({ slug: `m${i}-md`, title24: `Meeting ${i}`, date: day(i), account: i === 0 ? 'Fabrikam' : 'Contoso', topics: ['budget'], sentiment: 'good', hasTranscript: true })),
   warnings: [],
   ingest_errors: [],
   status: { meetings: 120, people: 0, accounts: 1, deals: 1, nodes: 0, edges: 0 }
@@ -74,6 +74,7 @@ describe('searchable lists and five tabs', () => {
     const html = renderToStaticMarkup(<MeetingsView data={data} />)
     expect(html.match(/meeting-row/g)).toHaveLength(50)
     expect(html).toContain('Show 50 more')
+    // Offered because the feed names two accounts; a choice of one would be no filter.
     expect(html).toContain('All accounts')
   })
 

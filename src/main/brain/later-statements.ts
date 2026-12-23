@@ -8,18 +8,21 @@
  */
 import type { MeetingExtraction } from '@shared/brain'
 import { alignQuote, extractNumerals } from '@shared/grounding'
+import { UNCONFIRMED } from '@shared/unconfirmed'
 import {
   findCorrections,
   fold,
   mentionsIn,
   MONTHS,
   WEEKDAYS,
+  readingSteps,
   type Correction,
   type Mention,
   type Reading
 } from './later-mentions'
+import type { Steps } from './in-steps'
 
-export const UNCONFIRMED = ' (unconfirmed)'
+export { UNCONFIRMED }
 
 /** The later value, written the way the old one was: same language, same capital, an ordinal stays an ordinal. */
 function written(next: Mention, old: Mention): string {
@@ -30,6 +33,12 @@ function written(next: Mention, old: Mention): string {
     return /^\p{Lu}/u.test(old.raw) ? word[0].toUpperCase() + word.slice(1) : word
   }
   if (!/^\d/.test(old.raw)) return next.raw
+  if (old.kind === 'money') {
+    const said = extractNumerals(next.raw)[0]?.value
+    if (said !== undefined && said * (old.scale ?? 1) === next.key) return next.raw
+    const n = next.key / (old.scale ?? 1)
+    return /,\d{3}/.test(old.raw) ? n.toLocaleString('en-US') : String(n)
+  }
   if (old.kind !== 'day' || !/\D/.test(old.raw)) return String(next.key)
   const n = next.key
   const suffix = n % 100 > 10 && n % 100 < 14 ? 'th' : (['th', 'st', 'nd', 'rd'][n % 10] ?? 'th')
@@ -48,25 +57,47 @@ function stale(field: string, c: Correction): Mention | undefined {
   return found.find((m) => sameValue(m, c.old!))
 }
 
-const holds = (quote: string, line: string | undefined): boolean =>
-  !!quote && !!line && fold(line).includes(fold(quote))
-const inLine = (quote: string, line: string | undefined): boolean =>
-  holds(quote, line) || (!!quote && !!line && !!alignQuote(quote, line))
+function foldedLines(r: Reading): { folded: string[]; at: Map<string, number> } {
+  let memo = seen.get(r)
+  if (!memo) seen.set(r, (memo = { folded: r.lines.map(fold), at: new Map() }))
+  return memo
+}
 
 const contentShared = (r: Reading, a: string, b: string): number => {
   const other = new Set(r.content(b))
   return r.content(a).filter((w) => other.has(w)).length
 }
 
-/** The fact and the correction are about the same thing: its quote is one of the two statements, or its words are. */
-const linked = (r: Reading, c: Correction, text: string, quote: string): boolean =>
-  inLine(quote, r.lines[c.oldLine]) || inLine(quote, r.lines[c.line]) || contentShared(r, text, c.oldText) >= 2
+/** Per reading: its folded lines, and where each quote was found. A long meeting has thousands of lines. */
+const seen = new WeakMap<Reading, { folded: string[]; at: Map<string, number> }>()
 
 /** Where a quote was said: the first speaker line that holds it, or -1. */
-const lineOf = (r: Reading, quote: string): number => {
-  // The exact words first: aligning a quote against every line of a long meeting is slow.
-  const exact = r.lines.findIndex((l) => holds(quote, l))
-  return exact >= 0 ? exact : r.lines.findIndex((l) => inLine(quote, l))
+function lineOf(r: Reading, quote: string): number {
+  if (!quote) return -1
+  const memo = foldedLines(r)
+  let found = memo.at.get(quote)
+  if (found !== undefined) return found
+  // The exact words first. Aligning is slow, so only lines holding most of the quote's words are aligned:
+  // a match needs 85 percent of them.
+  const wanted = fold(quote)
+  found = memo.folded.findIndex((l) => l.includes(wanted))
+  if (found < 0) {
+    const words = wanted.split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+    const near = (line: string): boolean => words.filter((w) => line.includes(w)).length >= words.length * 0.7
+    found = memo.folded.findIndex((l, i) => near(l) && !!alignQuote(quote, r.lines[i]))
+  }
+  memo.at.set(quote, found)
+  return found
+}
+
+/** The fact and the correction are about the same thing: its quote is one of the two statements, or its words are. */
+function linked(r: Reading, c: Correction, text: string, quote: string): boolean {
+  const at = lineOf(r, quote)
+  // The correction's own line may repeat words first said earlier, so it counts when it holds them exactly.
+  return (
+    (at >= 0 && (at === c.oldLine || at === c.line || foldedLines(r).folded[c.line].includes(fold(quote)))) ||
+    contentShared(r, text, c.oldText) >= 2
+  )
 }
 
 interface Fact {
@@ -78,7 +109,7 @@ interface Fact {
 }
 
 function takenBack(r: Reading, fact: Fact): boolean {
-  if (!fact.quote) return false
+  if (!fact.quote || !r.reversals.length) return false
   const at = lineOf(r, fact.quote)
   const about = `${fact.text} ${fact.quote}`
   return r.reversals.some((v) => {
@@ -102,7 +133,7 @@ function settleFact(r: Reading, fact: Fact): Fact {
       m ? field.slice(0, m.start) + written(c.next!, m) + field.slice(m.end) : field
     out = { ...out, text: put(out.text, inText), due: put(out.due, inDue), quote: r.lines[c.line] }
   }
-  if (out.by !== undefined) {
+  if (out.by !== undefined && r.takeovers.length) {
     const at = lineOf(r, out.quote)
     for (const t of r.takeovers) {
       if (at < 0 || at > t.line || t.line - at > 2 || !r.isFirstPerson(r.lines[at])) continue
@@ -118,16 +149,23 @@ function settleFact(r: Reading, fact: Fact): Fact {
 
 const marked = (text: string): string => (text.endsWith(UNCONFIRMED) ? text : text + UNCONFIRMED)
 
-function settleStatements<T extends { statement: string; quote: string; confidence: string }>(
+function* settleStatements<T extends { statement: string; quote: string; confidence: string }>(
   r: Reading,
   items: T[]
-): T[] {
-  return items.map((s) => {
-    if (s.statement.endsWith(UNCONFIRMED)) return s
-    const f = settleFact(r, { text: s.statement, quote: s.quote, due: '', unconfirmed: false })
-    if (f.unconfirmed) return { ...s, statement: marked(f.text), confidence: 'AMBIGUOUS' }
-    return f.text === s.statement ? s : { ...s, statement: f.text, quote: f.quote }
-  })
+): Steps<T[]> {
+  const out: T[] = []
+  for (const s of items) {
+    yield
+    out.push(settleStatement(r, s))
+  }
+  return out
+}
+
+function settleStatement<T extends { statement: string; quote: string; confidence: string }>(r: Reading, s: T): T {
+  if (s.statement.endsWith(UNCONFIRMED)) return s
+  const f = settleFact(r, { text: s.statement, quote: s.quote, due: '', unconfirmed: false })
+  if (f.unconfirmed) return { ...s, statement: marked(f.text), confidence: 'AMBIGUOUS' }
+  return f.text === s.statement ? s : { ...s, statement: f.text, quote: f.quote }
 }
 
 const NUMERIC_KINDS: Record<string, Mention['kind'][]> = {
@@ -158,13 +196,13 @@ export function correctedLater(value: string | number, quote: string, preparedTe
 }
 
 /** The reading with every fact that a later statement contradicts replaced or marked unconfirmed. */
-export function settleLater(x: MeetingExtraction, preparedText: string): MeetingExtraction {
-  const r = findCorrections(
+export function* settleLater(x: MeetingExtraction, preparedText: string): Steps<MeetingExtraction> {
+  const r = yield* readingSteps(
     preparedText,
     x.people.map((p) => p.name)
   )
   if (!r.corrections.length && !r.takeovers.length && !r.reversals.length) return x
-  const commitments = x.commitments.map((c) => {
+  const settleCommitment = (c: MeetingExtraction['commitments'][number]): typeof c => {
     if (c.text.endsWith(UNCONFIRMED)) return c
     const f = settleFact(r, {
       text: c.text,
@@ -175,13 +213,23 @@ export function settleLater(x: MeetingExtraction, preparedText: string): Meeting
     })
     const next = { ...c, text: f.text, quote: f.quote, due_hint: f.due, by: f.by ?? c.by }
     return f.unconfirmed ? { ...next, text: marked(next.text), confidence: 'AMBIGUOUS' as const } : next
-  })
-  const numeric_facts = x.numeric_facts.map((n) => {
+  }
+  const commitments: MeetingExtraction['commitments'] = []
+  for (const c of x.commitments) {
+    yield
+    commitments.push(settleCommitment(c))
+  }
+  const settleNumber = (n: MeetingExtraction['numeric_facts'][number]): typeof n => {
     const c = supersededNumber(r, n.value, NUMERIC_KINDS[n.kind] ?? [], n.quote)
     if (!c) return n
     if (!c.certain) return { ...n, confidence: 'AMBIGUOUS' as const }
     return { ...n, value: c.next!.key, quote: r.lines[c.line] }
-  })
+  }
+  const numeric_facts: MeetingExtraction['numeric_facts'] = []
+  for (const n of x.numeric_facts) {
+    yield
+    numeric_facts.push(settleNumber(n))
+  }
   let deal = x.deal
   const amount = deal?.amount
   const c = amount && supersededNumber(r, amount.value, ['money', 'num'], amount.quote)
@@ -192,7 +240,7 @@ export function settleLater(x: MeetingExtraction, preparedText: string): Meeting
     deal,
     commitments,
     numeric_facts,
-    signals: settleStatements(r, x.signals),
-    missed_signals: settleStatements(r, x.missed_signals)
+    signals: yield* settleStatements(r, x.signals),
+    missed_signals: yield* settleStatements(r, x.missed_signals)
   }
 }

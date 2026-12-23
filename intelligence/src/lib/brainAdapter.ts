@@ -22,6 +22,7 @@ import type {
 } from '../types/data'
 import { buildGoingCold } from './goingCold.ts'
 import { slug } from './slug.ts'
+import { localDay } from '../../../src/shared/brain-decision-labels'
 import { adaptCalls } from './opportunity/adapt.ts'
 import { categorize, groundingOf, toInsights } from './coachingInsights.ts'
 import { evidenceForMeetings, meetingSignal } from './meetingContent.ts'
@@ -133,6 +134,7 @@ interface BrainAccount {
 }
 interface BrainPerson {
   id?: string
+  own?: boolean // the user's own entry from an earlier version: promises only, not a person they met
   aliases?: string[]
   name: string
   role: string | null
@@ -327,6 +329,12 @@ function toCommitment(c: BrainCommitment): Commitment {
 }
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/
+
+/** The local day of a meeting: due dates count from it, so a UTC day would be one off in the evening. */
+function meetingDay(value: string | undefined): string {
+  const text = value ?? ''
+  return text.length > 10 && Number.isFinite(Date.parse(text)) ? localDay(new Date(text)) : text.slice(0, 10)
+}
 const DAY_MS = 86_400_000
 
 /** Whole days from one YYYY-MM-DD to another (UTC arithmetic, so DST never shifts it). */
@@ -400,7 +408,7 @@ function toDeal(
       if (!m) return null
       return {
         file: ref.file,
-        date: (m.date || ref.date || '').slice(0, 10),
+        date: meetingDay(m.date || ref.date),
         label: m.title24 || ref.title,
         grade: m.sentiment,
         note: (m.topics ?? []).slice(0, 3).join(' · '),
@@ -411,7 +419,7 @@ function toDeal(
     .sort((a, b) => a.date.localeCompare(b.date))
 
   const meetingDays = dealMeetings
-    .map((ref) => (ref.date || '').slice(0, 10))
+    .map((ref) => meetingDay(ref.date))
     .filter((day) => ISO_DAY.test(day))
     .sort()
   // The sidecar is keyed by the entity's stable id (the file slug); an older read without ids falls back to
@@ -729,7 +737,7 @@ export function brainToDashboard(b: BrainRead): DashboardData {
         slug: slug(m.source_file),
         file: m.source_file,
         title24: m.title24,
-        date: (m.date || '').slice(0, 10),
+        date: meetingDay(m.date),
         account: m.account?.name ?? null,
         sentiment: m.sentiment,
         topics: m.topics ?? []
@@ -747,7 +755,8 @@ export function brainToDashboard(b: BrainRead): DashboardData {
 
   const status: StatusCounts = {
     meetings: indexedMeetings.length,
-    people: rawPeople.length,
+    // 'you' is the user's own promise ledger, not a person they met.
+    people: rawPeople.filter((p) => p.id !== 'you' && !p.own).length,
     accounts: rawAccounts.length,
     deals: rawDeals.length,
     nodes: rawNodes.length,

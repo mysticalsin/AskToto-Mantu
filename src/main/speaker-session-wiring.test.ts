@@ -25,8 +25,11 @@ import {
 } from './meeting-start-activation-authority'
 import { InputSessionLifecycleController } from './lifecycle/input-session-lifecycle-controller'
 import { retryWhileTranscriptPending } from './infra/scheduler/teams-transcript-retry'
-import { transcriptAutoSaveAllowsWrite, transcriptSaveFingerprint,
-  TranscriptSaveReceiptStore } from './transcript-save-receipts'
+import {
+  transcriptAutoSaveAllowsWrite,
+  transcriptSaveFingerprint,
+  TranscriptSaveReceiptStore
+} from './transcript-save-receipts'
 import { createListeningStateHandler } from './listening-state-ipc'
 import { acceptLiveSpeakerTransition as acceptMeetingPhaseTransition } from './lifecycle/meeting-phase-wiring'
 import { createSpeakerId, type SpeakerEnrollmentSnapshot, type SpeakerId } from './speaker-id'
@@ -44,8 +47,19 @@ const meetingPhaseIpcSource = ipcSource('meeting-phase-ipc')
 const asrFeedIpcSource = ipcSource('asr-feed-ipc')
 
 const VM_HOST = {
-  Map, Set, Date, Error, Number, Promise, Float32Array, Object, console, setTimeout, clearTimeout,
-  resolveFrenchLanguageHint, systemSpeakerFeed
+  Map,
+  Set,
+  Date,
+  Error,
+  Number,
+  Promise,
+  Float32Array,
+  Object,
+  console,
+  setTimeout,
+  clearTimeout,
+  resolveFrenchLanguageHint,
+  systemSpeakerFeed
 }
 function runInVm(sourceText: string, globals: Record<string, unknown>, expose: boolean): unknown {
   const context = vm.createContext({ ...VM_HOST, ...globals })
@@ -116,12 +130,15 @@ function actualIpcHandler(channel: string, globals: Record<string, unknown>): (.
 
 function modulePrelude(owner: ts.SourceFile): string {
   if (owner !== asrFeedIpcSource) return ''
-  const text = owner.statements.filter((statement) => {
-    const modifiers = (statement as ts.FunctionDeclaration).modifiers
-    const exported = modifiers?.some((mod) => mod.kind === ts.SyntaxKind.ExportKeyword)
-    const imported = ts.isImportDeclaration(statement) || ts.isImportEqualsDeclaration(statement)
-    return !imported && !exported
-  }).map((statement) => statement.getText(owner)).join('\n')
+  const text = owner.statements
+    .filter((statement) => {
+      const modifiers = (statement as ts.FunctionDeclaration).modifiers
+      const exported = modifiers?.some((mod) => mod.kind === ts.SyntaxKind.ExportKeyword)
+      const imported = ts.isImportDeclaration(statement) || ts.isImportEqualsDeclaration(statement)
+      return !imported && !exported
+    })
+    .map((statement) => statement.getText(owner))
+    .join('\n')
   return text ? `${text}\n` : ''
 }
 
@@ -551,7 +568,10 @@ function saveHandler(
     LiveMeetingStartedAtSchema,
     createHash,
     authSessionGeneration: () => 7,
-    transcriptSaveReceipts, transcriptSaveFingerprint, transcriptAutoSaveAllowsWrite, retryWhileTranscriptPending,
+    transcriptSaveReceipts,
+    transcriptSaveFingerprint,
+    transcriptAutoSaveAllowsWrite,
+    retryWhileTranscriptPending,
     stripProvisionalLines: (lines: unknown) => lines,
     // The handler's one write step (create, or rewrite the meeting's existing file) is exercised in
     // save-identity.relaunch.test.ts; here it is the injected save so these tests keep asserting stage order.
@@ -1375,7 +1395,7 @@ describe('exact import attempt integration', () => {
           captured = deps
         }
       },
-      EncryptedImportJobStore: class {},
+      AccountImportJobStore: class {},
       createImportMeetingWriteAdapters,
       saveMeeting,
       updateMeetingRecap,

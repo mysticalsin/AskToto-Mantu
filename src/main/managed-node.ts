@@ -14,11 +14,12 @@
 
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { app } from 'electron'
 import managedNodeManifest from '@shared/managed-node-manifest.json'
 import { system32Path } from './windows-system-root'
+import { renameWhenFree } from './infra/storage/durable-write'
 
 export const MANAGED_NODE_VERSION = managedNodeManifest.version
 export const MANAGED_NODE_ASSETS = managedNodeManifest.assets
@@ -155,10 +156,10 @@ export function vcredistQuietArgs(): string[] {
   return ['/install', '/quiet', '/norestart']
 }
 
-export function promoteManagedNodeExtract(tmpDir: string, destRoot: string): void {
+export async function promoteManagedNodeExtract(tmpDir: string, destRoot: string): Promise<void> {
   mkdirSync(dirname(destRoot), { recursive: true })
   rmSync(destRoot, { recursive: true, force: true })
-  renameSync(tmpDir, destRoot)
+  await renameWhenFree(tmpDir, destRoot)
   writeManagedNodeMarker(destRoot)
 }
 
@@ -199,10 +200,10 @@ export async function installManagedNodeFromArchive(archivePath: string, destRoo
     const inner = join(tmp, managedNodeInnerFolderName(archivePath.split(/[/\\]/).pop() || ''))
     const promoteFrom = existsSync(join(inner, 'node.exe')) || existsSync(join(inner, 'bin', 'node')) ? inner : tmp
     if (promoteFrom === inner) {
-      promoteManagedNodeExtract(inner, destRoot)
+      await promoteManagedNodeExtract(inner, destRoot)
       rmSync(tmp, { recursive: true, force: true })
     } else {
-      promoteManagedNodeExtract(tmp, destRoot)
+      await promoteManagedNodeExtract(tmp, destRoot)
     }
   } catch (e) {
     rmSync(tmp, { recursive: true, force: true })

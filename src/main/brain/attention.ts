@@ -50,7 +50,7 @@ function fieldItems<T>(
       detail:
         describe === 'redact'
           ? `${fieldName} is unconfirmed — open the record to verify.`
-          : `${fieldName}: "${describe(field.value)}" is unconfirmed (AMBIGUOUS)`
+          : `${fieldName}: "${describe(field.value)}" was not stated clearly in the meeting`
     })
   }
   if (field.state === 'pinned' || field.state === 'edited') {

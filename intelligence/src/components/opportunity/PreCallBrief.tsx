@@ -23,7 +23,7 @@ function Promises({ title, items, named }: { title: string; items: Commitment[];
               {c.text}
               <span className="text-white/60">
                 {named && !/^them$/i.test(c.by) && ` · ${c.by}`}
-                {c.due_hint && ` · ${dueText(c.due_hint, c.date)}`}
+                {c.due_hint && ` · ${dueText(c.due_hint, c.date, undefined, c.text)}`}
               </span>
               <Source file={c.meeting} date={c.date} quote={c.quote} said={c.text} />
             </li>

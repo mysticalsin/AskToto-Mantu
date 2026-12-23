@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { Settings } from '@shared/ipc'
-import { MeetingExtractionSchema, type MeetingExtraction, type MeetingRef } from '@shared/brain'
+import { MeetingExtractionSchema, PersonEntitySchema, type MeetingExtraction, type MeetingRef } from '@shared/brain'
 
 const audit = vi.hoisted(() => vi.fn())
 vi.mock('./../logger', async (orig) => ({ ...(await orig<typeof import('../logger')>()), auditLog: audit }))
@@ -51,7 +51,8 @@ import {
   readPerson,
   slugify,
   writeIndex,
-  writeMeetingExtraction
+  writeMeetingExtraction,
+  writePerson
 } from './store'
 import { forgetPerson, personIdHash, scrubExtractionOf } from './forget-person'
 import { makeMatcher } from './forget-scrub'
@@ -315,6 +316,8 @@ describe('forgetPerson', () => {
   })
 
   it('does not count a page it could not remove as removed', async () => {
+    // Publishing off: every page step is then a removal, so each one is refused. A rewritten page would be a real one.
+    s.publishBrainPages = false
     wiki.refuse = true
     const r = await forgetPerson(s, 'quentin-vale')
     expect(r).toMatchObject({ complete: false, counts: { wiki_pages: 0 } })
@@ -551,5 +554,16 @@ describe('no resurrection after the erasure', () => {
     expect(out.call_metrics).toBeUndefined()
     const pair = solo.replace('**[10:00:40] You:**', '**[10:00:30] Them (Dana Roe):** Dana here.\n**[10:00:40] You:**')
     expect(retainExtraction(s, fresh, pair, pair).call_metrics).toBeDefined()
+  })
+})
+
+describe("the user's own ledger", () => {
+  it("cannot be forgotten: 'you' is a word every record holds", async () => {
+    await writePerson(s, 'you', PersonEntitySchema.parse({ id: 'you', name: 'You' }))
+    const before = filesContaining('you').length
+    const result = await forgetPerson(s, 'you')
+    expect(result.ok).toBe(false)
+    expect(readPerson(s, 'you')).not.toBeNull()
+    expect(filesContaining('you').length).toBe(before)
   })
 })

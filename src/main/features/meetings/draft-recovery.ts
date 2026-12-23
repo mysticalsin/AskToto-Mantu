@@ -26,10 +26,11 @@ import { readMeetingFields } from './meeting-document'
 import { getMeetingSpeechReadLimitBytes, renderMeetingTranscriptAsync } from './meeting-speech'
 import { stamp } from './transcript-document-format'
 import { matchesSavedReceiptIdentity } from './saved-receipt-identity'
+import { restoreKeptMeetings } from './unsaved-meeting-keep'
 import { readRevisionCheckpoint } from './transcript-checkpoint'
 
 /** `.autosave-draft-<stamp>-<ms>.md`, capturing the second-resolution stamp every saved meeting name starts with. */
-const DRAFT_NAME = /^\.autosave-draft-(\d{4}-\d{2}-\d{2}_\d{6})-\d{3}\.md$/
+const DRAFT_NAME = /^\.autosave-draft-(\d{4}-\d{2}-\d{2}_\d{6})-\d{3}(?:~u-(?:[0-9a-f]{24}|none))?\.md$/
 const MEETING_TYPES = new Set(['meeting-transcript', 'meeting-summary'])
 
 interface MeetingDocument {
@@ -202,6 +203,7 @@ export async function recoverOrphanDrafts(settings: Settings): Promise<{ recover
   // The careful pass may still be writing this draft. Promotion waits so it cannot publish the pre-pass copy.
   await crashedMeetingAudioRecovery()
   await erasureFenceReady() // G82: the fence file is read before any recovery asks it a question
+  await restoreKeptMeetings(settings).catch(() => undefined) // meetings the folder refused last session
   // A save killed between its temp write and its rename leaves `<meeting>.md.<hex>.tmp`; recovery rebuilds the
   // meeting from the draft or journal, so the stale temp is dead weight (and a stray copy of the transcript).
   try {

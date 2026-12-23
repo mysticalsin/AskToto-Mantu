@@ -18,6 +18,7 @@ import { DATA_STORES, type DataStoreEntry, type DataStoreId } from '@shared/data
 import type { EraserOutcome, StoreEraser } from './erasure-orchestrator'
 import { resetVoiceprintCaches } from '../../speaker-id-cache'
 import { meetingAudioBase } from '../meetings'
+import { isOpenAccountName } from '../../memory-partition/item-owner'
 
 export interface ErasureHost {
   userData(): string
@@ -128,16 +129,35 @@ async function brainSiblings(root: string): Promise<string[]> {
     .map((n) => join(dirname(root), n))
 }
 
+const KEPT_MEETINGS = 'unsaved-meetings'
+
+/** The open account's copies kept on this computer: another account's stay. */
+async function keptCopies(host: Pick<ErasureHost, 'userData'>): Promise<string[]> {
+  const dir = join(host.userData(), KEPT_MEETINGS)
+  const names = await readdir(dir).catch((error: NodeJS.ErrnoException): string[] => {
+    if (error.code === 'ENOENT') return []
+    throw error // unread is not erased
+  })
+  return names.filter(isOpenAccountName).map((n) => join(dir, n))
+}
+
 /** Drafts and half-written saves Métis itself leaves in the meetings folder. */
 const OWN_LEFTOVER = /^(?:\.autosave-draft-.*\.md|.+\.md\.[0-9a-f]+\.tmp)$/
 
 async function leftovers(host: ErasureHost): Promise<string[]> {
-  try {
-    const folder = host.meetingsFolder()
-    return (await readdir(folder)).filter((n) => OWN_LEFTOVER.test(n)).map((n) => join(folder, n))
-  } catch {
-    return []
+  const found: string[] = []
+  // The meetings folder, and the copies kept on this computer while that folder refused a save.
+  for (const folder of [() => host.meetingsFolder(), () => join(host.userData(), KEPT_MEETINGS)]) {
+    try {
+      const dir = folder()
+      found.push(
+        ...(await readdir(dir)).filter((n) => OWN_LEFTOVER.test(n) && isOpenAccountName(n)).map((n) => join(dir, n))
+      )
+    } catch {
+      // a folder that does not exist holds nothing
+    }
   }
+  return found
 }
 
 async function crashLogs(host: ErasureHost): Promise<string[]> {
@@ -207,11 +227,12 @@ const DELETE_ALL_PERSONAL_STORES = [
 ] as const satisfies readonly DataStoreId[]
 
 /** The notes Métis itself writes into the meetings folder, one per remembered item. No other name matches. */
-const MEMORY_NOTE = /^memory-[0-9a-f]{32}\.md$/
+const MEMORY_NOTE = /^memory-[0-9a-f]{32}(?:~u-(?:[0-9a-f]{24}|none))?\.md$/
 
 async function memoryNotes(root: string): Promise<string[]> {
   try {
-    return (await readdir(dirname(root))).filter((n) => MEMORY_NOTE.test(n)).map((n) => join(dirname(root), n))
+    const names = (await readdir(dirname(root))).filter((n) => MEMORY_NOTE.test(n) && isOpenAccountName(n))
+    return names.map((n) => join(dirname(root), n))
   } catch {
     return []
   }
@@ -230,6 +251,8 @@ export async function eraseDeleteAllResidue(
   const brainSwept = await removeAll(await brainSiblings(root))
   if (brainSwept.failed || (await brainSiblings(root)).length > 0) failed.push('brain-backup')
   if ((await removeAll(await memoryNotes(root))).failed) failed.push('user-memory')
+  const copies = await keptCopies(host).catch(() => null)
+  if (!copies || (await removeAll(copies)).failed) failed.push('meeting-drafts')
   for (const id of [...DELETE_ALL_RESIDUE_PATH_STORES, ...DELETE_ALL_PERSONAL_STORES]) {
     const found = DATA_STORES.find((e) => e.id === id)
     if (!found) {

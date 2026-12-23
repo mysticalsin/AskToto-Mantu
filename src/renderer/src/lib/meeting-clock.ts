@@ -1,7 +1,11 @@
+import { storedMeetingDurationMs } from '@shared/meeting-length'
+
 /** Pause accounting belongs to the meeting, not to a dock that can be parked and remounted. */
 export interface MeetingPauseClock {
   pausedMs: number
   pausedAt: number | null
+  /** The Stop click. Saves happen later (drain, recap, retries), and none of that time is meeting. */
+  endedAt?: number
 }
 
 export function freshMeetingPauseClock(): MeetingPauseClock {
@@ -16,4 +20,17 @@ export function setMeetingPaused(clock: MeetingPauseClock, paused: boolean, now:
     return { pausedMs: safePausedMs, pausedAt: null }
   }
   return { pausedMs: safePausedMs + Math.max(0, now - clock.pausedAt), pausedAt: null }
+}
+
+/** Start to Stop without the pauses. `clock` is null when the meeting being saved is no longer the one it timed. */
+export function savedLengthMs(
+  clock: MeetingPauseClock | null,
+  startedAt: number,
+  lines: readonly { t: number }[],
+  now: number
+): number {
+  if (!clock || !startedAt) return storedMeetingDurationMs(startedAt, lines, now)
+  const end = clock.endedAt ?? now
+  const paused = clock.pausedMs + (clock.pausedAt ? Math.max(0, end - clock.pausedAt) : 0)
+  return Math.max(0, end - startedAt - paused)
 }

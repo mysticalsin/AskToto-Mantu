@@ -86,7 +86,7 @@ function importDeps(settings: { speakerId: { enabled: boolean } }, speakerId: Re
         captured = deps
       }
     },
-    EncryptedImportJobStore: class {},
+    AccountImportJobStore: class {},
     createImportMeetingWriteAdapters,
     saveMeeting: async (_settings: unknown, _meeting: unknown, beforeReplace?: () => void) => {
       beforeReplace?.()

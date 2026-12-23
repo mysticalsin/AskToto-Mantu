@@ -1,5 +1,6 @@
 // What the first screen says. Every row carries the meeting it came from: a line without one is left out,
 // and no date, name or advice is added to what was said.
+import { UNCONFIRMED } from '../../../src/shared/unconfirmed'
 import type { Commitment, DashboardData, Deal } from '../types/data'
 import { dueDate } from './spokenDue.ts'
 import { daysSince } from './dates.ts'
@@ -67,7 +68,7 @@ const keyOf = (c: Commitment): string => `${c.text}||${c.by}||${c.meeting}||${c.
 const addDays = (day: string, n: number): string => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10)
 
 /** The day the words mean, counted from the meeting; '' when they hold no certain date. */
-const statedDue = (c: Commitment): string => dueDate(c.due_hint, c.date)
+const statedDue = (c: Commitment): string => (c.text.includes(UNCONFIRMED) ? '' : dueDate(c.due_hint, c.date))
 const isOld = (c: Commitment, today: string): boolean => c.status === 'open' && !statedDue(c) && (daysSince(c.date, today) ?? 0) > OLD_DAYS
 
 /** Every sourced promise once: the same one is written on its deal and on the person who made it. */

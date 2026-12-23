@@ -66,8 +66,15 @@ function fx(p: {
     topics: p.topics,
     sentiment: p.sentiment ?? 'mixed',
     account: p.account ? { name: p.account.name, sector: p.account.sector, confidence: 'EXTRACTED' } : null,
-    people: (p.people ?? []).map((pp) => ({ name: pp.name, role: pp.role ?? null, org: null, confidence: 'EXTRACTED' })),
-    deal: p.deal ? { name: p.deal.name, stage: p.deal.stage ?? 'open', win_likelihood_band: p.deal.band ?? null } : null,
+    people: (p.people ?? []).map((pp) => ({
+      name: pp.name,
+      role: pp.role ?? null,
+      org: p.account?.name ?? null,
+      confidence: 'EXTRACTED'
+    })),
+    deal: p.deal
+      ? { name: p.deal.name, stage: p.deal.stage ?? 'open', win_likelihood_band: p.deal.band ?? null }
+      : null,
     commitments: (p.commitments ?? []).map((c) => ({ ...c, quote: `"${c.text}"`, confidence: 'EXTRACTED' })),
     // Simulate hostile/malformed model output. Production must ignore both and stamp trusted frontmatter.
     source_mode: 'interview',
@@ -89,14 +96,83 @@ const transcriptMd = (daysAgo: number): string =>
 // Initech (technology): first-ever meeting 2 days ago (first contact / new account), no people
 // mapped (unexplored), its Pilot deal marked LOST this week.
 const FIXTURES: Fixture[] = [
-  fx({ file: 'acme-1.md', daysAgo: 90, account: { name: 'Acme', sector: 'banking' }, title: 'Migration kickoff', topics: ['migration', 'pricing'], people: [{ name: 'Claire Dubois', role: 'CFO' }, { name: 'Tom Reed' }], deal: { name: 'Acme Core Banking', band: 'mixed' } }),
-  fx({ file: 'acme-2.md', daysAgo: 75, account: { name: 'Acme', sector: 'banking' }, title: 'Migration security', topics: ['migration', 'security'], people: [{ name: 'Claire Dubois' }], deal: { name: 'Acme Core Banking', band: 'mixed' } }),
-  fx({ file: 'acme-3.md', daysAgo: 60, account: { name: 'Acme', sector: 'banking' }, title: 'Migration plan', topics: ['migration'], people: [{ name: 'Claire Dubois' }, { name: 'Tom Reed' }], deal: { name: 'Acme Core Banking', band: 'mixed' }, commitments: [{ text: 'intro Métis to the CISO', by: 'Claire Dubois' }] }),
-  fx({ file: 'acme-4.md', daysAgo: 3, account: { name: 'Acme', sector: 'banking' }, title: 'Pricing rollout', topics: ['pricing', 'rollout'], people: [{ name: 'Tom Reed' }], deal: { name: 'Acme Core Banking', band: 'good' }, commitments: [{ text: 'send the security pack', by: 'you', due_hint: 'by Friday' }] }),
-  fx({ file: 'acme-5.md', daysAgo: 1, account: { name: 'Acme', sector: 'banking' }, title: 'Add-on close', topics: ['rollout'], people: [{ name: 'Tom Reed' }], deal: { name: 'Acme Add-on', band: 'good' }, sentiment: 'good' }),
-  fx({ file: 'globex-1.md', daysAgo: 120, account: { name: 'Globex', sector: 'retail' }, title: 'RFP walkthrough', topics: ['rfp'], people: [{ name: 'Maria Silva' }], deal: { name: 'Globex RFP', band: 'mixed' } }),
-  fx({ file: 'globex-2.md', daysAgo: 70, account: { name: 'Globex', sector: 'retail' }, title: 'Renewal terms', topics: ['rfp', 'renewal'], people: [{ name: 'Maria Silva' }], deal: { name: 'Globex Renewal', band: 'concerning' }, commitments: [{ text: 'send renewal terms', by: 'you' }], sentiment: 'concerning' }),
-  fx({ file: 'initech-1.md', daysAgo: 2, account: { name: 'Initech', sector: 'technology' }, title: 'Pilot debrief', topics: ['pilot'], deal: { name: 'Initech Pilot', band: 'concerning' }, sentiment: 'concerning' })
+  fx({
+    file: 'acme-1.md',
+    daysAgo: 90,
+    account: { name: 'Acme', sector: 'banking' },
+    title: 'Migration kickoff',
+    topics: ['migration', 'pricing'],
+    people: [{ name: 'Claire Dubois', role: 'CFO' }, { name: 'Tom Reed' }],
+    deal: { name: 'Acme Core Banking', band: 'mixed' }
+  }),
+  fx({
+    file: 'acme-2.md',
+    daysAgo: 75,
+    account: { name: 'Acme', sector: 'banking' },
+    title: 'Migration security',
+    topics: ['migration', 'security'],
+    people: [{ name: 'Claire Dubois' }],
+    deal: { name: 'Acme Core Banking', band: 'mixed' }
+  }),
+  fx({
+    file: 'acme-3.md',
+    daysAgo: 60,
+    account: { name: 'Acme', sector: 'banking' },
+    title: 'Migration plan',
+    topics: ['migration'],
+    people: [{ name: 'Claire Dubois' }, { name: 'Tom Reed' }],
+    deal: { name: 'Acme Core Banking', band: 'mixed' },
+    commitments: [{ text: 'intro Métis to the CISO', by: 'Claire Dubois' }]
+  }),
+  fx({
+    file: 'acme-4.md',
+    daysAgo: 3,
+    account: { name: 'Acme', sector: 'banking' },
+    title: 'Pricing rollout',
+    topics: ['pricing', 'rollout'],
+    people: [{ name: 'Tom Reed' }],
+    deal: { name: 'Acme Core Banking', band: 'good' },
+    commitments: [{ text: 'send the security pack', by: 'you', due_hint: 'by Friday' }]
+  }),
+  fx({
+    file: 'acme-5.md',
+    daysAgo: 1,
+    account: { name: 'Acme', sector: 'banking' },
+    title: 'Add-on close',
+    topics: ['rollout'],
+    people: [{ name: 'Tom Reed' }],
+    deal: { name: 'Acme Add-on', band: 'good' },
+    sentiment: 'good'
+  }),
+  fx({
+    file: 'globex-1.md',
+    daysAgo: 120,
+    account: { name: 'Globex', sector: 'retail' },
+    title: 'RFP walkthrough',
+    topics: ['rfp'],
+    people: [{ name: 'Maria Silva' }],
+    deal: { name: 'Globex RFP', band: 'mixed' }
+  }),
+  fx({
+    file: 'globex-2.md',
+    daysAgo: 70,
+    account: { name: 'Globex', sector: 'retail' },
+    title: 'Renewal terms',
+    topics: ['rfp', 'renewal'],
+    people: [{ name: 'Maria Silva' }],
+    deal: { name: 'Globex Renewal', band: 'concerning' },
+    commitments: [{ text: 'send renewal terms', by: 'you' }],
+    sentiment: 'concerning'
+  }),
+  fx({
+    file: 'initech-1.md',
+    daysAgo: 2,
+    account: { name: 'Initech', sector: 'technology' },
+    title: 'Pilot debrief',
+    topics: ['pilot'],
+    deal: { name: 'Initech Pilot', band: 'concerning' },
+    sentiment: 'concerning'
+  })
 ]
 
 // Both storage modes run the identical planted world: the numbers must be indistinguishable whether
@@ -166,7 +242,13 @@ describe.each([
   it('entity counts match the planted world exactly', () => {
     expect(listEntities(s, 'account').sort()).toEqual(['acme', 'globex', 'initech'])
     expect(listEntities(s, 'person').sort()).toEqual(['claire-dubois', 'maria-silva', 'tom-reed'])
-    expect(listEntities(s, 'deal').sort()).toEqual(['acme-add-on', 'acme-core-banking', 'globex-renewal', 'globex-rfp', 'initech-pilot'])
+    expect(listEntities(s, 'deal').sort()).toEqual([
+      'acme-add-on',
+      'acme-core-banking',
+      'globex-renewal',
+      'globex-rfp',
+      'initech-pilot'
+    ])
     expect(extractions).toHaveLength(8)
   })
 
@@ -174,8 +256,16 @@ describe.each([
     expect(readAccount(s, 'acme')!.meetings).toHaveLength(5)
     expect(readAccount(s, 'globex')!.meetings).toHaveLength(2)
     expect(readAccount(s, 'initech')!.meetings).toHaveLength(1)
-    expect(readPerson(s, 'claire-dubois')!.meetings.map((m) => m.file).sort()).toEqual(['acme-1.md', 'acme-2.md', 'acme-3.md'])
-    expect(readPerson(s, 'tom-reed')!.meetings.map((m) => m.file).sort()).toEqual(['acme-1.md', 'acme-3.md', 'acme-4.md', 'acme-5.md'])
+    expect(
+      readPerson(s, 'claire-dubois')!
+        .meetings.map((m) => m.file)
+        .sort()
+    ).toEqual(['acme-1.md', 'acme-2.md', 'acme-3.md'])
+    expect(
+      readPerson(s, 'tom-reed')!
+        .meetings.map((m) => m.file)
+        .sort()
+    ).toEqual(['acme-1.md', 'acme-3.md', 'acme-4.md', 'acme-5.md'])
     expect(readDeal(s, 'acme-core-banking')!.meetings).toHaveLength(4)
   })
 
@@ -206,7 +296,6 @@ describe.each([
       { text: 'intro Métis to the CISO', status: 'kept' }
     ])
   })
-
 
   it('Silence Detector finds exactly the planted decay — and nothing else', () => {
     const silence = computeSilence(extractions, NOW)
@@ -266,7 +355,9 @@ describe.each([
       topics: ['renewal'],
       account: { name: 'Globex', sector: 'retail', confidence: 'EXTRACTED' },
       deal: { name: 'Globex Renewal', stage: 'open' },
-      commitments: [{ text: 'send renewal terms', by: 'you', quote: 'again: I will send renewal terms', confidence: 'EXTRACTED' }]
+      commitments: [
+        { text: 'send renewal terms', by: 'you', quote: 'again: I will send renewal terms', confidence: 'EXTRACTED' }
+      ]
     })
     await ingestExtraction(s, again, transcriptMd(0), join(folder, 'globex-3.md'))
     const renewal = readDeal(s, 'globex-renewal')!

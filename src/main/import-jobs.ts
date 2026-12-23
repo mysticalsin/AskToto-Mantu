@@ -2,6 +2,7 @@ import { freemem, totalmem } from 'node:os'
 import { hasVadV2MemoryHeadroom } from '@shared/asr-hardware-preference'
 import { IMPORT_CHUNK_SECONDS } from '@shared/ipc'
 import { ImportRetentionBlockedError } from './import-retention-policy'
+import { currentMark, isOpenAccountMark } from './memory-partition/item-owner'
 import {
   consumeVadPcm,
   finalizeImportJob,
@@ -11,6 +12,13 @@ import {
   type ImportJobPipelineHost
 } from './import-job-pipelines'
 export { assembleVadPcmAndRelease } from './import-job-pipelines'
+export {
+  armDecoderReadyWait,
+  catchFailDecoder,
+  scheduleImportRecovery,
+  type DecoderReadyWait,
+  type ImportRecoverySchedule
+} from './import-decoder-waits'
 import {
   ImportJobRetentionCoordinator,
   StaleImportJobWriteError,
@@ -146,6 +154,7 @@ export class ImportJobManager {
         slabCut: 'pause',
         ...(pipeline ? { pipeline } : {}),
         ...(this.deps.personaMode ? { mode: this.deps.personaMode() } : {}),
+        accountMark: currentMark() || undefined,
         createdAt: now,
         updatedAt: now
       }
@@ -169,7 +178,7 @@ export class ImportJobManager {
   list(): ImportJob[] {
     if (!this.retentionAllowed()) return []
     return [...this.jobs.values()]
-      .filter((job) => job.state !== 'policy-held')
+      .filter((job) => job.state !== 'policy-held' && isOpenAccountMark(job.accountMark))
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .map(copy)
   }
@@ -575,11 +584,10 @@ export class ImportJobManager {
       this.takePcm(jobId) // leftover buffers from a prior attempt at THIS job must not mix with a resume
       // A vad-v2 job that failed mid-transcription already had `totalChunks` overwritten to the WINDOW
       // count by consumeVadPcm (phase 2). A resume always re-decodes from scratch (phase 1), whose
-      // streaming decoder (renderer import-decoder.ts) always reports totalChunks 0 per slab — left un-reset,
-      // that stale window count would trip acceptDecodedChunk's "decoder changed the recording chunk
-      // count" guard on the very first re-fed slab, permanently breaking resume for any job that failed
-      // past segmentation. Legacy (non-vad-v2) jobs are untouched: their totalChunks IS the real slab
-      // count and resuming from a non-zero cursor legitimately depends on it staying put.
+      // streaming decoder (renderer import-decoder.ts) always reports totalChunks 0 per slab: left un-reset,
+      // that stale count would trip acceptDecodedChunk's "decoder changed the recording chunk count" guard
+      // on the first re-fed slab and break resume. Legacy jobs keep their totalChunks, the real slab count,
+      // which resuming from a non-zero cursor depends on.
       if (job.pipeline === 'vad-v2') job.totalChunks = 0
       this.decodeSlotIds.add(jobId)
       this.activeJobIds.add(jobId)
@@ -833,8 +841,7 @@ export class ImportJobManager {
     try {
       await this.deps.store.remove(jobId)
     } catch {
-      // A terminal job is already safely represented by the meeting file; a stale encrypted manifest
-      // is preferable to turning a successful import into a failure.
+      // The meeting file already represents a terminal job: a stale manifest is better than failing the import.
     }
   }
 

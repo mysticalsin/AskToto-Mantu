@@ -117,6 +117,74 @@ const OWN_RE = /\b(my|mine|our|ours|we|us|mon|ma|mes|notre|nos|nous|moi|je)\b/
 const NAME_RE =
   /(?<=\S\s)\p{Lu}\p{Ll}+[ '-]\p{Lu}\p{Ll}+|\b(Mr|Mrs|Ms|Mme|Dr|M\.)\s*\p{Lu}|\b([Ww]ho(?: is|['’]s)|[Qq]ui est) \p{Lu}/u
 
+/** Words that point at what is open on the screen right now. */
+const ON_SCREEN_RE =
+  /\b(screen|screenshot|ecran|this|these|here|cet|cette|ces|ici)\b|\bce (?!qu)[a-z]|\b(the|my|la|le|l'|mon|ma) ?(slide|page|window|tab|chart|graph|diagram|table|spreadsheet|image|picture|document|email|message|code|error|deck|dashboard|form|paragraph|sentence|diapo|fenetre|onglet|tableau|graphique|courriel|erreur)s?\b/
+
+/** Lower case, no accents, plain apostrophes: the form every word list above is written in. */
+const plainText = (text: string): string =>
+  text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/’/g, "'")
+
+/** An order to work on something that the words do not hold. */
+const ORDER_RE =
+  /^(translate|summari[sz]e|rewrite|rephrase|shorten|expand|improve|continue|reply|answer|solve|fix|check|review|proofread|correct|finish|complete|traduis|resume|reformule|corrige|reponds|ameliore)\b/
+
+/** Words that say how a question is asked, or name a thing only another sentence could point out. */
+const VAGUE_WORDS = new Set(
+  (
+    'a an the is are was were be of in on at to for from with and or between do does did can could should would will ' +
+    'how why who whom when where what which me i you it explain define describe mean means meaning work works please ' +
+    'give tell show make difference main key common some any all wrong right good total answer result next mistake ' +
+    'mistakes error errors problem problems issue issues summary point points option options risk risks cost costs ' +
+    'benefit benefits step steps reason reasons idea ideas question questions thing things deal value number date ' +
+    'name list detail details author title row column line section qu est ce que qui quoi un une des de du la le les ' +
+    'l d c entre chez comment fonctionne marche pourquoi explique quelle quel ' +
+    'pros cons advantages disadvantages downsides tradeoffs best good practices action items alternative alternatives ' +
+    'recommended approach way method solution simple simply short brief version terms words'
+  ).split(' ')
+)
+
+const specificWords = (plain: string): number =>
+  (plain.match(/[\p{L}\p{N}+#]+/gu) ?? []).filter((word) => !VAGUE_WORDS.has(word)).length
+
+/** "What's the total?", "translate to French": what it is about is somewhere else. */
+function leavesItsSubjectOut(plain: string): boolean {
+  const said = plain.replace(LEADING_WRAPPER_RE, '')
+  const words = specificWords(said)
+  return ORDER_RE.test(said) || words === 0 || (words < 2 && /\bthe\b/.test(said))
+}
+
+/** The ways a question is put in full. */
+const FULL_QUESTION_RE =
+  /^(what (is|are|does)|explain|define|describe|how does [\w ]+ works?\b|how [\w ]+ works|who (wrote|invented|discovered|painted|composed|founded)|difference between|qu'est-ce qu(e|')|c'est quoi|explique|comment (fonctionne|marche)|quelle (est )?(la )?difference|qui a (ecrit|invente|decouvert|peint))\b/
+
+/** Words that lean on an earlier turn. "The capital of X" says which capital; a bare "the flow" does not. */
+const LEANS_BACK_RE =
+  /\b(else|other|another|more|again|instead|same|too|either|one|ones|former|latter|both|each|previous|above|better|worse|autre|autres|aussi|encore|plutot|meme)\b|\bthe\b(?! (difference between|\w+ of)\b)/
+
+/**
+ * A question that means the same whatever was said before it, so it can go without the conversation and its answer
+ * be saved. Strict on purpose: a miss costs one model call, a wrong "yes" costs a wrong answer.
+ */
+export function standsAlone(prompt: string): boolean {
+  const said = plainText(prompt.trim()).replace(LEADING_WRAPPER_RE, '')
+  return (
+    FULL_QUESTION_RE.test(said) && !LEANS_BACK_RE.test(said) && !leavesItsSubjectOut(said) && specificWords(said) >= 2
+  )
+}
+
+/**
+ * Whether a typed question uses the screen. 'asks': it points at it. 'may': it is about something of the owner's or
+ * of the moment, so what is on screen can help. 'no': it stands on its own, so it is sent without the screen and its
+ * answer can be saved. Background screen context used to mark every question, so nothing was ever saved.
+ */
+export function typedScreenUse(prompt: string): 'asks' | 'may' | 'no' {
+  const plain = plainText(prompt.trim())
+  if (ON_SCREEN_RE.test(plain)) return 'asks'
+  const own = [CLOCK_RE, DEICTIC_RE, WORLD_FACT_RE, OWN_RE].some((re) => re.test(plain))
+  return own || leavesItsSubjectOut(plain) || NAME_RE.test(prompt.trim()) || plain.includes('\n') ? 'may' : 'no'
+}
+
 const PII_OR_SECRET_RE =
   /([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|\b(?:sk-[a-z0-9_-]{12,}|ghp_[a-z0-9]{20,}|gho_[a-z0-9]{20,}|xox[baprs]-[a-z0-9-]{10,}|eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}|Bearer\s+\S{12,})\b|\b\d{1,3}(?:\.\d{1,3}){3}\b|\+?\d[\d\s().-]{8,}\d|\b\d{6,}\b|https?:\/\/\S*[?&=]\S*)/i
 
@@ -214,7 +282,7 @@ export function evaluateGeneralCacheEligibility(input: GeneralCacheEligibilityIn
   if (trimmed.length < GENERAL_CACHE_MIN_PROMPT_CHARS) return { eligible: false, reason: 'too-short' }
   if (trimmed.length > GENERAL_CACHE_MAX_PROMPT_CHARS) return { eligible: false, reason: 'too-long' }
   if (trimmed.includes('\n')) return { eligible: false, reason: 'multiline-payload' }
-  const plain = trimmed.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/’/g, "'")
+  const plain = plainText(trimmed)
   if (CLOCK_RE.test(plain)) return { eligible: false, reason: 'time-sensitive' }
   if (DEICTIC_RE.test(plain)) return { eligible: false, reason: 'personal-or-deictic' }
   if (!input.fromMeetings) {

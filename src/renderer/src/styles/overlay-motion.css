@@ -260,7 +260,8 @@
   border: 1px solid var(--color-hair-soft);
   padding: 4px 8px;
   text-align: left;
-  word-break: break-word;
+  /* Not the prose `anywhere`: that lets a narrow column shrink below its longest word and break it apart. */
+  overflow-wrap: break-word;
 }
 
 /* Luxury agent status — caption then thinking-orbs. Isolation keeps the 2D canvas on its own

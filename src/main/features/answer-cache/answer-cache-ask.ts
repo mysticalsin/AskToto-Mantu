@@ -7,6 +7,7 @@
  * `cacheRead: savedTokens`, `cacheStatus: 'hit'`).
  */
 import {
+  canonicalizeGeneralPrompt,
   estimateTokensForText,
   evaluateGeneralCacheEligibility,
   isCacheableGeneralAnswer,
@@ -30,6 +31,19 @@ export interface AnswerCacheContextFlags {
   hasBrainContext: boolean
   hasResearchContext: boolean
   hasScreenContext: boolean
+}
+
+/**
+ * Turns that can change what this question means. A conversation that holds only this same question changes nothing,
+ * so a repeat is served instead of paid for again (follow-up memory is on by default).
+ */
+function priorTurns(req: AskStart): number {
+  const history = req.history ?? []
+  const asked = canonicalizeGeneralPrompt(req.prompt)
+  const questions = history.filter((t) => t.role === 'user')
+  // With no question left in the history, what the answer in it was about is unknown.
+  const onlyRepeats = questions.length > 0 && questions.every((t) => canonicalizeGeneralPrompt(t.content) === asked)
+  return onlyRepeats ? 0 : history.length
 }
 
 /** Build a reusable eligibility decision for BOTH lookup (before LLM) and store (after LLM). */
@@ -64,7 +78,7 @@ export function resolveGeneralCacheCandidate(
     agentOverride: req.agentOverride,
     providerOverride: req.providerOverride,
     listeningActive: flags.listeningActive,
-    historyLength: req.history?.length ?? 0,
+    historyLength: priorTurns(req),
     hasAttachments: (req.attachmentIds?.length ?? 0) > 0,
     hasImage: Boolean(req.image || req.visionImage),
     hasVisionEvidence: Boolean(req.visionEvidence),

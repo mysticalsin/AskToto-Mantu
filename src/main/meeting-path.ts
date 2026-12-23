@@ -1,4 +1,5 @@
 import { basename } from 'node:path'
+import { isOpenAccountName } from './memory-partition/item-owner'
 
 const BOOKKEEPING = new Set(['index.md', 'README.md'])
 
@@ -16,5 +17,6 @@ export function safeMeetingBasename(file: unknown): string | null {
   if (!safeName.endsWith('.md')) return null
   if (BOOKKEEPING.has(safeName)) return null
   if (safeName.includes('\0')) return null
+  if (!isOpenAccountName(safeName)) return null // another account's item is not reachable by name
   return safeName
 }

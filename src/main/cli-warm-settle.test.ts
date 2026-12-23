@@ -5,6 +5,7 @@ import { join } from 'node:path'
 
 vi.mock('electron', () => ({ app: { getPath: () => '/tmp' }, shell: { openPath: vi.fn() } }))
 
+import { PROVIDERS } from '@shared/providers'
 import { WarmCli } from './cli-warm'
 import type { RunCliStreamOpts } from './cli'
 import { WarmSession, type WarmTarget } from './infra/process/warm-claude'
@@ -29,6 +30,11 @@ rl.on('line', (l) => {
     return
   }
   out({ type: 'system', subtype: 'init', session_id: cur })
+  if (text === 'BREAK') {
+    out({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'part' } } })
+    process.stderr.write('proxy http://fabrikam:hunter2@gate.example:3128 refused\\n')
+    return setTimeout(() => process.exit(1), 100)
+  }
   const file = text.split('WAIT ')[1]
   if (!file) return answer()
   const poll = setInterval(() => fs.existsSync(file) && (clearInterval(poll), answer()), 10)
@@ -144,7 +150,9 @@ describe('a stopped ask settles at once', () => {
     await warmed(r)
     const first = await running(r)
     r.cli.stop('Métis is quitting')
-    expect(first.out.errors).toEqual(['Claude Code: this answer was stopped because Métis is quitting.'])
+    expect(first.out.errors).toEqual([
+      `${PROVIDERS['claude-cli'].label}: this answer was stopped because Métis is quitting.`
+    ])
     expect(r.killed).toHaveLength(1)
     r.cli.stop()
     expect(first.out.errors).toHaveLength(1)
@@ -253,7 +261,9 @@ describe('weak PC: a person is served before background asks', () => {
     const person = ask(r.cli, 'question', 'sonnet')
     expect(waits).toHaveLength(1)
     waits[0]?.()
-    expect(person.out.errors).toEqual(['Claude Code: busy with other answers on this computer. Ask again in a moment.'])
+    expect(person.out.errors).toEqual([
+      `${PROVIDERS['claude-cli'].label}: busy with other answers on this computer. Ask again in a moment.`
+    ])
     expect(background.out.errors).toEqual([])
     r.cold[0]?.opts.handlers.onDone({ cacheStatus: 'n/a' })
     expect(r.cold.map((c) => c.opts.prompt)).toEqual(['cold', 'recap'])
@@ -317,5 +327,30 @@ describe('weak PC: Codex takes a place too', () => {
 
   it('is left to start by itself on a PC that is not weak', () => {
     expect(codex(rig(), 'one').handle).toBeNull()
+  })
+})
+
+describe('a new network proxy', () => {
+  it('replaces the unused child and leaves a running cold answer alone', async () => {
+    const r = rig(true)
+    await warmed(r)
+    const other = ask(r.cli, 'x', 'sonnet')
+
+    r.cli.stopIfIdle()
+
+    expect(other.out.errors).toEqual([])
+    expect(r.cold.map((c) => c.aborted)).toEqual([false])
+    expect(r.killed).toHaveLength(1)
+  })
+})
+
+describe('a child that dies mid-answer', () => {
+  it('reports what it printed without the proxy password', async () => {
+    const r = rig()
+    await warmed(r)
+    const first = ask(r.cli, 'BREAK')
+    await until(() => first.out.errors.length === 1)
+    expect(first.out.errors[0]).toContain('gate.example:3128')
+    expect(first.out.errors[0]).not.toContain('hunter2')
   })
 })

@@ -1,6 +1,7 @@
 import type { AskMode, BuiltinMode, ChatTurn } from '@shared/ipc'
 import type { ProviderId } from '@shared/providers'
 import type { AskContextRequest } from '@shared/session-context-request'
+import { typedScreenUse } from '@shared/general-answer-cache'
 
 /** Ask lifecycle types. A leaf module so the ask helpers can name them without importing state.ts (no cycle). */
 
@@ -107,9 +108,11 @@ export function savedFlagsFromMeta(m: Pick<AnswerState, 'cached' | 'cachedAt' | 
  */
 export function screenFlagsFromMeta(
   usedScreen: boolean | undefined,
-  req: { mode?: string; wantsScreenContext?: boolean } | null | undefined
+  req: { mode?: string; wantsScreenContext?: boolean; inputOrigin?: string; prompt?: string } | null | undefined
 ): { usedScreen: boolean; screenMissed: boolean } | undefined {
   if (typeof usedScreen !== 'boolean') return undefined
-  const asked = req?.mode === 'vision' || req?.wantsScreenContext === true
+  // A typed question that never pointed at the screen only took it along in case it helped: nothing was missed.
+  const tookAlong = req?.inputOrigin === 'user-typed' && typedScreenUse(req.prompt ?? '') !== 'asks'
+  const asked = req?.mode === 'vision' || (req?.wantsScreenContext === true && !tookAlong)
   return { usedScreen, screenMissed: asked && !usedScreen }
 }

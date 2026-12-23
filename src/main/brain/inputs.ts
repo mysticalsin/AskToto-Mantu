@@ -17,6 +17,7 @@ import { canonicalPath, readStableRegularFile } from '../infra/storage/stable-re
 import { decodeSavedMeetingAsync, resolveMeetingsFolder } from '../transcripts'
 import { mainLog } from '../logger'
 import { erasureFenceReady, isErasureFencedName } from '../memory-partition/erasure-fence'
+import { isOpenAccountName } from '../memory-partition/item-owner'
 import { brainDir, brainRelDir } from './brain-root'
 import { readIndex, slugify } from './store'
 
@@ -58,7 +59,7 @@ export type SourceObservation = {
 }
 
 /** Saved asks and memory notes Métis writes into the meetings folder. Its own words are never evidence. */
-export const APP_NOTE_FILE = /^(ask-c_|memory-)[0-9a-f]{32}\.md$/
+export const APP_NOTE_FILE = /^(ask-c_|memory-)[0-9a-f]{32}(?:~u-(?:[0-9a-f]{24}|none))?\.md$/
 
 export function isMeetingTranscriptFile(name: string): boolean {
   if (APP_NOTE_FILE.test(name)) return false
@@ -96,7 +97,9 @@ async function scanFolder(root: string, source: 'meetings' | 'team', label?: str
   if (listing.status !== 'ok' || !rootId) return { root, source, label, status: 'failed', sources: [] }
   // G82: a meeting file that started before the owner erased their data (a cloud copy that synced back) is not a source.
   const names = listing.names.filter(
-    (name) => isMeetingTranscriptFile(name) && !(source === 'meetings' && isErasureFencedName(name))
+    (name) =>
+      isMeetingTranscriptFile(name) &&
+      !(source === 'meetings' && (isErasureFencedName(name) || !isOpenAccountName(name)))
   )
   const classes = await classifyAll(gateway, names)
   const sources: MeetingSource[] = []
@@ -266,7 +269,8 @@ export async function readSourceDigest(s: Settings, sourceKey: string, expectedR
   for (const candidate of candidates) {
     if ((await canonicalSourceRootId(candidate.root)) !== expectedRootId) continue
     if (candidate.source === 'meetings') {
-      if (basename(sourceKey) === sourceKey && !sourceKey.includes('\\')) matches.push(candidate.root)
+      if (basename(sourceKey) === sourceKey && !sourceKey.includes('\\') && isOpenAccountName(sourceKey))
+        matches.push(candidate.root)
     } else {
       const match = sourceKey.match(/^team\/([^/]+)\/([^/]+)$/)
       if (match && match[1] === candidate.label && basename(match[2]) === match[2] && !match[2].includes('\\')) {

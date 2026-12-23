@@ -4,9 +4,57 @@
  * Windows and ignores EINVAL and EPERM where the platform cannot fsync a directory.
  */
 import * as fs from 'node:fs'
+import { rename } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
 const DIRECTORY_FSYNC_UNSUPPORTED = new Set(['EINVAL', 'EPERM'])
+
+// Windows refuses a rename while an antivirus or a sync client still holds the file, or a file inside the
+// folder. That hold ends within a moment; failing at once loses a save or a finished download.
+const HELD_CODES = new Set(['EPERM', 'EACCES', 'EBUSY'])
+// The synchronous waits stop the main thread, so together they stay under what a person notices (50 ms). Work that
+// can wait longer, such as putting a finished download in place, uses `renameWhenFree`.
+const SYNC_WAITS_MS = [5, 10, 15, 20]
+const ASYNC_WAITS_MS = [50, 100, 200, 400, 800, 1600, 3200]
+
+function isHeld(error: unknown): boolean {
+  return process.platform === 'win32' && HELD_CODES.has(errnoCode(error))
+}
+
+/** `renameSync` that waits out a brief Windows hold. */
+export function renameWhenFreeSync(from: string, to: string): void {
+  // Bound per call, like defaultFs below, so a test that replaces node:fs is what runs.
+  const renameFile = fs.renameSync
+  for (let attempt = 0; ; attempt++) {
+    try {
+      renameFile(from, to)
+      return
+    } catch (error) {
+      if (attempt >= SYNC_WAITS_MS.length || !isHeld(error)) throw error
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, SYNC_WAITS_MS[attempt])
+    }
+  }
+}
+
+/**
+ * `rename` that waits out a brief Windows hold without stopping the main thread. With `stillWanted` (it throws to
+ * give up) each attempt is that check and the rename in one turn, so a removal cannot slip between them.
+ */
+export async function renameWhenFree(from: string, to: string, stillWanted?: () => void): Promise<void> {
+  const renameNow = fs.renameSync
+  for (let attempt = 0; ; attempt++) {
+    try {
+      if (stillWanted) {
+        stillWanted()
+        renameNow(from, to)
+      } else await rename(from, to)
+      return
+    } catch (error) {
+      if (attempt >= ASYNC_WAITS_MS.length || !isHeld(error)) throw error
+      await new Promise((resolve) => setTimeout(resolve, ASYNC_WAITS_MS[attempt]))
+    }
+  }
+}
 
 export interface DurableWriteFs {
   openSync: (path: string, flags: string, mode?: number) => number
@@ -29,7 +77,6 @@ function defaultFs(): DurableWriteFs {
   const writeFile = fs.writeSync
   const syncFile = fs.fsyncSync
   const closeFile = fs.closeSync
-  const renameFile = fs.renameSync
   const removeFile = fs.unlinkSync
   return {
     openSync: (path, flags, mode) => openFile(path, flags, mode),
@@ -38,7 +85,7 @@ function defaultFs(): DurableWriteFs {
       syncFile(fd)
     },
     closeSync: (fd) => closeFile(fd),
-    renameSync: (from, to) => renameFile(from, to),
+    renameSync: renameWhenFreeSync,
     unlinkSync: (path) => removeFile(path)
   }
 }

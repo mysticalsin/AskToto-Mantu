@@ -436,7 +436,7 @@ export const DealView = memo(function DealView({ data }: Props) {
                             c.by
                           )}
                         </span>
-                        {c.due_hint && <span>· {dueText(c.due_hint, c.date)}</span>}
+                        {c.due_hint && <span>· {dueText(c.due_hint, c.date, undefined, c.text)}</span>}
                       </div>
                     </div>
                   )

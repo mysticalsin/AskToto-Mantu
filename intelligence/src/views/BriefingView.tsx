@@ -20,8 +20,8 @@ const more = 'mt-2 text-xs font-semibold text-mantu-light hover:underline'
 
 const count = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
 
-function facts(owner: string, label: 'open' | 'quiet', days: number | null, said: string, met: string, today: string): string {
-  const when = dueText(said, met, today)
+function facts(owner: string, label: 'open' | 'quiet', days: number | null, said: string, met: string, today: string, promise: string): string {
+  const when = dueText(said, met, today, promise)
   return [owner, days !== null && `${label} ${count(days, 'day')}`, when].filter(Boolean).join(' · ')
 }
 
@@ -31,7 +31,7 @@ function Todo({ item }: { item: TodoRow }) {
       <div className={row}>
         <Link to={`/deals?bid=${item.bid}`} className="block hover:underline">
           <span className="block text-sm font-medium text-white/95 [overflow-wrap:anywhere]">{item.text}</span>
-          <span className="block text-xs text-white/80">{facts(item.account, item.kind === 'quiet' ? 'quiet' : 'open', item.days, item.said, item.date, localDay())}</span>
+          <span className="block text-xs text-white/80">{facts(item.account, item.kind === 'quiet' ? 'quiet' : 'open', item.days, item.said, item.date, localDay(), item.text)}</span>
         </Link>
         <Source file={item.meeting} date={item.date} quote={item.quote} said={item.words} />
       </div>
@@ -43,7 +43,7 @@ function PromiseLine({ item }: { item: PromiseRow }) {
   return (
     <li className={row}>
       <span className="block text-sm text-white/95 [overflow-wrap:anywhere]">{item.text}</span>
-      <span className="block text-xs text-white/80">{facts([item.who, item.owner].filter(Boolean).join(' · '), 'open', item.days, item.said, item.date, localDay())}</span>
+      <span className="block text-xs text-white/80">{facts([item.who, item.owner].filter(Boolean).join(' · '), 'open', item.days, item.said, item.date, localDay(), item.text)}</span>
       <Source file={item.meeting} date={item.date} quote={item.quote} said={item.text} />
     </li>
   )

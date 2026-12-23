@@ -15,8 +15,10 @@ import {
   loadDeal,
   loadEntitySlugs,
   loadMeetingExtraction,
-  loadMeetingExtractionSlugs
+  loadMeetingExtractionSlugs,
+  slugify
 } from './store'
+import { isUsersEntry, ownLedger } from './who-said'
 import { compileBrainOntology, confidentialSetFingerprint, projectCompiledBrainGraph } from './ontology-engine'
 import { resolveMemoryAccess } from '../memory-partition/memory-access'
 import { resolveMeetingsFolder } from '../transcripts'
@@ -74,6 +76,19 @@ function safeBrainWriteGen(): number {
 }
 
 /** Status is polled frequently by two windows. Keyed by partition-scoped brainDir (G19) + revision. */
+/** The user's own ledger, and an entry an earlier version filed for them, are not people met. */
+async function countContacts(s: Settings): Promise<number> {
+  const slugs = (await loadEntitySlugs(s, 'person')).filter((slug) => slug !== 'you')
+  const user = (s.profile?.name ?? '').trim()
+  const own = user ? [slugify(user), slugify(user.split(/\s+/)[0])] : []
+  let mine = 0
+  for (const slug of slugs.filter((id) => own.includes(id))) {
+    const person = await loadPerson(s, slug)
+    if (person && isUsersEntry(person, s)) mine++
+  }
+  return slugs.length - mine
+}
+
 export async function brainStatusCounts(s: Settings, revision: number): Promise<BrainStatusCounts> {
   const partitionKey = safeBrainPartitionKey(s)
   if (brainStatusCountsCache?.partitionKey === partitionKey && brainStatusCountsCache.revision === revision) {
@@ -81,7 +96,7 @@ export async function brainStatusCounts(s: Settings, revision: number): Promise<
   }
   const graph = await loadGraph(s)
   const counts = {
-    people: (await loadEntitySlugs(s, 'person')).length,
+    people: await countContacts(s),
     accounts: (await loadEntitySlugs(s, 'account')).length,
     deals: (await loadEntitySlugs(s, 'deal')).length,
     nodes: graph.nodes.length,
@@ -231,8 +246,23 @@ async function computeBrainDashboard(
     return out
   }
 
-  const visiblePeople = filterVisible('person', people)
-  const visibleAccounts = filterVisible('account', accounts)
+  // An entry for the user, and statements nobody is named for, were stored by earlier versions: kept on disk,
+  // never shown. The promises in the user's entry stay in the list.
+  const users = new Set<string>()
+  const contacts = people.map((p) => {
+    if (!p || !isUsersEntry(p, s)) return p
+    users.add(p.name)
+    addExcludedEntity('person', p)
+    return ownLedger(p)
+  })
+  const visiblePeople = filterVisible('person', contacts).map((p) => ({
+    ...p,
+    stance_trail: p.stance_trail.filter((t) => t.said)
+  }))
+  const visibleAccounts = filterVisible('account', accounts).map((a) => ({
+    ...a,
+    people: a.people.filter((name) => !users.has(name))
+  }))
   const visibleDeals = filterVisible('deal', deals)
   const liveDealSlugs =
     excludedGraphIds.size === 0
@@ -327,7 +357,7 @@ export async function readBrainDashboard(s: Settings) {
   const confidential = await readConfidentialMeetingsMemo(s).catch(() => new Set<string>())
   const confidentialKey = confidentialSetFingerprint(confidential)
   const cacheable = canCacheDashboardSnapshot()
-  const cacheKey = `${partitionKey}\0${writeGen}\0${coachingAllowed ? '1' : '0'}\0${confidentialKey}`
+  const cacheKey = `${partitionKey}\0${writeGen}\0${coachingAllowed ? '1' : '0'}\0${confidentialKey}\0${s.profile?.name ?? ''}`
 
   if (cacheable) {
     const hit = dashboardSnapshotCache.get(cacheKey)

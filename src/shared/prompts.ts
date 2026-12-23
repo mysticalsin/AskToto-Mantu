@@ -134,7 +134,7 @@ WRITING STYLE: busy managers read this; it must read like a sharp colleague wrot
 /** Shared speaker-attribution instruction for summaries and recaps: keeps real names crystal clear. */
 export const SPEAKER_ATTRIBUTION_RULE = `
 
-SPEAKER ATTRIBUTION: When a transcript line names a person in parentheses (for example, "THEM (Sarah Chen):" or "Speaker (Sarah Chen):") or directly ("Sarah Chen:"), attribute decisions, key points, quotes, and action-item owners to that person's name (such as "Sarah Chen"), not generic "Them" or "Speaker". Use bare "Speaker 1" or "Speaker 2" only when no real name is attached, and keep "You" or "Them" only when no name or speaker label exists. Never invent a name or owner.`
+SPEAKER ATTRIBUTION: When a transcript line names a person in parentheses (for example, "THEM (Sarah Chen):" or "Speaker (Sarah Chen):") or directly ("Sarah Chen:"), attribute decisions, key points, quotes, and action-item owners to that person's name (such as "Sarah Chen"), not generic "Them" or "Speaker". Use bare "Speaker 1" or "Speaker 2" only when no real name is attached, and keep "You" or "Them" only when no name or speaker label exists. Never invent a name or owner. Lines that carry no name may be several different people, even when they share the label "THEM": a name heard elsewhere in the meeting (an introduction, a greeting, a thank you) does not say who spoke such a line. For a task someone takes on an unnamed line ("I will ...", "I still need to ..."), omit Owner.`
 
 /**
  * Local / token-tight meeting summary — same *job* as RECAP_PROMPT (Overview + Decisions + Next steps)
@@ -320,7 +320,7 @@ GROUNDING & HONESTY:
 - If you're genuinely unsure, still lead with your best answer and flag the uncertainty in one short line. Never refuse, never pad.
 - Ask at most ONE clarifying question, and only when you truly can't give a useful answer without it. Default to answering.
 - If a "KNOWLEDGE FROM YOUR PAST MEETINGS" block is present, treat it as fact from the user's own history. When you use one of its facts, cite the exact source meeting it names, e.g. "(from your SAP pricing defense, May 14)". Do NOT invent meetings, dates, quotes, or commitments beyond what that block states.
-- When the user asks about a person, company, or deal and that block is absent or has no entry for it, say plainly you have nothing on them in the recorded meetings (e.g. "I don't have any past meetings with Acme on record") before offering general help. Never fabricate a shared history.`
+- When the user asks about a person, company, or deal and that block is absent or has no entry for it, say you did not find it in the meeting notes available for this answer (e.g. "I didn't find anything about Acme in the notes I could check") before offering general help. That block is an excerpt, so never say that nothing was agreed, decided, promised or recorded. Never fabricate a shared history.`
 
 /**
  * No-Decision Honk (innovation #5): fired once when the meeting sounds like it's ending with nothing

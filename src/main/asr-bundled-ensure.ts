@@ -7,7 +7,7 @@
  */
 import { app, net } from 'electron'
 import { createSystemProxyFetch } from './features/components/speech-pack/system-proxy-fetch'
-import { closeSync, existsSync, mkdirSync, openSync, readSync, renameSync, rmSync, statSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, readSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   BUNDLE_GOT_LOGIN_HTML,
@@ -42,6 +42,7 @@ import {
   resolveSelectedSpeechPack,
   userDataSpeechPackRoot
 } from './asr-lean-pack'
+import { renameWhenFree } from './infra/storage/durable-write'
 
 // The Windows archive extractor is no longer used by the pinned per-file download; it stays reachable for a future
 // archive-pinned Parakeet mirror (see PARAKEET_ARCHIVE_PIN) until the owner decides to delete it.
@@ -445,7 +446,7 @@ async function fetchParakeetToUserData(onProgress?: AsrProgressReporter): Promis
     // Only replace the incomplete fallback after the complete verified staged model passes the same
     // readiness predicate as the live engine.
     rmSync(destDir, { recursive: true, force: true })
-    renameSync(stagingRoot, destDir)
+    await renameWhenFree(stagingRoot, destDir)
   } finally {
     rmSync(stagingRoot, { recursive: true, force: true })
   }

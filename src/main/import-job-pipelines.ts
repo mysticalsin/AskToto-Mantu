@@ -5,6 +5,7 @@ import { IMPORT_CHUNK_SECONDS } from '@shared/ipc'
 import { ImportRetentionBlockedError } from './import-retention-policy'
 import { StaleImportJobWriteError } from './import-job-retention-coordinator'
 import { isErasureFenced } from './memory-partition/erasure-fence'
+import { isOpenAccountMark } from './memory-partition/item-owner'
 import { alignTranscriptWithDiarization } from './speaker-vbx'
 import { resolveClusterDisplayNames } from './speaker-name-resolver'
 import type { ImportJob, ImportJobManagerDeps, ImportSpeakerAttempt } from './import-job-types'
@@ -284,7 +285,8 @@ export async function finalizeImportJob(
 ): Promise<void> {
   // G82: a job enqueued before the owner erased their data must not write its meeting afterwards.
   const writeAllowed = (): void => {
-    if (isErasureFenced(job.createdAt)) throw new StaleImportJobWriteError()
+    // A job of another account never writes its meeting: its checkpoint waits for that account.
+    if (isErasureFenced(job.createdAt) || !isOpenAccountMark(job.accountMark)) throw new StaleImportJobWriteError()
     host.assertJobWriteAllowed(job, attempt)
   }
   try {

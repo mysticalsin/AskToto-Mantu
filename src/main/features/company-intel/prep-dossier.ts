@@ -15,6 +15,8 @@ import {
 } from '@shared/live-coach/company-intel'
 import { injectionLike } from '@shared/live-coach/sources'
 import type { MantuCompassHit } from './dust-compass-lookup'
+import { isOpenAccountName } from '../../memory-partition/item-owner'
+import { memoryRelRoot } from '../../memory-partition/memory-access'
 
 export interface PrepBrainHit {
   text: string
@@ -218,6 +220,7 @@ async function listCandidatesInDir(
       if (!entry.isFile()) continue
       const lower = entry.name.toLowerCase()
       if (lower.startsWith(DRAFT_PREFIX)) continue
+      if (source === 'meeting' && !isOpenAccountName(entry.name)) continue
       if (extensions.includes('md') && lower.endsWith('.md') && !IGNORED_MD.has(lower)) {
         out.push({
           fullPath: join(dir, entry.name),
@@ -258,7 +261,9 @@ function filenameMatchScore(file: CandidateFile, pattern: RegExp): number {
 async function collectLocalCandidates(meetingsRoot: string, pattern: RegExp): Promise<CandidateFile[]> {
   const [rootMeetings, ...subLists] = await Promise.all([
     listCandidatesInDir(meetingsRoot, 'meeting', ['md']),
-    ...BRAIN_SUBDIRS.map((sub) => listCandidatesInDir(join(meetingsRoot, sub.rel), 'second-brain', sub.exts))
+    ...BRAIN_SUBDIRS.map((sub) =>
+      listCandidatesInDir(join(meetingsRoot, sub.rel.replace(/^\.brain\b/, memoryRelRoot())), 'second-brain', sub.exts)
+    )
   ])
   const brainFiles = subLists.flat()
   brainFiles.sort(

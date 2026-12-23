@@ -204,3 +204,27 @@ describe('Listen starts at once when there is nothing to wait for', () => {
     expect(render().authorizeSettingsStart(cloud, true)).toBe(false)
   })
 })
+
+describe('a start that is given up', () => {
+  beforeEach(() => host.reset())
+  afterEach(() => vi.unstubAllGlobals())
+
+  it.each([
+    ['the person cancels', (flow: ReturnType<typeof useCloudSpeechConsent>) => flow.cancel()],
+    [
+      'readiness cannot be read',
+      (flow: ReturnType<typeof useCloudSpeechConsent>) => flow.begin(true, 'deepgram-nova3', 'mic')
+    ]
+  ])('says so at once when %s', async (_name, giveUp) => {
+    vi.stubGlobal('window', {
+      toto: { cloudSpeechCapability: vi.fn(async () => Promise.reject(new Error('unreachable'))) }
+    })
+    const given = vi.fn()
+    host.beginRender()
+
+    giveUp(useCloudSpeechConsent({ current: onDeviceSettings }, vi.fn(), given))
+    await flush()
+
+    expect(given).toHaveBeenCalledTimes(1)
+  })
+})

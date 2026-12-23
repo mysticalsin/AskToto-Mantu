@@ -9,7 +9,8 @@ import {
   RIGHTS_START_TTL_MS,
   stillAsksFor
 } from './listen-preflight'
-import { CLOUD_SPEECH_DISCLOSURE_VERSION, cloudSpeechConsentMatches } from './cloud-speech-listen'
+import { CLOUD_SPEECH_DISCLOSURE_VERSION } from '@shared/cloud-speech'
+import { cloudSpeechConsentMatches } from './cloud-speech-listen'
 
 describe('Meeting audio off: one press starts with the microphone alone', () => {
   it('the rights message offers it', () => {
@@ -40,6 +41,16 @@ describe('Meeting audio off: one press starts with the microphone alone', () => 
     once.arm()
     now += RIGHTS_START_TTL_MS + 1
     expect(once.sourceFor(undefined)).toBe('both')
+  })
+})
+
+describe('a given-up "Use microphone only"', () => {
+  it('is over at once, so the next press follows the saved choice', () => {
+    const once = createMicOnlyOnce()
+    once.arm()
+    once.disarm()
+    expect(once.sourceFor('both')).toBe('both')
+    expect(once.forMeeting({ audioSource: 'system' })).toEqual({ audioSource: 'system' })
   })
 })
 

@@ -32,6 +32,7 @@ import {
 import { isProtocolLine } from './cli-lean'
 import { ColdAsks, type QueuedAsk } from './cli-warm-cold'
 import { classifyExhaustion } from './llm/exhaustion'
+import { redactUrlCredentials } from './net/proxy-url'
 import { killWarmProcessTree, WarmSession, type WarmLease, type WarmTarget } from './infra/process/warm-claude'
 import { scheduleTimeout, type DelayScheduler } from './infra/scheduler/timers'
 
@@ -124,14 +125,14 @@ export class WarmCli {
     this.ensure(model || PROVIDERS['claude-cli'].fastModel)
   }
 
-  /** Ends a child nobody is waiting on, so the next one starts with the current settings. */
-  stopIfIdle(why: string): void {
-    if (this.live.size === 0) this.stop(why)
+  /** Ends a child nobody is waiting on, so the next one starts with the current settings. Cold asks run on. */
+  stopIfIdle(): void {
+    if (this.live.size === 0) this.dropChild()
   }
 
   /** Sign-out, quit and the like: settle every ask held here, then end the child. */
   stop(why = 'Claude Code was stopped', only?: ProviderId): void {
-    const message = `${PROVIDERS['claude-cli'].label}: this answer was stopped because ${why}.`
+    const message = `${PROVIDERS[only ?? 'claude-cli'].label}: this answer was stopped because ${why}.`
     const asks = [...this.live]
     this.live.clear()
     this.dropChild()
@@ -375,7 +376,7 @@ export class WarmCli {
       if (!running) return
       // Nothing shown yet: the same ask runs as the one-shot spawn, so a broken warm child costs time, not the answer.
       if (!emitted) return handOver()
-      const tail = stderr.trim()
+      const tail = redactUrlCredentials(stderr.trim())
       settle(() => opts.handlers.onError(`${label}: ${tail || 'the CLI ended before finishing its answer'}`))
     }
 
