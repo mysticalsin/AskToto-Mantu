@@ -156,3 +156,34 @@ export function correctScreenSpeaker(cluster: string, name: string): boolean {
   recompute()
   return true
 }
+
+/** What the screen showed, copied before the meeting's session is closed, for a pass that names voices later. */
+export interface ScreenEvidence {
+  events: SpeakerEvent[]
+  people: string[]
+}
+
+export function screenSpeakerEvidence(): ScreenEvidence {
+  return { events: [...events], people: [...people] }
+}
+
+/**
+ * Names for voices that were numbered only after Stop, under the live rule: each kept window counts for the same three
+ * seconds a live one does, and `bindClusters` needs two of them per voice.
+ */
+export function screenNamesAfterStop(
+  evidence: ScreenEvidence,
+  voices: readonly { cluster: string; atMs: number }[],
+  attendees: readonly string[]
+): Map<string, string> {
+  const segments = voices.map(
+    ({ cluster, atMs }): VoiceSegment => ({
+      cluster,
+      startMs: Math.max(0, atMs - LIVE_WINDOW_MS),
+      endMs: atMs,
+      channel: 'loopback'
+    })
+  )
+  const bound = bindClusters({ segments, events: evidence.events, roster: attendees, people: evidence.people })
+  return new Map(Object.entries(bound.names).filter(([, name]) => !isAnonymousSpeakerName(name)))
+}

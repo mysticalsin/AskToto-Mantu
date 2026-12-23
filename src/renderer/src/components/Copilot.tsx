@@ -4,6 +4,7 @@ import { OtherModeNote } from './OtherModeNote'
 import { Eye, EyeOff, AudioLines, AlertTriangle } from 'lucide-react'
 import type { TranscriptLine } from '@shared/ipc'
 import { transcriptDisplayName } from '@shared/speaker-names'
+import { VoiceNamesLaterLine } from './VoiceNamesLaterLine'
 import { SpeakerNameChoices, useStableSpeakerChoices } from './SpeakerNameChoices'
 import { useMeetingAttendeeNames } from '../lib/use-meeting-attendees'
 import { isScreenCapturePermissionError, needsAppRelaunchForScreenCapture } from '@shared/screen-capture'
@@ -354,6 +355,7 @@ export const Copilot = memo(function Copilot({
               </span>
             )}
           </div>
+          <VoiceNamesLaterLine />
           {truncated && (
             <div className="mb-1.5 text-[11px] text-[color:var(--color-ink-3)]">
               Earlier lines are in the Review transcript

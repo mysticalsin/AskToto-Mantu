@@ -262,7 +262,8 @@ import {
   type SpeakerId,
   type SpeakerLabel
 } from './speaker-id'
-import { createLiveSpeakerSpool, type SpooledChunkMeta } from './live-speaker-spool'
+import { voiceNamesAfterStop } from './speaker-after-stop'
+import { createLiveSpeakerSpool, type SpooledRemote } from './live-speaker-spool'
 import { recordingContext } from './features/speaker-attribution/active-meeting-state'
 import { releaseSpeakerEmbedding, killSpeakerEmbeddingHostForQuit } from './speaker-embedding-client'
 import {
@@ -409,9 +410,9 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
   const receipt = liveSpeakerReceipts.get(startedAt)
   if (!receipt || receipt.closedAt === undefined || !receipt.savedFile) return
 
-  // Delete before any fallible work: duplicate saves/stops cannot replay the capability or snapshot a replacement.
-  // snapshotSession flushes the qualified operator buffer only under the save-voiceprints opt-in (speaker-id.ts).
+  // Deleted before any fallible work (no replay). snapshotSession flushes the operator buffer only when opted in.
   liveSpeakerReceipts.delete(startedAt)
+  const spooledRemote = typeof liveThemSpool !== 'undefined' ? liveThemSpool.takeForDiarization(receipt.key) : null
   let snapshot: SpeakerEnrollmentSnapshot | null = null
   try {
     if (speakerIdProcessingEnabled()) snapshot = speakerIdInstance?.snapshotSession(receipt.key) ?? null
@@ -422,7 +423,6 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
   }
 
   const savedFile = receipt.savedFile
-  const spooledRemote = typeof liveThemSpool !== 'undefined' ? liveThemSpool.takeForDiarization(receipt.key) : null
   // Names heard in the call (introductions, direct address, evidenced invitees) are applied before any Teams VTT.
   void applyLocalSpeakerNameResolution(startedAt, savedFile)
     .then(() => {
@@ -457,11 +457,7 @@ const speakerPostStopDeps = (startedAt: number) => ({
   releaseSpeakerEmbedding
 })
 
-function refineLiveSavedSpeakersWithPyAnnote(
-  startedAt: number,
-  file: string,
-  spooled: { pcm: Float32Array; timeline: SpooledChunkMeta[] }
-): Promise<number> {
+function refineLiveSavedSpeakersWithPyAnnote(startedAt: number, file: string, spooled: SpooledRemote) {
   return refineLiveSavedSpeakersWithPyAnnoteWithDeps(speakerPostStopDeps(startedAt), file, spooled)
 }
 
@@ -477,8 +473,7 @@ function closeLiveSpeakerReceipt(startedAt: number): void {
   completeLiveSpeakerReceipt(startedAt)
 }
 
-/** Record only a path returned by saveMeeting. True means the save belongs to an admitted receipt, even
- *  when it is a duplicate; every matched active save must defer name backfill until the exact close. */
+/** A path saveMeeting returned. True: it belongs to an admitted receipt (duplicates too), so backfill waits. */
 function recordLiveSpeakerSave(startedAt: number, file: string): boolean {
   cleanupExpiredLiveSpeakerReceipts()
   const receipt = liveSpeakerReceipts.get(startedAt)
@@ -534,7 +529,6 @@ function acceptLiveSpeakerTransition(
   return acceptMeetingPhaseTransition(meetingPhaseTransitionDeps(), change, authorizeStart)
 }
 
-/** Validate and capture the exact currently-admitted live key before a feed handler's first ASR await. */
 function captureLiveSpeakerKey(rawStartedAt: unknown): string | null {
   const parsed = LiveMeetingStartedAtSchema.safeParse(rawStartedAt)
   if (!parsed.success || inputSessionAuthority.meetingStartedAt !== parsed.data) return null
@@ -605,9 +599,8 @@ function disposeImportSpeakers(attempt: ImportSpeakerAttempt): void {
   disposeSpeakerKey(owner.key)
 }
 
-/** Apply the Speaker Intelligence privacy policy without constructing the lazy identifier. Turning the
- *  feature off invalidates every token/continuation and drops transient buffers without persisting them.
- *  The active recording identity remains solely so its later keyed Stop can release capture resources. */
+/** The Speaker Intelligence privacy policy, without constructing the lazy identifier: off drops every token and
+ *  transient buffer, unsaved. The active recording identity stays so its keyed Stop releases capture. */
 function applySpeakerIdPolicy(enabled: boolean): boolean {
   if (!enabled) {
     liveSpeakerReceipts.clear()
@@ -622,7 +615,6 @@ function speakerIdProcessingEnabled(): boolean {
   return applySpeakerIdPolicy(getSettings().speakerId.enabled)
 }
 
-/** Settings wrappers keep both renderer writes and managed-config reads on the same revocation path. */
 function setSettingsWithSpeakerPolicy(patch: Parameters<typeof setSettings>[0]): ReturnType<typeof setSettings> {
   const settings = setSettings(patch)
   applySpeakerIdPolicy(settings.speakerId.enabled)
@@ -649,14 +641,17 @@ function publicSettingsWithSpeakerPolicy(): ReturnType<typeof publicSettings> {
   return settings
 }
 
-/** Keyed Speaker Intelligence label lookup. A null/unadmitted key returns before settings/profile/native
- *  work, and every failure degrades to no name so transcription remains authoritative. */
+/** Keyed speaker label. No admitted key: returns before any work; every failure is just no name. */
 async function labelThemAudio(
   samples: Float32Array,
   key: string | null,
   owner: 'live' | 'import'
 ): Promise<SpeakerLabel | null> {
   if (!key || !speakerIdProcessingEnabled()) return null
+  if (owner === 'live' && typeof voiceNamesAfterStop === 'function' && voiceNamesAfterStop()) {
+    liveThemSpool.append(key, samples) // lowest tier: named after Stop
+    return null
+  }
   if (owner === 'live') {
     if (typeof liveThemSpool !== 'undefined') liveThemSpool.append(key, samples)
     if (typeof liveSegmentationWarmed !== 'undefined' && !liveSegmentationWarmed) {
@@ -677,6 +672,7 @@ async function labelThemAudio(
 
 /** Keyed operator observation; capture callers pass only an admitted live key. */
 async function observeOperatorAudio(samples: Float32Array, key: string | null): Promise<void> {
+  if (typeof voiceNamesAfterStop === 'function' && voiceNamesAfterStop()) return
   if (!key || !speakerIdProcessingEnabled()) return
   try {
     await getSpeakerId().observeSessionOperatorWindow(key, samples, 'live')
@@ -855,6 +851,7 @@ import { writeMeetingOnce } from './features/meetings/save-identity'
 import { transcriptAutoSaveAllowsWrite, transcriptSaveFingerprint } from './transcript-save-receipts'
 import { bindOverlayShownState } from './lifecycle/overlay-visibility'
 import { startRunObservability, timeBootStage, type RunObservability } from './infra/observability/run-observability'
+import { whenUnattendedMayRun } from './infra/scheduler/meeting-quiet'
 import { noteUserInput, runAsMaintenance, settlePriorExit, startMaintenanceGate } from './infra/scheduler/maintenance'
 import { createResponsivenessTracker } from './infra/observability/responsiveness-tracker'
 import { crashDetail, type CrashKind } from './infra/observability/crash-taxonomy'
@@ -8341,7 +8338,10 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         startAvailableMemorySampler()
       }) // M2-0430: vm_stat reading for the local-model memory gate
       // M2-0033: unattended model work waits for the maintenance gate.
-      startMaintenanceGate({ interactiveActive: () => localRuntime.activeStreams() + fmRuntime.activeStreams() > 0 })
+      startMaintenanceGate({
+        meetingListening: isMeetingListening,
+        interactiveActive: () => localRuntime.activeStreams() + fmRuntime.activeStreams() > 0
+      })
       app.on('web-contents-created', (_event, contents) => {
         contents.on('input-event', (_inputEvent, input) => {
           noteUserInput(input.type)
@@ -8535,18 +8535,16 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         auditLog: (event, data) => auditLog(event as Parameters<typeof auditLog>[0], data),
         publishRecoveredDraftCount
       })
-      // Auto-delete meetings past the configured retention window (off by default — see transcriptRetentionDays).
-      // Runs at launch AND every 6 hours after: this overlay realistically stays up for weeks, so a launch-only
-      // sweep silently stopped enforcing retention the day after boot (storage-limitation promise broken).
+      // Auto-delete meetings past transcriptRetentionDays (off by default), at launch AND every 6 hours: the app
+      // stays up for weeks, so a launch-only sweep stopped enforcing retention the day after boot.
       const runRetentionSweep = (): Promise<void> =>
-        sweepExpiredMeetings(getSettings().transcriptRetentionDays)
+        whenUnattendedMayRun('retention')
+          .then(() => sweepExpiredMeetings(getSettings().transcriptRetentionDays))
           .then((r) => {
             if (r.deleted > 0) {
               auditLog('transcript.deleted', { bulk: true, expired: true, deleted: r.deleted })
-              // Deliberately not awaited (the sweep must not hold the interval), but the rejection is observed:
-              // `void` attaches no handler, so a transient index.json write failure would escape as an
-              // unhandledRejection and write a crash-*.log + an app.crash audit line for something that never
-              // crashed — same shape as MQA-075. The refresh flag is re-requested by the 60s reconcile tick.
+              // Not awaited (the sweep must not hold the interval), but the rejection is observed: a transient
+              // index.json write failure must not write a crash log (MQA-075). The 60s reconcile asks again.
               void requestSourceRefresh(getSettings()).catch((e) =>
                 mainLog.warn(
                   '[brain] source refresh after retention sweep failed:',
@@ -8622,9 +8620,8 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       // throws (transparent / always-on-top windows can fail on some GPU/compositor configs), the user still
       // keeps a Show/Quit path instead of a hidden, unkillable process — the dock is already hidden and the
       // taskbar is skipped.
-      // Re-mint a native OAuth Dust session at launch (Tony: "always stay connected") rather than waiting for
-      // a request to 401. Only if Dust was connected before, and only while the token is older than 45 min of
-      // its ~1h life. A pasted key is left alone. Best-effort: the lazy on-401 refresh still covers a miss.
+      // Re-mint a native OAuth Dust session at launch (Tony: "always stay connected") rather than on a 401: only
+      // a connected OAuth session older than 45 min of its ~1h life. The on-401 refresh still covers a miss.
       // MQA-051/MQA-054: the freshness window is the ONLY gate, on every platform.
       const DUST_TOKEN_FRESH_MS = 45 * 60 * 1000
       const refreshAndPersistDust = (at: string): void => {
@@ -8640,9 +8637,8 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
             /* best-effort — the lazy on-401 refresh in dust.ts still covers this */
           })
       }
-      // Wrapped in runStep: refreshAndPersistDust does synchronous work (getSettings, hasApiKey) before its
-      // async refresh, so an unguarded throw here would abort createTray/registerShortcuts/createWindow
-      // below it — a startup Dust-refresh hiccup must never take down window creation.
+      // In runStep: refreshAndPersistDust does synchronous work first, and a throw here must never abort the
+      // tray, shortcuts and window creation below.
       runStep('refreshDustSession', () => refreshAndPersistDust('startup'))
       // Keep the session warm for the app's whole lifetime: re-mint whenever the token passes 45 min of
       // its ~1h life, so it never expires mid-meeting and the user never sees a Dust reconnect. The

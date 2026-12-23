@@ -1,4 +1,5 @@
 import type { Settings } from '@shared/ipc'
+import { meetingListening, whenMeetingOver } from '../infra/scheduler/meeting-quiet'
 import { provisionLocalModel } from '../local-model-provisioning'
 import { ensureLocalModel } from '../llm/local-model-download'
 import { ensureSpeakerEmbeddingModel } from '../speaker-model-ensure'
@@ -61,6 +62,11 @@ export function triggerDefaultPostInstallModels(
   getAllowedProviders: () => readonly string[] | null,
   captureActive: () => boolean
 ): void {
+  // Downloads and their checksum passes are heavy: never during a meeting.
+  if (meetingListening())
+    return void whenMeetingOver().then(() =>
+      triggerDefaultPostInstallModels(getSettings, getAllowedProviders, captureActive)
+    )
   startSpeechDownloadRetry(captureActive)
   triggerPostInstallModelProvisioning({
     getSettings,

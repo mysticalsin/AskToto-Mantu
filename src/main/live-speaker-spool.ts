@@ -11,9 +11,11 @@
  *   saved 'them' transcript line onto clean neural speaker clusters.
  */
 import { cpus, totalmem } from 'node:os'
+import { screenSpeakerEvidence, type ScreenEvidence } from './features/speaker-from-screen/session'
 import type { DiarizationSegment } from './speaker-diarization-offline'
 import { SPEAKER_SAMPLE_RATE } from './speaker-embedding-protocol'
 import { canUpgradeSpeakerLabel, isOverlapSpeakerLabel } from '@shared/speaker-names'
+import { AFTER_STOP_SPOOL_MINUTES } from './speaker-after-stop'
 import { computeLowResourceProfile, marketedRamGB } from '@shared/device-budget'
 
 const MIN_REDIARIZE_SAMPLES = SPEAKER_SAMPLE_RATE * 4 // Need >= 4s of remote speech to benefit
@@ -40,6 +42,13 @@ export interface SpooledChunkMeta {
   cut?: boolean
 }
 
+/** One meeting's kept remote speech, with what the screen showed while it was recorded. */
+export interface SpooledRemote {
+  pcm: Float32Array
+  timeline: SpooledChunkMeta[]
+  screen?: ScreenEvidence
+}
+
 interface SessionSpool {
   chunks: Array<{ pcm16: Int16Array; capturedAtMs: number }>
   totalSamples: number
@@ -48,7 +57,7 @@ interface SessionSpool {
 
 export interface LiveSpeakerSpool {
   append: (sessionKey: string, samples: Float32Array, capturedAtMs?: number) => void
-  takeForDiarization: (sessionKey: string) => { pcm: Float32Array; timeline: SpooledChunkMeta[] } | null
+  takeForDiarization: (sessionKey: string) => SpooledRemote | null
   clear: (sessionKey?: string) => void
   sizeSamples: (sessionKey: string) => number
 }
@@ -58,7 +67,9 @@ export function createLiveSpeakerSpool(options: LiveSpeakerSpoolOptions = {}): L
   const maxMinutes =
     typeof options.maxMinutes === 'number' && Number.isFinite(options.maxMinutes) && options.maxMinutes > 0
       ? options.maxMinutes
-      : hw.liveSpoolMaxMinutes
+      : hw.ultraLowSpec
+        ? AFTER_STOP_SPOOL_MINUTES
+        : hw.liveSpoolMaxMinutes
   const maxSessions =
     typeof options.maxSessions === 'number' && Number.isFinite(options.maxSessions) && options.maxSessions >= 1
       ? Math.floor(options.maxSessions)
@@ -92,7 +103,7 @@ export function createLiveSpeakerSpool(options: LiveSpeakerSpoolOptions = {}): L
       spool.totalSamples += takeLen
     },
 
-    takeForDiarization(sessionKey: string): { pcm: Float32Array; timeline: SpooledChunkMeta[] } | null {
+    takeForDiarization(sessionKey: string): SpooledRemote | null {
       const spool = spools.get(sessionKey)
       spools.delete(sessionKey)
       if (!spool || spool.totalSamples < MIN_REDIARIZE_SAMPLES || spool.chunks.length === 0) {
@@ -125,7 +136,8 @@ export function createLiveSpeakerSpool(options: LiveSpeakerSpoolOptions = {}): L
       }
       chunks.length = 0
       if (spool.cut && timeline.length > 0) timeline[timeline.length - 1].cut = true
-      return { pcm, timeline }
+      const screen = screenSpeakerEvidence()
+      return screen.events.length > 0 ? { pcm, timeline, screen } : { pcm, timeline }
     },
 
     clear(sessionKey?: string): void {
@@ -210,9 +222,15 @@ export function realignSavedLinesWithDiarization<T extends RealignableLine>(
   segments: readonly DiarizationSegment[],
   /** Numbers that meant someone earlier and are no longer on any line (renamed since Stop). */
   retiredLabels: Iterable<string> = []
-): { lines: T[]; updatedCount: number; preservedBindings: Map<string, string> } {
+): {
+  lines: T[]
+  updatedCount: number
+  preservedBindings: Map<string, string>
+  /** The number each kept window's voice has on the saved lines, and when the window arrived. */
+  voices: { cluster: string; atMs: number }[]
+} {
   if (lines.length === 0 || timeline.length === 0 || segments.length === 0) {
-    return { lines: lines as T[], updatedCount: 0, preservedBindings: new Map() }
+    return { lines: lines as T[], updatedCount: 0, preservedBindings: new Map(), voices: [] }
   }
 
   // Pick dominant diarized speaker for each spooled chunk
@@ -324,5 +342,9 @@ export function realignSavedLinesWithDiarization<T extends RealignableLine>(
     if (bestName) preservedBindings.set(cluster, bestName)
   }
 
-  return { lines: nextLines, updatedCount, preservedBindings }
+  const voices = timeline.flatMap((chunk, index) => {
+    const cluster = labels.get(chunkSpeakers[index] ?? '')
+    return cluster ? [{ cluster, atMs: chunk.capturedAtMs }] : []
+  })
+  return { lines: nextLines, updatedCount, preservedBindings, voices }
 }

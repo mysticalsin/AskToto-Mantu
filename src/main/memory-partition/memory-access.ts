@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { emitStorePurge } from './store-purge'
 import type { MemoryScope } from '@shared/contracts/memory-partition'
 import type { MemoryAccess, MemoryPartitionChange, MemoryPartitions } from './memory-partitions'
 
@@ -80,6 +81,7 @@ let storeGeneration = 0
 
 export function noteStorePurge(): void {
   storeGeneration += 1
+  emitStorePurge()
 }
 
 /** The partition in force, or null while none is open. */

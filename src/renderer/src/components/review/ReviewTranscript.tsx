@@ -5,6 +5,7 @@ import type { RecordItem } from '@shared/meeting-record'
 import { speechRouteDivider, type SpeechRoute } from '@shared/speech-route'
 import { liveSpeechRoute } from '../../lib/speech-route-live'
 import { MeetingRecordPanel } from '../MeetingRecordPanel'
+import { VoiceNamesLaterLine } from '../VoiceNamesLaterLine'
 import { ReviewMarks } from './ReviewMarks'
 import { TextButton } from '../ui'
 import { transcriptDisplayText } from '@shared/inverse-text-normalisation'
@@ -175,6 +176,7 @@ export function TranscriptDisclosure({
       )}
       {/* No inner scroll: the transcript flows in full and the single review panel scrolls as one, so the
         whole Overview + transcript is visible without fighting a nested 300px scroll box. */}
+      <VoiceNamesLaterLine />
       <div className="flex flex-col gap-2 rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.02] p-3">
         {speechLines.length === 0 ? (
           <div className="text-[13px] text-[color:var(--color-ink-2)]">No transcript captured.</div>
