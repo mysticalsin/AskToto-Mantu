@@ -18,6 +18,7 @@ Output (stdout, last line): a single JSON object the Electron side parses, e.g.
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -26,6 +27,17 @@ def emit(obj: dict) -> None:
     """Write the single machine-readable result line to stdout."""
     sys.stdout.write(json.dumps(obj) + "\n")
     sys.stdout.flush()
+
+
+MARK = re.compile(r"~u-(?:[0-9a-f]{24}|none)(?=[-.])")
+
+
+def keep_marks(files: list, marks: "str | None") -> list:
+    """Only the files whose account mark is listed; "-" stands for no mark. All of them when no list is given."""
+    if marks is None:
+        return files
+    allowed = set(marks.split(","))
+    return [f for f in files if (m.group(0) if (m := MARK.search(f.name)) else "-") in allowed]
 
 
 def files_from_detect(det: dict, key: str = "files") -> list:
@@ -42,6 +54,7 @@ def main() -> int:
     b.add_argument("--backend", default="claude-cli", help="claude-cli | claude | openai | kimi | gemini")
     b.add_argument("--model", default=None)
     b.add_argument("--incremental", action="store_true", help="only re-extract changed notes, merge")
+    b.add_argument("--marks", default=None, help="account marks to read, comma separated")
     b.add_argument("--obsidian", action="store_true", help="also write an Obsidian vault")
 
     # `check` — used by AskToto to confirm graphify is importable and report its version.
@@ -81,13 +94,13 @@ def main() -> int:
     incremental = args.incremental and graph_path.exists()
     if incremental:
         det = detect_incremental(inp)
-        files = files_from_detect(det, "new_files") or files_from_detect(det, "files")
+        files = keep_marks(files_from_detect(det, "new_files") or files_from_detect(det, "files"), args.marks)
         if not files:
             emit({"ok": True, "unchanged": True, "nodes": 0, "edges": 0, "communities": 0})
             return 0
     else:
         det = detect(inp)
-        files = files_from_detect(det)
+        files = keep_marks(files_from_detect(det), args.marks)
         if not files:
             emit({"ok": False, "error": "No notes found to graph yet."})
             return 1

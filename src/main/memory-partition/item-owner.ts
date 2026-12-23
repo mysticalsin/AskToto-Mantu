@@ -80,3 +80,9 @@ export function openAccountFiles(names: readonly string[]): Map<string, string> 
   }
   return files
 }
+
+/** Of the marks in a folder listing, those the open account may read; `-` stands for no mark. */
+export function visibleMarks(names: readonly string[]): string[] {
+  const found = new Set(['', currentMark(), ...names.map(markOf)])
+  return [...found].filter(isOpenAccountMark).map((mark) => mark || '-')
+}
