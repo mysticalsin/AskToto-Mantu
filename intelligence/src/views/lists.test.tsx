@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { DashboardData } from '../types/data'
 import { NavBar } from '../components/NavBar'
+import { Trend } from '../components/opportunity/Trend'
 import { AccountsView } from './AccountsView'
 import { CoachingView } from './CoachingView'
 import { DealView } from './DealView'
@@ -79,6 +80,12 @@ describe('searchable lists and five tabs', () => {
     expect(html.match(/aria-expanded="false"/g)?.length).toBe(20)
     expect(html).not.toContain('aria-expanded="true"')
     expect(html).toContain('Show 10 more')
+  })
+
+  it('draws at most thirty points in a trend', () => {
+    const points = many(200, (i) => ({ date: day(i), title: `Call ${i}`, value: i % 7 }))
+    const html = renderToStaticMarkup(<Trend title="Questions you asked" points={points} format={String} />)
+    expect(html.match(/<circle/g)).toHaveLength(30)
   })
 
   it('shows no internal counter in Numbers', () => {
