@@ -151,10 +151,8 @@ function salvageInsights(json: unknown): unknown {
   if (insights === null) return rest
   if (!Array.isArray(insights)) return json
   const kept = insights.flatMap((raw: unknown) => {
-    const ref = (raw as { sourceRef?: unknown } | null)?.sourceRef
-    const parsed = InsightSchema.safeParse(
-      ref === null || ref === '' ? { ...(raw as object), sourceRef: undefined } : raw
-    )
+    const { sourceRef, ...withoutRef } = (raw ?? {}) as Record<string, unknown>
+    const parsed = InsightSchema.safeParse(sourceRef === null || sourceRef === '' ? withoutRef : raw)
     return parsed.success ? [parsed.data] : []
   })
   return { ...rest, insights: kept.slice(0, 2) }
