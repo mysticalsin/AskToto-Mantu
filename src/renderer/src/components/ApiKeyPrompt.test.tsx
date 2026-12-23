@@ -47,7 +47,12 @@ describe('ApiKeyPrompt (P5): a quiet inline action, not a banner', () => {
 })
 
 type Removed = (
-  settings: { companyAiRemovedNotice?: boolean; allowedProviders?: string[] | null } | null,
+  settings: {
+    companyAiRemovedNotice?: boolean
+    allowedProviders?: string[] | null
+    provider?: string
+    hasKeys?: Record<string, boolean>
+  } | null,
   hidden: boolean,
   open: (tab: 'ai', notice: string) => void,
   patch: (p: object) => void
@@ -70,5 +75,15 @@ describe('what the prompt says when there is no AI to use', () => {
     el.props.onOpen()
     expect(open).toHaveBeenCalledWith('ai', expect.stringMatching(/^Connect an AI/))
     expect(patch).toHaveBeenCalledWith({ companyAiRemovedNotice: false })
+  })
+
+  it('names the provider that is selected now, so meeting text never moves without a word', () => {
+    const removed = (prompts as unknown as { removedAiPrompt: Removed }).removedAiPrompt
+    const open = vi.fn()
+    const settings = { companyAiRemovedNotice: true, provider: 'openai', hasKeys: { openai: true } }
+    const el = removed(settings, false, open, vi.fn())!
+    expect(el.props.label).toBe('Company AI was removed. GPT · OpenAI is selected now')
+    el.props.onOpen()
+    expect(open).toHaveBeenCalledWith('ai', expect.stringContaining('GPT · OpenAI is selected now'))
   })
 })
