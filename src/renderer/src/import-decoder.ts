@@ -82,15 +82,15 @@ async function decode(): Promise<void> {
     parts = []
     byteLength = 0
     const samples = await decodeAndResampleToMono16k(source.buffer)
-    const parts = splitAtPauses(samples, CHUNK_LENGTH)
-    for (let seq = active.skipThrough; seq < parts.length; seq++) {
+    const windows = splitAtPauses(samples, CHUNK_LENGTH)
+    for (let seq = active.skipThrough; seq < windows.length; seq++) {
       await window.importDecoder.submitChunk({
         jobId: active.jobId,
         seq,
-        totalChunks: parts.length,
+        totalChunks: windows.length,
         // Own only the one IPC window in flight. Keeping `chunkAudio(samples)` here would allocate a
         // second full-recording worth of PCM before main has transcribed the first window.
-        samples: samples.slice(...parts[seq])
+        samples: samples.slice(...windows[seq])
       })
     }
     await window.importDecoder.complete(active.jobId)
