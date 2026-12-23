@@ -953,7 +953,7 @@ export const Review = memo(function Review({
       {saveError && !savedPath && (
         <SaveFailedNotice
           reason={saveError}
-          retry={{ attempts: saveAttempts, max: maxSaveAttempts, gaveUp: saveGaveUp }}
+          status={saveStatusLine(saveAttempts ?? 0, maxSaveAttempts ?? 0, saveGaveUp ?? false)}
           onSave={onSave}
         />
       )}

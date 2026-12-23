@@ -36,6 +36,7 @@ import { classifiedLiveMode, savedRecapMode } from './lib/modes-used'
 const rendererSources = (
   [
     ['./App', ts.ScriptKind.TSX],
+    ['./lib/save-failure', ts.ScriptKind.TS],
     ['./features/answer/useAskController', ts.ScriptKind.TS],
     ['./features/answer/useQuickActions', ts.ScriptKind.TS],
     ['./features/answer/AnswerContainer', ts.ScriptKind.TSX],
@@ -464,6 +465,7 @@ function lifecycleHost(save: (payload: SaveMeeting) => Promise<{ path: string }>
     meetingRunMode: () => context.mode,
     modesUsedFor: () => ['meeting'],
     savedPath: null,
+    saveError: null,
     saveAttempts: 0,
     ask: {
       answer: partial,

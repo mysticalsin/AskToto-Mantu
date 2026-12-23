@@ -1,21 +1,16 @@
 import { useState } from 'react'
-import { saveStatusLine } from './review-recap'
 
 /** Said while the meeting on screen is in no file, with the two ways out: Save again, or another folder. */
 export function SaveFailedNotice({
   reason,
-  retry,
+  status,
   onSave
 }: {
   reason: string
-  retry: { attempts?: number; max?: number; gaveUp?: boolean }
+  status: string | null
   onSave?: () => void
 }): JSX.Element {
   const [refused, setRefused] = useState(false)
-  const status =
-    retry.attempts === undefined || retry.max === undefined
-      ? null
-      : saveStatusLine(retry.attempts, retry.max, retry.gaveUp ?? false)
   const chooseFolder = async (): Promise<void> => {
     const picked = await window.toto.pickFolder().catch(() => null)
     setRefused(!!picked && 'reason' in picked && picked.reason === 'not-writable')
