@@ -57,7 +57,7 @@ const MULTILINGUAL_STOP_NAMES = new Set([
   'bien', 'equipo', 'si', 'claro', 'bueno', 'perdona', 'disculpa', 'el', 'un', 'una', 'en', 'de',
   // Words that open a sentence after a greeting (English, French, Spanish, Portuguese); none is a first name
   'after', 'aujourd\'hui', 'alors', 'agora', 'ahora', 'antes', 'apres', 'avant', 'before', 'cette', 'ces',
-  'comment', 'como', 'cuando', 'depois', 'despues', 'donc', 'elle', 'elles', 'ellos', 'entao', 'entonces', 'eu',
+  'comment', 'como', 'cuando', 'depois', 'despues', 'donc', 'elles', 'ellos', 'entao', 'entonces', 'eu',
   'esta', 'este', 'estos', 'estas', 'first', 'hoje', 'hoy', 'how', 'item', 'its', 'je', 'last', 'let', 'leur',
   'leurs', 'meu', 'minha', 'my', 'next', 'nos', 'nosso', 'nossa', 'nossos', 'nossas', 'notre', 'nous',
   'nuestro', 'nuestra', 'nuestros', 'nuestras', 'our', 'ours', 'primeiro', 'primero', 'quand', 'quando',
@@ -282,7 +282,8 @@ function cleanExtractedName(raw: string): string | null {
   if (parts.length === 0 || parts.length > maxTokens) return null
 
   const firstNorm = normalizeMultilingualToken(parts[0]).replace(/’/g, "'")
-  if (firstNorm.length < 2 || MULTILINGUAL_STOP_NAMES.has(firstNorm)) return null
+  // "Elle" is a first name; the French pronoun is told apart by its small letter.
+  if (firstNorm.length < 2 || parts[0] === 'elle' || MULTILINGUAL_STOP_NAMES.has(firstNorm)) return null
 
   const firstStartsUpper = /^\p{Lu}/u.test(parts[0])
   const kept: string[] = [parts[0]]

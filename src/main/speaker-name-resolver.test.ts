@@ -39,6 +39,11 @@ describe('Multi-signal real speaker name resolver', () => {
     expect(extractSelfIntroName(text)).toBeNull()
   })
 
+  it('keeps Elle as a name and leaves the pronoun alone', () => {
+    expect(extractAddressHandoffNames('Thanks, Elle, over to you.')).toEqual(['Elle'])
+    expect(extractAddressHandoffNames('Bonjour, elle arrive bientôt.')).toEqual([])
+  })
+
   it('keeps the name before a lowercase question', () => {
     expect(extractAddressHandoffNames('hey sarah what do you think')).toEqual(['Sarah'])
   })
