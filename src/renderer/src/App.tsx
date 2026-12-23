@@ -1308,7 +1308,10 @@ export function App(): JSX.Element {
   const toggleListen = useCallback(
     () =>
       runListenToggle(
-        { listening: listen.listening && !listen.stopWaiting(), stopInProgress: stopInProgress(meetingSessionRef.current) },
+        {
+          listening: listen.listening && !listen.stopWaiting(),
+          stopInProgress: stopInProgress(meetingSessionRef.current)
+        },
         {
           startListen: (onStarted) =>
             guardReviewNav(() => {
