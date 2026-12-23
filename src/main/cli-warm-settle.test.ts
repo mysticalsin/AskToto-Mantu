@@ -5,6 +5,7 @@ import { join } from 'node:path'
 
 vi.mock('electron', () => ({ app: { getPath: () => '/tmp' }, shell: { openPath: vi.fn() } }))
 
+import { PROVIDERS } from '@shared/providers'
 import { WarmCli } from './cli-warm'
 import type { RunCliStreamOpts } from './cli'
 import { WarmSession, type WarmTarget } from './infra/process/warm-claude'
@@ -149,7 +150,9 @@ describe('a stopped ask settles at once', () => {
     await warmed(r)
     const first = await running(r)
     r.cli.stop('Métis is quitting')
-    expect(first.out.errors).toEqual(['Claude Code: this answer was stopped because Métis is quitting.'])
+    expect(first.out.errors).toEqual([
+      `${PROVIDERS['claude-cli'].label}: this answer was stopped because Métis is quitting.`
+    ])
     expect(r.killed).toHaveLength(1)
     r.cli.stop()
     expect(first.out.errors).toHaveLength(1)
@@ -258,7 +261,9 @@ describe('weak PC: a person is served before background asks', () => {
     const person = ask(r.cli, 'question', 'sonnet')
     expect(waits).toHaveLength(1)
     waits[0]?.()
-    expect(person.out.errors).toEqual(['Claude Code: busy with other answers on this computer. Ask again in a moment.'])
+    expect(person.out.errors).toEqual([
+      `${PROVIDERS['claude-cli'].label}: busy with other answers on this computer. Ask again in a moment.`
+    ])
     expect(background.out.errors).toEqual([])
     r.cold[0]?.opts.handlers.onDone({ cacheStatus: 'n/a' })
     expect(r.cold.map((c) => c.opts.prompt)).toEqual(['cold', 'recap'])
