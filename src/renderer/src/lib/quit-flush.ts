@@ -62,15 +62,18 @@ export function askBeforeDroppingSpeech(
   start: () => void
 ): boolean {
   if (askingToDrop) return true
+  if (agreedToDrop || !waiting) return false
   const seconds = (window as { __metisWaitingSpeechSeconds?: number }).__metisWaitingSpeechSeconds ?? 0
-  if (agreedToDrop || !waiting || seconds < 1) return false
+  if (seconds < 1) return false
   const asked = meeting.current
   askingToDrop = true
   void confirmAction(guard, {
     title: 'Start a new meeting now?',
     message: `About ${seconds} seconds of the last meeting are not transcribed yet and will be lost.`,
     confirmLabel: 'Start anyway',
-    destructive: true
+    destructive: true,
+    // The yes is the click that starts the meeting: the press that asked may be too old, or was End meeting.
+    startsMeeting: true
   })
     .catch(() => false)
     .then((agreed) => {

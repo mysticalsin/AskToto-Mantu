@@ -42,16 +42,16 @@ async function confirmLoss(seconds: number): Promise<boolean> {
 export function holdQuitForWaitingSpeech(
   event: { preventDefault(): void },
   window: QuitWindow,
-  meetingPending: boolean,
+  meetingPending: () => boolean,
   quit: () => void
 ): boolean {
   if (asking) {
     event.preventDefault()
     return true
   }
-  if (accepted || !meetingPending || !window || window.isDestroyed()) return false
+  if (accepted || !window || window.isDestroyed()) return false
   const contents = window.webContents as { executeJavaScript?: (code: string) => Promise<unknown> }
-  if (typeof contents.executeJavaScript !== 'function') return false
+  if (typeof contents.executeJavaScript !== 'function' || !meetingPending()) return false
   event.preventDefault()
   asking = true
   void (async () => {
