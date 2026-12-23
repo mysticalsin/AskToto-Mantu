@@ -262,7 +262,7 @@ import {
   type SpeakerLabel
 } from './speaker-id'
 import { voiceNamesAfterStop } from './speaker-after-stop'
-import { createLiveSpeakerSpool, type SpooledChunkMeta } from './live-speaker-spool'
+import { createLiveSpeakerSpool, type SpooledRemote } from './live-speaker-spool'
 import { recordingContext } from './features/speaker-attribution/active-meeting-state'
 import { releaseSpeakerEmbedding, killSpeakerEmbeddingHostForQuit } from './speaker-embedding-client'
 import {
@@ -411,6 +411,7 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
 
   // Deleted before any fallible work (no replay). snapshotSession flushes the operator buffer only when opted in.
   liveSpeakerReceipts.delete(startedAt)
+  const spooledRemote = typeof liveThemSpool !== 'undefined' ? liveThemSpool.takeForDiarization(receipt.key) : null
   let snapshot: SpeakerEnrollmentSnapshot | null = null
   try {
     if (speakerIdProcessingEnabled()) snapshot = speakerIdInstance?.snapshotSession(receipt.key) ?? null
@@ -421,7 +422,6 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
   }
 
   const savedFile = receipt.savedFile
-  const spooledRemote = typeof liveThemSpool !== 'undefined' ? liveThemSpool.takeForDiarization(receipt.key) : null
   // Names heard in the call (introductions, direct address, evidenced invitees) are applied before any Teams VTT.
   void applyLocalSpeakerNameResolution(startedAt, savedFile)
     .then(() => {
@@ -456,11 +456,7 @@ const speakerPostStopDeps = (startedAt: number) => ({
   releaseSpeakerEmbedding
 })
 
-function refineLiveSavedSpeakersWithPyAnnote(
-  startedAt: number,
-  file: string,
-  spooled: { pcm: Float32Array; timeline: SpooledChunkMeta[] }
-): Promise<number> {
+function refineLiveSavedSpeakersWithPyAnnote(startedAt: number, file: string, spooled: SpooledRemote) {
   return refineLiveSavedSpeakersWithPyAnnoteWithDeps(speakerPostStopDeps(startedAt), file, spooled)
 }
 

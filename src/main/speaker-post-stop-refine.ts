@@ -8,7 +8,8 @@ import type { DiarizationSegment } from './speaker-diarization-offline'
 import { retiredSpeakerLabels } from './features/meetings/recap-speaker-renames'
 import { whenMeetingOver } from './infra/scheduler/meeting-quiet'
 import { resolveClusterDisplayNames } from './speaker-name-resolver'
-import { realignSavedLinesWithDiarization, type SpooledChunkMeta } from './live-speaker-spool'
+import { realignSavedLinesWithDiarization, type SpooledRemote } from './live-speaker-spool'
+import { screenNamesAfterStop } from './features/speaker-from-screen/session'
 
 export interface SpeakerPostStopDeps {
   speakerIdProcessingEnabled: () => boolean
@@ -45,7 +46,7 @@ export interface SpeakerPostStopDeps {
 export async function refineLiveSavedSpeakersWithPyAnnote(
   deps: SpeakerPostStopDeps,
   file: string,
-  spooled: { pcm: Float32Array; timeline: SpooledChunkMeta[] }
+  spooled: SpooledRemote
 ): Promise<number> {
   if (!deps.speakerIdProcessingEnabled()) return 0
   let settings = deps.getSettings()
@@ -76,6 +77,12 @@ export async function refineLiveSavedSpeakersWithPyAnnote(
     const realigned = realignSavedLinesWithDiarization(read.lines, spooled.timeline, diarized.segments, retired)
     const ctx = deps.getActiveMeetingContext()
     const operatorName = ctx.operatorName ?? (deps.requireAuth() ? deps.authStatus().name : null)
+    // Lowest tier: no voice had a number during the meeting, so the names the screen showed are bound here.
+    if (hw.ultraLowSpec && spooled.screen) {
+      const seen = screenNamesAfterStop(spooled.screen, realigned.voices, ctx.attendees ?? [])
+      for (const [cluster, name] of seen)
+        if (!realigned.preservedBindings.has(cluster)) realigned.preservedBindings.set(cluster, name)
+    }
     const resolved = resolveClusterDisplayNames({
       turns: realigned.lines,
       attendees: ctx.attendees,
