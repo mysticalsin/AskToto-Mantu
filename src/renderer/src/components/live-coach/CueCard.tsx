@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, Copy, Pin, Plus, Sparkles, X } from 'lucide-react'
-import { LIVE_COACH_COPY } from '@shared/live-coach/copy'
+import { LIVE_COACH_COPY, coachText } from '@shared/live-coach/copy'
+import type { CoachLang } from '@shared/live-coach/language'
 import { CUE_TTL_MS, type CoachCue, type CueType } from '@shared/live-coach/types'
 import { accelLabel } from '../../lib/keys'
 
@@ -39,6 +40,8 @@ interface HairlineAnimation {
 
 export interface CueCardProps {
   cue: CoachCue
+  /** The language being spoken, for the button words. Absent means English. */
+  lang?: CoachLang
   /** While true the 20 s hairline holds, and resumes from the same point. */
   paused?: boolean
   onDone(): void
@@ -74,7 +77,8 @@ function liveCueCard({
   onNotUseful,
   onAction,
   onPin,
-  onAskDeeper
+  onAskDeeper,
+  lang
 }: CueCardProps): JSX.Element {
   const hairRef = useRef<HTMLDivElement | null>(null)
   const animRef = useRef<HairlineAnimation | null>(null)
@@ -164,7 +168,7 @@ function liveCueCard({
   }, [paused, cue.id, epoch])
 
   return card(
-    { cue, onDone, onNotUseful, onAction, onPin, onAskDeeper },
+    { cue, lang, onDone, onNotUseful, onAction, onPin, onAskDeeper },
     bindHairline,
     copied,
     handleCopy,
@@ -199,7 +203,7 @@ export function CueCard(props: CueCardProps): JSX.Element {
 }
 
 function card(
-  { cue, onDone, onNotUseful, onAction, onAskDeeper }: CueCardProps,
+  { cue, lang, onDone, onNotUseful, onAction, onAskDeeper }: CueCardProps,
   hairline: ((node: HTMLDivElement | null) => void) | null,
   copied: boolean,
   onCopy: (e?: { stopPropagation?: () => void }) => void,
@@ -208,6 +212,7 @@ function card(
 ): JSX.Element {
   const action = cue.action
   const tone = cueTone(cue.type)
+  const words = coachText(lang)
   return (
     <div
       role="status"
@@ -247,15 +252,15 @@ function card(
           type="button"
           data-cue-copy
           data-copied={copied ? 'true' : 'false'}
-          aria-label={LIVE_COACH_COPY.copyCue.label}
-          title={LIVE_COACH_COPY.copyCue.label}
+          aria-label={words.copyCue.label}
+          title={words.copyCue.label}
           onClick={onCopy}
           className="coach-cue-copy no-drag cl-focus ml-auto inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
         >
           {copied ? (
             <>
               <Check size={11} aria-hidden="true" />
-              <span>{LIVE_COACH_COPY.copyCue.copied}</span>
+              <span>{words.copyCue.copied}</span>
             </>
           ) : (
             <Copy size={11} aria-hidden="true" />
@@ -289,7 +294,7 @@ function card(
             className={`${BUTTON} bg-[var(--cl-primary)] text-white hover:opacity-90`}
           >
             <Check size={13} aria-hidden="true" />
-            {LIVE_COACH_COPY.buttons.done}
+            {words.buttons.done}
             <kbd
               aria-hidden="true"
               data-cue-kbd
@@ -306,7 +311,7 @@ function card(
           className={`${BUTTON} bg-white/10 text-[color:var(--color-ink)] hover:bg-white/15`}
         >
           <X size={13} aria-hidden="true" />
-          {LIVE_COACH_COPY.buttons.notUseful}
+          {words.buttons.notUseful}
           <kbd
             aria-hidden="true"
             data-cue-kbd
@@ -322,8 +327,8 @@ function card(
                 type="button"
                 data-cue-pin
                 data-pinned={pinned ? 'true' : 'false'}
-                aria-label={LIVE_COACH_COPY.pinCue.label}
-                title={LIVE_COACH_COPY.pinCue.label}
+                aria-label={words.pinCue.label}
+                title={words.pinCue.label}
                 onClick={onPinClick}
                 className={`coach-cue-copy no-drag cl-focus inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium ${
                   pinned
@@ -334,12 +339,12 @@ function card(
                 {pinned ? (
                   <>
                     <Check size={11} aria-hidden="true" />
-                    <span>{LIVE_COACH_COPY.pinCue.pinned}</span>
+                    <span>{words.pinCue.pinned}</span>
                   </>
                 ) : (
                   <>
                     <Pin size={11} aria-hidden="true" />
-                    <span>Pin</span>
+                    <span>{lang === 'fr' ? words.pinCue.label : 'Pin'}</span>
                   </>
                 )}
               </button>
@@ -348,8 +353,8 @@ function card(
               <button
                 type="button"
                 data-cue-deeper
-                aria-label={LIVE_COACH_COPY.askDeeper.label}
-                title={LIVE_COACH_COPY.askDeeper.label}
+                aria-label={words.askDeeper.label}
+                title={words.askDeeper.label}
                 onClick={(e) => {
                   e?.stopPropagation?.()
                   onAskDeeper(cue)
@@ -357,7 +362,7 @@ function card(
                 className="coach-cue-copy no-drag cl-focus inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-[11px] font-medium"
               >
                 <Sparkles size={11} aria-hidden="true" />
-                <span>Deeper</span>
+                <span>{lang === 'fr' ? words.askDeeper.label : 'Deeper'}</span>
               </button>
             )}
           </div>

@@ -1,5 +1,7 @@
 import { type CoachSentLine, normalizeQuote } from './analysis'
-import { LIVE_COACH_COPY } from './copy'
+import { coachText } from './copy'
+import { SAY_MAX_WORDS, addsUnsaidDetail, sayWordCount } from './grounded'
+import { type CoachLang, clearlyNot, meetingLang } from './language'
 import { injectionLike } from './sources'
 import { type CoachCue, type CoachIntensity, INTENSITY } from './types'
 
@@ -52,7 +54,8 @@ export interface InsightDraft {
   why: string
   evidenceQuote: string
   sourceRef?: string
-  confidence: number
+  /** A model may leave it out: the code checks below are what decides. */
+  confidence?: number
 }
 
 const normalize = (text: string): string => text.toLowerCase().replace(/\s+/g, ' ').trim()
@@ -61,7 +64,7 @@ const words = (text: string): number => (text === '' ? 0 : text.split(' ').lengt
 
 export function cueTokens(text: string): string[] {
   const parts = normalize(text)
-    .replace(/[^a-z0-9%]+/g, ' ')
+    .replace(/[^\p{L}\p{N}%]+/gu, ' ')
     .trim()
     .split(/\s+/)
     .filter(Boolean)
@@ -115,10 +118,14 @@ export function verifyInsight(input: {
   sources: readonly InsightSource[]
   nowMs: number
   recentTokens?: readonly (readonly string[])[]
+  /** What the person or the notes already hold, beyond the sent lines: the goal and the speaker names. */
+  known?: string
+  lang?: CoachLang
 }): CoachCue | null {
   const { insight, intensity, sent, sources, nowMs } = input
   const floor = INTENSITY[intensity].minInsightConfidence
-  if (!Number.isFinite(insight.confidence) || insight.confidence < floor || insight.confidence > 1) return null
+  const { confidence } = insight
+  if (confidence !== undefined && !(confidence >= floor && confidence <= 1)) return null
   if (dirty(insight.say) || dirty(insight.why)) return null
   const line = matchedLine(insight.evidenceQuote, sent, insight.kind)
   if (!line) return null
@@ -132,6 +139,11 @@ export function verifyInsight(input: {
   const hay = `${sent.map((item) => item.text).join('\n')}\n${entry?.text ?? ''}`
   const found = [...numberTokens(sayFull), ...numberTokens(whyFull)]
   for (const token of found) if (!hasNumber(hay, token)) return null
+  if (sayWordCount(sayFull) > SAY_MAX_WORDS) return null
+  const known = `${hay}\n${sent.map((item) => item.name ?? '').join(' ')}\n${input.known ?? ''}`
+  if (addsUnsaidDetail(sayFull, known) || addsUnsaidDetail(whyFull, known)) return null
+  const lang = input.lang ?? meetingLang(sent.map((item) => item.text))
+  if (clearlyNot(lang, sayFull)) return null
   const say = sayFull.slice(0, SAY_MAX).trimEnd()
   const why = whyFull.slice(0, WHY_MAX).trimEnd()
   if (say === '' || why === '') return null
@@ -144,7 +156,7 @@ export function verifyInsight(input: {
     id: key,
     type: insight.kind,
     key,
-    chip: LIVE_COACH_COPY.chips[insight.kind],
+    chip: coachText(lang).chips[insight.kind],
     say,
     why,
     ...(citation ? { citation } : {}),

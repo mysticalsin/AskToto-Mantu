@@ -1123,21 +1123,9 @@ export function App(): JSX.Element {
     if (!coldCallSummarySelected(classifiedLiveMode(meetingRunMode(), liveTitle()))) return undefined
     const tx = listen.text()
     if (!tx.trim()) return undefined
-    const dustReady = isDustReady(
-      settings?.hasKeys ?? {},
-      settings?.dustWorkspaceId ?? '',
-      settings?.providerModels ?? {}
-    )
-    coaching.run({ ...coldCallCoachingAsk(tx), ...(dustReady ? { providerOverride: 'dust' as const } : {}) })
-  }, [
-    listen.lines,
-    listen.text,
-    coaching.run,
-    meetingRunMode,
-    settings?.hasKeys,
-    settings?.dustWorkspaceId,
-    settings?.providerModels
-  ])
+    // No provider override: routing picks the cheapest model that is ready.
+    coaching.run(coldCallCoachingAsk(tx))
+  }, [listen.lines, listen.text, coaching.run, meetingRunMode])
 
   const maybeFireRecap = useCallback(() => {
     if (listen.listening) return
