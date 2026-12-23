@@ -38,7 +38,11 @@ function baseInput(over: Partial<GeneralCacheEligibilityInput> = {}): GeneralCac
   }
 }
 
-function makeEntry(prompt: string, answer: string, opts: { lang?: string; cav?: string; createdAt?: number } = {}): CachedGeneralAnswer {
+function makeEntry(
+  prompt: string,
+  answer: string,
+  opts: { lang?: string; cav?: string; createdAt?: number } = {}
+): CachedGeneralAnswer {
   const k = buildGeneralCacheKey(prompt, opts.lang ?? 'auto', opts.cav ?? 'off')
   return {
     ...k,
@@ -86,7 +90,9 @@ describe('general-answer-cache eligibility and safety guards', () => {
     expect(evaluateGeneralCacheEligibility(baseInput({ hasCustomSystemPrompt: true })).eligible).toBe(false)
     expect(evaluateGeneralCacheEligibility(baseInput({ hasCustomModePrompt: true })).eligible).toBe(false)
     expect(evaluateGeneralCacheEligibility(baseInput({ hasGeneralContextDocs: true })).eligible).toBe(false)
-    expect(evaluateGeneralCacheEligibility(baseInput({ provider: 'dust', askFollowUpMemory: true })).eligible).toBe(false)
+    expect(evaluateGeneralCacheEligibility(baseInput({ provider: 'dust', askFollowUpMemory: true })).eligible).toBe(
+      false
+    )
   })
 
   it('rejects time-sensitive, personal/deictic, multiline, and PII/secret prompts', () => {
@@ -107,24 +113,35 @@ describe('general-answer-cache eligibility and safety guards', () => {
   })
 
   it('canonicalizes conversational wrappers and contractions consistently', () => {
-    expect(canonicalizeGeneralPrompt("Hey Métis, can you tell me what's the difference between CAPEX and OPEX???")).toBe(
-      'what is the difference between capex and opex'
-    )
+    expect(
+      canonicalizeGeneralPrompt("Hey Métis, can you tell me what's the difference between CAPEX and OPEX???")
+    ).toBe('what is the difference between capex and opex')
     expect(canonicalizeGeneralPrompt('Please explain REST vs GraphQL')).toBe('explain rest vs graphql')
   })
 })
 
 describe('general-answer-cache matching precision (zero false collisions)', () => {
   it('matches exact normalized repeats and polite wrapper variants in O(1)', () => {
-    const entries = [makeEntry('What is the difference between CAPEX and OPEX?', 'CAPEX is capital expenditure; OPEX is operating expense.')]
-    const q = buildGeneralCacheKey("Hey Metis, please tell me what's the difference between CAPEX and OPEX?", 'auto', 'off')
+    const entries = [
+      makeEntry(
+        'What is the difference between CAPEX and OPEX?',
+        'CAPEX is capital expenditure; OPEX is operating expense.'
+      )
+    ]
+    const q = buildGeneralCacheKey(
+      "Hey Metis, please tell me what's the difference between CAPEX and OPEX?",
+      'auto',
+      'off'
+    )
     const hit = matchGeneralCacheEntry(q, entries, 1_005_000)
     expect(hit?.matchKind).toBe('exact')
     expect(hit?.entry.answer).toContain('CAPEX')
   })
 
   it('matches close general paraphrases with identical entities', () => {
-    const entries = [makeEntry('What is the difference between CAPEX and OPEX in accounting?', 'CAPEX vs OPEX explanation.')]
+    const entries = [
+      makeEntry('What is the difference between CAPEX and OPEX in accounting?', 'CAPEX vs OPEX explanation.')
+    ]
     const q = buildGeneralCacheKey('Explain the difference between CAPEX and OPEX in accounting', 'auto', 'off')
     const hit = matchGeneralCacheEntry(q, entries, 1_005_000)
     expect(hit).not.toBeNull()
@@ -137,18 +154,50 @@ describe('general-answer-cache matching precision (zero false collisions)', () =
       makeEntry('What does HTTP 401 mean in REST APIs?', 'HTTP 401 means Unauthorized.'),
       makeEntry('What is photosynthesis in biology?', 'Photosynthesis converts light into chemical energy.')
     ]
-    expect(matchGeneralCacheEntry(buildGeneralCacheKey('What is the capital of Germany?', 'auto', 'off'), entries, 1_005_000)).toBeNull()
-    expect(matchGeneralCacheEntry(buildGeneralCacheKey('What does HTTP 403 mean in REST APIs?', 'auto', 'off'), entries, 1_005_000)).toBeNull()
-    expect(matchGeneralCacheEntry(buildGeneralCacheKey('What is mitosis in biology?', 'auto', 'off'), entries, 1_005_000)).toBeNull()
+    expect(
+      matchGeneralCacheEntry(buildGeneralCacheKey('What is the capital of Germany?', 'auto', 'off'), entries, 1_005_000)
+    ).toBeNull()
+    expect(
+      matchGeneralCacheEntry(
+        buildGeneralCacheKey('What does HTTP 403 mean in REST APIs?', 'auto', 'off'),
+        entries,
+        1_005_000
+      )
+    ).toBeNull()
+    expect(
+      matchGeneralCacheEntry(buildGeneralCacheKey('What is mitosis in biology?', 'auto', 'off'), entries, 1_005_000)
+    ).toBeNull()
   })
 
   it('respects outputLanguage, caveman register, and TTL expiration', () => {
-    const entries = [makeEntry('What is the difference between CAPEX and OPEX?', 'English answer', { lang: 'en', cav: 'off', createdAt: 1000 })]
-    expect(matchGeneralCacheEntry(buildGeneralCacheKey('What is the difference between CAPEX and OPEX?', 'fr', 'off'), entries, 2000)).toBeNull()
-    expect(matchGeneralCacheEntry(buildGeneralCacheKey('What is the difference between CAPEX and OPEX?', 'en', 'full'), entries, 2000)).toBeNull()
+    const entries = [
+      makeEntry('What is the difference between CAPEX and OPEX?', 'English answer', {
+        lang: 'en',
+        cav: 'off',
+        createdAt: 1000
+      })
+    ]
+    expect(
+      matchGeneralCacheEntry(
+        buildGeneralCacheKey('What is the difference between CAPEX and OPEX?', 'fr', 'off'),
+        entries,
+        2000
+      )
+    ).toBeNull()
+    expect(
+      matchGeneralCacheEntry(
+        buildGeneralCacheKey('What is the difference between CAPEX and OPEX?', 'en', 'full'),
+        entries,
+        2000
+      )
+    ).toBeNull()
     // Expired after 30 days
     expect(
-      matchGeneralCacheEntry(buildGeneralCacheKey('What is the difference between CAPEX and OPEX?', 'en', 'off'), entries, 1000 + 31 * 86_400_000)
+      matchGeneralCacheEntry(
+        buildGeneralCacheKey('What is the difference between CAPEX and OPEX?', 'en', 'off'),
+        entries,
+        1000 + 31 * 86_400_000
+      )
     ).toBeNull()
   })
 
@@ -157,7 +206,91 @@ describe('general-answer-cache matching precision (zero false collisions)', () =
     expect(isCacheableGeneralAnswer('ok')).toBe(false)
     expect(isCacheableGeneralAnswer('Sorry, I cannot access external files right now.')).toBe(false)
     expect(isCacheableGeneralAnswer('Connection issue: try again later.')).toBe(false)
-    expect(isCacheableGeneralAnswer('CAPEX covers long-term capital investments; OPEX covers day-to-day operating costs.')).toBe(true)
+    expect(
+      isCacheableGeneralAnswer('CAPEX covers long-term capital investments; OPEX covers day-to-day operating costs.')
+    ).toBe(true)
     expect(estimateTokensForText('hello world!')).toBe(3)
+  })
+})
+
+describe('nothing wrong is served (v2 rules)', () => {
+  const saved = (prompt: string) => [makeEntry(prompt, 'A saved answer about it.')]
+  const match = (stored: string, asked: string) =>
+    matchGeneralCacheEntry(buildGeneralCacheKey(asked, 'auto', 'off'), saved(stored), 1_005_000)
+
+  it('misses the same words in another order, another question word or another language', () => {
+    const pairs: [string, string][] = [
+      ['How do I convert dollars to euros', 'How do I convert euros to dollars'],
+      ['How does Docker container networking work', 'Why does Docker container networking work'],
+      ['Explain Docker container networking', 'Explique Docker container networking'],
+      ['Is TCP faster than UDP for video', 'Is UDP faster than TCP for video']
+    ]
+    for (const [stored, asked] of pairs) expect(match(stored, asked), asked).toBeNull()
+  })
+
+  it('rejects changing facts, in English and French', () => {
+    const changing = [
+      'Who is the CEO of a large bank?',
+      'Who leads the World Health Organization?',
+      'How much does a transatlantic flight cost?',
+      'Quel est le prix du baril de pétrole ?',
+      'Qui est le président de la République ?',
+      'Quelle est la météo à Lyon ?'
+    ]
+    for (const prompt of changing) {
+      expect(evaluateGeneralCacheEligibility(baseInput({ prompt })).eligible, prompt).toBe(false)
+    }
+  })
+
+  it('rejects words that point at something not in the question', () => {
+    for (const prompt of ['What does it mean in accounting?', 'Explain why they chose Kafka', 'Que veut dire cela ?']) {
+      expect(evaluateGeneralCacheEligibility(baseInput({ prompt })).eligible, prompt).toBe(false)
+    }
+  })
+
+  it('keeps a named person out of the general cache but allows them in an answer from meetings', () => {
+    for (const prompt of ['What does Jane Doe do at work?', 'Who is Marie in the team?']) {
+      expect(evaluateGeneralCacheEligibility(baseInput({ prompt })).eligible, prompt).toBe(false)
+      expect(evaluateGeneralCacheEligibility(baseInput({ prompt, fromMeetings: true })).eligible, prompt).toBe(true)
+    }
+  })
+
+  it('keeps an answer for 7 days at most', () => {
+    const entries = saved('What is the difference between CAPEX and OPEX?')
+    const key = buildGeneralCacheKey('What is the difference between CAPEX and OPEX?', 'auto', 'off')
+    expect(matchGeneralCacheEntry(key, entries, 1_000_000 + 8 * 86_400_000)).toBeNull()
+  })
+})
+
+describe('nothing wrong is served (review)', () => {
+  const key = (prompt: string) => buildGeneralCacheKey(prompt, 'auto', 'off').exactKey
+
+  it('keeps the case of a unit, where it changes the amount', () => {
+    const pairs: [string, string][] = [
+      ['How many bytes in 100 MB?', 'How many bytes in 100 Mb?'],
+      ['Convert 100MB per second to hours', 'Convert 100Mb per second to hours'],
+      ['Explain a 5 mW laser pointer', 'Explain a 5 MW laser pointer'],
+      ['What does a budget of 5M buy', 'What does a budget of 5m buy']
+    ]
+    for (const [a, b] of pairs) expect(key(a), b).not.toBe(key(b))
+  })
+
+  it('treats relative periods and running totals as time-sensitive, even in an answer from meetings', () => {
+    for (const prompt of [
+      'What did Acme promise in the past week',
+      'What did Acme promise the previous month',
+      'What did Acme ask for in the coming weeks',
+      'What has Acme paid so far',
+      'How many days until the Acme renewal',
+      'Qu’a-t-on promis à Acme la semaine passée'
+    ]) {
+      expect(evaluateGeneralCacheEligibility(baseInput({ prompt, fromMeetings: true })).eligible, prompt).toBe(false)
+    }
+  })
+
+  it('treats a French "them" or "that one" as pointing elsewhere', () => {
+    for (const prompt of ['Et pour eux, on fait comment ?', 'Explique plutôt celui de droite']) {
+      expect(evaluateGeneralCacheEligibility(baseInput({ prompt })).eligible, prompt).toBe(false)
+    }
   })
 })

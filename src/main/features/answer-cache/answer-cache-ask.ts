@@ -46,9 +46,11 @@ export function resolveGeneralCacheCandidate(
     | 'askFollowUpMemory'
     | 'outputLanguage'
     | 'askCaveman'
+    | 'profile'
+    | 'codingLevel'
   >,
   flags: AnswerCacheContextFlags,
-  opts: { ignoreBypass?: boolean } = {}
+  opts: { ignoreBypass?: boolean; fromMeetings?: boolean } = {}
 ): GeneralCacheKey | null {
   const modePrompt = (s.modePrompts?.[s.mode] ?? '').trim()
   const generalDocs = s.contextDocs?.general ?? []
@@ -80,7 +82,9 @@ export function resolveGeneralCacheCandidate(
     provider: s.provider,
     askFollowUpMemory: s.askFollowUpMemory,
     outputLanguage: s.outputLanguage,
-    askCaveman: s.askCaveman
+    askCaveman: s.askCaveman,
+    persona: JSON.stringify([s.profile, s.codingLevel]),
+    fromMeetings: opts.fromMeetings
   })
   return verdict.eligible ? verdict.key : null
 }
@@ -94,14 +98,15 @@ export async function tryAnswerFromGeneralCache(
   turn: { send(channel: string, payload: unknown): boolean },
   settings: { provider: ProviderId },
   key: GeneralCacheKey | null,
-  deps: AnswerCacheAskDeps
+  deps: AnswerCacheAskDeps,
+  accept?: (entry: CachedGeneralAnswer) => Promise<boolean>
 ): Promise<boolean> {
   if (!key) return false
   const now = deps.now ?? Date.now
   const startedAt = now()
   let hit
   try {
-    hit = await deps.cache.lookup(key)
+    hit = await deps.cache.lookup(key, undefined, accept)
   } catch {
     return false
   }
@@ -114,6 +119,7 @@ export async function tryAnswerFromGeneralCache(
     provider: settings.provider,
     tier: 'base',
     cached: true,
+    cachedAt: hit.entry.createdAt,
     savedTokens
   })
   deps.firstVisible(req.id)

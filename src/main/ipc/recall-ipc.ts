@@ -56,6 +56,7 @@ import {
   setMeetingPushMarker,
   deleteAllMeetings
 } from '../recall'
+import { meetingWithdrawn } from '../infra/meeting-withdrawn'
 import { pruneDeletedMeetingFromGraph, purgeGraphArtifacts, scheduleRebuild } from '../graphify'
 import type { ExportService } from '../features/export/export-service'
 import { eraseDeleteAllResidue } from '../features/data-rights/erasers'
@@ -294,6 +295,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
       // transcript itself stays. The ledger row stays too, so a rescan does not ingest it again.
       let unfinished = false
       if (parsed.data.confidential) {
+        await meetingWithdrawn() // saved answers that quote it are removed, not only refused
         const receipt = await retractMeeting(s, parsed.data.file, { reason: 'confidential' }).catch((error) => {
           mainLog.warn(`[confidential] retraction failed: ${error instanceof Error ? error.message : String(error)}`)
           return null
@@ -485,6 +487,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
         // Unconditional, not gated on publishBrainPages: a mirror survives the publish OFF edge whenever that
         // removal failed, and this promise is "everything", not "everything currently enabled".
         const wiki = await removeWiki(getSettings(), { copies: true })
+        const answersRemoved = await meetingWithdrawn(true) // saved answers, also after meetings were deleted by hand
         // The Métis-owned brain backup (.backup-v1, in the synced meetings folder), voiceprints, import jobs, the
         // time-saved log and the live-meeting journal live outside the folders above and used to survive this wipe.
         let residue: { ok: boolean; failed: string[] }
@@ -498,6 +501,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
         } catch {
           residue = { ok: false, failed: ['unknown'] }
         }
+        if (!answersRemoved) residue = { ok: false, failed: [...residue.failed, 'general-answer-cache'] }
         auditLog('transcript.deleted', {
           bulk: true,
           deleted: result.deleted,

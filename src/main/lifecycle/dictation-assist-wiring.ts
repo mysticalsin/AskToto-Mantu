@@ -18,7 +18,7 @@ import {
 } from '../features/dictation'
 import { registerDictationAssistIpc } from '../ipc/dictation-assist-ipc'
 import type { AuthorizeSender } from '../ipc/sender-auth'
-import { parakeetTranscribe } from '../parakeet'
+import { transcribeCommandSpeech } from './command-speech-wiring'
 import type { SettingsObservation } from '../settings-observation'
 
 export interface DictationAssistWiringDeps {
@@ -70,7 +70,7 @@ export function bootstrapDictationAssist(deps: DictationAssistWiringDeps): Dicta
       const samples = decodePcm16Wav(audio)
       if (samples.length === 0) return ''
       const language = opts.language && opts.language !== 'auto' ? opts.language : undefined
-      return parakeetTranscribe(samples, { priority: 'dictation', ...(language ? { language } : {}) })
+      return transcribeCommandSpeech(samples, { priority: 'dictation', ...(language ? { language } : {}) })
     })
 
   registerDictationAssistIpc({

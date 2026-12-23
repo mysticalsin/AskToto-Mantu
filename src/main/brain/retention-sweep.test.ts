@@ -11,7 +11,9 @@ vi.mock('../logger', async (orig) => ({ ...(await orig<typeof import('../logger'
 vi.mock('electron')
 
 import { useStorageForTests } from '../infra/storage/meetings-storage'
+import { onMeetingWithdrawn } from '../infra/meeting-withdrawn'
 import { mergeExtraction } from './merge-extraction'
+import { retractMeeting } from './retract-meeting'
 import { runRetentionSweep, SWEEP_BATCH, addMonthsIso, isExpired } from './retention-sweep'
 import { setAdminBrainPolicyProvider, setAdminBrainRetentionPolicy } from './retention-stage'
 import type { CallTypeIngestPort } from './call-type-wiring'
@@ -30,6 +32,10 @@ const NEW = '2026-09-01_100000-new-call.md'
 const INT_OLD = '2025-09-01_100000-interview.md'
 const INT_NEW = '2026-09-20_100000-interview.md'
 const TODAY = new Date('2026-10-27T10:00:00Z')
+
+// Stands for the saved answers made from meetings.
+const savedAnswers = new Set<string>()
+onMeetingWithdrawn(async () => savedAnswers.clear())
 
 let folder: string
 let s: Settings
@@ -175,6 +181,16 @@ describe('retention sweep', () => {
     policy()
     s = { ...s, brainRetention: { brainRetentionMonths: 24 } } as Settings
     expect((await run()).brainExpired).toBe(1)
+  })
+
+  it('a retention retraction drops saved meeting answers, a reclassify does not', async () => {
+    await put(OLD, '2024-01-10')
+    await put(NEW, '2026-09-01')
+    savedAnswers.add('What did we promise?')
+    await retractMeeting(s, NEW, { reason: 'reclassify' })
+    expect(savedAnswers.size).toBe(1)
+    await run()
+    expect(savedAnswers.size).toBe(0)
   })
 
   it('is idempotent: a second run finds nothing to do and writes no receipt', async () => {
