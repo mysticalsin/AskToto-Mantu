@@ -6,9 +6,11 @@ import { app } from 'electron'
 import { MeetingExtractionSchema } from '@shared/brain'
 import { getSettings, setSettings } from '../store'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
+import { readCorrectionsJournal } from './corrections'
 import { ingestExtraction } from './ingest'
 import { wikiDir } from './publish'
-import { listEntities, readAccount, readDeal, readPerson } from './store'
+import { retractMeeting } from './retract-meeting'
+import { listEntities, purgeBrain, readAccount, readDeal, readGraph, readPerson } from './store'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 
 vi.mock('electron')
@@ -94,8 +96,9 @@ describe('one company, one account', () => {
     people: [{ name: 'Robin Vale', role: null, org: 'Northwind', confidence: 'EXTRACTED' }],
     deal: { name: 'Renewal', stage: 'proposal', velocity: { signal: 'no-hard-date-found', evidence: '' } }
   })
-  const mergePair = async () => {
+  const mergePair = async (alsoNorthwind?: string) => {
     await ingestExtraction(getSettings(), namedMeeting, '---\ndate: 2026-02-01\n---\n', join(meetingsFolder, 'a.md'))
+    if (alsoNorthwind) await save('Northwind', alsoNorthwind)
     await save('Northwind Inc', 'b.md')
     const mod = await suggestions()
     const merged = await mod.mergeSuggested(getSettings(), 'northwind', 'northwind-inc')
@@ -118,6 +121,45 @@ describe('one company, one account', () => {
     expect(undone).toMatchObject({ ok: false, error: expect.stringContaining('changed after it') })
     expect(accounts()).toEqual(['northwind-inc'])
     expect(readAccount(getSettings(), 'northwind-inc')?.meetings).toHaveLength(3)
+  })
+
+  it('gives back the graph node and edges the merge moved onto the other company', async () => {
+    await ingestExtraction(getSettings(), namedMeeting, '---\ndate: 2026-02-01\n---\n', join(meetingsFolder, 'a.md'))
+    await save('Northwind Inc', 'b.md')
+    const graph = () => {
+      const g = readGraph(getSettings())
+      return {
+        nodes: g.nodes.map((n) => `${n.id}|${n.label}`).sort(),
+        edges: g.edges.map((e) => `${e.from}|${e.to}|${e.rel}|${e.confidence}`).sort()
+      }
+    }
+    const before = graph()
+    const mod = await suggestions()
+    const merged = await mod.mergeSuggested(getSettings(), 'northwind', 'northwind-inc')
+    expect(graph()).not.toEqual(before)
+    expect((await mod.undoMerge(getSettings(), merged.seq!)).ok).toBe(true)
+    expect(graph()).toEqual(before)
+  })
+
+  it('keeps no saved graph edge to a meeting that was deleted after the merge', async () => {
+    // c.md keeps the merged-away company alive, so the merge stays in the journal after a.md goes.
+    const { seq } = await mergePair('c.md')
+    await retractMeeting(getSettings(), 'a.md')
+    const saved = JSON.stringify(readCorrectionsJournal(getSettings()).find((e) => e.seq === seq))
+    expect(saved).toContain('meeting:c-md')
+    expect(saved).not.toContain('meeting:a-md')
+    expect(saved).not.toContain('person:robin-vale')
+  })
+
+  it('still remembers Keep apart after a rebuild of the brain', async () => {
+    await save('Northwind', 'a.md')
+    await save('Northwind Inc', 'b.md')
+    const mod = await suggestions()
+    expect((await mod.keepApart(getSettings(), 'northwind', 'northwind-inc')).ok).toBe(true)
+    expect(purgeBrain(getSettings(), { mode: 'rebuild', preserveCorrections: true }).ok).toBe(true)
+    await save('Northwind', 'a.md')
+    await save('Northwind Inc', 'b.md')
+    expect(mod.listSuggestions(getSettings())).toEqual([])
   })
 
   it('remembers Keep apart', async () => {
