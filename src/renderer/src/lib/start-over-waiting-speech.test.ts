@@ -18,7 +18,7 @@ const ask = (guard: NavigationGuardService, waiting: boolean, start: () => void)
   ).askBeforeDroppingSpeech(guard, waiting, meeting, start)
 
 function guard(choice: 'save' | 'cancel') {
-  const request = vi.fn(async (_input: { message?: string }) => choice)
+  const request = vi.fn(async (_input: { message?: string; kind?: string; startsMeeting?: boolean }) => choice)
   return { request, service: { request } as unknown as NavigationGuardService }
 }
 const waitingSeconds = (seconds: number): void => vi.stubGlobal('window', { __metisWaitingSpeechSeconds: seconds })
@@ -37,6 +37,8 @@ describe('a new meeting asked for while the last one still has speech without te
     await vi.waitFor(() => expect(g.request).toHaveBeenCalledTimes(1))
     await Promise.resolve()
     expect(g.request.mock.calls[0][0].message).toContain('14 seconds')
+    // "Start anyway" must mint the meeting-start activation, or main refuses the meeting it asked for.
+    expect(g.request.mock.calls[0][0]).toMatchObject({ kind: 'confirm', startsMeeting: true })
     expect(start).not.toHaveBeenCalled()
   })
 

@@ -665,10 +665,6 @@ export function useListen(
   )
   recoverMicRef.current = audioRecovery.recoverMic
   recoverSystemAudioRef.current = audioRecovery.recoverSystemAudio
-  // Review shows why a meeting has no words. A failed model counts even once its banner is cleared.
-  useEffect(() => {
-    publishSpeechProblem(state.error, host.loadFailedRef?.current === true)
-  }, [state.error, state.listening, host])
   useEffect(() => audioRecovery.watchDeviceChanges(), [audioRecovery])
   useEffect(() => audioRecovery.watchSystemPermission(), [audioRecovery, state.listening])
 
@@ -720,6 +716,11 @@ export function useListen(
       commitSession({ type: 'MAIN_PHASE_SYNC', snapshot })
     })
   }, [])
+
+  // Review shows why a meeting has no words. A failed model counts even once its banner is cleared.
+  useEffect(() => {
+    publishSpeechProblem(state.error, host.loadFailedRef?.current === true)
+  }, [state.error, state.listening, host])
 
   // Memoized so consumers (App.tsx passes this whole object around as a dependency) only see a new
   // identity when a real piece of it changes — start/stop/pause/resume/clear/text are already
