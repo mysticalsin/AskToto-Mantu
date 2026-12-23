@@ -9,6 +9,8 @@ import { registerAsrFeedIpc } from './ipc/asr-feed-ipc'
 import { configureMeetingQuiet, resetMeetingQuietForTests } from './infra/scheduler/meeting-quiet'
 import { setVoiceNamesAfterStopForTests } from './speaker-after-stop'
 import { refineLiveSavedSpeakersWithPyAnnote, type SpeakerPostStopDeps } from './speaker-post-stop-refine'
+import { createLiveSpeakerSpool } from './live-speaker-spool'
+import { noteScreenScores, resetScreenSpeakers } from './features/speaker-from-screen'
 
 afterEach(() => {
   setVoiceNamesAfterStopForTests(undefined)
@@ -153,5 +155,71 @@ describe('lowest tier: voices are named after Stop', () => {
     folder = 'after'
     await pass.finish()
     expect(pass.updateMeetingTranscript.mock.calls[0]?.[0]).toEqual({ meetingsFolder: 'after' })
+  })
+})
+
+describe('lowest tier: names seen on screen during the meeting are bound after Stop', () => {
+  afterEach(() => resetScreenSpeakers())
+
+  /** Three score frames, which is what the on-screen speaking ring needs before it counts. */
+  const ringSeen = (name: string, atMs: number): void => {
+    for (const before of [2_000, 1_000, 500, 0])
+      noteScreenScores({
+        platform: 'win32',
+        title: 'Weekly | Microsoft Teams',
+        permission: 'granted',
+        screenContextOn: true,
+        excluded: false,
+        privateWindow: false,
+        scores: [{ name, score: 1 }],
+        at: atMs - before
+      })
+  }
+
+  /** No calendar invite, the normal case. Two windows of one remote voice. */
+  const namesAfter = async (seenAt: number[]): Promise<Array<string | undefined>> => {
+    const spool = createLiveSpeakerSpool({ maxMinutes: 1 })
+    for (const at of [10_000, 20_000]) spool.append('live:1', new Float32Array(48_000), at)
+    for (const at of seenAt) ringSeen('Sarah Chen', at)
+    const spooled = spool.takeForDiarization('live:1')!
+    resetScreenSpeakers() // what closing the meeting's session does, before the pass runs
+    let saved: Array<{ name?: string }> = []
+    await refineLiveSavedSpeakersWithPyAnnote(
+      {
+        speakerIdProcessingEnabled: () => true,
+        getSettings: () => ({}),
+        safeMeetingBasename: (file: string) => file,
+        getSpeakerId: () => ({
+          diarizeAudio: async () => ({ segments: [{ speaker: 'Speaker 1', startSec: 0, endSec: 20 }], speakerCount: 1 })
+        }),
+        recallRead: async () => ({
+          ok: true,
+          lines: [10_000, 20_000].map((t) => ({ speaker: 'them', text: 'the renewal is due in May', t }))
+        }),
+        getActiveMeetingContext: () => ({}),
+        requireAuth: () => true,
+        authStatus: () => ({}),
+        updateMeetingTranscript: async (_settings: unknown, _file: string, lines: Array<{ name?: string }>) => {
+          saved = lines
+          return { ok: true }
+        },
+        auditLog: () => undefined,
+        enqueueIngest: async () => undefined,
+        resolveMeetingsFolder: () => 'northwind',
+        releaseSpeakerEmbedding: async () => undefined,
+        lowResourceProfile: computeLowResourceProfile(2, 4, 'win32')
+      } as unknown as SpeakerPostStopDeps,
+      'northwind.md',
+      spooled
+    )
+    return saved.map((line) => line.name)
+  }
+
+  it('the voice whose two windows showed a name gets that name', async () => {
+    expect(await namesAfter([10_000, 20_000])).toEqual(['Sarah Chen', 'Sarah Chen'])
+  })
+
+  it('one window is not enough evidence: the voice stays numbered', async () => {
+    expect(await namesAfter([10_000])).toEqual(['Speaker 1', 'Speaker 1'])
   })
 })

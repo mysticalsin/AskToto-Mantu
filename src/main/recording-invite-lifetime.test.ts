@@ -56,7 +56,11 @@ afterEach(() => noteRecording(false))
 
 describe('speaker naming after stop', () => {
   /** Runs main's own completeLiveSpeakerReceipt, with its speaker-naming dependencies, out of index.ts. */
-  function completeReceipt(startedAt: number, seen: (readonly string[] | undefined)[]): void {
+  function completeReceipt(
+    startedAt: number,
+    seen: (readonly string[] | undefined)[],
+    overrides: Record<string, unknown> = {}
+  ): void {
     const main = readModuleSource(__dirname, './index')
     const source = ts.createSourceFile(main.path, main.text, ts.ScriptTarget.Latest, true)
     const wanted = [
@@ -107,7 +111,8 @@ describe('speaker naming after stop', () => {
           'resolveMeetingsFolder',
           'releaseSpeakerEmbedding'
         ].map((name) => [name, nothing])
-      )
+      ),
+      ...overrides
     }
     const js = ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
     new Function(...Object.keys(globals), `${js}\nreturn completeLiveSpeakerReceipt`)(...Object.values(globals))(
@@ -124,6 +129,15 @@ describe('speaker naming after stop', () => {
     const seen: (readonly string[] | undefined)[] = []
     completeReceipt(first, seen)
     expect(seen).toEqual([['Sera Voss']])
+  })
+
+  it('takes the kept audio before the session is closed, which forgets the names seen on screen', () => {
+    const order: string[] = []
+    completeReceipt(T0, [], {
+      liveThemSpool: { takeForDiarization: () => (order.push('take'), null) },
+      speakerIdInstance: { snapshotSession: () => (order.push('close'), null) }
+    })
+    expect(order).toEqual(['take', 'close'])
   })
 })
 
