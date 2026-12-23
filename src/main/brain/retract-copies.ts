@@ -4,6 +4,7 @@ import type { Settings } from '@shared/ipc'
 import { CorrectionEntrySchema } from '@shared/brain'
 import { decodeSavedResult, resolveMeetingsFolder, writeSaved } from '../transcripts'
 import { brainDir, brainPreservedRelDir } from './brain-root'
+import { purgeOkfMirror } from './okf-mirror'
 import type { HumanMarks } from './human-marks'
 import {
   scrubDealDecisions,
@@ -25,6 +26,7 @@ import {
  *  - cannot be decoded here (another device's key, a placeholder) -> left untouched and counted `unverifiable`:
  *    its content cannot be inspected, and deleting evidence this device cannot read would destroy data that may
  *    be intact elsewhere. The receipt says so.
+ *  - the plain-text Second-Brain folder: its generated pages are removed (okf-mirror.ts);
  *  - the v1 backup is a plaintext-equivalent snapshot of the whole old store in a shape no scrubber targets:
  *    deleted outright when any file in it cites the meeting, or cannot be read.
  */
@@ -36,6 +38,8 @@ export interface CopiesOutcome {
   deleted: number
   /** Copies this device cannot read, left untouched. */
   unverifiable: number
+  /** Second-Brain files left to the person (their own, linked, unknown cloud-only). Never blocks. */
+  untouched: number
   /** The v1 backup directory was removed. */
   backupDeleted: boolean
 }
@@ -192,13 +196,21 @@ export async function scrubCopies(
   needles: string[],
   extractionFile: string
 ): Promise<CopiesOutcome> {
-  const out: CopiesOutcome = { scrubbed: 0, deleted: 0, unverifiable: 0, backupDeleted: false }
+  const out: CopiesOutcome = { scrubbed: 0, deleted: 0, unverifiable: 0, untouched: 0, backupDeleted: false }
   for (const path of await listCopies(s)) {
     try {
       await scrubOne(s, path, scope, needles, out)
     } catch {
       out.unverifiable += 1
     }
+  }
+  try {
+    const mirror = await purgeOkfMirror(brainDir(s))
+    out.deleted += mirror.deleted
+    out.unverifiable += mirror.unverifiable
+    out.untouched += mirror.untouched
+  } catch {
+    out.unverifiable += 1
   }
   const backup = `${brainDir(s)}.backup-v1`
   try {
