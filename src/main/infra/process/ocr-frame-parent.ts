@@ -107,8 +107,7 @@ export interface OcrFrameParentOptions {
   /** How long one read may sit before the helper is treated as hung. */
   hangMs?: number
   /**
-   * With no request for this long the helper process is released. Background reads come at least every 8 s, so it
-   * stays warm while screen context runs; locked, asleep, paused or off, it goes away and the next read starts one.
+   * With no request for this long the helper process is released. It stays warm while the screen changes; locked, asleep, paused or off, it goes away and the next read starts one.
    */
   idleMs?: number
   now?: () => number
@@ -118,7 +117,7 @@ const RESTART_BASE_MS = 250
 const RESTART_MAX_MS = 8_000
 export const OCR_FRAME_IDLE_MS = 120_000
 
-/** Idle release from this machine's profile: 20 s on low-end Windows and ultra-low-end, 120 s otherwise. */
+/** Idle release from this machine's profile. It outlasts the slowest read pace, so a read does not restart it. */
 function tierIdleMs(): number {
   try {
     return computeLowResourceProfile(cpus().length, marketedRamGB(totalmem()), process.platform).ocrHelperIdleMs

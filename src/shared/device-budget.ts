@@ -163,7 +163,7 @@ export function computeLowResourceProfile(
       chromiumRendererProcessLimit: isWin ? 2 : 3,
       // Keep GPU shader disk cache enabled on Windows so 2-core Intel UHD iGPUs never recompile shaders on every boot.
       disableGpuShaderDiskCache: false,
-      ocrHelperIdleMs: 20_000,
+      ocrHelperIdleMs: 2 * MAX_IDLE_INTERVAL_MS,
       pauseBackgroundOcrOnBattery: true
     }
   }
@@ -189,7 +189,7 @@ export function computeLowResourceProfile(
       chromiumMediaCacheBytes: isWin ? 32 * 1024 * 1024 : null,
       chromiumRendererProcessLimit: null,
       disableGpuShaderDiskCache: false,
-      ocrHelperIdleMs: isWin ? 20_000 : 120_000,
+      ocrHelperIdleMs: 2 * MAX_IDLE_INTERVAL_MS,
       pauseBackgroundOcrOnBattery: isWin
     }
   }
