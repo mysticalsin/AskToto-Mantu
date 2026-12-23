@@ -34,7 +34,7 @@ describe('verifyAnalysis', () => {
       sent
     )
     expect(out.captures).toEqual([
-      { kind: 'commitment', text: 'Send the draft', t: T0 + 9000, by: 'you', source: 'model' },
+      { kind: 'commitment', text: 'Send the draft', t: T0 + 9000, by: 'you', source: 'model', due: true },
       { kind: 'pain', text: 'Reporting takes two days', t: T0 + 1000, by: null, source: 'model' }
     ])
   })

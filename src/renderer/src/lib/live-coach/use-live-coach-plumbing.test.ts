@@ -189,7 +189,7 @@ describe('useLiveCoach plumbing', () => {
     ])
     let finish: (value: { ok: boolean }) => void = () => undefined
     mcpPush.mockImplementation(() => new Promise((resolve) => (finish = resolve)))
-    const line: TranscriptLine = { speaker: 'you', text: 'I will send the deck tomorrow', t: Date.now() - SECOND }
+    const line: TranscriptLine = { speaker: 'you', text: 'I will send the deck to the team', t: Date.now() - SECOND }
     await start({ lines: [line] })
     await run(3 * SECOND)
     if (latest.state.arbiter.visible) latest.done()
@@ -228,7 +228,7 @@ describe('useLiveCoach plumbing', () => {
     ])
     let finish: (value: { ok: boolean }) => void = () => undefined
     mcpPush.mockImplementation(() => new Promise((resolve) => (finish = resolve)))
-    const line: TranscriptLine = { speaker: 'you', text: 'I will send the deck tomorrow', t: Date.now() - SECOND }
+    const line: TranscriptLine = { speaker: 'you', text: 'I will send the deck to the team', t: Date.now() - SECOND }
     await start({ lines: [line] })
     await run(3 * SECOND)
     if (latest.state.arbiter.visible) latest.done()

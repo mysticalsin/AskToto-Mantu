@@ -87,7 +87,8 @@ describe('parseCoachReply', () => {
   it('returns null for prose or a wrong shape', () => {
     expect(parseCoachReply('I could not find anything.')).toBeNull()
     expect(parseCoachReply('{"checklist":"pain"}')).toBeNull()
-    expect(parseCoachReply('{"checklist":[{"item":"mood","quote":"x"}],"captures":[]}')).toBeNull()
+    // An unknown item never reaches the app. It no longer takes the rest of the reply with it.
+    expect(parseCoachReply('{"checklist":[{"item":"mood","quote":"x"}],"captures":[]}')?.checklist).toEqual([])
   })
 
   it('keeps the checklist when a reply has more than two insights', () => {
@@ -665,5 +666,39 @@ describe('createCoachAnalyzeFn: on point or silent', () => {
     )
     await analyze(pricing, signal)
     expect(sent(t).req.transcript.match(/> \[B\d\]/g)).toHaveLength(3)
+  })
+})
+
+describe('parseCoachReply: one wrong field never costs the line', () => {
+  const cue = {
+    kind: 'risk',
+    say: 'Who owns the integration?',
+    why: 'No owner is named.',
+    quote: 'we do not know who does the integration'
+  }
+  const say = (value: unknown): string | undefined => parseCoachReply(JSON.stringify(value))?.insights?.[0]?.say
+
+  it('keeps the line when a list is null or an entry is unknown', () => {
+    expect(say({ checklist: null, captures: null, cue })).toBe(cue.say)
+    const out = parseCoachReply(
+      JSON.stringify({
+        checklist: [
+          { item: 'budget', quote: 'x' },
+          { item: 'pain', quote: 'the reporting eats two days' }
+        ],
+        captures: [{ kind: 'objection', text: 'x', quote: 'y' }],
+        cue
+      })
+    )
+    expect(out?.insights?.[0]?.say).toBe(cue.say)
+    expect(out?.checklist).toEqual([{ item: 'pain', quote: 'the reporting eats two days' }])
+    expect(out?.captures).toEqual([])
+  })
+
+  it('cuts an over-long quote or reason between words instead of dropping the line', () => {
+    const quote = 'we do not know who does the integration and '.repeat(8)
+    const out = parseCoachReply(JSON.stringify({ cue: { ...cue, quote, why: quote } }))
+    expect(out?.insights?.[0]?.evidenceQuote.length).toBeLessThanOrEqual(240)
+    expect(quote).toContain(`${out?.insights?.[0]?.evidenceQuote} `)
   })
 })

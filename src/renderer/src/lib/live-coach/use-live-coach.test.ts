@@ -205,7 +205,7 @@ describe('useLiveCoach', () => {
   })
 
   it('resets the coach state as soon as listening stops', async () => {
-    const m = await start({ lines: [you('I will send the deck tomorrow', 3 * SECOND), ...monologue()] })
+    const m = await start({ lines: [you('I will send the deck to the team', 3 * SECOND), ...monologue()] })
     await run(2 * SECOND)
     expect(latest.state.captures).toHaveLength(1)
     expect(latest.state.arbiter.visible).not.toBeNull()

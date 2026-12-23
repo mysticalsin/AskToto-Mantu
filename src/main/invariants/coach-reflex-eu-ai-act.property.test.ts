@@ -1,6 +1,7 @@
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import type { CoachModelOutput } from '@shared/live-coach/analysis'
+import { verifyInsight } from '@shared/live-coach/insight-verify'
 import { buildInstantCoachReflex, mergeCoachReflex } from '../features/live-coach/coach-reflex'
 
 const EU_AI_ACT_EMOTION_RE =
@@ -65,19 +66,14 @@ function normalizeWs(s: string): string {
 }
 
 describe('live coach reflex and EU AI Act Art. 5(1)(f) invariants (fast-check)', () => {
-  it('every emitted insight has a verbatim >=4-word evidenceQuote inside the input transcript', () => {
+  it('every capture has a verbatim >=4-word quote inside the input transcript, and no line to say is made', () => {
     fc.assert(
       fc.property(fc.array(transcriptLineArb, { minLength: 0, maxLength: 12 }), (lines) => {
         const out = buildInstantCoachReflex({ lines })
         const normalizedTranscript = lines.map((l) => normalizeWs(l.text))
 
-        for (const insight of out.insights ?? []) {
-          const words = normalizeWs(insight.evidenceQuote).split(' ').filter(Boolean)
-          expect(words.length).toBeGreaterThanOrEqual(4)
-          const appearsVerbatim = normalizedTranscript.some((line) => line.includes(insight.evidenceQuote))
-          expect(appearsVerbatim).toBe(true)
-        }
-
+        // A pattern match cannot write a line: only the model may, and its line is checked on the card.
+        expect(out.insights).toEqual([])
         for (const capture of out.captures) {
           const words = normalizeWs(capture.quote).split(' ').filter(Boolean)
           expect(words.length).toBeGreaterThanOrEqual(4)
@@ -89,22 +85,25 @@ describe('live coach reflex and EU AI Act Art. 5(1)(f) invariants (fast-check)',
     )
   })
 
-  it('every emitted say is <= 140 chars, has zero em/en dashes, and zero emotion/attentiveness inference words', () => {
+  it('no model line naming a feeling nobody said, or holding a dash, reaches the card', () => {
+    const feeling = fc.constantFrom('frustrated', 'angry', 'nervous', 'stressed', 'hesitant', 'stressé', 'nerveux')
     fc.assert(
-      fc.property(fc.array(transcriptLineArb, { minLength: 1, maxLength: 10 }), (lines) => {
-        const out = buildInstantCoachReflex({ lines })
-        for (const insight of out.insights ?? []) {
-          expect(insight.say.length).toBeLessThanOrEqual(140)
-          expect(insight.say).not.toMatch(/[\u2014\u2013]/)
-          expect(insight.say).not.toMatch(EU_AI_ACT_EMOTION_RE)
-          expect(insight.why).not.toMatch(EU_AI_ACT_EMOTION_RE)
-        }
+      fc.property(feeling, fc.constantFrom(...OBJECTION_SNIPPETS), fc.boolean(), (word, said, dash) => {
+        const say = dash ? 'Ask them \u2014 what would help?' : `You seem ${word}, what would help?`
+        const cue = verifyInsight({
+          insight: { kind: 'next-move', say, why: 'It is open.', evidenceQuote: said },
+          intensity: 'standard',
+          sent: [{ speaker: 'them', text: said, t: 1_000 }],
+          sources: [],
+          nowMs: 2_000
+        })
+        expect(cue).toBeNull()
       }),
-      { numRuns: 350 }
+      { numRuns: 100 }
     )
   })
 
-  it('mergeCoachReflex never overrides non-empty LLM insights and always rescues null/empty LLM outputs', () => {
+  it('mergeCoachReflex keeps model lines untouched and never adds one; an unreadable reply stays unread', () => {
     const insightArb = fc.record({
       kind: fc.constantFrom('answer' as const, 'objection' as const, 'risk' as const, 'next-move' as const),
       say: fc.string({ minLength: 5, maxLength: 100 }),
@@ -121,30 +120,18 @@ describe('live coach reflex and EU AI Act Art. 5(1)(f) invariants (fast-check)',
     const outputArb: fc.Arbitrary<CoachModelOutput> = fc.record({
       checklist: fc.constant([]),
       captures: fc.array(captureArb, { maxLength: 4 }),
-      insights: fc.array(insightArb, { maxLength: 3 })
+      insights: fc.array(insightArb, { maxLength: 2 })
     })
 
     fc.assert(
       fc.property(fc.option(outputArb, { nil: null }), outputArb, (llm, reflex) => {
         const merged = mergeCoachReflex(llm, reflex)
-
         if (llm === null) {
-          if ((reflex.insights?.length ?? 0) > 0 || reflex.captures.length > 0) {
-            expect(merged).toEqual(reflex)
-          } else {
-            expect(merged).toBeNull()
-          }
+          expect(merged).toBeNull()
           return
         }
-
-        expect(merged).not.toBeNull()
-        const llmInsights = llm.insights ?? []
-        const reflexInsights = reflex.insights ?? []
-        if (llmInsights.length > 0) {
-          expect(merged!.insights).toEqual(llmInsights)
-        } else {
-          expect(merged!.insights).toEqual(reflexInsights.slice(0, 2))
-        }
+        expect(merged!.insights).toEqual(llm.insights ?? [])
+        expect(merged!.captures.slice(0, llm.captures.length)).toEqual(llm.captures)
         expect(merged!.captures.length).toBeLessThanOrEqual(8)
       }),
       { numRuns: 350 }
@@ -178,16 +165,16 @@ describe('live coach reflex and EU AI Act Art. 5(1)(f) invariants (fast-check)',
     expect(elapsedMs).toBeLessThan(50)
   })
 
-  it('regression: lines with a leading 140+ char unbroken token still emit a verbatim >=4-word evidenceQuote', () => {
+  it('regression: lines with a leading 140+ char unbroken token still give a verbatim >=4-word quote', () => {
     const longToken = 'https://example.com/' + 'a'.repeat(130)
-    const lineText = `${longToken} Honestly the rate card feels too expensive for our Q2 budget`
+    const lineText = `${longToken} I will send the revised rate card by Friday`
     const out = buildInstantCoachReflex({
       lines: [{ t: 1000, speaker: 'them', text: lineText }]
     })
-    const insight = out.insights?.[0]
-    expect(insight).toBeDefined()
-    const words = insight!.evidenceQuote.split(' ').filter(Boolean)
+    const capture = out.captures[0]
+    expect(capture).toBeDefined()
+    const words = capture!.quote.split(' ').filter(Boolean)
     expect(words.length).toBeGreaterThanOrEqual(4)
-    expect(lineText).toContain(insight!.evidenceQuote)
+    expect(lineText).toContain(capture!.quote)
   })
 })
