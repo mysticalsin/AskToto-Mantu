@@ -82,11 +82,11 @@ export function isSpeechLikeWindow(buf: Float32Array, n: number): boolean {
 }
 
 /**
- * True when the window holds a voiced sound: a pitch between 60 and 400 Hz that lasts about 80 ms, or shows in ten
+ * True when the window holds a voice. Voiced speech: a pitch between 60 and 400 Hz that lasts about 80 ms, or shows in ten
  * frames in all. Both limits were set on audio from Chromium capture, whose noise suppression leaves a knock with a
  * few frames that look pitched. The level and envelope gates cannot tell speech from a knock, a mouse click or a breath, and Whisper
  * writes whole sentences for those (Base answered a knock with "Available to the next episode of the game"). Whispered
- * speech still has enough voiced frames to pass. Downsampled to 4 kHz so the audio thread can afford it: about 2 ms
+ * speech has no pitch and is let through by its high, sustained energy instead. Downsampled to 4 kHz so the audio thread can afford it: about 2 ms
  * for a 6 s window with no voice, and speech returns at its first syllable.
  *
  * Fails open on a window too short to hold a pitch and on a flat signal, which the level gates already judge.
@@ -144,6 +144,30 @@ export function hasVoice(buf: Float32Array, n: number): boolean {
     run = voiced ? run + 1 : 0
     if (voiced) total++
     if (run >= 4 || total >= 10) return true
+  }
+  // A whisper has no pitch. Its energy sits high, unlike a knock, a thump or a breath, and lasts longer than a click:
+  // about 0.1 s of loud 32 ms frames whose sample-to-sample change is as large as the signal itself.
+  const hiss: number[] = []
+  const level: number[] = []
+  let top = 0
+  for (let s = 0; s + 512 <= n; s += 256) {
+    let mean = 0
+    let e = 0
+    let d = 0
+    for (let i = s; i < s + 512; i++) mean += buf[i]
+    mean /= 512
+    for (let i = s + 1; i < s + 512; i++) {
+      e += (buf[i] - mean) * (buf[i] - mean)
+      d += (buf[i] - buf[i - 1]) * (buf[i] - buf[i - 1])
+    }
+    level.push(e)
+    hiss.push(e ? d / e : 0)
+    if (e > top) top = e
+  }
+  let held = 0
+  for (let f = 0; f < level.length; f++) {
+    held = level[f] > top * 0.05 && hiss[f] > 0.8 ? held + 1 : 0
+    if (held >= 5) return true
   }
   return false
 }

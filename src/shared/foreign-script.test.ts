@@ -27,4 +27,11 @@ describe('text in a script the meeting does not use', () => {
     )
     expect(dropForeignScript('Très bien, à 120 000 € près.', english)).toBe('Très bien, à 120 000 € près.')
   })
+
+  it('keeps a sentence in a new script that follows a longer English one in the same line', () => {
+    const russian = 'Thank you all for joining us today. Сегодня мы обсудим бюджет.'
+    expect(dropForeignScript(russian, english)).toBe(russian)
+    const japanese = 'OK thanks everyone 次の会議は来週の火曜日です'
+    expect(dropForeignScript(japanese, english)).toBe(japanese)
+  })
 })
