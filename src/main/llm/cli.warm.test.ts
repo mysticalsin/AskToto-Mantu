@@ -72,6 +72,17 @@ describe('streamCli codex step-up', () => {
     expect(done).toHaveBeenCalledWith({ cacheStatus: 'n/a' }, { status: 'complete', model: 'gpt-6-luna' })
   })
 
+  it('asks for a place like any other CLI child, so a weak PC can cap it', async () => {
+    const handle = { abort: vi.fn() }
+    h.tryAsk.mockReturnValue(handle)
+    h.detectCli.mockResolvedValue({ ok: true, version: 'codex-cli 0.158.0' })
+    const step = streamCli({ ...opts('codex-cli'), model: 'gpt-6.1-terra' })
+    await vi.waitFor(() => expect(h.tryAsk).toHaveBeenCalledTimes(1))
+    expect(h.runCliStream).not.toHaveBeenCalled()
+    step.abort()
+    expect(handle.abort).toHaveBeenCalledTimes(1)
+  })
+
   it('counts a version check with no answer in 3 s as an old CLI', async () => {
     vi.resetModules()
     vi.useFakeTimers()

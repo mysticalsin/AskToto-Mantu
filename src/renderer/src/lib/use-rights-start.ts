@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   createMicOnlyOnce,
   isListenRightsNotice,
+  micOnlyBarred,
   rememberRights,
   runPendingStart,
   startUnlessRightsOff,
@@ -13,7 +14,11 @@ import {
  * Which Listen entry point (the button, New meeting, Resume) the rights notice refused, so the grant resumes THAT one.
  * The memory is dropped as soon as the rights notice is dismissed or replaced by another message.
  */
-export function useRightsStart(notice: string | null, setNotice: (message: string | null) => void) {
+export function useRightsStart(
+  notice: string | null,
+  setNotice: (message: string | null) => void,
+  settings?: Parameters<typeof micOnlyBarred>[0]
+) {
   const ref = useRef<RightsStartMemory>({ current: null })
   useEffect(() => {
     if (!isListenRightsNotice(notice)) ref.current.current = null
@@ -34,6 +39,6 @@ export function useRightsStart(notice: string | null, setNotice: (message: strin
       startUnlessRightsOff(micOnly.sourceFor(source), refuseTo(entry), run),
     [micOnly, refuseTo]
   )
-  const { sourceFor, startSource, spend } = micOnly
-  return { refuseTo, runPending, start, sourceFor, startSource, spend }
+  const { sourceFor, forMeeting, spend } = micOnly
+  return { refuseTo, runPending, start, sourceFor, forMeeting, spend, micBarred: micOnlyBarred(settings) }
 }

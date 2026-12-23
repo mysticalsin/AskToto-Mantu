@@ -188,10 +188,10 @@ export interface MeetingReading {
   extraction: MeetingExtraction
 }
 
-/** What only the cheap model is told: it turned a dare into doubt about the product (measured). */
+/** Told to both measured models: a dare became doubt about the product, a joke fallback became a plan. */
 const NOT_A_FINDING =
-  '\n\nA joke, a dare, a bet or a figure of speech is not a signal, a missed signal, feedback or a commitment: ' +
-  'leave it out, and never read doubt, interest or a plan into it.\n'
+  '\n\nA line said for laughs (a joke, a dare, a bet, an absurd fallback) supports no signal, missed signal, feedback ' +
+  'or commitment. This rule is about those lines only: report everything else as fully as you would without it.\n'
 
 /** Cheap readings still waiting for the step-up model, so a meeting retried in this run is not billed on the cheap
  *  model again for the same text. */
@@ -249,7 +249,9 @@ export async function readExtraction(p: MeetingReadPorts): Promise<MeetingReadin
     // when every candidate failed on transport: the retry then walks them again, like a first attempt.
     let servedBy: ProviderId | undefined
     const attempt = async (extra: string, pin?: ProviderId): Promise<MeetingExtraction> => {
-      const { text, provider } = await p.complete(buildExtractionSystem(extra + p.rules), user(window), pin)
+      // The measured providers only (p.cheap): a picked or unmeasured model's request stays as it was.
+      const told = p.cheap ? NOT_A_FINDING : ''
+      const { text, provider } = await p.complete(buildExtractionSystem(told + extra + p.rules), user(window), pin)
       servedBy = provider
       return parseExtractionPayload(text)
     }

@@ -18,9 +18,7 @@ function renderDock(props: {
   onSpotlightRef?: () => void
   spotlightReady?: boolean
 }): string {
-  return renderToStaticMarkup(
-    <RightEdgeSidecar open onOpen={() => undefined} onClose={() => undefined} {...props} />
-  )
+  return renderToStaticMarkup(<RightEdgeSidecar open onOpen={() => undefined} onClose={() => undefined} {...props} />)
 }
 
 describe('right-edge meeting labels', () => {
@@ -28,7 +26,7 @@ describe('right-edge meeting labels', () => {
     vi.useRealTimers()
   })
 
-  it('names a live meeting with the shared end label, pause, and no Stop meeting', () => {
+  it('names a live meeting with the shared end label, pause, and no second wording', () => {
     vi.useFakeTimers()
     vi.setSystemTime(120_000)
     const live = renderDock({
@@ -40,13 +38,12 @@ describe('right-edge meeting labels', () => {
     })
     const text = decoded(live)
 
-    expect(text).toContain('aria-label="End meeting & get summary"')
-    expect(text).toContain('title="End meeting & get summary"')
+    expect(text).toContain('aria-label="Stop meeting"')
+    expect(text).toContain('title="Stop meeting"')
     expect(text).toContain('aria-label="Pause meeting"')
     expect(text).toContain('>1:05</span>')
-    expect(live).toContain('End meeting &amp; get summary')
-    expect(live).not.toContain('End meeting &amp;amp; get summary')
-    expect(live).not.toContain('Stop meeting')
+    expect(live).toContain('Stop meeting')
+    expect(live).not.toContain('End meeting')
     expect(text).not.toContain('aria-label="Resume meeting"')
   })
 
@@ -70,10 +67,10 @@ describe('right-edge meeting labels', () => {
 
     for (const live of renders) {
       const text = decoded(live)
-      expect(text).toContain('aria-label="End meeting & get summary"')
+      expect(text).toContain('aria-label="Stop meeting"')
       expect(text).not.toContain('aria-label="Pause meeting"')
       expect(text).not.toContain('aria-label="Resume meeting"')
-      expect(live).not.toContain('Stop meeting')
+      expect(live).not.toContain('End meeting')
     }
   })
 
@@ -89,10 +86,10 @@ describe('right-edge meeting labels', () => {
     const text = decoded(paused)
 
     expect(text).toContain('aria-label="Resume meeting"')
-    expect(text).toContain('aria-label="End meeting & get summary"')
+    expect(text).toContain('aria-label="Stop meeting"')
     expect(text).toContain('Meeting paused')
     expect(text).not.toContain('aria-label="Pause meeting"')
-    expect(paused).not.toContain('Stop meeting')
+    expect(paused).not.toContain('End meeting')
   })
 
   it('still ends a paused meeting when pause was never offered', () => {
@@ -103,11 +100,11 @@ describe('right-edge meeting labels', () => {
     })
     const text = decoded(paused)
 
-    expect(text).toContain('aria-label="End meeting & get summary"')
+    expect(text).toContain('aria-label="Stop meeting"')
     expect(text).toContain('Meeting paused')
     expect(text).not.toContain('aria-label="Resume meeting"')
     expect(text).not.toContain('aria-label="Pause meeting"')
-    expect(paused).not.toContain('Stop meeting')
+    expect(paused).not.toContain('End meeting')
   })
 
   it('keeps History named History while a live meeting has no transcript control', () => {
@@ -121,9 +118,9 @@ describe('right-edge meeting labels', () => {
 
     expect(text).toContain('aria-label="History"')
     expect(text).toContain('>History<')
-    expect(text).toContain('aria-label="End meeting & get summary"')
+    expect(text).toContain('aria-label="Stop meeting"')
     expect(live).not.toContain('Open History')
-    expect(live).not.toContain('Stop meeting')
+    expect(live).not.toContain('End meeting')
   })
 
   it('names the idle History control History', () => {
@@ -134,8 +131,8 @@ describe('right-edge meeting labels', () => {
     expect(text).toContain('title="History"')
     expect(text).toContain('>History<')
     expect(idle).not.toContain('Open History')
-    expect(text).not.toContain('aria-label="End meeting & get summary"')
-    expect(idle).not.toContain('Stop meeting')
+    expect(text).not.toContain('aria-label="Stop meeting"')
+    expect(idle).not.toContain('End meeting')
   })
 
   it('keeps Connect Dust as status text when Dust is not ready', () => {

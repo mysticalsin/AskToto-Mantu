@@ -47,22 +47,27 @@ afterEach(() => {
   for (const c of rigs.splice(0)) c.stop()
 })
 
-function rig(weakPc = false, timer?: (run: () => void, ms: number) => () => void) {
-  const gate = { eligible: true, generation: 'g1' }
+function rig(
+  weakPc = false,
+  timer?: (run: () => void, ms: number) => () => void,
+  start?: () => Promise<WarmTarget | null>
+) {
+  const gate = { eligible: true, paused: false, generation: 'g1' }
   const killed: number[] = []
   const launches: string[] = []
   const cold: Array<{ opts: RunCliStreamOpts; aborted: boolean }> = []
   const cli = new WarmCli({
     weakPc,
     timer,
-    gate: { eligible: () => gate.eligible, generation: () => gate.generation },
+    gate: { eligible: () => gate.eligible, paused: () => gate.paused, generation: () => gate.generation },
     oneShot: (opts) => {
       const spawned = { opts, aborted: false }
       cold.push(spawned)
       return { abort: () => void (spawned.aborted = true) }
     },
-    launch: async (model): Promise<WarmTarget> => {
+    launch: async (model): Promise<WarmTarget | null> => {
       launches.push(model)
+      if (start) return start()
       return { command: process.execPath, args: [join(dir, 'fake-claude.cjs')], env: process.env }
     },
     createSession: (o) => new WarmSession({ ...o, killTree: (pid) => void (pid && killed.push(pid)) })
@@ -84,10 +89,16 @@ async function warmed(r: ReturnType<typeof rig>): Promise<void> {
   await ready(r.cli)
 }
 
-function ask(cli: WarmCli, prompt: string, model = 'haiku', background = false) {
+function ask(
+  cli: WarmCli,
+  prompt: string,
+  model = 'haiku',
+  background = false,
+  providerId: 'claude-cli' | 'codex-cli' = 'claude-cli'
+) {
   const out = { done: 0, errors: [] as string[] }
   const handle = cli.tryAsk({
-    providerId: 'claude-cli',
+    providerId,
     model,
     system: '',
     prompt,
@@ -246,5 +257,65 @@ describe('weak PC: a person is served before background asks', () => {
     expect(background.out.errors).toEqual([])
     r.cold[0]?.opts.handlers.onDone({ cacheStatus: 'n/a' })
     expect(r.cold.map((c) => c.opts.prompt)).toEqual(['cold', 'recap'])
+  })
+})
+
+describe('a usage-limit pause', () => {
+  it('lets the running answer finish, then ends the warm child', async () => {
+    const r = rig()
+    await warmed(r)
+    const first = await running(r)
+    r.gate.eligible = false
+    r.gate.paused = true
+    ask(r.cli, 'x')
+    expect(first.out.errors).toEqual([])
+    first.end()
+    await until(() => first.out.done === 1)
+    expect(r.cli.hasSession()).toBe(false)
+  })
+})
+
+describe('weak PC: a child that dies at start', () => {
+  it('gives its place to the queued ask', async () => {
+    let fail = (): void => {}
+    const r = rig(true, undefined, () => new Promise((resolve) => (fail = () => resolve(null))))
+    r.cli.prewarm('haiku')
+    ask(r.cli, 'a', 'sonnet')
+    ask(r.cli, 'b', 'sonnet')
+    expect(r.cold).toHaveLength(1)
+    fail()
+    await until(() => r.cold.length === 2)
+  })
+})
+
+describe('weak PC: Codex takes a place too', () => {
+  const codex = (r: ReturnType<typeof rig>, prompt: string) => ask(r.cli, prompt, '', false, 'codex-cli')
+
+  it('waits for a free place instead of starting a third child, and never runs on the Claude child', async () => {
+    const r = rig(true)
+    await warmed(r)
+    const first = await running(r)
+    expect(codex(r, 'one').handle).not.toBeNull()
+    expect(codex(r, 'two').handle).not.toBeNull()
+    expect(r.cold.map((c) => c.opts.prompt)).toEqual(['one'])
+    first.end()
+    await until(() => first.out.done === 1)
+    expect(r.cold).toHaveLength(1)
+    r.cold[0]?.opts.handlers.onDone({ cacheStatus: 'n/a' })
+    expect(r.cold.map((c) => c.opts.providerId)).toEqual(['codex-cli', 'codex-cli'])
+  })
+
+  it('is not ended because Claude Code is disconnected', async () => {
+    const r = rig(true)
+    await warmed(r)
+    const other = codex(r, 'one')
+    r.gate.eligible = false
+    ask(r.cli, 'x')
+    expect(other.out.errors).toEqual([])
+    expect(r.cold[0]?.aborted).toBe(false)
+  })
+
+  it('is left to start by itself on a PC that is not weak', () => {
+    expect(codex(rig(), 'one').handle).toBeNull()
   })
 })

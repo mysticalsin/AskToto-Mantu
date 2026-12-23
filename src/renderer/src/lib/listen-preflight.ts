@@ -98,14 +98,23 @@ export function createMicOnlyOnce(now: () => number = Date.now) {
     },
     sourceFor: <S extends string>(saved: S | undefined): S | 'mic' | 'both' =>
       until > now() ? 'mic' : (saved ?? 'both'),
-    startSource: <S extends string>(saved: S | undefined): S | 'mic' | 'both' =>
-      until > now() && saved === 'system' ? 'mic' : (saved ?? 'both'),
+    /** The settings this meeting starts with; the saved choice is never written. */
+    forMeeting: <T extends { audioSource?: string } | null | undefined>(settings: T): T =>
+      until > now() && settings?.audioSource === 'system' ? { ...settings, audioSource: 'mic' } : settings,
     spend: <S>(source: S): S => {
       until = 0
       return source
     }
   }
 }
+
+/** The company fixed "them only": the microphone is not the person's to trade in, so no button offers it. */
+export const micOnlyBarred = (settings: { audioSource?: string; managedKeys?: string[] } | null | undefined): boolean =>
+  settings?.audioSource === 'system' && !!settings.managedKeys?.includes('audioSource')
+
+/** Whether the saved "Listen to" still allows the source being asked about: "them only" may run as the microphone. */
+export const stillAsksFor = (saved: string | undefined, asked: string): boolean =>
+  (saved ?? 'both') === asked || (saved === 'system' && asked === 'mic')
 
 /** True for the Listen notes that mean meeting audio is the problem (not the microphone). */
 export function isMeetingAudioNote(message: string): boolean {

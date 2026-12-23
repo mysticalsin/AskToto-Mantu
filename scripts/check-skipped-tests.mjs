@@ -219,6 +219,10 @@ const REASONS = [
     why: 'Tests POSIX directory fsync error recovery after atomic rename; Windows does not support directory fsync semantics.'
   },
   {
+    match: 'brain/okf-mirror.test.ts',
+    why: 'Locks a page or its folder with POSIX permission bits to prove a removal that cannot finish stays open. Windows ignores those bits when deleting and reading, so the two cases cannot be staged there; macOS and Linux run both.'
+  },
+  {
     match: 'intune-detect.contract.test.ts',
     why: 'Runs the real Windows PowerShell against deploy/intune/Detect.ps1: the version table through its function, and the whole script against a per-user and a per-machine exe. Only a Windows host has PowerShell 5.1 and exe version resources; hosted windows-latest runs both cases, so the win32 baseline is unchanged and darwin and linux are raised by exactly two. The same table runs on every platform in the same file.'
   }
@@ -246,8 +250,10 @@ const hostedCi = process.env.CI === 'true' && process.env.GITHUB_ACTIONS === 'tr
 // passed; the old values carried slack that would have hidden new skips.
 // The Intune detection script added two win32-only powershell.exe cases (intune-detect.contract.test.ts): +2 on
 // darwin and linux.
+// Two okf-mirror locked-page cases used to return early on Windows, passing with nothing asserted; now counted
+// skips: +2 on win32 only.
 // One win32-only live icacls case (win-security.test.ts, ctime after a permission change): +1 on darwin and linux.
-const BASELINE = { win32: 39, darwin: hostedCi ? 48 : 38, linux: hostedCi ? 52 : 63 }
+const BASELINE = { win32: 41, darwin: hostedCi ? 48 : 38, linux: hostedCi ? 52 : 63 }
 // windows/baseline.contract.test.ts skips its four pwsh-driven cases only off hosted CI on a host with no
 // `pwsh`; on hosted CI they must run, so the allowance never applies there.
 const PWSH_BASELINE_SKIPS = 4

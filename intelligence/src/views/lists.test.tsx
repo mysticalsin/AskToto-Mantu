@@ -92,7 +92,7 @@ describe('searchable lists and five tabs', () => {
   })
 
   it('draws at most thirty points in a trend', () => {
-    const points = many(200, (i) => ({ date: day(i), title: `Call ${i}`, value: i % 7 }))
+    const points = many(200, (i) => ({ file: `call-${i}.md`, date: day(i), title: `Call ${i}`, value: i % 7 }))
     const html = renderToStaticMarkup(<Trend title="Questions you asked" points={points} format={String} />)
     expect(html.match(/<circle/g)).toHaveLength(30)
   })

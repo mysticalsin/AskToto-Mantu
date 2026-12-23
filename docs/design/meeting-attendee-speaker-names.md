@@ -6,7 +6,7 @@ Status: Implemented
 
 Live meetings failed to resolve remote speakers to the names of the people on the user's calendar invite due to four compounding root causes:
 
-1. **Live session key mismatch:** Live sessions are created under `live:<startedAt>` (wrapped as `keyed:live:<startedAt>` in `speaker-id.ts`), while `speaker-id.ts` and `roster-bindings.ts` only checked exact equality with `LIVE_ROSTER_SESSION` (`'roster-live'`). As a result, `noteLiveCluster`, `screenSpeakerName`, and `replaceRosterCandidates` never ran on real live meetings.
+1. **Live session key mismatch:** Live sessions are created under `live:<startedAt>` (wrapped as `keyed:live:<startedAt>` in `speaker-id.ts`), while `speaker-id.ts` and `roster-bindings.ts` only checked exact equality with `LIVE_ROSTER_SESSION` (`'roster-live'`). As a result, `noteLiveCluster` and `screenSpeakerName` never ran on real live meetings.
 2. **Calendar attendees never seeded:** `setScreenPeople` and `setScreenUserName` had no active-meeting calendar caller. Known meeting attendees were never supplied to live speaker attribution or the transcript name picker.
 3. **No 1-on-1 or live spoken-address attribution:** A 1-on-1 meeting with one other attendee still showed `Speaker 1` (or went unnamed while the embedding model warmed), and multi-person calls did not use in-conversation greetings or vocatives (for example "Hi Orin", "Thanks Sera", "What do you think, Nia?") to bind remote clusters live.
 4. **Missing embedding model path and lean fallback:** `speakerModelPath()` only checked `resources/models/speaker/embedding.onnx`, ignoring per-user `<userData>/models/speaker/embedding.onnx`, and lean packages had no delegate hook for reusing the packaged `sherpa-onnx` host.
@@ -16,8 +16,8 @@ Live meetings failed to resolve remote speakers to the names of the people on th
 ### 1. Live Session Key Recognition (`roster-bindings.ts`, `speaker-id.ts`)
 
 - Export `isLiveRosterSessionId(id)` matching `LIVE_ROSTER_SESSION`, `live:*`, and `keyed:live:*`.
-- Update `replaceRosterCandidates`, `clearTeamsRosterBindings`, `noteRosterCorrection`, `remapRosterBindings`, `attributeWindowSpeaker`, and `labelVoiceCluster` so all live sessions participate while keyed import sessions (`import:*` / `keyed:import:*`) stay isolated.
-- In `speaker-id.ts`, prefer a real screen name over a real roster name over a 1-on-1 attendee name, and never let an anonymous screen placeholder (`Speaker B`) shadow a real roster name.
+- Update `clearTeamsRosterBindings`, `remapRosterBindings` and `labelVoiceCluster` so all live sessions participate while keyed import sessions (`import:*` / `keyed:import:*`) stay isolated.
+- In `speaker-id.ts`, prefer a real screen name over a corrected name over a 1-on-1 attendee name, and never let an anonymous screen placeholder (`Speaker B`) shadow a corrected name. No call roster is read: names come from the screen, the invite when there is one, spoken address and the person's corrections.
 
 ### 2. Active Calendar Attendee Seeding (`calendar.ts`, `meeting-attendees-context.ts`, `active-meeting-state.ts`)
 

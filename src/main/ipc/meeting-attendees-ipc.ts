@@ -2,7 +2,7 @@ import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { IPC, type MeetingActiveAttendeesResult } from '@shared/ipc'
 import { acceptSpeakerCorrection } from '@shared/speaker-screen-names'
 import { correctScreenSpeaker } from '../features/speaker-from-screen'
-import { noteLiveRosterCorrectionForAll } from '../features/speaker-attribution/roster-session'
+import { noteLiveRosterCorrectionForAll } from '../features/speaker-attribution/roster-bindings'
 import { refreshActiveMeetingAttendees } from '../features/speaker-attribution/meeting-attendees-context'
 
 export interface MeetingAttendeesIpcDeps {

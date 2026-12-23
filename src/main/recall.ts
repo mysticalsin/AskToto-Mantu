@@ -1,3 +1,4 @@
+import { cleanTitle, yamlSafeTitle } from './features/meetings/transcript-document-format'
 import { sweepExpired, type SweepDeps } from './meeting-retention'
 import { access } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -390,22 +391,8 @@ async function deleteMeetingInFolder(
   return result
 }
 
-// Sanitize a user-typed title for safe storage in YAML frontmatter and a markdown H1: strip
-// control/newline characters (a raw newline would break out of the frontmatter's single-line `title:`
-// value, or fork the H1 across lines), collapse whitespace, and cap length so an unbounded paste can't
-// bloat the file. Duplicated from transcripts.ts's own cleanTitle/yamlSafeTitle (not exported there,
-// and transcripts.ts is outside this feature's owned files) rather than imported.
+/** A user-typed title is stored as one bounded line, like the titles the app writes itself. */
 const RENAME_TITLE_MAX = 120
-function sanitizeRenameTitle(s: string): string {
-  return (s || '')
-    .replace(/[\r\n\x00-\x08\x0b\x0c\x0e-\x1f]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, RENAME_TITLE_MAX)
-}
-function yamlSafeRenameTitle(s: string): string {
-  return s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, ' ')
-}
 
 /**
  * Rename a saved meeting after the fact (the recap-generated title can be wrong or too terse). Updates
@@ -427,7 +414,7 @@ async function renameMeetingUnlocked(
   if (!safeName) {
     return { ok: false, error: 'Invalid meeting file name.' }
   }
-  const title = sanitizeRenameTitle(newTitle)
+  const title = cleanTitle(newTitle, RENAME_TITLE_MAX)
   if (!title) return { ok: false, error: 'Enter a title.' }
   try {
     refuseReservedSpeechProse(title)
@@ -450,7 +437,7 @@ async function renameMeetingUnlocked(
   }
   // The codec writes the value verbatim: a title containing `$&`-style sequences (e.g. "Deal $&Co") is
   // never interpreted as a String.replace pattern.
-  let updated = serialize(setMeetingField(doc, 'title', `"${yamlSafeRenameTitle(title)}"`))
+  let updated = serialize(setMeetingField(doc, 'title', `"${yamlSafeTitle(title)}"`))
 
   // Replace the body's first H1 heading (the only "# " line — recap sections use "## "). Best-effort:
   // an old/malformed file missing it still gets the frontmatter update above.

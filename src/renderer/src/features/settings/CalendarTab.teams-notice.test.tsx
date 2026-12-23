@@ -89,3 +89,17 @@ describe('Calendar Teams notice', () => {
     expect(html).toContain('Managed by your organization')
   })
 })
+
+describe('Join the call as Métis', () => {
+  const service = { teamsPresenceUrl: 'https://presence.acme.test', teamsPresenceScope: 'api://presence/.default' }
+
+  it('promises nothing while the service address or scope is empty', () => {
+    expect(renderTab(settingsFrom())).not.toContain('Join the call as Métis')
+    expect(renderTab(settingsFrom({ ...service, teamsPresenceUrl: ' ' }))).not.toContain('Join the call as Métis')
+    expect(renderTab(settingsFrom({ ...service, teamsPresenceScope: '' }))).not.toContain('Join the call as Métis')
+  })
+
+  it('shows the locked row once the service is set', () => {
+    expect(renderTab(settingsFrom(service))).toContain('Join the call as Métis')
+  })
+})

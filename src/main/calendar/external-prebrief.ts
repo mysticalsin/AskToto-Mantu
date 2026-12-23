@@ -1,3 +1,4 @@
+import { isConsumerMailDomain } from '@shared/consumer-mail'
 import type { AccountEntity, DealEntity, PersonEntity } from '@shared/brain'
 import { ExternalPreBriefPayloadSchema, type ExternalPreBriefPayload } from '@shared/external-prebrief'
 import type { CalendarEvent, Settings } from '@shared/ipc'
@@ -109,7 +110,7 @@ function domainToLabel(domain: string): string {
 function inferCompanyName(ev: CalendarEvent, externalInfo: ExternalMeetingInfo): string {
   const nonPublicDomain = externalInfo.externalDomains.find((d) => {
     const cleanDomain = d.trim().toLowerCase()
-    return cleanDomain.length > 0 && !PUBLIC_EMAIL_DOMAINS.has(cleanDomain)
+    return cleanDomain.length > 0 && !PUBLIC_EMAIL_DOMAINS.has(cleanDomain) && !isConsumerMailDomain(cleanDomain)
   })
   if (nonPublicDomain) {
     const label = clip(domainToLabel(nonPublicDomain), 80)

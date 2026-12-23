@@ -17,7 +17,7 @@ import {
   type DeferredReason,
   type MaintenanceDeferral
 } from './policy'
-import { configureMeetingQuiet, takeUnattendedStep, unattendedHeld } from './meeting-quiet'
+import { configureMeetingQuiet, provenListening, takeUnattendedStep, unattendedHeld } from './meeting-quiet'
 
 export type SchedulerJobKind = 'backfill' | 'ingest' | 'intelligence-index' | 'model-work'
 
@@ -62,13 +62,16 @@ function windowDeferral(): MaintenanceDeferral | null {
 export function startMaintenanceGate(opts: {
   interactiveActive: () => boolean
   meetingListening?: () => boolean
+  /** The window that captures the meeting, asked for a proof of life. */
+  meetingWindow?: Parameters<typeof provenListening>[1]
   uptimeMs?: () => number
   schedule?: Scheduler
 }): void {
   started = true
   uptimeMs = opts.uptimeMs ?? processUptimeMs
   schedule = opts.schedule ?? DEFAULT_SCHEDULE
-  if (opts.meetingListening) configureMeetingQuiet({ listening: opts.meetingListening })
+  const { meetingListening: on, meetingWindow } = opts
+  if (on) configureMeetingQuiet({ listening: meetingWindow ? provenListening(on, meetingWindow) : on })
   interactiveActive = () => opts.interactiveActive() || unattendedHeld('model')
   schedule(wake, Math.max(0, BOOT_QUIET_PERIOD_MS - uptimeMs()))
   wake()

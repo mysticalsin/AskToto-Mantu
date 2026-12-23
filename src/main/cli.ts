@@ -43,7 +43,7 @@ import type { CliActionResult, CliInstallResult, CliSessionVerdict } from '@shar
 import { managedCliEntry, managedCliCommand, installManagedCli, requireManagedNodePath } from './cli-installer'
 import type { CliConfig } from './cli-config'
 import { EXTRA_CLI_CONFIGS, scrubExtraCliEnv } from './cli-extra-adapters'
-import { childEnv, providerLoginEnv, withCliSearchPath } from './child-env'
+import { childEnv, providerChildEnv, redactUrlCredentials, withCliSearchPath } from './child-env'
 import { resolveComSpec, resolveLoginShell, system32Path } from './windows-system-root'
 import { classifyExhaustion } from './llm/exhaustion'
 import { noteCliProbe } from './llm/cli-limit-park'
@@ -301,7 +301,7 @@ function managedBinFallback(bin: string): string | null {
  *  non-essential traffic, so `claude -p` uses the user's login. Codex drops the OpenAI key
  *  and base URL. Other CLIs drop vendor credentials. Login dirs are named per provider. */
 export function cliEnv(provider: ProviderId): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = childEnv(providerLoginEnv(provider))
+  const env: NodeJS.ProcessEnv = childEnv(providerChildEnv(provider))
   if (provider === 'claude-cli') {
     for (const k of Object.keys(env)) {
       if (/^CLAUDE_CODE/i.test(k) || k === 'CLAUDECODE' || k === 'CLAUDE_AGENT_SDK_VERSION' || k === 'CLAUDE_TMPDIR') {
@@ -751,7 +751,7 @@ function runCliStreamOnce(opts: RunCliStreamOpts): { abort: () => void } {
       if (code === 0) {
         done()
       } else {
-        const stderr = Buffer.concat(stderrChunks).toString('utf8').trim()
+        const stderr = redactUrlCredentials(Buffer.concat(stderrChunks).toString('utf8').trim())
         fail(stderr.slice(-500) || `${label}: exited with code ${code}`)
       }
     })
@@ -1087,7 +1087,7 @@ export async function testCli(provider: ProviderId): Promise<CliActionResult> {
           }
         }
         const stdout = Buffer.concat(stdoutChunks).toString('utf8').trim()
-        const stderr = Buffer.concat(stderrChunks).toString('utf8').trim()
+        const stderr = redactUrlCredentials(Buffer.concat(stderrChunks).toString('utf8').trim())
         if (code === 0 && stdout.length > 0) {
           resolve({ ok: true })
         } else {
@@ -1465,7 +1465,7 @@ export async function installCli(provider: ProviderId, onProgress: (line: string
         })
         return
       }
-      const stderrText = stderrLines.join('\n')
+      const stderrText = redactUrlCredentials(stderrLines.join('\n'))
       // Detect npm-not-found: the login shell prints 'command not found' (mac/Linux); cmd.exe prints
       // "'npm' is not recognized as an internal or external command..." (Windows).
       if (/command not found|not recognized as an internal/i.test(stderrText)) {

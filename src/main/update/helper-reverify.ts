@@ -19,9 +19,9 @@ export interface HelperReverifyDeps {
   appBundlePath: string | null
   contract(): Promise<PackageRuntimeContract>
   fileExists(path: string): boolean
-  /** `codesign --verify --strict`: true when the exit code is 0. */
-  codesignVerify(path: string): Promise<boolean>
-  getCodeIdentity(path: string): Promise<CodeIdentityLike | null>
+  /** `codesign --verify --strict`: true when the exit code is 0. `'timeout'`: no answer, so nothing is known. */
+  codesignVerify(path: string): Promise<boolean | 'timeout'>
+  getCodeIdentity(path: string): Promise<CodeIdentityLike | 'timeout' | null>
   /** Hex sha256 of a file, or null when unreadable. */
   sha256File(path: string): Promise<string | null>
   /** Reason codes only; never a path, a team id or a cdhash. */
@@ -30,13 +30,14 @@ export interface HelperReverifyDeps {
 
 const CODESIGN_TIMEOUT_MS = 10_000
 
-export function codesignVerifyFixedTool(path: string): Promise<boolean> {
+export function codesignVerifyFixedTool(path: string): Promise<boolean | 'timeout'> {
   return new Promise((resolve) => {
     execFileNoShell(
       '/usr/bin/codesign',
       ['--verify', '--strict', path],
       { shell: false, timeout: CODESIGN_TIMEOUT_MS, windowsHide: true },
-      (error) => resolve(error === null)
+      // `killed` is Node ending it at the limit: a slow disk or antivirus, not a bad signature.
+      (error) => resolve(error === null ? true : (error as { killed?: boolean }).killed ? 'timeout' : false)
     )
   })
 }
@@ -67,21 +68,33 @@ async function verifyMacHelpers(deps: HelperReverifyDeps): Promise<HelperVerdict
     return exists
   })
   // Step 1: every helper must pass the OS signature check BEFORE mac-helper is trusted to read identities.
-  const signed = new Map<string, boolean>()
+  const signed = new Map<string, boolean | 'timeout'>()
   for (const h of present) signed.set(h.id, await deps.codesignVerify(h.path))
   const helperTrusted = signed.get('mac-helper') === true
   let appTeam: string | null = null
   let appSigned = false
+  // The identity reader and the app it is compared with: with either unanswered, no helper can be judged.
+  let unknown = signed.get('mac-helper') === 'timeout'
   if (helperTrusted && deps.appBundlePath) {
     const app = await deps.getCodeIdentity(deps.appBundlePath)
-    if (app && !app.adhoc && app.teamId !== '') {
+    if (app === 'timeout') unknown = true
+    else if (app && !app.adhoc && app.teamId !== '') {
       appSigned = true
       appTeam = app.teamId
     }
   }
+  const late = (id: string): HelperVerdict => ({ id, result: 'skipped', reason: 'timeout' })
   for (const h of present) {
+    if (signed.get(h.id) === 'timeout') {
+      verdicts.push(late(h.id))
+      continue
+    }
     if (signed.get(h.id) !== true) {
       verdicts.push({ id: h.id, result: 'fail', reason: 'codesign' })
+      continue
+    }
+    if (unknown) {
+      verdicts.push(late(h.id))
       continue
     }
     if (!appSigned || !helperTrusted) {
@@ -89,6 +102,10 @@ async function verifyMacHelpers(deps: HelperReverifyDeps): Promise<HelperVerdict
       continue
     }
     const identity = await deps.getCodeIdentity(h.path)
+    if (identity === 'timeout') {
+      verdicts.push(late(h.id))
+      continue
+    }
     verdicts.push(
       identity !== null && identity.teamId === appTeam
         ? { id: h.id, result: 'pass' }
@@ -119,11 +136,12 @@ export async function reverifyHelpers(deps: HelperReverifyDeps): Promise<HelperV
   if (deps.platform === 'darwin') verdicts.push(...(await verifyMacHelpers(deps)))
   verdicts.push(await verifyInventory(deps))
   const failed = verdicts.filter((v) => v.result === 'fail')
-  setHelperTrust(failed.length > 0 ? 'quarantined' : 'trusted')
+  const unanswered = verdicts.some((v) => v.reason === 'timeout')
+  setHelperTrust(failed.length > 0 || unanswered ? 'quarantined' : 'trusted')
   deps.log(
     failed.length > 0
       ? `[updater] helper re-verification failed: ${failed.map((v) => `${v.id}:${v.reason ?? 'fail'}`).join(',')}`
-      : '[updater] helper re-verification passed'
+      : `[updater] helper re-verification ${unanswered ? 'timed out' : 'passed'}`
   )
   return verdicts
 }
@@ -134,7 +152,7 @@ export function defaultHelperReverifyDeps(base: {
   resourcesPath: string
   appBundlePath: string | null
   contract(): Promise<PackageRuntimeContract>
-  getCodeIdentity(path: string): Promise<CodeIdentityLike | null>
+  getCodeIdentity(path: string): Promise<CodeIdentityLike | 'timeout' | null>
   log(message: string): void
 }): HelperReverifyDeps {
   return {

@@ -109,9 +109,7 @@ export function RecordingConsentReminder({
   }, [open, preCapture, collapsed, requireIndicator, activelyRecording, failed])
 
   const dismissListeningReminder = (): void => {
-    const next = document.querySelector<HTMLElement>(
-      'button[title="Start listening"], button[title="End meeting & get summary"]'
-    )
+    const next = document.querySelector<HTMLElement>('button[title="Start listening"], button[title="Stop meeting"]')
     next?.focus()
     sessionRef.current = dismissConsentReminder(sessionRef.current)
     setOpen(false)

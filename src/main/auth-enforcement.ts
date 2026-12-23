@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { readTrustedAdminManaged } from './win-security'
 
 /** True when the admin-trusted machine-wide managed-config (the held-fd win32 read) sets `key: true`. */
-function adminFlag(key: 'requireAuth' | 'allowNoSso'): boolean {
+export function adminFlag(key: 'requireAuth' | 'allowNoSso' | 'allowDebugSwitches'): boolean {
   try {
     const admin = readTrustedAdminManaged()
     return !!admin && JSON.parse(admin)?.[key] === true

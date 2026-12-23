@@ -12,6 +12,7 @@ import { renderMeetingTranscriptAsync } from './meeting-speech'
 import { refuseReservedSpeechProse } from './speech-provenance'
 import { participantsFromLines } from './transcript-format'
 import { cleanTitle } from './transcript-document-format'
+import { cutText } from './transcript-format'
 
 function mergeInvitedParticipants(lineParticipants: readonly string[], invitedAttendees: readonly string[]): string[] {
   if (lineParticipants.length === 0 || invitedAttendees.length === 0) return [...lineParticipants]
@@ -23,11 +24,11 @@ function mergeInvitedParticipants(lineParticipants: readonly string[], invitedAt
     if (paren?.[1]) existingNames.add(paren[1].trim().toLowerCase())
   }
   for (const raw of invitedAttendees) {
-    const cleaned = raw
-      .replace(/[,[\]\r\n\x00-\x1f]/g, ' ')
+    const oneLine = raw
+      .replace(/[,[\]\r\n\x00-\x1f\u0085\u2028\u2029]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim()
-      .slice(0, 80)
+    const cleaned = cutText(oneLine, 80)
     if (!cleaned) continue
     const key = cleaned.toLowerCase()
     if (existingNames.has(key)) continue
