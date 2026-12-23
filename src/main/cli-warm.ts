@@ -6,7 +6,8 @@
  *    busy runs the ordinary one-shot spawn (cli.ts), unchanged.
  *  - No ask ends another: a child with an ask on it is never replaced or retired for a model. A stop (sign-out,
  *    owner change, quit) settles every ask held here with its reason.
- *  - A weak PC runs at most one cold child beside the warm one; further asks wait (cli-warm-cold.ts).
+ *  - A weak PC runs at most one cold child beside the warm one, Codex included; further asks wait (cli-warm-cold.ts).
+ *  - A usage-limit pause lets running answers finish: only the unused child is ended.
  *  - No conversation carries over: the child resets with `/clear` after every ask and must prove the reset
  *    before it takes another (see infra/process/warm-claude.ts).
  *  - Any trouble before the first answer text (child gone, not ready in time, reset not proved) falls back to the
@@ -17,7 +18,7 @@
  *  - 10 minutes without an ask ends the child; so does quitting. Three crashes in a row stop warming for 10 minutes.
  *  - Windows uses the same gate. Stopping, aborting, or timing out kills the `.cmd` shim's process tree.
  */
-import { PROVIDERS } from '@shared/providers'
+import { PROVIDERS, type ProviderId } from '@shared/providers'
 import {
   CLI_CONFIGS,
   cliEnv,
@@ -48,6 +49,8 @@ const OWNER_CHANGED = 'the signed-in account changed'
 export interface WarmGate {
   /** The CLI is connected, the user is signed in (or pass-through), and the provider is not parked. */
   eligible(): boolean
+  /** Not eligible only because the provider is parked (usage limit): what already runs may finish. */
+  paused?(): boolean
   /** Changes whenever the signed-in owner or the memory partition changes. */
   generation(): string
 }
@@ -121,13 +124,18 @@ export class WarmCli {
     this.ensure(model || PROVIDERS['claude-cli'].fastModel)
   }
 
+  /** Ends a child nobody is waiting on, so the next one starts with the current settings. */
+  stopIfIdle(why: string): void {
+    if (this.live.size === 0) this.stop(why)
+  }
+
   /** Sign-out, quit and the like: settle every ask held here, then end the child. */
-  stop(why = 'Claude Code was stopped'): void {
+  stop(why = 'Claude Code was stopped', only?: ProviderId): void {
     const message = `${PROVIDERS['claude-cli'].label}: this answer was stopped because ${why}.`
     const asks = [...this.live]
     this.live.clear()
     this.dropChild()
-    this.cold.stop(message)
+    this.cold.stop(message, only)
     for (const end of asks) end(message)
   }
 
@@ -140,6 +148,8 @@ export class WarmCli {
     const s = this.session
     this.session = null
     s?.kill()
+    // A queued ask may take the place; after this turn, so a replacement being started counts first.
+    this.cold.drainSoon()
   }
 
   /** True when a ready or starting child exists (tests and diagnostics). */
@@ -152,6 +162,8 @@ export class WarmCli {
    * ask is theirs to settle exactly once through `opts.handlers`.
    */
   tryAsk(opts: QueuedAsk): { abort: () => void } | null {
+    // Codex has no warm child, but on a weak PC it takes a place like any cold one.
+    if (opts.providerId === 'codex-cli') return this.aside(opts)
     if (opts.providerId !== 'claude-cli') return null
     const model = opts.model || PROVIDERS['claude-cli'].fastModel
     if (!this.eligible()) {
@@ -198,7 +210,16 @@ export class WarmCli {
 
   /** Once, for the child that was warm. With none, the asks held here were started under the closed gate. */
   private closeGate(): void {
-    if (this.session || this.launching) this.stop(GATE_CLOSED)
+    if (!this.session && !this.launching) return
+    let paused = false
+    try {
+      paused = this.deps.gate.paused?.() === true
+    } catch {
+      /* unreadable: stop */
+    }
+    if (!paused) return this.stop(GATE_CLOSED, 'claude-cli')
+    this.endOtherOwner()
+    this.retire()
   }
 
   /** A child started for someone else must not serve, or keep answering, under the new owner. */
@@ -224,6 +245,7 @@ export class WarmCli {
   private tryIdle(opts: RunCliStreamOpts): { abort: () => void } | null {
     const s = this.session
     const model = opts.model || PROVIDERS['claude-cli'].fastModel
+    if (opts.providerId !== 'claude-cli') return null
     const free = s && s.model === model && this.live.size === 0 && /^(ready|resetting)$/.test(s.phase())
     return free ? this.runAsk(s, model, opts) : null
   }
@@ -266,9 +288,9 @@ export class WarmCli {
     if (this.crashes >= CRASH_LIMIT) {
       this.crashes = 0
       this.pausedUntil = this.now() + CRASH_PAUSE_MS
-      return
-    }
-    if (respawn && model) this.ensure(model)
+    } else if (respawn && model) this.ensure(model)
+    // With no replacement started, the place the dead child held is free.
+    this.cold.drain()
   }
 
   private armIdle(): void {
@@ -315,7 +337,8 @@ export class WarmCli {
       lease?.finish()
       lease = null
       this.asks++
-      if (this.asks >= WARM_MAX_ASKS) {
+      if (!this.eligible()) this.closeGate()
+      else if (this.asks >= WARM_MAX_ASKS) {
         this.dropChild()
         this.ensure(model)
       } else this.armIdle()

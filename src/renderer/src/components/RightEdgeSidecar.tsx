@@ -14,7 +14,7 @@ import {
   Square
 } from 'lucide-react'
 import type { MetisCommandState } from '@shared/ipc'
-import { END_MEETING_LABEL, HISTORY_LABEL, PAUSE_MEETING_LABEL, RESUME_MEETING_LABEL } from '@shared/meeting-labels'
+import { HISTORY_LABEL, PAUSE_MEETING_LABEL, RESUME_MEETING_LABEL, STOP_MEETING_LABEL } from '@shared/meeting-labels'
 import { RIGHT_EDGE_DRAWER_WIDTH, RIGHT_EDGE_TAB_WIDTH } from '@shared/right-edge-geometry'
 import { RIGHT_EDGE_STRINGS, type RightEdgeStrings } from '../lib/right-edge/strings'
 import { ElapsedClock } from './Bar'
@@ -504,7 +504,7 @@ export function RightEdgeSidecar({
                   {paused ? <Play size={16} strokeWidth={1.9} /> : <Pause size={16} strokeWidth={1.9} />}
                 </DockAction>
               ) : null}
-              <DockAction label={END_MEETING_LABEL} onClick={onToggleListen} active>
+              <DockAction label={STOP_MEETING_LABEL} onClick={onToggleListen} active>
                 <Square size={16} strokeWidth={1.9} />
               </DockAction>
             </div>

@@ -93,6 +93,8 @@ export interface ForgetCounts {
   copies: number
   graph: number
   wiki_pages: number
+  /** Saved copies that could not be read, so they may still name the person. Absent when there are none. */
+  unverifiable?: number
 }
 
 export type ForgetResult =
@@ -143,13 +145,13 @@ function transcriptOf(s: Settings, x: MeetingExtraction): string | undefined {
   }
 }
 
-function scrubEntity(kind: EntityKind, e: AnyEntity, m: Matcher): { e: AnyEntity; items: number } {
+function scrubEntity(kind: EntityKind, e: AnyEntity, m: Matcher): { e: AnyEntity; items: number; kept?: true } {
   const tally: ScrubTally = { removed: 0, blanked: 0 }
   const scrubbed = scrubDeep(e, m, tally, IDENTITY_KEYS)
   if (tallyTotal(tally) === 0) return { e, items: 0 }
   const schema = kind === 'person' ? PersonEntitySchema : kind === 'account' ? AccountEntitySchema : DealEntitySchema
   const parsed = schema.safeParse(scrubbed)
-  return parsed.success ? { e: parsed.data as AnyEntity, items: tallyTotal(tally) } : { e, items: 0 }
+  return parsed.success ? { e: parsed.data as AnyEntity, items: tallyTotal(tally) } : { e, items: 0, kept: true }
 }
 
 export async function forgetPerson(s: Settings, rawId: string): Promise<ForgetResult> {
@@ -210,6 +212,7 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
 
   // 3. Every other entity.
   const removedKeys = new Set<string>()
+  let unscrubbed = false // an entity that could not be rewritten still names the person
   for (const c of person.commitments) removedKeys.add(keyFp(c.text))
   for (const kind of KINDS) {
     for (const other of listEntities(s, kind)) {
@@ -219,6 +222,7 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
       if (!e) continue
       const before = 'commitments' in e ? e.commitments.map((c) => c.text) : []
       const r = scrubEntity(kind, e, m)
+      if (r.kept) unscrubbed = true
       if (r.items === 0) continue
       if ('commitments' in r.e) {
         const kept = new Set(r.e.commitments.map((c) => commitmentKey(c.text)))
@@ -249,7 +253,7 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
     resolveDeal: (key) => resolveEntitySlug(aliasMap, 'deal', key)
   }
   const journal = await scrubLiveJournal(s, scope)
-  let complete = journal.ok
+  let complete = journal.ok && !unscrubbed
   counts.journal = journal.tombstoned + journal.redacted
   try {
     const marks = scrubHumanMarks(await readHumanMarks(s), scope)
@@ -275,7 +279,8 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
   const needles = forms.map((f) => f.toLowerCase()).filter((f) => f.length >= 4)
   const copies = await scrubCopies(s, scope, needles, '__no-extraction__.json')
   counts.copies = copies.scrubbed + copies.deleted
-  if (copies.unverifiable > 0) complete = complete && true // unreadable copies are reported by count, not failed
+  // Not a failure: a permanently unreadable copy would block the erasure for ever. It is reported instead.
+  if (copies.unverifiable > 0) counts.unverifiable = copies.unverifiable
 
   // 5. Graph.
   const personNodes = new Set([id, slug, ...tombIds].map((v) => `person:${v}`))
@@ -300,8 +305,11 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
   let wikiOk = confidential !== null
   if (confidential) {
     try {
-      for (const v of new Set([slug, id, ...tombIds])) wikiOk = (await removeFromWiki(s, 'person', v)) && wikiOk
-      counts.wiki_pages += 1 + tombIds.length
+      for (const v of new Set([slug, id, ...tombIds])) {
+        const done = await removeFromWiki(s, 'person', v)
+        if (done) counts.wiki_pages += 1
+        wikiOk = done && wikiOk
+      }
       for (const key of changed) {
         const i = key.indexOf(':')
         const kind = key.slice(0, i) as EntityKind
@@ -309,7 +317,7 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
           ? await publishEntity(s, kind, key.slice(i + 1), confidential)
           : await removeFromWiki(s, kind, key.slice(i + 1))
         wikiOk = done && wikiOk
-        counts.wiki_pages += 1
+        if (done) counts.wiki_pages += 1
       }
       for (const file of files) {
         const done = s.publishBrainPages

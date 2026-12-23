@@ -26,6 +26,13 @@ describe('native crash capture (local-only)', () => {
     expect(start).toBeGreaterThan(-1)
     expect(start).toBeLessThan(firstSwitch)
   })
+
+  it('refuses unwanted launch switches before app ready and before it adds its own', () => {
+    const guard = source.indexOf('guardLaunch(app)')
+    expect(guard).toBeGreaterThan(-1)
+    expect(guard).toBeLessThan(source.indexOf("appendSwitch('disable-renderer-backgrounding')"))
+    expect(guard).toBeLessThan(source.indexOf('app.whenReady()'))
+  })
 })
 
 describe('crash-*.log filenames are deduped and the prune regex stays in sync', () => {

@@ -1,6 +1,6 @@
 import { app } from 'electron'
 import { join } from 'node:path'
-import { readSettingsAtAuthorityBoundary } from './store'
+import { getLockedKeys, readSettingsAtAuthorityBoundary } from './store'
 import { getDurableMachineId } from './license'
 import {
   observeSettingsSnapshot,
@@ -37,6 +37,8 @@ export function speechDesktopBoundaryOptions(hooks: SpeechDesktopHooks = {}) {
   let lease: SpeechAuthLease | null = null
   const actualPathsRevision = () => JSON.stringify([app.getPath('userData'), adminManagedConfigPath()])
   let pathsRevision = actualPathsRevision()
+  // Read at the authority boundary only; capture checks must not read the policy files.
+  let audioSourceLocked = true
   configureSpeechAuthLeaseReaders({
     readSettingsAtBoundary: async () => {
       await readSettingsAtAuthorityBoundary()
@@ -79,14 +81,18 @@ export function speechDesktopBoundaryOptions(hooks: SpeechDesktopHooks = {}) {
       await refreshModelPolicyChecked(getSettings(), 'speech-boundary')
     },
     readPolicyPathsRevision: () => pathsRevision,
-    readBoundaryMetadata: async () => ({
-      durableDeviceId: getDurableMachineId(),
-      managedPolicy: await readManagedSpeechPolicy(
-        join(app.getPath('userData'), 'managed-config.json'),
-        adminManagedConfigPath(),
-        readTrustedAdminManagedBytes
-      ),
-      screenDiagnosisState: screenPermission().diagnose().state
-    })
+    audioSourceLocked: () => audioSourceLocked,
+    readBoundaryMetadata: async () => {
+      audioSourceLocked = getLockedKeys().includes('audioSource')
+      return {
+        durableDeviceId: getDurableMachineId(),
+        managedPolicy: await readManagedSpeechPolicy(
+          join(app.getPath('userData'), 'managed-config.json'),
+          adminManagedConfigPath(),
+          readTrustedAdminManagedBytes
+        ),
+        screenDiagnosisState: screenPermission().diagnose().state
+      }
+    }
   }
 }

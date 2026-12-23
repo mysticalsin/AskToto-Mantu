@@ -16,16 +16,22 @@ export const speakerLabel = (speaker: TranscriptLine['speaker']): 'Them' | 'You'
 export const CLUSTER_LABEL_RE = /^Speaker \d+$/
 const isClusterLabel = (name: string): boolean => CLUSTER_LABEL_RE.test(name)
 
+/** At most `max` UTF-16 units, never ending on half of an emoji or other surrogate pair. */
+export function cutText(text: string, max: number): string {
+  const last = text.charCodeAt(max - 1)
+  return text.slice(0, text.length > max && last >= 0xd800 && last <= 0xdbff ? max - 1 : max)
+}
+
 // Names can come from a third-party Teams VTT transcript. Keep the display-line delimiter intact,
 // strip controls/newlines and cap length before rendering saved Markdown.
 export function sanitizeSpeakerName(name: string | undefined): string {
   if (!name) return ''
-  return name
-    .replace(/[\r\n\x00-\x08\x0b\x0c\x0e-\x1f]/g, ' ')
+  const oneLine = name
+    .replace(/[\r\n\x00-\x08\x0b\x0c\x0e-\x1f\u0085\u2028\u2029]/g, ' ')
     .replace(/[()]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 80)
+  return cutText(oneLine, 80)
 }
 
 /**

@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react'
+import { stillAsksFor } from './listen-preflight'
 import type { Track } from '@shared/contracts/speech'
 import type { CloudSpeechEngine, CloudSpeechRouteSelection } from '@shared/cloud-speech'
 import type { AudioSource } from './listen'
@@ -114,7 +115,7 @@ export function useCloudSpeechConsent(settingsRef: CurrentSettingsRef, onNotice:
           if (
             latest?.brokerSpeech?.transport !== 'broker-v1' ||
             latest.brokerSpeech.engine !== engine ||
-            (latest.audioSource ?? 'both') !== source
+            !stillAsksFor(latest.audioSource, source)
           ) {
             onNotice('Cloud speech settings changed. Start Listen again to review the current selection.')
             return

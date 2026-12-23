@@ -11,13 +11,15 @@ import { WarmCli, type WarmGate } from './cli-warm'
 import { PROVIDERS } from '@shared/providers'
 import { unhealthyProviders } from './llm/provider-health'
 import { memoryAccess, onMemoryPartitionChange } from './memory-partition/memory-access'
+import { onChildProxyChange } from './net/child-proxy'
 import { getSettings } from './store'
 
+const signedInAndConnected = (): boolean => getSettings().cliConnected['claude-cli'] === true && requireAuth()
+const parked = (): boolean => unhealthyProviders().some((u) => u.provider === 'claude-cli')
+
 export const realWarmGate: WarmGate = {
-  eligible: () =>
-    getSettings().cliConnected['claude-cli'] === true &&
-    requireAuth() &&
-    !unhealthyProviders().some((u) => u.provider === 'claude-cli'),
+  eligible: () => signedInAndConnected() && !parked(),
+  paused: () => signedInAndConnected() && parked(),
   generation: () => {
     const m = memoryAccess()
     return `${authSessionGeneration()}|${m.status === 'ok' ? m.partitionId : m.status}`
@@ -60,6 +62,7 @@ function watchOwnership(): void {
   try {
     subscribeSpeechAuthLeaseInvalidation(stopIfOwnerChanged)
     onMemoryPartitionChange(() => warmCli.stop('the signed-in memory changed'))
+    onChildProxyChange(() => warmCli.stopIfIdle('the network proxy changed'))
     app?.once?.('will-quit', () => warmCli.stop('Métis is quitting'))
   } catch {
     /* the per-ask gate still holds without the watchers */

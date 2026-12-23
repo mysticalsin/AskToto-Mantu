@@ -124,6 +124,15 @@ describe('ForgetPerson after a partial erasure', () => {
     expect(onError).toHaveBeenLastCalledWith(null)
   })
 
+  it('says what it could not check instead of claiming everything went', async () => {
+    const base = found(true)
+    const left = { unverifiable: 2 }
+    if (base.ok && base.found) brainForgetPerson.mockResolvedValueOnce({ ...base, counts: { ...base.counts, ...left } })
+    forgetPermanently()
+    await vi.waitFor(() => expect(onDone).toHaveBeenCalledTimes(1))
+    expect(textOf(render())).toContain('2 saved copies could not be read and may still mention them.')
+  })
+
   it('a complete erasure is final', async () => {
     brainForgetPerson.mockResolvedValueOnce(found(true))
     forgetPermanently()

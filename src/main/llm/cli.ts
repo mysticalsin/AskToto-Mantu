@@ -23,8 +23,14 @@ export function streamCli(opts: StreamOptions): StreamHandle {
     handlers: opts.handlers
   }
   if (opts.providerId === 'codex-cli' && opts.model === CODEX_THINK_MODEL) return runCodexStepUp(ask)
-  // tryAsk starts one warm child when this ask needs one and the gate allows it, then uses it
-  // only if that child is already ready. A demand here would cancel that launch and start another.
+  return spawnCli(ask)
+}
+
+/**
+ * tryAsk starts one warm child when this ask needs one and the gate allows it, then uses it only if that child is
+ * already ready (a demand here would cancel that launch and start another). On a weak PC it also holds the cap.
+ */
+function spawnCli(ask: RunCliStreamOpts): StreamHandle {
   return warmCli.tryAsk(ask) ?? runCliStream(ask)
 }
 
@@ -46,7 +52,7 @@ function runCodexStepUp(ask: RunCliStreamOpts): StreamHandle {
   void Promise.race([codexVersion, noAnswer]).then((version) => {
     if (aborted) return
     const model = codexStepModel(ask.model, version)
-    handle = runCliStream({ ...ask, model, handlers: namingModel(ask.handlers, ask.model, model) })
+    handle = spawnCli({ ...ask, model, handlers: namingModel(ask.handlers, ask.model, model) })
   })
   return {
     abort: () => {

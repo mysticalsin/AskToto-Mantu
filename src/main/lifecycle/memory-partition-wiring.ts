@@ -48,6 +48,7 @@ export function publishMemoryPartitionChanged(): void {
     if (frame.isDestroyed()) continue
     try {
       frame.send(IPC.memoryPartitionChanged)
+      frame.send(IPC.settingsChanged) // personal settings belong to the partition (account-settings.ts)
     } catch {
       // the frame closed after getAllWebContents listed it
     }

@@ -69,9 +69,8 @@ import {
   keyedRosterSession,
   labelVoiceCluster,
   LIVE_ROSTER_SESSION,
-  remapRosterBindings,
-  teamsRosterCandidates
-} from './features/speaker-attribution/roster-session'
+  remapRosterBindings
+} from './features/speaker-attribution/roster-bindings'
 import { noteLiveCluster, resetScreenSpeakers, screenSpeakerName } from './features/speaker-from-screen'
 import {
   mergeRosterWithActiveAttendees,
@@ -542,7 +541,7 @@ export function createSpeakerId(deps: SpeakerIdDeps = {}): SpeakerId {
     pushCapped(buf, embedding)
     const stable = assigned.label
     const live = isLiveRosterSessionId(session.id)
-    if (live) noteLiveCluster(stable, t, mergeRosterWithActiveAttendees(teamsRosterCandidates()))
+    if (live) noteLiveCluster(stable, t, mergeRosterWithActiveAttendees([]))
     const screen = live ? screenSpeakerName(stable) : null
     const rosterDisplay = labelVoiceCluster(session.id, stable)
     const realScreen = screen && !isAnonymousSpeakerName(screen) ? screen : null

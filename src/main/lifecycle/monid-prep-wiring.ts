@@ -1,3 +1,4 @@
+import { isConsumerMailDomain } from '@shared/consumer-mail'
 import { app, type IpcMain } from 'electron'
 import type { Settings } from '@shared/ipc'
 import { classifyExternalMeeting } from '@shared/mantu-domains'
@@ -19,21 +20,6 @@ import { clearMcpApiKey, getMcpApiKey, setMcpApiKey } from '../mcp/mcpSecrets'
 import { resolveMemoryAccess } from '../memory-partition/memory-access'
 import { hostAllowed } from '../net/egress-policy'
 import { getEgressAllowlist } from '../store'
-
-const PUBLIC_DOMAINS = new Set([
-  'gmail.com',
-  'googlemail.com',
-  'outlook.com',
-  'hotmail.com',
-  'live.com',
-  'msn.com',
-  'yahoo.com',
-  'icloud.com',
-  'me.com',
-  'mac.com',
-  'proton.me',
-  'protonmail.com'
-])
 
 export interface MonidPrepWiringDeps {
   ipcMain: Pick<IpcMain, 'handle'>
@@ -139,7 +125,7 @@ export function bootstrapMonidPrep(deps: MonidPrepWiringDeps): MonidPrepHandle {
       if (restricted) return { attendees: [], restricted: true }
       const info = classifyExternalMeeting(matched.attendeeList, ownDomains())
       if (!info.isExternal) return { attendees: [] }
-      const corpDomain = info.externalDomains.find((d) => !PUBLIC_DOMAINS.has(d.toLowerCase()))
+      const corpDomain = info.externalDomains.find((d) => !isConsumerMailDomain(d))
       return {
         domain: corpDomain,
         attendees: info.externalAttendees.map((a) => ({
@@ -156,9 +142,9 @@ export function bootstrapMonidPrep(deps: MonidPrepWiringDeps): MonidPrepHandle {
     const s = deps.getSettings()
     if (!s.monidPrepEnabled || readMonidKey().length === 0) return null
     if (isPrivateEvent(ev as { isPrivate?: boolean; sensitivity?: unknown })) return null
-    const corpDomain = externalInfo.externalDomains.find((d) => !PUBLIC_DOMAINS.has(d.toLowerCase()))
+    const corpDomain = externalInfo.externalDomains.find((d) => !isConsumerMailDomain(d))
     const safeCompany =
-      corpDomain || (company && company !== 'External contact' && !PUBLIC_DOMAINS.has(`${company.toLowerCase()}.com`))
+      corpDomain || (company && company !== 'External contact' && !isConsumerMailDomain(`${company}.com`))
         ? clip(company, 120)
         : ''
     const result = await prep.enrichMeeting(

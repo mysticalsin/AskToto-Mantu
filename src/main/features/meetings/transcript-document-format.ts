@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { cutText } from './transcript-format'
 
 export const pad = (n: number): string => String(n).padStart(2, '0')
 export function slug(s: string): string {
@@ -23,15 +24,19 @@ export function stamp(ms: number): string {
 export function opaqueNamePart(): string {
   return randomBytes(6).toString('hex')
 }
-export const cleanTitle = (s: string): string => {
+export const cleanTitle = (s: string, max = 100): string => {
   // Collapse whitespace, strip control/newline chars, limit length for YAML/frontmatter safety.
-  return (s || '')
-    .replace(/[\r\n\x00-\x08\x0b\x0c\x0e-\x1f]/g, ' ')
+  const oneLine = (s || '')
+    .replace(/[\r\n\x00-\x08\x0b\x0c\x0e-\x1f\u0085\u2028\u2029]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 100)
+  return cutText(oneLine, max)
 }
-export const yamlSafeTitle = (s: string): string => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, ' ')
+export const yamlSafeTitle = (s: string): string =>
+  s
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/\r\n|[\n\r\u0085\u2028\u2029]/g, ' ')
 
 /** Neutralize any line that would be parsed as a markdown heading (e.g. "## Sneaky heading") inside a
  *  user-authored debrief body. Without this, a heading-shaped line in the user's OWN text is

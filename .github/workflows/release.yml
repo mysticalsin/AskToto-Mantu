@@ -30,6 +30,11 @@ concurrency:
   group: metis-release-${{ github.ref }}
   cancel-in-progress: false
 
+# On Linux the onnxruntime-node install script fetches NVIDIA libraries from nuget.org. No product or test uses
+# them, and one failed connection there fails the whole job at `npm ci`.
+env:
+  ONNXRUNTIME_NODE_INSTALL: skip
+
 jobs:
   release-dry-run:
     name: Release lane dry run
