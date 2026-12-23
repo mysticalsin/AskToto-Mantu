@@ -347,3 +347,41 @@ describe('enterprise-live F10 usage propagation', () => {
     )
   })
 })
+
+describe('an Operator-paid ask keeps the model ids the Operator already accepts', () => {
+  const sent = async (over: Record<string, unknown>): Promise<{ model: unknown; answeredBy: unknown }> => {
+    const fetcher = vi.fn(
+      async (_url: Parameters<typeof fetch>[0], _init?: RequestInit) =>
+        new Response('data: {"t":"done"}\n\n', { headers: { 'content-type': 'text/event-stream' } })
+    )
+    vi.stubGlobal('fetch', fetcher)
+    const h = handlers()
+    streamOperatorAsk({
+      providerId: 'openai', kind: 'openai', apiKey: '', viaOperator: true,
+      operatorTransport: { url: 'https://operator.test', secret: 'METIS-OP-1.fixture' },
+      model: 'gpt-6-luna', temperature: 0.2, system: 'sys', req, handlers: h, ...over
+    })
+    await vi.waitFor(() => expect(h.onDone).toHaveBeenCalled())
+    const body = JSON.parse(String((fetcher.mock.calls[0]?.[1] as RequestInit).body)) as { model: string }
+    return { model: body.model, answeredBy: vi.mocked(h.onDone).mock.calls[0]?.[1]?.model }
+  }
+
+  it.each([
+    ['openai', 'gpt-6-luna', 'none', 'gpt-4o-mini'],
+    ['openai', 'gpt-6.1-terra', 'low', 'gpt-4o'],
+    ['anthropic', 'claude-haiku-5-5', 'low', 'claude-haiku-4-5-20251001'],
+    ['anthropic', 'claude-sonnet-5-6', 'high', 'claude-sonnet-4-6'],
+    ['anthropic', 'claude-sonnet-5-6', undefined, 'claude-opus-4-8'],
+    ['deepseek', 'deepseek-flash', 'none', 'deepseek-v4-flash'],
+    ['deepseek', 'deepseek-flash', 'low', 'deepseek-v4-pro'],
+    ['deepseek', 'deepseek-chat', 'none', 'deepseek-v4-flash'],
+    ['grok', 'grok-4.3', 'none', 'grok-3-mini']
+  ] as const)('%s %s at %s is sent as %s', async (providerId, model, reasoningEffort, expected) => {
+    expect(await sent({ providerId, model, reasoningEffort })).toEqual({ model: expected, answeredBy: expected })
+  })
+
+  it('sends a model the company policy pins, and a model the ladder does not name, as they are', async () => {
+    expect((await sent({ modelPinned: true })).model).toBe('gpt-6-luna')
+    expect((await sent({ model: 'gpt-4.1' })).model).toBe('gpt-4.1')
+  })
+})

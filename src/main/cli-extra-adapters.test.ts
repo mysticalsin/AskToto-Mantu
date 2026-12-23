@@ -156,9 +156,10 @@ describe('Cursor agent is detect-only', () => {
 
 describe('model tiers: quick is small and fast, deep is stronger, never the most expensive', () => {
   it('Gemini CLI: flash-lite for quick, flash for think and deep', () => {
-    expect(applyInteractiveGuardrail('gemini-cli', 'base', 'anything')).toBe(GEMINI_CLI_BASE_MODEL)
-    expect(applyInteractiveGuardrail('gemini-cli', 'think', 'anything')).toBe('flash')
-    expect(applyInteractiveGuardrail('gemini-cli', 'deep', 'anything')).toBe('flash')
+    expect(applyInteractiveGuardrail('gemini-cli', 'base', '')).toBe(GEMINI_CLI_BASE_MODEL)
+    expect(applyInteractiveGuardrail('gemini-cli', 'think', '')).toBe('flash')
+    expect(applyInteractiveGuardrail('gemini-cli', 'deep', '')).toBe('flash')
+    expect(applyInteractiveGuardrail('gemini-cli', 'base', 'pro')).toBe('pro')
   })
 })
 

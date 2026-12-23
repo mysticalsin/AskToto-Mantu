@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   cacheBadge,
   cloudflareConnectHref,
@@ -645,5 +645,25 @@ describe('explicitly empty Operator address', () => {
       if (prev === undefined) delete g.__METIS_EMBEDDED_OPERATOR_URL__
       else g.__METIS_EMBEDDED_OPERATOR_URL__ = prev
     }
+  })
+})
+
+describe('list prices that change on 2027-01-01', () => {
+  const at = (iso: string): number[] => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(iso))
+    try {
+      return ['gemini-3.5-flash-lite', 'gemini-3.8-flash'].flatMap((m) => {
+        const p = listPriceFor(m)!
+        return [p.inputPerMTok, p.outputPerMTok, p.cachedInPerMTok!]
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  }
+
+  it('uses the price of the day, and the cheap step stays cheaper', () => {
+    expect(at('2026-12-31T23:00:00Z')).toEqual([0.3, 2.5, 0.03, 0.75, 3.75, 0.075])
+    expect(at('2027-01-01T00:00:00Z')).toEqual([0.3, 2.5, 0.03, 1.5, 7.5, 0.15])
   })
 })

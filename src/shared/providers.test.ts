@@ -12,8 +12,6 @@ import {
   parseDustUrl,
   detectProvider,
   filterAllowedProviders,
-  migrateRetiredModelId,
-  migrateRetiredModelMap,
   providerBaseUrl,
   reasoningEffortFor,
   requiresUserBaseUrl,
@@ -38,30 +36,6 @@ describe('DeepSeek V4 registry (MQA-001)', () => {
     expect(resolveModelTier('deepseek', {}, {}, 'base')).toBe('deepseek-flash')
     expect(resolveModelTier('deepseek', {}, {}, 'think')).toBe('deepseek-flash')
     expect(resolveModelTier('deepseek', {}, {}, 'deep', {})).toBe('deepseek-v4-pro')
-  })
-})
-
-describe('migrateRetiredModelId — provider-retired ids heal on read (MQA-001)', () => {
-  it('maps the retired DeepSeek ids to Flash, never to the pricier Pro', () => {
-    // DeepSeek documents chat/reasoner as aliases for V4-Flash's non-thinking/thinking modes, so Flash is
-    // the faithful successor for both; silently promoting a user to Pro would triple their token cost.
-    expect(migrateRetiredModelId('deepseek', 'deepseek-chat')).toBe('deepseek-flash')
-    expect(migrateRetiredModelId('deepseek', 'deepseek-reasoner')).toBe('deepseek-flash')
-    expect(migrateRetiredModelId('openrouter', 'deepseek/deepseek-chat')).toBe('deepseek/deepseek-v4-flash')
-  })
-
-  it('passes through live ids, custom fine-tunes, other providers, and blanks untouched', () => {
-    expect(migrateRetiredModelId('deepseek', 'deepseek-flash')).toBe('deepseek-flash')
-    expect(migrateRetiredModelId('deepseek', 'my-org/deepseek-chat-ft-2026')).toBe('my-org/deepseek-chat-ft-2026')
-    expect(migrateRetiredModelId('openai', 'deepseek-chat')).toBe('deepseek-chat') // not deepseek's map
-    expect(migrateRetiredModelId('deepseek', '')).toBe('')
-  })
-
-  it('migrates a whole persisted map and returns the SAME object when nothing changed', () => {
-    const stale = { deepseek: 'deepseek-chat', anthropic: 'claude-opus-4-8' }
-    expect(migrateRetiredModelMap(stale)).toEqual({ deepseek: 'deepseek-flash', anthropic: 'claude-opus-4-8' })
-    const clean = { deepseek: 'deepseek-flash' }
-    expect(migrateRetiredModelMap(clean)).toBe(clean) // identity → callers can skip a settings rewrite
   })
 })
 
@@ -186,29 +160,23 @@ describe('pinsDustBaseAgent', () => {
 })
 
 describe('applyInteractiveGuardrail', () => {
-  it('pins claude-cli to Haiku for a normal question and Sonnet for think/deep, ignoring the resolved model', () => {
-    expect(applyInteractiveGuardrail('claude-cli', 'base', 'sonnet')).toBe('haiku')
-    expect(applyInteractiveGuardrail('claude-cli', 'base', 'opus')).toBe('haiku')
-    expect(applyInteractiveGuardrail('claude-cli', 'think', 'haiku')).toBe('sonnet')
-    expect(applyInteractiveGuardrail('claude-cli', 'deep', 'opus')).toBe('sonnet')
-  })
-
-  it('pins codex-cli to the fast model for base and the next tier up for think/deep', () => {
+  it('fills an empty model with the small model for a normal question and the step above otherwise', () => {
+    expect(applyInteractiveGuardrail('claude-cli', 'base', '')).toBe('haiku')
+    expect(applyInteractiveGuardrail('claude-cli', 'think', '')).toBe('sonnet')
+    expect(applyInteractiveGuardrail('claude-cli', 'deep', '')).toBe('sonnet')
     expect(applyInteractiveGuardrail('codex-cli', 'base', '')).toBe('gpt-6-luna')
     expect(applyInteractiveGuardrail('codex-cli', 'think', '')).toBe('gpt-6.1-terra')
     expect(applyInteractiveGuardrail('codex-cli', 'deep', '')).toBe('gpt-6.1-terra')
+    expect(applyInteractiveGuardrail('anthropic', 'base', '')).toBe(PROVIDERS.anthropic.fastModel)
+    expect(applyInteractiveGuardrail('anthropic', 'deep', '')).toBe(PROVIDERS.anthropic.thinkModel)
   })
 
-  it('pins anthropic base tier to the Haiku id regardless of the resolved model', () => {
-    expect(applyInteractiveGuardrail('anthropic', 'base', 'claude-opus-4-8')).toBe(PROVIDERS.anthropic.fastModel)
-  })
-
-  it('pins anthropic think tier to the Sonnet id regardless of the resolved model', () => {
-    expect(applyInteractiveGuardrail('anthropic', 'think', 'claude-opus-4-8')).toBe(PROVIDERS.anthropic.thinkModel)
-  })
-
-  it('pins anthropic deep tier to the Sonnet id: no Opus on a path the user waits on', () => {
-    expect(applyInteractiveGuardrail('anthropic', 'deep', 'claude-opus-4-8')).toBe(PROVIDERS.anthropic.thinkModel)
+  it('never replaces a model that was picked', () => {
+    for (const id of ['claude-cli', 'codex-cli', 'anthropic'] as const) {
+      for (const tier of ['base', 'think', 'deep'] as const) {
+        expect(applyInteractiveGuardrail(id, tier, 'claude-opus-4-8')).toBe('claude-opus-4-8')
+      }
+    }
   })
 
   it('keeps background deep work on Sonnet, and on Opus only when the user names it', () => {
@@ -222,46 +190,18 @@ describe('applyInteractiveGuardrail', () => {
   })
 })
 
-describe('holdTierClass: a fleet policy picks the model, the tier class holds', () => {
+describe('holdTierClass: a company policy pick answers on every level', () => {
   const fast = PROVIDERS.anthropic.fastModel
-  const sonnet = PROVIDERS.anthropic.thinkModel as string
 
-  it('base tier gets the fast model, whatever the policy named', () => {
-    expect(holdTierClass('anthropic', 'base', fast, 'claude-opus-4-8')).toBe(fast)
-    expect(holdTierClass('openai', 'base', 'gpt-4o-mini', 'gpt-5')).toBe('gpt-4o-mini')
+  it.each(['base', 'think', 'deep'] as const)('%s, on a seat key and Operator-funded', (tier) => {
+    for (const funded of [false, true]) {
+      expect(holdTierClass('anthropic', tier, fast, 'claude-opus-4-8', funded)).toBe('claude-opus-4-8')
+      expect(holdTierClass('openai', tier, 'gpt-4.1-mini', 'gpt-5', funded)).toBe('gpt-5')
+    }
   })
 
-  it("base keeps the guardrailed pick, such as the user's own base override, over the registry fast model", () => {
-    expect(holdTierClass('openai', 'base', 'gpt-4.1-mini', 'gpt-5')).toBe('gpt-4.1-mini')
-  })
-
-  it('base falls back to the registry fast model when the guarded pick is Opus-class', () => {
-    expect(holdTierClass('openai', 'base', 'claude-opus-4-8', 'gpt-5')).toBe('gpt-6-luna')
-  })
-
-  it('think and deep never reach an Opus-class policy model', () => {
-    expect(holdTierClass('anthropic', 'think', sonnet, 'claude-opus-4-8')).toBe(sonnet)
-    expect(holdTierClass('anthropic', 'deep', sonnet, 'claude-opus-4-8')).toBe(sonnet)
-  })
-
-  it('think keeps a policy model that is not Opus-class', () => {
-    expect(holdTierClass('anthropic', 'think', sonnet, 'claude-sonnet-4-5')).toBe('claude-sonnet-4-5')
-  })
-
-  it('a provider with no fast model registered keeps the policy model at base (Dust agents)', () => {
-    expect(holdTierClass('dust', 'base', 'agent_a', 'agent_b')).toBe('agent_b')
-  })
-
-  it('an ask the Worker enforces keeps a policy model that is not Opus-class at every tier', () => {
-    expect(holdTierClass('anthropic', 'base', fast, 'claude-sonnet-4-5', true)).toBe('claude-sonnet-4-5')
-    expect(holdTierClass('anthropic', 'think', sonnet, 'claude-sonnet-4-5', true)).toBe('claude-sonnet-4-5')
-    expect(holdTierClass('openai', 'base', 'gpt-4o-mini', 'gpt-5', true)).toBe('gpt-5')
-  })
-
-  it('an Operator-funded interactive ask still refuses an Opus-class model: fast at base, think at think and deep', () => {
-    expect(holdTierClass('anthropic', 'base', fast, 'claude-opus-4-8', true)).toBe(fast)
-    expect(holdTierClass('anthropic', 'think', sonnet, 'claude-opus-4-8', true)).toBe(sonnet)
-    expect(holdTierClass('anthropic', 'deep', sonnet, 'claude-opus-4-8', true)).toBe(sonnet)
+  it('leaves the model alone when no policy names one', () => {
+    expect(holdTierClass('dust', 'base', 'agent_a', 'agent_a')).toBe('agent_a')
   })
 })
 

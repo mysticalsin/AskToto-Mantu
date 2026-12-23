@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { app, safeStorage } from 'electron'
 import { DEFAULT_SETTINGS } from '@shared/ipc'
+import { PROVIDERS } from '@shared/providers'
 import {
   MODEL_POLICY_CAPABILITIES,
   effectiveLocalSpeechPackPolicy,
@@ -464,25 +465,26 @@ describe('store', () => {
     expect(u.conversationMinutes).toBe(60)
   })
 
-  it('heals a persisted provider-retired model id on read, without needing a settings save (MQA-001)', () => {
-    // A user who once picked 'deepseek-chat' has it in providerModels forever — and that override beats
-    // every registry default in resolveModelTier. DeepSeek retired the id on 2026-07-24, so without this
-    // migration every request 400s and reads to the user as "my API key stopped working" (MQA tracked).
+  it('never rewrites a saved model id on read, retired or not', () => {
     setSettings({
       provider: 'deepseek',
-      providerModels: { deepseek: 'deepseek-chat' },
+      providerModels: { deepseek: 'deepseek-chat', openai: 'gpt-4o' },
       providerModelsThinking: { deepseek: 'deepseek-reasoner' }
     })
 
-    const healed = getSettings()
-    expect(healed.providerModels.deepseek).toBe('deepseek-flash')
-    expect(healed.providerModelsThinking.deepseek).toBe('deepseek-flash')
+    const s = getSettings()
+    expect(s.providerModels.deepseek).toBe('deepseek-chat')
+    expect(s.providerModels.openai).toBe('gpt-4o')
+    expect(s.providerModelsThinking.deepseek).toBe('deepseek-reasoner')
   })
 
-  it('reads the old OpenAI default, saved by key detection, as no choice', () => {
-    setSettings({ providerModels: { openai: 'gpt-4o' } })
-
-    expect(getSettings().providerModels.openai).toBe('')
+  it('keeps every id a model list offers', () => {
+    for (const def of Object.values(PROVIDERS)) {
+      for (const model of def.models) {
+        setSettings({ providerModels: { [def.id]: model } })
+        expect(getSettings().providerModels[def.id], `${def.id} ${model}`).toBe(model)
+      }
+    }
   })
 
   it('leaves a live model id and an unrelated provider override untouched', () => {
@@ -508,14 +510,14 @@ describe('store', () => {
     expect(s.contentProtection).toBe(false) // untouched default: visible in a screen share
   })
 
-  it('maps a retired model id pinned by a managed config on read', () => {
+  it('keeps a model id pinned by a managed config', () => {
     writeFileSync(
       join(userData, 'managed-config.json'),
-      JSON.stringify({ providerModels: { anthropic: 'claude-sonnet-4-5' } }),
+      JSON.stringify({ providerModels: { anthropic: 'claude-sonnet-4-5', openai: 'gpt-4o-mini' } }),
       'utf8'
     )
 
-    expect(getSettings().providerModels.anthropic).toBe('claude-sonnet-5-6')
+    expect(getSettings().providerModels).toMatchObject({ anthropic: 'claude-sonnet-4-5', openai: 'gpt-4o-mini' })
   })
 
   it('reads localSpeechPack as a raw MDM policy key, not a user setting', () => {

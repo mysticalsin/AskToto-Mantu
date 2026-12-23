@@ -13,8 +13,7 @@ import * as ladderModule from './model-ladder'
 import {
   PROVIDERS,
   applyInteractiveGuardrail,
-  migrateRetiredModelId,
-  migrateRetiredModelMap,
+  holdTierClass,
   reasoningEffortFor,
   resolveModelTier,
   type ModelTier,
@@ -169,49 +168,92 @@ describe('CLI providers', () => {
   })
 })
 
-describe('a question one step up (H-F3)', () => {
-  it('keeps the user base choice for ordinary questions and steps up for hard ones', () => {
-    for (const id of ['openai', 'openrouter', 'groq', 'mistral', 'minimax'] as const) {
-      expect(resolveModelTier(id, { [id]: 'my-pick' }, {}, 'base')).toBe('my-pick')
-      expect(resolveModelTier(id, { [id]: 'my-pick' }, {}, 'think')).toBe(MODEL_LADDER[id]!.think.ids[0])
+describe('a chosen model answers on every level', () => {
+  const ids = ['openai', 'openrouter', 'groq', 'mistral', 'minimax', 'deepseek', 'gemini', 'anthropic'] as const
+
+  it.each(ids)('%s: the base pick also answers think and deep', (id) => {
+    for (const tier of ['base', 'think', 'deep'] as const) {
+      expect(resolveModelTier(id, { [id]: 'my-pick' }, {}, tier)).toBe('my-pick')
+    }
+  })
+
+  it('a separate pick for a higher level wins there, and only there', () => {
+    const base = { openai: 'my-pick' }
+    expect(resolveModelTier('openai', base, { openai: 'my-thinker' }, 'think')).toBe('my-thinker')
+    expect(resolveModelTier('openai', base, { openai: 'my-thinker' }, 'deep')).toBe('my-thinker')
+    expect(resolveModelTier('openai', base, {}, 'deep', { openai: 'my-deepest' })).toBe('my-deepest')
+    expect(resolveModelTier('openai', base, {}, 'think', { openai: 'my-deepest' })).toBe('my-pick')
+    expect(resolveModelTier('openai', base, { openai: 'my-thinker' }, 'base')).toBe('my-pick')
+  })
+
+  it.each(['anthropic', 'claude-cli', 'codex-cli', 'gemini-cli'] as const)('%s: the guardrail keeps it', (id) => {
+    for (const tier of ['base', 'think', 'deep'] as const) {
+      expect(applyInteractiveGuardrail(id, tier, 'my-pick')).toBe('my-pick')
+    }
+  })
+
+  it('a company policy pick is used at every level, on seat keys and Operator-funded', () => {
+    for (const tier of ['base', 'think', 'deep'] as const) {
+      for (const funded of [false, true]) {
+        expect(holdTierClass('openai', tier, 'gpt-6-luna', 'company-model', funded)).toBe('company-model')
+        expect(holdTierClass('anthropic', tier, 'claude-haiku-5-5', 'claude-opus-4-8', funded)).toBe(
+          'claude-opus-4-8'
+        )
+      }
     }
   })
 })
 
-describe('saved ids that are shut down', () => {
+describe('retired ids are replaced when used, never on read', () => {
   it.each([
     ['openai', 'o4-mini', 'gpt-6-luna'],
-    ['gemini', 'gemini-2.0-flash', 'gemini-3.5-flash-lite'],
+    ['openai', 'gpt-4o', 'gpt-6.1-terra'],
+    ['openai', 'gpt-4o-mini', 'gpt-6-luna'],
+    ['openrouter', 'openai/gpt-4o-mini', 'openai/gpt-6-luna'],
+    ['openrouter', 'deepseek/deepseek-chat', 'deepseek/deepseek-v4-flash'],
+    ['openrouter', 'google/gemini-2.0-flash-001', 'openai/gpt-6-luna'],
     ['gemini', 'gemini-2.5-flash', 'gemini-3.5-flash-lite'],
     ['gemini', 'gemini-2.5-pro', 'gemini-3.8-flash'],
     ['groq', 'moonshotai/kimi-k2-instruct', 'openai/gpt-oss-120b'],
     ['grok', 'grok-3', 'grok-4.3'],
+    ['grok', 'grok-3-mini', 'grok-4.3'],
+    ['grok', 'grok-4', 'grok-4.3'],
     ['nvidia', 'meta/llama-3.3-70b-instruct', 'nvidia/nemotron-3.5-lightning-30b-a3b'],
     ['nvidia', 'deepseek-ai/deepseek-r1', 'nvidia/nemotron-3-ultra-550b-a55b'],
     ['minimax', 'MiniMax-Text-01', 'MiniMax-M3'],
     ['minimax', 'abab6.5s-chat', 'MiniMax-M3'],
+    ['deepseek', 'deepseek-chat', 'deepseek-flash'],
+    ['deepseek', 'deepseek-reasoner', 'deepseek-flash'],
     ['deepseek', 'deepseek-v4-flash', 'deepseek-flash'],
-    ['openrouter', 'google/gemini-2.0-flash-001', 'openai/gpt-6-luna'],
-    ['anthropic', 'claude-3-5-haiku-20241022', 'claude-haiku-5-5']
-  ] as const)('%s %s is read as %s', (id, old, now) => {
-    expect(migrateRetiredModelId(id, old)).toBe(now)
-  })
-})
-
-describe("the app's old OpenAI defaults, saved by key detection", () => {
-  it.each([
-    ['openai', 'gpt-4o'],
-    ['openai', 'gpt-4o-mini'],
-    ['openrouter', 'openai/gpt-4o-mini']
-  ] as const)('%s %s is read as no choice, so the ladder decides', (id, old) => {
-    const read = migrateRetiredModelMap({ [id]: old })
-    expect(read[id]).toBe('')
-    expect(resolveModelTier(id, read, {}, 'base')).toBe(MODEL_LADDER[id]!.base.ids[0])
-    expect(resolveModelTier(id, read, read, 'think')).toBe(MODEL_LADDER[id]!.think.ids[0])
+    ['anthropic', 'claude-3-5-haiku-20241022', 'claude-haiku-5-5'],
+    ['anthropic', 'claude-sonnet-4-5', 'claude-sonnet-5-6']
+  ] as const)('%s %s is followed by %s', (id, old, successor) => {
+    expect(nextCandidate(id, old)).toBe(successor)
   })
 
-  it('keeps a value that was never an app default', () => {
-    expect(migrateRetiredModelId('openai', 'gpt-4.1')).toBe('gpt-4.1')
+  it('no longer offers a retired id', () => {
+    expect(PROVIDERS.deepseek.models).not.toContain('deepseek-v4-flash')
+  })
+
+  it('retries a retired id the provider answers with 400, and only a retired one', async () => {
+    const asked = async (model: string, error: string): Promise<string[]> => {
+      const models: string[] = []
+      withModelFallback(
+        { providerId: 'deepseek', model, handlers: { onDelta: vi.fn(), onError: vi.fn() } },
+        (o) => {
+          models.push(o.model)
+          if (models.length === 1) o.handlers.onError(error)
+          return { abort: () => {} }
+        }
+      )
+      await new Promise((r) => setTimeout(r, 0))
+      return models
+    }
+    expect(await asked('deepseek-chat', '400 Model Not Exist')).toEqual(['deepseek-chat', 'deepseek-flash'])
+    expect(await asked('my-own-model', '400 Model Not Exist')).toEqual(['my-own-model'])
+    expect(await asked('deepseek-reasoner', "400 'temperature' is not supported with this model")).toEqual([
+      'deepseek-reasoner'
+    ])
   })
 })
 
@@ -220,7 +262,7 @@ describe('Groq Llama ids, still served to Enterprise accounts', () => {
     ['llama-3.1-8b-instant', 'openai/gpt-oss-20b'],
     ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b']
   ] as const)('keeps %s until Groq refuses it, then asks %s', (old, now) => {
-    expect(migrateRetiredModelId('groq', old)).toBe(old)
+    expect(resolveModelTier('groq', { groq: old }, {}, 'base')).toBe(old)
     expect(nextCandidate('groq', old)).toBe(now)
   })
 })
