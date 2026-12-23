@@ -501,9 +501,7 @@ export function CoachEdge(): JSX.Element | null {
         setExternallyRequestedCompany('')
         setActiveTool((cur) => {
           const target = cur === next ? null : next
-          if (target !== 'prep') {
-            settlePendingPrepLookups('Company prep closed')
-          }
+          if (target !== 'prep') settlePendingPrepLookups('Company prep closed')
           if (target === null) act('prep-clear')
           return target
         })
