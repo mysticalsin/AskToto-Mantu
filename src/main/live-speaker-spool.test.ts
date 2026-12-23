@@ -44,10 +44,11 @@ describe('live-speaker-spool', () => {
     const res = realignSavedLinesWithDiarization(savedLines, timeline, segments)
     expect(res.lines[0].name).toBe('Sarah Chen') // a confirmed name is never overwritten
     expect(res.lines[1].speaker).toBe('you')
-    expect(res.lines[2].name).toBe('Speaker 2')
-    expect(res.lines[3].name).toBe('Speaker 1')
+    // A summary written at Stop uses the live numbers, so a voice keeps the number most of its lines had.
+    expect(res.lines[2].name).toBe('Speaker 1')
+    expect(res.lines[3].name).toBe('Speaker 3')
     expect(res.lines[4].name).toBe('Manual Name')
-    expect(res.preservedBindings.get('Speaker 1')).toBe('Sarah Chen')
+    expect(res.preservedBindings.get('Speaker 3')).toBe('Sarah Chen')
   })
 })
 
@@ -63,12 +64,8 @@ describe('live-speaker-spool: names after Stop', () => {
     const taken = spool.takeForDiarization('k')!
     const lines = [them('Speaker 2', t0 + 6000), them('Speaker 1', t0 + 65_000), them('Speaker 1', t0 + 110_000)]
     const res = realignSavedLinesWithDiarization(lines, taken.timeline, oneVoice(taken.timeline.at(-1)!.endSec))
-    expect(res.lines[0].name).toBe('Speaker 1')
-    for (const late of res.lines.slice(1)) {
-      expect(late.name).toMatch(/^Speaker \d+$/)
-      expect(late.name).not.toBe('Speaker 1')
-    }
-    expect(res.lines[1].name).toBe(res.lines[2].name)
+    // The recorded voice keeps its own live number, so no new "Speaker 101" appears for the later lines.
+    expect(res.lines.map((l) => l.name)).toEqual(['Speaker 2', 'Speaker 1', 'Speaker 1'])
   })
 
   it('keeps a name the screen or a person confirmed', () => {
