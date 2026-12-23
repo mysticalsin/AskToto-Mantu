@@ -13,6 +13,8 @@ const NEAR_MEETING_MS = 10 * 60_000
 const NEAR_RETRY_MS = 60_000
 /** How long the last good read still drives reminders and auto record while Graph cannot be read. */
 const STALE_LIMIT_MS = 4 * 60 * 60_000
+/** Starting the microphone needs a much fresher answer than a reminder does. */
+const AUTO_RECORD_MAX_AGE_MS = 15 * 60_000
 /** Fires when the meeting actually starts (T = 0, with a 10 s lead for poll alignment). */
 export const START_ALERT_WINDOW_MS = 10_000
 const TOO_LATE_MS = -30_000
@@ -151,7 +153,7 @@ function remindLateJoin(
  *  - T = 0 (10 s lead down to 30 s grace + 60 s in-flight late-join): "Meeting starting now" alert for all meetings.
  */
 export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> {
-  let cache: { events: CalendarEvent[]; ts: number } | null = null
+  let cache: { events: CalendarEvent[]; ts: number; tz: string } | null = null
   let failedAt: number | null = null
   let prevPollMs = 0
   let ownerGen: number | null = null
@@ -191,28 +193,39 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
     })
   }
 
-  async function todaysEvents(now: number, gen: number): Promise<CalendarEvent[]> {
+  function dropCache(): void {
+    cache = null
+    latestCalendarSnapshot = null
+  }
+
+  async function todaysEvents(now: number, gen: number, tz: string): Promise<CalendarEvent[]> {
     if (!deps.requireAuth()) return []
+    // Times without an offset were read in the old zone: after travel they would be hours off.
+    if (cache && cache.tz !== tz) {
+      dropCache()
+      failedAt = null
+    }
     if (cache && now - cache.ts <= CACHE_TTL_MS) return cache.events
     // A failed or skipped read keeps the last good one: a reminder must not vanish with one dropped request.
     const kept = lastGood(now)
     if (failedAt !== null) {
-      const wait = meetingNear(kept, now, deps.timeZone()) ? NEAR_RETRY_MS : NEGATIVE_TTL_MS
+      const wait = meetingNear(kept, now, tz) ? NEAR_RETRY_MS : NEGATIVE_TTL_MS
       if (now - failedAt < wait) return kept
     }
     if (deps.denyIfLimited()) return kept
     // The owner may change while the fetch is out; a result from the previous owner is neither kept nor announced.
     try {
-      const tz = deps.timeZone()
       const res = await deps.fetchToday(tz)
       if (deps.authGeneration() !== gen) return []
       if (res.ok && res.events) {
         failedAt = null
-        cache = { events: res.events, ts: now }
+        cache = { events: res.events, ts: now, tz }
         latestCalendarSnapshot = { events: res.events, timeZone: tz }
         return res.events
       }
       failedAt = now
+      // Access refused or withdrawn is an answer, not a dropped request: nothing cached may act any more.
+      if (res.needsConsent) dropCache()
     } catch (e) {
       if (deps.authGeneration() !== gen) return []
       failedAt = now
@@ -240,6 +253,7 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
     if (!Number.isFinite(now)) return
     const alertOn = deps.enabled()
     const autoStartOn = deps.autoStartEnabled?.() === true
+    const mayStartRecording = autoStartOn && cache !== null && now - cache.ts <= AUTO_RECORD_MAX_AGE_MS
     for (const ev of events) {
       if (!ev.start) continue
       const startMs = parseCalendarStartMs(ev.start, tz)
@@ -276,7 +290,7 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
 
       // Auto-record edge at meeting start.
       const inStartWindow = msUntil <= AUTOSTART_EARLY_MS && msUntil >= -AUTOSTART_GRACE_MS
-      if (autoStartOn && inStartWindow && prevMsUntil > AUTOSTART_EARLY_MS) {
+      if (mayStartRecording && inStartWindow && prevMsUntil > AUTOSTART_EARLY_MS) {
         if (!startedKeys.has(key)) {
           startedKeys.add(key)
           try {
@@ -340,7 +354,7 @@ export function createMeetingAlert(deps: MeetingAlertDeps): () => Promise<void> 
       queuedFlight = flight
       queuedNows = []
       const tz = deps.timeZone()
-      const events = await todaysEvents(now, gen)
+      const events = await todaysEvents(now, gen, tz)
       const sameOwner = (): boolean => activeFlight === flight && deps.authGeneration() === gen
       if (!sameOwner()) return
       const landed = deps.now()

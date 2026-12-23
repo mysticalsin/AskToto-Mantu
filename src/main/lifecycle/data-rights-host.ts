@@ -9,6 +9,7 @@ import type { DictationMemory } from '../features/dictation'
 import type { UserMemory } from '../features/user-memory'
 import { createExportService, type ExportService } from '../features/export/export-service'
 import { eraseLegacyOwnedMeetings } from '../features/data-rights/legacy-meetings'
+import { forgetMeetingPeople } from '../features/speaker-attribution/active-meeting-state'
 import { legacyMeetingsFolderOf } from '../infra/storage/paths'
 import { whenDrainSettles, whenIndexWritesSettle } from '../brain/ingest'
 import { brainDir } from '../brain/brain-root'
@@ -106,6 +107,7 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
     meetingsFolder: () => resolveMeetingsFolder(getSettings()),
     brainRoot: () => brainDir(getSettings()),
     async deleteMeetings(ownerCurrent) {
+      forgetMeetingPeople()
       const result = await deleteAllMeetings(ownerCurrent)
       const legacy = await eraseLegacyOwnedMeetings({
         folder: legacyMeetingsFolderOf(resolveMeetingsFolder(getSettings())),

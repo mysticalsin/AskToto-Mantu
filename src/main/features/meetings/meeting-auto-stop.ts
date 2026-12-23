@@ -46,8 +46,6 @@ export interface AutoStopThresholds {
 
 const DEFAULT_WEAK_INACTIVITY_SEC = 300
 const DEFAULT_CALENDAR_QUIET_SEC = 120
-/** A closed window is not the end of a call while someone was just speaking (the window guess can be wrong). */
-const CALL_CLOSED_QUIET_MS = 30_000
 
 export interface AutoStopTimers {
   windowClosedSince: number | null
@@ -190,7 +188,8 @@ export function evaluateMeetingAutoStopStep(
   // Evaluate hard stops in priority order
   if (silenceElapsedMs >= failsafeMs) return stopWith('continuous_silence_failsafe')
   const windowGone = timers.windowClosedSince !== null && effNow - timers.windowClosedSince >= rejoinGraceMs
-  if (windowGone && silenceElapsedMs >= CALL_CLOSED_QUIET_MS) {
+  // The window guess can be wrong, so a closed window also needs the whole rejoin wait without speech.
+  if (windowGone && silenceElapsedMs >= rejoinGraceMs) {
     return stopWith('call_window_closed')
   }
   if (timers.trackedAudioEndedSince !== null && effNow - timers.trackedAudioEndedSince >= rejoinGraceMs) {
@@ -211,7 +210,7 @@ export function evaluateMeetingAutoStopStep(
       remainingMs: Math.max(
         0,
         rejoinGraceMs - (effNow - timers.windowClosedSince),
-        CALL_CLOSED_QUIET_MS - silenceElapsedMs
+        rejoinGraceMs - silenceElapsedMs
       )
     })
   }

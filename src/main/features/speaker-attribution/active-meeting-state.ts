@@ -6,7 +6,7 @@
 import { cleanRosterDisplayName } from '@shared/speaker-attribution/roster-names'
 import { isReservedSpeakerName } from '@shared/speaker-names'
 import { isAnonymousSpeakerName } from '@shared/speaker-screen-names'
-import { latestRecordingInvite } from '../../recording-invite'
+import { clearRecordingInvites, recordingInvite } from '../../recording-invite'
 
 export interface ActiveMeetingAttendeesSnapshot {
   operatorName: string | null
@@ -61,10 +61,9 @@ export function setActiveMeetingContext(context: ActiveMeetingAttendeesSnapshot)
   activeContext = { operatorName, attendees }
 }
 
-/** Attendees for work that follows a recording (speaker naming), after the live context was cleared. */
-export function latestRecordingContext(): ActiveMeetingAttendeesSnapshot {
-  const invite = latestRecordingInvite()
-  if (invite === undefined) return getActiveMeetingContext()
+/** The invite of that recording, for work that follows it (speaker naming). Never another recording's. */
+export function recordingContext(startedAt: number): ActiveMeetingAttendeesSnapshot {
+  const invite = recordingInvite(startedAt)
   return { operatorName: invite?.operatorName ?? null, attendees: [...(invite?.attendees ?? [])] }
 }
 
@@ -77,6 +76,12 @@ export function getActiveMeetingContext(): ActiveMeetingAttendeesSnapshot {
 
 export function clearActiveMeetingState(): void {
   activeContext = { operatorName: null, attendees: [] }
+}
+
+/** The owner left or erased their data: the live people and every recording's invite go. */
+export function forgetMeetingPeople(): void {
+  clearRecordingInvites()
+  clearActiveMeetingState()
 }
 
 /** Non-null only when the active calendar meeting has exactly one other human attendee (a 1-on-1). */

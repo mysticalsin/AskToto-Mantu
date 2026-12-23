@@ -1,8 +1,7 @@
 /**
  * Active calendar meeting attendee context for live speaker attribution.
  *
- * Reads the currently active or imminent calendar meeting (overlapping [now - 15 min, now + 20 min]),
- * filters out cancelled/declined/all-day events, rooms/bots/resources, and the operator's own identity,
+ * Reads the calendar meeting that is running, or about to start, filters out cancelled/declined/all-day events, rooms/bots/resources, and the operator's own identity,
  * enriches email-only attendees from Brain person names, and seeds speaker-from-screen (`setScreenUserName`
  * and `setScreenPeople`) plus live 1-on-1 single-attendee attribution.
  */
@@ -12,11 +11,12 @@ import { isAnonymousSpeakerName } from '@shared/speaker-screen-names'
 import { authStatus } from '../../auth'
 import { loadEntityDisplayNames } from '../../brain/store'
 import { calendarActiveAttendees, type CalendarAttendeeEntry, type CalendarEventWithAttendees } from '../../calendar'
+import { AUTOSTART_EARLY_MS } from '../../calendar/meeting-autostart'
 import {
-  noteRecordingInvite,
   onRecordingEnded,
   pinRecordingInvite,
   recordingInvite,
+  recordingInviteEpoch,
   recordingMeetingStart
 } from '../../recording-invite'
 import { getSettings } from '../../store'
@@ -38,11 +38,9 @@ export {
   type ActiveMeetingAttendeesSnapshot
 } from './active-meeting-state'
 
-export const ACTIVE_MEETING_PAST_WINDOW_MS = 15 * 60_000
-export const ACTIVE_MEETING_FUTURE_WINDOW_MS = 20 * 60_000
+/** People join a little early: with nothing running, a meeting starting this soon counts. */
+export const ACTIVE_MEETING_LEAD_MS = 5 * 60_000
 const CACHE_TTL_MS = 30_000
-/** People join a little early: a meeting about to start counts as running, so it beats the one just ending. */
-const ACTIVE_MEETING_JOIN_LEAD_MS = 2 * 60_000
 
 export interface RefreshActiveMeetingAttendeesDeps {
   now?: () => number
@@ -232,51 +230,56 @@ function resolveOtherAttendeesForEvent(
   return attendees
 }
 
-/** Select the single best active/imminent calendar event overlapping [now - 15m, now + 20m]. */
+/**
+ * The one meeting that can name what is said now, or null: a wrong name is worse than none. A running meeting beats
+ * one that has not started, a meeting that ended never counts, and two with other people name nobody. A meeting in
+ * its last seconds counts as ended: auto record starts the next one that early.
+ */
 export function selectActiveCalendarMeeting(
   events: readonly CalendarEventWithAttendees[],
   nowMs: number,
   hasOtherAttendees?: (ev: CalendarEventWithAttendees) => boolean
 ): CalendarEventWithAttendees | null {
-  const windowStart = nowMs - ACTIVE_MEETING_PAST_WINDOW_MS
-  const windowEnd = nowMs + ACTIVE_MEETING_FUTURE_WINDOW_MS
-  const candidates = events.filter((ev) => {
-    if (ev.allDay || ev.isCancelled || ev.response === 'declined') return false
-    if (!Number.isFinite(ev.startMs) || !Number.isFinite(ev.endMs) || ev.endMs <= ev.startMs) return false
-    return ev.endMs >= windowStart && ev.startMs <= windowEnd
-  })
-  if (candidates.length === 0) return null
+  const timed = events.filter(
+    (ev) =>
+      !ev.allDay &&
+      !ev.isCancelled &&
+      ev.response !== 'declined' &&
+      Number.isFinite(ev.startMs) &&
+      Number.isFinite(ev.endMs) &&
+      ev.endMs > ev.startMs
+  )
+  const running = timed.filter((ev) => ev.startMs <= nowMs && nowMs < ev.endMs - AUTOSTART_EARLY_MS)
+  const counting = running.length
+    ? running
+    : timed.filter((ev) => ev.startMs > nowMs && ev.startMs - nowMs <= ACTIVE_MEETING_LEAD_MS)
 
   const otherCheck =
     hasOtherAttendees ??
     ((ev: CalendarEventWithAttendees) =>
       ev.attendees.some((entry) => entry.type !== 'organizer' && entry.type !== 'resource') || ev.attendees.length > 1)
-
-  candidates.sort((a, b) => {
-    const aHasOthers = otherCheck(a) ? 1 : 0
-    const bHasOthers = otherCheck(b) ? 1 : 0
-    // A real invite with other people always beats a solo Focus Time / Busy block.
-    if (aHasOthers !== bHasOthers) return bHasOthers - aHasOthers
-    const aLive = a.startMs - ACTIVE_MEETING_JOIN_LEAD_MS <= nowMs && nowMs <= a.endMs ? 1 : 0
-    const bLive = b.startMs - ACTIVE_MEETING_JOIN_LEAD_MS <= nowMs && nowMs <= b.endMs ? 1 : 0
-    if (aLive !== bLive) return bLive - aLive
-    const aOnline = a.online ? 1 : 0
-    const bOnline = b.online ? 1 : 0
-    if (aOnline !== bOnline) return bOnline - aOnline
-    const aDist = Math.abs(a.startMs - nowMs)
-    const bDist = Math.abs(b.startMs - nowMs)
-    return aDist - bDist || a.startMs - b.startMs
-  })
-  return candidates[0] ?? null
+  const withOthers = counting.filter(otherCheck)
+  const pool = withOthers.length ? withOthers : counting
+  return pool.length === 1 ? pool[0]! : null
 }
 
-export function extractMeetingAttendees(input: {
+interface ExtractAttendeesInput {
   events: readonly CalendarEventWithAttendees[]
   nowMs: number
   operatorEmail?: string | null
   operatorNames?: readonly (string | null | undefined)[]
   brainPeople?: readonly string[]
-}): ActiveMeetingAttendeesSnapshot {
+}
+
+export function extractMeetingAttendees(input: ExtractAttendeesInput): ActiveMeetingAttendeesSnapshot {
+  return chooseMeeting(input).snapshot
+}
+
+/** The chosen event and its people come from one choice, so a title and its names never disagree. */
+function chooseMeeting(input: ExtractAttendeesInput): {
+  event: CalendarEventWithAttendees | null
+  snapshot: ActiveMeetingAttendeesSnapshot
+} {
   const brainPeople = input.brainPeople ?? []
   const opEmail = normalizeEmail(input.operatorEmail ?? undefined)
   const normalizedOpNames = (input.operatorNames ?? [])
@@ -295,9 +298,7 @@ export function extractMeetingAttendees(input: {
   }
 
   const active = selectActiveCalendarMeeting(input.events, input.nowMs, (ev) => othersOf(ev).length > 0)
-  if (!active) return { operatorName, attendees: [] }
-
-  return { operatorName, attendees: othersOf(active) }
+  return { event: active, snapshot: { operatorName, attendees: active ? othersOf(active) : [] } }
 }
 
 function mergeScreenPeople(attendees: readonly string[], brainPeople: readonly string[]): string[] {
@@ -322,13 +323,15 @@ export async function refreshActiveMeetingAttendees(
   // must not move the recording to the next meeting.
   const meeting = recordingMeetingStart()
   if (meeting !== null) {
-    noteRecordingInvite(meeting)
     const pinned = recordingInvite(meeting)
     if (pinned) {
       setActiveMeetingContext(pinned)
       return getActiveMeetingContext()
     }
+    // What was live before this recording is not evidence about it.
+    clearActiveMeetingState()
   }
+  const epoch = recordingInviteEpoch()
   const nowMs = meeting ?? now()
   const useDefaultCache = !deps.fetchCalendarEvents && !deps.readAuth && !deps.readProfileName && !deps.readBrainNames
   if (useDefaultCache && meeting === null && !deps.force && lastFetchedAt > 0 && nowMs - lastFetchedAt < CACHE_TTL_MS) {
@@ -373,15 +376,16 @@ export async function refreshActiveMeetingAttendees(
     readBrainNames().catch(() => [])
   ])
 
-  const extracted = extractMeetingAttendees({
+  const { event, snapshot: extracted } = chooseMeeting({
     events: events ?? [],
     nowMs,
     operatorEmail: auth.email,
     operatorNames: [profileName, auth.name],
     brainPeople
   })
-  const activeEvent = selectActiveCalendarMeeting(events ?? [], nowMs)
-  if (meeting !== null && events) pinRecordingInvite(meeting, { ...extracted, subject: activeEvent?.subject ?? null })
+  // A sign-out or erasure while the calendar answered: nothing from that answer is kept.
+  if (recordingInviteEpoch() !== epoch) return getActiveMeetingContext()
+  if (meeting !== null && events) pinRecordingInvite(meeting, { ...extracted, subject: event?.subject ?? null })
   // A recording that started or ended while this read was out owns the live context now.
   if (recordingMeetingStart() !== meeting) return getActiveMeetingContext()
   setActiveMeetingContext(extracted)

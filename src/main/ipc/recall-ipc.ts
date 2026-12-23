@@ -57,6 +57,7 @@ import {
 import { pruneDeletedMeetingFromGraph, purgeGraphArtifacts, scheduleRebuild } from '../graphify'
 import type { ExportService } from '../features/export/export-service'
 import { eraseDeleteAllResidue } from '../features/data-rights/erasers'
+import { forgetMeetingPeople } from '../features/speaker-attribution/active-meeting-state'
 import { brainDir } from '../brain/brain-root'
 import { memoryAccess, onMemoryPartitionChange } from '../memory-partition/memory-access'
 
@@ -440,6 +441,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
         return { ok: false, error: 'cancelled' }
       }
       const wipeEverything = async (): Promise<RecallDeleteAllResult> => {
+        forgetMeetingPeople()
         const result = await deleteAllMeetings()
         purgeGraphArtifacts() // legacy userData/graph artifacts + the runner's graphify-out/ manifest
         const settings = getSettings()

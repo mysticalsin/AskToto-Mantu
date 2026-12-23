@@ -7,7 +7,7 @@
  * needsConsent so the UI can offer a one-click connect (re-runs sign-in) instead of erroring.
  */
 import { getGraphToken, getGraphTokenOutcome } from './auth'
-import { auditLog } from './logger'
+import { auditLog, mainLog } from './logger'
 import type { CalendarEvent, CalendarTodayResult } from '@shared/ipc'
 import { safeHref } from '@shared/safe-url'
 
@@ -125,11 +125,15 @@ export async function calendarToday(tz: string): Promise<CalendarTodayResult> {
 
 /** Main-only variant for the meeting alert scheduler: includes attendeeList and privacy flag without exposing them to AgendaView IPC. */
 export async function calendarTodayForAlert(tz: string): Promise<CalendarTodayResult> {
-  const token = await getGraphToken(['Calendars.Read'])
-  if (!token) return { ok: false, needsConsent: true }
+  // A refused account drops the cached day; a token that could not be fetched (offline) must not look like that.
+  const outcome = await getGraphTokenOutcome(['Calendars.Read'])
+  if (!outcome.ok) {
+    if (outcome.reason === 'transient') return { ok: false, error: 'Calendar unavailable \u2014 try again.' }
+    return { ok: false, needsConsent: true }
+  }
   // Reminders and auto record must never act on a cancelled or declined meeting.
   const { healthSignal: _healthSignal, ...result } = await fetchCalendarToday(
-    token,
+    outcome.token,
     tz,
     toAlertEvent,
     COACH_EVENT_SELECT
@@ -434,6 +438,7 @@ async function fetchCalendarToday(
       // The token goes to Graph only, whatever the page says.
       url = typeof next === 'string' && next.startsWith(`${GRAPH}/`) ? next : null
     }
+    if (url) mainLog.warn(`[calendar] day cut after ${MAX_DAY_PAGES} pages: later meetings are not seen`)
     // Only the read that asked for the two flags can act on them.
     const events = (select === EVENT_SELECT ? rows : rows.filter((ev) => !isOffCalendar(ev))).map(mapper)
     auditLog('calendar.read', { count: events.length }) // metadata only — never the event bodies

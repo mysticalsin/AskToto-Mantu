@@ -13,11 +13,17 @@ export interface RecordingInvite {
 
 const INVITE_CAP = 50
 const invites = new Map<number, RecordingInvite>()
-let latestRecording: number | null = null
+let epoch = 0
 
-/** Names the recording now running. */
-export function noteRecordingInvite(startedAt: number): void {
-  latestRecording = startedAt
+/** Moves each time everything is forgotten, so a calendar answer asked for before then is not kept. */
+export function recordingInviteEpoch(): number {
+  return epoch
+}
+
+/** Sign-out, account change and "Delete all": nobody's names stay in memory. */
+export function clearRecordingInvites(): void {
+  epoch += 1
+  invites.clear()
 }
 
 /** The first choice wins: a meeting that overruns keeps its own title and invitees. */
@@ -37,9 +43,4 @@ export function pinRecordingInvite(startedAt: number, invite: RecordingInvite): 
 
 export function recordingInvite(startedAt: number): RecordingInvite | null {
   return invites.get(startedAt) ?? null
-}
-
-/** The latest recording's invite; undefined when nothing was recorded yet, null when it matched no meeting. */
-export function latestRecordingInvite(): RecordingInvite | null | undefined {
-  return latestRecording === null ? undefined : recordingInvite(latestRecording)
 }

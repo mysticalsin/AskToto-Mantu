@@ -258,7 +258,7 @@ import {
   type SpeakerLabel
 } from './speaker-id'
 import { createLiveSpeakerSpool, type SpooledChunkMeta } from './live-speaker-spool'
-import { latestRecordingContext as getActiveMeetingContext } from './features/speaker-attribution/active-meeting-state'
+import { recordingContext } from './features/speaker-attribution/active-meeting-state'
 import { releaseSpeakerEmbedding, killSpeakerEmbeddingHostForQuit } from './speaker-embedding-client'
 import {
   clampAxis,
@@ -416,10 +416,10 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
   const spooledRemote = typeof liveThemSpool !== 'undefined' ? liveThemSpool.takeForDiarization(receipt.key) : null
   // Instant (< 1 ms) local multi-signal name resolution (self-intros + direct-address handoffs +
   // calendar attendees + N-1 elimination) runs immediately on Zoom/Meet/Teams before Teams VTT arrives.
-  void applyLocalSpeakerNameResolution(savedFile)
+  void applyLocalSpeakerNameResolution(startedAt, savedFile)
     .then(() => {
       if (spooledRemote && speakerIdProcessingEnabled()) {
-        return refineLiveSavedSpeakersWithPyAnnote(savedFile, spooledRemote)
+        return refineLiveSavedSpeakersWithPyAnnote(startedAt, savedFile, spooledRemote)
       }
       return 0
     })
@@ -433,13 +433,13 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
     })
 }
 
-const speakerPostStopDeps = () => ({
+const speakerPostStopDeps = (startedAt: number) => ({
   speakerIdProcessingEnabled,
   getSettings,
   safeMeetingBasename,
   getSpeakerId,
   recallRead,
-  getActiveMeetingContext,
+  getActiveMeetingContext: () => recordingContext(startedAt),
   requireAuth,
   authStatus,
   updateMeetingTranscript,
@@ -450,14 +450,15 @@ const speakerPostStopDeps = () => ({
 })
 
 function refineLiveSavedSpeakersWithPyAnnote(
+  startedAt: number,
   file: string,
   spooled: { pcm: Float32Array; timeline: SpooledChunkMeta[] }
 ): Promise<number> {
-  return refineLiveSavedSpeakersWithPyAnnoteWithDeps(speakerPostStopDeps(), file, spooled)
+  return refineLiveSavedSpeakersWithPyAnnoteWithDeps(speakerPostStopDeps(startedAt), file, spooled)
 }
 
-function applyLocalSpeakerNameResolution(file: string): Promise<number> {
-  return applyLocalSpeakerNameResolutionWithDeps(speakerPostStopDeps(), file)
+function applyLocalSpeakerNameResolution(startedAt: number, file: string): Promise<number> {
+  return applyLocalSpeakerNameResolutionWithDeps(speakerPostStopDeps(startedAt), file)
 }
 
 function closeLiveSpeakerReceipt(startedAt: number): void {
