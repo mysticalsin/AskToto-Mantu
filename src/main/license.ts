@@ -22,7 +22,7 @@
  */
 import { app } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { closeSync, linkSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, linkSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -57,6 +57,22 @@ function readMachineId(path: string): string | null {
 }
 
 const STALE_REPAIR_LOCK_MS = 5_000
+/** The recovery gate is held for a few file calls; one this old was left by a process that stopped inside it. */
+const ABANDONED_GATE_MS = 60_000
+
+function openRecoveryGate(path: string): number | null {
+  try {
+    return openSync(path, 'wx', 0o600)
+  } catch {
+    try {
+      if (Date.now() - statSync(path).mtimeMs < ABANDONED_GATE_MS) return null
+      rmSync(path)
+      return openSync(path, 'wx', 0o600)
+    } catch {
+      return null
+    }
+  }
+}
 
 function ownerIsGone(pid: number): boolean {
   try {
@@ -72,12 +88,8 @@ function reclaimStaleRepairLock(lockPath: string): boolean {
   // A separate exclusive recovery gate prevents two survivors from removing the same stale owner and
   // then accidentally removing one another's new lock. An unidentifiable/active owner stays locked.
   const recoveryPath = `${lockPath}.recover`
-  let recovery: number
-  try {
-    recovery = openSync(recoveryPath, 'wx', 0o600)
-  } catch {
-    return false
-  }
+  const recovery = openRecoveryGate(recoveryPath)
+  if (recovery === null) return false
   try {
     const raw = readFileSync(lockPath, 'utf8')
     const owner: unknown = JSON.parse(raw)

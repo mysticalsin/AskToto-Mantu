@@ -44,11 +44,15 @@ export function ForgetPerson({
       return
     }
     const items = r.found ? r.counts.items + r.counts.entities : 0
+    const unread = r.found ? (r.counts.unverifiable ?? 0) : 0
+    const left = unread
+      ? ` ${unread} saved ${unread === 1 ? 'copy' : 'copies'} could not be read and may still mention them.`
+      : ''
     setSummary(
       !r.found
         ? 'Nothing to forget: this person is already gone.'
         : r.complete
-          ? `Forgotten. ${items} ${items === 1 ? 'item' : 'items'} removed from the brain.`
+          ? `Forgotten. ${items} ${items === 1 ? 'item' : 'items'} removed from the brain.${left}`
           : 'Part of the erasure could not finish. Nothing else was lost; try again.'
     )
     const partial = r.found && !r.complete

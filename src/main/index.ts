@@ -8481,7 +8481,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           /* best-effort — never block startup */
         }
       }
-      void pruneCrashLogs(app.getPath('userData')) // stale crash logs: keep the newest 5 (best-effort)
+      bootWork.run('pruneCrashLogs', () => pruneCrashLogs(app.getPath('userData'))) // keeps the newest 5
       // MQA-175: the JS-level handlers below cannot see every death. A native C++ exception — Chromium's
       // OSCrypt raising std::out_of_range on a sync-mangled encrypted file, the shape that killed six
       // consecutive launches of the shipped 1.5.4 Windows build — unwinds past V8 entirely, so nothing in
@@ -8639,7 +8639,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       }
       // In runStep: refreshAndPersistDust does synchronous work first, and a throw here must never abort the
       // tray, shortcuts and window creation below.
-      runStep('refreshDustSession', () => refreshAndPersistDust('startup'))
+      bootWork.run('refreshDust', () => runStep('refreshDustSession', () => refreshAndPersistDust('startup')))
       // Keep the session warm for the app's whole lifetime: re-mint whenever the token passes 45 min of
       // its ~1h life, so it never expires mid-meeting and the user never sees a Dust reconnect. The
       // OAuth refresh is single-flighted, so this is safe alongside the on-401 path.
@@ -8686,7 +8686,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       bootWork.run('ensureMeetingsFolder', () =>
         runStep('ensureMeetingsFolder', () => ensureMeetingsFolder(getSettings()))
       )
-      runStep('initializeImportJobs', initializeImportJobs)
+      bootWork.run('importJobs', () => runStep('initializeImportJobs', initializeImportJobs))
       const importRecoverRetry: { current: ReturnType<typeof setTimeout> | null } = { current: null }
       const recoverImports = (): Promise<unknown> | undefined =>
         scheduleImportRecovery({

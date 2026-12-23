@@ -7,6 +7,7 @@ import {
   formatNumber,
   type ChangeRow
 } from './publish-provenance'
+import { yamlSafeTitle } from '../features/meetings/transcript-document-format'
 import { getMeetingSpeechReadLimitBytes, publicMeetingTextAsync } from '../features/meetings/meeting-speech'
 import { app } from 'electron'
 import { isSalesReadable } from '@shared/call-type-visibility'
@@ -120,9 +121,7 @@ function appVersion(): string {
 
 // ── YAML-safe scalars (mirrors transcripts.ts's yamlSafeTitle convention) ────────────────────────────
 
-function yamlStr(s: string): string {
-  return `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r?\n/g, ' ')}"`
-}
+const yamlStr = (s: string): string => `"${yamlSafeTitle(s)}"`
 function yamlList(items: string[]): string {
   return `[${items.map(yamlStr).join(', ')}]`
 }

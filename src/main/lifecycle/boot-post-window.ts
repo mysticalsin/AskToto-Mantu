@@ -60,15 +60,18 @@ export function startPostWindowBootServices(deps: {
     initAutoUpdate
   } = deps
 
-  startOperatorEnrollment({
-    restartRuntime: () => {
-      startOperatorRuntime(() => getSettings(), operatorRuntimeHooks())
-      startOperatorOverlayPoll(() => getSettings())
-    },
-    notifyChanged: notifySettingsChanged
+  // MF-100: nothing here is needed before the first paint, so it waits for the boot window to show.
+  bootWork.run('startOperator', () => {
+    startOperatorEnrollment({
+      restartRuntime: () => {
+        startOperatorRuntime(() => getSettings(), operatorRuntimeHooks())
+        startOperatorOverlayPoll(() => getSettings())
+      },
+      notifyChanged: notifySettingsChanged
+    })
+    startOperatorRuntime(() => getSettings(), operatorRuntimeHooks())
+    startOperatorOverlayPoll(() => getSettings())
   })
-  startOperatorRuntime(() => getSettings(), operatorRuntimeHooks())
-  startOperatorOverlayPoll(() => getSettings())
 
   runStep('registerScreenListeners', registerScreenListeners)
   runStep('registerDisplayMetricsInvalidation', registerDisplayMetricsInvalidation)
@@ -80,7 +83,7 @@ export function startPostWindowBootServices(deps: {
     )
   }
   runStep('resumeScreenRepair', resumeScreenRepairOnBoot)
-  runStep('startMeetingNotifier', startMeetingNotifier)
+  bootWork.run('startMeetingNotifier', () => runStep('startMeetingNotifier', startMeetingNotifier))
   runStep('reconcileAfterUpdate', reconcileAfterUpdate)
-  runStep('initAutoUpdate', initAutoUpdate)
+  bootWork.run('initAutoUpdate', () => runStep('initAutoUpdate', initAutoUpdate))
 }
