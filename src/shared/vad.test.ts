@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { makeVad, isSpeechLikeWindow, vadWindowsFromPcm } from './vad'
+import { makeVad, isSpeechLikeWindow, hasVoice, vadWindowsFromPcm } from './vad'
 
 const SR = 16000
 const FRAME = 128 // one AudioWorklet quantum
@@ -311,10 +311,12 @@ describe('isSpeechLikeWindow — steady-background gate (them-channel boost fall
 
   it('is scale-invariant: the 3.0× channel gain cannot change the verdict', () => {
     const bed = envelope([BED])
-    const speech = envelope([0, 0, 0, 0].flatMap(() => [
-      { rms: 0.08, sec: 0.4 },
-      { rms: 0.001, sec: 0.2 }
-    ]))
+    const speech = envelope(
+      [0, 0, 0, 0].flatMap(() => [
+        { rms: 0.08, sec: 0.4 },
+        { rms: 0.001, sec: 0.2 }
+      ])
+    )
     const boost = (b: Float32Array): Float32Array => b.map((v) => v * 3)
     expect(isSpeechLikeWindow(boost(bed), bed.length)).toBe(false)
     expect(isSpeechLikeWindow(boost(speech), speech.length)).toBe(true)
@@ -468,8 +470,14 @@ describe('MQA-309 batch caps preserve speech at observed pauses', () => {
 
   it('prefers the latest qualifying pause, not an earlier one or a near-cap 40ms dip', () => {
     const pcm = concat(
-      continuousSpeech(12.1), silence(0.2), continuousSpeech(1), silence(0.2),
-      continuousSpeech(1.2), silence(0.04), continuousSpeech(2), silence(1)
+      continuousSpeech(12.1),
+      silence(0.2),
+      continuousSpeech(1),
+      silence(0.2),
+      continuousSpeech(1.2),
+      silence(0.04),
+      continuousSpeech(2),
+      silence(1)
     )
     const windows = vadWindowsFromPcm(pcm, SR)
     expect(windows[0].end / SR).toBeGreaterThanOrEqual(13.3)
@@ -526,5 +534,39 @@ describe('MQA-309 batch caps preserve speech at observed pauses', () => {
       { start: 0, end: 21600 },
       { start: 29600, end: 66400 }
     ])
+  })
+})
+
+// --- a voice, not a bump --------------------------------------------------------------------------------
+
+/** Dull knocks on a quiet microphone: 0.35 s of low-passed noise dying away, every 2.3 s. No pitch anywhere. */
+function knocks(sec: number): Float32Array {
+  let seed = 7
+  const next = (): number => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1
+  let low = 0
+  const pcm = new Float32Array(Math.round(sec * SR))
+  for (let i = 0; i < pcm.length; i++) {
+    const at = (i / SR) % 2.3
+    low += (next() - low) * 0.05
+    pcm[i] = at < 0.35 ? low * 1.2 * Math.exp(-at * 9) : next() * 0.0004
+  }
+  return pcm
+}
+
+describe('a window needs a voice before it is transcribed', () => {
+  it('finds no voice in knocks, and no window in an imported file that holds only knocks', () => {
+    const pcm = knocks(12)
+    expect(hasVoice(pcm, pcm.length)).toBe(false)
+    expect(vadWindowsFromPcm(pcm, SR)).toEqual([])
+  })
+
+  it('finds the voice in a short word among knocks', () => {
+    const pcm = concat(knocks(2.3), sineBurst(0.2, 0.1), silence(1))
+    expect(hasVoice(pcm, pcm.length)).toBe(true)
+  })
+
+  it('does not judge a flat signal or a window too short to hold a pitch', () => {
+    expect(hasVoice(new Float32Array(SR).fill(0.2), SR)).toBe(true)
+    expect(hasVoice(knocks(0.05), Math.round(0.05 * SR))).toBe(true)
   })
 })
