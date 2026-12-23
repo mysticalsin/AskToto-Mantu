@@ -3,6 +3,7 @@
  * every line holding its quote carries their name, and the user is never filed as one of their own contacts.
  */
 import type { Settings } from '@shared/ipc'
+import { ownedByUser } from '@shared/brain-retention-filter'
 import { isAnonymousSpeakerName } from '@shared/speaker-screen-names'
 import type { PersonEntity } from '@shared/brain'
 import { readPerson } from './store'
@@ -39,6 +40,22 @@ export function isUser(name: string, userName: string, lines: readonly SpeakerLi
   const namesake = (label: string): boolean => label === who || (oneWord(who) && label !== user && first(label) === who)
   if (lines.some((l) => namesake(fold(l.name)))) return false
   return who === user || (oneWord(who) && who === first(user))
+}
+
+/**
+ * Each promise under one owner word: the user's as 'you'. In a teammate's meeting (`team` is their folder label)
+ * 'you' is that teammate, never the user.
+ */
+export function ownPromiseOwners<T extends { by: string }>(
+  list: readonly T[],
+  userName: string,
+  lines: readonly SpeakerLine[],
+  team: string
+): T[] {
+  return list.map((c) => {
+    const by = ownedByUser(c.by) ? team || 'you' : c.by
+    return { ...c, by: isUser(by, userName, lines) ? 'you' : by }
+  })
 }
 
 /** A stored entry that is the user's own: earlier versions filed the user as a contact. Hidden, never deleted. */

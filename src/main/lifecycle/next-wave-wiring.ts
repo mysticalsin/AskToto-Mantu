@@ -41,7 +41,12 @@ import {
 } from '../features/meetings/smart-auto-stop-controller'
 import { openWindowTitles } from '../open-window-titles'
 import { noteCallWindowTitles } from '../recording-invite'
-import { buildDailyDigest, type DigestDictationItem, type DigestMeetingItem } from '../features/memos/daily-digest'
+import {
+  buildDailyDigest,
+  localDay,
+  type DigestDictationItem,
+  type DigestMeetingItem
+} from '../features/memos/daily-digest'
 import { createVoiceMemoStore } from '../features/memos/voice-memo-store'
 import { PhoneCompanionLanServer } from '../features/phone-companion/lan-server'
 import {
@@ -236,7 +241,7 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
   const unsubscribeSpeech = subscribeMeetingSpeechActivity((atMs) => smartAutoStop.noteSpeechActivity(atMs))
 
   const buildDigestForDate = async (date?: string) => {
-    const iso = date || new Date().toISOString().slice(0, 10)
+    const iso = date || localDay(new Date())
     const [meetings, memos, dictations] = await Promise.all([
       deps.listSavedMeetings().catch(() => []),
       voiceMemos.list().catch(() => []),

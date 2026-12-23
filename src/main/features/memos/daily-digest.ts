@@ -48,12 +48,22 @@ function makePreview(text?: string, maxChars = 180): string | undefined {
   return collapsed.length > maxChars ? `${collapsed.slice(0, maxChars - 3).trim()}...` : collapsed
 }
 
+/** YYYY-MM-DD of this computer's own day. */
+export function localDay(at: Date): string {
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`
+}
+
+/** A 'Z' timestamp names an instant, so its day and clock are local ones. One without it already is local. */
+const isUtc = (timestamp: string): boolean => /T.*Z$/i.test(timestamp)
+
 function extractDateKey(timestamp: string): string | null {
+  if (isUtc(timestamp) && !Number.isNaN(Date.parse(timestamp))) return localDay(new Date(timestamp))
   const isoPrefix = timestamp.match(/^(\d{4}-\d{2}-\d{2})/)
   if (isoPrefix) return isoPrefix[1]
   const parsed = Date.parse(timestamp)
   if (Number.isNaN(parsed)) return null
-  return new Date(parsed).toISOString().slice(0, 10)
+  return localDay(new Date(parsed))
 }
 
 function extractTimeSlot(timestamp: string): {
@@ -69,13 +79,13 @@ function extractTimeSlot(timestamp: string): {
   const hhmm = timestamp.match(/T(\d{2}):(\d{2})/)
   let hours: number
   let minutes: number
-  if (hhmm) {
+  if (hhmm && !isUtc(timestamp)) {
     hours = Number.parseInt(hhmm[1], 10)
     minutes = Number.parseInt(hhmm[2], 10)
   } else {
     const d = new Date(parsed)
-    hours = d.getUTCHours()
-    minutes = d.getUTCMinutes()
+    hours = d.getHours()
+    minutes = d.getMinutes()
   }
 
   const slotMinute = Math.floor(minutes / 15) * 15

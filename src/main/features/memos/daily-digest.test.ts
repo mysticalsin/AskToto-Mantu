@@ -9,14 +9,14 @@ describe('daily-digest', () => {
         {
           id: 'mtg-1',
           title: 'Q4 SteerCo',
-          timestamp: '2026-12-08T09:05:00Z',
+          timestamp: '2026-12-08T09:05:00',
           text: 'Reviewed budget and approved milestone one for January.',
           durationSec: 1800
         },
         {
           id: 'mtg-prev-day',
           title: 'Yesterday Call',
-          timestamp: '2026-12-07T15:00:00Z',
+          timestamp: '2026-12-07T15:00:00',
           text: 'Should not appear in today digest.'
         }
       ],
@@ -24,7 +24,7 @@ describe('daily-digest', () => {
         {
           id: 'memo-1',
           title: 'Quick reminder',
-          createdAt: '2026-12-08T09:12:00Z',
+          createdAt: '2026-12-08T09:12:00',
           durationSec: 15,
           transcript: 'Send updated slides to Claire after lunch.',
           source: 'desktop',
@@ -35,7 +35,7 @@ describe('daily-digest', () => {
         {
           id: 'dict-1',
           title: 'Email draft',
-          timestamp: '2026-12-08T11:34:00Z',
+          timestamp: '2026-12-08T11:34:00',
           text: 'Thanks for the productive session today.'
         }
       ]

@@ -31,7 +31,7 @@ import {
   cloneEntity,
   listEntities
 } from './store'
-import { isUser, namesPerson, speakerLines, spokenBy } from './who-said'
+import { ownPromiseOwners, isUser, namesPerson, speakerLines, spokenBy } from './who-said'
 import { readCorrectionsJournal, resolveEntitySlug } from './corrections'
 import { resolveAccountSlug, sameCompany } from './company-name'
 import { groundedQuote, verifyBandEvidence, verifyDealAmount, verifyDealCloseDate } from './extraction-normalization'
@@ -301,13 +301,16 @@ export async function mergeExtraction(
   const routedCommitments = new Set<string>()
 
   // Who spoke is read from the transcript's labels. The user is not one of their own contacts.
-  const lines = speakerLines(preparedText ?? '')
   const userName = s.profile?.name ?? ''
+  // In a teammate's file the user can only be on the other side: their own name there is no namesake.
+  const team = x.source_team
+  const ownName = userName.trim().toLowerCase()
+  const lines = speakerLines(preparedText ?? '').filter((l) => !team || l.name.toLowerCase() !== ownName)
   x = {
     ...x,
     people: x.people.filter((p) => !isUser(p.name, userName, lines)),
     // A promise under the user's own name is theirs: never "Alex still owes you" to Alex.
-    commitments: x.commitments.map((c) => (isUser(c.by, userName, lines) ? { ...c, by: 'you' } : c))
+    commitments: ownPromiseOwners(x.commitments, userName, lines, team)
   }
   const everyone = x.people.map((p) => p.name)
   const quoted = x.signals.map((sig) => ({ sig, by: spokenBy(sig.quote, lines) })).filter((q) => q.by)
@@ -354,7 +357,7 @@ export async function mergeExtraction(
     }
     pushUnique(person.meetings, ref, (m) => m.file)
     // A namesake of the user spoke on the other side: this entry is a real contact.
-    if (userName && isUser(p.name, userName)) person.namesake = true
+    if (!team && userName && isUser(p.name, userName)) person.namesake = true
     for (const { sig, by } of quoted) {
       if (!namesPerson(by, p.name, everyone) && resolveEntitySlug(aliasMap, 'person', by) !== pslug) continue
       const row = person.stance_trail.find((t) => t.meeting === ref.file && t.statement === sig.statement)

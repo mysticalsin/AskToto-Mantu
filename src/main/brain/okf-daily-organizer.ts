@@ -9,6 +9,7 @@
  *   for deal amounts, filters rejected commitments and retention-skipped meetings, and redacts secrets.
  * - Supports on-demand Force Run from the Mantu Intelligence dashboard button.
  */
+import { shownClaim } from './shown-claim'
 import { readFileSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -229,8 +230,8 @@ export function buildOkfPayloadFromBrain(brain: BrainRead, nowMs = Date.now()): 
     const ag = agendaPeople[key]
     peopleByKey.set(key, {
       name,
-      role: cleanText(p.role),
-      organization: p.account ? (orgById.get(p.account) ?? cleanText(p.account)) : '',
+      role: cleanText(shownClaim(p.role, p.role_provenance)),
+      organization: cleanText(shownClaim(p.account ? (orgById.get(p.account) ?? p.account) : '', p.org_provenance)),
       ...(ag?.emails[0] ? { email: cleanText(ag.emails[0]) } : {}),
       ...(ag?.lastMetDate ? { lastMet: ag.lastMetDate } : {}),
       ...(ag?.meetingCount ? { meetingCount: ag.meetingCount } : {}),
@@ -527,7 +528,7 @@ async function runJsFallback(
           p.email ? `- **Email:** ${p.email}` : '',
           p.organization ? `- **Organization:** ${p.organization}` : '',
           p.lastMet
-            ? `- **Last met:** ${p.lastMet}${p.meetingCount && p.meetingCount > 1 ? ` (${p.meetingCount} meetings)` : ''}`
+            ? `- **Last invited:** ${p.lastMet}${p.meetingCount && p.meetingCount > 1 ? ` (${p.meetingCount} calendar invites)` : ''}`
             : ''
         ].filter(Boolean)
         return {
