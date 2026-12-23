@@ -64,8 +64,14 @@ async function installed(tier: SpeechModelTier, id: SpeechModelId): Promise<bool
   return true
 }
 
+interface SpeechModelJob {
+  stop: AbortController
+  progress: number
+  done?: Promise<unknown>
+}
+
 export function createSpeechModelLibrary(deps: SpeechModelLibraryDeps) {
-  const running = new Map<SpeechModelId, { stop: AbortController; progress: number; done?: Promise<unknown> }>()
+  const running = new Map<SpeechModelId, SpeechModelJob>()
   const failed = new Map<SpeechModelId, string>()
 
   const rowOf = (id: SpeechModelId): SpeechModelRow | undefined => SPEECH_MODELS.find((row) => row.id === id)
@@ -144,7 +150,7 @@ export function createSpeechModelLibrary(deps: SpeechModelLibraryDeps) {
     if (typeof free === 'number' && free < row.downloadBytes + DISK_HEADROOM_BYTES) {
       return void failed.set(row.id, 'Not enough free disk space')
     }
-    const job = { stop: new AbortController(), progress: 0 }
+    const job: SpeechModelJob = { stop: new AbortController(), progress: 0 }
     running.set(row.id, job)
     // Asking for a model ends an earlier "removed by me" for its engine.
     job.done = rm(join(tier.root, '.user-removed'), { force: true })
