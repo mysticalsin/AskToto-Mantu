@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('electron', () => ({ app: { getPath: () => '/tmp' }, shell: { openPath: vi.fn() } }))
+vi.mock('./auth', () => ({ getGraphToken: vi.fn(), getGraphTokenOutcome: vi.fn() }))
+vi.mock('./logger', () => ({ auditLog: vi.fn() }))
 
 import { orgOfAddress } from './calendar'
 import { isConsumerMailDomain } from '@shared/consumer-mail'
