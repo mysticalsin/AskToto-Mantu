@@ -124,6 +124,10 @@ describe('a question asked again right away', () => {
     expect(ask(same)).not.toBeNull()
   })
 
+  it('stays a follow-up after an answer whose question is no longer in the history', () => {
+    expect(ask([{ role: 'assistant', content: 'QUIC runs over UDP.' }])).toBeNull()
+  })
+
   it('stays a follow-up once anything else was asked', () => {
     expect(ask([{ role: 'user', content: 'Explain QUIC to me' }, ...same])).toBeNull()
   })

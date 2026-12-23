@@ -1,4 +1,4 @@
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import type { BrainIndex, MeetingRef } from '@shared/brain'
 import { readMeetingFields } from '../features/meetings/meeting-document'
@@ -26,7 +26,7 @@ export async function meetingNotesLines(
     recent.map(async (ref) => {
       const team = ref.file.match(/^team\/([^/]+)\/([^/]+)$/)
       const root = team
-        ? (s.teamTranscriptFolders ?? []).find((folder) => folder.endsWith(team[1]!))
+        ? (s.teamTranscriptFolders ?? []).find((folder) => basename(folder) === team[1])
         : resolveMeetingsFolder(s)
       if (!root) return ''
       const read = await readSourceText(join(root, team ? team[2]! : ref.file))

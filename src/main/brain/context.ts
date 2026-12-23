@@ -26,6 +26,7 @@ import { readConfidentialMeetingsMemo } from './confidential-memo'
 import { areBrainContextSourcesCurrent as validateBrainContextSourcesCurrent } from './inputs'
 import { invalidateMatchKeyDir, resetMatchKeyCacheForTests } from './match-key-cache'
 import { matchEntries, prewarmBrainMatchKeys } from './match-key-build'
+import { isUsersEntry, ownLedger } from './who-said'
 import { SUGGEST_BRAIN_BUDGET_CHARS, brainBodyCap, clipAtLine } from './ask-brain-policy'
 import { meetingNotesLines } from './meeting-notes'
 import type { MatchKeyEntry } from './match-key-cache'
@@ -492,7 +493,9 @@ export async function buildBrainContextWithSources(
   ])
   for (const slug of matchedSlugs(personKeys, hay).slice(0, MAX_PEOPLE)) {
     const mark = markEntity()
-    const p = await readStableRecord('person', slug)
+    const stored = await readStableRecord('person', slug)
+    // An earlier version filed the user as a contact: the promises count, the rest is nobody else's record.
+    const p = stored && isUsersEntry(stored, s) ? ownLedger(stored) : stored
     if (p) {
       lines.push(formatPersonWithCommitments(p))
       addMeetingContributors(p.meetings)

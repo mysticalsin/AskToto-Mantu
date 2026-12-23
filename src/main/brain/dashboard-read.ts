@@ -18,7 +18,7 @@ import {
   loadMeetingExtractionSlugs,
   slugify
 } from './store'
-import { isUsersEntry } from './who-said'
+import { isUsersEntry, ownLedger } from './who-said'
 import { compileBrainOntology, confidentialSetFingerprint, projectCompiledBrainGraph } from './ontology-engine'
 import { resolveMemoryAccess } from '../memory-partition/memory-access'
 import { resolveMeetingsFolder } from '../transcripts'
@@ -247,13 +247,13 @@ async function computeBrainDashboard(
   }
 
   // An entry for the user, and statements nobody is named for, were stored by earlier versions: kept on disk,
-  // never shown.
+  // never shown. The promises in the user's entry stay in the list.
   const users = new Set<string>()
-  const contacts = people.filter((p) => {
-    if (!p || !isUsersEntry(p, s)) return true
+  const contacts = people.map((p) => {
+    if (!p || !isUsersEntry(p, s)) return p
     users.add(p.name)
     addExcludedEntity('person', p)
-    return false
+    return ownLedger(p)
   })
   const visiblePeople = filterVisible('person', contacts).map((p) => ({
     ...p,
