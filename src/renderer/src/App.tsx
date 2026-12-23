@@ -1534,7 +1534,7 @@ export function App(): JSX.Element {
     setDemoDismissed(true)
     if (typeof meetingSaveRetry !== 'undefined') meetingSaveRetry?.leaveMeeting()
     const wasListening = listen.listening
-    const recapSnapshot = ask.cancel()
+    const recapSnapshot = ask.cancel('keep')
     suggest.cancel()
     const owner = meetingStartRef.current
     const ownerKey = String(owner)

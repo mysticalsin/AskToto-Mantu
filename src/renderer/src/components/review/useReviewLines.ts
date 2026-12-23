@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import type { TranscriptLine } from '@shared/ipc'
 import { useCarefulPass } from './useCarefulPass'
+import { recapWritten } from '../../lib/recap-write-coordinator'
 
 /** Names reach a saved meeting after Stop (voices are told apart then, sometimes minutes later). */
 export const NAME_READ_DELAYS_MS = [3_000, 10_000, 30_000, 60_000, 120_000, 300_000, 900_000, 1_800_000]
@@ -19,6 +20,9 @@ export const savedLinesChanged = {
     return () => listeners.delete(listener)
   }
 }
+
+// A summary written to the file carries owners the text on screen may not have yet.
+recapWritten.add(savedLinesChanged.notify)
 
 const namesOf = (lines: readonly TranscriptLine[]): string => JSON.stringify(lines.map((line) => line.name ?? ''))
 
