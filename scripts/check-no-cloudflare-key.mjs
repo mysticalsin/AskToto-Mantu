@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * check-no-cloudflare-key.mjs [output-directory] — refuses a release that carries a leftover Cloudflare key bundle.
+ * check-no-cloudflare-key.mjs [output-directory]: refuses a release that carries a leftover Cloudflare key bundle.
  *
  * The app has no Cloudflare AI provider, so no build may hold a key for it. A checkout or a reused output
  * directory can still hold the bundle an earlier build wrote; it stops the release here instead of shipping.

@@ -65,6 +65,7 @@ describe('the release refuses a leftover Cloudflare key bundle', () => {
       ['dist', scripts.dist],
       ['dist:local', scripts['dist:local']],
       ['dist:win', scripts['dist:win']],
+      ['dist:win:appx', scripts['dist:win:appx']],
       ['dist:qa-identity', scripts['dist:qa-identity']],
       ['release mac', releasePlans.mac.map(formatCommand).join(' && ')],
       ['release win', releasePlans.win.map(formatCommand).join(' && ')],

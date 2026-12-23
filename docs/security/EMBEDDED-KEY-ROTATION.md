@@ -6,8 +6,13 @@ installers built before that change.
 Such an installer carries a **disclosed, scoped, revocable product key**: `npx asar extract` and the shipped
 decryption material recover it. To revoke it:
 
-`cd cloudflare-proxy && npx wrangler@4 secret put METIS_PROXY_KEYS`, keeping every other labeled key and leaving
-out the `embedded-default:` entry. Old installers then stop at the Worker.
+1. Take the other labeled keys from the team's secret store. `secret put` replaces the whole value, and the old
+   value cannot be read back from Cloudflare.
+2. Run `npx wrangler@4 secret put METIS_PROXY_KEYS --name <worker name>` and enter every labeled key except the
+   `embedded-default:` entry. The Worker's project is not in this repository; its name is in the Cloudflare
+   dashboard under Workers.
+
+Old installers then stop at the Worker.
 
 A release stops if a bundle from an older build is still present (`scripts/check-no-cloudflare-key.mjs`).
 See [`docs/CLOUDFLARE.md`](../CLOUDFLARE.md).
