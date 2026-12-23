@@ -54,14 +54,20 @@ describe('stripChips — which chips one extraction yields', () => {
 
   it('skips a null account, blank-named people, and a blank deal name', () => {
     const chips = stripChips(
-      extraction({ account: null, people: [{ name: '  ', role: null, org: null, confidence: 'EXTRACTED' }], deal: { name: '', stage: '' } })
+      extraction({
+        account: null,
+        people: [{ name: '  ', role: null, org: null, confidence: 'EXTRACTED' }],
+        deal: { name: '', stage: '' }
+      })
     )
     expect(chips).toEqual([])
   })
 
   it('a deal chip never borrows the company confidence: it is marked as inferred', () => {
     for (const confidence of ['EXTRACTED', 'AMBIGUOUS'] as const) {
-      const chips = stripChips(extraction({ account: { name: 'Acme Corp', sector: 'banking', confidence }, people: [] }))
+      const chips = stripChips(
+        extraction({ account: { name: 'Acme Corp', sector: 'banking', confidence }, people: [] })
+      )
       expect(chips.find((c) => c.kind === 'deal')?.confidence).toBe('INFERRED')
     }
     expect(stripChips(extraction({ account: null, people: [] }))[0]?.confidence).toBe('INFERRED')
