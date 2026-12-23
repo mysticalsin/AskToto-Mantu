@@ -83,7 +83,13 @@ describe('Intune detection (deploy/intune/Detect.ps1)', () => {
     () => {
       const root = mkdtempSync(join(tmpdir(), 'metis-detect-'))
       try {
-        const env = { ...process.env, LOCALAPPDATA: join(root, 'local'), ProgramFiles: join(root, 'machine') }
+        // Windows ignores case in these names, and Node keeps the first spelling it finds: drop every inherited one.
+        const inherited = Object.entries(process.env).filter(([k]) => !/^(localappdata|programfiles)$/i.test(k))
+        const env = {
+          ...Object.fromEntries(inherited),
+          LOCALAPPDATA: join(root, 'local'),
+          ProgramFiles: join(root, 'machine')
+        }
         const run = () =>
           spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(DIR, 'Detect.ps1')], {
             encoding: 'utf8',
@@ -97,7 +103,7 @@ describe('Intune detection (deploy/intune/Detect.ps1)', () => {
           mkdirSync(dir, { recursive: true })
           copyFileSync(process.execPath, join(dir, 'Metis.exe'))
           const found = run()
-          expect(found.status).toBe(0)
+          expect({ dir, status: found.status, stderr: found.stderr }).toEqual({ dir, status: 0, stderr: '' })
           expect(found.stdout).toContain('installed')
           rmSync(dir, { recursive: true, force: true })
         }
@@ -178,6 +184,9 @@ describe('Intune policy that turns self-update off (README platform script)', ()
   })
 
   it('never adopts a policy file it did not write', () => {
-    expect(script).toMatch(/Test-Path[\s\S]*exit 1/)
+    const body = (name: string): string =>
+      new RegExp(`function ${name}[^\\n]*\\{[\\s\\S]*?\\n\\}`).exec(script)?.[0] ?? ''
+    expect(body('Stop-Policy')).toContain('exit 1')
+    expect(body('Assert-NoOtherPolicy')).toMatch(/-ne \$policy\) \{\s*Stop-Policy/)
   })
 })
