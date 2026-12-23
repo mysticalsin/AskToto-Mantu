@@ -17,7 +17,7 @@ import { DAMAGED_SETTINGS_PREFIX } from '@shared/data-store-settings-rows'
 import { DATA_STORES, type DataStoreEntry, type DataStoreId } from '@shared/data-store-inventory'
 import type { EraserOutcome, StoreEraser } from './erasure-orchestrator'
 import { resetVoiceprintCaches } from '../../speaker-id-cache'
-import { accountStorePresent, eraseAccountStore, isAccountStore, type AccountStoreId } from './account-stores'
+import { accountStorePresent, eraseAccountStore, isAccountStore, type AccountStoreId } from '../../account-stores'
 import { isOpenAccountName, localMark } from '../../memory-partition/item-owner'
 
 export interface ErasureHost {

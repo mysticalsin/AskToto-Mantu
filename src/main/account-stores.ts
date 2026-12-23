@@ -7,11 +7,12 @@ import { createHmac } from 'node:crypto'
 import { readdir, readFile, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { DataStoreId } from '@shared/data-store-inventory'
-import { accountScope } from '../../account-settings'
-import { createReceiptJournal } from '../../infra/storage/transcript-receipt-journal'
-import { isOpenAccountName } from '../../memory-partition/item-owner'
-import { verifiedMemoryScope } from '../../memory-partition/memory-access'
-import { meetingAudioBase, readVerifiedJournalStart } from '../meetings'
+import { accountScope } from './account-settings'
+import { createReceiptJournal } from './infra/storage/transcript-receipt-journal'
+import { isOpenAccountName } from './memory-partition/item-owner'
+import { verifiedMemoryScope } from './memory-partition/memory-access'
+import { readVerifiedJournalStart } from './features/meetings/journal-reader'
+import { meetingAudioBase } from './features/meetings/meeting-audio-root'
 
 export type AccountStoreId = Extract<DataStoreId, 'meeting-audio' | 'meeting-journal' | 'save-receipts'>
 

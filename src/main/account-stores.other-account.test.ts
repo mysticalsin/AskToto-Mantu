@@ -4,10 +4,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { liveMeetingJournalId } from '../meetings'
-import { configureMemoryPartitions } from '../../memory-partition/memory-access'
-import type { MemoryPartitions } from '../../memory-partition/memory-partitions'
-import { createProductionErasers, eraseDeleteAllResidue, type ErasureHost } from './erasers'
+import { liveMeetingJournalId } from './features/meetings/live-meeting-journal'
+import { configureMemoryPartitions } from './memory-partition/memory-access'
+import type { MemoryPartitions } from './memory-partition/memory-partitions'
+import { createProductionErasers, eraseDeleteAllResidue, type ErasureHost } from './features/data-rights/erasers'
 
 vi.mock('electron')
 
