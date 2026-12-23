@@ -3,16 +3,16 @@
  * holds the main thread, a page is rewritten only when its content changed, and a cloud-only file is never read
  * (that would force a download).
  *
- * Ownership has two kinds only. A page is ours when it carries our marker, or when it cannot be read (cloud-only)
- * and the manifest lists it: ours are rewritten, pruned and purged, typed additions included (each page says so).
- * Everything else belongs to the person and is never written, pruned or purged; removing the marker line makes a
- * page theirs. The manifest is otherwise only a hint to skip unchanged pages. Nothing is written through a link
- * or junction.
+ * A file is replaced or deleted only when it was read and carries our marker: ours are rewritten, pruned and
+ * purged, typed additions included (each page says so), and removing the marker line makes a page the person's.
+ * One exception, for removals only: a truly cloud-only page the manifest lists, still at the size we wrote.
+ * The daily clean-up also leaves marked files under names we never generate (renamed and conflict copies).
+ * Nothing is written through a link or junction.
  */
 import { createHash } from 'node:crypto'
 import { appendFile, lstat, mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
-import { classifyAll, storageAt } from '../infra/storage/meetings-storage'
+import { storageAt } from '../infra/storage/meetings-storage'
 
 export const OKF_DIR_NAME = 'Second-Brain'
 export const OKF_STATE_FILE = 'okf-organizer-state.json'
@@ -26,11 +26,15 @@ export const OKF_FOLDERS = [
   'sources'
 ] as const
 export const OKF_MANIFEST_FILE = 'okf-manifest.json'
-const NOTICE = 'Written by Métis. Changes here are replaced. Put your own notes in a page of your own.'
+const notice = (marker: 'managed_by' | 'model'): string =>
+  `Written by Métis. Changes here are replaced. To keep a page, delete its ${marker} line. Put your own notes in a page of your own.`
 /** How long a removal waits for a running organizer before it goes on and reports itself unfinished. */
 const HOLD_LIMIT_MS = 15_000
 /** Files handled between two turns of the event loop. */
 const BATCH = 20
+/** The storage gateway gives one deadline to each cloud check, so a check stays this small. */
+const CHECK_BATCH = 100
+const CHECK_TRIES = 3
 
 interface FileStat {
   size: number
@@ -153,13 +157,23 @@ function isMarked(rel: string, text: string): boolean {
 
 /** The page with the line that says who writes it, under the frontmatter. */
 function withNotice(rel: string, body: string): string {
-  if (!rel.endsWith('.md')) return `# ${NOTICE}\n${body}`
+  if (!rel.endsWith('.md')) return `# ${notice('model')}\n${body}`
   const close = '\n---\n'
   const end = body.indexOf(close, 3)
   if (end === -1) return body
   const head = end + close.length
-  return `${body.slice(0, head)}\n${NOTICE}\n${body.slice(head)}`
+  return `${body.slice(0, head)}\n${notice('managed_by')}\n${body.slice(head)}`
 }
+
+/** A name the organizer, this one or an earlier version, can have given a file. */
+function canBeGenerated(rel: string): boolean {
+  if (rel === 'ontology.yaml' || rel === 'index.md') return true
+  const [folder, name, ...rest] = rel.split('/')
+  return rest.length === 0 && (OKF_FOLDERS as readonly string[]).includes(folder) && /^[a-z0-9-]+\.md$/.test(name ?? '')
+}
+
+/** 'unchecked': the cloud check gave no answer. */
+type Presence = 'local' | 'dataless' | 'unchecked'
 
 const missingAsNull = (error: unknown): null => {
   if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
@@ -197,10 +211,26 @@ export async function openMirror(
   const statIfAny = (path: string): Promise<FileStat | null> => io.lstat(path).catch(missingAsNull)
   const unchanged = (stamp: Stamp | undefined, st: FileStat): boolean =>
     !!stamp && stamp.size === st.size && stamp.mtimeMs === st.mtimeMs
-  const onDevice = async (rels: string[]): Promise<Set<string>> => {
-    if (rels.length === 0) return new Set()
-    const classes = await classifyAll(storageAt(root), rels)
-    return new Set(rels.filter((rel) => classes.get(rel)?.status === 'ok'))
+  /** Asks again for every file without an answer. A batch with no answer at all ends the check: the rest stay
+   *  unchecked, so a broken or hung probe cannot hold a removal for every batch in turn. */
+  const presenceOf = async (rels: readonly string[]): Promise<Map<string, Presence>> => {
+    const out = new Map<string, Presence>()
+    for (let start = 0; start < rels.length; start += CHECK_BATCH) {
+      await pause()
+      const batch = rels.slice(start, start + CHECK_BATCH)
+      let open = batch
+      for (let tries = 0; tries < CHECK_TRIES && open.length > 0; tries++) {
+        const classes = await storageAt(root).classify(open)
+        open = open.filter((rel) => {
+          const status = classes.get(rel)?.status
+          if (status !== 'ok' && status !== 'dataless') return true
+          out.set(rel, status === 'ok' ? 'local' : 'dataless')
+          return false
+        })
+      }
+      if (open.length === batch.length) break
+    }
+    return out
   }
   const namesIn = async (folder: string): Promise<string[]> => {
     let names = listings.get(folder)
@@ -230,13 +260,12 @@ export async function openMirror(
   const safeFor = async (rel: string): Promise<boolean> =>
     (await safeDir(root)) && (await safeDir(dirname(join(root, rel))))
 
-  /** Ours by the two-kind rule. `local`: the file is on this device and may be read. */
-  async function isOurs(rel: string, st: FileStat, local: boolean): Promise<boolean> {
-    const listed = !!manifest[rel]
-    if (!local) return listed
-    if (unchanged(manifest[rel], st)) return true
+  /** What the file itself says. 'unread': it is not on this device, was not checked, or cannot be opened. */
+  async function readOwner(rel: string, presence: Presence): Promise<'ours' | 'theirs' | 'unread'> {
+    if (presence !== 'local') return 'unread'
     const text = await io.readFile(join(root, rel), 'utf8').catch(() => null)
-    return text === null ? listed : isMarked(rel, text)
+    if (text === null) return 'unread'
+    return isMarked(rel, text) ? 'ours' : 'theirs'
   }
   const forget = (rel: string): void => {
     if (!manifest[rel]) return
@@ -276,13 +305,17 @@ export async function openMirror(
         out.skipped += 1
       }
     })
-    const local = await onDevice(pending.filter((p) => p.st).map((p) => p.rel))
+    const checked = await presenceOf(pending.filter((p) => p.st).map((p) => p.rel))
     await eachInBatches(pending, async ({ rel, body, hash, st }) => {
       const target = join(root, rel)
       try {
-        if (st && !(await isOurs(rel, st, local.has(rel)))) {
-          forget(rel)
-          out.kept += 1
+        const presence = checked.get(rel) ?? 'unchecked'
+        const owner = st ? await readOwner(rel, presence) : 'ours'
+        if (owner !== 'ours') {
+          if (owner === 'theirs') forget(rel)
+          // Our own page that could not be read this time is tried again; a cloud-only one is left as it is.
+          if (owner === 'unread' && manifest[rel] && presence !== 'dataless') out.skipped += 1
+          else out.kept += 1
           return
         }
         await replace(target, body)
@@ -309,9 +342,11 @@ export async function openMirror(
     }
   }
 
-  /** Deletes our pages among `rels`. `theirs` were left to the person; `failed` are ours and still there. */
+  /** Deletes our pages among `rels`. `theirs` were left to the person; `failed` may be ours and are still there.
+   *  `retraction`: a meeting is being removed, so a page that may hold it and cannot be read counts as failed. */
   async function removeGenerated(
-    rels: readonly string[]
+    rels: readonly string[],
+    retraction = false
   ): Promise<{ deleted: number; theirs: number; failed: number }> {
     const out = { deleted: 0, theirs: 0, failed: 0 }
     const remove = async (rel: string): Promise<void> => {
@@ -323,22 +358,28 @@ export async function openMirror(
         out.failed += 1
       }
     }
-    const doubtful: Array<{ rel: string; st: FileStat }> = []
+    const leave = (rel: string, presence: Presence): void => {
+      const mayHoldIt = retraction && canBeGenerated(rel)
+      if (mayHoldIt || (manifest[rel] && presence !== 'dataless')) out.failed += 1
+      else out.theirs += 1
+    }
+    const found: Array<{ rel: string; st: FileStat }> = []
     await eachInBatches(rels, async (rel) => {
       try {
         const st = await statIfAny(join(root, rel))
         if (!st) forget(rel)
         else if (!st.isFile()) out.theirs += 1
-        else if (unchanged(manifest[rel], st)) await remove(rel)
-        else doubtful.push({ rel, st })
+        else found.push({ rel, st })
       } catch {
-        if (manifest[rel]) out.failed += 1
-        else out.theirs += 1
+        leave(rel, 'unchecked')
       }
     })
-    const local = await onDevice(doubtful.map((d) => d.rel))
-    await eachInBatches(doubtful, async ({ rel, st }) => {
-      if (await isOurs(rel, st, local.has(rel))) await remove(rel)
+    const checked = await presenceOf(found.map((f) => f.rel))
+    await eachInBatches(found, async ({ rel, st }) => {
+      const presence = checked.get(rel) ?? 'unchecked'
+      const owner = await readOwner(rel, presence)
+      if (owner === 'ours' || (presence === 'dataless' && manifest[rel]?.size === st.size)) await remove(rel)
+      else if (owner === 'unread') leave(rel, presence)
       else {
         forget(rel)
         out.theirs += 1
@@ -364,9 +405,12 @@ export async function openMirror(
     active: ReadonlySet<string>
   ): Promise<{ deleted: number; kept: number; skipped: number }> {
     const wanted = new Set([...active, 'index.md'].map((n) => n.toLowerCase()))
-    const stale = (await list(folder)).names.filter((n) => n.endsWith('.md') && !wanted.has(n.toLowerCase()))
-    const r = await removeGenerated(stale.map((n) => `${folder}/${n}`))
-    return { deleted: r.deleted, kept: r.theirs, skipped: r.failed }
+    const stale = (await list(folder)).names
+      .filter((n) => n.endsWith('.md') && !wanted.has(n.toLowerCase()))
+      .map((n) => `${folder}/${n}`)
+    const ours = stale.filter((rel) => manifest[rel] || canBeGenerated(rel))
+    const r = await removeGenerated(ours)
+    return { deleted: r.deleted, kept: r.theirs + stale.length - ours.length, skipped: r.failed }
   }
 
   /** The activity log holds counts only. A log that cannot be written is not worth failing a run for. */
@@ -376,7 +420,7 @@ export async function openMirror(
       const path = join(root, rel)
       const st = await statIfAny(path)
       if (st) {
-        if (!st.isFile() || !(await onDevice([rel])).has(rel)) return
+        if (!st.isFile() || (await presenceOf([rel])).get(rel) !== 'local') return
         if (!(await io.readFile(path, 'utf8')).includes('title: "Second Brain Activity Log"')) return
       }
       await io.appendFile(path, st ? line : header + line, 'utf8')
@@ -402,6 +446,14 @@ const leftBehind = new Map<string, number>()
 
 /** How many of our own files the last purge of this brain could not remove. */
 export const okfLeftBehind = (brainDir: string): number => leftBehind.get(brainDir) ?? 0
+
+/** The sentence that tells the person how many pages the last purge left, or '' when none. */
+export function okfLeftNote(brainDir: string): string {
+  const n = okfLeftBehind(brainDir)
+  if (n === 0) return ''
+  const pages = n === 1 ? '1 page was' : `${n} pages were`
+  return `${pages} left untouched in ${join(brainDir, OKF_DIR_NAME)} because Métis could not remove or check ${n === 1 ? 'it' : 'them'}.`
+}
 
 /**
  * Removes every generated page after a meeting was deleted, forgotten or marked confidential. The pages do not say
@@ -436,7 +488,7 @@ export const purgeOkfMirror = holdingOkfRuns(
         else if (name.endsWith('.metis-tmp') || name === '.okf-input.tmp.json') temps.push(rel)
       }
     }
-    const out = await mirror.removeGenerated(pages)
+    const out = await mirror.removeGenerated(pages, true)
     for (const rel of temps) {
       try {
         await unlink(join(mirror.root, rel))

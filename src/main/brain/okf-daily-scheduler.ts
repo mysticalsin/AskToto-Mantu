@@ -14,7 +14,7 @@ import { mainLog, auditLog } from '../logger'
 import { whenMaintenanceWindowOpens } from '../infra/scheduler/maintenance'
 import { BOOT_QUIET_PERIOD_MS } from '../infra/scheduler/policy'
 import { okfGeneration, OkfInterrupted } from './okf-mirror'
-import { OKF_DIR_NAME, readOkfState, runOkfDailyOrganize, shouldRunDailyOkf, type OkfOrganizeReceipt } from './okf-daily-organizer'
+import { loadOkfState, OKF_DIR_NAME, runOkfDailyOrganize, shouldRunDailyOkf, type OkfOrganizeReceipt } from './okf-daily-organizer'
 
 export interface OkfDailySchedulerDeps {
   getSettings: () => Settings
@@ -45,6 +45,14 @@ export async function triggerOkfOrganize(
   if (deps.isMeetingActive?.()) {
     return { ok: false, ran: false, skipped: 'meeting', receipt: null, error: IN_MEETING }
   }
+  const nowMs = deps.now ? deps.now() : Date.now()
+  const settings = deps.getSettings()
+  const dir = deps.brainDir(settings)
+  // Read before the single-flight check: nothing may be awaited between that check and `inFlight = run`.
+  const state = options.force ? null : await loadOkfState(dir)
+  if (state && !shouldRunDailyOkf(state, nowMs)) {
+    return { ok: true, ran: false, skipped: 'already-ran-today', receipt: state.lastSummary }
+  }
   if (inFlight) {
     try {
       const pending = await inFlight
@@ -53,19 +61,11 @@ export async function triggerOkfOrganize(
       return { ok: false, ran: false, receipt: null, error: 'Organizer is already running.' }
     }
   }
-  const nowMs = deps.now ? deps.now() : Date.now()
-  const settings = deps.getSettings()
-  const dir = deps.brainDir(settings)
-  if (!options.force) {
-    const state = readOkfState(dir)
-    if (!shouldRunDailyOkf(state, nowMs)) {
-      return { ok: true, ran: false, skipped: 'already-ran-today', receipt: state.lastSummary }
-    }
-  }
-
   const run = (async () => {
     const since = okfGeneration()
     const brain = await deps.readBrainDashboard(settings)
+    // A rebuild is still replaying: its brain is empty or partial, so the day stays open for a later tick.
+    if (state && brain.index?.replayPending) return { ran: false, receipt: state.lastSummary }
     const hasExistingOkf = await access(join(dir, OKF_DIR_NAME)).then(
       () => true,
       () => false
@@ -73,7 +73,7 @@ export async function triggerOkfOrganize(
     // Only skip an empty brain when no OKF directory exists yet; if OKF pages were previously published,
     // still run organize so emptying the brain prunes stale managed pages cleanly.
     if (!options.force && !hasExistingOkf && (brain.meetings?.length ?? 0) === 0 && (brain.people?.length ?? 0) === 0) {
-      return { ran: false, receipt: readOkfState(dir).lastSummary }
+      return { ran: false, receipt: (await loadOkfState(dir)).lastSummary }
     }
     return runOkfDailyOrganize({
       brainDir: dir,
