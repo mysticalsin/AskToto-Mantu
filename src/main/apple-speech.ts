@@ -73,7 +73,9 @@ export function encodeWav16kMono(samples: Float32Array): Buffer {
 
 /** Why a helper run failed, or null when it did not: the recognizer reports a silent window as an error too. */
 export function appleSpeechFailure(code: number | null, stderr: string): string | null {
-  if (code === 0 || /no speech detected/i.test(stderr)) return null
+  // The message is localized, so the helper also prints the error's domain and code (1110: no speech was
+  // recognized). The English text covers older helpers.
+  if (code === 0 || /\[kAFAssistantErrorDomain 1110\]|no speech detected/i.test(stderr)) return null
   return stderr.trim().slice(0, 300) || `Apple Speech helper exited ${code}`
 }
 

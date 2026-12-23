@@ -120,6 +120,8 @@ describe('appleSpeechTranscribe', () => {
 describe('a failed helper run', () => {
   it('tells a failure apart from a silent window', () => {
     expect(appleSpeechFailure(1, 'transcribe: No speech detected')).toBeNull()
+    expect(appleSpeechFailure(1, 'transcribe: Aucune parole détectée [kAFAssistantErrorDomain 1110]')).toBeNull()
+    expect(appleSpeechFailure(1, 'transcribe: Échec [kAFAssistantErrorDomain 203]')).toContain('203')
     expect(appleSpeechFailure(1, 'transcribe: speech recognition access denied')).toContain('access denied')
     expect(appleSpeechFailure(null, '')).toContain('Apple Speech')
     expect(appleSpeechFailure(0, '')).toBeNull()

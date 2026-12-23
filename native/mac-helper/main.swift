@@ -360,7 +360,9 @@ func runTranscribe(path: String, localeIdentifier: String?) -> Never {
         fail("transcribe: recognition timed out")
     }
     if let recognitionError {
-        fail("transcribe: \(recognitionError.localizedDescription)")
+        // The message is in the Mac's language; apple-speech.ts reads the domain and code after it.
+        let nsError = recognitionError as NSError
+        fail("transcribe: \(nsError.localizedDescription) [\(nsError.domain) \(nsError.code)]")
     }
     print(finalText ?? "")
     fflush(stdout)
