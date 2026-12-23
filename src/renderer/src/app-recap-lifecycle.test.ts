@@ -149,6 +149,7 @@ function evaluate<T>(expression: string, context: vm.Context): T {
   context.setOperatorGateNotice ??= () => undefined
   // A join of the Stop drain asks before it drops waiting speech; a late yes calls the newest startListen.
   context.askBeforeDroppingSpeech ??= askBeforeDroppingSpeech
+  context.navigationGuard ??= { request: async () => 'cancel' }
   context.startListenRef ??= {
     current: (...args: unknown[]) => (context.startListen as (...a: unknown[]) => void)(...args)
   }
