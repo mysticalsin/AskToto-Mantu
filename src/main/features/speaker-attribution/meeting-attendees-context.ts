@@ -386,7 +386,9 @@ export async function refreshActiveMeetingAttendees(
   })
   // A sign-out or erasure while the calendar answered: nothing from that answer is kept.
   if (recordingInviteEpoch() !== epoch) return getActiveMeetingContext()
-  if (meeting !== null && events) pinRecordingInvite(meeting, { ...extracted, subject: event?.subject ?? null })
+  // A block nobody else is in, with no call link, is not a meeting: its title would name an unplanned call wrongly.
+  const subject = event && (extracted.attendees.length > 0 || event.online) ? event.subject : null
+  if (meeting !== null && events) pinRecordingInvite(meeting, { ...extracted, subject })
   // A recording that started or ended while this read was out owns the live context now.
   if (recordingMeetingStart() !== meeting) return getActiveMeetingContext()
   setActiveMeetingContext(extracted)
