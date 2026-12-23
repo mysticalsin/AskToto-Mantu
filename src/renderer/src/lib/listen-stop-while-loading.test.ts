@@ -3,6 +3,7 @@ import {
   admittedOverflow,
   MAX_PARKED_SPEECH_SAMPLES,
   missingSpeechSamples,
+  MODEL_FALLBACK_NOTE,
   offerParkedWindow,
   syncAdmittedEpoch
 } from './listen-admitted-queue'
@@ -103,6 +104,13 @@ describe('Stop while the speech model is still loading', () => {
     await s.stop()
     expect(s.committed).toHaveLength(11)
     expect(s.notes).toContain(FINISHING_MSG)
+    expect(s.phase.current.error).toBeNull()
+  })
+
+  it('takes the note about the model used at Start away with the meeting', async () => {
+    const s = session(async () => ({ ok: true, state: { ready: true } }))
+    s.phase.current.error = MODEL_FALLBACK_NOTE
+    await s.stop()
     expect(s.phase.current.error).toBeNull()
   })
 

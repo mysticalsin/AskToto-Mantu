@@ -33,10 +33,10 @@ describe('call type chip', () => {
     resetCallTypes(snap())
     const html = renderToStaticMarkup(<CallTypeControl file="a.md" />)
     expect(html).toContain('Sales · Negotiation')
-    expect(html).toContain('from the calendar')
+    expect(html).toContain('from the title or invite')
     expect(html).toContain('aria-haspopup="menu"')
     expect(html).toContain('aria-expanded="false"')
-    expect(html).toContain('aria-label="Call type: Sales · Negotiation (from the calendar). Change call type"')
+    expect(html).toContain('aria-label="Call type: Sales · Negotiation (from the title or invite). Change call type"')
     expect(html).not.toContain('role="menu"')
   })
 
@@ -45,7 +45,7 @@ describe('call type chip', () => {
     const html = renderToStaticMarkup(<CallTypeControl file="b.md" />)
     expect(html).toContain('Needs a call type')
     expect(html).toContain('Nothing is stored from this meeting until you choose a call type.')
-    expect(html).not.toContain('from the calendar')
+    expect(html).not.toContain('from the title or invite')
   })
 
   it('renders nothing for a meeting the brain has not seen, and passes the roving tab index through', () => {
