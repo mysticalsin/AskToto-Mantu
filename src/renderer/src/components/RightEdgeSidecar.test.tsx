@@ -235,7 +235,7 @@ describe('right-edge dock', () => {
     expect(live).toContain('>1:05</span>')
     expect(live).toContain('data-right-edge-status="Listening"')
     expect(live).toContain('aria-label="Pause meeting"')
-    expect(live).toContain('aria-label="End meeting &amp; get summary"')
+    expect(live).toContain('aria-label="Stop meeting"')
     expect(live).toContain('aria-label="Show transcript"')
     expect(live).not.toContain('aria-label="History"')
 
