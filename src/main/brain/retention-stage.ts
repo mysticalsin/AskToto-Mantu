@@ -184,8 +184,7 @@ export function retainExtraction(
   s: Settings,
   x: MeetingExtraction,
   preparedText: string,
-  md: string,
-  team: string = x.source_team ?? ''
+  md: string
 ): MeetingExtraction {
   if (x.retention_skipped) return x
   const policy = readBrainRetentionPolicy(s)
@@ -198,6 +197,7 @@ export function retainExtraction(
   // The user's promises may be filed under their name; name them 'you' before an internal call keeps only those.
   // In a teammate's file 'you' is the teammate, so the owners are only renamed once, by the merge.
   const user = s.profile?.name ?? ''
+  const team = x.source_team
   const lines = speakerLines(md).filter((l) => !team || l.name.toLowerCase() !== user.trim().toLowerCase())
   const commitments = team ? x.commitments : ownPromiseOwners(x.commitments, user, lines, team)
   const owned = (by: string): boolean => ownedByUser(by) || (!!team && isUser(by, user, lines))

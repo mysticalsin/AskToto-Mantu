@@ -126,12 +126,13 @@ describe('a promise in a teammate folder is renamed once', () => {
       source_file: 'a.md',
       date: '2026-10-01',
       call_type: { category, confidence: 0.9 },
+      source_team: team,
       commitments: [
         { by: user, text: 'send the deck', quote: 'I will send the deck' },
         { by: 'you', text: 'book the room', quote: 'I will send the deck' }
       ]
     })
-    const stored = retainExtraction(s, x, md, md, team)
+    const stored = retainExtraction(s, x, md, md)
     return ownPromiseOwners(stored.commitments, user, speakerLines(md), team).map((c) => c.by)
   }
 
