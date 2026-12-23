@@ -9,7 +9,7 @@ import { resolveCoachAccount } from './meeting-context'
 import { endedInvites, isOwnPerson } from './past-invites'
 import { isUsersEntry } from '../../brain/who-said'
 import { excludeConfidentialFromEntity } from '../../brain/context-retention'
-import { renderNonNumeric } from '../../brain/publish-provenance'
+import { renderNonNumeric, sourcelessLabel } from '../../brain/publish-provenance'
 import type { AgendaMemoryRecord } from '@shared/brain'
 
 /** What the brief reads from the brain. Production wires the real store; tests pass fakes. */
@@ -254,7 +254,7 @@ export function createBrainBriefPort(io: BrainBriefIo): BrainBriefPort {
               ? { text: value, source: 'LinkedIn, not confirmed', date: info.date || null }
               : info.sourceFile
                 ? fact(value, info.sourceFile, info.date)
-                : { text: value, source: 'edited by you', date: info.date || null }
+                : { text: value, source: sourcelessLabel(info.typed), date: info.date || null }
           return `${value} ${citation({ ...cited, source: cited.source.slice(0, MAX_ROLE_SOURCE_CHARS) })}`
         }
 
