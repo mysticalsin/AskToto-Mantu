@@ -560,6 +560,26 @@ describe('a window needs a voice before it is transcribed', () => {
     expect(vadWindowsFromPcm(pcm, SR)).toEqual([])
   })
 
+  // What Chromium's noise suppression hands the worklet for a desk knock: a clean decaying tone in digital silence.
+  it('finds no voice in a ringing knock, which repeats at a pitch only while it dies away', () => {
+    for (const [hz, ms] of [
+      [90, 18],
+      [130, 18],
+      [260, 18],
+      [130, 40]
+    ]) {
+      const pcm = new Float32Array(2 * SR)
+      for (const at of [0.5, 0.76, 1.06, 1.4]) {
+        const s = Math.round(at * SR)
+        for (let i = 0; i < 0.15 * SR; i++) {
+          pcm[s + i] += 0.45 * Math.exp(-i / (SR * (ms / 1000))) * Math.sin((2 * Math.PI * hz * i) / SR)
+        }
+      }
+      expect(hasVoice(pcm, pcm.length), `${hz} Hz, ${ms} ms`).toBe(false)
+      expect(vadWindowsFromPcm(pcm, SR)).toEqual([])
+    }
+  })
+
   it('finds the voice in a short word among knocks', () => {
     const pcm = concat(knocks(2.3), sineBurst(0.2, 0.1), silence(1))
     expect(hasVoice(pcm, pcm.length)).toBe(true)
