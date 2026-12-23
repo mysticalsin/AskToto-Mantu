@@ -3,12 +3,19 @@ import * as quitFlush from './quit-flush'
 import type { NavigationGuardService } from './navigation-guard'
 
 // Read through a cast so this file also compiles against the code these cases were written to change.
+const meeting = { current: 1 }
+const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 const ask = (guard: NavigationGuardService, waiting: boolean, start: () => void): boolean =>
   (
     quitFlush as unknown as {
-      askBeforeDroppingSpeech: (guard: NavigationGuardService, waiting: boolean, start: () => void) => boolean
+      askBeforeDroppingSpeech: (
+        guard: NavigationGuardService,
+        waiting: boolean,
+        meeting: { current: number },
+        start: () => void
+      ) => boolean
     }
-  ).askBeforeDroppingSpeech(guard, waiting, start)
+  ).askBeforeDroppingSpeech(guard, waiting, meeting, start)
 
 function guard(choice: 'save' | 'cancel') {
   const request = vi.fn(async (_input: { message?: string }) => choice)
@@ -16,7 +23,10 @@ function guard(choice: 'save' | 'cancel') {
 }
 const waitingSeconds = (seconds: number): void => vi.stubGlobal('window', { __metisWaitingSpeechSeconds: seconds })
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(async () => {
+  await settle() // an open question is answered before the next case
+  vi.unstubAllGlobals()
+})
 
 describe('a new meeting asked for while the last one still has speech without text', () => {
   it('starts nothing and names what would be lost, until the person agrees', async () => {
@@ -41,6 +51,30 @@ describe('a new meeting asked for while the last one still has speech without te
     expect(g.request).toHaveBeenCalledTimes(1)
     // The yes was for that start only.
     expect(ask(g.service, true, () => {})).toBe(true)
+  })
+
+  it('asks once however often the person presses, and can ask again after a no', async () => {
+    waitingSeconds(14)
+    const g = guard('cancel')
+    const start = vi.fn()
+    expect([ask(g.service, true, start), ask(g.service, true, start)]).toEqual([true, true])
+    await settle()
+    expect(g.request).toHaveBeenCalledTimes(1)
+    expect(ask(g.service, true, start)).toBe(true)
+    await settle()
+    expect(g.request).toHaveBeenCalledTimes(2)
+    expect(start).not.toHaveBeenCalled()
+  })
+
+  it('a yes given after another meeting started does nothing', async () => {
+    waitingSeconds(14)
+    const g = guard('save')
+    const start = vi.fn()
+    expect(ask(g.service, true, start)).toBe(true)
+    meeting.current += 1
+    await settle()
+    expect(g.request).toHaveBeenCalledTimes(1)
+    expect(start).not.toHaveBeenCalled()
   })
 
   it('does not ask when nothing would be lost', () => {

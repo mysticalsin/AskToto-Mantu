@@ -44,7 +44,7 @@ import { useBrainEntityNames } from './lib/entity-names'
 import { overlayShowsSettingsSheet } from '@shared/overlay-chrome'
 import type { RendererView } from '@shared/renderer-view'
 import { useListen, playListenChime } from './lib/listen'
-import type { CloudSpeechConsentAcknowledgement } from './lib/cloud-speech-listen'
+import type { CloudSpeechConsentAcknowledgement, StartMeeting } from './lib/cloud-speech-listen'
 import { useCloudSpeechConsent } from './lib/cloud-speech-consent'
 import { freshMeetingPauseClock, setMeetingPaused } from './lib/meeting-clock'
 import { listenOperatorGateNotice, resolveListenEngine } from './lib/listen-startup-policy'
@@ -1001,6 +1001,7 @@ export function App(): JSX.Element {
     void listen.setLanguage(settings?.asrLanguage ?? 'auto')
   }, [listen.listening, listen.setLanguage, settings?.asrLanguage])
 
+  const startListenRef = useRef<StartMeeting>(() => undefined)
   const startListen = useCallback(
     (rescueExisting = true, acceptedCloudConsent?: CloudSpeechConsentAcknowledgement, afterStart?: () => void) => {
       // PLAN.md P2.2b #2: Listen is Operator-gated, checked synchronously against the synced `settings` (no IPC
@@ -1015,8 +1016,9 @@ export function App(): JSX.Element {
       if (!cloudConsentFlow.authorizeSettingsStart(settings, rescueExisting, acceptedCloudConsent, afterStart)) return
       if (listen.listening && stopInProgress(meetingSessionRef.current)) {
         // Never abort the drain. One rule for every caller: join it, save the meeting being left, start once.
-        const again = (): void => startListen(rescueExisting, acceptedCloudConsent, afterStart)
-        if (newMeetingWaitRef.current || askBeforeDroppingSpeech(navigationGuard, listen.stopWaiting(), again)) return
+        const again = (): void => startListenRef.current(true, acceptedCloudConsent, afterStart)
+        if (newMeetingWaitRef.current) return
+        if (askBeforeDroppingSpeech(navigationGuard, listen.stopWaiting(), meetingStartRef, again)) return
         newMeetingWaitRef.current = true
         const saves = drainAction(meetingSessionRef.current) !== 'none' // a reset or quit hand-off saves from its own callback
         advanceMeetingSession(meetingSessionRef, 'hand-off')
@@ -1062,14 +1064,11 @@ export function App(): JSX.Element {
       listen.clear()
       refreshEntityNames() // names renamed in the brain since the last save reach this session's ASR casing
       suggest.clear()
-      followup.clear() // a new meeting is about to be viewed — a stale draft from whatever was reviewed
-      // before must never carry over and render/send as this meeting's follow-up (see followup's own
-      // declaration comment above).
+      followup.clear() // a draft for the meeting reviewed before must never be shown or sent as this one's
       coaching.clear() // same reasoning — a prior cold call's coaching notes must never bleed into this one
       booking.clear()
-      // A new meeting is the natural conversation boundary (main resets the Dust conversation on
-      // listening:on for the same reason) — ad-hoc Q&A from before the meeting must not ride into
-      // mid-meeting asks/fact-checks via these refs.
+      // A new meeting is the conversation boundary (main resets the Dust conversation too): questions asked before
+      // it must not ride into its asks or fact-checks.
       memory.newThread()
       copilotHistoryRef.current = []
       pendingUserRef.current = null
@@ -1122,6 +1121,7 @@ export function App(): JSX.Element {
       settings?.operatorEntitlementsAt
     ]
   )
+  startListenRef.current = startListen
 
   // Recap fires after the drain. A worker crash is that Stop. Coaching is a second ask.
   const liveTitle = (): string => defaultMeetingTitle(listen.lines, meetingRunMode())
@@ -1922,8 +1922,8 @@ export function App(): JSX.Element {
     if (newMeetingWaitRef.current) return // a start already waits for this drain and wins; the Review stays until it lands
     const pm = pastMeeting
     rightsStart.start('resume', settings?.audioSource, () => {
-      setPastMeeting(null) // only once the start is allowed: a refused start leaves the Review on screen
       startListen(true, undefined, () => {
+        setPastMeeting(null) // only once a meeting starts: a refused or cancelled start leaves the Review on screen
         copilotHistoryRef.current = [] // drop the prior session's memory before (maybe) seeding the recap
         if (pm?.recap?.trim()) {
           copilotHistoryRef.current = [
