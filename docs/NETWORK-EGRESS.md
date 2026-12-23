@@ -48,7 +48,7 @@ is the contract the `egressAllowlist` policy enforces. Update it in the same cha
 | Company intel: reputable news (Coach tab) | `api.gdeltproject.org` and `news.google.com` (news mentions, strictly filtered to the listed major media publishers' domains and verified per item against that list), plus the public feeds of the listed publishers: `www.ft.com`, `feeds.bloomberg.com`, `feeds.content.dowjones.io`, `www.lesechos.fr`, `feeds.bbci.co.uk`, `www.forbes.com`, `search.cnbc.com`, `www.theguardian.com`, `techcrunch.com`, plus any https feed address the owner adds in settings (`companyIntelFeeds`) | Same conditions as above. GDELT and the trusted-media Google News RSS fallback receive only the company name with a strict `site:` domain filter. A publisher feed receives no company data at all: the whole public feed is read and filtered on the device. Headlines, links and dates only; nothing behind a paywall is read | Switch the source off; `egressAllowlist` without the host |
 | Company intel: reference (Coach tab) | `en.wikipedia.org` | Same conditions as above. Sends the company name as the page title. Reads the short public summary | Switch the source off; `egressAllowlist` without the host |
 | Company intel summary (the coach's own AI route) | The provider already selected for the coach (see the provider rows above) | When a brief is built. Sends only the public headlines, snippets, dates and links fetched above, never meeting content, to the coach's base (Haiku-class) tier. A failing or absent model leaves the headlines as they are | `allowedProviders`; switch the coach off |
-| Auto-update check | `api.github.com`, `github.com`, `objects.githubusercontent.com` | Launch, then periodic | `updateFeedUrl` (private feed) or `disableAutoUpdate: true` |
+| Auto-update check and download | `api.github.com`, `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | Launch, then periodic | `updateFeedUrl` (private feed) or `disableAutoUpdate: true` |
 | On-device speech backup (Parakeet model, about 670 MB, pinned commit, checksummed) | `huggingface.co` and its CDN redirect targets (`*.hf.co`; the exact redirect host is UNKNOWN until the QA run) | Automatically, once, after first launch of a lean install; resumes and retries with backoff; paused during meetings | Admin `localSpeechPack: blocked`, a managed cloud-only profile, `egressAllowlist` without `huggingface.co`, or Settings › Audio › Turn off on-device backup |
 | On-device model weights | `huggingface.co` (and its CDN redirect targets) | First enable of Local AI / Best transcription | Do not enable Local AI; or pre-seed the model folder |
 | CLI provider install | `registry.npmjs.org`, `nodejs.org`; for the Dust CLI only, also `github.com` and `objects.githubusercontent.com` (its redirect target) | "Install" for Claude Code / Codex CLI, or Set up Dust. The GitHub hosts serve keytar's prebuilt native module, which the Dust CLI needs to store its login in the OS keychain. The archive is sha256-pinned in the app, checked before anything is written, and fetched only when the user installs the Dust CLI | Do not use CLI providers; `egressAllowlist` without the GitHub hosts makes the Dust install fail closed |
@@ -128,7 +128,7 @@ hosts from inspection. This has not been tested behind a real inspecting proxy.
 
 ## Enforcing it: `egressAllowlist`
 
-Managed config (machine-wide `managed-config.json`, see `docs/ENTERPRISE_RELEASE.md`):
+Managed config (machine-wide `managed-config.json`, see [ADMIN-GUIDE.md](ADMIN-GUIDE.md)):
 
 ```json
 {
@@ -139,6 +139,8 @@ Managed config (machine-wide `managed-config.json`, see `docs/ENTERPRISE_RELEASE
     "api.workos.com",
     "api.anthropic.com",
     "api.github.com",
+    "github.com",
+    "release-assets.githubusercontent.com",
     "objects.githubusercontent.com"
   ]
 }

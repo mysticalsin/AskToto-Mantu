@@ -23,6 +23,7 @@ import { join } from 'node:path'
 import { system32Path } from './windows-system-root'
 // Via logger.ts, never `electron-log` directly — see the note on the same import in updater.ts.
 import { mainLog as log } from './logger'
+import { policyText } from './policy-text'
 
 // Invoke Windows system tools by an absolute path from the validated Windows directory, never a bare
 // name and never a raw SystemRoot. CreateProcess searches the current working directory first, so a
@@ -514,7 +515,7 @@ export function readTrustedAdminManaged(path: string = adminManagedConfigPath())
       return null
     }
 
-    return readFileSync(fd, 'utf8')
+    return policyText(readFileSync(fd, 'utf8'))
   } catch {
     return null
   } finally {

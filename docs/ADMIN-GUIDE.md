@@ -1,0 +1,93 @@
+# Administrator guide
+
+For the people who install Métis on company computers and support it. Users: [QUICK-START.md](QUICK-START.md).
+
+## Install and uninstall without a window
+
+| Package | For | Install | Uninstall | Updates itself |
+|---|---|---|---|---|
+| `Metis-Setup-<version>.exe` | one user, no admin rights, `%LOCALAPPDATA%\Programs\Metis` | `Metis-Setup-<version>.exe /S` | `"%LOCALAPPDATA%\Programs\Metis\Uninstall Metis.exe" /S` | yes, unless a policy says no |
+| `Metis-<version>.msi` | whole PC, admin rights, Program Files | `msiexec /i Metis-<version>.msi /qn` | `msiexec /x Metis-<version>.msi /qn` | no |
+
+A silent install or uninstall closes a running app, also during a meeting. Uninstalling keeps the user's data.
+
+Intune: [deploy/intune/README.md](../deploy/intune/README.md) has the commands, the detection script, upgrades and
+rollback. Detection is by file version of `Metis.exe`: the same or a newer version counts as installed.
+
+## The policy file
+
+| System | Path |
+|---|---|
+| Windows | `%ProgramData%\Métis\managed-config.json` |
+| macOS | `/Library/Application Support/Métis/managed-config.json` |
+
+It is a JSON object. Keys that start with `_` are ignored, so use them for comments. Every key is listed in
+[POLICY-KEYS.md](POLICY-KEYS.md).
+
+```json
+{
+  "disableAutoUpdate": true,
+  "allowedProviders": ["anthropic"],
+  "encryptTranscripts": true,
+  "transcriptRetentionDays": 90,
+  "locked": ["encryptTranscripts", "transcriptRetentionDays"]
+}
+```
+
+**Who may write it.** Windows: the file must belong to SYSTEM or Administrators and ordinary users must not be able to
+write it. macOS: owned by root, not writable by group or others. Otherwise the app ignores it. On Windows the app
+checks this with PowerShell: where PowerShell is blocked, the file is ignored and the log says so.
+
+**Per-user file.** `managed-config.json` in the user's data folder can give defaults and add restrictions. Rules that
+grant something or redirect something are read from the machine file only.
+
+**What wins.** Built-in default, then the per-user file, then the machine file, then the user's own choice. A setting
+named in `locked` cannot be changed by the user.
+
+**Get the file right.** Save it as UTF-8. A file that is not valid JSON does not stop the app: rules such as
+`disableAutoUpdate`, `updateFeedUrl` and `allowedProviders` are then **not applied**. A value of the wrong type is
+ignored for that key. Test the file on one PC before you roll it out.
+
+## Updates
+
+- Off: `disableAutoUpdate: true`, or deploy the MSI. The app then says updates are managed by your organisation.
+- Pinned: with updates off, the version you deploy is the version that runs. To serve updates yourself, set
+  `updateFeedUrl` to an https folder holding `latest.yml` and the installer you want people to have.
+- The app never installs an older version. To go back, ship the old code under a higher version number.
+
+## Firewall and proxy
+
+Hosts per feature, with the switch that turns each one off: [NETWORK-EGRESS.md](NETWORK-EGRESS.md). Allow only what you
+use. `egressAllowlist` enforces a list inside the app, but some connections bypass it (listed there), so keep the same
+list on the proxy.
+
+Most connections use the system proxy, including a PAC script, or `HTTPS_PROXY` / `HTTP_PROXY` when set. The app trusts the
+certificates in the operating system store, so a proxy that inspects HTTPS needs its root certificate installed there.
+This has not been tested behind a real inspecting proxy.
+
+## When something is blocked
+
+| Cause | What the user sees | Audit log |
+|---|---|---|
+| Provider not in `allowedProviders` | "... is not on your organization's approved provider list." | |
+| `allowedProviders: []` | "Your organization allows no AI. Ask your IT team." | |
+| Host not in `egressAllowlist` | The same messages as when offline | `net.egress.blocked` (host name) |
+| Updates off | "Updates are managed by your organisation." | |
+| Setting in `locked` | The control is greyed, often with "Managed by your organization" | |
+| On-device speech blocked | "On-device speech is turned off by your organization." | |
+| Sign-in from another organisation | "That account is outside your organization." | `auth.denied` |
+| Tool server not allowed | The server cannot be added or run | the rule name, such as `customMcp.notConfigured` |
+
+The audit log is described in [AUDIT-LOG.md](AUDIT-LOG.md).
+
+## Support
+
+Ask the user for one of these. Neither is sent anywhere by itself.
+
+1. **Settings, About, Export diagnostics bundle.** Logs, crash notes and version history, with a preview before saving.
+   Meetings and settings are not included. Keys, email addresses, account names in file paths and content fields are
+   removed. A name written in the middle of an ordinary log sentence cannot be recognised: look at the preview.
+2. **Tray icon, Troubleshooting, Copy diagnostics summary.** Counts only, on the clipboard.
+
+User data is in `%APPDATA%\asktoto` (macOS: `~/Library/Application Support/asktoto`). Meetings are in the folder shown
+in Settings, Meetings. "Delete all my data" is in the same place.

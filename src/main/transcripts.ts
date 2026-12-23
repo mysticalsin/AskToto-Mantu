@@ -146,7 +146,7 @@ function resolveEscrowPem(raw: string | null | undefined): string | null {
 let warnedIgnoredEscrowEnv = false
 
 /** Raw-parse an `escrowPubKey` string out of managed-config.json text (escrow isn't a Settings schema key). */
-function escrowFromManagedContent(raw: string): string | null {
+export function escrowFromManagedContent(raw: string): string | null {
   try {
     const obj = JSON.parse(raw)
     return typeof obj?.escrowPubKey === 'string' ? obj.escrowPubKey : null
