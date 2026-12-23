@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { createReadStream, createWriteStream, mkdirSync, renameSync, rmSync, statSync } from 'node:fs'
+import { createReadStream, createWriteStream, mkdirSync, rmSync, statSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { net } from 'electron'
@@ -14,6 +14,7 @@ import {
   type LocalModelDownloadState,
   type LocalModelFile
 } from './local-models'
+import { renameWhenFreeSync } from '../infra/storage/durable-write'
 
 /**
  * Provisioning for optional Métis Local models. The installed compact model is verified in place and
@@ -219,7 +220,7 @@ async function downloadOne(
     // Only now is the file allowed to exist under its real name.
     if (authorize && !(await authorize())) throw new Error('local model authority changed before activation')
     if (validateCurrent && !validateCurrent()) throw new Error('local model authority changed before activation')
-    renameSync(partial, dest)
+    renameWhenFreeSync(partial, dest)
   } catch (err) {
     ctrl.abort()
     if (output && outputClosed) {

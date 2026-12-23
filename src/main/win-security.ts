@@ -191,14 +191,18 @@ function parseProbeOutput(output: string): AclProbe | null {
   return null
 }
 
-function readAcl(path: string): AclProbe | null {
+const ACL_SYNC_TIMEOUT_MS = 8000
+// A cold PowerShell behind an antivirus scan can need more, and two failures switch the policy off.
+const ACL_SYNC_RETRY_TIMEOUT_MS = 20_000
+
+function readAcl(path: string, timeout = ACL_SYNC_TIMEOUT_MS): AclProbe | null {
   const spec = aclProbeCommand(path)
   try {
     const output = execFileSync(spec.command, spec.args, {
       input: spec.input,
       encoding: 'utf8',
       stdio: ['pipe', 'pipe', 'ignore'],
-      timeout: 8000,
+      timeout,
       windowsHide: true
     })
     return parseProbeOutput(output)
@@ -365,7 +369,8 @@ function aclTrusted(path: string, st: Stats): boolean {
       return known.trusted
     }
   }
-  const acl = readAcl(path)
+  // The one repeat after a failed probe waits longer. Later ones do not, so a broken PowerShell stalls less.
+  const acl = readAcl(path, known?.failures === 1 ? ACL_SYNC_RETRY_TIMEOUT_MS : ACL_SYNC_TIMEOUT_MS)
   // A failed probe memoizes its fail-closed `false` too: otherwise a machine where powershell is missing
   // or wedged pays readAcl's full 8 s timeout on every privileged IPC call.
   const trusted = acl ? evaluateAclTrust(acl) : false

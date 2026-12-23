@@ -449,9 +449,14 @@ describe.runIf(process.platform === 'win32')('isAdminManagedTrusted — real Pro
     // Only this test-created file receives the broad write ACE; no recursive or inherited ACL edit.
     execFileSync(icacls, [file, '/grant:r', `*${USERS}:(M)`], { stdio: 'pipe', windowsHide: true, timeout: 8000 })
   }
-  function assertUsersWritableFixture(): void {
+  async function assertUsersWritableFixture(): Promise<void> {
     expect(managedBytesRace.aclOutput).toBeNull() // The fixture precondition must use the live probe.
-    const probe = readAclForTest(file)
+    // A loaded runner can fail to start PowerShell within 8s. No answer is not evidence, so ask again.
+    let probe = readAclForTest(file)
+    for (let attempt = 0; probe === null && attempt < 4; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)))
+      probe = readAclForTest(file)
+    }
     expect(probe).not.toBeNull()
     if (!probe) throw new Error('Live ACL fixture precondition could not be established')
     expect(probe.owner).toMatch(/^S-1-\d+(-\d+)+$/)
@@ -465,17 +470,17 @@ describe.runIf(process.platform === 'win32')('isAdminManagedTrusted — real Pro
     }
   })
 
-  it('rejects a policy file with a live-proven BUILTIN Users write ACE', () => {
+  it('rejects a policy file with a live-proven BUILTIN Users write ACE', async () => {
     mkdirSync(dir, { recursive: true })
     writeFileSync(file, JSON.stringify({ escrowPubKey: 'ATTACKER', requireAuth: true }))
     grantUsersWriteToFixture()
-    assertUsersWritableFixture()
+    await assertUsersWritableFixture()
     // A broad write ACE must prevent trust regardless of whether the runner account is an admin.
     expect(isAdminManagedTrusted(file)).toBe(false)
     // Budget must clear the code's OWN limit: the ACL read spawns System32 powershell.exe with an
     // 8s execFileSync timeout, which already exceeds vitest's 5s per-test default — so on a cold CI
     // runner, where PowerShell start-up is the slow part, this failed as a timeout rather than a verdict.
-  }, 20_000)
+  }, 60_000)
 
   // MQA-008 (docs/qa/BUG-LEDGER.md). The probe built its owner from FileSecurity.Owner, which is a
   // System.String rather than an IdentityReference — .Translate() threw, the fallback read .Value off a
@@ -536,16 +541,16 @@ describe.runIf(process.platform === 'win32')('isAdminManagedTrusted — real Pro
     expect(probes.count).toBe(1)
   }, 30_000)
 
-  it('readTrustedAdminManaged never returns content for that same untrusted file', () => {
+  it('readTrustedAdminManaged never returns content for that same untrusted file', async () => {
     mkdirSync(dir, { recursive: true })
     writeFileSync(file, JSON.stringify({ escrowPubKey: 'ATTACKER', requireAuth: true }))
     grantUsersWriteToFixture()
-    assertUsersWritableFixture()
+    await assertUsersWritableFixture()
     // Content must not leak even though the file exists and parses — the ACL is untrusted, so the
     // held-fd read is refused before ever handing the caller a string to JSON.parse.
     expect(readTrustedAdminManaged(file)).toBeNull()
     // Same 8s-PowerShell-vs-5s-budget reason as the case above.
-  }, 20_000)
+  }, 60_000)
 })
 
 // MQA-028 (docs/qa/BUG-LEDGER.md). Every probe is a synchronous powershell.exe spawn, and nothing
@@ -580,6 +585,7 @@ describe('ACL verdict memo — one probe per burst, never across a swap (MQA-028
     const base = Date.now()
     vi.setSystemTime(base)
     const limits: number[] = []
+    resetAclMemoForTests()
     managedBytesRace.captureProbe = (args) => limits.push((args[2] as { timeout: number }).timeout)
     managedBytesRace.aclOutput = 'no answer'
     expect(readTrustedAdminManaged(file)).toBeNull()
