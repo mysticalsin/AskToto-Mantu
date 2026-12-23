@@ -318,7 +318,7 @@ function boundedSource(source: string): string | null {
 /** Revalidate all extraction contributors against their Main-only ingestion receipts and current bytes. */
 export function areBrainContextSourcesCurrent(
   s: Settings,
-  references: readonly BrainContextSourceReference[] | undefined
+  references: Parameters<typeof validateBrainContextSourcesCurrent>[1]
 ): Promise<boolean> {
   return validateBrainContextSourcesCurrent(s, references)
 }
