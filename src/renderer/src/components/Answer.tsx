@@ -263,7 +263,8 @@ export const Answer = memo(function Answer({
   provider,
   instant,
   cached,
-  savedTokens,
+  cachedAt,
+  brainSkipped,
   awaitingFirst,
   deeper,
   onRetry,
@@ -296,10 +297,12 @@ export const Answer = memo(function Answer({
   provider?: ProviderId
   /** Computed on this device. No byline: an instant answer is never credited to a provider. */
   instant?: boolean
-  /** Served from the local general-question cache at 0 LLM tokens. */
+  /** A saved answer, served without asking a model. */
   cached?: boolean
-  /** Estimated LLM tokens saved on this cache hit. */
-  savedTokens?: number
+  /** When that saved answer was written. */
+  cachedAt?: number
+  /** The meeting notes took too long, so this answer was written without them. */
+  brainSkipped?: boolean
   /** First output of this ask not in yet: show Thinking, never the previous answer's text. */
   awaitingFirst?: boolean
   /** The cheap model handed this question over and the step-up model is on it. */
@@ -483,14 +486,10 @@ export const Answer = memo(function Answer({
         ) : cached ? (
           <>
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-success)]" />
-            <span
-              title={
-                savedTokens && savedTokens > 0
-                  ? `Reused local general answer (~${savedTokens.toLocaleString()} LLM tokens saved)`
-                  : 'Reused local general answer (0 LLM tokens)'
-              }
-            >
-              Cached · 0 LLM tokens
+            <span>
+              {cachedAt
+                ? `Saved answer from ${new Date(cachedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`
+                : 'Saved answer'}
             </span>
             {onRetry && (
               <button
@@ -498,7 +497,7 @@ export const Answer = memo(function Answer({
                 onClick={onRetry}
                 className="no-drag focus-ring ml-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-[color:var(--color-ink-2)] hover:bg-white/10 hover:text-[color:var(--color-ink)]"
               >
-                Ask fresh
+                Ask again
               </button>
             )}
           </>
@@ -506,6 +505,7 @@ export const Answer = memo(function Answer({
           <>
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent)]" />
             Answered by {who}
+            {brainSkipped && ' · without your meeting notes, which took too long'}
           </>
         )}
       </div>

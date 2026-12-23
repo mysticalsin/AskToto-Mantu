@@ -45,8 +45,10 @@ export interface AnswerState {
   instant?: boolean
   /** True when served from the local general-question cache at 0 LLM tokens. */
   cached?: boolean
-  /** Estimated LLM tokens saved by this cache hit. */
-  savedTokens?: number
+  /** When that saved answer was written. */
+  cachedAt?: number
+  /** The meeting notes took too long, so this answer was written without them. */
+  brainSkipped?: boolean
   /** True from the send until the new ask's first output lands: the card shows Thinking, never the previous answer. */
   awaitingFirst?: boolean
   /** The conversation mode in effect when this request was sent: the mode its answer belongs to. */
@@ -91,6 +93,11 @@ export interface AskRequest {
   // Screen fast-path: answer using main's pre-analyzed, on-device screen context instead of a fresh capture.
   // A boolean intent only — main injects the actual description from its own cache (see screen-preprocess.ts).
   wantsScreenContext?: boolean
+}
+
+/** Where an answer came from, as main reported it: saved earlier, or written without the meeting notes. */
+export function savedFlagsFromMeta(m: Pick<AnswerState, 'cached' | 'cachedAt' | 'brainSkipped'>) {
+  return { cached: m.cached, cachedAt: m.cachedAt, brainSkipped: m.brainSkipped }
 }
 
 /**

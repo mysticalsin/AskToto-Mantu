@@ -891,9 +891,7 @@ export type StreamDone = z.infer<typeof StreamDoneSchema>
 export const StreamErrorSchema = z.object({ id: z.string(), message: z.string() })
 export type StreamError = z.infer<typeof StreamErrorSchema>
 
-/** Sent once per provider attempt, before any token, so the waiting UI can say WHO is answering
- *  ("Asking your Dust agent…") instead of an anonymous spinner. Re-sent on retry/failover — the display
- *  simply follows the latest attempt. */
+/** Sent once per provider attempt, before any token, so the UI can say WHO is answering. A retry or failover re-sends it. */
 export const StreamMetaSchema = z.object({
   id: z.string(),
   provider: ProviderIdSchema,
@@ -903,7 +901,9 @@ export const StreamMetaSchema = z.object({
   deeper: z.boolean().optional(), // the cheap model handed this question over
   instant: z.boolean().optional(), // computed on this device: no provider answered
   cached: z.boolean().optional(), // answered from the local general-question cache at 0 LLM tokens
-  savedTokens: z.number().optional() // estimated LLM tokens saved by this cache hit
+  savedTokens: z.number().optional(), // estimated LLM tokens saved by this cache hit
+  cachedAt: z.number().optional(), // when a cached answer was written
+  brainSkipped: z.boolean().optional() // the meeting notes took too long and this answer left without them
 })
 export type StreamMeta = z.infer<typeof StreamMetaSchema>
 

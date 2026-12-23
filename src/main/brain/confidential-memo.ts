@@ -61,7 +61,7 @@ async function folderStamp(folder: string, out: string[]): Promise<void> {
 }
 
 /** One digest over everything the confidential set is derived from. */
-async function fingerprintOf(s: Settings): Promise<string> {
+export async function meetingsCorpusStamp(s: Settings): Promise<string> {
   const parts: string[] = []
   await folderStamp(resolveMeetingsFolder(s), parts)
   for (const team of s.teamTranscriptFolders ?? []) if (team) await folderStamp(team, parts)
@@ -74,7 +74,7 @@ export async function readConfidentialMeetingsMemo(
   s: Settings,
   compute: (s: Settings) => Promise<Set<string>> = readConfidentialMeetings
 ): Promise<Set<string>> {
-  const fingerprint = await fingerprintOf(s)
+  const fingerprint = await meetingsCorpusStamp(s)
   if (current && current.fingerprint === fingerprint && Date.now() - current.at < MEMO_TTL_MS) {
     return new Set(current.value)
   }

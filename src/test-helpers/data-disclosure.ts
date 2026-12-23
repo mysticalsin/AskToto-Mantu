@@ -251,13 +251,15 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
   {
     id: 'general-answer-cache',
     kind: 'personal',
-    title: 'Cached general answers',
-    reads: 'General questions you ask and their answers, reused locally without calling the AI model again.',
+    title: 'Remembered answers',
+    reads:
+      'Questions you ask and their answers, including answers built on your meetings, reused locally without calling the AI model again.',
     storedAt: 'Métis app data on this Mac, sealed, one file for each signed-in owner.',
     privacyClass: 'P2',
     leavesDevice: 'never',
     leavesDeviceDetail: '',
-    retention: 'Expired entries are pruned automatically; kept up to the cache cap until cleared.',
+    retention:
+      'Kept 7 days at most, up to the cache cap. Answers built on meetings are dropped when retention deletes meetings.',
     howToDelete: 'Clear the answer cache in Settings, or Erase in Settings › Meetings › Your data.',
     userDataEntries: ['general-answer-cache'],
     evidence: ['src/main/features/answer-cache/general-answer-cache-store']

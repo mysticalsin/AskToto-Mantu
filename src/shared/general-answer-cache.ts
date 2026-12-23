@@ -1,23 +1,21 @@
 /**
- * Pure, Electron-free eligibility, canonicalization, entity-locked matching, and response
- * quality rules for the Métis General Question Answer Cache.
+ * Pure, Electron-free eligibility, canonicalization, matching and response quality rules for
+ * the Métis answer cache. A wrong hit costs far more than a miss, so every rule fails closed.
  *
  * Design invariants:
- * - Fail-closed: only standalone general-knowledge questions with zero private/live/screen/
- *   meeting/brain/attachment/PII/time-sensitive context are eligible.
- * - High-precision matching: exact canonical matches hit in O(1); near-identical paraphrases
- *   require >= 3 content tokens, 100% numeric/quoted/distinctive-term preservation, and
- *   stopword-filtered Jaccard similarity >= 0.85.
- * - Zero regressions: switching language, /caveman register, mode, or custom system prompt
- *   never serves a mismatched cached answer.
+ * - Only a standalone question is eligible: no live meeting, screen, attachment or follow-up.
+ * - Matching is exact after removing politeness. Word order, question word and language all count.
+ * - Changing facts, pointing words and (outside meeting answers) named people are never saved.
  */
 
-export const GENERAL_CACHE_SCHEMA_VERSION = 1
+import { fnv1a } from './hash'
+
+export const GENERAL_CACHE_SCHEMA_VERSION = 2
 export const GENERAL_CACHE_MIN_PROMPT_CHARS = 6
 export const GENERAL_CACHE_MAX_PROMPT_CHARS = 360
 export const GENERAL_CACHE_MIN_ANSWER_CHARS = 12
 export const GENERAL_CACHE_MAX_ANSWER_CHARS = 16_000
-export const GENERAL_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000
+export const GENERAL_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000
 export const GENERAL_CACHE_MAX_ENTRIES = 300
 export const GENERAL_CACHE_MAX_BYTES = 2 * 1024 * 1024
 
@@ -49,16 +47,29 @@ export interface GeneralCacheEligibilityInput {
   askFollowUpMemory?: boolean
   outputLanguage: string
   askCaveman: string
+  /** What the instructions say about the person (profile, coding level): a change is a miss. */
+  persona?: string
+  /** The second brain answered this from meetings, so names and "our" are allowed: its sources are re-checked. */
+  fromMeetings?: boolean
+}
+
+/** What must still be true for a saved answer to be served. Built and checked in main. */
+export interface AnswerBasis {
+  /** Signed-in owner and second-brain revision when it was written. */
+  brain: string
+  /** Set only for an answer built on meetings. */
+  meetings?: {
+    corpus: string
+    sources: { source: string; sourceRootId: string; sourceDigest: string }[]
+    records: { kind: 'person' | 'account' | 'deal'; slug: string; digest: string }[]
+  }
 }
 
 export interface GeneralCacheKey {
   scopeKey: string
   canonicalPrompt: string
   exactKey: string
-  contentTokens: string[]
-  lockedTokens: string[]
-  numbers: string[]
-  quoted: string[]
+  basis?: AnswerBasis
 }
 
 export type GeneralCacheEligibility = { eligible: true; key: GeneralCacheKey } | { eligible: false; reason: string }
@@ -67,10 +78,7 @@ export interface CachedGeneralAnswer {
   exactKey: string
   scopeKey: string
   canonicalPrompt: string
-  contentTokens: string[]
-  lockedTokens: string[]
-  numbers: string[]
-  quoted: string[]
+  basis?: AnswerBasis
   answer: string
   savedInputTokens: number
   savedOutputTokens: number
@@ -87,11 +95,25 @@ export interface CacheMatchResult {
   similarity: number
 }
 
-const TIME_SENSITIVE_RE =
-  /\b(today|tonight|now|right now|currently|at the moment|latest|recent|recently|this week|this month|this year|yesterday|tomorrow|weather|forecast|temperature|stock price|share price|market cap|exchange rate|crypto price|bitcoin price|breaking news|latest news|news about|who won|score of|live score|current time|what time is it|what date is|what day is|current president|current ceo|current prime minister|price of|how old is|in 202[5-9]|in 203\d)\b/i
+// The four word lists are matched on lower-case text without accents, so French needs no accented forms.
+/** True only at the moment it is asked. */
+const CLOCK_RE =
+  /\b(today|tonight|now|currently|at the moment|latest|newest|recent|recently|upcoming|next|last|ago|still|yet|anymore|deadline|this (week|month|quarter|year)|yesterday|tomorrow|weather|forecast|temperature|exchange rate|news|who won|score of|live score|what time|what date|what day|current|how old|in 20\d\d|aujourd'?hui|ce (matin|soir)|maintenant|actuel(le)?s?|actuellement|en ce moment|derniere?s?|prochaine?s?|cette (semaine|annee)|ce (mois|trimestre)|hier|demain|meteo|actualites?|quelle heure|quel jour|echeance|encore|toujours)\b/
 
-const PERSONAL_OR_DEICTIC_RE =
-  /\b(my|mine|our|ours|this screen|on screen|on my screen|this slide|this page|this window|this tab|this email|this message|this doc|this document|this file|this code|this error|this chart|this table|this meeting|this call|last call|last meeting|my calendar|my inbox|my notes|my email|my emails|my boss|my team|my client|our client|attached|attachment|clipboard|transcript|above|below|earlier|previous answer|rewrite this|summarize this|translate this|fix this|explain this|review this|debug this|refactor this|improve this)\b/i
+/** Changes in the world. An answer built on meetings may still hold it: a changed meeting is already a miss. */
+const WORLD_FACT_RE =
+  /\b(ceo|cfo|cto|coo|cio|chro|president|prime minister|chair(man|woman|person)?|managing director|general manager|head of|minister|mayor|governor|champion|who (leads|runs|heads|owns|manages|founded)|how much|how many|costs?|prices?|pricing|rates?|salar(y|ies)|wages?|revenue|turnover|headcount|valuation|population|market|shares?|stocks?|crypto|bitcoin|versions?|releases?|law|legal|tax(es)?|vat|regulation|pdg|dg|directeur|directrice|premier ministre|ministre|maire|qui dirige|combien|prix|tarifs?|couts?|coute|taux|salaires?|chiffre d'affaires|effectifs?|loi|impots?|tva)\b/
+
+/** Points at something that is not in the question (the screen, a file, an earlier turn). */
+const DEICTIC_RE =
+  /\b(this|that|these|those|it|its|them|they|their|theirs|he|she|him|her|his|here|there|on screen|my screen|my (calendar|inbox|notes|emails?)|attached|attachment|clipboard|transcript|above|below|earlier|previous answer|ca|cela|ceci|cette|cet|ces|ici|il|elle|ils|elles|lui|leurs?|ci-(joint|dessus|dessous))\b|\bce (?!qu)[a-z]/
+
+/** About the asker: only the second brain can answer it. */
+const OWN_RE = /\b(my|mine|our|ours|we|us|mon|ma|mes|notre|nos|nous|moi|je)\b/
+
+/** A person's name: two capitalised words after the first word, a title, or "who is Name". */
+const NAME_RE =
+  /(?<=\S\s)\p{Lu}\p{Ll}+[ '-]\p{Lu}\p{Ll}+|\b(Mr|Mrs|Ms|Mme|Dr|M\.)\s*\p{Lu}|\b([Ww]ho(?: is|['’]s)|[Qq]ui est) \p{Lu}/u
 
 const PII_OR_SECRET_RE =
   /([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|\b(?:sk-[a-z0-9_-]{12,}|ghp_[a-z0-9]{20,}|gho_[a-z0-9]{20,}|xox[baprs]-[a-z0-9-]{10,}|eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}|Bearer\s+\S{12,})\b|\b\d{1,3}(?:\.\d{1,3}){3}\b|\+?\d[\d\s().-]{8,}\d|\b\d{6,}\b|https?:\/\/\S*[?&=]\S*)/i
@@ -119,126 +141,12 @@ const CONTRACTION_PAIRS: readonly [RegExp, string][] = [
   [/\baren['’]t\b/gi, 'are not']
 ]
 
-const STOPWORDS = new Set([
-  'a',
-  'an',
-  'the',
-  'is',
-  'are',
-  'was',
-  'were',
-  'be',
-  'been',
-  'being',
-  'am',
-  'what',
-  'how',
-  'why',
-  'when',
-  'where',
-  'which',
-  'who',
-  'whom',
-  'do',
-  'does',
-  'did',
-  'can',
-  'could',
-  'would',
-  'should',
-  'will',
-  'shall',
-  'may',
-  'might',
-  'to',
-  'of',
-  'in',
-  'on',
-  'at',
-  'by',
-  'for',
-  'with',
-  'about',
-  'into',
-  'from',
-  'as',
-  'between',
-  'vs',
-  'versus',
-  'and',
-  'or',
-  'but',
-  'if',
-  'then',
-  'than',
-  'so',
-  'that',
-  'it',
-  'its',
-  'there',
-  'their',
-  'explain',
-  'define',
-  'describe',
-  'give',
-  'me',
-  'tell',
-  'please',
-  'briefly',
-  'short',
-  'simple',
-  'simply',
-  'quickly',
-  'mean',
-  'means',
-  'meaning',
-  'definition',
-  'work',
-  'works',
-  'used',
-  'use',
-  'using',
-  // French common question wrappers/articles
-  'le',
-  'la',
-  'les',
-  'un',
-  'une',
-  'des',
-  'du',
-  'de',
-  'd',
-  'et',
-  'ou',
-  'en',
-  'au',
-  'aux',
-  'pour',
-  'par',
-  'sur',
-  'est',
-  'sont',
-  'que',
-  'quoi',
-  'quel',
-  'quelle',
-  'quels',
-  'quelles',
-  'comment',
-  'pourquoi',
-  'entre',
-  'explique',
-  'expliquer',
-  'definition',
-  'c',
-  'qu'
-])
-
-/** Build the cache scope partition key so language/register switches never cross-pollinate. */
-export function buildCacheScopeKey(outputLanguage: string, askCaveman: string): string {
+/** Build the cache scope partition key so language, register or persona switches never cross over. */
+export function buildCacheScopeKey(outputLanguage: string, askCaveman: string, persona = ''): string {
   const lang = (outputLanguage || 'auto').trim().toLowerCase() || 'auto'
   const caveman = (askCaveman || 'off').trim().toLowerCase() || 'off'
-  return `v${GENERAL_CACHE_SCHEMA_VERSION}|lang:${lang}|cav:${caveman}`
+  const who = persona.trim() ? `|who:${fnv1a(persona).toString(36)}` : ''
+  return `v${GENERAL_CACHE_SCHEMA_VERSION}|lang:${lang}|cav:${caveman}${who}`
 }
 
 /** Canonicalize a general question for O(1) lookup while preserving entities and numbers. */
@@ -254,78 +162,24 @@ export function canonicalizeGeneralPrompt(raw: string): string {
     prev = s
     s = s.replace(LEADING_WRAPPER_RE, '').trim()
   }
-  // Keep letters, digits, +, #, ., /, - inside tokens (e.g. c++, c#, node.js, ci/cd, capex/opex)
+  // Only punctuation that cannot change the meaning goes: brackets, "5!" and "1,5" stay.
   s = s
-    .replace(/[?!,;:"'“”‘’()[\]{}]+/g, ' ')
+    .replace(/[?;:"'“”‘’]+|(?<!\d)!+|,(?!\d)|\.+(?=\s|$)/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
   return s
 }
 
-function extractNumbers(raw: string): string[] {
-  const matches = raw.match(/\d+(?:[.,]\d+)?/g) ?? []
-  return Array.from(new Set(matches)).sort()
-}
-
-function extractQuoted(raw: string): string[] {
-  const found: string[] = []
-  const re = /["“]([^"”]{1,64})["”]|`([^`]{1,64})`/g
-  let m: RegExpExecArray | null
-  while ((m = re.exec(raw)) !== null) {
-    const val = (m[1] || m[2] || '').trim().toLowerCase()
-    if (val) found.push(val)
-  }
-  return Array.from(new Set(found)).sort()
-}
-
-function extractContentTokens(canonical: string): string[] {
-  const parts = canonical
-    .split(/[^a-z0-9+#._/-]+/i)
-    .map((t) => t.replace(/^[._/-]+|[._/-]+$/g, ''))
-    .filter((t) => t.length >= 2 && !STOPWORDS.has(t))
-  return Array.from(new Set(parts)).sort()
-}
-
-/**
- * Locked tokens are entities/proper nouns/acronyms/code identifiers from the original raw text
- * (e.g. France, Germany, CAPEX, OPEX, HTTP, GraphQL, React, Python) that MUST match 100% for
- * a fuzzy match to succeed. Prevents cross-entity collisions ("capital of France" vs "Germany").
- */
-function extractLockedTokens(raw: string, contentTokens: string[]): string[] {
-  const locked = new Set<string>()
-  const words = raw.normalize('NFKC').match(/[A-Za-z0-9+#._/-]{2,}/g) ?? []
-  words.forEach((word, idx) => {
-    const clean = word.replace(/^[._/-]+|[._/-]+$/g, '')
-    if (clean.length < 2) return
-    const lower = clean.toLowerCase()
-    if (STOPWORDS.has(lower)) return
-    const isAllCaps = clean.length >= 2 && clean === clean.toUpperCase() && /[A-Z]/.test(clean)
-    const isMidSentenceCap = idx > 0 && /^[A-Z][a-z]/.test(clean)
-    const hasSpecialCodeChar = /[+#._/]/.test(clean) || /[a-z][A-Z]/.test(clean)
-    if (isAllCaps || isMidSentenceCap || hasSpecialCodeChar) {
-      locked.add(lower)
-    }
-  })
-  // Also lock rare/long technical nouns (>= 5 chars) when there are few tokens so
-  // "what is photosynthesis" never matches "what is mitosis"
-  if (contentTokens.length <= 4) {
-    for (const t of contentTokens) {
-      if (t.length >= 4) locked.add(t)
-    }
-  }
-  return Array.from(locked).sort()
-}
-
 /** Build the structured cache key for a prompt + output scope. */
-export function buildGeneralCacheKey(rawPrompt: string, outputLanguage: string, askCaveman: string): GeneralCacheKey {
-  const scopeKey = buildCacheScopeKey(outputLanguage, askCaveman)
+export function buildGeneralCacheKey(
+  rawPrompt: string,
+  outputLanguage: string,
+  askCaveman: string,
+  persona?: string
+): GeneralCacheKey {
+  const scopeKey = buildCacheScopeKey(outputLanguage, askCaveman, persona)
   const canonicalPrompt = canonicalizeGeneralPrompt(rawPrompt)
-  const contentTokens = extractContentTokens(canonicalPrompt)
-  const lockedTokens = extractLockedTokens(rawPrompt, contentTokens)
-  const numbers = extractNumbers(rawPrompt)
-  const quoted = extractQuoted(rawPrompt)
-  const exactKey = `${scopeKey}::${canonicalPrompt}`
-  return { scopeKey, canonicalPrompt, exactKey, contentTokens, lockedTokens, numbers, quoted }
+  return { scopeKey, canonicalPrompt, exactKey: `${scopeKey}::${canonicalPrompt}` }
 }
 
 /** Fail-closed eligibility gate: returns `{ eligible: true, key }` ONLY for pure general questions. */
@@ -345,7 +199,8 @@ export function evaluateGeneralCacheEligibility(input: GeneralCacheEligibilityIn
     return { eligible: false, reason: 'screen-context' }
   }
   if (input.hasTranscript || input.hasMeetingContext) return { eligible: false, reason: 'meeting-context' }
-  if (input.hasBrainContext || input.hasResearchContext) return { eligible: false, reason: 'personal-context' }
+  if ((input.hasBrainContext && !input.fromMeetings) || input.hasResearchContext)
+    return { eligible: false, reason: 'personal-context' }
   if (input.conversationMode !== 'general') return { eligible: false, reason: 'non-general-persona' }
   if (input.hasCustomSystemPrompt || input.hasCustomModePrompt || input.hasGeneralContextDocs) {
     return { eligible: false, reason: 'custom-prompt' }
@@ -355,12 +210,18 @@ export function evaluateGeneralCacheEligibility(input: GeneralCacheEligibilityIn
   if (trimmed.length < GENERAL_CACHE_MIN_PROMPT_CHARS) return { eligible: false, reason: 'too-short' }
   if (trimmed.length > GENERAL_CACHE_MAX_PROMPT_CHARS) return { eligible: false, reason: 'too-long' }
   if (trimmed.includes('\n')) return { eligible: false, reason: 'multiline-payload' }
-  if (TIME_SENSITIVE_RE.test(trimmed)) return { eligible: false, reason: 'time-sensitive' }
-  if (PERSONAL_OR_DEICTIC_RE.test(trimmed)) return { eligible: false, reason: 'personal-or-deictic' }
+  const plain = trimmed.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/’/g, "'")
+  if (CLOCK_RE.test(plain)) return { eligible: false, reason: 'time-sensitive' }
+  if (DEICTIC_RE.test(plain)) return { eligible: false, reason: 'personal-or-deictic' }
+  if (!input.fromMeetings) {
+    if (WORLD_FACT_RE.test(plain)) return { eligible: false, reason: 'time-sensitive' }
+    if (OWN_RE.test(plain)) return { eligible: false, reason: 'personal-or-deictic' }
+    if (NAME_RE.test(trimmed)) return { eligible: false, reason: 'named-person' }
+  }
   if (PII_OR_SECRET_RE.test(trimmed)) return { eligible: false, reason: 'pii-or-secret' }
 
-  const key = buildGeneralCacheKey(trimmed, input.outputLanguage, input.askCaveman)
-  if (key.canonicalPrompt.length < 4 || key.contentTokens.length === 0) {
+  const key = buildGeneralCacheKey(trimmed, input.outputLanguage, input.askCaveman, input.persona)
+  if (key.canonicalPrompt.length < 4) {
     return { eligible: false, reason: 'empty-canonical' }
   }
   return { eligible: true, key }
@@ -375,62 +236,23 @@ export function isCacheableGeneralAnswer(text: string): boolean {
   return true
 }
 
-function sameSorted(a: readonly string[], b: readonly string[]): boolean {
-  if (a.length !== b.length) return false
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i]) return false
-  }
-  return true
-}
+/** The one rewording that is certain: the two English ways to ask for a difference. */
+const sameAsk = (exactKey: string): string =>
+  exactKey.replace(/::(?:(?:what is|explain|describe) )?(?:the )?difference between /, '::difference between ')
 
-function jaccard(a: readonly string[], b: readonly string[]): number {
-  if (a.length === 0 || b.length === 0) return 0
-  const setB = new Set(b)
-  let inter = 0
-  for (const item of a) {
-    if (setB.has(item)) inter++
-  }
-  const union = a.length + b.length - inter
-  return union > 0 ? inter / union : 0
-}
-
-/**
- * Match a query key against active cached entries (already filtered or checked for TTL).
- * Stage A: O(1) exact canonical key match.
- * Stage B: Entity-locked high-precision fuzzy match (>= 3 content tokens, 100% locked/numeric/
- * quoted equality, Jaccard >= 0.85).
- */
+/** Match a query key against saved answers: the same words, or the one certain rewording. */
 export function matchGeneralCacheEntry(
   key: GeneralCacheKey,
   entries: readonly CachedGeneralAnswer[],
   nowMs: number,
   ttlMs = GENERAL_CACHE_TTL_MS
 ): CacheMatchResult | null {
-  // Stage A: exact canonical match
-  for (const entry of entries) {
-    if (entry.exactKey === key.exactKey) {
-      if (nowMs - entry.createdAt <= ttlMs) {
-        return { entry, matchKind: 'exact', similarity: 1 }
-      }
-    }
-  }
-
-  // Stage B: entity-locked high-precision paraphrase match (requires >= 3 content tokens)
-  if (key.contentTokens.length < 3) return null
-  let best: CacheMatchResult | null = null
-  for (const entry of entries) {
-    if (entry.scopeKey !== key.scopeKey) continue
-    if (nowMs - entry.createdAt > ttlMs) continue
-    if (entry.contentTokens.length < 3) continue
-    if (!sameSorted(key.numbers, entry.numbers)) continue
-    if (!sameSorted(key.quoted, entry.quoted)) continue
-    if (!sameSorted(key.lockedTokens, entry.lockedTokens)) continue
-    const sim = jaccard(key.contentTokens, entry.contentTokens)
-    if (sim >= 0.85 && (!best || sim > best.similarity)) {
-      best = { entry, matchKind: 'similar', similarity: sim }
-    }
-  }
-  return best
+  const live = entries.filter((entry) => nowMs - entry.createdAt <= ttlMs)
+  const exact = live.find((entry) => entry.exactKey === key.exactKey)
+  if (exact) return { entry: exact, matchKind: 'exact', similarity: 1 }
+  const wanted = sameAsk(key.exactKey)
+  const similar = live.find((entry) => sameAsk(entry.exactKey) === wanted)
+  return similar ? { entry: similar, matchKind: 'similar', similarity: 1 } : null
 }
 
 /** Deterministic token estimate used only when a provider omits input/output token counts. */

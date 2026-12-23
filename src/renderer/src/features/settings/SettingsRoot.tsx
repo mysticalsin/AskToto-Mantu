@@ -689,16 +689,16 @@ export function Settings({
                             </div>
                           </ToggleRow>
                           <ToggleRow
-                            label="Cache general answers (0 LLM tokens)"
+                            label="Remember answers (0 LLM tokens)"
                             on={settings.generalAnswerCache}
                             onChange={(v) => reportedPatch({ generalAnswerCache: v })}
                             disabled={settings.managedKeys.includes('generalAnswerCache')}
                           >
                             <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
                               <span>
-                                On by default. Reuses encrypted on-device answers for repeated general questions without
-                                calling the LLM. Never caches meetings, screen asks, files, personal context, or live
-                                data.
+                                On by default. A question asked again is answered from an encrypted copy on this
+                                computer, for up to 7 days, with its date. Answers built on meetings are reused only
+                                while those meetings are unchanged.
                               </span>
                               <button
                                 type="button"

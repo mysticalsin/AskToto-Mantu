@@ -730,6 +730,7 @@ import { publishAll, publishMeetingCard, removeWiki } from './brain/publish'
 import { closeIntelligenceWindow, isIntelligenceSender, syncIntelContentProtection } from './intelligence'
 import { syncCoachContentProtection } from './windows/coach-capture'
 import { buildBrainContextWithSources, prewarmBrainMatchKeys } from './brain/context'
+import { createAnswerProofs } from './brain/answer-basis'
 import { contextWaitCapMs, createBrainContextDispatch, raceContextWait } from './brain/context-dispatch'
 import { askBrainLookup, askBrainLookupText, askBrainPolicy } from './brain/ask-brain-policy'
 import { createBrainContextOwner } from './brain/context-owner'
@@ -754,7 +755,6 @@ import {
   recordOperatorRating,
   startOperatorRuntime
 } from './operator-ingest'
-import { classifyQuestionType } from '@shared/question-type'
 import { BoundedSet } from './bounded-set'
 import { installEgressGuard } from './net/egress-guard'
 import { buildCrmIngestEvent, shouldIngestCrm } from './operator-crm'
@@ -1024,11 +1024,7 @@ import { redactCredentialSettings } from '@shared/credential-inventory'
 import { abortAllAskStreams, askTiming, boundedAnswerAskId } from './ask-stream-registry'
 import { answerInstantly } from './instant-answer-ask'
 import { createSsoOverlayHandoff } from './auth-browser-focus'
-import {
-  createGeneralAnswerCache,
-  resolveGeneralCacheCandidate,
-  tryAnswerFromGeneralCache
-} from './features/answer-cache'
+import { createAskMemory, createGeneralAnswerCache } from './features/answer-cache'
 import { GENERAL_CACHE_MAX_ANSWER_CHARS } from '@shared/general-answer-cache'
 import {
   beginDustDeviceLogin,
@@ -4749,7 +4745,7 @@ function refreshScreenPreprocess(): void {
 }
 
 /** Active general-question answer cache handle so sign-out and G82 erasure can drop in-memory entries immediately. */
-let activeGeneralAnswerCache: { dropMemory(): void } | null = null
+let activeGeneralAnswerCache: { dropMemory(): void; dropMeetingAnswers(): Promise<void> } | null = null
 
 /** Revoke every privileged surface that outlives one IPC call at a session boundary. */
 function revokePrivilegedSurface(): void {
@@ -7006,6 +7002,22 @@ function registerIpc(): void {
       const turn = await askTurns.begin({ id: req.id, mode: req.mode, handle: contextGate.handle(), ask: req })
       if (!turn) return
       if (answerInstantly(req, turn, s)) return
+      // Nothing is asked twice: a saved answer that still holds is served before the brain and screen are read.
+      const askMemory = createAskMemory({
+        req,
+        settings: s,
+        turn,
+        listening: listeningActive,
+        cache: generalAnswerCache,
+        proofs: createAnswerProofs(s, currentBrainContextOwner),
+        holdsContext: () => contextGrants?.runtime.holdsContext(),
+        betterReady: () => Object.entries(publicSettings().providerReady).some(([p, ok]) => p !== 'local' && ok),
+        audit: (event, detail) => auditLog(event, detail),
+        firstVisible: (askId) => askTiming.firstVisible(askId),
+        operatorHit: recordOperatorCacheHitAsk
+      })
+      const saved = askMemory.serve()
+      if ((await brain.held(saved)) || (await saved)) return
       // screenContext and visionImage are MAIN-ONLY fields (like brainContext): never trust values the
       // renderer sent. Clear unconditionally after parse, then set strictly from main's own on-device
       // screen pipeline AFTER all privacy gates pass.
@@ -7026,7 +7038,6 @@ function registerIpc(): void {
         )
       }
       // Receipt Mode (ASK-FR-26): every ask mode is grounded in the owner's .brain, best-effort; see ask-brain-policy.
-      let brainMatchedForCache = false
       const brainPolicy = askBrainPolicy(req.mode)
       if (brainPolicy.lookup) {
         let held: BrainContextOwner | undefined
@@ -7034,17 +7045,15 @@ function registerIpc(): void {
         const hold = brain.hold()
         try {
           const owner = (held = currentBrainContextOwner(s))
-          const cli = !req.providerOverride && pickWorkingCliPrimary({ ...s, allowed: getAllowedProviders() })
-          const wait = contextWaitCapMs(cli ? 'cli' : '', req.mode) // also when local outranks the CLI: see its doc
+          const wait = contextWaitCapMs('', req.mode) // the same cap whoever answers
           const raced = await askBrainLookup(
             { mode: req.mode, wait, race: raceContextWait, log: (m) => mainLog.debug(m) },
-            async (live) => {
+            async () => {
               const hit = await buildBrainContextWithSources(s, askBrainLookupText(req), brainPolicy.budgetChars)
-              if (hit.matched && live()) brainMatchedForCache = true
               return createBrainContextEnvelope(owner, hit)
             }
           )
-          brain.set(raced ?? unavailableBrainContextEnvelope(owner))
+          brain.set(askMemory.saw(raced) ?? unavailableBrainContextEnvelope(owner))
         } catch (err) {
           if (held) brain.set(unavailableBrainContextEnvelope(held))
           console.warn('[brain] context assembly failed', err)
@@ -7109,35 +7118,16 @@ function registerIpc(): void {
       })
       if (postOcr.blocked) return askTurns.fail(req.id, NO_SCREEN_TEXT_MESSAGE)
       if (settleScreenAsk(req) === 'empty') return askTurns.fail(req.id, NO_SCREEN_TEXT_MESSAGE)
-      // General-question answer cache (0 LLM tokens): runs only after screen/brain/meeting gates prove
-      // this is a standalone general question with zero private or live context attached.
-      const cacheFlags = {
-        listeningActive,
-        hasBrainContext: brainMatchedForCache || Boolean(req.brainContext),
+      // Second look at the saved answers, now that the brain and screen gates have spoken; then what may be saved.
+      const gates = {
         hasResearchContext: Boolean(req.researchContext),
         hasScreenContext: screenGrounded || Boolean(req.screenContext) || Boolean(req.visionImage)
       }
-      const cacheLookupKey = resolveGeneralCacheCandidate(req, s, cacheFlags)
-      const cacheWriteKey = resolveGeneralCacheCandidate(req, s, cacheFlags, { ignoreBypass: true })
-      if (
-        await tryAnswerFromGeneralCache(req, turn, s, cacheLookupKey, {
-          cache: generalAnswerCache,
-          audit: (event, detail) => auditLog(event, detail),
-          firstVisible: (askId) => askTiming.firstVisible(askId),
-          recordOperatorHit: ({ id: askId, ttftMs, totalMs, savedTokens, prompt: askPrompt }) =>
-            recordOperatorCacheHitAsk({
-              settings: s,
-              mode: req.mode,
-              askId,
-              ttftMs,
-              totalMs,
-              savedTokens,
-              questionType: classifyQuestionType(askPrompt, { vision: false })
-            })
-        })
-      ) {
-        return
-      }
+      const late = askMemory.serve(gates)
+      if ((await brain.held(late)) || (await late)) return
+      const keyed = askMemory.writeKey(gates)
+      if (await brain.held(keyed)) return
+      const cacheWriteKey = await keyed
       // M2-0412: the fleet model policy narrows the org allowlist for ask/chat; CLI providers and 'local'
       // are governed by their own connect/routing toggles and never narrowed.
       const allowed = narrowAllowedForCapability(s, getAllowedProviders(), 'askChat', [...CLI_PROVIDER_IDS, 'local'])
@@ -7440,7 +7430,14 @@ function registerIpc(): void {
         auditLog('provider.request', { provider, model, mode: req.mode, tier, retry: attempted.length > 0 })
         // Tell the waiting UI WHO is answering ("Asking your Dust agent…") — re-sent on retry/failover so
         // the display follows the live attempt. Metadata only (provider id + tier), never the model/agent id.
-        turn.send(IPC.streamMeta, { id: req.id, provider, tier, usedScreen: screenGrounded, deeper: stepUp.taken })
+        turn.send(IPC.streamMeta, {
+          id: req.id,
+          provider,
+          tier,
+          usedScreen: screenGrounded,
+          deeper: stepUp.taken,
+          brainSkipped: askMemory.skippedNotes() || brain.cut()
+        })
         // Per-tier idle budget: a live suggest gives up fast to stay real-time; recaps + deep answers get the
         // full headroom. Bounds time-to-first-token and triggers failover when a provider stalls before a token.
         const baseIdleMs =
@@ -8626,6 +8623,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
               // `void` attaches no handler, so a transient index.json write failure would escape as an
               // unhandledRejection and write a crash-*.log + an app.crash audit line for something that never
               // crashed — same shape as MQA-075. The refresh flag is re-requested by the 60s reconcile tick.
+              void activeGeneralAnswerCache?.dropMeetingAnswers().catch(() => {}) // nothing outlives its meeting
               void requestSourceRefresh(getSettings()).catch((e) =>
                 mainLog.warn(
                   '[brain] source refresh after retention sweep failed:',
