@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { Confidence } from '@shared/brain'
+import { withoutUnconfirmed } from '@shared/unconfirmed'
 
 // Windows reserved device basenames fail to open even for tmp files, regardless of extension.
 const WIN_RESERVED_NAMES = new Set([
@@ -58,7 +59,7 @@ export function slugify(s: string): string {
  *  the correction engine (corrections.ts) can match commitments by the same key without a
  *  corrections.ts <-> ingest.ts import cycle (ingest.ts re-exports it for backward compatibility). */
 export const commitmentKey = (text: string): string =>
-  text
+  withoutUnconfirmed(text)
     .normalize('NFKC')
     .trim()
     .replace(/[.!?…]+$/u, '')

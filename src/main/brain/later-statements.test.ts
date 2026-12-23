@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { MeetingExtractionSchema, type MeetingExtraction } from '@shared/brain'
 import { verifyDealCloseDate, verifyExtraction } from './extraction-normalization'
+import { commitmentKey } from './entity-values'
 
 /** "Y: text" / "T: text" / "T(Name): text" as the saved meeting writes them. */
 const md = (...lines: string[]): string =>
@@ -166,5 +167,51 @@ describe('correct facts are left alone', () => {
   ])('%s', (said, statement) => {
     const out = verifyExtraction(x({ signals: [signal(statement, said.slice(3).split('. ')[0])] }), md(said))
     expect(out.signals[0]).toMatchObject({ statement, confidence: 'EXTRACTED' })
+  })
+})
+
+describe('a correction never damages the value or another fact', () => {
+  it.each([
+    ['T: The budget is $20,000. No, sorry, 25,000.', 'Budget of $20,000', 'Budget of $25,000'],
+    ['T: The budget is €40,000. Actually, 45,000.', 'Budget of €40,000', 'Budget of €45,000']
+  ])('keeps the currency: %s', (said, statement, kept) => {
+    const out = verifyExtraction(x({ signals: [signal(statement, said.slice(3).split(' No')[0])] }), md(said))
+    expect(out.signals[0].statement).toBe(kept)
+  })
+
+  it.each([
+    ['T: The budget is 20k, sorry, 25.', 20000, 'The budget is 20k', 25000],
+    ['T: The budget is 2 million, no, 3.', 2000000, 'The budget is 2 million', 3000000]
+  ])('keeps the thousands or millions: %s', (said, value, quote, kept) => {
+    const fact = { kind: 'amount', value, unit: 'EUR', quote, confidence: 'EXTRACTED' }
+    const out = verifyExtraction(x({ numeric_facts: [fact] }), md(said))
+    expect(out.numeric_facts[0].value).toBe(kept)
+  })
+
+  it.each([
+    ['T: The budget is 500k. No, 2 million.', 'Budget of 500k'],
+    ['T: The budget is $20,000. No, 25.', 'Budget of $20,000'],
+    ['T: The discount is 20 percent. Actually 15 percent of users churn.', 'Discount of 20 percent']
+  ])('only marks what it cannot rewrite: %s', (said, statement) => {
+    const out = verifyExtraction(x({ signals: [signal(statement, said.slice(3).split('.')[0])] }), md(said))
+    expect(out.signals[0].statement).toBe(`${statement} (unconfirmed)`)
+  })
+
+  it('leaves another thing that happens to share the old value', () => {
+    const t = md('T: The launch is on the 5th.', 'T: The audit is on the 5th. No, the 12th.')
+    const out = verifyExtraction(
+      x({
+        signals: [
+          signal('Launch on the 5th', 'The launch is on the 5th.'),
+          signal('Audit on the 5th', 'The audit is on the 5th.')
+        ]
+      }),
+      t
+    )
+    expect(out.signals.map((s) => s.statement)).toEqual(['Launch on the 5th', 'Audit on the 12th'])
+  })
+
+  it('keeps a promise the same promise, so a mark on it survives', () => {
+    expect(commitmentKey('Send the deck. (unconfirmed)')).toBe(commitmentKey('send the deck'))
   })
 })

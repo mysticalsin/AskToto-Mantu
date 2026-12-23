@@ -96,6 +96,9 @@ export function createMicOnlyOnce(now: () => number = Date.now) {
     arm: (): void => {
       until = now() + RIGHTS_START_TTL_MS
     },
+    disarm: (): void => {
+      until = 0
+    },
     sourceFor: <S extends string>(saved: S | undefined): S | 'mic' | 'both' =>
       until > now() ? 'mic' : (saved ?? 'both'),
     /** The settings this meeting starts with; the saved choice is never written. */
