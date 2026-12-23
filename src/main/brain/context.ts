@@ -563,8 +563,9 @@ export async function buildBrainContextWithSources(
     undoIfOverflow(mark)
   }
 
-  // What was agreed lives in the saved summaries, not in the entity records. A live suggestion stays small.
-  if (maxChars === undefined || maxChars > SUGGEST_BRAIN_BUDGET_CHARS) {
+  // What was agreed lives in the saved summaries, not in the entity records. Only a typed or screen ask reads
+  // them: a live suggestion stays small, and the coach (no budget) has its own lines.
+  if (maxChars !== undefined && maxChars > SUGGEST_BRAIN_BUDGET_CHARS) {
     const proven = new Set(sourceReferences.map((ref) => ref.source))
     const refs = [...sourceOwners.values()].flat().filter((ref) => proven.has(ref.file))
     lines.unshift(...(await meetingNotesLines(s, refs, ingestionReceipts)))

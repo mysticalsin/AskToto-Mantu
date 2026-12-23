@@ -563,7 +563,7 @@ describe('buildBrainContext — what was agreed reaches the model (walk F7)', ()
   })
 
   it('sends the decisions and action items of the named account, and forbids claiming an absence', async () => {
-    const { block } = await buildBrainContext(s, 'What did we agree with Northwind in past meetings?')
+    const { block } = await buildBrainContextWithSources(s, 'What did we agree with Northwind in past meetings?', 8000)
     expect(block).toContain('Budget of 120,000 euros')
     expect(block).toContain('Hosting stays in the EU')
     expect(block).toContain('Send the proposal (Sam, due Friday)')
