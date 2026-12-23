@@ -204,7 +204,7 @@ export function buildOkfPayloadFromBrain(brain: BrainRead, nowMs = Date.now()): 
     peopleByKey.set(key, {
       name,
       role: cleanText(p.role),
-      organization: p.account ? orgById.get(p.account) ?? cleanText(p.account) : '',
+      organization: p.account ? (orgById.get(p.account) ?? cleanText(p.account)) : '',
       ...(ag?.emails[0] ? { email: cleanText(ag.emails[0]) } : {}),
       ...(ag?.lastMetDate ? { lastMet: ag.lastMetDate } : {}),
       ...(ag?.meetingCount ? { meetingCount: ag.meetingCount } : {}),
@@ -258,7 +258,7 @@ export function buildOkfPayloadFromBrain(brain: BrainRead, nowMs = Date.now()): 
         : ''
     return {
       name: cleanText(d.name),
-      organization: d.account ? orgById.get(d.account) ?? cleanText(d.account) : '',
+      organization: d.account ? (orgById.get(d.account) ?? cleanText(d.account)) : '',
       stage: cleanText(d.stage || d.outcome),
       value: cleanText(renderableAmount)
     }
@@ -508,7 +508,10 @@ function isManagedFrontmatterJs(text: string): boolean {
   const rest = trimmed.slice(3)
   const end = rest.indexOf('\n---')
   if (end === -1) return false
-  return rest.slice(0, end).split(/\r?\n/).some((line) => line.trim() === 'managed_by: metis-okf')
+  return rest
+    .slice(0, end)
+    .split(/\r?\n/)
+    .some((line) => line.trim() === 'managed_by: metis-okf')
 }
 
 function pruneStaleManagedJs(dir: string, activeFiles: Set<string>): number {
@@ -579,56 +582,68 @@ function runJsFallback(outDir: string, payload: OkfPayload, nowMs: number): OkfO
   const peopleCount = writeCategory(
     'people',
     'People',
-    payload.people.filter((p) => p.name).map((p) => {
-      const metaLines = [
-        p.role ? `- **Role:** ${p.role}` : '',
-        p.email ? `- **Email:** ${p.email}` : '',
-        p.organization ? `- **Organization:** ${p.organization}` : '',
-        p.lastMet ? `- **Last met:** ${p.lastMet}${p.meetingCount && p.meetingCount > 1 ? ` (${p.meetingCount} meetings)` : ''}` : ''
-      ].filter(Boolean)
-      return {
-        label: p.name,
-        slugBase: jsSlugify(p.name),
-        body: `---\ntype: person\ntitle: ${JSON.stringify(p.name)}\ntimestamp: "${payload.generatedAt}"\nmanaged_by: metis-okf\n---\n\n# ${p.name}\n${metaLines.length ? '\n' + metaLines.join('\n') + '\n' : ''}`
-      }
-    })
+    payload.people
+      .filter((p) => p.name)
+      .map((p) => {
+        const metaLines = [
+          p.role ? `- **Role:** ${p.role}` : '',
+          p.email ? `- **Email:** ${p.email}` : '',
+          p.organization ? `- **Organization:** ${p.organization}` : '',
+          p.lastMet
+            ? `- **Last met:** ${p.lastMet}${p.meetingCount && p.meetingCount > 1 ? ` (${p.meetingCount} meetings)` : ''}`
+            : ''
+        ].filter(Boolean)
+        return {
+          label: p.name,
+          slugBase: jsSlugify(p.name),
+          body: `---\ntype: person\ntitle: ${JSON.stringify(p.name)}\ntimestamp: "${payload.generatedAt}"\nmanaged_by: metis-okf\n---\n\n# ${p.name}\n${metaLines.length ? '\n' + metaLines.join('\n') + '\n' : ''}`
+        }
+      })
   )
   const orgsCount = writeCategory(
     'organizations',
     'Organizations',
-    payload.organizations.filter((o) => o.name).map((o) => ({
-      label: o.name,
-      slugBase: jsSlugify(o.name),
-      body: `---\ntype: organization\ntitle: ${JSON.stringify(o.name)}\ntimestamp: "${payload.generatedAt}"\nmanaged_by: metis-okf\n---\n\n# ${o.name}\n`
-    }))
+    payload.organizations
+      .filter((o) => o.name)
+      .map((o) => ({
+        label: o.name,
+        slugBase: jsSlugify(o.name),
+        body: `---\ntype: organization\ntitle: ${JSON.stringify(o.name)}\ntimestamp: "${payload.generatedAt}"\nmanaged_by: metis-okf\n---\n\n# ${o.name}\n`
+      }))
   )
   const projCount = writeCategory(
     'projects',
     'Projects & Deals',
-    payload.projects.filter((p) => p.name).map((p) => ({
-      label: p.name,
-      slugBase: jsSlugify(p.name),
-      body: `---\ntype: project\ntitle: ${JSON.stringify(p.name)}\ntimestamp: "${payload.generatedAt}"\nmanaged_by: metis-okf\n---\n\n# ${p.name}\n`
-    }))
+    payload.projects
+      .filter((p) => p.name)
+      .map((p) => ({
+        label: p.name,
+        slugBase: jsSlugify(p.name),
+        body: `---\ntype: project\ntitle: ${JSON.stringify(p.name)}\ntimestamp: "${payload.generatedAt}"\nmanaged_by: metis-okf\n---\n\n# ${p.name}\n`
+      }))
   )
   const decCount = writeCategory(
     'decisions',
     'Decisions & Commitments',
-    payload.decisions.filter((d) => d.title).map((d, i) => ({
-      label: d.title,
-      slugBase: jsSlugify(d.date ? `${d.date}-${d.title}` : `${i + 1}-${d.title}`),
-      body: `---\ntype: decision\ntitle: ${JSON.stringify(d.title)}\ntimestamp: "${d.date || payload.generatedAt}"\nmanaged_by: metis-okf\n---\n\n# ${d.title}\n`
-    }))
+    payload.decisions
+      .filter((d) => d.title)
+      .map((d, i) => ({
+        label: d.title,
+        slugBase: jsSlugify(d.date ? `${d.date}-${d.title}` : `${i + 1}-${d.title}`),
+        body: `---\ntype: decision\ntitle: ${JSON.stringify(d.title)}\ntimestamp: "${d.date || payload.generatedAt}"\nmanaged_by: metis-okf\n---\n\n# ${d.title}\n`
+      }))
   )
   const mtgCount = writeCategory(
     'meetings',
     'Meetings',
-    payload.meetings.filter((m) => m.title).map((m) => ({
-      label: m.title,
-      slugBase: jsSlugify(m.title),
-      collisionSlugBase: m.date ? jsSlugify(`${m.title}-${m.date}`) : undefined,
-      body: `---\ntype: meeting\ntitle: ${JSON.stringify(m.title)}\ntimestamp: "${m.date || payload.generatedAt}"\nmanaged_by: metis-okf\n---\n\n# ${m.title}\n\n${m.summary}\n`
-    }))
+    payload.meetings
+      .filter((m) => m.title)
+      .map((m) => ({
+        label: m.title,
+        slugBase: jsSlugify(m.title),
+        collisionSlugBase: m.date ? jsSlugify(`${m.title}-${m.date}`) : undefined,
+        body: `---\ntype: meeting\ntitle: ${JSON.stringify(m.title)}\ntimestamp: "${m.date || payload.generatedAt}"\nmanaged_by: metis-okf\n---\n\n# ${m.title}\n\n${m.summary}\n`
+      }))
   )
   const topicsList = [...new Set(payload.meetings.flatMap((m) => m.topics).filter(Boolean))]
   const topicCount = writeCategory(
@@ -677,7 +692,8 @@ function runJsFallback(outDir: string, payload: OkfPayload, nowMs: number): OkfO
       : '---\ntype: log\ntitle: "Second Brain Activity Log"\n---\n\n# Activity Log\n\n'
     writeFileSafeNoSymlink(
       logPath,
-      prev + `- \`${payload.generatedAt}\` · OKF organize (js-fallback): ${mtgCount} meetings, ${peopleCount} people, ${links} links (wrote ${filesWritten}, pruned ${filesPruned})\n`
+      prev +
+        `- \`${payload.generatedAt}\` · OKF organize (js-fallback): ${mtgCount} meetings, ${peopleCount} people, ${links} links (wrote ${filesWritten}, pruned ${filesPruned})\n`
     )
   }
 

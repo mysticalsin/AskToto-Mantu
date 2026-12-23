@@ -610,7 +610,8 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                 onSettings={onBarSettings}
                 onOpenReader={openRightEdgeReader}
                 detailsAvailable={commandState.proposalId !== null || readerDetailErrors.length > 0}
-                readerStrings={rightEdgeCopy} stealth={hiddenFromScreenShare(settings?.contentProtection)}
+                readerStrings={rightEdgeCopy}
+                stealth={hiddenFromScreenShare(settings?.contentProtection)}
               />
             ) : rightEdgePresentation ? null : (
               <Bar

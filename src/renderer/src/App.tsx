@@ -109,7 +109,13 @@ const TITLE_BUDGET = 50
 // Default meeting title: first substantive quote (skipping 1-char ASR glitches like "W"), trimmed to a whole word.
 const defaultMeetingTitle = (lines: TranscriptLine[], mode: ConversationMode): string => {
   const fallback = `${mode} meeting`
-  const pick = (pred: (l: TranscriptLine) => boolean): string | undefined => lines.find((l) => { const t = l.text?.trim() ?? ''; return pred(l) && (t.match(/\p{L}/gu) ?? []).length >= 4 && t.split(/\s+/).filter(Boolean).length >= 2 })?.text?.trim()
+  const pick = (pred: (l: TranscriptLine) => boolean): string | undefined =>
+    lines
+      .find((l) => {
+        const t = l.text?.trim() ?? ''
+        return pred(l) && (t.match(/\p{L}/gu) ?? []).length >= 4 && t.split(/\s+/).filter(Boolean).length >= 2
+      })
+      ?.text?.trim()
   const quote = pick((l) => l.speaker === 'them') ?? pick(() => true)
   if (!quote) return fallback
   if (quote.length <= TITLE_BUDGET) return quote
@@ -1264,8 +1270,11 @@ export function App(): JSX.Element {
     })
     const finalizeStopped = (): void => {
       advanceMeetingSession(meetingSessionRef, 'drained')
-      if (meetingStartRef.current > 0) void window.toto.discardDraftTranscript?.(meetingStartRef.current).catch(() => undefined)
-      setView('answer'); setCollapsed(false); setConsentObjectionStopped(true)
+      if (meetingStartRef.current > 0)
+        void window.toto.discardDraftTranscript?.(meetingStartRef.current).catch(() => undefined)
+      setView('answer')
+      setCollapsed(false)
+      setConsentObjectionStopped(true)
       void window.toto.notifyConsentRecordingStopped?.()
     }
     listen.stop(finalizeStopped)
@@ -1299,7 +1308,10 @@ export function App(): JSX.Element {
   const toggleListen = useCallback(
     () =>
       runListenToggle(
-        { listening: listen.listening && !listen.stopWaiting(), stopInProgress: stopInProgress(meetingSessionRef.current) },
+        {
+          listening: listen.listening && !listen.stopWaiting(),
+          stopInProgress: stopInProgress(meetingSessionRef.current)
+        },
         {
           startListen: (onStarted) =>
             guardReviewNav(() => {
@@ -2142,7 +2154,9 @@ export function App(): JSX.Element {
     retryAnswer,
     goDeeper,
     captureAccel,
-    rightEdgePresentation, openSettings, liveRecapRunId: liveRecapTargetRef.current?.runId
+    rightEdgePresentation,
+    openSettings,
+    liveRecapRunId: liveRecapTargetRef.current?.runId
   })
   const reviewBody = useMemo(() => {
     // Live summary is this meeting's recap run; History shows the saved past-meeting recap.
@@ -2435,7 +2449,12 @@ export function App(): JSX.Element {
           onOpenCoach={openExternalPreBriefCoach}
           onStartListen={startExternalPreBriefListen}
           stealth={hiddenFromScreenShare(settings?.contentProtection)}
-          overlayHidden={isExternalPreBriefOverlayHidden({ overlayPeeked: Boolean(overlayPeeked), overlayLayout, overlaySurfaceRevealed: Boolean(overlaySurfaceRevealed), overlaySpring })}
+          overlayHidden={isExternalPreBriefOverlayHidden({
+            overlayPeeked: Boolean(overlayPeeked),
+            overlayLayout,
+            overlaySurfaceRevealed: Boolean(overlaySurfaceRevealed),
+            overlaySpring
+          })}
         />
       }
       setRoot={setRoot}
