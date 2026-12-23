@@ -1,4 +1,5 @@
 import { briefIsEmpty, composeBrief, type BriefResult, type CoachBrief } from '@shared/live-coach/brief'
+import { recordingIsThatMeeting } from '@shared/live-coach/consent'
 import type { SealedScope } from '../../infra/storage/sealed-scoped-store'
 import type { BrainBriefPort } from './brief-brain-port'
 import type { Counterpart, CounterpartSource } from './counterpart'
