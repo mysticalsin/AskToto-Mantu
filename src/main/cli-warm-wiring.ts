@@ -3,6 +3,8 @@
  * when the user is signed in. METIS_PERF_LAZY_WARM_OFF=1 restores the boot spawn via demandWarmCli.
  */
 import { app } from 'electron'
+import { cpus, totalmem } from 'node:os'
+import { computeLowResourceProfile, marketedRamGB } from '@shared/device-budget'
 import { authSessionGeneration, requireAuth, subscribeSpeechAuthLeaseInvalidation } from './auth'
 import { cliWarmHooks } from './cli-lean'
 import { WarmCli, type WarmGate } from './cli-warm'
@@ -22,7 +24,16 @@ export const realWarmGate: WarmGate = {
   }
 }
 
-export const warmCli = new WarmCli({ gate: realWarmGate })
+function weakPc(): boolean {
+  try {
+    const { tier } = computeLowResourceProfile(cpus().length, marketedRamGB(totalmem()), process.platform)
+    return tier === 'ultra-low-end' || tier === 'low-end'
+  } catch {
+    return false
+  }
+}
+
+export const warmCli = new WarmCli({ gate: realWarmGate, weakPc: weakPc() })
 
 let watching = false
 /** Sign-out, an owner change and quit end the child at once (the gate also re-checks them on every ask). */
@@ -30,9 +41,9 @@ function watchOwnership(): void {
   if (watching) return
   watching = true
   try {
-    subscribeSpeechAuthLeaseInvalidation(() => warmCli.stop())
-    onMemoryPartitionChange(() => warmCli.stop())
-    app?.once?.('will-quit', () => warmCli.stop())
+    subscribeSpeechAuthLeaseInvalidation(() => warmCli.stop('you signed out or switched accounts'))
+    onMemoryPartitionChange(() => warmCli.stop('the signed-in memory changed'))
+    app?.once?.('will-quit', () => warmCli.stop('Métis is quitting'))
   } catch {
     /* the per-ask gate still holds without the watchers */
   }
