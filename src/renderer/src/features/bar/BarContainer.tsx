@@ -19,7 +19,7 @@ import { CommandProposalHost } from '../../components/CommandProposalHost'
 import { CloudSpeechConsentPrompt } from '../../components/CloudSpeechConsentPrompt'
 import { QuickActions } from '../../components/QuickActions'
 import { FailoverChip } from '../../components/FailoverChip'
-import { ApiKeyPrompt, CONNECT_AI_NOTICE } from '../../components/ApiKeyPrompt'
+import { ApiKeyPrompt, CONNECT_AI_NOTICE, orgBlockedNotice, removedAiPrompt } from '../../components/ApiKeyPrompt'
 import { Panel } from '../../components/Panel'
 import { VoiceActionsLayer } from '../../components/voice/VoiceActionsLayer'
 import { useCommandPalette } from './useCommandPalette'
@@ -838,8 +838,9 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                 !showListeningChrome && (
                   <FailoverChip hop={settings.lastFailover} onHide={setFailoverDismissedAt} refresh={refresh} />
                 )}
-              {/* Suppressed once the on-device safety net can answer (matches requireProvider gate). */}
+              {/* Suppressed once the on-device safety net can answer; same three cases as requireProvider (MQA-216). */}
               {apiKeyNotice ??
+                removedAiPrompt(settings, view === 'settings' || showListeningChrome, openSettings, patch) ??
                 (settings &&
                   !rightEdgeDockVisible &&
                   !settings.providerReady &&
@@ -849,7 +850,6 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                   !showListeningChrome &&
                   (() => {
                     const activeDef = PROVIDERS[settings.provider]
-                    // MQA-216: same three cases as requireProvider above, in the same order.
                     const blockedByOrg =
                       !!settings.allowedProviders && !settings.allowedProviders.includes(settings.provider)
                     const needsEndpoint =
@@ -863,7 +863,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                             ? `Add your ${activeDef.label} endpoint URL`
                             : `Set up ${activeDef.label} in Settings`
                     const notice = blockedByOrg
-                      ? 'Your organization restricts which providers you can use. Switch to an approved provider here.'
+                      ? orgBlockedNotice(settings.allowedProviders!)
                       : needsEndpoint
                         ? `No endpoint URL set for ${activeDef.label}. Open Settings → Advanced and add it.`
                         : CONNECT_AI_NOTICE

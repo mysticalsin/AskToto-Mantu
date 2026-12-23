@@ -10,7 +10,8 @@ import { join } from 'node:path'
 import { effectiveCloudSttProvider, legacyDirectTokenGated } from '@shared/cloud-stt-provider'
 import { auditLog, mainLog } from './logger'
 import { getPublishedSettingsObservation } from './settings-observation'
-import { clearApiKey, getSettings } from './store'
+import { providerWasNeverChosen } from './settings-origin'
+import { clearApiKey, getSettings, setSettings } from './store'
 
 const exists = (path: string): Promise<boolean> =>
   access(path).then(
@@ -29,7 +30,13 @@ export async function retireCloudflareAiKey(): Promise<void> {
       !legacyDirectTokenGated(settings) &&
       effectiveCloudSttProvider(settings.enterpriseLive, settings.cloudSttProvider) === 'cloudflare-nova3'
     const keyFile = join(app.getPath('userData'), 'key-cloudflare.bin')
-    if (!speechReadsIt && (await exists(keyFile))) {
+    const hadKey = await exists(keyFile)
+    // Company AI answered for them: its key is here, no layer names a provider and no CLI answers instead.
+    // Saved before the erase, so a failed save is tried again while the key can still say who they are.
+    if (hadKey && providerWasNeverChosen(settings) && !Object.values(settings.cliConnected).some(Boolean)) {
+      setSettings({ companyAiRemovedNotice: true })
+    }
+    if (!speechReadsIt && hadKey) {
       clearApiKey('cloudflare')
       if (await exists(keyFile)) return // still on disk: try again next launch
       auditLog('key.removed', { provider: 'cloudflare' })

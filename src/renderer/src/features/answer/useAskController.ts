@@ -5,7 +5,7 @@ import type { RendererView } from '@shared/renderer-view'
 import type { OpenTab } from '../../lib/app-launch'
 import { applyCaveman, DEFAULT_ASK_CAVEMAN } from '@shared/caveman-ask'
 import { PROVIDERS, providerBaseUrl, requiresUserBaseUrl } from '@shared/providers'
-import { CONNECT_AI_NOTICE } from '@shared/ask-routing'
+import { CONNECT_AI_NOTICE, orgBlockedNotice } from '@shared/ask-routing'
 import { isScreenCapturePermissionError, withCaptureTimeout } from '@shared/screen-capture'
 import { detectNoDecisionEnding } from '@shared/wrapup'
 import { transcriptStateKey } from '@shared/hash'
@@ -211,7 +211,7 @@ export function useAskController(deps: AskControllerDeps) {
       openSettings(
         'ai',
         blockedByOrg
-          ? 'Your organization restricts which providers you can use. Switch to an approved provider here.'
+          ? orgBlockedNotice(settings!.allowedProviders!)
           : needsEndpoint
             ? `No endpoint URL set for ${PROVIDERS[settings!.provider].label}. Open Settings → Advanced and add it.`
             : CONNECT_AI_NOTICE

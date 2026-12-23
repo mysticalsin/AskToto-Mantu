@@ -1097,6 +1097,7 @@ import { formatResetPhrase } from '@shared/reset-time'
 import { applySpeakerNames, clusterNamePairsFromAlignment } from '@shared/transcript-align'
 import { freezeAsciiUserAgent } from './app-user-agent'
 import { retireCloudflareAiKey } from './removed-cloudflare-key'
+import { isFromUnreadableSettings } from './settings-origin'
 
 // DevTools stay reachable only where dev-env permits them; packaged builds ignore ASKTOTO_DEVTOOLS.
 const DEVTOOLS_ENABLED = devToolsEnabled()
@@ -2322,14 +2323,10 @@ function reconcileLaunchAtLogin(): boolean {
 function publicSettings(): PublicSettings {
   const s = getSettings()
   const loginItemOpenAtLogin = publicLoginItemOpenAtLogin(s)
-  // Active provider is usable: key present AND any provider-specific setup done (Dust needs a workspace +
-  // a chosen base agent; custom needs an https base URL). Drives the add-key CTA so it only shows when the
-  // app genuinely can't answer yet — not when a key for a DIFFERENT provider exists.
+  // Is the active provider usable? Drives the add-key CTA, so another provider's key does not count.
   const activeDef = PROVIDERS[s.provider]
-  // Org allowlist (null = unrestricted) — the SAME source of truth askStart's attempt()/failover() enforce
-  // at request time. Folding it in here keeps UI readiness from drifting out of sync with what's actually
-  // allowed to answer (previously a blocked provider could show "ready" with no setup CTA, then reject
-  // every ask).
+  // Org allowlist (null = unrestricted), the one attempt() and failover() enforce. Unreadable settings count as
+  // ready, so the ask reaches main and is refused in words instead of turning into a setup prompt.
   const allowed = narrowAllowedForCapability(s, getAllowedProviders(), 'askChat', [...CLI_PROVIDER_IDS, 'local'])
   const funded = operatorFundedProviders()
   // No provider receives pixels. A screen ask is available when some provider can take the OCR text.
@@ -2340,6 +2337,7 @@ function publicSettings(): PublicSettings {
     return !requiresUserBaseUrl(p) || !!providerBaseUrl(p, s)
   }
   const providerReady =
+    isFromUnreadableSettings(s) ||
     ((!allowed || allowed.includes(s.provider)) &&
       (activeDef.kind === 'cli'
         ? !!s.cliConnected[s.provider]

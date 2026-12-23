@@ -14,7 +14,6 @@ import type { PublicSettings } from '@shared/ipc'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { effectiveCloudSttProvider, type CloudSttProviderId } from '@shared/cloud-stt-provider'
 import { MODEL_POLICY_CAPABILITY_LABELS } from '@shared/model-policy'
-import { SPEECH_TOKEN_ID } from '@shared/providers'
 import { isWindows } from '../../lib/keys'
 import { FieldHint, TextButton } from '../../components/ui'
 import { LazyInput } from '../../ui/LazyText'
@@ -27,6 +26,7 @@ import type { OptionalComponentsBridge } from './OptionalComponentsSection'
 import type { SpeechPackBridge } from './SpeechPackSection'
 import { OnDeviceSpeechSettings } from './OnDeviceSpeechSettings'
 import { CloudSpeechSection } from './CloudSpeechSection'
+import { SpeechTokenField } from './SpeechTokenField'
 import { SpeechSlotControl } from './SpeechSlotControl'
 import { MicLevelMeter } from './MicLevelMeter'
 import { DictationSection } from './DictationSection'
@@ -395,21 +395,7 @@ export function AudioTab({
                           ? ' Cloudflare token is seated.'
                           : ' Cloudflare token is not seated yet.'}
                       </p>
-                      <label className="flex flex-col gap-1 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
-                        Cloudflare account token
-                        <input
-                          type="password"
-                          autoComplete="off"
-                          placeholder="Paste to save"
-                          aria-label="Cloudflare account token for Nova"
-                          className={'w-full ' + ctl}
-                          onBlur={(e) => {
-                            const token = e.target.value.trim()
-                            e.target.value = ''
-                            if (token) void window.toto.setApiKey(SPEECH_TOKEN_ID, token).then(() => patch({}))
-                          }}
-                        />
-                      </label>
+                      <SpeechTokenField saved={!!settings.hasKeys?.cloudflare} onChanged={() => void patch({})} />
                       <label className="flex flex-col gap-1 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
                         Cloudflare account id
                         <LazyInput

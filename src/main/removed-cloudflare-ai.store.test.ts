@@ -69,6 +69,17 @@ describe('a profile saved while Cloudflare AI existed', () => {
     expect(getAllowedProviders()).toEqual([])
   })
 
+  it('allows no AI when the policy locked the provider to Cloudflare, never another vendor', () => {
+    write('managed-config.json', { provider: 'cloudflare', locked: ['provider'] })
+    write('settings.json', { provider: 'openai' })
+    expect(getAllowedProviders()).toEqual([])
+  })
+
+  it('leaves an unlocked managed Cloudflare default open to the person', () => {
+    write('managed-config.json', { provider: 'cloudflare' })
+    expect(getAllowedProviders()).toBeNull()
+  })
+
   it('does not rewrite the file just by reading it', () => {
     write('settings.json', { provider: 'cloudflare' })
     const before = readFileSync(join(userData, 'settings.json'))

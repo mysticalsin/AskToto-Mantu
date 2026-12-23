@@ -37,8 +37,8 @@ import {
 } from '@shared/providers'
 import { DUST_EMPTY_AGENTS_ERROR } from '@shared/dust-validate'
 import { mainLog } from './logger'
-import { withFirstReadyProvider } from './first-ready-provider'
-import { withoutCloudflareAi, withoutRemovedProvider } from './removed-cloudflare-ai'
+import { isPickStale, withFirstReadyProvider } from './first-ready-provider'
+import { allowedProvidersFrom, withoutCloudflareAi } from './removed-cloudflare-ai'
 import {
   KeychainKeyRecoveryError,
   decryptSecret,
@@ -274,10 +274,7 @@ export function getEgressAllowlist(): string[] | null {
  *  settings-schema key, and an explicit empty array is a deny-all policy. */
 export const getAllowedProviders = (): string[] | null =>
   cachedPolicyParse('allowed', (admin, user) =>
-    withoutRemovedProvider(
-      (admin ? managedPolicyAuthority.parseAllowed(admin, 'admin') : null) ??
-        (user ? managedPolicyAuthority.parseAllowed(user, 'user') : null)
-    )
+    allowedProvidersFrom(managedPolicyAuthority, admin, user, getLockedKeys)
   )
 
 export function getAdminLocalSpeechPackPolicy(): LocalSpeechPackPolicy | null {
@@ -690,6 +687,7 @@ export function getSettings(): Settings {
   const m = currentSettingsMtimes()
   if (
     _settingsCache &&
+    !isPickStale(_settingsCache.value) &&
     _settingsCache.userPath === m.userPath &&
     _settingsCache.userMtime === m.userMtime &&
     _settingsCache.managedMtime === m.managedMtime &&
@@ -791,7 +789,7 @@ export function getSettings(): Settings {
       : SettingsSchema.parse({ ...DEFAULT_SETTINGS, brokerSpeech: effectiveBrokerSpeech })
   }
 
-  value = withFirstReadyProvider(value, [raw, managed], getAllowedProviders, (id) => fileExists(keyPath(id)))
+  value = withFirstReadyProvider(value, stored && [raw, managed], getAllowedProviders, (id) => fileExists(keyPath(id)))
   const readable = stored !== null && managedPolicyAuthority.readable
   freshLeanSpeechAuthority.observeStorePolicy(
     value,

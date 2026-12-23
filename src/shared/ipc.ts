@@ -934,8 +934,7 @@ const BundledLocalModelIdSchema = z.preprocess(
 )
 
 export const BaseSettingsSchema = z.object({
-  // A placeholder for a profile with nothing set up. A profile that never chose a provider gets the first ready one
-  // when settings are read (store.ts, firstReadyProvider).
+  // A placeholder: a profile that never chose a provider gets the first ready one on read (store.ts).
   provider: ProviderIdSchema.default('anthropic'),
   // CLI-vs-API priority. 'api' (default) keeps the explicitly-chosen `provider` as primary. 'cli' makes a
   // connected CLI integration (Claude/Codex) the primary so the user's local subscription is used before
@@ -1175,6 +1174,7 @@ export const BaseSettingsSchema = z.object({
   // before it's sent to a cloud model. On by default; never touches the typed question or the saved file.
   redactSensitive: z.boolean().default(true),
   lastConsentReminderAt: z.number().default(0),
+  companyAiRemovedNotice: z.boolean().optional(), // set when the Company AI key is retired, cleared by its prompt
   // Words the ASR engine consistently mishears, always corrected in the live transcript (commitLine).
   asrCorrections: z.array(AsrCorrectionPairSchema).max(100).default([]),
   // Entity-casing bias (SAFE — exact-match only, never phonetic/fuzzy): spell people/account names the

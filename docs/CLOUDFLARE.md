@@ -19,8 +19,11 @@ Cloud speech (`cloudflare-nova3`) still runs through Cloudflare, on one of two t
 
 - A saved `cloudflare` provider, fallback entry or allowed-provider entry is ignored. Every other setting is kept.
 - `cloudflareBaseUrl` is dropped. An account id inside it moves to `cloudflareAccountId`.
-- The saved token is erased once, unless cloud speech on this device reads it.
+- The saved token is erased once, unless cloud speech on this device reads it. A token pasted for speech is
+  therefore lost on a device using on-device speech at that first launch (add it again in Settings > Audio),
+  and an older build installed afterwards finds no key.
 - An `allowedProviders` list that named only `cloudflare` becomes empty, which allows no provider.
+- A managed policy that locks `provider` to `cloudflare` also allows no provider.
 
 ## Operator dashboard
 
