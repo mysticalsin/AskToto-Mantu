@@ -494,6 +494,20 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     evidence: ['src/main/lifecycle/startup-reason']
   },
   {
+    id: 'publish-removal',
+    kind: 'app-component',
+    title: 'Unfinished page removal',
+    reads: 'Nothing: an empty file saying that published pages still have to be removed.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P0',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Removed once the pages are gone, or when publishing is turned on again.',
+    howToDelete: 'Nothing to delete: Métis removes it itself.',
+    userDataEntries: ['publish-removal-pending'],
+    evidence: ['src/main/brain/published-removal']
+  },
+  {
     id: 'teams-notice-told',
     kind: 'app-component',
     title: 'Teams notice memory',

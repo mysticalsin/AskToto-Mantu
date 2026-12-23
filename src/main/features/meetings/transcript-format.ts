@@ -49,6 +49,7 @@ export function participantsFromLines(lines: readonly Pick<TranscriptLine, 'spea
   const out: string[] = []
   const seen = new Set<string>()
   for (const line of lines) {
+    if (line.speaker === 'unknown' && line.name === 'Note') continue // the app's own note, not a person
     const label = transcriptSpeakerLabel(line)
       .replace(/[,[\]]/g, ' ')
       .replace(/\s+/g, ' ')

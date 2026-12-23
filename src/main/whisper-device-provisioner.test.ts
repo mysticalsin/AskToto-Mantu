@@ -257,3 +257,23 @@ describe('whisper-device-provisioner', () => {
     expect(h.fetchImpl).not.toHaveBeenCalled()
   })
 })
+
+describe('a Whisper download that cannot start says why, so setup does not show it downloading', () => {
+  it('reports an egress block from the automatic install', async () => {
+    const h = setupHarness({ egressAllowed: () => false })
+    await h.provisioner.maybeAutoInstallBestWhisperForDevice()
+    const state = await h.provisioner.getWhisperDeviceTierState()
+    expect(state.status).toBe('error')
+    expect(state.error).toMatch(/blocked by network egress policy/)
+    expect(h.fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('reports a full disk', async () => {
+    const h = setupHarness()
+    h.setSpecs({ freeDiskBytes: 0 })
+    await h.provisioner.maybeAutoInstallBestWhisperForDevice()
+    const state = await h.provisioner.getWhisperDeviceTierState()
+    expect(state.status).toBe('error')
+    expect(state.error).toMatch(/^Not enough free disk space/)
+  })
+})

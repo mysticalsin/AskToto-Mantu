@@ -7,6 +7,7 @@
  *   after extraction   retainExtraction()   CallType routing + the authoritative validator
  *   on a skip          recordRetentionSkip() ingest-log entry with the reason and CallType, plus the audit event
  */
+import { access } from 'node:fs/promises'
 import type { Settings } from '@shared/ipc'
 import { MeetingExtractionSchema, type BrainIndex, type MeetingExtraction } from '@shared/brain'
 import { computeCallMetrics, nextStepFrom } from '@shared/brain-call-metrics'
@@ -26,6 +27,7 @@ import { filterEventFromReport } from '@shared/brain-filter-event'
 import { emitBrainFilterEvent } from './brain-filter-sink'
 import { suppressForgotten } from './forget-suppress'
 import { hasMeetingFlag, readMeetingFields } from '../features/meetings/meeting-document'
+import { getMeetingSpeechReadLimitBytes } from '../features/meetings/meeting-speech'
 import { auditLog, mainLog } from '../logger'
 
 let adminOverride: unknown
@@ -130,6 +132,26 @@ const SKIP_BY_CATEGORY: Partial<Record<CallType['category'], RetentionSkipReason
 /** An extraction-shaped marker for "do not store": ingestExtraction records the skip and writes nothing else. */
 export function policySkipMarker(reason: RetentionSkipReason, callType?: CallType | null): MeetingExtraction {
   return MeetingExtractionSchema.parse({ retention_skipped: reason, ...(callType ? { call_type: callType } : {}) })
+}
+
+/** A meeting flagged while its extraction was running: asked again right before anything is stored. A transcript
+ *  that is there but cannot be read may have just been flagged, so the job fails and is tried again. */
+export async function lateGate(
+  x: MeetingExtraction,
+  source: { status: string; text?: string },
+  file: string
+): Promise<MeetingExtraction> {
+  if (x.retention_skipped) return x
+  // A missing file, and a reader with no limit configured, read as 'unreadable' too: there is nothing to ask then.
+  const onDisk = (): Promise<boolean> =>
+    access(file).then(
+      () => true,
+      () => false
+    )
+  const locked = source.status === 'unreadable' && getMeetingSpeechReadLimitBytes() !== undefined && (await onDisk())
+  if (source.status === 'not-on-device' || locked) throw new Error('Meeting could not be read again before storing.')
+  const flagged = source.status === 'ok' && hasMeetingFlag(source.text ?? '', 'confidential')
+  return flagged ? policySkipMarker('confidential') : x
 }
 
 /** Before the model is called: a meeting that must never be extracted yields its skip marker. */
