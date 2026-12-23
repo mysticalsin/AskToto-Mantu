@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CONVERSATION_MODES } from '@shared/ipc'
 import type { TranscriptLine } from '@shared/ipc'
 import { NavigationGuardService } from '../../lib/navigation-guard'
@@ -47,6 +47,14 @@ function renderReview(mode: string, extras: { past?: boolean; cold?: boolean; re
 }
 
 describe('Review shows one summary, and only that meeting mode block', () => {
+  // The page shows a running duration: two renders on either side of a second would differ.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 1_700_000_060_000 })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('hides the cold-call block for every mode except cold-call, even if coaching was passed in', () => {
     for (const mode of CONVERSATION_MODES) {
       if (mode === 'cold-call') continue
