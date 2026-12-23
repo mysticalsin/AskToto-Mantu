@@ -61,7 +61,7 @@
     "src/renderer/src/features/settings/ApiKeyOne.tsx": 846,
     "src/renderer/src/features/settings/DustSetup.tsx": 885,
     "src/renderer/src/features/settings/SettingsRoot.tsx": 832,
-    "src/renderer/src/lib/listen-decode-pump.ts": 812,
+    "src/renderer/src/lib/listen-decode-pump.ts": 811,
     "src/renderer/src/state.ts": 843,
     "src/shared/brain.ts": 809,
     "src/shared/data-store-inventory.ts": 856,
