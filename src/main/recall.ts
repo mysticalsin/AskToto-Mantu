@@ -572,7 +572,7 @@ async function updateMeetingRecapUnlocked(
   }
 
   // Generated text may predate the names on the lines. Stored notes written back keep their settled or typed owners.
-  if (recapStatus && recapBodyOf(text, type) !== body) updated = await settledSummary(updated)
+  if (recapStatus && recapBodyOf(text, type) !== body) updated = await settledSummary(updated, settings.profile?.name)
   const doc = retitledFromSummary(parse(updated), recapStatus ? body : '')
   if (recapStatus !== undefined && !doc) {
     return { ok: false, error: 'Could not save the summary status: missing meeting frontmatter.' }

@@ -71,7 +71,8 @@ function ownerIsShown(
   const { took } = closest(words(task), promises)
   if (SELF.has(who)) return !took.length || took.some((p) => p.you)
   const theirs = [...others].some((name) => firstName(name) === who)
-  if (took.some((p) => (p.you ? isUser(who, lines, others) : firstName(p.name) === who))) return true
+  // Their own promise: the name their microphone line carries, or one the meeting shows to be theirs.
+  if (took.some((p) => firstName(p.name) === who || (p.you && isUser(who, lines, others)))) return true
   // Asked, or said of them: a line that names them with what the task does, and is not its speaker's own promise.
   const wanted = words(task)
   const verb = [...words(task.split(/\s+/)[0] ?? '')][0]

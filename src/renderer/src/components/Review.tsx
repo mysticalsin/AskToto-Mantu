@@ -43,7 +43,7 @@ import {
 } from './review/review-format'
 import { PassageNotFound, ReviewTranscript } from './review/ReviewTranscript'
 import { savedLinesChanged, useReviewLines } from './review/useReviewLines'
-import { withSavedOwners } from '@shared/recap-saved-owners'
+import { keepGainedOwners, withSavedOwners } from '@shared/recap-saved-owners'
 import { disregardHandler, emptyMeeting, useEmptyReason } from './review/empty-meeting'
 import { crmCopy, ReviewActionRow, ReviewExportMenu, useRecapAnnouncement } from './review/ReviewActions'
 import { ReviewHeader } from './review/ReviewHeader'
@@ -240,7 +240,8 @@ export const Review = memo(function Review({
   coach?: ReviewCoachInput
 }): JSX.Element {
   const askToConfirm = useConfirm()
-  const { note: carefulNote, lines, better, savedRecap } = useReviewLines(savedPath, liveLines) // the careful pass, then saved names
+  const [editingRecap, setEditingRecap] = useState(false)
+  const { note: carefulNote, lines, better, savedRecap } = useReviewLines(savedPath, liveLines, editingRecap, recap)
   const [copied, flashCopied] = useFlash(1500)
   const [notesCopied, flashNotesCopied] = useFlash(1500)
   const [jsonCopied, flashJsonCopied] = useFlash(1500)
@@ -299,7 +300,6 @@ export const Review = memo(function Review({
   // no longer matches the prop (see displayedRecapText). `recapText` is the single value every consumer
   // below (Markdown render, Copy Summary, Export JSON/PDF, CRM payload) reads, so an edit reflects
   // everywhere at once.
-  const [editingRecap, setEditingRecap] = useState(false)
   const [recapDraft, setRecapDraft] = useState('')
   const [recapSaving, setRecapSaving] = useState(false)
   const [recapEditError, setRecapEditError] = useState<string | null>(null)
@@ -354,11 +354,12 @@ export const Review = memo(function Review({
       onUpdateRecap,
       onRecapSaved
     })
-  const recapDirty = editingRecap && recapDraft !== recapText
+  const recapBaseRef = useRef('') // the summary as the editor opened it: owners may be gained while it is open
+  const recapDirty = editingRecap && keepGainedOwners(recapDraft, recapBaseRef.current, recapText) !== recapText
   const startEditRecap = (): void => {
     recapEditIdentityRef.current.session += 1
     recapEditIdentityRef.current.draftRevision = 0
-    setRecapDraft(recapText)
+    setRecapDraft((recapBaseRef.current = recapText))
     setRecapEditError(null)
     setEditingRecap(true)
   }
@@ -368,8 +369,7 @@ export const Review = memo(function Review({
     setEditingRecap(false)
     setRecapEditError(null)
   }
-  // Esc with unsaved changes asks first (Q07, D4-22), through the same "Save recap changes?" sheet as leaving
-  // the screen. The Cancel button stays a deliberate discard: pressing it already says "throw this away".
+  // Esc with unsaved changes asks first (Q07, D4-22), as leaving the screen does. The Cancel button stays a discard.
   const requestCancelEditRecap = async (): Promise<void> => {
     if (!recapDirty) {
       cancelEditRecap()
@@ -381,8 +381,7 @@ export const Review = memo(function Review({
     recapEditIdentityRef.current.draftRevision += 1
     setRecapDraft(draft)
   }
-  // The dialog may retain this render's save callback while the user edits or reopens the editor.
-  // Keep its draft and identity together; an older callback must not borrow the new edit's identity.
+  // A dialog may keep this render's save callback while the editor changes: its draft and identity stay together.
   const recapEditSnapshot = { ...recapEditIdentityRef.current }
   const saveRecap = async (): Promise<boolean> => {
     if (
@@ -396,7 +395,7 @@ export const Review = memo(function Review({
     const forPath = savedPath
     const submittedSession = recapEditSnapshot.session
     const submittedDraftRevision = recapEditSnapshot.draftRevision
-    const submittedDraft = recapDraft
+    const submittedDraft = keepGainedOwners(recapDraft, recapBaseRef.current, recapText)
     const submittedText = submittedDraft.trim()
     setRecapSaving(true)
     setRecapEditError(null)
@@ -410,7 +409,7 @@ export const Review = memo(function Review({
       if (savedPathRef.current !== forPath) return false
       if (r.ok) {
         // Trimmed, as a disk re-read returns it (updateMeetingRecap + recallRead both trim the recap section).
-        setEditedRecap({ base: recap?.text ?? '', text: submittedText })
+        setEditedRecap({ base: recap?.text ?? '', text: (recapBaseRef.current = submittedText) })
         savedLinesChanged.notify() // read again: an earlier read must not put back an owner this edit removed
         onRecapSaved?.(submittedText)
         const editIsUnchanged =
