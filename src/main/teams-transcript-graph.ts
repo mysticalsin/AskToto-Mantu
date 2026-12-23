@@ -147,14 +147,15 @@ function fitsAboutAsWell(best: Fit, other: Fit, created: number): boolean {
 /**
  * The transcripts of each occurrence, oldest first. A transcript goes to the one occurrence it overlaps best;
  * one that is near none, or has no creation time, is left out rather than guessed. One that two occurrences
- * explain about equally well is returned as unclear.
+ * explain about equally well is returned as unclear, and one that is near none as unmatched.
  */
 export function matchTranscripts<T extends TranscriptRef>(
   occurrences: readonly Span[],
   transcripts: T[]
-): { matched: T[][]; unclear: T[] } {
+): { matched: T[][]; unclear: T[]; unmatched: T[] } {
   const matched: T[][] = occurrences.map(() => [])
   const unclear: T[] = []
+  const unmatched: T[] = []
   const dated = transcripts
     .map((transcript) => ({ transcript, created: graphUtcMs(transcript.createdDateTime) }))
     .filter((row) => Number.isFinite(row.created))
@@ -172,11 +173,11 @@ export function matchTranscripts<T extends TranscriptRef>(
       .filter((fit) => fit.score > -MATCH_GAP_MS)
       .sort((a, b) => b.score - a.score || a.distance - b.distance)
     const [best, other] = fits
-    if (!best) continue
-    if (other && fitsAboutAsWell(best, other, created)) unclear.push(transcript)
+    if (!best) unmatched.push(transcript)
+    else if (other && fitsAboutAsWell(best, other, created)) unclear.push(transcript)
     else matched[best.index]!.push(transcript)
   }
-  return { matched, unclear }
+  return { matched, unclear, unmatched }
 }
 
 /**

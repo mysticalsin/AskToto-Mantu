@@ -277,11 +277,12 @@ async function readParts(
 interface PullNotes {
   problems: Record<Refusal, number>
   unclear: number
+  unmatched: number
   truncated: boolean
   stopped: boolean
 }
 
-function problemNotice({ problems, unclear, truncated, stopped }: PullNotes): string {
+function problemNotice({ problems, unclear, unmatched, truncated, stopped }: PullNotes): string {
   const meetings = (n: number): string => `${n} meeting${n === 1 ? '' : 's'}`
   return [
     stopped ? 'The pull stopped early because you signed out or Métis is closing.' : '',
@@ -295,6 +296,9 @@ function problemNotice({ problems, unclear, truncated, stopped }: PullNotes): st
     problems.failed ? `${meetings(problems.failed)} could not be read. Pull again to retry.` : '',
     unclear
       ? `${unclear} transcript${unclear === 1 ? '' : 's'} could belong to more than one meeting date, so nothing was imported from ${unclear === 1 ? 'it' : 'them'}.`
+      : '',
+    unmatched
+      ? `${unmatched} transcript${unmatched === 1 ? '' : 's'} matched no meeting date on your calendar, so nothing was imported from ${unmatched === 1 ? 'it' : 'them'}.`
       : '',
     truncated ? 'The list from Microsoft Graph was cut short, so some meetings or transcripts were not checked.' : ''
   ]
@@ -412,10 +416,12 @@ export async function pullTeamsTranscripts(
     const notes: PullNotes = {
       problems: { 'no-access': 0, disabled: 0, busy: 0, failed: 0 },
       unclear: 0,
+      unmatched: 0,
       truncated: cal.truncated,
       stopped: false
     }
     const request = graphRequest(deps, { Authorization: `Bearer ${transcriptAuth.token}` }, stopped)
+    const since = deps.now() - days * 24 * 60 * 60_000
 
     for (const [joinUrl, occurrences] of occurrencesByMeeting(cal.events, deps.now())) {
       if (stopped()) break
@@ -428,8 +434,12 @@ export async function pullTeamsTranscripts(
           refused.add(listed)
         } else {
           notes.truncated ||= listed.truncated
-          const { matched, unclear } = matchTranscripts(occurrences, listed.transcripts)
+          const { matched, unclear, unmatched } = matchTranscripts(occurrences, listed.transcripts)
           notes.unclear += unclear.length
+          // A series keeps every old transcript: only one from the days asked for, not yet imported, is news.
+          notes.unmatched += unmatched.filter(
+            (t) => graphUtcMs(t.createdDateTime) >= since && !syncedSet.has(hashKey(listed.meetingId, t.id))
+          ).length
           for (const [index, occurrence] of occurrences.entries()) {
             const transcripts = matched[index]!
             if (transcripts.length === 0 || !(occurrence.endMs <= deps.now())) continue
