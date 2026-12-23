@@ -97,7 +97,8 @@ describe('2-Core / 4 GB RAM Windows Readiness & Endurance Stress Suite', () => {
     const ultraBudget = adaptiveDeviceBudget(2, 4)
     expect(ultraBudget.tier).toBe('ultra-low-end')
     expect(ultraBudget.asrThreads).toBe(1)
-    expect(ultraBudget.ocrInteractiveEdge).toBe(1280)
+    // 11 and 12 px text on a 1920 px screen is lost at any smaller edge (measured with on-device OCR).
+    expect(ultraBudget.ocrInteractiveEdge).toBe(1920)
     expect(ultraBudget.ocrIdleIntervalMs).toBe(20_000)
     expect(ultraBudget.ocrCpuPausePercent).toBe(35)
 
