@@ -78,9 +78,10 @@ describe('contextWaitCapMs', () => {
     expect(contextWaitCapMs('cli', 'answer')).toBe(CAP)
   })
 
-  it('leaves every other provider kind and ask mode uncapped', () => {
-    expect(contextWaitCapMs('openai', 'answer')).toBeUndefined()
-    expect(contextWaitCapMs('anthropic', 'answer')).toBeUndefined()
+  // Replaces the old pin "an API provider is never capped": a typed answer now waits 1.5 s on every provider.
+  it('caps a typed answer on every provider kind, and leaves vision uncapped', () => {
+    expect(contextWaitCapMs('openai', 'answer')).toBe(CAP)
+    expect(contextWaitCapMs('anthropic', 'answer')).toBe(CAP)
     expect(contextWaitCapMs('cli', 'vision')).toBeUndefined()
   })
 
