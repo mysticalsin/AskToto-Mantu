@@ -51,6 +51,8 @@ const PRECEDING_WORD_RE = /([\p{L}]+)[ \t]+$/u
 const FOLLOWING_OF_RE = /^[ \t]+of(?![\p{L}\p{N}_-])/iu
 const PAUSE_BEFORE_RE = /(?:^|[.!?,;:…—\n])[ \t]*$/u
 const PAUSE_AFTER_RE = /^[ \t]*(?:[.!?,;:…—\n]|$)/u
+const SENTENCE_START_RE = /(?:^|[.!?…\n])[ \t]*$/u
+const LOWERCASE_NEXT_RE = /^[ \t]+\p{Ll}/u
 
 function commandReplacement(rawCommand: string): string {
   const normalized = rawCommand.toLowerCase().replace(/\s+/g, ' ').trim()
@@ -82,7 +84,10 @@ function isGuardedProse(text: string, start: number, end: number): boolean {
   if (FOLLOWING_OF_RE.test(after)) {
     return true
   }
-  return !PAUSE_BEFORE_RE.test(before) && !PAUSE_AFTER_RE.test(after)
+  if (PAUSE_AFTER_RE.test(after)) return false
+  // A sentence that merely opens with the phrase ("New line items were added.") carries on in lower case.
+  if (SENTENCE_START_RE.test(before) && LOWERCASE_NEXT_RE.test(after)) return true
+  return !PAUSE_BEFORE_RE.test(before)
 }
 
 function tidyCommandBoundaries(text: string): string {

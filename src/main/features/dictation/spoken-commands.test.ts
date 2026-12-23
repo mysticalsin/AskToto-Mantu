@@ -89,7 +89,8 @@ describe('spoken-commands (V1)', () => {
       'The factory has two new line supervisors.',
       'He joined as next line in command.',
       'We will add one more bullet point later.',
-      'Our competitors announced new line extensions.'
+      'Our competitors announced new line extensions.',
+      'New line items were added to the invoice.'
     ]) {
       expect(applySpokenCommands(sentence)).toBe(sentence)
     }
