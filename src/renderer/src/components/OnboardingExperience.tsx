@@ -743,7 +743,7 @@ export function OnboardingExperience({
   const speechPackPolicy = settings?.localSpeechPack ?? 'offered'
   const autoAsrSetup = allowsAutomaticAsrSetup(productPackageMode, speechPackPolicy)
   const speechPackManaged = speechPackPolicy === 'required'
-  const onDeviceBackup = useOnDeviceSpeech(productPackageMode === 'lean')
+  const onDeviceBackup = useOnDeviceSpeech(productPackageMode === 'lean', settings?.asrEngine)
   const leanRow = () => leanSpeechRow(settings, cloudCapability, cloudCheckFailed, speechPackPolicy, onDeviceBackup)
   const cloudRow = leanRow()
   const asrReady =

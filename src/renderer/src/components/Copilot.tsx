@@ -297,7 +297,7 @@ export const Copilot = memo(function Copilot({
         {suggestion?.error ? (
           <div className="text-[13px] text-[var(--color-danger)] break-words">{suggestion.error}</div>
         ) : suggestion?.text ? (
-          <Markdown>{suggestion.text}</Markdown>
+          <Markdown streaming={suggestion.streaming}>{suggestion.text}</Markdown>
         ) : suggestion?.streaming ? (
           <AgentStatus kind="thinking" size="hero" />
         ) : (

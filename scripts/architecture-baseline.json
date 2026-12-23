@@ -49,7 +49,6 @@
     "src/main/store.ts": 1360,
     "src/main/teams-meeting-notice.ts": 803,
     "src/main/transcripts.ts": 974,
-    "src/main/updater.ts": 814,
     "src/preload/index.ts": 839,
     "src/renderer/src/App.tsx": 2581,
     "src/renderer/src/coach/CoachEdge.tsx": 838,
@@ -65,7 +64,7 @@
     "src/renderer/src/features/settings/SettingsRoot.tsx": 832,
     "src/renderer/src/lib/bar-speak-to-write.ts": 813,
     "src/renderer/src/lib/listen-decode-pump.ts": 812,
-    "src/renderer/src/state.ts": 859,
+    "src/renderer/src/state.ts": 846,
     "src/shared/brain.ts": 809,
     "src/shared/data-store-inventory.ts": 864,
     "src/shared/ipc.ts": 2131

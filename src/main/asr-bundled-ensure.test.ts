@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Readable } from 'node:stream'
 import type { PackageRuntimeContract } from './features/components/speech-pack/package-contract'
 import { configurePackageRuntimeContractProvider } from './features/components/speech-pack/package-runtime-state'
 
@@ -36,7 +38,7 @@ vi.mock('electron', () => ({
     },
     getPath: () => paths.userData
   },
-  net: { fetch: vi.fn() }
+  net: { request: vi.fn() }
 }))
 vi.mock('./logger', () => ({ mainLog: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }))
 
@@ -104,10 +106,28 @@ function useInvalidPackageContract(): void {
   packageContract = { status: 'invalid', reason: 'inventory-invalid', profile: null, inventory: null }
 }
 
+/** Answers every `net.request` the downloader makes with one 200 response. */
+function answerRequests(headers: Record<string, string>, body: Uint8Array, seen: string[] = []): void {
+  vi.mocked(net.request).mockImplementation(((options: { url: string }) => {
+    seen.push(options.url)
+    const request = Object.assign(new EventEmitter(), {
+      abort: () => {},
+      end: () => {
+        queueMicrotask(() => {
+          const incoming = Object.assign(Readable.from([body]), { statusCode: 200, headers })
+          request.emit('response', incoming)
+        })
+      }
+    })
+    return request
+  }) as never)
+}
+
 describe('asr-bundled-ensure', () => {
   let originalResourcesPath: PropertyDescriptor | undefined
 
   beforeEach(() => {
+    for (const key of ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy']) vi.stubEnv(key, '')
     paths.isPackaged = false
     paths.resources = mkdtempSync(join(tmpdir(), 'metis-asr-res-'))
     paths.userData = mkdtempSync(join(tmpdir(), 'metis-asr-ud-'))
@@ -121,6 +141,8 @@ describe('asr-bundled-ensure', () => {
 
   afterEach(() => {
     setAsrEnsureTestHooks(null)
+    vi.mocked(net.request).mockReset()
+    vi.unstubAllEnvs()
     rmSync(paths.resources, { recursive: true, force: true })
     rmSync(paths.userData, { recursive: true, force: true })
     if (originalResourcesPath) Object.defineProperty(process, 'resourcesPath', originalResourcesPath)
@@ -182,7 +204,7 @@ describe('asr-bundled-ensure', () => {
     await expect(ensureImportAsrAssets()).rejects.toThrow(ASR_PACKAGED_ASSETS_MISSING)
     expect(fetchParakeet).not.toHaveBeenCalled()
     expect(fetchWhisperFloor).not.toHaveBeenCalled()
-    expect(net.fetch).not.toHaveBeenCalled()
+    expect(net.request).not.toHaveBeenCalled()
     await expect(asrAssetsStatusSnapshot()).resolves.toMatchObject({
       ready: false,
       status: 'error',
@@ -203,7 +225,7 @@ describe('asr-bundled-ensure', () => {
     })
     expect(fetchParakeet).not.toHaveBeenCalled()
     expect(fetchWhisperFloor).not.toHaveBeenCalled()
-    expect(net.fetch).not.toHaveBeenCalled()
+    expect(net.request).not.toHaveBeenCalled()
 
     writeFileSync(join(paths.resources, 'speech-pack-profile.json'), JSON.stringify({ schema: 1, profile: 'lean' }))
     useVerifiedLeanContract()
@@ -225,7 +247,7 @@ describe('asr-bundled-ensure', () => {
     })
     expect(fetchParakeet).not.toHaveBeenCalled()
     expect(fetchWhisperFloor).not.toHaveBeenCalled()
-    expect(net.fetch).not.toHaveBeenCalled()
+    expect(net.request).not.toHaveBeenCalled()
   })
 
   it('fails closed on an invalid packaged profile, including the protocol route', async () => {
@@ -239,7 +261,7 @@ describe('asr-bundled-ensure', () => {
     await expect(asrAssetsStatusSnapshot()).resolves.toMatchObject({ ready: false, reason: 'invalid-profile' })
     await expect(asrModelProtocolSpeechPackOptions()).resolves.toEqual({ useOnlySpeechPackModels: true })
     await expect(ensureImportAsrAssets()).rejects.toMatchObject({ reason: 'invalid-profile' })
-    expect(net.fetch).not.toHaveBeenCalled()
+    expect(net.request).not.toHaveBeenCalled()
   })
 
   it('re-resolves selected Whisper metadata after engine selection changes', async () => {
@@ -311,7 +333,7 @@ describe('asr-bundled-ensure', () => {
     await expect(asrModelProtocolSpeechPackOptions()).resolves.toEqual({ useOnlySpeechPackModels: true })
     expect(fetchParakeet).not.toHaveBeenCalled()
     expect(fetchWhisperFloor).not.toHaveBeenCalled()
-    expect(net.fetch).not.toHaveBeenCalled()
+    expect(net.request).not.toHaveBeenCalled()
   })
 
   it('does not report a packaged ASR bundle ready when a required runtime manifest file is missing', async () => {
@@ -572,17 +594,10 @@ describe('asr-bundled-ensure', () => {
   it('download of Access HTML fails loud and does not write a fake bundle', async () => {
     const html =
       '<!DOCTYPE html><html><head><title>Sign in</title></head><body>cloudflareaccess.com login</body></html>'
-    vi.mocked(net.fetch).mockResolvedValue({
-      ok: true,
-      status: 200,
-      headers: new Headers({ 'content-type': 'text/html; charset=utf-8', 'content-length': String(html.length) }),
-      body: new ReadableStream({
-        start(controller) {
-          controller.enqueue(new TextEncoder().encode(html))
-          controller.close()
-        }
-      })
-    } as unknown as Response)
+    answerRequests(
+      { 'content-type': 'text/html; charset=utf-8', 'content-length': String(html.length) },
+      new TextEncoder().encode(html)
+    )
 
     await expect(ensureImportAsrAssets()).rejects.toThrow(/login page|files/)
     const dest = join(parakeetUserDir(), 'encoder.int8.onnx')
@@ -598,13 +613,11 @@ describe('asr-bundled-ensure', () => {
   it('downloads only commit-pinned URLs and never activates a file whose sha256 does not match its pin', async () => {
     const first = PARAKEET_TDT_V3_INT8.files[0]
     const requested: string[] = []
-    vi.mocked(net.fetch).mockImplementation(async (input) => {
-      requested.push(String(input))
-      return new Response(new Uint8Array(first.bytes).fill(7), {
-        status: 200,
-        headers: { 'content-type': 'application/octet-stream', 'content-length': String(first.bytes) }
-      })
-    })
+    answerRequests(
+      { 'content-type': 'application/octet-stream', 'content-length': String(first.bytes) },
+      new Uint8Array(first.bytes).fill(7),
+      requested
+    )
 
     await expect(ensureImportAsrAssets()).rejects.toThrow()
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SpeechBackupSnapshot } from '@shared/speech-pack'
 import type { SpeechPackBridge } from './SpeechPackSection'
 import {
@@ -32,21 +32,30 @@ export function useSpeechBackup(bridge: SpeechPackBridge): {
 } {
   const [snapshot, setSnapshot] = useState<Awaited<ReturnType<SpeechPackBridge['speechPackState']>> | null>(null)
   const [live, setLive] = useState<{ bytesDone: number; bytesTotal: number } | null>(null)
+  const settled = useRef(false)
   const refresh = useCallback(async (): Promise<void> => {
     const value = await bridge.speechPackState().catch(() => null)
     if (value) {
+      settled.current = value.backup !== undefined || value.packageProfile.profile !== 'lean'
       setSnapshot(value)
       setLive(null)
     }
   }, [bridge])
   useEffect(() => {
     void refresh()
+    let reading = false
     // Download ticks only move the percentage; any other transition re-reads the state. The state read at the
     // queued event is still "waiting", so ticks must also move a waiting snapshot (see `liveBackup`).
     return bridge.onSpeechPackProgress((progress) => {
       if (progress.componentId !== PARAKEET) return
-      if (progress.state === 'downloading') setLive({ bytesDone: progress.bytesDone, bytesTotal: progress.bytesTotal })
-      else void refresh()
+      if (progress.state !== 'downloading') return void refresh()
+      setLive({ bytesDone: progress.bytesDone, bytesTotal: progress.bytesTotal })
+      // A backup that was queued behind the engine's model has no snapshot yet: read it once it moves.
+      if (settled.current || reading) return
+      reading = true
+      void refresh().finally(() => {
+        reading = false
+      })
     })
   }, [bridge, refresh])
   const row = snapshot?.components.find((component) => component.componentId === PARAKEET)
