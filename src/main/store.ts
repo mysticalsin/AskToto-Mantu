@@ -107,7 +107,7 @@ import {
 import type { PackageRuntimeContract } from './features/components/speech-pack/package-contract'
 import { mergeCliConnectedWrite } from '@shared/ai-clis'
 import { isProfileRecoveryFileName } from './profile-recovery-files'
-import { clearKeyPendingIfSaved, noteSealedSettings, sealedBeforeKeySaved } from './settings-key-pending'
+import { noteOpenedSettings, noteSealedSettings, sealedBeforeKeySaved } from './settings-key-pending'
 
 const dir = () => app.getPath('userData')
 const freshLeanSpeechAuthority = new FreshLeanSpeechAuthority()
@@ -454,7 +454,7 @@ function readUserRawDecoded(secondLook = false): Record<string, unknown> | null 
           /* migration is best-effort; old format still works */
         }
       }
-      return clearKeyPendingIfSaved(settingsPath(), parsed)
+      return noteOpenedSettings(settingsPath(), parsed)
     }
     if (keyOpensOwnFiles(dir(), false) || sealedBeforeKeySaved(settingsPath())) return replaceDamaged(buf, secondLook)
     // Undecryptable (keychain/OS user changed) — fall back to defaults, but try `.recovered` first.

@@ -7,6 +7,7 @@ import type {
 } from '../operator-integrations'
 import type { checkLicenseGrace as checkLicenseGraceFn, memberLicenseStatus as memberLicenseStatusFn } from '../license'
 import { loadHardwareIdentity } from '../license/device'
+import { readLicenseCache } from '../license/secret-store'
 import { OPERATOR_STATUS_SIGNED_OUT } from './operator-reporting-ipc'
 
 export interface LicenseMemberIpcDeps {
@@ -46,8 +47,9 @@ export function registerLicenseMemberIpc(deps: LicenseMemberIpcDeps): void {
     importLicenseMetis
   } = deps
 
-  // Windows reads the serial number through PowerShell: started here, and awaited by the handlers that need it.
-  void loadHardwareIdentity()
+  // Windows reads the serial number through PowerShell. Only a stored licence needs it without anyone asking, so
+  // only then is it read at launch; the handlers below wait for it themselves.
+  if (process.platform === 'win32' && readLicenseCache()) void loadHardwareIdentity()
 
   // Read-only Operator status snapshot for Settings (local settings + in-memory integrations state
   // only, never touches the network). Mirrors licenseStatus's "local settings only" contract.
