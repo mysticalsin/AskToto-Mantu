@@ -134,7 +134,7 @@ WRITING STYLE: busy managers read this; it must read like a sharp colleague wrot
 /** Shared speaker-attribution instruction for summaries and recaps: keeps real names crystal clear. */
 export const SPEAKER_ATTRIBUTION_RULE = `
 
-SPEAKER ATTRIBUTION: When a transcript line names a person in parentheses (for example, "THEM (Sarah Chen):" or "Speaker (Sarah Chen):") or directly ("Sarah Chen:"), attribute decisions, key points, quotes, and action-item owners to that person's name (such as "Sarah Chen"), not generic "Them" or "Speaker". Use bare "Speaker 1" or "Speaker 2" only when no real name is attached, and keep "You" or "Them" only when no name or speaker label exists. Never invent a name or owner.`
+SPEAKER ATTRIBUTION: When a transcript line names a person in parentheses (for example, "THEM (Sarah Chen):" or "Speaker (Sarah Chen):") or directly ("Sarah Chen:"), attribute decisions, key points, quotes, and action-item owners to that person's name (such as "Sarah Chen"), not generic "Them" or "Speaker". Use bare "Speaker 1" or "Speaker 2" only when no real name is attached, and keep "You" or "Them" only when no name or speaker label exists. Never invent a name or owner. Lines that carry no name may be several different people, even when they share the label "THEM": a name heard elsewhere in the meeting (an introduction, a greeting, a thank you) does not say who spoke such a line. For a task someone takes on an unnamed line ("I will ...", "I still need to ..."), omit Owner.`
 
 /**
  * Local / token-tight meeting summary — same *job* as RECAP_PROMPT (Overview + Decisions + Next steps)
