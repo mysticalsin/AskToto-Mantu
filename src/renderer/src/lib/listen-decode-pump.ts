@@ -364,10 +364,8 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
       return
     }
     if (engineRef.current === 'apple') {
-      // Apple Speech (SFSpeechRecognizer, on-device) also runs in the MAIN process via the mac-helper
-      // sidecar — same batch-per-window IPC contract as Parakeet above, just a different engine and IPC
-      // channel. Reuses the exact same race-against-timeout / failure-count / empty-run / fallback-to-
-      // Whisper logic (the two engines are mutually exclusive per session, so sharing the counters is safe).
+      // Apple Speech runs in main through the mac-helper sidecar: same per-window contract and failure counters as
+      // Parakeet above (one engine per session, so sharing the counters is safe).
       let appleTimer: ReturnType<typeof setTimeout> | undefined
       const appleLang = effectiveSherpaLanguage(asrLanguageRef?.current, pinnedLangRef?.current ?? null)
       const feed =
@@ -484,12 +482,8 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
       })
       return
     }
-    // Only the whisper engine falls through to here (parakeet/apple both returned above). In 'auto' mode
-    // Whisper cannot tell what language this window is on its own (see PROBE_EVERY's block comment) — feed
-    // it to Parakeet on the probe cadence too, BEFORE the audio buffer is transferred to the worker below
-    // (postMessage's transfer list detaches job.audio.buffer synchronously; probeLanguageWindow must read it
-    // first). Fire-and-forget: its own .then/.catch never touches busy/queue, so it cannot affect the pump
-    // loop's timing or backpressure.
+    // Only Whisper gets here. In 'auto' it cannot tell the language, so probe with Parakeet too, before postMessage
+    // below detaches the audio buffer. Fire-and-forget: never touches busy or queue, so it cannot delay the pump.
     const probeExpected =
       asrLanguageRef.current === 'auto' &&
       mayDispatchCompanionAsrHost({
