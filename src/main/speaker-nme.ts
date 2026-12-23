@@ -189,6 +189,7 @@ export function* nmeSteps(embeddings: readonly Float32Array[], maxSpeakers = 10)
         groups.push({ sum: Float32Array.from(normed[i]), unit: normed[i], members: [i] })
       }
     }
+    yield
     // If still > 64, merge closest adjacent pairs until <= 64
     // Only the two pairs beside a merge change, so each neighbour similarity is computed once.
     const near = groups.slice(1).map((group, g) => cosineSimilarity(groups[g].unit, group.unit))
@@ -215,6 +216,7 @@ export function* nmeSteps(embeddings: readonly Float32Array[], maxSpeakers = 10)
     memberMap = groups.map((g) => g.members)
   }
 
+  yield
   const m = workVecs.length
   if (m < 6) {
     const ahc = agglomerativeCluster(workVecs, 0.5)

@@ -26,7 +26,7 @@ import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterp
 import { extractTarBz2Windows } from '../../scripts/tar-bz2-extract.mjs'
 import { mainLog } from './logger'
 import * as storeMod from './store'
-import { renameWhenFree, renameWhenFreeSync } from './infra/storage/durable-write'
+import { renameWhenFree } from './infra/storage/durable-write'
 
 export const SEGMENTATION_MODEL_URL =
   'https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/9403a6902bb58e3d5ae8c7e77c3422de279db2e0/model.onnx'
@@ -291,7 +291,7 @@ async function ensureOnce(deps: EnsureSegmentationModelDeps): Promise<EnsureSegm
     }
     renameSync(candidate, modelPartial)
     safeUnlink(extractDir)
-    renameWhenFreeSync(modelPartial, dest)
+    await renameWhenFree(modelPartial, dest)
     mainLog.info('[speaker-segmentation] PyAnnote 3.0 segmentation model ready at', dest)
     return { ok: true, path: dest, source: 'downloaded' }
   } catch (err) {

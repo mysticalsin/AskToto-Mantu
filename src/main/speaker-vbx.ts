@@ -98,9 +98,8 @@ function logSumExp(values: readonly number[]): number {
 }
 
 /**
- * Session-level channel centering + mild diagonal whitening.
- * Removes common VoIP/Teams codec spectral offset across a multi-turn call while keeping small
- * sessions safe via automatic shrinkage (0 when <= 3 samples, ramping smoothly up to 0.60).
+ * Session-level channel centering + mild diagonal whitening. Removes common VoIP/Teams codec offset across a
+ * multi-turn call; small sessions stay safe through shrinkage (0 when <= 3 samples, ramping up to 0.60).
  */
 export function centerAndWhitenEmbeddings(
   embeddings: readonly Float32Array[],
@@ -338,7 +337,7 @@ function* vbxEmSteps(
   const normFactor = dim / effDim
   const sqrtCov = new Float64Array(dim)
   for (let d = 0; d < dim; d++) sqrtCov[d] = Math.sqrt(covDiag[d] * normFactor)
-
+  yield
   const scaledEmb: Float64Array[] = pldaEmb.map((e) => {
     const out = new Float64Array(dim)
     for (let d = 0; d < dim; d++) out[d] = e[d] * sqrtCov[d]
@@ -352,7 +351,7 @@ function* vbxEmSteps(
     for (let d = 0; d < dim; d++) sq += pldaEmb[i][d] * pldaEmb[i][d]
     perEmbConst[i] = -0.5 * (sq + dimLogTwoPi)
   }
-
+  yield
   // Initialize responsibility matrix gamma[i][k] via smoothed softmax of AHC one-hot assignments
   let gamma: number[][] = Array.from({ length: n }, (_, i) => {
     const row = new Array<number>(numClusters).fill(0)
@@ -405,7 +404,7 @@ function* vbxEmSteps(
       }
       clusterPenalty[k] = 0.5 * s
     }
-
+    yield
     const emissionLogLik: number[][] = new Array(n)
     for (let i = 0; i < n; i++) {
       const se = scaledEmb[i]
@@ -418,7 +417,7 @@ function* vbxEmSteps(
       }
       emissionLogLik[i] = row
     }
-
+    yield
     const fbResult = forwardBackwardHmm(emissionLogLik, priors, loopProb)
     const totalLogLik = fbResult.totalLogLik
     gamma = fbResult.gamma
@@ -517,6 +516,7 @@ function* refineSteps(
   if (trainableIndices.length === 0) trainableIndices = embeddedIndices
 
   const rawTrainable = trainableIndices.map((i) => l2Normalize(sorted[i].embedding!))
+  yield
   const whitenedTrainable = centerAndWhitenEmbeddings(rawTrainable, options.centerStrength)
 
   // Hybrid initialization: NVIDIA NeMo NME-SC auto-tunes speaker count K* directly on L2-normalized

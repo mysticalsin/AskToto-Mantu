@@ -4,6 +4,7 @@
  */
 import { extractNumerals } from '@shared/grounding'
 import { stripMeetingFrontmatter } from '../features/meetings/meeting-document'
+import { allAtOnce, type Steps } from './in-steps'
 
 export type Kind = 'day' | 'month' | 'weekday' | 'percent' | 'money' | 'count' | 'num'
 
@@ -43,12 +44,15 @@ export interface Reading {
 }
 
 /** Lower case without accents, one apostrophe, single spaces. Same length as the input for composed Latin text. */
+const PLAIN = /^[\u0000-\u007f]*$/
 const flat = (s: string): string =>
-  s
-    .normalize('NFC')
-    .toLowerCase()
-    .replace(/[’‘]/g, "'")
-    .replace(/[^\u0000-\u007f]/g, (c) => c.normalize('NFD')[0])
+  PLAIN.test(s)
+    ? s.toLowerCase()
+    : s
+        .normalize('NFC')
+        .toLowerCase()
+        .replace(/[’‘]/g, "'")
+        .replace(/[^\u0000-\u007f]/g, (c) => c.normalize('NFD')[0])
 export const fold = (s: string): string => flat(s).replace(/\s+/g, ' ').trim()
 
 const words = (list: string): string[] => list.split(' ')
@@ -227,7 +231,7 @@ const STOP = new Set([
   )
 ])
 const MONTH_WORDS = new Set(MONTHS.flat())
-const content = (text: string): string[] => [
+const contentWords = (text: string): string[] => [
   ...new Set(
     fold(text)
       .split(/[^a-z]+/)
@@ -284,7 +288,30 @@ const sameKind = (old: Mention, next: Mention): boolean =>
     ? old.kind !== 'weekday' && old.kind !== 'month'
     : old.kind === next.kind && (old.kind !== 'count' || old.noun === next.noun)
 
+/** The last reading. One meeting is checked several times in a row, and reading a long one is slow. */
+let last: { text: string; people: string; reading: Reading } | undefined
+
 export function findCorrections(preparedText: string, people: string[] = []): Reading {
+  return allAtOnce(readingSteps(preparedText, people))
+}
+
+export function* readingSteps(preparedText: string, people: string[] = []): Steps<Reading> {
+  const key = people.join('\n')
+  // A caller with no names reads only corrections, which do not depend on them.
+  if (last && last.text === preparedText && (!people.length || last.people === key)) return last.reading
+  const reading = yield* read(preparedText, people)
+  last = { text: preparedText, people: key, reading }
+  return reading
+}
+
+function* read(preparedText: string, people: string[]): Steps<Reading> {
+  // Each fact is compared with each correction: the words of a sentence are worked out once.
+  const known = new Map<string, string[]>()
+  const content = (text: string): string[] => {
+    let found = known.get(text)
+    if (!found) known.set(text, (found = contentWords(text)))
+    return found
+  }
   const spoken = spokenLines(preparedText)
   const lines = spoken.map((l) => l.text)
   const starts: number[] = []
@@ -295,9 +322,11 @@ export function findCorrections(preparedText: string, people: string[] = []): Re
   }
   const s = flat(stream)
   const lineAt = (at: number): number => starts.filter((start) => start <= at).length - 1
-  const all: Said[] = lines.flatMap((text, line) =>
-    mentionsIn(text).map((m) => ({ ...m, line, at: starts[line] + m.start }))
-  )
+  const all: Said[] = []
+  for (const [line, text] of lines.entries()) {
+    for (const m of mentionsIn(text)) all.push({ ...m, line, at: starts[line] + m.start })
+    yield
+  }
   // Sentence ends once, not once per value: a long meeting holds thousands of both.
   const breaks = [...s.matchAll(/[.!?](?= |$)/g)].map((m) => m.index + 1)
   const sentenceOf = (at: number): string => {
@@ -348,6 +377,7 @@ export function findCorrections(preparedText: string, people: string[] = []): Re
   const replacement = (old: Said, reach: number): Said | undefined =>
     all.find((m) => m.at > old.at && m.at - old.at <= reach && m.key !== old.key && sameKind(old, m))
   for (const hit of s.matchAll(MARKER)) {
+    yield
     const after = hit.index + hit[0].length
     const next = all.find((m) => m.at >= after)
     if (!next || next.at - after > 80) continue
@@ -362,6 +392,7 @@ export function findCorrections(preparedText: string, people: string[] = []): Re
     if (old) add(old, next, outright || sameSpeaker(old, next))
   }
   for (const hit of s.matchAll(CHANGE)) {
+    yield
     const line = lineAt(hit.index)
     // "make it the 16th" points forward, "Friday instead" backwards.
     const next =
@@ -381,6 +412,7 @@ export function findCorrections(preparedText: string, people: string[] = []): Re
     if (old) add(old, next, /^make |^instead/.test(hit[0]) && next.line - old.line <= 2 && sameSpeaker(old, next))
   }
   for (const old of all) {
+    yield
     const lead = s.slice(Math.max(0, old.at - 30), old.at)
     const rest = s.slice(end(old), end(old) + 60)
     if (SAID_BEFORE.test(lead) && earlier(old)) {
@@ -406,6 +438,7 @@ export function findCorrections(preparedText: string, people: string[] = []): Re
     }
   }
   for (const hit of s.matchAll(NEGATOR)) {
+    yield
     const after = hit.index + hit[0].length
     const refused = all.find((m) => m.at >= after)
     if (!refused || !onlyFiller(s.slice(after, refused.at), 3)) continue
@@ -435,14 +468,17 @@ export function findCorrections(preparedText: string, people: string[] = []): Re
   // No correction word at all: the same sentence said again with another value. Never settled, only flagged.
   // One reading per sentence: a long meeting has many values in each.
   const bySentence = new Map<string, string[]>()
-  const about = all.map((m) => {
+  const about: string[][] = []
+  for (const m of all) {
     const sentence = sentenceOf(m.at)
     let found = bySentence.get(sentence)
     if (!found) bySentence.set(sentence, (found = content(sentence)))
-    return found
-  })
-  all.forEach((next, i) => {
-    if (next.kind === 'num' || about[i].length < 2) return
+    about.push(found)
+    yield
+  }
+  for (const [i, next] of all.entries()) {
+    yield
+    if (next.kind === 'num' || about[i].length < 2) continue
     for (let j = i - 1; j >= 0; j--) {
       const m = all[j]
       if (m.line >= next.line || m.key === next.key || !sameKind(m, next)) continue
@@ -450,12 +486,16 @@ export function findCorrections(preparedText: string, people: string[] = []): Re
       const few = Math.min(about[j].length, about[i].length)
       if (few < 0.75 * Math.max(about[j].length, about[i].length)) continue
       const shared = about[j].filter((w) => about[i].includes(w)).length
-      if (shared >= 2 && shared / new Set([...about[j], ...about[i]]).size >= 0.75) return add(m, next, false)
+      if (shared >= 2 && shared / new Set([...about[j], ...about[i]]).size >= 0.75) {
+        add(m, next, false)
+        break
+      }
     }
-  })
+  }
 
   const takeovers: Reading['takeovers'] = []
-  lines.forEach((text, line) => {
+  for (const [line, text] of lines.entries()) {
+    yield
     for (const hit of text.replace(/’/g, "'").matchAll(TAKEOVER)) {
       const name = hit[1] ?? hit[2]
       const rest = text.slice(hit.index + hit[0].length).split(/[.!?,;]/)[0]
@@ -464,13 +504,13 @@ export function findCorrections(preparedText: string, people: string[] = []): Re
       ).filter((w) => !/^(do|doe|it|that|take|one|over|instead|fai|faire|charge|occupe|encarga|fazer)$/.test(w))
       if (!STOP.has(fold(name))) takeovers.push({ line, name, object })
     }
-  })
-  const reversals = lines.flatMap((text, line) =>
-    fold(text)
-      .split(/(?<=[.!?]) /)
-      .filter((sentence) => REVERSAL.test(sentence) && !CONDITIONAL.test(sentence))
-      .map((sentence) => ({ line, text: sentence }))
-  )
+  }
+  const reversals: Reading['reversals'] = []
+  for (const [line, text] of lines.entries()) {
+    yield
+    for (const sentence of fold(text).split(/(?<=[.!?]) /))
+      if (REVERSAL.test(sentence) && !CONDITIONAL.test(sentence)) reversals.push({ line, text: sentence })
+  }
 
   const labelled = spoken.map((l) => /\(([^)]+)\)$/.exec(l.who)?.[1] ?? '').filter(Boolean)
   const full = [...new Set(people)]

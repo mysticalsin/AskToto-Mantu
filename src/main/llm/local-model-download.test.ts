@@ -76,7 +76,7 @@ describe('local model first-run downloader', () => {
 
   it('writes to a .partial file and renames only after verification', () => {
     const partialIdx = source.indexOf('`${dest}.partial`')
-    const renameIdx = source.indexOf('renameSync(partial, dest)')
+    const renameIdx = source.indexOf('renameWhenFree(partial, dest')
     const shaCheckIdx = source.indexOf('does not match the pinned')
     expect(partialIdx).toBeGreaterThan(-1)
     expect(renameIdx).toBeGreaterThan(-1)
