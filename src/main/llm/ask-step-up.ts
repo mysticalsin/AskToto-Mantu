@@ -11,13 +11,14 @@ import {
   type ModelTier,
   pinsDustBaseAgent,
   type ProviderId,
+  reasoningEffortFor,
   resolveModelTier
 } from '@shared/providers'
 import { createStepUpGate, mayAskForStepUp, STEP_UP_RULE } from '@shared/step-up-signal'
 
 type ModelSettings = Pick<Settings, 'providerModels' | 'providerModelsThinking' | 'providerModelsDeep'>
 
-/** True when `provider` would run a different model one step up than on the cheap step. */
+/** True when one step up is a different model on `provider`, or the same model with more effort. */
 export function hasStepUpModel(
   provider: ProviderId,
   settings: ModelSettings,
@@ -39,7 +40,8 @@ export function hasStepUpModel(
           )
         )
   const up = at('think')
-  return up !== '' && up !== at('base')
+  const moreEffort = reasoningEffortFor(provider, 'think', false) !== reasoningEffortFor(provider, 'base', false)
+  return up !== '' && (up !== at('base') || moreEffort)
 }
 
 export interface StepUpLeg {
