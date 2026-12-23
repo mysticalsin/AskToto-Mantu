@@ -187,6 +187,9 @@ function ensureLoadedFromDisk(secret: string, settings: ModelPolicyClientSetting
   }
 }
 
+/** Identity of the policy in force, for callers that cache a result worked out under it. Loads nothing. */
+export const peekModelPolicy = (): ModelPolicyDocument | null => currentPolicy
+
 /** The last verified policy — from this session's fetches, or from disk if nothing has been fetched
  *  yet this run. `null` means "not managed": every call site must fall back to today's defaults. */
 export function getActiveModelPolicy(settings: ModelPolicyClientSettings): ModelPolicyDocument | null {

@@ -56,10 +56,8 @@ const WRAPPER_RE = new RegExp(`</?(?:${ANSWER_WRAPPERS.join('|')})(?:\\s[^>]*)?>
  *  - XML-ish `<think>…</think>` — DeepSeek-R1 distills, GLM, reasoning models.
  *  - Unicode-bracket `◁think▷…◁/think▷` — Kimi (K2 and the -for-coding line). Deliberately NOT the
  *    ASCII '<': those are U+25C1/U+25B7 triangles, so the XML branch never sees them.
- *  - OpenAI harmony `<|channel|>analysis<|message|>…<|end|>` — gpt-oss. This one matters here and now:
- *    `@cf/openai/gpt-oss-120b` is the DEEP tier of the shipped Cloudflare provider (shared/providers.ts),
- *    so every "Go deeper" ask on the default provider can emit it. Harmony's answer arrives on the
- *    `final` channel, so the rule is: drop analysis/commentary, keep final.
+ *  - OpenAI harmony `<|channel|>analysis<|message|>…<|end|>` — gpt-oss, which a custom endpoint can serve.
+ *    Harmony's answer arrives on the `final` channel, so the rule is: drop analysis/commentary, keep final.
  */
 const OPEN_RE = new RegExp(
   `<(${THINK_TAGS.join('|')})(?:\\s[^>]*)?>` + // <think ...>

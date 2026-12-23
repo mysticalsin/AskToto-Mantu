@@ -48,6 +48,7 @@ describe('ApiKeyPrompt (P5): a quiet inline action, not a banner', () => {
 
 type Removed = (
   settings: { companyAiRemovedNotice?: boolean; allowedProviders?: string[] | null } | null,
+  hidden: boolean,
   open: (tab: 'ai', notice: string) => void,
   patch: (p: object) => void
 ) => ReactElement<{ label: string; onOpen: () => void }> | null
@@ -60,11 +61,11 @@ describe('what the prompt says when there is no AI to use', () => {
   })
 
   it('announces the Company AI removal once, with one click to the AI settings', () => {
-    const removed = (prompts as unknown as { companyAiRemovedPrompt: Removed }).companyAiRemovedPrompt
+    const removed = (prompts as unknown as { removedAiPrompt: Removed }).removedAiPrompt
     const open = vi.fn()
     const patch = vi.fn()
-    expect(removed({ companyAiRemovedNotice: false }, open, patch)).toBeNull()
-    const el = removed({ companyAiRemovedNotice: true }, open, patch)!
+    expect(removed({ companyAiRemovedNotice: false }, false, open, patch)).toBeNull()
+    const el = removed({ companyAiRemovedNotice: true }, false, open, patch)!
     expect(el.props.label).toBe('Company AI was removed. Connect an AI')
     el.props.onOpen()
     expect(open).toHaveBeenCalledWith('ai', expect.stringMatching(/^Connect an AI/))
