@@ -1188,6 +1188,8 @@ function reviewRecapHost() {
   const onResume = vi.fn()
   const onOpenPastMeeting = vi.fn()
   const onRecapSaved = vi.fn()
+  // A written summary makes the screen read the file again, so an earlier read cannot put old owners back.
+  const savedLinesChanged = { notify: vi.fn() }
 
   const render = (options: { savedPath?: string; recapText?: string } = {}) => {
     const savedPath = options.savedPath ?? 'a.md'
@@ -1204,6 +1206,7 @@ function reviewRecapHost() {
       recap: { text: 'Saved recap.' },
       onUpdateRecap: updateRecap,
       onRecapSaved,
+      savedLinesChanged,
       setEditingRecap,
       setRecapDraft,
       setRecapSaving,
@@ -1242,6 +1245,7 @@ function reviewRecapHost() {
     onResume,
     onOpenPastMeeting,
     onRecapSaved,
+    savedLinesChanged,
     render,
     async cleanup() {
       navigationChoice.resolve('cancel')
@@ -1368,6 +1372,8 @@ describe('actual Review recap edit callbacks', () => {
       expect(host.state.editingRecap).toBe(true)
       expect(host.state.recapDraft).toBe('Retry me')
       expect(host.state.recapEditError).toContain(reject ? 'offline' : 'refused')
+      expect(host.onRecapSaved).not.toHaveBeenCalled()
+      expect(host.savedLinesChanged.notify).not.toHaveBeenCalled()
 
       retry = host.render().saveRecap()
       expect(host.updateRecap).toHaveBeenNthCalledWith(2, 'a.md', 'Retry me')
@@ -1391,6 +1397,8 @@ describe('actual Review recap edit callbacks', () => {
       await expect(save).resolves.toBe(true)
       expect(host.state.editingRecap).toBe(false)
       expect(host.state.editedRecap).toEqual({ base: 'Saved recap.', text: 'Unchanged' })
+      expect(host.state.recapEditError).toBeNull()
+      expect(host.savedLinesChanged.notify).toHaveBeenCalledTimes(1)
     } finally {
       await host.cleanup()
       await Promise.allSettled([save].filter((pending): pending is Promise<boolean> => pending !== undefined))
@@ -1668,6 +1676,7 @@ describe('actual App generated-write to Review manual-edit wiring', () => {
       setEditedRecap: vi.fn(),
       setEditingRecap: vi.fn(),
       onRecapSaved: vi.fn(),
+      savedLinesChanged: { notify: vi.fn() },
       window: {
         toto: {
           recallUpdateRecap: vi.fn(() => {
@@ -1693,6 +1702,7 @@ describe('actual App generated-write to Review manual-edit wiring', () => {
     ])
     expect(storedText).toBe('Human annotation.')
     expect(editor.onRecapSaved).toHaveBeenCalledExactlyOnceWith('Human annotation.')
+    expect(editor.savedLinesChanged.notify).toHaveBeenCalledTimes(1)
     expect(context.setPastMeeting).not.toHaveBeenCalled()
     expect(editor.window.toto.recallUpdateRecap).not.toHaveBeenCalled()
     expect(target).toBeNull()

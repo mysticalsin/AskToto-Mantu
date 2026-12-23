@@ -47,6 +47,7 @@ import { writePerson, writeAccount, writeDeal, readIndex, writeIndex } from './s
 import { canonicalSourceRootId } from './inputs'
 import { configureMeetingSpeechReadLimitBytes } from '../features/meetings/meeting-speech'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
+import { useStorageForTests } from '../infra/storage/meetings-storage'
 
 const settingsFor = (folder: string): Settings => ({ meetingsFolder: folder }) as Settings
 
@@ -538,6 +539,9 @@ describe('buildBrainContext: what was agreed reaches the model (walk F7)', () =>
   beforeEach(async () => {
     resetMatchKeyCacheForTests()
     folder = mkdtempSync(join(tmpdir(), 'asktoto-brain-notes-'))
+    // These notes are on this device. The real probe is the platform's (a helper this checkout has not built on
+    // macOS), and an unanswered probe reads as cloud-only, which is never opened.
+    useStorageForTests()
     configureMeetingSpeechReadLimitBytes(1024 * 1024)
     s = settingsFor(folder)
     writeFileSync(join(folder, FILE), SAVED)
