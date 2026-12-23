@@ -31,6 +31,8 @@ export interface OperatorGateToastProps {
   onDismiss: () => void
   /** The person pressed to start the refused Listen: meeting audio is on, or (`true`) the microphone alone. */
   onListenRightsReady?: (micOnly?: boolean) => void
+  /** The company fixed "them only": no microphone button. */
+  micOnlyBarred?: boolean
 }
 
 /** PLAN.md P2.2b #2: an Operator-gated action (Listen today) refused because this seat's tier doesn't
@@ -39,7 +41,8 @@ export interface OperatorGateToastProps {
 export function OperatorGateToast({
   message,
   onDismiss,
-  onListenRightsReady
+  onListenRightsReady,
+  micOnlyBarred
 }: OperatorGateToastProps): JSX.Element | null {
   const onDismissRef = useRef(onDismiss)
   onDismissRef.current = onDismiss
@@ -73,7 +76,7 @@ export function OperatorGateToast({
             {rights && granted ? 'Meeting audio is on.' : message}
           </div>
           {rights && <ListenRightsFix onReady={() => setGranted(true)} />}
-          {rights && (
+          {rights && (granted || !micOnlyBarred) && (
             <button
               type="button"
               data-metis-meeting-start=""

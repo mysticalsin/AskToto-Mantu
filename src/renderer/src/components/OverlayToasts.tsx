@@ -43,6 +43,7 @@ export interface OverlayToastsProps {
   onDismissOperatorGate: () => void
   /** Start Listen from its start toast: meeting audio turned Ready, or (`true`) microphone only. */
   onListenRightsReady?: (micOnly?: boolean) => void
+  micOnlyBarred?: boolean
   /** Recording chrome is showing (the consent reminder only arms while it is). */
   listening: boolean
   /** Renderer phase is still admitting. */
@@ -307,6 +308,7 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
         message={props.operatorGateNotice}
         onDismiss={props.onDismissOperatorGate}
         onListenRightsReady={props.onListenRightsReady}
+        micOnlyBarred={props.micOnlyBarred}
       />
       <ShortcutFailureToast
         message={nextQuietToast === 'shortcut' ? shortcutToast.message : null}

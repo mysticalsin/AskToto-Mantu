@@ -1012,8 +1012,8 @@ export function App(): JSX.Element {
         setOperatorGateNotice(refusal)
         return
       }
-      const source = rightsStart.startSource(settings?.audioSource)
-      if (!cloudConsentFlow.authorizeSettingsStart(settings, rescueExisting, acceptedCloudConsent, afterStart)) return
+      const meeting = rightsStart.forMeeting(settings)
+      if (!cloudConsentFlow.authorizeSettingsStart(meeting, rescueExisting, acceptedCloudConsent, afterStart)) return
       if (listen.listening && stopInProgress(meetingSessionRef.current)) {
         // Never abort the drain. One rule for every caller: join it, save the meeting being left, start once.
         const again = (): void => startListenRef.current(true, acceptedCloudConsent, afterStart)
@@ -1078,7 +1078,7 @@ export function App(): JSX.Element {
       {
         const engine = resolveListenEngine(settings)
         void listen.start(
-          rightsStart.spend(source),
+          rightsStart.spend(meeting?.audioSource ?? 'both'),
           settings?.asrQuality ?? 'best',
           engine,
           settings?.asrLanguage ?? 'auto',
