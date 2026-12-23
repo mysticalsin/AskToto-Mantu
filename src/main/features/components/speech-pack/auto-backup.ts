@@ -1,4 +1,9 @@
 import { preferredFreshAsrEngine } from '@shared/asr-hardware-preference'
+import { shouldUseCloudSttEngine } from '@shared/cloud-stt-provider'
+import { evaluateCohereHardware } from '@shared/cohere-device-tier'
+import { resolveDictationEnabled } from '@shared/dictation-options'
+import type { Settings } from '@shared/ipc'
+import { resolveVoiceActionsEnabled } from '@shared/voice-actions-settings'
 import type { SpeechPackProgress } from '@shared/speech-pack'
 import { BACKUP_MIN_FIRST_ATTEMPT_MS, backupBackoff } from '../../../infra/scheduler/speech-backup-schedule'
 import type {
@@ -39,14 +44,42 @@ export function shouldArmAutoBackup(contract: PackageRuntimeContract): boolean {
   return contract.status === 'verified' && contract.profile === 'lean'
 }
 
+type SpeechHardware = { totalMemoryBytes: number; availableMemoryBytes: number; cpuCount: number }
+
 /**
- * A PC too weak for the Parakeet default (the fresh-setup tier rules) takes one speech model. When it has Whisper or
- * Cohere selected, that engine's own download is the one, and this backup would be a second.
+ * A PC too weak for the Parakeet default (the fresh-setup tier rules) with Whisper or Cohere selected. It should not
+ * run two model downloads at once, so the backup waits for that engine's own model.
  */
-export function speechBackupIsSecondModel(engine: string, totalMemoryBytes: number, cpuCount: number): boolean {
+export function speechBackupWaitsForEngineModel(engine: string, hardware: SpeechHardware): boolean {
+  const weak = preferredFreshAsrEngine(hardware.totalMemoryBytes, hardware.cpuCount) !== 'parakeet'
+  return (engine === 'whisper' || engine === 'cohere') && weak
+}
+
+/**
+ * Whether the backup is a second model that nothing on this PC needs. Parakeet is also what takes over when cloud
+ * speech fails and what voice commands and dictation can run on, so any of those keeps it.
+ */
+export function speechBackupIsSecondModel(
+  settings: Pick<Settings, 'asrEngine' | 'brokerSpeech' | 'enterpriseLive' | 'cloudSttProvider' | 'voiceActions'>,
+  hardware: SpeechHardware,
+  qaIdentity: boolean
+): boolean {
+  if (!speechBackupWaitsForEngineModel(settings.asrEngine, hardware)) return false
+  const specs = { ...hardware, cpuCores: hardware.cpuCount, arch: process.arch, platform: process.platform }
+  if (settings.asrEngine === 'cohere' && !evaluateCohereHardware(specs).eligible) return false
+  const cloudRoute =
+    settings.brokerSpeech?.transport === 'broker-v1' ||
+    shouldUseCloudSttEngine(settings.enterpriseLive, settings.cloudSttProvider)
+  if (cloudRoute) return false
+  const voice = settings.voiceActions
   return (
-    (engine === 'whisper' || engine === 'cohere') && preferredFreshAsrEngine(totalMemoryBytes, cpuCount) !== 'parakeet'
+    !resolveVoiceActionsEnabled(voice, { qaIdentity }) && !resolveDictationEnabled(voice?.dictation, { qaIdentity })
   )
+}
+
+/** Whether the engine's own model will not use the network any further: ready, failed, refused or removed. */
+export function engineModelSettled(model: { ready: boolean; status: string; userRemoved: boolean }): boolean {
+  return model.ready || model.userRemoved || model.status === 'error' || model.status === 'unavailable'
 }
 
 export function createAutoBackup(ports: AutoBackupPorts) {
@@ -60,6 +93,8 @@ export function createAutoBackup(ports: AutoBackupPorts) {
   let ready = false
   /** Not downloading because it would be a second model. Published as "no backup", so no screen waits for it. */
   let deferred = false
+  /** Waiting for the engine's own model. Also published as "no backup", so screens follow that model instead. */
+  let holding = false
   let blocked: BackupBlockReason | null = null
   let diskWaitBytes: number | null = null
   let status: BackupStatus = { state: 'waiting', bytesDone: 0, bytesTotal: ports.bytesTotal, nextAttemptAt: null }
@@ -67,7 +102,7 @@ export function createAutoBackup(ports: AutoBackupPorts) {
   const setStatus = (next: Partial<BackupStatus> & { state: BackupState }): void => {
     status = { bytesDone: status.bytesDone, bytesTotal: ports.bytesTotal, nextAttemptAt: null, ...next }
     try {
-      if (deferred) ports.onDeferred?.()
+      if (deferred || holding) ports.onDeferred?.()
       else ports.onStatus?.({ ...status })
     } catch {
       // A broken observer must not change the schedule.
@@ -102,6 +137,7 @@ export function createAutoBackup(ports: AutoBackupPorts) {
   const markReady = async (announce: boolean): Promise<void> => {
     inFlight = false
     ready = true
+    holding = false
     diskWaitBytes = null
     readyStatus()
     if (announce) ports.audit('speech.backup.ready', { componentId: ports.componentId })
@@ -110,6 +146,7 @@ export function createAutoBackup(ports: AutoBackupPorts) {
   const applyBlock = (): boolean => {
     const reason = ports.blockReason()
     if (reason === null) return false
+    holding = false
     if (blocked !== reason) {
       blocked = reason
       clearTimer()
@@ -128,12 +165,23 @@ export function createAutoBackup(ports: AutoBackupPorts) {
     if (next === deferred) return next
     deferred = next
     if (next) {
+      holding = false
       clearTimer()
       setStatus({ state: 'off' })
     } else if (state?.userDisabled) setStatus({ state: 'off' })
-    else soon()
+    else resume()
     return next
   }
+  /** After a deferral: a retry time saved before it still holds. */
+  const resume = (): void => {
+    const nextAttemptAt = state?.nextAttemptAt ?? null
+    const wait = (nextAttemptAt ?? 0) - ports.now()
+    if (wait <= SOON_MS) return soon()
+    setStatus({ state: state?.lastErrorKind ? 'retrying' : 'waiting', nextAttemptAt })
+    schedule(wait)
+  }
+  const engineModelPending = async (): Promise<boolean> =>
+    ports.engineModelPending ? (await ports.engineModelPending().catch(() => false)) === true : false
 
   async function attempt(): Promise<void> {
     cancelTimer = null
@@ -141,6 +189,14 @@ export function createAutoBackup(ports: AutoBackupPorts) {
     if (state.userDisabled) return setStatus({ state: 'off' })
     if (await ports.isReady().catch(() => false)) return markReady(false)
     if (applyBlock() || applyDeferral()) return
+    if (ports.engineModelPending) {
+      holding = await engineModelPending()
+      if (stopped || inFlight || state.userDisabled) return
+      if (holding) {
+        setStatus({ state: 'waiting' })
+        return schedule(RECHECK_MS)
+      }
+    }
     if (ports.captureActive()) {
       setStatus({ state: 'waiting' })
       return schedule(RECHECK_MS)
@@ -290,6 +346,10 @@ export function createAutoBackup(ports: AutoBackupPorts) {
       if (state.userDisabled) setStatus({ state: 'off' })
       if (await ports.isReady().catch(() => false)) await markReady(false)
       if (stopped || ready || applyBlock() || state.userDisabled || applyDeferral()) return
+      if (ports.engineModelPending) {
+        holding = await engineModelPending()
+        if (stopped) return
+      }
       const wait = Math.max(BACKUP_MIN_FIRST_ATTEMPT_MS, (state.nextAttemptAt ?? 0) - ports.now())
       setStatus({ state: state.lastErrorKind ? 'retrying' : 'waiting', nextAttemptAt: state.nextAttemptAt })
       schedule(wait)
@@ -314,6 +374,7 @@ export function createAutoBackup(ports: AutoBackupPorts) {
       if (ports.blockReason() !== null) return { ok: false, reason: 'policy-blocked' }
       if (action === 'backup-disable') {
         clearTimer()
+        holding = false
         setStatus({ state: 'off', bytesDone: ready ? ports.bytesTotal : 0 })
         // Persist first: state.userDisabled is set synchronously, so the cancel event that follows is not mistaken for a failure.
         await persist({ userDisabled: true })

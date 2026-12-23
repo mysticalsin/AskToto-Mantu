@@ -39,6 +39,16 @@ export function createSystemProxyFetch(deps: SystemProxyFetchDeps): typeof fetch
         headers: init?.headers as Record<string, string> | undefined
       })
       let response: IncomingMessage | null = null
+      // Electron calls these from events: an exception there would leave the download waiting for its timeout.
+      const settle = (build: () => Response): void => {
+        try {
+          resolve(build())
+        } catch (error) {
+          request.abort()
+          ;(response as unknown as Readable | null)?.destroy()
+          reject(error)
+        }
+      }
       const abort = (): void => {
         request.abort()
         // Aborting the request does not end a body already being read, so the idle timeout would hang on it.
@@ -48,14 +58,16 @@ export function createSystemProxyFetch(deps: SystemProxyFetchDeps): typeof fetch
       signal?.addEventListener('abort', abort, { once: true })
       request.on('redirect', (status, _method, location) => {
         request.abort()
-        resolve(new Response(null, { status, headers: { location } }))
+        settle(() => new Response(null, { status, headers: { location } }))
       })
       request.on('response', (incoming) => {
         response = incoming
-        const headers = new Headers()
-        for (const [name, value] of Object.entries(incoming.headers)) headers.set(name, String(value))
-        const body = Readable.toWeb(incoming as unknown as Readable) as ReadableStream<Uint8Array>
-        resolve(new Response(body, { status: incoming.statusCode, headers }))
+        settle(() => {
+          const headers = new Headers()
+          for (const [name, value] of Object.entries(incoming.headers)) headers.set(name, String(value))
+          const body = Readable.toWeb(incoming as unknown as Readable) as ReadableStream<Uint8Array>
+          return new Response(body, { status: incoming.statusCode, headers })
+        })
       })
       request.on('error', (error) => {
         // Chromium names the refusal only in the message (net::ERR_...); the audit trail reads `code`.

@@ -27,8 +27,7 @@ export interface BackupStatus {
 export type BackupBlockReason = 'policy' | 'egress' | 'cloud-only'
 export type BackupAction = 'backup-disable' | 'backup-enable' | 'backup-retry'
 export type BackupActionResult = { ok: true } | { ok: false; reason: 'policy-blocked' | 'unavailable' }
-export type BackupAuditEvent =
-  `speech.backup.${'started' | 'ready' | 'failed' | 'interrupted' | 'blocked' | 'disabled_by_user'}`
+export type BackupAuditEvent = `speech.backup.${'started' | 'ready' | 'failed' | 'interrupted' | 'blocked' | 'disabled_by_user'}`
 
 export interface AutoBackupPorts {
   componentId: SpeechPackComponentId
@@ -45,6 +44,8 @@ export interface AutoBackupPorts {
   captureActive: () => boolean
   /** True when this download would be a second speech model on this PC (see `speechBackupIsSecondModel`). */
   secondModel?: () => boolean
+  /** True while the selected engine's own model is still to arrive on a PC that takes one download at a time. */
+  engineModelPending?: () => Promise<boolean>
   admit: (request: AutoBackupAdmitRequest) => Promise<AutoBackupAdmitResult>
   engineState: () => SpeechPackState
   isReady: () => Promise<boolean>

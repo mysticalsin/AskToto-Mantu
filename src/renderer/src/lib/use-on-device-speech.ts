@@ -46,7 +46,7 @@ export function useOnDeviceSpeech(enabled: boolean, engine?: string): EngineMode
       components: [{ componentId: parakeet.componentId, manifestIdentity: parakeet.manifestIdentity }]
     })
   }, [waiting, parakeet])
-  const ownModel = engine === 'whisper' || engine === 'cohere'
+  const ownModel = engine === 'whisper' || engine === 'cohere' || engine === 'downloading'
   const engineModel = useEngineModel(enabled && lean === true && !backup && ownModel, engine)
   return enabled ? (backup ?? engineModel) : undefined
 }

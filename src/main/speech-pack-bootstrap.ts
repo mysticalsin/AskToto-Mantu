@@ -36,7 +36,9 @@ import { createSystemProxyFetch } from './features/components/speech-pack/system
 import {
   createAutoBackup,
   shouldArmAutoBackup,
+  engineModelSettled,
   speechBackupIsSecondModel,
+  speechBackupWaitsForEngineModel,
   type AutoBackup,
   type BackupAction,
   type BackupBlockReason
@@ -49,6 +51,8 @@ import {
   createSpeechBackupStateStore,
   speechBackupStatePath
 } from './features/components/speech-pack/speech-backup-state'
+import { availableMemoryGB } from './llm/available-memory'
+import { QA_IDENTITY_BUILD } from './qa-identity'
 import { publishSpeechBackupStatus, speechBackupStatus, speechBackupUsable } from './speech-backup-status'
 import { armOnce } from './infra/scheduler/speech-backup-schedule'
 import { localModelFactsFromMain, startComponentOffload } from './component-offload-bootstrap'
@@ -57,6 +61,23 @@ import { join } from 'node:path'
 import { startSpeechPackPoll, waitForSpeechPackQuitFlush } from './infra/scheduler/speech-pack-poll'
 import { QUIT_FLUSH_CEILING_MS } from './lifecycle/app-quit-lifecycle'
 import type { QuitTrace } from './lifecycle/quit-trace'
+
+const speechHardware = () => ({
+  totalMemoryBytes: totalmem(),
+  availableMemoryBytes: availableMemoryGB() * 1024 ** 3,
+  cpuCount: cpus().length
+})
+
+/** The provisioners load on demand: only a weak PC with Whisper or Cohere selected ever asks them. */
+async function engineModelPending(): Promise<boolean> {
+  const engine = getSettings().asrEngine
+  if (!speechBackupWaitsForEngineModel(engine, speechHardware())) return false
+  const model =
+    engine === 'cohere'
+      ? await (await import('./cohere-device-provisioner')).getCohereDeviceState()
+      : await (await import('./whisper-device-provisioner')).getWhisperDeviceTierState()
+  return !engineModelSettled(model)
+}
 
 /** Backup states that still need the authority poll: it is waiting to start, transferring, or about to retry. */
 const BACKUP_WATCHED_STATES: ReadonlySet<string> = new Set(['waiting', 'downloading', 'verifying', 'retrying'])
@@ -256,7 +277,8 @@ export function startSpeechPackDesktopFromMain(options: {
             random: Math.random,
             blockReason,
             captureActive: options.captureActive,
-            secondModel: () => speechBackupIsSecondModel(getSettings().asrEngine, totalmem(), cpus().length),
+            secondModel: () => speechBackupIsSecondModel(getSettings(), speechHardware(), QA_IDENTITY_BUILD),
+            engineModelPending,
             admit: (request) => service.admitAutoBackup(request),
             engineState: () => service.autoBackupEngineState(),
             // Ready means the verified pack AND the package-carried sherpa runtime that loads it.

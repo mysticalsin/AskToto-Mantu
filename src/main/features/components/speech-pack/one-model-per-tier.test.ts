@@ -130,7 +130,7 @@ describe('the second model waits for the engine model on a weak PC', () => {
     await h.fire()
     await h.fire()
     expect(h.admit).not.toHaveBeenCalled()
-    expect(h.published.at(-1)?.state).toBe('waiting')
+    expect(h.backup.status().state).toBe('waiting')
     pending = false
     await h.fire()
     expect(h.admit).toHaveBeenCalledTimes(1)
