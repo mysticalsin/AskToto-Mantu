@@ -43,6 +43,16 @@ describe('Meeting audio off: one press starts with the microphone alone', () => 
   })
 })
 
+describe('a given-up "Use microphone only"', () => {
+  it('is over at once, so the next press follows the saved choice', () => {
+    const once = createMicOnlyOnce()
+    once.arm()
+    once.disarm()
+    expect(once.sourceFor('both')).toBe('both')
+    expect(once.forMeeting({ audioSource: 'system' })).toEqual({ audioSource: 'system' })
+  })
+})
+
 describe('"them only" saved: "Use microphone only" still starts a meeting', () => {
   const saved = { audioSource: 'system', brokerSpeech: { transport: 'broker-v1', engine: 'deepgram-nova3' } }
 

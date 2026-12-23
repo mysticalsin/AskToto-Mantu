@@ -1422,7 +1422,7 @@ export async function installCli(provider: ProviderId, onProgress: (line: string
       rl.on('line', (line) => {
         const trimmed = line.trim()
         if (!trimmed) return
-        onProgress(trimmed)
+        onProgress(redactUrlCredentials(trimmed))
       })
     }
 
@@ -1432,7 +1432,7 @@ export async function installCli(provider: ProviderId, onProgress: (line: string
       const trimmed = line.trim()
       if (!trimmed) return
       stderrLines.push(trimmed)
-      onProgress(trimmed)
+      onProgress(redactUrlCredentials(trimmed))
     })
 
     readLines(child.stdout!)
