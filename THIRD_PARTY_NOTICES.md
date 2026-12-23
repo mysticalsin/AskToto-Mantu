@@ -43,7 +43,7 @@ and their licenses.
 
 - **Publisher**: ggml-org / the llama.cpp contributors.
 - **License**: MIT License.
-- **Used for**: serving the bundled Qwen3.5 model to Métis over an authenticated loopback-only
+- **Used for**: serving the bundled S1-mini model to Métis over an authenticated loopback-only
   endpoint for on-device text and vision inference.
 - **Bundled at**: `resources/llama/mac/` in the macOS arm64 app and
   `resources/llama/win/{vulkan,cpu}/` in the Windows x64 app. Windows includes a Vulkan build and a
@@ -84,17 +84,38 @@ SOFTWARE.
 - **Source and licence text**: <https://github.com/libvips/libvips> and
   <https://github.com/lovell/sharp-libvips>.
 
-## Packaged local text and vision model
+## Packaged local text model
 
-### Qwen3.5 0.8B (UD-Q4_K_XL GGUF + mmproj-F16)
+### "S1-mini" by "Superwhisper" (Q4_K_M GGUF)
 
-- **Publisher**: Qwen / Alibaba Cloud; GGUF conversion published by Unsloth.
+- **Publisher**: Superwhisper; a derivative of Qwen3-0.6B (Copyright 2024 Alibaba Cloud).
+- **License**: Apache License 2.0 with one additional term: any product that includes the model must
+  identify it as "S1-mini" by "Superwhisper", with that capitalization.
+- **Source**: <https://huggingface.co/superwhisper/s1-mini-GGUF>
+- **Used for**: on-device text tasks through the bundled llama.cpp runtime.
+- **Distribution**: pinned by byte size and SHA-256, fetched during the release build and copied into the
+  packages with its licence text (`resources/local-llm/LICENSE.APACHE-2.0.txt`).
+
+## Speaker and additional speech models
+
+### CAM++ speaker embedding (3dspeaker_speech_campplus_sv_en_voxceleb_16k)
+
+- **Publisher**: the 3D-Speaker project (Alibaba); ONNX conversion published by the sherpa-onnx project.
+- **License**: Apache License 2.0 (3D-Speaker project licence).
+- **Used for**: telling speakers apart on the device. Packaged with the app.
+
+### pyannote segmentation 3.0
+
+- **Publisher**: pyannote; ONNX conversion published by the sherpa-onnx project.
+- **License**: MIT License.
+- **Used for**: finding speaker turns on the device. Downloaded by the app when it is needed.
+
+### Cohere Transcribe 2.0 Nano (int8)
+
+- **Publisher**: Cohere Labs; sherpa-onnx conversion at
+  <https://huggingface.co/Sporer/sherpa-onnx-cohere-transcribe-2.0-nano-int8>.
 - **License**: Apache License 2.0.
-- **Used for**: supported on-device suggestions, summaries, and visual-input tasks through the bundled
-  llama.cpp runtime.
-- **Distribution**: the text weights and multimodal projector are pinned by byte size and SHA-256,
-  fetched only during the release build, and copied into both the macOS arm64 and Windows x64
-  packages. Métis does not acquire or replace them after installation.
+- **Used for**: an optional on-device speech-to-text tier. Downloaded only when selected.
 
 ---
 
