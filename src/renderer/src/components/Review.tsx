@@ -42,7 +42,7 @@ import {
   meetingTime
 } from './review/review-format'
 import { PassageNotFound, ReviewTranscript } from './review/ReviewTranscript'
-import { useCarefulPass } from './review/useCarefulPass'
+import { useReviewLines } from './review/useReviewLines'
 import { disregardHandler, emptyMeeting, useEmptyReason } from './review/empty-meeting'
 import { crmCopy, ReviewActionRow, ReviewExportMenu, useRecapAnnouncement } from './review/ReviewActions'
 import { ReviewHeader } from './review/ReviewHeader'
@@ -239,7 +239,7 @@ export const Review = memo(function Review({
   coach?: ReviewCoachInput
 }): JSX.Element {
   const askToConfirm = useConfirm()
-  const { note: carefulNote, lines, better } = useCarefulPass(savedPath, liveLines) // quiet "Improving transcript..." and the better lines
+  const { note: carefulNote, lines, better } = useReviewLines(savedPath, liveLines) // quiet "Improving transcript..." and the better lines
   const [copied, flashCopied] = useFlash(1500)
   const [notesCopied, flashNotesCopied] = useFlash(1500)
   const [jsonCopied, flashJsonCopied] = useFlash(1500)

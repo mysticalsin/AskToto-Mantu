@@ -7,6 +7,7 @@ import { liveSpeechRoute } from '../../lib/speech-route-live'
 import { MeetingRecordPanel } from '../MeetingRecordPanel'
 import { VoiceNamesLaterLine } from '../VoiceNamesLaterLine'
 import { ReviewMarks } from './ReviewMarks'
+import { renameSavedSpeaker, SpeakerLabel } from './SpeakerLabel'
 import { TextButton } from '../ui'
 import { transcriptDisplayText } from '@shared/inverse-text-normalisation'
 import { SpeakerNameChoices, useStableSpeakerChoices } from '../SpeakerNameChoices'
@@ -100,7 +101,7 @@ export function ReviewTranscript({
           onLoaded={(record) => setSaved({ file: savedFile, route: record.speechRoute, startedAt: record.startedAt })}
         />
       ) : null}
-      <TranscriptDisclosure {...props} divider={divider} passage={passage} />
+      <TranscriptDisclosure {...props} divider={divider} passage={passage} file={savedFile} />
     </>
   )
 }
@@ -122,8 +123,10 @@ const TranscriptRows = memo(function TranscriptRows({
   dividerIndex,
   dividerAt,
   choiceLabels,
-  passage
+  passage,
+  file
 }: {
+  file?: string | null
   speechLines: TranscriptLine[]
   dividerIndex?: number
   dividerAt?: number
@@ -149,8 +152,12 @@ const TranscriptRows = memo(function TranscriptRows({
                 (l.speaker === 'them' ? 'text-[color:var(--color-ink-2)]' : 'text-[color:var(--color-ink-3)]')
               }
             >
-              {speakerDisplay(l)}
-              <SpeakerNameChoices labels={choiceLabels} current={speakerDisplay(l)} />
+              <SpeakerLabel file={file} label={speakerDisplay(l)} />
+              <SpeakerNameChoices
+                labels={choiceLabels}
+                current={speakerDisplay(l)}
+                onChoose={file ? (to) => void renameSavedSpeaker(file, speakerDisplay(l), to) : undefined}
+              />
               {speakerConfirmationBadge(l) ? (
                 <span
                   data-speaker-badge="confirmed"
@@ -183,8 +190,13 @@ export function TranscriptDisclosure({
   copyError,
   onCopy,
   divider = null,
-  passage
-}: TranscriptProps & { divider?: { index: number; at: number } | null; passage?: number | null }): JSX.Element {
+  passage,
+  file
+}: TranscriptProps & {
+  divider?: { index: number; at: number } | null
+  passage?: number | null
+  file?: string | null
+}): JSX.Element {
   const meetingAttendees = useMeetingAttendeeNames(open)
   const choiceLabels = useStableSpeakerChoices(speechLines, meetingAttendees)
   if (!open) {
@@ -237,6 +249,7 @@ export function TranscriptDisclosure({
               dividerAt={divider?.at}
               choiceLabels={choiceLabels}
               passage={passage}
+              file={file}
             />
           </>
         )}
