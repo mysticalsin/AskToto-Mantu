@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  consentNoticeLanguage,
   detectConsentObjection,
   detectSpokenConsentObjection,
   formatRecordingConsentNotice,
@@ -105,5 +106,14 @@ describe('recording-consent-notice', () => {
 
   it('does not count the posted notice when it is read aloud', () => {
     expect(detectSpokenConsentObjection([formatRecordingConsentNotice('fr').text]).objected).toBe(false)
+  })
+})
+
+describe('the language of the notice meant for participants', () => {
+  it('follows the meeting before the answers', () => {
+    expect(resolveConsentLocales(consentNoticeLanguage('fr', 'en'))).toEqual(['en', 'fr'])
+    expect(resolveConsentLocales(consentNoticeLanguage('auto', 'fr'))).toEqual(['en', 'fr'])
+    expect(resolveConsentLocales(consentNoticeLanguage('auto', 'en'), 'fr-CA')).toEqual(['en', 'fr'])
+    expect(resolveConsentLocales(consentNoticeLanguage('en', 'fr'))).toEqual(['en'])
   })
 })
