@@ -104,7 +104,7 @@ describe('quality-guard (V6): raceFinishingBudget', () => {
 describe('dictation-pipeline integration across V1-V6 modules', () => {
   it('runs the full canonical text-intelligence pipeline end to end when enabled', () => {
     const result = runDictationPipeline(
-      'um meet Nick Tuesday, I mean Wednesday, for 120 5 euros new paragraph can you check graphql and ios',
+      'um meet Nick Tuesday, I mean Wednesday, for 120 5 euros, new paragraph, can you check graphql and ios',
       {
         language: 'en',
         selfCorrections: true,

@@ -4,6 +4,8 @@ import type { DictationInsertRequest } from '../desktop-contract'
 import type { ChordWatcherEvent } from '../../voice/chord-watcher'
 import type { AxFocusSnapshot, AxHelperClient, AxInsertRequest, AxInsertResult } from '../../mac-ax-helper'
 import { DictationSession } from './dictation-session'
+import { createAssistTurnContext } from './dictation-assist-hooks'
+import { parseAxFocusSnapshot } from '../../mac-ax-helper'
 import {
   createMacDictationPorts,
   helperRequestFor,
@@ -81,6 +83,21 @@ describe('targetFromSnapshot process identity (G23 review P2)', () => {
     const result = await ports(client).insertion.insert({ ...base, args: { ...base.args, target: forged } })
     expect(result).toMatchObject({ outcome: 'no_effect' })
     expect(requests).toHaveLength(0)
+  })
+})
+
+describe('window title for the writing style', () => {
+  it('reaches the style rules and is not part of the bound target', () => {
+    const title = 'Inbox - synthetic@example.com - Gmail'
+    const parsed = parseAxFocusSnapshot(JSON.stringify(snapshot({ windowTitle: title })))
+    expect(parsed?.windowTitle).toBe(title)
+    const observation = targetFromSnapshot(parsed, NOW)
+    expect(observation).toMatchObject({ kind: 'target', windowTitle: title })
+    if (observation.kind !== 'target') return
+    expect(JSON.stringify(observation.target)).not.toContain('Gmail')
+    const context = createAssistTurnContext('turn-1', NOW, observation.target, 'en', null, observation.windowTitle)
+    expect(context.appSurface).toBe('email')
+    expect(JSON.stringify(context)).not.toContain('Gmail')
   })
 })
 
