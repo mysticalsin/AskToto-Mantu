@@ -1,6 +1,6 @@
 import { isConsumerMailDomain } from '@shared/consumer-mail'
 import type { AccountEntity, DealEntity, PersonEntity } from '@shared/brain'
-import { ExternalPreBriefPayloadSchema, type ExternalPreBriefPayload } from '@shared/external-prebrief'
+import { ExternalPreBriefPayloadSchema, UNKNOWN_COMPANY, type ExternalPreBriefPayload } from '@shared/external-prebrief'
 import type { CalendarEvent, Settings } from '@shared/ipc'
 import type { CoachMeetingContext } from '@shared/live-coach/meeting-context'
 import type { ExternalMeetingInfo } from '@shared/mantu-domains'
@@ -109,8 +109,6 @@ function domainToLabel(domain: string): string {
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(' ')
 }
-
-const UNKNOWN_COMPANY = 'External contact'
 
 function inferCompanyName(externalInfo: ExternalMeetingInfo): string {
   const nonPublicDomain = externalInfo.externalDomains.find((d) => {

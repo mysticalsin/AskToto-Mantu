@@ -27,7 +27,7 @@ import { useSurfaceExitView } from './lib/surface-exit'
 import type { VisibilityToastState } from './components/VisibilityToast'
 import { isExternalPreBriefOverlayHidden } from './components/ExternalPreBriefPopup'
 import { MeetingOverlayPrompts } from './components/MeetingOverlayPrompts'
-import type { ExternalPreBriefPayload } from '@shared/external-prebrief'
+import { UNKNOWN_COMPANY, type ExternalPreBriefPayload } from '@shared/external-prebrief'
 import { hiddenFromScreenShare } from '@shared/screen-share-visibility'
 import { useConsentObjection } from './lib/use-consent-objection'
 import { useAppCoach } from './lib/live-coach/use-app-coach'
@@ -2294,7 +2294,7 @@ export function App(): JSX.Element {
     if (!listen.listening) toggleListen()
   }, [dismissExternalPreBrief, listen.listening, toggleListen])
   const openExternalPreBriefCoach = useCallback(() => {
-    const company = externalPreBrief?.company?.trim() || ''
+    const company = externalPreBrief?.company === UNKNOWN_COMPANY ? '' : externalPreBrief?.company?.trim() || ''
     setExternalPreBrief(null)
     if (settings?.managedKeys?.includes('liveCoach') && !settings?.liveCoach) {
       setView('brain')

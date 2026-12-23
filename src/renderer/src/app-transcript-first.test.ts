@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import ts from 'typescript'
 import { describe, expect, it, vi } from 'vitest'
 import type { TranscriptLine, WriteupSpanPayload } from '@shared/ipc'
+import { UNKNOWN_COMPANY } from '@shared/external-prebrief'
 import { WriteupSpans } from './lib/writeup-spans'
 import * as meetingSession from './lib/meeting-session'
 import { coldCallSummarySelected, reviewModeFor } from './lib/mode-summary-gate'
@@ -519,5 +520,24 @@ describe('M2-0430: write-up spans are content-free and reported once per Stop', 
     spans.reset()
     spans.mark('stop_to_transcript_saved')
     expect(reports).toHaveLength(2)
+  })
+})
+
+describe('opening coach preparation from the external pre-brief', () => {
+  it.each([
+    [UNKNOWN_COMPANY, undefined],
+    ['Northwind', 'Northwind']
+  ])('company %s is looked up as %s', (company, expected) => {
+    const openCoachEdgeTool = vi.fn()
+    const context = vm.createContext({
+      UNKNOWN_COMPANY,
+      externalPreBrief: { company },
+      setExternalPreBrief: vi.fn(),
+      settings: {},
+      setView: vi.fn(),
+      openCoachEdgeTool
+    })
+    evaluate<() => void>(callbackSource('openExternalPreBriefCoach'), context)()
+    expect(openCoachEdgeTool).toHaveBeenCalledWith('prep', expected)
   })
 })
