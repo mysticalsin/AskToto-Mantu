@@ -303,7 +303,12 @@ export async function mergeExtraction(
   // Who spoke is read from the transcript's labels. The user is not one of their own contacts.
   const lines = speakerLines(preparedText ?? '')
   const userName = s.profile?.name ?? ''
-  x = { ...x, people: x.people.filter((p) => !isUser(p.name, userName, lines)) }
+  x = {
+    ...x,
+    people: x.people.filter((p) => !isUser(p.name, userName, lines)),
+    // A promise under the user's own name is theirs: never "Alex still owes you" to Alex.
+    commitments: x.commitments.map((c) => (isUser(c.by, userName, lines) ? { ...c, by: 'you' } : c))
+  }
   const everyone = x.people.map((p) => p.name)
   const quoted = x.signals.map((sig) => ({ sig, by: spokenBy(sig.quote, lines) })).filter((q) => q.by)
 
