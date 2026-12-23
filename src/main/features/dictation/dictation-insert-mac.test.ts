@@ -95,7 +95,7 @@ describe('window title for the writing style', () => {
     expect(observation).toMatchObject({ kind: 'target', windowTitle: title })
     if (observation.kind !== 'target') return
     expect(JSON.stringify(observation.target)).not.toContain('Gmail')
-    const context = createAssistTurnContext('turn-1', NOW, observation.target, 'en', null, observation.windowTitle)
+    const context = createAssistTurnContext('turn-1', NOW, observation.target, 'en', observation)
     expect(context.appSurface).toBe('email')
     expect(JSON.stringify(context)).not.toContain('Gmail')
   })

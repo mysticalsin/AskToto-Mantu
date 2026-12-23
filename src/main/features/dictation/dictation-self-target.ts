@@ -152,7 +152,7 @@ export function createSelfDictationPorts(
         return { outcome: 'no_effect', evidenceId: 'self:probe-failed' }
       }
       if (!probe || probe.secure || !probe.editable) {
-        return { outcome: 'no_effect', evidenceId: probe?.secure ? 'self:secure-field' : 'self:not-editable' }
+        return { outcome: 'no_effect', evidenceId: probe?.secure ? 'self:secure_field' : 'self:not-editable' }
       }
       try {
         await win.webContents.insertText(request.args.text)
