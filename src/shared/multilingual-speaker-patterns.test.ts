@@ -259,6 +259,26 @@ describe('universal 72-language speaker attribution & real-name fusion', () => {
     expect(swLive.get('Speaker 2')).toBeUndefined()
   })
 
+  it('takes no ordinary word after a greeting or an introduction for a name', () => {
+    for (const text of [
+      'Hola, soy nuevo en el equipo.',
+      "Bonjour, je suis d'accord.",
+      'Hola, soy responsable de ventas.',
+      'Hallo, ich bin gleich fertig.',
+      'Hi, this is important.',
+      'Bonjour, demain nous signons.',
+      'Hello, marketing is late again.'
+    ]) {
+      expect(extractMultilingualSelfIntro(text), text).toBeNull()
+      expect(extractMultilingualAddressHandoffs(text), text).toEqual([])
+    }
+    // A name keeps its capital, and a text without any capital still names people.
+    expect(extractMultilingualSelfIntro('Bonjour, je suis Élodie Martin.')).toBe('Élodie Martin')
+    expect(extractMultilingualAddressHandoffs('Gracias Sofía, te paso la palabra sobre los datos.')).toEqual(['Sofía'])
+    expect(extractMultilingualSelfIntro("hi i'm sarah")).toBe('Sarah')
+    expect(extractMultilingualAddressHandoffs('hey sarah what do you think')).toEqual(['Sarah'])
+  })
+
   it('never hallucinates false names from multilingual stopwords and handles Unicode CJK/Arabic/Hindi sentence splitting', () => {
     expect(extractMultilingualSelfIntro('Ich bin bereit für das Meeting.')).toBeNull()
     expect(extractMultilingualSelfIntro('Sono pronto a iniziare.')).toBeNull()
