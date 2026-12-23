@@ -1,6 +1,6 @@
 /** Explicit generation outcome. Missing means legacy/unspecified, never verified completion. */
 export const RECAP_STATUSES = ['complete', 'incomplete', 'no_consent', 'too_short', 'failed', 'processing'] as const
-export type RecapStatus = typeof RECAP_STATUSES[number]
+export type RecapStatus = (typeof RECAP_STATUSES)[number]
 
 const RECAP_STATUS_SET: ReadonlySet<string> = new Set(RECAP_STATUSES)
 
@@ -30,6 +30,7 @@ export function recapStatusValidationError(text: string, status: unknown): strin
   if (status === undefined) return null
   if (!readRecapStatus(status)) return 'Invalid summary completion status.'
   if (status === 'complete' && !text.trim()) return 'A complete summary must contain text.'
-  if (/^## Full transcript/m.test(text.trim())) return 'The "## Full transcript" heading is reserved. Please rename it in your notes.'
+  if (/^## Full transcript/m.test(text.trim()))
+    return 'The "## Full transcript" heading is reserved. Please rename it in your notes.'
   return null
 }
