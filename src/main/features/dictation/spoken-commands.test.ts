@@ -100,4 +100,9 @@ describe('spoken-commands (V1)', () => {
     const plain = 'Regular text.\n  Keep indentation.'
     expect(applySpokenCommands(plain)).toBe(plain)
   })
+
+  it('takes commands spoken in a row, with no punctuation between them', () => {
+    expect(applySpokenCommands('Hello. New line new line World.')).toBe('Hello.\n\nWorld.')
+    expect(applySpokenCommands('Thanks. New paragraph new line Next item.')).toBe('Thanks.\n\nNext item.')
+  })
 })

@@ -44,8 +44,12 @@ const PROSE_DETERMINERS: ReadonlySet<string> = new Set([
 ])
 
 /** Longest-first alternation so multi-word bullet commands match before shorter prefixes. */
-const SPOKEN_COMMAND_RE =
-  /(?<![\p{L}\p{N}_-])(new\s+bullet\s+point|next\s+bullet\s+point|bullet\s+point|new\s+bullet|new\s+paragraph|next\s+paragraph|new\s+line|next\s+line|newline)(?![\p{L}\p{N}_-])/giu
+const COMMANDS = String.raw`(new\s+bullet\s+point|next\s+bullet\s+point|bullet\s+point|new\s+bullet|new\s+paragraph|next\s+paragraph|new\s+line|next\s+line|newline)`
+const WORD_EDGE = String.raw`[\p{L}\p{N}_-]`
+const SPOKEN_COMMAND_RE = new RegExp(`(?<!${WORD_EDGE})${COMMANDS}(?!${WORD_EDGE})`, 'giu')
+// Commands spoken in a row share one pause: "new line new line" is two breaks, not a sentence.
+const RUN_BEFORE_RE = new RegExp(String.raw`(?:(?<!${WORD_EDGE})${COMMANDS}[ \t]+)+$`, 'iu')
+const RUN_AFTER_RE = new RegExp(String.raw`^(?:[ \t]+${COMMANDS}(?!${WORD_EDGE}))+`, 'iu')
 
 const PRECEDING_WORD_RE = /([\p{L}]+)[ \t]+$/u
 const FOLLOWING_OF_RE = /^[ \t]+of(?![\p{L}\p{N}_-])/iu
@@ -84,10 +88,12 @@ function isGuardedProse(text: string, start: number, end: number): boolean {
   if (FOLLOWING_OF_RE.test(after)) {
     return true
   }
-  if (PAUSE_AFTER_RE.test(after)) return false
+  const lead = before.replace(RUN_BEFORE_RE, '')
+  const tail = after.replace(RUN_AFTER_RE, '')
+  if (PAUSE_AFTER_RE.test(tail)) return false
   // A sentence that merely opens with the phrase ("New line items were added.") carries on in lower case.
-  if (SENTENCE_START_RE.test(before) && LOWERCASE_NEXT_RE.test(after)) return true
-  return !PAUSE_BEFORE_RE.test(before)
+  if (SENTENCE_START_RE.test(lead) && LOWERCASE_NEXT_RE.test(tail)) return true
+  return !PAUSE_BEFORE_RE.test(lead)
 }
 
 function tidyCommandBoundaries(text: string): string {
