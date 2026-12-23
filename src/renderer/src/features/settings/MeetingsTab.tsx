@@ -111,7 +111,7 @@ export function MeetingsTab({
       >
         <div className="cl-card px-3 py-2.5">
           <div className="flex items-center gap-2">
-            <FolderOpen size={15} className="shrink-0 text-[color:var(--cl-primary)]" />
+            <FolderOpen size={15} className="shrink-0 text-[color:var(--color-accent-text)]" />
             <span
               className="min-w-0 flex-1 truncate text-[12px] text-[color:var(--cl-foreground)]"
               title={settings.resolvedMeetingsFolder}
@@ -187,7 +187,7 @@ export function MeetingsTab({
         <div className="cl-card mt-2 px-3 py-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
-              <CloudDownload size={15} className="shrink-0 text-[color:var(--cl-primary)]" />
+              <CloudDownload size={15} className="shrink-0 text-[color:var(--color-accent-text)]" />
               <span className="truncate text-[12px] font-medium text-[color:var(--cl-foreground)]">
                 Microsoft Teams transcripts
               </span>
@@ -250,7 +250,7 @@ export function MeetingsTab({
                   <span className="flex items-start gap-1.5">
                     <AlertCircle
                       size={12}
-                      className="mt-0.5 shrink-0 text-[color:var(--cl-primary)]"
+                      className="mt-0.5 shrink-0 text-[color:var(--color-accent-text)]"
                       aria-hidden="true"
                     />
                     <span>{teamsPullResult.error || 'Could not pull Teams transcripts.'}</span>
@@ -275,7 +275,7 @@ export function MeetingsTab({
                     without touching where the user's OWN meetings are saved. */}
         <div className="cl-card mt-2 px-3 py-2.5">
           <div className="flex items-center gap-2">
-            <FolderOpen size={15} className="shrink-0 text-[color:var(--cl-primary)]" />
+            <FolderOpen size={15} className="shrink-0 text-[color:var(--color-accent-text)]" />
             <span className="min-w-0 flex-1 text-[12px] text-[color:var(--cl-foreground)]">Team transcripts</span>
             <ManagedChip keys={settings.managedKeys} k="teamTranscriptFolders" />
           </div>

@@ -158,7 +158,7 @@ function ContextDocs({
             : 'border-[var(--cl-input)] bg-white/[0.02] hover:bg-white/[0.04]'
         ].join(' ')}
       >
-        <Upload size={18} className="text-[color:var(--cl-primary)]" />
+        <Upload size={18} className="text-[color:var(--color-accent-text)]" />
         <span className="text-[13px] text-[color:var(--cl-foreground)]">Add files for context</span>
         <span className="text-[12px] text-[color:var(--cl-muted-foreground)]">
           Drag &amp; drop files here to add them, or{' '}
@@ -171,7 +171,7 @@ function ContextDocs({
               e.stopPropagation()
               document.getElementById(inputId)?.click()
             }}
-            className="no-drag cl-focus rounded text-[color:var(--cl-primary)] underline-offset-2 hover:underline"
+            className="no-drag cl-focus rounded text-[color:var(--color-accent-text)] underline-offset-2 hover:underline"
           >
             Browse files
           </button>
@@ -198,7 +198,7 @@ function ContextDocs({
         <div className="mt-2 flex flex-col gap-1">
           {docs.map((d, i) => (
             <div key={`${d.name}-${i}`} className="cl-card flex items-center gap-2 px-2.5 py-2">
-              <FileText size={14} className="shrink-0 text-[color:var(--cl-primary)]" />
+              <FileText size={14} className="shrink-0 text-[color:var(--color-accent-text)]" />
               <span className="min-w-0 flex-1 truncate text-[12px] text-[color:var(--cl-foreground)]" title={d.name}>
                 {d.name}
               </span>
@@ -401,7 +401,7 @@ export function PersonalizeModes({
         <span className="min-w-0 flex-1 truncate text-[12px] text-[color:var(--cl-foreground)]">{label}</span>
         {isActive && (
           <>
-            <CircleCheck size={13} aria-hidden="true" className="shrink-0 text-[color:var(--cl-primary)]" />
+            <CircleCheck size={13} aria-hidden="true" className="shrink-0 text-[color:var(--color-accent-text)]" />
             <span className="sr-only">(active)</span>
           </>
         )}

@@ -22,7 +22,7 @@ const CUSTOM_SERVER_DESC =
 const btn =
   'no-drag cl-focus rounded-[8px] border border-[var(--cl-input)] bg-white/[0.04] px-3 py-1.5 text-[12px] text-[color:var(--cl-foreground)] hover:bg-white/[0.08] disabled:opacity-50'
 const TONE: Record<ChipTone, string> = {
-  ok: 'bg-[var(--cl-primary-soft)] text-[color:var(--cl-primary)]',
+  ok: 'bg-[var(--cl-primary-soft)] text-[color:var(--color-accent-text)]',
   warn: 'bg-amber-500/15 text-amber-300',
   bad: 'bg-red-500/15 text-red-300',
   neutral: 'bg-white/[0.06] text-[color:var(--cl-muted-foreground)]'
@@ -221,48 +221,48 @@ export function CustomMcpSection({ embedded = false }: { embedded?: boolean }): 
         })}
 
         {embedded ? null : (
-        <div className="flex flex-col gap-2 rounded-[10px] border border-dashed border-[var(--cl-border)] p-3">
-          <span className="text-[12px] font-medium text-[color:var(--cl-foreground)]">Add an https server</span>
-          <input
-            className={ctl}
-            placeholder="Name"
-            maxLength={60}
-            value={label}
-            onChange={(e) => setLabel(e.target.value)}
-          />
-          <input
-            className={ctl}
-            placeholder="https://example.com/mcp"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-          />
-          <select
-            className={ctl}
-            value={auth}
-            onChange={(e) => setAuth(e.target.value === 'bearer' ? 'bearer' : 'none')}
-          >
-            <option value="none">No authentication</option>
-            <option value="bearer">Access token</option>
-          </select>
-          {auth === 'bearer' && (
+          <div className="flex flex-col gap-2 rounded-[10px] border border-dashed border-[var(--cl-border)] p-3">
+            <span className="text-[12px] font-medium text-[color:var(--cl-foreground)]">Add an https server</span>
             <input
               className={ctl}
-              type="password"
-              autoComplete="off"
-              placeholder="Access token"
-              value={secret}
-              onChange={(e) => setSecret(e.target.value)}
+              placeholder="Name"
+              maxLength={60}
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
             />
-          )}
-          <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">
-            Local-program (stdio) servers can only be set up by your organisation.
-          </p>
-          <div>
-            <button type="button" className={btn} disabled={busy} onClick={() => void add()}>
-              Add server
-            </button>
+            <input
+              className={ctl}
+              placeholder="https://example.com/mcp"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+            />
+            <select
+              className={ctl}
+              value={auth}
+              onChange={(e) => setAuth(e.target.value === 'bearer' ? 'bearer' : 'none')}
+            >
+              <option value="none">No authentication</option>
+              <option value="bearer">Access token</option>
+            </select>
+            {auth === 'bearer' && (
+              <input
+                className={ctl}
+                type="password"
+                autoComplete="off"
+                placeholder="Access token"
+                value={secret}
+                onChange={(e) => setSecret(e.target.value)}
+              />
+            )}
+            <p className="text-[11px] text-[color:var(--cl-muted-foreground)]">
+              Local-program (stdio) servers can only be set up by your organisation.
+            </p>
+            <div>
+              <button type="button" className={btn} disabled={busy} onClick={() => void add()}>
+                Add server
+              </button>
+            </div>
           </div>
-        </div>
         )}
         {message && (
           <p role="alert" className="text-[11px] text-amber-300">
@@ -274,12 +274,7 @@ export function CustomMcpSection({ embedded = false }: { embedded?: boolean }): 
   )
   if (embedded) return body
   return (
-    <Section
-      title="Custom MCP servers"
-      desc={CUSTOM_SERVER_DESC}
-      notice="privacy"
-      icon={Plug}
-    >
+    <Section title="Custom MCP servers" desc={CUSTOM_SERVER_DESC} notice="privacy" icon={Plug}>
       {body}
     </Section>
   )

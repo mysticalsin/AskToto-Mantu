@@ -42,7 +42,7 @@ export function Section({
     <section className="cl-card flex min-w-0 max-w-full flex-col gap-0 px-4 py-4">
       <div className="mb-3 flex items-start gap-2.5">
         {Icon && (
-          <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-[var(--cl-primary-soft)] text-[color:var(--cl-primary)]">
+          <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-[var(--cl-primary-soft)] text-[color:var(--color-accent-text)]">
             <Icon size={13} />
           </span>
         )}

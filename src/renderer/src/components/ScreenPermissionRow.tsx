@@ -57,8 +57,8 @@ function ScreenDiagnosisActions({
   const copy = screenPermissionCopy(diagnosis)
   if (!copy) return null
   const primary =
-    'no-drag cl-focus rounded-full bg-[var(--cl-primary)]/15 px-2.5 py-1 text-[11px] font-semibold text-[color:var(--cl-primary)] hover:bg-[var(--cl-primary)]/25 disabled:opacity-60'
-  const link = 'no-drag cl-focus text-[11px] font-medium text-[color:var(--cl-primary)] hover:underline'
+    'no-drag cl-focus rounded-full bg-[var(--cl-primary)]/15 px-2.5 py-1 text-[11px] font-semibold text-[color:var(--color-accent-text)] hover:bg-[var(--cl-primary)]/25 disabled:opacity-60'
+  const link = 'no-drag cl-focus text-[11px] font-medium text-[color:var(--color-accent-text)] hover:underline'
   const repair = async (): Promise<void> => {
     if (!(await askToConfirm(SCREEN_REPAIR_CONFIRMATION))) return
     setRepairBusy(true)

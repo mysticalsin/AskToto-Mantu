@@ -111,7 +111,7 @@ function AudioChoices({
             >
               <c.icon
                 size={16}
-                className={active ? 'text-[color:var(--cl-primary)]' : 'text-[color:var(--cl-muted-foreground)]'}
+                className={active ? 'text-[color:var(--color-accent-text)]' : 'text-[color:var(--cl-muted-foreground)]'}
               />
               <span className="text-[13px] font-medium text-[color:var(--cl-foreground)]">{c.label}</span>
               <span className="min-w-0 break-words text-[11px] text-[color:var(--cl-muted-foreground)]">{c.desc}</span>
@@ -248,7 +248,7 @@ function MicPicker({
           <button
             type="button"
             onClick={() => void unlockLabels()}
-            className="no-drag w-fit text-[11px] text-[color:var(--cl-primary)] hover:underline"
+            className="no-drag w-fit text-[11px] text-[color:var(--color-accent-text)] hover:underline"
           >
             Show device names
           </button>
@@ -332,7 +332,7 @@ export function AudioTab({
     <div className="flex min-w-0 max-w-full flex-col gap-6">
       {engine && sttPolicy && (
         <div className="flex items-center gap-2 rounded-[10px] border border-[var(--cl-primary)]/30 bg-[var(--cl-primary-soft)] p-3 text-[12px] text-[color:var(--cl-foreground)]">
-          <Info size={14} className="shrink-0 text-[color:var(--cl-primary)]" />
+          <Info size={14} className="shrink-0 text-[color:var(--color-accent-text)]" />
           <span>
             Managed by your organization: {MODEL_POLICY_CAPABILITY_LABELS.stt} uses{' '}
             <strong>{sttPolicy.provider}</strong> ({sttPolicy.model}), set on the Operator portal.

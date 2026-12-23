@@ -210,7 +210,7 @@ export function CompanyIntelSection({
         <div key={s.id} data-intel-source={s.id} data-intel-tier={s.tier} className="flex flex-col gap-0.5 pt-2">
           <span className="flex items-center gap-2 px-1 text-[13px] font-medium text-[color:var(--cl-foreground)]">
             {s.label}
-            <span className="rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-normal text-[color:var(--cl-primary)]">
+            <span className="rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-normal text-[color:var(--color-accent-text)]">
               {copy.tiers[s.tier]}
             </span>
           </span>
