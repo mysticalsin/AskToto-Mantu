@@ -575,6 +575,30 @@ describe('whisper-import utilityProcess RPC (MQA-234: transformers isolated into
     await expect(second).resolves.toBe('second')
   })
 
+  it('does not wait for ever for a stopped helper that never reports its exit', async () => {
+    const first = whisperImportTranscribe(speechChunk(), 'auto')
+    const firstReq = await waitForRequest(child, 'transcribe')
+    child.emit('message', { type: 'result', id: firstReq.id, text: 'first' })
+    await first
+
+    vi.useFakeTimers()
+    try {
+      child.kill.mockImplementation(() => true)
+      const stopping = stopWhisperHost()
+      await vi.advanceTimersByTimeAsync(5_001)
+      await stopping
+      const replacement = new FakeChild()
+      electron.utilityProcess.fork.mockReturnValue(replacement)
+      await setWhisperImportTierAdmission(16 * 1024 ** 3, 5 * 1024 ** 3 - 1, false)
+      const second = whisperImportTranscribe(speechChunk(), 'auto')
+      const secondReq = await waitForRequest(replacement, 'transcribe')
+      replacement.emit('message', { type: 'result', id: secondReq.id, text: 'second' })
+      await expect(second).resolves.toBe('second')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('does not fork when import admission is revoked while the async model path is resolving', async () => {
     let releasePath!: (path: string) => void
     let reportPathStart!: () => void

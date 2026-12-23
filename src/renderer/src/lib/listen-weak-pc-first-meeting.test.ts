@@ -94,6 +94,38 @@ describe('the model already on disk covers a meeting that starts before the down
   })
 })
 
+// A speech helper that cannot be started again fails every window. The bar kept saying it was waiting for speech.
+describe('a Whisper decoder that fails every window says so', () => {
+  it('shows a line after three lost windows and takes it back when one decodes', async () => {
+    let broken = true
+    const whisperSherpaFeed = vi.fn(async () => {
+      if (broken) throw new Error('helper gone')
+      return 'hello again'
+    })
+    vi.stubGlobal('window', { toto: { whisperSherpaFeed } })
+    const host = pumpHost('French', null)
+    let shown: { error: string | null } = { error: null }
+    host.setState = (next: (s: typeof shown) => typeof shown) => {
+      shown = next(shown)
+    }
+    host.queue.current = []
+    const pump = createListenDecodePump(() => host)
+    const window = () => ({ audio: new Float32Array(1600).fill(0.2), speaker: 'you', partial: false })
+    const decodeOne = async (calls: number) => {
+      host.queue.current.push(window())
+      pump.pump()
+      await vi.waitFor(() => expect(whisperSherpaFeed).toHaveBeenCalledTimes(calls))
+      await vi.waitFor(() => expect(host.busy.current).toBe(false))
+    }
+
+    for (const calls of [1, 2, 3]) await decodeOne(calls)
+    expect(shown.error).toMatch(/could not be transcribed/i)
+    broken = false
+    await decodeOne(4)
+    expect(shown.error).toBeNull()
+  })
+})
+
 // The helper loads the model on the first window it is sent. 68 s was measured once on a weak PC.
 describe('a window sent while the model is still loading is kept', () => {
   afterEach(() => {
