@@ -123,6 +123,17 @@ describe('pages a person owns under wiki/', () => {
   })
 })
 
+describe('a renamed copy and an unrelated meeting', () => {
+  it('stays when the deleted meeting is not one it cites', async () => {
+    await seed()
+    await publishAll(s)
+    const copy = put(join(wikiDir(s), 'accounts', 'acme-LAPTOP.md'), readFileSync(account(), 'utf8'))
+
+    await retractMeeting(s, '2026-07-01_100000-borealis-review.md', { reason: 'delete' })
+    expect(existsSync(copy)).toBe(true)
+  })
+})
+
 describe('a publisher holding settings from before the change', () => {
   it('writes nothing once publishing is off', async () => {
     await seed()
