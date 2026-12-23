@@ -1,7 +1,8 @@
 /** Asks the highlighter worker for html. The worker starts on the first request and ends when idle. */
 const IDLE_MS = 30_000
-// A request this late means the worker is stuck, and every later block is queued behind it.
-const REQUEST_MS = 5_000
+// A request this late means the worker is stuck, and every later block is queued behind it. Long enough for a
+// two-core PC to load all grammars on the first block.
+const REQUEST_MS = 20_000
 
 type Pending = {
   resolve: (html: string) => void
