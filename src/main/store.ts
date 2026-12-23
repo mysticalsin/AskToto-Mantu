@@ -36,6 +36,7 @@ import {
   SPEECH_TOKEN_ID
 } from '@shared/providers'
 import { DUST_EMPTY_AGENTS_ERROR } from '@shared/dust-validate'
+import { accountScope, settingsForAccount, writeForAccount } from './account-settings'
 import { mainLog } from './logger'
 import { isPickStale, withFirstReadyProvider } from './first-ready-provider'
 import { allowedProvidersFrom, withoutCloudflareAi } from './removed-cloudflare-ai'
@@ -537,6 +538,7 @@ interface SettingsCache {
   userMtime: number
   managedMtime: number
   adminMtime: number
+  scope: string | null
 }
 let _settingsCache: SettingsCache | null = null
 let _freshAsrEngine: FreshAsrEngine | null = null
@@ -661,8 +663,9 @@ function currentSettingsMtimes(): SettingsMtimes {
 
 export function getSettings(): Settings {
   const m = currentSettingsMtimes()
+  const scope = accountScope()
   if (
-    _settingsCache &&
+    _settingsCache?.scope === scope &&
     !isPickStale(_settingsCache.value) &&
     _settingsCache.userPath === m.userPath &&
     _settingsCache.userMtime === m.userMtime &&
@@ -683,17 +686,12 @@ export function getSettings(): Settings {
   // the live file's mtime is unchanged, so a cached "no overrides" would outlive the lock and keep showing
   // a fresh-install-shaped profile until something happened to touch the file.
   const stored = readUserRaw()
-  const raw = stored ?? withoutCloudflareAi(unsavedRecovery(settingsPath())) ?? {}
+  const raw = settingsForAccount(stored ?? withoutCloudflareAi(unsavedRecovery(settingsPath())) ?? {}, scope)
   // 'together' and 'fireworks' are gone: a saved one counts as never chosen. Its key file stays, unused.
   if (raw.provider === 'together' || raw.provider === 'fireworks') delete raw.provider
   if (raw.cloudSttProvider === 'soniox') raw.cloudSttProvider = 'unconfigured'
-  // NOTE: no contentProtection→privateView migration here. An earlier build briefly repointed the bar's
-  // eye button at the new privateView flag, which would have made a pre-split contentProtection=false
-  // ("window visible") silently mean something else — a migration guarded that. The eye now controls
-  // contentProtection again (its original meaning), so old values are correct as-is and NO remap is
-  // needed. The migration was also actively harmful: its `!('privateView' in raw)` guard re-fired on
-  // every legitimate contentProtection=false write (privateView is rarely in the sparse user layer),
-  // deleting the change and snapping the window back to hidden — the "visible toggle is broken" bug.
+  // NOTE: deliberately no contentProtection to privateView migration: it re-fired on every legitimate
+  // contentProtection=false write and snapped the window back to hidden.
   // Migration: bidstackEndpointUrl/bidstackConnected/bidstackTools → mcpConnections[{id:'bidstack',...}].
   // Guarded on mcpConnections being ABSENT/EMPTY, never on the legacy keys' presence — re-deriving from
   // stale legacy keys on every read would silently clobber a user who deliberately disconnected BidStack
@@ -776,7 +774,7 @@ export function getSettings(): Settings {
   )
 
   // Only memoise a result derived from a settings.json we could actually read — see `stored` above.
-  if (stored !== null) _settingsCache = { value, readable, ...m }
+  if (stored !== null) _settingsCache = { value, readable, scope, ...m }
   publishSettingsSnapshot(value, readable)
   return value
 }
@@ -843,7 +841,8 @@ export function setSettings(patch: Partial<Settings>): Settings {
     throw new Error(refusedSaveMessage(settingsPath()))
   }
   if (Object.hasOwn(prev, 'brokerSpeech')) prev.brokerSpeech = BrokerSpeechSettingsLoadSchema.parse(prev.brokerSpeech)
-  const next = stampSettingsVersion(prev, mergeCliConnectedWrite(prev, allowed))
+  const owned = writeForAccount(prev, allowed, accountScope())
+  const next = stampSettingsVersion(prev, mergeCliConnectedWrite(prev, owned))
   if (next.cloudSttProvider === 'soniox') next.cloudSttProvider = 'unconfigured'
   const managed = validatedManaged()
   const previousAsr = 'asrEngine' in prev && shape().asrEngine.safeParse(prev.asrEngine).success
