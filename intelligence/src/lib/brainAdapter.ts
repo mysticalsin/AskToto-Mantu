@@ -398,9 +398,9 @@ function toDeal(
     },
     confidence: confidenceOf(sig.confidence)
   }))
-  // Per-call quality timeline: join the deal's meeting refs to their extractions' sentiment. The
-  // sentiment IS the qualitative grade (same good/mixed/concerning vocabulary); meetings whose
-  // extraction hasn't landed yet (backfill still running) simply don't appear rather than guessing.
+  // Per-call mood timeline: join the deal's meeting refs to their extractions' sentiment. `grade` holds
+  // that mood and nothing else, and is labelled as a mood; meetings whose extraction hasn't landed yet
+  // (backfill still running) simply don't appear rather than guessing.
   const dealMeetings = d.meetings ?? []
   const call_grades = dealMeetings
     .map((ref) => {

@@ -30,21 +30,6 @@ interface Props {
   data: DashboardData
 }
 
-// Internal-only calls (prep, dry-runs, debriefs) are deliberately never graded as if they were client
-// interactions — 'not-applicable' is a real, expected value, not a missing one.
-const gradeColor: Record<string, string> = {
-  good: 'var(--color-band-positive)',
-  mixed: 'var(--color-band-stalled)',
-  concerning: 'var(--color-band-negative)',
-  'not-applicable': 'rgba(255,255,255,0.28)',
-}
-const gradeGlyph: Record<string, string> = {
-  good: '✓',
-  mixed: '~',
-  concerning: '!',
-  'not-applicable': '–',
-}
-
 // Humanized labels for the brain's velocity-signal vocabulary (deal.velocity.signal).
 const velocityLabel: Record<string, string> = {
   'hard-calendar-gate': 'Tied to a fixed date',
@@ -451,18 +436,21 @@ export const DealView = memo(function DealView({ data }: Props) {
 
             <div className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-5">
               <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-white/60">
-                How each call went
+                Mood of each call
               </h3>
               <div className="space-y-3">
                 {deal.call_grades.map((cg, i) => (
                   <div key={i} className="flex items-start gap-3">
-                    <div
-                      className="mt-0.5 flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full text-xs font-bold text-black/80"
-                      style={{ background: gradeColor[cg.grade] }}
-                      title={cg.grade}
-                    >
-                      {gradeGlyph[cg.grade]}
-                    </div>
+                    {cg.grade !== 'not-applicable' && (
+                      <>
+                        <span
+                          className="mt-1 h-2.5 w-2.5 flex-shrink-0 rounded-full"
+                          style={{ background: bandColor[cg.grade] }}
+                          title={`Mood: ${bandLabel[cg.grade]}`}
+                        />
+                        <span className="sr-only">Mood: {bandLabel[cg.grade]}</span>
+                      </>
+                    )}
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 text-xs font-medium text-white/80">
                         <OpensMeeting file={cg.file}>{cg.label}</OpensMeeting>
