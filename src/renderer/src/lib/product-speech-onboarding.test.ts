@@ -75,7 +75,13 @@ describe('the lean setup row follows the on-device model, since Parakeet is the 
   })
 
   it('keeps the cloud verdict for a profile that selected cloud speech', () => {
-    const row = leanSpeechRow({ brokerSpeech: { transport: 'broker-v1' } }, null, false, 'offered', backup('downloading'))
+    const row = leanSpeechRow(
+      { brokerSpeech: { transport: 'broker-v1' } },
+      null,
+      false,
+      'offered',
+      backup('downloading')
+    )
     expect(row.label).toBe('Cloud speech')
     expect(row.detail).toBe(`Checking the approved cloud speech route… ${LEAN_BACKUP_NOTE}`)
   })

@@ -23,12 +23,10 @@ vi.mock('electron', () => electron)
 vi.mock('./logger', () => ({ mainLog: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }))
 const onDevice = vi.hoisted(() => ({
   requireAuth: vi.fn(() => false),
-  getSettings: vi.fn(
-    (): { asrEntityBias: boolean; asrCorrections: { to?: string }[]; asrLanguage?: string } => ({
-      asrEntityBias: false,
-      asrCorrections: []
-    })
-  ),
+  getSettings: vi.fn((): { asrEntityBias: boolean; asrCorrections: { to?: string }[]; asrLanguage?: string } => ({
+    asrEntityBias: false,
+    asrCorrections: []
+  })),
   loadEntityDisplayNames: vi.fn(async () => ({ names: [] as string[] }))
 }))
 

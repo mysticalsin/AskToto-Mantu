@@ -5,10 +5,16 @@ import { nudgeOnDeviceDownload } from './on-device-speech-wait'
 import { engineModelAsBackup, type EngineModelSnapshot } from './product-speech-onboarding'
 
 const ENGINE_MODEL_POLL_MS = 1500
+/** With nothing left to download, look rarely: a weak PC should not be asked every 1.5 s for the whole session. */
+const ENGINE_MODEL_IDLE_POLL_MS = 10_000
+const inMotion = (tier: WhisperDeviceTierState | null): boolean =>
+  !tier || [tier, tier.cohere].some((model) => model?.status === 'downloading')
 
 /** Polls the Whisper/Cohere model while it is the one a screen is waiting on. */
 function useEngineModel(enabled: boolean, engine: string | undefined): EngineModelSnapshot | undefined {
   const [tier, setTier] = useState<WhisperDeviceTierState | null>(null)
+  const model = useMemo(() => (enabled ? engineModelAsBackup(engine, tier) : undefined), [enabled, engine, tier])
+  const moving = inMotion(tier) || model?.state === 'waiting'
   useEffect(() => {
     if (!enabled) return
     let live = true
@@ -20,13 +26,13 @@ function useEngineModel(enabled: boolean, engine: string | undefined): EngineMod
         .catch(() => undefined)
     }
     read()
-    const poll = setInterval(read, ENGINE_MODEL_POLL_MS)
+    const poll = setInterval(read, moving ? ENGINE_MODEL_POLL_MS : ENGINE_MODEL_IDLE_POLL_MS)
     return () => {
       live = false
       clearInterval(poll)
     }
-  }, [enabled])
-  return useMemo(() => (enabled ? engineModelAsBackup(engine, tier) : undefined), [enabled, engine, tier])
+  }, [enabled, moving])
+  return model
 }
 
 /**

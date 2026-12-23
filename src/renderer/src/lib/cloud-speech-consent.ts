@@ -8,7 +8,12 @@ import { cloudSpeechStartMessage } from './listen-notes'
 import type { CloudSpeechConsentAcknowledgement } from './cloud-speech-listen'
 import { cloudSpeechConsentMatches } from './cloud-speech-listen'
 import { leanStartMessage, onDeviceStartAcknowledgement, planOnDeviceStart } from './listen-on-device-switch'
-import { nudgeOnDeviceDownload, onDeviceStartPlan, waitForOnDeviceSpeech, type OnDeviceSnapshot } from './on-device-speech-wait'
+import {
+  nudgeOnDeviceDownload,
+  onDeviceStartPlan,
+  waitForOnDeviceSpeech,
+  type OnDeviceSnapshot
+} from './on-device-speech-wait'
 import { resolveListenEngine } from './listen-startup-policy'
 
 export interface CloudSpeechConsentRequest {
@@ -57,7 +62,8 @@ let onDevicePrimed = false
 /** The engine selected at the last priming: a "no backup" answer belongs to it and is stale after a change. */
 let primedEngine: string | undefined
 const readOnDevice = (): Promise<OnDeviceSnapshot> => {
-  const bridge = typeof window === 'undefined' ? undefined : (window.toto as { speechPackState?: () => Promise<OnDeviceSnapshot> })
+  const bridge =
+    typeof window === 'undefined' ? undefined : (window.toto as { speechPackState?: () => Promise<OnDeviceSnapshot> })
   return typeof bridge?.speechPackState === 'function'
     ? bridge.speechPackState().then((value) => (onDeviceSnapshot = value))
     : Promise.resolve(null)
@@ -203,7 +209,8 @@ export function useCloudSpeechConsent(settingsRef: CurrentSettingsRef, onNotice:
         return false
       }
       if (consent?.onDeviceFallback) return true // runs on-device: no cloud session, so no cloud consent is involved
-      if (transport !== 'broker-v1') return consent || !settings ? true : !holdForOnDevice(settings, rescueExisting, afterStart)
+      if (transport !== 'broker-v1')
+        return consent || !settings ? true : !holdForOnDevice(settings, rescueExisting, afterStart)
       if (!engine || engine === 'unconfigured') {
         onNotice('Choose a configured cloud speech engine before starting Listen.')
         return false

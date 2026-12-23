@@ -16,6 +16,8 @@ import {
   getSpeechPackSelectionIdentity,
   readSettingsAtAuthorityBoundary
 } from './store'
+import { getCohereDeviceState } from './cohere-device-provisioner'
+import { getWhisperDeviceTierState } from './whisper-device-provisioner'
 import { asrModelMetadataReadyForEngine } from './asr-bundled-ensure'
 import { getSpeechPolicyAuthorityStatus } from './model-policy-client'
 import { speechPolicyIsConfigured } from './speech-policy-authority'
@@ -38,7 +40,7 @@ import {
   shouldArmAutoBackup,
   engineModelSettled,
   speechBackupIsSecondModel,
-  speechBackupWaitsForEngineModel,
+  speechBackupHoldsForEngine,
   type AutoBackup,
   type BackupAction,
   type BackupBlockReason
@@ -68,14 +70,13 @@ const speechHardware = () => ({
   cpuCount: cpus().length
 })
 
-/** The provisioners load on demand: only a weak PC with Whisper or Cohere selected ever asks them. */
+const holdsForEngine = (): boolean => speechBackupHoldsForEngine(getSettings(), speechHardware())
+
+/** Only a weak PC with Whisper or Cohere selected ever asks the provisioners. */
 async function engineModelPending(): Promise<boolean> {
+  if (!holdsForEngine()) return false
   const engine = getSettings().asrEngine
-  if (!speechBackupWaitsForEngineModel(engine, speechHardware())) return false
-  const model =
-    engine === 'cohere'
-      ? await (await import('./cohere-device-provisioner')).getCohereDeviceState()
-      : await (await import('./whisper-device-provisioner')).getWhisperDeviceTierState()
+  const model = engine === 'cohere' ? await getCohereDeviceState() : await getWhisperDeviceTierState()
   return !engineModelSettled(model)
 }
 
@@ -279,6 +280,7 @@ export function startSpeechPackDesktopFromMain(options: {
             captureActive: options.captureActive,
             secondModel: () => speechBackupIsSecondModel(getSettings(), speechHardware(), QA_IDENTITY_BUILD),
             engineModelPending,
+            holdsForEngine,
             admit: (request) => service.admitAutoBackup(request),
             engineState: () => service.autoBackupEngineState(),
             // Ready means the verified pack AND the package-carried sherpa runtime that loads it.
@@ -292,7 +294,7 @@ export function startSpeechPackDesktopFromMain(options: {
             },
             subscribe: (listener) => service.subscribe(listener),
             onStatus: publishSpeechBackupStatus,
-            onDeferred: () => publishSpeechBackupStatus(null),
+            onDeferred: (queued) => publishSpeechBackupStatus(null, queued),
             audit: (event, detail) => auditLog(event, detail)
           })
           publishSpeechBackupStatus(backup.status())

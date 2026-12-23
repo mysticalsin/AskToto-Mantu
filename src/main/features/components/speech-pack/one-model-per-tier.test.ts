@@ -6,6 +6,7 @@ import { createAutoBackup, type BackupStatus } from './auto-backup'
 const rules = autoBackup as unknown as {
   speechBackupIsSecondModel: (settings: object, hardware: object, qaIdentity: boolean) => boolean
   engineModelSettled: (state: object) => boolean
+  speechBackupHoldsForEngine: (settings: object, hardware: object) => boolean
 }
 
 const GIB = 1024 ** 3
@@ -26,10 +27,12 @@ const onlyWhisper = {
 function harness(options: {
   secondModel: () => boolean
   engineModelPending?: () => Promise<boolean>
+  holdsForEngine?: () => boolean
   nextAttemptAt?: number
   ready?: boolean
 }) {
   const published: Array<BackupStatus | null> = []
+  const queued: unknown[] = []
   const timers: Array<() => void> = []
   const delays: number[] = []
   const admit = vi.fn(async () => ({ ok: true }) as const)
@@ -64,6 +67,7 @@ function harness(options: {
     captureActive: () => false,
     secondModel: options.secondModel,
     engineModelPending: options.engineModelPending,
+    holdsForEngine: options.holdsForEngine,
     admit,
     engineState: () => ({ status: 'not-installed' }),
     isReady: async () => options.ready === true,
@@ -71,7 +75,10 @@ function harness(options: {
     discardPartial,
     subscribe: () => () => {},
     onStatus: (status: BackupStatus) => published.push(status),
-    onDeferred: () => published.push(null),
+    onDeferred: (waiting?: boolean) => {
+      published.push(null)
+      queued.push(waiting)
+    },
     audit: () => {}
   }
   const backup = createAutoBackup(ports as unknown as Parameters<typeof createAutoBackup>[0])
@@ -79,7 +86,7 @@ function harness(options: {
     for (const timer of timers.splice(0)) timer()
     await new Promise((resolve) => setTimeout(resolve, 0))
   }
-  return { backup, admit, discardPartial, published, delays, fire }
+  return { backup, admit, discardPartial, published, queued, delays, fire }
 }
 
 describe('when the Parakeet backup is not downloaded at all', () => {
@@ -134,6 +141,45 @@ describe('the second model waits for the engine model on a weak PC', () => {
     pending = false
     await h.fire()
     expect(h.admit).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('while the backup waits for the engine model', () => {
+  it('publishes no backup, and says it is only queued', async () => {
+    const h = harness({ secondModel: () => false, engineModelPending: async () => true })
+    await h.backup.start()
+    await h.fire()
+    expect(h.published.at(-1)).toBeNull()
+    expect(h.queued.at(-1)).toBe(true)
+  })
+
+  it('says it is not queued when nothing on the PC needs it', async () => {
+    const h = harness({ secondModel: () => true })
+    await h.backup.start()
+    expect(h.published.at(-1)).toBeNull()
+    expect(h.queued.at(-1)).toBe(false)
+  })
+
+  it('starts soon after Parakeet is selected, without waiting for the next check', async () => {
+    let holds = true
+    const h = harness({
+      secondModel: () => false,
+      engineModelPending: async () => holds,
+      holdsForEngine: () => holds
+    })
+    await h.backup.start()
+    h.backup.refresh()
+    expect(h.published.at(-1)).toBeNull()
+    holds = false
+    h.backup.refresh()
+    expect(h.published.at(-1)?.state).toBe('waiting')
+    expect(h.delays.at(-1)).toBe(5_000)
+  })
+
+  it('does not wait on the managed cloud route, where the engine model never downloads', () => {
+    expect(rules.speechBackupHoldsForEngine(onlyWhisper, hardware(4, 2))).toBe(true)
+    const cloud = { ...onlyWhisper, brokerSpeech: { transport: 'broker-v1', engine: 'soniox' } }
+    expect(rules.speechBackupHoldsForEngine(cloud, hardware(4, 2))).toBe(false)
   })
 })
 

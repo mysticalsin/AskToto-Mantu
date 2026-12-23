@@ -15,10 +15,19 @@ describe('mergeCarefulWindows', () => {
       line(10_800, 'We should talk to Man to', { name: 'Marie Dupont', nameState: 'confirmed', lang: 'English' }),
       line(13_900, 'about the roadmap')
     ]
-    const windows: CarefulWindow[] = [{ startMs: 8_000, endMs: 13_000, text: 'We should talk to Mantu about the roadmap.' }]
+    const windows: CarefulWindow[] = [
+      { startMs: 8_000, endMs: 13_000, text: 'We should talk to Mantu about the roadmap.' }
+    ]
     const out = mergeCarefulWindows(lines, windows, { speaker: 'them' })
     expect(out.lines).toEqual([
-      { speaker: 'them', text: 'We should talk to Mantu about the roadmap.', t: 10_800, name: 'Marie Dupont', nameState: 'confirmed', lang: 'English' }
+      {
+        speaker: 'them',
+        text: 'We should talk to Mantu about the roadmap.',
+        t: 10_800,
+        name: 'Marie Dupont',
+        nameState: 'confirmed',
+        lang: 'English'
+      }
     ])
     expect(out.replaced).toBe(2)
     expect(out.inserted).toBe(0)
@@ -26,7 +35,9 @@ describe('mergeCarefulWindows', () => {
 
   it('never touches the other speaker channel, even when a window overlaps its lines', () => {
     const lines = [line(5_000, 'hello there', { speaker: 'you' }), line(30_000, 'hi', { speaker: 'them' })]
-    const out = mergeCarefulWindows(lines, [{ startMs: 4_000, endMs: 5_500, text: 'Hello there, Pedro.' }], { speaker: 'them' })
+    const out = mergeCarefulWindows(lines, [{ startMs: 4_000, endMs: 5_500, text: 'Hello there, Pedro.' }], {
+      speaker: 'them'
+    })
     expect(out.lines.find((l) => l.speaker === 'you')?.text).toBe('hello there')
     expect(out.lines.filter((l) => l.speaker === 'them').map((l) => l.text)).toEqual(['Hello there, Pedro.', 'hi'])
     expect(out.inserted).toBe(1)
@@ -35,7 +46,9 @@ describe('mergeCarefulWindows', () => {
 
   it('inserts a window the live pass lost, on the requested channel, in time order', () => {
     const lines = [line(1_000, 'first'), line(20_000, 'last')]
-    const out = mergeCarefulWindows(lines, [{ startMs: 9_000, endMs: 12_000, text: 'a lost middle sentence' }], { speaker: 'them' })
+    const out = mergeCarefulWindows(lines, [{ startMs: 9_000, endMs: 12_000, text: 'a lost middle sentence' }], {
+      speaker: 'them'
+    })
     expect(out.lines.map((l) => l.text)).toEqual(['first', 'a lost middle sentence', 'last'])
     expect(out.lines[1]).toMatchObject({ speaker: 'them', t: 9_000 })
     expect(out.inserted).toBe(1)
@@ -50,7 +63,9 @@ describe('mergeCarefulWindows', () => {
 
   it('keeps live text when the careful text is much shorter: a long window can lose one of two languages', () => {
     const live = line(10_000, 'En principe nous signons le contrat vendredi prochain avec le client')
-    const out = mergeCarefulWindows([live], [{ startMs: 2_000, endMs: 9_500, text: 'En principe nous signons' }], { speaker: 'them' })
+    const out = mergeCarefulWindows([live], [{ startMs: 2_000, endMs: 9_500, text: 'En principe nous signons' }], {
+      speaker: 'them'
+    })
     expect(out.lines).toEqual([live])
     expect(out.replaced).toBe(0)
     expect(out.inserted).toBe(0)
@@ -59,17 +74,29 @@ describe('mergeCarefulWindows', () => {
 
   it('still takes a careful text that is only a little shorter, and any text for a very short live line', () => {
     const live = line(10_000, 'we should talk to Man to about the roadmap today')
-    const out = mergeCarefulWindows([live], [{ startMs: 2_000, endMs: 9_500, text: 'We should talk to Mantu about the roadmap.' }], { speaker: 'them' })
+    const out = mergeCarefulWindows(
+      [live],
+      [{ startMs: 2_000, endMs: 9_500, text: 'We should talk to Mantu about the roadmap.' }],
+      { speaker: 'them' }
+    )
     expect(out.lines[0].text).toBe('We should talk to Mantu about the roadmap.')
-    const tiny = mergeCarefulWindows([line(5_000, 'yeah')], [{ startMs: 1_000, endMs: 4_800, text: 'Yes.' }], { speaker: 'them' })
+    const tiny = mergeCarefulWindows([line(5_000, 'yeah')], [{ startMs: 1_000, endMs: 4_800, text: 'Yes.' }], {
+      speaker: 'them'
+    })
     expect(tiny.lines[0].text).toBe('Yes.')
     expect(tiny.keptLive).toBe(0)
   })
 
   it('keeps a user-corrected name through a rewrite', () => {
     const lines = [line(5_000, 'maridu pont said', { name: 'Marie Dupont', nameState: 'corrected-by-user' })]
-    const out = mergeCarefulWindows(lines, [{ startMs: 2_000, endMs: 4_800, text: 'Marie Dupont said' }], { speaker: 'them' })
-    expect(out.lines[0]).toMatchObject({ text: 'Marie Dupont said', name: 'Marie Dupont', nameState: 'corrected-by-user' })
+    const out = mergeCarefulWindows(lines, [{ startMs: 2_000, endMs: 4_800, text: 'Marie Dupont said' }], {
+      speaker: 'them'
+    })
+    expect(out.lines[0]).toMatchObject({
+      text: 'Marie Dupont said',
+      name: 'Marie Dupont',
+      nameState: 'corrected-by-user'
+    })
   })
 
   it('does not hand one line to two windows: it goes to the window that ended nearest to it', () => {

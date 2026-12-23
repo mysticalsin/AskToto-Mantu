@@ -55,6 +55,15 @@ export function speechBackupWaitsForEngineModel(engine: string, hardware: Speech
   return (engine === 'whisper' || engine === 'cohere') && weak
 }
 
+/** On the managed cloud route the engine's own model never downloads, so waiting for it would never end. */
+export function speechBackupHoldsForEngine(
+  settings: Pick<Settings, 'asrEngine' | 'brokerSpeech'>,
+  hardware: SpeechHardware
+): boolean {
+  if (settings.brokerSpeech?.transport === 'broker-v1') return false
+  return speechBackupWaitsForEngineModel(settings.asrEngine, hardware)
+}
+
 /**
  * Whether the backup is a second model that nothing on this PC needs. Parakeet is also what takes over when cloud
  * speech fails and what voice commands and dictation can run on, so any of those keeps it.
@@ -102,7 +111,7 @@ export function createAutoBackup(ports: AutoBackupPorts) {
   const setStatus = (next: Partial<BackupStatus> & { state: BackupState }): void => {
     status = { bytesDone: status.bytesDone, bytesTotal: ports.bytesTotal, nextAttemptAt: null, ...next }
     try {
-      if (deferred || holding) ports.onDeferred?.()
+      if (deferred || holding) ports.onDeferred?.(holding)
       else ports.onStatus?.({ ...status })
     } catch {
       // A broken observer must not change the schedule.
@@ -363,6 +372,10 @@ export function createAutoBackup(ports: AutoBackupPorts) {
       if (applyDeferral() || wasDeferred) {
         blocked = null
         return
+      }
+      if (holding && !inFlight && ports.holdsForEngine?.() === false) {
+        holding = false
+        return soon()
       }
       if (blocked === null) return
       blocked = null
