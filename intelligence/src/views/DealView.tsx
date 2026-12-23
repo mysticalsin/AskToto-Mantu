@@ -107,7 +107,7 @@ function dealRisk(commitments: Commitment[], node: GraphNode | undefined): DealR
 export const DealView = memo(function DealView({ data }: Props) {
   const [params, setParams] = useSearchParams()
   const bidParam = params.get('bid')
-  const [selected, setSelected] = useState(bidParam ?? data.deals[0]?.bid_id ?? '')
+  const [selected, setSelected] = useState(bidParam ?? '')
   const now = Math.floor(Date.now() / 60_000) * 60_000
   const calls = data.calls ?? EMPTY_CALLS
 
@@ -116,17 +116,32 @@ export const DealView = memo(function DealView({ data }: Props) {
       setSelected(bidParam)
     } else if (
       !bidParam &&
-      (!selected || !data.deals.some((d) => d.bid_id === selected || slug(d.display_name) === selected)) &&
-      data.deals.length > 0
+      selected &&
+      !data.deals.some((d) => d.bid_id === selected || slug(d.display_name) === selected)
     ) {
-      setSelected(data.deals[0].bid_id)
+      setSelected('')
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bidParam, data.deals])
 
+  // The list is risk-first: join each deal to its own account_graph node (by type + bid_id) for the
+  // relationship-health signals, score it alongside its broken-commitment count, and put the deal that
+  // most needs attention at the top — no separate screen required to find it.
+  const rankedDeals = useMemo(() => {
+    const dealNodeByBidId = new Map<string, GraphNode>()
+    for (const n of data.account_graph.nodes) {
+      if (n.type === 'deal' && n.bid_id) dealNodeByBidId.set(n.bid_id, n)
+    }
+    return data.deals
+      .map((d) => ({ deal: d, risk: dealRisk(d.commitments ?? [], dealNodeByBidId.get(d.bid_id)) }))
+      .sort((a, b) => b.risk.score - a.risk.score)
+  }, [data.deals, data.account_graph.nodes])
+
+  // Nothing named yet: show the top of the list.
+  const wanted = selected || (rankedDeals[0]?.deal.bid_id ?? '')
   const deal = useMemo(
-    () => data.deals.find((d) => d.bid_id === selected || slug(d.display_name) === selected),
-    [data.deals, selected],
+    () => data.deals.find((d) => d.bid_id === wanted || slug(d.display_name) === wanted),
+    [data.deals, wanted],
   )
 
   // Real node ids from the same graph the Relationships tab renders — a mention only becomes a link
@@ -177,19 +192,6 @@ export const DealView = memo(function DealView({ data }: Props) {
     const s = slug(trimmed)
     return personNodeByKey.get(s) ?? personNodeId(trimmed)
   }
-
-  // Chip picker, risk-first: join each deal to its own account_graph node (by type + bid_id) for the
-  // relationship-health signals, score it alongside its broken-commitment count, and put the deal that
-  // most needs attention leftmost — no separate screen required to find it.
-  const rankedDeals = useMemo(() => {
-    const dealNodeByBidId = new Map<string, GraphNode>()
-    for (const n of data.account_graph.nodes) {
-      if (n.type === 'deal' && n.bid_id) dealNodeByBidId.set(n.bid_id, n)
-    }
-    return data.deals
-      .map((d) => ({ deal: d, risk: dealRisk(d.commitments ?? [], dealNodeByBidId.get(d.bid_id)) }))
-      .sort((a, b) => b.risk.score - a.risk.score)
-  }, [data.deals, data.account_graph.nodes])
 
   function selectDeal(bidId: string) {
     setSelected(bidId)

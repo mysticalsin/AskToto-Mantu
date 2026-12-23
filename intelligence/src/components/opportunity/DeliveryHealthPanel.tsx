@@ -54,7 +54,7 @@ export const DeliveryHealthPanel = memo(function DeliveryHealthPanel({
           </span>
         )}
       </div>
-      <p className="mt-2 text-xs leading-relaxed text-white/60">Rule: {h.rule}</p>
+      <p className="mt-2 text-xs leading-relaxed text-white/60">Why: {h.rule}</p>
       {h.status === 'no_data' && mine.length === 0 && (
         <div className="mt-3">
           <EmptyNote>No kickoff, status, steering, support or retrospective call is recorded for this account.</EmptyNote>

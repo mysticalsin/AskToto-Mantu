@@ -26,14 +26,14 @@ describe('assessDeal', () => {
     expect(r.level).toBe('low')
     expect(r.factors).toEqual([])
     expect(r.action?.id).toBe('momentum')
-    expect(r.action?.rule).toMatch(/none of rules 1 to 6/)
+    expect(r.action?.rule).toMatch(/Nothing else stands out/)
   })
 
   it('missing next step comes first and cites the rule and the call date', () => {
     const c = call('a.md', '2026-02-20', { nextSteps: [{ ...nextStep, agreed: false, quote: 'maybe later' }], objections: [objection('price', 'open', 'too pricey')] })
     const r = assessDeal(dealStub({ meetings: meetings('2026-02-20') }), [c], NOW)
     expect(r.action).toMatchObject({ id: 'next-step' })
-    expect(r.action?.rule).toContain('2026-02-20')
+    expect(r.action?.rule).toContain('20 Feb')
     expect(r.action?.evidence[0]).toMatchObject({ meeting: 'a.md', quote: 'maybe later' })
   })
 
