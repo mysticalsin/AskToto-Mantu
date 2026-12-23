@@ -21,9 +21,9 @@ import {
   ExtractionDoesNotFitError,
   LOCAL_EXTRACTION_OUTPUT_TOKENS,
   MIN_LOCAL_WINDOW_CHARS,
-  assertLocalWindowsFit,
   isContextOverflow
 } from './local-extraction-fit'
+import { ableToRead, CUT_REPLY, readMeeting, replyWasCut } from './long-read'
 import {
   scanMeetingSources,
   sourceVersions,
@@ -309,7 +309,7 @@ function runCompletionOnce(
         onDelta: (t) => {
           out += t
         },
-        onDone: () => resolve(out),
+        onDone: (_, completion) => (replyWasCut(completion) ? reject(new Error(CUT_REPLY)) : resolve(out)),
         onError: (m) => reject(new Error(m))
       }
     })
@@ -351,7 +351,10 @@ export async function runCompletion(
   route: IngestRoute = 'default'
 ): Promise<{ text: string; provider: ProviderId }> {
   const candidates = pickProviderCandidates(s, route)
-  const pool = onlyProvider ? candidates.filter((c) => c.provider === onlyProvider) : candidates
+  const pool = ableToRead(
+    onlyProvider ? candidates.filter((c) => c.provider === onlyProvider) : candidates,
+    userText.length
+  )
   if (pool.length === 0) throw new Error('No configured AI provider for brain ingest.')
   for (let i = 0; i < pool.length; i++) {
     const picked = pool[i]
@@ -382,8 +385,6 @@ async function extractMeeting(
   const rules = recruitingRulesFor(transcriptMd) // extra instructions for a recruiting call only
   const fit = resolveExtractionWindowSize(pickProviderCandidates(s, route)[0], rules.length)
   if (fit.local && fit.size < MIN_LOCAL_WINDOW_CHARS) throw new ExtractionDoesNotFitError()
-  const windows = prepareMeetingWindows(s.redactSensitive, transcriptMd, fit.size)
-  if (fit.local) assertLocalWindowsFit(fit.size, windows)
 
   const runWindow = async (window: string): Promise<MeetingExtraction> => {
     const user = `Meeting transcript (file: ${basename(sourceFile)}):\n\n"""\n${window}\n"""`
@@ -419,19 +420,8 @@ async function extractMeeting(
     }
   }
 
-  // Sequential, not concurrent — see the module doc / windowing comments: EXTRACT_CONCURRENCY governs
-  // how many DIFFERENT FILES extract at once, never how many windows of the SAME file run at once.
-  const results: MeetingExtraction[] = []
-  for (const w of windows) {
-    try {
-      results.push(await runWindow(w))
-    } catch (e) {
-      // The estimate fitted the slot but the tokenizer did not (dense non-Latin text): same outcome as a
-      // meeting that never fitted. Overflow on a cloud-sized window stays an ordinary, backed-off failure.
-      if (fit.local && isContextOverflow(e)) throw new ExtractionDoesNotFitError()
-      throw e
-    }
-  }
+  const prepare = (size: number): string[] => prepareMeetingWindows(s.redactSensitive, transcriptMd, size)
+  const { windows, results } = await readMeeting(fit, transcriptMd.length, prepare, runWindow)
 
   const combined = combineWindowExtractions(results)
   // For a single window this is `windows[0]` unchanged (Array.prototype.join on a 1-element array

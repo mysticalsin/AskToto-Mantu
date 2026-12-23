@@ -31,7 +31,7 @@ import {
 } from './general-answer-cache-settings'
 export type { GeneralAnswerCacheStats }
 import { VOICE_SETTINGS_SHAPE, DEFAULT_VOICE_SETTINGS } from './voice-settings-composition'
-import { RECAP_STATUSES, recapStatusValidationError, type RecapStatus } from './recap-status'
+import { RECAP_MAX_CHARS, RECAP_STATUSES, recapStatusValidationError, type RecapStatus } from './recap-status'
 import { RENDERER_VIEWS } from './renderer-view'
 import { DEFAULT_PERMISSION_STATE, PermissionStateSchema } from './screen-permission'
 import { CONTENT_PROTECTION_DEFAULT } from './screen-share-visibility'
@@ -1865,7 +1865,7 @@ export type RenameMeetingPayload = z.infer<typeof RenameMeetingPayloadSchema>
 export const UpdateRecapPayloadSchema = z
   .object({
     file: z.string().min(1, 'Missing meeting file.'),
-    recap: z.string().max(20000),
+    recap: z.string().max(RECAP_MAX_CHARS),
     recapStatus: z.enum(RECAP_STATUSES).optional()
   })
   .superRefine(validateRecapStatus)

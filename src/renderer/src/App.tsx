@@ -1534,20 +1534,23 @@ export function App(): JSX.Element {
     await auth.signOut()
   }, [flushLiveMeeting, auth.signOut])
 
-  const retryLiveRecap = useCallback(() => {
-    const p = ask.answer?.prompt
-    if (!p) return
-    const priorText = ask.answer?.text ?? ''
-    const runId = ask.retry()
-    if (!runId) return
-    liveRecapTargetRef.current = {
-      ownerId: String(meetingStartRef.current),
-      runId,
-      file: savedPath,
-      priorText
-    }
-    setRecapSaveError(null)
-  }, [ask.answer, ask.retry, savedPath])
+  const retryLiveRecap = useCallback(
+    (better?: TranscriptLine[]) => {
+      const p = ask.answer?.prompt
+      if (!p) return
+      const priorText = ask.answer?.text ?? ''
+      const runId = ask.retry(better && transcriptToText(better))
+      if (!runId) return
+      liveRecapTargetRef.current = {
+        ownerId: String(meetingStartRef.current),
+        runId,
+        file: savedPath,
+        priorText
+      }
+      setRecapSaveError(null)
+    },
+    [ask.answer, ask.retry, savedPath]
+  )
 
   const reset = useCallback(() => {
     setDemoDismissed(true)
@@ -1710,13 +1713,9 @@ export function App(): JSX.Element {
     void patch({ thinkingMode: settings?.thinkingMode === 'always' ? 'auto' : 'always' })
   }, [patch, settings?.thinkingMode])
 
-  // recapGen.run()'s own state update lands via React's startTransition (state.ts run()), so for one
-  // render it's possible for recapGenTarget to already point at a NEW file while recapGen.answer still
-  // holds a PREVIOUS, already-settled result (e.g. the last retroactive generation). This ref is the
-  // generation TOKEN: set synchronously (no transition) the instant a new run starts, so anything that
-  // needs to know "does this belong to the CURRENT generation, or a stale/superseded one" — the
-  // persist-on-settle effect, reviewBody's render — can compare against it instead of trusting whatever
-  // recapGen.answer happens to hold on a given render.
+  // recapGen.run() updates state in a transition (state.ts), so for one render recapGenTarget can name a new file while
+  // recapGen.answer still holds a settled earlier result. This ref is the generation token, set at once when a run
+  // starts: the persist-on-settle effect and reviewBody compare against it instead of trusting recapGen.answer.
   const recapGenRunIdRef = useRef('')
   // Latest-ref mirror of recapGen.answer (updated every render, like autosaveLinesRef above) — lets
   // generateSavedRecap read the CURRENT text synchronously without needing recapGen.answer in its own
@@ -2198,15 +2197,15 @@ export function App(): JSX.Element {
         onGenerateFollowup={generateFollowup}
         onGenerateRecap={
           pm && pm.lines.length > 0 // nothing to summarize without transcript lines: no button, not a silent no-op
-            ? () => {
-                if (requireProvider('summary')) generateSavedRecap(pm.file, pm.lines, pm.recap, pm.mode)
+            ? (better) => {
+                if (requireProvider('summary')) generateSavedRecap(pm.file, better ?? pm.lines, pm.recap, pm.mode)
               }
             : undefined
         }
         onRetryRecap={
           pm
-            ? () => {
-                if (requireProvider('summary')) generateSavedRecap(pm.file, pm.lines, pm.recap, pm.mode)
+            ? (better) => {
+                if (requireProvider('summary')) generateSavedRecap(pm.file, better ?? pm.lines, pm.recap, pm.mode)
               }
             : retryLiveRecap
         }
