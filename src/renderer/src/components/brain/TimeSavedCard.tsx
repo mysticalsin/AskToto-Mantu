@@ -3,7 +3,7 @@ import type { Settings } from '@shared/ipc'
 import { formatSavedTime, timeSavedFromTotals, type TimeSavedAssumptions } from '@shared/time-saved'
 
 /**
- * The honest "time saved" card. Deliberately NOT styled like the measured KPI tiles beside it — it shows
+ * The honest "time saved" card. Deliberately NOT styled like the measured KPI tiles beside it: it shows
  * an "≈", the word "estimate", and the assumption it rests on, because unlike meeting/people/deal counts
  * this is a projection, and this codebase never dresses a projection as a measured fact. Empty until the
  * first meeting is summarized (a "0 hours saved" would read as broken, not honest).
