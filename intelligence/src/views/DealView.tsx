@@ -492,7 +492,7 @@ export const DealView = memo(function DealView({ data }: Props) {
               What was said ({deal.claims.length})
             </h3>
             <div className="space-y-3">
-              {deal.claims.map((claim, i) => {
+              {deal.claims.map((claim) => {
                 const raisedById = resolvePersonNodeId(claim.raised_by)
                 const raisedByIsLinkable = raisedById !== null && graphNodeIds.has(raisedById)
                 return (
