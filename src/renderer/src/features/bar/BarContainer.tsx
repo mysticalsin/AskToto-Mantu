@@ -443,7 +443,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
     >
       <ConfirmSheet guard={navigationGuard} request={navigationGuardRequest} />
       {overlayShowsSettingsSheet(view, minimized) ? null : <WalkthroughCoachDock />}
-      <CommandProposalHost state={commandState} />
+      <CommandProposalHost state={commandState} ownRow={!barHidden && !overlayShowsSettingsSheet(view, minimized)} />
       <CloudSpeechConsentPrompt flow={cloudConsentFlow} onStart={startListen} />
       <FeedbackOpenBridge openSettings={typeof openSettings === 'function' ? openSettings : undefined} />
       {overlayToasts ?? (
