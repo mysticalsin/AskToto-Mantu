@@ -172,8 +172,13 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
   const observeDecodedLanguage = (text: string, partial: boolean): void => {
     if (!probePinnedRef || !pinnedLangRef || !probeWindowCountRef || !probeSwitchRunRef) return
     const step = stepStickyDecodedLanguage({
-      text, partial, asrLanguage: asrLanguageRef?.current, pinned: probePinnedRef.current,
-      pinnedLang: pinnedLangRef.current, windowCount: probeWindowCountRef.current, switchRun: probeSwitchRunRef.current
+      text,
+      partial,
+      asrLanguage: asrLanguageRef?.current,
+      pinned: probePinnedRef.current,
+      pinnedLang: pinnedLangRef.current,
+      windowCount: probeWindowCountRef.current,
+      switchRun: probeSwitchRunRef.current
     })
     probeWindowCountRef.current = step.windowCount
     probeSwitchRunRef.current = step.switchRun
@@ -363,9 +368,10 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
       // Whisper logic (the two engines are mutually exclusive per session, so sharing the counters is safe).
       let appleTimer: ReturnType<typeof setTimeout> | undefined
       const appleLang = effectiveSherpaLanguage(asrLanguageRef?.current, pinnedLangRef?.current ?? null)
-      const feed = appleLang && appleLang !== 'auto'
-        ? window.toto.appleSpeechFeed(job.audio, job.speaker, job.startedAt, job.partial, appleLang)
-        : window.toto.appleSpeechFeed(job.audio, job.speaker, job.startedAt, job.partial)
+      const feed =
+        appleLang && appleLang !== 'auto'
+          ? window.toto.appleSpeechFeed(job.audio, job.speaker, job.startedAt, job.partial, appleLang)
+          : window.toto.appleSpeechFeed(job.audio, job.speaker, job.startedAt, job.partial)
       const timeout = new Promise<string>((_, reject) => {
         appleTimer = setTimeout(() => reject(new Error('apple speech feed timed out')), PARAKEET_FEED_TIMEOUT_MS)
       })
@@ -421,17 +427,29 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
           ? (resolveFrenchLanguageHint({ session: asrLanguageRef?.current, osLocale }) ?? 'auto')
           : null
       dispatchCohereSherpaWindow({
-        audio: job.audio, speaker: job.speaker, startedAt: job.startedAt, partial: job.partial,
+        audio: job.audio,
+        speaker: job.speaker,
+        startedAt: job.startedAt,
+        partial: job.partial,
         language: effectiveSherpaLanguage(asrLanguageRef?.current, pinnedLangRef?.current ?? cohereFallback),
-        jobEpoch, currentEpoch: () => sessionEpochRef.current, clearProvisional, dropProvisionalSpeaker, commitLine,
+        jobEpoch,
+        currentEpoch: () => sessionEpochRef.current,
+        clearProvisional,
+        dropProvisionalSpeaker,
+        commitLine,
         onTranscript: observeDecodedLanguage,
         settleWarming: (at, name, echoed, res) => settleWarming(job, jobEpoch, at, name, echoed, retainedLabel(res)),
-        onSuccess: () => { parakeetFailures.current = 0 },
+        onSuccess: () => {
+          parakeetFailures.current = 0
+        },
         onFailure: () => {
           parakeetFailures.current += 1
           if (parakeetFailures.current >= PARAKEET_MAX_FAILURES) fallBackToWhisper()
         },
-        setBusy: (next) => { busy.current = next }, pump
+        setBusy: (next) => {
+          busy.current = next
+        },
+        pump
       })
       return
     }
