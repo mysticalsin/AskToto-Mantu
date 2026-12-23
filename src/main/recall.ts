@@ -56,15 +56,20 @@ import {
   extractSavedTranscriptClocks,
   formatTranscriptWithClocks,
   participantsFromLines,
-  syncRenamedClustersInRecap,
   transcriptClock
 } from './features/meetings/transcript-format'
+import { recapWithCurrentSpeakers, syncRecapAfterRename } from './features/meetings/recap-speaker-renames'
 import { removeMeetingRecordEdits } from './features/meeting-record'
 import { defaultRecordEditsDeps } from './features/meeting-record/default-deps'
 import { measuredDurationMs } from '@shared/meeting-duration'
 import { classifyMeetingMode } from '@shared/meeting-mode'
 import { speechRouteField } from '@shared/speech-route'
-import { readRecapStatus, recapStatusValidationError, type RecapStatus } from '@shared/recap-status'
+import {
+  readRecapStatus,
+  RECAP_MAX_CHARS as RECAP_MAX,
+  recapStatusValidationError,
+  type RecapStatus
+} from '@shared/recap-status'
 import {
   PUSH_MARKER_FIELDS,
   type PushMarkerField,
@@ -484,13 +489,9 @@ async function renameMeetingUnlocked(
   return { ok: true }
 }
 
-// Sane cap on an edited recap so a runaway paste can't bloat the saved file. Kept in lockstep with the
-// UpdateRecapPayloadSchema max in shared/ipc.ts (defense-in-depth: the renderer's textarea already caps too).
-const RECAP_MAX = 20000
-// Normalize an edited recap for storage: CRLF→LF (a textarea on Windows yields \r\n, which would drift the
-// markdown vs. the always-\n files saveMeeting writes), strip a leading BOM, and cap length. Deliberately
-// does NOT collapse newlines or strip headings — unlike a title, the recap IS multi-line markdown with its
-// own "## " sub-headings (Overview / Decisions / Action items …), so that structure must survive editing.
+// The cap stops a runaway paste; the schema in shared/ipc.ts uses the same one. Normalize an edited recap: CRLF to LF
+// (a Windows textarea yields \r\n), strip a leading BOM, cap length. Newlines and "## " sub-headings stay: unlike a
+// title, the recap is multi-line markdown.
 function sanitizeRecap(s: string): string {
   return (s || '')
     .replace(/\r\n/g, '\n')
@@ -535,7 +536,7 @@ async function updateMeetingRecapUnlocked(
   }
 
   const recap = sanitizeRecap(newRecap)
-  const body = recap.trim()
+  const body = (recapStatus ? recapWithCurrentSpeakers(safeName, recap) : recap).trim() // a person's edit stays
   const fullPath = join(folder, safeName)
   const read = await readMeetingText(folder, safeName)
   if (!read.ok) return read
@@ -560,10 +561,8 @@ async function updateMeetingRecapUnlocked(
   else {
     const startMatch = text.match(/^## Notes & follow-ups[\r\n]+/m)
     if (startMatch) {
-      // Existing section: replace its body only. `head` runs up to and including the heading + the newlines
-      // saveMeeting wrote after it; `tail` is the untouched transcript/retention sibling remainder (or
-      // '' when, defensively, no such section exists). The rebuilt "\n\n" restores the single blank line
-      // before the next section so the markdown — and recallRead's slice — stay well-formed.
+      // Existing section: replace its body only. `tail` is the untouched sibling remainder (or empty); the rebuilt
+      // "\n\n" restores the single blank line before it, so the markdown and recallRead's slice stay well-formed.
       const bodyStart = startMatch.index! + startMatch[0].length
       const afterStart = text.slice(bodyStart)
       const endIdx = recapSectionEndIndex(afterStart, type)
@@ -629,7 +628,7 @@ async function updateMeetingTranscriptUnlocked(
   const { text, encrypted: wasEncrypted } = read
 
   const syncParticipantsAndRecap = (docText: string, renames: ReadonlyMap<string, string>): string => {
-    let next = syncRenamedClustersInRecap(docText, renames)
+    let next = syncRecapAfterRename(safeName, docText, renames, lines)
     const parsed = parse(next)
     if (parsed) {
       const safeParticipants = participantsFromLines(lines).map((p) =>

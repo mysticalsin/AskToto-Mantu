@@ -20,14 +20,14 @@ export interface CommandSpeechAvailabilityInput {
    * waiting for space) is not.
    */
   readonly parakeetBackup?: 'ready' | 'downloading' | 'unavailable' | 'not-applicable'
-  /** The cached, last-known presence of an installed Cohere Transcribe 2 Nano tier. */
+  /** The cached, last-known presence of the selected Cohere or Whisper model. */
   readonly coherePresent?: boolean
 }
 
 export function commandSpeechAvailability(input: CommandSpeechAvailabilityInput): CommandMicAvailabilityResult {
   if (!input.authenticated) return { ok: false, reason: 'unauthorized' }
   if (!input.localSpeechAllowed) return { ok: false, reason: 'policy_blocked' }
-  if (input.asrEngine === 'cohere' && input.coherePresent) return { ok: true }
+  if ((input.asrEngine === 'cohere' || input.asrEngine === 'whisper') && input.coherePresent) return { ok: true }
   const backup = input.parakeetBackup ?? 'not-applicable'
   if (backup === 'ready') return { ok: true }
   if (backup === 'downloading') return { ok: false, reason: 'model_downloading' }

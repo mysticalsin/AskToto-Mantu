@@ -110,7 +110,7 @@ describe('Métis Renderer Zero-Lag & Feature Stress (Voice Dictation, Speaker Re
     ).toBe('last-speaker-not-them')
   })
 
-  it('4. Adaptive Orb Cadence: 60 fps on standard/fast machines & active states, 15 fps resting on 2-core / <= 4 GB laptops', () => {
+  it('4. Adaptive Orb Cadence: full rate on active states, slow resting cadence, slowest on 2-core / <= 4 GB laptops', () => {
     expect(isUltraLowSpecOrbHardware({ hardwareConcurrency: 2, deviceMemory: 4 })).toBe(true)
     expect(isUltraLowSpecOrbHardware({ hardwareConcurrency: 8, deviceMemory: 16 })).toBe(false)
     expect(orbFrameBudget({ resting: true, engaged: false, lowSpecHardware: false })).toBe(REST_ORB_FPS_IDLE)

@@ -1,3 +1,6 @@
+import { LIVE_COACH_FR } from './copy.fr'
+import type { CoachLang } from './language'
+import { REFLEX_LABELS } from './reflex'
 import type { ChecklistItem, CueLine, CueType, ScoreDimension, ScoreLevel } from './types'
 
 /**
@@ -59,7 +62,10 @@ export const LIVE_COACH_COPY = {
     answer: { say: 'Here is what we already have on that.', why: 'It is in your notes from an earlier meeting.' },
     risk: { say: 'Let us name the risk before we move on.', why: 'Something just said can change the deal.' },
     nextMove: { say: 'The next useful step is a dated owner.', why: 'The call needs one concrete move.' },
-    recap: { say: 'Let me recap the open promises and owners.', why: 'A short recap keeps the close honest.' }
+    recap: { say: 'Let me recap the open promises and owners.', why: 'A short recap keeps the close honest.' },
+    recapUndatedOne: 'One open promise still has no date.',
+    recapUndatedMany: '{n} open promises still have no date.',
+    recapUndatedWhy: 'Name an owner and a date before you close.'
   },
   /** The one line the pre-call brief may add during a call, from your own notes. Fixed wording, never model-written. */
   context: {
@@ -119,6 +125,8 @@ export const LIVE_COACH_COPY = {
   askDeeper: { label: 'Go deeper' },
   tryCoach: { button: 'Try Live Coach', badge: 'Live preview', replay: 'Replay' },
   nudgeNow: 'Coach now',
+  /** Shown after Coach now when there is no tip, so the press is never met with silence. */
+  nothingNew: 'Nothing to add.',
   thenAsk: 'Then ask',
   nextLabel: 'Next question',
   followUps: '{n} follow-ups saved for after the call',
@@ -137,6 +145,7 @@ export const LIVE_COACH_COPY = {
     settingsText:
       'Turn on the live coach? It can show private context from your notes: ' +
       'who the customer is and what came up before. It listens only after you accept.',
+    goal: 'Your goal for this call (optional)',
     accept: 'Accept',
     refuse: 'Refuse'
   },
@@ -172,9 +181,9 @@ export const LIVE_COACH_COPY = {
     descriptionOn: 'On',
     toggle: 'Live coach',
     intensityLabel: 'How often',
-    calm: 'Gentle: a tip every 15 to 60 seconds',
-    standard: 'Standard: a tip every 10 to 30 seconds',
-    hard: 'Strict: a tip every 5 to 10 seconds'
+    calm: 'Gentle: only answers, objections and recaps',
+    standard: 'Standard: also risks and next moves',
+    hard: 'Strict: also less certain tips, spaced closer'
   },
   /** The pre-call brief: what was said and promised last time, from your own meeting notes. */
   brief: {
@@ -282,11 +291,23 @@ export interface CueDetail {
   by?: 'you' | 'them'
   text?: string
   timed?: boolean
+  /** The language being spoken. Absent means English. */
+  lang?: CoachLang
   /** Which clarity cue; absent means the clarity check. */
   clarity?: 'long-question' | 'clarity-check'
   /** The ready words of a source cue (reference, context, action). */
   say?: string
   why?: string
+}
+
+/** The card strings in the language being spoken. */
+export function coachText(lang: CoachLang = 'en') {
+  return lang === 'fr' ? LIVE_COACH_FR : LIVE_COACH_EN
+}
+
+const LIVE_COACH_EN: typeof LIVE_COACH_FR = {
+  ...LIVE_COACH_COPY,
+  reflex: REFLEX_LABELS
 }
 
 const MAX_CUE_CHARS = 90
@@ -300,8 +321,9 @@ function oneLine(text: string): string {
  * Each part is one line of at most 90 characters.
  */
 export function cueLine(type: CueType, detail: CueDetail = {}): CueLine {
-  const c = LIVE_COACH_COPY.cue
-  const chip = LIVE_COACH_COPY.chips[type]
+  const table = coachText(detail.lang)
+  const c = table.cue
+  const chip = table.chips[type]
   switch (type) {
     case 'pace':
       return detail.minutes === undefined
@@ -319,7 +341,7 @@ export function cueLine(type: CueType, detail: CueDetail = {}): CueLine {
     case 'next':
     case 'discovery': {
       const item = detail.item ?? 'context'
-      return { chip, say: LIVE_COACH_COPY.ask[item], why: LIVE_COACH_COPY.discoveryWhy[item] }
+      return { chip, say: table.ask[item], why: table.discoveryWhy[item] }
     }
     case 'close':
       return { chip, ...(detail.timed ? c.closeTimed : c.closeUntimed) }

@@ -41,7 +41,9 @@ vi.mock('react', () => ({
   useCallback: <T>(fn: T) => host.useCallback(fn)
 }))
 
-const { useCloudSpeechConsent, primeOnDeviceSpeech, resetOnDeviceSpeechForTests } = await import('./cloud-speech-consent')
+const { useCloudSpeechConsent, primeOnDeviceSpeech, resetOnDeviceSpeechForTests } = await import(
+  './cloud-speech-consent'
+)
 
 const PARAKEET = 'asr.parakeet-tdt-0.6b-v3-int8'
 const onDeviceSettings = {
@@ -60,7 +62,9 @@ function setup(snapshots: unknown[]) {
   const speechPackState = vi.fn(async () => snapshots[Math.min(call++, snapshots.length - 1)])
   const speechPackAction = vi.fn(async () => ({ ok: true }))
   vi.stubGlobal('navigator', { onLine: true })
-  vi.stubGlobal('window', { toto: { speechPackState, speechPackAction, cloudSpeechCapability: vi.fn(async () => ({})) } })
+  vi.stubGlobal('window', {
+    toto: { speechPackState, speechPackAction, cloudSpeechCapability: vi.fn(async () => ({})) }
+  })
   const onNotice = vi.fn()
   const render = () => {
     host.beginRender()
@@ -71,6 +75,12 @@ function setup(snapshots: unknown[]) {
 
 const flush = async (): Promise<void> => {
   for (let i = 0; i < 40; i++) await Promise.resolve()
+}
+
+/** As the app does it: the bar is on screen, and has read the backup once, before anyone presses Listen. */
+const mount = async (render: () => unknown): Promise<void> => {
+  render()
+  await flush()
 }
 
 beforeEach(() => {
@@ -86,7 +96,7 @@ afterEach(() => {
 describe('Listen on a lean install while the on-device model is downloading', () => {
   it('holds the start, says the progress in plain words, nudges the download, and never shows a code', async () => {
     const { render, onNotice, speechPackAction } = setup([snap('downloading', 120_000_000)])
-    await primeOnDeviceSpeech()
+    await mount(render)
     const afterStart = vi.fn()
     const allowed = render().authorizeSettingsStart(onDeviceSettings, true, undefined, afterStart)
     expect(allowed).toBe(false)
@@ -100,8 +110,13 @@ describe('Listen on a lean install while the on-device model is downloading', ()
   })
 
   it('starts by itself, once, as soon as the model is ready, and clears the notice', async () => {
-    const { render, onNotice } = setup([snap('downloading', 120_000_000), snap('downloading', 120_000_000), snap('downloading', 400_000_000), snap('ready', 670_000_000)])
-    await primeOnDeviceSpeech()
+    const { render, onNotice } = setup([
+      snap('downloading', 120_000_000),
+      snap('downloading', 120_000_000),
+      snap('downloading', 400_000_000),
+      snap('ready', 670_000_000)
+    ])
+    await mount(render)
     const afterStart = vi.fn()
     render().authorizeSettingsStart(onDeviceSettings, true, undefined, afterStart)
     await flush()
@@ -119,7 +134,7 @@ describe('Listen on a lean install while the on-device model is downloading', ()
 
   it('asks the backup to start now when it is only waiting for its first scheduled attempt', async () => {
     const { render, speechPackAction } = setup([snap('waiting', 0), snap('waiting', 0), snap('downloading', 1_000_000)])
-    await primeOnDeviceSpeech()
+    await mount(render)
     render().authorizeSettingsStart(onDeviceSettings, true)
     await flush()
     expect(speechPackAction).toHaveBeenCalledExactlyOnceWith({
@@ -131,7 +146,7 @@ describe('Listen on a lean install while the on-device model is downloading', ()
 
   it('stops with what to do, and starts nothing, when the download cannot finish', async () => {
     const { render, onNotice } = setup([snap('failed', 5_000_000)])
-    await primeOnDeviceSpeech()
+    await mount(render)
     expect(render().authorizeSettingsStart(onDeviceSettings, true)).toBe(false)
     await flush()
     expect(onNotice).toHaveBeenCalledExactlyOnceWith(
@@ -142,7 +157,7 @@ describe('Listen on a lean install while the on-device model is downloading', ()
 
   it('walking away (cancel) ends the wait without starting', async () => {
     const { render } = setup([snap('downloading', 1), snap('downloading', 1), snap('ready', 670_000_000)])
-    await primeOnDeviceSpeech()
+    await mount(render)
     const flow = render()
     flow.authorizeSettingsStart(onDeviceSettings, true)
     await flush()
@@ -154,7 +169,7 @@ describe('Listen on a lean install while the on-device model is downloading', ()
 
   it('a second Start while waiting does not start a second wait', async () => {
     const { render, speechPackState } = setup([snap('downloading', 1)])
-    await primeOnDeviceSpeech()
+    await mount(render)
     const flow = render()
     flow.authorizeSettingsStart(onDeviceSettings, true)
     await flush()
@@ -176,7 +191,7 @@ describe('Listen starts at once when there is nothing to wait for', () => {
     expect(onNotice).not.toHaveBeenCalled()
   })
 
-  it('when nothing is known yet (first instant after launch), keeping today\'s behaviour', () => {
+  it("when nothing is known yet (first instant after launch), keeping today's behaviour", () => {
     const { render } = setup([snap('downloading', 1)])
     expect(render().authorizeSettingsStart(onDeviceSettings, true)).toBe(true)
   })

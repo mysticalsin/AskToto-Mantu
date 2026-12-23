@@ -94,7 +94,13 @@ export function LiveCoachMount({
   }
   if (stopping) return null
   if (coach.consentNeeded) {
-    return <CoachConsentGate onAccept={() => coach.answerConsent(true)} onRefuse={() => coach.answerConsent(false)} />
+    return (
+      <CoachConsentGate
+        onAccept={() => coach.answerConsent(true)}
+        onRefuse={() => coach.answerConsent(false)}
+        onGoal={coach.setGoal}
+      />
+    )
   }
   if (state.status === 'off') return null
   const nudgeNow = (coach as { nudgeNow?: () => void }).nudgeNow
@@ -111,6 +117,7 @@ export function LiveCoachMount({
         state={state}
         aiReady={coach.aiReady}
         reflex={coach.reflex}
+        nothingNew={coach.nothingNew}
         actionNotice={coach.actionNotice}
         onDone={coach.done}
         onNotUseful={coach.notUseful}

@@ -54,7 +54,7 @@ describe('SpeechModelCatalog', () => {
       })
     )
     expect(html).toContain('Speech &amp; Audio models')
-    expect(html).toContain('Parakeet Ultra')
+    expect(html).toContain('Parakeet v3')
     expect(html).toContain('Whisper Large v3 Turbo')
     expect(html).toContain('Apple Speech')
     expect(html).toContain('Cohere Transcribe 2 Nano (450M)')

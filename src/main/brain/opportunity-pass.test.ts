@@ -161,7 +161,7 @@ describe('mergePayloads / parseOpportunityReply', () => {
     expect(mergePayloads([a, b]).objections.map((o) => o.objection)).toEqual(['Price', 'Timing'])
   })
 
-  it('merges the decision process: lists unioned, single facts first-wins', () => {
+  it('merges the decision process: lists unioned, the later budget and timeline win', () => {
     const a = p({
       decision_process: { decision_makers: [{ role: 'CFO', quote: 'q1' }], budget: { statement: 'b1', quote: 'q' } }
     })
@@ -177,7 +177,7 @@ describe('mergePayloads / parseOpportunityReply', () => {
     })
     const m = mergePayloads([a, b]).decision_process
     expect(m?.decision_makers.map((d) => d.role)).toEqual(['CFO', 'CTO'])
-    expect(m?.budget?.statement).toBe('b1')
+    expect(m?.budget?.statement).toBe('b2')
     expect(m?.timeline?.statement).toBe('t')
   })
 

@@ -10,6 +10,7 @@ import type { RightEdgeReaderKind, RightEdgeReaderScrollMemory } from '../../com
 import { readerKindForView } from '../../components/right-edge/RightEdgeReader'
 import { rightEdgeStrings } from '../../lib/right-edge/strings'
 import { setPinned, unpinOnEscape, usePinned } from '../../lib/overlay-pin'
+import { justFinishedSetup } from '../../lib/onboarding-boot'
 import {
   AUTO_HIDE_GRACE_MS,
   REVEAL_DWELL_MS,
@@ -204,6 +205,13 @@ export function useOverlayChrome(deps: OverlayChromeInput) {
     closeRightEdgeDock()
     if (overlayIdle) parkCurrentOverlayAfterHide()
   }, [closeRightEdgeDock, imeComposing, overlayIdle, parkCurrentOverlayAfterHide])
+  // Setup ends with the overlay replacing its window: start it shown once, without changing the chosen layout.
+  const setupRevealedRef = useRef(false)
+  useLayoutEffect(() => {
+    if (setupRevealedRef.current || !justFinishedSetup(settings)) return
+    setupRevealedRef.current = true
+    keepRevealedOnIdleRef.current = true
+  }, [settings])
   useLayoutEffect(() => {
     dispatchAutoHide({ type: 'set-enabled', enabled: overlayIdle })
     if (overlayIdle && keepRevealedOnIdleRef.current) {

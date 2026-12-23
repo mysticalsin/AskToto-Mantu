@@ -5,6 +5,10 @@ import { ensureSpeakerEmbeddingModel } from '../speaker-model-ensure'
 import { ensureSegmentationModel } from '../speaker-segmentation-ensure'
 import { maybeAutoInstallBestWhisperForDevice } from '../whisper-device-provisioner'
 import { maybeAutoInstallCohereForDevice } from '../cohere-device-provisioner'
+import { runAsMaintenance } from '../infra/scheduler/maintenance'
+import { installBaseIfCohereCannot } from './speech-models-wiring'
+import { startSpeechDownloadRetry } from './speech-retry-wiring'
+import { runSpeechSpeedCheck } from './speech-speed-wiring'
 
 export interface PostInstallModelDeps {
   getSettings: () => Pick<Settings, 'asrEngine' | 'localLlm'>
@@ -14,6 +18,7 @@ export interface PostInstallModelDeps {
   ensureLocalModel: (modelId: string) => Promise<boolean>
   ensureSpeakerEmbedding: () => Promise<unknown>
   ensureSpeakerSegmentation: () => Promise<unknown>
+  checkSpeed?: () => Promise<unknown>
 }
 
 /**
@@ -26,8 +31,17 @@ export interface PostInstallModelDeps {
  */
 export function triggerPostInstallModelProvisioning(deps: PostInstallModelDeps): void {
   const settings = deps.getSettings()
-  if (settings.asrEngine === 'whisper') void deps.installWhisper().catch(() => undefined)
-  else if (settings.asrEngine === 'cohere') void deps.installCohere().catch(() => undefined)
+  const installed =
+    settings.asrEngine === 'whisper'
+      ? deps.installWhisper()
+      : settings.asrEngine === 'cohere'
+        ? deps.installCohere()
+        : Promise.resolve()
+  // Timing needs the model on disk; a failed install can still leave an older one worth timing.
+  void installed
+    .catch(() => undefined)
+    .then(() => deps.checkSpeed?.())
+    .catch(() => undefined)
 
   if (settings.localLlm?.enabled) {
     void provisionLocalModel(
@@ -44,15 +58,18 @@ export function triggerPostInstallModelProvisioning(deps: PostInstallModelDeps):
 
 export function triggerDefaultPostInstallModels(
   getSettings: () => Pick<Settings, 'asrEngine' | 'localLlm'>,
-  getAllowedProviders: () => readonly string[] | null
+  getAllowedProviders: () => readonly string[] | null,
+  captureActive: () => boolean
 ): void {
+  startSpeechDownloadRetry(captureActive)
   triggerPostInstallModelProvisioning({
     getSettings,
     getAllowedProviders,
     installWhisper: () => maybeAutoInstallBestWhisperForDevice(),
-    installCohere: () => maybeAutoInstallCohereForDevice(),
+    installCohere: () => maybeAutoInstallCohereForDevice().then(installBaseIfCohereCannot),
     ensureLocalModel: (modelId) => ensureLocalModel(modelId),
     ensureSpeakerEmbedding: () => ensureSpeakerEmbeddingModel(),
-    ensureSpeakerSegmentation: () => ensureSegmentationModel()
+    ensureSpeakerSegmentation: () => ensureSegmentationModel(),
+    checkSpeed: () => runAsMaintenance(() => runSpeechSpeedCheck(captureActive))
   })
 }

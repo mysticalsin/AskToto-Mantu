@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { readModuleSource } from '../test-helpers/module-source'
-import { computeLowResourceProfile, listeningAsrThreads, marketedRamGB, staticScreenHoldMs } from './device-budget'
+import {
+  computeLowResourceProfile,
+  listeningAsrThreads,
+  MAX_IDLE_INTERVAL_MS,
+  marketedRamGB,
+  staticScreenHoldMs
+} from './device-budget'
 
 describe('computeLowResourceProfile low tiers', () => {
   it('004-US2-AS2: low-end gets the disk and media cache caps and no V8 or renderer cap', () => {
@@ -30,14 +36,14 @@ describe('computeLowResourceProfile low tiers', () => {
     }
   })
 
-  it('004-US2-AS3 and AS4: low tiers pause OCR on battery and release the OCR helper after 20 s', () => {
+  it('004-US2-AS3 and AS4: low tiers pause OCR on battery and release the OCR helper after two waits', () => {
     for (const [cores, ram] of [
       [2, 4],
       [4, 8]
     ]) {
       const p = computeLowResourceProfile(cores, ram, 'win32')
       expect(p.pauseBackgroundOcrOnBattery).toBe(true)
-      expect(p.ocrHelperIdleMs).toBe(20_000)
+      expect(p.ocrHelperIdleMs).toBe(2 * MAX_IDLE_INTERVAL_MS)
     }
     for (const [cores, ram] of [
       [8, 16],
@@ -53,7 +59,7 @@ describe('computeLowResourceProfile low tiers', () => {
     const win = computeLowResourceProfile(4, 8, 'win32')
     expect(win.chromiumDiskCacheBytes).toBe(64 * 1024 * 1024)
     expect(win.chromiumMediaCacheBytes).toBe(32 * 1024 * 1024)
-    expect(win.ocrHelperIdleMs).toBe(20_000)
+    expect(win.ocrHelperIdleMs).toBe(2 * MAX_IDLE_INTERVAL_MS)
     expect(win.pauseBackgroundOcrOnBattery).toBe(true)
     for (const platform of ['darwin', 'linux']) {
       const p = computeLowResourceProfile(4, 8, platform)
@@ -71,7 +77,7 @@ describe('computeLowResourceProfile low tiers', () => {
       expect(p.tier).toBe('ultra-low-end')
       expect(p.chromiumDiskCacheBytes).toBe(32 * 1024 * 1024)
       expect(p.chromiumMediaCacheBytes).toBe(16 * 1024 * 1024)
-      expect(p.ocrHelperIdleMs).toBe(20_000)
+      expect(p.ocrHelperIdleMs).toBe(2 * MAX_IDLE_INTERVAL_MS)
       expect(p.pauseBackgroundOcrOnBattery).toBe(true)
     }
   })

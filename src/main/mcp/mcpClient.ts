@@ -467,6 +467,8 @@ export interface McpPushResult {
   ok: boolean
   error?: string
   result?: unknown
+  /** The tool answered and said no. Any other failure may still have reached it. */
+  toolRefused?: true
 }
 
 /**
@@ -502,7 +504,8 @@ export async function pushToMcp(
       const text = content?.find((c) => c.type === 'text')?.text
       // The tool's own error text comes from the external MCP server — untrusted content, so it's
       // capped before ever reaching the renderer, matching this module's short-actionable-message policy.
-      return { ok: false, error: (text || `${label} reported an error running the tool.`).slice(0, 500) }
+      const error = (text || `${label} reported an error running the tool.`).slice(0, 500)
+      return { ok: false, error, toolRefused: true }
     }
     return { ok: true, result }
   } catch (e) {

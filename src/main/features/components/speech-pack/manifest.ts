@@ -64,13 +64,13 @@ export const SELF_TEST_FIXTURE = {
  *  the 2023-09-01 commit d33af214 serves older merges.txt, tokenizer and special-token files). */
 export const WHISPER_BASE_REVISION = 'd865b4279cba88974479089df9b3a325c5ecba52'
 
-/** Commit of csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8 (Moondream Parakeet Ultra) matching the pins below. */
-export const PARAKEET_REVISION = '402e1190ce85b9793118ee223db21fb0d12f52db'
+/** Commit of csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8, rebuilt with the int8 accuracy fix. */
+export const PARAKEET_REVISION = '47ae16ffe8296c615b38407145d645adf5f9e8c0'
 
 /** Reserved for an archive-sourced Parakeet mirror; current upstream is commit-pinned per file. */
 export const PARAKEET_ARCHIVE_PIN: SpeechPackArchivePin | null = null
 
-const PARAKEET_SOURCE_DIR = 'sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8'
+const PARAKEET_SOURCE_DIR = 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8'
 
 export const WHISPER_BASE_Q8: SpeechPackComponent = {
   id: 'asr.whisper-base-q8',
@@ -153,12 +153,40 @@ export const WHISPER_BASE_Q8: SpeechPackComponent = {
 
 export const PARAKEET_TDT_V3_INT8: SpeechPackComponent = {
   id: 'asr.parakeet-tdt-0.6b-v3-int8',
-  // Revision 2 upgrades the on-device Parakeet slot from TDT v3 to Moondream Parakeet Ultra int8
-  // (improved French and multilingual WER; same FastConformer-TDT architecture and 8,192-token vocab).
-  version: '2',
+  // Revision 3 is the rebuilt TDT v3; revision 2 was Parakeet Ultra.
+  version: '3',
   source: {
     kind: 'files',
     baseUrl: `https://huggingface.co/csukuangfj/${PARAKEET_SOURCE_DIR}/resolve/${PARAKEET_REVISION}`
+  },
+  files: [
+    {
+      path: 'decoder.int8.onnx',
+      bytes: 11845274,
+      sha256: '0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5'
+    },
+    {
+      path: 'encoder.int8.onnx',
+      bytes: 653312901,
+      sha256: '269c3819b33395c9a85b68afa6378d76cb52ccb2f38cb9e657285c23e0a1ebe8'
+    },
+    {
+      path: 'joiner.int8.onnx',
+      bytes: 6355277,
+      sha256: 'cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98'
+    },
+    { path: 'tokens.txt', bytes: 93939, sha256: 'd58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d' }
+  ]
+}
+
+/** The build shipped before (Moondream Parakeet Ultra int8). A PC that has it keeps using it until the person
+ *  updates: the descriptor must stay exactly as it was, its identity is what the installed marker records. */
+export const PARAKEET_ULTRA_INT8: SpeechPackComponent = {
+  id: 'asr.parakeet-tdt-0.6b-v3-int8',
+  version: '2',
+  source: {
+    kind: 'files',
+    baseUrl: `https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8/resolve/402e1190ce85b9793118ee223db21fb0d12f52db`
   },
   files: [
     {

@@ -141,7 +141,7 @@ describe('resolveCloudSttCredentials', () => {
     expect(CLOUD_STT_CREDENTIALS_MISSING).toMatch(/Settings/)
     expect(CLOUD_STT_CREDENTIALS_MISSING).toMatch(/optional/i)
     // The token field is in the Audio tab, and there is no base URL field any more.
-    expect(CLOUD_STT_CREDENTIALS_MISSING).toContain('Settings → Audio')
+    expect(CLOUD_STT_CREDENTIALS_MISSING).toContain('Settings → Speech & dictation')
     expect(CLOUD_STT_CREDENTIALS_MISSING).not.toMatch(/base URL/i)
     expect(CLOUD_STT_CREDENTIALS_MISSING).not.toMatch(/—/)
   })

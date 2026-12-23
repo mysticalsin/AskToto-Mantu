@@ -29,7 +29,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writ
 import { delimiter, dirname, isAbsolute, join, relative } from 'node:path'
 import { gunzipSync } from 'node:zlib'
 import { createHash, randomBytes } from 'node:crypto'
-import { spawn } from 'node:child_process'
+import { spawn } from './infra/process/tracked-child-process'
 import { app } from 'electron'
 import { ensureManagedNode, resolveManagedNode } from './managed-node'
 import { readTarEntries } from './cli-installer-tar'

@@ -467,10 +467,11 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
           onDismissOpenMeetingError={() => setOpenMeetingError(null)}
           operatorGateNotice={operatorGateNotice}
           onDismissOperatorGate={() => setOperatorGateNotice(null)}
-          onListenRightsReady={() =>
+          onListenRightsReady={(micOnly) =>
             rightsStart.runPending(
               { listen: toggleListen, 'new-meeting': newMeeting, resume: resumePastMeeting },
-              listen.listening
+              listen.listening,
+              micOnly
             )
           }
           {...consentListenProps(listen, showListeningChrome)}
@@ -555,8 +556,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
               overlayIdle && !rightEdgePresentation
                 ? overlayHideParkedClassName(overlaySpring, overlaySurfaceRevealed, overlayRestsHidden(overlayLayout))
                 : '',
-              // The drawer's own position is absolute. Keep this animation host full-height too so
-              // percentage heights resolve to the 360×560 native sidecar rather than its empty flow box.
+              // Full height, so the absolute drawer's percentages resolve to the 360×560 sidecar.
               rightEdgeDockVisible ? 'h-full' : ''
             ].join(' ')}
             onAnimationEnd={(e) => {
@@ -591,7 +591,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                 busy={capturing || ask?.answer?.streaming === true || suggest?.answer?.streaming === true}
                 stoppable={ask?.answer?.streaming === true || suggest?.answer?.streaming === true}
                 body={barBody}
-                listening={listen.listening}
+                listening={listen.listening && !stopInProgress(meetingSessionRef.current)}
                 paused={listen.paused}
                 startedAt={meetingStartRef.current}
                 pausedMs={meetingPauseRef.current.pausedMs}
@@ -865,7 +865,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
                     const notice = blockedByOrg
                       ? orgBlockedNotice(settings.allowedProviders!)
                       : needsEndpoint
-                        ? `No endpoint URL set for ${activeDef.label}. Open Settings → Advanced and add it.`
+                        ? `No endpoint URL set for ${activeDef.label}. Open Settings → AI Models and add it.`
                         : CONNECT_AI_NOTICE
                     return <ApiKeyPrompt label={cta} connections={settings} onOpen={() => openSettings('ai', notice)} />
                   })())}

@@ -32,10 +32,13 @@ describe('ListenRightsFix', () => {
     expect(copilot.slice(copilot.indexOf('{error && ('))).not.toContain('Open Screen Recording settings')
     expect(copilot).toMatch(/!isMeetingAudioNote\(error\) && \/start the microphone/)
   })
-  it('the start toast hosts it, stays until fixed, and starts Listen when Ready', () => {
+  it('the start toast hosts it, stays until fixed, and offers the start on a press when Ready', () => {
     const toast = read('OperatorGateToast.tsx')
     expect(toast).toContain('<ListenRightsFix')
     expect(toast).toContain('onListenRightsReady?.()')
+    // Main refuses a start with no trusted click on a meeting-start control, so Ready only shows the button.
+    expect(toast).toContain('<ListenRightsFix onReady={() => setGranted(true)} />')
+    expect(toast).toMatch(/data-metis-meeting-start=""[\s\S]*'Start listening'/)
     expect(toast).toMatch(/isOnDeviceWaitNotice\(message\) \|\| rights/)
     const app = readAppSurface()
     // The grant runs the refused entry point, and only when nothing is listening (a toggle would END a live one).

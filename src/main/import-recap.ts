@@ -4,6 +4,7 @@
  * The system prefix is byte-stable (no Date.now, no per-job ids) so Anthropic/OpenAI can cache it.
  * The transcript is the variable suffix. Import recap uses the summary/base tier, not think.
  */
+import { chosenRecapTemplate } from './features/meetings/recap-templates'
 import type { AskStart, Settings } from '@shared/ipc'
 import {
   PROVIDERS,
@@ -32,7 +33,7 @@ import type { ModelPolicyCapability } from '@shared/model-policy'
 import type { ImportJob } from './import-jobs'
 import { CONVERSATION_MODES } from '@shared/ipc'
 import { canonicalizeModeId } from '@shared/meeting-mode'
-import { HUMAN_STYLE, recapPromptFor } from '@shared/prompts'
+import { HUMAN_STYLE, recapPromptFor, templateRecapPrompt } from '@shared/prompts'
 import { localImportRecapProblem } from './import-recap-validation'
 
 export const IMPORT_RECAP_TIER = 'base' as const
@@ -64,11 +65,13 @@ export const IMPORT_RECAP_SYSTEM_PREFIX =
  * recap layout. A missing, default ('meeting') or custom mode keeps the generic prefix above. Byte-stable per mode, so it still caches.
  */
 export function importRecapSystemPrefixFor(mode?: string): string {
+  const guard = IMPORT_RECAP_SYSTEM_PREFIX.slice(0, IMPORT_RECAP_SYSTEM_PREFIX.indexOf('\n\n') + 2)
+  const template = chosenRecapTemplate()
+  if (template) return guard + templateRecapPrompt(template.sections)
   // 'meeting' is the default persona and keeps the established import layout.
   const id = canonicalizeModeId(mode ?? '')
   if (!id || id === 'meeting' || !(CONVERSATION_MODES as readonly string[]).includes(id))
     return IMPORT_RECAP_SYSTEM_PREFIX
-  const guard = IMPORT_RECAP_SYSTEM_PREFIX.slice(0, IMPORT_RECAP_SYSTEM_PREFIX.indexOf('\n\n') + 2)
   return guard + recapPromptFor(id)
 }
 

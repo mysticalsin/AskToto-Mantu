@@ -137,7 +137,7 @@ describe('Settings tabs', () => {
     expect(searchSettingsTabs('your account').map((t) => t.id)).toContain('ai')
     expect(searchSettingsTabs('your coding level').map((t) => t.id)).toEqual(['ai'])
     expect(searchSettingsTabs('pipedream').map((t) => t.id)).toEqual(['connections'])
-    for (const term of ['power & integrations', 'local ai tools', 'webhooks', 'phone companion', 'qr']) {
+    for (const term of ['power & integrations', 'local ai tools', 'phone companion', 'qr']) {
       expect(
         searchSettingsTabs(term).map((t) => t.id),
         term

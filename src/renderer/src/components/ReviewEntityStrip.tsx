@@ -37,9 +37,16 @@ export interface StripChip {
   id?: string
 }
 
+/** A title is compared without case or its "..." cut mark. */
+const titleKey = (name: string | undefined): string =>
+  (name ?? '')
+    .replace(/(\.{3}|…)\s*$/, '')
+    .trim()
+    .toLowerCase()
+
 /** The chips one extraction yields: every named person, the account, and the deal (skipping blanks).
  *  Order mirrors the extraction's own emphasis: account first, then people, then the deal. */
-export function stripChips(x: MeetingExtraction | null): StripChip[] {
+export function stripChips(x: MeetingExtraction | null, title?: string): StripChip[] {
   if (!x) return []
   const chips: StripChip[] = []
   if (x.account && x.account.name.trim()) {
@@ -53,7 +60,9 @@ export function stripChips(x: MeetingExtraction | null): StripChip[] {
     // read when present (a deal is only ever named alongside its account), else EXTRACTED.
     chips.push({ kind: 'deal', name: x.deal.name, confidence: x.account?.confidence ?? 'EXTRACTED' })
   }
-  return chips
+  // The meeting's own title is not something found in the meeting.
+  const own = [titleKey(title), titleKey(x.title24)].filter(Boolean)
+  return chips.filter((chip) => !own.includes(titleKey(chip.name)))
 }
 
 /** Resolve each chip's entity id by exact (case-insensitive) name/alias match against the brain's live
@@ -107,7 +116,7 @@ function Badge({ badge }: { badge: { label: string; variant: 'hollow' | 'warn' }
   )
 }
 
-export function ReviewEntityStrip({ file }: { file: string | null }): JSX.Element | null {
+export function ReviewEntityStrip({ file, title }: { file: string | null; title?: string }): JSX.Element | null {
   const [chips, setChips] = useState<StripChip[] | null>(null)
   const [dismissed, setDismissed] = useState(false)
   const [editing, setEditing] = useState<number | null>(null)
@@ -137,7 +146,7 @@ export function ReviewEntityStrip({ file }: { file: string | null }): JSX.Elemen
         if (x) {
           const read = await window.toto.brainRead()
           if (cancelled) return
-          setChips(resolveEntityIds(stripChips(x), read))
+          setChips(resolveEntityIds(stripChips(x, title), read))
           return
         }
       } catch {
@@ -159,7 +168,7 @@ export function ReviewEntityStrip({ file }: { file: string | null }): JSX.Elemen
       cancelled = true
       if (timer) window.clearTimeout(timer)
     }
-  }, [file])
+  }, [file, title])
 
   if (!file || dismissed || !chips || chips.length === 0) return null
 

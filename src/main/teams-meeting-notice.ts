@@ -60,6 +60,7 @@ export type TeamsNoticeOutcome =
   | 'already-told'
   | 'no-token'
   | 'no-teams-meeting'
+  | 'two-meetings'
   | 'no-chat'
   | 'failed'
 
@@ -100,11 +101,7 @@ function utcMs(dateTime: string | undefined): number {
   return Date.parse(/(?:Z|[+-]\d{2}:\d{2})$/.test(dateTime) ? dateTime : `${dateTime}Z`)
 }
 
-/**
- * The Teams meeting happening now: started (or starts within 10 minutes) and not over. Listen carries no meeting
- * link, so when two different Teams meetings overlap, nothing is posted rather than guessing the wrong chat.
- */
-export function currentTeamsJoinUrl(events: readonly CalendarEventLite[], now: number): string | null {
+function currentTeamsJoinUrls(events: readonly CalendarEventLite[], now: number): string[] {
   const urls = new Set<string>()
   for (const ev of events) {
     const joinUrl = ev?.onlineMeeting?.joinUrl
@@ -113,7 +110,17 @@ export function currentTeamsJoinUrl(events: readonly CalendarEventLite[], now: n
     const end = utcMs(ev.end?.dateTime)
     if (start - EARLY_START_MS <= now && now < end) urls.add(joinUrl)
   }
-  return urls.size === 1 ? [...urls][0] : null
+  return [...urls]
+}
+
+/** The one Teams meeting on now (or within 10 minutes). Listen carries no link, so two at once means no guess. */
+export function currentTeamsJoinUrl(events: readonly CalendarEventLite[], now: number): string | null {
+  const urls = currentTeamsJoinUrls(events, now)
+  return urls.length === 1 ? urls[0] : null
+}
+
+function noSingleMeeting(events: readonly CalendarEventLite[], now: number): 'two-meetings' | 'no-teams-meeting' {
+  return currentTeamsJoinUrls(events, now).length > 1 ? 'two-meetings' : 'no-teams-meeting'
 }
 
 /** Counts only (never a link or subject): why no current meeting was chosen. */
@@ -129,16 +136,8 @@ export function calendarRowsSummary(events: readonly CalendarEventLite[], now: n
     const start = utcMs(ev.start?.dateTime)
     if (Number.isFinite(start) && (nearest === null || Math.abs(start - now) < Math.abs(nearest - now))) nearest = start
   }
-  const current = new Set<string>()
-  for (const ev of events) {
-    const joinUrl = ev?.onlineMeeting?.joinUrl
-    if (ev?.isCancelled || typeof joinUrl !== 'string' || !joinUrl) continue
-    const start = utcMs(ev.start?.dateTime)
-    const end = utcMs(ev.end?.dateTime)
-    if (start - EARLY_START_MS <= now && now < end) current.add(joinUrl)
-  }
   const nearestMin = nearest === null ? 'none' : String(Math.round((nearest - now) / 60_000))
-  return `rows=${events.length} cancelled=${cancelled} withJoin=${withJoin} current=${current.size} nearestStartMin=${nearestMin}`
+  return `rows=${events.length} cancelled=${cancelled} withJoin=${withJoin} current=${currentTeamsJoinUrls(events, now).length} nearestStartMin=${nearestMin}`
 }
 
 /** Field names only (never values) of the rows, and what onlineMeeting looked like: missing, null or no joinUrl. */
@@ -542,7 +541,7 @@ async function findThreadId(
   deps: TeamsNoticeDeps,
   token: string,
   signal: AbortSignal
-): Promise<'no-teams-meeting' | 'no-chat' | { threadId: string; joinWebUrl: string }> {
+): Promise<'no-teams-meeting' | 'two-meetings' | 'no-chat' | { threadId: string; joinWebUrl: string }> {
   const now = deps.now()
   // Wide enough for a long meeting that began hours ago, small enough to stay inside one page of results.
   const start = new Date(now - 8 * 60 * 60_000).toISOString()
@@ -568,6 +567,7 @@ async function findThreadId(
     joinUrl = currentTeamsJoinUrl(rows, now)
     if (!joinUrl) {
       deps.log(`[teams-notice] calendar:no_current ${calendarRowsSummary(rows, now)} ${calendarRowsShape(rows)}`)
+      return noSingleMeeting(rows, now)
     }
   } catch (error) {
     deps.log(`[teams-notice] calendar:error ${error instanceof Error ? error.name : 'unknown'}`)
@@ -599,12 +599,12 @@ function knownRows(deps: TeamsNoticeDeps): readonly CalendarEventLite[] | null |
 async function resolveMeeting(
   deps: TeamsNoticeDeps,
   signal: AbortSignal
-): Promise<'no-teams-meeting' | 'no-chat' | { threadId: string; joinWebUrl: string }> {
+): Promise<'no-teams-meeting' | 'two-meetings' | 'no-chat' | { threadId: string; joinWebUrl: string }> {
   const known = knownRows(deps)
   if (known !== undefined) {
     if (!known) return 'no-teams-meeting'
     const joinUrl = currentTeamsJoinUrl(known, deps.now())
-    if (!joinUrl) return 'no-teams-meeting'
+    if (!joinUrl) return noSingleMeeting(known, deps.now())
     try {
       return await threadFromJoin(deps, joinUrl, signal)
     } catch {
@@ -716,7 +716,7 @@ function consentLocale(deps: TeamsNoticeDeps): { userLanguage: string | null; sy
 async function tell(enabled: boolean, deps: TeamsNoticeDeps): Promise<TeamsNoticeOutcome> {
   if (enabled !== true) return 'off' // anything other than true posts nothing
   const signal = AbortSignal.timeout(CHAIN_TIMEOUT_MS)
-  let found: 'no-teams-meeting' | 'no-chat' | { threadId: string }
+  let found: 'no-teams-meeting' | 'two-meetings' | 'no-chat' | { threadId: string }
   try {
     found = await resolveMeeting(deps, signal)
   } catch {

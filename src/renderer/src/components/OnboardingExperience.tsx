@@ -741,7 +741,7 @@ export function OnboardingExperience({
   const speechPackPolicy = settings?.localSpeechPack ?? 'offered'
   const autoAsrSetup = allowsAutomaticAsrSetup(productPackageMode, speechPackPolicy)
   const speechPackManaged = speechPackPolicy === 'required'
-  const onDeviceBackup = useOnDeviceSpeech(productPackageMode === 'lean')
+  const onDeviceBackup = useOnDeviceSpeech(productPackageMode === 'lean', settings?.asrEngine)
   const leanRow = () => leanSpeechRow(settings, cloudCapability, cloudCheckFailed, speechPackPolicy, onDeviceBackup)
   const cloudRow = leanRow()
   const asrReady =
@@ -1263,7 +1263,7 @@ export function OnboardingExperience({
                           <AiConnectCard settings={settings} patch={patch} variant="onboarding" />
                           {r.state === 'action' && (
                             <p className="m-0 mt-1 text-[11px] leading-snug text-[color:var(--color-ink-3)]">
-                              Activate Métis Identity in Settings → Identity for automatic summaries and answers.
+                              Activate Métis Identity in Settings → Account for automatic summaries and answers.
                             </p>
                           )}
                         </div>

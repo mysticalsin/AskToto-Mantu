@@ -56,7 +56,8 @@ describe('onboarding user-facing copy — no em dash (U+2014)', () => {
 
   it('MQA-304 — directs a licence-only first run to the working Identity activation', () => {
     const source = stripComments(readFileSync(files[0], 'utf8'))
-    expect(source).toContain('Settings → Identity')
+    expect(source).toContain('Settings → Account')
+    expect(source).not.toContain('Settings → Identity')
     expect(source).toContain('automatic summaries and answers')
     expect(source).not.toContain("Métis's built-in Cloudflare, no key needed")
   })

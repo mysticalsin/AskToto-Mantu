@@ -62,14 +62,16 @@ import { applyPostOcrScreenEnrichment } from './lifecycle/ask-screen-grounding'
 import { finalizeSuccessfulAskStream, recordOperatorCacheHitAsk } from './lifecycle/ask-completion-telemetry'
 import { captureAndEncodeDisplayFrame } from './lifecycle/capture-screenshot-pipeline'
 import {
-  createMcpPushQueueHandlers,
-  inferMcpPushActionKind,
-  resolveMcpEndpoint
+  createOperatorCrmRetry,
+  removeLegacyPushQueue,
+  resolveMcpEndpoint,
+  runMcpPush
 } from './lifecycle/mcp-push-queue-runtime'
 import { verifyImportSourceFile } from './lifecycle/import-jobs-callbacks'
 import {
   confirmEncryptWithPublishedWikiConsent,
-  confirmPublishBrainPagesConsent
+  confirmPublishBrainPagesConsent,
+  removePublishedCopies
 } from './lifecycle/settings-set-effects'
 import {
   applyBootOperatorEnvOverrides,
@@ -85,6 +87,7 @@ import {
 import { streamSourceAudioToDecoder } from './lifecycle/import-decoder-stream'
 import { scheduleBootTempSweepsAndDraftRecovery, startPostWindowBootServices } from './lifecycle/boot-post-window'
 import { triggerDefaultPostInstallModels } from './lifecycle/post-install-models'
+import * as commandSpeech from './lifecycle/command-speech-wiring'
 import { confirmProfileRecoveryDialog, formatRecapPdfExportResult } from './lifecycle/ask-eligibility-format'
 import {
   installAsrVocabularySnapshot,
@@ -260,7 +263,7 @@ import {
   type SpeakerLabel
 } from './speaker-id'
 import { createLiveSpeakerSpool, type SpooledChunkMeta } from './live-speaker-spool'
-import { getActiveMeetingContext } from './features/speaker-attribution/active-meeting-state'
+import { recordingContext } from './features/speaker-attribution/active-meeting-state'
 import { releaseSpeakerEmbedding, killSpeakerEmbeddingHostForQuit } from './speaker-embedding-client'
 import {
   clampAxis,
@@ -420,12 +423,11 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
 
   const savedFile = receipt.savedFile
   const spooledRemote = typeof liveThemSpool !== 'undefined' ? liveThemSpool.takeForDiarization(receipt.key) : null
-  // Instant (< 1 ms) local multi-signal name resolution (self-intros + direct-address handoffs +
-  // calendar attendees + N-1 elimination) runs immediately on Zoom/Meet/Teams before Teams VTT arrives.
-  void applyLocalSpeakerNameResolution(savedFile)
+  // Names heard in the call (introductions, direct address, evidenced invitees) are applied before any Teams VTT.
+  void applyLocalSpeakerNameResolution(startedAt, savedFile)
     .then(() => {
       if (spooledRemote && speakerIdProcessingEnabled()) {
-        return refineLiveSavedSpeakersWithPyAnnote(savedFile, spooledRemote)
+        return refineLiveSavedSpeakersWithPyAnnote(startedAt, savedFile, spooledRemote)
       }
       return 0
     })
@@ -439,13 +441,13 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
     })
 }
 
-const speakerPostStopDeps = () => ({
+const speakerPostStopDeps = (startedAt: number) => ({
   speakerIdProcessingEnabled,
   getSettings,
   safeMeetingBasename,
   getSpeakerId,
   recallRead,
-  getActiveMeetingContext,
+  getActiveMeetingContext: () => recordingContext(startedAt),
   requireAuth,
   authStatus,
   updateMeetingTranscript,
@@ -456,14 +458,15 @@ const speakerPostStopDeps = () => ({
 })
 
 function refineLiveSavedSpeakersWithPyAnnote(
+  startedAt: number,
   file: string,
   spooled: { pcm: Float32Array; timeline: SpooledChunkMeta[] }
 ): Promise<number> {
-  return refineLiveSavedSpeakersWithPyAnnoteWithDeps(speakerPostStopDeps(), file, spooled)
+  return refineLiveSavedSpeakersWithPyAnnoteWithDeps(speakerPostStopDeps(startedAt), file, spooled)
 }
 
-function applyLocalSpeakerNameResolution(file: string): Promise<number> {
-  return applyLocalSpeakerNameResolutionWithDeps(speakerPostStopDeps(), file)
+function applyLocalSpeakerNameResolution(startedAt: number, file: string): Promise<number> {
+  return applyLocalSpeakerNameResolutionWithDeps(speakerPostStopDeps(startedAt), file)
 }
 
 function closeLiveSpeakerReceipt(startedAt: number): void {
@@ -690,6 +693,7 @@ import { ensureLocalModel, localModelDownloadState } from './llm/local-model-dow
 import { createScreenPreprocess, type ScreenPreprocess } from './screen-preprocess'
 import { getLiveScreenIntelligence, isSensitiveScreenTarget } from './features/screen-intelligence'
 import { startForegroundWatcher } from './foreground-watcher'
+import { stopTrackedChildren } from './infra/process/tracked-child-process'
 import { createStopAll } from './infra/process/stop-all'
 import { installExitPaths, runQuitCleanups } from './lifecycle/exit-paths'
 import { createQuitTrace, observeClosedCleanup, observeQuitWindow } from './lifecycle/quit-trace'
@@ -726,7 +730,7 @@ import {
   reconcileMeetingsInBackground
 } from './brain/ingest'
 import { runConsolidationIfDue } from './brain/consolidate'
-import { publishAll, publishMeetingCard, removeWiki } from './brain/publish'
+import { publishAll, publishMeetingCard } from './brain/publish'
 import { closeIntelligenceWindow, isIntelligenceSender, syncIntelContentProtection } from './intelligence'
 import { syncCoachContentProtection } from './windows/coach-capture'
 import { buildBrainContextWithSources, prewarmBrainMatchKeys } from './brain/context'
@@ -751,13 +755,11 @@ import { skillLockHashForMode } from './mode-skills'
 import {
   operatorAskTransport,
   operatorFundedProviders,
-  recordOperatorCrmSend,
   recordOperatorRating,
   startOperatorRuntime
 } from './operator-ingest'
 import { BoundedSet } from './bounded-set'
 import { installEgressGuard } from './net/egress-guard'
-import { buildCrmIngestEvent, shouldIngestCrm } from './operator-crm'
 import { startOperatorOverlayPoll } from './operator-overlay'
 import { activateOperatorLicenseFromIpc } from './operator-license-service'
 import { enrollmentAfterHeartbeat, enrollmentTick } from './operator-enrollment'
@@ -908,11 +910,7 @@ import {
   maybeAutoInstallBestWhisperForDevice,
   removeWhisperDeviceModels
 } from './whisper-device-provisioner'
-import {
-  bestInstalledCohereTier,
-  cohereTierIpcDeps,
-  maybeAutoInstallCohereForDevice
-} from './cohere-device-provisioner'
+import { cohereTierIpcDeps, maybeAutoInstallCohereForDevice } from './cohere-device-provisioner'
 import { noteListening } from './listening-state-ipc'
 import { appleSpeechLocale, appleSpeechTranscribe } from './apple-speech'
 import {
@@ -1040,22 +1038,14 @@ import { createAsrModelProtocolHandler } from './asr-model-protocol'
 import { detectCli, setupCli, installCli, loginCli, prewarmCli, checkCliSession, connectCliSession } from './cli'
 import { autoSelectCliSessions } from './cli-autoselect-wiring'
 import { connectMcp } from './mcp/mcpClient'
-import { mcpCallRuntime, mcpTargetFor, type McpCallResult } from './features/connectors/mcp-call-runtime'
-import { createMcpPushTransport } from './features/connectors/mcp-refresh-transport'
 import { resolveWriteTargets } from './mcp/write-tools'
 import { isReadOnlyMcpKind, redactConnectorToken } from '@shared/brain-connectors'
 import { registerBrainConnectorIpc, releaseBrainConnection } from './ipc/brain-connectors'
 import { registerPipedreamConnectIpc } from './ipc/pipedream-connect-ipc'
 import { cancelActivePipedreamOAuth } from './mcp/pipedream-oauth'
 import { appendTimeSavedEvent, summarizeTimeSaved } from './time-saved-log'
-import {
-  estimateEmailSummaryMinutes,
-  estimateMcpPushMinutes,
-  estimateNoteTakingMinutes,
-  wordsFromTexts
-} from '@shared/time-saved-events'
+import { estimateEmailSummaryMinutes, estimateNoteTakingMinutes, wordsFromTexts } from '@shared/time-saved-events'
 import { outlookWriteStatus, runConnectorWrite } from './features/connectors/connector-runtime'
-import { outboundActionId, pushQueue } from './mcp/pushQueue'
 import {
   activateLicenseForRenderer,
   activateMemberLicense,
@@ -1537,7 +1527,7 @@ const micGate = createCommandMicAvailability({
   requireAuth,
   getSettings,
   modelReady: parakeetModelReady,
-  cohereReady: () => bestInstalledCohereTier().then(Boolean)
+  cohereReady: commandSpeech.liveSpeechModelReady
 })
 const { availability: commandMicAvailability, refreshPresence } = micGate
 const commandLeaseCurrentAndAllowed = commandLeaseGuard(commandMicAvailability, inputSessionAuthority)
@@ -1592,9 +1582,9 @@ commandSpeechCapture = new CommandSpeechCapture({
   transcribe: async (samples) => {
     const sessionId = commandMicActivationLeaseId
     if (!sessionId || !commandLeaseCurrentAndAllowed(sessionId)) throw new Error('command_policy_blocked')
-    await ensureParakeetModel()
+    await commandSpeech.ensureCommandSpeechModel()
     if (!commandLeaseCurrentAndAllowed(sessionId)) throw new Error('command_policy_blocked')
-    return parakeetTranscribe(samples, { priority: 'dictation' })
+    return commandSpeech.transcribeCommandSpeech(samples, { priority: 'dictation' })
   },
   ingestTranscript: (text) => {
     if (!voiceActions?.onTranscript(text)) getMetisCommandRuntime()?.ingestTranscript(text, 'command')
@@ -1617,8 +1607,8 @@ conversation.init({
   window: () => win,
   availability: commandMicAvailability,
   authority: inputSessionAuthority,
-  ensureParakeet: ensureParakeetModel,
-  transcribe: parakeetTranscribe
+  ensureParakeet: commandSpeech.ensureCommandSpeechModel,
+  transcribe: commandSpeech.transcribeCommandSpeech
 })
 installAsrVocabularySnapshot()
 voiceActions = createVoiceActionsRuntime({
@@ -4699,7 +4689,7 @@ const screenPreprocess: ScreenPreprocess = createScreenPreprocess({
     startForegroundWatcher(onChange, {
       onError: (message) => mainLog.warn(`[screen-preprocess] watcher: ${message}`)
     }),
-  ...ocrCapture.preprocessDeps, // on-device OCR lines and picture regions; the answer sees text only
+  ...ocrCapture.preprocessDeps(() => isMeetingListening() && !cloudSttIpcOwner && !speechDesktop?.runtime?.live()),
   extractScreenText: screenOcr.read,
   // macOS: never let this background loop be the thing that asks for Screen Recording at boot.
   // Undefined off darwin: Windows has no queryable screen grant and its capture prompts nothing.
@@ -5000,7 +4990,8 @@ const stopAllSidecars = createStopAll(
     { name: 'voice-chord', stop: () => voiceActions?.dispose() },
     { name: 'command-confirm', stop: () => commandConfirm.dispose() },
     { name: 'local-runtime', stop: () => localRuntime.stop() },
-    { name: 'fm-runtime', stop: () => fmRuntime.stop() }
+    { name: 'fm-runtime', stop: () => fmRuntime.stop() },
+    { name: 'one-shot-cli', stop: stopTrackedChildren }
   ],
   (name, error) => mainLog.warn(`[stop-all] ${name} failed to stop`, error)
 )
@@ -5119,11 +5110,8 @@ function registerShortcuts(): void {
 
 let notifTimer: ReturnType<typeof setInterval> | null = null
 
-// Long-lived background intervals (Dust token refresh, brain reconcile, retention
-// sweep) each do network/DNS or disk work on a timer. If one fires exactly as the process is torn down
-// — an OS quit, or an abrupt kill of a dev/driven instance — a resolve-in-flight can trip a SIGTRAP on
-// a blocking-pool thread (the shutdown-race crash class). Tracked here so will-quit cancels them ALL
-// before the rest of teardown, closing that race for good.
+// Long-lived background intervals do network or disk work. One firing during teardown can trip a SIGTRAP on a
+// blocking-pool thread, so will-quit cancels all of them first.
 const backgroundTimers: Array<ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>> = []
 const trackTimer = <T extends ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>>(t: T): T => {
   backgroundTimers.push(t)
@@ -5139,7 +5127,7 @@ function startMeetingNotifier(): void {
     autoStartEnabled: meetingAutoStart.enabled,
     onEventStart: meetingAutoStart.onEventStart,
     onMeetingRecordPrompt: (ev) =>
-      void sendMeetingRecordPrompt(ev, {
+      sendMeetingRecordPrompt(ev, {
         isRecording: isMeetingListening,
         getWindow: () => win,
         onboardingDone: () => getSettings().onboardingDone === true,
@@ -5178,7 +5166,8 @@ function startMeetingNotifier(): void {
     },
     notify: (title, body) => {
       try {
-        showQuietNotification({ title, body, onClick: () => reveal('notification-click', { focus: false }) })
+        const onClick = (): void => reveal('notification-click', { focus: false })
+        showQuietNotification({ title, body, heldForMs: 600_000, onClick })
       } catch {
         /* OS notifications blocked */
       }
@@ -5879,9 +5868,8 @@ function registerIpc(): void {
     if (!wasEncrypted && next.encryptTranscripts && purgeGraphArtifacts()) {
       auditLog('graph.purged', { reason: 'encryption-enabled' })
     }
-    // publishBrainPages turned off → the wiki mirror is derived-never-canonical, so delete it outright.
     if (cur.publishBrainPages && !next.publishBrainPages) {
-      const r = removeWiki(next)
+      const r = await removePublishedCopies(next, win)
       auditLog('brain.publish.disabled', { ok: r.ok })
     } else if ('publishBrainPages' in p && next.publishBrainPages && !cur.publishBrainPages) {
       void publishAll(next).catch((error) =>
@@ -6199,28 +6187,8 @@ function registerIpc(): void {
   }
 
   const endpointFor = resolveMcpEndpoint
-  const inferPushActionKind = inferMcpPushActionKind
-  const mcpPushHandlers = createMcpPushQueueHandlers({
-    getSettings,
-    mcpLabelFor,
-    auditLog: (event, data) => auditLog(event as Parameters<typeof auditLog>[0], data)
-  })
-  const retryOutboundAction = mcpPushHandlers.retryOutboundAction
-  applyOperatorCrmRetries = mcpPushHandlers.applyOperatorCrmRetries
-
-  // Same minute-ish cadence as the brain reconcile tick (BRAIN_RECONCILE_MS, set up below in
-  // app.whenReady) — cheap enough to poll often, and pushQueue.processDue itself no-ops instantly when
-  // the queue is empty or every due action is still cooling down on backoff. Lives here (registerIpc),
-  // not next to that tick, because retryOutboundAction and mcpLabelFor above are this function's own
-  // locals — pulling the timer out to whenReady's scope would mean hoisting both to module scope for no
-  // real benefit.
-  trackTimer(
-    setInterval(() => {
-      void pushQueue
-        .processDue(retryOutboundAction)
-        .catch((e) => mainLog.warn('[mcp-push-queue] processDue tick failed:', e))
-    }, 60 * 1000)
-  )
+  applyOperatorCrmRetries = createOperatorCrmRetry(getSettings)
+  void removeLegacyPushQueue(app.getPath('userData'))
   // Test connection: connects + authenticates + lists tools, persists NOTHING (mirrors BidStack's own
   // "Test endpoint" button). Lets the user verify before committing an endpoint/key to disk.
   ipcMain.handle(IPC.mcpTestConnection, async (e, payload: unknown) => {
@@ -6357,69 +6325,24 @@ function registerIpc(): void {
     if (!conn || !conn.connected || !conn.endpointUrl || !hasMcpApiKey(connectionId)) {
       return {
         ok: false,
-        error: `${mcpLabelFor(connectionId)} is not connected. Set it up in Settings → AI & Connections first.`
+        error: `${mcpLabelFor(connectionId)} is not connected. Set it up in Settings → Connections first.`
       }
     }
     // Only a tool the user actually saw and picked when the connection was tested/saved may be invoked.
     if (!conn.tools.includes(toolName)) {
       return { ok: false, error: `Unknown ${conn.label} tool.` }
     }
-    const started = Date.now()
     // G64: classified, confirmed on the owner's card and ActionGuard-approved before anything leaves.
-    const meetingBase = meetingFile ? meetingFile.split(/[/\\]/).pop() || meetingFile : undefined
-    const crmId = outboundActionId({ kind: conn.kind, toolName, meetingFile: meetingBase, payload: args })
-    // The queue's per-action sending mark: the retry tick cannot send this action while the live attempt does.
-    let r: McpCallResult | null = await pushQueue.withSend(crmId, () =>
-      mcpCallRuntime().write({
-        target: mcpTargetFor(conn),
-        toolName,
-        args,
-        ownerWebContentsId: e.sender.id,
-        recheck: confidentialHold,
-        transport: createMcpPushTransport(conn)
-      })
-    )
-    if (!r) return { ok: false, error: 'This push is already being sent.' }
-    auditLog('mcp.push', { connectionId, tool: toolName, ok: r.ok })
-    const crmTitle = typeof args.title === 'string' ? args.title : undefined
-    const actionKind = inferPushActionKind(toolName)
-    if (shouldIngestCrm(false)) {
-      void recordOperatorCrmSend(
-        getSettings(),
-        buildCrmIngestEvent({
-          id: crmId,
-          ok: r.ok,
-          title: crmTitle,
-          connector: connectionId,
-          meetingFile: meetingBase,
-          action: actionKind,
-          attempt: 1,
-          latencyMs: Date.now() - started,
-          result: r.result,
-          error: r.error
-        })
-      )
-    }
-    if (r.ok) {
-      appendTimeSavedEvent({
-        kind: 'mcp-push',
-        estimatedMinutes: estimateMcpPushMinutes(),
-        connector: connectionId === 'bidstack' ? 'bidstack' : 'none',
-        ids: { tool: toolName }
-      })
-    }
-    // Wave 4: a FAILURE also goes into the durable retry queue. Idempotent enqueue.
-    if (!r.ok && r.refusal !== 'owner_state_changed') {
-      pushQueue.enqueue({
-        id: crmId,
-        kind: conn.kind,
-        action: actionKind,
-        toolName,
-        payload: args,
-        ...(meetingBase ? { meetingFile: meetingBase } : {})
-      })
-    }
-    return r
+    return runMcpPush({
+      conn,
+      connectionId,
+      toolName,
+      args,
+      meetingFile: meetingFile ? meetingFile.split(/[/\\]/).pop() || meetingFile : undefined,
+      ownerWebContentsId: e.sender.id,
+      recheck: confidentialHold,
+      getSettings
+    })
   })
 
   registerBrainConnectorIpc({
@@ -6620,9 +6543,9 @@ function registerIpc(): void {
     ipcMain,
     assertMainWindow,
     requireAuth,
-    modelReady: parakeetModelReady,
+    modelReady: commandSpeech.meetingSpeechReady,
     addonError: () => peekParakeetHostFault(),
-    ensureModel: ensureParakeetModel,
+    ensureModel: commandSpeech.ensureMeetingSpeech,
     publishProgress: (progress) => win?.webContents.send(IPC.parakeetProgress, progress)
   })
   registerAsrFeedIpc({
@@ -6630,7 +6553,7 @@ function registerIpc(): void {
     assertMainWindow,
     requireAuth,
     takeHotPath,
-    parakeetTranscribe,
+    parakeetTranscribe: commandSpeech.transcribeMeetingSpeech,
     appleSpeechTranscribe,
     appleSpeechLocale,
     getSettings,
@@ -7352,7 +7275,7 @@ function registerIpc(): void {
               ? ''
               : 'Métis Local handles live suggestions and summaries. This request type uses your cloud provider.'
             : def.kind === 'cli' && !s.cliConnected[provider]
-              ? `${def.label} is not connected. Open Settings → CLI Integration to set it up.`
+              ? `${def.label} is not connected. Open Settings → AI Models to set it up.`
               : viaOperator && !operatorTransport
                 ? 'Operator is not reachable. Check Operator URL in Settings.'
                 : def.kind !== 'cli' && !key && !viaOperator
@@ -7361,10 +7284,10 @@ function registerIpc(): void {
                     : `No API key for ${def.label}. Open Settings (gear) and add it.`
                   : def.kind !== 'cli' && !model
                     ? provider === 'dust'
-                      ? `No ${tier === 'think' ? 'thinking' : 'base'} Dust agent set. Open Settings → Connect Dust and pick your agents.`
+                      ? `No ${tier === 'think' ? 'thinking' : 'base'} Dust agent set. Open Settings → AI Models and pick your agents.`
                       : `No model set for ${def.label}. Pick a model in Settings.`
                     : !viaOperator && def.kind !== 'cli' && requiresUserBaseUrl(provider) && !baseURL
-                      ? `No endpoint URL set for ${def.label}. Open Settings → Advanced and add it.`
+                      ? `No endpoint URL set for ${def.label}. Open Settings → AI Models and add it.`
                       : provider === 'dust' && !s.dustWorkspaceId
                         ? 'Add your Dust workspace ID in Settings → AI → Dust setup.'
                         : ''
@@ -7634,7 +7557,7 @@ function registerIpc(): void {
                     // AI for a key that does not exist is an actively wrong remedy. Name the real fix: sign
                     // the CLI back in and reconnect it (retireCli has already retired the stale flag).
                     def.kind === 'cli' && isAuthFailure(message)
-                    ? `${def.label} is no longer signed in. Sign in to the CLI again, then reconnect it in Settings → CLI Integration.`
+                    ? `${def.label} is no longer signed in. Sign in to the CLI again, then reconnect it in Settings → AI Models.`
                     : // MQA-005: a credential rejection used to fall through as the provider's raw string —
                       // users saw literally "403 status code (no body)", which names neither the problem nor
                       // the fix. Say which provider failed and where to go, matching the no-key path's copy.
@@ -8547,7 +8470,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         }
       })
       bootWork.run('maybeAutoInstallWhisperTier', () =>
-        triggerDefaultPostInstallModels(getSettings, getAllowedProviders)
+        triggerDefaultPostInstallModels(getSettings, getAllowedProviders, captureActiveForDownloads)
       )
       // Keep Métis out of the macOS Dock and Cmd+Tab switcher in both packaged and dev runs.
       if (process.platform === 'darwin') {

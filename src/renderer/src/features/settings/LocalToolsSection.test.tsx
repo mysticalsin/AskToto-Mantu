@@ -4,7 +4,6 @@ import { mountComponent, textOf, type El, type Mounted } from '../../test-helper
 import { Section } from '../../ui/Section'
 import { Toggle } from '../../ui/Toggle'
 import { LocalToolsSection } from './LocalToolsSection'
-import { LocalToolsWebhooksCard } from './LocalToolsWebhooksCard'
 
 vi.mock('react', async (original) =>
   (await import('../../test-helpers/hook-runtime')).installHookRuntime(await original<typeof import('react')>())
@@ -132,7 +131,7 @@ afterEach(() => {
 })
 
 describe('LocalToolsSection', () => {
-  it('renders all 3 cards and installs an MCP client with 1 click', async () => {
+  it('renders both cards and installs an MCP client with 1 click', async () => {
     const api = createApi()
     const card = track(mountComponent(LocalToolsSection, { api }))
     await card.settle()
@@ -142,8 +141,6 @@ describe('LocalToolsSection', () => {
       'mcp card'
     )
     expect(mcpSection.props.chip).toBe('127.0.0.1:19224')
-    const webhooksCard = card.one((e) => e.type === LocalToolsWebhooksCard, 'webhooks card')
-    expect((webhooksCard.props.webhooks as MeetingWebhookConfig[])[0].name).toBe('CRM Sync')
     const phoneSection = card.one(
       (e) => e.type === Section && e.props.title === 'Phone Companion (Wi-Fi QR)',
       'phone card'
@@ -156,17 +153,10 @@ describe('LocalToolsSection', () => {
     expect(card.text()).toContain('Installed')
   })
 
-  it('tests a webhook and toggles Phone Companion to reveal QR SVG and 6-digit PIN', async () => {
+  it('toggles Phone Companion to reveal QR SVG and 6-digit PIN', async () => {
     const api = createApi()
     const card = track(mountComponent(LocalToolsSection, { api }))
     await card.settle()
-
-    const webhooksCard = card.one((e) => e.type === LocalToolsWebhooksCard, 'webhooks card')
-    ;(webhooksCard.props.onTestWebhook as (id: string) => void)('wh_1')
-    await card.settle()
-    expect(api.webhooksTest).toHaveBeenCalledWith('wh_1')
-    const updatedWebhooksCard = card.one((e) => e.type === LocalToolsWebhooksCard, 'webhooks card after test')
-    expect((updatedWebhooksCard.props.testNote as Record<string, string>).wh_1).toBe('OK (200, 35ms)')
 
     const phoneToggle = card.one((e) => e.type === Toggle && e.props.label === 'Enable Phone Companion', 'phone toggle')
     ;(phoneToggle.props.onChange as (v: boolean) => void)(true)
@@ -181,5 +171,13 @@ describe('LocalToolsSection', () => {
     buttonByText(card, 'Rotate PIN').props.onClick()
     await card.settle()
     expect(card.text()).toContain('991122')
+  })
+
+  it('offers no webhook or voice route: nothing in the app ever fires one', async () => {
+    const card = track(mountComponent(LocalToolsSection, { api: createApi() }))
+    await card.settle()
+    expect(() =>
+      card.one((e) => typeof e.type === 'function' && e.type.name === 'LocalToolsWebhooksCard', 'webhooks card')
+    ).toThrow()
   })
 })

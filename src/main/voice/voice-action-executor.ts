@@ -126,7 +126,13 @@ export interface VoiceActionExecutorDeps {
 }
 
 export interface VoiceActionExecutor {
-  handle(request: DesktopActionRequest, claim: VoiceTurnClaim, source: VoiceTurnSource): Promise<VoiceActionResult>
+  /** `mustConfirm`: the words may have been taken back, so only the card can start it (no immediate run, no grant). */
+  handle(
+    request: DesktopActionRequest,
+    claim: VoiceTurnClaim,
+    source: VoiceTurnSource,
+    mustConfirm?: boolean
+  ): Promise<VoiceActionResult>
 }
 
 const FAILURE_DETAILS: Readonly<Record<string, VoiceFailureReason>> = {
@@ -263,11 +269,12 @@ export function createVoiceActionExecutor(deps: VoiceActionExecutorDeps): VoiceA
   }
 
   return {
-    async handle(rawRequest, claim, source) {
+    async handle(rawRequest, claim, source, mustConfirm) {
       const request = validateDesktopRequest(rawRequest)
       if (!request) return { status: 'refused', reason: 'invalid_request' }
       const actionClass = classifyDesktopRequest(request, platform)
-      const decision = decideVoiceAction(actionClass, source)
+      const policy = decideVoiceAction(actionClass, source)
+      const decision = mustConfirm && policy === 'run' ? 'confirm' : policy
       let result: VoiceActionResult
       let grantedRun = false
       if (decision === 'refuse' || actionClass === null) {
@@ -275,7 +282,8 @@ export function createVoiceActionExecutor(deps: VoiceActionExecutorDeps): VoiceA
       } else if (decision === 'confirm') {
         let granted: GrantedRunDecision | null = null
         // The gate is read first so a recording meeting or an ended turn never probes purchase or permission.
-        if (deps.grants && deps.owner() && !gateRefusal(claim)) granted = await grantDecision(request, source)
+        if (!mustConfirm && deps.grants && deps.owner() && !gateRefusal(claim))
+          granted = await grantDecision(request, source)
         if (granted?.outcome === 'run') {
           grantedRun = true
           result = await runImmediate(request, claim, actionClass, granted.grant.grantId)

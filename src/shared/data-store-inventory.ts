@@ -18,6 +18,8 @@
  * Pure and Electron free.
  */
 
+import { SETTINGS_STORES } from './data-store-settings-rows'
+
 export type DataStoreId =
   | 'meetings'
   | 'meeting-drafts'
@@ -65,6 +67,7 @@ export type DataStoreId =
   | 'erasure-receipts'
   | 'identity'
   | 'settings'
+  | 'settings-damaged'
   | 'memory-server'
   | 'operator-records'
   | 'cloud-sync-copies'
@@ -558,7 +561,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
   }),
   row({
     id: 'mcp-push-queue',
-    label: 'Queued tool pushes',
+    label: 'Tool push queue from older versions',
     dataClass: 'outbox',
     location: 'user-data',
     encryptedAtRest: 'never',
@@ -566,7 +569,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     phase: 1,
     recreatedBy: ['tool push'],
     names: ['mcp-push-queue.json'],
-    owner: 'mcp/pushQueue.ts',
+    owner: 'lifecycle/mcp-push-queue-runtime.ts',
     paths: ['mcp-push-queue.json']
   }),
   row({
@@ -727,18 +730,7 @@ export const DATA_STORES: readonly DataStoreEntry[] = [
     names: ['identity'],
     owner: 'memory-partition/partition-ledger.ts'
   }),
-  row({
-    id: 'settings',
-    label: 'Settings',
-    dataClass: 'receipt',
-    location: 'user-data',
-    encryptedAtRest: 'always',
-    scope: 'device',
-    erase: 'retain',
-    reason: 'reset-is-profile-recovery',
-    names: ['settings.json'],
-    owner: 'store.ts'
-  }),
+  ...SETTINGS_STORES,
   row({
     id: 'memory-server',
     onMeetingDelete: 'external',

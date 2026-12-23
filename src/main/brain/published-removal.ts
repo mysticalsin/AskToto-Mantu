@@ -1,0 +1,63 @@
+/**
+ * Finishing what a removal started: the published copies after publishing was turned off, half-done retractions, and
+ * meeting text left on the agenda. A marker on this device records an unfinished turn-off. It is used instead of
+ * "publishing is off and pages exist", which would also delete the pages another device publishes into a synced folder.
+ */
+import { app } from 'electron'
+import { access, mkdir, rm, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import type { Settings } from '@shared/ipc'
+import { purgeGraphArtifacts } from '../graphify'
+import { auditLog, mainLog } from '../logger'
+import { brainDir } from './brain-root'
+import { purgeOkfMirror } from './okf-mirror'
+import { scrubAgenda } from './retract-copies'
+import { resumePendingRetractions } from './retract-meeting'
+import { readIndexAsync } from './store'
+import { publishingConfirmed, removeWiki } from './wiki-files'
+
+const marker = (): string => join(app.getPath('userData'), 'publish-removal-pending')
+
+/** Removes what publishing wrote: both page copies and the graph built from them. `ok` when nothing of ours is left. */
+export async function removePublishedFiles(s: Settings): Promise<{ ok: boolean }> {
+  try {
+    await mkdir(dirname(marker()), { recursive: true })
+    await writeFile(marker(), '')
+  } catch (error) {
+    mainLog.warn(`[publish] removal could not be recorded for a retry: ${String(error)}`)
+  }
+  if (purgeGraphArtifacts()) auditLog('graph.purged', { reason: 'publishing-off' })
+  // Turning publishing on again ends the removal: what is there then is being published.
+  const wiki = await removeWiki(s, { stop: publishingConfirmed })
+  let left = 1
+  try {
+    left = (await purgeOkfMirror(brainDir(s))).unverifiable
+  } catch (error) {
+    mainLog.warn(`[publish] second brain pages could not be removed: ${String(error)}`)
+  }
+  const ok = wiki.ok && left === 0
+  if (ok) await rm(marker(), { force: true })
+  return { ok }
+}
+
+/** At start: finishes whatever a crash, a locked file or an earlier version left behind. */
+export async function resumeRemovals(
+  s: Settings,
+  excise: (s: Settings, file: string) => Promise<unknown>
+): Promise<void> {
+  await resumePendingRetractions(s, excise).catch(() => 0)
+  try {
+    const unfinished = await access(marker()).then(
+      () => true,
+      () => false
+    )
+    if (unfinished) {
+      if (s.publishBrainPages) await rm(marker(), { force: true })
+      else await removePublishedFiles(s)
+    }
+    // Text of meetings deleted by an earlier version. Not while a rebuild still has to store the meetings again.
+    if (!(await readIndexAsync(s)).replayPending) await scrubAgenda(s, '')
+  } catch (error) {
+    mainLog.warn(`[brain] an earlier removal could not be finished: ${String(error)}`)
+  }
+}
