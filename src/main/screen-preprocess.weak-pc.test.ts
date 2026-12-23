@@ -12,7 +12,7 @@ vi.mock('node:os', async (importOriginal) => {
 
 import { createScreenPreprocess, type ScreenPreprocessDeps } from './screen-preprocess'
 
-function harness() {
+function harness(over: Partial<ScreenPreprocessDeps> = {}) {
   const state = { image: 'IMG_A', text: 'Roadmap for the Northwind review', window: 'w1' }
   let shots = 0
   let change: (info: { windowId: string; pid: number; title: string }) => void = () => {}
@@ -32,7 +32,8 @@ function harness() {
     startWatcher: (onChange) => {
       change = onChange
       return { stop: () => {}, current: front, healthy: () => true }
-    }
+    },
+    ...over
   } as unknown as ScreenPreprocessDeps)
   return {
     sp,
@@ -89,6 +90,28 @@ describe('background screen reading on a weak PC', () => {
     await vi.advanceTimersByTimeAsync(21_000)
     expect(h.shots()).toBe(shots)
     expect(h.sp.currentFreshContext()).toBeNull()
+    h.sp.stop()
+  })
+
+  it('does not answer from text older than the base wait after the first unchanged look', async () => {
+    const h = harness()
+    h.sp.refresh()
+    await vi.advanceTimersByTimeAsync(0)
+    while (h.shots() < 2) await vi.advanceTimersByTimeAsync(1_000)
+    await vi.advanceTimersByTimeAsync(21_000)
+    expect(h.shots()).toBe(2)
+    expect(h.sp.currentFreshContext()).toBeNull()
+    h.sp.stop()
+  })
+
+  it('still looks now and then on a PC that never stops being busy', async () => {
+    const h = harness({ cpuSample: () => 90 })
+    h.sp.refresh()
+    await vi.advanceTimersByTimeAsync(50_000)
+    expect(h.shots()).toBe(0)
+    await vi.advanceTimersByTimeAsync(250_000)
+    expect(h.shots()).toBeGreaterThanOrEqual(2)
+    expect(h.shots()).toBeLessThanOrEqual(5)
     h.sp.stop()
   })
 })

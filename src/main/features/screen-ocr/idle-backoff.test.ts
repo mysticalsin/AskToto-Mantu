@@ -9,9 +9,10 @@ describe('idleWaitMs', () => {
 })
 
 describe('backoffHoldMs', () => {
-  it('keeps the hold for one unchanged look, then never serves text older than the base wait', () => {
-    expect(backoffHoldMs(12_000, 20_000, 1, 12_000)).toBe(12_000)
-    expect(backoffHoldMs(24_000, 20_000, 2, 12_000)).toBe(8_000)
-    expect(backoffHoldMs(30_000, 10_000, 3, 12_000)).toBe(0)
+  it('never serves text older than the base wait, from the first unchanged look', () => {
+    expect(backoffHoldMs(12_000, 20_000, 12_000)).toBe(8_000)
+    expect(backoffHoldMs(24_000, 20_000, 12_000)).toBe(8_000)
+    expect(backoffHoldMs(30_000, 10_000, 12_000)).toBe(0)
+    expect(backoffHoldMs(30_000, Infinity, 12_000)).toBe(30_000)
   })
 })
