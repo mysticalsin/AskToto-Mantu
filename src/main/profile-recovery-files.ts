@@ -26,6 +26,7 @@ export function isProfileRecoveryFileName(name: string): boolean {
   return (
     PROFILE_RECOVERY_FIXED_FILES.has(name) ||
     /^key-.+\.bin(?:\.tmp)?$/.test(name) ||
+    name.startsWith('settings.json.damaged-') ||
     ARCHIVED_CREDENTIAL_FILES.some((pattern) => pattern.test(name) || pattern.test(base))
   )
 }
