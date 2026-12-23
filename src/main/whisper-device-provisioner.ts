@@ -5,16 +5,7 @@
  * and SHA-256 digest before atomic rename. Disk headroom is checked before any network transfer.
  */
 import { createHash } from 'node:crypto'
-import {
-  createReadStream,
-  createWriteStream,
-  existsSync,
-  mkdirSync,
-  rmSync,
-  statSync,
-  statfsSync,
-  writeFileSync
-} from 'node:fs'
+import { createWriteStream, existsSync, mkdirSync, rmSync, statSync, statfsSync, writeFileSync } from 'node:fs'
 import { rename, rm, stat } from 'node:fs/promises'
 
 async function renameWithRetry(from: string, to: string, maxAttempts = 4): Promise<void> {
@@ -73,7 +64,7 @@ import {
   type WhisperTierFile
 } from '@shared/whisper-device-tier'
 import { availableMemoryGB, refreshVmStatReading } from './llm/available-memory'
-import { continuesPart, openResumablePart } from './resumable-part'
+import { continuesPart, openResumablePart, sha256Of } from './resumable-part'
 import { packagedParakeetRuntimeAvailable } from './features/components/speech-pack/package-runtime-state'
 import { hostAllowed } from './net/egress-policy'
 import { chosenTierFirst, readChosenTier } from './speech-chosen-tier'
@@ -164,16 +155,6 @@ export function readFreeDiskBytes(targetDir: string): number | null {
   } catch {
     return null
   }
-}
-
-function sha256Of(path: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = createHash('sha256')
-    const stream = createReadStream(path)
-    stream.on('data', (chunk: string | Buffer) => hash.update(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)))
-    stream.on('end', () => resolve(hash.digest('hex')))
-    stream.on('error', reject)
-  })
 }
 
 function abortedError(signal: AbortSignal): Error {

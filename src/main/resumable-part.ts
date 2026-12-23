@@ -25,6 +25,16 @@ export async function openResumablePart(path: string, total: number): Promise<Re
   return { have, hash, headers: { Range: `bytes=${have}-` } }
 }
 
+export function sha256Of(path: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256')
+    const stream = createReadStream(path)
+    stream.on('data', (chunk: string | Buffer) => hash.update(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)))
+    stream.on('end', () => resolve(hash.digest('hex')))
+    stream.on('error', reject)
+  })
+}
+
 /** True when the reply continues the file; a 200 reply sends the whole file again. */
 export function continuesPart(response: Response, part: ResumablePart): boolean {
   if (response.status !== 206) return false

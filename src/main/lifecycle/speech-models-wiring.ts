@@ -21,13 +21,7 @@ import { parakeetModelReady, parakeetRelease } from '../parakeet'
 import { speechBackupStatus } from '../speech-backup-status'
 import { meetingPace } from '../speech-behind'
 import { createSpeechModelLibrary, type SpeechModelLibrary } from '../speech-model-library'
-import {
-  getEgressAllowlist,
-  getLockedKeys,
-  getSettings,
-  setSettings,
-  validatedManaged
-} from '../store'
+import { getEgressAllowlist, getLockedKeys, getSettings, setSettings, validatedManaged } from '../store'
 import { SPEECH_DOWNLOADS_BLOCKED, speechDownloadsBlocked } from '../speech-downloads-blocked'
 import {
   getWhisperDeviceTierState,
