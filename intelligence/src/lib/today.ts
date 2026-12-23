@@ -7,6 +7,13 @@ import { slug } from './slug.ts'
 
 export const QUIET_DAYS = 45
 export const NEW_DAYS = 7
+/** A promise open longer than this, with no calendar date said, is no longer a first-line item. */
+export const OLD_DAYS = 60
+/** An account met within this many days is one a person is working on now. */
+export const RECENT_DAYS = 30
+const DUE_SOON_DAYS = 7
+const FIRST_ROWS = 5
+const PER_KIND = 2
 const NO_NAME = 'their side, no name said'
 
 export interface PromiseRow {
@@ -20,10 +27,15 @@ export interface PromiseRow {
   said: string
   meeting: string
   date: string
+  /** The calendar date said for it, '' when the words held none. */
+  due: string
+  /** Open for long with no date: summed up in one line, not listed first. */
+  old: boolean
+  key: string
 }
 
-export type TodoKind = 'yours' | 'broken' | 'objection' | 'quiet'
-const RANK: Record<TodoKind, number> = { yours: 0, broken: 1, objection: 2, quiet: 3 }
+export type TodoKind = 'due' | 'yours' | 'broken' | 'objection' | 'quiet'
+const RANK: Record<TodoKind, number> = { due: 0, yours: 1, broken: 2, objection: 3, quiet: 4 }
 
 export interface TodoRow {
   kind: TodoKind
@@ -34,18 +46,33 @@ export interface TodoRow {
   said: string
   meeting: string
   date: string
+  due: string
+  /** The promise this row is about, so the other panel does not repeat it. */
+  key: string
 }
 
 const isYours = (by: string): boolean => /^(you|me)$/i.test(by.trim())
 const nameOf = (by: string): string => (!by.trim() || /^them$/i.test(by.trim()) ? NO_NAME : by.trim())
+/** The subject of "... promised:", with no name made up for the other side. */
+const promiser = (by: string): string => (isYours(by) ? 'You' : nameOf(by) === NO_NAME ? 'They' : by.trim())
 const oldestFirst = (a: { date: string }, b: { date: string }): number => (a.date || '9').localeCompare(b.date || '9')
+const newestFirst = (a: { date: string }, b: { date: string }): number => (b.date || '').localeCompare(a.date || '')
+const keyOf = (c: Commitment): string => `${c.text}||${c.by}||${c.meeting}||${c.date}`
+const addDays = (day: string, n: number): string => new Date(Date.parse(`${day}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10)
+
+/** Only a full calendar date counts as said: "by Friday" is quoted, never turned into one. */
+function statedDue(c: Commitment): string {
+  const said = c.due_hint.trim()
+  return /^\d{4}-\d{2}-\d{2}$/.test(said) && Number.isFinite(Date.parse(said)) ? said : ''
+}
+const isOld = (c: Commitment, today: string): boolean => c.status === 'open' && !statedDue(c) && (daysSince(c.date, today) ?? 0) > OLD_DAYS
 
 /** Every sourced promise once: the same one is written on its deal and on the person who made it. */
 function ledger(data: DashboardData): Array<{ c: Commitment; owner: string }> {
   const seen = new Set<string>()
   const out: Array<{ c: Commitment; owner: string }> = []
   const add = (c: Commitment, owner: string): void => {
-    const key = `${c.text}||${c.by}||${c.meeting}||${c.date}`
+    const key = keyOf(c)
     if (!c.meeting || seen.has(key)) return
     seen.add(key)
     out.push({ c, owner })
@@ -61,10 +88,23 @@ export function openPromises(data: DashboardData, today: string): { yours: Promi
   for (const { c, owner } of ledger(data)) {
     if (c.status !== 'open') continue
     const mine = isYours(c.by)
-    const row = { text: c.text, who: mine ? '' : nameOf(c.by), owner, days: daysSince(c.date, today), said: c.due_hint, meeting: c.meeting, date: c.date }
+    const row = {
+      text: c.text,
+      who: mine ? '' : nameOf(c.by),
+      owner,
+      days: daysSince(c.date, today),
+      said: c.due_hint,
+      meeting: c.meeting,
+      date: c.date,
+      due: statedDue(c),
+      old: isOld(c, today),
+      key: keyOf(c)
+    }
     ;(mine ? yours : theirs).push(row)
   }
-  return { yours: yours.sort(oldestFirst), theirs: theirs.sort(oldestFirst) }
+  // A stated date first, the earliest; then the newest said.
+  const order = (a: PromiseRow, b: PromiseRow): number => (a.due || '9').localeCompare(b.due || '9') || newestFirst(a, b)
+  return { yours: yours.sort(order), theirs: theirs.sort(order) }
 }
 
 export function lastMet(deal: Pick<Deal, 'meetingDays' | 'meetings'>): string {
@@ -72,42 +112,88 @@ export function lastMet(deal: Pick<Deal, 'meetingDays' | 'meetings'>): string {
   return days.sort().pop() ?? ''
 }
 
-function dealRow(data: DashboardData, deal: Deal, today: string): TodoRow | null {
-  const sourced = (deal.commitments ?? []).filter((c) => c.meeting).sort(oldestFirst)
-  const base = { bid: deal.bid_id, account: deal.account || deal.display_name }
-  const fromPromise = (kind: TodoKind, c: Commitment, text: string): TodoRow => ({
+interface Ranked extends TodoRow {
+  /** 0 has a date, 1 is something on an account met lately, 2 is the rest. */
+  tier: number
+}
+
+function dealRow(data: DashboardData, deal: Deal, today: string, metLately: boolean): Ranked | null {
+  const sourced = (deal.commitments ?? []).filter((c) => c.meeting).sort(newestFirst)
+  const base = { bid: deal.bid_id, account: deal.account || deal.display_name, due: '', key: '' }
+  const fromPromise = (kind: TodoKind, tier: number, c: Commitment, text: string): Ranked => ({
     ...base,
     kind,
+    tier,
     text,
     days: daysSince(c.date, today),
     said: c.due_hint,
+    due: statedDue(c),
+    key: keyOf(c),
     meeting: c.meeting,
     date: c.date
   })
-  const mine = sourced.find((c) => c.status === 'open' && isYours(c.by))
-  if (mine) return fromPromise('yours', mine, `You promised: ${mine.text}`)
-  const broken = sourced.find((c) => c.status === 'broken')
-  if (broken) return fromPromise('broken', broken, `Not kept: ${broken.text}`)
-  const latest = chronological((data.calls ?? []).filter((c) => c.dealBid === deal.bid_id && c.category === 'sales' && isAnalysed(c))).pop()
-  const objection = latest?.objections.find((o) => o.resolved === 'open')
-  if (latest && objection) {
-    return { ...base, kind: 'objection', text: `Open objection: ${objection.objection}`, days: null, said: '', meeting: latest.file, date: latest.date }
+  const open = sourced.filter((c) => c.status === 'open')
+  const due = open
+    .filter((c) => statedDue(c) && statedDue(c) <= addDays(today, DUE_SOON_DAYS))
+    .sort((a, b) => statedDue(a).localeCompare(statedDue(b)))[0]
+  if (due) return fromPromise('due', 0, due, `${promiser(due.by)} promised: ${due.text}`)
+
+  const state = (): Ranked | null => {
+    const tier = metLately ? 1 : 2
+    const broken = sourced.find((c) => c.status === 'broken')
+    if (broken) return fromPromise('broken', tier, broken, `Not kept: ${broken.text}`)
+    const latest = chronological((data.calls ?? []).filter((c) => c.dealBid === deal.bid_id && c.category === 'sales' && isAnalysed(c))).pop()
+    const objection = latest?.objections.find((o) => o.resolved === 'open')
+    if (latest && objection) {
+      return { ...base, kind: 'objection', tier, text: `Open objection: ${objection.objection}`, days: null, said: '', meeting: latest.file, date: latest.date }
+    }
+    const owed = open.find((c) => !isOld(c, today))
+    const quiet = daysSince(lastMet(deal), today)
+    if (owed && quiet !== null && quiet > QUIET_DAYS) {
+      return { ...fromPromise('quiet', tier, owed, `${promiser(owed.by)} promised: ${owed.text}`), days: quiet }
+    }
+    return null
   }
-  const open = sourced.find((c) => c.status === 'open')
-  const quiet = daysSince(lastMet(deal), today)
-  if (open && quiet !== null && quiet > QUIET_DAYS) {
-    return { ...fromPromise('quiet', open, `${nameOf(open.by)} promised: ${open.text}`), days: quiet }
-  }
-  return null
+  const stated = state()
+  if (stated?.tier === 1) return stated
+  const mine = open.find((c) => isYours(c.by) && !isOld(c, today))
+  return mine ? fromPromise('yours', 2, mine, `You promised: ${mine.text}`) : stated
 }
 
-/** One row per open deal, in a fixed order, the oldest first within each kind. */
-export function todoRows(data: DashboardData, today: string): TodoRow[] {
-  return data.deals
+/**
+ * One row per open deal, ordered by what can be acted on now: a stated date, then what stands on accounts met in
+ * the last thirty days, then the rest. The first lines hold at most two of a kind.
+ */
+export function todoRows(data: DashboardData, today: string): { first: TodoRow[]; rest: TodoRow[] } {
+  const lately = addDays(today, -RECENT_DAYS)
+  const metLately = new Set<string>()
+  const met = (name: string, day: string): void => {
+    if (day.slice(0, 10) >= lately) metLately.add(slug(name))
+  }
+  for (const a of data.accounts) for (const m of a.meetings ?? []) met(a.name, m.date)
+  for (const d of data.deals) met(d.account || d.display_name, lastMet(d))
+
+  const rows = data.deals
     .filter((d) => d.outcome === 'open')
-    .map((d) => dealRow(data, d, today))
-    .filter((r): r is TodoRow => r !== null)
-    .sort((a, b) => RANK[a.kind] - RANK[b.kind] || oldestFirst(a, b))
+    .map((d) => dealRow(data, d, today, metLately.has(slug(d.account || d.display_name))))
+    .filter((r): r is Ranked => r !== null)
+    .sort((a, b) => a.tier - b.tier || RANK[a.kind] - RANK[b.kind] || (a.kind === 'due' ? a.due.localeCompare(b.due) : newestFirst(a, b)))
+  const first: TodoRow[] = []
+  const rest: TodoRow[] = []
+  const used: Partial<Record<TodoKind, number>> = {}
+  for (const r of rows) {
+    const n = used[r.kind] ?? 0
+    if (first.length < FIRST_ROWS && n < PER_KIND) {
+      used[r.kind] = n + 1
+      first.push(r)
+    } else rest.push(r)
+  }
+  return { first, rest }
+}
+
+/** Promises open longer than sixty days with no date said, the oldest first. */
+export function olderPromises({ yours, theirs }: { yours: PromiseRow[]; theirs: PromiseRow[] }): PromiseRow[] {
+  return [...yours, ...theirs].filter((p) => p.old).sort(oldestFirst)
 }
 
 export interface NewMeeting {

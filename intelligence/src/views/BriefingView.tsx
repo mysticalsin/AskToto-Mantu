@@ -8,10 +8,9 @@ import { Source } from '../components/Source'
 import { unreadCounts, UnreadMeetings } from '../components/UnreadMeetings'
 import { briefInput } from '../lib/briefTarget'
 import { shortDate } from '../lib/dates'
-import { newMeetings, openPromises, todoRows, type PromiseRow, type Target, type TodoRow } from '../lib/today'
+import { newMeetings, olderPromises, openPromises, todoRows, type PromiseRow, type Target, type TodoRow } from '../lib/today'
 import { localDay } from '../../../src/shared/brain-decision-labels'
 
-const TODO_SHOWN = 5
 const PROMISES_SHOWN = 4
 const panel = 'rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-3'
 const heading = 'text-sm font-semibold uppercase tracking-wide text-white/80'
@@ -20,8 +19,9 @@ const more = 'mt-2 text-xs font-semibold text-mantu-light hover:underline'
 
 const count = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
 
-function facts(owner: string, label: 'open' | 'quiet', days: number | null, said: string): string {
-  return [owner, days !== null && `${label} ${count(days, 'day')}`, said && `said "${said}"`].filter(Boolean).join(' · ')
+function facts(owner: string, label: 'open' | 'quiet', days: number | null, said: string, due: string, today: string): string {
+  const when = due ? `${due < today ? 'was due' : 'due'} ${shortDate(due, today)}` : said && `said "${said}"`
+  return [owner, days !== null && `${label} ${count(days, 'day')}`, when].filter(Boolean).join(' · ')
 }
 
 function Todo({ item }: { item: TodoRow }) {
@@ -29,7 +29,7 @@ function Todo({ item }: { item: TodoRow }) {
     <li>
       <Link to={`/deals?bid=${item.bid}`} className={`${row} hover:border-mantu-light`}>
         <span className="block text-sm font-medium text-white/95 [overflow-wrap:anywhere]">{item.text}</span>
-        <span className="block text-xs text-white/80">{facts(item.account, item.kind === 'quiet' ? 'quiet' : 'open', item.days, item.said)}</span>
+        <span className="block text-xs text-white/80">{facts(item.account, item.kind === 'quiet' ? 'quiet' : 'open', item.days, item.said, item.due, localDay())}</span>
         <Source file={item.meeting} date={item.date} />
       </Link>
     </li>
@@ -40,40 +40,59 @@ function PromiseLine({ item }: { item: PromiseRow }) {
   return (
     <li className={row}>
       <span className="block text-sm text-white/95 [overflow-wrap:anywhere]">{item.text}</span>
-      <span className="block text-xs text-white/80">{facts(item.who || item.owner, 'open', item.days, item.said)}</span>
+      <span className="block text-xs text-white/80">{facts([item.who, item.owner].filter(Boolean).join(' · '), 'open', item.days, item.said, item.due, localDay())}</span>
       <Source file={item.meeting} date={item.date} />
     </li>
   )
 }
 
-function TodoList({ items }: { items: TodoRow[] }) {
+function TodoList({ first, rest, older }: { first: TodoRow[]; rest: TodoRow[]; older: PromiseRow[] }) {
   const [all, setAll] = useState(false)
+  const [showOlder, setShowOlder] = useState(false)
+  const total = first.length + rest.length
   return (
     <section className={panel} aria-label="To deal with">
-      <h2 className={heading}>To deal with ({items.length})</h2>
-      {items.length === 0 ? (
-        <p className="mt-2 text-sm text-white/80">Nothing from your meetings needs action.</p>
+      <h2 className={heading}>To deal with ({total})</h2>
+      {total === 0 ? (
+        <p className="mt-2 text-sm text-white/80">Nothing recent from your meetings needs action.</p>
       ) : (
         <ul className="mt-2 space-y-1.5">
-          {(all ? items : items.slice(0, TODO_SHOWN)).map((item) => (
+          {(all ? [...first, ...rest] : first).map((item) => (
             <Todo key={item.bid} item={item} />
           ))}
         </ul>
       )}
-      {items.length > TODO_SHOWN && (
+      {rest.length > 0 && (
         <button type="button" aria-expanded={all} onClick={() => setAll((v) => !v)} className={`${more} mr-3`}>
-          {all ? 'Show fewer' : `All (${items.length})`}
+          {all ? 'Show fewer' : `All (${total})`}
         </button>
       )}
-      <p className="mt-2 text-xs text-white/60">Your open promises first, then broken ones, open objections, quiet deals.</p>
+      {older.length > 0 && (
+        <>
+          <button type="button" aria-expanded={showOlder} onClick={() => setShowOlder((v) => !v)} className={`${more} block`}>
+            {count(older.length, 'older promise')}, oldest {count(older[0].days ?? 0, 'day')}
+          </button>
+          {showOlder && (
+            <ul className="mt-2 space-y-1.5">
+              {older.map((item) => (
+                <PromiseLine key={item.key} item={item} />
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+      <p className="mt-2 text-xs text-white/60">Dated promises first, then what stands on accounts met in the last 30 days, then the rest.</p>
     </section>
   )
 }
 
-function Promises({ yours, theirs }: { yours: PromiseRow[]; theirs: PromiseRow[] }) {
+function Promises({ yours, theirs, listed }: { yours: PromiseRow[]; theirs: PromiseRow[]; listed: ReadonlySet<string> }) {
   const [side, setSide] = useState<'yours' | 'theirs'>('yours')
   const [all, setAll] = useState(false)
   const items = side === 'yours' ? yours : theirs
+  // The first lines never repeat what the list beside them already says.
+  const fresh = items.filter((p) => !p.old && !listed.has(p.key))
+  const shown = all ? [...fresh, ...items.filter((p) => !fresh.includes(p))] : fresh.slice(0, PROMISES_SHOWN)
   const tab = (id: 'yours' | 'theirs', label: string): ReactNode => (
     <button
       type="button"
@@ -96,16 +115,18 @@ function Promises({ yours, theirs }: { yours: PromiseRow[]; theirs: PromiseRow[]
           {tab('theirs', `Theirs (${theirs.length})`)}
         </span>
       </div>
-      {items.length === 0 ? (
-        <p className="mt-2 text-sm text-white/80">{side === 'yours' ? 'No open promise from you.' : 'No open promise from them.'}</p>
+      {shown.length === 0 ? (
+        <p className="mt-2 text-sm text-white/80">
+          {items.length > 0 ? 'No other recent promise.' : side === 'yours' ? 'No open promise from you.' : 'No open promise from them.'}
+        </p>
       ) : (
         <ul className="mt-2 space-y-1.5">
-          {(all ? items : items.slice(0, PROMISES_SHOWN)).map((item) => (
-            <PromiseLine key={`${item.text}|${item.meeting}|${item.who}`} item={item} />
+          {shown.map((item) => (
+            <PromiseLine key={item.key} item={item} />
           ))}
         </ul>
       )}
-      {items.length > PROMISES_SHOWN && (
+      {items.length > Math.min(fresh.length, PROMISES_SHOWN) && (
         <button type="button" aria-expanded={all} onClick={() => setAll((v) => !v)} className={more}>
           {all ? 'Show fewer' : `All promises (${items.length})`}
         </button>
@@ -137,6 +158,8 @@ export const BriefingView = memo(function BriefingView({ data }: { data: Dashboa
   const todo = useMemo(() => todoRows(data, today), [data, today])
   const promised = useMemo(() => openPromises(data, today), [data, today])
   const fresh = useMemo(() => newMeetings(data, today), [data, today])
+  const older = useMemo(() => olderPromises(promised), [promised])
+  const listed = useMemo(() => new Set(todo.first.map((r) => r.key)), [todo])
 
   const picked = params.get('for')
   const target = useMemo(() => {
@@ -199,10 +222,10 @@ export const BriefingView = memo(function BriefingView({ data }: { data: Dashboa
       ) : (
         <div className="mt-2 grid grid-cols-1 items-start gap-3 lg:grid-cols-5">
           <div className="lg:col-span-3">
-            <TodoList items={todo} />
+            <TodoList first={todo.first} rest={todo.rest} older={older} />
           </div>
           <div className="lg:col-span-2">
-            <Promises yours={promised.yours} theirs={promised.theirs} />
+            <Promises yours={promised.yours} theirs={promised.theirs} listed={listed} />
           </div>
         </div>
       )}
@@ -217,7 +240,8 @@ export const BriefingView = memo(function BriefingView({ data }: { data: Dashboa
             <Link to={`/meetings?highlight=${m.slug}`} className="text-mantu-light hover:underline">
               {m.title}, {shortDate(m.date, today)}
             </Link>
-            : {count(m.promises, 'promise')}, {count(m.objections, 'objection')}
+            {(m.promises > 0 || m.objections > 0) &&
+              `: ${[m.promises > 0 && count(m.promises, 'promise'), m.objections > 0 && count(m.objections, 'objection')].filter(Boolean).join(', ')}`}
           </span>
         ))}
         {fresh.rows.length > 3 && (

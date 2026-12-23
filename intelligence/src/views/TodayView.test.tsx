@@ -18,7 +18,7 @@ const data = {
     {
       bid_id: 'contoso', display_name: 'Contoso cloud', account: 'Contoso', outcome: 'open', claims: [], meetingDays: ['2026-01-02'],
       meetings: [{ file: 'a.md', date: '2026-01-02', title: 'Contoso review' }],
-      commitments: [{ text: 'Send the proposal', by: 'you', status: 'open', due_hint: '', quote: '', date: '2026-01-02', meeting: 'a.md' }]
+      commitments: [{ text: 'Send the proposal', by: 'you', status: 'open', due_hint: '2026-01-05', quote: '', date: '2026-01-02', meeting: 'a.md' }]
     }
   ],
   accounts: [{ slug: 'contoso', name: 'Contoso', meetings: [{ file: 'a.md', date: '2026-01-02', title: 'Contoso review' }] }],
@@ -49,7 +49,7 @@ describe('the first screen', () => {
     expect(html).toContain('Contoso review, 2 Jan')
     expect(html).toContain('Yours (1)')
     expect(html).toContain('Theirs (0)')
-    expect(html).toContain('Your open promises first, then broken ones, open objections, quiet deals.')
+    expect(html).toContain('Dated promises first, then what stands on accounts met in the last 30 days, then the rest.')
   })
 
   it('has none of the old blocks', () => {
