@@ -1,0 +1,14 @@
+# Turning off "Métis is listening"
+
+The reminder comes up for three seconds at every start. People who record every day know it, so it carries its own way out.
+
+| Part | Behaviour |
+|---|---|
+| Button | "Don't show again". Not "Turn off": beside "Métis is listening" that reads as if it stopped the recording. |
+| Pointer on the reminder | It waits, so that the button can be reached. Three seconds after the pointer leaves, it goes. |
+| Afterwards | No reminder at the next start. The red dot, the timer and Stop in the bar stay. |
+| Way back | Settings, Privacy, "Show the listening reminder". |
+| After an objection | It comes up once more at the next start. |
+| Company | `requireConsentIndicator` locked in the policy: no button, the switch is fixed. |
+
+Turning the switch off used to mean "once a day". Now it means off.

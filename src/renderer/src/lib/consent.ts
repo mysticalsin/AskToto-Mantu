@@ -1,3 +1,5 @@
+import type { PublicSettings } from '@shared/ipc'
+
 export const REMINDER_TTL_MS = 24 * 60 * 60 * 1000
 export const AUTO_DISMISS_MS = 3000
 
@@ -44,7 +46,31 @@ export function consentReminderOpen(session: ConsentReminderSession, view: Conse
   if (session.dismissed) return false
   if (view.failed) return shouldShowConsentReminder(view.nowMs, view.lastReminderAt, false)
   if (!view.listening && !view.requested) return false
-  return shouldShowConsentReminder(view.nowMs, view.lastReminderAt, view.requireIndicator)
+  // Turned off stays off. The one exception is a cleared time: never shown yet, or somebody objected to a recording.
+  return view.requireIndicator || view.lastReminderAt === 0
+}
+
+/** The listening reminder's part of the settings. A switch the company locked offers no way to turn it off. */
+export function consentReminderSettings(
+  settings:
+    | Pick<PublicSettings, 'lastConsentReminderAt' | 'requireConsentIndicator' | 'managedKeys'>
+    | null
+    | undefined,
+  patch: (change: Partial<PublicSettings>) => unknown
+): {
+  lastConsentReminderAt: number
+  requireConsentIndicator: boolean
+  onAckConsentReminder: () => void
+  onTurnOffConsentReminder?: () => void
+} {
+  return {
+    lastConsentReminderAt: settings?.lastConsentReminderAt ?? 0,
+    requireConsentIndicator: settings?.requireConsentIndicator ?? false,
+    onAckConsentReminder: () => void patch({ lastConsentReminderAt: Date.now() }),
+    onTurnOffConsentReminder: settings?.managedKeys?.includes('requireConsentIndicator')
+      ? undefined
+      : () => void patch({ requireConsentIndicator: false })
+  }
 }
 
 export type ConsentFocusTarget = 'cancel' | 'dialog' | 'acknowledge' | 'decline'

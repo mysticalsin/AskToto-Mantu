@@ -10,6 +10,7 @@ import {
   REMINDER_TTL_MS,
   consentEnterAction,
   consentReminderOpen,
+  consentReminderSettings,
   consentStartsCapture,
   beginCaptureSession,
   beginPreCaptureWait,
@@ -53,6 +54,21 @@ describe('consent reminder session dismissal', () => {
     expect(action).toBe('cancel')
     expect(consentStartsCapture(nextConsentPhase('awaitingConsent', action))).toBe(false)
     expect(consentEnterAction('Enter', 'dialog')).not.toBe('acknowledge')
+  })
+
+  it('stays away once turned off, and comes back once after an objection cleared the time', () => {
+    const off = view({ requireIndicator: false, lastReminderAt: 1, nowMs: REMINDER_TTL_MS * 30 })
+    expect(consentReminderOpen(freshConsentReminderSession(), off)).toBe(false)
+    expect(consentReminderOpen(freshConsentReminderSession(), { ...off, lastReminderAt: 0 })).toBe(true)
+  })
+
+  it('offers no way to turn it off when the company locked the switch', () => {
+    const changes: unknown[] = []
+    const settings = { lastConsentReminderAt: 5, requireConsentIndicator: true, managedKeys: [] as string[] }
+    consentReminderSettings(settings, (change) => changes.push(change)).onTurnOffConsentReminder?.()
+    expect(changes).toEqual([{ requireConsentIndicator: false }])
+    const locked = { ...settings, managedKeys: ['requireConsentIndicator'] }
+    expect(consentReminderSettings(locked, () => undefined).onTurnOffConsentReminder).toBeUndefined()
   })
 
   it('stays dismissed for a later check in the same session', () => {

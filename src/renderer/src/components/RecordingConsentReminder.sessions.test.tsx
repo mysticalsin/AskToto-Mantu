@@ -429,6 +429,42 @@ describe('recording consent across two capture sessions', () => {
     expect(doc.activeElement?.getAttribute('aria-label')).toBe('Recording')
   })
 
+  it('is turned off by its own button, which is missing when the company keeps it on', async () => {
+    const doc = installDocument()
+    const host = doc.createElement('div')
+    doc.body.appendChild(host)
+    await renderRequired(doc, host)
+    expect(host.textContent).not.toContain('Don’t show again')
+    let turnedOff = 0
+    await act(async () => {
+      root?.render(
+        createElement(RecordingConsentReminder, {
+          listening: true,
+          requested: false,
+          requireIndicator: true,
+          lastReminderAt: 0,
+          ...handlers,
+          onTurnOff: () => {
+            turnedOff += 1
+          }
+        })
+      )
+    })
+    const find = (node: MiniNode): MiniNode | null => {
+      if (node.nodeName === 'BUTTON' && node.textContent === 'Don’t show again') return node
+      for (const child of node.childNodes) {
+        const hit = find(child)
+        if (hit) return hit
+      }
+      return null
+    }
+    await act(async () => {
+      find(host)?.click()
+    })
+    expect(turnedOff).toBe(1)
+    expect(host.textContent).not.toContain('Métis is listening')
+  })
+
   it('collapses the required indicator from Escape and keeps focus on the compact mark', async () => {
     const doc = installDocument()
     const host = doc.createElement('div')
