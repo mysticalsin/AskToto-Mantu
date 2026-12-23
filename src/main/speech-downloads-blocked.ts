@@ -11,7 +11,7 @@ export const SPEECH_DOWNLOADS_BLOCKED = 'Your organization turned off on-device 
 export const SPEECH_POLICY_UNVERIFIED =
   "Your organization's speech policy could not be checked, so nothing is downloaded. Check the connection and try again."
 
-/** The policy that may be acted on: a company policy that cannot be verified blocks. */
+/** The policy the unattended backup download may act on: it also stays off on managed settings without a policy service. */
 export function resolveTrustedSpeechPackPolicy(
   settings: ReturnType<typeof getSettings>,
   localSpeechPack: ReturnType<typeof getAdminLocalSpeechPackPolicy>
@@ -31,13 +31,14 @@ export function resolveTrustedSpeechPackPolicy(
 
 /**
  * Why no speech model may be downloaded now, or false. One rule for every model: the company's
- * `localSpeechPack: blocked`, and a policy that cannot be verified. Installed models stay usable.
+ * `localSpeechPack: blocked`, and a policy service that cannot be verified. Without such a service the company's own
+ * setting decides alone, or a managed PC would never get a speech model. Installed models stay usable.
  */
 export function speechDownloadsBlocked(): string | false {
   const settings = getSettings()
   const admin = getAdminLocalSpeechPackPolicy()
   if (resolveLocalSpeechPackPolicy(settings, admin) === 'blocked') return SPEECH_DOWNLOADS_BLOCKED
-  return resolveTrustedSpeechPackPolicy(settings, admin) === 'blocked' ? SPEECH_POLICY_UNVERIFIED : false
+  return getSpeechPolicyAuthorityStatus(settings).status === 'unverified' ? SPEECH_POLICY_UNVERIFIED : false
 }
 
 /** The same, after asking the company for its policy again when the last proof has lapsed. */
