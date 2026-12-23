@@ -1,11 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { AskStartSchema, DEFAULT_SETTINGS, IPC } from '@shared/ipc'
 import { createGeneralAnswerCacheStore } from './general-answer-cache-store'
-import {
-  recordGeneralAnswerToCache,
-  resolveGeneralCacheCandidate,
-  tryAnswerFromGeneralCache
-} from './answer-cache-ask'
+import { recordGeneralAnswerToCache, resolveGeneralCacheCandidate, tryAnswerFromGeneralCache } from './answer-cache-ask'
 
 const SCOPE = {
   partitionId: '0123456789abcdef01234567',
@@ -32,7 +28,11 @@ describe('answer-cache-ask end-to-end turn flow', () => {
   it('serves a repeated general question in 0 LLM tokens through meta/delta/done and records zero-content Operator telemetry', async () => {
     const cache = makeCache()
     const settings = { ...DEFAULT_SETTINGS, provider: 'anthropic' as const, generalAnswerCache: true }
-    const req1 = AskStartSchema.parse({ id: 'a1', mode: 'answer', prompt: 'What is the difference between TCP and UDP?' })
+    const req1 = AskStartSchema.parse({
+      id: 'a1',
+      mode: 'answer',
+      prompt: 'What is the difference between TCP and UDP?'
+    })
     const flags = { listeningActive: false, hasBrainContext: false, hasResearchContext: false, hasScreenContext: false }
 
     const key1 = resolveGeneralCacheCandidate(req1, settings, flags)
@@ -50,7 +50,9 @@ describe('answer-cache-ask end-to-end turn flow', () => {
     const recordOperatorHit = vi.fn()
 
     // First ask misses cache
-    expect(await tryAnswerFromGeneralCache(req1, turn, settings, key1, { cache, audit, firstVisible, recordOperatorHit })).toBe(false)
+    expect(
+      await tryAnswerFromGeneralCache(req1, turn, settings, key1, { cache, audit, firstVisible, recordOperatorHit })
+    ).toBe(false)
     expect(sent).toEqual([])
 
     // Store completed LLM response
@@ -71,12 +73,20 @@ describe('answer-cache-ask end-to-end turn flow', () => {
       prompt: 'Hey Metis, can you tell me what is the difference between TCP and UDP?'
     })
     const key2 = resolveGeneralCacheCandidate(req2, settings, flags)
-    expect(await tryAnswerFromGeneralCache(req2, turn, settings, key2, { cache, audit, firstVisible, recordOperatorHit })).toBe(true)
+    expect(
+      await tryAnswerFromGeneralCache(req2, turn, settings, key2, { cache, audit, firstVisible, recordOperatorHit })
+    ).toBe(true)
 
     expect(sent.map((e) => e.channel)).toEqual([IPC.streamMeta, IPC.streamDelta, IPC.streamDone])
     expect(sent[0]?.payload).toMatchObject({ id: 'a2', cached: true, savedTokens: 370 })
     expect(sent[1]?.payload).toMatchObject({ id: 'a2', text: expect.stringContaining('TCP is connection-oriented') })
-    expect(sent[2]?.payload).toMatchObject({ id: 'a2', inputTokens: 0, outputTokens: 0, cacheRead: 370, cacheStatus: 'hit' })
+    expect(sent[2]?.payload).toMatchObject({
+      id: 'a2',
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheRead: 370,
+      cacheStatus: 'hit'
+    })
     expect(firstVisible).toHaveBeenCalledWith('a2')
     expect(recordOperatorHit).toHaveBeenCalledWith(expect.objectContaining({ id: 'a2', savedTokens: 370 }))
   })
@@ -95,5 +105,26 @@ describe('answer-cache-ask end-to-end turn flow', () => {
     expect(resolveGeneralCacheCandidate(req, settings, flags)).toBeNull()
     // Write-back key with ignoreBypass=true still resolves so the fresh answer updates the cache
     expect(resolveGeneralCacheCandidate(req, settings, flags, { ignoreBypass: true })).not.toBeNull()
+  })
+})
+
+describe('a question asked again right away', () => {
+  const settings = { ...DEFAULT_SETTINGS, provider: 'anthropic' as const, generalAnswerCache: true }
+  const flags = { listeningActive: false, hasBrainContext: false, hasResearchContext: false, hasScreenContext: false }
+  const prompt = 'What is the difference between TCP and UDP?'
+  const ask = (history: { role: 'user' | 'assistant'; content: string }[]) =>
+    resolveGeneralCacheCandidate(AskStartSchema.parse({ id: 'r', mode: 'answer', prompt, history }), settings, flags)
+  const same = [
+    { role: 'user' as const, content: prompt },
+    { role: 'assistant' as const, content: 'TCP is ordered; UDP is not.' }
+  ]
+
+  it('uses the saved answer when the conversation holds nothing but this question', () => {
+    expect(ask(same)).toEqual(ask([]))
+    expect(ask(same)).not.toBeNull()
+  })
+
+  it('stays a follow-up once anything else was asked', () => {
+    expect(ask([{ role: 'user', content: 'Explain QUIC to me' }, ...same])).toBeNull()
   })
 })
