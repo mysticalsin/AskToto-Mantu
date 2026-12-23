@@ -1,5 +1,6 @@
 /** Which speech engines to try for one decode, the selected one first. */
 import type { SpeakFeedReply } from './bar-speak-audio'
+import { hasVoice } from './vad'
 
 type Feed = (
   samples: Float32Array,
@@ -30,6 +31,8 @@ export function speechEngines(
   startedAt: number,
   partial: boolean
 ): Array<{ id: 'whisper' | 'apple' | 'parakeet' | 'cohere'; run: () => Promise<SpeakFeedReply> }> {
+  // A knock or a mouse click held down as dictation is not words: no engine gets to invent some.
+  if (!hasVoice(samples, samples.length)) return [{ id: 'parakeet', run: async () => '' }]
   const backend = deps.getAsrBackend?.()
   const useApple = backend === 'apple' || backend === 'apple-speech'
   const useWhisper = backend === 'whisper'

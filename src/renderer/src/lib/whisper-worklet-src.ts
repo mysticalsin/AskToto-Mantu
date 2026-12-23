@@ -18,7 +18,7 @@
  * The endpoint decision (speech-onset hysteresis + transient rejection) is the `makeVad` factory from
  * ./vad — embedded here via `.toString()` so the unit-tested logic and the realtime logic are ONE source.
  */
-import { makeVad, isSpeechLikeWindow } from './vad'
+import { makeVad, isSpeechLikeWindow, hasVoice } from './vad'
 import { makeAgc } from './agc'
 import { FIRST_PARTIAL_SAMPLES } from '@shared/asr-latency'
 import { PCM_16K_RESAMPLER_SRC } from './pcm-format'
@@ -40,6 +40,7 @@ const SPOOL_SAMPLES = SAMPLE_RATE * 2 // meeting-audio spool chunk (only when pr
 const makeVad = ${makeVad.toString()}
 const makeAgc = ${makeAgc.toString()}
 const isSpeechLikeWindow = ${isSpeechLikeWindow.toString()}
+const hasVoice = ${hasVoice.toString()}
 const Pcm16kResampler = ${PCM_16K_RESAMPLER_SRC}
 class WhisperWorklet extends AudioWorkletProcessor {
   constructor(options) {
@@ -112,7 +113,7 @@ class WhisperWorklet extends AudioWorkletProcessor {
       prev = v
     }
     if (loud >= 800 && cross > loud * 0.25) return false
-    return true
+    return hasVoice(this.buf, n)
   }
   emitPartial() {
     if (this.skipPartials) return
