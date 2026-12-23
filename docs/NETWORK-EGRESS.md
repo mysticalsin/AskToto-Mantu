@@ -13,8 +13,8 @@ is the contract the `egressAllowlist` policy enforces. Update it in the same cha
   and the on-device backup is ready, the meeting continues on that engine and sends no audio anywhere from then on;
   downloading the backup itself sends no personal data (it does reveal the IP address to the model host, below).
 - Crash reporting is local only (`crashReporter.start({ uploadToServer: false })`). There is no analytics SDK.
-- The Operator fleet dashboard (reporting, not the speech relay) receives metrics (mode, timing, token counts, a question-type label) and, only
-  when the seat opts in, the Ask text. Never transcripts or screens. See `operator/README.md`.
+- The Operator fleet dashboard (reporting, not the speech relay) receives metrics (mode, timing, token counts, a question-type label). It never
+  receives the Ask text, transcripts or screens. See `operator/README.md`.
 
 ## Hosts by purpose
 

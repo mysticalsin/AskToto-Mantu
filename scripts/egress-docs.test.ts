@@ -3,8 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { shouldSendAskText } from '../src/shared/operator'
 
-const doc = (name: string): string =>
-  readFileSync(join(__dirname, '..', 'docs', name), 'utf8').replace(/\s+/g, ' ')
+const doc = (name: string): string => readFileSync(join(__dirname, '..', 'docs', name), 'utf8').replace(/\s+/g, ' ')
 
 describe('the data-handling documents say what the app sends', () => {
   it('claims no opt-in for typed questions, because none exists', () => {
