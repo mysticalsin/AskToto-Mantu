@@ -24,6 +24,8 @@ const mocks = vi.hoisted(() => ({
   publishAll: vi.fn(async () => {}),
   publishMeetingCard: vi.fn(async () => {}),
   exciseDeletedMeeting: vi.fn(async () => ({ gone: true })),
+  retractMeeting: vi.fn(async (..._a: unknown[]) => ({ complete: true })),
+  pendingRetractions: vi.fn((): Array<{ file: string }> => []),
   listMeetings: vi.fn(async (): Promise<{ file?: string }[]> => [{}, {}]),
   isOwnedMeetingFile: vi.fn(async (_folder: string, _file: string): Promise<boolean | symbol> => true),
   purgeBrain: vi.fn(() => ({ ok: true })),
@@ -58,6 +60,10 @@ vi.mock('../brain/ingest', () => ({
   acknowledgeMetadataEdit: mocks.acknowledgeMetadataEdit,
   exciseDeletedMeeting: mocks.exciseDeletedMeeting,
   requestSourceRefresh: mocks.requestSourceRefresh
+}))
+vi.mock('../brain/retract-meeting', () => ({
+  retractMeeting: mocks.retractMeeting,
+  pendingRetractions: mocks.pendingRetractions
 }))
 vi.mock('../brain/publish', () => ({
   publishAll: mocks.publishAll,
@@ -239,6 +245,31 @@ describe('recall IPC', () => {
     expect(await handler(IPC.recallDelete)(event, name, 'A')).toEqual({ ok: true })
     expect(mocks.auditLog).toHaveBeenCalledWith('transcript.deleted', { meetingRef: '2026-10-25_143005' })
     expect(JSON.stringify(mocks.auditLog.mock.calls)).not.toContain('budget')
+  })
+
+  it('says where copies remain after a delete only when the retraction is unfinished', async () => {
+    const clean = setup()
+    await clean.handler(IPC.recallDelete)(event, 'a.md', 'A')
+    expect(clean.showMessageBox).toHaveBeenCalledTimes(1)
+    mocks.pendingRetractions.mockReturnValueOnce([{ file: 'a.md' }])
+    const left = setup()
+    expect(await left.handler(IPC.recallDelete)(event, 'a.md', 'A')).toEqual({ ok: true })
+    expect(left.showMessageBox).toHaveBeenCalledTimes(2)
+    const notice = left.showMessageBox.mock.calls[1][0] as { detail?: string }
+    expect(notice.detail).toContain(join(dirs.brain, 'Second-Brain'))
+    expect(notice.detail).toContain('the next time it starts')
+  })
+
+  it('reports a confidential flag as saved but unfinished when copies remain', async () => {
+    const { handler } = setup()
+    const flag = () => handler(IPC.recallSetConfidential)(event, { file: 'a.md', confidential: true })
+    expect(await flag()).toEqual({ ok: true })
+    mocks.retractMeeting.mockResolvedValueOnce({ complete: false })
+    expect(await flag()).toMatchObject({
+      ok: false,
+      flagSaved: true,
+      error: expect.stringContaining(join(dirs.brain, 'Second-Brain'))
+    })
   })
 
   it('exports the decrypted copy through the shared export service', async () => {

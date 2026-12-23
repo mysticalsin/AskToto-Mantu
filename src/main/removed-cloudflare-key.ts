@@ -7,11 +7,13 @@
 import { app } from 'electron'
 import { access, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { pickWorkingCliPrimary } from '@shared/ask-routing'
 import { effectiveCloudSttProvider, legacyDirectTokenGated } from '@shared/cloud-stt-provider'
 import { auditLog, mainLog } from './logger'
+import { providerEnvironmentVariable } from './secrets'
 import { getPublishedSettingsObservation } from './settings-observation'
 import { providerWasNeverChosen } from './settings-origin'
-import { clearApiKey, getSettings, setSettings } from './store'
+import { clearApiKey, getAllowedProviders, getSettings, setSettings } from './store'
 
 const exists = (path: string): Promise<boolean> =>
   access(path).then(
@@ -31,9 +33,12 @@ export async function retireCloudflareAiKey(): Promise<void> {
       effectiveCloudSttProvider(settings.enterpriseLive, settings.cloudSttProvider) === 'cloudflare-nova3'
     const keyFile = join(app.getPath('userData'), 'key-cloudflare.bin')
     const hadKey = await exists(keyFile)
-    // Company AI answered for them: its key is here, no layer names a provider and no CLI answers instead.
-    // Saved before the erase, so a failed save is tried again while the key can still say who they are.
-    if (hadKey && providerWasNeverChosen(settings) && !Object.values(settings.cliConnected).some(Boolean)) {
+    // Company AI answered for them: its key is here (file or environment), no layer names a provider and no CLI
+    // the organization allows answers instead. Saved before the erase, so a failed save is tried again while the
+    // key can still say who they are.
+    const answered = hadKey || !!process.env[providerEnvironmentVariable('cloudflare')]
+    const cli = pickWorkingCliPrimary({ cliConnected: settings.cliConnected, allowed: getAllowedProviders() })
+    if (answered && providerWasNeverChosen(settings) && !cli) {
       setSettings({ companyAiRemovedNotice: true })
     }
     if (!speechReadsIt && hadKey) {

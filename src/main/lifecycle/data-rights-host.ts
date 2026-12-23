@@ -9,8 +9,10 @@ import type { DictationMemory } from '../features/dictation'
 import type { UserMemory } from '../features/user-memory'
 import { createExportService, type ExportService } from '../features/export/export-service'
 import { eraseLegacyOwnedMeetings } from '../features/data-rights/legacy-meetings'
+import { forgetMeetingPeople } from '../features/speaker-attribution/active-meeting-state'
 import { legacyMeetingsFolderOf } from '../infra/storage/paths'
 import { whenDrainSettles, whenIndexWritesSettle } from '../brain/ingest'
+import { eraseHoldingOkfRuns } from '../brain/okf-mirror'
 import { brainDir } from '../brain/brain-root'
 import { removeWiki } from '../brain/publish'
 import { loadAccount, loadDeal, loadEntitySlugs, loadPerson, purgeBrain } from '../brain/store'
@@ -106,6 +108,7 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
     meetingsFolder: () => resolveMeetingsFolder(getSettings()),
     brainRoot: () => brainDir(getSettings()),
     async deleteMeetings(ownerCurrent) {
+      forgetMeetingPeople()
       const result = await deleteAllMeetings(ownerCurrent)
       const legacy = await eraseLegacyOwnedMeetings({
         folder: legacyMeetingsFolderOf(resolveMeetingsFolder(getSettings())),
@@ -119,8 +122,8 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
       }
     },
     meetingCount: async () => (await ownedMeetings()).length,
-    purgeBrain: () => purgeBrain(getSettings(), { mode: 'erase' }),
-    removeWiki: () => removeWiki(getSettings()),
+    purgeBrain: () => eraseHoldingOkfRuns(() => purgeBrain(getSettings(), { mode: 'erase' })),
+    removeWiki: () => removeWiki(getSettings(), { copies: true }),
     purgeGraph: () => void purgeGraphArtifacts(),
     clearArtifacts: () => parts.artifacts.clear(),
     clearHistoryCache: () => clearHistoryReadCache(),

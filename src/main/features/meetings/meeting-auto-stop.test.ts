@@ -64,7 +64,7 @@ describe('meeting-auto-stop', () => {
         callWindowOpen: false,
         hadTrackedAudio: true,
         trackedAudioActive: true,
-        lastSpeechAt: t0 + 100_000
+        lastSpeechAt: t0 + 50_000
       },
       CONFIG
     )

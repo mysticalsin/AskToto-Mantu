@@ -229,13 +229,13 @@ function AnswerBody({
           >
             {VERDICTS[verdict.key].label}
           </span>
-          <Markdown>{verdict.rest}</Markdown>
+          <Markdown streaming={streaming}>{verdict.rest}</Markdown>
         </div>
       ) : kind === 'factcheck' && streaming ? (
         // Hide the raw "VERDICT:" scaffold until the verdict word streams in and parses.
         <AgentStatus kind="working" size="inline" caption />
       ) : (
-        <Markdown>{stripHiddenRecapSections(text)}</Markdown>
+        <Markdown streaming={streaming}>{stripHiddenRecapSections(text)}</Markdown>
       )}
       {streaming && (
         <span

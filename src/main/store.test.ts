@@ -1,5 +1,14 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync, existsSync, statSync, utimesSync } from 'node:fs'
+import {
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  existsSync,
+  utimesSync
+} from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { app, safeStorage } from 'electron'
@@ -784,23 +793,18 @@ describe('store', () => {
       expect(existsSync(`${settingsFile}.tmp`)).toBe(false)
     })
 
-    it('does not treat an irrecoverably corrupt settings file as a fresh profile or overwrite it', () => {
+    it('keeps a corrupt settings file aside and reads a later repair', () => {
       const settingsFile = join(userData, 'settings.json')
       const corrupt = Buffer.from('{ definitely not valid settings JSON')
       writeFileSync(settingsFile, corrupt)
-      const originalMtime = statSync(settingsFile).mtime
 
-      expect(getSettings().asrEngine).toBe('parakeet')
-      expect(hardware.totalmem).not.toHaveBeenCalled()
-      expect(() => setSettings({ onboardingDone: true })).toThrow(/can't read its existing settings file/)
-      expect(readFileSync(settingsFile)).toEqual(corrupt)
-      expect(readFileSync(`${settingsFile}.recovered`)).toEqual(corrupt)
+      expect(getSettings().onboardingDone).toBe(false)
+      const aside = readdirSync(userData).filter((name) => name.startsWith('settings.json.damaged-'))
+      expect(aside).toHaveLength(1)
+      expect(readFileSync(join(userData, aside[0]))).toEqual(corrupt)
       expect(existsSync(`${settingsFile}.tmp`)).toBe(false)
 
-      // Preserve the cache key's mtime while repairing the live file. A fresh-shaped snapshot cached
-      // from the corrupt read would hide this repair; an uncached fail-closed read observes it.
       writeFileSync(settingsFile, JSON.stringify({ provider: 'openai', onboardingDone: true }), 'utf8')
-      utimesSync(settingsFile, originalMtime, originalMtime)
       expect(getSettings().provider).toBe('openai')
     })
   })
@@ -904,7 +908,10 @@ describe('store', () => {
       expect(s.profile.name).toBe('Ada Example')
       expect(s.profile.company).toBe('Example Studio')
       expect(s.provider).toBe('openai')
-      expect(readFileSync(`${settingsFile}.recovered`, 'utf8')).toBe(recovered)
+      // The used copy is set aside byte for byte, so it can never be restored a second time.
+      const aside = readdirSync(userData).filter((name) => name.startsWith('settings.json.damaged-'))
+      expect(aside.map((name) => readFileSync(join(userData, name), 'utf8'))).toContain(recovered)
+      expect(existsSync(`${settingsFile}.recovered`)).toBe(false)
     })
 
     it('a whitespace-only settings.json still recovers the profile', () => {
@@ -924,12 +931,12 @@ describe('store', () => {
   })
 
   describe('durable settings replace', () => {
-    it('writes settings through writeFileDurableSync at the save and the legacy migration', () => {
+    it('writes settings through writeFileDurableSync at the save, the legacy migration and a recovery', () => {
       const text = readModuleSource(__dirname, './store').text
       const calls = text.match(
         /writeFileDurableSync\(settingsPath\(\), serializeUserRaw\([^)]*\), 0o600, settingsDurableIo\)/g
       )
-      expect(calls).toHaveLength(2)
+      expect(calls).toHaveLength(3)
     })
   })
 

@@ -31,7 +31,7 @@ import {
 } from './general-answer-cache-settings'
 export type { GeneralAnswerCacheStats }
 import { VOICE_SETTINGS_SHAPE, DEFAULT_VOICE_SETTINGS } from './voice-settings-composition'
-import { RECAP_STATUSES, recapStatusValidationError, type RecapStatus } from './recap-status'
+import { RECAP_MAX_CHARS, RECAP_STATUSES, recapStatusValidationError, type RecapStatus } from './recap-status'
 import { RENDERER_VIEWS } from './renderer-view'
 import { DEFAULT_PERMISSION_STATE, PermissionStateSchema } from './screen-permission'
 import { CONTENT_PROTECTION_DEFAULT } from './screen-share-visibility'
@@ -1051,10 +1051,9 @@ export const BaseSettingsSchema = z.object({
   // arrival ("Couldn't capture your screen") with nothing in the UI explaining why.
   privateView: z.boolean(),
   audioSource: z.enum(['mic', 'system', 'both']).default('both'),
-  // Preferred microphone (MediaDevices deviceId). '' = follow the system default input. A specific id
-  // (device mic, AirPods, iPhone, a Windows input) is used when present; if it has gone away, capture
-  // falls back to the default so a meeting never loses its mic over a disconnected device.
+  // Preferred microphone id ('' or gone: system default). The label names it for the dictation window (other ids).
   micDeviceId: z.string().default(''),
+  micDeviceLabel: z.string().max(200).default(''),
   suggestEverySec: z.number().min(5).max(120),
   mode: z.string().min(1).max(60).default('general').transform(settingsMode),
   profile: ProfileSchema.prefault({}), // not .default(): zod 4 returns a default unparsed, skipping the profile's own defaults
@@ -1546,6 +1545,7 @@ export const DEFAULT_SETTINGS: Settings = {
   privateView: false,
   audioSource: 'both',
   micDeviceId: '',
+  micDeviceLabel: '',
   suggestEverySec: 8,
   mode: 'general',
   profile: { name: '', role: '', company: '', resume: '', jobDescription: '', notes: '' },
@@ -1864,7 +1864,7 @@ export type RenameMeetingPayload = z.infer<typeof RenameMeetingPayloadSchema>
 export const UpdateRecapPayloadSchema = z
   .object({
     file: z.string().min(1, 'Missing meeting file.'),
-    recap: z.string().max(20000),
+    recap: z.string().max(RECAP_MAX_CHARS),
     recapStatus: z.enum(RECAP_STATUSES).optional()
   })
   .superRefine(validateRecapStatus)

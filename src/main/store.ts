@@ -74,7 +74,24 @@ import { fetchProviderModels } from './api-key-detect'
 import { stripProxyFaultMarker } from './llm/retry'
 import { applyOverlayMigrations } from '@shared/overlay-chrome'
 import { migrateLegacyBidstackConnection, stampSettingsVersion } from '@shared/settings-migrations'
-import { migrateSettingsFile, rejectUnsupportedSettingsVersion, settingsCodec } from './settings-migration-runner'
+import { migrateSettingsFile, settingsCodec } from './settings-migration-runner'
+import {
+  fallbackSettings,
+  freshProtectedSettings,
+  guardSettingsVersion,
+  isSettingsObject,
+  keepLegacyV1Aside,
+  keyOpensOwnFiles,
+  noteNewerProfile,
+  pauseForWriter,
+  preserveUnreadableSettings,
+  recoverDamagedSettings,
+  refusedSaveMessage,
+  restoreMissingSettings,
+  retireRecoveredCopy,
+  unsavedRecovery,
+  type RecoveryIo
+} from './damaged-settings'
 import { preferredFreshAsrEngine, type FreshAsrEngine } from '@shared/asr-hardware-preference'
 import type { LocalSpeechPackPolicy } from '@shared/model-policy'
 import { assertBrokerSpeechSettingsPatch, BrokerSpeechSettingsLoadSchema } from '@shared/broker-speech-settings'
@@ -269,13 +286,14 @@ export function getEgressAllowlist(): string[] | null {
   return user ? parseEgressAllowlist(user) : null
 }
 
-/** Raw managed provider allowlist. Machine (admin) policy wins over the per-user managed file, mirroring
- *  validatedManaged() precedence. Read from raw JSON because `allowedProviders` is a policy key, not a
- *  settings-schema key, and an explicit empty array is a deny-all policy. */
+/** Managed provider allowlist, from raw JSON (a policy key, not a setting). Machine policy wins; [] denies all. */
 export const getAllowedProviders = (): string[] | null =>
-  cachedPolicyParse('allowed', (admin, user) =>
-    allowedProvidersFrom(managedPolicyAuthority, admin, user, getLockedKeys)
-  )
+  cachedPolicyParse('allowed', (admin, user) => {
+    const listed =
+      (admin ? managedPolicyAuthority.parseAllowed(admin, 'admin') : null) ??
+      (user ? managedPolicyAuthority.parseAllowed(user, 'user') : null)
+    return allowedProvidersFrom([admin, user], getLockedKeys, listed)
+  })
 
 export function getAdminLocalSpeechPackPolicy(): LocalSpeechPackPolicy | null {
   const admin = adminManagedContent()
@@ -303,7 +321,7 @@ export function getEnvKeyProviders(): string[] {
 // settings.json.recovered — NOT a format, a last-resort backup. Whenever settings.json exists but can't
 // be decoded in any of the three formats above, its original bytes are copied here (preserveUnreadableSettings)
 // before the caller returns fail-closed null and serves conservative defaults, so subsequent settings writes
-// are refused rather than destroying the only copy. See readUserRaw() and tryRecoveredSettings().
+// are refused rather than destroying the only copy. See readUserRaw() and damaged-settings.ts.
 const ENC_MARKER_V1 = Buffer.from('ATKENC1\n') // legacy: safeStorage (prod)
 const ENC_MARKER_V2 = Buffer.from('ATKENC2\n') // new: AES-GCM file backend
 
@@ -340,62 +358,6 @@ function tryParseSettingsBuffer(buf: Buffer): Record<string, unknown> | null {
 }
 
 /**
- * Last-resort backup: preserve the original UNREADABLE settings buffer verbatim to a single, stable
- * `.recovered` sibling (always overwritten, never timestamped, so repeated failures can't accumulate
- * unbounded files) before the caller serves defaults in fail-closed mode. This is the one chance to save
- * the original bytes for repair. Best-effort: wrapped in try/catch so a write failure here (e.g. disk
- * full) can never block the fail-closed fallback path.
- */
-function preserveUnreadableSettings(buf: Buffer, reason: string): void {
-  const recoveredPath = `${settingsPath()}.recovered`
-  try {
-    writeFileSync(recoveredPath, buf, { mode: 0o600 })
-  } catch {
-    /* best-effort — if we can't even write the backup, there's nothing more we can do here */
-  }
-  mainLog.warn(`[store] ${reason}; preserved the unreadable settings file to ${recoveredPath}`)
-}
-
-/** Keep a legacy V1 file aside once in `settings.json.v1-legacy` (never overwritten); true only if bytes match. */
-function keepLegacyV1Aside(buf: Buffer): boolean {
-  const keptPath = `${settingsPath()}.v1-legacy`
-  try {
-    writeFileSync(keptPath, buf, { mode: 0o600, flag: 'wx' })
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') return false
-  }
-  try {
-    return readFileSync(keptPath).equals(buf)
-  } catch {
-    return false
-  }
-}
-
-/**
- * Try a `.recovered` sibling left behind by a previous preserveUnreadableSettings() call. Only consulted
- * when the live settings.json is missing or unreadable — a readable live file always wins and this is
- * never even looked at. Returns null when there's nothing usable there (absent, or itself unreadable
- * under the current backend), so callers can tell "recovered {}" apart from "no recovery available" and
- * decide whether to fall through to preserving the CURRENT unreadable buffer. Never deletes `.recovered`
- * on success: the next successful setSettings() write replaces settings.json with fresh data and makes
- * the backup moot on its own.
- */
-function tryRecoveredSettings(): Record<string, unknown> | null {
-  let buf: Buffer
-  try {
-    buf = readFileSync(`${settingsPath()}.recovered`)
-  } catch {
-    return null // no recovered file either
-  }
-  const recovered = tryParseSettingsBuffer(buf)
-  if (!recovered) return null
-  mainLog.warn(
-    `[store] settings.json was unreadable; using previously recovered settings from ${settingsPath()}.recovered`
-  )
-  return recovered
-}
-
-/**
  * Sparse user overrides (only keys the user actually changed). Decrypts at-rest encryption.
  *
  * Returns `null` — NOT `{}` — when settings.json exists but cannot be read or decoded. An inaccessible,
@@ -416,7 +378,20 @@ const settingsDurableIo: DurableWriteFs = {
   unlinkSync: (path: string) => unlinkSync(path)
 }
 
-function readUserRawDecoded(): Record<string, unknown> | null {
+const recoveryIo: RecoveryIo = {
+  parse: tryParseSettingsBuffer,
+  write: (raw) => writeFileDurableSync(settingsPath(), serializeUserRaw(raw), 0o600, settingsDurableIo),
+  policy: () => validatedManaged()
+}
+
+/** A damaged file is read once more first (a writer may be half way), but not again once a recovery failed. */
+function replaceDamaged(buf: Buffer, secondLook: boolean): Record<string, unknown> | null {
+  if (secondLook || unsavedRecovery(settingsPath())) return recoverDamagedSettings(settingsPath(), buf, recoveryIo)
+  pauseForWriter()
+  return readUserRawDecoded(true)
+}
+
+function readUserRawDecoded(secondLook = false): Record<string, unknown> | null {
   let buf: Buffer
   try {
     buf = readFileSync(settingsPath())
@@ -426,19 +401,17 @@ function readUserRawDecoded(): Record<string, unknown> | null {
     // a `.recovered` sibling behind (e.g. an update wiped settings.json outright). Try it before giving up.
     // Deliberately NOT reached for an unreadable-but-present file: merging a stale `.recovered` over a
     // live settings.json we simply could not open is the same data loss with extra steps.
-    return tryRecoveredSettings() ?? {}
+    return restoreMissingSettings(settingsPath(), recoveryIo)
   }
 
   // ── New AES-GCM format (file backend) ────────────────────────────────────────
   if (buf.length >= ENC_MARKER_V2.length && buf.subarray(0, ENC_MARKER_V2.length).equals(ENC_MARKER_V2)) {
     const parsed = tryParseSettingsBuffer(buf)
     if (parsed) return parsed
-    // Corrupt or key rotated — don't brick the app. Try `.recovered` BEFORE overwriting it: a `.recovered`
-    // file from an earlier, unrelated incident may still be readable, and clobbering it with today's dead
-    // bytes first would destroy that chance before we ever look at it.
-    const recovered = tryRecoveredSettings()
+    if (keyOpensOwnFiles(dir(), true)) return replaceDamaged(buf, secondLook)
+    const recovered = fallbackSettings(settingsPath(), recoveryIo)
     if (recovered) return recovered
-    preserveUnreadableSettings(buf, 'settings.json (V2 AES-GCM) is undecryptable')
+    preserveUnreadableSettings(settingsPath(), buf, 'settings.json (V2 AES-GCM) is undecryptable')
     return null
   }
 
@@ -449,24 +422,26 @@ function readUserRawDecoded(): Record<string, unknown> | null {
     // treat it as unreadable, never prompting. No run under this backend can ever read it, so failing
     // closed would refuse every save forever: once its bytes are safely kept aside, start a fresh profile.
     if (usesMasterKeyBackend()) {
-      const recovered = tryRecoveredSettings()
+      const recovered = fallbackSettings(settingsPath(), recoveryIo)
       if (recovered) return recovered
-      if (keepLegacyV1Aside(buf)) {
+      if (keepLegacyV1Aside(settingsPath(), buf)) {
         mainLog.warn(
           `[store] settings.json (legacy V1) is unreadable under the master-key backend; kept it in ${settingsPath()}.v1-legacy and starting fresh settings`
         )
-        return {}
+        return freshProtectedSettings(`${settingsPath()}.v1-legacy`, recoveryIo)
       }
       preserveUnreadableSettings(
+        settingsPath(),
         buf,
         'settings.json (legacy V1) is unreadable: master-key backend is active, so safeStorage is not probed'
       )
       return null
     }
     if (!safeStorage.isEncryptionAvailable()) {
-      const recovered = tryRecoveredSettings()
+      const recovered = fallbackSettings(settingsPath(), recoveryIo)
       if (recovered) return recovered
       preserveUnreadableSettings(
+        settingsPath(),
         buf,
         'settings.json (legacy V1) is unreadable — safeStorage is unavailable on this machine'
       )
@@ -484,28 +459,29 @@ function readUserRawDecoded(): Record<string, unknown> | null {
       }
       return parsed
     }
+    if (keyOpensOwnFiles(dir(), false)) return replaceDamaged(buf, secondLook)
     // Undecryptable (keychain/OS user changed) — fall back to defaults, but try `.recovered` first.
-    const recoveredV1 = tryRecoveredSettings()
+    const recoveredV1 = fallbackSettings(settingsPath(), recoveryIo)
     if (recoveredV1) return recoveredV1
     preserveUnreadableSettings(
+      settingsPath(),
       buf,
       'settings.json (legacy V1) is undecryptable — Keychain access lost or the OS user changed'
     )
     return null
   }
 
+  // A later encryption format (read after a downgrade) is not damage.
+  if (buf.subarray(0, 6).toString('latin1') === 'ATKENC') return noteNewerProfile()
+
   // ── Legacy plaintext ─────────────────────────────────────────────────────────
   const parsed = tryParseSettingsBuffer(buf)
-  if (parsed) return parsed
-  const recoveredPlain = tryRecoveredSettings()
-  if (recoveredPlain) return recoveredPlain
-  preserveUnreadableSettings(buf, 'settings.json is present but not valid JSON')
-  return null
+  return isSettingsObject(parsed) ? parsed : replaceDamaged(buf, secondLook)
 }
 
 /** A file from a newer build (or with a malformed version) reads as unreadable: defaults, no writes, original kept. */
 const readUserRaw = (): Record<string, unknown> | null =>
-  withoutCloudflareAi(rejectUnsupportedSettingsVersion(readUserRawDecoded(), mainLog))
+  withoutCloudflareAi(guardSettingsVersion(readUserRawDecoded(), mainLog))
 
 /** Serialize user overrides, encrypted at rest. */
 function serializeUserRaw(obj: Record<string, unknown>): Buffer {
@@ -707,9 +683,8 @@ export function getSettings(): Settings {
   // the live file's mtime is unchanged, so a cached "no overrides" would outlive the lock and keep showing
   // a fresh-install-shaped profile until something happened to touch the file.
   const stored = readUserRaw()
-  const raw = stored ?? {}
-  // 'together' and 'fireworks' are gone: a saved one counts as never chosen. Managed values are already
-  // validated above. A saved key file for either stays on disk, unused.
+  const raw = stored ?? withoutCloudflareAi(unsavedRecovery(settingsPath())) ?? {}
+  // 'together' and 'fireworks' are gone: a saved one counts as never chosen. Its key file stays, unused.
   if (raw.provider === 'together' || raw.provider === 'fireworks') delete raw.provider
   if (raw.cloudSttProvider === 'soniox') raw.cloudSttProvider = 'unconfigured'
   // NOTE: no contentProtection→privateView migration here. An earlier build briefly repointed the bar's
@@ -865,9 +840,7 @@ export function setSettings(patch: Partial<Settings>): Settings {
   // the only copy, and there is no `.recovered` backup because nothing was read to preserve.
   const prev = readUserRaw()
   if (prev === null) {
-    throw new Error(
-      `Couldn't save settings — Métis can't read its existing settings file at ${settingsPath()}, and saving now would erase everything already saved there. This is usually antivirus, a backup tool, or a synced profile folder holding the file open. Try again in a moment.`
-    )
+    throw new Error(refusedSaveMessage(settingsPath()))
   }
   if (Object.hasOwn(prev, 'brokerSpeech')) prev.brokerSpeech = BrokerSpeechSettingsLoadSchema.parse(prev.brokerSpeech)
   const next = stampSettingsVersion(prev, mergeCliConnectedWrite(prev, allowed))
@@ -902,6 +875,7 @@ export function setSettings(patch: Partial<Settings>): Settings {
       }. Check that the disk isn't full and the folder is writable.`
     )
   }
+  retireRecoveredCopy(settingsPath())
   _settingsCache = null // invalidate so getSettings re-reads the just-written file
   return getSettings()
 }
@@ -914,6 +888,7 @@ const AES_KEY_MARKER = Buffer.from('ATKAES1\n')
 // Each call hits the filesystem + runs AES-GCM decryption. Cache per provider; invalidated on
 // setApiKey / clearApiKey so a rotation is always reflected immediately.
 const _apiKeyCache = new Map<KeyId, string>()
+const REFUSED_KEY_TTL_MS = 30_000
 
 export interface EncryptedProfileArchive {
   backupDir: string
@@ -1193,11 +1168,14 @@ export function getApiKey(provider: KeyId): string {
         }
       }
     }
-  } catch {
-    /* file missing or unreadable */
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return '' // a locked file is read again next time
   }
 
   _apiKeyCache.set(provider, key)
+  // A refusal is kept briefly: asking again can start a blocking Keychain process on every settings read.
+  if (lastCredentialReadRefusal('provider-api-key', provider))
+    setTimeout(() => _apiKeyCache.delete(provider), REFUSED_KEY_TTL_MS).unref?.()
   return key
 }
 

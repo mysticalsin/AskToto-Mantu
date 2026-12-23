@@ -5,6 +5,7 @@ import {
   ORG_ALLOWS_NO_AI_NOTICE,
   nothingConnected
 } from '@shared/ask-routing'
+import { PROVIDERS, type ProviderId } from '@shared/providers'
 
 export { CONNECT_AI_NOTICE, orgBlockedNotice } from '@shared/ask-routing'
 
@@ -46,19 +47,33 @@ export function ApiKeyPrompt({
  * answers would change without a word. A plain function so the bar can fall through to its usual prompt.
  */
 export function removedAiPrompt(
-  settings: { companyAiRemovedNotice?: boolean; allowedProviders?: readonly string[] | null } | null,
+  settings: {
+    companyAiRemovedNotice?: boolean
+    allowedProviders?: readonly string[] | null
+    provider?: ProviderId
+    hasKeys?: Partial<Record<string, boolean>>
+  } | null,
   hidden: boolean,
   open: (tab: 'ai', notice: string) => void,
   patch: (p: { companyAiRemovedNotice: boolean }) => unknown
 ): JSX.Element | null {
   if (hidden || !settings?.companyAiRemovedNotice) return null
-  const none = settings.allowedProviders?.length === 0
+  const { provider, allowedProviders: allowed, hasKeys } = settings
+  const none = allowed?.length === 0
+  // Another provider may already be answering: name it, so the move is never a silent one.
+  const now =
+    provider && hasKeys?.[provider] && (!allowed || allowed.includes(provider))
+      ? `Company AI was removed. ${PROVIDERS[provider].label} is selected now`
+      : null
   return (
     <ApiKeyPrompt
-      label={none ? 'Company AI was removed. Your organization allows no AI. Ask IT' : COMPANY_AI_REMOVED_NOTICE}
+      label={
+        none ? 'Company AI was removed. Your organization allows no AI. Ask IT' : (now ?? COMPANY_AI_REMOVED_NOTICE)
+      }
       onOpen={() => {
         void patch({ companyAiRemovedNotice: false })
-        open('ai', none ? ORG_ALLOWS_NO_AI_NOTICE : CONNECT_AI_NOTICE)
+        const next = now ? `${now}. Choose another here if you prefer.` : CONNECT_AI_NOTICE
+        open('ai', none ? ORG_ALLOWS_NO_AI_NOTICE : next)
       }}
     />
   )

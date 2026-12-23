@@ -211,6 +211,13 @@ function MicPicker({
     }
   }, [refresh])
 
+  // The dictation window has its own device ids, so it is told the label. Also fills it for an older choice.
+  const chosenLabel = devices.find((d) => d.deviceId === settings.micDeviceId)?.label
+  const staleLabel = settings.micDeviceId ? chosenLabel || undefined : ''
+  useEffect(() => {
+    if (staleLabel !== undefined && staleLabel !== settings.micDeviceLabel) patch({ micDeviceLabel: staleLabel })
+  }, [staleLabel, settings.micDeviceLabel, patch])
+
   const locked = settings.managedKeys.includes('micDeviceId')
   return (
     <div className="mt-3 flex min-w-0 flex-col gap-1.5">
