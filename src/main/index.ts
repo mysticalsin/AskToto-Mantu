@@ -854,6 +854,7 @@ import { writeMeetingOnce } from './features/meetings/save-identity'
 import { transcriptAutoSaveAllowsWrite, transcriptSaveFingerprint } from './transcript-save-receipts'
 import { bindOverlayShownState } from './lifecycle/overlay-visibility'
 import { startRunObservability, timeBootStage, type RunObservability } from './infra/observability/run-observability'
+import { whenUnattendedMayRun } from './infra/scheduler/meeting-quiet'
 import { noteUserInput, runAsMaintenance, settlePriorExit, startMaintenanceGate } from './infra/scheduler/maintenance'
 import { createResponsivenessTracker } from './infra/observability/responsiveness-tracker'
 import { crashDetail, type CrashKind } from './infra/observability/crash-taxonomy'
@@ -8346,7 +8347,10 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         startAvailableMemorySampler()
       }) // M2-0430: vm_stat reading for the local-model memory gate
       // M2-0033: unattended model work waits for the maintenance gate.
-      startMaintenanceGate({ interactiveActive: () => localRuntime.activeStreams() + fmRuntime.activeStreams() > 0 })
+      startMaintenanceGate({
+        meetingListening: isMeetingListening,
+        interactiveActive: () => localRuntime.activeStreams() + fmRuntime.activeStreams() > 0
+      })
       app.on('web-contents-created', (_event, contents) => {
         contents.on('input-event', (_inputEvent, input) => {
           noteUserInput(input.type)
@@ -8540,18 +8544,16 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         auditLog: (event, data) => auditLog(event as Parameters<typeof auditLog>[0], data),
         publishRecoveredDraftCount
       })
-      // Auto-delete meetings past the configured retention window (off by default — see transcriptRetentionDays).
-      // Runs at launch AND every 6 hours after: this overlay realistically stays up for weeks, so a launch-only
-      // sweep silently stopped enforcing retention the day after boot (storage-limitation promise broken).
+      // Auto-delete meetings past transcriptRetentionDays (off by default), at launch AND every 6 hours: the app
+      // stays up for weeks, so a launch-only sweep stopped enforcing retention the day after boot.
       const runRetentionSweep = (): Promise<void> =>
-        sweepExpiredMeetings(getSettings().transcriptRetentionDays)
+        whenUnattendedMayRun('retention')
+          .then(() => sweepExpiredMeetings(getSettings().transcriptRetentionDays))
           .then((r) => {
             if (r.deleted > 0) {
               auditLog('transcript.deleted', { bulk: true, expired: true, deleted: r.deleted })
-              // Deliberately not awaited (the sweep must not hold the interval), but the rejection is observed:
-              // `void` attaches no handler, so a transient index.json write failure would escape as an
-              // unhandledRejection and write a crash-*.log + an app.crash audit line for something that never
-              // crashed — same shape as MQA-075. The refresh flag is re-requested by the 60s reconcile tick.
+              // Not awaited (the sweep must not hold the interval), but the rejection is observed: a transient
+              // index.json write failure must not write a crash log (MQA-075). The 60s reconcile asks again.
               void requestSourceRefresh(getSettings()).catch((e) =>
                 mainLog.warn(
                   '[brain] source refresh after retention sweep failed:',
@@ -8627,9 +8629,8 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       // throws (transparent / always-on-top windows can fail on some GPU/compositor configs), the user still
       // keeps a Show/Quit path instead of a hidden, unkillable process — the dock is already hidden and the
       // taskbar is skipped.
-      // Re-mint a native OAuth Dust session at launch (Tony: "always stay connected") rather than waiting for
-      // a request to 401. Only if Dust was connected before, and only while the token is older than 45 min of
-      // its ~1h life. A pasted key is left alone. Best-effort: the lazy on-401 refresh still covers a miss.
+      // Re-mint a native OAuth Dust session at launch (Tony: "always stay connected") rather than on a 401: only
+      // a connected OAuth session older than 45 min of its ~1h life. The on-401 refresh still covers a miss.
       // MQA-051/MQA-054: the freshness window is the ONLY gate, on every platform.
       const DUST_TOKEN_FRESH_MS = 45 * 60 * 1000
       const refreshAndPersistDust = (at: string): void => {
@@ -8645,9 +8646,8 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
             /* best-effort — the lazy on-401 refresh in dust.ts still covers this */
           })
       }
-      // Wrapped in runStep: refreshAndPersistDust does synchronous work (getSettings, hasApiKey) before its
-      // async refresh, so an unguarded throw here would abort createTray/registerShortcuts/createWindow
-      // below it — a startup Dust-refresh hiccup must never take down window creation.
+      // In runStep: refreshAndPersistDust does synchronous work first, and a throw here must never abort the
+      // tray, shortcuts and window creation below.
       runStep('refreshDustSession', () => refreshAndPersistDust('startup'))
       // Keep the session warm for the app's whole lifetime: re-mint whenever the token passes 45 min of
       // its ~1h life, so it never expires mid-meeting and the user never sees a Dust reconnect. The

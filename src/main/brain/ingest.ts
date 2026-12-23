@@ -58,6 +58,7 @@ import {
   onMaintenanceMayBegin,
   reportDeferred
 } from '../infra/scheduler/maintenance'
+import { holdJobForMeeting, takeUnattendedStep, whenUnattendedMayRun } from '../infra/scheduler/meeting-quiet'
 import {
   slugify,
   commitmentKey,
@@ -1430,6 +1431,7 @@ function pump(): void {
     let s: Settings | null = null
     const deferral = maintenanceDeferral()
     const idx = queue.findIndex((j) => {
+      if (holdJobForMeeting(j, pump)) return false
       if (j.origin !== 'backfill' || j.strategy === 'reconcile') return true
       s ??= getSettings()
       return (
@@ -1439,10 +1441,8 @@ function pump(): void {
       )
     })
     if (idx === -1) {
-      // Every queued backfill job is blocked. Two different reasons land here and they need different
-      // handling: no configured provider is something only the user can fix (say so, once per stall),
-      // while MQA-048's yield to a live local stream clears itself within one meeting — logging that
-      // would be noise, and claiming "no configured AI provider" for it would be wrong.
+      // Every queued backfill job is blocked. No configured provider is the user's to fix (say so once per
+      // stall); a meeting or MQA-048's local stream clears by itself, so neither is logged as that.
       if (
         queue.length > 0 &&
         !loggedNoProviderStall &&
@@ -1455,19 +1455,19 @@ function pump(): void {
       }
       break
     }
-    // MQA-048: the sidecar cannot run two extractions at once, so starting a second only steals the live
-    // meeting's slot. Checked after the search, not in the while condition, so the single-job path never
-    // pays for a Settings read it cannot act on.
+    // MQA-048: the sidecar cannot run two extractions at once, so a second only steals the live meeting's
+    // slot. Checked after the search so the single-job path never pays for a Settings read.
     if (extracting.size > 0 && extractConcurrency(s ?? getSettings()) <= extracting.size) break
     loggedNoProviderStall = false
     const [job] = queue.splice(idx, 1)
+    if (job.origin === 'backfill' && job.trigger === 'automatic') takeUnattendedStep('job')
     const endMaintenance = isUnattendedModelWork(job) ? beginMaintenance() : undefined
     extracting.add(job)
     inFlightJobs.add(job)
     void runExtractionStage(job).then((result) => {
       extracting.delete(job)
       endMaintenance?.()
-      pump() // a slot just freed — start the next eligible extraction now, without waiting on this job's ingest
+      pump() // a slot just freed: start the next eligible extraction without waiting on this job's ingest
       void withEntityLock(() => runJobInPartition(result.job, () => finishJob(result)))
         .then(async (settled) => {
           if (ingestSettledHook && settled && isJobAdmissionOpen(job)) {
@@ -1476,12 +1476,8 @@ function pump(): void {
             })
           }
         })
-        // Defensive: finishJob catches its own extraction/ingest errors internally and should never
-        // reject, but if it somehow did, letting the rejection propagate unhandled would permanently wedge
-        // the lane — every later caller's `.then()` chained onto a rejected promise skips straight to
-        // re-rejecting, so no further job would ever ingest. Swallowing it here (like indexLock does
-        // above) keeps the lane alive for the next job — withEntityLock itself also guards against this,
-        // this is belt-and-suspenders.
+        // Defensive: finishJob catches its own errors. Were it to reject anyway, an unhandled rejection
+        // would wedge the lane for every later job, so it is swallowed here (withEntityLock guards too).
         .catch((e) => mainLog.error('[brain] unexpected error finishing a brain ingest job:', e))
         .finally(() => {
           inFlightJobs.delete(job)
@@ -2043,6 +2039,7 @@ function maybeStartSourceRefresh(): void {
  * clear backfillRequested) BEFORE a crash interrupts the replay, so backfillRequested alone would miss it.
  */
 export async function resumeBackfillIfPending(): Promise<void> {
+  await whenUnattendedMayRun('resume')
   if (!currentPartitionId()) return
   try {
     const s = getSettings()
@@ -2661,7 +2658,7 @@ export async function reviveRowsForAi(s: Settings): Promise<number> {
  * content away.
  */
 export async function reconcileMeetingsInBackground(): Promise<void> {
-  if (!currentPartitionId()) return
+  if (!currentPartitionId() || !takeUnattendedStep('reconcile')) return
   try {
     const s = getSettings()
     if (await indexUnavailableAsync(s)) {
