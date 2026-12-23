@@ -12,13 +12,6 @@ import {
   type ImportJobPipelineHost
 } from './import-job-pipelines'
 export { assembleVadPcmAndRelease } from './import-job-pipelines'
-export {
-  armDecoderReadyWait,
-  catchFailDecoder,
-  scheduleImportRecovery,
-  type DecoderReadyWait,
-  type ImportRecoverySchedule
-} from './import-decoder-waits'
 import {
   ImportJobRetentionCoordinator,
   StaleImportJobWriteError,
