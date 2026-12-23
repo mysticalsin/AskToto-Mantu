@@ -22,6 +22,14 @@ describe('Meeting audio off: one press starts with the microphone alone', () => 
     expect(once.sourceFor('both')).toBe('mic')
     expect(once.spend('mic')).toBe('mic')
     expect(once.sourceFor('both')).toBe('both')
+    // The session keeps the saved source: cloud speech admits it (main checks the requested tracks against the
+    // saved choice), and the failed system side shows that only the microphone is heard.
+    once.arm()
+    expect(once.startSource('both')).toBe('both')
+    expect(once.startSource('system')).toBe('mic')
+    expect(once.startSource(undefined)).toBe('both')
+    once.spend('both')
+    expect(once.startSource('system')).toBe('system')
     once.arm()
     now += RIGHTS_START_TTL_MS + 1
     expect(once.sourceFor(undefined)).toBe('both')
