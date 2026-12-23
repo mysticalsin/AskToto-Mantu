@@ -140,7 +140,8 @@ const VAGUE_WORDS = new Set(
     'name list detail details author title row column line section qu est ce que qui quoi un une des de du la le les ' +
     'l d c entre chez comment fonctionne marche pourquoi explique quelle quel ' +
     'pros cons advantages disadvantages downsides tradeoffs best good practices action items alternative alternatives ' +
-    'recommended approach way method solution simple simply short brief version terms words'
+    'recommended approach way method solution simple simply short brief version terms words ' +
+    'pick choose select reply respond think say happening see choisir repondre dois faut'
   ).split(' ')
 )
 
@@ -158,6 +159,14 @@ function leavesItsSubjectOut(plain: string): boolean {
 const FULL_QUESTION_RE =
   /^(what (is|are|does)|explain|define|describe|how does [\w ]+ works?\b|how [\w ]+ works|who (wrote|invented|discovered|painted|composed|founded)|difference between|qu'est-ce qu(e|')|c'est quoi|explique|comment (fonctionne|marche)|quelle (est )?(la )?difference|qui a (ecrit|invente|decouvert|peint))\b/
 
+/** "Explain in plain English", "explain to a child": how to say it, and not what. */
+const HOW_TO_SAY_IT_RE =
+  /^(explain|describe|define|explique) (in|like|with|as|using|by|to|for|without|via|avec|en|comme|sans|pour|a un|a une)\b/
+
+/** Words a follow-up asks with ("some real examples", "a typical timeline"): the subject was said before. */
+const FOLLOW_UP_RE =
+  /\b(some|any|your|typical|usual|good|bad|right|realistic|reasonable|fair|appropriate|suitable|expected|likely|real|concrete|practical|specific|examples?|samples?|counter\w*|follow|objections?|arguments?|votre|ton|exemples?|concrets?|concretes?|pratiques?|typiques?|habituel\w*|bons?|bonnes?|realistes?)\b/
+
 /** Words that lean on an earlier turn. "The capital of X" says which capital; a bare "the flow" does not. */
 const LEANS_BACK_RE =
   /\b(else|other|another|more|again|instead|same|too|either|one|ones|former|latter|both|each|previous|above|better|worse|autre|autres|aussi|encore|plutot|meme)\b|\bthe\b(?! (difference between|\w+ of)\b)/
@@ -168,9 +177,8 @@ const LEANS_BACK_RE =
  */
 export function standsAlone(prompt: string): boolean {
   const said = plainText(prompt.trim()).replace(LEADING_WRAPPER_RE, '')
-  return (
-    FULL_QUESTION_RE.test(said) && !LEANS_BACK_RE.test(said) && !leavesItsSubjectOut(said) && specificWords(said) >= 2
-  )
+  if (!FULL_QUESTION_RE.test(said) || HOW_TO_SAY_IT_RE.test(said)) return false
+  return !LEANS_BACK_RE.test(said) && !FOLLOW_UP_RE.test(said) && !leavesItsSubjectOut(said) && specificWords(said) >= 2
 }
 
 /**

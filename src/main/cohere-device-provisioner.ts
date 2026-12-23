@@ -207,7 +207,7 @@ async function downloadAndVerifyFile(
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     if (!res.body) throw new Error('Empty response body')
 
-    const appending = continuesPart(res, resume)
+    const appending = await continuesPart(res, resume)
     const hash = appending ? resume.hash : createHash('sha256')
     out = createWriteStream(partPath, { flags: appending ? 'a' : 'w', mode: 0o600 })
     let streamErr: Error | null = null

@@ -12,5 +12,7 @@ describe('page names', () => {
   it('leaves a Latin name on the page it already has', () => {
     expect(slugifyConcept('Adèle Roy')).toBe('adele-roy')
     expect(slugifyConcept('Søren Li')).toBe('s-ren-li')
+    // A curly apostrophe typed as a letter is not another script.
+    expect(slugifyConcept('Liam O\u02BCBrien')).toBe('liam-o-brien')
   })
 })
