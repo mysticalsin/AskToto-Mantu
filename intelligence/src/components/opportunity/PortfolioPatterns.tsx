@@ -53,7 +53,7 @@ export function PortfolioPatterns({ deals, calls, accounts }: { deals: readonly 
                         {o.handledInWins.map((h) => (
                           <div key={h.evidence.meeting + h.response}>
                             <p className="text-xs text-white/65">{h.response}</p>
-                            <EvidenceLine evidence={h.evidence} />
+                            <EvidenceLine evidence={h.evidence} said={h.response} />
                           </div>
                         ))}
                       </div>
@@ -132,7 +132,7 @@ function ReasonList({ title, tone, reasons, empty }: { title: string; tone: stri
               <p className="text-sm text-white/80">
                 {r.statement} <span className="text-xs text-white/60">· {r.account}</span>
               </p>
-              <EvidenceLine evidence={r.evidence} />
+              <EvidenceLine evidence={r.evidence} said={r.statement} />
             </li>
           ))}
         </ul>

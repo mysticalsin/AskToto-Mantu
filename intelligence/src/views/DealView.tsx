@@ -16,7 +16,7 @@ import {
 import { ledgerTotals } from '../lib/ledgerstats'
 import { slug } from '../lib/slug'
 import { shortDate } from '../lib/dates'
-import { Source } from '../components/Source'
+import { repeats, Source } from '../components/Source'
 import { EmptyState } from '../components/EmptyState'
 import { Timeline } from '../components/Timeline'
 import { AcceptSuggestion } from '../components/AcceptSuggestion'
@@ -47,9 +47,9 @@ const gradeGlyph: Record<string, string> = {
 
 // Humanized labels for the brain's velocity-signal vocabulary (deal.velocity.signal).
 const velocityLabel: Record<string, string> = {
-  'hard-calendar-gate': 'Hard date on calendar',
-  'soft-organizational-gate': 'Soft organizational gate',
-  'no-hard-date-found': 'No hard date found',
+  'hard-calendar-gate': 'Tied to a fixed date',
+  'soft-organizational-gate': 'Waits on their internal approval',
+  'no-hard-date-found': 'No fixed date said',
 }
 
 // Same chip language as StanceTag below — open/kept/broken commitment status.
@@ -221,7 +221,7 @@ export const DealView = memo(function DealView({ data }: Props) {
     return (
       <EmptyState
         title="Deals"
-        standfirst="Pipeline and deal psychology from meetings you already captured."
+        standfirst="Your deals, from the meetings you recorded."
         headline="No deals mapped yet."
         body="Deals appear here after Métis extracts them from meeting summaries. Record or import meetings that mention opportunities, then click Update Intelligence. An empty list is not fake demo data."
       />
@@ -298,7 +298,7 @@ export const DealView = memo(function DealView({ data }: Props) {
                     <Row
                       label="Value"
                       value={`${fmtAmount(deal.amount_pending.currency, deal.amount_pending.value)} (unconfirmed)`}
-                      title={deal.amount_pending.quote || 'Extracted from a meeting, not yet reviewed.'}
+                      quote={deal.amount_pending.quote}
                       extra={
                         <AcceptSuggestion
                           entityKind="deal"
@@ -317,7 +317,7 @@ export const DealView = memo(function DealView({ data }: Props) {
                     <Row
                       label="Close date"
                       value={`${shortDate(deal.close_date_pending.value) || deal.close_date_pending.value} (unconfirmed)`}
-                      title={deal.close_date_pending.quote || 'Extracted from a meeting, not yet reviewed.'}
+                      quote={deal.close_date_pending.quote}
                       extra={
                         <AcceptSuggestion
                           entityKind="deal"
@@ -336,8 +336,9 @@ export const DealView = memo(function DealView({ data }: Props) {
                       ? bandLabel[deal.win_likelihood_band]
                       : deal.win_likelihood_band_pending
                         ? `${bandLabel[deal.win_likelihood_band_pending]} (unconfirmed)`
-                        : 'Ungraded (no cited evidence)'
+                        : 'Not rated'
                   }
+                  quote={deal.win_likelihood_band_pending ? (deal.win_likelihood_band_pending_evidence ?? '') : undefined}
                   dot={deal.win_likelihood_band ? bandColor[deal.win_likelihood_band] : 'rgba(255,255,255,0.28)'}
                   extra={
                     deal.field_state?.win_likelihood_band === 'extracted' && (
@@ -352,13 +353,13 @@ export const DealView = memo(function DealView({ data }: Props) {
                 />
                 {deal.band_evidence && (
                   <div className="border-b border-white/5 pb-1.5 text-xs italic text-white/60">
-                    Why this band: &ldquo;{deal.band_evidence}&rdquo;
+                    Why this rating: &ldquo;{deal.band_evidence}&rdquo;
                   </div>
                 )}
                 {deal.velocity && (
                   <>
                     <Row
-                      label="Velocity"
+                      label="Timing"
                       value={velocityLabel[deal.velocity.signal] ?? deal.velocity.signal}
                       title={deal.velocity.evidence || undefined}
                       extra={
@@ -388,7 +389,7 @@ export const DealView = memo(function DealView({ data }: Props) {
             </div>
 
             <div className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-5">
-              <div className="mb-3 flex items-baseline justify-between">
+              <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3">
                 <h3 className="text-sm font-semibold uppercase tracking-wide text-white/60">
                   Commitments
                 </h3>
@@ -412,7 +413,7 @@ export const DealView = memo(function DealView({ data }: Props) {
                         >
                           {c.status}
                         </span>
-                        <Source file={c.meeting} date={c.date} quote={c.quote} showQuote />
+                        <Source file={c.meeting} date={c.date} quote={c.quote} said={c.text} showQuote />
                       </div>
                       <p className="mt-1.5 break-words text-xs text-white/80 [overflow-wrap:anywhere]">{c.text}</p>
                       <div className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-white/60">
@@ -445,7 +446,7 @@ export const DealView = memo(function DealView({ data }: Props) {
 
             <div className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-5">
               <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-white/60">
-                Call-grade timeline
+                How each call went
               </h3>
               <div className="space-y-3">
                 {deal.call_grades.map((cg, i) => (
@@ -474,7 +475,7 @@ export const DealView = memo(function DealView({ data }: Props) {
                   </div>
                 ))}
                 {deal.call_grades.length === 0 && (
-                  <div className="text-xs text-white/60">No call grades recorded.</div>
+                  <div className="text-xs text-white/60">No call read yet.</div>
                 )}
               </div>
             </div>
@@ -488,7 +489,7 @@ export const DealView = memo(function DealView({ data }: Props) {
             {!analysed && (
             <>
             <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-white/60">
-              Psychology claims ({deal.claims.length})
+              What was said ({deal.claims.length})
             </h3>
             <div className="space-y-3">
               {deal.claims.map((claim, i) => {
@@ -529,7 +530,7 @@ export const DealView = memo(function DealView({ data }: Props) {
                           </span>
                         )}
                       </div>
-                      {claim.source.quoted === false ? (
+                      {repeats(claim.source.quote_or_paraphrase, claim.statement) ? null : claim.source.quoted === false ? (
                         <div className="break-words [overflow-wrap:anywhere]">{claim.source.quote_or_paraphrase}</div>
                       ) : (
                         <div className="break-words italic [overflow-wrap:anywhere]">
@@ -541,9 +542,9 @@ export const DealView = memo(function DealView({ data }: Props) {
                 )
               })}
               {deal.claims.length === 0 && (
-                <div className="rounded-lg border border-dashed border-white/15 p-6 text-center text-xs text-white/60">
-                  No claims extracted for this deal yet.
-                </div>
+                <p className="text-xs text-white/60">
+                  Nothing noted from the calls of this deal yet.
+                </p>
               )}
             </div>
             </>
@@ -565,6 +566,7 @@ function Row({
   linkTo,
   linkTitle,
   extra,
+  quote,
 }: {
   label: string
   value: string
@@ -574,21 +576,28 @@ function Row({
   linkTitle?: string
   // Rendered after the value — the dashboard's Accept-suggestion affordance, when a caller has one.
   extra?: React.ReactNode
+  /** The words behind an unconfirmed value: read them before pressing Accept. */
+  quote?: string
 }) {
   return (
-    <div className="flex items-center justify-between border-b border-white/5 pb-1.5">
-      <dt className="text-white/60">{label}</dt>
-      <dd className="flex items-center gap-1.5 font-medium text-white/85" title={title}>
-        {dot && <span className="h-2 w-2 rounded-full" style={{ background: dot }} />}
-        {linkTo ? (
-          <Link to={linkTo} title={linkTitle} className="hover:text-mantu-light hover:underline">
-            {value}
-          </Link>
-        ) : (
-          value
-        )}
-        {extra}
-      </dd>
+    <div className="border-b border-white/5 pb-1.5">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <dt className="text-white/60">{label}</dt>
+        <dd className="ml-auto flex min-w-0 items-center gap-1.5 text-right font-medium text-white/85 [overflow-wrap:anywhere]" title={title}>
+          {dot && <span className="h-2 w-2 flex-shrink-0 rounded-full" style={{ background: dot }} />}
+          {linkTo ? (
+            <Link to={linkTo} title={linkTitle} className="hover:text-mantu-light hover:underline">
+              {value}
+            </Link>
+          ) : (
+            value
+          )}
+        </dd>
+      </div>
+      {quote !== undefined && (
+        <p className="mt-1 text-xs text-white/80 [overflow-wrap:anywhere]">{quote ? <q className="italic">{quote}</q> : 'No exact words kept'}</p>
+      )}
+      {extra && <div className="mt-1 flex justify-end">{extra}</div>}
     </div>
   )
 }

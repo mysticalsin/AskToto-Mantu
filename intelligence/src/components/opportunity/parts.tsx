@@ -39,20 +39,20 @@ export function MeetingLink({ evidence }: { evidence: Pick<Evidence, 'meeting' |
 }
 
 /** A verbatim quote and its source meeting. An empty quote says so, and is never filled in. */
-export function EvidenceLine({ evidence, label }: { evidence: Evidence; label?: string }) {
+export function EvidenceLine({ evidence, label, said }: { evidence: Evidence; label?: string; said?: string }) {
   return (
     <figure className="rounded-md border-l-2 border-mantu/50 bg-black/20 px-3 py-2">
       {label && <div className="mb-0.5 text-xs font-semibold uppercase tracking-wide text-white/60">{label}</div>}
-      <Source file={evidence.meeting} title={evidence.title} date={evidence.date} quote={evidence.quote} showQuote />
+      <Source file={evidence.meeting} title={evidence.title} date={evidence.date} quote={evidence.quote} said={said} showQuote />
     </figure>
   )
 }
 
 export function EmptyNote({ children }: { children: ReactNode }) {
   return (
-    <div className="rounded-lg border border-dashed border-white/15 px-4 py-5 text-center text-xs leading-relaxed text-white/60" role="status">
+    <p className="text-xs leading-relaxed text-white/60" role="status">
       {children}
-    </div>
+    </p>
   )
 }
 
@@ -60,14 +60,14 @@ const STATUS_COPY: Record<RunStatus | 'not_run', { tone: Tone; label: string; de
   complete: { tone: 'good', label: 'Fully analysed', detail: 'The focused pass ran with the full field set.' },
   lean: {
     tone: 'warn',
-    label: 'Lean analysis',
+    label: 'Short analysis',
     detail: 'Only the on-device model was available, so a reduced field set was analysed.'
   },
   partial: { tone: 'warn', label: 'Partly analysed', detail: 'Some of this call could not be analysed.' },
-  skipped_no_provider: { tone: 'neutral', label: 'Not analysed', detail: 'No AI provider was available when this call was indexed.' },
+  skipped_no_provider: { tone: 'neutral', label: 'Not analysed', detail: 'No AI was available when this call was read.' },
   skipped_not_fit: { tone: 'neutral', label: 'Not analysed', detail: 'This call did not fit the on-device model on this Mac.' },
   failed: { tone: 'bad', label: 'Analysis failed', detail: 'The model returned something unusable twice.' },
-  not_run: { tone: 'neutral', label: 'Not analysed yet', detail: 'This call was indexed before the opportunity analysis existed.' }
+  not_run: { tone: 'neutral', label: 'Not analysed yet', detail: 'This call has not been analysed yet.' }
 }
 
 export function RunBadge({ call }: { call: Pick<CallInsight, 'status' | 'omitted'> }) {
@@ -89,8 +89,8 @@ export function CoverageNote({ calls }: { calls: readonly CallInsight[] }) {
   return (
     <p className="text-xs leading-relaxed text-white/60" role="status">
       {analysed.length} of {calls.length} call{calls.length === 1 ? '' : 's'} analysed
-      {lean > 0 && ` · ${lean} with the reduced on-device analysis`}
-      {notRun > 0 && ` · ${notRun} indexed before the analysis existed (analysed when re-indexed)`}
+      {lean > 0 && ` · ${lean} with the shorter analysis`}
+      {notRun > 0 && ` · ${notRun} not analysed yet`}
       {other > 0 && ` · ${other} skipped or failed`}.
     </p>
   )

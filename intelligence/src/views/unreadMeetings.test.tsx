@@ -69,7 +69,7 @@ describe('a backlog longer than the list', () => {
 
   it('never says all meetings are read while some wait', () => {
     const html = renderToStaticMarkup(<StatsView data={{ ...data, ingest_errors: [], ...backlog } as DashboardData} />)
-    expect(html).not.toContain('ingested cleanly')
+    expect(html).not.toContain('read without a problem')
     expect(html).toContain('300 meetings not read yet')
   })
 })

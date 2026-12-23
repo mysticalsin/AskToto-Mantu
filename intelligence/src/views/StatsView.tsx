@@ -146,8 +146,8 @@ export const StatsView = memo(function StatsView({ data }: Props) {
       )}
 
       <div className="mt-6 grid grid-cols-2 gap-4 md:grid-cols-4">
-        <StatTile label="Meetings ingested" value={data.status.meetings} />
-        <StatTile label="Deals tracked" value={data.deals.length} />
+        <StatTile label="Meetings read" value={data.status.meetings} />
+        <StatTile label="Deals" value={data.deals.length} />
         <StatTile
           label="Closing rate"
           value={
@@ -157,8 +157,8 @@ export const StatsView = memo(function StatsView({ data }: Props) {
           }
         />
         <StatTile label="Coaching insights" value={data.coaching_insights.length} />
-        <StatTile label="People mapped" value={data.status.people} />
-        <StatTile label="Accounts mapped" value={data.status.accounts} />
+        <StatTile label="People" value={data.status.people} />
+        <StatTile label="Accounts" value={data.status.accounts} />
       </div>
 
       {/* Pipeline */}
@@ -176,7 +176,7 @@ export const StatsView = memo(function StatsView({ data }: Props) {
               </div>
             </Card>
             <Card>
-              <CardLabel>By win-likelihood band</CardLabel>
+              <CardLabel>By win likelihood</CardLabel>
               <div className="space-y-2">
                 <BarRow label="Good" value={bandDist.good} max={pipelineMax} color="var(--color-band-positive)" />
                 <BarRow label="Mixed" value={bandDist.mixed} max={pipelineMax} color="var(--color-band-stalled)" />
@@ -409,7 +409,7 @@ function ingestSummary(data: DashboardData): string {
   const { failed, waiting } = unreadCounts(data)
   const unread = failed + waiting
   if (unread > 0) return `${unread} meeting${unread === 1 ? '' : 's'} not read yet.`
-  return `All ${data.status.meetings} meeting${data.status.meetings === 1 ? '' : 's'} ingested cleanly.`
+  return `All ${data.status.meetings} meeting${data.status.meetings === 1 ? '' : 's'} read without a problem.`
 }
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {

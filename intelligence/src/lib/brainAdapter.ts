@@ -430,6 +430,7 @@ function toDeal(
     outcome: d.outcome,
     win_likelihood_band: likelihood.band, // null stays "ungraded": never fabricate a band
     win_likelihood_band_pending: likelihood.pending,
+    win_likelihood_band_pending_evidence: likelihood.pending ? (d.band_evidence ?? '') : '',
     amount,
     amount_pending: amountPending,
     close_date,

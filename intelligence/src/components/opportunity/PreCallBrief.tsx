@@ -93,7 +93,7 @@ export function PreCallBrief({ input, onDeal, onClose }: { input: BriefInput; on
               {brief.openObjections.map((o) => (
                 <li key={o.category}>
                   <div className="flex items-center gap-2 text-sm text-white/85">{o.objection}<Pill tone={o.status === 'open' ? 'bad' : 'warn'}>{o.status === 'open' ? 'Open' : 'Partly resolved'}</Pill></div>
-                  <EvidenceLine evidence={o.evidence} />
+                  <EvidenceLine evidence={o.evidence} said={o.objection} />
                 </li>
               ))}
             </ul>

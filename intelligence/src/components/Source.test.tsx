@@ -43,4 +43,16 @@ describe('a source names the meeting and the day, never the file', () => {
     expect(html).toContain('5 Mar 2025')
     expect(html).not.toContain('x.md')
   })
+
+  it('shows a quote once when it only repeats the sentence above it', () => {
+    expect(render(<Source file={FILE} quote="Send the proposal." said="Send the proposal" showQuote />)).not.toContain('<q')
+    expect(render(<Source file={FILE} quote="I will send it" said="Send the proposal" showQuote />)).toContain('I will send it')
+  })
+
+  it('tells two meetings with one title on one day apart by their time', () => {
+    const twin = (at: string) => ({ file: `2026-12-18_${at}00-call.md`, date: '2026-12-18', title: 'Contoso sync' })
+    const html = render(<Timeline meetings={[twin('0900'), twin('1430')]} />)
+    expect(html).toContain('09:00')
+    expect(html).toContain('14:30')
+  })
 })

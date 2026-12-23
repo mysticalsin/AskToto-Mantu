@@ -7,7 +7,7 @@ import { freshnessColor, freshnessLabel } from '../lib/format'
 import { AccountsOrPeople, EntityList } from '../components/EntityList'
 import { slug } from '../lib/slug'
 import { shortDate } from '../lib/dates'
-import { Source } from '../components/Source'
+import { repeats, Source } from '../components/Source'
 import { Timeline } from '../components/Timeline'
 import { AcceptSuggestion } from '../components/AcceptSuggestion'
 import { EmptyState } from '../components/EmptyState'
@@ -228,10 +228,10 @@ export const AccountsView = memo(function AccountsView({ data }: Props) {
                     <Link
                       key={p.slug}
                       to={`/people?person=${encodeURIComponent(p.slug)}`}
-                      className="flex items-center justify-between rounded-lg border border-white/5 bg-black/20 px-3 py-2 text-xs transition-colors hover:border-mantu/40 hover:bg-white/5"
+                      className="flex items-center justify-between gap-3 rounded-lg border border-white/5 bg-black/20 px-3 py-2 text-xs transition-colors hover:border-mantu/40 hover:bg-white/5"
                     >
                       <span className="text-white/80">{p.name}</span>
-                      {p.role && <span className="truncate text-white/60">{p.role}</span>}
+                      {p.role && <span className="text-right text-white/60">{p.role}</span>}
                     </Link>
                   )
                 })}
@@ -248,7 +248,7 @@ export const AccountsView = memo(function AccountsView({ data }: Props) {
                   <Link
                     key={d.bid_id || `${d.display_name}-${i}`}
                     to={`/deals?bid=${d.bid_id}`}
-                    className="flex items-center justify-between rounded-lg border border-white/5 bg-black/20 px-3 py-2 text-xs transition-colors hover:border-mantu/40 hover:bg-white/5"
+                    className="flex items-center justify-between gap-3 rounded-lg border border-white/5 bg-black/20 px-3 py-2 text-xs transition-colors hover:border-mantu/40 hover:bg-white/5"
                   >
                     <span className="text-white/80">{d.display_name}</span>
                     <span className="text-white/60">{d.stage}</span>
@@ -274,9 +274,9 @@ export const AccountsView = memo(function AccountsView({ data }: Props) {
                 Positive signals heard ({account.win_reasons.length})
               </h3>
               {account.win_reasons.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-white/15 p-6 text-center text-xs text-white/60">
+                <p className="text-xs text-white/60">
                   No positive signals heard on calls for this account yet.
-                </div>
+                </p>
               ) : (
                 <div className="space-y-3">
                   {account.win_reasons.map((r, i) => (
@@ -291,9 +291,9 @@ export const AccountsView = memo(function AccountsView({ data }: Props) {
                 Objections heard ({account.loss_reasons.length})
               </h3>
               {account.loss_reasons.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-white/15 p-6 text-center text-xs text-white/60">
+                <p className="text-xs text-white/60">
                   No objections heard on calls for this account yet.
-                </div>
+                </p>
               ) : (
                 <div className="space-y-3">
                   {account.loss_reasons.map((r, i) => (
@@ -315,6 +315,7 @@ function Row({
   dot,
   title,
   extra,
+  quote,
 }: {
   label: string
   value: string
@@ -322,15 +323,22 @@ function Row({
   title?: string
   // Rendered after the value — the dashboard's Accept-suggestion affordance, when a caller has one.
   extra?: React.ReactNode
+  /** The words behind an unconfirmed value: read them before pressing Accept. */
+  quote?: string
 }) {
   return (
-    <div className="flex items-center justify-between border-b border-white/5 pb-1.5">
-      <dt className="text-white/60">{label}</dt>
-      <dd className="flex items-center gap-1.5 font-medium text-white/85" title={title}>
-        {dot && <span className="h-2 w-2 rounded-full" style={{ background: dot }} />}
-        {value}
-        {extra}
-      </dd>
+    <div className="border-b border-white/5 pb-1.5">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <dt className="text-white/60">{label}</dt>
+        <dd className="ml-auto flex min-w-0 items-center gap-1.5 text-right font-medium text-white/85 [overflow-wrap:anywhere]" title={title}>
+          {dot && <span className="h-2 w-2 flex-shrink-0 rounded-full" style={{ background: dot }} />}
+          {value}
+        </dd>
+      </div>
+      {quote !== undefined && (
+        <p className="mt-1 text-xs text-white/80 [overflow-wrap:anywhere]">{quote ? <q className="italic">{quote}</q> : 'No exact words kept'}</p>
+      )}
+      {extra && <div className="mt-1 flex justify-end">{extra}</div>}
     </div>
   )
 }
@@ -360,7 +368,9 @@ const ReasonCard = memo(function ReasonCard({
       <p className="mt-2 break-words text-sm text-white/85 [overflow-wrap:anywhere]">{statement}</p>
       <div className="mt-2 rounded-md bg-black/20 p-2 text-xs text-white/60">
         <Source file={meeting} className="mb-1" />
-        <div className="break-words italic [overflow-wrap:anywhere]">{quote ? <q>{quote}</q> : 'No exact words kept'}</div>
+        {!repeats(quote, statement) && (
+          <div className="break-words italic [overflow-wrap:anywhere]">{quote ? <q>{quote}</q> : 'No exact words kept'}</div>
+        )}
       </div>
     </div>
   )

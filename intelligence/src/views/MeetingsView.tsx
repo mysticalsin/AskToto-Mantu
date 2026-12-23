@@ -280,7 +280,7 @@ const MeetingRow = memo(function MeetingRow({
     rowRef.current.scrollIntoView?.({ behavior: reduced ? 'auto' : 'smooth', block: 'center' })
   }, [highlighted])
   const callType = meeting.file ? callTypes[meeting.file] : undefined
-  const topics = meeting.topics ?? []
+  const topics = [...new Set(meeting.topics ?? [])]
   const shownTopics = topics.slice(0, 4)
   const extraTopics = topics.length - shownTopics.length
   // Sentiment can be absent (an ungraded/internal meeting) — show a neutral grey dot + honest label
@@ -292,7 +292,7 @@ const MeetingRow = memo(function MeetingRow({
   const accountNodeId = accountKey ? (accountNodeByKey.get(accountKey) ?? `account:${accountKey}`) : null
   const accountIsLinkable = accountNodeId !== null && accountNodeIds.has(accountNodeId)
   const accountBadgeClass =
-    'max-w-[140px] flex-shrink-0 truncate rounded-full bg-white/5 px-2 py-0.5 text-xs font-medium text-white/60'
+    'flex-shrink-0 rounded-full bg-white/5 px-2 py-0.5 text-xs font-medium text-white/60'
   return (
     <div
       ref={rowRef}
@@ -310,7 +310,7 @@ const MeetingRow = memo(function MeetingRow({
       />
       {hasSentiment && <span className="sr-only">{bandLabel[meeting.sentiment]}</span>}
       <span className="flex-shrink-0 whitespace-nowrap text-xs text-white/60">{shortDate(meeting.date) || 'Undated'}</span>
-      <span className="min-w-[180px] flex-1 truncate text-sm text-white/85">{meeting.title24}</span>
+      <span className="min-w-[180px] flex-1 text-sm text-white/85 [overflow-wrap:anywhere]">{meeting.title24}</span>
       {meeting.account && accountIsLinkable && (
         <Link
           to={`/graph?focus=${accountNodeId}`}
@@ -327,9 +327,9 @@ const MeetingRow = memo(function MeetingRow({
       )}
       {meeting.file && callType && <CallTypeMenu file={meeting.file} item={callType} onChanged={onChanged} />}
       {topics.length > 0 && (
-        <div className="flex flex-shrink-0 items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
           {shownTopics.map((t) => (
-            <span key={t} className="max-w-[100px] truncate rounded-full bg-white/[0.04] px-2 py-0.5 text-xs text-white/60">
+            <span key={t} className="rounded-full bg-white/[0.04] px-2 py-0.5 text-xs text-white/60">
               {t}
             </span>
           ))}

@@ -220,7 +220,7 @@ export const PeopleView = memo(function PeopleView({ data }: Props) {
             </div>
 
             <div className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-5">
-              <div className="mb-3 flex items-baseline justify-between">
+              <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3">
                 <h3 className="text-sm font-semibold uppercase tracking-wide text-white/60">Commitments</h3>
                 <span className="text-xs text-white/60">
                   {commitmentTotals.open} open · {commitmentTotals.kept} kept · {commitmentTotals.broken} broken
@@ -233,7 +233,7 @@ export const PeopleView = memo(function PeopleView({ data }: Props) {
                       <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${commitmentStatusStyle[c.status] ?? ''}`}>
                         {c.status}
                       </span>
-                      <Source file={c.meeting} date={c.date} quote={c.quote} showQuote />
+                      <Source file={c.meeting} date={c.date} quote={c.quote} said={c.text} showQuote />
                     </div>
                     <p className="mt-1.5 break-words text-xs text-white/80 [overflow-wrap:anywhere]">{c.text}</p>
                     {c.due_hint && <div className="mt-1 text-xs text-white/60">Due {c.due_hint}</div>}
@@ -248,7 +248,7 @@ export const PeopleView = memo(function PeopleView({ data }: Props) {
 
           <div className="xl:col-span-2">
             <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-white/60">
-              Stance trail ({sortedStanceTrail.length})
+              What they said ({sortedStanceTrail.length})
             </h3>
             <div className="space-y-3">
               {sortedStanceTrail.map((entry, i) => (
@@ -261,9 +261,9 @@ export const PeopleView = memo(function PeopleView({ data }: Props) {
                 </div>
               ))}
               {sortedStanceTrail.length === 0 && (
-                <div className="rounded-lg border border-dashed border-white/15 p-6 text-center text-xs text-white/60">
-                  No stance trail recorded for this person yet.
-                </div>
+                <p className="text-xs text-white/60">
+                  Nothing noted from what this person said yet.
+                </p>
               )}
             </div>
           </div>
@@ -281,6 +281,7 @@ function Row({
   linkTo,
   linkTitle,
   extra,
+  quote,
 }: {
   label: string
   value: string
@@ -290,21 +291,28 @@ function Row({
   linkTitle?: string
   // Rendered after the value — the dashboard's Accept-suggestion affordance, when a caller has one.
   extra?: React.ReactNode
+  /** The words behind an unconfirmed value: read them before pressing Accept. */
+  quote?: string
 }) {
   return (
-    <div className="flex items-center justify-between border-b border-white/5 pb-1.5">
-      <dt className="text-white/60">{label}</dt>
-      <dd className="flex items-center gap-1.5 font-medium text-white/85" title={title}>
-        {dot && <span className="h-2 w-2 rounded-full" style={{ background: dot }} />}
-        {linkTo ? (
-          <Link to={linkTo} title={linkTitle} className="hover:text-mantu-light hover:underline">
-            {value}
-          </Link>
-        ) : (
-          value
-        )}
-        {extra}
-      </dd>
+    <div className="border-b border-white/5 pb-1.5">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <dt className="text-white/60">{label}</dt>
+        <dd className="ml-auto flex min-w-0 items-center gap-1.5 text-right font-medium text-white/85 [overflow-wrap:anywhere]" title={title}>
+          {dot && <span className="h-2 w-2 flex-shrink-0 rounded-full" style={{ background: dot }} />}
+          {linkTo ? (
+            <Link to={linkTo} title={linkTitle} className="hover:text-mantu-light hover:underline">
+              {value}
+            </Link>
+          ) : (
+            value
+          )}
+        </dd>
+      </div>
+      {quote !== undefined && (
+        <p className="mt-1 text-xs text-white/80 [overflow-wrap:anywhere]">{quote ? <q className="italic">{quote}</q> : 'No exact words kept'}</p>
+      )}
+      {extra && <div className="mt-1 flex justify-end">{extra}</div>}
     </div>
   )
 }

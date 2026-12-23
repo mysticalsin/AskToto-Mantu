@@ -60,8 +60,8 @@ export function assessDeal(deal: Deal0, dealCalls: readonly CallInsight[], now: 
       ...base,
       action: {
         id: 'no-evidence',
-        action: 'No call of this deal has been analysed yet',
-        rule: 'Risk and next best action need at least one call analysed by the opportunity pass. Calls recorded before it existed are analysed when they are re-indexed.',
+        action: 'Not known yet: no call of this deal has been analysed.',
+        rule: 'Risk and the next step need at least one analysed call.',
         evidence: []
       }
     }

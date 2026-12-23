@@ -52,7 +52,7 @@ export function AnalysePastView({
           {status.pending} indexed call{status.pending === 1 ? '' : 's'} not analysed yet.
         </div>
         <p className="mt-1 text-xs text-white/60">
-          Runs only the opportunity analysis on calls you already have. Nothing else is re-indexed.
+          Runs only the opportunity analysis on calls you already have. Nothing else is read again.
           {coachingOff && ' Your organisation has coaching switched off, so no coaching moments are kept.'}
         </p>
         {status.stoppedBecause && <p className="mt-1 text-xs text-white/60">{STOPPED[status.stoppedBecause]}</p>}

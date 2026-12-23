@@ -57,7 +57,7 @@ function buildNodeItem(n: GraphNode) {
   return {
     id: n.id,
     label: n.label,
-    title: `${n.label}${quiet}${n.single_threaded ? ' · SINGLE-THREADED' : ''}${n.unmapped ? ' · no people mapped' : ''}`,
+    title: `${n.label}${quiet}${n.single_threaded ? ' · one contact only' : ''}${n.unmapped ? ' · no people known yet' : ''}`,
     shape: 'dot',
     size: TYPE_SIZE[n.type],
     color: {
@@ -551,12 +551,12 @@ export function GraphView({ data }: Props) {
               )}
               {selected.single_threaded && (
                 <div className="rounded-md border border-amber-400/25 bg-amber-400/10 px-2 py-1 text-xs text-amber-200/90">
-                  Single-threaded: this deal's account has one mapped contact. One departure kills the thread; map a second stakeholder.
+                  Only one contact is known at this deal's account.
                 </div>
               )}
               {selected.unmapped && (
                 <div className="rounded-md border border-amber-400/25 bg-amber-400/10 px-2 py-1 text-xs text-amber-200/90">
-                  Unexplored: no people mapped at this account yet. The relationship exists only on paper.
+                  No person is known at this account yet.
                 </div>
               )}
               {selected.is_client_facing !== undefined && (
@@ -685,7 +685,7 @@ export function GraphView({ data }: Props) {
                       <span className="truncate text-xs text-white/60">{n.account}</span>
                     )}
                     <span className="ml-auto shrink-0 rounded-full bg-amber-400/10 px-1.5 py-0.5 text-xs font-semibold text-amber-200/90">
-                      {n.single_threaded ? 'single-threaded' : 'unmapped'}
+                      {n.single_threaded ? 'one contact' : 'no people known'}
                     </span>
                   </div>
                 </button>
@@ -731,7 +731,7 @@ export function GraphView({ data }: Props) {
 
         {/* Win/Loss & ROI intelligence */}
         <div className="shrink-0 border-b border-[var(--color-mantu-border)] p-4">
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-white/60">Win/Loss &amp; ROI</h3>
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-white/60">Wins and losses</h3>
           <select
             value={roiScope.type === 'all' ? 'all' : `${roiScope.type}:${roiScope.key}`}
             onChange={(e) => {
@@ -900,16 +900,11 @@ export function GraphView({ data }: Props) {
           </div>
 
           <p className="mt-4 text-xs leading-relaxed text-white/60">
-            Node fill = community (real connected-component clustering, not hand-assigned). Deal-node ring =
-            win-likelihood band. Solid edges = extracted directly from source. Dashed = inferred or ambiguous.
-            Fading = going cold: full strength ≤14 days since last meeting, dimmed ≤45, ghosted beyond.
-            Relationship entropy made visible.
+            Colour: records that are linked. Ring on a deal: win likelihood. Solid line: said in a meeting;
+            dashed: inferred. The longer since the last meeting, the fainter: full up to 14 days, dimmed up to 45.
           </p>
         </div>
 
-        <div className="shrink-0 border-t border-[var(--color-mantu-border)] px-4 py-2 text-xs text-white/60">
-          {graph.nodes.length} nodes · {graph.edges.length} edges · {communityGroups.length} communit{communityGroups.length === 1 ? 'y' : 'ies'}
-        </div>
       </aside>
     </div>
   )

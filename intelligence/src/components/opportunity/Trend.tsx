@@ -42,7 +42,7 @@ export function Trend({
           {points.length === 0 ? 'No measured calls yet.' : 'One measured call so far; a trend needs at least two.'}
         </div>
       ) : (
-        <svg viewBox={`0 0 ${W} ${H}`} className="mt-2 block w-full" role="img" aria-label={`${title}, ${points.length} calls`}>
+        <svg viewBox={`0 0 ${W} ${H}`} className="mt-2 block w-full" role="img" aria-label={`${title}, ${points.length} call${points.length === 1 ? '' : 's'}`}>
           {reference !== undefined && (
             <line x1={pad} x2={W - pad} y1={y(reference)} y2={y(reference)} stroke="rgba(255,255,255,0.25)" strokeDasharray="3,3" vectorEffect="non-scaling-stroke" />
           )}

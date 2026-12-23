@@ -67,7 +67,7 @@ export function BarRow({
   const pct = max > 0 ? Math.min(100, (value / max) * 100) : 0
   return (
     <div className="flex items-center gap-3">
-      <div className="w-36 flex-shrink-0 truncate text-xs text-white/60" title={label}>
+      <div className="w-36 flex-shrink-0 text-xs text-white/60 [overflow-wrap:anywhere]">
         {label}
       </div>
       <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-white/5">
