@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { app } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AccountEntitySchema, MeetingExtractionSchema } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
@@ -8,7 +9,7 @@ import { installSpeechReadPolicy } from '../brain/__fixtures__/speech-read-polic
 import { AGENDA_MEMORY_FILE, readAgendaMemory, resetAgendaMemoryCacheForTests } from '../brain/agenda-memory'
 import { brainDir } from '../brain/brain-root'
 import { ingestExtraction, resumeBackfillIfPending } from '../brain/ingest'
-import { publishAll, wikiDir } from '../brain/publish'
+import { publishAll, removeWiki, wikiDir } from '../brain/publish'
 import { retractMeeting } from '../brain/retract-meeting'
 import { readMeetingExtraction, slugify, writeAccount, writeMeetingExtraction } from '../brain/store'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
@@ -16,7 +17,10 @@ import { removePublishedCopies } from './settings-set-effects'
 
 const live = vi.hoisted(() => ({ settings: {} as unknown, graphPurged: 0 }))
 
-vi.mock('electron')
+vi.mock('electron', async () => ({
+  ...(await import('../../../__mocks__/electron')),
+  dialog: { showMessageBox: vi.fn(async () => ({ response: 0 })) }
+}))
 vi.mock('../store', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../store')>()),
   getSettings: () => live.settings
@@ -63,6 +67,19 @@ async function seed(): Promise<void> {
   )
 }
 
+/** A cloud check that answers 'dataless' for paths holding `name`; returns the size of each probe it ran. */
+const cloudOnly = (name: string): number[] => {
+  const probes: number[] = []
+  useStorageForTests({
+    detector: {
+      classify: async (files) => {
+        probes.push(files.length)
+        return new Map(files.map((f) => [f.path, f.path.includes(name) ? ('dataless' as const) : ('local' as const)]))
+      }
+    }
+  })
+  return probes
+}
 const on = (): Settings => ({ meetingsFolder: folder, encryptTranscripts: false, publishBrainPages: true }) as Settings
 const off = (): Settings => ({ ...on(), publishBrainPages: false })
 
@@ -74,6 +91,8 @@ beforeEach(() => {
   s = on()
   live.settings = s
   live.graphPurged = 0
+  // The marker of an unfinished turn-off outlives a case in the shared userData folder.
+  rmSync(join(app.getPath('userData'), 'publish-removal-pending'), { force: true })
   mkdirSync(brainDir(s), { recursive: true })
 })
 
@@ -165,11 +184,32 @@ describe('what a removal takes with it', () => {
   it('conflict and temp copies of the agenda memory go too', async () => {
     await seed()
     const copies = [
-      put(join(brainDir(s), 'agenda-memory-LAPTOP.json'), '{}'),
-      put(join(brainDir(s), `${AGENDA_MEMORY_FILE}.0a1b2c3d4e5f.tmp`), '{}')
+      put(join(brainDir(s), 'agenda-memory-LAPTOP.json'), '{"schema_version":1,"records":[]}'),
+      put(join(brainDir(s), `${AGENDA_MEMORY_FILE}.0a1b2c3d4e5f.tmp`), '{"schema_version":1,"rec')
     ]
+    const other = put(join(brainDir(s), 'agenda-memory-mine.json'), '["my list"]')
     await retractMeeting(s, FILE, { reason: 'delete' })
     for (const copy of copies) expect(existsSync(copy)).toBe(false)
+    expect(existsSync(other)).toBe(true)
+  })
+
+  it('an agenda memory copy that is not on this device stays and leaves the retraction unfinished', async () => {
+    await seed()
+    const copy = put(join(brainDir(s), 'agenda-memory-LAPTOP.json'), '{"schema_version":1,"records":[]}')
+    cloudOnly('agenda-memory-LAPTOP')
+    expect((await retractMeeting(s, FILE, { reason: 'delete' })).complete).toBe(false)
+    expect(existsSync(copy)).toBe(true)
+  })
+
+  it('checks the published pages once per folder, not once per page', async () => {
+    await seed()
+    await publishAll(s)
+    for (let i = 0; i < 5; i++) put(join(wikiDir(s), 'people', `note-${i}.md`), `# note ${i}\n`)
+    const probes = cloudOnly('no such name')
+    live.settings = off()
+    await removeWiki(off())
+    // The root, people, accounts, deals and meetings.
+    expect(probes.length <= 5).toBe(true)
   })
 
   it('turning publishing off also drops the graph built from the pages', async () => {
