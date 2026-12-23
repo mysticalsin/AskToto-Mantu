@@ -1263,7 +1263,7 @@ export function App(): JSX.Element {
     }
   })
   const startWatchdog = useStartWatchdog(
-    listen.listening,
+    listen,
     !!(operatorGateNotice || listen.error || cloudConsentFlow.request || navigationGuardRequest),
     setOperatorGateNotice
   )
