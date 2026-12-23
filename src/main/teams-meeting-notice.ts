@@ -4,7 +4,11 @@ import { join } from 'node:path'
 import { BrowserWindow } from 'electron'
 import { IPC } from '@shared/ipc'
 import { COMMAND_CONFIRM_IPC } from '@shared/metis-command-contract'
-import { detectConsentObjection, type ConsentNoticeLocale } from '@shared/recording-consent-notice'
+import {
+  consentNoticeLanguage,
+  detectConsentObjection,
+  type ConsentNoticeLocale
+} from '@shared/recording-consent-notice'
 import {
   TEAMS_NOTICE_LINES,
   TEAMS_NOTICE_TEXT,
@@ -663,7 +667,7 @@ function consentLocale(deps: TeamsNoticeDeps): { userLanguage: string | null; sy
   try {
     const { getSettings } = require('./store') as typeof import('./store')
     const s = getSettings()
-    userLanguage = (s.outputLanguage && s.outputLanguage !== 'auto' ? s.outputLanguage : s.asrLanguage) || null
+    userLanguage = consentNoticeLanguage(s.asrLanguage, s.outputLanguage)
   } catch {
     userLanguage = null
   }

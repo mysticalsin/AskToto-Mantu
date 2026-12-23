@@ -1109,7 +1109,8 @@ export function App(): JSX.Element {
   startListenRef.current = startListen
 
   // Recap fires after the drain. A worker crash is that Stop. Coaching is a second ask.
-  const liveTitle = (): string => defaultMeetingTitle(listen.lines, meetingRunMode())
+  // A quoted first line is a display excerpt, never a calendar subject: it must not choose the mode.
+  const liveTitle = (): string => ''
   const cloudCoachOn = afterMeetingCoachEnabled(settings)
   const generateColdCallCoaching = useCallback(() => {
     if (!coldCallSummarySelected(classifiedLiveMode(meetingRunMode(), liveTitle()))) return undefined
@@ -1172,7 +1173,7 @@ export function App(): JSX.Element {
     const runId = ask.run({
       mode: preferLocalSummary ? 'summary' : 'recap',
       transcript: tx,
-      recapMode: savedRecapMode(meetingRunMode(), defaultMeetingTitle(listen.lines, meetingRunMode())),
+      recapMode: savedRecapMode(meetingRunMode()),
       // Inert server-side for mode:'recap'/'summary' (the transcript alone builds the request) — but keeps
       // retryAnswer's replay-gate (ask.answer?.prompt) truthy so "Retry summary" works after a failure,
       // same reasoning as the Summarize quick action above.

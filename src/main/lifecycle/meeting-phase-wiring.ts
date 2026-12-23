@@ -1,4 +1,5 @@
 import type { InputSessionStopReason } from '@shared/input-session'
+import { meetingPace } from '../speech-behind'
 import type { MeetingPhaseSnapshot, MeetingPhaseTransitionRequest } from '@shared/meeting-phase'
 import { isMeetingActivePhase } from '@shared/meeting-phase'
 import type { InputSessionAuthority } from '../input-session-authority'
@@ -252,6 +253,7 @@ export function applyMeetingPhaseAction(authority: PhaseAuthority, request: Meet
   const { startedAt } = request
   switch (request.action) {
     case 'capturing':
+      if (startedAt !== null) meetingPace.meetingStarted(startedAt)
       return authority.markMeetingCapturing(startedAt)
     case 'pause':
       return authority.pauseMeeting(startedAt)

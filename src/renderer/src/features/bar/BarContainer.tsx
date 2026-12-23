@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { PublicSettings } from '@shared/ipc'
+import { consentNoticeLanguage } from '@shared/recording-consent-notice'
 import { Bar } from '../../components/Bar'
 import {
   appendSpokenText,
@@ -498,11 +499,7 @@ export function BarContainer(props: BarContainerProps): JSX.Element {
             requestReporter('crash')
             if (typeof openSettings === 'function') openSettings('about')
           }}
-          consentLanguage={
-            (settings?.outputLanguage && settings.outputLanguage !== 'auto'
-              ? settings.outputLanguage
-              : settings?.asrLanguage) || null
-          }
+          consentLanguage={consentNoticeLanguage(settings?.asrLanguage, settings?.outputLanguage)}
           consentObjectionStopped={consentObjectionStopped}
           onDismissConsentObjectionStopped={onDismissConsentObjectionStopped}
           onConsentObjectionStop={onConsentObjectionStop}

@@ -103,6 +103,14 @@ function parseSupportedLocale(raw?: string | null): ConsentNoticeLocale | null {
 }
 
 /**
+ * The notice is read by the people in the meeting: the spoken language decides, then a non-English answer
+ * language. Null leaves it to the system locale.
+ */
+export function consentNoticeLanguage(spoken?: string | null, answers?: string | null): string | null {
+  return parseSupportedLocale(spoken) ?? (parseSupportedLocale(answers) === 'en' ? null : parseSupportedLocale(answers))
+}
+
+/**
  * Always returns English first, plus the local supported language (FR, ES, or PT)
  * based on the user's Métis language selection (falling back to systemLocale when "auto").
  */
