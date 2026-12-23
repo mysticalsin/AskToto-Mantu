@@ -11,6 +11,7 @@ import { OptionalComponentsSection, type OptionalComponentsBridge } from './Opti
 import { SpeechBackupStatus, useSpeechBackup } from './SpeechBackupStatus'
 import { appleSpeechOption, parakeetOptionLabel } from './speech-backup-copy'
 import { SpeechPackSection, type SpeechPackBridge } from './SpeechPackSection'
+import { SpeechModelCards } from './SpeechModelCards'
 import { SpeechModelCatalog } from './SpeechModelCatalog'
 import { CohereDeviceModelCard } from './CohereDeviceModelCard'
 import { WhisperDeviceModelCard } from './WhisperDeviceModelCard'
@@ -53,6 +54,7 @@ export function OnDeviceSpeechSettings({
       <WhisperDeviceModelCard engine={settings.asrEngine} />
       <CohereDeviceModelCard engine={settings.asrEngine} />
       <VoxtralAudioModelCard />
+      <SpeechModelCards onUse={(asrEngine) => patch({ asrEngine })} />
       <div className="flex flex-col gap-1.5 px-1 py-1">
         <label className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
           Transcription engine

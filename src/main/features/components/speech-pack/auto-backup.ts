@@ -402,6 +402,12 @@ export function createAutoBackup(ports: AutoBackupPorts) {
       soon()
       return { ok: true }
     },
+    /** A person asked for the newer build of a pack that is already usable. */
+    update(): void {
+      if (stopped || !state || inFlight) return
+      ready = false
+      soon()
+    },
     status: (): BackupStatus => ({ ...status }),
     /** Cancels the timer and writes the state before the service shuts down. */
     async stop(): Promise<void> {

@@ -1,0 +1,215 @@
+/**
+ * Lets a person download, use and remove any speech model. Downloads go through the pinned, hash-checking
+ * downloader into the folders the device provisioners already read. Pure of Electron: see lifecycle/.
+ */
+import { mkdirSync, statSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import type { SpeechModelAction, SpeechModelCard, SpeechModelCardState } from '@shared/speech-model-cards'
+import {
+  chooseSpeechModel,
+  speechModelProblems,
+  type SpeechPcFacts,
+  type SpeechSpeed
+} from '@shared/speech-model-choice'
+import { SPEECH_MODELS, type SpeechModelId, type SpeechModelRow } from '@shared/speech-model-table'
+import { downloadPinnedComponent } from './asr-pinned-download'
+import { chosenTierFirst, readChosenTier, writeChosenTier } from './speech-chosen-tier'
+
+const DISK_HEADROOM_BYTES = 512 * 1024 * 1024
+
+export interface SpeechModelTier {
+  /** The engine's model folder; each model sits in `<root>/<id>/`. */
+  readonly root: string
+  readonly baseUrl: string
+  readonly files: readonly { filename: string; bytes: number; sha256: string }[]
+}
+
+interface ParakeetState {
+  ready: boolean
+  included: boolean
+  update: boolean
+  progress?: number
+  error?: string
+}
+
+export interface SpeechModelLibraryDeps {
+  settings: () => { asrEngine: string; asrLanguage: string }
+  setEngine: (engine: SpeechModelRow['engine']) => void
+  /** The engine an organization chose, or null. */
+  lockedEngine: () => string | null
+  /** Why nothing may be downloaded here, or null. */
+  blocked: () => string | null
+  pc: () => SpeechPcFacts
+  osLocale: () => string | null
+  speed: () => Promise<SpeechSpeed | null>
+  /** Null for Parakeet, which has its own pack. */
+  tier: (row: SpeechModelRow) => SpeechModelTier | null
+  /** Progress of a download the app started by itself. */
+  automatic?: (row: SpeechModelRow) => Promise<number | undefined>
+  fetchImpl: typeof globalThis.fetch
+  releaseHost: () => Promise<void>
+  stopAutomatic: (engine: SpeechModelRow['engine']) => Promise<void>
+  parakeet: {
+    state: () => ParakeetState | Promise<ParakeetState>
+    download: () => void
+    cancel: () => void
+  }
+}
+
+const installed = (tier: SpeechModelTier, id: SpeechModelId): boolean =>
+  tier.files.every((file) => {
+    try {
+      return statSync(join(tier.root, id, file.filename)).size === file.bytes
+    } catch {
+      return false
+    }
+  })
+
+export function createSpeechModelLibrary(deps: SpeechModelLibraryDeps) {
+  const running = new Map<SpeechModelId, { stop: AbortController; progress: number; done?: Promise<unknown> }>()
+  const failed = new Map<SpeechModelId, string>()
+
+  const rowOf = (id: SpeechModelId): SpeechModelRow | undefined => SPEECH_MODELS.find((row) => row.id === id)
+
+  /** The installed model the selected engine loads. */
+  function loaded(): SpeechModelId | undefined {
+    const engine = deps.settings().asrEngine
+    const rows = [...SPEECH_MODELS].filter((row) => row.engine === engine).sort((a, b) => b.quality - a.quality)
+    if (engine === 'parakeet') return rows[0]?.id
+    const found = rows.filter((row) => {
+      const tier = deps.tier(row)
+      return tier && installed(tier, row.id)
+    })
+    const root = found[0] && deps.tier(found[0])?.root
+    return root
+      ? chosenTierFirst(
+          found.map((row) => row.id),
+          root
+        )[0]
+      : undefined
+  }
+
+  async function list(): Promise<SpeechModelCard[]> {
+    const input = {
+      pc: deps.pc(),
+      language: deps.settings().asrLanguage,
+      osLocale: deps.osLocale(),
+      speed: await deps.speed().catch(() => null)
+    }
+    const picked = chooseSpeechModel(input).model?.id
+    const inUse = loaded()
+    const locked = deps.lockedEngine()
+    const pack = await deps.parakeet.state()
+    const automatic = await Promise.all(
+      SPEECH_MODELS.map((row) => (deps.tier(row) ? deps.automatic?.(row) : undefined))
+    )
+    return SPEECH_MODELS.map((row, index) => {
+      const tier = deps.tier(row)
+      const parakeet = tier ? null : pack
+      const progress = running.get(row.id)?.progress ?? parakeet?.progress ?? automatic[index]
+      const error = failed.get(row.id) ?? parakeet?.error
+      const ready = tier ? installed(tier, row.id) : Boolean(parakeet?.ready)
+      let state: SpeechModelCardState = 'not-downloaded'
+      if (locked && row.engine !== locked) state = 'blocked'
+      else if (progress !== undefined) state = 'downloading'
+      else if (ready && row.id === inUse) state = 'in-use'
+      else if (ready) state = parakeet?.included ? 'included' : 'ready'
+      else if (error) state = 'failed'
+      return {
+        id: row.id,
+        label: row.label,
+        downloadBytes: row.downloadBytes,
+        languages: row.languages,
+        state,
+        progress: progress ?? 0,
+        picked: row.id === picked,
+        problem: speechModelProblems(row, input)[0],
+        ...(error ? { error } : {}),
+        ...(parakeet?.update ? { update: true } : {})
+      }
+    })
+  }
+
+  function download(row: SpeechModelRow): void {
+    const reason = deps.blocked()
+    if (reason) return void failed.set(row.id, reason)
+    failed.delete(row.id)
+    const tier = deps.tier(row)
+    if (!tier) return deps.parakeet.download()
+    if (running.has(row.id)) return
+    const free = deps.pc().freeDiskBytes
+    if (typeof free === 'number' && free < row.downloadBytes + DISK_HEADROOM_BYTES) {
+      return void failed.set(row.id, 'Not enough free disk space')
+    }
+    const job = { stop: new AbortController(), progress: 0 }
+    running.set(row.id, job)
+    // Asking for a model ends an earlier "removed by me" for its engine.
+    job.done = rm(join(tier.root, '.user-removed'), { force: true })
+      .then(() =>
+        downloadPinnedComponent({
+          component: {
+            id: 'asr.whisper-base-q8',
+            version: row.id,
+            source: { kind: 'files', baseUrl: tier.baseUrl },
+            files: tier.files.map((file) => ({ path: file.filename, bytes: file.bytes, sha256: file.sha256 }))
+          },
+          destRoot: join(tier.root, row.id),
+          fetchImpl: deps.fetchImpl,
+          signal: job.stop.signal,
+          onProgress: (fraction) => {
+            job.progress = fraction
+          }
+        })
+      )
+      .catch((error: unknown) => {
+        if (!job.stop.signal.aborted) {
+          failed.set(row.id, error instanceof Error ? error.message.slice(0, 200) : 'Try again')
+        }
+      })
+      .finally(() => running.delete(row.id))
+  }
+
+  async function remove(row: SpeechModelRow): Promise<void> {
+    const tier = deps.tier(row)
+    if (!tier) return
+    running.get(row.id)?.stop.abort()
+    await deps.releaseHost().catch(() => undefined)
+    await rm(join(tier.root, row.id), { recursive: true, force: true })
+    mkdirSync(tier.root, { recursive: true })
+    // Or the next start would download it again.
+    writeFileSync(join(tier.root, '.user-removed'), '1\n', 'utf8')
+    if (readChosenTier(tier.root) === row.id) writeChosenTier(tier.root, null)
+  }
+
+  async function act(action: SpeechModelAction, id: SpeechModelId): Promise<void> {
+    const row = rowOf(id)
+    if (!row) return
+    const locked = deps.lockedEngine()
+    if (locked && row.engine !== locked) return
+    const tier = deps.tier(row)
+    if (action === 'download') return download(row)
+    if (action === 'remove') return remove(row)
+    if (action === 'cancel') {
+      if (!tier) return deps.parakeet.cancel()
+      const job = running.get(id)
+      return job ? job.stop.abort() : deps.stopAutomatic(row.engine)
+    }
+    const ready = tier ? installed(tier, id) : (await deps.parakeet.state()).ready
+    if (!ready) return
+    if (tier && row.engine === 'whisper') writeChosenTier(tier.root, id)
+    if (deps.settings().asrEngine !== row.engine) deps.setEngine(row.engine)
+  }
+
+  /** For the automatic step down: a model already being fetched or on disk. */
+  const present = (id: SpeechModelId): boolean => {
+    const row = rowOf(id)
+    const tier = row && deps.tier(row)
+    return Boolean(tier && installed(tier, id))
+  }
+  const finished = async (id: SpeechModelId): Promise<void> => void (await running.get(id)?.done)
+
+  return { list, act, present, finished }
+}
+
+export type SpeechModelLibrary = ReturnType<typeof createSpeechModelLibrary>

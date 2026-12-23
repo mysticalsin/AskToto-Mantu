@@ -31,6 +31,7 @@ import {
 import { registerSpeechPackIpc } from './ipc/speech-pack-ipc'
 import { registerSpeechRouteIpc } from './ipc/speech-route-ipc'
 import { registerMeetingMarksIpc } from './ipc/meeting-marks-ipc'
+import { parakeetWanted, registerSpeechModels } from './lifecycle/speech-models-wiring'
 import { hostAllowed } from './net/egress-policy'
 import { auditLog } from './logger'
 import { createSpeechPackEngine } from './features/components/speech-pack/engine'
@@ -277,16 +278,22 @@ export function startSpeechPackDesktopFromMain(options: {
             random: Math.random,
             blockReason,
             captureActive: options.captureActive,
-            secondModel: () => speechBackupIsSecondModel(getSettings(), speechHardware()),
+            secondModel: () => !parakeetWanted() && speechBackupIsSecondModel(getSettings(), speechHardware()),
             engineModelPending,
             holdsForEngine,
             admit: (request) => service.admitAutoBackup(request),
             engineState: () => service.autoBackupEngineState(),
             // Ready means the verified pack AND the package-carried sherpa runtime that loads it.
+            // A person who asked for the update no longer counts the earlier build as done.
             isReady: async () =>
               engineRuntimeClosureReady('parakeet', options.verifiedPackageContract) &&
-              (await resolveInstalledSpeechPack(options.rootDir, component, PARAKEET_ULTRA_INT8)).readiness.status ===
-                'ready',
+              (
+                await resolveInstalledSpeechPack(
+                  options.rootDir,
+                  component,
+                  parakeetWanted() ? undefined : PARAKEET_ULTRA_INT8
+                )
+              ).readiness.status === 'ready',
             freeBytes: async () => availableBytesAtPath(await nearestExistingPath(options.rootDir)),
             discardPartial: async () => {
               await service.action({ componentId: component.id, action: 'cancel', manifestIdentity })
@@ -422,6 +429,8 @@ export function startSpeechPackDesktop(options: {
     }
   }
   const backup = options.autoBackup?.(service) ?? null
+  const requireAuth = options.requireAuth
+  if (requireAuth) registerSpeechModels({ ...options, requireAuth, backup })
   refresh()
   const unregisterSpeech = registerSpeechPackIpc({
     ...options,

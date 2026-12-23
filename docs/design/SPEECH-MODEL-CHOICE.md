@@ -1,6 +1,19 @@
 # Speech model choice: the screen
 
-Status: the chooser and the speed check are built. The download behaviour and this screen are not built yet.
+Status: built (2026-12-23).
+
+## Automatic choice
+
+| This computer | Model |
+|---|---|
+| 2 cores or 4 GB, or below 4 cores or 8 GB | Whisper Base |
+| 4 cores and 8 GB or more | Cohere 2.0 Nano, for English and French; otherwise Whisper Base |
+| 6 cores and 16 GB or more | Parakeet v3 |
+| Speed check too slow | one step down, never up, and only for a choice Métis made itself |
+
+Cohere has no language detection. Measured on 2026-12-23 with the wrong language forced (English on French
+speech, French on English speech, one to three word answers, mixed speech; synthetic voices): every output
+stayed in the spoken language and word errors stayed below Whisper Base in each group.
 
 ## Where
 
