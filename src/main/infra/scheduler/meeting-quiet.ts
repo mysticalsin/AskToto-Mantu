@@ -11,7 +11,7 @@ import { cpus, totalmem } from 'node:os'
 import { adaptiveDeviceBudget, marketedRamGB } from '@shared/device-budget'
 
 export const QUIET_FLOOR_MS = 60 * 60_000
-export const QUIET_POLL_MS = 10_000
+const QUIET_POLL_MS = 10_000
 
 type Schedule = (run: () => void, ms: number) => void
 const defaultSchedule: Schedule = (run, ms) => {

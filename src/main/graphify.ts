@@ -9,7 +9,7 @@ import { getSettings, getApiKey, hasApiKey, getAllowedProviders } from './store'
 import { cappedNotice } from './llm/capped-notice'
 import { resolveMeetingsFolder } from './transcripts'
 import { readConfidentialMeetings } from './brain/publish'
-import { meetingListening, QUIET_POLL_MS } from './infra/scheduler/meeting-quiet'
+import { meetingListening } from './infra/scheduler/meeting-quiet'
 import { brainDir } from './brain/brain-root'
 import { listMeetingExtractions, readGraph, readIndex, readMeetingExtraction, slugify } from './brain/store'
 import type { GraphStatus, GraphRelated, Settings } from '@shared/ipc'
@@ -446,9 +446,16 @@ function fireScheduledRebuild(): void {
   rebuildTimer = null
   const rebuilds = scheduledRebuilds.splice(0)
   if (!rebuilds.length) return
-  // A build is running: keep every receipt joined to the next one, never settled while it can still publish.
-  if (building || buildFenceCount > 0) {
-    scheduledRebuilds.unshift(...rebuilds)
+  // A running build or a meeting (a build reads every meeting): come back. Receipts stay joined while a build can
+  // still publish; a meeting alone settles them now, so Disregard never waits for it, and one build stays owed.
+  const running = building || buildFenceCount > 0
+  const meeting = meetingListening()
+  if (running || meeting) {
+    if (running) scheduledRebuilds.unshift(...rebuilds)
+    else {
+      settleScheduledRebuilds(rebuilds)
+      scheduledRebuilds.push({ settle: () => undefined })
+    }
     rebuildTimer = setTimeout(fireScheduledRebuild, 5_000)
     return
   }
@@ -464,13 +471,6 @@ function fireScheduledRebuild(): void {
   }
   if (!hasAdmittedRequest) {
     settleScheduledRebuilds(rebuilds)
-    return
-  }
-  // A build waits for the meeting. Its receipts settle now: Disregard must not wait for a meeting to finish.
-  if (meetingListening()) {
-    settleScheduledRebuilds(rebuilds)
-    scheduledRebuilds.push({ settle: () => undefined })
-    rebuildTimer = setTimeout(fireScheduledRebuild, QUIET_POLL_MS)
     return
   }
   // buildGraph locks before its first await; Disregard waits for this callback before deleting the transcript.

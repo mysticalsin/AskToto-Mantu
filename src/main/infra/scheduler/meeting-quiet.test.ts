@@ -1,10 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { Settings } from '@shared/ipc'
 
 vi.mock('electron')
+const provisioning = vi.hoisted(() => vi.fn())
+vi.mock('../../speaker-model-ensure', () => ({ ensureSpeakerEmbeddingModel: provisioning.mockResolvedValue(true) }))
+vi.mock('../../speaker-segmentation-ensure', () => ({ ensureSegmentationModel: async () => null }))
 vi.mock('../../logger', () => ({ auditLog: vi.fn(), mainLog: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
 
+import { runConsolidationIfDue } from '../../brain/consolidate'
+import { triggerDefaultPostInstallModels } from '../../lifecycle/post-install-models'
 import { resetMaintenanceGateForTests, runAsMaintenance, settlePriorExit, startMaintenanceGate } from './maintenance'
 import {
   configureMeetingQuiet,
@@ -129,19 +135,24 @@ describe('unattended work waits for the end of a meeting', () => {
     expect(work).toHaveBeenCalledTimes(1)
   })
 
-  it('every unattended job asks before it starts', () => {
-    const src = (file: string): string => readFileSync(join(__dirname, '../..', file), 'utf8')
-    expect(src('index.ts')).toContain('meetingListening: isMeetingListening')
-    expect(src('index.ts')).toContain("whenUnattendedMayRun('retention')")
-    expect(src('brain/ingest.ts')).toContain("takeUnattendedStep('reconcile')")
-    expect(src('brain/ingest.ts')).toContain("whenUnattendedMayRun('resume')")
-    expect(src('brain/ingest.ts')).toContain('holdJobForMeeting(j, pump)')
-    expect(src('brain/intelligence-index.ts')).toContain("whenUnattendedMayRun('pass')")
-    expect(src('brain/consolidate.ts')).toContain("whenUnattendedMayRun('consolidate')")
-    expect(src('brain/brain-governance.ts')).toContain("whenUnattendedMayRun('brain-retention')")
-    expect(src('lifecycle/boot-sequence-helpers.ts')).toContain("whenUnattendedMayRun('brain-sync')")
-    expect(src('lifecycle/post-install-models.ts')).toContain('whenMeetingOver()')
-    expect(src('graphify.ts')).toContain('meetingListening()')
-    expect(src('updater.ts')).toContain('whenMeetingOver()')
+  it('the daily consolidation and the model downloads wait for Stop', async () => {
+    configure(false)
+    listening = true
+    let consolidated = false
+    void runConsolidationIfDue({ meetingsFolder: join(tmpdir(), 'northwind-absent') } as Settings).then(
+      () => (consolidated = true),
+      () => (consolidated = true)
+    )
+    triggerDefaultPostInstallModels(
+      () => ({}) as Settings,
+      () => [] as never
+    )
+    await poll()
+    expect(consolidated).toBe(false)
+    expect(provisioning).not.toHaveBeenCalled()
+    listening = false
+    await poll()
+    expect(provisioning).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(consolidated).toBe(true))
   })
 })

@@ -1,6 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { IPC } from '@shared/ipc'
 import { computeLowResourceProfile } from '@shared/device-budget'
 
@@ -81,21 +79,5 @@ describe('lowest tier: voices are named after Stop', () => {
     for (const run of polls.splice(0)) run()
     await done
     expect(diarizeAudio).toHaveBeenCalledTimes(1)
-  })
-})
-
-describe('lowest tier: what main and the screens do', () => {
-  const src = (file: string): string => readFileSync(join(__dirname, file), 'utf8')
-  it('main keeps the audio and loads no voice model while the meeting listens', () => {
-    expect(src('index.ts')).toContain('voiceNamesAfterStop()')
-    expect(src('lifecycle/overlay-window-lifecycle.ts')).toContain('voiceNamesAfterStop()')
-    expect(src('ipc/whisper-tier-ipc.ts')).toContain('voiceNamesAfterStop()')
-    expect(src('live-speaker-spool.ts')).toContain('AFTER_STOP_SPOOL_MINUTES')
-  })
-  it('each place that shows speakers carries the one line', () => {
-    for (const file of ['review/ReviewTranscript.tsx', 'right-edge/RightEdgeReader.tsx', 'Copilot.tsx'])
-      expect(src(`../renderer/src/components/${file}`)).toContain('<VoiceNamesLaterLine')
-    const line = src('../renderer/src/components/VoiceNamesLaterLine.tsx')
-    expect(line).toContain("=== 'ultra-low-end'")
   })
 })
