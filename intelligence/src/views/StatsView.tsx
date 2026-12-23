@@ -240,7 +240,6 @@ export const StatsView = memo(function StatsView({ data }: Props) {
                       value={c.meetingsPerMonth}
                       max={cadenceMax}
                       valueLabel={`${c.meetingsPerMonth.toFixed(1)}/mo`}
-                      delay={i * 0.05}
                     />
                   )
                   const href = graphFocusHref('account', c.account)
@@ -414,7 +413,7 @@ function ingestSummary(data: DashboardData): string {
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="mt-8">
+    <div className="below-fold mt-8">
       <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-white/60">{title}</h2>
       {children}
     </div>

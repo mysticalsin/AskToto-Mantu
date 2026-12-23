@@ -104,7 +104,7 @@ export function CoachingView({ data }: Props) {
             )}
           </section>
 
-          <section className="mb-8">
+          <section className="below-fold mb-8">
             <SectionTitle hint="Computed from the transcripts, no model involved. The last 30 calls, oldest on the left.">Trends</SectionTitle>
             <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
               <Trend title="Your share of the talking" points={model.talkRatio} format={(v) => pct(v)} reference={COACHING_THRESHOLDS.talkRatioMax} referenceLabel={`${pct(COACHING_THRESHOLDS.talkRatioMax)} flag line`} max={1} />
@@ -134,7 +134,7 @@ export function CoachingView({ data }: Props) {
             )}
           </section>
 
-          <section className="mb-8">
+          <section className="below-fold mb-8">
             <SectionTitle>Recurring themes</SectionTitle>
             {model.themes.length === 0 ? (
               <EmptyNote>No coaching moment has been recorded yet.</EmptyNote>
@@ -150,7 +150,7 @@ export function CoachingView({ data }: Props) {
             )}
           </section>
 
-          <section className="mb-10">
+          <section className="below-fold mb-10">
             <SectionTitle hint="Newest first. Open a call to see each moment with your words and a better alternative.">Call by call</SectionTitle>
             <div className="space-y-3">
               {callsNewestFirst.length === 0 ? (
@@ -172,7 +172,7 @@ export function CoachingView({ data }: Props) {
       )}
 
       {legacy.length > 0 && (
-        <section>
+        <section className="below-fold">
           <button onClick={() => setShowLegacy((v) => !v)} aria-expanded={showLegacy} className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-white/60 hover:text-white/80">
             Earlier notes from the general extraction ({legacy.length})
             <span className="text-mantu-light">{showLegacy ? 'Hide' : 'Show'}</span>

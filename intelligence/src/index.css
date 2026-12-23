@@ -85,3 +85,9 @@ textarea:focus-visible,
     scroll-behavior: auto;
   }
 }
+
+/* Not laid out or painted until it is scrolled near; the height is only a guess for the scroll bar. */
+.below-fold {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
+}

@@ -27,8 +27,6 @@ export function StatTile({
 }) {
   return (
     <motion.div
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
       whileHover={{ y: -3 }}
       className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-5"
     >
@@ -54,7 +52,6 @@ export function BarRow({
   max,
   color,
   valueLabel,
-  delay = 0,
 }: {
   label: string
   value: number
@@ -62,7 +59,6 @@ export function BarRow({
   /** CSS background (solid color or gradient); defaults to the mantu brand gradient. */
   color?: string
   valueLabel?: string
-  delay?: number
 }) {
   const pct = max > 0 ? Math.min(100, (value / max) * 100) : 0
   return (
@@ -71,13 +67,8 @@ export function BarRow({
         {label}
       </div>
       <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-white/5">
-        <motion.div
-          initial={{ width: 0 }}
-          animate={{ width: `${pct}%` }}
-          transition={{ duration: 0.5, delay, ease: 'easeOut' }}
-          className="h-full rounded-full"
-          style={{ background: color ?? MANTU_GRADIENT }}
-        />
+        {/* No grow-in: animating a width lays the page out again on every frame while it is being read. */}
+        <div className="h-full rounded-full" style={{ width: `${pct}%`, background: color ?? MANTU_GRADIENT }} />
       </div>
       <div className="min-w-[2.5rem] flex-shrink-0 whitespace-nowrap text-right text-xs text-white/60">
         {valueLabel ?? value}
@@ -141,6 +132,8 @@ export function WeeklyBars({ buckets }: { buckets: { weekStartISO: string; count
 
 /** A sentiment line (-1..1 domain, zero baseline always drawn) with a soft rolling-average overlay
  *  behind it. Stretches to the width of its container — strokes are non-scaling so they stay thin. */
+const DOTS_MAX = 120
+
 export function Sparkline({
   series,
   rolling,
@@ -199,7 +192,8 @@ export function Sparkline({
         strokeWidth={1.5}
         vectorEffect="non-scaling-stroke"
       />
-      {series.map((p, i) => (
+      {/* Past this the dots touch and hide the line; drawing 500 of them was the slowest part of Numbers. */}
+      {n <= DOTS_MAX && series.map((p, i) => (
         <circle key={`${p.date}-${i}`} cx={x(i)} cy={y(p.score)} r={2.5} fill={dotColor(p.score)}>
           <title>{`${shortDate(p.date)}: ${p.score > 0 ? 'positive' : p.score < 0 ? 'negative' : 'neutral'}`}</title>
         </circle>
