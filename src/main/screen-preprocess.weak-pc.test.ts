@@ -29,7 +29,7 @@ function harness(over: Partial<ScreenPreprocessDeps> = {}) {
     privateViewOn: () => false,
     appHidden: () => false,
     extractScreenText: async () => state.text,
-    startWatcher: (onChange) => {
+    startWatcher: (onChange: typeof change) => {
       change = onChange
       return { stop: () => {}, current: front, healthy: () => true }
     },
