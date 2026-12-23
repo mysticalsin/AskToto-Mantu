@@ -1,4 +1,6 @@
 name: Build & Test
+# Empty for every other run: GitHub then shows its usual title.
+run-name: ${{ inputs.without_mac && format('Build & Test without the Mac, {0}', github.ref_name) || '' }}
 
 on:
   # branches: ['**'] is LOAD-BEARING, not decorative: GitHub's documented push-filter semantics say a

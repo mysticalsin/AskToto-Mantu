@@ -118,6 +118,16 @@ export function summaryMarkdown(rows) {
   ].join('\n')
 }
 
+/** Every row of the walk: one that was not reached yet counts as failed, so a walk that was cut off never reads as a pass. */
+export function everyRow(rows) {
+  const done = new Set(rows.map((row) => row.id))
+  const open = Object.entries(ROWS).filter(([id]) => !done.has(id))
+  return [
+    ...rows,
+    ...open.map(([id, name]) => ({ id, name, pass: false, seconds: 0, detail: 'not reached', pictures: [] }))
+  ]
+}
+
 function check(condition, problem) {
   if (!condition) throw new Error(problem)
 }
@@ -166,6 +176,14 @@ function leftRunning(exe, profile) {
     .filter((line) => line.includes(`--user-data-dir=${profile}`)).length
 }
 
+/** Waits until nothing of the app is left. A process list that cannot be read is not an empty one. */
+export async function nothingLeft(count, timeoutMs = 15_000) {
+  let left = null
+  await waitFor(async () => (left = count()) === 0, timeoutMs, 'late').catch(() => {})
+  check(left !== null, 'the processes could not be listed after Quit')
+  check(left === 0, `${left} processes of the app still running after Quit`)
+}
+
 /** The same refusal the app's own tests use: nobody may add a file or a folder. */
 function refuseWrites(folder, refuse) {
   if (!WINDOWS) return chmodSync(folder, refuse ? 0o500 : 0o700)
@@ -209,15 +227,17 @@ export async function walk({ exe, out, pre = [], repoRoot = process.cwd(), env =
   // The other side of the call starts after ten seconds, so both sides are heard apart at first.
   const callSide = wavFromClips([readPcm(repoRoot, 'en-uk-dates')], { leadSeconds: 10 }).toString('base64')
   const mine = new Set([...referenceWords(repoRoot, 'fr-fr-clean'), ...referenceWords(repoRoot, 'en-us-clean')])
-  const theirs = referenceWords(repoRoot, 'en-uk-dates')
+  // Without the words both sides say: the microphone alone must not count as the other side.
+  const theirs = new Set([...referenceWords(repoRoot, 'en-uk-dates')].filter((word) => !mine.has(word)))
 
   const rows = []
   const write = () => {
+    const all = everyRow(rows)
     writeFileSync(
       join(out, 'walk.json'),
-      `${JSON.stringify({ schema: 1, commit: env.GITHUB_SHA ?? null, platform: process.platform, rows }, null, 2)}\n`
+      `${JSON.stringify({ schema: 1, commit: env.GITHUB_SHA ?? null, platform: process.platform, rows: all }, null, 2)}\n`
     )
-    writeFileSync(join(out, 'walk.md'), summaryMarkdown(rows))
+    writeFileSync(join(out, 'walk.md'), summaryMarkdown(all))
   }
 
   let app = null
@@ -572,14 +592,17 @@ export async function walk({ exe, out, pre = [], repoRoot = process.cwd(), env =
       check(word, 'no word with an accent was heard, so there is nothing to search for')
       const plain = word.normalize('NFD').replace(/\p{Mn}/gu, '')
       await press('Search past meetings')
-      for (const query of [plain, word]) {
+      const search = async (query) => {
         await evaluate(`document.activeElement.select?.()`)
         await page.send('Input.insertText', { text: query })
-        await waitFor(
-          async () => (await screen()).toLowerCase().includes(word.toLowerCase()),
-          20_000,
-          `searching "${query}" did not show the meeting that says "${word}"`
-        )
+      }
+      const found = async () => (await screen()).toLowerCase().includes(word.toLowerCase())
+      for (const query of [plain, word]) {
+        // The answer to the query before stays on screen until the next one arrives, so it has to go first.
+        await search('zzqxzzqx')
+        await waitFor(async () => !(await found()), 20_000, 'a search for nothing still showed the meeting')
+        await search(query)
+        await waitFor(found, 20_000, `searching "${query}" did not show the meeting that says "${word}"`)
       }
       return `"${plain}" and "${word}" both find the meeting`
     })
@@ -660,9 +683,10 @@ export async function walk({ exe, out, pre = [], repoRoot = process.cwd(), env =
           }
           await press(name, { timeoutMs: 8_000 })
           const state = await evaluate(
-            `(() => { const tab = [...document.querySelectorAll('[role=tab]')].find((t) => t.innerText.trim() === ${JSON.stringify(name)}); return { selected: tab?.getAttribute('aria-selected'), text: document.body.innerText } })()`
+            `(() => { const tab = [...document.querySelectorAll('[role=tab]')].find((t) => t.innerText.trim() === ${JSON.stringify(name)}); return { selected: tab?.getAttribute('aria-selected'), panel: document.getElementById('settings-panel')?.innerText.trim() ?? '', text: document.body.innerText } })()`
           )
           check(state.selected === 'true', 'its tab is not selected')
+          check(state.panel.length > 40, `its page is empty: "${state.panel}"`)
           check(!/Something went wrong/i.test(state.text), 'it shows "Something went wrong"')
           walked++
           result.pictures.push(await picture(`settings ${name}`))
@@ -708,9 +732,7 @@ export async function walk({ exe, out, pre = [], repoRoot = process.cwd(), env =
         throw new Error('the app was still running 40 s after Quit, and was ended by force')
       })
       const quitSeconds = Math.round((Date.now() - askedAt) / 1000)
-      let left = 0
-      await waitFor(async () => !(left = leftRunning(exe, profile)), 15_000, 'late').catch(() => {})
-      check(!left, `${left} processes of the app still running after Quit`)
+      await nothingLeft(() => leftRunning(exe, profile))
       await close()
       answer({})
       await open()

@@ -51,22 +51,26 @@ export function parseWindowsSample(output, { mainPid, installRoot }) {
   }
 }
 
-/** What each process of the tree used between the first and the last sample, busiest first. No command lines. */
+/** What each process of the tree used while it was seen, busiest first; one that ended counts too. No command lines. */
 export function busiest(samples, count = 8) {
-  const first = new Map(samples[0].processes.map((entry) => [entry.pid, entry]))
-  const last = samples[samples.length - 1]
-  const seconds = (last.wallMs - samples[0].wallMs) / 1000
-  const started = new Set(samples.slice(1).flatMap((sample) => sample.processes.map((entry) => entry.pid)))
-  for (const pid of first.keys()) started.delete(pid)
+  const seconds = (samples[samples.length - 1].wallMs - samples[0].wallMs) / 1000
+  // A process id can be given out again: the start time tells the two apart.
+  const seen = new Map()
+  for (const [i, sample] of samples.entries()) {
+    for (const entry of sample.processes) {
+      const key = `${entry.pid} ${entry.startedMs}`
+      seen.set(key, { late: i > 0, from: i > 0 ? 0 : (entry.cpuSeconds ?? 0), ...seen.get(key), last: entry })
+    }
+  }
+  const all = [...seen.values()]
   return {
     // Seen only in the five-second samples, so helpers that live shorter are partly missed.
-    startedDuringWindow: started.size,
-    processes: last.processes
-      .map((entry) => ({
-        kind: entry.kind,
-        percentOfOneCore:
-          Math.round((((entry.cpuSeconds ?? 0) - (first.get(entry.pid)?.cpuSeconds ?? 0)) / seconds) * 1000) / 10,
-        memoryMb: Math.round((entry.rssBytes ?? 0) / 1024 ** 2)
+    startedDuringWindow: all.filter((process) => process.late).length,
+    processes: all
+      .map(({ from, last }) => ({
+        kind: last.kind,
+        percentOfOneCore: seconds > 0 ? Math.round((((last.cpuSeconds ?? 0) - from) / seconds) * 1000) / 10 : null,
+        memoryMb: Math.round((last.rssBytes ?? 0) / 1024 ** 2)
       }))
       .sort((a, b) => b.percentOfOneCore - a.percentOfOneCore)
       .slice(0, count)

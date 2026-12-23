@@ -78,7 +78,7 @@ function watch(log, entry) {
   session.post('Profiler.enable')
   session.post('Profiler.setSamplingInterval', { interval: SAMPLE_US })
   session.post('Profiler.start')
-  setInterval(() => {
+  const report = () => {
     session.post('Profiler.stop', (error, result) => {
       session.post('Profiler.start')
       if (error) return
@@ -92,7 +92,10 @@ function watch(log, entry) {
         ...figures
       })
     })
-  }, PERIOD_MS).unref()
+  }
+  setInterval(report, PERIOD_MS).unref()
+  // The last period would be lost otherwise. A block that never ends, or a process ended by force, leaves no line.
+  process.on('exit', report)
 }
 
 module.exports = { analyse, watch }
