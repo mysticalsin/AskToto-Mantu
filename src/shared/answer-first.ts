@@ -55,7 +55,20 @@ const LEAD_IN = [
   'as requested'
 ]
 /** A sentence that announces an answer. Only verbs about answering: "Let me check with the team" is an answer. */
-const ANNOUNCE_VERBS = ['explain', 'break', 'walk', 'think', 'look', 'see', 'start', 'dive', 'take a look', 'unpack', 'answer', 'go through']
+const ANNOUNCE_VERBS = [
+  'explain',
+  'break',
+  'walk',
+  'think',
+  'look',
+  'see',
+  'start',
+  'dive',
+  'take a look',
+  'unpack',
+  'answer',
+  'go through'
+]
 const ANNOUNCE = ANNOUNCE_VERBS.flatMap((v) => [`let me ${v}`, `let's ${v}`])
 
 const POLITE_OPENER = new RegExp(`^(?:${POLITE.join('|')})[ \\t]*(?:[,:!]|\\.(?!\\w)|\\n)\\s*`, 'i')
@@ -112,7 +125,8 @@ function judgeOpening(text: string, question: string | undefined, complete: bool
 function couldBecomeOpener(text: string): boolean {
   const lower = text.toLowerCase()
   // Still typing the opener, or typed it and no punctuation yet.
-  if (OPENERS.some((o) => o.startsWith(lower) || (lower.startsWith(o) && /^[ \t]*$/.test(lower.slice(o.length))))) return true
+  if (OPENERS.some((o) => o.startsWith(lower) || (lower.startsWith(o) && /^[ \t]*$/.test(lower.slice(o.length)))))
+    return true
   // An announcing sentence is only filler as a whole, so wait for its end.
   return ANNOUNCE_START.test(lower) && !/[.!?](?=\s)|\n/.test(lower)
 }

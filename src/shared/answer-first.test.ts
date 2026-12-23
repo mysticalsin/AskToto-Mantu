@@ -19,7 +19,7 @@ describe('ANSWER_FIRST_RAIL', () => {
 })
 
 describe('stripLeadingFiller', () => {
-  it('drops Sure / Of course / Let me / Let\'s openers', () => {
+  it("drops Sure / Of course / Let me / Let's openers", () => {
     expect(stripLeadingFiller('Sure, 68')).toBe('68')
     expect(stripLeadingFiller('Sure. 68')).toBe('68')
     expect(stripLeadingFiller('Of course, use the 4B.')).toBe('use the 4B.')
