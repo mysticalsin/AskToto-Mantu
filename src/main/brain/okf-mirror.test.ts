@@ -265,14 +265,12 @@ const put = (rel: string, text: string): void => {
   writeFileSync(page(rel), text)
 }
 const read = (rel: string): string => readFileSync(page(rel), 'utf8')
-const cloudOnly = (): void =>
+/** Cloud-only: the files whose path holds `only`. By default the second brain, never the other published copies. */
+const cloudOnly = (only = 'Second-Brain'): void =>
   useStorageForTests({
     detector: {
-      // Only the second brain is cloud-only: the other published copies are not what these cases are about.
       classify: async (files) =>
-        new Map(
-          files.map((f) => [f.path, f.path.includes('Second-Brain') ? ('dataless' as const) : ('local' as const)])
-        )
+        new Map(files.map((f) => [f.path, f.path.includes(only) ? ('dataless' as const) : ('local' as const)]))
     }
   })
 
@@ -605,7 +603,7 @@ describe('a page that cannot be read or checked is never replaced or removed', (
 
   it('counts an unchecked page of an earlier version and says how many were left', async () => {
     put('meetings/old-sync.md', '---\nmanaged_by: metis-okf\n---\nzephyr\n')
-    cloudOnly()
+    cloudOnly('old-sync') // the pages this run writes are on this device
     await organize(brainWith(1))
     expect(readOkfState(brainDir(s)).lastRunDate).toBe('2026-11-30')
     const forgot = await forgetPersonWithReceipt(s, 'Jane Doe')
