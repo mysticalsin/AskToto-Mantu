@@ -1,4 +1,4 @@
-import { Fragment, useState, useSyncExternalStore } from 'react'
+import { Fragment, memo, useState, useSyncExternalStore } from 'react'
 import { Check, ChevronDown, Copy, FileText } from 'lucide-react'
 import type { TranscriptLine } from '@shared/ipc'
 import type { RecordItem } from '@shared/meeting-record'
@@ -75,6 +75,57 @@ export function SpeechRouteDivider({ at }: { at: number }): JSX.Element {
   )
 }
 
+/** Memoized, with flat props: a recap streaming above an open transcript must not rebuild a long meeting. */
+const TranscriptRows = memo(function TranscriptRows({
+  speechLines,
+  dividerIndex,
+  dividerAt,
+  choiceLabels
+}: {
+  speechLines: TranscriptLine[]
+  dividerIndex?: number
+  dividerAt?: number
+  choiceLabels: readonly string[]
+}): JSX.Element {
+  return (
+    <>
+      {speechLines.map((l, i) => (
+        <Fragment key={i}>
+          {dividerAt !== undefined && dividerIndex === i ? <SpeechRouteDivider at={dividerAt} /> : null}
+          <div data-t={l.t} className="flex gap-2 text-[13px] leading-snug">
+            <span className="shrink-0 font-mono text-[11px] text-[color:var(--color-ink-3)]">{clock(l.t)}</span>
+            <span
+              className={
+                'shrink-0 text-[11px] font-semibold uppercase ' +
+                (l.speaker === 'them' ? 'text-[color:var(--color-ink-2)]' : 'text-[color:var(--color-ink-3)]')
+              }
+            >
+              {speakerDisplay(l)}
+              <SpeakerNameChoices labels={choiceLabels} current={speakerDisplay(l)} />
+              {speakerConfirmationBadge(l) ? (
+                <span
+                  data-speaker-badge="confirmed"
+                  className={
+                    'ml-1 rounded-full px-1.5 py-px text-[11px] font-semibold uppercase ' +
+                    'tracking-wide text-[color:var(--color-ink-3)]'
+                  }
+                  style={{ border: '1px solid var(--color-hair-soft)' }}
+                >
+                  Confirmed
+                </span>
+              ) : null}
+            </span>
+            <span className="min-w-0 flex-1 break-words text-[color:var(--color-ink)]">{transcriptDisplayText(l)}</span>
+          </div>
+        </Fragment>
+      ))}
+      {dividerAt !== undefined && (dividerIndex ?? 0) >= speechLines.length ? (
+        <SpeechRouteDivider at={dividerAt} />
+      ) : null}
+    </>
+  )
+})
+
 export function TranscriptDisclosure({
   speechLines,
   open,
@@ -129,39 +180,12 @@ export function TranscriptDisclosure({
           <div className="text-[13px] text-[color:var(--color-ink-2)]">No transcript captured.</div>
         ) : (
           <>
-            {speechLines.map((l, i) => (
-              <Fragment key={i}>
-                {divider?.index === i ? <SpeechRouteDivider at={divider.at} /> : null}
-                <div data-t={l.t} className="flex gap-2 text-[13px] leading-snug">
-                  <span className="shrink-0 font-mono text-[11px] text-[color:var(--color-ink-3)]">{clock(l.t)}</span>
-                  <span
-                    className={
-                      'shrink-0 text-[11px] font-semibold uppercase ' +
-                      (l.speaker === 'them' ? 'text-[color:var(--color-ink-2)]' : 'text-[color:var(--color-ink-3)]')
-                    }
-                  >
-                    {speakerDisplay(l)}
-                    <SpeakerNameChoices labels={choiceLabels} current={speakerDisplay(l)} />
-                    {speakerConfirmationBadge(l) ? (
-                      <span
-                        data-speaker-badge="confirmed"
-                        className={
-                          'ml-1 rounded-full px-1.5 py-px text-[11px] font-semibold uppercase ' +
-                          'tracking-wide text-[color:var(--color-ink-3)]'
-                        }
-                        style={{ border: '1px solid var(--color-hair-soft)' }}
-                      >
-                        Confirmed
-                      </span>
-                    ) : null}
-                  </span>
-                  <span className="min-w-0 flex-1 break-words text-[color:var(--color-ink)]">
-                    {transcriptDisplayText(l)}
-                  </span>
-                </div>
-              </Fragment>
-            ))}
-            {divider && divider.index >= speechLines.length ? <SpeechRouteDivider at={divider.at} /> : null}
+            <TranscriptRows
+              speechLines={speechLines}
+              dividerIndex={divider?.index}
+              dividerAt={divider?.at}
+              choiceLabels={choiceLabels}
+            />
           </>
         )}
       </div>

@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest'
  * src/shared/providers.ts declares it as the `kimi` provider's own keyPattern, so a real sk-kimi- key
  * committed into src/ passed the gate, which then printed "No committed secrets found."
  * (2) Its roots were `src .github electron-builder.yml` and its includes had no `*.mjs`, so scripts/
- * (every build and release script), build/ (where the installer-embedded Cloudflare key material lives),
+ * (every build and release script), build/ (where build-embedded credential blobs are staged),
  * intelligence/src (a real shipped source tree), and the overlay packaging config were never looked at
  * at all.
  *
@@ -97,8 +97,8 @@ describe('CI secret scan — must match the key shapes this product itself ships
 
 describe('CI secret scan — must look where this product keeps keys', () => {
   it('MQA-166 — scans scripts/, build/ and intelligence/src, not just src/', () => {
-    // build/ holds the installer-embedded Cloudflare key material; scripts/ holds the packaging chain
-    // that reads it; intelligence/ is a real source tree shipped as extraResources (electron-builder.yml).
+    // build/ holds the staged build-embedded credential blobs; scripts/ holds the packaging chain
+    // that reads them; intelligence/ is a real source tree shipped as extraResources (electron-builder.yml).
     const { roots } = secretScan()
     for (const dir of ['src', 'scripts', 'build', 'intelligence/src', '.github']) {
       expect(roots, `unscanned root: ${dir}`).toContain(dir)

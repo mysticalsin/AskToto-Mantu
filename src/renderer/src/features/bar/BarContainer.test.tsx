@@ -21,7 +21,8 @@ vi.mock('../../components/right-edge/RightEdgeReader', () => ({
   RightEdgeReader: ({ children }: { children?: React.ReactNode }) =>
     React.createElement('div', { 'data-marker': 'reader' }, children)
 }))
-vi.mock('../../components/ApiKeyPrompt', () => ({
+vi.mock('../../components/ApiKeyPrompt', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../components/ApiKeyPrompt')>()),
   ApiKeyPrompt: () => React.createElement('div', { 'data-marker': 'api-key' })
 }))
 vi.mock('../../ui/PanelLoading', () => ({
@@ -39,10 +40,7 @@ vi.mock('../../components/voice/VoiceActionsLayer', () => ({
 }))
 vi.mock('../../components/OverlayToasts', () => ({
   OverlayToasts: () => React.createElement('div', { 'data-marker': 'toasts' }),
-  consentListenProps: (
-    listen: { phase?: string; admitted?: boolean; capturing?: boolean },
-    listening: boolean
-  ) => ({
+  consentListenProps: (listen: { phase?: string; admitted?: boolean; capturing?: boolean }, listening: boolean) => ({
     listening,
     admitting: listen.phase === 'admitting',
     admitted: listen.admitted === true,

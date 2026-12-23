@@ -1,7 +1,7 @@
 /**
  * settings-visibility.ts: who sees what in Settings (specs/006-settings-focus).
  *
- * Administrator settings (licence keys, the Operator address, Cloudflare ids, Microsoft app ids, local tools) are
+ * Administrator settings (licence keys, the Operator address, cloud speech ids, Microsoft app ids, local tools) are
  * hidden until the person switches them on in About, or the app runs from source. Two per-device flags live in this
  * renderer's localStorage, like the last viewed pane: every read and write tolerates storage being unavailable.
  */

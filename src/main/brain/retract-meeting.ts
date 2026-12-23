@@ -19,8 +19,11 @@ import {
   wikiDir
 } from './publish'
 import { type CleanupProtection, protector } from './cleanup-protection'
+import { removePagesCiting } from './wiki-files'
+import { extractionSlug } from './inputs'
 import { pruneGraph } from './retract-graph'
 import { scrubCopies } from './retract-copies'
+import { holdingOkfRuns, okfLeftBehind } from './okf-mirror'
 import { readAliasMap, resolveEntitySlug } from './corrections'
 import {
   newTally,
@@ -50,6 +53,7 @@ import {
   readJson,
   readMeetingExtraction,
   readPerson,
+  removeMeetingExtraction,
   withEntityLock,
   writeAccount,
   writeDeal,
@@ -96,6 +100,7 @@ export interface RetractionCounts {
   copies_scrubbed: number
   copies_deleted: number
   copies_unverifiable: number
+  second_brain_untouched: number
   wiki_pages: number
   extractions: number
 }
@@ -161,6 +166,7 @@ const emptyCounts = (): RetractionCounts => ({
   copies_scrubbed: 0,
   copies_deleted: 0,
   copies_unverifiable: 0,
+  second_brain_untouched: 0,
   wiki_pages: 0,
   extractions: 0
 })
@@ -502,52 +508,68 @@ async function retractLocked(
 
   const damaged = [file, ...tally.commitmentKeys, ...needles].map((n) => n.toLowerCase()).filter((n) => n.length >= 4)
   const copies = await scrubCopies(s, scope, damaged, `${slugify(file)}.json`)
+  if (copies.agendaFailed) complete = false
+  // A confidential meeting keeps its transcript and nothing derived from it, the stored extraction included.
+  if (reason === 'confidential' && !removeMeetingExtraction(s, extractionSlug(file)).gone) complete = false
+  // One of our second-brain pages that could not be removed still holds the meeting: keep the record, so it is retried.
+  if (okfLeftBehind(brainDir(s)) > 0) complete = false
   counts.copies_scrubbed = copies.scrubbed
   counts.copies_deleted = copies.deleted
   counts.copies_unverifiable = copies.unverifiable
+  counts.second_brain_untouched = copies.untouched
 
   counts.items = tally.items
   counts.fields = tally.fields
   counts.refs = tally.refs
   counts.history = tally.history
-  if (complete) {
-    const left = readPending(s)
-    delete left.items[file]
-    await writePending(s, left)
-  }
   return { complete, store, changed, deleted, needles }
 }
 
-/** Republish what the retraction touched: regenerate the affected entity pages and indexes, remove the rest. */
+async function clearPending(s: Settings, file: string): Promise<void> {
+  const left = readPending(s)
+  delete left.items[file]
+  await writePending(s, left)
+}
+
+/** Republish what the retraction touched: regenerate the affected entity pages and indexes, remove the rest.
+ *  Returns how many wiki files that may hold the meeting could not be checked or removed. */
 async function refreshWiki(
   s: Settings,
   files: readonly string[],
   run: { store: Store; changed: Set<string>; deleted: Array<[EntityKind, string]> },
   counts: RetractionCounts
-): Promise<void> {
-  for (const [kind, id] of run.deleted) await removeFromWiki(s, kind, id)
+): Promise<number> {
+  let failed = 0
+  const note = (ok: boolean): void => {
+    if (!ok) failed += 1
+  }
+  for (const [kind, id] of run.deleted) note(await removeFromWiki(s, kind, id))
   for (const [kind, id] of await sweepOrphanWikiPages(s, run.store)) {
-    await removeFromWiki(s, kind, id)
-    counts.wiki_pages += 1
+    const removed = await removeFromWiki(s, kind, id, id) // a copy of a page is not an orphan
+    note(removed)
+    if (removed) counts.wiki_pages += 1
   }
   counts.wiki_pages += run.deleted.length
   if (!s.publishBrainPages) {
     for (const key of run.changed) {
       const i = key.indexOf(':')
-      await removeFromWiki(s, key.slice(0, i) as EntityKind, key.slice(i + 1))
+      note(await removeFromWiki(s, key.slice(0, i) as EntityKind, key.slice(i + 1)))
     }
-    for (const file of files) await removeMeetingCard(s, file)
-    return
+    for (const file of files) note(await removeMeetingCard(s, file))
+    return failed
   }
   const confidential = await readConfidentialMeetings(s)
   for (const key of run.changed) {
     const i = key.indexOf(':')
-    await publishEntity(s, key.slice(0, i) as EntityKind, key.slice(i + 1), confidential)
+    note(await publishEntity(s, key.slice(0, i) as EntityKind, key.slice(i + 1), confidential))
     counts.wiki_pages += 1
   }
   // A deleted or confidential-flagged meeting gets no card: publishMeetingCard unlinks it in both cases.
+  // Its result is not counted: a deleted or unreadable transcript has no card to write, and the sweep after this
+  // checks what is left.
   for (const file of files) await publishMeetingCard(s, file, confidential)
   await publishIndexes(s, confidential)
+  return failed
 }
 
 /** Drop lint warnings that name the retracted meeting or a deleted entity (they are recomputed by the next lint). */
@@ -556,7 +578,10 @@ export function pruneWarnings(warnings: string[], needles: readonly string[]): s
   return warnings.filter((w) => !usable.some((n) => w.toLowerCase().includes(n)))
 }
 
-export async function retractMeeting(
+/** The organizer is held off for the whole retraction, so nothing is written back while it runs. */
+export const retractMeeting = holdingOkfRuns(retract)
+
+async function retract(
   s: Settings,
   rawFile: string,
   opts: { reason?: RetractReason } = {}
@@ -570,9 +595,13 @@ export async function retractMeeting(
     // A profile with no brain store has nothing derived: do not create one just to find that out.
     if (await exists(brainDir(s))) {
       const run = await withEntityLock(() => retractLocked(s, file, reason, counts))
-      complete = run.complete
       needles = run.needles
-      await refreshWiki(s, [file], run, counts)
+      let pagesLeft = await refreshWiki(s, [file], run, counts)
+      // Last, so a renamed or conflict copy of a page cannot keep the meeting.
+      if (reason === 'delete' || reason === 'confidential') pagesLeft += await removePagesCiting(s, file)
+      // The record goes only now, so a quit or a failure before this point is finished at the next start.
+      complete = run.complete && pagesLeft === 0
+      if (complete) await withEntityLock(() => clearPending(s, file))
     } else complete = true
   } catch (error) {
     mainLog.warn(
@@ -589,7 +618,9 @@ export async function retractMeeting(
  * refreshed once. `settled` runs under the entity lock for each meeting whose retraction is complete, and removes its
  * stored extraction; the rest stay pending.
  */
-export async function retractMeetings(
+export const retractMeetings = holdingOkfRuns(retractBatch)
+
+async function retractBatch(
   s: Settings,
   files: readonly string[],
   reason: RetractReason,
@@ -601,6 +632,7 @@ export async function retractMeetings(
   const counts = emptyCounts()
   const changed = new Set<string>()
   const deleted: Array<[EntityKind, string]> = []
+  const done: string[] = []
   const store = await withEntityLock(async () => {
     const batch: Batch = { store: loadStore(s) }
     const cleanup = await protection()
@@ -614,6 +646,7 @@ export async function retractMeetings(
         complete = run.complete
         if (complete) {
           settled(file)
+          done.push(file)
           // Its promises no longer count as stated by a surviving meeting.
           for (const [slug, x] of batch.extractions ?? []) if (x.source === file) batch.extractions?.delete(slug)
         }
@@ -624,7 +657,14 @@ export async function retractMeetings(
     }
     return batch.store
   })
-  await refreshWiki(s, files, { store, changed, deleted }, counts).catch((error) =>
+  const pagesLeft = await refreshWiki(s, files, { store, changed, deleted }, counts).catch((error) => {
     mainLog.warn(`[brain] wiki refresh after a retraction did not finish: ${String(error)}`)
-  )
+    return 1
+  })
+  // A deletion's record stays while a page of ours may still hold the meeting, so the next start retries it. A
+  // reclassified meeting is read again, and a late retry would take the new reading back out: its record goes now.
+  if (reason === 'delete' && pagesLeft > 0) return
+  await withEntityLock(async () => {
+    for (const file of done) await clearPending(s, file)
+  })
 }
