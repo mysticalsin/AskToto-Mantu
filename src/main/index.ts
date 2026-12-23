@@ -85,6 +85,11 @@ import {
 import { streamSourceAudioToDecoder } from './lifecycle/import-decoder-stream'
 import { scheduleBootTempSweepsAndDraftRecovery, startPostWindowBootServices } from './lifecycle/boot-post-window'
 import { triggerDefaultPostInstallModels } from './lifecycle/post-install-models'
+import {
+  ensureCommandSpeechModel,
+  liveSpeechModelReady,
+  transcribeCommandSpeech
+} from './lifecycle/command-speech-wiring'
 import { confirmProfileRecoveryDialog, formatRecapPdfExportResult } from './lifecycle/ask-eligibility-format'
 import {
   installAsrVocabularySnapshot,
@@ -908,11 +913,7 @@ import {
   maybeAutoInstallBestWhisperForDevice,
   removeWhisperDeviceModels
 } from './whisper-device-provisioner'
-import {
-  bestInstalledCohereTier,
-  cohereTierIpcDeps,
-  maybeAutoInstallCohereForDevice
-} from './cohere-device-provisioner'
+import { cohereTierIpcDeps, maybeAutoInstallCohereForDevice } from './cohere-device-provisioner'
 import { noteListening } from './listening-state-ipc'
 import { appleSpeechLocale, appleSpeechTranscribe } from './apple-speech'
 import {
@@ -1544,7 +1545,7 @@ const micGate = createCommandMicAvailability({
   requireAuth,
   getSettings,
   modelReady: parakeetModelReady,
-  cohereReady: () => bestInstalledCohereTier().then(Boolean)
+  cohereReady: liveSpeechModelReady
 })
 const { availability: commandMicAvailability, refreshPresence } = micGate
 const commandLeaseCurrentAndAllowed = commandLeaseGuard(commandMicAvailability, inputSessionAuthority)
@@ -1599,9 +1600,9 @@ commandSpeechCapture = new CommandSpeechCapture({
   transcribe: async (samples) => {
     const sessionId = commandMicActivationLeaseId
     if (!sessionId || !commandLeaseCurrentAndAllowed(sessionId)) throw new Error('command_policy_blocked')
-    await ensureParakeetModel()
+    await ensureCommandSpeechModel()
     if (!commandLeaseCurrentAndAllowed(sessionId)) throw new Error('command_policy_blocked')
-    return parakeetTranscribe(samples, { priority: 'dictation' })
+    return transcribeCommandSpeech(samples, { priority: 'dictation' })
   },
   ingestTranscript: (text) => {
     if (!voiceActions?.onTranscript(text)) getMetisCommandRuntime()?.ingestTranscript(text, 'command')
@@ -1624,8 +1625,8 @@ conversation.init({
   window: () => win,
   availability: commandMicAvailability,
   authority: inputSessionAuthority,
-  ensureParakeet: ensureParakeetModel,
-  transcribe: parakeetTranscribe
+  ensureParakeet: ensureCommandSpeechModel,
+  transcribe: transcribeCommandSpeech
 })
 installAsrVocabularySnapshot()
 voiceActions = createVoiceActionsRuntime({

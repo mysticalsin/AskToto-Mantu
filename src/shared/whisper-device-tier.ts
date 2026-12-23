@@ -80,6 +80,8 @@ export const WHISPER_TIER_TURBO_MIN_DISK_BYTES = 2 * GIB
 export const WHISPER_TIER_TURBO_RUNTIME_FLOOR_BYTES = 3 * GIB
 
 export const WHISPER_TIER_SMALL_MIN_RAM_GB = 9
+/** Small needs 2.7 times the processor time of Base, too much for a live meeting on 4 cores. */
+export const WHISPER_TIER_SMALL_MIN_CORES = 5
 export const WHISPER_TIER_SMALL_MIN_AVAIL_BYTES = Math.round(2.5 * GIB)
 export const WHISPER_TIER_SMALL_MIN_DISK_BYTES = 1 * GIB
 
@@ -217,6 +219,7 @@ export function recommendWhisperDeviceTier(specs: DeviceHardwareSpecs): WhisperD
 
   if (
     ramGB >= WHISPER_TIER_SMALL_MIN_RAM_GB &&
+    cpuCores >= WHISPER_TIER_SMALL_MIN_CORES &&
     availableBytes >= WHISPER_TIER_SMALL_MIN_AVAIL_BYTES &&
     (freeDisk === null || freeDisk >= WHISPER_TIER_SMALL_MIN_DISK_BYTES)
   ) {

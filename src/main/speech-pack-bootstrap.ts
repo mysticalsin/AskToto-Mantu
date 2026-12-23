@@ -46,15 +46,14 @@ import {
   type BackupBlockReason
 } from './features/components/speech-pack/auto-backup'
 import { availableBytesAtPath, nearestExistingPath } from './features/components/speech-pack/download'
-import { PARAKEET_TDT_V3_INT8, componentBytes } from './features/components/speech-pack/manifest'
-import { componentManifestIdentity, resolveSpeechPack } from './features/components/speech-pack/resolver'
+import { PARAKEET_TDT_V3_INT8, PARAKEET_ULTRA_INT8, componentBytes } from './features/components/speech-pack/manifest'
+import { componentManifestIdentity, resolveInstalledSpeechPack } from './features/components/speech-pack/resolver'
 import { AUTO_BACKUP_HOST } from './features/components/speech-pack/service-auto-backup'
 import {
   createSpeechBackupStateStore,
   speechBackupStatePath
 } from './features/components/speech-pack/speech-backup-state'
 import { availableMemoryGB } from './llm/available-memory'
-import { QA_IDENTITY_BUILD } from './qa-identity'
 import { publishSpeechBackupStatus, speechBackupStatus, speechBackupUsable } from './speech-backup-status'
 import { armOnce } from './infra/scheduler/speech-backup-schedule'
 import { localModelFactsFromMain, startComponentOffload } from './component-offload-bootstrap'
@@ -278,7 +277,7 @@ export function startSpeechPackDesktopFromMain(options: {
             random: Math.random,
             blockReason,
             captureActive: options.captureActive,
-            secondModel: () => speechBackupIsSecondModel(getSettings(), speechHardware(), QA_IDENTITY_BUILD),
+            secondModel: () => speechBackupIsSecondModel(getSettings(), speechHardware()),
             engineModelPending,
             holdsForEngine,
             admit: (request) => service.admitAutoBackup(request),
@@ -286,7 +285,8 @@ export function startSpeechPackDesktopFromMain(options: {
             // Ready means the verified pack AND the package-carried sherpa runtime that loads it.
             isReady: async () =>
               engineRuntimeClosureReady('parakeet', options.verifiedPackageContract) &&
-              (await resolveSpeechPack(options.rootDir, component)).status === 'ready',
+              (await resolveInstalledSpeechPack(options.rootDir, component, PARAKEET_ULTRA_INT8)).readiness.status ===
+                'ready',
             freeBytes: async () => availableBytesAtPath(await nearestExistingPath(options.rootDir)),
             discardPartial: async () => {
               await service.action({ componentId: component.id, action: 'cancel', manifestIdentity })

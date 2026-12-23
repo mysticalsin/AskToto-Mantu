@@ -4,7 +4,7 @@ import { createAutoBackup, type BackupStatus } from './auto-backup'
 
 // Read through a cast so this file also compiles against the code these cases were written to change.
 const rules = autoBackup as unknown as {
-  speechBackupIsSecondModel: (settings: object, hardware: object, qaIdentity: boolean) => boolean
+  speechBackupIsSecondModel: (settings: object, hardware: object) => boolean
   engineModelSettled: (state: object) => boolean
   speechBackupHoldsForEngine: (settings: object, hardware: object) => boolean
 }
@@ -90,7 +90,7 @@ function harness(options: {
 }
 
 describe('when the Parakeet backup is not downloaded at all', () => {
-  const skip = (settings: object, pc = hardware(4, 2)) => rules.speechBackupIsSecondModel(settings, pc, false)
+  const skip = (settings: object, pc = hardware(4, 2)) => rules.speechBackupIsSecondModel(settings, pc)
 
   it('skips it on a weak PC where nothing needs it', () => {
     expect(skip(onlyWhisper)).toBe(true)

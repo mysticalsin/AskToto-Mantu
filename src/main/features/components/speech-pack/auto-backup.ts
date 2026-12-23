@@ -1,9 +1,7 @@
 import { preferredFreshAsrEngine } from '@shared/asr-hardware-preference'
 import { shouldUseCloudSttEngine } from '@shared/cloud-stt-provider'
 import { evaluateCohereHardware } from '@shared/cohere-device-tier'
-import { resolveDictationEnabled } from '@shared/dictation-options'
 import type { Settings } from '@shared/ipc'
-import { resolveVoiceActionsEnabled } from '@shared/voice-actions-settings'
 import type { SpeechPackProgress } from '@shared/speech-pack'
 import { BACKUP_MIN_FIRST_ATTEMPT_MS, backupBackoff } from '../../../infra/scheduler/speech-backup-schedule'
 import type {
@@ -65,24 +63,19 @@ export function speechBackupHoldsForEngine(
 }
 
 /**
- * Whether the backup is a second model that nothing on this PC needs. Parakeet is also what takes over when cloud
- * speech fails and what voice commands and dictation can run on, so any of those keeps it.
+ * Whether the backup is a second model that nothing on this PC needs. Parakeet is what takes over when cloud
+ * speech fails, so the cloud route keeps it. Voice commands and dictation use the live model on a weak PC.
  */
 export function speechBackupIsSecondModel(
-  settings: Pick<Settings, 'asrEngine' | 'brokerSpeech' | 'enterpriseLive' | 'cloudSttProvider' | 'voiceActions'>,
-  hardware: SpeechHardware,
-  qaIdentity: boolean
+  settings: Pick<Settings, 'asrEngine' | 'brokerSpeech' | 'enterpriseLive' | 'cloudSttProvider'>,
+  hardware: SpeechHardware
 ): boolean {
   if (!speechBackupWaitsForEngineModel(settings.asrEngine, hardware)) return false
   const specs = { ...hardware, cpuCores: hardware.cpuCount, arch: process.arch, platform: process.platform }
   if (settings.asrEngine === 'cohere' && !evaluateCohereHardware(specs).eligible) return false
-  const cloudRoute =
+  return !(
     settings.brokerSpeech?.transport === 'broker-v1' ||
     shouldUseCloudSttEngine(settings.enterpriseLive, settings.cloudSttProvider)
-  if (cloudRoute) return false
-  const voice = settings.voiceActions
-  return (
-    !resolveVoiceActionsEnabled(voice, { qaIdentity }) && !resolveDictationEnabled(voice?.dictation, { qaIdentity })
   )
 }
 

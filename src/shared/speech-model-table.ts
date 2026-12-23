@@ -15,6 +15,7 @@ import { PARAKEET_LANGUAGES } from './parakeet-languages'
 import {
   WHISPER_DEVICE_TIERS,
   WHISPER_TIER_SMALL_MIN_AVAIL_BYTES,
+  WHISPER_TIER_SMALL_MIN_CORES,
   WHISPER_TIER_SMALL_MIN_DISK_BYTES,
   WHISPER_TIER_SMALL_MIN_RAM_GB,
   WHISPER_TIER_TURBO_MIN_AVAIL_BYTES,
@@ -45,16 +46,20 @@ export interface SpeechModelRow {
   /** ISO 639-1 codes, or every language. */
   readonly languages: 'all' | readonly string[]
   readonly detectsLanguage: boolean
+  /** False: a person may download and use it, Métis never picks it by itself. */
+  readonly automatic?: false
+  /** Picked by itself only for these languages, the ones it was measured on. A wrong language hint given in
+   *  them still writes the spoken language (checked 2026-12-23), so they are safe when the language is automatic. */
+  readonly autoLanguages?: readonly string[]
   /** Higher is better. */
   readonly quality: number
   readonly costVsBase: number | null
 }
 
 /** Pinned total of the Parakeet speech pack; main owns the per-file pins. */
-const PARAKEET_PACK_BYTES = 670_576_835
-/** More than 4 cores and more than 8 GB: the machines the low-end device budget does not cover. */
-const PARAKEET_MIN_CORES = 5
-const PARAKEET_MIN_RAM_GB = 9
+const PARAKEET_PACK_BYTES = 671_607_391
+const PARAKEET_MIN_CORES = 6
+const PARAKEET_MIN_RAM_GB = 16
 
 export const SPEECH_MODELS: readonly SpeechModelRow[] = [
   {
@@ -77,13 +82,14 @@ export const SPEECH_MODELS: readonly SpeechModelRow[] = [
     label: WHISPER_DEVICE_TIERS['whisper-small'].label,
     downloadBytes: WHISPER_DEVICE_TIERS['whisper-small'].totalBytes,
     minRamGB: WHISPER_TIER_SMALL_MIN_RAM_GB,
-    minCores: 5,
+    minCores: WHISPER_TIER_SMALL_MIN_CORES,
     minFreeMemoryBytes: WHISPER_TIER_SMALL_MIN_AVAIL_BYTES,
     minFreeDiskBytes: WHISPER_TIER_SMALL_MIN_DISK_BYTES,
     languages: 'all',
     detectsLanguage: true,
     quality: 2,
-    costVsBase: null
+    automatic: false,
+    costVsBase: 2.7
   },
   {
     id: 'cohere-transcribe-2-nano',
@@ -96,8 +102,9 @@ export const SPEECH_MODELS: readonly SpeechModelRow[] = [
     minFreeDiskBytes: COHERE_MIN_DISK_BYTES,
     languages: COHERE_SUPPORTED_LANGUAGES,
     detectsLanguage: false,
+    autoLanguages: ['en', 'fr'],
     quality: 3,
-    costVsBase: null
+    costVsBase: 0.49
   },
   {
     id: 'whisper-turbo',
@@ -116,7 +123,7 @@ export const SPEECH_MODELS: readonly SpeechModelRow[] = [
   {
     id: 'parakeet-v3',
     engine: 'parakeet',
-    label: 'Parakeet Ultra',
+    label: 'Parakeet v3',
     downloadBytes: PARAKEET_PACK_BYTES,
     minRamGB: PARAKEET_MIN_RAM_GB,
     minCores: PARAKEET_MIN_CORES,
@@ -125,6 +132,6 @@ export const SPEECH_MODELS: readonly SpeechModelRow[] = [
     languages: [...PARAKEET_LANGUAGES].map(whisperIsoLanguageCode),
     detectsLanguage: true,
     quality: 5,
-    costVsBase: null
+    costVsBase: 0.62
   }
 ]

@@ -16,7 +16,7 @@ describe('SpeechSlotControl', () => {
   it('offers one Local or Cloud choice and defaults to Local', () => {
     const html = renderToStaticMarkup(createElement(SpeechSlotControl, { settings: base, patch: () => undefined }))
     expect(html).toContain('aria-label="Transcription source"')
-    expect(html).toContain('Local · Parakeet Ultra')
+    expect(html).toContain('Local · Parakeet v3')
     expect(html).toContain('Cloud · Nova-3')
     expect(html).toContain('value="local"')
     expect(html).not.toContain('never switches to local')

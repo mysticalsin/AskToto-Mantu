@@ -573,7 +573,7 @@ function freshAsrEngineForThisDevice(): FreshAsrEngine {
   } catch {
     hardware = []
   }
-  _freshAsrEngine = preferredFreshAsrEngine(hardware[0], hardware[1])
+  _freshAsrEngine = preferredFreshAsrEngine(hardware[0], hardware[1], app.getLocale?.())
   return _freshAsrEngine
 }
 

@@ -23,6 +23,8 @@ export interface SpeechChoiceInput {
   readonly pc: SpeechPcFacts
   /** The `asrLanguage` setting: a language name, a code, or 'auto'. */
   readonly language: string
+  /** The computer's language, which is what an automatic language starts from. */
+  readonly osLocale?: string | null
   readonly speed?: SpeechSpeed | null
   /** An organization lock on the transcription engine. */
   readonly lockedEngine?: SpeechModelEngine | 'apple'
@@ -46,9 +48,14 @@ export interface SpeechModelChoice {
   readonly weak: boolean
 }
 
-function languageProblem(row: SpeechModelRow, setting: string): SpeechModelProblem | null {
-  const iso = whisperIsoLanguageCode(setting)
-  if (!iso) return row.detectsLanguage ? null : 'language-detection'
+function languageProblem(row: SpeechModelRow, input: SpeechChoiceInput): SpeechModelProblem | null {
+  const iso = whisperIsoLanguageCode(input.language)
+  if (!iso) {
+    const os = whisperIsoLanguageCode(input.osLocale)
+    return row.detectsLanguage || (row.autoLanguages && (!os || row.autoLanguages.includes(os)))
+      ? null
+      : 'language-detection'
+  }
   return row.languages === 'all' || row.languages.includes(iso) ? null : 'language'
 }
 
@@ -77,7 +84,7 @@ function fallsBehind(row: SpeechModelRow, input: SpeechChoiceInput): boolean {
 export function speechModelProblems(row: SpeechModelRow, input: SpeechChoiceInput): SpeechModelProblem[] {
   const { pc } = input
   const problems: SpeechModelProblem[] = []
-  const language = languageProblem(row, input.language)
+  const language = languageProblem(row, input)
   if (language) problems.push(language)
   if (marketedRamGB(pc.totalMemoryBytes) < row.minRamGB) problems.push('memory')
   if (pc.cpuCores < row.minCores) problems.push('cores')
@@ -87,6 +94,12 @@ export function speechModelProblems(row: SpeechModelRow, input: SpeechChoiceInpu
   return problems
 }
 
+/** May Métis pick this model by itself for this language? A person may pick any. */
+function automaticFor(row: SpeechModelRow, input: SpeechChoiceInput): boolean {
+  const iso = whisperIsoLanguageCode(input.language)
+  return row.automatic !== false && (!iso || !row.autoLanguages || row.autoLanguages.includes(iso))
+}
+
 export function chooseSpeechModel(input: SpeechChoiceInput): SpeechModelChoice {
   const table = input.table ?? SPEECH_MODELS
   const tier = adaptiveDeviceBudget(input.pc.cpuCores, marketedRamGB(input.pc.totalMemoryBytes)).tier
@@ -94,14 +107,27 @@ export function chooseSpeechModel(input: SpeechChoiceInput): SpeechModelChoice {
     tier === 'ultra-low-end' || tier === 'low-end' || (input.speed?.realTimeFactor ?? 0) > LIVE_MAX_REAL_TIME_FACTOR
   if (input.cloudOnly) return { model: null, weak }
   const allowed = input.lockedEngine ? table.filter((row) => row.engine === input.lockedEngine) : table
-  const fits = allowed.filter((row) => speechModelProblems(row, input).length === 0)
+  const fits = allowed.filter((row) => automaticFor(row, input) && speechModelProblems(row, input).length === 0)
   if (fits.length > 0) return { model: fits.reduce((best, row) => (row.quality > best.quality ? row : best)), weak }
   // Nothing fits: the smallest model that can at least hear the language.
-  const speaks = allowed.filter((row) => !languageProblem(row, input.language))
+  const speaks = allowed.filter((row) => !languageProblem(row, input))
   const pool = speaks.length > 0 ? speaks : allowed
   const model = pool.reduce<SpeechModelRow | null>(
     (smallest, row) => (!smallest || row.downloadBytes < smallest.downloadBytes ? row : smallest),
     null
   )
   return { model, weak }
+}
+
+/** One step down for an engine Métis chose itself and this PC cannot keep up with. Null: stay. Never up. */
+export function steppedDownEngine(
+  engine: string,
+  realTimeFactor: number,
+  input: Pick<SpeechChoiceInput, 'pc' | 'language' | 'osLocale'>
+): 'cohere' | 'whisper' | null {
+  if (!(realTimeFactor > LIVE_MAX_REAL_TIME_FACTOR)) return null
+  if (engine === 'cohere') return 'whisper'
+  if (engine !== 'parakeet') return null
+  const cohere = SPEECH_MODELS.find((row) => row.engine === 'cohere')!
+  return automaticFor(cohere, input) && speechModelProblems(cohere, input).length === 0 ? 'cohere' : 'whisper'
 }
