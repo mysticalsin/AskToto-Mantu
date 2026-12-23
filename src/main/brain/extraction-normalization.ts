@@ -25,9 +25,9 @@ const LARGE_WINDOW_SIZE = 120_000
 const LARGE_CONTEXT_MODELS: Partial<Record<string, RegExp>> = {
   anthropic: /^claude-/,
   'claude-cli': /^(sonnet|opus|haiku|claude-)/,
-  openai: /^(gpt-4o|gpt-4\.1|gpt-5|o[34])/,
+  openai: /^(gpt-4o|gpt-4\.1|gpt-[56]|o[34])/,
   gemini: /^gemini-(1\.5|2|3)/,
-  openrouter: /^(anthropic\/claude-|openai\/(gpt-4o|gpt-4\.1|gpt-5)|google\/gemini-(2|3))/
+  openrouter: /^(anthropic\/claude-|openai\/(gpt-4o|gpt-4\.1|gpt-[56])|google\/gemini-(2|3))/
 }
 
 /** The local route sizes windows to its current model slot; large-context cloud models read a whole meeting.
