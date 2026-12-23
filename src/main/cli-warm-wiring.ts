@@ -13,11 +13,12 @@ import { unhealthyProviders } from './llm/provider-health'
 import { memoryAccess, onMemoryPartitionChange } from './memory-partition/memory-access'
 import { getSettings } from './store'
 
+const signedInAndConnected = (): boolean => getSettings().cliConnected['claude-cli'] === true && requireAuth()
+const parked = (): boolean => unhealthyProviders().some((u) => u.provider === 'claude-cli')
+
 export const realWarmGate: WarmGate = {
-  eligible: () =>
-    getSettings().cliConnected['claude-cli'] === true &&
-    requireAuth() &&
-    !unhealthyProviders().some((u) => u.provider === 'claude-cli'),
+  eligible: () => signedInAndConnected() && !parked(),
+  paused: () => signedInAndConnected() && parked(),
   generation: () => {
     const m = memoryAccess()
     return `${authSessionGeneration()}|${m.status === 'ok' ? m.partitionId : m.status}`
