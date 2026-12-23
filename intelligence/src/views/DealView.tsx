@@ -14,6 +14,8 @@ import {
 } from '../lib/format'
 import { ledgerTotals } from '../lib/ledgerstats'
 import { slug } from '../lib/slug'
+import { shortDate } from '../lib/dates'
+import { Source } from '../components/Source'
 import { EmptyState } from '../components/EmptyState'
 import { Timeline } from '../components/Timeline'
 import { AcceptSuggestion } from '../components/AcceptSuggestion'
@@ -339,12 +341,12 @@ export const DealView = memo(function DealView({ data }: Props) {
                   )
                 )}
                 {deal.close_date ? (
-                  <Row label="Close date" value={deal.close_date} />
+                  <Row label="Close date" value={shortDate(deal.close_date)} />
                 ) : (
                   deal.close_date_pending && (
                     <Row
                       label="Close date"
-                      value={`${deal.close_date_pending.value} (unconfirmed)`}
+                      value={`${shortDate(deal.close_date_pending.value) || deal.close_date_pending.value} (unconfirmed)`}
                       title={deal.close_date_pending.quote || 'Extracted from a meeting, not yet reviewed.'}
                       extra={
                         <AcceptSuggestion
@@ -441,7 +443,7 @@ export const DealView = memo(function DealView({ data }: Props) {
                         >
                           {c.status}
                         </span>
-                        <span className="text-[11px] text-white/40">{c.date}</span>
+                        <Source file={c.meeting} date={c.date} />
                       </div>
                       <p className="mt-1.5 break-words text-xs text-white/80 [overflow-wrap:anywhere]">{c.text}</p>
                       <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[11px] text-white/40">
@@ -503,7 +505,7 @@ export const DealView = memo(function DealView({ data }: Props) {
                           </span>
                         )}
                       </div>
-                      <div className="text-[11px] text-white/40">{cg.date}</div>
+                      <div className="text-xs text-white/60">{shortDate(cg.date)}</div>
                       <div className="mt-0.5 text-xs text-white/50">{cg.note}</div>
                     </div>
                   </motion.div>
@@ -546,9 +548,7 @@ export const DealView = memo(function DealView({ data }: Props) {
                     <p className="mt-2 break-words text-sm text-white/85 [overflow-wrap:anywhere]">{claim.statement}</p>
                     <div className="mt-2 rounded-md bg-black/20 p-2 text-xs text-white/50">
                       <div className="mb-1 flex items-center justify-between">
-                        <span className="font-mono text-[10px] text-mantu-light/80">
-                          {claim.source.file}
-                        </span>
+                        <Source file={claim.source.file} />
                         {claim.raised_by && (
                           <span className="text-[10px]">
                             Raised by{' '}

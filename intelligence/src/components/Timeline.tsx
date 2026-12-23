@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { motion } from 'framer-motion'
 import type { MeetingRef } from '../types/data'
+import { shortDate } from '../lib/dates'
 
 interface Props {
   meetings: MeetingRef[]
@@ -34,10 +35,10 @@ export function Timeline({ meetings, emptyText = 'No meetings recorded yet.' }: 
           className="flex items-center gap-3 rounded-lg border border-white/5 bg-black/20 px-3 py-2"
         >
           <span className="flex-shrink-0 whitespace-nowrap text-[11px] text-white/40">
-            {m.date ? m.date.slice(0, 10) : 'Undated'}
+            {shortDate(m.date) || 'Undated'}
           </span>
-          <span className="min-w-0 flex-1 truncate text-xs text-white/80" title={m.file}>
-            {m.title || m.file}
+          <span className="min-w-0 flex-1 truncate text-xs text-white/80">
+            {m.title || 'Meeting'}
           </span>
         </motion.div>
       ))}

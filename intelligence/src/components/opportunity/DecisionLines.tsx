@@ -1,5 +1,6 @@
 import type { DecisionRow } from '../../lib/opportunity/decisions'
 import { Pill } from './parts'
+import { shortDate } from '../../lib/dates'
 
 type Result = DecisionRow['result']
 
@@ -67,7 +68,7 @@ export function DecisionLines({ rows, today }: { rows: readonly DecisionRow[]; t
                 <span
                   key={`${d.day}-${j}`}
                   data-dot="meeting"
-                  title={d.day}
+                  title={shortDate(d.day, today)}
                   className="absolute top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-mantu-light"
                   style={{ left: `${d.at}%` }}
                 />

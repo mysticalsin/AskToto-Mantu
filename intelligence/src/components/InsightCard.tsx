@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import type { CoachingInsight } from '../types/data'
+import { Source } from './Source'
 import { categoryLabel, groundingColor, groundingLabel } from '../lib/format'
 
 interface Props {
@@ -81,7 +82,7 @@ export function InsightCard({ insight, index, onSelectDeal }: Props) {
             {insight.what_happened && <p className="text-xs text-white/60">{insight.what_happened}</p>}
             {insight.sources.map((s, i) => (
               <div key={i} className="rounded-md bg-black/20 p-2 text-xs text-white/50">
-                <div className="mb-1 font-mono text-[10px] text-mantu-light/80">{s.file}</div>
+                <Source file={s.file} className="mb-1" />
                 {s.quoted === false ? (
                   <div>{s.quote_or_paraphrase}</div>
                 ) : (

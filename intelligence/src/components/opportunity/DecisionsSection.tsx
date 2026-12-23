@@ -4,6 +4,7 @@ import { StatTile } from '../charts'
 import { DecisionLines } from './DecisionLines'
 import { EmptyNote, MeetingLink, SectionTitle } from './parts'
 import { card } from './style'
+import { shortDate } from '../../lib/dates'
 
 const categoryLabel = (c: string): string => {
   const known = (DECISION_CATEGORY_LABELS as Record<string, string | undefined>)[c]
@@ -33,7 +34,7 @@ function ReasonGroups({ title, groups, small = false }: { title: string; groups:
                   <p className="break-words text-xs text-white/85 [overflow-wrap:anywhere]">{r.reason}</p>
                   <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-white/40">
                     <span>{r.dealName}</span>
-                    <span>{r.decidedOn}</span>
+                    <span>{shortDate(r.decidedOn)}</span>
                     {r.evidence.map((ref) => (
                       <MeetingLink key={ref} evidence={{ meeting: ref, date: '', title: '' }} />
                     ))}

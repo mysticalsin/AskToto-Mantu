@@ -5,6 +5,8 @@ import type { Category, Commitment, DashboardData, Stance } from '../types/data'
 import { categoryLabel } from '../lib/format'
 import { accountCadence, meetingsPerWeek, rollingAverage, sentimentSeries } from '../lib/momentum'
 import { slug } from '../lib/slug'
+import { shortDate } from '../lib/dates'
+import { Source } from '../components/Source'
 import {
   agingBuckets,
   bandDistribution,
@@ -265,8 +267,8 @@ export const StatsView = memo(function StatsView({ data }: Props) {
             <Sparkline series={sentiment} rolling={sentimentRolling} />
             {sentiment.length > 1 && (
               <div className="mt-1 flex justify-between text-[10px] text-white/50">
-                <span>{sentiment[0].date}</span>
-                <span>{sentiment[sentiment.length - 1].date}</span>
+                <span>{shortDate(sentiment[0].date)}</span>
+                <span>{shortDate(sentiment[sentiment.length - 1].date)}</span>
               </div>
             )}
           </Card>
@@ -468,7 +470,8 @@ export const StatsView = memo(function StatsView({ data }: Props) {
               <ul className="space-y-2 text-xs text-white/60">
                 {data.ingest_errors.map((e, i) => (
                   <li key={i}>
-                    <span className="text-white/80">{e.file}</span>: {e.error}
+                    <Source file={e.file} />
+                    {e.error}
                   </li>
                 ))}
               </ul>

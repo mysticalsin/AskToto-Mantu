@@ -1,9 +1,11 @@
-import { Suspense, lazy } from 'react'
+import { Suspense, lazy, useMemo } from 'react'
 import { Route, Routes, useLocation } from 'react-router-dom'
 import { NavBar } from './components/NavBar'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { PlaceholderBanner } from './components/PlaceholderBanner'
 import { useDashboardData } from './lib/useDashboardData'
+import { SourcesContext } from './components/Source'
+import { sourceIndex } from './lib/sources'
 import { BriefingView } from './views/BriefingView'
 import { CoachingView } from './views/CoachingView'
 import { DealView } from './views/DealView'
@@ -68,6 +70,7 @@ function DashboardRoutes() {
   // NavBar sits outside it, so navigation always recovers a crashed view.
   const { pathname } = useLocation()
   const generatedLabel = formatGeneratedAt(data?.meta.generated)
+  const sources = useMemo(() => (data ? sourceIndex(data) : new Map()), [data])
 
   const hasPopulatedEntities = Boolean(
     data &&
@@ -112,6 +115,7 @@ function DashboardRoutes() {
       {!data ? (
         <LoadingOrError loading={loading} error={error} onRetry={reload} />
       ) : (
+        <SourcesContext.Provider value={sources}>
         <ErrorBoundary key={pathname}>
           <Routes>
             <Route path="/" element={<BriefingView data={data} />} />
@@ -139,6 +143,7 @@ function DashboardRoutes() {
             <Route path="*" element={<BriefingView data={data} />} />
           </Routes>
         </ErrorBoundary>
+        </SourcesContext.Provider>
       )}
     </div>
   )

@@ -1,3 +1,4 @@
+import { shortDate } from '../lib/dates'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { DataSet } from 'vis-data'
@@ -520,7 +521,7 @@ export function GraphView({ data }: Props) {
                   {bandLabel[selected.win_likelihood_band]}
                 </div>
               )}
-              {selected.date && <div>Date: {selected.date}</div>}
+              {selected.date && <div>Date: {shortDate(selected.date)}</div>}
               {selected.days_quiet !== undefined && (
                 <div className="flex items-center gap-1.5">
                   Last touched:
@@ -551,7 +552,6 @@ export function GraphView({ data }: Props) {
               {selected.is_client_facing !== undefined && (
                 <div>{selected.is_client_facing ? 'Client-facing' : 'Internal (not client-facing)'}</div>
               )}
-              {selected.ref && <div className="truncate">Source: {selected.ref}</div>}
               <div>Degree: {selected.degree}</div>
               {selected.type === 'deal' && selected.bid_id && (
                 <button
@@ -568,7 +568,7 @@ export function GraphView({ data }: Props) {
                   </div>
                   <div className="max-h-32 space-y-1 overflow-y-auto">
                     {selectedPerson.stance_trail.map((s, i) => (
-                      <div key={i} className="rounded bg-black/20 px-2 py-1 text-[11px] leading-snug" title={s.meeting}>
+                      <div key={i} className="rounded bg-black/20 px-2 py-1 text-[11px] leading-snug">
                         <span className={`mr-1.5 rounded-full px-1.5 py-0.5 text-[9px] font-semibold ${STANCE_KIND_STYLE[s.kind] ?? 'bg-white/10 text-white/60'}`}>
                           {s.kind}
                         </span>
@@ -594,7 +594,7 @@ export function GraphView({ data }: Props) {
                           <span className={`rounded-full px-1.5 py-0.5 text-[9px] font-semibold ${COMMITMENT_STATUS_STYLE[c.status] ?? ''}`}>
                             {c.status}
                           </span>
-                          <span className="text-white/40">{c.date}</span>
+                          <span className="text-white/60">{shortDate(c.date)}</span>
                         </div>
                         <p className="mt-1 break-words text-white/80 [overflow-wrap:anywhere]">{c.text}</p>
                         <div className="mt-0.5 text-white/40">

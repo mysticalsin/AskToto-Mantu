@@ -6,6 +6,8 @@ import type { DashboardData, MeetingRef } from '../types/data'
 import type { CallInsight } from '../lib/opportunity/types'
 import { freshnessColor, freshnessLabel } from '../lib/format'
 import { slug } from '../lib/slug'
+import { shortDate } from '../lib/dates'
+import { Source } from '../components/Source'
 import { Timeline } from '../components/Timeline'
 import { AcceptSuggestion } from '../components/AcceptSuggestion'
 import { EmptyState } from '../components/EmptyState'
@@ -166,7 +168,7 @@ export const AccountsView = memo(function AccountsView({ data }: Props) {
               <span
                 className="mr-1.5 inline-block h-2 w-2 rounded-full align-middle"
                 style={{ background: freshnessColor(n?.freshness) }}
-                title={n?.freshness ? `${freshnessLabel(n.freshness)} · ${n.days_quiet}d quiet` : undefined}
+                title={n?.last_touch ? `Last met ${shortDate(n.last_touch)}` : undefined}
               />
               {n?.unmapped && (
                 <span
@@ -215,8 +217,8 @@ export const AccountsView = memo(function AccountsView({ data }: Props) {
                 <Row label="People mapped" value={String(peopleHere.length)} />
                 {node?.freshness && (
                   <Row
-                    label="Last touched"
-                    value={node.days_quiet === 0 ? 'today' : `${node.days_quiet}d ago`}
+                    label="Last met"
+                    value={shortDate(node.last_touch) || 'Unknown'}
                     dot={freshnessColor(node.freshness)}
                     title={freshnessLabel(node.freshness)}
                   />
@@ -379,7 +381,7 @@ const ReasonCard = memo(function ReasonCard({
       </div>
       <p className="mt-2 break-words text-sm text-white/85 [overflow-wrap:anywhere]">{statement}</p>
       <div className="mt-2 rounded-md bg-black/20 p-2 text-xs text-white/50">
-        <div className="mb-1 font-mono text-[10px] text-mantu-light/80">{meeting}</div>
+        <Source file={meeting} className="mb-1" />
         {quote && <div className="break-words italic [overflow-wrap:anywhere]">&ldquo;{quote}&rdquo;</div>}
       </div>
     </motion.div>

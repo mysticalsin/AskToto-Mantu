@@ -5,6 +5,8 @@ import type { DashboardData, MeetingRef } from '../types/data'
 import { freshnessColor, freshnessLabel } from '../lib/format'
 import { ledgerTotals } from '../lib/ledgerstats'
 import { slug } from '../lib/slug'
+import { shortDate } from '../lib/dates'
+import { Source } from '../components/Source'
 import { Timeline } from '../components/Timeline'
 import { AcceptSuggestion } from '../components/AcceptSuggestion'
 import { EmptyState } from '../components/EmptyState'
@@ -162,7 +164,7 @@ export const PeopleView = memo(function PeopleView({ data }: Props) {
               <span
                 className="mr-1.5 inline-block h-2 w-2 rounded-full align-middle"
                 style={{ background: freshnessColor(n?.freshness) }}
-                title={n?.freshness ? `${freshnessLabel(n.freshness)} · ${n.days_quiet}d quiet` : undefined}
+                title={n?.last_touch ? `Last met ${shortDate(n.last_touch)}` : undefined}
               />
               {p.name}
             </button>
@@ -215,8 +217,8 @@ export const PeopleView = memo(function PeopleView({ data }: Props) {
                 />
                 {node?.freshness && (
                   <Row
-                    label="Last touched"
-                    value={node.days_quiet === 0 ? 'today' : `${node.days_quiet}d ago`}
+                    label="Last met"
+                    value={shortDate(node.last_touch) || 'Unknown'}
                     dot={freshnessColor(node.freshness)}
                     title={freshnessLabel(node.freshness)}
                   />
@@ -245,7 +247,7 @@ export const PeopleView = memo(function PeopleView({ data }: Props) {
                       <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${commitmentStatusStyle[c.status] ?? ''}`}>
                         {c.status}
                       </span>
-                      <span className="text-[11px] text-white/40">{c.date}</span>
+                      <Source file={c.meeting} date={c.date} />
                     </div>
                     <p className="mt-1.5 break-words text-xs text-white/80 [overflow-wrap:anywhere]">{c.text}</p>
                     {c.due_hint && <div className="mt-1 text-[11px] text-white/40">Due {c.due_hint}</div>}
@@ -275,7 +277,7 @@ export const PeopleView = memo(function PeopleView({ data }: Props) {
                     {stanceLabel(entry.kind)}
                   </span>
                   <p className="mt-2 break-words text-sm text-white/85 [overflow-wrap:anywhere]">{entry.statement}</p>
-                  <div className="mt-2 font-mono text-[10px] text-mantu-light/80">{entry.meeting}</div>
+                  <Source file={entry.meeting} className="mt-2" />
                 </motion.div>
               ))}
               {sortedStanceTrail.length === 0 && (

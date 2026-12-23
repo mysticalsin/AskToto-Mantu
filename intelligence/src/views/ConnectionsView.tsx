@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import type { DashboardData } from '../types/data'
 import { EmptyState } from '../components/EmptyState'
+import { shortDate } from '../lib/dates'
 import {
   buildMeetingConnections,
   connectionKindLabel,
@@ -18,13 +19,6 @@ const KIND_CHIP: Record<ConnectionKind, string> = {
   account: 'bg-violet-500/15 text-violet-200',
   deal: 'bg-emerald-500/15 text-emerald-200',
   topic: 'bg-amber-500/15 text-amber-200'
-}
-
-function humanizeDate(dateStr: string): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr)
-  if (!m) return 'Undated'
-  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])))
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
 }
 
 function viaHref(row: SharedLink): string | null {
@@ -95,7 +89,7 @@ export function ConnectionsView({ data }: Props) {
                 to={`/meetings?highlight=${encodeURIComponent(row.a.slug)}`}
                 state={{ highlight: row.a.slug }}
                 className="min-w-0 max-w-[220px] truncate text-sm font-medium text-white/90 hover:text-mantu-light hover:underline"
-                title={`${row.a.title} · ${humanizeDate(row.a.date)}`}
+                title={`${row.a.title} · ${shortDate(row.a.date)}`}
               >
                 {row.a.title}
               </Link>
@@ -106,7 +100,7 @@ export function ConnectionsView({ data }: Props) {
                 to={`/meetings?highlight=${encodeURIComponent(row.b.slug)}`}
                 state={{ highlight: row.b.slug }}
                 className="min-w-0 max-w-[220px] truncate text-sm font-medium text-white/90 hover:text-mantu-light hover:underline"
-                title={`${row.b.title} · ${humanizeDate(row.b.date)}`}
+                title={`${row.b.title} · ${shortDate(row.b.date)}`}
               >
                 {row.b.title}
               </Link>
@@ -129,7 +123,7 @@ export function ConnectionsView({ data }: Props) {
                 )
               })}
               <span className="ml-auto text-[11px] text-white/30">
-                {humanizeDate(row.a.date)} · {humanizeDate(row.b.date)}
+                {shortDate(row.a.date)} · {shortDate(row.b.date)}
               </span>
             </div>
           )

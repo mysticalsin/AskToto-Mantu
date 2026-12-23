@@ -6,6 +6,7 @@ import type { DashboardData, MeetingFeedRow } from '../types/data'
 import { bandColor, bandLabel } from '../lib/format'
 import { meetingsPerWeek } from '../lib/momentum'
 import { slug } from '../lib/slug'
+import { shortDate } from '../lib/dates'
 import { CallTypeMenu } from '../components/CallTypeMenu'
 import { EmptyState } from '../components/EmptyState'
 import { NeedsCallType } from '../components/NeedsCallType'
@@ -16,14 +17,6 @@ import type { CallTypeListResult } from '../../../src/shared/call-type-catalog'
 
 interface Props {
   data: DashboardData
-}
-
-/** 'YYYY-MM-DD' → 'Jun 30'. Empty/unparseable dates render as an honest 'Undated', never a fake date. */
-function humanizeDate(dateStr: string): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(dateStr)
-  if (!m) return 'Undated'
-  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])))
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
 }
 
 /**
@@ -155,7 +148,7 @@ export const MeetingsView = memo(function MeetingsView({ data }: Props) {
               })}
             </svg>
             <div className="mt-1 flex justify-between text-[10px] text-white/25">
-              <span>{humanizeDate(density.buckets[0].weekStartISO)}</span>
+              <span>{shortDate(density.buckets[0].weekStartISO)}</span>
               <span>now</span>
             </div>
           </div>
@@ -241,7 +234,7 @@ const MeetingRow = memo(function MeetingRow({
         style={{ background: hasSentiment ? bandColor[meeting.sentiment] : 'rgba(255,255,255,0.28)' }}
         title={hasSentiment ? bandLabel[meeting.sentiment] : 'No sentiment recorded'}
       />
-      <span className="flex-shrink-0 whitespace-nowrap text-xs text-white/40">{humanizeDate(meeting.date)}</span>
+      <span className="flex-shrink-0 whitespace-nowrap text-xs text-white/40">{shortDate(meeting.date) || 'Undated'}</span>
       <span className="min-w-[180px] flex-1 truncate text-sm text-white/85">{meeting.title24}</span>
       {meeting.account && accountIsLinkable && (
         <Link

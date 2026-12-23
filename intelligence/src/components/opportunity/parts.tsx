@@ -1,8 +1,7 @@
 // Small shared parts of the opportunity and coaching views. Every claim the views make renders through
 // EvidenceLine (verbatim quote + link to its source meeting) or says plainly that no evidence exists.
-import { Link } from 'react-router-dom'
 import type { ReactNode } from 'react'
-import { slug } from '../../lib/slug'
+import { Source } from '../Source'
 import type { CallInsight, Evidence, RunStatus } from '../../lib/opportunity/types'
 
 export function SectionTitle({ children, hint }: { children: ReactNode; hint?: ReactNode }) {
@@ -34,33 +33,17 @@ export function Pill({ tone = 'neutral', children, title }: { tone?: Tone; child
   )
 }
 
-/** The meeting a claim comes from, linked directly to its row in MeetingsView. */
+/** The meeting a claim comes from. */
 export function MeetingLink({ evidence }: { evidence: Pick<Evidence, 'meeting' | 'date' | 'title'> }) {
-  const label = [evidence.date, evidence.title].filter(Boolean).join(' · ') || evidence.meeting
-  return (
-    <Link
-      to={`/meetings?highlight=${encodeURIComponent(slug(evidence.meeting))}`}
-      title={`Open ${evidence.meeting} in Meetings`}
-      className="font-mono text-[10px] text-mantu-light/80 hover:text-mantu-light hover:underline"
-    >
-      {label}
-    </Link>
-  )
+  return <Source file={evidence.meeting} title={evidence.title} date={evidence.date} />
 }
 
-/** A verbatim quote and its source meeting. An empty quote renders as "no quote", never as an invented one. */
+/** A verbatim quote and its source meeting. An empty quote says so, and is never filled in. */
 export function EvidenceLine({ evidence, label }: { evidence: Evidence; label?: string }) {
   return (
     <figure className="rounded-md border-l-2 border-mantu/50 bg-black/20 px-3 py-2">
-      {label && <div className="mb-0.5 text-[10px] font-semibold uppercase tracking-wide text-white/40">{label}</div>}
-      {evidence.quote ? (
-        <blockquote className="text-xs italic leading-snug text-white/70">&ldquo;{evidence.quote}&rdquo;</blockquote>
-      ) : (
-        <div className="text-xs text-white/40">No verbatim quote recorded.</div>
-      )}
-      <figcaption className="mt-1">
-        <MeetingLink evidence={evidence} />
-      </figcaption>
+      {label && <div className="mb-0.5 text-xs font-semibold uppercase tracking-wide text-white/60">{label}</div>}
+      <Source file={evidence.meeting} title={evidence.title} date={evidence.date} quote={evidence.quote} showQuote />
     </figure>
   )
 }

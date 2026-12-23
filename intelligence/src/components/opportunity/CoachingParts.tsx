@@ -3,8 +3,9 @@ import { motion } from 'framer-motion'
 import { Link } from 'react-router-dom'
 import { COACHING_THRESHOLDS, THEME_LABEL, type FocusArea, type MomentRow } from '../../lib/opportunity/coaching'
 import type { CallInsight } from '../../lib/opportunity/types'
-import { EmptyNote, EvidenceLine, MeetingLink, Pill, RunBadge } from './parts'
+import { EmptyNote, EvidenceLine, Pill, RunBadge } from './parts'
 import { card, pct } from './style'
+import { shortDate } from '../../lib/dates'
 
 export function FocusCard({ area, rank }: { area: FocusArea; rank: number }) {
   return (
@@ -89,14 +90,13 @@ export function CallCard({ call, moments, defaultOpen }: { call: CallInsight; mo
             <Pill>{call.category === 'delivery' ? 'Delivery' : 'Sales'}{call.subtype ? ` · ${call.subtype.replace(/_/g, ' ')}` : ''}</Pill>
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-3 text-[11px] text-white/40">
-            <span>{call.date}</span>
+            <span>{shortDate(call.date)}</span>
             {call.account && <span>{call.account}</span>}
             {call.dealBid && (
               <Link to={`/deals?bid=${call.dealBid}`} className="text-mantu-light hover:underline">
                 Open deal →
               </Link>
             )}
-            <MeetingLink evidence={{ meeting: call.file, date: '', title: 'Source meeting' }} />
           </div>
         </div>
         <button
