@@ -292,7 +292,7 @@ export const DealView = memo(function DealView({ data }: Props) {
                   <Row
                     label="Value"
                     value={fmtAmount(deal.amount.currency, deal.amount.value)}
-                    quote={deal.amount.quote}
+                    quote={deal.amount.quote || undefined}
                     meeting={deal.amount_meeting}
                   />
                 ) : (
@@ -314,7 +314,7 @@ export const DealView = memo(function DealView({ data }: Props) {
                   )
                 )}
                 {deal.close_date ? (
-                  <Row label="Close date" value={shortDate(deal.close_date)} quote={deal.close_date_quote} meeting={deal.close_date_meeting} />
+                  <Row label="Close date" value={shortDate(deal.close_date)} quote={deal.close_date_quote || undefined} meeting={deal.close_date_meeting} />
                 ) : (
                   deal.close_date_pending && (
                     <Row

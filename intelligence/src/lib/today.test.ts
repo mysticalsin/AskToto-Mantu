@@ -56,14 +56,14 @@ const data = {
 describe('Today', () => {
   it('orders one row per open deal by what can be acted on now', () => {
     const { first, rest } = todoRows(data, TODAY)
-    // Tailspin and Contoso were met in the last 30 days, Fabrikam too (1 Dec): objection and broken come before
-    // a plain open promise. Northwind's only promise is over 60 days old, so it has no row.
+    // "by Friday", said on Thursday 10 December, was due the next day: a date comes first. Then broken before
+    // objection. Northwind's only promise is over 60 days old, so it has no row.
     expect([...first, ...rest].map((r) => [r.kind, r.account])).toEqual([
+      ['due', 'Contoso'],
       ['broken', 'Fabrikam'],
-      ['objection', 'Tailspin'],
-      ['yours', 'Contoso']
+      ['objection', 'Tailspin']
     ])
-    expect(first[2]).toMatchObject({ text: 'You promised: Book the workshop', days: 4, meeting: '2026-12-18.md' })
+    expect(first[0]).toMatchObject({ text: 'You promised: Send the revised proposal', due: '2026-12-11', meeting: '2026-12-10.md' })
   })
 
   it('puts a stated date first and sums up old undated promises in one place', () => {
@@ -71,7 +71,8 @@ describe('Today', () => {
       ...data,
       deals: [...data.deals, deal('dated', 'Vauclair', [promise('Sign the order', 'you', '2026-07-01', { due_hint: '2026-12-20' })], ['2026-07-01'])]
     } as unknown as DashboardData
-    expect(todoRows(dated, TODAY).first[0]).toMatchObject({ kind: 'due', account: 'Vauclair', due: '2026-12-20' })
+    // Contoso's "by Friday" (11 December) is the earlier date.
+    expect(todoRows(dated, TODAY).first[1]).toMatchObject({ kind: 'due', account: 'Vauclair', due: '2026-12-20' })
     expect(olderPromises(openPromises(dated, TODAY)).map((p) => p.text)).toEqual(['Old work', 'Send two profiles'])
   })
 
@@ -87,7 +88,7 @@ describe('Today', () => {
 
   it('lists open promises once, sourced, newest first, without inventing a name or a date', () => {
     const { yours, theirs } = openPromises(data, TODAY)
-    expect(yours.map((p) => p.text)).toEqual(['Book the workshop', 'Send the revised proposal', 'Old work'])
+    expect(yours.map((p) => p.text)).toEqual(['Send the revised proposal', 'Book the workshop', 'Old work'])
     expect(theirs.map((p) => [p.who, p.text])).toEqual([
       ['their side, no name said', 'Send the budget range'],
       ['Alex Reed', 'Send two profiles']
