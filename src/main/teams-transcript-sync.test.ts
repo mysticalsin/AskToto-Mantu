@@ -24,6 +24,8 @@ vi.mock('electron', () => ({
 }))
 
 import { DEFAULT_SETTINGS, type SaveMeeting } from '@shared/ipc'
+import { configureMemoryPartitions, resetMemoryAccessForTests } from './memory-partition/memory-access'
+import type { MemoryPartitions } from './memory-partition/memory-partitions'
 import { pullTeamsTranscripts, type TeamsTranscriptSyncDeps } from './teams-transcript-sync'
 
 const temps: string[] = []
@@ -164,6 +166,24 @@ describe('pullTeamsTranscripts', () => {
     expect(second.imported).toBe(0)
     expect(second.skipped).toBe(1)
     expect(saved).toHaveLength(1)
+  })
+
+  it('does not count another account’s pull as this account’s', async () => {
+    const { deps, saved } = makeDeps()
+    await pullTeamsTranscripts({ days: 30 }, deps)
+    const other = 'b'.repeat(24)
+    configureMemoryPartitions({
+      access: () => ({ status: 'ok', partitionId: other, relRoot: `.brain-p-${other}`, legacy: false }),
+      activate: async () => ({ status: 'signed-out' }),
+      verifiedScope: () => null,
+      onChange: () => () => undefined
+    } as MemoryPartitions)
+    try {
+      await expect(pullTeamsTranscripts({ days: 30 }, deps)).resolves.toMatchObject({ imported: 1 })
+      expect(saved).toHaveLength(2)
+    } finally {
+      resetMemoryAccessForTests()
+    }
   })
 
   it('returns needsSignIn when no Microsoft account is connected', async () => {
