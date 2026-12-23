@@ -650,6 +650,23 @@ describe('brainToDashboard: deal decisions', () => {
     for (const d of dashboard.deals) expect(d.decision).toBeUndefined()
   })
 
+  it('shows a timestamped meeting on the local day, the one due dates count from', () => {
+    const evening = new Date(2026, 1, 1, 23, 30).toISOString()
+    const morning = new Date(2026, 0, 10, 0, 30).toISOString()
+    const d = brainToDashboard({
+      ...decidedFixture,
+      deals: decidedFixture.deals.map((x) =>
+        x.name === 'Acme Platform Deal'
+          ? {
+              ...x,
+              meetings: x.meetings?.map((ref, i) => ({ ...ref, date: i === 0 ? morning : evening }))
+            }
+          : x
+      )
+    })
+    expect(byName(d, 'Acme Platform Deal').meetingDays).toEqual(['2026-01-10', '2026-02-01'])
+  })
+
   it('exposes meeting days sorted ascending', () => {
     expect(byName(dashboard, 'Acme Platform Deal').meetingDays).toEqual(['2026-01-10', '2026-02-01'])
   })
