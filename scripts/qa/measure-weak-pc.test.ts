@@ -167,6 +167,50 @@ describe('what keeps a process busy', () => {
       ]
     })
   })
+
+  it('keeps a process that ended, and tells two owners of one process id apart', async () => {
+    const { busiest } = await load('lib/windows-host.mjs')
+    const row = (pid: number, startedMs: number, kind: string, cpuSeconds: number) => ({
+      pid,
+      startedMs,
+      kind,
+      cpuSeconds,
+      rssBytes: 1024 ** 2
+    })
+    const samples = [
+      { wallMs: 0, processes: [row(1, 10, 'main', 5), row(2, 20, 'asr', 40)] },
+      { wallMs: 5_000, processes: [row(1, 10, 'main', 5), row(2, 20, 'asr', 44)] },
+      { wallMs: 10_000, processes: [row(1, 10, 'main', 5), row(2, 900, 'other', 1)] }
+    ]
+    expect(busiest(samples)).toEqual({
+      startedDuringWindow: 1,
+      processes: [
+        { kind: 'asr', percentOfOneCore: 40, memoryMb: 1 },
+        { kind: 'other', percentOfOneCore: 10, memoryMb: 1 },
+        { kind: 'main', percentOfOneCore: 0, memoryMb: 1 }
+      ]
+    })
+  })
+})
+
+describe('the walk', () => {
+  it('counts a row it never reached as failed', async () => {
+    const { ROWS, everyRow, summaryMarkdown } = await load('windows-walk.mjs')
+    const total = Object.keys(ROWS).length
+    const rows = everyRow([{ id: 'quit', name: ROWS.quit, pass: true, seconds: 1, detail: 'ended', pictures: [] }])
+    expect(rows).toHaveLength(total)
+    expect(summaryMarkdown(rows)).toContain(`${total - 1} of ${total} rows FAIL`)
+  })
+
+  it('takes a process list it cannot read for a failure, not for "nothing left"', async () => {
+    const { nothingLeft } = await load('windows-walk.mjs')
+    const unreadable = () => {
+      throw new Error('ETIMEDOUT')
+    }
+    await expect(nothingLeft(unreadable, 10)).rejects.toThrow('could not be listed')
+    await expect(nothingLeft(() => 3, 10)).rejects.toThrow('3 processes')
+    await expect(nothingLeft(() => 0, 10)).resolves.toBeUndefined()
+  })
 })
 
 describe('the job object', () => {
@@ -244,5 +288,8 @@ describe('the Windows package job', () => {
     expect(yml).toContain(
       `inputs.without_mac && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-latest"]'`
     )
+    // The two Mac jobs ask the same input, and only behind a start by hand.
+    expect(yml).toMatch(/workflow_dispatch' && !inputs\.without_mac\)/)
+    expect(yml.match(/!inputs\.without_mac/g)).toHaveLength(2)
   })
 })

@@ -152,6 +152,7 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
     notes.push(text)
     console.log(`[weak-pc] ${text}`)
   }
+  note('A CPU profiler ran inside the app (one sample every 5 ms), so load and memory read a little too high.')
 
   /** Start in the job object, hand over the connected bar, then stop. A main process that died on its own is a crash. */
   const session = async (name, extraArgs, use) => {
