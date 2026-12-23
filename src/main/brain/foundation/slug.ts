@@ -8,7 +8,7 @@ export function slugifyConcept(name: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
   // Letters of another script are all dropped above: without a mark of their own, different names would share a page.
-  if (!/(?!\p{Script=Latin})\p{L}/u.test(folded)) return slug
+  if (!/(?![\p{Script=Latin}\p{Script=Common}])\p{L}/u.test(folded)) return slug
   const mark = createHash('sha256').update(name.normalize('NFC').toLowerCase().trim()).digest('hex').slice(0, 8)
   return slug ? `${slug}-${mark}` : mark
 }

@@ -67,7 +67,7 @@ const OWNED_STEP_CUES: RegExp[] = [
   /(?<!\p{L})(?:je|on|nous) (?:vous |te |t'|lui |leur )?(?:envoie|enverrai|enverra|enverrons|transmets|transmet|transmettrai|partagerai|reviens vers|revient vers|reviendrai|rappelle|rappellerai|prépare|préparerai)(?!\p{L})/iu,
   /(?<!\p{L})(?:je vais|on va|nous allons) (?:vous |te |lui |leur )?(?:envoyer|transmettre|préparer|planifier|organiser|revenir|rappeler|relancer)(?!\p{L})/iu,
   /(?<!\p{L})je m'en (?:charge|occupe)(?!\p{L})/iu,
-  /(?<!\p{L})(?:c'est (?:décidé|validé|acté)|on (?:est|s'est mis) d'accord)(?!\p{L})/iu,
+  /(?<!\p{L})(?:c'est (?:décidé|validé|acté)|on s'est mis d'accord)(?!\p{L})/iu,
   /(?<!\p{L})(?:on )?(?:se )?(?:cale|planifie|fixe) (?:un|une) (?:appel|réunion|rendez-vous|créneau|démo|atelier|point)(?!\p{L})/iu,
   /(?<!\p{L})on se (?:revoit|reparle|rappelle) (?:lundi|mardi|mercredi|jeudi|vendredi|demain|la semaine prochaine|le \d)/iu,
   /(?<!\p{L})d'ici (?:lundi|mardi|mercredi|jeudi|vendredi|demain|la semaine prochaine|la fin)(?!\p{L})/iu,
