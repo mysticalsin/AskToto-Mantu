@@ -1,16 +1,5 @@
 import { useEffect, useState } from 'react'
-import {
-  Briefcase,
-  Building2,
-  CalendarClock,
-  ExternalLink,
-  Eye,
-  EyeOff,
-  Mic,
-  Sparkles,
-  Users,
-  X
-} from 'lucide-react'
+import { Briefcase, Building2, CalendarClock, ExternalLink, Eye, EyeOff, Mic, Sparkles, Users, X } from 'lucide-react'
 import type { ExternalPreBriefPayload } from '@shared/external-prebrief'
 import { overlayRestsHidden, type OverlayLayout } from '@shared/overlay-chrome'
 import { safeHref } from '@shared/safe-url'

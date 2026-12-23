@@ -319,7 +319,9 @@ describe('right-edge dock', () => {
       )
     ).toBe('Mic in use by another app')
     expect(
-      visibleNotice('No microphone was found. Connect one or choose another in Settings → Speech & dictation, then try again.')
+      visibleNotice(
+        'No microphone was found. Connect one or choose another in Settings → Speech & dictation, then try again.'
+      )
     ).toBe('No microphone found')
     expect(visibleNotice('Microphone unavailable. Listening to system audio only.')).toBe(
       'Mic unavailable · system audio only'

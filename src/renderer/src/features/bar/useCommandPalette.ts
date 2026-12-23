@@ -359,7 +359,7 @@ export function buildQuickCommands(input: QuickCommandsBuilderInput): CommandIte
       label: 'Power and integrations',
       group: 'Settings',
       icon: 'settings',
-      keywords: ['mcp', 'webhooks', 'phone', 'qr', 'companion', 'local tools', 'connections'],
+      keywords: ['mcp', 'phone', 'qr', 'companion', 'local tools', 'connections'],
       run: () => openSettingsTab?.('connections')
     },
     {
