@@ -115,8 +115,7 @@ function rig(
     },
     ...(killTree
       ? {
-          createSession: (o: { model: string; target: WarmTarget }): WarmSession =>
-            new WarmSession({ ...o, killTree })
+          createSession: (o: { model: string; target: WarmTarget }): WarmSession => new WarmSession({ ...o, killTree })
         }
       : {})
   })
@@ -137,7 +136,12 @@ interface Outcome {
   done: boolean
   error: string | null
 }
-function ask(cli: WarmCli, prompt: string, model = 'haiku', idleMs?: number): { out: Outcome; handle: { abort: () => void } | null } {
+function ask(
+  cli: WarmCli,
+  prompt: string,
+  model = 'haiku',
+  idleMs?: number
+): { out: Outcome; handle: { abort: () => void } | null } {
   const out: Outcome = { text: '', done: false, error: null }
   const handle = cli.tryAsk({
     providerId: 'claude-cli',
