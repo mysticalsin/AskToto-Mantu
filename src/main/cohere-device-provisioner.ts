@@ -25,6 +25,7 @@ import {
   type CohereDeviceTierSpec,
   type CohereTierFile
 } from '@shared/cohere-device-tier'
+import { continuesPart, openResumablePart } from './resumable-part'
 import { packagedParakeetRuntimeAvailable } from './features/components/speech-pack/package-runtime-state'
 import { availableMemoryGB, refreshVmStatReading } from './llm/available-memory'
 import * as loggerMod from './logger'
@@ -56,7 +57,7 @@ export interface CohereProvisionerDeps {
   downloadsBlocked?: () => boolean
   egressAllowed: (host: string) => boolean
   selectedEngine: () => string
-  fetchImpl: (url: string, init?: { signal?: AbortSignal }) => Promise<Response>
+  fetchImpl: (url: string, init?: { signal?: AbortSignal; headers?: Record<string, string> }) => Promise<Response>
   releaseHost: () => Promise<void>
   log: { info: (...args: unknown[]) => void; warn: (...args: unknown[]) => void }
 }
@@ -183,7 +184,7 @@ async function downloadAndVerifyFile(
   onBytes: (delta: number) => void
 ): Promise<void> {
   const partPath = `${destPath}.part`
-  await rm(partPath, { force: true })
+  const resume = await openResumablePart(partPath, file.bytes)
   const controller = new AbortController()
   const onParentAbort = (): void => {
     if (!controller.signal.aborted) controller.abort(signal.reason ?? new Error('cancelled'))
@@ -201,13 +202,14 @@ async function downloadAndVerifyFile(
   let out: ReturnType<typeof createWriteStream> | null = null
   let closed: Promise<void> | null = null
   try {
-    const res = await fetchImpl(url, { signal: controller.signal })
+    const res = await fetchImpl(url, { signal: controller.signal, headers: resume.headers })
     if (controller.signal.aborted) throw abortedError(controller.signal)
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     if (!res.body) throw new Error('Empty response body')
 
-    const hash = createHash('sha256')
-    out = createWriteStream(partPath, { flags: 'w', mode: 0o600 })
+    const appending = continuesPart(res, resume)
+    const hash = appending ? resume.hash : createHash('sha256')
+    out = createWriteStream(partPath, { flags: appending ? 'a' : 'w', mode: 0o600 })
     let streamErr: Error | null = null
     closed = new Promise<void>((resolve) => {
       out!.once('close', () => resolve())
@@ -218,7 +220,8 @@ async function downloadAndVerifyFile(
     })
 
     const reader = res.body.getReader()
-    let written = 0
+    let written = appending ? resume.have : 0
+    if (written) onBytes(written)
     let streamDone = false
     try {
       while (true) {
@@ -324,6 +327,7 @@ async function downloadAndVerifyFile(
     }
     const digest = hash.digest('hex')
     if (digest !== file.sha256) {
+      await rm(partPath, { force: true })
       throw new Error(`SHA-256 mismatch for ${file.filename}`)
     }
     await atomicReplace(partPath, destPath)
@@ -334,7 +338,7 @@ async function downloadAndVerifyFile(
       out = null
       closed = null
     }
-    await rm(partPath, { force: true }).catch(() => undefined)
+    // What arrived stays for the next try; bytes that cannot be right are dropped when it opens.
     throw err
   } finally {
     signal.removeEventListener('abort', onParentAbort)

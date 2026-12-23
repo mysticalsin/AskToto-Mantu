@@ -281,13 +281,13 @@ describe('a Whisper download that cannot start says why, so setup does not show 
 
   it('asks only for the missing bytes after a cut download', async () => {
     const h = setupHarness()
-    const whole = h.turbo.blobs[h.turbo.spec.encoderFile]
+    const whole = h.tiers.turbo.blobs[h.tiers.turbo.spec.encoderFile]
     const asked: Array<string | undefined> = []
     let cut = true
     h.fetchImpl.mockImplementation(async (url: string, init?: { headers?: Record<string, string> }) => {
       const name = url.split('/').pop() ?? ''
-      const blob = h.turbo.blobs[name]
-      if (name !== h.turbo.spec.encoderFile) return streamResponse(blob)
+      const blob = h.tiers.turbo.blobs[name]
+      if (name !== h.tiers.turbo.spec.encoderFile) return streamResponse(blob)
       const range = init?.headers?.Range
       asked.push(range)
       if (cut) {

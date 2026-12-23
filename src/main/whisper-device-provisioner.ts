@@ -73,6 +73,7 @@ import {
   type WhisperTierFile
 } from '@shared/whisper-device-tier'
 import { availableMemoryGB, refreshVmStatReading } from './llm/available-memory'
+import { continuesPart, openResumablePart } from './resumable-part'
 import { packagedParakeetRuntimeAvailable } from './features/components/speech-pack/package-runtime-state'
 import { hostAllowed } from './net/egress-policy'
 import { chosenTierFirst, readChosenTier } from './speech-chosen-tier'
@@ -115,7 +116,7 @@ export interface WhisperProvisionerDeps {
   downloadsBlocked?: () => boolean
   egressAllowed: (host: string) => boolean
   selectedEngine: () => string
-  fetchImpl: (url: string, init?: { signal?: AbortSignal }) => Promise<Response>
+  fetchImpl: (url: string, init?: { signal?: AbortSignal; headers?: Record<string, string> }) => Promise<Response>
   releaseHost: () => Promise<void>
   audit: (event: WhisperTierAuditEvent, data: Record<string, unknown>) => void
   log: { info: (...args: unknown[]) => void; warn: (...args: unknown[]) => void }
@@ -216,7 +217,6 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
   let lastError: string | undefined
   let inFlight: Promise<InstalledWhisperTier | null> | null = null
   let stopDownload: AbortController | null = null
-  let transferSeq = 0
   let memoryRefreshedOnce = false
 
   function tierDir(tierId: WhisperDeviceTierId): string {
@@ -367,14 +367,13 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
     spec: WhisperDeviceTierSpec,
     file: WhisperTierFile,
     dest: string,
-    seq: number,
     onChunk: (n: number) => void,
     parent: AbortSignal
   ): Promise<void> {
     parent.throwIfAborted()
     mkdirSync(dirname(dest), { recursive: true })
-    const partial = `${dest}.${seq}.partial`
-    for (const stale of [partial, `${dest}.partial`]) await rm(stale, { force: true }).catch(() => undefined)
+    const partial = `${dest}.part`
+    const resume = await openResumablePart(partial, file.bytes)
 
     const ctrl = new AbortController()
     const stopParent = (): void => {
@@ -393,12 +392,14 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
     let outputClosed: Promise<void> | undefined
     try {
       const url = whisperTierFileUrl(spec, file)
-      const res = await deps.fetchImpl(url, { signal: ctrl.signal })
+      const res = await deps.fetchImpl(url, { signal: ctrl.signal, headers: resume.headers })
       if (ctrl.signal.aborted) throw abortedError(ctrl.signal)
       if (!res.ok) throw new Error(`${file.filename}: HTTP ${res.status}`)
+      const appending = continuesPart(res, resume)
+      const kept = appending ? resume.have : 0
       const header = res.headers.get('content-length')
       const declared = header === null ? Number.NaN : Number(header)
-      if (Number.isFinite(declared) && declared !== file.bytes) {
+      if (Number.isFinite(declared) && declared !== file.bytes - kept) {
         const error = new Error(`${file.filename}: server declared ${declared} bytes, expected ${file.bytes}`)
         ctrl.abort(error)
         await res.body?.cancel(error).catch(() => undefined)
@@ -407,9 +408,10 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
       if (!res.body) throw new Error(`${file.filename}: response carried no body`)
 
       const reader = res.body.getReader()
-      const hash = createHash('sha256')
-      let receivedBytes = 0
-      const writer = createWriteStream(partial, { autoClose: true, emitClose: true })
+      const hash = appending ? resume.hash : createHash('sha256')
+      let receivedBytes = kept
+      if (kept) onChunk(kept)
+      const writer = createWriteStream(partial, { flags: appending ? 'a' : 'w', autoClose: true, emitClose: true })
       outputClosed = new Promise<void>((resolve) => writer.once('close', resolve))
       arm(IDLE_TIMEOUT_MS, `${file.filename}: stalled mid-download`)
 
@@ -445,14 +447,15 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
       }
       const digest = hash.digest('hex')
       if (digest !== file.sha256) {
+        await rm(partial, { force: true }).catch(() => undefined)
         throw new Error(`${file.filename}: sha256 did not verify`)
       }
       await atomicReplace(partial, dest)
       const st = await stat(dest)
       verifiedCache.set(dest, { size: st.size, mtimeMs: st.mtimeMs, sha256: digest })
     } catch (error) {
+      // What arrived stays for the next try; bytes that cannot be right are dropped when it opens.
       if (outputClosed) await outputClosed.catch(() => undefined)
-      await rm(partial, { force: true }).catch(() => undefined)
       throw error
     } finally {
       if (timer) clearTimeout(timer)
@@ -520,7 +523,6 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
           throw error
         }
 
-        const seq = ++transferSeq
         activeDownloadTierId = spec.id
         status = 'downloading'
         lastError = undefined
@@ -548,7 +550,6 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
               spec,
               file,
               dest,
-              seq,
               (chunkBytes) => {
                 completedBytes += chunkBytes
                 bytesDone = Math.min(bytesTotal, completedBytes)

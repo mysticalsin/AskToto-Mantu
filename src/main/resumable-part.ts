@@ -1,0 +1,33 @@
+/** A cut model download keeps its bytes and asks only for the rest. The caller still checks size and digest. */
+import { createHash, type Hash } from 'node:crypto'
+import { createReadStream } from 'node:fs'
+import { rm, stat } from 'node:fs/promises'
+
+export interface ResumablePart {
+  /** Bytes already on disk, 0 to start over. */
+  have: number
+  /** Digest of those bytes, to be fed with the rest. */
+  hash: Hash
+  headers: Record<string, string> | undefined
+}
+
+export async function openResumablePart(path: string, total: number): Promise<ResumablePart> {
+  const have = await stat(path).then(
+    (item) => item.size,
+    () => 0
+  )
+  const hash = createHash('sha256')
+  if (have <= 0 || have >= total) {
+    await rm(path, { force: true })
+    return { have: 0, hash, headers: undefined }
+  }
+  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer)
+  return { have, hash, headers: { Range: `bytes=${have}-` } }
+}
+
+/** True when the reply continues the file; a 200 reply sends the whole file again. */
+export function continuesPart(response: Response, part: ResumablePart): boolean {
+  if (response.status !== 206) return false
+  if (part.have > 0 && response.headers.get('content-range')?.startsWith(`bytes ${part.have}-`)) return true
+  throw new Error('HTTP 206')
+}
