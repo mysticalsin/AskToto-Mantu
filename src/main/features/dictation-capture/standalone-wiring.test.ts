@@ -99,6 +99,35 @@ describe('the selected engine and the dictation language', () => {
     expect(deps.parakeetTranscribe).not.toHaveBeenCalled()
   })
 
+  const failingApple = (over: Partial<StandaloneDictationSpeechDeps> = {}): StandaloneDictationSpeechDeps =>
+    makeDeps({
+      getSettings: () => ({ asrEngine: 'apple', asrLanguage: 'auto' }),
+      appleSpeechAvailable: () => true,
+      appleSpeechTranscribe: vi.fn(async () => {
+        throw new Error('not authorized')
+      }),
+      ...over
+    })
+
+  it('uses a ready model when Apple Speech fails', async () => {
+    expect(await transcribeStandaloneDictation(samples, failingApple())).toBe('parakeet text')
+    const files = { encoder: '/e', decoder: '/d', tokens: '/t' }
+    const whisperOnly = failingApple({
+      parakeetModelReady: vi.fn(async () => false),
+      bestInstalledWhisperTier: vi.fn(async () => ({ files }))
+    })
+    expect(await transcribeStandaloneDictation(samples, whisperOnly)).toBe('whisper text')
+  })
+
+  it('reports the Apple Speech failure when no model is ready, and keeps silence as silence', async () => {
+    const none = failingApple({ parakeetModelReady: vi.fn(async () => false) })
+    await expect(transcribeStandaloneDictation(samples, none)).rejects.toThrow('not authorized')
+    expect(none.parakeetTranscribe).not.toHaveBeenCalled()
+    const silent = failingApple({ appleSpeechTranscribe: vi.fn(async () => '') })
+    expect(await transcribeStandaloneDictation(samples, silent)).toBe('')
+    expect(silent.parakeetTranscribe).not.toHaveBeenCalled()
+  })
+
   it.each(['whisper', 'cohere'] as const)('keeps the dictation language over the meeting one on %s', async (engine) => {
     const files = { encoder: '/e', decoder: '/d', tokens: '/t' }
     const deps = makeDeps({

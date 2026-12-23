@@ -93,10 +93,16 @@ export async function transcribeStandaloneDictation(
   // The dictation language, when the person set one, wins over the meeting's.
   const lang = dictationLanguage && dictationLanguage !== 'auto' ? dictationLanguage : settings.asrLanguage
   const explicitLang = lang && lang !== 'auto' ? lang : undefined
+  // A failed Apple Speech run falls through to any model that is ready; it is reported only when none is.
+  let appleFailure: { error: unknown } | null = null
   if (settings.asrEngine === 'apple' && deps.appleSpeechTranscribe && deps.appleSpeechAvailable?.()) {
-    return deps.appleSpeechTranscribe(samples, appleSpeechLocale(explicitLang) ?? explicitLang)
+    try {
+      return await deps.appleSpeechTranscribe(samples, appleSpeechLocale(explicitLang) ?? explicitLang)
+    } catch (error) {
+      appleFailure = { error }
+    }
   }
-  if (settings.asrEngine === 'cohere') {
+  if (settings.asrEngine === 'cohere' || appleFailure) {
     const installedCohere = await deps.bestInstalledCohereTier().catch(() => null)
     if (installedCohere) {
       return deps.cohereSherpaTranscribe(samples, installedCohere.files, {
@@ -105,7 +111,7 @@ export async function transcribeStandaloneDictation(
       })
     }
   }
-  if (settings.asrEngine === 'whisper') {
+  if (settings.asrEngine === 'whisper' || appleFailure) {
     const installedWhisper = await deps.bestInstalledWhisperTier().catch(() => null)
     if (installedWhisper) {
       return deps.whisperSherpaTranscribe(samples, installedWhisper.files, {
@@ -114,6 +120,7 @@ export async function transcribeStandaloneDictation(
       })
     }
   }
+  if (appleFailure && !(await deps.parakeetModelReady().catch(() => false))) throw appleFailure.error
   let language: 'fr' | null = null
   try {
     language = resolveFrenchLanguageHint({
