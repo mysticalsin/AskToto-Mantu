@@ -25,6 +25,7 @@ import {
 import { ChevronRight } from 'lucide-react'
 import type { MetisCommandState, TranscriptLine } from '@shared/ipc'
 import { transcriptDisplayName } from '@shared/speaker-names'
+import { VoiceNamesLaterLine } from '../VoiceNamesLaterLine'
 import { RE_READER_CROSSFADE_MS } from '@shared/right-edge-timing'
 import type { RightEdgeStrings } from '../../lib/right-edge/strings'
 import { isScrolledToEnd } from '../../lib/scroll-at-end'
@@ -302,42 +303,45 @@ export function RightEdgeReaderTranscript({
   if (lines.length === 0) return <p className="re-reader__empty">{strings.transcriptEmpty}</p>
   const slice = lines.slice(-150)
   return (
-    <ol className="re-reader__transcript" aria-live="polite">
-      {groupTranscriptParagraphs(slice).map((paragraph) => {
-        // The label comes from the first committed line that carries a name (a name attaches after the line
-        // commits), else the first committed line; the pending line only labels a pending-only paragraph.
-        const first = paragraph.lines.find((l) => l.name) ?? paragraph.lines[0] ?? paragraph.pending
-        const pendingOnly = paragraph.lines.length === 0
-        return (
-          <li
-            key={paragraph.key}
-            className="re-reader__line"
-            data-speaker={paragraph.speaker}
-            data-provisional={pendingOnly || undefined}
-            // The list is aria-live: a label with no committed text must never be announced.
-            aria-hidden={pendingOnly || undefined}
-          >
-            {first && <span className="re-reader__speaker">{transcriptDisplayName(first, { youLabel })}</span>}
-            <span className="re-reader__text">
-              {paragraph.lines.map((line, i) => (
-                <span key={line.t}>
-                  {i > 0 ? ' ' : ''}
-                  {line.text}
-                </span>
-              ))}
-              {paragraph.pending && (
-                <>
-                  {paragraph.lines.length > 0 ? ' ' : ''}
-                  <span className="re-reader__pending" aria-hidden="true">
-                    {paragraph.pending.text}
+    <>
+      <VoiceNamesLaterLine />
+      <ol className="re-reader__transcript" aria-live="polite">
+        {groupTranscriptParagraphs(slice).map((paragraph) => {
+          // The label comes from the first committed line that carries a name (a name attaches after the line
+          // commits), else the first committed line; the pending line only labels a pending-only paragraph.
+          const first = paragraph.lines.find((l) => l.name) ?? paragraph.lines[0] ?? paragraph.pending
+          const pendingOnly = paragraph.lines.length === 0
+          return (
+            <li
+              key={paragraph.key}
+              className="re-reader__line"
+              data-speaker={paragraph.speaker}
+              data-provisional={pendingOnly || undefined}
+              // The list is aria-live: a label with no committed text must never be announced.
+              aria-hidden={pendingOnly || undefined}
+            >
+              {first && <span className="re-reader__speaker">{transcriptDisplayName(first, { youLabel })}</span>}
+              <span className="re-reader__text">
+                {paragraph.lines.map((line, i) => (
+                  <span key={line.t}>
+                    {i > 0 ? ' ' : ''}
+                    {line.text}
                   </span>
-                </>
-              )}
-            </span>
-          </li>
-        )
-      })}
-    </ol>
+                ))}
+                {paragraph.pending && (
+                  <>
+                    {paragraph.lines.length > 0 ? ' ' : ''}
+                    <span className="re-reader__pending" aria-hidden="true">
+                      {paragraph.pending.text}
+                    </span>
+                  </>
+                )}
+              </span>
+            </li>
+          )
+        })}
+      </ol>
+    </>
   )
 }
 

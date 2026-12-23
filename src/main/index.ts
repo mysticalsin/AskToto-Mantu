@@ -261,6 +261,7 @@ import {
   type SpeakerId,
   type SpeakerLabel
 } from './speaker-id'
+import { voiceNamesAfterStop } from './speaker-after-stop'
 import { createLiveSpeakerSpool, type SpooledChunkMeta } from './live-speaker-spool'
 import { recordingContext } from './features/speaker-attribution/active-meeting-state'
 import { releaseSpeakerEmbedding, killSpeakerEmbeddingHostForQuit } from './speaker-embedding-client'
@@ -408,8 +409,7 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
   const receipt = liveSpeakerReceipts.get(startedAt)
   if (!receipt || receipt.closedAt === undefined || !receipt.savedFile) return
 
-  // Delete before any fallible work: duplicate saves/stops cannot replay the capability or snapshot a replacement.
-  // snapshotSession flushes the qualified operator buffer only under the save-voiceprints opt-in (speaker-id.ts).
+  // Deleted before any fallible work (no replay). snapshotSession flushes the operator buffer only when opted in.
   liveSpeakerReceipts.delete(startedAt)
   let snapshot: SpeakerEnrollmentSnapshot | null = null
   try {
@@ -476,8 +476,7 @@ function closeLiveSpeakerReceipt(startedAt: number): void {
   completeLiveSpeakerReceipt(startedAt)
 }
 
-/** Record only a path returned by saveMeeting. True means the save belongs to an admitted receipt, even
- *  when it is a duplicate; every matched active save must defer name backfill until the exact close. */
+/** A path saveMeeting returned. True: it belongs to an admitted receipt (duplicates too), so backfill waits. */
 function recordLiveSpeakerSave(startedAt: number, file: string): boolean {
   cleanupExpiredLiveSpeakerReceipts()
   const receipt = liveSpeakerReceipts.get(startedAt)
@@ -533,7 +532,6 @@ function acceptLiveSpeakerTransition(
   return acceptMeetingPhaseTransition(meetingPhaseTransitionDeps(), change, authorizeStart)
 }
 
-/** Validate and capture the exact currently-admitted live key before a feed handler's first ASR await. */
 function captureLiveSpeakerKey(rawStartedAt: unknown): string | null {
   const parsed = LiveMeetingStartedAtSchema.safeParse(rawStartedAt)
   if (!parsed.success || inputSessionAuthority.meetingStartedAt !== parsed.data) return null
@@ -604,9 +602,8 @@ function disposeImportSpeakers(attempt: ImportSpeakerAttempt): void {
   disposeSpeakerKey(owner.key)
 }
 
-/** Apply the Speaker Intelligence privacy policy without constructing the lazy identifier. Turning the
- *  feature off invalidates every token/continuation and drops transient buffers without persisting them.
- *  The active recording identity remains solely so its later keyed Stop can release capture resources. */
+/** The Speaker Intelligence privacy policy, without constructing the lazy identifier: off drops every token and
+ *  transient buffer, unsaved. The active recording identity stays so its keyed Stop releases capture. */
 function applySpeakerIdPolicy(enabled: boolean): boolean {
   if (!enabled) {
     liveSpeakerReceipts.clear()
@@ -621,7 +618,6 @@ function speakerIdProcessingEnabled(): boolean {
   return applySpeakerIdPolicy(getSettings().speakerId.enabled)
 }
 
-/** Settings wrappers keep both renderer writes and managed-config reads on the same revocation path. */
 function setSettingsWithSpeakerPolicy(patch: Parameters<typeof setSettings>[0]): ReturnType<typeof setSettings> {
   const settings = setSettings(patch)
   applySpeakerIdPolicy(settings.speakerId.enabled)
@@ -648,14 +644,17 @@ function publicSettingsWithSpeakerPolicy(): ReturnType<typeof publicSettings> {
   return settings
 }
 
-/** Keyed Speaker Intelligence label lookup. A null/unadmitted key returns before settings/profile/native
- *  work, and every failure degrades to no name so transcription remains authoritative. */
+/** Keyed speaker label. No admitted key: returns before any work; every failure is just no name. */
 async function labelThemAudio(
   samples: Float32Array,
   key: string | null,
   owner: 'live' | 'import'
 ): Promise<SpeakerLabel | null> {
   if (!key || !speakerIdProcessingEnabled()) return null
+  if (owner === 'live' && typeof voiceNamesAfterStop === 'function' && voiceNamesAfterStop()) {
+    liveThemSpool.append(key, samples) // lowest tier: named after Stop
+    return null
+  }
   if (owner === 'live') {
     if (typeof liveThemSpool !== 'undefined') liveThemSpool.append(key, samples)
     if (typeof liveSegmentationWarmed !== 'undefined' && !liveSegmentationWarmed) {
@@ -676,6 +675,7 @@ async function labelThemAudio(
 
 /** Keyed operator observation; capture callers pass only an admitted live key. */
 async function observeOperatorAudio(samples: Float32Array, key: string | null): Promise<void> {
+  if (typeof voiceNamesAfterStop === 'function' && voiceNamesAfterStop()) return
   if (!key || !speakerIdProcessingEnabled()) return
   try {
     await getSpeakerId().observeSessionOperatorWindow(key, samples, 'live')

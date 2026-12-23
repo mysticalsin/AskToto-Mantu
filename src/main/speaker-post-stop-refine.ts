@@ -6,6 +6,7 @@ import { isReservedSpeakerName } from '@shared/speaker-names'
 import { computeLowResourceProfile, marketedRamGB } from '@shared/device-budget'
 import type { DiarizationSegment } from './speaker-diarization-offline'
 import { retiredSpeakerLabels } from './features/meetings/recap-speaker-renames'
+import { whenMeetingOver } from './infra/scheduler/meeting-quiet'
 import { resolveClusterDisplayNames } from './speaker-name-resolver'
 import { realignSavedLinesWithDiarization, type SpooledChunkMeta } from './live-speaker-spool'
 
@@ -55,6 +56,11 @@ export async function refineLiveSavedSpeakersWithPyAnnote(
   let helperReleased = false
   let shouldReingest = false
   try {
+    // Lowest tier: the whole naming happens here, so it must not run beside the next meeting either.
+    if (hw.ultraLowSpec) {
+      await whenMeetingOver()
+      if (!deps.speakerIdProcessingEnabled()) return 0
+    }
     // No cap from the invite: guests and several people in one room would be merged. The diarizer's own bound holds.
     const diarized = await deps.getSpeakerId().diarizeAudio(spooled.pcm, { owner: 'live' })
     // Release the 31-115 MB Float32 PCM buffer immediately once diarization completes,

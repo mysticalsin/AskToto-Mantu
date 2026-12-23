@@ -2,6 +2,7 @@
  * IPC handlers for hardware-aware offline Whisper tiers (sherpa-onnx).
  * Kept separate from src/main/ipc/asr-feed-ipc.ts to preserve exact handler ordering contracts.
  */
+import { voiceNamesAfterStop } from '../speaker-after-stop'
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { assertCloudOnlyAllowsEngine, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { IPC } from '@shared/ipc'
@@ -337,7 +338,7 @@ export function registerWhisperTierIpc(deps: WhisperTierIpcDependencies): void {
     ])
     const label = raced.label
     if (label?.echo) return { text: '', echo: true as const }
-    const sepEnabled = settings.speakerId?.enabled === true
+    const sepEnabled = settings.speakerId?.enabled === true && !voiceNamesAfterStop()
     if (labeling && sepEnabled && text) {
       const visible = systemSpeakerFeed(label, raced.timedOut)
       if (visible.kind === 'name') return { text, name: visible.name, ...voiceCluster(label, visible.name) }

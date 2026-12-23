@@ -1,0 +1,25 @@
+import { useEffect, useState } from 'react'
+import { readBridgedDeviceTier } from '@shared/perf-onboarding-compositor'
+
+/** One line where speakers are shown, on the lowest tier only and only while speaker identification is on. */
+export function VoiceNamesLaterLine(): JSX.Element | null {
+  const lowest = readBridgedDeviceTier() === 'ultra-low-end'
+  const [on, setOn] = useState(false)
+  useEffect(() => {
+    if (!lowest) return
+    let live = true
+    void window.toto
+      .getSettings()
+      .then((s) => live && setOn(s.speakerId.enabled))
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [lowest])
+  if (!lowest || !on) return null
+  return (
+    <p data-voice-names-later="" className="text-[11px] text-[color:var(--color-ink-3)]">
+      On this PC, voices are told apart after you press Stop.
+    </p>
+  )
+}

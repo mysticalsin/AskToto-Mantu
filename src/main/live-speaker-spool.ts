@@ -14,6 +14,7 @@ import { cpus, totalmem } from 'node:os'
 import type { DiarizationSegment } from './speaker-diarization-offline'
 import { SPEAKER_SAMPLE_RATE } from './speaker-embedding-protocol'
 import { canUpgradeSpeakerLabel, isOverlapSpeakerLabel } from '@shared/speaker-names'
+import { AFTER_STOP_SPOOL_MINUTES } from './speaker-after-stop'
 import { computeLowResourceProfile, marketedRamGB } from '@shared/device-budget'
 
 const MIN_REDIARIZE_SAMPLES = SPEAKER_SAMPLE_RATE * 4 // Need >= 4s of remote speech to benefit
@@ -58,7 +59,9 @@ export function createLiveSpeakerSpool(options: LiveSpeakerSpoolOptions = {}): L
   const maxMinutes =
     typeof options.maxMinutes === 'number' && Number.isFinite(options.maxMinutes) && options.maxMinutes > 0
       ? options.maxMinutes
-      : hw.liveSpoolMaxMinutes
+      : hw.ultraLowSpec
+        ? AFTER_STOP_SPOOL_MINUTES
+        : hw.liveSpoolMaxMinutes
   const maxSessions =
     typeof options.maxSessions === 'number' && Number.isFinite(options.maxSessions) && options.maxSessions >= 1
       ? Math.floor(options.maxSessions)
