@@ -506,12 +506,7 @@ function loadKey({
       if (buf.length === 32) {
         if (!isProductionKeystoreBuild()) warnKeystoreOnce('dev-qa-active')
         _key = buf
-      } else if (
-        !isProductionKeystoreBuild() &&
-        allowKeychainMigration &&
-        !localKeystoreForced &&
-        buf.length > 0
-      ) {
+      } else if (!isProductionKeystoreBuild() && allowKeychainMigration && !localKeystoreForced && buf.length > 0) {
         // An old signed build may have Keychain-wrapped the same file key. Try the original
         // safeStorage decrypt during an explicit user write even when availability is reporting false:
         // macOS can briefly report stale availability while the Keychain is still able to answer, and

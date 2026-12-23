@@ -306,8 +306,7 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
   local: {
     id: 'local',
     label: 'Métis Local · on-device',
-    blurb:
-      'Runs compact on-device open models locally. Instant, free, private; handles local speech and summaries.',
+    blurb: 'Runs compact on-device open models locally. Instant, free, private; handles local speech and summaries.',
     kind: 'local',
     tier: 'featured',
     baseUrl: '', // sidecar's baseURL is a per-session ephemeral loopback port — resolved at request time
@@ -635,4 +634,3 @@ export function isSpotlightRefReady(
   void agents
   return true
 }
-

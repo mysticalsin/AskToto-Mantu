@@ -1719,7 +1719,8 @@ export interface MeetingSummary {
   recovered?: boolean
   /** True for a real encrypted meeting this device can't decrypt: a locked stub (no preview), never silently dropped. */
   locked?: boolean
-  notDownloaded?: boolean; unavailable?: boolean
+  notDownloaded?: boolean
+  unavailable?: boolean
   recapStatus?: 'complete' | 'incomplete' | 'no_consent' | 'too_short' | 'failed' | 'processing'
 }
 export interface RecallHit extends MeetingSummary {

@@ -591,9 +591,7 @@ export function auditLog<E extends AuditEvent>(event: E, detail?: AuditDetail<E>
     }
     if (!chainLoaded) loadChainTip()
     chainSeq += 1
-    const payload = Object.fromEntries(
-      Object.entries(fields).filter(([key]) => !ENVELOPE_OWNED.has(key))
-    )
+    const payload = Object.fromEntries(Object.entries(fields).filter(([key]) => !ENVELOPE_OWNED.has(key)))
     const line = JSON.stringify({
       ts: new Date().toISOString(),
       seq: chainSeq,

@@ -12,10 +12,7 @@ import { refuseReservedSpeechProse } from './speech-provenance'
 import { participantsFromLines } from './transcript-format'
 import { cleanTitle } from './transcript-document-format'
 
-function mergeInvitedParticipants(
-  lineParticipants: readonly string[],
-  invitedAttendees: readonly string[]
-): string[] {
+function mergeInvitedParticipants(lineParticipants: readonly string[], invitedAttendees: readonly string[]): string[] {
   if (lineParticipants.length === 0 || invitedAttendees.length === 0) return [...lineParticipants]
   const out = [...lineParticipants]
   const existingNames = new Set<string>()
@@ -25,7 +22,11 @@ function mergeInvitedParticipants(
     if (paren?.[1]) existingNames.add(paren[1].trim().toLowerCase())
   }
   for (const raw of invitedAttendees) {
-    const cleaned = raw.replace(/[,[\]\r\n\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80)
+    const cleaned = raw
+      .replace(/[,[\]\r\n\x00-\x1f]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 80)
     if (!cleaned) continue
     const key = cleaned.toLowerCase()
     if (existingNames.has(key)) continue

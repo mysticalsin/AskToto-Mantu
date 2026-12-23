@@ -58,11 +58,7 @@ const host = vi.hoisted(() => {
     const index = cbSlot++
     const prev = callbacks[index]
     const same =
-      prev &&
-      prev.deps &&
-      deps &&
-      prev.deps.length === deps.length &&
-      deps.every((d, i) => Object.is(d, prev.deps![i]))
+      prev && prev.deps && deps && prev.deps.length === deps.length && deps.every((d, i) => Object.is(d, prev.deps![i]))
     if (same) return prev.fn
     callbacks[index] = { fn, deps: deps ? [...deps] : deps }
     return fn

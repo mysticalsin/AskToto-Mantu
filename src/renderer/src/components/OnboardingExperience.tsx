@@ -125,7 +125,8 @@ import {
   setupRowsForSpeechPackPolicy,
   summarizeSetupRows,
   type SetupRow,
-  type SetupRowState} from '../lib/onboarding-setup-rows'
+  type SetupRowState
+} from '../lib/onboarding-setup-rows'
 export {
   ASR_SETUP_FAIL_OPEN_MS,
   ASR_SETUP_RETRY_TIMEOUT_MS,

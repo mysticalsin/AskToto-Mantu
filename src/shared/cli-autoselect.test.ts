@@ -37,7 +37,12 @@ describe('the usage-limit chain: own CLI, then the other CLI, then company AI, n
       tier: 'cli'
     })
     expect(
-      nextAskRoute({ cliConnected: both, lastClickedCli: 'claude-cli', exhausted: ['claude-cli'], fundedProviders: funded })
+      nextAskRoute({
+        cliConnected: both,
+        lastClickedCli: 'claude-cli',
+        exhausted: ['claude-cli'],
+        fundedProviders: funded
+      })
     ).toEqual({ provider: 'codex-cli', tier: 'cli' })
     expect(
       nextAskRoute({
