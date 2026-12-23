@@ -10,7 +10,7 @@ import {
 import { getMeetingSpeechReadLimitBytes, publicMeetingTextAsync } from '../features/meetings/meeting-speech'
 import { app } from 'electron'
 import { isSalesReadable } from '@shared/call-type-visibility'
-import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readSync, unlinkSync, rmSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readSync } from 'node:fs'
 import { join, basename } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import {
@@ -35,6 +35,21 @@ import {
   slugify
 } from './store'
 import { readAliasMap, resolveEntitySlug, type AliasMap } from './corrections'
+import {
+  AGENTS_MD,
+  AI_NOTICE,
+  CLAUDE_MD,
+  KIND_DIR,
+  pageKind,
+  publishingRevoked,
+  README_MD,
+  removeGeneratedPage,
+  WIKI_DIRS,
+  WIKI_ROOT_DOCS,
+  wikiDir
+} from './wiki-files'
+
+export { removeWiki, wikiDir } from './wiki-files'
 import { storageAt } from '../infra/storage/meetings-storage'
 import { mapWithConcurrency } from '../infra/concurrency'
 
@@ -57,18 +72,6 @@ import { mapWithConcurrency } from '../infra/concurrency'
  * regardless of `encryptTranscripts`.
  */
 
-const KIND_DIR: Record<EntityKind, string> = { person: 'people', account: 'accounts', deal: 'deals' }
-
-/** Everything under `wiki/` this module authors: the per-kind page directories plus `meetings/`, and the
- *  four generated root docs. `wiki/` lives inside the user's OWN meetings folder, so removeWiki deletes
- *  exactly this set and never the folder wholesale — see removeWiki. */
-const WIKI_DIRS = [...Object.values(KIND_DIR), 'meetings']
-const WIKI_ROOT_DOCS = ['index.md', 'AGENTS.md', 'README.md', 'CLAUDE.md'] as const
-
-export function wikiDir(s: Settings): string {
-  return join(resolveMeetingsFolder(s), 'wiki')
-}
-
 function entityPagePath(s: Settings, kind: EntityKind, id: string): string {
   return join(wikiDir(s), KIND_DIR[kind], `${id}.md`)
 }
@@ -85,6 +88,7 @@ function meetingCardPath(s: Settings, file: string): string {
 }
 
 function ensureWikiDirs(s: Settings): void {
+  if (publishingRevoked()) return
   const root = wikiDir(s)
   for (const d of [root, ...WIKI_DIRS.map((name) => join(root, name))]) {
     if (!existsSync(d)) mkdirSync(d, { recursive: true })
@@ -93,9 +97,16 @@ function ensureWikiDirs(s: Settings): void {
 
 /** Every wiki file is plaintext, always — regardless of `encryptTranscripts` — via the same atomic
  *  tmp+rename path writeSaved uses for every other saved artifact (full-file regeneration, never a
- *  read-modify-write). */
-async function writeWikiFile(path: string, content: string): Promise<void> {
+ *  read-modify-write). The caller's settings may predate a model call, so publishing is asked again here,
+ *  and again after the write, which a removal can overtake. A page a person wrote is never replaced. */
+async function writeWikiFile(path: string, content: string): Promise<boolean> {
+  if (publishingRevoked()) return true
+  const kind = await pageKind(path)
+  // Not written: a person's file stays theirs, and one that cannot be read is reported so it is tried again.
+  if (kind === 'theirs' || kind === 'unreadable') return kind === 'theirs'
   await writeSaved(path, content, false)
+  if (publishingRevoked()) await removeGeneratedPage(path)
+  return true
 }
 
 function appVersion(): string {
@@ -118,8 +129,6 @@ function yamlList(items: string[]): string {
 function buildFrontmatter(fields: Array<[string, string]>): string {
   return ['---', ...fields.map(([k, v]) => `${k}: ${v}`), '---', ''].join('\n')
 }
-
-const AI_NOTICE = '> AI-generated summary — verify before relying.\n'
 
 // ── Confidential meetings ─────────────────────────────────────────────────────────────────────────────
 
@@ -467,8 +476,8 @@ export async function publishEntity(
   kind: EntityKind,
   id: string,
   knownConfidential?: Set<string>
-): Promise<void> {
-  if (!s.publishBrainPages || !id) return
+): Promise<boolean> {
+  if (!s.publishBrainPages || !id) return true
   ensureWikiDirs(s)
   const confidential = knownConfidential ?? (await readConfidentialMeetings(s))
   let md: string | null = null
@@ -498,31 +507,18 @@ export async function publishEntity(
   // entity that appears only in confidential meetings. Skip ONLY that case: a zero-meeting entity carries
   // no confidential provenance to leak and publishes as before.
   const confidentialOnly = meetings.length > 0 && !meetings.some((m) => !confidential.has(m.file))
-  if (md === null || confidentialOnly) {
-    await removeFromWiki(s, kind, id)
-    return
-  }
-  await writeWikiFile(entityPagePath(s, kind, id), md)
+  if (md === null || confidentialOnly) return removeFromWiki(s, kind, id)
+  return writeWikiFile(entityPagePath(s, kind, id), md)
 }
 
-/** Delete one entity's stale wiki page (a merge-tombstoned or otherwise vanished entity). Never throws —
- *  best-effort, mirroring every other derived-artifact cleanup in this codebase. */
-export async function removeFromWiki(s: Settings, kind: EntityKind, id: string): Promise<void> {
-  const p = entityPagePath(s, kind, id)
-  try {
-    if (existsSync(p)) unlinkSync(p)
-  } catch {
-    /* best-effort */
-  }
+/** Delete one entity's stale wiki page (a merge-tombstoned or otherwise vanished entity). Only a page Métis
+ *  generated goes (wiki-files.ts). False when it is still there to be tried again. */
+export async function removeFromWiki(s: Settings, kind: EntityKind, id: string, onlyEntity?: string): Promise<boolean> {
+  return removeGeneratedPage(entityPagePath(s, kind, id), onlyEntity)
 }
 
-export async function removeMeetingCard(s: Settings, file: string): Promise<void> {
-  const p = meetingCardPath(s, file)
-  try {
-    if (existsSync(p)) unlinkSync(p)
-  } catch {
-    /* best-effort */
-  }
+export async function removeMeetingCard(s: Settings, file: string): Promise<boolean> {
+  return removeGeneratedPage(meetingCardPath(s, file))
 }
 
 // ── Meeting note card ──────────────────────────────────────────────────────────────────────────────────
@@ -559,41 +555,39 @@ export async function publishMeetingCard(
   meetingFile: string,
   knownConfidential?: Set<string>,
   knownAliases?: AliasMap
-): Promise<void> {
-  if (!s.publishBrainPages) return
+): Promise<boolean> {
+  if (!s.publishBrainPages) return true
   // A shared-folder transcript lives in the teammate's folder, not this device's meetings folder, so it
   // has no note card here. Reducing its namespaced key to a basename would resolve to the user's OWN
   // same-named meeting and publish (or delete) that meeting's card under the shared slug.
-  if (meetingFile.startsWith(TEAM_KEY_PREFIX)) return
+  if (meetingFile.startsWith(TEAM_KEY_PREFIX)) return true
   const base = basename(meetingFile)
-  if (!base.endsWith('.md')) return
+  if (!base.endsWith('.md')) return true
   ensureWikiDirs(s)
   const confidential = knownConfidential ?? (await readConfidentialMeetings(s))
   if (confidential.has(base)) {
-    await removeMeetingCard(s, base)
-    return
+    return removeMeetingCard(s, base)
   }
   const folder = resolveMeetingsFolder(s)
   const path = join(folder, base)
   if (!existsSync(path)) {
-    await removeMeetingCard(s, base)
-    return
+    return removeMeetingCard(s, base)
   }
   let raw: string
   try {
     const maxBytes = getMeetingSpeechReadLimitBytes()
     const read = await storageAt(folder).read(base, { ...(maxBytes ? { maxBytes } : {}) })
-    if (read.status !== 'ok') return
+    if (read.status !== 'ok') return false
     const decoded = await decodeSavedMeetingAsync(read.bytes, false, path)
-    if (!decoded.ok) return
+    if (!decoded.ok) return false
     raw = await publicMeetingTextAsync(decoded.text)
   } catch {
-    return
+    return false
   }
-  if (!raw) return // undecryptable on this device — leave any existing card alone rather than guess
+  if (!raw) return false // undecryptable on this device: leave any existing card alone rather than guess
 
   const fm = readMeetingFields(raw)
-  if (fm.type && fm.type !== 'meeting-transcript') return
+  if (fm.type && fm.type !== 'meeting-transcript') return true
 
   const recapMd = extractRecapSection(raw)
   const parsed = parseRecapMarkdown(recapMd)
@@ -679,94 +673,10 @@ export async function publishMeetingCard(
     ''
   ].join('\n')
 
-  await writeWikiFile(meetingCardPath(s, base), body)
+  return writeWikiFile(meetingCardPath(s, base), body)
 }
 
 // ── Indexes: index.md / AGENTS.md / README.md ────────────────────────────────────────────────────────
-
-const AGENTS_MD = `---
-type: brain-agents-contract
-title: "AGENTS.md — how to read this corpus"
-aliases: []
-tags: [agents-contract]
-updated: ""
-ai_generated: true
-generated_by: "asktoto"
----
-
-# AGENTS.md — how to read this corpus
-
-${AI_NOTICE}
-This folder (\`wiki/\`) is a plaintext, machine-generated mirror of Métis's meeting-intelligence brain:
-CRM-corrected accounts, people, deals, and per-meeting note cards. Nothing here is a raw transcript —
-every fact is derived, and every value carries its source.
-
-## File schema
-
-- \`accounts/<id>.md\`, \`people/<id>.md\`, \`deals/<id>.md\` — one page per entity: current facts, a
-  meeting timeline, open commitments, and a changelog of prior values.
-- \`meetings/<slug>.md\` — one recap-derived note card per meeting: TL;DR, decisions, action items,
-  linked entities. Never contains verbatim transcript lines.
-- \`index.md\` — the corpus entrypoint: recent meetings + top entities by activity.
-
-## Frontmatter fields
-
-Every page carries \`type\`, \`title\`, \`aliases\`, \`tags\`, \`updated\` (or \`date\` for a meeting card),
-\`ai_generated: true\`, and \`generated_by\` (the asktoto app version that wrote it) — an EU AI Act
-Article 50 marking. Entity pages also carry \`resource\`, a relative path to the underlying JSON record.
-
-## Navigation rules
-
-Follow the relative markdown links between pages (never \`[[wikilinks]]\`). Start from \`index.md\` for
-an overview, or jump straight to an entity/meeting page if you already have its id.
-
-## Human vs. AI provenance
-
-A "Current facts" row shows a value only once it is human-verified/-pinned/-edited, or the extraction was
-tagged EXTRACTED; anything weaker reads "not established" — never a guessed figure. A row's Source column
-either cites the meeting it came from, or reads "edited by you" for a human-entered value. Treat every
-page here as a derived summary to verify, not a source of record — the linked \`resource\` JSON and the
-original meeting are the ground truth.
-`
-
-const README_MD = `# wiki/ — Métis meeting intelligence (plaintext mirror)
-
-${AI_NOTICE}
-This folder is a machine-generated, plaintext mirror of Métis's meeting-intelligence brain, published
-here so Dust and other agents can read the CRM-corrected truth even while the raw transcripts stay
-encrypted. See \`AGENTS.md\` for the full file schema and navigation rules, or start at \`index.md\`.
-
-Nothing in this folder is a verbatim transcript. Meetings flagged confidential in Métis are excluded
-from every page here.
-`
-
-// The "handshake" a user hands to Claude (or any assistant): a single, self-contained entry doc addressed
-// to the assistant that says what this folder is, how it is organized, and how to USE it as the user's
-// second brain — including proactively surfacing next steps. Point Claude at this folder (a Claude Project,
-// Claude Desktop, or a synced-folder connector) and this file orients it in one read.
-const CLAUDE_MD = `# CLAUDE.md — read this folder as my second brain
-
-${AI_NOTICE}
-Hi Claude. This folder is my **Métis second brain**: a plaintext, always-current mirror of my meeting
-intelligence — the people I meet, the accounts and deals I am working, the commitments made, and a note
-card for every meeting. It is published here so you can read it directly and act as my second brain.
-
-## Start here
-- \`index.md\` — the entrypoint: recent meetings plus the most active people, accounts, and deals.
-- \`AGENTS.md\` — the full file schema, provenance rules, and navigation rules. Read it once.
-- \`meetings/<slug>.md\` — one note card per meeting (TL;DR, decisions, action items, linked entities).
-- \`people/<id>.md\`, \`accounts/<id>.md\`, \`deals/<id>.md\` — one page per entity, with a timeline, open
-  commitments, and a changelog of prior values.
-
-## How to help me
-Use this corpus to answer questions about my meetings, relationships, and deals, and — proactively — to
-surface **next steps**: open commitments that are aging, deals that have gone quiet, follow-ups I promised,
-and the single most useful thing to do next. Ground every claim in the specific meeting or entity page it
-came from (cite the file). Anything marked "not established" is not yet a fact — flag it, never guess a
-number. Nothing here is a raw transcript; every value is derived and carries its source, so treat these
-pages as summaries to verify against the linked records, not the source of record. Meetings I flagged
-confidential are already excluded from this folder.
-`
 
 function topByActivity<T extends { id?: string; name: string; meetings: MeetingRef[] }>(
   entities: T[],
@@ -929,29 +839,4 @@ export async function publishAll(s: Settings): Promise<void> {
     if (x?.source_file && isSalesReadable(x)) await publishMeetingCard(s, x.source_file, confidential, aliases)
   }
   await publishIndexes(s, confidential)
-}
-
-/** Delete the published wiki/ mirror — called when publishBrainPages is turned off, and by the full
- *  "Delete all Metis data" erasure (audit-logged by both callers). Removes exactly what this module
- *  authors (WIKI_DIRS + WIKI_ROOT_DOCS), then the root only once nothing else is left in it: `wiki/`
- *  sits inside the user's own meetings folder, so an rm -rf of the root would destroy unrelated files
- *  they keep there — the same unowned-data hazard isOwnedMeetingFile guards in recall.ts's delete-all.
- *  Best-effort, mirrors purgeBrain's own "never throw out of a wipe" convention; `ok` reports that no
- *  published page survived. */
-export function removeWiki(s: Settings): { ok: boolean } {
-  const root = wikiDir(s)
-  const owned = [...WIKI_DIRS, ...WIKI_ROOT_DOCS].map((name) => join(root, name))
-  for (const p of owned) {
-    try {
-      if (existsSync(p)) rmSync(p, { recursive: true, force: true })
-    } catch {
-      /* best-effort — a survivor is reported through `ok` below */
-    }
-  }
-  try {
-    if (existsSync(root) && readdirSync(root).length === 0) rmSync(root, { recursive: true, force: true })
-  } catch {
-    /* best-effort */
-  }
-  return { ok: !owned.some((p) => existsSync(p)) }
 }

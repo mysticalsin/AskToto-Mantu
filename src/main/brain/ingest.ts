@@ -92,7 +92,8 @@ import {
 } from './ingest-job-hooks'
 import { preserveQuarantinedBeforeRebuild } from './rebuild-quarantine'
 import { publishForExtraction, publishIndexes, publishAll } from './publish'
-import { pruneWarnings, resumePendingRetractions, retractMeeting } from './retract-meeting'
+import { pruneWarnings, retractMeeting } from './retract-meeting'
+import { resumeRemovals } from './published-removal'
 import { refuseIfDemoTagged } from '@shared/demo-guard'
 import { pickIntelligencePassCandidates, type IntelligencePassCandidate } from './intelligence-pass-route'
 import {
@@ -960,7 +961,7 @@ export async function ingestExtraction(
   // A persisted checkpoint can predate verification and retention plumbing: re-verify, then apply the filter.
   x = preparedText === undefined ? x : retainExtraction(s, verifyExtraction(x, preparedText), preparedText, md)
   const key = indexKey ?? basename(file)
-  x = lateGate(x, await readSourceText(file))
+  x = await lateGate(x, await readSourceText(file), file)
   if (x.retention_skipped) {
     const v = sourceVersion ?? (await meetingSourceVersion(file))
     return recordRetentionSkip(x, key, v, [sourceDigest, sourceRootId], (m) => updateIndex(s, m))
@@ -2132,8 +2133,7 @@ function maybeStartSourceRefresh(): void {
  *
  * MI-2.5 Fix E: also resumes an interrupted brain:rebuildAll's journal replay. `replayPending` survives
  * independently of `backfillRequested` — the re-extraction backfill portion of a rebuild can finish (and
- * clear backfillRequested) BEFORE a crash interrupts the replay step itself, so checking backfillRequested
- * alone would miss that window entirely.
+ * clear backfillRequested) BEFORE a crash interrupts the replay, so backfillRequested alone would miss it.
  */
 export async function resumeBackfillIfPending(): Promise<void> {
   if (!currentPartitionId()) return
@@ -2143,7 +2143,7 @@ export async function resumeBackfillIfPending(): Promise<void> {
       reportDeferred('backfill', 'ledger_unavailable')
       return
     }
-    await resumePendingRetractions(s, exciseDeletedMeeting).catch(() => 0) // BRAIN-S1: finish a half-done retraction
+    await resumeRemovals(s, exciseDeletedMeeting) // BRAIN-S1: finish what an earlier removal left
     const idx = await readIndexAsync(s)
     if (idx.sourceRefreshRequested && !idx.replayPending) {
       maybeStartSourceRefresh()

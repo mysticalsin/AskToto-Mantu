@@ -43,6 +43,8 @@ export interface CopiesOutcome {
   untouched: number
   /** The v1 backup directory was removed. */
   backupDeleted: boolean
+  /** The agenda memory still holds covered text: the retraction is not finished. */
+  agendaFailed: boolean
 }
 
 const mentions = (text: string, needles: string[]): boolean => {
@@ -166,6 +168,17 @@ async function scrubOne(
   out.scrubbed += 1
 }
 
+/** Sync conflict copies and crash-left temp files of the agenda memory. Nothing reads them; calendar sync rebuilds
+ *  the live file. */
+const AGENDA_COPY = /^agenda-memory(?!\.json$).*\.(json|tmp)$/
+
+/** Takes the text of `file` (and of meetings no longer stored) out of the agenda memory and drops its copies. */
+export async function scrubAgenda(s: Settings, file: string): Promise<number> {
+  const root = brainDir(s)
+  for (const name of await namesIn(root)) if (AGENDA_COPY.test(name)) await rm(join(root, name), { force: true })
+  return retractFromAgendaMemory(s, file)
+}
+
 /** True when any file under `dir` cites a needle or cannot be read (the backup is then not worth keeping). */
 async function backupIsTainted(dir: string, needles: string[], names: string[]): Promise<boolean> {
   for (const entry of await readdir(dir, { withFileTypes: true })) {
@@ -197,7 +210,14 @@ export async function scrubCopies(
   needles: string[],
   extractionFile: string
 ): Promise<CopiesOutcome> {
-  const out: CopiesOutcome = { scrubbed: 0, deleted: 0, unverifiable: 0, untouched: 0, backupDeleted: false }
+  const out: CopiesOutcome = {
+    scrubbed: 0,
+    deleted: 0,
+    unverifiable: 0,
+    untouched: 0,
+    backupDeleted: false,
+    agendaFailed: false
+  }
   for (const path of await listCopies(s)) {
     try {
       await scrubOne(s, path, scope, needles, out)
@@ -207,9 +227,10 @@ export async function scrubCopies(
   }
   // Before the Second-Brain purge, so a rebuild that follows cannot read the meeting's text back.
   try {
-    out.scrubbed += await retractFromAgendaMemory(s, scope.file)
+    out.scrubbed += await scrubAgenda(s, scope.file)
   } catch {
     out.unverifiable += 1
+    out.agendaFailed = true
   }
   try {
     const mirror = await purgeOkfMirror(brainDir(s))

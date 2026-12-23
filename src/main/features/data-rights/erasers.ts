@@ -30,7 +30,7 @@ export interface ErasureHost {
   /** How many saved meetings of Métis's own are in the meetings folder. */
   meetingCount(): Promise<number>
   purgeBrain(): { ok: boolean } | Promise<{ ok: boolean }>
-  removeWiki(): { ok: boolean }
+  removeWiki(): { ok: boolean } | Promise<{ ok: boolean }>
   purgeGraph(): void
   clearArtifacts(): void
   clearHistoryCache(): void
@@ -276,7 +276,7 @@ export function createProductionErasers(host: ErasureHost): Partial<Record<DataS
     'brain-preserved': brain,
     wiki: {
       async erase() {
-        return { outcome: host.removeWiki().ok ? 'erased' : 'failed' }
+        return { outcome: (await host.removeWiki()).ok ? 'erased' : 'failed' }
       }
     },
     graph: pathEraser(entry('graph'), host, () => host.purgeGraph()),

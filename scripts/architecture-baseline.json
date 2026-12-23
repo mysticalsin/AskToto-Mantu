@@ -34,7 +34,7 @@
     "src/main/brain/corrections.ts": 1609,
     "src/main/brain/ingest.ts": 2789,
     "src/main/brain/ontology-engine.ts": 1697,
-    "src/main/brain/publish.ts": 957,
+    "src/main/brain/publish.ts": 842,
     "src/main/brain/store.ts": 1226,
     "src/main/cli.ts": 1649,
     "src/main/features/dictation/dictation-runtime.ts": 821,
@@ -83,7 +83,7 @@
     "src/main/brain/match-key-cache.ts": 4,
     "src/main/brain/okf-daily-organizer.ts": 1,
     "src/main/brain/ontology-engine.ts": 1,
-    "src/main/brain/publish.ts": 20,
+    "src/main/brain/publish.ts": 10,
     "src/main/brain/store.ts": 59,
     "src/main/cli-installer.ts": 15,
     "src/main/cli.ts": 4,
@@ -140,7 +140,7 @@
     "src/main/win-security.ts": 6
   },
   "FF-05b": {
-    "src/main/brain/publish.ts": 20,
+    "src/main/brain/publish.ts": 10,
     "src/main/brain/store.ts": 59,
     "src/main/graphify.ts": 28,
     "src/main/recall.ts": 1,
