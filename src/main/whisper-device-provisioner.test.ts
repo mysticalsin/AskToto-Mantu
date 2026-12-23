@@ -279,6 +279,34 @@ describe('a Whisper download that cannot start says why, so setup does not show 
     )
   })
 
+  it('asks only for the missing bytes after a cut download', async () => {
+    const h = setupHarness()
+    const whole = h.turbo.blobs[h.turbo.spec.encoderFile]
+    const asked: Array<string | undefined> = []
+    let cut = true
+    h.fetchImpl.mockImplementation(async (url: string, init?: { headers?: Record<string, string> }) => {
+      const name = url.split('/').pop() ?? ''
+      const blob = h.turbo.blobs[name]
+      if (name !== h.turbo.spec.encoderFile) return streamResponse(blob)
+      const range = init?.headers?.Range
+      asked.push(range)
+      if (cut) {
+        cut = false
+        // The connection ends after ten bytes.
+        return new Response(new Uint8Array(whole.subarray(0, 10)), { status: 200 })
+      }
+      const from = Number(/bytes=(\d+)-/.exec(range ?? '')?.[1] ?? 0)
+      return new Response(new Uint8Array(whole.subarray(from)), {
+        status: from ? 206 : 200,
+        headers: from ? { 'content-range': `bytes ${from}-${whole.length - 1}/${whole.length}` } : {}
+      })
+    })
+    await expect(h.provisioner.installRecommendedWhisperTier({ explicit: true })).rejects.toThrow()
+    const installed = await h.provisioner.installRecommendedWhisperTier({ explicit: true })
+    expect(asked).toEqual([undefined, 'bytes=10-'])
+    expect(readFileSync(installed!.files.encoder)).toEqual(whole)
+  })
+
   it('reports a full disk', async () => {
     const h = setupHarness()
     h.setSpecs({ freeDiskBytes: 0 })
