@@ -14,6 +14,7 @@ import {
 } from './update/boot-reconcile'
 import { setHelperTrust } from './update/helper-quarantine'
 import { isPerMachineInstall } from './update/machine-install'
+import { registerQuitInstaller } from './update/quit-install'
 import { stagedFileSha512Base64, stagedFileSize } from './update/staged-file'
 import {
   transition,
@@ -625,7 +626,7 @@ async function onUpdateDownloaded(
   if (!watched && Notification.isSupported())
     showQuietNotification({
       title: 'A new update is ready to install',
-      body: `${brandedAppName(app.name)} version ${i?.version} is downloaded and verified. It installs when you choose Install and relaunch, or when you quit.`,
+      body: `${brandedAppName(app.name)} version ${i?.version} is downloaded and verified. It installs when you choose Install and relaunch${process.platform === 'darwin' ? '' : ', or when you quit'}.`,
       systemNotice: true
     })
 }
@@ -749,6 +750,7 @@ export function initAutoUpdate(getWin: () => BrowserWindow | null, deps?: Partia
       }
     )
     autoUpdater.on('update-downloaded', (i: DownloadedEvent) => {
+      registerQuitInstaller(autoUpdater) // before the check below turns the flag on or off for good
       void onUpdateDownloaded(i, autoUpdater, getWin)
     })
     stopUpdaterForQuit()
