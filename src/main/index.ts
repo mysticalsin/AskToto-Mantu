@@ -8447,7 +8447,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
         }
       })
       bootWork.run('maybeAutoInstallWhisperTier', () =>
-        triggerDefaultPostInstallModels(getSettings, getAllowedProviders)
+        triggerDefaultPostInstallModels(getSettings, getAllowedProviders, captureActiveForDownloads)
       )
       // Keep Métis out of the macOS Dock and Cmd+Tab switcher in both packaged and dev runs.
       if (process.platform === 'darwin') {
