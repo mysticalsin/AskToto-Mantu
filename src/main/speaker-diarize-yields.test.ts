@@ -42,8 +42,9 @@ describe('speaker clustering after a meeting', () => {
     const result = await speakerId.diarizeAudio(new Float32Array(16), { owner: 'import' })
     clustering = false
 
-    // One turn would only be the await after diarization; the clustering itself takes many.
-    expect(turnsOfTheLoop).toBeGreaterThan(5)
+    // A turn between the heavy parts of each pass, not only between passes: with 3000 segments a whole pass holds
+    // the main process longer than a frame.
+    expect(turnsOfTheLoop).toBeGreaterThan(25)
     expect(result?.segments).toEqual(refineDiarizationWithVBx(segments).segments)
   })
 })
