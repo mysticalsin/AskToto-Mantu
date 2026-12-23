@@ -11,7 +11,9 @@ const STRICT = '"use strict";'
 /** Returns the entries changed. Refuses outside a hosted runner, so no developer build can carry the shim. */
 export function injectShim(outMain, env = process.env) {
   if (!isHostedRunner(env)) throw new Error('the weak-PC shim is only ever injected on a hosted CI runner')
-  copyFileSync(fileURLToPath(new URL('./shim.cjs', import.meta.url)), join(outMain, 'qa-weak-pc-shim.cjs'))
+  for (const name of ['shim', 'profile']) {
+    copyFileSync(fileURLToPath(new URL(`./${name}.cjs`, import.meta.url)), join(outMain, `qa-weak-pc-${name}.cjs`))
+  }
   const changed = []
   for (const name of readdirSync(outMain)
     .filter((file) => file.endsWith('.js'))

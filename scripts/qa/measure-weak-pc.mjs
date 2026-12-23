@@ -23,7 +23,8 @@ import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { connect, overlayTarget } from './lib/cdp.mjs'
 import { allowNoSsoOnRunner } from './lib/managed-config.mjs'
-import { sampleWindows } from './lib/windows-host.mjs'
+import { busiest, sampleWindows } from './lib/windows-host.mjs'
+import profiler from './weak-pc/profile.cjs'
 import { sampleIdleWindow } from './measure-packaged.mjs'
 import { SURFACE_PROBE, refuseWrongScreen, setLayout } from './measure-windows.mjs'
 import { probeLimits, startInJob } from './weak-pc/job.mjs'
@@ -158,7 +159,7 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
     const app = await startInJob(exe, {
       profile,
       args: [`--remote-debugging-port=${port}`, ...extraArgs],
-      env: { METIS_QA_WEAK_PC: WEAK_PC, METIS_QA_WEAK_PC_LOG: shimLog },
+      env: { METIS_QA_WEAK_PC: WEAK_PC, METIS_QA_WEAK_PC_LOG: shimLog, METIS_QA_PHASE: name },
       limits: LIMITS
     })
     let page = null
@@ -206,10 +207,22 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
         sampledAt = Date.now()
         try {
           const sample = sampleWindows({ mainPid: app.pid, installRoot: dirname(exe) })
-          memory = Math.max(
-            memory,
-            sample.processes.reduce((sum, p) => sum + (p.rssBytes ?? 0), 0)
-          )
+          const total = sample.processes.reduce((sum, p) => sum + (p.rssBytes ?? 0), 0)
+          if (total > memory) {
+            memory = total
+            details.memoryMbByProcess = sample.processes
+              .map((p) => `${p.kind} ${Math.round((p.rssBytes ?? 0) / 1024 ** 2)}`)
+              .sort()
+          }
+          // The speech is a fixed test text. It shows what a person saw at that moment.
+          const shown = await page.evaluate(`(${TRANSCRIPT}).trim() || 'no transcript: ' + document.body.innerText`)
+          details.liveView = [
+            ...(details.liveView ?? []),
+            {
+              atSeconds: Math.round((Date.now() - startedAt) / 1000),
+              text: String(shown).replace(/\s+/g, ' ').slice(0, 160)
+            }
+          ]
         } catch (error) {
           note(`a memory sample failed: ${error.message}`)
         }
@@ -239,20 +252,38 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
     details.speechBytesDownloadedAtStop = downloads()
   }
 
+  /** The busiest functions of the page over ten seconds. */
+  const pageProfile = async (page) => {
+    await page.send('Profiler.enable')
+    await page.send('Profiler.start')
+    await sleep(10_000)
+    const { profile: recorded } = await page.send('Profiler.stop')
+    const { busyPercent, top } = profiler.analyse(recorded)
+    return { busyPercent, top }
+  }
+
   const idle = async (page, app) => {
     const figure = async (layout) => {
+      const samples = []
       await setLayout(page, layout)
       await sleep(20_000)
       const sampled = await sampleIdleWindow({
         deps: {
           now: () => Date.now(),
           sleep,
-          sample: (pid) => sampleWindows({ mainPid: pid, installRoot: dirname(exe) })
+          sample: (pid) => {
+            samples.push(sampleWindows({ mainPid: pid, installRoot: dirname(exe) }))
+            return samples[samples.length - 1]
+          }
         },
         child: app,
         windowMs: 30_000,
         intervalMs: 5_000
       })
+      details.idleBusiest = {
+        ...details.idleBusiest,
+        [layout]: { ...busiest(samples), page: await pageProfile(page).catch((error) => error.message) }
+      }
       return refuseWrongScreen(sampled, await page.evaluate(SURFACE_PROBE), layout).idleCpuPercent
     }
     const bar = await figure('bar')
@@ -296,6 +327,7 @@ export async function measureWeakPc({ exe, repoRoot = process.cwd(), env = proce
           .map((line) => JSON.parse(line))
       : []
     const windows = rows.filter((row) => row.kind === 'decode')
+    details.profiles = rows.filter((row) => row.kind === 'profile').slice(0, 80)
     const busy = windows.reduce((sum, row) => sum + row.busyMs, 0)
     details.decode = { windows: windows.length, busySeconds: Math.round(busy / 100) / 10 }
     metrics.W1 = windows.length

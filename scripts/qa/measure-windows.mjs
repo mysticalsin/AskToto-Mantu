@@ -85,6 +85,22 @@ async function freePort() {
   return port
 }
 
+/**
+ * Windows seals the settings with a key that Chromium keeps in "Local State" and writes some seconds after the first
+ * start. An app killed before that leaves settings that no later start can read, so the measuring waits for the key.
+ */
+export async function keyIsSaved(profile, { read = readFileSync, wait = sleep, timeoutMs = 20_000 } = {}) {
+  for (let waited = 0; ; waited += 500) {
+    try {
+      if (read(join(profile, 'Local State'), 'utf8').includes('"encrypted_key"')) return true
+    } catch {
+      // Not written yet.
+    }
+    if (waited >= timeoutMs) return false
+    await wait(500)
+  }
+}
+
 /** Start the app with the debugging port and hand the connected overlay page to `use`. */
 async function withPage(exe, profile, use) {
   const port = await freePort()
@@ -96,6 +112,8 @@ async function withPage(exe, profile, use) {
     return await use(page, app)
   } finally {
     page?.close()
+    if (!(await keyIsSaved(profile)))
+      console.error('[measure-windows] the key of the settings was not saved before the stop')
     await app.stop()
   }
 }
@@ -148,6 +166,7 @@ async function coldLaunch(exe, profile, timeoutMs = 90_000) {
     }
   } finally {
     watch.stop()
+    await keyIsSaved(profile)
     await app.stop()
   }
 }
