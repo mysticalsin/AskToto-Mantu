@@ -486,7 +486,9 @@ export function buildDeterministicDossier(input: {
   memoryContext: readonly PrepMemoryItem[]
 }): PrepDossier {
   const company = cleanText(input.company)
-  const { bullets, memoryContext: memory } = input
+  const { bullets, memoryContext } = input
+  // Research is not history: no thread is continued and nothing is picked up from it.
+  const memory = memoryContext.filter((item) => item.source !== 'research')
   const newsRecap = buildNewsRecap(bullets)
 
   const howToWorkWithThem: string[] = []
@@ -576,7 +578,7 @@ export function buildDeterministicDossier(input: {
 
   return {
     newsRecap,
-    memoryContext: [...memory],
+    memoryContext: [...memoryContext],
     howToWorkWithThem: howToWorkWithThem.slice(0, 3),
     callGamePlan: [openingHook, discoveryAngle, watchOut, nextStep].map((s) => clip(s, MAX_LINE_CHARS))
   }
@@ -594,14 +596,18 @@ function buildLlmUserPrompt(company: string, newsRecap: readonly string[], memor
   const parts: string[] = [`Company: ${company}`]
   parts.push(newsRecap.length > 0 ? 'Verified news:' : 'Verified news: none found.')
   newsRecap.forEach((line, i) => parts.push(`[N${i + 1}] > ${line}`))
+  const line = (item: PrepMemoryItem, tag: string): string =>
+    `[${tag}] > [${item.source}] ${item.title}${item.date ? ` (${item.date})` : ''}: ${item.summary}`
+  const history = memory.filter((item) => item.source !== 'research')
+  const research = memory.filter((item) => item.source === 'research')
   parts.push(
-    memory.length > 0
+    history.length > 0
       ? 'Mantu Intelligence and past meetings:'
       : 'Mantu Intelligence and past meetings: none found (cold account).'
   )
-  memory.forEach((item, i) =>
-    parts.push(`[M${i + 1}] > [${item.source}] ${item.title}${item.date ? ` (${item.date})` : ''}: ${item.summary}`)
-  )
+  history.forEach((item, i) => parts.push(line(item, `M${i + 1}`)))
+  if (research.length > 0) parts.push('Research, not a past conversation with them:')
+  research.forEach((item, i) => parts.push(line(item, `R${i + 1}`)))
   return parts.join('\n')
 }
 
@@ -693,7 +699,7 @@ function expandCompassMemoryItems(hit: MantuCompassHit | null): PrepMemoryItem[]
       title: clip(hit.memory.title, MAX_TITLE_CHARS),
       ...(hit.memory.date ? { date: hit.memory.date } : {}),
       summary,
-      source: 'second-brain'
+      source: 'research'
     })
   }
   pushSummary(hit.memory.summary)

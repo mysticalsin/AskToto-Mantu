@@ -61,6 +61,8 @@ describe('findExistingMantuCompassResearch (zero-token Dust reuse)', () => {
 
     expect(hit).not.toBeNull()
     expect(hit!.memory.title).toContain('MantuCompass (Dust):')
+    expect(hit!.memory.source).toBe('research')
+    expect(hit!.memory.source).toBe('research')
     expect(hit!.memory.summary).toContain('A320neo')
     expect(hit!.highlights.length).toBeGreaterThanOrEqual(2)
     // Strictly GET requests only (never POSTs a new conversation / burns tokens)
