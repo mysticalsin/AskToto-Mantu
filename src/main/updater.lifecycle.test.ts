@@ -134,6 +134,32 @@ describe('G86 — update lifecycle', () => {
     expect(send).toHaveBeenCalledWith(IPC.updateDownloaded, { version: '99.0.0', notes: undefined })
   })
 
+  /** electron-updater's BaseUpdater registers its quit installer right after this event, only while the flag is on. */
+  const flagWhenQuitInstallerRegisters = (): boolean => {
+    initAutoUpdate(() => win, deps())
+    offer()
+    fake.emit('update-downloaded', {
+      version: '99.0.0',
+      downloadedFile: '/cache/Metis-99.0.0.zip',
+      files: [{ url: 'Metis-99.0.0.zip', sha512: 'h' }]
+    })
+    return fake.autoInstallOnAppQuit
+  }
+
+  it('the quit installer is registered, and stays off until the download is verified', async () => {
+    expect(flagWhenQuitInstallerRegisters()).toBe(true)
+    await Promise.resolve()
+    expect(fake.autoInstallOnAppQuit).toBe(false) // no quit can run before this tick ends
+    await flushAsync()
+    expect(fake.autoInstallOnAppQuit).toBe(true)
+  })
+
+  it('macOS stages for quit as soon as the flag is on, so it is never on before verification', () => {
+    restorePlatform()
+    restorePlatform = pinPlatform('darwin')
+    expect(flagWhenQuitInstallerRegisters()).toBe(false)
+  })
+
   it('during a meeting neither the feed check nor the installer hashing runs; both run after it', async () => {
     let listening = true
     const polls: Array<() => void> = []
