@@ -1,4 +1,6 @@
 /** "Where does this come from?": what Mantu Intelligence asks the app to open, and how the passage is found. */
+import { withoutUnconfirmed } from './unconfirmed'
+
 export interface OpenSourceRequest {
   /** The meeting's key in the current account's index, never a path. */
   file: string
@@ -27,7 +29,7 @@ const words = (text: string): string[] =>
  * punctuation aside): a near match would point a person at something nobody said.
  */
 export function findPassage(lines: ReadonlyArray<{ text: string }>, passage: string): number | null {
-  const wanted = words(passage)
+  const wanted = words(withoutUnconfirmed(passage))
   if (wanted.length === 0) return null
   const needle = ` ${wanted.join(' ')} `
   // The transcript as one run of words, remembering where each line starts (a quote may run over two lines).

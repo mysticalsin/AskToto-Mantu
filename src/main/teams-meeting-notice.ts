@@ -19,6 +19,7 @@ import { getGraphToken } from './auth'
 import { writeJsonAtomic } from './features/connectors/account-store'
 import { auditLog, mainLog } from './logger'
 import { tryTeamsPresenceJoin } from './teams-meeting-presence'
+import { type CalendarEventLite, currentTeamsJoinUrls, utcMs } from './teams-notice-calendar'
 import {
   CHAIN_TIMEOUT_MS,
   EARLY_START_MS,
@@ -86,31 +87,6 @@ export interface TeamsNoticeDeps {
   systemLocale?: string | null
   /** Test seam: called on a participant's objection. Production tells every window (IPC.consentObjection). */
   onObjection?: (locale: ConsentNoticeLocale, phrase: string) => void
-}
-
-interface CalendarEventLite {
-  isCancelled?: boolean
-  start?: { dateTime?: string }
-  end?: { dateTime?: string }
-  onlineMeeting?: { joinUrl?: string } | null
-}
-
-/** Graph returns calendar times as naive UTC under `Prefer: outlook.timezone="UTC"`. */
-function utcMs(dateTime: string | undefined): number {
-  if (!dateTime) return Number.NaN
-  return Date.parse(/(?:Z|[+-]\d{2}:\d{2})$/.test(dateTime) ? dateTime : `${dateTime}Z`)
-}
-
-function currentTeamsJoinUrls(events: readonly CalendarEventLite[], now: number): string[] {
-  const urls = new Set<string>()
-  for (const ev of events) {
-    const joinUrl = ev?.onlineMeeting?.joinUrl
-    if (ev?.isCancelled || typeof joinUrl !== 'string' || !joinUrl) continue
-    const start = utcMs(ev.start?.dateTime)
-    const end = utcMs(ev.end?.dateTime)
-    if (start - EARLY_START_MS <= now && now < end) urls.add(joinUrl)
-  }
-  return [...urls]
 }
 
 /** The one Teams meeting on now (or within 10 minutes). Listen carries no link, so two at once means no guess. */
@@ -550,7 +526,7 @@ async function findThreadId(
     `${GRAPH}/me/calendarView?startDateTime=${encodeURIComponent(start)}&endDateTime=${encodeURIComponent(end)}` +
     // Same fields as the Agenda's query (calendar.ts EVENT_SELECT), which does get onlineMeeting back: the short
     // select `start,end,isCancelled,onlineMeeting` came back without a join link, so no meeting was ever found.
-    '&$select=subject,start,end,location,isAllDay,onlineMeeting,attendees,sensitivity,isCancelled' +
+    '&$select=subject,start,end,location,isAllDay,onlineMeeting,attendees,sensitivity,isCancelled,responseStatus' +
     '&$orderby=start/dateTime&$top=50'
   let joinUrl: string | null
   try {

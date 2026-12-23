@@ -473,3 +473,16 @@ export function externalPreBriefNotificationText(payload: ExternalPreBriefPayloa
 
   return line2 ? `${line1}\n${line2}` : line1
 }
+
+/** The OS notice. Held back by quiet mode, it is dropped once the meeting it counts down to has started. */
+export function externalPreBriefNotice(payload: ExternalPreBriefPayload): {
+  title: string
+  body: string
+  heldForMs: number
+} {
+  return {
+    title: `${payload.company} in ${payload.minutesUntil} min`,
+    body: externalPreBriefNotificationText(payload),
+    heldForMs: payload.minutesUntil * 60_000
+  }
+}

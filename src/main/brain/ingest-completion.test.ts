@@ -50,6 +50,9 @@ vi.mock('./publish', async (original) => {
   }
 })
 
+// A publication is several file writes away; a loaded Windows disk needs more than the 1s default.
+const SLOW_DISK = { timeout: 15_000 }
+
 function gate() {
   let release!: () => void
   const promise = new Promise<void>((resolve) => {
@@ -343,7 +346,7 @@ describe('backfill run completion observes real work', () => {
       await publication.promise
     })
     const run = await requestBackfillRun({ force: true })
-    await vi.waitFor(() => expect(publishing).toBe(true))
+    await vi.waitFor(() => expect(publishing).toBe(true), SLOW_DISK)
     writeFileSync(file, 'Synthetic changed transcript while publication was pending.\n')
     publication.release()
     await expect(run.completion).resolves.toEqual({ ok: false, error: 'incomplete', total: 1, failed: 0 })
@@ -444,7 +447,7 @@ describe('backfill run completion observes real work', () => {
     void run.completion.then(() => {
       settled = true
     })
-    await vi.waitFor(() => expect(publishing).toBe(true))
+    await vi.waitFor(() => expect(publishing).toBe(true), SLOW_DISK)
     vi.mocked(createStream).mockImplementationOnce((opts) => {
       void extraction.promise.then(() => success(opts))
       return { abort: () => {} }
@@ -502,7 +505,7 @@ describe('backfill run completion observes real work', () => {
     resumeBackfillIfPending()
     resumeBackfillIfPending()
     const run = await requestBackfillRun({ force: true })
-    await vi.waitFor(() => expect(retrying).toBe(true))
+    await vi.waitFor(() => expect(retrying).toBe(true), SLOW_DISK)
     expect(brainStore.readIndex(getSettings())).toMatchObject({ replayPending: true, sourceRefreshRequested: true })
     publication.release()
     await expect(run.completion).resolves.toEqual({ ok: true, total: 0, failed: 0 })
@@ -552,7 +555,7 @@ describe('backfill run completion observes real work', () => {
     })
     const purge = vi.spyOn(brainStore, 'purgeBrain')
     await startRebuild(getSettings())
-    await vi.waitFor(() => expect(publishing).toBe(true))
+    await vi.waitFor(() => expect(publishing).toBe(true), SLOW_DISK)
     await expect(startRebuild(getSettings())).resolves.toMatchObject({ queued: 0, error: expect.any(String) })
     expect(purge).toHaveBeenCalledTimes(1)
     const run = await requestBackfillRun({ force: true })

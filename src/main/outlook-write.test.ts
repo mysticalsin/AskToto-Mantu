@@ -254,3 +254,17 @@ describe('createOutlookEvent — no attendees, no invites, readback before succe
     expect(r.error).not.toMatch(/provider detail/)
   })
 })
+
+describe('a refused calendar event', () => {
+  it('is not reported as a refused draft', async () => {
+    getGraphTokenOutcome.mockResolvedValue({ ok: true, token: 't' })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('{}', { status: 400 }))
+    )
+    await expect(createOutlookEvent({ subject: 'Next steps', body: '' })).resolves.toMatchObject({
+      ok: false,
+      error: 'Outlook refused the event (400). Nothing was sent.'
+    })
+  })
+})

@@ -49,7 +49,7 @@ import {
   archiveMasterKeyForRecovery,
   usesMasterKeyBackend
 } from './secrets'
-import { writeFileDurableSync, type DurableWriteFs } from './infra/storage/durable-write'
+import { renameWhenFreeSync, writeFileDurableSync, type DurableWriteFs } from './infra/storage/durable-write'
 import { clearCredentialReadRefusal as forgetRefusal, lastCredentialReadRefusal } from './credential-read-denial'
 import { openSealedCredential } from './sealed-credential'
 import {
@@ -176,7 +176,7 @@ function writeSealedBlobAtomic(p: string, blob: Buffer, errPrefix: string): void
   const tmp = `${p}.tmp`
   try {
     writeFileSync(tmp, blob, { mode: 0o600 })
-    renameSync(tmp, p)
+    renameWhenFreeSync(tmp, p)
   } catch (e) {
     try {
       rmSync(tmp, { force: true })
@@ -375,7 +375,7 @@ const settingsDurableIo: DurableWriteFs = {
   writeSync: (fd: number, buffer: Buffer, offset: number, length: number) => writeSync(fd, buffer, offset, length),
   fsyncSync: (fd: number) => fsyncSync(fd),
   closeSync: (fd: number) => closeSync(fd),
-  renameSync: (from: string, to: string) => renameSync(from, to),
+  renameSync: renameWhenFreeSync,
   unlinkSync: (path: string) => unlinkSync(path)
 }
 
@@ -1272,7 +1272,7 @@ export function setSonioxApiKey(key: string): void {
   }
   const tmp = `${path}.tmp`
   writeFileSync(tmp, blob, { mode: 0o600 })
-  renameSync(tmp, path)
+  renameWhenFreeSync(tmp, path)
   _sonioxKeyCache = trimmed
   forgetRefusal('soniox-api-key')
 }

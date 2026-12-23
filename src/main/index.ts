@@ -880,7 +880,7 @@ import { handoffAfterSignIn } from './auth-sign-in-handoff'
 import { calendarToday, calendarTodayForAlert } from './calendar'
 import {
   buildExternalPreBrief,
-  externalPreBriefNotificationText,
+  externalPreBriefNotice,
   loadExternalPreBriefContext
 } from './calendar/external-prebrief'
 import { bindMeetingAutoStartHost, createMeetingAlert } from './calendar/meeting-alert'
@@ -5152,8 +5152,7 @@ function startMeetingNotifier(): void {
       if (!targetWin || !targetWin.isVisible() || islandResting()) {
         try {
           showQuietNotification({
-            title: `${payload.company} in ${payload.minutesUntil} min`,
-            body: externalPreBriefNotificationText(payload),
+            ...externalPreBriefNotice(payload),
             onClick: () => reveal('notification-click', { focus: false })
           })
         } catch {
