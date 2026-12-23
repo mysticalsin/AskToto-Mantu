@@ -245,7 +245,17 @@ describe('Past Agenda Memory for Mantu Intelligence & Live Coach', () => {
     const agendaPeople = readAgendaPeopleSummary(settings)
     const okf = buildOkfPayloadFromBrain(
       {
-        index: { schema_version: 2, ingested: {}, warnings: [], backfillRequested: false, replayPending: false, revision: 1, sourceRefreshRequested: false, dailyRunDate: '', dailyRunCount: 0 },
+        index: {
+          schema_version: 2,
+          ingested: {},
+          warnings: [],
+          backfillRequested: false,
+          replayPending: false,
+          revision: 1,
+          sourceRefreshRequested: false,
+          dailyRunDate: '',
+          dailyRunCount: 0
+        },
         graph: { nodes: [], edges: [] },
         people: [],
         accounts: [],

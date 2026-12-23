@@ -205,29 +205,34 @@ describe('universal 72-language speaker attribution & real-name fusion', () => {
     }
   ]
 
-  it.each(languageScenarios)(
-    'resolves all 3 speakers (self-intro + handoff + N-1 elimination) in $lang both offline and live',
-    ({ attendees, introTurn, handoffTurn, replyTurn, thirdTurn }) => {
-      const turns = [
-        { speaker: 'them' as const, name: 'Speaker 1', text: introTurn, t: T0 },
-        { speaker: 'them' as const, name: 'Speaker 1', text: handoffTurn, t: T0 + 4_000 },
-        { speaker: 'them' as const, name: 'Speaker 2', text: replyTurn, t: T0 + 8_000 },
-        { speaker: 'them' as const, name: 'Speaker 3', text: thirdTurn, t: T0 + 13_000 }
-      ]
+  it.each(
+    languageScenarios
+  )('resolves all 3 speakers (self-intro + handoff + N-1 elimination) in $lang both offline and live', ({
+    attendees,
+    introTurn,
+    handoffTurn,
+    replyTurn,
+    thirdTurn
+  }) => {
+    const turns = [
+      { speaker: 'them' as const, name: 'Speaker 1', text: introTurn, t: T0 },
+      { speaker: 'them' as const, name: 'Speaker 1', text: handoffTurn, t: T0 + 4_000 },
+      { speaker: 'them' as const, name: 'Speaker 2', text: replyTurn, t: T0 + 8_000 },
+      { speaker: 'them' as const, name: 'Speaker 3', text: thirdTurn, t: T0 + 13_000 }
+    ]
 
-      // 1. Offline / post-save 6-signal resolver
-      const offline = resolveClusterDisplayNames({ turns, attendees })
-      expect(offline.mapping.get('Speaker 1')).toBe(attendees[0])
-      expect(offline.mapping.get('Speaker 2')).toBe(attendees[1])
-      expect(offline.mapping.get('Speaker 3')).toBe(attendees[2])
+    // 1. Offline / post-save 6-signal resolver
+    const offline = resolveClusterDisplayNames({ turns, attendees })
+    expect(offline.mapping.get('Speaker 1')).toBe(attendees[0])
+    expect(offline.mapping.get('Speaker 2')).toBe(attendees[1])
+    expect(offline.mapping.get('Speaker 3')).toBe(attendees[2])
 
-      // 2. Real-time live clue resolver
-      const live = resolveLiveSpokenAttendeeBindings(turns, attendees)
-      expect(live.get('Speaker 1')).toBe(attendees[0])
-      expect(live.get('Speaker 2')).toBe(attendees[1])
-      expect(live.get('Speaker 3')).toBe(attendees[2])
-    }
-  )
+    // 2. Real-time live clue resolver
+    const live = resolveLiveSpokenAttendeeBindings(turns, attendees)
+    expect(live.get('Speaker 1')).toBe(attendees[0])
+    expect(live.get('Speaker 2')).toBe(attendees[1])
+    expect(live.get('Speaker 3')).toBe(attendees[2])
+  })
 
   it('resolves any of the 72 languages (Thai, Swahili, Catalan, Tagalog) via universal roster vocatives', () => {
     // Thai (no spaces, non-Latin script)

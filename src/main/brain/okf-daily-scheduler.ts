@@ -14,7 +14,13 @@ import { mainLog, auditLog } from '../logger'
 import { whenMaintenanceWindowOpens } from '../infra/scheduler/maintenance'
 import { BOOT_QUIET_PERIOD_MS } from '../infra/scheduler/policy'
 import { okfGeneration, OkfInterrupted } from './okf-mirror'
-import { loadOkfState, OKF_DIR_NAME, runOkfDailyOrganize, shouldRunDailyOkf, type OkfOrganizeReceipt } from './okf-daily-organizer'
+import {
+  loadOkfState,
+  OKF_DIR_NAME,
+  runOkfDailyOrganize,
+  shouldRunDailyOkf,
+  type OkfOrganizeReceipt
+} from './okf-daily-organizer'
 
 export interface OkfDailySchedulerDeps {
   getSettings: () => Settings
@@ -35,9 +41,21 @@ let stopSchedulerFn: (() => void) | null = null
 export async function triggerOkfOrganize(
   deps: OkfDailySchedulerDeps,
   options: { force: boolean; reason: 'boot' | 'resume' | 'unlock' | 'daily-tick' | 'force-click' }
-): Promise<{ ok: boolean; ran: boolean; skipped?: 'already-ran-today' | 'empty' | 'signed-out' | 'not-enabled' | 'meeting'; receipt: OkfOrganizeReceipt | null; error?: string }> {
+): Promise<{
+  ok: boolean
+  ran: boolean
+  skipped?: 'already-ran-today' | 'empty' | 'signed-out' | 'not-enabled' | 'meeting'
+  receipt: OkfOrganizeReceipt | null
+  error?: string
+}> {
   if (!deps.requireAuth()) {
-    return { ok: false, ran: false, skipped: 'signed-out', receipt: null, error: 'Sign in with your Mantu account first.' }
+    return {
+      ok: false,
+      ran: false,
+      skipped: 'signed-out',
+      receipt: null,
+      error: 'Sign in with your Mantu account first.'
+    }
   }
   if (!deps.getSettings().publishBrainPages) {
     return { ok: false, ran: false, skipped: 'not-enabled', receipt: null, error: NOT_ENABLED }
