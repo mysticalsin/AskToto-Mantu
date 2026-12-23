@@ -100,7 +100,7 @@ export function PreCallBrief({ input, onDeal, onClose }: { input: BriefInput; on
           )}
         </div>
         <div>
-          <SectionTitle hint="Business roles named on calls, plus contacts mapped to the account.">Stakeholders</SectionTitle>
+          <SectionTitle hint="Business roles named on calls, plus other people known at the account.">Stakeholders</SectionTitle>
           {brief.roles.length === 0 && brief.contacts.length === 0 ? (
             <EmptyNote>No stakeholder named yet.</EmptyNote>
           ) : (
@@ -112,7 +112,7 @@ export function PreCallBrief({ input, onDeal, onClose }: { input: BriefInput; on
                 </div>
               ))}
               {brief.contacts.length > 0 && (
-                <p className="text-xs text-white/60">Mapped contacts: {brief.contacts.map((c) => (c.role ? `${c.name} (${c.role})` : c.name)).join(', ')}</p>
+                <p className="text-xs text-white/60">Also at this account: {brief.contacts.map((c) => (c.role ? `${c.name} (${c.role})` : c.name)).join(', ')}</p>
               )}
             </div>
           )}

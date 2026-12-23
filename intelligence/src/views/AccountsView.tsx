@@ -137,7 +137,7 @@ export const AccountsView = memo(function AccountsView({ data }: Props) {
         title="Accounts"
         standfirst="Every mapped account: relationships, deals, and why you win or lose."
         headline="No accounts mapped yet."
-        body="Accounts appear here as Métis extracts them from your meetings. Once a meeting names a company, it shows up with the people mapped to it, the deals in flight, and the quoted lines behind every win and loss."
+        body="Accounts appear here as Métis extracts them from your meetings. Once a meeting names a company, it shows up with its people, the deals in flight, and the quoted lines behind every win and loss."
       />
     )
   }
@@ -199,7 +199,7 @@ export const AccountsView = memo(function AccountsView({ data }: Props) {
                 />
                 <Row label="Strategic account" value={account.strategic ? 'Yes' : 'No'} />
                 <Row label="Deals" value={String(dealsHere.length)} />
-                <Row label="People mapped" value={String(peopleHere.length)} />
+                <Row label="People" value={String(peopleHere.length)} />
                 {node?.freshness && (
                   <Row
                     label="Last met"
@@ -215,7 +215,7 @@ export const AccountsView = memo(function AccountsView({ data }: Props) {
               <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-white/60">
                 Meeting history
               </h3>
-              <Timeline meetings={account.meetings ?? EMPTY_MEETINGS} emptyText="No meetings mapped to this account yet." />
+              <Timeline meetings={account.meetings ?? EMPTY_MEETINGS} emptyText="No meetings with this account yet." />
             </div>
 
             <div className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-5">

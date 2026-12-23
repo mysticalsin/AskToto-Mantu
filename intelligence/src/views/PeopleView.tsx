@@ -216,7 +216,7 @@ export const PeopleView = memo(function PeopleView({ data }: Props) {
               <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-white/60">
                 Meeting history
               </h3>
-              <Timeline meetings={person.meetings ?? EMPTY_MEETINGS} emptyText="No meetings mapped to this person yet." />
+              <Timeline meetings={person.meetings ?? EMPTY_MEETINGS} emptyText="No meetings with this person yet." />
             </div>
 
             <div className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-5">

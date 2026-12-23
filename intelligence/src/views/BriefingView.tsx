@@ -12,6 +12,7 @@ import { newMeetings, olderPromises, openPromises, todoRows, type PromiseRow, ty
 import { localDay } from '../../../src/shared/brain-decision-labels'
 
 const PROMISES_SHOWN = 4
+const PAGE = 50
 const panel = 'rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-3'
 const heading = 'text-sm font-semibold uppercase tracking-wide text-white/80'
 const row = 'block rounded-lg border border-white/5 bg-black/20 px-3 py-1.5'
@@ -48,6 +49,25 @@ function PromiseLine({ item }: { item: PromiseRow }) {
   )
 }
 
+/** A list of promises, fifty at a time: two hundred and fifty at once is a wall nobody reads. */
+export function PromiseList({ items }: { items: PromiseRow[] }) {
+  const [limit, setLimit] = useState(PAGE)
+  return (
+    <>
+      <ul className="mt-2 space-y-1.5">
+        {items.slice(0, limit).map((item) => (
+          <PromiseLine key={item.key} item={item} />
+        ))}
+      </ul>
+      {items.length > limit && (
+        <button type="button" onClick={() => setLimit(limit + PAGE)} className={more}>
+          Show {Math.min(PAGE, items.length - limit)} more
+        </button>
+      )}
+    </>
+  )
+}
+
 function TodoList({ first, rest, older }: { first: TodoRow[]; rest: TodoRow[]; older: PromiseRow[] }) {
   const [all, setAll] = useState(false)
   const [showOlder, setShowOlder] = useState(false)
@@ -74,13 +94,7 @@ function TodoList({ first, rest, older }: { first: TodoRow[]; rest: TodoRow[]; o
           <button type="button" aria-expanded={showOlder} onClick={() => setShowOlder((v) => !v)} className={`${more} block`}>
             {count(older.length, 'older promise')}, oldest {count(older[0].days ?? 0, 'day')}
           </button>
-          {showOlder && (
-            <ul className="mt-2 space-y-1.5">
-              {older.map((item) => (
-                <PromiseLine key={item.key} item={item} />
-              ))}
-            </ul>
-          )}
+          {showOlder && <PromiseList items={older} />}
         </>
       )}
       <p className="mt-2 text-xs text-white/60">Dated promises first, then what stands on accounts met in the last 30 days, then the rest.</p>
@@ -122,11 +136,7 @@ function Promises({ yours, theirs, listed }: { yours: PromiseRow[]; theirs: Prom
           {items.length > 0 ? 'No other recent promise.' : side === 'yours' ? 'No open promise from you.' : 'No open promise from them.'}
         </p>
       ) : (
-        <ul className="mt-2 space-y-1.5">
-          {shown.map((item) => (
-            <PromiseLine key={item.key} item={item} />
-          ))}
-        </ul>
+        <PromiseList key={side} items={shown} />
       )}
       {items.length > Math.min(fresh.length, PROMISES_SHOWN) && (
         <button type="button" aria-expanded={all} onClick={() => setAll((v) => !v)} className={more}>

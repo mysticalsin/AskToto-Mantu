@@ -390,7 +390,7 @@ export const DealView = memo(function DealView({ data }: Props) {
               <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-white/60">
                 Meeting history
               </h3>
-              <Timeline meetings={deal.meetings ?? EMPTY_MEETINGS} emptyText="No meetings mapped to this deal yet." />
+              <Timeline meetings={deal.meetings ?? EMPTY_MEETINGS} emptyText="No meetings about this deal yet." />
             </div>
 
             <div className="rounded-xl border border-[var(--color-mantu-border)] bg-[var(--color-mantu-surface)] p-5">
