@@ -936,7 +936,12 @@ describe('store', () => {
       const calls = text.match(
         /writeFileDurableSync\(settingsPath\(\), serializeUserRaw\([^)]*\), 0o600, settingsDurableIo\)/g
       )
-      expect(calls).toHaveLength(3)
+      // The legacy migration and a recovery write at once; a save goes through the writer that keeps a held file's
+      // newest bytes, which writes through writeFileDurableSync too.
+      expect(calls).toHaveLength(2)
+      expect(text).toContain('saveKeepingNewest(settingsPath(), serializeUserRaw(next), 0o600, settingsDurableIo)')
+      const writer = readModuleSource(__dirname, './infra/storage/held-writes').text
+      expect(writer).toContain('writeFileDurableSync(path, bytes, mode, {')
     })
   })
 

@@ -105,7 +105,7 @@ describe('Monid Second Brain sync', () => {
     expect(second.vaultNotePath?.replace(/\\/g, '/')).toContain('2026-12-12-acme-corp-v2.md')
   })
 
-  it('omits unsafe post links, rejects relative vault paths, and falls back to meeting-prep slug for non-Latin titles', async () => {
+  it('omits unsafe post links, rejects relative vault paths, and gives non-Latin titles a plain file name of their own', async () => {
     const unsafePrep: MonidMeetingPrepResult = {
       ...SAMPLE_PREP,
       subject: '東京会議',
@@ -142,6 +142,13 @@ describe('Monid Second Brain sync', () => {
       nowIso: '2026-12-12T18:00:00.000Z'
     })
     expect(fallbackRes.ok).toBe(true)
-    expect(fallbackRes.vaultNotePath?.replace(/\\/g, '/')).toContain('2026-12-12-meeting-prep.md')
+    // Letters of another script become a short mark, so two companies never share a name.
+    expect(fallbackRes.vaultNotePath?.replace(/\\/g, '/')).toMatch(/\/meeting-prep\/2026-12-12-[0-9a-f]{8}\.md$/)
+
+    const nameless = await syncPrepToSecondBrain(
+      { ...unsafePrep, subject: '???', company: { ...unsafePrep.company!, name: '!!!' } },
+      { foundationRoot: null, vaultRoot, nowIso: '2026-12-12T18:00:00.000Z' }
+    )
+    expect(nameless.vaultNotePath?.replace(/\\/g, '/')).toContain('2026-12-12-meeting-prep.md')
   })
 })

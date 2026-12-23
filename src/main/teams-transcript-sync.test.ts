@@ -591,8 +591,23 @@ describe('pullTeamsTranscripts: nothing lost, nothing misplaced', () => {
     expect(saved).toHaveLength(0)
     expect(res.error).toContain('signed out')
   })
+})
 
-  // Last in the file: quitting is a one-way state for the process.
+describe('two pulls at once', () => {
+  it('imports each transcript once when the button is pressed again before the first pull ended', async () => {
+    const { deps, saved } = makeDeps()
+    const [first, second] = await Promise.all([
+      pullTeamsTranscripts({ days: 30 }, deps),
+      pullTeamsTranscripts({ days: 30 }, deps)
+    ])
+    expect(saved).toHaveLength(1)
+    expect(first.imported).toBe(1)
+    expect(second).toEqual(first)
+  })
+})
+
+// Last in the file: quitting is a one-way state for the process.
+describe('a pull while the app quits', () => {
   it('stops waiting when the app quits', async () => {
     const { deps } = makeDeps({
       fetch: graphFetchFor({
@@ -606,18 +621,5 @@ describe('pullTeamsTranscripts: nothing lost, nothing misplaced', () => {
       })
     })
     expect((await pullTeamsTranscripts({}, deps)).error).toContain('closing')
-  })
-})
-
-describe('two pulls at once', () => {
-  it('imports each transcript once when the button is pressed again before the first pull ended', async () => {
-    const { deps, saved } = makeDeps()
-    const [first, second] = await Promise.all([
-      pullTeamsTranscripts({ days: 30 }, deps),
-      pullTeamsTranscripts({ days: 30 }, deps)
-    ])
-    expect(saved).toHaveLength(1)
-    expect(first.imported).toBe(1)
-    expect(second).toEqual(first)
   })
 })

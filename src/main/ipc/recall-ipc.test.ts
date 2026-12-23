@@ -51,6 +51,8 @@ vi.mock('electron', () => ({ app: { getPath: () => dirs.userData } }))
 vi.mock('../brain/brain-root', () => ({ brainDir: () => dirs.brain, FORGOTTEN_FILE: 'forgotten.json' }))
 vi.mock('../memory-partition/memory-access', () => ({
   memoryAccess: () => ({ status: 'ok', partitionId: 'legacy' }),
+  // Nobody is signed in: the journals and receipts of the person who holds the data are theirs without an owner key.
+  verifiedMemoryScope: () => null,
   onMemoryPartitionChange: mocks.onMemoryPartitionChange
 }))
 vi.mock('../store', () => ({ getSettings: () => settings }))

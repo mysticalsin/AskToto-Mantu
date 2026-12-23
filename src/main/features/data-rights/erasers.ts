@@ -18,6 +18,7 @@ import { DAMAGED_SETTINGS_PREFIX } from '@shared/data-store-settings-rows'
 import { DATA_STORES, type DataStoreEntry, type DataStoreId } from '@shared/data-store-inventory'
 import type { EraserOutcome, StoreEraser } from './erasure-orchestrator'
 import { resetVoiceprintCaches } from '../../speaker-id-cache'
+import { forgetAskAttachments } from '../history-merge'
 import { accountStorePresent, eraseAccountStore, isAccountStore, type AccountStoreId } from '../../account-stores'
 import { isOpenAccountName, localMark } from '../../memory-partition/item-owner'
 
@@ -119,6 +120,8 @@ function pathEraser(
       const paths = pathsOf(entry, host)
       if (!paths) return { outcome: 'failed' }
       const result = await removeAll(paths)
+      // The waiting attachment names are also held in memory, and the next note would write them back.
+      if (entry.id === 'conversations') forgetAskAttachments()
       try {
         await extra?.()
       } catch {

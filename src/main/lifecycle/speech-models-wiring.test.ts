@@ -33,7 +33,7 @@ vi.mock('../ipc/speech-models-ipc', () => ({
     electron.run = deps.run
   }
 }))
-vi.mock('../store', () => ({}))
+vi.mock('../store', () => ({ getSettings: () => ({}) }))
 vi.mock('../speech-downloads-blocked', () => ({
   speechDownloadsBlocked: () => false,
   speechDownloadsBlockedNow: async () => false
