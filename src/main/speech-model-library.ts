@@ -211,7 +211,10 @@ export function createSpeechModelLibrary(deps: SpeechModelLibraryDeps) {
   }
   const finished = async (id: SpeechModelId): Promise<void> => void (await running.get(id)?.done)
 
-  return { list, act, present, finished }
+  /** A download asked for on a card is running. */
+  const busy = (): boolean => running.size > 0
+
+  return { list, act, present, finished, busy }
 }
 
 export type SpeechModelLibrary = ReturnType<typeof createSpeechModelLibrary>

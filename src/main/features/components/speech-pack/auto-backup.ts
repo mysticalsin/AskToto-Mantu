@@ -402,7 +402,8 @@ export function createAutoBackup(ports: AutoBackupPorts) {
         return { ok: true }
       }
       if (state.userDisabled) return { ok: false, reason: 'unavailable' }
-      if (ready || inFlight) return { ok: true }
+      // A deferred backup has nothing to retry, and retrying would withdraw the model standing in for it.
+      if (ready || inFlight || deferred) return { ok: true }
       await persist({ attempts: 0, consecutiveTamper: 0, nextAttemptAt: null })
       soon()
       return { ok: true }

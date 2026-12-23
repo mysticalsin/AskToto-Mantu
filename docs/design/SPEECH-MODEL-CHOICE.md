@@ -21,6 +21,25 @@ A weak PC never downloads Parakeet as a backup. The selected engine's own model 
 cannot run (free memory or disk), Whisper Base is downloaded and takes it over. A PC that already has Parakeet keeps
 using it.
 
+## Spanish, Portuguese and German meetings on an English or French computer
+
+Measured on 2026-12-23 (one synthetic voice per language, about 180 words and 8 short answers each). Word errors,
+Cohere told English / told French / told the right language, against Whisper Base detecting it:
+
+| Speech | Long text | Short answers |
+|---|---|---|
+| Spanish | 1.1 / 1.1 / 1.1 %, Whisper 6.5 % | 0 / 0 / 0 %, Whisper 38 % |
+| Portuguese | 2.2 / 3.3 / 2.2 %, Whisper 12.6 % | 20 / 33 / 0 %, Whisper 93 % |
+| German | 0.6 / 0.6 / 0.6 %, Whisper 4.5 % | 8 / 0 / 0 %, Whisper 38 % |
+
+Cohere told the wrong language stayed in the spoken language on long text and beat Whisper Base in every group, so the
+automatic choice stays. Short Portuguese answers slip a little; setting the language removes it.
+
+## A download that failed
+
+Tried again while Métis runs after 1, 5, 15, then every 30 minutes, and at once when the network returns. Never during
+a meeting on a weak computer. The card's Try again stays.
+
 ## Where
 
 Settings, AI Models: one card group "Speech on this computer". "Speech & dictation" keeps the live controls and links to it. One card per row of `src/shared/speech-model-table.ts`, plus one summary line.

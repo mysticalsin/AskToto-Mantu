@@ -7,6 +7,7 @@ import { maybeAutoInstallBestWhisperForDevice } from '../whisper-device-provisio
 import { maybeAutoInstallCohereForDevice } from '../cohere-device-provisioner'
 import { runAsMaintenance } from '../infra/scheduler/maintenance'
 import { installBaseIfCohereCannot } from './speech-models-wiring'
+import { startSpeechDownloadRetry } from './speech-retry-wiring'
 import { runSpeechSpeedCheck } from './speech-speed-wiring'
 
 export interface PostInstallModelDeps {
@@ -60,6 +61,7 @@ export function triggerDefaultPostInstallModels(
   getAllowedProviders: () => readonly string[] | null,
   captureActive: () => boolean
 ): void {
+  startSpeechDownloadRetry(captureActive)
   triggerPostInstallModelProvisioning({
     getSettings,
     getAllowedProviders,

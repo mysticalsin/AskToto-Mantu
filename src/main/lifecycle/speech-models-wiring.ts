@@ -152,6 +152,13 @@ function speechModels(): SpeechModelLibrary {
   }))
 }
 
+export const speechModelDownloading = (): boolean => library?.busy() === true
+
+/** The network returned: the Parakeet backup does not sit out the rest of its pause. */
+export function retryParakeetBackup(): void {
+  void backup?.action('backup-retry')
+}
+
 export function registerSpeechModels(deps: {
   ipcMain: Pick<IpcMain, 'handle'>
   assertMainWindow: (event: IpcMainInvokeEvent) => void

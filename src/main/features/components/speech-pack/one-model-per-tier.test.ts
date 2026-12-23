@@ -144,6 +144,14 @@ describe('the model for this PC stands in for the backup', () => {
     expect(h.admit).not.toHaveBeenCalled()
   })
 
+  it('stays ready when a retry is asked for, as after the network returns', async () => {
+    const h = harness({ secondModel: () => true, standInReady: async () => true })
+    await h.backup.start()
+    await h.fire()
+    await h.backup.action('backup-retry')
+    expect(h.published.at(-1)?.state).toBe('ready')
+  })
+
   it('never reports ready while the person has the backup turned off', async () => {
     const h = harness({ secondModel: () => true, standInReady: async () => true })
     await h.backup.start()
