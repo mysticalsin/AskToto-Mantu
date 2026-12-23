@@ -162,6 +162,7 @@ const FIXTURE: BrainRead = {
       outcome: 'open',
       win_likelihood_band: 'mixed',
       band_evidence: 'Early stage, budget not yet confirmed',
+      win_likelihood_band_provenance: { state: 'verified' },
       velocity: { signal: 'no-hard-date-found', evidence: '' },
       meetings: [{ file: 'm3.md', date: '2026-01-20', title: 'Acme Expansion Chat' }],
       signals: [{ kind: 'neutral', statement: 'Discussing phase 2 scope', quote: '', confidence: 'INFERRED', meeting: 'm3.md' }],
@@ -178,6 +179,7 @@ const FIXTURE: BrainRead = {
       outcome: 'open',
       win_likelihood_band: 'concerning',
       band_evidence: 'Client flagged budget pressure from procurement',
+      win_likelihood_band_provenance: { state: 'verified' },
       velocity: { signal: 'soft-organizational-gate', evidence: 'renewal expected before year end' },
       meetings: [{ file: 'm4.md', date: '2026-01-25', title: 'Globex Renewal Sync' }],
       signals: [{ kind: 'objection', statement: 'Price increase is a sticking point', quote: 'the price increase is too steep for us', confidence: 'EXTRACTED', meeting: 'm4.md' }],
@@ -222,7 +224,11 @@ describe('brainToDashboard — deals: band_evidence, velocity, commitments', () 
   const renewal = dashboard.deals.find((d) => d.display_name === 'Globex Renewal')!
 
   it('carries band_evidence and velocity through untouched', () => {
-    expect(won.band_evidence).toBe('Legal signed off and budget is confirmed')
+    // The won deal's band was never reviewed: neither it nor its evidence is shown as settled.
+    expect(won.win_likelihood_band).toBeNull()
+    expect(won.win_likelihood_band_pending).toBe('good')
+    expect(won.band_evidence).toBe('')
+    expect(expansion.band_evidence).toBe('Early stage, budget not yet confirmed')
     expect(won.velocity).toEqual({ signal: 'hard-calendar-gate', evidence: 'must sign before Q1 close (March 31)' })
     expect(expansion.velocity.signal).toBe('no-hard-date-found')
   })
@@ -276,7 +282,7 @@ describe('brainToDashboard — scope summaries', () => {
     const acme = dashboard.account_summaries.find((s) => s.label === 'Acme Corp')!
     const globex = dashboard.account_summaries.find((s) => s.label === 'Globex Inc')!
     expect(acme.deal_count).toBe(2)
-    expect(acme.band_counts).toEqual({ good: 1, mixed: 1, concerning: 0 })
+    expect(acme.band_counts).toEqual({ good: 0, mixed: 1, concerning: 0 })
     expect(acme.insight_ids.length).toBeGreaterThan(0)
     expect(globex.deal_count).toBe(1)
     expect(globex.band_counts).toEqual({ good: 0, mixed: 0, concerning: 1 })
@@ -397,7 +403,7 @@ describe('brainToDashboard — entity carry-through (accounts/people)', () => {
     expect(globex.field_state).toBeUndefined()
 
     const renewal = dashboard.deals.find((d) => d.display_name === 'Globex Renewal')!
-    expect(renewal.field_state).toBeUndefined()
+    expect(renewal.field_state).toEqual({ win_likelihood_band: 'verified' })
   })
 })
 

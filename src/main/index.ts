@@ -70,7 +70,8 @@ import {
 import { verifyImportSourceFile } from './lifecycle/import-jobs-callbacks'
 import {
   confirmEncryptWithPublishedWikiConsent,
-  confirmPublishBrainPagesConsent
+  confirmPublishBrainPagesConsent,
+  removePublishedCopies
 } from './lifecycle/settings-set-effects'
 import {
   applyBootOperatorEnvOverrides,
@@ -208,9 +209,10 @@ import {
   CLI_PROVIDER_IDS,
   isDustChatForbidden,
   nextAskRoute,
+  nothingConnected,
+  CONNECT_AI_NOTICE,
   nextLastClickedCli,
   pickWorkingCliPrimary,
-  portalFundedCloudflareModel,
   workingCliOrder
 } from '@shared/ask-routing'
 import {
@@ -236,7 +238,6 @@ import {
   type OcrCopy
 } from './features/screen-ocr/host'
 import { screenCheckFromOcr } from './features/screen-ocr/screen-check-ocr'
-import { clearClairicCache } from './features/screen-ocr/clairic-ocr'
 import * as screenPerm from './capture-permissions/screen-permission-runtime'
 import { isOrphanScreenSourcesRejection } from './capture-permissions/loopback-grant'
 import { registerScreenPermissionIpc } from './ipc/screen-permission-ipc'
@@ -259,7 +260,7 @@ import {
   type SpeakerLabel
 } from './speaker-id'
 import { createLiveSpeakerSpool, type SpooledChunkMeta } from './live-speaker-spool'
-import { getActiveMeetingContext } from './features/speaker-attribution/active-meeting-state'
+import { recordingContext } from './features/speaker-attribution/active-meeting-state'
 import { releaseSpeakerEmbedding, killSpeakerEmbeddingHostForQuit } from './speaker-embedding-client'
 import {
   clampAxis,
@@ -419,12 +420,11 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
 
   const savedFile = receipt.savedFile
   const spooledRemote = typeof liveThemSpool !== 'undefined' ? liveThemSpool.takeForDiarization(receipt.key) : null
-  // Instant (< 1 ms) local multi-signal name resolution (self-intros + direct-address handoffs +
-  // calendar attendees + N-1 elimination) runs immediately on Zoom/Meet/Teams before Teams VTT arrives.
-  void applyLocalSpeakerNameResolution(savedFile)
+  // Names heard in the call (introductions, direct address, evidenced invitees) are applied before any Teams VTT.
+  void applyLocalSpeakerNameResolution(startedAt, savedFile)
     .then(() => {
       if (spooledRemote && speakerIdProcessingEnabled()) {
-        return refineLiveSavedSpeakersWithPyAnnote(savedFile, spooledRemote)
+        return refineLiveSavedSpeakersWithPyAnnote(startedAt, savedFile, spooledRemote)
       }
       return 0
     })
@@ -438,13 +438,13 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
     })
 }
 
-const speakerPostStopDeps = () => ({
+const speakerPostStopDeps = (startedAt: number) => ({
   speakerIdProcessingEnabled,
   getSettings,
   safeMeetingBasename,
   getSpeakerId,
   recallRead,
-  getActiveMeetingContext,
+  getActiveMeetingContext: () => recordingContext(startedAt),
   requireAuth,
   authStatus,
   updateMeetingTranscript,
@@ -455,14 +455,15 @@ const speakerPostStopDeps = () => ({
 })
 
 function refineLiveSavedSpeakersWithPyAnnote(
+  startedAt: number,
   file: string,
   spooled: { pcm: Float32Array; timeline: SpooledChunkMeta[] }
 ): Promise<number> {
-  return refineLiveSavedSpeakersWithPyAnnoteWithDeps(speakerPostStopDeps(), file, spooled)
+  return refineLiveSavedSpeakersWithPyAnnoteWithDeps(speakerPostStopDeps(startedAt), file, spooled)
 }
 
-function applyLocalSpeakerNameResolution(file: string): Promise<number> {
-  return applyLocalSpeakerNameResolutionWithDeps(speakerPostStopDeps(), file)
+function applyLocalSpeakerNameResolution(startedAt: number, file: string): Promise<number> {
+  return applyLocalSpeakerNameResolutionWithDeps(speakerPostStopDeps(startedAt), file)
 }
 
 function closeLiveSpeakerReceipt(startedAt: number): void {
@@ -625,7 +626,6 @@ function setSettingsWithSpeakerPolicy(patch: Parameters<typeof setSettings>[0]):
   if (settings.privateView) {
     try {
       if (app.isReady()) liveScreenIntel().clear()
-      clearClairicCache()
     } catch {
       /* non-fatal during early boot */
     }
@@ -727,7 +727,7 @@ import {
   reconcileMeetingsInBackground
 } from './brain/ingest'
 import { runConsolidationIfDue } from './brain/consolidate'
-import { publishAll, publishMeetingCard, removeWiki } from './brain/publish'
+import { publishAll, publishMeetingCard } from './brain/publish'
 import { closeIntelligenceWindow, isIntelligenceSender, syncIntelContentProtection } from './intelligence'
 import { syncCoachContentProtection } from './windows/coach-capture'
 import { buildBrainContextWithSources, prewarmBrainMatchKeys } from './brain/context'
@@ -747,7 +747,6 @@ import {
   promptCacheKey as makePromptCacheKey,
   resolveOperatorBaseUrl
 } from '@shared/operator'
-import { cloudflareConnectTarget } from './cloudflare-connect'
 import { skillLockHashForMode } from './mode-skills'
 import {
   operatorAskTransport,
@@ -1071,6 +1070,7 @@ import { SaveMeetingSchema, stripProvisionalLines } from '@shared/ipc'
 import {
   PROVIDERS,
   PROVIDER_IDS,
+  SPEECH_TOKEN_ID,
   providerBaseUrl,
   requiresUserBaseUrl,
   resolveModelTier,
@@ -1087,12 +1087,8 @@ import { adaptAcceleratorForPlatform, isSafeAccelerator } from '@shared/accelera
 import { formatResetPhrase } from '@shared/reset-time'
 import { applySpeakerNames, clusterNamePairsFromAlignment } from '@shared/transcript-align'
 import { freezeAsciiUserAgent } from './app-user-agent'
-import {
-  importEmbeddedCloudflareKey,
-  embeddedCloudflareKeyAvailable,
-  getEmbeddedCloudflareCredential,
-  restoreEmbeddedCloudflareKey
-} from './embedded-cloudflare-key'
+import { retireCloudflareAiKey } from './removed-cloudflare-key'
+import { isFromUnreadableSettings } from './settings-origin'
 
 // DevTools stay reachable only where dev-env permits them; packaged builds ignore ASKTOTO_DEVTOOLS.
 const DEVTOOLS_ENABLED = devToolsEnabled()
@@ -2318,14 +2314,10 @@ function reconcileLaunchAtLogin(): boolean {
 function publicSettings(): PublicSettings {
   const s = getSettings()
   const loginItemOpenAtLogin = publicLoginItemOpenAtLogin(s)
-  // Active provider is usable: key present AND any provider-specific setup done (Dust needs a workspace +
-  // a chosen base agent; custom needs an https base URL). Drives the add-key CTA so it only shows when the
-  // app genuinely can't answer yet — not when a key for a DIFFERENT provider exists.
+  // Is the active provider usable? Drives the add-key CTA, so another provider's key does not count.
   const activeDef = PROVIDERS[s.provider]
-  // Org allowlist (null = unrestricted) — the SAME source of truth askStart's attempt()/failover() enforce
-  // at request time. Folding it in here keeps UI readiness from drifting out of sync with what's actually
-  // allowed to answer (previously a blocked provider could show "ready" with no setup CTA, then reject
-  // every ask).
+  // Org allowlist (null = unrestricted), the one attempt() and failover() enforce. Unreadable settings count as
+  // ready, so the ask reaches main and is refused in words instead of turning into a setup prompt.
   const allowed = narrowAllowedForCapability(s, getAllowedProviders(), 'askChat', [...CLI_PROVIDER_IDS, 'local'])
   const funded = operatorFundedProviders()
   // No provider receives pixels. A screen ask is available when some provider can take the OCR text.
@@ -2336,6 +2328,7 @@ function publicSettings(): PublicSettings {
     return !requiresUserBaseUrl(p) || !!providerBaseUrl(p, s)
   }
   const providerReady =
+    isFromUnreadableSettings(s) ||
     ((!allowed || allowed.includes(s.provider)) &&
       (activeDef.kind === 'cli'
         ? !!s.cliConnected[s.provider]
@@ -2344,12 +2337,7 @@ function publicSettings(): PublicSettings {
             ? !!s.dustWorkspaceId.trim() && !!s.providerModels.dust
             : s.provider === 'custom'
               ? /^https:\/\//i.test(s.customBaseUrl) && !!s.providerModels.custom
-              : // Cloudflare ships a default model but NO endpoint (the operator's own Worker), so the
-                // https URL is the whole extra setup step. Unlike Custom it needs no model check —
-                // resolveModelTier always yields the registry default.
-                s.provider === 'cloudflare'
-                ? /^https:\/\//i.test(s.cloudflareBaseUrl)
-                : true))) ||
+              : true))) ||
     nextAskRoute({
       cliConnected: s.cliConnected,
       lastClickedCli: s.lastClickedCli,
@@ -2387,9 +2375,6 @@ function publicSettings(): PublicSettings {
     contentProtection: contentProtectionOn(),
     // Same rule for the stronger switch: the Privacy toggle must show what capture actually obeys.
     privateView: privateViewOn(),
-    // MQA-261: does a shipped key exist to fall back on? The renderer pairs this with
-    // hasKeys.cloudflare to decide whether to offer a restore — available AND not currently stored.
-    embeddedCloudflareKeyAvailable: embeddedCloudflareKeyAvailable(),
     providerReady,
     // Screen ask is OCR text sent to a reachable provider. No provider is vision-capable. A missing
     // endpoint still hides the control, so the app does not capture a screen it cannot send.
@@ -5130,11 +5115,8 @@ function registerShortcuts(): void {
 
 let notifTimer: ReturnType<typeof setInterval> | null = null
 
-// Long-lived background intervals (Dust token refresh, brain reconcile, retention
-// sweep) each do network/DNS or disk work on a timer. If one fires exactly as the process is torn down
-// — an OS quit, or an abrupt kill of a dev/driven instance — a resolve-in-flight can trip a SIGTRAP on
-// a blocking-pool thread (the shutdown-race crash class). Tracked here so will-quit cancels them ALL
-// before the rest of teardown, closing that race for good.
+// Long-lived background intervals do network or disk work. One firing during teardown can trip a SIGTRAP on a
+// blocking-pool thread, so will-quit cancels all of them first.
 const backgroundTimers: Array<ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>> = []
 const trackTimer = <T extends ReturnType<typeof setInterval> | ReturnType<typeof setTimeout>>(t: T): T => {
   backgroundTimers.push(t)
@@ -5150,7 +5132,7 @@ function startMeetingNotifier(): void {
     autoStartEnabled: meetingAutoStart.enabled,
     onEventStart: meetingAutoStart.onEventStart,
     onMeetingRecordPrompt: (ev) =>
-      void sendMeetingRecordPrompt(ev, {
+      sendMeetingRecordPrompt(ev, {
         isRecording: isMeetingListening,
         getWindow: () => win,
         onboardingDone: () => getSettings().onboardingDone === true,
@@ -5189,7 +5171,8 @@ function startMeetingNotifier(): void {
     },
     notify: (title, body) => {
       try {
-        showQuietNotification({ title, body, onClick: () => reveal('notification-click', { focus: false }) })
+        const onClick = (): void => reveal('notification-click', { focus: false })
+        showQuietNotification({ title, body, heldForMs: 600_000, onClick })
       } catch {
         /* OS notifications blocked */
       }
@@ -5890,9 +5873,8 @@ function registerIpc(): void {
     if (!wasEncrypted && next.encryptTranscripts && purgeGraphArtifacts()) {
       auditLog('graph.purged', { reason: 'encryption-enabled' })
     }
-    // publishBrainPages turned off → the wiki mirror is derived-never-canonical, so delete it outright.
     if (cur.publishBrainPages && !next.publishBrainPages) {
-      const r = removeWiki(next)
+      const r = await removePublishedCopies(next, win)
       auditLog('brain.publish.disabled', { ok: r.ok })
     } else if ('publishBrainPages' in p && next.publishBrainPages && !cur.publishBrainPages) {
       void publishAll(next).catch((error) =>
@@ -5996,13 +5978,6 @@ function registerIpc(): void {
     const serverUrl = urlLocked ? getSettings().licenseServerUrl || parsed.data.serverUrl : parsed.data.serverUrl
     return activateLicenseForRenderer(serverUrl, parsed.data.licenseKey)
   })
-  ipcMain.handle(IPC.cloudflareConnect, (e) => {
-    assertMainWindow(e)
-    const target = cloudflareConnectTarget(getSettings())
-    if (!target.ok) return target
-    void shell.openExternal(target.href).catch(() => undefined)
-    return target
-  })
   // Read-only, local settings only — never touches the network. Mirrors metricsRead's pattern of
   // returning a safe empty/default shape (rather than throwing) when signed out.
   ipcMain.handle(IPC.licenseStatus, (e) => {
@@ -6062,29 +6037,14 @@ function registerIpc(): void {
     // MQA-003/MQA-004: the recorded "this key is broken" verdict was about the OLD credential. Clearing
     // it here is what makes pasting a working key feel like it fixed the problem immediately, instead of
     // the provider staying demoted and flagged until the cooldown happened to expire.
-    resetProviderHealth(parsed.provider)
-    resetHeadroom(parsed.provider) // the old key's remaining-budget snapshot is meaningless for a new key
+    if (parsed.provider !== SPEECH_TOKEN_ID) {
+      resetProviderHealth(parsed.provider)
+      resetHeadroom(parsed.provider) // the old key's remaining-budget snapshot is meaningless for a new key
+    }
     // setApiKey() silently treats an empty/whitespace key as "clear the saved key" (store.ts) — audit the
     // actual effect, not just the channel name, so a credential removal is never mislabeled as a set.
     auditLog(parsed.key.trim() ? 'key.set' : 'key.removed', { provider: parsed.provider })
     return { hasKeys: hasKeysMap() }
-  })
-
-  // MQA-261: put the shipped Cloudflare key back. Main-window-gated like every other credential write —
-  // the Intelligence window's reader preload must never reach a key mutation.
-  //
-  // resetProviderHealth is not incidental: the reason a user reaches for this is usually that asks started
-  // failing, and a recorded auth verdict against 'cloudflare' would otherwise keep the restored key
-  // demoted until it happened to succeed. Same pairing setApiKey and clearApiKey already use.
-  ipcMain.handle(IPC.restoreEmbeddedCloudflareKey, (e) => {
-    assertMainWindow(e)
-    if (!requireAuth()) return { ok: false, error: 'Unlock Metis first.', hasKeys: hasKeysMap() }
-    const result = restoreEmbeddedCloudflareKey()
-    if (result.ok) {
-      resetProviderHealth('cloudflare')
-      resetHeadroom('cloudflare')
-    }
-    return { ...result, hasKeys: hasKeysMap() }
   })
 
   ipcMain.handle(IPC.clearApiKey, async (e, payload: unknown) => {
@@ -6670,7 +6630,6 @@ function registerIpc(): void {
           captureId,
           managedProfile: legacyDirectTokenGated(settings),
           cloudflareToken: readLegacyCloudflareToken(legacyDirectTokenGated(settings), () => getApiKey('cloudflare')),
-          cloudflareBaseUrl: settings.cloudflareBaseUrl,
           cloudflareAccountId: settings.cloudflareAccountId,
           gatewayId: resolveCloudSttGatewayId(settings.cfAiGatewayId),
           egressAllowlist: getEgressAllowlist()
@@ -7058,7 +7017,7 @@ function registerIpc(): void {
       if (req.mode === 'vision' && req.image) {
         screenGrounded = (await ocrCapture.textOnlyAsk(req, s.redactSensitive)) || screenGrounded
       }
-      // Post-OCR privacy gate + Live Screen Intelligence + Clairic + Step-2 visual escalation.
+      // Post-OCR privacy gate + Live Screen Intelligence + Step-2 visual escalation.
       const postOcr = await applyPostOcrScreenEnrichment({
         req,
         settings: s,
@@ -7070,8 +7029,6 @@ function registerIpc(): void {
         privateViewOn,
         liveScreenIntel,
         ocrCapture,
-        getEmbeddedCloudflareCredential,
-        getApiKey,
         logInfo: (message, meta) => mainLog.info(message, meta)
       })
       if (postOcr.blocked) return askTurns.fail(req.id, NO_SCREEN_TEXT_MESSAGE)
@@ -7191,8 +7148,8 @@ function registerIpc(): void {
             (PROVIDERS[p].kind === 'cli'
               ? !!s.cliConnected[p]
               : getApiKey(p).length > 0 || operatorFundedProviders().includes(p)) &&
-            // A provider whose endpoint the USER supplies (Custom, Cloudflare's operator Worker) is only a
-            // candidate once it actually has one. Cloudflare ships a default model, so without this check a
+            // A provider whose endpoint the USER supplies (Custom) is only a
+            // candidate once it actually has one. Without this check a
             // key alone would make it eligible and the walk would hand the request to streamOpenAI with no
             // baseURL — where the SDK's own default is api.openai.com. Failing the candidate here keeps the
             // walk moving to a provider that CAN answer instead of burning the attempt on a guard error.
@@ -7319,9 +7276,6 @@ function registerIpc(): void {
             : req.agentOverride && provider === 'dust'
               ? req.agentOverride
               : resolveModelTier(provider, s.providerModels, s.providerModelsThinking, tier, s.providerModelsDeep)
-        if (viaOperator && provider === 'cloudflare') {
-          model = portalFundedCloudflareModel(tier)
-        }
         // Guardrail (per Tony): base is the fastest model, think and deep one tier up, never Opus here. The fleet
         // policy picks the model but the tier class holds (holdTierClass); Operator-funded asks keep the policy pick.
         model = applyInteractiveGuardrail(provider, tier, model)
@@ -7336,7 +7290,7 @@ function registerIpc(): void {
           model = (s.providerModels['dust'] || '').trim() || model
         }
         // Where this attempt will actually send the request: the user's endpoint for the providers that
-        // require one (Custom, Cloudflare's operator Worker), the user's Dust region, else the registry's
+        // require one (Custom), the user's Dust region, else the registry's
         // built-in. Resolved BEFORE the eligibility chain because a missing user endpoint is an eligibility
         // failure, not a stream failure.
         const baseURL = providerBaseUrl(provider, s)
@@ -7354,7 +7308,9 @@ function registerIpc(): void {
               : viaOperator && !operatorTransport
                 ? 'Operator is not reachable. Check Operator URL in Settings.'
                 : def.kind !== 'cli' && !key && !viaOperator
-                  ? `No API key for ${def.label}. Open Settings (gear) and add it.`
+                  ? nothingConnected({ hasKeys: hasKeysMap(), cliConnected: s.cliConnected })
+                    ? CONNECT_AI_NOTICE
+                    : `No API key for ${def.label}. Open Settings (gear) and add it.`
                   : def.kind !== 'cli' && !model
                     ? provider === 'dust'
                       ? `No ${tier === 'think' ? 'thinking' : 'base'} Dust agent set. Open Settings → Connect Dust and pick your agents.`
@@ -8482,15 +8438,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           void verifyCliSessions()
         }
       })
-      // Seed an optional installer-embedded Cloudflare proxy key, once per profile, so a fresh install of
-      // the default provider can answer with zero paste-a-key setup when the operator chose to embed one.
-      // See embedded-cloudflare-key.ts — a no-op when no bundle was packaged.
-      // M2-0518: the first-launch seed decrypts the bundle and writes the keystore, so it starts behind the first show;
-      // the renderer then re-reads settings, so a seeded provider shows as ready without a relaunch.
-      bootWork.run('importEmbeddedCloudflareKey', () => {
-        importEmbeddedCloudflareKey()
-        notifySettingsChanged()
-      })
+      bootWork.run('retireCloudflareAiKey', () => void retireCloudflareAiKey().then(notifySettingsChanged))
       applyBootOperatorEnvOverrides(app.getPath('userData'), getSettings, setSettings)
       // Local AI boot is readiness-only. We may warm an already-downloaded selected model after policy and
       // memory checks, but startup never provisions a model on the user's behalf.

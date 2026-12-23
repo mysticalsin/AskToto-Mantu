@@ -22,12 +22,12 @@ import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AgendaMemoryAttendee, AgendaMemoryRecord, AgendaPersonSummary, MeetingExtraction } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
-import { redactSecrets } from '@shared/redact'
 import type { CalendarEventWithAttendees } from '../calendar'
 import { orgOfAddress } from '../calendar'
 import { mainLog } from '../logger'
 import { assertMemoryOpen } from '../memory-partition/memory-access'
 import { readSavedFile, writeSaved } from '../transcripts'
+import { cleanField, dropRetractedText, summarizeExtraction } from './agenda-covered'
 import { brainDir } from './brain-root'
 
 export const AGENDA_MEMORY_FILE = 'agenda-memory.json'
@@ -36,8 +36,6 @@ export const AGENDA_MEMORY_SCHEMA_VERSION = 1
 export const MAX_AGENDA_RECORDS = 500
 export const MAX_AGENDA_AGE_DAYS = 180
 const MAX_ATTENDEES_PER_RECORD = 30
-const MAX_TOPICS_PER_RECORD = 6
-const MAX_SUMMARY_CHARS = 180
 const MAX_SUBJECT_CHARS = 140
 const MAX_LOCATION_CHARS = 80
 const SYNC_MIN_INTERVAL_MS = 30 * 60_000
@@ -167,11 +165,6 @@ function tokenize(raw: string): string[] {
     if (tok.length >= 3 && !STOPWORDS.has(tok)) out.push(tok)
   }
   return out
-}
-
-function cleanField(raw: string | undefined | null, maxLen: number): string {
-  if (!raw) return ''
-  return redactSecrets(String(raw)).replace(/\s+/g, ' ').trim().slice(0, maxLen)
 }
 
 function sanitizeEmail(raw: string | undefined | null): string | undefined {
@@ -557,26 +550,6 @@ export async function recordAgendaEvents(
   })
 }
 
-function summarizeExtraction(x: MeetingExtraction): { topics: string[]; summary: string } {
-  const topics = (x.topics ?? [])
-    .map((t) => cleanField(t, 48))
-    .filter(Boolean)
-    .slice(0, MAX_TOPICS_PER_RECORD)
-  const parts: string[] = []
-  for (const sig of (x.signals ?? []).slice(0, 2)) {
-    const stmt = cleanField(sig.statement, 80)
-    if (stmt) parts.push(stmt)
-  }
-  for (const c of (x.commitments ?? []).slice(0, 1)) {
-    const text = cleanField(c.text, 70)
-    if (text) parts.push(`${cleanField(c.by, 24) || 'Action'}: ${text}`)
-  }
-  const rawSummary = parts.length > 0 ? parts.join('; ') : topics.join(', ')
-  // Keep single-sentence punctuation so Live Coach `inlineCite` never splits mid-summary.
-  const summary = cleanField(rawSummary.replace(/[.!?]+\s+/g, '; ').replace(/[.!?]+$/, ''), MAX_SUMMARY_CHARS)
-  return { topics, summary }
-}
-
 function scoreExtractionMatch(rec: AgendaMemoryRecord, x: MeetingExtraction): number {
   const xDateMs = x.date ? Date.parse(`${x.date}T12:00:00Z`) : Number.NaN
   if (Number.isFinite(xDateMs) && Math.abs(rec.startMs - xDateMs) > 2 * DAY_MS) return 0
@@ -636,7 +609,7 @@ export async function enrichAgendaWithMeetingExtraction(
 ): Promise<{ linked: boolean }> {
   if (!x || x.retention_skipped || x.call_type?.category === 'recruiting') return { linked: false }
   const { topics, summary } = summarizeExtraction(x)
-  if (!x.source_file && topics.length === 0 && !summary) return { linked: false }
+  if (!x.source_file) return { linked: false }
   return withAgendaWriteLock(async () => {
     const read = readRawStoreStrict(s)
     if (!read.ok || read.store.records.length === 0) return { linked: false }
@@ -654,9 +627,10 @@ export async function enrichAgendaWithMeetingExtraction(
     const target = store.records[bestIdx]
     const updated: AgendaMemoryRecord = {
       ...target,
-      ...(x.source_file ? { linkedMeetingFile: x.source_file } : {}),
-      ...(topics.length > 0 ? { coveredTopics: topics } : {}),
-      ...(summary ? { coveredSummary: summary } : {})
+      // Replaced as one: text left from an earlier meeting must never sit under this meeting's link.
+      linkedMeetingFile: x.source_file,
+      coveredTopics: topics.length > 0 ? topics : undefined,
+      coveredSummary: summary || undefined
     }
     const nextRecords = [...store.records]
     nextRecords[bestIdx] = updated
@@ -1006,6 +980,17 @@ export async function forgetPersonFromAgendaMemory(
       records: nextRecords
     })
     return { scrubbedRecords, removedAttendees }
+  })
+}
+
+/** Retraction hook (retract-copies.ts). Throws when the store cannot be read, so the copy is reported. */
+export async function retractFromAgendaMemory(s: Settings, file: string): Promise<number> {
+  return withAgendaWriteLock(async () => {
+    const read = readRawStoreStrict(s)
+    if (!read.ok) throw new Error('Agenda memory is unreadable.')
+    const { records, dropped } = dropRetractedText(s, read.store.records, file)
+    if (dropped > 0) await writeRawStore(s, { ...read.store, updated_at: Date.now(), records })
+    return dropped
   })
 }
 

@@ -188,11 +188,14 @@ export function resolveLiveSpokenAttendeeBindings(
       if (!resolvedName) {
         const firstToken = tokens[0]
         const collisions = attendees.filter((a) => nameAgreement(a, [firstToken]) !== 'none')
-        if (collisions.length === 0) resolvedName = intro
+        // A full name whose namesake is invited is still the name that was said.
+        if (tokens.length > 1 || collisions.length === 0) resolvedName = intro
       }
     } else {
       resolvedName = intro
     }
+    // A similar spelling on the invite is not the name that was said.
+    if (resolvedName && !isSamePersonTokenMatch(resolvedName, intro)) resolvedName = intro
     if (!resolvedName) continue
     const nameKey = normalizeMultilingualToken(resolvedName)
     if (assignedAttendees.has(nameKey)) continue
@@ -272,7 +275,16 @@ export function resolveLiveSpokenAttendeeBindings(
       (c) => !boundClusters.has(c.toLowerCase()) && !locked.has(c.toLowerCase())
     )
     const remainingAttendees = attendees.filter((a) => !assignedAttendees.has(normalizeMultilingualToken(a)))
-    if (remainingClusters.length === 1 && remainingAttendees.length === 1) {
+    // Being invited is not being there: the remaining name must have been said to someone else.
+    const saidAloud = (name: string, cluster: string): boolean =>
+      committed.some(
+        (line) => line.name?.trim() !== cluster && extractRosterMentions(line.text, [name], operatorName).length > 0
+      )
+    if (
+      remainingClusters.length === 1 &&
+      remainingAttendees.length === 1 &&
+      saidAloud(remainingAttendees[0]!, remainingClusters[0]!)
+    ) {
       bindings.set(remainingClusters[0], remainingAttendees[0])
     }
   }

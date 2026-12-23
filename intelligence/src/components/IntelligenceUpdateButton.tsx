@@ -109,7 +109,7 @@ export function IntelligenceUpdateButton({
             onClick={onForceOrganize}
             disabled={okfBusy || view.busy}
             aria-busy={okfBusy || undefined}
-            title="Force-run the daily Rust OKF self-cleaning Second Brain organizer now"
+            title="Clean and organize the Second Brain folder now"
             className="rounded-md border border-white/15 bg-white/10 px-2.5 py-1.5 text-xs font-medium text-white/90 hover:bg-white/15 disabled:opacity-50"
           >
             {okfBusy ? 'Organizing…' : 'Clean & Organize Now'}

@@ -359,7 +359,13 @@ export const DealView = memo(function DealView({ data }: Props) {
                 )}
                 <Row
                   label="Win likelihood"
-                  value={deal.win_likelihood_band ? bandLabel[deal.win_likelihood_band] : 'Ungraded (no cited evidence)'}
+                  value={
+                    deal.win_likelihood_band
+                      ? bandLabel[deal.win_likelihood_band]
+                      : deal.win_likelihood_band_pending
+                        ? `${bandLabel[deal.win_likelihood_band_pending]} (unconfirmed)`
+                        : 'Ungraded (no cited evidence)'
+                  }
                   dot={deal.win_likelihood_band ? bandColor[deal.win_likelihood_band] : 'rgba(255,255,255,0.28)'}
                   extra={
                     deal.field_state?.win_likelihood_band === 'extracted' && (
@@ -560,7 +566,13 @@ export const DealView = memo(function DealView({ data }: Props) {
                           </span>
                         )}
                       </div>
-                      <div className="break-words italic [overflow-wrap:anywhere]">&ldquo;{claim.source.quote_or_paraphrase}&rdquo;</div>
+                      {claim.source.quoted === false ? (
+                        <div className="break-words [overflow-wrap:anywhere]">{claim.source.quote_or_paraphrase}</div>
+                      ) : (
+                        <div className="break-words italic [overflow-wrap:anywhere]">
+                          &ldquo;{claim.source.quote_or_paraphrase}&rdquo;
+                        </div>
+                      )}
                     </div>
                   </motion.div>
                 )

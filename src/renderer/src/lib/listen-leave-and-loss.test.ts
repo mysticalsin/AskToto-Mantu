@@ -1,0 +1,166 @@
+/** Leaving while speech is still waiting, and saying truthfully what was not kept. */
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  admittedOverflow,
+  MAX_PARKED_SPEECH_SAMPLES,
+  missingSpeechSamples,
+  noteBacklog,
+  offerParkedWindow,
+  syncAdmittedEpoch
+} from './listen-admitted-queue'
+import { offerWindow } from './listen-queue-policy'
+import * as quit from './quit-flush'
+import * as drain from './listen-stop-drain'
+import { createListenStopController } from './listen-stop-controller'
+
+type Window = { speaker: string; audio: Float32Array; partial?: boolean }
+
+/** Stop pressed while the offline Whisper model is still loading, with 61 s of speech waiting. */
+function session(install: () => Promise<{ ok: boolean; error?: string; state?: { ready: boolean } }>) {
+  const phase = { current: { phase: 'capturing', admitted: true, error: null as string | null } }
+  let ready = false
+  const committed: number[] = []
+  const notes: (string | null)[] = []
+  const queue = { current: [] as Window[] }
+  const marked: string[] = []
+  syncAdmittedEpoch(queue, 1)
+  for (let i = 0; i < 11; i += 1) queue.current.push({ speaker: 'you', audio: new Float32Array(16_000 * 6).fill(0.25) })
+  vi.stubGlobal('window', {
+    toto: {
+      whisperSherpaFeed: async () => '',
+      whisperTierState: async () => ({ ready: false, available: true, progress: 0.9, status: 'downloading' }),
+      whisperTierInstall: install
+    }
+  })
+  const host: Record<string, unknown> = {
+    sessionRef: phase,
+    engineRef: { current: 'whisper' },
+    asrLanguageRef: { current: 'auto' },
+    queue,
+    busy: { current: false },
+    workerRef: { current: null },
+    workerIdleTimer: { current: null },
+    channels: { current: {} },
+    drainTimerRef: { current: null },
+    stopDrainRef: { current: null },
+    nextStopRequestRef: { current: 1 },
+    sessionEpochRef: { current: 1 },
+    sessionStartedAtRef: { current: 1 },
+    cloudCaptureIdRef: { current: null },
+    cloudSttUnsubRef: { current: null },
+    cloudSttPushesRef: { current: new Map() },
+    cloudSttFinalizingRef: { current: false },
+    activeBrokerSpeechRef: { current: null },
+    brokerRetainedStreamsRef: { current: {} },
+    brokerStopCallbacksRef: { current: [] },
+    captureStateRef: { current: { clear: () => {} } },
+    activeMicTrackRef: { current: null },
+    micAcquisitionAbortRef: { current: null },
+    captureHealthRef: { current: null },
+    loadFailedRef: { current: false },
+    themDegradedRef: { current: null },
+    themRunRef: { current: '' },
+    parakeetFailures: { current: 0 },
+    pendingWhisperEmbedRef: { current: null },
+    pendingWhisperStartedAtRef: { current: undefined },
+    commitSession: (action: { type: string; error?: string | null }) => {
+      if (action.type === 'STOP_BEGIN') phase.current.phase = 'stopping'
+      if (action.type === 'STOP_DRAINED')
+        phase.current = { ...phase.current, phase: 'drained', error: action.error ?? null }
+      return phase.current
+    },
+    setState: (value: unknown) => {
+      const next = typeof value === 'function' ? value({ error: phase.current.error }) : value
+      phase.current.error = (next as { error: string | null }).error
+      notes.push(phase.current.error)
+    },
+    appendNote: (text: string) => void marked.push(text),
+    readyNow: () => ready,
+    setReadyNow: (value: boolean) => void (ready = value),
+    liveNow: () => phase.current.phase === 'capturing',
+    pausedNow: () => false,
+    stoppingNow: () => phase.current.phase === 'stopping',
+    crashedNow: () => false,
+    pump: () => {
+      while (ready && queue.current.length) committed.push(queue.current.shift()!.audio.length)
+    }
+  }
+  for (const name of [
+    'notifyMeetingPhase',
+    'clearStartToken',
+    'clearNoSpeechWarning',
+    'clearProvisional',
+    'closeChannel',
+    'disarmNetworkRetry',
+    'releaseMeetingAdmission'
+  ])
+    host[name] = () => Promise.resolve(true)
+  const controller = createListenStopController(() => host)
+  const stop = () => new Promise<void>((resolve) => controller.stop(() => resolve()))
+  return { stop, committed, notes, phase, marked, controller: controller as unknown as { endStopWait?: () => boolean } }
+}
+
+afterEach(() => vi.unstubAllGlobals())
+
+const MISSING = 'About 66 seconds of speech could not be transcribed.'
+const speech = (seconds: number): Float32Array => new Float32Array(16_000 * seconds).fill(0.25)
+type Note = { error: string | null }
+const holder = (error: string | null = null) => {
+  const state: Note = { error }
+  return { state, set: (next: (s: Note) => Note) => void Object.assign(state, next(state)) }
+}
+
+describe('a second Start during a model-load wait', () => {
+  it('ends the wait, reports the missing seconds, marks the meeting and carries the notice forward', async () => {
+    const s = session(() => new Promise(() => {}))
+    const stopped = s.stop()
+    await new Promise((r) => setTimeout(r, 100))
+    expect(s.controller.endStopWait?.()).toBe(true)
+    await Promise.race([stopped, new Promise((_, no) => setTimeout(() => no(new Error('still waiting')), 2_000))])
+    expect(s.phase.current.error).toContain(MISSING)
+    expect(s.marked).toEqual([MISSING])
+    const carried = (drain as unknown as { takeCarriedNotice?: () => string | null }).takeCarriedNotice?.()
+    expect(carried).toBe(`Last meeting: ${MISSING}`)
+  })
+})
+
+describe('the 30 minute bound', () => {
+  it('says new speech is no longer kept, also while the model is loading', () => {
+    const queue = { current: [] as Window[] }
+    const slot = syncAdmittedEpoch(queue, 1)
+    const half = speech(MAX_PARKED_SPEECH_SAMPLES / 16_000 / 2)
+    const overflow = admittedOverflow<Window>(queue)
+    queue.current.push({ speaker: 'them', audio: half })
+    for (let i = 0; i < 3; i += 1)
+      offerParkedWindow(queue.current, overflow, { speaker: 'them', audio: half }, false, 1, offerWindow, slot)
+    const note = holder()
+    noteBacklog(queue, false, note.set)
+    expect(note.state.error).toContain('no longer being kept')
+  })
+
+  it('measures each window once, never rescanning waiting audio', () => {
+    const audio = speech(2)
+    const live = [{ speaker: 'you', audio }]
+    expect(missingSpeechSamples({}, live, false)).toBe(audio.length)
+    audio.fill(0)
+    expect(missingSpeechSamples({}, live, false)).toBe(audio.length)
+  })
+})
+
+describe('leaving with speech still waiting', () => {
+  it('asks first and says how much would be lost', async () => {
+    vi.stubGlobal('window', {})
+    const queue = { current: [{ speaker: 'you', audio: speech(12) }] }
+    syncAdmittedEpoch(queue, 1)
+    noteBacklog(queue, true, holder().set)
+    const asked: string[] = []
+    const guard = { request: async (input: { message: string }) => (asked.push(input.message), 'cancel') }
+    const okToLeave = (quit as unknown as { okToLeave?: (g: unknown) => Promise<boolean> }).okToLeave
+    expect(await okToLeave?.(guard)).toBe(false)
+    expect(asked.join(' ')).toContain('About 12 seconds')
+  })
+
+  it('tells the person to keep the app open', () => {
+    expect(drain.FINISHING_MSG).toContain('Keep Métis open until this is done')
+  })
+})

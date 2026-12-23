@@ -37,8 +37,6 @@ is the contract the `egressAllowlist` policy enforces. Update it in the same cha
 | Mistral | `api.mistral.ai` | Provider = Mistral | `allowedProviders` |
 | xAI | `api.x.ai` | Provider = xAI | `allowedProviders` |
 | Custom OpenAI-compatible endpoint | `customBaseUrl` (IT or user) | Provider = Custom | Lock `customBaseUrl` |
-| Cloudflare AI proxy | `cloudflareBaseUrl` (https; empty sends nothing) | Provider = Cloudflare | `allowedProviders` |
-| Cloudflare key restore | `api.cloudflare.com` | Restoring the shipped key | Only on that button |
 | Operator fleet dashboard | `operatorUrl` (https from Settings, `METIS_OPERATOR_URL`, or managed config; empty sends nothing) | Enrolment (`/v1/enroll`) until enrolled, then heartbeat 60 s and usage metadata after each Ask. Reporting is metadata only, never meeting content (the speech relay below is a separate path and does carry audio) | Machine-wide admin policy `operatorReporting: false` (the per-user managed-config is ignored for this key) |
 | Operator speech relay (meeting audio) | `operatorUrl` (same host as the row above), WebSocket `wss://<operatorUrl>/v1/speech/sessions/{id}/tracks/{track}` | A cloud-speech meeting whose transport is `broker-v1`: the default (`cloudflare-nova3`) on a fresh lean install, after the cloud speech consent. One stream per track (microphone, system) for the length of the meeting | Choose an on-device speech engine in Settings › Audio. On the Operator side, speech is served only while its speech route is configured and ready |
 | Nova-3 direct token | `gateway.ai.cloudflare.com` | Direct, not via Operator. Meeting audio | On-device engine |

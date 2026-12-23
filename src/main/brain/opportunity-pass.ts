@@ -61,12 +61,17 @@ function uniqueBy<T>(items: T[], key: (t: T) => string): T[] {
   })
 }
 
-/** Combine the per-window payloads: lists concatenated and de-duplicated by quote, single facts first-wins. */
+/** Combine the per-window payloads: lists concatenated and de-duplicated by quote. Budget and timeline take the
+ *  value said later (it corrects the earlier one); other single facts first-wins. */
 export function mergePayloads(payloads: readonly OpportunityPayload[]): OpportunityPayload {
   const q = (t: { quote: string }): string => norm(t.quote)
   const dps = payloads.map((p) => p.decision_process).filter((d): d is NonNullable<typeof d> => !!d)
-  const first = <K extends 'timeline' | 'budget' | 'pain' | 'metrics'>(k: K) =>
-    dps.map((d) => d[k]).find((v) => v) ?? null
+  const first = <K extends 'pain' | 'metrics'>(k: K) => dps.map((d) => d[k]).find((v) => v) ?? null
+  const latest = <K extends 'timeline' | 'budget'>(k: K) =>
+    dps
+      .map((d) => d[k])
+      .filter((v) => v)
+      .at(-1) ?? null
   return {
     objections: uniqueBy(
       payloads.flatMap((p) => p.objections),
@@ -90,8 +95,8 @@ export function mergePayloads(payloads: readonly OpportunityPayload[]): Opportun
             dps.flatMap((d) => d.criteria),
             q
           ),
-          timeline: first('timeline'),
-          budget: first('budget'),
+          timeline: latest('timeline'),
+          budget: latest('budget'),
           pain: first('pain'),
           metrics: first('metrics')
         }
