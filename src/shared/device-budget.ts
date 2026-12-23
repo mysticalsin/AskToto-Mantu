@@ -58,7 +58,8 @@ export function adaptiveDeviceBudget(cpuCount: number, ramGB: number): AdaptiveD
       asrThreads: 1,
       ocrCpuPausePercent: 35,
       ocrIdleIntervalMs: 20_000,
-      ocrInteractiveEdge: 1280
+      // Not lower: 11 and 12 px text on a 1920 px screen is lost at any smaller edge.
+      ocrInteractiveEdge: 1920
     }
   }
   if (cores <= 4 || ram <= 8) {

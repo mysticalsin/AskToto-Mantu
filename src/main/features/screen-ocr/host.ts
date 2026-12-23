@@ -1,4 +1,6 @@
 import { app, type NativeImage } from 'electron'
+import { cpus, totalmem } from 'node:os'
+import { adaptiveDeviceBudget, marketedRamGB } from '../../../shared/device-budget'
 import type { DiagnosticsIdentity } from '../../infra/observability/diagnostics-summary'
 import { ocrFrames } from '../../infra/process/ocr-frame-parent'
 import { describeOcrEngine, ocrEngineLabel } from '../../../shared/ocr-engine'
@@ -368,10 +370,10 @@ export const screenOcr = createScreenOcr({
 })
 
 /**
- * OCR captures at up to 1920 px long edge so 10-11pt text on Retina/4K monitors (IDEs, spreadsheets,
- * Slack, slides, portrait contracts) stays crisp for neural OCR while keeping reads under ~85 ms warm.
+ * The long edge an OCR capture is taken at, from this machine's budget. A smaller screen is captured as it is;
+ * scaling a larger one down costs small text first.
  */
-export const OCR_MAX_EDGE = 1920
+export const OCR_MAX_EDGE = adaptiveDeviceBudget(cpus().length, marketedRamGB(totalmem())).ocrInteractiveEdge
 
 /** The optional OCR copy a captured frame carries inside main, plus the luma print used to match the ring. */
 export type OcrCopy = { ocrImage?: string; print?: FramePrint | null }
