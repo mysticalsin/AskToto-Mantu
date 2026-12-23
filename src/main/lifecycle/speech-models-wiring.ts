@@ -12,6 +12,7 @@ import { userDataSpeechPackRoot } from '../asr-lean-pack'
 import { getCohereDeviceState, removeCohereModel } from '../cohere-device-provisioner'
 import { PARAKEET_TDT_V3_INT8, PARAKEET_ULTRA_INT8, resolveInstalledSpeechPack } from '../features/components'
 import type { AutoBackup } from '../features/components/speech-pack/auto-backup'
+import { createSystemProxyFetch } from '../features/components/speech-pack/system-proxy-fetch'
 import { availableMemoryGB } from '../llm/available-memory'
 import { mainLog } from '../logger'
 import { hostAllowed } from '../net/egress-policy'
@@ -133,7 +134,8 @@ function speechModels(): SpeechModelLibrary {
     speed: readSpeechSpeed,
     tier: tierOf,
     automatic: automaticDownload,
-    fetchImpl: (url, init) => net.fetch(url as string, init),
+    // Not net.fetch: it throws on the redirect with which the model host answers every file.
+    fetchImpl: createSystemProxyFetch({ request: (options) => net.request(options) }),
     releaseHost: parakeetRelease,
     stopAutomatic: async (engine) => (engine === 'cohere' ? removeCohereModel() : removeWhisperDeviceModels()),
     parakeet: {
