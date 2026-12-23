@@ -859,7 +859,9 @@ describe('Teams meeting lookup diagnostics', () => {
     const { d, calls } = deps([event('2026-11-24T10:00:00Z', '2026-11-24T10:30:00Z', CLASSIC_JOIN)])
     await tellTeamsMeetingChat(true, d)
     const url = decodeURIComponent(calls.find((c) => c.url.includes('/calendarView'))?.url ?? '')
-    expect(url).toContain('$select=subject,start,end,location,isAllDay,onlineMeeting,attendees,sensitivity,isCancelled')
+    expect(url).toContain(
+      '$select=subject,start,end,location,isAllDay,onlineMeeting,attendees,sensitivity,isCancelled,responseStatus'
+    )
     expect(url).toContain('$orderby=start/dateTime')
   })
 

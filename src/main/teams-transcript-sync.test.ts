@@ -588,3 +588,16 @@ describe('pullTeamsTranscripts: nothing lost, nothing misplaced', () => {
     expect((await pullTeamsTranscripts({}, deps)).error).toContain('closing')
   })
 })
+
+describe('two pulls at once', () => {
+  it('imports each transcript once when the button is pressed again before the first pull ended', async () => {
+    const { deps, saved } = makeDeps()
+    const [first, second] = await Promise.all([
+      pullTeamsTranscripts({ days: 30 }, deps),
+      pullTeamsTranscripts({ days: 30 }, deps)
+    ])
+    expect(saved).toHaveLength(1)
+    expect(first.imported).toBe(1)
+    expect(second).toEqual(first)
+  })
+})

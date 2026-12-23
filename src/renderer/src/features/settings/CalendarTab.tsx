@@ -231,7 +231,7 @@ export function CalendarTab({
         {!!settings.teamsPresenceUrl?.trim() && !!settings.teamsPresenceScope?.trim() && (
           <ToggleRow
             label="Join the call as Métis"
-            desc="Always on (legal minimum). Métis joins Teams, Zoom, Google Meet, and other meetings as a visible participant and asks for recording consent."
+            desc="Always on (legal minimum) for Microsoft Teams. Métis joins as a visible participant and asks for recording consent. On other calls, tell the others yourself."
             on={true}
             onChange={() => {}}
             disabled={true}
