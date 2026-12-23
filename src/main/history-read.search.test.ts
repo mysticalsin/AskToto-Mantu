@@ -22,6 +22,7 @@ vi.mock('./transcripts', async (importOriginal) => {
   }
 })
 
+import { countTerm, countWords } from './history-search-text'
 import { useStorageForTests } from './infra/storage/meetings-storage'
 import { clearHistoryReadCache, listMeetings, parseSearchTerms, searchMeetings } from './history-read'
 import { removeMeetingFile } from './meeting-files'
@@ -59,6 +60,15 @@ beforeEach(() => {
 afterEach(() => {
   clearHistoryReadCache()
   rmSync(folder, { recursive: true, force: true })
+})
+
+describe('what History keeps of a body', () => {
+  // A group of one long word left as it was cut from the body would keep the whole decrypted body in memory.
+  it('copies every word group, a group of one included', () => {
+    const words = countWords('internationalisation budget budget')
+    expect(words.map(([, joined]) => joined)).toEqual(['internationalisation\n', 'budget\n'])
+    expect(countTerm(words, 'budget')).toBe(2)
+  })
 })
 
 describe('History search and accented words', () => {

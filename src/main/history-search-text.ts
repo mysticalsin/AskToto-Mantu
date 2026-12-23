@@ -65,8 +65,9 @@ export function countWords(foldedBody: string): WordCounts {
     if (group) group.push(word)
     else groups.set(count, [word])
   }
-  // join() copies, so nothing here keeps the decrypted body it was cut from in memory.
-  return Array.from(groups, ([count, words]) => [count, words.join('\n')] as const)
+  // Joining two or more strings copies them; a group of one would hand back the word itself, a slice that keeps the
+  // whole decrypted body it was cut from in memory. The empty last entry makes every group a copy.
+  return Array.from(groups, ([count, words]) => [count, [...words, ''].join('\n')] as const)
 }
 
 export function countTerm(words: WordCounts, term: string): number {
