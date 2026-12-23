@@ -46,6 +46,7 @@ import { useCarefulPass } from './review/useCarefulPass'
 import { disregardHandler, emptyMeeting, useEmptyReason } from './review/empty-meeting'
 import { crmCopy, ReviewActionRow, ReviewExportMenu, useRecapAnnouncement } from './review/ReviewActions'
 import { ReviewHeader } from './review/ReviewHeader'
+import { SaveFailedNotice } from './review/save-failed'
 import { EmailRecapButton, EmailRecapStatus, useEmailRecap, useMailDraft } from './review/EmailRecap'
 import {
   crmPushDone,
@@ -950,14 +951,11 @@ export const Review = memo(function Review({
       />
 
       {saveError && !savedPath && (
-        <div className="rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-3 py-2 text-[12px] text-[var(--color-danger)]">
-          <div>Couldn't save the transcript: {saveError}</div>
-          {(() => {
-            if (saveAttempts === undefined || maxSaveAttempts === undefined) return null
-            const status = saveStatusLine(saveAttempts, maxSaveAttempts, saveGaveUp ?? false)
-            return status ? <div className="mt-1 text-[11px] opacity-80">{status}</div> : null
-          })()}
-        </div>
+        <SaveFailedNotice
+          reason={saveError}
+          retry={{ attempts: saveAttempts, max: maxSaveAttempts, gaveUp: saveGaveUp }}
+          onSave={onSave}
+        />
       )}
       {savedPath && !meetingMeta && (
         <button

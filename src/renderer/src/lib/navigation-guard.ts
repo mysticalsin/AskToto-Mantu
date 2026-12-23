@@ -159,3 +159,23 @@ export async function askReviewGuard(
   const choice = await service.request(unsavedRecapRequest(startsMeeting))
   return resolveReviewGuardChoice(choice, choice === 'save' ? getSave() : undefined, startsMeeting)
 }
+
+/** The sheet in front of leaving Review while the meeting on screen is in no file. */
+export const UNSAVED_MEETING_CONFIRMATION: ConfirmActionInput = {
+  title: 'This meeting is not saved',
+  message: 'It is not in your meetings folder. Cancel to stay, then press Save or choose another folder.',
+  confirmLabel: 'Leave',
+  destructive: true
+}
+
+/** Every question in front of leaving Review: an unsaved recap edit first, then a meeting that was never saved. */
+export async function askReviewExit(
+  service: NavigationGuardService,
+  startsMeeting: boolean,
+  recap: { dirty: boolean; save?: () => Promise<boolean> },
+  unsaved: boolean
+): Promise<{ proceed: boolean; notice?: string }> {
+  const answer = recap.dirty ? await askReviewGuard(service, startsMeeting, () => recap.save) : { proceed: true }
+  if (!answer.proceed || !unsaved) return answer
+  return { proceed: await confirmAction(service, { ...UNSAVED_MEETING_CONFIRMATION, startsMeeting }) }
+}

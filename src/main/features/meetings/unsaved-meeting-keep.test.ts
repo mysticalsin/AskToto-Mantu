@@ -8,7 +8,8 @@ import { TranscriptSaveReceiptStore } from '../../transcript-save-receipts'
 import { useStorageForTests } from '../../infra/storage/meetings-storage'
 import { draftCleanupCandidates } from '../../transcript-draft-cleanup'
 import { writeMeetingOnce } from './save-identity'
-import { keptMeetingsDir, restoreKeptMeetings } from './unsaved-meeting-keep'
+import { keptMeetingsDir } from './kept-meeting-path'
+import { restoreKeptMeetings } from './unsaved-meeting-keep'
 
 vi.mock('electron')
 
