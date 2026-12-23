@@ -38,7 +38,11 @@ export function isOwnPerson(person: { name: string; email?: string }, me: OwnPer
   const theirs =
     !domain ||
     isConsumerMailDomain(domain) ||
-    domain.split('.').some((label) => label.length >= 3 && !/^(com|net|org)$/.test(label) && company.includes(label))
+    // The last label is the ending of every address there, not a company's name.
+    domain
+      .split('.')
+      .slice(0, -1)
+      .some((label) => label.length >= 3 && !/^(com|net|org)$/.test(label) && company.includes(label))
   return me.names.some((raw) => {
     const own = words(raw ?? '')
     if (own.length === 0) return false

@@ -75,6 +75,8 @@ export async function reportImportProgress(host: ImportProgressHost, job: Import
 }
 
 export function prepareImportCheckpoint(job: ImportJob): void {
+  // Nothing transcribed yet: every cursor from here on counts chunks cut at pauses, so it can be resumed.
+  if (job.cursor === 0) job.slabCut = 'pause'
   const oldVad = job.pipeline === 'vad-v1'
   const oldSlabs =
     !job.pipeline && (job.chunkSec !== IMPORT_CHUNK_SECONDS || (job.cursor > 0 && job.slabCut !== 'pause'))
