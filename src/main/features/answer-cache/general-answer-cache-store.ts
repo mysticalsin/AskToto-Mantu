@@ -28,7 +28,8 @@ const EntrySchema = z.object({
   savedOutputTokens: z.number().int().nonnegative(),
   createdAt: z.number().finite(),
   lastHitAt: z.number().finite(),
-  hitCount: z.number().int().nonnegative()
+  hitCount: z.number().int().nonnegative(),
+  answeredBy: z.object({ provider: z.string(), model: z.string(), tier: z.string(), steppedUp: z.boolean() }).optional()
 })
 
 const DocSchema = z
@@ -49,7 +50,7 @@ export interface GeneralAnswerCachePort {
   put(
     key: GeneralCacheKey,
     answer: string,
-    tokens: { inputTokens: number; outputTokens: number },
+    tokens: { inputTokens: number; outputTokens: number; answeredBy?: CachedGeneralAnswer['answeredBy'] },
     scope?: SealedScope
   ): Promise<boolean>
   stats(scope?: SealedScope): Promise<GeneralAnswerCacheStats>
@@ -184,7 +185,8 @@ export function createGeneralAnswerCacheStore(deps: GeneralAnswerCacheStoreDeps)
         savedOutputTokens: Math.max(0, Math.round(tokens.outputTokens)),
         createdAt: nowMs,
         lastHitAt: nowMs,
-        hitCount: 0
+        hitCount: 0,
+        answeredBy: tokens.answeredBy
       }
       if (entryBytes(nextEntry) > maxBytes) return false
 

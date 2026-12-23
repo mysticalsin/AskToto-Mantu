@@ -23,6 +23,9 @@ vi.mock('../infra/scheduler/main-stall-monitor', () => ({
   }))
 }))
 
+import { startMeetingDetectPoll } from '../infra/scheduler/meeting-detect-poll'
+import { importRecapSystemPrefixFor } from '../import-recap'
+import { buildSystem } from '../personas'
 import { bootNextWaveRuntime, createJsonStore, type JsonStoreFs } from './next-wave-wiring'
 
 const tempDirs: string[] = []
@@ -37,7 +40,7 @@ afterEach(() => {
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
-function bootWithTempDir(userDataDir: string) {
+function bootWithTempDir(userDataDir: string, extra: Partial<Parameters<typeof bootNextWaveRuntime>[0]> = {}) {
   const handlers = new Map<string, (event: unknown, payload?: unknown) => Promise<unknown>>()
   const runtime = bootNextWaveRuntime({
     ipcMain: { handle: (channel, fn) => void handlers.set(channel, fn as never) },
@@ -52,7 +55,8 @@ function bootWithTempDir(userDataDir: string) {
     searchBrain: async () => [],
     getPersonBrief: async () => null,
     listCommitments: async () => [],
-    listDictations: async () => []
+    listDictations: async () => [],
+    ...extra
   })
   return { runtime, handlers }
 }
@@ -352,5 +356,80 @@ describe('bootNextWaveRuntime meeting-detection persistence', () => {
       await runtime.dispose()
       vi.useRealTimers()
     }
+  })
+})
+
+describe('auto-detect calls offers to listen', () => {
+  const poll = async (): Promise<void> => {
+    await vi.mocked(startMeetingDetectPoll).mock.calls.at(-1)![0].poll()
+  }
+
+  it('offers once for an open call window, and never for idle windows or with the switch off', async () => {
+    const notify = vi.fn()
+    let titles = ['Meetings | Microsoft Teams', 'Zoom Workplace']
+    const { runtime, handlers } = bootWithTempDir(makeTempDir(), {
+      notify,
+      probeOpenWindowTitles: () => titles
+    })
+    const update = handlers.get(MEETING_WORKFLOWS_IPC.updateDetectionConfig)!
+
+    titles = ['Zoom Meeting']
+    await poll()
+    expect(notify).not.toHaveBeenCalled()
+
+    await update({}, { autoDetectCalls: true })
+    titles = ['Meetings | Microsoft Teams', 'Zoom Workplace']
+    await poll()
+    expect(notify).not.toHaveBeenCalled()
+
+    titles = ['Zoom Meeting']
+    await poll()
+    await poll()
+    expect(notify).toHaveBeenCalledTimes(1)
+    expect(notify.mock.calls[0][0]).toBe('Call detected - Start Listen?')
+    await runtime.dispose()
+  })
+  it('offers for a Teams call that has no invite, named only by its own window', async () => {
+    const notify = vi.fn()
+    const { runtime, handlers } = bootWithTempDir(makeTempDir(), {
+      notify,
+      getLinkedCalendar: () => null,
+      probeOpenWindowTitles: () => ['Chat | Contoso | Microsoft Teams', 'Contoso weekly | Microsoft Teams']
+    })
+    await handlers.get(MEETING_WORKFLOWS_IPC.updateDetectionConfig)!({}, { autoDetectCalls: true })
+    await poll()
+    expect(notify).toHaveBeenCalledTimes(1)
+    await runtime.dispose()
+  })
+})
+
+describe('the chosen recap template reaches the recap prompt', () => {
+  const profile = { name: '', role: '', company: '', background: '' } as never
+  const recapSystem = (): string =>
+    buildSystem({ id: 'r', mode: 'recap', prompt: '', history: [] } as never, 'general', profile, {}, [])
+
+  it('changes nothing until a template is picked, then writes its sections', async () => {
+    const dir = makeTempDir()
+    const { runtime, handlers } = bootWithTempDir(dir)
+    const untouched = recapSystem()
+    const untouchedImport = importRecapSystemPrefixFor('sales')
+
+    const saved = (await handlers.get(MEETING_WORKFLOWS_IPC.saveRecapTemplate)!(
+      {},
+      { name: 'Vendor check', description: '', sections: ['Supplier Risks'], matchKeywords: [] }
+    )) as { template: { id: string } }
+    expect(recapSystem()).toBe(untouched)
+
+    const choose = handlers.get('meetingWorkflows:setDefaultRecapTemplate')!
+    await choose({}, { id: saved.template.id })
+    expect(recapSystem()).toContain('## Supplier Risks:')
+    expect(recapSystem()).toContain('## Action items:')
+    expect(recapSystem()).toContain('## Title:')
+    expect(importRecapSystemPrefixFor('sales')).toContain('## Supplier Risks:')
+
+    await choose({}, { id: null })
+    expect(recapSystem()).toBe(untouched)
+    expect(importRecapSystemPrefixFor('sales')).toBe(untouchedImport)
+    await runtime.dispose()
   })
 })

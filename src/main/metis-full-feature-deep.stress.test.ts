@@ -77,7 +77,7 @@ describe('Métis Main Full-Feature Deep Stress & Zero-Lag Verification (Names, A
   it('2. Answer Speed & Routing: 5,000 live asks route in < 150ms, quick questions stay on fast base tier even with 3KB transcript context', () => {
     const bigTranscriptContext = '"""' + 'Speaker 1: Let us review the roadmap timeline. '.repeat(65) + '"""'
     const quickPrompt = `${bigTranscriptContext}\nWhat did Elena just ask?`
-    const hardPrompt = `${bigTranscriptContext}\nAnalyze the architecture trade-offs and root cause of this concurrency deadlock.`
+    const hardPrompt = `${bigTranscriptContext}\nThink hard. Analyze the architecture trade-offs and root cause of this concurrency deadlock.`
 
     expect(isHardQuestion(quickPrompt)).toBe(false)
     expect(isHardQuestion(hardPrompt)).toBe(true)

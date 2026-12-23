@@ -182,3 +182,11 @@ describe('first open after Accept', () => {
     expect(coachEdgeWantsOpen(quiet, false, false)).toBe(false)
   })
 })
+
+describe('the goal typed on the consent card', () => {
+  it('crosses the edge window only as a short string', () => {
+    expect(isCoachEdgeAction({ type: 'goal', goal: 'agree a start date' })).toBe(true)
+    expect(isCoachEdgeAction({ type: 'goal', goal: 'x'.repeat(161) })).toBe(false)
+    expect(isCoachEdgeAction({ type: 'goal', goal: 5 })).toBe(false)
+  })
+})

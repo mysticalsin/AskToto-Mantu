@@ -332,6 +332,20 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
     return line.t
   }
 
+  /** One line in the saved meeting for what it does not have. A meeting with no spoken line saves nothing. */
+  const appendNote = (text: string): void => {
+    if (!durable.length) return
+    const line: TranscriptLine = {
+      speaker: 'unknown',
+      name: 'Note',
+      text,
+      t: nextLineTimestamp(Date.now(), newestFinalT)
+    }
+    rememberFinal(line, undefined)
+    linesRef.current = [...linesRef.current, line]
+    setLines(linesRef.current)
+  }
+
   const clear = (): void => {
     resetVoiceMemory()
     durable = []
@@ -368,6 +382,7 @@ export function createListenTranscriptPipeline(getHost: () => Record<string, any
     clear,
     text,
     getLines,
+    appendNote,
     linesForSave,
     resetSessionState
   }

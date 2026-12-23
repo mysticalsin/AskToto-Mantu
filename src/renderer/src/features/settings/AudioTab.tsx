@@ -26,6 +26,7 @@ import type { OptionalComponentsBridge } from './OptionalComponentsSection'
 import type { SpeechPackBridge } from './SpeechPackSection'
 import { OnDeviceSpeechSettings } from './OnDeviceSpeechSettings'
 import { CloudSpeechSection } from './CloudSpeechSection'
+import { SpeechTokenField } from './SpeechTokenField'
 import { SpeechSlotControl } from './SpeechSlotControl'
 import { MicLevelMeter } from './MicLevelMeter'
 import { DictationSection } from './DictationSection'
@@ -210,6 +211,13 @@ function MicPicker({
     }
   }, [refresh])
 
+  // The dictation window has its own device ids, so it is told the label. Also fills it for an older choice.
+  const chosenLabel = devices.find((d) => d.deviceId === settings.micDeviceId)?.label
+  const staleLabel = settings.micDeviceId ? chosenLabel || undefined : ''
+  useEffect(() => {
+    if (staleLabel !== undefined && staleLabel !== settings.micDeviceLabel) patch({ micDeviceLabel: staleLabel })
+  }, [staleLabel, settings.micDeviceLabel, patch])
+
   const locked = settings.managedKeys.includes('micDeviceId')
   return (
     <div className="mt-3 flex min-w-0 flex-col gap-1.5">
@@ -388,12 +396,13 @@ export function AudioTab({
                   {cloudProvider === 'cloudflare-nova3' && (
                     <div className="mt-1 flex flex-col gap-2 rounded-[10px] border border-[var(--cl-input)] bg-white/[0.02] p-2.5">
                       <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
-                        Nova needs a Cloudflare account token (Settings → AI / Keys), plus account id or an
-                        account-scoped base URL. Gateway id is optional (blank uses default).
+                        Nova needs a Cloudflare account token and your account id. Gateway id is optional (blank uses
+                        default).
                         {settings.hasKeys?.cloudflare
                           ? ' Cloudflare token is seated.'
                           : ' Cloudflare token is not seated yet.'}
                       </p>
+                      <SpeechTokenField saved={!!settings.hasKeys?.cloudflare} onChanged={() => void patch({})} />
                       <label className="flex flex-col gap-1 text-[11px] font-medium text-[color:var(--cl-muted-foreground)]">
                         Cloudflare account id
                         <LazyInput
@@ -630,7 +639,7 @@ export function AudioTab({
           />
           <ToggleRow
             label="Rainbow ring on quick actions"
-            desc="Show the spinning rainbow border on the quick-action chips."
+            desc="Show the rainbow border on the quick-action chips."
             on={settings.quickActionsRainbow}
             onChange={(v) => patch({ quickActionsRainbow: v })}
             disabled={settings.managedKeys.includes('quickActionsRainbow')}

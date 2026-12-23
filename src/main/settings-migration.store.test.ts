@@ -69,9 +69,7 @@ describe('settings file migration through the real store', () => {
     vi.restoreAllMocks()
   })
 
-  it(
-    'migrates an encrypted legacy profile: backup first, stamp, unknown keys kept, still encrypted, same Settings',
-    async () => {
+  it('migrates an encrypted legacy profile: backup first, stamp, unknown keys kept, still encrypted, same Settings', async () => {
     const original = writeEncrypted({ temperature: 0.37, contextDocs: [NOTE], retiredLegacyKey: { keep: 'me' } })
     const before = getSettings()
 
@@ -101,9 +99,7 @@ describe('settings file migration through the real store', () => {
     expect(readEncrypted(`${settingsFile()}.pre-v0.bak`).contextDocs).toEqual([NOTE])
   })
 
-  it(
-    'keeps managed-policy locks working: the lock still wins on read and no managed value is copied into the user file',
-    async () => {
+  it('keeps managed-policy locks working: the lock still wins on read and no managed value is copied into the user file', async () => {
     writeFileSync(
       join(userData, 'managed-config.json'),
       JSON.stringify({ temperature: 0.11, lockedKeys: ['temperature'] })
@@ -123,9 +119,7 @@ describe('settings file migration through the real store', () => {
     expect(getSettings().temperature).toBe(0.11)
   })
 
-  it(
-    'a corrupt profile loads safe defaults, refuses writes, and the original is never deleted or rewritten',
-    async () => {
+  it('a corrupt profile loads safe defaults, refuses writes, and the original is never deleted or rewritten', async () => {
     const corrupt = Buffer.concat([ENC_V2, Buffer.from('not-a-valid-ciphertext-at-all-0123456789')])
     writeFileSync(settingsFile(), corrupt)
 
@@ -138,15 +132,13 @@ describe('settings file migration through the real store', () => {
     expect(existsSync(`${settingsFile()}.pre-v0.bak`)).toBe(false)
   })
 
-  it(
-    'a future-version profile loads safe defaults, refuses writes, and the original is never deleted or rewritten',
-    async () => {
+  it('a future-version profile loads safe defaults, refuses writes, and the original is never deleted or rewritten', async () => {
     const future = writeEncrypted({ [SETTINGS_VERSION_KEY]: CURRENT_SETTINGS_SCHEMA_VERSION + 1, temperature: 0.91 })
 
     expect(getSettings().temperature).toBe(DEFAULT_SETTINGS.temperature)
     expect(getSettings()).toEqual(DEFAULT_SETTINGS)
     expect(getPublishedSettingsObservation()?.readable).toBe(false)
-    expect(() => setSettings({ temperature: 0.5 })).toThrow(/can't read/i)
+    expect(() => setSettings({ temperature: 0.5 })).toThrow(/newer version of Métis/)
     expect(await migrateSettingsFileOnBoot()).toEqual({
       status: 'future',
       version: CURRENT_SETTINGS_SCHEMA_VERSION + 1
@@ -158,24 +150,23 @@ describe('settings file migration through the real store', () => {
     'rolls back cleanly: an older reader of the migrated file sees the same settings, and the backup ' +
       'restores the exact bytes',
     async () => {
-    const original = writeEncrypted({ temperature: 0.37, retiredLegacyKey: 1 })
-    const oldReaderBefore = SettingsSchema.parse({ ...DEFAULT_SETTINGS, ...readEncrypted(settingsFile()) })
+      const original = writeEncrypted({ temperature: 0.37, retiredLegacyKey: 1 })
+      const oldReaderBefore = SettingsSchema.parse({ ...DEFAULT_SETTINGS, ...readEncrypted(settingsFile()) })
 
-    await migrateSettingsFileOnBoot(DATA)
+      await migrateSettingsFileOnBoot(DATA)
 
-    // The pre-G09 reader is `SettingsSchema.safeParse({ ...DEFAULT_SETTINGS, ...raw })`; the schema is unchanged.
-    const migrated = readEncrypted(settingsFile())
-    const oldReaderAfter = SettingsSchema.safeParse({ ...DEFAULT_SETTINGS, ...migrated })
-    expect(oldReaderAfter.success).toBe(true)
-    expect(oldReaderAfter.success && oldReaderAfter.data).toEqual(oldReaderBefore)
+      // The pre-G09 reader is `SettingsSchema.safeParse({ ...DEFAULT_SETTINGS, ...raw })`; the schema is unchanged.
+      const migrated = readEncrypted(settingsFile())
+      const oldReaderAfter = SettingsSchema.safeParse({ ...DEFAULT_SETTINGS, ...migrated })
+      expect(oldReaderAfter.success).toBe(true)
+      expect(oldReaderAfter.success && oldReaderAfter.data).toEqual(oldReaderBefore)
 
-    copyFileSync(`${settingsFile()}.pre-v0.bak`, settingsFile())
-    expect(readFileSync(settingsFile()).equals(original)).toBe(true)
-  })
+      copyFileSync(`${settingsFile()}.pre-v0.bak`, settingsFile())
+      expect(readFileSync(settingsFile()).equals(original)).toBe(true)
+    }
+  )
 
-  it(
-    'a stamp-only upgrade rewrites nothing at boot; the next ordinary save writes the version and keeps unknown keys',
-    async () => {
+  it('a stamp-only upgrade rewrites nothing at boot; the next ordinary save writes the version and keeps unknown keys', async () => {
     const original = writeEncrypted({ temperature: 0.37, retiredLegacyKey: { keep: 'me' } })
     expect(await migrateSettingsFileOnBoot()).toEqual({ status: 'deferred' })
     expect(readFileSync(settingsFile()).equals(original)).toBe(true)

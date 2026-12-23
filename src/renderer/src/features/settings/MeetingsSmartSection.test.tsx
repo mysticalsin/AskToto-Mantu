@@ -7,7 +7,7 @@ import { QuickVoiceMemoButton } from '../../components/QuickVoiceMemoButton'
 import { MeetingsSmartSection } from './MeetingsSmartSection'
 
 describe('Track C renderer components', () => {
-  it('renders MeetingsSmartSection with consent notice, templates, and auto-filing rules', () => {
+  it('renders MeetingsSmartSection with consent notice and templates, and offers nothing it cannot do', () => {
     const html = renderToStaticMarkup(
       <MeetingsSmartSection
         config={{ ...DEFAULT_MEETING_DETECTION_CONFIG, autoDetectCalls: true }}
@@ -30,16 +30,6 @@ describe('Track C renderer components', () => {
           }
         ]}
         selectedTemplateId="topics"
-        rules={[
-          {
-            id: 'r1',
-            matchType: 'company',
-            pattern: 'acme.com',
-            targetFolder: 'Clients/Acme',
-            tags: ['acme'],
-            enabled: true
-          }
-        ]}
       />
     )
 
@@ -49,8 +39,12 @@ describe('Track C renderer components', () => {
     expect(html).toContain('Smart auto-stop')
     expect(html).toContain('Recap templates')
     expect(html).toContain('ADR Review')
-    expect(html).toContain('Smart auto-filing')
-    expect(html).toContain('Clients/Acme')
+    // Nothing files a meeting by rule, and nothing tracks call audio or matches titles to a template.
+    expect(html).not.toContain('Smart auto-filing')
+    expect(html).not.toContain('audio ends')
+    expect(html).not.toContain('Auto-match keywords')
+    expect(html).toContain('Match the meeting mode')
+    expect(html).toContain('Screen Recording permission')
   })
 
   it('renders FloatingScratchpad with privacy indicator and bullets when open', () => {

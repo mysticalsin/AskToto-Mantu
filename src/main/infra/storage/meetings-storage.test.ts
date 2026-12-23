@@ -53,13 +53,17 @@ describe.skipIf(process.platform === 'win32')('storageAt shares one admission ac
 
     const writeDir = mkdtempSync(join(tmpdir(), 'meetings-storage-write-'))
     try {
-      const writeStarted = performance.now()
-      await writeFile(join(writeDir, 'probe.txt'), 'x')
-      expect(performance.now() - writeStarted).toBeLessThan(250)
-
-      const lookupStarted = performance.now()
-      await lookup('localhost')
-      expect(performance.now() - lookupStarted).toBeLessThan(250)
+      // The reads stay blocked until released below, so a starved pool never finishes these. The deadline only
+      // tells starvation from a slow runner.
+      const stillFree = async (work: Promise<unknown>): Promise<void> => {
+        let timer: NodeJS.Timeout | undefined
+        const starved = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('the thread pool is starved')), 8_000)
+        })
+        await Promise.race([work, starved]).finally(() => clearTimeout(timer))
+      }
+      await stillFree(writeFile(join(writeDir, 'probe.txt'), 'x'))
+      await stillFree(lookup('localhost'))
     } finally {
       rmSync(writeDir, { recursive: true, force: true })
     }

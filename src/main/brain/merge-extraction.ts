@@ -28,10 +28,12 @@ import {
   writeAccount,
   readDeal,
   writeDeal,
-  cloneEntity
+  cloneEntity,
+  listEntities
 } from './store'
-import { resolveEntitySlug } from './corrections'
-import { verifyBandEvidence, verifyDealAmount, verifyDealCloseDate } from './extraction-normalization'
+import { readCorrectionsJournal, resolveEntitySlug } from './corrections'
+import { resolveAccountSlug, sameCompany } from './company-name'
+import { groundedQuote, verifyBandEvidence, verifyDealAmount, verifyDealCloseDate } from './extraction-normalization'
 
 /** The user's own ledger (MQA-244). Deliberately one of the role labels extraction filters out, so it can never
  *  mint a competing person entity with this slug — those names are filtered out before they reach the
@@ -177,7 +179,7 @@ function mergeProvenant<T>(
 /** Merge one meeting's extraction into the entity + graph files. Pure data transforms — no LLM here. */
 export async function mergeExtraction(
   s: Settings,
-  x: MeetingExtraction,
+  extraction: MeetingExtraction,
   ref: MeetingRef,
   // Optional (Task MI-2): when supplied, entity file routing resolves through it FIRST (an old alias
   // OR the entity's own current name — see readAliasMap's doc comment for why the current name is
@@ -195,7 +197,8 @@ export async function mergeExtraction(
   // 'EXTRACTED' default in that case, and amount/close_date simply never populate (their raw
   // extraction fields don't exist on any pre-MI-4 test fixture either).
   preparedText?: string
-): Promise<void> {
+): Promise<{ x: MeetingExtraction; aliasMap: typeof aliasMap }> {
+  let x = extraction
   const fp = await dismissFingerprinter(s)
   const mergeProv = <T>(
     current: ProvenantField<T> | undefined,
@@ -218,7 +221,15 @@ export async function mergeExtraction(
   const meetingId = `meeting:${slugify(ref.file)}`
   addNode(meetingId, 'meeting', ref.title || ref.file)
 
-  const accountSlug = x.account && x.account.name.trim() ? resolveEntitySlug(aliasMap, 'account', x.account.name) : null
+  const accountSlug =
+    x.account && x.account.name.trim()
+      ? resolveAccountSlug(aliasMap, x.account.name, {
+          ids: () => listEntities(s, 'account'),
+          read: (id) => readAccount(s, id)
+        })
+      : null
+  // Publishing resolves names through this map, so the name chosen here leads to the account written here.
+  let published = aliasMap
   if (x.account && accountSlug) {
     const acc = cloneEntity(readAccount(s, accountSlug)) ?? {
       schema_version: BRAIN_SCHEMA_VERSION,
@@ -244,6 +255,27 @@ export async function mergeExtraction(
     )
     acc.sector = mirrorProvenant(acc.sector_provenance, 'other')
     acc.sector_confidence = acc.sector_provenance.confidence
+    // Another spelling of this company: keep it as an alias, and show the longest one unless a human named it.
+    const seen = x.account.name.trim()
+    if (seen !== acc.name && sameCompany(seen, acc.name)) {
+      pushUnique(acc.aliases, seen, (a) => a)
+      const renamed = readCorrectionsJournal(s).some(
+        (e) => e.kind === 'entity_rename' && e.payload.kind === 'account' && e.payload.id === accountSlug
+      )
+      if (!renamed && seen.length > acc.name.length) {
+        pushUnique(acc.aliases, acc.name, (a) => a)
+        acc.name = seen
+        const node = graph.nodes.find((n) => n.id === `account:${accountSlug}`)
+        if (node) node.label = seen
+      }
+    }
+    // The rest of this meeting uses the account's one name, whatever it was called in the room.
+    const oneName = (value: string | null): string | null => (value && sameCompany(value, acc.name) ? acc.name : value)
+    x = {
+      ...x,
+      account: { ...x.account, name: acc.name },
+      people: x.people.map((p) => ({ ...p, org: oneName(p.org) }))
+    }
     pushUnique(acc.meetings, ref, (m) => m.file)
     for (const sig of x.signals) {
       const bucket = sig.kind === 'positive' ? acc.win_reasons : sig.kind === 'objection' ? acc.loss_reasons : null
@@ -256,9 +288,10 @@ export async function mergeExtraction(
     }
     addNode(`account:${accountSlug}`, 'account', acc.name)
     addNode(`sector:${acc.sector}`, 'sector', acc.sector)
-    addEdge(`account:${accountSlug}`, `sector:${acc.sector}`, 'in-sector', x.account.sector_confidence)
-    addEdge(`account:${accountSlug}`, meetingId, 'discussed-in', x.account.confidence)
+    addEdge(`account:${accountSlug}`, `sector:${acc.sector}`, 'in-sector', x.account!.sector_confidence)
+    addEdge(`account:${accountSlug}`, meetingId, 'discussed-in', x.account!.confidence)
     await writeAccount(s, accountSlug, acc)
+    published = new Map(aliasMap).set(slugify(acc.name), { kind: 'account', id: accountSlug, displayName: acc.name })
   }
 
   // MQA-244: every commitment must reach a ledger that is actually rendered, or it is silently lost.
@@ -285,7 +318,10 @@ export async function mergeExtraction(
     // same as the deal fields), with the full history in org_provenance.superseded — this is what makes
     // lintBrain's multi-account detection below possible at all; the old "first-write-wins, never
     // overwrite" rule meant a person's account froze at whichever meeting mentioned them first.
-    const org = p.org || x.account?.name || null
+    const named = p.org || x.account?.name || null
+    // A spelling variant of the organisation already on file is not a move to another one.
+    const held = person.org_provenance?.value
+    const org = named && held && sameCompany(named, held) ? held : named
     if (org) {
       person.org_provenance = mergeProv(
         person.org_provenance,
@@ -383,7 +419,7 @@ export async function mergeExtraction(
           value: x.deal.win_likelihood_band,
           source_file: ref.file,
           date: ref.date,
-          quote: x.deal.band_evidence,
+          quote: bandConfidence === 'EXTRACTED' ? x.deal.band_evidence : '',
           confidence: bandConfidence
         },
         eqStrict
@@ -421,7 +457,7 @@ export async function mergeExtraction(
           value: { value: x.deal.amount.value, currency: x.deal.amount.currency },
           source_file: ref.file,
           date: ref.date,
-          quote: x.deal.amount.quote,
+          quote: groundedQuote(x.deal.amount.quote, preparedText),
           confidence: verified ? 'EXTRACTED' : 'AMBIGUOUS',
           state: verified ? 'verified' : 'extracted'
         },
@@ -436,7 +472,7 @@ export async function mergeExtraction(
           value: x.deal.close_date.value,
           source_file: ref.file,
           date: ref.date,
-          quote: x.deal.close_date.quote,
+          quote: groundedQuote(x.deal.close_date.quote, preparedText),
           confidence: verified ? 'EXTRACTED' : 'AMBIGUOUS',
           state: verified ? 'verified' : 'extracted'
         },
@@ -512,4 +548,5 @@ export async function mergeExtraction(
   }
 
   await writeGraph(s, graph)
+  return { x, aliasMap: published }
 }

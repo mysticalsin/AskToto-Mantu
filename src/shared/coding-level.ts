@@ -41,13 +41,3 @@ export function codingLevelLine(setting: unknown, question: string): string {
   const level = inferCodingLevel(question) ?? (isCodingLevel(setting) ? setting : DEFAULT_CODING_LEVEL)
   return LINE[level]
 }
-
-const CODING_ASK =
-  /```|\b(code|function|script|regex|sql|query|python|javascript|typescript|rust|golang|java|bash|snippet|algorithm|api|class|method|compile|debug|stack trace|exception|refactor)\b/i
-const COMPLEX_CODING =
-  /\b(architecture|design (?:a|an|the) (?:system|service|schema)|distributed|concurren|race condition|deadlock|refactor (?:this|the|my) (?:module|codebase|service)|optimi[sz]e|performance|multi-?thread|state machine|from scratch|end[- ]to[- ]end|migrat(?:e|ion)|implement (?:a|an|the) \w+ (?:server|parser|compiler|scheduler|engine))\b/i
-
-/** True only for a coding ask that is genuinely hard; a simple snippet stays on the quick tier. */
-export function needsDeepCodingTier(question: string): boolean {
-  return CODING_ASK.test(question) && COMPLEX_CODING.test(question) && question.length > 60
-}

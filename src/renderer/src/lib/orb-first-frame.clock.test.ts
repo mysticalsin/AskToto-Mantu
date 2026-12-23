@@ -14,11 +14,16 @@ function canvas(): HTMLCanvasElement {
   return { width: 0, height: 0, getContext: () => ctx } as unknown as HTMLCanvasElement
 }
 
-function paintAt(nowMs: number, reduced: boolean, clock: 'package' | 'brand' = 'brand'): number {
+function paintAt(
+  nowMs: number,
+  reduced: boolean,
+  clock: 'package' | 'brand' = 'brand',
+  state: 'solving' | 'working' = 'solving'
+): number {
   vi.stubGlobal('matchMedia', () => ({ matches: reduced }))
   vi.spyOn(performance, 'now').mockReturnValue(nowMs)
   draw.mockClear()
-  paintOrbFirstFrame(canvas(), 'solving', 64, true, 1, clock)
+  paintOrbFirstFrame(canvas(), state, 64, true, 1, clock)
   return draw.mock.calls[0][2] as number
 }
 
@@ -29,8 +34,14 @@ afterEach(() => {
 
 describe('first orb frame holds the package still pose under reduced motion', () => {
   it('without reduce, the brand clock is the live wall-clock pose and it advances', () => {
-    expect(paintAt(10_000, false, 'brand')).toBeCloseTo(20)
-    expect(paintAt(11_000, false, 'brand')).toBeCloseTo(22)
+    expect(paintAt(10_000, false, 'brand', 'working')).toBeCloseTo(20)
+    expect(paintAt(11_000, false, 'brand', 'working')).toBeCloseTo(22)
+  })
+
+  // At 6 to 15 fps the full-speed clock turns a slice twist into one or two jumps.
+  it('the resting Circle runs on a slower clock, from the first frame', () => {
+    expect(paintAt(10_000, false, 'brand')).toBeCloseTo(6)
+    expect(paintAt(11_000, false, 'brand')).toBeCloseTo(6.6)
   })
 
   it('under OS reduce, brand and package both hold t = 0.6 and do not advance', () => {
@@ -47,7 +58,7 @@ describe('first orb frame holds the package still pose under reduced motion', ()
     vi.spyOn(performance, 'now').mockReturnValue(10_000)
     draw.mockClear()
     paintOrbFirstFrame(canvas(), 'solving', 64, true, 1, 'brand')
-    expect(draw.mock.calls[0][2]).toBeCloseTo(20)
+    expect(draw.mock.calls[0][2]).toBeCloseTo(6)
   })
 
   it('stock package orbs (AgentStatus) match the package: live clock, static pose under reduce', () => {

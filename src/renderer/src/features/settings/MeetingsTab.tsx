@@ -233,6 +233,8 @@ export function MeetingsTab({
                           : `Checked ${teamsPullResult.checked} recent Teams meeting${teamsPullResult.checked === 1 ? '' : 's'}. No new transcripts available yet.`}
                     </span>
                   </div>
+                  {/* A pull can succeed for some meetings and not for others: say which part is missing. */}
+                  {teamsPullResult.error && <span>{teamsPullResult.error}</span>}
                   {teamsPullResult.meetings && teamsPullResult.meetings.length > 0 && (
                     <ul className="ml-4 list-disc text-[11px] text-[color:var(--cl-muted-foreground)]">
                       {teamsPullResult.meetings.slice(0, 3).map((m) => (

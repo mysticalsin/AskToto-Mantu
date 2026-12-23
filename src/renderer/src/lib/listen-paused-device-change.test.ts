@@ -638,7 +638,8 @@ describe('microphone device changes while paused', () => {
     let attempts = 0
     getUserMediaImpl = async () => {
       attempts += 1
-      if (attempts === 1) throw new DOMException('device missing', 'NotFoundError')
+      // One reopen asks twice (preferred constraints, then `audio: true`); both must fail for the reopen to fail.
+      if (attempts <= 2) throw new DOMException('device missing', 'NotFoundError')
       return makeStream('mic')
     }
     api.pause()
@@ -648,11 +649,14 @@ describe('microphone device changes while paused', () => {
     track.readyState = 'ended'
 
     api.resume()
-    await settle()
-    expect(attempts).toBe(1)
-    await vi.advanceTimersByTimeAsync(3_000)
+    await vi.advanceTimersByTimeAsync(0) // the old channel hands over its buffered audio before it closes
     await settle()
     expect(attempts).toBe(2)
+    expect(streams.filter((item) => item.kind === 'mic')).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(3_000)
+    await settle()
+    expect(attempts).toBe(3)
+    expect(streams.filter((item) => item.kind === 'mic')).toHaveLength(2)
     expect(render('parakeet')).toMatchObject({ paused: false, capturing: true, listening: true })
   })
 
@@ -668,10 +672,12 @@ describe('microphone device changes while paused', () => {
 
     api.resume()
     expect(render('parakeet').paused).toBe(false)
-    await vi.waitFor(() => expect(render('parakeet').capturing).toBe(true))
+    // The old channel stays open until its buffered audio is handed over, so wait for the reopen itself.
+    await vi.waitFor(() => expect(streams.filter((item) => item.kind === 'mic')).toHaveLength(2))
+    await settle()
+    expect(render('parakeet').capturing).toBe(true)
     expect(window.toto.meetingMicAdmission).toHaveBeenCalledTimes(2)
     expect(contexts[0]?.state).not.toBe('running')
-    expect(streams.filter((item) => item.kind === 'mic')).toHaveLength(2)
   })
 
   it('resumes system audio while recovering only the ended microphone', async () => {

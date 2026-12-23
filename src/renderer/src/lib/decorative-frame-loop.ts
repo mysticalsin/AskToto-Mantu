@@ -1,34 +1,34 @@
 /**
- * Frame budget for the orbs (120 fps native ProMotion visible cadence, 0 fps when hidden).
+ * Frame budget for the orbs. Full rate only while Métis is answering or working; a calm rate while it only waits
+ * (listening, loading); a slow rate at rest. Every composited frame of the transparent overlay costs GPU-process
+ * CPU whatever it paints, so the frame count is what has to fall (docs/design/IDLE-MOTION.md).
  *
- * Visible orbs (Bar Circle, Sparkle/Jarvis, Glass, and the selected Settings preview) paint up to 120 fps
- * on both macOS and Windows, whether the floating overlay has focus or the user is working in another app.
- * On 120 Hz ProMotion panels this paints on every vsync (8.33 ms) with zero timers; on 60 Hz displays
- * requestAnimationFrame fires at 60 Hz and every vsync paints cleanly with zero timers.
- *
- * Hidden, parked, off-screen, reduced-motion, and unselected picker orbs are already stopped at 0 fps
+ * Hidden, parked, off-screen, reduced-motion, and unselected picker orbs are stopped at 0 fps
  * (0 rAF, 0 timers) by `createOrbLoopController` in `orb-motion.ts`.
  *
- * For lower custom budgets (e.g. caller-supplied rates below 60 fps or ultra-low-spec hardware), the loop
- * sleeps on a timer between budgeted frames instead of waking for skipped vsyncs, then hands back to
- * requestAnimationFrame so painting stays vsync-aligned.
+ * Below 60 fps the loop sleeps on a timer between budgeted frames instead of waking for skipped vsyncs, then
+ * hands back to requestAnimationFrame so painting stays vsync-aligned.
  */
 
 import { IDLE_ORB_OFF_ENV, idleOrbCadenceOff, type IdleOrbSources } from '@shared/perf-idle-orb'
 import { isLowDeviceTier, readBridgedDeviceTier, type DeviceTier } from '@shared/perf-onboarding-compositor'
 
-/** Resting orb cadence while the overlay has the user's focus or pointer (native 120 Hz ProMotion). */
+/** Resting cadence with the idle-cadence kill switch on (METIS_PERF_IDLE_ORB_OFF), overlay focused. */
 export const REST_ORB_FPS_ENGAGED = 120
-/** Resting orb cadence while the user works in another app (always-on-top overlay stays silky at 120 Hz). */
+/** Resting cadence with the kill switch on, user working in another app. */
 export const REST_ORB_FPS_AMBIENT = 120
-/** Visible resting orb cadence (Bar Circle, Sparkle/Jarvis, Glass, selected Settings preview). */
-export const REST_ORB_FPS_IDLE = 120
-/** Resting orb cadence on 2-core / <= 4 GB laptops when unfocused: keeps integrated-GPU wakeups low. */
-export const REST_ORB_FPS_ULTRA_LOW = 15
-/** Resting orb cadence on <= 4 GB laptops when focused: smooth idle without burning 35% CPU on integrated GPUs. */
-export const REST_ORB_FPS_LOW_FOCUSED = 30
-/** Resting orb cadence on low-end and ultra-low-end devices when focused (004 FR-001). */
-export const REST_ORB_FPS_LOW_TIER = 30
+/** Visible resting orb (Bar Circle, Sparkle/Jarvis, Glass, selected Settings preview). Slow, never frozen. */
+export const REST_ORB_FPS_IDLE = 15
+/** Resting orb on 2-core / <= 4 GB laptops, unfocused. */
+export const REST_ORB_FPS_ULTRA_LOW = 6
+/** Resting orb on <= 4 GB laptops, focused. */
+export const REST_ORB_FPS_LOW_FOCUSED = 8
+/** Resting orb on low-end and ultra-low-end devices (004 FR-001). */
+export const REST_ORB_FPS_LOW_TIER = 8
+/** Waiting orb (listening, loading): alive, but nothing is being produced. A meeting stays here for an hour. */
+export const CALM_ORB_FPS = 20
+/** Waiting orb on low-end and ultra-low-end devices. */
+export const CALM_ORB_FPS_LOW_TIER = 10
 /** Active orb cadence ceiling on low-end and ultra-low-end devices (004 FR-001). */
 export const ORB_FPS_LOW_TIER_ACTIVE = 60
 /** Ceiling for every orb state (native 120 Hz ProMotion vsync). */
@@ -75,13 +75,21 @@ export function readIdleOrbSources(): IdleOrbSources {
 
 /** Frames per second for a visible orb. Hidden and reduced-motion orbs stop via createOrbLoopController. */
 export function orbFrameBudget(
-  input: { resting: boolean; engaged: boolean; lowSpecHardware?: boolean; deviceTier?: DeviceTier },
+  input: { resting: boolean; engaged: boolean; calm?: boolean; lowSpecHardware?: boolean; deviceTier?: DeviceTier },
   sources?: IdleOrbSources
 ): number {
   const lowTier = isLowDeviceTier(input.deviceTier ?? readBridgedDeviceTier())
-  if (!input.resting) return lowTier ? ORB_FPS_LOW_TIER_ACTIVE : ORB_FPS_MAX
+  if (!input.resting && !input.calm) return lowTier ? ORB_FPS_LOW_TIER_ACTIVE : ORB_FPS_MAX
   const live = sources ?? readIdleOrbSources()
-  if (idleOrbCadenceOff(live)) return input.engaged ? REST_ORB_FPS_ENGAGED : REST_ORB_FPS_AMBIENT
+  if (idleOrbCadenceOff(live)) {
+    if (!input.resting) return lowTier ? ORB_FPS_LOW_TIER_ACTIVE : ORB_FPS_MAX
+    return input.engaged ? REST_ORB_FPS_ENGAGED : REST_ORB_FPS_AMBIENT
+  }
+  if (!input.resting) {
+    return lowTier || (input.lowSpecHardware ?? isUltraLowVisuals(input.deviceTier))
+      ? CALM_ORB_FPS_LOW_TIER
+      : CALM_ORB_FPS
+  }
   const lowSpec = input.lowSpecHardware ?? isUltraLowVisuals(input.deviceTier)
   if (lowSpec) return input.engaged ? REST_ORB_FPS_LOW_FOCUSED : REST_ORB_FPS_ULTRA_LOW
   if (lowTier) return REST_ORB_FPS_LOW_TIER
@@ -107,9 +115,8 @@ export function isLowVisuals(deviceTier?: DeviceTier, nav?: NavHint): boolean {
 }
 
 /**
- * Jarvis frame budget. Every visible state runs at the smooth 60 fps ceiling on standard machines;
- * 2-core / <= 4 GB laptops throttle idle to 15 fps to avoid integrated-GPU churn; hidden, off-screen,
- * reduced-motion, and unselected preview orbs are stopped at 0 fps by createOrbLoopController.
+ * Jarvis frame budget: the same three rates as `orbFrameBudget`. `thinking` and `speaking` run at the ceiling;
+ * hidden, off-screen, reduced-motion, and unselected preview orbs are stopped by createOrbLoopController.
  */
 export function jarvisLoopFps(
   state: string,
@@ -118,10 +125,13 @@ export function jarvisLoopFps(
   deviceTier?: DeviceTier
 ): number {
   const lowTier = isLowDeviceTier(deviceTier ?? readBridgedDeviceTier())
-  if (state !== 'idle') return lowTier ? ORB_FPS_LOW_TIER_ACTIVE : ORB_FPS_MAX
+  const full = lowTier ? ORB_FPS_LOW_TIER_ACTIVE : ORB_FPS_MAX
+  if (state !== 'idle' && state !== 'listening') return full
   const live = sources ?? readIdleOrbSources()
-  if (idleOrbCadenceOff(live)) return ORB_FPS_MAX
-  if (lowSpecHardware ?? isUltraLowVisuals(deviceTier)) return REST_ORB_FPS_ULTRA_LOW
+  if (idleOrbCadenceOff(live)) return state === 'idle' ? ORB_FPS_MAX : full
+  const lowSpec = lowSpecHardware ?? isUltraLowVisuals(deviceTier)
+  if (state === 'listening') return lowSpec || lowTier ? CALM_ORB_FPS_LOW_TIER : CALM_ORB_FPS
+  if (lowSpec) return REST_ORB_FPS_ULTRA_LOW
   if (lowTier) return REST_ORB_FPS_LOW_TIER
   return REST_ORB_FPS_IDLE
 }

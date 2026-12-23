@@ -281,6 +281,29 @@ describe('which meetings are eligible', () => {
 })
 
 describe('the backfill', () => {
+  const flag = (file: string): void =>
+    writeFileSync(join(folder, file), `---\ntype: meeting-transcript\nconfidential: true\n---\n\n${BODY}`)
+
+  it('sends nothing from a confidential meeting to a model', async () => {
+    const [f] = files(1)
+    await legacy(f)
+    flag(f)
+    await run()
+    expect(calls).toBe(0)
+    expect(readMeetingExtraction(s, slugify(f))?.opportunity).toBeUndefined()
+  })
+
+  it('stores nothing when the meeting is flagged while the model answers', async () => {
+    const [f] = files(1)
+    await legacy(f)
+    complete.mockImplementation(async () => {
+      flag(f)
+      return { text: REPLY, provider: 'test' }
+    })
+    await run()
+    expect(readMeetingExtraction(s, slugify(f))?.opportunity).toBeUndefined()
+  })
+
   it('runs only the opportunity pass, writes the filtered block and call metrics, and leaves the rest untouched', async () => {
     const [f] = files(1)
     await legacy(f)

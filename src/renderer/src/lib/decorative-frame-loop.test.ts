@@ -5,6 +5,7 @@ import {
   REST_ORB_FPS_AMBIENT,
   REST_ORB_FPS_ENGAGED,
   REST_ORB_FPS_IDLE,
+  CALM_ORB_FPS,
   TIMER_LEAD_MS,
   createFrameLoop,
   frameDue,
@@ -69,27 +70,27 @@ function fakeDisplay(hz: number) {
 }
 
 describe('orbFrameBudget', () => {
-  it('paints every visible resting orb at a smooth 120 fps, focused or unfocused', () => {
-    expect(REST_ORB_FPS_IDLE).toBe(120)
+  it('paints a visible resting orb slowly, and at 120 fps with the idle-cadence kill switch on', () => {
+    expect(REST_ORB_FPS_IDLE).toBe(15)
     expect(REST_ORB_FPS_ENGAGED).toBe(120)
     expect(REST_ORB_FPS_AMBIENT).toBe(120)
-    expect(orbFrameBudget({ resting: true, engaged: true })).toBe(120)
-    expect(orbFrameBudget({ resting: true, engaged: false })).toBe(120)
+    expect(orbFrameBudget({ resting: true, engaged: true, lowSpecHardware: false })).toBe(REST_ORB_FPS_IDLE)
+    expect(orbFrameBudget({ resting: true, engaged: false, lowSpecHardware: false })).toBe(REST_ORB_FPS_IDLE)
     const on = { envValue: '1' }
-    expect(orbFrameBudget({ resting: true, engaged: true }, on)).toBe(REST_ORB_FPS_ENGAGED)
-    expect(orbFrameBudget({ resting: true, engaged: false }, on)).toBe(REST_ORB_FPS_AMBIENT)
+    expect(orbFrameBudget({ resting: true, engaged: true, lowSpecHardware: false }, on)).toBe(REST_ORB_FPS_ENGAGED)
+    expect(orbFrameBudget({ resting: true, engaged: false, lowSpecHardware: false }, on)).toBe(REST_ORB_FPS_AMBIENT)
   })
 
   it('runs every active orb state at native 120 Hz ProMotion ceiling', () => {
     expect(ORB_FPS_MAX).toBe(120)
-    expect(orbFrameBudget({ resting: false, engaged: true })).toBe(ORB_FPS_MAX)
-    expect(orbFrameBudget({ resting: false, engaged: false })).toBe(ORB_FPS_MAX)
+    expect(orbFrameBudget({ resting: false, engaged: true, lowSpecHardware: false })).toBe(ORB_FPS_MAX)
+    expect(orbFrameBudget({ resting: false, engaged: false, lowSpecHardware: false })).toBe(ORB_FPS_MAX)
   })
 
   it('no orb state or focus combination ever gets a 0 fps budget', () => {
     for (const resting of [true, false]) {
       for (const engaged of [true, false]) {
-        const fps = orbFrameBudget({ resting, engaged })
+        const fps = orbFrameBudget({ resting, engaged, lowSpecHardware: false })
         expect(fps).not.toBeNull()
         expect(fps as number).toBeGreaterThan(0)
         expect(fps as number).toBeLessThanOrEqual(120)
@@ -97,21 +98,21 @@ describe('orbFrameBudget', () => {
     }
   })
 
-  it('an unfocused resting orb on a 120 Hz panel paints cleanly at 120 fps with zero timer jitter', () => {
+  it('an unfocused resting orb on a 120 Hz panel sleeps on a timer between its slow frames', () => {
     const display = fakeDisplay(120)
     let paints = 0
     const loop = createFrameLoop(
       () => {
         paints += 1
       },
-      () => orbFrameBudget({ resting: true, engaged: false }),
+      () => orbFrameBudget({ resting: true, engaged: false, lowSpecHardware: false }),
       display.deps
     )
     loop.start()
     display.run(1000)
-    expect(paints).toBeGreaterThanOrEqual(118)
-    expect(paints).toBeLessThanOrEqual(121)
-    expect(display.stats.timers).toBe(0)
+    expect(paints).toBeGreaterThanOrEqual(10)
+    expect(paints).toBeLessThanOrEqual(16)
+    expect(display.stats.frameRequests).toBeLessThanOrEqual(paints + 2)
   })
 })
 
@@ -253,21 +254,19 @@ describe('createFrameLoop', () => {
 })
 
 describe('smooth 120 fps visible orb cadence across 60 Hz and 120 Hz displays', () => {
-  it('focused and unfocused visible resting orbs both run at 120 fps', () => {
-    expect(orbFrameBudget({ resting: true, engaged: true })).toBe(120)
-    expect(orbFrameBudget({ resting: true, engaged: false })).toBe(120)
-    expect(orbFrameBudget({ resting: false, engaged: true })).toBe(ORB_FPS_MAX)
-    expect(orbFrameBudget({ resting: false, engaged: false })).toBe(ORB_FPS_MAX)
+  it('focused and unfocused answering orbs both run at 120 fps', () => {
+    expect(orbFrameBudget({ resting: false, engaged: true, lowSpecHardware: false })).toBe(ORB_FPS_MAX)
+    expect(orbFrameBudget({ resting: false, engaged: false, lowSpecHardware: false })).toBe(ORB_FPS_MAX)
   })
 
-  it('a focused resting loop on a 60 Hz panel paints every vsync with zero timers', () => {
+  it('a focused answering loop on a 60 Hz panel paints every vsync with zero timers', () => {
     const display = fakeDisplay(60)
     let paints = 0
     const loop = createFrameLoop(
       () => {
         paints += 1
       },
-      () => orbFrameBudget({ resting: true, engaged: true }),
+      () => orbFrameBudget({ resting: false, engaged: true, lowSpecHardware: false }),
       display.deps
     )
     loop.start()
@@ -277,14 +276,14 @@ describe('smooth 120 fps visible orb cadence across 60 Hz and 120 Hz displays', 
     expect(display.stats.timers).toBe(0)
   })
 
-  it('a focused resting loop on a 120 Hz ProMotion panel paints every vsync at 120 fps with zero timers', () => {
+  it('a focused answering loop on a 120 Hz ProMotion panel paints every vsync at 120 fps with zero timers', () => {
     const display = fakeDisplay(120)
     let paints = 0
     const loop = createFrameLoop(
       () => {
         paints += 1
       },
-      () => orbFrameBudget({ resting: true, engaged: true }),
+      () => orbFrameBudget({ resting: false, engaged: true, lowSpecHardware: false }),
       display.deps
     )
     loop.start()
@@ -294,7 +293,7 @@ describe('smooth 120 fps visible orb cadence across 60 Hz and 120 Hz displays', 
     expect(display.stats.timers).toBe(0)
   })
 
-  it('transitioning from resting to listening stays locked at 120 fps without hitching', () => {
+  it('leaving rest for an answer speeds the running loop up without a restart', () => {
     const display = fakeDisplay(120)
     let resting = true
     let paints = 0
@@ -302,7 +301,7 @@ describe('smooth 120 fps visible orb cadence across 60 Hz and 120 Hz displays', 
       () => {
         paints += 1
       },
-      () => orbFrameBudget({ resting, engaged: true }),
+      () => orbFrameBudget({ resting, engaged: true, lowSpecHardware: false }),
       display.deps
     )
     loop.start()
@@ -310,48 +309,59 @@ describe('smooth 120 fps visible orb cadence across 60 Hz and 120 Hz displays', 
     const idlePaints = paints
     resting = false
     display.run(2000)
-    expect(idlePaints).toBeGreaterThanOrEqual(118)
-    expect(idlePaints).toBeLessThanOrEqual(121)
-    expect(paints - idlePaints).toBeGreaterThanOrEqual(118)
+    expect(idlePaints).toBeLessThanOrEqual(16)
+    expect(paints - idlePaints).toBeGreaterThanOrEqual(108)
     expect(paints - idlePaints).toBeLessThanOrEqual(121)
   })
 
-  it('keeps 120 fps across empty, bridged, launch-arg, and env override sources', () => {
-    expect(orbFrameBudget({ resting: true, engaged: true }, {})).toBe(120)
-    expect(orbFrameBudget({ resting: true, engaged: true }, { bridged: false })).toBe(120)
-    expect(orbFrameBudget({ resting: true, engaged: true }, { bridged: true })).toBe(REST_ORB_FPS_ENGAGED)
-    expect(orbFrameBudget({ resting: true, engaged: false }, { bridged: true })).toBe(REST_ORB_FPS_AMBIENT)
-    expect(orbFrameBudget({ resting: true, engaged: true }, { argv: ['--metis-perf-idle-orb-off'] })).toBe(120)
-    for (const envValue of [undefined, '', '0', '1', 'true', 'yes', ' 1', '1\n', 'off']) {
-      expect(orbFrameBudget({ resting: true, engaged: true }, { envValue })).toBe(120)
-      expect(orbFrameBudget({ resting: true, engaged: false }, { envValue })).toBe(120)
+  it('only a set kill switch restores the fast resting cadence across every source', () => {
+    expect(orbFrameBudget({ resting: true, engaged: true, lowSpecHardware: false }, {})).toBe(REST_ORB_FPS_IDLE)
+    expect(orbFrameBudget({ resting: true, engaged: true, lowSpecHardware: false }, { bridged: false })).toBe(
+      REST_ORB_FPS_IDLE
+    )
+    expect(orbFrameBudget({ resting: true, engaged: true, lowSpecHardware: false }, { bridged: true })).toBe(
+      REST_ORB_FPS_ENGAGED
+    )
+    expect(orbFrameBudget({ resting: true, engaged: false, lowSpecHardware: false }, { bridged: true })).toBe(
+      REST_ORB_FPS_AMBIENT
+    )
+    expect(
+      orbFrameBudget({ resting: true, engaged: true, lowSpecHardware: false }, { argv: ['--metis-perf-idle-orb-off'] })
+    ).toBe(120)
+    for (const envValue of [undefined, '', '0', 'true', 'yes', ' 1', '1\n', 'off']) {
+      expect(orbFrameBudget({ resting: true, engaged: true, lowSpecHardware: false }, { envValue })).toBe(
+        REST_ORB_FPS_IDLE
+      )
     }
+    expect(orbFrameBudget({ resting: true, engaged: false, lowSpecHardware: false }, { envValue: '1' })).toBe(
+      REST_ORB_FPS_AMBIENT
+    )
   })
 
   it('readIdleOrbSources reads METIS_PERF_IDLE_ORB_OFF from process when present', () => {
     vi.stubEnv('METIS_PERF_IDLE_ORB_OFF', '1')
     try {
       expect(readIdleOrbSources().envValue).toBe('1')
-      expect(orbFrameBudget({ resting: true, engaged: true })).toBe(REST_ORB_FPS_ENGAGED)
+      expect(orbFrameBudget({ resting: true, engaged: true, lowSpecHardware: false })).toBe(REST_ORB_FPS_ENGAGED)
       vi.stubEnv('METIS_PERF_IDLE_ORB_OFF', '0')
       expect(readIdleOrbSources().envValue).toBe('0')
-      expect(orbFrameBudget({ resting: true, engaged: false })).toBe(REST_ORB_FPS_IDLE)
+      expect(orbFrameBudget({ resting: true, engaged: false, lowSpecHardware: false })).toBe(REST_ORB_FPS_IDLE)
     } finally {
       vi.unstubAllEnvs()
     }
   })
 
-  it('Jarvis cloud runs at a smooth 120 fps in idle, listening, thinking and speaking', () => {
-    expect(jarvisLoopFps('idle')).toBe(120)
-    expect(jarvisLoopFps('idle')).toBe(REST_ORB_FPS_IDLE)
-    for (const state of ['listening', 'thinking', 'speaking', '', 'IDLE']) {
-      expect(jarvisLoopFps(state)).toBe(ORB_FPS_MAX)
+  it('Jarvis cloud rests slowly, waits calmly and runs at 120 fps while thinking or speaking', () => {
+    expect(jarvisLoopFps('idle', undefined, false)).toBe(REST_ORB_FPS_IDLE)
+    expect(jarvisLoopFps('listening', undefined, false)).toBe(CALM_ORB_FPS)
+    for (const state of ['thinking', 'speaking', '', 'IDLE']) {
+      expect(jarvisLoopFps(state, undefined, false)).toBe(ORB_FPS_MAX)
     }
-    expect(jarvisLoopFps('idle', { envValue: '1' })).toBe(ORB_FPS_MAX)
-    expect(jarvisLoopFps('listening', { envValue: '1' })).toBe(ORB_FPS_MAX)
-    expect(jarvisLoopFps('idle', { bridged: true })).toBe(ORB_FPS_MAX)
-    expect(jarvisLoopFps('idle', { argv: ['--metis-perf-idle-orb-off'] })).toBe(ORB_FPS_MAX)
-    expect(jarvisLoopFps('idle', { envValue: 'true' })).toBe(REST_ORB_FPS_IDLE)
+    expect(jarvisLoopFps('idle', { envValue: '1' }, false)).toBe(ORB_FPS_MAX)
+    expect(jarvisLoopFps('listening', { envValue: '1' }, false)).toBe(ORB_FPS_MAX)
+    expect(jarvisLoopFps('idle', { bridged: true }, false)).toBe(ORB_FPS_MAX)
+    expect(jarvisLoopFps('idle', { argv: ['--metis-perf-idle-orb-off'] }, false)).toBe(ORB_FPS_MAX)
+    expect(jarvisLoopFps('idle', { envValue: 'true' }, false)).toBe(REST_ORB_FPS_IDLE)
   })
 })
 
@@ -359,21 +369,21 @@ describe('device tier cadence (004-US2-AS1)', () => {
   const off = {} // no kill switch
   const lowHw = { lowSpecHardware: false } // tier alone decides, not the navigator
 
-  it('004-US2-AS1: low-end rests at <= 30 fps focused or not, and caps active at 60 fps', () => {
+  it('004-US2-AS1: low-end rests at <= 8 fps focused or not, and caps active at 60 fps', () => {
     for (const engaged of [true, false]) {
-      expect(orbFrameBudget({ resting: true, engaged, deviceTier: 'low-end', ...lowHw }, off)).toBe(30)
+      expect(orbFrameBudget({ resting: true, engaged, deviceTier: 'low-end', ...lowHw }, off)).toBe(8)
     }
     expect(orbFrameBudget({ resting: false, engaged: true, deviceTier: 'low-end' }, off)).toBe(60)
     expect(orbFrameBudget({ resting: false, engaged: false, deviceTier: 'low-end' }, off)).toBe(60)
   })
 
-  it('004-US2-AS1: ultra-low-end keeps 15 fps unfocused, rests at 30 focused, caps active at 60 fps', () => {
-    expect(orbFrameBudget({ resting: true, engaged: false, deviceTier: 'ultra-low-end' }, off)).toBe(15)
-    expect(orbFrameBudget({ resting: true, engaged: true, deviceTier: 'ultra-low-end' }, off)).toBe(30)
+  it('004-US2-AS1: ultra-low-end rests at 6 fps unfocused and 8 focused, caps active at 60 fps', () => {
+    expect(orbFrameBudget({ resting: true, engaged: false, deviceTier: 'ultra-low-end' }, off)).toBe(6)
+    expect(orbFrameBudget({ resting: true, engaged: true, deviceTier: 'ultra-low-end' }, off)).toBe(8)
     expect(orbFrameBudget({ resting: false, engaged: true, deviceTier: 'ultra-low-end' }, off)).toBe(60)
   })
 
-  it('004-US2-AS1: mid-range and high-end cadence is unchanged', () => {
+  it('004-US2-AS1: mid-range and high-end rest at the standard cadence', () => {
     for (const deviceTier of ['mid-range', 'high-end'] as const) {
       expect(orbFrameBudget({ resting: true, engaged: true, deviceTier, ...lowHw }, off)).toBe(REST_ORB_FPS_IDLE)
       expect(orbFrameBudget({ resting: true, engaged: false, deviceTier, ...lowHw }, off)).toBe(REST_ORB_FPS_IDLE)
@@ -395,8 +405,8 @@ describe('device tier cadence (004-US2-AS1)', () => {
     const host = globalThis as typeof globalThis & { metisPerf?: { deviceTier?: string } }
     try {
       host.metisPerf = { deviceTier: 'low-end' }
-      expect(orbFrameBudget({ resting: true, engaged: false, ...lowHw }, off)).toBe(30)
-      expect(orbFrameBudget({ resting: false, engaged: false }, off)).toBe(60)
+      expect(orbFrameBudget({ resting: true, engaged: false, ...lowHw }, off)).toBe(8)
+      expect(orbFrameBudget({ resting: false, engaged: false, lowSpecHardware: false }, off)).toBe(60)
       host.metisPerf = { deviceTier: 'mid-range' }
       expect(orbFrameBudget({ resting: true, engaged: false, ...lowHw }, off)).toBe(REST_ORB_FPS_IDLE)
       host.metisPerf = { deviceTier: 'not-a-tier' }
@@ -406,14 +416,16 @@ describe('device tier cadence (004-US2-AS1)', () => {
     }
   })
 
-  it('004-US2-AS1: jarvis idles at 30 fps on low-end, 15 on ultra-low-end, 60 when active; mid unchanged', () => {
+  it('004-US2-AS1: jarvis idles at 8 fps on low-end, 6 on ultra-low-end, waits at 10, 60 when active', () => {
     // lowSpecHardware false pins the navigator verdict so the host machine cannot change the result.
-    expect(jarvisLoopFps('idle', off, false, 'low-end')).toBe(30)
-    expect(jarvisLoopFps('idle', off, undefined, 'ultra-low-end')).toBe(15)
-    expect(jarvisLoopFps('listening', off, false, 'low-end')).toBe(60)
-    expect(jarvisLoopFps('listening', off, undefined, 'ultra-low-end')).toBe(60)
+    expect(jarvisLoopFps('idle', off, false, 'low-end')).toBe(8)
+    expect(jarvisLoopFps('idle', off, undefined, 'ultra-low-end')).toBe(6)
+    expect(jarvisLoopFps('listening', off, false, 'low-end')).toBe(10)
+    expect(jarvisLoopFps('listening', off, undefined, 'ultra-low-end')).toBe(10)
+    expect(jarvisLoopFps('thinking', off, false, 'low-end')).toBe(60)
+    expect(jarvisLoopFps('speaking', off, undefined, 'ultra-low-end')).toBe(60)
     expect(jarvisLoopFps('idle', off, false, 'mid-range')).toBe(REST_ORB_FPS_IDLE)
-    expect(jarvisLoopFps('listening', off, false, 'high-end')).toBe(ORB_FPS_MAX)
+    expect(jarvisLoopFps('listening', off, false, 'high-end')).toBe(CALM_ORB_FPS)
   })
 
   describe('a bridged tier never lifts the navigator ultra-low verdict', () => {
@@ -433,27 +445,27 @@ describe('device tier cadence (004-US2-AS1)', () => {
 
     it('004-US2-AS1: bridged low-end with a navigator-ultra machine gets the ultra cadence', async () => {
       const loop = await withNavigator(ultraNav)
-      expect(loop.orbFrameBudget({ resting: true, engaged: false, deviceTier: 'low-end' }, off)).toBe(15)
-      expect(loop.orbFrameBudget({ resting: true, engaged: true, deviceTier: 'low-end' }, off)).toBe(30)
-      expect(loop.jarvisLoopFps('idle', off, undefined, 'low-end')).toBe(15)
+      expect(loop.orbFrameBudget({ resting: true, engaged: false, deviceTier: 'low-end' }, off)).toBe(6)
+      expect(loop.orbFrameBudget({ resting: true, engaged: true, deviceTier: 'low-end' }, off)).toBe(8)
+      expect(loop.jarvisLoopFps('idle', off, undefined, 'low-end')).toBe(6)
     })
 
     it('004-US2-AS1: bridged mid-range with a navigator-ultra machine gets the ultra cadence', async () => {
       const loop = await withNavigator(ultraNav)
-      expect(loop.orbFrameBudget({ resting: true, engaged: false, deviceTier: 'mid-range' }, off)).toBe(15)
-      expect(loop.jarvisLoopFps('idle', off, undefined, 'mid-range')).toBe(15)
+      expect(loop.orbFrameBudget({ resting: true, engaged: false, deviceTier: 'mid-range' }, off)).toBe(6)
+      expect(loop.jarvisLoopFps('idle', off, undefined, 'mid-range')).toBe(6)
     })
 
     it('004-US2-AS1: bridged ultra-low-end is ultra even when the navigator looks roomy', async () => {
       const loop = await withNavigator(roomyNav)
-      expect(loop.orbFrameBudget({ resting: true, engaged: false, deviceTier: 'ultra-low-end' }, off)).toBe(15)
-      expect(loop.jarvisLoopFps('idle', off, undefined, 'ultra-low-end')).toBe(15)
+      expect(loop.orbFrameBudget({ resting: true, engaged: false, deviceTier: 'ultra-low-end' }, off)).toBe(6)
+      expect(loop.jarvisLoopFps('idle', off, undefined, 'ultra-low-end')).toBe(6)
     })
 
-    it('004-US2-AS1: bridged low-end with a roomy navigator keeps the low-end 30 fps cap', async () => {
+    it('004-US2-AS1: bridged low-end with a roomy navigator keeps the low-end 8 fps cap', async () => {
       const loop = await withNavigator(roomyNav)
-      expect(loop.orbFrameBudget({ resting: true, engaged: false, deviceTier: 'low-end' }, off)).toBe(30)
-      expect(loop.jarvisLoopFps('idle', off, undefined, 'low-end')).toBe(30)
+      expect(loop.orbFrameBudget({ resting: true, engaged: false, deviceTier: 'low-end' }, off)).toBe(8)
+      expect(loop.jarvisLoopFps('idle', off, undefined, 'low-end')).toBe(8)
     })
   })
 })

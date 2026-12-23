@@ -6,7 +6,8 @@
  */
 
 import type { StreamCacheUsage } from '@shared/operator'
-import { CODEX_BASE_MODEL, CODEX_THINK_MODEL, PROVIDERS } from '@shared/providers'
+import { PROVIDERS, CODEX_BASE_MODEL, CODEX_THINK_MODEL } from '@shared/providers'
+import { MODEL_LADDER, namingModel, rememberModel, workingModel } from '@shared/model-ladder'
 
 /** Set by cli-warm-wiring so cli.ts's boot warm-up can start the warm session without importing it (a cycle). */
 export const cliWarmHooks: { onPrewarm?: () => void } = {}
@@ -26,10 +27,12 @@ export const LEAN_CLAUDE_ARGS = [
 
 /** codex-cli lean flags, model, effort and MCP flags (verified on codex-cli 0.167.0). The owner's own config (hooks, skills, plugins, MCP
  *  OAuth workers) keeps `codex exec` running long after its answer, so it is ignored, as are rules and the
- *  session files; auth still comes from CODEX_HOME. A normal (fast model) ask reasons lightly; anything else
- *  gets medium. The values carry no quotes: the CLI reads an unparseable value as a plain string, and a quote
- *  in an arg is refused on the Windows .cmd shim path (see cmdShimSpawn). */
+ *  session files; auth still comes from CODEX_HOME. A normal (cheap model) ask reasons lightly; anything else
+ *  gets medium. A step-up run on the cheap model is named `model#medium` (see codexStepModel). The values carry
+ *  no quotes: the CLI reads an unparseable value as a plain string, and a quote in an arg is refused on the
+ *  Windows .cmd shim path (see cmdShimSpawn). */
 export function codexModelArgs(model: string): string[] {
+  const [id = '', effort] = model.split('#')
   return [
     '--ignore-user-config',
     '--ephemeral',
@@ -37,17 +40,27 @@ export function codexModelArgs(model: string): string[] {
     '-c',
     'features.hooks=false',
     '-c',
-    `model_reasoning_effort=${model === CODEX_BASE_MODEL ? 'low' : 'medium'}`,
+    `model_reasoning_effort=${effort ?? MODEL_LADDER['codex-cli']![isCodexBaseModel(id) ? 'base' : 'think'].effort}`,
     '-c',
     'mcp_servers={}',
-    ...(model ? ['-m', model] : [])
+    ...(id ? ['-m', id] : [])
   ]
 }
 
-/** The other approved codex model, for the one retry after a refusal; none for a model outside the pair. */
+const isCodexBaseModel = (id: string): boolean => !!MODEL_LADDER['codex-cli']?.base.ids.includes(id)
+
+/** The step-up model needs codex-cli 0.159.0; an older or unreadable version thinks harder on the cheap model. */
+export function codexStepModel(model: string, version: string | undefined): string {
+  if (model !== CODEX_THINK_MODEL) return model
+  const [, major = 0, minor = 0] = (/(\d+)\.(\d+)\.\d+/.exec(version ?? '') ?? []).map(Number)
+  return major > 0 || minor >= 159 ? model : `${CODEX_BASE_MODEL}#medium`
+}
+
+/** The one retry after a refusal. A normal question stays on a cheap model; a step-up goes to the cheap model with
+ *  more effort. None for a model outside the ladder. */
 export function codexSiblingModel(model: string): string {
-  if (model === CODEX_BASE_MODEL) return CODEX_THINK_MODEL
-  return model === CODEX_THINK_MODEL ? CODEX_BASE_MODEL : ''
+  const [id] = model.split('#')
+  return id === CODEX_THINK_MODEL ? `${MODEL_LADDER['codex-cli']!.base.ids[0]}#medium` : ''
 }
 
 /** A normal question to a CLI provider (its fast model) that has printed nothing for this long fails over. */
@@ -56,7 +69,7 @@ const BASE_CLI_IDLE_MS = 25_000
 /** Idle budget for a CLI ask: the caller's, capped at 25 s for a normal question answered by the fast model.
  *  Think/deep models, recaps, summaries and vision keep the caller's budget. */
 export function cliAskIdleMs(a: { mode: string; model: string; idleMs: number | undefined }): number | undefined {
-  const base = a.mode === 'answer' && (a.model === CODEX_BASE_MODEL || a.model === PROVIDERS['claude-cli'].fastModel)
+  const base = a.mode === 'answer' && (isCodexBaseModel(a.model) || a.model === PROVIDERS['claude-cli'].fastModel)
   return base ? Math.min(a.idleMs ?? BASE_CLI_IDLE_MS, BASE_CLI_IDLE_MS) : a.idleMs
 }
 
@@ -127,14 +140,14 @@ interface FallbackOpts {
   model: string
   handlers: {
     onDelta: (text: string) => void
-    onDone: (u: StreamCacheUsage) => void
+    onDone: (u: StreamCacheUsage, completion?: { status: 'complete'; model?: string }) => void
     onError: (message: string) => void
   }
 }
 
 /**
  * Run a codex ask; when it fails before any answer text because the pinned model is not supported, run it
- * once more with the same prompt and the sibling approved model (an empty model id still omits `-m`). Everything
+ * once more with the same prompt and the sibling approved model (remembered for the session once it answers) (an empty model id still omits `-m`). Everything
  * else, a model with no sibling and a second failure go to the caller's own onError unchanged.
  */
 export function withCodexModelFallback<T extends FallbackOpts>(
@@ -142,16 +155,19 @@ export function withCodexModelFallback<T extends FallbackOpts>(
   run: (o: T) => { abort: () => void }
 ): { abort: () => void } {
   if (opts.providerId !== 'codex-cli' || !opts.model) return run(opts)
-  const sibling = codexSiblingModel(opts.model)
+  const model = workingModel(opts.providerId, opts.model)
+  const sibling = codexSiblingModel(model)
   let aborted = false
   let streamed = false
   let retried = false
   let current: { abort: () => void }
-  current = run({
+  const attempt: T = {
     ...opts,
+    model,
     handlers: {
-      ...opts.handlers,
+      ...namingModel(opts.handlers, opts.model, model),
       onDelta: (text) => {
+        if (retried && !streamed) rememberModel(opts.providerId, opts.model, sibling)
         streamed = true
         opts.handlers.onDelta(text)
       },
@@ -160,10 +176,12 @@ export function withCodexModelFallback<T extends FallbackOpts>(
           return opts.handlers.onError(message)
         }
         retried = true
-        current = run({ ...opts, model: sibling })
+        const { onDone } = namingModel(opts.handlers, opts.model, sibling)
+        current = run({ ...attempt, model: sibling, handlers: { ...attempt.handlers, onDone } })
       }
     }
-  })
+  }
+  current = run(attempt)
   return {
     abort: () => {
       aborted = true

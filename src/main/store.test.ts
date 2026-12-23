@@ -1,9 +1,19 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync, existsSync, statSync, utimesSync } from 'node:fs'
+import {
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  existsSync,
+  utimesSync
+} from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { app, safeStorage } from 'electron'
 import { DEFAULT_SETTINGS } from '@shared/ipc'
+import { PROVIDERS } from '@shared/providers'
 import {
   MODEL_POLICY_CAPABILITIES,
   effectiveLocalSpeechPackPolicy,
@@ -464,19 +474,25 @@ describe('store', () => {
     expect(u.conversationMinutes).toBe(60)
   })
 
-  it('heals a persisted provider-retired model id on read, without needing a settings save (MQA-001)', () => {
-    // A user who once picked 'deepseek-chat' has it in providerModels forever — and that override beats
-    // every registry default in resolveModelTier. DeepSeek retired the id on 2026-07-24, so without this
-    // migration every request 400s and reads to the user as "my API key stopped working" (MQA tracked).
+  it('never rewrites a saved model id on read, retired or not', () => {
     setSettings({
       provider: 'deepseek',
-      providerModels: { deepseek: 'deepseek-chat' },
+      providerModels: { deepseek: 'deepseek-chat', openai: 'gpt-4o' },
       providerModelsThinking: { deepseek: 'deepseek-reasoner' }
     })
+    const s = getSettings()
+    expect(s.providerModels.deepseek).toBe('deepseek-chat')
+    expect(s.providerModels.openai).toBe('gpt-4o')
+    expect(s.providerModelsThinking.deepseek).toBe('deepseek-reasoner')
+  })
 
-    const healed = getSettings()
-    expect(healed.providerModels.deepseek).toBe('deepseek-v4-flash')
-    expect(healed.providerModelsThinking.deepseek).toBe('deepseek-v4-flash')
+  it('keeps every id a model list offers', () => {
+    for (const def of Object.values(PROVIDERS)) {
+      for (const model of def.models) {
+        setSettings({ providerModels: { [def.id]: model } })
+        expect(getSettings().providerModels[def.id], `${def.id} ${model}`).toBe(model)
+      }
+    }
   })
 
   it('leaves a live model id and an unrelated provider override untouched', () => {
@@ -500,6 +516,15 @@ describe('store', () => {
     expect(s.temperature).toBe(0.9) // user wins over managed
     expect(s.suggestEverySec).toBe(30) // managed wins over default
     expect(s.contentProtection).toBe(false) // untouched default: visible in a screen share
+  })
+
+  it('keeps a model id pinned by a managed config', () => {
+    writeFileSync(
+      join(userData, 'managed-config.json'),
+      JSON.stringify({ providerModels: { anthropic: 'claude-sonnet-4-5', openai: 'gpt-4o-mini' } }),
+      'utf8'
+    )
+    expect(getSettings().providerModels).toMatchObject({ anthropic: 'claude-sonnet-4-5', openai: 'gpt-4o-mini' })
   })
 
   it('reads localSpeechPack as a raw MDM policy key, not a user setting', () => {
@@ -768,23 +793,18 @@ describe('store', () => {
       expect(existsSync(`${settingsFile}.tmp`)).toBe(false)
     })
 
-    it('does not treat an irrecoverably corrupt settings file as a fresh profile or overwrite it', () => {
+    it('keeps a corrupt settings file aside and reads a later repair', () => {
       const settingsFile = join(userData, 'settings.json')
       const corrupt = Buffer.from('{ definitely not valid settings JSON')
       writeFileSync(settingsFile, corrupt)
-      const originalMtime = statSync(settingsFile).mtime
 
-      expect(getSettings().asrEngine).toBe('parakeet')
-      expect(hardware.totalmem).not.toHaveBeenCalled()
-      expect(() => setSettings({ onboardingDone: true })).toThrow(/can't read its existing settings file/)
-      expect(readFileSync(settingsFile)).toEqual(corrupt)
-      expect(readFileSync(`${settingsFile}.recovered`)).toEqual(corrupt)
+      expect(getSettings().onboardingDone).toBe(false)
+      const aside = readdirSync(userData).filter((name) => name.startsWith('settings.json.damaged-'))
+      expect(aside).toHaveLength(1)
+      expect(readFileSync(join(userData, aside[0]))).toEqual(corrupt)
       expect(existsSync(`${settingsFile}.tmp`)).toBe(false)
 
-      // Preserve the cache key's mtime while repairing the live file. A fresh-shaped snapshot cached
-      // from the corrupt read would hide this repair; an uncached fail-closed read observes it.
       writeFileSync(settingsFile, JSON.stringify({ provider: 'openai', onboardingDone: true }), 'utf8')
-      utimesSync(settingsFile, originalMtime, originalMtime)
       expect(getSettings().provider).toBe('openai')
     })
   })
@@ -888,7 +908,10 @@ describe('store', () => {
       expect(s.profile.name).toBe('Ada Example')
       expect(s.profile.company).toBe('Example Studio')
       expect(s.provider).toBe('openai')
-      expect(readFileSync(`${settingsFile}.recovered`, 'utf8')).toBe(recovered)
+      // The used copy is set aside byte for byte, so it can never be restored a second time.
+      const aside = readdirSync(userData).filter((name) => name.startsWith('settings.json.damaged-'))
+      expect(aside.map((name) => readFileSync(join(userData, name), 'utf8'))).toContain(recovered)
+      expect(existsSync(`${settingsFile}.recovered`)).toBe(false)
     })
 
     it('a whitespace-only settings.json still recovers the profile', () => {
@@ -908,12 +931,12 @@ describe('store', () => {
   })
 
   describe('durable settings replace', () => {
-    it('writes settings through writeFileDurableSync at the save and the legacy migration', () => {
+    it('writes settings through writeFileDurableSync at the save, the legacy migration and a recovery', () => {
       const text = readModuleSource(__dirname, './store').text
       const calls = text.match(
         /writeFileDurableSync\(settingsPath\(\), serializeUserRaw\([^)]*\), 0o600, settingsDurableIo\)/g
       )
-      expect(calls).toHaveLength(2)
+      expect(calls).toHaveLength(3)
     })
   })
 
@@ -1227,52 +1250,20 @@ describe('store', () => {
     })
   })
 
-  // Cloudflare is the one provider whose endpoint Métis cannot know: each operator deploys their own
-  // Worker (holding the Cloudflare ACCOUNT token as a Wrangler secret) and hands out a METIS_PROXY_KEY.
-  describe('Cloudflare — operator-supplied endpoint', () => {
-    it('refuses to Test a key before the Worker URL is set, without making a network call', async () => {
-      // Without this guard the OpenAI SDK falls back to its own default base URL (api.openai.com) and the
-      // "Test" button would send the METIS_PROXY_KEY to OpenAI. A sandboxed test has no network, so the
-      // specific message (not a connection error) is what proves the guard fired first.
-      setSettings({ cloudflareBaseUrl: '' })
-
-      const result = await testApiKey('cloudflare', 'operator-issued-proxy-secret')
-
-      expect(result.ok).toBe(false)
-      expect(result.error).toBe('Cloudflare needs your Worker URL in Advanced settings first.')
-    })
-
-    it('stores the METIS_PROXY_KEY through the same encrypted path as every other provider key', async () => {
-      // The per-user proxy key is a credential, so it must never land in settings.json next to the URL.
-      setApiKey('cloudflare', 'operator-issued-proxy-secret')
-      setSettings({ cloudflareBaseUrl: 'https://metis-ai.example.workers.dev/v1' })
-
-      expect(getApiKey('cloudflare')).toBe('operator-issued-proxy-secret')
-      const persisted = readPersisted(join(userData, 'settings.json'))
-      expect(JSON.stringify(persisted)).not.toContain('operator-issued-proxy-secret')
-      // The endpoint itself is not a secret and does belong in settings.
-      expect(persisted.cloudflareBaseUrl).toBe('https://metis-ai.example.workers.dev/v1')
-    })
-
-    it('MQA-213: Test shows the operator sentence, and never the routing marker that carries it', async () => {
-      setSettings({ cloudflareBaseUrl: 'https://metis-ai.example.workers.dev/v1' })
-      // What the Worker actually puts on the wire when Cloudflare rejects the OPERATOR's account token.
-      // The '[metis-proxy-config]' prefix exists so the ask path can tell an operator fault from an
-      // ordinary 502 blip; it is routing plumbing, and a user cannot act on it.
+  describe('testApiKey gateway errors', () => {
+    it('MQA-213: Test shows the gateway sentence, and never the routing marker that carries it', async () => {
+      setSettings({ customBaseUrl: 'https://gateway.example.test/v1' })
+      // The '[metis-proxy-config]' prefix is routing plumbing for the ask path; a user cannot act on it.
       vi.stubGlobal(
         'fetch',
         async () =>
-          new Response(
-            '502 [metis-proxy-config] Cloudflare rejected this proxy account credential. ' +
-              'The operator needs to check CLOUDFLARE_API_TOKEN and CF_ACCOUNT_ID.',
-            { status: 502 }
-          )
+          new Response('[metis-proxy-config] The operator needs to check the gateway credential.', { status: 502 })
       )
 
-      const result = await testApiKey('cloudflare', 'operator-issued-proxy-secret')
+      const result = await testApiKey('custom', 'operator-issued-proxy-secret')
 
       expect(result.ok).toBe(false)
-      expect(result.error).toContain('The operator needs to check CLOUDFLARE_API_TOKEN')
+      expect(result.error).toContain('The operator needs to check the gateway credential.')
       expect(result.error).not.toContain('[metis-proxy-config]')
     })
   })

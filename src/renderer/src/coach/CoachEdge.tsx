@@ -467,6 +467,8 @@ export function CoachEdge(): JSX.Element | null {
         enabled: true,
         aiReady: view.aiReady,
         reflex: view.reflex ?? null,
+        nothingNew: view.nothingNew === true,
+        setGoal: (goal) => act({ type: 'goal', goal: goal.slice(0, 160) }),
         actionNotice: coachActionNotice(view.actionNotice)
       },
     [view]
@@ -499,9 +501,7 @@ export function CoachEdge(): JSX.Element | null {
         setExternallyRequestedCompany('')
         setActiveTool((cur) => {
           const target = cur === next ? null : next
-          if (target !== 'prep') {
-            settlePendingPrepLookups('Company prep closed')
-          }
+          if (target !== 'prep') settlePendingPrepLookups('Company prep closed')
           if (target === null) act('prep-clear')
           return target
         })

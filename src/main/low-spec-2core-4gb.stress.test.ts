@@ -314,7 +314,8 @@ describe('2-Core / 4 GB RAM Windows Readiness & Endurance Stress Suite', () => {
       const realigned = realignSavedLinesWithDiarization(rawLines, timeline, vbx.segments)
       const resolved = resolveClusterDisplayNames({
         turns: realigned.lines,
-        attendees: scenario.attendees
+        attendees: scenario.attendees,
+        callMatched: true
       })
       expect(resolved.mapping.get('Speaker 1')).toBe(scenario.attendees[0])
       expect(resolved.mapping.get('Speaker 2')).toBe(scenario.attendees[1])
