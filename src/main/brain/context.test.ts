@@ -45,6 +45,7 @@ vi.mock('./store', async (importOriginal) => {
 import { buildBrainContext, buildBrainContextWithSources, formatDeal, resetMatchKeyCacheForTests } from './context'
 import { writePerson, writeAccount, writeDeal, readIndex, writeIndex } from './store'
 import { canonicalSourceRootId } from './inputs'
+import { configureMeetingSpeechReadLimitBytes } from '../features/meetings/meeting-speech'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 
 const settingsFor = (folder: string): Settings => ({ meetingsFolder: folder }) as Settings
@@ -537,6 +538,7 @@ describe('buildBrainContext — what was agreed reaches the model (walk F7)', ()
   beforeEach(async () => {
     resetMatchKeyCacheForTests()
     folder = mkdtempSync(join(tmpdir(), 'asktoto-brain-notes-'))
+    configureMeetingSpeechReadLimitBytes(1024 * 1024)
     s = settingsFor(folder)
     writeFileSync(join(folder, FILE), SAVED)
     const rootId = (await canonicalSourceRootId(folder))!
@@ -556,6 +558,7 @@ describe('buildBrainContext — what was agreed reaches the model (walk F7)', ()
   })
   afterEach(async () => {
     await settleBrainWritesForTests()
+    configureMeetingSpeechReadLimitBytes(undefined)
     rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   })
 
