@@ -73,6 +73,40 @@ describe('memoryIdentitySource', () => {
     expect(identity()).toEqual({ kind: 'verified', scope: { tenantKey: key('1'), ownerKey: key('b') } })
   })
 
+  it('asks once although reading the sign-in configuration asks again whose settings they are', () => {
+    const w = world()
+    const inside: string[] = []
+    // The configuration of the sign-in is in the settings, and reading a setting asks for the identity first.
+    w.deps.signedIn.mockImplementation(() => {
+      inside.push(identity().kind)
+      return w.state.signedIn
+    })
+    const identity = memoryIdentitySource(w.deps)
+    expect(identity()).toEqual({ kind: 'signed-out' })
+    w.state.signedIn = true // the per-install salt has not loaded: this answer is never kept
+    w.state.generation += 1
+    expect(identity()).toEqual({ kind: 'unverified' })
+    w.state.owner = key('a')
+    w.state.tenant = key('1')
+    expect(identity().kind).toBe('verified')
+    w.state.signedIn = false
+    w.state.generation += 1
+    expect(identity()).toEqual({ kind: 'signed-out' })
+    expect(w.deps.signedIn).toHaveBeenCalledTimes(4)
+    expect(inside).toEqual(['signed-out', 'signed-out', 'unverified', 'verified']) // the former answer, each time
+  })
+
+  it('a configuration that cannot be read does not leave the former answer in force', () => {
+    const w = world()
+    w.deps.signedIn.mockImplementationOnce(() => {
+      throw new Error('unreadable')
+    })
+    const identity = memoryIdentitySource(w.deps)
+    expect(identity).toThrow('unreadable')
+    w.state.unsigned = true
+    expect(identity()).toEqual({ kind: 'local-unsigned' })
+  })
+
   it('re-reads a signed-out answer after a second, and at once when a session starts', () => {
     const w = world()
     const identity = memoryIdentitySource(w.deps)

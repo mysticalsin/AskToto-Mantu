@@ -12,13 +12,23 @@ type Line = { text: string; code?: MetisCommandNotice['code'] } & Pick<
 /** How long an honest sentence stays up when nothing needs the person's attention. */
 const LINE_MS = 8_000
 
+/** Under the full bar the sentence has a row of its own. On a surface of fixed size it lies on top. */
+export const commandLinePlace = (ownRow: boolean): string =>
+  ownRow ? 'order-last' : 'absolute inset-x-4 bottom-3 z-[89]'
+
 /**
  * Hosts the voice-action confirmation surface: the card for the proposal main published, then the sentence that
  * tells the person what happened (done, couldn't confirm, timed out), plus honest copy for a command that could not
  * start and the once-only boot recovery notices. Every decision goes through main, which owns the nonce, the args
  * hash and the lifetime; this component holds none of that authority. Opus owns the final visual design (V05).
  */
-export function CommandProposalHost({ state }: { state: MetisCommandState }): JSX.Element | null {
+export function CommandProposalHost({
+  state,
+  ownRow = false
+}: {
+  state: MetisCommandState
+  ownRow?: boolean
+}): JSX.Element | null {
   const [line, setLine] = useState<Line | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const show = useCallback((next: Line | null) => {
@@ -81,7 +91,7 @@ export function CommandProposalHost({ state }: { state: MetisCommandState }): JS
         />
       ) : null}
       {line ? (
-        <div className="pointer-events-auto absolute inset-x-4 bottom-3 z-[89]" data-metis-command-line="1">
+        <div className={`pointer-events-auto ${commandLinePlace(ownRow)}`} data-metis-command-line="1">
           <p
             role="status"
             className="glass-strong m-0 rounded-xl border border-white/15 px-3 py-2 text-[12px] text-[color:var(--color-ink)]"

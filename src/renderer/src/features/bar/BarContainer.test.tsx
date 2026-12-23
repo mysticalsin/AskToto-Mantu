@@ -58,7 +58,8 @@ vi.mock('../../components/WalkthroughCoachDock', () => ({
   WalkthroughCoachDock: () => null
 }))
 vi.mock('../../components/CommandProposalHost', () => ({
-  CommandProposalHost: () => null
+  CommandProposalHost: (props: { ownRow?: boolean }) =>
+    React.createElement('div', { 'data-marker': 'notice', 'data-own-row': String(props.ownRow) })
 }))
 vi.mock('../../components/CloudSpeechConsentPrompt', () => ({
   CloudSpeechConsentPrompt: () => null
@@ -181,6 +182,14 @@ describe('BarContainer', () => {
     expect(markup).not.toContain('data-marker="control-pill"')
     expect(markup).toContain('data-marker="toasts"')
     expect(markup).toContain('data-marker="voice-actions"')
+  })
+
+  it('gives the one-line notice a row of its own under the full bar only, so it covers no button there', () => {
+    const bar = { showBarOrb: false, rightEdgeDockVisible: false, overlayPeeked: false }
+    expect(html(bar)).toContain('data-own-row="true"')
+    expect(html({ showBarOrb: true, minimized: true })).toContain('data-own-row="false"')
+    expect(html({ rightEdgeDockVisible: true, rightEdgePresentation: true })).toContain('data-own-row="false"')
+    expect(html({ ...bar, view: 'settings' })).toContain('data-own-row="false"')
   })
 
   it('publishes the coach edge as visible until hide-from-share is explicitly on', () => {

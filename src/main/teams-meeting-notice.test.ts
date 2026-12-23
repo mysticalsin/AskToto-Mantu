@@ -621,6 +621,23 @@ describe('told chats survive a restart for 7 days [MF-42]', () => {
     expect(JSON.parse(toldText(toldDir))).toEqual([{ id: threadHash(THREAD), at: NOW }])
   })
 
+  it('a Listen still waiting for its sign-in does not post again once another one has posted', async () => {
+    const { d, calls } = deps([NOW_EVENT])
+    let signIn: (token: string) => void = () => undefined
+    const slow = {
+      ...d,
+      getToken: vi.fn(async (scopes: string[]) =>
+        scopes.includes('ChatMessage.Send') ? new Promise<string>((resolve) => (signIn = resolve)) : 'tok'
+      )
+    } as TeamsNoticeDeps
+    const second = tellTeamsMeetingChat(true, slow)
+    await vi.waitFor(() => expect(slow.getToken).toHaveBeenCalledWith(['ChatMessage.Send']))
+    expect(await tellTeamsMeetingChat(true, d)).toBe('posted')
+    signIn('tok')
+    expect(await second).toBe('already-told')
+    expect(posts(calls)).toBe(1)
+  })
+
   it('names the store in the disclosure with a 7-day retention and the erase route', () => {
     const row = DATA_DISCLOSURES.find((item) => item.userDataEntries.includes(TOLD_FILE))
     expect(row?.retention).toMatch(/7 days/)

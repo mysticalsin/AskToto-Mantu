@@ -63,6 +63,8 @@ async function boot({
   ;(electron.app.getPath as Mock).mockImplementation((name: string) =>
     name === 'userData' ? userData : join(userData, name)
   )
+  // An established Windows profile: Chromium has saved its key, so no settings file counts as a first-run leftover.
+  writeFileSync(join(userData, 'Local State'), JSON.stringify({ os_crypt: { encrypted_key: 'saved' } }))
   ;(electron.safeStorage.isEncryptionAvailable as Mock).mockReturnValue(dpapi !== 'unavailable')
   ;(electron.safeStorage.encryptString as Mock).mockImplementation((value: string) =>
     Buffer.from(DPAPI_PREFIX + value, 'utf8')

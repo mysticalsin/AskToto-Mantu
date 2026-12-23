@@ -13,6 +13,8 @@ export const STOP_STILL_FINISHING_MSG = 'Saving your meeting. Press Listen again
 
 /** A Start that has produced no meeting and no visible reason after this long is reported, not left silent. */
 export const START_WATCHDOG_MS = 2_500
+/** A slow computer that is still starting is looked at this many more times before it gets the same report. */
+export const START_EXTRA_CHECKS = 3
 
 export type ToggleListenIntent = 'start' | 'stop' | 'wait-for-stop'
 
@@ -31,7 +33,7 @@ export interface StartWatchdog {
 
 export interface StartWatchdogOptions {
   /** Read at check time, so it sees what the screen shows then, not what it showed at the click. */
-  read: () => { listening: boolean; hasVisibleReason: boolean }
+  read: () => { listening: boolean; hasVisibleReason: boolean; starting?: boolean }
   notify: (message: string) => void
   delayMs?: number
   setTimer?: (fn: () => void, ms: number) => unknown
@@ -46,14 +48,19 @@ export function createStartWatchdog(options: StartWatchdogOptions): StartWatchdo
     if (pending !== null) clearTimer(pending)
     pending = null
   }
+  const check = (extra: number): void => {
+    pending = setTimer(() => {
+      pending = null
+      const seen = options.read()
+      if (seen.listening || seen.hasVisibleReason) return
+      if (seen.starting && extra > 0) check(extra - 1)
+      else options.notify(ADMISSION_DENIED_MSG)
+    }, options.delayMs ?? START_WATCHDOG_MS)
+  }
   return {
     arm() {
       disarm()
-      pending = setTimer(() => {
-        pending = null
-        const seen = options.read()
-        if (!seen.listening && !seen.hasVisibleReason) options.notify(ADMISSION_DENIED_MSG)
-      }, options.delayMs ?? START_WATCHDOG_MS)
+      check(START_EXTRA_CHECKS)
     },
     disarm,
     dispose: disarm
@@ -95,16 +102,19 @@ export function runListenToggle(
 
 /** Stable watchdog bound to the latest render's view of "is it listening, and is a reason on screen". */
 export function useStartWatchdog(
-  listening: boolean,
+  listen: { listening: boolean; starting: () => boolean },
   hasVisibleReason: boolean,
   notify: (message: string) => void
 ): StartWatchdog {
-  const latest = useRef({ listening, hasVisibleReason, notify })
-  latest.current = { listening, hasVisibleReason, notify }
+  const latest = useRef({ listen, hasVisibleReason, notify })
+  latest.current = { listen, hasVisibleReason, notify }
   const watchdog = useMemo(
     () =>
       createStartWatchdog({
-        read: () => latest.current,
+        read: () => {
+          const { listen, hasVisibleReason } = latest.current
+          return { listening: listen.listening, starting: listen.starting(), hasVisibleReason }
+        },
         notify: (message) => latest.current.notify(message)
       }),
     []

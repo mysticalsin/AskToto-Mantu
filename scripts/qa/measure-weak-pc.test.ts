@@ -151,6 +151,18 @@ describe('what keeps a process busy', () => {
     expect(figures.stalls).toEqual([{ atMs: 100, ms: 600, stack: ['onStart index.js:7', 'spawnSync'] }])
   })
 
+  it('names a helper by the script it runs, never by its command line', async () => {
+    const { helperName } = await load('lib/windows-host.mjs')
+    const shell = 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -NoProfile'
+    const inline = Buffer.from('Add-Type @"\npublic static class FgWin {', 'utf16le').toString('base64')
+    expect(helperName(`${shell} -File "C:\\Users\\someone\\win-ax\\metis-keywatch.ps1" watch`)).toBe(
+      'metis-keywatch.ps1'
+    )
+    expect(helperName(`${shell} -EncodedCommand ${inline}`)).toBe('FgWin')
+    expect(helperName(`${shell} -Command "Get-Process"`)).toBe('powershell.exe')
+    expect(helperName('')).toBe('unnamed')
+  })
+
   it('ranks the processes of the tree and counts the ones that came later', async () => {
     const { busiest } = await load('lib/windows-host.mjs')
     const row = (pid: number, kind: string, cpuSeconds: number) => ({ pid, kind, cpuSeconds, rssBytes: 1024 ** 2 })
