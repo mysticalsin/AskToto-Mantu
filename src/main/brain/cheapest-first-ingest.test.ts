@@ -80,10 +80,10 @@ describe('reading a saved meeting starts on the cheapest model', () => {
     expect(askedModels()).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-6'])
   })
 
-  it('asks the step-up model when the meeting talks money', async () => {
+  it('asks only the step-up model when the meeting talks money', async () => {
     writeFileSync(join(meetingsFolder, 'a.md'), '---\ndate: 2026-01-01\n---\nIt costs 48,000 euros.', 'utf8')
     await read()
-    expect(askedModels()).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-6'])
+    expect(askedModels()).toEqual(['claude-sonnet-5-6'])
   })
 
   it('keeps today route when the cheap model does not answer', async () => {

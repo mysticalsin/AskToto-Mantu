@@ -77,24 +77,13 @@ describe('when the step-up model is asked', () => {
     expect(stepUpReason(reading(INVENTED), PREPARED)).toBe('rejected-facts')
   })
 
-  it('is asked as soon as money is involved: only the step-up model states an amount', () => {
-    // The transcript states it, whether the cheap reading does or not.
-    expect(stepUpReason(reading(GOOD), PRICED)).toBe('amounts')
-    for (const said of ['cent vingt mille', '48,000', '150 euros', '$90', 'two thousand a month']) {
-      expect(stepUpReason(reading({}), `**[14:00:00] Them:** That is ${said}.`)).toBe('amounts')
-    }
-    // The cheap reading states it, in a language or a wording the transcript scan does not read.
-    const spoken = 'Son doscientos mil.'
-    expect(stepUpReason(reading({ numeric_facts: [amount(200000, spoken)] }), spoken)).not.toBeNull()
+  it('is asked when the cheap reading states an amount the transcript scan did not read', () => {
+    const spoken = 'Sao duas pilhas e meia.'
+    expect(stepUpReason(reading({ numeric_facts: [amount(2500, spoken)] }), spoken)).not.toBeNull()
     const deal = { name: 'Pilot', stage: 'proposal', band_evidence: '', win_likelihood_band: null }
     const velocity = { signal: 'no-hard-date-found', evidence: '' }
     const priced = { ...deal, velocity, amount: { value: 48, currency: 'EUR', quote: 'The pilot has 48 users.' } }
     expect(stepUpReason(reading({ deal: priced }), PREPARED)).not.toBeNull()
-  })
-
-  it('is not asked for dates, years, percentages or small counts', () => {
-    const text = `---\ndate: 2026-12-15T14:00:00.000Z\noffset_ms: [50400123,50407456]\n---\n${PREPARED}\n**[14:00:28] Them:** In 2027, 8 percent of 12 sites.`
-    expect(stepUpReason(reading(GOOD), text)).toBeNull()
   })
 
   it('is asked when a long meeting gives nearly nothing, not when a short one does', () => {
@@ -157,8 +146,15 @@ describe('the verified union', () => {
 })
 
 describe('reading one meeting', () => {
-  const run = (cheap: string | Error | null, strong: string | Error = JSON.stringify(GOOD), md = PREPARED) => {
+  let files = 0
+  const run = (
+    cheap: string | Error | null,
+    strong: string | Error = JSON.stringify(GOOD),
+    md = PREPARED,
+    sourceFile = `${++files}.md`
+  ) => {
     const calls: string[] = []
+    const systems: string[] = []
     const reply = (who: string, value: string | Error): Promise<string> => {
       calls.push(who)
       return value instanceof Error ? Promise.reject(value) : Promise.resolve(value)
@@ -166,13 +162,22 @@ describe('reading one meeting', () => {
     const result = readExtraction({
       fit: { size: 120_000, local: false },
       transcriptMd: md,
-      sourceFile: 'a.md',
+      sourceFile,
       rules: '',
       prepare: (size) => prepareMeetingWindows(false, md, size),
-      cheap: cheap === null ? null : () => reply('cheap', cheap),
-      complete: async () => ({ text: await reply('strong', strong), provider: 'claude-cli' })
+      cheap:
+        cheap === null
+          ? null
+          : (system) => {
+              systems.push(system)
+              return reply('cheap', cheap)
+            },
+      complete: async (system) => {
+        systems.push(system)
+        return { text: await reply('strong', strong), provider: 'claude-cli' }
+      }
     })
-    return { calls, result }
+    return { calls, systems, result }
   }
 
   it('asks the cheap model once when its reading holds up', async () => {
@@ -181,22 +186,71 @@ describe('reading one meeting', () => {
     expect(calls).toEqual(['cheap'])
   })
 
-  it('never keeps a corrected price the cheap model repeated', async () => {
-    const stale = amount(230000, 'Wave one is two hundred and thirty thousand dollars.', 'amount', 'USD')
-    const right = amount(210000, 'it is two hundred and ten thousand.', 'amount', 'USD')
-    const { calls, result } = run(
-      JSON.stringify({ numeric_facts: [stale, right] }),
-      JSON.stringify({ numeric_facts: [right] }),
-      PRICED
-    )
-    expect((await result).extraction.numeric_facts.map((f) => f.value)).toEqual([210000])
-    expect(calls).toEqual(['cheap', 'strong'])
+  it('asks only the step-up model when the transcript states money or a large number', async () => {
+    const said = [
+      'cent vingt mille',
+      '48,000',
+      '150 euros',
+      '$90',
+      '$1,500.50',
+      'two thousand a month',
+      // Spanish and Portuguese, in words and in their formats.
+      'doscientos mil',
+      'quinientos pesos',
+      'dos millones',
+      'miles de unidades',
+      'noventa dólares',
+      'noventa reais',
+      'R$ 90',
+      'R$ 1.500,50',
+      'um milhão e meio',
+      'três milhões',
+      '1.500,50'
+    ]
+    for (const words of said) {
+      const { calls, result } = run(JSON.stringify(GOOD), '{}', `**[14:00:00] Them:** Son ${words}.`)
+      await result
+      expect([words, calls]).toEqual([words, ['strong']])
+    }
+    const corrected = run(JSON.stringify(GOOD), JSON.stringify(GOOD), PRICED)
+    await corrected.result
+    expect(corrected.calls).toEqual(['strong'])
   })
 
+  it('still reads on the cheap model when only dates, years, percentages or small counts are said', async () => {
+    const header = '---\ndate: 2026-12-15T14:00:00.000Z\noffset_ms: [50400123,50407456]\n---\n'
+    const text = `${header}${PREPARED}\n**[14:00:28] Them:** In 2027, 8 percent of 12 sites, 40 miles away, version 3.1.4.`
+    const { calls, result } = run(JSON.stringify(GOOD), '{}', text)
+    await result
+    expect(calls).toEqual(['cheap'])
+  })
+
+  const AMOUNT_READ = { numeric_facts: [amount(2500, 'I will send the checklist by Thursday.')] }
+
   it('keeps today retry for the step-up model when the cheap reply was readable', async () => {
-    const { calls, result } = run(JSON.stringify(GOOD), 'not json', PRICED)
+    const { calls, result } = run(JSON.stringify(AMOUNT_READ), 'not json')
     await expect(result).rejects.toThrow()
     expect(calls).toEqual(['cheap', 'strong', 'strong'])
+  })
+
+  it('does not ask the cheap model again when the meeting is retried after the step-up model failed', async () => {
+    for (const bad of [JSON.stringify(AMOUNT_READ), 'not json']) {
+      const file = `retried-${++files}.md`
+      await expect(run(bad, new Error('529 overloaded'), PREPARED, file).result).rejects.toThrow()
+      const again = run(bad, JSON.stringify(GOOD), PREPARED, file)
+      await again.result
+      expect(again.calls).toEqual(['strong'])
+      // Read at last: a later read of the same file starts over.
+      const later = run(JSON.stringify(GOOD), '{}', PREPARED, file)
+      await later.result
+      expect(later.calls).toEqual(['cheap'])
+    }
+  })
+
+  it('tells the cheap model, and only it, that a joke is not a finding', async () => {
+    const { systems, result } = run(JSON.stringify(AMOUNT_READ))
+    await result
+    expect(systems.map((s) => /\bjoke\b/i.test(s))).toEqual([true, false])
   })
 
   it('asks the step-up model once when the cheap reply is unreadable or cut', async () => {
