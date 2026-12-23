@@ -7066,7 +7066,7 @@ function registerIpc(): void {
         const ocrText = ocrScreenFallbackText()
         if (!ocrText) return false
         const text = ocrCapture.formatFallback(ocrText, req.prompt)
-        turn.send(IPC.streamMeta, { id: req.id, provider: 'local', tier: 'base', usedScreen: true })
+        turn.send(IPC.streamMeta, { id: req.id, provider: 'local', tier: 'base', usedScreen: true, instant: true })
         askTiming.firstVisible(req.id)
         turn.send(IPC.streamDelta, { id: req.id, text })
         turn.send(IPC.streamDone, { id: req.id })
