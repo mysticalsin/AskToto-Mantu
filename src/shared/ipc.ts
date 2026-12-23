@@ -150,6 +150,7 @@ export const IPC = {
   brainRead: 'brain:read',
   brainEntityNames: 'brain:entityNames',
   brainOpenDashboard: 'brain:openDashboard',
+  brainOpenSource: 'brain:openSource', // dashboard → main: open the meeting a fact comes from
   brainRebuildAll: 'brain:rebuildAll',
   brainPreservedIndexesList: 'brain:preservedIndexes:list',
   brainPreservedIndexRestore: 'brain:preservedIndex:restore',
@@ -240,14 +241,14 @@ export const IPC = {
   historyTransition: 'history:transition',
   recallOpen: 'recall:open',
   recallRead: 'recall:read',
+  recallOpenSource: 'recall:openSource', // main → renderer: show that meeting and passage
   recallHydration: 'recall:hydration', // main → renderer: an explicit open downloading one cloud-only meeting
   recallExportPlain: 'recall:export-plain', // user-initiated decrypted md copy of ONE meeting
   recallDelete: 'recall:delete',
   recallRename: 'recall:rename',
   recallUpdateRecap: 'recall:update-recap',
   recallSetConfidential: 'recall:set-confidential',
-  // MQA-092: durable "this recap already reached the CRM" marker, so a relaunch cannot re-arm the push
-  // and file a byte-identical duplicate record. See recall.ts's setMeetingCrmPushed.
+  // MQA-092: durable CRM-push marker (recall.ts setMeetingCrmPushed): a relaunch cannot file a duplicate record.
   recallSetCrmPushed: 'recall:set-crm-pushed',
   // Q07: the generalised durable push marker (crm, ClickUp, "Book next steps").
   recallSetPushMarker: 'recall:set-push-marker',
@@ -271,8 +272,7 @@ export const IPC = {
   // window (see assertBrainReader in main/index.ts), not just the main window — the one privileged
   // write that surface gets, narrowly scoped to promoting a single already-extracted field.
   brainFieldDecision: 'brain:field-decision',
-  // Task MI-3: read-only channels feeding the CRM record pages, the Review.tsx entity strip, and the
-  // needs-attention queue.
+  // Task MI-3: read-only channels for the CRM record pages, the Review.tsx entity strip and the attention queue.
   brainMeetingExtraction: 'brain:meetingExtraction',
   brainAttention: 'brain:attention',
   windowResize: 'window:resize',

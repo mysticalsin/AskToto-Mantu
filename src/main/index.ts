@@ -7907,13 +7907,13 @@ function registerIpc(): void {
       .then((path) => ({ path }))
   })
   registerRecoveredDraftCountIpc({ ipcMain, assertMainWindow, requireAuth, counter: recoveredDraftCount })
-  // --- Mantu Intelligence brain (see src/main/brain/) ---
   registerBrainIpc({
     ipcMain,
     assertMainWindow,
     assertBrainReader,
     requireAuth,
     getWindow: () => win,
+    reveal: () => reveal('notification-click', { focus: true }),
     showMessageBox: showMessageBoxOnOverlay,
     barCollapsedMaxHeight: BAR_COLLAPSED_MAX_HEIGHT
   })

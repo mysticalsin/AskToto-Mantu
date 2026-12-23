@@ -27,6 +27,8 @@ export interface PromiseRow {
   said: string
   meeting: string
   date: string
+  /** The exact words, '' when none were kept. */
+  quote: string
   /** The calendar date said for it, '' when the words held none. */
   due: string
   /** Open for long with no date: summed up in one line, not listed first. */
@@ -47,6 +49,9 @@ export interface TodoRow {
   meeting: string
   date: string
   due: string
+  /** The exact words and, without them, the sentence itself: what to look for in the meeting. */
+  quote?: string
+  words?: string
   /** The promise this row is about, so the other panel does not repeat it. */
   key: string
 }
@@ -96,6 +101,7 @@ export function openPromises(data: DashboardData, today: string): { yours: Promi
       said: c.due_hint,
       meeting: c.meeting,
       date: c.date,
+      quote: c.quote,
       due: statedDue(c),
       old: isOld(c, today),
       key: keyOf(c)
@@ -130,7 +136,9 @@ function dealRow(data: DashboardData, deal: Deal, today: string, metLately: bool
     due: statedDue(c),
     key: keyOf(c),
     meeting: c.meeting,
-    date: c.date
+    date: c.date,
+    quote: c.quote,
+    words: c.text
   })
   const open = sourced.filter((c) => c.status === 'open')
   const due = open
@@ -145,7 +153,8 @@ function dealRow(data: DashboardData, deal: Deal, today: string, metLately: bool
     const latest = chronological((data.calls ?? []).filter((c) => c.dealBid === deal.bid_id && c.category === 'sales' && isAnalysed(c))).pop()
     const objection = latest?.objections.find((o) => o.resolved === 'open')
     if (latest && objection) {
-      return { ...base, kind: 'objection', tier, text: `Open objection: ${objection.objection}`, days: null, said: '', meeting: latest.file, date: latest.date }
+      const text = `Open objection: ${objection.objection}`
+      return { ...base, kind: 'objection', tier, text, days: null, said: '', meeting: latest.file, date: latest.date, quote: objection.quote, words: objection.objection }
     }
     const owed = open.find((c) => !isOld(c, today))
     const quiet = daysSince(lastMet(deal), today)

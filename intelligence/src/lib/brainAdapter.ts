@@ -59,10 +59,11 @@ interface BrainProvenance { state?: string; value?: unknown; suppressed?: boolea
 interface BrainAmountField {
   value: { value: number; currency: string }
   quote?: string
+  source_file?: string
   state?: string
   suppressed?: boolean
 }
-interface BrainCloseDateField { value: string; quote?: string; state?: string; suppressed?: boolean }
+interface BrainCloseDateField { value: string; quote?: string; source_file?: string; state?: string; suppressed?: boolean }
 
 /** Mirrors isDismissedSuggestion (src/shared/provenance-dismiss.ts): this bundle does not import @shared. An
  *  `extracted` value the host marked suppressed is neither a pending suggestion nor shown. */
@@ -289,6 +290,8 @@ declare global {
         decision: 'accept' | 'dismiss'
         expectedValue?: unknown
       }) => Promise<{ ok: boolean; error?: string }>
+      /** Open the meeting a line comes from in Métis, at those words when given. */
+      openSource?: (file: string, passage?: string) => Promise<{ ok: boolean; error?: string }>
       companyMerge?: (fromId: string, intoId: string) => Promise<{ ok: boolean; error?: string; seq?: number }>
       companyKeepApart?: (fromId: string, intoId: string) => Promise<{ ok: boolean; error?: string }>
       companyUndo?: (seq: number) => Promise<{ ok: boolean; error?: string }>
@@ -396,6 +399,7 @@ function toDeal(
       const m = meetingsByFile.get(ref.file)
       if (!m) return null
       return {
+        file: ref.file,
         date: (m.date || ref.date || '').slice(0, 10),
         label: m.title24 || ref.title,
         grade: m.sentiment,
@@ -433,6 +437,11 @@ function toDeal(
     win_likelihood_band_pending_evidence: likelihood.pending ? (d.band_evidence ?? '') : '',
     amount,
     amount_pending: amountPending,
+    amount_meeting: d.amount?.source_file,
+    close_date_meeting: d.close_date?.source_file,
+    close_date_quote: d.close_date?.quote,
+    stage_meeting: d.stage_provenance?.source_file,
+    band_meeting: d.win_likelihood_band_provenance?.source_file,
     close_date,
     close_date_pending: closeDatePending,
     stage: d.stage || 'Stage unknown',

@@ -14,6 +14,7 @@ import { NeedsCallType } from '../components/NeedsCallType'
 import { useCallTypes } from '../lib/callTypes'
 import { needingRows } from '../lib/needsCallType'
 import { meetingHasContent } from '../lib/meetingContent'
+import { OpensMeeting } from '../components/Source'
 import type { CallTypeListResult } from '../../../src/shared/call-type-catalog'
 
 interface Props {
@@ -310,7 +311,9 @@ const MeetingRow = memo(function MeetingRow({
       />
       {hasSentiment && <span className="sr-only">{bandLabel[meeting.sentiment]}</span>}
       <span className="flex-shrink-0 whitespace-nowrap text-xs text-white/60">{shortDate(meeting.date) || 'Undated'}</span>
-      <span className="min-w-[180px] flex-1 text-sm text-white/85 [overflow-wrap:anywhere]">{meeting.title24}</span>
+      <span className="min-w-[180px] flex-1 text-sm text-white/85 [overflow-wrap:anywhere]">
+        <OpensMeeting file={meeting.file}>{meeting.title24}</OpensMeeting>
+      </span>
       {meeting.account && accountIsLinkable && (
         <Link
           to={`/graph?focus=${accountNodeId}`}

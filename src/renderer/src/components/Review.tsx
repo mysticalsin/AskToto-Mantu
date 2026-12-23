@@ -41,7 +41,7 @@ import {
   friendlyDate,
   meetingTime
 } from './review/review-format'
-import { ReviewTranscript } from './review/ReviewTranscript'
+import { PassageNotFound, ReviewTranscript } from './review/ReviewTranscript'
 import { useCarefulPass } from './review/useCarefulPass'
 import { disregardHandler, emptyMeeting, useEmptyReason } from './review/empty-meeting'
 import { crmCopy, ReviewActionRow, ReviewExportMenu, useRecapAnnouncement } from './review/ReviewActions'
@@ -1765,7 +1765,7 @@ export const Review = memo(function Review({
         </section>
       )}
 
-      {/* No inner scroll: the transcript flows in full and the single review panel scrolls as one. */}
+      {lines.length === 0 ? <PassageNotFound savedPath={savedPath} /> : null}
       {lines.length === 0 ? null : (
         <ReviewTranscript
           savedFile={isPastMeeting ? savedPath?.split(/[\\/]/).pop() : null}

@@ -1,5 +1,6 @@
 import { defaultListenPreflight, isListenRightsNotice } from './lib/listen-preflight'
 import { useRightsStart } from './lib/use-rights-start'
+import { useOpenSourceRequests } from './lib/source-passage'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { deriveIslandAnswer, useAnswerContainer } from './features/answer/AnswerContainer'
 import { useAskController } from './features/answer/useAskController'
@@ -307,8 +308,7 @@ export function App(): JSX.Element {
   const [minimized, setMinimized] = useState(false) // collapsed to the floating control mini-pill
   // Widen the minimized pill's window ONLY while the consent banner is actually on-screen (it auto-dismisses
   // after a few seconds, or stays for the whole session in require-indicator mode). Driven by the reminder's
-  // own open state via onOpenChange, not by the raw `listening` flag — otherwise the pill stayed 500px wide
-  // for the entire meeting.
+  // own open state via onOpenChange, not by the raw `listening` flag (that kept the pill 500px wide all meeting).
   const [consentReminderOpen, setConsentReminderOpen] = useState(false)
   const [consentObjectionStopped, setConsentObjectionStopped] = useState(false)
   const objectionStopFiredRef = useRef(false)
@@ -918,7 +918,6 @@ export function App(): JSX.Element {
   // agent (default, see DUST_BASE_AGENT_ID) drafts follow-ups too. Renders inline on Review (no view
   // change, unlike spotlightRef/whatNext). Cascades into Dust whenever Dust is configured, regardless of
   // which provider is active for everyday Q&A (e.g. Kimi) — see isDustReady.
-  //
   // Deliberately NO agentOverride: a follow-up is generic email drafting that the speed pin already routes to the
   // base Dust agent (index.ts's "provider === 'dust' && !req.agentOverride" gate). Without the pin the designed
   // Dust-down failover (allowCrossProviderFailover) still lets a cloud provider draft the email.
@@ -1904,6 +1903,7 @@ export function App(): JSX.Element {
     [followup.clear, pastOpenGate]
   )
 
+  useOpenSourceRequests(guardReviewNav, openPastMeeting, minimized ? unminimize : undefined) // from Intelligence
   // Resume session: re-enter the meeting live; the prior recap seeds the copilot memory once the start lands, also after a drain.
   const resumePastMeeting = useCallback(() => {
     if (newMeetingWaitRef.current) return // a start already waits for this drain and wins; the Review stays until it lands

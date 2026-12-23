@@ -3,6 +3,7 @@ import type { Deal, Account } from '../../types/data'
 import { MIN_CLOSED_DEALS, portfolioPatterns } from '../../lib/opportunity/patterns'
 import type { CallInsight } from '../../lib/opportunity/types'
 import { CoverageNote, EmptyNote, EvidenceLine, Pill, SectionTitle } from './parts'
+import { OpensMeeting } from '../Source'
 import { card, pct } from './style'
 
 /** Cross-deal patterns: what wins and loses, which objections precede losses, and who you meet on the way. */
@@ -94,7 +95,7 @@ export function PortfolioPatterns({ deals, calls, accounts }: { deals: readonly 
                   <tbody className="text-white/75 tabular-nums">
                     {p.competitors.map((c) => (
                       <tr key={c.name} className="border-t border-white/5">
-                        <th scope="row" className="py-2 pr-3 text-left font-medium text-white/85" title={c.evidence[0]?.quote}>{c.name}</th>
+                        <th scope="row" className="py-2 pr-3 text-left font-medium text-white/85"><OpensMeeting file={c.evidence[0]?.meeting} passage={c.evidence[0]?.quote}>{c.name}</OpensMeeting></th>
                         <td className="px-3">{c.calls}</td>
                         <td className="px-3">{c.deals}</td>
                         <td className="px-3">{c.dealsWon}</td>

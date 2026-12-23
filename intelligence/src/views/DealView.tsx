@@ -16,7 +16,7 @@ import {
 import { ledgerTotals } from '../lib/ledgerstats'
 import { slug } from '../lib/slug'
 import { shortDate } from '../lib/dates'
-import { repeats, Source } from '../components/Source'
+import { OpensMeeting, repeats, Source } from '../components/Source'
 import { EmptyState } from '../components/EmptyState'
 import { Timeline } from '../components/Timeline'
 import { AcceptSuggestion } from '../components/AcceptSuggestion'
@@ -275,6 +275,7 @@ export const DealView = memo(function DealView({ data }: Props) {
                 <Row
                   label="Stage"
                   value={deal.stage}
+                  meeting={deal.stage_meeting}
                   extra={
                     deal.field_state?.stage === 'extracted' && (
                       <AcceptSuggestion
@@ -291,7 +292,8 @@ export const DealView = memo(function DealView({ data }: Props) {
                   <Row
                     label="Value"
                     value={fmtAmount(deal.amount.currency, deal.amount.value)}
-                    title={deal.amount.quote || undefined}
+                    quote={deal.amount.quote}
+                    meeting={deal.amount_meeting}
                   />
                 ) : (
                   deal.amount_pending && (
@@ -299,6 +301,7 @@ export const DealView = memo(function DealView({ data }: Props) {
                       label="Value"
                       value={`${fmtAmount(deal.amount_pending.currency, deal.amount_pending.value)} (unconfirmed)`}
                       quote={deal.amount_pending.quote}
+                      meeting={deal.amount_meeting}
                       extra={
                         <AcceptSuggestion
                           entityKind="deal"
@@ -311,13 +314,14 @@ export const DealView = memo(function DealView({ data }: Props) {
                   )
                 )}
                 {deal.close_date ? (
-                  <Row label="Close date" value={shortDate(deal.close_date)} />
+                  <Row label="Close date" value={shortDate(deal.close_date)} quote={deal.close_date_quote} meeting={deal.close_date_meeting} />
                 ) : (
                   deal.close_date_pending && (
                     <Row
                       label="Close date"
                       value={`${shortDate(deal.close_date_pending.value) || deal.close_date_pending.value} (unconfirmed)`}
                       quote={deal.close_date_pending.quote}
+                      meeting={deal.close_date_meeting}
                       extra={
                         <AcceptSuggestion
                           entityKind="deal"
@@ -354,6 +358,7 @@ export const DealView = memo(function DealView({ data }: Props) {
                 {deal.band_evidence && (
                   <div className="border-b border-white/5 pb-1.5 text-xs italic text-white/60">
                     Why this rating: &ldquo;{deal.band_evidence}&rdquo;
+                    <Source file={deal.band_meeting} quote={deal.band_evidence} />
                   </div>
                 )}
                 {deal.velocity && (
@@ -460,7 +465,7 @@ export const DealView = memo(function DealView({ data }: Props) {
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 text-xs font-medium text-white/80">
-                        {cg.label}
+                        <OpensMeeting file={cg.file}>{cg.label}</OpensMeeting>
                         {/* `=== false` on purpose: undefined means the extraction never named an
                             account, which is missing attribution, not proof of an internal call. */}
                         {cg.is_client_facing === false && (
@@ -512,7 +517,7 @@ export const DealView = memo(function DealView({ data }: Props) {
                     <p className="mt-2 break-words text-sm text-white/85 [overflow-wrap:anywhere]">{claim.statement}</p>
                     <div className="mt-2 rounded-md bg-black/20 p-2 text-xs text-white/60">
                       <div className="mb-1 flex items-center justify-between">
-                        <Source file={claim.source.file} />
+                        <Source file={claim.source.file} quote={claim.source.quote_or_paraphrase} />
                         {claim.raised_by && (
                           <span className="text-xs">
                             Raised by{' '}
@@ -567,6 +572,7 @@ function Row({
   linkTitle,
   extra,
   quote,
+  meeting,
 }: {
   label: string
   value: string
@@ -578,6 +584,7 @@ function Row({
   extra?: React.ReactNode
   /** The words behind an unconfirmed value: read them before pressing Accept. */
   quote?: string
+  meeting?: string
 }) {
   return (
     <div className="border-b border-white/5 pb-1.5">
@@ -594,9 +601,7 @@ function Row({
           )}
         </dd>
       </div>
-      {quote !== undefined && (
-        <p className="mt-1 text-xs text-white/80 [overflow-wrap:anywhere]">{quote ? <q className="italic">{quote}</q> : 'No exact words kept'}</p>
-      )}
+      {(meeting || quote !== undefined) && <Source file={meeting} quote={quote} showQuote={quote !== undefined} className="mt-1" />}
       {extra && <div className="mt-1 flex justify-end">{extra}</div>}
     </div>
   )

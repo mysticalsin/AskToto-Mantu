@@ -158,6 +158,12 @@ export interface Deal {
   // At most one of the pair (amount, amount_pending) is non-null at a time — same for close_date.
   amount: DealAmount | null
   amount_pending: DealAmount | null
+  /** The meeting each value above or below was taken from ('' or absent when a person typed it). */
+  amount_meeting?: string
+  stage_meeting?: string
+  band_meeting?: string
+  close_date_meeting?: string
+  close_date_quote?: string
   close_date: string | null
   close_date_pending: { value: string; quote: string } | null
   stage: string
@@ -169,6 +175,7 @@ export interface Deal {
   }
   claims: Claim[]
   call_grades: Array<{
+    file?: string
     date: string
     label: string
     // 'not-applicable' is a real, expected value — internal-only calls (prep, dry-runs, debriefs) are

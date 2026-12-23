@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import type { MeetingRef } from '../types/data'
 import { shortDate } from '../lib/dates'
+import { OpensMeeting } from './Source'
 
 interface Props {
   meetings: MeetingRef[]
@@ -41,7 +42,7 @@ export function Timeline({ meetings, emptyText = 'No meetings recorded yet.' }: 
             {time(m)}
           </span>
           <span className="min-w-0 flex-1 text-xs text-white/80 [overflow-wrap:anywhere]">
-            {m.title || 'Meeting'}
+            <OpensMeeting file={m.file}>{m.title || 'Meeting'}</OpensMeeting>
           </span>
         </div>
       ))}

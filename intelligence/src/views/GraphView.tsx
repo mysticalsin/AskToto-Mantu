@@ -1,4 +1,5 @@
 import { shortDate } from '../lib/dates'
+import { Source } from '../components/Source'
 import { scopeGraph } from '../lib/graphScope'
 import { AccountPicker } from '../components/AccountPicker'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -15,7 +16,6 @@ import { slug } from '../lib/slug'
 interface Props {
   data: DashboardData
 }
-
 const COMMUNITY_PALETTE = [
   '#4E79A7', '#F28E2B', '#59A14F', '#E15759', '#76B7B2',
   '#EDC948', '#B07AA1', '#FF9DA7', '#9C755F', '#BAB0AC',
@@ -583,6 +583,7 @@ export function GraphView({ data }: Props) {
                           {s.kind}
                         </span>
                         <span className="text-white/70">{s.statement}</span>
+                        <Source file={s.meeting} said={s.statement} />
                       </div>
                     ))}
                   </div>
@@ -597,14 +598,13 @@ export function GraphView({ data }: Props) {
                     {selectedPerson.commitments.map((c, i) => (
                       <div
                         key={i}
-                        title={c.quote || undefined}
                         className="rounded-md border border-white/5 bg-black/20 px-2 py-1.5 text-xs"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className={`rounded-full px-1.5 py-0.5 text-xs font-semibold ${COMMITMENT_STATUS_STYLE[c.status] ?? ''}`}>
                             {c.status}
                           </span>
-                          <span className="text-white/60">{shortDate(c.date)}</span>
+                          <Source file={c.meeting} date={c.date} quote={c.quote} said={c.text} />
                         </div>
                         <p className="mt-1 break-words text-white/80 [overflow-wrap:anywhere]">{c.text}</p>
                         <div className="mt-0.5 text-white/60">
@@ -926,11 +926,11 @@ function ReasonList({ title, tone, reasons }: { title: string; tone: WinLikeliho
         {shown.map((r, i) => (
           <div
             key={i}
-            title={r.quote}
             className="rounded-md border-l-2 bg-black/20 px-2 py-1.5 text-xs text-white/70"
             style={{ borderLeftColor: bandColor[tone] }}
           >
             {r.statement}
+            <Source file={r.meeting} quote={r.quote} said={r.statement} />
           </div>
         ))}
         {extra > 0 && <div className="pl-2 text-xs text-white/60">+{extra} more</div>}

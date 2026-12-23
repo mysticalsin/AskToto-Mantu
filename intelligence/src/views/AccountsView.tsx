@@ -367,7 +367,7 @@ const ReasonCard = memo(function ReasonCard({
       </div>
       <p className="mt-2 break-words text-sm text-white/85 [overflow-wrap:anywhere]">{statement}</p>
       <div className="mt-2 rounded-md bg-black/20 p-2 text-xs text-white/60">
-        <Source file={meeting} className="mb-1" />
+        <Source file={meeting} quote={quote} said={statement} className="mb-1" />
         {!repeats(quote, statement) && (
           <div className="break-words italic [overflow-wrap:anywhere]">{quote ? <q>{quote}</q> : 'No exact words kept'}</div>
         )}

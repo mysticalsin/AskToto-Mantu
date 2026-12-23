@@ -257,7 +257,7 @@ export const PeopleView = memo(function PeopleView({ data }: Props) {
                     {stanceLabel(entry.kind)}
                   </span>
                   <p className="mt-2 break-words text-sm text-white/85 [overflow-wrap:anywhere]">{entry.statement}</p>
-                  <Source file={entry.meeting} className="mt-2" />
+                  <Source file={entry.meeting} said={entry.statement} className="mt-2" />
                 </div>
               ))}
               {sortedStanceTrail.length === 0 && (

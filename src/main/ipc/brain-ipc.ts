@@ -54,6 +54,12 @@ import { publishEntity, removeFromWiki } from '../brain/publish'
 import { computeAttention } from '../brain/attention'
 import { VALUE_CHANGED_ERROR } from '../brain/field-provenance'
 import { openIntelligenceWindow } from '../intelligence'
+import { openSource } from '../brain/open-source'
+import { readIndex } from '../brain/store'
+import { readConfidentialMeetingsMemo } from '../brain/confidential-memo'
+import { resolveMemoryAccess } from '../memory-partition/memory-access'
+import { storageAt } from '../infra/storage/meetings-storage'
+import { resolveMeetingsFolder } from '../transcripts'
 import {
   loadIndexForStatus as loadBrainIndexForStatus,
   indexUnavailableAsync,
@@ -109,6 +115,8 @@ export interface BrainIpcDependencies {
   assertBrainReader: (event: IpcMainInvokeEvent) => void
   requireAuth: () => boolean
   getWindow: () => BrowserWindow | null
+  /** Bring the overlay forward, as a clicked notification does. */
+  reveal?: () => void
   /** Native confirm dialog, attached to the overlay window when it exists. */
   showMessageBox: (options: MessageBoxOptions) => Promise<{ response: number }>
   /** Height cap for the avoid-rectangle handed to the dashboard window (the idle bar, never the live one). */
@@ -189,6 +197,26 @@ export function registerBrainIpc(deps: BrainIpcDependencies): void {
       })()
     }
     return result
+  })
+  ipcMain.handle(IPC.brainOpenSource, async (e, raw) => {
+    assertBrainReader(e)
+    if (!requireAuth()) return { ok: false, error: 'Sign in with your Mantu account first.' }
+    await resolveMemoryAccess().catch(() => undefined)
+    const s = getSettings()
+    return openSource(raw, {
+      ingested: () => readIndex(s).ingested,
+      confidential: () => readConfidentialMeetingsMemo(s),
+      onDisk: async (file) =>
+        (await storageAt(resolveMeetingsFolder(s)).classify([file])).get(file)?.status !== 'missing',
+      recording: () => recordingStartedAt() !== null,
+      deliver: (request) => {
+        const win = deps.getWindow()
+        if (!win || win.isDestroyed()) return false
+        deps.reveal?.()
+        win.webContents.send(IPC.recallOpenSource, request)
+        return true
+      }
+    })
   })
   ipcMain.handle(IPC.brainStatus, async (e) => {
     assertBrainReader(e)
