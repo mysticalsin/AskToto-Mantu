@@ -159,9 +159,26 @@ function ask(
   return { out, handle }
 }
 
+const held = (cli: WarmCli): WarmSession | null => (cli as unknown as { session: WarmSession | null }).session
+
+/**
+ * The child is spawned and has proved its reset. `hasSession()` is already true while it is still starting, and an
+ * ask then waits only WARM_READY_WAIT_MS before running one-shot, so it would depend on how fast node starts.
+ * Waits on the session itself with no limit of its own; the test timeout is the backstop.
+ */
+async function ready(cli: WarmCli): Promise<void> {
+  await until(() => held(cli) !== null)
+  expect(await held(cli)?.whenReady(2 ** 31 - 1)).toBe(true)
+}
+
+/** The ask has the child. A cancel before this has no turn to end, so the child is rightly kept. */
+async function turnRunning(cli: WarmCli): Promise<void> {
+  await until(() => held(cli)?.phase() === 'busy')
+}
+
 async function warmed(r: Rig, model = 'haiku'): Promise<void> {
   r.cli.prewarm(model)
-  await until(() => r.cli.hasSession())
+  await ready(r.cli)
 }
 
 describe('warm claude-cli session', () => {
@@ -182,6 +199,7 @@ describe('warm claude-cli session', () => {
     await warmed(r)
     const first = ask(r.cli, 'meeting A secret')
     await until(() => first.out.done)
+    await ready(r.cli)
     const second = ask(r.cli, 'meeting B question')
     expect(second.handle).not.toBeNull()
     await until(() => second.out.done)
@@ -249,16 +267,17 @@ describe('warm claude-cli session', () => {
     const r = rig()
     await warmed(r)
     const { out, handle } = ask(r.cli, 'HANG')
-    await new Promise((x) => setTimeout(x, 100))
+    await turnRunning(r.cli)
     handle?.abort()
     await until(() => r.launches.length === 2)
     await new Promise((x) => setTimeout(x, 100))
     expect(out.error).toBeNull()
     expect(out.done).toBe(false)
-    await until(() => r.cli.hasSession())
+    await ready(r.cli)
     const next = ask(r.cli, 'after cancel')
-    await until(() => next.out.done || r.oneShot.mock.calls.length > 0)
-    expect(next.out.text === 'seen=1' || r.oneShot.mock.calls.length === 1).toBe(true)
+    await until(() => next.out.done)
+    expect(next.out.text).toBe('seen=1')
+    expect(r.oneShot).not.toHaveBeenCalled()
   })
 
   it('a silent child times out like the one-shot and is replaced', async () => {
@@ -283,8 +302,7 @@ describe('warm claude-cli session', () => {
     await warmed(r3)
     const busy = ask(r3.cli, 'HANG', 'haiku', 60_000)
     expect(busy.handle).not.toBeNull()
-    await until(() => true)
-    await new Promise((x) => setTimeout(x, 150))
+    await turnRunning(r3.cli)
     expect(ask(r3.cli, 'second at once').handle).toBeNull()
     busy.handle?.abort()
   })
@@ -316,10 +334,8 @@ describe('warm claude-cli session', () => {
         if (typeof pid === 'number' && pid > 0) killed.push(pid)
       }
     })
-    r.cli.prewarm('haiku')
-    await new Promise((x) => setTimeout(x, 80))
+    await warmed(r)
     expect(r.launches).toEqual(['haiku'])
-    await until(() => r.cli.hasSession())
     const { out, handle } = ask(r.cli, 'hello')
     expect(handle).not.toBeNull()
     await until(() => out.done)
@@ -374,13 +390,11 @@ describe('warm claude-cli session', () => {
       if (typeof pid === 'number' && pid > 0) killed.push(pid)
     }
     const r = rig({ platform: 'win32', killTree: note })
-    r.cli.prewarm('haiku')
-    await new Promise((x) => setTimeout(x, 50))
+    await warmed(r)
     expect(r.launches).toEqual(['haiku'])
-    await until(() => r.cli.hasSession())
     const hanging = ask(r.cli, 'HANG', 'haiku', 60_000)
     expect(hanging.handle).not.toBeNull()
-    await new Promise((x) => setTimeout(x, 100))
+    await turnRunning(r.cli)
     hanging.handle?.abort()
     await until(() => killed.length >= 1)
 
@@ -487,8 +501,7 @@ describe('Windows warm tree kill', () => {
     Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
     taskkillCalls.list.length = 0
     const r = rig({ platform: 'win32' })
-    r.cli.prewarm('haiku')
-    await until(() => r.cli.hasSession())
+    await warmed(r)
     r.cli.stop()
     expect(taskkillCalls.list.length).toBeGreaterThan(0)
     expect(String(taskkillCalls.list[0]?.[0])).toMatch(/System32\\taskkill\.exe$/)
