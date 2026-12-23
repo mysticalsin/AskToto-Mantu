@@ -69,4 +69,27 @@ describe('a summary names a person for a task only when that is certain', () => 
     expect(certainOwners(doc, call())).toContain('x | Owner: Priya')
     expect(certainOwners(SUMMARY, [])).toBe(SUMMARY)
   })
+
+  it('keeps a right name when another voice promised something else about the same thing', () => {
+    const lines = [
+      line('them', 'Hi, this is Priya.', 'Priya Raman'),
+      line('you', 'I will send you the proposal and the agreement by Friday.')
+    ]
+    const text = [
+      '- Priya will review the proposal and the agreement next week.',
+      "- Priya's comments on the proposal and the agreement are welcome.",
+      "- Alex will send Priya's revised proposal and agreement."
+    ].join('\n')
+    expect(certainOwners(text, lines)).toBe(text)
+  })
+
+  it('never rewrites a title the person gave the meeting', () => {
+    const head =
+      '---\ntitle: "Priya\'s data processing agreement"\n---\n\n# Priya will sign off the data processing agreement\n\n'
+    const doc = `${head}## Notes & follow-ups\n\n- Priya still needs to sign off the data processing agreement.\n`
+    const out = certainOwners(doc, call())
+    expect(out.startsWith(head)).toBe(true)
+    expect(out).toContain('- Someone still needs to sign off')
+    expect(certainOwners(head, call())).toBe(head)
+  })
 })

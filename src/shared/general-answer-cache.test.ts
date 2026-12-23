@@ -374,3 +374,17 @@ describe('standsAlone: which questions mean the same whatever was said before', 
     'Explique en anglais simple'
   ])('not %s', (prompt) => expect(standsAlone(prompt)).toBe(false))
 })
+
+describe('a short reply is not a saved answer', () => {
+  it.each([
+    'Absolutely',
+    'Certainly.',
+    'Correct',
+    'Probably',
+    'Nope',
+    'Nothing',
+    'Thanks',
+    'Bonjour',
+    'Absolument'
+  ])('does not keep "%s"', (reply) => expect(isCacheableGeneralAnswer(reply)).toBe(false))
+})
