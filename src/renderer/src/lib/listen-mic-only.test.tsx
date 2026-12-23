@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
@@ -40,6 +42,18 @@ describe('Meeting audio off: one press starts with the microphone alone', () => 
     once.arm()
     now += RIGHTS_START_TTL_MS + 1
     expect(once.sourceFor(undefined)).toBe('both')
+  })
+})
+
+describe('a given-up "Use microphone only"', () => {
+  it('is over at once, so the next press follows the saved choice', () => {
+    const once = createMicOnlyOnce()
+    once.arm()
+    once.disarm()
+    expect(once.sourceFor('both')).toBe('both')
+    expect(once.forMeeting({ audioSource: 'system' })).toEqual({ audioSource: 'system' })
+    const app = readFileSync(join(__dirname, '../App.tsx'), 'utf8')
+    expect(app).toContain('() => rightsStart.disarm()')
   })
 })
 
