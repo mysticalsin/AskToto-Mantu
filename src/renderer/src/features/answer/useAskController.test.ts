@@ -508,6 +508,16 @@ describe('askScreen', () => {
 })
 
 describe('submit, speculative adopt, and answer controls', () => {
+  it('asks a general question without the screen, so its answer can be saved, and a screen question with it', () => {
+    const settings = { providerReady: true, visionAvailable: true, screenAsk: true, backgroundScreenContext: true }
+    const plain = render({ input: 'What is the capital of Australia?', settings })
+    plain.api.submit()
+    expect(plain.ask.run.mock.calls[0][0]).not.toHaveProperty('wantsScreenContext')
+    const screen = render({ input: 'What is this error?', settings })
+    screen.api.submit()
+    expect(screen.ask.run.mock.calls[0][0]).toHaveProperty('wantsScreenContext', true)
+  })
+
   it('sends a typed question without a capture whether or not follow-up memory is live', () => {
     const off = render({ input: 'What changed?' })
     off.api.submit()

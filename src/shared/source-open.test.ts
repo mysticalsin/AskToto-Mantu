@@ -28,3 +28,9 @@ describe('findPassage', () => {
     expect(findPassage([], 'Yes')).toBeNull()
   })
 })
+
+describe('the unconfirmed tag is not something anyone said', () => {
+  it('finds the passage without it', () => {
+    expect(findPassage([{ text: 'Hello.' }, { text: 'We ship on Monday.' }], 'We ship on Monday (unconfirmed)')).toBe(1)
+  })
+})

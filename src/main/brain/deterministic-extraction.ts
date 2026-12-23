@@ -269,7 +269,7 @@ function extractSection(body: string, headingRe: RegExp): string {
   return (next === -1 ? after : after.slice(0, next)).trim()
 }
 
-function extractRecapBody(md: string, docType?: string): string {
+export function extractRecapBody(md: string, docType?: string): string {
   const doc = parse(md)
   const body = doc ? doc.body : md
   const notesMatch = /^## Notes & follow-ups[\r\n]+/m.exec(body)

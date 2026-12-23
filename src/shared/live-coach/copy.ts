@@ -247,7 +247,7 @@ export const LIVE_COACH_COPY = {
         none: 'No number came up.'
       },
       listening: {
-        strong: 'Your talk time and turns were balanced.',
+        strong: 'You left them room to speak.',
         ok: 'You spoke a little more than ideal.',
         work: 'You did most of the talking or spoke for long stretches.',
         none: 'Not enough speech to measure listening.'

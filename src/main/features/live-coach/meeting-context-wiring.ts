@@ -18,6 +18,7 @@ import {
   type CoachContextNews,
   type CoachContextQuery
 } from './meeting-context'
+import { endedInvites, isOwnPerson } from './past-invites'
 
 const MAX_ACCOUNTS = 200
 const MAX_PEOPLE = 8
@@ -218,33 +219,38 @@ export function createProductionCoachContext(host: {
     const account = matched ? loaded.find((item) => item.id === matched.id) : undefined
     if (account) {
       const [people, deals] = await Promise.all([peopleOf(settings, account), dealsOf(settings, account)])
-      // Also merge any external attendees from past calendar meetings with this company so the coach always
-      // knows who else we met from their organisation, even before deep entity extraction runs.
-      const combinedPeople: Array<{ name: string; role: string | null }> = people.map((person) => ({
-        name: person.name,
-        role: person.role
-      }))
+      // Who else from their organisation was invited before, even before deep entity extraction runs.
+      const me = {
+        email: authStatus().email,
+        names: [settings.profile?.name, authStatus().name],
+        company: account.name
+      }
+      const combinedPeople: Array<{ name: string; role: string | null }> = people
+        .filter((person) => !isOwnPerson(person, me))
+        .map((person) => ({ name: person.name, role: person.role }))
       try {
         const ownDomainsLower = query.ownDomains.map((d) => d.toLowerCase())
-        const ownEmail = authStatus().email?.toLowerCase()
         const seenNames = new Set(combinedPeople.map((p) => p.name.toLowerCase().trim()))
         const agendaQuery = [account.name, ...query.orgs, ...query.domains].filter(Boolean).join(' ')
+        const ownEmail = me.email?.toLowerCase()
         const agendaHits = queryAgendaMemory(settings, agendaQuery, {
           confidential: hidden,
           maxResults: 6,
           ownEmails: ownEmail ? new Set([ownEmail]) : undefined
         })
-        for (const hit of agendaHits) {
-          for (const att of hit.record.attendees) {
-            const email = att.email?.toLowerCase()
-            const dom = email?.split('@')[1] ?? ''
+        for (const record of endedInvites(
+          agendaHits.map((hit) => hit.record),
+          Date.now()
+        )) {
+          for (const att of record.attendees) {
+            const dom = att.email?.toLowerCase().split('@')[1] ?? ''
             if (dom && ownDomainsLower.some((od) => dom === od || dom.endsWith(`.${od}`))) continue
             const display = (att.name || att.email || '').trim()
-            if (!display) continue
+            if (!display || isOwnPerson({ name: display, email: att.email }, me)) continue
             const normKey = display.toLowerCase()
             if (seenNames.has(normKey)) continue
             seenNames.add(normKey)
-            combinedPeople.push({ name: display, role: `met ${hit.record.date}` })
+            combinedPeople.push({ name: display, role: `invited ${record.date}` })
           }
         }
       } catch {

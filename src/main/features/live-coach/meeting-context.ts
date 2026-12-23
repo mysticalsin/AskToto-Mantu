@@ -7,6 +7,7 @@ import {
   noHistoryLine,
   type CoachMeetingContext
 } from '@shared/live-coach/meeting-context'
+import { coachDay } from '@shared/live-coach/coach-day'
 
 const PUBLIC_MAIL = new Set([
   'gmail',
@@ -289,7 +290,11 @@ export function assembleCoachContext(
         seen.add(key)
         return [text]
       })
-      return { date: clip(meeting.date || 'undated', 40), recap: clip(meeting.title, 140), followUps: open.slice(0, 3) }
+      return {
+        date: clip(coachDay(meeting.date) || 'undated', 40),
+        recap: clip(meeting.title, 140),
+        followUps: open.slice(0, 3)
+      }
     })
     const ownWins = library.wins.filter((win) => win.accountId === account.id && win.text.trim())
     const peer =

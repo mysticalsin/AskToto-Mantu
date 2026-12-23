@@ -117,6 +117,26 @@ const OWN_RE = /\b(my|mine|our|ours|we|us|mon|ma|mes|notre|nos|nous|moi|je)\b/
 const NAME_RE =
   /(?<=\S\s)\p{Lu}\p{Ll}+[ '-]\p{Lu}\p{Ll}+|\b(Mr|Mrs|Ms|Mme|Dr|M\.)\s*\p{Lu}|\b([Ww]ho(?: is|['’]s)|[Qq]ui est) \p{Lu}/u
 
+/** Words that point at what is open on the screen right now. */
+const ON_SCREEN_RE =
+  /\b(screen|screenshot|ecran|this|these|here|cet|cette|ces|ici)\b|\bce (?!qu)[a-z]|\b(the|my|la|le|l'|mon|ma) ?(slide|page|window|tab|chart|graph|diagram|table|spreadsheet|image|picture|document|email|message|code|error|deck|dashboard|form|paragraph|sentence|diapo|fenetre|onglet|tableau|graphique|courriel|erreur)s?\b/
+
+/** Lower case, no accents, plain apostrophes: the form every word list above is written in. */
+const plainText = (text: string): string =>
+  text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/’/g, "'")
+
+/**
+ * Whether a typed question uses the screen. 'asks': it points at it. 'may': it is about something of the owner's or
+ * of the moment, so what is on screen can help. 'no': it stands on its own, so it is sent without the screen and its
+ * answer can be saved. Background screen context used to mark every question, so nothing was ever saved.
+ */
+export function typedScreenUse(prompt: string): 'asks' | 'may' | 'no' {
+  const plain = plainText(prompt.trim())
+  if (ON_SCREEN_RE.test(plain)) return 'asks'
+  const own = [CLOCK_RE, DEICTIC_RE, WORLD_FACT_RE, OWN_RE].some((re) => re.test(plain))
+  return own || NAME_RE.test(prompt.trim()) || plain.includes('\n') ? 'may' : 'no'
+}
+
 const PII_OR_SECRET_RE =
   /([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|\b(?:sk-[a-z0-9_-]{12,}|ghp_[a-z0-9]{20,}|gho_[a-z0-9]{20,}|xox[baprs]-[a-z0-9-]{10,}|eyJ[a-zA-Z0-9_-]{10,}\.[a-zA-Z0-9_-]{10,}|Bearer\s+\S{12,})\b|\b\d{1,3}(?:\.\d{1,3}){3}\b|\+?\d[\d\s().-]{8,}\d|\b\d{6,}\b|https?:\/\/\S*[?&=]\S*)/i
 
@@ -214,7 +234,7 @@ export function evaluateGeneralCacheEligibility(input: GeneralCacheEligibilityIn
   if (trimmed.length < GENERAL_CACHE_MIN_PROMPT_CHARS) return { eligible: false, reason: 'too-short' }
   if (trimmed.length > GENERAL_CACHE_MAX_PROMPT_CHARS) return { eligible: false, reason: 'too-long' }
   if (trimmed.includes('\n')) return { eligible: false, reason: 'multiline-payload' }
-  const plain = trimmed.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/’/g, "'")
+  const plain = plainText(trimmed)
   if (CLOCK_RE.test(plain)) return { eligible: false, reason: 'time-sensitive' }
   if (DEICTIC_RE.test(plain)) return { eligible: false, reason: 'personal-or-deictic' }
   if (!input.fromMeetings) {

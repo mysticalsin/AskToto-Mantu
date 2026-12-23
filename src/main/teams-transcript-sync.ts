@@ -311,9 +311,25 @@ function problemNotice({ problems, unclear, unmatched, truncated, stopped }: Pul
  * meetings folder + Mantu Intelligence index. Deduplicates by meeting+transcript hash so repeated clicks
  * only import new meetings.
  */
-export async function pullTeamsTranscripts(
+export function pullTeamsTranscripts(
   opts?: { days?: number },
   deps: TeamsTranscriptSyncDeps = defaultDeps
+): Promise<TeamsTranscriptPullResult> {
+  // The Settings button forgets it is busy when its tab is left: two pulls at once would import everything twice.
+  const who = deps.getUserIdentity().email ?? ''
+  let running = pulls.get(who)
+  if (!running) {
+    running = pullOnce(opts, deps).finally(() => pulls.delete(who))
+    pulls.set(who, running)
+  }
+  return running
+}
+
+const pulls = new Map<string, Promise<TeamsTranscriptPullResult>>()
+
+async function pullOnce(
+  opts: { days?: number } | undefined,
+  deps: TeamsTranscriptSyncDeps
 ): Promise<TeamsTranscriptPullResult> {
   const days = Math.min(MAX_DAYS, Math.max(1, Math.round(opts?.days ?? DEFAULT_DAYS)))
 
