@@ -225,3 +225,12 @@ describe('bounds', () => {
     expect(l.size()).toBe(1)
   })
 })
+
+describe('the goal of an ask whose transcript slot main filled', () => {
+  it('is read from the words before the fill, so new speech does not make it another ask', () => {
+    const goalWords = 'What next? [slot]'
+    const early = { mode: 'suggest', prompt: 'What next? first line', goalWords }
+    const later = { mode: 'suggest', prompt: 'What next? first line, second line', goalWords }
+    expect(goalDigestOf(later)).toBe(goalDigestOf(early))
+  })
+})
