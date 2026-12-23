@@ -22,6 +22,8 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
     server = await createServer({
       root: rendererRoot,
       configFile: false,
+      // Test files run in parallel; a shared dependency cache lets one server delete another's chunks.
+      cacheDir: '../../node_modules/.vite-tests/onboarding',
       server: { host: '127.0.0.1', port: 0 },
       plugins: [
         {
