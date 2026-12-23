@@ -10,7 +10,8 @@ import {
   estimateTokensForText,
   evaluateGeneralCacheEligibility,
   isCacheableGeneralAnswer,
-  type GeneralCacheKey
+  type GeneralCacheKey,
+  type CachedGeneralAnswer
 } from '@shared/general-answer-cache'
 import { DEFAULT_SETTINGS, IPC, type AskStart, type Settings } from '@shared/ipc'
 import type { ProviderId } from '@shared/providers'
@@ -45,9 +46,11 @@ export function resolveGeneralCacheCandidate(
     | 'askFollowUpMemory'
     | 'outputLanguage'
     | 'askCaveman'
+    | 'profile'
+    | 'codingLevel'
   >,
   flags: AnswerCacheContextFlags,
-  opts: { ignoreBypass?: boolean } = {}
+  opts: { ignoreBypass?: boolean; fromMeetings?: boolean } = {}
 ): GeneralCacheKey | null {
   const modePrompt = (s.modePrompts?.[s.mode] ?? '').trim()
   const generalDocs = s.contextDocs?.general ?? []
@@ -79,7 +82,9 @@ export function resolveGeneralCacheCandidate(
     provider: s.provider,
     askFollowUpMemory: s.askFollowUpMemory,
     outputLanguage: s.outputLanguage,
-    askCaveman: s.askCaveman
+    askCaveman: s.askCaveman,
+    persona: JSON.stringify([s.profile, s.codingLevel]),
+    fromMeetings: opts.fromMeetings
   })
   return verdict.eligible ? verdict.key : null
 }
@@ -93,14 +98,15 @@ export async function tryAnswerFromGeneralCache(
   turn: { send(channel: string, payload: unknown): boolean },
   settings: { provider: ProviderId },
   key: GeneralCacheKey | null,
-  deps: AnswerCacheAskDeps
+  deps: AnswerCacheAskDeps,
+  accept?: (entry: CachedGeneralAnswer) => Promise<boolean>
 ): Promise<boolean> {
   if (!key) return false
   const now = deps.now ?? Date.now
   const startedAt = now()
   let hit
   try {
-    hit = await deps.cache.lookup(key)
+    hit = await deps.cache.lookup(key, undefined, accept)
   } catch {
     return false
   }
@@ -113,6 +119,7 @@ export async function tryAnswerFromGeneralCache(
     provider: settings.provider,
     tier: 'base',
     cached: true,
+    cachedAt: hit.entry.createdAt,
     savedTokens
   })
   deps.firstVisible(req.id)
@@ -146,7 +153,7 @@ export async function recordGeneralAnswerToCache(
   prompt: string,
   answer: string,
   usage: { inputTokens?: number; outputTokens?: number },
-  deps: Pick<AnswerCacheAskDeps, 'cache' | 'audit'>
+  deps: Pick<AnswerCacheAskDeps, 'cache' | 'audit'> & { answeredBy?: CachedGeneralAnswer['answeredBy'] }
 ): Promise<boolean> {
   if (!key) return false
   if (!isCacheableGeneralAnswer(answer)) return false
@@ -159,7 +166,7 @@ export async function recordGeneralAnswerToCache(
       ? usage.outputTokens
       : estimateTokensForText(answer)
   try {
-    const stored = await deps.cache.put(key, answer.trim(), { inputTokens, outputTokens })
+    const stored = await deps.cache.put(key, answer.trim(), { inputTokens, outputTokens, answeredBy: deps.answeredBy })
     if (stored) {
       deps.audit('ask.cache.store', { inputTokens, outputTokens })
     }

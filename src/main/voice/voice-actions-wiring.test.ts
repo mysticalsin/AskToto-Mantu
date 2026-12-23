@@ -150,7 +150,8 @@ describe('production wiring of voice actions', () => {
     const at = index.indexOf('commandSpeechCapture = new CommandSpeechCapture')
     expect(at).toBeGreaterThan(-1)
     const block = index.slice(at, index.indexOf('conversation.init', at))
-    expect(block).toContain("return parakeetTranscribe(samples, { priority: 'dictation' })")
-    expect(block).not.toContain('return parakeetTranscribe(samples)\n')
+    // The wiring picks the model (live model on a weak PC, else Parakeet); the lane stays the dictation one.
+    expect(block).toContain("return commandSpeech.transcribeCommandSpeech(samples, { priority: 'dictation' })")
+    expect(block).not.toContain('transcribeCommandSpeech(samples)\n')
   })
 })

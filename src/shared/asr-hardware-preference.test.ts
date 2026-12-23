@@ -22,9 +22,18 @@ describe('preferredFreshAsrEngine (LISTEN-FR-11, 004 FR-017)', () => {
     ['6 GiB with 4 cores (below the Cohere RAM floor)', 6 * GIB, 4, 'whisper'],
     ['3 cores with 16 GiB (below the Cohere core floor)', 16 * GIB, 3, 'whisper'],
     ['6 cores with 16 GiB', 16 * GIB, 6, 'parakeet'],
-    ['12 cores with 32 GiB', 32 * GIB, 12, 'parakeet']
+    ['12 cores with 32 GiB', 32 * GIB, 12, 'parakeet'],
+    ['8 cores with 12 GiB (below the Parakeet floor)', 12 * GIB, 8, 'cohere'],
+    ['5 cores with 16 GiB (below the Parakeet floor)', 16 * GIB, 5, 'cohere']
   ] as const)('picks the fresh default for %s', (_label, totalMemoryBytes, cpuCount, expected) => {
     expect(preferredFreshAsrEngine(totalMemoryBytes, cpuCount)).toBe(expected)
+  })
+
+  it('takes Cohere on a mid PC only when its language was measured', () => {
+    expect(preferredFreshAsrEngine(8 * GIB, 4, 'fr-CA')).toBe('cohere')
+    expect(preferredFreshAsrEngine(8 * GIB, 4, 'en-US')).toBe('cohere')
+    expect(preferredFreshAsrEngine(8 * GIB, 4, 'pt-BR')).toBe('whisper')
+    expect(preferredFreshAsrEngine(16 * GIB, 8, 'pt-BR')).toBe('parakeet')
   })
 
   it.each([

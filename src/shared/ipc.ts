@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { SPEECH_TOKEN_ID } from './providers'
 import { dropRetiredCommandShortcut } from './retired-command-shortcut'
 import {
   coerceBuiltinMode,
@@ -30,7 +31,7 @@ import {
 } from './general-answer-cache-settings'
 export type { GeneralAnswerCacheStats }
 import { VOICE_SETTINGS_SHAPE, DEFAULT_VOICE_SETTINGS } from './voice-settings-composition'
-import { RECAP_STATUSES, recapStatusValidationError, type RecapStatus } from './recap-status'
+import { RECAP_MAX_CHARS, RECAP_STATUSES, recapStatusValidationError, type RecapStatus } from './recap-status'
 import { RENDERER_VIEWS } from './renderer-view'
 import { DEFAULT_PERMISSION_STATE, PermissionStateSchema } from './screen-permission'
 import { CONTENT_PROTECTION_DEFAULT } from './screen-share-visibility'
@@ -102,7 +103,6 @@ export const ProviderIdSchema = z.enum([
   'codex-cli',
   'gemini-cli',
   'gemini',
-  'cloudflare',
   'local',
   'custom'
 ])
@@ -149,7 +149,6 @@ export const IPC = {
   brainOkfStatus: 'brain:okfStatus',
   brainRead: 'brain:read',
   brainEntityNames: 'brain:entityNames',
-  restoreEmbeddedCloudflareKey: 'settings:restoreEmbeddedCloudflareKey',
   brainOpenDashboard: 'brain:openDashboard',
   brainRebuildAll: 'brain:rebuildAll',
   brainPreservedIndexesList: 'brain:preservedIndexes:list',
@@ -408,7 +407,6 @@ export const IPC = {
   licenseActivate: 'license:activate',
   licenseStatus: 'license:status',
   licenseGate: 'license:gate',
-  cloudflareConnect: 'cloudflare:connect',
   identitySnapshot: 'identity:snapshot',
   memberLicenseActivate: 'license:memberActivate',
   memberLicenseDeactivate: 'license:memberDeactivate',
@@ -893,20 +891,19 @@ export type StreamDone = z.infer<typeof StreamDoneSchema>
 export const StreamErrorSchema = z.object({ id: z.string(), message: z.string() })
 export type StreamError = z.infer<typeof StreamErrorSchema>
 
-/** Sent once per provider attempt, before any token, so the waiting UI can say WHO is answering
- *  ("Asking your Dust agent…") instead of an anonymous spinner. Re-sent on retry/failover — the display
- *  simply follows the latest attempt. */
+/** Sent once per provider attempt, before any token, so the UI can say WHO is answering. A retry or failover re-sends it. */
 export const StreamMetaSchema = z.object({
   id: z.string(),
   provider: ProviderIdSchema,
   tier: z.enum(['base', 'think', 'deep']),
-  /** Whether THIS answer is really grounded in the user's screen. Sent only where main is the authority:
-   *  a screen fast-path ask (wantsScreenContext) carries an INTENT flag, never the description itself, so only main knows whether its on-device cache still had one at send time, and Retry/"Go deeper" replay
-   *  that flag long after it expired. Absent = main has no verdict (plain text and vision asks), and the renderer keeps the value it set at run() time. */
+  /** Whether THIS answer is really grounded in the user's screen. Sent only where main is the authority: a screen fast-path ask (wantsScreenContext) carries an INTENT flag, never the description itself, so only main knows whether its on-device cache still had one at send time, and Retry/"Go deeper" replay that flag long after it expired. Absent = main has no verdict (plain text and vision asks), and the renderer keeps the value it set at run() time. */
   usedScreen: z.boolean().optional(),
+  deeper: z.boolean().optional(), // the cheap model handed this question over
   instant: z.boolean().optional(), // computed on this device: no provider answered
   cached: z.boolean().optional(), // answered from the local general-question cache at 0 LLM tokens
-  savedTokens: z.number().optional() // estimated LLM tokens saved by this cache hit
+  savedTokens: z.number().optional(), // estimated LLM tokens saved by this cache hit
+  cachedAt: z.number().optional(), // when a cached answer was written
+  brainSkipped: z.boolean().optional() // the meeting notes took too long and this answer left without them
 })
 export type StreamMeta = z.infer<typeof StreamMetaSchema>
 
@@ -936,28 +933,9 @@ const BundledLocalModelIdSchema = z.preprocess(
   z.string().refine((value) => (LOCAL_MODEL_IDS as readonly string[]).includes(value), 'Unknown bundled local model.')
 )
 
-/**
- * Cloudflare Worker base for Ask. Empty until Settings, managed config, or an embedded account
- * sets cloudflareBaseUrl. A URL is not a credential: the account token stays a Wrangler secret
- * on the Worker and never ships. No account host is compiled in. An org sets the endpoint
- * per install through managed config (`cloudflareBaseUrl`) or Settings.
- *
- * An empty value sends nothing. publicSettings().providerReady requires an https endpoint
- * before Cloudflare can answer, so an unconfigured install never places that request.
- */
-export const METIS_WORKER_URL = ''
-
 export const BaseSettingsSchema = z.object({
-  // Default provider: Cloudflare (Tony, 2026-08-21), replacing NVIDIA NIM (2026-08-14). One endpoint the
-  // operator deploys reaches Workers AI, OpenAI, Anthropic and Google on a single account credential, so
-  // a fleet is configured once rather than per vendor per user. cloudflareBaseUrl defaults to empty (no host
-  // is compiled in). Settings or managed config sets the https endpoint. The METIS_PROXY_KEY is either
-  // installer-embedded (embedded-cloudflare-key.ts) or pasted once in Settings — Cloudflare stays the
-  // always-on cloud path. Additional LLMs are additive: paste any featured / "more models" / Custom
-  // OpenAI-compatible API key in Settings → AI. Métis Local routing is opt-in (localLlm.enabled defaults
-  // off) but the weights still download in the background when the app opens so enabling Local later is
-  // instant. Local only preempts Cloudflare when the user turns a useFor toggle on.
-  provider: ProviderIdSchema.default('cloudflare'),
+  // A placeholder: a profile that never chose a provider gets the first ready one on read (store.ts).
+  provider: ProviderIdSchema.default('anthropic'),
   // CLI-vs-API priority. 'api' (default) keeps the explicitly-chosen `provider` as primary. 'cli' makes a
   // connected CLI integration (Claude/Codex) the primary so the user's local subscription is used before
   // any metered API key, and prefers CLI on failover. With no CLI connected, 'cli' behaves like 'api'.
@@ -973,20 +951,6 @@ export const BaseSettingsSchema = z.object({
     .string()
     .refine((v) => v === '' || /^https:\/\//i.test(v), 'Custom endpoint must be an https:// URL')
     .default(''),
-  // The operator-deployed Cloudflare Worker that fronts Cloudflare's AI REST API. Métis never holds the
-  // Cloudflare ACCOUNT token — that stays a Wrangler secret on the Worker — so this URL plus the per-user
-  // METIS_PROXY_KEY (stored through the same encrypted setApiKey/getApiKey path as every other provider
-  // key, never here) is the whole client-side configuration.
-  //
-  // Deliberately NOT added to SettingsSchema's cross-field refine below, unlike customBaseUrl: that refine
-  // makes a bare {provider:'custom'} patch fail the full-object re-parse, which is why Settings.tsx has to
-  // seed a placeholder URL when the user picks Custom. Readiness is enforced where it belongs instead —
-  // publicSettings().providerReady, the ask-time eligibility chain and pickFailover all require an https
-  // endpoint before Cloudflare can answer, so an unconfigured Cloudflare simply never gets a request.
-  cloudflareBaseUrl: z
-    .string()
-    .refine((v) => v === '' || /^https:\/\//i.test(v), 'Cloudflare Worker endpoint must be an https:// URL')
-    .default(METIS_WORKER_URL),
   // Per-provider THINKING-tier model override (parallel to providerModels). For Dust this is the
   // thinking agent sId. Empty → fall back to the provider's built-in think model. See shared/routing.ts.
   providerModelsThinking: z.record(z.string(), z.string()).default({}),
@@ -1087,10 +1051,9 @@ export const BaseSettingsSchema = z.object({
   // arrival ("Couldn't capture your screen") with nothing in the UI explaining why.
   privateView: z.boolean(),
   audioSource: z.enum(['mic', 'system', 'both']).default('both'),
-  // Preferred microphone (MediaDevices deviceId). '' = follow the system default input. A specific id
-  // (device mic, AirPods, iPhone, a Windows input) is used when present; if it has gone away, capture
-  // falls back to the default so a meeting never loses its mic over a disconnected device.
+  // Preferred microphone id ('' or gone: system default). The label names it for the dictation window (other ids).
   micDeviceId: z.string().default(''),
+  micDeviceLabel: z.string().max(200).default(''),
   suggestEverySec: z.number().min(5).max(120),
   mode: z.string().min(1).max(60).default('general').transform(settingsMode),
   profile: ProfileSchema.prefault({}), // not .default(): zod 4 returns a default unparsed, skipping the profile's own defaults
@@ -1128,7 +1091,7 @@ export const BaseSettingsSchema = z.object({
   playListenChime: z.boolean().default(true),
   soundCues: z.boolean().default(true), // subtle answer-ready / error sound cues
   uiSounds: z.boolean().default(true), // master: soft click feedback on buttons (and gates all UI sounds)
-  quickActionsRainbow: z.boolean().default(true), // spinning rainbow border on the quick-action chips
+  quickActionsRainbow: z.boolean().default(true), // rainbow border on the quick-action chips
   /** Pre-generate "What to say next" in the background while a meeting is live, so clicking the button
    *  paints instantly instead of waiting a full round trip. Costs roughly one extra base-tier call per
    *  fresh stretch of conversation; the Settings toggle says so ("uses more credits"). */
@@ -1170,7 +1133,7 @@ export const BaseSettingsSchema = z.object({
   /** Cloudflare AI Gateway id for Nova-3 live WS (verifyDefaultGatewayPrivacy uses `default`); blank falls through env then `default`. Not a secret. */
   cfAiGatewayId: z.string().max(128).default(''),
   /**
-   * Cloudflare account id (32 hex) when cloudflareBaseUrl is a Worker proxy without /accounts/<id>/.
+   * Cloudflare account id (32 hex) for direct-token cloud speech.
    * Same honesty as Operator / Portal Keys paste (token + accountId). Not a secret.
    */
   cloudflareAccountId: z
@@ -1210,6 +1173,7 @@ export const BaseSettingsSchema = z.object({
   // before it's sent to a cloud model. On by default; never touches the typed question or the saved file.
   redactSensitive: z.boolean().default(true),
   lastConsentReminderAt: z.number().default(0),
+  companyAiRemovedNotice: z.boolean().optional(), // set when the Company AI key is retired, cleared by its prompt
   // Words the ASR engine consistently mishears, always corrected in the live transcript (commitLine).
   asrCorrections: z.array(AsrCorrectionPairSchema).max(100).default([]),
   // Entity-casing bias (SAFE — exact-match only, never phonetic/fuzzy): spell people/account names the
@@ -1409,12 +1373,6 @@ export const PublicSettingsSchema = BaseSettingsSchema.extend({
   operatorReporting: z.enum(['off-by-policy', 'not-configured', 'pending', 'enrolled', 'revoked']).optional(),
   operatorAddressCleared: z.boolean().default(false),
   /** Active provider is usable when its key and any extra setup are both present. */
-  /** MQA-261: this build shipped a Cloudflare key, so a user who removed theirs can get it back.
-   *  Reads the packaged bundle only — it says nothing about whether a key is stored right now, which is
-   *  `hasKeys.cloudflare`. Both are needed: the restore affordance shows only when a key IS available and
-   *  is NOT currently stored. False on every ordinary keyless build, so the affordance never appears
-   *  where there is nothing to restore. */
-  embeddedCloudflareKeyAvailable: z.boolean().default(false),
   providerReady: z.boolean(),
   /** A reachable provider can answer a screen ask from on-device OCR text. No provider receives pixels. */
   visionReady: z.boolean(),
@@ -1537,7 +1495,7 @@ export const DUST_BASE_AGENT_ID = 'vJxYHvTRBT' // Dust agent "Métis" — defaul
 export const DUST_SPOTLIGHT_REF_AGENT_ID = 'GOr913Zr5V' // Dust agent "Spotlight Ref"
 
 export const DEFAULT_SETTINGS: Settings = {
-  provider: 'cloudflare', // keep in lockstep with BaseSettingsSchema's ProviderIdSchema default above
+  provider: 'anthropic', // keep in lockstep with BaseSettingsSchema's ProviderIdSchema default above
   providerPriority: 'api',
   providerFallbackOrder: [],
   providerModels: { dust: DUST_BASE_AGENT_ID },
@@ -1553,7 +1511,6 @@ export const DEFAULT_SETTINGS: Settings = {
   codingLevel: 'intermediate',
   keepAnswersOpen: false,
   customBaseUrl: '',
-  cloudflareBaseUrl: METIS_WORKER_URL,
   dustWorkspaceId: '',
   dustBaseUrl: 'https://dust.tt',
   dustSessionOrigin: 'oauth',
@@ -1588,6 +1545,7 @@ export const DEFAULT_SETTINGS: Settings = {
   privateView: false,
   audioSource: 'both',
   micDeviceId: '',
+  micDeviceLabel: '',
   suggestEverySec: 8,
   mode: 'general',
   profile: { name: '', role: '', company: '', resume: '', jobDescription: '', notes: '' },
@@ -1769,13 +1727,16 @@ export interface RecallHit extends MeetingSummary {
   score: number
 }
 
+/** A provider's key, or the cloud speech token (SPEECH_TOKEN_ID). */
+const KeyIdSchema = z.union([ProviderIdSchema, z.literal(SPEECH_TOKEN_ID)])
+
 export const SetApiKeyPayloadSchema = z.object({
-  provider: ProviderIdSchema,
+  provider: KeyIdSchema,
   key: z.string()
 })
 
 export const ClearApiKeyPayloadSchema = z.object({
-  provider: ProviderIdSchema
+  provider: KeyIdSchema
 })
 
 export const TestApiKeyPayloadSchema = z.object({
@@ -1903,7 +1864,7 @@ export type RenameMeetingPayload = z.infer<typeof RenameMeetingPayloadSchema>
 export const UpdateRecapPayloadSchema = z
   .object({
     file: z.string().min(1, 'Missing meeting file.'),
-    recap: z.string().max(20000),
+    recap: z.string().max(RECAP_MAX_CHARS),
     recapStatus: z.enum(RECAP_STATUSES).optional()
   })
   .superRefine(validateRecapStatus)

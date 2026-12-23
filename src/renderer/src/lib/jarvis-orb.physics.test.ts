@@ -12,7 +12,7 @@ describe('Jarvis dt-scaled frame-rate-independent physics helpers', () => {
   it('uses a clean 1/60s step on the first frame and clamps tiny or post-hide deltas', () => {
     expect(JARVIS_DT_DEFAULT_S).toBeCloseTo(1 / 60, 6)
     expect(JARVIS_DT_MIN_S).toBe(0.001)
-    expect(JARVIS_DT_MAX_S).toBe(0.05)
+    expect(JARVIS_DT_MAX_S).toBe(0.2)
 
     expect(jarvisFrameDt(0, null)).toBe(JARVIS_DT_DEFAULT_S)
     expect(jarvisFrameDt(12.5, null)).toBe(JARVIS_DT_DEFAULT_S)
@@ -21,11 +21,14 @@ describe('Jarvis dt-scaled frame-rate-independent physics helpers', () => {
     expect(jarvisFrameDt(1 + 1 / 60, 1)).toBeCloseTo(1 / 60, 6)
     expect(jarvisFrameDt(1 + 1 / 120, 1)).toBeCloseTo(1 / 120, 6)
 
+    // The calm and resting rates pass through too, or the cloud would run in slow motion.
+    for (const fps of [15, 10, 8, 6]) expect(jarvisFrameDt(1 + 1 / fps, 1)).toBeCloseTo(1 / fps, 6)
+
     // Zero or negative clock jitter clamps to the minimum safe floor.
     expect(jarvisFrameDt(1, 1)).toBe(JARVIS_DT_MIN_S)
     expect(jarvisFrameDt(0.5, 1)).toBe(JARVIS_DT_MIN_S)
 
-    // Long pauses (e.g. overlay hidden for 10 minutes) clamp to 50 ms so particles never explode.
+    // Long pauses (e.g. overlay hidden for 10 minutes) clamp to 200 ms so particles never explode.
     expect(jarvisFrameDt(601, 1)).toBe(JARVIS_DT_MAX_S)
   })
 

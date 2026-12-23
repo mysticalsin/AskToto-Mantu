@@ -237,3 +237,17 @@ export async function resolveSpeechPack(rootDir: string, component: SpeechPackCo
     evidence: 'prior-activation-and-size-checked'
   }
 }
+
+/** The pack to run: `current` when it is installed, else the `previous` one while that is still in place. */
+export async function resolveInstalledSpeechPack(
+  rootDir: string,
+  current: SpeechPackComponent,
+  previous?: SpeechPackComponent
+): Promise<{ component: SpeechPackComponent; readiness: SpeechPackReadiness }> {
+  const readiness = await resolveSpeechPack(rootDir, current)
+  if (readiness.status !== 'ready' && previous) {
+    const earlier = await resolveSpeechPack(rootDir, previous)
+    if (earlier.status === 'ready') return { component: previous, readiness: earlier }
+  }
+  return { component: current, readiness }
+}

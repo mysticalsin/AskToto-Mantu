@@ -1,5 +1,7 @@
 import { IPC } from '../shared/ipc'
 import type { WhisperDeviceTierState } from '../shared/whisper-device-tier'
+import { SPEECH_MODELS_CHANNEL, type SpeechModelAction, type SpeechModelsReply } from '../shared/speech-model-cards'
+import type { SpeechModelId } from '../shared/speech-model-table'
 import {
   SpeechPackActionRequestSchema,
   SpeechPackActionResultSchema,
@@ -66,6 +68,9 @@ export function createSpeechPackBridge(transport: {
         const result = SpeechPackProgressSchema.safeParse(payload)
         if (result.success) callback(result.data)
       })
+    },
+    speechModels(request?: { action: SpeechModelAction | 'pace'; id?: SpeechModelId }): Promise<SpeechModelsReply> {
+      return transport.invoke(SPEECH_MODELS_CHANNEL, request) as Promise<SpeechModelsReply>
     },
     whisperTierState(): Promise<WhisperDeviceTierState> {
       return transport.invoke(IPC.whisperTierState) as Promise<WhisperDeviceTierState>

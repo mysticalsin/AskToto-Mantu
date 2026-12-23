@@ -55,6 +55,8 @@ export interface AskDoneTelemetryInput {
   model: string
   tier: string
   viaOperator: boolean
+  /** The cheap model handed this question over. */
+  steppedUp?: boolean
   ttftMs: number | undefined
   startedAt: number
   usage: AskStreamUsage
@@ -79,6 +81,7 @@ export function finalizeSuccessfulAskStream(input: AskDoneTelemetryInput): void 
     model,
     tier,
     viaOperator,
+    steppedUp = false,
     ttftMs,
     startedAt,
     usage,
@@ -97,6 +100,7 @@ export function finalizeSuccessfulAskStream(input: AskDoneTelemetryInput): void 
     model,
     mode: req.mode,
     tier,
+    steppedUp,
     phase: 'done',
     ttftMs,
     totalMs,
@@ -149,13 +153,16 @@ export function finalizeSuccessfulAskStream(input: AskDoneTelemetryInput): void 
   if (
     cacheWriteKey &&
     cacheAnswerChars <= GENERAL_CACHE_MAX_ANSWER_CHARS &&
-    !req.brainContext &&
+    // An answer from meetings needs its notes to have gone with the question; a general one must have had none.
+    Boolean(req.brainContext) === Boolean(cacheWriteKey.basis?.meetings) &&
     !req.researchContext &&
     !req.screenContext
   ) {
+    const answeredBy = { provider, model, tier, steppedUp }
     void recordGeneralAnswerToCache(cacheWriteKey, req.prompt, cacheAnswerChunks.join(''), usage, {
       cache: generalAnswerCache,
-      audit: (event, detail) => auditLog(event, detail)
+      audit: (event, detail) => auditLog(event, detail),
+      answeredBy
     })
   }
 

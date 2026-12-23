@@ -1,4 +1,5 @@
-import { app } from 'electron'
+import { app, net } from 'electron'
+import { cpus, totalmem } from 'node:os'
 import { METIS_PACKAGE_PROFILE } from '@shared/package-profile'
 import { effectiveLocalSpeechPackPolicy, type LocalSpeechPackPolicy } from '@shared/model-policy'
 import { assertCloudOnlyAllowsEngine, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
@@ -15,6 +16,8 @@ import {
   getSpeechPackSelectionIdentity,
   readSettingsAtAuthorityBoundary
 } from './store'
+import { getCohereDeviceState } from './cohere-device-provisioner'
+import { getWhisperDeviceTierState } from './whisper-device-provisioner'
 import { asrModelMetadataReadyForEngine } from './asr-bundled-ensure'
 import { getSpeechPolicyAuthorityStatus } from './model-policy-client'
 import { speechPolicyIsConfigured } from './speech-policy-authority'
@@ -28,23 +31,31 @@ import {
 import { registerSpeechPackIpc } from './ipc/speech-pack-ipc'
 import { registerSpeechRouteIpc } from './ipc/speech-route-ipc'
 import { registerMeetingMarksIpc } from './ipc/meeting-marks-ipc'
+import { parakeetWanted, registerSpeechModels } from './lifecycle/speech-models-wiring'
+import { speechStandInReady } from './lifecycle/speech-stand-in'
 import { hostAllowed } from './net/egress-policy'
 import { auditLog } from './logger'
+import { createSpeechPackEngine } from './features/components/speech-pack/engine'
+import { createSystemProxyFetch } from './features/components/speech-pack/system-proxy-fetch'
 import {
   createAutoBackup,
   shouldArmAutoBackup,
+  engineModelSettled,
+  speechBackupIsSecondModel,
+  speechBackupHoldsForEngine,
   type AutoBackup,
   type BackupAction,
   type BackupBlockReason
 } from './features/components/speech-pack/auto-backup'
 import { availableBytesAtPath, nearestExistingPath } from './features/components/speech-pack/download'
-import { PARAKEET_TDT_V3_INT8, componentBytes } from './features/components/speech-pack/manifest'
-import { componentManifestIdentity, resolveSpeechPack } from './features/components/speech-pack/resolver'
+import { PARAKEET_TDT_V3_INT8, PARAKEET_ULTRA_INT8, componentBytes } from './features/components/speech-pack/manifest'
+import { componentManifestIdentity, resolveInstalledSpeechPack } from './features/components/speech-pack/resolver'
 import { AUTO_BACKUP_HOST } from './features/components/speech-pack/service-auto-backup'
 import {
   createSpeechBackupStateStore,
   speechBackupStatePath
 } from './features/components/speech-pack/speech-backup-state'
+import { availableMemoryGB } from './llm/available-memory'
 import { publishSpeechBackupStatus, speechBackupStatus, speechBackupUsable } from './speech-backup-status'
 import { armOnce } from './infra/scheduler/speech-backup-schedule'
 import { localModelFactsFromMain, startComponentOffload } from './component-offload-bootstrap'
@@ -53,6 +64,22 @@ import { join } from 'node:path'
 import { startSpeechPackPoll, waitForSpeechPackQuitFlush } from './infra/scheduler/speech-pack-poll'
 import { QUIT_FLUSH_CEILING_MS } from './lifecycle/app-quit-lifecycle'
 import type { QuitTrace } from './lifecycle/quit-trace'
+
+const speechHardware = () => ({
+  totalMemoryBytes: totalmem(),
+  availableMemoryBytes: availableMemoryGB() * 1024 ** 3,
+  cpuCount: cpus().length
+})
+
+const holdsForEngine = (): boolean => speechBackupHoldsForEngine(getSettings(), speechHardware())
+
+/** Only a weak PC with Whisper or Cohere selected ever asks the provisioners. */
+async function engineModelPending(): Promise<boolean> {
+  if (!holdsForEngine()) return false
+  const engine = getSettings().asrEngine
+  const model = engine === 'cohere' ? await getCohereDeviceState() : await getWhisperDeviceTierState()
+  return !engineModelSettled(model)
+}
 
 /** Backup states that still need the authority poll: it is waiting to start, transferring, or about to retry. */
 const BACKUP_WATCHED_STATES: ReadonlySet<string> = new Set(['waiting', 'downloading', 'verifying', 'retrying'])
@@ -252,12 +279,23 @@ export function startSpeechPackDesktopFromMain(options: {
             random: Math.random,
             blockReason,
             captureActive: options.captureActive,
+            secondModel: () => !parakeetWanted() && speechBackupIsSecondModel(getSettings(), speechHardware()),
+            engineModelPending,
+            holdsForEngine,
+            standInReady: speechStandInReady,
             admit: (request) => service.admitAutoBackup(request),
             engineState: () => service.autoBackupEngineState(),
             // Ready means the verified pack AND the package-carried sherpa runtime that loads it.
+            // A person who asked for the update no longer counts the earlier build as done.
             isReady: async () =>
               engineRuntimeClosureReady('parakeet', options.verifiedPackageContract) &&
-              (await resolveSpeechPack(options.rootDir, component)).status === 'ready',
+              (
+                await resolveInstalledSpeechPack(
+                  options.rootDir,
+                  component,
+                  parakeetWanted() ? undefined : PARAKEET_ULTRA_INT8
+                )
+              ).readiness.status === 'ready',
             freeBytes: async () => availableBytesAtPath(await nearestExistingPath(options.rootDir)),
             discardPartial: async () => {
               await service.action({ componentId: component.id, action: 'cancel', manifestIdentity })
@@ -265,6 +303,7 @@ export function startSpeechPackDesktopFromMain(options: {
             },
             subscribe: (listener) => service.subscribe(listener),
             onStatus: publishSpeechBackupStatus,
+            onDeferred: (queued) => publishSpeechBackupStatus(null, queued),
             audit: (event, detail) => auditLog(event, detail)
           })
           publishSpeechBackupStatus(backup.status())
@@ -361,8 +400,10 @@ export function startSpeechPackDesktop(options: {
   configurePackageRuntimeContractProvider(packageRuntimeContract)
   // Package facts are read once at this explicit startup boundary and reused by status and runtime consumers.
   void packageRuntimeContract().catch(() => undefined)
+  const downloadFetch = createSystemProxyFetch({ request: (requestOptions) => net.request(requestOptions) })
   const service = createSpeechPackService({
     ...options,
+    createEngine: (engineOptions) => createSpeechPackEngine({ ...engineOptions, fetch: downloadFetch }),
     packageRuntimeContract,
     policyAllowsTransfer: () => {
       try {
@@ -390,6 +431,8 @@ export function startSpeechPackDesktop(options: {
     }
   }
   const backup = options.autoBackup?.(service) ?? null
+  const requireAuth = options.requireAuth
+  if (requireAuth) registerSpeechModels({ ...options, requireAuth, backup })
   refresh()
   const unregisterSpeech = registerSpeechPackIpc({
     ...options,

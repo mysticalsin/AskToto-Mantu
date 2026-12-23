@@ -173,22 +173,37 @@ export function createCarefulPassService(deps: CarefulPassServiceDeps): CarefulP
     }
     if (await revoked(job)) return 'gone' // switched off during the last window: nothing decoded is merged
     if (failedWindows > 0 && decoded === 0) return 'failed'
-    let meeting: { ok: true; lines: TranscriptLine[] } | { ok: false }
-    try {
-      meeting = job.load ? await job.load() : await deps.readMeeting(job.file)
-    } catch {
-      return 'unstored'
+    const readLines = async (): Promise<TranscriptLine[] | null> => {
+      try {
+        const meeting = job.load ? await job.load() : await deps.readMeeting(job.file)
+        return meeting.ok ? meeting.lines : null
+      } catch {
+        return null
+      }
     }
-    if (!meeting.ok) return 'unstored'
-    let lines = meeting.lines
+    let stored = await readLines()
+    let lines: TranscriptLine[] = []
     let replaced = 0
     let inserted = 0
-    for (const channel of ['them', 'you'] as const) {
-      if (windows[channel].length === 0) continue
-      const merged = mergeCarefulWindows(lines, windows[channel], { speaker: channel })
-      lines = merged.lines
-      replaced += merged.replaced
-      inserted += merged.inserted
+    // The merge pauses to keep the app responsive, so the meeting can change under it: merge again onto the new lines.
+    for (let tries = 0; ; tries++) {
+      if (!stored) return 'unstored'
+      lines = stored
+      replaced = 0
+      inserted = 0
+      for (const channel of ['them', 'you'] as const) {
+        if (windows[channel].length === 0) continue
+        const otherWindows = windows[channel === 'them' ? 'you' : 'them']
+        const merged = await mergeCarefulWindows(lines, windows[channel], { speaker: channel, otherWindows })
+        lines = merged.lines
+        replaced += merged.replaced
+        inserted += merged.inserted
+      }
+      if (replaced + inserted === 0) break
+      const now = await readLines()
+      if (now && JSON.stringify(now) === JSON.stringify(stored)) break
+      if (tries === 2) return 'unstored'
+      stored = now
     }
     if (await revoked(job)) return 'gone' // switched off while the meeting file was read: nothing is merged
     if (replaced + inserted > 0) {

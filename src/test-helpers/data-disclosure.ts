@@ -251,13 +251,15 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
   {
     id: 'general-answer-cache',
     kind: 'personal',
-    title: 'Cached general answers',
-    reads: 'General questions you ask and their answers, reused locally without calling the AI model again.',
+    title: 'Remembered answers',
+    reads:
+      'Questions you ask and their answers, including answers built on your meetings, reused locally without calling the AI model again.',
     storedAt: 'Métis app data on this Mac, sealed, one file for each signed-in owner.',
     privacyClass: 'P2',
     leavesDevice: 'never',
     leavesDeviceDetail: '',
-    retention: 'Expired entries are pruned automatically; kept up to the cache cap until cleared.',
+    retention:
+      'Kept 7 days at most, up to the cache cap. Answers built on meetings are dropped when retention deletes meetings.',
     howToDelete: 'Clear the answer cache in Settings, or Erase in Settings › Meetings › Your data.',
     userDataEntries: ['general-answer-cache'],
     evidence: ['src/main/features/answer-cache/general-answer-cache-store']
@@ -342,11 +344,11 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     privacyClass: 'P2',
     leavesDevice: 'on-your-action',
     leavesDeviceDetail:
-      'An action goes to the tool when you send it; a failed send is retried later. Actions from confidential meetings are never sent.',
-    retention: 'Queued actions stay until they are sent or given up.',
-    howToDelete: 'Erase in Settings › Meetings › Your data removes connected accounts and queued actions.',
+      'An action goes to the tool when you send it and confirm it; a send that fails is reported so you can send it again. Actions from confidential meetings are never sent.',
+    retention: 'Actions are not queued. A queue file from an older version is deleted at start.',
+    howToDelete: 'Erase in Settings › Meetings › Your data removes connected accounts and any old queue file.',
     userDataEntries: ['connector-accounts', 'mcp-push-queue.json'],
-    evidence: ['src/main/features/connectors/account-store', 'src/main/mcp/pushQueue']
+    evidence: ['src/main/features/connectors/account-store', 'src/main/lifecycle/mcp-push-queue-runtime']
   },
   {
     id: 'custom-mcp',
@@ -464,7 +466,8 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
       'auth-lkg-config.json',
       'auth-configured.flag',
       'license-cache.bin',
-      '.cloudflare-key-seeded',
+      'key-cloudflare.bin',
+      '.cloudflare-key-retired',
       'machine-id.txt',
       'identity',
       'identity.json'
@@ -491,6 +494,20 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     howToDelete: 'Nothing to delete: Métis removes it itself.',
     userDataEntries: ['.startup-probe'],
     evidence: ['src/main/lifecycle/startup-reason']
+  },
+  {
+    id: 'publish-removal',
+    kind: 'app-component',
+    title: 'Unfinished page removal',
+    reads: 'Nothing: an empty file saying that published pages still have to be removed.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P0',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Removed once the pages are gone, or when publishing is turned on again.',
+    howToDelete: 'Nothing to delete: Métis removes it itself.',
+    userDataEntries: ['publish-removal-pending'],
+    evidence: ['src/main/brain/published-removal']
   },
   {
     id: 'teams-notice-told',

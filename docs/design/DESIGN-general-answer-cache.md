@@ -61,3 +61,27 @@
   - `retry()` sets `bypassCache: true` so clicking **Ask fresh** / **Retry** always bypasses cache and updates the cached answer with the fresh LLM response.
   - `Answer.tsx` shows a quiet, clear attribution line on cached answers (`Cached · 0 tokens`) plus a 1-click **Ask fresh** action.
   - `Settings` exposes the `General answer cache` toggle (default `true`), live stats (`X cached · ~Y tokens saved`), and a **Clear cache** button (`IPC.answerCacheStats` / `IPC.answerCacheClear`).
+
+---
+
+## 5. Version 2 (2026-12-23): nothing asked twice, nothing wrong served
+
+This section replaces the matching, placement and footer rules above where they differ.
+
+**Order of one ask.** Saved answer first, before the second brain and the screen are read. A general answer is served
+there only while the signed-in owner and the brain revision are those it was written under. After a change the brain
+is read first and the answer is served only if the brain still has nothing. That read is capped at 1.5 s for a CLI
+provider and 10 s for any other: the first read after a launch or a changed meeting opens every saved meeting.
+
+**What is never served.** Another word order, question word or language; a changing fact (roles, prices, counts,
+versions, law, weather, anything "today", "last" or "so far"); the same words with a unit written in another case; words that point at something outside the question; a named
+person in a general answer; an answer from a lower step than the question asks for; an on-device answer while a
+better model is ready; anything while a grant, a snapshot or a remembered preference would join the question.
+
+**Answers built on meetings.** Saved with their sources. Served only while the brain revision, the meetings folders,
+every source file and every record are unchanged and no source is confidential. Deleting a meeting by any route, or marking
+one confidential, removes them from disk; "Delete all my data" removes every saved answer. They are never written where meetings are read, so they cannot become evidence.
+
+**The control** (existing answer footer style, one quiet line): `● Saved answer from 12 Nov  [Ask again]`.
+Ask again removes the saved answer, asks the model and saves the fresh one.
+When the meeting notes took too long: `● Answered by X · without your meeting notes, which took too long`.

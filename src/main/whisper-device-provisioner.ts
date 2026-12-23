@@ -75,6 +75,7 @@ import {
 import { availableMemoryGB, refreshVmStatReading } from './llm/available-memory'
 import { packagedParakeetRuntimeAvailable } from './features/components/speech-pack/package-runtime-state'
 import { hostAllowed } from './net/egress-policy'
+import { chosenTierFirst, readChosenTier } from './speech-chosen-tier'
 import * as storeMod from './store'
 import * as loggerMod from './logger'
 import { parakeetRelease, type WhisperSherpaFiles } from './parakeet'
@@ -307,7 +308,7 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
     for (const tierId of WHISPER_TIER_PRIORITY) {
       if (await isTierVerified(tierId)) found.push(tierId)
     }
-    return found
+    return chosenTierFirst(found, deps.rootDir())
   }
 
   async function readSpecsFreshIfNeeded(): Promise<DeviceHardwareSpecs> {
@@ -503,7 +504,13 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
         }
         if (controller.signal.aborted) return null
 
-        assertDiskHeadroom(spec.totalBytes, specs.freeDiskBytes ?? null)
+        try {
+          assertDiskHeadroom(spec.totalBytes, specs.freeDiskBytes ?? null)
+        } catch (error) {
+          status = 'error'
+          lastError = whisperDeviceUserError(error)
+          throw error
+        }
 
         const seq = ++transferSeq
         activeDownloadTierId = spec.id
@@ -592,10 +599,11 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
   ): Promise<InstalledWhisperTier | null> {
     if (deps.selectedEngine() !== 'whisper') return null
     if (options.resetUserRemoved) setUserRemoved(false)
-    if (isUserRemoved()) return null
+    // A size the person picked is never followed by a second, automatic download.
+    if (isUserRemoved() || (await readChosenTier(deps.rootDir()))) return null
     if (!(await deps.runtimeAvailable())) return null
     if (deps.isCloudOnly()) return null
-    if (!deps.egressAllowed(HUGGINGFACE_HOST)) return null
+    // A blocked host is left to installTier, which records why; a silent return read as "still downloading".
     try {
       return await installTier({ explicit: false })
     } catch (error) {

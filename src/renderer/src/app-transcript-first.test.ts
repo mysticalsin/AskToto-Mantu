@@ -311,7 +311,7 @@ describe('M2-0430: the transcript is saved when the drain completes, never gated
       }
     }
     run()
-    expect(touched).toEqual(['text', 'dust', 'prompt'])
+    expect(touched).toEqual(['text', 'prompt'])
     expect(coaching.run).toHaveBeenCalledTimes(1)
   })
 
@@ -348,7 +348,7 @@ describe('M2-0430: the transcript is saved when the drain completes, never gated
     context.liveTitle = () => 'Cold call with Ada'
     run()
     expect(coaching.run).toHaveBeenCalledTimes(1)
-    expect(touched).toEqual(['text', 'dust', 'prompt'])
+    expect(touched).toEqual(['text', 'prompt'])
   })
 
   it('saves the empty recap before a cloud recap when only a provider is ready', () => {

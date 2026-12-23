@@ -7,7 +7,6 @@ import { createRoot, type Root } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { BrainStatus } from '@shared/brain'
-import { END_MEETING_LABEL } from '@shared/meeting-labels'
 import { RECALL_SEARCH_MAX_CHARS } from '@shared/recall-search'
 import { resetCallTypes } from './history/call-type-store'
 import { GraphBar } from './history/GraphBar'
@@ -25,7 +24,7 @@ vi.mock('thinking-orbs', () => ({
 }))
 
 const STRIP = 'bg-white/[0.03] px-3 py-2'
-const EMPTY_LINE = `No meetings saved yet. Finish one with ${END_MEETING_LABEL}.`
+const EMPTY_LINE = 'No meetings saved yet. Finish one with Stop meeting.'
 
 const COUNTS = {
   meetings: 17,
@@ -69,7 +68,10 @@ function buttonLabels(html: string): string[] {
   const re = /<button\b([^>]*)>([\s\S]*?)<\/button>/g
   let match: RegExpExecArray | null
   while ((match = re.exec(html))) {
-    const text = match[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+    const text = match[2]
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
     const title = /title="([^"]*)"/.exec(match[1])?.[1] ?? ''
     const aria = /aria-label="([^"]*)"/.exec(match[1])?.[1] ?? ''
     if (/intelligence/i.test(`${text} ${title} ${aria}`)) labels.push(text || aria || title)
@@ -123,8 +125,10 @@ class MiniNode {
   disabled = false
   width = 0
   height = 0
-  style: { setProperty: (name: string, value: string) => void; getPropertyValue: (name: string) => string } &
-    Record<string, string>
+  style: { setProperty: (name: string, value: string) => void; getPropertyValue: (name: string) => string } & Record<
+    string,
+    string
+  >
   private listeners = new Map<string, Set<(event: MiniEvent) => void>>()
 
   constructor(doc: MiniDoc, name: string, namespace: string | null = null) {
@@ -232,7 +236,10 @@ class MiniNode {
   }
 
   querySelectorAll(selector: string): MiniNode[] {
-    const parts = selector.split(',').map((part) => part.trim()).filter(Boolean)
+    const parts = selector
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean)
     const found: MiniNode[] = []
     const visit = (node: MiniNode): void => {
       if (parts.some((part) => matches(node, part))) found.push(node)

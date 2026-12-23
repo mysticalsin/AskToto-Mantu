@@ -5,6 +5,7 @@ import type { RendererView } from '@shared/renderer-view'
 import type { OpenTab } from '../../lib/app-launch'
 import { applyCaveman, DEFAULT_ASK_CAVEMAN } from '@shared/caveman-ask'
 import { PROVIDERS, providerBaseUrl, requiresUserBaseUrl } from '@shared/providers'
+import { CONNECT_AI_NOTICE, orgBlockedNotice } from '@shared/ask-routing'
 import { isScreenCapturePermissionError, withCaptureTimeout } from '@shared/screen-capture'
 import { detectNoDecisionEnding } from '@shared/wrapup'
 import { transcriptStateKey } from '@shared/hash'
@@ -18,6 +19,7 @@ import { captureGate, noticeIfBlocked } from '../../lib/action-outcome'
 import {
   CAPTURE_DISPLAY_MISMATCH_NOTICE,
   SCREEN_CONTEXT_LOST_NOTICE,
+  screenMissedNotice,
   assistAsk,
   fieldContext,
   hasDisplayMismatch,
@@ -141,8 +143,21 @@ export function useAskController(deps: AskControllerDeps) {
     })
   })
   useEffect(() => {
-    if (ask.answer?.screenMissed) setCaptureError(SCREEN_CONTEXT_LOST_NOTICE)
-    else setCaptureError((prev) => (prev === SCREEN_CONTEXT_LOST_NOTICE ? null : prev))
+    if (ask.answer?.screenMissed) {
+      setCaptureError(SCREEN_CONTEXT_LOST_NOTICE)
+      void window.toto
+        ?.getPermissions?.()
+        .then((p) =>
+          setCaptureError((prev) =>
+            prev === SCREEN_CONTEXT_LOST_NOTICE ? screenMissedNotice(p.screenRecording) : prev
+          )
+        )
+        .catch(() => undefined)
+    } else {
+      setCaptureError((prev) =>
+        prev === SCREEN_CONTEXT_LOST_NOTICE || prev === screenMissedNotice('denied') ? null : prev
+      )
+    }
   }, [ask.answer?.screenMissed, ask.answer?.id])
   const memory = useConversationMemory(
     ask.answer,
@@ -210,10 +225,10 @@ export function useAskController(deps: AskControllerDeps) {
       openSettings(
         'ai',
         blockedByOrg
-          ? 'Your organization restricts which providers you can use. Switch to an approved provider here.'
+          ? orgBlockedNotice(settings!.allowedProviders!)
           : needsEndpoint
-            ? `No endpoint URL set for ${PROVIDERS[settings!.provider].label}. Open Settings → Advanced and add it.`
-            : 'Sign in to use your company AI, or connect your AI CLI in Settings.'
+            ? `No endpoint URL set for ${PROVIDERS[settings!.provider].label}. Open Settings → AI Models and add it.`
+            : CONNECT_AI_NOTICE
       )
       return false
     },
@@ -224,8 +239,7 @@ export function useAskController(deps: AskControllerDeps) {
       settings?.localVisionReady,
       settings?.localFallbackReady, // read in the body (803/805/807); without it the gate acts on a stale flag
       settings?.allowedProviders,
-      settings?.customBaseUrl,
-      settings?.cloudflareBaseUrl, // both read by providerBaseUrl for the needsEndpoint branch
+      settings?.customBaseUrl, // read by providerBaseUrl for the needsEndpoint branch
       settings?.provider,
       openSettings
     ]

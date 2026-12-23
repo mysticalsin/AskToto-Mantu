@@ -95,10 +95,15 @@ async function tick(turns = 3): Promise<void> {
   for (let i = 0; i < turns; i++) await new Promise((resolve) => setImmediate(resolve))
 }
 
-async function waitForSpawn(maxTurns = 300): Promise<void> {
-  for (let i = 0; i < maxTurns && h.spawnImpl.mock.calls.length === 0; i++) {
-    await new Promise((resolve) => setImmediate(resolve))
-  }
+/** Hands `child` to spawn() and resolves when spawn() is called. The way there reads real files
+ *  (resolveLoginShell), so no count of event-loop turns says when it is done. Call before the code under test. */
+function nextSpawn(child: EventEmitter): Promise<void> {
+  return new Promise((resolve) => {
+    h.spawnImpl.mockImplementation(() => {
+      resolve()
+      return child
+    })
+  })
 }
 
 /** A fake ChildProcess: real Readable streams (so readline's createInterface behaves exactly as it
@@ -140,13 +145,13 @@ describe('CLI_CONFIGS — security-critical arg arrays (must never relax)', () =
     expect(args[args.indexOf('--model') + 1]).toBe('opus') // a real model passes through unchanged
   })
 
-  it('claude-cli sends the prompt via stdin (never argv) and floors an empty model to "sonnet"', () => {
+  it('claude-cli sends the prompt via stdin (never argv) and floors an empty model to the base model"', () => {
     const args = CLI_CONFIGS['claude-cli']!.buildArgs({ model: '' })
     expect(args[0]).toBe('-p') // print/non-interactive mode; the prompt is read from stdin
     expect(args).not.toContain('hello') // confidential content must NEVER appear in argv (ps-visible)
     expect(args).not.toContain('--append-system-prompt')
     // cheap-by-default invariant: an empty model must never silently inherit the user's own CLI default
-    expect(args[args.indexOf('--model') + 1]).toBe('sonnet')
+    expect(args[args.indexOf('--model') + 1]).toBe('haiku')
     // even with no model/system the lockdown flags are still present
     expect(args).toContain('--allowedTools')
     expect(args).toContain('--disallowedTools')
@@ -369,7 +374,7 @@ describe('runCliStream — kill-on-result settles without waiting for child exit
   it('a type:"result" line calls onDone and aborts the spawn signal immediately', async () => {
     h.execFileImpl.mockResolvedValue({ stdout: '/usr/local/bin/claude\n', stderr: '' })
     const { child, stdout } = fakeChild()
-    h.spawnImpl.mockReturnValue(child)
+    const spawned = nextSpawn(child)
 
     const onDone = vi.fn()
     const onError = vi.fn()
@@ -381,7 +386,7 @@ describe('runCliStream — kill-on-result settles without waiting for child exit
       handlers: { onDelta: vi.fn(), onDone, onError }
     })
 
-    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalled())
+    await spawned
     const spawnOpts = h.spawnImpl.mock.calls[0][2] as { signal: AbortSignal }
     expect(spawnOpts.signal.aborted).toBe(false) // not yet — the result line hasn't arrived
 
@@ -399,7 +404,7 @@ describe('runCliStream — kill-on-result settles without waiting for child exit
   it('a late close after the result line does not double-settle onDone/onError', async () => {
     h.execFileImpl.mockResolvedValue({ stdout: '/usr/local/bin/claude\n', stderr: '' })
     const { child, stdout } = fakeChild()
-    h.spawnImpl.mockReturnValue(child)
+    const spawned = nextSpawn(child)
 
     const onDone = vi.fn()
     const onError = vi.fn()
@@ -411,7 +416,7 @@ describe('runCliStream — kill-on-result settles without waiting for child exit
       handlers: { onDelta: vi.fn(), onDone, onError }
     })
 
-    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalled())
+    await spawned
     stdout.write(`${JSON.stringify({ type: 'result' })}\n`)
     await vi.waitFor(() => expect(onDone).toHaveBeenCalledTimes(1))
 
@@ -427,7 +432,7 @@ describe('runCliStream — kill-on-result settles without waiting for child exit
   it('MQA-020: an is_error result line reports onError with the CLI cause, never a blank onDone', async () => {
     h.execFileImpl.mockResolvedValue({ stdout: '/usr/local/bin/claude\n', stderr: '' })
     const { child, stdout } = fakeChild()
-    h.spawnImpl.mockReturnValue(child)
+    const spawned = nextSpawn(child)
 
     const onDelta = vi.fn()
     const onDone = vi.fn()
@@ -440,7 +445,7 @@ describe('runCliStream — kill-on-result settles without waiting for child exit
       handlers: { onDelta, onDone, onError }
     })
 
-    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalled())
+    await spawned
     const spawnOpts = h.spawnImpl.mock.calls[0][2] as { signal: AbortSignal }
     stdout.write(
       `${JSON.stringify({
@@ -470,7 +475,7 @@ describe('runCliStream — kill-on-result settles without waiting for child exit
   it('a delta line buffered behind the result line never reaches onDelta after onDone', async () => {
     h.execFileImpl.mockResolvedValue({ stdout: '/usr/local/bin/claude\n', stderr: '' })
     const { child, stdout } = fakeChild()
-    h.spawnImpl.mockReturnValue(child)
+    const spawned = nextSpawn(child)
     const onDelta = vi.fn()
     const onDone = vi.fn()
     liveStream = runCliStream({
@@ -480,7 +485,7 @@ describe('runCliStream — kill-on-result settles without waiting for child exit
       prompt: 'hi',
       handlers: { onDelta, onDone, onError: vi.fn() }
     })
-    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalled())
+    await spawned
 
     const delta = JSON.stringify({ type: 'stream_event', event: { delta: { type: 'text_delta', text: 'late' } } })
     // Single chunk: readline splits it and delivers both lines in the same turn.
@@ -495,7 +500,7 @@ describe('runCliStream — kill-on-result settles without waiting for child exit
     try {
       h.execFileImpl.mockResolvedValue({ stdout: '/usr/local/bin/claude\n', stderr: '' })
       const { child, stdout } = fakeChild()
-      h.spawnImpl.mockReturnValue(child)
+      const spawned = nextSpawn(child)
       const onDelta = vi.fn()
       const onError = vi.fn()
       liveStream = runCliStream({
@@ -506,8 +511,7 @@ describe('runCliStream — kill-on-result settles without waiting for child exit
         idleMs: 1000,
         handlers: { onDelta, onDone: vi.fn(), onError }
       })
-      await waitForSpawn()
-      expect(h.spawnImpl).toHaveBeenCalled()
+      await spawned
       vi.advanceTimersByTime(1000)
       expect(onError).toHaveBeenCalledTimes(1)
 
@@ -524,7 +528,7 @@ describe('runCliStream — kill-on-result settles without waiting for child exit
   it('after the caller aborts, a late delta, a result line and a close reach no handler', async () => {
     h.execFileImpl.mockResolvedValue({ stdout: '/usr/local/bin/claude\n', stderr: '' })
     const { child, stdout } = fakeChild()
-    h.spawnImpl.mockReturnValue(child)
+    const spawned = nextSpawn(child)
     const onDelta = vi.fn()
     const onDone = vi.fn()
     const onError = vi.fn()
@@ -536,7 +540,7 @@ describe('runCliStream — kill-on-result settles without waiting for child exit
       handlers: { onDelta, onDone, onError }
     })
     liveStream = stream
-    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalled())
+    await spawned
 
     stream.abort()
     const delta = JSON.stringify({ type: 'stream_event', event: { delta: { type: 'text_delta', text: 'late' } } })
@@ -657,7 +661,7 @@ describe('runCliStream — the idle watchdog measures idle time, not total runti
   // ceiling on the whole `codex exec` runtime, killing healthy runs at 15s (suggest) / 45s (base).
   it('MQA-040: codex progress lines reset the budget, so a long run is not killed mid-answer', async () => {
     const { child, stdout } = fakeChild()
-    h.spawnImpl.mockReturnValue(child)
+    const spawned = nextSpawn(child)
     const onDelta = vi.fn()
     const onDone = vi.fn()
     const onError = vi.fn()
@@ -669,8 +673,7 @@ describe('runCliStream — the idle watchdog measures idle time, not total runti
       idleMs: 45_000,
       handlers: { onDelta, onDone, onError }
     })
-    await waitForSpawn()
-    expect(h.spawnImpl).toHaveBeenCalled()
+    await spawned
 
     // 132s of a 45s budget, with the CLI reporting progress the whole way — the shape of a real
     // `codex exec` run, which reasons for far longer than it takes to emit the answer.
@@ -691,7 +694,7 @@ describe('runCliStream — the idle watchdog measures idle time, not total runti
   // lingering hooks keep logging free text — is still aborted and can still fail over.
   it('MQA-040: free-text chatter does not ping, so a hung CLI still times out', async () => {
     const { child, stdout } = fakeChild()
-    h.spawnImpl.mockReturnValue(child)
+    const spawned = nextSpawn(child)
     const onError = vi.fn()
     liveStream = runCliStream({
       providerId: 'codex-cli',
@@ -701,8 +704,7 @@ describe('runCliStream — the idle watchdog measures idle time, not total runti
       idleMs: 45_000,
       handlers: { onDelta: vi.fn(), onDone: vi.fn(), onError }
     })
-    await waitForSpawn()
-    expect(h.spawnImpl).toHaveBeenCalled()
+    await spawned
 
     stdout.write('still working on it\n')
     await tick()
@@ -732,10 +734,10 @@ describe('testCli — the connection probe spawns under the same lockdown as a r
   // and without --model the turn billed — and reported "connected" for — their premium CLI default.
   it('MQA-086: the claude-cli probe blocks every tool and pins the model it actually asks with', async () => {
     const { child, stdout } = fakeChild()
-    h.spawnImpl.mockReturnValue(child)
+    const spawned = nextSpawn(child)
 
     const p = testCli('claude-cli')
-    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalled())
+    await spawned
 
     const args = h.spawnImpl.mock.calls[0][1] as string[]
     expect(args[args.indexOf('--allowedTools') + 1]).toBe('')
@@ -744,13 +746,30 @@ describe('testCli — the connection probe spawns under the same lockdown as a r
     expect(args[di + 1]).toBe('*')
     const mi = args.indexOf('--model')
     expect(mi).toBeGreaterThan(-1)
-    expect(args[mi + 1]).toBe('sonnet') // the interactive ask is pinned to Sonnet — test what ships
+    expect(args[mi + 1]).toBe('haiku') // the base model: the one a normal question asks
     expect(args).not.toContain('Reply with OK') // the probe prompt still goes via stdin, not argv
 
     stdout.write('OK')
     await tick()
     child.emit('close', 0)
     await expect(p).resolves.toEqual({ ok: true })
+  })
+
+  it('asks the codex-cli probe with the base model, never the CLI default', async () => {
+    const { child, stdout } = fakeChild()
+    h.spawnImpl.mockReturnValue(child)
+    h.execFileImpl.mockResolvedValue({ stdout: '/usr/local/bin/codex\n', stderr: '' })
+    fsp.mkdtemp.mockResolvedValue('/tmp/asktoto-clitest-codex')
+
+    const p = testCli('codex-cli')
+    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalled())
+    const args = h.spawnImpl.mock.calls[0][1] as string[]
+    expect(args[args.indexOf('-m') + 1]).toBe('gpt-6-luna')
+
+    stdout.write('OK')
+    await tick()
+    child.emit('close', 0)
+    await p
   })
 
   // MQA-086: the codex probe used to swallow a mkdtemp failure and run in the app's own cwd, dropping

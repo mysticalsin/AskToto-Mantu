@@ -85,6 +85,28 @@ export function runPendingStart(
   if (!listening && !stale) handlers[entry]()
 }
 
+/**
+ * "Use microphone only" on the rights message: the next start skips the rights check (`sourceFor`, its only
+ * reader) and runs on the saved "Listen to" choice, so meeting audio fails to open and the app says it hears the
+ * microphone only. A "them only" choice has no other side to open, so that start takes the microphone.
+ */
+export function createMicOnlyOnce(now: () => number = Date.now) {
+  let until = 0
+  return {
+    arm: (): void => {
+      until = now() + RIGHTS_START_TTL_MS
+    },
+    sourceFor: <S extends string>(saved: S | undefined): S | 'mic' | 'both' =>
+      until > now() ? 'mic' : (saved ?? 'both'),
+    startSource: <S extends string>(saved: S | undefined): S | 'mic' | 'both' =>
+      until > now() && saved === 'system' ? 'mic' : (saved ?? 'both'),
+    spend: <S>(source: S): S => {
+      until = 0
+      return source
+    }
+  }
+}
+
 /** True for the Listen notes that mean meeting audio is the problem (not the microphone). */
 export function isMeetingAudioNote(message: string): boolean {
   // The mic-missing line names "system audio", but the problem is the microphone.

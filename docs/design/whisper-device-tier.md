@@ -35,4 +35,4 @@ On macOS unified memory devices, available RAM is sampled through `vm_stat` (`av
 - **Preload**: `src/preload/speech-pack.ts` exposes `whisperTierState`, `whisperTierInstall`, `whisperTierRemove`, and `whisperSherpaFeed` without increasing `src/preload/index.ts`.
 - **Imports**: `src/main/whisper-import.ts` uses a verified Sherpa Whisper tier when installed or on lean builds (auto-provisioning if needed), preserving the legacy host path for development tests.
 - **Live Listen**: `src/renderer/src/lib/listen-whisper-sherpa.ts` integrates with `listen-worker-host.ts` and `listen-decode-pump.ts` whenever `window.toto.whisperSherpaFeed` is available.
-- **Settings UI**: `src/renderer/src/features/settings/WhisperDeviceModelCard.tsx` displays the recommended tier, detected hardware specs, live download progress, and install/remove controls using semantic CSS tokens (`var(--cl-*)`) and MF-48 typography sizes (`11px`, `12px`, `13px`).
+- **Settings UI**: `src/renderer/src/features/settings/SpeechModelCards.tsx` is the one list of speech models: state, download progress, use and remove (see `SPEECH-MODEL-CHOICE.md`).

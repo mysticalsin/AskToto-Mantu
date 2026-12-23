@@ -117,7 +117,6 @@ await copyTree('resources/runtime-trust/sigstore-trusted-root.json', 'runtime-tr
 await copyTree('resources/runtime-trust/acquisition-receipt.json', 'runtime-trust/acquisition-receipt.json')
 await copyTree('THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_NOTICES.md')
 await copyTree('skills', 'skills')
-await copyTree('build/cloudflare-embed', 'cloudflare-embed')
 // The build-embedded Operator enrolment blob (scripts/embed-operator-enroll-token.mjs). Empty (a .gitkeep that
 // is removed below) on a build with no token, which then enrols through SSO only; otherwise the AES-GCM
 // blob enroll.json, inventoried like every other staged core file and checked by

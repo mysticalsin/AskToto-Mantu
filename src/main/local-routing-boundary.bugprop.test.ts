@@ -112,7 +112,6 @@ const CLOUD_PROVIDERS: readonly ProviderId[] = [
   'mistral',
   'grok',
   'gemini',
-  'cloudflare',
   'dust'
 ]
 
@@ -141,7 +140,6 @@ function makeSettings(opts: {
     ...DEFAULT_SETTINGS,
     provider: opts.activeProvider,
     routingMode: opts.routingMode,
-    cloudflareBaseUrl: 'https://proxy.example.workers.dev',
     dustWorkspaceId: 'ws-test',
     providerModels: { ...DEFAULT_SETTINGS.providerModels, dust: 'agent-1' },
     cliConnected: {
@@ -345,7 +343,7 @@ describe('MQA-271: exclusive local intelligence routing never waterfalls to clou
           storeMock.apiKeys.clear()
           for (const cp of CLOUD_PROVIDERS) storeMock.apiKeys.set(cp, 'sk-ant-synthetic0123456789abcdef')
           storeMock.allowedProviders = null
-          operatorIngestMock.fundedProviders = ['cloudflare']
+          operatorIngestMock.fundedProviders = ['anthropic']
           operatorIngestMock.transport = { url: 'https://operator.example', secret: 'synthetic-license' }
 
           const s = makeSettings({

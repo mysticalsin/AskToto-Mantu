@@ -132,9 +132,12 @@ describe('backfill run completion observes real work', () => {
   it('waits for final index publication after durable extraction and merge', async () => {
     meeting('one.md')
     const finalPublication = trackedGate()
-    let publishing = false
+    let reached!: () => void
+    const publishing = new Promise<void>((done) => {
+      reached = done
+    })
     vi.mocked(publish.publishIndexes).mockImplementationOnce(async () => {
-      publishing = true
+      reached()
       await finalPublication.promise
     })
     const run = await requestBackfillRun({ force: true })
@@ -142,7 +145,8 @@ describe('backfill run completion observes real work', () => {
     void run.completion.then(() => {
       settled = true
     })
-    await vi.waitFor(() => expect(publishing).toBe(true))
+    // Awaits the publication itself: a polled deadline is missed on a slow Windows disk.
+    await publishing
     expect(brainStore.readIndex(getSettings()).ingested['one.md']?.ok).toBe(true)
     expect(settled).toBe(false)
     finalPublication.release()
