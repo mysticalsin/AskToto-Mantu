@@ -290,7 +290,7 @@ function runCompletionOnce(
       // A meeting recap pre-empts this call; runCompletionYielding resends it once the recap is done.
       background: isLocal ? true : undefined,
       // MQA-100: force syntactically valid JSON out of the small bundled model. Extraction parses the reply as JSON, and
-      // the 0.8B model intermittently returns an unterminated object — observed live as "No complete JSON object in
+      // the 0.8B model intermittently returns an unterminated object, observed live as "No complete JSON object in
       // model output" on a real meeting, which leaves that meeting unindexed until a later reconcile happens to retry
       // it. llama-server compiles this into a GBNF grammar and masks every token that would break the syntax, so
       // truncation becomes impossible rather than merely unlikely. Local only: cloud providers already return
