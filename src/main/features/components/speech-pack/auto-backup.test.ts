@@ -180,8 +180,14 @@ async function boot(options: { contract?: PackageRuntimeContract; random?: () =>
   service: ReturnType<typeof createSpeechPackService>
   backup: AutoBackup
   sched: ReturnType<typeof fakeScheduler>
+  /** The latest state write. Rejects with the write's own error. */
+  saved: () => Promise<void>
 }> {
   const sched = fakeScheduler()
+  // The backup writes its state without the caller awaiting it, so keep the promise for the tests to await. Reading
+  // the state file in a loop instead would open it while the store renames over it, which Windows can refuse.
+  const store = createSpeechBackupStateStore(statePath(), { newScope: () => `scope-${++scopeCounter}` })
+  let lastSave: Promise<void> = Promise.resolve()
   const service = createSpeechPackService({
     resourcesRoot: join(dir, 'resources'),
     packaged: true,
@@ -217,7 +223,7 @@ async function boot(options: { contract?: PackageRuntimeContract; random?: () =>
     componentId: component.id,
     manifestIdentity: IDENTITY,
     bytesTotal: componentBytes(component),
-    store: createSpeechBackupStateStore(statePath(), { newScope: () => `scope-${++scopeCounter}` }),
+    store: { load: () => store.load(), save: (state) => (lastSave = store.save(state)) },
     arm: sched.arm,
     now: () => clock.t,
     random: options.random ?? (() => 0.5),
@@ -242,7 +248,7 @@ async function boot(options: { contract?: PackageRuntimeContract; random?: () =>
       await service.shutdown()
     }
   })
-  return { service, backup, sched }
+  return { service, backup, sched, saved: () => lastSave }
 }
 
 const reachReady = async (backup: AutoBackup): Promise<void> =>
@@ -397,7 +403,7 @@ describe('automatic Parakeet backup', () => {
 
   it('never activates a pack that fails its checksum twice, waits at least 4 hours, then recovers on a good server', async () => {
     server.flipByte(10, 2, `${PIN}/a.bin`)
-    const { backup, sched } = await boot()
+    const { backup, sched, saved } = await boot()
     await backup.start()
     sched.fire()
     await waitFor(() => backup.status().state === 'retrying', 'the tamper retry')
@@ -411,8 +417,8 @@ describe('automatic Parakeet backup', () => {
     expect(backup.status().nextAttemptAt).toBe(clock.t + sched.pending()[0].ms)
     sched.fire()
     await reachReady(backup)
-    await waitFor(async () => (await readState()).lastErrorKind === null, 'the persisted success')
-    expect(await readState()).toMatchObject({ attempts: 0, consecutiveTamper: 0 })
+    await saved()
+    expect(await readState()).toMatchObject({ attempts: 0, consecutiveTamper: 0, lastErrorKind: null })
   })
 
   it('reports failed with a 12 hour cadence after three consecutive tampers', async () => {
@@ -443,8 +449,8 @@ describe('automatic Parakeet backup', () => {
     expect(waits).toEqual([MIN, 5 * MIN, 15 * MIN])
     expect(audited('speech.backup.failed').map((detail) => detail.cause)).toEqual(['http 503', 'http 503', 'http 503'])
     expect(first.backup.status()).toMatchObject({ state: 'retrying', nextAttemptAt: clock.t + 15 * MIN })
-    await waitFor(async () => (await readState()).attempts === 3, 'the persisted attempts')
-    expect((await readState()).nextAttemptAt).toBe(clock.t + 15 * MIN)
+    await first.saved()
+    expect(await readState()).toMatchObject({ attempts: 3, nextAttemptAt: clock.t + 15 * MIN })
     await worlds.pop()?.shutdown()
 
     clock.t += 10 * MIN
@@ -629,11 +635,12 @@ describe('automatic Parakeet backup', () => {
 
     it('retry resets the backoff and arms an attempt in 5 s', async () => {
       server.refuseConnections(true)
-      const { backup, sched } = await boot()
+      const { backup, sched, saved } = await boot()
       await backup.start()
       sched.fire()
       await waitFor(() => backup.status().state === 'retrying', 'a failure')
-      await waitFor(async () => (await readState()).attempts === 1, 'the persisted failure')
+      await saved()
+      expect(await readState()).toMatchObject({ attempts: 1 })
       expect(await backup.action('backup-retry')).toEqual({ ok: true })
       expect(sched.pending().map((timer) => timer.ms)).toEqual([5_000])
       expect(await readState()).toMatchObject({ attempts: 0, nextAttemptAt: null })
@@ -662,6 +669,8 @@ describe('automatic Parakeet backup', () => {
       service.policyChanged()
       backup.refresh()
       await waitFor(() => backup.status().state === 'blocked-by-policy', 'the policy block')
+      // The removal is file work with no fixed duration; a 50 ms sleep does not bound it.
+      await waitFor(() => !existsSync(stagingDir()), 'the partial to be removed')
       await new Promise((resolve) => setTimeout(resolve, 50))
       expect(backup.status().state).toBe('blocked-by-policy')
       expect(sched.pending()).toHaveLength(0)

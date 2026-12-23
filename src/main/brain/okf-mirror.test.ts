@@ -267,7 +267,13 @@ const put = (rel: string, text: string): void => {
 const read = (rel: string): string => readFileSync(page(rel), 'utf8')
 const cloudOnly = (): void =>
   useStorageForTests({
-    detector: { classify: async (files) => new Map(files.map((f) => [f.path, 'dataless' as const])) }
+    detector: {
+      // Only the second brain is cloud-only: the other published copies are not what these cases are about.
+      classify: async (files) =>
+        new Map(
+          files.map((f) => [f.path, f.path.includes('Second-Brain') ? ('dataless' as const) : ('local' as const)])
+        )
+    }
   })
 
 describe('hand-written files are never lost', () => {
@@ -341,11 +347,15 @@ describe('only what a retry can fix keeps a removal open', () => {
     expect(existsSync(page('meetings/old notes.md'))).toBe(true)
   })
 
-  it('removes a cloud-only page the manifest lists', async () => {
+  it('keeps a cloud-only page the manifest lists and keeps the removal open until it can be read', async () => {
     await organize(brainWith(1))
     cloudOnly()
+    expect((await retract()).complete).toBe(false)
+    expect(existsSync(page('meetings/zephyr-kickoff.md'))).toBe(true)
+    expect(pendingRetractions(s).map((p) => p.file)).toEqual([MEETING])
+    useStorageForTests()
     expect((await retract()).complete).toBe(true)
-    expect(existsSync(page('meetings/zephyr-kickoff.md'))).toBe(false)
+    expect(mentioning('zephyr')).toEqual([])
   })
 
   it('reports a linked folder without blocking, writes nothing through it and still counts the day', async () => {

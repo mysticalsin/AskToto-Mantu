@@ -5,7 +5,7 @@
  *
  * A file is replaced or deleted only when it was read and carries our marker: ours are rewritten, pruned and
  * purged, typed additions included (each page says so), and removing the marker line makes a page the person's.
- * One exception, for removals only: a truly cloud-only page the manifest lists, still at the size we wrote.
+ * A page that could not be read is left where it is; a removal that needs it stays open and is tried again.
  * The daily clean-up also leaves marked files under names we never generate (renamed and conflict copies).
  * Nothing is written through a link or junction.
  */
@@ -363,22 +363,22 @@ export async function openMirror(
       if (mayHoldIt || (manifest[rel] && presence !== 'dataless')) out.failed += 1
       else out.theirs += 1
     }
-    const found: Array<{ rel: string; st: FileStat }> = []
+    const found: string[] = []
     await eachInBatches(rels, async (rel) => {
       try {
         const st = await statIfAny(join(root, rel))
         if (!st) forget(rel)
         else if (!st.isFile()) out.theirs += 1
-        else found.push({ rel, st })
+        else found.push(rel)
       } catch {
         leave(rel, 'unchecked')
       }
     })
-    const checked = await presenceOf(found.map((f) => f.rel))
-    await eachInBatches(found, async ({ rel, st }) => {
+    const checked = await presenceOf(found)
+    await eachInBatches(found, async (rel) => {
       const presence = checked.get(rel) ?? 'unchecked'
       const owner = await readOwner(rel, presence)
-      if (owner === 'ours' || (presence === 'dataless' && manifest[rel]?.size === st.size)) await remove(rel)
+      if (owner === 'ours') await remove(rel)
       else if (owner === 'unread') leave(rel, presence)
       else {
         forget(rel)
