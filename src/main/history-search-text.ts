@@ -85,7 +85,8 @@ export function snippetOf(body: string, terms: readonly string[]): string {
   const anchor = terms.find((t) => folded.includes(t))
   const at = anchor === undefined ? 0 : originalOffset(body, folded.indexOf(anchor))
   const start = Math.max(0, at - 60)
-  return plainSnippet(body.slice(start, start + 200))
+  // Never half of an emoji at either edge.
+  return plainSnippet(body.slice(start, start + 200).replace(/^[\udc00-\udfff]|[\ud800-\udbff]$/g, ''))
 }
 
 /** Longest stretch of History work between two turns of the main thread's event loop. */

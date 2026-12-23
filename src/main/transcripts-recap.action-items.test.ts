@@ -16,7 +16,17 @@ describe('parseRecapMarkdown never cuts words out of an action item', () => {
   })
 
   it('still reads a date after "by"', () => {
-    for (const due of ['Friday', 'June 5', 'next week', 'end of Q3', 'EOD', 'the 15th', '2026-01-09', 'tomorrow', '3pm']) {
+    for (const due of [
+      'Friday',
+      'June 5',
+      'next week',
+      'end of Q3',
+      'EOD',
+      'the 15th',
+      '2026-01-09',
+      'tomorrow',
+      '3pm'
+    ]) {
       expect(actions(`Send the deck by ${due}`)).toEqual([{ text: 'Send the deck', owner: null, dueDateText: due }])
     }
   })

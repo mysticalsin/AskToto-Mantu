@@ -107,10 +107,7 @@ function le32(b: Uint8Array, o: number): number {
   return (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16)) + ((b[o + 3] << 24) >>> 0)
 }
 
-async function* group(
-  packets: AsyncIterable<ImportPacket>,
-  maxBatchBytes: number
-): AsyncGenerator<ImportPacket[]> {
+async function* group(packets: AsyncIterable<ImportPacket>, maxBatchBytes: number): AsyncGenerator<ImportPacket[]> {
   let batch: ImportPacket[] = []
   let bytes = 0
   for await (const packet of packets) {
@@ -324,18 +321,28 @@ function parseSampleTable(buf: Uint8Array, stbl: Box): SampleTable | null {
   const sttsBox = findChild(buf, stbl, 'stts')
   if ((!stsz && !stz2) || (!stco && !co64) || !stscBox || !sttsBox) return null
 
+  // A damaged count would be read as millions of entries: a table holds only what fits in its box.
+  const fits = (box: Box, at: number, n: number, each: number): boolean => n * each <= box.end - at
+  if (!fits(stscBox, stscBox.start + 8, u32(buf, stscBox.start + 4), 12)) return null
+  if (!fits(sttsBox, sttsBox.start + 8, u32(buf, sttsBox.start + 4), 8)) return null
+  const offsetBox = (stco ?? co64) as Box
+  if (!fits(offsetBox, offsetBox.start + 8, u32(buf, offsetBox.start + 4), stco ? 4 : 8)) return null
+
   let sizes: (index: number) => number
   let count: number
   if (stsz) {
     const constant = u32(buf, stsz.start + 4)
     count = u32(buf, stsz.start + 8)
     const table = stsz.start + 12
+    // One size for every sample: their count is bounded by the largest moov that is read.
+    if (constant ? count > MAX_MOOV_BYTES : !fits(stsz, table, count, 4)) return null
     sizes = constant ? () => constant : (i) => u32(buf, table + i * 4)
   } else {
     const box = stz2 as Box
     const field = buf[box.start + 7]
     count = u32(buf, box.start + 8)
     const table = box.start + 12
+    if (!fits(box, table, count, field / 8)) return null
     if (field === 16) sizes = (i) => u16(buf, table + i * 2)
     else if (field === 8) sizes = (i) => buf[table + i]
     else return null
@@ -523,7 +530,11 @@ const MP3_BITRATES = {
   v1: [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320],
   v2: [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]
 }
-const MP3_RATES: Record<number, number[]> = { 3: [44_100, 48_000, 32_000], 2: [22_050, 24_000, 16_000], 0: [11_025, 12_000, 8_000] }
+const MP3_RATES: Record<number, number[]> = {
+  3: [44_100, 48_000, 32_000],
+  2: [22_050, 24_000, 16_000],
+  0: [11_025, 12_000, 8_000]
+}
 
 export interface Mp3Frame {
   length: number
@@ -546,7 +557,7 @@ export function mp3FrameHeader(b: Uint8Array, o: number): Mp3Frame | null {
   const padding = (b[o + 2] >> 1) & 0x01
   const samples = version === 3 ? 1152 : 576
   const length = Math.floor(((samples / 8) * bitrate) / sampleRate) + padding
-  const channels = (b[o + 3] >> 6) === 3 ? 1 : 2
+  const channels = b[o + 3] >> 6 === 3 ? 1 : 2
   return { length, sampleRate, channels, samples, bitrate }
 }
 

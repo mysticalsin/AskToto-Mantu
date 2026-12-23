@@ -14,8 +14,20 @@ const full = (type: string, ...parts: Buffer[]): Buffer => box(type, be32(0), ..
 
 /** A small M4A whose table counts can be overwritten. */
 function m4a(counts: { stts?: number; stsc?: number; stsz?: number; stco?: number }): ByteSource {
-  const esds = full('esds', Buffer.from([3, 25, 0, 1, 0, 4, 17, 0x40, 0x15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 2, 0x12, 0x10]))
-  const entry = box('mp4a', Buffer.alloc(6), Buffer.from([0, 1]), Buffer.alloc(8), Buffer.from([0, 2, 0, 16]), Buffer.alloc(4), be32(44_100 * 65_536), esds)
+  const esds = full(
+    'esds',
+    Buffer.from([3, 25, 0, 1, 0, 4, 17, 0x40, 0x15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 2, 0x12, 0x10])
+  )
+  const entry = box(
+    'mp4a',
+    Buffer.alloc(6),
+    Buffer.from([0, 1]),
+    Buffer.alloc(8),
+    Buffer.from([0, 2, 0, 16]),
+    Buffer.alloc(4),
+    be32(44_100 * 65_536),
+    esds
+  )
   const stbl = box(
     'stbl',
     full('stsd', be32(1), entry),
