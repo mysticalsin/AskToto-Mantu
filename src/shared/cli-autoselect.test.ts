@@ -63,13 +63,14 @@ describe('the usage-limit chain: own CLI, then the other CLI, then company AI, n
 })
 
 describe('model classes on a user-waiting path', () => {
-  it('quick questions use the small model, hard thinking the mid model, never the largest', () => {
-    expect(applyInteractiveGuardrail('claude-cli', 'base', 'opus')).toBe(PROVIDERS['claude-cli'].fastModel)
-    expect(applyInteractiveGuardrail('claude-cli', 'base', 'opus')).toMatch(/haiku/i)
+  it('quick questions use the small model, hard thinking the mid model, and a picked model stands', () => {
+    expect(applyInteractiveGuardrail('claude-cli', 'base', '')).toBe(PROVIDERS['claude-cli'].fastModel)
+    expect(applyInteractiveGuardrail('claude-cli', 'base', '')).toMatch(/haiku/i)
     for (const tier of ['think', 'deep'] as const) {
-      expect(applyInteractiveGuardrail('claude-cli', tier, 'opus')).toMatch(/sonnet/i)
-      expect(applyInteractiveGuardrail('codex-cli', tier, 'x')).toBe(CODEX_THINK_MODEL)
+      expect(applyInteractiveGuardrail('claude-cli', tier, '')).toMatch(/sonnet/i)
+      expect(applyInteractiveGuardrail('codex-cli', tier, '')).toBe(CODEX_THINK_MODEL)
     }
-    expect(applyInteractiveGuardrail('codex-cli', 'base', 'x')).toBe(CODEX_BASE_MODEL)
+    expect(applyInteractiveGuardrail('codex-cli', 'base', '')).toBe(CODEX_BASE_MODEL)
+    expect(applyInteractiveGuardrail('claude-cli', 'base', 'opus')).toBe('opus')
   })
 })

@@ -37,8 +37,8 @@ import { app, shell } from 'electron'
 import { existsSync, statSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import type { StreamCacheUsage } from '@shared/operator'
-import type { ProviderId } from '@shared/providers'
-import { PROVIDERS } from '@shared/providers'
+import { resetModelMemory } from '@shared/model-ladder'
+import { CODEX_BASE_MODEL, PROVIDERS, type ProviderId } from '@shared/providers'
 import type { CliActionResult, CliInstallResult, CliSessionVerdict } from '@shared/ipc'
 import { managedCliEntry, managedCliCommand, installManagedCli, requireManagedNodePath } from './cli-installer'
 import type { CliConfig } from './cli-config'
@@ -449,7 +449,7 @@ export const CLI_CONFIGS: Partial<Record<ProviderId, CliConfig>> = {
       // '-p' with no positional arg puts claude in print/non-interactive mode reading from stdin.
       // system + prompt are written to child.stdin after spawn — never exposed in argv.
       // '--model' is unconditional: an empty model must never silently inherit the user's own CLI
-      // default (which can be a premium model) — floor to Sonnet instead.
+      // default (which can be a premium model): floor to Haiku instead.
       return [
         '-p',
         '--output-format',
@@ -464,7 +464,7 @@ export const CLI_CONFIGS: Partial<Record<ProviderId, CliConfig>> = {
         '*',
         ...LEAN_CLAUDE_ARGS,
         '--model',
-        model || 'sonnet'
+        model || PROVIDERS['claude-cli'].fastModel
       ]
     },
     parseLine(line) {
@@ -977,7 +977,7 @@ export async function testCli(provider: ProviderId): Promise<CliActionResult> {
   const cfg = CLI_CONFIGS[provider]
   const label = PROVIDERS[provider]?.label ?? provider
   if (!cfg) return { ok: false, error: `${label}: unsupported CLI provider.` }
-
+  resetModelMemory() // a connection test follows a changed login: it may now be allowed a refused model
   const absBin = await resolveBin(cfg.bin)
   if (!absBin) return { ok: false, error: `${label} not installed` }
 
@@ -987,12 +987,12 @@ export async function testCli(provider: ProviderId): Promise<CliActionResult> {
 
   if (provider === 'claude-cli') {
     // '-p' with no positional arg reads the prompt from stdin (consistent with runCliStream).
-    // The lockdown flags and '--model' are not optional here either (MQA-086): this spawn hits the
-    // same live CLI login as a real ask, and '--allowedTools ""' alone is not a deny-all — Claude
-    // Code's allow list is additive over the user's own settings.json, so a bypassPermissions config
-    // would leave their auto-approved tools live for this turn. An absent '--model' is the same
-    // premium-default inheritance buildArgs floors to sonnet, and it would also report "connected"
-    // for a model the interactive path (which is pinned to Sonnet) never actually uses.
+    // The lockdown flags and '--model' are not optional here either (MQA-086): this spawn hits the same live
+    // CLI login as a real ask, and '--allowedTools ""' alone is not a deny-all (Claude Code's allow list is
+    // additive over the user's own settings.json). An absent '--model' would inherit a premium default, and
+    // the probe asks the model a normal question asks.
+    //
+    // The model id comes from the registry, so it follows the ladder.
     testArgs = [
       '-p',
       '--output-format',
@@ -1004,7 +1004,7 @@ export async function testCli(provider: ProviderId): Promise<CliActionResult> {
       '--disallowedTools',
       '*',
       '--model',
-      'sonnet'
+      PROVIDERS['claude-cli'].fastModel
     ]
   } else {
     // codex-cli: needs a throwaway cwd so the probe never runs in — or writes to — the user's project.
@@ -1017,7 +1017,7 @@ export async function testCli(provider: ProviderId): Promise<CliActionResult> {
       return { ok: false, error: `${label}: could not create a sandbox working directory.` }
     }
     // 'exec' with no positional arg reads the prompt from stdin (consistent with runCliStream).
-    testArgs = ['exec', '--skip-git-repo-check', '-c', 'features.shell_tool=false']
+    testArgs = ['exec', '--skip-git-repo-check', '-c', 'features.shell_tool=false', '-m', CODEX_BASE_MODEL]
   }
 
   let spawnTarget: { command: string; args: string[]; env?: Record<string, string>; windowsVerbatimArguments?: boolean }

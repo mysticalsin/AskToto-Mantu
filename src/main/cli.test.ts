@@ -145,13 +145,13 @@ describe('CLI_CONFIGS — security-critical arg arrays (must never relax)', () =
     expect(args[args.indexOf('--model') + 1]).toBe('opus') // a real model passes through unchanged
   })
 
-  it('claude-cli sends the prompt via stdin (never argv) and floors an empty model to "sonnet"', () => {
+  it('claude-cli sends the prompt via stdin (never argv) and floors an empty model to the base model"', () => {
     const args = CLI_CONFIGS['claude-cli']!.buildArgs({ model: '' })
     expect(args[0]).toBe('-p') // print/non-interactive mode; the prompt is read from stdin
     expect(args).not.toContain('hello') // confidential content must NEVER appear in argv (ps-visible)
     expect(args).not.toContain('--append-system-prompt')
     // cheap-by-default invariant: an empty model must never silently inherit the user's own CLI default
-    expect(args[args.indexOf('--model') + 1]).toBe('sonnet')
+    expect(args[args.indexOf('--model') + 1]).toBe('haiku')
     // even with no model/system the lockdown flags are still present
     expect(args).toContain('--allowedTools')
     expect(args).toContain('--disallowedTools')
@@ -746,13 +746,30 @@ describe('testCli — the connection probe spawns under the same lockdown as a r
     expect(args[di + 1]).toBe('*')
     const mi = args.indexOf('--model')
     expect(mi).toBeGreaterThan(-1)
-    expect(args[mi + 1]).toBe('sonnet') // the interactive ask is pinned to Sonnet — test what ships
+    expect(args[mi + 1]).toBe('haiku') // the base model: the one a normal question asks
     expect(args).not.toContain('Reply with OK') // the probe prompt still goes via stdin, not argv
 
     stdout.write('OK')
     await tick()
     child.emit('close', 0)
     await expect(p).resolves.toEqual({ ok: true })
+  })
+
+  it('asks the codex-cli probe with the base model, never the CLI default', async () => {
+    const { child, stdout } = fakeChild()
+    h.spawnImpl.mockReturnValue(child)
+    h.execFileImpl.mockResolvedValue({ stdout: '/usr/local/bin/codex\n', stderr: '' })
+    fsp.mkdtemp.mockResolvedValue('/tmp/asktoto-clitest-codex')
+
+    const p = testCli('codex-cli')
+    await vi.waitFor(() => expect(h.spawnImpl).toHaveBeenCalled())
+    const args = h.spawnImpl.mock.calls[0][1] as string[]
+    expect(args[args.indexOf('-m') + 1]).toBe('gpt-6-luna')
+
+    stdout.write('OK')
+    await tick()
+    child.emit('close', 0)
+    await p
   })
 
   // MQA-086: the codex probe used to swallow a mkdtemp failure and run in the app's own cwd, dropping

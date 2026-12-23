@@ -15,7 +15,7 @@ export function prettyModel(m: string, provider: ProviderId, tier: 'base' | 'thi
     if (/haiku/i.test(m)) return 'Haiku'
     if (/sonnet/i.test(m)) return 'Sonnet'
     if (/opus/i.test(m)) return 'Opus'
-    if (/gpt-4o|gpt-4\.1|gpt-5/i.test(m)) return 'GPT'
+    if (/gpt-(4o|4\.1|[5-9])/i.test(m)) return 'GPT'
   }
   return tier === 'think' ? 'the deeper model' : 'the fast model'
 }

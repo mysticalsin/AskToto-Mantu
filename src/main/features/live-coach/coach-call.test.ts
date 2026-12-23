@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { COACH_DIGEST_MAX_CHARS, type CoachAnalyzeRequest } from '@shared/live-coach/analysis'
 import { DEFAULT_SETTINGS, type Settings } from '@shared/ipc'
 import type { ModelPolicyDocument } from '@shared/model-policy'
-import { PROVIDERS, type ProviderId } from '@shared/providers'
+import { type ProviderId } from '@shared/providers'
 import { pickImportRecapCandidates } from '../../import-recap'
 import {
   type CoachCallDeps,
@@ -226,7 +226,7 @@ describe('createCoachAnalyzeFn', () => {
     expect(transcript.indexOf('Checklist items still open:')).toBeLessThan(transcript.indexOf('Them:'))
     expect(call.req.id).toBe('coach-1700000000000-1700000009000')
     expect(call.idleMs).toBe(8_000)
-    expect(call.model).toBe(PROVIDERS.anthropic.fastModel)
+    expect(call.model).toBe('synthetic-user-model')
     expect(call.system).not.toContain('weekly reporting')
   })
 
@@ -284,7 +284,7 @@ describe('createCoachAnalyzeFn', () => {
     it('still asks on the base tier', async () => {
       const t = build(REPLY)
       await t.analyze({ ...request, brief: notes }, signal)
-      expect(sentTo(t).model).toBe(PROVIDERS.anthropic.fastModel)
+      expect(sentTo(t).model).toBe('synthetic-user-model')
     })
   })
 
@@ -302,7 +302,7 @@ describe('createCoachAnalyzeFn', () => {
     const t = build(REPLY)
     await t.analyze(request, signal)
     const model = (t.createStream.mock.calls[0][0] as StreamOpts).model
-    expect(model).toBe(PROVIDERS.anthropic.fastModel)
+    expect(model).toBe('synthetic-user-model')
     expect(model).not.toBe('synthetic-think-model')
     expect(model).not.toBe('synthetic-deep-model')
   })

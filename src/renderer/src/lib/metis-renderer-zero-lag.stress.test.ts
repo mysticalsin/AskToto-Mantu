@@ -59,7 +59,7 @@ describe('Métis Renderer Zero-Lag & Feature Stress (Voice Dictation, Speaker Re
     expect(lines.find((l) => l.t === ts)?.name).toBe('Speaker 2')
   })
 
-  it('3. Coach & Proactive Interventions: never routes coach to slow Opus, respects cooldown and streaming preemption', () => {
+  it('3. Coach & Proactive Interventions: never picks slow Opus for the coach by itself, respects cooldown and streaming preemption', () => {
     expect(afterMeetingCoachEnabled({ provider: 'local', providerReady: true })).toBe(false)
     expect(
       afterMeetingCoachEnabled({
@@ -68,7 +68,9 @@ describe('Métis Renderer Zero-Lag & Feature Stress (Voice Dictation, Speaker Re
         providerModels: { anthropic: 'claude-haiku-4-5' }
       })
     ).toBe(true)
-    expect(coachPathModel('anthropic', { anthropic: 'claude-opus-4-6' })).not.toMatch(/opus/i)
+    expect(coachPathModel('anthropic')).not.toMatch(/opus/i)
+    // A model a person picked wins.
+    expect(coachPathModel('anthropic', { anthropic: 'claude-opus-4-6' })).toBe('claude-opus-4-6')
 
     const readySettings = { autoSuggest: true, providerReady: true, instantSuggestions: true, suggestEverySec: 8 }
     expect(
