@@ -26,6 +26,7 @@ import { acquireMic } from './listen-audio-recovery'
 import { admissionDeniedMessage } from './listen-notes'
 import { isCloudTrackNote, withoutCloudTrackNotes } from './listen-cloud-track'
 import { gateStartEngine, loadParakeet } from './listen-engine-fallback'
+import { takeCarriedNotice } from './listen-stop-drain'
 import { createOnDeviceSwitch } from './listen-on-device-switch'
 import { liveEngineForLanguage } from '@shared/parakeet-languages'
 import type { MeetingPhase } from '@shared/meeting-phase'
@@ -205,7 +206,8 @@ export function createListenBrokerTransport(getHost: () => Record<string, any>) 
       }
       // Enterprise-live CLOUD_ONLY: refuse local Whisper/Parakeet/Apple before any host/worker boots.
       // Honest error — never silently fall through to another local engine.
-      const startGate = await gateStartEngine(engine, enterpriseLiveRef.current, cloudSttProviderRef.current)
+      const ent = enterpriseLiveRef.current
+      const startGate = await gateStartEngine(engine, ent, cloudSttProviderRef.current, undefined, language)
       engine = startGate.engine
       if (!startGate.ok) {
         setState((s) => ({
@@ -311,7 +313,7 @@ export function createListenBrokerTransport(getHost: () => Record<string, any>) 
         epoch: myEpoch,
         startedAt,
         startToken: startOwner,
-        error: startGate.note,
+        error: takeCarriedNotice() ?? startGate.note,
         recognizerStatus: recognizerStatusFor(engine, null, language, null)
       })
       if (releasedStart) clearStartToken(startOwner)
