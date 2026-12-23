@@ -268,6 +268,17 @@ describe('a Whisper download that cannot start says why, so setup does not show 
     expect(h.fetchImpl).not.toHaveBeenCalled()
   })
 
+  it('downloads nothing while the company blocks on-device speech, and says why', async () => {
+    const h = setupHarness({ downloadsBlocked: () => true })
+    expect(await h.provisioner.maybeAutoInstallBestWhisperForDevice()).toBeNull()
+    expect(await h.provisioner.ensureBestWhisperForDevice()).toBeNull()
+    expect(await h.provisioner.installRecommendedWhisperTier({ explicit: true })).toBeNull()
+    expect(h.fetchImpl).not.toHaveBeenCalled()
+    expect((await h.provisioner.getWhisperDeviceTierState()).error).toBe(
+      'Your organization turned off on-device speech.'
+    )
+  })
+
   it('reports a full disk', async () => {
     const h = setupHarness()
     h.setSpecs({ freeDiskBytes: 0 })

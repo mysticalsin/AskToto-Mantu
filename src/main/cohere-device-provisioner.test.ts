@@ -128,6 +128,15 @@ describe('cohere-device-provisioner', () => {
     expect(h.fetchImpl).not.toHaveBeenCalled()
   })
 
+  it('downloads nothing while the company blocks on-device speech, and says why', async () => {
+    const h = makeHarness({ downloadsBlocked: () => true })
+    await expect(h.provisioner.install({ explicit: true })).rejects.toThrow(
+      'Your organization turned off on-device speech.'
+    )
+    h.provisioner.triggerAutoProvisionIfSelected()
+    expect(h.fetchImpl).not.toHaveBeenCalled()
+  })
+
   it('rejects corrupted SHA-256 bytes without activating', async () => {
     const h = makeHarness({
       fetchImpl: vi.fn(
