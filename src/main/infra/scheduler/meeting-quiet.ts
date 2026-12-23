@@ -4,7 +4,8 @@
  * sleep needs no event of its own. Work a person asked for never calls this.
  *
  * Floor, so that back-to-back meetings cannot starve it for ever: any pause the poll sees lets it run, and a strong
- * PC also gets one small step of each kind per hour of listening. A weak PC gets no step during a meeting.
+ * PC also gets one small step of each kind per hour of listening. A weak PC gets no step during a meeting, except
+ * to delete meetings past their retention: that waits at most QUIET_FLOOR_MS (plus one poll) on every PC.
  * Downloads and graph builds are not small and wait for the pause (`whenMeetingOver`).
  */
 import { cpus, totalmem } from 'node:os'
@@ -12,6 +13,8 @@ import { adaptiveDeviceBudget, marketedRamGB } from '@shared/device-budget'
 
 export const QUIET_FLOOR_MS = 60 * 60_000
 const QUIET_POLL_MS = 10_000
+/** Deletion the person or the company was promised: never held for longer than the floor. */
+const DUTIES: ReadonlySet<string> = new Set(['retention', 'brain-retention'])
 
 type Schedule = (run: () => void, ms: number) => void
 const defaultSchedule: Schedule = (run, ms) => {
@@ -62,7 +65,7 @@ export function meetingListening(): boolean {
 /** True while a small step of this kind may not start. Asking changes nothing about the hourly step. */
 export function unattendedHeld(kind: string): boolean {
   if (!meetingListening()) return false
-  return !strong || now() - Math.max(heldSince ?? 0, lastStep.get(kind) ?? 0) < QUIET_FLOOR_MS
+  return (!strong && !DUTIES.has(kind)) || now() - Math.max(heldSince ?? 0, lastStep.get(kind) ?? 0) < QUIET_FLOOR_MS
 }
 
 /** False: not now. True: go, and during a meeting this was the hour's step for `kind`. */

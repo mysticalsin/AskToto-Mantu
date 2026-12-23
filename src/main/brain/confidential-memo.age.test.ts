@@ -10,8 +10,8 @@ const changeTime = vi.hoisted(() => ({ real: true }))
 vi.mock('electron')
 vi.mock('node:fs/promises', async (original) => {
   const actual = await original<typeof import('node:fs/promises')>()
-  const stat = async (path: string) => {
-    const st = await actual.stat(path)
+  const stat = async (path: string, options?: object) => {
+    const st = (await actual.stat(path, options as never)) as import('node:fs').Stats
     st.ctimeMs = changeTime.real ? st.mtimeMs + 1 : st.mtimeMs
     return st
   }

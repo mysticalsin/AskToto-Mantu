@@ -3,13 +3,9 @@
  * only kept while the meeting listens, and the pass after Stop puts the names on the saved transcript.
  */
 import { cpus, totalmem } from 'node:os'
-import { isUltraLowSpec, marketedRamGB } from '@shared/device-budget'
+import { AFTER_STOP_SPOOL_MINUTES, isUltraLowSpec, marketedRamGB } from '@shared/device-budget'
 
-/**
- * Remote speech kept for that pass: no live label covers what falls outside it. 38 MB of Int16 in memory, and short
- * enough that the pass with its gaps stays under the diarizer's 30 minute limit.
- */
-export const AFTER_STOP_SPOOL_MINUTES = 20
+export { AFTER_STOP_SPOOL_MINUTES }
 
 let detected: boolean | undefined
 let forced: boolean | undefined

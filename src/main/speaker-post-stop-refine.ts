@@ -48,7 +48,7 @@ export async function refineLiveSavedSpeakersWithPyAnnote(
   spooled: { pcm: Float32Array; timeline: SpooledChunkMeta[] }
 ): Promise<number> {
   if (!deps.speakerIdProcessingEnabled()) return 0
-  const settings = deps.getSettings()
+  let settings = deps.getSettings()
   const safeName = deps.safeMeetingBasename(file)
   if (!safeName) return 0
   const hw =
@@ -59,7 +59,9 @@ export async function refineLiveSavedSpeakersWithPyAnnote(
     // Lowest tier: the whole naming happens here, so it must not run beside the next meeting either.
     if (hw.ultraLowSpec) {
       await whenMeetingOver()
-      if (!deps.speakerIdProcessingEnabled()) return 0
+      // The wait can be a whole meeting long: a sign-out ends the pass, and changed settings apply.
+      if (!deps.speakerIdProcessingEnabled() || !deps.requireAuth()) return 0
+      settings = deps.getSettings()
     }
     // No cap from the invite: guests and several people in one room would be merged. The diarizer's own bound holds.
     const diarized = await deps.getSpeakerId().diarizeAudio(spooled.pcm, { owner: 'live' })

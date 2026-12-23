@@ -14,6 +14,10 @@
  * whole set's time limit bounds how long a since-fixed one stays excluded without its stat changing. Everything here
  * is dropped on sign-out, account change, another meetings folder and a store purge. At MAX_REMEMBERED files that is
  * under 10 MB; files past it are simply read each time.
+ *
+ * A wrong "not confidential" would publish a private meeting, so that answer is only kept while the stamp can prove
+ * a change: a change time of its own (NTFS, APFS, ext4). Where the filesystem only repeats the modified time (FAT,
+ * some network shares), or reports none, it is believed for MEMO_TTL_MS and then read again.
  */
 import { createHash } from 'node:crypto'
 import { readdir, stat } from 'node:fs/promises'
@@ -42,8 +46,14 @@ interface Entry {
 
 let current: Entry | undefined
 let inFlight: { fingerprint: string; promise: Promise<Set<string>> } | undefined
-/** Own-folder file name to the stamp it was read at and what the read found. */
-let remembered = new Map<string, { stamp: string; flagged: boolean }>()
+interface Answer {
+  stamp: string
+  flagged: boolean
+  /** When the file was read. */
+  at: number
+}
+/** Own-folder file name to what the read found. */
+let remembered = new Map<string, Answer>()
 /** Whose meetings, in which folder, the above belongs to. A read that outlives a drop stores nothing. */
 let scope = ''
 let epoch = 0
@@ -111,21 +121,28 @@ async function fingerprintOf(s: Settings, own: Map<string, string>): Promise<str
   return createHash('sha256').update(parts.join('\n')).digest('hex')
 }
 
+/** "Not confidential" from a stamp whose change time is missing or only repeats the modified time. */
+function unproven({ stamp, flagged }: Answer): boolean {
+  const [, modified, changed] = stamp.split(':')
+  return !flagged && !(Number(changed) > 0 && changed !== modified)
+}
+
 /** The answers kept for files whose stamp is unchanged; what is not asked about again is forgotten. */
 function fileFlags(stamps: Map<string, string>, next: typeof remembered): FileFlags {
-  const keep = (file: string, stamp: string, flagged: boolean): void => {
-    if (next.size < MAX_REMEMBERED) next.set(file, { stamp, flagged })
+  const keep = (file: string, answer: Answer): void => {
+    if (next.size < MAX_REMEMBERED) next.set(file, answer)
   }
   return {
     lookup(file) {
       const entry = remembered.get(file)
       if (!entry || entry.stamp !== stamps.get(file)) return undefined
-      keep(file, entry.stamp, entry.flagged)
+      if (unproven(entry) && Date.now() - entry.at >= MEMO_TTL_MS) return undefined
+      keep(file, entry)
       return entry.flagged
     },
     record(file, flagged) {
       const stamp = stamps.get(file)
-      if (stamp !== undefined) keep(file, stamp, flagged)
+      if (stamp !== undefined) keep(file, { stamp, flagged, at: Date.now() })
     }
   }
 }
@@ -151,7 +168,10 @@ export async function readConfidentialMeetingsMemo(
   try {
     const value = await promise
     if (started === epoch) {
-      current = { fingerprint, at: Date.now(), value: new Set(value) }
+      // The set is no younger than the oldest unproven answer in it.
+      let at = Date.now()
+      for (const answer of next.values()) if (unproven(answer)) at = Math.min(at, answer.at)
+      current = { fingerprint, at, value: new Set(value) }
       remembered = next
     }
     return new Set(value)
