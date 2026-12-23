@@ -121,6 +121,11 @@ export class WarmCli {
     this.ensure(model || PROVIDERS['claude-cli'].fastModel)
   }
 
+  /** Ends a child nobody is waiting on, so the next one starts with the current settings. */
+  stopIfIdle(why: string): void {
+    if (this.live.size === 0) this.stop(why)
+  }
+
   /** Sign-out, quit and the like: settle every ask held here, then end the child. */
   stop(why = 'Claude Code was stopped'): void {
     const message = `${PROVIDERS['claude-cli'].label}: this answer was stopped because ${why}.`

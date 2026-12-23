@@ -1,5 +1,6 @@
 import { userInfo } from 'node:os'
 import { CHILD_ENV_LC_NAME, SHARED_CHILD_ENV_NAMES } from './features/custom-mcp/stdio-env'
+import { childProxyEnv, type ChildProxyTarget } from './net/child-proxy'
 import { resolveWindowsSystemRootForHost } from './windows-system-root'
 
 /**
@@ -27,11 +28,7 @@ function copyable(value: string | undefined): value is string {
   return typeof value === 'string' && value !== '' && !value.includes('\0')
 }
 
-function lookup(
-  base: Readonly<Record<string, string | undefined>>,
-  name: string,
-  win: boolean
-): string | undefined {
+function lookup(base: Readonly<Record<string, string | undefined>>, name: string, win: boolean): string | undefined {
   if (!win) return base[name]
   const hit = Object.keys(base).find((key) => key.toUpperCase() === name.toUpperCase())
   return hit === undefined ? undefined : base[hit]
@@ -90,9 +87,7 @@ export function childEnv(
 }
 
 /** The Windows directory a child may trust. A planted SystemRoot falls back to C:\Windows. */
-export function validatedWindowsSystemRoot(
-  base: Readonly<Record<string, string | undefined>> = process.env
-): string {
+export function validatedWindowsSystemRoot(base: Readonly<Record<string, string | undefined>> = process.env): string {
   return resolveWindowsSystemRootForHost(base, hostHomedir())
 }
 
@@ -141,4 +136,11 @@ export function withCliSearchPath(
   const head = prefix.filter((dir) => !seen.has(dir))
   if (head.length === 0) return env
   return { ...env, PATH: [...head, ...current].join(':') }
+}
+
+export { redactUrlCredentials } from './net/proxy-url'
+
+/** What a CLI assistant gets beyond the shared allowlist: its login folder and the way out to its service. */
+export function providerChildEnv(provider: string): Record<string, string> {
+  return { ...providerLoginEnv(provider), ...childProxyEnv(provider as ChildProxyTarget) }
 }

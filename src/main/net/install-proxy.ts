@@ -23,6 +23,7 @@ import {
   redactProxyUrl,
   type SystemProxyKind
 } from './proxy-url'
+import { refreshChildProxies } from './child-proxy'
 
 /**
  * Make the main process' built-in `fetch` reach providers through whatever proxy the machine is behind.
@@ -164,6 +165,34 @@ function installSystemProxy(resolved: string, late: boolean): SystemProxyKind {
   return kind
 }
 
+/** How often the system is asked again: a laptop moves between the office proxy and a home network. */
+const PROXY_RECHECK_MS = 30_000
+/** A PAC host that never answers must not stop later checks. */
+const PROXY_ANSWER_MS = 10_000
+
+const systemAnswer = (url: string): Promise<string | null> =>
+  Promise.race([
+    session.defaultSession.resolveProxy(url),
+    new Promise<null>((done) => setTimeout(done, PROXY_ANSWER_MS, null).unref?.())
+  ]).catch(() => null)
+
+/** Keeps the app's own route, and what started programs are told, on the proxy the system names now. */
+async function recheckProxies(): Promise<void> {
+  await refreshChildProxies(systemAnswer)
+  if (route.kind === 'env') return
+  const answer = await systemAnswer('https://dust.tt')
+  if (answer === null) return
+  const proxy = parseElectronProxy(answer)
+  if (proxy === (route.kind === 'system' ? route.proxy : null)) return
+  if (proxy) installSystemProxy(answer, true)
+  else useRoute({ kind: 'direct' })
+}
+
+function watchProxies(): void {
+  void recheckProxies()
+  setInterval(() => void recheckProxies(), PROXY_RECHECK_MS).unref?.()
+}
+
 /** Where deferred boot work is queued (BootWork.run); structural so index.ts passes its gate unchanged. */
 export interface DeferredBootWork {
   run(name: string, job: () => unknown): void
@@ -178,6 +207,7 @@ export interface DeferredBootWork {
 export async function installProxyAwareFetch(bootWork?: DeferredBootWork): Promise<void> {
   bootWork?.run('installSystemCaTrust', () => {
     installSystemCaTrust() // idempotent, never throws
+    watchProxies() // after the first show, like the trust store: nothing here may hold boot
   })
   installOsTrustRetryFetch()
   if (QA_IDENTITY_BUILD) installQaTlsProbe()
