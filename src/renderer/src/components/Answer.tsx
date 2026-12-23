@@ -18,6 +18,7 @@ import { isScreenCapturePermissionError, needsAppRelaunchForScreenCapture } from
 import { isSetupPrompt } from '@shared/quick-actions'
 import { Markdown } from './Markdown'
 import { stripHiddenRecapSections } from './recap-section-parser'
+import { stripCitations } from '@shared/recap-owner-evidence'
 import { TextButton } from './ui'
 import { AgentStatus } from './AgentStatus'
 import { ArtifactChips, saveNoteForTurn } from './ArtifactChips'
@@ -513,7 +514,7 @@ export const Answer = memo(function Answer({
 
   const copy = (): void => {
     if (!text) return
-    void copyText(markdownToPlainText(text), navigator.clipboard).then((failure) => {
+    void copyText(markdownToPlainText(stripCitations(text)), navigator.clipboard).then((failure) => {
       if (failure) {
         setCopyError(failure)
         return

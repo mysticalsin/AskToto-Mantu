@@ -3,7 +3,12 @@ import type { TranscriptLine } from './transcript-line'
 import { certainOwners } from './recap-certain-owners'
 
 const you = (text: string): TranscriptLine => ({ speaker: 'you', text, t: 1 })
-const them = (name: string, text: string): TranscriptLine => ({ speaker: 'them', text, t: 1, ...(name ? { name } : {}) })
+const them = (name: string, text: string): TranscriptLine => ({
+  speaker: 'them',
+  text,
+  t: 1,
+  ...(name ? { name } : {})
+})
 
 /** French speech, English summary. */
 const FRENCH = [
@@ -32,6 +37,13 @@ describe('a cited transcript line shows who owns a task, in any language', () =>
     [ENGLISH, "- Réserver la salle de l'atelier | Owner: Tom", 'Tom, can you book the room']
   ])('keeps the owner the cited line shows, and hides the citation', (lines, row, said) => {
     expect(kept(lines, `${row} | Said: "${said}" | Due: Friday`)).toBe(`${row} | Due: Friday`)
+  })
+
+  it('keeps the owner whose bare yes answers a request by name', () => {
+    const lines = [you('Lena, please also check the figures with finance.'), them('Lena', 'Okay.')]
+    expect(kept(lines, '- Vérifier les chiffres | Owner: Lena | Said: "Okay."')).toBe(
+      '- Vérifier les chiffres | Owner: Lena'
+    )
   })
 
   it.each([

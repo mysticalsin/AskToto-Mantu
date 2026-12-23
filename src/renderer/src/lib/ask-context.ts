@@ -5,6 +5,7 @@ import {
   EMAIL_RECAP_PROMPT,
   buildNoDecisionPrompt
 } from '@shared/prompts'
+import { stripCitations } from '@shared/recap-owner-evidence'
 import { buildExplainPrompt } from '@shared/quick-actions'
 import { askContext, TRANSCRIPT_SLOT, type AskContextRequest } from '@shared/session-context-request'
 import type { AskRequest } from './ask-types'
@@ -109,7 +110,7 @@ export const emailRecapAsk = (title: string | undefined, recapText: string, wins
       EMAIL_RECAP_PROMPT +
       '\n\nWrite the email in the SAME LANGUAGE as the summary below; do not translate it.' +
       (title ? `\n\nMeeting title: ${title}` : '') +
-      `\n\nMeeting summary:\n${recapText}` +
+      `\n\nMeeting summary:\n${stripCitations(recapText)}` +
       winsBlock
   })
 

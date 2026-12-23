@@ -3,9 +3,11 @@
  * greeted or introduced. A person stays on a task only when the words of the meeting show it: they took it on in a
  * line that carries their name, or a line names them with it. The user's own promises keep what the summary wrote.
  * Anything else loses the owner, and in running text the name becomes the voice's own name or "someone".
+ * A line the summary cites for a task can also show it, in another language (recap-owner-evidence.ts).
  */
 import type { TranscriptLine } from './transcript-line'
 import { commitments, folded, realName, words } from './task-speakers'
+import { citedLineShows, splitCitation, stripCitations } from './recap-owner-evidence'
 
 type Promised = { you: boolean; name: string; said: Set<string>; act: string }
 
@@ -108,7 +110,7 @@ function renamed(text: string, name: string, promises: readonly Promised[]): str
 
 /** `text` is a summary, or a whole saved meeting: nothing from the transcript section on is read or changed. */
 export function certainOwners(text: string, lines: readonly TranscriptLine[]): string {
-  if (!lines.length) return text
+  if (!lines.length) return stripCitations(text)
   const promises = lines.flatMap((line) =>
     commitments(line.text).map((what) => ({
       you: line.speaker === 'you',
@@ -121,15 +123,18 @@ export function certainOwners(text: string, lines: readonly TranscriptLine[]): s
   const out = text.split('\n')
   // In a saved meeting only the notes are the model's: the title and the heading may be the person's own.
   const notes = out.findIndex((row) => row.startsWith('## Notes & follow-ups'))
-  if (notes < 0 && text.startsWith('---')) return text
+  if (notes < 0 && text.startsWith('---')) return stripCitations(text)
   for (let i = Math.max(0, notes); i < out.length; i++) {
     if (/^## (?:Full transcript|Marked moments|Retention)\b/.test(out[i])) break
-    let next = out[i]
+    const cited = /^\s*[-*] /.test(out[i]) ? splitCitation(out[i]) : { row: out[i], said: '' }
+    let next = cited.row
     const owner = /^\s*[-*] /.test(next) ? OWNER.exec(next) : null
     if (owner) {
       const task = next.slice(0, owner.index).replace(/^\s*[-*] (?:\[[ x]\] )?/, '')
-      if (!ownerIsShown(owner[1], task, lines, promises, others))
-        next = next.slice(0, owner.index) + next.slice(owner.index + owner[0].trimEnd().length)
+      const shown =
+        ownerIsShown(owner[1], task, lines, promises, others) ||
+        citedLineShows(cited.said, firstName(owner[1]), task, lines, others)
+      if (!shown) next = next.slice(0, owner.index) + next.slice(owner.index + owner[0].trimEnd().length)
     }
     for (const name of others) next = renamed(next, name, promises)
     out[i] = next

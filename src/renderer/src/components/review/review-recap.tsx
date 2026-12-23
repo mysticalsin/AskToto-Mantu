@@ -24,7 +24,8 @@ export function displayedRecapText(
 ): string {
   const text = incoming ?? ''
   if (edited && edited.base === text) return edited.text
-  return generatedFrom ? certainOwners(text, generatedFrom) : text
+  // With no lines to check them, only the citations come off.
+  return certainOwners(text, generatedFrom ?? [])
 }
 
 export function RecapBody({

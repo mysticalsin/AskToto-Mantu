@@ -137,6 +137,15 @@ export const SPEAKER_ATTRIBUTION_RULE = `
 SPEAKER ATTRIBUTION: When a transcript line names a person in parentheses (for example, "THEM (Sarah Chen):" or "Speaker (Sarah Chen):") or directly ("Sarah Chen:"), attribute decisions, key points, quotes, and action-item owners to that person's name (such as "Sarah Chen"), not generic "Them" or "Speaker". Use bare "Speaker 1" or "Speaker 2" only when no real name is attached, and keep "You" or "Them" only when no name or speaker label exists. Never invent a name or owner. Lines that carry no name may be several different people, even when they share the label "THEM": a name heard elsewhere in the meeting (an introduction, a greeting, a thank you) does not say who spoke such a line. For a task someone takes on an unnamed line ("I will ...", "I still need to ..."), omit Owner.`
 
 /**
+ * Asked of the cloud summary step so an owner can be checked against the transcript in any language
+ * (recap-owner-evidence.ts). The field never reaches the screen or the file, and a model that leaves it out loses
+ * nothing else.
+ */
+export const OWNER_EVIDENCE_RULE = `
+
+OWNER EVIDENCE: end every follow-up line that has an Owner with | Said: "..." holding the words of ONE transcript line that show this person took or was given that task: their own "I will ..." / "je vais ...", or the line that asks them by name. Copy the words exactly, in the language spoken, never translated or reworded. The app removes this field before anyone reads it. If no line shows it, leave Said out.`
+
+/**
  * Local / token-tight meeting summary — same *job* as RECAP_PROMPT (Overview + Decisions + Next steps)
  * but fewer sections so on-device models stay coherent. Heading names are stable so Review can render
  * them like a cloud recap when the user has no API key. Never invent owners or dates.

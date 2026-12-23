@@ -33,7 +33,7 @@ import type { ModelPolicyCapability } from '@shared/model-policy'
 import type { ImportJob } from './import-jobs'
 import { CONVERSATION_MODES } from '@shared/ipc'
 import { canonicalizeModeId } from '@shared/meeting-mode'
-import { HUMAN_STYLE, recapPromptFor, templateRecapPrompt } from '@shared/prompts'
+import { HUMAN_STYLE, OWNER_EVIDENCE_RULE, recapPromptFor, templateRecapPrompt } from '@shared/prompts'
 import { localImportRecapProblem } from './import-recap-validation'
 
 export const IMPORT_RECAP_TIER = 'base' as const
@@ -400,6 +400,7 @@ export async function runImportedRecap(
   const transcript = settings.redactSensitive ? deps.redactSecrets(rawText) : rawText
   const prefix = importRecapSystemPrefixFor(job.mode)
   const systemTail =
+    (candidates[0] === 'local' ? '' : OWNER_EVIDENCE_RULE) +
     importRecapSpeakerNote(importRecapHasSpeakerNames(job.lines)) +
     importRecapLanguageDirective(settings.summaryLanguage, settings.outputLanguage)
   return runTranscriptCompletion(
