@@ -13,7 +13,6 @@ import type { ProviderId } from '@shared/providers'
 
 const URL_KEY_PROVIDER = {
   customBaseUrl: 'custom',
-  cloudflareBaseUrl: 'cloudflare',
   dustBaseUrl: 'dust'
 } as const satisfies Record<string, ProviderId>
 

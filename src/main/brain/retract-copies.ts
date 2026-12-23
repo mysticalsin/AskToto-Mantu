@@ -2,8 +2,11 @@ import { access, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import { CorrectionEntrySchema } from '@shared/brain'
+import { storageAt } from '../infra/storage/meetings-storage'
 import { decodeSavedResult, resolveMeetingsFolder, writeSaved } from '../transcripts'
+import { retractFromAgendaMemory } from './agenda-memory'
 import { brainDir, brainPreservedRelDir } from './brain-root'
+import { purgeOkfMirror } from './okf-mirror'
 import type { HumanMarks } from './human-marks'
 import {
   scrubDealDecisions,
@@ -25,6 +28,7 @@ import {
  *  - cannot be decoded here (another device's key, a placeholder) -> left untouched and counted `unverifiable`:
  *    its content cannot be inspected, and deleting evidence this device cannot read would destroy data that may
  *    be intact elsewhere. The receipt says so.
+ *  - the plain-text Second-Brain folder: its generated pages are removed (okf-mirror.ts);
  *  - the v1 backup is a plaintext-equivalent snapshot of the whole old store in a shape no scrubber targets:
  *    deleted outright when any file in it cites the meeting, or cannot be read.
  */
@@ -36,8 +40,12 @@ export interface CopiesOutcome {
   deleted: number
   /** Copies this device cannot read, left untouched. */
   unverifiable: number
+  /** Second-Brain files left to the person (their own, linked, unknown cloud-only). Never blocks. */
+  untouched: number
   /** The v1 backup directory was removed. */
   backupDeleted: boolean
+  /** The agenda memory still holds covered text: the retraction is not finished. */
+  agendaFailed: boolean
 }
 
 const mentions = (text: string, needles: string[]): boolean => {
@@ -161,6 +169,36 @@ async function scrubOne(
   out.scrubbed += 1
 }
 
+/** Sync conflict copies and crash-left temp files of the agenda memory. Nothing reads them; calendar sync rebuilds
+ *  the live file. */
+const AGENDA_COPY = /^agenda-memory(?!\.json$).*\.(json|tmp)$/
+/** How such a file starts when Métis wrote it: the encrypted envelope, or the plain store. */
+const AGENDA_START = /^(ATKENC[12]\n|\s*\{\s*"(schema_version|updated_at|records)")/
+
+/** Removes those copies, each only after it was read and recognised. Returns how many could not be read. */
+async function dropAgendaCopies(root: string): Promise<number> {
+  let unread = 0
+  for (const name of await namesIn(root)) {
+    if (!AGENDA_COPY.test(name)) continue
+    const read = await storageAt(root).read(name)
+    if (read.status !== 'ok') {
+      unread += 1
+      continue
+    }
+    const head = read.bytes.subarray(0, 40).toString('latin1')
+    if (!head || AGENDA_START.test(head)) await rm(join(root, name), { force: true })
+  }
+  return unread
+}
+
+/** Takes the text of `file` (and of meetings no longer stored) out of the agenda memory and drops its copies. */
+export async function scrubAgenda(s: Settings, file: string): Promise<number> {
+  const unread = await dropAgendaCopies(brainDir(s))
+  const dropped = await retractFromAgendaMemory(s, file)
+  if (unread > 0) throw new Error('An agenda memory copy could not be read.')
+  return dropped
+}
+
 /** True when any file under `dir` cites a needle or cannot be read (the backup is then not worth keeping). */
 async function backupIsTainted(dir: string, needles: string[], names: string[]): Promise<boolean> {
   for (const entry of await readdir(dir, { withFileTypes: true })) {
@@ -192,13 +230,35 @@ export async function scrubCopies(
   needles: string[],
   extractionFile: string
 ): Promise<CopiesOutcome> {
-  const out: CopiesOutcome = { scrubbed: 0, deleted: 0, unverifiable: 0, backupDeleted: false }
+  const out: CopiesOutcome = {
+    scrubbed: 0,
+    deleted: 0,
+    unverifiable: 0,
+    untouched: 0,
+    backupDeleted: false,
+    agendaFailed: false
+  }
   for (const path of await listCopies(s)) {
     try {
       await scrubOne(s, path, scope, needles, out)
     } catch {
       out.unverifiable += 1
     }
+  }
+  // Before the Second-Brain purge, so a rebuild that follows cannot read the meeting's text back.
+  try {
+    out.scrubbed += await scrubAgenda(s, scope.file)
+  } catch {
+    out.unverifiable += 1
+    out.agendaFailed = true
+  }
+  try {
+    const mirror = await purgeOkfMirror(brainDir(s))
+    out.deleted += mirror.deleted
+    out.unverifiable += mirror.unverifiable
+    out.untouched += mirror.untouched
+  } catch {
+    out.unverifiable += 1
   }
   const backup = `${brainDir(s)}.backup-v1`
   try {

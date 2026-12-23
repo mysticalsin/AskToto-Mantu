@@ -54,7 +54,7 @@ export type HudViewState = (typeof HUD_VIEW_STATES)[number]
 export const HUD_CUE_KINDS = ['start', 'stop', 'lock', 'done', 'warning', 'command', 'error'] as const
 export type HudCueKind = (typeof HUD_CUE_KINDS)[number]
 
-export const AUDIO_HEALTH_KINDS = ['clipping', 'low-snr', 'clamshell-mic'] as const
+export const AUDIO_HEALTH_KINDS = ['clipping', 'low-snr', 'clamshell-mic', 'mic-missing'] as const
 export type AudioHealthKind = (typeof AUDIO_HEALTH_KINDS)[number]
 
 export interface AudioHealthWarning {
@@ -109,6 +109,8 @@ export interface DictationHudView {
 }
 
 export type DictationHudCommand =
+  /** The microphone chosen in Settings, by label ('' for the system default). Sent before the microphone opens. */
+  | { readonly type: 'mic'; readonly label: string }
   /** Start opening the microphone now (the dictation key went down); a later `open` finds it live. No turn yet. */
   | { readonly type: 'arm' }
   /** The key came up before it became a hold: close what `arm` opened (unless the warm hold keeps it). */

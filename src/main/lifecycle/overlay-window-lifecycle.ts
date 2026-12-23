@@ -1,4 +1,5 @@
 import type { BrowserWindow } from 'electron'
+import { ORG_ALLOWS_NO_AI_NOTICE } from '@shared/ask-routing'
 import type { Settings } from '@shared/ipc'
 import { PROVIDERS, type ProviderDef, type ProviderId } from '@shared/providers'
 import { refreshActiveMeetingAttendees } from '../features/speaker-attribution/meeting-attendees-context'
@@ -78,6 +79,7 @@ export function formatApprovedProviderBlockedMessage(input: {
   getApiKey: (provider: ProviderId) => string
 }): string {
   const { provider, def, allowed, cliConnected, getApiKey } = input
+  if (!allowed.length) return ORG_ALLOWS_NO_AI_NOTICE
   const approvedCandidates = allowed
     .filter((p) => p !== provider)
     .map((p) => ({ id: p as ProviderId, def: PROVIDERS[p as ProviderId] as ProviderDef | undefined }))

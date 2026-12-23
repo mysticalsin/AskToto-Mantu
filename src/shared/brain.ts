@@ -454,7 +454,7 @@ export const CorrectionEntrySchema = z.discriminatedUnion('kind', [
     payload: CorrectionMergePayloadSchema,
     // Full pre-merge PersonEntity/AccountEntity/DealEntity for BOTH sides — validated against the
     // matching schema (by payload.kind) at unmerge time, never trusted blind from disk.
-    snapshot: z.object({ fromEntity: z.unknown(), intoEntity: z.unknown() }).optional()
+    snapshot: z.object({ fromEntity: z.unknown(), intoEntity: z.unknown(), undo: z.unknown().optional() }).optional()
   }),
   z.object({
     seq: z.number().int().nonnegative(),

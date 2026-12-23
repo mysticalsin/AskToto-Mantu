@@ -406,7 +406,6 @@ describe('ApiKeyOne', () => {
       'deepseek',
       'mistral',
       'dust',
-      'cloudflare',
       'custom'
     ]
     const hasKeys = Object.fromEntries(ids.map((id) => [id, true]))

@@ -337,10 +337,10 @@ describe('Teams notice audit, overlap and failure lines [SEC-05]', () => {
     ])
     const lines: string[] = []
     d.notify = (line) => lines.push(line)
-    expect(await tellTeamsMeetingChat(true, d)).toBe('no-teams-meeting')
+    expect(await tellTeamsMeetingChat(true, d)).toBe('two-meetings')
     expect(calls.some((c) => c.url.includes('/messages'))).toBe(false)
     expect(vi.mocked(auditLog)).not.toHaveBeenCalled()
-    expect(lines).toEqual([])
+    expect(lines).toEqual([TEAMS_NOTICE_LINES['two-meetings']])
     expect(vi.mocked(d.getToken).mock.calls.some((call) => call[0].includes('ChatMessage.Send'))).toBe(false)
   })
 

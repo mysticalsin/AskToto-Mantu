@@ -26,3 +26,9 @@ describe('profile recovery file names', () => {
     }
   })
 })
+
+describe('damaged settings copies', () => {
+  it('are archived with the profile they belong to', () => {
+    expect(isProfileRecoveryFileName('settings.json.damaged-2026-10-14T12-00-00-000Z')).toBe(true)
+  })
+})

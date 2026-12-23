@@ -260,114 +260,28 @@ describe('filterAllowedProviders — org data-residency allowlist', () => {
   })
 })
 
-/**
- * Cloudflare — an OPERATOR-hosted provider.
- *
- * Cloudflare's AI REST API is account-scoped and authenticates with a Cloudflare ACCOUNT token. A
- * packaged Electron app is not a safe place for one: `npx asar extract` recovers any embedded string.
- * So the account token stays a Wrangler secret on a Worker the operator deploys, and Métis holds
- * only that Worker's URL plus a per-user METIS_PROXY_KEY. These tests pin that shape so a later
- * "convenience default" cannot undo it.
- */
-describe('Cloudflare provider registry', () => {
-  it('ships NO endpoint and NO credential — the operator supplies both', () => {
-    expect(PROVIDERS.cloudflare.baseUrl).toBe('')
-    expect(requiresUserBaseUrl('cloudflare')).toBe(true)
-    // No "get a key" link: the METIS_PROXY_KEY is issued by whoever deployed the Worker, not a signup page.
-    expect(PROVIDERS.cloudflare.keyUrl).toBe('')
-    // An operator-chosen shared secret has no fixed prefix, so any keyPattern here would be a guess that
-    // hijacks a paste meant for another provider.
-    expect(PROVIDERS.cloudflare.keyPattern).toBe('')
-    expect(detectProvider('an-operator-chosen-shared-secret')).toBeNull()
-  })
-
-  it('carries no key-shaped literal anywhere in its entry', () => {
-    // The registry entry is exactly where a "just for testing" credential would get pasted, and it would
-    // survive into the shipped asar. Assert the recognizable token shapes instead of trusting review.
-    const entry = JSON.stringify(PROVIDERS.cloudflare)
-    expect(entry).not.toMatch(/sk-[A-Za-z0-9_-]{16}/)
-    expect(entry).not.toMatch(/bearer\s+\S/i)
-    // Cloudflare account tokens are long opaque strings; no legitimate field here is a 40-char run.
-    expect(entry).not.toMatch(/[A-Za-z0-9_-]{40,}/)
-  })
-
-  it('ships only ids that a live Cloudflare account actually served', () => {
-    // The third-party {provider}/{model} ids that used to be listed here were never reachable on a
-    // default install: `openai/gpt-5.5` needs a funded Unified Billing gateway ("Insufficient balance;
-    // add money to your gateway or use BYOK") and `anthropic/claude-sonnet-4-5` /
-    // `google-ai-studio/gemini-2.5-flash` are not valid ids at this endpoint at all. Suggesting a model
-    // the user cannot run is the same defect class as defaulting to one.
-    expect(PROVIDERS.cloudflare.defaultModel).toBe('@cf/meta/llama-4-scout-17b-16e-instruct')
-    for (const m of PROVIDERS.cloudflare.models) expect(m).toMatch(/^@cf\/.+/)
-  })
-
-  it('resolves a cheap base tier, a fast think tier, and a reasoning deep tier with no user override', () => {
-    expect(resolveModelTier('cloudflare', {}, {}, 'base')).toBe('@cf/meta/llama-4-scout-17b-16e-instruct')
-    // MQA-229: think must stream visible text immediately. gpt-oss-120b used to sit here and spent
-    // 3.6-14.2s on hidden reasoning before its first visible token (measured through the live Worker),
-    // while routing.ts sends every "why/how/explain/compare" question to this tier — so the app's most
-    // common ask shape blew the 2-3s answer budget. The 70B fp8-fast model answers in ~0.4s to first
-    // visible token; the reasoning model is reserved for the DEEP tier, where depth is the point.
-    expect(resolveModelTier('cloudflare', {}, {}, 'think')).toBe('@cf/meta/llama-3.3-70b-instruct-fp8-fast')
-    expect(resolveModelTier('cloudflare', {}, {}, 'deep', {})).toBe('@cf/openai/gpt-oss-120b')
-  })
-
-  it('speaks the OpenAI wire protocol, so it reuses the existing streaming client unchanged', () => {
-    // Cloudflare's endpoint is /ai/v1/chat/completions with the same body and SSE framing as OpenAI.
-    // Anything other than 'openai' here would mean a second adapter had been written for no reason.
-    expect(PROVIDERS.cloudflare.kind).toBe('openai')
-  })
-
-  it('MQA-226: every model id is the bare @cf/ form the live endpoint actually accepts', () => {
-    // Run against a real Cloudflare account: the `workers-ai/` prefix these ids used to carry is rejected
-    // with "No such model", so every ask on the shipped default 404'd. The mock gateway never caught it
-    // because it echoes whatever model it is handed — this is a defect only a live endpoint can find.
-    // The `{provider}/{model}` form is real, but only for third-party labs behind Unified Billing
-    // (`openai/gpt-5.5` answers "Insufficient balance"), so it can never be a default.
-    for (const id of [
-      ...PROVIDERS.cloudflare.models,
-      PROVIDERS.cloudflare.defaultModel,
-      PROVIDERS.cloudflare.fastModel,
-      PROVIDERS.cloudflare.thinkModel ?? PROVIDERS.cloudflare.defaultModel,
-      PROVIDERS.cloudflare.deepModel ?? PROVIDERS.cloudflare.defaultModel
-    ]) {
-      expect(id, `${id} must be a bare Workers AI id`).toMatch(/^@cf\//)
-      expect(id, `${id} must not carry the rejected workers-ai/ prefix`).not.toMatch(/^workers-ai\//)
-    }
-    const base = resolveModelTier('cloudflare', {}, {}, 'base')
-    expect(base).toBe('@cf/meta/llama-4-scout-17b-16e-instruct')
-    expect(PROVIDERS.cloudflare.models).toContain(base)
-  })
-
+describe('image payloads', () => {
   it('no provider is vision-capable; screen text is read on device', () => {
     for (const def of Object.values(PROVIDERS)) expect(def.vision, def.id).toBe(false)
     const listed = Object.values(PROVIDERS).flatMap((def) => def.models)
     expect(listed.join('\n')).not.toMatch(/qwen-vl|pixtral/)
   })
 
-  it('never builds legacy req.image payloads and keeps Cloudflare models off visual image escalation', () => {
+  it('never builds legacy req.image payloads and gates visual image escalation on the model', () => {
     const openai = readFileSync(join(__dirname, '..', 'main', 'llm', 'openai.ts'), 'utf8')
     expect(openai).not.toContain('req.image')
     expect(openai).toContain('if (includeVisionImage && req.visionImage)')
     expect(openai).toContain('modelSupportsVision(opts.providerId, opts.model)')
-  })
-
-  it('claims no free tier, because requests bill to the operator', () => {
-    // Requests bill to the operator's Cloudflare account, so it must never float ahead of a paid provider
-    // as a "free backup" when another provider runs out of credit (index.ts pickFailover's preferFree).
-    expect(PROVIDERS.cloudflare.freeTier).toBeUndefined()
   })
 })
 
 describe('providerBaseUrl / requiresUserBaseUrl', () => {
   const endpoints = {
     customBaseUrl: 'https://my-vllm.internal/v1',
-    dustBaseUrl: 'https://eu.dust.tt',
-    cloudflareBaseUrl: 'https://metis-ai.example.workers.dev/v1'
+    dustBaseUrl: 'https://eu.dust.tt'
   }
 
   it("sends each user-configurable provider to ITS OWN setting, never another provider's", () => {
-    expect(providerBaseUrl('cloudflare', endpoints)).toBe('https://metis-ai.example.workers.dev/v1')
     expect(providerBaseUrl('custom', endpoints)).toBe('https://my-vllm.internal/v1')
     expect(providerBaseUrl('dust', endpoints)).toBe('https://eu.dust.tt')
   })
@@ -381,9 +295,8 @@ describe('providerBaseUrl / requiresUserBaseUrl', () => {
   it('returns EMPTY — never a substitute endpoint — when the user configured none', () => {
     // Every caller checks for this empty string before sending. Handing back some default instead is the
     // failure mode the whole helper exists to prevent: the OpenAI SDK's own default base URL is
-    // api.openai.com, so a Cloudflare key and prompt would go to OpenAI.
-    const blank = { customBaseUrl: '', dustBaseUrl: '', cloudflareBaseUrl: '' }
-    expect(providerBaseUrl('cloudflare', blank)).toBe('')
+    // api.openai.com, so a gateway key and prompt would go to OpenAI.
+    const blank = { customBaseUrl: '', dustBaseUrl: '' }
     expect(providerBaseUrl('custom', blank)).toBe('')
   })
 
@@ -393,7 +306,7 @@ describe('providerBaseUrl / requiresUserBaseUrl', () => {
     const openAiKindWithoutEndpoint = PROVIDER_IDS.filter(
       (id) => PROVIDERS[id].kind === 'openai' && !PROVIDERS[id].baseUrl
     )
-    expect(openAiKindWithoutEndpoint).toEqual(['cloudflare', 'custom'])
+    expect(openAiKindWithoutEndpoint).toEqual(['custom'])
     for (const id of openAiKindWithoutEndpoint) expect(requiresUserBaseUrl(id)).toBe(true)
   })
 })

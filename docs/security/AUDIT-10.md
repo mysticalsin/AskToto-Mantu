@@ -344,7 +344,7 @@ Capture / ASR still never call `denyIfLimited`. Overflow on the live path is `ta
 | Admin bearer in `localStorage` | `POST/GET/DELETE /admin/session` sets `metis_admin_session` httpOnly, SameSite=strict, Secure on HTTPS, 12h. `requireAdmin` accepts cookie **or** Bearer. Admin UI uses `credentials: 'same-origin'` only | `license-server/server.test.mjs` |
 | Worker limiter per-isolate | Best-effort Cache API (`caches.default`) with in-memory fallback; injectable cache for Node tests | `cloudflare-proxy/src/index.test.ts` |
 | Raw IPs in attack logs | License-server stderr uses `ip_hash=` (SHA-256 prefix). No tokens / serials / keys | `license-server/server.test.mjs` |
-| asar-embedded product keys | Still residual, not a FAIL. One-command rotation: `npm run rotate:embedded-keys` | `scripts/rotate-embedded-keys.test.ts`, `docs/security/EMBEDDED-KEY-ROTATION.md` |
+| asar-embedded product keys | Still residual, not a FAIL. One-command rotation: `npm run rotate:embedded-keys` (removed in December 2026 with the embedded key) | `scripts/rotate-embedded-keys.test.ts`, `docs/security/EMBEDDED-KEY-ROTATION.md` |
 
 Packaged DevTools remain off (`devEnv` returns undefined when packaged). No change to overlay / onboarding / identity / Intelligence / latency / ASR engines.
 

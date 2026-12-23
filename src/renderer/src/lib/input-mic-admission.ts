@@ -1,5 +1,6 @@
 import type { InputPurpose, InputSessionResult, InputSessionStopReason } from '@shared/input-session'
 import type { InputSessionContext, InputSessionLease, InputSessionRevoked, MeetingMicCaptureRevoked } from '@shared/ipc'
+import { rememberMicLabel } from './mic-label'
 
 type Cleanup = (reason?: InputSessionStopReason) => void
 type SessionRecord = {
@@ -214,6 +215,7 @@ export async function acquireInteractiveMic(
       await admission.release()
       throw new Error(CAPTURE_UNCONFIRMED, { cause: record.reason })
     }
+    void rememberMicLabel()
     return { stream, admission, stopMedia }
   } catch (error) {
     await admission.release()
@@ -375,6 +377,7 @@ export async function acquireMeetingMic(
     // keeps its existing device until the meeting owner explicitly releases it.
     detachDeviceChange()
     record.cleanups.delete(detachDeviceChange)
+    void rememberMicLabel()
     return {
       stream,
       captureId: grant.captureId,
