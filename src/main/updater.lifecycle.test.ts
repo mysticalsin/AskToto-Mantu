@@ -27,6 +27,7 @@ import {
 } from './update/update-receipt'
 import { readTrustedAdminManaged } from './win-security'
 import {
+  checkForUpdateNow,
   getUpdateState,
   initAutoUpdate,
   reconcileAfterUpdate,
@@ -88,6 +89,7 @@ describe('G86 — update lifecycle', () => {
     vi.mocked(readInstallReceipt).mockReset().mockResolvedValue(null)
     vi.mocked(writeInstallReceipt).mockClear()
     vi.mocked(clearInstallReceipt).mockClear()
+    vi.mocked(writeFailedVersion).mockClear()
     vi.mocked(app.on).mockClear()
     electronApp.isPackaged = true
     electronApp.name = 'Métis'
@@ -576,7 +578,7 @@ describe('G86 — update lifecycle', () => {
     expect(fake.checkForUpdates).toHaveBeenCalledTimes(1)
   })
 
-  it('a helper check that never ends counts as failed, and its late end cannot touch the newer download', async () => {
+  it('a helper check that only takes too long is not known: held until the next launch, nothing recorded as failed', async () => {
     // setImmediate stays real: flushAsync runs on it.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
     vi.mocked(readInstallReceipt).mockResolvedValue(installed)
@@ -595,7 +597,13 @@ describe('G86 — update lifecycle', () => {
     expect(await startUpdateDownload()).toMatchObject({ started: false })
     await vi.advanceTimersByTimeAsync(60_000)
     expect(getUpdateState().phase).toBe('helpers-quarantined')
-    offer()
+    expect(getUpdateState().rollbackUrl).toBeUndefined()
+    expect(getUpdateState().helpers).toEqual([{ id: 'reverify', result: 'skipped', reason: 'timeout' }])
+    expect(writeFailedVersion).not.toHaveBeenCalled()
+    expect(notices()).toEqual([])
+    expect(writeInstallReceipt).toHaveBeenLastCalledWith('userdata', { ...installed, started: false })
+    expect(isHelperQuarantined()).toBe(true)
+    offer() // a newer version is still taken
     await download()
     release()
     await vi.advanceTimersByTimeAsync(0)
@@ -632,6 +640,27 @@ describe('G86 — update lifecycle', () => {
     expect(fake.downloadUpdate).not.toHaveBeenCalled()
     offer('99.0.1')
     expect(fake.downloadUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it('the failed-version answer is never given for the version that is running', async () => {
+    const { net } = await import('electron')
+    vi.mocked(net.fetch).mockResolvedValue({
+      ok: true,
+      json: async () => ({ tag_name: 'v0.1.0-test', assets: [] })
+    } as unknown as Response)
+    vi.mocked(readFailedVersion).mockResolvedValueOnce('0.1.0-test')
+    await boot(async () => [])
+    expect(await checkForUpdateNow()).toMatchObject({ ok: true, available: false })
+  })
+
+  it('a Store copy gets no reinstall link, and is told about the Store', async () => {
+    proc.windowsStore = true
+    await quarantine()
+    expect(getUpdateState()).toMatchObject({ phase: 'helpers-quarantined', channel: 'store' })
+    expect(getUpdateState().rollbackUrl).toBeUndefined()
+    expect(vi.mocked(Notification)).toHaveBeenCalledWith(
+      expect.objectContaining({ body: expect.stringContaining('Microsoft Store') })
+    )
   })
 
   it('a company-managed install gets no reinstall link', async () => {

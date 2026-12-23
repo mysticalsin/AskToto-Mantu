@@ -21,6 +21,16 @@ describe('rollbackAdvice: what a quarantined install is told', () => {
     expect(rollbackAdvice({ phase: 'helpers-quarantined' })).toBe('ask-it')
     expect(rollbackAdvice({ phase: 'idle' })).toBe('none')
   })
+
+  it('says nothing failed when the check only took too long', () => {
+    const helpers = [{ id: 'reverify', result: 'skipped' as const, reason: 'timeout' }]
+    expect(rollbackAdvice({ phase: 'helpers-quarantined', helpers })).toBe('none')
+  })
+
+  it('points a Store copy at the Store', () => {
+    const state = { phase: 'helpers-quarantined' as const, channel: 'store' as const }
+    expect(rollbackAdvice(state)).toBe('store')
+  })
 })
 
 // The row used to keep its own phase, so it disagreed with main's lifecycle after a remount or an event race.

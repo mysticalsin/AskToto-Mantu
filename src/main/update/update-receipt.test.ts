@@ -44,6 +44,11 @@ describe('G86 install receipt', () => {
     expect(await readFailedVersion(dir)).toBeNull()
   })
 
+  it('treats an oversized failed-version file as absent', async () => {
+    writeFileSync(join(dir, 'update-failed-version.json'), `{"version":"2.1.0"}${' '.repeat(5000)}`)
+    expect(await readFailedVersion(dir)).toBeNull()
+  })
+
   it('treats a missing, malformed, extra-field or oversized file as absent', async () => {
     expect(await readInstallReceipt(dir)).toBeNull()
     const file = join(dir, 'update-receipt.json')
