@@ -57,7 +57,9 @@ export function AgentStatus({
       style={{ ['--orb-size' as string]: `${orbSize}px` }}
       className={[
         'agent-status',
-        hero ? 'agent-status--hero flex items-center justify-center' : 'agent-status--inline inline-flex items-center gap-2',
+        hero
+          ? 'agent-status--hero flex items-center justify-center'
+          : 'agent-status--inline inline-flex items-center gap-2',
         className
       ]
         .filter(Boolean)
@@ -84,7 +86,5 @@ export function InlineOrb({
   className?: string
   percent?: number | null
 }): JSX.Element {
-  return (
-    <AgentStatus kind={kind} size="inline" caption={false} theme={theme} percent={percent} className={className} />
-  )
+  return <AgentStatus kind={kind} size="inline" caption={false} theme={theme} percent={percent} className={className} />
 }

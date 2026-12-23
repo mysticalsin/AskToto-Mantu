@@ -20,12 +20,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import type {
-  AgendaMemoryAttendee,
-  AgendaMemoryRecord,
-  AgendaPersonSummary,
-  MeetingExtraction
-} from '@shared/brain'
+import type { AgendaMemoryAttendee, AgendaMemoryRecord, AgendaPersonSummary, MeetingExtraction } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
 import type { CalendarEventWithAttendees } from '../calendar'
 import { orgOfAddress } from '../calendar'
@@ -303,9 +298,7 @@ function parseStore(raw: unknown): AgendaMemoryStore | null {
   }
 }
 
-type RawStoreReadResult =
-  | { ok: true; store: AgendaMemoryStore }
-  | { ok: false }
+type RawStoreReadResult = { ok: true; store: AgendaMemoryStore } | { ok: false }
 
 function readRawStoreStrict(s: Settings): RawStoreReadResult {
   const path = agendaFilePath(s)
@@ -577,7 +570,9 @@ function scoreExtractionMatch(rec: AgendaMemoryRecord, x: MeetingExtraction): nu
     }
   }
   const recPeople = new Set(
-    rec.attendees.flatMap((a) => [a.name ? normNameKey(a.name) : '', ...(a.name ? tokenize(a.name) : [])]).filter(Boolean)
+    rec.attendees
+      .flatMap((a) => [a.name ? normNameKey(a.name) : '', ...(a.name ? tokenize(a.name) : [])])
+      .filter(Boolean)
   )
   for (const p of x.people ?? []) {
     const nk = normNameKey(p.name)
@@ -964,11 +959,7 @@ export async function forgetPersonFromAgendaMemory(
       if (keptAttendees.length === 0 && subjectHit) continue
       const orgs = [...new Set(keptAttendees.map((a) => a.org).filter((o): o is string => !!o))].slice(0, 16)
       const domains = [
-        ...new Set(
-          keptAttendees
-            .map((a) => a.email?.split('@')[1])
-            .filter((d): d is string => !!d && d.length <= 120)
-        )
+        ...new Set(keptAttendees.map((a) => a.email?.split('@')[1]).filter((d): d is string => !!d && d.length <= 120))
       ].slice(0, 20)
       nextRecords.push({
         ...rec,
@@ -1013,7 +1004,12 @@ export function syncAgendaMemoryIfDue(
   opts?: { force?: boolean; nowMs?: number }
 ): Promise<number> {
   const nowMs = opts?.nowMs ?? Date.now()
-  let dir: string; try { dir = brainDir(s) } catch { return Promise.resolve(0) }
+  let dir: string
+  try {
+    dir = brainDir(s)
+  } catch {
+    return Promise.resolve(0)
+  }
   const inflight = inflightSyncByDir.get(dir)
   if (inflight) return inflight
   const last = lastSyncByDir.get(dir) ?? 0
