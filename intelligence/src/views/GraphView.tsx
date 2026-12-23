@@ -534,7 +534,7 @@ export function GraphView({ data }: Props) {
               {selected.date && <div>Date: {shortDate(selected.date)}</div>}
               {selected.days_quiet !== undefined && (
                 <div className="flex items-center gap-1.5">
-                  Last touched:
+                  Last met:
                   <span
                     className="rounded-full px-1.5 py-0.5 text-xs font-semibold"
                     style={{
