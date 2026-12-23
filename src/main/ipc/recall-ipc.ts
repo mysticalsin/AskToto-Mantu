@@ -42,6 +42,7 @@ import { eraseHoldingOkfRuns, OKF_DIR_NAME, okfLeftNote } from '../brain/okf-mir
 import { safeMeetingBasename } from '../meeting-path'
 import { resolveMeetingsFolder, appendDebrief } from '../transcripts'
 import { exportFailureMessage, readSavedMeeting } from '../history-actions'
+import { forgetCachedMeeting } from '../history-cache'
 import { listMeetings } from '../history-read'
 import { isOwnedMeetingFile } from '../meeting-privacy'
 import {
@@ -283,6 +284,8 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
         meetingRef: auditMeetingRef(parsed.data.file),
         confidential: parsed.data.confidential
       })
+      // Search keeps nothing of a confidential meeting's text: drop what it read before the flag.
+      if (parsed.data.confidential) forgetCachedMeeting(join(resolveMeetingsFolder(s), basename(parsed.data.file)))
       // Q04b / D8-1: a flag write changes the file's version but nothing the extraction read.
       await acknowledgeEdit(s, parsed.data.file)
       // BRAIN-S1 (plan D3): a confidential meeting is not part of the brain. Flagging it retracts what was already
