@@ -17,7 +17,14 @@ vi.mock('node:fs', async (importOriginal) => {
 })
 vi.mock('electron')
 
-import { flushHeldWrites, forgetHeldWrite, heldBytes, heldNamesIn, reportHeldWritesWith, saveKeepingNewest } from './held-writes'
+import {
+  flushHeldWrites,
+  forgetHeldWrite,
+  heldBytes,
+  heldNamesIn,
+  reportHeldWritesWith,
+  saveKeepingNewest
+} from './held-writes'
 
 const PLATFORM = process.platform
 let dir = ''

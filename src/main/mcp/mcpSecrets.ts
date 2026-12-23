@@ -25,7 +25,8 @@
  */
 
 import { app, safeStorage } from 'electron'
-import { existsSync, readFileSync, renameSync, writeFileSync, rmSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { renameWhenFreeSync } from '../infra/storage/durable-write'
 import { join } from 'node:path'
 import { usesMasterKeyBackend, encryptSecret, prepareFileKeyForWrite } from '../secrets'
 import { mainLog } from '../logger'
@@ -99,7 +100,7 @@ function writeSecretFile(p: string, plaintext: string, label: string): void {
   const tmp = `${p}.tmp`
   try {
     writeFileSync(tmp, blob, { mode: 0o600 })
-    renameSync(tmp, p)
+    renameWhenFreeSync(tmp, p)
   } catch (e) {
     try {
       if (existsSync(tmp)) rmSync(tmp) // don't leave an orphaned .tmp behind
