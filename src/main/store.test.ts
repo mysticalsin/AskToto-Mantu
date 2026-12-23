@@ -892,7 +892,10 @@ describe('store', () => {
       expect(s.profile.name).toBe('Ada Example')
       expect(s.profile.company).toBe('Example Studio')
       expect(s.provider).toBe('openai')
-      expect(readFileSync(`${settingsFile}.recovered`, 'utf8')).toBe(recovered)
+      // The used copy is set aside byte for byte, so it can never be restored a second time.
+      const aside = readdirSync(userData).filter((name) => name.startsWith('settings.json.damaged-'))
+      expect(aside.map((name) => readFileSync(join(userData, name), 'utf8'))).toContain(recovered)
+      expect(existsSync(`${settingsFile}.recovered`)).toBe(false)
     })
 
     it('a whitespace-only settings.json still recovers the profile', () => {

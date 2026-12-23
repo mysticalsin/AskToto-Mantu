@@ -3,7 +3,7 @@
  * and a refused key read must not be remembered.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { app } from 'electron'
@@ -27,8 +27,40 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
   rmSync(userData, { recursive: true, force: true })
 })
+
+/** Everything a person may have set that a recovery must not leave on the exposing side. */
+const EXPOSED = {
+  contentProtection: false,
+  encryptTranscripts: false,
+  publishBrainPages: true,
+  transcriptRetentionDays: 30,
+  temperature: 0.33
+}
+const PROTECTED = {
+  contentProtection: true,
+  encryptTranscripts: true,
+  publishBrainPages: false,
+  transcriptRetentionDays: 0
+}
+
+/** A real encrypted settings file, cut off, as a half-finished sync leaves it. */
+function cutEncryptedSettings(): Buffer {
+  setSettings({ temperature: 0.5 })
+  const bytes = readFileSync(file())
+  const cut = bytes.subarray(0, bytes.length - 5)
+  writeFileSync(file(), cut)
+  resetSettingsCacheForTests()
+  return cut
+}
+
+const dialog = async (): Promise<{ message: string; detail?: string }> => {
+  await vi.waitFor(() => expect(shown).toHaveBeenCalled(), { timeout: 8_000 })
+  return shown.mock.calls[0]![0]
+}
 
 describe('damaged settings.json', () => {
   for (const [label, bytes] of [
@@ -92,6 +124,147 @@ describe('damaged settings.json', () => {
   })
 })
 
+describe('every recovery ends on the protected side', () => {
+  for (const [label, backup] of [
+    ['from a migration backup', 'settings.json.pre-v8.bak'],
+    ['from the recovered copy', 'settings.json.recovered']
+  ] as const) {
+    it(`${label}: hiding and encryption on, publishing and auto delete off`, () => {
+      writeFileSync(file(backup), JSON.stringify(EXPOSED))
+      writeFileSync(file(), '')
+
+      expect(getSettings()).toMatchObject({ ...PROTECTED, temperature: 0.33 })
+      resetSettingsCacheForTests()
+      expect(getSettings()).toMatchObject({ ...PROTECTED, temperature: 0.33 })
+    })
+  }
+
+  it('from defaults: hiding from screen share is on', () => {
+    writeFileSync(file(), '')
+
+    expect(getSettings()).toMatchObject(PROTECTED)
+  })
+
+  it('when settings.json is gone and only the recovered copy is left', () => {
+    writeFileSync(file('settings.json.recovered'), JSON.stringify(EXPOSED))
+
+    expect(getSettings()).toMatchObject(PROTECTED)
+  })
+
+  it('leaves a value company policy sets to the policy', () => {
+    writeFileSync(file('managed-config.json'), JSON.stringify({ transcriptRetentionDays: 90 }))
+    writeFileSync(file('settings.json.recovered'), JSON.stringify(EXPOSED))
+    writeFileSync(file(), '')
+
+    expect(getSettings()).toMatchObject({ ...PROTECTED, transcriptRetentionDays: 90 })
+  })
+
+  it('does not use the same recovered copy a second time', () => {
+    writeFileSync(file('settings.json.recovered'), JSON.stringify(EXPOSED))
+    writeFileSync(file(), '')
+    getSettings()
+
+    rmSync(file())
+    resetSettingsCacheForTests()
+
+    expect(getSettings().temperature).not.toBe(0.33)
+    expect(existsSync(file('settings.json.recovered'))).toBe(false)
+  })
+
+  it('says what to check and how old the backup is', async () => {
+    writeFileSync(file('settings.json.recovered'), JSON.stringify(EXPOSED))
+    const old = new Date(Date.now() - 40 * 86_400_000)
+    utimesSync(file('settings.json.recovered'), old, old)
+    writeFileSync(file(), '')
+    getSettings()
+
+    const { detail } = await dialog()
+
+    expect(detail).toContain('40 days ago')
+    for (const word of ['screen share', 'automatic saving', 'automatic deletion', 'publishing', 'meetings folder'])
+      expect(detail).toContain(word)
+    expect(detail).toContain('published earlier')
+  }, 10_000)
+})
+
+describe('there is never a moment without a settings file', () => {
+  it('keeps the damaged file in place when the replacement cannot be written, and claims nothing', async () => {
+    writeFileSync(file('settings.json.recovered'), JSON.stringify(EXPOSED))
+    writeFileSync(file(), 'half a fi')
+    mkdirSync(file('settings.json.tmp'))
+
+    getSettings()
+    expect(() => setSettings({ onboardingDone: true })).toThrow(/can't read its existing settings file/)
+
+    expect(readFileSync(file(), 'utf8')).toBe('half a fi')
+    expect(existsSync(file('settings.json.recovered'))).toBe(true)
+    expect(damagedCopies()).toHaveLength(1)
+    await new Promise((resolve) => setTimeout(resolve, 3_500))
+    expect(shown.mock.calls.filter((call) => /restored/.test(call[0].detail ?? ''))).toEqual([])
+  }, 10_000)
+})
+
+describe('what is not damage', () => {
+  it('a newer encryption format is refused and left alone', () => {
+    const newer = Buffer.from('ATKENC3\nsomething newer')
+    writeFileSync(file(), newer)
+
+    getSettings()
+
+    expect(() => setSettings({ onboardingDone: true })).toThrow()
+    expect(readFileSync(file())).toEqual(newer)
+    expect(damagedCopies()).toEqual([])
+  })
+
+  it('a file that reads whole a moment later is used', () => {
+    writeFileSync(file(), '{ half')
+    vi.spyOn(Atomics, 'wait').mockImplementation(() => {
+      writeFileSync(file(), JSON.stringify({ temperature: 0.44 }))
+      return 'timed-out'
+    })
+
+    expect(getSettings().temperature).toBe(0.44)
+    expect(damagedCopies()).toEqual([])
+  })
+})
+
+describe('a cut-off encrypted settings file', () => {
+  it('is moved aside and recovered when the key opens another file of the profile', () => {
+    setApiKey('openai', 'fixture-value')
+    const cut = cutEncryptedSettings()
+
+    expect(getSettings()).toMatchObject(PROTECTED)
+    expect(setSettings({ onboardingDone: true }).onboardingDone).toBe(true)
+    expect(damagedCopies().map((n) => readFileSync(file(n)))).toContainEqual(cut)
+  })
+
+  it('stays, and saves are refused, when the key is missing', () => {
+    setApiKey('openai', 'fixture-value')
+    const cut = cutEncryptedSettings()
+    rmSync(file('secret-key.bin'))
+    resetSecretKeyCache()
+
+    getSettings()
+
+    expect(() => setSettings({ onboardingDone: true })).toThrow()
+    expect(readFileSync(file())).toEqual(cut)
+    expect(damagedCopies()).toEqual([])
+  })
+})
+
+describe('damaged copies', () => {
+  it('only the newest few are kept', () => {
+    for (let i = 0; i < 6; i++) {
+      writeFileSync(file(), `damage ${i}`)
+      resetSettingsCacheForTests()
+      getSettings()
+    }
+
+    expect(damagedCopies()).toHaveLength(3)
+    expect(damagedCopies().map((n) => readFileSync(file(n), 'utf8'))).toContain('damage 5')
+  })
+})
+
 describe('profile written by a newer version', () => {
   it('is not touched and says to update', () => {
     const newer = JSON.stringify({ settingsSchemaVersion: 9_999, onboardingDone: true })
@@ -106,21 +279,39 @@ describe('profile written by a newer version', () => {
 })
 
 describe('a refused key read', () => {
-  it('is tried again the next time', () => {
+  /** A saved key whose file key is wrong, so the read is refused. Returns how to put the right one back. */
+  function refusedKey(): () => void {
     setApiKey('openai', 'fixture-value')
     const keyFile = file('secret-key.bin')
     const good = readFileSync(keyFile)
-    const sealed = readFileSync(file('key-openai.bin'))
-    setApiKey('openai', '')
-    writeFileSync(file('key-openai.bin'), sealed)
     writeFileSync(keyFile, Buffer.alloc(31, 1))
     resetSecretKeyCache()
+    resetSettingsCacheForTests()
     expect(getApiKey('openai')).toBe('')
+    return () => {
+      writeFileSync(keyFile, good)
+      resetSecretKeyCache()
+    }
+  }
 
-    writeFileSync(keyFile, good)
-    resetSecretKeyCache()
+  it('is kept for about thirty seconds, then tried again', () => {
+    vi.useFakeTimers()
+    const repair = refusedKey()
+    repair()
+
+    expect(getApiKey('openai')).toBe('')
+    vi.advanceTimersByTime(31_000)
 
     expect(getApiKey('openai')).toBe('fixture-value')
     expect(hasApiKey('openai')).toBe(true)
+  })
+
+  it('is forgotten as soon as a key is saved', () => {
+    const repair = refusedKey()
+    repair()
+
+    setApiKey('openai', 'another-value')
+
+    expect(getApiKey('openai')).toBe('another-value')
   })
 })

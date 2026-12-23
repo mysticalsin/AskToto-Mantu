@@ -16,7 +16,17 @@ function meeting(reason: string, account: string | null) {
   const persist = vi.fn(async () => {
     claimed.add('100')
   })
+  const lines = ['one', 'two', 'three']
+  const held = { current: [] as { account: string; startedAt: number; lines: string[] }[] }
+  const retire = vi.fn()
+  const preserveDraft = vi.fn(async () => {})
+  const save = vi.fn(async (_lines: string[], _startedAt: number, _recap: string) => '/meetings/cut.md' as string | null)
   const input = {
+    held,
+    getLines: () => lines,
+    retire,
+    preserveDraft,
+    save,
     ended: { reason, startedAt: 100 },
     lineCount: 3,
     handled: { current: null as string | null },
@@ -25,7 +35,7 @@ function meeting(reason: string, account: string | null) {
     account,
     meetingAccount: OWNER
   }
-  return { input, persist, claimed }
+  return { input, persist, claimed, held, retire, preserveDraft, save, lines, ownership }
 }
 
 describe('meeting ended by the sign-in', () => {
@@ -67,5 +77,37 @@ describe('meeting ended by the sign-in', () => {
     await saveRevokedMeeting(input)
 
     expect(persist).not.toHaveBeenCalled()
+  })
+
+  it('leaves the screen when another account signs in, and no save path can take it', async () => {
+    const { input, persist, retire, preserveDraft, save, ownership } = meeting('auth-revoked', 'other@example.com')
+    retire.mockImplementation(() => expect(ownership.discardedMeetingRef.current).toBe('100'))
+
+    await saveRevokedMeeting(input)
+
+    expect(preserveDraft).toHaveBeenCalledWith(100)
+    expect(retire).toHaveBeenCalledTimes(1)
+    expect(persist).not.toHaveBeenCalled()
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it('is saved when its own account comes back', async () => {
+    const { input, save, lines } = meeting('auth-revoked', 'other@example.com')
+    await saveRevokedMeeting(input)
+
+    await saveRevokedMeeting({ ...input, ended: null, lineCount: 0, account: OWNER })
+    await saveRevokedMeeting({ ...input, ended: null, lineCount: 0, account: OWNER })
+
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(save).toHaveBeenCalledWith(lines, 100, '')
+  })
+
+  it('is taken off the screen and never held when no account can be named', async () => {
+    const { input, retire, held } = meeting('auth-revoked', 'other@example.com')
+
+    await saveRevokedMeeting({ ...input, meetingAccount: null })
+
+    expect(retire).toHaveBeenCalledTimes(1)
+    expect(held.current).toEqual([])
   })
 })
