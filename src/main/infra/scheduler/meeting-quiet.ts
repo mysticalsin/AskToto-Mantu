@@ -7,6 +7,8 @@
  * PC also gets one small step of each kind per hour of listening. A weak PC gets no step during a meeting, except
  * to delete meetings past their retention: that waits at most QUIET_FLOOR_MS (plus one poll) on every PC.
  * Downloads and graph builds are not small and wait for the pause (`whenMeetingOver`).
+ *
+ * A hung window never releases its meeting, so the flag alone is not believed: see `provenListening`.
  */
 import { cpus, totalmem } from 'node:os'
 import { adaptiveDeviceBudget, marketedRamGB } from '@shared/device-budget'
@@ -54,6 +56,51 @@ export function resetMeetingQuietForTests(): void {
   heldSince = undefined
   lastStep.clear()
   resumes.clear()
+}
+
+/** A window silent for this long is hung. Far above any stall of a slow PC: nothing waits on this answer. */
+export const HUNG_WINDOW_MS = 5 * 60_000
+
+/**
+ * The meeting flag with a proof of life: capture lives in the window, so a window that answers nothing captures
+ * nothing. It is asked only while a meeting is on and something looks, one question at a time. Only unattended
+ * work believes this; the meeting itself is not ended, and a window that recovers holds that work again.
+ */
+export function provenListening(
+  reserved: () => boolean,
+  window: () => { executeJavaScript(code: string): Promise<unknown> } | null | undefined,
+  clock: () => number = Date.now
+): () => boolean {
+  let silentSince: number | undefined
+  let asking = false
+  let meeting = 0
+  const ask = (): void => {
+    silentSince ??= clock()
+    const target = window()
+    if (!target || asking) return
+    asking = true
+    const asked = meeting
+    target.executeJavaScript('0').then(
+      () => {
+        if (asked !== meeting) return
+        asking = false
+        silentSince = undefined
+      },
+      () => {
+        if (asked === meeting) asking = false
+      }
+    )
+  }
+  return () => {
+    if (!reserved()) {
+      meeting++
+      asking = false
+      silentSince = undefined
+      return false
+    }
+    ask()
+    return silentSince === undefined || clock() - silentSince < HUNG_WINDOW_MS
+  }
 }
 
 export function meetingListening(): boolean {

@@ -8337,9 +8337,9 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       bootWork.run('startAvailableMemorySampler', () => {
         startAvailableMemorySampler()
       }) // M2-0430: vm_stat reading for the local-model memory gate
-      // M2-0033: unattended model work waits for the maintenance gate.
       startMaintenanceGate({
         meetingListening: isMeetingListening,
+        meetingWindow: () => win?.webContents, // unattended work waits for a meeting only while this still answers
         interactiveActive: () => localRuntime.activeStreams() + fmRuntime.activeStreams() > 0
       })
       app.on('web-contents-created', (_event, contents) => {

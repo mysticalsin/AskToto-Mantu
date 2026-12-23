@@ -39,7 +39,7 @@ describe('a meeting flag needs a window that still answers', () => {
     }
   })
 
-  it('ends by itself once a window has not answered for too long, and comes back if it recovers', async () => {
+  it('ends by itself once a window has not answered for too long', async () => {
     const r = rig()
     r.state.hung = true
     expect(r.listening()).toBe(true)
@@ -51,7 +51,7 @@ describe('a meeting flag needs a window that still answers', () => {
     expect(r.state.asked).toBe(1)
   })
 
-  it('treats a missing or failing window as not answering', async () => {
+  it('treats a missing window as not answering', async () => {
     const r = rig()
     r.state.gone = true
     expect(r.listening()).toBe(true)
