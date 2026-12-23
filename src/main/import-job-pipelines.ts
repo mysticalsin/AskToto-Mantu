@@ -222,8 +222,13 @@ export async function consumeVadPcm(
             job.lines.map((line, idx) => {
               const startSec = Math.max(0, (line.t - job.sourceMtimeMs) / 1000)
               const nextLine = job.lines[idx + 1]
-              const nextStartSec = nextLine ? Math.max(startSec + 0.5, (nextLine.t - job.sourceMtimeMs) / 1000) : startSec + MAX_WINDOW_SEC
-              const endSec = Math.min(pcm.length / SAMPLE_RATE, Math.max(startSec + 0.5, Math.min(nextStartSec, startSec + MAX_WINDOW_SEC)))
+              const nextStartSec = nextLine
+                ? Math.max(startSec + 0.5, (nextLine.t - job.sourceMtimeMs) / 1000)
+                : startSec + MAX_WINDOW_SEC
+              const endSec = Math.min(
+                pcm.length / SAMPLE_RATE,
+                Math.max(startSec + 0.5, Math.min(nextStartSec, startSec + MAX_WINDOW_SEC))
+              )
               return { startSec, endSec, text: line.text, speaker: line.name }
             }),
             segments,
