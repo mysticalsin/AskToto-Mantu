@@ -513,7 +513,7 @@ describe('buildBrainContext — relevance pass cost (MQA-010)', () => {
   })
 })
 
-describe('buildBrainContext — what was agreed reaches the model (walk F7)', () => {
+describe('buildBrainContext: what was agreed reaches the model (walk F7)', () => {
   let folder: string
   let s: Settings
   const FILE = 'northwind-call.md'
