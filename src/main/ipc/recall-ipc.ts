@@ -290,10 +290,12 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
       // transcript itself stays. The ledger row stays too, so a rescan does not ingest it again.
       let unfinished = false
       if (parsed.data.confidential) {
-        await retractMeeting(s, parsed.data.file, { reason: 'confidential' }).catch((error) => {
+        const receipt = await retractMeeting(s, parsed.data.file, { reason: 'confidential' }).catch((error) => {
           mainLog.warn(`[confidential] retraction failed: ${error instanceof Error ? error.message : String(error)}`)
+          return null
         })
-        unfinished = retractionUnfinished(s, parsed.data.file)
+        // A retraction that could not even record itself leaves nothing pending, so its receipt is asked too.
+        unfinished = !receipt?.complete || retractionUnfinished(s, parsed.data.file)
         await pruneDeletedMeetingFromGraph(parsed.data.file, s).catch((error) => {
           mainLog.warn(`[confidential] graph prune failed: ${error instanceof Error ? error.message : String(error)}`)
         })
