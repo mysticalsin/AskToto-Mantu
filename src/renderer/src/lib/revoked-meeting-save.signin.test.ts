@@ -1,5 +1,6 @@
 /** A meeting cut off by the end of a sign-in is saved once the same account has signed in again. */
 import { describe, expect, it, vi } from 'vitest'
+import type { TranscriptLine } from '@shared/ipc'
 import { saveRevokedMeeting } from './revoked-meeting-save'
 
 const OWNER = 'user@example.com'
@@ -16,11 +17,13 @@ function meeting(reason: string, account: string | null) {
   const persist = vi.fn(async () => {
     claimed.add('100')
   })
-  const lines = ['one', 'two', 'three']
-  const held = { current: [] as { account: string; startedAt: number; lines: string[] }[] }
+  const lines = ['one', 'two', 'three'].map((text) => ({ text })) as unknown as TranscriptLine[]
+  const held = { current: [] as { account: string; startedAt: number; lines: TranscriptLine[] }[] }
   const retire = vi.fn()
   const preserveDraft = vi.fn(async () => {})
-  const save = vi.fn(async (_lines: string[], _startedAt: number, _recap: string) => '/meetings/cut.md' as string | null)
+  const save = vi.fn(
+    async (_lines: TranscriptLine[], _startedAt: number, _recap: string) => '/meetings/cut.md' as string | null
+  )
   const input = {
     held,
     getLines: () => lines,

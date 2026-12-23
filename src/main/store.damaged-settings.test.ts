@@ -3,7 +3,16 @@
  * and a refused key read must not be remembered.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { app } from 'electron'
@@ -57,9 +66,12 @@ function cutEncryptedSettings(): Buffer {
   return cut
 }
 
-const dialog = async (): Promise<{ message: string; detail?: string }> => {
-  await vi.waitFor(() => expect(shown).toHaveBeenCalled(), { timeout: 8_000 })
-  return shown.mock.calls[0]![0]
+/** Notices show seconds later, so one from an earlier case can arrive now: pick the one by its content. */
+const noticeWith = async (text: string): Promise<string> => {
+  const find = (): string | undefined =>
+    shown.mock.calls.map((call) => call[0].detail ?? '').find((d) => d.includes(text))
+  await vi.waitFor(() => expect(find()).toBeDefined(), { timeout: 8_000 })
+  return find()!
 }
 
 describe('damaged settings.json', () => {
@@ -110,8 +122,7 @@ describe('damaged settings.json', () => {
     writeFileSync(file(), '')
     getSettings()
 
-    await vi.waitFor(() => expect(shown).toHaveBeenCalledTimes(1), { timeout: 8_000 })
-    expect(shown.mock.calls[0]?.[0].detail).toContain(file(damagedCopies()[0]))
+    await noticeWith(file(damagedCopies()[0]))
   }, 10_000)
 
   it('leaves a file it cannot read in place and still refuses to save', () => {
@@ -178,7 +189,7 @@ describe('every recovery ends on the protected side', () => {
     writeFileSync(file(), '')
     getSettings()
 
-    const { detail } = await dialog()
+    const detail = await noticeWith('40 days ago')
 
     expect(detail).toContain('40 days ago')
     for (const word of ['screen share', 'automatic saving', 'automatic deletion', 'publishing', 'meetings folder'])
@@ -200,7 +211,8 @@ describe('there is never a moment without a settings file', () => {
     expect(existsSync(file('settings.json.recovered'))).toBe(true)
     expect(damagedCopies()).toHaveLength(1)
     await new Promise((resolve) => setTimeout(resolve, 3_500))
-    expect(shown.mock.calls.filter((call) => /restored/.test(call[0].detail ?? ''))).toEqual([])
+    const mine = shown.mock.calls.map((call) => call[0].detail ?? '').filter((d) => d.includes(userData))
+    expect(mine).toEqual([])
   }, 10_000)
 })
 
