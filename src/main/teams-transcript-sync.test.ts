@@ -391,6 +391,29 @@ const texts = (saved: SaveMeeting[]): string[][] => saved.map((m) => m.lines.map
 describe('pullTeamsTranscripts: nothing lost, nothing misplaced', () => {
   afterEach(() => vi.restoreAllMocks())
 
+  it('says so when a recent transcript fits no meeting date on the calendar', async () => {
+    const unplanned = { id: 'tr-x', createdDateTime: '2026-12-07T13:00:00Z' }
+    const { deps, saved } = makeDeps({
+      fetch: graphFetchFor({
+        pages: [[today]],
+        transcripts: { weekly: [part('tr-a', '10:00', '10:28'), unplanned] }
+      })
+    })
+    const res = await pullTeamsTranscripts({ days: 30 }, deps)
+    expect(texts(saved)).toEqual([['Notes from tr-a.']])
+    expect(res.error).toContain('1 transcript matched no meeting date')
+  })
+
+  it('stays quiet about a transcript older than the days asked for', async () => {
+    const old = { id: 'tr-old', createdDateTime: '2026-09-07T10:00:00Z' }
+    const { deps } = makeDeps({
+      fetch: graphFetchFor({ pages: [[today]], transcripts: { weekly: [part('tr-a', '10:00', '10:28'), old] } })
+    })
+    const res = await pullTeamsTranscripts({ days: 30 }, deps)
+    expect(res.imported).toBe(1)
+    expect(res.error).toBeUndefined()
+  })
+
   it('keeps a part restarted after the scheduled end at its own time', async () => {
     const { deps, saved } = makeDeps({
       fetch: graphFetchFor({
