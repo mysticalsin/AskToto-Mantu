@@ -211,23 +211,25 @@ export function formatRecordingStoppedNotice(
 }
 
 function normalizeForMatch(raw: string): string {
-  return raw
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/['’`´]/g, "'")
-    .replace(/[«»""„‟]/g, ' ')
-    .replace(/[^a-z0-9'\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/\b(ni yo|nem eu)\b/g, (both) => (both === 'ni yo' ? 'yo tampoco' : 'eu tampouco'))
-    // An answering "No," before "neither" is not the sentence's own no.
-    .replace(/^(no|nao) (?=((yo|eu) )?(tampoco|tampouco)\b)/, '')
-    .replace(/^(.*?)\b(tampoco|tampouco)\b ?/, (_, before: string, neither: string) =>
-      // "Neither" says the no by itself, unless the sentence already has one.
-      /\b(no|nao)\b/.test(before) ? before : `${before}${neither === 'tampoco' ? 'no' : 'nao'} `
-    )
-    .trim()
+  return (
+    raw
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/['’`´]/g, "'")
+      .replace(/[«»""„‟]/g, ' ')
+      .replace(/[^a-z0-9'\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/\b(ni yo|nem eu)\b/g, (both) => (both === 'ni yo' ? 'yo tampoco' : 'eu tampouco'))
+      // An answering "No," before "neither" is not the sentence's own no.
+      .replace(/^(no|nao) (?=((yo|eu) )?(tampoco|tampouco)\b)/, '')
+      .replace(/^(.*?)\b(tampoco|tampouco)\b ?/, (_, before: string, neither: string) =>
+        // "Neither" says the no by itself, unless the sentence already has one.
+        /\b(no|nao)\b/.test(before) ? before : `${before}${neither === 'tampoco' ? 'no' : 'nao'} `
+      )
+      .trim()
+  )
 }
 
 /** Markers from our own consent/stopped notifications so they never self-trigger an objection stop. */
