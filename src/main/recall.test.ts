@@ -742,6 +742,16 @@ describe('recall — updateMeetingRecap', () => {
     expect(read.ok && read.recap).toBe('- Ada Quill sends the deck.')
   })
 
+  it('leaves a label a person typed in the notes, whatever it was renamed to', async () => {
+    const t = 1_700_000_000_000
+    const lines = [{ speaker: 'them' as const, name: 'Speaker 1', text: 'I will send the deck', t }]
+    const file = await saveMeeting(testSettings, { ...meeting, lines, recap: '' })
+    await updateMeetingTranscript(testSettings, file, [{ ...lines[0], name: 'Ada Quill' }])
+    await updateMeetingRecap(testSettings, file, 'Speaker 1 was misheard: it was Bo.')
+    const read = await recallRead(file)
+    expect(read.ok && read.recap).toBe('Speaker 1 was misheard: it was Bo.')
+  })
+
   it('rewrites only the recap section; recallRead returns the edit and the transcript still parses', async () => {
     const file = await saveMeeting(testSettings, meeting)
     const edited = '## Overview:\nAlice (not Bob) owns the deck.\n\n## Action items:\n- Send deck (Alice)'

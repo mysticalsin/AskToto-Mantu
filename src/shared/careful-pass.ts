@@ -239,8 +239,9 @@ export async function mergeCarefulWindows(
     const wait = step()
     if (wait) await wait
     const spokenBy = line.t - (delays[position] ?? 0)
-    let best = -1
-    let bestGap = Infinity
+    // A line written at the very start of a window is one an earlier pass added for it.
+    let best = usable.findIndex((w) => w.startMs === line.t)
+    let bestGap = best < 0 ? Infinity : -1
     usable.forEach((w, wi) => {
       if (spokenBy < w.startMs || spokenBy > w.endMs + COMMIT_LAG_MS) return
       const gap = Math.abs(spokenBy - w.endMs)
