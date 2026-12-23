@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { Settings } from '@shared/ipc'
@@ -44,6 +44,7 @@ vi.mock('./store', async (importOriginal) => {
 
 import { buildBrainContext, buildBrainContextWithSources, formatDeal, resetMatchKeyCacheForTests } from './context'
 import { writePerson, writeAccount, writeDeal, readIndex, writeIndex } from './store'
+import { canonicalSourceRootId } from './inputs'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 
 const settingsFor = (folder: string): Settings => ({ meetingsFolder: folder }) as Settings
@@ -508,5 +509,66 @@ describe('buildBrainContext — relevance pass cost (MQA-010)', () => {
     expect(block).toContain('Initech')
     expect(block).toContain('Nordics Rollout')
     expect(opened).toEqual(['account/initech', 'deal/nordics-rollout'])
+  })
+})
+
+describe('buildBrainContext — what was agreed reaches the model (walk F7)', () => {
+  let folder: string
+  let s: Settings
+  const FILE = 'northwind-call.md'
+  const SAVED = [
+    '---',
+    'title: Northwind pilot',
+    'date: 2026-06-01',
+    '---',
+    '# Northwind pilot',
+    '',
+    '## Notes & follow-ups',
+    '',
+    '## Decisions',
+    '- Budget of 120,000 euros',
+    '- Hosting stays in the EU',
+    '',
+    '## Action items',
+    '- Send the proposal | Owner: Sam | Due: Friday',
+    ''
+  ].join('\n')
+
+  beforeEach(async () => {
+    resetMatchKeyCacheForTests()
+    folder = mkdtempSync(join(tmpdir(), 'asktoto-brain-notes-'))
+    s = settingsFor(folder)
+    writeFileSync(join(folder, FILE), SAVED)
+    const rootId = (await canonicalSourceRootId(folder))!
+    const meeting = { file: FILE, date: '2026-06-01', title: 'Northwind pilot', sourceRootId: rootId }
+    await writeAccount(
+      s,
+      'northwind',
+      AccountEntitySchema.parse({ id: 'northwind', name: 'Northwind', meetings: [meeting] })
+    )
+    await settleBrainWritesForTests()
+    const index = readIndex(s)
+    const sourceDigest = createHash('sha256').update(SAVED).digest('hex')
+    await writeIndex(s, {
+      ...index,
+      ingested: { [FILE]: { at: 1, ok: true, sourceRootId: rootId, sourceDigest } }
+    })
+  })
+  afterEach(async () => {
+    await settleBrainWritesForTests()
+    rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+  })
+
+  it('sends the decisions and action items of the named account, and forbids claiming an absence', async () => {
+    const { block } = await buildBrainContext(s, 'What did we agree with Northwind in past meetings?')
+    expect(block).toContain('Budget of 120,000 euros')
+    expect(block).toContain('Hosting stays in the EU')
+    expect(block).toContain('Send the proposal (Sam, due Friday)')
+    expect(block).toContain('never say that nothing was agreed')
+  })
+
+  it('keeps a live suggestion small: no saved notes are read for it', async () => {
+    const result = await buildBrainContextWithSources(s, 'Northwind', 4000)
+    expect(result.block).not.toContain('Budget of 120,000 euros')
   })
 })

@@ -7,7 +7,8 @@ import {
   isCacheableGeneralAnswer,
   matchGeneralCacheEntry,
   type CachedGeneralAnswer,
-  type GeneralCacheEligibilityInput
+  type GeneralCacheEligibilityInput,
+  typedScreenUse
 } from './general-answer-cache'
 
 function baseInput(over: Partial<GeneralCacheEligibilityInput> = {}): GeneralCacheEligibilityInput {
@@ -293,4 +294,20 @@ describe('nothing wrong is served (review)', () => {
       expect(evaluateGeneralCacheEligibility(baseInput({ prompt })).eligible, prompt).toBe(false)
     }
   })
+})
+
+describe('typedScreenUse: which typed questions take the screen along', () => {
+  it.each([
+    'What is the capital of Australia?',
+    'Explain the difference between TCP and UDP',
+    "Qu'est-ce que la photosynthèse ?"
+  ])('leaves the screen out of %s', (prompt) => expect(typedScreenUse(prompt)).toBe('no'))
+  it.each([
+    'What is this error?',
+    'Summarize the slide',
+    'What is on my screen?',
+    'Explique ce tableau'
+  ])('reads %s as asking about the screen', (prompt) => expect(typedScreenUse(prompt)).toBe('asks'))
+  it.each(['How much is our renewal?', 'What did Maria Silva say?'])('lets the screen help with %s', (prompt) =>
+    expect(typedScreenUse(prompt)).toBe('may'))
 })
