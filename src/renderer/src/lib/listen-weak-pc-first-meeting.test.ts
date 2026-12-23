@@ -1,0 +1,139 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { dispatchCohereSherpaWindow } from './listen-cohere-sherpa'
+import { createListenDecodePump } from './listen-decode-pump'
+import { parakeetWarming } from './listen-parakeet-window'
+import * as sherpa from './listen-whisper-sherpa'
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+/** A host where every ref the pump reads exists and every callback is a no-op. */
+function pumpHost(asrLanguage: string, pinnedLang: string | null): Record<string, any> {
+  const host: Record<string, any> = {
+    engineRef: { current: 'whisper' },
+    asrLanguageRef: { current: asrLanguage },
+    pinnedLangRef: { current: pinnedLang },
+    queue: { current: [{ audio: new Float32Array(1600).fill(0.2), speaker: 'you', partial: false }] },
+    busy: { current: false },
+    sessionEpochRef: { current: 1 },
+    parakeetFailures: { current: 0 },
+    themDegradedRef: { current: null },
+    readyNow: () => true
+  }
+  return new Proxy(host, {
+    get(target, prop: string) {
+      if (!(prop in target)) target[prop] = prop.endsWith('Ref') ? { current: null } : () => {}
+      return target[prop]
+    }
+  })
+}
+
+async function decodedLanguage(asrLanguage: string, pinnedLang: string | null): Promise<unknown> {
+  const whisperSherpaFeed = vi.fn(async (..._args: unknown[]) => '')
+  vi.stubGlobal('window', { toto: { whisperSherpaFeed } })
+  const host = pumpHost(asrLanguage, pinnedLang)
+  createListenDecodePump(() => host).pump()
+  await vi.waitFor(() => expect(whisperSherpaFeed).toHaveBeenCalled())
+  return whisperSherpaFeed.mock.calls[0]?.[4]
+}
+
+const { dispatchWhisperSherpaWindow } = sherpa
+
+describe('Whisper is never locked to a language read from its own text', () => {
+  it('stays on auto after a pin', async () => {
+    expect(await decodedLanguage('auto', 'English')).toBe('auto')
+  })
+
+  it('keeps a language the person chose', async () => {
+    expect(await decodedLanguage('French', 'English')).toBe('French')
+  })
+})
+
+describe('the model already on disk covers a meeting that starts before the download', () => {
+  // Read through a cast: the type check runs before the tests and these exports are newer than it may see.
+  const bundled = sherpa as unknown as {
+    claimBundledWhisper?: (language: string) => Promise<boolean>
+    releaseBundledWhisper?: () => void
+  }
+
+  afterEach(() => bundled.releaseBundledWhisper?.())
+
+  function bridge(tierReady: boolean, onDisk = true) {
+    const whisperTierInstall = vi.fn(async () => ({ ok: true }))
+    vi.stubGlobal('window', {
+      toto: {
+        whisperSherpaFeed: vi.fn(),
+        whisperTierState: vi.fn(async () => ({ ready: tierReady })),
+        whisperTierInstall,
+        asrBundled: vi.fn(async () => onDisk)
+      }
+    })
+    return { whisperTierInstall }
+  }
+
+  it('takes the meeting for a chosen language and downloads the better model behind it', async () => {
+    const { whisperTierInstall } = bridge(false)
+    expect(await bundled.claimBundledWhisper?.('Japanese')).toBe(true)
+    expect(whisperTierInstall).toHaveBeenCalledTimes(1)
+    // Both gates stay closed for the whole session, so it never changes model half way.
+    expect(sherpa.hasWhisperSherpaBoot()).toBe(false)
+    expect(sherpa.hasWhisperSherpaFeed()).toBe(false)
+    bundled.releaseBundledWhisper?.()
+    expect(sherpa.hasWhisperSherpaBoot()).toBe(true)
+  })
+
+  it.each([
+    ['the language is auto: the on-disk model would write English', 'auto', false, true],
+    ['the better model is ready', 'French', true, true],
+    ['nothing is on disk', 'French', false, false]
+  ])('stands aside when %s', async (_why, language, tierReady, onDisk) => {
+    bridge(tierReady as boolean, onDisk as boolean)
+    expect(await bundled.claimBundledWhisper?.(language as string)).toBe(false)
+    expect(sherpa.hasWhisperSherpaBoot()).toBe(true)
+  })
+})
+
+// The helper loads the model on the first window it is sent. 68 s was measured once on a weak PC.
+describe('a window sent while the model is still loading is kept', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  async function decodeAfterLoad(engine: 'whisper' | 'cohere') {
+    vi.useFakeTimers()
+    const slow = () => new Promise<string>((resolve) => setTimeout(() => resolve('the first sentence'), 68_000))
+    vi.stubGlobal('window', { toto: { whisperSherpaFeed: slow, cohereSherpaFeed: slow } })
+    const commitLine = vi.fn((_text: string) => 1)
+    const opts = {
+      audio: new Float32Array(1600).fill(0.2),
+      speaker: 'you' as const,
+      language: 'auto',
+      jobEpoch: 1,
+      currentEpoch: () => 1,
+      clearProvisional: () => {},
+      dropProvisionalSpeaker: () => {},
+      commitLine,
+      setBusy: () => {},
+      pump: () => {}
+    }
+    if (engine === 'whisper') dispatchWhisperSherpaWindow(opts)
+    else dispatchCohereSherpaWindow(opts)
+    await vi.advanceTimersByTimeAsync(30_000)
+    const waitingAt30s = parakeetWarming()
+    await vi.advanceTimersByTimeAsync(40_000)
+    return { commitLine, waitingAt30s }
+  }
+
+  it('with Whisper', async () => {
+    const { commitLine } = await decodeAfterLoad('whisper')
+    expect(commitLine.mock.calls.map((call) => call[0])).toEqual(['the first sentence'])
+  })
+
+  it('with Cohere, and Stop can tell the engine is still working', async () => {
+    const { commitLine, waitingAt30s } = await decodeAfterLoad('cohere')
+    expect(commitLine.mock.calls.map((call) => call[0])).toEqual(['the first sentence'])
+    expect(waitingAt30s).toBe(true)
+    expect(parakeetWarming()).toBe(false)
+  })
+})
