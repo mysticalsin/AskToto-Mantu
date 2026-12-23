@@ -540,20 +540,19 @@ describe('a page that cannot be read or checked is never replaced or removed', (
   }
   const director = () => organize(withPeople(person('Jane Doe', 'director')), DAY2)
 
-  it.each(['unknown', 'slow'] as const)(
-    'keeps a page whose marker was removed when the cloud check is %s',
-    async (how) => {
-      const mine = await janeWithoutMarker()
-      if (how === 'unknown') checkAnswers('unknown')
-      else checkAnswers('local', () => 2_300)
-      await director()
-      expect(read(jane)).toBe(mine)
-      expect((await retract()).complete).toBe(false)
-      expect(read(jane)).toBe(mine)
-      expect(pendingRetractions(s).map((p) => p.file)).toEqual([MEETING])
-    },
-    40_000
-  )
+  it.each([
+    'unknown',
+    'slow'
+  ] as const)('keeps a page whose marker was removed when the cloud check is %s', async (how) => {
+    const mine = await janeWithoutMarker()
+    if (how === 'unknown') checkAnswers('unknown')
+    else checkAnswers('local', () => 2_300)
+    await director()
+    expect(read(jane)).toBe(mine)
+    expect((await retract()).complete).toBe(false)
+    expect(read(jane)).toBe(mine)
+    expect(pendingRetractions(s).map((p) => p.file)).toEqual([MEETING])
+  }, 40_000)
 
   it('asks again after a slow cloud check and then reads the page', async () => {
     const contact = (role: string) => person('Contact One', role)
