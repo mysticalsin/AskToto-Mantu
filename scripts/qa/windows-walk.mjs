@@ -192,6 +192,18 @@ function refuseWrites(folder, refuse) {
   execFileSync(icacls, [folder, ...change], { stdio: 'ignore', timeout: 30_000 })
 }
 
+/** Whether this run can write there all the same: a shell that hands on backup rights gets past the refusal. */
+function canWrite(folder) {
+  const probe = join(folder, 'probe.tmp')
+  try {
+    writeFileSync(probe, '')
+    rmSync(probe)
+    return true
+  } catch {
+    return false
+  }
+}
+
 function readPcm(repoRoot, id) {
   const bytes = readFileSync(join(repoRoot, 'test-fixtures', 'asr-bench', 'pcm', `${id}.f32`))
   return Float32Array.from({ length: bytes.length / 4 }, (_, i) => bytes.readFloatLE(i * 4))
@@ -364,8 +376,14 @@ export async function walk({ exe, out, pre = [], repoRoot = process.cwd(), env =
     await waitFor(() => sees('Stop meeting'), 30_000, 'the meeting did not start: no "Stop meeting" button')
   }
 
+  /** A press can miss while a notice still moves the bar. It is repeated, as a person would, and counted. */
   async function showLive() {
-    if (await sees('Show the live transcript')) await press('Show the live transcript')
+    if (await sees('Hide the live transcript')) return 0
+    for (let presses = 1; presses <= 3; presses++) {
+      if (await sees('Show the live transcript')) await press('Show the live transcript')
+      if (await waitFor(() => sees('Hide the live transcript'), 5_000, 'late').catch(() => false)) return presses
+    }
+    throw new Error('the live transcript did not open after three presses')
   }
 
   /** Waits until both figures are reached, and gives the text on screen. */
@@ -494,8 +512,9 @@ export async function walk({ exe, out, pre = [], repoRoot = process.cwd(), env =
       earlier = transcripts(await folder())
       await startListening()
       startedAt = Date.now()
-      await showLive()
-      return 'meeting started with the played recording, "Stop meeting" shown'
+      const presses = await showLive()
+      const pressed = presses > 1 ? `, live transcript open after ${presses} presses` : ''
+      return `meeting started with the played recording, "Stop meeting" shown${pressed}`
     })
 
     await row('lines', async () => {
@@ -761,6 +780,7 @@ export async function walk({ exe, out, pre = [], repoRoot = process.cwd(), env =
       mkdirSync(where, { recursive: true })
       refuseWrites(where, true)
       try {
+        check(!canWrite(where), 'this run may write into a folder that refuses it, so the row would prove nothing')
         await startListening()
         await showLive()
         check((await hear(5, 0, 45_000)).mine >= 5, 'the meeting heard nothing')
