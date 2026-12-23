@@ -1,0 +1,107 @@
+/**
+ * A summary is written by a model that hears names but not voices, so it can give a task to someone who was only
+ * greeted or introduced. A person stays on a task only when the words of the meeting show it: they took it on in a
+ * line that carries their name, or a line names them with it. The user's own promises keep what the summary wrote.
+ * Anything else loses the owner, and in running text the name becomes the voice's own name or "someone".
+ */
+import type { TranscriptLine } from './transcript-line'
+import { commitments, folded, realName, words } from './task-speakers'
+
+type Promised = { you: boolean; name: string; said: Set<string> }
+
+const firstName = (name: string): string => folded(name).match(/[a-z]+(?:-[a-z]+)*/)?.[0] ?? ''
+
+/** The promises that share the most words with a task, and how many words that is. */
+function closest(task: Set<string>, promises: readonly Promised[]): { took: Promised[]; shared: number } {
+  const scored = promises.map((p) => ({ p, n: [...task].filter((word) => p.said.has(word)).length }))
+  const shared = Math.max(0, ...scored.map(({ n }) => n))
+  return { took: shared ? scored.filter(({ n }) => n === shared).map(({ p }) => p) : [], shared }
+}
+
+const INTRODUCED = /(?:\b[Tt]his is|\bI am|\bI'm|\b[Mm]y name is|\b[Cc]'est|\b[Jj]e suis|\b[Jj]e m'appelle) (\p{Lu}[\p{L}-]+)/gu
+const GREETED = /\b(?:[Tt]hanks|[Tt]hank you|[Hh]i|[Hh]ello|[Mm]erci|[Bb]onjour)[, ]+(\p{Lu}[\p{L}-]+)/gu
+
+/** First names of the people on the other side, as spoken or as their lines are named. */
+function otherSide(lines: readonly TranscriptLine[]): Set<string> {
+  const names = lines.flatMap((line) => {
+    if (line.speaker === 'you') return [...line.text.matchAll(GREETED)].map((m) => m[1])
+    return [realName(line), ...[...line.text.matchAll(INTRODUCED)].map((m) => m[1])]
+  })
+  return new Set(names.map((name) => name.split(/\s+/)[0]).filter((name) => name.length > 1))
+}
+
+const SELF = new Set(['you', 'me', 'moi', 'vous'])
+const OWNER = /\s*\|\s*\**(?:owner|responsable)\**\s*:\**\s*([^|\r\n]*)/i
+
+function ownerIsShown(
+  owner: string,
+  task: string,
+  lines: readonly TranscriptLine[],
+  promises: readonly Promised[],
+  others: ReadonlySet<string>
+): boolean {
+  const who = firstName(owner)
+  const { took } = closest(words(task), promises)
+  if (SELF.has(who)) return !took.length || took.some((p) => p.you)
+  const theirs = [...others].some((name) => firstName(name) === who)
+  if (took.some((p) => (p.you ? !theirs : firstName(p.name) === who))) return true
+  // Asked, or said of them: a line that names them with what the task does, and is not its speaker's own promise.
+  const wanted = words(task)
+  const verb = [...words(task.split(/\s+/)[0] ?? '')][0]
+  return lines.some((line) => {
+    if (commitments(line.text).length || !folded(line.text).split(/[^a-z-]+/).includes(who)) return false
+    const said = words(line.text)
+    return (!verb || said.has(verb)) && [...wanted].filter((word) => said.has(word)).length >= 2
+  })
+}
+
+const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** "Name still needs to …" or "Name's …" in running text, when another voice took that on. */
+function renamed(text: string, name: string, promises: readonly Promised[]): string {
+  const doing = new RegExp(
+    `(?<![\\p{L}-])(?<!\\b(?:to|with|for|from|at|à|avec|pour|de) )${escaped(name)}(?: \\p{Lu}[\\p{L}-]+)?(?:(['’]s) |(?= (?:(?:still|also) )?(?:needs? to|has to|must|will|is to|is going to|agreed to|commits to|to [a-z]+|doit|va|devra|enverra)\\b))`,
+    'gu'
+  )
+  return text.replace(doing, (found: string, possessive: string | undefined, at: number) => {
+    const sentence = text.slice(at + found.length).split(/(?<=[.!?])\s/)[0]
+    const { took, shared } = closest(words(sentence), promises)
+    const who = firstName(name)
+    const theirs = took.some((p) => !p.you && firstName(p.name) === who)
+    if (shared < 2 || theirs) return found
+    const starts = /(?:^|[.!?]\s+|^\s*[-*]\s+)$/.test(text.slice(0, at))
+    const cased = (word: string): string => (starts ? word[0].toUpperCase() + word.slice(1) : word)
+    if (possessive) return cased('the ')
+    const names = new Set(took.map((p) => (p.you ? '' : p.name)))
+    const only = names.size === 1 ? [...names][0] : ''
+    if (only) return only
+    return cased(/^ (?:doit|va|devra|enverra)\b/.test(sentence) ? 'quelqu’un' : 'someone')
+  })
+}
+
+/** `text` is a summary, or a whole saved meeting: nothing from the transcript section on is read or changed. */
+export function certainOwners(text: string, lines: readonly TranscriptLine[]): string {
+  if (!lines.length) return text
+  const promises = lines.flatMap((line) =>
+    commitments(line.text).map((what) => ({
+      you: line.speaker === 'you',
+      name: realName(line),
+      said: words(what)
+    }))
+  )
+  const others = otherSide(lines)
+  const out = text.split('\n')
+  for (let i = 0; i < out.length; i++) {
+    if (/^## (?:Full transcript|Marked moments|Retention)\b/.test(out[i])) break
+    let next = out[i]
+    const owner = /^\s*[-*] /.test(next) ? OWNER.exec(next) : null
+    if (owner) {
+      const task = next.slice(0, owner.index).replace(/^\s*[-*] (?:\[[ x]\] )?/, '')
+      if (!ownerIsShown(owner[1], task, lines, promises, others))
+        next = next.slice(0, owner.index) + next.slice(owner.index + owner[0].trimEnd().length)
+    }
+    for (const name of others) next = renamed(next, name, promises)
+    out[i] = next
+  }
+  return out.join('\n')
+}
