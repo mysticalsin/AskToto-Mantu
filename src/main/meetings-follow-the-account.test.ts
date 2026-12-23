@@ -1,9 +1,12 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron')
+
+import type { Settings } from '@shared/ipc'
+import { wikiDir } from './brain/wiki-files'
 
 import { openFirstAccountRecord } from './memory-partition/first-account-record'
 import {
@@ -15,6 +18,7 @@ import {
 } from './memory-partition/item-owner'
 import { configureMemoryPartitions, resetMemoryAccessForTests } from './memory-partition/memory-access'
 import { createMemoryPartitions, type MemoryPartitions } from './memory-partition/memory-partitions'
+import { appendIndexRow } from './transcripts'
 
 const ONE = accountTag('one@example.com')
 const TWO = accountTag('two@example.com')
@@ -112,5 +116,22 @@ describe('meetings follow the account to another install', () => {
     await expect(partitions.activate()).resolves.toMatchObject({ status: 'ok', legacy: false })
     expect(roles).toEqual(['adopting'])
     expect(saved).toBeNull()
+  })
+
+  it('publishes each account into a wiki of its own', () => {
+    const settings = { meetingsFolder: folder } as Settings
+    open('legacy', 'one@example.com')
+    expect(basename(wikiDir(settings))).toBe('wiki')
+    open('b'.repeat(24), 'two@example.com')
+    expect(basename(wikiDir(settings))).toBe(`wiki~u-${TWO}`)
+  })
+
+  it('keeps a marked item out of the shared index', () => {
+    writeFileSync(join(folder, 'index.md'), '| Date | Title |\n')
+    appendIndexRow(folder, '2026-01-02 10:00', 'private title', 'meeting', 1, `2026-01-02_100000-x~u-${TWO}.md`)
+    appendIndexRow(folder, '2026-01-02 11:00', 'own title', 'meeting', 1, oldMeeting)
+    const index = readFileSync(join(folder, 'index.md'), 'utf8')
+    expect(index).toContain('own title')
+    expect(index).not.toContain('private title')
   })
 })
