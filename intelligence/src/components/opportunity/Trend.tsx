@@ -1,5 +1,7 @@
 import type { TrendPoint } from '../../lib/opportunity/coaching'
 
+const SHOWN = 30
+
 /**
  * A thin trend line for per-call values, oldest first. Axes are recessive, the latest value is labelled directly,
  * an optional dashed reference line shows the threshold the focus rules use, and fewer than two points render a
@@ -7,7 +9,7 @@ import type { TrendPoint } from '../../lib/opportunity/coaching'
  */
 export function Trend({
   title,
-  points,
+  points: all,
   format,
   reference,
   referenceLabel,
@@ -20,6 +22,8 @@ export function Trend({
   referenceLabel?: string
   max?: number
 }) {
+  // Every analysed call adds a dot; past thirty they are noise and make a slow page.
+  const points = all.slice(-SHOWN)
   const W = 260
   const H = 64
   const pad = 6

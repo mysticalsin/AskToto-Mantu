@@ -105,7 +105,7 @@ export function CoachingView({ data }: Props) {
           </section>
 
           <section className="mb-8">
-            <SectionTitle hint="Computed from the transcripts, no model involved. Oldest call on the left.">Trends</SectionTitle>
+            <SectionTitle hint="Computed from the transcripts, no model involved. The last 30 calls, oldest on the left.">Trends</SectionTitle>
             <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
               <Trend title="Your share of the talking" points={model.talkRatio} format={(v) => pct(v)} reference={COACHING_THRESHOLDS.talkRatioMax} referenceLabel={`${pct(COACHING_THRESHOLDS.talkRatioMax)} flag line`} max={1} />
               <Trend title="Questions you asked" points={model.questions} format={(v) => String(v)} />
