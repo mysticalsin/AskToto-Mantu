@@ -1,5 +1,7 @@
+import { execFileSync } from 'node:child_process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -15,7 +17,6 @@ import { basename, dirname, join } from 'node:path'
 import type { BrainRead } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
-import { refuseReading, refuseRemovalIn } from '../test-helpers/refuse-access'
 import { brainDir } from './brain-root'
 import { forgetPersonWithReceipt } from '../ipc/brain-governance-live'
 import { exciseDeletedMeeting } from './ingest'
@@ -28,6 +29,24 @@ import { pendingRetractions, retractMeeting } from './retract-meeting'
 import { purgeBrain, slugify, writeMeetingExtraction } from './store'
 
 vi.mock('electron')
+
+// A file or folder the app is refused: POSIX takes permission bits; Windows ignores them when it deletes or reads,
+// so there everyone is denied the right itself. Each returns the way to give it back.
+function refuse(path: string, posixMode: number, windowsRights: string): () => void {
+  if (process.platform === 'win32') {
+    const exe = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'icacls.exe')
+    const icacls = (...args: string[]): void => {
+      execFileSync(exe, args, { stdio: 'pipe', windowsHide: true, timeout: 8000 })
+    }
+    icacls(path, '/deny', `*S-1-1-0:${windowsRights}`)
+    return () => icacls(path, '/remove:d', '*S-1-1-0')
+  }
+  const before = statSync(path).mode
+  chmodSync(path, posixMode)
+  return () => chmodSync(path, before)
+}
+const refuseRemovalIn = (dir: string): (() => void) => refuse(dir, 0o500, '(OI)(CI)(D,DC)')
+const refuseReading = (file: string): (() => void) => refuse(file, 0o000, '(RD)')
 
 const MEETING = '2026-06-01_100000-zephyr-call.md'
 const DAY1 = new Date('2026-11-30T09:00:00').getTime()

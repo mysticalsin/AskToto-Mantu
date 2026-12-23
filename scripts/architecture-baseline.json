@@ -56,7 +56,7 @@
     "src/renderer/src/components/BrainView.tsx": 1049,
     "src/renderer/src/components/OnboardingExperience.tsx": 1485,
     "src/renderer/src/components/RecallView.tsx": 985,
-    "src/renderer/src/components/Review.tsx": 1823,
+    "src/renderer/src/components/Review.tsx": 1822,
     "src/renderer/src/features/bar/BarContainer.tsx": 895,
     "src/renderer/src/features/settings/ApiKeyOne.tsx": 846,
     "src/renderer/src/features/settings/DustSetup.tsx": 885,
