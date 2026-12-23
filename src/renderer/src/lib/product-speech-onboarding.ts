@@ -122,7 +122,8 @@ export function leanSpeechRow(
   const reason = engineModelReason(settings, backup)
   if (reason) return { label, state: 'action', detail: reason }
   const plan = onDeviceStartPlan({ packageProfile: { profile: 'lean' }, backup })
-  if (plan.action === 'start') return { label, state: 'ready', detail: 'Ready. Listening works on this computer, offline too.' }
+  if (plan.action === 'start')
+    return { label, state: 'ready', detail: 'Ready. Listening works on this computer, offline too.' }
   // The person can ask for another attempt whenever the download is waiting for its turn or has stopped.
   const retry =
     !backup.engineModel && (backup.state === 'waiting' || backup.state === 'retrying' || backup.state === 'failed')
@@ -132,7 +133,12 @@ export function leanSpeechRow(
     label,
     state: 'checking',
     ...(retry ? { retry } : {}),
-    detail: pending ? downloadingSentence(backup.bytesDone, backup.bytesTotal).replace(' Listen starts as soon as it is ready.', ' You can keep setting up.') : plan.message,
+    detail: pending
+      ? downloadingSentence(backup.bytesDone, backup.bytesTotal).replace(
+          ' Listen starts as soon as it is ready.',
+          ' You can keep setting up.'
+        )
+      : plan.message,
     ...(pending && backup.bytesTotal > 0 ? { progress: backup.bytesDone / backup.bytesTotal } : {})
   }
 }

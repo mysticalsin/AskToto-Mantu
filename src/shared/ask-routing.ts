@@ -144,10 +144,9 @@ export function nextAskRoute(input: {
   const funded = filterFundedProviders(input.fundedProviders ?? [])
   const allowedFunded = input.allowed ? funded.filter((p) => input.allowed!.includes(p)) : funded
   // Everyday Operator Ask prefers portal-cf. portal-direct DeepSeek is cost-compare only.
-  const everyday =
-    allowedFunded.includes('cloudflare')
-      ? ['cloudflare', ...allowedFunded.filter((p) => p !== 'cloudflare' && p !== 'deepseek')]
-      : allowedFunded
+  const everyday = allowedFunded.includes('cloudflare')
+    ? ['cloudflare', ...allowedFunded.filter((p) => p !== 'cloudflare' && p !== 'deepseek')]
+    : allowedFunded
   if (everyday[0]) return { provider: everyday[0], tier: 'operator' }
   return { provider: '', tier: 'fail' }
 }
