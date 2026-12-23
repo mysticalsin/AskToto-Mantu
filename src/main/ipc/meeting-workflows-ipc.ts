@@ -52,7 +52,7 @@ export interface MeetingWorkflowsIpcDependencies {
     patch: Partial<MeetingDetectionConfig>
   ): Promise<MeetingDetectionConfig> | MeetingDetectionConfig
   detector: Pick<MeetingDetector, 'dismiss'>
-  templates: Pick<RecapTemplateStore, 'list' | 'save' | 'remove' | 'match'>
+  templates: Pick<RecapTemplateStore, 'list' | 'save' | 'remove' | 'match' | 'chosen' | 'choose'>
   autoFiler: Pick<AutoFilingRuleStore, 'list' | 'save' | 'remove' | 'resolve'>
   continueMeeting(input: {
     filePath: string
