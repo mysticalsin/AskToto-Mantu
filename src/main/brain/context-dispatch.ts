@@ -64,19 +64,20 @@ export function holdForCancel(
   }
 }
 
-/** A CLI answer starts within about a second or it feels broken, and the CLI itself is the slow part, so a
- *  typed or bar answer routed to one waits at most this long for the brain proofs, memory recall and research
- *  before it goes out without them. Every other provider kind and ask mode keeps waiting for the full result. */
+/** A CLI answer starts within about a second or it feels broken, and the CLI itself is the slow part, so a typed
+ *  or bar answer routed to one waits at most this long for the brain proofs, memory recall and research before it
+ *  goes out without them. */
 const CLI_CONTEXT_WAIT_MS = 1_500
+/** Every other provider kind waits longer: the first read after a launch or a changed meeting opens every saved
+ *  meeting (2 s for 2000 on a fast Mac, far more on a slow PC), and an answer without the notes is a worse one. */
+const ANSWER_CONTEXT_WAIT_MS = 10_000
 
-/** How long a dispatch may wait on the context lookups: undefined means no cap. The brain read applies it even when
- *  the on-device model outranks the CLI: harmless, as the cap only bounds a stall, and a read that loses it keeps
+/** How long a dispatch may wait on the context lookups: undefined means no cap. A read that loses the race keeps
  *  running in the background (its late result is dropped). */
 export function contextWaitCapMs(providerKind: string, mode: string): number | undefined {
-  // A live suggestion has its own hard cap on every provider (ASK-FR-26); the CLI rule covers typed answers.
-  return (
-    askBrainPolicy(mode).waitCapMs ?? (providerKind === 'cli' && mode === 'answer' ? CLI_CONTEXT_WAIT_MS : undefined)
-  )
+  // A live suggestion has its own hard cap on every provider (ASK-FR-26).
+  const typed = providerKind === 'cli' ? CLI_CONTEXT_WAIT_MS : ANSWER_CONTEXT_WAIT_MS
+  return askBrainPolicy(mode).waitCapMs ?? (mode === 'answer' ? typed : undefined)
 }
 
 /**
@@ -197,6 +198,7 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
   let envelope: BrainContextEnvelope | undefined
   let refused = false
   let readStartedAt: number | undefined
+  let cutOff = false
   const budgetChars = askBrainPolicy(deps.req.mode ?? 'answer').budgetChars
   deps.req.researchContext = undefined // main-only: never trust a renderer-supplied value
   /** Aborted by the cancel hold, so an in-flight research fan-out stops with the ask. */
@@ -422,6 +424,7 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
     lookup.abandoned = true
     waiting.delete(lookup)
     if (lookup.filesCurrent === undefined) {
+      cutOff ||= envelope?.status === 'ready'
       deps.req.brainContext = undefined
       deps.req.researchContext = undefined
       setApplied(undefined, [])
@@ -436,6 +439,8 @@ export function createBrainContextDispatch(deps: BrainContextDispatchDeps) {
   }
 
   return {
+    /** True once found meeting notes were left out because proving them took too long. */
+    cut: (): boolean => cutOff,
     set: (next: BrainContextEnvelope): void => {
       envelope = next
     },

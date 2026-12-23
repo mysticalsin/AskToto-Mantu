@@ -7,6 +7,8 @@ vi.mock('electron')
 const provisioning = vi.hoisted(() => vi.fn())
 vi.mock('../../speaker-model-ensure', () => ({ ensureSpeakerEmbeddingModel: provisioning.mockResolvedValue(true) }))
 vi.mock('../../speaker-segmentation-ensure', () => ({ ensureSegmentationModel: async () => null }))
+vi.mock('../../lifecycle/speech-retry-wiring', () => ({ startSpeechDownloadRetry: () => undefined }))
+vi.mock('../../lifecycle/speech-speed-wiring', () => ({ runSpeechSpeedCheck: async () => undefined }))
 vi.mock('../../logger', () => ({ auditLog: vi.fn(), mainLog: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
 
 import { runConsolidationIfDue } from '../../brain/consolidate'
@@ -160,7 +162,8 @@ describe('unattended work waits for the end of a meeting', () => {
     )
     triggerDefaultPostInstallModels(
       () => ({}) as Settings,
-      () => [] as never
+      () => [] as never,
+      () => listening
     )
     await poll()
     expect(consolidated).toBe(false)

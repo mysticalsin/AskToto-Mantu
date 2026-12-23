@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { PaceNotice } from './PaceNotice'
 import { OtherModeNote } from './OtherModeNote'
 import { Eye, EyeOff, AudioLines, AlertTriangle } from 'lucide-react'
 import type { TranscriptLine } from '@shared/ipc'
@@ -337,6 +338,7 @@ export const Copilot = memo(function Copilot({
           )}
         </div>
       )}
+      {listening && <PaceNotice />}
       {loading && <AgentStatus kind="loading-model" size="inline" caption percent={loadingPct} />}
       {/* Transcript — hidden during the call; shown only when the user opens it (bar → Transcript). */}
       {showTx && (

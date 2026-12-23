@@ -46,7 +46,7 @@ describe('OCR helper idle release follows the device tier', () => {
     if (realPlatform) Object.defineProperty(process, 'platform', realPlatform)
   })
 
-  it('004-US2-AS4: a low-end Windows machine releases the helper 20 s after the last reply', async () => {
+  it('004-US2-AS4: a low-end Windows machine releases the helper 120 s after the last reply', async () => {
     setPlatform('win32')
     hw.cores = 4
     hw.ramBytes = 8 * 1024 ** 3
@@ -54,7 +54,7 @@ describe('OCR helper idle release follows the device tier', () => {
     const { fork, state } = answeringFork()
     const parent = createOcrFrameParent({ fork })
     await parent.readText('QUJD')
-    await vi.advanceTimersByTimeAsync(19_000)
+    await vi.advanceTimersByTimeAsync(119_000)
     expect(state.killed).toBe(0)
     await vi.advanceTimersByTimeAsync(2_000)
     expect(state.killed).toBe(1)
@@ -76,7 +76,7 @@ describe('OCR helper idle release follows the device tier', () => {
     parent.stop()
   })
 
-  it('004-US2-AS4: an ultra-low-end machine releases the helper after 20 s on any platform', async () => {
+  it('004-US2-AS4: an ultra-low-end machine releases the helper after 120 s on any platform', async () => {
     for (const platform of ['win32', 'darwin'] as const) {
       setPlatform(platform)
       hw.cores = 2
@@ -85,7 +85,9 @@ describe('OCR helper idle release follows the device tier', () => {
       const { fork, state } = answeringFork()
       const parent = createOcrFrameParent({ fork })
       await parent.readText('QUJD')
-      await vi.advanceTimersByTimeAsync(21_000)
+      await vi.advanceTimersByTimeAsync(119_000)
+      expect(state.killed).toBe(0)
+      await vi.advanceTimersByTimeAsync(2_000)
       expect(state.killed).toBe(1)
       parent.stop()
       vi.useRealTimers()

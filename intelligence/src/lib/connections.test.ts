@@ -20,8 +20,7 @@ describe('buildMeetingConnections', () => {
     expect(buildMeetingConnections(base())).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          kind: 'topic',
-          via: 'renewal',
+          shared: [expect.objectContaining({ kind: 'topic', via: 'renewal' })],
           a: expect.objectContaining({ title: 'Kickoff' }),
           b: expect.objectContaining({ title: 'Follow-up' })
         })
@@ -42,7 +41,7 @@ describe('buildMeetingConnections', () => {
       }
     ]
     const rows = buildMeetingConnections(data)
-    const person = rows.find((r) => r.kind === 'person' && r.via === 'Sophie Martin')
+    const person = rows.find((r) => r.shared.some((x) => x.kind === 'person' && x.via === 'Sophie Martin'))
     expect(person).toBeTruthy()
     expect(person!.a.title).toBe('Kickoff')
     expect(person!.b.title).toBe('Follow-up')
@@ -61,14 +60,14 @@ describe('buildMeetingConnections', () => {
         ]
       }
     ]
-    const row = buildMeetingConnections(data).find((r) => r.kind === 'account' && r.via === 'Acme')
+    const row = buildMeetingConnections(data).find((r) => r.shared.some((x) => x.kind === 'account' && x.via === 'Acme'))
     expect(row).toMatchObject({
       a: { title: 'Kickoff' },
       b: { title: 'Follow-up' }
     })
   })
 
-  it('dedupes the same pair+kind+via', () => {
+  it('lists a shared entity once per pair', () => {
     const data = base()
     data.people = [
       {
@@ -81,7 +80,7 @@ describe('buildMeetingConnections', () => {
         ]
       }
     ]
-    const people = buildMeetingConnections(data).filter((r) => r.kind === 'person')
+    const people = buildMeetingConnections(data).flatMap((r) => r.shared).filter((x) => x.kind === 'person')
     expect(people).toHaveLength(1)
   })
 
@@ -94,7 +93,7 @@ describe('buildMeetingConnections', () => {
         meetings: [{ file: 'meetings/a.md', date: '2026-09-01', title: 'Kickoff' }]
       }
     ]
-    expect(buildMeetingConnections(data).filter((r) => r.kind === 'person')).toEqual([])
+    expect(buildMeetingConnections(data).flatMap((r) => r.shared).filter((x) => x.kind === 'person')).toEqual([])
   })
 
   it('honours the limit', () => {

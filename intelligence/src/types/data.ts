@@ -89,7 +89,6 @@ export interface CoachingInsight {
   deals: string[]
   what_happened: string
   why_it_matters: string
-  coaching_move: string
   category: Category
   confidence: number
   grounding: Grounding
@@ -148,6 +147,8 @@ export interface Deal {
   // every chart/summary. Views render null as an explicit "ungraded" state.
   win_likelihood_band: WinLikelihoodBand | null
   /** A band nobody reviewed yet: a suggestion, never a fact. */
+  /** What the suggestion rests on, shown beside Accept. */
+  win_likelihood_band_pending_evidence?: string
   win_likelihood_band_pending?: WinLikelihoodBand | null
   // MI-4 render-gate invariant (src/shared/brain.ts's RENDERABLE_PROVENANCE_STATES): a bare LLM
   // extraction must NEVER render as a real figure, no matter how confident. `amount`/`close_date` are

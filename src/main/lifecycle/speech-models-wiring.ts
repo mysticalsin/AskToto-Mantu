@@ -1,0 +1,227 @@
+/** Electron side of the speech model cards, and the one step down for an engine Métis chose itself. */
+import { access, readFile, rm, writeFile } from 'node:fs/promises'
+import { cpus, totalmem } from 'node:os'
+import { join } from 'node:path'
+import { app, net, type IpcMain, type IpcMainInvokeEvent } from 'electron'
+import { COHERE_DEVICE_TIERS, type CohereDeviceTierId } from '@shared/cohere-device-tier'
+import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
+import { steppedDownEngine, type SpeechPcFacts, type SpeechSpeed } from '@shared/speech-model-choice'
+import type { SpeechModelRow } from '@shared/speech-model-table'
+import { WHISPER_DEVICE_TIERS, type WhisperDeviceTierId } from '@shared/whisper-device-tier'
+import { userDataSpeechPackRoot } from '../asr-lean-pack'
+import { getCohereDeviceState, removeCohereModel } from '../cohere-device-provisioner'
+import { PARAKEET_TDT_V3_INT8, PARAKEET_ULTRA_INT8, resolveInstalledSpeechPack } from '../features/components'
+import type { AutoBackup } from '../features/components/speech-pack/auto-backup'
+import { availableMemoryGB } from '../llm/available-memory'
+import { mainLog } from '../logger'
+import { hostAllowed } from '../net/egress-policy'
+import { registerSpeechModelsIpc } from '../ipc/speech-models-ipc'
+import { parakeetModelReady, parakeetRelease } from '../parakeet'
+import { speechBackupStatus } from '../speech-backup-status'
+import { meetingPace } from '../speech-behind'
+import { createSpeechModelLibrary, type SpeechModelLibrary } from '../speech-model-library'
+import {
+  getAdminLocalSpeechPackPolicy,
+  getEgressAllowlist,
+  getLockedKeys,
+  getSettings,
+  setSettings,
+  validatedManaged
+} from '../store'
+import {
+  getWhisperDeviceTierState,
+  readFreeDiskBytes,
+  removeWhisperDeviceModels,
+  whisperSherpaRoot
+} from '../whisper-device-provisioner'
+import { writeChosenTier } from '../speech-chosen-tier'
+
+const userFile = (name: string): string => join(app.getPath('userData'), name)
+const PARAKEET_WANTED = 'speech-parakeet-wanted'
+const AUTOMATIC_ENGINE = 'speech-engine-automatic'
+
+const exists = (name: string): Promise<boolean> =>
+  access(userFile(name)).then(
+    () => true,
+    () => false
+  )
+
+let wanted = false
+/** A person asked for Parakeet: the lean backup is then not "a second model nothing needs". */
+export const parakeetWanted = (): boolean => wanted
+
+let backup: AutoBackup | null = null
+
+export function speechPc(): SpeechPcFacts {
+  return {
+    totalMemoryBytes: totalmem(),
+    availableMemoryBytes: availableMemoryGB() * 1024 ** 3,
+    cpuCores: cpus().length,
+    freeDiskBytes: readFreeDiskBytes(app.getPath('userData'))
+  }
+}
+
+export async function readSpeechSpeed(): Promise<SpeechSpeed | null> {
+  try {
+    const record = JSON.parse(await readFile(userFile('speech-speed.json'), 'utf8')) as SpeechSpeed
+    return Number.isFinite(record?.realTimeFactor) && record.realTimeFactor > 0 ? record : null
+  } catch {
+    return null
+  }
+}
+
+const companyEngine = (): string | null =>
+  getLockedKeys().includes('asrEngine') || 'asrEngine' in validatedManaged() ? getSettings().asrEngine : null
+
+function blockedReason(): string | null {
+  const cloudOnly = isCloudOnlyProfile(resolveEnterpriseLiveProfile(getSettings().enterpriseLive ?? {}))
+  if (cloudOnly || getAdminLocalSpeechPackPolicy() === 'blocked')
+    return 'Your organization turned off on-device speech.'
+  return hostAllowed('huggingface.co', getEgressAllowlist()) ? null : 'Your organization blocked the model download.'
+}
+
+function tierOf(row: SpeechModelRow) {
+  if (row.engine === 'parakeet') return null
+  const whisper = row.engine === 'whisper'
+  const spec = whisper
+    ? WHISPER_DEVICE_TIERS[row.id as WhisperDeviceTierId]
+    : COHERE_DEVICE_TIERS[row.id as CohereDeviceTierId]
+  return {
+    root: whisper ? whisperSherpaRoot() : userFile('cohere-sherpa'),
+    baseUrl: `https://huggingface.co/${spec.repo}/resolve/${spec.revision}`,
+    files: spec.files
+  }
+}
+
+async function automaticDownload(row: SpeechModelRow): Promise<{ progress?: number; error?: string } | undefined> {
+  const state =
+    row.engine === 'whisper'
+      ? await getWhisperDeviceTierState().catch(() => null)
+      : await getCohereDeviceState().catch(() => null)
+  if (state?.label !== row.label) return undefined
+  if (state.status === 'downloading') return { progress: state.progress }
+  return state.status === 'error' ? { error: state.error ?? 'Try again' } : undefined
+}
+
+async function parakeetState() {
+  const installed = await resolveInstalledSpeechPack(
+    userDataSpeechPackRoot(),
+    PARAKEET_TDT_V3_INT8,
+    PARAKEET_ULTRA_INT8
+  )
+  const lean = backup !== null
+  const status = lean ? speechBackupStatus() : null
+  const moving = status && ['downloading', 'verifying'].includes(status.state)
+  return {
+    ready: await parakeetModelReady().catch(() => false),
+    included: !lean,
+    update: lean && installed.component === PARAKEET_ULTRA_INT8,
+    ...(moving && status.bytesTotal > 0 ? { progress: status.bytesDone / status.bytesTotal } : {}),
+    ...(status?.state === 'failed' ? { error: 'Try again' } : {})
+  }
+}
+
+let library: SpeechModelLibrary | null = null
+function speechModels(): SpeechModelLibrary {
+  return (library ??= createSpeechModelLibrary({
+    settings: getSettings,
+    setEngine: (engine) => void setSettings({ asrEngine: engine }),
+    lockedEngine: companyEngine,
+    blocked: blockedReason,
+    pc: speechPc,
+    osLocale: () => app.getLocale?.() ?? null,
+    speed: readSpeechSpeed,
+    tier: tierOf,
+    automatic: automaticDownload,
+    fetchImpl: (url, init) => net.fetch(url as string, init),
+    releaseHost: parakeetRelease,
+    stopAutomatic: async (engine) => (engine === 'cohere' ? removeCohereModel() : removeWhisperDeviceModels()),
+    parakeet: {
+      state: parakeetState,
+      download: () => {
+        wanted = true
+        void writeFile(userFile(PARAKEET_WANTED), '1\n', 'utf8').catch(() => undefined)
+        void backup?.action('backup-enable').then(() => backup?.update())
+      },
+      cancel: () => {
+        wanted = false
+        void rm(userFile(PARAKEET_WANTED), { force: true })
+        void backup?.action('backup-disable')
+      }
+    }
+  }))
+}
+
+export const speechModelDownloading = (): boolean => library?.busy() === true
+
+/** The network returned: the Parakeet backup does not sit out the rest of its pause. */
+export function retryParakeetBackup(): void {
+  void backup?.action('backup-retry')
+}
+
+export function registerSpeechModels(deps: {
+  ipcMain: Pick<IpcMain, 'handle'>
+  assertMainWindow: (event: IpcMainInvokeEvent) => void
+  requireAuth: () => boolean
+  backup: AutoBackup | null
+}): void {
+  backup = deps.backup
+  void exists(PARAKEET_WANTED).then((found) => (wanted ||= found))
+  registerSpeechModelsIpc({
+    ...deps,
+    pace: meetingPace.read,
+    run: async ({ action, id }) => {
+      if (action && action !== 'pace' && id) {
+        // A person's own "Use" ends the automatic choice.
+        if (action === 'use') await rm(userFile(AUTOMATIC_ENGINE), { force: true })
+        await speechModels().act(action, id)
+      }
+      return speechModels().list()
+    }
+  })
+}
+
+/** Remembers, before setup is finished, that the engine in use is one Métis picked. */
+export async function noteAutomaticEngine(): Promise<void> {
+  const settings = getSettings()
+  if (settings.onboardingDone || companyEngine() || (await exists(AUTOMATIC_ENGINE))) return
+  await writeFile(userFile(AUTOMATIC_ENGINE), settings.asrEngine, 'utf8')
+}
+
+/** Cohere cannot run here right now (free memory or disk): Whisper Base, so this PC still has a working model. */
+export async function installBaseIfCohereCannot(): Promise<void> {
+  if (getSettings().asrEngine !== 'cohere') return
+  const cohere = await getCohereDeviceState()
+  if (cohere.ready || cohere.eligible || cohere.userRemoved) return
+  const whisper = await getWhisperDeviceTierState()
+  if (whisper.ready || whisper.userRemoved) return
+  await speechModels().act('download', 'whisper-base')
+  await speechModels().finished('whisper-base')
+}
+
+/** The speed check found this PC too slow: move an automatic engine one step down, once its model is here. */
+export async function stepDownIfSlow(speed: SpeechSpeed, captureActive: () => boolean): Promise<void> {
+  const marker = userFile(AUTOMATIC_ENGINE)
+  const automatic = await readFile(marker, 'utf8').catch(() => null)
+  if (automatic === null || companyEngine()) return
+  const settings = getSettings()
+  // Someone chose another engine since: that choice stays, and nothing here is automatic any more.
+  if (automatic.trim() !== settings.asrEngine) return rm(marker, { force: true })
+  if (!speed.modelId.startsWith(settings.asrEngine)) return
+  const down = steppedDownEngine(settings.asrEngine, speed.realTimeFactor, {
+    pc: speechPc(),
+    language: settings.asrLanguage,
+    osLocale: app.getLocale?.() ?? null
+  })
+  if (!down || blockedReason()) return
+  const id = down === 'cohere' ? 'cohere-transcribe-2-nano' : 'whisper-base'
+  await speechModels().act('download', id)
+  await speechModels().finished(id)
+  // The download can outlast the wait for a meeting: never switch under one. The next start switches.
+  if (!(await speechModels().present(id)) || captureActive()) return
+  // Written before the switch, so the runtime loads Base and not a larger size already on disk.
+  if (down === 'whisper') await writeChosenTier(whisperSherpaRoot(), id)
+  await writeFile(marker, down, 'utf8')
+  setSettings({ asrEngine: down })
+  mainLog.info(`[speech-speed] ${speed.modelId} is too slow here, now using ${id}`)
+}

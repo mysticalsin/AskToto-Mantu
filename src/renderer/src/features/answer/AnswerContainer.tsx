@@ -161,7 +161,8 @@ export function useAnswerContainer(deps: AnswerContainerProps) {
         provider={visibleAskAnswer?.provider}
         instant={visibleAskAnswer?.instant}
         cached={visibleAskAnswer?.cached}
-        savedTokens={visibleAskAnswer?.savedTokens}
+        cachedAt={visibleAskAnswer?.cachedAt}
+        brainSkipped={visibleAskAnswer?.brainSkipped}
         awaitingFirst={visibleAskAnswer?.awaitingFirst}
         deeper={visibleAskAnswer?.deeper}
         completion={capturing ? undefined : answerEnding(visibleAskAnswer)}

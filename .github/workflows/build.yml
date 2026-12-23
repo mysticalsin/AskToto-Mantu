@@ -23,6 +23,11 @@ on:
 permissions:
   contents: read
 
+# On Linux the onnxruntime-node install script fetches NVIDIA libraries from nuget.org. No product or test uses
+# them, and one failed connection there fails the whole job at `npm ci`.
+env:
+  ONNXRUNTIME_NODE_INSTALL: skip
+
 # Superseded runs of a ticket branch or PR are cancelled by the next push; every other run (main,
 # m2/integration, tags, dispatch, schedule) has a run-unique group and is never cancelled, so each head keeps
 # its own complete run.

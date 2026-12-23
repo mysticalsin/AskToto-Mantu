@@ -113,7 +113,7 @@ async function folderStamp(folder: string, out: string[], stamps?: Map<string, s
 }
 
 /** One digest over everything the confidential set is derived from. */
-async function fingerprintOf(s: Settings, own: Map<string, string>): Promise<string> {
+export async function meetingsCorpusStamp(s: Settings, own: Map<string, string> = new Map()): Promise<string> {
   const parts: string[] = []
   await folderStamp(resolveMeetingsFolder(s), parts, own)
   for (const team of s.teamTranscriptFolders ?? []) if (team) await folderStamp(team, parts)
@@ -155,7 +155,7 @@ export async function readConfidentialMeetingsMemo(
   enterScope(resolveMeetingsFolder(s))
   const started = epoch
   const stamps = new Map<string, string>()
-  const fingerprint = await fingerprintOf(s, stamps)
+  const fingerprint = await meetingsCorpusStamp(s, stamps)
   if (current && current.fingerprint === fingerprint && Date.now() - current.at < MEMO_TTL_MS) {
     return new Set(current.value)
   }

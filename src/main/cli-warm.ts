@@ -4,6 +4,9 @@
  * Rules (each pinned in cli-warm.test.ts):
  *  - One child, for one model, and an ask never replaces it with a step-up model. An ask for another model, an Opus model, or one that arrives while the child is
  *    busy runs the ordinary one-shot spawn (cli.ts), unchanged.
+ *  - No ask ends another: a child with an ask on it is never replaced or retired for a model. A stop (sign-out,
+ *    owner change, quit) settles every ask held here with its reason.
+ *  - A weak PC runs at most one cold child beside the warm one; further asks wait (cli-warm-cold.ts).
  *  - No conversation carries over: the child resets with `/clear` after every ask and must prove the reset
  *    before it takes another (see infra/process/warm-claude.ts).
  *  - Any trouble before the first answer text (child gone, not ready in time, reset not proved) falls back to the
@@ -26,6 +29,7 @@ import {
   type RunCliStreamOpts
 } from './cli'
 import { isProtocolLine } from './cli-lean'
+import { ColdAsks, type QueuedAsk } from './cli-warm-cold'
 import { classifyExhaustion } from './llm/exhaustion'
 import { killWarmProcessTree, WarmSession, type WarmLease, type WarmTarget } from './infra/process/warm-claude'
 import { scheduleTimeout, type DelayScheduler } from './infra/scheduler/timers'
@@ -38,6 +42,8 @@ export const WARM_READY_WAIT_MS = 600
 export const WARM_MAX_ASKS = 40
 const CRASH_LIMIT = 3
 const CRASH_PAUSE_MS = 10 * 60_000
+const GATE_CLOSED = 'Claude Code is not available right now (disconnected, signed out or paused)'
+const OWNER_CHANGED = 'the signed-in account changed'
 
 export interface WarmGate {
   /** The CLI is connected, the user is signed in (or pass-through), and the provider is not parked. */
@@ -57,6 +63,8 @@ export interface WarmCliDeps {
   platform?: NodeJS.Platform
   /** Default true. The benchmark driver sets false: its account is capped, and every reply would end the child. */
   stopOnLimit?: boolean
+  /** Caps the CLI children on a low-end machine. Default false. */
+  weakPc?: boolean
 }
 
 /** The child to keep warm: the ordinary claude-cli args plus streaming-JSON input, with the same scrubbed env. */
@@ -89,12 +97,23 @@ export class WarmCli {
   private crashes = 0
   private pausedUntil = 0
   private cancelIdle: (() => void) | null = null
+  private launching = false
+  /** How to end each ask that is waiting for, or running on, the warm child. */
+  private readonly live = new Set<(message: string) => void>()
+  private readonly cold: ColdAsks
   private readonly timer: DelayScheduler
   private readonly now: () => number
 
   constructor(private readonly deps: WarmCliDeps) {
     this.timer = deps.timer ?? scheduleTimeout
     this.now = deps.now ?? Date.now
+    this.cold = new ColdAsks(
+      deps.oneShot ?? runCliStream,
+      // The warm child, or one on its way, takes one of the two places.
+      () => (!deps.weakPc ? Infinity : this.session || this.launching ? 1 : 2),
+      (opts) => this.tryIdle(opts),
+      this.timer
+    )
   }
 
   /** Start (or keep) the child for `model`; ends it when warming is not allowed now. Fire and forget. */
@@ -102,9 +121,20 @@ export class WarmCli {
     this.ensure(model || PROVIDERS['claude-cli'].fastModel)
   }
 
-  /** End the child and stop any start in flight. */
-  stop(): void {
+  /** Sign-out, quit and the like: settle every ask held here, then end the child. */
+  stop(why = 'Claude Code was stopped'): void {
+    const message = `${PROVIDERS['claude-cli'].label}: this answer was stopped because ${why}.`
+    const asks = [...this.live]
+    this.live.clear()
+    this.dropChild()
+    this.cold.stop(message)
+    for (const end of asks) end(message)
+  }
+
+  /** End the child and any start in flight. Asks waiting for it fall back to a cold process. */
+  private dropChild(): void {
     this.token++
+    this.launching = false
     this.cancelIdle?.()
     this.cancelIdle = null
     const s = this.session
@@ -121,21 +151,26 @@ export class WarmCli {
    * Run an ask on the warm child, or return null so the caller spawns the one-shot. When it returns a handle the
    * ask is theirs to settle exactly once through `opts.handlers`.
    */
-  tryAsk(opts: RunCliStreamOpts): { abort: () => void } | null {
+  tryAsk(opts: QueuedAsk): { abort: () => void } | null {
     if (opts.providerId !== 'claude-cli') return null
     const model = opts.model || PROVIDERS['claude-cli'].fastModel
-    if (!this.allowed(model)) {
-      this.stop()
-      return null
+    if (!this.eligible()) {
+      this.closeGate()
+      return this.aside(opts)
+    }
+    this.endOtherOwner()
+    if (!this.warmable(model)) {
+      this.retire()
+      return this.aside(opts)
     }
     const s = this.session
     // A step-up question runs one-shot beside the warm base child, which stays for the next ordinary one.
-    if (model !== PROVIDERS['claude-cli'].fastModel && s?.model !== model) return null
-    if (!s || s.model !== model || this.sessionGen !== this.safeGeneration() || s.phase() === 'dead') {
+    if (model !== PROVIDERS['claude-cli'].fastModel && s?.model !== model) return this.aside(opts)
+    if (!s || s.model !== model || s.phase() === 'dead') {
       this.ensure(model)
-      return null
+      return this.aside(opts)
     }
-    if (s.phase() === 'busy') return null
+    if (s.phase() === 'busy') return this.aside(opts)
     return this.runAsk(s, model, opts)
   }
 
@@ -149,10 +184,11 @@ export class WarmCli {
     }
   }
 
-  private allowed(model: string): boolean {
-    if (process.env.METIS_WARM_CLI === '0') return false
-    if (/opus/i.test(model)) return false
-    if (this.now() < this.pausedUntil) return false
+  private warmable(model: string): boolean {
+    return process.env.METIS_WARM_CLI !== '0' && !/opus/i.test(model) && this.now() >= this.pausedUntil
+  }
+
+  private eligible(): boolean {
     try {
       return this.deps.gate.eligible()
     } catch {
@@ -160,19 +196,55 @@ export class WarmCli {
     }
   }
 
-  private ensure(model: string): void {
-    if (!this.allowed(model)) return this.stop()
-    const gen = this.safeGeneration()
+  /** Once, for the child that was warm. With none, the asks held here were started under the closed gate. */
+  private closeGate(): void {
+    if (this.session || this.launching) this.stop(GATE_CLOSED)
+  }
+
+  /** A child started for someone else must not serve, or keep answering, under the new owner. */
+  private endOtherOwner(): void {
+    if (this.session && this.sessionGen !== this.safeGeneration()) this.stop(OWNER_CHANGED)
+  }
+
+  private occupied(): boolean {
+    return this.live.size > 0 && this.session !== null && this.session.phase() !== 'dead'
+  }
+
+  /** End an unused child; one with an ask on it stays. */
+  private retire(): void {
+    if (!this.occupied()) this.dropChild()
+  }
+
+  /** The caller's own one-shot (null), except on a weak PC, where it has to wait for a free place. */
+  private aside(opts: QueuedAsk): { abort: () => void } | null {
+    return this.deps.weakPc && process.env.METIS_WARM_CLI !== '0' ? this.cold.run(opts) : null
+  }
+
+  /** The warm child, only if it is free for this ask right now. */
+  private tryIdle(opts: RunCliStreamOpts): { abort: () => void } | null {
     const s = this.session
-    if (s && s.model === model && this.sessionGen === gen && s.phase() !== 'dead') return this.armIdle()
-    this.stop()
-    void this.begin(model, gen)
+    const model = opts.model || PROVIDERS['claude-cli'].fastModel
+    const free = s && s.model === model && this.live.size === 0 && /^(ready|resetting)$/.test(s.phase())
+    return free ? this.runAsk(s, model, opts) : null
+  }
+
+  private ensure(model: string): void {
+    if (!this.eligible()) return this.closeGate()
+    this.endOtherOwner()
+    if (!this.warmable(model)) return this.retire()
+    const s = this.session
+    if (s && s.model === model && s.phase() !== 'dead') return this.armIdle()
+    if (this.occupied() || (this.deps.weakPc && this.cold.count > 1)) return
+    this.dropChild()
+    void this.begin(model, this.safeGeneration())
   }
 
   private async begin(model: string, gen: string): Promise<void> {
     const token = ++this.token
+    this.launching = true
     const target = await (this.deps.launch ?? defaultLaunch)(model).catch(() => null)
     if (token !== this.token) return
+    this.launching = false
     if (!target) return this.noteCrash(false)
     const create = this.deps.createSession ?? ((o) => new WarmSession({ ...o, killTree: killWarmProcessTree }))
     const s = create({ model, target })
@@ -203,14 +275,13 @@ export class WarmCli {
     this.cancelIdle?.()
     this.cancelIdle = this.timer(() => {
       if (this.session?.phase() === 'busy') return this.armIdle()
-      this.stop()
+      this.dropChild()
     }, WARM_IDLE_MS)
   }
 
   private runAsk(s: WarmSession, model: string, opts: RunCliStreamOpts): { abort: () => void } {
     const cfg = CLI_CONFIGS['claude-cli']
     const label = PROVIDERS['claude-cli'].label
-    const oneShot = this.deps.oneShot ?? runCliStream
     let running = true
     let aborted = false
     let emitted = false
@@ -219,27 +290,36 @@ export class WarmCli {
     let wd: { ping: () => void; clear: () => void } | null = null
     const idleMs = opts.idleMs ?? STREAM_IDLE_MS
 
+    const end = (message: string): void => {
+      lease = null
+      settle(() => opts.handlers.onError(message))
+    }
+    const leave = (): void => {
+      running = false
+      wd?.clear()
+      this.live.delete(end)
+    }
     const settle = (emit: () => void): void => {
       if (!running) return
-      running = false
-      wd?.clear()
+      leave()
       emit()
     }
+    this.live.add(end)
     const handOver = (): void => {
       if (aborted || !running) return
-      running = false
-      wd?.clear()
+      leave()
       lease = null
-      handedOver = oneShot(opts)
+      handedOver = this.cold.run(opts)
     }
     const release = (): void => {
       lease?.finish()
       lease = null
       this.asks++
       if (this.asks >= WARM_MAX_ASKS) {
-        this.stop()
+        this.dropChild()
         this.ensure(model)
       } else this.armIdle()
+      this.cold.drain()
     }
 
     const onLine = (line: string): void => {
@@ -259,7 +339,7 @@ export class WarmCli {
         settle(() => opts.handlers.onError(`${label}: ${cliError}`))
         release()
         // A usage limit parks the provider upstream: nothing is left to keep warm.
-        if (this.deps.stopOnLimit !== false && classifyExhaustion(cliError)) this.stop()
+        if (this.deps.stopOnLimit !== false && classifyExhaustion(cliError)) this.dropChild()
       } else if (cfg?.isResultLine?.(line)) {
         settle(() => opts.handlers.onDone({ cacheStatus: 'n/a' }))
         this.crashes = 0
@@ -286,24 +366,26 @@ export class WarmCli {
         lease?.abandon()
         lease = null
         this.ensure(model)
+        this.cold.drain()
       }, idleMs)
       const stdinContent = [opts.system, opts.prompt].filter(Boolean).join('\n\n')
       if (!lease.send(stdinContent)) {
-        lease.abandon()
+        // A failed write has already ended the child and handed the ask over.
+        lease?.abandon()
         handOver()
       }
     })()
     return {
       abort: () => {
         aborted = true
-        running = false
-        wd?.clear()
+        leave()
         handedOver?.abort()
         if (lease) {
           lease.abandon()
           lease = null
           this.ensure(model)
         }
+        this.cold.drainSoon()
       }
     }
   }

@@ -153,7 +153,8 @@ export function finalizeSuccessfulAskStream(input: AskDoneTelemetryInput): void 
   if (
     cacheWriteKey &&
     cacheAnswerChars <= GENERAL_CACHE_MAX_ANSWER_CHARS &&
-    !req.brainContext &&
+    // An answer from meetings needs its notes to have gone with the question; a general one must have had none.
+    Boolean(req.brainContext) === Boolean(cacheWriteKey.basis?.meetings) &&
     !req.researchContext &&
     !req.screenContext
   ) {

@@ -8,6 +8,7 @@ import { stat } from 'node:fs/promises'
 import { cpus, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { app, utilityProcess, type UtilityProcess } from 'electron'
+import { timedDecode } from './speech-behind'
 import { mainLog } from './logger'
 import { parakeetHeld } from './parakeet-hold'
 import { SILENCE_RMS_THRESHOLD } from './silence-gate'
@@ -555,34 +556,36 @@ export async function parakeetTranscribe(
   // Capture the admitted amount once; accounting must never reread mutable caller-owned metadata.
   const admittedBytes = samples.byteLength
   const priority = options?.priority === 'dictation' ? 'dictation' : 'live'
-  return admitted(
-    admittedBytes,
-    async (revision) => {
-      // Reserve first, then clone. Rejected callers never allocate a second PCM buffer and are never
-      // parked in an await queue that would retain their original audio indefinitely.
-      const pcm = new Float32Array(samples).buffer
-      await assertPackagedParakeetRuntime()
-      assertCurrentOperation(revision)
-      const dir = await modelDir()
-      assertCurrentOperation(revision)
-      const files = modelFiles(dir)
-      const peeked = peekAsrVocabulary(options?.vocabulary)
-      const vocabulary = peeked !== null ? peeked : await readAsrVocabularyForDecode(options?.vocabulary)
-      assertCurrentOperation(revision)
-      const language = windowFrenchHint(options?.language)
-      const response = await requestHost(
-        {
-          type: 'transcribe',
-          files,
-          pcm,
-          ...(vocabulary.length > 0 ? { vocabulary } : {}),
-          ...(language ? { language } : {})
-        },
-        revision
-      )
-      return String(response.text ?? '').trim()
-    },
-    priority
+  return timedDecode(priority, admittedBytes / 4, () =>
+    admitted(
+      admittedBytes,
+      async (revision) => {
+        // Reserve first, then clone. Rejected callers never allocate a second PCM buffer and are never
+        // parked in an await queue that would retain their original audio indefinitely.
+        const pcm = new Float32Array(samples).buffer
+        await assertPackagedParakeetRuntime()
+        assertCurrentOperation(revision)
+        const dir = await modelDir()
+        assertCurrentOperation(revision)
+        const files = modelFiles(dir)
+        const peeked = peekAsrVocabulary(options?.vocabulary)
+        const vocabulary = peeked !== null ? peeked : await readAsrVocabularyForDecode(options?.vocabulary)
+        assertCurrentOperation(revision)
+        const language = windowFrenchHint(options?.language)
+        const response = await requestHost(
+          {
+            type: 'transcribe',
+            files,
+            pcm,
+            ...(vocabulary.length > 0 ? { vocabulary } : {}),
+            ...(language ? { language } : {})
+          },
+          revision
+        )
+        return String(response.text ?? '').trim()
+      },
+      priority
+    )
   )
 }
 
@@ -595,29 +598,31 @@ export async function whisperSherpaTranscribe(
   if (validatePcmAndCheckSilent(samples, 'Whisper')) return ''
   const admittedBytes = samples.byteLength
   const priority = options?.priority === 'dictation' ? 'dictation' : 'live'
-  return admitted(
-    admittedBytes,
-    async (revision) => {
-      const pcm = new Float32Array(samples).buffer
-      await assertPackagedParakeetRuntime()
-      assertCurrentOperation(revision)
-      const peeked = peekAsrVocabulary(options?.vocabulary)
-      const vocabulary = peeked !== null ? peeked : await readAsrVocabularyForDecode(options?.vocabulary)
-      assertCurrentOperation(revision)
-      const language = typeof options?.language === 'string' && options.language.trim() ? options.language : undefined
-      const response = await requestHost(
-        {
-          type: 'transcribe',
-          files: { kind: 'whisper', encoder: files.encoder, decoder: files.decoder, tokens: files.tokens },
-          pcm,
-          ...(vocabulary.length > 0 ? { vocabulary } : {}),
-          ...(language ? { language } : {})
-        },
-        revision
-      )
-      return String(response.text ?? '').trim()
-    },
-    priority
+  return timedDecode(priority, admittedBytes / 4, () =>
+    admitted(
+      admittedBytes,
+      async (revision) => {
+        const pcm = new Float32Array(samples).buffer
+        await assertPackagedParakeetRuntime()
+        assertCurrentOperation(revision)
+        const peeked = peekAsrVocabulary(options?.vocabulary)
+        const vocabulary = peeked !== null ? peeked : await readAsrVocabularyForDecode(options?.vocabulary)
+        assertCurrentOperation(revision)
+        const language = typeof options?.language === 'string' && options.language.trim() ? options.language : undefined
+        const response = await requestHost(
+          {
+            type: 'transcribe',
+            files: { kind: 'whisper', encoder: files.encoder, decoder: files.decoder, tokens: files.tokens },
+            pcm,
+            ...(vocabulary.length > 0 ? { vocabulary } : {}),
+            ...(language ? { language } : {})
+          },
+          revision
+        )
+        return String(response.text ?? '').trim()
+      },
+      priority
+    )
   )
 }
 
@@ -630,35 +635,37 @@ export async function cohereSherpaTranscribe(
   if (validatePcmAndCheckSilent(samples, 'Cohere')) return ''
   const admittedBytes = samples.byteLength
   const priority = options?.priority === 'dictation' ? 'dictation' : 'live'
-  return admitted(
-    admittedBytes,
-    async (revision) => {
-      const pcm = new Float32Array(samples).buffer
-      await assertPackagedParakeetRuntime()
-      assertCurrentOperation(revision)
-      const peeked = peekAsrVocabulary(options?.vocabulary)
-      const vocabulary = peeked !== null ? peeked : await readAsrVocabularyForDecode(options?.vocabulary)
-      assertCurrentOperation(revision)
-      let osLocale: string | null = null
-      try {
-        osLocale = typeof app.getLocale === 'function' ? app.getLocale() : null
-      } catch {
-        osLocale = null
-      }
-      const language = cohereIsoLanguageCode(options?.language, currentAsrLanguagePin() ?? osLocale)
-      const response = await requestHost(
-        {
-          type: 'transcribe',
-          files: { kind: 'cohere', encoder: files.encoder, decoder: files.decoder, tokens: files.tokens },
-          pcm,
-          ...(vocabulary.length > 0 ? { vocabulary } : {}),
-          language
-        },
-        revision
-      )
-      return String(response.text ?? '').trim()
-    },
-    priority
+  return timedDecode(priority, admittedBytes / 4, () =>
+    admitted(
+      admittedBytes,
+      async (revision) => {
+        const pcm = new Float32Array(samples).buffer
+        await assertPackagedParakeetRuntime()
+        assertCurrentOperation(revision)
+        const peeked = peekAsrVocabulary(options?.vocabulary)
+        const vocabulary = peeked !== null ? peeked : await readAsrVocabularyForDecode(options?.vocabulary)
+        assertCurrentOperation(revision)
+        let osLocale: string | null = null
+        try {
+          osLocale = typeof app.getLocale === 'function' ? app.getLocale() : null
+        } catch {
+          osLocale = null
+        }
+        const language = cohereIsoLanguageCode(options?.language, currentAsrLanguagePin() ?? osLocale)
+        const response = await requestHost(
+          {
+            type: 'transcribe',
+            files: { kind: 'cohere', encoder: files.encoder, decoder: files.decoder, tokens: files.tokens },
+            pcm,
+            ...(vocabulary.length > 0 ? { vocabulary } : {}),
+            language
+          },
+          revision
+        )
+        return String(response.text ?? '').trim()
+      },
+      priority
+    )
   )
 }
 

@@ -22,7 +22,7 @@ export function AnalysePastView({
 }) {
   if (governance && !governance.opportunityPass) {
     return (
-      <p className={`${card} text-xs text-white/55`} role="status">
+      <p className={`${card} text-xs text-white/60`} role="status">
         Your organisation has switched the opportunity analysis off, so past calls are not analysed.
       </p>
     )
@@ -40,7 +40,7 @@ export function AnalysePastView({
         <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/10" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
           <div className="h-full bg-[var(--color-mantu-accent,#7aa2ff)]" style={{ width: `${pct}%` }} />
         </div>
-        <p className="mt-2 text-[11px] text-white/40">One call at a time, so your Mac stays responsive. You can leave this page.</p>
+        <p className="mt-2 text-xs text-white/60">One call at a time, so your Mac stays responsive. You can leave this page.</p>
       </div>
     )
   }
@@ -51,13 +51,13 @@ export function AnalysePastView({
         <div>
           {status.pending} indexed call{status.pending === 1 ? '' : 's'} not analysed yet.
         </div>
-        <p className="mt-1 text-[11px] text-white/40">
-          Runs only the opportunity analysis on calls you already have. Nothing else is re-indexed.
+        <p className="mt-1 text-xs text-white/60">
+          Runs only the opportunity analysis on calls you already have. Nothing else is read again.
           {coachingOff && ' Your organisation has coaching switched off, so no coaching moments are kept.'}
         </p>
-        {status.stoppedBecause && <p className="mt-1 text-[11px] text-white/55">{STOPPED[status.stoppedBecause]}</p>}
+        {status.stoppedBecause && <p className="mt-1 text-xs text-white/60">{STOPPED[status.stoppedBecause]}</p>}
         {message && (
-          <p className="mt-1 text-[11px] text-white/55" role="alert">
+          <p className="mt-1 text-xs text-white/60" role="alert">
             {message}
           </p>
         )}
