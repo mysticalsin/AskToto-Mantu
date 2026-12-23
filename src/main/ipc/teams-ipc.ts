@@ -1,5 +1,7 @@
 import type { IpcMain, IpcMainInvokeEvent } from 'electron'
 import { IPC, type TeamsTranscriptPullResult } from '@shared/ipc'
+import { COMMAND_CONFIRM_IPC } from '@shared/metis-command-contract'
+import { postOfferedTeamsNotice } from '../teams-meeting-notice'
 
 export interface TeamsIpcDeps {
   ipcMain: Pick<IpcMain, 'handle'>
@@ -49,6 +51,11 @@ export function registerTeamsIpc(deps: TeamsIpcDeps): void {
       return { ok: false, imported: 0, skipped: 0, checked: 0, error: rateLimitMessage }
     }
     return pullTeamsTranscripts({ days: typeof days === 'number' && Number.isFinite(days) ? days : 30 })
+  })
+
+  ipcMain.handle(COMMAND_CONFIRM_IPC.postTeamsNotice, async (e, index: unknown) => {
+    assertMainWindow(e)
+    if (requireAuth() && typeof index === 'number') await postOfferedTeamsNotice(index)
   })
 
   ipcMain.handle(IPC.consentNotifyStopped, async (e) => {

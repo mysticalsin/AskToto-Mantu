@@ -61,6 +61,7 @@ import {
 } from './features/meetings/transcript-format'
 import { recapWithCurrentSpeakers, syncRecapAfterRename } from './features/meetings/recap-speaker-renames'
 import { retitledFromSummary, setPersonTitle } from './features/meetings/recap-title'
+import { correctTaskOwners, storedSpeechLines } from './features/meetings/recap-task-owners'
 import { removeMeetingRecordEdits } from './features/meeting-record'
 import { defaultRecordEditsDeps } from './features/meeting-record/default-deps'
 import { measuredDurationMs } from '@shared/meeting-duration'
@@ -570,6 +571,8 @@ async function updateMeetingRecapUnlocked(
     }
   }
 
+  // A generated summary may be older than the names on the lines.
+  if (recapStatus) updated = correctTaskOwners(updated, await storedSpeechLines(updated))
   const doc = retitledFromSummary(parse(updated), recapStatus ? body : '')
   if (recapStatus !== undefined && !doc) {
     return { ok: false, error: 'Could not save the summary status: missing meeting frontmatter.' }
@@ -614,7 +617,7 @@ async function updateMeetingTranscriptUnlocked(
   const { text, encrypted: wasEncrypted } = read
 
   const syncParticipantsAndRecap = (docText: string, renames: ReadonlyMap<string, string>): string => {
-    let next = syncRecapAfterRename(safeName, docText, renames, lines)
+    let next = correctTaskOwners(syncRecapAfterRename(safeName, docText, renames, lines), lines, priorLines)
     const parsed = parse(next)
     if (parsed) {
       const safeParticipants = participantsFromLines(lines).map((p) =>
@@ -630,15 +633,7 @@ async function updateMeetingTranscriptUnlocked(
 
   // Derive unambiguous Speaker N -> Real Name renames from the prior transcript so the saved summary
   // (`## Notes & follow-ups`) never stays stuck on "Speaker 1" after post-stop diarization/backfill.
-  let priorLines: TranscriptLine[] = []
-  try {
-    const priorSpeech = await decodeStoredMeetingSpeechAsync(text)
-    if (priorSpeech.ok) {
-      priorLines = priorSpeech.status === 'valid' ? priorSpeech.lines : readLegacyTranscript(priorSpeech.publicMarkdown)
-    }
-  } catch {
-    priorLines = []
-  }
+  const priorLines = await storedSpeechLines(text)
   const clusterRenames = deriveClusterRenames(priorLines, lines)
 
   try {

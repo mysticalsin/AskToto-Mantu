@@ -2,7 +2,7 @@ import { freemem, totalmem } from 'node:os'
 import { hasVadV2MemoryHeadroom } from '@shared/asr-hardware-preference'
 import { IMPORT_CHUNK_SECONDS } from '@shared/ipc'
 import { ImportRetentionBlockedError } from './import-retention-policy'
-import { currentMark, isOpenAccountMark } from './memory-partition/item-owner'
+import { localMark } from './memory-partition/item-owner'
 import {
   consumeVadPcm,
   finalizeImportJob,
@@ -12,13 +12,6 @@ import {
   type ImportJobPipelineHost
 } from './import-job-pipelines'
 export { assembleVadPcmAndRelease } from './import-job-pipelines'
-export {
-  armDecoderReadyWait,
-  catchFailDecoder,
-  scheduleImportRecovery,
-  type DecoderReadyWait,
-  type ImportRecoverySchedule
-} from './import-decoder-waits'
 import {
   ImportJobRetentionCoordinator,
   StaleImportJobWriteError,
@@ -56,7 +49,16 @@ export const MAX_CONCURRENT_DECODES = 1
 /** @deprecated Use MAX_CONCURRENT_DECODES. Kept so existing imports keep compiling. */
 export const MAX_CONCURRENT_IMPORTS = MAX_CONCURRENT_DECODES
 
-const CHUNK_MS = IMPORT_CHUNK_SECONDS * 1_000
+export {
+  armDecoderReadyWait,
+  catchFailDecoder,
+  decoderSlotIsStale,
+  decodeSkipThrough,
+  scheduleImportRecovery,
+  type DecoderReadyWait,
+  type ImportRecoverySchedule
+} from './import-job-scheduling'
+
 const SAMPLE_RATE = 16_000
 /** Whole-recording PCM is buffered in memory for VAD segmentation. 90 minutes at 16kHz f32 is ~345MB —
  *  acceptable for a desktop import; past it the job degrades to the legacy fixed-slab pipeline rather
@@ -79,16 +81,6 @@ interface SpeakerAttemptState {
 const terminal = (state: ImportJobState): boolean =>
   state === 'done' || state === 'failed' || state === 'policy-held' || state === 'cancelled'
 
-/** The singleton decoder may be reaped once the job is no longer in the decode phase.
- *  Transcribing / saving / recapping must not keep the next file waiting. */
-export function decoderSlotIsStale(state: ImportJobState | undefined): boolean {
-  return state !== 'decoding'
-}
-
-/** VAD cursors count utterance windows, not decoder slabs. Both decoders must replay all PCM. */
-export function decodeSkipThrough(job: Pick<ImportJob, 'pipeline' | 'cursor'>): number {
-  return job.pipeline === 'vad-v1' || job.pipeline === 'vad-v2' ? 0 : job.cursor
-}
 function titleFromSource(name: string): string {
   const base = name.replace(/\.[^./\\]+$/, '')
   const words = base.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim()
@@ -152,9 +144,10 @@ export class ImportJobManager {
         totalChunks: 0,
         lines: [],
         chunkSec: IMPORT_CHUNK_SECONDS,
+        slabCut: 'pause',
         ...(pipeline ? { pipeline } : {}),
         ...(this.deps.personaMode ? { mode: this.deps.personaMode() } : {}),
-        accountMark: currentMark() || undefined,
+        accountMark: localMark() || undefined,
         createdAt: now,
         updatedAt: now
       }
@@ -178,7 +171,7 @@ export class ImportJobManager {
   list(): ImportJob[] {
     if (!this.retentionAllowed()) return []
     return [...this.jobs.values()]
-      .filter((job) => job.state !== 'policy-held' && isOpenAccountMark(job.accountMark))
+      .filter((job) => job.state !== 'policy-held' && (job.accountMark ?? '') === localMark())
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .map(copy)
   }
@@ -315,6 +308,7 @@ export class ImportJobManager {
         ownsRetainedPcm = true
         job.pipeline = undefined
         job.chunkSec = IMPORT_CHUNK_SECONDS
+        job.slabCut = 'pause'
         await this.persist(job)
         if (!this.attemptAccepts(attempt)) return
         drainBufferedPcm = true
@@ -365,6 +359,8 @@ export class ImportJobManager {
     attempt: SpeakerAttemptState | undefined
   ): Promise<boolean> {
     if (seq < job.cursor) return true
+    // Chunks end at pauses, so their lengths differ: a chunk starts where the audio before it ended.
+    const startMs = job.durationMs ?? 0
     let text: string
     try {
       text = await this.transcribeWithRetry(
@@ -378,12 +374,11 @@ export class ImportJobManager {
     }
     if (terminal(job.state) || !this.retentionAllowed() || !this.attemptAccepts(attempt)) return false
     if (text.trim()) {
-      job.lines.push({ speaker: 'unknown', text: text.trim(), t: job.sourceMtimeMs + seq * CHUNK_MS })
+      job.lines.push({ speaker: 'unknown', text: text.trim(), t: job.sourceMtimeMs + startMs })
     }
     job.cursor = seq + 1
-    // Slabs before seq are fixed-length; the last slab may be partial. Assignment (not accumulation)
-    // makes retries idempotent and also covers the bounded-memory legacy overflow path.
-    job.durationMs = seq * CHUNK_MS + Math.round((samples.length * 1000) / SAMPLE_RATE)
+    // Saved with the cursor, so a resume or a retry of this chunk starts from the same time.
+    job.durationMs = startMs + Math.round((samples.length * 1000) / SAMPLE_RATE)
     await this.persist(job)
     if (await this.stopIfPolicyHeld(job)) return false
     return this.attemptAccepts(attempt)
@@ -934,6 +929,7 @@ export class ImportJobManager {
     job.progressPct = undefined
     job.durationMs = undefined
     job.chunkSec = IMPORT_CHUNK_SECONDS
+    job.slabCut = 'pause'
   }
 }
 

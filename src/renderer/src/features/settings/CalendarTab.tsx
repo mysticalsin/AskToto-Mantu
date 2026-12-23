@@ -194,9 +194,10 @@ export function CalendarTab({
   const alerts = notificationsView(settings.meetingNotifications ?? false, osState?.notifications)
   const alertsHintId = useId()
   const teamsNotice =
-    'On by default. When you start Listen in a Teams meeting from your calendar, ' +
+    'On by default. When you start Listen and the call window shows a Teams meeting from your calendar, ' +
     `Métis posts the Mantu recording and consent notice ("${TEAMS_NOTICE_TEXT}") with your selected language in that meeting's chat, as you. ` +
-    'Once per meeting. Needs the ChatMessage.Send permission for the Métis app.'
+    'Once per meeting. Needs the ChatMessage.Send permission for the Métis app. ' +
+    'If the call cannot be matched, nothing is posted and Métis tells you.'
 
   return (
     <div className="flex flex-col gap-6">

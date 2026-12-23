@@ -9,7 +9,8 @@ import {
   RIGHTS_START_TTL_MS,
   stillAsksFor
 } from './listen-preflight'
-import { CLOUD_SPEECH_DISCLOSURE_VERSION, cloudSpeechConsentMatches } from './cloud-speech-listen'
+import { CLOUD_SPEECH_DISCLOSURE_VERSION } from '@shared/cloud-speech'
+import { cloudSpeechConsentMatches } from './cloud-speech-listen'
 
 describe('Meeting audio off: one press starts with the microphone alone', () => {
   it('the rights message offers it', () => {

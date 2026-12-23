@@ -3,10 +3,12 @@ import { IPC } from '@shared/ipc'
 import { authSessionGeneration, authStatus, requireAuth, sessionTenant } from '../auth'
 import { ownerRecordStore } from '../credential-account-switch'
 import { purgeDecryptedTemps } from '../decrypted-temps'
-import { clearHistoryReadCache } from '../history-read'
+import { clearHistoryReadCache, currentMeetingsFolder } from '../history-read'
 import { resetDustConversation } from '../llm/dust'
 import { auditLog } from '../logger'
 import { bootMemoryPartitions, type MemoryPartitionBootDeps } from '../memory-partition/boot'
+import { openFirstAccountRecord } from '../memory-partition/first-account-record'
+import { accountTag, configureItemOwner, openAccountTag } from '../memory-partition/item-owner'
 import type { MemoryPartitions } from '../memory-partition/memory-partitions'
 import { fileLedgerIo } from '../memory-partition/partition-ledger'
 
@@ -14,6 +16,16 @@ import { fileLedgerIo } from '../memory-partition/partition-ledger'
 export function bootMainMemoryPartitions(ownerSession: MemoryPartitionBootDeps['ownerSession']): MemoryPartitions {
   const userData = app.getPath('userData')
   const remembered = ownerRecordStore(userData)
+  // Asked for every saved file name, so the tag is derived once per sign-in generation.
+  let signedIn: { generation: number; tag: string | null } | null = null
+  configureItemOwner(() => {
+    const generation = authSessionGeneration()
+    if (signedIn?.generation !== generation) {
+      const { email } = authStatus()
+      signedIn = { generation, tag: email ? accountTag(email) : null }
+    }
+    return signedIn.tag
+  })
   const partitions = bootMemoryPartitions({
     ownerSession,
     authGeneration: authSessionGeneration,
@@ -21,6 +33,7 @@ export function bootMainMemoryPartitions(ownerSession: MemoryPartitionBootDeps['
     signedIn: () => authStatus().signedIn,
     unsignedAllowed: () => requireAuth(),
     ledger: fileLedgerIo(userData),
+    firstAccount: (role) => openFirstAccountRecord(currentMeetingsFolder(), openAccountTag(), role),
     legacyOwnerHint: () => remembered.read(),
     audit: (event, detail) => auditLog(event, detail),
     onPartitionChange: () => {

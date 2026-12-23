@@ -170,19 +170,25 @@ describe('G86 — update lifecycle', () => {
         polls.push(run)
       }
     })
+    const release = async (): Promise<void> => {
+      listening = false
+      for (const run of polls.splice(0)) run()
+      await flushAsync()
+    }
     initAutoUpdate(() => win, deps())
     await flushAsync()
     expect(fake.checkForUpdates).not.toHaveBeenCalled()
+    await release()
+    expect(fake.checkForUpdates).toHaveBeenCalledTimes(1)
+    // A download that lands during the next meeting is not hashed until that one is over too.
+    listening = true
     offer()
     await download()
     expect(getUpdateState().phase).not.toBe('ready')
     expect(fake.autoInstallOnAppQuit).toBe(false)
-    listening = false
-    for (const run of polls.splice(0)) run()
-    await flushAsync()
+    await release()
     await flushAsync()
     expect(getUpdateState().phase).toBe('ready')
-    expect(fake.checkForUpdates).toHaveBeenCalled()
     resetMeetingQuietForTests()
   })
 

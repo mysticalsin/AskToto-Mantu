@@ -1,4 +1,16 @@
-/** Timers around the import decoder: its ready wait, its failure report and the signed-out recovery retry. */
+/** Decoder slot, resume point and signed-out recovery timers of the import queue. */
+import type { ImportJob, ImportJobState } from './import-job-types'
+
+/** The singleton decoder may be reaped once the job is no longer in the decode phase.
+ *  Transcribing / saving / recapping must not keep the next file waiting. */
+export function decoderSlotIsStale(state: ImportJobState | undefined): boolean {
+  return state !== 'decoding'
+}
+
+/** VAD cursors count utterance windows, not decoder slabs. Both decoders must replay all PCM. */
+export function decodeSkipThrough(job: Pick<ImportJob, 'pipeline' | 'cursor'>): number {
+  return job.pipeline === 'vad-v1' || job.pipeline === 'vad-v2' ? 0 : job.cursor
+}
 export interface DecoderReadyWait {
   resolve: () => void
   reject: (error: Error) => void

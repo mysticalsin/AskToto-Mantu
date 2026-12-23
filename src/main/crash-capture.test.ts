@@ -31,7 +31,10 @@ describe('native crash capture (local-only)', () => {
     const guard = source.indexOf('guardLaunch(app)')
     expect(guard).toBeGreaterThan(-1)
     expect(guard).toBeLessThan(source.indexOf("appendSwitch('disable-renderer-backgrounding')"))
-    expect(guard).toBeLessThan(source.indexOf('app.whenReady()'))
+    // The call is formatted over two lines; a missing one must fail, not compare against -1.
+    const ready = source.search(/\bapp\s*\.whenReady\(\)/)
+    expect(ready).toBeGreaterThan(-1)
+    expect(guard).toBeLessThan(ready)
   })
 })
 

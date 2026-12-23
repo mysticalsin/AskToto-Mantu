@@ -128,3 +128,38 @@ describe('startDraftAutosave in-flight guard', () => {
     stop()
   })
 })
+
+describe('startDraftAutosave in the first minute of a meeting', () => {
+  const start = (getLines: () => TranscriptLine[]) => {
+    const save = vi.fn<(m: SaveMeeting) => Promise<SaveDraftTranscriptResult>>().mockResolvedValue({ status: 'saved' })
+    const startedAt = Date.now()
+    const stop = startDraftAutosave({
+      mode: 'meeting',
+      getLines,
+      getStartedAt: () => startedAt,
+      title: () => 'Standup',
+      save,
+      failures: { current: 0 },
+      warn: vi.fn()
+    })
+    return { save, stop }
+  }
+
+  it('has a snapshot on disk before a crash at 35 seconds', async () => {
+    const { save, stop } = start(() => [line])
+    await vi.advanceTimersByTimeAsync(35_000)
+    expect(save).toHaveBeenCalled()
+    stop()
+  })
+
+  it('saves nothing while nobody has spoken, and only when a line was added', async () => {
+    let lines: TranscriptLine[] = []
+    const { save, stop } = start(() => lines)
+    await vi.advanceTimersByTimeAsync(12_000)
+    expect(save).not.toHaveBeenCalled()
+    lines = [line]
+    await vi.advanceTimersByTimeAsync(45_000)
+    expect(save).toHaveBeenCalledTimes(1)
+    stop()
+  })
+})

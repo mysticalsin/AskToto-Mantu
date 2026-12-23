@@ -185,7 +185,7 @@ async function addMissingFrontMatter(root: string, pages: Page[]): Promise<boole
   return changed
 }
 
-async function parkMerged(root: string, rel: string): Promise<void> {
+async function parkMerged(root: string, rel: string): Promise<string> {
   const slash = rel.lastIndexOf('/')
   const folder = slash >= 0 ? rel.slice(0, slash) : ''
   const name = slash >= 0 ? rel.slice(slash + 1) : rel
@@ -199,6 +199,16 @@ async function parkMerged(root: string, rel: string): Promise<void> {
     destRel = folder ? `${folder}/${next}` : next
   }
   await moveFile(join(root, rel), join(root, '.metis/merged', destRel))
+  return `.metis/merged/${destRel}`
+}
+
+/** Two namesakes: pages that name a different company or address are not one person. */
+function differentPeople(a: string, b: string): boolean {
+  const [one, two] = [frontFields(a), frontFields(b)]
+  return ['company', 'organization', 'org', 'account', 'email'].some((key) => {
+    const [x, y] = [one[key]?.trim().toLowerCase(), two[key]?.trim().toLowerCase()]
+    return !!x && !!y && x !== y
+  })
 }
 
 async function mergeExactDuplicates(root: string, pages: Page[]): Promise<boolean> {
@@ -218,18 +228,27 @@ async function mergeExactDuplicates(root: string, pages: Page[]): Promise<boolea
     for (const loser of group) {
       if (loser === keeper) continue
       if ((await losslessText(join(root, loser.rel))) == null) continue
+      // Both pages stay, and the health report keeps listing them as a possible duplicate.
+      if (loser.inferred === 'person' && differentPeople(keeper.text, loser.text)) continue
       if (hasMeetingFlag(loser.text, 'confidential') || looksConfidential(loser.text)) secret = true
       const extra = pageBody(loser.text).trim()
-      if (extra && !body.includes(extra)) body = `${body.trimEnd()}\n\n${extra}\n`
       moves.set(loser.rel, keeper.rel)
-      await parkMerged(root, loser.rel)
+      const parked = await parkMerged(root, loser.rel)
+      if (!extra || body.includes(extra)) continue
+      // The page itself says so: nobody else would notice two people had become one.
+      const note =
+        loser.inferred === 'person'
+          ? `> Joined with another page of the same name. The original is kept in ${parked}. If these are two people, move it back and give each page its company.\n\n`
+          : ''
+      body = `${body.trimEnd()}\n\n${note}${extra}\n`
     }
     const fields = frontFields(keeper.text)
     const patch: Record<string, string> = {}
     if (!fields.type && keeper.inferred) patch.type = keeper.inferred
     if (!fields.title && keeper.title) patch.title = keeper.title
     if (secret && !hasMeetingFlag(keeper.text, 'confidential')) patch.confidential = 'true'
-    await replaceText(join(root, keeper.rel), assignBody(keeper.text, body, patch))
+    if (group.some((page) => moves.has(page.rel)))
+      await replaceText(join(root, keeper.rel), assignBody(keeper.text, body, patch))
   }
   if (moves.size === 0) return false
   for (const file of await listFiles(root)) {

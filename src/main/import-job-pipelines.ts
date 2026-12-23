@@ -5,7 +5,7 @@ import { IMPORT_CHUNK_SECONDS } from '@shared/ipc'
 import { ImportRetentionBlockedError } from './import-retention-policy'
 import { StaleImportJobWriteError } from './import-job-retention-coordinator'
 import { isErasureFenced } from './memory-partition/erasure-fence'
-import { isOpenAccountMark } from './memory-partition/item-owner'
+import { localMark } from './memory-partition/item-owner'
 import { alignTranscriptWithDiarization } from './speaker-vbx'
 import { resolveClusterDisplayNames } from './speaker-name-resolver'
 import type { ImportJob, ImportJobManagerDeps, ImportSpeakerAttempt } from './import-job-types'
@@ -76,7 +76,8 @@ export async function reportImportProgress(host: ImportProgressHost, job: Import
 
 export function prepareImportCheckpoint(job: ImportJob): void {
   const oldVad = job.pipeline === 'vad-v1'
-  const oldSlabs = !job.pipeline && job.chunkSec !== IMPORT_CHUNK_SECONDS
+  const oldSlabs =
+    !job.pipeline && (job.chunkSec !== IMPORT_CHUNK_SECONDS || (job.cursor > 0 && job.slabCut !== 'pause'))
   if (!oldVad && !oldSlabs) return
   // MQA-309: pause-aware segmentation changes window indices, so never apply a vad-v1 cursor to v2.
   // Already-saved meetings are handled before this boundary and must not be imported twice.
@@ -87,6 +88,7 @@ export function prepareImportCheckpoint(job: ImportJob): void {
   job.progressPct = undefined
   job.durationMs = undefined
   job.chunkSec = IMPORT_CHUNK_SECONDS
+  job.slabCut = 'pause'
 }
 
 export function hasMemoryHeavyImportWork(
@@ -284,7 +286,7 @@ export async function finalizeImportJob(
   // G82: a job enqueued before the owner erased their data must not write its meeting afterwards.
   const writeAllowed = (): void => {
     // A job of another account never writes its meeting: its checkpoint waits for that account.
-    if (isErasureFenced(job.createdAt) || !isOpenAccountMark(job.accountMark)) throw new StaleImportJobWriteError()
+    if (isErasureFenced(job.createdAt) || (job.accountMark ?? '') !== localMark()) throw new StaleImportJobWriteError()
     host.assertJobWriteAllowed(job, attempt)
   }
   try {

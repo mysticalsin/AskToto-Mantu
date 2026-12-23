@@ -64,13 +64,14 @@ export function isSpeechLikeWindow(buf: Float32Array, n: number): boolean {
   const sorted = rms.slice().sort((a, b) => a - b) // order statistics on a copy; the run scan below needs time order
   const lo = sorted[Math.floor(m * 0.1)]
   const hi = sorted[Math.floor(m * 0.9)]
-  if (hi < 1e-6) return true // effectively silent — the emit-side RMS floor owns that case
-  if (hi / Math.max(lo, 1e-6) >= SPREAD) return true
+  if (hi >= 1e-6 && hi / Math.max(lo, 1e-6) >= SPREAD) return true
   // p90/p10 asks whether the window is MOSTLY modulated, which a brief remote reply cannot be: a window
   // that opened seconds before the far end spoke (a bed emits nothing, so the buffer runs to the endpoint
   // or the 6s cap) is >90% bed, the p90 frame lands on the bed, and the ratio judges the whole window —
   // real utterance included — non-speech. A sustained run above the bed is speech no matter how little of
   // the window it fills; a steady bed has no such run by definition, so this cannot readmit one.
+  // On a digitally silent device most frames are exact zeros, so there is no bed to compare with: only the
+  // held run can tell a reply from a device pop or a key press.
   const gate = Math.max(lo, 1e-6) * SPREAD
   let held = 0
   for (let f = 0; f < m; f++) {

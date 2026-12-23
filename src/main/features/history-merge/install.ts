@@ -4,7 +4,7 @@
  */
 import { join } from 'node:path'
 import { storageAt } from '../../infra/storage/meetings-storage'
-import { isOpenAccountName, withCurrentMark, withoutMark } from '../../memory-partition/item-owner'
+import { openAccountFiles, withCurrentMark } from '../../memory-partition/item-owner'
 import { getSettings } from '../../store'
 import { decodeSavedMeetingAsync, ensureMeetingsFolder, writeSaved } from '../../transcripts'
 import {
@@ -29,10 +29,9 @@ export function installAskHistorySource(next: LoadAsks | null): void {
   fingerprint = ''
 }
 
-async function readAsk(folder: string, name: string): Promise<string | null> {
+async function readAsk(folder: string, name: string, stored: string): Promise<string | null> {
   if (!ASK_FILE.test(name)) return null
   try {
-    const stored = withCurrentMark(name)
     const raw = await storageAt(folder).read(stored)
     if (raw.status !== 'ok') return null
     const decoded = await decodeSavedMeetingAsync(raw.bytes, false, join(folder, stored))
@@ -56,18 +55,19 @@ async function migrateNow(): Promise<void> {
   const listing = await storageAt(folder).list('')
   if (listing.status !== 'ok') return
   // Only the open account's copies, under their unmarked names: the sealed asks being copied are its own.
-  const names = listing.names
-    .filter(isOpenAccountName)
-    .map(withoutMark)
-    .filter((name) => ASK_FILE.test(name))
-  const files = await Promise.all(names.map(async (name) => ({ name, text: await readAsk(folder, name) })))
+  const own = openAccountFiles(listing.names)
+  const stored = (name: string): string => own.get(name) ?? withCurrentMark(name)
+  const names = [...own.keys()].filter((name) => ASK_FILE.test(name))
+  const files = await Promise.all(
+    names.map(async (name) => ({ name, text: await readAsk(folder, name, stored(name)) }))
+  )
   const settled = await settleAskMigration(loaded.asks, pending, fingerprint, {
     files,
     async write(name, document) {
       if (!ASK_FILE.test(name)) throw new Error('ask file name refused')
-      await writeSaved(join(folder, withCurrentMark(name)), document, encrypt)
+      await writeSaved(join(folder, stored(name)), document, encrypt)
     },
-    read: (name) => readAsk(folder, name)
+    read: (name) => readAsk(folder, name, stored(name))
   })
   if (settled.clear && loaded.fingerprint && askAttachmentGeneration() === notedAt) {
     fingerprint = loaded.fingerprint

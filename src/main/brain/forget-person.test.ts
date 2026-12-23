@@ -316,6 +316,8 @@ describe('forgetPerson', () => {
   })
 
   it('does not count a page it could not remove as removed', async () => {
+    // Publishing off: every page step is then a removal, so each one is refused. A rewritten page would be a real one.
+    s.publishBrainPages = false
     wiki.refuse = true
     const r = await forgetPerson(s, 'quentin-vale')
     expect(r).toMatchObject({ complete: false, counts: { wiki_pages: 0 } })

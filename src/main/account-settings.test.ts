@@ -75,7 +75,7 @@ describe('personal settings follow the memory partition in force', () => {
     expect(getSettings().contextDocs.general[0].text).toBe('second reference')
   })
 
-  it('shows nothing personal and takes no personal write while no partition is open', async () => {
+  it('keeps what a signed-out person types apart from every account', async () => {
     const { getSettings, setSettings } = await import('./store')
     setSettings(personal('first'))
 
@@ -83,8 +83,11 @@ describe('personal settings follow the memory partition in force', () => {
     expect(getSettings().profile.resume).toBe('')
     expect(getSettings().contextDocs).toEqual({})
     setSettings(personal('nobody'))
+    expect(getSettings().profile.resume).toBe('nobody resume')
 
     inForce = 'legacy'
     expect(getSettings().profile.resume).toBe('first resume')
+    inForce = 'other'
+    expect(getSettings().profile.resume).toBe('')
   })
 })

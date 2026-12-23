@@ -215,7 +215,7 @@ class MiniDoc extends MiniNode {
   }
 
   querySelector(selector: string): MiniNode | null {
-    const title = selector.includes('End meeting') ? '' : 'Start listening'
+    const title = selector.includes('Stop meeting') ? '' : 'Start listening'
     const want = selector.includes('Start listening') ? 'Start listening' : title
     const find = (node: MiniNode): MiniNode | null => {
       if (want && node.getAttribute('title') === want) return node

@@ -1,5 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
+import { SourcesContext } from '../components/Source'
+import { shortDate } from '../lib/dates'
+import { sourceIndex } from '../lib/sources'
 import type { DashboardData } from '../types/data'
 import { BriefingView } from './BriefingView'
 
@@ -35,7 +38,12 @@ const data = {
 } as unknown as DashboardData
 
 describe('the first screen', () => {
-  const html = renderToStaticMarkup(<BriefingView data={data} />)
+  // As App draws it: the meeting's title comes from the index of the loaded data, not from the row.
+  const html = renderToStaticMarkup(
+    <SourcesContext.Provider value={sourceIndex(data)}>
+      <BriefingView data={data} />
+    </SourcesContext.Provider>
+  )
 
   it('asks who to prepare for, and picks no deal by itself', () => {
     expect(html).toContain('Prepare a call')
@@ -46,7 +54,8 @@ describe('the first screen', () => {
 
   it('shows what to deal with and the promises, each with its meeting, and the rule', () => {
     expect(html).toContain('You promised: Send the proposal')
-    expect(html).toContain('Contoso review, 2 Jan')
+    // The year is shown once the meeting is not from this year.
+    expect(html).toContain(`Contoso review, ${shortDate('2026-01-02')}`)
     expect(html).toContain('Yours (1)')
     expect(html).toContain('Theirs (0)')
     expect(html).toContain('Dated promises first, then what stands on accounts met in the last 30 days, then the rest.')

@@ -19,7 +19,8 @@ import { DATA_STORES, type DataStoreEntry, type DataStoreId } from '@shared/data
 import type { EraserOutcome, StoreEraser } from './erasure-orchestrator'
 import { resetVoiceprintCaches } from '../../speaker-id-cache'
 import { meetingAudioBase } from '../meetings'
-import { isOpenAccountName } from '../../memory-partition/item-owner'
+import { isOpenAccountName, localMark } from '../../memory-partition/item-owner'
+import { accountScope } from '../../account-settings'
 
 export interface ErasureHost {
   userData(): string
@@ -76,9 +77,13 @@ const outcomeOf = (result: { removed: number; failed: boolean }): { outcome: Era
   count: result.removed
 })
 
+/** Stores on this computer that hold one file or folder per account, named with the partition's mark. */
+const PER_ACCOUNT_STORES: ReadonlySet<DataStoreId> = new Set(['import-jobs', 'graph', 'teams-transcripts-synced'])
+
 /** Absolute paths one inventory row names under userData, for the partition in force. */
 export function pathsOf(entry: DataStoreEntry, host: Pick<ErasureHost, 'userData' | 'partitionId'>): string[] | null {
-  const out = (entry.paths ?? []).map((p) => join(host.userData(), p))
+  const mark = PER_ACCOUNT_STORES.has(entry.id) && accountScope() !== null ? localMark() : ''
+  const out = (entry.paths ?? []).map((p) => join(host.userData(), p.replace(/(\.json)?$/, `${mark}$1`)))
   if (entry.id === 'meeting-audio') out.push(join(meetingAudioBase(host.userData()), 'meeting-audio')) // %LOCALAPPDATA% on Windows
   if (entry.partitionPaths?.length) {
     const pid = host.partitionId()
@@ -132,6 +137,16 @@ async function brainSiblings(root: string): Promise<string[]> {
 }
 
 const KEPT_MEETINGS = 'unsaved-meetings'
+
+/** The open account's copies kept on this computer: another account's stay. */
+async function keptCopies(host: Pick<ErasureHost, 'userData'>): Promise<string[]> {
+  const dir = join(host.userData(), KEPT_MEETINGS)
+  const names = await readdir(dir).catch((error: NodeJS.ErrnoException): string[] => {
+    if (error.code === 'ENOENT') return []
+    throw error // unread is not erased
+  })
+  return names.filter(isOpenAccountName).map((n) => join(dir, n))
+}
 
 /** Drafts and half-written saves Métis itself leaves in the meetings folder. */
 const OWN_LEFTOVER = /^(?:\.autosave-draft-.*\.md|.+\.md\.[0-9a-f]+\.tmp)$/
@@ -243,7 +258,8 @@ export async function eraseDeleteAllResidue(
   const brainSwept = await removeAll(await brainSiblings(root))
   if (brainSwept.failed || (await brainSiblings(root)).length > 0) failed.push('brain-backup')
   if ((await removeAll(await memoryNotes(root))).failed) failed.push('user-memory')
-  if ((await removeAll([join(host.userData(), KEPT_MEETINGS)])).failed) failed.push('meeting-drafts')
+  const copies = await keptCopies(host).catch(() => null)
+  if (!copies || (await removeAll(copies)).failed) failed.push('meeting-drafts')
   for (const id of [...DELETE_ALL_RESIDUE_PATH_STORES, ...DELETE_ALL_PERSONAL_STORES]) {
     const found = DATA_STORES.find((e) => e.id === id)
     if (!found) {

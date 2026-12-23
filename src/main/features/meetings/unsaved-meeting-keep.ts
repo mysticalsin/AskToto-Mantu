@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import type { SaveMeeting, Settings } from '@shared/ipc'
 import { isSummaryOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { resolveMeetingsFolder } from '../../infra/storage/paths'
+import { isOpenAccountName, settledMark } from '../../memory-partition/item-owner'
 import { ensureMeetingsFolder, writeSaved } from '../../transcripts'
 import { buildDraftTranscriptDocument } from './draft-transcript-document'
 import { keptMeetingPath, keptMeetingsDir } from './kept-meeting-path'
@@ -17,6 +18,7 @@ export async function keepUnsavedMeeting(settings: Settings, m: SaveMeeting): Pr
     if (isSummaryOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive ?? settings))) return
     const title = cleanTitle(m.title) || `${m.mode} meeting`
     const transcript = await renderMeetingTranscriptAsync(m.lines)
+    await settledMark() // the file name carries the account
     await mkdir(keptMeetingsDir(), { recursive: true })
     await writeSaved(
       keptMeetingPath(m.startedAt),
@@ -31,7 +33,9 @@ export async function keepUnsavedMeeting(settings: Settings, m: SaveMeeting): Pr
 /** Moves kept meetings into the meetings folder, byte for byte. A copy the folder still refuses stays. */
 export async function restoreKeptMeetings(settings: Settings): Promise<void> {
   const dir = keptMeetingsDir()
-  const names = await readdir(dir).catch((): string[] => [])
+  await settledMark()
+  // Another account's copy waits for that account: the folder open now may be someone else's.
+  const names = (await readdir(dir).catch((): string[] => [])).filter(isOpenAccountName)
   if (!names.length) return
   ensureMeetingsFolder(settings)
   const folder = resolveMeetingsFolder(settings)

@@ -202,14 +202,14 @@ export function createBrainBriefPort(io: BrainBriefIo): BrainBriefPort {
         // The exclusion clears a confidential role sidecar but leaves the plain `role` mirror, so roles are read
         // from the sidecar of the entity as stored.
         const stored = new Map<PersonEntity, PersonEntity>()
-        const own: PersonEntity['commitments'] = [] // promises an earlier version filed under the user's name
+        const ownPromises: PersonEntity['commitments'] = [] // promises an earlier version filed under the user's name
         for (const slug of account.people.slice(0, MAX_PEOPLE_READ)) {
           const person = await io.person(settings, slug)
           const kept = person ? excludeConfidentialFromEntity(person, confidential) : null
           if (person && kept && !isOwnPerson(kept, me)) {
             people.push(kept)
             stored.set(kept, person)
-          } else if (kept && isUsersEntry(kept, settings)) own.push(...kept.commitments)
+          } else if (kept && isUsersEntry(kept, settings)) ownPromises.push(...kept.commitments)
         }
         const deals: DealEntity[] = []
         for (const slug of account.deals.slice(0, MAX_DEALS_READ)) {
@@ -245,7 +245,11 @@ export function createBrainBriefPort(io: BrainBriefIo): BrainBriefPort {
         const seen = new Set<string>()
         const commitments: BriefInput['commitments'] = []
         const personNames = new Set(people.flatMap((p) => [p.name, ...p.aliases]).map((n) => norm(n)))
-        for (const c of [...own, ...people.flatMap((p) => p.commitments), ...deals.flatMap((d) => d.commitments)]) {
+        for (const c of [
+          ...ownPromises,
+          ...people.flatMap((p) => p.commitments),
+          ...deals.flatMap((d) => d.commitments)
+        ]) {
           const key = c.text.trim().toLowerCase()
           if (c.status !== 'open' || !c.by.trim() || seen.has(key)) continue
           seen.add(key)

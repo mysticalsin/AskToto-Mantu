@@ -1,7 +1,7 @@
 /**
  * Streaming half of the import decoder window (MEETINGS-FR-26): decoded audio arrives batch by batch, is mixed to
- * mono, resampled to 16 kHz with a windowed-sinc filter that keeps its state across batches, and leaves as fixed
- * IMPORT_CHUNK_SEC windows. Pure code, no DOM: WebCodecs stays in import-decoder.ts.
+ * mono, resampled to 16 kHz with a windowed-sinc filter that keeps its state across batches, and leaves in windows of
+ * at most IMPORT_CHUNK_SEC, cut at a pause. Pure code, no DOM: WebCodecs stays in import-decoder.ts.
  */
 
 export type PcmSampleFormat = 'u8' | 's16' | 's24' | 's32' | 'f32'
@@ -29,7 +29,8 @@ export function pcmToMono(bytes: Uint8Array, format: PcmSampleFormat, channels: 
       const o = (f * channels + c) * width
       if (format === 'u8') sum += (bytes[o] - 128) / 128
       else if (format === 's16') sum += view.getInt16(o, true) / 32_768
-      else if (format === 's24') sum += (((bytes[o] | (bytes[o + 1] << 8) | (bytes[o + 2] << 16)) << 8) >> 8) / 8_388_608
+      else if (format === 's24')
+        sum += (((bytes[o] | (bytes[o + 1] << 8) | (bytes[o + 2] << 16)) << 8) >> 8) / 8_388_608
       else if (format === 's32') sum += view.getInt32(o, true) / 2_147_483_648
       else sum += view.getFloat32(o, true)
     }
@@ -129,6 +130,62 @@ export class StreamResampler {
   }
 }
 
+/**
+ * Where to end a full window so no sentence is cut in two: the middle of its last pause, else its quietest spot near
+ * the end, else (steady sound) the whole window. A recognizer drops the half sentences a fixed clock leaves behind.
+ * It reads nothing but the window, so a resumed import cuts at the same places.
+ */
+export function pauseCut(window: Float32Array): number {
+  const step = Math.max(1, Math.floor(window.length / 1200)) // 10 ms of a 12 s window
+  const frames = Math.floor(window.length / step)
+  const power = new Float64Array(frames)
+  let total = 0
+  for (let f = 0; f < frames; f++) {
+    for (let i = f * step; i < (f + 1) * step; i++) power[f] += window[i] * window[i]
+    power[f] /= step
+    total += power[f]
+  }
+  const quiet = 0.005 ** 2 // the live emit floor, as power
+  const minRun = 30 // 0.3 s: longer than a gap between words
+  let end = -1
+  for (let f = frames - 1; f >= Math.floor(frames / 4); f--) {
+    if (power[f] >= quiet) {
+      end = -1
+      continue
+    }
+    if (end < 0) end = f + 1
+    if (end - f >= minRun) {
+      let start = f
+      while (start > 0 && power[start - 1] < quiet) start--
+      return Math.max(Math.floor(frames / 4), Math.floor((start + end) / 2)) * step
+    }
+  }
+  let best = -1
+  let bestPower = total / frames / 4 // only a real dip, half the window's level, is worth a cut
+  for (let f = Math.floor((frames * 3) / 4); f + 10 <= frames; f++) {
+    let sum = 0
+    for (let i = f; i < f + 10; i++) sum += power[i]
+    if (sum / 10 < bestPower) {
+      bestPower = sum / 10
+      best = f + 5
+    }
+  }
+  return best < 0 ? window.length : best * step
+}
+
+/** The `[start, end)` windows ImportChunker would send for a recording that is already whole in memory. */
+export function splitAtPauses(samples: Float32Array, chunkLength: number): Array<[number, number]> {
+  const parts: Array<[number, number]> = []
+  let at = 0
+  while (samples.length - at >= chunkLength) {
+    const next = at + pauseCut(samples.subarray(at, at + chunkLength))
+    parts.push([at, next])
+    at = next
+  }
+  if (at < samples.length || parts.length === 0) parts.push([at, samples.length])
+  return parts
+}
+
 export interface ImportChunkerOptions {
   outRate: number
   chunkLength: number
@@ -137,7 +194,7 @@ export interface ImportChunkerOptions {
   submit(seq: number, samples: Float32Array): Promise<void>
 }
 
-/** Mono audio in at any rate, fixed-size 16 kHz chunks out, in order. */
+/** Mono audio in at any rate, 16 kHz chunks of at most chunkLength out, in order. */
 export class ImportChunker {
   private resampler: StreamResampler | null = null
   private pending: Float32Array
@@ -170,7 +227,14 @@ export class ImportChunker {
       this.pending.set(samples.subarray(at, at + take), this.filled)
       this.filled += take
       at += take
-      if (this.filled === this.options.chunkLength) await this.emit(this.pending.slice())
+      if (this.filled === this.options.chunkLength) {
+        const cut = pauseCut(this.pending)
+        const chunk = this.pending.slice(0, cut)
+        const rest = this.pending.length - cut
+        this.pending.copyWithin(0, cut)
+        await this.emit(chunk)
+        this.filled = rest
+      }
     }
   }
 

@@ -32,6 +32,14 @@ const profilesOf = (raw: Raw): Record<string, Raw> => (raw.accountProfiles ?? {}
 const without = (raw: Raw, keys: readonly string[]): Raw =>
   Object.fromEntries(Object.entries(raw).filter(([key]) => !keys.includes(key)))
 
+/**
+ * The scope personal settings are read and saved under: a signed-out person has a place of their own, so what they
+ * type is kept. Null while a signed-in account is not open yet.
+ */
+export function profileScope(): string | null {
+  return accountScope() ?? (memoryAccess().status === 'signed-out' ? 'signed-out' : null)
+}
+
 /** The user layer as `scope` may see it. */
 export function settingsForAccount(stored: Raw, scope: string | null): Raw {
   if (scope === 'legacy') return without(stored, ['accountProfiles'])
