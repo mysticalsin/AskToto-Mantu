@@ -6930,7 +6930,7 @@ function registerIpc(): void {
         cache: generalAnswerCache,
         proofs: createAnswerProofs(s, currentBrainContextOwner),
         holdsContext: () => contextGrants?.runtime.holdsContext(),
-        betterReady: () => Object.entries(publicSettings().providerReady).some(([p, ok]) => p !== 'local' && ok),
+        betterReady: () => s.routingMode !== 'local' && publicSettings().providerReady,
         audit: (event, detail) => auditLog(event, detail),
         firstVisible: (askId) => askTiming.firstVisible(askId),
         operatorHit: (hit) => (noteQualifyingUse(hit.mode, req.prompt), recordOperatorCacheHitAsk(hit))

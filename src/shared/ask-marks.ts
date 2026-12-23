@@ -4,4 +4,6 @@ export interface AskMarks {
   aboutScreen?: true
   /** A background job whose payload is its whole order. */
   job?: true
+  /** The prompt before main filled the transcript into it. */
+  goalWords?: string
 }
