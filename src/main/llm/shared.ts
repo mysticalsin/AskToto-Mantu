@@ -197,7 +197,8 @@ export function stableTranscriptTail(
 /** The base user turn text for each ask mode (provider-agnostic). */
 function baseUserText(req: AskStart & AskMarks): string {
   // A background job (coach, translation, extraction) words its own order; no document order around it.
-  if (req.job) return clippedTranscript(req.transcript, RECAP_TRANSCRIPT_CAP)
+  if (req.job)
+    return clippedTranscript(req.transcript, req.mode === 'summary' ? SUMMARY_TRANSCRIPT_CAP : RECAP_TRANSCRIPT_CAP)
   switch (req.mode) {
     case 'summary':
       return (

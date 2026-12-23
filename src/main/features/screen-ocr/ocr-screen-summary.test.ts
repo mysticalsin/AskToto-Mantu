@@ -105,7 +105,7 @@ describe('screen capture OCR-first failover and fallback wiring', () => {
     expect(end).toBeGreaterThan(start)
     const body = indexSrc.slice(start, end)
     expect(body).toContain('ocrCapture.formatFallback(ocrText, req.prompt)')
-    expect(body).toContain("turn.send(IPC.streamMeta, { id: req.id, provider: 'local', tier: 'base', usedScreen: true })")
+    expect(body).toContain("provider: 'local', tier: 'base', usedScreen: true, instant: true })")
     expect(body).toContain('if (route.unavailable && tryOcrScreenFallback()) return')
     expect(body).toContain('if (isCapped && allowCrossProviderFailover(req) && failover(attempted.concat(provider), true))')
     expect(body).toContain('if (!gotToken && tryOcrScreenFallback()) return')

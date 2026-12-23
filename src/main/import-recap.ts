@@ -273,7 +273,7 @@ export async function runTranscriptCompletion(
       prompt: '',
       transcript,
       history: [],
-      ...(request.document ? {} : { job: true })
+      ...(request.document ? {} : { job: true as const })
     }
     const rawModel = importRecapModel(provider, settings)
     // M2-0412: fleet policy pins the final model for a provider it governs, same as the ask/ingest
