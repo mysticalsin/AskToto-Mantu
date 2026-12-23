@@ -299,3 +299,15 @@ describe('pasted images are OCR-read for every provider', () => {
     expect(log.mock.calls.map((call) => String(call[0])).join(' ')).not.toContain('sample board')
   })
 })
+
+describe('what an ask keeps after its picture is read', () => {
+  it('stays known as a question about the screen', async () => {
+    const req: { mode: string; prompt: string; image?: string; aboutScreen?: true } = {
+      mode: 'vision',
+      prompt: 'help',
+      image: 'QUJD'
+    }
+    await groundScreenAsk(req, { read: async () => 'text', latest: () => null, redact: false, log: () => {} })
+    expect(req.aboutScreen).toBe(true)
+  })
+})
