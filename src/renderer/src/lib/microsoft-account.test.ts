@@ -118,8 +118,8 @@ describe('microsoftSignInErrorLine', () => {
     expect(microsoftSignInErrorLine('', undefined)).toBe('Sign-in failed.')
   })
 
-  it('names Settings → Calendar for a device that is not configured, not a new account tab', () => {
-    expect(MICROSOFT_SIGN_IN_NOT_CONFIGURED).toContain('Settings → Calendar')
+  it('names Settings → Meetings for a device that is not configured, not a new account tab', () => {
+    expect(MICROSOFT_SIGN_IN_NOT_CONFIGURED).toContain('Settings → Meetings')
     expect(MICROSOFT_SIGN_IN_NOT_CONFIGURED).not.toContain('Settings → Account')
   })
 })
