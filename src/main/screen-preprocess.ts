@@ -14,7 +14,7 @@
  *  - One read at a time. About once a second while the screen is changing, and a hash at least every 6s when
  *    idle. A held Teams score is still fed once a second, without a new capture. The timer pauses when the
  *    screen is locked, the display is asleep, the app is hidden, screen context is off, the front app is
- *    excluded, a private window is up, battery saver is on, or this process is busy.
+ *    excluded, a private window is up, battery saver is on, or the machine is busy.
  *  - Failure backoff (M2-0429): a capture that keeps failing backs off and stops after 5 permission failures.
  *  - Gated: a signed-in session, the `backgroundScreenContext` setting, an on-device reader or a ready local
  *    runtime, Screen Recording already granted on macOS, and a live foreground-window signal.
@@ -113,7 +113,7 @@ export interface ScreenPreprocessDeps {
   fingerprint?: (image: string) => unknown | Promise<unknown>
   /** Lock, sleep, battery saver. Absent in tests: the reader is not paused. */
   readerGates?: () => ReaderGateSnapshot
-  /** Percent of one core. Absent in tests: 0. */
+  /** Busy share of the whole machine. Absent in tests: 0. */
   cpuSample?: () => number
   /** macOS: Screen Recording already granted. Undefined off darwin. */
   screenCaptureGranted?: () => boolean
