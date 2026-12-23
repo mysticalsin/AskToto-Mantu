@@ -63,7 +63,7 @@ describe('the models a person can download themselves', () => {
     await vi.waitFor(async () => expect((await h.card('whisper-small')).state).not.toBe('downloading'))
     await h.library.act('use', 'whisper-small')
     expect((await h.card('whisper-small')).state).toBe('in-use')
-    expect(readChosenTier(join(h.root, 'whisper'))).toBe('whisper-small')
+    expect(await readChosenTier(join(h.root, 'whisper'))).toBe('whisper-small')
     await h.library.act('remove', 'whisper-small')
     expect((await h.card('whisper-small')).state).toBe('not-downloaded')
     expect(existsSync(join(h.root, 'whisper', '.user-removed'))).toBe(true)

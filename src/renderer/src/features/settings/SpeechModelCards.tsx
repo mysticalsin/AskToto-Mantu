@@ -51,9 +51,11 @@ const ACTIONS: Readonly<Record<SpeechModelCard['state'], readonly (readonly [str
 
 export function SpeechModelCardList({
   cards,
+  removing,
   onAction
 }: {
   cards: readonly SpeechModelCard[]
+  removing?: SpeechModelId | null
   onAction: (action: SpeechModelAction, card: SpeechModelCard) => void
 }): JSX.Element {
   return (
@@ -84,7 +86,7 @@ export function SpeechModelCardList({
               .filter(([, action]) => action !== 'remove' || card.id !== 'parakeet-v3')
               .map(([label, action]) => (
                 <TextButton key={action} onClick={() => onAction(action, card)}>
-                  {label}
+                  {action === 'remove' && removing === card.id ? 'Confirm removal' : label}
                 </TextButton>
               ))}
           </div>
@@ -116,6 +118,8 @@ export function SpeechModelCards({
     },
     [onUse]
   )
+  // Remove takes a second click on the same card, in place of a native dialog.
+  const [removing, setRemoving] = useState<SpeechModelId | null>(null)
   const moving = cards.some((card) => card.state === 'downloading')
   useEffect(() => {
     run()
@@ -126,8 +130,10 @@ export function SpeechModelCards({
   return (
     <SpeechModelCardList
       cards={cards}
+      removing={removing}
       onAction={(action, card) => {
-        if (action === 'remove' && !window.confirm(`Remove ${card.label} from this computer?`)) return
+        if (action === 'remove' && removing !== card.id) return setRemoving(card.id)
+        setRemoving(null)
         run({ action, id: card.id })
       }}
     />

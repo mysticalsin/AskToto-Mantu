@@ -46,10 +46,10 @@ export async function runSpeechSpeedCheck(captureActive: () => boolean): Promise
     liveModel: installedLiveModel,
     machine: () => ({ cpu: cpus()[0]?.model ?? '', cores: cpus().length }),
     now: () => performance.now(),
-    read: async () => readSpeechSpeed() as SpeechSpeedRecord | null,
+    read: async () => (await readSpeechSpeed()) as SpeechSpeedRecord | null,
     write: (record) => atomicSavedWrite(recordPath(), Buffer.from(JSON.stringify(record)))
   })
-  noteAutomaticEngine()
+  await noteAutomaticEngine()
   const result = await check()
   if (result.outcome !== 'measured' && result.outcome !== 'already') return
   const { record } = result

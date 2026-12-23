@@ -1,13 +1,12 @@
 /** Electron side of the speech model cards, and the one step down for an engine Métis chose itself. */
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { access, readFile, rm, writeFile } from 'node:fs/promises'
 import { cpus, totalmem } from 'node:os'
 import { join } from 'node:path'
 import { app, net, type IpcMain, type IpcMainInvokeEvent } from 'electron'
 import { COHERE_DEVICE_TIERS, type CohereDeviceTierId } from '@shared/cohere-device-tier'
 import { isCloudOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { steppedDownEngine, type SpeechPcFacts, type SpeechSpeed } from '@shared/speech-model-choice'
-import { SPEECH_MODELS_CHANNEL, type SpeechModelAction, type SpeechModelsReply } from '@shared/speech-model-cards'
-import type { SpeechModelId, SpeechModelRow } from '@shared/speech-model-table'
+import type { SpeechModelRow } from '@shared/speech-model-table'
 import { WHISPER_DEVICE_TIERS, type WhisperDeviceTierId } from '@shared/whisper-device-tier'
 import { parakeetModelReady } from '../asr-bundled-ensure'
 import { userDataSpeechPackRoot } from '../asr-lean-pack'
@@ -17,6 +16,7 @@ import type { AutoBackup } from '../features/components/speech-pack/auto-backup'
 import { availableMemoryGB } from '../llm/available-memory'
 import { mainLog } from '../logger'
 import { hostAllowed } from '../net/egress-policy'
+import { registerSpeechModelsIpc } from '../ipc/speech-models-ipc'
 import { parakeetRelease } from '../parakeet'
 import { speechBackupStatus } from '../speech-backup-status'
 import { meetingPace } from '../speech-behind'
@@ -41,8 +41,15 @@ const userFile = (name: string): string => join(app.getPath('userData'), name)
 const PARAKEET_WANTED = 'speech-parakeet-wanted'
 const AUTOMATIC_ENGINE = 'speech-engine-automatic'
 
+const exists = (name: string): Promise<boolean> =>
+  access(userFile(name)).then(
+    () => true,
+    () => false
+  )
+
+let wanted = false
 /** A person asked for Parakeet: the lean backup is then not "a second model nothing needs". */
-export const parakeetWanted = (): boolean => existsSync(userFile(PARAKEET_WANTED))
+export const parakeetWanted = (): boolean => wanted
 
 let backup: AutoBackup | null = null
 
@@ -55,9 +62,9 @@ export function speechPc(): SpeechPcFacts {
   }
 }
 
-export function readSpeechSpeed(): SpeechSpeed | null {
+export async function readSpeechSpeed(): Promise<SpeechSpeed | null> {
   try {
-    const record = JSON.parse(readFileSync(userFile('speech-speed.json'), 'utf8')) as SpeechSpeed
+    const record = JSON.parse(await readFile(userFile('speech-speed.json'), 'utf8')) as SpeechSpeed
     return Number.isFinite(record?.realTimeFactor) && record.realTimeFactor > 0 ? record : null
   } catch {
     return null
@@ -122,7 +129,7 @@ function speechModels(): SpeechModelLibrary {
     blocked: blockedReason,
     pc: speechPc,
     osLocale: () => app.getLocale?.() ?? null,
-    speed: async () => readSpeechSpeed(),
+    speed: readSpeechSpeed,
     tier: tierOf,
     automatic: automaticProgress,
     fetchImpl: (url, init) => net.fetch(url as string, init),
@@ -131,11 +138,13 @@ function speechModels(): SpeechModelLibrary {
     parakeet: {
       state: parakeetState,
       download: () => {
-        writeFileSync(userFile(PARAKEET_WANTED), '1\n', 'utf8')
+        wanted = true
+        void writeFile(userFile(PARAKEET_WANTED), '1\n', 'utf8').catch(() => undefined)
         void backup?.action('backup-enable').then(() => backup?.update())
       },
       cancel: () => {
-        rmSync(userFile(PARAKEET_WANTED), { force: true })
+        wanted = false
+        void rm(userFile(PARAKEET_WANTED), { force: true })
         void backup?.action('backup-disable')
       }
     }
@@ -149,35 +158,36 @@ export function registerSpeechModels(deps: {
   backup: AutoBackup | null
 }): void {
   backup = deps.backup
-  deps.ipcMain.handle(SPEECH_MODELS_CHANNEL, async (event, raw?: unknown): Promise<SpeechModelsReply> => {
-    deps.assertMainWindow(event)
-    if (!deps.requireAuth()) return { cards: [], pace: meetingPace.read() }
-    const request = (raw ?? {}) as { action?: SpeechModelAction | 'pace'; id?: SpeechModelId }
-    // The meeting screen only asks how the transcript is doing: no disk or memory reads for that.
-    if (request.action === 'pace') return { cards: [], pace: meetingPace.read() }
-    if (request.action && request.id) {
-      // A person's own "Use" ends the automatic choice.
-      if (request.action === 'use') rmSync(userFile(AUTOMATIC_ENGINE), { force: true })
-      await speechModels().act(request.action, request.id)
+  void exists(PARAKEET_WANTED).then((found) => (wanted ||= found))
+  registerSpeechModelsIpc({
+    ...deps,
+    pace: meetingPace.read,
+    run: async ({ action, id }) => {
+      if (action && action !== 'pace' && id) {
+        // A person's own "Use" ends the automatic choice.
+        if (action === 'use') await rm(userFile(AUTOMATIC_ENGINE), { force: true })
+        await speechModels().act(action, id)
+      }
+      return speechModels().list()
     }
-    return { cards: await speechModels().list(), pace: meetingPace.read() }
   })
 }
 
 /** Remembers, before setup is finished, that the engine in use is one Métis picked. */
-export function noteAutomaticEngine(): void {
+export async function noteAutomaticEngine(): Promise<void> {
   const settings = getSettings()
-  if (settings.onboardingDone || companyEngine() || existsSync(userFile(AUTOMATIC_ENGINE))) return
-  writeFileSync(userFile(AUTOMATIC_ENGINE), settings.asrEngine, 'utf8')
+  if (settings.onboardingDone || companyEngine() || (await exists(AUTOMATIC_ENGINE))) return
+  await writeFile(userFile(AUTOMATIC_ENGINE), settings.asrEngine, 'utf8')
 }
 
 /** The speed check found this PC too slow: move an automatic engine one step down, once its model is here. */
 export async function stepDownIfSlow(speed: SpeechSpeed): Promise<void> {
   const marker = userFile(AUTOMATIC_ENGINE)
-  if (!existsSync(marker) || companyEngine()) return
+  const automatic = await readFile(marker, 'utf8').catch(() => null)
+  if (automatic === null || companyEngine()) return
   const settings = getSettings()
   // Someone chose another engine since: that choice stays, and nothing here is automatic any more.
-  if (readFileSync(marker, 'utf8').trim() !== settings.asrEngine) return rmSync(marker, { force: true })
+  if (automatic.trim() !== settings.asrEngine) return rm(marker, { force: true })
   if (!speed.modelId.startsWith(settings.asrEngine)) return
   const down = steppedDownEngine(settings.asrEngine, speed.realTimeFactor, {
     pc: speechPc(),
@@ -188,10 +198,10 @@ export async function stepDownIfSlow(speed: SpeechSpeed): Promise<void> {
   const id = down === 'cohere' ? 'cohere-transcribe-2-nano' : 'whisper-base'
   await speechModels().act('download', id)
   await speechModels().finished(id)
-  if (!speechModels().present(id)) return
+  if (!(await speechModels().present(id))) return
   // Written before the switch, so the runtime loads Base and not a larger size already on disk.
-  if (down === 'whisper') writeChosenTier(whisperSherpaRoot(), id)
-  writeFileSync(marker, down, 'utf8')
+  if (down === 'whisper') await writeChosenTier(whisperSherpaRoot(), id)
+  await writeFile(marker, down, 'utf8')
   setSettings({ asrEngine: down })
   mainLog.info(`[speech-speed] ${speed.modelId} is too slow here, now using ${id}`)
 }

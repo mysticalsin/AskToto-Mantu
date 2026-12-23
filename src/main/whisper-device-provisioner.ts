@@ -600,7 +600,7 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
     if (deps.selectedEngine() !== 'whisper') return null
     if (options.resetUserRemoved) setUserRemoved(false)
     // A size the person picked is never followed by a second, automatic download.
-    if (isUserRemoved() || readChosenTier(deps.rootDir())) return null
+    if (isUserRemoved() || (await readChosenTier(deps.rootDir()))) return null
     if (!(await deps.runtimeAvailable())) return null
     if (deps.isCloudOnly()) return null
     // A blocked host is left to installTier, which records why; a silent return read as "still downloading".

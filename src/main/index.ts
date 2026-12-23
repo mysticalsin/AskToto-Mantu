@@ -85,11 +85,7 @@ import {
 import { streamSourceAudioToDecoder } from './lifecycle/import-decoder-stream'
 import { scheduleBootTempSweepsAndDraftRecovery, startPostWindowBootServices } from './lifecycle/boot-post-window'
 import { triggerDefaultPostInstallModels } from './lifecycle/post-install-models'
-import {
-  ensureCommandSpeechModel,
-  liveSpeechModelReady,
-  transcribeCommandSpeech
-} from './lifecycle/command-speech-wiring'
+import * as commandSpeech from './lifecycle/command-speech-wiring'
 import { confirmProfileRecoveryDialog, formatRecapPdfExportResult } from './lifecycle/ask-eligibility-format'
 import {
   installAsrVocabularySnapshot,
@@ -1545,7 +1541,7 @@ const micGate = createCommandMicAvailability({
   requireAuth,
   getSettings,
   modelReady: parakeetModelReady,
-  cohereReady: liveSpeechModelReady
+  cohereReady: commandSpeech.liveSpeechModelReady
 })
 const { availability: commandMicAvailability, refreshPresence } = micGate
 const commandLeaseCurrentAndAllowed = commandLeaseGuard(commandMicAvailability, inputSessionAuthority)
@@ -1600,9 +1596,9 @@ commandSpeechCapture = new CommandSpeechCapture({
   transcribe: async (samples) => {
     const sessionId = commandMicActivationLeaseId
     if (!sessionId || !commandLeaseCurrentAndAllowed(sessionId)) throw new Error('command_policy_blocked')
-    await ensureCommandSpeechModel()
+    await commandSpeech.ensureCommandSpeechModel()
     if (!commandLeaseCurrentAndAllowed(sessionId)) throw new Error('command_policy_blocked')
-    return transcribeCommandSpeech(samples, { priority: 'dictation' })
+    return commandSpeech.transcribeCommandSpeech(samples, { priority: 'dictation' })
   },
   ingestTranscript: (text) => {
     if (!voiceActions?.onTranscript(text)) getMetisCommandRuntime()?.ingestTranscript(text, 'command')
@@ -1625,8 +1621,8 @@ conversation.init({
   window: () => win,
   availability: commandMicAvailability,
   authority: inputSessionAuthority,
-  ensureParakeet: ensureCommandSpeechModel,
-  transcribe: transcribeCommandSpeech
+  ensureParakeet: commandSpeech.ensureCommandSpeechModel,
+  transcribe: commandSpeech.transcribeCommandSpeech
 })
 installAsrVocabularySnapshot()
 voiceActions = createVoiceActionsRuntime({
