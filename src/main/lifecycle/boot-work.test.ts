@@ -289,6 +289,34 @@ describe('boot wiring in index.ts (M2-0518)', () => {
     }
   })
 
+  // MF-100: launch work nothing needs before the first paint.
+  it.each([
+    'pruneCrashLogs',
+    "runStep('initializeImportJobs'",
+    'refreshAndPersistDust',
+    'startOperatorEnrollment',
+    'startOperatorRuntime',
+    'startOperatorOverlayPoll',
+    "runStep('startMeetingNotifier'",
+    "runStep('initAutoUpdate'"
+  ])('defers the %s call until the boot window has shown', (name) => {
+    const calls = [
+      { sourceFile: indexSource, stopAt: bootCallback! },
+      { sourceFile: postWindowSource, stopAt: postWindowSource as ts.Node }
+    ].flatMap(({ sourceFile, stopAt }) =>
+      findAll(
+        stopAt,
+        (node) =>
+          ts.isCallExpression(node) &&
+          (node.expression.getText(sourceFile) === name || node.getText(sourceFile).startsWith(`${name},`))
+      ).map((node) => ({ sourceFile, stopAt, node }))
+    )
+    expect(calls.length, `${name} is never called at launch`).toBeGreaterThan(0)
+    for (const call of calls) {
+      expect(insideBootJob(call.sourceFile, call.stopAt, call.node), `${name} runs outside bootWork.run`).toBe(true)
+    }
+  })
+
   it('primes the ASR bundled-status probe only through the boot-work queue', () => {
     expect(bootCallback).toBeDefined()
     const bootText = bootCallback!.getText(indexSource)

@@ -60,7 +60,7 @@ export function createMeetingPhaseLifecycleCallbacks(deps: {
           // Lowest tier: nothing is fetched or loaded beside speech; the pass after Stop loads the model.
           if (voiceNamesAfterStop())
             void whenMeetingOver()
-              .then(ensureSpeakerEmbeddingModel)
+              .then(() => ensureSpeakerEmbeddingModel())
               .catch(() => undefined)
           else
             void ensureSpeakerEmbeddingModel()

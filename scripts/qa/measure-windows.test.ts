@@ -235,7 +235,7 @@ describe('runner-only changes', () => {
     try {
       expect(() => allowNoSsoOnRunner({ ProgramData: programData }, () => {})).toThrow(/hosted/)
       const remove = allowNoSsoOnRunner(env, (args: string[]) => calls.push(args))
-      expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ allowNoSso: true })
+      expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ allowNoSso: true, allowDebugSwitches: true })
       expect(calls).toEqual([
         [file, '/inheritance:r', '/grant:r', '*S-1-5-18:(F)', '*S-1-5-32-544:(F)', '*S-1-5-32-545:(R)'],
         [file, '/setowner', '*S-1-5-32-544']

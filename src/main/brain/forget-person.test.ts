@@ -8,13 +8,25 @@ import { MeetingExtractionSchema, type MeetingExtraction, type MeetingRef } from
 const audit = vi.hoisted(() => vi.fn())
 vi.mock('./../logger', async (orig) => ({ ...(await orig<typeof import('../logger')>()), auditLog: audit }))
 vi.mock('electron')
-const wiki = vi.hoisted(() => ({ fail: false }))
+const wiki = vi.hoisted(() => ({ fail: false, refuse: false }))
+const copies = vi.hoisted(() => ({ unreadable: 0 }))
+vi.mock('./retract-copies', async (orig) => {
+  const real = await orig<typeof import('./retract-copies')>()
+  return {
+    ...real,
+    scrubCopies: async (...args: Parameters<typeof real.scrubCopies>) => {
+      const out = await real.scrubCopies(...args)
+      return { ...out, unverifiable: out.unverifiable + copies.unreadable }
+    }
+  }
+})
 vi.mock('./publish', async (orig) => {
   const real = await orig<typeof import('./publish')>()
   return {
     ...real,
     removeFromWiki: (...args: Parameters<typeof real.removeFromWiki>) => {
       if (wiki.fail) throw new Error('synthetic wiki failure')
+      if (wiki.refuse) return Promise.resolve(false)
       return real.removeFromWiki(...args)
     }
   }
@@ -269,6 +281,8 @@ function filesContaining(...needles: string[]): string[] {
 
 beforeEach(async () => {
   audit.mockClear()
+  wiki.refuse = false
+  copies.unreadable = 0
   wiki.fail = false
   useStorageForTests()
   folder = mkdtempSync(join(tmpdir(), 'synthetic-forget-'))
@@ -298,6 +312,18 @@ describe('forgetPerson', () => {
     expect(second.ok && second.found && second.complete).toBe(true)
     expect(readPerson(s, 'quentin-vale')).toBeNull()
     expect(filesContaining('quentin', 'vale')).toEqual([])
+  })
+
+  it('does not count a page it could not remove as removed', async () => {
+    wiki.refuse = true
+    const r = await forgetPerson(s, 'quentin-vale')
+    expect(r).toMatchObject({ complete: false, counts: { wiki_pages: 0 } })
+  })
+
+  it('reports how many saved copies it could not read', async () => {
+    copies.unreadable = 2
+    const r = await forgetPerson(s, 'quentin-vale')
+    expect(r).toMatchObject({ complete: true, counts: { unverifiable: 2 } })
   })
 
   it('leaves no trace of the person in any store, while everyone else survives', async () => {

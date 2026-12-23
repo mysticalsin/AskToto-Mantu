@@ -1,5 +1,6 @@
 // A packaged build with no sign-in configuration walls every privileged call, so nothing can be seeded. The documented
-// opt-out is a machine-wide managed-config that only an administrator can write. A hosted runner writes one for the
+// opt-out is a machine-wide managed-config that only an administrator can write; it also lets the run attach over
+// --remote-debugging-port, which an installed app otherwise refuses. A hosted runner writes one for the
 // length of the measurement, locked down the way src/main/win-security.ts requires, by SID so no locale matters.
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -29,7 +30,7 @@ export function allowNoSsoOnRunner(env = process.env, run = icacls) {
     }
   }
   try {
-    writeFileSync(file, '{"allowNoSso":true}\n', { flag: 'wx' })
+    writeFileSync(file, '{"allowNoSso":true,"allowDebugSwitches":true}\n', { flag: 'wx' })
     run([file, '/inheritance:r', '/grant:r', '*S-1-5-18:(F)', '*S-1-5-32-544:(F)', '*S-1-5-32-545:(R)'])
     run([file, '/setowner', '*S-1-5-32-544'])
   } catch (error) {

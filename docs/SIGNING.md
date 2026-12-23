@@ -187,6 +187,9 @@ until one of these is deployed machine-wide:
 - the Azure IDs above, or
 - `"allowNoSso": true`, for a deliberate single-user install with no Microsoft sign-in.
 
+`"allowDebugSwitches": true` in the same machine-wide file lets a test machine attach to the app. Without it an
+installed app does not start with `--remote-debugging-port`, `--inspect` or similar switches.
+
 `allowNoSso` is read only from the machine-wide file above; the per-user `managed-config.json` is ignored for this
 key because the walled user can write it. `requireAuth: true` still wins over `allowNoSso`. `ASKTOTO_ALLOW_NO_SSO=1`
 does the same only for a scripted harness launch with the Node inspector live (the release gate's throwaway copy).

@@ -21,6 +21,7 @@ import {
 } from 'electron'
 import { join, dirname } from 'node:path'
 import { applyLowSpecChromiumSwitches } from './low-spec-switches'
+import { guardLaunch } from './launch-guard'
 import { registerAppTray } from './tray/tray-registry'
 import {
   applyLocalSpeakerNameResolution as applyLocalSpeakerNameResolutionWithDeps,
@@ -1123,6 +1124,7 @@ function makeRefreshDustAuth(current: {
 //
 // `??=` runs only when ASKTOTO_USERDATA is set, so an explicit override already in the environment
 // stays untouched — including forcing the file keystore on Windows for isolated QA.
+guardLaunch(app) // before the app is ready and before it appends switches of its own
 // ENT-029: Métis branding without non-ASCII Chromium headers; run before any display-name change or session.
 freezeAsciiUserAgent(app)
 if (process.platform === 'darwin' && !localKeystoreEnabled()) process.env.ASKTOTO_MAC_KEYCHAIN_KEY = '1'
@@ -1181,10 +1183,8 @@ if (app.isPackaged && /^asktoto/i.test(app.getName())) {
   }
 }
 
-// Local-only native crash capture (zero telemetry; minidumps stay in userData/crashDumps). Must run before ready.
-crashReporter.start({ uploadToServer: false })
-// Keep Chromium from deprioritizing the hidden transcription worker renderer. Must run before ready.
-app.commandLine.appendSwitch('disable-renderer-backgrounding')
+crashReporter.start({ uploadToServer: false }) // local minidumps only (zero telemetry); before ready
+app.commandLine.appendSwitch('disable-renderer-backgrounding') // the hidden transcription worker; before ready
 applyLowSpecChromiumSwitches(app.commandLine)
 // QA-identity builds only (compiled out of shipping bytes): a profile WAV may feed Chromium's fake mic. Before ready.
 if (QA_IDENTITY_BUILD) installQaCaptureSource(app, auditLog)
@@ -8481,7 +8481,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
           /* best-effort — never block startup */
         }
       }
-      void pruneCrashLogs(app.getPath('userData')) // stale crash logs: keep the newest 5 (best-effort)
+      bootWork.run('pruneCrashLogs', () => pruneCrashLogs(app.getPath('userData'))) // keeps the newest 5
       // MQA-175: the JS-level handlers below cannot see every death. A native C++ exception — Chromium's
       // OSCrypt raising std::out_of_range on a sync-mangled encrypted file, the shape that killed six
       // consecutive launches of the shipped 1.5.4 Windows build — unwinds past V8 entirely, so nothing in
@@ -8639,7 +8639,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       }
       // In runStep: refreshAndPersistDust does synchronous work first, and a throw here must never abort the
       // tray, shortcuts and window creation below.
-      runStep('refreshDustSession', () => refreshAndPersistDust('startup'))
+      bootWork.run('refreshDust', () => runStep('refreshDustSession', () => refreshAndPersistDust('startup')))
       // Keep the session warm for the app's whole lifetime: re-mint whenever the token passes 45 min of
       // its ~1h life, so it never expires mid-meeting and the user never sees a Dust reconnect. The
       // OAuth refresh is single-flighted, so this is safe alongside the on-401 path.
@@ -8686,7 +8686,7 @@ if (!claimStartup({ ...ctx, reveal: () => reveal('second-instance', { focus: tru
       bootWork.run('ensureMeetingsFolder', () =>
         runStep('ensureMeetingsFolder', () => ensureMeetingsFolder(getSettings()))
       )
-      runStep('initializeImportJobs', initializeImportJobs)
+      bootWork.run('importJobs', () => runStep('initializeImportJobs', initializeImportJobs))
       const importRecoverRetry: { current: ReturnType<typeof setTimeout> | null } = { current: null }
       const recoverImports = (): Promise<unknown> | undefined =>
         scheduleImportRecovery({

@@ -42,6 +42,11 @@ export function redactProxyUrl(raw: string): string {
   }
 }
 
+/** Removes `user:password@` from every URL inside a longer text, such as a program's error output. */
+export function redactUrlCredentials(text: string): string {
+  return text.replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^/\s"'@]+@/gi, '$1')
+}
+
 /**
  * Parse the result of Electron's `session.resolveProxy(url)` into a proxy URL undici can use, or null
  * for a direct connection.
