@@ -414,8 +414,7 @@ function completeLiveSpeakerReceipt(startedAt: number): void {
 
   const savedFile = receipt.savedFile
   const spooledRemote = typeof liveThemSpool !== 'undefined' ? liveThemSpool.takeForDiarization(receipt.key) : null
-  // Instant (< 1 ms) local multi-signal name resolution (self-intros + direct-address handoffs +
-  // calendar attendees + N-1 elimination) runs immediately on Zoom/Meet/Teams before Teams VTT arrives.
+  // Names heard in the call (introductions, direct address, evidenced invitees) are applied before any Teams VTT.
   void applyLocalSpeakerNameResolution(startedAt, savedFile)
     .then(() => {
       if (spooledRemote && speakerIdProcessingEnabled()) {

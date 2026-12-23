@@ -26,6 +26,7 @@ describe('Multi-signal real speaker name resolver', () => {
     const t0 = 1_700_000_000_000
     const res = resolveClusterDisplayNames({
       operatorName: 'Tony Walteur',
+      callMatched: true,
       attendees: ['Sarah Chen', 'Marc Dubois', 'David Moreau'],
       knownBindings: new Map([['Speaker 1', 'Sarah Chen']]),
       turns: [
@@ -61,6 +62,7 @@ describe('Multi-signal real speaker name resolver', () => {
     const t0 = 1_700_000_000_000
     const res = resolveClusterDisplayNames({
       operatorName: 'Tony Walteur',
+      callMatched: true,
       attendees: ['Sarah Chen', 'Marc Dubois'],
       knownBindings: new Map([['Speaker 1', 'Sarah Chen']]),
       turns: [
@@ -78,6 +80,7 @@ describe('Multi-signal real speaker name resolver', () => {
   it('resolves real-world ASR phonetic first-name drift (Mark -> Marc Laurent) against calendar roster', () => {
     const t0 = 1_700_000_000_000
     const res = resolveClusterDisplayNames({
+      callMatched: true,
       attendees: ['Claire Martin', 'Marc Laurent', 'Nicolas Dupont'],
       turns: [
         { speaker: 'them', name: 'Speaker 1', text: "Hello everyone I'm Clare welcome to the review.", t: t0 },

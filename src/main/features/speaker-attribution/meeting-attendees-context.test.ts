@@ -20,6 +20,8 @@ import {
   selectActiveCalendarMeeting,
   setActiveMeetingContext
 } from './meeting-attendees-context'
+import { noteCallWindowTitles, pinRecordingInvite } from '../../recording-invite'
+import { noteRecording } from '../live-coach/recording-session'
 import type { CalendarEventWithAttendees } from '../../calendar'
 
 const NOW = Date.parse('2026-11-30T14:00:00Z')
@@ -183,6 +185,9 @@ describe('refreshActiveMeetingAttendees and 1-on-1 safety invariant', () => {
   })
 
   it('resolves 1-on-1 single attendee only while at most 1 remote cluster exists', () => {
+    noteRecording(true, NOW, NOW)
+    pinRecordingInvite(NOW, { operatorName: 'Quinn Host', attendees: ['Sera Voss'], subject: 'Product sync' })
+    noteCallWindowTitles(['Product sync | Microsoft Teams'])
     setActiveMeetingContext({ operatorName: 'Quinn Host', attendees: ['Sera Voss'] })
     expect(activeSingleAttendeeName()).toBe('Sera Voss')
     expect(resolveSingleAttendeeForLiveCluster('Speaker 1', 1)).toBe('Sera Voss')
@@ -195,5 +200,6 @@ describe('refreshActiveMeetingAttendees and 1-on-1 safety invariant', () => {
     setActiveMeetingContext({ operatorName: 'Quinn Host', attendees: ['Sera Voss', 'Orin Pell'] })
     expect(activeSingleAttendeeName()).toBeNull()
     expect(resolveSingleAttendeeForLiveCluster('Speaker 1', 1)).toBeNull()
+    noteRecording(false)
   })
 })

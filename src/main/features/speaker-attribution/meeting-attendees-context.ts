@@ -1,7 +1,7 @@
 /**
  * Active calendar meeting attendee context for live speaker attribution.
  *
- * Reads the calendar meeting that is running, or about to start, filters out cancelled/declined/all-day events, rooms/bots/resources, and the operator's own identity,
+ * Reads the calendar meeting that is running, or about to start, filters out cancelled, declined and all-day events, * rooms, bots, resources and the operator's own identity,
  * enriches email-only attendees from Brain person names, and seeds speaker-from-screen (`setScreenUserName`
  * and `setScreenPeople`) plus live 1-on-1 single-attendee attribution.
  */

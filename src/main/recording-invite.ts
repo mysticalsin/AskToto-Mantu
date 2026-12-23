@@ -3,6 +3,9 @@
  * recording's start time. It sits outside features so the calendar read that chooses and the save that writes it can
  * both reach it. Nothing else inherits it: an import or a pulled transcript has no entry.
  */
+import { judgeCallWindows } from './call-window-match'
+import { recordingMeetingStart } from './features/live-coach/recording-session'
+
 export { onRecordingEnded, recordingMeetingStart } from './features/live-coach/recording-session'
 
 export interface RecordingInvite {
@@ -12,7 +15,10 @@ export interface RecordingInvite {
 }
 
 const INVITE_CAP = 50
+const WINDOW_TITLE_CAP = 100
+const CALL_APP = /teams|zoom|meet|webex/i
 const invites = new Map<number, RecordingInvite>()
+const windows = new Map<number, Set<string>>()
 let epoch = 0
 
 /** Moves each time everything is forgotten, so a calendar answer asked for before then is not kept. */
@@ -24,6 +30,19 @@ export function recordingInviteEpoch(): number {
 export function clearRecordingInvites(): void {
   epoch += 1
   invites.clear()
+  windows.clear()
+}
+
+/** The call windows open now, kept in memory only, as evidence of which meeting the running recording is. */
+export function noteCallWindowTitles(titles: readonly string[] | null): void {
+  const meeting = recordingMeetingStart()
+  if (meeting === null || !titles) return
+  const seen = windows.get(meeting) ?? new Set<string>()
+  for (const title of titles) {
+    if (seen.size < WINDOW_TITLE_CAP && CALL_APP.test(title)) seen.add(title)
+  }
+  windows.set(meeting, seen)
+  while (windows.size > INVITE_CAP) windows.delete(windows.keys().next().value!)
 }
 
 /** The first choice wins: a meeting that overruns keeps its own title and invitees. */
@@ -41,6 +60,18 @@ export function pinRecordingInvite(startedAt: number, invite: RecordingInvite): 
   while (invites.size > INVITE_CAP) invites.delete(invites.keys().next().value!)
 }
 
-export function recordingInvite(startedAt: number): RecordingInvite | null {
-  return invites.get(startedAt) ?? null
+/** Whether that recording was booked at all, even on an invite its call window later ruled out. */
+export function hasRecordingInvite(startedAt: number): boolean {
+  return invites.has(startedAt)
+}
+
+/**
+ * The invite as a hint about that recording: none when its call window was another meeting, and `callMatched` only
+ * when a window showed this one.
+ */
+export function recordingInvite(startedAt: number): (RecordingInvite & { callMatched: boolean }) | null {
+  const invite = invites.get(startedAt)
+  if (!invite) return null
+  const verdict = judgeCallWindows(windows.get(startedAt) ?? [], invite.subject, invite.attendees)
+  return verdict === 'other' ? null : { ...invite, callMatched: verdict === 'matched' }
 }

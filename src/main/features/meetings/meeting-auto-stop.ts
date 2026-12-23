@@ -207,11 +207,7 @@ export function evaluateMeetingAutoStopStep(
   if (timers.windowClosedSince !== null) {
     pendingCandidates.push({
       reason: 'call_window_closed',
-      remainingMs: Math.max(
-        0,
-        rejoinGraceMs - (effNow - timers.windowClosedSince),
-        rejoinGraceMs - silenceElapsedMs
-      )
+      remainingMs: Math.max(0, rejoinGraceMs - (effNow - timers.windowClosedSince), rejoinGraceMs - silenceElapsedMs)
     })
   }
   if (timers.trackedAudioEndedSince !== null) {

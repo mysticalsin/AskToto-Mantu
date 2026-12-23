@@ -17,7 +17,11 @@ export interface SpeakerPostStopDeps {
     ) => Promise<{ segments: DiarizationSegment[]; speakerCount: number } | null>
   }
   recallRead: (file: string) => Promise<{ ok: boolean; lines?: TranscriptLine[] }>
-  getActiveMeetingContext: () => { attendees?: readonly string[]; operatorName?: string | null }
+  getActiveMeetingContext: () => {
+    attendees?: readonly string[]
+    operatorName?: string | null
+    callMatched?: boolean
+  }
   requireAuth: () => boolean
   authStatus: () => { name?: string | null }
   updateMeetingTranscript: (settings: any, file: string, lines: TranscriptLine[]) => Promise<{ ok: boolean }>
@@ -47,15 +51,8 @@ export async function refineLiveSavedSpeakersWithPyAnnote(
   let helperReleased = false
   let shouldReingest = false
   try {
-    const preCtx = deps.getActiveMeetingContext()
-    const attendeeCap =
-      preCtx.attendees && preCtx.attendees.length > 0
-        ? Math.min(10, Math.max(2, preCtx.attendees.length + 1))
-        : undefined
-    const diarized = await deps.getSpeakerId().diarizeAudio(spooled.pcm, {
-      owner: 'live',
-      ...(attendeeCap ? { vbx: { maxSpeakers: attendeeCap } } : {})
-    })
+    // No cap from the invite: guests and several people in one room would be merged. The diarizer's own bound holds.
+    const diarized = await deps.getSpeakerId().diarizeAudio(spooled.pcm, { owner: 'live' })
     // Release the 31-115 MB Float32 PCM buffer immediately once diarization completes,
     // before transcript read/write and brain re-ingest run.
     spooled.pcm = new Float32Array(0)
@@ -69,6 +66,7 @@ export async function refineLiveSavedSpeakersWithPyAnnote(
     const resolved = resolveClusterDisplayNames({
       turns: realigned.lines,
       attendees: ctx.attendees,
+      callMatched: ctx.callMatched,
       operatorName,
       knownBindings: realigned.preservedBindings
     })
@@ -123,6 +121,7 @@ export async function applyLocalSpeakerNameResolution(deps: SpeakerPostStopDeps,
   const resolved = resolveClusterDisplayNames({
     turns: read.lines,
     attendees: ctx.attendees,
+    callMatched: ctx.callMatched,
     operatorName
   })
   if (resolved.mapping.size === 0) return 0

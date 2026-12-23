@@ -21,6 +21,8 @@ import {
   clearActiveMeetingState,
   setActiveMeetingContext
 } from './features/speaker-attribution/active-meeting-state'
+import { noteCallWindowTitles, pinRecordingInvite } from './recording-invite'
+import { noteRecording } from './features/live-coach/recording-session'
 
 function embeddingFor(axis: number): Float32Array {
   const embedding = new Float32Array(8)
@@ -449,6 +451,10 @@ describe('keyed transient speaker sessions', () => {
   })
 
   it('attributes 1-on-1 calendar attendee to Speaker 1, stops when Speaker 2 joins, and works while extractor is unavailable', async () => {
+    noteRecording(true, 1796050009999, 1796050009999)
+    const invite = { operatorName: 'Quinn Host', attendees: ['Sera Voss'], subject: 'Acme review' }
+    pinRecordingInvite(1796050009999, invite)
+    noteCallWindowTitles(['Acme review | Microsoft Teams'])
     setActiveMeetingContext({ operatorName: 'Quinn Host', attendees: ['Sera Voss'] })
     const id = makeId()
     const liveKey = 'live:1796050009999'
@@ -474,5 +480,6 @@ describe('keyed transient speaker sessions', () => {
     // Without a 1-on-1 attendee, missing extractor still degrades cleanly to null.
     clearActiveMeetingState()
     expect(await noExtractor.labelSessionWindow('live:1796050010000', windowFor(0), 'live')).toBeNull()
+    noteRecording(false)
   })
 })

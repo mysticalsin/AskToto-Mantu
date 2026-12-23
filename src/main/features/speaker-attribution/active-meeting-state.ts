@@ -6,11 +6,18 @@
 import { cleanRosterDisplayName } from '@shared/speaker-attribution/roster-names'
 import { isReservedSpeakerName } from '@shared/speaker-names'
 import { isAnonymousSpeakerName } from '@shared/speaker-screen-names'
-import { clearRecordingInvites, recordingInvite } from '../../recording-invite'
+import {
+  clearRecordingInvites,
+  hasRecordingInvite,
+  recordingInvite,
+  recordingMeetingStart
+} from '../../recording-invite'
 
 export interface ActiveMeetingAttendeesSnapshot {
   operatorName: string | null
   attendees: string[]
+  /** Set only for a recording whose call window showed the invited meeting. */
+  callMatched?: boolean
 }
 
 export const RESOURCE_NAME_RE =
@@ -64,13 +71,24 @@ export function setActiveMeetingContext(context: ActiveMeetingAttendeesSnapshot)
 /** The invite of that recording, for work that follows it (speaker naming). Never another recording's. */
 export function recordingContext(startedAt: number): ActiveMeetingAttendeesSnapshot {
   const invite = recordingInvite(startedAt)
-  return { operatorName: invite?.operatorName ?? null, attendees: [...(invite?.attendees ?? [])] }
+  return {
+    operatorName: invite?.operatorName ?? null,
+    attendees: [...(invite?.attendees ?? [])],
+    callMatched: invite?.callMatched === true
+  }
+}
+
+/** The live invitees, or nobody once the running recording's call window ruled the invite out. */
+function liveAttendees(): string[] {
+  const meeting = recordingMeetingStart()
+  if (meeting !== null && hasRecordingInvite(meeting) && !recordingInvite(meeting)) return []
+  return activeContext.attendees
 }
 
 export function getActiveMeetingContext(): ActiveMeetingAttendeesSnapshot {
   return {
     operatorName: activeContext.operatorName,
-    attendees: [...activeContext.attendees]
+    attendees: [...liveAttendees()]
   }
 }
 
@@ -84,8 +102,13 @@ export function forgetMeetingPeople(): void {
   clearActiveMeetingState()
 }
 
-/** Non-null only when the active calendar meeting has exactly one other human attendee (a 1-on-1). */
+/**
+ * The sole invitee of a 1-on-1, only while the recording's call window shows that meeting: an invite alone does not
+ * say who is on the line.
+ */
 export function activeSingleAttendeeName(): string | null {
+  const meeting = recordingMeetingStart()
+  if (meeting === null || !recordingInvite(meeting)?.callMatched) return null
   return activeContext.attendees.length === 1 ? (activeContext.attendees[0] ?? null) : null
 }
 
@@ -102,7 +125,7 @@ export function resolveSingleAttendeeForLiveCluster(clusterLabel: string, cluste
 
 /** Merge live Teams roster names with active Outlook invitation attendees without duplicates. */
 export function mergeRosterWithActiveAttendees(roster: readonly string[]): string[] {
-  const attendees = activeContext.attendees
+  const attendees = liveAttendees()
   if (attendees.length === 0) return [...roster]
   if (roster.length === 0) return [...attendees]
   return [...new Set([...roster, ...attendees])]
