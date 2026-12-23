@@ -81,7 +81,7 @@ describe('onboarding setup scene layout', () => {
         ],
         resolve: { alias: { '@shared': resolve(__dirname, '../../../shared') } }
       },
-      ['/src/components/OnboardingSetupFrame.tsx', '/src/components/AiConnectCard.tsx', '/src/styles.css']
+      ['/src/components/OnboardingSetupFrame', '/src/components/AiConnectCard', '/src/styles.css']
     )
     server = started.server
     url = `${started.origin}/__setup_frame_test`

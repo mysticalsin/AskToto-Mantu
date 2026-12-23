@@ -64,15 +64,15 @@ describe('onboarding setup visual at 1280x720', () => {
         resolve: { alias: { '@shared': resolve(__dirname, '../../../shared') } }
       },
       [
-        '/src/components/onboarding/KineticGrid.tsx',
-        '/src/components/OnboardingCoachScene.tsx',
-        '/src/components/OnboardingAppearance.tsx',
-        '/src/components/OnboardingExperience.tsx',
-        '/src/components/OnboardingOperatorName.tsx',
-        '/src/components/OnboardingPersonaCard.tsx',
-        '/src/components/CaptureRightRow.tsx',
-        '/src/components/OnboardingSetupFrame.tsx',
-        '/src/lib/persona-vibe.ts',
+        '/src/components/onboarding/KineticGrid',
+        '/src/components/OnboardingCoachScene',
+        '/src/components/OnboardingAppearance',
+        '/src/components/OnboardingExperience',
+        '/src/components/OnboardingOperatorName',
+        '/src/components/OnboardingPersonaCard',
+        '/src/components/CaptureRightRow',
+        '/src/components/OnboardingSetupFrame',
+        '/src/lib/persona-vibe',
         '/src/styles.css'
       ]
     )

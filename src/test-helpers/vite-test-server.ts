@@ -2,7 +2,8 @@
  * One way to serve a browser test's page from Vite: its dependencies are found up front, the server has settled before
  * a page asks, and a page load that fails gets one fresh try. Never an assertion.
  */
-import { resolve } from 'node:path'
+import { existsSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import type { Page } from 'playwright'
 import { createServer, type InlineConfig, type ViteDevServer } from 'vite'
 
@@ -19,24 +20,32 @@ const PAGE_DEPENDENCIES = ['react', 'react-dom', 'react-dom/client', 'react/jsx-
 const LOAD_FAILURE =
   /Failed to fetch dynamically imported module|Outdated Optimize Dep|Execution context was destroyed|net::ERR_|Timeout \d+ms exceeded/
 
-/** `modules` are the source files the test's page imports, as the page names them ('/src/...'). */
+/** The file behind a module named without its extension; a stylesheet is named in full. */
+function moduleFile(root: string, module: string): string {
+  const file = [`${module}.tsx`, `${module}.ts`, module].find((name) => existsSync(join(root, name)))
+  if (!file) throw new Error(`the test page imports a module that does not exist: ${module}`)
+  return file
+}
+
+/** `modules` are what the test's page imports ('/src/...'), source files without their extension. */
 export async function startTestServer(
   config: InlineConfig,
   modules: readonly string[]
 ): Promise<{ server: ViteDevServer; origin: string }> {
+  const files = modules.map((module) => moduleFile(config.root ?? process.cwd(), module))
   const server = await createServer({
     ...config,
     resolve: { alias: ALIASES },
     // The test writes its page itself, so Vite cannot find these imports alone: a late find reloads the page.
     optimizeDeps: {
-      entries: modules.filter((module) => !module.endsWith('.css')).map((module) => module.slice(1)),
+      entries: files.filter((file) => !file.endsWith('.css')).map((file) => file.slice(1)),
       include: PAGE_DEPENDENCIES
     },
     server: { host: '127.0.0.1', port: 0, hmr: false, watch: null }
   })
   await server.listen()
   await server.environments.client.depsOptimizer?.scanProcessing
-  await Promise.all(modules.map((module) => server.warmupRequest(module)))
+  await Promise.all(files.map((file) => server.warmupRequest(file)))
   await server.waitForRequestsIdle()
   const address = server.httpServer?.address()
   if (!address || typeof address === 'string') throw new Error('the test server did not bind a port')

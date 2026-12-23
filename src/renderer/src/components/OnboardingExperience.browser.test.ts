@@ -51,7 +51,7 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
         ],
         resolve: { alias: { '@shared': resolve(__dirname, '../../../shared') } }
       },
-      ['/src/components/OnboardingExperience.tsx', '/src/styles.css']
+      ['/src/components/OnboardingExperience', '/src/styles.css']
     )
     server = started.server
     url = `${started.origin}/__onboarding_browser_test`

@@ -43,14 +43,14 @@ describe('onboarding scene fit at 1280x720', () => {
         resolve: { alias: { '@shared': resolve(__dirname, '../../../shared') } }
       },
       [
-        '/src/components/OnboardingCoachScene.tsx',
-        '/src/components/OnboardingAppearance.tsx',
-        '/src/components/OnboardingOperatorName.tsx',
-        '/src/components/OnboardingPersonaCard.tsx',
-        '/src/components/onboarding/KineticGrid.tsx',
-        '/src/components/OnboardingSetupFrame.tsx',
-        '/src/components/OnboardingExperience.tsx',
-        '/src/lib/persona-vibe.ts',
+        '/src/components/OnboardingCoachScene',
+        '/src/components/OnboardingAppearance',
+        '/src/components/OnboardingOperatorName',
+        '/src/components/OnboardingPersonaCard',
+        '/src/components/onboarding/KineticGrid',
+        '/src/components/OnboardingSetupFrame',
+        '/src/components/OnboardingExperience',
+        '/src/lib/persona-vibe',
         '/src/styles.css'
       ]
     )
