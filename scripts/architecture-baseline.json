@@ -41,7 +41,7 @@
     "src/main/features/dictation/dictation-session.ts": 831,
     "src/main/graphify.ts": 1203,
     "src/main/import-jobs.ts": 990,
-    "src/main/index.ts": 8947,
+    "src/main/index.ts": 8895,
     "src/main/recall.ts": 888,
     "src/main/screen-preprocess.ts": 916,
     "src/main/speaker-id.ts": 828,
