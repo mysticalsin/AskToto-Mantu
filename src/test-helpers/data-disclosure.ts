@@ -464,7 +464,8 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
       'auth-lkg-config.json',
       'auth-configured.flag',
       'license-cache.bin',
-      '.cloudflare-key-seeded',
+      'key-cloudflare.bin',
+      '.cloudflare-key-retired',
       'machine-id.txt',
       'identity',
       'identity.json'
@@ -491,6 +492,20 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     howToDelete: 'Nothing to delete: Métis removes it itself.',
     userDataEntries: ['.startup-probe'],
     evidence: ['src/main/lifecycle/startup-reason']
+  },
+  {
+    id: 'publish-removal',
+    kind: 'app-component',
+    title: 'Unfinished page removal',
+    reads: 'Nothing: an empty file saying that published pages still have to be removed.',
+    storedAt: ON_THIS_MAC,
+    privacyClass: 'P0',
+    leavesDevice: 'never',
+    leavesDeviceDetail: '',
+    retention: 'Removed once the pages are gone, or when publishing is turned on again.',
+    howToDelete: 'Nothing to delete: Métis removes it itself.',
+    userDataEntries: ['publish-removal-pending'],
+    evidence: ['src/main/brain/published-removal']
   },
   {
     id: 'teams-notice-told',

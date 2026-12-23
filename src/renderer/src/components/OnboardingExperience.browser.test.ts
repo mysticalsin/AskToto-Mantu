@@ -406,7 +406,7 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
     managedKeys: [] as string[],
     mode: 'general',
     providerReady: true,
-    provider: 'cloudflare',
+    provider: 'anthropic',
     asrEngine: 'auto',
     localSpeechPack: 'offered',
     localLlm: { enabled: false, modelId: 'x' },

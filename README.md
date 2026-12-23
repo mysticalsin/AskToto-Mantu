@@ -204,11 +204,9 @@ native-binary provisioning (sherpa-onnx), and the roadmap: **[`docs/asktoto-arch
 
 ## Features
 
-- **18 providers (including Dust).** Claude, GPT, Gemini, NVIDIA, DeepSeek, Qwen, MiniMax, Kimi, OpenRouter,
+- **17 providers (including Dust).** Claude, GPT, Gemini, NVIDIA, DeepSeek, Qwen, MiniMax, Kimi, OpenRouter,
   Groq, Mistral, Grok, custom OpenAI-compatible, keyless Claude Code / Codex CLI backends,
   **Métis Local** (Qwen3.5 0.8B on this machine, no key and no cloud call),
-  **Cloudflare** (one endpoint reaching Workers AI, OpenAI, Anthropic and Google, through a Worker your
-  own team deploys so the account token never ships in the app — [`docs/CLOUDFLARE.md`](docs/CLOUDFLARE.md)),
   and **Dust** (your own agents; used for asks pinned to it, such as recaps and Spotlight Ref, or when chosen as the
   active provider; never as a general-chat failover). Keys auto-detected from prefix; each stored encrypted.
 - **Thinking mode.** `auto` routes simple questions to a fast model, heavier analytical questions to a
@@ -291,8 +289,7 @@ superseded. The operating procedures are the runbooks — [QA](docs/runbooks/qa.
   (IPC contract, state management, native-module packaging, debugging)
 - [`docs/SIGNING.md`](docs/SIGNING.md) — code-signing / notarization setup
 - [`docs/ENTERPRISE_RELEASE.md`](docs/ENTERPRISE_RELEASE.md) — release build requirements
-- [`docs/CLOUDFLARE.md`](docs/CLOUDFLARE.md) — the Cloudflare provider: why it needs a Worker the
-  operator deploys, what that operator stands up, and what a user types into Settings
+- [`docs/CLOUDFLARE.md`](docs/CLOUDFLARE.md) : what Métis still uses Cloudflare for (cloud speech, Operator)
 - [`docs/asktoto-architecture.md`](docs/asktoto-architecture.md) — architecture reference
 - [`docs/qa/BUG-LEDGER.md`](docs/qa/BUG-LEDGER.md) — defect ledger
 - [`docs/asktoto-hardening-backlog.md`](docs/asktoto-hardening-backlog.md) — deferred hardening items

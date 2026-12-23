@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import { app } from 'electron'
 import { credentialEntry, type CredentialEntry, type CredentialId } from '@shared/credential-inventory'
 import { DEFAULT_SETTINGS, type Settings } from '@shared/ipc'
-import type { ProviderId } from '@shared/providers'
+import { SPEECH_TOKEN_ID, type KeyId } from '@shared/providers'
 import { invalidateSpeechAuthLease } from './auth'
 import type { CredentialClearOutcome, CredentialClearers } from './credential-cleanup'
 import { retireDustOAuthSession } from './dust-oauth'
@@ -27,10 +27,12 @@ import { clearOperatorSeat } from './operator-license-service'
 import { clearApiKey, clearDustRefreshToken, clearSonioxApiKey, getSettings, setSettings } from './store'
 
 /** Disconnect one provider: remove its key, its health and budget memory, and for Dust the whole credential pair. */
-export async function disconnectProvider(provider: ProviderId): Promise<{ dustRefreshRemoved: boolean }> {
+export async function disconnectProvider(provider: KeyId): Promise<{ dustRefreshRemoved: boolean }> {
   clearApiKey(provider)
-  resetProviderHealth(provider) // the old key's verdict and remaining budget mean nothing for a new key
-  resetHeadroom(provider)
+  if (provider !== SPEECH_TOKEN_ID) {
+    resetProviderHealth(provider) // the old key's verdict and remaining budget mean nothing for a new key
+    resetHeadroom(provider)
+  }
   // Dust's credential is a PAIR (key + refresh token). Disconnect retires the OAuth refresh token too.
   let dustRefreshRemoved = true
   if (provider === 'dust') dustRefreshRemoved = retireDustOAuthSession()
@@ -146,7 +148,7 @@ export function productionClearers(options: ProductionClearerOptions = {}): Cred
     'custom-mcp-secret': clearCustomMcpSecrets,
     'provider-api-key': async () => {
       const names = await profileFiles('provider-api-key')
-      for (const name of names) await disconnectProvider(name.slice('key-'.length, -'.bin'.length) as ProviderId)
+      for (const name of names) await disconnectProvider(name.slice('key-'.length, -'.bin'.length) as KeyId)
       return settled((await profileFiles('provider-api-key')).length === 0, names.length > 0)
     },
     'soniox-api-key': async () => {

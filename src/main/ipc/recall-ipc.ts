@@ -479,7 +479,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
         // meeting, person and open commitment behind — and, with the brain gone, one nothing can ever prune.
         // Unconditional, not gated on publishBrainPages: a mirror survives the publish OFF edge whenever that
         // removal failed, and this promise is "everything", not "everything currently enabled".
-        const wiki = removeWiki(getSettings())
+        const wiki = await removeWiki(getSettings(), { copies: true })
         // The Métis-owned brain backup (.backup-v1, in the synced meetings folder), voiceprints, import jobs, the
         // time-saved log and the live-meeting journal live outside the folders above and used to survive this wipe.
         let residue: { ok: boolean; failed: string[] }

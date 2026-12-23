@@ -1,6 +1,8 @@
 # Embedded product-key rotation
 
-Installer-embedded `METIS_PROXY_KEY` (`src/main/embedded-cloudflare-key.ts`) is a **disclosed, scoped, revocable product key**. `npx asar extract` recovers it. That is the documented residual on audit item 2, not a hidden leak.
+The app no longer reads an installer-embedded key; this applies to installers built before that change.
+
+Installer-embedded `METIS_PROXY_KEY` is a **disclosed, scoped, revocable product key**. `npx asar extract` recovers it. That is the documented residual on audit item 2, not a hidden leak.
 
 It must never become:
 

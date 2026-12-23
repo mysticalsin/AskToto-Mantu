@@ -121,7 +121,7 @@ export function createProductionDataRights(parts: ProductionDataRightsParts): {
     },
     meetingCount: async () => (await ownedMeetings()).length,
     purgeBrain: () => eraseHoldingOkfRuns(() => purgeBrain(getSettings(), { mode: 'erase' })),
-    removeWiki: () => removeWiki(getSettings()),
+    removeWiki: () => removeWiki(getSettings(), { copies: true }),
     purgeGraph: () => void purgeGraphArtifacts(),
     clearArtifacts: () => parts.artifacts.clear(),
     clearHistoryCache: () => clearHistoryReadCache(),

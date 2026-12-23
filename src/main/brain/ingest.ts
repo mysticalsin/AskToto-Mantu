@@ -8,7 +8,7 @@ import { getSettings, getApiKey, getAllowedProviders } from '../store'
 import { createStream } from '../llm'
 import { cappedNotice } from '../llm/capped-notice'
 import { operatorAskTransport, operatorFundedProviders } from '../operator-ingest'
-import { CLI_PROVIDER_IDS, resolvePortalCloudflareModel } from '@shared/ask-routing'
+import { CLI_PROVIDER_IDS } from '@shared/ask-routing'
 import { narrowAllowedForCapability, resolveManagedModel } from '../model-policy-client'
 import { localBaseReady } from '../llm/local-routing'
 import { intelligenceNoProviderMessage, intelligenceRequiresLocal } from '@shared/intelligence-pass'
@@ -38,7 +38,7 @@ import {
   type SourceScan
 } from './inputs'
 import { auditLog, mainLog } from '../logger'
-import { okLedgerRecord, recordRetentionSkip, retainExtraction, retentionGate } from './retention-stage'
+import { lateGate, okLedgerRecord, recordRetentionSkip, retainExtraction, retentionGate } from './retention-stage'
 import { runGatedOpportunityPass } from './opportunity-gate'
 import { redactPathsInError } from './ingest-error-redact'
 import { appendTimeSavedEvent } from '../time-saved-log'
@@ -92,7 +92,8 @@ import {
 } from './ingest-job-hooks'
 import { preserveQuarantinedBeforeRebuild } from './rebuild-quarantine'
 import { publishForExtraction, publishIndexes, publishAll } from './publish'
-import { pruneWarnings, resumePendingRetractions, retractMeeting } from './retract-meeting'
+import { pruneWarnings, retractMeeting } from './retract-meeting'
+import { resumeRemovals } from './published-removal'
 import { refuseIfDemoTagged } from '@shared/demo-guard'
 import { pickIntelligencePassCandidates, type IntelligencePassCandidate } from './intelligence-pass-route'
 import {
@@ -200,13 +201,10 @@ export function pickProviderCandidates(s: Settings, route: IngestRoute = 'defaul
     const connected = def.kind === 'cli' ? !!s.cliConnected[p] : key.length > 0 || !!operatorTransport
     if (!connected) continue
     if (p === 'dust') continue // Each Dust call makes a user-visible conversation the API cannot delete.
-    // Same rule as the ask path's pickFailover: a provider whose endpoint the USER supplies (Custom, or
-    // Cloudflare's operator-deployed Worker) is not a candidate until it has one. Cloudflare ships a
-    // default model, so a key alone would otherwise put it in this waterfall with no URL — and the OpenAI
-    // SDK's own default base URL is api.openai.com, which is exactly where a transcript must not go.
+    // Same rule as the ask path's pickFailover: a provider whose endpoint the USER supplies (Custom) is not a
+    // candidate until it has one, or the SDK would send the transcript to its own default, api.openai.com.
     if (!operatorTransport && requiresUserBaseUrl(p) && !providerBaseUrl(p, s)) continue
     let model = resolveModelTier(p, s.providerModels, s.providerModelsThinking, 'deep', s.providerModelsDeep)
-    if (operatorTransport && p === 'cloudflare') model = resolvePortalCloudflareModel(model, 'deep')
     // MQA-029: a CLI provider may have no configured model at all (codex-cli ships none and takes its
     // own default) — requiring one here dropped a connected Codex subscription out of the waterfall
     // entirely. The ask path exempts kind === 'cli' at both of its seams (index.ts's attempt() ineligible
@@ -960,6 +958,7 @@ export async function ingestExtraction(
   // A persisted checkpoint can predate verification and retention plumbing: re-verify, then apply the filter.
   x = preparedText === undefined ? x : retainExtraction(s, verifyExtraction(x, preparedText), preparedText, md)
   const key = indexKey ?? basename(file)
+  x = await lateGate(x, await readSourceText(file), file)
   if (x.retention_skipped) {
     const v = sourceVersion ?? (await meetingSourceVersion(file))
     return recordRetentionSkip(x, key, v, [sourceDigest, sourceRootId], (m) => updateIndex(s, m))
@@ -1041,8 +1040,7 @@ export async function ingestExtraction(
   // Recruiting and delivery calls are tagged and stored, never merged into the sales entities or the wiki mirror.
   const sales = x.call_type?.category !== 'recruiting' && x.call_type?.category !== 'delivery'
   if (sales) await mergeExtraction(s, x, ref, aliasMap, preparedText)
-  // Task MI-5: regenerate the touched entity pages + note card after every merge (live and backfill; the
-  // index regeneration is throttled separately). No-ops when publishBrainPages is off.
+  // Task MI-5: republish the touched pages and note card after every merge; a no-op when publishing is off.
   if (sales) await trackedPublication(() => publishForExtraction(s, x, ref, aliasMap))
   const version = sourceVersion ?? (await meetingSourceVersion(file))
   await updateIndex(s, (idx) => {
@@ -2131,8 +2129,7 @@ function maybeStartSourceRefresh(): void {
  *
  * MI-2.5 Fix E: also resumes an interrupted brain:rebuildAll's journal replay. `replayPending` survives
  * independently of `backfillRequested` — the re-extraction backfill portion of a rebuild can finish (and
- * clear backfillRequested) BEFORE a crash interrupts the replay step itself, so checking backfillRequested
- * alone would miss that window entirely.
+ * clear backfillRequested) BEFORE a crash interrupts the replay, so backfillRequested alone would miss it.
  */
 export async function resumeBackfillIfPending(): Promise<void> {
   if (!currentPartitionId()) return
@@ -2142,7 +2139,7 @@ export async function resumeBackfillIfPending(): Promise<void> {
       reportDeferred('backfill', 'ledger_unavailable')
       return
     }
-    await resumePendingRetractions(s, exciseDeletedMeeting).catch(() => 0) // BRAIN-S1: finish a half-done retraction
+    await resumeRemovals(s, exciseDeletedMeeting) // BRAIN-S1: finish what an earlier removal left
     const idx = await readIndexAsync(s)
     if (idx.sourceRefreshRequested && !idx.replayPending) {
       maybeStartSourceRefresh()
