@@ -1,4 +1,4 @@
-// Errors cross the IPC boundary wrapped as "Error invoking remote method '<channel>': ..." — plumbing the
+// Errors cross the IPC boundary wrapped as "Error invoking remote method '<channel>': ...": plumbing the
 // user must never be shown. Shared by the save path below. Screen capture uses the same wrapper.
 const IPC_INVOKE_WRAPPER = /^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/
 
