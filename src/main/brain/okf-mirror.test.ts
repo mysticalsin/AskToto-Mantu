@@ -270,7 +270,9 @@ const cloudOnly = (): void =>
     detector: {
       // Only the second brain is cloud-only: the other published copies are not what these cases are about.
       classify: async (files) =>
-        new Map(files.map((f) => [f.path, f.path.includes('Second-Brain') ? ('dataless' as const) : ('local' as const)]))
+        new Map(
+          files.map((f) => [f.path, f.path.includes('Second-Brain') ? ('dataless' as const) : ('local' as const)])
+        )
     }
   })
 
