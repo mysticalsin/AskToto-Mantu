@@ -18,6 +18,7 @@ import { captureGate, noticeIfBlocked } from '../../lib/action-outcome'
 import {
   CAPTURE_DISPLAY_MISMATCH_NOTICE,
   SCREEN_CONTEXT_LOST_NOTICE,
+  screenMissedNotice,
   assistAsk,
   fieldContext,
   hasDisplayMismatch,
@@ -141,8 +142,21 @@ export function useAskController(deps: AskControllerDeps) {
     })
   })
   useEffect(() => {
-    if (ask.answer?.screenMissed) setCaptureError(SCREEN_CONTEXT_LOST_NOTICE)
-    else setCaptureError((prev) => (prev === SCREEN_CONTEXT_LOST_NOTICE ? null : prev))
+    if (ask.answer?.screenMissed) {
+      setCaptureError(SCREEN_CONTEXT_LOST_NOTICE)
+      void window.toto
+        ?.getPermissions?.()
+        .then((p) =>
+          setCaptureError((prev) =>
+            prev === SCREEN_CONTEXT_LOST_NOTICE ? screenMissedNotice(p.screenRecording) : prev
+          )
+        )
+        .catch(() => undefined)
+    } else {
+      setCaptureError((prev) =>
+        prev === SCREEN_CONTEXT_LOST_NOTICE || prev === screenMissedNotice('denied') ? null : prev
+      )
+    }
   }, [ask.answer?.screenMissed, ask.answer?.id])
   const memory = useConversationMemory(
     ask.answer,

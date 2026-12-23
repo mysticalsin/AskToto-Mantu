@@ -10,6 +10,7 @@
  *     hydrates a file: only an explicit open does (recallRead in recall.ts, meetingOpenTarget).
  *   - A newer search aborts the one still queued at the gateway (searchMeetingsLatest).
  */
+import { plainSnippet } from './history-snippet'
 import { getMeetingSpeechReadLimitBytes, publicMeetingTextAsync } from './features/meetings/meeting-speech'
 import { join } from 'node:path'
 import { resolveMeetingsFolder, decodeSavedMeetingAsync, isEncryptedBytes } from './transcripts'
@@ -498,10 +499,7 @@ export async function searchMeetings(
     const anchor = terms.find((t) => lc.includes(t)) ?? terms[0]
     const first = lc.indexOf(anchor)
     const start = Math.max(0, first - 60)
-    const snippet = body
-      .slice(start, start + 200)
-      .replace(/\s+/g, ' ')
-      .trim()
+    const snippet = plainSnippet(body.slice(start, start + 200))
     const hit = { ...sum, snippet, score }
     // A title-only hit whose label is a stub is not a prior, even if the row was not flagged.
     if (!snippet && coachPastFromRecall({ hits: [hit] }) === null) continue

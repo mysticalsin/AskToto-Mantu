@@ -105,7 +105,13 @@ export function ReviewExportMenu({
       >
         Export
       </button>
-      <div id="review-export-menu" role="menu" hidden={!open} className="mt-1 flex flex-col gap-0.5">
+      {/* Floats above the row (the summary is always there), so opening it moves no button. */}
+      <div
+        id="review-export-menu"
+        role="menu"
+        hidden={!open}
+        className="glass-strong absolute bottom-full right-0 z-20 mb-1 flex w-max flex-col gap-0.5 rounded-lg p-1"
+      >
         <button type="button" role="menuitem" className={MENU_BUTTON} disabled={!canExport} onClick={onExportJson}>
           {jsonCopied ? 'Copied' : 'Export JSON'}
         </button>
