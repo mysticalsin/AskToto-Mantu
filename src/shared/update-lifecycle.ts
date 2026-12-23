@@ -66,7 +66,9 @@ export const UpdateLifecycleStateSchema = z
       .string()
       .max(200)
       .regex(/^https:\/\/github\.com\/mysticalsin\/Metis-Releases\/releases\/tag\/v\d+(?:\.\d+){1,3}$/)
-      .optional()
+      .optional(),
+    /** Set on a quarantined Store copy, whose previous version cannot come from the release page or from IT. */
+    channel: z.literal('store').optional()
   })
   .strict()
 export type UpdateLifecycleState = z.infer<typeof UpdateLifecycleStateSchema>
@@ -81,3 +83,4 @@ export const UPDATE_DEFERRED_COPY = 'Installs after your meeting or task ends. N
 export const UPDATE_QUARANTINE_COPY = 'Helper check failed after update'
 /** Said instead of a reinstall link where the company manages versions: its deployment would undo the reinstall. */
 export const UPDATE_ASK_IT_COPY = 'Ask your IT team for the previous version.'
+export const UPDATE_STORE_COPY = 'A fixed version will come from the Microsoft Store.'

@@ -18,7 +18,7 @@ export type UpdateEvent =
       fromVersion: string
       toVersion: string
     }
-  | { type: 'helpers'; ok: boolean; helpers: UpdateLifecycleState['helpers']; rollbackUrl?: string }
+  | ({ type: 'helpers'; ok: boolean } & Pick<UpdateLifecycleState, 'helpers' | 'rollbackUrl' | 'channel'>)
 
 const CHECKABLE = new Set(['idle', 'current', 'error', 'verify-failed', 'install-failed', 'unknown-version'])
 // 'post-verify' is in neither set: the boot check still owns the receipt. That check has a time limit
@@ -88,7 +88,12 @@ export function transition(state: UpdateLifecycleState, event: UpdateEvent): Upd
       }
       return event.ok
         ? { phase: 'current', ...base }
-        : { phase: 'helpers-quarantined', ...base, ...(event.rollbackUrl ? { rollbackUrl: event.rollbackUrl } : {}) }
+        : {
+            phase: 'helpers-quarantined',
+            ...base,
+            ...(event.rollbackUrl ? { rollbackUrl: event.rollbackUrl } : {}),
+            ...(event.channel ? { channel: event.channel } : {})
+          }
     }
   }
 }

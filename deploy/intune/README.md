@@ -55,6 +55,7 @@ same two files as any upgrade.
 A PC on which the helper check failed after an update does not take that version again. An unmanaged PC offers a
 reinstall link to the previous version in Settings → About. A PC under the policy or with the MSI says "Ask your IT team
 for the previous version." instead, because the next deployment would undo a manual reinstall: deploy a higher version.
+A release older than this behaviour does not remember the failed version: a PC rolled back to one takes it again.
 
 ## Turning self-update off (managed fleets)
 

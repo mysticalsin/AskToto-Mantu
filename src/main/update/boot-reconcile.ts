@@ -1,4 +1,10 @@
-import { UPDATE_ASK_IT_COPY, type HelperVerdict, type UpdateLifecycleState } from '@shared/update-lifecycle'
+import {
+  UPDATE_ASK_IT_COPY,
+  UPDATE_QUARANTINE_COPY,
+  UPDATE_STORE_COPY,
+  type HelperVerdict,
+  type UpdateLifecycleState
+} from '@shared/update-lifecycle'
 import { scheduleTimeout } from '../infra/scheduler/timers'
 import { showQuietNotification } from '../quiet-output'
 import { setHelperTrust } from './helper-quarantine'
@@ -14,6 +20,9 @@ import {
 /** The guided-reinstall link for the previous version (G86 rollback): a tag page on the public release feed. */
 const RELEASES_TAG_BASE = 'https://github.com/mysticalsin/Metis-Releases/releases/tag/'
 
+/** Why this install may not take the public feed (updater.ts `blockedUpdateChannel`), or null. */
+type BlockedChannel = 'store' | 'policy' | null
+
 export interface ReconcileDeps {
   userDataDir(): string
   currentVersion: string
@@ -25,7 +34,10 @@ let quarantinedFrom: string | undefined
 
 /** The version whose helper check failed here: not offered or downloaded again. A higher one is. */
 let failedVersion: string | null = null
-export const isFailedVersion = (version: unknown): boolean => failedVersion !== null && version === failedVersion
+let runningVersion = ''
+/** Never true for the running version: a feed that names it has nothing to offer, not a version to warn about. */
+export const isFailedVersion = (version: unknown): boolean =>
+  failedVersion !== null && version === failedVersion && version !== runningVersion
 
 /** The quarantined state, so a newer download that fails puts its rollback link back. */
 let quarantineState: UpdateLifecycleState | null = null
@@ -41,6 +53,7 @@ export function keepQuarantine(next: UpdateLifecycleState): UpdateLifecycleState
 export function resetQuarantineForTests(): void {
   quarantinedFrom = undefined
   failedVersion = null
+  runningVersion = ''
   quarantineState = null
 }
 
@@ -70,11 +83,11 @@ const BOOT_WAIT_MS = 30_000
 export function startBootReconcile(
   deps: ReconcileDeps,
   dispatch: (event: UpdateEvent) => void,
-  isManaged: () => boolean
+  channel: () => BlockedChannel
 ): { run: Promise<void>; gate: Promise<void> } {
   let receiptRead = (): void => {}
   const read = new Promise<void>((resolve) => (receiptRead = resolve))
-  const run = runBootReconcile(deps, dispatch, isManaged, receiptRead)
+  const run = runBootReconcile(deps, dispatch, channel, receiptRead)
   const gate = new Promise<void>((resolve) => {
     const cancel = scheduleTimeout(resolve, BOOT_WAIT_MS)
     void read.then(cancel)
@@ -89,13 +102,16 @@ export function startBootReconcile(
 
 const REVERIFY_LIMIT_MS = 60_000
 
-/** A helper check that does not end in time has not passed, and stays failed however it ends later. */
+/**
+ * A helper check that does not end in time is not known, neither passed nor failed: a slow disk or antivirus says
+ * nothing about the version. The helpers stay held however it ends later, and the next launch checks again.
+ */
 function reverifyInTime(deps: ReconcileDeps): Promise<HelperVerdict[]> {
   return new Promise((resolve, reject) => {
     let late = false
     const cancel = scheduleTimeout(() => {
       late = true
-      resolve([{ id: 'reverify', result: 'fail', reason: 'timeout' }])
+      resolve([{ id: 'reverify', result: 'skipped', reason: 'timeout' }])
     }, REVERIFY_LIMIT_MS)
     void deps
       .reverify()
@@ -133,13 +149,14 @@ function tellNotInstalled(receipt: InstallReceipt): void {
 async function runBootReconcile(
   deps: ReconcileDeps,
   dispatch: (event: UpdateEvent) => void,
-  isManaged: () => boolean,
+  channel: () => BlockedChannel,
   receiptRead: () => void
 ): Promise<void> {
   const dir = deps.userDataDir()
   // Synchronous, before the first await: helpers are held back until the receipt says whether an update just
   // installed. Released again below the moment we know nothing needs re-checking.
   setHelperTrust('pending')
+  runningVersion = deps.currentVersion
   failedVersion = await readFailedVersion(dir)
   let receipt = await readInstallReceipt(dir)
   receiptRead()
@@ -169,7 +186,8 @@ async function runBootReconcile(
   } catch {
     helpers = [{ id: 'reverify', result: 'fail', reason: 'error' }]
   }
-  const ok = !helpers.some((h) => h.result === 'fail')
+  const notKnown = helpers.some((h) => h.reason === 'timeout')
+  const ok = !notKnown && !helpers.some((h) => h.result === 'fail')
   setHelperTrust(ok ? 'trusted' : 'quarantined')
   if (ok) {
     if (failedVersion === deps.currentVersion) {
@@ -181,10 +199,12 @@ async function runBootReconcile(
     return
   }
   quarantinedFrom = rollbackTo
-  failedVersion = deps.currentVersion
-  await writeFailedVersion(dir, failedVersion).catch(() => {
-    /* still refused for as long as this process runs */
-  })
+  if (!notKnown) {
+    failedVersion = deps.currentVersion
+    await writeFailedVersion(dir, failedVersion).catch(() => {
+      /* still refused for as long as this process runs */
+    })
+  }
   // Kept, so the next boot checks again. Unmarked as started: going back with the link is not a failed update.
   // Written before the state lets a new download in, so it cannot overwrite that download's receipt.
   await writeInstallReceipt(dir, {
@@ -196,12 +216,23 @@ async function runBootReconcile(
   }).catch(() => {
     /* the receipt on disk still names both versions */
   })
-  // Company-managed installs get no link: what it installs would be undone by the next deployment.
-  const managed = isManaged()
-  const rollbackUrl = managed ? undefined : `${RELEASES_TAG_BASE}v${rollbackTo}`
-  dispatch({ type: 'helpers', ok, helpers, ...(rollbackUrl ? { rollbackUrl } : {}) })
-  notify(
-    'Métis needs a closer look',
-    `Helper check failed after update. ${managed ? UPDATE_ASK_IT_COPY : 'Open Settings to reinstall the previous version.'}`
-  )
+  // Nothing is known to be wrong: held, with no link and no notice. A newer version is still taken.
+  if (notKnown) return dispatch({ type: 'helpers', ok, helpers })
+  // Company-managed and Store installs get no link: the next deployment would undo it, or add a second copy.
+  const blocked = channel()
+  const rollbackUrl = blocked ? undefined : `${RELEASES_TAG_BASE}v${rollbackTo}`
+  dispatch({
+    type: 'helpers',
+    ok,
+    helpers,
+    ...(rollbackUrl ? { rollbackUrl } : {}),
+    ...(blocked === 'store' ? { channel: blocked } : {})
+  })
+  const advice =
+    blocked === 'store'
+      ? UPDATE_STORE_COPY
+      : blocked
+        ? UPDATE_ASK_IT_COPY
+        : 'Open Settings to reinstall the previous version.'
+  notify('Métis needs a closer look', `${UPDATE_QUARANTINE_COPY}. ${advice}`)
 }

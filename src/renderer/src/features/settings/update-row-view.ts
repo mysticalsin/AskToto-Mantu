@@ -45,9 +45,14 @@ export function updateRowView(
   return { primary: 'none', version, link: 'none', upToDate: result?.ok === true }
 }
 
-/** What a quarantined install is told: main sends no link where the company manages versions. */
-export function rollbackAdvice(lifecycle: UpdateLifecycleState): 'none' | 'link' | 'ask-it' {
+/**
+ * What a quarantined install is told: main sends no link where the company or the Store manages versions. A check
+ * that only took too long names no failed helper, so nothing is said.
+ */
+export function rollbackAdvice(lifecycle: UpdateLifecycleState): 'none' | 'link' | 'ask-it' | 'store' {
   if (lifecycle.phase !== 'helpers-quarantined') return 'none'
+  if (lifecycle.helpers && !lifecycle.helpers.some((h) => h.result === 'fail')) return 'none'
+  if (lifecycle.channel) return 'store'
   return lifecycle.rollbackUrl ? 'link' : 'ask-it'
 }
 

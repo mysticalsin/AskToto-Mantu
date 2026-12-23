@@ -18,16 +18,20 @@ const ReceiptSchema = z
   })
   .strict()
 
-/** The install receipt: versions, a timestamp and whether the installer was started. A missing, oversized or malformed file counts as absent. */
-export async function readInstallReceipt(userDataDir: string): Promise<InstallReceipt | null> {
-  const file = join(userDataDir, RECEIPT_FILE)
+/** A file in userData that is small by construction; anything bigger, unreadable or not JSON is absent. */
+async function readSmallJson(file: string): Promise<unknown> {
   try {
     if ((await stat(file)).size > MAX_RECEIPT_BYTES) return null
-    const parsed = ReceiptSchema.safeParse(JSON.parse(await readFile(file, 'utf8')))
-    return parsed.success ? parsed.data : null
+    return JSON.parse(await readFile(file, 'utf8'))
   } catch {
     return null
   }
+}
+
+/** The install receipt: versions, a timestamp and whether the installer was started. A missing, oversized or malformed file counts as absent. */
+export async function readInstallReceipt(userDataDir: string): Promise<InstallReceipt | null> {
+  const parsed = ReceiptSchema.safeParse(await readSmallJson(join(userDataDir, RECEIPT_FILE)))
+  return parsed.success ? parsed.data : null
 }
 
 /** Written atomically once a verified update is staged (it may install on a quit) and again right before a relaunch,
@@ -41,12 +45,8 @@ const FailedSchema = z.object({ version: VERSION }).strict()
 
 /** The version whose helper check failed here. Kept apart from the receipt, which the rollback install consumes. */
 export async function readFailedVersion(userDataDir: string): Promise<string | null> {
-  try {
-    const parsed = FailedSchema.safeParse(JSON.parse(await readFile(join(userDataDir, FAILED_FILE), 'utf8')))
-    return parsed.success ? parsed.data.version : null
-  } catch {
-    return null
-  }
+  const parsed = FailedSchema.safeParse(await readSmallJson(join(userDataDir, FAILED_FILE)))
+  return parsed.success ? parsed.data.version : null
 }
 
 /** `null` forgets it. */

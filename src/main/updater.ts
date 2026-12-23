@@ -452,7 +452,7 @@ export type { ReconcileDeps }
 let bootReconcile: Promise<void> | null = null
 
 export function reconcileAfterUpdate(deps: ReconcileDeps): Promise<void> {
-  const { run, gate: settled } = startBootReconcile(deps, dispatch, () => blockedUpdateChannel() === 'policy')
+  const { run, gate: settled } = startBootReconcile(deps, dispatch, blockedUpdateChannel)
   const gate: Promise<void> = settled.then(() => {
     if (bootReconcile === gate) bootReconcile = null
   })

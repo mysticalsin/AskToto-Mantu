@@ -6,6 +6,7 @@ import {
   UPDATE_ASK_IT_COPY,
   UPDATE_DEFERRED_COPY,
   UPDATE_QUARANTINE_COPY,
+  UPDATE_STORE_COPY,
   type UpdateLifecycleState
 } from '@shared/update-lifecycle'
 import { ExportReceiptNotice } from '../export/ExportReceiptNotice'
@@ -246,6 +247,8 @@ export function UpdatesSection(): JSX.Element {
               <a href={lifecycle.rollbackUrl} target="_blank" rel="noopener noreferrer" className="underline">
                 Reinstall {lifecycle.fromVersion}
               </a>
+            ) : rollbackAdvice(lifecycle) === 'store' ? (
+              UPDATE_STORE_COPY
             ) : (
               UPDATE_ASK_IT_COPY
             )}
