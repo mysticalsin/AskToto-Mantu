@@ -153,9 +153,7 @@ export function leanReleasePlan({
           node('Check the capture helper', 'scripts/check-mac-helper.mjs', ['mac']),
           node('Provision managed Node', 'scripts/fetch-managed-node.mjs', ['mac'])
         ]
-      : [
-          node('Provision managed Node and the VC++ runtime', 'scripts/fetch-managed-node.mjs', ['win'])
-        ]),
+      : [node('Provision managed Node and the VC++ runtime', 'scripts/fetch-managed-node.mjs', ['win'])]),
     { name: 'Build the Intelligence bundle', command: 'npm', args: ['run', 'build:intelligence'] },
     { name: 'Compile the lean application', command: 'npm', args: ['run', 'build'], env: buildEnv },
     {
@@ -180,7 +178,12 @@ export function leanReleasePlan({
     node('Check the embedded Cloudflare key in the package', 'scripts/check-embedded-cloudflare-key.mjs', [appDir]),
     node('Check the embedded enrolment blob in the package', 'scripts/check-embedded-operator-enroll.mjs', [appDir]),
     ...(developerId
-      ? [node('Verify the Developer ID signature and notarization', 'scripts/verify-signing.mjs', [outputDir, '--require-notarized'])]
+      ? [
+          node('Verify the Developer ID signature and notarization', 'scripts/verify-signing.mjs', [
+            outputDir,
+            '--require-notarized'
+          ])
+        ]
       : []),
     // The QA identity build ships a zip only; the measurement reads the unsigned DMG or Setup it was written for.
     ...(qaIdentity

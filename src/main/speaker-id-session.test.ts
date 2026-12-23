@@ -17,10 +17,7 @@ import {
   resetTeamsRosterSession,
   replaceRosterCandidates
 } from './features/speaker-attribution/roster-bindings'
-import {
-  clearActiveMeetingState,
-  setActiveMeetingContext
-} from './features/speaker-attribution/active-meeting-state'
+import { clearActiveMeetingState, setActiveMeetingContext } from './features/speaker-attribution/active-meeting-state'
 
 function embeddingFor(axis: number): Float32Array {
   const embedding = new Float32Array(8)

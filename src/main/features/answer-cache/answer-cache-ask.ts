@@ -20,13 +20,7 @@ export interface AnswerCacheAskDeps {
   cache: GeneralAnswerCachePort
   audit(event: 'ask.cache.hit' | 'ask.cache.store', detail: Record<string, unknown>): void
   firstVisible(id: string): void
-  recordOperatorHit(detail: {
-    id: string
-    ttftMs: number
-    totalMs: number
-    savedTokens: number
-    prompt: string
-  }): void
+  recordOperatorHit(detail: { id: string; ttftMs: number; totalMs: number; savedTokens: number; prompt: string }): void
   now?(): number
 }
 
@@ -79,8 +73,7 @@ export function resolveGeneralCacheCandidate(
     hasResearchContext: flags.hasResearchContext || Boolean(req.researchContext),
     conversationMode: s.mode,
     hasCustomSystemPrompt:
-      Boolean(s.systemPrompt?.trim()) &&
-      s.systemPrompt.trim() !== DEFAULT_SETTINGS.systemPrompt.trim(),
+      Boolean(s.systemPrompt?.trim()) && s.systemPrompt.trim() !== DEFAULT_SETTINGS.systemPrompt.trim(),
     hasCustomModePrompt: modePrompt.length > 0,
     hasGeneralContextDocs: generalDocs.length > 0,
     provider: s.provider,
