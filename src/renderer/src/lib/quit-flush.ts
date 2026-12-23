@@ -1,3 +1,5 @@
+import { confirmAction, type NavigationGuardService } from './navigation-guard'
+
 /**
  * Main asks for 'quit-flush' when the app is quitting with a live meeting. The renderer saves the meeting,
  * then acknowledges so main quits at once instead of waiting out its ceiling. The ack is sent even when the
@@ -25,4 +27,22 @@ export function drainWithCap(stop: (onDrained: () => void) => void, capMs: numbe
       resolve()
     })
   })
+}
+
+/**
+ * Asks before the in-app Quit or Log out drops speech that has no text yet. Resolves true when nothing is waiting or
+ * the person chose to leave. Main asks the same for a tray or keyboard quit (quit-waiting-speech.ts).
+ */
+export async function okToLeave(guard: NavigationGuardService): Promise<boolean> {
+  const shared = window as { __metisWaitingSpeechSeconds?: number; __metisQuitAccepted?: boolean }
+  const seconds = shared.__metisWaitingSpeechSeconds ?? 0
+  if (seconds < 1) return true
+  const leave = await confirmAction(guard, {
+    title: 'Quit before the transcript is finished?',
+    message: `About ${seconds} seconds of speech are not transcribed yet and will be lost.`,
+    confirmLabel: 'Quit anyway',
+    destructive: true
+  })
+  if (leave) shared.__metisQuitAccepted = true
+  return leave
 }

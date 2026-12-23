@@ -1,5 +1,5 @@
 import type { ListenAudioChannel } from './listen-audio-channels'
-import { BEHIND_MSG, MODEL_FALLBACK_NOTE } from './listen-admitted-queue'
+import { BEHIND_MSG, FULL_MSG, MODEL_FALLBACK_NOTE } from './listen-admitted-queue'
 import { CLOUD_LANGUAGE_NEXT_START_MSG, ON_DEVICE_FALLBACK_NOTE, RUNTIME_FALLBACK_NOTE } from './listen-notes'
 
 export type StopDrainOutcome = 'drained' | 'aborted' | 'revoked'
@@ -44,7 +44,7 @@ export function missingSpeechMessage(samples: number): string | null {
 }
 
 export const FINISHING_MSG =
-  'Finishing the transcript. Keep Métis open: this can take a minute, and your meeting is saved when it is done.'
+  'Finishing the transcript. Keep Métis open until this is done, and your meeting will be saved.'
 export const MODEL_FAILED_STOP_MSG =
   'The speech model could not load. Check your internet connection and free disk space, then start Listen again.'
 
@@ -78,6 +78,8 @@ export interface StopDrainOperation {
   ackTimer: ReturnType<typeof setTimeout> | null
   flushIncomplete: boolean
   drainIncomplete: boolean
+  /** A new Start asked to stop waiting for the model. */
+  giveUp?: boolean
   missingSamples?: number
   modelFailed?: boolean
   beginDrain: () => void
@@ -86,6 +88,7 @@ export interface StopDrainOperation {
 // Notes that say how Listen is running, not why a meeting has no words.
 const NOT_A_PROBLEM = new Set([
   BEHIND_MSG,
+  FULL_MSG,
   FINISHING_MSG,
   MODEL_FALLBACK_NOTE,
   ON_DEVICE_FALLBACK_NOTE,
@@ -111,3 +114,18 @@ export function subscribeSpeechProblem(listener: () => void): () => void {
 }
 
 export const readSpeechProblem = (): string | null => speechProblem
+
+// A Start that was waiting on this Stop replaces its banner at once, so the loss report travels with it.
+const CARRY_MS = 5_000
+export const CARRIED_PREFIX = 'Last meeting: '
+let carried: { note: string; at: number } | null = null
+
+export function carryMissingNotice(missing: string | null): void {
+  carried = missing ? { note: `${CARRIED_PREFIX}${missing}`, at: Date.now() } : null
+}
+
+export function takeCarriedNotice(): string | null {
+  const note = carried && Date.now() - carried.at < CARRY_MS ? carried.note : null
+  carried = null
+  return note
+}

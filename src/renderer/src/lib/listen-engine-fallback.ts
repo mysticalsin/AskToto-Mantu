@@ -155,6 +155,9 @@ export function noteAfterCapture(
   startedOnDevice = false
 ): string | null {
   if (startedOnDevice) return current ?? ON_DEVICE_FALLBACK_NOTE
-  const keep = [ON_DEVICE_FALLBACK_NOTE, RUNTIME_FALLBACK_NOTE, MODEL_FALLBACK_NOTE].includes(current ?? '')
+  // The last meeting's loss report ('Last meeting: ...') is kept like a start note.
+  const keep =
+    !!current?.startsWith('Last meeting: ') ||
+    [ON_DEVICE_FALLBACK_NOTE, RUNTIME_FALLBACK_NOTE, MODEL_FALLBACK_NOTE].includes(current ?? '')
   return engine === 'whisper' || keep ? (current ?? note) : note
 }

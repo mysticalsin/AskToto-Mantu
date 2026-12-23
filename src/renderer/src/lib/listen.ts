@@ -402,6 +402,7 @@ export function useListen(
   const { pushAudio } = parts.decode
   const { disarmNetworkRetry, installPrewarm, setLanguage } = parts.worker
   const { onFlushAck, failAdmittedCapture, pause, pauseCtl, resume, stop, unmountTeardown } = parts.stop
+  const { stopWaiting, endStopWait } = parts.stop
   pauseCtlRef.current = pauseCtl
   const { clear, text, getLines } = parts.pipeline
   const { runListenStart } = parts.broker
@@ -729,6 +730,8 @@ export function useListen(
       lines,
       start,
       stop,
+      stopWaiting,
+      endStopWait,
       pause,
       resume,
       clear,
@@ -737,6 +740,20 @@ export function useListen(
       setLanguage,
       recoverSystem: audioRecovery.recoverSystemAudio
     }),
-    [state, lines, start, stop, pause, resume, clear, text, getLines, setLanguage, audioRecovery]
+    [
+      state,
+      lines,
+      start,
+      stop,
+      stopWaiting,
+      endStopWait,
+      pause,
+      resume,
+      clear,
+      text,
+      getLines,
+      setLanguage,
+      audioRecovery
+    ]
   )
 }
