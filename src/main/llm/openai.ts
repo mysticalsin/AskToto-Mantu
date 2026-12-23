@@ -3,6 +3,7 @@ import OpenAI from 'openai'
 import type { AskStart } from '@shared/ipc'
 import { isOpenAICloudCacheEligible, mapOpenAIUsage, unsupportedCacheUsage } from '@shared/operator'
 import { PROVIDERS, requiresUserBaseUrl, type ProviderId } from '@shared/providers'
+import { wireParams, withModelFallback } from '@shared/model-ladder'
 import { type StreamCompletion, type StreamOptions, type StreamHandle, errMsg, idleWatchdog, userText } from './shared'
 import { noteHeadroomFromHeaders, type HeaderBag } from './usage-headroom'
 import { modelSupportsVision } from '../features/screen-ocr/visual-escalation'
@@ -86,7 +87,7 @@ function isStreamOptionsRejection(e: unknown): boolean {
 }
 function isReasoningEffortRejection(e: unknown): boolean {
   const body = rejectionBody(e)
-  return !!body && body.includes('reasoning_effort')
+  return !!body && /reasoning|thinking|chat_template_kwargs/.test(body)
 }
 /** MQA-100: `response_format` is only ever set for on-device extraction (llama-server supports it and
  *  converts it to a GBNF grammar). It joins the same drop-on-rejection ladder as the two params above so
@@ -121,14 +122,25 @@ function isVisionImageRejection(e: unknown): boolean {
 }
 
 /** Resolve the completion ceiling without changing established cloud-provider budgets. */
-export function outputTokenBudget(model: string, mode: AskStart['mode'], override?: number): number {
+export function outputTokenBudget(model: string, mode: AskStart['mode'], override?: number, thinks = false): number {
   if (override !== undefined) return override
   const fixedTemperature = /(^|\/)o\d/i.test(model) || /kimi-for-coding/i.test(model)
-  return fixedTemperature || mode === 'recap' ? 8192 : 4096
+  return fixedTemperature || thinks || mode === 'recap' ? 8192 : 4096
+}
+
+/** Answer text of one delta: a string, or the text parts of a chunked list (Mistral reasoning models). */
+function deltaText(content: unknown): string {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content.map((c) => (c?.type === 'text' && typeof c.text === 'string' ? c.text : '')).join('')
 }
 
 /** OpenAI-compatible (GPT, Kimi/Moonshot, custom base URL) — the default for any non-cli/dust/anthropic kind. */
 export function streamOpenAI(opts: StreamOptions): StreamHandle {
+  return withModelFallback(opts, streamOpenAIModel)
+}
+
+function streamOpenAIModel(opts: StreamOptions): StreamHandle {
   // Guard against silently falling through to the SDK's default baseURL (api.openai.com) when a
   // provider whose endpoint the USER supplies has none configured — without this, a misconfigured
   // 'custom' (or 'cloudflare', whose endpoint is the operator's own Worker) entry would send its key
@@ -149,17 +161,19 @@ export function streamOpenAI(opts: StreamOptions): StreamHandle {
     controller.abort()
   }, opts.idleMs)
   void (async () => {
-    // OpenAI o-series reasoning models (o1/o3/o4…) reject `temperature` and `max_tokens`
-    // (they use `max_completion_tokens` and a fixed temperature) — branch the params accordingly.
-    const isOSeries = /(^|\/)o\d/i.test(opts.model)
+    // OpenAI reasoning models (o-series, GPT-5 and later) reject `max_tokens` (they use `max_completion_tokens`)
+    // and a custom `temperature`, so the params branch.
+    const isOSeries = /(^|\/)o\d/i.test(opts.model) || (opts.providerId === 'openai' && /^gpt-[5-9]/i.test(opts.model))
+    const wire = wireParams(opts.providerId, opts.model, opts.reasoningEffort)
     // Some reasoning models reject a CUSTOM temperature — only the default (1) is allowed, and sending
     // any other value 400s. OpenAI o-series and Kimi Code's kimi-for-coding both behave this way, so we
     // omit `temperature` entirely for them (and let the provider use its required default).
-    const fixedTemperature = isOSeries || /kimi-for-coding/i.test(opts.model)
+    const fixedTemperature =
+      isOSeries || (wire.sampling === undefined ? /kimi-for-coding/i.test(opts.model) : !wire.sampling)
     // Reasoning-only models (o-series, kimi-for-coding, grok-4) spend a big chunk of the budget on hidden
     // reasoning BEFORE the answer, so give them more headroom or the answer can come back empty
     // (esp. on vision, where describing the image eats tokens). o-series uses max_completion_tokens.
-    const maxTokens = outputTokenBudget(opts.model, opts.req.mode, opts.maxOutputTokens)
+    const maxTokens = outputTokenBudget(opts.model, opts.req.mode, opts.maxOutputTokens, wire.thinks)
 
     // Inner function: build params + run the streaming loop. `includeUsage` controls whether
     // stream_options.include_usage is sent — some providers 400 on it, triggering a retry without it.
@@ -193,11 +207,9 @@ export function streamOpenAI(opts: StreamOptions): StreamHandle {
       // Ask the provider to include token usage in the final stream chunk (else onDone reports blank).
       // Omitted on retry when the provider rejected it (isStreamOptionsRejection).
       if (includeUsage) params.stream_options = { include_usage: true }
-      // reasoning_effort has its OWN flag (independent of stream_options) so a rejection of one never drops
-      // the other. Only Kimi sets opts.reasoningEffort (see StreamOptions), so every other provider's body
-      // is unchanged. This is how "Kimi = light thinking by default, heavy only when Métis thinking is on"
-      // reaches the wire.
-      if (includeEffort && opts.reasoningEffort) params.reasoning_effort = opts.reasoningEffort
+      // The "how hard to think" fields have their OWN flag (independent of stream_options) so a rejection of one
+      // never drops the other. Which fields, per provider and model, is model-ladder.ts wireParams.
+      if (includeEffort) Object.assign(params, wire.fields)
       // MQA-100: constrained decoding for the on-device extraction path. llama-server compiles this into
       // a GBNF grammar and masks every token that would break JSON syntax, so the output is guaranteed
       // parseable — the 0.8B bundled model otherwise emits an unterminated object often enough to fail a
@@ -220,7 +232,10 @@ export function streamOpenAI(opts: StreamOptions): StreamHandle {
       }
 
       type ChatStream = AsyncIterable<{
-        choices?: { delta?: { content?: string; reasoning_content?: string }; finish_reason?: unknown }[]
+        choices?: {
+          delta?: { content?: unknown; reasoning_content?: string; reasoning?: unknown }
+          finish_reason?: unknown
+        }[]
         usage?: unknown
       }>
       const apiCall = client.chat.completions.create(params, { signal: controller.signal })
@@ -249,11 +264,11 @@ export function streamOpenAI(opts: StreamOptions): StreamHandle {
         // Reasoning-only models (e.g. Kimi Code's kimi-for-coding) stream their thinking as
         // `reasoning_content` BEFORE any answer `content`. Keep the stall-watchdog alive during that phase
         // so it doesn't abort the stream while the model is reasoning; the answer arrives in `content`.
-        if (delta?.reasoning_content) {
+        if (delta?.reasoning_content || delta?.reasoning || Array.isArray(delta?.content)) {
           wd.ping()
           sawReasoning = true
         }
-        const d = delta?.content
+        const d = deltaText(delta?.content)
         if (d) {
           wd.ping()
           sawContent = true

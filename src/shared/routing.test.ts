@@ -137,10 +137,10 @@ describe('routeTier routeOn: route on the user own words, not the fixed scaffold
 })
 
 describe('resolveModelTier', () => {
-  it('Anthropic defaults: base=Haiku, think=Sonnet, deep=Opus', () => {
+  it('Anthropic defaults: base=Haiku, think and deep=Sonnet', () => {
     expect(resolveModelTier('anthropic', {}, {}, 'base')).toMatch(/haiku/i)
-    expect(resolveModelTier('anthropic', {}, {}, 'think')).toBe('claude-sonnet-4-6')
-    expect(resolveModelTier('anthropic', {}, {}, 'deep')).toBe('claude-opus-4-8')
+    expect(resolveModelTier('anthropic', {}, {}, 'think')).toBe('claude-sonnet-5-6')
+    expect(resolveModelTier('anthropic', {}, {}, 'deep')).toBe('claude-sonnet-5-6')
   })
 
   it('deep falls back to think when a provider has no distinct deep model', () => {

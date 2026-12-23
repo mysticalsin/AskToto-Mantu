@@ -722,10 +722,10 @@ export function getSettings(): Settings {
   // re-entering their (perfectly valid) API key can fix, and one that reads to the user as "the key
   // stopped working". Applied on READ so it heals existing profiles without waiting for a settings save.
   for (const field of ['providerModels', 'providerModelsThinking', 'providerModelsDeep'] as const) {
-    const persisted = raw[field]
-    if (!persisted || typeof persisted !== 'object') continue
-    const migrated = migrateRetiredModelMap(persisted as Record<string, string>)
-    if (migrated !== persisted) raw[field] = migrated
+    for (const layer of [raw, base]) {
+      const persisted = layer[field]
+      if (persisted && typeof persisted === 'object') layer[field] = migrateRetiredModelMap(persisted as never)
+    }
   }
   // NOTE: no contentProtection→privateView migration here. An earlier build briefly repointed the bar's
   // eye button at the new privateView flag, which would have made a pre-split contentProtection=false

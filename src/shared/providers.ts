@@ -1,4 +1,5 @@
 import { EXTRA_CLI_PROVIDERS, GEMINI_CLI_BASE_MODEL, GEMINI_CLI_THINK_MODEL } from './cli-extra-providers'
+import { MODEL_LADDER, type Effort } from './model-ladder'
 
 export type ProviderId =
   | 'anthropic'
@@ -57,6 +58,12 @@ export interface ProviderDef {
   freeTier?: boolean
 }
 
+/** A row's four model ids, read from the ladder; the default is the cheap one. */
+function ladderModels(id: ProviderId): Pick<ProviderDef, 'defaultModel' | 'fastModel' | 'thinkModel' | 'deepModel'> {
+  const { base, think, deep } = MODEL_LADDER[id]!
+  return { defaultModel: base.ids[0], fastModel: base.ids[0], thinkModel: think.ids[0], deepModel: deep.ids[0] }
+}
+
 export const PROVIDERS: Record<ProviderId, ProviderDef> = {
   anthropic: {
     id: 'anthropic',
@@ -65,11 +72,8 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     kind: 'anthropic',
     tier: 'featured',
     baseUrl: '',
-    models: ['claude-opus-4-8', 'claude-sonnet-4-6', 'claude-haiku-4-5-20251001'],
-    defaultModel: 'claude-opus-4-8',
-    fastModel: 'claude-haiku-4-5-20251001', // base tier: Haiku — basic/quick questions
-    thinkModel: 'claude-sonnet-4-6', // think tier: Sonnet — heavier, analytical questions
-    deepModel: 'claude-opus-4-8', // deep tier: Opus — coding / deep reasoning / the hardest asks
+    models: ['claude-haiku-5-5', 'claude-sonnet-5-6', 'claude-haiku-4-5', 'claude-sonnet-4-6', 'claude-opus-4-8'],
+    ...ladderModels('anthropic'),
     keyHint: 'sk-ant-…',
     keyPattern: '^sk-ant-',
     vision: false,
@@ -82,9 +86,8 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     kind: 'openai',
     tier: 'featured',
     baseUrl: 'https://api.openai.com/v1',
-    models: ['gpt-4o', 'gpt-4o-mini', 'gpt-4.1', 'gpt-4.1-mini', 'o4-mini'],
-    defaultModel: 'gpt-4o',
-    fastModel: 'gpt-4o-mini',
+    models: ['gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.3-astra'],
+    ...ladderModels('openai'),
     keyHint: 'sk-…',
     keyPattern: '', // generic sk- is ambiguous (shared by deepseek/kimi/mistral)
     vision: false,
@@ -94,19 +97,16 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     id: 'nvidia',
     freeTier: true,
     label: 'NVIDIA · NIM',
-    blurb: 'Open-weight models hosted on NVIDIA infrastructure, including DeepSeek R1.',
+    blurb: 'Open-weight models hosted on NVIDIA infrastructure.',
     kind: 'openai',
     tier: 'featured',
     baseUrl: 'https://integrate.api.nvidia.com/v1',
     models: [
-      'meta/llama-3.3-70b-instruct',
-      'meta/llama-3.1-8b-instruct',
-      'deepseek-ai/deepseek-r1',
-      'nvidia/llama-3.1-nemotron-70b-instruct'
+      'nvidia/nemotron-3.5-lightning-30b-a3b',
+      'nvidia/nemotron-3-ultra-550b-a55b',
+      'qwen/qwen4-35b-a3b'
     ],
-    defaultModel: 'meta/llama-3.3-70b-instruct',
-    fastModel: 'meta/llama-3.1-8b-instruct',
-    thinkModel: 'deepseek-ai/deepseek-r1', // thinking tier: reasoning model on NIM
+    ...ladderModels('nvidia'),
     keyHint: 'nvapi-…',
     keyPattern: '^nvapi-',
     vision: false,
@@ -115,19 +115,13 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
   deepseek: {
     id: 'deepseek',
     label: 'DeepSeek',
-    blurb: 'Very cheap million-token models; V4 Flash is the low-cost default for everyday use.',
+    blurb: 'Very cheap million-token models; DeepSeek Flash is the low-cost default for everyday use.',
     kind: 'openai',
     tier: 'featured',
     baseUrl: 'https://api.deepseek.com/v1',
-    // V4 generation (verified against api-docs.deepseek.com on 2026-08-08). The previous ids
-    // 'deepseek-chat' / 'deepseek-reasoner' were announced for discontinuation on 2026-07-24 — a date
-    // now PAST — so pinning them shipped a provider that can stop answering with no code change on our
-    // side. They are kept only as migration SOURCES (see RETIRED_MODEL_IDS), never as suggestions.
-    models: ['deepseek-v4-flash', 'deepseek-v4-pro'],
-    defaultModel: 'deepseek-v4-flash',
-    fastModel: 'deepseek-v4-flash', // base tier: 1M ctx, ~$0.14/1M in — the cheap everyday model
-    thinkModel: 'deepseek-v4-pro', // think tier: the reasoning-oriented V4 variant
-    deepModel: 'deepseek-v4-pro',
+    // 'deepseek-chat' / 'deepseek-reasoner' were discontinued: they are only migration sources (RETIRED_MODEL_IDS).
+    models: ['deepseek-flash', 'deepseek-v4-pro', 'deepseek-v4-flash'],
+    ...ladderModels('deepseek'),
     keyHint: 'sk-…',
     keyPattern: '', // sk- ambiguous
     vision: false,
@@ -140,9 +134,8 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     kind: 'openai',
     tier: 'featured',
     baseUrl: 'https://api.minimax.io/v1',
-    models: ['MiniMax-Text-01', 'abab6.5s-chat'],
-    defaultModel: 'MiniMax-Text-01',
-    fastModel: 'abab6.5s-chat',
+    models: ['MiniMax-M3', 'MiniMax-M3.1-Flash', 'MiniMax-M4'],
+    ...ladderModels('minimax'),
     keyHint: 'eyJ… (JWT)',
     keyPattern: '^eyJ', // MiniMax keys are JWTs
     vision: false,
@@ -158,10 +151,8 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     // (that one 401s for these keys). The single model is reasoning-only: it streams reasoning_content
     // first, then the answer in content — llm.ts pings the watchdog on reasoning so the stream isn't aborted.
     baseUrl: 'https://api.kimi.com/coding/v1',
-    models: ['kimi-for-coding'],
-    defaultModel: 'kimi-for-coding',
-    fastModel: 'kimi-for-coding',
-    thinkModel: 'kimi-for-coding',
+    models: ['kimi-for-coding', 'k3.2-flash', 'k3.1-pro'],
+    ...ladderModels('kimi'),
     keyHint: 'sk-kimi-…',
     keyPattern: '^sk-kimi-',
     vision: false,
@@ -176,14 +167,13 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     tier: 'more',
     baseUrl: 'https://openrouter.ai/api/v1',
     models: [
-      'openai/gpt-4o-mini',
-      'anthropic/claude-sonnet-5',
-      'meta-llama/llama-3.3-70b-instruct',
-      'deepseek/deepseek-v4-flash',
-      'google/gemini-2.0-flash-001'
+      'openai/gpt-6-luna',
+      'openai/gpt-6.1-terra',
+      'anthropic/claude-haiku-5.5',
+      'anthropic/claude-sonnet-5.6',
+      'meta-llama/llama-3.3-70b-instruct'
     ],
-    defaultModel: 'openai/gpt-4o-mini',
-    fastModel: 'openai/gpt-4o-mini',
+    ...ladderModels('openrouter'),
     keyHint: 'sk-or-…',
     keyPattern: '^sk-or-',
     vision: false,
@@ -197,9 +187,8 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     kind: 'openai',
     tier: 'more',
     baseUrl: 'https://api.groq.com/openai/v1',
-    models: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'moonshotai/kimi-k2-instruct'],
-    defaultModel: 'llama-3.3-70b-versatile',
-    fastModel: 'llama-3.1-8b-instant',
+    models: ['openai/gpt-oss-20b', 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b'],
+    ...ladderModels('groq'),
     keyHint: 'gsk_…',
     keyPattern: '^gsk_',
     vision: false,
@@ -213,9 +202,8 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     kind: 'openai',
     tier: 'more',
     baseUrl: 'https://api.mistral.ai/v1',
-    models: ['mistral-large-latest', 'mistral-small-latest'],
-    defaultModel: 'mistral-large-latest',
-    fastModel: 'mistral-small-latest',
+    models: ['mistral-small-latest', 'mistral-large-4-0'],
+    ...ladderModels('mistral'),
     keyHint: 'API key',
     keyPattern: '', // not reliably prefixed
     vision: false,
@@ -228,10 +216,8 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     kind: 'openai',
     tier: 'more',
     baseUrl: 'https://api.x.ai/v1',
-    models: ['grok-4', 'grok-3', 'grok-3-mini'],
-    defaultModel: 'grok-4',
-    fastModel: 'grok-3-mini',
-    thinkModel: 'grok-4',
+    models: ['grok-4.3', 'grok-4.7'],
+    ...ladderModels('grok'),
     keyHint: 'xai-…',
     keyPattern: '^xai-',
     vision: false,
@@ -259,11 +245,8 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     kind: 'cli',
     tier: 'cli',
     baseUrl: '',
-    models: ['sonnet', 'opus', 'haiku'],
-    defaultModel: 'sonnet',
-    fastModel: 'haiku', // base: Haiku
-    thinkModel: 'sonnet', // think: Sonnet — heavier questions
-    deepModel: 'opus', // deep: Opus — coding / deep reasoning
+    models: ['haiku', 'sonnet', 'opus'], // opus only when the user names it
+    ...ladderModels('claude-cli'),
     keyHint: '',
     keyPattern: '',
     vision: false,
@@ -276,10 +259,8 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     kind: 'cli',
     tier: 'cli',
     baseUrl: '',
-    models: [],
-    defaultModel: '',
-    fastModel: '',
-    thinkModel: '',
+    models: ['gpt-6-luna', 'gpt-6.1-terra'],
+    ...ladderModels('codex-cli'),
     keyHint: '',
     keyPattern: '',
     vision: false,
@@ -294,10 +275,8 @@ export const PROVIDERS: Record<ProviderId, ProviderDef> = {
     kind: 'openai',
     tier: 'more',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/',
-    models: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'],
-    defaultModel: 'gemini-2.5-flash',
-    fastModel: 'gemini-2.5-flash',
-    thinkModel: 'gemini-2.5-pro',
+    models: ['gemini-3.5-flash-lite', 'gemini-3.8-flash'],
+    ...ladderModels('gemini'),
     keyHint: 'AIza…',
     keyPattern: '^AIza',
     vision: false,
@@ -462,39 +441,55 @@ export type ModelTier = (typeof MODEL_TIERS)[number]
  * cost. Users who want the stronger model still get it through the think/deep tier defaults above.
  */
 const RETIRED_MODEL_IDS: Partial<Record<ProviderId, Record<string, string>>> = {
+  anthropic: {
+    'claude-3-5-haiku-20241022': 'claude-haiku-5-5',
+    'claude-3-haiku-20240307': 'claude-haiku-5-5',
+    'claude-3-7-sonnet-20250219': 'claude-sonnet-5-6',
+    'claude-sonnet-4-5': 'claude-sonnet-5-6',
+    'claude-sonnet-4-5-20250929': 'claude-sonnet-5-6'
+  },
+  // '' = no choice: these were the app's own default, saved by key detection, so the ladder decides.
+  openai: { 'o4-mini': 'gpt-6-luna', 'gpt-4o': '', 'gpt-4o-mini': '' },
+  gemini: {
+    'gemini-2.0-flash': 'gemini-3.5-flash-lite',
+    'gemini-2.0-flash-001': 'gemini-3.5-flash-lite',
+    'gemini-2.5-flash': 'gemini-3.5-flash-lite',
+    'gemini-2.5-pro': 'gemini-3.8-flash'
+  },
+  // The Groq Llama ids are not here: Enterprise accounts may still use them (model-ladder.ts SUCCESSORS).
+  groq: { 'moonshotai/kimi-k2-instruct': 'openai/gpt-oss-120b' },
+  grok: { 'grok-3': 'grok-4.3', 'grok-4-0709': 'grok-4.3' },
+  nvidia: {
+    'meta/llama-3.1-8b-instruct': 'nvidia/nemotron-3.5-lightning-30b-a3b',
+    'meta/llama-3.3-70b-instruct': 'nvidia/nemotron-3.5-lightning-30b-a3b',
+    'nvidia/llama-3.1-nemotron-70b-instruct': 'nvidia/nemotron-3.5-lightning-30b-a3b',
+    'deepseek-ai/deepseek-r1': 'nvidia/nemotron-3-ultra-550b-a55b'
+  },
+  minimax: { 'MiniMax-Text-01': 'MiniMax-M3', 'abab6.5s-chat': 'MiniMax-M3' },
   deepseek: {
-    'deepseek-chat': 'deepseek-v4-flash',
-    'deepseek-reasoner': 'deepseek-v4-flash'
+    'deepseek-chat': 'deepseek-flash',
+    'deepseek-reasoner': 'deepseek-flash',
+    'deepseek-v4-flash': 'deepseek-flash'
   },
   openrouter: {
     'deepseek/deepseek-chat': 'deepseek/deepseek-v4-flash',
-    'deepseek/deepseek-reasoner': 'deepseek/deepseek-v4-flash'
+    'deepseek/deepseek-reasoner': 'deepseek/deepseek-v4-flash',
+    'google/gemini-2.0-flash-001': 'openai/gpt-6-luna',
+    'openai/gpt-4o-mini': ''
   }
 }
 
 /**
- * OpenAI-compatible `reasoning_effort` for providers whose models spend hidden reasoning tokens BY
- * DEFAULT. Undefined for everyone else, so their request bodies stay byte-identical (openai.ts only
- * attaches the param when set, and drops it on the param-rejection retry).
- *
- * - kimi: kimi-for-coding always reasons and burns tokens; keep it light unless the user turned Métis
- *   thinking on. Tier-independent, preserving the original behavior this replaced.
- * - deepseek: V4 Flash/Pro default to THINKING mode. Even 'low' keeps hidden thinking active and can
- *   burn >30s on structured JSON or live suggest prompts (which have an 8s-15s budget), so the base
- *   tier explicitly passes 'none' to disable thinking, while think/deep (or thinkingMode 'always')
- *   asks for 'high'.
+ * How hard the provider's ladder says to think for this tier; undefined where it sets nothing, so that request
+ * stays as it was. The stream strategies turn the value into each provider's own field (model-ladder.ts).
+ * Kimi and DeepSeek have a heavy mode the user turns on with Métis thinking (`thinkingAlways`).
  */
-export function reasoningEffortFor(
-  id: ProviderId,
-  tier: ModelTier,
-  thinkingAlways: boolean
-): 'none' | 'low' | 'medium' | 'high' | undefined {
-  if (id === 'kimi') return thinkingAlways ? 'high' : 'low'
-  if (id === 'deepseek') return thinkingAlways || tier === 'think' || tier === 'deep' ? 'high' : 'none'
-  return undefined
+export function reasoningEffortFor(id: ProviderId, tier: ModelTier, thinkingAlways: boolean): Effort | undefined {
+  if (thinkingAlways && (id === 'kimi' || id === 'deepseek')) return 'high'
+  return MODEL_LADDER[id]?.[tier].effort
 }
 
-/** Successor id for a retired model, or the input unchanged. Unknown/custom ids always pass through —
+/** Successor id for a retired model ('' for an old app default), or the input unchanged. Unknown/custom ids always pass through,
  *  a user pointing at their own fine-tune must never be rewritten. */
 export function migrateRetiredModelId(id: ProviderId, model: string): string {
   const trimmed = (model || '').trim()
@@ -535,19 +530,17 @@ export function resolveModelTier(
   return base || def.fastModel || def.defaultModel || ''
 }
 
-/** Codex CLI model ids, fast tier for a normal question and the next tier up for think/deep. The CLI has no
- *  model list of its own to read, so the interactive ask pins them; a model the account lacks is retried
- *  once with the other of the two (main/cli-lean.ts); an empty model id still omits `-m`. */
-export const CODEX_BASE_MODEL = 'gpt-6-luna'
-export const CODEX_THINK_MODEL = 'gpt-5.6-terra'
+/** Codex CLI model ids for a normal question and the step above (main/cli-lean.ts steps down on an old CLI and
+ *  retries a refused model once). The CLI has no model list of its own to read, so the interactive ask pins them. */
+export const CODEX_BASE_MODEL = MODEL_LADDER['codex-cli']!.base.ids[0]
+export const CODEX_THINK_MODEL = MODEL_LADDER['codex-cli']!.think.ids[0]
 
 /** Cost/speed guardrail (per Tony): the CLI providers answer a normal question (base tier) with their fastest
  *  model and "hard thinking" (think/deep) with the next tier up: Haiku/Sonnet for claude-cli, the two Codex
  *  ids above for codex-cli. Never Opus here, regardless of routeTier's escalation (hard/coding questions,
  *  factcheck, or thinkingMode 'always' would otherwise reach Opus). The direct Anthropic API key is pinned the
- *  same way (base Haiku, think and deep Sonnet) so a stray providerModels edit can't drift it. There is no deep
- *  exemption: graph extraction keeps Opus because brain/ingest.ts and graphify.ts call resolveModelTier
- *  directly and never reach this function. */
+ *  same way (base Haiku, think and deep Sonnet) so a stray providerModels edit can't drift it. Background work
+ *  calls resolveModelTier directly and gets Sonnet too; it gets Opus only when the user names it. */
 export function applyInteractiveGuardrail(id: ProviderId, tier: ModelTier, model: string): string {
   if (id === 'claude-cli') {
     return tier === 'base' ? PROVIDERS['claude-cli'].fastModel : (PROVIDERS['claude-cli'].thinkModel ?? 'sonnet')

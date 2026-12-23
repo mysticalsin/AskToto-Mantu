@@ -5,6 +5,7 @@ import {
   operatorAddressCleared,
   resolveOperatorBaseUrl,
   estimateCacheCost,
+  listPriceFor,
   formatUsdEstimate,
   mapAnthropicUsage,
   mapOpenAIUsage,
@@ -81,6 +82,38 @@ describe('mapOpenAIUsage', () => {
     const u = unsupportedCacheUsage(50, 10)
     expect(u.cacheStatus).toBe('not-reported')
     expect(u.cacheRead).toBeUndefined()
+  })
+})
+
+describe('list prices of the ladder models', () => {
+  it.each([
+    ['claude-haiku-5-5', 0.1, 0.5],
+    ['anthropic/claude-haiku-5.5', 0.1, 0.5],
+    ['claude-sonnet-5-6', 2, 10],
+    ['gpt-6-luna', 0.1, 0.5],
+    ['openai/gpt-6.1-terra', 1, 5],
+    ['gpt-6.3-astra', 8, 40],
+    ['gemini-3.5-flash-lite', 0.3, 2.5],
+    ['gemini-3.1-flash-lite', 0.25, 1.5],
+    ['gemini-3.8-flash', 0.75, 3.75],
+    ['gemini-3.6-flash', 0.75, 3.75],
+    ['deepseek-flash', 0.15, 0.6],
+    ['grok-4.3', 1.25, 2.5],
+    ['grok-4.7', 2, 6],
+    ['openai/gpt-oss-20b', 0.17, 0.36],
+    ['openai/gpt-oss-120b', 0.33, 0.71],
+    ['mistral-small-latest', 0.15, 0.6],
+    ['mistral-large-4-0', 0.7, 2.1],
+    ['MiniMax-M3', 0.3, 1.2],
+    ['MiniMax-M3.1-Flash', 0.15, 0.6],
+    ['MiniMax-M4', 0.8, 3.1]
+  ] as const)('%s', (model, input, output) => {
+    expect(listPriceFor(model)).toMatchObject({ inputPerMTok: input, outputPerMTok: output })
+  })
+
+  it('invents no price where none was confirmed', () => {
+    expect(listPriceFor('nvidia/nemotron-3-ultra-550b-a55b')).toBeNull()
+    expect(listPriceFor('kimi-for-coding')).toBeNull()
   })
 })
 

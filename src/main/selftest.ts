@@ -168,7 +168,7 @@ export async function runSelfTest(outPath: string): Promise<void> {
 
   // 5. Model resolution
   try {
-    ok('resolveModel anthropic default', resolveModel('anthropic', {}) === 'claude-opus-4-8')
+    ok('resolveModel anthropic default', resolveModel('anthropic', {}) === PROVIDERS.anthropic.defaultModel)
     ok('resolveModel anthropic fast = haiku', resolveModel('anthropic', {}, true) === PROVIDERS.anthropic.fastModel)
     ok('resolveModel honors chosen model', resolveModel('openai', { openai: 'gpt-4o-mini' }) === 'gpt-4o-mini')
   } catch (e) {

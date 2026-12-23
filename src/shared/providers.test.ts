@@ -26,32 +26,32 @@ import {
 // 'deepseek-reasoner' ids as its defaults after their 2026-07-24 discontinuation date. If these tests
 // fail, read that ledger entry before "fixing" them — the ids must stay on the V4 generation.
 describe('DeepSeek V4 registry (MQA-001)', () => {
-  it('offers only V4 ids — the retired chat/reasoner ids are never suggested', () => {
+  it('offers only current ids: the retired chat/reasoner ids are never suggested', () => {
     // DeepSeek announced 'deepseek-chat'/'deepseek-reasoner' for discontinuation on 2026-07-24. Shipping
     // them as suggestions hands users an id that stops answering with no change on our side.
-    expect(PROVIDERS.deepseek.models).toEqual(['deepseek-v4-flash', 'deepseek-v4-pro'])
+    expect(PROVIDERS.deepseek.models).toEqual(['deepseek-flash', 'deepseek-v4-pro', 'deepseek-v4-flash'])
     expect(PROVIDERS.deepseek.models).not.toContain('deepseek-chat')
     expect(PROVIDERS.deepseek.models).not.toContain('deepseek-reasoner')
   })
 
-  it('resolves V4 Flash for the base tier and V4 Pro for think/deep with no user override', () => {
-    expect(resolveModelTier('deepseek', {}, {}, 'base')).toBe('deepseek-v4-flash')
-    expect(resolveModelTier('deepseek', {}, {}, 'think')).toBe('deepseek-v4-pro')
+  it('resolves Flash for the base and think tiers and V4 Pro for deep with no user override', () => {
+    expect(resolveModelTier('deepseek', {}, {}, 'base')).toBe('deepseek-flash')
+    expect(resolveModelTier('deepseek', {}, {}, 'think')).toBe('deepseek-flash')
     expect(resolveModelTier('deepseek', {}, {}, 'deep', {})).toBe('deepseek-v4-pro')
   })
 })
 
 describe('migrateRetiredModelId — provider-retired ids heal on read (MQA-001)', () => {
-  it('maps both retired DeepSeek ids to V4 Flash, never to the 3x-pricier Pro', () => {
+  it('maps the retired DeepSeek ids to Flash, never to the pricier Pro', () => {
     // DeepSeek documents chat/reasoner as aliases for V4-Flash's non-thinking/thinking modes, so Flash is
     // the faithful successor for both; silently promoting a user to Pro would triple their token cost.
-    expect(migrateRetiredModelId('deepseek', 'deepseek-chat')).toBe('deepseek-v4-flash')
-    expect(migrateRetiredModelId('deepseek', 'deepseek-reasoner')).toBe('deepseek-v4-flash')
+    expect(migrateRetiredModelId('deepseek', 'deepseek-chat')).toBe('deepseek-flash')
+    expect(migrateRetiredModelId('deepseek', 'deepseek-reasoner')).toBe('deepseek-flash')
     expect(migrateRetiredModelId('openrouter', 'deepseek/deepseek-chat')).toBe('deepseek/deepseek-v4-flash')
   })
 
   it('passes through live ids, custom fine-tunes, other providers, and blanks untouched', () => {
-    expect(migrateRetiredModelId('deepseek', 'deepseek-v4-flash')).toBe('deepseek-v4-flash')
+    expect(migrateRetiredModelId('deepseek', 'deepseek-flash')).toBe('deepseek-flash')
     expect(migrateRetiredModelId('deepseek', 'my-org/deepseek-chat-ft-2026')).toBe('my-org/deepseek-chat-ft-2026')
     expect(migrateRetiredModelId('openai', 'deepseek-chat')).toBe('deepseek-chat') // not deepseek's map
     expect(migrateRetiredModelId('deepseek', '')).toBe('')
@@ -59,28 +59,28 @@ describe('migrateRetiredModelId — provider-retired ids heal on read (MQA-001)'
 
   it('migrates a whole persisted map and returns the SAME object when nothing changed', () => {
     const stale = { deepseek: 'deepseek-chat', anthropic: 'claude-opus-4-8' }
-    expect(migrateRetiredModelMap(stale)).toEqual({ deepseek: 'deepseek-v4-flash', anthropic: 'claude-opus-4-8' })
-    const clean = { deepseek: 'deepseek-v4-flash' }
+    expect(migrateRetiredModelMap(stale)).toEqual({ deepseek: 'deepseek-flash', anthropic: 'claude-opus-4-8' })
+    const clean = { deepseek: 'deepseek-flash' }
     expect(migrateRetiredModelMap(clean)).toBe(clean) // identity → callers can skip a settings rewrite
   })
 })
 
 describe('reasoningEffortFor', () => {
-  it('keeps DeepSeek V4 off its default thinking mode at the base tier (live suggest has a 15s budget)', () => {
+  it('keeps DeepSeek off its default thinking mode at the base tier (live suggest has a 15s budget)', () => {
     expect(reasoningEffortFor('deepseek', 'base', false)).toBe('none')
-    expect(reasoningEffortFor('deepseek', 'think', false)).toBe('high')
+    expect(reasoningEffortFor('deepseek', 'think', false)).toBe('low')
     expect(reasoningEffortFor('deepseek', 'deep', false)).toBe('high')
     expect(reasoningEffortFor('deepseek', 'base', true)).toBe('high') // user turned Métis thinking on
   })
 
-  it('preserves the original tier-independent Kimi behavior exactly', () => {
+  it('keeps Kimi light unless the user turned Métis thinking on', () => {
     expect(reasoningEffortFor('kimi', 'base', false)).toBe('low')
     expect(reasoningEffortFor('kimi', 'deep', false)).toBe('low')
     expect(reasoningEffortFor('kimi', 'base', true)).toBe('high')
   })
 
-  it('is undefined for every other provider so their request bodies stay byte-identical', () => {
-    for (const id of ['anthropic', 'openai', 'nvidia', 'dust', 'local', 'claude-cli', 'grok'] as const) {
+  it('is undefined for a provider with no ladder settings', () => {
+    for (const id of ['dust', 'local', 'claude-cli', 'gemini-cli', 'custom'] as const) {
       expect(reasoningEffortFor(id, 'base', false)).toBeUndefined()
       expect(reasoningEffortFor(id, 'deep', true)).toBeUndefined()
     }
@@ -195,8 +195,8 @@ describe('applyInteractiveGuardrail', () => {
 
   it('pins codex-cli to the fast model for base and the next tier up for think/deep', () => {
     expect(applyInteractiveGuardrail('codex-cli', 'base', '')).toBe('gpt-6-luna')
-    expect(applyInteractiveGuardrail('codex-cli', 'think', '')).toBe('gpt-5.6-terra')
-    expect(applyInteractiveGuardrail('codex-cli', 'deep', '')).toBe('gpt-5.6-terra')
+    expect(applyInteractiveGuardrail('codex-cli', 'think', '')).toBe('gpt-6.1-terra')
+    expect(applyInteractiveGuardrail('codex-cli', 'deep', '')).toBe('gpt-6.1-terra')
   })
 
   it('pins anthropic base tier to the Haiku id regardless of the resolved model', () => {
@@ -211,8 +211,9 @@ describe('applyInteractiveGuardrail', () => {
     expect(applyInteractiveGuardrail('anthropic', 'deep', 'claude-opus-4-8')).toBe(PROVIDERS.anthropic.thinkModel)
   })
 
-  it('leaves the graph extraction path on Opus: resolveModelTier deep is not guarded', () => {
-    expect(resolveModelTier('anthropic', {}, {}, 'deep')).toBe('claude-opus-4-8')
+  it('keeps background deep work on Sonnet, and on Opus only when the user names it', () => {
+    expect(resolveModelTier('anthropic', {}, {}, 'deep')).toBe('claude-sonnet-5-6')
+    expect(resolveModelTier('anthropic', {}, {}, 'deep', { anthropic: 'claude-opus-4-8' })).toBe('claude-opus-4-8')
   })
 
   it('passes every other provider/tier combination through unchanged', () => {
@@ -235,7 +236,7 @@ describe('holdTierClass: a fleet policy picks the model, the tier class holds', 
   })
 
   it('base falls back to the registry fast model when the guarded pick is Opus-class', () => {
-    expect(holdTierClass('openai', 'base', 'claude-opus-4-8', 'gpt-5')).toBe('gpt-4o-mini')
+    expect(holdTierClass('openai', 'base', 'claude-opus-4-8', 'gpt-5')).toBe('gpt-6-luna')
   })
 
   it('think and deep never reach an Opus-class policy model', () => {

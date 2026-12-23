@@ -475,8 +475,14 @@ describe('store', () => {
     })
 
     const healed = getSettings()
-    expect(healed.providerModels.deepseek).toBe('deepseek-v4-flash')
-    expect(healed.providerModelsThinking.deepseek).toBe('deepseek-v4-flash')
+    expect(healed.providerModels.deepseek).toBe('deepseek-flash')
+    expect(healed.providerModelsThinking.deepseek).toBe('deepseek-flash')
+  })
+
+  it('reads the old OpenAI default, saved by key detection, as no choice', () => {
+    setSettings({ providerModels: { openai: 'gpt-4o' } })
+
+    expect(getSettings().providerModels.openai).toBe('')
   })
 
   it('leaves a live model id and an unrelated provider override untouched', () => {
@@ -500,6 +506,16 @@ describe('store', () => {
     expect(s.temperature).toBe(0.9) // user wins over managed
     expect(s.suggestEverySec).toBe(30) // managed wins over default
     expect(s.contentProtection).toBe(false) // untouched default: visible in a screen share
+  })
+
+  it('maps a retired model id pinned by a managed config on read', () => {
+    writeFileSync(
+      join(userData, 'managed-config.json'),
+      JSON.stringify({ providerModels: { anthropic: 'claude-sonnet-4-5' } }),
+      'utf8'
+    )
+
+    expect(getSettings().providerModels.anthropic).toBe('claude-sonnet-5-6')
   })
 
   it('reads localSpeechPack as a raw MDM policy key, not a user setting', () => {
