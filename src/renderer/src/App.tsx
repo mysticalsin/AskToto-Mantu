@@ -1534,7 +1534,6 @@ export function App(): JSX.Element {
     setDemoDismissed(true)
     if (typeof meetingSaveRetry !== 'undefined') meetingSaveRetry?.leaveMeeting()
     const wasListening = listen.listening
-    const recapSnapshot = ask.cancel('keep')
     suggest.cancel()
     const owner = meetingStartRef.current
     const ownerKey = String(owner)
@@ -1547,6 +1546,7 @@ export function App(): JSX.Element {
     const persistsOnExit =
       discardedMeetingRef.current !== ownerKey &&
       (wasListening || (view === 'review' && listen.lines.length > 0) || unsavedOutsideReview)
+    const recapSnapshot = ask.cancel(persistsOnExit ? 'keep' : undefined) // nothing else would write or stop it
     const retiring = retiringMeeting(owner, liveRecapTargetRef.current, listen.lines, listen.getLines)
     if (persistsOnExit && !wasListening) void persistAndRetireLiveMeeting(recapSnapshot)
     liveRecapTargetRef.current = null

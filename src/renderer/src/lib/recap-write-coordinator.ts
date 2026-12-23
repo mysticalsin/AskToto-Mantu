@@ -1,5 +1,5 @@
 import type { RecapStatus } from '@shared/recap-status'
-import { claimRecap, dropUnclaimedRecaps, type FinishedRecap } from './kept-recap'
+import { claimRecap, dropUnclaimedRecaps, type KeptRecap } from './kept-recap'
 
 export function nextMeetingStart(previous: number, now = Date.now()): number {
   return Math.max(now, previous + 1)
@@ -142,8 +142,10 @@ export async function persistRecapOnExit<TCreate, TUpdate>(args: {
 > {
   // Claimed before the first await: a summary still being written is this meeting's, whatever starts next.
   const rest = args.action ? claimRecap(args.action.runId) : null
-  // Whole lines only until it ends, so half a title is never taken for the meeting's title.
-  const text = rest ? args.action!.text.slice(0, args.action!.text.lastIndexOf('\n') + 1) : (args.action?.text ?? '')
+  // Whole lines only of what this run wrote, so half a title is never taken for the meeting's title. A run that had
+  // written nothing carries the earlier summary instead, which stays whole.
+  const given = args.action?.text ?? ''
+  const text = rest && given === rest.soFar ? given.slice(0, given.lastIndexOf('\n') + 1) : given
   const path = await args.path
   if (!path) {
     const value = await args.create(text, args.action?.recapStatus)
@@ -170,10 +172,10 @@ async function writeWhenFinished<TUpdate>(
     coordinator: RecapWriteCoordinator
   },
   path: string,
-  rest: Promise<FinishedRecap>
+  rest: KeptRecap
 ): Promise<void> {
   const seen = args.coordinator.revision(path)
-  const { text, complete } = await rest
+  const { text, complete } = await rest.done
   if (!text.trim() || args.coordinator.revision(path) !== seen) return
   await args.coordinator.write(path, args.action!.runId, () =>
     args.update(path, text, complete ? 'complete' : 'incomplete')

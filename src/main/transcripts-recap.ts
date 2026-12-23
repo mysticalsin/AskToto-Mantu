@@ -139,7 +139,7 @@ const isOwner = (trailer: string): boolean => {
  */
 /** A section that only says it is empty: "None.", "None stated in the transcript.", "Aucune action mentionnée." */
 const NOTHING =
-  /^(?:none|aucun(?:e|s|es)?|neant|no (?:action items?|next steps?)|aucune? (?:action|tache|prochaine etape))(?: (?:were |was )?(?:stated|identified|mentioned|noted|recorded|mentionnee?|indiquee?))?(?: (?:in the (?:transcript|meeting|call)|dans (?:la transcription|la reunion)))?\.?$/
+  /^(?:none|aucun(?:e|s|es)?|neant|no (?:action items?|next steps?)|aucune? (?:action|tache|prochaine etape))(?: (?:were |was )?(?:stated|identified|mentioned|noted|recorded|mentionnee?|indiquee?))?(?: (?:in (?:the|this) (?:transcript|meeting|call)|dans (?:la transcription|la reunion|cette reunion)))?\.?$/
 
 export function parseRecapMarkdown(markdown: string): RecapExport {
   const md = typeof markdown === 'string' ? markdown : ''

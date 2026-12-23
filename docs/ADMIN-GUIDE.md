@@ -84,7 +84,7 @@ The audit log is described in [AUDIT-LOG.md](AUDIT-LOG.md).
 
 Ask the user for one of these. Neither is sent anywhere by itself.
 
-1. **Settings, About, Export diagnostics bundle.** Logs, crash notes and version history, with a preview before saving.
+1. **Settings, Privacy, Export diagnostics bundle.** Logs, crash notes and version history, with a preview before saving.
    Meetings and settings are not included. Keys, email addresses, account names in file paths and content fields are
    removed. A name written in the middle of an ordinary log sentence cannot be recognised: look at the preview.
 2. **Tray icon, Troubleshooting, Copy diagnostics summary.** Counts only, on the clipboard.

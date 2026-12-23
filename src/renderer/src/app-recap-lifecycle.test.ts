@@ -3210,7 +3210,6 @@ describe('a silent listen does not reuse the previous ask as the meeting summary
 
 describe('New chat lets a summary run on only when the meeting is saved', () => {
   it('cancels it when the meeting was thrown away or nothing will write it', () => {
-    const app = readFileSync(join(__dirname, 'App.tsx'), 'utf8')
-    expect(app).toContain("ask.cancel(persistsOnExit ? 'keep' : undefined)")
+    expect(owningSource('reset').text).toContain("ask.cancel(persistsOnExit ? 'keep' : undefined)")
   })
 })

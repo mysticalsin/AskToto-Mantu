@@ -15,4 +15,6 @@ One page. Detail and known remaining risks: [security/THREAT-MODEL.md](security/
 | Central control | [ADMIN-GUIDE.md](ADMIN-GUIDE.md) and [POLICY-KEYS.md](POLICY-KEYS.md). |
 | Reporting a problem | [SECURITY.md](../SECURITY.md). |
 
-The app shows a recording reminder to its user only. Telling the other people in a meeting is the user's duty.
+Telling the other people in a meeting is the user's duty. One thing the app can post for them: with "Tell the Teams
+meeting chat" on (`teamsChatNotice`, on by default), Listen on a call that matches a Teams meeting in the calendar
+posts a recording notice in that chat, in the user's name. In every other case the app tells nobody.

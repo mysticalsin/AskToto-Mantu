@@ -42,6 +42,7 @@ export const LOCAL_PREEMPTED_MESSAGE = 'Background on-device work paused for a m
 export const CONSTRAINED_LOCAL_FOREGROUND_QUIET_MS = 20_000
 const CONSTRAINED_LOCAL_RAM_CEILING_BYTES = 16 * 1024 * 1024 * 1024
 let interactiveSummaries = 0
+let summariesHoldingSlot = 0 // meeting summaries on the engine, which may run on into the next meeting
 let activeInteractiveLocal = 0
 let lastInteractiveLocalAtMs = 0
 let idleWaiters: Array<() => void> = []
@@ -298,11 +299,13 @@ export function streamLocal(opts: StreamOptions): StreamHandle {
   // and its pre-emption registration. Fired at most once by onDone/onError/abort/start failure.
   let preempt: (() => void) | null = null
   let settled = false
+  let holdsSlot = false
   const settle = (): void => {
     if (settled) return
     settled = true
     releaseStream()
     releaseInteractive()
+    if (holdsSlot) summariesHoldingSlot--
     if (!background) {
       lastInteractiveLocalAtMs = performance.now()
       activeInteractiveLocal = Math.max(0, activeInteractiveLocal - 1)
@@ -368,9 +371,13 @@ export function streamLocal(opts: StreamOptions): StreamHandle {
     const llamaSlotOptions =
       opts.req.mode === 'suggest'
         ? { id_slot: 0, cache_prompt: true }
-        : opts.req.mode === 'summary' || Boolean(opts.req.transcript)
+        : opts.req.mode === 'summary' || (Boolean(opts.req.transcript) && summariesHoldingSlot === 0)
           ? { id_slot: 1, cache_prompt: true }
-          : { cache_prompt: true }
+          : { cache_prompt: true } // any free slot: a question never waits behind a summary for slot 1
+    if (!background && (opts.req.mode === 'summary' || opts.req.mode === 'recap')) {
+      summariesHoldingSlot++
+      holdsSlot = true
+    }
     const streamGeneration = localRuntime.beginStream()
     release = () => localRuntime.endStream(streamGeneration)
     inner = streamOpenAI({

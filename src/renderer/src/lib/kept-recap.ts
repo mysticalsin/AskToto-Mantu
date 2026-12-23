@@ -7,7 +7,13 @@ export interface FinishedRecap {
   complete: boolean
 }
 
-const unclaimed = new Map<string, { done: Promise<FinishedRecap>; abort: () => void }>()
+/** `soFar` is what the run had written when its meeting was left; `done` is all it wrote. */
+export interface KeptRecap {
+  soFar: string
+  done: Promise<FinishedRecap>
+}
+
+const unclaimed = new Map<string, KeptRecap & { abort: () => void }>()
 
 /** One answer hook's runs that carry on: its own stream listeners feed them, by run id. */
 export function keptRecaps(cancel: (id: string) => void) {
@@ -25,23 +31,24 @@ export function keptRecaps(cancel: (id: string) => void) {
     /** Keeps a summary running; false for any other run, which the caller cancels. */
     keep: (id: string, mode: string | undefined, soFar: { id: string; text: string } | null): boolean => {
       if (mode !== 'recap' && mode !== 'summary') return false
+      const text = soFar?.id === id ? soFar.text : ''
       const done = new Promise<FinishedRecap>((resolve) => {
-        running.set(id, { text: soFar?.id === id ? soFar.text : '', resolve })
+        running.set(id, { text, resolve })
       })
       const abort = (): void => {
         running.delete(id)
         cancel(id)
       }
-      unclaimed.set(id, { done, abort })
+      unclaimed.set(id, { soFar: text, done, abort })
       return true
     }
   }
 }
 
-export function claimRecap(id: string): Promise<FinishedRecap> | null {
+export function claimRecap(id: string): KeptRecap | null {
   const kept = unclaimed.get(id)
   unclaimed.delete(id)
-  return kept?.done ?? null
+  return kept ?? null
 }
 
 /** A run no save asked for (the meeting was thrown away) stops costing anything. */
