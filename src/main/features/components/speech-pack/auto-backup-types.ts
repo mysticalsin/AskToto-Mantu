@@ -46,6 +46,8 @@ export interface AutoBackupPorts {
   secondModel?: () => boolean
   /** True while the selected engine's own model is still to arrive on a PC that takes one download at a time. */
   engineModelPending?: () => Promise<boolean>
+  /** The cheap half of `engineModelPending` (settings and hardware only), read on the 1 s authority poll. */
+  holdsForEngine?: () => boolean
   admit: (request: AutoBackupAdmitRequest) => Promise<AutoBackupAdmitResult>
   engineState: () => SpeechPackState
   isReady: () => Promise<boolean>
@@ -55,7 +57,7 @@ export interface AutoBackupPorts {
   subscribe: (listener: (progress: SpeechPackProgress) => void) => () => void
   /** Told of every status change (the ASR layer and settings read it); never throws into the orchestrator. */
   onStatus?: (status: BackupStatus) => void
-  /** Told instead of `onStatus` while deferred: there is no backup to show or wait for. */
-  onDeferred?: () => void
+  /** Told instead of `onStatus` while there is no backup to show. `queued`: it still comes, after the engine's model. */
+  onDeferred?: (queued: boolean) => void
   audit: (event: BackupAuditEvent, detail: Record<string, unknown>) => void
 }

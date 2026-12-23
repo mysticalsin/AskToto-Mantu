@@ -38,7 +38,7 @@ import {
   shouldArmAutoBackup,
   engineModelSettled,
   speechBackupIsSecondModel,
-  speechBackupWaitsForEngineModel,
+  speechBackupHoldsForEngine,
   type AutoBackup,
   type BackupAction,
   type BackupBlockReason
@@ -68,10 +68,12 @@ const speechHardware = () => ({
   cpuCount: cpus().length
 })
 
+const holdsForEngine = (): boolean => speechBackupHoldsForEngine(getSettings(), speechHardware())
+
 /** The provisioners load on demand: only a weak PC with Whisper or Cohere selected ever asks them. */
 async function engineModelPending(): Promise<boolean> {
+  if (!holdsForEngine()) return false
   const engine = getSettings().asrEngine
-  if (!speechBackupWaitsForEngineModel(engine, speechHardware())) return false
   const model =
     engine === 'cohere'
       ? await (await import('./cohere-device-provisioner')).getCohereDeviceState()
@@ -279,6 +281,7 @@ export function startSpeechPackDesktopFromMain(options: {
             captureActive: options.captureActive,
             secondModel: () => speechBackupIsSecondModel(getSettings(), speechHardware(), QA_IDENTITY_BUILD),
             engineModelPending,
+            holdsForEngine,
             admit: (request) => service.admitAutoBackup(request),
             engineState: () => service.autoBackupEngineState(),
             // Ready means the verified pack AND the package-carried sherpa runtime that loads it.
@@ -292,7 +295,7 @@ export function startSpeechPackDesktopFromMain(options: {
             },
             subscribe: (listener) => service.subscribe(listener),
             onStatus: publishSpeechBackupStatus,
-            onDeferred: () => publishSpeechBackupStatus(null),
+            onDeferred: (queued) => publishSpeechBackupStatus(null, queued),
             audit: (event, detail) => auditLog(event, detail)
           })
           publishSpeechBackupStatus(backup.status())
