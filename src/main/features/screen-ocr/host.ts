@@ -556,13 +556,13 @@ export const ocrCapture = {
   },
   formatFallback: formatOcrScreenFallback,
   /** Spread into screen-preprocess's dependencies next to `extractScreenText: screenOcr.read`. */
-  preprocessDeps: {
+  preprocessDeps: (localSpeechMeeting: () => boolean) => ({
     readScreen: screenOcr.readLines ? readScreen : undefined,
     fingerprint: async (image: string): Promise<FramePrint | null> =>
       ocrCopies.printOf(image) ?? (await frames().fingerprint(image)) ?? mainFingerprintBase64(image),
-    readerGates: createReaderGates(),
+    readerGates: createReaderGates(undefined, undefined, undefined, localSpeechMeeting),
     cpuSample: createCpuSample()
-  }
+  })
 }
 
 /** The content-free identity the diagnostics summary reports, including the OCR capability state. */
