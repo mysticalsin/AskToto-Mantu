@@ -83,17 +83,17 @@ describe('Intune detection (deploy/intune/Detect.ps1)', () => {
     () => {
       const root = mkdtempSync(join(tmpdir(), 'metis-detect-'))
       try {
-        // Windows ignores case in these names, and Node keeps the first spelling it finds: drop every inherited one.
-        const inherited = Object.entries(process.env).filter(([k]) => !/^(localappdata|programfiles)$/i.test(k))
-        const env = {
-          ...Object.fromEntries(inherited),
-          LOCALAPPDATA: join(root, 'local'),
-          ProgramFiles: join(root, 'machine')
-        }
+        const quoted = (path: string): string => `'${path.replaceAll("'", "''")}'`
+        // Windows gives every new process its own ProgramFiles again, so both folders are set inside PowerShell.
+        const command = [
+          `$env:LOCALAPPDATA = ${quoted(join(root, 'local'))}`,
+          `$env:ProgramFiles = ${quoted(join(root, 'machine'))}`,
+          `& ${quoted(join(DIR, 'Detect.ps1'))}`,
+          'exit $LASTEXITCODE'
+        ].join('; ')
         const run = () =>
-          spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(DIR, 'Detect.ps1')], {
+          spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], {
             encoding: 'utf8',
-            env,
             timeout: 60_000
           })
         const absent = run()
