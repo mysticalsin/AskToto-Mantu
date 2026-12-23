@@ -43,7 +43,7 @@ const CONNECT_PRIMARY = [
 ].join(' ')
 const CONNECT_SOFT = [
   'no-drag cl-focus rounded-full bg-[var(--cl-primary-soft)] px-2.5 py-0.5 text-[11px]',
-  'font-medium text-[color:var(--cl-primary)] hover:opacity-80'
+  'font-medium text-[color:var(--color-accent-text)] hover:opacity-80'
 ].join(' ')
 const ONBOARDING_STYLE = {
   primary: CONNECT_PRIMARY,
@@ -122,9 +122,7 @@ export function AiConnectCard({
   initialFound
 }: {
   settings: Pick<PublicSettings, 'lastClickedCli' | 'cliConnected' | 'allowedProviders' | 'managedKeys'> &
-    Partial<
-      Pick<PublicSettings, 'unhealthyProviders' | 'provider' | 'hasKeys' | 'dustWorkspaceId' | 'providerModels'>
-    >
+    Partial<Pick<PublicSettings, 'unhealthyProviders' | 'provider' | 'hasKeys' | 'dustWorkspaceId' | 'providerModels'>>
   patch: (p: Partial<PublicSettings>) => Promise<PublicSettings>
   variant?: Variant
   /** Settings only: stop using one connected tool (it stays installed). */
@@ -268,7 +266,10 @@ export function AiConnectCard({
     // While the sweep is in flight, write only this key. The replay after it returns sets the selection.
     if (connectBusy.current) {
       const job = patch({ cliConnected: { [id]: on } })
-      choiceWrite.current = choiceWrite.current.then(() => job, () => job)
+      choiceWrite.current = choiceWrite.current.then(
+        () => job,
+        () => job
+      )
       return
     }
     if (!on && onDisconnect) {
@@ -324,14 +325,9 @@ export function AiConnectCard({
           const isSel = !held && !!f.askProvider && selected === f.askProvider
           const blocked = !!f.askProvider && !!allowed && !allowed.includes(f.askProvider)
           const limitRow = isSel && f.askProvider ? limitRowFor(settings.unhealthyProviders ?? [], f.askProvider) : null
-          const toggleDisabled =
-            locked || held || blocked || !f.askProvider || (!isSel && !isUsableAiCli(f, allowed))
+          const toggleDisabled = locked || held || blocked || !f.askProvider || (!isSel && !isUsableAiCli(f, allowed))
           const canBeFirst =
-            f.label.trim().length > 0 &&
-            !!f.askProvider &&
-            !held &&
-            !blocked &&
-            (isUsableAiCli(f, allowed) || isSel)
+            f.label.trim().length > 0 && !!f.askProvider && !held && !blocked && (isUsableAiCli(f, allowed) || isSel)
           return {
             key: f.key,
             label: f.label,

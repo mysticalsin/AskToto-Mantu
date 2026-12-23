@@ -125,7 +125,7 @@ export function AiSection({
             'bg-[var(--cl-primary-soft)] px-4 py-3 text-[12px] text-[color:var(--cl-foreground)]'
           ].join(' ')}
         >
-          <ShieldCheck size={14} className="shrink-0 text-[color:var(--cl-primary)]" />
+          <ShieldCheck size={14} className="shrink-0 text-[color:var(--color-accent-text)]" />
           <span>
             Managed by your organization: Ask/chat uses{' '}
             <strong>{PROVIDERS[askChatPolicy.provider as ProviderId]?.label ?? askChatPolicy.provider}</strong> (
@@ -235,7 +235,7 @@ function ResilienceSection({
         <div className="rounded-[10px] border border-[var(--cl-border)] bg-white/[0.02] p-3">
           {limited.length === 0 ? (
             <div className="flex items-center gap-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
-              <CircleCheck size={13} className="shrink-0 text-[color:var(--cl-primary)]" />
+              <CircleCheck size={13} className="shrink-0 text-[color:var(--color-accent-text)]" />
               No provider limits hit right now.
             </div>
           ) : (

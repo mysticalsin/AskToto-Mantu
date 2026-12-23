@@ -117,7 +117,7 @@ export function ImportHistoryCard({
   return (
     <div className="cl-card mt-2 px-3 py-2.5">
       <div className="flex items-center gap-2">
-        <History size={15} className="shrink-0 text-[color:var(--cl-primary)]" aria-hidden="true" />
+        <History size={15} className="shrink-0 text-[color:var(--color-accent-text)]" aria-hidden="true" />
         <span className="truncate text-[12px] font-medium text-[color:var(--cl-foreground)]">
           Import existing history
         </span>
@@ -176,7 +176,11 @@ export function ImportHistoryCard({
           aria-live="polite"
           className="mt-2 flex items-center gap-1.5 rounded-lg bg-white/[0.04] px-2.5 py-2 text-[11px] text-[color:var(--cl-muted-foreground)]"
         >
-          <Loader2 size={12} className="shrink-0 animate-spin text-[color:var(--cl-primary)]" aria-hidden="true" />
+          <Loader2
+            size={12}
+            className="shrink-0 animate-spin text-[color:var(--color-accent-text)]"
+            aria-hidden="true"
+          />
           <span>Importing {SOURCE_LABELS[busySource]}...</span>
         </div>
       )}

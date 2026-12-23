@@ -402,7 +402,7 @@ export function DustSetup({
                   href={oauth.verificationUri}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-[11px] text-[color:var(--cl-primary)] underline"
+                  className="text-[11px] text-[color:var(--color-accent-text)] underline"
                 >
                   Browser didn&apos;t open? Click here
                 </a>
@@ -535,7 +535,7 @@ export function DustSetup({
         {recoveryAvailable && !keySaved && (
           <div className="flex flex-col gap-2 rounded-[10px] border border-[var(--cl-primary)]/35 bg-[var(--cl-primary-soft)]/40 p-3 text-[12px]">
             <div className="flex items-start gap-1.5 text-[color:var(--cl-foreground)]">
-              <ShieldCheck size={13} className="mt-0.5 shrink-0 text-[color:var(--cl-primary)]" />
+              <ShieldCheck size={13} className="mt-0.5 shrink-0 text-[color:var(--color-accent-text)]" />
               <span>
                 Métis cannot unlock the existing encrypted profile. Restore {PROFILE_CREDENTIAL_STORE} access and retry,
                 or create a fresh local profile while the old encrypted data is preserved.
@@ -750,7 +750,7 @@ export function DustSetup({
                   type="button"
                   onClick={() => setBaseAgent(DUST_BASE_AGENT_ID)}
                   disabled={agentsLocked}
-                  className="no-drag cl-focus rounded px-1 text-[11px] text-[color:var(--cl-primary)] hover:underline disabled:opacity-50"
+                  className="no-drag cl-focus rounded px-1 text-[11px] text-[color:var(--color-accent-text)] hover:underline disabled:opacity-50"
                 >
                   Reset to Métis default
                 </button>
@@ -860,7 +860,7 @@ export function DustSetup({
                     : 'Not connected yet. Select Set up Dust automatically above.'}
           </span>
           {storedAgentMissing ? null : active ? (
-            <span className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)]">
+            <span className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-accent-text)]">
               <CircleCheck size={12} /> Ready
             </span>
           ) : locked ? (

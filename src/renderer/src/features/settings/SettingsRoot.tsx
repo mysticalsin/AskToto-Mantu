@@ -270,7 +270,7 @@ export function Settings({
         <MetisMark size={18} />
         <span className="font-ui text-[15px] font-semibold tracking-tight">Settings</span>
         {managed && (
-          <span className="ml-2 inline-flex items-center gap-1 rounded-full border border-[var(--cl-primary)]/30 bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)]">
+          <span className="ml-2 inline-flex items-center gap-1 rounded-full border border-[var(--cl-primary)]/30 bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-accent-text)]">
             Managed by your organization
           </span>
         )}
@@ -353,7 +353,7 @@ export function Settings({
                     onClick={() => jumpTo(m.id)}
                     className="no-drag cl-focus flex items-center gap-2 rounded-[8px] px-1.5 py-1 text-left text-[11px] text-[color:var(--cl-foreground)] hover:bg-white/[0.06]"
                   >
-                    <m.icon size={12} className="shrink-0 text-[color:var(--cl-primary)]" />
+                    <m.icon size={12} className="shrink-0 text-[color:var(--color-accent-text)]" />
                     <span className="font-medium">{m.label}</span>
                     {m.matchedKeyword && (
                       <span className="truncate text-[color:var(--cl-muted-foreground)]">· {m.matchedKeyword}</span>

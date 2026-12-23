@@ -27,7 +27,7 @@ const MIC_METER_FULL_SCALE = 0.2
 const MIC_METER_RETRY_MS = 800
 // Same link style as the Settings permission rows (PermissionsSection), so the new controls add no new look.
 const LINK_BUTTON =
-  'no-drag cl-focus shrink-0 text-[11px] font-medium text-[color:var(--cl-primary)] hover:underline disabled:opacity-60'
+  'no-drag cl-focus shrink-0 text-[11px] font-medium text-[color:var(--color-accent-text)] hover:underline disabled:opacity-60'
 
 /** Live input-level meter for MicPicker: opens its own getUserMedia + AnalyserNode against whichever
  *  device is selected (or the system default) so a user can confirm a mic — especially a newly paired
