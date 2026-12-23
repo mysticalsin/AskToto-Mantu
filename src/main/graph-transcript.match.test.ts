@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('./auth', () => ({ getGraphToken: vi.fn(async () => 'graph-token') }))
+vi.mock('./auth', () => ({
+  authStatus: vi.fn(() => ({ signedIn: true })),
+  getGraphToken: vi.fn(async () => 'graph-token')
+}))
 vi.mock('./logger', () => ({ mainLog: { warn: vi.fn(), info: vi.fn(), error: vi.fn(), debug: vi.fn() } }))
 
 import { fetchTeamsTranscriptForMeeting } from './graph-transcript'
@@ -53,5 +56,29 @@ describe('fetchTeamsTranscriptForMeeting: the meeting that was recorded', () => 
     })
     const got = await fetchTeamsTranscriptForMeeting({ startedAt: at('10:05'), endedAt: at('10:30') })
     expect(got?.entries[0]?.tSec).toBe(at('10:00') / 1000 + 5)
+  })
+
+  it('prefers the meeting that was recorded over an all-day event that contains it', async () => {
+    stubGraph([event('all-day', '00:00', '23:59'), event('current', '10:00', '11:00')], {
+      current: [{ id: 'tr-current', createdDateTime: '2026-12-07T10:00:00Z' }]
+    })
+    const got = await fetchTeamsTranscriptForMeeting({ startedAt: at('09:59'), endedAt: at('11:02') })
+    expect(got?.entries.map((e) => e.text)).toEqual(['tr-current'])
+  })
+
+  it('tries the other meeting at the same time when the first has no transcript', async () => {
+    stubGraph([event('quiet', '10:00', '11:00'), event('recorded', '10:00', '11:00')], {
+      recorded: [{ id: 'tr-recorded', createdDateTime: '2026-12-07T10:00:00Z' }]
+    })
+    const got = await fetchTeamsTranscriptForMeeting({ startedAt: at('10:00'), endedAt: at('11:00') })
+    expect(got?.entries.map((e) => e.text)).toEqual(['tr-recorded'])
+  })
+
+  it('gives no names when two meetings at the same time both have a transcript', async () => {
+    stubGraph([event('one', '10:00', '11:00'), event('two', '10:00', '11:00')], {
+      one: [{ id: 'tr-one', createdDateTime: '2026-12-07T10:00:00Z' }],
+      two: [{ id: 'tr-two', createdDateTime: '2026-12-07T10:00:00Z' }]
+    })
+    await expect(fetchTeamsTranscriptForMeeting({ startedAt: at('10:00'), endedAt: at('11:00') })).resolves.toBeNull()
   })
 })
