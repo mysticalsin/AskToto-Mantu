@@ -14,6 +14,9 @@ import { installSpeechReadPolicy } from './__fixtures__/speech-read-policy'
 
 vi.mock('electron')
 
+// A reply that names the kind of call: with none, the meeting is kept out of the second brain until it is classified.
+const READABLE = JSON.stringify({ call_type: { category: 'internal', source: 'model', confidence: 0.9 } })
+
 const createStreamMock = vi.hoisted(() => vi.fn())
 vi.mock('../llm', () => ({ createStream: createStreamMock }))
 
@@ -24,7 +27,7 @@ describe('reading a saved meeting starts on the cheapest model', () => {
   let replies: string[]
 
   const respond = (opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
-    const reply = replies.shift() ?? '{}'
+    const reply = replies.shift() ?? READABLE
     queueMicrotask(() => {
       opts.handlers.onDelta(reply)
       opts.handlers.onDone({})
@@ -75,7 +78,7 @@ describe('reading a saved meeting starts on the cheapest model', () => {
   })
 
   it('steps up once when the cheap reply is unreadable', async () => {
-    replies = ['not json', '{}']
+    replies = ['not json']
     await read()
     expect(askedModels()).toEqual(['claude-haiku-5-5', 'claude-sonnet-5-6'])
   })

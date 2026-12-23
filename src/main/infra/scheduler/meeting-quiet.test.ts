@@ -9,7 +9,7 @@ vi.mock('../../speaker-model-ensure', () => ({ ensureSpeakerEmbeddingModel: prov
 vi.mock('../../speaker-segmentation-ensure', () => ({ ensureSegmentationModel: async () => null }))
 vi.mock('../../lifecycle/speech-retry-wiring', () => ({ startSpeechDownloadRetry: () => undefined }))
 vi.mock('../../lifecycle/speech-speed-wiring', () => ({ runSpeechSpeedCheck: async () => undefined }))
-vi.mock('../../logger', () => ({ auditLog: vi.fn(), mainLog: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
+vi.mock('../../logger', () => ({ auditLog: vi.fn(), setAuditActor: vi.fn(), mainLog: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
 
 import { runConsolidationIfDue } from '../../brain/consolidate'
 import { triggerDefaultPostInstallModels } from '../../lifecycle/post-install-models'

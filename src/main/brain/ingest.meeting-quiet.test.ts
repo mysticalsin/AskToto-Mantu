@@ -6,7 +6,7 @@ vi.mock('./store', async (original) => ({
   ...(await original<typeof import('./store')>()),
   indexUnavailableAsync: ledger
 }))
-vi.mock('../logger', () => ({ auditLog: vi.fn(), mainLog: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
+vi.mock('../logger', () => ({ auditLog: vi.fn(), setAuditActor: vi.fn(), mainLog: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
 
 import { configureMeetingQuiet, resetMeetingQuietForTests } from '../infra/scheduler/meeting-quiet'
 import { reconcileMeetingsInBackground, resumeBackfillIfPending } from './ingest'
