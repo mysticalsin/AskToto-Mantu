@@ -49,12 +49,12 @@ describe('afterMeetingCoachEnabled', () => {
     }
   })
 
-  it('keeps a saved Anthropic model, and an Opus one does not count as a coach', () => {
+  it('keeps a saved Anthropic model, and the coach stays on for a person who picked Opus', () => {
     const providerModels = { anthropic: 'claude-opus-4-8' }
     expect(coachPathModel('anthropic', providerModels)).toBe('claude-opus-4-8')
     expect(
       afterMeetingCoachEnabled({ provider: 'anthropic', providerReady: true, providerModels, mode: 'meeting' })
-    ).toBe(false)
+    ).toBe(true)
   })
 
   it('does not treat an Opus-class coach model as a configured cloud coach', () => {
@@ -102,7 +102,7 @@ describe('afterMeetingCoachEnabled', () => {
     expect(afterMeetingCoachEnabled({ ...dust, providerModels: { dust: '' } })).toBe(false)
   })
 
-  it('treats a connected Claude CLI as a coach on its fast model, unless Opus was picked for it', () => {
+  it('treats a connected Claude CLI as a coach on its fast model, and keeps it when Opus was picked', () => {
     expect(coachPathModel('claude-cli')).toBe(PROVIDERS['claude-cli'].fastModel)
     const setup: CloudCoachSetup = {
       provider: 'local',
@@ -111,17 +111,16 @@ describe('afterMeetingCoachEnabled', () => {
       mode: 'general'
     }
     expect(afterMeetingCoachEnabled(setup)).toBe(true)
-    expect(afterMeetingCoachEnabled({ ...setup, providerModels: { 'claude-cli': 'opus' } })).toBe(false)
+    expect(coachPathModel('claude-cli', { 'claude-cli': 'opus' })).toBe('opus')
+    expect(afterMeetingCoachEnabled({ ...setup, providerModels: { 'claude-cli': 'opus' } })).toBe(true)
     expect(afterMeetingCoachEnabled({ ...setup, cliConnected: { 'claude-cli': false } })).toBe(false)
   })
 
-  it('counts a connected Codex on its base model, unless Opus was picked for it', () => {
+  it('counts a connected Codex on its base model, whatever model the user picked', () => {
     const base: CloudCoachSetup = { provider: 'local', providerReady: false, cliConnected: { 'codex-cli': true } }
     expect(coachPathModel('codex-cli')).not.toMatch(OPUS_MODEL)
     expect(afterMeetingCoachEnabled(base)).toBe(true)
-    expect(afterMeetingCoachEnabled({ ...base, providerModels: { 'codex-cli': 'opus' }, mode: 'cold-call' })).toBe(
-      false
-    )
+    expect(afterMeetingCoachEnabled({ ...base, providerModels: { 'codex-cli': 'opus' }, mode: 'cold-call' })).toBe(true)
     expect(afterMeetingCoachEnabled({ ...base, cliConnected: { 'codex-cli': false } })).toBe(false)
   })
 
