@@ -17,8 +17,10 @@ export function isCodingLevel(value: unknown): value is CodingLevel {
   return typeof value === 'string' && (CODING_LEVELS as readonly string[]).includes(value)
 }
 
-const BEGINNER_CUES = /\b(i'?m (?:a )?(?:new|beginner)|new to (?:coding|programming|python|javascript)|just started (?:coding|learning)|eli5|explain (?:it )?(?:like|simply)|for (?:a )?beginners?|what does .{1,40} mean)\b/i
-const EXPERT_CUES = /\b(i'?m (?:a )?(?:senior|staff|principal)|senior (?:engineer|dev)|no (?:need to )?explain|skip the basics|just the code|code only|idiomatic|big-?o|lock-?free|zero-?copy|monomorphi[sz]ation|vtable|simd)\b/i
+const BEGINNER_CUES =
+  /\b(i'?m (?:a )?(?:new|beginner)|new to (?:coding|programming|python|javascript)|just started (?:coding|learning)|eli5|explain (?:it )?(?:like|simply)|for (?:a )?beginners?|what does .{1,40} mean)\b/i
+const EXPERT_CUES =
+  /\b(i'?m (?:a )?(?:senior|staff|principal)|senior (?:engineer|dev)|no (?:need to )?explain|skip the basics|just the code|code only|idiomatic|big-?o|lock-?free|zero-?copy|monomorphi[sz]ation|vtable|simd)\b/i
 
 /** The level a question makes obvious, or null to follow the setting. */
 export function inferCodingLevel(question: string): CodingLevel | null {
@@ -40,8 +42,10 @@ export function codingLevelLine(setting: unknown, question: string): string {
   return LINE[level]
 }
 
-const CODING_ASK = /```|\b(code|function|script|regex|sql|query|python|javascript|typescript|rust|golang|java|bash|snippet|algorithm|api|class|method|compile|debug|stack trace|exception|refactor)\b/i
-const COMPLEX_CODING = /\b(architecture|design (?:a|an|the) (?:system|service|schema)|distributed|concurren|race condition|deadlock|refactor (?:this|the|my) (?:module|codebase|service)|optimi[sz]e|performance|multi-?thread|state machine|from scratch|end[- ]to[- ]end|migrat(?:e|ion)|implement (?:a|an|the) \w+ (?:server|parser|compiler|scheduler|engine))\b/i
+const CODING_ASK =
+  /```|\b(code|function|script|regex|sql|query|python|javascript|typescript|rust|golang|java|bash|snippet|algorithm|api|class|method|compile|debug|stack trace|exception|refactor)\b/i
+const COMPLEX_CODING =
+  /\b(architecture|design (?:a|an|the) (?:system|service|schema)|distributed|concurren|race condition|deadlock|refactor (?:this|the|my) (?:module|codebase|service)|optimi[sz]e|performance|multi-?thread|state machine|from scratch|end[- ]to[- ]end|migrat(?:e|ion)|implement (?:a|an|the) \w+ (?:server|parser|compiler|scheduler|engine))\b/i
 
 /** True only for a coding ask that is genuinely hard; a simple snippet stays on the quick tier. */
 export function needsDeepCodingTier(question: string): boolean {
