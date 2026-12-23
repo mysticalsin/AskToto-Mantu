@@ -262,7 +262,7 @@ export const PeopleView = memo(function PeopleView({ data }: Props) {
               ))}
               {sortedStanceTrail.length === 0 && (
                 <p className="text-xs text-white/60">
-                  Nothing here yet. Only what the transcript names as theirs is listed.
+                  Nothing here yet. Only what the transcript names as theirs is listed; open a meeting to read the rest.
                 </p>
               )}
             </div>
