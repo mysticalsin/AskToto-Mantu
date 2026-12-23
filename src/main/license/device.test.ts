@@ -163,4 +163,23 @@ describe('loadHardwareIdentity reads Windows without blocking', () => {
     expect(resolveDeviceIdentity('install-1', 'win32')).toEqual(blocking)
     expect(h.fake).toHaveBeenCalledTimes(3)
   })
+
+  it('waits as long as the blocking read, so a slow PC gets the same serial from both', async () => {
+    const limits = () => h.fake.mock.calls.map((call) => (call[2] as { timeout?: number }).timeout)
+    resolveDeviceIdentity('install-1', 'win32')
+    const blocking = limits()
+    __resetHardwareIdentityCacheForTests()
+    h.fake.mockClear()
+    await loadHardwareIdentity('win32')
+    expect(limits()).toEqual(blocking)
+    expect(blocking.every((limit) => limit === 2000)).toBe(true)
+  })
+
+  it('keeps the identity a faster blocking caller already got', async () => {
+    const loading = loadHardwareIdentity('win32')
+    const first = resolveDeviceIdentity('install-1', 'win32')
+    h.fake.mockImplementation(() => 'another-serial')
+    await loading
+    expect(resolveDeviceIdentity('install-1', 'win32')).toEqual(first)
+  })
 })

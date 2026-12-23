@@ -197,11 +197,11 @@ function canWrite(folder) {
   const probe = join(folder, 'probe.tmp')
   try {
     writeFileSync(probe, '')
-    rmSync(probe)
-    return true
   } catch {
     return false
   }
+  rmSync(probe)
+  return true
 }
 
 function readPcm(repoRoot, id) {

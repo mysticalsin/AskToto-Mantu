@@ -54,12 +54,16 @@ function readTextFile(path: string): string {
   }
 }
 
-function execText(cmd: string, args: string[], timeoutMs = 2000): string {
+/** One limit for the blocking and the non-blocking read: with two, a PC that answers in between would get its serial
+ *  from one and the fallback from the other, and a licence bound to the first would not match the second. */
+const READ_TIMEOUT_MS = 2000
+
+function execText(cmd: string, args: string[]): string {
   try {
     return clean(
       execFileSync(cmd, args, {
         encoding: 'utf8',
-        timeout: timeoutMs,
+        timeout: READ_TIMEOUT_MS,
         stdio: ['ignore', 'pipe', 'ignore'],
         windowsHide: true
       })
@@ -123,14 +127,13 @@ export function __resetHardwareIdentityCacheForTests(): void {
   failedLoad = null
 }
 
-/** Nothing waits on the main thread here, so a slow PC gets longer than the blocking read does. */
 function runPowerShellAsync(command: string): Promise<string> {
   return new Promise((resolve) => {
     try {
       const child = execFile(
         WINDOWS_POWERSHELL,
         powerShellArgs(command),
-        { encoding: 'utf8', timeout: 5000, windowsHide: true },
+        { encoding: 'utf8', timeout: READ_TIMEOUT_MS, windowsHide: true },
         (error, stdout) => resolve(error ? '' : clean(stdout))
       )
       child.stdin?.end() // powershell.exe can wait on an open input pipe
@@ -151,6 +154,8 @@ export function loadHardwareIdentity(platform: NodeJS.Platform = process.platfor
     const bios = await runPowerShellAsync(WIN_BIOS_SERIAL)
     const serial = isUsableSerial(bios) ? bios : await runPowerShellAsync(WIN_MACHINE_GUID)
     const model = await runPowerShellAsync(WIN_MODEL)
+    // A blocking caller may have been faster: its answer stays, so the identity never changes within a run.
+    if (hardwareIdentityCache.has(platform)) return
     if (isUsableSerial(serial)) hardwareIdentityCache.set(platform, { serial, model })
     else failedLoad = { at: Date.now(), identity: { serial, model } }
   })().finally(() => {

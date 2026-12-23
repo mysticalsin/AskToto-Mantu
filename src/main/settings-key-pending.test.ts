@@ -54,6 +54,7 @@ describe('settings sealed on Windows before the encryption key reached the disk'
 
   it('a left-over marker goes away when the file opens, and nothing is reset', async () => {
     ;(await run('first')).setSettings({ temperature: 0.42 })
+    expect(existsSync(marker())).toBe(true)
     saveKey()
     const { getSettings } = await run('first')
     expect(getSettings().temperature).toBe(0.42)
