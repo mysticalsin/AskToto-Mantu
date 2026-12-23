@@ -966,9 +966,7 @@ export const Review = memo(function Review({
           className="no-drag focus-ring flex items-center gap-2 rounded-xl border border-[var(--color-success)]/30 bg-[var(--color-success)]/10 px-3 py-2 text-left text-[12px] hover:bg-[var(--color-success)]/16"
         >
           <FolderOpen size={14} className="text-[var(--color-success)]" />
-          <span className="flex-1 text-[color:var(--color-ink-2)]">
-            Saved to your meetings folder for Dust follow-up.
-          </span>
+          <span className="flex-1 text-[color:var(--color-ink-2)]">Saved to your meetings folder.</span>
           <span className="font-medium text-[var(--color-success)]">Open</span>
         </button>
       )}
@@ -1027,7 +1025,7 @@ export const Review = memo(function Review({
       {/* Entities in this meeting (Task MI-3) — the moment-of-truth correction strip. Renders nothing
           until the meeting's extraction lands (and never when the brain is off), so it can't shift the
           layout for anyone else; dismissible; blocks no other Review interaction. */}
-      <ReviewEntityStrip file={savedPath} />
+      <ReviewEntityStrip file={savedPath} title={meetingMeta?.title} />
 
       {/* 90-SECOND DEBRIEF: live reviews only, never for a summary-only meeting (no transcript to attach it to). */}
       {savedPath && !meetingMeta && !summaryOnly && <ReviewDebrief key={savedPath} savedPath={savedPath} />}

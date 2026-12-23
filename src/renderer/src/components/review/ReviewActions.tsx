@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { markdownToPlainText } from '../../lib/copy-text'
 import { RecapPdfExportButton } from '../../features/export/RecapPdfExportButton'
 
 const MENU_BUTTON = [
@@ -20,7 +21,7 @@ export function useRecapAnnouncement(streaming: boolean, text: string, hasError:
   }
   if (memory.current.sawStream && text.trim().length > 0) {
     memory.current = { sawStream: false, announced: text }
-    return text
+    return markdownToPlainText(text)
   }
   if (memory.current.sawStream) {
     memory.current = { sawStream: false, announced: null }
@@ -31,7 +32,8 @@ export function useRecapAnnouncement(streaming: boolean, text: string, hasError:
     memory.current = { sawStream: false, announced: null }
     return null
   }
-  return memory.current.announced
+  // Spoken aloud, so without the Markdown marks. The memory keeps the raw text it compares against.
+  return memory.current.announced && markdownToPlainText(memory.current.announced)
 }
 
 /** The four CRM sentences. The visible name is the connector's label, never a hardcoded product. */

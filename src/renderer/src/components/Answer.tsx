@@ -470,7 +470,7 @@ export const Answer = memo(function Answer({
         className="flex items-center gap-1.5 text-[11px] text-[color:var(--color-ink-3)]"
       >
         {streaming ? (
-          <AgentStatus kind="working" size="inline" caption />
+          <AgentStatus kind="working" size="inline" caption="Answering" />
         ) : stopped || partial ? (
           stopped ? (
             'Stopped. Partial answer.'

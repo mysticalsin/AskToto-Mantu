@@ -7,3 +7,5 @@ export const RESUME_MEETING_LABEL = 'Resume meeting'
 
 /** Visible name and accessible name for a control that opens saved meetings. */
 export const HISTORY_LABEL = 'History'
+/** The bar's button that ends a meeting. */
+export const STOP_MEETING_LABEL = 'Stop meeting'

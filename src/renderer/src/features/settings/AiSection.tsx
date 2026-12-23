@@ -119,10 +119,7 @@ export function AiSection({
           ].join(' ')}
         >
           <ShieldCheck size={14} className="shrink-0" />
-          <span>
-            Models: not managed. This device uses its own model settings until the owner sets a policy on the Operator
-            portal.
-          </span>
+          <span>Models: chosen on this device. Your organization has not set a model policy.</span>
         </div>
       )}
       {askChatPolicy && (
