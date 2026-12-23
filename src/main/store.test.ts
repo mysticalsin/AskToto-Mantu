@@ -471,7 +471,6 @@ describe('store', () => {
       providerModels: { deepseek: 'deepseek-chat', openai: 'gpt-4o' },
       providerModelsThinking: { deepseek: 'deepseek-reasoner' }
     })
-
     const s = getSettings()
     expect(s.providerModels.deepseek).toBe('deepseek-chat')
     expect(s.providerModels.openai).toBe('gpt-4o')
@@ -516,7 +515,6 @@ describe('store', () => {
       JSON.stringify({ providerModels: { anthropic: 'claude-sonnet-4-5', openai: 'gpt-4o-mini' } }),
       'utf8'
     )
-
     expect(getSettings().providerModels).toMatchObject({ anthropic: 'claude-sonnet-4-5', openai: 'gpt-4o-mini' })
   })
 

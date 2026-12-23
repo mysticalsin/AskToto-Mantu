@@ -146,4 +146,3 @@ describe('a model the provider refused', () => {
     expect(withParkReason(null)).toBeNull()
   })
 })
-

@@ -196,9 +196,7 @@ describe('a chosen model answers on every level', () => {
     for (const tier of ['base', 'think', 'deep'] as const) {
       for (const funded of [false, true]) {
         expect(holdTierClass('openai', tier, 'gpt-6-luna', 'company-model', funded)).toBe('company-model')
-        expect(holdTierClass('anthropic', tier, 'claude-haiku-5-5', 'claude-opus-4-8', funded)).toBe(
-          'claude-opus-4-8'
-        )
+        expect(holdTierClass('anthropic', tier, 'claude-haiku-5-5', 'claude-opus-4-8', funded)).toBe('claude-opus-4-8')
       }
     }
   })
@@ -238,14 +236,11 @@ describe('retired ids are replaced when used, never on read', () => {
   it('retries a retired id the provider answers with 400, and only a retired one', async () => {
     const asked = async (model: string, error: string): Promise<string[]> => {
       const models: string[] = []
-      withModelFallback(
-        { providerId: 'deepseek', model, handlers: { onDelta: vi.fn(), onError: vi.fn() } },
-        (o) => {
-          models.push(o.model)
-          if (models.length === 1) o.handlers.onError(error)
-          return { abort: () => {} }
-        }
-      )
+      withModelFallback({ providerId: 'deepseek', model, handlers: { onDelta: vi.fn(), onError: vi.fn() } }, (o) => {
+        models.push(o.model)
+        if (models.length === 1) o.handlers.onError(error)
+        return { abort: () => {} }
+      })
       await new Promise((r) => setTimeout(r, 0))
       return models
     }

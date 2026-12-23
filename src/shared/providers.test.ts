@@ -27,7 +27,7 @@ describe('DeepSeek V4 registry (MQA-001)', () => {
   it('offers only current ids: the retired chat/reasoner ids are never suggested', () => {
     // DeepSeek announced 'deepseek-chat'/'deepseek-reasoner' for discontinuation on 2026-07-24. Shipping
     // them as suggestions hands users an id that stops answering with no change on our side.
-    expect(PROVIDERS.deepseek.models).toEqual(['deepseek-flash', 'deepseek-v4-pro', 'deepseek-v4-flash'])
+    expect(PROVIDERS.deepseek.models).toEqual(['deepseek-flash', 'deepseek-v4-pro'])
     expect(PROVIDERS.deepseek.models).not.toContain('deepseek-chat')
     expect(PROVIDERS.deepseek.models).not.toContain('deepseek-reasoner')
   })

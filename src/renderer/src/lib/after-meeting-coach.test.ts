@@ -119,7 +119,9 @@ describe('afterMeetingCoachEnabled', () => {
     const base: CloudCoachSetup = { provider: 'local', providerReady: false, cliConnected: { 'codex-cli': true } }
     expect(coachPathModel('codex-cli')).not.toMatch(OPUS_MODEL)
     expect(afterMeetingCoachEnabled(base)).toBe(true)
-    expect(afterMeetingCoachEnabled({ ...base, providerModels: { 'codex-cli': 'opus' }, mode: 'cold-call' })).toBe(false)
+    expect(afterMeetingCoachEnabled({ ...base, providerModels: { 'codex-cli': 'opus' }, mode: 'cold-call' })).toBe(
+      false
+    )
     expect(afterMeetingCoachEnabled({ ...base, cliConnected: { 'codex-cli': false } })).toBe(false)
   })
 
