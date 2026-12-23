@@ -331,7 +331,8 @@ export async function mergeExtraction(
     // same as the deal fields), with the full history in org_provenance.superseded — this is what makes
     // lintBrain's multi-account detection below possible at all; the old "first-write-wins, never
     // overwrite" rule meant a person's account froze at whichever meeting mentioned them first.
-    const named = p.org || x.account?.name || null
+    // Only what the meeting says: whose meeting it was is not who someone works for.
+    const named = p.org || null
     // A spelling variant of the organisation already on file is not a move to another one.
     const held = person.org_provenance?.value
     const org = named && held && sameCompany(named, held) ? held : named
@@ -376,8 +377,8 @@ export async function mergeExtraction(
     }
     addNode(`person:${pslug}`, 'person', p.name)
     addEdge(`person:${pslug}`, meetingId, 'attends', p.confidence)
-    if (accountSlug) {
-      addEdge(`person:${pslug}`, `account:${accountSlug}`, 'works-at', p.org ? 'EXTRACTED' : 'INFERRED')
+    if (accountSlug && p.org && sameCompany(p.org, x.account!.name)) {
+      addEdge(`person:${pslug}`, `account:${accountSlug}`, 'works-at', 'EXTRACTED')
       const acc = cloneEntity(readAccount(s, accountSlug))
       if (acc) {
         pushUnique(acc.people, p.name, (n) => n)

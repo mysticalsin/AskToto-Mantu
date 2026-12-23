@@ -133,6 +133,7 @@ interface BrainAccount {
 }
 interface BrainPerson {
   id?: string
+  own?: boolean // the user's own entry from an earlier version: promises only, not a person they met
   aliases?: string[]
   name: string
   role: string | null
@@ -748,7 +749,7 @@ export function brainToDashboard(b: BrainRead): DashboardData {
   const status: StatusCounts = {
     meetings: indexedMeetings.length,
     // 'you' is the user's own promise ledger, not a person they met.
-    people: rawPeople.filter((p) => p.id !== 'you').length,
+    people: rawPeople.filter((p) => p.id !== 'you' && !p.own).length,
     accounts: rawAccounts.length,
     deals: rawDeals.length,
     nodes: rawNodes.length,

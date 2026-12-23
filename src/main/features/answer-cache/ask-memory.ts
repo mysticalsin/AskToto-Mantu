@@ -6,7 +6,12 @@
  * An answer built on meetings is served only while every source behind it still holds.
  */
 import { wantsDepth } from '@shared/ask-difficulty'
-import type { AnswerBasis, CachedGeneralAnswer, GeneralCacheKey } from '@shared/general-answer-cache'
+import {
+  type AnswerBasis,
+  type CachedGeneralAnswer,
+  type GeneralCacheKey,
+  standsAlone
+} from '@shared/general-answer-cache'
 import type { AskStart, Settings } from '@shared/ipc'
 import { classifyQuestionType } from '@shared/question-type'
 import { meetingWithdrawals } from '../../infra/meeting-withdrawn'
@@ -73,6 +78,10 @@ export function createAskMemory(host: AskMemoryHost) {
 
   const keyFor = (from: AskStart, flags: AnswerCacheContextFlags, fromMeetings: boolean): GeneralCacheKey | null =>
     resolveGeneralCacheCandidate(from, settings, flags, { ignoreBypass: true, fromMeetings })
+
+  // A complete question goes without the conversation: nothing said before can colour the answer, so the same
+  // question is served from it next time. Only where the answer could be saved at all.
+  if (req.history.length && standsAlone(req.prompt) && keyFor({ ...req, history: [] }, idle, false)) req.history = []
 
   async function holds(entry: CachedGeneralAnswer, general: boolean): Promise<boolean> {
     const { basis, answeredBy } = entry
