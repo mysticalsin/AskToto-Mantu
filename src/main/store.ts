@@ -36,7 +36,7 @@ import {
   SPEECH_TOKEN_ID
 } from '@shared/providers'
 import { DUST_EMPTY_AGENTS_ERROR } from '@shared/dust-validate'
-import { accountScope, settingsForAccount, writeForAccount } from './account-settings'
+import { profileScope, settingsForAccount, writeForAccount } from './account-settings'
 import { mainLog } from './logger'
 import { isPickStale, withFirstReadyProvider } from './first-ready-provider'
 import { allowedProvidersFrom, withoutCloudflareAi } from './removed-cloudflare-ai'
@@ -663,7 +663,7 @@ function currentSettingsMtimes(): SettingsMtimes {
 
 export function getSettings(): Settings {
   const m = currentSettingsMtimes()
-  const scope = accountScope()
+  const scope = profileScope()
   if (
     _settingsCache?.scope === scope &&
     !isPickStale(_settingsCache.value) &&
@@ -841,7 +841,7 @@ export function setSettings(patch: Partial<Settings>): Settings {
     throw new Error(refusedSaveMessage(settingsPath()))
   }
   if (Object.hasOwn(prev, 'brokerSpeech')) prev.brokerSpeech = BrokerSpeechSettingsLoadSchema.parse(prev.brokerSpeech)
-  const owned = writeForAccount(prev, allowed, accountScope())
+  const owned = writeForAccount(prev, allowed, profileScope())
   const next = stampSettingsVersion(prev, mergeCliConnectedWrite(prev, owned))
   if (next.cloudSttProvider === 'soniox') next.cloudSttProvider = 'unconfigured'
   const managed = validatedManaged()
