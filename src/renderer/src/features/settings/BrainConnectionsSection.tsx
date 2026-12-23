@@ -198,7 +198,10 @@ export function OdooConnectionCard({
   }
 
   return (
-    <div data-connection-row="odoo" className="flex flex-col gap-2.5 rounded-[10px] border border-[var(--cl-border)] p-3">
+    <div
+      data-connection-row="odoo"
+      className="flex flex-col gap-2.5 rounded-[10px] border border-[var(--cl-border)] p-3"
+    >
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5 text-[12px] font-medium text-[color:var(--cl-foreground)]">
@@ -234,12 +237,7 @@ export function OdooConnectionCard({
       ) : (
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              className={primaryBtnStyle}
-              disabled={busy}
-              onClick={() => void connectOneClick()}
-            >
+            <button type="button" className={primaryBtnStyle} disabled={busy} onClick={() => void connectOneClick()}>
               <PlugZap size={13} aria-hidden />
               {connectingPlugAndPlay ? 'Connecting to Odoo…' : 'Connect Odoo'}
             </button>
@@ -464,7 +462,7 @@ function connectorTabStyle(active: boolean): string {
     'no-drag cl-focus flex flex-1 items-center justify-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-medium',
     'transition-colors',
     active
-      ? 'bg-[var(--cl-primary-soft)] text-[color:var(--cl-primary)]'
+      ? 'bg-[var(--cl-primary-soft)] text-[color:var(--color-accent-text)]'
       : 'text-[color:var(--cl-muted-foreground)] hover:bg-white/[0.05] hover:text-[color:var(--cl-foreground)]'
   ].join(' ')
 }

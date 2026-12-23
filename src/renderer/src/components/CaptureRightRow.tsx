@@ -31,7 +31,7 @@ import { requestSetupMic } from './OnboardingMicSetup'
 type Variant = 'settings' | 'onboarding'
 const BUTTON: Record<Variant, string> = {
   settings:
-    'no-drag cl-focus rounded-full bg-[var(--cl-primary)]/15 px-2.5 py-1 text-[11px] font-semibold text-[color:var(--cl-primary)] hover:bg-[var(--cl-primary)]/25 disabled:opacity-60',
+    'no-drag cl-focus rounded-full bg-[var(--cl-primary)]/15 px-2.5 py-1 text-[11px] font-semibold text-[color:var(--color-accent-text)] hover:bg-[var(--cl-primary)]/25 disabled:opacity-60',
   onboarding:
     'no-drag focus-ring rounded-full bg-[var(--color-accent)]/15 px-2.5 py-1 text-[11px] font-semibold text-[color:var(--color-accent-2)] hover:bg-[var(--color-accent)]/25 disabled:opacity-60'
 }
@@ -55,7 +55,7 @@ const MIC_TEST_TEXT: Record<MicLevelTestResult | 'running', string> = {
   blocked: 'The microphone could not be opened. Check it is plugged in and allowed.'
 }
 const LINK =
-  'no-drag cl-focus text-[11px] font-medium text-[color:var(--cl-primary)] hover:underline disabled:opacity-60'
+  'no-drag cl-focus text-[11px] font-medium text-[color:var(--color-accent-text)] hover:underline disabled:opacity-60'
 const HINT_SLOT = 'min-h-[1.25rem] text-[11px] leading-snug opacity-70'
 const ACTION_SLOT = 'mt-1 min-h-[1.75rem]'
 

@@ -366,7 +366,7 @@ export function SpeechModelCatalog({
                       </span>
                     )}
                     {active && (
-                      <span className="rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)]">
+                      <span className="rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-accent-text)]">
                         In use
                       </span>
                     )}
@@ -437,7 +437,7 @@ export function SpeechModelCatalog({
                       </span>
                     )}
                     {active && (
-                      <span className="rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)]">
+                      <span className="rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-accent-text)]">
                         {present ? 'In use' : localReady ? 'Selected, not downloaded' : 'Selected'}
                       </span>
                     )}

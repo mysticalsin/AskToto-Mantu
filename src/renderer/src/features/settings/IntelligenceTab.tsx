@@ -398,7 +398,7 @@ export function IntelligenceTab({
             {settings.publishBrainPages && (
               <div className="cl-card mt-2 px-3 py-2.5">
                 <div className="flex items-center gap-2">
-                  <FolderOpen size={15} className="shrink-0 text-[color:var(--cl-primary)]" />
+                  <FolderOpen size={15} className="shrink-0 text-[color:var(--color-accent-text)]" />
                   <span className="min-w-0 flex-1 text-[12px] text-[color:var(--cl-foreground)]">
                     Give Claude your second brain
                   </span>
@@ -598,7 +598,7 @@ export function GraphSection({
             <Network
               size={15}
               className={
-                status?.installed ? 'text-[color:var(--cl-primary)]' : 'text-[color:var(--cl-muted-foreground)]'
+                status?.installed ? 'text-[color:var(--color-accent-text)]' : 'text-[color:var(--cl-muted-foreground)]'
               }
             />
             {statusErr ? (

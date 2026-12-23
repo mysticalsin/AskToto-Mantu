@@ -7,6 +7,10 @@ Electron 39.8.10, electron-builder 26.15.3 — on 2026-07-15/16, covering the st
 The Cahê pilot edition, previously built from its own separate electron-builder config, was retired on
 2026-09-26 (ticket M2-0214) and removed from this repository entirely.
 
+**This page describes the full local build.** Released installers are the lean profile, built with
+`node scripts/lean-release.mjs win x64` (see `pipelines/windows-installer.yml`): no model is inside them. For installing
+and managing the app, see [ADMIN-GUIDE.md](ADMIN-GUIDE.md).
+
 ## Why Windows Must Build On Windows
 
 `electron.vite.config.ts` used to compile `src/main` to V8 bytecode (`main.build.bytecode`). On
@@ -51,8 +55,7 @@ npm ci
 
 ## Provision Build Assets
 
-Métis bundles its ASR models, local-LLM weights, and native sidecars into the installer; none of them
-are downloaded at runtime. Provision them in this order — it mirrors `predist:win` in `package.json`:
+The full profile bundles its ASR models, local-LLM weights, and native sidecars into the installer. Provision them in this order — it mirrors `predist:win` in `package.json`:
 
 **1. Native ASR addon:**
 

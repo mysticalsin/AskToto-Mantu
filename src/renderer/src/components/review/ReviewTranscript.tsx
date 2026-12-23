@@ -218,7 +218,7 @@ export function TranscriptDisclosure({
       >
         <FileText size={12} />
         Show Transcript
-        <span className="text-[color:var(--color-ink-3)] opacity-60">· {speechLines.length} lines</span>
+        <span className="text-[color:var(--color-ink-3)]">· {speechLines.length} lines</span>
         <ChevronDown size={12} className="-rotate-90" />
       </button>
     )

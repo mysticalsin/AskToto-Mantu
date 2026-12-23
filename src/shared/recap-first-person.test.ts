@@ -26,6 +26,12 @@ describe('first person means the speaker of the line and nobody else', () => {
     expect(out).toBe(task)
   })
 
+  it("keeps the user's own name on their own microphone line, although nobody says it", () => {
+    const row = '- Send the contract | Owner: Alex'
+    const mine: TranscriptLine = { ...you("I'll send the contract."), name: 'Alex Martin' }
+    expect(certainOwners(row, [them('Good morning.'), mine])).toBe(row)
+  })
+
   it("keeps the user's own name when the other side calls them by it", () => {
     const row = '- Send the contract | Owner: Alex'
     expect(certainOwners(row, [them('Hi Alex, thanks for joining.'), you("I'll send the contract.")])).toBe(row)

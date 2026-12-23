@@ -13,6 +13,7 @@ import {
   type ConfirmOutcome
 } from '../connectors'
 import { registerCustomMcpIpc } from '../../ipc/custom-mcp-ipc'
+import { policyText } from '../../policy-text'
 import { adminManagedContent, managedPolicyAuthority } from '../../store'
 import { isPathAdminOnlyWritableAsync } from '../../win-security'
 import { auditSink } from './audit'
@@ -57,7 +58,7 @@ export interface CustomMcpBootstrapDeps {
 /** The per-user managed file can only restrict; an unreadable or absent file means "no restriction from this source". */
 async function readUserManaged(userDataPath: () => string): Promise<string | null> {
   try {
-    return await readFile(join(userDataPath(), 'managed-config.json'), 'utf8')
+    return policyText(await readFile(join(userDataPath(), 'managed-config.json'), 'utf8'))
   } catch {
     return null
   }

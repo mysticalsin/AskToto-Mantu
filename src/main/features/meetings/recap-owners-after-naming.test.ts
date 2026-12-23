@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { TranscriptLine } from '@shared/transcript-line'
-import { generatedNotes, ownersAfterNaming } from './recap-task-owners'
+import { generatedNotes, micNamed, ownersAfterNaming } from './recap-task-owners'
 import { formatTranscript } from './transcript-format'
 
 /** Weak PC: the summary is written at Stop, the voices get their names later. */
@@ -75,5 +75,17 @@ describe('owners dropped at Stop come back once the voices are named', () => {
   it('leaves a file from an earlier version as it was', () => {
     const old = saved(STOP).replace(/^task_lines:.*\n/m, '')
     expect(name(old, named('Marie Roy', 'Paul Diaz'))).toBe(old)
+  })
+})
+
+describe('the microphone lines carry the name from the profile', () => {
+  it('names only unnamed lines from the microphone, and nothing without a name', () => {
+    const lines: TranscriptLine[] = [
+      { speaker: 'you', text: 'one', t: 1 },
+      { speaker: 'you', name: 'Dana', text: 'two', t: 2 },
+      { speaker: 'them', text: 'three', t: 3 }
+    ]
+    expect(micNamed(lines, ' Alex Martin ').map((line) => line.name)).toEqual(['Alex Martin', 'Dana', undefined])
+    expect(micNamed(lines, '  ')).toBe(lines)
   })
 })

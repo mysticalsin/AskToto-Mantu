@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   chmodSync,
@@ -28,6 +29,24 @@ import { pendingRetractions, retractMeeting } from './retract-meeting'
 import { purgeBrain, slugify, writeMeetingExtraction } from './store'
 
 vi.mock('electron')
+
+// A file or folder the app is refused: POSIX takes permission bits; Windows ignores them when it deletes or reads,
+// so there everyone is denied the right itself. Each returns the way to give it back.
+function refuse(path: string, posixMode: number, windowsRights: string): () => void {
+  if (process.platform === 'win32') {
+    const exe = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'icacls.exe')
+    const icacls = (...args: string[]): void => {
+      execFileSync(exe, args, { stdio: 'pipe', windowsHide: true, timeout: 8000 })
+    }
+    icacls(path, '/deny', `*S-1-1-0:${windowsRights}`)
+    return () => icacls(path, '/remove:d', '*S-1-1-0')
+  }
+  const before = statSync(path).mode
+  chmodSync(path, posixMode)
+  return () => chmodSync(path, before)
+}
+const refuseRemovalIn = (dir: string): (() => void) => refuse(dir, 0o500, '(OI)(CI)(D,DC)')
+const refuseReading = (file: string): (() => void) => refuse(file, 0o000, '(RD)')
 
 const MEETING = '2026-06-01_100000-zephyr-call.md'
 const DAY1 = new Date('2026-11-30T09:00:00').getTime()
@@ -371,15 +390,14 @@ describe('only what a retry can fix keeps a removal open', () => {
     expect(readdirSync(outside)).toEqual([])
   })
 
-  // Windows ignores a read-only folder when deleting, so the lock is only staged elsewhere.
-  it.skipIf(process.platform === 'win32')('stays open while one of our own pages cannot be removed', async () => {
+  it('stays open while one of our own pages cannot be removed', async () => {
     await organize(brainWith(1))
-    chmodSync(page('meetings'), 0o500)
+    const giveBack = refuseRemovalIn(page('meetings'))
     try {
       expect((await retract()).complete).toBe(false)
       expect(pendingRetractions(s).map((p) => p.file)).toEqual([MEETING])
     } finally {
-      chmodSync(page('meetings'), 0o700)
+      giveBack()
     }
   })
 
@@ -394,14 +412,13 @@ describe('only what a retry can fix keeps a removal open', () => {
     put('people/mine.md', 'my notes\n')
     await expired()
     expect((await sweep()).incomplete).toBe(0)
-    if (process.platform === 'win32') return
     await organize(brainWith(1))
     await expired()
-    chmodSync(page('meetings'), 0o500)
+    const giveBack = refuseRemovalIn(page('meetings'))
     try {
       expect((await sweep()).incomplete).toBe(1)
     } finally {
-      chmodSync(page('meetings'), 0o700)
+      giveBack()
     }
   })
 })
@@ -612,15 +629,14 @@ describe('a page that cannot be read or checked is never replaced or removed', (
     expect(existsSync(page('meetings/old-sync.md'))).toBe(true)
   })
 
-  // Windows ignores these permission bits.
-  it.skipIf(process.platform === 'win32')('counts a page of an earlier version that cannot be opened', async () => {
+  it('counts a page of an earlier version that cannot be opened', async () => {
     put('meetings/old-sync.md', '---\nmanaged_by: metis-okf\n---\nzephyr\n')
-    chmodSync(page('meetings/old-sync.md'), 0o000)
+    const giveBack = refuseReading(page('meetings/old-sync.md'))
     try {
       expect((await retract()).complete).toBe(false)
       expect(existsSync(page('meetings/old-sync.md'))).toBe(true)
     } finally {
-      chmodSync(page('meetings/old-sync.md'), 0o600)
+      giveBack()
     }
   })
 })

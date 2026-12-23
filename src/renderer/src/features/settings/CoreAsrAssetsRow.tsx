@@ -109,7 +109,10 @@ export async function retryCoreAsrAssets(ensure: () => Promise<AsrAssetsStatus>)
 export function CoreAsrAssetsRow({
   initialStatus,
   backup
-}: { initialStatus?: AsrAssetsStatus | null; backup?: SpeechBackupSnapshot } = {}): JSX.Element {
+}: {
+  initialStatus?: AsrAssetsStatus | null
+  backup?: SpeechBackupSnapshot
+} = {}): JSX.Element {
   const [status, setStatus] = useState<AsrAssetsStatus | null>(initialStatus ?? null)
   const [retrying, setRetrying] = useState(false)
   const live = useRef(true)
@@ -190,7 +193,9 @@ export function CoreAsrAssetsRow({
     <div className="flex flex-col gap-1.5 px-1 py-1" aria-live="polite">
       <div className="flex items-center gap-2 text-[13px] text-[color:var(--cl-foreground)]">
         <span>Transcription files</span>
-        {view.state === 'ready' && <Check size={13} className="text-[var(--cl-primary)]" aria-label="Ready" />}
+        {view.state === 'ready' && (
+          <Check size={13} className="text-[color:var(--color-accent-text)]" aria-label="Ready" />
+        )}
         {view.state === 'checking' || view.state === 'downloading' ? <InlineOrb kind="loading" /> : null}
       </div>
       <p className="m-0 text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">{view.detail}</p>

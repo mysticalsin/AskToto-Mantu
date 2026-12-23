@@ -23,6 +23,8 @@
  * production code in src/renderer/src/state.ts under the timing model the bug actually depends on.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { RecapWriteCoordinator, beginOwnedMeetingExit, persistRecapOnExit } from './lib/recap-write-coordinator'
+import { recapPersistAction } from './lib/transcript'
 import type { AttachmentView } from '@shared/attachments'
 import type { StreamDelta, StreamDone, StreamError, StreamMeta } from '@shared/ipc'
 
@@ -1068,5 +1070,84 @@ describe('streamed text batching', () => {
     toto.__fireDone({ id })
     await vi.advanceTimersByTimeAsync(0)
     expect(view.result.answer?.text).toBe(full)
+  })
+})
+
+describe('a summary still being written when the next meeting starts', () => {
+  let toto: TotoStub
+
+  beforeEach(() => {
+    host.__reset()
+    toto = installTotoStub()
+  })
+
+  const leave = (view: ReturnType<typeof renderAsk>, runId: string, writes: Array<[string, string]>) =>
+    beginOwnedMeetingExit(view.result.cancel, (snapshot) => {
+      void persistRecapOnExit({
+        action: recapPersistAction(snapshot, { ownerId: '1', runId, file: null, priorText: '' }, '1'),
+        path: Promise.resolve('first.md'),
+        isPersisted: () => false,
+        markPersisted: () => {},
+        create: async () => null,
+        update: async (_path, text, status) => {
+          writes.push([text, status])
+          return { ok: true }
+        },
+        coordinator: new RecapWriteCoordinator()
+      })
+    })
+
+  it('runs on and is written whole into the meeting that was left', async () => {
+    const view = renderAsk()
+    const writes: Array<[string, string]> = []
+    const id = view.result.run({ mode: 'recap' })
+    await host.__settle()
+    toto.__fireDelta({ id, text: 'Title: First\nDecisions: ship' })
+    leave(view, id, writes)
+    view.result.run({ mode: 'answer', prompt: 'a question in the next meeting' })
+    await host.__settle()
+    toto.__fireDelta({ id, text: ' on Friday.' })
+    toto.__fireDone({ id })
+    await host.__settle()
+
+    expect(toto.cancel).not.toHaveBeenCalled()
+    expect(writes).toEqual([
+      ['Title: First\n', 'incomplete'],
+      ['Title: First\nDecisions: ship on Friday.', 'complete']
+    ])
+  })
+
+  it('keeps every line of the earlier summary when a retry is left before its first word', async () => {
+    const view = renderAsk()
+    const writes: string[] = []
+    const id = view.result.run({ mode: 'recap' })
+    await host.__settle()
+    const priorText = 'Title: Earlier\nDecisions: ship'
+    beginOwnedMeetingExit(view.result.cancel, (snapshot) => {
+      void persistRecapOnExit({
+        action: recapPersistAction(snapshot, { ownerId: '1', runId: id, file: null, priorText }, '1'),
+        path: Promise.resolve('first.md'),
+        isPersisted: () => false,
+        markPersisted: () => {},
+        create: async () => null,
+        update: async (_path, text) => {
+          writes.push(text)
+          return { ok: true }
+        },
+        coordinator: new RecapWriteCoordinator()
+      })
+    })
+    await host.__settle()
+
+    expect(writes).toEqual([priorText])
+  })
+
+  it('is cancelled when no save asks for it', async () => {
+    const view = renderAsk()
+    const id = view.result.run({ mode: 'recap' })
+    await host.__settle()
+    beginOwnedMeetingExit(view.result.cancel, () => {})
+
+    expect(toto.cancel).toHaveBeenCalledExactlyOnceWith(id)
   })
 })

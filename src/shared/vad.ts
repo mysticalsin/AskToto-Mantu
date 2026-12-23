@@ -120,7 +120,9 @@ export function hasVoice(buf: Float32Array, n: number): boolean {
   let run = 0
   for (let f = 0; f < energy.length; f++) {
     let voiced = false
-    if (energy[f] > loudest * 0.001) {
+    // A struck desk or cup rings at one pitch too, and noise suppression hands it over clean. It only dies away:
+    // 32 ms on, most of it is gone. A voice holds. A frame whose future is not in the window yet does not count.
+    if (energy[f] > loudest * 0.001 && energy[f + 2] > energy[f] * 0.25) {
       const s = f * HOP
       let mean = 0
       for (let i = s; i < s + FRAME; i++) mean += x[i]

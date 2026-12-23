@@ -116,7 +116,7 @@ export function GraphBar(): JSX.Element {
     <div className="rounded-xl border border-[var(--color-hair-soft)] bg-white/[0.03] px-3 py-2">
       <div className="min-w-0 text-[11px] text-[color:var(--color-ink-2)]">
         <div className="flex items-center gap-1.5">
-          <Network size={12} className="shrink-0 text-[var(--color-accent)]" />
+          <Network size={12} className="shrink-0 text-[color:var(--color-accent-text)]" />
           {displayError ? (
             <span className="text-[var(--color-danger)]" role="status">
               {displayError}

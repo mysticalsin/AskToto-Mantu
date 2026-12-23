@@ -21,7 +21,7 @@ const TEXT_BUTTON =
 const RECORD_FIELD =
   'no-drag cl-input font-ui w-auto max-w-full cursor-pointer select-none whitespace-nowrap ' +
   'border-[var(--cl-primary)] bg-[var(--cl-primary-soft)] px-2 py-1 text-[12px] ' +
-  'text-[color:var(--cl-primary)] outline-none ring-1 ring-[var(--cl-primary)] transition-colors'
+  'text-[color:var(--color-accent-text)] outline-none ring-1 ring-[var(--cl-primary)] transition-colors'
 
 /** The held keys as chips ("Right ⌘"). Read-only; also used by the Keyboard shortcuts list. */
 export function ChordChips({
@@ -227,9 +227,7 @@ export function HoldChordRecorder({
       ) : (
         <div
           data-shortcut-line="controls"
-          className={
-            'flex w-full min-w-0 flex-nowrap items-center gap-1.5 overflow-x-auto whitespace-nowrap px-1 pb-1'
-          }
+          className={'flex w-full min-w-0 flex-nowrap items-center gap-1.5 overflow-x-auto whitespace-nowrap px-1 pb-1'}
         >
           <ChordChips nowrap tokens={tokens} platform={platform} id={chipsId} />
           <button
@@ -239,7 +237,7 @@ export function HoldChordRecorder({
             onClick={start}
             aria-describedby={chipsId}
             aria-label={`Change ${label.toLowerCase()} shortcut, now ${spoken}`}
-            className={`${TEXT_BUTTON} shrink-0 whitespace-nowrap text-[color:var(--cl-primary)]`}
+            className={`${TEXT_BUTTON} shrink-0 whitespace-nowrap text-[color:var(--color-accent-text)]`}
           >
             Change
           </button>

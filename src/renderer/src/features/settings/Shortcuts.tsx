@@ -273,7 +273,7 @@ function KeyRecorder({
           onKeyDown={onKeyDown}
           title="Press your desired key combination"
           aria-label={`${label} shortcut`}
-          className="no-drag cl-input font-ui min-w-0 flex-1 cursor-pointer select-none px-2 py-1 text-[12px] border-[var(--cl-primary)] bg-[var(--cl-primary-soft)] text-[color:var(--cl-primary)] outline-none ring-1 ring-[var(--cl-primary)] transition-colors"
+          className="no-drag cl-input font-ui min-w-0 flex-1 cursor-pointer select-none px-2 py-1 text-[12px] border-[var(--cl-primary)] bg-[var(--cl-primary-soft)] text-[color:var(--color-accent-text)] outline-none ring-1 ring-[var(--cl-primary)] transition-colors"
         />
         <span className="text-[11px] text-[color:var(--cl-muted-foreground)]">
           Press Esc to cancel · Tab to move on
@@ -387,7 +387,7 @@ export function Shortcuts({
             type="button"
             disabled={locked}
             onClick={resetAll}
-            className="no-drag cl-focus rounded-md px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)] hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-50"
+            className="no-drag cl-focus rounded-md px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-accent-text)] hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-50"
           >
             Reset all to {deviceOsLabel} defaults
           </button>
@@ -457,7 +457,7 @@ export function Shortcuts({
                           type="button"
                           disabled={locked}
                           onClick={() => reset(action)}
-                          className="no-drag cl-focus rounded-md px-2 py-1 text-[11px] text-[color:var(--cl-primary)] hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-50"
+                          className="no-drag cl-focus rounded-md px-2 py-1 text-[11px] text-[color:var(--color-accent-text)] hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           Reset
                         </button>

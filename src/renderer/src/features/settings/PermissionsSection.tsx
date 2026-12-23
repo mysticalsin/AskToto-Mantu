@@ -56,7 +56,7 @@ export function permissionGrantPlan(input: {
 type PermissionKind = 'microphone' | 'screenRecording'
 
 const ROW_BUTTON =
-  'no-drag cl-focus rounded-full bg-[var(--cl-primary)]/15 px-2.5 py-1 text-[11px] font-semibold text-[color:var(--cl-primary)] hover:bg-[var(--cl-primary)]/25 disabled:opacity-60'
+  'no-drag cl-focus rounded-full bg-[var(--cl-primary)]/15 px-2.5 py-1 text-[11px] font-semibold text-[color:var(--color-accent-text)] hover:bg-[var(--cl-primary)]/25 disabled:opacity-60'
 
 /** Why each permission is needed, the same words on both platforms. */
 const WHY: Record<PermissionKind, string> = {
@@ -106,7 +106,7 @@ export function PermissionRow({
         </div>
         {relaunch ? (
           <div className="mt-1 flex items-center gap-2">
-            <span className="text-[11px] leading-snug text-[color:var(--cl-primary)]">
+            <span className="text-[11px] leading-snug text-[color:var(--color-accent-text)]">
               Granted. macOS turns it on when Métis relaunches.
             </span>
             <button type="button" onClick={relaunch.run} disabled={relaunch.busy} className={ROW_BUTTON}>
@@ -134,7 +134,7 @@ export function PermissionRow({
             <button
               type="button"
               onClick={() => void window.toto.openPermissionHelper(kind)}
-              className="no-drag cl-focus mt-0.5 text-[11px] font-medium text-[color:var(--cl-primary)] hover:underline"
+              className="no-drag cl-focus mt-0.5 text-[11px] font-medium text-[color:var(--color-accent-text)] hover:underline"
             >
               {openSettingsTitle(windows)}
             </button>
@@ -204,7 +204,7 @@ export function PermissionsSection(): JSX.Element {
             type="button"
             onClick={runScreenCheck}
             disabled={checkBusy}
-            className="no-drag cl-focus rounded-full bg-[var(--cl-primary)]/15 px-2.5 py-1 text-[11px] font-semibold text-[color:var(--cl-primary)] hover:bg-[var(--cl-primary)]/25 disabled:opacity-60"
+            className="no-drag cl-focus rounded-full bg-[var(--cl-primary)]/15 px-2.5 py-1 text-[11px] font-semibold text-[color:var(--color-accent-text)] hover:bg-[var(--cl-primary)]/25 disabled:opacity-60"
           >
             {checkBusy
               ? lastCheckPass == null

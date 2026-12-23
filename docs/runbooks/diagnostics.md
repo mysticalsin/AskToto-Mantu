@@ -16,7 +16,7 @@ in [`README.md`](../../README.md)):
 
 ## 2. The support bundle
 
-Settings → About → Diagnostics offers **Export diagnostics bundle**. It asks where to save, then copies the logs, the crash records, the boot
+Settings → Privacy → Usage offers **Export diagnostics bundle**. It asks where to save, then copies the logs, the crash records, the boot
 sentinel and a `MANIFEST.txt` listing exactly which files made it. A locked or missing file is skipped and the manifest shows
 that. The export is gated like every privileged channel (sender check and sign-in). A user sends the folder; nobody asks
 for a transcript.

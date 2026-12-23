@@ -4,6 +4,11 @@ Deployment-specific records, approvals and private operational history stay outs
 Each reference describes its own source version, not current hosted state or release acceptance.
 
 - [README.md](../README.md)
+- [docs/ADMIN-GUIDE.md](ADMIN-GUIDE.md)
+- [docs/POLICY-KEYS.md](POLICY-KEYS.md)
+- [docs/SECURITY-OVERVIEW.md](SECURITY-OVERVIEW.md)
+- [docs/QUICK-START.md](QUICK-START.md)
+- [docs/QUICK-START.fr.md](QUICK-START.fr.md)
 - [docs/ENTERPRISE-DEPLOY-WINDOWS.md](ENTERPRISE-DEPLOY-WINDOWS.md)
 - [docs/ENTERPRISE_RELEASE.md](ENTERPRISE_RELEASE.md)
 - [docs/MANTU-IT-REQUEST.md](MANTU-IT-REQUEST.md)

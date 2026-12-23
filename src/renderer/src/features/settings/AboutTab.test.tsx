@@ -15,7 +15,7 @@ describe('Settings › About › Thanks', () => {
     expect(anchor).toContain('target="_blank"')
     expect(anchor).toContain('rel="noopener noreferrer"')
     expect(anchor).toContain(
-      'class="no-drag font-medium text-[color:var(--cl-primary)] transition-colors hover:underline"'
+      'class="no-drag font-medium text-[color:var(--color-accent-text)] transition-colors hover:underline"'
     )
   })
 

@@ -126,7 +126,7 @@ function savedKeyRow(args: {
         </span>
         <span className={`shrink-0 text-[11px] font-medium ${statusTone}`}>{statusText}</span>
         {active ? (
-          <span className="shrink-0 rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--cl-primary)]">
+          <span className="shrink-0 rounded-full bg-[var(--cl-primary-soft)] px-2 py-0.5 text-[11px] font-medium text-[color:var(--color-accent-text)]">
             In use
           </span>
         ) : !allowed ? (
@@ -678,7 +678,7 @@ export function ApiKeyOne({
           }
         >
           <div className="flex items-start gap-1.5">
-            <ShieldCheck size={13} className="mt-0.5 shrink-0 text-[color:var(--cl-primary)]" />
+            <ShieldCheck size={13} className="mt-0.5 shrink-0 text-[color:var(--color-accent-text)]" />
             <span>
               This install cannot unlock the existing encrypted profile. You can restore {PROFILE_CREDENTIAL_STORE}{' '}
               access and try again, or create a fresh local profile.
@@ -704,7 +704,7 @@ export function ApiKeyOne({
 
       {storage.detail ? (
         <details className="mt-2 text-[12px] text-[color:var(--cl-muted-foreground)]">
-          <summary className="no-drag cl-focus w-fit cursor-pointer list-none text-[12px] text-[color:var(--cl-primary)]">
+          <summary className="no-drag cl-focus w-fit cursor-pointer list-none text-[12px] text-[color:var(--color-accent-text)]">
             Learn more
           </summary>
           <p className="m-0 mt-1 max-w-[42rem] leading-relaxed">{storage.detail}</p>

@@ -110,6 +110,15 @@ function marked(text: string, lines: readonly TranscriptLine[]): { text: string;
   return { text: certainOwners(text, lines, note), marks }
 }
 
+/**
+ * The lines with the user's name from their profile on those from their microphone that carry none, so an owner
+ * written with that name is recognised although nobody says it.
+ */
+export function micNamed(lines: TranscriptLine[], name: string | undefined): TranscriptLine[] {
+  const mine = name?.trim()
+  return mine ? lines.map((line) => (line.speaker === 'you' && !line.name ? { ...line, name: mine } : line)) : lines
+}
+
 /** A generated summary that is about to be saved with a new meeting. */
 export function generatedNotes(
   recap: string,
@@ -204,9 +213,9 @@ export function ownersAfterNaming(
 }
 
 /** A generated summary in its saved meeting: owners follow the names on the lines, and an uncertain one is dropped. */
-export async function settledSummary(docText: string): Promise<string> {
+export async function settledSummary(docText: string, me?: string): Promise<string> {
   const lines = await storedSpeechLines(docText)
-  const { text, marks } = marked(correctTaskOwners(docText, lines), lines)
+  const { text, marks } = marked(correctTaskOwners(docText, lines), micNamed(lines, me))
   const doc = parse(text)
   if (!doc) return text
   const settled = serialize(setMeetingField(doc, MARKS, marksValue(marks)))

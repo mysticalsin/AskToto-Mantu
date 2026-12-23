@@ -42,6 +42,19 @@ const parseEnvelope = (file: string): Record<string, unknown> =>
 
 vi.mock('electron')
 
+function canLinkFiles(): boolean {
+  if (process.platform !== 'win32') return true
+  const dir = mkdtempSync(join(tmpdir(), 'asktoto-link-probe-'))
+  try {
+    symlinkSync(join(dir, 'target'), join(dir, 'link'), 'file')
+    return true
+  } catch {
+    return false
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 // node:fs/promises.rename is a vi.fn wrapping the real implementation by default (via renameSync,
 // which node:fs is NOT mocked for) so writeSaved's EPERM/EBUSY retry can be exercised deterministically.
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -1062,9 +1075,9 @@ describe('recoverOrphanDrafts (crash-recovery promotion)', () => {
   // A symlink planted with a draft-shaped name must never be followed: it could point at another
   // meeting already inside the folder, and promoting it would silently duplicate that meeting's
   // content into a new, unrelated "-recovered.md" file. File symlinks (as opposed to directory
-  // junctions) need elevation or Developer Mode on Windows, same reasoning as asr-model-path.test.ts;
-  // the gateway-level 'isSymlink' behavior itself is exercised platform-independently in gateway.test.ts.
-  it.skipIf(process.platform === 'win32')(
+  // junctions) need elevation or Developer Mode on Windows: hosted Windows runners have it, so it runs there,
+  // and only a Windows account without the right skips it.
+  it.skipIf(!canLinkFiles())(
     'never promotes a symlink planted with a draft-shaped name, even when it targets a real meeting in the folder',
     async () => {
       const victimPath = join(folder, 'victim-meeting.md')
@@ -1303,12 +1316,10 @@ describe('parseRecapMarkdown', () => {
       expect(r.actionItems).toEqual([{ text: 'Finalize copy', owner: null, dueDateText: null }])
     })
 
-    it('does not mistake "by" appearing mid-sentence as a hint absent an actual trailing clause split', () => {
-      // The regex is intentionally greedy/simple — this documents the accepted best-effort behavior
-      // rather than a stricter NLP-level extraction (RECAP_PROMPT never asks the model for structured
-      // dates, so this stays a display string, not a parser to get perfectly right).
+    it('does not mistake "by" appearing mid-sentence for a date', () => {
+      // The task text is what gets pushed and remembered, so only a date after "by" may leave it.
       const r = parseRecapMarkdown('## Action items:\n- Stand by for the client call')
-      expect(r.actionItems).toEqual([{ text: 'Stand', owner: null, dueDateText: 'for the client call' }])
+      expect(r.actionItems).toEqual([{ text: 'Stand by for the client call', owner: null, dueDateText: null }])
     })
   })
 

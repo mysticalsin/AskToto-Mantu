@@ -151,7 +151,7 @@ export function CalendarTab({
   }
 
   const connectedPill = (
-    <span className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--cl-primary-soft)] px-2.5 py-1 text-[11px] font-medium text-[color:var(--cl-primary)]">
+    <span className="flex shrink-0 items-center gap-1 rounded-full bg-[var(--cl-primary-soft)] px-2.5 py-1 text-[11px] font-medium text-[color:var(--color-accent-text)]">
       <CircleCheck size={12} /> Connected
     </span>
   )
@@ -304,14 +304,14 @@ export function CalendarTab({
           {admin && authStatus !== null && (!authStatus.configured || showOutlookSetup) && (
             <div className="flex flex-col gap-2.5 rounded-[10px] border border-[var(--cl-input)] bg-white/[0.02] p-3">
               <div className="flex items-start gap-2">
-                <ShieldCheck size={14} className="mt-0.5 shrink-0 text-[color:var(--cl-primary)]" />
+                <ShieldCheck size={14} className="mt-0.5 shrink-0 text-[color:var(--color-accent-text)]" />
                 <p className="text-[11px] leading-snug text-[color:var(--cl-muted-foreground)]">
                   Register an app in{' '}
                   <a
                     href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade"
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-0.5 text-[color:var(--cl-primary)] underline underline-offset-2"
+                    className="inline-flex items-center gap-0.5 text-[color:var(--color-accent-text)] underline underline-offset-2"
                   >
                     Microsoft Entra <ExternalLink size={10} />
                   </a>{' '}

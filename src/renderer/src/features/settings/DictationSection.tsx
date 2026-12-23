@@ -342,7 +342,7 @@ export function DictationSection({
               <button
                 type="button"
                 onClick={() => void window.toto.openPermissionHelper('accessibility').catch(() => null)}
-                className="no-drag cl-focus mt-0.5 text-[11px] font-medium text-[color:var(--cl-primary)] hover:underline"
+                className="no-drag cl-focus mt-0.5 text-[11px] font-medium text-[color:var(--color-accent-text)] hover:underline"
               >
                 {DICTATION_COPY.accessibilityButton}
               </button>

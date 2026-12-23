@@ -12,7 +12,7 @@ import { renderMeetingTranscriptAsync } from './meeting-speech'
 import { titleTakenFromSpeech } from './recap-title'
 import { refuseReservedSpeechProse } from './speech-provenance'
 import { participantsFromLines } from './transcript-format'
-import { generatedNotes } from './recap-task-owners'
+import { generatedNotes, micNamed } from './recap-task-owners'
 import { cleanTitle } from './transcript-document-format'
 import { cutText } from './transcript-format'
 
@@ -84,7 +84,7 @@ export async function composeSavedMeeting(
   const summaryOnly = isSummaryOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive ?? settings))
   const transcript = summaryOnly ? '' : await renderMeetingTranscriptAsync(m.lines)
 
-  const notes = m.recapStatus ? generatedNotes(m.recap, m.lines) : null
+  const notes = m.recapStatus ? generatedNotes(m.recap, micNamed(m.lines, settings.profile?.name)) : null
   const document = buildMeetingSaveDocument({
     meeting: notes ? { ...m, recap: notes.recap } : m,
     // A summary-only meeting keeps no transcript, so its voices are never named afterwards.
