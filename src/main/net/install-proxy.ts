@@ -24,6 +24,7 @@ import {
   type SystemProxyKind
 } from './proxy-url'
 import { refreshChildProxies } from './child-proxy'
+import { runProxyRecheck } from '../infra/scheduler/proxy-recheck'
 
 /**
  * Make the main process' built-in `fetch` reach providers through whatever proxy the machine is behind.
@@ -165,8 +166,6 @@ function installSystemProxy(resolved: string, late: boolean): SystemProxyKind {
   return kind
 }
 
-/** How often the system is asked again: a laptop moves between the office proxy and a home network. */
-const PROXY_RECHECK_MS = 30_000
 /** A PAC host that never answers must not stop later checks. */
 const PROXY_ANSWER_MS = 10_000
 
@@ -189,8 +188,7 @@ async function recheckProxies(): Promise<void> {
 }
 
 function watchProxies(): void {
-  void recheckProxies()
-  setInterval(() => void recheckProxies(), PROXY_RECHECK_MS).unref?.()
+  runProxyRecheck(() => void recheckProxies())
 }
 
 /** Where deferred boot work is queued (BootWork.run); structural so index.ts passes its gate unchanged. */

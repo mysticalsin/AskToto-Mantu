@@ -48,9 +48,11 @@ function machineIdPath(): string {
 
 let cachedMachineId: { path: string; id: string; durable: boolean } | null = null
 
+const readText = (path: string): string => readFileSync(path, 'utf8')
+
 function readMachineId(path: string): string | null {
   try {
-    return readFileSync(path, 'utf8').trim() || null
+    return readText(path).trim() || null
   } catch {
     return null
   }
@@ -61,17 +63,19 @@ const STALE_REPAIR_LOCK_MS = 5_000
 const ABANDONED_GATE_MS = 60_000
 
 function openRecoveryGate(path: string): number | null {
-  try {
-    return openSync(path, 'wx', 0o600)
-  } catch {
+  for (const mayClear of [true, false]) {
     try {
-      if (Date.now() - statSync(path).mtimeMs < ABANDONED_GATE_MS) return null
-      rmSync(path)
       return openSync(path, 'wx', 0o600)
     } catch {
-      return null
+      try {
+        if (!mayClear || Date.now() - statSync(path).mtimeMs < ABANDONED_GATE_MS) return null
+        rmSync(path)
+      } catch {
+        return null
+      }
     }
   }
+  return null
 }
 
 function ownerIsGone(pid: number): boolean {
@@ -91,14 +95,14 @@ function reclaimStaleRepairLock(lockPath: string): boolean {
   const recovery = openRecoveryGate(recoveryPath)
   if (recovery === null) return false
   try {
-    const raw = readFileSync(lockPath, 'utf8')
+    const raw = readText(lockPath)
     const owner: unknown = JSON.parse(raw)
     if (!owner || typeof owner !== 'object') return false
     const { pid, createdAt } = owner as { pid?: unknown; createdAt?: unknown }
     if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) return false
     if (typeof createdAt !== 'number' || !Number.isFinite(createdAt)) return false
     if (Date.now() - createdAt < STALE_REPAIR_LOCK_MS || !ownerIsGone(pid)) return false
-    if (readFileSync(lockPath, 'utf8') !== raw || !ownerIsGone(pid)) return false
+    if (readText(lockPath) !== raw || !ownerIsGone(pid)) return false
     rmSync(lockPath)
     return true
   } catch {
@@ -131,7 +135,7 @@ function acquireRepairLock(lockPath: string): (() => void) | null {
     }
     return () => {
       try {
-        if (readFileSync(lockPath, 'utf8') === owner) rmSync(lockPath)
+        if (readText(lockPath) === owner) rmSync(lockPath)
       } catch {
         /* fail closed if ownership changed */
       }
@@ -152,10 +156,10 @@ function repairEmptyMachineId(path: string, id: string): void {
   if (!release) return
   const tempPath = `${path}.${randomUUID()}.tmp`
   try {
-    if (readFileSync(path, 'utf8').trim()) return
+    if (readText(path).trim()) return
     writeFileSync(tempPath, id, { mode: 0o600, flag: 'wx' })
     // A concurrent writer that established a valid ID wins; rename is atomic for other readers.
-    if (!readFileSync(path, 'utf8').trim()) renameSync(tempPath, path)
+    if (!readText(path).trim()) renameSync(tempPath, path)
   } catch {
     // A missing/unwritable file is not durable. Retry on the next call without using this ID online.
   } finally {
