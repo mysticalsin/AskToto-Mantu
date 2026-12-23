@@ -64,7 +64,7 @@ describe('who said it', () => {
     expect(readPerson(s, 'helene')!.stance_trail.map((t) => t.statement)).toEqual(['EU hosting suits'])
     expect(readPerson(s, 'alex')).toBeNull()
     expect(readAccount(s, 'northwind')!.people).toEqual(['Priya Raman', 'Helene'])
-    expect(readPerson(s, 'you')!.commitments.map((c) => c.by)).toEqual(['Alex'])
+    expect(readPerson(s, 'you')!.commitments.map((c) => c.by)).toEqual(['you'])
   })
 
   it('keeps a namesake of the user who speaks on the other side', async () => {
