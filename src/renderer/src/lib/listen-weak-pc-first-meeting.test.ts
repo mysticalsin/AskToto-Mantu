@@ -122,7 +122,7 @@ describe('a window sent while the model is still loading is kept', () => {
     await vi.advanceTimersByTimeAsync(30_000)
     const waitingAt30s = parakeetWarming()
     await vi.advanceTimersByTimeAsync(40_000)
-    return { commitLine, waitingAt30s }
+    return { commitLine, waitingAt30s, opts }
   }
 
   it('with Whisper', async () => {
@@ -135,5 +135,13 @@ describe('a window sent while the model is still loading is kept', () => {
     expect(commitLine.mock.calls.map((call) => call[0])).toEqual(['the first sentence'])
     expect(waitingAt30s).toBe(true)
     expect(parakeetWarming()).toBe(false)
+  })
+
+  it('stops counting a Cohere decode as progress once the model has answered', async () => {
+    const { opts } = await decodeAfterLoad('cohere')
+    dispatchCohereSherpaWindow(opts)
+    // A later slow window is a stuck engine, so Stop's own idle limit applies again.
+    expect(parakeetWarming()).toBe(false)
+    await vi.advanceTimersByTimeAsync(70_000)
   })
 })
