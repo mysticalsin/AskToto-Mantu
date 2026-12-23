@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const facts = vi.hoisted(() => ({
   cached: 'offered',
-  status: 'unverified' as 'unverified' | 'unmanaged',
+  status: 'unverified' as 'unverified' | 'unmanaged' | 'unconfigured',
+  managed: false,
   refresh: vi.fn(async () => ({ changed: false, ok: false }))
 }))
 
@@ -10,7 +11,7 @@ vi.mock('./store', () => ({
   getAdminLocalSpeechPackPolicy: () => null,
   getSettings: () => ({
     operatorUrl: 'https://operator.example.test',
-    enterpriseLive: { managed: false, inferenceMode: 'legacy', summaryOnly: false }
+    enterpriseLive: { managed: facts.managed, inferenceMode: 'legacy', summaryOnly: false }
   })
 }))
 vi.mock('./model-policy-client', () => ({
@@ -30,6 +31,7 @@ describe('when a speech model may be downloaded', () => {
   beforeEach(() => {
     facts.cached = 'offered'
     facts.status = 'unverified'
+    facts.managed = false
     facts.refresh.mockClear()
   })
 
@@ -51,6 +53,14 @@ describe('when a speech model may be downloaded', () => {
       throw new Error('offline')
     })
     expect(await speechDownloadsBlockedNow()).toBe(SPEECH_POLICY_UNVERIFIED)
+  })
+
+  it('follows the company setting alone when the company has no policy service', () => {
+    facts.status = 'unconfigured'
+    facts.managed = true
+    expect(speechDownloadsBlocked()).toBe(false)
+    facts.cached = 'blocked'
+    expect(speechDownloadsBlocked()).toBe(SPEECH_DOWNLOADS_BLOCKED)
   })
 
   it('says the organization turned it off when the known policy says so', () => {
