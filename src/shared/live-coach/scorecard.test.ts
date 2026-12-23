@@ -62,6 +62,19 @@ describe('buildScorecard rows', () => {
     expect(row(build(lines), 'listening').level).toBe('ok')
   })
 
+  it('never says you spoke too much when you mostly listened', () => {
+    const lines = [line('them', filler(90, 'x'), 0), line('you', 'Right.', 40), line('them', filler(10, 'z'), 50)]
+    expect(row(build(lines), 'listening').level).toBe('strong')
+  })
+
+  it('does not call discovery weak when no model ever read the topics, as in a one-to-one', () => {
+    const lines = [line('them', 'The reports take about 12 hours of work.', 10)]
+    const coach = { checklist: initialCoachState().checklist, captures: [] }
+    const card = build(lines, coach)
+    expect(row(card, 'discovery').level).toBe('ok')
+    expect(card.tip?.dimension).not.toBe('discovery')
+  })
+
   it('scores listening none when only you spoke, because a one-sided transcript says nothing about listening', () => {
     const lines = [line('you', filler(80), 0), line('you', filler(80, 'y'), 130), line('you', filler(10, 'z'), 140)]
     const listening = row(build(lines), 'listening')
@@ -76,8 +89,9 @@ describe('buildScorecard rows', () => {
   })
 
   it('scores next steps ok for a commitment without a date and none without a commitment', () => {
-    const ok = row(build([line('you', "I'll send the deck tomorrow", 10)]), 'nextSteps')
+    const ok = row(build([line('you', "I'll send the deck to your team", 10)]), 'nextSteps')
     expect(ok.level).toBe('ok')
+    expect(row(build([line('you', "I'll send the deck tomorrow", 10)]), 'nextSteps').level).toBe('strong')
     const none = row(build(TALKY), 'nextSteps')
     expect(none.level).toBe('none')
     expect(none.evidence).toBeNull()
