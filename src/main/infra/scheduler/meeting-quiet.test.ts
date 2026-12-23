@@ -73,6 +73,21 @@ describe('unattended work waits for the end of a meeting', () => {
     expect(ran).toBe(true)
   })
 
+  it('deleting old meetings waits at most one hour, on a weak PC too, even if the meeting never ends', () => {
+    configure(false)
+    listening = true
+    for (const duty of ['retention', 'brain-retention']) expect(takeUnattendedStep(duty)).toBe(false)
+    clock += QUIET_FLOOR_MS - 1
+    expect(takeUnattendedStep('retention')).toBe(false)
+    clock += 1
+    for (const duty of ['retention', 'brain-retention']) expect(takeUnattendedStep(duty)).toBe(true)
+    expect(takeUnattendedStep('pass')).toBe(false)
+    clock += QUIET_FLOOR_MS - 1
+    expect(takeUnattendedStep('retention')).toBe(false)
+    clock += 1
+    expect(takeUnattendedStep('retention')).toBe(true)
+  })
+
   it('a strong PC that never stops listening gets one small step of each kind per hour', () => {
     configure(true)
     listening = true

@@ -66,6 +66,7 @@ describe('lowest tier: voices are named after Stop', () => {
         speakerIdProcessingEnabled: () => true,
         getSettings: () => ({}),
         safeMeetingBasename: (file: string) => file,
+        requireAuth: () => true,
         getSpeakerId: () => ({ diarizeAudio }),
         releaseSpeakerEmbedding: async () => undefined,
         lowResourceProfile: computeLowResourceProfile(2, 4, 'win32')
@@ -79,5 +80,78 @@ describe('lowest tier: voices are named after Stop', () => {
     for (const run of polls.splice(0)) run()
     await done
     expect(diarizeAudio).toHaveBeenCalledTimes(1)
+  })
+
+  const afterAWait = async (signedIn: () => boolean, folder: () => string) => {
+    let listening = true
+    const polls: Array<() => void> = []
+    configureMeetingQuiet({
+      listening: () => listening,
+      strong: false,
+      schedule: (run) => {
+        polls.push(run)
+      }
+    })
+    const updateMeetingTranscript = vi.fn(async (_settings: unknown) => ({ ok: true }))
+    const diarizeAudio = vi.fn(async () => ({
+      segments: [{ speaker: 'Speaker 1', startSec: 0, endSec: 1 }],
+      speakerCount: 1
+    }))
+    const done = refineLiveSavedSpeakersWithPyAnnote(
+      {
+        speakerIdProcessingEnabled: () => true,
+        getSettings: () => ({ meetingsFolder: folder() }),
+        safeMeetingBasename: (file: string) => file,
+        getSpeakerId: () => ({ diarizeAudio }),
+        recallRead: async () => ({ ok: true, lines: [{ speaker: 'them', text: 'hello', t: 1_000 }] }),
+        getActiveMeetingContext: () => ({}),
+        requireAuth: signedIn,
+        authStatus: () => ({}),
+        updateMeetingTranscript,
+        auditLog: () => undefined,
+        enqueueIngest: async () => undefined,
+        resolveMeetingsFolder: () => folder(),
+        releaseSpeakerEmbedding: async () => undefined,
+        lowResourceProfile: computeLowResourceProfile(2, 4, 'win32')
+      } as unknown as SpeakerPostStopDeps,
+      'northwind.md',
+      {
+        pcm: new Float32Array(16_000),
+        timeline: [{ startSec: 0, endSec: 1, capturedAtMs: 1_000, durationMs: 1_000 }]
+      }
+    )
+    await new Promise((resolve) => setImmediate(resolve))
+    return {
+      finish: async () => {
+        listening = false
+        for (const run of polls.splice(0)) run()
+        await done
+      },
+      diarizeAudio,
+      updateMeetingTranscript
+    }
+  }
+
+  it('a sign-out during the wait leaves the saved meeting alone', async () => {
+    let signedIn = true
+    const pass = await afterAWait(
+      () => signedIn,
+      () => 'northwind'
+    )
+    signedIn = false
+    await pass.finish()
+    expect(pass.diarizeAudio).not.toHaveBeenCalled()
+    expect(pass.updateMeetingTranscript).not.toHaveBeenCalled()
+  })
+
+  it('names are written with the settings in force after the wait', async () => {
+    let folder = 'before'
+    const pass = await afterAWait(
+      () => true,
+      () => folder
+    )
+    folder = 'after'
+    await pass.finish()
+    expect(pass.updateMeetingTranscript.mock.calls[0]?.[0]).toEqual({ meetingsFolder: 'after' })
   })
 })
