@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   detectConsentObjection,
+  detectSpokenConsentObjection,
   formatRecordingConsentNotice,
   formatRecordingStoppedNotice,
   resolveConsentLocales
@@ -74,5 +75,35 @@ describe('recording-consent-notice', () => {
       expect(detectConsentObjection(formatRecordingStoppedNotice(lang).text)).toEqual({ objected: false })
     }
     expect(detectConsentObjection('Great meeting everyone, let us review the timeline.')).toEqual({ objected: false })
+  })
+
+  it.each([
+    ["We don't consent to that clause."],
+    ['They do not consent to the transfer of the licence.'],
+    ['Je ne consens pas à cette clause du contrat.'],
+    ['No consiento ese descuento.'],
+    ['Não consinto com esse prazo.']
+  ])('leaves a spoken sentence about something else alone: %s', (line) => {
+    expect(detectSpokenConsentObjection([line]).objected).toBe(false)
+  })
+
+  it.each([
+    [['I do not consent.']],
+    [['No, sorry, we do not consent.']],
+    [['Non, je ne consens pas.']],
+    [['No doy mi consentimiento.']],
+    [['Não, não consinto.']],
+    [["I don't consent to being recorded."]],
+    [['Is this being recorded?', "We don't consent to that."]],
+    [["I don't consent to that.", 'Please stop the recording.']],
+    [['Je ne consens pas à cet enregistrement.']],
+    [['No consiento que se grabe.']],
+    [['Não consinto com a gravação.']]
+  ])('counts a spoken objection to the recording: %j', (lines) => {
+    expect(detectSpokenConsentObjection(lines).objected).toBe(true)
+  })
+
+  it('does not count the posted notice when it is read aloud', () => {
+    expect(detectSpokenConsentObjection([formatRecordingConsentNotice('fr').text]).objected).toBe(false)
   })
 })
