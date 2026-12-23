@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -16,6 +15,7 @@ import { basename, dirname, join } from 'node:path'
 import type { BrainRead } from '@shared/brain'
 import type { Settings } from '@shared/ipc'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
+import { refuseReading, refuseRemovalIn } from '../test-helpers/refuse-access'
 import { brainDir } from './brain-root'
 import { forgetPersonWithReceipt } from '../ipc/brain-governance-live'
 import { exciseDeletedMeeting } from './ingest'
@@ -371,15 +371,14 @@ describe('only what a retry can fix keeps a removal open', () => {
     expect(readdirSync(outside)).toEqual([])
   })
 
-  // Windows ignores a read-only folder when deleting, so the lock is only staged elsewhere.
-  it.skipIf(process.platform === 'win32')('stays open while one of our own pages cannot be removed', async () => {
+  it('stays open while one of our own pages cannot be removed', async () => {
     await organize(brainWith(1))
-    chmodSync(page('meetings'), 0o500)
+    const giveBack = refuseRemovalIn(page('meetings'))
     try {
       expect((await retract()).complete).toBe(false)
       expect(pendingRetractions(s).map((p) => p.file)).toEqual([MEETING])
     } finally {
-      chmodSync(page('meetings'), 0o700)
+      giveBack()
     }
   })
 
@@ -394,14 +393,13 @@ describe('only what a retry can fix keeps a removal open', () => {
     put('people/mine.md', 'my notes\n')
     await expired()
     expect((await sweep()).incomplete).toBe(0)
-    if (process.platform === 'win32') return
     await organize(brainWith(1))
     await expired()
-    chmodSync(page('meetings'), 0o500)
+    const giveBack = refuseRemovalIn(page('meetings'))
     try {
       expect((await sweep()).incomplete).toBe(1)
     } finally {
-      chmodSync(page('meetings'), 0o700)
+      giveBack()
     }
   })
 })
@@ -612,15 +610,14 @@ describe('a page that cannot be read or checked is never replaced or removed', (
     expect(existsSync(page('meetings/old-sync.md'))).toBe(true)
   })
 
-  // Windows ignores these permission bits.
-  it.skipIf(process.platform === 'win32')('counts a page of an earlier version that cannot be opened', async () => {
+  it('counts a page of an earlier version that cannot be opened', async () => {
     put('meetings/old-sync.md', '---\nmanaged_by: metis-okf\n---\nzephyr\n')
-    chmodSync(page('meetings/old-sync.md'), 0o000)
+    const giveBack = refuseReading(page('meetings/old-sync.md'))
     try {
       expect((await retract()).complete).toBe(false)
       expect(existsSync(page('meetings/old-sync.md'))).toBe(true)
     } finally {
-      chmodSync(page('meetings/old-sync.md'), 0o600)
+      giveBack()
     }
   })
 })
