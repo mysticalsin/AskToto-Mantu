@@ -2,12 +2,10 @@
  * Lane L2. A meeting keeps the orb in its listening state, so the state alone cannot say whether an answer is
  * being produced. The mood can.
  */
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
-import type { OrbMood } from '../lib/bar-pill-orb'
+import { orbIsProducing, type OrbMood } from '../lib/bar-pill-orb'
 
 const { seen } = vi.hoisted(() => ({ seen: [] as Array<{ calm?: boolean; state?: string }> }))
 
@@ -29,8 +27,6 @@ function calmFor(orbMood: OrbMood, listening: boolean): boolean {
   return seen[0].calm ?? seen[0].state === 'listening'
 }
 
-const source = (file: string): string => readFileSync(join(__dirname, file), 'utf8')
-
 describe('an answer that streams during a meeting gets the full rate', () => {
   it('Circle: calm only while the meeting waits', () => {
     expect(calmFor('idle', true)).toBe(true)
@@ -40,9 +36,8 @@ describe('an answer that streams during a meeting gets the full rate', () => {
     expect(calmFor('idle', false)).toBe(false)
   })
 
-  it('Glass and Sparkle ask the same question of the mood', () => {
-    expect(source('./GlassOrb.tsx')).toContain('orbIsProducing(orbMood)')
-    expect(source('./ObsidianOrb.tsx')).toContain('orbIsProducing(orbMood)')
-    expect(source('../lib/jarvis-orb.ts')).toContain("jarvisLoopFps(producing ? 'thinking' : state)")
+  it('the mood says whether an answer is being produced', () => {
+    const moods: OrbMood[] = ['idle', 'connecting', 'thinking', 'factcheck']
+    expect(moods.filter(orbIsProducing)).toEqual(['thinking', 'factcheck'])
   })
 })
