@@ -19,6 +19,7 @@ import {
   attachmentsForAsk,
   bindAskAttachmentLedger,
   clearNotedAttachments,
+  forgetAskAttachments,
   hasPendingAskAttachments,
   noteAskAttachments,
   resetAskAttachments
@@ -163,6 +164,18 @@ describe('ask attachment names of two accounts on one computer', () => {
     expect(attachmentsForAsk(id, true)).toEqual([])
     await noteAskAttachments('dock', [{ name: 'second.txt', bytes: 2 }])
     expect(attachmentsForAsk(id, true).map((item) => item.name)).toEqual(['second.txt'])
+    open('legacy')
+    expect(attachmentsForAsk(id, true).map((item) => item.name)).toEqual(['first.txt'])
+  })
+
+  it('forgets the open account waiting names once its files are erased, so a later note cannot rewrite them', async () => {
+    open('legacy')
+    await noteAskAttachments('dock', [{ name: 'first.txt', bytes: 1 }])
+    open(second)
+    await noteAskAttachments('dock', [{ name: 'erased.txt', bytes: 2 }])
+    forgetAskAttachments()
+    await noteAskAttachments('dock', [{ name: 'after.txt', bytes: 3 }])
+    expect(attachmentsForAsk(id, true).map((item) => item.name)).toEqual(['after.txt'])
     open('legacy')
     expect(attachmentsForAsk(id, true).map((item) => item.name)).toEqual(['first.txt'])
   })

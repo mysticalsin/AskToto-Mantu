@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { app, utilityProcess, type UtilityProcess } from 'electron'
 import { timedDecode } from './speech-behind'
 import { mainLog } from './logger'
+import { endHelper } from './end-helper'
 import { parakeetHeld } from './parakeet-hold'
 import { SILENCE_RMS_THRESHOLD } from './silence-gate'
 import { resolveFrenchLanguageHint } from '../shared/asr-decode-bias'
@@ -38,7 +39,6 @@ const MAX_QUEUED_PCM_BYTES = MAX_SAMPLES * Float32Array.BYTES_PER_ELEMENT * 2
 const DICTATION_RESERVE_BYTES = MAX_SAMPLES * Float32Array.BYTES_PER_ELEMENT
 const MAX_PENDING_REQUESTS = 16
 const DEFAULT_REQUEST_TIMEOUT_MS = 120_000
-const DEFAULT_EXIT_TIMEOUT_MS = 5_000
 export const PARAKEET_IDLE_UNLOAD_MS = 90_000
 
 /** Adaptive idle unload for the Parakeet/Sherpa utility process: 15s on <=4 GB / <=2-core hosts, 90s otherwise. */
@@ -106,13 +106,13 @@ interface PendingRequest {
 interface HostGeneration {
   number: number
   child: UtilityProcess
-  state: 'active' | 'releasing' | 'blocked'
+  state: 'active' | 'releasing'
   modelKey: string | null
   pending: Map<string, PendingRequest>
   termination: Promise<void> | null
   resolveTermination: (() => void) | null
   rejectTermination: ((error: Error) => void) | null
-  exitTimer: NodeJS.Timeout | null
+  cancelForcedEnd: (() => void) | null
   idleTimer: NodeJS.Timeout | null
 }
 
@@ -128,7 +128,6 @@ export class ParakeetBusyError extends Error {
 
 let current: HostGeneration | null = null
 let releaseGate: Promise<void> | null = null
-let blockedRelease: { generation: HostGeneration; error: Error } | null = null
 let nextGeneration = 1
 let nextRequest = 1
 let admittedPcmBytes = 0
@@ -226,11 +225,10 @@ function failPending(generation: HostGeneration, error: Error): void {
 
 function finishTermination(generation: HostGeneration): void {
   clearIdleTimer(generation)
-  if (generation.exitTimer) clearTimeout(generation.exitTimer)
-  generation.exitTimer = null
+  generation.cancelForcedEnd?.()
+  generation.cancelForcedEnd = null
   if (current === generation) current = null
   if (releaseGate === generation.termination) releaseGate = null
-  if (blockedRelease?.generation === generation) blockedRelease = null
   generation.resolveTermination?.()
   generation.resolveTermination = null
   generation.rejectTermination = null
@@ -261,7 +259,7 @@ function spawnGeneration(): HostGeneration {
     termination: null,
     resolveTermination: null,
     rejectTermination: null,
-    exitTimer: null,
+    cancelForcedEnd: null,
     idleTimer: null
   }
   child.stderr?.on('data', (chunk: Buffer) => mainLog.warn('[parakeet-host]', chunk.toString('utf8').trim()))
@@ -288,22 +286,19 @@ async function activeGeneration(
 ): Promise<HostGeneration> {
   for (;;) {
     assertCurrentOperation(revision)
-    const blockedBeforeWait = blockedRelease?.error
-    if (blockedBeforeWait) throw blockedBeforeWait
+    // The caller's audio waits here while the old helper ends. One that never confirms is left behind.
     const gate = releaseGate
-    if (gate) await gate
+    if (gate) await gate.catch(() => {})
     assertCurrentOperation(revision)
     // Read through a function so TypeScript does not incorrectly preserve its pre-await narrowing of
-    // mutable process state. The exit-timeout callback can set this while the gate is being awaited.
-    const blockedAfterWait = (() => blockedRelease?.error)()
-    if (blockedAfterWait) throw blockedAfterWait
+    // mutable process state.
     const currentBeforePrepare = (() => current)()
     if (currentBeforePrepare?.state === 'active') return currentBeforePrepare
     // If a previous helper was exiting, re-resolve the current lean selection after its exit and
     // before creating a replacement. No helper starts while fresh path admission is pending.
     await prepareBeforeSpawn?.()
     assertCurrentOperation(revision)
-    if (releaseGate || blockedRelease) continue
+    if (releaseGate) continue
     const currentAfterPrepare = (() => current)()
     if (currentAfterPrepare?.state === 'active') return currentAfterPrepare
     assertCurrentOperation(revision)
@@ -320,24 +315,16 @@ function terminateGeneration(generation: HostGeneration, pendingError: Error): P
     generation.resolveTermination = resolve
     generation.rejectTermination = reject
   })
+  generation.termination.catch(() => {})
   releaseGate = generation.termination
-  generation.exitTimer = setTimeout(() => {
-    if (generation.state !== 'releasing') return
-    generation.state = 'blocked'
-    const error = new Error(
-      'Could not confirm that the Parakeet helper exited; restart is blocked to prevent overlapping native recognizers.'
-    )
-    blockedRelease = { generation, error }
+  generation.cancelForcedEnd = endHelper(generation.child, 'parakeet', (gone) => {
+    if (gone) return finishTermination(generation)
+    if (current === generation) current = null
     if (releaseGate === generation.termination) releaseGate = null
-    generation.rejectTermination?.(error)
+    generation.rejectTermination?.(new Error('Could not confirm that the Parakeet helper exited.'))
     generation.resolveTermination = null
     generation.rejectTermination = null
-  }, DEFAULT_EXIT_TIMEOUT_MS)
-  try {
-    generation.child.kill()
-  } catch (error) {
-    mainLog.warn('[parakeet] helper termination request failed:', asError(error).message)
-  }
+  })
   return generation.termination
 }
 
@@ -365,7 +352,7 @@ async function requestHost(
   // sherpa-onnx-node cannot free a native OfflineRecognizer arena in-process) recycles the helper so
   // only one large native recognizer is ever resident in memory and the OS reclaims the old arena.
   if (desiredKey && current?.state === 'active' && current.modelKey !== null && current.modelKey !== desiredKey) {
-    await terminateGeneration(current, new Error('Switching ASR model in helper.'))
+    await terminateGeneration(current, new Error('Switching ASR model in helper.')).catch(() => {})
     assertCurrentOperation(revision)
   }
   const prepareBeforeSpawn =
@@ -393,7 +380,7 @@ async function requestHost(
       generation.modelKey !== null &&
       generation.modelKey !== desiredKey
     ) {
-      await terminateGeneration(generation, new Error('Switching ASR model in helper.'))
+      await terminateGeneration(generation, new Error('Switching ASR model in helper.')).catch(() => {})
       assertCurrentOperation(revision)
     }
     generation = await activeGeneration(prepareBeforeSpawn, revision)
@@ -697,10 +684,9 @@ export async function cohereSherpaTranscribe(
   )
 }
 
-/** Kill the exact helper generation and resolve only after Electron reports its exit. */
+/** End the exact helper generation. Rejects when its exit could not be confirmed; the next request still works. */
 export async function parakeetRelease(): Promise<void> {
   operationRevision += 1
-  if (blockedRelease) throw blockedRelease.error
   if (releaseGate) return releaseGate
   if (!current) return
   return terminateGeneration(current, new Error('Parakeet processing was cancelled.'))
@@ -709,13 +695,13 @@ export async function parakeetRelease(): Promise<void> {
 /** Release the Parakeet helper immediately if it is idle (no active/queued requests) to reclaim ONNX arena RAM. */
 export async function parakeetReleaseIfIdle(): Promise<void> {
   // A meeting holds the helper: the next window would reload it straight away, inside its decode budget.
-  if (blockedRelease || releaseGate || parakeetHeld()) return
+  if (releaseGate || parakeetHeld()) return
   if (!current || current.state !== 'active' || current.pending.size > 0 || admittedRequests > 0) return
   await terminateGeneration(current, new Error('Parakeet released while idle to reclaim memory.'))
 }
 
-/** Quit-time teardown only: kill the live helper outright, skipping parakeetRelease's exit-timer/
- *  blockedRelease bookkeeping (nothing else needs that state once the app is exiting). Signal-only,
+/** Quit-time teardown only: kill the live helper outright, skipping parakeetRelease's exit
+ *  bookkeeping (nothing else needs that state once the app is exiting). Signal-only,
  *  never waits; safe when idle. */
 export function killParakeetHostForQuit(): void {
   operationRevision += 1

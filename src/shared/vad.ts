@@ -83,7 +83,7 @@ export function isSpeechLikeWindow(buf: Float32Array, n: number): boolean {
 
 /**
  * True when the window holds a voice. Voiced speech: a pitch between 60 and 400 Hz that lasts about 80 ms, or shows in ten
- * frames in all. Both limits were set on audio from Chromium capture, whose noise suppression leaves a knock with a
+ * frames within three seconds. Both limits were set on audio from Chromium capture, whose noise suppression leaves a knock with a
  * few frames that look pitched. The level and envelope gates cannot tell speech from a knock, a mouse click or a breath, and Whisper
  * writes whole sentences for those (Base answered a knock with "Available to the next episode of the game"). Whispered
  * speech has no pitch and is let through by its high, sustained energy instead. Downsampled to 4 kHz so the audio thread can afford it: about 2 ms
@@ -114,8 +114,10 @@ export function hasVoice(buf: Float32Array, n: number): boolean {
   }
   if (loudest < 1e-9) return true
   const match = new Float32Array(MAX_LAG + 2)
+  // Chance hits in noise are rare but add up, so scattered voiced frames only count within three seconds.
+  const NEAR = 188
+  const near: number[] = []
   let run = 0
-  let total = 0
   for (let f = 0; f < energy.length; f++) {
     let voiced = false
     if (energy[f] > loudest * 0.001) {
@@ -142,8 +144,9 @@ export function hasVoice(buf: Float32Array, n: number): boolean {
       }
     }
     run = voiced ? run + 1 : 0
-    if (voiced) total++
-    if (run >= 4 || total >= 10) return true
+    if (voiced) near.push(f)
+    while (near.length && near[0] < f - NEAR) near.shift()
+    if (run >= 4 || near.length >= 10) return true
   }
   // A whisper has no pitch. Its energy sits high, unlike a knock, a thump or a breath, and lasts longer than a click:
   // about 0.1 s of loud 32 ms frames whose sample-to-sample change is as large as the signal itself.

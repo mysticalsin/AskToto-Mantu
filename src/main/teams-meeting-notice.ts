@@ -30,6 +30,7 @@ import {
   threadIdFromJoinUrl
 } from './teams-notice-calendar'
 import { meetingShownByCall } from './teams-notice-proof'
+import type { TeamsNoticeDeps, TeamsNoticeExtra, TeamsNoticeOutcome } from './teams-notice-types'
 import {
   CHAIN_TIMEOUT_MS,
   EARLY_START_MS,
@@ -40,6 +41,7 @@ import {
 } from './teams-meeting-notice-assets'
 
 export { TEAMS_NOTICE_LOGO_FILE, TEAMS_NOTICE_TEXT, teamsNoticeLogoPaths }
+export type { TeamsNoticeDeps, TeamsNoticeExtra, TeamsNoticeOutcome }
 export { calendarRowsShape, calendarRowsSummary, threadIdFromJoinUrl }
 
 /**
@@ -67,50 +69,6 @@ const CALENDAR_SCOPES = ['Calendars.Read']
 const POST_SCOPES = ['ChatMessage.Send']
 /** Short join links only. Requested alone when the URL has no thread id. */
 const ONLINE_MEETING_SCOPES = ['OnlineMeetings.Read']
-
-export type TeamsNoticeOutcome =
-  | 'posted'
-  | 'off'
-  | 'already-told'
-  | 'no-token'
-  | 'no-teams-meeting'
-  | 'two-meetings'
-  | 'unproven'
-  | 'stopped'
-  | 'no-chat'
-  | 'failed'
-
-/** A line that stays until dismissed, with one button per meeting whose chat the person may choose. */
-export interface TeamsNoticeExtra {
-  sticky: true
-  offers?: string[]
-}
-
-export interface TeamsNoticeDeps {
-  now: () => number
-  getToken: (scopes: string[]) => Promise<string | null>
-  fetch: typeof fetch
-  log: (message: string) => void
-  /** Shows the person the outcome as one line (the overlay's own notice line). */
-  notify?: (line: string, extra?: TeamsNoticeExtra) => void
-  /** Open window titles, the evidence of which call is running. Unset or null proves nothing. */
-  callTitles?: () => Promise<readonly string[] | null>
-  /** Test seam: directory of the told-thread file. Production uses userData. */
-  toldDir?: string
-  /** Logo bytes. Production leaves this unset and reads the packaged PNG. */
-  readLogo?: () => Promise<Buffer>
-  /**
-   * Calendar rows already in hand. When this is set, that array is the whole answer and Graph is not
-   * read to decide whether a meeting is happening. Omit it to read the calendar.
-   */
-  knownEvents?: () => readonly CalendarEventLite[] | null | undefined
-  /** Test seam: opt into the production bilingual consent payload with custom deps. */
-  bilingualConsent?: boolean
-  userLanguage?: string | null
-  systemLocale?: string | null
-  /** Test seam: called on a participant's objection. Production tells every window (IPC.consentObjection). */
-  onObjection?: (locale: ConsentNoticeLocale, phrase: string) => void
-}
 
 /** The one Teams meeting on now (or within 10 minutes). Listen carries no link, so two at once means no guess. */
 export function currentTeamsJoinUrl(events: readonly CalendarEventLite[], now: number): string | null {
@@ -142,6 +100,8 @@ const defaultDeps: TeamsNoticeDeps = {
     }
   }
 }
+
+defaultDeps.withdraw = () => defaultDeps.notify?.(TEAMS_NOTICE_LINES.stopped, { withdrawn: true })
 
 const TOLD_FILE = 'teams-notice-told.json'
 const TOLD_TTL_MS = 7 * 24 * 60 * 60 * 1000
@@ -233,12 +193,20 @@ function clearObjectionPoll(): void {
 // Moves at every Stop: work started for an earlier recording posts and watches nothing.
 let run = 0
 let offered: { run: number; meetings: TeamsMeeting[] } | null = null
+/** Set while a line waits for the person. */
+let takeBack: (() => void) | null = null
 
 /** Listen stopped: nothing still in flight may post or start watching, and an offered button is spent. */
 export function stopTeamsObjectionWatch(): void {
   run += 1
   offered = null
   clearObjectionPoll()
+  try {
+    takeBack?.()
+  } catch {
+    // A display failure never changes Stop.
+  }
+  takeBack = null
 }
 
 async function chatReadToken(deps: TeamsNoticeDeps): Promise<string | null> {
@@ -655,6 +623,7 @@ function report(outcome: TeamsNoticeOutcome, deps: TeamsNoticeDeps, mine: number
     outcome === 'posted' || outcome === 'already-told' ? undefined : { sticky: true, ...(offers ? { offers } : {}) }
   try {
     deps.notify?.(TEAMS_NOTICE_LINES[outcome], extra)
+    if (extra) takeBack = deps.withdraw ?? null
   } catch {
     // A display failure never changes the outcome.
   }

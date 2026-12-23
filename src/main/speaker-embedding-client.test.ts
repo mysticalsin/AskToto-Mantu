@@ -509,7 +509,7 @@ describe('speaker embedding utility client', () => {
     }
   })
 
-  it('waits for exact exit, blocks overlap on unconfirmed exit, and ignores stale exits', async () => {
+  it('waits for exact exit, reports an unconfirmed one without blocking the next, and ignores stale exits', async () => {
     vi.useFakeTimers()
     const warm = api.speakerEmbeddingAvailable('/model.onnx', 'live')
     const warmReq = await request('warmup')
@@ -536,11 +536,15 @@ describe('speaker embedding utility client', () => {
     const assertion = expect(failedRelease).rejects.toThrow(/could not confirm/i)
     await vi.advanceTimersByTimeAsync(5_001)
     await assertion
+    const third = new FakeChild()
+    electron.utilityProcess.fork.mockReturnValue(third)
+    const next = api.computeSpeakerEmbedding('/model.onnx', new Float32Array(1), 'live')
+    const sent = await request('embed', third)
+    second.emit('exit', 0)
     child.emit('exit', 0)
-    await expect(api.computeSpeakerEmbedding('/model.onnx', new Float32Array(1), 'live')).rejects.toThrow(
-      /could not confirm/i
-    )
-    expect(electron.utilityProcess.fork).toHaveBeenCalledTimes(2)
+    third.emit('message', { type: 'result', id: sent.id, embedding: new Float32Array(512).buffer })
+    await expect(next).resolves.toHaveLength(512)
+    expect(electron.utilityProcess.fork).toHaveBeenCalledTimes(3)
   })
 
   it('waits for the other owner before killing, then confirms the exact child exit', async () => {

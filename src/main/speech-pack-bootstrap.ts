@@ -16,7 +16,8 @@ import {
   readSettingsAtAuthorityBoundary
 } from './store'
 import { getCohereDeviceState } from './cohere-device-provisioner'
-import { getWhisperDeviceTierState } from './whisper-device-provisioner'
+import { bestInstalledWhisperTier, getWhisperDeviceTierState } from './whisper-device-provisioner'
+import { parakeetModelReady } from './parakeet'
 import { asrModelMetadataReadyForEngine } from './asr-bundled-ensure'
 import { getSpeechPolicyAuthorityStatus } from './model-policy-client'
 import { resolveTrustedSpeechPackPolicy } from './speech-downloads-blocked'
@@ -311,6 +312,12 @@ export function startSpeechPackDesktopFromMain(options: {
         }
       : undefined,
     localModelFacts: localModelFactsFromMain,
+    modelsOnDisk: async () => {
+      const found = new Set<'whisper' | 'parakeet'>()
+      if (await parakeetModelReady().catch(() => false)) found.add('parakeet')
+      if (await bestInstalledWhisperTier().catch(() => null)) found.add('whisper')
+      return found
+    },
     offload: { receiptsPath: join(app.getPath('userData'), 'component-offload-receipts.json') },
     selectedEngine: policyCache.selectedEngine,
     selectionIdentity: policyCache.selectionIdentity,
@@ -358,6 +365,7 @@ export function startSpeechPackDesktop(options: {
   engineModelReady?: Parameters<typeof createSpeechPackService>[0]['engineModelReady']
   engineRuntimeReady?: Parameters<typeof createSpeechPackService>[0]['engineRuntimeReady']
   localModelFacts?: Parameters<typeof createSpeechPackService>[0]['localModelFacts']
+  modelsOnDisk?: Parameters<typeof createSpeechPackService>[0]['modelsOnDisk']
   engineTiming?: Parameters<typeof createSpeechPackService>[0]['engineTiming']
   backupStatus?: Parameters<typeof createSpeechPackService>[0]['backupStatus']
   hostAllowed?: Parameters<typeof createSpeechPackService>[0]['hostAllowed']

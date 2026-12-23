@@ -88,9 +88,7 @@ describe('optional component descriptors (G11)', () => {
     const entry = LOCAL_MODELS.find((model) => model.id === descriptorFor('local-llm').localModelId)
     expect(entry).toBeDefined()
     const expectedBytes =
-      entry && entry.mmproj.url !== entry.gguf.url
-        ? entry.gguf.bytes + entry.mmproj.bytes
-        : (entry?.gguf.bytes ?? 0)
+      entry && entry.mmproj.url !== entry.gguf.url ? entry.gguf.bytes + entry.mmproj.bytes : (entry?.gguf.bytes ?? 0)
     expect(descriptorFor('local-llm').downloadBytes).toBe(expectedBytes)
   })
 
@@ -195,6 +193,20 @@ describe('optional component failures and removal (G87)', () => {
     expect(resolved(invalid).whisper.failure).toBe('package-invalid')
     expect(resolved(lean()).whisper.failure).toBe('runtime-not-published')
     expect(resolved(development).whisper.failure).toBeNull()
+  })
+
+  // Parakeet and the device-sized Whisper are downloaded outside the speech packs. They are on this computer all
+  // the same, so the card must say so, and must not offer to remove files the speech-pack remover does not own.
+  it('a model in use from outside the speech packs is installed here, with no failure and no Remove', () => {
+    const rows = resolved(development, {
+      onDisk: new Set<OptionalComponentId>(['whisper', 'parakeet']),
+      speechRows: [{ componentId: WHISPER_BASE_Q8.id, state: 'error' }]
+    })
+    for (const row of [rows.whisper, rows.parakeet]) {
+      expect(row.presence).toBe('installed')
+      expect(row.failure).toBeNull()
+      expect(row.removable).toBe(false)
+    }
   })
 
   it('a downloaded local model is never listed, so it can never be offered for removal', () => {

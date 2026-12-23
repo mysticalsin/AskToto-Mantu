@@ -703,7 +703,10 @@ describe('QA rebuild contracts — Wave 1 provisional strip', () => {
       './features/meetings/save-identity'
     ).text
     expect(saveIdentity).toMatch(/rewriteSavedMeeting\(prior\.settings, prior\.path, meeting\)/)
-    expect(saveIdentity).toMatch(/return saveMeeting\(settings, meeting\)\r?\n\}/)
+    // A refused folder keeps a copy of that same stripped meeting and still reports the failure.
+    expect(saveIdentity).toMatch(
+      /try \{\s+return await saveMeeting\(settings, meeting\)\s+\} catch \(error\) \{[^}]*await keepUnsavedMeeting\(settings, meeting\)\s+throw error\s+\}\s+\}/
+    )
 
     const receiptFlow = receiptRun(saveHandler)
     expect(receiptFlow, 'saveTranscript must return the receipt flow').toBeDefined()

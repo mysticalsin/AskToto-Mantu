@@ -27,6 +27,7 @@ import {
   BEHIND_MSG,
   FULL_MSG,
   missingSpeechSamples,
+  MODEL_FALLBACK_NOTE,
   releaseAdmittedQueue
 } from './listen-admitted-queue'
 import { parakeetWarming } from './listen-parakeet-window'
@@ -502,7 +503,7 @@ export function createListenStopController(getHost: () => Record<string, any>) {
           if (ownedSession) releaseMeetingAdmission(startedAt)
           // A speech failure ends with its meeting.
           const shown = sessionRef.current.error
-          const passing = [BEHIND_MSG, FULL_MSG, FINISHING_MSG].includes(shown ?? '')
+          const passing = [BEHIND_MSG, FULL_MSG, FINISHING_MSG, MODEL_FALLBACK_NOTE].includes(shown ?? '')
           const priorError = loadFailedRef.current || passing ? null : shown
           carryMissingNotice(missingSpeechMessage(operation.missingSamples ?? 0))
           const error = stopBannerError(priorError, operation, finalizeIncomplete)

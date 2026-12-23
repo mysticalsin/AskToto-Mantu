@@ -61,7 +61,7 @@ import {
 } from './features/meetings/transcript-format'
 import { recapWithCurrentSpeakers, syncRecapAfterRename } from './features/meetings/recap-speaker-renames'
 import { retitledFromSummary, setPersonTitle } from './features/meetings/recap-title'
-import { correctTaskOwners, storedSpeechLines } from './features/meetings/recap-task-owners'
+import { correctTaskOwners, settledSummary, storedSpeechLines } from './features/meetings/recap-task-owners'
 import { removeMeetingRecordEdits } from './features/meeting-record'
 import { defaultRecordEditsDeps } from './features/meeting-record/default-deps'
 import { measuredDurationMs } from '@shared/meeting-duration'
@@ -572,7 +572,7 @@ async function updateMeetingRecapUnlocked(
   }
 
   // A generated summary may be older than the names on the lines.
-  if (recapStatus) updated = correctTaskOwners(updated, await storedSpeechLines(updated))
+  if (recapStatus) updated = await settledSummary(updated)
   const doc = retitledFromSummary(parse(updated), recapStatus ? body : '')
   if (recapStatus !== undefined && !doc) {
     return { ok: false, error: 'Could not save the summary status: missing meeting frontmatter.' }

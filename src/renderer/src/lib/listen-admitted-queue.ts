@@ -252,7 +252,8 @@ export function missingSpeechSamples(queueRef: object, live: readonly SpeechWind
 }
 
 /** Said once at Start; any later problem may take its place. Kept here so this module stays dependency free. */
-export const MODEL_FALLBACK_NOTE = 'The selected speech model is not ready yet, so Listen is using on-device speech.'
+export const MODEL_FALLBACK_NOTE =
+  'The selected speech model was not ready at Start, so this meeting uses on-device speech.'
 
 export const BEHIND_MSG = 'Transcription is running behind. The text will catch up, nothing is being skipped.'
 const BEHIND_AFTER_SAMPLES = 30 * 16_000

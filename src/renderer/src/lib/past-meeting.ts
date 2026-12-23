@@ -1,3 +1,4 @@
+import { certainOwners } from '@shared/recap-certain-owners'
 import type { RecallReadResult, TranscriptLine } from '@shared/ipc'
 import type { RecapStatus } from '@shared/recap-status'
 import type { RendererView } from '@shared/renderer-view'
@@ -51,7 +52,7 @@ export function reviewMarkerProps(pm: PastMeeting | null): PastMeetingMarkers {
 export function withGeneratedRecap(prev: PastMeeting, action: { text: string; recapStatus: RecapStatus }): PastMeeting {
   return {
     ...prev,
-    recap: action.text,
+    recap: certainOwners(action.text, prev.lines),
     recapStatus: action.recapStatus,
     recapEdited: prev.recapEdited === true && action.text === prev.recap
   }

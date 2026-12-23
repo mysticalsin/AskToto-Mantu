@@ -326,7 +326,7 @@ export const Review = memo(function Review({
   useEffect(() => {
     savedPathRef.current = savedPath
   }, [savedPath])
-  const recapText = displayedRecapText(editedRecap, recap?.text)
+  const recapText = displayedRecapText(editedRecap, recap?.text, isPastMeeting ? undefined : lines)
   const hasSummary = recapText.trim().length > 0
   const noSpeech = !emptyMeeting.canGenerate(lines)
   const emptyWhy = useEmptyReason(finishingTranscript, isPastMeeting)
