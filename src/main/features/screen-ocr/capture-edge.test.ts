@@ -12,6 +12,7 @@ vi.mock('../../../shared/device-budget', async (importOriginal) => {
   }
 })
 vi.mock('electron', () => ({ app: {}, nativeImage: {}, powerMonitor: {} }))
+vi.mock('../../mac-helper', () => ({ extractScreenLines: vi.fn(), macHelperPresent: () => false }))
 vi.mock('../../logger', () => ({ mainLog: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
 
 import { OCR_MAX_EDGE } from './host'
