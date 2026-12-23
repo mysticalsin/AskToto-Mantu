@@ -54,7 +54,8 @@ export function useCarefulPass(
           /* keep the live lines */
         }
       }
-      if (next.state === 'queued' || next.state === 'waiting' || next.state === 'running') timer = setTimeout(() => void tick(), POLL_MS)
+      if (next.state === 'queued' || next.state === 'waiting' || next.state === 'running')
+        timer = setTimeout(() => void tick(), POLL_MS)
     }
     void tick()
     return () => {

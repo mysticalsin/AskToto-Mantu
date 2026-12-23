@@ -1,8 +1,11 @@
 import { cpus, totalmem } from 'node:os'
 import { join } from 'node:path'
 import type { TranscriptLine } from '@shared/ipc'
+import { matchCandidateToRoster } from '@shared/multilingual-speaker-patterns'
+import { isReservedSpeakerName } from '@shared/speaker-names'
 import { computeLowResourceProfile, marketedRamGB } from '@shared/device-budget'
 import type { DiarizationSegment } from './speaker-diarization-offline'
+import { retiredSpeakerLabels } from './features/meetings/recap-speaker-renames'
 import { resolveClusterDisplayNames } from './speaker-name-resolver'
 import { realignSavedLinesWithDiarization, type SpooledChunkMeta } from './live-speaker-spool'
 
@@ -43,7 +46,8 @@ export async function refineLiveSavedSpeakersWithPyAnnote(
   const settings = deps.getSettings()
   const safeName = deps.safeMeetingBasename(file)
   if (!safeName) return 0
-  const hw = deps.lowResourceProfile ?? computeLowResourceProfile(cpus().length, marketedRamGB(totalmem()), process.platform)
+  const hw =
+    deps.lowResourceProfile ?? computeLowResourceProfile(cpus().length, marketedRamGB(totalmem()), process.platform)
   let helperReleased = false
   let shouldReingest = false
   try {
@@ -63,7 +67,8 @@ export async function refineLiveSavedSpeakersWithPyAnnote(
     const read = await deps.recallRead(safeName)
     if (!read.ok || !read.lines || read.lines.length === 0) return 0
 
-    const realigned = realignSavedLinesWithDiarization(read.lines, spooled.timeline, diarized.segments)
+    const retired = retiredSpeakerLabels(safeName)
+    const realigned = realignSavedLinesWithDiarization(read.lines, spooled.timeline, diarized.segments, retired)
     const ctx = deps.getActiveMeetingContext()
     const operatorName = ctx.operatorName ?? (deps.requireAuth() ? deps.authStatus().name : null)
     const resolved = resolveClusterDisplayNames({
@@ -74,7 +79,12 @@ export async function refineLiveSavedSpeakersWithPyAnnote(
     })
 
     // One person keeps one name: the offline pass may split a voice in two, and the resolver gives a name once.
-    for (const [cluster, name] of realigned.preservedBindings) resolved.mapping.set(cluster, name)
+    // A name the resolver refuses (reserved, or the person using the app) stays on its line and spreads no further.
+    for (const [cluster, name] of realigned.preservedBindings) {
+      if (isReservedSpeakerName(name) || !matchCandidateToRoster(name, ctx.attendees ?? [], operatorName ?? null))
+        continue
+      resolved.mapping.set(cluster, name)
+    }
 
     let changed = realigned.updatedCount
     const finalLines = realigned.lines.map((line) => {

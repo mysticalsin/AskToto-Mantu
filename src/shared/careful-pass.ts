@@ -11,9 +11,10 @@
  *    spans a change of language can come back with only one of the two languages, so the live text is kept.
  * A live line's `t` is when it was written, which can be long after its audio on a slow computer. A line therefore
  * belongs first to the window that holds its words (careful-align.ts); only a line whose words are in no window is
- * placed by time, after taking off the delay its neighbours show.
+ * placed by time, after taking off the delay its neighbours show. One version of a sentence is saved, never two, and
+ * words never move to another speaker. The merge runs in the app's main process, so it pauses often.
  */
-import { carefulTokens, findLineWords, MAX_WRITE_LAG_MS, type CarefulToken } from './careful-align'
+import { type Breathe, carefulTokens, findLineWords, MAX_WRITE_LAG_MS, type CarefulToken } from './careful-align'
 import type { TranscriptLine } from './transcript-line'
 import { dedupeCarefulWindowTexts, isLoopbackBleed } from './transcript-quality'
 
@@ -42,35 +43,121 @@ const wordCount = (text: string): number => text.split(/\s+/).filter(Boolean).le
 
 /** Live decode plus commit delay when nothing shows a longer one. */
 const COMMIT_LAG_MS = 4_000
-/** How late the other channel may have written the same words. */
-const ECHO_LAG_MS = 60_000
+/** Longest stretch of work before the event loop gets a turn, and the most lines handled without one. */
+const SLICE_MS = 12
+const LINES_PER_SLICE = 50
+/** With no delay known, a line this long that time alone placed must share some words with its window. */
+const TIMED_MIN_WORDS = 4
+const TIMED_MIN_SHARE = 0.15
+/** Unplaced live words that are enough to mean a careful window may already be on screen. */
+const BLOCKING_WORDS = 3
 
-function repeatsOtherChannel(
-  lines: readonly TranscriptLine[],
-  window: CarefulWindow,
-  speaker: TranscriptLine['speaker']
-): boolean {
-  const from = window.startMs - COMMIT_LAG_MS
-  const to = window.endMs + ECHO_LAG_MS
-  return lines.some((line) => {
-    if (line.speaker === speaker || line.provisional || !line.text) return false
-    if (line.t < from || line.t > to) return false
-    return isLoopbackBleed(line.text, window.text)
-  })
+function createSlicer(pause: () => Promise<void>): { breathe: Breathe; step: Breathe } {
+  let since = performance.now()
+  let steps = 0
+  const rest = (): Promise<void> =>
+    pause().then(() => {
+      since = performance.now()
+      steps = 0
+    })
+  const breathe: Breathe = () => (performance.now() - since < SLICE_MS ? null : rest())
+  return { breathe, step: () => (++steps < LINES_PER_SLICE ? breathe() : rest()) }
 }
 
-export function mergeCarefulWindows(
-  lines: readonly TranscriptLine[],
-  windows: readonly CarefulWindow[],
-  options: { speaker: TranscriptLine['speaker'] }
-): CarefulMerge {
-  const sorted = windows
+const tidy = (windows: readonly CarefulWindow[]): CarefulWindow[] =>
+  windows
     .map((w) => ({ ...w, text: w.text.trim() }))
     .filter((w) => w.text !== '' && w.endMs > w.startMs)
     .sort((a, b) => a.startMs - b.startMs)
-    .filter((w) => !repeatsOtherChannel(lines, w, options.speaker))
+
+/**
+ * The same words already stored on the other channel. A line written within a few seconds counts as is. A later one
+ * counts only when the other channel's own audio holds these words at this time, which shows it was written late:
+ * someone reading a sentence back afterwards is a second utterance and stays.
+ */
+async function repeatsOtherChannel(
+  lines: readonly TranscriptLine[],
+  window: CarefulWindow,
+  speaker: TranscriptLine['speaker'],
+  otherWindows: readonly CarefulWindow[],
+  breathe: Breathe
+): Promise<boolean> {
+  const from = window.startMs - COMMIT_LAG_MS
+  const soon = window.endMs + COMMIT_LAG_MS
+  const echoes = (line: TranscriptLine): boolean =>
+    line.speaker !== speaker && !line.provisional && line.text !== '' && isLoopbackBleed(line.text, window.text)
+  if (lines.some((line) => line.t >= from && line.t <= soon && echoes(line))) return true
+  const tokens = otherWindows.filter((w) => w.endMs >= from && w.startMs <= soon).flatMap((w) => carefulTokens(w.text))
+  if (tokens.length === 0) return false
+  const range = { low: 0, high: tokens.length, next: 0, anywhere: true }
+  const there = await findLineWords(window.text, tokens, range, breathe)
+  if (there === null || there === 'too-costly') return false
+  return lines.some((line) => line.t > soon && line.t <= window.endMs + MAX_WRITE_LAG_MS && echoes(line))
+}
+
+/** Lines of one window in order, cut wherever the speaker's name or its state changes. */
+function speakerRuns(lines: readonly TranscriptLine[], members: readonly number[]): number[][] {
+  const runs: number[][] = []
+  let previous: string | undefined
+  for (const index of members) {
+    const key = JSON.stringify([lines[index].name ?? '', lines[index].nameState ?? ''])
+    if (key === previous) runs[runs.length - 1].push(index)
+    else runs.push([index])
+    previous = key
+  }
+  return runs
+}
+
+/**
+ * Where each speaker's words start and end among the careful tokens, or null when that is unsure. A boundary is
+ * sure only when the last word of one speaker and the first word of the next are matched, side by side.
+ */
+function runBounds(
+  runs: readonly number[][],
+  lines: readonly TranscriptLine[],
+  tokens: readonly CarefulToken[],
+  placedByWords: ReadonlyMap<number, number[]>,
+  from: number,
+  to: number
+): number[] | null {
+  const bounds = [from]
+  for (let r = 1; r < runs.length; r++) {
+    const before = runs[r - 1][runs[r - 1].length - 1]
+    const after = runs[r][0]
+    const end = placedByWords.get(before)?.at(-1)
+    const start = placedByWords.get(after)?.[0]
+    if (end === undefined || start !== end + 1 || start <= bounds[r - 1] || start >= to) return null
+    if (tokens[end].norm !== carefulTokens(lines[before].text).at(-1)?.norm) return null
+    if (tokens[start].norm !== carefulTokens(lines[after].text)[0]?.norm) return null
+    bounds.push(start)
+  }
+  bounds.push(to)
+  return bounds
+}
+
+export async function mergeCarefulWindows(
+  lines: readonly TranscriptLine[],
+  windows: readonly CarefulWindow[],
+  options: {
+    speaker: TranscriptLine['speaker']
+    /** The other channel's careful windows, when it was recorded too. */
+    otherWindows?: readonly CarefulWindow[]
+    pause?: () => Promise<void>
+  }
+): Promise<CarefulMerge> {
+  const { breathe, step } = createSlicer(options.pause ?? (() => new Promise<void>((done) => setTimeout(done, 0))))
+  const other = tidy(options.otherWindows ?? [])
+  const unheard = async (list: readonly CarefulWindow[]): Promise<CarefulWindow[]> => {
+    const kept: CarefulWindow[] = []
+    for (const w of list) {
+      const wait = step()
+      if (wait) await wait
+      if (!(await repeatsOtherChannel(lines, w, options.speaker, other, breathe))) kept.push(w)
+    }
+    return kept
+  }
   // Stitch after the raw check. A previous-window tail can hide an echo the raw text did not match.
-  const usable = dedupeCarefulWindowTexts(sorted).filter((w) => !repeatsOtherChannel(lines, w, options.speaker))
+  const usable = await unheard(dedupeCarefulWindowTexts(await unheard(tidy(windows))))
 
   // Every careful word in order, with each window's token range.
   const tokens: CarefulToken[] = []
@@ -90,6 +177,7 @@ export function mergeCarefulWindows(
   const lag = new Map<number, number>()
   const placedByWords = new Map<number, number[]>()
   const heard = new Set<number>()
+  const costly = new Set<number>()
   let next = 0
   let low = 0
   let high = 0
@@ -97,8 +185,11 @@ export function mergeCarefulWindows(
     const { t, text } = lines[index]
     while (high < usable.length && usable[high].startMs <= t + 1_000) high++
     while (low < usable.length && usable[low].endMs + MAX_WRITE_LAG_MS < t) low++
-    const match = findLineWords(text, tokens, { low: first[low], high: first[high], next })
-    if (!match) continue
+    const wait = step()
+    if (wait) await wait
+    const match = await findLineWords(text, tokens, { low: first[low], high: first[high], next }, breathe)
+    if (match === 'too-costly') costly.add(index)
+    if (match === null || match === 'too-costly') continue
     const votes = new Map<number, number>()
     for (const token of match.at) {
       heard.add(token)
@@ -135,16 +226,19 @@ export function mergeCarefulWindows(
     for (let token = cut[wi]; token < cut[wi + 1]; token++) if (!heard.has(token)) free++
     return free
   })
+  // The delay of the nearest earlier line the words placed, else of the nearest later one.
   const delays = channel.map((index) => lag.get(index))
-  channel.forEach((index, position) => {
+  for (let i = 1; i < delays.length; i++) delays[i] ??= delays[i - 1]
+  for (let i = delays.length - 2; i >= 0; i--) delays[i] ??= delays[i + 1]
+  const keepLive = new Set<number>()
+  // With no line of the channel matched there is no delay to go by: note what time alone moved where.
+  const onTimeAlone = new Map<number, string[]>()
+  for (const [position, index] of channel.entries()) {
     const line = lines[index]
-    if (home.has(index) || line.speech) return
-    const delay =
-      delays
-        .slice(0, position)
-        .reverse()
-        .find((d) => d !== undefined) ?? delays.slice(position).find((d) => d !== undefined)
-    const spokenBy = line.t - (delay ?? 0)
+    if (home.has(index) || line.speech) continue
+    const wait = step()
+    if (wait) await wait
+    const spokenBy = line.t - (delays[position] ?? 0)
     let best = -1
     let bestGap = Infinity
     usable.forEach((w, wi) => {
@@ -156,10 +250,20 @@ export function mergeCarefulWindows(
       }
     })
     const words = wordCount(line.text)
-    if (best < 0 || room[best] * 2 < Math.min(words, cut[best + 1] - cut[best])) return
+    if (best < 0 || room[best] * 2 < Math.min(words, cut[best + 1] - cut[best])) continue
     home.set(index, best)
+    if (delays[position] === undefined) onTimeAlone.set(best, [...(onTimeAlone.get(best) ?? []), line.text])
     room[best] = Math.max(0, room[best] - words)
-  })
+    // Its words were never searched to the end, so nothing is rewritten around it.
+    if (costly.has(index)) keepLive.add(best)
+  }
+  // Lines that share next to nothing with the window (another language, other speech) are not rewritten by it.
+  for (const [wi, texts] of onTimeAlone) {
+    // A short line shares no word with its rewrite often enough to say nothing.
+    const words = texts.map(carefulTokens).flatMap((line) => (line.length < TIMED_MIN_WORDS ? [] : line))
+    const there = new Set(tokens.slice(cut[wi], cut[wi + 1]).map((token) => token.norm))
+    if (words.filter((word) => there.has(word.norm)).length < words.length * TIMED_MIN_SHARE) keepLive.add(wi)
+  }
 
   const textOf = (wi: number, skip?: ReadonlySet<number>): string =>
     tokens
@@ -171,20 +275,56 @@ export function mergeCarefulWindows(
   const removed = new Set<number>()
   let replaced = 0
   let keptLive = 0
-  usable.forEach((_, wi) => {
-    const members = channel.filter((index) => home.get(index) === wi && !lines[index].speech)
-    if (members.length === 0) return
-    const text = textOf(wi)
-    const liveWords = members.reduce((n, index) => n + wordCount(lines[index].text), 0)
-    if (!text || (liveWords >= MIN_WORDS_TO_COMPARE && wordCount(text) < MIN_WORD_RATIO * liveWords)) {
+  const membersOf = usable.map((): number[] => [])
+  for (const index of channel) {
+    const wi = home.get(index)
+    if (wi !== undefined && !lines[index].speech) membersOf[wi].push(index)
+  }
+  for (const [wi, members] of membersOf.entries()) {
+    if (members.length === 0) continue
+    const runs = speakerRuns(lines, members)
+    const bounds =
+      runs.length === 1 ? [cut[wi], cut[wi + 1]] : runBounds(runs, lines, tokens, placedByWords, cut[wi], cut[wi + 1])
+    if (!bounds || keepLive.has(wi)) {
       keptLive += 1
-      return
+      continue
     }
-    const [head, ...rest] = members
-    rewritten.set(head, { ...lines[head], text })
-    for (const index of rest) removed.add(index)
-    replaced += members.length
-  })
+    for (const [r, run] of runs.entries()) {
+      const slice = tokens.slice(bounds[r], bounds[r + 1])
+      const text = slice.map((token) => token.raw).join(' ')
+      const liveWords = run.reduce((n, index) => n + wordCount(lines[index].text), 0)
+      if (!text || (liveWords >= MIN_WORDS_TO_COMPARE && slice.length < MIN_WORD_RATIO * liveWords)) {
+        keptLive += 1
+        continue
+      }
+      const [head, ...rest] = run
+      rewritten.set(head, { ...lines[head], text })
+      for (const index of rest) removed.add(index)
+      replaced += run.length
+    }
+  }
+
+  // A live line that was placed nowhere may hold what a window says. It can only belong to a window between those of
+  // its neighbours that the words placed, and only to one that had started when it was written.
+  const ceilings: number[] = []
+  for (let i = channel.length - 1, ceiling = Infinity; i >= 0; i--) {
+    ceilings[i] = ceiling
+    if (placedByWords.has(channel[i])) ceiling = home.get(channel[i]) as number
+  }
+  const unplaced: { from: number; to: number; t: number; words: number }[] = []
+  for (let i = 0, floor = 0; i < channel.length; i++) {
+    const index = channel[i]
+    if (placedByWords.has(index)) floor = home.get(index) as number
+    else if (!home.has(index))
+      unplaced.push({ from: floor, to: ceilings[i], t: lines[index].t, words: wordCount(lines[index].text) })
+  }
+  const alreadyThere = (wi: number, words: number): boolean => {
+    let held = 0
+    for (const line of unplaced) {
+      if (wi >= line.from && wi <= line.to && usable[wi].startMs <= line.t + 1_000) held += line.words
+    }
+    return held >= Math.max(BLOCKING_WORDS, Math.ceil(words / 2))
+  }
 
   const out: TranscriptLine[] = []
   const placed: number[] = [] // the window of each output line, -1 when it has none on this channel
@@ -196,10 +336,12 @@ export function mergeCarefulWindows(
 
   let inserted = 0
   const covered = new Set(home.values())
-  usable.forEach((w, wi) => {
-    if (covered.has(wi)) return // live lines hold it, whether or not it replaced them
+  for (const [wi, w] of usable.entries()) {
+    if (covered.has(wi)) continue // live lines hold it, whether or not it replaced them
+    const wait = step()
+    if (wait) await wait
     const text = textOf(wi, heard)
-    if (!text) return
+    if (!text || alreadyThere(wi, wordCount(text))) continue
     // After the lines of earlier windows and before those of later ones, whatever their written times say.
     const after = placed.reduce((end, p, i) => (p >= 0 && p < wi ? i + 1 : end), 0)
     const before = placed.findIndex((p) => p > wi)
@@ -211,6 +353,6 @@ export function mergeCarefulWindows(
     out.splice(at, 0, { speaker: options.speaker, text, t })
     placed.splice(at, 0, wi)
     inserted += 1
-  })
+  }
   return { lines: out, replaced, inserted, keptLive }
 }

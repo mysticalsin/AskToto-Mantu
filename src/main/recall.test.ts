@@ -730,6 +730,18 @@ describe('recall — updateMeetingRecap', () => {
     recap: '## Overview:\nInitial notes.\n\n## Action items:\n- Send deck (Bob)'
   }
 
+  it('writes a late recap with the names the transcript got since Stop', async () => {
+    const t = 1_700_000_000_000
+    const lines = [{ speaker: 'them' as const, name: 'Speaker 1', text: 'I will send the deck', t }]
+    const file = await saveMeeting(testSettings, { ...meeting, lines, recap: '' })
+    const named = lines.map((line) => ({ ...line, name: 'Ada Quill' }))
+    await expect(updateMeetingTranscript(testSettings, file, named)).resolves.toEqual({ ok: true })
+    // The recap was written from the live transcript and only now comes back.
+    await updateMeetingRecap(testSettings, file, '- Speaker 1 sends the deck.', 'complete')
+    const read = await recallRead(file)
+    expect(read.ok && read.recap).toBe('- Ada Quill sends the deck.')
+  })
+
   it('rewrites only the recap section; recallRead returns the edit and the transcript still parses', async () => {
     const file = await saveMeeting(testSettings, meeting)
     const edited = '## Overview:\nAlice (not Bob) owns the deck.\n\n## Action items:\n- Send deck (Alice)'

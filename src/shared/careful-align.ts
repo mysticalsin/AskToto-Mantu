@@ -41,24 +41,41 @@ export function carefulTokens(text: string): CarefulToken[] {
     }))
 }
 
-/** Longest common subsequence of `words` and `tokens[from, to)`, as the matched token indexes. */
-function commonWords(words: readonly string[], tokens: readonly CarefulToken[], from: number, to: number): number[] {
+/** Returns a promise when it is time to let the event loop run, else null. */
+export type Breathe = () => Promise<void> | null
+
+/** A search that needs more table cells than this is given up: the line keeps its live text. */
+const MAX_LINE_CELLS = 4_000_000
+/** Table cells between two looks at the clock. */
+const CELLS_PER_LOOK = 100_000
+
+/** One scratch table for every comparison: a fresh one per start position made long meetings churn memory. */
+let table = new Uint16Array(4096)
+
+/** Longest common subsequence of `words` and `codes[from, to)`, as the matched indexes into `codes`. */
+function commonWords(words: Int32Array, codes: Int32Array, from: number, to: number): number[] {
   const n = words.length
   const m = to - from
-  const table = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1))
+  const width = m + 1
+  if (table.length < (n + 1) * width) table = new Uint16Array(2 * (n + 1) * width)
+  table.fill(0, n * width, (n + 1) * width)
   for (let i = n - 1; i >= 0; i--) {
+    const row = i * width
+    table[row + m] = 0
     for (let j = m - 1; j >= 0; j--) {
-      table[i][j] =
-        words[i] === tokens[from + j].norm ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1])
+      table[row + j] =
+        words[i] === codes[from + j]
+          ? table[row + width + j + 1] + 1
+          : Math.max(table[row + width + j], table[row + j + 1])
     }
   }
   const at: number[] = []
   for (let i = 0, j = 0; i < n && j < m; ) {
-    if (words[i] === tokens[from + j].norm) {
+    if (words[i] === codes[from + j]) {
       at.push(from + j)
       i++
       j++
-    } else if (table[i + 1][j] >= table[i][j + 1]) i++
+    } else if (table[(i + 1) * width + j] >= table[i * width + j + 1]) i++
     else j++
   }
   return at
@@ -75,31 +92,59 @@ function accepted(words: number, at: readonly number[], next: number): boolean {
 
 /**
  * The best place for one line's words in `tokens[low, high)`, searching forward from `next` (the token after the
- * previous line's match). Null when the careful text does not hold this line.
+ * previous line's match). Null when the careful text does not hold this line, 'too-costly' when finding out would
+ * take too long. `anywhere` asks only whether the words are there, with no doubt about a jump ahead.
  */
-export function findLineWords(
+export async function findLineWords(
   text: string,
   tokens: readonly CarefulToken[],
-  range: { low: number; high: number; next: number }
-): WordMatch | null {
-  const words = carefulTokens(text)
-    .map((token) => token.norm)
-    .filter(Boolean)
+  range: { low: number; high: number; next: number; anywhere?: boolean },
+  breathe: Breathe
+): Promise<WordMatch | 'too-costly' | null> {
+  const ids = new Map<string, number>()
+  const words = Int32Array.from(
+    carefulTokens(text).flatMap(({ norm }) => {
+      if (!norm) return []
+      if (!ids.has(norm)) ids.set(norm, ids.size)
+      return [ids.get(norm) as number]
+    })
+  )
   if (words.length === 0) return null
-  const wanted = new Set(words)
   const length = words.length + Math.ceil(words.length / 2) + 1
+  const needed = words.length >= 4 ? Math.ceil(words.length * MIN_SHARE) : words.length
   let start = Math.max(range.low, range.next - LOOKBACK_TOKENS)
+  let cells = 0
+  let looked = 0
   for (const reach of [NEAR_TOKENS, FAR_TOKENS]) {
     const stop = Math.min(range.high, Math.max(range.next, range.low) + reach)
+    if (stop <= start) continue
+    const codes = new Int32Array(Math.min(range.high, stop + length) - start)
+    // Running count of the line's words, so a place that cannot hold enough of them is never compared.
+    const seen = new Int32Array(codes.length + 1)
+    for (let i = 0; i < codes.length; i++) {
+      codes[i] = ids.get(tokens[start + i].norm) ?? -1
+      seen[i + 1] = seen[i] + (codes[i] < 0 ? 0 : 1)
+    }
     let best: number[] = []
     // Most words wins, then the tightest place: a stray common word earlier on must not stretch a match back.
     const tighter = (at: number[]): boolean =>
       at.length === best.length && at[at.length - 1] - at[0] < best[best.length - 1] - best[0]
-    for (let s = start; s < stop; s++) {
-      if (best.length === words.length && s >= best[0] + length) break
-      if (!wanted.has(tokens[s].norm)) continue
-      const at = commonWords(words, tokens, s, Math.min(range.high, s + length))
-      if ((at.length > best.length || tighter(at)) && accepted(words.length, at, range.next)) best = at
+    for (let s = 0; s < stop - start; s++) {
+      if (best.length === words.length && s + start >= best[0] + length) break
+      const to = Math.min(codes.length, s + length)
+      if (codes[s] < 0 || seen[to] - seen[s] < Math.max(needed, best.length)) continue
+      const size = (words.length + 1) * (to - s + 1)
+      cells += size
+      looked += size
+      if (cells > MAX_LINE_CELLS) return best.length > 0 ? { at: best } : 'too-costly'
+      if (looked >= CELLS_PER_LOOK) {
+        looked = 0
+        const wait = breathe()
+        if (wait) await wait
+      }
+      const at = commonWords(words, codes, s, to).map((i) => i + start)
+      if ((at.length > best.length || tighter(at)) && accepted(words.length, at, range.anywhere ? at[0] : range.next))
+        best = at
     }
     if (best.length > 0) return { at: best }
     start = Math.max(start, stop)

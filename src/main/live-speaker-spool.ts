@@ -19,7 +19,6 @@ import { computeLowResourceProfile, marketedRamGB } from '@shared/device-budget'
 const MIN_REDIARIZE_SAMPLES = SPEAKER_SAMPLE_RATE * 4 // Need >= 4s of remote speech to benefit
 const CHUNK_GAP_SEC = 0.25 // Short silence separator inserted between distinct captured remote chunks
 const CHUNK_GAP_SAMPLES = Math.floor(CHUNK_GAP_SEC * SPEAKER_SAMPLE_RATE)
-const UNCOVERED_CLUSTER_BASE = 100
 
 export interface LiveSpeakerSpoolOptions {
   /** Override max spooled remote audio minutes per session (defaults from hardware tier: 8m on <=4GB, 15m on 8GB, 30m on >8GB). */
@@ -149,19 +148,68 @@ export interface RealignableLine {
 }
 
 /**
+ * The diarizer numbers its voices afresh. Give each one the live number most of its lines carried (one number per
+ * voice); a voice with no live number gets one that nothing else uses.
+ */
+function keepLiveNumbers(
+  lines: readonly RealignableLine[],
+  clusters: readonly (string | null)[],
+  retiredLabels: Iterable<string>
+): Map<string, string> {
+  const liveNumber = (line: RealignableLine): string | null => {
+    const name = line.name?.trim() ?? ''
+    return /^Speaker \d+$/.test(name) ? name : null
+  }
+  const votes = new Map<string, { cluster: string; live: string; count: number }>()
+  const taken = new Set<string>(retiredLabels)
+  lines.forEach((line, index) => {
+    const live = liveNumber(line)
+    if (live) taken.add(live)
+    const cluster = clusters[index]
+    if (!live || !cluster) return
+    const key = `${cluster}|${live}`
+    const vote = votes.get(key) ?? { cluster, live, count: 0 }
+    vote.count++
+    votes.set(key, vote)
+  })
+  const byNumber = (a: string, b: string): number => a.localeCompare(b, 'en', { numeric: true })
+  const labels = new Map<string, string>()
+  const given = new Set<string>()
+  const ordered = [...votes.values()].sort(
+    (a, b) => b.count - a.count || byNumber(a.cluster, b.cluster) || byNumber(a.live, b.live)
+  )
+  for (const { cluster, live } of ordered) {
+    if (labels.has(cluster) || given.has(live)) continue
+    labels.set(cluster, live)
+    given.add(live)
+  }
+  for (const cluster of [...new Set(clusters)].filter((c): c is string => Boolean(c)).sort(byNumber)) {
+    if (labels.has(cluster)) continue
+    let label = cluster
+    for (let n = 1; taken.has(label) || given.has(label); n++) label = `Speaker ${n}`
+    labels.set(cluster, label)
+    given.add(label)
+  }
+  return labels
+}
+
+/**
  * Re-attribute saved live 'them' transcript lines against clean post-stop neural diarization segments
  * by matching each line's wall-clock timestamp `t` to its corresponding spooled remote chunk.
  * - Preserves user-corrected lines (`nameState === 'corrected-by-user'`).
  * - Preserves 'you' lines untouched.
  * - Never overwrites a real name (screen, roster or person); it only links that name to the neural cluster.
- * - A line the recording does not cover keeps its own live cluster in a separate number range.
+ * - A voice keeps the number most of its lines had live, so a summary written at Stop still points at the same
+ *   person. A line the recording does not cover keeps its live number, which no other voice is given.
  * - Carries forward any already-resolved real display name (e.g. from live screen OCR / Teams roster)
  *   as a cluster binding candidate for downstream `resolveClusterDisplayNames`.
  */
 export function realignSavedLinesWithDiarization<T extends RealignableLine>(
   lines: readonly T[],
   timeline: readonly SpooledChunkMeta[],
-  segments: readonly DiarizationSegment[]
+  segments: readonly DiarizationSegment[],
+  /** Numbers that meant someone earlier and are no longer on any line (renamed since Stop). */
+  retiredLabels: Iterable<string> = []
 ): { lines: T[]; updatedCount: number; preservedBindings: Map<string, string> } {
   if (lines.length === 0 || timeline.length === 0 || segments.length === 0) {
     return { lines: lines as T[], updatedCount: 0, preservedBindings: new Map() }
@@ -190,7 +238,6 @@ export function realignSavedLinesWithDiarization<T extends RealignableLine>(
   // observed live via screen OCR or Teams roster on those exact timestamps.
   const bindingVotes = new Map<string, Map<string, number>>()
   let updatedCount = 0
-  const covered = new Set<T>()
   const last = timeline[timeline.length - 1]
   const cutAtMs = last.cut ? last.capturedAtMs + 3_000 : Infinity
 
@@ -212,8 +259,8 @@ export function realignSavedLinesWithDiarization<T extends RealignableLine>(
     return lo
   }
 
-  const nextLines = lines.map((line) => {
-    if (line.speaker !== 'them' || line.nameState === 'corrected-by-user' || line.t > cutAtMs) return line
+  const clusterOf = (line: T): string | null => {
+    if (line.speaker !== 'them' || line.nameState === 'corrected-by-user' || line.t > cutAtMs) return null
     // Prefer chunks whose capture window [capturedAtMs - durationMs - 500, capturedAtMs + 3000]
     // encloses line.t; fall back to closest capturedAtMs within 12s.
     let bestChunkIdx = -1
@@ -237,8 +284,14 @@ export function realignSavedLinesWithDiarization<T extends RealignableLine>(
         bestChunkIdx = i
       }
     }
-    if (bestChunkIdx < 0 || bestDist > 12_000) return line
-    const neuralSpeaker = chunkSpeakers[bestChunkIdx]
+    return bestChunkIdx < 0 || bestDist > 12_000 ? null : chunkSpeakers[bestChunkIdx]
+  }
+
+  const clusters = lines.map(clusterOf)
+  const labels = keepLiveNumbers(lines, clusters, retiredLabels)
+  const nextLines = lines.map((line, index) => {
+    const cluster = clusters[index]
+    const neuralSpeaker = cluster ? labels.get(cluster) : undefined
     if (!neuralSpeaker) return line
 
     // Remember if live screen OCR / roster already resolved a real human name on this line
@@ -251,27 +304,12 @@ export function realignSavedLinesWithDiarization<T extends RealignableLine>(
         bindingVotes.set(neuralSpeaker, byName)
       }
       byName.set(existingName, (byName.get(existingName) ?? 0) + 1)
-      covered.add(line)
       return line
     }
 
     if (line.name !== neuralSpeaker) updatedCount++
-    const renamed = { ...line, name: neuralSpeaker }
-    covered.add(renamed)
-    return renamed
+    return { ...line, name: neuralSpeaker }
   })
-
-  // Live and offline clusters are numbered independently: "Speaker 1" left on an uncovered line is not the
-  // "Speaker 1" of the recording, and must never pick up that person's name.
-  if (covered.size > 0) {
-    nextLines.forEach((line, index) => {
-      const live =
-        line.speaker === 'them' && !covered.has(line) ? /^Speaker (\d+)$/.exec(line.name?.trim() ?? '') : null
-      if (!live || line.nameState === 'corrected-by-user') return
-      nextLines[index] = { ...line, name: `Speaker ${UNCOVERED_CLUSTER_BASE + Number(live[1])}` }
-      updatedCount++
-    })
-  }
 
   const preservedBindings = new Map<string, string>()
   for (const [cluster, counts] of bindingVotes) {

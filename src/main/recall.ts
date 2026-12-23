@@ -14,7 +14,9 @@ import {
   resolveMeetingsFolder,
   decodeSavedMeetingAsync,
   isEncryptedBytes,
-  writeSaved, DEBRIEF_HEADING, frontmatterTopicsFromRecap
+  writeSaved,
+  DEBRIEF_HEADING,
+  frontmatterTopicsFromRecap
 } from './transcripts'
 import {
   decodeStoredMeetingSpeechAsync,
@@ -54,15 +56,20 @@ import {
   extractSavedTranscriptClocks,
   formatTranscriptWithClocks,
   participantsFromLines,
-  syncRenamedClustersInRecap,
   transcriptClock
 } from './features/meetings/transcript-format'
+import { recapWithCurrentSpeakers, syncRecapAfterRename } from './features/meetings/recap-speaker-renames'
 import { removeMeetingRecordEdits } from './features/meeting-record'
 import { defaultRecordEditsDeps } from './features/meeting-record/default-deps'
 import { measuredDurationMs } from '@shared/meeting-duration'
 import { classifyMeetingMode } from '@shared/meeting-mode'
 import { speechRouteField } from '@shared/speech-route'
-import { readRecapStatus, RECAP_MAX_CHARS as RECAP_MAX, recapStatusValidationError, type RecapStatus } from '@shared/recap-status'
+import {
+  readRecapStatus,
+  RECAP_MAX_CHARS as RECAP_MAX,
+  recapStatusValidationError,
+  type RecapStatus
+} from '@shared/recap-status'
 import {
   PUSH_MARKER_FIELDS,
   type PushMarkerField,
@@ -532,7 +539,7 @@ async function updateMeetingRecapUnlocked(
   }
 
   const recap = sanitizeRecap(newRecap)
-  const body = recap.trim()
+  const body = recapWithCurrentSpeakers(safeName, recap).trim()
   const fullPath = join(folder, safeName)
   const read = await readMeetingText(folder, safeName)
   if (!read.ok) return read
@@ -626,11 +633,14 @@ async function updateMeetingTranscriptUnlocked(
   const { text, encrypted: wasEncrypted } = read
 
   const syncParticipantsAndRecap = (docText: string, renames: ReadonlyMap<string, string>): string => {
-    let next = syncRenamedClustersInRecap(docText, renames)
+    let next = syncRecapAfterRename(safeName, docText, renames, lines)
     const parsed = parse(next)
     if (parsed) {
       const safeParticipants = participantsFromLines(lines).map((p) =>
-        p.replace(/\r\n|[\n\r\u0085\u2028\u2029]/g, ' ').replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+        p
+          .replace(/\r\n|[\n\r\u0085\u2028\u2029]/g, ' ')
+          .replace(/\\/g, '\\\\')
+          .replace(/"/g, '\\"')
       )
       next = serialize(setMeetingField(parsed, 'participants', `[${safeParticipants.join(', ')}]`))
     }
@@ -643,10 +653,7 @@ async function updateMeetingTranscriptUnlocked(
   try {
     const priorSpeech = await decodeStoredMeetingSpeechAsync(text)
     if (priorSpeech.ok) {
-      priorLines =
-        priorSpeech.status === 'valid'
-          ? priorSpeech.lines
-          : readLegacyTranscript(priorSpeech.publicMarkdown)
+      priorLines = priorSpeech.status === 'valid' ? priorSpeech.lines : readLegacyTranscript(priorSpeech.publicMarkdown)
     }
   } catch {
     priorLines = []
@@ -684,8 +691,9 @@ async function updateMeetingTranscriptUnlocked(
       ? lines.map((line, i) => (priorLines[i]?.t === line.t ? savedClocks[i] : transcriptClock(line.t)))
       : undefined
   const rendered =
-    (preservedClocks ? formatTranscriptWithClocks(lines, preservedClocks) : await renderMeetingTranscriptAsync(lines)) ||
-    '_No speech captured._'
+    (preservedClocks
+      ? formatTranscriptWithClocks(lines, preservedClocks)
+      : await renderMeetingTranscriptAsync(lines)) || '_No speech captured._'
   const merged = tail ? `${head}${rendered}\n\n${tail}` : `${head}${rendered}\n`
   const updated = syncParticipantsAndRecap(merged, clusterRenames)
 
