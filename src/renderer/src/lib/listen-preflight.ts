@@ -107,6 +107,18 @@ export function createMicOnlyOnce(now: () => number = Date.now) {
   }
 }
 
+/**
+ * "Them only" with cloud speech has no microphone-only start: main admits only the saved choice's track, so the
+ * consent question would be about the other side while the microphone opened. Say what to change, ask nothing.
+ */
+export function micOnlyRefusal(
+  settings: { audioSource?: string; brokerSpeech?: { transport?: string } } | null | undefined
+): string | null {
+  return settings?.audioSource === 'system' && settings.brokerSpeech?.transport === 'broker-v1'
+    ? 'Cloud speech is set to the other side only. Change "Listen to" in Settings.'
+    : null
+}
+
 /** True for the Listen notes that mean meeting audio is the problem (not the microphone). */
 export function isMeetingAudioNote(message: string): boolean {
   // The mic-missing line names "system audio", but the problem is the microphone.

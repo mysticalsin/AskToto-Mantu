@@ -339,7 +339,7 @@ export function App(): JSX.Element {
   // include Listen (or Operator hasn't confirmed the seat yet, or the grace window lapsed).
   const [operatorGateNotice, setOperatorGateNotice] = useState<string | null>(null)
   const cloudConsentFlow = useCloudSpeechConsent(latestSettingsRef, setOperatorGateNotice)
-  const rightsStart = useRightsStart(operatorGateNotice, setOperatorGateNotice)
+  const rightsStart = useRightsStart(operatorGateNotice, setOperatorGateNotice, settings)
   // The saved-meeting file an in-flight recapGen run will persist its result to — set by
   // generateSavedRecap, cleared once the persist-on-settle effect below has written (or given up on) it.
   const [recapGenTarget, setRecapGenTarget] = useState<RecapPersistTarget | null>(null)
