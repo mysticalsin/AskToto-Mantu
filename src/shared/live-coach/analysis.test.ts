@@ -277,3 +277,18 @@ describe('schemas', () => {
     ).toBe(false)
   })
 })
+
+describe('CoachAnalyzeRequestSchema carries what the model needs to be on point', () => {
+  it('accepts the meeting type, the goal, what was already shown and speaker names', () => {
+    const request = {
+      meetingStartedAt: T0,
+      lines: [{ speaker: 'them', name: 'Dana', text: 'hello there', t: T0 }],
+      open: [],
+      mode: 'meeting',
+      goal: 'agree a start date',
+      shown: ['What would make this workable?']
+    }
+    expect(CoachAnalyzeRequestSchema.safeParse(request).success).toBe(true)
+    expect(CoachAnalyzeRequestSchema.safeParse({ ...request, goal: 'x'.repeat(161) }).success).toBe(false)
+  })
+})

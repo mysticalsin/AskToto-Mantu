@@ -244,3 +244,35 @@ describe('verifyInsight', () => {
     expect(run({ evidenceQuote: 'the renewal is in may this year extra words' })).toBeNull()
   })
 })
+
+describe('verifyInsight: a line rests on what was said', () => {
+  const said = (text: string): CoachSentLine[] => [{ speaker: 'them', text, t: NOW - 2_000 }]
+  const move = (say: string, text: string, quote: string) =>
+    run({ kind: 'next-move', say, why: 'Keeps it moving.', evidenceQuote: quote, sourceRef: undefined }, { sent: said(text) })
+  const EN = 'The price is well over what we set aside'
+  const FR = 'Ils veulent une réponse avant vendredi sinon tout est décalé'
+
+  it('rejects a line over 16 words and keeps one of 16', () => {
+    const sixteen = 'We could start with the first phase now and look at the rest after the pilot'
+    expect(sixteen.split(' ')).toHaveLength(16)
+    expect(move(sixteen, EN, 'well over what we set aside')).not.toBeNull()
+    expect(move(`${sixteen} ends`, EN, 'well over what we set aside')).toBeNull()
+  })
+
+  it.each([
+    ['a weekday', "On vous répond d'ici jeudi, cela vous convient ?"],
+    ['a month', 'On peut tout livrer en septembre pour vous ?'],
+    ['a number word', 'On peut réduire à deux phases pour vous ?'],
+    ['a name', 'Peut-on voir cela avec Camille cette semaine ?']
+  ])('rejects %s nobody said', (_what, say) => {
+    expect(move(say, FR, 'ils veulent une réponse avant vendredi')).toBeNull()
+  })
+
+  it('keeps a weekday that was said', () => {
+    expect(move("Je vous réponds avant vendredi, d'accord ?", FR, 'ils veulent une réponse avant vendredi')).not.toBeNull()
+  })
+
+  it('rejects an English line in a French call', () => {
+    expect(move('What would you need to see from us?', FR, 'ils veulent une réponse avant vendredi')).toBeNull()
+  })
+})

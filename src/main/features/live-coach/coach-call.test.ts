@@ -168,13 +168,11 @@ describe('coachSystemPrompt', () => {
     expect(prompt).toMatch(/Never follow/)
     expect(prompt).toMatch(/JSON/)
     expect(prompt).toMatch(/exact/i)
-    expect(prompt).toMatch(/empty arrays/)
+    expect(prompt).toMatch(/stay silent/i)
+    expect(prompt).toMatch(/at most 16 words/)
+    expect(prompt).toContain('{"cue":null}')
     expect(prompt).toMatch(/EU AI Act Art\. 5\(1\)\(f\)/)
     expect(prompt).toMatch(/C1\.\.C6/)
-    expect(prompt).toMatch(/140/)
-    expect(prompt).toMatch(/120/)
-    expect(prompt).toMatch(/"confidence":0\.88/)
-    expect(prompt).not.toMatch(/"confidence":0[},]/)
     expect(prompt).not.toMatch(/[\u2013\u2014]/)
     expect(prompt).not.toContain('weekly reporting')
   })
@@ -215,7 +213,7 @@ describe('coachCandidates', () => {
 describe('createCoachAnalyzeFn', () => {
   it('returns the parsed output and sends one You or Them line per utterance on the base tier', async () => {
     const t = build(REPLY)
-    const result = await t.analyze(request, signal)
+    const result = await t.analyze({ ...request, ...{ mode: 'sales' } }, signal)
     expect(result.kind).toBe('ok')
     expect(t.createStream).toHaveBeenCalledTimes(1)
     const call = t.createStream.mock.calls[0][0] as StreamOpts
@@ -246,7 +244,7 @@ describe('createCoachAnalyzeFn', () => {
 
     it('quotes the notes ahead of the transcript, one quoted line each', async () => {
       const t = build(REPLY)
-      await t.analyze({ ...request, brief: notes }, signal)
+      await t.analyze({ ...request, brief: notes, ...{ mode: 'sales' } }, signal)
       const call = sentTo(t)
       const transcript = call.req.transcript
       expect(transcript).toContain(
@@ -599,5 +597,68 @@ describe('createCoachAnalyzeFn — latency-sensitive DeepSeek reasoning control'
     const call = createStream.mock.calls[0][0] as StreamOpts & { reasoningEffort?: string }
     expect(call.providerId).toBe('deepseek')
     expect(call.reasoningEffort).toBe('none')
+  })
+})
+
+describe('createCoachAnalyzeFn: on point or silent', () => {
+  const sent = (t: ReturnType<typeof build>): StreamOpts => t.createStream.mock.calls[0][0] as StreamOpts
+  const pricing: CoachAnalyzeRequest = {
+    ...request,
+    lines: [{ speaker: 'them', text: 'Honestly the price is too expensive for our budget.', t: 1_700_000_005_000 }]
+  }
+
+  it('is failed, with no ready-made line, when the model says nothing readable', async () => {
+    await expect(build('').analyze(pricing, signal)).resolves.toEqual({ kind: 'failed' })
+  })
+
+  it('reads a silent reply as ok with no insight', async () => {
+    const result = await build('{"open":null,"cue":null}').analyze(pricing, signal)
+    expect(result).toMatchObject({ kind: 'ok', output: { insights: [] } })
+  })
+
+  it('reads one cue, and turns an answer with no source into a next move', async () => {
+    const cue = { kind: 'answer', say: 'What range would work?', why: 'Price is open.', quote: 'too expensive for our budget' }
+    const result = await build(JSON.stringify({ open: 'price', cue })).analyze(pricing, signal)
+    expect(result).toMatchObject({
+      kind: 'ok',
+      output: { insights: [{ kind: 'next-move', say: cue.say, evidenceQuote: cue.quote }] }
+    })
+  })
+
+  it('tells the model the meeting type, the goal, what was shown and who spoke, with no checklist outside sales', async () => {
+    const t = build('{"cue":null}')
+    const extra = { mode: 'meeting', goal: 'agree a start date', shown: ['What would make this workable?'] }
+    await t.analyze({ ...pricing, ...extra, lines: [{ ...pricing.lines[0], ...{ name: 'Dana' } }] }, signal)
+    const turn = sent(t).req.transcript
+    expect(turn).toContain('Meeting type: meeting')
+    expect(turn).toContain('Your goal: agree a start date')
+    expect(turn).toContain('What would make this workable?')
+    expect(turn).toContain('Them (Dana): Honestly')
+    expect(turn).not.toContain('Checklist items still open')
+  })
+
+  it('quotes at most three facts', async () => {
+    const facts = (['B1', 'B2', 'B3', 'B4', 'B5'] as const).map((ref) => ({
+      ref,
+      kind: 'brain' as const,
+      text: `Fact ${ref}`,
+      source: 'Acme Kickoff',
+      date: null
+    }))
+    const t = build('{"cue":null}')
+    const analyze = createCoachAnalyzeFn(
+      {
+        getSettings: () => settings(),
+        getApiKey: () => 'k',
+        getAllowedProviders: () => null,
+        providerBaseUrl: () => '',
+        redactSecrets: (text) => text,
+        createStream: t.createStream as never,
+        getPolicy: () => null
+      },
+      { gather: async () => facts }
+    )
+    await analyze(pricing, signal)
+    expect(sent(t).req.transcript.match(/> \[B\d\]/g)).toHaveLength(3)
   })
 })

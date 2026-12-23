@@ -27,6 +27,8 @@ const input = (over: Partial<CoachInput> = {}): CoachInput => ({
   userPaused: false,
   health: 'ok',
   farSideHeard: true,
+  // Ready-made checklist questions belong to sales and cold calls only.
+  ...{ mode: 'sales' },
   ...over
 })
 const monologue = [line('you', T0), line('you', T0 + 30_000), line('you', T0 + 60_000), line('you', T0 + 95_000)]
@@ -165,45 +167,43 @@ describe('coachStep', () => {
     expect(later.arbiter.visible?.why).toBe('No number yet.')
   })
 
-  it('never cues an item the coach cannot detect, and gentle shows the next line, not discovery', () => {
+  it('never cues an item the coach cannot detect, and gentle shows nothing, not discovery', () => {
     const lines = [line('them', T0 + 1_000, 'it takes 6 hours a week by Friday')]
     const s = coachStep(initialCoachState(), input({ lines, nowMs: T0 + 20 * MIN }))
     expect(s.arbiter.visible?.key).toBe('discovery:nextStep')
     const calm = coachStep(initialCoachState(), input({ lines, nowMs: T0 + 20 * MIN, intensity: 'calm' }))
-    expect(calm.arbiter.visible?.type).toBe('next')
+    expect(calm.arbiter.visible).toBeNull()
   })
 
-  describe('slowest silence', () => {
+  it.each(['calm', 'standard', 'hard'] as const)('%s never fills silence with a ready-made line', (intensity) => {
     const hello = [line('them', T0 + 500, 'hello there')]
-    it.each([
-      ['calm', 60_000],
-      ['standard', 30_000],
-      ['hard', 10_000]
-    ] as const)('%s offers a next-line tip once %i ms pass with no tip', (intensity, slowest) => {
-      const before = coachStep(initialCoachState(), input({ lines: hello, nowMs: T0 + slowest - 1, intensity }))
-      expect(before.arbiter.visible).toBeNull()
-      const at = coachStep(initialCoachState(), input({ lines: hello, nowMs: T0 + slowest, intensity }))
-      expect(at.arbiter.visible?.type).toBe('next')
-      expect(at.arbiter.visible?.say).not.toBe('')
-      expect(at.arbiter.visible?.why).not.toBe('')
-    })
+    const s = coachStep(initialCoachState(), input({ lines: hello, nowMs: T0 + 5 * MIN, intensity }))
+    expect(s.arbiter.visible).toBeNull()
+  })
 
-    it('counts the silence from the last tip and waits while a tip is on screen', () => {
-      const first = coachStep(initialCoachState(), input({ lines: hello, nowMs: T0 + 30_000 }))
-      const used = coachFeedback(first, 'done', T0 + 31_000, 'standard')
-      const early = coachStep(used, input({ lines: hello, nowMs: T0 + 59_999 }))
-      expect(early.arbiter.visible).toBeNull()
-      const due = coachStep(used, input({ lines: hello, nowMs: T0 + 60_000 }))
-      expect(due.arbiter.visible).not.toBeNull()
-      expect(due.arbiter.visible?.key).not.toBe(first.arbiter.visible?.key)
-      const shown = coachStep(first, input({ lines: hello, nowMs: T0 + 45_000 }))
-      expect(shown.arbiter.visible?.key).toBe(first.arbiter.visible?.key)
-    })
+  it('offers no checklist question outside sales and cold calls', () => {
+    const hello = [line('them', T0 + 500, 'hello there')]
+    const meeting = { ...input({ lines: hello, nowMs: T0 + 20 * MIN }), ...{ mode: 'meeting' } }
+    expect(coachStep(initialCoachState(), meeting).arbiter.visible).toBeNull()
+  })
 
-    it('stays silent while paused', () => {
-      const s = coachStep(initialCoachState(), input({ lines: hello, nowMs: T0 + 90_000, quiet: true }))
-      expect(s.arbiter.visible).toBeNull()
-    })
+  it.each([
+    "I'll send the kickoff invite this afternoon",
+    "I'll send the figures tomorrow morning",
+    "I'll send the deck on Friday",
+    'Je vous envoie le compte rendu demain'
+  ])('asks for no date when one was said: %s', (text) => {
+    const s = coachStep(initialCoachState(), input({ lines: [line('you', T0 + 1_000, text)], nowMs: T0 + 2_000 }))
+    expect(s.arbiter.visible?.type).not.toBe('commitment')
+    expect(s.arbiter.queue.some((c) => c.type === 'commitment')).toBe(false)
+  })
+
+  it('writes its own cues in French on a French call', () => {
+    const texts = ["Alors voici la première partie de notre projet", 'et ensuite la deuxième partie pour vous',
+      'puis la troisième partie avec les équipes', 'et enfin la quatrième partie dans le détail']
+    const lines = [0, 30_000, 60_000, 95_000].map((at, i) => line('you', T0 + at, texts[i]))
+    const s = coachStep(initialCoachState(), input({ lines, nowMs: T0 + 100_000 }))
+    expect(s.arbiter.visible?.say).toMatch(/vous|votre/i)
   })
 
   it('(g) cues the close with the timed copy five minutes before the planned end, unless a next step exists', () => {

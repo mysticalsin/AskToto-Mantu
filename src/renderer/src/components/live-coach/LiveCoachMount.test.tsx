@@ -78,6 +78,14 @@ describe('LiveCoachMount consent gate', () => {
     expect(accept.props.className).not.toMatch(/primary|accent/)
   })
 
+  it('has one labelled goal field, empty and optional, that never takes focus', () => {
+    const out = renderToStaticMarkup(createElement(LiveCoachMount, gate()))
+    expect(out).toContain('Your goal for this call (optional)')
+    expect(count(out, '<input')).toBe(1)
+    expect(out).toContain('maxLength="160"')
+    expect(out).not.toContain('autofocus')
+  })
+
   it('accepting and refusing answer the coach', () => {
     const props = gate()
     const shown = LiveCoachMount(props) as unknown as El
