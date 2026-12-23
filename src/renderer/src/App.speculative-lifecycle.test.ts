@@ -7,6 +7,7 @@ import { retiringMeeting } from './lib/retiring-meeting'
 import * as meetingSession from './lib/meeting-session'
 import { InterventionGate } from './lib/intervention-gate'
 import { startShadowPregeneration, type ShadowPregenerationArgs } from './lib/use-intervention-wiring'
+import { createMicOnlyOnce } from './lib/listen-preflight'
 import { readModuleSource } from '../../test-helpers/module-source'
 
 const appText = [
@@ -334,6 +335,7 @@ function makeHarness() {
     captureError: null,
     transcriptShown: false,
     pastMeeting: null,
+    rightsStart: createMicOnlyOnce(),
     cloudConsentFlow: {
       authorizeSettingsStart: vi.fn(() => true)
     },

@@ -35,13 +35,30 @@ function weakPc(): boolean {
 
 export const warmCli = new WarmCli({ gate: realWarmGate, weakPc: weakPc() })
 
+/**
+ * The speech lease is also retired when it merely ages out (60 s) or an unrelated setting changes, so only a real
+ * sign-out or account change stops the asks. Auth notifies before it swaps the session: look once it has.
+ */
+function stopIfOwnerChanged(): void {
+  const before = realWarmGate.generation()
+  queueMicrotask(() => {
+    let same = false
+    try {
+      same = realWarmGate.generation() === before && requireAuth()
+    } catch {
+      /* unreadable: stop, as for a sign-out */
+    }
+    if (!same) warmCli.stop('you signed out or switched accounts')
+  })
+}
+
 let watching = false
 /** Sign-out, an owner change and quit end the child at once (the gate also re-checks them on every ask). */
 function watchOwnership(): void {
   if (watching) return
   watching = true
   try {
-    subscribeSpeechAuthLeaseInvalidation(() => warmCli.stop('you signed out or switched accounts'))
+    subscribeSpeechAuthLeaseInvalidation(stopIfOwnerChanged)
     onMemoryPartitionChange(() => warmCli.stop('the signed-in memory changed'))
     app?.once?.('will-quit', () => warmCli.stop('Métis is quitting'))
   } catch {

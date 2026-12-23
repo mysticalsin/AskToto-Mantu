@@ -47,13 +47,14 @@ afterEach(() => {
   for (const c of rigs.splice(0)) c.stop()
 })
 
-function rig(weakPc = false) {
+function rig(weakPc = false, timer?: (run: () => void, ms: number) => () => void) {
   const gate = { eligible: true, generation: 'g1' }
   const killed: number[] = []
   const launches: string[] = []
   const cold: Array<{ opts: RunCliStreamOpts; aborted: boolean }> = []
   const cli = new WarmCli({
     weakPc,
+    timer,
     gate: { eligible: () => gate.eligible, generation: () => gate.generation },
     oneShot: (opts) => {
       const spawned = { opts, aborted: false }
@@ -83,13 +84,14 @@ async function warmed(r: ReturnType<typeof rig>): Promise<void> {
   await ready(r.cli)
 }
 
-function ask(cli: WarmCli, prompt: string, model = 'haiku') {
+function ask(cli: WarmCli, prompt: string, model = 'haiku', background = false) {
   const out = { done: 0, errors: [] as string[] }
   const handle = cli.tryAsk({
     providerId: 'claude-cli',
     model,
     system: '',
     prompt,
+    ...{ background },
     handlers: { onDelta: () => {}, onDone: () => out.done++, onError: (m) => out.errors.push(m) }
   })
   return { out, handle }
@@ -200,5 +202,49 @@ describe('weak PC: at most two CLI children', () => {
     for (const a of [first, second, third]) expect(a.out.errors).toHaveLength(1)
     expect(r.cold.map((c) => c.aborted)).toEqual([true])
     expect(r.killed).toHaveLength(1)
+  })
+})
+
+describe('weak PC: a person is served before background asks', () => {
+  it("a person's ask passes the queued background ones", async () => {
+    const r = rig(true)
+    await warmed(r)
+    await running(r)
+    ask(r.cli, 'cold', 'sonnet', true)
+    ask(r.cli, 'recap', 'sonnet', true)
+    ask(r.cli, 'question', 'sonnet')
+    r.cold[0]?.opts.handlers.onDone({ cacheStatus: 'n/a' })
+    expect(r.cold.map((c) => c.opts.prompt)).toEqual(['cold', 'question'])
+  })
+
+  it('a question that steps up keeps the place its cheap leg held', async () => {
+    const r = rig(true)
+    await warmed(r)
+    await running(r)
+    const cheap = ask(r.cli, 'cheap', 'sonnet')
+    ask(r.cli, 'recap', 'sonnet', true)
+    cheap.handle?.abort()
+    ask(r.cli, 'step-up', 'sonnet')
+    await Promise.resolve()
+    expect(r.cold.map((c) => c.opts.prompt)).toEqual(['cheap', 'step-up'])
+  })
+
+  it("a person's queued ask settles with a reason instead of waiting; a background one keeps waiting", async () => {
+    const waits: Array<() => void> = []
+    const r = rig(true, (run, ms) => {
+      if (ms === 20_000) waits.push(run)
+      return () => undefined
+    })
+    await warmed(r)
+    await running(r)
+    ask(r.cli, 'cold', 'sonnet')
+    const background = ask(r.cli, 'recap', 'sonnet', true)
+    const person = ask(r.cli, 'question', 'sonnet')
+    expect(waits).toHaveLength(1)
+    waits[0]?.()
+    expect(person.out.errors).toEqual(['Claude Code: busy with other answers on this computer. Ask again in a moment.'])
+    expect(background.out.errors).toEqual([])
+    r.cold[0]?.opts.handlers.onDone({ cacheStatus: 'n/a' })
+    expect(r.cold.map((c) => c.opts.prompt)).toEqual(['cold', 'recap'])
   })
 })

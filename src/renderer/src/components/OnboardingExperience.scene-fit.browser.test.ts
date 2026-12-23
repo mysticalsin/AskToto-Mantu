@@ -19,6 +19,8 @@ describe('onboarding scene fit at 1280x720', () => {
     server = await createServer({
       root: rendererRoot,
       configFile: false,
+      // Test files run in parallel; a shared dependency cache lets one server delete another's chunks.
+      cacheDir: '../../node_modules/.vite-tests/scene-fit',
       logLevel: 'silent',
       server: { host: '127.0.0.1', port: 0 },
       plugins: [
@@ -28,8 +30,7 @@ describe('onboarding scene fit at 1280x720', () => {
             vite.middlewares.use(async (req, res, next) => {
               const path = req.url?.split('?')[0]
               if (path !== '/__scene_fit' && path !== '/__ready_explain') return next()
-              const html =
-                path === '/__ready_explain' ? readyPage() : scenePage()
+              const html = path === '/__ready_explain' ? readyPage() : scenePage()
               res.setHeader('content-type', 'text/html; charset=utf-8')
               res.end(await vite.transformIndexHtml(path, html))
             })
@@ -108,11 +109,9 @@ async function openScene(browser: Browser, target: string): Promise<Page> {
     if (msg.type() === 'error') errors.push(msg.text())
   })
   await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 60_000 })
-  await page.waitForFunction(
-    () => document.body.dataset.sceneReady === '1' || document.body.dataset.sceneError,
-    null,
-    { timeout: 90_000 }
-  )
+  await page.waitForFunction(() => document.body.dataset.sceneReady === '1' || document.body.dataset.sceneError, null, {
+    timeout: 90_000
+  })
   const sceneError = await page.evaluate(() => document.body.dataset.sceneError || '')
   if (sceneError) throw new Error(sceneError)
   if (errors.length > 0) throw new Error(errors.join('\n'))

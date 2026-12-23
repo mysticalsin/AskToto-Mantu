@@ -29,7 +29,7 @@ import {
   type RunCliStreamOpts
 } from './cli'
 import { isProtocolLine } from './cli-lean'
-import { ColdAsks } from './cli-warm-cold'
+import { ColdAsks, type QueuedAsk } from './cli-warm-cold'
 import { classifyExhaustion } from './llm/exhaustion'
 import { killWarmProcessTree, WarmSession, type WarmLease, type WarmTarget } from './infra/process/warm-claude'
 import { scheduleTimeout, type DelayScheduler } from './infra/scheduler/timers'
@@ -42,7 +42,7 @@ export const WARM_READY_WAIT_MS = 600
 export const WARM_MAX_ASKS = 40
 const CRASH_LIMIT = 3
 const CRASH_PAUSE_MS = 10 * 60_000
-const GATE_CLOSED = 'Claude Code is no longer connected or signed in'
+const GATE_CLOSED = 'Claude Code is not available right now (disconnected, signed out or paused)'
 const OWNER_CHANGED = 'the signed-in account changed'
 
 export interface WarmGate {
@@ -111,7 +111,8 @@ export class WarmCli {
       deps.oneShot ?? runCliStream,
       // The warm child, or one on its way, takes one of the two places.
       () => (!deps.weakPc ? Infinity : this.session || this.launching ? 1 : 2),
-      (opts) => this.tryIdle(opts)
+      (opts) => this.tryIdle(opts),
+      this.timer
     )
   }
 
@@ -150,7 +151,7 @@ export class WarmCli {
    * Run an ask on the warm child, or return null so the caller spawns the one-shot. When it returns a handle the
    * ask is theirs to settle exactly once through `opts.handlers`.
    */
-  tryAsk(opts: RunCliStreamOpts): { abort: () => void } | null {
+  tryAsk(opts: QueuedAsk): { abort: () => void } | null {
     if (opts.providerId !== 'claude-cli') return null
     const model = opts.model || PROVIDERS['claude-cli'].fastModel
     if (!this.eligible()) {
@@ -215,7 +216,7 @@ export class WarmCli {
   }
 
   /** The caller's own one-shot (null), except on a weak PC, where it has to wait for a free place. */
-  private aside(opts: RunCliStreamOpts): { abort: () => void } | null {
+  private aside(opts: QueuedAsk): { abort: () => void } | null {
     return this.deps.weakPc && process.env.METIS_WARM_CLI !== '0' ? this.cold.run(opts) : null
   }
 
@@ -384,7 +385,7 @@ export class WarmCli {
           lease = null
           this.ensure(model)
         }
-        this.cold.drain()
+        this.cold.drainSoon()
       }
     }
   }
