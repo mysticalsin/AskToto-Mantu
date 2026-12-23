@@ -47,7 +47,8 @@ export function trustOnRunner({ certPath, cert }, env = process.env) {
   return () => certutil(['-delstore', 'Root', thumbprint])
 }
 
-export function startMock({ key, cert, tokensPerSecond = 60, tokens = 900 }) {
+// `reply` gives the whole answer text for one request body; without it every request gets the long markdown.
+export function startMock({ key, cert, tokensPerSecond = 60, tokens = 900, reply }) {
   const server = https.createServer({ key, cert }, (request, response) => {
     let raw = ''
     request.on('data', (data) => (raw += data))
@@ -61,9 +62,7 @@ export function startMock({ key, cert, tokensPerSecond = 60, tokens = 900 }) {
         response.end(JSON.stringify(value))
       }
       if (/models/.test(request.url)) return json({ object: 'list', data: [{ id: 'mock', object: 'model' }] })
-      const words = BODY.repeat(20)
-        .match(/\S+\s*|\s+/g)
-        .slice(0, tokens)
+      const words = (reply ? reply(body) : BODY.repeat(20)).match(/\S+\s*|\s+/g).slice(0, tokens)
       const envelope = { id: 'x', model: 'mock' }
       if (!body.stream) {
         const message = { role: 'assistant', content: words.join('') }
