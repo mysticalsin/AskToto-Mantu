@@ -617,7 +617,12 @@ describe('createCoachAnalyzeFn: on point or silent', () => {
   })
 
   it('reads one cue, and turns an answer with no source into a next move', async () => {
-    const cue = { kind: 'answer', say: 'What range would work?', why: 'Price is open.', quote: 'too expensive for our budget' }
+    const cue = {
+      kind: 'answer',
+      say: 'What range would work?',
+      why: 'Price is open.',
+      quote: 'too expensive for our budget'
+    }
     const result = await build(JSON.stringify({ open: 'price', cue })).analyze(pricing, signal)
     expect(result).toMatchObject({
       kind: 'ok',

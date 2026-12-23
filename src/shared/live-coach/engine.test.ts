@@ -199,8 +199,12 @@ describe('coachStep', () => {
   })
 
   it('writes its own cues in French on a French call', () => {
-    const texts = ["Alors voici la première partie de notre projet", 'et ensuite la deuxième partie pour vous',
-      'puis la troisième partie avec les équipes', 'et enfin la quatrième partie dans le détail']
+    const texts = [
+      'Alors voici la première partie de notre projet',
+      'et ensuite la deuxième partie pour vous',
+      'puis la troisième partie avec les équipes',
+      'et enfin la quatrième partie dans le détail'
+    ]
     const lines = [0, 30_000, 60_000, 95_000].map((at, i) => line('you', T0 + at, texts[i]))
     const s = coachStep(initialCoachState(), input({ lines, nowMs: T0 + 100_000 }))
     expect(s.arbiter.visible?.say).toMatch(/vous|votre/i)
@@ -387,12 +391,7 @@ describe('model results', () => {
     )
     expect(dup.captures).toEqual([local])
     expect(dup.arbiter.visible?.type).not.toBe('commitment')
-    const unnamed = applyAnalysis(
-      initialCoachState(),
-      analysis({ captures: [{ ...commit, by: null }] }),
-      T0,
-      offer
-    )
+    const unnamed = applyAnalysis(initialCoachState(), analysis({ captures: [{ ...commit, by: null }] }), T0, offer)
     const theirs = { ...commit, by: 'them' as const, t: T0 + 3_000 }
     const fromThem = applyAnalysis(initialCoachState(), analysis({ captures: [theirs] }), T0, offer)
     expect(fromThem.arbiter.visible?.key).toBe(`commit:${theirs.t}`)
@@ -423,10 +422,7 @@ describe('model results', () => {
     const blocked = coachStep(modelKey, input({ lines: undated, plannedEndMs, nowMs: T0 + 26 * MIN }))
     expect(blocked.arbiter.visible?.type).not.toBe('recap')
     expect(blocked.arbiter.queue.some((c) => c.type === 'recap')).toBe(false)
-    const two = [
-      line('you', T0 + 1_000, "I'll send the deck"),
-      line('them', T0 + 2_000, "I'll share the notes")
-    ]
+    const two = [line('you', T0 + 1_000, "I'll send the deck"), line('them', T0 + 2_000, "I'll share the notes")]
     const pair = coachStep(initialCoachState(), input({ lines: two, plannedEndMs, nowMs: T0 + 26 * MIN }))
     expect(pair.arbiter.visible?.say).toBe('2 open promises still have no date.')
     expect(pair.arbiter.visible?.say.length ?? 99).toBeLessThanOrEqual(90)
@@ -450,4 +446,3 @@ describe('coachHold', () => {
     expect(coachHold(off, true, T0 + 103_000, 'standard').arbiter.pausedAtMs).toBeNull()
   })
 })
-

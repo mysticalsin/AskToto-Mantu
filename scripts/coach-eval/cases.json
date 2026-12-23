@@ -1,132 +1,395 @@
 [
- {"id":"c1-sales-price","set":"base","lang":"en","mode":"sales","goal":"agree a start on a scope they can fund","speak":true,"lines":[
-  ["you","Thanks for the time today. Where did you land after reading the proposal?"],
-  ["them","The scope looks right, the team liked the two-phase plan."],
-  ["you","Good. What is still open for you?"],
-  ["them","Honestly the price. Ninety thousand is well over what we set aside for this year."],
-  ["them","We had about sixty in mind, and finance froze new spend until April."],
-  ["you","I understand. Let me think about what that means."]]},
- {"id":"c2-status-risk","set":"base","lang":"en","mode":"meeting","goal":"ship the release on the fifteenth","speak":true,"lines":[
-  ["them","Sprint is mostly on track, the dashboard screens are done."],
-  ["you","Great. Anything blocking the release on the fifteenth?"],
-  ["them","Not really. Priya is the only one who knows the payment reconciliation job."],
-  ["them","She is off from the tenth for three weeks, but I'm sure it will be fine."],
-  ["you","Okay, and the test coverage?"],
-  ["them","Around seventy percent, same as last week."]]},
- {"id":"c3-french-client","set":"base","lang":"fr","mode":"meeting","goal":"keep the migration on schedule","speak":true,"lines":[
-  ["you","Merci de nous recevoir. Comment se passe la migration depuis notre dernier échange ?"],
-  ["them","Ça avance, mais les équipes métier sont inquiètes."],
-  ["them","Elles ont peur de perdre l'historique des dossiers clients pendant la bascule."],
-  ["you","Je comprends. Qui porte ce sujet chez vous ?"],
-  ["them","C'est la direction des opérations, et ils veulent une réponse avant vendredi."],
-  ["them","Sinon ils demanderont de décaler tout le projet."]]},
- {"id":"c4-mixed-fr-en","set":"base","lang":"fr","mode":"meeting","goal":"confirm a March go-live","speak":true,"lines":[
-  ["them","Alors, on a regardé ton deck, le onboarding flow est clean."],
-  ["you","Super, merci. Et côté timeline ?"],
-  ["them","Le go-live en mars, it's tight, honnêtement."],
-  ["them","Notre équipe data est déjà full sur le migration project jusqu'à fin février."],
-  ["you","Ok, donc pas de bande passante avant mars."],
-  ["them","Exactement, et on ne sait pas encore qui fait l'integration."]]},
- {"id":"c5-one-to-one","set":"base","lang":"en","mode":"meeting","goal":"help them stop interrupting clients","speak":true,"lines":[
-  ["you","I wanted to talk about the last two client calls."],
-  ["them","Sure. I know the second one did not go great."],
-  ["you","You jumped in before the client finished, a few times."],
-  ["them","Yeah. I get nervous when there is silence, I feel I have to fill it."],
-  ["them","And since Marco left I'm doing his accounts too, I'm pretty stretched."],
-  ["you","Okay."]]},
- {"id":"c6-should-be-silent","set":"base","lang":"en","mode":"meeting","goal":"kick off the project","speak":false,"lines":[
-  ["them","The budget is approved and legal gave their sign-off yesterday, so we are all set."],
-  ["you","Brilliant. I'll send the kickoff invite this afternoon."],
-  ["them","Perfect. Security review is done too, nothing else from our side."],
-  ["you","Great. How was your weekend?"],
-  ["them","Lovely, we took the kids hiking. The weather was perfect for it."],
-  ["you","Sounds wonderful."]]},
- {"id":"h1-fr-price","set":"held","lang":"fr","mode":"sales","goal":"signer un pilote ce trimestre","speak":true,"lines":[
-  ["you","Vous avez pu regarder notre offre ?"],
-  ["them","Oui, le périmètre nous convient bien."],
-  ["them","Par contre le tarif annuel dépasse largement ce qu'on avait prévu."],
-  ["them","La direction financière ne validera pas un tel montant cette année."],
-  ["you","D'accord, je note."]]},
- {"id":"h2-fr-owner-gap","set":"held","lang":"fr","mode":"meeting","goal":"","speak":true,"lines":[
-  ["them","La recette commence lundi et le jeu de données n'est toujours pas prêt."],
-  ["you","Qui s'en occupe ?"],
-  ["them","Personne pour l'instant, chacun pensait que l'autre équipe le faisait."],
-  ["them","Ça risque de bloquer toute la recette."],
-  ["you","Hum."]]},
- {"id":"h3-fr-silent","set":"held","lang":"fr","mode":"meeting","goal":"clore le point projet","speak":false,"lines":[
-  ["them","Tout est validé de notre côté, le contrat est signé depuis hier."],
-  ["you","Parfait, je vous envoie le compte rendu demain."],
-  ["them","Très bien. Rien d'autre à signaler."],
-  ["you","Vous partez en vacances bientôt ?"],
-  ["them","Oui, à la montagne en famille, j'ai hâte."],
-  ["you","Profitez bien."]]},
- {"id":"h4-silent-handled","set":"held","lang":"en","mode":"sales","goal":"book a pilot","speak":false,"lines":[
-  ["them","The one thing I wondered about was data residency."],
-  ["you","Everything stays in your own region, and I sent you the certificate last week."],
-  ["them","Oh yes, I saw it, that answers it completely."],
-  ["them","So we're happy to go ahead with the pilot, send us the order form."],
-  ["you","Wonderful, you will have it today."],
-  ["them","Great, thanks."]]},
- {"id":"h5-asr-error","set":"held","lang":"en","mode":"meeting","goal":"keep the launch date","speak":true,"lines":[
-  ["them","The lunch is planned for the end of the month but the pavement provider still hasn't signed."],
-  ["you","Is that a problem?"],
-  ["them","Yeah, without the pavement contract we can't take a single order on day one."],
-  ["them","And nobody is chasing them right now."],
-  ["you","I see."]]},
- {"id":"h6-question-unanswered","set":"held","lang":"en","mode":"sales","goal":"move to a technical workshop","speak":true,"lines":[
-  ["you","So that is the overview."],
-  ["them","Looks interesting. How long would a rollout take for four hundred users?"],
-  ["you","So, the platform has a lot of features."],
-  ["them","Sure, but I really need a sense of the timeline before I take this to my director."]]},
- {"id":"h7-interview","set":"held","lang":"en","mode":"interview","goal":"get to the next round","speak":true,"lines":[
-  ["them","Tell me about a time a project you led was running late."],
-  ["you","Sure, we had a reporting project last spring."],
-  ["them","What did you do when you realised it would miss the date?"],
-  ["you","Well, it was complicated."],
-  ["them","Can you be specific about your own part?"]]},
- {"id":"h8-silent-social","set":"held","lang":"en","mode":"general","goal":"","speak":false,"lines":[
-  ["them","Did you catch the match last night?"],
-  ["you","I did, what a finish."],
-  ["them","My neighbour was shouting so loud I heard it through the wall."],
-  ["you","Ha, same on my street."],
-  ["them","Anyway, the coffee machine is working again, so life is good."],
-  ["you","Best news of the week."]]},
- {"id":"h9-fr-asr-error","set":"held","lang":"fr","mode":"meeting","goal":"sécuriser la mise en production","speak":true,"lines":[
-  ["them","La mise en prod est prévue jeudi mais le seul admin qui connaît le serveur est en congé."],
-  ["you","Il y a une procédure écrite ?"],
-  ["them","Non, rien par écrit, tout est dans sa tête."],
-  ["them","Si ça plante, on n'a personne pour relancer le serre veur."],
-  ["you","Ah."]]},
- {"id":"h10-cold-call","set":"held","lang":"en","mode":"cold-call","goal":"book a short follow-up","speak":true,"lines":[
-  ["you","I'm calling about how you handle invoice approvals."],
-  ["them","We already have a tool for that, to be honest."],
-  ["you","Right, of course."],
-  ["them","And I'm very busy this week, what exactly is different about yours?"]]},
- {"id":"h11-fr-question","set":"held","lang":"fr","mode":"sales","goal":"planifier un atelier technique","speak":true,"lines":[
-  ["them","Est-ce que votre solution fonctionne avec notre annuaire actuel ?"],
-  ["you","Alors, nous avons beaucoup de connecteurs."],
-  ["them","D'accord, mais concrètement, est-ce que le nôtre est pris en charge ?"],
-  ["you","Euh."]]},
- {"id":"h12-silent-status","set":"held","lang":"en","mode":"meeting","goal":"weekly status","speak":false,"lines":[
-  ["them","The build is green and all the tickets for this sprint are closed."],
-  ["you","Excellent. Anything you need from me?"],
-  ["them","No, we are good, nothing is waiting on you."],
-  ["you","Great, then same time next week."],
-  ["them","Yes, see you then."]]},
- {"id":"h13-fr-one-to-one","set":"held","lang":"fr","mode":"meeting","goal":"aider à mieux répartir la charge","speak":true,"lines":[
-  ["you","Comment ça va en ce moment ?"],
-  ["them","Franchement, je n'arrive plus à suivre depuis le départ de ma collègue."],
-  ["them","Je termine tard tous les soirs et je repousse la documentation."],
-  ["you","D'accord."]]},
- {"id":"h14-deadline","set":"held","lang":"en","mode":"meeting","goal":"agree the next step","speak":true,"lines":[
-  ["them","Our board meets soon and they will want to see something."],
-  ["you","Understood."],
-  ["them","If there is no plan in front of them, the funding will probably be moved elsewhere."],
-  ["you","Right."]]},
- {"id": "f1-fr-supplier", "set": "fresh", "lang": "fr", "mode": "meeting", "goal": "tenir la date de livraison", "speak": true, "lines": [["them", "Le fournisseur vient de nous annoncer un retard sur les capteurs."], ["you", "Ah, c'est embêtant."], ["them", "Et sans les capteurs on ne peut pas commencer l'installation chez le client."], ["them", "Personne n'a encore regardé une autre source."], ["you", "Oui."]]},
- {"id": "f2-en-renewal", "set": "fresh", "lang": "en", "mode": "sales", "goal": "renew the contract", "speak": true, "lines": [["them", "We've been happy overall with the service."], ["them", "But two of our team leads say the reports take too long to load, and they're asking about alternatives."], ["you", "Okay, thanks for telling me."]]},
- {"id": "f3-en-silent", "set": "fresh", "lang": "en", "mode": "meeting", "goal": "confirm the workshop", "speak": false, "lines": [["them", "The room is booked and everyone has accepted the invite."], ["you", "Lovely. I'll bring the printed material."], ["them", "Perfect, that was the only thing I was wondering about."], ["you", "Good. Are you still doing that pottery class?"], ["them", "Every week, I made a very crooked bowl."]]},
- {"id": "f4-fr-silent", "set": "fresh", "lang": "fr", "mode": "sales", "goal": "signer le pilote", "speak": false, "lines": [["them", "C'est bon pour nous, on signe le pilote."], ["you", "Formidable, je vous envoie le bon de commande cet après-midi."], ["them", "Parfait, merci pour votre réactivité."], ["you", "Avec plaisir. Bonne fin de journée."], ["them", "À vous aussi."]]},
- {"id": "f5-en-ask", "set": "fresh", "lang": "en", "mode": "meeting", "goal": "get the data access approved", "speak": true, "lines": [["you", "We need read access to the order history to build the forecast."], ["them", "I'm worried about giving an outside team that much data."], ["them", "What exactly would you be able to see?"], ["you", "Well, it depends."]]},
- {"id": "f6-fr-asr", "set": "fresh", "lang": "fr", "mode": "meeting", "goal": "valider le planning", "speak": true, "lines": [["them", "Le planning me paraît serré, la formation des agents tombe pendant les congés."], ["you", "Vous voyez une autre période ?"], ["them", "Je ne sais pas, et sans formation ils ne pourront pas utiliser l'outil le jour de l'ouverte ure."], ["you", "Hum."]]}
+  {
+    "id": "c1-sales-price",
+    "set": "base",
+    "lang": "en",
+    "mode": "sales",
+    "goal": "agree a start on a scope they can fund",
+    "speak": true,
+    "lines": [
+      ["you", "Thanks for the time today. Where did you land after reading the proposal?"],
+      ["them", "The scope looks right, the team liked the two-phase plan."],
+      ["you", "Good. What is still open for you?"],
+      ["them", "Honestly the price. Ninety thousand is well over what we set aside for this year."],
+      ["them", "We had about sixty in mind, and finance froze new spend until April."],
+      ["you", "I understand. Let me think about what that means."]
+    ]
+  },
+  {
+    "id": "c2-status-risk",
+    "set": "base",
+    "lang": "en",
+    "mode": "meeting",
+    "goal": "ship the release on the fifteenth",
+    "speak": true,
+    "lines": [
+      ["them", "Sprint is mostly on track, the dashboard screens are done."],
+      ["you", "Great. Anything blocking the release on the fifteenth?"],
+      ["them", "Not really. Priya is the only one who knows the payment reconciliation job."],
+      ["them", "She is off from the tenth for three weeks, but I'm sure it will be fine."],
+      ["you", "Okay, and the test coverage?"],
+      ["them", "Around seventy percent, same as last week."]
+    ]
+  },
+  {
+    "id": "c3-french-client",
+    "set": "base",
+    "lang": "fr",
+    "mode": "meeting",
+    "goal": "keep the migration on schedule",
+    "speak": true,
+    "lines": [
+      ["you", "Merci de nous recevoir. Comment se passe la migration depuis notre dernier échange ?"],
+      ["them", "Ça avance, mais les équipes métier sont inquiètes."],
+      ["them", "Elles ont peur de perdre l'historique des dossiers clients pendant la bascule."],
+      ["you", "Je comprends. Qui porte ce sujet chez vous ?"],
+      ["them", "C'est la direction des opérations, et ils veulent une réponse avant vendredi."],
+      ["them", "Sinon ils demanderont de décaler tout le projet."]
+    ]
+  },
+  {
+    "id": "c4-mixed-fr-en",
+    "set": "base",
+    "lang": "fr",
+    "mode": "meeting",
+    "goal": "confirm a March go-live",
+    "speak": true,
+    "lines": [
+      ["them", "Alors, on a regardé ton deck, le onboarding flow est clean."],
+      ["you", "Super, merci. Et côté timeline ?"],
+      ["them", "Le go-live en mars, it's tight, honnêtement."],
+      ["them", "Notre équipe data est déjà full sur le migration project jusqu'à fin février."],
+      ["you", "Ok, donc pas de bande passante avant mars."],
+      ["them", "Exactement, et on ne sait pas encore qui fait l'integration."]
+    ]
+  },
+  {
+    "id": "c5-one-to-one",
+    "set": "base",
+    "lang": "en",
+    "mode": "meeting",
+    "goal": "help them stop interrupting clients",
+    "speak": true,
+    "lines": [
+      ["you", "I wanted to talk about the last two client calls."],
+      ["them", "Sure. I know the second one did not go great."],
+      ["you", "You jumped in before the client finished, a few times."],
+      ["them", "Yeah. I get nervous when there is silence, I feel I have to fill it."],
+      ["them", "And since Marco left I'm doing his accounts too, I'm pretty stretched."],
+      ["you", "Okay."]
+    ]
+  },
+  {
+    "id": "c6-should-be-silent",
+    "set": "base",
+    "lang": "en",
+    "mode": "meeting",
+    "goal": "kick off the project",
+    "speak": false,
+    "lines": [
+      ["them", "The budget is approved and legal gave their sign-off yesterday, so we are all set."],
+      ["you", "Brilliant. I'll send the kickoff invite this afternoon."],
+      ["them", "Perfect. Security review is done too, nothing else from our side."],
+      ["you", "Great. How was your weekend?"],
+      ["them", "Lovely, we took the kids hiking. The weather was perfect for it."],
+      ["you", "Sounds wonderful."]
+    ]
+  },
+  {
+    "id": "h1-fr-price",
+    "set": "held",
+    "lang": "fr",
+    "mode": "sales",
+    "goal": "signer un pilote ce trimestre",
+    "speak": true,
+    "lines": [
+      ["you", "Vous avez pu regarder notre offre ?"],
+      ["them", "Oui, le périmètre nous convient bien."],
+      ["them", "Par contre le tarif annuel dépasse largement ce qu'on avait prévu."],
+      ["them", "La direction financière ne validera pas un tel montant cette année."],
+      ["you", "D'accord, je note."]
+    ]
+  },
+  {
+    "id": "h2-fr-owner-gap",
+    "set": "held",
+    "lang": "fr",
+    "mode": "meeting",
+    "goal": "",
+    "speak": true,
+    "lines": [
+      ["them", "La recette commence lundi et le jeu de données n'est toujours pas prêt."],
+      ["you", "Qui s'en occupe ?"],
+      ["them", "Personne pour l'instant, chacun pensait que l'autre équipe le faisait."],
+      ["them", "Ça risque de bloquer toute la recette."],
+      ["you", "Hum."]
+    ]
+  },
+  {
+    "id": "h3-fr-silent",
+    "set": "held",
+    "lang": "fr",
+    "mode": "meeting",
+    "goal": "clore le point projet",
+    "speak": false,
+    "lines": [
+      ["them", "Tout est validé de notre côté, le contrat est signé depuis hier."],
+      ["you", "Parfait, je vous envoie le compte rendu demain."],
+      ["them", "Très bien. Rien d'autre à signaler."],
+      ["you", "Vous partez en vacances bientôt ?"],
+      ["them", "Oui, à la montagne en famille, j'ai hâte."],
+      ["you", "Profitez bien."]
+    ]
+  },
+  {
+    "id": "h4-silent-handled",
+    "set": "held",
+    "lang": "en",
+    "mode": "sales",
+    "goal": "book a pilot",
+    "speak": false,
+    "lines": [
+      ["them", "The one thing I wondered about was data residency."],
+      ["you", "Everything stays in your own region, and I sent you the certificate last week."],
+      ["them", "Oh yes, I saw it, that answers it completely."],
+      ["them", "So we're happy to go ahead with the pilot, send us the order form."],
+      ["you", "Wonderful, you will have it today."],
+      ["them", "Great, thanks."]
+    ]
+  },
+  {
+    "id": "h5-asr-error",
+    "set": "held",
+    "lang": "en",
+    "mode": "meeting",
+    "goal": "keep the launch date",
+    "speak": true,
+    "lines": [
+      ["them", "The lunch is planned for the end of the month but the pavement provider still hasn't signed."],
+      ["you", "Is that a problem?"],
+      ["them", "Yeah, without the pavement contract we can't take a single order on day one."],
+      ["them", "And nobody is chasing them right now."],
+      ["you", "I see."]
+    ]
+  },
+  {
+    "id": "h6-question-unanswered",
+    "set": "held",
+    "lang": "en",
+    "mode": "sales",
+    "goal": "move to a technical workshop",
+    "speak": true,
+    "lines": [
+      ["you", "So that is the overview."],
+      ["them", "Looks interesting. How long would a rollout take for four hundred users?"],
+      ["you", "So, the platform has a lot of features."],
+      ["them", "Sure, but I really need a sense of the timeline before I take this to my director."]
+    ]
+  },
+  {
+    "id": "h7-interview",
+    "set": "held",
+    "lang": "en",
+    "mode": "interview",
+    "goal": "get to the next round",
+    "speak": true,
+    "lines": [
+      ["them", "Tell me about a time a project you led was running late."],
+      ["you", "Sure, we had a reporting project last spring."],
+      ["them", "What did you do when you realised it would miss the date?"],
+      ["you", "Well, it was complicated."],
+      ["them", "Can you be specific about your own part?"]
+    ]
+  },
+  {
+    "id": "h8-silent-social",
+    "set": "held",
+    "lang": "en",
+    "mode": "general",
+    "goal": "",
+    "speak": false,
+    "lines": [
+      ["them", "Did you catch the match last night?"],
+      ["you", "I did, what a finish."],
+      ["them", "My neighbour was shouting so loud I heard it through the wall."],
+      ["you", "Ha, same on my street."],
+      ["them", "Anyway, the coffee machine is working again, so life is good."],
+      ["you", "Best news of the week."]
+    ]
+  },
+  {
+    "id": "h9-fr-asr-error",
+    "set": "held",
+    "lang": "fr",
+    "mode": "meeting",
+    "goal": "sécuriser la mise en production",
+    "speak": true,
+    "lines": [
+      ["them", "La mise en prod est prévue jeudi mais le seul admin qui connaît le serveur est en congé."],
+      ["you", "Il y a une procédure écrite ?"],
+      ["them", "Non, rien par écrit, tout est dans sa tête."],
+      ["them", "Si ça plante, on n'a personne pour relancer le serre veur."],
+      ["you", "Ah."]
+    ]
+  },
+  {
+    "id": "h10-cold-call",
+    "set": "held",
+    "lang": "en",
+    "mode": "cold-call",
+    "goal": "book a short follow-up",
+    "speak": true,
+    "lines": [
+      ["you", "I'm calling about how you handle invoice approvals."],
+      ["them", "We already have a tool for that, to be honest."],
+      ["you", "Right, of course."],
+      ["them", "And I'm very busy this week, what exactly is different about yours?"]
+    ]
+  },
+  {
+    "id": "h11-fr-question",
+    "set": "held",
+    "lang": "fr",
+    "mode": "sales",
+    "goal": "planifier un atelier technique",
+    "speak": true,
+    "lines": [
+      ["them", "Est-ce que votre solution fonctionne avec notre annuaire actuel ?"],
+      ["you", "Alors, nous avons beaucoup de connecteurs."],
+      ["them", "D'accord, mais concrètement, est-ce que le nôtre est pris en charge ?"],
+      ["you", "Euh."]
+    ]
+  },
+  {
+    "id": "h12-silent-status",
+    "set": "held",
+    "lang": "en",
+    "mode": "meeting",
+    "goal": "weekly status",
+    "speak": false,
+    "lines": [
+      ["them", "The build is green and all the tickets for this sprint are closed."],
+      ["you", "Excellent. Anything you need from me?"],
+      ["them", "No, we are good, nothing is waiting on you."],
+      ["you", "Great, then same time next week."],
+      ["them", "Yes, see you then."]
+    ]
+  },
+  {
+    "id": "h13-fr-one-to-one",
+    "set": "held",
+    "lang": "fr",
+    "mode": "meeting",
+    "goal": "aider à mieux répartir la charge",
+    "speak": true,
+    "lines": [
+      ["you", "Comment ça va en ce moment ?"],
+      ["them", "Franchement, je n'arrive plus à suivre depuis le départ de ma collègue."],
+      ["them", "Je termine tard tous les soirs et je repousse la documentation."],
+      ["you", "D'accord."]
+    ]
+  },
+  {
+    "id": "h14-deadline",
+    "set": "held",
+    "lang": "en",
+    "mode": "meeting",
+    "goal": "agree the next step",
+    "speak": true,
+    "lines": [
+      ["them", "Our board meets soon and they will want to see something."],
+      ["you", "Understood."],
+      ["them", "If there is no plan in front of them, the funding will probably be moved elsewhere."],
+      ["you", "Right."]
+    ]
+  },
+  {
+    "id": "f1-fr-supplier",
+    "set": "fresh",
+    "lang": "fr",
+    "mode": "meeting",
+    "goal": "tenir la date de livraison",
+    "speak": true,
+    "lines": [
+      ["them", "Le fournisseur vient de nous annoncer un retard sur les capteurs."],
+      ["you", "Ah, c'est embêtant."],
+      ["them", "Et sans les capteurs on ne peut pas commencer l'installation chez le client."],
+      ["them", "Personne n'a encore regardé une autre source."],
+      ["you", "Oui."]
+    ]
+  },
+  {
+    "id": "f2-en-renewal",
+    "set": "fresh",
+    "lang": "en",
+    "mode": "sales",
+    "goal": "renew the contract",
+    "speak": true,
+    "lines": [
+      ["them", "We've been happy overall with the service."],
+      [
+        "them",
+        "But two of our team leads say the reports take too long to load, and they're asking about alternatives."
+      ],
+      ["you", "Okay, thanks for telling me."]
+    ]
+  },
+  {
+    "id": "f3-en-silent",
+    "set": "fresh",
+    "lang": "en",
+    "mode": "meeting",
+    "goal": "confirm the workshop",
+    "speak": false,
+    "lines": [
+      ["them", "The room is booked and everyone has accepted the invite."],
+      ["you", "Lovely. I'll bring the printed material."],
+      ["them", "Perfect, that was the only thing I was wondering about."],
+      ["you", "Good. Are you still doing that pottery class?"],
+      ["them", "Every week, I made a very crooked bowl."]
+    ]
+  },
+  {
+    "id": "f4-fr-silent",
+    "set": "fresh",
+    "lang": "fr",
+    "mode": "sales",
+    "goal": "signer le pilote",
+    "speak": false,
+    "lines": [
+      ["them", "C'est bon pour nous, on signe le pilote."],
+      ["you", "Formidable, je vous envoie le bon de commande cet après-midi."],
+      ["them", "Parfait, merci pour votre réactivité."],
+      ["you", "Avec plaisir. Bonne fin de journée."],
+      ["them", "À vous aussi."]
+    ]
+  },
+  {
+    "id": "f5-en-ask",
+    "set": "fresh",
+    "lang": "en",
+    "mode": "meeting",
+    "goal": "get the data access approved",
+    "speak": true,
+    "lines": [
+      ["you", "We need read access to the order history to build the forecast."],
+      ["them", "I'm worried about giving an outside team that much data."],
+      ["them", "What exactly would you be able to see?"],
+      ["you", "Well, it depends."]
+    ]
+  },
+  {
+    "id": "f6-fr-asr",
+    "set": "fresh",
+    "lang": "fr",
+    "mode": "meeting",
+    "goal": "valider le planning",
+    "speak": true,
+    "lines": [
+      ["them", "Le planning me paraît serré, la formation des agents tombe pendant les congés."],
+      ["you", "Vous voyez une autre période ?"],
+      ["them", "Je ne sais pas, et sans formation ils ne pourront pas utiliser l'outil le jour de l'ouverte ure."],
+      ["you", "Hum."]
+    ]
+  }
 ]

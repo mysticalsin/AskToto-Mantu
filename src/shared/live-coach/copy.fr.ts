@@ -42,7 +42,10 @@ export const LIVE_COACH_FR = {
     commitmentYou: { say: 'Pour quand vous le faut-il ?', why: 'Vous avez promis : {text}' },
     commitmentThem: { say: "Quand pourriez-vous me l'envoyer ?", why: 'Promis en face : {text}' },
     closeTimed: { say: "Avant de finir, qui fait quoi, et d'ici quand ?", why: 'Cinq minutes, aucune suite fixée.' },
-    closeUntimed: { say: "Avant de finir, qui fait quoi, et d'ici quand ?", why: "L'appel se termine sans suite fixée." },
+    closeUntimed: {
+      say: "Avant de finir, qui fait quoi, et d'ici quand ?",
+      why: "L'appel se termine sans suite fixée."
+    },
     objection: { say: 'Que faudrait-il pour que cela fonctionne ?', why: 'Une réserve mérite réponse.' },
     answer: { say: 'Voici ce que nous avons déjà sur ce point.', why: "C'est dans vos notes." },
     risk: { say: "Nommons le risque avant d'avancer.", why: 'Cela peut changer la suite.' },

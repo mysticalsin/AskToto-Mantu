@@ -6,8 +6,7 @@ import { elementsOf, textOf, type El } from '../../test-helpers/hook-runtime'
 import { ToggleRow } from '../../ui/Toggle'
 import { LiveCoachSection } from './LiveCoachSection'
 
-const consentOpen = (tree: El): boolean =>
-  elementsOf(tree).some((e) => e.props['data-coach-consent'] !== undefined)
+const consentOpen = (tree: El): boolean => elementsOf(tree).some((e) => e.props['data-coach-consent'] !== undefined)
 
 function setup(
   opts: {

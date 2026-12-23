@@ -10,20 +10,57 @@ export const sayWordCount = (say: string): number => say.split(/\s+/).filter((w)
 
 /** Spoken forms that mean the same value, English and French. "one", "un" and "une" are articles as often as numbers. */
 const VALUES: readonly string[] = [
-  'two deux', 'three trois', 'four quatre', 'five cinq', 'six', 'seven sept', 'eight huit', 'nine neuf', 'ten dix',
-  'eleven onze', 'twelve douze', 'fifteen quinze', 'twenty vingt', 'thirty trente', 'forty quarante',
-  'fifty cinquante', 'sixty soixante', 'seventy', 'eighty', 'ninety', 'hundred cent', 'thousand mille',
-  'million millions', 'half moitié',
-  'monday lundi', 'tuesday mardi', 'wednesday mercredi', 'thursday jeudi', 'friday vendredi', 'saturday samedi',
-  'sunday dimanche', 'january janvier', 'february février', 'march mars', 'april avril', 'june juin', 'july juillet',
-  'august août', 'september septembre', 'october octobre', 'november novembre', 'december décembre',
-  'tomorrow demain', 'today aujourd', 'tonight', 'yesterday hier'
+  'two deux',
+  'three trois',
+  'four quatre',
+  'five cinq',
+  'six',
+  'seven sept',
+  'eight huit',
+  'nine neuf',
+  'ten dix',
+  'eleven onze',
+  'twelve douze',
+  'fifteen quinze',
+  'twenty vingt',
+  'thirty trente',
+  'forty quarante',
+  'fifty cinquante',
+  'sixty soixante',
+  'seventy',
+  'eighty',
+  'ninety',
+  'hundred cent',
+  'thousand mille',
+  'million millions',
+  'half moitié',
+  'monday lundi',
+  'tuesday mardi',
+  'wednesday mercredi',
+  'thursday jeudi',
+  'friday vendredi',
+  'saturday samedi',
+  'sunday dimanche',
+  'january janvier',
+  'february février',
+  'march mars',
+  'april avril',
+  'june juin',
+  'july juillet',
+  'august août',
+  'september septembre',
+  'october octobre',
+  'november novembre',
+  'december décembre',
+  'tomorrow demain',
+  'today aujourd',
+  'tonight',
+  'yesterday hier'
 ]
 const VALUE_OF: ReadonlyMap<string, number> = new Map(
   VALUES.flatMap((forms, value) => forms.split(' ').map((form): [string, number] => [form, value]))
 )
-const valuesIn = (text: string): Set<number> =>
-  new Set(wordsOf(text).flatMap((word) => VALUE_OF.get(word) ?? []))
+const valuesIn = (text: string): Set<number> => new Set(wordsOf(text).flatMap((word) => VALUE_OF.get(word) ?? []))
 
 /** Words that start a spoken sentence with a capital without naming anyone. */
 const NOT_A_NAME = new Set(

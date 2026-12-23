@@ -48,7 +48,11 @@ export type CoachEdgeAskDeeperAction = {
 }
 /** The goal typed on the consent card, on its way to the overlay where the engine runs. */
 export type CoachEdgeGoalAction = { type: 'goal'; goal: string }
-export type CoachEdgeAction = CoachEdgeActionToken | CoachEdgePrepAction | CoachEdgeAskDeeperAction | CoachEdgeGoalAction
+export type CoachEdgeAction =
+  | CoachEdgeActionToken
+  | CoachEdgePrepAction
+  | CoachEdgeAskDeeperAction
+  | CoachEdgeGoalAction
 
 const isCleanOptionalText = (value: unknown, maxLen: number): boolean =>
   value === undefined || (typeof value === 'string' && value.length <= maxLen && !/[\x00-\x1f]/.test(value))

@@ -169,7 +169,12 @@ function fromCue(json: unknown): unknown {
   const { cue, checklist = [], captures = [] } = json as { cue?: unknown; checklist?: unknown; captures?: unknown }
   if (!cue || typeof cue !== 'object') return { checklist, captures, insights: [] }
   const { quote, kind, sourceRef, ...rest } = cue as Record<string, unknown>
-  const insight = { ...rest, kind: kind === 'answer' && !sourceRef ? 'next-move' : kind, sourceRef, evidenceQuote: quote }
+  const insight = {
+    ...rest,
+    kind: kind === 'answer' && !sourceRef ? 'next-move' : kind,
+    sourceRef,
+    evidenceQuote: quote
+  }
   return { checklist, captures, insights: [insight] }
 }
 

@@ -194,7 +194,8 @@ function offersFor(
   if (isScripted(input.mode) && planned > 0 && nowMs - meetingStartMs >= cfg.discoveryAt * planned) {
     const seen = state.arbiter.seenKeys
     const item = CHECKLIST_ITEMS.find((i) => read.checklist[i] === 'open' && !seen.includes(`discovery:${i}`))
-    if (item) offers.push(cue('discovery', `discovery:${item}`, cueLine('discovery', { item, lang }), nowMs, null, item))
+    if (item)
+      offers.push(cue('discovery', `discovery:${item}`, cueLine('discovery', { item, lang }), nowMs, null, item))
   }
 
   const timed = plannedEndMs !== null && plannedEndMs > nowMs && plannedEndMs - nowMs <= CLOSE_WINDOW_MS
@@ -203,7 +204,9 @@ function offersFor(
     offers.push(cue('close', 'close', cueLine('close', { timed, lang }), nowMs, null, 'nextStep'))
   }
   if (timed || untimed) {
-    const openPromises = read.captures.filter((c) => c.kind === 'commitment' && !c.due && findDatePhrase(c.text) === null)
+    const openPromises = read.captures.filter(
+      (c) => c.kind === 'commitment' && !c.due && findDatePhrase(c.text) === null
+    )
     const arb = state.arbiter
     const recapAlready =
       arb.lastShownByType.recap !== undefined ||
@@ -334,7 +337,8 @@ export function applyAnalysis(
   const cfg = INTENSITY[offer.intensity]
   const cues = [
     ...added.flatMap((found) => {
-      if (found.kind !== 'commitment' || found.by === null || found.due || !cfg.shownTypes.includes('commitment')) return []
+      if (found.kind !== 'commitment' || found.by === null || found.due || !cfg.shownTypes.includes('commitment'))
+        return []
       const line = cueLine('commitment', { by: found.by, text: found.text, lang: state.lang })
       return [cue('commitment', `commit:${found.t}`, line, nowMs, found.t)]
     }),

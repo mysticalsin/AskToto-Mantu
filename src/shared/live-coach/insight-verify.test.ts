@@ -248,7 +248,10 @@ describe('verifyInsight', () => {
 describe('verifyInsight: a line rests on what was said', () => {
   const said = (text: string): CoachSentLine[] => [{ speaker: 'them', text, t: NOW - 2_000 }]
   const move = (say: string, text: string, quote: string) =>
-    run({ kind: 'next-move', say, why: 'Keeps it moving.', evidenceQuote: quote, sourceRef: undefined }, { sent: said(text) })
+    run(
+      { kind: 'next-move', say, why: 'Keeps it moving.', evidenceQuote: quote, sourceRef: undefined },
+      { sent: said(text) }
+    )
   const EN = 'The price is well over what we set aside'
   const FR = 'Ils veulent une réponse avant vendredi sinon tout est décalé'
 
@@ -269,7 +272,9 @@ describe('verifyInsight: a line rests on what was said', () => {
   })
 
   it('keeps a weekday that was said', () => {
-    expect(move("Je vous réponds avant vendredi, d'accord ?", FR, 'ils veulent une réponse avant vendredi')).not.toBeNull()
+    expect(
+      move("Je vous réponds avant vendredi, d'accord ?", FR, 'ils veulent une réponse avant vendredi')
+    ).not.toBeNull()
   })
 
   it('reads an English month in the why as the French one that was said, not as a name', () => {
@@ -278,7 +283,7 @@ describe('verifyInsight: a line rests on what was said', () => {
       kind: 'risk' as const,
       say: 'Qui peut reprendre ce sujet avant fin février ?',
       why: 'Data team busy until February.',
-      evidenceQuote: 'prise jusqu\'à fin février',
+      evidenceQuote: "prise jusqu'à fin février",
       sourceRef: undefined
     }
     expect(run(insight, { sent: said(text) })).not.toBeNull()

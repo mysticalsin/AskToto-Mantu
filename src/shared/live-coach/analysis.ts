@@ -38,7 +38,12 @@ const MIN_QUOTE_WORDS = 4
 const ItemSchema = z.enum(CHECKLIST_ITEMS)
 const SideSchema = z.enum(['you', 'them'])
 const SentLineSchema = z
-  .object({ speaker: SideSchema, text: z.string().max(LINE_MAX_CHARS), t: z.number(), name: z.string().max(60).optional() })
+  .object({
+    speaker: SideSchema,
+    text: z.string().max(LINE_MAX_CHARS),
+    t: z.number(),
+    name: z.string().max(60).optional()
+  })
   .strict()
 
 export const CoachAnalyzeRequestSchema = z
