@@ -12,6 +12,7 @@ import { ingestExtraction, resumeBackfillIfPending } from '../brain/ingest'
 import { publishAll, removeWiki, wikiDir } from '../brain/publish'
 import { retractMeeting } from '../brain/retract-meeting'
 import { readMeetingExtraction, slugify, writeAccount, writeMeetingExtraction } from '../brain/store'
+import { createDatalessDetector } from '../infra/storage/dataless'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { removePublishedCopies } from './settings-set-effects'
 
@@ -67,17 +68,14 @@ async function seed(): Promise<void> {
   )
 }
 
-/** A cloud check that answers 'dataless' for paths holding `name`; returns the size of each probe it ran. */
+/** The real cloud check over a stand-in probe: 'dataless' for paths holding `name`. Returns each probe's size. */
 const cloudOnly = (name: string): number[] => {
   const probes: number[] = []
-  useStorageForTests({
-    detector: {
-      classify: async (files) => {
-        probes.push(files.length)
-        return new Map(files.map((f) => [f.path, f.path.includes(name) ? ('dataless' as const) : ('local' as const)]))
-      }
-    }
-  })
+  const probe = async (paths: readonly string[]) => {
+    probes.push(paths.length)
+    return paths.map((p) => (p.includes(name) ? ('dataless' as const) : ('local' as const)))
+  }
+  useStorageForTests({ detector: createDatalessDetector(probe) })
   return probes
 }
 const on = (): Settings => ({ meetingsFolder: folder, encryptTranscripts: false, publishBrainPages: true }) as Settings

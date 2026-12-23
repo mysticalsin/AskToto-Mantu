@@ -8,7 +8,7 @@ import { basename, dirname, join } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import type { EntityKind } from '@shared/brain'
 import { parse } from '../features/meetings/meeting-document'
-import { storageAt } from '../infra/storage/meetings-storage'
+import { classifyAll, storageAt } from '../infra/storage/meetings-storage'
 import { resolveMeetingsFolder } from '../transcripts'
 import { listEntities, slugify } from './store'
 
@@ -162,13 +162,18 @@ export async function removeGeneratedPage(path: string, onlyEntity?: string): Pr
   return page.kind !== 'unreadable'
 }
 
-/** Every page file under wiki/, by folder ('' is the root). `failed` counts folders that cannot be listed. */
-async function listPages(s: Settings): Promise<{ pages: Array<{ dir: string; name: string }>; failed: number }> {
+/** Every page file under wiki/, by folder ('' is the root). `failed` counts folders that cannot be listed.
+ *  Each folder gets one cloud check here, so the reads that follow find their answer: checked page by page, each
+ *  one would start its own process on Windows. */
+export async function listPages(s: Settings): Promise<{ pages: Array<{ dir: string; name: string }>; failed: number }> {
   const pages: Array<{ dir: string; name: string }> = []
   let failed = 0
   for (const dir of ['', ...WIKI_DIRS]) {
     try {
-      for (const name of await readdir(join(wikiDir(s), dir))) if (PAGE_FILE.test(name)) pages.push({ dir, name })
+      const folder = join(wikiDir(s), dir)
+      const names = (await readdir(folder)).filter((name) => PAGE_FILE.test(name))
+      await classifyAll(storageAt(folder), names)
+      pages.push(...names.map((name) => ({ dir, name })))
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') failed += 1
     }

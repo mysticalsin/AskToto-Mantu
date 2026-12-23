@@ -40,6 +40,7 @@ import {
   AI_NOTICE,
   CLAUDE_MD,
   KIND_DIR,
+  listPages,
   pageKind,
   publishingRevoked,
   README_MD,
@@ -511,8 +512,7 @@ export async function publishEntity(
   return writeWikiFile(entityPagePath(s, kind, id), md)
 }
 
-/** Delete one entity's stale wiki page (a merge-tombstoned or otherwise vanished entity). Only a page Métis
- *  generated goes (wiki-files.ts). False when it is still there to be tried again. */
+/** Removes a vanished entity's page, only if Métis generated it (wiki-files.ts). False: still there, try again. */
 export async function removeFromWiki(s: Settings, kind: EntityKind, id: string, onlyEntity?: string): Promise<boolean> {
   return removeGeneratedPage(entityPagePath(s, kind, id), onlyEntity)
 }
@@ -825,11 +825,11 @@ export async function publishForExtraction(
 export async function publishAll(s: Settings): Promise<void> {
   if (!s.publishBrainPages) return
   ensureWikiDirs(s)
+  await listPages(s) // one cloud check per folder, ahead of the page-by-page writes
   // One scan for the whole regeneration: a full-corpus rescan per page is O(pages × meetings) synchronous
   // read+decrypts on the main process, which is what froze the app for minutes on one Confidential toggle.
   const confidential = await readConfidentialMeetings(s)
-  // Same "once for the whole regeneration" rule for the alias map (QA MQA-152): the other full-corpus
-  // read+decrypt a card needs; no page below mutates an entity, so one map serves every card.
+  // The alias map is read once too (QA MQA-152): no page below mutates an entity, so one map serves every card.
   const aliases = readAliasMap(s)
   for (const kind of ['person', 'account', 'deal'] as const) {
     for (const id of listEntities(s, kind)) await publishEntity(s, kind, id, confidential)

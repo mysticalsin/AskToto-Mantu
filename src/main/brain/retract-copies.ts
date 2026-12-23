@@ -2,6 +2,7 @@ import { access, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import { CorrectionEntrySchema } from '@shared/brain'
+import { storageAt } from '../infra/storage/meetings-storage'
 import { decodeSavedResult, resolveMeetingsFolder, writeSaved } from '../transcripts'
 import { retractFromAgendaMemory } from './agenda-memory'
 import { brainDir, brainPreservedRelDir } from './brain-root'
@@ -171,12 +172,31 @@ async function scrubOne(
 /** Sync conflict copies and crash-left temp files of the agenda memory. Nothing reads them; calendar sync rebuilds
  *  the live file. */
 const AGENDA_COPY = /^agenda-memory(?!\.json$).*\.(json|tmp)$/
+/** How such a file starts when Métis wrote it: the encrypted envelope, or the plain store. */
+const AGENDA_START = /^(ATKENC[12]\n|\s*\{\s*"(schema_version|updated_at|records)")/
+
+/** Removes those copies, each only after it was read and recognised. Returns how many could not be read. */
+async function dropAgendaCopies(root: string): Promise<number> {
+  let unread = 0
+  for (const name of await namesIn(root)) {
+    if (!AGENDA_COPY.test(name)) continue
+    const read = await storageAt(root).read(name)
+    if (read.status !== 'ok') {
+      unread += 1
+      continue
+    }
+    const head = read.bytes.subarray(0, 40).toString('latin1')
+    if (!head || AGENDA_START.test(head)) await rm(join(root, name), { force: true })
+  }
+  return unread
+}
 
 /** Takes the text of `file` (and of meetings no longer stored) out of the agenda memory and drops its copies. */
 export async function scrubAgenda(s: Settings, file: string): Promise<number> {
-  const root = brainDir(s)
-  for (const name of await namesIn(root)) if (AGENDA_COPY.test(name)) await rm(join(root, name), { force: true })
-  return retractFromAgendaMemory(s, file)
+  const unread = await dropAgendaCopies(brainDir(s))
+  const dropped = await retractFromAgendaMemory(s, file)
+  if (unread > 0) throw new Error('An agenda memory copy could not be read.')
+  return dropped
 }
 
 /** True when any file under `dir` cites a needle or cannot be read (the backup is then not worth keeping). */
