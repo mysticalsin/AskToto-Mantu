@@ -294,7 +294,8 @@ describe('right-edge dock', () => {
       const markup = renderToStaticMarkup(
         <RightEdgeSidecar open onOpen={() => undefined} onClose={() => undefined} liveNotice={liveNotice} />
       )
-      expect(markup).toContain(`aria-label="${liveNotice.replaceAll("'", '&#x27;')}"`)
+      const attribute = liveNotice.replaceAll('&', '&amp;').replaceAll("'", '&#x27;')
+      expect(markup).toContain(`aria-label="${attribute}"`)
       return markup.match(/class="right-edge-sidecar__status-notice"[^>]*>([^<]*)<\/p>/)?.[1] ?? ''
     }
 

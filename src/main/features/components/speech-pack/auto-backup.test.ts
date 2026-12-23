@@ -180,6 +180,8 @@ async function boot(options: { contract?: PackageRuntimeContract; random?: () =>
   service: ReturnType<typeof createSpeechPackService>
   backup: AutoBackup
   sched: ReturnType<typeof fakeScheduler>
+  /** Resolves when the last state write has landed. Reading the file while it is renamed can fail on Windows. */
+  saved: () => Promise<unknown>
 }> {
   const sched = fakeScheduler()
   const service = createSpeechPackService({
@@ -213,11 +215,20 @@ async function boot(options: { contract?: PackageRuntimeContract; random?: () =>
   })
   const blockReason = (): BackupBlockReason | null =>
     env.policyBlocked ? 'policy' : env.cloudOnly ? 'cloud-only' : env.egressBlocked ? 'egress' : null
+  const store = createSpeechBackupStateStore(statePath(), { newScope: () => `scope-${++scopeCounter}` })
+  let lastSave: Promise<unknown> = Promise.resolve()
   const backup = createAutoBackup({
     componentId: component.id,
     manifestIdentity: IDENTITY,
     bytesTotal: componentBytes(component),
-    store: createSpeechBackupStateStore(statePath(), { newScope: () => `scope-${++scopeCounter}` }),
+    store: {
+      load: () => store.load(),
+      save: (state) => {
+        const write = store.save(state)
+        lastSave = write.catch(() => undefined)
+        return write
+      }
+    },
     arm: sched.arm,
     now: () => clock.t,
     random: options.random ?? (() => 0.5),
@@ -242,7 +253,7 @@ async function boot(options: { contract?: PackageRuntimeContract; random?: () =>
       await service.shutdown()
     }
   })
-  return { service, backup, sched }
+  return { service, backup, sched, saved: () => lastSave }
 }
 
 const reachReady = async (backup: AutoBackup): Promise<void> =>
@@ -443,7 +454,8 @@ describe('automatic Parakeet backup', () => {
     expect(waits).toEqual([MIN, 5 * MIN, 15 * MIN])
     expect(audited('speech.backup.failed').map((detail) => detail.cause)).toEqual(['http 503', 'http 503', 'http 503'])
     expect(first.backup.status()).toMatchObject({ state: 'retrying', nextAttemptAt: clock.t + 15 * MIN })
-    await waitFor(async () => (await readState()).attempts === 3, 'the persisted attempts')
+    await first.saved()
+    expect((await readState()).attempts).toBe(3)
     expect((await readState()).nextAttemptAt).toBe(clock.t + 15 * MIN)
     await worlds.pop()?.shutdown()
 

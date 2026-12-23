@@ -15,7 +15,8 @@ describe('Settings directions in user-facing text', () => {
       for (const file of readdirSync(join(src, root), { recursive: true, encoding: 'utf8' })) {
         if (!/\.tsx?$/.test(file) || /\.(test|spec)\./.test(file)) continue
         readFileSync(join(src, root, file), 'utf8')
-          .split('\n')
+          // A Windows checkout ends lines with CRLF, and a stray \r would stop the comment strip below from matching.
+          .split(/\r?\n/)
           .forEach((line, i) => {
             // Comments are for developers; only strings and markup reach a person.
             const code = line.replace(/^\s*(?:\/\/|\*|\/\*|\{\/\*).*$/, '').replace(/\s\/\/ .*$/, '')
