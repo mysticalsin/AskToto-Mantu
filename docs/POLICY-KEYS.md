@@ -1,7 +1,7 @@
 # Managed policy keys
 
 Every key the app reads from `managed-config.json`. How the file works, where it goes and what wins: [ADMIN-GUIDE.md](ADMIN-GUIDE.md).
-A test (`src/shared/policy-keys-doc.test.ts`) fails when this list and the code differ.
+A test (`src/main/policy-keys-doc.test.ts`) fails when this list and the code differ.
 
 ## Policy rules
 

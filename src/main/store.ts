@@ -301,8 +301,7 @@ export function getAdminLocalSpeechPackPolicy(): LocalSpeechPackPolicy | null {
   )
 }
 
-/** Providers whose key currently comes from an environment variable — for those, in-app 'Remove' is a
- *  no-op (the env still resolves), so the UI shows a 'set via environment variable' chip instead. */
+/** Providers keyed by an environment variable: 'Remove' cannot clear them, so the UI shows a chip instead. */
 export function getEnvKeyProviders(): string[] {
   return PROVIDER_IDS.filter((p) => !!process.env[providerEnvironmentVariable(p)])
 }
