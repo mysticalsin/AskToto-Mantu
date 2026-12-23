@@ -14,7 +14,6 @@ import {
   rightEdgeReaderTone
 } from './components/right-edge/RightEdgeReader'
 import { startDraftAutosave } from './lib/draft-autosave'
-import { storedMeetingDurationMs } from '@shared/meeting-length'
 import { installOnboardingAudioLockHooks, lockOnboardingAudio } from './lib/onboarding-music'
 // Code-split views, their intent preloads and idle warm-ups: lib/lazy-views.ts. Every lazy surface loads
 // through LazyPanel (ui/PanelLoading.tsx); a close plays its exit first (lib/surface-exit.ts).
@@ -48,7 +47,7 @@ import type { RendererView } from '@shared/renderer-view'
 import { useListen, playListenChime } from './lib/listen'
 import type { CloudSpeechConsentAcknowledgement, StartMeeting } from './lib/cloud-speech-listen'
 import { useCloudSpeechConsent } from './lib/cloud-speech-consent'
-import { freshMeetingPauseClock, setMeetingPaused } from './lib/meeting-clock'
+import { freshMeetingPauseClock, savedLengthMs, setMeetingPaused } from './lib/meeting-clock'
 import { listenOperatorGateNotice, resolveListenEngine } from './lib/listen-startup-policy'
 import { runListenToggle, useStartWatchdog } from './lib/listen-toggle'
 import { listenGate, noticeIfBlocked } from './lib/action-outcome'
@@ -589,7 +588,7 @@ export function App(): JSX.Element {
           mode: meetingRunMode(),
           modesUsed: modesUsedFor(startedAt),
           startedAt,
-          durationMs: storedMeetingDurationMs(startedAt, lines, Date.now()),
+          durationMs: savedLengthMs(meetingPauseRef.current, startedAt, lines, Date.now()),
           lines,
           recap: action?.text ?? '',
           ...(action ? { recapStatus: action.recapStatus } : {})
@@ -711,7 +710,7 @@ export function App(): JSX.Element {
             mode: meetingRunMode(),
             modesUsed: modesUsedFor(startedAt),
             startedAt,
-            durationMs: storedMeetingDurationMs(startedAt, lines, Date.now()),
+            durationMs: savedLengthMs(meetingPauseRef.current, startedAt, lines, Date.now()),
             lines,
             recap: action.text,
             recapStatus: action.recapStatus
@@ -1223,6 +1222,7 @@ export function App(): JSX.Element {
     // M2-0430: warm the SUMMARY slot with the recap's own prefix (the meeting from its start), so the
     // recap after the drain reuses it; 80,000 chars is the local summary transcript cap.
     writeupSpansRef.current.stop()
+    meetingPauseRef.current = { ...meetingPauseRef.current, endedAt: Date.now() }
     void window.toto.localPrewarm(listen.text().trim().slice(0, 80_000) || 'warm', 'summary')
     listen.stop()
     setView('review')
@@ -1320,7 +1320,12 @@ export function App(): JSX.Element {
         mode: meetingRunMode(),
         modesUsed: modesUsedFor(started),
         startedAt: started,
-        durationMs: storedMeetingDurationMs(started, lines, Date.now()),
+        durationMs: savedLengthMs(
+          meetingStartRef.current === started ? meetingPauseRef.current : null,
+          started,
+          lines,
+          Date.now()
+        ),
         lines,
         recap: recapText,
         ...(recapStatus ? { recapStatus } : {})
