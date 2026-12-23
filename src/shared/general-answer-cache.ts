@@ -10,7 +10,7 @@
 
 import { fnv1a } from './hash'
 
-export const GENERAL_CACHE_SCHEMA_VERSION = 2
+export const GENERAL_CACHE_SCHEMA_VERSION = 3
 export const GENERAL_CACHE_MIN_PROMPT_CHARS = 6
 export const GENERAL_CACHE_MAX_PROMPT_CHARS = 360
 export const GENERAL_CACHE_MIN_ANSWER_CHARS = 12
@@ -235,7 +235,11 @@ export function buildCacheScopeKey(outputLanguage: string, askCaveman: string, p
 
 /** Canonicalize a general question for O(1) lookup while preserving entities and numbers. */
 export function canonicalizeGeneralPrompt(raw: string): string {
-  let s = raw.normalize('NFKC').trim()
+  // NFKC turns "10⁶" into "106": a raised or lowered sign is marked first.
+  let s = raw
+    .replace(/[\u00b2\u00b3\u00b9\u2070-\u209f]+/g, (sign) => `^${sign}`)
+    .normalize('NFKC')
+    .trim()
   for (const [re, rep] of CONTRACTION_PAIRS) {
     s = s.replace(re, rep)
   }
@@ -248,11 +252,14 @@ export function canonicalizeGeneralPrompt(raw: string): string {
     prev = s
     s = s.replace(LEADING_WRAPPER_RE, '').trim()
   }
-  // Only punctuation that cannot change the meaning goes: brackets, "5!" and "1,5" stay.
-  s = s
-    .replace(/[?;:"'“”‘’]+|(?<!\d)!+|,(?!\d)|\.+(?=\s|$)/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
+  // Only the punctuation around a word goes. A sign on its own (':', ??, ?.) or inside one (std::vector,
+  // !important, "5!", "1,5") is what is asked about. A lone "?" ending the question is French spacing.
+  const tokens = s.split(/\s+/)
+  if (tokens.at(-1) === '?') tokens.pop()
+  s = tokens
+    .map((token) => (/[\p{L}\p{N}]/u.test(token) ? token.replace(/^["'“‘]+|(?:[?;:,."'”’]|(?<!\d)!)+$/g, '') : token))
+    .filter(Boolean)
+    .join(' ')
   return units ? `${s} |${units.join(' ').slice(0, 30)}` : s
 }
 

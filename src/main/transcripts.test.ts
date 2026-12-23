@@ -1316,12 +1316,10 @@ describe('parseRecapMarkdown', () => {
       expect(r.actionItems).toEqual([{ text: 'Finalize copy', owner: null, dueDateText: null }])
     })
 
-    it('does not mistake "by" appearing mid-sentence as a hint absent an actual trailing clause split', () => {
-      // The regex is intentionally greedy/simple — this documents the accepted best-effort behavior
-      // rather than a stricter NLP-level extraction (RECAP_PROMPT never asks the model for structured
-      // dates, so this stays a display string, not a parser to get perfectly right).
+    it('does not mistake "by" appearing mid-sentence for a date', () => {
+      // The task text is what gets pushed and remembered, so only a date after "by" may leave it.
       const r = parseRecapMarkdown('## Action items:\n- Stand by for the client call')
-      expect(r.actionItems).toEqual([{ text: 'Stand', owner: null, dueDateText: 'for the client call' }])
+      expect(r.actionItems).toEqual([{ text: 'Stand by for the client call', owner: null, dueDateText: null }])
     })
   })
 
