@@ -145,3 +145,25 @@ describe('a window sent while the model is still loading is kept', () => {
     await vi.advanceTimersByTimeAsync(70_000)
   })
 })
+
+describe('Stop can tell a stuck Whisper from a slow one', () => {
+  it('counts windows that fail in a row and forgets them after one that works', async () => {
+    let works = false
+    const whisperSherpaFeed = vi.fn(async () => {
+      if (!works) throw new Error('no model')
+      return 'back again'
+    })
+    vi.stubGlobal('window', { toto: { whisperSherpaFeed } })
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const host = pumpHost('French', null)
+    const window = () => ({ audio: new Float32Array(1600).fill(0.2), speaker: 'you', partial: false })
+    host.queue.current = [window(), window(), window()]
+    createListenDecodePump(() => host).pump()
+    await vi.waitFor(() => expect(host.parakeetFailures.current).toBe(3))
+
+    works = true
+    host.queue.current = [window()]
+    createListenDecodePump(() => host).pump()
+    await vi.waitFor(() => expect(host.parakeetFailures.current).toBe(0))
+  })
+})
