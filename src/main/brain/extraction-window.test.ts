@@ -70,6 +70,18 @@ describe('verifyExtraction owner of a promise when two people share a first name
     expect(owner('I will name two reviewers.', 'Alex Quillon', 'Them (Alex Quillon)')).toBe('Alex Quillon')
   })
 
+  it('keeps the full name when only that person of the two is in the speaker labels', () => {
+    const x = extraction({ people, commitments: [{ text: 'a', by: 'Alex Norvane', quote: 'Alex will do it.' }] })
+    const said = '**[00:00:01] Them (Alex Norvane):** Hello.\n**[00:00:09] You (Sam):** Alex will do it.'
+    expect(verifyExtraction(x, said).commitments[0].by).toBe('Alex Norvane')
+  })
+
+  it('does not take the other one of the two on the strength of that label', () => {
+    const x = extraction({ people, commitments: [{ text: 'a', by: 'Alex Quillon', quote: 'Alex will do it.' }] })
+    const said = '**[00:00:01] Them (Alex Norvane):** Hello.\n**[00:00:09] You (Sam):** Alex will do it.'
+    expect(verifyExtraction(x, said).commitments[0].by).toBe('Alex')
+  })
+
   it('leaves a unique first name and the role labels alone', () => {
     const x = extraction({
       people: [{ name: 'Alex Norvane' }, { name: 'Sam Quillon' }],

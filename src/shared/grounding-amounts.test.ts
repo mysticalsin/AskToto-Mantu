@@ -28,6 +28,9 @@ const ACCEPTED: [string, number, string][] = [
   ['Les honoraires sont de 90 000 dollars canadiens.', 90_000, 'CAD'],
   ['Les honoraires sont de 90 000 $ CA.', 90_000, 'CAD'],
   ['The fee is C$90,000.', 90_000, 'CAD'],
+  ['The fee is 90,000 $ canadian.', 90_000, 'CAD'],
+  ['The variance is -48 000 euros.', -48_000, 'EUR'],
+  ['The range is 40,000-48,000 euros.', 48_000, 'EUR'],
   ['The fee is CHF 60,000.', 60_000, 'CHF'],
   ['Le forfait est de 60 000 francs suisses.', 60_000, 'CHF']
 ]
@@ -48,6 +51,14 @@ const REJECTED: [string, number, string | undefined][] = [
   ['Les honoraires sont de 90 000 $ CA.', 90_000, 'USD'],
   ['Le forfait est de 60 000 francs.', 60_000, 'CHF'],
   ['We bought 48 livres for the office.', 48, 'GBP'],
+  ['The fee is 90,000 $ canadian.', 90_000, 'USD'],
+  // the opposite amount
+  ['The variance is -48 000 euros.', 48_000, 'EUR'],
+  ['The variance is \u221248,000 euros.', 48_000, 'EUR'],
+  ['The variance is -$48,000.', 48_000, 'USD'],
+  // a weight or a quantity, not money
+  ['We ordered 10 000 pounds of steel.', 10_000, 'GBP'],
+  ['We ordered 10,000 pounds of steel.', 10_000, 'GBP'],
   // a number that belongs to something else
   ['We signed in 2024 for the programme.', 2024, 'EUR'],
   ['In 2025 the team grows to 300 people, budget in euros.', 300, 'EUR'],

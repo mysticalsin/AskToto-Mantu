@@ -602,6 +602,51 @@ describe('windowed extraction end-to-end (Task MI-4, kills D2 — mocked createS
     const expectedPrompt = `Meeting transcript (file: ${basename(file)}):\n\n"""\n${transcript}\n"""`
     expect(seenPrompts[0]).toBe(expectedPrompt) // byte-identical to today's (pre-MI-4) single-slice prompt format
   })
+
+  type Reply = 'ok' | 'refused' | 'length' | 'max_tokens' | 'model_context_window_exceeded'
+
+  /** Ingests a meeting of about 60k characters. `large` decides the answer to a request beyond the small window. */
+  async function ingestLongMeeting(large: Reply): Promise<{ provider: string; chars: number }[]> {
+    const { createStream } = await import('../llm')
+    const calls: { provider: string; chars: number }[] = []
+    vi.mocked(createStream).mockImplementation((opts: StreamOptions & { handlers: StreamHandlers }): StreamHandle => {
+      const chars = ((opts.req as { prompt?: string })?.prompt ?? '').length
+      calls.push({ provider: opts.providerId, chars })
+      const reply: Reply = chars > 30_000 ? large : 'ok'
+      queueMicrotask(() => {
+        if (reply === 'refused') return opts.handlers.onError('400 the request is too large for this model')
+        opts.handlers.onDelta('{"call_type":{"category":"sales","confidence":0.9}}')
+        opts.handlers.onDone({}, reply === 'ok' ? undefined : { status: 'incomplete', reason: reply })
+      })
+      return { abort: () => {} }
+    })
+
+    const lines = Array.from({ length: 900 }, (_, i) => `P-${i}: We discussed routine agenda item number ${i} today.`)
+    const file = join(meetingsFolder, 'long-meeting.md')
+    writeFileSync(file, `---\ndate: 2026-04-01\n---\n${lines.join('\n')}`, 'utf8')
+    enqueueIngest(file)
+    await waitForStoredExtraction(file)
+    return calls
+  }
+
+  it.each<Reply>(['refused', 'length', 'max_tokens', 'model_context_window_exceeded'])(
+    'redoes a large read that ends in "%s" in small windows',
+    async (large) => {
+      const calls = await ingestLongMeeting(large)
+      expect(calls[0].chars).toBeGreaterThan(30_000)
+      expect(calls.filter((c) => c.chars <= 30_000).length).toBeGreaterThan(1)
+    }
+  )
+
+  it('never fails a large text over to a provider with a small window', async () => {
+    setApiKey('groq', 'fake-test-key-not-real')
+    try {
+      const calls = await ingestLongMeeting('refused')
+      expect(calls.filter((c) => c.provider === 'groq' && c.chars > 30_000)).toEqual([])
+    } finally {
+      setApiKey('groq', '')
+    }
+  })
 })
 
 describe('render-gate property — no unverified figure ever shown (Task MI-4 headline CI gate)', () => {
