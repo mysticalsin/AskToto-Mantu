@@ -145,7 +145,8 @@ export function pauseCut(window: Float32Array): number {
     power[f] /= step
     total += power[f]
   }
-  const quiet = 0.005 ** 2 // the live emit floor, as power
+  // The live emit floor, as power; lower for a faint recording, whose speech sits under that floor.
+  const quiet = Math.min(0.005 ** 2, total / frames / 10)
   const minRun = 30 // 0.3 s: longer than a gap between words
   let end = -1
   for (let f = frames - 1; f >= Math.floor(frames / 4); f--) {

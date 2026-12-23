@@ -29,6 +29,7 @@ const JOIN_B = `https://join.example.test/l/meetup-join/${encodeURIComponent(THR
 const LEAKS = [THREAD_A, THREAD_B, JOIN_A, JOIN_B, 'meetup-join']
 
 interface CalendarEvent {
+  subject?: string
   isCancelled?: boolean
   start?: { dateTime?: string }
   end?: { dateTime?: string }

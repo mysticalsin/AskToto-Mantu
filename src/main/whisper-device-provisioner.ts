@@ -376,7 +376,7 @@ export function createWhisperDeviceProvisioner(deps: WhisperProvisionerDeps) {
       const res = await deps.fetchImpl(url, { signal: ctrl.signal, headers: resume.headers })
       if (ctrl.signal.aborted) throw abortedError(ctrl.signal)
       if (!res.ok) throw new Error(`${file.filename}: HTTP ${res.status}`)
-      const appending = continuesPart(res, resume)
+      const appending = await continuesPart(res, resume)
       const kept = appending ? resume.have : 0
       const header = res.headers.get('content-length')
       const declared = header === null ? Number.NaN : Number(header)
