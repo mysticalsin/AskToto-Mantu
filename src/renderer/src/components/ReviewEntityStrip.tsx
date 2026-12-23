@@ -56,9 +56,8 @@ export function stripChips(x: MeetingExtraction | null, title?: string): StripCh
     if (p.name.trim()) chips.push({ kind: 'person', name: p.name, confidence: p.confidence })
   }
   if (x.deal && x.deal.name.trim()) {
-    // The extraction's deal object carries no own confidence field — a deal chip inherits the account's
-    // read when present (a deal is only ever named alongside its account), else EXTRACTED.
-    chips.push({ kind: 'deal', name: x.deal.name, confidence: x.account?.confidence ?? 'EXTRACTED' })
+    // The extraction gives a deal no confidence of its own, and the company's says nothing about it.
+    chips.push({ kind: 'deal', name: x.deal.name, confidence: 'INFERRED' })
   }
   // The meeting's own title is not something found in the meeting.
   const own = [titleKey(title), titleKey(x.title24)].filter(Boolean)

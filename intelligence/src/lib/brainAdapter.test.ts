@@ -195,7 +195,12 @@ const FIXTURE: BrainRead = {
     { source_file: 'm2.md', date: '2026-02-01', title24: 'Acme SOW Review', sentiment: 'good', topics: ['contract', 'pricing'], account: { name: 'Acme Corp' } },
     { source_file: 'm3.md', date: '2026-01-20', title24: 'Acme Expansion Chat', sentiment: 'mixed', topics: ['expansion', 'roadmap'], account: { name: 'Acme Corp' } },
     { source_file: 'm4.md', date: '2026-01-25', title24: 'Globex Renewal Sync', sentiment: 'concerning', topics: ['price', 'renewal'], account: { name: 'Globex Inc' } }
-  ]
+  ],
+  // Somebody from outside was invited to each of these meetings.
+  agendaHistory: ['m1.md', 'm2.md', 'm3.md', 'm4.md'].map((file) => ({
+    linkedMeetingFile: file,
+    attendees: [{ name: 'Lee Grant', email: 'lee@client.example' }]
+  }))
 }
 
 const dashboard = brainToDashboard(FIXTURE)
@@ -617,6 +622,25 @@ describe('MQA-224 — a call with no extracted account is unattributed, not "int
   it('still marks a call that DID name an account', () => {
     const attributed = brainToDashboard(FIXTURE).deals.flatMap((d) => d.call_grades)
     expect(attributed.some((g) => g.is_client_facing === true)).toBe(true)
+  })
+})
+
+describe('a meeting is client-facing only when somebody from outside was invited', () => {
+  const flags = (agendaHistory: BrainRead['agendaHistory']): Array<boolean | undefined> => {
+    const adapted = brainToDashboard({ ...FIXTURE, agendaHistory })
+    return [
+      ...adapted.deals.flatMap((d) => d.call_grades.map((g) => g.is_client_facing)),
+      ...adapted.account_graph.nodes.map((n) => n.is_client_facing)
+    ]
+  }
+
+  it('says nothing for a meeting about a client with no invite', () => {
+    expect(flags(undefined).every((f) => f === undefined)).toBe(true)
+  })
+
+  it('says nothing for an internal meeting about a client', () => {
+    const inside = (FIXTURE.agendaHistory ?? []).map((r) => ({ ...r, attendees: [{ email: 'sam@mantu.com' }] }))
+    expect(flags(inside).every((f) => f === undefined)).toBe(true)
   })
 })
 

@@ -309,6 +309,16 @@ describe('brain brief port', () => {
       })
       expect(await rolesOf(person)).toEqual([{ name: 'Dana Reyes', role: 'Head of Ops [edited by you, 2026-11-14]' }])
     })
+
+    it('a role with no recorded meeting that nobody typed is not shown as an edit', async () => {
+      const person = personWith({
+        role: 'Head of Ops',
+        role_provenance: { value: 'Head of Ops', source_file: '', date: '2026-11-14', confidence: 'EXTRACTED' }
+      })
+      expect(await rolesOf(person)).toEqual([
+        { name: 'Dana Reyes', role: 'Head of Ops [source not recorded, 2026-11-14]' }
+      ])
+    })
   })
 
   describe('the guard that a saved brief is stored under', () => {
