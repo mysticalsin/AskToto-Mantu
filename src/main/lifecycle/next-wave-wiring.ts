@@ -15,6 +15,7 @@ import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { powerMonitor, type BrowserWindow, type IpcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import type { Settings } from '@shared/ipc'
+import type { PersonEntity } from '@shared/brain'
 import type { LocalMcpStatus, MeetingWebhookConfig, MeetingWebhookEvent, VoiceCommandRoute } from '@shared/local-tools'
 import {
   DEFAULT_MEETING_DETECTION_CONFIG,
@@ -680,12 +681,17 @@ export function createProductionNextWaveWiring(host: {
       const s = host.getSettings()
       const q = name.trim().toLowerCase()
       const slugs = await loadEntitySlugs(s, 'person').catch(() => [])
-      for (const slug of slugs.slice(0, 80)) {
+      const found: PersonEntity[] = []
+      for (const slug of q ? slugs : []) {
         const p = await loadPerson(s, slug).catch(() => null)
-        if (p && !isUsersEntry(p, s) && p.name.toLowerCase().includes(q))
-          return { ...p, stance_trail: p.stance_trail.filter((t) => t.said) }
+        if (p && !isUsersEntry(p, s) && p.name.toLowerCase().includes(q)) found.push(p)
       }
-      return null
+      const exact = found.filter((p) => p.name.trim().toLowerCase() === q)
+      const matches = exact.length > 0 ? exact : found
+      // Several people answer to the name: they are listed, none is picked.
+      if (matches.length > 1) return { matches: matches.slice(0, 20).map((p) => ({ name: p.name })) }
+      const person = matches[0]
+      return person ? { ...person, stance_trail: person.stance_trail.filter((t) => t.said) } : null
     },
     listCommitments: async (status = 'open', limit = 20) => {
       const s = host.getSettings()
