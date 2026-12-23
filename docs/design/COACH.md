@@ -13,6 +13,8 @@ Used it / Skip. A line written by the model is shown only when code can check it
 | Length | the line to say is over 16 words |
 | Numbers and dates | it holds a number, weekday, month or "tomorrow" style word that was not said, noted or set as the goal |
 | Names | it holds a capitalised name that was not said, noted or set as the goal |
+| Feelings | it says how someone feels in words nobody said ("you seem", "frustrated") |
+| Quoted words | it puts words in quotation marks that were not said |
 | Language | it is clearly written in the other language (English or French) |
 
 There are no ready-made objection lines and no discovery filler. A model failure shows nothing.

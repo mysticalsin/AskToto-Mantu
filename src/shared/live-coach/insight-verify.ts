@@ -101,6 +101,14 @@ function dirty(text: string): boolean {
   return injectionLike(text) || LINK_OR_DASH.test(text) || FEEL.test(text)
 }
 
+/** Words put in quotation marks are offered as somebody's own: they must be in a sent line, as said. */
+function misquotes(text: string, sent: readonly CoachSentLine[]): boolean {
+  const spoken = sent.map((line) => ` ${normalizeQuote(line.text)} `)
+  return [...text.matchAll(/["“«]([^"“”«»]+)["”»]/g)].some(
+    ([, quoted]) => !spoken.some((line) => line.includes(` ${normalizeQuote(quoted ?? '')} `))
+  )
+}
+
 function matchedLine(quote: string, sent: readonly CoachSentLine[], kind: InsightDraft['kind']): CoachSentLine | null {
   const wanted = normalizeQuote(quote)
   if (wanted.length < 12 || words(wanted) < 4) return null
@@ -127,6 +135,7 @@ export function verifyInsight(input: {
   const { confidence } = insight
   if (confidence !== undefined && !(confidence >= floor && confidence <= 1)) return null
   if (dirty(insight.say) || dirty(insight.why)) return null
+  if (misquotes(insight.say, sent) || misquotes(insight.why, sent)) return null
   const line = matchedLine(insight.evidenceQuote, sent, insight.kind)
   if (!line) return null
   if ((insight.kind === 'objection' || insight.kind === 'answer') && nowMs - line.t > STALE_MS) return null

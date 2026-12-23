@@ -1,5 +1,6 @@
 /** When the coach asks the model at all, and which part of the call it sends. Most moments need no tip. */
 import type { TranscriptLine } from '../transcript-line'
+import { COACH_WINDOW_MAX_LINES } from './analysis'
 import { speechLines } from './pace'
 
 /** Never two checks closer than this. */
@@ -27,7 +28,7 @@ export function recentWindow(lines: readonly TranscriptLine[]): WindowLine[] {
   const newest = speech.length > 0 ? speech[speech.length - 1].t : 0
   const picked: WindowLine[] = []
   let chars = 0
-  for (let i = speech.length - 1; i >= 0; i--) {
+  for (let i = speech.length - 1; i >= 0 && picked.length < COACH_WINDOW_MAX_LINES; i--) {
     const { speaker, t, name } = speech[i]
     if (t < newest - WINDOW_MS) break
     const text = speech[i].text.trim().slice(0, LINE_MAX_CHARS)

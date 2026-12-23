@@ -11,18 +11,22 @@ type ReflexCapture = CoachModelOutput['captures'][number]
 const COMMITMENT_RE =
   /\b(i(?:'ll| will) send|i(?:'ll| will) share|i(?:'ll| will) follow up|we(?:'ll| will) send|we(?:'ll| will) deliver|we(?:'ll| will) prepare|by (?:monday|tuesday|wednesday|thursday|friday|tomorrow|next week|end of week)|je vous envoie|je vais envoyer|on vous envoie|on partage|d['’]ici (?:lundi|mardi|mercredi|jeudi|vendredi|demain|la semaine prochaine))\b/i
 
+/** At least 4 words in a row as said, at most 18 words and 140 characters. An over-long word (a link) is stepped over. */
 function extractEvidenceQuote(text: string): string | null {
   const words = text.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean)
-  if (words.length < 4) return null
-  let quote = ''
-  let count = 0
-  for (const word of words) {
-    const next = quote ? `${quote} ${word}` : word
-    if (next.length > 140 || count === 18) break
-    quote = next
-    count += 1
+  for (let start = 0; start <= words.length - 4; start++) {
+    let quote = words[start] ?? ''
+    if (quote.length > 140) continue
+    let count = 1
+    for (const word of words.slice(start + 1)) {
+      const next = `${quote} ${word}`
+      if (next.length > 140 || count === 18) break
+      quote = next
+      count += 1
+    }
+    if (count >= 4) return quote
   }
-  return count >= 4 ? quote : null
+  return null
 }
 
 function compactCaptureText(text: string): string {

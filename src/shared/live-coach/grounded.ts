@@ -21,7 +21,15 @@ const VALUES: readonly string[] = [
   'ten dix',
   'eleven onze',
   'twelve douze',
+  'thirteen treize',
+  'fourteen quatorze',
   'fifteen quinze',
+  'sixteen seize',
+  'seventeen',
+  'eighteen',
+  'nineteen',
+  'billion milliard milliards',
+  'dozen douzaine',
   'twenty vingt',
   'thirty trente',
   'forty quarante',
@@ -87,13 +95,27 @@ function namesIn(text: string): string[] {
   return found
 }
 
+/** Words that say how someone feels, English and French. "Happy to help" is an offer, not a feeling. */
+const FEELING =
+  /(?<!\p{L})(?:frustrat\p{L}*|angry|anxious|nervous|bored|distracted|inattentive|stressed|upset|fearful|annoyed|confused|sad|happy(?! to)|unhappy|irritated|hesitant|uncomfortable|worried|excited|en col[eè]re|frustr[eé]e?s?|stress[eé]e?s?|distraite?s?|ennuy[eé]e?s?|nerveux|nerveuse|anxieux|anxieuse|inqui[eè]te?s?)(?!\p{L})/giu
+/** Reading a mood off someone is a guess whatever word follows. */
+const READS_A_MOOD = /(?<!\p{L})(?:you (?:seem|sound|look)|vous (?:semblez|paraissez|avez l['’]air))(?!\p{L})/iu
+
+/** True when `written` says how someone feels and nobody said so. */
+function infersFeeling(written: string, known: string): boolean {
+  if (READS_A_MOOD.test(written)) return true
+  const said = new Set(wordsOf(known))
+  return (written.match(FEELING) ?? []).some((found) => !wordsOf(found).every((word) => said.has(word)))
+}
+
 /**
- * True when `written` names a value, date word or person that `known` never does. Digits are checked by the caller.
+ * True when `written` names a value, date word, person or feeling that `known` never does. Digits are checked by the caller.
  * A French number or weekday answers an English one and the reverse, so a mixed call is not punished.
  */
 export function addsUnsaidDetail(written: string, known: string): boolean {
   const values = valuesIn(known)
   for (const value of valuesIn(written)) if (!values.has(value)) return true
+  if (infersFeeling(written, known)) return true
   const hay = new Set(wordsOf(known))
   return namesIn(written).some((name) => !wordsOf(name).every((part) => hay.has(part)))
 }
