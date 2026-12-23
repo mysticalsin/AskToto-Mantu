@@ -5,6 +5,17 @@ import { tmpdir } from 'node:os'
 import type { TokenCacheContext } from '@azure/msal-node'
 
 vi.mock('electron')
+const held = vi.hoisted(() => ({ times: 0 }))
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>()
+  return {
+    ...actual,
+    renameSync: (from: string, to: string) => {
+      if (held.times-- > 0) throw Object.assign(new Error('EPERM'), { code: 'EPERM' })
+      actual.renameSync(from, to)
+    }
+  }
+})
 vi.mock('./logger', () => ({
   auditLog: vi.fn(),
   setAuditActor: vi.fn(),
@@ -145,6 +156,24 @@ describe('the sign-in token cache plugin keeps the file as the authority', () =>
     ctx.changed = true
     await plugin.afterCacheAccess(asContext(ctx))
     expect(existsSync(cachePath)).toBe(true)
+    expect(secrets.decryptSecret(readFileSync(cachePath))).toBe(cacheWith(B, 'synthetic-rt-b'))
+  })
+
+  it('saves the cache although Windows briefly holds the file', async () => {
+    const platform = process.platform
+    const plugin = auth.makeCachePlugin()
+    const ctx = fakeContext(null)
+    await plugin.beforeCacheAccess(asContext(ctx))
+    ctx.store = cacheWith(B, 'synthetic-rt-b')
+    ctx.changed = true
+    held.times = 2
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    try {
+      await plugin.afterCacheAccess(asContext(ctx))
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform, configurable: true })
+      held.times = 0
+    }
     expect(secrets.decryptSecret(readFileSync(cachePath))).toBe(cacheWith(B, 'synthetic-rt-b'))
   })
 
