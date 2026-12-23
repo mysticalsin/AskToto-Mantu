@@ -583,6 +583,12 @@ describe('the cheap model hands a question over', () => {
     expect(q.done.mock.calls[0][0].model).toBe('sonnet-fallback')
   })
 
+  it('a provider whose step up is more effort on the same model also hands over', () => {
+    const none = { providerModels: {}, providerModelsThinking: {}, providerModelsDeep: {} }
+    expect(stepUpModule?.hasStepUpModel('mistral', none, { mode: 'answer' })).toBe(true)
+    expect(stepUpModule?.hasStepUpModel('custom', none, { mode: 'answer' })).toBe(false)
+  })
+
   it('a second question starts cheap again, with the rule', () => {
     const a = ask()
     a.say(0, MARKER)
