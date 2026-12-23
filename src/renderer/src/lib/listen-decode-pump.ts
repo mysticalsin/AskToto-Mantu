@@ -298,7 +298,7 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
     if (themDegradedRef) dropHeldCloudAudio(queue.current, themDegradedRef)
     syncAdmittedEpoch(queue, sessionEpochRef.current)
     refillAdmittedLive(queue.current, admittedOverflow(queue), MAX_QUEUE)
-    noteBacklog(queue, readyNow(), setState)
+    noteBacklog(queue, readyNow(), setState, busy.current)
     if (!readyNow() || busy.current || queue.current.length === 0) return
     const job = takeWindow(queue, queue.current) as LiveAudioWindow
     if (!job) return

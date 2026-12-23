@@ -39,7 +39,7 @@ interface StartPreflightDeps {
   /** False only when the preferred engine's model is known to be absent. */
   modelReady?(engine: 'whisper' | 'cohere'): Promise<boolean>
   /** Whether the on-device backup understands the pinned speech language. */
-  parakeetCovers?(): Promise<boolean>
+  parakeetCovers?(language: string): Promise<boolean>
 }
 
 export { MODEL_FALLBACK_NOTE }
@@ -47,7 +47,6 @@ export { MODEL_FALLBACK_NOTE }
 type PreflightBridge = {
   parakeetStatus?: () => Promise<{ ready: boolean }>
   whisperTierState?: () => Promise<{ ready?: boolean; cohere?: { ready?: boolean } }>
-  getSettings?: () => Promise<{ asrLanguage?: string }>
 }
 const preflightBridge = (): PreflightBridge | undefined =>
   (globalThis as unknown as { window?: { toto?: PreflightBridge } }).window?.toto
@@ -69,7 +68,7 @@ const defaultPreflightDeps: StartPreflightDeps = {
     const state = await preflightBridge()?.whisperTierState?.()
     return (engine === 'cohere' ? state?.cohere?.ready : state?.ready) !== false
   },
-  parakeetCovers: async () => parakeetCoversLanguage((await preflightBridge()?.getSettings?.())?.asrLanguage ?? 'auto')
+  parakeetCovers: async (language) => parakeetCoversLanguage(language)
 }
 
 /**
@@ -81,7 +80,8 @@ export async function gateStartEngine(
   requested: ListenStartEngine,
   enterpriseLive: Parameters<typeof resolveEnterpriseLiveProfile>[0] | undefined,
   cloudSttProvider: Parameters<typeof shouldUseCloudSttEngine>[1],
-  deps: StartPreflightDeps = defaultPreflightDeps
+  deps: StartPreflightDeps = defaultPreflightDeps,
+  language = 'auto'
 ): Promise<StartEngineGate & { note: string | null }> {
   const gate = resolveStartEngine(requested, resolveEnterpriseLiveProfile(enterpriseLive ?? {}), cloudSttProvider)
   const kept = { ...gate, note: null }
@@ -90,7 +90,7 @@ export async function gateStartEngine(
   if (gate.engine === 'cohere' || deps.whisperRuntimeAvailable()) {
     // Listen starts with a ready model rather than waiting for the preferred one to download.
     const usable = (await deps.modelReady?.(gate.engine).catch(() => true)) ?? true
-    if (usable || !((await deps.parakeetCovers?.().catch(() => false)) ?? true)) return kept
+    if (usable || !((await deps.parakeetCovers?.(language).catch(() => false)) ?? true)) return kept
     note = MODEL_FALLBACK_NOTE
   }
   const ready = await deps.parakeetReady().catch(() => false)
@@ -155,6 +155,9 @@ export function noteAfterCapture(
   startedOnDevice = false
 ): string | null {
   if (startedOnDevice) return current ?? ON_DEVICE_FALLBACK_NOTE
-  const keep = [ON_DEVICE_FALLBACK_NOTE, RUNTIME_FALLBACK_NOTE, MODEL_FALLBACK_NOTE].includes(current ?? '')
+  // The last meeting's loss report ('Last meeting: ...') is kept like a start note.
+  const keep =
+    !!current?.startsWith('Last meeting: ') ||
+    [ON_DEVICE_FALLBACK_NOTE, RUNTIME_FALLBACK_NOTE, MODEL_FALLBACK_NOTE].includes(current ?? '')
   return engine === 'whisper' || keep ? (current ?? note) : note
 }

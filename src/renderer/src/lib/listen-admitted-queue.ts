@@ -30,6 +30,8 @@ interface AdmittedSlot {
   /** Speech samples in the window being decoded, and in windows whose decode failed. */
   inFlight: number
   lost: number
+  /** Set when the cap first refuses speech, and 'told' once the person has been told. */
+  refused?: 'new' | 'told'
 }
 
 const slots = new WeakMap<object, AdmittedSlot>()
@@ -37,14 +39,21 @@ const slots = new WeakMap<object, AdmittedSlot>()
 /** Waiting speech past the live cap: 30 minutes of 16 kHz Float32, about 115 MB. The start is what is kept. */
 export const MAX_PARKED_SPEECH_SAMPLES = 30 * 60 * 16_000
 
+// Measured once per window: waiting audio reaches 30 minutes, too much to rescan after every decode.
+const measured = new WeakMap<Float32Array, boolean>()
+
 export function windowIsAdmitted(audio: Float32Array | null | undefined): boolean {
   if (!audio || audio.length === 0) return false
+  const known = measured.get(audio)
+  if (known !== undefined) return known
   let sum = 0
   for (let i = 0; i < audio.length; i += 1) {
     const sample = audio[i] ?? 0
     sum += sample * sample
   }
-  return Math.sqrt(sum / audio.length) >= ADMIT_RMS
+  const admitted = Math.sqrt(sum / audio.length) >= ADMIT_RMS
+  measured.set(audio, admitted)
+  return admitted
 }
 
 export function admittedSlot(queueRef: object): AdmittedSlot {
@@ -64,12 +73,23 @@ export function syncAdmittedEpoch(queueRef: object, epoch: number): AdmittedSlot
     slot.newest = null
     slot.inFlight = 0
     slot.lost = 0
+    slot.refused = undefined
     slot.epoch = epoch
+    publishWaitingSpeech(0)
   }
   return slot
 }
 
+/** Read at quit time by main and by the in-app Quit: how much captured speech has no text yet. */
+function publishWaitingSpeech(samples: number): void {
+  const shared = globalThis as { window?: { __metisWaitingSpeechSeconds?: number; __metisQuitAccepted?: boolean } }
+  if (!shared.window) return
+  shared.window.__metisWaitingSpeechSeconds = Math.round(samples / 16_000)
+  if (samples === 0) shared.window.__metisQuitAccepted = false
+}
+
 export function releaseAdmittedQueue(queueRef: object): void {
+  publishWaitingSpeech(0)
   const slot = slots.get(queueRef)
   if (!slot) return
   slot.overflow.length = 0
@@ -102,13 +122,16 @@ export function offerParkedWindow<T extends { audio: Float32Array }>(
   coalesce: boolean,
   cap: number,
   offer: (queue: T[], job: T, coalesce: boolean) => void,
-  slot?: { lost: number }
+  slot?: { lost: number; refused?: 'new' | 'told' }
 ): void {
   if (overflow.length > 0 && !windowIsAdmitted(job.audio)) return
   const parked = overflow.reduce((sum, window) => sum + window.audio.length, 0)
   if (overflow.length > 0 && parked + job.audio.length > MAX_PARKED_SPEECH_SAMPLES) {
     // Refused, and counted: Stop says how much is missing.
-    if (slot && (job as { partial?: boolean }).partial !== true) slot.lost += job.audio.length
+    if (slot && (job as { partial?: boolean }).partial !== true) {
+      slot.lost += job.audio.length
+      slot.refused ??= 'new'
+    }
     return
   }
   if (overflow.length > 0) offer(overflow, job, coalesce)
@@ -235,13 +258,25 @@ export const BEHIND_MSG = 'Transcription is running behind. The text will catch 
 const BEHIND_AFTER_SAMPLES = 30 * 16_000
 const CAUGHT_UP_SAMPLES = 6 * 16_000
 
-/** One notice while decoding is clearly behind real time. It never replaces another note. */
+export const FULL_MSG = 'Transcription is too far behind. New speech is no longer being kept.'
+
+/** One notice while decoding is clearly behind real time, and a plainer one once new speech is being refused. */
 export function noteBacklog<S extends { error: string | null }>(
   queueRef: { current: SpeechWindow[] },
   ready: boolean,
-  setState: (next: (state: S) => S) => void
+  setState: (next: (state: S) => S) => void,
+  busy = false
 ): void {
+  const slot = admittedSlot(queueRef)
   const waiting = waitingSamples(queueRef, queueRef.current)
+  publishWaitingSpeech(waiting + (busy ? slot.inFlight : 0))
+  if (slot.refused === 'new') {
+    slot.refused = 'told'
+    setState((s) => ({ ...s, error: FULL_MSG }))
+  } else if (slot.refused === 'told' && waiting < MAX_PARKED_SPEECH_SAMPLES - 60 * 16_000) {
+    slot.refused = undefined
+    setState((s) => (s.error === FULL_MSG ? { ...s, error: null } : s))
+  }
   if (ready && waiting > BEHIND_AFTER_SAMPLES)
     setState((s) => (s.error == null || s.error === MODEL_FALLBACK_NOTE ? { ...s, error: BEHIND_MSG } : s))
   else if (waiting < CAUGHT_UP_SAMPLES) setState((s) => (s.error === BEHIND_MSG ? { ...s, error: null } : s))

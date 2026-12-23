@@ -64,7 +64,7 @@ import {
 } from './lib/recap-write-coordinator'
 import { type RetiringMeeting, retiringMeeting } from './lib/retiring-meeting'
 import { IDLE_SESSION, advanceMeetingSession, canStop, drainAction, stopInProgress } from './lib/meeting-session'
-import { QUIT_DRAIN_CAP_MS, drainWithCap } from './lib/quit-flush'
+import { QUIT_DRAIN_CAP_MS, askBeforeDroppingSpeech, drainWithCap, okToLeave } from './lib/quit-flush'
 import { fetchSpotlightWinsFrom } from './lib/spotlight-wins'
 import { classifiedLiveMode, savedRecapMode, useModesUsed } from './lib/modes-used'
 import { useAppSoundCues } from './lib/app-sound-cues'
@@ -1008,9 +1008,9 @@ export function App(): JSX.Element {
       const source = settings?.audioSource ?? 'both'
       if (!cloudConsentFlow.authorizeSettingsStart(settings, rescueExisting, acceptedCloudConsent, afterStart)) return
       if (listen.listening && stopInProgress(meetingSessionRef.current)) {
-        // Starting now would abort the drain and drop its tail. One rule for every caller: join the drain, save the
-        // meeting being left with its drained lines (unless a reset or quit hand-off already saves it), start once.
-        if (newMeetingWaitRef.current) return
+        // Never abort the drain. One rule for every caller: join it, save the meeting being left, start once.
+        const again = (): void => startListen(rescueExisting, acceptedCloudConsent, afterStart)
+        if (newMeetingWaitRef.current || askBeforeDroppingSpeech(navigationGuard, listen.stopWaiting(), again)) return
         newMeetingWaitRef.current = true
         const saves = drainAction(meetingSessionRef.current) !== 'none' // a reset or quit hand-off saves from its own callback
         advanceMeetingSession(meetingSessionRef, 'hand-off')
@@ -1023,6 +1023,7 @@ export function App(): JSX.Element {
           if (saves) void persistLiveMeetingOnExitRef.current?.(snapshot, undefined, retiring)
           if (owner === meetingStartRef.current) startListen(false, acceptedCloudConsent, afterStart)
         })
+        listen.endStopWait() // a model that has not loaded is not waited for once a new meeting is asked for
         return
       }
       advanceMeetingSession(meetingSessionRef, 'start')
@@ -1298,7 +1299,7 @@ export function App(): JSX.Element {
   const toggleListen = useCallback(
     () =>
       runListenToggle(
-        { listening: listen.listening, stopInProgress: stopInProgress(meetingSessionRef.current) },
+        { listening: listen.listening && !listen.stopWaiting(), stopInProgress: stopInProgress(meetingSessionRef.current) },
         {
           startListen: (onStarted) =>
             guardReviewNav(() => {
@@ -1492,8 +1493,7 @@ export function App(): JSX.Element {
             void persistAndRetireLiveMeeting(snapshot)
           })
         }
-        startListen(false)
-        setNewMeetingToast(true)
+        startListen(false, undefined, () => setNewMeetingToast(true)) // the toast waits for the real start
       }),
     [ask.cancel, persistAndRetireLiveMeeting, startListen, listen.listening, settings?.audioSource]
   )
@@ -1510,16 +1510,16 @@ export function App(): JSX.Element {
   }, [ask.cancel, persistAndRetireLiveMeeting, listen.listening, listen.lines, listen.getLines, listen.stop])
 
   const quitApp = useCallback(async (): Promise<void> => {
+    if (!(await okToLeave(navigationGuard))) return
     await flushLiveMeeting()
     await window.toto.quit()
   }, [flushLiveMeeting])
 
   const logOut = useCallback(async (): Promise<void> => {
+    if (!(await okToLeave(navigationGuard))) return
     await flushLiveMeeting()
-    // auth.signOut() — not window.toto.signOut() directly — is the only sign-out path that also
-    // refresh()es auth.status afterward, so the SignInWall gate flips the instant this resolves instead of
-    // leaving the renderer stale-signed-in until the next 5-minute poll or a window focus/blur (see
-    // useAuth's own signOut for why; calling the bare IPC method here bypassed that refresh entirely).
+    // auth.signOut(), not window.toto.signOut(): only it also refresh()es auth.status, so the SignInWall gate
+    // flips as soon as this resolves (see useAuth's signOut).
     await auth.signOut()
   }, [flushLiveMeeting, auth.signOut])
 

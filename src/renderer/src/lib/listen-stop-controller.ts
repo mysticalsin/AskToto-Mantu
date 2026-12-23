@@ -2,6 +2,7 @@
 import type { CloudSpeechController } from './cloud-speech-controller'
 import type { CaptureDegraded, CaptureHealth } from './listen-capture-state'
 import {
+  carryMissingNotice,
   FINISHING_MSG,
   missingSpeechMessage,
   settleStopCallbacks,
@@ -21,7 +22,13 @@ import { pausedMicNeedsRecovery } from './listen-audio-recovery'
 import type { MeetingPhase } from '@shared/meeting-phase'
 import type { RecognizerStatus } from './listen-recognizer-status'
 import { unheldLength } from './listen-queue-policy'
-import { admittedOverflowCount, BEHIND_MSG, missingSpeechSamples, releaseAdmittedQueue } from './listen-admitted-queue'
+import {
+  admittedOverflowCount,
+  BEHIND_MSG,
+  FULL_MSG,
+  missingSpeechSamples,
+  releaseAdmittedQueue
+} from './listen-admitted-queue'
 import { parakeetWarming } from './listen-parakeet-window'
 import { loadModelForStop } from './listen-stop-model-load'
 import {
@@ -469,6 +476,8 @@ export function createListenStopController(getHost: () => Record<string, any>) {
         queue.current = [] // drop anything still undispatched once the bounded drain ends
         releaseAdmittedQueue(queue)
         clearProvisional()
+        const missed = missingSpeechMessage(operation.missingSamples)
+        if (missed) getHost().appendNote?.(missed) // the saved meeting says what it does not have
         pendingWhisperEmbedRef.current = null
         pendingWhisperStartedAtRef.current = undefined
         themRunRef.current = ''
@@ -493,7 +502,9 @@ export function createListenStopController(getHost: () => Record<string, any>) {
           if (ownedSession) releaseMeetingAdmission(startedAt)
           // A speech failure ends with its meeting.
           const shown = sessionRef.current.error
-          const priorError = loadFailedRef.current || shown === BEHIND_MSG || shown === FINISHING_MSG ? null : shown
+          const passing = [BEHIND_MSG, FULL_MSG, FINISHING_MSG].includes(shown ?? '')
+          const priorError = loadFailedRef.current || passing ? null : shown
+          carryMissingNotice(missingSpeechMessage(operation.missingSamples ?? 0))
           const error = stopBannerError(priorError, operation, finalizeIncomplete)
           commitSession({ type: 'STOP_DRAINED', epoch: myEpoch, error })
           if (sessionRef.current.phase === 'drained') {
@@ -532,7 +543,7 @@ export function createListenStopController(getHost: () => Record<string, any>) {
       const waitForDrain = (): void => {
         if (sessionEpochRef.current !== myEpoch || stopDrainRef.current !== operation) return
         const outstanding = outstandingWork()
-        if (outstanding === 0) {
+        if (outstanding === 0 || operation.giveUp) {
           finishTeardown()
           return
         }
@@ -666,7 +677,17 @@ export function createListenStopController(getHost: () => Record<string, any>) {
     workerRef.current?.terminate()
     workerRef.current = null
   }
+  /** Stop is waiting for a model that has not loaded or warmed up yet. */
+  const stopWaiting = (): boolean => !!stopDrainRef.current && (!readyNow() || parakeetWarming())
+  /** A new Start during that wait ends it: the drain reports what is missing, then the Start runs. */
+  const endStopWait = (): boolean => {
+    if (!stopWaiting()) return false
+    stopDrainRef.current.giveUp = true
+    return true
+  }
   return {
+    stopWaiting,
+    endStopWait,
     onFlushAck,
     failAdmittedCapture,
     pause,

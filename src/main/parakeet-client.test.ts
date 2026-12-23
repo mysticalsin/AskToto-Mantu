@@ -804,6 +804,25 @@ describe('Parakeet utilityProcess client', () => {
     child.emit('exit', 0)
   })
 
+  it('does not reclaim the helper for memory while a meeting holds it', async () => {
+    const { holdParakeetWhile } = await import('./parakeet-hold')
+    let recording = true
+    holdParakeetWhile(() => recording)
+    const first = api.parakeetTranscribe(speechChunk(16))
+    const req = await waitForRequest(child, 'transcribe')
+    child.emit('message', { type: 'result', id: req.id, text: 'one' })
+    await first
+
+    await api.parakeetReleaseIfIdle()
+    expect(child.kill).not.toHaveBeenCalled()
+
+    recording = false
+    const released = api.parakeetReleaseIfIdle()
+    expect(child.kill).toHaveBeenCalledTimes(1)
+    child.emit('exit', 0)
+    await released
+  })
+
   it('parakeetReleaseIfIdle reclaims an idle helper without interrupting an active transcription', async () => {
     const active = api.parakeetTranscribe(speechChunk(16))
     const req = await waitForRequest(child, 'transcribe')
