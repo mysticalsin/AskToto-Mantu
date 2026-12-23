@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { assessDeal, RISK_HIGH_AT } from './dealRisk'
 import { call, commitment, dealStub, moment, objection } from './testkit'
@@ -79,5 +81,13 @@ describe('assessDeal', () => {
     const a = assessDeal(dealStub({ meetings: meetings('2026-02-27') }), [healthy('2026-02-27')], NOW)
     const b = assessDeal(dealStub({ meetings: meetings('2026-02-27') }), [{ ...healthy('2026-02-27'), moments: [moment('listening', 'q')] }], NOW)
     expect(b.level).toBe(a.level)
+  })
+})
+
+describe('the reason reads as words', () => {
+  it('carries no rule number and no raw date', () => {
+    const source = readFileSync(resolve(__dirname, 'dealRisk.ts'), 'utf8')
+    expect(source).not.toMatch(/['`]Rule \d/)
+    expect(source).not.toMatch(/\$\{latest\.date\}/)
   })
 })
