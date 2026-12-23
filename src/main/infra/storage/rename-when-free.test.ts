@@ -75,12 +75,15 @@ describe('a file briefly held by another program on Windows', () => {
     expect(readFileSync(file, 'utf8')).toBe('new')
   })
 
-  it('still puts an unpacked runtime folder in place', () => {
+  it('still puts an unpacked runtime folder in place, without stopping the main thread', async () => {
+    const waits = vi.spyOn(Atomics, 'wait')
     const unpacked = join(dir, 'unpacked')
     mkdirSync(unpacked)
     writeFileSync(join(unpacked, 'node.exe'), 'bin')
     held.code = 'EACCES'
-    promoteManagedNodeExtract(unpacked, join(dir, 'runtime'))
+    await promoteManagedNodeExtract(unpacked, join(dir, 'runtime'))
+    expect(waits).not.toHaveBeenCalled()
+    waits.mockRestore()
     expect(existsSync(join(dir, 'runtime', 'node.exe'))).toBe(true)
   })
 
@@ -92,6 +95,19 @@ describe('a file briefly held by another program on Windows', () => {
     expect(readFileSync(file, 'utf8')).toBe('old')
     expect(held.calls).toBeGreaterThan(1)
     expect(held.calls).toBeLessThan(10)
+  })
+
+  it('never stops the main thread for more than 50 ms, however long the hold lasts', () => {
+    const waits: number[] = []
+    const spy = vi.spyOn(Atomics, 'wait').mockImplementation((_array, _index, _value, ms) => {
+      waits.push(ms ?? 0)
+      return 'timed-out'
+    })
+    const file = join(dir, 'settings.json')
+    held.times = 1000
+    expect(() => writeFileDurableSync(file, 'new', 0o600)).toThrow(/EPERM/)
+    expect(waits.reduce((sum, ms) => sum + ms, 0)).toBeLessThanOrEqual(50)
+    spy.mockRestore()
   })
 
   it('does not repeat an error that is not a hold', () => {

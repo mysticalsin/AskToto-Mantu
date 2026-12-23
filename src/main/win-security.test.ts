@@ -87,6 +87,7 @@ import {
   readTrustedAdminManagedBytes,
   WINDOWS_POWERSHELL,
   resetAclMemoForTests,
+  settleAclRefreshForTests,
   type AclProbe
 } from './win-security'
 import { getAllowedProviders, getLockedKeys, resetAdminManagedCache, resetAdminManagedCacheForTests } from './store'
@@ -579,22 +580,33 @@ describe('ACL verdict memo — one probe per burst, never across a swap (MQA-028
     }
   })
 
-  it('gives the one repeat after a failed probe longer than the first, so a slow PC still reads its policy', () => {
+  it('gives a PC too slow for both probes a longer look off the main thread, so it still reads its policy', async () => {
     // A cold PowerShell behind an antivirus scan can pass 8s; two such answers switch the policy off.
     vi.useFakeTimers()
     const base = Date.now()
     vi.setSystemTime(base)
     const limits: number[] = []
     resetAclMemoForTests()
-    managedBytesRace.captureProbe = (args) => limits.push((args[2] as { timeout: number }).timeout)
     managedBytesRace.aclOutput = 'no answer'
+    managedBytesRace.captureProbe = (args) => {
+      limits.push((args[2] as { timeout: number }).timeout)
+      // The third probe is the background one, and it is answered.
+      if (limits.length === 3)
+        managedBytesRace.aclOutput = JSON.stringify({
+          owner: SYSTEM,
+          aces: [{ sid: SYSTEM, rights: FULL, type: 'Allow' }]
+        })
+    }
+    expect(readTrustedAdminManaged(file)).toBeNull()
+    vi.setSystemTime(base + 6_000)
     expect(readTrustedAdminManaged(file)).toBeNull()
 
-    vi.setSystemTime(base + 6_000)
-    managedBytesRace.aclOutput = JSON.stringify({ owner: SYSTEM, aces: [{ sid: SYSTEM, rights: FULL, type: 'Allow' }] })
+    await settleAclRefreshForTests()
     expect(readTrustedAdminManaged(file)).toBe(CONTENT)
-    expect(limits[0]).toBe(8000)
-    expect(limits[1]).toBeGreaterThanOrEqual(20_000)
+    // Nothing that holds the main thread waits longer than the first probe.
+    expect(limits.slice(0, 2)).toEqual([8000, 8000])
+    expect(limits[2]).toBeGreaterThanOrEqual(20_000)
+    expect(limits).toHaveLength(3)
     managedBytesRace.captureProbe = null
   })
 

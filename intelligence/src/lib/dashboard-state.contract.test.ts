@@ -53,7 +53,7 @@ describe('MQA-221 — a failed refresh is never swallowed behind a good snapshot
   })
 
   it('the page renders the staleness, instead of only storing it', () => {
-    expect(app).toMatch(/const \{ data, loading, error, stale \} = useDashboardData\(\)/)
+    expect(app).toMatch(/const \{ data, loading, error, stale\b[^}]*\} = useDashboardData\(\)/)
     expect(app).toMatch(/\{data && stale &&/)
     expect(app).toMatch(/Showing the last successful read\. The latest refresh failed/)
     expect(app).toMatch(/role="status"/)

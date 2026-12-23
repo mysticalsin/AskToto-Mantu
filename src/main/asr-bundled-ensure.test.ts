@@ -277,7 +277,9 @@ describe('asr-bundled-ensure', () => {
       manifestIdentity: componentManifestIdentity(WHISPER_BASE_Q8),
       evidence: 'prior-activation-and-size-checked'
     }
-    const resolve = vi.spyOn(SpeechPackResolver, 'resolveSpeechPack').mockResolvedValue(readiness)
+    const resolve = vi
+      .spyOn(SpeechPackResolver, 'resolveInstalledSpeechPack')
+      .mockResolvedValue({ component: WHISPER_BASE_Q8, readiness })
     try {
       await expect(resolveSelectedSpeechPack('whisper')).resolves.toEqual({
         componentId: null,
@@ -310,7 +312,9 @@ describe('asr-bundled-ensure', () => {
       manifestIdentity: componentManifestIdentity(WHISPER_BASE_Q8),
       evidence: 'prior-activation-and-size-checked'
     }
-    const resolve = vi.spyOn(SpeechPackResolver, 'resolveSpeechPack').mockResolvedValue(readiness)
+    const resolve = vi
+      .spyOn(SpeechPackResolver, 'resolveInstalledSpeechPack')
+      .mockResolvedValue({ component: WHISPER_BASE_Q8, readiness })
     try {
       await expect(asrModelProtocolSpeechPackOptions()).resolves.toEqual({ useOnlySpeechPackModels: true })
       expect(resolve).not.toHaveBeenCalled()

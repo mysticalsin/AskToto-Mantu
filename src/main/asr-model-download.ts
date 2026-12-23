@@ -38,7 +38,7 @@ import {
   type AsrModelFile,
   type AsrModelSpec
 } from './asr-model-manifest'
-import { renameWhenFreeSync } from './infra/storage/durable-write'
+import { renameWhenFree } from './infra/storage/durable-write'
 
 /** Same headroom rule and rationale as the LLM downloader — see assertRoomFor there. */
 const DISK_HEADROOM_BYTES = 512 * 1024 * 1024
@@ -286,8 +286,7 @@ async function downloadOne(
       )
     }
     // Only now may it exist under its real name. A removal must not rename onto a newer transfer.
-    stopped()
-    renameWhenFreeSync(partial, dest)
+    await renameWhenFree(partial, dest, stopped)
   } catch (err) {
     ctrl.abort()
     if (output && outputClosed) {
