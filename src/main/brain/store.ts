@@ -690,7 +690,10 @@ export async function indexUnavailableAsync(s: Settings): Promise<IndexUnavailab
 
 export { indexUnavailableMessage }
 
-export async function rebuildUnavailableError(s: Settings, opts?: { allowPreserveUnreadable?: boolean }): Promise<string | null> {
+export async function rebuildUnavailableError(
+  s: Settings,
+  opts?: { allowPreserveUnreadable?: boolean }
+): Promise<string | null> {
   const cause = await indexUnavailableAsync(s)
   if (!cause || (cause === 'undecryptable' && opts?.allowPreserveUnreadable)) return null
   const kept = 'The index was kept, so no data was lost.'

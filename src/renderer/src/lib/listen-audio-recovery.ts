@@ -171,7 +171,11 @@ export async function acquireMic(
         lastErr = fallbackErr
         // Final contingency: relaxed `{ audio: true }` for USB/Bluetooth/aggregate mics that reject
         // channelCount/AEC/NS constraints, plus a single macOS OS-permission ask if NotAllowedError.
-        if (isMicPermissionError(lastErr) && typeof window !== 'undefined' && typeof window.toto?.requestPermissionsUpfront === 'function') {
+        if (
+          isMicPermissionError(lastErr) &&
+          typeof window !== 'undefined' &&
+          typeof window.toto?.requestPermissionsUpfront === 'function'
+        ) {
           await window.toto.requestPermissionsUpfront('microphone').catch(() => null)
           if (signal?.aborted) throw lastErr
         }
@@ -185,7 +189,11 @@ export async function acquireMic(
     } catch (err) {
       if (signal?.aborted) throw err
       lastErr = err
-      if (isMicPermissionError(lastErr) && typeof window !== 'undefined' && typeof window.toto?.requestPermissionsUpfront === 'function') {
+      if (
+        isMicPermissionError(lastErr) &&
+        typeof window !== 'undefined' &&
+        typeof window.toto?.requestPermissionsUpfront === 'function'
+      ) {
         await window.toto.requestPermissionsUpfront('microphone').catch(() => null)
         if (signal?.aborted) throw lastErr
       }

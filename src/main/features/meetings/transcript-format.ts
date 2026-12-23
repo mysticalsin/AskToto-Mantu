@@ -50,7 +50,10 @@ export function participantsFromLines(lines: readonly Pick<TranscriptLine, 'spea
   const seen = new Set<string>()
   for (const line of lines) {
     if (line.speaker === 'unknown' && line.name === 'Note') continue // the app's own note, not a person
-    const label = transcriptSpeakerLabel(line).replace(/[,[\]]/g, ' ').replace(/\s+/g, ' ').trim()
+    const label = transcriptSpeakerLabel(line)
+      .replace(/[,[\]]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
     if (!label || seen.has(label)) continue
     seen.add(label)
     out.push(label)
@@ -137,9 +140,7 @@ export function syncRenamedClustersInRecap(text: string, renames: ReadonlyMap<st
 
   // Split by markdown level-2 subheadings inside Notes & follow-ups so `## Notable quotes` stays verbatim.
   const sections = notesBody.split(/(?=^## )/m)
-  const rewritten = sections
-    .map((sec) => (/^## Notable quotes\b/i.test(sec) ? sec : replaceClusters(sec)))
-    .join('')
+  const rewritten = sections.map((sec) => (/^## Notable quotes\b/i.test(sec) ? sec : replaceClusters(sec))).join('')
 
   if (rewritten === notesBody) return text
   return `${text.slice(0, notesStart)}${rewritten}${text.slice(notesEnd)}`
