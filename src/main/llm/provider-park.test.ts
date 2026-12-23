@@ -124,7 +124,7 @@ describe('a model the provider refused', () => {
     const ask = async (): Promise<void> => {
       let calls = 0
       withModelFallback(
-        { providerId: 'openai', model: 'gpt-4o', handlers: { onDelta: () => {}, onError: () => {} } },
+        { providerId: 'openai', model: 'gpt-4o', handlers: { onDelta: (_: string) => {}, onError: (_: string) => {} } },
         (o) => {
           if (o.model === 'gpt-4o' && calls++ === 0) o.handlers.onError('404 The model does not exist')
           else o.handlers.onDelta('ok')
