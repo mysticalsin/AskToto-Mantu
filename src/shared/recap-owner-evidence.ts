@@ -62,9 +62,12 @@ const REFUSED =
   /\b(?:won't|can't|cannot|not able|i (?:will|can|am|do) not|i don't|je ne|je n'|je (?:[a-z']+ ){0,3}pas|j'ai pas)\b/
 const UNSURE = /\b(?:if|whether|si|not sure|doubt|pense pas|pas sur)\b/
 
+/** "I'll ask Paul to send it" takes nothing on. */
+const HANDS_ON = /\b(?:i'll|i will|i can|let me|je vais|je peux) (?:just )?(?:ask|tell|remind|demander a)\b/
+
 const takes = (sentence: string): boolean => {
   const said = plain(sentence)
-  if (said.endsWith('?') || REFUSED.test(said)) return false
+  if (said.endsWith('?') || REFUSED.test(said) || HANDS_ON.test(said)) return false
   const promise = I_WILL.exec(said)
   return commitments(sentence).length > 0 || (!!promise && !UNSURE.test(said.slice(0, promise.index)))
 }
@@ -98,13 +101,36 @@ const NAMES =
 
 const SELF = new Set(['you', 'me', 'moi', 'vous'])
 
-/** The user's lines carry no name. A name the user says about somebody is not their own. */
-function ownName(who: string, lines: readonly TranscriptLine[], others: ReadonlySet<string>): boolean {
+/**
+ * Whether a name is the user's own. First person means the speaker of that line and nobody else, so a name is
+ * theirs only when they introduce themselves with it, or the other side calls them by it and they never say it.
+ */
+export function isUser(who: string, lines: readonly TranscriptLine[], others: ReadonlySet<string>): boolean {
   if (SELF.has(who)) return true
   if ([...others].some((name) => flat(name).startsWith(` ${who} `))) return false
   const said = lines.filter((line) => line.speaker === 'you').map((line) => flat(line.text))
   const introduced = new RegExp(` (?:i m|i am|this is|je suis|moi c est|je m appelle) ${who} `)
-  return said.some((text) => introduced.test(text)) || !said.some((text) => text.includes(` ${who} `))
+  if (said.some((text) => introduced.test(text))) return true
+  const called = new RegExp(
+    `\\b(?:hi|hello|hey|thanks|thank you|bonjour|salut|merci),? ${who}(?![a-z'-])|` +
+      `(?<![a-z-])${who}, (?:can you|could you|would you|will you|peux|tu |vous |pouvez|pourriez|pourrais)`
+  )
+  return (
+    lines.some((line) => line.speaker !== 'you' && called.test(plain(line.text))) &&
+    !said.some((text) => text.includes(` ${who} `))
+  )
+}
+
+/** The lines that hold the cited words; none when the citation is too short to point at one. */
+export function citedAt(said: string, lines: readonly TranscriptLine[]): { quote: string; at: number[] } {
+  // A model may copy the label with the line, or cut the middle of a long one: the longest piece is looked for.
+  const piece = said
+    .replace(/^[\s"“«]*(?:(?:THEM|YOU|SPEAKER)\b[^:]{0,60}:)?|["”»\s]*$/g, '')
+    .split(/\.\.\.|…/)
+    .sort((a, b) => b.length - a.length)[0]
+  const quote = flat(piece)
+  if (quote.trim().split(' ').length < 3 && !YES.test(quote)) return { quote, at: [] }
+  return { quote, at: lines.flatMap((line, i) => (flat(line.text).includes(quote) ? [i] : [])) }
 }
 
 export function citedLineShows(
@@ -114,20 +140,14 @@ export function citedLineShows(
   lines: readonly TranscriptLine[],
   others: ReadonlySet<string>
 ): boolean {
-  // A model may copy the label with the line, or cut the middle of a long one: the longest piece is looked for.
-  const piece = said
-    .replace(/^[\s"“«]*(?:(?:THEM|YOU|SPEAKER)\b[^:]{0,60}:)?|["”»\s]*$/g, '')
-    .split(/\.\.\.|…/)
-    .sort((a, b) => b.length - a.length)[0]
-  const quote = flat(piece)
-  if (!who || (quote.trim().split(' ').length < 3 && !YES.test(quote))) return false
-  const at = lines.flatMap((line, i) => (flat(line.text).includes(quote) ? [i] : []))
+  const { quote, at } = citedAt(said, lines)
+  if (!who) return false
   const wanted = actions(task)
   const named = (line: TranscriptLine): string => flat(realName(line)).trim().split(' ')[0]
   const shows = (i: number): boolean => {
     const line = lines[i]
     const cited = sentences(line.text).filter((s) => quote.includes(flat(s)) || flat(s).includes(quote))
-    const theirs = realName(line) ? named(line) === who : line.speaker === 'you' && ownName(who, lines, others)
+    const theirs = realName(line) ? named(line) === who : line.speaker === 'you' && isUser(who, lines, others)
     const fits = (s: string): boolean => !otherAction(wanted, actions(s))
     const asked = theirs && i > 0 && YES.test(flat(line.text))
     const shown =

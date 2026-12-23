@@ -7,7 +7,9 @@
  */
 import type { TranscriptLine } from './transcript-line'
 import { commitments, folded, realName, words } from './task-speakers'
-import { CITATION_ROW, citedLineShows, splitCitation, stripCitations } from './recap-owner-evidence'
+import { CITATION_ROW, citedLineShows, isUser, splitCitation, stripCitations } from './recap-owner-evidence'
+
+export const TASK_HEADING = /^## (?:Action items|Next steps)\b/i
 
 type Promised = { you: boolean; name: string; said: Set<string>; act: string }
 
@@ -45,7 +47,7 @@ const INTRODUCED =
 const GREETED = /\b(?:[Tt]hanks|[Tt]hank you|[Hh]i|[Hh]ello|[Mm]erci|[Bb]onjour)[, ]+(\p{Lu}[\p{L}-]+)/gu
 
 /** First names of the people on the other side, as spoken or as their lines are named. */
-function otherSide(lines: readonly TranscriptLine[]): Set<string> {
+export function otherSide(lines: readonly TranscriptLine[]): Set<string> {
   const names = lines.flatMap((line) => {
     if (line.speaker === 'you') return [...line.text.matchAll(GREETED)].map((m) => m[1])
     return [realName(line), ...[...line.text.matchAll(INTRODUCED)].map((m) => m[1])]
@@ -69,7 +71,7 @@ function ownerIsShown(
   const { took } = closest(words(task), promises)
   if (SELF.has(who)) return !took.length || took.some((p) => p.you)
   const theirs = [...others].some((name) => firstName(name) === who)
-  if (took.some((p) => (p.you ? !theirs : firstName(p.name) === who))) return true
+  if (took.some((p) => (p.you ? isUser(who, lines, others) : firstName(p.name) === who))) return true
   // Asked, or said of them: a line that names them with what the task does, and is not its speaker's own promise.
   const wanted = words(task)
   const verb = [...words(task.split(/\s+/)[0] ?? '')][0]
@@ -110,8 +112,11 @@ function renamed(text: string, name: string, promises: readonly Promised[]): str
   })
 }
 
+/** A task row as it is left, the line it cites, and whether it sits under a task heading. */
+export type TaskRow = { row: string; said: string; inTasks: boolean }
+
 /** `text` is a summary, or a whole saved meeting: nothing from the transcript section on is read or changed. */
-export function certainOwners(text: string, lines: readonly TranscriptLine[]): string {
+export function certainOwners(text: string, lines: readonly TranscriptLine[], note?: (task: TaskRow) => void): string {
   const promises = lines.flatMap((line) =>
     commitments(line.text).map((what) => ({
       you: line.speaker === 'you',
@@ -126,16 +131,21 @@ export function certainOwners(text: string, lines: readonly TranscriptLine[]): s
   const notes = out.findIndex((row) => row.startsWith('## Notes & follow-ups'))
   if (notes < 0 && text.startsWith('---')) return stripCitations(text)
   let underTask = false
+  let inTasks = false
+  const rows: (TaskRow & { at: number })[] = []
   for (let i = Math.max(0, notes); i < out.length; i++) {
     if (/^## (?:Full transcript|Marked moments|Retention)\b/.test(out[i])) break
+    if (out[i].startsWith('## ')) inTasks = TASK_HEADING.test(out[i])
     if (underTask && CITATION_ROW.test(out[i])) {
+      const last = rows[rows.length - 1]
+      if (last) last.said ||= out[i].slice(out[i].indexOf(':') + 1).trim()
       out.splice(i--, 1)
       continue
     }
     const cited = splitCitation(out[i])
     let next = cited.row
     const bullet = LISTED.exec(next)
-    underTask = !!bullet && OWNER.test(next)
+    underTask = !!bullet && (inTasks || !!cited.said || OWNER.test(next))
     // With no lines there is nothing to check an owner against.
     const owner = bullet && lines.length ? OWNER.exec(next) : null
     if (bullet && owner) {
@@ -147,6 +157,8 @@ export function certainOwners(text: string, lines: readonly TranscriptLine[]): s
     }
     for (const name of others) next = renamed(next, name, promises)
     out[i] = next
+    if (bullet) rows.push({ at: i, row: next, said: cited.said, inTasks })
   }
+  if (note) for (const { row, said, inTasks: task } of rows) note({ row, said, inTasks: task })
   return out.join('\n')
 }

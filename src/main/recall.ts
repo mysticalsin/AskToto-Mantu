@@ -61,7 +61,7 @@ import {
 } from './features/meetings/transcript-format'
 import { recapWithCurrentSpeakers, syncRecapAfterRename } from './features/meetings/recap-speaker-renames'
 import { retitledFromSummary, setPersonTitle } from './features/meetings/recap-title'
-import { correctTaskOwners, settledSummary, storedSpeechLines } from './features/meetings/recap-task-owners'
+import { ownersAfterNaming, settledSummary, storedSpeechLines } from './features/meetings/recap-task-owners'
 import { removeMeetingRecordEdits } from './features/meeting-record'
 import { defaultRecordEditsDeps } from './features/meeting-record/default-deps'
 import { measuredDurationMs } from '@shared/meeting-duration'
@@ -617,7 +617,7 @@ async function updateMeetingTranscriptUnlocked(
   const { text, encrypted: wasEncrypted } = read
 
   const syncParticipantsAndRecap = (docText: string, renames: ReadonlyMap<string, string>): string => {
-    let next = correctTaskOwners(syncRecapAfterRename(safeName, docText, renames, lines), lines, priorLines)
+    let next = ownersAfterNaming(docText, lines, priorLines, (d) => syncRecapAfterRename(safeName, d, renames, lines))
     const parsed = parse(next)
     if (parsed) {
       const safeParticipants = participantsFromLines(lines).map((p) =>

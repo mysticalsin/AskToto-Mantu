@@ -143,7 +143,7 @@ SPEAKER ATTRIBUTION: When a transcript line names a person in parentheses (for e
  */
 export const OWNER_EVIDENCE_RULE = `
 
-OWNER EVIDENCE: end every follow-up line that has an Owner with | Said: "..." holding the words of ONE transcript line that show this person took or was given that task: their own "I will ..." / "je vais ...", or the line that asks them by name. Copy the words exactly, in the language spoken, never translated or reworded. The app removes this field before anyone reads it. If no line shows it, leave Said out.`
+OWNER EVIDENCE: end every follow-up line with | Said: "..." holding the words of ONE transcript line that shows who took or was given that task: the speaker's own "I will ..." / "je vais ...", or the line that asks a person by name. Do this also when you omit Owner because the line carries no name. Copy the words exactly, in the language spoken, never translated or reworded. The app removes this field before anyone reads it. If no line shows it, leave Said out.`
 
 /**
  * Local / token-tight meeting summary — same *job* as RECAP_PROMPT (Overview + Decisions + Next steps)

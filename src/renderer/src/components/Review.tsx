@@ -27,7 +27,7 @@ import { isNonSpeechLine } from '@shared/transcript-filter'
 import { reviewDurationSeconds } from '@shared/meeting-duration'
 import { reviewSpeakerLabel } from '@shared/speaker-summary'
 import { Markdown } from './Markdown'
-import { Chip, TextButton, Spinner } from './ui'
+import { Chip, TextButton } from './ui'
 import { FollowupFooter } from './FollowupFooter'
 import { AgentStatus, InlineOrb } from './AgentStatus'
 import { ReviewEntityStrip } from './ReviewEntityStrip'
@@ -42,7 +42,8 @@ import {
   meetingTime
 } from './review/review-format'
 import { PassageNotFound, ReviewTranscript } from './review/ReviewTranscript'
-import { useReviewLines } from './review/useReviewLines'
+import { savedLinesChanged, useReviewLines } from './review/useReviewLines'
+import { withSavedOwners } from '@shared/recap-saved-owners'
 import { disregardHandler, emptyMeeting, useEmptyReason } from './review/empty-meeting'
 import { crmCopy, ReviewActionRow, ReviewExportMenu, useRecapAnnouncement } from './review/ReviewActions'
 import { ReviewHeader } from './review/ReviewHeader'
@@ -239,7 +240,7 @@ export const Review = memo(function Review({
   coach?: ReviewCoachInput
 }): JSX.Element {
   const askToConfirm = useConfirm()
-  const { note: carefulNote, lines, better } = useReviewLines(savedPath, liveLines) // quiet "Improving transcript..." and the better lines
+  const { note: carefulNote, lines, better, savedRecap } = useReviewLines(savedPath, liveLines) // the careful pass, then saved names
   const [copied, flashCopied] = useFlash(1500)
   const [notesCopied, flashNotesCopied] = useFlash(1500)
   const [jsonCopied, flashJsonCopied] = useFlash(1500)
@@ -284,13 +285,11 @@ export const Review = memo(function Review({
     }
   }
   const toggleConfidential = (): Promise<void> => changeConfidential(!confidentialFlag)
-  // Frozen at mount: by the time Review shows, the meeting has ENDED, so its duration is a constant.
-  // A ticking wall-clock here made the Duration chip keep growing after Stop whenever a session ended
-  // with ≤1 transcript line (the wall-clock fallback below) — a stopped meeting must never keep counting.
+  // Frozen at mount: the meeting has ENDED, and a ticking clock made the Duration chip keep growing after Stop
+  // for a session with ≤1 transcript line (the wall-clock fallback below).
   const endedAtRef = useRef(Date.now())
   const [recentMeetings, setRecentMeetings] = useState<MeetingSummary[]>([])
-  // Focus anchor for the Summary section — Retry summary moves focus here first, since the button it's
-  // clicked on unmounts the instant retry starts (recap.error clears), which would otherwise drop focus to <body>.
+  // Focus anchor: Retry summary moves focus here first, since its button unmounts and would drop focus to <body>.
   const summaryRef = useRef<HTMLElement>(null)
 
   // ── Editable recap (past meetings only) ──────────────────────────────────
@@ -326,7 +325,8 @@ export const Review = memo(function Review({
   useEffect(() => {
     savedPathRef.current = savedPath
   }, [savedPath])
-  const recapText = displayedRecapText(editedRecap, recap?.text, isPastMeeting ? undefined : lines)
+  const shownRecap = displayedRecapText(editedRecap, recap?.text, isPastMeeting ? undefined : lines)
+  const recapText = withSavedOwners(shownRecap, savedRecap) // owners the file gained once the voices were named
   const hasSummary = recapText.trim().length > 0
   const noSpeech = !emptyMeeting.canGenerate(lines)
   const emptyWhy = useEmptyReason(finishingTranscript, isPastMeeting)
@@ -409,9 +409,9 @@ export const Review = memo(function Review({
       // while it was in flight, drop the result rather than paint meeting A's edit onto meeting B.
       if (savedPathRef.current !== forPath) return false
       if (r.ok) {
-        // Store the trimmed value so the in-place copy matches exactly what a disk re-read would return
-        // (updateMeetingRecap + recallRead both trim the recap section).
+        // Trimmed, as a disk re-read returns it (updateMeetingRecap + recallRead both trim the recap section).
         setEditedRecap({ base: recap?.text ?? '', text: submittedText })
+        savedLinesChanged.notify() // read again: an earlier read must not put back an owner this edit removed
         onRecapSaved?.(submittedText)
         const editIsUnchanged =
           recapEditIdentityRef.current.session === submittedSession &&

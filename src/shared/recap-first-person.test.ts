@@ -9,8 +9,18 @@ const them = (text: string): TranscriptLine => ({ speaker: 'them', text, t: 2 })
 describe('first person means the speaker of the line and nobody else', () => {
   it.each([
     ["I'll send the contract.", 'Nadia has the last version.', '- Send the contract', '"I\'ll send the contract"'],
-    ["J'envoie le contrat demain.", 'Nadia a la dernière version.', '- Envoyer le contrat', '"J\'envoie le contrat demain"'],
-    ["J'envoie le contrat demain.", 'Nadia has the last version.', '- Send the contract', '"J\'envoie le contrat demain"']
+    [
+      "J'envoie le contrat demain.",
+      'Nadia a la dernière version.',
+      '- Envoyer le contrat',
+      '"J\'envoie le contrat demain"'
+    ],
+    [
+      "J'envoie le contrat demain.",
+      'Nadia has the last version.',
+      '- Send the contract',
+      '"J\'envoie le contrat demain"'
+    ]
   ])('%s gives no task to a person only the other side mentions', (mine, theirs, task, said) => {
     const out = certainOwners(`${task} | Owner: Nadia | Said: ${said}`, [them(theirs), you(mine)])
     expect(out).toBe(task)

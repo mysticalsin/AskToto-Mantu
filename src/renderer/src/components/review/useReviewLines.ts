@@ -3,7 +3,7 @@ import type { TranscriptLine } from '@shared/ipc'
 import { useCarefulPass } from './useCarefulPass'
 
 /** Names reach a saved meeting after Stop (voices are told apart then, sometimes minutes later). */
-export const NAME_READ_DELAYS_MS = [3_000, 10_000, 30_000, 60_000, 120_000, 300_000]
+export const NAME_READ_DELAYS_MS = [3_000, 10_000, 30_000, 60_000, 120_000, 300_000, 900_000, 1_800_000]
 
 let version = 0
 const listeners = new Set<() => void>()
@@ -32,10 +32,10 @@ export function namedLines(shown: TranscriptLine[], saved: TranscriptLine[] | un
 export function useReviewLines(
   savedPath: string | null | undefined,
   liveLines: TranscriptLine[]
-): { note: string | null; lines: TranscriptLine[]; better: TranscriptLine[] | undefined } {
+): { note: string | null; lines: TranscriptLine[]; better: TranscriptLine[] | undefined; savedRecap?: string } {
   const careful = useCarefulPass(savedPath, liveLines)
   const changed = useSyncExternalStore(savedLinesChanged.subscribe, savedLinesChanged.get, savedLinesChanged.get)
-  const [read, setRead] = useState<{ file: string; lines: TranscriptLine[] } | null>(null)
+  const [read, setRead] = useState<{ file: string; lines: TranscriptLine[]; recap?: string } | null>(null)
   const file = savedPath ? (savedPath.split(/[\\/]/).pop() ?? null) : null
 
   useEffect(() => {
@@ -45,7 +45,7 @@ export function useReviewLines(
     const readSaved = async (): Promise<void> => {
       try {
         const saved = await window.toto?.recallRead(file)
-        if (!cancelled && saved?.ok && saved.lines) setRead({ file, lines: saved.lines })
+        if (!cancelled && saved?.ok && saved.lines) setRead({ file, lines: saved.lines, recap: saved.recap })
       } catch {
         /* quiet: the lines on screen stay */
       }
@@ -59,6 +59,8 @@ export function useReviewLines(
     }
   }, [file, changed, careful.better])
 
-  const lines = namedLines(careful.lines, read && read.file === file ? read.lines : undefined)
-  return { note: careful.note, lines, better: lines === careful.lines ? careful.better : lines }
+  const current = read && read.file === file ? read : undefined
+  const lines = namedLines(careful.lines, current?.lines)
+  const better = lines === careful.lines ? careful.better : lines
+  return { note: careful.note, lines, better, savedRecap: current?.recap }
 }

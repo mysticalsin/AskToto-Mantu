@@ -91,6 +91,8 @@ export function buildMeetingSaveDocument(input: {
   speechRoute?: SpeechRoute
   /** Moments the owner marked during the meeting; the section is absent when there are none. */
   marks?: readonly MeetingMark[]
+  /** Opaque marks that let owners come back once the voices are named (recap-task-owners.ts). */
+  taskLines?: string | null
 }): string {
   const { meeting: m, title, mode, started, durationMin, participants, tags, summaryOnly, transcript } = input
   const minutes = yamlDuration(durationMin)
@@ -116,6 +118,7 @@ export function buildMeetingSaveDocument(input: {
     ...(summaryOnly ? ['retention: summary-only'] : []),
     ...(input.speechRoute ? [`speech_route: "${serializeSpeechRoute(input.speechRoute)}"`] : []),
     ...savedRevisionFrontmatter(started, summaryOnly),
+    ...(input.taskLines ? [`task_lines: ${input.taskLines}`] : []),
     'status: ready-for-followup',
     '---',
     ''

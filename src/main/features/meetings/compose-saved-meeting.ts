@@ -1,6 +1,5 @@
 import type { SaveMeeting, Settings } from '@shared/ipc'
 import { refuseIfDemoTagged } from '@shared/demo-guard'
-import { certainOwners } from '@shared/recap-certain-owners'
 import { isSummaryOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { meetingDurationMinutes } from '@shared/meeting-duration'
 import { recapStatusValidationError } from '@shared/recap-status'
@@ -13,6 +12,7 @@ import { renderMeetingTranscriptAsync } from './meeting-speech'
 import { titleTakenFromSpeech } from './recap-title'
 import { refuseReservedSpeechProse } from './speech-provenance'
 import { participantsFromLines } from './transcript-format'
+import { generatedNotes } from './recap-task-owners'
 import { cleanTitle } from './transcript-document-format'
 import { cutText } from './transcript-format'
 
@@ -84,8 +84,11 @@ export async function composeSavedMeeting(
   const summaryOnly = isSummaryOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive ?? settings))
   const transcript = summaryOnly ? '' : await renderMeetingTranscriptAsync(m.lines)
 
+  const notes = m.recapStatus ? generatedNotes(m.recap, m.lines) : null
   const document = buildMeetingSaveDocument({
-    meeting: m.recapStatus ? { ...m, recap: certainOwners(m.recap, m.lines) } : m,
+    meeting: notes ? { ...m, recap: notes.recap } : m,
+    // A summary-only meeting keeps no transcript, so its voices are never named afterwards.
+    taskLines: summaryOnly ? null : notes?.taskLines,
     title,
     titleFromSpeech: !recapParsed?.title24 && !outlookTitle && titleTakenFromSpeech(title, m.mode, m.lines),
     mode: cleanTitle(m.mode),
