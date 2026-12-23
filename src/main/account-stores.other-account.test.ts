@@ -51,7 +51,7 @@ function bothAccounts() {
     put(join(dir, 'meeting.v1'), JSON.stringify({ v: 1, startedAt }))
     return dir
   }
-  const record = (id: string, savedBasename: string) => ({
+  const record = (id: string, savedBasename?: string) => ({
     receiptId: id,
     ownerKey: '1:1',
     authGeneration: 1,
@@ -74,7 +74,12 @@ function bothAccounts() {
     join(user, 'transcript-receipts', 'receipts.v1.json'),
     JSON.stringify({
       schema: 'metis.save-receipts.v1',
-      records: [record('first', '2026-10-21_150000-a.md'), record('second', `2026-10-21_160000-b~u-${SECOND_ID}.md`)]
+      records: [
+        record('first', '2026-10-21_150000-a.md'),
+        record('second', `2026-10-21_160000-b~u-${SECOND_ID}.md`),
+        // No file name: nothing says whose it is, and no save can be resumed from it.
+        record('nameless')
+      ]
     })
   )
   return {
@@ -125,5 +130,17 @@ describe.each(ACCOUNTS)('the $name account erases its data', (account) => {
     for (const path of Object.values(all[account.mine])) expect(existsSync(path)).toBe(false)
     for (const path of Object.values(all[account.theirs])) expect(existsSync(path)).toBe(true)
     expect(receiptIds(all.receipts)).toEqual([account.theirs])
+  })
+})
+
+describe.each(ACCOUNTS)('the attachment names the $name account has waiting', (account) => {
+  it('go with its own erasure only', async () => {
+    const all = bothAccounts()
+    const firstList = put(join(all.user, 'conversations', 'ask-attachment-names.json'), '{}')
+    const secondList = put(join(all.user, 'conversations', `ask-attachment-names~u-${SECOND_ID}.json`), '{}')
+    signIn(account.key, account.legacy)
+    await eraseDeleteAllResidue(hostFor(all.user, account.legacy ? 'legacy' : SECOND_ID))
+    expect(existsSync(firstList)).toBe(!account.legacy)
+    expect(existsSync(secondList)).toBe(account.legacy)
   })
 })

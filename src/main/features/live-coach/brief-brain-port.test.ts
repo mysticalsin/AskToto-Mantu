@@ -387,3 +387,31 @@ describe('brain brief port', () => {
     })
   })
 })
+
+describe('a promise of someone whose company was never said', () => {
+  const sam = PersonEntitySchema.parse({
+    id: 'sam',
+    name: 'Sam Field',
+    meetings: [KICKOFF],
+    commitments: [
+      { text: 'Book the workshop room', by: 'Sam Field', date: '2026-11-10', meeting: 'kickoff.md', status: 'open' },
+      { text: 'Call the other client', by: 'Sam Field', date: '2026-11-09', meeting: 'other.md', status: 'open' }
+    ]
+  })
+
+  it('stays in the brief of the account meeting it was made in, marked', async () => {
+    const unplaced = vi.fn(async () => [sam])
+    const read = await createBrainBriefPort(io({ unplaced })).read(QUERY)
+    expect(read.kind).toBe('ready')
+    if (read.kind !== 'ready') return
+    const others = read.input.commitments.filter((c) => c.by === 'other').map((c) => c.fact.text)
+    expect(others).toEqual(['Sam Field (company not stated): Book the workshop room'])
+  })
+
+  it('stays out when that meeting is confidential', async () => {
+    const read = await createBrainBriefPort(
+      io({ unplaced: async () => [sam], confidential: async () => new Set(['kickoff.md']) })
+    ).read(QUERY)
+    expect(JSON.stringify(read)).not.toContain('Book the workshop room')
+  })
+})
