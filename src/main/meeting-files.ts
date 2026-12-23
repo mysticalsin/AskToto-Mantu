@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { purgeDecryptedTemps } from './decrypted-temps'
 import { forgetCachedMeeting } from './history-cache'
 import { storageAt } from './infra/storage/meetings-storage'
-import { currentMark, markOf } from './memory-partition/item-owner'
+import { isOpenAccountName } from './memory-partition/item-owner'
 
 /** Removes one file from the meetings folder and any cleartext temp opened from it. */
 export async function removeMeetingFile(folder: string, name: string): Promise<void> {
@@ -34,6 +34,8 @@ export async function editMeetingIndex(folder: string, edit: (raw: string) => st
 export async function removeMeetingIndex(folder: string): Promise<void> {
   const listing = await storageAt(folder).list('')
   if (listing.status !== 'ok') return
-  if (listing.names.some((name) => name.endsWith('.md') && markOf(name) !== currentMark())) return
+  const theirs = (name: string): boolean =>
+    name.endsWith('.md') && name !== 'index.md' && name !== 'README.md' && !isOpenAccountName(name)
+  if (listing.names.some(theirs)) return
   await removeMeetingFile(folder, 'index.md')
 }

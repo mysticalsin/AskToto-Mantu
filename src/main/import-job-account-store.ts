@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import type { Settings } from '@shared/ipc'
 import { EncryptedImportJobStore } from './import-job-store'
 import type { ImportHoldInventory, ImportJob, ImportJobStore } from './import-job-types'
-import { currentMark } from './memory-partition/item-owner'
+import { localMark } from './memory-partition/item-owner'
 
 export class AccountImportJobStore implements ImportJobStore {
   private readonly stores = new Map<string, EncryptedImportJobStore>()
@@ -28,7 +28,7 @@ export class AccountImportJobStore implements ImportJobStore {
   }
 
   private storeOfJob(jobId: string): EncryptedImportJobStore {
-    return this.storeFor(this.markOfJob.get(jobId) ?? currentMark())
+    return this.storeFor(this.markOfJob.get(jobId) ?? localMark())
   }
 
   save(job: ImportJob, beforeReplace?: () => void): Promise<void> {
@@ -39,25 +39,25 @@ export class AccountImportJobStore implements ImportJobStore {
   }
 
   list(): Promise<ImportJob[]> {
-    return this.storeFor(currentMark()).list()
+    return this.storeFor(localMark()).list()
   }
 
   markExistingJobsHeld(reason?: 'policy' | 'restart'): Promise<ImportHoldInventory> {
-    const mark = currentMark()
+    const mark = localMark()
     this.inventoried.add(mark)
     return this.storeFor(mark).markExistingJobsHeld(reason)
   }
 
   /** An account first seen after launch gets the launch inventory then, so its earlier imports can be resumed. */
   listHeldJobIds(): Promise<ImportHoldInventory> {
-    const mark = currentMark()
+    const mark = localMark()
     if (!this.inventoried.has(mark)) return this.markExistingJobsHeld('restart')
     return this.storeFor(mark).listHeldJobIds()
   }
 
   /** Only ever the open account's checkpoint: a job id of another account finds nothing here. */
   loadHeld(jobId: string, explicitResume = false): Promise<ImportJob | undefined> {
-    return this.storeFor(currentMark()).loadHeld(jobId, explicitResume)
+    return this.storeFor(localMark()).loadHeld(jobId, explicitResume)
   }
 
   markHeld(jobId: string): Promise<boolean> {

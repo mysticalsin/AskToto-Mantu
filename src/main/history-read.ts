@@ -79,10 +79,12 @@ export async function meetingFiles(folder: string, signal?: AbortSignal): Promis
   )
 }
 
+export const currentMeetingsFolder = (): string => resolveMeetingsFolder(getSettings())
+
 /** File names in the meetings folder. Does not migrate asks, read bodies, or run the speech projector.
  *  A failure to resolve the folder throws, so a chat open is refused instead of looking like an empty history. */
 export async function listMeetingFileNames(): Promise<string[]> {
-  return meetingFiles(resolveMeetingsFolder(getSettings()))
+  return meetingFiles(currentMeetingsFolder())
 }
 
 /** File names plus the classified mode. Does not migrate asks and does not run the speech projector.

@@ -1,4 +1,5 @@
 import type { MemoryScope, RecallStatus } from '@shared/contracts/memory-partition'
+import type { ExistingDataRole } from './first-account-record'
 import {
   LEGACY_PARTITION,
   loadLedger,
@@ -39,6 +40,8 @@ export interface MemoryPartitionsDeps {
   ledger: LedgerIo
   /** The owner key an earlier build remembered for the unclaimed data; read once, when the ledger first loads. */
   legacyOwnerHint?(): Promise<string | null>
+  /** The record that travels with the meetings folder; false when this account may not take the existing data. */
+  firstAccount?(role: ExistingDataRole): Promise<boolean>
   now?(): number
   /** An outcome token only: never a key, an id or a path. */
   audit?(event: 'memory.partition_adopted', detail: Record<string, never>): void
@@ -112,6 +115,8 @@ export function createMemoryPartitions(deps: MemoryPartitionsDeps): MemoryPartit
         hint = null
       }
     }
+    const firstAccount = async (role: ExistingDataRole): Promise<boolean> =>
+      deps.firstAccount ? deps.firstAccount(role).catch(() => true) : true
     let ref: PartitionRef
     if (identity.kind === 'local-unsigned') {
       if (ledger.legacy.state !== 'unclaimed') return { status: 'signed-out' }
@@ -119,9 +124,14 @@ export function createMemoryPartitions(deps: MemoryPartitionsDeps): MemoryPartit
     } else if (identity.kind !== 'verified') {
       return { status: 'unavailable' }
     } else if (ownsLegacy(ledger, identity.scope)) {
+      await firstAccount('holds')
       ref = LEGACY_PARTITION
     } else if (ledger.legacy.state === 'adopted' || (hint !== null && hint !== identity.scope.ownerKey)) {
       // Someone else adopted the existing data, or an earlier build remembered someone else as its owner.
+      await firstAccount('other')
+      ref = partitionRefFor(identity.scope)
+    } else if (!(await firstAccount('adopting'))) {
+      // The meetings folder already records another account for the existing data (a reinstall, a second computer).
       ref = partitionRefFor(identity.scope)
     } else {
       const next: PartitionLedger = {

@@ -2,7 +2,7 @@ import { freemem, totalmem } from 'node:os'
 import { hasVadV2MemoryHeadroom } from '@shared/asr-hardware-preference'
 import { IMPORT_CHUNK_SECONDS } from '@shared/ipc'
 import { ImportRetentionBlockedError } from './import-retention-policy'
-import { currentMark, isOpenAccountMark } from './memory-partition/item-owner'
+import { localMark } from './memory-partition/item-owner'
 import {
   consumeVadPcm,
   finalizeImportJob,
@@ -154,7 +154,7 @@ export class ImportJobManager {
         chunkSec: IMPORT_CHUNK_SECONDS,
         ...(pipeline ? { pipeline } : {}),
         ...(this.deps.personaMode ? { mode: this.deps.personaMode() } : {}),
-        accountMark: currentMark() || undefined,
+        accountMark: localMark() || undefined,
         createdAt: now,
         updatedAt: now
       }
@@ -178,7 +178,7 @@ export class ImportJobManager {
   list(): ImportJob[] {
     if (!this.retentionAllowed()) return []
     return [...this.jobs.values()]
-      .filter((job) => job.state !== 'policy-held' && isOpenAccountMark(job.accountMark))
+      .filter((job) => job.state !== 'policy-held' && (job.accountMark ?? '') === localMark())
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .map(copy)
   }
