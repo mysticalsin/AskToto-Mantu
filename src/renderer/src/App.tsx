@@ -1011,7 +1011,7 @@ export function App(): JSX.Element {
         setOperatorGateNotice(refusal)
         return
       }
-      const source = rightsStart.sourceFor(settings?.audioSource)
+      const source = rightsStart.startSource(settings?.audioSource)
       if (!cloudConsentFlow.authorizeSettingsStart(settings, rescueExisting, acceptedCloudConsent, afterStart)) return
       if (listen.listening && stopInProgress(meetingSessionRef.current)) {
         // Starting now would abort the drain and drop its tail. One rule for every caller: join the drain, save the

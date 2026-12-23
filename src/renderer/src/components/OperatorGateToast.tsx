@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ShieldAlert, X } from 'lucide-react'
 import { isOnDeviceWaitNotice } from '../lib/on-device-speech-wait'
 import { isListenRightsNotice } from '../lib/listen-preflight'
@@ -29,7 +29,7 @@ export function RightsToastClose({ onDismiss }: { onDismiss: () => void }): JSX.
 export interface OperatorGateToastProps {
   message: string | null
   onDismiss: () => void
-  /** Start the refused Listen now: the right turned Ready, or (`true`) the person chose the microphone alone. */
+  /** The person pressed to start the refused Listen: meeting audio is on, or (`true`) the microphone alone. */
   onListenRightsReady?: (micOnly?: boolean) => void
 }
 
@@ -43,9 +43,14 @@ export function OperatorGateToast({
 }: OperatorGateToastProps): JSX.Element | null {
   const onDismissRef = useRef(onDismiss)
   onDismissRef.current = onDismiss
+  // Meeting audio turned Ready. Starting still needs a press: main refuses a start no trusted click preceded.
+  const [granted, setGranted] = useState(false)
   // A held Listen start says what it is waiting for and stays until the start goes ahead; it is not a refusal.
   const rights = isListenRightsNotice(message)
   const waiting = isOnDeviceWaitNotice(message) || rights
+  useEffect(() => {
+    if (!rights) setGranted(false) // the next refusal starts from "off" again
+  }, [rights])
   useEffect(() => {
     if (!message || waiting) return
     const t = setTimeout(() => onDismissRef.current(), AUTO_DISMISS_MS)
@@ -65,30 +70,24 @@ export function OperatorGateToast({
             {rights ? 'Meeting audio' : waiting ? 'On-device speech' : 'Not available'}
           </div>
           <div className={`${rights ? '' : 'truncate '}text-[11px] leading-snug text-[color:var(--color-ink-2)]`}>
-            {message}
+            {rights && granted ? 'Meeting audio is on.' : message}
           </div>
-          {rights && (
-            <ListenRightsFix
-              onReady={() => {
-                onDismiss()
-                onListenRightsReady?.()
-              }}
-            />
-          )}
+          {rights && <ListenRightsFix onReady={() => setGranted(true)} />}
           {rights && (
             <button
               type="button"
               data-metis-meeting-start=""
               onClick={() => {
                 onDismiss()
-                onListenRightsReady?.(true)
+                if (granted) onListenRightsReady?.()
+                else onListenRightsReady?.(true)
               }}
               className={
                 'no-drag focus-ring mt-1.5 rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-semibold ' +
                 'text-[color:var(--color-ink)] hover:bg-white/16'
               }
             >
-              Use microphone only
+              {granted ? 'Start listening' : 'Use microphone only'}
             </button>
           )}
         </div>

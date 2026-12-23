@@ -86,8 +86,9 @@ export function runPendingStart(
 }
 
 /**
- * "Use microphone only" on the rights message: the next start listens with the microphone alone. The saved
- * "Listen to" choice is not touched, and the override is spent by that start or lapses with the refused one.
+ * "Use microphone only" on the rights message: the next start skips the rights check (`sourceFor`, its only
+ * reader) and runs on the saved "Listen to" choice, so meeting audio fails to open and the app says it hears the
+ * microphone only. A "them only" choice has no other side to open, so that start takes the microphone.
  */
 export function createMicOnlyOnce(now: () => number = Date.now) {
   let until = 0
@@ -97,6 +98,8 @@ export function createMicOnlyOnce(now: () => number = Date.now) {
     },
     sourceFor: <S extends string>(saved: S | undefined): S | 'mic' | 'both' =>
       until > now() ? 'mic' : (saved ?? 'both'),
+    startSource: <S extends string>(saved: S | undefined): S | 'mic' | 'both' =>
+      until > now() && saved === 'system' ? 'mic' : (saved ?? 'both'),
     spend: <S>(source: S): S => {
       until = 0
       return source

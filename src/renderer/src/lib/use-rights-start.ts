@@ -22,10 +22,8 @@ export function useRightsStart(notice: string | null, setNotice: (message: strin
   const [micOnly] = useState(() => createMicOnlyOnce())
   const runPending = useCallback(
     (handlers: Record<RightsEntry, () => void>, listening: boolean, withMicOnly?: boolean) => {
-      if (withMicOnly) {
-        micOnly.arm()
-        ref.current.at = undefined // the press is now: an old refusal must not count as abandoned
-      }
+      if (withMicOnly) micOnly.arm()
+      ref.current.at = undefined // this runs from a press: an old refusal does not count as abandoned
       runPendingStart(ref.current, handlers, listening)
     },
     [micOnly]
@@ -36,5 +34,6 @@ export function useRightsStart(notice: string | null, setNotice: (message: strin
       startUnlessRightsOff(micOnly.sourceFor(source), refuseTo(entry), run),
     [micOnly, refuseTo]
   )
-  return { refuseTo, runPending, start, sourceFor: micOnly.sourceFor, spend: micOnly.spend }
+  const { sourceFor, startSource, spend } = micOnly
+  return { refuseTo, runPending, start, sourceFor, startSource, spend }
 }

@@ -137,6 +137,7 @@ function evaluate<T>(expression: string, context: vm.Context): T {
     context.rightsStart = {
       refuseTo: notifyFor,
       sourceFor: (saved: unknown) => saved ?? 'both',
+      startSource: (saved: unknown) => saved ?? 'both',
       spend: (source: unknown) => source,
       start: (entry: RightsEntry, source: unknown, run: () => void) =>
         (context.startUnlessRightsOff as (...a: unknown[]) => void)(source, notifyFor(entry), run),
