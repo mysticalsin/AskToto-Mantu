@@ -30,7 +30,7 @@ const NON_ACTIONABLE_RE =
 
 /** Said about something done there and then (a screen, a question, a demo): nobody has to follow it up. */
 const DONE_ON_THE_SPOT_RE =
-  /\b(?:share|sharing) (?:my|the|this) screen\b|\b(?:let me|i(?:'ll| will)) ask you\b|\blet me ask (?:a|one|another) (?:\S+ )?question\b|\blet me (?:check|see) (?:if|that) i\b|\b(?:partager? mon écran|je (?:vous |te )?partage mon écran)|\bje vais (?:vous |te )?faire (?:une )?(?:petite |courte )?démo/iu
+  /\b(?:share|sharing) (?:my|the|this) screen\b(?![ -]?(?:recording|capture))|\b(?:let me|i(?:'ll| will)) ask you\b|\blet me ask (?:a|one|another) (?:\S+ )?question\b|\blet me (?:check|see) (?:if|that) i\b|\b(?:partager? mon écran|je (?:vous |te )?partage mon écran)|\bje vais (?:vous |te )?faire (?:une )?(?:petite |courte )?démo/iu
 
 /** A date makes it a promise again ("I'll do a demo on Friday"). */
 export const isDoneOnTheSpot = (text: string): boolean =>

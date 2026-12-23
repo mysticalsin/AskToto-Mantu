@@ -79,6 +79,8 @@ interface Checks {
   lastAtMs: number
   sentCount: number
   inFlight: boolean
+  /** Coach now was pressed while a check ran: one more follows it. */
+  pressed: boolean
   failures: number
   backoffLevel: number
   pausedUntilMs: number
@@ -87,6 +89,7 @@ const freshChecks = (): Checks => ({
   lastAtMs: 0,
   sentCount: 0,
   inFlight: false,
+  pressed: false,
   failures: 0,
   backoffLevel: 0,
   pausedUntilMs: 0
@@ -267,10 +270,12 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       const final = speechLines(cur.lines).length
       if (final < c.sentCount) c.sentCount = 0
       const intensity = cur.settings?.liveCoachIntensity ?? 'standard'
+      if (c.inFlight && force) c.pressed = true
       if (c.inFlight || final === 0) return
+      const asked = force || c.pressed
       // A question or a worry is a reason to ask at once; otherwise only a long stretch of new talk is.
       const due =
-        force ||
+        asked ||
         (hasUrgentSignal(cur.lines, c.sentCount)
           ? now - c.lastAtMs >= REASON_GAP_MS && now >= c.pausedUntilMs
           : nextAnalysisDue({
@@ -291,6 +296,7 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
       const notes = composeCoachBrief(before.brief, cur.meetingContext ?? null)
       sayNothingNew(false)
       c.inFlight = true
+      c.pressed = false
       c.lastAtMs = now
       c.sentCount = final
       const mine = run.current
@@ -325,7 +331,7 @@ export function useLiveCoach(real: LiveCoachInput): LiveCoachApi {
               insights
             })
           )
-          if (force && !current.current.arbiter.visible) sayNothingNew(true)
+          if (asked && !current.current.arbiter.visible) sayNothingNew(true)
           return
         }
         if (result.kind === 'unavailable') {

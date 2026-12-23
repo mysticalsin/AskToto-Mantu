@@ -5,7 +5,7 @@
  * objection is the model's to answer, or nobody's.
  */
 import type { CoachAnalyzeRequest, CoachModelOutput } from '@shared/live-coach/analysis'
-import { isDoneOnTheSpot } from '@shared/live-coach/commitments'
+import { isDoneOnTheSpot, splitSentences } from '@shared/live-coach/commitments'
 
 type ReflexCapture = CoachModelOutput['captures'][number]
 
@@ -41,11 +41,13 @@ export function buildInstantCoachReflex(request: Pick<CoachAnalyzeRequest, 'line
   const captures: ReflexCapture[] = []
   for (let i = recent.length - 1; i >= 0 && captures.length < 2; i--) {
     const line = recent[i]
-    // The same rule as the local capture: what is done on the spot is not a promise.
-    if (!line || !COMMITMENT_RE.test(line.text) || isDoneOnTheSpot(line.text)) continue
-    const quote = extractEvidenceQuote(line.text)
-    if (!quote) continue
-    captures.push({ kind: 'commitment', text: compactCaptureText(line.text), quote, by: line.speaker })
+    if (!line) continue
+    // The same rule as the local capture, sentence by sentence: what is done on the spot is not a promise, and a
+    // promise made on the same line still is.
+    const said = splitSentences(line.text).find((s) => COMMITMENT_RE.test(s) && !isDoneOnTheSpot(s))
+    const quote = said ? extractEvidenceQuote(said) : null
+    if (!said || !quote) continue
+    captures.push({ kind: 'commitment', text: compactCaptureText(said), quote, by: line.speaker })
   }
   return { checklist: [], captures, insights: [] }
 }
