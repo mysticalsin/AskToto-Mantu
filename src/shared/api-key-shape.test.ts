@@ -26,7 +26,7 @@ describe('classifyApiKey', () => {
     const verdict = classifyApiKey(fake('sk-'), null)
     expect(verdict.kind).toBe('choice')
     if (verdict.kind !== 'choice') return
-    expect(verdict.providers).toEqual(['openai', 'deepseek', 'mistral', 'dust', 'cloudflare', 'custom'])
+    expect(verdict.providers).toEqual(['openai', 'deepseek', 'mistral', 'dust', 'custom'])
     expect(verdict.providers).not.toContain('anthropic')
     expect(verdict.providers).not.toContain('claude-cli')
   })
@@ -34,7 +34,7 @@ describe('classifyApiKey', () => {
   it('asks which unprefixed provider for a token with no known prefix', () => {
     expect(classifyApiKey('m'.repeat(32), null)).toEqual({
       kind: 'choice',
-      providers: ['mistral', 'cloudflare', 'custom']
+      providers: ['mistral', 'custom']
     })
   })
 

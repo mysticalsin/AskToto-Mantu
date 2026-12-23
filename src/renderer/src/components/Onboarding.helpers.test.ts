@@ -201,13 +201,6 @@ describe('MQA-279 — Act 3 (Config) AI-readiness row must never claim ready bef
     expect(aiRowStatus(null)).toEqual({ state: 'checking', detail: '' })
   })
 
-  it('MQA-304 — names a verified Cloudflare connection without claiming a shared key is embedded', () => {
-    expect(aiRowStatus({ providerReady: true, provider: 'cloudflare' })).toEqual({
-      state: 'ready',
-      detail: 'Ready: Cloudflare AI connected'
-    })
-  })
-
   it('names whatever OTHER provider is actually ready, for a returning/reset profile', () => {
     expect(aiRowStatus({ providerReady: true, provider: 'anthropic' })).toEqual({
       state: 'ready',
@@ -216,16 +209,16 @@ describe('MQA-279 — Act 3 (Config) AI-readiness row must never claim ready bef
   })
 
   it('is an honest, actionable "action" — not a fabricated ready — when nothing answers yet', () => {
-    expect(aiRowStatus({ providerReady: false, provider: 'cloudflare' })).toEqual({
+    expect(aiRowStatus({ providerReady: false, provider: 'anthropic' })).toEqual({
       state: 'action',
-      detail: 'not configured yet'
+      detail: 'Connect an AI'
     })
   })
 
-  it('never reports ready purely because the provider id is cloudflare — providerReady must be true too', () => {
-    // The bug this pins: a naive `provider === 'cloudflare' ? ready : ...` would show competence for a
-    // keyless dev build that shipped no embedded credential (providerReady false, https URL unset).
-    expect(aiRowStatus({ providerReady: false, provider: 'cloudflare' }).state).not.toBe('ready')
+  it('never reports ready from the provider id alone: providerReady must be true too', () => {
+    // The bug this pins: a naive `provider === 'x' ? ready : ...` would show competence for a
+    // keyless profile (providerReady false).
+    expect(aiRowStatus({ providerReady: false, provider: 'anthropic' }).state).not.toBe('ready')
   })
 })
 
@@ -580,7 +573,7 @@ describe('MQA-201 — scene 4 never fakes a check', () => {
  */
 describe('MQA-263 — a build that ships connected must say so', () => {
   it('reports an already-connected provider as connected, not as needing a key', () => {
-    const copy = providerReadyCopy('cloudflare', { alreadyConnected: true })
+    const copy = providerReadyCopy('openai', { alreadyConnected: true })
     expect(copy.hint).not.toMatch(/add your key/i)
     expect(copy.label).toMatch(/connected$/)
     expect(copy.hint).toMatch(/nothing to paste/i)
@@ -625,7 +618,7 @@ describe('the Métis AI row always resolves', () => {
   const nowait = (): Promise<void> => Promise.resolve()
   it('settles on what settings say once they are there', async () => {
     const out = await settleAiRowStatus(
-      () => ({ providerReady: true, provider: 'cloudflare' as const }),
+      () => ({ providerReady: true, provider: 'anthropic' as const }),
       aiRowStatus,
       nowait
     )
@@ -633,7 +626,7 @@ describe('the Métis AI row always resolves', () => {
   })
   it('waits for settings that arrive late', async () => {
     let calls = 0
-    const read = () => (++calls > 3 ? { providerReady: false, provider: 'cloudflare' as const } : null)
+    const read = () => (++calls > 3 ? { providerReady: false, provider: 'anthropic' as const } : null)
     expect((await settleAiRowStatus(read, aiRowStatus, nowait)).state).toBe('action')
   })
   it('never stays on checking: settings that never load read as not available, with a short reason', async () => {

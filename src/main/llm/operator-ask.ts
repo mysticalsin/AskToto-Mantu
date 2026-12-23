@@ -7,6 +7,8 @@ import {
 import { getDurableMachineId } from '../license'
 import { hashOperatorId, operatorHmacHeaders } from '../operator-hmac-sign'
 import { mainLog } from '../logger'
+import { namingModel } from '@shared/model-ladder'
+import { operatorPaidModel } from '@shared/operator-paid-models'
 import { userText, type StreamHandle, type StreamOptions } from './shared'
 
 const OPERATOR_NATURAL_STOP_REASONS = new Set(['stop', 'end_turn', 'stop_sequence'])
@@ -32,7 +34,9 @@ export function streamOperatorAsk(opts: StreamOptions): StreamHandle {
     return { abort: () => ac.abort() }
   }
 
-  const model = opts.model
+  // A company pin goes as it is. Anything the ladder chose goes under the id the Operator already accepts.
+  const model = opts.modelPinned ? opts.model : operatorPaidModel(opts.providerId, opts.model, opts.reasoningEffort)
+  const handlers = namingModel(opts.handlers, opts.model, model)
 
   // The Worker binds the licence to this ID. Never transmit conversation text or a screenshot
   // under an in-memory identity that will change on the next launch.
@@ -175,7 +179,7 @@ export function streamOperatorAsk(opts: StreamOptions): StreamHandle {
             ) {
               usage.outputTokens = parsed.outputTokens
             }
-            opts.handlers.onDone(usage, {
+            handlers.onDone(usage, {
               status: complete ? 'complete' : 'incomplete',
               reason: suppliedReason || 'done'
             })

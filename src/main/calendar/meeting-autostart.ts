@@ -1,5 +1,6 @@
 import type { CalendarEvent, PermissionStatus } from '@shared/ipc'
 import { BoundedSet } from '../bounded-set'
+import { noticeSubject } from './notice-subject'
 
 /** How early before its start, and how long after it, a calendar meeting may still auto start. */
 export const AUTOSTART_EARLY_MS = 5_000
@@ -93,7 +94,7 @@ export function createMeetingAutoStart(deps: MeetingAutoStartDeps): {
     const ev = p.ev
     if (!ev) return
     if (p.cancelRequested) deps.stop()
-    else deps.notifyStarted(ev.subject, () => api.stopIfAuto(keyOf(ev)))
+    else deps.notifyStarted(noticeSubject(ev), () => api.stopIfAuto(keyOf(ev)))
   }
 
   function expire(p: Pending): void {

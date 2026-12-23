@@ -59,7 +59,7 @@ function probeFor(id: CliProviderId): Promise<CliSessionVerdict> {
 }
 
 function harness(initial: Partial<AutoSelectState> = {}, allowed: string[] | null = null) {
-  const state: AutoSelectState = { cliConnected: {}, lastClickedCli: null, provider: 'cloudflare', ...initial }
+  const state: AutoSelectState = { cliConnected: {}, lastClickedCli: null, provider: 'anthropic', ...initial }
   const offeredSet = new Set<CliProviderId>()
   const offered: OfferedStore = {
     has: (id) => Promise.resolve(offeredSet.has(id)),
@@ -118,7 +118,7 @@ describe('P0 #2: the signed-in CLI answers Ask with no setup', () => {
     const h = harness()
     const r = await h.go()
     expect(r).toMatchObject({ selected: null, changed: false })
-    expect(h.state).toEqual({ cliConnected: {}, lastClickedCli: null, provider: 'cloudflare' })
+    expect(h.state).toEqual({ cliConnected: {}, lastClickedCli: null, provider: 'anthropic' })
   })
 
   it('a capped Claude Code still counts as signed in, but a live Codex answers first', async () => {
@@ -158,7 +158,7 @@ describe('P0 #2: the signed-in CLI answers Ask with no setup', () => {
   it('an organisation allowlist that excludes a CLI keeps it out (never probed, never connected)', async () => {
     fakeCli('claude', 'in')
     fakeCli('codex', 'in')
-    const h = harness({}, ['codex-cli', 'cloudflare'])
+    const h = harness({}, ['codex-cli', 'anthropic'])
     expect((await h.go()).selected).toBe('codex-cli')
     expect(h.state.cliConnected).toEqual({ 'codex-cli': true })
     expect(readFileSync(argvLog, 'utf8')).not.toContain('claude')
@@ -191,7 +191,7 @@ describe('the user stays in charge', () => {
     fakeCli('claude', 'in')
     const h = harness()
     await h.go()
-    Object.assign(h.state, { cliConnected: { 'claude-cli': false }, lastClickedCli: null, provider: 'cloudflare' })
+    Object.assign(h.state, { cliConnected: { 'claude-cli': false }, lastClickedCli: null, provider: 'anthropic' })
     fakeCli('claude', 'out')
     await h.go()
     expect(h.offeredSet.has('claude-cli')).toBe(false)
@@ -219,7 +219,7 @@ describe('start-up auto-select never connects a new vendor without a click', () 
         probed.push(id)
         return 'live'
       },
-      read: () => ({ cliConnected: {}, lastClickedCli: null, provider: 'cloudflare' }),
+      read: () => ({ cliConnected: {}, lastClickedCli: null, provider: 'anthropic' }),
       write: (patch) => void written.push(patch),
       offered: { has: async () => false, add: async () => undefined, delete: async () => undefined },
       allowed: () => null

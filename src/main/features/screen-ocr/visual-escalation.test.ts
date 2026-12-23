@@ -83,6 +83,17 @@ describe('Cluely-style OCR-first + Step-2 visual escalation policy', () => {
     expect(modelSupportsVision('cli', 'claude-cli')).toBe(false)
   })
 
+  it('asks the model ladder first, and the id pattern only for ids the ladder does not know', () => {
+    expect(modelSupportsVision('openrouter', 'openai/gpt-6-luna')).toBe(true)
+    expect(modelSupportsVision('openai', 'gpt-6.1-terra')).toBe(true)
+    expect(modelSupportsVision('openrouter', 'openai/gpt-6.3-astra')).toBe(true) // not in the ladder
+    expect(modelSupportsVision('deepseek', 'deepseek-flash')).toBe(true)
+    expect(modelSupportsVision('deepseek', 'deepseek-v4-pro')).toBe(false)
+    expect(modelSupportsVision('groq', 'openai/gpt-oss-20b')).toBe(false)
+    expect(modelSupportsVision('nvidia', 'nvidia/nemotron-3.5-lightning-30b-a3b')).toBe(false)
+    expect(modelSupportsVision('claude-cli', 'haiku')).toBe(false)
+  })
+
   it('settleScreenAsk continues pure-image asks ONLY when Step-2 visionImage is attached', () => {
     const withVision = { mode: 'answer', screenContext: NO_SCREEN_TEXT_MESSAGE, visionImage: 'QUJD' }
     expect(settleScreenAsk(withVision)).toBe('continue')

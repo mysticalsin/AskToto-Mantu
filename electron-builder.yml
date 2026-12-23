@@ -191,20 +191,8 @@ extraResources:
   # Main verifies SHA-256 on load; a tampered file fails the ask out loud.
   - from: skills
     to: skills
-  # Optional, disclosed installer-embedded Cloudflare proxy key (docs/CLOUDFLARE.md, src/main/
-  # embedded-cloudflare-key.ts). build/cloudflare-embed/ is a real, always-present directory (tracked via
-  # .gitkeep) that is EMPTY on a normal build — electron-builder copies whatever it finds, so packaging
-  # never fails when there's nothing to embed. An operator who wants a fresh install to reach the default
-  # Cloudflare provider with zero paste-a-key setup sets METIS_PROXY_KEY at build time; the predist/prebuild
-  # step scripts/embed-cloudflare-key.mjs then writes an ENCRYPTED (AES-256-GCM) blob key.json here — the
-  # plaintext token is never written to disk. scripts/check-embedded-cloudflare-key.mjs gates every chain so
-  # the embed is never accidental (needs METIS_EMBED_CLOUDFLARE_KEY=1) and proves no plaintext token leaks
-  # into the package. The blob is OBFUSCATION, not secrecy — extractable with effort; see docs/CLOUDFLARE.md.
-  - from: build/cloudflare-embed
-    to: cloudflare-embed
-  # Build-embedded Operator enrolment token (src/main/embedded-operator-enroll.ts). Same shape as the
-  # cloudflare-embed directory above: tracked via .gitkeep, EMPTY on a build with no token (that build
-  # enrols through SSO only), and otherwise holding the AES-256-GCM blob enroll.json written by
+  # Build-embedded Operator enrolment token (src/main/embedded-operator-enroll.ts). build/operator-embed/ is tracked via
+  # .gitkeep, EMPTY on a build with no token (that build enrols through SSO only), and otherwise holding the AES-256-GCM blob enroll.json written by
   # scripts/embed-operator-enroll-token.mjs. scripts/check-embedded-operator-enroll.mjs gates every chain.
   # Obfuscated, not secret: the token is scoped to enrolment on the Worker, `reporting` tier, capped, revocable.
   # The lean package profile stages this directory too (scripts/prepare-lean-package-stage.mjs), empty or holding
@@ -214,7 +202,7 @@ extraResources:
   # Operator skill-pack signing public key (src/main/operator-skill-key.ts) and license-lease public key
   # (src/main/license-lease-key.ts) — both mandatory-in-release credential families, both real, always-
   # present directories (tracked via .gitkeep) that are EMPTY on a normal build, exactly like
-  # cloudflare-embed/ above: packaging never fails when there is nothing provisioned. A release build must
+  # operator-embed/ above: packaging never fails when there is nothing provisioned. A release build must
   # actually write resources/operator/pubkey.json and resources/license-lease/pubkey.json before packaging
   # — scripts/check-provisioned-secrets.mjs --profile release fails the build if either file is absent or
   # still equals the committed DEV_OPERATOR_PUBLIC_KEY / DEV_LEASE_PUBLIC_KEY placeholder (ticket M2-0056).

@@ -300,18 +300,22 @@ async function forgetLocked(s: Settings, requested: string): Promise<ForgetResul
   let wikiOk = confidential !== null
   if (confidential) {
     try {
-      for (const v of new Set([slug, id, ...tombIds])) await removeFromWiki(s, 'person', v)
+      for (const v of new Set([slug, id, ...tombIds])) wikiOk = (await removeFromWiki(s, 'person', v)) && wikiOk
       counts.wiki_pages += 1 + tombIds.length
       for (const key of changed) {
         const i = key.indexOf(':')
         const kind = key.slice(0, i) as EntityKind
-        if (s.publishBrainPages) await publishEntity(s, kind, key.slice(i + 1), confidential)
-        else await removeFromWiki(s, kind, key.slice(i + 1))
+        const done = s.publishBrainPages
+          ? await publishEntity(s, kind, key.slice(i + 1), confidential)
+          : await removeFromWiki(s, kind, key.slice(i + 1))
+        wikiOk = done && wikiOk
         counts.wiki_pages += 1
       }
       for (const file of files) {
-        if (s.publishBrainPages) await publishMeetingCard(s, file, confidential)
-        else await removeMeetingCard(s, file)
+        const done = s.publishBrainPages
+          ? await publishMeetingCard(s, file, confidential)
+          : await removeMeetingCard(s, file)
+        wikiOk = done && wikiOk
       }
     } catch (error) {
       mainLog.warn(`[brain] wiki pages could not be refreshed after an erasure: ${String(error)}`)

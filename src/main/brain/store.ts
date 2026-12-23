@@ -17,6 +17,7 @@ import {
 import { join, basename, dirname } from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
 import type { PreservedBrainIndexCopy, Settings } from '@shared/ipc'
+import { OKF_DIR_NAME, OKF_MANIFEST_FILE } from './okf-mirror'
 import { invalidateMatchKeyDir, resetMatchKeyCacheForTests } from './match-key-cache'
 import {
   BrainIndexSchema,
@@ -44,7 +45,7 @@ import { indexUnavailableMessage } from './index-messages'
 import { migrateAccount, migrateDeal, migratePerson } from './entity-migrate'
 import { HUMAN_MARKS_FILE, recordDealOutcomeMark } from './human-marks'
 import { DEAL_DECISIONS_FILE, clearDealDecisionOnOutcomeChange, type DealKeyResolver } from './deal-decisions'
-import { brainDir, brainPreservedRelDir, brainRelDir, FORGOTTEN_FILE } from './brain-root'
+import { BRAIN_ROOT_KEPT_FILES, brainDir, brainPreservedRelDir, brainRelDir } from './brain-root'
 import { assertMemoryOpen, noteStorePurge } from '../memory-partition/memory-access'
 export {
   MAX_BRAIN_ENTITY_SNAPSHOT_BYTES,
@@ -1151,27 +1152,21 @@ function preserveUnreadableIndexBeforeRebuild(settings: Settings): void {
   }
 }
 
-// Human-authored root files a rebuild keeps (the correction journal, the human marks, the deal decisions and the erasure
-// suppression list). Each is escrowed to a sibling `<root>.<stem>-preserve.json` across the wipe and restored after it.
-const REBUILD_KEPT_ROOT_FILES = ['corrections.json', HUMAN_MARKS_FILE, DEAL_DECISIONS_FILE, FORGOTTEN_FILE] as const
+// Human-authored root files a rebuild keeps (correction journal, human marks, deal decisions, erasure suppression list,
+// Keep apart answers). Each is escrowed to a sibling `<root>.<stem>-preserve.json` across the wipe and restored after it.
+const REBUILD_KEPT_ROOT_FILES = ['corrections.json', HUMAN_MARKS_FILE, DEAL_DECISIONS_FILE, ...BRAIN_ROOT_KEPT_FILES]
 
 /**
- * Erase the entire `.brain/` store — every meeting extraction, entity file, the graph, and the index.
+ * Erase the entire `.brain/` store: every meeting extraction, entity file, the graph, and the index.
  *
- * Part of "Delete all Métis data": the brain IS the knowledge graph now (the old userData/graph
- * artifacts are legacy), and it holds the most sensitive derived data — named people, verbatim
- * commitment quotes, stance trails. A wipe that leaves it on disk would break the dialog's promise
- * that "every transcript, note, and the knowledge graph" is removed. Best-effort: never throws, so a
- * locked file can't abort the surrounding meeting wipe. Returns whether the directory is gone.
+ * Part of "Delete all Métis data": the brain IS the knowledge graph now, and it holds the most sensitive derived
+ * data (named people, verbatim commitment quotes, stance trails). A wipe that leaves it on disk would break the
+ * dialog's promise. Best-effort: never throws, so a locked file can't abort the surrounding meeting wipe.
  *
- * `preserveCorrections` (Task MI-2): brain:rebuildAll purges the DERIVED store and re-extracts
- * everything, but the human correction journal (`.brain/corrections.json`) is not derived data — it's
- * the record of explicit human actions the rebuild's own replayCorrections() step depends on to
- * reproduce the live-corrected state. A rebuild that let this wipe destroy the journal would replay
- * nothing and resurrect every misheard/merged-away entity the journal had already fixed — exactly the
- * divergence the correction engine exists to prevent. recallDeleteAll's full-erasure call site leaves
- * this false on purpose: that flow's explicit promise is "every transcript, note, and the knowledge
- * graph" gone, corrections included. The journal's raw bytes are copied as they sit on disk, never re-encrypted.
+ * `preserveCorrections` (Task MI-2): brain:rebuildAll purges the DERIVED store and re-extracts everything, but the
+ * human correction journal is not derived data. It is the record replayCorrections() needs, so a rebuild that
+ * destroyed it would resurrect every merged-away entity. Delete all leaves this false on purpose: it promises
+ * that everything goes. The journal's raw bytes are copied as they sit on disk, never re-encrypted.
  */
 export function purgeBrain(
   settings: Settings,
@@ -1181,6 +1176,9 @@ export function purgeBrain(
   if (opts.mode === 'rebuild') preserveUnreadableIndexBeforeRebuild(settings)
   const escrowOf = (name: string): string => `${root}.${basename(name, '.json')}-preserve.json`
   const kept: string[] = []
+  // A rebuild leaves the plain-text folder: our pages are already gone, the rest is the person's.
+  const inPlace = opts.mode === 'rebuild' ? [OKF_DIR_NAME, OKF_MANIFEST_FILE] : []
+  const rootNames = (): string[] => (existsSync(root) ? readdirSync(root) : [])
   const restoreKept = (): void => {
     mkdirSync(root, { recursive: true })
     for (const name of kept) {
@@ -1199,18 +1197,20 @@ export function purgeBrain(
     }
     const preservedDir = preservedIndexDir(settings)
     noteStorePurge() // work pinned before this wipe may not write into whatever replaces the store
-    if (existsSync(root)) rmSync(root, { recursive: true, force: true })
+    const names = rootNames()
+    const stays = names.some((n) => inPlace.includes(n))
+    const doomed = stays ? names.filter((n) => !inPlace.includes(n)).map((n) => join(root, n)) : [root]
+    for (const path of doomed) rmSync(path, { recursive: true, force: true })
     if (opts.mode === 'erase') rmSync(preservedDir, { recursive: true, force: true })
     resetMatchKeyCacheForTests() // Receipt Mode must not match against a wiped corpus
     _writeGen += 1 // the cached alias map described the wiped entities
-    if (kept.length > 0) {
-      restoreKept()
-      // Everything except the restored human files is confirmed gone; their presence here is
-      // deliberate, not a failed wipe — success means "nothing but the preserved files remains".
-      const remaining = readdirSync(root)
-      return { ok: remaining.length === kept.length && remaining.every((name) => kept.includes(name)) }
-    }
-    return { ok: !existsSync(root) && (opts.mode !== 'erase' || !existsSync(preservedDir)) }
+    if (kept.length > 0) restoreKept()
+    // Success means nothing but what was meant to stay remains.
+    const remaining = rootNames()
+    const clean =
+      remaining.every((n) => kept.includes(n) || inPlace.includes(n)) && kept.every((n) => remaining.includes(n))
+    const gone = remaining.length > 0 || !existsSync(root)
+    return { ok: clean && gone && (opts.mode !== 'erase' || !existsSync(preservedDir)) }
   } catch (e) {
     console.warn('[brain] purgeBrain: could not remove', root, e)
     // MI-2.5 Fix F: a mid-wipe failure (OneDrive/AV holding a file open partway through the recursive

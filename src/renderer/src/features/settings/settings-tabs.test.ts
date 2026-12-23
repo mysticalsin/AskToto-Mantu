@@ -101,7 +101,7 @@ describe('Settings tabs', () => {
       ).toContain('personalize')
     }
     expect(searchSettingsTabs('custom instructions').map((t) => t.id)).toEqual(['ai'])
-    expect(searchSettingsTabs('company ai').map((t) => t.id)).toContain('ai')
+    expect(searchSettingsTabs('company ai')).toEqual([])
   })
 
   it('coach and mode search terms land on Live assistance', () => {
@@ -156,7 +156,7 @@ describe('Settings tabs', () => {
     const ai = TABS.find((t) => t.id === 'ai')
     expect(ai?.keywords).not.toContain('other providers')
     expect(searchSettingsTabs('other providers')).toEqual([])
-    expect(searchSettingsTabs('Cloudflare · AI Gateway').map((t) => t.id)).toContain('ai')
+    expect(searchSettingsTabs('Cloudflare · AI Gateway')).toEqual([])
     for (const tab of TABS) {
       expect(tab.keywords, tab.id).not.toEqual(expect.arrayContaining(['plane', 'clickup']))
     }

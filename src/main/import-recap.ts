@@ -16,7 +16,7 @@ import {
 } from '@shared/providers'
 import type { TranscriptLine } from '@shared/ipc'
 import { localFallbackEligibleFor, localPrimaryEligibleFor, resolveRoutingMode } from './llm/local-routing'
-import { CLI_PROVIDER_IDS, resolvePortalCloudflareModel } from '@shared/ask-routing'
+import { CLI_PROVIDER_IDS } from '@shared/ask-routing'
 import { narrowAllowedForCapability, resolveManagedModel } from './model-policy-client'
 import { createStream } from './llm'
 import { classifyExhaustion } from './llm/exhaustion'
@@ -272,14 +272,12 @@ export async function runTranscriptCompletion(
       history: []
     }
     const rawModel = importRecapModel(provider, settings)
-    const preManagedModel =
-      viaOperator && provider === 'cloudflare' ? resolvePortalCloudflareModel(rawModel, IMPORT_RECAP_TIER) : rawModel
     // M2-0412: fleet policy pins the final model for a provider it governs, same as the ask/ingest
-    // paths — applied last so it can override the legacy hardcoded Cloudflare pin above.
+    // paths.
     const model =
       !local && def.kind !== 'cli'
-        ? resolveManagedModel(settings, request.policyCapability, provider, preManagedModel)
-        : preManagedModel
+        ? resolveManagedModel(settings, request.policyCapability, provider, rawModel)
+        : rawModel
     try {
       const completed = await new Promise<string>((resolveText, rejectText) => {
         const MAX_COMPLETION_CHARS = 262_144
@@ -303,6 +301,7 @@ export async function runTranscriptCompletion(
             kind: def.kind,
             apiKey: viaOperator ? '' : key,
             viaOperator,
+            modelPinned: !local && resolveManagedModel(settings, request.policyCapability, provider, '') !== '',
             operatorTransport: operatorTransport ?? undefined,
             baseURL: local || viaOperator ? undefined : deps.providerBaseUrl(provider, settings),
             workspaceId: settings.dustWorkspaceId,

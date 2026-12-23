@@ -1,6 +1,8 @@
-import { runCliStream } from '../cli'
+import { runCliStream, detectCli, type RunCliStreamOpts } from '../cli'
 import { warmCli } from '../cli-warm-wiring'
-import { cliAskIdleMs } from '../cli-lean'
+import { cliAskIdleMs, codexStepModel } from '../cli-lean'
+import { namingModel } from '@shared/model-ladder'
+import { CODEX_THINK_MODEL } from '@shared/providers'
 import { type StreamOptions, type StreamHandle, userText } from './shared'
 
 /** CLI providers (claude-cli, codex-cli) — spawn the local binary, no API key required. */
@@ -19,7 +21,36 @@ export function streamCli(opts: StreamOptions): StreamHandle {
     idleMs: cliAskIdleMs({ mode: opts.req.mode, model: opts.model, idleMs: opts.idleMs }),
     handlers: opts.handlers
   }
+  if (opts.providerId === 'codex-cli' && opts.model === CODEX_THINK_MODEL) return runCodexStepUp(ask)
   // tryAsk starts one warm child when this ask needs one and the gate allows it, then uses it
   // only if that child is already ready. A demand here would cancel that launch and start another.
   return warmCli.tryAsk(ask) ?? runCliStream(ask)
+}
+
+/** One `codex --version` per app run: an upgrade takes effect at the next start, which costs no ask anything. */
+let codexVersion: Promise<string | undefined> | undefined
+
+/** A version check that has not answered by now counts as an old CLI. */
+const CODEX_VERSION_MS = 3000
+
+/** The step-up model needs a recent codex-cli, so the version is read before the spawn. */
+function runCodexStepUp(ask: RunCliStreamOpts): StreamHandle {
+  let aborted = false
+  let handle: StreamHandle | undefined
+  codexVersion ??= detectCli('codex-cli').then(
+    (r) => r.version,
+    () => undefined
+  )
+  const noAnswer = new Promise<undefined>((done) => setTimeout(done, CODEX_VERSION_MS, undefined))
+  void Promise.race([codexVersion, noAnswer]).then((version) => {
+    if (aborted) return
+    const model = codexStepModel(ask.model, version)
+    handle = runCliStream({ ...ask, model, handlers: namingModel(ask.handlers, ask.model, model) })
+  })
+  return {
+    abort: () => {
+      aborted = true
+      handle?.abort()
+    }
+  }
 }

@@ -46,6 +46,7 @@ import {
   subscribeMeetingSpeechActivity,
   type LinkedCalendarWindow
 } from '../features/meetings/smart-auto-stop-controller'
+import { noteCallWindowTitles } from '../recording-invite'
 import { buildDailyDigest, type DigestDictationItem, type DigestMeetingItem } from '../features/memos/daily-digest'
 import { createVoiceMemoStore } from '../features/memos/voice-memo-store'
 import { PhoneCompanionLanServer } from '../features/phone-companion/lan-server'
@@ -242,7 +243,12 @@ export function bootNextWaveRuntime(deps: NextWaveWiringDeps): NextWaveRuntime {
   const smartAutoStop = createSmartAutoStopController({
     getConfig: () => detectConfigCache,
     isListening: () => deps.isListening(),
-    probeOpenWindowTitles: deps.probeOpenWindowTitles ?? defaultProbeOpenWindowTitles,
+    // The same probe is the evidence of which meeting this recording is.
+    probeOpenWindowTitles: async () => {
+      const titles = await (deps.probeOpenWindowTitles ?? defaultProbeOpenWindowTitles)()
+      noteCallWindowTitles(titles)
+      return titles
+    },
     getForegroundTitle: deps.getForegroundTitle,
     getLinkedCalendar: deps.getLinkedCalendar ?? defaultGetLinkedCalendar,
     stopListening: (reason) => deps.stopListening?.(reason),

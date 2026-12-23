@@ -3,6 +3,7 @@ import { refuseIfDemoTagged } from '@shared/demo-guard'
 import { isSummaryOnlyProfile, resolveEnterpriseLiveProfile } from '@shared/enterprise-live-profile'
 import { meetingDurationMinutes } from '@shared/meeting-duration'
 import { recapStatusValidationError } from '@shared/recap-status'
+import { recordingInvite } from '../../recording-invite'
 import { parseRecapMarkdown } from '../../transcripts-recap'
 import { buildMeetingSaveDocument } from './meeting-save-document'
 import { meetingMarksFor } from './meeting-marks-store'
@@ -47,7 +48,7 @@ function usableMeetingTitle(raw: string | null | undefined): string {
 export async function composeSavedMeeting(
   settings: Settings,
   m: SaveMeeting,
-  invitedAttendees: readonly string[] = [],
+  invitedAttendees?: readonly string[],
   invitedSubject?: string | null
 ): Promise<{ started: number; title: string; durMin: number; document: string }> {
   const statusError = recapStatusValidationError(m.recap, m.recapStatus)
@@ -61,7 +62,9 @@ export async function composeSavedMeeting(
   const started =
     m.startedAt && Number.isFinite(m.startedAt) && Math.abs(m.startedAt) <= 8.64e15 ? m.startedAt : Date.now()
   const heuristicTitle = usableMeetingTitle(m.title)
-  const outlookTitle = usableMeetingTitle(invitedSubject)
+  // Only the invite this very recording was booked as: an import or a pulled transcript has none.
+  const invite = recordingInvite(m.startedAt)
+  const outlookTitle = usableMeetingTitle(invitedSubject === undefined ? invite?.subject : invitedSubject)
 
   // Main is the single source of truth for the final title: prefer a valid recap "## Title", then
   // the active Outlook invitation subject, then a substantive transcript heuristic, then `${mode} meeting`.
@@ -72,7 +75,7 @@ export async function composeSavedMeeting(
 
   const durMin = meetingDurationMinutes(m)
   const lineParticipants = participantsFromLines(m.lines)
-  const participants = mergeInvitedParticipants(lineParticipants, invitedAttendees)
+  const participants = mergeInvitedParticipants(lineParticipants, invitedAttendees ?? invite?.attendees ?? [])
 
   // Enterprise-live SUMMARY_ONLY: omit fresh Full transcript section. Never rewrite/delete older files.
   const summaryOnly = isSummaryOnlyProfile(resolveEnterpriseLiveProfile(settings.enterpriseLive ?? settings))

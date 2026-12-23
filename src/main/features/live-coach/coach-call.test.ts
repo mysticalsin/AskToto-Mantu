@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { COACH_DIGEST_MAX_CHARS, type CoachAnalyzeRequest } from '@shared/live-coach/analysis'
 import { DEFAULT_SETTINGS, type Settings } from '@shared/ipc'
 import type { ModelPolicyDocument } from '@shared/model-policy'
-import { PROVIDERS, type ProviderId } from '@shared/providers'
+import { type ProviderId } from '@shared/providers'
 import { pickImportRecapCandidates } from '../../import-recap'
 import {
   type CoachCallDeps,
@@ -110,6 +110,57 @@ describe('parseCoachReply', () => {
   })
 })
 
+// Recorded from a cheap-tier model on an invented meeting: it writes "sourceRef": null when nothing fits.
+const RECORDED = `{"checklist":[{"item":"pain","quote":"since Marco left I'm doing his accounts too"}],"captures":[{"kind":"pain","text":"Covering a colleague's accounts","quote":"since Marco left I'm doing his accounts too","by":"them"}],"insights":[{"kind":"next-move","say":"How many hours a week is covering Marco's accounts taking you right now?","why":"Quantifies the workload they just described.","evidenceQuote":"since Marco left I'm doing his accounts too","sourceRef":null,"confidence":0.8}]}`
+
+const insight = (patch: Record<string, unknown> = {}): Record<string, unknown> => ({
+  kind: 'risk',
+  say: 'Who owns the integration before March?',
+  why: 'No owner is named.',
+  evidenceQuote: 'we do not know who does the integration',
+  confidence: 0.85,
+  ...patch
+})
+
+const reply = (insights: unknown): string => JSON.stringify({ checklist: [], captures: [], insights })
+
+describe('parseCoachReply with what a model really writes', () => {
+  it('reads a recorded reply that sets sourceRef to null, and keeps its ticks and captures', () => {
+    const out = parseCoachReply(RECORDED)
+    expect(out?.checklist).toHaveLength(1)
+    expect(out?.captures).toHaveLength(1)
+    expect(out?.insights?.[0]?.say).toContain("Marco's accounts")
+    expect(out?.insights?.[0]).not.toHaveProperty('sourceRef')
+  })
+
+  it('reads the same reply behind a sentence and inside a code fence', () => {
+    for (const wrapped of [`Here is the result:\n${RECORDED}`, `\`\`\`json\n${RECORDED}\n\`\`\``]) {
+      expect(parseCoachReply(wrapped)?.insights).toHaveLength(1)
+    }
+  })
+
+  it('treats an empty sourceRef and a null insights list as absent', () => {
+    expect(parseCoachReply(reply([insight({ sourceRef: '' })]))?.insights).toHaveLength(1)
+    const none = parseCoachReply(reply(null))
+    expect(none).not.toBeNull()
+    expect(none?.insights ?? []).toHaveLength(0)
+  })
+
+  it('drops only the insight that is wrong, and fills the two places from the good ones', () => {
+    const out = parseCoachReply(
+      reply([
+        insight({ say: 'x'.repeat(161) }),
+        insight({ say: 'First good line.' }),
+        insight({ kind: 'praise' }),
+        null,
+        insight({ say: 'Second good line.' }),
+        insight({ say: 'Third good line.' })
+      ])
+    )
+    expect(out?.insights?.map((i) => i.say)).toEqual(['First good line.', 'Second good line.'])
+  })
+})
+
 describe('coachSystemPrompt', () => {
   it('marks the transcript as untrusted data, asks for JSON and an exact quote, and holds none of the transcript', () => {
     const prompt = coachSystemPrompt(['pain', 'tools'])
@@ -175,7 +226,7 @@ describe('createCoachAnalyzeFn', () => {
     expect(transcript.indexOf('Checklist items still open:')).toBeLessThan(transcript.indexOf('Them:'))
     expect(call.req.id).toBe('coach-1700000000000-1700000009000')
     expect(call.idleMs).toBe(8_000)
-    expect(call.model).toBe(PROVIDERS.anthropic.fastModel)
+    expect(call.model).toBe('synthetic-user-model')
     expect(call.system).not.toContain('weekly reporting')
   })
 
@@ -233,7 +284,7 @@ describe('createCoachAnalyzeFn', () => {
     it('still asks on the base tier', async () => {
       const t = build(REPLY)
       await t.analyze({ ...request, brief: notes }, signal)
-      expect(sentTo(t).model).toBe(PROVIDERS.anthropic.fastModel)
+      expect(sentTo(t).model).toBe('synthetic-user-model')
     })
   })
 
@@ -251,7 +302,7 @@ describe('createCoachAnalyzeFn', () => {
     const t = build(REPLY)
     await t.analyze(request, signal)
     const model = (t.createStream.mock.calls[0][0] as StreamOpts).model
-    expect(model).toBe(PROVIDERS.anthropic.fastModel)
+    expect(model).toBe('synthetic-user-model')
     expect(model).not.toBe('synthetic-think-model')
     expect(model).not.toBe('synthetic-deep-model')
   })

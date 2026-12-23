@@ -11,6 +11,7 @@ const COMMAND_CHANNEL = 'dictation-hud:command'
 const EVENT_CHANNEL = 'dictation-hud:event'
 
 const COMMANDS = new Set([
+  'mic',
   'arm',
   'disarm',
   'open',
@@ -34,7 +35,7 @@ const STYLES = new Set(['pill', 'caret', 'glass', 'slit', 'circle', 'sliver', 'p
 const PILL_LAYOUTS = new Set(['glass', 'compact', 'minimal'])
 const GLASS_TINTS = new Set(['clear', 'violet', 'blue', 'mint', 'amber', 'pink', 'graphite'])
 const GLASS_SIZES = new Set(['small', 'medium', 'large'])
-const AUDIO_WARNINGS = new Set(['clipping', 'low-snr', 'clamshell-mic'])
+const AUDIO_WARNINGS = new Set(['clipping', 'low-snr', 'clamshell-mic', 'mic-missing'])
 const EVENTS = new Set(['ready', 'opened', 'frame', 'sealed', 'failed', 'action'])
 
 const text = (v: unknown, max: number): boolean => typeof v === 'string' && v.length > 0 && v.length <= max
@@ -55,6 +56,8 @@ function wellFormedCommand(payload: unknown): boolean {
   switch (c.type) {
     case 'open':
       return text(c.turnId, 64) && count(c.maxMs, 60_000) && count(c.warmMs, 60_000)
+    case 'mic':
+      return typeof c.label === 'string' && c.label.length <= 200
     case 'seal':
     case 'cancel':
       return text(c.turnId, 64)
