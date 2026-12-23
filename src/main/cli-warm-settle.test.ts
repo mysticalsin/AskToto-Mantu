@@ -331,7 +331,7 @@ describe('a new network proxy', () => {
     await warmed(r)
     const other = ask(r.cli, 'x', 'sonnet')
 
-    r.cli.stopIfIdle('the network proxy changed')
+    r.cli.stopIfIdle()
 
     expect(other.out.errors).toEqual([])
     expect(r.cold.map((c) => c.aborted)).toEqual([false])

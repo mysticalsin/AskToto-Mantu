@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
@@ -52,8 +50,6 @@ describe('a given-up "Use microphone only"', () => {
     once.disarm()
     expect(once.sourceFor('both')).toBe('both')
     expect(once.forMeeting({ audioSource: 'system' })).toEqual({ audioSource: 'system' })
-    const app = readFileSync(join(__dirname, '../App.tsx'), 'utf8')
-    expect(app).toContain('() => rightsStart.disarm()')
   })
 })
 

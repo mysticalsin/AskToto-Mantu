@@ -5,6 +5,7 @@
  * a meeting or dictation is active. A failed rebuild keeps the previous list.
  */
 import { normalizeAsrVocabulary } from '@shared/asr-vocabulary'
+import { accountScope } from './account-settings'
 import { requireAuth } from './auth'
 import { resolveAsrVocabulary } from './asr-vocabulary'
 import { brainWriteGeneration } from './brain/store'
@@ -26,6 +27,8 @@ export interface AsrVocabularySnapshotDeps {
   brainGeneration: () => number
   dictionaryGeneration: () => number
   signedIn: () => boolean
+  /** Whose memory is open: another owner's list is never served. */
+  owner?: () => string
   entityBiasOff: () => boolean
   correctionsStamp: () => string
   subscribeDictionary: (listener: () => void) => () => void
@@ -33,6 +36,7 @@ export interface AsrVocabularySnapshotDeps {
 }
 
 interface Snapshot {
+  owner: string
   stamp: string
   terms: string[]
 }
@@ -68,6 +72,7 @@ function defaultDeps(): AsrVocabularySnapshotDeps {
         return false
       }
     },
+    owner: () => accountScope() ?? '',
     entityBiasOff: () => {
       try {
         return getSettings().asrEntityBias === false
@@ -88,10 +93,20 @@ function defaultDeps(): AsrVocabularySnapshotDeps {
   }
 }
 
+function currentOwner(): string {
+  return installed?.owner?.() ?? ''
+}
+
+/** The cached list, only while it belongs to whoever is signed in now. */
+function ownCache(): Snapshot | null {
+  return cache && cache.owner === currentOwner() ? cache : null
+}
+
 function stamp(): string {
   const deps = installed
   if (!deps) return ''
   return JSON.stringify([
+    currentOwner(),
     deps.signedIn() === true,
     deps.entityBiasOff() === true,
     deps.correctionsStamp(),
@@ -152,7 +167,7 @@ function run(): Promise<string[] | null> {
       if (!installed) return []
       const terms = normalizeAsrVocabulary(Array.isArray(raw) ? raw : [])
       if (stamp() !== stampAtStart) return null
-      cache = { stamp: stampAtStart, terms }
+      cache = { owner: currentOwner(), stamp: stampAtStart, terms }
       return terms
     },
     () => {
@@ -161,11 +176,11 @@ function run(): Promise<string[] | null> {
       // A closed gate must not keep names gathered while the person was signed in.
       if (gateClosed()) {
         const empty: string[] = []
-        cache = { stamp: current, terms: empty }
+        cache = { owner: currentOwner(), stamp: current, terms: empty }
         return empty
       }
-      const kept = cache?.terms ?? []
-      cache = { stamp: current, terms: kept }
+      const kept = ownCache()?.terms ?? []
+      cache = { owner: currentOwner(), stamp: current, terms: kept }
       return kept
     }
   )
@@ -179,7 +194,7 @@ function startFlight(attempt = 0): Promise<string[]> {
       if (flight === settled) flight = null
       return startFlight(attempt + 1)
     }
-    return terms ?? cache?.terms.slice() ?? []
+    return terms ?? ownCache()?.terms.slice() ?? []
   })
   settled = pending.finally(() => {
     if (flight === settled) flight = null
@@ -270,7 +285,8 @@ export async function readAsrVocabularyForDecode(extra?: readonly string[]): Pro
   const late = cache && cache.stamp === stamp() ? merge(cache.terms, extra) : null
   if (late !== null) return late
   if (gateClosed()) return merge([], extra)
-  if (cache) return merge(cache.terms, extra)
+  const own = ownCache()
+  if (own) return merge(own.terms, extra)
   return merge([], extra)
 }
 

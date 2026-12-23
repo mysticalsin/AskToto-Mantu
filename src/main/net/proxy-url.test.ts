@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest'
-import { classifyElectronProxy, detectProxyFromEnv, parseElectronProxy, redactProxyUrl, redactUrlCredentials } from './proxy-url'
+import {
+  classifyElectronProxy,
+  detectProxyFromEnv,
+  parseElectronProxy,
+  redactProxyUrl,
+  redactUrlCredentials
+} from './proxy-url'
 
 describe('detectProxyFromEnv', () => {
   it('returns null when no proxy var is set (direct connection)', () => {
