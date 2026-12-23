@@ -5,6 +5,7 @@ import {
   BAR_PILL_BACKING_DPR,
   BAR_PILL_VISIBLE_PX,
   ORB_STATE,
+  orbIsProducing,
   resolveBarOrbState,
   shouldAnimateOrb,
   type OrbMood
@@ -240,6 +241,7 @@ export function GlassOrb({
   const orbState = resolveBarOrbState({ mood: orbMood, listening })
   const rings = glassOrbRingCount(listening, handsFree)
   const active = listening || orbMood !== 'idle'
+  const calm = orbState === 'listening' && !orbIsProducing(orbMood)
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -302,9 +304,7 @@ export function GlassOrb({
     const resting = orbState === ORB_STATE.idle
     let engaged = typeof document.hasFocus === 'function' ? document.hasFocus() : true
     let pointerInside = false
-    const loop = createFrameLoop(paintNow, () =>
-      orbFrameBudget({ resting, calm: orbState === 'listening', engaged: engaged || pointerInside })
-    )
+    const loop = createFrameLoop(paintNow, () => orbFrameBudget({ resting, calm, engaged: engaged || pointerInside }))
     let syncLoop = (): void => {}
     const onFocus = (): void => {
       engaged = true
@@ -390,7 +390,7 @@ export function GlassOrb({
       document.removeEventListener('pointerover', onPointerOver)
       document.removeEventListener('pointerout', onPointerOut)
     }
-  }, [orbState, listening, active, rings, tint, sizePx, idleOpacity, animate, use2dFallback])
+  }, [orbState, listening, active, calm, rings, tint, sizePx, idleOpacity, animate, use2dFallback])
 
   const orb = (
     <span className="glass-orb" style={{ width: sizePx, height: sizePx }} aria-hidden="true">

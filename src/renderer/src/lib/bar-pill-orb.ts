@@ -111,6 +111,12 @@ export function resolveBarOrbState(input: { mood: OrbMood; listening?: boolean }
   return ORB_STATE[input.mood]
 }
 
+/**
+ * An answer is being written. A meeting keeps the orb in its listening state meanwhile, so the frame rate has to
+ * ask the mood, not the state.
+ */
+export const orbIsProducing = (mood: OrbMood): boolean => mood === 'thinking' || mood === 'factcheck'
+
 /** Listen is the listening orb. A second red disc fights that state. */
 export function shouldShowOrbRecDot(_listening = false): boolean {
   return false

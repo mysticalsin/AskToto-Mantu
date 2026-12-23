@@ -316,14 +316,26 @@ describe('smooth 120 fps visible orb cadence across 60 Hz and 120 Hz displays', 
 
   it('only a set kill switch restores the fast resting cadence across every source', () => {
     expect(orbFrameBudget({ resting: true, engaged: true, lowSpecHardware: false }, {})).toBe(REST_ORB_FPS_IDLE)
-    expect(orbFrameBudget({ resting: true, engaged: true, lowSpecHardware: false }, { bridged: false })).toBe(REST_ORB_FPS_IDLE)
-    expect(orbFrameBudget({ resting: true, engaged: true, lowSpecHardware: false }, { bridged: true })).toBe(REST_ORB_FPS_ENGAGED)
-    expect(orbFrameBudget({ resting: true, engaged: false, lowSpecHardware: false }, { bridged: true })).toBe(REST_ORB_FPS_AMBIENT)
-    expect(orbFrameBudget({ resting: true, engaged: true, lowSpecHardware: false }, { argv: ['--metis-perf-idle-orb-off'] })).toBe(120)
+    expect(orbFrameBudget({ resting: true, engaged: true, lowSpecHardware: false }, { bridged: false })).toBe(
+      REST_ORB_FPS_IDLE
+    )
+    expect(orbFrameBudget({ resting: true, engaged: true, lowSpecHardware: false }, { bridged: true })).toBe(
+      REST_ORB_FPS_ENGAGED
+    )
+    expect(orbFrameBudget({ resting: true, engaged: false, lowSpecHardware: false }, { bridged: true })).toBe(
+      REST_ORB_FPS_AMBIENT
+    )
+    expect(
+      orbFrameBudget({ resting: true, engaged: true, lowSpecHardware: false }, { argv: ['--metis-perf-idle-orb-off'] })
+    ).toBe(120)
     for (const envValue of [undefined, '', '0', 'true', 'yes', ' 1', '1\n', 'off']) {
-      expect(orbFrameBudget({ resting: true, engaged: true, lowSpecHardware: false }, { envValue })).toBe(REST_ORB_FPS_IDLE)
+      expect(orbFrameBudget({ resting: true, engaged: true, lowSpecHardware: false }, { envValue })).toBe(
+        REST_ORB_FPS_IDLE
+      )
     }
-    expect(orbFrameBudget({ resting: true, engaged: false, lowSpecHardware: false }, { envValue: '1' })).toBe(REST_ORB_FPS_AMBIENT)
+    expect(orbFrameBudget({ resting: true, engaged: false, lowSpecHardware: false }, { envValue: '1' })).toBe(
+      REST_ORB_FPS_AMBIENT
+    )
   })
 
   it('readIdleOrbSources reads METIS_PERF_IDLE_ORB_OFF from process when present', () => {

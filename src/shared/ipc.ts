@@ -1128,7 +1128,7 @@ export const BaseSettingsSchema = z.object({
   playListenChime: z.boolean().default(true),
   soundCues: z.boolean().default(true), // subtle answer-ready / error sound cues
   uiSounds: z.boolean().default(true), // master: soft click feedback on buttons (and gates all UI sounds)
-  quickActionsRainbow: z.boolean().default(true), // spinning rainbow border on the quick-action chips
+  quickActionsRainbow: z.boolean().default(true), // rainbow border on the quick-action chips
   /** Pre-generate "What to say next" in the background while a meeting is live, so clicking the button
    *  paints instantly instead of waiting a full round trip. Costs roughly one extra base-tier call per
    *  fresh stretch of conversation; the Settings toggle says so ("uses more credits"). */

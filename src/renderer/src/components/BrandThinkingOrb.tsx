@@ -10,6 +10,7 @@ import {
   createOrbLoopController,
   overlayHidden,
   prefersReducedMotion,
+  restingOrbRate,
   subscribeReducedMotion
 } from '../lib/orb-motion'
 
@@ -65,7 +66,8 @@ export function BrandThinkingOrb({
     if (!ctx) return
     const { mode, speed: presetSpeed, opts } = resolvePreset(state, size)
     const draw = MODE_DRAWS[mode]
-    const rate = presetSpeed * speed
+    const resting = idle ?? state === ORB_STATE.idle
+    const rate = restingOrbRate(presetSpeed * speed, resting)
     // The still pose does not use this clock. Reduced motion stops the loop, so resume stays at full rate.
     const clock = createOrbClock(rate, false, performance.now())
     let moving = shouldAnimateOrb(prefersReducedMotion())
@@ -80,7 +82,6 @@ export function BrandThinkingOrb({
     const surfaceHidden = (): boolean => document.visibilityState === 'hidden' || overlayHidden()
     const deferred = createDeferredPaint(paintNow, surfaceHidden)
     // Resting and waiting paint slowly, answering at full rate. Reduced motion never reaches this budget.
-    const resting = idle ?? state === ORB_STATE.idle
     let engaged = typeof document.hasFocus === 'function' ? document.hasFocus() : true
     let pointerInside = false
     const loop = createFrameLoop(paintNow, () => orbFrameBudget({ resting, calm, engaged: engaged || pointerInside }))

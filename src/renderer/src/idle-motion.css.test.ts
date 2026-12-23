@@ -40,7 +40,9 @@ describe('idle motion', () => {
   })
 
   it('reduced motion stops the ring', () => {
-    expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.rainbow-ring::before\s*\{\s*animation:\s*none/)
+    expect(css).toMatch(
+      /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.rainbow-ring::before\s*\{\s*animation:\s*none/
+    )
   })
 
   it('the recording dot never stands still: every rule that animates it moves in steps', () => {

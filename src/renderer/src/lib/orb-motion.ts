@@ -34,6 +34,12 @@ export function orbClockSeconds(nowMs: number, rate: number, reducedMotion: bool
 }
 
 /**
+ * The resting Circle paints 6 to 15 times a second. At full speed a slice twist then lands in one or two jumps,
+ * so its clock runs slower. The first frame and the live loop use the same rate.
+ */
+export const restingOrbRate = (rate: number, resting: boolean): number => (resting ? rate * 0.3 : rate)
+
+/**
  * The Circle's live clock. It starts on the same pose as the first frame (`orbClockSeconds` at mount), then
  * accumulates: a live reduced-motion toggle changes only the rate from that instant and carries the phase over,
  * so the motion never jumps.

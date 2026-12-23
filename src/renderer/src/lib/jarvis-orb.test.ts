@@ -189,7 +189,7 @@ describe('Jarvis particle orb (Bar Circle / second pill)', () => {
 
 describe('Jarvis animates in every state (round-7 QA) and pauses while the overlay is hidden', () => {
   it('the idle cloud uses the resting budget, not a permanent 60 fps callback (MF-104)', () => {
-    expect(engine).toMatch(/jarvisLoopFps\(state\)/)
+    expect(engine).toMatch(/jarvisLoopFps\(producing \? 'thinking' : state\)/)
     expect(engine).not.toMatch(/\(\) => ORB_FPS_MAX/)
   })
 
@@ -197,7 +197,7 @@ describe('Jarvis animates in every state (round-7 QA) and pauses while the overl
     expect(engine).not.toMatch(/decorative-motion/)
     expect(engine).not.toMatch(/subscribeDecorativeMotion|decorativeLoopRuns/)
     expect(engine).toMatch(/createFrameLoop\(/)
-    expect(engine).toMatch(/jarvisLoopFps\(state\)/)
+    expect(engine).toMatch(/jarvisLoopFps\(producing \? 'thinking' : state\)/)
     expect(engine).toMatch(/createOrbLoopController\(loop, \{/)
     expect(engine).toMatch(/visibilitychange/)
     expect(engine).toMatch(/motionScale/)

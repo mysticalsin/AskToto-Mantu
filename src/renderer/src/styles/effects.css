@@ -492,16 +492,19 @@ html.metis-onboarding-settled .onboard-kinetic-grid {
   opacity: 0.6;
 }
 
-/* Low tier: no endless motion at all. Any running animation makes the transparent window recomposite, which is
+/* Low tier: no endless decorative motion. Any running animation makes the transparent window recomposite, which is
    the whole cost on software-composited laptops. */
 :root[data-quality-tier="low"] .rainbow-ring::before,
-:root[data-quality-tier="low"] .aw-hidden-rainbow::before,
-:root[data-quality-tier="low"] .rec-dot {
+:root[data-quality-tier="low"] .aw-hidden-rainbow::before {
   animation: none;
 }
+/* The recording dot is a consent signal, so it moves on every tier: here two held states per cycle, about one
+   update a second. !important outranks the reduced-motion rule in overlay-motion.css. */
+:root[data-quality-tier="low"] .rec-dot {
+  animation: asktoto-loading-pulse 2s steps(1) infinite !important;
+}
 @media (prefers-reduced-motion: reduce) {
-  .rainbow-ring::before,
-  .rec-dot {
+  .rainbow-ring::before {
     animation: none;
   }
 }
