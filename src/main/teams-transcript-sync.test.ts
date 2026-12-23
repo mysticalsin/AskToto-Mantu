@@ -42,7 +42,7 @@ const SAMPLE_VTT = [
   'WEBVTT',
   '',
   '00:00:02.000 --> 00:00:06.500',
-  '<v Tony K>Welcome everyone, let us review the Q3 AI roadmap.</v>',
+  '<v Alex Doe>Welcome everyone, let us review the Q3 AI roadmap.</v>',
   '',
   '00:00:07.000 --> 00:00:12.000',
   '<v Alice Martin>Sounds good. We need the compact installer ready by Friday.</v>',
@@ -68,7 +68,7 @@ function makeDeps(overrides: Partial<TeamsTranscriptSyncDeps> = {}): {
   const deps: TeamsTranscriptSyncDeps = {
     now: () => Date.parse('2026-12-07T15:00:00Z'),
     getTokenOutcome: vi.fn(async () => ({ ok: true as const, token: 'tok-graph' })),
-    getUserIdentity: () => ({ name: 'Tony K', email: 'tony.k@mantu.com' }),
+    getUserIdentity: () => ({ name: 'Alex Doe', email: 'alex.doe@example.com' }),
     getSettings: () => ({ ...DEFAULT_SETTINGS, meetingsFolder: storeDir }),
     saveMeeting: vi.fn(async (_settings, meeting) => {
       saved.push(meeting)
@@ -140,7 +140,7 @@ describe('pullTeamsTranscripts', () => {
     expect(saved[0].lines).toHaveLength(2)
     expect(saved[0].lines[0]).toMatchObject({
       speaker: 'you',
-      name: 'Tony K',
+      name: 'Alex Doe',
       nameState: 'confirmed',
       text: 'Welcome everyone, let us review the Q3 AI roadmap.'
     })
@@ -556,7 +556,7 @@ describe('pullTeamsTranscripts: nothing lost, nothing misplaced', () => {
   it('stops waiting when the person signs out', async () => {
     let signedIn = true
     const { deps, saved } = makeDeps({
-      getUserIdentity: () => (signedIn ? { name: 'Tony K', email: 'tony.k@mantu.com' } : {}),
+      getUserIdentity: () => (signedIn ? { name: 'Alex Doe', email: 'alex.doe@example.com' } : {}),
       fetch: graphFetchFor({
         pages: [[today]],
         transcripts: {},
