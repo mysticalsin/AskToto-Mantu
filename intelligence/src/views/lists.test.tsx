@@ -4,6 +4,7 @@ import type { DashboardData } from '../types/data'
 import { NavBar } from '../components/NavBar'
 import { Trend } from '../components/opportunity/Trend'
 import { AccountsView } from './AccountsView'
+import { PromiseList } from './BriefingView'
 import { CoachingView } from './CoachingView'
 import { DealView } from './DealView'
 import { MeetingsView } from './MeetingsView'
@@ -73,6 +74,13 @@ describe('searchable lists and five tabs', () => {
     expect(html.match(/meeting-row/g)).toHaveLength(50)
     expect(html).toContain('Show 50 more')
     expect(html).toContain('All accounts')
+  })
+
+  it('draws fifty of many older promises and offers fifty more', () => {
+    const items = many(250, (i) => ({ key: `p${i}`, text: `Promise ${i}`, who: '', owner: 'Contoso', days: 90, said: '', meeting: 'a.md', date: '2025-01-02', quote: '', due: '', old: true }))
+    const html = renderToStaticMarkup(<PromiseList items={items} />)
+    expect(html.match(/<li/g)).toHaveLength(50)
+    expect(html).toContain('Show 50 more')
   })
 
   it('keeps call by call closed, twenty at a time', () => {
