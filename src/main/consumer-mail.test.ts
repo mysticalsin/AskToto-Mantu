@@ -35,3 +35,16 @@ describe('a consumer mail domain is not a company, in any country', () => {
     expect(isConsumerMailDomain(domain)).toBe(false)
   })
 })
+
+describe('the company of an address under a two-part ending', () => {
+  it.each([
+    ['ann@acme.com.br', 'acme'],
+    ['ann@mail.acme.co.uk', 'acme'],
+    ['ann@acme.com.au', 'acme'],
+    ['ann@acme.co', 'acme'],
+    ['ann@mail.acme.com', 'acme'],
+    ['ann@com.br', null]
+  ])('%s', (address, org) => {
+    expect(orgOfAddress(address)).toBe(org)
+  })
+})
