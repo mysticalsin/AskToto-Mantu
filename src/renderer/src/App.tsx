@@ -64,7 +64,7 @@ import {
 } from './lib/recap-write-coordinator'
 import { type RetiringMeeting, retiringMeeting } from './lib/retiring-meeting'
 import { IDLE_SESSION, advanceMeetingSession, canStop, drainAction, stopInProgress } from './lib/meeting-session'
-import { QUIT_DRAIN_CAP_MS, drainWithCap, okToLeave } from './lib/quit-flush'
+import { QUIT_DRAIN_CAP_MS, askBeforeDroppingSpeech, drainWithCap, okToLeave } from './lib/quit-flush'
 import { fetchSpotlightWinsFrom } from './lib/spotlight-wins'
 import { classifiedLiveMode, savedRecapMode, useModesUsed } from './lib/modes-used'
 import { useAppSoundCues } from './lib/app-sound-cues'
@@ -1008,9 +1008,9 @@ export function App(): JSX.Element {
       const source = settings?.audioSource ?? 'both'
       if (!cloudConsentFlow.authorizeSettingsStart(settings, rescueExisting, acceptedCloudConsent, afterStart)) return
       if (listen.listening && stopInProgress(meetingSessionRef.current)) {
-        // Starting now would abort the drain and drop its tail. One rule for every caller: join the drain, save the
-        // meeting being left with its drained lines (unless a reset or quit hand-off already saves it), start once.
-        if (newMeetingWaitRef.current) return
+        // Never abort the drain. One rule for every caller: join it, save the meeting being left, start once.
+        const again = (): void => startListen(rescueExisting, acceptedCloudConsent, afterStart)
+        if (newMeetingWaitRef.current || askBeforeDroppingSpeech(navigationGuard, listen.stopWaiting(), again)) return
         newMeetingWaitRef.current = true
         const saves = drainAction(meetingSessionRef.current) !== 'none' // a reset or quit hand-off saves from its own callback
         advanceMeetingSession(meetingSessionRef, 'hand-off')
