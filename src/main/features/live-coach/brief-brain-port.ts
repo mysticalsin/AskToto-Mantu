@@ -1,3 +1,4 @@
+import { isInternalMantuDomain } from '@shared/mantu-domains'
 import { createHash } from 'node:crypto'
 import type { AccountEntity, DealEntity, MeetingRef, PersonEntity } from '@shared/brain'
 import type { RecallStatus } from '@shared/contracts/memory-partition'
@@ -143,7 +144,7 @@ export function createBrainBriefPort(io: BrainBriefIo): BrainBriefPort {
         const isOwnAttendee = (email?: string): boolean => {
           if (!email) return false
           const dom = email.split('@')[1]?.toLowerCase() ?? ''
-          return ownDomains.some((od) => dom === od || dom.endsWith(`.${od}`))
+          return isInternalMantuDomain(dom, ownDomains)
         }
         const buildAgendaPeople = (existingNames: Set<string>): Array<{ name: string; role: string | null }> => {
           const stats = new Map<string, { name: string; email?: string; count: number; lastDate: string }>()
@@ -248,9 +249,12 @@ export function createBrainBriefPort(io: BrainBriefIo): BrainBriefPort {
           const info = renderNonNumeric(stored.get(person)?.role_provenance, new Set(confidential))
           const value = info.value?.replace(/\s+/g, ' ').trim().slice(0, MAX_ROLE_CHARS)
           if (!info.renders || !value) return null
-          const cited = info.sourceFile
-            ? fact(value, info.sourceFile, info.date)
-            : { text: value, source: 'edited by you', date: info.date || null }
+          const cited =
+            info.sourceFile === 'monid-linkedin'
+              ? { text: value, source: 'LinkedIn, not confirmed', date: info.date || null }
+              : info.sourceFile
+                ? fact(value, info.sourceFile, info.date)
+                : { text: value, source: 'edited by you', date: info.date || null }
           return `${value} ${citation({ ...cited, source: cited.source.slice(0, MAX_ROLE_SOURCE_CHARS) })}`
         }
 

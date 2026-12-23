@@ -39,7 +39,12 @@ import type { AutoFilingRuleStore } from '../features/meetings/meeting-auto-file
 import type { ContinuationResult } from '../features/meetings/meeting-continuation'
 import type { MeetingDetector } from '../features/meetings/meeting-detector'
 import type { RecapTemplateStore } from '../features/meetings/recap-templates'
-import { buildDailyDigest, type DigestDictationItem, type DigestMeetingItem } from '../features/memos/daily-digest'
+import {
+  buildDailyDigest,
+  type DigestDictationItem,
+  type DigestMeetingItem,
+  localDay
+} from '../features/memos/daily-digest'
 import type { VoiceMemoStore } from '../features/memos/voice-memo-store'
 import type { AuthorizeSender, SenderEventLike } from './sender-auth'
 
@@ -70,7 +75,7 @@ export interface MeetingWorkflowsIpcDependencies {
 }
 
 function todayDateIso(): string {
-  return new Date().toISOString().slice(0, 10)
+  return localDay(new Date())
 }
 
 export function registerMeetingWorkflowsIpc(deps: MeetingWorkflowsIpcDependencies): void {

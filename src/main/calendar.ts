@@ -117,10 +117,14 @@ function toAlertEvent(ev: any): CalendarEvent {
 }
 
 export async function calendarToday(tz: string): Promise<CalendarTodayResult> {
-  // Legacy renderer path keeps the token-only contract (getGraphToken); health metadata is connector-only.
-  const token = await getGraphToken(['Calendars.Read'])
-  if (!token) return { ok: false, needsConsent: true }
-  const { healthSignal: _healthSignal, ...legacy } = await fetchCalendarToday(token, tz, toEvent)
+  // Legacy renderer path: health metadata is connector-only.
+  const outcome = await getGraphTokenOutcome(['Calendars.Read'])
+  // Offline is not a missing permission: only a refused or absent sign-in asks to connect again.
+  if (!outcome.ok) {
+    if (outcome.reason === 'transient') return { ok: false, error: 'Calendar unavailable \u2014 try again.' }
+    return { ok: false, needsConsent: true }
+  }
+  const { healthSignal: _healthSignal, ...legacy } = await fetchCalendarToday(outcome.token, tz, toEvent)
   return legacy
 }
 

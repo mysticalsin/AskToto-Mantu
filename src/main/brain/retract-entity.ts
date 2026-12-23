@@ -62,7 +62,8 @@ export function retractField<T>(
     source_file: next.source_file,
     date: next.date,
     confidence: next.confidence ?? 'INFERRED',
-    state: next.source_file === '' ? 'pinned' : 'extracted',
+    // No source and not inferred is a value the user typed; a migrated value of unknown origin is inferred.
+    state: next.source_file === '' && next.confidence !== 'INFERRED' ? 'pinned' : 'extracted',
     superseded: superseded.filter((e) => e !== next),
     ...(field.dismissed ? { dismissed: field.dismissed } : {}),
     ...(next.dismissed ? { suppressed: true as const } : {})

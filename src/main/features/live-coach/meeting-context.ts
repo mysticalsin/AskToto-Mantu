@@ -1,3 +1,4 @@
+import { isInternalMantuDomain } from '@shared/mantu-domains'
 import { isConsumerMailDomain } from '@shared/consumer-mail'
 import {
   COACH_CONTEXT_BUDGET_MS,
@@ -129,7 +130,7 @@ export function outsideDomains(query: CoachContextQuery): string[] {
     if (!host) continue
     const domain = registrable(host)
     const label = domain.split('.')[0] ?? ''
-    if (own.has(domain) || isConsumerMailDomain(host) || PUBLIC_MAIL.has(label)) continue
+    if (own.has(domain) || isInternalMantuDomain(host) || isConsumerMailDomain(host) || PUBLIC_MAIL.has(label)) continue
     if (!out.includes(domain)) out.push(domain)
   }
   return out

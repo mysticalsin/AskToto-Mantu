@@ -157,7 +157,7 @@ describe('buildExternalPreBrief with Monid 360 enrichment', () => {
 
     expect(payload.company).toBe('Acme')
     expect(payload.companySnapshot).toBeUndefined()
-    expect(payload.fallbackLine).toBe('First tracked meeting with Acme')
+    expect(payload.fallbackLine).toBeNull()
   })
 
   it('uses registered enricher when attached and stays strictly on-device when cleared', async () => {

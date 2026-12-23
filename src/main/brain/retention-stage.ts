@@ -7,6 +7,7 @@
  *   after extraction   retainExtraction()   CallType routing + the authoritative validator
  *   on a skip          recordRetentionSkip() ingest-log entry with the reason and CallType, plus the audit event
  */
+import { ownPromiseOwners, speakerLines } from './who-said'
 import { access } from 'node:fs/promises'
 import type { Settings } from '@shared/ipc'
 import { MeetingExtractionSchema, type BrainIndex, type MeetingExtraction } from '@shared/brain'
@@ -193,7 +194,9 @@ export function retainExtraction(
   if (route === 'recruiting' && policy.employment === 'exclude')
     return policySkipMarker('employment_excluded', callType)
 
-  const { extraction, report } = applyRetentionFilter(x, preparedText, route, policy)
+  // The user's promises may be filed under their name; name them 'you' before an internal call keeps only those.
+  const commitments = ownPromiseOwners(x.commitments, s.profile?.name ?? '', speakerLines(md), x.source_team)
+  const { extraction, report } = applyRetentionFilter({ ...x, commitments }, preparedText, route, policy)
   const out: MeetingExtraction = { ...extraction, call_type: callType }
   if (policy.coaching && (route === 'sales' || route === 'delivery')) {
     // S3b: deterministic metrics from the whole saved transcript (not the overlapping windows), no model involved.
