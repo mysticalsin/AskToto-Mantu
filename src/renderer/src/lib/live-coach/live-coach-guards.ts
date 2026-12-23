@@ -116,7 +116,7 @@ export interface CalendarEndDetail {
 /**
  * The calendar end used to time the wrap-up, or null.
  * The recording key must be that meeting (`inProgress`) and the recording must have started before the end.
- * The key is the calendar start, so a match sits inside the meeting. An ad-hoc Listen never inherits another end.
+ * Main matches a recording started around the calendar start. One started well away from it inherits no end.
  * The raw start is compared with the end: truncating it must not pull a late start back inside.
  */
 export function calendarWrapUpEnd(recordingStartMs: number, detail: CalendarEndDetail): number | null {

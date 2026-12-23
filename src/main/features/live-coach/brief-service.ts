@@ -158,7 +158,7 @@ export function createBriefService(deps: BriefServiceDeps): BriefService {
     async inProgressInfo(meetingKey) {
       const pick = await underWay()
       if (!pick) return { inProgress: false, plannedEndMs: null }
-      const inProgress = meetingKey === undefined || pick.meetingKey === meetingKey
+      const inProgress = meetingKey === undefined || recordingIsThatMeeting(meetingKey, pick.meetingKey)
       return { inProgress, plannedEndMs: pick.endMs ?? null }
     }
   }
