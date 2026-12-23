@@ -445,7 +445,8 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
         speaker: job.speaker,
         startedAt: job.startedAt,
         partial: job.partial,
-        language: effectiveSherpaLanguage(asrLanguageRef?.current, pinnedLangRef?.current ?? null),
+        // Never the pin: it is read from this recognizer's own text, and Whisper told a language writes that language.
+        language: asrLanguageRef?.current ?? 'auto',
         jobEpoch,
         currentEpoch: () => sessionEpochRef.current,
         clearProvisional,
@@ -454,9 +455,7 @@ export function createListenDecodePump(getHost: () => Record<string, any>) {
         onTranscript: observeDecodedLanguage,
         onFailure: () => noteLostWindow(queue),
         settleWarming: (at, name, echoed, res) => settleWarming(job, jobEpoch, at, name, echoed, retainedLabel(res)),
-        setBusy: (next) => {
-          busy.current = next
-        },
+        setBusy: (next) => void (busy.current = next),
         pump
       })
       return
