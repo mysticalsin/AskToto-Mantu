@@ -8,7 +8,7 @@ import { getSettings, setSettings } from '../store'
 import { useStorageForTests } from '../infra/storage/meetings-storage'
 import { ingestExtraction } from './ingest'
 import { wikiDir } from './publish'
-import { listEntities, readAccount } from './store'
+import { listEntities, readAccount, readDeal, readPerson } from './store'
 import { settleBrainWritesForTests } from '../test-helpers/settle-brain-writes'
 
 vi.mock('electron')
@@ -47,7 +47,7 @@ describe('one company, one account', () => {
     listSuggestions: (s: unknown) => Array<{ a: { id: string }; b: { id: string } }>
     keepApart: (s: unknown, a: string, b: string) => Promise<{ ok: boolean }>
     mergeSuggested: (s: unknown, a: string, b: string) => Promise<{ ok: boolean; seq?: number }>
-    undoMerge: (s: unknown, seq: number) => Promise<{ ok: boolean }>
+    undoMerge: (s: unknown, seq: number) => Promise<{ ok: boolean; error?: string }>
   }
   const suggestions = async (): Promise<Suggestions> => {
     const path = './company-suggestions'
@@ -86,6 +86,38 @@ describe('one company, one account', () => {
     expect((await mod.undoMerge(getSettings(), merged.seq!)).ok).toBe(true)
     expect(accounts()).toHaveLength(2)
     expect([page('northwind'), page('northwind-inc')]).toEqual([true, true])
+  })
+
+  const namedMeeting = MeetingExtractionSchema.parse({
+    title24: 'Kickoff',
+    account: { name: 'Northwind', sector: 'other', sector_confidence: 'INFERRED', confidence: 'EXTRACTED' },
+    people: [{ name: 'Robin Vale', role: null, org: 'Northwind', confidence: 'EXTRACTED' }],
+    deal: { name: 'Renewal', stage: 'proposal', velocity: { signal: 'no-hard-date-found', evidence: '' } }
+  })
+  const mergePair = async () => {
+    await ingestExtraction(getSettings(), namedMeeting, '---\ndate: 2026-02-01\n---\n', join(meetingsFolder, 'a.md'))
+    await save('Northwind Inc', 'b.md')
+    const mod = await suggestions()
+    const merged = await mod.mergeSuggested(getSettings(), 'northwind', 'northwind-inc')
+    expect(merged.ok).toBe(true)
+    return { mod, seq: merged.seq! }
+  }
+
+  it('gives back the company name on every deal and person the merge renamed', async () => {
+    const { mod, seq } = await mergePair()
+    expect(readDeal(getSettings(), 'renewal')?.account).toBe('Northwind Inc')
+    expect((await mod.undoMerge(getSettings(), seq)).ok).toBe(true)
+    expect(readDeal(getSettings(), 'renewal')?.account).toBe('Northwind')
+    expect(readPerson(getSettings(), 'robin-vale')?.account).toBe('Northwind')
+  })
+
+  it('refuses to undo once a meeting was read into the merged company', async () => {
+    const { mod, seq } = await mergePair()
+    await save('Northwind Inc', 'c.md')
+    const undone = await mod.undoMerge(getSettings(), seq)
+    expect(undone).toMatchObject({ ok: false, error: expect.stringContaining('changed after it') })
+    expect(accounts()).toEqual(['northwind-inc'])
+    expect(readAccount(getSettings(), 'northwind-inc')?.meetings).toHaveLength(3)
   })
 
   it('remembers Keep apart', async () => {

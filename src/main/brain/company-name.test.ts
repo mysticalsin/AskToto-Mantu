@@ -41,4 +41,17 @@ describe('company names', () => {
     expect(companyKey('Acme 中国')).not.toBe(companyKey('Acme'))
     expect(companyKey('Ромашка')).not.toBe(companyKey('Василёк'))
   })
+
+  it('keeps names apart that differ only by &, + or #', async () => {
+    const { companyKey, companyBase } = await load()
+    for (const [a, b] of [
+      ['AT&T', 'ATT'],
+      ['H&M', 'HM'],
+      ['C# Labs', 'C Labs'],
+      ['A+ Energy', 'A Energy']
+    ]) {
+      expect(companyKey(a!), a).not.toBe(companyKey(b!))
+      expect(companyBase(a!), a).not.toBe(companyBase(b!))
+    }
+  })
 })

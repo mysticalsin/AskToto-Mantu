@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { DashboardData } from '../types/data'
 import { BriefingView } from './BriefingView'
+import { StatsView } from './StatsView'
 
 vi.mock('react-router-dom', () => ({
   Link: ({ to, children, ...rest }: { to: string; children?: unknown }) => (
@@ -56,5 +57,19 @@ describe('Today with meetings that are not read', () => {
     const html = today({ unread_meetings: [meeting('waiting')], ai_ready: false })
     expect(html).toContain('Connect an AI to read them')
     expect(html).not.toContain('Retry')
+  })
+})
+
+describe('a backlog longer than the list', () => {
+  const backlog = { unread_meetings: [meeting('waiting')], unread_total: { waiting: 300, failed: 0 }, ai_ready: true }
+
+  it('counts every unread meeting, not only the listed ones', () => {
+    expect(today(backlog)).toContain('300 meetings waiting to be read')
+  })
+
+  it('never says all meetings are read while some wait', () => {
+    const html = renderToStaticMarkup(<StatsView data={{ ...data, ingest_errors: [], ...backlog } as DashboardData} />)
+    expect(html).not.toContain('ingested cleanly')
+    expect(html).toContain('300 meetings not read yet')
   })
 })
