@@ -81,6 +81,40 @@ describe('brain brief port', () => {
     ])
   })
 
+  it('never calls the meeting under way the last meeting, and does not list the user', async () => {
+    const invite = (subject: string, date: string, endMs: number) =>
+      ({
+        subject,
+        date,
+        endMs,
+        orgs: ['acme'],
+        attendees: [
+          { name: 'Alex Martin', email: 'alex.martin@fabrikam.example' },
+          { name: 'Tom Baker', email: 'tom@acme.example' }
+        ]
+      }) as never
+    const port = createBrainBriefPort(
+      io({
+        self: () => ({ names: ['Alex'] }),
+        agendaHistory: () => [invite('Acme today', '2026-12-01', Date.now() + 3_600_000)]
+      })
+    )
+    const read = await port.read(QUERY)
+    expect(read.kind).toBe('ready')
+    if (read.kind !== 'ready') return
+    expect(read.input.lastMeeting?.text).toBe('Acme board talk')
+    expect(read.input.people.map((p) => p.name)).toEqual(['Dana Reyes'])
+
+    const past = await createBrainBriefPort(
+      io({
+        self: () => ({ names: ['Alex'] }),
+        agendaHistory: () => [invite('Acme pricing', '2026-12-01', Date.now() - 3_600_000)]
+      })
+    ).read(QUERY)
+    expect(past.kind === 'ready' ? past.input.people.map((p) => p.name) : []).toEqual(['Dana Reyes', 'Tom Baker'])
+    expect(past.kind === 'ready' ? past.input.people[1]?.role : '').toBe('tom@acme.example · last invited 2026-12-01')
+  })
+
   it('matches on an attendee organisation when the title does not name the company', async () => {
     const read = await createBrainBriefPort(io()).read({ ...QUERY, title: 'Quarterly review', orgs: ['acme'] })
     expect(read.kind).toBe('ready')
