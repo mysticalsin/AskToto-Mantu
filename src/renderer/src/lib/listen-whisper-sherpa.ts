@@ -88,6 +88,17 @@ export function hasWhisperSherpaBoot(): boolean {
   )
 }
 
+/** An empty preview window asks main to load the model and decodes nothing. */
+async function warmWhisperSherpa(language: string, isOpen: () => boolean): Promise<void> {
+  const load = getWhisperBridge()?.whisperSherpaFeed?.(new Float32Array(0), 'you', undefined, true, language)
+  let poll: ReturnType<typeof setInterval> | undefined
+  const closed = new Promise<void>((resolve) => {
+    poll = setInterval(() => !isOpen() && resolve(), TIER_POLL_MS)
+  })
+  await Promise.race([Promise.resolve(load).catch(() => undefined), closed])
+  clearInterval(poll)
+}
+
 export async function bootWhisperSherpaSession(opts: {
   language: string
   isOpen: () => boolean
@@ -200,6 +211,11 @@ export async function bootWhisperSherpaSession(opts: {
     opts.onFail(tier.error ?? 'Whisper model is not ready.')
     return
   }
+  // Load it into memory now: a weak PC can take over a minute. The status stays "loading" meanwhile and the words
+  // spoken are queued. A meeting that ends first lets go; a load that fails is retried by the first window.
+  opts.onLoading(null)
+  await warmWhisperSherpa(opts.language, opts.isOpen)
+  if (!opts.isOpen()) return
   settled = true
   opts.setReadyNow(true)
   const modelHint = tier.activeTierId === 'whisper-turbo' ? 'webgpu' : 'wasm'
