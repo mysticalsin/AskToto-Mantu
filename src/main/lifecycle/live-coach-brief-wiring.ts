@@ -5,7 +5,6 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { BrowserWindow, type App } from 'electron'
 import { BRIEF_DUE_EVENT } from '@shared/live-coach/brief'
 import type { QaBrainFixture } from '@shared/live-coach/qa'
-import { readAliasMap } from '../brain/corrections'
 import { loadPeopleBatch } from '../brain/people-batch'
 import { deriveOwnDomains } from '../brain/own-domains'
 import { brainRecallStatus } from '../brain/recall-status'

@@ -33,7 +33,7 @@ describe('what briefs state as known', () => {
       externalDomains: ['acme.com']
     }
     const brief = await buildExternalPreBrief(EVENT, info, unreadable, Date.now(), { memos: [memo as never] })
-    expect(brief.recentMemos.length).toBe(0)
+    expect(brief.recentMemos ?? []).toEqual([])
   })
 
   it('treats a sister brand as the own organisation', () => {
