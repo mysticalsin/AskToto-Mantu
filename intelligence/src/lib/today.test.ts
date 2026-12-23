@@ -58,7 +58,7 @@ describe('a promise a later statement disputes', () => {
   it('keeps the words as said and gives no firm date', () => {
     const disputed = promise('Send the plan (unconfirmed)', 'you', '2026-12-10', { due_hint: 'by Friday' })
     const only = { ...data, deals: [deal('contoso', 'Contoso', [disputed], ['2026-12-10'])], people: [] }
-    expect(openPromises(only as unknown as DashboardData, TODAY).map((row) => row.due)).toEqual([''])
+    expect(openPromises(only as unknown as DashboardData, TODAY).yours.map((row) => row.due)).toEqual([''])
     expect(dueText('by Friday', '2026-12-10', TODAY, disputed.text)).toBe('said "by Friday"')
   })
 })
