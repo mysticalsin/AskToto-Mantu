@@ -339,6 +339,10 @@ describe('standsAlone: which questions mean the same whatever was said before', 
     'How does the payment flow work?',
     'Explain generators too please',
     'Why?',
-    'Give me an example in Python'
+    'Give me an example in Python',
+    'How do I sort arrays?',
+    'Why is latency high?',
+    'What are the pros and cons?',
+    'Explain best practices'
   ])('not %s', (prompt) => expect(standsAlone(prompt)).toBe(false))
 })
