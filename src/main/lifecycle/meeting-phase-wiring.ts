@@ -9,10 +9,7 @@ export interface MeetingPhaseTransitionDeps {
   hasMeetingReservation(): boolean
   meetingStartedAt(): number | null
   reserveMeeting(startedAt: number | null): boolean
-  releaseMeeting(
-    startedAt: number | null,
-    options?: { reason?: InputSessionStopReason; hardStop?: boolean }
-  ): boolean
+  releaseMeeting(startedAt: number | null, options?: { reason?: InputSessionStopReason; hardStop?: boolean }): boolean
   hardStopMeetingCapture(reason: InputSessionStopReason): void
   bumpContextRevision(): void
   setCaptureOwnerWebContentsId(id: number | null): void
@@ -243,7 +240,15 @@ export function bindMeetingPhaseRuntime(runtime: MeetingPhaseRuntime): void {
   })
 }
 
+let phaseSource: PhaseAuthority | null = null
+
+/** For main-side watchers that only hold the listening boolean, which is also true while paused. */
+export function isMeetingPausedNow(): boolean {
+  return phaseSource?.meetingPhase === 'paused'
+}
+
 export function applyMeetingPhaseAction(authority: PhaseAuthority, request: MeetingPhaseTransitionRequest): boolean {
+  phaseSource = authority
   const { startedAt } = request
   switch (request.action) {
     case 'capturing':
