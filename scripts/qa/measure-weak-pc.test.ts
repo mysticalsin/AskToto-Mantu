@@ -108,7 +108,7 @@ setTimeout(() => process.stdout.write('1'), 100)`
   })
 
   it('is in no source the shipped app is built from', () => {
-    const files = execFileSync('git', ['ls-files', 'src', 'electron.vite.config.ts'], { cwd: ROOT, encoding: 'utf8' })
+    const files = execFileSync('git', ['ls-files', 'src', 'electron.vite.config.*'], { cwd: ROOT, encoding: 'utf8' })
     const hits = files
       .split('\n')
       .filter((file) => /\.(ts|tsx)$/.test(file))
