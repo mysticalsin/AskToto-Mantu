@@ -19,6 +19,8 @@ import {
 import { configureMemoryPartitions, resetMemoryAccessForTests } from './memory-partition/memory-access'
 import { createMemoryPartitions, type MemoryPartitions } from './memory-partition/memory-partitions'
 import { appendIndexRow } from './transcripts'
+import { DATA_STORES } from '@shared/data-store-inventory'
+import { pathsOf } from './features/data-rights/erasers'
 
 const ONE = accountTag('one@example.com')
 const TWO = accountTag('two@example.com')
@@ -133,5 +135,18 @@ describe('meetings follow the account to another install', () => {
     const index = readFileSync(join(folder, 'index.md'), 'utf8')
     expect(index).toContain('own title')
     expect(index).not.toContain('private title')
+  })
+
+  it('erases the open account’s own local stores, not another account’s', () => {
+    const host = { userData: () => folder, partitionId: () => partition }
+    const paths = (id: string): string[] =>
+      pathsOf(DATA_STORES.find((entry) => entry.id === id)!, host)!.map((path) => basename(path))
+    const id = 'b'.repeat(24)
+    open(id, 'two@example.com')
+    expect(paths('import-jobs')).toEqual([`import-jobs~u-${id}`])
+    expect(paths('graph')).toEqual([`graph~u-${id}`])
+    expect(paths('teams-transcripts-synced')).toEqual([`teams-transcripts-synced~u-${id}.json`])
+    open('legacy', 'one@example.com')
+    expect(paths('import-jobs')).toEqual(['import-jobs'])
   })
 })
