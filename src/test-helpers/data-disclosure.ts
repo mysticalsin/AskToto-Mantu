@@ -591,7 +591,7 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
     kind: 'app-component',
     title: 'Speech and AI models',
     reads:
-      'Nothing personal: models, packs and tools, plus the on-device speech backup, downloaded automatically from huggingface.co (a file request only).',
+      'Nothing personal: models, tools, on-device speech backup (downloaded automatically from huggingface.co), this PC\u2019s processor and speech speed.',
     storedAt: `${ON_THIS_MAC} Backup off: Settings › Audio "Turn off", admin policy or egress allowlist.`,
     privacyClass: 'P0',
     leavesDevice: 'never',
@@ -612,13 +612,15 @@ const ROWS: readonly z.input<typeof DataDisclosureSchema>[] = [
       'skills-overrides',
       'run',
       'component-offload-receipts.json',
-      'speech-backup-state.json'
+      'speech-backup-state.json',
+      'speech-speed.json'
     ],
     evidence: [
       'src/main/speech-pack-bootstrap',
       'src/main/features/components/speech-pack/auto-backup',
       'src/main/features/components/speech-pack/speech-backup-state',
       'src/main/asr-model-download',
+      'src/main/lifecycle/speech-speed-wiring',
       'src/main/voxtral-provisioner',
       'src/main/whisper-device-provisioner',
       'src/main/llm/local-models',
