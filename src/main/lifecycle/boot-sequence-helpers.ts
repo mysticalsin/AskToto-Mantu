@@ -6,7 +6,13 @@ import {
   syncDeterministicMeetingsIfNoProvider
 } from '../brain/deterministic-extraction'
 import { runConsolidationIfDue } from '../brain/consolidate'
-import { reconcileMeetingsInBackground, resumeBackfillIfPending, setIngestSettledHook } from '../brain/ingest'
+import { runBrainRepairs } from '../brain/brain-repairs'
+import {
+  reconcileMeetingsInBackground,
+  resumeBackfillIfPending,
+  reviveRowsForAi,
+  setIngestSettledHook
+} from '../brain/ingest'
 import { catchUpIntelligenceIndexIfNeeded } from '../brain/intelligence-index'
 import { deriveOwnDomains } from '../brain/own-domains'
 import { syncGraphFromBrain } from '../graphify'
@@ -78,7 +84,6 @@ export function createBrainBootSync(deps: BrainBootSyncDeps) {
     setIngestSettledHook(async (event) => {
       if (!event.ok && !event.unreadable && event.source === 'meetings') {
         await ensureDeterministicMeetingGraph(event.settings, event.file, {
-          force: event.reingest,
           ownDomains: currentOwnDomains()
         }).catch((e) =>
           logWarn('[brain] deterministic fallback extraction failed:', e instanceof Error ? e.message : e)
@@ -93,7 +98,13 @@ export function createBrainBootSync(deps: BrainBootSyncDeps) {
 
   const runDeferredBrainBoot = (): void => {
     wireBrainPostIngestLifecycle()
-    void resumeBackfillIfPending().catch((e) => logWarn('[boot] resumeBackfillIfPending failed:', e))
+    void reviveRowsForAi(getSettings())
+      .then(() => resumeBackfillIfPending())
+      .catch((e) => logWarn('[boot] resumeBackfillIfPending failed:', e))
+    // Cleanups wait and run in batches, off the start path; what they queue is resumed when they end.
+    void runBrainRepairs(getSettings())
+      .then(() => resumeBackfillIfPending())
+      .catch((e) => logWarn('[boot] brain repairs failed:', e))
     void reconcileMeetingsInBackground().catch((e) => logWarn('[boot] reconcileMeetingsInBackground failed:', e))
     void syncDeterministicBrainAndGraphOnBoot().catch((e) =>
       logWarn('[boot] syncDeterministicBrainAndGraphOnBoot failed:', e)

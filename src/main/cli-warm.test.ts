@@ -123,7 +123,8 @@ function rig(
   return { cli, gate, oneShot, launches }
 }
 
-async function until(cond: () => boolean, ms = 4000): Promise<void> {
+// Each launch is a real child process: a loaded Windows runner needs far more than a few seconds to start one.
+async function until(cond: () => boolean, ms = 20_000): Promise<void> {
   const t0 = Date.now()
   while (!cond()) {
     if (Date.now() - t0 > ms) throw new Error('timed out waiting for condition')

@@ -57,7 +57,11 @@ export type SourceObservation = {
   sourceRootId?: string
 }
 
+/** Saved asks and memory notes Métis writes into the meetings folder. Its own words are never evidence. */
+export const APP_NOTE_FILE = /^(ask-c_|memory-)[0-9a-f]{32}\.md$/
+
 export function isMeetingTranscriptFile(name: string): boolean {
+  if (APP_NOTE_FILE.test(name)) return false
   return name.endsWith('.md') && !name.startsWith('.') && name !== 'index.md' && name !== 'README.md'
 }
 
@@ -154,7 +158,7 @@ export function hasSourceDrift(scan: SourceScan, idx: BrainIndex): boolean {
   const current = sourceVersions(scan)
   if (!current) return false
   for (const [file, record] of Object.entries(idx.ingested)) {
-    if (!record.ok) continue
+    if (!record.ok || APP_NOTE_FILE.test(file)) continue
     const version = current.get(file)
     if (!version || !record.sourceVersion || record.sourceVersion !== version) return true
   }
@@ -172,7 +176,7 @@ export function classifySourceDrift(scan: SourceScan, idx: BrainIndex): { change
   const current = sourceVersions(scan)
   if (!current) return out
   for (const [file, record] of Object.entries(idx.ingested)) {
-    if (!record.ok) continue
+    if (!record.ok || APP_NOTE_FILE.test(file)) continue
     const version = current.get(file)
     if (!version) out.missing.push(file)
     else if (!record.sourceVersion || record.sourceVersion !== version) out.changed.push(file)

@@ -31,8 +31,8 @@
   "FF-04": {
     "src/main/auth.ts": 924,
     "src/main/brain/agenda-memory.ts": 1039,
-    "src/main/brain/corrections.ts": 1609,
-    "src/main/brain/ingest.ts": 2785,
+    "src/main/brain/corrections.ts": 1606,
+    "src/main/brain/ingest.ts": 2717,
     "src/main/brain/ontology-engine.ts": 1697,
     "src/main/brain/publish.ts": 842,
     "src/main/brain/store.ts": 1229,
