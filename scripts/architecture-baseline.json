@@ -126,6 +126,7 @@
     "src/main/qa-capture-source.ts": 1,
     "src/main/secrets.ts": 11,
     "src/main/selftest.ts": 16,
+    "src/main/settings-key-pending.ts": 4,
     "src/main/speaker-id.ts": 7,
     "src/main/speaker-model-ensure.ts": 12,
     "src/main/speaker-segmentation-ensure.ts": 12,
