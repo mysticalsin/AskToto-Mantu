@@ -638,7 +638,8 @@ describe('microphone device changes while paused', () => {
     let attempts = 0
     getUserMediaImpl = async () => {
       attempts += 1
-      if (attempts === 1) throw new DOMException('device missing', 'NotFoundError')
+      // One reopen asks twice (preferred constraints, then `audio: true`); both must fail for the reopen to fail.
+      if (attempts <= 2) throw new DOMException('device missing', 'NotFoundError')
       return makeStream('mic')
     }
     api.pause()
@@ -650,10 +651,12 @@ describe('microphone device changes while paused', () => {
     api.resume()
     await vi.advanceTimersByTimeAsync(0) // the old channel hands over its buffered audio before it closes
     await settle()
-    expect(attempts).toBe(1)
+    expect(attempts).toBe(2)
+    expect(streams.filter((item) => item.kind === 'mic')).toHaveLength(1)
     await vi.advanceTimersByTimeAsync(3_000)
     await settle()
-    expect(attempts).toBe(2)
+    expect(attempts).toBe(3)
+    expect(streams.filter((item) => item.kind === 'mic')).toHaveLength(2)
     expect(render('parakeet')).toMatchObject({ paused: false, capturing: true, listening: true })
   })
 
