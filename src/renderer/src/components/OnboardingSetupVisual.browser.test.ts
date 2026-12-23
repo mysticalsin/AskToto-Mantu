@@ -4,9 +4,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { join, resolve } from 'node:path'
 import { chromium, type Browser, type Page } from 'playwright'
 import sharp from 'sharp'
-import { createServer, type ViteDevServer } from 'vite'
+import type { ViteDevServer } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { loadTestPage, startTestServer } from '../../../test-helpers/vite-test-server'
 
 /**
  * Tony 2026-11-29: the animated kinetic bed stays visible. Scene roots and the cards
@@ -38,34 +39,45 @@ describe('onboarding setup visual at 1280x720', () => {
     mkdirSync(SHOTS, { recursive: true })
     mkdirSync(EVIDENCE, { recursive: true })
     const rendererRoot = resolve(__dirname, '../..')
-    server = await createServer({
-      root: rendererRoot,
-      configFile: false,
-      // Test files run in parallel; a shared dependency cache lets one server delete another's chunks.
-      cacheDir: '../../node_modules/.vite-tests/setup-visual',
-      logLevel: 'silent',
-      server: { host: '127.0.0.1', port: 0 },
-      plugins: [
-        {
-          name: 'setup-visual-entry',
-          configureServer(vite) {
-            vite.middlewares.use(async (req, res, next) => {
-              const path = req.url?.split('?')[0]
-              if (path !== '/__setup_visual') return next()
-              res.setHeader('content-type', 'text/html; charset=utf-8')
-              res.end(await vite.transformIndexHtml(path, visualPage()))
-            })
-          }
-        },
-        react(),
-        tailwindcss()
-      ],
-      resolve: { alias: { '@shared': resolve(__dirname, '../../../shared') } }
-    })
-    await server.listen()
-    const address = server.httpServer?.address()
-    if (!address || typeof address === 'string') throw new Error('setup visual test did not bind a port')
-    url = `http://127.0.0.1:${address.port}/__setup_visual`
+    const started = await startTestServer(
+      {
+        root: rendererRoot,
+        configFile: false,
+        // Test files run in parallel; a shared dependency cache lets one server delete another's chunks.
+        cacheDir: '../../node_modules/.vite-tests/setup-visual',
+        logLevel: 'silent',
+        plugins: [
+          {
+            name: 'setup-visual-entry',
+            configureServer(vite) {
+              vite.middlewares.use(async (req, res, next) => {
+                const path = req.url?.split('?')[0]
+                if (path !== '/__setup_visual') return next()
+                res.setHeader('content-type', 'text/html; charset=utf-8')
+                res.end(await vite.transformIndexHtml(path, visualPage()))
+              })
+            }
+          },
+          react(),
+          tailwindcss()
+        ],
+        resolve: { alias: { '@shared': resolve(__dirname, '../../../shared') } }
+      },
+      [
+        '/src/components/onboarding/KineticGrid.tsx',
+        '/src/components/OnboardingCoachScene.tsx',
+        '/src/components/OnboardingAppearance.tsx',
+        '/src/components/OnboardingExperience.tsx',
+        '/src/components/OnboardingOperatorName.tsx',
+        '/src/components/OnboardingPersonaCard.tsx',
+        '/src/components/CaptureRightRow.tsx',
+        '/src/components/OnboardingSetupFrame.tsx',
+        '/src/lib/persona-vibe.ts',
+        '/src/styles.css'
+      ]
+    )
+    server = started.server
+    url = `${started.origin}/__setup_visual`
     browser = await launchChromium()
   }, 180_000)
 
@@ -168,47 +180,48 @@ async function launchChromium(): Promise<Browser> {
 }
 
 async function openVisual(browser: Browser, target: string): Promise<Page> {
-  // Read sceneError inside waitForFunction and retry once if Vite triggers a reload between navigation and evaluate.
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const page = await browser.newPage({ viewport: VIEW, deviceScaleFactor: 1, reducedMotion: 'reduce' })
-    const errors: string[] = []
-    page.on('pageerror', (error) => errors.push(error.message))
-    try {
-      await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 60_000 })
-      const readyHandle = await page.waitForFunction(
-        () => {
-          const ready = document.body?.dataset.sceneReady === '1'
-          const sceneError = document.body?.dataset.sceneError || ''
-          if (!ready && !sceneError) return false
-          return { sceneError }
-        },
-        null,
-        { timeout: 90_000 }
-      )
-      const { sceneError } = (await readyHandle.jsonValue()) as { sceneError: string }
-      await readyHandle.dispose()
-      if (sceneError) throw new Error(sceneError)
-      if (errors.length > 0) throw new Error(errors.join('\n'))
-      await page.evaluate(() => document.fonts.ready)
-      if (target.includes('kind=plate')) {
-        await page.waitForFunction(
+  const page = await browser.newPage({ viewport: VIEW, deviceScaleFactor: 1, reducedMotion: 'reduce' })
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  try {
+    await loadTestPage(
+      page,
+      target,
+      async () => {
+        // Read sceneError inside waitForFunction, so that no reload can come between the wait and the read.
+        const readyHandle = await page.waitForFunction(
           () => {
-            const canvas = document.querySelector('.onboard-kinetic-grid canvas')
-            return canvas instanceof HTMLCanvasElement && canvas.width > 10
+            const ready = document.body?.dataset.sceneReady === '1'
+            const sceneError = document.body?.dataset.sceneError || ''
+            if (!ready && !sceneError) return false
+            return { sceneError }
           },
           null,
-          { timeout: 20_000 }
+          { timeout: 90_000 }
         )
-      }
-      return page
-    } catch (error) {
-      await page.close().catch(() => {})
-      const message = error instanceof Error ? error.message : String(error)
-      if (attempt === 0 && message.includes('Execution context was destroyed')) continue
-      throw error
+        const { sceneError } = (await readyHandle.jsonValue()) as { sceneError: string }
+        await readyHandle.dispose()
+        if (sceneError) throw new Error(sceneError)
+        if (errors.length > 0) throw new Error(errors.join('\n'))
+      },
+      errors
+    )
+    await page.evaluate(() => document.fonts.ready)
+    if (target.includes('kind=plate')) {
+      await page.waitForFunction(
+        () => {
+          const canvas = document.querySelector('.onboard-kinetic-grid canvas')
+          return canvas instanceof HTMLCanvasElement && canvas.width > 10
+        },
+        null,
+        { timeout: 20_000 }
+      )
     }
+    return page
+  } catch (error) {
+    await page.close().catch(() => {})
+    throw error
   }
-  throw new Error('openVisual exhausted retries')
 }
 
 async function plateStyleProblems(page: Page): Promise<string[]> {

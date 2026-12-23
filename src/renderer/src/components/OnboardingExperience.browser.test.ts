@@ -2,9 +2,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { resolve } from 'node:path'
 import { readFileSync } from 'node:fs'
 import { chromium, type Browser } from 'playwright'
-import { createServer, type ViteDevServer } from 'vite'
+import type { ViteDevServer } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { loadTestPage, startTestServer } from '../../../test-helpers/vite-test-server'
 
 // Opt-in installed-browser check: run with ASKTOTO_BROWSER_QA=1 on a machine with Playwright Chromium.
 // This mounts the real onboarding component without launching Electron or touching a user profile.
@@ -19,18 +20,18 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
     const indexHtml = readFileSync(resolve(rendererRoot, 'index.html'), 'utf8')
     const bootChrome = indexHtml.match(/<div id="act1-boot-chrome">[\s\S]*?<\/div>/)?.[0]
     if (!bootChrome) throw new Error('Onboarding browser fixture cannot find the real static boot chrome')
-    server = await createServer({
-      root: rendererRoot,
-      configFile: false,
-      // Test files run in parallel; a shared dependency cache lets one server delete another's chunks.
-      cacheDir: '../../node_modules/.vite-tests/onboarding',
-      server: { host: '127.0.0.1', port: 0 },
-      plugins: [
-        {
-          name: 'onboarding-browser-test-entry',
-          configureServer(vite) {
-            vite.middlewares.use('/__onboarding_browser_test', async (_req, res) => {
-              const html = `<!doctype html><html class="exclusive-onboarding-boot"><head><meta charset="utf-8"></head><body>
+    const started = await startTestServer(
+      {
+        root: rendererRoot,
+        configFile: false,
+        // Test files run in parallel; a shared dependency cache lets one server delete another's chunks.
+        cacheDir: '../../node_modules/.vite-tests/onboarding',
+        plugins: [
+          {
+            name: 'onboarding-browser-test-entry',
+            configureServer(vite) {
+              vite.middlewares.use('/__onboarding_browser_test', async (_req, res) => {
+                const html = `<!doctype html><html class="exclusive-onboarding-boot"><head><meta charset="utf-8"></head><body>
                 ${bootChrome}<div id="root"></div><script src="/act1-boot.js" defer></script><script type="module">
                 import React from 'react'
                 import { createRoot } from 'react-dom/client'
@@ -40,22 +41,29 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
                   React.createElement(OnboardingExperience, { onDone: () => {}, authReady: true, ...(window.__onboardingTestProps || {}) }))
                 if (!new URLSearchParams(location.search).has('manualMount')) window.__mountOnboardingBrowserTest()
                 </script></body></html>`
-              res.setHeader('content-type', 'text/html; charset=utf-8')
-              res.end(await vite.transformIndexHtml('/__onboarding_browser_test', html))
-            })
-          }
-        },
-        react(),
-        tailwindcss()
-      ],
-      resolve: { alias: { '@shared': resolve(__dirname, '../../../shared') } }
-    })
-    await server.listen()
-    const address = server.httpServer?.address()
-    if (!address || typeof address === 'string') throw new Error('Vite browser test did not bind a port')
-    url = `http://127.0.0.1:${address.port}/__onboarding_browser_test`
+                res.setHeader('content-type', 'text/html; charset=utf-8')
+                res.end(await vite.transformIndexHtml('/__onboarding_browser_test', html))
+              })
+            }
+          },
+          react(),
+          tailwindcss()
+        ],
+        resolve: { alias: { '@shared': resolve(__dirname, '../../../shared') } }
+      },
+      ['/src/components/OnboardingExperience.tsx', '/src/styles.css']
+    )
+    server = started.server
+    url = `${started.origin}/__onboarding_browser_test`
     browser = await chromium.launch({ headless: true })
-  }, 30_000)
+  }, 180_000)
+
+  /** The page's own module sets the mount hook once all of its imports arrived. */
+  const openDemo = (page: import('playwright').Page, target: string): Promise<void> =>
+    loadTestPage(page, target, async () => {
+      await page.waitForLoadState('load')
+      await page.waitForFunction(() => '__mountOnboardingBrowserTest' in window, null, { timeout: 14_000 })
+    })
 
   afterAll(async () => {
     await browser?.close()
@@ -114,7 +122,7 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
     })
     try {
       await installPartialBridge(page, false)
-      await page.goto(url)
+      await openDemo(page, url)
       await welcomeStays(page)
     } finally {
       await page.close()
@@ -128,7 +136,7 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
     })
     try {
       await installPartialBridge(page, true)
-      await page.goto(url)
+      await openDemo(page, url)
       await welcomeStays(page)
     } finally {
       await page.close()
@@ -146,7 +154,7 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
           onImportAssetsProgress: () => () => {}
         }
       })
-      await page.goto(url)
+      await openDemo(page, url)
       await page.getByRole('button', { name: 'Next', exact: true }).waitFor({ state: 'visible' })
       expect(await page.locator('#act1-boot-next').count()).toBe(0)
       expect(await page.locator('button.onboard-cta').count()).toBe(1)
@@ -168,7 +176,7 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
           onImportAssetsProgress: () => () => {}
         }
       })
-      await page.goto(`${url}?manualMount`)
+      await openDemo(page, `${url}?manualMount`)
       await page.locator('#act1-boot-next').click()
       expect(await page.locator('#act1-boot-next').count()).toBe(0)
       await page.evaluate(() =>
@@ -198,7 +206,7 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
           onImportAssetsProgress: () => () => {}
         }
       })
-      await page.goto(url)
+      await openDemo(page, url)
       await page.getByRole('button', { name: 'Next', exact: true }).click()
       await page.getByRole('button', { name: 'Continue' }).click()
       await page
@@ -226,7 +234,7 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
             onImportAssetsProgress: () => () => {}
           }
         })
-        await page.goto(url)
+        await openDemo(page, url)
         await page.getByRole('button', { name: 'Next', exact: true }).click()
         await page.getByText("You're in the meeting.").waitFor({ state: 'visible' })
         await page.getByRole('button', { name: 'Continue' }).click()
@@ -305,7 +313,7 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
       })
       type Calls = { requests: (string | null)[]; reads: number; micOpens: number }
       const calls = (): Promise<Calls> => page.evaluate(() => (window as unknown as { __c26: Calls }).__c26)
-      await page.goto(url)
+      await openDemo(page, url)
       const rowContinue = page.getByRole('button', { name: 'Continue', exact: true })
       // Microphone, then Meeting audio & screen (the rows land staggered).
       await rowContinue.nth(1).waitFor({ state: 'visible', timeout: 10_000 })
@@ -336,7 +344,7 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
           onImportAssetsProgress: () => () => {}
         }
       })
-      await page.goto(url)
+      await openDemo(page, url)
       await page.getByRole('button', { name: 'Next', exact: true }).click()
       await page.getByRole('button', { name: 'Continue' }).click()
       await page.getByRole('heading', { name: 'Here’s what that looks like.' }).waitFor({ state: 'visible' })
@@ -421,7 +429,7 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
     try {
       await page.addInitScript(SETUP_INIT, null)
       await page.addInitScript(() => localStorage.removeItem('metis.onboarding.resumeSetup'))
-      await page.goto(url)
+      await openDemo(page, url)
       await page.getByRole('button', { name: 'Next', exact: true }).click()
       await page.getByText("You're in the meeting.").waitFor({ state: 'visible' })
       await page.waitForFunction(() => document.activeElement?.closest('.onboard-tour-slot') != null)
@@ -440,7 +448,7 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
     const page = await browser.newPage({ viewport: { width: 1280, height: 400 }, reducedMotion: 'reduce' })
     try {
       await page.addInitScript(SETUP_INIT, SETTINGS)
-      await page.goto(url)
+      await openDemo(page, url)
       const cont = page.getByRole('button', { name: /^Continue( anyway)?$/ }).last()
       await cont.waitFor({ state: 'attached', timeout: 10_000 })
       await page.waitForTimeout(1_500)
@@ -473,7 +481,7 @@ describe.skipIf(process.env.ASKTOTO_BROWSER_QA !== '1')('onboarding demo browser
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' })
     try {
       await page.addInitScript(SETUP_INIT, { ...SETTINGS, managedKeys: ['screenAsk'] })
-      await page.goto(url)
+      await openDemo(page, url)
       const toggle = page.getByRole('switch', { name: 'Let Métis see your screen when you ask' })
       await toggle.waitFor({ state: 'visible', timeout: 10_000 })
       expect(await toggle.isDisabled()).toBe(true)

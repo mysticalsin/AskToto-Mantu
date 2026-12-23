@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { resolve } from 'node:path'
 import { chromium, type Browser, type Page } from 'playwright'
-import { createServer, type ViteDevServer } from 'vite'
+import type { ViteDevServer } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { loadTestPage, startTestServer } from '../../../test-helpers/vite-test-server'
 
 /**
  * 1280x720 onboarding layout. Continue and both coach choices stay inside the viewport and
@@ -16,35 +17,45 @@ describe('onboarding scene fit at 1280x720', () => {
 
   beforeAll(async () => {
     const rendererRoot = resolve(__dirname, '../..')
-    server = await createServer({
-      root: rendererRoot,
-      configFile: false,
-      // Test files run in parallel; a shared dependency cache lets one server delete another's chunks.
-      cacheDir: '../../node_modules/.vite-tests/scene-fit',
-      logLevel: 'silent',
-      server: { host: '127.0.0.1', port: 0 },
-      plugins: [
-        {
-          name: 'scene-fit-test-entry',
-          configureServer(vite) {
-            vite.middlewares.use(async (req, res, next) => {
-              const path = req.url?.split('?')[0]
-              if (path !== '/__scene_fit' && path !== '/__ready_explain') return next()
-              const html = path === '/__ready_explain' ? readyPage() : scenePage()
-              res.setHeader('content-type', 'text/html; charset=utf-8')
-              res.end(await vite.transformIndexHtml(path, html))
-            })
-          }
-        },
-        react(),
-        tailwindcss()
-      ],
-      resolve: { alias: { '@shared': resolve(__dirname, '../../../shared') } }
-    })
-    await server.listen()
-    const address = server.httpServer?.address()
-    if (!address || typeof address === 'string') throw new Error('scene fit test did not bind a port')
-    url = `http://127.0.0.1:${address.port}`
+    const started = await startTestServer(
+      {
+        root: rendererRoot,
+        configFile: false,
+        // Test files run in parallel; a shared dependency cache lets one server delete another's chunks.
+        cacheDir: '../../node_modules/.vite-tests/scene-fit',
+        logLevel: 'silent',
+        plugins: [
+          {
+            name: 'scene-fit-test-entry',
+            configureServer(vite) {
+              vite.middlewares.use(async (req, res, next) => {
+                const path = req.url?.split('?')[0]
+                if (path !== '/__scene_fit' && path !== '/__ready_explain') return next()
+                const html = path === '/__ready_explain' ? readyPage() : scenePage()
+                res.setHeader('content-type', 'text/html; charset=utf-8')
+                res.end(await vite.transformIndexHtml(path, html))
+              })
+            }
+          },
+          react(),
+          tailwindcss()
+        ],
+        resolve: { alias: { '@shared': resolve(__dirname, '../../../shared') } }
+      },
+      [
+        '/src/components/OnboardingCoachScene.tsx',
+        '/src/components/OnboardingAppearance.tsx',
+        '/src/components/OnboardingOperatorName.tsx',
+        '/src/components/OnboardingPersonaCard.tsx',
+        '/src/components/onboarding/KineticGrid.tsx',
+        '/src/components/OnboardingSetupFrame.tsx',
+        '/src/components/OnboardingExperience.tsx',
+        '/src/lib/persona-vibe.ts',
+        '/src/styles.css'
+      ]
+    )
+    server = started.server
+    url = started.origin
     browser = await launchChromium()
   }, 180_000)
 
@@ -61,11 +72,10 @@ describe('onboarding scene fit at 1280x720', () => {
   it('a rejected relaunch renders the Ready error line', async () => {
     const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, reducedMotion: 'reduce' })
     try {
-      await page.goto(`${url}/__ready_explain`, { waitUntil: 'domcontentloaded', timeout: 60_000 })
-      await page.waitForFunction(
-        () => document.body.dataset.readyBoot === '1' || document.body.dataset.readyError,
-        null,
-        { timeout: 90_000 }
+      await loadTestPage(page, `${url}/__ready_explain`, () =>
+        page.waitForFunction(() => document.body.dataset.readyBoot === '1' || document.body.dataset.readyError, null, {
+          timeout: 60_000
+        })
       )
       expect(await page.evaluate(() => document.body.dataset.readyError || '')).toBe('')
       await page.getByRole('button', { name: 'Get started', exact: true }).click()
@@ -108,13 +118,21 @@ async function openScene(browser: Browser, target: string): Promise<Page> {
   page.on('console', (msg) => {
     if (msg.type() === 'error') errors.push(msg.text())
   })
-  await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 60_000 })
-  await page.waitForFunction(() => document.body.dataset.sceneReady === '1' || document.body.dataset.sceneError, null, {
-    timeout: 90_000
-  })
-  const sceneError = await page.evaluate(() => document.body.dataset.sceneError || '')
-  if (sceneError) throw new Error(sceneError)
-  if (errors.length > 0) throw new Error(errors.join('\n'))
+  await loadTestPage(
+    page,
+    target,
+    async () => {
+      await page.waitForFunction(
+        () => document.body.dataset.sceneReady === '1' || document.body.dataset.sceneError,
+        null,
+        { timeout: 90_000 }
+      )
+      const sceneError = await page.evaluate(() => document.body.dataset.sceneError || '')
+      if (sceneError) throw new Error(sceneError)
+      if (errors.length > 0) throw new Error(errors.join('\n'))
+    },
+    errors
+  )
   return page
 }
 
