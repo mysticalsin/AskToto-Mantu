@@ -12,6 +12,7 @@ import { ownPromiseOwners, speakerLines } from './who-said'
 
 vi.mock('../logger', () => ({
   auditLog: vi.fn(),
+  setAuditActor: vi.fn(), // the calendar loads auth.ts, which calls this while it loads
   mainLog: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }
 }))
 // No erased people here; forget-suppress.test.ts covers the suppression list and its disk read.
