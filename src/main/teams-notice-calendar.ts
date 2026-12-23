@@ -20,6 +20,8 @@ export function utcMs(dateTime: string | undefined): number {
 export interface TeamsMeeting {
   joinUrl: string
   subject: string
+  /** Start of this occurrence in the calendar, when known. */
+  start?: number
 }
 
 /**
@@ -34,7 +36,9 @@ export function currentTeamsMeetings(events: readonly CalendarEventLite[], now: 
     if (ev.isAllDay || ev.responseStatus?.response === 'declined') continue
     const start = utcMs(ev.start?.dateTime)
     const end = utcMs(ev.end?.dateTime)
-    if (start - EARLY_START_MS <= now && now < end) meetings.set(joinUrl, { joinUrl, subject: ev.subject ?? '' })
+    if (!(start - EARLY_START_MS <= now && now < end)) continue
+    const seen = meetings.get(joinUrl)?.start
+    if (seen === undefined || start > seen) meetings.set(joinUrl, { joinUrl, subject: ev.subject ?? '', start })
   }
   return [...meetings.values()]
 }

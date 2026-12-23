@@ -29,7 +29,7 @@ import { isExternalPreBriefOverlayHidden } from './components/ExternalPreBriefPo
 import { MeetingOverlayPrompts } from './components/MeetingOverlayPrompts'
 import type { ExternalPreBriefPayload } from '@shared/external-prebrief'
 import { hiddenFromScreenShare } from '@shared/screen-share-visibility'
-import { detectConsentObjection } from '@shared/recording-consent-notice'
+import { useConsentObjection } from './lib/use-consent-objection'
 import { useAppCoach } from './lib/live-coach/use-app-coach'
 import { useAsk, useAutoResize, useSettings, useAuth, useQuietRelease, type AnswerState } from './state'
 import { useLimitRecheckOnFocus } from './lib/limit-recheck'
@@ -1230,9 +1230,7 @@ export function App(): JSX.Element {
     maybeFireRecap() // covers the rare case where listen.listening is already false (no drain pending)
   }, [listen.stop, listen.text, maybeFireRecap])
 
-  const handleConsentObjection = useCallback(() => {
-    if (!listen.listening || objectionStopFiredRef.current) return
-    objectionStopFiredRef.current = true
+  const stoppingForObjection = useCallback(() => {
     ask.cancel()
     suggest.clear()
     advanceMeetingSession(meetingSessionRef, 'hand-off')
@@ -1242,34 +1240,27 @@ export function App(): JSX.Element {
       lastConsentReminderAt: 0,
       ...(managedConsent ? {} : { recordingConsent: false })
     })
-    const finalizeStopped = (): void => {
+  }, [ask.cancel, suggest.clear, patch])
+
+  const { stopForObjection, objectionChoice } = useConsentObjection({
+    listening: listen.listening,
+    lines: listen.lines,
+    stopListening: listen.stop,
+    meetingStartRef,
+    firedRef: objectionStopFiredRef,
+    stopped: consentObjectionStopped,
+    setStopped: setConsentObjectionStopped,
+    onStopping: stoppingForObjection,
+    onStopped: useCallback(() => {
       advanceMeetingSession(meetingSessionRef, 'drained')
-      if (meetingStartRef.current > 0)
-        void window.toto.discardDraftTranscript?.(meetingStartRef.current).catch(() => undefined)
       setView('answer')
       setCollapsed(false)
-      setConsentObjectionStopped(true)
-      void window.toto.notifyConsentRecordingStopped?.()
+    }, [setView]),
+    onKeep: () => {
+      void saveLiveMeetingNowRef.current?.(listen.getLines(), meetingStartRef.current, '')
+      setView('review')
     }
-    listen.stop(finalizeStopped)
-  }, [listen.listening, listen.stop, ask.cancel, suggest.clear, patch, setView])
-
-  useEffect(() => {
-    return window.toto.onConsentObjection?.(() => {
-      handleConsentObjection()
-    })
-  }, [handleConsentObjection])
-
-  useEffect(() => {
-    if (!listen.listening || objectionStopFiredRef.current || listen.lines.length === 0) return
-    const tail = listen.lines.slice(-4)
-    for (const line of tail) {
-      if (detectConsentObjection(line.text).objected) {
-        handleConsentObjection()
-        return
-      }
-    }
-  }, [listen.listening, listen.lines, handleConsentObjection])
+  })
   const startWatchdog = useStartWatchdog(
     listen.listening,
     !!(operatorGateNotice || listen.error || cloudConsentFlow.request || navigationGuardRequest),
@@ -2470,7 +2461,8 @@ export function App(): JSX.Element {
       setConsentReminderOpen={setConsentReminderOpen}
       consentObjectionStopped={consentObjectionStopped}
       onDismissConsentObjectionStopped={() => setConsentObjectionStopped(false)}
-      onConsentObjectionStop={handleConsentObjection}
+      onConsentObjectionStop={stopForObjection}
+      objectionChoice={objectionChoice}
       patch={patch}
       openSettings={openSettings}
       coach={coach}

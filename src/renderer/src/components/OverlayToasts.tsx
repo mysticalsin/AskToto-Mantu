@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { ObjectionChoice } from '../lib/use-consent-objection'
 import { CrashCard } from '../features/feedback/CrashCard'
 import { totoMembers } from './voice/use-bridge-state'
 import { MeetingOpenErrorToast } from './MeetingOpenErrorToast'
@@ -73,6 +74,7 @@ export interface OverlayToastsProps {
   consentObjectionStopped?: boolean
   onDismissConsentObjectionStopped?: () => void
   onConsentObjectionStop?: () => void
+  objectionChoice?: ObjectionChoice
 }
 
 const DICTATION_CAPTURE = new Set(['starting', 'listening', 'thinking', 'inserting'])
@@ -335,6 +337,7 @@ export function OverlayToasts(props: OverlayToastsProps): JSX.Element {
         objectionStopped={Boolean(props.consentObjectionStopped) && !props.minimized}
         onDismissObjectionStopped={props.onDismissConsentObjectionStopped}
         onObjectionStop={props.onConsentObjectionStop}
+        objectionChoice={props.objectionChoice}
       />
       {restartNotice && (
         <div role="status" aria-live="polite" className="fade-up glass-strong rounded-[14px] px-3.5 py-2.5">
