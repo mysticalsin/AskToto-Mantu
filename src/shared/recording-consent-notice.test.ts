@@ -121,7 +121,9 @@ describe('recording-consent-notice', () => {
     'Eu tampouco dou meu consentimento.',
     'Tampouco consinto.',
     'Nem eu dou o meu consentimento.',
-    'Eu também não dou meu consentimento.'
+    'Eu também não dou meu consentimento.',
+    'No, yo tampoco consiento.',
+    'Não, eu tampouco consinto.'
   ])('counts "neither do I" as an objection: %s', (line) => {
     expect(detectConsentObjection(line).objected).toBe(true)
     expect(detectSpokenConsentObjection([line]).objected).toBe(true)

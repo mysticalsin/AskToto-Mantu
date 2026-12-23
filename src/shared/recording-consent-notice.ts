@@ -221,6 +221,8 @@ function normalizeForMatch(raw: string): string {
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/\b(ni yo|nem eu)\b/g, (both) => (both === 'ni yo' ? 'yo tampoco' : 'eu tampouco'))
+    // An answering "No," before "neither" is not the sentence's own no.
+    .replace(/^(no|nao) (?=((yo|eu) )?(tampoco|tampouco)\b)/, '')
     .replace(/^(.*?)\b(tampoco|tampouco)\b ?/, (_, before: string, neither: string) =>
       // "Neither" says the no by itself, unless the sentence already has one.
       /\b(no|nao)\b/.test(before) ? before : `${before}${neither === 'tampoco' ? 'no' : 'nao'} `
