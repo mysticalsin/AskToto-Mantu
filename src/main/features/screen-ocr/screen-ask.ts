@@ -104,6 +104,10 @@ export interface ScreenTextRequest {
   history?: readonly unknown[]
 }
 
+/** Told to the model when only the words of a screen with a chart or picture reach it. */
+export const PICTURE_UNSEEN_NOTE =
+  'The screen also shows a chart or picture. Only its text was read. If the answer depends on the picture itself, say so instead of guessing.'
+
 /**
  * The last capture as text for a follow-up in the same thread. One slot, no pixels.
  * An empty read clears it. A first question (no history) and an ask that already has a screen get nothing.
@@ -111,6 +115,8 @@ export interface ScreenTextRequest {
 export function createScreenTextMemory(opts: { now?: () => number; ttlMs?: number } = {}): {
   remember(text: string | undefined): void
   apply(req: ScreenTextRequest, redact: boolean): boolean
+  /** Keeps a note with the slot it was added to, so a follow-up carries it too. */
+  annotate(text: string, note: string): void
   forget(): void
 } {
   const now = opts.now ?? (() => Date.now())
@@ -132,6 +138,9 @@ export function createScreenTextMemory(opts: { now?: () => number; ttlMs?: numbe
       }
       req.screenContext = redact ? redactSecrets(slot.text) : slot.text
       return true
+    },
+    annotate(text, note) {
+      if (slot && text.startsWith(slot.text)) slot.text = `${slot.text}\n\n${note}`
     },
     forget() {
       slot = null

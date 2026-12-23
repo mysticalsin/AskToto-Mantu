@@ -1242,7 +1242,6 @@ export function App(): JSX.Element {
       ...(managedConsent ? {} : { recordingConsent: false })
     })
   }, [ask.cancel, suggest.clear, patch])
-
   const { stopForObjection, objectionChoice } = useConsentObjection({
     listening: listen.listening,
     lines: listen.lines,

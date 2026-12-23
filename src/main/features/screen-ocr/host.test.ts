@@ -76,6 +76,7 @@ vi.mock('./win-ocr', () => ({
 }))
 
 import { isGarbledOcrText, ocrCapture, readScreen, resetMainOcrReaderForTests, screenOcr } from './host'
+import { PICTURE_UNSEEN_NOTE } from './screen-ask'
 
 const SAMPLE_LINES: ScreenText = {
   width: 1280,
@@ -346,5 +347,28 @@ describe('a screen ask sends text only', () => {
     const req: { prompt: string; screenContext?: string; visionImage?: string } = { prompt, screenContext: 'Q3' }
     ocrCapture.escalateVisual('QUJD', req)
     expect(req.visionImage).toBeUndefined()
+  })
+})
+
+describe('a screen whose picture was not sent', () => {
+  const invoice = 'Quarterly revenue by region\nNorth 120\nSouth 80\nEast 95\nWest 60\nTotal 355 thousand, up 4 percent'
+
+  it('says so when the question is about the chart', () => {
+    const req = { prompt: 'what does this chart show?', screenContext: invoice }
+    ocrCapture.escalateVisual('QUJD', req)
+    expect(req.screenContext).toBe(`${invoice}\n\n${PICTURE_UNSEEN_NOTE}`)
+    ocrCapture.escalateVisual('QUJD', req)
+    expect(req.screenContext.split(PICTURE_UNSEEN_NOTE)).toHaveLength(2)
+    expect(ocrCapture.formatFallback(req.screenContext, req.prompt)).not.toContain(PICTURE_UNSEEN_NOTE)
+  })
+
+  it.each([
+    ['an ordinary text screen', invoice.repeat(8)],
+    ['a short text screen', 'Q3'],
+    ['a screen with nothing readable', '']
+  ])('adds nothing to %s', (_name, screenContext) => {
+    const req = { prompt: 'help me', screenContext }
+    ocrCapture.escalateVisual('QUJD', req)
+    expect(req.screenContext).toBe(screenContext)
   })
 })
