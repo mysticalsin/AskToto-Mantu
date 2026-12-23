@@ -27,6 +27,14 @@ $rows = @(Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{
   cpu100ns = [double]($_.KernelModeTime + $_.UserModeTime) } });
 @{ at = $at; rows = $rows } | ConvertTo-Json -Compress -Depth 3`
 
+/** Which program a helper runs: the name of a script, a class in it, or the program. Never its command line. */
+export function helperName(command) {
+  const encoded = /-EncodedCommand\s+([A-Za-z0-9+/=]+)/i.exec(command)?.[1]
+  const text = encoded ? Buffer.from(encoded, 'base64').toString('utf16le') : command
+  const name = /[\w-]+\.ps1/i.exec(text)?.[0] ?? /class (\w+)/.exec(text)?.[1] ?? /[\w.-]+\.exe/i.exec(command)?.[0]
+  return name ?? 'unnamed'
+}
+
 /** One sample of the app's tree in the shape the macOS sampler returns. Command lines never leave this function. */
 export function parseWindowsSample(output, { mainPid, installRoot }) {
   // PowerShell's UTF-8 console encoding can prefix a byte order mark, which JSON.parse refuses.
@@ -40,10 +48,11 @@ export function parseWindowsSample(output, { mainPid, installRoot }) {
     mainAlive: owned.some((entry) => entry.pid === mainPid),
     processes: owned.map((entry) => {
       const row = byPid.get(entry.pid)
+      const kind = entry.pid === mainPid ? 'main' : classifyProcess({ ...entry, commandLine: row.cmd ?? '' })
       return {
         pid: entry.pid,
         startedMs: entry.startedMs,
-        kind: entry.pid === mainPid ? 'main' : classifyProcess({ ...entry, commandLine: row.cmd ?? '' }),
+        kind: kind === 'other' ? `other ${helperName(row.cmd ?? '')}` : kind,
         rssBytes: Number.isFinite(row.ws) ? row.ws : null,
         cpuSeconds: Number.isFinite(row.cpu100ns) ? row.cpu100ns / 1e7 : null
       }
