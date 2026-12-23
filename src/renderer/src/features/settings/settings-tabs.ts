@@ -268,7 +268,6 @@ export const TABS: SettingsTab[] = [
       'operator-managed connections',
       'power & integrations',
       'local ai tools',
-      'webhooks',
       'phone companion',
       'qr',
       'pipedream',

@@ -79,6 +79,9 @@ export function createNextWavePreloadApi(ipc: IpcRenderer) {
       ipc.invoke(MEETING_WORKFLOWS_IPC.deleteRecapTemplate, { id }),
     matchRecapTemplate: (title: string): Promise<RecapTemplate | null> =>
       ipc.invoke(MEETING_WORKFLOWS_IPC.matchRecapTemplate, { title }),
+    getDefaultRecapTemplate: (): Promise<string | null> => ipc.invoke(MEETING_WORKFLOWS_IPC.getDefaultRecapTemplate),
+    setDefaultRecapTemplate: (id: string | null): Promise<unknown> =>
+      ipc.invoke(MEETING_WORKFLOWS_IPC.setDefaultRecapTemplate, { id }),
     listAutoFilingRules: (): Promise<AutoFilingRule[]> => ipc.invoke(MEETING_WORKFLOWS_IPC.listAutoFilingRules),
     saveAutoFilingRule: async (input: SaveAutoFilingRuleInput): Promise<AutoFilingRule | null> => {
       const res = await ipc.invoke(MEETING_WORKFLOWS_IPC.saveAutoFilingRule, input)

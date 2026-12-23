@@ -93,6 +93,9 @@ const RECAP_SECTION_ALIASES: Readonly<Record<string, string>> = {
   "elements d'action": 'action items',
   'prochaines etapes': 'next steps',
   'etapes suivantes': 'next steps',
+  // Headings the built-in recap templates use.
+  'follow-up actions': 'action items',
+  'decisions made': 'decisions',
   suivis: 'follow-ups',
   'questions ouvertes': 'open questions',
   'questions en suspens': 'open questions',

@@ -192,6 +192,25 @@ const DELETE_ALL_RESIDUE_PATH_STORES = [
   'save-receipts'
 ] as const satisfies readonly DataStoreId[]
 
+/** What the person typed and what Métis remembers about them: the same one-button flow removes these too. */
+const DELETE_ALL_PERSONAL_STORES = [
+  'conversations',
+  'conversation-workspace',
+  'assistants',
+  'user-memory'
+] as const satisfies readonly DataStoreId[]
+
+/** The notes Métis itself writes into the meetings folder, one per remembered item. No other name matches. */
+const MEMORY_NOTE = /^memory-[0-9a-f]{32}\.md$/
+
+async function memoryNotes(root: string): Promise<string[]> {
+  try {
+    return (await readdir(dirname(root))).filter((n) => MEMORY_NOTE.test(n)).map((n) => join(dirname(root), n))
+  } catch {
+    return []
+  }
+}
+
 /**
  * Erases those stores and probes them again. Never reports success while anything remains: `failed` names the stores
  * (ids only, never a path) that could not be fully removed. Only Métis-owned names are touched in the meetings folder:
@@ -204,10 +223,25 @@ export async function eraseDeleteAllResidue(
   const root = host.brainRoot()
   const brainSwept = await removeAll(await brainSiblings(root))
   if (brainSwept.failed || (await brainSiblings(root)).length > 0) failed.push('brain-backup')
-  for (const id of DELETE_ALL_RESIDUE_PATH_STORES) {
+  if ((await removeAll(await memoryNotes(root))).failed) failed.push('user-memory')
+  for (const id of [...DELETE_ALL_RESIDUE_PATH_STORES, ...DELETE_ALL_PERSONAL_STORES]) {
     const found = DATA_STORES.find((e) => e.id === id)
     if (!found) {
       failed.push(id)
+      continue
+    }
+    // With no verified partition these files cannot be named: that only matters if any are on disk.
+    if (!pathsOf(found, host)) {
+      const folders = (found.partitionPaths ?? []).map((p) => join(host.userData(), p.split('/')[0]))
+      const kept = await Promise.all(
+        folders.map((folder) =>
+          readdir(folder).then(
+            (names) => names.length,
+            () => 0
+          )
+        )
+      )
+      if (kept.some((count) => count > 0)) failed.push(id)
       continue
     }
     const eraser = id === 'voiceprints' ? voiceprintEraser(found, host) : pathEraser(found, host)
@@ -219,7 +253,7 @@ export async function eraseDeleteAllResidue(
     }
     if (bad) failed.push(id)
   }
-  return { ok: failed.length === 0, failed }
+  return { ok: failed.length === 0, failed: [...new Set(failed)] }
 }
 
 /** The erasers keyed by inventory id. A `delete` row with no entry here is reported `failed` by the orchestrator. */

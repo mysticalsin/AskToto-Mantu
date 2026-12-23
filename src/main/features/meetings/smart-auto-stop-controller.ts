@@ -100,43 +100,48 @@ function isStrongTeamsCallTitle(lower: string, linkedTitleLower: string): boolea
  * Deliberately excludes idle Teams/Zoom home & chat windows to avoid false triggers.
  */
 export function hasActiveCallWindow(titles: readonly string[], linkedCalendarTitle?: string | null): boolean {
+  return activeCallWindow(titles, linkedCalendarTitle) !== null
+}
+
+/** The title that makes this a call, or null. */
+export function activeCallWindow(titles: readonly string[], linkedCalendarTitle?: string | null): string | null {
   const linkedLower = normalizeTitle(linkedCalendarTitle ?? '')
   let teamsWindowCount = 0
-  let hasNonIdleTeamsWindow = false
+  let nonIdleTeamsWindow: string | null = null
 
   for (const raw of titles) {
     const lower = normalizeTitle(raw)
     if (!lower) continue
 
     if (lower.includes('zoom meeting') || lower.includes('zoom webinar') || lower.includes('meeting id')) {
-      return true
+      return raw
     }
     if (lower.includes('meet - ') || (lower.includes('google meet') && MEET_CODE_RE.test(lower))) {
-      return true
+      return raw
     }
     if (
       lower.includes('webex') &&
       (lower.includes('meeting') || lower.includes('call') || lower.includes('réunion') || lower.includes('appel'))
     ) {
-      return true
+      return raw
     }
     if (lower.includes('slack') && lower.includes('huddle')) {
-      return true
+      return raw
     }
     if (isStrongTeamsCallTitle(lower, linkedLower)) {
-      return true
+      return raw
     }
     if (isTeamsWindowTitle(lower)) {
       teamsWindowCount += 1
       const firstSegment = lower.split('|')[0]?.trim() ?? ''
       if (firstSegment && !TEAMS_IDLE_TABS.has(firstSegment)) {
-        hasNonIdleTeamsWindow = true
+        nonIdleTeamsWindow ??= raw
       }
     }
   }
 
   // New Teams opens a dedicated top-level meeting window alongside the main app window.
-  return teamsWindowCount >= 2 && hasNonIdleTeamsWindow
+  return teamsWindowCount >= 2 ? nonIdleTeamsWindow : null
 }
 
 export interface LinkedCalendarWindow {

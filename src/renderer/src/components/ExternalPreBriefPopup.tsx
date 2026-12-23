@@ -6,8 +6,6 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
-  FileText,
-  FolderOpen,
   Mic,
   Sparkles,
   Users,
@@ -342,23 +340,6 @@ export function ExternalPreBriefPopup({
                 </li>
               ))}
             </ul>
-          </div>
-        )}
-
-        {(payload.suggestedTemplate || payload.filingTarget) && (
-          <div className="flex flex-wrap items-center gap-3 pt-0.5 text-[11px] text-[var(--color-ink-3)]">
-            {payload.suggestedTemplate && (
-              <span className="inline-flex items-center gap-1">
-                <FileText size={11} aria-hidden="true" />
-                <span>Template: {payload.suggestedTemplate.name}</span>
-              </span>
-            )}
-            {payload.filingTarget && (
-              <span className="inline-flex items-center gap-1">
-                <FolderOpen size={11} aria-hidden="true" />
-                <span>Files to: {payload.filingTarget}</span>
-              </span>
-            )}
           </div>
         )}
 

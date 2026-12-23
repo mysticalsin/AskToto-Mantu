@@ -429,7 +429,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
           ? `Delete all ${meetingCount} saved meeting${meetingCount === 1 ? '' : 's'}?`
           : 'Delete all Métis data on this device?',
         detail:
-          'This permanently removes every saved transcript, note, and the knowledge graph from this device. This cannot be undone.',
+          'This permanently removes every saved transcript, note, conversation, assistant, remembered preference and the knowledge graph from this device. This cannot be undone.',
         buttons: ['Delete everything', 'Cancel'],
         defaultId: 1,
         cancelId: 1
@@ -492,7 +492,7 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
             ...result,
             ok: false,
             error:
-              'Deleted the transcripts, but some other Métis data (a knowledge-store backup, voice signatures, import jobs or activity logs) could not be removed. Close anything using the meetings folder, then try again.'
+              'Deleted the transcripts, but some other Métis data (conversations, assistants, memory, a knowledge-store backup, voice signatures, import jobs or activity logs) could not be removed. Close anything using the meetings folder, then try again.'
           }
         }
         return result
