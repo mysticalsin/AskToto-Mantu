@@ -156,76 +156,7 @@ describe('probeApiKey', () => {
     expect(fetchImpl).not.toHaveBeenCalled()
   })
 
-  it('accepts a Cloudflare key only when the empty chat POST is authenticated', async () => {
-    const worker = 'https://metis-ai.example.workers.dev/v1'
-    const good = 'operator-issued-proxy-secret'
-    const bad = 'wrong-proxy-bearer-value'
-    const bodies: string[] = []
-    const urls: string[] = []
-    const fetchImpl: typeof fetch = async (input, init) => {
-      const url = String(input)
-      const method = init?.method ?? 'GET'
-      const body = typeof init?.body === 'string' ? init.body : ''
-      urls.push(`${method} ${url}`)
-      bodies.push(body)
-      const authorization = new Headers(init?.headers).get('authorization') ?? ''
-      if (method === 'GET' || url.endsWith('/models')) {
-        return new Response(
-          'Not found. This proxy serves POST /v1/chat/completions and GET /health.',
-          { status: 404 }
-        )
-      }
-      if (method === 'POST' && url.endsWith('/chat/completions')) {
-        if (authorization === `Bearer ${good}`) {
-          return new Response('Model is not allowed through this proxy.', { status: 400 })
-        }
-        return new Response(`Invalid proxy key. ${authorization}`, { status: 401 })
-      }
-      return new Response('unexpected', { status: 500 })
-    }
-    const ok = await probeApiKey({ provider: 'cloudflare', key: good, baseUrl: worker, fetchImpl })
-    expect(ok).toEqual({ ok: true })
-    const rejected = await probeApiKey({ provider: 'cloudflare', key: bad, baseUrl: worker, fetchImpl })
-    expect(rejected.ok).toBe(false)
-    expect(rejected.error).not.toContain(bad)
-    expect(rejected.error).not.toContain(good)
-    const posted = bodies.join('\n')
-    expect(posted).not.toContain('messages')
-    expect(posted).not.toContain('hi')
-    expect(posted).not.toContain(good)
-    expect(posted).not.toContain(bad)
-    expect(bodies).toContain('{}')
-    expect(urls).toEqual([
-      `POST ${worker}/chat/completions`,
-      `POST ${worker}/chat/completions`
-    ])
-    expect(urls.join(' ')).not.toContain(good)
-    expect(urls.join(' ')).not.toContain(bad)
-  })
-
-  it('does not treat a Cloudflare 404 as a working key', async () => {
-    const secret = 'operator-issued-proxy-secret'
-    const fetchImpl: typeof fetch = async (_input, init) => {
-      if ((init?.method ?? 'GET') === 'POST') {
-        return new Response('Not found. This proxy serves POST /v1/chat/completions and GET /health.', {
-          status: 404
-        })
-      }
-      return new Response('{"data":[]}', { status: 200 })
-    }
-    const result = await probeApiKey({
-      provider: 'cloudflare',
-      key: secret,
-      baseUrl: 'https://metis-ai.example.workers.dev/v1',
-      fetchImpl
-    })
-    expect(result.ok).toBe(false)
-    expect(result.error).toBe('This Worker URL has no key check at that address.')
-    expect(result.error).not.toContain(secret)
-    expect(result.error).not.toMatch(/models list/)
-  })
-
-  it('does not treat a 400 as success for a provider other than Cloudflare', async () => {
+  it('does not treat a 400 as success', async () => {
     const cap = capture(400, 'Model is not allowed')
     const result = await probeApiKey({
       provider: 'openai',
@@ -238,7 +169,7 @@ describe('probeApiKey', () => {
     expect(result.error).not.toContain(secret)
   })
 
-  it('keeps 403 a rejection for every provider, including Cloudflare', async () => {
+  it('keeps 403 a rejection', async () => {
     const openai = capture(403, '')
     const openaiResult = await probeApiKey({
       provider: 'openai',
@@ -247,47 +178,6 @@ describe('probeApiKey', () => {
       fetchImpl: openai.fetchImpl
     })
     expect(openaiResult.ok).toBe(false)
-    const worker = 'https://metis-ai.example.workers.dev/v1'
-    const fetchImpl: typeof fetch = async (_input, init) => {
-      if ((init?.method ?? 'GET') === 'POST') return new Response('no', { status: 403 })
-      return new Response('missing', { status: 404 })
-    }
-    const cloudflare = await probeApiKey({
-      provider: 'cloudflare',
-      key: 'operator-issued-proxy-secret',
-      baseUrl: worker,
-      fetchImpl
-    })
-    expect(cloudflare.ok).toBe(false)
-    expect(cloudflare.error).not.toContain('operator-issued-proxy-secret')
-  })
-
-  it('refuses a missing Cloudflare URL before any request', async () => {
-    const fetchImpl = vi.fn<typeof fetch>()
-    const result = await probeApiKey({
-      provider: 'cloudflare',
-      key: 'operator-issued-proxy-secret',
-      baseUrl: '',
-      fetchImpl
-    })
-    expect(result).toEqual({
-      ok: false,
-      error: 'Cloudflare needs your Worker URL in Advanced settings first.'
-    })
-    expect(fetchImpl).not.toHaveBeenCalled()
-  })
-
-  it('refuses a non-https Cloudflare URL before any request', async () => {
-    const fetchImpl = vi.fn<typeof fetch>()
-    const result = await probeApiKey({
-      provider: 'cloudflare',
-      key: 'operator-issued-proxy-secret',
-      baseUrl: 'http://metis-ai.example.workers.dev/v1',
-      fetchImpl
-    })
-    expect(result.ok).toBe(false)
-    expect(result.error).toMatch(/https/)
-    expect(fetchImpl).not.toHaveBeenCalled()
   })
 
   it('refuses a non-https endpoint before any request', async () => {

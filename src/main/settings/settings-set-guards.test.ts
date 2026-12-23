@@ -3,7 +3,6 @@ import { applySettingsSetGuards } from './settings-set-guards'
 
 const cur = {
   customBaseUrl: 'https://custom.example.com/v1',
-  cloudflareBaseUrl: 'https://cf.example.com/v1',
   dustBaseUrl: 'https://dust.tt',
   meetingsFolder: '/safe/meetings'
 }
@@ -11,7 +10,6 @@ const cur = {
 describe('applySettingsSetGuards', () => {
   it.each([
     ['customBaseUrl', 'custom'],
-    ['cloudflareBaseUrl', 'cloudflare'],
     ['dustBaseUrl', 'dust']
   ] as const)('clears the %s credential when the URL changes', async (key, provider) => {
     const disconnect = vi.fn(async () => ({ dustRefreshRemoved: true }))

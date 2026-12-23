@@ -34,13 +34,15 @@ import { mainLog, auditLog } from '../logger'
 import { auditMeetingRef } from '../audit-meeting-ref'
 import { acknowledgeMetadataEdit, enqueueIngest, exciseDeletedMeeting, requestSourceRefresh } from '../brain/ingest'
 import { publishAll, publishMeetingCard, removeWiki } from '../brain/publish'
-import { retractMeeting } from '../brain/retract-meeting'
+import { pendingRetractions, retractMeeting } from '../brain/retract-meeting'
 import { reingestAfterUnflag } from '../brain/call-type-wiring'
 import { liveCallTypePort } from '../brain/call-type-port'
 import { purgeBrain } from '../brain/store'
+import { eraseHoldingOkfRuns, OKF_DIR_NAME, okfLeftNote } from '../brain/okf-mirror'
 import { safeMeetingBasename } from '../meeting-path'
 import { resolveMeetingsFolder, appendDebrief } from '../transcripts'
 import { exportFailureMessage, readSavedMeeting } from '../history-actions'
+import { forgetCachedMeeting } from '../history-cache'
 import { listMeetings } from '../history-read'
 import { isOwnedMeetingFile } from '../meeting-privacy'
 import {
@@ -57,6 +59,7 @@ import {
 import { pruneDeletedMeetingFromGraph, purgeGraphArtifacts, scheduleRebuild } from '../graphify'
 import type { ExportService } from '../features/export/export-service'
 import { eraseDeleteAllResidue } from '../features/data-rights/erasers'
+import { forgetMeetingPeople } from '../features/speaker-attribution/active-meeting-state'
 import { brainDir } from '../brain/brain-root'
 import { memoryAccess, onMemoryPartitionChange } from '../memory-partition/memory-access'
 
@@ -81,6 +84,18 @@ async function acknowledgeEdit(s: Settings, file: string): Promise<void> {
     mainLog.warn(
       `[brain] could not acknowledge a metadata edit: ${error instanceof Error ? error.message : String(error)}`
     )
+  }
+}
+
+const leftBehindDetail = (s: Settings): string =>
+  `Some copies could not be removed, usually because a file is locked or not on this device. Métis tries again the next time it starts. The plain-text copies are in ${join(brainDir(s), OKF_DIR_NAME)}. ${okfLeftNote(brainDir(s))}`.trim()
+
+/** True while the retraction of `file` is still recorded as unfinished. */
+function retractionUnfinished(s: Parameters<typeof pendingRetractions>[0], file: string): boolean {
+  try {
+    return pendingRetractions(s).some((p) => p.file === file)
+  } catch {
+    return true
   }
 }
 
@@ -190,6 +205,15 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
         mainLog.warn(`[graphify] rebuild after a meeting delete failed: ${detail}`)
       })
       await requestSourceRefresh(getSettings())
+      if (retractionUnfinished(getSettings(), safeName)) {
+        await showMessageBox({
+          type: 'warning' as const,
+          title: 'Delete meeting',
+          message: 'The meeting was deleted, but some Mantu Intelligence copies of it remain.',
+          detail: leftBehindDetail(getSettings()),
+          buttons: ['OK']
+        })
+      }
     }
     return result
   })
@@ -261,15 +285,21 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
         meetingRef: auditMeetingRef(parsed.data.file),
         confidential: parsed.data.confidential
       })
+      // Search keeps nothing of a confidential meeting's text: drop what it read before the flag.
+      if (parsed.data.confidential) forgetCachedMeeting(join(resolveMeetingsFolder(s), basename(parsed.data.file)))
       // Q04b / D8-1: a flag write changes the file's version but nothing the extraction read.
       await acknowledgeEdit(s, parsed.data.file)
       // BRAIN-S1 (plan D3): a confidential meeting is not part of the brain. Flagging it retracts what was already
       // derived from it (entities, journal, marks, graph, copies, wiki pages) now, with no provider needed; the
       // transcript itself stays. The ledger row stays too, so a rescan does not ingest it again.
+      let unfinished = false
       if (parsed.data.confidential) {
-        await retractMeeting(s, parsed.data.file, { reason: 'confidential' }).catch((error) => {
+        const receipt = await retractMeeting(s, parsed.data.file, { reason: 'confidential' }).catch((error) => {
           mainLog.warn(`[confidential] retraction failed: ${error instanceof Error ? error.message : String(error)}`)
+          return null
         })
+        // A retraction that could not even record itself leaves nothing pending, so its receipt is asked too.
+        unfinished = !receipt?.complete || retractionUnfinished(s, parsed.data.file)
         await pruneDeletedMeetingFromGraph(parsed.data.file, s).catch((error) => {
           mainLog.warn(`[confidential] graph prune failed: ${error instanceof Error ? error.message : String(error)}`)
         })
@@ -297,6 +327,9 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
             'Flag saved, but the published pages could not be updated — this meeting may still appear in your published wiki. Try again.',
           flagSaved: true
         }
+      }
+      if (unfinished) {
+        return { ok: false, error: `Flag saved, but some copies remain. ${leftBehindDetail(s)}`, flagSaved: true }
       }
     }
     return result
@@ -440,16 +473,18 @@ export function registerRecallIpc(deps: RecallIpcDependencies): void {
         return { ok: false, error: 'cancelled' }
       }
       const wipeEverything = async (): Promise<RecallDeleteAllResult> => {
+        forgetMeetingPeople()
         const result = await deleteAllMeetings()
         purgeGraphArtifacts() // legacy userData/graph artifacts + the runner's graphify-out/ manifest
         const settings = getSettings()
-        const brainPurge = purgeBrain(settings, { mode: 'erase' }) // the `.brain/` knowledge store — entities, quotes, graph
+        // A running organizer is stopped and waited for first, so it cannot write anything back.
+        const brainPurge = await eraseHoldingOkfRuns(() => purgeBrain(settings, { mode: 'erase' })) // the `.brain/` knowledge store (entities, quotes, graph)
         // The wiki mirror is that same derived knowledge in CLEARTEXT (publish.ts writes it with
         // `encrypt: false` by design), so an erasure that skipped it would leave a readable copy of every
         // meeting, person and open commitment behind — and, with the brain gone, one nothing can ever prune.
         // Unconditional, not gated on publishBrainPages: a mirror survives the publish OFF edge whenever that
         // removal failed, and this promise is "everything", not "everything currently enabled".
-        const wiki = removeWiki(getSettings())
+        const wiki = await removeWiki(getSettings(), { copies: true })
         // The Métis-owned brain backup (.backup-v1, in the synced meetings folder), voiceprints, import jobs, the
         // time-saved log and the live-meeting journal live outside the folders above and used to survive this wipe.
         let residue: { ok: boolean; failed: string[] }

@@ -60,11 +60,15 @@ flowchart LR
 - The public **update feed** is the `mysticalsin/Metis-Releases` GitHub repo (the "update folder"), not a
   tracked `release/` directory — `release/` is gitignored build output.
 - Enterprise fleets can point at a private generic feed via managed-config `updateFeedUrl`.
+- A version bump also sets `$required` in `deploy/intune/Detect.ps1` (a repository test compares it with
+  `package.json`; the Intune packaging step stamps the published copy).
 
 ---
 
 ## Quick "where do I fix it?" index
 
+- After-update boot check, rollback link and failed-install notice → `src/main/update/boot-reconcile.ts`.
+- Per-machine (MSI) install detection, which keeps the per-user updater off → `src/main/update/machine-install.ts`.
 - Windows-only bug → `electron-builder.win.yml`, `src/main/win-security.ts`, win branches in `src/main/**`.
 - macOS(Electron)-only bug → `electron-builder.yml` mac section, `native/mac-helper/**`, darwin branches.
 - Cross-platform Electron bug → `src/main/**`, `src/renderer/**`, `src/shared/**`.

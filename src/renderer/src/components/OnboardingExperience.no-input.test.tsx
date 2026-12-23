@@ -493,9 +493,9 @@ describe('OnboardingExperience does not finish itself', () => {
     })
     for (let second = 0; second < 8; second += 1) await advance(1_000)
     expect(host.textContent).toContain(AI_DETECT_TIMEOUT_COPY)
-    expect(host.textContent).not.toMatch(/not configured yet/i)
+    expect(host.textContent).not.toMatch(/Connect an AI/)
     for (let second = 0; second < 6; second += 1) await advance(1_000)
-    expect(host.textContent).toMatch(/not configured yet/i)
+    expect(host.textContent).toMatch(/Connect an AI/)
   })
 
   it('gives the CLI probe a full 8s after a 6s setup stagger', async () => {
@@ -520,7 +520,7 @@ describe('OnboardingExperience does not finish itself', () => {
           setTimeout(() => {
             resolve({
               providerReady: true,
-              provider: 'cloudflare',
+              provider: 'anthropic',
               cliConnected: {},
               lastClickedCli: null
             })
@@ -546,9 +546,9 @@ describe('OnboardingExperience does not finish itself', () => {
     await advance(2_000)
     expect(verify).toHaveBeenCalledTimes(2)
     expect(host.textContent).not.toContain('settings did not load')
-    expect(host.textContent).not.toContain('Ready: Cloudflare AI connected')
+    expect(host.textContent).not.toContain('Ready: Claude · Anthropic configured')
     await advance(7_000)
-    expect(host.textContent).toContain('Ready: Cloudflare AI connected')
+    expect(host.textContent).toContain('Ready: Claude · Anthropic configured')
     expect(host.textContent).not.toContain('settings did not load')
   })
 

@@ -258,11 +258,9 @@ export function aiRowStatus(
   const own = answerSourceSentence(settings)
   if (own) return { state: 'ready', detail: `Ready: ${own.charAt(0).toLowerCase()}${own.slice(1)}` }
   if (settings.providerReady) {
-    return settings.provider === 'cloudflare'
-      ? { state: 'ready', detail: 'Ready: Cloudflare AI connected' }
-      : { state: 'ready', detail: `Ready: ${PROVIDERS[settings.provider].label} configured` }
+    return { state: 'ready', detail: `Ready: ${PROVIDERS[settings.provider].label} configured` }
   }
-  return { state: 'action', detail: 'not configured yet' }
+  return { state: 'action', detail: 'Connect an AI' }
 }
 export function setupAsrBlocksContinue(
   rows: SetupRow[],
@@ -743,7 +741,7 @@ export function OnboardingExperience({
   const speechPackPolicy = settings?.localSpeechPack ?? 'offered'
   const autoAsrSetup = allowsAutomaticAsrSetup(productPackageMode, speechPackPolicy)
   const speechPackManaged = speechPackPolicy === 'required'
-  const onDeviceBackup = useOnDeviceSpeech(productPackageMode === 'lean')
+  const onDeviceBackup = useOnDeviceSpeech(productPackageMode === 'lean', settings?.asrEngine)
   const leanRow = () => leanSpeechRow(settings, cloudCapability, cloudCheckFailed, speechPackPolicy, onDeviceBackup)
   const cloudRow = leanRow()
   const asrReady =

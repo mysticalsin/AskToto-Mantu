@@ -237,9 +237,9 @@ describe('Settings focus: a release build shows the basics and hides administrat
     expect(html).not.toContain('use a licence from IT')
   })
 
-  it('AI Models shows Company AI, not the Cloudflare ids (SETFOCUS AC-9)', () => {
+  it('AI Models shows no Company AI card and no Cloudflare ids', () => {
     const html = render('ai')
-    expect(html).toContain('Company AI')
+    expect(html).not.toContain('Company AI')
     expect(html).not.toContain('Cloudflare account id')
     expect(html).not.toContain('Blank uses the defaults')
     // An instruction already set never becomes invisible.
@@ -334,7 +334,7 @@ const COPY_STATES: Array<Partial<PublicSettings>> = [
   { customModes: [{ id: 'mine', label: 'Mine' }], privateView: true, meetingNotifications: true },
   // The states that mount error, warning and in-progress copy rather than the idle card.
   { provider: 'anthropic', hasEncryption: false, hasApiKey: true, providerReady: false },
-  { provider: 'cloudflare', localLlm: { enabled: true } as never, hasKeys: { openai: true } },
+  { provider: 'openai', localLlm: { enabled: true } as never, hasKeys: { openai: true } },
   { provider: 'anthropic', hasApiKey: true, providerReady: true, visionReady: true }
 ]
 
