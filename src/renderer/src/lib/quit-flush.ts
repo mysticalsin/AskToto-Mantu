@@ -48,27 +48,40 @@ export async function okToLeave(guard: NavigationGuardService): Promise<boolean>
 }
 
 let agreedToDrop = false
+let askingToDrop = false
 
 /**
  * A new meeting asked for while Stop still waits for a speech model would drop the speech that has no text yet: a second
- * press on End meeting is enough. True when the question took over; `start` runs once if the person agrees.
+ * press on End meeting is enough. True when the question took over; `start` runs once if the person agrees and
+ * `meeting` still names the meeting the question was about. A press while the question is open asks nothing more.
  */
-export function askBeforeDroppingSpeech(guard: NavigationGuardService, waiting: boolean, start: () => void): boolean {
+export function askBeforeDroppingSpeech(
+  guard: NavigationGuardService,
+  waiting: boolean,
+  meeting: { readonly current: number },
+  start: () => void
+): boolean {
+  if (askingToDrop) return true
   const seconds = (window as { __metisWaitingSpeechSeconds?: number }).__metisWaitingSpeechSeconds ?? 0
   if (agreedToDrop || !waiting || seconds < 1) return false
+  const asked = meeting.current
+  askingToDrop = true
   void confirmAction(guard, {
     title: 'Start a new meeting now?',
     message: `About ${seconds} seconds of the last meeting are not transcribed yet and will be lost.`,
     confirmLabel: 'Start anyway',
     destructive: true
-  }).then((agreed) => {
-    if (!agreed) return
-    agreedToDrop = true
-    try {
-      start()
-    } finally {
-      agreedToDrop = false
-    }
   })
+    .catch(() => false)
+    .then((agreed) => {
+      askingToDrop = false
+      if (!agreed || meeting.current !== asked) return
+      agreedToDrop = true
+      try {
+        start()
+      } finally {
+        agreedToDrop = false
+      }
+    })
   return true
 }
