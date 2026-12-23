@@ -88,7 +88,13 @@ describe('backfill run completion observes real work', () => {
     folder = mkdtempSync(join(tmpdir(), 'metis-completion-meetings-'))
     vi.mocked(app.getPath).mockImplementation((name) => (name === 'userData' ? profile : join(profile, name)))
     for (const name of Object.keys(process.env)) if (name.endsWith('_API_KEY')) vi.stubEnv(name, undefined)
-    setSettings({ meetingsFolder: folder, teamTranscriptFolders: [], publishBrainPages: false })
+    // A picked model keeps today's route: these cases are about failover and retry, not about which model reads first.
+    setSettings({
+      meetingsFolder: folder,
+      teamTranscriptFolders: [],
+      publishBrainPages: false,
+      providerModels: { anthropic: 'claude-sonnet-4-6' }
+    })
     setApiKey('anthropic', 'synthetic-test-key')
     vi.mocked(createStream).mockReset().mockImplementation(success)
     vi.mocked(publish.publishIndexes).mockClear()

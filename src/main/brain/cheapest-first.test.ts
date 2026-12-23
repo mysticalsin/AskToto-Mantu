@@ -97,8 +97,17 @@ describe('the verified union', () => {
     })
     const u = verifiedUnion(strong, cheap, PREPARED)
     expect(u.commitments.map((c) => c.text)).toEqual(['Send the checklist', 'Send the site volumes'])
-    expect(u.numeric_facts.map((f) => f.value)).toEqual([48000])
+    // A number only the cheap model read may be one that was corrected later: the step-up reading decides.
+    expect(u.numeric_facts).toEqual([])
     expect(u.people.map((p) => p.name)).toEqual(['Rosa Quill'])
+  })
+
+  it('sees one promise in two long quotes of the same words', () => {
+    const line = 'I will send the integration checklist and the two site volumes to the whole team by Thursday.'
+    const text = `${PREPARED}\n**[14:00:28] You:** Understood. ${line}`
+    const strong = reading({ commitments: [promise('Send the checklist', line)] })
+    const cheap = reading({ commitments: [promise('Share the list', `Understood. ${line}`)] })
+    expect(verifiedUnion(strong, cheap, text).commitments).toHaveLength(1)
   })
 
   it('keeps the step-up model deal, never an amount only the cheap model read', () => {
@@ -143,12 +152,18 @@ describe('reading one meeting', () => {
     expect(calls).toEqual(['cheap'])
   })
 
-  it('asks the step-up model once when the cheap reply is unreadable, cut or failed', async () => {
+  it('asks the step-up model once when the cheap reply is unreadable or cut', async () => {
     for (const bad of ['not json', new Error('The AI reply was cut at its output limit.')]) {
       const { calls, result } = run(bad)
       await result
       expect(calls).toEqual(['cheap', 'strong'])
     }
+  })
+
+  it('keeps today route, retry included, when the cheap model never replied', async () => {
+    const { calls, result } = run(new Error('404 model not found'), 'not json')
+    await expect(result).rejects.toThrow()
+    expect(calls).toEqual(['cheap', 'strong', 'strong'])
   })
 
   it('never asks the same model twice about the same text', async () => {
